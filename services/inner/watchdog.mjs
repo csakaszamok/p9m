@@ -1,6 +1,7 @@
 // The reader's watchdog: a thread beside the one that reads what the sandboxes' Docker says. That one tells each 250 ms
-// that it goes on, and whose turn it is. When it stands still for 5 s, or the process takes too much memory, this writes
-// down whose turn it was and ends the process; Docker starts it again, and that sandbox is not asked for a while.
+// that it goes on, whose turn it is, and who holds the most memory (ledger.ts). When it stands still for 5 s this writes
+// down whose turn it was; when the process takes too much memory, who held the most of it, whoever's turn it was: memory
+// grows over many turns. Then it ends the process; Docker starts it again, and that sandbox is not asked for a while.
 // Plain JavaScript and nothing but Node: a thread does not get tsx.
 import fs from 'node:fs'
 import { isMainThread, Worker, workerData } from 'node:worker_threads'
@@ -26,48 +27,63 @@ export function readBlamed(file) {
 /** Until when it is not asked: a minute, then twice as long each time, at most 30 */
 export const blamedUntil = b => b.at + Math.min(30, 2 ** (b.count - 1)) * MINUTE_MS
 
-/** Writes down that the reader had to end in its turn. A quiet day, and it begins anew */
-export function blame(file, name, now = Date.now()) {
-  const all = Object.fromEntries(Object.entries(readBlamed(file)).filter(([, b]) => now - blamedUntil(b) < DAY_MS))
-  all[name] = { count: Math.min(100, (all[name]?.count ?? 0) + 1), at: now }
+const write = (file, all) => {
   fs.writeFileSync(`${file}.tmp`, JSON.stringify(all), { mode: 0o600 })
   fs.renameSync(`${file}.tmp`, file)
 }
 
-/** Starts it. turn(name) before a sandbox's turn, turn(null) after it */
-export function startWatchdog({ file, stillMs = STILL_MS, memoryMax = MEMORY_MAX }) {
-  const shared = new SharedArrayBuffer(8 + NAME_MAX)
-  const numbers = new Int32Array(shared, 0, 2), text = new Uint8Array(shared, 8)
-  const beat = setInterval(() => { Atomics.add(numbers, 0, 1) }, TICK_MS)
+/** It is gone: the next one of its name has done nothing */
+export function forgive(file, name) {
+  const all = readBlamed(file)
+  if (!Object.hasOwn(all, name)) return
+  delete all[name]
+  write(file, all)
+}
+
+/** Writes down that the reader had to end because of it. A quiet day, and it begins anew */
+export function blame(file, name, now = Date.now()) {
+  const all = Object.fromEntries(Object.entries(readBlamed(file)).filter(([, b]) => now - blamedUntil(b) < DAY_MS))
+  all[name] = { count: Math.min(100, (all[name]?.count ?? 0) + 1), at: now }
+  write(file, all)
+}
+
+/** What the two threads share: the beat, and two names with their lengths before them (whose turn it is, who holds the most) */
+const SHARED = 12 + 2 * NAME_MAX
+const partsOf = shared => ({ numbers: new Int32Array(shared, 0, 3), names: [0, 1].map(i => new Uint8Array(shared, 12 + i * NAME_MAX, NAME_MAX)) })
+
+/** Starts it. turn(name) before a sandbox's turn, turn(null) after it; most(name): who holds the most memory, null: nobody much. tick: called with each beat */
+export function startWatchdog({ file, stillMs = STILL_MS, memoryMax = MEMORY_MAX, tick = () => {} }) {
+  const shared = new SharedArrayBuffer(SHARED), { numbers, names } = partsOf(shared)
+  const put = i => name => { Atomics.store(numbers, 1 + i, name === null ? 0 : new TextEncoder().encodeInto(name, names[i]).written) }
+  const beat = setInterval(() => { Atomics.add(numbers, 0, 1); tick() }, TICK_MS)
   const worker = new Worker(new URL(import.meta.url), { workerData: { watchdog: { shared, file, stillMs, memoryMax } }, execArgv: [], env: {} })
   worker.unref()
   worker.on('error', err => { throw err })
   return {
-    turn(name) {
-      if (name === null) return void Atomics.store(numbers, 1, 0)
-      const { written } = new TextEncoder().encodeInto(name, text)
-      Atomics.store(numbers, 1, written)
-    },
+    turn: put(0),
+    most: put(1),
     async stop() { clearInterval(beat); await worker.terminate() },
   }
 }
 
 function watch({ shared, file, stillMs, memoryMax }) {
-  const numbers = new Int32Array(shared, 0, 2), text = new Uint8Array(shared, 8)
+  const { numbers, names } = partsOf(shared)
+  const nameAt = i => { const length = Atomics.load(numbers, 1 + i); return length ? Buffer.from(names[i].slice(0, length)).toString() : null }
   let last = Atomics.load(numbers, 0), still = 0, at = performance.now()
   setInterval(() => {
     const now = performance.now(), beat = Atomics.load(numbers, 0), gap = now - at > GAP_MS
     at = now
     still = beat !== last || gap ? 0 : still + 1
     last = beat
-    const memory = process.memoryUsage.rss()
-    const why = still * TICK_MS >= stillMs ? `stood still for ${stillMs / 1000} s` : memory > memoryMax ? `took ${Math.round(memory / 1024 / 1024)} MiB of memory` : null
-    if (!why) return
-    const length = Atomics.load(numbers, 1), name = length ? Buffer.from(text.slice(0, length)).toString() : null
-    let said = name ? `in the turn of ${name}, which is not asked for a while` : 'in no sandbox\'s turn'
+    const memory = process.memoryUsage.rss(), stands = still * TICK_MS >= stillMs
+    if (!stands && memory <= memoryMax) return
+    const name = nameAt(stands ? 0 : 1)
+    const why = stands ? `stood still for ${stillMs / 1000} s ${name ? `in the turn of ${name}` : "in no sandbox's turn"}`
+      : `took ${Math.round(memory / 1024 / 1024)} MiB of memory, ${name ? `the most of it for ${name}` : 'not much of it for any sandbox'}`
+    let said = name ? ', which is not asked for a while' : ''
     try { if (name) blame(file, name) } catch (err) { said += ` (that could not be written down: ${err.message})` }
     // Not the console: its lines go by the thread that stands still
-    fs.writeSync(2, `[inner] the reader of the sandboxes' Docker ${why} ${said}. It ends, and is started again\n`)
+    fs.writeSync(2, `[inner] the reader of the sandboxes' Docker ${why}${said}. It ends, and is started again\n`)
     process.kill(process.pid, 'SIGKILL')
   }, TICK_MS)
 }

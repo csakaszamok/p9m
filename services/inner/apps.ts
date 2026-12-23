@@ -115,7 +115,7 @@ class Refused extends Error {}
 async function read(asked: Asked): Promise<InnerContainer[]> {
   const { name } = asked
   let list: unknown
-  try { list = await innerDocker(asked).listContainers() } catch (err) {
+  try { list = await innerDocker(asked, { apart: true }).listContainers() } catch (err) {
     // Its words are the sandbox's: only that it refused goes on
     const status = (err as { statusCode?: unknown } | null)?.statusCode
     throw typeof status === 'number' ? new Refused(`Docker in ${name} answered ${status}`) : err

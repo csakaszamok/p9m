@@ -2,6 +2,7 @@ import crypto from 'node:crypto'
 import type { Duplex } from 'node:stream'
 import type { TerminalResume } from '../terminalResume'
 import { innerDocker, innerStream } from './docker'
+import { Held } from './ledger'
 import type { Asked } from './wire'
 
 /**
@@ -97,8 +98,14 @@ export async function openShell(asked: Asked, { id, container, cols, rows, resum
   from.once('close', () => { if (!from.readableEnded) to.destroy() })
   to.once('close', () => { shells.delete(id); hup(); from.destroy() })
   // Nothing is lost, and neither side is read for while the other is behind
-  from.on('data', (c: Buffer) => { if (!to.write(c)) { from.pause(); to.once('drain', () => from.resume()) } }).pause()
-  to.on('data', (c: Buffer) => { if (!from.write(c)) { to.pause(); from.once('drain', () => to.resume()) } })
+  const held = new Held(asked, () => { to.destroy() })
+  to.once('close', () => held.close())
+  const give = (a: Duplex, b: Duplex) => a.on('data', (c: Buffer) => {
+    held.count(c.length)
+    if (!b.write(c, () => held.count(-c.length))) { a.pause(); b.once('drain', () => a.resume()) }
+  })
+  give(from, to).pause()
+  give(to, from)
   await size(cols, rows)
   void resizeAll()
   if (to.destroyed) return

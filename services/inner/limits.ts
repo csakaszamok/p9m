@@ -3,15 +3,17 @@ import https from 'node:https'
 import type { Duplex } from 'node:stream'
 import type Dockerode from 'dockerode'
 import { CONNECT_MS, InnerError } from './carry'
+import type { Flat } from '../flat'
 import { hold, SLICE } from './gate'
+import { Held, type Who } from './ledger'
 
 /**
  * The largest answer read, and how much of an error's text. Some seven hundred containers with many labels fit; the worst
  * JSON of twice the length takes the parser two seconds and more, in which nobody else has a turn (tests/services/inner/gate.test.ts)
  */
 export const ANSWER_MAX = 2 * 1024 * 1024, ERROR_MAX = 64 * 1024
-/** Of all answers being read at once; and how much of each is read without waiting for the others */
-const READ_AT_ONCE = 64 * 1024 * 1024, ALWAYS = 64 * 1024
+/** How much of each answer is read without waiting for the others */
+const SHORT = 64 * 1024
 /** A question from its start to its answer's end, a stream until it begins; and how long nothing at all may come to a question */
 export const DEADLINE_MS = 30_000, SILENT_MS = CONNECT_MS
 
@@ -23,61 +25,38 @@ interface Modem {
   buildPayload(err: null, isStream: boolean, codes: Codes, openStdin: boolean | undefined, req: unknown, res: unknown, json: unknown, cb: Callback): void
 }
 
-let reading = 0
-/** Who waits for others to have read theirs */
-const waiting: Array<{ size: number; go: () => void }> = []
-function free(size: number): void {
-  reading -= size
-  while (waiting.length && reading + waiting[0].size <= READ_AT_ONCE) {
-    const w = waiting.shift()!
-    reading += w.size
-    w.go()
-  }
-}
-
 /**
- * An answer as it comes, copied into one buffer that grows: kept as they come, pieces of one byte would take a hundred
- * times their size. There is always room for one slice more, or its connection is held until there is.
+ * An answer as it comes. A short one is kept in a buffer that grows; past that it has the room of the longest one at
+ * once, or its connection is held until there is (ledger.ts): one that waited half read would keep what it has from others.
  */
 class Gathered {
-  private buf = Buffer.allocUnsafeSlow(2 * SLICE)
+  private readonly short: Flat
+  private long: Buffer | null = null
   private size = 0
-  private over = false
-  private asked: (typeof waiting)[number] | null = null
-  private counted = 2 * SLICE
-  constructor(private readonly from: http.IncomingMessage) { reading += this.counted }
+  private free: (() => void) | null = null
+  constructor(private readonly from: http.IncomingMessage, private readonly held: Held, private readonly max: number) { this.short = held.flat() }
 
   add(c: Buffer): number {
-    if (this.size + c.length > this.buf.length) this.grow(this.size + c.length)
-    c.copy(this.buf, this.size)
+    if (this.long) { if (this.size < this.long.length) c.copy(this.long, this.size) } else this.short.add(c)
     this.size += c.length
-    if (this.buf.length - this.size < SLICE && !this.asked) this.more()
+    if (this.max > SHORT && !this.free && this.size + SLICE > SHORT) this.more()
     return this.size
   }
   private more(): void {
-    const size = this.buf.length
-    if (2 * size <= ALWAYS || (!waiting.length && reading + size <= READ_AT_ONCE)) { reading += size; return this.counts(size) }
-    hold(this.from, true)
-    this.asked = { size, go: () => { this.asked = null; this.counts(size); hold(this.from, false) } }
-    waiting.push(this.asked)
+    let now = true, has = false
+    this.free = this.held.room(this.max, () => {
+      has = true
+      this.long = Buffer.allocUnsafeSlow(this.max)
+      this.short.peek().copy(this.long)
+      this.short.drop()
+      if (!now) hold(this.from, false)
+    })
+    now = false
+    if (!has) hold(this.from, true)
   }
-  private counts(more: number): void {
-    this.counted += more
-    this.grow(2 * this.buf.length)
-  }
-  private grow(to: number): void {
-    const bigger = Buffer.allocUnsafeSlow(Math.max(to, this.buf.length))
-    this.buf.copy(bigger, 0, 0, this.size)
-    this.buf = bigger
-  }
-  whole(max: number): Buffer { return this.buf.subarray(0, Math.min(this.size, max)) }
+  whole(): Buffer { return (this.long ?? this.short.peek()).subarray(0, Math.min(this.size, this.max)) }
   /** It is read, or given up */
-  done(): void {
-    if (this.over) return
-    this.over = true
-    if (this.asked) waiting.splice(waiting.indexOf(this.asked), 1)
-    free(this.counted)
-  }
+  done(): void { this.free?.(); this.held.close(); this.long = null }
 }
 
 /** Where the connections come from. stale: one of them failed, so the ones kept beside it are not to be trusted */
@@ -105,7 +84,8 @@ function errorText(json: unknown, body: Buffer): { message: string } {
  * address it does not know). So no redirect is followed, and an answer has a limit in size and time. What is asked for
  * as a stream (a followed log, a terminal) is handed on as it is once it begins, without a clock; only its error is read here.
  */
-export function limitAnswers(docker: Dockerode, name: string, from: Connections, maxBytes = ANSWER_MAX): Dockerode {
+export function limitAnswers(docker: Dockerode, who: Who, from: Connections, { maxBytes = ANSWER_MAX, apart = false }: { maxBytes?: number; apart?: boolean } = {}): Dockerode {
+  const { name } = who
   const modem = docker.modem as unknown as Modem
   const { buildPayload } = modem
 
@@ -129,7 +109,7 @@ export function limitAnswers(docker: Dockerode, name: string, from: Connections,
       done(signal?.aborted ? signal.reason : err instanceof InnerError ? err : innerFault(name, /^(ERR_SSL_|EPROTO$)/.test(String((err as NodeJS.ErrnoException | null)?.code)) ? 'tls' : 'refused', err))
     }
     /** Ends its connection too: nothing more of it is read */
-    const giveUp = (why: 'timeout' | 'too slow' | 'too long'): void => {
+    const giveUp = (why: 'timeout' | 'too slow' | 'too long' | 'full'): void => {
       if (why === 'timeout') from.stale()
       fail(new InnerError(why, name))
       req?.destroy()
@@ -137,15 +117,17 @@ export function limitAnswers(docker: Dockerode, name: string, from: Connections,
     const timer = setTimeout(() => giveUp('too slow'), DEADLINE_MS)
 
     const answer = (res: http.IncomingMessage): void => {
+      if (settled) return void res.destroy()
       const codes = context.statusCodes, ok = codes[String(res.statusCode)] === true
       // Docker opens a terminal by an upgrade, never by an answer
       if (ok && context.hijack) { fail(null); return void res.destroy() }
       if (ok && !question) return buildPayload.call(modem, null, true, codes, context.openStdin, req, res, null, done)
-      const got = gathered = new Gathered(res), max = ok ? maxBytes : ERROR_MAX
+      const max = ok ? maxBytes : ERROR_MAX
+      const got = gathered = new Gathered(res, new Held(who, () => giveUp('full'), apart), max)
       const whole = (): void => {
         // Called by an event: what is thrown here would end the process
         try {
-          const body = got.whole(max)
+          const body = got.whole()
           let json: unknown = body
           try { json = JSON.parse(body.toString()) as unknown || body } catch { /* as docker-modem: what is no JSON stays a buffer */ }
           buildPayload.call(modem, null, false, codes, false, req, res, ok ? json : errorText(json, body), done)

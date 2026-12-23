@@ -40,6 +40,9 @@ const TAB_LISTS: ReadonlySet<OpName> = new Set<OpName>(['inner.containers', 'inn
 /** A shared question's own end: past the 30 s the executor gives a sandbox's Docker */
 const APPS_MS = 35_000
 
+/** Of a log's event as a line of JSON: the longest there is, 8192 characters that are all written as \\u0000, has less */
+const LINE_MAX = 64 * 1024
+
 /** Of them for one sandbox: whoever has many tokens takes no more places with a slow one */
 const TABS_EACH = 2
 
@@ -80,6 +83,8 @@ async function* jsonLines(res: http.IncomingMessage, signal: AbortSignal): Async
       const lines = (rest + decoder.write(c)).split('\n')
       rest = lines.pop()!
       for (const l of lines) yield JSON.parse(l)
+      // No reader of ours writes that, and it would be kept whole. Its connection ends with this too
+      if (rest.length > LINE_MAX) throw new Unreadable('executor: a line of the logs without an end')
     }
   } catch (err) { if (!signal.aborted) throw err }
 }

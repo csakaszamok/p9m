@@ -1,14 +1,17 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { text } from 'node:stream/consumers'
 import { startInnerCarrier } from '../../../services/innerCarrier'
-import { blame, blamedUntil, readBlamed } from '../../../services/inner/watchdog.mjs'
+import { blame, blamedUntil, forgive, readBlamed } from '../../../services/inner/watchdog.mjs'
 import type { FirstLine } from '../../../services/inner/wire'
 import { generateCertBundle, type CertBundle } from '../../../services/tls'
 import { fakeDocker } from '../../helpers/fakeInnerDocker'
+import { ROOT } from '../../helpers/importGraph'
 import { askedOf } from '../../helpers/reader'
 import { readerProcess, type ReaderProcess } from '../../helpers/readerProcess'
 
@@ -33,6 +36,14 @@ describe('who is not asked, and for how long', () => {
     expect(readBlamed(file)['p9m-a'].count).toBe(8)
     blame(file, 'p9m-b', now + 2 * DAY)
     expect(readBlamed(file)).toEqual({ 'p9m-b': { count: 1, at: now + 2 * DAY } })
+  })
+  it('one that is gone is taken off, the others stay', () => {
+    const file = path.join(dir, 'blamed.json')
+    forgive(file, 'p9m-a')
+    expect(fs.existsSync(file)).toBe(false)
+    blame(file, 'p9m-a', 1); blame(file, 'p9m-b', 2)
+    forgive(file, 'p9m-a')
+    expect(readBlamed(file)).toEqual({ 'p9m-b': { count: 1, at: 2 } })
   })
   it('a file that is none, or cut off, blames nobody', () => {
     const file = path.join(dir, 'blamed.json')
@@ -99,12 +110,29 @@ describe.skipIf(process.platform !== 'linux')('the watchdog', { timeout: 90_000 
     expect(await text(s)).toBe('{"ok":true}\n[]\0')
   })
 
-  it('memory past the limit ends it the same way', async () => {
+  it('memory past the limit ends it too, and does not blame the one whose turn it is', async () => {
     const r = await start({ 'p9m-bad': await docker('["EAT"]') })
     expect((await ask(r, 'p9m-bad')).line).toBeNull()
     expect(await r.end).toBe('SIGKILL')
-    expect(Object.keys(readBlamed(r.blamed))).toEqual(['p9m-bad'])
-    expect(r.said()).toMatch(/took \d+ MiB of memory in the turn of p9m-bad/)
+    expect(readBlamed(r.blamed)).toEqual({})
+    expect(r.said()).toMatch(/took \d+ MiB of memory, not much of it for any sandbox\. It ends/)
+  })
+
+  it('who holds the most of it is the one that is blamed; for standing still, the one whose turn it is', async () => {
+    const end = async (memoryMax: number, then: string) => {
+      const file = path.join(dir, 'blamed.json')
+      const script = `import { startWatchdog } from ${JSON.stringify(pathToFileURL(path.join(ROOT, 'services/inner/watchdog.mjs')).href)}
+        const dog = startWatchdog({ file: ${JSON.stringify(file)}, stillMs: 1000, memoryMax: ${memoryMax} })
+        dog.most('p9m-most'); dog.turn('p9m-turn'); setTimeout(() => { ${then} }, 100); setTimeout(() => {}, 20000)`
+      const child = spawn(process.execPath, ['--input-type=module', '-e', script], { stdio: 'ignore' })
+      await new Promise(r => child.once('exit', r))
+      const { [Object.keys(readBlamed(file))[0]]: b, ...others } = readBlamed(file)
+      const names = Object.keys(readBlamed(file))
+      fs.rmSync(file, { force: true })
+      return [child.signalCode, names, b?.count, others]
+    }
+    expect(await end(1024, '')).toEqual(['SIGKILL', ['p9m-most'], 1, {}])
+    expect(await end(2 ** 40, 'for (;;);')).toEqual(['SIGKILL', ['p9m-turn'], 1, {}])
   })
 
   it('a process that stood still as a whole (a suspended machine) blames nobody', async () => {

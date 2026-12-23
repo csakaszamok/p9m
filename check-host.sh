@@ -144,6 +144,10 @@ fi
 
 if $docker_ok; then
   section "Sandbox runtime"
+  # p9m-inner has "cpus" in docker-compose.yml: without CFS quotas in the kernel Docker refuses to make the container
+  if [ "$(docker info --format '{{.CPUCfsQuota}}' 2>/dev/null)" = false ]; then
+    fail "the kernel has no CPU quotas (CONFIG_CFS_BANDWIDTH)" "p9m-inner has a CPU limit and cannot start without them: use a kernel that has them, or take the line cpus: 1 of p9m-inner out of docker-compose.yml"
+  fi
   runtimes=$(docker info --format '{{range $k, $v := .Runtimes}}{{$k}} {{end}}' 2>/dev/null)
   # ALLOWED_RUNTIMES=all allows Kata wherever Docker has it: then its host checks apply too
   [[ ",$allowed," == *",all,"* && " $runtimes " == *" kata "* ]] && kata_wanted=true

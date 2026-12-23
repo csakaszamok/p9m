@@ -338,10 +338,10 @@ describe('what waits for the viewers', () => {
   }
   const some = (n: number) => Buffer.concat(Array.from({ length: n }, () => frame(1, at(1, 'x'.repeat(8000)))))
 
-  it('all together at most 128 MiB: past that the one with the most is ended, the others go on', async () => {
+  it('all together at most what the ledger allows: past that the one with the most is ended, the others go on', async () => {
     // Each stops being read for at 1 MiB; what came in the same piece still counts
     const viewers: Array<Awaited<ReturnType<typeof idle>>> = []
-    for (let i = 0; i < 40; i++) viewers.push(await idle(i))
+    for (let i = 0; i < 54; i++) viewers.push(await idle(i))
     await wait(600)
     viewers[7].s.write(some(480))
     for (const [i, v] of viewers.entries()) if (i !== 7) v.s.write(some(420))

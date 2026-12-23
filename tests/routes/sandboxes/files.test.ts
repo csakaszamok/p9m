@@ -125,6 +125,14 @@ describe('GET /sandboxes/:name/volumes', () => {
     expect(body).toMatchObject({ reason: 'docker_starting' })
     expect(body.error).not.toMatch(/cannot be reached/)
   })
+  it.each([['too long', 502], ['full', 503], ['no reader', 503]])('its Docker "%s": %i, and not a line in the log for each look', async (why, status) => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    sandboxVolumes.mockRejectedValueOnce(Object.assign(new Error(`p9m-mine: ${why}`), { why }))
+    const res = await volumes(req('/sandboxes/p9m-mine/volumes'))
+    expect([res.status, await res.json()]).toEqual([status, { error: `p9m-mine: ${why}` }])
+    expect(said).not.toHaveBeenCalled()
+    said.mockRestore()
+  })
   it("a volume's files go through the Files routes", async () => {
     const res = await list(req('/sandboxes/p9m-mine/files?path=/var/lib/docker/volumes/shop_db/_data'))
     expect(res.status).toBe(200)

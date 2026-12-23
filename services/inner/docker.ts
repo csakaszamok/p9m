@@ -6,6 +6,7 @@ import type { Duplex } from 'node:stream'
 import Dockerode from 'dockerode'
 import { CONNECT_MS, InnerError, type Dial } from './carry'
 import { gated, SLICE } from './gate'
+import { Held } from './ledger'
 import { innerFault, limitAnswers } from './limits'
 import type { Asked } from './wire'
 
@@ -18,31 +19,51 @@ import type { Asked } from './wire'
 /** Longer than the 10 s round over all apps, which so makes no new handshake each time */
 const IDLE_MS = 30_000
 const KEPT = 4
+/** What a connection takes beside what came on it: its TLS, its streams and an http parser (measured: tests/services/inner/crowd.test.ts) */
+const CONNECTION = 96 * 1024
+/** The longest piece Node reads from a socket at once; TLS gives a quarter of it */
+const READ_ON = 64 * 1024
+/** The longest a handshake may take, however long the sandbox had to wait for its turns */
+const HANDSHAKE_MAX_MS = 30_000
 
 let dial: Dial = name => Promise.reject(new InnerError('no web', name))
 /** How a sandbox is reached: set once, at the start (main.ts) */
 export function setDial(d: Dial): void { dial = d }
+
+/** One for all connections of an agent: with its own, each would take as much memory again, and as long to make */
+const contextOf = (k: Asked['keys']): tls.SecureContext => tls.createSecureContext({ ca: k.ca, cert: k.cert, key: k.key, minVersion: 'TLSv1.2' })
 
 /** The errors of a connection that broke; any other during a handshake is about who answered */
 const BROKEN = new Set(['ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'ENOTCONN', 'ECANCELED', 'EHOSTUNREACH', 'ENETUNREACH'])
 
 /** A connection on which that sandbox's own Docker has shown its certificate. The dial has its own 5 s; the handshake
  * has what they left of it */
-async function connect({ name, keys }: Asked, signal: AbortSignal): Promise<Duplex> {
-  const from = performance.now()
+async function connect(asked: Asked, context: () => tls.SecureContext, signal: AbortSignal): Promise<Duplex> {
+  const { name } = asked, from = performance.now()
   const raw = await dial(name, signal)
+  const held = new Held(asked, () => failed(new InnerError('full', name)))
+  let failed = (_: Error) => { raw.destroy() }
+  raw.once('close', () => held.close())
+  if (raw.destroyed) held.close()
+  held.count(CONNECTION)
+  const slow = gated(asked, raw, held, READ_ON)
   return new Promise((resolve, reject) => {
     const settled = () => { clearTimeout(timer); signal.removeEventListener('abort', dropped) }
-    const failed = (err: Error) => { settled(); socket?.destroy(); raw.destroy(); reject(err) }
+    failed = err => { settled(); socket?.destroy(); raw.destroy(); reject(err) }
     const dropped = () => failed(signal.reason as Error)
-    const timer = setTimeout(() => failed(new InnerError('timeout', name)), Math.max(0, CONNECT_MS - (performance.now() - from)))
+    // The time it waits for its turn is not its Docker's
+    const late = () => {
+      if (slow.waits && performance.now() - from < HANDSHAKE_MAX_MS) timer = setTimeout(late, 500)
+      else failed(new InnerError('timeout', name))
+    }
+    let timer = setTimeout(late, Math.max(0, CONNECT_MS - (performance.now() - from)))
     let socket: tls.TLSSocket | undefined
     if (signal.aborted) return dropped()
     signal.addEventListener('abort', dropped, { once: true })
     try {
       // Gated on both sides of TLS: a record may have one byte, and a full one has four slices
       const o: tls.ConnectionOptions & { highWaterMark: number } = {
-        socket: gated(name, raw), ca: keys.ca, cert: keys.cert, key: keys.key, servername: name, minVersion: 'TLSv1.2', rejectUnauthorized: true, highWaterMark: SLICE,
+        socket: slow, secureContext: context(), servername: name, rejectUnauthorized: true, highWaterMark: SLICE,
       }
       socket = tls.connect(o)
     } catch (err) { return failed(innerFault(name, 'refused', err)) } // its key files are no keys
@@ -52,7 +73,7 @@ async function connect({ name, keys }: Asked, signal: AbortSignal): Promise<Dupl
     s.once('close', () => failed(innerFault(name, 'refused', null)))
     s.once('secureConnect', () => {
       settled()
-      const g = gated(name, s)
+      const g = gated(asked, s, held, READ_ON / 4)
       g.on('error', () => {})
       resolve(g)
     })
@@ -66,6 +87,8 @@ function unasked(this: Duplex): void { this.destroy() }
 class InnerAgent extends https.Agent {
   private readonly over = new AbortController()
   private retired = false
+  private open = 0
+  private context: tls.SecureContext | undefined
   /** When each kept one goes. Not the agent's own timeout: the other end can set that back by sending something */
   private readonly idle = new WeakMap<Duplex, ReturnType<typeof setTimeout>>()
   constructor(private readonly asked: Asked, private readonly keep: boolean) {
@@ -73,11 +96,17 @@ class InnerAgent extends https.Agent {
   }
   override createConnection(_options: unknown, cb?: (err: Error | null, socket: Duplex) => void): undefined {
     const none = undefined as unknown as Duplex, { signal } = this.over
-    void connect(this.asked, signal).then(s => {
+    this.open++
+    void connect(this.asked, () => this.context ??= contextOf(this.asked.keys), signal).then(s => {
+      s.once('close', () => this.less())
       if (!signal.aborted) return cb!(null, s)
       s.destroy()
       cb!(signal.reason as Error, none)
-    }, (err: Error) => cb!(err, none))
+    }, (err: Error) => { cb!(err, none); this.less() })
+  }
+  /** With its last connection its keys go too, also of a question that came after the sandbox had gone */
+  private less(): void {
+    if (!--this.open && pools.get(this.asked.name)?.agent === this) pools.delete(this.asked.name)
   }
   /** Whether to keep it: Node reads the answer, though its types do not say so */
   override keepSocketAlive(socket: Duplex): boolean {
@@ -123,19 +152,22 @@ function poolOf(asked: Asked): InnerAgent {
   return agent
 }
 
-const client = (name: string, agent: () => https.Agent, stale: () => void, maxBytes?: number): Dockerode =>
-  limitAnswers(new Dockerode({ host: name, port: 2376, protocol: 'https' }), name, { agent, stale }, maxBytes)
+const client = (asked: Asked, agent: () => https.Agent, stale: () => void, o?: { maxBytes?: number; apart?: boolean }): Dockerode =>
+  limitAnswers(new Dockerode({ host: asked.name, port: 2376, protocol: 'https' }), asked, { agent, stale }, o)
 
-/** For lists: connections are kept and used again. maxBytes: of an answer, when less than ANSWER_MAX will do */
-export function innerDocker(asked: Asked, o: { maxBytes?: number } = {}): Dockerode {
-  return client(asked.name, () => poolOf(asked), () => pools.get(asked.name)?.agent.dropIdle(), o.maxBytes)
+/** For lists: connections are kept and used again. maxBytes: of an answer, when less than ANSWER_MAX will do; apart: for the rounds over the apps, whose room is their own (ledger.ts) */
+export function innerDocker(asked: Asked, o: { maxBytes?: number; apart?: boolean } = {}): Dockerode {
+  return client(asked, () => poolOf(asked), () => pools.get(asked.name)?.agent.dropIdle(), o)
 }
 
 /** For a stream: a connection of its own, no end in time once it has begun */
 export function innerStream(asked: Asked): Dockerode {
   const agent = new InnerAgent(asked, false)
-  return client(asked.name, () => agent, () => {})
+  return client(asked, () => agent, () => {})
 }
+
+/** How many sandboxes' keys are here now */
+export const poolsNow = (): number => pools.size
 
 /** Its kept connections end, and the questions on them: its keys are new, or it stops. Its streams are the server's to end */
 export function dropPool(name: string): void {

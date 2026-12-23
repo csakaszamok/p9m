@@ -2,8 +2,9 @@ import path from 'node:path'
 import { createCarry } from './carry'
 import { setDial } from './docker'
 import { watchTurns } from './gate'
+import { largest, watchMost } from './ledger'
 import { startReaderServer } from './server'
-import { blame, blamedUntil, readBlamed, startWatchdog } from './watchdog.mjs'
+import { blame, blamedUntil, forgive, readBlamed, startWatchdog } from './watchdog.mjs'
 
 /**
  * The reader (the p9m-inner container): it asks the sandboxes' own Docker and reads what they say, for the executor. That
@@ -17,9 +18,10 @@ const CARRY = () => process.env.P9M_INNER_CARRY ?? '/run/p9m-inner-carry/carry.s
 
 export async function startReader(): Promise<{ close(): Promise<void> }> {
   const ops = OPS(), file = path.join(path.dirname(ops), 'blamed.json')
-  const blamed = readBlamed(file), dog = startWatchdog({ file })
+  const blamed = readBlamed(file), dog = startWatchdog({ file, tick: () => { largest() } })
   let turnOf: string | null = null
   watchTurns(name => { turnOf = name; dog.turn(name) })
+  watchMost(name => { dog.most(name) })
   // An error nobody took is one of this program's; until it is mended the sandbox that brings it on ends the reader again and again
   process.on('uncaughtException', err => {
     console.error(`[inner] ${turnOf ? `in the turn of ${turnOf}: ` : ''}an error nobody took:`, err)
@@ -27,10 +29,17 @@ export async function startReader(): Promise<{ close(): Promise<void> }> {
     process.exit(1)
   })
   const now = Object.entries(blamed).filter(([, b]) => blamedUntil(b) > Date.now())
-  for (const [name, b] of now) console.warn(`[inner] ${name} is not asked until ${new Date(blamedUntil(b)).toISOString()}: the reader had to end in its turn (${b.count} in a row)`)
+  for (const [name, b] of now) console.warn(`[inner] ${name} is not asked until ${new Date(blamedUntil(b)).toISOString()}: the reader had to end because of it (${b.count} in a row)`)
   const carry = createCarry()
   setDial(carry.dial)
-  const server = await startReaderServer({ ops, web: CARRY(), carry, blamed: name => Object.hasOwn(blamed, name) && blamedUntil(blamed[name]) > Date.now() })
+  const server = await startReaderServer({
+    ops, web: CARRY(), carry, blamed: name => Object.hasOwn(blamed, name) && blamedUntil(blamed[name]) > Date.now(),
+    forgive: name => {
+      if (!Object.hasOwn(blamed, name)) return
+      delete blamed[name]
+      try { forgive(file, name) } catch (err) { console.error(`[inner] ${name}: what it was blamed for could not be taken back:`, err) }
+    },
+  })
   console.log(`[inner] listening on ${ops}`)
   return { close: async () => { await server.close(); await dog.stop() } }
 }

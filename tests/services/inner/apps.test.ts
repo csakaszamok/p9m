@@ -272,16 +272,19 @@ describe('the web\'s rounds', () => {
 
   it('the round over 40 sandboxes goes on when one does not answer, and keeps that one\'s last apps', async () => {
     const s = server()
-    expect((await refreshRunningLinks()).size).toBe(40)
-    // Eight at a time: one that drips its answer does not keep the others waiting
-    expect([s.asked, s.most]).toEqual([ALL, 8])
+    const first = await refreshRunningLinks()
+    expect(first.size).toBe(40)
+    // One owner's, four at a time: one that drips its answer keeps neither theirs waiting nor another's
+    expect([s.asked, s.most]).toEqual([ALL, 4])
     const before = guards()
     expect([before['access-p9m-s7'], before['access-p9m-s8']]).toEqual(['asks', 'open'])
 
     s.down.add('p9m-s7'); s.asked.length = 0
-    const live = await refreshRunningLinks()
+    const live = await refreshRunningLinks({}, first)
     expect(s.asked).toEqual(ALL)
-    expect([...live].filter(([, l]) => !l.length).map(([n]) => n)).toEqual(['p9m-s7'])
+    expect([...live].map(([n, l]) => [n, l.length])).toEqual(expect.arrayContaining(ALL.map(n => [n, 1])))
+    // Never read since it runs: it is in no list, as one without apps would be
+    expect((await refreshRunningLinks()).has('p9m-s7')).toBe(false)
     expect(rememberedAccess('p9m-s7')).toEqual({ 's7-web': 'domain' })
     expect(await appLinksForView('p9m-s7')).toMatchObject({ stale: true, links: [{ url: 's7-web.lvh.me', access: 'domain' }] })
     expect(guards()).toEqual(before)
@@ -293,11 +296,28 @@ describe('the web\'s rounds', () => {
     const before = guards()
     s.away = true; s.asked.length = 0
     await refreshRunningLinks()
-    expect(s.asked).toEqual(ALL.slice(0, 8))
+    expect(s.asked).toEqual(ALL.slice(0, 4))
     expect(guards()).toEqual(before)
     s.away = false; s.asked.length = 0
     await refreshRunningLinks()
     expect(s.asked).toEqual(ALL)
+  })
+
+  it('a granted name keeps its router while its sandbox runs and cannot be read, whatever is away; not when it stopped, or has no app any more', async () => {
+    const s = server(), names = (live: Map<string, never>) => Object.keys(traefikAccessConfig({ running: () => live, grants: n => n === 'p9m-s7' ? ['web'] : [], problem: () => null }).http.routers ?? {})
+    let live = await refreshRunningLinks() as Map<string, never>
+    const next = async () => names(live = await refreshRunningLinks({}, live) as Map<string, never>)
+    expect(names(live)).toEqual(['appname_p9m-s7_web'])
+    s.down.add('p9m-s7')
+    expect(await next()).toEqual(['appname_p9m-s7_web'])
+    s.away = true
+    expect(await next()).toEqual(['appname_p9m-s7_web'])
+    s.gone = true
+    expect(await next()).toEqual(['appname_p9m-s7_web'])
+    s.gone = s.away = false; s.down.clear()
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ proxies: [] })))
+    expect(await next()).toEqual([])
+    expect(names(await refreshRunningLinks({ running: async () => ALL.filter(n => n !== 'p9m-s7') }, new Map([['p9m-s7', [{ url: 's7-web.lvh.me', subdomain: 'web' }] as never]])) as Map<string, never>)).toEqual([])
   })
 
   it('the executor itself does not answer: every app keeps its level, its link and its place on the Hub; none opens', async () => {

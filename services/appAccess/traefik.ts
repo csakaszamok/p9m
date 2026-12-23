@@ -1,5 +1,5 @@
-import { listSandboxDirs } from '../sandboxPaths'
-import { rememberedAccess, rememberedAllow, rememberedApps, appLinks, forgetAppLinks, carrierAway, type AppLink, type AccessMap } from '../appLinks'
+import { listSandboxDirs, ownerOfSandbox } from '../sandboxPaths'
+import { rememberedAccess, rememberedAllow, rememberedApps, appLinks, forgetAppLinks, carrierAway, linksUnread, type AppLink, type AccessMap } from '../appLinks'
 import { executor, systemCaller } from '../executor'
 import { sandboxAccess } from './hosts'
 import { rebuildIndex } from './index'
@@ -70,31 +70,67 @@ export function traefikAccessConfig(deps: Partial<TraefikDeps> = {}): { http: { 
   return { http }
 }
 
-export interface RefreshDeps { running: () => Promise<string[]>; links: (name: string) => Promise<unknown>; away: (name: string) => boolean }
+export interface RefreshDeps {
+  /** null: it cannot be told now */
+  running: () => Promise<string[] | null>
+  links: (name: string) => Promise<unknown>
+  away: (name: string) => boolean
+  /** Its links could not be read */
+  unread: (name: string) => boolean
+  ownerOf: (name: string) => string | null
+}
 const refreshDefaults: RefreshDeps = {
-  running: async () => (await executor().call(systemCaller('access'), 'sandboxes.list', {}).catch(() => [])).filter(c => c.status === 'running').map(c => c.name),
+  running: async () => (await executor().call(systemCaller('access'), 'sandboxes.list', {}).catch(() => null))?.filter(c => c.status === 'running').map(c => c.name) ?? null,
   // Afresh, past appLinks' 10 s cache: a new label applies within one round, not two
   links: name => { forgetAppLinks(name); return appLinks(name) },
   away: carrierAway,
+  unread: linksUnread,
+  ownerOf: ownerOfSandbox,
 }
 
-/** One that drips its answer for half a minute does not keep the others' new levels waiting */
-const AT_ONCE = 8
+/** One that drips its answer for half a minute does not keep the others' new levels waiting, nor do an owner's all together */
+const AT_ONCE = 16, OF_OWNER = 4
 
-/** Reads the running sandboxes' app links (and so their p9m.access) every 10 s: a new label applies within seconds. */
-export async function refreshRunningLinks(deps: Partial<RefreshDeps> = {}): Promise<Map<string, AppLink[]>> {
+/**
+ * Reads the running sandboxes' app links (and so their p9m.access) every 10 s: a new label applies within seconds. One
+ * that runs and could not be read keeps what it had before: its Docker or the reader that is away for a moment takes no
+ * app's name from it. Who may open the app is asked at each visit all the same.
+ */
+export async function refreshRunningLinks(deps: Partial<RefreshDeps> = {}, before: Map<string, AppLink[]> = new Map()): Promise<Map<string, AppLink[]>> {
   const d = { ...refreshDefaults, ...deps }
-  const live = new Map<string, AppLink[]>()
-  const names = [...new Set(await d.running())]
+  const running = await d.running()
+  if (!running) return before
+  const names = new Set(running), live = new Map<string, AppLink[]>()
+  for (const name of names) if (before.has(name)) live.set(name, before.get(name)!)
+  const busy = new Map<string, number>()
   let away = false
-  await Promise.all(Array.from({ length: AT_ONCE }, async () => {
-    // Away: each of the others would wait its 5 s for the same. The next round reads them
-    for (let name = names.shift(); name !== undefined && !away; name = names.shift()) {
-      const links = await d.links(name).catch(() => null)
-      if (Array.isArray(links)) live.set(name, links as AppLink[])
-      if (d.away(name)) away = true
+  /** The next one whose owner has not too many under way */
+  const next = (): { name: string; owner: string } | null => {
+    for (const name of names) {
+      const owner = d.ownerOf(name) ?? `/${name}`
+      if ((busy.get(owner) ?? 0) < OF_OWNER) { names.delete(name); return { name, owner } }
     }
-  }))
+    return null
+  }
+  const read = async (name: string): Promise<void> => {
+    const links = await d.links(name).catch(() => null)
+    if (Array.isArray(links) && !d.unread(name)) live.set(name, links as AppLink[])
+    if (d.away(name)) away = true
+  }
+  await new Promise<void>(done => {
+    let under = 0
+    const more = () => {
+      // Away: each of the others would wait its 5 s for the same. The next round reads them
+      for (let one = !away && under < AT_ONCE ? next() : null; one; one = under < AT_ONCE ? next() : null) {
+        const { name, owner } = one
+        under++
+        busy.set(owner, (busy.get(owner) ?? 0) + 1)
+        void read(name).finally(() => { under--; busy.set(owner, busy.get(owner)! - 1); more() })
+      }
+      if (!under) done()
+    }
+    more()
+  })
   return live
 }
 
@@ -110,7 +146,7 @@ export function shortLabelsOf(name: string, links: AppLink[] | null = remembered
 /** One round: the running sandboxes' labels, then the in-memory index forwardAuth answers from. */
 async function refreshAccess(): Promise<void> {
   // Reading the links also remembers every app's level from the labels (appLinks)
-  lastLive = await refreshRunningLinks()
+  lastLive = await refreshRunningLinks({}, lastLive)
   rebuildAccessIndex()
 }
 

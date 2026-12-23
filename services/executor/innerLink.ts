@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import fs from 'node:fs'
 import net from 'node:net'
 import { pipeline, Transform, type Duplex, type Readable } from 'node:stream'
 import { text } from 'node:stream/consumers'
@@ -46,6 +47,12 @@ function errorOf(name: string, line: Exclude<FirstLine, { ok: true }>): Error {
   return line.status ? new ExecutorError(line.status, line.error) : new ReaderSaid(line.error)
 }
 
+/** The reader makes it itself: only a socket is dialled, and nothing it could have put there in its place */
+function isSocket(path: string): boolean {
+  if (process.platform === 'win32') return true
+  try { return fs.lstatSync(path).isSocket() } catch { return false }
+}
+
 /** args has the sandbox's name. The answer's first line was "ok"; the rest are bytes the executor hands on and never parses */
 export function askInner(op: InnerOp, args: { name: string; [arg: string]: unknown }, o: { signal?: AbortSignal } = {}): Promise<Duplex> {
   const { name, ...more } = args, { signal } = o
@@ -55,7 +62,7 @@ export function askInner(op: InnerOp, args: { name: string; [arg: string]: unkno
     if (!known && !hasDocker(name)) throw new Error(NO_DOCKER)
     const question = JSON.stringify({ op, name, owner: known ? '' : ownerOfSandbox(name) ?? '', keys: known ? null : keysOf(name), args: more })
     const path = process.env.P9M_INNER_SOCKET
-    if (!path) throw new InnerError('no reader', name)
+    if (!path || !isSocket(path)) throw new InnerError('no reader', name)
 
     const s = net.connect({ path })
     let got = Buffer.alloc(0), open = false

@@ -81,9 +81,9 @@ has() { grep -q -- "$2" <<<"$1"; }
 # A shell command in the web's container; its output and its exit code
 inweb() { docker compose exec -T p9m sh -c "$1" 2>&1; }
 # The calls on the executor's socket, or for login:<operation> the login service's, from the web's container. On stdin:
-# ADMIN_TOKEN, a proof caught earlier, a user's session, their token for one sandbox, the admin's signed SSH keys; then a
+# ADMIN_TOKEN, a proof caught earlier, a user's session, the admin's, the user's token for one sandbox, the admin's signed SSH keys; then a
 # call a line, its fields apart by tabs: who, what is expected (statuses, then : and a part of the answer), the operation,
-# its arguments, in words. who: admin, user, scoped (with a proof of now, as a request of theirs gets one), none, claimed
+# its arguments, in words. who: admin (by ADMIN_TOKEN), browser (the admin, signed in), user, scoped (with a proof of now, as a request of theirs gets one), none, claimed
 # (the call says it is the admin, as before 0.26.0), forged (the admin's proof, its signature changed), changed (the user's,
 # saying it is the admin's), keys (the signed SSH keys as a proof), caught, or system:<task>
 cat > "$work/calls.js" <<'EOF'
@@ -102,7 +102,7 @@ const ask = (socketPath, path, headers, body) => new Promise(done => {
 })
 let text = ''
 process.stdin.on('data', c => { text += c }).on('end', async () => {
-  const [token, caught, session, scoped, keys, ...calls] = text.split('\n')
+  const [token, caught, session, adminSession, scoped, keys, ...calls] = text.split('\n')
   const LOGIN = '/run/p9m-login/login.sock'
   const proof = async of => JSON.parse((await ask(LOGIN, '/v1/prove', {}, JSON.stringify(of))).text).proof
   const admin = () => proof({ authorization: `Bearer ${token}` })
@@ -112,14 +112,14 @@ process.stdin.on('data', c => { text += c }).on('end', async () => {
   let n = Number(first)
   for (const line of calls.filter(Boolean)) {
     const [who, want, op, args, what] = line.split('\t')
-    const p = who === 'admin' ? await admin() : who === 'user' ? await user() : who === 'scoped' ? await proof({ authorization: `Bearer ${scoped}` })
+    const p = who === 'admin' ? await admin() : who === 'browser' ? await proof({ session: adminSession }) : who === 'user' ? await user() : who === 'scoped' ? await proof({ authorization: `Bearer ${scoped}` })
       : who === 'forged' ? other(await admin()) : who === 'changed' ? asAdmin(await user()) : who === 'keys' ? keys : who === 'caught' ? caught : null
     const by = p !== null ? { 'x-p9m-proof': p }
       : who === 'claimed' ? { 'x-p9m-principal': JSON.stringify({ sub: 'admin', role: 'admin', via: 'admin-token' }) }
       : who === 'none' ? {}
       : { 'x-p9m-principal': JSON.stringify({ sub: 'system', role: 'system', via: 'system', task: who.slice('system:'.length) }) }
     const id = `${run}-${++n}`
-    const shell = op === 'sandbox.shell'
+    const shell = op === 'sandbox.shell' || op === 'inner.shell'
     const login = op.startsWith('login:')
     const r = login ? await ask(LOGIN, `/v1/${op.slice(6)}`, {}, p === null ? args : JSON.stringify({ ...JSON.parse(args), proof: p }))
       : await ask('/run/p9m-executor/executor.sock', `/v1/${op}`, { ...by, 'x-p9m-request': id, ...(shell ? { connection: 'Upgrade', upgrade: 'p9m-shell', 'x-p9m-args': args } : {}) }, shell ? undefined : args)
@@ -128,12 +128,12 @@ process.stdin.on('data', c => { text += c }).on('end', async () => {
     let said = r.text
     try { said = JSON.parse(r.text).message ?? r.text } catch { /* as it is */ }
     // Not looked for in the executor's log: a call of nobody's, whose events are limited there
-    const logged = !login && ['admin', 'user', 'scoped'].includes(who) || (who.startsWith('system:') && r.status !== 400)
+    const logged = !login && ['admin', 'browser', 'user', 'scoped'].includes(who) || (who.startsWith('system:') && r.status !== 400)
     console.log([right ? 'ok' : 'BAD', logged && r.status >= 400 ? id : '-', r.text.includes('"ExecutorError"') ? 'rule' : '-', what, `${r.status} ${said.replace(/\s+/g, ' ').slice(0, 300)}`].join('\t'))
   }
 })
 EOF
-n=0; caught='' session='' scoped='' owner_keys=''
+n=0; caught='' session='' admin_session='' scoped='' owner_keys=''
 REFUSED_IDS=() RULE_IDS=()
 # line <who> <expected> <operation> <arguments> <in words>: a call for the next `calls`
 line() { printf '%s\t%s\t%s\t%s\t%s\n' "$@" >> "$work/calls"; }
@@ -141,7 +141,7 @@ line() { printf '%s\t%s\t%s\t%s\t%s\n' "$@" >> "$work/calls"; }
 calls() {
   local out ok rid rule what answer count
   count=$(wc -l < "$work/calls")
-  out=$({ printf '%s\n' "$P9M_TOKEN" "$caught" "$session" "$scoped" "$owner_keys"; cat "$work/calls"; } | docker compose exec -T p9m node -e "$(cat "$work/calls.js")" "$RUN" "$n" 2>&1) || fail "the calls from the web's container: $out"
+  out=$({ printf '%s\n' "$P9M_TOKEN" "$caught" "$session" "$admin_session" "$scoped" "$owner_keys"; cat "$work/calls"; } | docker compose exec -T p9m node -e "$(cat "$work/calls.js")" "$RUN" "$n" 2>&1) || fail "the calls from the web's container: $out"
   n=$((n + count))
   [ "$(grep -cE $'^(ok|BAD)\t' <<<"$out")" = "$count" ] || fail "$1: not every call was answered: $(tail -5 <<<"$out")"
   while IFS=$'\t' read -r ok rid rule what answer; do
@@ -328,25 +328,33 @@ key=$(cat "$work/id.pub")
 # The admin's own SSH keys as the login service signs them, for a minute: what a create has to come with
 sign_keys() { owner_keys=$(prove sshKeys.signed <<<'{"owner":"admin"}' | jq -r .); [ "${#owner_keys}" -gt 90 ] || fail "no signed list of the admin's SSH keys from the login service"; }
 sign_keys
-# A user's browser session and their token for one of their sandboxes. The session is made here, with this test's
-# SESSION_SECRET: the stack has no provider to sign them in
+# A user's browser session, the admin's, and the user's token for one of their sandboxes. The sessions are made here, with
+# this test's SESSION_SECRET: the stack has no provider to sign them in
 b64() { base64 -w0 | tr '+/' '-_' | tr -d '='; }
 at=$(date +%s)
-session=$(jq -ncj --arg s "$USER_MAIL" --arg i "$(hex 16)" --argjson t "$at" '{sub: $s, role: "user", exp: ($t + 3600), seen: $t, id: $i, iat: ($t * 1000)}' | b64)
-session="$session.$(printf '%s' "$session" | openssl dgst -sha256 -hmac "$SECRET" -binary | b64)"
+session_of() {
+  local s
+  s=$(jq -ncj --arg s "$1" --arg r "$2" --arg i "$(hex 16)" --argjson t "$at" '{sub: $s, role: $r, exp: ($t + 3600), seen: $t, id: $i, iat: ($t * 1000)}' | b64)
+  printf '%s.%s' "$s" "$(printf '%s' "$s" | openssl dgst -sha256 -hmac "$SECRET" -binary | b64)"
+}
+session=$(session_of "$USER_MAIL" user)
+admin_session=$(session_of admin admin)
 admin_proof=$(jq -nc --arg t "$P9M_TOKEN" '{authorization: ("Bearer " + $t)}' | prove prove | jq -r .proof)
 scoped=$(jq -nc --arg p "$admin_proof" --arg s "$AWAKE" --arg o "$USER_MAIL" '{proof: $p, name: "break-in-scoped", expiresIn: "30d", sandbox: $s, owner: $o}' | prove tokens.create | jq -r .token)
 [[ "$scoped" == p9m_* ]] || fail "no token for $AWAKE with the admin's proof"
 create() { jq -nc --arg n "$1" --arg r "$2" --arg k "$owner_keys" '{rawName: $n, innerStack: false, owner: "admin", ownerKeys: $k, runtime: $r}'; }
 on() { jq -nc --arg n "$1" --argjson more "${2:-{\}}" '{name: $n} + $more'; }
 SHELL_ARGS=$(on "$FULL" '{"cols":80,"rows":24}')
+INNER_SHELL_ARGS=$(on "$FULL" '{"container":"http-echo","cols":80,"rows":24}')
 READ_ARGS=$(on "$FULL" '{"path":"/root/break-in.txt"}')
 KEY_ARGS=$(jq -nc --arg n "$FULL" --arg k "$key" --arg o "$owner_keys" '{name: $n, key: $k, ownerKeys: $o}')
 REMOVE_ARGS=$(on "$FULL" '{"archive":false}')
 # The same calls with a proof: it is the proof that the others lack
-line admin 101 sandbox.shell "$SHELL_ARGS" "the admin's shell, with a proof"
+line browser 101 sandbox.shell "$SHELL_ARGS" "the admin's shell, with a proof of their browser session"
+line admin "403:only from a browser session" sandbox.shell "$SHELL_ARGS" "the admin's shell, with a proof of ADMIN_TOKEN"
+line admin "403:only from a browser session" inner.shell "$INNER_SHELL_ARGS" "a shell in a container of the sandbox, with a proof of ADMIN_TOKEN"
 line admin 200 files.readText "$READ_ARGS" "the admin reads a file, with a proof"
-calls "with a proof the admin gets a shell and a file"
+calls "with a proof the admin gets a file, and signed in with a browser a shell"
 before=$(docker inspect --format '{{.Id}} {{.State.StartedAt}}' "$FULL")
 for who in "none|missing|no proof" "claimed|missing|a call that says it is the admin" "forged|signature|a proof with another signature"; do
   IFS='|' read -r by why words <<<"$who"

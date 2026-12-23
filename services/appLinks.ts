@@ -155,6 +155,9 @@ const RETRY_MS = 2000
 /** Its last read failed for want of the web's own connection (innerCarrier.ts), or of p9m-inner itself: no sandbox can be read then */
 export const carrierAway = (name: string): boolean => ['no web', 'no reader'].includes(String(unreachable.get(name)?.why))
 
+/** Its last read failed: that it has no links now says nothing of its apps */
+export const linksUnread = (name: string): boolean => unreachable.has(name)
+
 /** A running sandbox's app links: what frps serves (or `seen`), only for ports published on all interfaces.
  * Cached 10 s (the UI polls every 5 s); frps or the inner Docker not answering shows no link (closed).
  * The links found are remembered (rememberedApps): a sleeping sandbox shows the apps it last ran. */

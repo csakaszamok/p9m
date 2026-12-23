@@ -1,6 +1,8 @@
 import type { ContainerRow, Shown, VolumeRow } from '../innerTypes'
 import { VOLUMES_DIR, volumeOf } from '../volumePath'
+import { InnerError } from './carry'
 import { innerDocker } from './docker'
+import { Held } from './ledger'
 import type { Asked } from './wire'
 
 /**
@@ -22,8 +24,8 @@ type Cut = (what: string) => void
 const none: Cut = () => {}
 const listOf = (v: unknown): unknown[] => Array.isArray(v) ? v : []
 const recordOf = (v: unknown): Fields => v && typeof v === 'object' ? v as Fields : {}
-/** Its end says that it was cut. What is no text: empty */
-const text = (v: unknown, max: number): string => typeof v !== 'string' ? '' : v.length <= max ? v : `${v.slice(0, max - 1)}…`
+/** Its end says that it was cut, and nothing of the long one is kept. What is no text: empty */
+const text = (v: unknown, max: number): string => typeof v !== 'string' ? '' : v.length <= max ? v : Buffer.from(`${v.slice(0, max - 1)}…`).toString()
 const label = (labels: unknown, key: string): string | null => {
   const v = recordOf(labels)[`com.docker.compose.${key}`]
   return typeof v === 'string' ? text(v, NAME_MAX) : null
@@ -70,46 +72,60 @@ export function containerRows(containers: unknown[], cut: Cut = none): Container
     .sort((a, b) => Number(b.state === 'running') - Number(a.state === 'running') || byProject(a, b))
 }
 
-/** The volume mounts of all containers, with whose each is */
-function mountsIn(containers: unknown[], over: () => void): Array<{ c: Fields; volume: string; at: unknown }> {
-  const out: Array<{ c: Fields; volume: string; at: unknown }> = []
+type Used = VolumeRow['containers'][number]
+/** A volume mount of a container, with whose it is */
+interface Mount { volume: string; by: Used }
+type Local = Omit<VolumeRow, 'containers'>
+
+/** The volume mounts of all containers, as they are shown */
+function mountsIn(containers: unknown[], cut: Cut): Mount[] {
+  notTooMany(containers, 'containers')
+  const out: Mount[] = []
   let seen = 0
   for (const v of containers) {
     const c = recordOf(v)
+    let of: Omit<Used, 'mount'> | undefined
     for (const w of listOf(c.Mounts)) {
-      if (++seen > ENTRIES_MAX) { over(); return out }
+      if (++seen > ENTRIES_MAX) { cut('mounts'); return out }
       const m = recordOf(w)
-      if (m.Type === 'volume' && typeof m.Name === 'string' && m.Name.length <= NAME_MAX) out.push({ c, volume: m.Name, at: m.Destination })
+      if (m.Type !== 'volume' || typeof m.Name !== 'string' || m.Name.length > NAME_MAX) continue
+      of ??= { name: nameOf(c), service: label(c.Labels, 'service'), running: isRunning(c) }
+      out.push({ volume: m.Name, by: { ...of, mount: text(m.Destination, MOUNT_MAX) } })
     }
   }
   return out
 }
 
-/** The local volumes (another driver keeps its files elsewhere), each with the containers that mount it. */
-export function volumeRows(volumes: unknown[], containers: unknown[], cut: Cut = none): VolumeRow[] {
+/** The local volumes: another driver keeps its files elsewhere */
+function localIn(volumes: unknown[]): Local[] {
   notTooMany(volumes, 'volumes')
-  notTooMany(containers, 'containers')
-  const mounts = mountsIn(containers, () => cut('mounts'))
-  const used = new Set(mounts.map(m => m.volume))
-  const local = volumes.flatMap(w => {
+  return volumes.flatMap(w => {
     const { Name: name, Driver, Labels } = recordOf(w)
     if (Driver !== 'local' || typeof name !== 'string' || name.length > NAME_MAX) return []
     const path = `${VOLUMES_DIR}/${name}/_data`
     // The whole name is one folder's: with a slash in it, it would be a path of the sandbox's choice
     return volumeOf(path)?.name === name ? [{ name, path, project: label(Labels, 'project') }] : []
   })
+}
+
+/** Each with the containers that mount it */
+function rowsOf(local: Local[], mounts: Mount[], cut: Cut): VolumeRow[] {
+  const used = new Set(mounts.map(m => m.volume))
   // By name: one that is listed many times would have all its containers as many times
   const rows = new Map<string, VolumeRow>()
   for (const v of firstOf(local, VOLUMES_MAX, v => v.project !== null || used.has(v.name), () => cut('volumes'))) rows.set(v.name, { ...v, containers: [] })
   let users = 0
-  for (const { c, volume, at } of mounts) {
+  for (const { volume, by } of mounts) {
     const row = rows.get(volume)
     if (!row) continue
     if (++users > USERS_MAX) { cut('mounts'); break }
-    row.containers.push({ name: nameOf(c), service: label(c.Labels, 'service'), running: isRunning(c), mount: text(at, MOUNT_MAX) })
+    row.containers.push(by)
   }
   return [...rows.values()].sort(byProject)
 }
+
+/** The local volumes, each with the containers that mount it. cut: told what there was too much of */
+export const volumeRows = (volumes: unknown[], containers: unknown[], cut: Cut = none): VolumeRow[] => rowsOf(localIn(volumes), mountsIn(containers, cut), cut)
 
 /** A refusal without its words, which are the sandbox's */
 function told(name: string, err: unknown): unknown {
@@ -154,22 +170,29 @@ export const containersOf = (asked: Asked): Promise<Shown<ContainerRow>> => shar
   return shown(rows, cut)
 })
 
+/** What rows take in memory, about: their texts, and what each object and text has beside that */
+const sizeOf = (rows: object[]): number => rows.length * 400 + 2 * JSON.stringify(rows).length
+
 export const volumesOf = (asked: Asked): Promise<Shown<VolumeRow>> => shared(`volumes ${asked.name}`, async () => {
-  const { name } = asked
-  let answer: unknown, list: unknown
+  const { name } = asked, cut = new Set<string>(), left = (what: string) => { cut.add(what) }
+  let tooMuch!: (err: Error) => void
+  const ended = new Promise<never>((_, reject) => { tooMuch = reject })
+  const held = new Held(asked, () => tooMuch(new InnerError('full', name)))
+  // The one that is there first waits for the other, which may take its time: only what is shown of it is kept
+  const kept = <T extends object>(rows: T[]): T[] => { held.count(sizeOf(rows)); return rows }
+  const local = async (): Promise<Local[]> => {
+    const answer: unknown = await innerDocker(asked).listVolumes()
+    // Docker says null when there are none; what is no JSON comes as a buffer (limits.ts)
+    const isObject = !!answer && typeof answer === 'object' && !Array.isArray(answer) && !Buffer.isBuffer(answer)
+    const volumes = isObject ? (answer as { Volumes?: unknown }).Volumes ?? [] : null
+    if (!Array.isArray(volumes)) throw new Error(`Docker in ${name} answered with no list of volumes`)
+    return kept(localIn(volumes))
+  }
+  const mounts = async (): Promise<Mount[]> => kept(mountsIn(containersIn(name, await innerDocker(asked).listContainers({ all: true })), left))
   try {
-    [answer, list] = await Promise.all([
-      innerDocker(asked).listVolumes(),
-      innerDocker(asked).listContainers({ all: true }),
-    ])
-  } catch (err) { throw told(name, err) }
-  const containers = containersIn(name, list)
-  // Docker says null when there are none; what is no JSON comes as a buffer (limits.ts)
-  const isObject = !!answer && typeof answer === 'object' && !Array.isArray(answer) && !Buffer.isBuffer(answer)
-  const volumes = isObject ? (answer as { Volumes?: unknown }).Volumes ?? [] : null
-  if (!Array.isArray(volumes)) throw new Error(`Docker in ${name} answered with no list of volumes`)
-  const cut = new Set<string>()
-  const rows = volumeRows(volumes, containers, what => cut.add(what))
-  say(name, cut)
-  return shown(rows, cut)
+    const [volumes, by] = await Promise.race([Promise.all([local(), mounts()]), ended])
+    const rows = rowsOf(volumes, by, left)
+    say(name, cut)
+    return shown(rows, cut)
+  } catch (err) { throw told(name, err) } finally { held.close() }
 })

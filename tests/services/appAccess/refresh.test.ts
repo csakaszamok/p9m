@@ -6,6 +6,7 @@ vi.mock('../../../services/appLinks', () => ({
   appLinks: vi.fn(async (n: string) => { calls.push(`read ${n}`); return [] }),
   forgetAppLinks: vi.fn((n: string) => { calls.push(`forget ${n}`) }),
   carrierAway: () => false,
+  linksUnread: () => false,
   rememberedApps: vi.fn(() => null),
   rememberedAccess: vi.fn(() => null),
   freshAccess: vi.fn(async () => null),

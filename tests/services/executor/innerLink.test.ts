@@ -110,6 +110,33 @@ describe("the executor's way to the reader", { timeout: 20_000 }, () => {
     await expect(text(many.body)).rejects.toMatchObject({ why: 'too long' })
   })
 
+  it('logs with a line that never ends: the web gives up at 64 KiB of it, and the connection ends; the longest honest line comes through', async () => {
+    const line = JSON.stringify({ container: 'c'.repeat(255), stream: 'out', line: '\u0000'.repeat(8192), t: '2026-10-02T09:00:01Z' })
+    let sent = 0, cut = false
+    await fakeReader(s => {
+      s.write(OK); s.write(`${line}\n`)
+      const more = () => { while (!s.destroyed && s.write(Buffer.alloc(64 * 1024, 'x'))) sent += 64 * 1024 }
+      s.on('drain', more).on('close', () => { cut = true }); more()
+    })
+    const { exec } = await executor()
+    const got: unknown[] = []
+    await expect((async () => { for await (const e of await exec.logs(ANN, 'p9m-shop', { tail: 1, follow: true }, new AbortController().signal)) got.push(e) })()).rejects.toThrow('a line of the logs without an end')
+    expect(got).toEqual([JSON.parse(line)])
+    await vi.waitFor(() => expect(cut).toBe(true))
+    expect(sent).toBeLessThan(4 * 1024 * 1024)
+  })
+
+  it.skipIf(process.platform === 'win32')('only a socket is dialled: no link, file or folder in its place', async () => {
+    const { at, asked } = await fakeReader(s => { s.end(OK) }), other = `${at}-other`
+    closers.push(() => { fs.rmSync(other, { recursive: true, force: true }) })
+    vi.stubEnv('P9M_INNER_SOCKET', other)
+    fs.symlinkSync(at, other)
+    expect(await why(askInner('apps', { name: 'p9m-shop' }))).toBe('no reader')
+    fs.rmSync(other); fs.writeFileSync(other, '')
+    expect(await why(askInner('apps', { name: 'p9m-shop' }))).toBe('no reader')
+    expect(asked).toEqual([])
+  })
+
   it('no proof, another user\'s sandbox, no Docker in it: the reader is not asked', async () => {
     const { asked } = await fakeReader(s => { s.end(OK) })
     sandbox('p9m-vm', false)

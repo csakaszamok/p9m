@@ -49,6 +49,15 @@ describe('check-host.sh: a docker-compose.yml from an older release', () => {
   it('no Purgatorium here: not a word', () => { expect(ofServices({})).toBe('') })
 })
 
+describe('check-host.sh: a kernel without CPU quotas', () => {
+  const quota = (says: string) => {
+    const part = /^ {2}# p9m-inner has "cpus"[^]*?^ {2}fi\n/m.exec(script)![0]
+    return execFileSync('bash', ['-c', `set -uo pipefail\nfail() { printf '%s' "$1"; }\ndocker() { ${says}; }\n${part}`], { encoding: 'utf8' })
+  }
+  it('named, since p9m-inner cannot be made there', () => { expect(quota('echo false')).toContain('CONFIG_CFS_BANDWIDTH') })
+  it('one that has them, or a Docker that does not say: nothing', () => { expect([quota('echo true'), quota('return 1')]).toEqual(['', '']) })
+})
+
 describe('check-host.sh: WEB_USER as docker compose reads it', () => {
   it.each(['', 'WEB_USER=', 'WEB_USER=10001:10001', 'WEB_USER=10001:10001 # the web', 'WEB_USER="10001:10001" # the web', "WEB_USER='10001:10001'", 'WEB_USER=  10001:10001  ', 'WEB_USER=10001:10001\r', 'WEB_USER=""'])('%j: nothing to say', line => {
     expect(said(line)).toBe('')

@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { Flat } from '../../services/flat'
 import { lineSplitter, splitTimestamp, serviceOf, timeKey, truncate, MAX_LINE } from '../../services/logLines'
 
 // Docker's log frame: 1 byte stream (1 stdout, 2 stderr), 3 zero bytes, 4 bytes big-endian length, payload
@@ -75,6 +76,22 @@ describe('lineSplitter, bytes no Docker sends', () => {
       s.push(all.subarray(0, at)); s.push(all.subarray(at)); s.end()
       expect(got.map(g => g[1].length), String(at)).toEqual([line.length + 40])
     }
+  })
+  it('a line without an end takes no more than some of its characters, whatever its bytes are', () => {
+    for (const byte of [0x78, 0x80, 0xff]) {
+      let held = 0, most = 0
+      const s = lineSplitter(false, () => {}, () => new Flat(n => { held += n; most = Math.max(most, held) }))
+      for (let i = 0; i < 100_000; i++) s.push(frame(1, Buffer.of(byte)))
+      expect(most, String(byte)).toBeLessThan(200_000)
+      s.end()
+      expect(held).toBe(0)
+    }
+  })
+  it('a line that is let go is cut between two characters', () => {
+    const { got, s } = collect(false), text = 'é'.repeat(20_000), bytes = Buffer.from(text)
+    s.push(frame(1, bytes.subarray(0, 35_001))); s.push(frame(1, bytes.subarray(35_001))); s.push(frame(1, '\n'))
+    expect(got.map(g => g[1]).join('')).toBe(text)
+    expect(got.length).toBe(2)
   })
   it('empty frames, and a carriage return cut off from its line end', () => {
     const { got, s } = collect(false)

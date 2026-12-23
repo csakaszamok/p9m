@@ -1,9 +1,11 @@
 import type { Readable } from 'node:stream'
 import type { LogEvent } from '../innerTypes'
-import { lineSplitter, serviceOf, splitTimestamp, timeKey, truncate } from '../logLines'
+import type { Flat } from '../flat'
+import { lineSplitter, MAX_LINE, serviceOf, splitTimestamp, timeKey, truncate } from '../logLines'
 import { InnerError } from './carry'
 import { innerDocker, innerStream } from './docker'
 import { hold, inTurn } from './gate'
+import { Held, uncounted, type Counts } from './ledger'
 import { TooMany, type Asked } from './wire'
 
 /**
@@ -25,10 +27,8 @@ export const VIEWERS_MAX = 5, STREAMS_MAX = 100
 /** The logs open for all sandboxes: half the connections there are, so that they take none from the rounds over the apps; and for those of one owner */
 const STREAMS_IN_ALL = 1000
 export const STREAMS_OF_OWNER = 300
-/** What waits for the web, about in bytes. Past the first nothing more is read of its containers, for so long at most; past the second, or then, the viewer is ended */
+/** What waits for the web, in bytes as they lie in memory (ledger.ts, where all of it is entered). Past the first nothing more is read of its containers, for so long at most; past the second, or then, the viewer is ended */
 const BEHIND = 1024 * 1024, BEHIND_MS = 5_000, MAX_QUEUED = 4 * 1024 * 1024
-/** What waits for all viewers. Past it the one with the most is ended */
-const QUEUED_IN_ALL = 128 * 1024 * 1024
 const ENTRIES_MAX = 20_000, NAME_MAX = 255
 /** Told in one turn. An empty line is one byte, and as much work as any */
 export const LINES_IN_TURN = 1000
@@ -81,6 +81,11 @@ export function innerLogSource(asked: Asked, container?: string): LogSource {
   }
 }
 
+/** A text of its own: one cut out of a longer one keeps all of that in memory */
+const own = (text: string): string => Buffer.from(text).toString()
+/** What an event takes: its text, two bytes for each character when one is not Latin, its time, and what an object and its strings have beside that */
+const sizeOf = (e: LogEvent): number => 'line' in e ? 300 + e.line.length * (/[^\x00-\xff]/.test(e.line) ? 2 : 1) : 300
+
 const after = (ms: number) => new Promise<void>(r => { setTimeout(r, ms) })
 
 /** The first piece of c, of no more lines than one turn is for */
@@ -110,13 +115,15 @@ export interface FollowOptions {
   /** Runs work later, when it is this sandbox's turn */
   turn?: (work: () => void) => void
   lastMs?: number
+  /** Where all that waits here is entered */
+  counts?: Counts
 }
 
 /** Tells emit what every container writes. Ends (done) on stop(), when the sandbox cannot be reached or, not followed, when all is told */
 export function followLogs(source: LogSource, emit: (e: LogEvent) => void, o: FollowOptions) {
-  const now = o.now ?? Date.now, place = o.place ?? (() => () => {}), turn = o.turn ?? ((work: () => void) => { setImmediate(work) })
+  const now = o.now ?? Date.now, place = o.place ?? (() => () => {}), turn = o.turn ?? ((work: () => void) => { setImmediate(work) }), counts = o.counts ?? uncounted
   /** rest: read, and not told yet. leaving: its container ended, and this is how long its last lines are waited for */
-  interface Known { name: string; stream?: Readable; open: boolean; lastT?: string; broke: number; notBefore: number; rest: Buffer[]; held: boolean; leaving?: ReturnType<typeof setTimeout> }
+  interface Known { name: string; stream?: Readable; open: boolean; lastT?: string; broke: number; notBefore: number; rest: Flat; held: boolean; forget?: () => void; leaving?: ReturnType<typeof setTimeout> }
   const known = new Map<string, Known>()
   const over = new AbortController()
   let stopped = false, busy = false, listed = false, behind = false
@@ -136,13 +143,17 @@ export function followLogs(source: LogSource, emit: (e: LogEvent) => void, o: Fo
     clearTimeout(settleTimer)
     const lines = (settling ?? []).map(l => ({ l, key: timeKey(l.t) }))
     settling = null
+    counts.count(-settlingSize)
+    settlingSize = 0
     lines.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
     for (const { l } of lines) out(l)
   }
   const line = (l: Line) => {
     if (!settling) return out(l)
     settling.push(l)
-    settlingSize += l.line.length + 100
+    const size = sizeOf(l)
+    settlingSize += size
+    counts.count(size)
     if (settlingSize > BEHIND) settle()
   }
 
@@ -191,24 +202,26 @@ export function followLogs(source: LogSource, emit: (e: LogEvent) => void, o: Fo
     pace(k)
     const from = now()
     let split: ReturnType<typeof lineSplitter> | undefined
-    let gone = false, whole = false, telling = false
+    let gone = false, whole = false, telling = false, joining = false
     const mine = () => !stopped && known.get(id) === k
+    k.forget = () => { k.rest.drop(); split?.drop() }
 
     /** One turn's worth of what was read, and the rest in the turns after */
     const tell = (): void => {
       if (!mine()) return
-      const c = k.rest[0]
-      if (c) {
-        const piece = firstLines(c)
-        if (piece.length < c.length) k.rest[0] = c.subarray(piece.length); else k.rest.shift()
+      if (k.rest.length) {
+        const piece = firstLines(k.rest.peek())
         // Each line begins with its time, a frame with a number up to 3: so a container with a terminal, which has no frames, is told apart
         split ??= lineSplitter(piece[0] > 3, (stream, raw) => {
           const { t, text } = splitTimestamp(raw)
           k.lastT = t
-          line({ container: k.name, stream, line: truncate(text), t })
-        })
+          line(text.length > MAX_LINE ? { container: k.name, stream, line: own(truncate(text)), t: own(t) } : { container: k.name, stream, line: text, t })
+        }, () => counts.flat())
+        const log = split.push(piece)
+        if (k.lastT) k.lastT = own(k.lastT)
         // What is no log is not read to its end
-        if (!split.push(piece)) { k.rest = []; s.destroy() }
+        k.rest.drop(log ? piece.length : undefined)
+        if (!log) s.destroy()
       }
       telling = k.rest.length > 0
       pace(k)
@@ -218,14 +231,15 @@ export function followLogs(source: LogSource, emit: (e: LogEvent) => void, o: Fo
       if (k.leaving) left(id, k); else closed(k, now() - from, whole || o.follow ? undefined : 'broken off')
     }
     // One slice may have come in hundreds of pieces: told together, still in the same turn (gate.ts)
-    let got: Buffer[] = []
     const join = (): void => {
-      if (!got.length) return
-      k.rest.push(got.length === 1 ? got[0] : Buffer.concat(got))
-      got = []
-      if (!telling) tell()
+      joining = false
+      if (k.rest.length && !telling) tell()
     }
-    s.on('data', (c: Buffer) => { if (got.push(c) === 1) process.nextTick(join) })
+    s.on('data', (c: Buffer) => {
+      if (!mine()) return
+      k.rest.add(c)
+      if (!joining) { joining = true; process.nextTick(join) }
+    })
     const end = (all: boolean): void => {
       if (gone) return
       join()
@@ -246,6 +260,7 @@ export function followLogs(source: LogSource, emit: (e: LogEvent) => void, o: Fo
     if (known.get(id) !== k) return
     known.delete(id)
     k.stream?.destroy()
+    k.forget?.()
     // Not before its lines
     if (settling) settle()
     out({ container: k.name, note: 'stopped' })
@@ -283,7 +298,7 @@ export function followLogs(source: LogSource, emit: (e: LogEvent) => void, o: Fo
         if (k && (k.open || now() < k.notBefore)) continue
         const free = place()
         if (!free) { more++; continue }
-        if (!k) known.set(c.id, k = { name: c.name, open: false, broke: 0, notBefore: 0, rest: [], held: false })
+        if (!k) known.set(c.id, k = { name: c.name, open: false, broke: 0, notBefore: 0, rest: counts.flat(), held: false })
         // Not waited for: one that does not answer holds up neither the others nor the next list
         const opening = open(c.id, k, free)
         if (beginning) first.push(opening)
@@ -308,6 +323,8 @@ export function followLogs(source: LogSource, emit: (e: LogEvent) => void, o: Fo
     clearInterval(timer)
     clearTimeout(settleTimer)
     settling = null
+    counts.count(-settlingSize)
+    settlingSize = 0
     over.abort()
     for (const k of known.values()) { clearTimeout(k.leaving); k.stream?.destroy() }
     known.clear()
@@ -368,19 +385,6 @@ async function viewerPlace(name: string, signal: AbortSignal): Promise<() => voi
   throw new TooMany('logs: too many viewers for this sandbox')
 }
 
-/** What waits for each viewer, and in all */
-interface Queue { size: number; end(): void }
-const queues = new Set<Queue>()
-let queued = 0
-function add(q: Queue, size: number): void {
-  q.size += size
-  queued += size
-  if (queued <= QUEUED_IN_ALL) return
-  let most = q
-  for (const other of queues) if (other.size > most.size) most = other
-  most.end()
-}
-
 /** Until signal, or without follow until all is told. A viewer that does not read is ended with an error */
 export async function logsOf(asked: Asked, o: LogOptions, signal: AbortSignal, make: typeof innerLogSource = innerLogSource): Promise<AsyncIterable<LogEvent>> {
   const { name } = asked
@@ -388,41 +392,39 @@ export async function logsOf(asked: Asked, o: LogOptions, signal: AbortSignal, m
   let source: LogSource
   try { source = make(asked, o.container) } catch (err) { free(); throw err }
 
-  let events: LogEvent[] = [], full = false, over = false
+  /** some: being given to the viewer */
+  let events: LogEvent[] = [], some: LogEvent[] = [], full = false, over = false
   let wake = () => {}
   let late: ReturnType<typeof setTimeout> | undefined
-  // As an object each has some hundred bytes beside its text
-  const sizeOf = (e: LogEvent) => 'line' in e ? e.line.length + e.container.length + 200 : 200
-  const queue: Queue = {
-    size: 0,
-    end() {
-      full = true
-      events = []
-      queued -= queue.size
-      queue.size = 0
-      follow.stop()
-    },
+  let size = 0
+  const count = (more: number) => { size += more; held.count(more) }
+  /** It holds too much, or its viewer reads too slowly */
+  const end = () => {
+    full = true
+    events = some = []
+    follow.stop()
+    held.close()
+    wake()
   }
-  queues.add(queue)
+  const held = new Held(asked, end)
   const follow = followLogs(source, e => {
+    if (full) return
     events.push(e)
-    add(queue, sizeOf(e))
-    if (queue.size > MAX_QUEUED) queue.end()
-    else if (queue.size > BEHIND && !late) {
-      late = setTimeout(() => queue.end(), BEHIND_MS)
+    count(sizeOf(e))
+    if (size > MAX_QUEUED) end()
+    else if (size > BEHIND && !late) {
+      late = setTimeout(end, BEHIND_MS)
       follow.wait(true)
     }
     wake()
   }, {
-    tail: o.tail, follow: o.follow, place: () => streamPlace(asked), turn: work => inTurn(name, work),
+    tail: o.tail, follow: o.follow, place: () => streamPlace(asked), turn: work => inTurn(asked, work), counts: held,
   })
   /** Nobody reads any more */
   const leave = () => {
     follow.stop()
-    events = []
-    queued -= queue.size
-    queue.size = 0
-    queues.delete(queue)
+    events = some = []
+    held.close()
   }
   signal.addEventListener('abort', leave, { once: true })
   if (signal.aborted) leave()
@@ -436,12 +438,12 @@ export async function logsOf(asked: Asked, o: LogOptions, signal: AbortSignal, m
   async function* read(): AsyncGenerator<LogEvent> {
     try {
       for (;;) {
-        const some = events
+        some = events.reverse()
         events = []
-        for (const e of some) {
-          if (full || signal.aborted) break
-          add(queue, -sizeOf(e))
-          if (late && queue.size <= BEHIND) {
+        // Out of the list before it is given: what waits for a slow viewer is not kept twice
+        for (let e = some.pop(); e && !signal.aborted; e = some.pop()) {
+          count(-sizeOf(e))
+          if (late && size <= BEHIND) {
             clearTimeout(late)
             late = undefined
             follow.wait(false)

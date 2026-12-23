@@ -10,6 +10,7 @@ import tls from 'node:tls'
 import { createCarry, InnerError, PER_SANDBOX } from '../../../services/inner/carry'
 import * as inner from '../../../services/inner/docker'
 import { dropPool, setDial } from '../../../services/inner/docker'
+import { inTurn } from '../../../services/inner/gate'
 import { ANSWER_MAX, ERROR_MAX } from '../../../services/inner/limits'
 import { rotateDockerKeys } from '../../../services/executor/dockerKeys'
 import { forgetSandboxDir } from '../../../services/sandboxPaths'
@@ -309,6 +310,30 @@ describe("the reader's client of a sandbox's Docker", { timeout: 20_000 }, () =>
     await allFree('p9m-a')
     expect(await innerDocker('p9m-a').listContainers()).toEqual([{ Id: 'abc' }])
   })
+
+  it('its keys go with its last connection, also those of a question that comes after it was dropped', async () => {
+    const d = await docker('p9m-a'), before = inner.poolsNow()
+    await innerDocker('p9m-a').listContainers()
+    expect(inner.poolsNow()).toBe(before + 1)
+    dropPool('p9m-a')
+    expect(inner.poolsNow()).toBe(before)
+    await innerDocker('p9m-a').listContainers()
+    for (const s of d.open) s.destroy()
+    await expect.poll(() => inner.poolsNow()).toBe(before)
+    at.set('p9m-a', 1)
+    expect(await why(innerDocker('p9m-a').listContainers())).toBe('refused')
+    await expect.poll(() => inner.poolsNow()).toBe(before)
+  })
+
+  it('the 5 s of a handshake are its Docker\'s: while it waits for its own turns they do not count', async () => {
+    await docker('p9m-a')
+    const from = performance.now()
+    // Paid for with three times as long
+    inTurn(ask('p9m-a'), () => { const c = process.cpuUsage(), used = () => { const u = process.cpuUsage(c); return u.user + u.system }; while (used() < 2_200_000); })
+    await new Promise(r => setTimeout(r, 0))
+    expect(await innerDocker('p9m-a').listContainers()).toEqual([{ Id: 'abc' }])
+    expect(performance.now() - from).toBeGreaterThan(5500)
+  }, 60_000)
 
   it('a stream: its own connection, no end in time, gone with its reader', async () => {
     const d = await docker('p9m-a')

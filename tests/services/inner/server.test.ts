@@ -52,6 +52,13 @@ describe("the reader's socket for the executor", { timeout: 20_000 }, () => {
     expect(await text(ask('drop'))).toBe('{"ok":true}\n')
     expect(docker.requests).toEqual([])
   })
+  it('what a sandbox was blamed for goes when it is removed, not when it is stopped or has new keys', async () => {
+    const forgive = vi.fn(), { ask } = await reader({ forgive })
+    await text(ask('drop'))
+    expect(forgive).not.toHaveBeenCalled()
+    await text(ask('drop', { streams: true }))
+    expect(forgive.mock.calls).toEqual([['p9m-shop']])
+  })
   it('a removed sandbox: its logs end, and only then', async () => {
     const { ask, docker } = await reader()
     const s = ask('logs', { tail: 1, follow: true })

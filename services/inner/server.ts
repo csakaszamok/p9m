@@ -1,10 +1,10 @@
 import fs from 'node:fs'
 import http from 'node:http'
 import net from 'node:net'
-import { Readable, type Duplex } from 'node:stream'
-import { pipeline } from 'node:stream/promises'
+import type { Duplex } from 'node:stream'
 import { InnerError, type Carry } from './carry'
 import { dropPool } from './docker'
+import { Held } from './ledger'
 import type { ShellArgs } from './shell'
 import { END, lineOf, type FirstLine, type InnerOp, type Question } from './wire'
 
@@ -24,6 +24,8 @@ export interface ReaderOptions {
   carry: Carry
   /** Whether this sandbox is not to be asked now (watchdog.mjs) */
   blamed?: (name: string) => boolean
+  /** It is gone: another one may have its name next */
+  forgive?: (name: string) => void
 }
 
 const isPipe = (p: string) => process.platform === 'win32' && p.startsWith('\\\\')
@@ -58,26 +60,45 @@ function questionOf(s: net.Socket): Promise<Question> {
   })
 }
 
-async function* jsonLines(events: AsyncIterable<unknown>): AsyncGenerator<string | Buffer> {
-  for await (const e of events) yield `${JSON.stringify(e)}\n`
-  yield Buffer.of(END)
+/** Written, and entered until it has gone. False: nobody is there any more. It waits while the other end is behind */
+async function write(s: net.Socket, held: Held, b: Buffer): Promise<boolean> {
+  if (s.destroyed) return false
+  held.count(b.length)
+  if (s.write(b, () => held.count(-b.length))) return true
+  await new Promise<void>(go => {
+    const on = () => { s.off('drain', on); s.off('close', on); go() }
+    s.on('drain', on); s.on('close', on)
+  })
+  return !s.destroyed
 }
 
 export async function startReaderServer(o: ReaderOptions): Promise<{ close(): Promise<void> }> {
   const sockets = new Set<Duplex>()
   /** What goes on for a sandbox until its viewer leaves */
   const streams = new Map<string, Set<AbortController>>()
+  /** For what is written to it. apart: an answer about the apps (ledger.ts) */
+  const holds = (q: Question, s: net.Socket, apart = false): Held => {
+    const held = new Held(q, () => { s.destroy() }, apart)
+    s.once('close', () => held.close())
+    if (s.destroyed) held.close()
+    return held
+  }
   const keep = (s: Duplex) => { sockets.add(s); s.on('error', () => {}); s.once('close', () => sockets.delete(s)) }
 
   async function answer(q: Question, s: net.Socket, gone: AbortController, line: (l: FirstLine) => void): Promise<void> {
     const list = async (rows: Promise<unknown>) => {
-      const json = JSON.stringify(await rows)
+      const json = Buffer.from(`${JSON.stringify(await rows)}${String.fromCharCode(END)}`)
       line({ ok: true })
-      s.end(Buffer.concat([Buffer.from(json), Buffer.of(END)]))
+      // What is asked for by name alone has no owner here, and is a number
+      if (q.keys) holds(q, s, q.op === 'apps').count(json.length)
+      s.end(json)
     }
     if (q.op === 'drop') {
       dropPool(q.name)
-      if (q.args.streams === true) for (const c of streams.get(q.name) ?? []) c.abort()
+      if (q.args.streams === true) {
+        for (const c of streams.get(q.name) ?? []) c.abort()
+        o.forgive?.(q.name)
+      }
       line({ ok: true })
       return void s.end()
     }
@@ -104,7 +125,9 @@ export async function startReaderServer(o: ReaderOptions): Promise<{ close(): Pr
         stream()
         const events = await (await import('./logs')).logsOf(q, q.args as never, gone.signal)
         line({ ok: true })
-        await pipeline(Readable.from(jsonLines(events), { objectMode: false }), s)
+        const held = holds(q, s)
+        for await (const e of events) if (!await write(s, held, Buffer.from(`${JSON.stringify(e)}\n`))) return
+        s.end(Buffer.of(END))
       },
       shell: async () => {
         stream()
@@ -135,7 +158,8 @@ export async function startReaderServer(o: ReaderOptions): Promise<{ close(): Pr
     })
   })
 
-  const web = http.createServer((req, res) => { req.resume(); res.writeHead(404, { 'content-length': '0' }).end() })
+  // Bytes that come one by one each have a buffer of their own while they wait in a socket: so nothing waits there, but in one buffer (gate.ts)
+  const web = http.createServer({ highWaterMark: 1 }, (req, res) => { req.resume(); res.writeHead(404, { 'content-length': '0' }).end() })
   web.on('connection', keep)
   web.on('clientError', (_err, s) => { s.destroy() })
   web.on('upgrade', (req, s, head) => {
