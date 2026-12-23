@@ -110,7 +110,7 @@ describe('check-host.sh: WEB_USER as docker compose reads it', () => {
 })
 
 /** What it says of SANDBOX_PREFIX: .env's line, and the sandboxes there, folder → the name given at the create (null: no such file) */
-function ofPrefix(line: string, sandboxes: Record<string, string | null>): string {
+function ofPrefix(line: string, sandboxes: Record<string, string | null>, more: Record<string, string> = {}): string {
   const reads = /^env_get\(\).*\n[^]*?(?=^has\(\))/m.exec(script)![0]
   const part = /^ {2}prefix=[^]*?^ {2}fi\n/m.exec(script)![0]
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'check-host-'))
@@ -121,7 +121,11 @@ function ofPrefix(line: string, sandboxes: Record<string, string | null>): strin
     if (!name.endsWith('-half')) fs.writeFileSync(path.join(d, 'docker-compose.yml'), '')
     if (given !== null) fs.writeFileSync(path.join(d, 'instance-name'), given)
   }
-  try { return execFileSync('bash', ['-c', `set -uo pipefail\nfail() { echo "FAIL $1 -> $2"; }\n${reads}${part}`], { cwd: dir, encoding: 'utf8' }) } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+  for (const [rel, text] of Object.entries(more)) {
+    const f = path.join(dir, 'opt/sandboxes', rel)
+    fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text)
+  }
+  try { return execFileSync('bash', ['-c', `set -uo pipefail\nfail() { echo "FAIL $1 -> $2"; }\nwarn() { echo "WARN $1 -> $2"; }\n${reads}${part}`], { cwd: dir, encoding: 'utf8' }) } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 }
 
 describe('check-host.sh: SANDBOX_PREFIX, as services/otherPrefix.ts', () => {
@@ -143,6 +147,25 @@ describe('check-host.sh: SANDBOX_PREFIX, as services/otherPrefix.ts', () => {
     expect(out).toContain(`FAIL SANDBOX_PREFIX is ${prefix}, but these sandboxes were made with another one: ${names}: Purgatorium 0.26.0 or later does not start`)
     expect(out).toContain('in .env')
     expect(out).toContain('a folder copied by hand is no sandbox: move it out of opt/sandboxes')
+  })
+  describe('a folder copied by hand, as services/executor/copiedFolders.ts', () => {
+    const gated = (ip: string) => `services:\n  egress:\n    networks:\n      default:\n        ipv4_address: 10.213.0.3\n      egress-net:\n        ipv4_address: ${ip}\nnetworks:\n  egress-net:\n    external: true\n`
+    const at = 'alice@example.com', id = (x: string) => `{\n  "backupId": "${x}",\n  "enabled": true\n}`
+    const two = { 'p9m-shop': 'shop', 'p9m-shop-old': 'shop\n' }
+    it('the same gateway address, or without one the same backups: a warning, no failure', () => {
+      const out = ofPrefix('', two, { [`${at}/p9m-shop/docker-compose.yml`]: gated('10.214.1.0'), [`${at}/p9m-shop-old/docker-compose.yml`]: gated('10.214.1.0') })
+      expect(out).toMatch(/^WARN opt\/sandboxes\/alice@example\.com\/p9m-shop-old is a copy of opt\/sandboxes\/alice@example\.com\/p9m-shop.*outgoing traffic.*short app names.* -> move opt\/sandboxes\/alice@example\.com\/p9m-shop-old out of opt\/sandboxes[^\n]*\n$/)
+      const kept = ofPrefix('', two, { [`${at}/p9m-shop/backup.json`]: id('aa'), [`${at}/p9m-shop-old/backup.json`]: id('aa') })
+      expect(kept).toMatch(/^WARN .*short app names/)
+      expect(kept).not.toContain('traffic')
+    })
+    it('no false alarm: a clone or a restore, one name with two owners', () => {
+      expect(ofPrefix('', { 'p9m-shop': 'shop', 'p9m-shop-back': 'shop-back' }, {
+        [`${at}/p9m-shop/docker-compose.yml`]: gated('10.214.1.0'), [`${at}/p9m-shop/backup.json`]: id('aa'),
+        [`${at}/p9m-shop-back/docker-compose.yml`]: gated('10.214.1.1'), [`${at}/p9m-shop-back/backup.json`]: id('aa'),
+        'bob/p9m-shop/docker-compose.yml': gated('10.214.1.2'), 'bob/p9m-shop/instance-name': 'shop',
+      })).toBe('')
+    })
   })
   it.each(['SANDBOX_PREFIX=Team', 'SANDBOX_PREFIX=-x', 'SANDBOX_PREFIX=a.b'])('%s cannot begin a name', line => { expect(ofPrefix(line, {})).toMatch(/^FAIL SANDBOX_PREFIX=\S+ cannot begin a sandbox's name/) })
 })

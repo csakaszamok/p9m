@@ -38,7 +38,8 @@ Who is signed in is decided by a new service, `p9m-login`. It alone holds the ad
     - [an OIDC provider in a container of this host](#an-oidc-provider-on-this-host): without its new network nobody can sign in with it. Only prepare its lines now, and put them in at step 5: before that every `docker compose` command fails on them;
     - [a runtime of your own](#a-runtime-of-your-own) (a file you added to `runtimes/`): what it does may have to move into its image;
     - [sandboxes of two prefixes](#sandbox_prefix), from before and after `SANDBOX_PREFIX` was changed: those of one have to go;
-    - [containers of your own that Sablier starts and stops](#containers-of-your-own-on-purgatoriums-sablier): they need another one.
+    - [containers of your own that Sablier starts and stops](#containers-of-your-own-on-purgatoriums-sablier): they need another one;
+    - a sandbox's folder you copied by hand inside `opt/sandboxes`: move the copy out. Purgatorium takes it for a sandbox, refuses all outgoing traffic of the original and closes its short app names. `check-host.sh` names it.
 4. Run this release's `check-host.sh`, which knows what 0.26 does not start with. Before the upgrade it also names `docker-compose.yml` as insecure: step 5 mends that.
 
     ```bash

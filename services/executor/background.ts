@@ -20,6 +20,7 @@ import { startUsageSampler } from '../usageSampler'
 import { recordVersion } from '../versionStep'
 import { listSandboxDirs } from '../sandboxPaths'
 import { systemCaller } from './index'
+import { copiedFolderWarnings } from './copiedFolders'
 import { notMadeAgainWarnings } from './notMadeAgain'
 import { ownFolders } from './ownFolders'
 import { cleanUnusedBases } from './systemBase'
@@ -96,6 +97,7 @@ export function startExecutorBackground(o: { egressReady: Promise<unknown> }): v
   { const left = leftoverDindWarning(leftoverDindSandboxes()); if (left) console.warn(left) }
   // Those whose name or address is refused now
   for (const w of notMadeAgainWarnings(listSandboxDirs().map(s => s.name))) console.warn(w)
+  for (const w of copiedFolderWarnings()) console.warn(w)
   sayRuntime()
   startRegistryGc()
   // Bases of sysbox-vm system folders that no sandbox uses since an earlier Purgatorium (each removal cleans up too)

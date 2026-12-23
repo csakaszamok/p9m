@@ -22,12 +22,15 @@ vi.mock('../../../services/socketMounts', () => ({ projectContainers: vi.fn(asyn
 vi.mock('../../../services/leftoverDind', () => ({ leftoverDindSandboxes: () => [] }))
 vi.mock('../../../services/hostInfo', () => ({ hostInfo: vi.fn(async () => ({ defaultRuntime: 'sysbox-runc', runtimeMissing: null, desktopWindows: false, kvm: null })) }))
 
+vi.mock('../../../services/executor/copiedFolders', () => ({ copiedFolderWarnings: () => ['WARNING: a copy'] }))
+
 const { startExecutorBackground } = await import('../../../services/executor/background')
 
 describe('startExecutorBackground', () => {
   it('samplers and the clean-up at once; the migrations only once the firewall answered, in order, one failure not stopping the rest, then the version is recorded; backups last', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     vi.spyOn(console, 'log').mockImplementation(() => {})
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     let answer!: () => void
     const egressReady = new Promise<void>(r => { answer = r })
     startExecutorBackground({ egressReady })
@@ -37,6 +40,7 @@ describe('startExecutorBackground', () => {
     await vi.waitFor(() => expect(order).toContain('backup scheduler'))
     expect(order.slice(4)).toEqual(['paths', 'apps-domain', 'mounts', 'network', 'egress', 'image', 'sleep-prune', 'logs', 'timeout', 'version', 'recover ends', 'backup scheduler'])
     expect(console.error).toHaveBeenCalledWith('[network] migration failed:', expect.any(Error))
+    expect(warn.mock.calls.filter(c => c[0] === 'WARNING: a copy')).toHaveLength(1)
     // It counts as run all the same, and that is said
     expect(console.error).toHaveBeenLastCalledWith(expect.stringMatching(/^\[version\] WARNING: .*network.*next minor version/))
   })

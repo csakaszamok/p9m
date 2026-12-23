@@ -676,12 +676,23 @@ if [ -f .env ]; then
   prefix=$(env_bare SANDBOX_PREFIX); prefix=${prefix:-p9m}
   if [[ "$prefix" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
     others=''
+    gateway_of() { grep -A1 '^ *egress-net:' "${1}docker-compose.yml" 2>/dev/null | sed -n 's/^ *ipv4_address: *\([0-9.]*\).*/\1/p' | head -1; }
+    backups_of() { sed -n 's/.*"backupId": *"\([^"]*\)".*/\1/p' "${1}backup.json" 2>/dev/null | head -1; }
     for d in opt/sandboxes/*/*/; do
       name=${d%/}; name=${name##*/}; given=''
       [[ "$name" =~ ^[a-z0-9][a-z0-9_-]{0,70}$ ]] || continue
       if [ -x "$d" ]; then
         [ -e "${d}docker-compose.yml" ] || continue
         [ ! -r "${d}instance-name" ] || read -r given < "${d}instance-name" || true
+      fi
+      # As services/executor/copiedFolders.ts: with the original's given name, and its gateway address or its backups
+      if [ -n "$given" ] && [ "$name" != "$prefix-$given" ]; then
+        for of in opt/sandboxes/*/"$prefix-$given"/; do
+          ip=$(gateway_of "$d"); id=$(backups_of "$d"); stops=''
+          if [ -n "$ip" ] && [ "$ip" = "$(gateway_of "$of")" ]; then stops="all outgoing traffic of $prefix-$given is refused, and "
+          elif [ -z "$id" ] || [ "$id" != "$(backups_of "$of")" ]; then continue; fi
+          warn "${d%/} is a copy of ${of%/}, made by hand: as long as it is there, ${stops}the short app names of $prefix-$given do not work" "move ${d%/} out of opt/sandboxes"
+        done
       fi
       # A name that does not end in the given one is a folder copied by hand, of no other prefix
       if [ -n "$given" ]; then case "$name" in "$prefix-$given") ;; *"-$given") others="$others $name" ;; esac
