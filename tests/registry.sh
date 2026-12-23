@@ -26,14 +26,17 @@ info() { echo -e "${YELLOW}----${RESET} $*"; }
 fail() {
   echo -e "${RED}FAIL${RESET}: $*"
   docker compose ps -a 2>&1 | cut -c1-200 || true
-  docker compose logs --no-color --tail 40 registry p9m p9m-login p9m-executor 2>&1 | cut -c1-400 | tail -130 || true
+  # A request the registry's log does not show was answered before it: by Traefik, or by nobody
+  for u in "https://$REG/v2/" "http://$REG/v2/"; do echo "$u: $(curl -sk -m 10 -w ' [%{http_code}]' "$u" 2>&1 | head -c 200)"; done
+  docker compose logs --no-color --tail 40 registry p9m p9m-login p9m-executor traefik 2>&1 | cut -c1-400 | tail -170 || true
   exit 1
 }
 
 P9M_API="${P9M_API:-http://localhost:8081}"
 HOST_DOMAIN="${HOST_DOMAIN:-lvh.me}"
-# With its port: Docker asks by HTTPS first, and Traefik's 443 would answer that with a 404 of its own
-REG="registry.$HOST_DOMAIN:80"
+# Without a port, as an owner writes it: Docker asks by HTTPS first, on 443. Not ":80": Traefik takes TLS on that port as
+# well and has no route for it, so a push gets its "404 page not found" and stays with it (a login tries HTTP next)
+REG="registry.$HOST_DOMAIN"
 : "${P9M_TOKEN:?set P9M_TOKEN to the ADMIN_TOKEN of the stack}"
 [ -f .env ] && [ -f docker-compose.yml ] || { echo "run this from the root of the checkout the stack runs from"; exit 1; }
 
