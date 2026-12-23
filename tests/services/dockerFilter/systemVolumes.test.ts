@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { checkCreate, checkVolumeCreate, mayCreateAs, Refused, RESTIC_IMAGE, volumeIsOurs, type Host } from '../../../services/dockerFilter/p9mRules'
-import { BASE_USED_RULE, DATA_FOLDER_RULE, HOLDER_RULE, SYSTEM_RULE } from '../../../services/dockerFilter/systemVolumes'
+import { BASE_USED_RULE, DATA_FOLDER_RULE, HOLDER_RULE, SYSTEM_NAME_RULE, SYSTEM_RULE } from '../../../services/dockerFilter/systemVolumes'
 import { baseVolume, overlayOf, systemVolume } from '../../../services/dockerFilter/volumeNames'
 import { CLONE_IMAGE } from '../../../services/dockerFilter/images'
 import {
@@ -55,7 +55,7 @@ describe('the overlay of a system folder', () => {
       good.replace(at(BASE), at('p9m_base_latest')), good.replace(at(BASE), at(SYSTEM)), good.replace(at(BASE), at(baseVolume('other', KEY))), good.replace(',workdir', ',workdir=/x,workdir'),
     ]) expect(await vol(o), o).toBe(NO)
     expect(await vol(good, host, `${SANDBOX}_system_usr`)).toBe(NO)
-    expect(await vol(good, host, SYSTEM)).toBe(NO)
+    expect(await vol(good, host, SYSTEM)).toBe(`${SYSTEM_NAME_RULE}: Name`)
   })
   it('a volume that is not there, is not what its name says, or is somewhere else once mounted', async () => {
     for (const name of [BASE, SYSTEM]) {
@@ -96,13 +96,46 @@ describe('the volumes themselves', () => {
     const odd: Record<string, string>[] = [{ 'p9m.base': 'other' }, { 'p9m.base': 'p9m', [PROJECT]: SANDBOX }, { 'p9m.base': 'p9m', x: 'y' }]
     for (const labels of odd) expect(await make(BASE, labels)).toBe('whose: Labels')
   })
-  it('the volume `system` of an admin\'s own runtime is as any other: a sandbox wrote in it, so it is never an overlay\'s folder', async () => {
-    const theirs = hostWith({ [SYSTEM]: { labels: { [PROJECT]: SANDBOX } } })
-    expect(await make(SYSTEM, { [PROJECT]: SANDBOX })).toBe('passed')
-    const body = { Image: 'ghcr.io/csakaszamok/foxglove:0.13.3-sysbox', Labels: SANDBOX_LABELS, HostConfig: { Runtime: 'sysbox-runc', Mounts: [{ Type: 'volume', Source: SYSTEM, Target: '/data' }] } }
-    expect(await refusal(checkCreate(body, theirs))).toBe('passed'); expect(await refusal(checkCreate(body, host))).toContain(SYSTEM_RULE)
-    const o = overlayOf(at(BASE), at(SYSTEM), 'etc')
-    expect(await refusal(checkVolumeCreate({ Name: `${SANDBOX}_system_etc`, Driver: 'local', Labels: { [PROJECT]: SANDBOX }, DriverOpts: { type: 'overlay', device: 'overlay', o } }, theirs))).toBe('overlay: DriverOpts.o')
+  it('its name is only ever its own: without the label it is neither made nor mounted, whoever has it', async () => {
+    const NAMES = [SYSTEM, `${SANDBOX}_x_system`, BASE, baseVolume('p9m-old', KEY)]
+    const image = 'ghcr.io/csakaszamok/foxglove:0.13.3-sysbox'
+    for (const name of NAMES) {
+      const theirs = hostWith({ [name]: { labels: { [PROJECT]: SANDBOX } } })
+      for (const hc of [{ Mounts: [{ Type: 'volume', Source: name, Target: '/data' }] }, { Binds: [`${name}:/data`] }]) {
+        expect(await refusal(checkCreate({ Image: image, Labels: SANDBOX_LABELS, HostConfig: { Runtime: 'sysbox-runc', ...hc } }, theirs)), name).toContain(SYSTEM_RULE)
+        expect(await refusal(checkCreate({ Image: HELPER, Labels: { 'p9m.helper': 'export' }, Cmd: helperCommand('export').cmd, HostConfig: { NetworkMode: 'none', ...hc } }, theirs)), name).toContain(SYSTEM_RULE)
+      }
+    }
+    for (const name of [SYSTEM, `${SANDBOX}_x_system`]) for (const more of [{}, { DriverOpts: { type: 'none', o: 'bind', device: '/' } }]) expect(await make(name, { [PROJECT]: SANDBOX }, more), name).toBe(`${SYSTEM_NAME_RULE}: Name`)
+    // Of a Purgatorium that had another name: a container made then may still wait on it
+    expect(await make(`${SANDBOX}_base_${KEY}`, { [PROJECT]: SANDBOX })).toBe('whose: Name')
+  })
+  it('swapped while a container on its overlay waits for its start: what a helper may write in is never the overlay\'s folder', async () => {
+    const docker = new Map<string, Found>()
+    const live = fakeHost({ volume: async name => docker.get(name) ?? null })
+    const create = async (Name: string, Labels: Record<string, string>, DriverOpts?: Record<string, string>) => {
+      const said = await refusal(checkVolumeCreate({ Name, Labels, Driver: 'local', DriverOpts }, live))
+      if (said === 'passed') docker.set(Name, { labels: Labels, driver: 'local', options: DriverOpts ?? null, mountpoint: at(Name) })
+      return said
+    }
+    const helper = (Source: string) => refusal(checkCreate({ Image: HELPER, Labels: { 'p9m.helper': 'export' }, Cmd: helperCommand('export').cmd, HostConfig: { NetworkMode: 'none', Mounts: [mount(Source, '/data')] } }, live))
+    const overlay = `${SANDBOX}_system_etc`
+    expect(await create(BASE, { 'p9m.base': 'p9m' })).toBe('passed')
+    expect(await create(SYSTEM, OWN_LABELS)).toBe('passed')
+    expect(await create(overlay, { [PROJECT]: SANDBOX }, { type: 'overlay', device: 'overlay', o: overlayOf(at(BASE), at(SYSTEM), 'etc') })).toBe('passed')
+    expect(await helper(overlay)).toBe('passed')
+    // Docker does not know that the overlay uses it
+    docker.delete(SYSTEM)
+    expect(await create(SYSTEM, { [PROJECT]: SANDBOX })).toBe(`${SYSTEM_NAME_RULE}: Name`)
+    expect(await helper(SYSTEM)).toContain('volume')
+    expect(await create(SYSTEM, OWN_LABELS)).toBe('passed')
+    expect(await helper(SYSTEM)).toContain(SYSTEM_RULE)
+  })
+  it('swapped between the check and Docker\'s mount: refused, whatever it is at the check', async () => {
+    for (const labels of [{ [PROJECT]: SANDBOX }, {}] as Record<string, string>[]) {
+      const body = { Image: RESTIC_IMAGE, Labels: { 'p9m.helper': 'restic' }, Cmd: ['snapshots', '--json'], HostConfig: { Mounts: [mount(SYSTEM, '/data/system')] } }
+      expect(await refusal(checkCreate(body, hostWith({ [SYSTEM]: { labels } })))).toContain(SYSTEM_RULE)
+    }
   })
   it('a sandbox gets no volume with a base\'s name: its label would make the base unusable', async () => {
     expect(await make(BASE, { [PROJECT]: SANDBOX })).not.toBe('passed')

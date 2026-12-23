@@ -66,7 +66,6 @@ import { rangesStore } from '../egress/ranges'
 import { applyMode, writeState } from './egressFiles'
 import { envoyBeforeStart } from '../egress/beforeStart'
 import { isStackName } from '../dockerFilter/sandboxLabels'
-import { holderName } from '../dockerFilter/systemVolumes'
 import { sandboxesVolume, systemVolume } from '../dockerFilter/volumeNames'
 import { usesSystemVolume, withFilesVolume } from '../composeFiles'
 import { stackOfFiles } from './ownFolders'
@@ -74,7 +73,7 @@ import { assertFoldersThere } from './refusedStarts'
 import { noteFailedStart, startWasRefused } from '../mountRefusal'
 import { fileTurn, forgetMove, movingStopped, startedAgain } from './moveState'
 import { removeLeftHolders } from './holders'
-import { assertOwnHolder, cleanUnusedBases, ensureBase, dropOldSystem, hasSystemVolume, LOST_FILE, makeSystem, noteArchived, noteHalfMade, removeHolder, removeSystemVolume, saidLost, systemDirsOf, SYSTEM_FOLDER, volumesToSave, wasArchived, withSystemVolume, type Base } from './systemBase'
+import { assertOwnHolder, cleanUnusedBases, ensureBase, dropOldSystem, hasSystemVolume, LOST_FILE, makeSystem, noteArchived, noteHalfMade, notNeeded, removeHolder, removeSystemVolume, systemDirsOf, SYSTEM_FOLDER, volumesToArchive, wasArchived, withSystemVolume, type Base } from './systemBase'
 
 // The key files sshd in a sandbox makes (foxglove's sshd-prepare.sh), private and public
 const HOST_KEY_FILES = ['ed25519', 'ecdsa', 'rsa'].flatMap(t => [`ssh_host_${t}_key`, `ssh_host_${t}_key.pub`])
@@ -796,8 +795,8 @@ async function archive(name: string): Promise<string> {
   let owner = meta?.owner
   if (!owner) { try { owner = identityOf(fs.readFileSync(composePath, 'utf8')).owner } catch { owner = 'admin' } }
   const dest = `${archiveRoot(owner)}/${name}-${archivedAt.toISOString().replace(/[:.]/g, '-')}`
-  const volumes = await volumesToSave(name, undefined, { toDelete: true })
-  if (!saidLost(dir)) await assertSystemShown(name, volumes)
+  const { volumes, lost } = await volumesToArchive(name)
+  await assertSystemShown(name, volumes)
   // Only Purgatorium reads an archive: it holds the sandbox's data and keys
   fs.mkdirSync(path.dirname(dest), { recursive: true })
   fs.mkdirSync(dest, { mode: 0o700 })
@@ -823,6 +822,7 @@ async function archive(name: string): Promise<string> {
       created_at: meta?.created_at ?? null,
       archived_at: archivedAt.toISOString(),
       volumes,
+      ...(lost ? { system_folders_lost: true } : {}),
       secrets_excluded: true
     }, null, 2))
   })
@@ -833,7 +833,7 @@ async function archive(name: string): Promise<string> {
   // Archive is complete — only now remove the live sandbox.
   await archivedBefore(async () => {
     if (usesSystemVolume(dir)) noteArchived(name, true)
-    await removeLive(name, dir, saidLost(dir) ? await listProjectVolumes(name) : volumes)
+    await removeLive(name, dir, lost ? await listProjectVolumes(name) : volumes)
   })
   if (backups) recordBackups(name, owner, meta?.runtime ?? '', backups)
   removeEmptyOwnerDir(dir)
@@ -887,7 +887,7 @@ function recordBackups(name: string, owner: string, runtime: string, { backupId,
 /** The changes in its system folders are saved through its overlays only: with no file that says how to make them, they would go unsaved */
 async function assertSystemShown(name: string, volumes: string[]): Promise<void> {
   if (volumes.some(v => v.startsWith(`${systemVolume(name)}_`)) || wasArchived(name) || !await hasSystemVolume(name)) return
-  throw new Error(`Nothing of ${name} is saved or removed: its docker-compose.yml is gone or cannot be read, and its volume ${systemVolume(name)} holds the changes in its system folders. An admin who does not need them: docker rm -f ${holderName(name)}; docker volume rm ${systemVolume(name)}`)
+  throw new Error(`Nothing of ${name} is saved or removed: its docker-compose.yml is gone or cannot be read, and its volume ${systemVolume(name)} holds the changes in its system folders. ${notNeeded(name)}`)
 }
 
 async function removeLeftover(name: string): Promise<string> {

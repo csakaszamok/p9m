@@ -5,8 +5,8 @@ import yaml from 'js-yaml'
 
 // What signs the releases (docs/verify.md tells users which workflow to expect as the signer)
 const root = path.join(__dirname, '..')
-type Step = { name?: string; id?: string; if?: string; run?: string; uses?: string; with?: Record<string, string> }
-type Job = { if?: string; permissions?: Record<string, string>; env?: Record<string, string>; steps: Step[] }
+type Step = { name?: string; id?: string; if?: string; run?: string; uses?: string; with?: Record<string, string | number> }
+type Job = { if?: string; needs?: string | string[]; permissions?: Record<string, string>; env?: Record<string, string>; steps: Step[] }
 type Workflow = { permissions: Record<string, string>; env?: Record<string, string>; jobs: Record<string, Job> }
 const load = <T>(f: string) => yaml.load(fs.readFileSync(path.join(root, '.github', f), 'utf8')) as T
 const release = load<Workflow>('workflows/release.yml'), weekly = load<Workflow>('workflows/claude-code-images.yml')
@@ -37,6 +37,15 @@ describe('the release workflows', () => {
     expect(release.jobs['dry-run'].if).toBe("github.event_name != 'push'")
     expect(weekly.jobs.images.if).toBe("github.ref == 'refs/heads/main'")
     for (const n of ['build', 'push']) expect(codex.jobs[n].if, n).toContain("github.ref == 'refs/heads/main'")
+  })
+
+  // First of all: what a failed job has put out already counts for the jobs after it (mcp-registry: released)
+  it('look where the tagged commit stands before anything else, with the whole history; a dry run does not', () => {
+    const [checkout, branch, ...rest] = release.jobs.check.steps
+    expect(checkout.with).toEqual({ 'fetch-depth': 0 })
+    expect(branch).toMatchObject({ if: "env.DRY_RUN == 'false'", run: 'bash scripts/check-release-branch.sh "$GITHUB_REF_NAME"' })
+    expect(rest.map(s => s.id)).toContain('release')
+    for (const n of ['images', 'release', 'mcp-registry']) expect([release.jobs[n].needs].flat(), n).toContain('check')
   })
 
   it('run nothing of npm where they can push or sign', () => {

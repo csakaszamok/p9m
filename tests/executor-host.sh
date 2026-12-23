@@ -128,9 +128,10 @@ sessions_since() {
   done
   fail "Purgatorium opened no session of 2h for all of $FULL$1 after it started it: it would not go to sleep (the first ends at ${first:-?}, started after $2)"
 }
-# Its own Docker is asked through p9m-inner, which may be up a moment later than the web
+# Its own Docker is asked through p9m-inner, which may be up a moment later than the web. A sysbox-vm sandbox has none
 asked_inside() {
   local code
+  [ "${RT[${1%?}]}" != sysbox-vm ] || return 0
   for _ in $(seq 1 30); do code=$(curl -s -m 30 -o "$work/body" -w '%{http_code}' -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$FULL$1/containers" || true); [ "$code" != 200 ] || return 0; sleep 2; done
   fail "the containers in $FULL$1 are not listed (p9m-inner): $code $(head -c 300 "$work/body")"
 }

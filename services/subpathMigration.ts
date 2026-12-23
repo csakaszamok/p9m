@@ -175,9 +175,14 @@ const shapeOf = (list: ProjectContainers): string => [wasOf(list), ...list.map(c
 
 const hasOwn = (list: ProjectContainers): boolean => list.some(c => c.service === 'sandbox')
 
-function kept(name: string, err: unknown, hasContainers: boolean): NotMovedError {
+/** list: its containers now; null: not known */
+function kept(name: string, err: unknown, list: ProjectContainers | null): NotMovedError {
   const why = messageOf(err)
-  setProblem(name, { why: `This sandbox was not made anew for this version of Purgatorium: ${why}. ${hasContainers ? 'Until then it goes on with its old containers, and its settings cannot be changed' : 'It cannot start until then'}. Once that is put right, restart the sandbox`, state: 'kept' })
+  // An earlier try was cut short with it stopped, or it did not start again
+  const down = list !== null && readMoving()[name] === 'running' && wasOf(list) !== 'running'
+  const until = list && !hasOwn(list) ? 'It cannot start until then'
+    : down ? 'It ran, and its old containers are stopped now: a visit to its address wakes them. Until then its settings cannot be changed' : 'Until then it goes on with its old containers, and its settings cannot be changed'
+  setProblem(name, { why: `This sandbox was not made anew for this version of Purgatorium: ${why}. ${until}. Once that is put right, restart the sandbox`, state: 'kept' })
   return new NotMovedError(why, forLog(err), err instanceof RenamedError)
 }
 
@@ -214,7 +219,7 @@ async function tryMove(name: string, dir: string, o: MoveOptions): Promise<'move
       const now = textNow(file)
       if (now === null || isRemoving(name)) return 'held'
       if (now !== before && tries < 5) continue
-      throw kept(name, err, !list || hasOwn(list))
+      throw kept(name, err, list)
     }
     console.log(`[subpaths] ${name}: it was changed or stopped meanwhile, looked at again`)
   }
@@ -264,6 +269,8 @@ async function systemToMove(name: string, dir: string, text: string, form: Form)
   const dirs = oldOverlays(text)
   if (!dirs.length) return null
   if (await putBackWhole(name, dirs)) { form.system = 'whole'; return null }
+  // The copy of an earlier try that was cut short takes room that this one needs
+  await undoMove(name, dirs)
   const base = await baseOfPin(dir, dirs), bytes = await oldSystemBytes(dir), free = await dockerDiskFree(true)
   if (free !== null && free < 2 * bytes) throw new Error(`its system folders (${formatBytes(bytes)}) are copied into a volume, which needs twice that free on the disk, and ${formatBytes(free)} is free`)
   form.system = await beginMove(name, base)
@@ -307,7 +314,7 @@ async function replace(name: string, dir: string, { before, next: planned, oldIm
       })
       if (again && list.length) movingDone(name)
       // The copy may have failed with its container gone already
-      throw kept(name, err, hasOwn(await projectContainers(name).catch(() => list)))
+      throw kept(name, err, await projectContainers(name).catch(() => list))
     }
     try {
       if (list.length) await composeDown(file, { orphans: true, limitMs: STEP_MS })

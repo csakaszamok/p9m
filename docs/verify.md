@@ -80,6 +80,7 @@ It proves that the release workflow of `csakaszamok/p9m`, run by GitHub on that 
 
 It does not prove that:
 
+- the commit was a good one to release: the signature says that this workflow ran for this tag, and the workflow goes on only for a commit of `main` or of the version's release branch, a check that is itself part of the tagged commit;
 - the code is good, or has no vulnerabilities: a signed release can have a bug, and what somebody with write access to the repository releases is signed too;
 - the packages in it are harmless: the SBOM lists them, it does not judge them, and it can miss what no package manager installed;
 - building it again gives the same bytes: the builds are not reproducible;

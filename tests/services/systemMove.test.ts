@@ -19,7 +19,7 @@ vi.setConfig({ testTimeout: 60_000 })
 type Docker = ReturnType<typeof import('../helpers/hostDocker').hostDocker>
 const NAME = 'p9m-vm', SYSTEM = `${NAME}_system`, DIRS = ['etc', 'usr', 'var', 'opt']
 const w = vi.hoisted(() => ({
-  d: null as unknown, steps: [] as string[], copied: new Map<string, string>(), free: 1e12 as number | null, size: 40 * 1024 ** 3, during: null as null | (() => unknown), pruned: null as null | (() => void), saved: [] as string[], beside: false, held: null as null | (() => Promise<Error>), fail: new Map<string, string>(),
+  d: null as unknown, steps: [] as string[], copied: new Map<string, string>(), free: 1e12 as number | null, room: null as null | (() => number), size: 40 * 1024 ** 3, during: null as null | (() => unknown), pruned: null as null | (() => void), saved: [] as string[], beside: false, held: null as null | (() => Promise<Error>), fail: new Map<string, string>(),
   /** Purgatorium is stopped before or after the call of that number */
   kill: null as null | { at: number; when: 'before' | 'after' }, dead: false, died: () => {},
 }))
@@ -91,7 +91,7 @@ vi.mock('../../services/dockerClient', () => ({ dockerSocketPath: () => '', dock
 vi.mock('../../services/executor/wouldBeRefused', () => ({ assertWouldBeMade: vi.fn(async () => {}), filterHost: () => ({}), refusedBy: () => null }))
 vi.mock('../../services/executor/ownFolders', async orig => ({ ...(await orig<object>()), stackOfFiles: async () => 'p9m', ownStack: async () => 'p9m', ownFolders: async () => [] }))
 vi.mock('../../services/selfContainer', () => ({ selfContainerId: () => 'self' }))
-vi.mock('../../services/diskFree', () => ({ dockerDiskFree: async () => w.free }))
+vi.mock('../../services/diskFree', () => ({ dockerDiskFree: async () => w.room?.() ?? w.free }))
 vi.mock('../../services/imageMigration', async orig => ({ ...(await orig<object>()), imagesThisHostRuns: async (i: unknown) => i }))
 vi.mock('../../services/egress/gateways', async orig => ({ ...(await orig<object>()), egressStatus: () => 'active' }))
 vi.mock('../../services/sleepPrune', async orig => ({ ...(await orig<object>()), keepLastPrune: async () => { w.pruned?.() } }))
@@ -112,7 +112,7 @@ function before(was: Was): void {
   for (const f of ['instance-name', 'authorized_keys', 'frps.toml', 'envoy.yaml']) fs.writeFileSync(path.join(dir, f), '{}')
   fs.writeFileSync(file, compose025('sysbox-vm', NAME)); fs.writeFileSync(path.join(dir, 'system-base'), PIN); fs.writeFileSync(note, 'first')
   const d = hostDocker(); w.d = d
-  Object.assign(w, { free: 1e12, size: 40 * 1024 ** 3, during: null, pruned: null, held: null, beside: was !== 'none', saved: [], kill: null, dead: false }); w.steps.length = 0; w.copied.clear(); w.fail.clear()
+  Object.assign(w, { free: 1e12, room: null, size: 40 * 1024 ** 3, during: null, pruned: null, held: null, beside: was !== 'none', saved: [], kill: null, dead: false }); w.steps.length = 0; w.copied.clear(); w.fail.clear()
   d.volume(BASE, { 'p9m.base': 'p9m' }); d.whole.add(BASE)
   for (const [key, v] of overlaysOf()) d.volume(`${NAME}_${key}`, { 'com.docker.compose.project': NAME }, v!.driver_opts!)
   if (was !== 'none') d.boxes.set(NAME, { Image: 'x', Mounts: DIRS.map(x => ({ Name: `${SYSTEM}_${x}` })), labels: [`com.docker.compose.project=${NAME}`, 'com.docker.compose.service=sandbox'], state: was, started: ++d.made })
@@ -233,6 +233,7 @@ describe('a sysbox-vm sandbox made before 0.26', () => {
   // ---- What a delete, a backup and a copy save, and what is thrown away
   const FOLDERS = DIRS.map(d => `${SYSTEM}_${d}`)
   const toSave = async () => (await import('../../services/executor/systemBase')).volumesToSave(NAME)
+  const manifest = (at: string) => JSON.parse(fs.readFileSync(path.join(at, 'manifest.json'), 'utf8')) as Record<string, unknown>
   const del = async () => (await import('../../services/executor/sandboxOps')).sandboxOps.archiveSandbox(NAME)
 
   it('moved in deep sleep, then deleted at once: the archive has its system folders, and only then they go', async () => {
@@ -277,11 +278,59 @@ describe('a sysbox-vm sandbox made before 0.26', () => {
       await expect(toSave(), 'a backup never goes without them').rejects.toThrow(/p9m-vm_system.*not there/)
       const { archiveDir } = await del()
       expect(w.saved).toEqual([`${NAME}_docker_data`]); expect(fs.existsSync(path.join(archiveDir, 'config', 'system-lost'))).toBe(false)
+      expect(manifest(archiveDir)).toMatchObject({ system_folders_lost: true })
       expect([fs.existsSync(dir), [...docker().volumes.keys()].filter(v => v.startsWith(NAME)), [...docker().boxes.keys()]]).toEqual([false, [], []])
     }
   })
+  it('of its overlays only plain volumes are saved then: those hold whole folders', async () => {
+    before('none'); await start(); for (const v of [SYSTEM, `${NAME}-holder`, `${SYSTEM}_opt`, `${SYSTEM}_usr`]) { docker().volumes.delete(v); docker().boxes.delete(v) }
+    docker().volume(`${SYSTEM}_opt`, { 'com.docker.compose.project': NAME }); fs.writeFileSync(path.join(dir, 'system-lost'), '')
+    await del(); expect(w.saved).toEqual([`${SYSTEM}_opt`]); expect([...docker().volumes.keys()].filter(v => v.startsWith(NAME))).toEqual([])
+  })
+  it('not moved yet, its old overlays gone and its folder whole: the changes are not lost, and nothing says so', async () => {
+    for (const lost of [false, true]) {
+      before('none'); for (const v of FOLDERS) docker().volumes.delete(v)
+      if (lost) fs.writeFileSync(path.join(dir, 'system-lost'), '')
+      const said = await del().then(() => 'deleted', (e: Error) => e.message)
+      expect(said).toMatch(/in its folder system: start it once, then delete it.*make room/); expect(said).not.toContain('system-lost')
+      expect([w.saved, fs.existsSync(note)]).toEqual([[], true])
+      await start(); await del(); expect(w.saved).toEqual(expect.arrayContaining(FOLDERS))
+    }
+  })
+  it('system-lost, and its own volume is there: never dropped for a trouble that may pass', async () => {
+    before('none'); await start(); for (const v of [...FOLDERS, BASE]) docker().volumes.delete(v)
+    fs.writeFileSync(path.join(dir, 'system-lost'), '')
+    const d = docker(), was = d.run
+    Object.assign(d, { run: async (a: string[]) => { if (a[0] === 'image' || a[0] === 'pull') throw Object.assign(new Error('x'), { stderr: 'registry is down' }); return was(a) } })
+    const said = await del().then(() => 'deleted', (e: Error) => e.message)
+    expect(said).toContain(`docker volume rm ${SYSTEM}`); expect(said).not.toContain('system-lost'); expect([w.saved, d.volumes.has(SYSTEM), w.copied.get(SYSTEM)]).toEqual([[], true, 'first'])
+    // Nor for a file nobody can read
+    before('none'); await start(); for (const v of FOLDERS) docker().volumes.delete(v)
+    fs.writeFileSync(path.join(dir, 'system-lost'), ''); fs.writeFileSync(file, '{')
+    await expect(del()).rejects.toThrow(`docker volume rm ${SYSTEM}`); expect(w.copied.get(SYSTEM)).toBe('first')
+  })
+  it('system-lost goes once it starts with all of them', async () => {
+    before('none'); await start(); const mark = path.join(dir, 'system-lost'); fs.writeFileSync(mark, '')
+    const { systemReady } = await import('../../services/executor/systemBase')
+    await systemReady(NAME); expect(fs.existsSync(mark)).toBe(false)
+    fs.writeFileSync(mark, ''); docker().volumes.delete(SYSTEM)
+    await expect(systemReady(NAME)).rejects.toThrow(/is gone/); expect(fs.existsSync(mark)).toBe(true)
+  })
+  it('stopped after its copy, with room for one more only once that is gone: moved', async () => {
+    before('none'); await start(); const at = w.steps.indexOf('copy') + 1
+    before('none'); w.kill = { at, when: 'after' }; await start(); w.kill = null; expect(w.copied.has(SYSTEM)).toBe(true)
+    w.room = () => (w.copied.has(SYSTEM) ? 60 : 100) * 1024 ** 3
+    expect(await start()).toMatchObject({ moved: [NAME] }); moved('none', 'first', '')
+  })
+  it('stopped by Purgatorium\'s own end, and then it cannot be moved: it does not say that it goes on', async () => {
+    before('running'); await start(); const at = w.steps.indexOf(`stop ${NAME}`) + 1
+    before('running'); w.kill = { at, when: 'after' }; await start(); w.kill = null; expect(box()?.state).toBe('exited')
+    w.free = 1; expect(await start()).toMatchObject({ failed: [NAME] })
+    const why = (await import('../../services/executor/moveState')).moveProblem(NAME)
+    expect(why).not.toContain('goes on with its old containers'); expect(why).toContain('its old containers are stopped')
+  })
   it('system-lost at one whose system folders are all there: they are saved all the same', async () => {
-    before('none'); await start(); fs.writeFileSync(path.join(dir, 'system-lost'), ''); await del()
+    before('none'); await start(); fs.writeFileSync(path.join(dir, 'system-lost'), ''); expect(manifest((await del()).archiveDir).system_folders_lost).toBeUndefined()
     expect(w.saved).toEqual(expect.arrayContaining(FOLDERS)); expect(fs.existsSync(dir)).toBe(false)
   })
   it('its folder is gone, and no overlay is left: what the refusal says ends in a deleted sandbox', async () => {
