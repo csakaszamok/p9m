@@ -1,5 +1,5 @@
 import { listSandboxDirs } from '../sandboxPaths'
-import { rememberedAccess, rememberedAllow, rememberedApps, appLinks, forgetAppLinks, type AppLink, type AccessMap } from '../appLinks'
+import { rememberedAccess, rememberedAllow, rememberedApps, appLinks, forgetAppLinks, carrierAway, type AppLink, type AccessMap } from '../appLinks'
 import { executor, systemCaller } from '../executor'
 import { sandboxAccess } from './hosts'
 import { rebuildIndex } from './index'
@@ -70,11 +70,12 @@ export function traefikAccessConfig(deps: Partial<TraefikDeps> = {}): { http: { 
   return { http }
 }
 
-export interface RefreshDeps { running: () => Promise<string[]>; links: (name: string) => Promise<unknown> }
+export interface RefreshDeps { running: () => Promise<string[]>; links: (name: string) => Promise<unknown>; away: (name: string) => boolean }
 const refreshDefaults: RefreshDeps = {
   running: async () => (await executor().call(systemCaller('access'), 'sandboxes.list', {}).catch(() => [])).filter(c => c.status === 'running').map(c => c.name),
   // Afresh, past appLinks' 10 s cache: a new label applies within one round, not two
   links: name => { forgetAppLinks(name); return appLinks(name) },
+  away: carrierAway,
 }
 
 /** Reads the running sandboxes' app links (and so their p9m.access) every 10 s: a new label applies within seconds. */
@@ -84,6 +85,8 @@ export async function refreshRunningLinks(deps: Partial<RefreshDeps> = {}): Prom
   for (const name of new Set(await d.running())) {
     const links = await d.links(name).catch(() => null)
     if (Array.isArray(links)) live.set(name, links as AppLink[])
+    // Each of the others would wait its 5 s for the same: the next round reads them
+    if (d.away(name)) break
   }
   return live
 }

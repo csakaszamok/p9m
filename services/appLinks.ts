@@ -150,8 +150,10 @@ const cache = new Map<string, { at: number; links: AppLink[] }>()
 const reading = new Map<string, Promise<AppLink[]>>()
 // Sandboxes whose frps or inner Docker did not answer the last read, and when: not asked again for 2 s (a page asks
 // for the same sandbox's links more than once, and each wait for an answer that does not come takes seconds)
-const unreachable = new Map<string, number>()
+const unreachable = new Map<string, { at: number; why?: unknown }>()
 const RETRY_MS = 2000
+/** Its last read failed for want of the web's own connection that carries the executor's (innerCarrier.ts): no sandbox can be read then */
+export const carrierAway = (name: string): boolean => unreachable.get(name)?.why === 'no web'
 
 /** A running sandbox's app links: what frps serves (or `seen`), only for ports published on all interfaces.
  * Cached 10 s (the UI polls every 5 s); frps or the inner Docker not answering shows no link (closed).
@@ -163,7 +165,7 @@ export async function appLinks(name: string, deps: Partial<AppLinkDeps> = {}, se
   const hit = cache.get(name)
   if (hit && d.now() - hit.at < TTL_MS) return hit.links
   const failed = unreachable.get(name)
-  if (failed !== undefined && d.now() - failed < RETRY_MS) return []
+  if (failed && d.now() - failed.at < RETRY_MS) return []
   const pending = reading.get(name)
   if (pending) return pending
   const read = readLinks(name, d).finally(() => reading.delete(name))
@@ -199,7 +201,7 @@ async function readLinks(name: string, d: AppLinkDeps): Promise<AppLink[]> {
     // Not an empty answer: frps has none until frpc registers, right after a wake
     if (links.length) d.remember(name, links)
     unreachable.delete(name)
-  } catch { links = []; unreachable.set(name, d.now()) }
+  } catch (err) { links = []; unreachable.set(name, { at: d.now(), why: (err as { why?: unknown } | null)?.why }) }
   // An empty answer is not kept: right after a create or a wake frps has no proxy yet, and the next ask must see it
   if (links.length) cache.set(name, { at: d.now(), links }); else cache.delete(name)
   return links
