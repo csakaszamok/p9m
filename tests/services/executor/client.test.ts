@@ -167,6 +167,21 @@ describe('a follow-up (a restore\'s create)', () => {
   }, 30_000)
 })
 
+describe("what a sandbox's Docker runs (inner.apps)", () => {
+  it('many that do not answer hold up no wake, and the kept list stays', async () => {
+    let end!: () => void
+    const until = new Promise<void>(r => { end = r })
+    const { exec, inner } = await setup({ call: vi.fn(async (_c: Caller, op: string) => { if (op === 'inner.apps') await until; return [] }) as never })
+    await exec.call(systemCaller('access'), 'sandboxes.list', {})
+    const slow = Array.from({ length: 70 }, () => exec.call(systemCaller('hub'), 'inner.apps', { name: 'p9m-a' }))
+    await exec.call(systemCaller('access'), 'sandboxes.list', {})
+    expect(vi.mocked(inner.call).mock.calls.filter(c => c[1] === 'sandboxes.list')).toHaveLength(1)
+    await exec.call(systemCaller('wake'), 'sandbox.wake', { name: 'p9m-a' })
+    end()
+    await Promise.all(slow)
+  }, 30_000)
+})
+
 describe('long work', () => {
   it('a create that takes 5 minutes, then keys changed meanwhile: setAuthorizedKeys carries a proof made after the create', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })

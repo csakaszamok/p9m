@@ -1,6 +1,7 @@
 import { requirePrincipal, type Principal } from './principal'
 import { throwSignIn } from './login/asCaller'
 import { getOwnedSandbox } from './access'
+import { NO_DOCKER } from './noDocker'
 import { fileRootsOf, safePath } from './sandboxFiles'
 
 /** What a Files route gets: who asks, the sandbox's name, the request's URL and its checked path (null if it gave none). */
@@ -10,6 +11,7 @@ export interface FilesCall { caller: Principal; name: string; url: URL; path: st
 const STATUS: Array<[RegExp, number]> = [
   [/not found|^No such/, 404],
   [/^Only \/root|^Not a |^A folder|^Too big|cannot be removed|^Give a path/, 400],
+  [new RegExp(`^${NO_DOCKER}$`), 409],
 ]
 
 // The socket's errors while the sandbox's inner Docker (on <name>:2376) is not listening yet

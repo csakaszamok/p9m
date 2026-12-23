@@ -53,6 +53,11 @@ describe('GET /sandboxes/:name/files', () => {
     expect(res.status).toBe(409)
     expect(await res.json()).toMatchObject({ reason: 'not_running' })
   })
+  it('what the executor refuses for a sandbox without Docker is 409, as the routes say it themselves', async () => {
+    sandboxVolumes.mockRejectedValueOnce(new Error('this sandbox runs no Docker'))
+    const res = await volumes(req('/sandboxes/p9m-mine/volumes'))
+    expect([res.status, await res.json()]).toEqual([409, { error: 'this sandbox runs no Docker' }])
+  })
   it('a missing folder is 404', async () => {
     files.list.mockRejectedValueOnce(new Error('No such folder: /root/x'))
     expect((await list(req('/sandboxes/p9m-mine/files?path=/root/x'))).status).toBe(404)

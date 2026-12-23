@@ -1,17 +1,19 @@
 import { appsDomain } from './domains'
 import fs from 'fs'
-import { innerDocker } from './innerDocker'
+import { executor, systemCaller } from './executor'
 import { sandboxParent } from './sandboxPaths'
 import { rememberLastSeen, lastSeen } from './lastSeen'
 import { subdomainOf } from './subdomain'
 import { accessOfLabel } from './appAccess/level'
-import { appContainersOf } from './appContainers'
+import { appContainersOf, appsInTime } from './appContainers'
 import { readPorts } from './declaredPorts'
 
 export interface InnerContainer {
   Names: string[]
   Labels: Record<string, string>
   Ports: Array<{ IP?: string; PrivatePort: number; PublicPort?: number; Type: string }>
+  /** Not of a declared port */
+  State?: string
 }
 /** `port`: published in the sandbox (what the gateway connects to); `privatePort`: the container's own port,
  * i.e. which service it is; `user`: the `p9m.connect.user` label, the login the Connect… recipes use; `hidden`: a
@@ -75,7 +77,7 @@ export async function publicTcpPorts(name: string, usersDir = sandboxParent(name
   const dir = `${usersDir}/${name}`
   const containers = await appContainersOf(name, {
     ports: () => readPorts(name, dir),
-    inner: async () => await innerDocker(name, usersDir).listContainers() as unknown as InnerContainer[],
+    inner: () => executor().call(systemCaller('tcp'), 'inner.apps', { name }, appsInTime()),
     composePath: `${dir}/docker-compose.yml`,
   })
   if (!containers.length) return []

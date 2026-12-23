@@ -6,6 +6,7 @@ import { EgressError } from '../egress/rules'
 import { HeldError } from '../hold'
 import { MountError } from '../hostMounts'
 import { LockedError } from '../lock'
+import { NO_DOCKER } from '../noDocker'
 import { SANDBOX_NAME } from '../sandboxPaths'
 import { ExecutorError } from './errors'
 import { InnerError } from './inner/carry'
@@ -105,6 +106,7 @@ function statusOf(err: unknown, cls: ErrorClassName | null): number {
   if (err instanceof InnerError) return err.why === 'no web' ? 503 : 502
   if (cls === 'HeldError' || cls === 'LockedError' || cls === 'BusyError' || cls === 'CleaningUpError') return 409
   if (err instanceof Error && err.message.startsWith('Sandbox not found:')) return 404
+  if (err instanceof Error && err.message === NO_DOCKER) return 409
   return 500
 }
 
@@ -250,6 +252,8 @@ export const OP_SCHEMAS: Schemas = {
   'files.mkdir': s(withName({ path: PATH })),
   'files.remove': s(withName({ path: PATH })),
   'claudeCode.up': s(named),
+
+  'inner.apps': s(named),
 
   'egress.change': s(withName({ change: oneKeyOf({ allow: RULE_BODY, remove: RULE_BODY, mode: RULE_BODY, gateway: RULE_BODY, expire: oneOf(true) }) })),
   'egress.dropped': s(named),

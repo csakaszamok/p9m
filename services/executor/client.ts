@@ -60,6 +60,8 @@ export function createSocketExecutor(o: SocketExecutorOptions): Executor {
   // Without a limit: a call waits for its turn before its proof is asked for, never after, with a proof that gets old
   const agent = new http.Agent({ keepAlive: true, maxFreeSockets: AT_ONCE })
   const users = concurrency(AT_ONCE), system = concurrency(AT_ONCE), downloads = concurrency(AT_ONCE)
+  // A sandbox's Docker that does not answer keeps its question for seconds: many of them hold up no wake
+  const rounds = concurrency(AT_ONCE)
   const lists = new Map<string, { at: number; answer: Promise<unknown> }>()
   const detail = o.onAuditDetail ?? addAuditDetail
   const proofOf = o.proofFor ?? proofFor
@@ -74,9 +76,9 @@ export function createSocketExecutor(o: SocketExecutorOptions): Executor {
    * key) is asked for anew, once. Refused again, or the executor has no key yet: the user may well be signed in, so that
    * is a login service that is not there just now, not a user who is not.
    */
-  const as = <T>(caller: Caller, send: (who: Record<string, string>) => Promise<T>, signal?: AbortSignal): Promise<T> =>
+  const as = <T>(caller: Caller, send: (who: Record<string, string>) => Promise<T>, signal?: AbortSignal, op?: OpName): Promise<T> =>
     // A follow-up is a user's long work too (a create)
-    (caller.role === 'system' && caller.task !== 'follow-up' ? system : users)(() => inTurn(caller, send), signal)
+    (caller.role !== 'system' || caller.task === 'follow-up' ? users : op === 'inner.apps' ? rounds : system)(() => inTurn(caller, send), signal)
 
   async function inTurn<T>(caller: Caller, send: (who: Record<string, string>) => Promise<T>): Promise<T> {
     const told = async (who: Record<string, string>) => {
@@ -120,12 +122,15 @@ export function createSocketExecutor(o: SocketExecutorOptions): Executor {
 
   async function call<K extends OpName>(caller: Caller, op: K, args: unknown, opts?: { requestId?: string; signal?: AbortSignal }): Promise<OpOut<K>> {
     opts?.signal?.throwIfAborted()
+    // What a sandbox's own Docker runs is in no list, and it is asked all the time
+    const forgets = op !== 'sandboxes.list' && op !== 'inner.apps'
     const ask = () => as(caller, who => {
       // As it is sent: asking for the proof may have taken a while
-      if (op !== 'sandboxes.list') lists.clear()
+      if (forgets) lists.clear()
       return json(`/v1/${op}`, who, args, opts)
-    }, opts?.signal)
-    if (op !== 'sandboxes.list') { lists.clear(); return await ask() as OpOut<K> }
+    }, opts?.signal, op)
+    if (forgets) lists.clear()
+    if (op !== 'sandboxes.list') return await ask() as OpOut<K>
     const key = `${encodeCaller(caller)}\n${JSON.stringify(args ?? {})}`
     const hit = lists.get(key)
     if (hit && Date.now() - hit.at < LIST_CACHE_MS) {

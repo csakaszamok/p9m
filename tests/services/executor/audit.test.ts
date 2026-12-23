@@ -52,6 +52,11 @@ describe("an executor call's event", () => {
     })
   })
 
+  it("a sandbox's Docker that does not answer is no event: it is asked every 10 s; a refusal is one", () => {
+    expect([200, 500, 502, 503].map(s => auditOfCall(call('inner.apps', s)))).toEqual([null, null, null, null])
+    expect(auditOfCall(call('inner.apps', 403, { rule: 'system: wake may not inner.apps' }))).toMatchObject({ outcome: 'denied' })
+  })
+
   it('one refused before it was known who asks: nobody is named, only the rule', () => {
     expect(auditOfCall(call('sandbox.stop', 401, { caller: null, target: undefined, rule: 'proof: expired' }))).toEqual({
       action: 'executor.sandbox.stop', outcome: 'denied', status: 401, channel: 'api', actor: { sub: 'anonymous' }, request: 'r-1', detail: { rule: 'proof: expired' },

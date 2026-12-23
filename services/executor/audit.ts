@@ -17,7 +17,7 @@ export const READ_OPS: ReadonlySet<string> = new Set([
   'host.info', 'host.webNetworks', 'sandboxes.list', 'sandbox.state', 'sandbox.busy', 'sandbox.stats', 'sandbox.usage', 'sandbox.disk',
   'sandbox.lastPrune', 'sandbox.wakeEnded', 'egress.dropped', 'egress.gatewayStarted', 'files.list', 'files.readText', 'files.download',
   'backup.config', 'backup.view', 'backup.brief', 'backup.overview', 'backup.page', 'backup.restoreJob',
-  'events.drain', 'sandbox.removalPending', 'audit.drain', 'sandbox.shellResize', 'sandbox.shellExit',
+  'inner.apps', 'events.drain', 'sandbox.removalPending', 'audit.drain', 'sandbox.shellResize', 'sandbox.shellExit',
   // Not a read, but only what the web saw a running sandbox show, kept for while it sleeps: as often as its apps change
   'sandbox.remember',
 ])
@@ -28,6 +28,8 @@ const cut = (s: string) => s.length > 512 ? `${s.slice(0, 511)}…` : s
 /** The event of one call, or null for a read that was answered */
 export function auditOfCall(r: CallRecord): EventInput | null {
   if (READ_OPS.has(r.op) && r.status < 400) return null
+  // Nor when a sandbox's Docker does not answer: nobody was refused, and it is asked again every 10 s
+  if (r.op === 'inner.apps' && r.status >= 500) return null
   const c = r.caller
   const system = c?.role === 'system' ? c : null
   const actor: Actor = !c ? ANONYMOUS : c.role === 'system' ? SYSTEM : {

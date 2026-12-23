@@ -12,6 +12,7 @@ vi.mock('../../services/project', () => ({
   nudgeTraefik: vi.fn().mockResolvedValue(undefined)
 }))
 vi.mock('../../services/sleepPrune', () => ({ keepLastPrune: vi.fn().mockResolvedValue(undefined), recreateIfSleepPruneChanged: vi.fn().mockResolvedValue(undefined) }))
+vi.mock('../../services/executor/inner/docker', () => ({ dropInner: vi.fn() }))
 vi.mock('../../services/lastRunning', () => ({ rememberLastRunning: vi.fn() }))
 vi.mock('../../services/sandboxPaths', async orig => (await import('../helpers/flatSandboxPaths')).flatSandboxPaths(orig))
 
@@ -28,6 +29,7 @@ import type { SandboxState } from '../../services/executor/types'
 import { listManagedContainers, getSandboxState } from '../../services/docker'
 import { composeDown, composeStop } from '../../services/compose'
 import { nudgeTraefik, removeProjectContainers } from '../../services/project'
+import { dropInner } from '../../services/executor/inner/docker'
 import { sandboxMeta } from '../helpers/sandboxMeta'
 import { rememberLastRunning } from '../../services/lastRunning'
 import { keepLastPrune } from '../../services/sleepPrune'
@@ -141,6 +143,15 @@ describe('deepSleepNow', () => {
     vi.mocked(composeStop).mockRejectedValueOnce(new Error('stuck'))
     await deepSleepNow('p9m-shop')
     expect(composeDown).toHaveBeenCalled()
+  })
+  it("the kept connections to its Docker end once it stopped, also when the stop failed", async () => {
+    vi.mocked(getSandboxState).mockResolvedValue(state({ status: 'running' }))
+    await deepSleepNow('p9m-shop')
+    expect(dropInner).toHaveBeenCalledExactlyOnceWith('p9m-shop')
+    expect(vi.mocked(composeStop).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(dropInner).mock.invocationCallOrder[0])
+    vi.mocked(composeStop).mockRejectedValueOnce(new Error('stuck'))
+    await deepSleepNow('p9m-shop')
+    expect(dropInner).toHaveBeenCalledTimes(2)
   })
   it('goes down even when its state cannot be read', async () => {
     vi.mocked(getSandboxState).mockRejectedValue(new Error('docker down'))

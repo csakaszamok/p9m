@@ -1,11 +1,11 @@
-import { systemCaller } from '../executor'
+import { executor, systemCaller } from '../executor'
+import { appsInTime } from '../appContainers'
 import { activeGrants } from '../appNames'
 import { appsDomain } from '../domains'
 import fs from 'node:fs'
 import { hubAppsOf, type HubApp } from './apps'
 import { rememberLastSeen, lastSeen } from '../lastSeen'
 import { nameOf as rememberedNameOf } from './names'
-import { innerDocker } from '../innerDocker'
 import { sandboxParent } from '../sandboxPaths'
 import { sandboxService } from '../sandbox'
 import type { SandboxMeta } from '../docker'
@@ -46,7 +46,7 @@ export interface HubListDeps {
 
 const defaults: HubListDeps = {
   states: () => sandboxService.listSandboxStates(systemCaller('hub')),
-  containers: async name => (await innerDocker(name).listContainers()) as unknown as InnerContainer[],
+  containers: name => executor().call(systemCaller('hub'), 'inner.apps', { name }, appsInTime()),
   instance: name => fs.readFileSync(`${sandboxParent(name)}/${name}/instance-name`, 'utf8').trim(),
   dir: name => `${sandboxParent(name)}/${name}`,
   now: Date.now,

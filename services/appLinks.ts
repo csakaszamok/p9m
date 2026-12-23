@@ -1,5 +1,5 @@
 import fs from 'fs'
-import { innerDocker } from './innerDocker'
+import { executor, systemCaller } from './executor'
 import { frpcName, ALL_INTERFACES, type InnerContainer } from './tcpNames'
 import { sandboxParent } from './sandboxPaths'
 import { rememberLastSeen, lastSeen } from './lastSeen'
@@ -8,7 +8,7 @@ import { accessOfLabel, type Access } from './appAccess/level'
 import { parseAllow } from './appAccess/allow'
 import { subdomainOf } from './subdomain'
 import { capabilitiesOf } from './capabilities'
-import { appContainersOf } from './appContainers'
+import { appContainersOf, appsInTime } from './appContainers'
 import { declaredContainers, readPorts, type DeclaredPort } from './declaredPorts'
 
 /** project: its compose project (tells apart services of the same name); access: who opens it (p9m.access, else
@@ -135,7 +135,7 @@ export function rememberedApps(name: string): AppLink[] | null {
 
 const defaults: AppLinkDeps = {
   domains: askFrps,
-  containers: async name => (await innerDocker(name).listContainers()) as unknown as InnerContainer[],
+  containers: name => executor().call(systemCaller('access'), 'inner.apps', { name }, appsInTime()),
   instance: name => fs.readFileSync(`${sandboxParent(name)}/${name}/instance-name`, 'utf8').trim(),
   now: Date.now,
   remember: rememberApps,

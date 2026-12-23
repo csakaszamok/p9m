@@ -9,6 +9,7 @@ import { markAsleepNow } from '../lockWrite'
 import { nudgeTraefik, removeProjectContainers } from '../project'
 import { sandboxParent } from '../sandboxPaths'
 import { keepLastPrune } from '../sleepPrune'
+import { dropInner } from './inner/docker'
 
 /** Deep sleep: a sandbox's containers go, its data stays. */
 
@@ -21,6 +22,7 @@ async function takeDown(name: string): Promise<void> {
   // Stopped first, with the service's own grace period: its prune line is written during the stop. Then the
   // line is kept, as the log goes with the container.
   if (there) await composeStop(composePath).catch(err => console.warn(`[deep-sleep] ${name}: stop before down failed:`, errMsg(err)))
+  dropInner(name)
   await keepLastPrune(name)
   if (there) await composeDown(composePath)
   await removeProjectContainers(name)

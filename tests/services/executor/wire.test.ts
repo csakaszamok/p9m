@@ -13,6 +13,7 @@ import { decodeSystem, encodeCaller, ERROR_CLASSES, fromWireError, OP_SCHEMAS, p
 import { HeldError } from '../../../services/hold'
 import { MountError } from '../../../services/hostMounts'
 import { LockedError } from '../../../services/lock'
+import { NO_DOCKER } from '../../../services/noDocker'
 
 /** What the server sends, as the client reads it back */
 const across = (err: unknown) => fromWireError(JSON.parse(JSON.stringify(toWireError(err))) as WireError)
@@ -55,6 +56,7 @@ describe('errors across the wire', () => {
     expect(status(new CleaningUpError('p9m-a'))).toBe(409)
     expect(status(new ExecutorError(403, 'x'))).toBe(403)
     expect(status(new Error('Sandbox not found: p9m-x'))).toBe(404)
+    expect(status(new Error(NO_DOCKER))).toBe(409)
     expect(status(new Error('boom'))).toBe(500)
   })
 

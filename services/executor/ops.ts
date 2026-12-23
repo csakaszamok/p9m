@@ -15,6 +15,7 @@ import type { Limits } from '../resources'
 import type { FileEntry } from '../sandboxFiles'
 import type { Prune } from '../sleepPrune'
 import type { SleepSettings } from '../sleepSettings'
+import type { InnerContainer } from '../tcpNames'
 import type { Usage } from '../usageSampler'
 import type { DrainAnswer } from './events'
 import type { Cursor } from './journal'
@@ -159,6 +160,10 @@ export interface ExecutorOps {
   'files.remove': { in: Named & { path: string }; out: void }
   /** It runs already; its keys are claudeCode.keys'. note: its image could not be pulled, and the container goes on with the one it has */
   'claudeCode.up': { in: Named; out: { note?: string } }
+
+  // The sandbox's own Docker
+  /** Its running containers, as its apps are read from them: names, state, ports, p9m's labels and compose's names, nothing else (inner/apps.ts) */
+  'inner.apps': { in: Named; out: InnerContainer[] }
 
   // Outgoing traffic
   /** expired: whose time was over, now gone too (ping entries left out); until: the new entries'; privateClosed: private open ended with it */

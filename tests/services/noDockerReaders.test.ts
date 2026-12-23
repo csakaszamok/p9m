@@ -11,6 +11,10 @@ vi.mock('../../services/capabilities', () => ({
 vi.mock('../../services/innerDocker', () => ({ innerDocker: vi.fn(() => { throw new Error('the inner Docker was asked') }) }))
 
 const { innerDocker } = await import('../../services/innerDocker')
+const { setExecutorForTests } = await import('../../services/executor')
+const asked = vi.fn(async (_caller: unknown, op: string) => { if (op === 'inner.apps') throw new Error('the inner Docker was asked'); return null })
+setExecutorForTests({ call: asked } as never)
+const noneAsked = () => { expect(innerDocker).not.toHaveBeenCalled(); expect(asked.mock.calls.filter(c => c[1] === 'inner.apps')).toEqual([]) }
 const { appLinks, appLinksForView, rememberDeclaredAccess } = await import('../../services/appLinks')
 const { publicTcpPorts } = await import('../../services/tcpNames')
 const { hubEntries, refreshHub } = await import('../../services/hub/list')
@@ -35,7 +39,7 @@ describe('readers of a sandbox without Docker', () => {
   })
   it('public TCP ports: none', async () => {
     expect(await publicTcpPorts('p9m-vm', tmp())).toEqual([])
-    expect(innerDocker).not.toHaveBeenCalled()
+    noneAsked()
   })
   it('the Hub list leaves it out, without an error', async () => {
     const dir = tmp()
@@ -48,7 +52,7 @@ describe('readers of a sandbox without Docker', () => {
   it('containers and volumes: none', async () => {
     expect(await sandboxContainers('p9m-vm')).toEqual([])
     expect(await sandboxVolumes('p9m-vm')).toEqual([])
-    expect(innerDocker).not.toHaveBeenCalled()
+    noneAsked()
   })
   it('logs: no containers to follow', async () => {
     const make = vi.fn(() => { throw new Error('the inner Docker was asked') })
@@ -104,7 +108,7 @@ describe('readers of a sandbox with declared ports', () => {
     expect(hosts).toEqual([`vm-db-tcp.${appsDomain()}`, `vm-web-tcp.${appsDomain()}`])
     const plain = sandbox([{ port: 8080, name: 'web', type: 'http' }])
     expect(await publicTcpPorts('p9m-vm', plain.usersDir)).toEqual([])
-    expect(innerDocker).not.toHaveBeenCalled()
+    noneAsked()
   })
   it('the Hub reads the declared ports, not the inner Docker', async () => {
     const { dir } = sandbox()
