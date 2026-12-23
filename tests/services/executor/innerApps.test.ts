@@ -91,6 +91,14 @@ afterEach(async () => {
 afterAll(() => { fs.rmSync(root, { recursive: true, force: true }) })
 
 describe('inner.apps', { timeout: 20_000 }, () => {
+  it('reads an answer of up to 4 MiB, less than the tabs may', async () => {
+    let body: unknown = [{ ...FULL, Image: 'x'.repeat(4 * 1024 * 1024 - 2000) }]
+    const { exec } = await theWay(() => ({ body }))
+    expect(await ask(exec, ANN)).toEqual([TRIMMED])
+    body = [{ ...FULL, Image: 'x'.repeat(4 * 1024 * 1024) }]
+    await expect(ask(exec, ANN)).rejects.toMatchObject({ why: 'too long' })
+  })
+
   it('gives names, state, ports and p9m\'s labels; no Env, Command, Mounts, Image or foreign label', async () => {
     const { exec, docker } = await theWay(() => ({ body: [FULL] }))
     const got = await ask(exec, ANN)

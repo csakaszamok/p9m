@@ -9,6 +9,8 @@ import { innerDocker } from './docker'
  * level and place on the Hub are made of. Never an environment, a command, a mount, an image or another's label.
  */
 
+/** Asked for every 10 s: some thousand containers fit, and it is read in half the time the tabs' limit would take */
+const ANSWER_MAX = 4 * 1024 * 1024
 export const CONTAINERS_MAX = 1000, PORTS_MAX = 256, LABELS_MAX = 64, VALUE_MAX = 4096
 /** p9m.allow: some hundred addresses are more than the others may have */
 export const ALLOW_MAX = 64 * 1024
@@ -111,7 +113,7 @@ class Refused extends Error {}
 
 async function read(name: string): Promise<InnerContainer[]> {
   let list: unknown
-  try { list = await innerDocker(name).listContainers() } catch (err) {
+  try { list = await innerDocker(name, { maxBytes: ANSWER_MAX }).listContainers() } catch (err) {
     // Its words are the sandbox's: only that it refused goes on
     const status = (err as { statusCode?: unknown } | null)?.statusCode
     throw typeof status === 'number' ? new Refused(`Docker in ${name} answered ${status}`) : err
