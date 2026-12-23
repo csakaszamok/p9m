@@ -2,7 +2,7 @@
 # A VM sandbox (the sysbox-vm runtime, no Docker): made with the empty template only; systemd runs it, it has no
 # Docker; root gets in over SSH; a package installed and a systemd service it runs; the ports declared for it get an
 # app address (and a TCP address only for a tcp port); its system folders are overlays over the image's shared base,
-# small, root's inside, in volumes that a container which never runs keeps from a prune, and what was installed or deleted survives its container made anew; asleep, a visit wakes it and its service answers again; moved to
+# small, root's inside, a machine-id of its own that stays, in volumes that a container which never runs keeps from a prune, and what was installed or deleted survives its container made anew; asleep, a visit wakes it and its service answers again; moved to
 # a newer image by the image migration, it keeps what was installed; the Docker routes refuse it; deleted, it is
 # archived with its whole disk (without the apt cache) and leaves no volume behind. Its backups: tests/backup.sh.
 # Against a running stack on a host with sysbox (sysbox.yml starts one), from the root of its checkout.
@@ -28,7 +28,8 @@ api "$API/runtimes" | jq -e '.[] | select(.name == "sysbox-vm" and .missing == n
 
 raw="vm$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 full=p9m-$raw
-cleanup() { set +e; api -X DELETE "$API/sandboxes/$full" >/dev/null 2>&1; docker image rm "$OLD_IMAGE" >/dev/null 2>&1; rm -rf "$TMP"; }
+other=
+cleanup() { set +e; for n in $full $other; do api -X DELETE "$API/sandboxes/$n" >/dev/null 2>&1; done; docker image rm "$OLD_IMAGE" >/dev/null 2>&1; rm -rf "$TMP"; }
 OLD_IMAGE=
 trap cleanup EXIT
 
@@ -67,6 +68,19 @@ vm_ssh() { ssh -i "$TMP/key" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -
 ssh_works() { [ "$(vm_ssh whoami 2>/dev/null)" = root ]; }
 wait_for 90 "root logs in over SSH ($host)" ssh_works
 pass "root logs in over SSH through $host"
+
+# 2b. A machine-id of its own (the image has none), the same after each start below
+machine_id() { sbx "$1" cat /etc/machine-id 2>/dev/null | tr -d '\r' || true; }
+MACHINE=$(machine_id "$full")
+[ "$(call POST /sandboxes "{\"name\":\"${raw}o\",\"runtime\":\"sysbox-vm\",\"template\":\"empty\"}")" = 201 ] || fail "a second one: $(body)"
+other=$(jq -r .name "$TMP/body")
+has_id() { [[ "$(machine_id "$1")" =~ ^[0-9a-f]{32}$ ]]; }
+wait_for 60 "the second VM has a machine-id" has_id "$other"
+has_id "$full" && [ "$(machine_id "$other")" != "$MACHINE" ] && [ "$(sbx "$full" cat /var/lib/dbus/machine-id | tr -d '\r')" = "$MACHINE" ] \
+  && pass "Two VMs, two machine-ids" || fail "the machine-ids: $MACHINE and $(machine_id "$other"), D-Bus's $(sbx "$full" cat /var/lib/dbus/machine-id 2>&1)"
+[ "$(call DELETE "/sandboxes/$other")" = 200 ] || fail "delete of the second one: $(body)"
+other=
+same_id() { [ "$(machine_id "$full")" = "$MACHINE" ] && pass "...with the same machine-id" || fail "$1 changed its machine-id from $MACHINE to $(machine_id "$full")"; }
 
 # 3. A package and a systemd service
 sbx "$full" sh -c 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-minimal >/dev/null' || fail "apt-get install python3-minimal"
@@ -151,6 +165,14 @@ woken() { curl -s -m 10 -H "Host: $raw-web.$DOMAIN" "$APP/" | grep -q vm-ok; }
 wait_for 180 "a visit woke it and its page answered" woken
 [ "$(sbx "$full" systemctl is-active web.service)" = active ] && pass "A visit woke it: the page answers, web.service is active" || fail "web.service is $(sbx "$full" systemctl is-active web.service)"
 
+same_id "The sleep"
+[[ "$(call POST "/sandboxes/$full/deep-sleep")" == 2* ]] || fail "deep sleep: $(body)"
+deep() { [ "$(api "$API/sandboxes/$full" | jq -r .status)" = deep_sleep ]; }
+wait_for 180 "the sandbox is in deep sleep" deep
+wait_for 180 "a visit woke it from deep sleep" woken
+pass "In deep sleep, and awake after a visit"
+same_id "The deep sleep"
+
 # 7. The image migration keeps what was installed (as tests/image-migration.sh: an older tag, then p9m restarted)
 image() { docker inspect -f '{{.Config.Image}}' "$full" 2>/dev/null; }
 NEW_IMAGE=$(image)
@@ -171,6 +193,7 @@ wait_for 180 "systemd finished starting after the move" booted_or_tell
 sbx "$full" sh -c 'command -v python3' >/dev/null && [ "$(sbx "$full" systemctl is-active web.service)" = active ] \
   && pass "Moved from 0.13.9 to $NEW_IMAGE: python3 and web.service are still there" || fail "after the move: python3 or web.service is gone"
 wait_for 60 "the page answers after the move" answers
+same_id "The move"
 
 # 8. Its backups and restores: tests/backup.sh (it needs the S3 server that script sets up)
 # 9. The Docker routes refuse it
