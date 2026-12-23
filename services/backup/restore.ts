@@ -7,7 +7,6 @@ import { measurementDone } from '../diskSampler'
 import { hostResources } from '../docker'
 import { formatDuration } from '../duration'
 import { HeldError, holdOf } from '../hold'
-import { noteArchived } from '../executor/archivedNote'
 import { changeHold, failHold, holdSandbox, releaseHold } from '../holdWrite'
 import { foxgloveVersion, older } from '../imageMigration'
 import { imageKind } from '../networkMigration'
@@ -196,7 +195,6 @@ export async function load(name: string, snapshot: string, volumes: Volume[], jo
   const signal = job.abort.signal
   await orAbort(measurementDone(name), signal, 0) // its container has a volume open
   await orAbort(stillUsing(job, d.down(name)), signal, GRACE_MS)
-  noteArchived(name, null) // of a delete that failed: that archive has not what is loaded now
   for (const { volume, suffix } of volumes) {
     signal.throwIfAborted()
     refuseIfRemoving(name)

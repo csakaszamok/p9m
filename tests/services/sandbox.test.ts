@@ -67,6 +67,7 @@ vi.mock('../../services/project', async (orig) => ({
 // sysbox-vm's system folders: the base of its image (a helper container) and its upper folders (owned by Sysbox's root)
 const BASE = vi.hoisted(() => ({ ref: 'ghcr.io/csakaszamok/foxglove@sha256:' + 'c'.repeat(64), key: `sha256.${'c'.repeat(64)}.165536.165536`, shift: { uid: 165536, gid: 165536 }, mountpoint: '/data/base/_data' }))
 vi.mock('../../services/executor/systemBase', async orig => ({ ...(await orig<typeof import('../../services/executor/systemBase')>()), ensureBase: vi.fn(async () => BASE), makeSystem: vi.fn(async () => ({ system_base: '/data/base/_data', system_dir: '/data/own/_data' })), removeHolder: vi.fn(async () => {}), removeSystemVolume: vi.fn(async () => {}), hasSystemVolume: vi.fn(async () => false), cleanUnusedBases: vi.fn(async () => []) }))
+vi.mock('../../services/atomicWrite', async orig => ({ ...(await orig<object>()), syncTree: vi.fn(async () => {}) }))
 vi.mock('../../services/sandboxFs', async orig => ({ ...(await orig<typeof import('../../services/sandboxFs')>()), copySandboxDir: vi.fn(), copySandboxFiles: vi.fn() }))
 // Sandbox directories on the mocked fs: /opt/sandboxes/admin; new sandboxes are written to /opt/sandboxes/<owner>/<name>
 vi.mock('../../services/sandboxPaths', async orig => {
@@ -1085,6 +1086,21 @@ describe('archiveSandbox', () => {
   afterEach(() => {
     vi.mocked(fs.existsSync).mockImplementation(realExists)
     vi.mocked(fs.writeFileSync).mockReset()
+  })
+
+  it("nothing is removed before the archive is on the disk, a leftover's neither: a sync that fails is an archive that failed", async () => {
+    const { syncTree } = await import('../../services/atomicWrite')
+    vi.mocked(syncTree).mockImplementation(async at => { steps.push(`sync:${at.startsWith(`/opt/archive/admin/${name}-`)}`) })
+    try {
+      for (const gone of [false, true]) {
+        if (gone) vi.mocked(fs.existsSync).mockImplementation(realExists)
+        steps.length = 0; await sandboxService.archiveSandbox(ADMIN, name)
+        expect(steps.slice(steps.indexOf('manifest'), steps.indexOf('manifest') + 2)).toEqual(['manifest', 'sync:true'])
+        steps.length = 0; vi.mocked(syncTree).mockRejectedValueOnce(new Error('EIO'))
+        await expect(sandboxService.archiveSandbox(ADMIN, name)).rejects.toThrow('EIO')
+        expect(steps.at(-1)).toBe('manifest')
+      }
+    } finally { vi.mocked(syncTree).mockImplementation(async () => {}) }
   })
 
   it('forgets the sandbox for creator tokens once archived, not when the archive fails', async () => {

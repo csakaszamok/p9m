@@ -5,7 +5,7 @@
 1. stops the sandbox;
 2. writes every Docker volume of the sandbox's compose project to `opt/archive/<owner>/<name>-<timestamp>/volumes/<volume>.tar.gz` (the DinD data volume holds all inner images, containers and volumes, except `claude_secrets`, the secrets a project brought with `/p9m:teleport`: they never go into an archive, a `qemu` sandbox's neither, which keeps them beside its disk image, and a restored sandbox is teleported into again to get them);
 3. copies the regular files of `opt/sandboxes/<owner>/<name>/` (compose files, certs, credentials; no links, device nodes or other special files) to `.../config/`, and of its `ssh-host-keys` folder only the key files (`ssh_host_{ed25519,ecdsa,rsa}_key` and `.pub`, regular files only) to `.../config/ssh-host-keys/`: a sandbox put back by hand keeps its SSH host keys, so the SSH clients that knew it (the Claude desktop app's included) connect without a changed-key warning and writes `manifest.json` (with the owner, and `secrets_excluded: true`). The archive directory is `0700`;
-4. only then removes the containers, the volumes and `opt/sandboxes/<owner>/<name>/` (and the owner's directory once it is empty). If any archive step fails (a full disk, say) nothing of the sandbox is removed, the unfinished archive is, and the call returns 500. If a volume cannot be removed after that, the call returns 500 too, and the archive is whole: delete the sandbox again, and the rest is removed without a second archive (it is archived anew if it was started since, or if that archive was moved away).
+4. only then removes the containers, the volumes and `opt/sandboxes/<owner>/<name>/` (and the owner's directory once it is empty). If any archive step fails (a full disk, say) nothing of the sandbox is removed, the unfinished archive is, and the call returns 500. If a volume cannot be removed after that, the call returns 500 too, and the archive is whole. Delete the sandbox again: what is left of it gets a second archive, and is removed. Keep both, the first one has what was gone by then.
 
 An archive whose manifest says `"system_folders_lost": true` has no system folders: they were lost already, and an admin had the `sysbox-vm` sandbox [deleted all the same](sysbox-vm-system-folders.md#limits).
 
@@ -23,7 +23,7 @@ If the sandbox had [backups](backups.md), they are kept as well, for `BACKUP_KEE
 
 The volume tarballs are the volumes as they were, so whatever root in the sandbox put there is in them too: setuid files and, from a `sysbox` sandbox, device nodes. Treat them as untrusted. Restore them only onto a `nosuid,nodev` filesystem, or, as below, strip setuid and setgid bits and device nodes (other than the 0:0 overlay whiteouts) right after extracting, the sweep export-restore runs.
 
-Restoring by hand, an archive of any release, as root (only root can read the archive), in the folder of Purgatorium's `docker-compose.yml`:
+Restoring by hand, an archive of any release, as root (only root can read the archive), in the folder of Purgatorium's `docker-compose.yml`. **If one delete left two archives, take each volume from the first archive that has it:** the second looks whole, usually with a `config/` and a normal manifest, but has only what was left by then.
 
 ```bash
 (set -e   # in a shell of its own, which stops at the first error

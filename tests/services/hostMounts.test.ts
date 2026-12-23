@@ -7,6 +7,7 @@ import {
   MOUNTS_LABEL, SYSTEM_DIRS, guestRootOf, hostMountRoots, parseHostMountRoots, cleanPath, underRoot, ownTargets,
   validateMount, readMounts, withMounts as withMountsFrom, copyMounts, hostMountOf, hostFolderWords, mountsOf, MountError, type HostMount,
 } from '../../services/hostMounts'
+import { removeOnce } from '../../services/removing'
 import { setMounts as setMountsWith, type MountDeps } from '../../services/executor/settings'
 // Where docker-compose.yml would have Purgatorium
 vi.mock('../../services/executor/ownFolders', () => ({ ownFolders: async () => [{ path: '/opt/p9m', what: 'its own' }], stackOfFiles: async () => 'p9m' }))
@@ -310,6 +311,14 @@ describe('setMounts', () => {
       expect(fs.readFileSync(f, 'utf8')).toBe(before)
       expect(recreate).not.toHaveBeenCalled()
     }
+  })
+  it('whose delete began while its folder was looked at: nothing is changed or started', async () => {
+    const f = file(), before = fs.readFileSync(f, 'utf8'), recreate = vi.fn(async () => {})
+    let done = () => {}, gone: Promise<string> | null = null
+    const look = async () => { gone = removeOnce('p9m-shop', () => new Promise<string>(r => { done = () => r('') })); return RW }
+    await expect(setMounts('p9m-shop', 'running', [m1], { composePath: () => f, recreate, ownFolders, look })).rejects.toThrow('is being deleted')
+    done(); await gone
+    expect(fs.readFileSync(f, 'utf8')).toBe(before); expect(recreate).not.toHaveBeenCalled()
   })
   it('deep sleep: only the file (it applies when the sandbox wakes)', async () => {
     const f = file()

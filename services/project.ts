@@ -84,7 +84,7 @@ export async function removeVolume(volume: string, pauseMs = 500): Promise<void>
   }
 }
 
-export async function projectContainerIds(project: string): Promise<string[]> {
+async function projectContainerIds(project: string): Promise<string[]> {
   const { stdout } = await execFileAsync('docker', ['ps', '-aq', '--filter', `label=com.docker.compose.project=${project}`])
   return stdout.split('\n').map(l => l.trim()).filter(Boolean)
 }

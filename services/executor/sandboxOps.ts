@@ -44,11 +44,12 @@ import { failHold, holdSandbox, resumeDone, wakeAfterHold } from '../holdWrite'
 import { jobToCreate } from '../backup/restoreJobs'
 import { claimStart, clearStartClaim, startFrom, startInProgress, type StartClaim } from '../startClaim'
 import { backupState, MANIFEST_FILE, STATE_FILE, type BackupState } from '../backup/state'
+import { syncTree } from '../atomicWrite'
 import { recordDeleted } from '../backup/stateWrite'
 import { hashPassword } from '../passwordHash'
 import { ownHostTaken, uiHost } from '../uiHost'
 import { userHost } from '../userHost'
-import { listProjectVolumes, exportVolume, holdsDiskFile, volumeExcludes, removeVolume, projectContainerIds, stopProjectContainers, removeProjectContainers } from '../project'
+import { listProjectVolumes, exportVolume, holdsDiskFile, volumeExcludes, removeVolume, stopProjectContainers, removeProjectContainers } from '../project'
 import { freeSubnet, subnetLock } from '../sandboxSubnet'
 import { LOG_ROTATION, withLogLimits } from '../logMigration'
 import { defaultTemplateName } from '../defaultTemplate'
@@ -70,8 +71,7 @@ import { assertFoldersThere } from './refusedStarts'
 import { noteFailedStart, startWasRefused } from '../mountRefusal'
 import { fileTurn, forgetMove, movingStopped, startedAgain } from './moveState'
 import { removeLeftHolders } from './holders'
-import { archivedTo, noteArchived } from './archivedNote'
-import { assertOwnHolder, cleanUnusedBases, ensureBase, dropOldSystem, hasSystemVolume, LOST_FILE, makeSystem, noteHalfMade, notNeeded, removeHolder, removeSystemVolume, systemDirsOf, SYSTEM_FOLDER, volumesToArchive, withSystemVolume, type Base } from './systemBase'
+import { assertOwnHolder, cleanUnusedBases, ensureBase, dropOldSystem, hasSystemVolume, LOST_FILE, makeSystem, noteArchived, noteHalfMade, notNeeded, removeHolder, removeSystemVolume, systemDirsOf, SYSTEM_FOLDER, volumesToArchive, wasArchived, withSystemVolume, type Base } from './systemBase'
 
 // The key files sshd in a sandbox makes (foxglove's sshd-prepare.sh), private and public
 const HOST_KEY_FILES = ['ed25519', 'ecdsa', 'rsa'].flatMap(t => [`ssh_host_${t}_key`, `ssh_host_${t}_key.pub`])
@@ -737,12 +737,13 @@ async function archive(name: string): Promise<string> {
   const archivedAt = new Date()
   let owner = meta?.owner
   if (!owner) { try { owner = ownerOfCompose(fs.readFileSync(composePath, 'utf8')) } catch { owner = 'admin' } }
-  const earlier = await earlierArchive(name)
-  const dest = earlier ?? `${archiveRoot(owner)}/${name}-${archivedAt.toISOString().replace(/[:.]/g, '-')}`
-  const { volumes, lost } = earlier ? { volumes: await listProjectVolumes(name), lost: false } : await volumesToArchive(name)
-  if (!earlier) await assertSystemShown(name, volumes)
+  const dest = `${archiveRoot(owner)}/${name}-${archivedAt.toISOString().replace(/[:.]/g, '-')}`
+  const { volumes, lost } = await volumesToArchive(name)
+  await assertSystemShown(name, volumes)
   // Only Purgatorium reads an archive: it holds the sandbox's data and keys
-  if (!earlier) await wholeOrGone(dest, async () => {
+  fs.mkdirSync(path.dirname(dest), { recursive: true })
+  fs.mkdirSync(dest, { mode: 0o700 })
+  await wholeOrGone(dest, async () => {
     fs.mkdirSync(`${dest}/volumes`)
     // A project teleported into the sandbox keeps its secrets in the inner Docker's claude_secrets volume: never archived
     for (const volume of volumes) await exportVolume(volume, `${dest}/volumes/${volume}.tar.gz`, volumeExcludes(volume), holdsDiskFile(meta?.runtime, volume))
@@ -773,8 +774,9 @@ async function archive(name: string): Promise<string> {
   try { backups = backupState(name) } catch (err) { console.error(`[archive] ${name}: its backups stay in the storage:`, err instanceof Error ? err.message : err) }
 
   // Archive is complete — only now remove the live sandbox.
-  await archivedBefore(async () => {
-    await removeLive(name, dir, lost ? await listProjectVolumes(name) : volumes, dest)
+  await archivedBefore(dest, async () => {
+    if (usesSystemVolume(dir)) noteArchived(name, true)
+    await removeLive(name, dir, lost ? await listProjectVolumes(name) : volumes)
   })
   if (backups) recordBackups(name, owner, meta?.runtime ?? '', backups)
   removeEmptyOwnerDir(dir)
@@ -782,42 +784,34 @@ async function archive(name: string): Promise<string> {
 }
 
 /**
- * The archive of a delete that broke off once its containers were gone (archivedNote.ts): it is whole, and what has gone
- * since is in it. Null: there is none, it was moved away, or the sandbox has containers again.
+ * Writes an archive into its new folder, which goes again when that fails: half an archive only takes up the disk. On the
+ * disk before it answers: the volumes go next, and after a power cut there would be neither
  */
-async function earlierArchive(name: string): Promise<string | null> {
-  const dest = archivedTo(name)
-  if (dest === null || !fs.existsSync(`${dest}/manifest.json`) || (await projectContainerIds(name)).length) return null
-  console.log(`[archive] ${name}: an earlier delete wrote ${dest}, and goes on now`)
-  return dest
-}
-
-/** Writes an archive into its new folder, which goes again when that fails: half an archive only takes up the disk. */
 async function wholeOrGone(dest: string, write: () => Promise<void>): Promise<void> {
-  fs.mkdirSync(path.dirname(dest), { recursive: true })
-  fs.mkdirSync(dest, { mode: 0o700 })
-  try { await write() } catch (err) {
+  try { await write(); await syncTree(dest) } catch (err) {
     try { fs.rmSync(dest, { recursive: true, force: true }) } catch (e) { console.error(`[archive] ${dest} is incomplete and cannot be removed:`, e instanceof Error ? e.message : e) }
     throw err
   }
 }
 
 /** What follows the archive: its failure says that the archive was written (for the audit log). */
-async function archivedBefore(work: () => Promise<void>): Promise<void> {
-  try { await work() } catch (err) { throw err instanceof Error ? Object.assign(err, { archived: true }) : err }
+async function archivedBefore(dest: string, work: () => Promise<void>): Promise<void> {
+  try { await work() } catch (err) {
+    console.error(`[archive] ${dest} is whole, but not all of the sandbox could be removed. Deleted again, what is left gets an archive of its own: keep both`)
+    throw err instanceof Error ? Object.assign(err, { archived: true }) : err
+  }
 }
 
-/** A sandbox's containers, volumes and directory. dest: its archive */
-async function removeLive(name: string, dir: string, volumes: string[], dest: string | null = null): Promise<void> {
+/** A sandbox's containers, volumes and directory. */
+async function removeLive(name: string, dir: string, volumes: string[]): Promise<void> {
   const composePath = `${dir}/docker-compose.yml`
   await removeHolder(name)
   if (fs.existsSync(composePath)) await composeDown(composePath)
   await removeProjectContainers(name)
-  noteArchived(name, dest)
   for (const volume of volumes) await removeVolume(volume)
   await removeSystemVolume(name)
   fs.rmSync(dir, { recursive: true, force: true })
-  noteArchived(name, null)
+  noteArchived(name, false)
   forgetSandboxDir(name)
   forgetGateways()
   // Its base, if no other sandbox uses it; a holder left behind would keep it
@@ -841,7 +835,7 @@ function recordBackups(name: string, owner: string, runtime: string, { backupId,
  */
 /** The changes in its system folders are saved through its overlays only: with no file that says how to make them, they would go unsaved */
 async function assertSystemShown(name: string, volumes: string[]): Promise<void> {
-  if (volumes.some(v => v.startsWith(`${systemVolume(name)}_`)) || archivedTo(name) !== null || !await hasSystemVolume(name)) return
+  if (volumes.some(v => v.startsWith(`${systemVolume(name)}_`)) || wasArchived(name) || !await hasSystemVolume(name)) return
   throw new Error(`Nothing of ${name} is saved or removed: its docker-compose.yml is gone or cannot be read, and its volume ${systemVolume(name)} holds the changes in its system folders. ${notNeeded(name)}`)
 }
 
@@ -853,10 +847,12 @@ async function removeLeftover(name: string): Promise<string> {
   await assertOwnHolder(name)
   await assertSystemShown(name, volumes)
   await stopProjectContainers(name)
-  let dest = await earlierArchive(name) ?? ''
-  if (!dest && volumes.length) {
+  let dest = ''
+  if (volumes.length) {
     const archivedAt = new Date()
     dest = `${archiveRoot(meta?.owner || 'admin')}/${name}-${archivedAt.toISOString().replace(/[:.]/g, '-')}`
+    fs.mkdirSync(path.dirname(dest), { recursive: true })
+    fs.mkdirSync(dest, { mode: 0o700 })
     await wholeOrGone(dest, async () => {
       fs.mkdirSync(`${dest}/volumes`)
       for (const volume of volumes) await exportVolume(volume, `${dest}/volumes/${volume}.tar.gz`, volumeExcludes(volume), holdsDiskFile(meta?.runtime, volume))
@@ -864,13 +860,13 @@ async function removeLeftover(name: string): Promise<string> {
     })
   }
   const remove = async () => {
+    if (dest && await hasSystemVolume(name)) noteArchived(name, true)
     await removeHolder(name)
     await removeProjectContainers(name)
-    if (dest) noteArchived(name, dest)
     for (const volume of volumes) await removeVolume(volume)
     await removeSystemVolume(name)
-    noteArchived(name, null)
+    noteArchived(name, false)
   }
-  await (dest ? archivedBefore(remove) : remove())
+  await (dest ? archivedBefore(dest, remove) : remove())
   return dest
 }

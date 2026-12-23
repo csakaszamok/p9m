@@ -62,7 +62,7 @@
   <!-- ───────────── 1. Components ───────────── -->
   <h2>1. Components and the path of a request</h2>
   <figure>
-    <svg viewBox="0 0 1140 800" role="img" aria-label="A web request to a running sandbox passes Traefik's sandbox router and the Sablier middleware, then socat (by name), frps and the FRP tunnel to the app in the DinD sandbox. A request for a sleeping sandbox finds no sandbox router and falls to Purgatorium's catch-all /wake, which checks the owner's limits and starts it. TLS TCP addresses and Docker access go through Purgatorium's TCP gateway. The registry asks Purgatorium for tokens and tells it about pushes, which Purgatorium scans for secrets.">
+    <svg viewBox="0 0 1140 900" role="img" aria-label="A web request to a running sandbox passes Traefik's sandbox router and the Sablier middleware, then socat (by name), frps and the FRP tunnel to the app in the sandbox. A request for a sleeping sandbox finds no sandbox router and falls to Purgatorium's catch-all /wake, which checks the owner's limits and starts it. TLS TCP addresses and Docker access go through Purgatorium's TCP gateway. The registry asks Purgatorium for tokens and tells it about pushes, which Purgatorium scans for secrets. The web, p9m, has no way to Docker: it asks p9m-login who somebody is and p9m-executor to create, start or archive a sandbox. p9m-executor, Traefik and Sablier reach Docker through docker-filter, which alone has its socket. p9m-inner reads what the sandboxes' own Docker says.">
       <defs>
         <marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker>
         <marker id="a1acc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#d07a2e"/></marker>
@@ -133,9 +133,9 @@
       <text class="ts" x="446" y="128">&lt;name&gt;-socat:8080</text>
       <line class="e" x1="636" y1="182" x2="674" y2="182" marker-end="url(#a1)"/>
 
-      <!-- DinD sandbox -->
-      <rect class="b" x="846" y="140" width="258" height="214" rx="8"/>
-      <text class="tb" x="975" y="162" text-anchor="middle">sandbox (sysbox / kata / DinD)</text>
+      <!-- The sandbox -->
+      <rect class="b" x="846" y="140" width="258" height="222" rx="8"/>
+      <text class="tb" x="975" y="162" text-anchor="middle">sandbox (sysbox, kata or qemu)</text>
       <text class="ts" x="975" y="178" text-anchor="middle">own dockerd :2376 (TLS, own CA)</text>
       <rect class="b" x="862" y="192" width="104" height="40" rx="5"/>
       <text class="t" x="914" y="216" text-anchor="middle">frpc</text>
@@ -148,60 +148,87 @@
       <text class="t" x="920" y="306" text-anchor="middle">portainer</text>
       <text class="t" x="1032" y="306" text-anchor="middle">app, db…</text>
       <text class="ts" x="975" y="326" text-anchor="middle">sshd :22 (SSH sandboxes)</text>
+      <text class="ts" x="975" y="355" text-anchor="middle">sysbox-vm: systemd, no Docker, sshd</text>
       <line class="e" x1="914" y1="232" x2="914" y2="290" marker-end="url(#a1)"/>
 
       <path class="ed" d="M862,206 C830,206 830,200 808,196" marker-end="url(#a1)"/>
       <text class="ts" x="826" y="232" text-anchor="middle">tunnel</text>
       <text class="ts" x="826" y="246" text-anchor="middle">:7000</text>
 
-      <!-- Purgatorium -->
-      <rect class="acc" x="500" y="420" width="300" height="300" rx="10"/>
-      <text class="tb" x="650" y="446" text-anchor="middle">Purgatorium  :3000 (host :8081)</text>
-      <text class="t" x="516" y="474">/wake: wakes asleep and deep-sleeping</text>
-      <text class="t" x="516" y="492">   sandboxes within the owner's limits</text>
-      <text class="t" x="516" y="516">create (quota), archive, deep sleep</text>
-      <text class="t" x="516" y="540">TCP gateway :4443 (-tcp, -docker)</text>
-      <text class="t" x="516" y="564">/v2/auth tokens, push scans</text>
-      <text class="t" x="516" y="588">UI, Overview, terminal, logs</text>
-      <text class="t" x="516" y="612">usage and disk sampling</text>
-      <text class="t" x="516" y="636">Sablier /metrics: time left</text>
-      <text class="ts" x="516" y="664">quota: running sandboxes per user</text>
-      <text class="ts" x="516" y="680">server limit: running + asleep</text>
-      <text class="ts" x="516" y="700">sign-in, tokens: asks p9m-login</text>
+      <!-- The web -->
+      <rect class="acc" x="500" y="420" width="300" height="196" rx="10"/>
+      <text class="tb" x="650" y="446" text-anchor="middle">p9m, the web  :3000 (host :8081)</text>
+      <text class="t" x="516" y="474">/wake: may it wake? the waiting page</text>
+      <text class="t" x="516" y="498">TCP gateway :4443 (-tcp, -docker)</text>
+      <text class="t" x="516" y="522">UI and API, terminal, logs</text>
+      <text class="t" x="516" y="546">/v2/auth, push scans, access to apps</text>
+      <text class="t" x="516" y="570">Sablier /metrics: time left</text>
+      <text class="ts" x="516" y="600">no way to Docker, no sandbox's keys</text>
 
-      <path class="e" d="M424,194 C470,194 470,440 498,452" marker-end="url(#a1)"/>
+      <path class="e" d="M424,194 C470,194 470,440 498,466" marker-end="url(#a1)"/>
       <text class="ts" x="430" y="186">/wake</text>
-      <path class="e" d="M424,264 C460,264 460,540 498,540" marker-end="url(#a1)"/>
-      <path class="e" d="M424,332 C450,332 452,580 498,580" marker-end="url(#a1)"/>
+      <path class="e" d="M424,264 C460,264 460,494 498,494" marker-end="url(#a1)"/>
+      <path class="e" d="M424,332 C450,332 452,518 498,518" marker-end="url(#a1)"/>
 
       <!-- TCP gateway to the sandbox -->
-      <path class="ed" d="M800,540 C960,540 1000,420 1010,356" marker-end="url(#a1)"/>
-      <text class="ts" x="812" y="530">TLS TCP / dockerd (frps)</text>
+      <path class="ed" d="M800,466 C920,466 1000,436 1010,366" marker-end="url(#a1)"/>
+      <text class="ts" x="812" y="486">TLS TCP / dockerd (frps)</text>
 
       <!-- Registry -->
       <rect class="b" x="246" y="620" width="178" height="62" rx="8"/>
-      <text class="tb" x="335" y="644" text-anchor="middle">registry:2</text>
+      <text class="tb" x="335" y="644" text-anchor="middle">registry</text>
       <text class="ts" x="335" y="662" text-anchor="middle">token auth, notifications</text>
       <line class="e" x1="335" y1="402" x2="335" y2="618" marker-end="url(#a1)"/>
-      <line class="ed" x1="424" y1="640" x2="498" y2="610" marker-end="url(#a1)"/>
-      <text class="ts" x="460" y="660" text-anchor="middle">token, push</text>
+      <line class="ed" x1="424" y1="640" x2="498" y2="544" marker-end="url(#a1)"/>
+      <text class="ts" x="430" y="664">token, push</text>
 
-      <!-- Docker engine -->
-      <rect class="b" x="846" y="580" width="258" height="60" rx="8"/>
-      <text class="tb" x="975" y="605" text-anchor="middle">Docker engine (host)</text>
-      <text class="ts" x="975" y="624" text-anchor="middle">/var/run/docker.sock</text>
-      <line class="e" x1="800" y1="610" x2="844" y2="610" marker-end="url(#a1)"/>
-      <text class="ts" x="822" y="600" text-anchor="middle">compose</text>
-      <path class="ea" d="M700,40 C1000,40 1125,120 1125,320 C1125,520 1110,560 1090,578" marker-end="url(#a1acc)"/>
-      <text class="ta" x="1000" y="62" text-anchor="middle">stop the idle group</text>
+      <!-- The executor -->
+      <rect class="acc" x="846" y="506" width="258" height="150" rx="10"/>
+      <text class="tb" x="975" y="530" text-anchor="middle">p9m-executor</text>
+      <text class="t" x="862" y="555">create, start, deep sleep, archive</text>
+      <text class="t" x="862" y="575">quota and limits, backups</text>
+      <text class="t" x="862" y="595">usage and disk sampling</text>
+      <text class="t" x="862" y="615">signs the registry's tokens</text>
+      <text class="ts" x="862" y="641">no network; checks who asks again</text>
+      <line class="e" x1="800" y1="566" x2="844" y2="566" marker-end="url(#a1)"/>
+      <text class="ts" x="822" y="556" text-anchor="middle">asks</text>
+
+      <!-- The login service, and the reader of the sandboxes' Docker -->
+      <rect class="b" x="500" y="676" width="140" height="80" rx="8"/>
+      <text class="tb" x="570" y="699" text-anchor="middle">p9m-login</text>
+      <text class="ts" x="570" y="718" text-anchor="middle">sign-in, tokens,</text>
+      <text class="ts" x="570" y="733" text-anchor="middle">SSH keys; signs</text>
+      <text class="ts" x="570" y="748" text-anchor="middle">who is asking</text>
+      <line class="e" x1="570" y1="616" x2="570" y2="674" marker-end="url(#a1)"/>
+      <rect class="b" x="660" y="676" width="140" height="80" rx="8"/>
+      <text class="tb" x="730" y="699" text-anchor="middle">p9m-inner</text>
+      <text class="ts" x="730" y="718" text-anchor="middle">reads what the</text>
+      <text class="ts" x="730" y="733" text-anchor="middle">sandboxes' own</text>
+      <text class="ts" x="730" y="748" text-anchor="middle">Docker says</text>
+      <line class="e" x1="730" y1="616" x2="730" y2="674" marker-end="url(#a1)"/>
+      <path class="e" d="M846,622 C822,622 826,700 802,700" marker-end="url(#a1)"/>
 
       <!-- Files -->
-      <rect class="b" x="846" y="660" width="258" height="60" rx="8"/>
-      <text class="tb mono" x="975" y="684" text-anchor="middle">opt/sandboxes · opt/archive</text>
-      <text class="ts" x="975" y="702" text-anchor="middle">compose, certs · volumes on delete</text>
-      <path class="e" d="M800,690 C820,690 830,690 844,690" marker-end="url(#a1)"/>
+      <rect class="b" x="500" y="800" width="300" height="60" rx="8"/>
+      <text class="tb mono" x="650" y="824" text-anchor="middle">opt/sandboxes · opt/archive</text>
+      <text class="ts" x="650" y="842" text-anchor="middle">compose, certs · volumes on delete</text>
+      <path class="e" d="M846,646 C832,650 836,700 836,740 C836,800 826,830 802,830" marker-end="url(#a1)"/>
+
+      <!-- Docker, and the filter before it -->
+      <rect class="acc" x="846" y="706" width="258" height="78" rx="8"/>
+      <text class="tb" x="975" y="730" text-anchor="middle">docker-filter</text>
+      <text class="ts" x="975" y="749" text-anchor="middle">alone has Docker's socket, checks each call</text>
+      <text class="ts" x="975" y="766" text-anchor="middle">Traefik and Sablier go through it too</text>
+      <line class="e" x1="975" y1="656" x2="975" y2="704" marker-end="url(#a1)"/>
+      <text class="ts" x="985" y="684">compose</text>
+      <path class="ea" d="M700,40 L1095,40 C1115,40 1125,50 1125,70 L1125,715 C1125,738 1120,745 1106,745" marker-end="url(#a1acc)"/>
+      <text class="ta" x="1000" y="62" text-anchor="middle">stop the idle group</text>
+      <rect class="b" x="846" y="820" width="258" height="60" rx="8"/>
+      <text class="tb" x="975" y="845" text-anchor="middle">Docker engine (host)</text>
+      <text class="ts" x="975" y="864" text-anchor="middle">/var/run/docker.sock</text>
+      <line class="e" x1="975" y1="784" x2="975" y2="818" marker-end="url(#a1)"/>
     </svg>
-    <figcaption>A web request to a <strong>running</strong> sandbox goes through its <code>frps-&lt;name&gt;</code> router to <code>&lt;name&gt;-socat:8080</code> (by name, not by container address) → frps → tunnel → frpc → the app; Purgatorium is not on that path, so running apps keep working while it is down. The router lives on the socat container without <code>allownonrunning</code>: while the sandbox sleeps there is no router, and the request falls to the <code>p9m-wake</code> catch-all, where Purgatorium decides whether it may wake. The Sablier middleware on the router only renews the idle session; Sablier stops the group once it has had no traffic for <code>idle_timeout</code>. TLS TCP addresses (<code>*-tcp</code>) and Docker access (<code>*-docker</code>, TLS passed through to the sandbox's own dockerd) go through Purgatorium's TCP gateway, which also wakes the sandbox. The registry asks Purgatorium for tokens and tells it about every push, which Purgatorium scans for secrets.</figcaption>
+    <figcaption>A web request to a <strong>running</strong> sandbox goes through its <code>frps-&lt;name&gt;</code> router to <code>&lt;name&gt;-socat:8080</code> (by name, not by container address) → frps → tunnel → frpc → the app; Purgatorium does not carry it. Traefik only asks it who may open an app that is not public, so while it is down a running sandbox answers only if all its apps are public. The router lives on the socat container without <code>allownonrunning</code>: while the sandbox sleeps there is no router, and the request falls to the <code>p9m-wake</code> catch-all, where Purgatorium decides whether it may wake. The Sablier middleware on the router only renews the idle session; Sablier stops the group once it has had no traffic for <code>idle_timeout</code>. TLS TCP addresses (<code>*-tcp</code>) and Docker access (<code>*-docker</code>, TLS passed through to the sandbox's own dockerd) go through Purgatorium's TCP gateway, which also wakes the sandbox. The registry asks Purgatorium for tokens and tells it about every push, which Purgatorium scans for secrets. Purgatorium is four services: the web (<code>p9m</code>), <code>p9m-executor</code>, <code>p9m-login</code> and <code>p9m-inner</code>, with <code>docker-filter</code> between them and Docker (<a href="security/">Security</a>).</figcaption>
   </figure>
 
   <!-- ───────────── 2. Lifecycle ───────────── -->
@@ -232,7 +259,7 @@
 
       <rect class="b" x="160" y="360" width="200" height="70" rx="35"/>
       <text class="tb" x="260" y="390" text-anchor="middle">Archived</text>
-      <text class="ts" x="260" y="410" text-anchor="middle">opt/archive, the name is free</text>
+      <text class="ts" x="260" y="410" text-anchor="middle">opt/archive, the name stays yours</text>
 
       <path class="ea" d="M360,130 C460,85 540,85 638,130" marker-end="url(#a2acc)"/>
       <text class="ta" x="500" y="84" text-anchor="middle">idle_timeout without traffic (Sablier), or Sleep</text>
@@ -317,10 +344,10 @@
   <ul class="notes">
     <li><strong>Signing in needs <code>p9m-login</code>:</strong> the service that alone holds the sign-in secrets, the access tokens and the SSH keys (<code>data/login</code>). While it is down nobody can sign in or use the API; sandboxes run, wake and sleep as before.</li>
     <li><strong>Lists of containers, logs and terminals in a container need <code>p9m-inner</code>:</strong> the service that reads what a sandbox's own Docker says, with no rights on the host. While it is down these are missing; sandboxes run, wake and sleep as before.</li>
-    <li><strong>Waking needs Purgatorium:</strong> while Purgatorium is down, running sandboxes keep serving web traffic, but no sandbox can be woken, and TLS TCP addresses and Docker access (through its TCP gateway) do not work.</li>
+    <li><strong>Waking needs Purgatorium:</strong> while <code>p9m</code> or <code>p9m-executor</code> is down, no sandbox can be woken. Without <code>p9m</code>, only running sandboxes whose apps are all public answer, and TLS TCP addresses and Docker access (through its TCP gateway) do not work.</li>
     <li><strong>Restart policy:</strong> after a wake, only inner containers with <code>restart: unless-stopped</code> or <code>always</code> start again (an accepted, documented trade-off).</li>
     <li><strong>Activity:</strong> web requests and open Docker connections keep a sandbox awake; a TLS TCP connection alone (e.g. a database client) does not, and drops when the sandbox sleeps.</li>
-    <li><strong>Isolation:</strong> <code>sysbox</code>, the default and the production runtime, runs a sandbox unprivileged but on the host's kernel. <code>kata</code> runs each sandbox in its own VM with its own kernel (needs KVM), for code you do not trust.</li>
+    <li><strong>Isolation:</strong> <code>sysbox</code>, the default on Linux, runs a sandbox unprivileged but on the host's kernel. <code>kata</code> runs each sandbox in its own VM with its own kernel (a Linux host with KVM), for code you do not trust. Docker Desktop on Windows has neither: there the default is <code>qemu</code>, also a VM per sandbox, and without KVM no sandbox can be created.</li>
     <li><strong>Archive size:</strong> the archive of a fresh sandbox is about 200 MB, and archives are never pruned automatically. DELETE is synchronous and can take minutes with a large volume.</li>
     <li><strong>Network limit:</strong> every running or asleep sandbox holds a Docker network; <code>SANDBOX_MAX_TOTAL</code> (default 200) keeps users within the daemon's address pools. Widen <code>default-address-pools</code> for more.</li>
   </ul>
