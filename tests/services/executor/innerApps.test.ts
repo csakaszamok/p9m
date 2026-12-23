@@ -3,8 +3,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { parseAllow } from '../../../services/appAccess/allow'
+import { accessOfLabel } from '../../../services/appAccess/level'
 import { traefikAccessConfig, refreshRunningLinks } from '../../../services/appAccess/traefik'
 import { appLinksForView, forgetAppLinks, rememberedAccess } from '../../../services/appLinks'
+import * as capabilities from '../../../services/capabilities'
 import { checked, SYSTEM_OPS } from '../../../services/executor/checks'
 import { createSocketExecutor } from '../../../services/executor/client'
 import { setExecutorForTests, systemCaller } from '../../../services/executor/index'
@@ -24,6 +26,8 @@ import { generateCertBundle, type CertBundle } from '../../../services/tls'
 import { fakeCarrier, fakeDocker, type FakeDocker } from '../../helpers/fakeInnerDocker'
 import { testProofs } from '../../helpers/proofs'
 import { testSocket } from '../../helpers/testSocket'
+
+vi.mock('../../../services/capabilities', async orig => ({ ...(await orig<typeof import('../../../services/capabilities')>()) }))
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'inner-apps-'))
 const ANN: Caller = { sub: 'ann@x.test', role: 'user', via: 'session' }
@@ -130,6 +134,18 @@ describe('inner.apps', { timeout: 20_000 }, () => {
     expect(calls.at(-1)).toMatchObject({ op: 'inner.apps', status: 409, target: 'p9m-vm' })
   })
 
+  it("the executor's own error is logged, once an hour; a sandbox's fault is not", async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { exec } = await theWay(() => ({ body: 'no list' }))
+    await expect(ask(exec, ANN)).rejects.toThrow('no list of containers')
+    dropInner('p9m-shop'); setDial(async () => { throw new InnerError('timeout', 'p9m-shop') })
+    await expect(ask(exec, ANN)).rejects.toThrow('did not answer')
+    expect(error).not.toHaveBeenCalled()
+    vi.spyOn(capabilities, 'hasDocker').mockImplementation(() => { throw new TypeError('x is not a function') })
+    for (let i = 0; i < 2; i++) await expect(ask(exec, ANN)).rejects.toThrow('x is not a function')
+    expect(error.mock.calls).toEqual([[expect.stringContaining('p9m-shop'), expect.any(TypeError)]])
+  })
+
   it('a refusal of its Docker: only the status, not the words, which are the sandbox\'s own; no list: an error', async () => {
     let answer: { status?: number; body: unknown } = { status: 500, body: { message: 'hunter2'.repeat(1000) } }
     const { exec } = await theWay(() => answer)
@@ -181,10 +197,31 @@ describe('what is too much is left out, never so that an app opens by it', () =>
     expect(parseAllow(over.join(',')).invalid).toBe(false)
     expect([parseAllow(closed.label), closed.cut]).toEqual([{ allow: [], invalid: true }, ['long labels']])
   })
-  it('what is not of its shape: left out, no error', () => {
-    expect(trimmed([null, 7, { Names: 'x', Labels: { 'p9m.access': 1 }, Ports: [null, { PrivatePort: 'a', Type: 'tcp' }, { IP: 5, PrivatePort: 1, PublicPort: 1, Type: 'tcp' }] }])).toEqual([
-      { Names: [], Labels: {}, Ports: [] }, { Names: [], Labels: {}, Ports: [] }, { Names: [], Labels: {}, Ports: [{ IP: 'unknown', PrivatePort: 1, PublicPort: 1, Type: 'tcp' }] },
-    ])
+  it('what is not of its shape does not read as "nothing there": an error, so the last levels stay', () => {
+    const port = published(80)
+    for (const [what, c] of Object.entries({
+      'a container': null, 'another container': 7, 'labels as a text': { ...FULL, Labels: 'p9m.access=owner' }, 'labels as a list': { ...FULL, Labels: ['p9m.access=owner'] },
+      'ports as a text': { ...FULL, Ports: '80' }, 'ports as a record': { ...FULL, Ports: { 80: port } }, 'no port': { ...FULL, Ports: [port, null] },
+      'a port as a text': { ...FULL, Ports: [{ ...port, PublicPort: '80' }] }, 'an address of no text': { ...FULL, Ports: [{ ...port, IP: 5 }] }, 'names as a text': { ...FULL, Names: '/web' },
+    })) expect(() => trimmed([FULL, c]), what).toThrow('no list of containers')
+    // As Docker gives a container that has none
+    expect(trimmed([{ Names: ['/a'], Labels: null, Ports: null }])).toEqual([{ Names: ['/a'], Labels: {}, Ports: [] }])
+  })
+  it('a level that is no text is no level at all: the owner only, not the default', () => {
+    for (const v of [1, null, ['public'], { a: 1 }]) expect(accessOfLabel(trimmed([{ ...FULL, Labels: { 'p9m.access': v } }])[0].Labels['p9m.access'], { APPS_ACCESS_DEFAULT: 'public' } as unknown as NodeJS.ProcessEnv)).toEqual({ access: 'owner', invalid: true })
+  })
+  it('a list made to be slow is refused before any work on it', () => {
+    const lists: Record<string, unknown[]> = {
+      containers: Array.from({ length: 1_000_000 }, () => ({ ...FULL })),
+      ports: [{ ...FULL, Ports: Array.from({ length: 1_000_000 }, () => published(80)) }],
+      labels: [{ ...FULL, Labels: Object.fromEntries(Array.from({ length: 300_000 }, (_, i) => [`p9m.x${i}`, ''])) }],
+    }
+    for (const [what, list] of Object.entries(lists)) {
+      const from = performance.now()
+      expect(() => trimmed(list), what).toThrow('too many')
+      // The names of that many labels take their own time to list
+      if (what !== 'labels') expect(performance.now() - from, what).toBeLessThan(200)
+    }
   })
 })
 
@@ -193,7 +230,7 @@ describe('the web\'s rounds', () => {
   const app = (access: string): InnerContainer => ({ Names: ['/web'], State: 'running', Labels: { 'p9m.access': access, 'p9m.subdomain': 'web', 'p9m.publish': 'true' }, Ports: [published(80)] })
   /** 40 running sandboxes behind an executor of the test's; down: whose Docker does not answer, or that nothing does */
   function server() {
-    const s = { down: new Set<string>(), gone: false, asked: [] as string[], kept: 0, atOnce: 0, most: 0 }
+    const s = { down: new Set<string>(), away: false, gone: false, asked: [] as string[], kept: 0, atOnce: 0, most: 0 }
     for (const n of ALL) sandbox(n)
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       const raw = /^http:\/\/p9m-(.*)-socat:/.exec(url)![1]
@@ -209,6 +246,7 @@ describe('the web\'s rounds', () => {
         s.most = Math.max(s.most, ++s.atOnce)
         await new Promise(r => setImmediate(r))
         s.atOnce--
+        if (s.away) throw new InnerError('no web', a.name!)
         if (s.down.has(a.name!)) throw new InnerError('timeout', a.name!)
         return [app(Number(a.name!.slice(5)) % 2 ? 'domain' : 'public')]
       },
@@ -232,6 +270,19 @@ describe('the web\'s rounds', () => {
     expect(rememberedAccess('p9m-s7')).toEqual({ 's7-web': 'domain' })
     expect(await appLinksForView('p9m-s7')).toMatchObject({ stale: true, links: [{ url: 's7-web.lvh.me', access: 'domain' }] })
     expect(guards()).toEqual(before)
+  })
+
+  it("the web's own connection for it is away: the round ends at the first one, which waited 5 s, and every level stays", async () => {
+    const s = server()
+    await refreshRunningLinks()
+    const before = guards()
+    s.away = true; s.asked.length = 0
+    await refreshRunningLinks()
+    expect(s.asked).toEqual(['p9m-s0'])
+    expect(guards()).toEqual(before)
+    s.away = false; s.asked.length = 0
+    await refreshRunningLinks()
+    expect(s.asked).toEqual(ALL)
   })
 
   it('the executor itself does not answer: every app keeps its level, its link and its place on the Hub; none opens', async () => {
