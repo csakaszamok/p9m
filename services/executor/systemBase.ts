@@ -2,7 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
-import { allSandboxDirs, sandboxesDir, sandboxDir, forgetSandboxDir, listSandboxDirs } from '../sandboxPaths'
+import { allSandboxDirs, isNobodys, sandboxesDir, sandboxDir, forgetSandboxDir, listSandboxDirs } from '../sandboxPaths'
 import { HELPER_IMAGE } from '../helperImage'
 import { baseCheckCommand, baseStreamCommand, baseUnpackCommand, helperCommand, SYS_ADMIN_PROFILE, systemFoldersCommand, systemMoveCommand } from '../helperCommands'
 import { CLONE_IMAGE } from '../dockerFilter/images'
@@ -412,7 +412,7 @@ export const wasArchived = (name: string): boolean => archived.names().includes(
 /** At the executor's start: what is left of creates that never came to a container, with their folder */
 export async function cleanHalfMade(run: Docker = docker): Promise<void> {
   for (const name of creates.names()) {
-    if (isCreating(name)) continue
+    if (isCreating(name) || isNobodys(name)) continue // the pool removes its own (pool/marker.ts)
     try {
       const dir = sandboxDir(name), containers = (await run(['ps', '-aq', '--filter', `label=com.docker.compose.project=${name}`])).stdout.trim()
       // With its file and no container it is a sandbox in deep sleep: started or deleted as any

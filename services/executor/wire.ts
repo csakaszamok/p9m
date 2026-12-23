@@ -216,7 +216,7 @@ export const OP_SCHEMAS: Schemas = {
   'sandbox.create': s(object({
     rawName: RAW_NAME, innerStack: bool, idleTimeout: SLEEP_VALUE, deepSleepAfter: SLEEP_VALUE, owner: SUB, template: LINE(100), runtime: LINE(63),
     sshKeys: arrayOf(KEY, 100), ownerKeys: SIGNED_KEYS, limits, restoreJob: UUIDISH,
-  }, { optional: ['idleTimeout', 'deepSleepAfter', 'template', 'runtime', 'sshKeys', 'limits', 'restoreJob'] })),
+  }, { optional: ['rawName', 'idleTimeout', 'deepSleepAfter', 'template', 'runtime', 'sshKeys', 'limits', 'restoreJob'] })),
   'sandbox.created': s(withName({ ms: num(0, 31 * 24 * 3_600_000), incarnation: UUIDISH })),
   'sandbox.remove': s(withName({ archive: bool })),
 

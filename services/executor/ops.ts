@@ -30,7 +30,8 @@ export interface RestoreJobView { phase: RestoreJobPhase; name: string; settings
 type Named = { name: string }
 
 export interface CreateArgs {
-  rawName: string
+  /** None: the executor picks one, as for a sandbox nobody named */
+  rawName?: string
   innerStack: boolean
   idleTimeout?: string
   deepSleepAfter?: string

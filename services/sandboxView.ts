@@ -1,15 +1,13 @@
 import { beingCreated } from './finishingCreates'
 import fs from 'node:fs'
 import { appLinksForView, rememberedApps } from './appLinks'
-import { allGrants, nameTakenByGrant } from './appNames'
 import { appEntriesOffline } from './appUrls'
 import { appsDomain } from './domains'
 import { executor } from './executor'
 import type { Caller, SandboxMeta, SandboxState } from './executor/types'
-import { conflictingRawName, existingRawNames, generateSandboxName } from './sandboxNames'
+import { freeRawName } from './sandboxNames'
 import { sandboxDir, sandboxParent } from './sandboxPaths'
 import { loadTemplate } from './templateLoader'
-import { ownHostTaken } from './uiHost'
 
 /**
  * The sandboxes as the web shows them: what the executor says of each (its containers, its state) with what the web
@@ -72,15 +70,8 @@ export function markStarted(name: string, startedAt: string): void {
   upSince.set(name, startedAt)
 }
 
-/** A free name for a new sandbox nobody named (sandboxNames.ts): no sandbox has it or conflicts with it, and it
- *  would not take one of Purgatorium's own addresses. Null when none was found. From the sandbox directories only
- *  (a directory listing): asking Docker about every container took 10-20 s on a busy server; the create checks the
- *  containers again, and a create without a name draws another one on a clash. */
-export async function suggestName(): Promise<string | null> {
-  const rawNames = existingRawNames([])
-  const grants = allGrants().map(g => g.grant)
-  return generateSandboxName(raw => !rawNames.has(raw) && !conflictingRawName(raw, rawNames) && !ownHostTaken(raw) && !nameTakenByGrant(raw, grants))
-}
+/** A free name to begin with (GET /sandbox-name). Null when none was found. */
+export const suggestName = async (): Promise<string | null> => freeRawName()
 
 /** The sandboxes `only` lets through (all without it), each with its app links: the running ones are asked, so
  * filter here, not afterwards (a user's list asks their own sandboxes, not every one on the server). */

@@ -1025,7 +1025,11 @@ describe('sandbox service', () => {
   it('generates the SSH key of an SSH sandbox and returns it once', async () => {
     const { createGeneratedKey } = await import('../../services/executor/sshKeys')
     vi.mocked(createGeneratedKey).mockClear()
-    const r = await createSandbox('gk1', false)
+    // Whether it has SSH is read from its compose file, which this file's fs does not keep
+    const realRead = vi.mocked(fs.readFileSync).getMockImplementation()!
+    vi.mocked(fs.readFileSync).mockImplementation(((p: unknown, o?: unknown) =>
+      String(p).endsWith('/p9m-gk1/docker-compose.yml') ? written('p9m-gk1', 'docker-compose.yml')! : realRead(p as string, o as BufferEncoding)) as typeof fs.readFileSync)
+    const r = await createSandbox('gk1', false).finally(() => vi.mocked(fs.readFileSync).mockImplementation(realRead))
     expect(createGeneratedKey).toHaveBeenCalledWith('p9m-gk1')
     expect(r.ssh_private_key).toMatch(/^-----BEGIN OPENSSH PRIVATE KEY-----/)
   }, 60000)
