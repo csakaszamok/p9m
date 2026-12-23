@@ -25,6 +25,9 @@ export type { InnerKeys, InnerOp } from '../inner/wire'
 const FIRST_LINE_MS = 60_000
 const LIST_MAX = 8 * 1024 * 1024, DROP_MS = 1_000
 
+/** This start of the executor, for the reader: it ends what a last one left stuck */
+const START = crypto.randomUUID()
+
 /** About what the reader has already: no key is needed */
 const BY_NAME: ReadonlySet<InnerOp> = new Set<InnerOp>(['drop', 'shellResize', 'shellExit', 'shellKill'])
 
@@ -60,7 +63,7 @@ export function askInner(op: InnerOp, args: { name: string; [arg: string]: unkno
     signal?.throwIfAborted()
     const known = BY_NAME.has(op)
     if (!known && !hasDocker(name)) throw new Error(NO_DOCKER)
-    const question = JSON.stringify({ op, name, owner: known ? '' : ownerOfSandbox(name) ?? '', keys: known ? null : keysOf(name), args: more })
+    const question = JSON.stringify({ op, name, owner: known ? '' : ownerOfSandbox(name) ?? '', keys: known ? null : keysOf(name), args: more, by: START })
     const path = process.env.P9M_INNER_SOCKET
     if (!path || !isSocket(path)) throw new InnerError('no reader', name)
 

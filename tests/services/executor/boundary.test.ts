@@ -107,7 +107,7 @@ describe('the executor boundary', { timeout: 60_000 }, () => {
   it('nothing under services/inner imports dockerClient, sandboxPaths or a file that writes', () => {
     const edges = importGraph(['services/inner/**']), own = (to: string) => matches(to, INNER_ONLY)
     // Words, types and pure functions; what is added here must read and write nothing
-    expect(sorted(edges.map(e => e.to ?? '(computed import)').filter(to => !own(to) && !to.startsWith('pkg:')))).toEqual(['services/flat.ts', 'services/logLines.ts', 'services/volumePath.ts'])
+    expect(sorted(edges.map(e => e.to ?? '(computed import)').filter(to => !own(to) && !to.startsWith('pkg:')))).toEqual(['services/flat.ts', 'services/logLines.ts', 'services/pidFile.ts', 'services/volumePath.ts'])
     expect(sorted(edges.filter(e => e.to?.startsWith('pkg:') && !isNodeBuiltin(e.to.slice(4))).map(e => line(e)))).toEqual(['services/inner/docker.ts -> pkg:dockerode'])
     // Its sockets, and in the watchdog the file that says who is not asked
     expect(sorted(edges.filter(e => ['pkg:fs', 'pkg:node:fs'].includes(e.to ?? '')).map(e => e.from)).filter(f => f.endsWith('.ts'))).toEqual(['services/inner/server.ts'])

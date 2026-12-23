@@ -2,14 +2,15 @@ import { InnerError, type InnerWhy } from './carry'
 
 /**
  * What the executor and the reader (p9m-inner) say to each other: one line each way, then bytes. The executor asks
- * {op, name, owner, keys, args}; the answer's line is {"ok":true}, {why, cause} or {error}.
+ * {op, name, owner, keys, args, by}; the answer's line is {"ok":true}, {why, cause} or {error}.
  */
 
 export interface InnerKeys { ca: string; cert: string; key: string }
 export type InnerOp = 'apps' | 'containers' | 'volumes' | 'logs' | 'shell' | 'shellResize' | 'shellExit' | 'shellKill' | 'drop'
 /** A sandbox, and what its Docker lets in. owner: whose, for the limits that are one user's */
 export interface Asked { name: string; owner: string; keys: InnerKeys }
-export interface Question extends Asked { op: InnerOp; args: Record<string, unknown> }
+/** by: this start of the executor */
+export interface Question extends Asked { op: InnerOp; args: Record<string, unknown>; by?: string }
 export type FirstLine = { ok: true } | { why: InnerWhy; cause?: string } | { error: string; status?: 409 }
 
 /** Of the answer's first line, and of an error's text in it */

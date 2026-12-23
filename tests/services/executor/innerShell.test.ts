@@ -9,7 +9,8 @@ import { createSocketExecutor } from '../../../services/executor/client'
 import { dropInner } from '../../../services/executor/innerLink'
 import { createInProcessExecutor } from '../../../services/executor/inProcess'
 import { startExecutorServer, type CallRecord } from '../../../services/executor/server'
-import type { Caller } from '../../../services/executor/types'
+import type { Executor } from '../../../services/executor/ops'
+import type { Caller, ShellHandle } from '../../../services/executor/types'
 import { encodeCaller } from '../../../services/executor/wire'
 import { dropPool } from '../../../services/inner/docker'
 import { forgetSandboxDir } from '../../../services/sandboxPaths'
@@ -17,7 +18,7 @@ import { generateCertBundle, type CertBundle } from '../../../services/tls'
 import { fakeCarrier } from '../../helpers/fakeInnerDocker'
 import { fakeShells } from '../../helpers/fakeShells'
 import { testProofs } from '../../helpers/proofs'
-import { startTestReader } from '../../helpers/reader'
+import { askedOf, startTestReader } from '../../helpers/reader'
 import { testSocket } from '../../helpers/testSocket'
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'inner-shell-'))
@@ -45,12 +46,12 @@ afterEach(async () => {
 afterAll(() => { fs.rmSync(root, { recursive: true, force: true }) })
 
 /** A web, an executor, the reader and a sandbox's Docker */
-async function setup(talk?: Parameters<typeof fakeShells>[1]) {
+async function setup(talk?: Parameters<typeof fakeShells>[1], maxShells?: number, exec: Executor = createInProcessExecutor()) {
   const d = await fakeShells(keys, talk)
   const reader = await startTestReader()
   const { asked } = fakeCarrier(reader.carry, new Map([['p9m-shop', d.docker.port]]))
   const socket = testSocket(), calls: CallRecord[] = []
-  const server = await startExecutorServer({ path: socket, exec: checked(createInProcessExecutor()), proofs, maxUpload: 1000, onCall: c => calls.push(c) })
+  const server = await startExecutorServer({ path: socket, exec: checked(exec), proofs, maxUpload: 1000, maxShells, onCall: c => calls.push(c) })
   closers.push(() => d.docker.close(), () => reader.close(), () => server.close())
   /** An upgrade as bytes: the answer's status, and its text */
   const raw = (who: Record<string, string>, args: unknown) => new Promise<{ status: number; text: string; socket: net.Socket }>(resolve => {
@@ -61,10 +62,10 @@ async function setup(talk?: Parameters<typeof fakeShells>[1]) {
     s.on('data', c => { text += c; if (text.includes('\r\n\r\n')) resolve({ status: Number(text.slice(9, 12)), text, socket: s }) })
     s.write(`POST /v1/inner.shell HTTP/1.1\r\nhost: x\r\nconnection: Upgrade\r\nupgrade: p9m-shell\r\n${Object.entries(who).map(([k, v]) => `${k}: ${v}\r\n`).join('')}x-p9m-args: ${JSON.stringify(args)}\r\n\r\n`)
   })
-  return { ...d, asked, calls, raw, server, reader, exec: createSocketExecutor({ path: socket, proofFor }) }
+  return { ...d, asked, calls, raw, server, reader, socket, exec: createSocketExecutor({ path: socket, proofFor }) }
 }
 /** Those for this shell: one of the test before may still be on its way */
-const hupsOf = (d: Pick<Awaited<ReturnType<typeof fakeShells>>, 'shells' | 'hups'>) => { const pid = /\/tmp\/\.p9m-term-r[\w-]+/.exec(d.shells()[0].script)![0]; return d.hups().filter(e => e.script.includes(pid)) }
+const hupsOf = (d: Pick<Awaited<ReturnType<typeof fakeShells>>, 'shells' | 'hups'>) => { const pid = /\/tmp\/\.p9m-term-r[\w-]+/.exec(d.shells()[0].script)![0]; return d.hups().filter(e => e.script.includes(pid) && e.script.includes('kill')) }
 const listen = (s: Duplex) => { let got = '', ended = false; s.on('data', c => { got += c }); s.on('end', () => { ended = true }); s.on('error', () => {}); return { got: () => got, ended: () => ended } }
 
 describe('a shell in a container', { timeout: 20_000 }, () => {
@@ -180,5 +181,118 @@ describe('a shell in a container', { timeout: 20_000 }, () => {
     await vi.waitFor(() => expect(s.bytes).toBe(text.length), 10_000)
     expect(all).toBe(true)
     expect(s.typed()).toBe(text.toString())
+  })
+})
+
+/** Unix sockets open in this process: the web's, the executor's and the reader's ends */
+const pipes = () => process.getActiveResourcesInfo().filter(x => x === 'PipeWrap').length
+
+describe('typed input that its shell does not read', { timeout: 60_000 }, () => {
+  /** The sandbox's own shell, as the executor has it: its bytes over a socket, and nothing that obeys a HUP */
+  async function ownShell(): Promise<{ exec: Executor; kills: () => number; ends: net.Socket[] }> {
+    const at = testSocket(), ends: net.Socket[] = []
+    let kills = 0
+    const docker = net.createServer({ allowHalfOpen: true }, s => { s.pause(); s.on('error', () => {}); ends.push(s) })
+    await new Promise<void>(r => docker.listen(at, r))
+    closers.push(() => { for (const s of ends) s.destroy(); docker.close() })
+    const shell = async (): Promise<ShellHandle> => {
+      const stream = net.connect(at)
+      await new Promise(r => stream.once('connect', r))
+      return { stream, resize: async () => {}, exitCode: async () => 5, kill: async () => { kills++ } }
+    }
+    return { exec: { ...createInProcessExecutor(), shell } as Executor, kills: () => kills, ends }
+  }
+  const paste = async (sh: ShellHandle) => {
+    sh.stream.write(Buffer.alloc(16 * 1024 * 1024, 'x'))
+    await new Promise(r => setTimeout(r, 200))
+    expect(sh.stream.writableLength).toBeGreaterThan(0)
+  }
+
+  it.each(['inner', 'own'])('the tab closed (%s): no socket stays and its place is free, whether the shell obeys or not', async kind => {
+    const own = await ownShell(), d = await setup(s => { s.pause() }, 2, own.exec)
+    const open = () => kind === 'own' ? d.exec.shell(ANN, 'p9m-shop', { cols: 80, rows: 24 }) : d.exec.innerShell(ANN, 'p9m-shop', WEB)
+    const before = pipes()
+    for (let i = 0; i < 5; i++) {
+      const sh = await open()
+      listen(sh.stream)
+      await paste(sh)
+      void sh.kill()
+      sh.stream.destroy()
+      if (kind === 'own') await vi.waitFor(() => expect(own.kills()).toBe(i + 1), 5000)
+      else await vi.waitFor(() => expect(d.hups().length).toBeGreaterThanOrEqual(i + 1), 5000)
+      for (const s of own.ends.splice(0)) s.destroy()
+    }
+    // The last kept connection for calls goes after 5 s
+    await vi.waitFor(() => expect(pipes()).toBeLessThanOrEqual(before), { timeout: 15_000, interval: 200 })
+  })
+
+  // Docker closes a connection whose input nobody read: at the other end that is one that broke, sometimes before the last words
+  it.each([['inner', 'ended'], ['own', 'ended'], ['inner', 'cut'], ['own', 'cut']])('the shell ends by itself (%s, %s): that and its exit code come, and no socket stays', async (kind, how) => {
+    const own = await ownShell(), d = await setup(s => { s.pause() }, 2, own.exec)
+    const before = pipes()
+    for (let i = 0; i < 4; i++) {
+      const sh = kind === 'own' ? await d.exec.shell(ANN, 'p9m-shop', { cols: 80, rows: 24 }) : await d.exec.innerShell(ANN, 'p9m-shop', WEB)
+      const out = listen(sh.stream)
+      await paste(sh)
+      if (kind === 'inner') d.shells()[i].code = 5
+      const far = kind === 'own' ? own.ends[i] : d.shells()[i].socket!
+      if (how === 'cut') far.write('bye', () => far.destroy()); else far.end('bye')
+      await vi.waitFor(() => expect(out.ended()).toBe(true), 5000)
+      expect(await sh.exitCode()).toBe(5)
+      sh.stream.destroy()
+    }
+    expect(own.kills()).toBe(0)
+    for (const s of own.ends) s.destroy()
+    await vi.waitFor(() => expect(pipes()).toBeLessThanOrEqual(before), { timeout: 15_000, interval: 200 })
+  })
+
+  it('the web killed: the next one that asks ends what was stuck, and nothing of its own', async () => {
+    const d = await setup(s => { s.pause() }, 1)
+    const a = await d.raw({ 'x-p9m-proof': prove(ANN), 'x-p9m-web': 'one' }, { name: 'p9m-shop', ...WEB })
+    a.socket.write(Buffer.alloc(16 * 1024 * 1024, 'x'))
+    await new Promise(r => setTimeout(r, 200))
+    a.socket.destroy()
+    await new Promise(r => setTimeout(r, 200))
+    expect(hupsOf(d)).toHaveLength(0) // nothing tells it
+    // Whatever it asks for; and the place is free for its first terminal
+    await d.exec.call(ANN, 'inner.containers', { name: 'p9m-shop' })
+    await vi.waitFor(() => expect(hupsOf(d)).toHaveLength(1), 5000)
+    const mine = await d.exec.innerShell(ANN, 'p9m-shop', WEB)
+    listen(mine.stream)
+    await paste(mine)
+    await mine.resize(100, 40)
+    await new Promise(r => setTimeout(r, 200))
+    expect(d.hups()).toHaveLength(1)
+    expect(mine.stream.destroyed).toBe(false)
+  })
+
+  it('the executor killed: the same in the reader', async () => {
+    const d = await setup(s => { s.pause() })
+    const ask = (by: string, op: string, args: object) => {
+      const s = net.connect(d.reader.ops)
+      s.on('error', () => {})
+      closers.push(() => s.destroy())
+      s.write(`${JSON.stringify({ op, args, by, ...askedOf('p9m-shop', keys) })}\n`)
+      return s
+    }
+    const s = ask('one', 'shell', { id: 'x', ...WEB })
+    await new Promise(r => s.once('data', r))
+    s.write(Buffer.alloc(16 * 1024 * 1024, 'x'))
+    await new Promise(r => setTimeout(r, 200))
+    s.destroy()
+    await new Promise(r => setTimeout(r, 200))
+    expect(hupsOf(d)).toHaveLength(0) // nothing tells it
+    ask('two', 'shellExit', { id: 'none' })
+    await vi.waitFor(() => expect(hupsOf(d)).toHaveLength(1), 5000)
+    d.shells()[0].socket!.resume() // this end too sees it only once it has read
+    await vi.waitFor(() => expect(d.shells()[0].socket!.destroyed).toBe(true), 5000)
+  })
+
+  it('a shell that ended by itself leaves no file with its number', async () => {
+    const d = await setup()
+    const out = listen((await d.exec.innerShell(ANN, 'p9m-shop', WEB)).stream)
+    d.shells()[0].socket!.end()
+    await vi.waitFor(() => expect(out.ended()).toBe(true), 5000)
+    await vi.waitFor(() => expect(d.hups().map(e => e.script)).toEqual([expect.stringMatching(/^rm -f \/tmp\/\.p9m-term-r[\w-]+$/)]), 5000)
   })
 })

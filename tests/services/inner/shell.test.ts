@@ -7,6 +7,7 @@ import path from 'node:path'
 import type { Duplex } from 'node:stream'
 import { startInnerCarrier } from '../../../services/innerCarrier'
 import { CONTAINER_SHELL, hupScript, resumeScript } from '../../../services/inner/shell'
+import { hupOf } from '../../../services/ttyShell'
 import { generateCertBundle, type CertBundle } from '../../../services/tls'
 import { fakeShells } from '../../helpers/fakeShells'
 import { askedOf } from '../../helpers/reader'
@@ -51,6 +52,26 @@ describe("the script of a container's shell", () => {
       expect([same.exitCode, same.signalCode, other.exitCode, other.signalCode]).toEqual([null, null, null, null])
       expect(fs.readdirSync('/tmp').filter(f => f.startsWith('.p9m-term-r') && f.endsWith(String(process.pid)))).toEqual([path.basename(at('new1'))])
       fs.rmSync(`${at('new1')}b`, { force: true })
+    })
+    const SHELLS = ['dash', 'bash', 'busybox'].filter(s => { try { execFileSync('sh', ['-c', `command -v ${s}`]); return true } catch { return false } })
+    const by = (shell: string, script: string) => execFileSync(shell, shell === 'busybox' ? ['sh', '-c', script] : ['-c', script], { env: { PATH: '/nowhere' } }).toString().trim()
+    it.each(SHELLS)('%s: when a shell began is found without sed or cut, whatever the program is called', async shell => {
+      const c = spawn('bash', ['-c', 'exec -a "a) 1 2 (b" sleep 60'], { stdio: 'ignore' })
+      closers.push(() => { c.kill('SIGKILL') })
+      await wait(100)
+      const began = /^began\(\).*$/m.exec(CONTAINER_SHELL('/dev/null'))![0]
+      const stat = fs.readFileSync(`/proc/${c.pid}/stat`, 'utf8')
+      expect(by(fs.existsSync(`/usr/bin/${shell}`) ? `/usr/bin/${shell}` : `/bin/${shell}`, `${began}\nbegan ${c.pid}; began 999999999`)).toBe(stat.slice(stat.lastIndexOf(') ') + 2).split(' ')[19])
+    })
+    it.each(SHELLS)('%s: a closed terminal ends its shell and what runs in it, of a container and the sandbox\'s own; also when its file is written a moment later', async shell => {
+      for (const [i, script] of [hupScript, hupOf].entries()) {
+        const file = at(`late${i}`), c = spawn('sh', ['-c', `sleep 0.4; ${CONTAINER_SHELL(file, 'sleep 60 & wait')}`], { detached: true, stdio: 'ignore' })
+        closers.push(() => { try { process.kill(-c.pid!, 'SIGKILL') } catch { /* gone */ } fs.rmSync(file, { force: true }) })
+        execFileSync(shell, [...(shell === 'busybox' ? ['sh'] : []), '-c', script(file)])
+        await vi.waitFor(() => expect(c.signalCode).toBe('SIGHUP'), 5000)
+        await vi.waitFor(() => expect(() => process.kill(-c.pid!, 0)).toThrow(), 5000)
+        expect(fs.existsSync(file)).toBe(false)
+      }
     })
     it('a closed terminal: its shell alone is ended', async () => {
       const mine = await open(at('new2')), other = await open(at('new3'))

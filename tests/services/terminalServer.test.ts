@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import http from 'node:http'
 import net from 'node:net'
 import { attachTerminals } from '../../services/terminalServer'
+import { runTerminal } from '../../services/terminalSession'
 import { checkTerminalUpgrade } from '../../services/terminalGate'
 import { setLoginForTests } from '../../services/login/index'
 import { LoginDownError } from '../../services/login/client'
@@ -12,7 +13,7 @@ import type { Executor } from '../../services/executor/ops'
 import { checked } from '../../services/executor/checks'
 import { startExecutorServer } from '../../services/executor/server'
 import type { Caller } from '../../services/executor/types'
-import { PassThrough } from 'node:stream'
+import { Duplex, PassThrough } from 'node:stream'
 import { WebSocket } from 'ws'
 import { testProofs } from '../helpers/proofs'
 import { testSocket } from '../helpers/testSocket'
@@ -293,5 +294,28 @@ describe('attachTerminals', () => {
       await until(35)
       expect((await log.events()).filter(e => e.action === 'terminal.refused')).toHaveLength(30)
     })
+  })
+})
+
+describe('a tab that goes while its shell reads nothing', () => {
+  it('is noticed although nothing is read from it: the shell ends', async () => {
+    const kill = vi.fn(async () => {}), stream = new Duplex({ read() {}, write() {} })
+    server = http.createServer()
+    const by = { sub: 'alice', role: 'user' as const, via: 'session' as const }, handle = { stream, resize: async () => {}, exitCode: async () => 0, kill }
+    attachTerminals(server, {
+      check: async () => ({ ok: true as const, name: 'p9m-a1', sub: 'alice', by, release: () => {} }),
+      run: (ws, name) => runTerminal(ws, name, { state: async () => ({ status: 'running' }), wake: async () => {}, openShell: async () => handle, openContainerShell: async () => handle, keepAlive: async () => {}, pingMs: 100 }),
+    })
+    await new Promise<void>(r => server!.listen(0, '127.0.0.1', r))
+    const tab = new WebSocket(`ws://127.0.0.1:${(server.address() as net.AddressInfo).port}/sandboxes/p9m-a1/terminal`)
+    let said = ''
+    tab.on('message', d => { said += String(d) }).on('error', () => {})
+    await vi.waitFor(() => expect(said).toContain('connected'))
+    for (let i = 0; i < 1000; i++) tab.send(JSON.stringify({ type: 'input', data: 'x'.repeat(8000) }))
+    await vi.waitFor(() => expect(said).toContain('does not read what was pasted'), 5000)
+    expect(kill).not.toHaveBeenCalled()
+    tab.terminate()
+    await vi.waitFor(() => expect(kill).toHaveBeenCalled(), 5000)
+    expect(stream.destroyed).toBe(true)
   })
 })

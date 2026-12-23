@@ -81,7 +81,7 @@ describe("the executor's way to the reader", { timeout: 20_000 }, () => {
     expect(await post('inner.containers', { name: 'p9m-shop' })).toEqual({ status: 200, body })
     body = 'no JSON {{{'
     expect(await post('inner.containers', { name: 'p9m-shop' })).toEqual({ status: 200, body })
-    expect(asked[0]).toEqual({ op: 'containers', name: 'p9m-shop', owner: 'ann@x.test', keys: { ca: 'its ca', cert: 'its cert', key: 'its key' }, args: {} })
+    expect(asked[0]).toEqual({ op: 'containers', name: 'p9m-shop', owner: 'ann@x.test', keys: { ca: 'its ca', cert: 'its cert', key: 'its key' }, args: {}, by: expect.any(String) as string })
     expect(calls.map(c => [c.op, c.status, c.target])).toEqual([['inner.containers', 200, 'p9m-shop'], ['inner.containers', 200, 'p9m-shop']])
   })
 
@@ -200,7 +200,7 @@ describe('drop', { timeout: 20_000 }, () => {
     const { asked } = await fakeReader(s => { s.end(OK) })
     await dropInner('p9m-gone')
     await dropInner('p9m-gone', { streams: true })
-    expect(asked).toEqual([false, true].map(streams => ({ op: 'drop', name: 'p9m-gone', owner: '', keys: null, args: { streams } })))
+    expect(asked).toEqual([false, true].map(streams => ({ op: 'drop', name: 'p9m-gone', owner: '', keys: null, args: { streams }, by: expect.any(String) as string })))
   })
   it('never an error, and at most a second', async () => {
     vi.stubEnv('P9M_INNER_SOCKET', '')

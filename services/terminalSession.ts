@@ -13,6 +13,8 @@ export interface WsLike {
   /** Whether more is read from the browser */
   pause?(): void
   resume?(): void
+  /** Bytes the browser answers by itself */
+  ping?(): void
 }
 export interface TerminalDeps {
   state(name: string): Promise<{ status: string } | null>
@@ -25,19 +27,19 @@ export interface TerminalDeps {
   keepAliveMs: number
   wakeTimeoutMs: number
   pollMs: number
-  /** How long input may wait for a shell that takes none of it */
-  notReadMs: number
+  /** While nothing is read from the browser its going is not seen: how often it is sent something, which ends a connection nobody has any more */
+  pingMs: number
 }
 /** Shorter than any sensible idle timeout (they go down to seconds): one cheap request through the sandbox router */
 export const TERMINAL_KEEPALIVE_MS = 20_000
 /** Output waiting to reach the browser above which the shell is paused */
 const MAX_BUFFERED = 1024 * 1024
-/** Input waiting for a shell that does not read it, above which no more is taken from the browser: then a closed tab is not seen either, so not for ever */
+/** Input waiting for a shell that does not read it, above which no more is taken from the browser */
 const MAX_TYPED = 2 * 1024 * 1024
 const defaults: Omit<TerminalDeps, 'openShell' | 'openContainerShell'> = {
   state: name => executor().call(systemCaller('tcp'), 'sandbox.state', { name }), wake: async n => { await sandboxService.startSandbox(systemCaller('tcp'), n) },
   keepAlive: async n => { await primeSablierSession(n) },
-  keepAliveMs: TERMINAL_KEEPALIVE_MS, wakeTimeoutMs: 90_000, pollMs: 1000, notReadMs: 60_000,
+  keepAliveMs: TERMINAL_KEEPALIVE_MS, wakeTimeoutMs: 90_000, pollMs: 1000, pingMs: 15_000,
 }
 
 /** One browser terminal: wake the sandbox if needed, then a shell (in the sandbox, or in one of its containers) piped as JSON messages. */
@@ -80,6 +82,7 @@ export async function runTerminal(ws: WsLike, name: string, overrides: Partial<T
   // The exec stream is a hijacked socket: it errors when the sandbox goes away under it
   out.on('error', () => {
     if (closed) return
+    ws.resume?.()
     send({ type: 'error', text: 'The connection to the sandbox was lost' })
     ws.close()
   })
@@ -110,23 +113,32 @@ export async function runTerminal(ws: WsLike, name: string, overrides: Partial<T
   out.on('end', async () => {
     clearInterval(keepAlive)
     if (closed) return
+    readOn() // or the browser's answer to the close below would not be seen
     send({ type: 'exit', code: await shell!.exitCode().catch(() => null) })
     ws.close()
   })
-  let held = false
-  const takeMoreWhenRead = (left: number, since: number) => {
-    if (closed) return
-    const now = out.writableLength
-    if (now <= MAX_TYPED / 2) { held = false; ws.resume?.(); return }
-    if (now >= left && Date.now() - since > d.notReadMs) { send({ type: 'error', text: 'The terminal ended: what was pasted is not being read' }); ws.close(); end(); return }
-    setTimeout(takeMoreWhenRead, 50, now, now < left ? Date.now() : since)
+  let held = false, told = false
+  const readOn = () => { held = false; ws.resume?.() }
+  // However long that takes: a build may read what was pasted behind it only at its end
+  const takeMoreWhenRead = (pinged: number) => {
+    if (closed || !held) return
+    if (out.writableLength <= MAX_TYPED / 2) return readOn()
+    const due = Date.now() - pinged >= d.pingMs
+    if (due) { try { ws.ping?.() } catch { /* gone */ } }
+    setTimeout(takeMoreWhenRead, 50, due ? Date.now() : pinged)
   }
   ws.on('message', raw => {
     let m: { type?: string; data?: unknown; cols?: unknown; rows?: unknown }
     try { m = JSON.parse(raw.toString()) } catch { return }
     if (m.type === 'input' && typeof m.data === 'string' && !out.destroyed && !out.writableEnded) {
       out.write(m.data)
-      if (out.writableLength > MAX_TYPED && !held) { held = true; ws.pause?.(); setTimeout(takeMoreWhenRead, 50, out.writableLength, Date.now()) }
+      if (out.writableLength > MAX_TYPED && !held) {
+        held = true
+        ws.pause?.()
+        if (!told) send({ type: 'output', data: '\r\n[What runs here does not read what was pasted yet: the rest waits until it does, and so does what you type]\r\n' })
+        told = true
+        setTimeout(takeMoreWhenRead, 50, Date.now())
+      }
     }
     if (m.type === 'resize' && Number.isInteger(m.cols) && Number.isInteger(m.rows)) shell!.resize(m.cols as number, m.rows as number)
   })

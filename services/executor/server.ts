@@ -26,7 +26,7 @@ import { bool, int, name as nameCheck, object, str, type Check } from './schema'
 /** caller: null when it was refused before anybody knew who it is */
 export interface CallRecord { op: string; caller: Caller | null; requestId: string | null; status: number; ms: number; target?: string; container?: string; rule?: string }
 
-export interface ServerOptions { path: string; exec: Executor; proofs: ProofCheck; onCall?: (e: CallRecord) => void; maxUpload: number }
+export interface ServerOptions { path: string; exec: Executor; proofs: ProofCheck; onCall?: (e: CallRecord) => void; maxUpload: number; maxShells?: number }
 
 /** A JSON body, at most */
 export const MAX_BODY = 1024 * 1024
@@ -105,7 +105,14 @@ function once(req: http.IncomingMessage, h: string): string | undefined {
 }
 
 /** caller: who opened it, for the log: what comes after names only its id */
-interface Shell { handle: ShellHandle; caller: Caller; socket: Duplex }
+interface Shell { handle: ShellHandle; caller: Caller; socket: Duplex; web: string | undefined; /** The shell is told to end; its place and its connections go whether it does or not */ end(): Promise<void> }
+
+/** For telling a shell to end, at most: a sandbox's Docker may not answer */
+const KILL_MS = 10_000
+const soon = (p: Promise<void>): Promise<void> => {
+  let t: NodeJS.Timeout
+  return Promise.race([p, new Promise<void>(r => { t = setTimeout(r, KILL_MS) })]).finally(() => clearTimeout(t))
+}
 
 export async function startExecutorServer(o: ServerOptions): Promise<{ close(): Promise<void> }> {
   const shells = new Map<string, Shell>()
@@ -123,6 +130,17 @@ export async function startExecutorServer(o: ServerOptions): Promise<{ close(): 
     if (!task) throw new ExecutorError(401, 'proof: missing')
     if ('rule' in task) throw new ExecutorError(400, task.rule)
     return task
+  }
+
+  let web: string | undefined
+  /** Which start of the web this is. A new one: what is stuck of the last one's would not tell that it is gone */
+  function webOf(req: http.IncomingMessage): string | undefined {
+    const from = header(req, 'x-p9m-web')
+    if (from !== undefined && from !== web) {
+      web = from
+      for (const s of [...shells.values()]) if (s.web !== from && s.socket.isPaused()) void s.end().catch(() => {})
+    }
+    return from
   }
 
   function requestIdOf(req: http.IncomingMessage): string | null {
@@ -166,6 +184,7 @@ export async function startExecutorServer(o: ServerOptions): Promise<{ close(): 
     let target: string | undefined
     try {
       requestId = requestIdOf(req)
+      webOf(req)
       if (byIdAlone(op)) {
         const args = await readJson(req, MAX_BODY)
         const answer = await shellOp(op, args, opener => { caller = opener })
@@ -241,7 +260,7 @@ export async function startExecutorServer(o: ServerOptions): Promise<{ close(): 
     if (op === 'sandbox.shellExit' && found) return { code: 'code' in found ? found.code : null }
     if (!open) throw new ExecutorError(404, 'shell: no such terminal')
     if (size) await open.handle.resize(size.cols, size.rows)
-    else await open.handle.kill()
+    else await open.end()
     return null
   }
 
@@ -269,12 +288,13 @@ export async function startExecutorServer(o: ServerOptions): Promise<{ close(): 
     let target: string | undefined, container: string | undefined
     try {
       requestId = requestIdOf(req)
+      const from = webOf(req)
       const by = caller = who(req)
       const inner = op === 'inner.shell' ? argsOf(req, inContainer) : null
       const { name, cols, rows } = inner ?? argsOf(req, shellArgs)
       target = name
       container = inner?.container
-      if (shells.size >= MAX_SHELLS) throw new ExecutorError(409, 'shell: too many terminals open')
+      if (shells.size >= (o.maxShells ?? MAX_SHELLS)) throw new ExecutorError(409, 'shell: too many terminals open')
       const handle = inner
         ? await o.exec.innerShell(by, name, { container: inner.container, cols, rows, ...(inner.resume ? { resume: inner.resume } : {}) })
         : await o.exec.shell(by, name, { cols, rows })
@@ -286,35 +306,46 @@ export async function startExecutorServer(o: ServerOptions): Promise<{ close(): 
         return
       }
       const id = crypto.randomUUID()
-      shells.set(id, { handle, caller: by, socket })
+      let ended = false
+      // One that waits with bytes unread never says that its other end went: nothing here hangs on its 'close'
+      const end = async () => {
+        if (!shells.delete(id)) return
+        try { if (!ended) await soon(handle.kill()) } finally { handle.stream.destroy(); socket.destroy() }
+      }
+      shells.set(id, { handle, caller: by, socket, web: from, end })
       socket.write(`HTTP/1.1 101 Switching Protocols\r\nconnection: Upgrade\r\nupgrade: p9m-shell\r\nx-p9m-shell: ${id}\r\n\r\n`)
       record({ op, caller, requestId, status: 101, target, container }, start)
-      let ended = false
+      const typed = (chunk: Buffer) => { if (!handle.stream.write(chunk)) { socket.pause(); handle.stream.once('drain', () => socket.resume()) } }
       // Its own end (the shell exited): its code kept for a while, then the socket ends
-      handle.stream.once('end', () => {
+      const over = (broke: boolean) => {
+        if (ended || !shells.has(id)) return
         ended = true
+        // What was typed and not read is nobody's now: taken, or the web would see a broken connection and not this end
+        socket.off('data', typed)
+        socket.resume()
+        handle.stream.destroy()
         void handle.exitCode().catch(() => null).then(code => {
+          // It may still run, or nobody knows
+          if (broke && code === null) { ended = false; return void socket.destroy() }
           exits.set(id, { code, caller: by })
           setTimeout(() => exits.delete(id), EXIT_KEPT_MS).unref()
           shells.delete(id)
           socket.end()
         })
-      })
+      }
+      handle.stream.once('end', () => over(false))
+      // Docker closes the connection of a shell that ended with input unread, and here that is one that broke
+      handle.stream.once('close', () => over(true))
       // The web went away: the shell goes too
-      socket.once('close', () => {
-        if (!shells.has(id)) return
-        shells.delete(id)
-        if (!ended) void handle.kill().catch(() => {})
-        handle.stream.destroy()
-      })
+      socket.once('close', () => { void end().catch(() => {}) })
       // The server's sockets stay half open (allowHalfOpen): the web's end is the end of it all
       socket.once('end', () => socket.end())
-      handle.stream.on('error', () => socket.destroy())
+      handle.stream.on('error', () => {})
       handle.stream.on('data', (chunk: Buffer) => { if (!socket.write(chunk)) { handle.stream.pause(); socket.once('drain', () => handle.stream.resume()) } })
-      socket.on('data', (chunk: Buffer) => { if (!handle.stream.write(chunk)) { socket.pause(); handle.stream.once('drain', () => socket.resume()) } })
+      socket.on('data', typed)
       // The reader's connection comes paused; one that is gone by now says so to nobody any more
       handle.stream.resume()
-      if (handle.stream.destroyed) socket.destroy()
+      if (handle.stream.destroyed) over(true)
     } catch (err) {
       const w = toWireError(err)
       refuse(w.status, JSON.stringify(w))

@@ -1,6 +1,8 @@
+import crypto from 'node:crypto'
 import http from 'node:http'
 import { addAuditDetail, auditContext } from '../audit/context'
 import { concurrency } from '../concurrency'
+import { latest } from '../latest'
 import { finished, type Duplex } from 'node:stream'
 import { StringDecoder } from 'node:string_decoder'
 import type { LogEvent } from '../innerTypes'
@@ -94,6 +96,9 @@ const proofRefused = (err: unknown): err is ExecutorError => err instanceof Exec
 /** Who is asking could not be told: a matter of the request that asked, not of what it asked for */
 const ofItsRequest = (err: unknown): boolean => err instanceof LoginDownError || (err instanceof ExecutorError && err.status === 401)
 
+/** This start of the web, for the executor: it ends the terminals a last one left stuck */
+const START = crypto.randomUUID()
+
 export function createSocketExecutor(o: SocketExecutorOptions): Executor {
   // Without a limit: a call waits for its turn before its proof is asked for, never after, with a proof that gets old
   const agent = new http.Agent({ keepAlive: true, maxFreeSockets: AT_ONCE })
@@ -112,7 +117,7 @@ export function createSocketExecutor(o: SocketExecutorOptions): Executor {
 
   function headers(who: Record<string, string>, requestId?: string | null, more: Record<string, string> = {}): Record<string, string> {
     const id = requestId ?? o.requestId?.() ?? auditContext()?.requestId ?? null
-    return { ...who, ...(id ? { 'x-p9m-request': id } : {}), ...more }
+    return { ...who, 'x-p9m-web': START, ...(id ? { 'x-p9m-request': id } : {}), ...more }
   }
 
   /**
@@ -246,9 +251,10 @@ export function createSocketExecutor(o: SocketExecutorOptions): Executor {
         if (head.length) socket.unshift(head)
         // By its id alone: it may be open for longer than any proof lasts
         const by = (op: string, more: Record<string, unknown> = {}) => json(`/v1/${op}`, {}, { id, ...more })
+        const size = latest(([cols, rows]: [number, number]) => by('sandbox.shellResize', { cols, rows }).catch(() => {}))
         resolve({
           stream: socket,
-          resize: async (cols, rows) => { await by('sandbox.shellResize', { cols, rows }).catch(() => {}) },
+          resize: (cols, rows) => size([cols, rows]),
           exitCode: async () => ((await by('sandbox.shellExit')) as { code: number | null }).code,
           kill: async () => { await by('sandbox.shellKill').catch(() => {}); socket.destroy() },
         })

@@ -40,13 +40,13 @@ export async function startReader(): Promise<{ close(): Promise<void> }> {
       try { forgive(file, name) } catch (err) { console.error(`[inner] ${name}: what it was blamed for could not be taken back:`, err) }
     },
   })
-  console.log(`[inner] listening on ${ops}`)
   return { close: async () => { await server.close(); await dog.stop() } }
 }
 
 export function runAsProcess(): void {
   void startReader().then(running => {
     for (const signal of ['SIGTERM', 'SIGINT'] as const) process.once(signal, () => { void running.close().finally(() => process.exit(0)) })
+    console.log(`[inner] listening on ${OPS()}`)
   }, err => {
     console.error('[inner] failed to start:', err instanceof Error ? err.message : err)
     process.exit(1)
