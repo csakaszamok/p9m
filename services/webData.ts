@@ -82,6 +82,20 @@ export function giveWebItsFiles(o: { roots: string[]; skip: string[]; log?: Log;
   return { changed, failed }
 }
 
+/** The user p9m-inner runs as, in the web's group (docker-compose.yml) */
+export const INNER_UID = 10003
+
+/**
+ * p9m-inner's two volumes. ops: its socket for the executor alone, so the folder is nobody else's; carry: its socket for
+ * the web, which comes in as the group. Throws: with neither, no sandbox's Docker can be asked.
+ */
+export function giveReaderItsFolders(o: { ops: string; carry: string }): void {
+  for (const [dir, mode] of [[o.ops, 0o700], [o.carry, 0o750]] as const) {
+    fs.chownSync(dir, INNER_UID, WEB_GID)
+    fs.chmodSync(dir, mode)
+  }
+}
+
 /**
  * certs/ is the admin's: nothing in it is changed. The web, which is not root, gets a copy of the two files it reads there
  * (tlsPair in tlsConfig.ts), in a volume that only it and this one-shot mount, readable to its user alone. One file for

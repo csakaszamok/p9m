@@ -12,7 +12,7 @@ import { readOps } from './inProcess/reads'
 import { settingsOps } from './inProcess/settings'
 import { timers } from './inProcess/timers'
 import { ExecutorError } from './errors'
-import { CONNECT_MS, InnerError, type Dial } from './inner/carry'
+import { CONNECT_MS, InnerError, type Dial } from '../inner/carry'
 import type { Executor, Handler, OpName } from './ops'
 import { eventOps } from './inProcess/events'
 
@@ -43,7 +43,7 @@ const KEEPS_LIST: ReadonlySet<OpName> = new Set<OpName>([
 
 const notWired = (what: string) => new ExecutorError(501, `not wired: ${what}`)
 
-/** Straight to the sandbox's Docker, for the tests: the executor's own process has no network, its connections are carried (inner/carry.ts) */
+/** Straight to the sandbox's Docker, for the tests: neither the executor nor the reader has a network, the connections are carried (inner/carry.ts) */
 export const directDial: Dial = (name, signal) => new Promise((resolve, reject) => {
   if (signal?.aborted) return reject(signal.reason as Error)
   const s = net.connect({ host: name, port: 2376 })

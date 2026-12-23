@@ -9,7 +9,7 @@ import { LockedError } from '../lock'
 import { NO_DOCKER } from '../noDocker'
 import { SANDBOX_NAME } from '../sandboxPaths'
 import { ExecutorError } from './errors'
-import { InnerError } from './inner/carry'
+import { InnerError } from '../inner/carry'
 import type { OpIn, OpName } from './ops'
 import { CleaningUpError } from './removals'
 import { PathOutsideError } from '../sandboxFiles'
@@ -103,7 +103,7 @@ const classOf = (err: unknown): ErrorClassName | null => {
 function statusOf(err: unknown, cls: ErrorClassName | null): number {
   if (err instanceof ExecutorError) return err.status
   if (err instanceof PathOutsideError) return 400
-  if (err instanceof InnerError) return err.why === 'no web' ? 503 : 502
+  if (err instanceof InnerError) return err.why === 'no web' || err.why === 'no reader' ? 503 : 502
   if (cls === 'HeldError' || cls === 'LockedError' || cls === 'BusyError' || cls === 'CleaningUpError') return 409
   if (err instanceof Error && err.message.startsWith('Sandbox not found:')) return 404
   if (err instanceof Error && err.message === NO_DOCKER) return 409

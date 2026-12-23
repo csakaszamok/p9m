@@ -7,9 +7,9 @@ import { checked, SYSTEM_OPS } from '../../../services/executor/checks'
 import { createSocketExecutor } from '../../../services/executor/client'
 import { setExecutorForTests, systemCaller } from '../../../services/executor/index'
 import { createInProcessExecutor } from '../../../services/executor/inProcess'
-import { createCarry } from '../../../services/executor/inner/carry'
-import { dropInner, setDial } from '../../../services/executor/inner/docker'
-import { containerRows, containersOf, CONTAINERS_MAX, ENTRIES_MAX, NAME_MAX, USERS_MAX, volumeRows, VOLUMES_MAX } from '../../../services/executor/inner/lists'
+import { createCarry } from '../../../services/inner/carry'
+import { dropPool, setDial } from '../../../services/inner/docker'
+import { containerRows, containersOf, CONTAINERS_MAX, ENTRIES_MAX, NAME_MAX, USERS_MAX, volumeRows, VOLUMES_MAX } from '../../../services/inner/lists'
 import type { Executor } from '../../../services/executor/ops'
 import { startExecutorServer, type CallRecord } from '../../../services/executor/server'
 import type { Caller, SystemTask } from '../../../services/executor/types'
@@ -18,6 +18,7 @@ import { forgetSandboxDir } from '../../../services/sandboxPaths'
 import { generateCertBundle, type CertBundle } from '../../../services/tls'
 import { fakeCarrier, fakeDocker, type FakeDocker } from '../../helpers/fakeInnerDocker'
 import { testProofs } from '../../helpers/proofs'
+import { askedOf, startTestReader } from '../../helpers/reader'
 import { testSocket } from '../../helpers/testSocket'
 
 vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
@@ -108,18 +109,19 @@ const VOLUME_ROWS = [
 ]
 
 beforeAll(() => { keys = generateCertBundle('127.0.0.1', 'p9m-shop') }, 60_000)
-beforeEach(() => {
+beforeEach(async () => {
   vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
   vi.stubEnv('SANDBOXES_DIR', root)
   startedAt = Date.now() - 10_000
-  const carry = createCarry()
-  setDial(carry.dial)
+  const reader = await startTestReader()
+  const { carry } = reader
+  closers.push(() => reader.close())
   asked = fakeCarrier(carry, at).asked
 })
 afterEach(async () => {
   setExecutorForTests(null)
   while (closers.length) await closers.pop()!()
-  for (const n of names) { dropInner(n); forgetSandboxDir(n) }
+  for (const n of names) { dropPool(n); forgetSandboxDir(n) }
   names.clear(); at.clear()
   vi.unstubAllEnvs(); vi.restoreAllMocks()
   fs.rmSync(path.join(root, 'ann@x.test'), { recursive: true, force: true })
@@ -165,7 +167,7 @@ describe('inner.containers and inner.volumes', { timeout: 20_000 }, () => {
     const both = () => Promise.all([tab('containers'), tab('volumes')])
     expect(await both()).toEqual([starting, starting])
     at.set('p9m-shop', 1) // nobody listens there
-    dropInner('p9m-shop')
+    dropPool('p9m-shop')
     expect(await both()).toEqual([starting, starting])
     at.set('p9m-shop', docker.port)
     answer = () => {}
@@ -197,13 +199,13 @@ describe('inner.containers and inner.volumes', { timeout: 20_000 }, () => {
     expect([c.containers.length, c.more, v.volumes.length, v.more]).toEqual([CONTAINERS_MAX, true, VOLUMES_MAX, true])
   })
 
-  it('no more is read than such a list needs: 4 MiB of containers, 2 MiB of volumes', async () => {
+  it('no more is read than such a list needs: 2 MiB of either', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const mib = (n: number) => 'x'.repeat(n * 1024 * 1024)
-    let answer = says([{ Id: 'a', Env: mib(3) }], { Volumes: [], Warnings: mib(1) })
+    let answer = says([{ Id: 'a', Env: mib(1) }], { Volumes: [], Warnings: mib(1) })
     await theWay((req, res) => answer(req, res))
     expect([(await tab('containers')).status, (await tab('volumes')).status]).toEqual([200, 200])
-    answer = says([{ Id: 'a', Env: mib(4) }], { Volumes: [] })
+    answer = says([{ Id: 'a', Env: mib(2) }], { Volumes: [] })
     for (const which of ['containers', 'volumes'] as const) expect((await tab(which)).body.error).toContain('too large')
     answer = says([], { Volumes: [], Warnings: mib(2) })
     expect([(await tab('containers')).status, (await tab('volumes')).body.error]).toEqual([200, expect.stringContaining('too large')])
@@ -217,10 +219,10 @@ describe('inner.containers and inner.volumes', { timeout: 20_000 }, () => {
     for (const which of ['containers', 'volumes'] as const) expect(await tab(which)).toEqual({ status: 500, body: { error: 'Docker in p9m-shop answered 500' } })
     answer = says(CONTAINERS, VOLUMES)
     docker.rekey(generateCertBundle('127.0.0.1', 'p9m-shop'))
-    dropInner('p9m-shop')
+    dropPool('p9m-shop')
     expect(await tab('containers')).toMatchObject({ status: 500, body: { error: expect.stringContaining('certificate') } })
     fs.rmSync(path.join(dir, 'certs/client/key.pem'))
-    dropInner('p9m-shop')
+    dropPool('p9m-shop')
     const gone = await tab('volumes')
     expect([gone.status, gone.body.reason]).toEqual([500, undefined])
   }, 60_000)
@@ -243,11 +245,11 @@ describe('inner.containers and inner.volumes', { timeout: 20_000 }, () => {
     expect(docker.requests).toHaveLength(7)
   })
 
-  it('two who ask the executor itself for the same list meanwhile share one question', async () => {
+  it('two who ask the reader itself for the same list meanwhile share one question', async () => {
     let end!: () => void
     const until = new Promise<void>(r => { end = r })
     const { docker } = await theWay((req, res) => { void until.then(() => says(CONTAINERS, VOLUMES)(req, res)) })
-    const both = [containersOf('p9m-shop'), containersOf('p9m-shop')]
+    const both = [containersOf(askedOf('p9m-shop', keys)), containersOf(askedOf('p9m-shop', keys))]
     await vi.waitFor(() => expect(docker.requests).toHaveLength(1))
     end()
     expect(await Promise.all(both)).toEqual([{ rows: CONTAINER_ROWS }, { rows: CONTAINER_ROWS }])
@@ -337,7 +339,7 @@ describe('rows from what a sandbox says', () => {
     expect(looked).not.toHaveBeenCalled()
   })
 
-  // Each is about the 8 MiB that are read at most (limits.ts); parsing it is not counted
+  // Each is about as long as an answer may be (limits.ts), and more; parsing it is not counted
   const MIB8 = 8 * 1024 * 1024
   const HOSTILE: Record<string, () => { c: unknown[]; v: unknown[] }> = {
     'one name of slashes': () => ({ c: [{ Names: ['/'.repeat(MIB8)] }], v: [{ Name: '/'.repeat(MIB8), Driver: 'local' }] }),

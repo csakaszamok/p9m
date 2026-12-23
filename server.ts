@@ -55,14 +55,13 @@ import { certsUnreadable, unusable } from "./services/webData";
 import { sandboxDir, sandboxesDir } from "./services/sandboxPaths";
 import { initExecutor, executor } from "./services/executor/index";
 import { startExecutorDrain } from "./services/executor/drain";
-import { EXECUTOR_SOCKET } from "./services/executor/select";
-import { startInnerCarrier } from "./services/innerCarrier";
+import { CARRY_SOCKET, startInnerCarrier } from "./services/innerCarrier";
 
 // The executor: the p9m-executor container's socket. Asked before anything else: a call made meanwhile waits for it.
 // No answer for two minutes: exit, the container restarts.
 const executorFound = initExecutor().catch(err => { console.error("[executor]", err instanceof Error ? err.message : err); process.exit(1); });
-// The executor's connections to the sandboxes' Docker, carried for it (it has no network): it waits for the socket itself
-const innerCarrier = startInnerCarrier({ socketPath: EXECUTOR_SOCKET(), known: name => sandboxDir(name) !== null });
+// p9m-inner's connections to the sandboxes' Docker, carried for it (it has no network): it waits for the socket itself
+const innerCarrier = startInnerCarrier({ socketPath: CARRY_SOCKET(), known: name => sandboxDir(name) !== null });
 // The login service: the p9m-login container's. Not waited for, and no reason to stop
 void initLogin();
 

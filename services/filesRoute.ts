@@ -14,7 +14,7 @@ const STATUS: Array<[RegExp, number]> = [
   [new RegExp(`^${NO_DOCKER}$`), 409],
 ]
 
-// The executor's word for a sandbox's Docker that is not listening yet (executor/inner/lists.ts), and a socket's errors
+// The executor's word for a sandbox's Docker that is not listening yet (executor/inProcess/inner.ts), and a socket's errors
 const DOCKER_STARTING = new Set(['docker_starting', 'ECONNREFUSED', 'ECONNRESET', 'EHOSTUNREACH'])
 
 /**
@@ -41,8 +41,8 @@ export async function filesRoute(req: Request, run: (c: FilesCall) => Promise<Re
     if (DOCKER_STARTING.has((err as { code?: string } | null)?.code ?? '')) {
       return Response.json({ error: "The sandbox's Docker is still starting: try again in a few seconds", reason: 'docker_starting' }, { status: 409 })
     }
-    // The web's own connection for it is away for a moment (executor/inner/carry.ts)
-    if ((err as { why?: unknown } | null)?.why === 'no web') return Response.json({ error: (err as Error).message }, { status: 503 })
+    // The web's own connection for it, or p9m-inner itself, is away for a moment (inner/carry.ts)
+    if (['no web', 'no reader'].includes(String((err as { why?: unknown } | null)?.why))) return Response.json({ error: (err as Error).message }, { status: 503 })
     const msg = err instanceof Error ? err.message : String(err)
     const status = STATUS.find(([re]) => re.test(msg))?.[1] ?? 500
     if (status === 500) console.error(`[files] ${name}:`, err)

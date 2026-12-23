@@ -1,7 +1,7 @@
-import type { ContainerRow, Shown, VolumeRow } from '../../innerTypes'
-import { VOLUMES_DIR, volumeOf } from '../../sandboxFiles'
-import { InnerError } from './carry'
+import type { ContainerRow, Shown, VolumeRow } from '../innerTypes'
+import { VOLUMES_DIR, volumeOf } from '../volumePath'
 import { innerDocker } from './docker'
+import type { Asked } from './wire'
 
 /**
  * The containers and the volumes in a sandbox's own Docker, for the Containers and the Files tab. That Docker belongs to
@@ -15,8 +15,6 @@ export const ENTRIES_MAX = 20_000
 /** What is shown. users: the containers of all volumes together */
 export const CONTAINERS_MAX = 1000, VOLUMES_MAX = 1000, USERS_MAX = 5000
 export const NAME_MAX = 255
-/** Of Docker's answer: a thousand of them with long labels fit. Parsing a larger one holds up every other sandbox */
-const CONTAINERS_BYTES = 4 * 1024 * 1024, VOLUMES_BYTES = 2 * 1024 * 1024
 const IMAGE_MAX = 512, STATE_MAX = 40, STATUS_MAX = 200, MOUNT_MAX = 1024
 
 type Fields = Record<string, unknown>
@@ -113,22 +111,8 @@ export function volumeRows(volumes: unknown[], containers: unknown[], cut: Cut =
   return [...rows.values()].sort(byProject)
 }
 
-/** Why a connection fails while the sandbox's Docker is not listening yet (undefined: dropped as the sandbox stopped) */
-const NOT_YET = new Set<unknown>([undefined, 'closed', 'CLOSED', 'ECONNREFUSED', 'ECONNRESET', 'EPIPE', 'EHOSTUNREACH', 'ETIMEDOUT'])
-
-/** How long after the sandbox's start its Docker may take a connection and say nothing yet */
-const STARTING_MS = 90_000
-async function startedJustNow(name: string): Promise<boolean> {
-  const state = await (await import('../../docker')).containerRunState(name).catch(() => null)
-  return !!state?.running && Date.now() - Date.parse(state.startedAt) < STARTING_MS
-}
-
-/** As the web is to hear it: a Docker that only starts by its code (filesRoute.ts), a refusal without its words, which are the sandbox's */
-async function told(name: string, err: unknown): Promise<unknown> {
-  if (err instanceof InnerError) {
-    const starting = err.why === 'timeout' ? await startedJustNow(name) : err.why === 'refused' && NOT_YET.has(err.cause)
-    return starting ? Object.assign(new InnerError(err.why, name), { code: 'docker_starting' }) : err
-  }
+/** A refusal without its words, which are the sandbox's */
+function told(name: string, err: unknown): unknown {
   const status = (err as { statusCode?: unknown } | null)?.statusCode
   return typeof status === 'number' ? new Error(`Docker in ${name} answered ${status}`) : err
 }
@@ -160,23 +144,25 @@ function containersIn(name: string, list: unknown): unknown[] {
 
 const shown = <T>(rows: T[], cut: Set<string>): Shown<T> => ({ rows, ...(cut.size ? { more: true as const } : {}) })
 
-export const containersOf = (name: string): Promise<Shown<ContainerRow>> => shared(`containers ${name}`, async () => {
+export const containersOf = (asked: Asked): Promise<Shown<ContainerRow>> => shared(`containers ${asked.name}`, async () => {
+  const { name } = asked
   let list: unknown
-  try { list = await innerDocker(name, { maxBytes: CONTAINERS_BYTES }).listContainers({ all: true }) } catch (err) { throw await told(name, err) }
+  try { list = await innerDocker(asked).listContainers({ all: true }) } catch (err) { throw told(name, err) }
   const cut = new Set<string>()
   const rows = containerRows(containersIn(name, list), what => cut.add(what))
   say(name, cut)
   return shown(rows, cut)
 })
 
-export const volumesOf = (name: string): Promise<Shown<VolumeRow>> => shared(`volumes ${name}`, async () => {
+export const volumesOf = (asked: Asked): Promise<Shown<VolumeRow>> => shared(`volumes ${asked.name}`, async () => {
+  const { name } = asked
   let answer: unknown, list: unknown
   try {
     [answer, list] = await Promise.all([
-      innerDocker(name, { maxBytes: VOLUMES_BYTES }).listVolumes(),
-      innerDocker(name, { maxBytes: CONTAINERS_BYTES }).listContainers({ all: true }),
+      innerDocker(asked).listVolumes(),
+      innerDocker(asked).listContainers({ all: true }),
     ])
-  } catch (err) { throw await told(name, err) }
+  } catch (err) { throw told(name, err) }
   const containers = containersIn(name, list)
   // Docker says null when there are none; what is no JSON comes as a buffer (limits.ts)
   const isObject = !!answer && typeof answer === 'object' && !Array.isArray(answer) && !Buffer.isBuffer(answer)

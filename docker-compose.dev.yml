@@ -47,6 +47,10 @@ services:
       - ./scripts:/app/scripts:ro
       - ./seccomp:/app/seccomp:ro
       - ./package.json:/app/p9m/package.json:ro
+  p9m-inner:
+    build: .
+    volumes:
+      - ./services:/app/services:ro
   docker-filter:
     build: .
     volumes:

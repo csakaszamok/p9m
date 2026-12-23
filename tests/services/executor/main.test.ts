@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach, vi } from 'vitest'
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
@@ -7,8 +7,6 @@ import { setAuditWriterForTests } from '../../../services/audit'
 import { useRangesStore } from '../../../services/egress/ranges'
 import { createSocketExecutor } from '../../../services/executor/client'
 import { systemCaller } from '../../../services/executor/index'
-import { innerDocker } from '../../../services/executor/inner/docker'
-import { openInner } from '../../../services/executor/inner/open'
 import { socketPath, startExecutor, type Running } from '../../../services/executor/main'
 import type { Caller } from '../../../services/executor/types'
 import { testProofs } from '../../helpers/proofs'
@@ -17,6 +15,7 @@ import { testSocket } from '../../helpers/testSocket'
 const { proofs, proofFor } = testProofs()
 const ADMIN: Caller = { sub: 'admin', role: 'admin', via: 'admin-token' }
 let running: Running | null = null
+beforeEach(() => { vi.stubEnv('P9M_INNER_SOCKET', '/nowhere/inner.sock') })
 afterEach(async () => { await running?.close(); running = null; useRangesStore(null); setAuditWriterForTests(null); vi.unstubAllEnvs(); vi.restoreAllMocks() })
 
 function dataDir() {
@@ -47,36 +46,6 @@ describe("the executor's entry point", () => {
     expect(fs.readdirSync(path.join(data, 'executor', 'audit')).length).toBe(1)
   })
 
-  it("takes the web's connection for the sandboxes' Docker, and ends it with itself", async () => {
-    dataDir()
-    const at = testSocket()
-    running = await startExecutor({ path: at, background: false, proofs })
-    const control = await openInner(at, 'inner.dial', {}, new AbortController().signal)
-    expect(control).not.toBeNull()
-    const closed = new Promise(r => control!.once('close', r))
-    control!.once('end', () => control!.destroy()).resume()
-    await running.close()
-    running = null
-    await closed
-  })
-
-  it("asks on it for the connections of its client of the sandboxes' Docker", async () => {
-    const data = dataDir(), keys = path.join(data, 'sb', 'admin', 'p9m-main', 'certs', 'client')
-    vi.stubEnv('SANDBOXES_DIR', path.join(data, 'sb'))
-    fs.mkdirSync(keys, { recursive: true })
-    for (const f of ['ca.pem', 'cert.pem', 'key.pem']) fs.writeFileSync(path.join(keys, f), 'x')
-    const at = testSocket()
-    running = await startExecutor({ path: at, background: false, proofs })
-    const control = (await openInner(at, 'inner.dial', {}, new AbortController().signal))!
-    const line = new Promise(r => control.once('data', r))
-    const asked = innerDocker('p9m-main').listContainers().catch((err: unknown) => err)
-    const { id, name } = JSON.parse(String(await Promise.race([line, asked]))) as { id: string; name: string }
-    expect(name).toBe('p9m-main')
-    await openInner(at, 'inner.carry', { id, error: 'ECONNREFUSED' }, new AbortController().signal)
-    expect(await asked).toMatchObject({ why: 'refused' })
-    control.destroy()
-  })
-
   it('its background waits for the first egress.ready', async () => {
     dataDir()
     const at = testSocket()
@@ -94,6 +63,13 @@ describe("the executor's entry point", () => {
 it("does not start without the login service's key: there is no way to do without proofs", async () => {
   vi.stubEnv('P9M_LOGIN_KEY', '')
   await expect(startExecutor({ path: testSocket(), background: false })).rejects.toThrow('P9M_LOGIN_KEY is not set')
+})
+it('does not start without the socket of p9m-inner; that nobody answers there is no reason', async () => {
+  dataDir()
+  vi.stubEnv('P9M_INNER_SOCKET', '')
+  await expect(startExecutor({ path: testSocket(), background: false, proofs })).rejects.toThrow('P9M_INNER_SOCKET is not set')
+  vi.stubEnv('P9M_INNER_SOCKET', testSocket())
+  running = await startExecutor({ path: testSocket(), background: false, proofs })
 })
 
 describe('no network', () => {

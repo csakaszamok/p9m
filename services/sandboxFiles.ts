@@ -4,6 +4,9 @@
 import path from 'node:path'
 import { parseMemory } from './resources'
 import { hasDocker } from './capabilities'
+import { volumeOf } from './volumePath'
+
+export { VOLUMES_DIR, volumeOf } from './volumePath'
 
 export const FILE_ROOTS = ['/root', '/home', '/srv', '/opt']
 /** A VM sandbox (no Docker) keeps its whole disk: its /etc is shown too; it has no inner Docker volumes. */
@@ -11,16 +14,6 @@ export const VM_FILE_ROOTS = [...FILE_ROOTS, '/etc']
 /** The folders a sandbox's Files tab shows: a VM's /etc too. */
 export const fileRootsOf = (name: string): string[] => hasDocker(name) ? FILE_ROOTS : VM_FILE_ROOTS
 const rootsText = (roots: string[]) => `${roots.slice(0, -1).join(', ')} and ${roots.at(-1)}`
-
-export const VOLUMES_DIR = '/var/lib/docker/volumes'
-// A volume's files, as the sandbox's dockerd keeps them (its volume names: Docker's own rule)
-const IN_VOLUME = /^\/var\/lib\/docker\/volumes\/([a-zA-Z0-9][a-zA-Z0-9_.-]*)\/_data(?:\/|$)/
-
-/** The inner Docker volume a (normalized) path is in, with the folder that holds its files; null outside them. */
-export function volumeOf(p: string): { name: string; root: string } | null {
-  const m = IN_VOLUME.exec(p)
-  return m ? { name: m[1], root: `${VOLUMES_DIR}/${m[1]}/_data` } : null
-}
 
 /** A path outside what is kept and shown: the caller's mistake (400 over the executor's socket, wire.ts) */
 export class PathOutsideError extends Error { override name = 'PathOutsideError' }

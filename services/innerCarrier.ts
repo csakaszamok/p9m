@@ -1,20 +1,20 @@
 import { setMaxListeners } from 'node:events'
 import net, { type Socket } from 'node:net'
 import { pipeline, type Duplex } from 'node:stream'
-import { openInner } from './executor/inner/open'
+import { openInner } from './inner/open'
 import { SANDBOX_NAME } from './sandboxPaths'
 
 /**
- * The web's side of the connections to the sandboxes' Docker (services/executor/inner/carry.ts): the executor speaks TLS
+ * The web's side of the connections to the sandboxes' Docker (services/inner/carry.ts): p9m-inner speaks TLS
  * with them and has no network, so the web connects for it and copies bytes it cannot read. Only to this one port, and
- * only of a sandbox that is there, whatever the executor asks for.
+ * only of a sandbox that is there, whatever it asks for.
  */
 
 const DOCKER_PORT = 2376
 const CONNECT_MS = 5_000
 /**
  * Between two tries to open the control connection: doubled each time, from the first to the last. Well under the 5 s a
- * dial waits for one (carry.ts), so that one asked right after the executor's start is served
+ * dial waits for one (carry.ts), so that one asked right after its start is served
  */
 const FIRST_MS = 100, LAST_MS = 2_000
 /** How long a connection stays when one side of it has ended */
@@ -22,7 +22,7 @@ const HALF_CLOSED_MS = 30_000
 const LINE_MAX = 512
 const ID = /^[0-9a-f]{32}$/
 
-/** What the executor asks for in one line; null: not of its form */
+/** What the reader asks for in one line; null: not of its form */
 function parse(line: string): { id: string; name: string } | null {
   try {
     const { id, name, ...more } = JSON.parse(line) as Record<string, unknown>
@@ -47,10 +47,14 @@ function copy(a: Duplex, b: Duplex): void {
   let half: ReturnType<typeof setTimeout> | null = null
   const gone = () => a.destroyed && b.destroyed
   const oneWayDone = () => { if (!gone()) half ??= setTimeout(() => { a.destroy(); b.destroy() }, HALF_CLOSED_MS).unref() }
-  for (const s of [a, b]) s.once('close', () => { if (gone() && half) clearTimeout(half) })
+  // Each pipeline listens to both, more than Node takes for right
+  for (const s of [a, b]) s.setMaxListeners(30).once('close', () => { if (gone() && half) clearTimeout(half) })
   pipeline(a, b, oneWayDone)
   pipeline(b, a, oneWayDone)
 }
+
+/** Where p9m-inner takes them */
+export const CARRY_SOCKET = (env: NodeJS.ProcessEnv = process.env): string => env.P9M_INNER_CARRY ?? '/run/p9m-inner-carry/carry.sock'
 
 export function startInnerCarrier(o: { socketPath: string; connect?: (host: string, port: number) => Socket; known: (name: string) => boolean }): { stop(): void } {
   const connect = o.connect ?? ((host, port) => net.connect({ host, port, allowHalfOpen: true }))
@@ -102,7 +106,7 @@ export function startInnerCarrier(o: { socketPath: string; connect?: (host: stri
           const ask = at <= LINE_MAX ? parse(rest.toString('utf8', 0, at)) : null
           if (!ask) return void c.destroy()
           rest = rest.subarray(at + 1)
-          // The executor went away meanwhile, or the web stops: whoever asked is gone as well
+          // The reader went away meanwhile, or the web stops: whoever asked is gone as well
           void carry(ask).catch(() => {})
         }
         if (rest.length > LINE_MAX) c.destroy()
@@ -125,8 +129,8 @@ export function startInnerCarrier(o: { socketPath: string; connect?: (host: stri
     } catch (err) { why = err instanceof Error ? err.message : String(err) }
     if (over.signal.aborted) return
     if (since !== null && Date.now() - since >= LAST_MS) wait = FIRST_MS
-    // Once for each time it is away, and not for a start a little before the executor's
-    if (wait >= LAST_MS && !said) { said = true; console.warn(`[inner] no connection to the executor for the sandboxes' Docker (${why}): tried again every ${LAST_MS / 1000} s`) }
+    // Once for each time it is away, and not for a start a little before the reader's
+    if (wait >= LAST_MS && !said) { said = true; console.warn(`[inner] no connection to p9m-inner for the sandboxes' Docker (${why}): tried again every ${LAST_MS / 1000} s`) }
     timer = setTimeout(() => void round(), wait)
     wait = Math.min(wait * 2, LAST_MS)
   }

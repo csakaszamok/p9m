@@ -11,9 +11,9 @@ import { checked, SYSTEM_OPS } from '../../../services/executor/checks'
 import { createSocketExecutor } from '../../../services/executor/client'
 import { setExecutorForTests, systemCaller } from '../../../services/executor/index'
 import { createInProcessExecutor } from '../../../services/executor/inProcess'
-import { ALLOW_MAX, CONTAINERS_MAX, LABELS_MAX, PORTS_MAX, trimmed, VALUE_MAX } from '../../../services/executor/inner/apps'
-import { createCarry, InnerError } from '../../../services/executor/inner/carry'
-import { dropInner, setDial } from '../../../services/executor/inner/docker'
+import { ALLOW_MAX, CONTAINERS_MAX, LABELS_MAX, PORTS_MAX, trimmed, VALUE_MAX } from '../../../services/inner/apps'
+import { createCarry, InnerError } from '../../../services/inner/carry'
+import { dropPool, setDial } from '../../../services/inner/docker'
 import type { Executor, OpName } from '../../../services/executor/ops'
 import { startExecutorServer, type CallRecord } from '../../../services/executor/server'
 import type { Caller, SystemTask } from '../../../services/executor/types'
@@ -25,6 +25,7 @@ import { publicTcpPorts, type InnerContainer } from '../../../services/tcpNames'
 import { generateCertBundle, type CertBundle } from '../../../services/tls'
 import { fakeCarrier, fakeDocker, type FakeDocker } from '../../helpers/fakeInnerDocker'
 import { testProofs } from '../../helpers/proofs'
+import { startTestReader } from '../../helpers/reader'
 import { testSocket } from '../../helpers/testSocket'
 
 vi.mock('../../../services/capabilities', async orig => ({ ...(await orig<typeof import('../../../services/capabilities')>()) }))
@@ -73,16 +74,17 @@ const TRIMMED = {
 const ask = (exec: Executor, caller: Caller, name = 'p9m-shop') => exec.call(caller, 'inner.apps', { name })
 
 beforeAll(() => { keys = generateCertBundle('127.0.0.1', 'p9m-shop') }, 60_000)
-beforeEach(() => {
+beforeEach(async () => {
   vi.stubEnv('SANDBOXES_DIR', root)
   vi.stubEnv('HOST_DOMAIN', 'lvh.me')
-  const carry = createCarry()
-  setDial(carry.dial)
+  const reader = await startTestReader()
+  const { carry } = reader
+  closers.push(() => reader.close())
   fakeCarrier(carry, at)
 })
 afterEach(async () => {
   while (closers.length) await closers.pop()!()
-  for (const n of names) { dropInner(n); forgetSandboxDir(n) }
+  for (const n of names) { dropPool(n); forgetSandboxDir(n) }
   names.clear(); at.clear()
   setExecutorForTests(null); forgetAppLinks(); forgetHubList(); _resetLastSeen()
   vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.restoreAllMocks()
@@ -91,11 +93,11 @@ afterEach(async () => {
 afterAll(() => { fs.rmSync(root, { recursive: true, force: true }) })
 
 describe('inner.apps', { timeout: 20_000 }, () => {
-  it('reads an answer of up to 4 MiB, less than the tabs may', async () => {
-    let body: unknown = [{ ...FULL, Image: 'x'.repeat(4 * 1024 * 1024 - 2000) }]
+  it('reads an answer of up to 2 MiB', async () => {
+    let body: unknown = [{ ...FULL, Image: 'x'.repeat(2 * 1024 * 1024 - 2000) }]
     const { exec } = await theWay(() => ({ body }))
     expect(await ask(exec, ANN)).toEqual([TRIMMED])
-    body = [{ ...FULL, Image: 'x'.repeat(4 * 1024 * 1024) }]
+    body = [{ ...FULL, Image: 'x'.repeat(2 * 1024 * 1024) }]
     await expect(ask(exec, ANN)).rejects.toMatchObject({ why: 'too long' })
   })
 
@@ -125,14 +127,14 @@ describe('inner.apps', { timeout: 20_000 }, () => {
     expect(docker.requests).toHaveLength(1)
   })
 
-  it('5000 containers: the first 1000 come, and it is logged', async () => {
+  it('2000 containers: the first 1000 come, and it is logged', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const { exec } = await theWay(() => ({ body: Array.from({ length: 5000 }, (_, i) => ({ ...FULL, Names: [`/c${i}`] })) }))
+    const { exec } = await theWay(() => ({ body: Array.from({ length: 2000 }, (_, i) => ({ ...FULL, Names: [`/c${i}`] })) }))
     const got = await ask(exec, systemCaller('access'))
     expect(got.map(c => c.Names[0])).toEqual(Array.from({ length: 1000 }, (_, i) => `/c${i}`))
     await ask(exec, systemCaller('access'))
     // Once an hour, not with every round
-    expect(warn.mock.calls.filter(c => String(c[0]).includes('p9m-shop'))).toEqual([[expect.stringContaining('5000 containers')]])
+    expect(warn.mock.calls.filter(c => String(c[0]).includes('p9m-shop'))).toEqual([[expect.stringContaining('2000 containers')]])
   })
 
   it('a sandbox without Docker: 409, with the words the routes have, and no connection is asked for', async () => {
@@ -146,7 +148,7 @@ describe('inner.apps', { timeout: 20_000 }, () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     const { exec } = await theWay(() => ({ body: 'no list' }))
     await expect(ask(exec, ANN)).rejects.toThrow('no list of containers')
-    dropInner('p9m-shop'); setDial(async () => { throw new InnerError('timeout', 'p9m-shop') })
+    dropPool('p9m-shop'); setDial(async () => { throw new InnerError('timeout', 'p9m-shop') })
     await expect(ask(exec, ANN)).rejects.toThrow('did not answer')
     expect(error).not.toHaveBeenCalled()
     vi.spyOn(capabilities, 'hasDocker').mockImplementation(() => { throw new TypeError('x is not a function') })

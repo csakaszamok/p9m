@@ -3,16 +3,15 @@ import { X509Certificate } from 'node:crypto'
 import fs from 'node:fs'
 import type { ServerResponse } from 'node:http'
 import net, { type AddressInfo } from 'node:net'
-import https from 'node:https'
 import os from 'node:os'
 import path from 'node:path'
 import type { Duplex, Readable } from 'node:stream'
 import tls from 'node:tls'
-import { createCarry, InnerError, PER_SANDBOX } from '../../../services/executor/inner/carry'
-import { dropInner, innerDocker, innerStream, setDial } from '../../../services/executor/inner/docker'
-import { ERROR_MAX } from '../../../services/executor/inner/limits'
+import { createCarry, InnerError, PER_SANDBOX } from '../../../services/inner/carry'
+import * as inner from '../../../services/inner/docker'
+import { dropPool, setDial } from '../../../services/inner/docker'
+import { ANSWER_MAX, ERROR_MAX } from '../../../services/inner/limits'
 import { rotateDockerKeys } from '../../../services/executor/dockerKeys'
-import { NO_DOCKER } from '../../../services/noDocker'
 import { forgetSandboxDir } from '../../../services/sandboxPaths'
 import { generateCertBundle, type CertBundle } from '../../../services/tls'
 import { fakeCarrier, fakeDocker, type FakeDocker } from '../../helpers/fakeInnerDocker'
@@ -38,6 +37,14 @@ function sandbox(name: string, keys: CertBundle, port: number, docker = true): v
   names.add(name)
 }
 
+/** With the keys as they are in its folder now, as the executor sends them */
+const ask = (name: string) => {
+  const read = (f: string) => fs.readFileSync(path.join(root, 'admin', name, 'certs/client', f), 'utf8')
+  return { name, owner: 'admin', keys: { ca: read('ca.pem'), cert: read('cert.pem'), key: read('key.pem') } }
+}
+const innerDocker = (name: string, o?: { maxBytes?: number }) => inner.innerDocker(ask(name), o)
+const innerStream = (name: string) => inner.innerStream(ask(name))
+
 const CHUNK = Buffer.alloc(64 * 1024, 'x')
 let sent = 0
 /** The body of the 500 at /containers/odd/ */
@@ -52,7 +59,7 @@ async function docker(name: string, keys = A): Promise<FakeDocker> {
     const p = req.url!.split('?')[0]
     if (p === '/containers/json') return void res.end('[{"Id":"abc"}]')
     if (p === '/volumes') return flood(res)
-    if (p === '/info') { res.write('{'); const t = setInterval(() => res.write(' '), 1000); return void res.on('close', () => clearInterval(t)) }
+    if (p === '/info') { res.write('{'); const t = setInterval(() => res.write(' '), 5); return void res.on('close', () => clearInterval(t)) }
     if (p === '/version') { res.write('{"a":'); return void setTimeout(() => res.destroy(), 20) }
     if (p === '/containers/quiet/json') return
     if (p === '/containers/no/json') { res.statusCode = 404; return void res.end('{"message":"No such container: no"}') }
@@ -115,14 +122,14 @@ beforeEach(() => {
   carrier = fakeCarrier(carry, at)
 })
 afterEach(() => {
-  for (const n of names) { dropInner(n); forgetSandboxDir(n) }
+  for (const n of names) { dropPool(n); forgetSandboxDir(n) }
   for (const d of opened.splice(0)) d.close()
   names.clear(); at.clear()
   fs.rmSync(path.join(root, 'admin'), { recursive: true, force: true })
   expect(unhandled.splice(0)).toEqual([])
 })
 
-describe("the executor's client of a sandbox's Docker", { timeout: 20_000 }, () => {
+describe("the reader's client of a sandbox's Docker", { timeout: 20_000 }, () => {
   it('lists containers over a carried connection; two questions in a row use one handshake', async () => {
     const d = await docker('p9m-a')
     expect(await innerDocker('p9m-a').listContainers()).toEqual([{ Id: 'abc' }])
@@ -173,7 +180,7 @@ describe("the executor's client of a sandbox's Docker", { timeout: 20_000 }, () 
     expect(await all).toEqual(ten.map(() => 'timeout'))
     expect(Date.now() - from).toBeGreaterThan(4500)
     expect(Date.now() - from).toBeLessThan(7000)
-    dropInner('p9m-a')
+    dropPool('p9m-a')
     await expect.poll(() => carrier.raw.size).toBe(0)
   })
 
@@ -194,11 +201,11 @@ describe("the executor's client of a sandbox's Docker", { timeout: 20_000 }, () 
     expect(await c.listContainers()).toEqual([{ Id: 'abc' }])
   })
 
-  it('answers without end: "too long" at 8 MiB, and the connection is gone', async () => {
+  it('answers without end: "too long" at its limit, and the connection is gone', async () => {
     const d = await docker('p9m-a')
     expect(await why(innerDocker('p9m-a').listVolumes())).toBe('too long')
     await expect.poll(() => d.open.size).toBe(0)
-    expect(sent).toBeLessThan(24 * 1024 * 1024)
+    expect(sent).toBeLessThan(ANSWER_MAX + 16 * 1024 * 1024)
     await allFree('p9m-a')
   })
 
@@ -227,25 +234,28 @@ describe("the executor's client of a sandbox's Docker", { timeout: 20_000 }, () 
       let end: unknown = null
       void asked.then(w => { end = w })
       while (!d.requests.length) await new Promise(r => setImmediate(r))
-      await vi.advanceTimersByTimeAsync(29_000)
+      // The bytes come in real time, some for each second of the test's clock
+      const second = async () => { await vi.advanceTimersByTimeAsync(1_000); await new Promise(r => { const t = setInterval(() => { clearInterval(t); r(null) }, 30) }) }
+      for (let i = 0; i < 29; i++) await second()
       expect(end).toBeNull()
-      await vi.advanceTimersByTimeAsync(1_000)
+      await second()
       expect(await asked).toBe('too slow')
     } finally { vi.useRealTimers() }
     await expect.poll(() => d.open.size).toBe(0)
   })
 
-  it('after a rotation the next question uses the new key', async () => {
+  it('new keys: a kept connection of the old ones is not used, also when "drop" was lost', async () => {
     const d = await docker('p9m-a')
     await innerDocker('p9m-a').listContainers()
+    // No reader is told of it here
     await rotateDockerKeys('p9m-a', false)
-    await expect.poll(() => d.open.size).toBe(0)
     const read = (f: string) => fs.readFileSync(path.join(root, 'admin/p9m-a/certs', f), 'utf8')
     d.rekey({ caCert: read('server/ca.pem'), serverCert: read('server/cert.pem'), serverKey: read('server/key.pem') } as CertBundle)
     expect(await innerDocker('p9m-a').listContainers()).toEqual([{ Id: 'abc' }])
     const print = (pem: string) => new X509Certificate(pem).fingerprint256
     expect(d.clients).toEqual([print(A.clientCert), print(read('client/cert.pem'))])
     expect(d.clients[0]).not.toBe(d.clients[1])
+    await expect.poll(() => d.open.size).toBe(1)
   })
 
   it('a kept connection that went away: a read is asked again on a new one, anything else is not', async () => {
@@ -292,7 +302,7 @@ describe("the executor's client of a sandbox's Docker", { timeout: 20_000 }, () 
     at.set('p9m-a', await mute())
     const making = Array.from({ length: 4 }, () => why(innerDocker('p9m-a').listContainers()))
     await new Promise(r => setTimeout(r, 50))
-    dropInner('p9m-a')
+    dropPool('p9m-a')
     expect(await quiet).toBe('refused')
     await Promise.all(making)
     at.set('p9m-a', port)
@@ -304,7 +314,7 @@ describe("the executor's client of a sandbox's Docker", { timeout: 20_000 }, () 
     const d = await docker('p9m-a')
     const logs = await innerStream('p9m-a').getContainer('ok').logs({ follow: true, stdout: true }) as unknown as Readable
     expect(String(await new Promise(r => logs.once('data', r)))).toBe('first\n')
-    dropInner('p9m-a')
+    dropPool('p9m-a')
     await new Promise(r => setTimeout(r, 6000)) // longer than a question may be silent
     expect([logs.destroyed, d.open.size]).toEqual([false, 1])
     logs.destroy()
@@ -412,104 +422,14 @@ describe("the executor's client of a sandbox's Docker", { timeout: 20_000 }, () 
     expect(await innerDocker('p9m-a').listContainers()).toEqual([{ Id: 'abc' }])
   })
 
-  describe('an answer that is slow to parse', () => {
-    /** How long the next answers take to parse, by the test's clock; the network goes on in real time */
-    let slow = 0
-    beforeEach(() => {
-      slow = 0
-      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
-      const parse = JSON.parse
-      vi.spyOn(JSON, 'parse').mockImplementation(((t: string, r?: never) => { if (t.startsWith('[{"Id"')) vi.advanceTimersByTime(slow); return parse(t, r) as unknown }) as typeof JSON.parse)
-      vi.spyOn(process, 'cpuUsage').mockImplementation(() => ({ user: performance.now() * 1000, system: 0 }))
-    })
-    afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
-    const real = (ms: number) => new Promise<void>(r => { const t = setInterval(() => { clearInterval(t); r() }, ms) })
-    const list = (name = 'p9m-a') => innerDocker(name).listContainers()
-
-    it("its next question waits 20 times that long; another sandbox's does not", async () => {
-      const a = await docker('p9m-a'), d = await docker('p9m-d', generateCertBundle('127.0.0.1', 'p9m-d'))
-      slow = 100
-      await list()
-      slow = 0
-      const next = Promise.all([list(), innerDocker('p9m-a').getContainer('no').inspect().catch(() => 'no')])
-      expect(await list('p9m-d')).toHaveLength(1)
-      await vi.advanceTimersByTimeAsync(1_990)
-      await real(100)
-      expect([a.requests.length, d.requests.length]).toEqual([1, 1])
-      await vi.advanceTimersByTimeAsync(20)
-      expect((await next)[1]).toBe('no')
-      expect(a.requests).toHaveLength(3)
-      // Read quickly: nothing is held against it
-      await list()
-    })
-
-    it('up to 50 ms nobody waits, nor when it was the machine that was busy', async () => {
-      await docker('p9m-a')
-      slow = 50
-      for (let i = 0; i < 3; i++) await list()
-      slow = 5000
-      vi.mocked(process.cpuUsage).mockImplementation(() => ({ user: 0, system: 0 }))
-      for (let i = 0; i < 2; i++) await list()
-    })
-
-    it("the waiting is part of the question's 30 s, ends with who asks, and with dropInner", async () => {
-      const d = await docker('p9m-a')
-      slow = 10_000 // 200 s, so 60
-      await list()
-      slow = 0
-      const late = why(list())
-      const stop = new AbortController()
-      const left = error(innerDocker('p9m-a').listContainers({ abortSignal: stop.signal } as never) as unknown as Promise<unknown>)
-      stop.abort(new Error('the reader left'))
-      expect((await left)?.message).toBe('the reader left')
-      await vi.advanceTimersByTimeAsync(30_000)
-      expect(await late).toBe('too slow')
-      const next = list()
-      await vi.advanceTimersByTimeAsync(29_000)
-      await real(100)
-      expect(d.requests).toHaveLength(1)
-      dropInner('p9m-a')
-      expect(await next).toHaveLength(1)
-      expect(await list()).toHaveLength(1)
-    })
-
-    it('two slow answers at once: both are waited for', async () => {
-      const d = await docker('p9m-a')
-      slow = 100
-      await Promise.all([list(), list()])
-      slow = 0
-      const next = list()
-      await vi.advanceTimersByTimeAsync(3_800)
-      await real(100)
-      expect(d.requests).toHaveLength(2)
-      await vi.advanceTimersByTimeAsync(200)
-      expect(await next).toHaveLength(1)
-    })
-  })
-
-  it('a name without keys leaves nothing behind', async () => {
-    const set = vi.spyOn(Map.prototype, 'set')
-    try {
-      expect(await error(innerDocker('p9m-none').listContainers())).toMatchObject({ why: 'refused' })
-      expect(set.mock.calls.filter(([k, v]) => k === 'p9m-none' && v instanceof https.Agent)).toEqual([])
-    } finally { set.mockRestore() }
-  })
-
-  it('no Docker in it, no keys, no web, nothing there: refused, and no key in what is said', async () => {
-    sandbox('p9m-vm', A, 1, false)
-    expect(() => innerDocker('p9m-vm')).toThrow(NO_DOCKER)
-    expect(() => innerStream('p9m-vm')).toThrow(NO_DOCKER)
+  it('nothing there, or keys that are none: refused, and no key in what is said', async () => {
     sandbox('p9m-a', A, 1)
     expect(await why(innerDocker('p9m-a').listContainers())).toBe('refused')
-    const key = path.join(root, 'admin/p9m-a/certs/client/key.pem')
     at.set('p9m-a', await mute())
-    fs.writeFileSync(key, '-----BEGIN RSA PRIVATE KEY-----\nSECRETSECRET\n-----END RSA PRIVATE KEY-----\n')
+    fs.writeFileSync(path.join(root, 'admin/p9m-a/certs/client/key.pem'), '-----BEGIN RSA PRIVATE KEY-----\nSECRETSECRET\n-----END RSA PRIVATE KEY-----\n')
     const bad = await error(innerDocker('p9m-a').listContainers())
     expect(bad?.why).toBe('refused')
     expect(`${bad!.message} ${bad!.stack} ${JSON.stringify(bad)} ${String(bad!.cause)}`).not.toContain('SECRET')
-    fs.rmSync(key)
-    expect(await error(innerDocker('p9m-a').listContainers())).toMatchObject({ why: 'refused', cause: 'ENOENT' })
     await allFree('p9m-a')
-    expect(await why(innerDocker('p9m-none').listContainers())).toBe('refused')
   })
 })

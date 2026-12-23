@@ -8,7 +8,7 @@ import { runAuditCall } from '../audit/context'
 import { WEB_GID } from '../webUser'
 import { callerClass, STREAM_OPS, type StreamOp } from './checks'
 import { ExecutorError } from './errors'
-import type { Carry } from './inner/carry'
+import { RawAnswer } from './innerLink'
 import type { Executor, OpName } from './ops'
 import type { ProofCheck } from './proof'
 import type { Caller, ShellHandle } from './types'
@@ -25,8 +25,7 @@ import { bool, int, name as nameCheck, object, str, type Check } from './schema'
 /** caller: null when it was refused before anybody knew who it is */
 export interface CallRecord { op: string; caller: Caller | null; requestId: string | null; status: number; ms: number; target?: string; rule?: string }
 
-/** carry: who takes the web's inner.dial and inner.carry; without it both are a 404 */
-export interface ServerOptions { path: string; exec: Executor; proofs: ProofCheck; onCall?: (e: CallRecord) => void; maxUpload: number; carry?: Carry }
+export interface ServerOptions { path: string; exec: Executor; proofs: ProofCheck; onCall?: (e: CallRecord) => void; maxUpload: number }
 
 /** A JSON body, at most */
 export const MAX_BODY = 1024 * 1024
@@ -46,11 +45,8 @@ const logsArgs = object<{ name: string; container?: string; tail: number; follow
   name: nameCheck, container: str(/^[A-Za-z0-9][A-Za-z0-9_.-]*$/, 255), tail: int(0, 1000), follow: bool,
 }, { optional: ['container'] })
 
-/** error: why the web could not connect (an error's code) */
-const carryArgs = object<{ id: string; error?: string }>({ id: str(/^[0-9a-f]{32}$/, 32), error: str(/^[A-Z0-9_]+$/, 40) }, { optional: ['error'] })
-
-/** Only by an upgrade, and the protocol each asks for */
-const UPGRADES = { 'sandbox.shell': 'p9m-shell', 'inner.dial': 'p9m-inner', 'inner.carry': 'p9m-inner' } as const
+/** Only by an upgrade, and the protocol it asks for */
+const UPGRADES = { 'sandbox.shell': 'p9m-shell' } as const
 const isUpgrade = (op: string): op is keyof typeof UPGRADES => Object.hasOwn(UPGRADES, op)
 
 type ByIdAlone = 'sandbox.shellResize' | 'sandbox.shellExit' | 'sandbox.shellKill'
@@ -203,12 +199,19 @@ export async function startExecutorServer(o: ServerOptions): Promise<{ close(): 
           const events = await o.exec.logs(by, name, what, gone.signal)
           res.writeHead(200, { 'content-type': 'application/x-ndjson' }).flushHeaders()
           record({ op, caller, requestId, status: 200, target }, start)
-          await pipeline(Readable.from(jsonLines(events), { objectMode: false }), res).catch(() => res.destroy())
+          await pipeline(events instanceof RawAnswer ? events.body : Readable.from(jsonLines(events), { objectMode: false }), res).catch(() => res.destroy())
           return
         } else {
           // What the executor's own code adds to the web's audit event goes back with the answer
           const scratch = { detail: {} as Record<string, unknown> }
           const answer = await runAuditCall(scratch, () => o.exec.call(by, op, args as never, { requestId: requestId ?? undefined }))
+          if (answer instanceof RawAnswer) {
+            res.writeHead(200, { 'content-type': 'application/json' })
+            record({ op, caller, requestId, status: 200, target }, start)
+            // Broken off here, it is no JSON there
+            await pipeline(answer.body, res).catch(() => res.destroy())
+            return
+          }
           const detail = Object.keys(scratch.detail).length ? { 'x-p9m-audit-detail': JSON.stringify(scratch.detail) } : {}
           res.writeHead(200, { 'content-type': 'application/json', ...detail }).end(JSON.stringify(answer ?? null))
         }
@@ -246,28 +249,6 @@ export async function startExecutorServer(o: ServerOptions): Promise<{ close(): 
     return shape.value
   }
 
-  /**
-   * The web's own two (inner/carry.ts): no user stands behind them, and all they are told is whether an id is waited for.
-   * Recorded only when not of their form: there is one for every connection to a sandbox's Docker.
-   */
-  function inner(op: 'inner.dial' | 'inner.carry', carry: Carry, req: http.IncomingMessage, socket: Duplex, head: Buffer, refuse: (status: number, body?: string) => void): void {
-    const start = Date.now()
-    const taken = () => { socket.write('HTTP/1.1 101 Switching Protocols\r\nconnection: Upgrade\r\nupgrade: p9m-inner\r\n\r\n') }
-    if (head.length) socket.unshift(head)
-    if (op === 'inner.dial') { taken(); return carry.control(socket) }
-    try {
-      const { id, error } = argsOf(req, carryArgs)
-      if (error !== undefined) return refuse(carry.carried(id, { error }) ? 200 : 404)
-      if (!carry.carried(id, socket)) return refuse(404)
-      // Whoever waits for it goes on only after this function: the answer comes before their first byte
-      taken()
-    } catch (err) {
-      const w = toWireError(err)
-      refuse(w.status, JSON.stringify(w))
-      record({ op, caller: null, requestId: null, status: w.status, ...(w.name === 'ExecutorError' ? { rule: w.message } : {}) }, start)
-    }
-  }
-
   /** A terminal: 101, then the exec stream both ways; its id in X-P9m-Shell for resize, exit and kill */
   async function upgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
     const start = Date.now()
@@ -278,7 +259,6 @@ export async function startExecutorServer(o: ServerOptions): Promise<{ close(): 
     }
     const op = opOf(req)
     if (!op || !isUpgrade(op) || String(header(req, 'upgrade')).toLowerCase() !== UPGRADES[op]) return refuse(404)
-    if (op !== 'sandbox.shell') return o.carry ? inner(op, o.carry, req, socket, head, refuse) : refuse(404)
     let caller: Caller | null = null
     let requestId: string | null = null
     let target: string | undefined

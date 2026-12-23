@@ -12,7 +12,7 @@ vi.mock('../../services/project', () => ({
   nudgeTraefik: vi.fn().mockResolvedValue(undefined)
 }))
 vi.mock('../../services/sleepPrune', () => ({ keepLastPrune: vi.fn().mockResolvedValue(undefined), recreateIfSleepPruneChanged: vi.fn().mockResolvedValue(undefined) }))
-vi.mock('../../services/executor/inner/docker', () => ({ dropInner: vi.fn() }))
+vi.mock('../../services/executor/innerLink', () => ({ dropInner: vi.fn() }))
 vi.mock('../../services/lastRunning', () => ({ rememberLastRunning: vi.fn() }))
 vi.mock('../../services/sandboxPaths', async orig => (await import('../helpers/flatSandboxPaths')).flatSandboxPaths(orig))
 
@@ -29,7 +29,7 @@ import type { SandboxState } from '../../services/executor/types'
 import { listManagedContainers, getSandboxState } from '../../services/docker'
 import { composeDown, composeStop } from '../../services/compose'
 import { nudgeTraefik, removeProjectContainers } from '../../services/project'
-import { dropInner } from '../../services/executor/inner/docker'
+import { dropInner } from '../../services/executor/innerLink'
 import { sandboxMeta } from '../helpers/sandboxMeta'
 import { rememberLastRunning } from '../../services/lastRunning'
 import { keepLastPrune } from '../../services/sleepPrune'

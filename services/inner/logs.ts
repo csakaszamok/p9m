@@ -1,17 +1,15 @@
 import type { Readable } from 'node:stream'
-import { hasDocker } from '../../capabilities'
-import { concurrency } from '../../concurrency'
-import type { LogEvent } from '../../innerTypes'
-import { lineSplitter, serviceOf, splitTimestamp, timeKey, truncate } from '../../logLines'
-import { NO_DOCKER } from '../../noDocker'
-import { ExecutorError } from '../errors'
+import type { LogEvent } from '../innerTypes'
+import { lineSplitter, serviceOf, splitTimestamp, timeKey, truncate } from '../logLines'
 import { InnerError } from './carry'
 import { innerDocker, innerStream } from './docker'
+import { hold, inTurn } from './gate'
+import { TooMany, type Asked } from './wire'
 
 /**
  * What the containers in a sandbox write, for one viewer: the last lines of each, then new ones. That Docker belongs to
  * the sandbox: it may list anything, answer never or without end, and break off at any moment. That may end what the
- * viewer sees of it, and take no more of the executor than its share.
+ * viewer sees of it, and take no more than its share: the reading is the gate's to share out (gate.ts).
  */
 
 export interface LogContainer { id: string; name: string }
@@ -24,16 +22,23 @@ export interface LogOptions { container?: string; tail: number; follow: boolean 
 
 /** At once for a sandbox, and the logs open for all of them, of its 128 connections: the others are for its lists and terminals */
 export const VIEWERS_MAX = 5, STREAMS_MAX = 100
-/** The logs open for all sandboxes: half the connections there are, so that they take none from the rounds over the apps */
+/** The logs open for all sandboxes: half the connections there are, so that they take none from the rounds over the apps; and for those of one owner */
 const STREAMS_IN_ALL = 1000
+export const STREAMS_OF_OWNER = 300
 /** What waits for the web, about in bytes. Past the first nothing more is read of its containers, for so long at most; past the second, or then, the viewer is ended */
 const BEHIND = 1024 * 1024, BEHIND_MS = 5_000, MAX_QUEUED = 4 * 1024 * 1024
-const LIST_BYTES = 4 * 1024 * 1024, ENTRIES_MAX = 20_000, NAME_MAX = 255
+/** What waits for all viewers. Past it the one with the most is ended */
+const QUEUED_IN_ALL = 128 * 1024 * 1024
+const ENTRIES_MAX = 20_000, NAME_MAX = 255
+/** Told in one turn. An empty line is one byte, and as much work as any */
+export const LINES_IN_TURN = 1000
 /** Not followed: the end, whatever is still missing */
 const ONCE_MS = 30_000
 const RETRY_MS = 5_000, RETRY_MAX_MS = 30_000
 /** A log that was open for this long did not break at once */
 const LASTED_MS = 60_000
+/** A container that ended: how long its last lines may take. And how long the first of all logs are waited for */
+const LAST_MS = 3_000, FIRST_MS = 3_000
 
 /** What a list says of its containers, only what is of its type: an id goes into an address */
 export function containersFrom(list: unknown, only?: string): LogContainer[] {
@@ -53,18 +58,18 @@ export function containersFrom(list: unknown, only?: string): LogContainer[] {
 
 /** Whoever asks for a sandbox's list while one is under way has the same one */
 const lists = new Map<string, Promise<unknown>>()
-function listOf(name: string): Promise<unknown> {
-  const now = lists.get(name)
+function listOf(asked: Asked): Promise<unknown> {
+  const now = lists.get(asked.name)
   if (now) return now
-  const asked = innerDocker(name, { maxBytes: LIST_BYTES }).listContainers().finally(() => { lists.delete(name) })
-  lists.set(name, asked)
-  return asked
+  const list = innerDocker(asked).listContainers().finally(() => { lists.delete(asked.name) })
+  lists.set(asked.name, list)
+  return list
 }
 
-export function innerLogSource(name: string, container?: string): LogSource {
-  const { modem } = innerStream(name)
+export function innerLogSource(asked: Asked, container?: string): LogSource {
+  const { modem } = innerStream(asked)
   return {
-    list: async () => containersFrom(await listOf(name), container),
+    list: async () => containersFrom(await listOf(asked), container),
     // Not dockerode's logs(): without follow it reads the whole answer into memory first
     logs: (id, { follow, tail, since }, abortSignal) => new Promise((resolve, reject) => {
       modem.dial({
@@ -78,17 +83,11 @@ export function innerLogSource(name: string, container?: string): LogSource {
 
 const after = (ms: number) => new Promise<void>(r => { setTimeout(r, ms) })
 
-/**
- * Reading lines is work, and whoever writes them decides how much. So it is done a piece at a time for all viewers, each
- * in its turn, and after a piece that took long three times as long is left to everything else.
- */
-const oneAtATime = concurrency(1)
-const aPiece = (work: () => void): Promise<void> => oneAtATime(async () => {
-  const from = performance.now()
-  work()
-  const took = performance.now() - from
-  await (took < 1 ? new Promise<void>(r => { setImmediate(r) }) : after(took * 3))
-})
+/** The first piece of c, of no more lines than one turn is for */
+function firstLines(c: Buffer): Buffer {
+  for (let at = c.indexOf(10), n = 1; at >= 0; at = c.indexOf(10, at + 1), n++) if (n >= LINES_IN_TURN) return c.subarray(0, at + 1)
+  return c
+}
 
 /** Docker's `since` (Unix seconds) just after a line's time: a reopened log goes on, not from the start */
 function sinceAfter(t: string): number {
@@ -108,33 +107,37 @@ export interface FollowOptions {
   now?: () => number
   /** A place for one more open log, and what gives it back; null: there is none */
   place?: () => (() => void) | null
-  /** Waits while the viewer is behind */
-  room?: () => Promise<void>
+  /** Runs work later, when it is this sandbox's turn */
+  turn?: (work: () => void) => void
+  lastMs?: number
 }
 
 /** Tells emit what every container writes. Ends (done) on stop(), when the sandbox cannot be reached or, not followed, when all is told */
 export function followLogs(source: LogSource, emit: (e: LogEvent) => void, o: FollowOptions) {
-  const now = o.now ?? Date.now, place = o.place ?? (() => () => {})
-  interface Known { name: string; stream?: Readable; open: boolean; lastT?: string; broke: number; notBefore: number }
+  const now = o.now ?? Date.now, place = o.place ?? (() => () => {}), turn = o.turn ?? ((work: () => void) => { setImmediate(work) })
+  /** rest: read, and not told yet. leaving: its container ended, and this is how long its last lines are waited for */
+  interface Known { name: string; stream?: Readable; open: boolean; lastT?: string; broke: number; notBefore: number; rest: Buffer[]; held: boolean; leaving?: ReturnType<typeof setTimeout> }
   const known = new Map<string, Known>()
   const over = new AbortController()
-  let stopped = false, busy = false, listed = false
+  let stopped = false, busy = false, listed = false, behind = false
   let said = ''
   let unread = 0
   let timer: NodeJS.Timeout | undefined, settleTimer: NodeJS.Timeout | undefined
   // The first lines of all containers arrive together: held briefly, then given in time order
   type Line = Extract<LogEvent, { line: string }>
   let settling: Line[] | null = [], settlingSize = 0
+  /** Until the first logs were opened, or not */
+  const first: Array<Promise<void>> = []
   let resolveDone!: () => void
   const done = new Promise<void>(r => { resolveDone = r })
   const out = (e: LogEvent) => { if (!stopped) emit(e) }
 
   function settle(): void {
     clearTimeout(settleTimer)
-    const first = (settling ?? []).map(l => ({ l, key: timeKey(l.t) }))
+    const lines = (settling ?? []).map(l => ({ l, key: timeKey(l.t) }))
     settling = null
-    first.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
-    for (const { l } of first) out(l)
+    lines.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+    for (const { l } of lines) out(l)
   }
   const line = (l: Line) => {
     if (!settling) return out(l)
@@ -143,26 +146,21 @@ export function followLogs(source: LogSource, emit: (e: LogEvent) => void, o: Fo
     if (settlingSize > BEHIND) settle()
   }
 
-  // Pieces of the logs in the order they came: at most one of each, whose log waits meanwhile
-  const pieces: Array<() => void> = []
-  let working = false
-  async function work(): Promise<void> {
-    if (working) return
-    working = true
-    while (pieces.length) {
-      await o.room?.()
-      // Called by an event in the end: what is thrown here would end the process
-      await aPiece(() => { try { if (!stopped) pieces.shift()?.() } catch { stop() } })
-    }
-    working = false
+  /** Its log is read on when the viewer is not behind and what was read is told */
+  function pace(k: Known): void {
+    const held = behind || k.rest.length > 0
+    if (held === k.held || !k.stream) return
+    k.held = held
+    hold(k.stream, held)
   }
-  const later = (piece: () => void) => {
-    if (stopped) return
-    pieces.push(piece)
-    void work()
+  /** The viewer is behind (or not any more): nothing more is read for it */
+  function wait(on: boolean): void {
+    if (behind === on) return
+    behind = on
+    for (const k of known.values()) pace(k)
   }
 
-  /** Not open any more. err: it could not be opened */
+  /** Not open any more. err: it could not be opened, or broke off */
   function closed(k: Known, lasted: number, err?: unknown): void {
     k.stream = undefined
     k.open = false
@@ -189,35 +187,67 @@ export function followLogs(source: LogSource, emit: (e: LogEvent) => void, o: Fo
     s.on('error', () => {})
     if (stopped || known.get(id) !== k) { free(); return void s.destroy() }
     k.stream = s
+    k.held = false
+    pace(k)
     const from = now()
     let split: ReturnType<typeof lineSplitter> | undefined
-    s.on('data', (c: Buffer) => {
-      s.pause()
-      later(() => {
+    let gone = false, whole = false, telling = false
+    const mine = () => !stopped && known.get(id) === k
+
+    /** One turn's worth of what was read, and the rest in the turns after */
+    const tell = (): void => {
+      if (!mine()) return
+      const c = k.rest[0]
+      if (c) {
+        const piece = firstLines(c)
+        if (piece.length < c.length) k.rest[0] = c.subarray(piece.length); else k.rest.shift()
         // Each line begins with its time, a frame with a number up to 3: so a container with a terminal, which has no frames, is told apart
-        split ??= lineSplitter(c[0] > 3, (stream, raw) => {
-          if (stopped) return
+        split ??= lineSplitter(piece[0] > 3, (stream, raw) => {
           const { t, text } = splitTimestamp(raw)
           k.lastT = t
           line({ container: k.name, stream, line: truncate(text), t })
         })
-        split.push(c)
-        s.resume()
-      })
-    })
-    let gone = false
-    const end = () => {
+        split.push(piece)
+      }
+      telling = k.rest.length > 0
+      pace(k)
+      if (telling) return turn(tell)
+      if (!gone || !mine()) return
+      split?.end()
+      if (k.leaving) left(id, k); else closed(k, now() - from, undefined)
+    }
+    // One slice may have come in hundreds of pieces: told together, still in the same turn (gate.ts)
+    let got: Buffer[] = []
+    const join = (): void => {
+      if (!got.length) return
+      k.rest.push(got.length === 1 ? got[0] : Buffer.concat(got))
+      got = []
+      if (!telling) tell()
+    }
+    s.on('data', (c: Buffer) => { if (got.push(c) === 1) process.nextTick(join) })
+    const end = (all: boolean): void => {
       if (gone) return
+      join()
       gone = true
+      whole = all
       free()
       s.destroy()
-      later(() => {
-        if (known.get(id) !== k) return
-        split?.end()
-        closed(k, now() - from)
-      })
+      if (!telling) tell()
     }
-    s.on('end', end); s.on('error', end); s.on('close', end)
+    s.on('end', () => end(true)); s.on('error', () => end(false)); s.on('close', () => end(false))
+    // It may have gone before anybody listened
+    if (s.destroyed) end(false)
+  }
+
+  /** Its container ended, and its last lines are told */
+  function left(id: string, k: Known): void {
+    clearTimeout(k.leaving)
+    if (known.get(id) !== k) return
+    known.delete(id)
+    k.stream?.destroy()
+    // Not before its lines
+    if (settling) settle()
+    out({ container: k.name, note: 'stopped' })
   }
 
   function say(e: LogEvent & { note: string }): void {
@@ -228,11 +258,11 @@ export function followLogs(source: LogSource, emit: (e: LogEvent) => void, o: Fo
   async function relist(): Promise<void> {
     if (busy || stopped) return
     busy = true
-    const first = !listed
+    const beginning = !listed
     try {
       let list: LogContainer[]
       try { list = await source.list() } catch {
-        out(first
+        out(beginning
           ? { status: 'error', note: 'cannot reach the apps in this sandbox right now' }
           : { status: 'stopped', note: 'stopped following: the sandbox is asleep or stopped' })
         return stop()
@@ -241,22 +271,21 @@ export function followLogs(source: LogSource, emit: (e: LogEvent) => void, o: Fo
       if (stopped) return
       const ids = new Set(list.map(c => c.id))
       for (const [id, k] of known) {
-        if (ids.has(id)) continue
-        known.delete(id)
-        k.stream?.destroy()
-        out({ container: k.name, note: 'stopped' })
+        if (ids.has(id)) { clearTimeout(k.leaving); k.leaving = undefined; continue }
+        left(id, k)
       }
-      let left = 0
+      let more = 0
       for (const c of list) {
         let k = known.get(c.id)
         if (k && (k.open || now() < k.notBefore)) continue
         const free = place()
-        if (!free) { left++; continue }
-        if (!k) known.set(c.id, k = { name: c.name, open: false, broke: 0, notBefore: 0 })
+        if (!free) { more++; continue }
+        if (!k) known.set(c.id, k = { name: c.name, open: false, broke: 0, notBefore: 0, rest: [], held: false })
         // Not waited for: one that does not answer holds up neither the others nor the next list
-        void open(c.id, k, free)
+        const opening = open(c.id, k, free)
+        if (beginning) first.push(opening)
       }
-      if (left) say({ status: 'following', note: `following ${list.length - left} of ${list.length} containers: ${left} more are not shown` })
+      if (more) say({ status: 'following', note: `following ${list.length - more} of ${list.length} containers: ${more} more are not shown` })
       else if (!list.length) say({ status: 'empty', note: 'no apps running in this sandbox yet' })
       else if (o.follow) say({ status: 'following', note: 'following' })
     } finally { busy = false }
@@ -266,7 +295,7 @@ export function followLogs(source: LogSource, emit: (e: LogEvent) => void, o: Fo
   function allTold(): void {
     if (stopped || !listed || [...known.values()].some(k => k.open)) return
     settle()
-    if (unread) out({ note: `the logs of ${unread} containers could not be read` })
+    if (unread) out({ note: `the logs of ${unread} containers could not be read to their end` })
     stop()
   }
 
@@ -275,10 +304,9 @@ export function followLogs(source: LogSource, emit: (e: LogEvent) => void, o: Fo
     stopped = true
     clearInterval(timer)
     clearTimeout(settleTimer)
-    pieces.length = 0
     settling = null
     over.abort()
-    for (const k of known.values()) k.stream?.destroy()
+    for (const k of known.values()) { clearTimeout(k.leaving); k.stream?.destroy() }
     known.clear()
     resolveDone()
   }
@@ -289,11 +317,11 @@ export function followLogs(source: LogSource, emit: (e: LogEvent) => void, o: Fo
     await relist()
     if (stopped) return
     if (!o.follow) return allTold()
-    if (settling) settleTimer = setTimeout(settle, o.settleMs ?? 500)
     timer = setInterval(() => { void relist() }, o.relistMs ?? RETRY_MS)
+    if (settling) settleTimer = setTimeout(settle, o.settleMs ?? 500)
   })()
 
-  return { stop, done, ready, relist }
+  return { stop, done, ready, relist, wait }
 }
 
 /** Places by name, and in all; what gives one back may be called twice */
@@ -315,7 +343,15 @@ function places(max: number, inAll = Infinity): (name: string) => (() => void) |
     }
   }
 }
-const viewer = places(VIEWERS_MAX), stream = places(STREAMS_MAX, STREAMS_IN_ALL)
+const viewer = places(VIEWERS_MAX), stream = places(STREAMS_MAX, STREAMS_IN_ALL), ofOwner = places(STREAMS_OF_OWNER)
+/** One more open log: of the sandbox's places, and of its owner's */
+function streamPlace({ name, owner }: Asked): (() => void) | null {
+  const mine = ofOwner(owner)
+  if (!mine) return null
+  const free = stream(name)
+  if (!free) { mine(); return null }
+  return () => { free(); mine() }
+}
 
 /** One of the web's viewers may have gone a moment ago, and its end not have come here yet */
 async function viewerPlace(name: string, signal: AbortSignal): Promise<() => void> {
@@ -325,40 +361,70 @@ async function viewerPlace(name: string, signal: AbortSignal): Promise<() => voi
     if (free) return free
     await after(50)
   }
-  throw new ExecutorError(409, 'logs: too many viewers for this sandbox')
+  throw new TooMany('logs: too many viewers for this sandbox')
+}
+
+/** What waits for each viewer, and in all */
+interface Queue { size: number; end(): void }
+const queues = new Set<Queue>()
+let queued = 0
+function add(q: Queue, size: number): void {
+  q.size += size
+  queued += size
+  if (queued <= QUEUED_IN_ALL) return
+  let most = q
+  for (const other of queues) if (other.size > most.size) most = other
+  most.end()
 }
 
 /** Until signal, or without follow until all is told. A viewer that does not read is ended with an error */
-export async function logsOf(name: string, o: LogOptions, signal: AbortSignal, make: typeof innerLogSource = innerLogSource): Promise<AsyncIterable<LogEvent>> {
-  if (!hasDocker(name)) throw new Error(NO_DOCKER)
+export async function logsOf(asked: Asked, o: LogOptions, signal: AbortSignal, make: typeof innerLogSource = innerLogSource): Promise<AsyncIterable<LogEvent>> {
+  const { name } = asked
   const free = await viewerPlace(name, signal)
   let source: LogSource
-  try { source = make(name, o.container) } catch (err) { free(); throw err }
+  try { source = make(asked, o.container) } catch (err) { free(); throw err }
 
-  let events: LogEvent[] = [], size = 0, full = false, over = false
+  let events: LogEvent[] = [], full = false, over = false
   let wake = () => {}
-  const sizeOf = (e: LogEvent) => 'line' in e ? e.line.length + e.container.length + 100 : 200
-  const tooSlow = () => {
-    full = true
-    events = []
-    follow.stop()
+  let late: ReturnType<typeof setTimeout> | undefined
+  // As an object each has some hundred bytes beside its text
+  const sizeOf = (e: LogEvent) => 'line' in e ? e.line.length + e.container.length + 200 : 200
+  const queue: Queue = {
+    size: 0,
+    end() {
+      full = true
+      events = []
+      queued -= queue.size
+      queue.size = 0
+      follow.stop()
+    },
   }
-  const room = async () => {
-    for (const from = performance.now(); size > BEHIND && !over; await after(20)) if (performance.now() - from > BEHIND_MS) return tooSlow()
-  }
+  queues.add(queue)
   const follow = followLogs(source, e => {
     events.push(e)
-    size += sizeOf(e)
-    if (size > MAX_QUEUED) tooSlow()
+    add(queue, sizeOf(e))
+    if (queue.size > MAX_QUEUED) queue.end()
+    else if (queue.size > BEHIND && !late) {
+      late = setTimeout(() => queue.end(), BEHIND_MS)
+      follow.wait(true)
+    }
     wake()
   }, {
-    tail: o.tail, follow: o.follow, place: () => stream(name), room,
+    tail: o.tail, follow: o.follow, place: () => streamPlace(asked), turn: work => inTurn(name, work),
   })
-  signal.addEventListener('abort', follow.stop, { once: true })
-  if (signal.aborted) follow.stop()
+  /** Nobody reads any more */
+  const leave = () => {
+    follow.stop()
+    events = []
+    queued -= queue.size
+    queue.size = 0
+    queues.delete(queue)
+  }
+  signal.addEventListener('abort', leave, { once: true })
+  if (signal.aborted) leave()
   void follow.done.then(() => {
     over = true
-    signal.removeEventListener('abort', follow.stop)
+    clearTimeout(late)
     free()
     wake()
   })
@@ -370,16 +436,24 @@ export async function logsOf(name: string, o: LogOptions, signal: AbortSignal, m
         events = []
         for (const e of some) {
           if (full || signal.aborted) break
-          size -= sizeOf(e)
+          add(queue, -sizeOf(e))
+          if (late && queue.size <= BEHIND) {
+            clearTimeout(late)
+            late = undefined
+            follow.wait(false)
+          }
           yield e
         }
         if (signal.aborted) return
-        if (full) throw new ExecutorError(409, 'logs: not read fast enough')
+        if (full) throw new TooMany('logs: not read fast enough')
         if (events.length) continue
         if (over) return
         await new Promise<void>(r => { wake = r })
       }
-    } finally { follow.stop() }
+    } finally {
+      signal.removeEventListener('abort', leave)
+      leave()
+    }
   }
   return read()
 }

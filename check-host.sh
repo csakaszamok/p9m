@@ -626,6 +626,12 @@ if [ -f .env ]; then
         insecure "docker-compose.yml without p9m-login: the web service holds the sign-in secrets, and Purgatorium 0.26.0 or later does not start with it" "download this release's docker-compose.yml, then docker compose up -d"
       else
         ok "the web service holds no sign-in secret; only p9m-login has them"
+        # Of the same release: what reads the sandboxes' own Docker
+        if ! docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' $(docker ps -aq --filter label=com.docker.compose.service=p9m 2>/dev/null) 2>/dev/null | grep -c '^P9M_INNER_CARRY=.' >/dev/null; then
+          insecure "docker-compose.yml without p9m-inner: what a sandbox's Docker says is to be read apart from everything else, and Purgatorium 0.26.0 or later does not start without it" "download this release's docker-compose.yml, then docker compose up -d"
+        else
+          ok "what the sandboxes' Docker says is read by p9m-inner, which has no rights on the host"
+        fi
       fi
     fi
     case "$(env_get DOCKER_RULES)" in
@@ -643,6 +649,8 @@ if [ -f .env ]; then
   [ -z "$web_name" ] || warn "user 10001 on this host is $web_name: it can read and change the web service's files in data/ (its keys)" "give $web_name another id (usermod -u), then docker compose up -d"
   login_name=$(getent passwd 10002 2>/dev/null | cut -d: -f1 || true)
   [ -z "$login_name" ] || warn "user 10002 on this host is $login_name: it can read and change the login service's files in data/login (the access tokens' list, the users' SSH keys)" "give $login_name another id (usermod -u), then docker compose up -d"
+  inner_name=$(getent passwd 10003 2>/dev/null | cut -d: -f1 || true)
+  [ -z "$inner_name" ] || warn "user 10003 on this host is $inner_name: the service that holds the sandboxes' Docker keys while it uses them (p9m-inner) runs with the same id" "give $inner_name another id (usermod -u), then docker compose up -d"
   # The sandboxes' folders are open to this group, for the web service: nobody on the host should be in it
   members=$( { getent group 10001 | cut -d: -f1,4 | grep -v ':$'; getent passwd | awk -F: '$4 == 10001 { print $1 }'; } 2>/dev/null | tr '\n' ' ' || true)
   [ -z "$members" ] || warn "group 10001 has users on this host ($members): they can read the sandboxes' folders, their Docker keys too" "give that group another id (groupmod -g), or take its users out"

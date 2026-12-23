@@ -24,7 +24,7 @@ fail() {
   exec >&2
   echo -e "${RED}FAIL${RESET}: $*"
   docker compose ps -a 2>&1 | cut -c1-200 || true
-  docker compose logs --no-color --tail 40 p9m p9m-login p9m-executor oidc-provider 2>&1 | tail -130 || true
+  docker compose logs --no-color --tail 40 p9m p9m-login p9m-executor p9m-inner oidc-provider 2>&1 | tail -130 || true
   exit 1
 }
 

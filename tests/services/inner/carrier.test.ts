@@ -2,20 +2,18 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import net from 'node:net'
 import tls from 'node:tls'
 import type { Duplex } from 'node:stream'
-import { createCarry, InnerError, PER_SANDBOX, type Carry } from '../../services/executor/inner/carry'
-import { startExecutorServer } from '../../services/executor/server'
-import { startInnerCarrier } from '../../services/innerCarrier'
-import { generateCertBundle } from '../../services/tls'
-import { testProofs } from '../helpers/proofs'
-import { testSocket } from '../helpers/testSocket'
+import { createCarry, InnerError, PER_SANDBOX, type Carry } from '../../../services/inner/carry'
+import { startReaderServer } from '../../../services/inner/server'
+import { startInnerCarrier } from '../../../services/innerCarrier'
+import { generateCertBundle } from '../../../services/tls'
+import { testSocket } from '../../helpers/testSocket'
 
 const closers: Array<() => unknown> = []
 afterEach(async () => { while (closers.length) await closers.pop()!() })
 
-async function executor(path: string) {
-  const carry = createCarry()
-  const no = async () => { throw new Error('nothing is called') }
-  const s = await startExecutorServer({ path, exec: { call: no, shell: no, download: no, upload: no } as never, proofs: testProofs().proofs, maxUpload: 1, carry })
+/** The reader, whose socket for the web is at path */
+async function reader(path: string) {
+  const carry = createCarry(), s = await startReaderServer({ ops: testSocket(), web: path, carry })
   closers.push(() => s.close())
   return { carry, close: () => s.close() }
 }
@@ -41,7 +39,7 @@ const read = (s: Duplex) => new Promise<string>(r => s.once('data', c => r(Strin
 const why = (carry: Carry, name: string) => carry.dial(name).then(() => 'open', (err: unknown) => err instanceof InnerError ? err.why : err)
 
 /** An executor of the test's own: it says these lines on inner.dial, and keeps what comes as inner.carry */
-async function fakeExecutor(lines: string[]) {
+async function fakeReader(lines: string[]) {
   const path = testSocket()
   const carries: Array<{ args: { id: string; error?: string }; socket: net.Socket }> = []
   const all: net.Socket[] = []
@@ -63,7 +61,7 @@ const ID = 'a'.repeat(32)
 describe('the web carries connections to the sandboxes', () => {
   it('carries bytes both ways to the port of the sandbox it named', async () => {
     const path = testSocket()
-    const { carry } = await executor(path)
+    const { carry } = await reader(path)
     const d = await docker(s => { s.write('first '); s.on('data', c => s.write(`echo ${c}`)) })
     const w = web(path, d.port)
     const s = await carry.dial('p9m-a')
@@ -75,7 +73,7 @@ describe('the web carries connections to the sandboxes', () => {
 
   it('many at once, each its own', async () => {
     const path = testSocket()
-    const { carry } = await executor(path)
+    const { carry } = await reader(path)
     const d = await docker()
     web(path, d.port)
     const said = await Promise.all(Array.from({ length: 100 }, async (_, i) => { const s = await carry.dial(`p9m-${i}`); s.write(`n${i}`); return read(s) }))
@@ -84,7 +82,7 @@ describe('the web carries connections to the sandboxes', () => {
 
   it('the web connects to no name that is not a sandbox, and to no other port', async () => {
     const path = testSocket()
-    const { carry } = await executor(path)
+    const { carry } = await reader(path)
     const d = await docker()
     const w = web(path, d.port, n => { if (n === 'p9m-odd') throw new Error('unreadable'); return n === 'p9m-a' })
     expect([await why(carry, 'p9m-b'), await why(carry, 'traefik'), await why(carry, 'p9m-odd')]).toEqual(['refused', 'refused', 'refused'])
@@ -95,14 +93,14 @@ describe('the web carries connections to the sandboxes', () => {
 
   it("a sandbox's Docker that is not there: refused at once", async () => {
     const path = testSocket()
-    const { carry } = await executor(path)
+    const { carry } = await reader(path)
     web(path, 1)
     await expect(carry.dial('p9m-a')).rejects.toMatchObject({ why: 'refused', cause: 'ECONNREFUSED' })
   })
 
   it('a slow reader stops the sender: at most 1 MiB is held', async () => {
     const path = testSocket()
-    const { carry } = await executor(path)
+    const { carry } = await reader(path)
     const chunk = Buffer.alloc(64 * 1024)
     let sent = 0
     const d = await docker(s => { const more = () => { while (!s.destroyed && sent < 256 * 1024 * 1024) { sent += chunk.length; if (!s.write(chunk)) { s.once('drain', more); return } } }; more() })
@@ -121,7 +119,7 @@ describe('the web carries connections to the sandboxes', () => {
 
   it('one side has said all it had: the other can still answer', async () => {
     const path = testSocket()
-    const { carry } = await executor(path)
+    const { carry } = await reader(path)
     const d = await docker(s => { let all = ''; s.on('data', c => { all += c }); s.on('end', () => s.end(`got ${all}`)) })
     web(path, d.port)
     const s = await carry.dial('p9m-a')
@@ -132,7 +130,7 @@ describe('the web carries connections to the sandboxes', () => {
 
   it('whichever end dies, the other one ends', async () => {
     const path = testSocket()
-    const { carry } = await executor(path)
+    const { carry } = await reader(path)
     const d = await docker()
     const w = web(path, d.port)
     const s = await carry.dial('p9m-a')
@@ -149,7 +147,7 @@ describe('the web carries connections to the sandboxes', () => {
 
   it('a connection nobody waits for any more is closed', async () => {
     const path = testSocket()
-    const { carry } = await executor(path)
+    const { carry } = await reader(path)
     const d = await docker()
     const w = web(path, d.port)
     // The one that asked is gone before the web has its connection
@@ -161,22 +159,22 @@ describe('the web carries connections to the sandboxes', () => {
     await vi.waitFor(() => { expect(w.made).toHaveLength(2); expect(w.made[1].destroyed).toBe(true) })
   })
 
-  it('it may start before the executor, and goes on after its restart', async () => {
+  it('it may start before the reader, and goes on after its restart', async () => {
     const path = testSocket()
     const d = await docker()
     web(path, d.port)
     await new Promise(r => setTimeout(r, 50))
-    const one = await executor(path)
+    const one = await reader(path)
     const s = await one.carry.dial('p9m-a')
     await one.close()
     expect(s.destroyed).toBe(true)
-    const two = await executor(path)
+    const two = await reader(path)
     expect(await why(two.carry, 'p9m-a')).toBe('open')
   })
 
   it("the web's end closes everything, and a new web is served at once", async () => {
     const path = testSocket()
-    const { carry } = await executor(path)
+    const { carry } = await reader(path)
     const d = await docker()
     const w = web(path, d.port)
     const s = await carry.dial('p9m-a')
@@ -189,7 +187,7 @@ describe('the web carries connections to the sandboxes', () => {
 
   it('TLS over it: when the sandbox goes, the connection ends and its place is free', async () => {
     const path = testSocket()
-    const { carry } = await executor(path)
+    const { carry } = await reader(path)
     const certs = generateCertBundle('127.0.0.1', 'p9m-a')
     const got: tls.TLSSocket[] = []
     const server = tls.createServer({ key: certs.serverKey, cert: certs.serverCert, ca: certs.caCert, requestCert: true }, s => { got.push(s); s.on('error', () => {}); s.pipe(s) })
@@ -220,7 +218,7 @@ describe('the web carries connections to the sandboxes', () => {
   }, 30_000)
 
   it('a name that is no sandbox name is not even looked for', async () => {
-    const x = await fakeExecutor([JSON.stringify({ id: ID, name: '../x' })])
+    const x = await fakeReader([JSON.stringify({ id: ID, name: '../x' })])
     const known = vi.fn(() => true)
     const w = web(x.path, 1, known)
     await vi.waitFor(() => expect(x.carries.map(c => c.args)).toEqual([{ id: ID, error: 'UNKNOWN' }]))
@@ -235,7 +233,7 @@ describe('the web carries connections to the sandboxes', () => {
     const until = async (ok: () => boolean) => { for (let i = 0; i < 500 && !ok(); i++) await breathe(); expect(ok()).toBe(true) }
 
     it('a sandbox that takes no connection in 5 s: given up, and said', async () => {
-      const x = await fakeExecutor([JSON.stringify({ id: ID, name: 'p9m-a' })])
+      const x = await fakeReader([JSON.stringify({ id: ID, name: 'p9m-a' })])
       const never = new net.Socket()
       const connect = vi.fn(() => never)
       const c = startInnerCarrier({ socketPath: x.path, known: () => true, connect })
@@ -250,7 +248,7 @@ describe('the web carries connections to the sandboxes', () => {
     })
 
     it('one side ended and the other did not: both end after 30 s', async () => {
-      const x = await fakeExecutor([JSON.stringify({ id: ID, name: 'p9m-a' })])
+      const x = await fakeReader([JSON.stringify({ id: ID, name: 'p9m-a' })])
       const d = await docker(() => {})
       const w = web(x.path, d.port)
       await until(() => x.carries.length === 1 && d.got.length === 1)
@@ -266,12 +264,12 @@ describe('the web carries connections to the sandboxes', () => {
       expect(w.made[0].destroyed).toBe(true)
     })
 
-    it('however long the executor was away, a dial right after its start is served', async () => {
+    it('however long the reader was away, a dial right after its start is served', async () => {
       const path = testSocket()
       const d = await docker()
       web(path, d.port)
       for (let s = 0; s < 57; s++) { await breathe(); await vi.advanceTimersByTimeAsync(1_000) }
-      const { carry } = await executor(path)
+      const { carry } = await reader(path)
       let end: unknown = null
       void why(carry, 'p9m-a').then(e => { end = e })
       for (let ms = 0; ms < 2_000; ms += 100) { await vi.advanceTimersByTimeAsync(100); await breathe() }

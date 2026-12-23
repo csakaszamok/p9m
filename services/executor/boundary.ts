@@ -55,10 +55,15 @@ export const DOORS = ['services/executor/index.ts', 'services/executor/ops.ts', 
   'services/executor/errors.ts',
   // The web's own side: an old docker-compose.yml stops it, and the executor's audit events come into its log
   'services/executor/required.ts', 'services/executor/drain.ts',
-  // The web carries the executor's connections to the sandboxes' Docker (innerCarrier.ts): the two upgrades it opens for that
-  'services/executor/inner/open.ts',
   // Its refusal and its waiting are the login service's too (login/select.ts, login/index.ts): paths and numbers, no work
   'services/executor/select.ts']
+
+/**
+ * The reader's own (p9m-inner): what a sandbox's Docker says is read there and nowhere else. INNER_SHARED: what the
+ * others may import of it, the words the executor and it have in common, and for the web the two upgrades it opens there
+ */
+export const INNER_ONLY = ['services/inner/**']
+export const INNER_SHARED = { executor: ['services/inner/carry.ts', 'services/inner/wire.ts'], web: ['services/inner/open.ts'] }
 
 /** The packages the executor may use besides Node's own */
 export const EXECUTOR_PACKAGES = ['js-yaml', 'node-forge', 'dockerode', 'croner', 'bcryptjs']

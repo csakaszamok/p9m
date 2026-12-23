@@ -1,7 +1,7 @@
-import type { InnerContainer } from '../../tcpNames'
-import { NO_DOCKER } from '../../noDocker'
+import type { InnerContainer } from '../tcpNames'
 import { InnerError } from './carry'
 import { innerDocker } from './docker'
+import type { Asked } from './wire'
 
 /**
  * A sandbox's running containers, as its apps are read from them. No user need stand behind the question (the web's
@@ -9,8 +9,6 @@ import { innerDocker } from './docker'
  * level and place on the Hub are made of. Never an environment, a command, a mount, an image or another's label.
  */
 
-/** Asked for every 10 s: some thousand containers fit, and it is read in half the time the tabs' limit would take */
-const ANSWER_MAX = 4 * 1024 * 1024
 export const CONTAINERS_MAX = 1000, PORTS_MAX = 256, LABELS_MAX = 64, VALUE_MAX = 4096
 /** p9m.allow: some hundred addresses are more than the others may have */
 export const ALLOW_MAX = 64 * 1024
@@ -101,10 +99,11 @@ function toSay(what: string, name: string): boolean {
   return true
 }
 
-export async function appsOf(name: string): Promise<InnerContainer[]> {
-  try { return await read(name) } catch (err) {
+export async function appsOf(asked: Asked): Promise<InnerContainer[]> {
+  const { name } = asked
+  try { return await read(asked) } catch (err) {
     // The sandbox's fault is no news, and is asked for again every 10 s. Our own would be seen nowhere else: the audit log leaves both out
-    const theirs = err instanceof InnerError || err instanceof Refused || err instanceof Odd || (err instanceof Error && err.message === NO_DOCKER)
+    const theirs = err instanceof InnerError || err instanceof Refused || err instanceof Odd
     if (!theirs && toSay('error', name)) console.error(`[apps] ${name}: its containers could not be read:`, err)
     throw err
   }
@@ -113,9 +112,10 @@ export async function appsOf(name: string): Promise<InnerContainer[]> {
 /** Its Docker answered, with an error */
 class Refused extends Error {}
 
-async function read(name: string): Promise<InnerContainer[]> {
+async function read(asked: Asked): Promise<InnerContainer[]> {
+  const { name } = asked
   let list: unknown
-  try { list = await innerDocker(name, { maxBytes: ANSWER_MAX }).listContainers() } catch (err) {
+  try { list = await innerDocker(asked).listContainers() } catch (err) {
     // Its words are the sandbox's: only that it refused goes on
     const status = (err as { statusCode?: unknown } | null)?.statusCode
     throw typeof status === 'number' ? new Refused(`Docker in ${name} answered ${status}`) : err

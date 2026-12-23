@@ -339,14 +339,14 @@ describe('every operation needs a known caller, or is known to need none', () =>
   const ops = [...Object.keys(OP_SCHEMAS), ...STREAM_OPS]
   it('each has its class: a new one without one fails here', () => {
     expect(ops.filter(op => !['user', 'system', 'none'].includes(callerClass(op) as string))).toEqual([])
-    expect(ops.filter(op => callerClass(op) === 'none').sort()).toEqual(['inner.carry', 'inner.dial', 'sandbox.shellExit', 'sandbox.shellKill', 'sandbox.shellResize'])
+    expect(ops.filter(op => callerClass(op) === 'none').sort()).toEqual(['sandbox.shellExit', 'sandbox.shellKill', 'sandbox.shellResize'])
     expect(callerClass('sandbox.new')).toBeUndefined()
     expect(callerClass('toString')).toBeUndefined()
   })
   it('without a caller each is a 401, but the three a shell\'s id is enough for', async () => {
     const exec = fakeExec()
     const path = await serve(exec)
-    for (const op of ops.filter(op => !['sandbox.shell', 'inner.dial', 'inner.carry'].includes(op))) {
+    for (const op of ops.filter(op => op !== 'sandbox.shell')) {
       const a = await request(path, 'POST', `/v1/${op}`, { body: JSON.stringify({ id: '00000000-0000-4000-8000-000000000000', cols: 80, rows: 24 }) })
       expect([op, a.status]).toEqual([op, callerClass(op) === 'none' ? op === 'sandbox.shellResize' ? 404 : 400 : 401])
     }

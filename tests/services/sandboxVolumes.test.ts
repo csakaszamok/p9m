@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { volumeRows } from '../../services/executor/inner/lists'
+import { volumeRows } from '../../services/inner/lists'
 
 describe('volumeRows', () => {
   const volumes: Parameters<typeof volumeRows>[0] = [

@@ -30,7 +30,7 @@ info() { echo -e "${YELLOW}----${RESET} $*"; }
 fail() {
   echo -e "${RED}FAIL${RESET}: $*"
   docker compose ps -a 2>&1 | cut -c1-200 || true
-  docker compose logs --no-color --tail 40 p9m p9m-login p9m-login-data p9m-executor docker-filter sablier 2>&1 | tail -150 || true
+  docker compose logs --no-color --tail 40 p9m p9m-login p9m-login-data p9m-executor p9m-inner docker-filter sablier 2>&1 | tail -150 || true
   exit 1
 }
 
@@ -235,7 +235,7 @@ runs_image() {
 new_up() { # this checkout's files
   docker compose up -d --wait --remove-orphans > "$work/up" 2>&1 || { cat "$work/up"; fail "docker compose up -d with this release's file"; }
   wait_api || fail "the web does not answer with this release's file"
-  runs_image "$new_id" "the image under test" p9m-login
+  runs_image "$new_id" "the image under test" p9m-login p9m-inner
   [ "$(docker compose exec -T p9m id -u | tr -d '[:space:]')" = 10001 ] || fail "the web is not uid 10001"
 }
 old_up() { # docs/upgrading.md: the old docker-compose.yml (and P9M_VERSION), then docker compose up -d --remove-orphans
@@ -244,7 +244,7 @@ old_up() { # docs/upgrading.md: the old docker-compose.yml (and P9M_VERSION), th
   wait_api || fail "the web of $OLD_TAG does not answer"
   [ "$old_id" != "$new_id" ] || fail "the image of $OLD_TAG is the image under test"
   runs_image "$old_id" "the released image of $OLD_TAG"
-  for s in p9m-login p9m-login-data; do
+  for s in p9m-login p9m-login-data p9m-inner; do
     [ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=$s")" ] || fail "$s is left over"
   done
 }

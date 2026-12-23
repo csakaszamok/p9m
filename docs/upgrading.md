@@ -65,6 +65,7 @@ What changes:
     `docker compose logs p9m-login` warns at the start when the provider does not answer. A provider on the internet needs nothing.
 - **Wrong sign-in settings stop only `p9m-login`:** a default secret with an `https://` `PUBLIC_URL`, or OIDC open to anyone. The web then answers `503` to a sign-in and to the API, while sandboxes run, wake and sleep as before. `docker compose logs p9m-login` says what to fix.
 - **Signing out ends the session itself**, so a copied cookie stops too.
+- **One more container, `p9m-inner`:** it reads what the sandboxes' own Docker says, apart from everything that has rights on the host ([Security](security.md#the-reader-of-the-sandboxes-docker)). It takes some 100 MB of memory and has no settings. If user `10003` exists on the host, `check-host.sh` names it.
 - **The admin scripts** need `p9m-login` running, besides `p9m`.
 - **After a break-in** there is a list of what to change: [Security](security.md#after-a-break-in-into-the-web).
 

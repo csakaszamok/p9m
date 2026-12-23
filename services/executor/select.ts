@@ -39,6 +39,16 @@ export function refuseOldCompose(o: RefuseDeps = realRefuseDeps): void {
   o.exit(1)
 }
 
+export const NO_INNER = "this docker-compose.yml has no p9m-inner, and Purgatorium does not start without it. Download this release's docker-compose.yml, then docker compose up -d. Nothing in data/ was changed"
+
+/** The executor without the socket of the service that asks the sandboxes' Docker */
+export function refuseWithoutInner(setting: string | undefined, holdMs: number, o: Pick<RefuseDeps, 'log' | 'hold' | 'exit'> = realRefuseDeps): void {
+  if (setting) return
+  o.log(`FATAL: ${NO_INNER}`)
+  o.hold(holdMs)
+  o.exit(1)
+}
+
 /**
  * The socket, or at least its folder, there: the executor is up or coming up (after a reboot the web may be first):
  * wait for it; after 2 minutes throw: the container restarts. Neither: an old docker-compose.yml, throw. The web

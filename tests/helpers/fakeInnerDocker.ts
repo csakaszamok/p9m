@@ -3,7 +3,7 @@ import https from 'node:https'
 import net, { type AddressInfo } from 'node:net'
 import { duplexPair, type Duplex } from 'node:stream'
 import type { TLSSocket } from 'node:tls'
-import type { Carry } from '../../services/executor/inner/carry'
+import type { Carry } from '../../services/inner/carry'
 import type { CertBundle } from '../../services/tls'
 
 /** A sandbox's Docker: TLS with its own CA, which wants a client certificate of that CA */

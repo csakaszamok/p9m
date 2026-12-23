@@ -1,3 +1,4 @@
+import type { LogEvent } from '../../innerTypes'
 import type { Executor, Handler } from '../ops'
 
 const files = async () => (await import('../files')).sandboxFiles
@@ -19,5 +20,9 @@ export const streams: Pick<Executor, 'shell' | 'download' | 'upload' | 'logs'> =
   shell: async (_caller, name, { cols, rows }) => (await import('../../docker')).openShell(name, cols, rows),
   download: async (_caller, name, path) => (await files()).download(name, await checked(name, path)),
   upload: async (_caller, name, path, data) => (await files()).write(name, await checked(name, path), data),
-  logs: async (_caller, name, o, signal) => (await import('../inner/logs')).logsOf(name, o, signal),
+  logs: async (_caller, name, o, signal) => {
+    const { askInner, wholeAnswer } = await import('../innerLink')
+    // A line of JSON for each event already: nobody here looks into it
+    return wholeAnswer(name, await askInner('logs', { name, ...o }, { signal }), Infinity) as unknown as AsyncIterable<LogEvent>
+  },
 }

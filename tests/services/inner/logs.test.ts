@@ -10,9 +10,9 @@ import { checked, SYSTEM_OPS } from '../../../services/executor/checks'
 import { createSocketExecutor } from '../../../services/executor/client'
 import { systemCaller } from '../../../services/executor/index'
 import { createInProcessExecutor } from '../../../services/executor/inProcess'
-import { createCarry, InnerError } from '../../../services/executor/inner/carry'
-import { dropInner, setDial } from '../../../services/executor/inner/docker'
-import { containersFrom, followLogs, logsOf, STREAMS_MAX, VIEWERS_MAX, type FollowOptions, type LogContainer } from '../../../services/executor/inner/logs'
+import { createCarry, InnerError } from '../../../services/inner/carry'
+import { dropPool, setDial } from '../../../services/inner/docker'
+import { containersFrom, followLogs, LINES_IN_TURN, logsOf, STREAMS_MAX, VIEWERS_MAX, type FollowOptions, type LogContainer } from '../../../services/inner/logs'
 import type { Executor } from '../../../services/executor/ops'
 import { startExecutorServer, type CallRecord } from '../../../services/executor/server'
 import type { Caller, SystemTask } from '../../../services/executor/types'
@@ -22,6 +22,7 @@ import { forgetSandboxDir } from '../../../services/sandboxPaths'
 import { generateCertBundle, type CertBundle } from '../../../services/tls'
 import { fakeCarrier, fakeDocker, type FakeDocker } from '../../helpers/fakeInnerDocker'
 import { testProofs } from '../../helpers/proofs'
+import { askedOf, startTestReader } from '../../helpers/reader'
 import { testSocket } from '../../helpers/testSocket'
 
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms))
@@ -186,6 +187,7 @@ describe('followLogs', () => {
     await h.relist()
     expect(texts()).toEqual(['# following 1 of 2 containers: 1 more are not shown'])
     f.set([DB])
+    f.streams.get('web')!.end()
     await h.relist()
     await vi.waitFor(() => expect(free).toBe(1))
     await h.relist()
@@ -229,6 +231,73 @@ describe('followLogs', () => {
     await none.h.done
     expect(none.texts()).toEqual(['# no apps running in this sandbox yet'])
   })
+})
+
+describe('followLogs, many lines', () => {
+  const wrote = (f: ReturnType<typeof fake>, n: string, ...lines: string[]) => { for (const l of lines) f.streams.get(n)!.write(frame(1, l)) }
+
+  it('at most 1000 lines in a turn, none lost, and nothing more is read meanwhile', async () => {
+    const f = fake([WEB]), turns: Array<() => void> = []
+    const { h, events } = run(f, { turn: work => { turns.push(work) } })
+    await h.ready
+    const s = f.streams.get('web')!, lines = () => events.filter(e => 'line' in e).length
+    await wait(10)
+    s.write(frame(1, '\n'.repeat(3500)))
+    const seen: Array<[number, boolean]> = []
+    for (;;) {
+      await wait(5)
+      seen.push([lines(), s.isPaused()])
+      const next = turns.shift()
+      if (!next) break
+      next()
+    }
+    expect(seen).toEqual([[LINES_IN_TURN, true], [2 * LINES_IN_TURN, true], [3 * LINES_IN_TURN, true], [3500, false]])
+  })
+})
+
+describe('what waits for the viewers', () => {
+  const asked = (i: number) => ({ name: `p9m-q${i}`, owner: `u${i}@x.test`, keys: { ca: '', cert: '', key: '' } })
+  /** A viewer that reads nothing; its log */
+  async function idle(i: number) {
+    const s = new PassThrough({ highWaterMark: 1 << 24 }), gone = new AbortController()
+    closers.push(() => gone.abort())
+    const events = await logsOf(asked(i), FOLLOW, gone.signal, () => ({ list: async () => [WEB], logs: async () => s }))
+    await wait(1)
+    return { s, events }
+  }
+  const some = (n: number) => Buffer.concat(Array.from({ length: n }, () => frame(1, at(1, 'x'.repeat(8000)))))
+
+  it('all together at most 128 MiB: past that the one with the most is ended, the others go on', async () => {
+    // Each stops being read for at 1 MiB; what came in the same piece still counts
+    const viewers: Array<Awaited<ReturnType<typeof idle>>> = []
+    for (let i = 0; i < 40; i++) viewers.push(await idle(i))
+    await wait(600)
+    viewers[7].s.write(some(480))
+    for (const [i, v] of viewers.entries()) if (i !== 7) v.s.write(some(420))
+    await vi.waitFor(() => expect(viewers[7].s.destroyed).toBe(true), 5000)
+    const ended = viewers.filter(v => v.s.destroyed).length
+    expect(ended).toBeLessThan(12)
+    await expect((async () => { for await (const _ of viewers[7].events); })()).rejects.toMatchObject({ status: 409, message: 'logs: not read fast enough' })
+  }, 30_000)
+
+  it('a viewer that is behind is not read for, and is ended after 5 s', async () => {
+    const v = await idle(50)
+    await wait(600)
+    v.s.write(some(200))
+    await vi.waitFor(() => expect(v.s.isPaused()).toBe(true))
+    expect(v.s.destroyed).toBe(false)
+    await vi.waitFor(() => expect(v.s.destroyed).toBe(true), 8000)
+  }, 30_000)
+
+  it('one that catches up is read for again', async () => {
+    const v = await idle(51)
+    await wait(600)
+    v.s.write(some(200))
+    await vi.waitFor(() => expect(v.s.isPaused()).toBe(true))
+    let n = 0
+    void (async () => { for await (const e of v.events) if ('line' in e) n++ })().catch(() => {})
+    await vi.waitFor(() => expect([n, v.s.isPaused()]).toEqual([200, false]))
+  }, 30_000)
 })
 
 /** Every kind of value JSON has, for a field that should be another */
@@ -303,15 +372,16 @@ function watch(exec: Executor, o: { container?: string; tail: number; follow: bo
 }
 
 beforeAll(() => { keys = generateCertBundle('127.0.0.1', 'p9m-shop') }, 60_000)
-beforeEach(() => {
+beforeEach(async () => {
   vi.stubEnv('SANDBOXES_DIR', root)
-  const carry = createCarry()
-  setDial(carry.dial)
+  const reader = await startTestReader()
+  const { carry } = reader
+  closers.push(() => reader.close())
   fakeCarrier(carry, ports)
 })
 afterEach(async () => {
   while (closers.length) await closers.pop()!()
-  for (const n of names) { dropInner(n); forgetSandboxDir(n) }
+  for (const n of names) { dropPool(n); forgetSandboxDir(n) }
   names.clear(); ports.clear()
   vi.unstubAllEnvs(); vi.restoreAllMocks()
   fs.rmSync(path.join(root, 'ann@x.test'), { recursive: true, force: true })
@@ -515,7 +585,7 @@ describe('inner.logs', { timeout: 30_000 }, () => {
     vi.stubEnv('SANDBOXES_DIR', root)
     sandbox('p9m-shop')
     const s = new PassThrough(), gone = new AbortController()
-    const it = (await logsOf('p9m-shop', FOLLOW, gone.signal, () => ({ list: async () => containersFrom([{ Id: WEB.id, Names: [`/${'\u0001'.repeat(9000)}`] }]), logs: async () => s })))[Symbol.asyncIterator]()
+    const it = (await logsOf(askedOf('p9m-shop', keys), FOLLOW, gone.signal, () => ({ list: async () => containersFrom([{ Id: WEB.id, Names: [`/${'\u0001'.repeat(9000)}`] }]), logs: async () => s })))[Symbol.asyncIterator]()
     await it.next()
     s.write(frame(1, `2026-10-02T09:00:00.${'1'.repeat(50_000)}Z ${'\u0001'.repeat(100_000)}\n`))
     s.write(frame(1, `2026-10-02T09:00:00.123456789Z ${'\u0001'.repeat(100_000)}\n`))

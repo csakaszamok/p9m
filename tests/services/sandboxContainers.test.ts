@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { containerRows } from '../../services/executor/inner/lists'
+import { containerRows } from '../../services/inner/lists'
 import { CONTAINER_NAME, CONTAINER_SHELL } from '../../services/sandboxContainers'
 import { resumeScript, terminalResume } from '../../services/terminalResume'
 

@@ -114,6 +114,15 @@ If a folder cannot be given to it (some file systems have no owners, such as Win
 - **The admin scripts** (copy, export, restore from backups) run in `p9m-executor`, where Docker and the folders are. What they ask of the web (make a sandbox for the copy's owner, start or stop one, use up an owner's copy permission, record an event) goes to a Unix socket the web listens on in a volume only the two of them mount, read-only in the executor. On it the web takes only the routes the scripts use (`services/scriptSocket.ts`); anything else is refused before a route sees it. Each request carries a proof that it is the admin's, which the script gets from the login service on a second socket that only `p9m-executor` mounts, so `p9m` and `p9m-login` must both run. Whoever is in the executor could already do these through Docker: this gives it nothing new, and the executor still holds no admin token.
 - **Its log** is an audit log of its own (`data/executor/audit`, same format and chain): every call that changed something and every call it refused, with the web request's id ([Audit log](audit-log.md)). The web copies its events into its own log.
 
+## The reader of the sandboxes' Docker
+
+The Docker inside a sandbox belongs to its user, so what it answers (the list of its containers, their logs) can be anything: endless, malformed, or made to cost as much work as possible. `p9m-inner` is the one service that reads such answers for `p9m-executor`. It has no network, no Docker socket, no sandbox's folder, no capability, a read-only root, a user of its own (`10003`), and limits of 512 MB and one processor.
+
+- **It decides nothing.** The executor checks who asks and for which sandbox, then sends the question with that sandbox's Docker client key. The web carries the connection to the sandbox as bytes it cannot read. The executor hands the answer on without reading it.
+- **One sandbox does not hold up the others.** Each gets its turn, and one whose answers cost much work waits longer for its next. When one makes the reader stand still for 5 seconds, or fill its memory, the reader ends itself and starts again within seconds; that sandbox is then not asked for a minute, the next time for two, at most for 30. `docker compose logs p9m-inner` names it.
+- **While it is down** the lists of containers and volumes and the containers' logs are missing, and apps keep the access level they had. Sandboxes run, wake, sleep and are backed up as before.
+- **What a bug in it would give away:** the Docker client keys of the sandboxes that are asked for while someone controls it. Purgatorium asks every running sandbox for its apps every 10 seconds, so that is root in every running sandbox. It would not give the host, the registry, the backups, or anyone's sign-in.
+
 ## What a break-in into the web can still do
 
 Someone who controls the web service (a bug in it, a dependency) cannot act as a user or as the admin by themselves, and cannot reach the Docker socket or the host's files, the sandboxes' folders there included. This is what is left.

@@ -63,6 +63,6 @@ describe('SANDBOX_PREFIX and the sandboxes that are there', () => {
   })
   it('the executor asks before it loads anything else of its own', () => {
     const run = fs.readFileSync(path.join(ROOT, 'services/executor/run.ts'), 'utf8')
-    expect([...run.matchAll(/^import .*'(.+)'$/gm)].map(m => m[1])).toEqual(['../login/requiredExecutor', './requiredPrefix', './main'])
+    expect([...run.matchAll(/^import .*'(.+)'$/gm)].map(m => m[1])).toEqual(['../login/requiredExecutor', './requiredPrefix', './requiredInner', './main'])
   })
 })

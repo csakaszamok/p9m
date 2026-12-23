@@ -16,7 +16,7 @@ set -euo pipefail
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; RESET='\033[0m'
 pass() { echo -e "${GREEN}PASS${RESET}: $*"; }
-fail() { echo -e "${RED}FAIL${RESET}: $*"; docker compose logs --no-color --tail 30 p9m p9m-login p9m-login-data p9m-web-data p9m-executor 2>&1 | tail -60 || true; exit 1; }
+fail() { echo -e "${RED}FAIL${RESET}: $*"; docker compose logs --no-color --tail 30 p9m p9m-login p9m-login-data p9m-web-data p9m-executor p9m-inner 2>&1 | tail -60 || true; exit 1; }
 info() { echo -e "${YELLOW}----${RESET} $*"; }
 
 P9M_API="${P9M_API:-http://localhost:8081}"
@@ -170,7 +170,7 @@ pass "with nothing to change it changes nothing"
 
 # Stopped first: a running web writes in data/ all the time
 data_state() { onfiles "find /app/data -exec stat -c '%n %F %u:%g %a %Y %Z' {} + | sort"; }
-docker compose stop p9m p9m-login p9m-executor >/dev/null 2>&1
+docker compose stop p9m p9m-login p9m-executor p9m-inner >/dev/null 2>&1
 before=$(data_state) || fail "could not list data/"
 [[ "$before" == */app/data/login* ]] || fail "data/ was not listed whole: $before"
 { cat "$work/env"; echo; echo 'WEB_USER=0:0'; } > .env

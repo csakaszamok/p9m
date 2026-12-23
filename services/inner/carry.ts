@@ -1,18 +1,18 @@
 import crypto from 'node:crypto'
 import net from 'node:net'
 import type { Duplex } from 'node:stream'
-import { SANDBOX_NAME } from '../../sandboxPaths'
 
 /**
- * Connections to the sandboxes' Docker, carried by the web: the executor has no network. The web keeps one connection
- * open to the executor (inner.dial); on it the executor names a sandbox and an id, one line each time. The web connects
- * there and brings that connection back under the id (inner.carry); from then on it only copies bytes. What they say is
- * TLS, checked by the executor: a web that was broken into can cut a connection, not read or change it.
+ * Connections to the sandboxes' Docker, carried by the web: the reader has no network. The web keeps one connection
+ * open to it (inner.dial); on it the reader names a sandbox and an id, one line each time. The web connects there and
+ * brings that connection back under the id (inner.carry); from then on it only copies bytes. What they say is TLS,
+ * checked by the reader: a web that was broken into can cut a connection, not read or change it.
  */
 
 /** A plain connection to <name>:2376, carried by the web. Rejects with InnerError */
 export type Dial = (name: string, signal?: AbortSignal) => Promise<Duplex>
-export type InnerWhy = 'no web' | 'timeout' | 'refused' | 'full' | 'tls' | 'too long' | 'too slow'
+/** no web: nobody carries a connection just now; no reader: p9m-inner itself is not there */
+export type InnerWhy = 'no web' | 'no reader' | 'timeout' | 'refused' | 'full' | 'tls' | 'too long' | 'too slow'
 
 export const CONNECT_MS = 5_000, PER_SANDBOX = 128, IN_ALL = 2_000
 /** How long a connection stays when one side of it has ended */
@@ -20,8 +20,13 @@ const HALF_CLOSED_MS = 30_000
 /** Lines the web does not read: more than every place there is could ask for */
 const UNREAD_MAX = 1024 * 1024
 
+/** As a sandbox's name is (sandboxPaths.ts, which is not for the reader) */
+const NAME = /^[a-z0-9][a-z0-9_-]{0,70}$/
+
+const notNow = (name: string) => `Docker in ${name} cannot be reached just now: try again`
 const TEXT: Record<InnerWhy, (name: string) => string> = {
-  'no web': name => `Docker in ${name} cannot be reached just now: try again`,
+  'no web': notNow,
+  'no reader': notNow,
   timeout: name => `Docker in ${name} did not answer in ${CONNECT_MS / 1000} s`,
   refused: name => `Docker in ${name} cannot be reached`,
   full: name => `too many connections to Docker in ${name}: try again later`,
@@ -109,7 +114,7 @@ export function createCarry(o: { now?: () => number } = {}): Carry {
 
   const dial: Dial = (name, signal) => new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(signal.reason as Error)
-    if (!SANDBOX_NAME.test(name)) return reject(new InnerError('refused', name))
+    if (!NAME.test(name)) return reject(new InnerError('refused', name))
     const free = take(name)
     if (!free) return reject(new InnerError('full', name))
 

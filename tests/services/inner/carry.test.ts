@@ -2,9 +2,8 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import http from 'node:http'
 import net from 'node:net'
 import { Duplex, duplexPair } from 'node:stream'
-import { CONNECT_MS, createCarry, IN_ALL, InnerError, PER_SANDBOX, type Carry } from '../../../services/executor/inner/carry'
-import { startExecutorServer, type CallRecord } from '../../../services/executor/server'
-import { testProofs } from '../../helpers/proofs'
+import { CONNECT_MS, createCarry, IN_ALL, InnerError, PER_SANDBOX, type Carry } from '../../../services/inner/carry'
+import { startReaderServer } from '../../../services/inner/server'
 import { testSocket } from '../../helpers/testSocket'
 
 const tick = () => new Promise(r => setImmediate(r))
@@ -228,13 +227,10 @@ describe('the two upgrades on the socket', () => {
   const closers: Array<() => Promise<void>> = []
   afterEach(async () => { while (closers.length) await closers.pop()!() })
 
-  async function serve(carry?: Carry) {
-    const calls: CallRecord[] = []
-    const path = testSocket()
-    const no = async () => { throw new Error('nothing is called') }
-    const s = await startExecutorServer({ path, exec: { call: no, shell: no, download: no, upload: no } as never, proofs: testProofs().proofs, maxUpload: 1, onCall: e => calls.push(e), carry })
+  async function serve(carry: Carry) {
+    const path = testSocket(), s = await startReaderServer({ ops: testSocket(), web: path, carry })
     closers.push(() => s.close())
-    return { path, calls, close: () => s.close() }
+    return { path, close: () => s.close() }
   }
   const ask = (op: string, args?: unknown, upgrade = 'p9m-inner') =>
     `POST /v1/${op} HTTP/1.1\r\nhost: x\r\nconnection: Upgrade\r\nupgrade: ${upgrade}\r\n${args === undefined ? '' : `x-p9m-args: ${JSON.stringify(args)}\r\n`}\r\n`
@@ -251,23 +247,20 @@ describe('the two upgrades on the socket', () => {
   }
 
   it('need no caller; one nobody waits for is told only that, and closed', async () => {
-    const { path, calls } = await serve(createCarry())
+    const { path } = await serve(createCarry())
     expect(await whole(path, ask('inner.carry', { id: 'a'.repeat(32) }))).toMatch(/^HTTP\/1.1 404 .*\r\n\r\n$/s)
-    expect(calls).toEqual([])
   })
-  it('an id not of its form, or anything more: 400, in the record', async () => {
-    const { path, calls } = await serve(createCarry())
+  it('an id not of its form, or anything more: 400', async () => {
+    const { path } = await serve(createCarry())
     for (const args of [{ id: 'x' }, { id: 'a'.repeat(32), name: 'p9m-a' }, { id: 'a'.repeat(32), error: 'a b' }, undefined]) expect(await whole(path, ask('inner.carry', args))).toMatch(/^HTTP\/1.1 400 /)
-    expect(calls).toHaveLength(4)
-    expect(calls[0]).toMatchObject({ op: 'inner.carry', caller: null, status: 400, rule: 'args.id: not of its form' })
   })
-  it('without the upgrade, with another one, or where nothing is carried: 404', async () => {
+  it('the socket for the web takes inner.dial and inner.carry and no operation; without the upgrade, or with another one: 404', async () => {
     const { path } = await serve(createCarry())
     const plain = (op: string) => new Promise(r => { http.request({ socketPath: path, method: 'POST', path: `/v1/${op}`, agent: false }, res => { res.resume(); r(res.statusCode) }).end() })
     expect([await plain('inner.dial'), await plain('inner.carry')]).toEqual([404, 404])
     expect(await whole(path, ask('inner.dial', undefined, 'p9m-shell'))).toMatch(/^HTTP\/1.1 404 /)
     expect(await whole(path, ask('sandbox.shell', undefined, 'p9m-inner'))).toMatch(/^HTTP\/1.1 404 /)
-    expect(await whole((await serve()).path, ask('inner.dial'))).toMatch(/^HTTP\/1.1 404 /)
+    for (const op of ['apps', 'inner.apps', 'logs', 'inner.logs', 'drop', 'sandbox.shell']) expect([op, await plain(op), await whole(path, ask(op, { name: 'p9m-a' }))]).toEqual([op, 404, expect.stringMatching(/^HTTP\/1.1 404 /)])
   })
   it('a refused one is closed whole, also when its client never ends its side', async () => {
     const { path } = await serve(createCarry())
@@ -293,7 +286,7 @@ describe('the two upgrades on the socket', () => {
     await new Promise(r => setTimeout(r, 50))
     expect(await whole(path, ask('inner.carry', { id: 'a'.repeat(32) }))).toMatch(/^HTTP\/1.1 404 /)
   })
-  it("the executor's end closes the control connection and what is carried", async () => {
+  it("the reader's end closes the control connection and what is carried", async () => {
     const carry = createCarry()
     const { path, close } = await serve(carry)
     const closed: string[] = []

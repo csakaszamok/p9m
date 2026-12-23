@@ -7,7 +7,7 @@ import { limitAnswers } from '../../services/innerDocker'
 import { publicAppNames } from '../../services/appLinks'
 import { tcpPortsOf, type InnerContainer } from '../../services/tcpNames'
 import { hubAppsOf } from '../../services/hub/apps'
-import { containerRows, volumeRows } from '../../services/executor/inner/lists'
+import { containerRows, volumeRows } from '../../services/inner/lists'
 import { lineSplitter } from '../../services/logLines'
 
 // A sandbox's Docker belongs to the sandbox: whatever it answers, the web service goes on. An error nobody catches ends

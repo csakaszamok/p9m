@@ -230,7 +230,7 @@ describe('docker-compose.yml', () => {
       const once = services['p9m-web-data']
       expect(once.image).toBe(web.image)
       expect(once.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/webDataRun.ts'])
-      expect(once.volumes).toEqual(['./data:/app/data', './data/executor:/app/data/executor:ro', './dynamic:/app/traefik-dynamic', 'p9m_web:/run/p9m-web', './certs:/app/certs:ro', 'p9m_certs:/run/p9m-certs'])
+      expect(once.volumes).toEqual(['./data:/app/data', './data/executor:/app/data/executor:ro', './dynamic:/app/traefik-dynamic', 'p9m_web:/run/p9m-web', './certs:/app/certs:ro', 'p9m_certs:/run/p9m-certs', 'p9m_inner_ops:/run/p9m-inner-ops', 'p9m_inner_carry:/run/p9m-inner-carry'])
       expect(once.environment).toEqual({ P9M_COMPOSE: '0.26', WEB_USER: '${WEB_USER:-}' })
       // The lists are out of data/ before it gives the web what is there
       expect(once.depends_on).toEqual({ 'p9m-login-data': { condition: 'service_completed_successfully' } })
@@ -291,6 +291,40 @@ describe('docker-compose.yml', () => {
       const w = web.environment ?? {}, e = ex.environment ?? {}
       for (const k of Object.keys(e).filter(k => k in w)) expect(e[k], k).toBe(w[k])
     })
+  })
+  describe("p9m-inner reads what the sandboxes' own Docker says (0.26.0)", () => {
+    type Service = Record<string, unknown> & { volumes?: string[]; environment?: Record<string, string>; depends_on?: Record<string, { condition?: string }>; healthcheck?: { test?: string[] } }
+    const doc = compose as unknown as { services: Record<string, Service>; volumes: Record<string, unknown> }
+    const { services } = doc, inner = services['p9m-inner']
+    const mounting = (prefix: string) => Object.keys(services).filter(n => (services[n].volumes ?? []).some(v => v.startsWith(prefix))).sort()
+
+    it('p9m-inner mounts its two volumes only, has no capability, no network, and the web does not mount the first', () => {
+      expect(inner.volumes).toEqual(['p9m_inner_ops:/run/p9m-inner-ops', 'p9m_inner_carry:/run/p9m-inner-carry'])
+      expect([inner.cap_drop, inner.cap_add, inner.security_opt, inner.network_mode, inner.networks, inner.ports]).toEqual([['ALL'], undefined, ['no-new-privileges:true'], 'none', undefined, undefined])
+      expect([inner.user, inner.read_only, inner.tmpfs, inner.restart]).toEqual(['10003:10001', true, ['/tmp'], 'unless-stopped'])
+      expect(mounting('p9m_inner_ops:')).toEqual(['p9m-executor', 'p9m-inner', 'p9m-web-data'])
+      expect(mounting('p9m_inner_carry:')).toEqual(['p9m', 'p9m-inner', 'p9m-web-data'])
+      expect(services['p9m-executor'].volumes).toContain('p9m_inner_ops:/run/p9m-inner-ops:ro')
+      expect(services.p9m.volumes).toContain('p9m_inner_carry:/run/p9m-inner-carry:ro')
+      expect(Object.keys(doc.volumes)).toEqual(expect.arrayContaining(['p9m_inner_ops', 'p9m_inner_carry']))
+    })
+    it('its limits; not process 1, or its watchdog could not end it; no setting of .env', () => {
+      expect([inner.init, inner.mem_limit, inner.cpus, inner.pids_limit]).toEqual([true, '512m', 1, 100])
+      expect(inner.image).toBe(services.p9m.image)
+      expect(inner.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/inner/run.ts'])
+      expect(JSON.stringify(inner.environment)).not.toContain('$')
+      expect(inner.logging).toEqual(services.p9m.logging)
+    })
+    it('where the others find it, and what waits for what', () => {
+      expect(inner.healthcheck?.test).toEqual(['CMD', 'node', 'services/dockerFilter/check.cjs', '/run/p9m-inner-ops/inner.sock', '/run/p9m-inner-carry/carry.sock'])
+      expect(services['p9m-executor'].environment?.P9M_INNER_SOCKET).toBe('/run/p9m-inner-ops/inner.sock')
+      expect(services.p9m.environment?.P9M_INNER_CARRY).toBe('/run/p9m-inner-carry/carry.sock')
+      expect(inner.depends_on).toEqual({ 'p9m-web-data': { condition: 'service_completed_successfully' } })
+      expect(services.p9m.depends_on?.['p9m-inner']).toEqual({ condition: 'service_started' })
+      // Down it stops nothing but itself
+      expect(services['p9m-executor'].depends_on).not.toHaveProperty('p9m-inner')
+    })
+    it('its user has a name in the image', () => { expect(fs.readFileSync('Dockerfile', 'utf8')).toMatch(/adduser .*-u 10003 -G p9m p9m-inner/) })
   })
   describe('p9m-login holds what makes a sign-in (0.26.0)', () => {
     type Service = { image?: string; user?: string; volumes?: string[]; networks?: string[] | Record<string, unknown>; network_mode?: string; ports?: string[]; labels?: unknown

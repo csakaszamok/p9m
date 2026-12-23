@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { certsUnreadable, copyCerts, giveWebItsFiles, unusable } from '../../services/webData'
+import { certsUnreadable, copyCerts, giveReaderItsFolders, giveWebItsFiles, unusable } from '../../services/webData'
 import { certsPresent, syncTlsConfig, tlsPair } from '../../services/tlsConfig'
 import { certPair } from '../helpers/certPair'
 
@@ -27,6 +27,15 @@ const give = (more: Partial<Parameters<typeof giveWebItsFiles>[0]> = {}) =>
   giveWebItsFiles({ roots: [data], skip: [`${data}/executor`], log, ...more })
 /** As that user: what a shell line says, or its error */
 const as = (user: { uid: number; gid: number }, line: string) => { try { return execFileSync('sh', ['-c', line], { ...user, stdio: 'pipe' }).toString() } catch { return 'refused' } }
+
+it.skipIf(!root || process.platform !== 'linux')("p9m-inner's two folders: the executor's side is nobody else's, the web comes into the other but cannot write there", () => {
+  const ops = path.join(top, 'ops'), carry = path.join(top, 'carry'), INNER = { uid: 10003, gid: 10001 }
+  for (const d of [ops, carry]) fs.mkdirSync(d)
+  for (let i = 0; i < 2; i++) giveReaderItsFolders({ ops, carry })
+  for (const d of [ops, carry]) expect(as(INNER, `echo x > ${d}/f && cat ${d}/f`)).toBe('x\n')
+  fs.chmodSync(`${carry}/f`, 0o660)
+  expect([as(WEB, `ls ${ops}`), as(WEB, `cat ${carry}/f`), as(WEB, `echo y > ${carry}/g`)]).toEqual(['refused', 'x\n', 'refused'])
+})
 
 describe.skipIf(!root || process.platform !== 'linux')('giveWebItsFiles', () => {
   it("everything but the executor's; modes stay", () => {

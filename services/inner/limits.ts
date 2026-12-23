@@ -3,10 +3,15 @@ import https from 'node:https'
 import type { Duplex } from 'node:stream'
 import type Dockerode from 'dockerode'
 import { CONNECT_MS, InnerError } from './carry'
-import { inTurn, timed } from './pace'
+import { hold, SLICE } from './gate'
 
-/** The largest answer read (a list of some thousand containers), and how much of an error's text */
-export const ANSWER_MAX = 8 * 1024 * 1024, ERROR_MAX = 64 * 1024
+/**
+ * The largest answer read, and how much of an error's text. Some seven hundred containers with many labels fit; the worst
+ * JSON of twice the length takes the parser two seconds and more, in which nobody else has a turn (tests/services/inner/gate.test.ts)
+ */
+export const ANSWER_MAX = 2 * 1024 * 1024, ERROR_MAX = 64 * 1024
+/** Of all answers being read at once; and how much of each is read without waiting for the others */
+const READ_AT_ONCE = 64 * 1024 * 1024, ALWAYS = 64 * 1024
 /** A question from its start to its answer's end, a stream until it begins; and how long nothing at all may come to a question */
 export const DEADLINE_MS = 30_000, SILENT_MS = CONNECT_MS
 
@@ -16,6 +21,63 @@ interface Context { isStream?: boolean; hijack?: boolean; openStdin?: boolean; s
 interface Modem {
   buildRequest(options: https.RequestOptions, context: Context, data: unknown, cb: Callback): void
   buildPayload(err: null, isStream: boolean, codes: Codes, openStdin: boolean | undefined, req: unknown, res: unknown, json: unknown, cb: Callback): void
+}
+
+let reading = 0
+/** Who waits for others to have read theirs */
+const waiting: Array<{ size: number; go: () => void }> = []
+function free(size: number): void {
+  reading -= size
+  while (waiting.length && reading + waiting[0].size <= READ_AT_ONCE) {
+    const w = waiting.shift()!
+    reading += w.size
+    w.go()
+  }
+}
+
+/**
+ * An answer as it comes, copied into one buffer that grows: kept as they come, pieces of one byte would take a hundred
+ * times their size. There is always room for one slice more, or its connection is held until there is.
+ */
+class Gathered {
+  private buf = Buffer.allocUnsafeSlow(2 * SLICE)
+  private size = 0
+  private over = false
+  private asked: (typeof waiting)[number] | null = null
+  private counted = 2 * SLICE
+  constructor(private readonly from: http.IncomingMessage) { reading += this.counted }
+
+  add(c: Buffer): number {
+    if (this.size + c.length > this.buf.length) this.grow(this.size + c.length)
+    c.copy(this.buf, this.size)
+    this.size += c.length
+    if (this.buf.length - this.size < SLICE && !this.asked) this.more()
+    return this.size
+  }
+  private more(): void {
+    const size = this.buf.length
+    if (2 * size <= ALWAYS || (!waiting.length && reading + size <= READ_AT_ONCE)) { reading += size; return this.counts(size) }
+    hold(this.from, true)
+    this.asked = { size, go: () => { this.asked = null; this.counts(size); hold(this.from, false) } }
+    waiting.push(this.asked)
+  }
+  private counts(more: number): void {
+    this.counted += more
+    this.grow(2 * this.buf.length)
+  }
+  private grow(to: number): void {
+    const bigger = Buffer.allocUnsafeSlow(Math.max(to, this.buf.length))
+    this.buf.copy(bigger, 0, 0, this.size)
+    this.buf = bigger
+  }
+  whole(max: number): Buffer { return this.buf.subarray(0, Math.min(this.size, max)) }
+  /** It is read, or given up */
+  done(): void {
+    if (this.over) return
+    this.over = true
+    if (this.asked) waiting.splice(waiting.indexOf(this.asked), 1)
+    free(this.counted)
+  }
 }
 
 /** Where the connections come from. stale: one of them failed, so the ones kept beside it are not to be trusted */
@@ -52,12 +114,14 @@ export function limitAnswers(docker: Dockerode, name: string, from: Connections,
     const question = !context.isStream && !context.hijack
     const signal = options.signal
     let req: http.ClientRequest | undefined
+    let gathered: Gathered | undefined
     let settled = false, again = question && options.method === 'GET'
 
     const done: Callback = (err, out) => {
       if (settled) return
       settled = true
       clearTimeout(timer)
+      gathered?.done()
       cb(err, out)
     }
     const fail = (err: unknown): void => {
@@ -77,22 +141,19 @@ export function limitAnswers(docker: Dockerode, name: string, from: Connections,
       // Docker opens a terminal by an upgrade, never by an answer
       if (ok && context.hijack) { fail(null); return void res.destroy() }
       if (ok && !question) return buildPayload.call(modem, null, true, codes, context.openStdin, req, res, null, done)
-      const chunks: Buffer[] = [], max = ok ? maxBytes : ERROR_MAX
-      let size = 0
+      const got = gathered = new Gathered(res), max = ok ? maxBytes : ERROR_MAX
       const whole = (): void => {
         // Called by an event: what is thrown here would end the process
         try {
-          const body = Buffer.concat(chunks).subarray(0, max)
+          const body = got.whole(max)
           let json: unknown = body
-          try { json = timed(name, () => JSON.parse(body.toString()) as unknown) || body } catch { /* as docker-modem: what is no JSON stays a buffer */ }
+          try { json = JSON.parse(body.toString()) as unknown || body } catch { /* as docker-modem: what is no JSON stays a buffer */ }
           buildPayload.call(modem, null, false, codes, false, req, res, ok ? json : errorText(json, body), done)
         } catch (err) { fail(err) }
       }
       res.on('data', (c: Buffer) => {
         if (settled) return
-        chunks.push(c)
-        size += c.length
-        if (size <= max) return
+        if (got.add(c) <= max) return
         if (ok) return giveUp('too long')
         whole() // an error's text: its beginning will do
         res.destroy()
@@ -125,13 +186,8 @@ export function limitAnswers(docker: Dockerode, name: string, from: Connections,
       if (data !== undefined) r.write(data)
       if (!context.openStdin) r.end()
     }
-    const start = (): void => {
-      if (settled) return // given up while it waited
-      try { send() } catch (err) { fail(err) }
-    }
-    if (!question) return start()
-    signal?.addEventListener('abort', () => fail(null), { once: true })
-    inTurn(name, start)
+    if (question) signal?.addEventListener('abort', () => fail(null), { once: true })
+    try { send() } catch (err) { fail(err) }
   }
   return docker
 }

@@ -152,8 +152,8 @@ const reading = new Map<string, Promise<AppLink[]>>()
 // for the same sandbox's links more than once, and each wait for an answer that does not come takes seconds)
 const unreachable = new Map<string, { at: number; why?: unknown }>()
 const RETRY_MS = 2000
-/** Its last read failed for want of the web's own connection that carries the executor's (innerCarrier.ts): no sandbox can be read then */
-export const carrierAway = (name: string): boolean => unreachable.get(name)?.why === 'no web'
+/** Its last read failed for want of the web's own connection (innerCarrier.ts), or of p9m-inner itself: no sandbox can be read then */
+export const carrierAway = (name: string): boolean => ['no web', 'no reader'].includes(String(unreachable.get(name)?.why))
 
 /** A running sandbox's app links: what frps serves (or `seen`), only for ports published on all interfaces.
  * Cached 10 s (the UI polls every 5 s); frps or the inner Docker not answering shows no link (closed).
