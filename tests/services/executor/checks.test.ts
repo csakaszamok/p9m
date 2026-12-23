@@ -209,7 +209,7 @@ describe('what a system task may give', () => {
       'lock-watch': ['sandboxes.list', 'timers.enforceLock'],
       wake: ['sandboxes.list', 'sandbox.state', 'sandbox.busy', 'sandbox.start', 'sandbox.wake', 'sandbox.wakeEnded', 'claudeCode.keys', 'claudeCode.up'],
       tcp: ['sandbox.state', 'sandbox.busy', 'sandbox.start', 'inner.apps'],
-      egress: ['host.info', 'egress.change', 'egress.ping', 'egress.gatewayStarted', 'egress.ready', 'egress.setRanges', 'egress.applyAll'],
+      egress: ['egress.change', 'egress.ping', 'egress.gatewayStarted', 'egress.ready', 'egress.setRanges', 'egress.applyAll'],
       access: ['sandboxes.list', 'sandbox.state', 'inner.apps'],
       audit: ['audit.drain'],
       backup: ['backup.config'],

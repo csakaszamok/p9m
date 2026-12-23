@@ -7,7 +7,7 @@ import { readMounts } from '../hostMounts'
 import { portsOfText, writePorts, type DeclaredPort } from '../declaredPorts'
 import { appsDomain } from '../domains'
 import { RAW_NAME, rawNameOf, sandboxName, sandboxPrefix } from '../naming'
-import { listProjectVolumes } from '../project'
+import { volumesToSave } from '../executor/systemBase'
 import type { Limits } from '../resources'
 import { writeSandboxFileAtomic } from '../sandboxFs'
 import { EGRESS_FILE, parseState } from '../egress/state'
@@ -56,7 +56,7 @@ function depsOf(deps: Partial<ServerRestoreDeps>): ServerRestoreDeps {
     config,
     restic: deps.restic ?? restic(config),
     create: deps.create ?? createByApi,
-    volumes: deps.volumes ?? listProjectVolumes,
+    volumes: deps.volumes ?? volumesToSave,
     down: deps.down ?? takeDownNow,
     host: deps.host ?? hostResources,
   }

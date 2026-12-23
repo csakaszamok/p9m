@@ -1,17 +1,31 @@
-import { exec } from 'node:child_process'
+import { exec, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import fs from 'node:fs'
 import path from 'node:path'
 import { assertNotHeld, holdIn } from './hold'
 import { assertNotSealed } from './lock'
 import { hasDocker } from './capabilities'
 import { NO_DOCKER } from './noDocker'
 import { assertEnvoyFile } from './egress/envoyFile'
+import { hostFolderWords } from './hostMounts'
+import { ownFileWords } from './mountRefusal'
+import { assertFilesThere, usesSystemVolume } from './composeFiles'
 import { notMadeAgain, assertMadeAgain } from './executor/notMadeAgain'
 
 const execAsync = promisify(exec)
 
-async function run(cmd: string): Promise<void> {
-  const { stderr } = await execAsync(cmd)
+/** For what a user waits for, whose first start may pull big images. Never none: a Docker that hangs would keep whatever waits for it, for good */
+const LONGEST_MS = 60 * 60_000
+
+async function within(cmd: string, ms: number): Promise<{ stdout: string; stderr: string }> {
+  try { return await execAsync(cmd, { timeout: ms }) } catch (err) {
+    if ((err as { killed?: boolean }).killed) throw new Error(`${cmd} did not end within ${ms >= 60_000 ? `${Math.round(ms / 60_000)} minutes` : `${ms} ms`}: Docker may hang`)
+    throw err
+  }
+}
+
+async function run(cmd: string, ms = LONGEST_MS): Promise<void> {
+  const { stderr } = await within(cmd, ms)
   if (stderr) process.stderr.write(stderr)
 }
 
@@ -19,17 +33,27 @@ async function run(cmd: string): Promise<void> {
 const starts = new Map<string, Set<Promise<void>>>()
 
 /** Everything that starts a sandbox's containers goes through here: refused while it is held (HeldError), once it is
- * locked and asleep (LockedError), and when it has a gateway whose Envoy file is not a regular file (assertEnvoyFile). */
+ * locked and asleep (LockedError), when it has a gateway whose Envoy file is not a regular file (assertEnvoyFile), and
+ * when a file its containers mount is not there (assertFilesThere). */
 async function startUnlessHeld(composePath: string, start: () => Promise<void>): Promise<void> {
   assertNotSealed(composePath)
   assertNotHeld(composePath)
   assertEnvoyFile(composePath)
+  assertFilesThere(composePath)
   const key = path.resolve(composePath)
   const underWay = starts.get(key) ?? new Set<Promise<void>>()
   starts.set(key, underWay)
-  const p = start()
+  // A sysbox-vm sandbox's system folders stand on volumes of their own (systemBase.ts): there, kept, and where the file says
+  const p = usesSystemVolume(path.dirname(composePath)) ? import('./executor/systemBase').then(m => m.systemReady(path.basename(path.dirname(composePath)))).then(start) : start()
   underWay.add(p)
-  try { await p } finally {
+  try { await p } catch (err) {
+    // A file or host folder it mounts is gone, or behind a link that leads out: Docker names only its own path of the volume
+    const { stderr, message } = err as { stderr?: unknown; message?: unknown }
+    let said = ownFileWords(`${stderr}\n${message}`)
+    if (said) console.error(`[start] ${path.basename(path.dirname(composePath))}: ${said} (Docker: ${String(stderr || message).trim()})`)
+    else try { said = hostFolderWords(`${message} ${stderr}`, fs.readFileSync(composePath, 'utf8')) } catch { /* no file to look in */ }
+    throw said ? Object.assign(new Error(said, { cause: err }), { stderr: said }) : err
+  } finally {
     underWay.delete(p)
     if (!underWay.size) starts.delete(key)
   }
@@ -49,13 +73,26 @@ export interface ComposeShell {
   out(cmd: string): Promise<string>
 }
 
-const shell: ComposeShell = {
-  run,
+/** Each command of it ends within this time, or fails */
+export const shellWithin = (ms: number): ComposeShell => ({
+  run: cmd => run(cmd, ms),
   async out(cmd) {
-    const { stdout, stderr } = await execAsync(cmd)
+    const { stdout, stderr } = await within(cmd, ms)
     if (stderr) process.stderr.write(stderr)
     return stdout
   },
+})
+const shell = shellWithin(LONGEST_MS)
+
+/** What compose makes of this text as the file of that folder: every default and variable filled in. Nothing is asked of Docker */
+export async function composeConfig(text: string, dir: string): Promise<unknown> {
+  const work = promisify(execFile)('docker', ['compose', '--project-directory', dir, '-f', '-', 'config', '--format', 'json'], { timeout: 60_000, maxBuffer: 16 * 1024 * 1024 })
+  work.child.stdin?.on('error', () => {}) // it ended before it read all: its exit says why
+  work.child.stdin?.end(text)
+  try { return JSON.parse((await work).stdout) } catch (err) {
+    const said = (err as { stderr?: string }).stderr?.trim().split('\n').pop()
+    throw new Error(`docker compose cannot read its docker-compose.yml: ${said || (err instanceof Error ? err.message : err)}`)
+  }
 }
 
 /**
@@ -147,13 +184,13 @@ export async function composeUpService(composePath: string, service: string, sta
     await exec(`docker compose -f "${composePath}" rm -s -f "${service}"`)
     await exec(`docker compose -f "${composePath}" up ${start ? '-d' : '--no-start'} --no-deps "${service}"`)
   }
-  if (!start) assertEnvoyFile(composePath)
+  if (!start) { assertEnvoyFile(composePath); assertFilesThere(composePath) }
   await (start ? startUnlessHeld(composePath, recreate) : recreate())
 }
 
 /** (Re)creates the services whose config changed without starting them. */
-export function composeCreate(composePath: string): Promise<void> {
-  return startUnlessHeld(composePath, () => run(`docker compose -f "${composePath}" up --no-start`))
+export function composeCreate(composePath: string, exec: (cmd: string) => Promise<void> = run): Promise<void> {
+  return startUnlessHeld(composePath, () => exec(`docker compose -f "${composePath}" up --no-start`))
 }
 
 /** heldSince: for the hold of that time, which may be over once the starts under way have ended: then not at all. */
@@ -198,9 +235,9 @@ async function startOrRecreate(composePath: string, exec: (cmd: string) => Promi
 }
 
 /** orphans: also the project's containers that the file no longer names (a service taken out of it, the egress gateway). */
-export async function composeDown(composePath: string, { orphans = false } = {}): Promise<void> {
+export async function composeDown(composePath: string, { orphans = false, limitMs = LONGEST_MS } = {}): Promise<void> {
   await startsBeforeHold(composePath)
-  return run(`docker compose -f "${composePath}" down${orphans ? ' --remove-orphans' : ''}`)
+  return run(`docker compose -f "${composePath}" down${orphans ? ' --remove-orphans' : ''}`, limitMs)
 }
 
 /** A command run in a sandbox container (docker exec, no TTY): execRun in services/docker. */

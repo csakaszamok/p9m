@@ -12,7 +12,7 @@ export const openapi = {
   security: [{ bearerAuth: [] }],
   parameters: [{ name: 'target', in: 'query', required: true, description: 'The mount\'s path inside the sandbox, e.g. /mnt/team', schema: { type: 'string' } }],
   responses: {
-    200: { description: '{ name, mounts }: the sandbox\'s mounts after the change; also_removed: the others that went with it (only when there are any)' },
+    200: { description: '{ name, mounts }: the sandbox\'s mounts after the change; also_removed: the others that went with it (only when there are any); deep_sleep: true when a sandbox that was asleep has no containers since, not_moved saying what still keeps it from starting' },
     400: { description: 'No target given' },
     401: { description: 'Unauthorized' },
     403: { description: 'Not the administrator' },
@@ -28,9 +28,10 @@ export default audited('DELETE sandboxes/[name]/mounts', async (req: Request): P
   if (!target) return Response.json({ error: 'target is required: the mount\'s path inside the sandbox' }, { status: 400 })
   addAuditDetail({ target })
   return mountRoute(req, p, async (name, status) => {
-    const { mounts, also } = await removeMount(p, name, status, target)
-    if (!also.length) return { mounts }
+    const { mounts, also, deepSleep } = await removeMount(p, name, status, target)
+    const asleep = deepSleep ? { deep_sleep: true as const, ...(deepSleep.why ? { not_moved: deepSleep.why } : {}) } : {}
+    if (!also.length) return { mounts, ...asleep }
     addAuditDetail({ also: also.map(m => m.target).join(', ') })
-    return { mounts, also_removed: also }
+    return { mounts, also_removed: also, ...asleep }
   })
 })

@@ -17,6 +17,7 @@ afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 const scheduler = vi.hoisted(() => ({
   backUpNow: vi.fn<(name: string) => 'queued' | 'already'>(),
   queueRestore: vi.fn<(name: string, job: () => Promise<unknown>) => 'queued' | 'already'>(),
+  backupsLeftOff: () => false,
   askedOf: vi.fn<(name: string) => 'backup' | 'restore' | null>(),
 }))
 vi.mock('../../services/backup/scheduler', () => scheduler)
@@ -325,7 +326,7 @@ describe('what the page shows', () => {
     make('p9m-shop'); make('p9m-blog', ANN, null)
     const note = "Not backed up: the server's folders mounted into it"
     expect(await text()).not.toContain(note)
-    for (const name of ['p9m-shop', 'p9m-blog']) fs.writeFileSync(path.join(dirOf(name), 'docker-compose.yml'), withMounts(compose(ANN), [{ host: '/srv/shared', target: '/mnt/shared', readonly: true }]))
+    for (const name of ['p9m-shop', 'p9m-blog']) fs.writeFileSync(path.join(dirOf(name), 'docker-compose.yml'), withMounts(compose(ANN), [{ host: '/srv/shared', target: '/mnt/shared', readonly: true }], { stack: 'p9m', roots: ['/srv'] }))
     const html = await text()
     for (const name of ['p9m-shop', 'p9m-blog']) expect(part(html, name)).toContain(note)
     expect(html).not.toContain('/srv/shared')

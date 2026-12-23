@@ -170,7 +170,7 @@ describe('wakeByHost', () => {
     expect(await wakeByHost('w1-web.lvh.me')).toEqual({ result: 'started', name: 'p9m-w1', from: 'deep_sleep' })
     // The waiting page reloads every 3 s: it keeps saying where the sandbox wakes from
     expect(await wakeByHost('w1-web.lvh.me')).toEqual({ result: 'in_progress', name: 'p9m-w1', from: 'deep_sleep' })
-    expect(composeUp).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(composeUp).toHaveBeenCalledTimes(1))
     expect(composeUp).toHaveBeenCalledWith('/opt/sandboxes/admin/p9m-w1/docker-compose.yml')
   })
 
@@ -213,7 +213,7 @@ describe('wakeByHost', () => {
     vi.mocked(composeUp).mockRejectedValueOnce(new Error('pull failed')).mockReturnValue(new Promise(() => {}))
     expect((await wakeByHost('w2-web.lvh.me')).result).toBe('started')
     await vi.waitFor(async () => expect((await wakeByHost('w2-web.lvh.me')).result).toBe('started'))
-    expect(composeUp).toHaveBeenCalledTimes(2)
+    await vi.waitFor(() => expect(composeUp).toHaveBeenCalledTimes(2))
   })
 
   it('opens a Sablier session through the sandbox router once compose up is done', { timeout: 10000 }, async () => {
@@ -319,6 +319,28 @@ describe('wakeByHost: every wake through p9m', () => {
     composeText = 'traefik.http.routers.frps-x.entrypoints: web,websecure'
   })
 
+  it('Docker refused to start it (a file it mounts is gone): tried once, then the visit is told, until it was started', async () => {
+    const { announceStarted } = await import('../../services/executor/events')
+    dirs = ['p9m-gone']
+    vi.mocked(listManagedContainers).mockResolvedValue([sandboxMeta({ name: 'p9m-gone', owner: 'u@x', template: 't', status: 'exited', container_id: 'x', created_at: '' })] as never)
+    const words = 'Error response from daemon: cannot access path /var/lib/docker/volumes/p9m_sandboxes/_data/admin/p9m-gone/inner: lstat /var/lib/docker/volumes/p9m_sandboxes/_data/admin: no such file or directory'
+    vi.mocked(composeStart).mockRejectedValue(Object.assign(new Error('a file of the sandbox is not there: inner', { cause: { stderr: words } }), { stderr: '' }))
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect((await wakeByHost('gone-web.lvh.me')).result).toBe('started')
+    await vi.waitFor(async () => expect(await wakeByHost('gone-web.lvh.me')).toEqual({ result: 'refused', name: 'p9m-gone' }))
+    expect(composeStart).toHaveBeenCalledTimes(1)
+    expect(startInProgress('p9m-gone')).toBe(false)
+    // The session watch and a TCP connection do not try it again either; its owner's Start does
+    const { sandboxOps } = await import('../../services/executor/sandboxOps')
+    await expect(sandboxOps.startSandbox('p9m-gone', { unlessUnderWay: true })).rejects.toThrow(/refused its last start/)
+    expect(startInProgress('p9m-gone')).toBe(false)
+    expect(composeStart).toHaveBeenCalledTimes(1)
+    announceStarted('p9m-gone', '/opt/sandboxes/admin/p9m-gone')
+    vi.mocked(composeStart).mockReturnValue(new Promise(() => {}))
+    expect((await wakeByHost('gone-web.lvh.me')).result).toBe('started')
+    errors.mockRestore()
+  })
+
   it('a sandbox started from the panel a moment ago: waits for its router (in_progress), not no_route', async () => {
     const { markWoken } = await import('../../services/executor/busy')
     dirs = ['p9m-pn']
@@ -367,7 +389,7 @@ describe('wakeByHost: onStart', () => {
     const onStart = vi.fn()
     const all = await Promise.all(Array.from({ length: 5 }, () => wakeByHost('os4-web.lvh.me', { onStart })))
     expect(all.map(r => r.result).sort()).toEqual(['in_progress', 'in_progress', 'in_progress', 'in_progress', 'started'])
-    expect(composeUp).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(composeUp).toHaveBeenCalledTimes(1))
   })
 
   it('a start another path began (Wake in the panel, a TCP connection, the session watch): the wake under way, nothing started', async () => {

@@ -30,11 +30,11 @@ docker_compose:
         # No inner Docker to clean: kept so every runtime takes the same setting (the machine ignores it)
         SLEEP_PRUNE: "${sleep_prune}"
       volumes:
-        - "${sandbox_dir}/instance-name:/etc/instance/name:ro"
-        - "${sandbox_dir}/authorized_keys:/etc/instance/authorized_keys:ro"
-        - "${sandbox_dir}/ssh-host-keys:/etc/ssh/host-keys"
+        - { type: volume, source: p9m_files, target: /etc/instance/name, read_only: true, volume: { subpath: "${sandbox_path}/instance-name", nocopy: true } }
+        - { type: volume, source: p9m_files, target: /etc/instance/authorized_keys, read_only: true, volume: { subpath: "${sandbox_path}/authorized_keys", nocopy: true } }
+        - { type: volume, source: p9m_files, target: /etc/ssh/host-keys, volume: { subpath: "${sandbox_path}/ssh-host-keys", nocopy: true } }
         # The declared ports, as frpc proxy files (ports/p9m.toml): frpc takes them in and reloads on a change
-        - "${sandbox_dir}/ports:/etc/p9m/ports:ro"
+        - { type: volume, source: p9m_files, target: /etc/p9m/ports, read_only: true, volume: { subpath: "${sandbox_path}/ports", nocopy: true } }
         # These folders survive a deep sleep, a recreated container and an image upgrade, as on a VM (anything outside
         # them is the container's own, gone when it is made anew; a read-only root would refuse such writes, but under
         # Sysbox it leaves /sys/fs/cgroup read-only too and systemd does not start); then the machine's own (its OS
@@ -78,7 +78,7 @@ docker_compose:
         - -c
         - /etc/frp/frps.toml
       volumes:
-        - "${sandbox_dir}/frps.toml:/etc/frp/frps.toml:ro"
+        - { type: volume, source: p9m_files, target: /etc/frp/frps.toml, read_only: true, volume: { subpath: "${sandbox_path}/frps.toml", nocopy: true } }
       networks:
         default:
         # Under the sandbox's name: Purgatorium's <name>:22 and :<port> land on frps, which passes them through the
@@ -144,16 +144,19 @@ docker_compose:
         traefik.docker.network: traefik-net
 
   volumes:
-    # ${system_base}: the base of the sandbox image's digest (opt/sandboxes/.Bases/<key>), pinned at create; the upper
-    # and work folders in the sandbox's own directory. docker-filter lets exactly this shape through
+    # The volume of opt/sandboxes, which docker-filter makes: a sandbox mounts its own files of it, each by its name
+    p9m_files: { external: true, name: "${files_volume}" }
+    # ${system_base}: where the volume with the base of the sandbox image's digest is on the host, pinned at create;
+    # ${system_dir}: where the sandbox's own volume is, <name>_system, with its upper and work folders (Purgatorium adds
+    # that one here). docker-filter lets exactly this shape through
     system_etc:
-      driver_opts: { type: overlay, device: overlay, o: "lowerdir=${system_base}/etc,upperdir=${sandbox_dir}/system/etc/upper,workdir=${sandbox_dir}/system/etc/work" }
+      driver_opts: { type: overlay, device: overlay, o: "lowerdir=${system_base}/etc,upperdir=${system_dir}/etc/upper,workdir=${system_dir}/etc/work" }
     system_usr:
-      driver_opts: { type: overlay, device: overlay, o: "lowerdir=${system_base}/usr,upperdir=${sandbox_dir}/system/usr/upper,workdir=${sandbox_dir}/system/usr/work" }
+      driver_opts: { type: overlay, device: overlay, o: "lowerdir=${system_base}/usr,upperdir=${system_dir}/usr/upper,workdir=${system_dir}/usr/work" }
     system_var:
-      driver_opts: { type: overlay, device: overlay, o: "lowerdir=${system_base}/var,upperdir=${sandbox_dir}/system/var/upper,workdir=${sandbox_dir}/system/var/work" }
+      driver_opts: { type: overlay, device: overlay, o: "lowerdir=${system_base}/var,upperdir=${system_dir}/var/upper,workdir=${system_dir}/var/work" }
     system_opt:
-      driver_opts: { type: overlay, device: overlay, o: "lowerdir=${system_base}/opt,upperdir=${sandbox_dir}/system/opt/upper,workdir=${sandbox_dir}/system/opt/work" }
+      driver_opts: { type: overlay, device: overlay, o: "lowerdir=${system_base}/opt,upperdir=${system_dir}/opt/upper,workdir=${system_dir}/opt/work" }
     sandbox_root:
     sandbox_home:
     sandbox_srv:

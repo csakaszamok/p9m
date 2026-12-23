@@ -9,8 +9,7 @@ export const UPSTREAM = '/var/run/docker.sock'
  * come from p9m-executor only. Its socket is optional: an old docker-compose.yml, which the web service refuses, mounts
  * no volume for it, and Traefik and Sablier must keep theirs.
  */
-export function listeners(env: NodeJS.ProcessEnv = process.env): Listener[] {
-  const host = dockerHost({ upstream: UPSTREAM, env })
+export function listeners(env: NodeJS.ProcessEnv = process.env, host = dockerHost({ upstream: UPSTREAM, env })): Listener[] {
   const mode = modeOf(env.DOCKER_RULES)
   return [
     { client: 'traefik', path: '/run/docker-filter/traefik/docker.sock' },

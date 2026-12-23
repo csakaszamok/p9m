@@ -22,6 +22,8 @@ vi.mock('fs', async (orig) => {
   return { ...mocked, default: mocked }
 })
 
+const folders = vi.hoisted(() => ({ gone: false }))
+vi.mock('../../services/executor/refusedStarts', () => ({ foldersGone: () => folders.gone, assertFoldersThere: () => { if (folders.gone) throw new Error('is its disk mounted?') } }))
 import { runDeepSleepOnce, deepSleepIntervalMs } from '../../services/deepSleep'
 import { isDeepSleepDue } from '../../services/deepSleepDue'
 import { deepSleepNow, takeDownNow } from '../../services/executor/takeDown'
@@ -99,6 +101,24 @@ describe('runDeepSleepOnce', () => {
       .mockResolvedValueOnce(state({ status: 'running' }))  // re-check
     await runDeepSleepOnce(NOW)
     expect(composeDown).not.toHaveBeenCalled()
+  })
+
+  it('opt/sandboxes was empty at the start, or it has no folder: its containers stay, they are what is started once the disk is back', async () => {
+    vi.mocked(removeProjectContainers).mockClear()
+    vi.mocked(listManagedContainers).mockResolvedValue([meta('p9m-a')])
+    vi.mocked(getSandboxState).mockResolvedValue(state())
+    folders.gone = true
+    await runDeepSleepOnce(NOW)
+    await expect(takeDownNow('p9m-a')).rejects.toThrow('is its disk mounted?')
+    await expect(deepSleepNow('p9m-a')).rejects.toThrow('is its disk mounted?')
+    folders.gone = false
+    const { sandboxDir } = await import('../../services/sandboxPaths')
+    const real = vi.mocked(sandboxDir).getMockImplementation()!
+    vi.mocked(sandboxDir).mockImplementation(() => null)
+    await runDeepSleepOnce(NOW)
+    await expect(takeDownNow('p9m-a')).rejects.toThrow('Sandbox not found')
+    vi.mocked(sandboxDir).mockImplementation(real)
+    expect(removeProjectContainers).not.toHaveBeenCalled()
   })
 
   it('keeps going when one sandbox fails', async () => {

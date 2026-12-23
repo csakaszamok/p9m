@@ -14,7 +14,7 @@ import { portsOfText, writePorts } from '../declaredPorts'
 import { appsDomain } from '../domains'
 import { isRemoving, refuseIfRemoving } from '../removing'
 import { resourceDefaults, type Limits } from '../resources'
-import { listRuntimes } from '../runtimeLoader'
+import { listRuntimes, oldRuntime } from '../runtimeLoader'
 import { readSandboxFile, readSandboxFileIfAny } from '../sandboxFs'
 import { newSandboxDir, sandboxDir } from '../sandboxPaths'
 import { incarnationOf } from '../executor/runs'
@@ -33,7 +33,7 @@ import { backupState, MANIFEST_FILE, type RestoreResult } from './state'
 import { changeDeleted } from './stateWrite'
 import { changeBackupState } from './stateWrite'
 import { BASE_FILE, pinOf, repinBase, toNamedSystemVolumes } from '../executor/systemBase'
-import { resolveHostSandboxesDir } from '../docker'
+import { oldOverlays } from '../subpathForm'
 
 /**
  * Restoring a backup, in place or as a new sandbox. Nothing is emptied before what it held is saved, and the backup was
@@ -182,7 +182,7 @@ export async function matchSystemFolders(name: string, snapshot: string, backupV
     const pin = pinOf(await orAbort(d.restic.readConfig(snapshot, BASE_FILE, signal), signal, 0))
     if (!pin) throw new Error(`This backup does not say which base its system folders are on (${BASE_FILE})`)
     await orAbort(d.down(name), signal, 0)
-    if (await repinBase(name, pin, await resolveHostSandboxesDir())) console.log(`[backup] ${name}: on the base of its backup, ${pin.ref}`)
+    if (await repinBase(name, pin)) console.log(`[backup] ${name}: on the base of its backup, ${pin.ref}`)
   } else if (backupVolumes.some(s => NAMED_SYSTEM_SUFFIX.test(s))) {
     await orAbort(d.down(name), signal, 0)
     const dirs = await toNamedSystemVolumes(name)
@@ -237,6 +237,12 @@ export async function restoreInPlace(name: string, backupId: string, entryId: st
   }
 }
 
+/** Before 0.26 its system folders were in its own directory, where nothing is loaded: found out half way it would be left with half its data */
+function assertMoved(name: string): void {
+  const dir = sandboxDir(name), text = dir && readSandboxFileIfAny(dir, 'docker-compose.yml')
+  if (text && oldOverlays(text).length) throw new Error(`${name} still has its system folders as before 0.26, so no backup can be loaded into it. Restart it, or see in the log of p9m-executor why it was not moved; or restore this backup as a new sandbox`)
+}
+
 /** What still went wrong, or ''. */
 async function inPlace(found: FoundBackup, job: Job, d: RestoreDeps): Promise<string> {
   const { name, owner, backupId, entry } = found, signal = job.abort.signal
@@ -244,6 +250,7 @@ async function inPlace(found: FoundBackup, job: Job, d: RestoreDeps): Promise<st
   const failed = holdOf(name)
   // It is loaded without its containers: one that could not be made again would stay so
   assertMadeAgain(name)
+  assertMoved(name)
   if (failed && failed.reason !== 'restore') throw new HeldError(name, failed)
   // restore-backups was stopped before it could say that there was nothing in it to keep
   if (failed && !failed.safety && failed.remade) throw new Error(`${name} was being brought back from its backups by restore-backups when that was stopped: delete it, then run restore-backups again`)
@@ -275,6 +282,7 @@ async function inPlace(found: FoundBackup, job: Job, d: RestoreDeps): Promise<st
   try {
     signal.throwIfAborted()
     refuseIfRemoving(name)
+    assertMoved(name)
     changeHold(name, 'restore', safety)
     // Its data will not be that of its newest backup. Now, since afterwards that might not be noted
     changeBackupState(name, backupId, s => ({ ...s, ranSinceBackup: true }))
@@ -478,7 +486,7 @@ function settingsFor(m: Manifest, owner: string, host: Limits): Record<string, u
 /** Throws when this server cannot make a sandbox the backup's data can be loaded into: its runtime, image and template. */
 export function assertMakeable(m: Pick<Manifest, 'runtime' | 'image' | 'template'>): void {
   const runtime = listRuntimes().find(r => r.name === m.runtime)
-  if (!runtime) throw new Error(`This backup is of a sandbox with the runtime ${JSON.stringify(m.runtime)}, which this server does not have`)
+  if (!runtime) throw new Error(oldRuntime(m.runtime) ?? `This backup is of a sandbox with the runtime ${JSON.stringify(m.runtime)}, which this server does not have`)
   const refusal = imageRefusal(m.image, imageIn(runtime.docker_compose))
   if (refusal) throw new Error(refusal)
   if (!listTemplates().some(t => t.name === m.template)) throw new Error(`This backup is of a sandbox made from the template ${JSON.stringify(m.template)}, which this server no longer has: the administrator has to put it back`)

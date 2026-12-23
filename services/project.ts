@@ -2,15 +2,19 @@ import { spawn, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { HELPER_IMAGE } from './helperImage'
 import { helperCommand } from './helperCommands'
+import { SYSTEM_LABEL } from './dockerFilter/volumeNames'
 import { selfContainerId } from './selfContainer'
 import { saveOutput } from '../scripts/save-output.mjs'
 
 const execFileAsync = promisify(execFile)
 
-/** Named volumes created by a compose project (the project name is the sandbox dir name). */
+/**
+ * Named volumes created by a compose project (the project name is the sandbox dir name). Without the one behind a
+ * sysbox-vm sandbox's system folders (systemBase.ts): what is in it is seen through the overlays, which are listed.
+ */
 export async function listProjectVolumes(project: string): Promise<string[]> {
-  const { stdout } = await execFileAsync('docker', ['volume', 'ls', '-q', '--filter', `label=com.docker.compose.project=${project}`])
-  return stdout.split('\n').map(l => l.trim()).filter(Boolean)
+  const { stdout } = await execFileAsync('docker', ['volume', 'ls', '--format', `{{.Name}} {{.Label "${SYSTEM_LABEL}"}}`, '--filter', `label=com.docker.compose.project=${project}`])
+  return stdout.split('\n').map(l => l.trim()).filter(l => l && !l.includes(' '))
 }
 
 /**

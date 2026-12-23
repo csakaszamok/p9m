@@ -65,7 +65,7 @@ const composeOf = (name: string, owner: string, mounts = '') => `services:
     labels:
       p9m.owner: ${JSON.stringify(owner)}
 ${mounts}`
-const MOUNTS = `      p9m.mounts: '[{"host":"/srv/shared","target":"/mnt/shared","readonly":true}]'\n`
+const MOUNTS = `      p9m.mounts: '[{"host":"/srv/shared","target":"/mnt/shared","readonly":true}]'\n    volumes:\n      - {type: bind, source: /srv/shared, target: /mnt/shared, read_only: true, bind: {create_host_path: false}}\n`
 
 /** What the repository holds: its snapshots, and the files of each one's sandbox directory */
 let snapshots: Snapshot[]

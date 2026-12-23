@@ -40,7 +40,8 @@ let desktopWindows = false
 vi.mock('../../../services/qemuHost', () => ({ KVM_UNCHECKED: 'cannot check KVM right now', onDockerDesktopWindows: vi.fn(async () => desktopWindows), kvmProblem: vi.fn(async () => null) }))
 vi.mock('../../../services/runtimeLoader', () => ({
   listRuntimes: () => [{ name: 'kata' }, { name: 'sysbox' }, { name: 'qemu' }],
-  loadRuntime: (n: string) => {
+  oldRuntime: (n: string) => n === 'mine' ? 'The runtime mine is written for a Purgatorium before 0.26' : undefined,
+  readRuntime: (n: string) => {
     const runtime = n === 'sysbox' ? 'sysbox-runc' : n === 'kata' ? 'kata' : undefined
     return { name: n, docker_compose: { services: { sandbox: runtime ? { runtime } : {} } } }
   }
@@ -232,6 +233,11 @@ describe('POST /sandboxes', () => {
       expect(res.status, template).toBe(400)
       expect((await res.json()).error).toBe('Unknown template')
     }
+  })
+
+  it('says why a runtime written for an older release cannot be used', async () => {
+    const res = await handler(jsonReq({ name: 'bad', runtime: 'mine' }))
+    expect([res.status, (await res.json()).error]).toEqual([400, 'The runtime mine is written for a Purgatorium before 0.26'])
   })
 
   it('rejects an unknown runtime (the removed dind) with 400', async () => {

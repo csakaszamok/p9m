@@ -1,6 +1,7 @@
 import { composeStart, composeStop, startUnderWay } from '../compose'
 import { containerRunState, getSandboxState } from '../docker'
 import { envoyBeforeStart } from '../egress/beforeStart'
+import { startedAgain } from './moveState'
 import { holdOf, resumingOf } from '../hold'
 import { lockOf } from '../lock'
 import { markAsleep } from '../lockWrite'
@@ -73,5 +74,6 @@ export async function restartCompanionsOnce(name: string): Promise<{ stopped: st
   if (!await runs() || onPurpose()) return { stopped: [] }
   markWoken(name)
   await composeStart(`${dir}/docker-compose.yml`)
+  startedAgain(name)
   return { stopped }
 }

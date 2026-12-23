@@ -59,6 +59,20 @@ function from25(executor: string): boolean {
 }
 
 const recordIn = (executor: string) => path.join(executor, 'version.json')
+/**
+ * A new install, between p9m-executor-data and the executor's own start: nothing ran yet, but the one-shot has made the
+ * folders 0.25 is told by. No version is in it: on a Docker that is too old none will run, and the owner may take 0.25.
+ */
+const markIn = (executor: string) => path.join(executor, 'new-install')
+
+/**
+ * Beside the mark the folders are 0.26's own, and so was the mode. 0.24, taken after it, closes the folder (0700) and
+ * leaves the group; 0.25 opens it at every start. 0.23 and older never touch it, and a disk without modes and owners
+ * shows the same for all: those cannot be told from 0.25, and go on.
+ */
+function from24(executor: string): boolean {
+  try { const s = fs.statSync(executor); return (s.mode & 0o777) === 0o700 && s.gid === WEB_GID } catch { return false }
+}
 
 /** Why this version does not start on the data here (null: it does), and whether nothing ran here yet. Changes nothing */
 export function judgeData(o: { data?: string; executor?: string; version?: string | null; warn?: (s: string) => void } = {}): { refusal: string | null; fresh: boolean } {
@@ -68,23 +82,28 @@ export function judgeData(o: { data?: string; executor?: string; version?: strin
   const now = o.version === undefined ? p9mVersion() : o.version
   const warn = o.warn ?? (s => console.warn(s))
   const goesOn = { refusal: null, fresh: false }
+  // Every web before 0.26 made these two in data/ at its first start
+  const webRan = ['registry-auth.crt', 'registry-notify.secret'].some(f => there(path.join(data, f)))
+  const marked = there(markIn(executor))
   let from: string
   if (there(recordIn(executor))) {
     let recorded: unknown
     try { recorded = (JSON.parse(fs.readFileSync(recordIn(executor), 'utf8')) as { version?: unknown } | null)?.version } catch { /* damaged */ }
     // Data that has a record is from 0.26 or later: a file that broke does not stop a server that works
     if (!minorOf(recorded)) {
-      warn(`WARNING: ${recordIn(executor)} cannot be read, so it is not known which version this data is from; Purgatorium goes on, and writes the file anew. If that version is more than one minor version older, stop here: ${RULE}`)
+      warn(`WARNING: ${recordIn(executor)} cannot be read, so it is not known which version this data is from; Purgatorium goes on, and writes the file anew. If that version is more than one minor version older than this one, or newer, stop here: ${RULE}, and there is no way back`)
       return goesOn
     }
     from = recorded as string
-  } else if (from25(executor)) from = UNRECORDED
+  } else if (marked && !webRan) return { refusal: null, fresh: true }
+  else if (marked ? !from24(executor) : from25(executor)) from = UNRECORDED
   else {
-    // The executor's log is there since 0.24; the other two every web before 0.26 made in data/ at its first start
+    // The executor's log is there since 0.24
     const since24 = there(path.join(executor, 'audit'))
-    if (!since24 && !['registry-auth.crt', 'registry-notify.secret'].some(f => there(path.join(data, f)))) return { refusal: null, fresh: true }
+    if (!since24 && !webRan) return { refusal: null, fresh: true }
     const way = since24 ? `Install ${newest(UNRECORDED)} first` : `Go through each minor version, up to ${newest(UNRECORDED)}`
-    return { refusal: `data/ is from a Purgatorium before ${UNRECORDED}.0, and ${RULE}. ${way}, let it start, then come back to this one. If ${UNRECORDED} did run here, a folder it made is missing (data/executor/copies or exports): mkdir -p data/executor/copies data/executor/exports, then docker compose up -d. ${BACK}`, fresh: false }
+    const after = marked ? `If ${UNRECORDED} did run here after all: rm data/executor/new-install` : `If ${UNRECORDED} did run here, a folder it made is missing (data/executor/copies or exports): mkdir -p data/executor/copies data/executor/exports`
+    return { refusal: `data/ is from a Purgatorium before ${UNRECORDED}.0, and ${RULE}. ${way}, let it start, then come back to this one. ${after}, then docker compose up -d. ${BACK}`, fresh: false }
   }
   if (!minorOf(now)) {
     warn(`WARNING: this Purgatorium does not know its own version (${now}), so it is not checked whether it may follow ${from}`)
@@ -95,9 +114,27 @@ export function judgeData(o: { data?: string; executor?: string; version?: strin
   return first ? { refusal: `data/ is from Purgatorium ${from}, more than one minor version older than this one (${now}), and ${RULE}. Install ${newest(first)} first, let it start, then go on to the next. ${BACK}`, fresh: false } : goesOn
 }
 
-/** This version ran here last: the executor's, once a start is through, and a new install's at once */
+/** This version ran here last: the executor's, once a start is through, and a new install's at once (recordNewInstall) */
 export function recordVersion(version = p9mVersion()): void {
   if (minorOf(version)) writeFileDurable(recordIn(executorDataDir()), JSON.stringify({ version }))
+}
+
+/** p9m-executor-data's word to the executor, whether nothing ran here yet */
+export function markNewInstall(fresh: boolean): void {
+  const mark = markIn(executorDataDir())
+  if (fresh) writeFileDurable(mark, '')
+  else fs.rmSync(mark, { force: true })
+}
+
+/**
+ * The executor's, before it writes anything else and once Docker was found good: a new install is this version's from
+ * here on. If this start fails half way, a later version must not take it for 0.25's.
+ */
+export function recordNewInstall(): void {
+  const executor = executorDataDir()
+  if (!there(markIn(executor))) return
+  if (!there(recordIn(executor))) recordVersion()
+  if (there(recordIn(executor))) fs.rmSync(markIn(executor), { force: true })
 }
 
 /**

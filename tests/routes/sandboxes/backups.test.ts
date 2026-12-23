@@ -20,6 +20,7 @@ const scheduler = vi.hoisted(() => {
     asked,
     backUpNow: vi.fn((name: string) => { if (asked.has(name)) return 'already'; asked.set(name, 'backup'); return 'queued' }),
     queueRestore: vi.fn((name: string, _job: () => Promise<unknown>) => { if (asked.has(name)) return 'already'; asked.set(name, 'restore'); return 'queued' }),
+    backupsLeftOff: () => false,
     askedOf: vi.fn((name: string) => asked.get(name) ?? null),
   }
 })

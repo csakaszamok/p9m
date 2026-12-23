@@ -12,6 +12,10 @@ vi.mock('../../../services/docker', () => ({
   ownMountSource: async (destination: string) => destination === '/app/backup' ? '/srv/p9m/backup' : null,
 }))
 
+const disk = vi.hoisted(() => ({ at: '' }))
+vi.mock('../../../services/diskInFolder', () => ({ assertNoDiskIn: (dir: string) => { if (disk.at && dir.endsWith(disk.at)) throw new Error('a disk') } }))
+vi.mock('../../../services/executor/ownFolders', () => ({ stackOfFiles: async () => 'p9m' }))
+
 import { restic, ResticError, RESTIC_IMAGE, type Exec, type ExecResult } from '../../../services/backup/restic'
 import { forgetSandboxDir, sandboxesDir } from '../../../services/sandboxPaths'
 import type { BackupConfig } from '../../../services/backup/config'
@@ -511,13 +515,41 @@ describe('errors', () => {
   })
 })
 
+/** The sandbox's folder: a subpath of the volume docker-filter makes of opt/sandboxes */
+const CONFIG = 'type=volume,src=p9m_sandboxes,dst=/data/_config,readonly,volume-nocopy,volume-subpath=a@b.c/p9m-shop'
+
 describe('backup', () => {
+  // What a snapshot of 0.25 has of the folder, by restic ls: the same files now, or nothing of it would be known again
+  it("a path in a backup of 0.25 is the same file, and is read from it as before", async () => {
+    const of025 = ['app-names.json', 'authorized_keys', 'backup-manifest.json', 'backup.json', 'certs/ca.pem', 'certs/client/key.pem', 'certs/server/cert.pem', 'daemon.json',
+      'docker-compose.yml', 'egress.json', 'envoy.yaml', 'frps.toml', 'inner/docker-compose.yml', 'instance-name', 'system-base'].map(f => `/data/_config/${f}`)
+    const f = fake(args => backedUp(args) ?? (isRestic(args, 'ls') ? { stdout: node(command(args).at(-1)!, { type: 'file', size: 2 }) } : isRestic(args, 'dump') ? { stdout: 'ok' } : undefined))
+    const r = restic(cfg(), f.exec)
+    await r.backup(backupOf())
+    const parts = new Map(values(runOf(f.calls, 'backup').args, '--mount')[0].split(',').map(p => [p.split('=')[0], p.split('=')[1]]))
+    const file = (p: string) => p.replace(parts.get('dst')!, `/srv/p9m/opt/sandboxes/${parts.get('volume-subpath')}`)
+    expect(of025.map(file)).toEqual(of025.map(p => p.replace('/data/_config', '/srv/p9m/opt/sandboxes/a@b.c/p9m-shop')))
+    for (const p of of025) expect(await r.readConfig(ID, p.slice('/data/_config/'.length)), p).toBe('ok')
+  })
+  it('a disk mounted in the folder would be left out without a word: no backup, and it is named', async () => {
+    disk.at = 'p9m-shop'
+    const f = fake(backedUp)
+    try { await expect(restic(cfg(), f.exec).backup(backupOf())).rejects.toThrow(/a disk/) } finally { disk.at = '' }
+    expect(f.calls.filter(c => isRestic(c.args, 'backup'))).toEqual([])
+  })
+  it('a restore, also of a backup of 0.25, mounts nothing of the folder: only the volume it writes', async () => {
+    const f = fake(args => isRestic(args, 'ls') ? { stdout: node('/data/sandbox_srv') } : undefined)
+    await restic(cfg(), f.exec).restoreVolume({ snapshot: ID, suffix: 'sandbox_srv', volume: 'p9m-shop_sandbox_srv' })
+    expect(f.calls.flatMap(c => values(c.args, '--mount'))).toEqual([])
+    expect(new Set(f.calls.flatMap(c => values(c.args, '-v')))).toEqual(new Set(['p9m-restic-cache:/cache', 'p9m-shop_sandbox_srv:/data/sandbox_srv']))
+  })
+
   it('reads the volumes and the sandbox directory, read-only, under the backup id', async () => {
     const f = fake(backedUp)
     expect(await restic(cfg(), f.exec).backup(backupOf())).toEqual({ id: ID, added: 1234 })
     const { args } = runOf(f.calls, 'backup')
     expect(values(args, '-v').filter(v => v.includes(':/data/'))).toEqual(['p9m-shop_docker_data:/data/docker_data:ro', 'p9m-shop_sandbox_srv:/data/sandbox_srv:ro'])
-    expect(values(args, '--mount')).toEqual(['type=bind,src=/srv/p9m/opt/sandboxes/a@b.c/p9m-shop,dst=/data/_config,readonly'])
+    expect(values(args, '--mount')).toEqual([CONFIG])
     const cmd = command(args)
     expect(values(cmd, '--host')).toEqual(['id1'])
     expect(values(cmd, '--tag')).toEqual(['p9m:backup', 'name:p9m-shop', 'owner:a@b.c'])
@@ -531,29 +563,39 @@ describe('backup', () => {
   describe('an overlay volume', () => {
     const OVERLAY = (args: string[]): Answer => args[0] === 'volume' && args[1] === 'inspect'
       ? { stdout: JSON.stringify(args.slice(2).map(Name => ({ Name, Options: Name.includes('_system_') ? { type: 'overlay', device: 'overlay', o: 'lowerdir=/elsewhere' } : null }))) } : undefined
-    const UPPER = '/srv/p9m/opt/sandboxes/a@b.c/p9m-shop/system/usr/upper'
+    const OLD = 'type=volume,src=p9m_sandboxes,dst=/data/system_usr,readonly,volume-nocopy,volume-subpath=a@b.c/p9m-shop/system/usr/upper'
 
     it('is backed up as its upper folder, from where the sandbox\'s directory is (not its options), read-only', async () => {
       const f = fake(args => OVERLAY(args) ?? backedUp(args))
       await restic(cfg(), f.exec).backup(backupOf({ volumes: ['p9m-shop_system_usr', 'p9m-shop_sandbox_srv'] }))
       const { args } = runOf(f.calls, 'backup')
       expect(values(args, '-v').filter(v => v.includes(':/data/'))).toEqual(['p9m-shop_sandbox_srv:/data/sandbox_srv:ro'])
-      expect(values(args, '--mount')).toEqual([`type=bind,src=${UPPER},dst=/data/system_usr,readonly`, 'type=bind,src=/srv/p9m/opt/sandboxes/a@b.c/p9m-shop,dst=/data/_config,readonly'])
+      expect(values(args, '--mount')).toEqual([OLD, CONFIG])
       // Its whiteouts are devices and its opaque folders trusted.* attributes: SYS_ADMIN reads them
       expect(values(args, '--cap-add')).toEqual(['SYS_ADMIN'])
     })
 
-    it('is restored into its upper folder: emptied, loaded with its attributes, devices other than whiteouts dropped', async () => {
+    it('a sandbox that still has them as before 0.26 is not restored into: said, and nothing is emptied', async () => {
       const f = fake(args => OVERLAY(args) ?? (isRestic(args, 'ls') ? { stdout: node('/data/system_usr') } : undefined))
-      await restic(cfg(), f.exec).restoreVolume({ snapshot: ID, suffix: 'system_usr', volume: 'p9m-shop_system_usr' })
-      const runs = f.calls.filter(c => c.args[0] === 'run' && !isRestic(c.args, 'ls'))
-      expect(runs).toHaveLength(3)
-      for (const { args } of runs) {
-        expect(values(args, '--mount').filter(m => m.includes('/data/'))).toEqual([`type=bind,src=${UPPER},dst=/data/system_usr`])
-        expect(values(args, '-v').filter(v => v.includes('/data/'))).toEqual([])
-      }
-      expect(command(runs[1].args).slice(0, 3)).toEqual(['restore', ID, '--target'])
-      expect(values(runs[1].args, '--cap-add')).toEqual(['SYS_ADMIN'])
+      expect((await caught(restic(cfg(), f.exec).restoreVolume({ snapshot: ID, suffix: 'system_usr', volume: 'p9m-shop_system_usr' }))).message).toMatch(/still has its system folders as before 0\.26/)
+      expect(f.calls.filter(c => c.args[0] === 'run' && !isRestic(c.args, 'ls'))).toEqual([])
+    })
+
+    it("of a sandbox made since 0.26: the upper folder in the sandbox's own volume, by its subpath, for both", async () => {
+      const file = path.join(sandboxesDir(), 'a@b.c', 'p9m-shop', 'docker-compose.yml')
+      fs.writeFileSync(file, 'volumes: { system: { labels: { p9m.system: p9m } } }\n')
+      try {
+        const f = fake(args => OVERLAY(args) ?? (isRestic(args, 'ls') ? { stdout: node('/data/system_usr') } : backedUp(args)))
+        const r = restic(cfg(), f.exec), own = 'type=volume,src=p9m-shop_system,dst=/data/system_usr'
+        await r.backup(backupOf({ volumes: ['p9m-shop_system_usr'] }))
+        expect(values(runOf(f.calls, 'backup').args, '--mount')).toEqual([`${own},readonly,volume-nocopy,volume-subpath=usr/upper`, CONFIG])
+        f.calls.length = 0
+        await r.restoreVolume({ snapshot: ID, suffix: 'system_usr', volume: 'p9m-shop_system_usr' })
+        const runs = f.calls.filter(c => c.args[0] === 'run' && !isRestic(c.args, 'ls'))
+        expect(runs).toHaveLength(3)
+        expect(command(runs[1].args).slice(0, 3)).toEqual(['restore', ID, '--target']); expect(values(runs[1].args, '--cap-add')).toEqual(['SYS_ADMIN'])
+        for (const { args } of runs) expect(values(args, '--mount').filter(m => m.includes('/data/'))).toEqual([`${own},volume-nocopy,volume-subpath=usr/upper`])
+      } finally { fs.rmSync(file) }
     })
 
     it("goes no further when Docker's answer does not tell what each volume is", async () => {

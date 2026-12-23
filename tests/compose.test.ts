@@ -158,8 +158,8 @@ describe('docker-compose.yml', () => {
       // Sablier does not reopen its event stream by itself: recreated with the filter, it would no longer hear a stop
       expect((services.sablier.depends_on?.['docker-filter'] as { restart?: boolean }).restart).toBe(true)
     })
-    it("only the executor gets Purgatorium's filter socket, read-only, pointed at by DOCKER_HOST; it starts after the filter is healthy", () => {
-      expect(mounting('docker_filter_executor:')).toEqual(['docker-filter', 'p9m-executor'])
+    it("only the executor and the one-shot that asks Docker's version get Purgatorium's filter socket, read-only, pointed at by DOCKER_HOST; it starts after the filter is healthy", () => {
+      expect(mounting('docker_filter_executor:')).toEqual(['docker-filter', 'p9m-engine', 'p9m-executor'])
       expect(services['docker-filter'].volumes).toContain('docker_filter_executor:/run/docker-filter/executor')
       expect(services['p9m-executor'].volumes).toContain('docker_filter_executor:/run/docker-filter:ro')
       expect(services['p9m-executor'].environment?.DOCKER_HOST).toBe('unix:///run/docker-filter/docker.sock')
@@ -167,6 +167,21 @@ describe('docker-compose.yml', () => {
       const volumes = Object.keys((compose as unknown as { volumes: Record<string, unknown> }).volumes)
       expect(volumes).toEqual(expect.arrayContaining(['docker_filter_executor', 'p9m_executor']))
       expect(volumes).not.toContain('docker_filter_p9m')
+    })
+    it("Docker's version is asked before the lists move and before the executor starts, by a one-shot that has nothing but the filter's socket", () => {
+      const once = services['p9m-engine']
+      expect([once.image, once.entrypoint]).toEqual([services.p9m.image, ['node_modules/.bin/tsx', 'services/executor/askEngine.ts']])
+      expect(once.volumes).toEqual(['docker_filter_executor:/run/docker-filter:ro'])
+      expect(once.environment).toEqual({ DOCKER_HOST: 'unix:///run/docker-filter/docker.sock' })
+      expect([once.network_mode, once.read_only, once.restart, once.cap_drop, once.security_opt, once.tmpfs]).toEqual(['none', true, 'no', ['ALL'], ['no-new-privileges:true'], ['/tmp']])
+      expect(once.depends_on).toEqual({ 'docker-filter': { condition: 'service_healthy' } })
+      const after = (n: string): string[] => Object.keys(services[n].depends_on ?? {}).flatMap(d => [d, ...after(d)])
+      for (const n of ['p9m-login-data', 'p9m-login', 'p9m-web-data', 'p9m-executor', 'p9m']) expect(after(n), n).toContain('p9m-engine')
+      const done = { condition: 'service_completed_successfully' }
+      expect(services['p9m-login-data'].depends_on).toEqual({ 'p9m-executor-data': done, 'p9m-engine': done })
+      expect(services['p9m-executor-data'].depends_on).toBeUndefined()
+      // On an old Docker they come up again all the same; the apps answer once the web, which says who may open them, does
+      for (const n of ['docker-filter', 'p9m-init', 'traefik', 'sablier']) expect(after(n), n).not.toContain('p9m-engine')
     })
     it('the filter sees the sandboxes folder read-only (whose a container is, and no symlink in a bind), and no other folder of the host', () => {
       expect(services['docker-filter'].volumes).toEqual(['/var/run/docker.sock:/var/run/docker.sock',
@@ -440,6 +455,7 @@ describe('docker-compose.yml', () => {
       expect(once.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/login/moveData.ts'])
       expect(once.volumes).toEqual(['./data:/app/data', ...lg.volumes!.slice(1)])
       expect(once.environment).toEqual({ P9M_COMPOSE: '0.26', WEB_USER: '${WEB_USER:-}' })
+      expect(Object.keys((once as { depends_on?: object }).depends_on ?? {})).toEqual(['p9m-executor-data', 'p9m-engine'])
       expect([once.network_mode, once.read_only, once.restart, once.user, once.tmpfs]).toEqual(['none', true, 'no', undefined, ['/tmp']])
       // SETUID, SETGID: it tries the folder as p9m-login's user, where that cannot be told by its owner (services/login/data.ts)
       expect([once.cap_drop, once.cap_add, once.security_opt]).toEqual([['ALL'], ['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'SETUID', 'SETGID'], ['no-new-privileges:true']])

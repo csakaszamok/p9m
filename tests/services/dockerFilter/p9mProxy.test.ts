@@ -25,7 +25,9 @@ afterEach(async () => { for (const c of cleanups.splice(0).reverse()) await c() 
 
 const ID = (c: string) => c.repeat(64 / c.length)
 const SANDBOX = { 'com.docker.compose.project': 'p9m-abc', 'com.docker.compose.project.working_dir': '/opt/sandboxes/admin/p9m-abc' }
-const CONTAINERS: Record<string, { Id: string; Config: { Image?: string; Labels: Record<string, string> }; HostConfig?: { Runtime: string; Privileged?: boolean } }> = {
+const BASE = `p9m_base_sha256.${'a'.repeat(64)}.165536.165536`
+const holding = (id: string, base: string) => ({ Id: ID(id), Config: { Labels: { 'p9m.helper': 'holder', 'p9m.holds': 'p9m-abc' } }, Mounts: [{ Type: 'volume', Name: 'p9m-abc_system' }, { Type: 'volume', Name: base }] })
+const CONTAINERS: Record<string, { Mounts?: unknown[]; Id: string; Config: { Image?: string; Labels: Record<string, string> }; HostConfig?: { Runtime: string; Privileged?: boolean } }> = {
   'p9m-abc': { Id: ID('a'), Config: { Labels: { ...SANDBOX, 'com.docker.compose.service': 'sandbox' } }, HostConfig: { Runtime: 'sysbox-runc' } },
   // A qemu sandbox's, and one of the removed dind runtime
   'p9m-abc-vm': { Id: ID('06'), Config: { Labels: { ...SANDBOX, 'com.docker.compose.service': 'sandbox' } }, HostConfig: { Runtime: 'runc', Privileged: false } },
@@ -49,6 +51,9 @@ const CONTAINERS: Record<string, { Id: string; Config: { Image?: string; Labels:
   'p9m-traefik-1': { Id: ID('c'), Config: { Labels: { 'com.docker.compose.project': 'p9m', 'com.docker.compose.service': 'traefik' } } },
   'p9m-registry-1': { Id: ID('d'), Config: { Labels: { 'com.docker.compose.project': 'p9m', 'com.docker.compose.service': 'registry' } } },
   [ID('d')]: { Id: ID('d'), Config: { Labels: { 'com.docker.compose.project': 'p9m', 'com.docker.compose.service': 'registry' } } },
+  'p9m-abc-holder': holding('c1', BASE),
+  // Another Purgatorium's on the same Docker
+  'p9m-other-holder': holding('c2', BASE.replace('p9m_', 'p9m2_')),
   'p9m-restic-1': { Id: ID('e'), Config: { Labels: { 'p9m.helper': 'restic' } } },
 }
 const EXECS: Record<string, unknown> = {
@@ -117,7 +122,6 @@ function fakeHost(): Host {
     ownProject: async () => 'p9m',
     sandboxPrefix: 'p9m-', ownHosts: [], sandboxesDir: '/opt/sandboxes',
     hostSandboxesDir: async () => '/srv/p9m/opt/sandboxes',
-    sandboxPath: () => 'ok',
     mountRoots: [],
     ownFolders: async () => [],
     backupFolder: null,
@@ -132,6 +136,8 @@ function fakeHost(): Host {
     isSandboxProject: async p => p === 'p9m-abc',
     volume: async name => (name === 'p9m-abc_data' ? { labels: { 'com.docker.compose.project': 'p9m-abc' } } : null),
     volumeUsers: async () => [],
+    overlayOn: async () => false,
+    ownVolumeProblem: async () => null,
     network: async name => {
       if (name === 'p9m-abc_default') return { id: ID('9'), name, labels: { 'com.docker.compose.project': 'p9m-abc' } }
       if (name === 'traefik-net') return { id: ID('8'), name, labels: { 'com.docker.compose.project': 'p9m' } }
@@ -220,6 +226,19 @@ describe('p9m socket: whose container, volume, network', () => {
     const f = await filter(docker)
     expect((await call(f.at, 'DELETE', '/containers/p9m-restic-1?force=1')).status).toBe(200)
     expect(docker.seen.map(s => `${s.method} ${s.url}`)).toEqual([`DELETE /containers/${ID('e')}?force=1`])
+  })
+
+  it('a holder: looked at and removed, nothing else; not another Purgatorium\'s', async () => {
+    const docker = await fakeDocker()
+    const f = await filter(docker)
+    expect((await call(f.at, 'GET', '/containers/p9m-abc-holder/json')).status).toBe(200)
+    expect((await call(f.at, 'DELETE', '/containers/p9m-abc-holder?force=1')).status).toBe(200)
+    docker.seen.length = 0
+    for (const [method, url, body] of [
+      ['POST', '/containers/p9m-abc-holder/start'], ['POST', '/containers/p9m-abc-holder/exec', { Cmd: ['sh'] }], ['POST', '/containers/p9m-abc-holder/attach'], ['POST', '/containers/p9m-abc-holder/kill'], ['POST', '/containers/p9m-abc-holder/rename?name=x'],
+      ['GET', '/containers/p9m-other-holder/json'], ['DELETE', '/containers/p9m-other-holder?force=1'],
+    ] as [string, string, object?][]) expect((await call(f.at, method, url, body)).status, `${method} ${url}`).toBe(403)
+    expect(docker.seen).toEqual([])
   })
 
   it('a foreign container is not touched, read or run in', async () => {
@@ -808,7 +827,8 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
       }
       if (url.pathname === '/info' && infoFails) return json(500, { message: 'x' })
       if (url.pathname === '/info') return json(200, { DockerRootDir: '/var/lib/docker', Runtimes: { runc: { path: 'runc' }, 'sysbox-runc': { path: '/opt/sysbox/sysbox-runc' }, kata: { runtimeType: 'io.containerd.kata.v2' } } })
-      if (url.pathname === '/volumes/there') return json(200, { Name: 'there', Labels: { a: 'b' } })
+      if (url.pathname === '/volumes/there') return json(200, { Name: 'there', Labels: { a: 'b' }, Driver: 'local', Mountpoint: '/data/docker/volumes/there/_data' })
+      if (url.pathname === '/volumes') return json(200, { Volumes: [{ Name: 'a', Options: null }, { Name: 'b', Options: { type: 'overlay', o: 'lowerdir=/data/docker/volumes/base/_data/etc,upperdir=/x,workdir=/y' } }] })
       if (url.pathname === '/networks/there') return json(200, { Id: 'nid', Name: 'there', Labels: null })
       return json(404, { message: 'no such thing' })
     })
@@ -846,7 +866,9 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
     expect(await host.backupSshDir()).toBe('/srv/p9m/backup/ssh')
     expect(await host.runtimeBinaries()).toEqual(['/opt/sysbox/sysbox-runc', '/usr/bin/sysbox-runc', '/usr/bin/containerd-shim-kata-v2', '/usr/local/bin/containerd-shim-kata-v2'])
     expect(host.subnetPool).toBe('10.213.0.0/16')
-    expect(await host.volume('there')).toEqual({ labels: { a: 'b' }, options: null })
+    expect(await host.volume('there')).toEqual({ labels: { a: 'b' }, options: null, driver: 'local', mountpoint: '/data/docker/volumes/there/_data' })
+    expect(await host.overlayOn('/data/docker/volumes/base/_data')).toBe(true)
+    expect(await host.overlayOn('/data/docker/volumes/other/_data')).toBe(false)
     expect(await host.volume('missing')).toBeNull()
     expect(await host.network('there')).toEqual({ id: 'nid', name: 'there', labels: {} })
     expect(await host.network('missing')).toBeNull()
@@ -1038,25 +1060,6 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
     await expect(host.isSandboxProject('p9m-abc')).rejects.toThrow('cannot list containers')
     fail = false
     expect(await host.isSandboxProject('p9m-abc')).toBe(true)
-  })
-
-  it.skipIf(WIN)('a path in the sandboxes folder: fine when real or not there yet, refused through a symlink (also a dangling one)', async () => {
-    const dir = folder()
-    const host = dockerHost({ upstream: await hostDocker(), env: {}, sandboxesMount: dir, self: () => 'self' })
-    const sandbox = path.join(dir, 'admin', 'p9m-abc')
-    fs.mkdirSync(path.join(sandbox, 'inner'))
-    fs.symlinkSync('/etc', path.join(sandbox, 'live'))
-    fs.symlinkSync('/nowhere-yet', path.join(sandbox, 'dangling'))
-    fs.symlinkSync('/etc', path.join(dir, 'admin', 'linked-sandbox'))
-    const at = (rel: string) => host.sandboxPath(`/host/sandboxes/${rel}`, '/host/sandboxes')
-    expect(at('admin/p9m-abc')).toBe('ok')
-    expect(at('admin/p9m-abc/inner')).toBe('ok')
-    expect(at('admin/p9m-abc/not-yet/deeper')).toBe('ok')
-    expect(at('admin/p9m-abc/live')).toBe('symlink')
-    expect(at('admin/p9m-abc/live/hostname')).toBe('symlink')
-    expect(at('admin/p9m-abc/dangling')).toBe('symlink')
-    expect(at('admin/p9m-abc/dangling/x')).toBe('symlink')
-    expect(at('admin/linked-sandbox/x')).toBe('symlink')
   })
 
   it('HOST_MOUNT_ROOTS without "/", BACKUP_REPOSITORY when a folder', () => {

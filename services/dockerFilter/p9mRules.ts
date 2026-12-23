@@ -11,10 +11,16 @@
  */
 import { DROPPED_READ, EGRESS_IMAGE, gatewayCommand } from '../egress/image'
 import { CLONE_IMAGE, helperImageAllowed, OWN_IMAGE_KINDS, pullAllowed, RESTIC_IMAGE, sandboxImageAllowed, type RuntimeService } from './images'
-import { hostPath, ownFolderHit, wayBelow, type OwnFolder } from './ownFolders'
+import { hostPath, ownFolderHit, rootsBeside, wayBelow, type OwnFolder } from './ownFolders'
 import { isEmpty, isObj, PROJECT, Refused, SERVICE, type Labels, type Obj } from './refused'
 import { ALIAS_RULE, checkRoutingLabels, checkTraefikEndpoint, traefikAliases } from './sandboxLabels'
 import { checkSandboxShape } from './sandboxShape'
+import { backupMountProblem, HOST_FOLDER_RULE, hostFolderOf, OLD_SYSTEM_RULE, oldSystemOf, subpathProblem } from './subpaths'
+import {
+  BASE_USED_RULE, folderOf as volumeFolderOf, HOLDER, HOLDER_RULE, holderMountsProblem, holderName, HOLDS, mayBeSystem, NO_NETWORK, overlayProblem, SYSTEM_HELPERS, SYSTEM_NAME_RULE, SYSTEM_RULE, systemMountProblem,
+  systemVolumeOf, type SystemVolume, type Volume,
+} from './systemVolumes'
+import { BASE_LABEL, baseKeyOf, hostRootVolume, isBaseName, isOwnVolume, sandboxesVolume, SYSTEM_LABEL, systemVolume } from './volumeNames'
 import { isHelperCommand, isHelperEnv, isHelperTarget, REPOSITORY_FOLDER, RUNTIME_TARGETS, SSH_TARGET } from '../helperCommands'
 
 export { CLONE_IMAGE, DROPPED_READ, gatewayCommand, hostPath, Refused, RESTIC_IMAGE, type Labels }
@@ -29,8 +35,6 @@ export interface Host {
   sandboxesDir: string
   /** The host's path of opt/sandboxes; null when it cannot be told (no bind from it passes then). */
   hostSandboxesDir(): Promise<string | null>
-  /** 'ok': inside opt/sandboxes with no symlink on the way (a part that does not exist yet is fine, unless mustExist). */
-  sandboxPath(hostPath: string, hostSandboxesDir: string, mustExist?: boolean): 'ok' | 'symlink' | 'unreadable' | 'missing'
   /** Purgatorium's own addresses (services/uiHost.ts), which no sandbox's router may take. */
   ownHosts: string[]
   /** HOST_MOUNT_ROOTS, cleaned; never "/". */
@@ -59,12 +63,19 @@ export interface Host {
   projectImages(project: string): Promise<string[]>
   /** A compose project that is a sandbox of this Purgatorium: not the own stack, no foreign container in it. */
   isSandboxProject(project: string): Promise<boolean>
-  /** A volume's labels, and its driver's options (null: none). */
-  volume(name: string): Promise<{ labels: Labels; options?: Record<string, unknown> | null } | null>
+  /** A volume as Docker describes it now; its driver's options null: none. */
+  volume(name: string): Promise<Volume | null>
+  /** Whether some overlay volume names a folder below this one of the host. */
+  overlayOn(folder: string): Promise<boolean>
   /** Every container, running or not, that mounts this volume: its labels and its image as Docker lists it. */
   volumeUsers(name: string): Promise<{ labels: Labels; image: unknown }[]>
+  /** A look at one of the filter's own volumes (ownVolumes.ts): the rule a container that mounts it now would break; null: it is as it should be. */
+  ownVolumeProblem(name: string): Promise<string | null>
   network(nameOrId: string): Promise<{ id: string; name: string; labels: Labels } | null>
 }
+
+/** Host.ownVolumeProblem for one create: each volume is looked at once, however many mounts name it */
+type OwnVolumeLook = Host['ownVolumeProblem']
 
 export const RESTIC_CACHE = 'p9m-restic-cache'
 export const TRAEFIK_NET = 'traefik-net'
@@ -83,7 +94,7 @@ export const STACK_NAMES: readonly string[] = [
 const WORKING_DIR = 'com.docker.compose.project.working_dir'
 const HELPER = 'p9m.helper'
 /** The helpers that may have SYS_ADMIN, each on its own image, and only with the seccomp profile of Host.sysAdminProfile */
-const SYS_ADMIN_HELPERS: Record<string, string> = { restic: RESTIC_IMAGE, clone: CLONE_IMAGE }
+const SYS_ADMIN_HELPERS: Record<string, string> = { restic: RESTIC_IMAGE, clone: CLONE_IMAGE, 'system-move': CLONE_IMAGE }
 
 const inside = (p: string, dir: string) => p.startsWith(`${dir}/`)
 const atOrInside = (p: string, dir: string) => p === dir || inside(p, dir)
@@ -97,7 +108,7 @@ export function parseBind(bind: unknown): { source: string; target: string; opti
 }
 
 /** The source of a bind is a path of the host, else a volume's name */
-const isPath = (source: string) => /^([A-Za-z]:)?[\\/]/.test(source)
+export const isPath = (source: string) => /^([A-Za-z]:)?[\\/]/.test(source)
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Whose is it
@@ -147,7 +158,11 @@ const ANONYMOUS = /^[0-9a-f]{64}$/
 
 export async function volumeIsOurs(name: string, labels: Labels, host: Host): Promise<boolean> {
   if (name === RESTIC_CACHE) return true
+  // The filter's own, whatever its labels say
+  if (isOwnVolume(name, await host.ownProject())) return false
   if (labels[PROJECT] !== undefined) return host.isSandboxProject(labels[PROJECT])
+  // Looked at and removed; who mounts it is systemVolumes.ts's to say
+  if (systemVolumeOf(name, labels, await host.ownProject())?.kind === 'base') return true
   // An anonymous volume has no label saying whose it is, and any image with a VOLUME line makes one, for anyone on the
   // host: ours is one that containers of ours hold, and nobody else's (compose names it when it recreates a container,
   // while the old container is still there). One the egress gateway holds is no one else's to mount: whoever wrote in
@@ -219,6 +234,7 @@ const RESTIC_NAME = /^p9m-restic-[0-9a-f]{12}$/
 /** names: every `name` of the create's query. A helper has none, or restic's: Docker makes one up. */
 export function mayCreateAs(labels: Labels, names: string[]): boolean {
   if (labels[PROJECT] !== undefined) return names.length === 1 && mayRename(labels, names[0])
+  if (labels[HELPER] === HOLDER) return labels[HOLDS] !== undefined && names.length === 1 && names[0] === holderName(labels[HOLDS])
   return names.length === 0 || (names.length === 1 && labels[HELPER] === 'restic' && RESTIC_NAME.test(names[0]))
 }
 
@@ -384,12 +400,12 @@ const endpoints = (host: Host, labels: Labels, gateway: boolean): Field => async
 
 /**
  * The egress gateway, a closed shape: what compose sends for exactly its service (cap_drop ALL; cap_add NET_ADMIN,
- * SETUID, SETGID; read_only; no-new-privileges; the two sysctls; its envoy.yaml bound read-only; its four addresses;
+ * SETUID, SETGID; read_only; no-new-privileges; the two sysctls; its envoy.yaml mounted read-only; its four addresses;
  * restart unless-stopped; its sandbox's network and egress-net). Every other field is left out when empty and refused
  * when it holds anything: no command, user, health check, stdin, volume, tmpfs or host name of Purgatorium's choosing
  * runs or lands beside the gateway's rights.
  */
-async function checkGatewayCreate(body: Obj, labels: Labels, host: Host): Promise<Obj> {
+async function checkGatewayCreate(body: Obj, labels: Labels, host: Host, look: OwnVolumeLook): Promise<Obj> {
   const kept = await read(body, {
     Image: plain, Labels: texts, AttachStdout: oneOf(true), AttachStderr: oneOf(true),
     // BASH_ENV or LD_PRELOAD would run a file of Purgatorium's with the gateway's rights
@@ -400,18 +416,15 @@ async function checkGatewayCreate(body: Obj, labels: Labels, host: Host): Promis
       return v
     },
     HostConfig: object({
-      // Its own sandbox's envoy.yaml, and nothing over its files: the working directory compose writes must be its
-      // project's own sandbox directory (<sandboxes>/<owner>/<project>), so the file is that project's
-      Binds: async (v, at) => {
+      // Its own sandbox's envoy.yaml as a subpath, and nothing over its files: the working directory compose writes must be
+      // its project's own sandbox directory (<sandboxes>/<owner>/<project>), so the file is that project's
+      Mounts: async (v, at) => {
         if (isEmpty(v)) return undefined
-        const sandboxes = await host.hostSandboxesDir()
-        const folder = ownFolder(labels, host)
-        // Never in the older layout: a gateway is newer than that
-        const own = sandboxes && folder?.includes('/') ? `${sandboxes}/${folder}/envoy.yaml` : null
-        const bind = Array.isArray(v) && v.length === 1 ? parseBind(v[0]) : null
-        if (!sandboxes || !own || !bind || hostPath(bind.source) !== own || bind.target !== GATEWAY_FILE || bind.options.join() !== 'ro') throw new Refused('gateway', at)
-        noLink(own, sandboxes, host, at)
-        return v
+        if (!Array.isArray(v) || v.length !== 1) throw new Refused('gateway', at)
+        const mount = await read(v[0], MOUNT, `${at}[0]`)
+        await allowedSubpath(mount, 'egress', labels, host, `${at}[0]`, look)
+        if (mount.Target !== GATEWAY_FILE) throw new Refused('gateway', `${at}[0]`)
+        return [mount]
       },
       NetworkMode: async (v, at) => { await allowedNetwork(v, host, at, false, labels, true); return v },
       RestartPolicy: (v, at) => {
@@ -439,7 +452,7 @@ async function checkGatewayCreate(body: Obj, labels: Labels, host: Host): Promis
   // What its shape needs, there and not only allowed
   if (kept.Env === undefined) throw new Refused('gateway', 'Env')
   const hc = isObj(kept.HostConfig) ? kept.HostConfig : {}
-  for (const key of ['Binds', 'NetworkMode', 'RestartPolicy', 'CapAdd', 'CapDrop', 'SecurityOpt', 'ReadonlyRootfs', 'Sysctls']) {
+  for (const key of ['Mounts', 'NetworkMode', 'RestartPolicy', 'CapAdd', 'CapDrop', 'SecurityOpt', 'ReadonlyRootfs', 'Sysctls']) {
     if (hc[key] === undefined) throw new Refused(key === 'CapAdd' ? 'capability' : 'gateway', `HostConfig.${key}`)
   }
   const net = isObj(kept.NetworkingConfig) && isObj(kept.NetworkingConfig.EndpointsConfig) ? kept.NetworkingConfig.EndpointsConfig : {}
@@ -448,35 +461,113 @@ async function checkGatewayCreate(body: Obj, labels: Labels, host: Host): Promis
   return kept
 }
 
-async function allowedVolume(name: string, host: Host, at: string): Promise<void> {
+/** One of HostConfig.Mounts. A volume's driver and labels are not among it: with them Docker would make one on the way */
+const MOUNT: Spec = {
+  Type: oneOf('bind', 'volume', 'tmpfs'), Source: plain, Target: plain, ReadOnly: plain, TmpfsOptions: object({ SizeBytes: plain, Mode: plain }),
+  BindOptions: object({ Propagation: oneOf('rprivate'), CreateMountpoint: plain, NonRecursive: plain }),
+  VolumeOptions: object({ NoCopy: plain, Subpath: plain }),
+}
+
+/** A mount, read already, of a file of the project's own folder */
+async function allowedSubpath(mount: Obj, service: string, labels: Labels, host: Host, at: string, look: OwnVolumeLook): Promise<void> {
+  const volume = sandboxesVolume(await host.ownProject())
+  const problem = subpathProblem(mount, { own: ownFolder(labels, host) ?? '', service, volume }) ?? await look(volume)
+  if (problem) throw new Refused(problem, at)
+}
+
+/** What system-move reads: the folder `system` of a sandbox made before 0.26 */
+async function allowedOldFolder(mount: Obj, host: Host, at: string, look: OwnVolumeLook): Promise<void> {
+  const volume = sandboxesVolume(await host.ownProject())
+  const problem = oldSystemOf(mount, volume) === null ? OLD_SYSTEM_RULE : await look(volume)
+  if (problem) throw new Refused(problem, at)
+}
+
+/** A backup's mount, read already, of a sandbox's folder. before: its other mounts of that volume */
+async function allowedBackupFolder(mount: Obj, before: Obj[], host: Host, at: string, look: OwnVolumeLook): Promise<void> {
+  const volume = sandboxesVolume(await host.ownProject())
+  const problem = backupMountProblem(mount, { volume, before }) ?? await look(volume)
+  if (problem) throw new Refused(problem, at)
+}
+
+/** A mount, read already, of the volume of a mount root: the admin's host folder */
+async function allowedHostFolder(mount: Obj, helper: string | null, host: Host, at: string, look: OwnVolumeLook): Promise<void> {
+  const name = String(mount.Source), stack = await host.ownProject()
+  const taken = await rootsTaken(host)
+  if (host.mountRoots.some(r => hostRootVolume(stack, r) === name && !taken.includes(r))) throw new Refused(ROOT_RULE, at)
+  // Of no root of now: what the look says of it tells the admin more
+  const looked = await look(name)
+  if (looked) throw new Refused(looked, at)
+  const folder = hostFolderOf(mount, { stack, roots: taken })
+  if ('problem' in folder) throw new Refused(folder.problem, at)
+  if ((helper !== null && mount.ReadOnly !== true) || DOCKER_SOCKET.test(folder.path) || !await mayMountHost(folder.path, host, at)) throw new Refused(HOST_FOLDER_RULE, at)
+}
+
+async function allowedVolume(name: string, host: Host, at: string, look: OwnVolumeLook): Promise<void> {
   if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(name)) throw new Refused('volume', at)
+  // Whole, it is every sandbox's files, or a whole folder of the host
+  if (isOwnVolume(name, await host.ownProject())) throw new Refused(await look(name) ?? 'volume', at)
+  // By its name alone (mayBeSystem)
+  if (mayBeSystem(name)) throw new Refused(SYSTEM_RULE, at)
   const volume = await host.volume(name)
   // One that Docker would make on the way: only the backup cache
   if (!volume) { if (name !== RESTIC_CACHE) throw new Refused('volume', at); return }
   if (!await volumeIsOurs(name, volume.labels, host)) throw new Refused('volume', at)
-  // An overlay's folders are looked up again at every mount: checked again at every container made on it (a folder
-  // swapped for a symlink since the volume was made would be followed)
+  // An overlay's options are checked again at every container made on it: an earlier release may have made the volume
   if (volume.options && Object.keys(volume.options).length) await overlayOptions(volume.options, name, volume.labels[PROJECT] ?? '', host, at)
+}
+
+/** Which of the volumes behind the system folders a mount names, with its folder on the host; null: none of them */
+async function systemMounted(source: unknown, host: Host): Promise<{ volume: SystemVolume; folder: string | null } | null> {
+  const stack = await host.ownProject()
+  if (typeof source !== 'string' || !mayBeSystem(source)) return null
+  const found = await host.volume(source)
+  const volume = found && systemVolumeOf(source, found.labels, stack)
+  return volume && { volume, folder: volumeFolderOf(found) }
+}
+
+/** Whether it is one of them, and this helper may mount it so. Throws when it may not */
+async function allowedSystemVolume(mount: Obj, helper: string, host: Host, at: string): Promise<boolean> {
+  const found = await systemMounted(mount.Source, host)
+  if (!found) return false
+  const { volume, folder } = found
+  // One with options is some other folder of the host
+  const problem = folder === null || (volume.kind === 'system' && !await host.isSandboxProject(volume.project)) ? SYSTEM_RULE : systemMountProblem(mount, helper, volume)
+  if (problem) throw new Refused(problem, at)
+  if (volume.kind === 'base' && mount.ReadOnly !== true && await host.overlayOn(folder!)) throw new Refused(BASE_USED_RULE, at)
+  return true
+}
+
+/** The holder (systemVolumes.ts), a closed shape as the gateway's: what `docker create` sends for exactly this container */
+async function checkHolderCreate(body: Obj, labels: Labels, host: Host): Promise<Obj> {
+  const project = labels[HOLDS]
+  if (Object.keys(labels).sort().join() !== [HELPER, HOLDS].sort().join() || !await host.isSandboxProject(project)) throw new Refused(HOLDER_RULE, 'Labels')
+  const only = (...allowed: unknown[]): Field => (v, at) => { if (!isEmpty(v) && !allowed.includes(v)) throw new Refused(HOLDER_RULE, at); return isEmpty(v) ? undefined : v }
+  const kept = await read(body, {
+    Image: plain, Labels: texts, Env: plain, Cmd: plain, Entrypoint: plain, AttachStdout: only(true), AttachStderr: only(true),
+    HostConfig: object({
+      Mounts: listOf(MOUNT), NetworkMode: only('none'), CapDrop: exactly(['ALL'], capName, HOLDER_RULE), RestartPolicy: object({ Name: only('no') }),
+      LogConfig: object({ Type: oneOf('json-file', 'local', 'none'), Config: texts }), MemorySwappiness: only(-1),
+      ConsoleSize: (v, at) => { if (!Array.isArray(v) ? !isEmpty(v) : v.some(n => typeof n !== 'number')) throw new Refused(HOLDER_RULE, at); return undefined },
+    }),
+    NetworkingConfig: object({ EndpointsConfig: object({ none: object({}) }) }),
+  }, '')
+  const hc = isObj(kept.HostConfig) ? kept.HostConfig : {}
+  for (const key of ['NetworkMode', 'CapDrop']) if (hc[key] === undefined) throw new Refused(HOLDER_RULE, `HostConfig.${key}`)
+  const mounts = Array.isArray(hc.Mounts) ? hc.Mounts as Obj[] : []
+  const volumes: (SystemVolume | null)[] = []
+  for (const m of mounts) { const found = await systemMounted(m.Source, host); volumes.push(found?.folder ? found.volume : null) }
+  const problem = holderMountsProblem(mounts, volumes, project)
+  if (problem) throw new Refused(problem, 'HostConfig.Mounts')
+  checkHelper(HOLDER, kept)
+  await allowedImage(kept.Image, HOLDER, labels, host)
+  return kept
 }
 
 const DOCKER_SOCKET = /(^|\/)docker\.sock$/
 /** The host's id ranges, for the base of a sysbox-vm sandbox's system folders (services/executor/systemBase.ts) */
 const SUBID_FILES: Record<string, string> = { '/subuid': '/etc/subuid', '/subgid': '/etc/subgid' }
 
-/** What a sandbox's containers mount of their folder, and whether read-only */
-export const SANDBOX_BINDS: Record<string, 'ro' | 'rw'> = {
-  'certs/server': 'ro', 'instance-name': 'ro', authorized_keys: 'ro', inner: 'ro', 'daemon.json': 'ro',
-  'frps.toml': 'ro', Corefile: 'ro', ports: 'ro', 'ssh-host-keys': 'rw',
-}
-/**
- * What a sandbox made before 0.12.22 mounts writable, and where, until services/mountMigration.ts has moved it: it may
- * be started, or moved by the migrations that run first, before that.
- */
-const OLD_SANDBOX_BINDS: Record<string, string> = { certs: '/certs', inner: '/inner' }
 const has = (o: object, key: string) => Object.prototype.hasOwnProperty.call(o, key)
-
-/** Whose container a bind is for, and where in it */
-type BindFor = ({ kind: 'sandbox'; labels: Labels } | { kind: 'helper'; helper: string }) & { target: unknown }
 
 /**
  * A project's own folder below the sandboxes folder, by the working directory compose writes: <owner>/<project>, or
@@ -491,43 +582,28 @@ function ownFolder(labels: Labels, host: Host): string | null {
 /** What a sandbox's owner or the admin reads when its container cannot be made: what to do is in it */
 export const OWN_FOLDER_RULE = "a host folder with Purgatorium's or Docker's own files, unmount it on the sandbox's Resources tab"
 
+/** The form of a compose file from before 0.26 */
+export const OLD_BIND_RULE = 'a path of the host instead of a subpath, restart the sandbox in the console to have it made anew'
+
+export const ROOT_RULE = "a host folder whose entry in HOST_MOUNT_ROOTS also holds Purgatorium's or Docker's own files, name the folders themselves there, for example /srv/shared"
+const rootsTaken = async (host: Host): Promise<string[]> => (host.mountRoots.length ? rootsBeside(host.mountRoots, await host.ownFolders()).roots : [])
+
 /** The admin's host mounts (services/hostMounts.ts): at or under a root, but never Purgatorium's own folders */
 async function mayMountHost(p: string, host: Host, at: string): Promise<boolean> {
   if (!host.mountRoots.some(root => atOrInside(p, root)) || await host.hostSandboxesDir() === null) return false
   if (ownFolderHit(p, await host.ownFolders())) throw new Refused(OWN_FOLDER_RULE, at)
+  if (!(await rootsTaken(host)).some(root => atOrInside(p, root))) throw new Refused(ROOT_RULE, at)
   return true
 }
 
-/** below: the path under the sandboxes folder; null: it is not there */
-async function sandboxMayBind(labels: Labels, p: string, below: string | null, readOnly: boolean, target: unknown, host: Host, at: string): Promise<boolean> {
-  if (below === null) return mayMountHost(p, host, at)
-  const own = ownFolder(labels, host)
-  if (own === null || !inside(below, own)) return false
-  const name = below.slice(own.length + 1)
-  if (has(SANDBOX_BINDS, name) && (readOnly || SANDBOX_BINDS[name] === 'rw')) return true
-  return labels[SERVICE] === 'sandbox' && has(OLD_SANDBOX_BINDS, name) && OLD_SANDBOX_BINDS[name] === target
-}
-
-/**
- * A sandbox's whole folder, and the upper folder of one of its system folders. With the owner's folder only, as
- * services/sandboxPaths.ts finds sandboxes: one name alone could be an owner's folder, with every sandbox in it.
- */
-const SANDBOX_FOLDER = /^[^/]+\/[\w-]+$/
-const UPPER_FOLDER = /^[^/]+\/[\w-]+\/system\/([a-z]{1,16})\/upper$/
-
-/** The host folders of each kind; one that is not here has none */
-async function helperMayBind(helper: string, p: string, below: string | null, readOnly: boolean, target: unknown, host: Host, at: string): Promise<boolean> {
-  const upper = below === null ? undefined : UPPER_FOLDER.exec(below)?.[1]
+/** The host folders of each kind, by their path; one that is not here has none. A sandbox's folder and those of HOST_MOUNT_ROOTS are subpaths */
+async function helperMayBind(helper: string, p: string, readOnly: boolean, target: unknown, host: Host): Promise<boolean> {
   switch (helper) {
     case 'restic':
       if (target === REPOSITORY_FOLDER) return host.backupFolder !== null && p === hostPath(host.backupFolder)
       // An ssh config may name programs: only the host's own, never a file Purgatorium can write
       if (target === SSH_TARGET) return readOnly && p === await host.backupSshDir()
-      if (target === '/data/_config') return readOnly && below !== null && SANDBOX_FOLDER.test(below)
-      return upper !== undefined && target === `/data/system_${upper}`
-    case 'disk-usage': return readOnly && upper !== undefined
-    case 'system-base': return below !== null && inside(below, BASES_DIR) && BASE_TMP.test(below.slice(BASES_DIR.length + 1))
-    case 'mount-options': return readOnly && below === null && mayMountHost(p, host, at)
+      return false
     // It is the program: only an installed runtime
     case 'kata-version': case 'sysbox-version': return readOnly && (await host.runtimeBinaries()).includes(p)
     case 'subid': return readOnly && typeof target === 'string' && has(SUBID_FILES, target) && SUBID_FILES[target] === p
@@ -535,22 +611,13 @@ async function helperMayBind(helper: string, p: string, below: string | null, re
   }
 }
 
-/** No symlink on the way: Docker would follow it */
-function noLink(p: string, sandboxes: string, host: Host, at: string): void {
-  const found = host.sandboxPath(p, sandboxes)
-  if (found !== 'ok') throw new Refused(found === 'symlink' ? 'bind through a symlink' : 'bind', at)
-}
-
-async function allowedBind(source: unknown, readOnly: boolean, host: Host, at: string, who: BindFor): Promise<void> {
+/** Of a sandbox's container none: its files and host folders are subpaths of volumes. helper: the kind, null for a sandbox */
+async function allowedBind(source: unknown, readOnly: boolean, host: Host, at: string, helper: string | null, target: unknown): Promise<void> {
   const p = hostPath(source)
   if (!p || DOCKER_SOCKET.test(p)) throw new Refused('bind', at)
   const sandboxes = await host.hostSandboxesDir()
-  const below = sandboxes && inside(p, sandboxes) ? p.slice(sandboxes.length + 1) : null
-  if (sandboxes && below !== null) noLink(p, sandboxes, host, at)
-  const may = who.kind === 'sandbox'
-    ? await sandboxMayBind(who.labels, p, below, readOnly, who.target, host, at)
-    : await helperMayBind(who.helper, p, below, readOnly, who.target, host, at)
-  if (!may) throw new Refused('bind', at)
+  if (helper === null) throw new Refused((sandboxes && inside(p, sandboxes)) || host.mountRoots.some(root => atOrInside(p, root)) ? OLD_BIND_RULE : 'bind', at)
+  if (!await helperMayBind(helper, p, readOnly, target, host)) throw new Refused('bind', at)
 }
 
 /** A list of words as Docker's CLI and API clients send it; none when not set. A single text is refused: ours send none */
@@ -572,6 +639,16 @@ function checkHelper(helper: string, body: Obj): void {
   if (!isHelperEnv(helper, entrypoint.length > 0, wordsOf(body.Env, 'Env'))) throw new Refused('helper', 'Env')
 
   const hc = isObj(body.HostConfig) ? body.HostConfig : {}
+  if (NO_NETWORK.includes(helper)) {
+    if (hc.NetworkMode !== 'none') throw new Refused('helper', 'HostConfig.NetworkMode')
+    const net = isObj(body.NetworkingConfig) && isObj(body.NetworkingConfig.EndpointsConfig) ? body.NetworkingConfig.EndpointsConfig : {}
+    if (Object.keys(net).some(n => n !== 'none')) throw new Refused('helper', 'NetworkingConfig.EndpointsConfig')
+  }
+  if (helper === 'system-move') {
+    // From a sandbox's folder into its own volume, never another's
+    const mounts = Array.isArray(hc.Mounts) ? hc.Mounts as Obj[] : [], from = mounts.map(m => oldSystemOf(m, String(m.Source))).filter(n => n !== null)
+    if (mounts.length !== 2 || from.length !== 1 || !mounts.some(m => m.Source === systemVolume(from[0]!) && m.Target === '/s')) throw new Refused(OLD_SYSTEM_RULE, 'HostConfig.Mounts')
+  }
   /** bind: a host folder or file is bound there, which helperMayBind allowed at this place */
   const target = (t: unknown, bind: boolean, at: string) => {
     if (typeof t !== 'string' || !isHelperTarget(helper, t)) throw new Refused('helper', at)
@@ -616,17 +693,23 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
   if (!isObj(body)) throw new Refused('shape', 'body')
   const { labels, helper } = await labelsOf(body.Labels, host)
   const hostConfig = isObj(body.HostConfig) ? body.HostConfig : {}
+  const looked = new Map<string, Promise<string | null>>()
+  const look: OwnVolumeLook = name => {
+    const problem = looked.get(name) ?? host.ownVolumeProblem(name)
+    looked.set(name, problem)
+    return problem
+  }
   const runtime = typeof hostConfig.Runtime === 'string' ? hostConfig.Runtime : ''
   const kata = runtime === 'kata'
   const image = body.Image
   if (isGateway(labels, image)) {
     checkRoutingLabels(labels, host.sandboxPrefix, host.ownHosts)
-    return checkGatewayCreate(body, labels, host)
+    return checkGatewayCreate(body, labels, host, look)
   }
+  if (helper === HOLDER) return checkHolderCreate(body, labels, host)
   const sysAdminHelper = helper !== null && SYS_ADMIN_HELPERS[helper] !== undefined && SYS_ADMIN_HELPERS[helper] === image
   const sysAdmin = sysAdminHelper && !isEmpty(hostConfig.CapAdd)
   let profiled = false
-  const bindFor = (target: unknown): BindFor => (helper === null ? { kind: 'sandbox', labels, target } : { kind: 'helper', helper, target })
 
   const hostSpec: Spec = {
     // Resources and behaviour: nothing here reaches outside the container
@@ -676,8 +759,9 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
         const where = `${at}[${i}]`
         const parsed = parseBind(bind)
         if (!parsed || parsed.options.some(o => o !== 'ro' && o !== 'rw')) throw new Refused('bind', where)
-        if (isPath(parsed.source)) await allowedBind(parsed.source, parsed.options.includes('ro'), host, where, bindFor(parsed.target))
-        else await allowedVolume(parsed.source, host, where)
+        if (helper !== null && SYSTEM_HELPERS.includes(helper)) throw new Refused(SYSTEM_RULE, where)
+        if (isPath(parsed.source)) await allowedBind(parsed.source, parsed.options.includes('ro'), host, where, helper, parsed.target)
+        else await allowedVolume(parsed.source, host, where, look)
       }
       return v
     },
@@ -688,15 +772,21 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
       for (const [i, mount] of v.entries()) {
         const where = `${at}[${i}]`
         if (!isObj(mount)) throw new Refused('shape', where)
-        const kept = await read(mount, {
-          Type: oneOf('bind', 'volume', 'tmpfs'), Source: plain, Target: plain, ReadOnly: plain, TmpfsOptions: object({ SizeBytes: plain, Mode: plain }),
-          BindOptions: object({ Propagation: oneOf('rprivate'), CreateMountpoint: plain, NonRecursive: plain }),
-          VolumeOptions: object({ NoCopy: plain }),
-        }, where)
-        if (kept.Type === 'bind') await allowedBind(kept.Source, kept.ReadOnly === true, host, `${where}.Source`, bindFor(kept.Target))
+        const kept = await read(mount, MOUNT, where)
+        if (helper !== null && kept.Type === 'volume' && await allowedSystemVolume(kept, helper, host, where)) { out.push(kept); continue }
+        if (helper === 'system-move' && kept.Source === sandboxesVolume(await host.ownProject())) { await allowedOldFolder(kept, host, where, look); out.push(kept); continue }
+        if (helper !== null && SYSTEM_HELPERS.includes(helper)) throw new Refused(SYSTEM_RULE, where)
+        if (kept.Type === 'bind') await allowedBind(kept.Source, kept.ReadOnly === true, host, `${where}.Source`, helper, kept.Target)
         else if (kept.Type === 'volume') {
           if (typeof kept.Source !== 'string' || !kept.Source) throw new Refused('volume', `${where}.Source`)
-          await allowedVolume(kept.Source, host, `${where}.Source`)
+          const stack = await host.ownProject()
+          // The sandbox itself, and the look at a folder before it is mounted (services/executor/settings.ts)
+          const ofRoot = kept.Source !== sandboxesVolume(stack) && isOwnVolume(kept.Source, stack) && (helper === null ? labels[SERVICE] === 'sandbox' : helper === 'mount-options')
+          if (ofRoot) await allowedHostFolder(kept, helper, host, where, look)
+          else if (helper === null && kept.Source === sandboxesVolume(stack)) await allowedSubpath(kept, labels[SERVICE] ?? '', labels, host, where, look)
+          else if (helper === 'restic' && kept.Source === sandboxesVolume(stack)) await allowedBackupFolder(kept, out.filter((m): m is Obj => isObj(m) && m.Source === kept.Source), host, where, look)
+          else if (isObj(kept.VolumeOptions) && !isEmpty(kept.VolumeOptions.Subpath)) throw new Refused('subpath', where)
+          else await allowedVolume(kept.Source, host, `${where}.Source`, look)
         } else if (kept.Type !== 'tmpfs' || kept.Source !== undefined) throw new Refused('mount', where)
         out.push(kept)
       }
@@ -782,41 +872,24 @@ export const checkUpdate = (body: unknown): Promise<Obj> =>
   read(body, { NanoCpus: plain, CpuQuota: plain, CpuPeriod: plain, Memory: plain, MemorySwap: plain }, '')
 
 /**
- * opt/sandboxes/.Bases: the image's system folders that sysbox-vm sandboxes share, read-only, one copy per image digest
- * and Sysbox id range (services/executor/systemBase.ts). No owner's folder can have this name (ownerDirName lowers it).
+ * opt/sandboxes/.Bases: before 0.26 the image's system folders that sysbox-vm sandboxes share, until the last of them is
+ * moved (services/executor/systemBase.ts). No owner's folder can have this name (ownerDirName lowers it).
  */
 export const BASES_DIR = '.Bases'
-/** A base's folder name: sha256.<image digest>.<uid offset>.<gid offset> */
-export const BASE_KEY = /^sha256\.[0-9a-f]{64}\.\d{1,10}\.\d{1,10}$/
-/** A base being made: `.tmp-<random>`, renamed to its key when whole */
-export const BASE_TMP = /^\.tmp-[0-9a-f]{12}$/
-const SYSTEM_DIR = /^[a-z]{1,16}$/
 
 /**
- * The one shape of a volume with options: a sysbox-vm system folder, an overlay of a base's folder (read only) with
- * the sandbox's own upper and work folders in its own directory, <sandboxes>/<owner>/<project>/system/<dir>/. Any other
- * option (a bind of the host's /, an nfs share, a second lower folder) is refused, and so is a symlink on any path.
+ * The one shape of a volume with options: a sysbox-vm system folder, an overlay of a base's folder (read only) with the
+ * sandbox's own upper and work folders, in the two volumes that only helpers write. Any other option (a bind of the
+ * host's /, an nfs share, a second lower folder) is refused, and so is an overlay as before 0.26, of folders below
+ * opt/sandboxes: whoever has that folder could put a link in place of one of them.
  */
 async function overlayOptions(v: unknown, name: unknown, project: string, host: Host, at: string): Promise<Obj> {
   if (!isObj(v) || Object.keys(v).sort().join() !== 'device,o,type' || v.type !== 'overlay' || v.device !== 'overlay' || typeof v.o !== 'string') throw new Refused('overlay', at)
   // The kernel reads a backslash in the options as an escape: none, whatever it would escape
   if (v.o.includes('\\')) throw new Refused('overlay', `${at}.o`)
-  const sandboxes = await host.hostSandboxesDir()
-  if (!sandboxes || /[,:=]/.test(sandboxes)) throw new Refused('overlay', at)
-  const m = /^lowerdir=([^,:=]+),upperdir=([^,:=]+),workdir=([^,:=]+)$/.exec(v.o)
-  if (!m) throw new Refused('overlay', `${at}.o`)
-  const [lower, upper, work] = m.slice(1).map(hostPath)
-  const base = lower && inside(lower, `${sandboxes}/${BASES_DIR}`) ? lower.slice(sandboxes.length + BASES_DIR.length + 2).split('/') : []
-  const dir = base[1]
-  if (base.length !== 2 || !BASE_KEY.test(base[0]) || !SYSTEM_DIR.test(dir)) throw new Refused('overlay', `${at}.o`)
-  const own = upper && inside(upper, sandboxes) ? upper.slice(sandboxes.length + 1).split('/') : []
-  if (own.length !== 5 || own[1] !== project || own[2] !== 'system' || own[3] !== dir || own[4] !== 'upper' || hostPath(`/${own[0]}`) === null) throw new Refused('overlay', `${at}.o`)
-  if (work !== `${sandboxes}/${own[0]}/${project}/system/${dir}/work` || name !== `${project}_system_${dir}`) throw new Refused('overlay', `${at}.o`)
-  for (const p of [lower!, upper!, work]) {
-    // There already (Purgatorium makes them first): one made later could be made a symlink
-    const found = host.sandboxPath(p, sandboxes, true)
-    if (found !== 'ok') throw new Refused(found === 'symlink' ? 'overlay through a symlink' : 'overlay', `${at}.o`)
-  }
+  const stack = await host.ownProject()
+  const problem = await overlayProblem(v.o, name, { project, stack, volume: n => host.volume(n) })
+  if (problem) throw new Refused(problem, `${at}.o`)
   return { type: 'overlay', device: 'overlay', o: v.o }
 }
 
@@ -827,7 +900,7 @@ async function overlayOptions(v: unknown, name: unknown, project: string, host: 
  */
 async function projectsName(name: unknown, project: string, host: Host): Promise<void> {
   const own = await host.ownProject()
-  if (typeof name !== 'string' || !name.startsWith(`${project}_`) || name === `${project}_` || STACK_NAMES.some(key => name === `${own}_${key}`)) throw new Refused('whose', 'Name')
+  if (typeof name !== 'string' || !name.startsWith(`${project}_`) || name === `${project}_` || isOwnVolume(name, own) || isBaseName(name) || STACK_NAMES.some(key => name === `${own}_${key}`)) throw new Refused('whose', 'Name')
 }
 
 export async function checkVolumeCreate(body: unknown, host: Host): Promise<Obj> {
@@ -835,8 +908,20 @@ export async function checkVolumeCreate(body: unknown, host: Host): Promise<Obj>
     // Read whole by overlayOptions below
     DriverOpts: v => (isEmpty(v) ? undefined : v) }, '')
   const labels = isObj(kept.Labels) ? kept.Labels as Labels : {}
+  if (labels[BASE_LABEL] !== undefined) {
+    const stack = await host.ownProject()
+    if (labels[BASE_LABEL] !== stack || Object.keys(labels).length !== 1) throw new Refused('whose', 'Labels')
+    if (typeof kept.Name !== 'string' || baseKeyOf(kept.Name, stack) === null) throw new Refused('whose', 'Name')
+    if (kept.DriverOpts !== undefined) throw new Refused('overlay', 'DriverOpts')
+    return kept
+  }
   if (labels[PROJECT] === undefined || !await host.isSandboxProject(labels[PROJECT])) throw new Refused('whose', `Labels.${PROJECT}`)
   await projectsName(kept.Name, labels[PROJECT], host)
+  if (labels[SYSTEM_LABEL] !== undefined) {
+    if (labels[SYSTEM_LABEL] !== await host.ownProject()) throw new Refused('whose', 'Labels')
+    if (kept.Name !== systemVolume(labels[PROJECT])) throw new Refused('whose', 'Name')
+    if (kept.DriverOpts !== undefined) throw new Refused('overlay', 'DriverOpts')
+  } else if (mayBeSystem(String(kept.Name))) throw new Refused(SYSTEM_NAME_RULE, 'Name')
   if (kept.DriverOpts !== undefined) kept.DriverOpts = await overlayOptions(kept.DriverOpts, kept.Name, labels[PROJECT], host, 'DriverOpts')
   return kept
 }

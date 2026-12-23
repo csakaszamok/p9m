@@ -4,6 +4,7 @@ import yaml from 'js-yaml'
 import { gatewayIpIn, sandboxAddressesIn, withGateway, withoutGateway, hasGateway, GATEWAY_MAC, type ComposeDoc, type GatewayPlace } from '../../../services/egress/compose'
 import { EGRESS_IMAGE } from '../../../services/egress/image'
 import { loadRuntime, listRuntimes } from '../../../services/runtimeLoader'
+import { fileMount } from '../../../services/composeFiles'
 import { allocateSubnet } from '../../../services/subnetPool'
 import { COMPOSE_LOGGING } from '../../../services/logMigration'
 import { checkCreate, checkNetworkCreate, checkVolumeCreate } from '../../../services/dockerFilter/p9mRules'
@@ -56,7 +57,7 @@ describe('sandboxAddressesIn', () => {
 
 const DIR = path.join(process.cwd(), 'runtimes')
 const NAME = 'p9m-X'
-const HOST_DIR = `/srv/p9m/opt/sandboxes/admin/${NAME}`
+const OWN = `admin/${NAME}`
 // The second /28 of the pool: .16 the network, .17 the sandbox's default gateway, .18 dns, .19 the gateway, .20 socat
 const BLOCK = allocateSubnet('10.213.0.0/16', ['10.213.0.0/28'])!
 const EGRESS_IP = '10.214.1.7'
@@ -71,7 +72,7 @@ type Doc = { services: Record<string, Service>; networks: Record<string, Record<
 const runtimes = listRuntimes(DIR)
 const networkOf = (rt: string) => loadRuntime(rt, DIR).egress?.network ?? null
 const place = (rt: string, more: Partial<GatewayPlace> = {}): GatewayPlace =>
-  ({ network: networkOf(rt)!, block: BLOCK, egressIp: EGRESS_IP, via: VIA, sandboxDir: HOST_DIR, ...more })
+  ({ network: networkOf(rt)!, block: BLOCK, egressIp: EGRESS_IP, via: VIA, own: OWN, ...more })
 const fresh = (rt: string) => structuredClone(loadRuntime(rt, DIR).docker_compose) as unknown as Doc
 const gatewayed = (rt: string) => { const d = fresh(rt); withGateway(d as unknown as ComposeDoc, NAME, place(rt)); return d }
 const netNames = (s: Service): string[] => s.networks === undefined ? ['default'] : Array.isArray(s.networks) ? s.networks : Object.keys(s.networks)
@@ -96,7 +97,7 @@ describe.each(runtimes.map(r => r.name))('withGateway: %s', rt => {
       security_opt: ['no-new-privileges:true'],
       sysctls: { 'net.ipv4.ip_forward': '0', 'net.ipv6.conf.all.disable_ipv6': '1' },
       environment: { SB_IP: '10.213.0.19', VIP: '10.213.0.17', OUT_IP: EGRESS_IP, OUT_VIA: VIA },
-      volumes: [`${HOST_DIR}/envoy.yaml:/etc/p9m/envoy.yaml:ro`],
+      volumes: [fileMount(OWN, 'envoy.yaml', '/etc/p9m/envoy.yaml', 'ro')],
       networks: { default: { ipv4_address: '10.213.0.19', mac_address: GATEWAY_MAC }, 'egress-net': { ipv4_address: EGRESS_IP } },
       restart: 'unless-stopped',
       labels: { 'sablier.enable': 'true', 'sablier.group': NAME },
@@ -206,10 +207,10 @@ describe('withGateway: walking the services, not their names', () => {
     expect(() => withGateway(doc as unknown as ComposeDoc, NAME, place('qemu'))).not.toThrow()
   })
 
-  it('a $ in the host path stays a $ for compose', () => {
+  it("its Envoy file is a subpath of the sandboxes' volume", () => {
     const doc = fresh('sysbox')
-    withGateway(doc as unknown as ComposeDoc, NAME, place('sysbox', { sandboxDir: '/srv/a$b/p9m-X' }))
-    expect(doc.services.egress.volumes).toEqual(['/srv/a$$b/p9m-X/envoy.yaml:/etc/p9m/envoy.yaml:ro'])
+    withGateway(doc as unknown as ComposeDoc, NAME, place('sysbox'))
+    expect(doc.services.egress.volumes).toEqual([{ type: 'volume', source: 'p9m_files', target: '/etc/p9m/envoy.yaml', read_only: true, volume: { subpath: `${OWN}/envoy.yaml`, nocopy: true } }])
   })
 })
 
@@ -217,14 +218,16 @@ describe('withGateway: walking the services, not their names', () => {
 // What compose makes of it passes the Docker filter (Task 3's rules)
 // ---------------------------------------------------------------------------------------------------------------------
 
-const host = () => fakeHost({ sandboxPath: () => 'ok' })
+const BASE = `p9m_base_sha256.${'a'.repeat(64)}.165536.165536`
+const at = (v: string, labels: Record<string, string>) => ({ labels, driver: 'local', options: null, mountpoint: `/var/lib/docker/volumes/${v}/_data` })
+const host = () => fakeHost({ volume: async v => (v === `${NAME}_system` ? at(v, { 'com.docker.compose.project': NAME, 'p9m.system': 'p9m' }) : v === BASE ? at(v, { 'p9m.base': 'p9m' }) : v.startsWith(`${NAME}_`) ? at(v, { 'com.docker.compose.project': NAME }) : null) })
 
 /** The values Purgatorium puts in for ${…}, as a sandbox's file would have them. */
 function concrete(doc: Doc): Doc {
   const vars: Record<string, string> = {
-    name: NAME, raw_name: 'X', sandbox_dir: HOST_DIR, host_users_dir: '/srv/p9m/opt/sandboxes/admin', subnet: BLOCK.subnet, ip_range: BLOCK.ip_range,
+    name: NAME, raw_name: 'X', sandbox_path: OWN, files_volume: 'p9m_sandboxes', system_dir: `/var/lib/docker/volumes/${NAME}_system/_data`, subnet: BLOCK.subnet, ip_range: BLOCK.ip_range,
     dns_ip: BLOCK.dns_ip, cpus: '2', memory: '4g', disk_mb: '10240', owner: 'admin', idle_timeout: '30m', frps_api_auth: `p9m:${'0a'.repeat(16)}`,
-    system_base: `/srv/p9m/opt/sandboxes/.Bases/sha256.${'a'.repeat(64)}.165536.165536`,
+    system_base: `/var/lib/docker/volumes/${BASE}/_data`,
   }
   return JSON.parse(JSON.stringify(doc).replace(/\$\{(\w+)\}/g, (_, k: string) => vars[k] ?? 'x')) as Doc
 }
@@ -247,6 +250,8 @@ describe.each(runtimes.map(r => r.name))("what compose makes of it passes the Do
 
   it('its volumes (sysbox-vm: its system folders, overlays over the base)', async () => {
     for (const [volume, v] of Object.entries(doc.volumes ?? {})) {
+      // Not the sandbox's: docker-filter's own, there before it
+      if ((v as { external?: boolean } | null)?.external) continue
       const opts = (v as { driver_opts?: Record<string, string> } | null)?.driver_opts
       await expect(checkVolumeCreate({ Name: `${NAME}_${volume}`, Driver: 'local', Labels: { 'com.docker.compose.project': NAME, 'com.docker.compose.volume': volume }, ...(opts ? { DriverOpts: opts } : {}) }, host()), volume).resolves.toBeTruthy()
     }

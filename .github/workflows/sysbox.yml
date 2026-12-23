@@ -238,6 +238,13 @@ jobs:
         if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'image-migration.sh'
         run: bash tests/image-migration.sh
 
+      # It brings the stack up with 0.25.1's docker-compose.yml and released image, then with this checkout's, and puts
+      # .env back at the end
+      - name: tests/subpath-upgrade.sh (from 0.25.1 with sandboxes of every state; three with system folders of their own; Purgatorium killed inside three of them)
+        if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'subpath-upgrade.sh'
+        timeout-minutes: 60
+        run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/subpath-upgrade.sh
+
       - name: tests/sleep-prune.sh (a sandbox cleans its inner Docker when it falls asleep, and keeps its data)
         if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'sleep-prune.sh'
         timeout-minutes: 30
@@ -330,6 +337,11 @@ jobs:
         if: inputs.only == 'sysbox-bench.sh'
         timeout-minutes: 30
         run: bash tests/sysbox-bench.sh
+      # It restarts Docker, and changes .env and puts it back. Before backup.sh, which stays last
+      - name: tests/executor-host.sh (a broken executor cannot reach the host through a sandbox's files)
+        if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'executor-host.sh'
+        run: bash tests/executor-host.sh
+
 
       # Last: it turns backups on for the stack (a local S3 server), and puts .env back at the end
       - name: tests/backup.sh (backed up, restored in place and as new, Purgatorium killed meanwhile, a lost server restored)

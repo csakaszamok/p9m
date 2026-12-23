@@ -4,7 +4,7 @@ import os from 'os'
 import path from 'path'
 import { refusedMountWarnings } from '../../services/dockerWarnings'
 import { loginConfigErrors, loginConfigWarnings } from '../../services/login/config'
-import { insecureConfigWarnings, hostMountWarnings, leftoverDindWarning, dockerRulesWarning, auditWarnings, egressWarnings, egressSettingsWarnings, egressEngineWarning, egressNetMovedWarnings, hostAddressesWarning } from '../../services/configWarnings'
+import { insecureConfigWarnings, hostMountWarnings, leftoverDindWarning, dockerRulesWarning, auditWarnings, egressWarnings, egressSettingsWarnings, egressNetMovedWarnings, hostAddressesWarning } from '../../services/configWarnings'
 
 describe('backups', () => {
   it('warns when a repository has no password', () => {
@@ -133,9 +133,7 @@ describe('hostMountWarnings', () => {
   it('names the entries left out, and a root of / (the whole host)', () => {
     const w = hostMountWarnings({ HOST_MOUNT_ROOTS: 'srv/shared,/a/../b,/' })
     expect(w.some(l => l.includes('srv/shared') && l.includes('/a/../b'))).toBe(true)
-    const all = w.find(l => l.includes('includes /:'))
-    expect(all).toContain('DOCKER_RULES=enforce (the default) docker-filter does not count it, and refuses a mount that no other entry covers')
-    expect(all).toContain("with report or off the admin can mount any folder of the host but those with Purgatorium's own files")
+    expect(w.some(l => /HOST_MOUNT_ROOTS: \/ .*not taken.*name the folders themselves/.test(l))).toBe(true)
   })
 })
 
@@ -237,22 +235,6 @@ describe('egressWarnings', () => {
     expect(w[0]).toMatch(/HOST_ADDRESSES/)
     for (const bad of ['host.example.com', '1.2.3.4:22', '300.1.1.1', '0.0.0.0/0']) expect(w[0]).toContain(bad)
     expect(w[0]).not.toContain('203.0.113.7')
-  })
-})
-
-describe('egressEngineWarning', () => {
-  it('none from API 1.44 (Docker Engine 25.0) on', () => {
-    for (const v of ['1.44', '1.45', '1.51', '2.0']) expect(egressEngineWarning(v), v).toBeNull()
-  })
-  it('below 1.44: says the version, that nothing is filtered, and what to do', () => {
-    for (const v of ['1.43', '1.41', '0.99']) {
-      const w = egressEngineWarning(v)
-      expect(w, v).toMatch(new RegExp(`^WARNING: Docker's API ${v.replace('.', '\\.')} .*25\\.0.*nothing the sandboxes send out is filtered.*Update Docker`))
-    }
-  })
-  it('a version it cannot read: none (no daemon answer is not an old engine)', () => {
-    expect(egressEngineWarning('')).toBeNull()
-    expect(egressEngineWarning('x')).toBeNull()
   })
 })
 

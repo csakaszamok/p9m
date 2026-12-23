@@ -16,7 +16,7 @@ afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 const docker = vi.hoisted(() => ({ commands: [] as string[], gate: undefined as Promise<void> | undefined }))
 vi.mock('node:child_process', async orig => ({
   ...(await orig<typeof import('node:child_process')>()),
-  exec: (cmd: string, done: (err: null, out: { stdout: string; stderr: string }) => void) => {
+  exec: (cmd: string, _o: object, done: (err: null, out: { stdout: string; stderr: string }) => void) => {
     docker.commands.push(cmd)
     void Promise.resolve(docker.gate).then(() => done(null, { stdout: '', stderr: '' }))
   },
@@ -26,13 +26,14 @@ vi.mock('../../services/docker', async orig => ({
   ...(await orig<typeof import('../../services/docker')>()),
   listManagedContainers: vi.fn(async () => live), getSandboxState: vi.fn(async () => null), listedSandboxState: vi.fn(async () => null), restartIfRunning: vi.fn(async () => {}),
 }))
+vi.mock('../../services/executor/systemBase', async orig => ({ ...(await orig<object>()), removeHolder: vi.fn(async () => {}), removeSystemVolume: vi.fn(async () => {}), hasSystemVolume: vi.fn(async () => false), cleanUnusedBases: vi.fn(async () => []) }))
 vi.mock('../../services/project', async orig => ({
   ...(await orig<typeof import('../../services/project')>()), removeProjectContainers: vi.fn(async () => {}), nudgeTraefik: vi.fn(async () => {}),
   stopProjectContainers: vi.fn(async () => { throw new Error('docker down') }), listProjectVolumes: vi.fn(),
 }))
 // A create (a restore job's): no egress firewall here
 vi.mock('../../services/egress/gateways', async orig => ({ ...(await orig<typeof import('../../services/egress/gateways')>()), egressStatusSettled: vi.fn(async () => 'off') }))
-vi.mock('../../services/executor/ownFolders', () => ({ ownFolders: async () => [], assertMountsAllowed: async () => {} }))
+vi.mock('../../services/executor/ownFolders', () => ({ ownFolders: async () => [], stackOfFiles: async () => 'p9m', assertMountsAllowed: async () => {} }))
 vi.mock('../../services/sysboxVersion', async orig => ({ ...(await orig<typeof import('../../services/sysboxVersion')>()), sysboxVersion: async () => null }))
 vi.mock('../../services/kataVersion', async orig => ({ ...(await orig<typeof import('../../services/kataVersion')>()), kataVersion: async () => null }))
 // Requests through Traefik (the Sablier session probes): frps answers, so the first one is enough
@@ -68,7 +69,7 @@ const OLD_COMPOSE = (name: string) => yaml.dump({
     sandbox: {
       // qemu: a kind the image migration moves on any host (sysbox and kata need the host's version)
       image: 'ghcr.io/csakaszamok/foxglove:0.1.0-qemu', environment: { FRP_SERVER_PORT: '7000', BASE_DOMAIN: 'old.example' }, networks: ['default', 'traefik-net'],
-      labels: { 'p9m.owner': 'u@x', 'p9m.deep_sleep_after': '7d' }, volumes: [`/old/${name}/certs:/certs`, `/old/${name}/inner:/inner`],
+      labels: { 'p9m.owner': 'u@x', 'p9m.deep_sleep_after': '7d' }, volumes: ['docker_data:/var/lib/docker'],
     },
     frps: { networks: ['default'] },
     socat: {
@@ -457,9 +458,7 @@ describe('what Purgatorium does by itself leaves a held sandbox alone', () => {
     expect(measure.mock.calls).toEqual([['p9m-b']])
   })
   it.each<[string, () => Promise<string[]>]>([
-    ['paths', async () => (await import('../../services/pathMigration')).migrateHostPaths(path.join(root, 'u@x'), '/new')],
     ['apps domain', async () => (await import('../../services/appsDomainMigration')).migrateAppsDomain(path.join(root, 'u@x'), 'new.example')],
-    ['mounts', async () => (await import('../../services/mountMigration')).migrateReadOnlyMounts(path.join(root, 'u@x'))],
     ['network', async () => (await import('../../services/networkMigration')).migrateIsolatedNetwork(path.join(root, 'u@x'), { registryHost: 'r', uiHost: 'u', images: {} })],
     ['image', async () => (await import('../../services/imageMigration')).migrateSandboxImage(path.join(root, 'u@x'), { qemu: 'ghcr.io/csakaszamok/foxglove:0.2.0-qemu' })],
     ['logs', async () => (await import('../../services/logMigration')).migrateLogLimits(path.join(root, 'u@x'))],

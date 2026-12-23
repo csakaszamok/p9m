@@ -411,15 +411,15 @@ describe('docker filter: its code', () => {
   it('imports only Node\'s standard library and its own files (it runs beside the Docker socket)', () => {
     const dir = path.join(__dirname, '..', '..', '..', 'services', 'dockerFilter')
     const files = fs.readdirSync(dir)
-    expect(files.sort()).toEqual(['check.cjs', 'images.ts', 'listeners.ts', 'main.ts', 'ownFolders.ts', 'p9mHost.ts', 'p9mProxy.ts', 'p9mRules.ts', 'proxy.ts', 'refused.ts', 'rules.ts', 'sandboxLabels.ts', 'sandboxShape.ts'])
+    expect(files.sort()).toEqual(['check.cjs', 'images.ts', 'listeners.ts', 'main.ts', 'ownFolders.ts', 'ownVolumes.ts', 'p9mHost.ts', 'p9mProxy.ts', 'p9mRules.ts', 'proxy.ts', 'refused.ts', 'rules.ts', 'sandboxLabels.ts', 'sandboxShape.ts', 'subpaths.ts', 'systemVolumes.ts', 'volumeNames.ts'])
     for (const file of files) {
       const imports = [...fs.readFileSync(path.join(dir, file), 'utf8').matchAll(/from '([^']+)'|import\('([^']+)'\)|require\('([^']+)'\)/g)].map(m => m[1] ?? m[2] ?? m[3])
-      for (const from of imports) expect(from, `${file} imports ${from}`).toMatch(/^(node:[a-z/_]+|\.\/(rules|proxy|p9mRules|p9mProxy|p9mHost|listeners|images|ownFolders|refused|sandboxLabels|sandboxShape)|\.\.\/egress\/image|\.\.\/helperImage|\.\.\/uiHost|\.\.\/otherPrefix|\.\.\/helperCommands|\.\.\/lock)$/)
+      for (const from of imports) expect(from, `${file} imports ${from}`).toMatch(/^(node:[a-z/_]+|\.\/(rules|proxy|p9mRules|p9mProxy|p9mHost|listeners|images|ownFolders|ownVolumes|volumeNames|systemVolumes|refused|sandboxLabels|sandboxShape|subpaths)|\.\.\/egress\/image|\.\.\/helperImage|\.\.\/uiHost|\.\.\/otherPrefix|\.\.\/helperCommands|\.\.\/lock)$/)
     }
     // Which sandboxes there are: by the file system only
     for (const file of ['otherPrefix.ts', 'sandboxPaths.ts']) for (const m of fs.readFileSync(path.join(dir, '..', file), 'utf8').matchAll(/from '([^']+)'/g)) expect(m[1], file).toMatch(/^(node:)?(fs|path)$|^\.\/sandboxPaths$/)
     // Whether a sandbox is locked: the same
-    for (const file of ['lock.ts', 'sandboxFs.ts', 'webUser.ts']) for (const m of fs.readFileSync(path.join(dir, '..', file), 'utf8').matchAll(/from '([^']+)'/g)) expect(m[1], file).toMatch(/^(node:)?(fs|path)$|^\.\/(sandboxPaths|sandboxFs|webUser)$/)
+    for (const file of ['lock.ts', 'sandboxFs.ts', 'atomicWrite.ts', 'webUser.ts']) for (const m of fs.readFileSync(path.join(dir, '..', file), 'utf8').matchAll(/from '([^']+)'/g)) expect(m[1], file).toMatch(/^(node:)?(fs|path)$|^\.\/(sandboxPaths|sandboxFs|atomicWrite|webUser)$/)
     // The gateway's image name, read by the rules: it imports nothing
     const image = fs.readFileSync(path.join(dir, '..', 'egress', 'image.ts'), 'utf8')
     expect(image).not.toMatch(/\bimport\b|\brequire\(/)

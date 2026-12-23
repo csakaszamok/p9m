@@ -47,7 +47,7 @@ export const SYSTEM_OPS: Record<SystemTask, readonly OpName[]> = {
   'lock-watch': ['sandboxes.list', 'timers.enforceLock'],
   wake: ['sandboxes.list', 'sandbox.state', 'sandbox.busy', 'sandbox.start', 'sandbox.wake', 'sandbox.wakeEnded', 'claudeCode.keys', 'claudeCode.up'],
   tcp: ['sandbox.state', 'sandbox.busy', 'sandbox.start', 'inner.apps'],
-  egress: ['host.info', 'egress.change', 'egress.ping', 'egress.gatewayStarted', 'egress.ready', 'egress.setRanges', 'egress.applyAll'],
+  egress: ['egress.change', 'egress.ping', 'egress.gatewayStarted', 'egress.ready', 'egress.setRanges', 'egress.applyAll'],
   access: ['sandboxes.list', 'sandbox.state', 'inner.apps'],
   audit: ['audit.drain'],
   backup: ['backup.config'],
@@ -212,7 +212,7 @@ export function callerClass(op: string): CallerClass | undefined {
 }
 
 /** A sandbox's own companions: never a shell's target, whatever its name looks like */
-const COMPANION = /-(frps|egress|socat)$/
+const COMPANION = /-(frps|egress|socat|holder)$/
 
 const isSystem = (c: Caller): c is SystemCaller => c.role === 'system'
 const notFound = (name: string) => new Error(`Sandbox not found: ${name}`)

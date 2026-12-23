@@ -301,12 +301,16 @@
       ${line ? `<p class="panel-sub">${line}</p>` : ''}
       ${s.locked ? `<p class="panel-sub">${lockLine(s)}</p>` : ''}
       ${claudeLoginNotice(s)}
-      ${s.start_error ? `<p class="error panel-error">${esc(s.start_error)}</p>` : ''}`
+      ${s.start_error ? `<p class="error panel-error">${esc(s.start_error)}</p>` : ''}
+      ${s.not_moved ? `<p class="error panel-error">${esc(s.not_moved)}</p>` : ''}`
   }
 
   const AGENT_BUTTON = '<div class="actions agent-actions"><button class="primary" data-act="export">Let your agent deploy…</button></div>'
   const STALE_APPS = 'Could not see its apps just now (the server is busy)'
   const STARTING_APPS = 'Starting: its apps show up in a moment'
+
+  /** Beside the status in the list: it could not be made anew for this version */
+  const movedMark = s => s.not_moved ? ` <span class="warn" title="${esc(s.not_moved)}">⚠</span><span class="sr-only">${esc(s.not_moved)}</span>` : ''
 
   function appsTab(s, ctx) {
     const extras = s.extras || {}
@@ -441,6 +445,12 @@
       `<tr><td>Memory</td><td>${live ? `${meter(s.usage.memory, s.limits.memory)}${fmtBytes(s.usage.memory)}` : '<span class="muted">—</span>'}</td><td>${fmtBytes(s.limits.memory)}</td></tr>`,
       ...(s.disk ? [diskRow(s.disk)] : []),
     ]) + (s.disk?.over ? '<p class="warn">⚠ Over its disk limit: clean up unused images and volumes in the sandbox (<code>docker system prune</code>). Nothing is stopped.</p>' : '')
+  }
+
+  /** After an unmount: one that was asleep and has no containers since (the answer's deep_sleep, not_moved); '' for none */
+  function nowInDeepSleep(done) {
+    if (!done?.deep_sleep) return ''
+    return `The sandbox is in deep sleep now: its containers are gone, its data is there.${done.not_moved ? ` ${done.not_moved}` : ''}`
   }
 
   /** After an unmount: the others that went with it (the answer's also_removed); '' for none */
@@ -1015,7 +1025,7 @@
     usage: undefined, claude_login: s.claude_login?.stored })
   const vanished = (selected, list, pending) => !!selected && !pending.has(selected) && !list.some(s => s.name === selected)
 
-  const api = { alsoUnmounted, gonePanel, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, portsUnchanged, TCP_WARNING, backupsSection, backupsOverview, backupMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, removedNamesBox, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, diskBreakdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS, wakingHtml }
+  const api = { alsoUnmounted, nowInDeepSleep, gonePanel, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, portsUnchanged, TCP_WARNING, backupsSection, backupsOverview, backupMark, movedMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, removedNamesBox, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, diskBreakdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS, wakingHtml }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mPanel = api
 })(typeof window !== 'undefined' ? window : globalThis)

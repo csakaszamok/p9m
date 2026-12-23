@@ -6,7 +6,7 @@
  */
 
 export type HelperKind = 'disk-free' | 'disk-usage' | 'mount-options' | 'subid' | 'system-base' | 'kata-version'
-  | 'sysbox-version' | 'export' | 'export-sparse' | 'nudge' | 'kvm-probe' | 'restic' | 'clone'
+  | 'sysbox-version' | 'export' | 'export-sparse' | 'nudge' | 'kvm-probe' | 'restic' | 'clone' | 'system-folders' | 'system-move' | 'base-unpack' | 'holder'
 /** entrypoint null: the image's own */
 export interface HelperCommand { entrypoint: string[] | null; cmd: string[] }
 
@@ -19,32 +19,151 @@ export const DU_COMMAND = 'nice -n 19 du -sk /d/*'
 const FIXED: ReadonlyMap<string, HelperCommand> = new Map(Object.entries({
   'disk-free': { entrypoint: ['sh', '-c', 'df -Pk /d | tail -1'], cmd: [] },
   'disk-usage': { entrypoint: ['sh', '-c', DU_COMMAND], cmd: [] },
-  'mount-options': { entrypoint: null, cmd: ['awk', '$2 == "/m" { o = $4 } END { print o }', '/proc/self/mounts'] },
+  'mount-options': { entrypoint: null, cmd: ['cat', '/proc/self/mountinfo'] },
   subid: { entrypoint: null, cmd: ['sh', '-c', 'cat /subuid; echo ---; cat /subgid'] },
   'kata-version': { entrypoint: ['/kata-shim'], cmd: ['--version'] },
   'sysbox-version': { entrypoint: ['/sysbox-runc'], cmd: ['--version'] },
   nudge: { entrypoint: null, cmd: ['true'] },
   'kvm-probe': { entrypoint: ['test', '-w', '/dev/kvm'], cmd: [] },
+  // Made and never started (dockerFilter/systemVolumes.ts)
+  holder: { entrypoint: ['true'], cmd: [] },
 }))
 
 // ---- system-base
 
 /**
- * The script a helper of the image itself runs as root (with runc, not sysbox): its folders into /bases/<tmp>, every
- * owner moved up by the shift. GNU tar's owner and group maps do the shift, so modes (setuid) and attributes (file
+ * The script a helper of the image itself runs as root (with runc, not sysbox): its folders as a stream, every owner
+ * moved up by the shift. GNU tar's owner and group maps do the shift, so modes (setuid) and attributes (file
  * capabilities) are set after the owner, as tar always does. Docker's own files in /etc (hosts, hostname, resolv.conf)
- * stay out: empty, as in the image; Docker mounts its own over them in the sandbox.
+ * stay out: empty, as in the image; Docker mounts its own over them in the sandbox. Nothing of the image's writes
+ * anywhere: base-unpack makes the base of it. Its last file says that nothing was cut off: GNU tar takes an archive that
+ * ends between two files for a whole one.
  */
-export const EXTRACT_SCRIPT = [
+export const BASE_STREAM_SCRIPT = [
   'set -eu',
-  'out=/out; uid=$1; gid=$2; shift 2',
+  'uid=$1; gid=$2; shift 2',
   'cd /',
   'map() { sort -un | while read -r n; do echo "+$n +$((n + $1))"; done; }',
   'find "$@" -xdev -printf "%U\\n" | map "$uid" > /tmp/uid-map',
   'find "$@" -xdev -printf "%G\\n" | map "$gid" > /tmp/gid-map',
-  'tar --create --file=- --numeric-owner --owner-map=/tmp/uid-map --group-map=/tmp/gid-map --xattrs --xattrs-include="*" --one-file-system --anchored --exclude=etc/hosts --exclude=etc/hostname --exclude=etc/resolv.conf "$@" | tar --extract --file=- --directory="$out" --numeric-owner --same-owner --preserve-permissions --xattrs --xattrs-include="*"',
-  'if [ -d "$out/etc" ]; then for f in hosts hostname resolv.conf; do : > "$out/etc/$f"; chown "$uid:$gid" "$out/etc/$f"; chmod 644 "$out/etc/$f"; done; fi',
+  ': > /tmp/complete',
+  'tar --create --file=- --numeric-owner --owner-map=/tmp/uid-map --group-map=/tmp/gid-map --xattrs --xattrs-include="*" --one-file-system --anchored --exclude=etc/hosts --exclude=etc/hostname --exclude=etc/resolv.conf "$@" --directory=/tmp complete',
 ].join('\n')
+
+/**
+ * Makes a base in its volume, /b, of that stream. The stream is not trusted, and what becomes a folder of the volume is
+ * the lower folder of overlays, whose path Docker follows on the host: a link there would lead into the host. So
+ * nothing is unpacked in place: only a real folder is moved to where an overlay looks, also when this is killed half
+ * way or runs twice, and one that is there is never written again. No device: the host's disks could be behind one.
+ */
+export const BASE_UNPACK_SCRIPT = [
+  'set -eu',
+  'uid=$1; gid=$2; ref=$3; shift 3',
+  'no() { echo "$1" >&2; exit 1; }',
+  'new_base() { [ ! -e /b/complete ] || no "this base is made already"; }',
+  'new_base',
+  'new=$(mktemp -d /b/.new-XXXXXX)',
+  'tar --extract --file=- --directory="$new" --numeric-owner --same-owner --preserve-permissions --xattrs --xattrs-include="*"',
+  '[ -f "$new/complete" ] && [ ! -L "$new/complete" ] || no "the copy of the image was cut short"',
+  // tar takes the ../ off a name that begins so, and goes on
+  '[ "$(ls -A "$new" | wc -l)" -eq $(($# + 1)) ] || no "the copy of the image holds something else"',
+  'for d; do [ -d "$new/$d" ] && [ ! -L "$new/$d" ] || no "/$d of the image is not a folder"; done',
+  'find "$new" -xdev \\( -type b -o -type c \\) -exec rm -f {} +',
+  'if [ -d "$new/etc" ]; then for f in hosts hostname resolv.conf; do rm -rf "$new/etc/$f"; : > "$new/etc/$f"; chown "$uid:$gid" "$new/etc/$f"; chmod 644 "$new/etc/$f"; done; fi',
+  // The stream took a while: another one may have made it since
+  'new_base',
+  'for d; do [ ! -e "/b/$d" ] && [ ! -L "/b/$d" ] || no "/$d of this base is there already"; done',
+  'for d; do mv -T "$new/$d" "/b/$d"; done',
+  'rm -rf "$new"',
+  'printf "%s\\n" "$ref" > /b/image',
+  ': > /b/complete',
+  'chmod 555 /b',
+].join('\n')
+/** Whether a base is whole: also for one that is in use, since its volume is mounted read-only for it */
+const BASE_CHECK = ['test', '-f', '/b/complete']
+
+/**
+ * A sandbox's upper and work folders in its volume, /s: the upper the first id of Sysbox's range, that is root in the
+ * machine; the work folder the kernel's own. Those that are there stay as they are: a machine may have changed the
+ * owner or mode of its /etc.
+ */
+export const SYSTEM_FOLDERS_SCRIPT = [
+  'set -eu',
+  'uid=$1; gid=$2; shift 2',
+  'cd /s',
+  'for d; do',
+  '  [ -d "$d" ] || mkdir -m 700 "$d"',
+  '  if [ ! -d "$d/upper" ]; then rm -rf "$d/.upper"; mkdir -m 755 "$d/.upper"; chown "$uid:$gid" "$d/.upper"; mv "$d/.upper" "$d/upper"; fi',
+  '  [ -d "$d/work" ] || mkdir -m 700 "$d/work"',
+  'done',
+].join('\n')
+
+/**
+ * A tar stream with each file's attributes in one order: a file system gives them in the order they were set, or its
+ * own. Of the headers only the size is read, also that of a file of 8 GB or more.
+ */
+const SORT_ATTRIBUTES = [
+  'binmode STDIN; binmode STDOUT; my ($end, $size) = (0, undef);',
+  'sub take { my ($n, $b) = (shift, ""); while (length($b) < $n) { read(STDIN, $b, $n - length($b), length($b)) or die "cut short\\n" } $b }',
+  'while (!$end) {',
+  '  my $h = take(512); print $h;',
+  '  if ($h !~ /[^\\0]/) { $end = 1; last }',
+  '  my $type = substr($h, 156, 1); (my $field = substr($h, 124, 12)) =~ s/[\\0 ].*//s;',
+  '  my $n = $type eq "x" || !defined $size ? oct($field || 0) : $size; my $pad = (512 - $n % 512) % 512;',
+  '  if ($type eq "x") {',
+  '    my ($data, @records) = (take($n + $pad)); $data = substr($data, 0, $n); $size = undef;',
+  '    while ($data =~ /\\G(\\d+) /gc) { my $r = substr($data, $-[0], $1); pos($data) = $-[0] + $1; push @records, $r; $size = $1 if $r =~ /^\\d+ size=(\\d+)\\n/ }',
+  '    print sort(@records), "\\0" x $pad;',
+  '  } else {',
+  '    $size = undef;',
+  '    for (my $left = $n + $pad; $left > 0;) { my $part = $left < 65536 ? $left : 65536; print take($part); $left -= $part }',
+  '  }',
+  '}',
+].join('\n')
+
+/**
+ * The changes a sandbox made before 0.26 has in its own directory (/from, its folder `system`), into its volume, /s: a
+ * copy that is compared before an overlay's folder is made of it. Compared is every entry's type, mode, owner, device,
+ * content, links and attributes, by the stream tar makes of each side; not the times, nor how many links a whiteout has,
+ * since the kernel keeps one more in the work folder. tar leaves sockets out on both sides: their services make them.
+ * complete is written last. /from is only read. bash, for its pipefail.
+ */
+export const SYSTEM_MOVE_SCRIPT = [
+  'set -euo pipefail',
+  'no() { echo "$1" >&2; exit 1; }',
+  '[ -z "$(ls -A /s)" ] || no "the volume is not empty"',
+  'mkdir -m 700 /s/.new',
+  `sum() { tar --create --file=- --directory="$1" --sort=name --format=posix --pax-option=exthdr.name=%d/%f,delete=atime,delete=ctime --mtime=@0 --numeric-owner --xattrs --xattrs-include="*" --acls upper | perl -e '${SORT_ATTRIBUTES}' | sha256sum; }`,
+  'for d; do',
+  '  [ -d "/from/$d/upper" ] && [ ! -L "/from/$d" ] && [ ! -L "/from/$d/upper" ] || no "/$d has no folder of changes"',
+  '  [ -z "$(find "/from/$d/upper" \\( -type b -o -type c \\) -exec stat -c %t:%T {} + | grep -vx 0:0 | head -n 1)" ] || no "/$d holds a device"',
+  '  mkdir -m 700 "/s/.new/$d"',
+  '  tar --create --file=- --directory="/from/$d" --sparse --format=posix --numeric-owner --xattrs --xattrs-include="*" --acls upper | tar --extract --file=- --directory="/s/.new/$d" --numeric-owner --same-owner --preserve-permissions --xattrs --xattrs-include="*" --acls',
+  '  before=$(sum "/from/$d"); after=$(sum "/s/.new/$d")',
+  '  [ "$before" = "$after" ] || no "the copy of /$d is not the same"',
+  '  mkdir -m 700 "/s/.new/$d/work"',
+  'done',
+  // Docker follows a link on the way of an overlay's folder, and /from may have changed since it was looked at
+  'for d; do for f in "$d" "$d/upper" "$d/work"; do [ -d "/s/.new/$f" ] && [ ! -L "/s/.new/$f" ] || no "the copy of /$f is not a folder"; done; done',
+  'for d; do mv -T "/s/.new/$d" "/s/$d"; done',
+  'rmdir /s/.new',
+  'sync -f /s',
+  ': > /s/complete',
+  'sync -f /s',
+].join('\n')
+
+const inShell = (script: string, args: string[]): string[] => ['sh', '-c', script, 'sh', ...args]
+export const baseStreamCommand = (uid: number, gid: number, dirs: string[]): HelperCommand => {
+  const [entrypoint, ...cmd] = inShell(BASE_STREAM_SCRIPT, [String(uid), String(gid), ...dirs])
+  return { entrypoint: [`/bin/${entrypoint}`], cmd }
+}
+/** ref: the image it is of, for the base's file `image` */
+export const baseUnpackCommand = (uid: number, gid: number, ref: string, dirs: string[]): HelperCommand =>
+  ({ entrypoint: null, cmd: inShell(BASE_UNPACK_SCRIPT, [String(uid), String(gid), ref, ...dirs]) })
+export const baseCheckCommand = (): HelperCommand => ({ entrypoint: null, cmd: [...BASE_CHECK] })
+export const systemMoveCommand = (dirs: string[]): HelperCommand => ({ entrypoint: null, cmd: ['bash', '-c', SYSTEM_MOVE_SCRIPT, 'bash', ...dirs] })
+export const systemFoldersCommand = (uid: number, gid: number, dirs: string[]): HelperCommand =>
+  ({ entrypoint: null, cmd: inShell(SYSTEM_FOLDERS_SCRIPT, [String(uid), String(gid), ...dirs]) })
 
 // ---- restic
 
@@ -100,12 +219,11 @@ export const BACKUP_TAG = /^[^,]+$/
 /** GNU tar, which reads only the written parts of a file with holes. BusyBox tar cannot, nor unpack what this makes */
 const SPARSE_TAR = ['--sparse', '-czf', '-']
 
-/** How a helper is started. The kinds with arguments: export and export-sparse (excludes), system-base (uid, gid, dirs) */
-export function helperCommand(kind: Exclude<HelperKind, 'restic' | 'clone'>, args: string[] = []): HelperCommand {
+/** How a helper is started. The kinds with arguments: export and export-sparse (excludes) */
+export function helperCommand(kind: Exclude<HelperKind, 'restic' | 'clone' | 'system-base' | 'system-folders' | 'system-move' | 'base-unpack'>, args: string[] = []): HelperCommand {
   const volume = [...args.map(e => `--exclude=${e}`), '-C', '/data', '.']
   if (kind === 'export') return { entrypoint: null, cmd: ['tar', 'czf', '-', ...volume] }
   if (kind === 'export-sparse') return { entrypoint: ['tar'], cmd: [...SPARSE_TAR, ...volume] }
-  if (kind === 'system-base') return { entrypoint: ['/bin/sh'], cmd: ['-c', EXTRACT_SCRIPT, 'sh', ...args] }
   const { entrypoint, cmd } = FIXED.get(kind)!
   return { entrypoint: entrypoint && [...entrypoint], cmd: [...cmd] }
 }
@@ -126,9 +244,21 @@ const CLONE_TAR = ['--xattrs', '--xattrs-include=*', '--numeric-owner']
 const CLONE_PACK = ['tar', ...CLONE_TAR, '--sparse', '-czf', '-']
 const CLONE_UNPACK = `set -e; find /data -mindepth 1 -delete; tar ${CLONE_TAR.map(f => `'${f}'`).join(' ')} -xzf - -C /data; ${DROP_DEVICES}`
 
+const areIds = (...ids: (string | undefined)[]) => ids.every(id => id !== undefined && /^\d{1,10}$/.test(id))
+/** Each once: the second would find the first in its place */
+const areDirs = (dirs: string[]) => dirs.length > 0 && dirs.every(d => /^[a-z]{1,16}$/.test(d)) && new Set(dirs).size === dirs.length
+const isImageRef = (ref: string | undefined) => ref !== undefined && ref.length <= 300 && /^[A-Za-z0-9][A-Za-z0-9._/:@-]*$/.test(ref)
+
 const isSystemBase = ([c, script, sh, uid, gid, ...dirs]: string[]) =>
-  c === '-c' && script === EXTRACT_SCRIPT && sh === 'sh' && [uid, gid].every(id => id !== undefined && /^\d{1,10}$/.test(id)) &&
-  dirs.length > 0 && dirs.every(d => /^[a-z]{1,16}$/.test(d))
+  c === '-c' && script === BASE_STREAM_SCRIPT && sh === 'sh' && areIds(uid, gid) && areDirs(dirs)
+/** `sh -c <script> sh <uid> <gid> …`: what follows, or null */
+const afterIds = (cmd: string[], script: string) => (same(cmd.slice(0, 4), inShell(script, [])) && areIds(cmd[4], cmd[5]) ? cmd.slice(6) : null)
+const isSystemMove = (cmd: string[]) => same(cmd, systemMoveCommand(cmd.slice(4)).cmd) && areDirs(cmd.slice(4))
+const isSystemFolders = (cmd: string[]) => areDirs(afterIds(cmd, SYSTEM_FOLDERS_SCRIPT) ?? [])
+function isBaseUnpack(cmd: string[]): boolean {
+  const [ref, ...dirs] = afterIds(cmd, BASE_UNPACK_SCRIPT) ?? []
+  return same(cmd, BASE_CHECK) || (isImageRef(ref) && areDirs(dirs))
+}
 
 const isVolumePath = (p: string) => p.startsWith('/data/') && VOLUME_SUFFIX.test(p.slice('/data/'.length))
 /** A file of the sandbox's directory */
@@ -184,6 +314,10 @@ export function isHelperCommand(kind: string, c: HelperCommand): boolean {
     case 'export-sparse': return same(entrypoint, ['tar']) && isTar(cmd, SPARSE_TAR)
     case 'clone': return !entrypoint.length && (isTar(cmd, CLONE_PACK) || same(cmd, ['sh', '-c', CLONE_UNPACK]))
     case 'system-base': return same(entrypoint, ['/bin/sh']) && isSystemBase(cmd)
+    case 'system-folders': return !entrypoint.length && isSystemFolders(cmd)
+    case 'system-move': return !entrypoint.length && isSystemMove(cmd)
+    case 'base-unpack': return !entrypoint.length && isBaseUnpack(cmd)
+    case 'mount-options': return !entrypoint.length && (same(cmd, FIXED.get(kind)!.cmd) || isLinks(cmd))
     case 'restic': return entrypoint.length ? same(entrypoint, ['sh']) && cmd.length === 2 && cmd[0] === '-ec' && isResticScript(cmd[1]) : isRestic(cmd)
     default: {
       const fixed = FIXED.get(kind)
@@ -191,6 +325,12 @@ export function isHelperCommand(kind: string, c: HelperCommand): boolean {
     }
   }
 }
+
+/** What is a link on the way to a folder below /r: a line per word, where the link leads, empty for none. Reads only */
+const LINKS_SCRIPT = 'cd /r && for p; do if [ -L "$p" ]; then readlink "$p"; else echo; fi; done'
+/** ways: a, a/b, a/b/c */
+export const linksCommand = (ways: string[]): string[] => ['sh', '-c', LINKS_SCRIPT, 'sh', ...ways]
+const isLinks = (cmd: string[]) => cmd.length > 4 && same(cmd, linksCommand(cmd.slice(4))) && cmd.slice(4).every(w => !w.startsWith('/') && !w.split('/').includes('..'))
 
 // ---- What else could choose the program
 
@@ -236,9 +376,12 @@ export const RUNTIME_TARGETS = ['/kata-shim', '/sysbox-runc'] as const
 const TARGETS: ReadonlyMap<string, (t: string) => boolean> = new Map(Object.entries({
   'disk-free': t => t === '/d',
   'disk-usage': t => t.startsWith('/d/') && VOLUME_SUFFIX.test(t.slice('/d/'.length)),
-  'mount-options': t => t === '/m',
+  'mount-options': t => t === '/m' || t === '/r', // the folder, and the root that holds it
   subid: t => t === '/subuid' || t === '/subgid',
-  'system-base': t => t === '/out',
+  'system-folders': t => t === '/s',
+  'system-move': t => t === '/s' || t === '/from',
+  'base-unpack': t => t === '/b',
+  holder: t => t === '/system' || t === '/base',
   'kata-version': t => t === RUNTIME_TARGETS[0],
   'sysbox-version': t => t === RUNTIME_TARGETS[1],
   export: t => t === '/data',

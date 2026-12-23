@@ -35,7 +35,7 @@ describe("the executor's entry point", () => {
     const data = dataDir()
     fs.writeFileSync(path.join(data, 'registry-gc.json'), '{}')
     const at = testSocket()
-    running = await startExecutor({ path: at, background: false, proofs })
+    running = await startExecutor({ path: at, background: false, proofs, engine: async () => {} })
     expect(fs.existsSync(path.join(data, 'executor', 'registry-gc.json'))).toBe(false)
     // Whose the names are is known before anybody can ask for one
     expect(JSON.parse(fs.readFileSync(path.join(data, 'executor', 'name-owners.json'), 'utf8'))).toMatchObject({ names: {} })
@@ -53,14 +53,14 @@ describe("the executor's entry point", () => {
     vi.stubEnv('REGISTRY_KEY_DIR', path.join(data, 'key'))
     vi.stubEnv('REGISTRY_CERT_DIR', path.join(data, 'cert'))
     const listen = vi.spyOn(net.Server.prototype, 'listen').mockImplementationOnce(() => { throw new Error('listening now') })
-    await expect(startExecutor({ path: testSocket(), background: false, proofs })).rejects.toThrow('listening now')
+    await expect(startExecutor({ path: testSocket(), background: false, proofs, engine: async () => {} })).rejects.toThrow('listening now')
     listen.mockRestore()
     expect([fs.existsSync(path.join(data, 'key', 'registry-auth.key')), fs.existsSync(path.join(data, 'cert', 'registry-auth.crt'))]).toEqual([true, true])
     // A file where its folder should be
     vi.stubEnv('REGISTRY_KEY_DIR', path.join(data, 'cert', 'registry-auth.crt'))
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
     const at = testSocket()
-    running = await startExecutor({ path: at, background: false, proofs })
+    running = await startExecutor({ path: at, background: false, proofs, engine: async () => {} })
     expect(errors.mock.calls.flat().join()).toMatch(/no key pair for the registry's tokens/)
     expect(await createSocketExecutor({ path: at, proofFor }).call(systemCaller('audit'), 'audit.drain', { after: { boot: 'none', seq: 0 } })).toMatchObject({ events: [] })
   })
@@ -68,7 +68,7 @@ describe("the executor's entry point", () => {
   it('its background waits for the first egress.ready', async () => {
     dataDir()
     const at = testSocket()
-    running = await startExecutor({ path: at, background: false, proofs })
+    running = await startExecutor({ path: at, background: false, proofs, engine: async () => {} })
     let ready = false
     void running.egressReady.then(() => { ready = true })
     await new Promise(r => setTimeout(r, 20))
@@ -88,7 +88,7 @@ it('does not start without the socket of p9m-inner; that nobody answers there is
   vi.stubEnv('P9M_INNER_SOCKET', '')
   await expect(startExecutor({ path: testSocket(), background: false, proofs })).rejects.toThrow('P9M_INNER_SOCKET is not set')
   vi.stubEnv('P9M_INNER_SOCKET', testSocket())
-  running = await startExecutor({ path: testSocket(), background: false, proofs })
+  running = await startExecutor({ path: testSocket(), background: false, proofs, engine: async () => {} })
 })
 
 describe('no network', () => {
@@ -110,7 +110,7 @@ describe('no network', () => {
     dataDir()
     vi.stubEnv('DOCKER_HOST', '')
     const at = testSocket()
-    running = await startExecutor({ path: at, background: false, proofs })
+    running = await startExecutor({ path: at, background: false, proofs, engine: async () => {} })
     const exec = createSocketExecutor({ path: at, proofFor })
     // Operations that reach Docker, the host and the folders: they may fail here (no Docker), never by TCP
     for (const [op, args] of [['host.info', { want: ['defaultRuntime', 'kvm'] }], ['sandboxes.list', {}], ['sandbox.state', { name: 'p9m-nope' }], ['backup.config', {}]] as const)

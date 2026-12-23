@@ -19,6 +19,8 @@ import {
   type Host, type Labels, type Route,
 } from './p9mRules'
 import { refuseTwins } from './refused'
+import { HOLDER, HOLDER_RULE, holderIsOf } from './systemVolumes'
+import { isOwnVolume } from './volumeNames'
 import { dockerGet, type DockerAnswer } from './p9mHost'
 
 export type Mode = 'enforce' | 'report' | 'off'
@@ -59,12 +61,13 @@ function parse(raw: Buffer): unknown {
 }
 
 /** A container by name or id: Docker's own answer when it is not there; its full id, labels and image when it is. */
-export async function container(o: { upstream: string }, idOrName: string): Promise<{ answer: DockerAnswer } | { id: string; labels: Labels; image: unknown; onHost: boolean }> {
+export async function container(o: { upstream: string }, idOrName: string): Promise<{ answer: DockerAnswer } | { id: string; labels: Labels; image: unknown; onHost: boolean; volumes: unknown[] }> {
   const answer = await dockerGet(o.upstream, `/containers/${idOrName}/json`)
   if (answer.status === 404) return { answer }
   if (answer.status !== 200 || !isObj(answer.body) || typeof answer.body.Id !== 'string') throw new Error('unexpected answer from docker')
   const config = isObj(answer.body.Config) ? answer.body.Config : {}
-  return { id: answer.body.Id, labels: labelsOf(config.Labels), image: config.Image, onHost: runsOnHost(answer.body.HostConfig) }
+  return { id: answer.body.Id, labels: labelsOf(config.Labels), image: config.Image, onHost: runsOnHost(answer.body.HostConfig),
+    volumes: Array.isArray(answer.body.Mounts) ? answer.body.Mounts.map(m => (isObj(m) && m.Type === 'volume' ? m.Name : null)) : [] }
 }
 
 /** Purgatorium's own container, or (for the calls that allow it) one of its own stack. Returns whether it is the latter. */
@@ -92,6 +95,12 @@ export async function decide(o: P9mOptions, method: string, url: string, rawBody
     const found = await container(o, route.id!)
     if ('answer' in found) return found
     ownStack = await allowedContainer(o, found.labels, route)
+    // It is only made, looked at and removed; and only the own ones: without its holder a sandbox's changes are lost to
+    // the next `docker volume prune -a`
+    if (found.labels['p9m.helper'] === HOLDER) {
+      if (!['/containers/{id}/json', '/containers/{id}'].includes(route.name)) throw new Refused(HOLDER_RULE, 'container')
+      if (!holderIsOf(await o.host.ownProject(), found.volumes)) throw new Refused('whose', 'container')
+    }
     // A command in the gateway would run with its capabilities: only Purgatorium's own (checkGatewayExec)
     gateway = takesGatewayCommands(found.labels, found.image)
     if (route.body === 'exec' && !ownStack && !gateway && !mayExec(found.labels)) throw new Refused('exec', 'container')
@@ -123,10 +132,19 @@ export async function decide(o: P9mOptions, method: string, url: string, rawBody
     else if (found.onHost && process.entrypoint !== VM_EXEC) throw new Refused(VM_EXEC_RULE, 'exec')
     path = `/exec/${answer.body.ID}${route.rest}`
   } else if (route.target === 'volume') {
-    const answer = await dockerGet(o.upstream, `/volumes/${route.id!}`)
+    const filters = !route.removes && isOwnVolume(route.id!, await o.host.ownProject())
+    let answer = await dockerGet(o.upstream, `/volumes/${route.id!}`)
+    // The filter's own, gone (docker volume prune -a): compose stops at the 404, so the create that would make it anew
+    // never comes
+    if (answer.status === 404 && filters && method === 'GET') {
+      const problem = await o.host.ownVolumeProblem(route.id!)
+      if (problem) o.log(`WARNING: ${problem}`)
+      else answer = await dockerGet(o.upstream, `/volumes/${route.id!}`)
+    }
     if (answer.status === 404) return { answer }
     if (answer.status !== 200 || !isObj(answer.body)) throw new Error('unexpected answer from docker')
-    if (!await volumeIsOurs(route.id!, labelsOf(answer.body.Labels), o.host)) throw new Refused('whose', 'volume')
+    // The filter's own are read (compose looks an external volume up), never removed
+    if (!filters && !await volumeIsOurs(route.id!, labelsOf(answer.body.Labels), o.host)) throw new Refused('whose', 'volume')
     // The backups' cache is used, never removed
     if (route.removes && route.id === RESTIC_CACHE) throw new Refused('whose', 'volume')
   } else if (route.target === 'network') {

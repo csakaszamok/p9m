@@ -1,7 +1,7 @@
 import { qemuNamed, REMOVED_RUNTIME, runtimeAllowed } from './allowedRuntimes'
 import { dockerRuntimes } from './docker'
 import { kataNewEnough, kataVersion, MIN_KATA } from './kataVersion'
-import { loadRuntime } from './runtimeLoader'
+import { readRuntime } from './runtimeLoader'
 import { KVM_UNCHECKED, kvmProblem, onDockerDesktopWindows } from './qemuHost'
 import { MIN_SYSBOX, sysboxNewEnough, sysboxVersion, versionText } from './sysboxVersion'
 
@@ -30,7 +30,7 @@ export async function defaultRuntime(env: NodeJS.ProcessEnv = process.env): Prom
 /** The OCI runtime a runtime's sandbox service asks Docker for (sysbox-runc, kata), or null: none (qemu) or an unknown runtime. */
 export function ociRuntimeOf(name: string): string | null {
   try {
-    const services = loadRuntime(name).docker_compose.services as Record<string, { runtime?: unknown }> | undefined
+    const services = readRuntime(name).docker_compose.services as Record<string, { runtime?: unknown }> | undefined
     const runtime = services?.sandbox?.runtime
     return typeof runtime === 'string' ? runtime : null
   } catch { return null }

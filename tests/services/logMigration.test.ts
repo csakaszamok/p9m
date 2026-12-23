@@ -13,6 +13,7 @@ vi.mock('../../services/docker', () => ({ getSandboxState: vi.fn() }))
 import { COMPOSE_LOGGING, withLogLimits, withLogLimitsText, migrateLogLimits } from '../../services/logMigration'
 import { loadRuntime } from '../../services/runtimeLoader'
 import { composeUp, composeCreate } from '../../services/compose'
+import { HeldError, takeLeft } from '../../services/hold'
 import { getSandboxState } from '../../services/docker'
 
 const LIMITS = { driver: 'json-file', options: { 'max-size': '10m', 'max-file': '3' } }
@@ -73,6 +74,18 @@ describe('withLogLimitsText', () => {
 })
 
 describe('migrateLogLimits', () => {
+  it('held just before its new containers: its file as it was, left for the second pass, no failure', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-logs-held-')), file = path.join(root, 'p9m-a', 'docker-compose.yml')
+    fs.mkdirSync(path.dirname(file)); fs.writeFileSync(file, before)
+    vi.mocked(getSandboxState).mockResolvedValue(state('exited'))
+    vi.mocked(composeCreate).mockRejectedValueOnce(new HeldError('p9m-a', { reason: 'backup', since: 'x', wasRunning: false, wakeAfter: false }))
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {}); vi.spyOn(console, 'log').mockImplementation(() => {})
+    takeLeft()
+    expect(await migrateLogLimits(root)).toEqual([])
+    expect(fs.readFileSync(file, 'utf8')).toBe(before)
+    expect([...takeLeft()]).toEqual(['p9m-a']); expect(err).not.toHaveBeenCalled()
+    vi.restoreAllMocks(); fs.rmSync(root, { recursive: true })
+  })
   beforeEach(() => { vi.mocked(composeUp).mockClear(); vi.mocked(composeCreate).mockClear() })
 
   it('recreates a running sandbox, leaves an asleep one stopped, only rewrites a deep-sleeping one', async () => {

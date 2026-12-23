@@ -151,6 +151,11 @@ describe('renderPanel', () => {
     expect(panelOf(deep, 'settings')).not.toContain('data-act="deep-sleep"')
     const failed = P.renderPanel({ ...running, status: 'exited', start_error: 'boom <x>' }, ctx)
     expect(failed).toContain('class="error panel-error">boom &lt;x&gt;</p>')
+    // It runs on, and says why it could not be made anew: on its page and in the list
+    const kept = { ...running, not_moved: 'a disk <x>' }
+    expect(P.renderPanel(kept, ctx)).toContain('class="error panel-error">a disk &lt;x&gt;</p>')
+    expect(P.movedMark(kept)).toContain('title="a disk &lt;x&gt;"')
+    expect(P.movedMark(running)).toBe('')
     expect(P.renderPanel({ ...running, idle_timeout: 'off' }, ctx)).toContain('Never sleeps')
   })
 
@@ -876,6 +881,14 @@ describe('usersTable (Overview, admin)', () => {
   })
   it('nothing to show: no table', () => {
     expect(P.usersTable([], now)).toBe('')
+  })
+})
+
+describe('nowInDeepSleep: what is said after an unmount that left no containers', () => {
+  it('says so, and why it cannot start yet when that is known', () => {
+    expect(P.nowInDeepSleep({ deep_sleep: true })).toBe('The sandbox is in deep sleep now: its containers are gone, its data is there.')
+    expect(P.nowInDeepSleep({ deep_sleep: true, not_moved: 'A disk is in the way.' })).toBe('The sandbox is in deep sleep now: its containers are gone, its data is there. A disk is in the way.')
+    for (const none of [undefined, null, {}, { mounts: [] }]) expect(P.nowInDeepSleep(none)).toBe('')
   })
 })
 

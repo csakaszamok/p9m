@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import {
-  helperCommand, isHelperCommand, isHelperEnv, isHelperTarget, isRepository, resticEnvRefused, SSH_TARGET, emptyScript, DROP_DEVICES, EXTRACT_SCRIPT, BACKUP_EXCLUDES, RESTIC_COMMANDS, RESTIC_ENV_REFUSED, type HelperCommand,
+  baseCheckCommand, baseStreamCommand, BASE_STREAM_SCRIPT, BASE_UNPACK_SCRIPT, baseUnpackCommand, SYSTEM_FOLDERS_SCRIPT, systemFoldersCommand, systemMoveCommand, helperCommand, isHelperCommand, isHelperEnv, isHelperTarget, isRepository, resticEnvRefused, SSH_TARGET, emptyScript, DROP_DEVICES, BACKUP_EXCLUDES, RESTIC_COMMANDS, RESTIC_ENV_REFUSED, type HelperCommand,
 } from '../../services/helperCommands'
 import { HOLD_FILE } from '../../services/hold'
 import { LOCK_FILE } from '../../services/lock'
@@ -11,7 +11,8 @@ import { SECRETS_IN_DOCKER_DATA, VM_VAR_CACHES } from '../../services/project'
 
 const SNAPSHOT = 'a'.repeat(64)
 const HOST = '6f1c1b6e-2f6b-4d8e-9f6a-0c1d2e3f4a5b'
-const FIXED = ['disk-free', 'disk-usage', 'mount-options', 'subid', 'kata-version', 'sysbox-version', 'nudge', 'kvm-probe'] as const
+// tests/services/executor/hostFolders.test.ts has the links' command as it is sent
+const FIXED = ['disk-free', 'disk-usage', 'mount-options', 'subid', 'kata-version', 'sysbox-version', 'nudge', 'kvm-probe', 'holder'] as const
 const restic = (...cmd: string[]) => isHelperCommand('restic', { entrypoint: null, cmd })
 const shell = (...cmd: string[]) => isHelperCommand('restic', { entrypoint: ['sh'], cmd })
 
@@ -75,15 +76,32 @@ describe('export', () => {
   })
 })
 
-describe('system-base', () => {
-  const base = (...args: string[]) => isHelperCommand('system-base', helperCommand('system-base', args))
-  it('its script, the two ids and the folders', () => {
-    expect(base('165536', '165536', 'etc', 'usr', 'var', 'opt')).toBe(true)
-    expect(helperCommand('system-base', ['1', '2', 'etc'])).toEqual({ entrypoint: ['/bin/sh'], cmd: ['-c', EXTRACT_SCRIPT, 'sh', '1', '2', 'etc'] })
+describe('the folders behind the overlays, in volumes', () => {
+  const REF = `ghcr.io/x/foxglove@sha256:${'a'.repeat(64)}`
+  it('what starts them is what the filter takes, word by word', () => {
+    expect(baseStreamCommand(1, 2, ['etc'])).toEqual({ entrypoint: ['/bin/sh'], cmd: ['-c', BASE_STREAM_SCRIPT, 'sh', '1', '2', 'etc'] })
+    const move = systemMoveCommand(['etc', 'usr'])
+    expect(isHelperCommand('system-move', move)).toBe(true)
+    for (const dirs of [[], ['/etc'], ['..'], ['etc', '-x'], ['Etc']]) expect(isHelperCommand('system-move', systemMoveCommand(dirs)), String(dirs)).toBe(false)
+    expect(isHelperCommand('system-move', { ...move, cmd: move.cmd.map((c, i) => (i === 2 ? `${c}; id` : c)) })).toBe(false)
+    expect(isHelperCommand('system-move', { ...move, entrypoint: ['bash'] })).toBe(false)
+    expect(baseUnpackCommand(1, 2, REF, ['etc', 'usr'])).toEqual({ entrypoint: null, cmd: ['sh', '-c', BASE_UNPACK_SCRIPT, 'sh', '1', '2', REF, 'etc', 'usr'] })
+    expect(baseCheckCommand()).toEqual({ entrypoint: null, cmd: ['test', '-f', '/b/complete'] })
+    expect(systemFoldersCommand(1, 2, ['etc'])).toEqual({ entrypoint: null, cmd: ['sh', '-c', SYSTEM_FOLDERS_SCRIPT, 'sh', '1', '2', 'etc'] })
+    const all = { 'system-base': baseStreamCommand(1, 2, ['etc']), 'base-unpack': baseUnpackCommand(1, 2, REF, ['etc']), 'system-folders': systemFoldersCommand(1, 2, ['etc']) }
+    for (const [kind, c] of Object.entries(all)) for (const other of Object.keys(all)) expect(isHelperCommand(other, c), `${kind} as ${other}`).toBe(kind === other)
+    for (const [kind, c] of Object.entries(all)) {
+      expect(isHelperCommand(kind, { ...c, cmd: c.cmd.map(w => (w.includes('set -eu') ? `${w}; id` : w)) }), kind).toBe(false)
+      expect(isHelperCommand(kind, { ...c, cmd: [...c.cmd, '/usr'] }), kind).toBe(false)
+      expect(isHelperCommand(kind, { ...c, cmd: [...c.cmd, 'etc'] }), `${kind}: twice`).toBe(false)
+      expect(isHelperCommand(kind, { ...c, cmd: c.cmd.filter(w => w !== 'etc') }), kind).toBe(false)
+      expect(isHelperCommand(kind, { ...c, cmd: c.cmd.map(w => (w === '1' ? '-1' : w)) }), kind).toBe(false)
+    }
+    expect(isHelperCommand('base-unpack', { entrypoint: ['sh'], cmd: baseCheckCommand().cmd })).toBe(false)
   })
-  it('no other id, folder or script', () => {
-    for (const args of [['1', '2'], ['1'], ['-1', '2', 'etc'], ['1', '2.5', 'etc'], ['1', '2', '/etc'], ['1', '2', 'etc', '../out'], ['1', '2', '-delete'], ['1', '2', 'Etc'], ['1', '2', 'a'.repeat(17)], ['$(id)', '2', 'etc'], ['1\n', '2', 'etc']]) expect(base(...args), args.join(' ')).toBe(false)
-    expect(isHelperCommand('system-base', { entrypoint: ['/bin/sh'], cmd: ['-c', `${EXTRACT_SCRIPT}; id`, 'sh', '1', '2', 'etc'] })).toBe(false)
+  it('the name of an image, and no option or shell word', () => {
+    for (const ref of [REF, `sha256:${'a'.repeat(64)}`]) expect(isHelperCommand('base-unpack', baseUnpackCommand(1, 2, ref, ['etc']))).toBe(true)
+    for (const ref of ['', '-x', 'a b', '$(id)', 'a\nb', 'a'.repeat(301)]) expect(isHelperCommand('base-unpack', baseUnpackCommand(1, 2, ref, ['etc'])), ref).toBe(false)
   })
 })
 
@@ -159,7 +177,7 @@ describe('restic', () => {
 describe('the environment', () => {
   const PROXIES = ['HTTP_PROXY', 'HTTPS_PROXY', 'FTP_PROXY', 'NO_PROXY', 'ALL_PROXY'].flatMap(n => [`${n}=http://proxy:3128`, `${n.toLowerCase()}=x`])
   it('none of ours but restic has any: only the proxy the docker CLI adds from its own settings', () => {
-    for (const kind of [...FIXED, 'export', 'export-sparse', 'system-base', 'clone']) {
+    for (const kind of [...FIXED, 'export', 'export-sparse', 'system-base', 'system-folders', 'base-unpack', 'clone']) {
       expect(isHelperEnv(kind, false, []), kind).toBe(true)
       expect(isHelperEnv(kind, false, PROXIES), kind).toBe(true)
       for (const e of ['PATH=/data/bin', 'LD_PRELOAD=/data/x.so', 'AWS_ACCESS_KEY_ID=x', 'X=1', 'PATH', '', 'HTTP_PROXY2=x']) expect(isHelperEnv(kind, false, [...PROXIES, e]), `${kind} ${e}`).toBe(false)
@@ -203,7 +221,7 @@ describe('the environment', () => {
 
 describe('where something may be mounted', () => {
   const OK: Record<string, string[]> = {
-    'disk-free': ['/d'], 'disk-usage': ['/d/p9m-a_docker_data', `/d/${'a'.repeat(64)}`], 'mount-options': ['/m'], subid: ['/subuid', '/subgid'], 'system-base': ['/out'],
+    'disk-free': ['/d'], 'disk-usage': ['/d/p9m-a_docker_data', `/d/${'a'.repeat(64)}`], 'mount-options': ['/m', '/r'], subid: ['/subuid', '/subgid'], 'system-base': [], 'system-move': ['/s', '/from'], 'system-folders': ['/s'], 'base-unpack': ['/b'], holder: ['/system', '/base'],
     'kata-version': ['/kata-shim'], 'sysbox-version': ['/sysbox-runc'], export: ['/data'], 'export-sparse': ['/data'], clone: ['/data'], nudge: [], 'kvm-probe': [],
     restic: ['/cache', '/repo', SSH_TARGET, '/data/docker_data', '/data/system_etc', '/data/My.data-1', '/data/_config'],
   }

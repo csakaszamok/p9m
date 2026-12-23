@@ -1,12 +1,13 @@
 import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
-import { checkCreate, Refused, type Host } from '../../../services/dockerFilter/p9mRules'
+import { checkCreate, OLD_BIND_RULE, Refused, type Host } from '../../../services/dockerFilter/p9mRules'
 import { servicesIn } from '../../../services/dockerFilter/images'
 import { AUTH_RULE, COMMAND_RULE, ENV_RULE, IMAGE_RULE, MOUNT_RULE, RUNTIME_RULE, runtimesOf, SERVICE_RULE } from '../../../services/dockerFilter/sandboxShape'
 import { fakeHost, SANDBOX } from '../../helpers/filterHost'
-import { createBodies, type CreateBody } from '../../helpers/composeBodies'
-import { newCompose, oldCompose, RUNTIME_NAMES } from '../../helpers/sandboxCompose'
+import { createBodies, type CreateBody, withOldMounts } from '../../helpers/composeBodies'
+import { compose025, newCompose, oldCompose, RUNTIME_NAMES, VM_BASE } from '../../helpers/sandboxCompose'
+import { withSubpaths } from '../../../services/subpathForm'
 import { withMounts } from '../../../services/hostMounts'
 import { withLimits } from '../../../services/resources'
 import { withDiskLimit } from '../../../services/diskUsage'
@@ -42,11 +43,24 @@ describe.each(RUNTIME_NAMES)('a sandbox made with runtimes/%s.yaml passes, whate
     await passes(newCompose(rt, SANDBOX, { gateway: true }))
     await passes(newCompose(rt, SANDBOX, { gateway: true, oldEngine: true }))
   })
+  it('as 0.25.0 made it: every service with a file of its own is refused, and what the migration makes of it passes', async () => {
+    const old = compose025(rt, SANDBOX, { gateway: true }), said = await verdicts(old)
+    for (const service of ['sandbox', 'frps', ...(rt === 'kata' ? ['dns'] : [])]) expect(said[service], service).toBe(`${OLD_BIND_RULE}: HostConfig.Binds[0]`)
+    expect(said.egress).toBe('not allowed: HostConfig.Binds')
+    expect(said.socat).toBe('passed')
+    await passes(withSubpaths(old, { own: `admin/${SANDBOX}`, stack: 'p9m', roots: [], images: runtimeImages(), system: { system_base: `/var/lib/docker/volumes/p9m_base_${VM_BASE}/_data`, system_dir: `/var/lib/docker/volumes/${SANDBOX}_system/_data` }, enforce: true })!)
+  })
   it('its resources, sleep settings and host folders changed', async () => {
     let text = withLimits(plain, { cpus: 1.5, memory: 2 * 1024 ** 3 } as Parameters<typeof withLimits>[1])
     if (rt === 'qemu') text = withDiskLimit(text, 40 * 1024 ** 3)
     for (const idle_timeout of ['off', '30s', '24h']) await passes(withSleepSettings(text, SANDBOX, { idle_timeout, deep_sleep_after: 'off' }))
-    await passes(withMounts(text, [{ host: '/mnt/disk/shared', target: '/mnt/shared', readonly: true }, { host: '/mnt/disk/w', target: '/data', readonly: false }]))
+    await passes(withMounts(text, [{ host: '/mnt/disk/shared', target: '/mnt/shared', readonly: true }, { host: '/mnt/disk/w', target: '/data', readonly: false }], { stack: 'p9m', roots: ['/mnt/disk'] }))
+  })
+  it('with a host folder, the root itself, and one below a root in another root; as 0.25 mounted it: refused', async () => {
+    const mounts = [{ host: '/mnt/disk/a/b c', target: '/mnt/x', readonly: false }, { host: '/mnt/disk/a', target: '/mnt/y', readonly: true }]
+    const on = { ...host, mountRoots: ['/mnt/disk', '/mnt/disk/a'] }
+    expect((await verdicts(withOldMounts(plain, mounts), on)).sandbox).toMatch(`${OLD_BIND_RULE}: HostConfig.Mounts`)
+    for (const roots of [['/mnt/disk'], ['/mnt/disk/a', '/mnt/disk']]) await passes(withMounts(plain, mounts, { stack: 'p9m', roots }), on)
   })
   it('moved to another apps domain, or from an older image', async () => {
     await passes(withAppsDomain(plain, 'X', 'apps.example.com', 'other.example.org'))
@@ -58,7 +72,8 @@ describe.each(RUNTIME_NAMES)('a sandbox made with runtimes/%s.yaml passes, whate
 })
 
 describe('a sandbox an earlier release made', () => {
-  const old = (file: string) => oldCompose(fs.readFileSync(path.join(__dirname, 'fixtures', `runtime-${file}.yaml`), 'utf8'), SANDBOX)
+  // As the round at the start leaves it: the later migrations come after that
+  const old = (file: string) => withSubpaths(oldCompose(fs.readFileSync(path.join(__dirname, 'fixtures', `runtime-${file}.yaml`), 'utf8'), SANDBOX), { own: `admin/${SANDBOX}`, stack: 'p9m', roots: [], images: {}, enforce: true })!
   const network = (text: string) => withIsolatedNetwork(text, SANDBOX, { registryHost: 'registry.example.com', uiHost: 'console.example.com', images: runtimeImages() })
 
   it('0.12.23 (no relay to the ghcr.io cache) and 0.21.0 pass as they are', async () => {
@@ -91,9 +106,9 @@ describe('what is not the shape of a runtime is refused', () => {
     ['frps on sysbox', 'sysbox', 'frps', b => { b.HostConfig.Runtime = 'sysbox-runc' }, `${RUNTIME_RULE}: HostConfig.Runtime`],
     ['a sandbox image as frps', 'qemu', 'frps', b => { b.Image = 'ghcr.io/csakaszamok/foxglove:0.15.0-qemu' }, `${IMAGE_RULE}: Image`],
     ["socat's image as the sandbox", 'sysbox', 'sandbox', b => { b.Image = 'ghcr.io/csakaszamok/socat:1.8.1.3' }, `${IMAGE_RULE}: Image`],
-    ['a service no runtime has', 'kata', 'dns', b => { b.Labels['com.docker.compose.service'] = 'other' }, `${SERVICE_RULE}: Labels.com.docker.compose.service`],
-    ['no service', 'kata', 'dns', b => { delete b.Labels['com.docker.compose.service'] }, `${SERVICE_RULE}: Labels.com.docker.compose.service`],
-    ['the service of another kind of object', 'kata', 'dns', b => { b.Labels['com.docker.compose.service'] = 'constructor' }, `${SERVICE_RULE}: Labels.com.docker.compose.service`],
+    ['a service no runtime has', 'kata', 'dns', b => { b.HostConfig.Mounts = []; b.Labels['com.docker.compose.service'] = 'other' }, `${SERVICE_RULE}: Labels.com.docker.compose.service`],
+    ['no service', 'kata', 'dns', b => { b.HostConfig.Mounts = []; delete b.Labels['com.docker.compose.service'] }, `${SERVICE_RULE}: Labels.com.docker.compose.service`],
+    ['the service of another kind of object', 'kata', 'dns', b => { b.HostConfig.Mounts = []; b.Labels['com.docker.compose.service'] = 'constructor' }, `${SERVICE_RULE}: Labels.com.docker.compose.service`],
 
     ['a command for the sandbox', 'sysbox', 'sandbox', b => { b.Cmd = ['sh'] }, `${COMMAND_RULE}: Cmd`],
     ['an entrypoint for the sandbox', 'qemu', 'sandbox', b => { b.Entrypoint = ['sh'] }, `${COMMAND_RULE}: Entrypoint`],
@@ -112,7 +127,7 @@ describe('what is not the shape of a runtime is refused', () => {
     ['another command for dns', 'kata', 'dns', b => { b.Cmd = ['-conf', '/x'] }, `${COMMAND_RULE}: Cmd`],
 
     ['a volume over a program of socat', 'sysbox', 'socat', b => { b.HostConfig.Binds = [`${SANDBOX}_x:/usr/bin`] }, `${MOUNT_RULE}: HostConfig.Binds[0]`],
-    ['one more folder in frps', 'sysbox', 'frps', b => { (b.HostConfig.Binds as string[]).push(`${SANDBOX}_x:/x`) }, `${MOUNT_RULE}: HostConfig.Binds[1]`],
+    ['one more folder in frps', 'sysbox', 'frps', b => { (b.HostConfig.Binds as string[]).push(`${SANDBOX}_x:/x`) }, `${MOUNT_RULE}: HostConfig.Binds[0]`],
     ['a tmpfs in frps', 'sysbox', 'frps', b => { b.HostConfig.Tmpfs = { '/usr': '' } }, `${MOUNT_RULE}: HostConfig.Tmpfs`],
     ['a volume over the program that starts the VM', 'qemu', 'sandbox', b => { (b.HostConfig.Binds as string[]).unshift(`${SANDBOX}_x:/usr/local/bin`) }, `${MOUNT_RULE}: HostConfig.Binds[0]`],
     ['the same, spelled through the VM\'s folder', 'qemu', 'sandbox', b => { b.HostConfig.Mounts = [{ Type: 'volume', Source: `${SANDBOX}_x`, Target: '/vm/rootfs/../../usr/local/bin' }] }, `${MOUNT_RULE}: HostConfig.Mounts[0]`],

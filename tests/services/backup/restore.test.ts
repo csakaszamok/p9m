@@ -592,6 +592,19 @@ describe('in place', () => {
       asBefore()
       expect(last()!.message).toBe('reason X')
     })
+    // A sysbox-vm sandbox that could not be moved: its system folders are not volumes yet
+    const unmoved = () => fs.appendFileSync(path.join(dirOf(NAME), 'docker-compose.yml'), '\nvolumes:\n  system_etc:\n    driver_opts: {type: overlay, device: overlay, o: "lowerdir=/opt/p9m/sandboxes/.Bases/sha256-aa/etc,upperdir=/opt/p9m/sandboxes/x/system/etc/upper,workdir=/opt/p9m/sandboxes/x/system/etc/work"}\n')
+    it('its system folders as before 0.26: refused before anything of it is saved or stopped', async () => {
+      unmoved()
+      expect((await caught(inPlace())).message).toMatch(/before 0\.26.*as a new sandbox/)
+      expect(loaded()).toEqual([]); expect(tags()).toEqual([]); expect(log).not.toContain('stop'); expect(log).not.toContain('down')
+      expect(holdOf(NAME)).toBeNull(); expect(box!.status).toBe('running')
+    })
+    it('the same found out only once it is saved: nothing is emptied, it runs again', async () => {
+      whenSaved(async () => { unmoved(); return { id: snap('a1'), files: 1, bytes: 1 } as never })
+      expect((await caught(inPlace())).message).toMatch(/before 0\.26/)
+      asBefore()
+    })
     it('backup.json, where it would be noted that its data is another now', async () => {
       const rename = fs.renameSync
       vi.mocked(changeHold).mockImplementationOnce(() => {

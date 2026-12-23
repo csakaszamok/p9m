@@ -92,7 +92,7 @@ export function sandboxImageAllowed(image: unknown, runtimes: string[]): boolean
 }
 
 /** The helpers that run on Purgatorium's own image */
-export const OWN_IMAGE_KINDS: readonly string[] = ['disk-free', 'disk-usage', 'kvm-probe', 'export-sparse']
+export const OWN_IMAGE_KINDS: readonly string[] = ['disk-free', 'disk-usage', 'kvm-probe', 'export-sparse', 'holder']
 
 /** ownImageId: docker-filter's own image, which is the executor's too; '' when not known */
 export function helperImageAllowed(kind: string, image: unknown, runtimes: string[], ownImageId: string): boolean {
@@ -100,7 +100,8 @@ export function helperImageAllowed(kind: string, image: unknown, runtimes: strin
   if (OWN_IMAGE_KINDS.includes(kind)) return image === ownImageId
   switch (kind) {
     case 'restic': return image === RESTIC_IMAGE
-    case 'clone': return image === CLONE_IMAGE
+    // GNU tar, for the attributes
+    case 'clone': case 'base-unpack': case 'system-move': return image === CLONE_IMAGE
     // By its id: an image built on the host, which has no digest of a registry
     case 'system-base': return /^sha256:[0-9a-f]{64}$/.test(image) || (repositoryOf(image).endsWith('/foxglove') && sandboxImageAllowed(image, runtimes))
     default: return image === HELPER_IMAGE

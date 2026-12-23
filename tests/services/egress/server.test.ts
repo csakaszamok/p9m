@@ -357,13 +357,12 @@ describe('the inside page is served', () => {
 })
 
 describe('startEgressServer', () => {
-  const v144 = async () => '1.44'
   const inspect = (ip?: string) => async (): Promise<{ NetworkSettings?: { Networks?: Record<string, { IPAddress?: string }> } }> => ({ NetworkSettings: { Networks: ip ? { 'egress-net': { IPAddress: ip } } : { 'traefik-net': { IPAddress: '172.18.0.5' } } } })
 
   it('not on egress-net: inactive, one warning, nothing listens', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const serve = vi.fn()
-    await startEgressServer({ apiVersion: v144, inspect: inspect(), serve })
+    await startEgressServer({ inspect: inspect(), serve })
     expect(egressActive()).toBe(false)
     expect(warn).toHaveBeenCalledTimes(1)
     expect(serve).not.toHaveBeenCalled()
@@ -372,7 +371,7 @@ describe('startEgressServer', () => {
   it('on egress-net at another address than EGRESS_NET gives us: the same', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const serve = vi.fn()
-    await startEgressServer({ apiVersion: v144, inspect: inspect('10.214.0.9'), serve })
+    await startEgressServer({ inspect: inspect('10.214.0.9'), serve })
     expect(egressActive()).toBe(false)
     expect(warn).toHaveBeenCalledTimes(1)
     expect(serve).not.toHaveBeenCalled()
@@ -382,33 +381,16 @@ describe('startEgressServer', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     vi.stubEnv('EGRESS_FIREWALL', 'off')
     const serve = vi.fn()
-    try { await startEgressServer({ apiVersion: v144, inspect: inspect('10.214.0.2'), serve }) } finally { vi.stubEnv('EGRESS_FIREWALL', '') }
+    try { await startEgressServer({ inspect: inspect('10.214.0.2'), serve }) } finally { vi.stubEnv('EGRESS_FIREWALL', '') }
     expect(egressActive()).toBe(false)
     expect(serve).not.toHaveBeenCalled()
   })
   it('a bad EGRESS_NET: inactive, nothing listens (its warning comes from configWarnings)', async () => {
     vi.stubEnv('EGRESS_NET', '192.168')
     const serve = vi.fn()
-    try { await startEgressServer({ apiVersion: v144, inspect: inspect('192.168.0.2'), serve }) } finally { vi.stubEnv('EGRESS_NET', '') }
+    try { await startEgressServer({ inspect: inspect('192.168.0.2'), serve }) } finally { vi.stubEnv('EGRESS_NET', '') }
     expect(egressActive()).toBe(false)
     expect(serve).not.toHaveBeenCalled()
-  })
-  it('Docker Engine older than 25.0 (API 1.43): inactive, nothing listens, a warning naming the version', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const serve = vi.fn()
-    await startEgressServer({ apiVersion: async () => '1.43', inspect: inspect('10.214.0.2'), serve })
-    expect(egressActive()).toBe(false)
-    expect(serve).not.toHaveBeenCalled()
-    expect(warn).toHaveBeenCalledTimes(1)
-    expect(String(warn.mock.calls[0][0])).toMatch(/API 1\.43.*25\.0.*nothing the sandboxes send out is filtered/)
-    expect(egressOffWhy()).toMatch(/^Docker's API 1\.43 is older than Docker Engine 25\.0/)
-  })
-  it('an engine that cannot be asked: goes on as if new enough (a gateway that cannot start fails loudly; off would open it)', async () => {
-    vi.spyOn(console, 'log').mockImplementation(() => {})
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const serve = vi.fn(async () => ({ ports: { authz: 1, log: 2, inside: 3, dns: 4 }, close: async () => {} }))
-    await startEgressServer({ apiVersion: async () => { throw new Error('no daemon') }, inspect: inspect('10.214.0.2'), serve })
-    expect(egressActive()).toBe(true)
   })
   // I1: an error asking Docker about our own container is no answer: never read as "not on egress-net"
   const fast = { timeoutMs: 100, tries: 3, pauseMs: 1 }
@@ -417,7 +399,7 @@ describe('startEgressServer', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const serve = vi.fn()
     const inspectFails = vi.fn(async () => { throw new Error('connect ECONNREFUSED /var/run/docker.sock') })
-    await startEgressServer({ apiVersion: v144, inspect: inspectFails, serve, asking: fast })
+    await startEgressServer({ inspect: inspectFails, serve, asking: fast })
     expect(inspectFails).toHaveBeenCalledTimes(3)
     expect(egressStatus()).toBe('pending')
     expect(egressActive()).toBe(false)
@@ -430,30 +412,24 @@ describe('startEgressServer', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const serve = vi.fn()
     const t = Date.now()
-    await startEgressServer({ apiVersion: v144, inspect: () => new Promise(() => {}), serve, asking: fast })
+    await startEgressServer({ inspect: () => new Promise(() => {}), serve, asking: fast })
     expect(Date.now() - t).toBeLessThan(3000)
     expect(egressStatus()).toBe('pending')
     expect(serve).not.toHaveBeenCalled()
-  })
-  it('an engine version question that hangs is given up too, and taken for no answer', async () => {
-    vi.spyOn(console, 'log').mockImplementation(() => {})
-    const serve = vi.fn(async () => ({ ports: { authz: 1, log: 2, inside: 3, dns: 4 }, close: async () => {} }))
-    await startEgressServer({ apiVersion: () => new Promise(() => {}), inspect: inspect('10.214.0.2'), serve, asking: fast })
-    expect(egressStatus()).toBe('active')
   })
   it('Docker answers at a later try: active', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     let n = 0
     const flaky = async () => { if (++n < 3) throw new Error('socket hang up'); return inspect('10.214.0.2')() }
     const serve = vi.fn(async () => ({ ports: { authz: 1, log: 2, inside: 3, dns: 4 }, close: async () => {} }))
-    await startEgressServer({ apiVersion: v144, inspect: flaky, serve, asking: fast })
+    await startEgressServer({ inspect: flaky, serve, asking: fast })
     expect(egressStatus()).toBe('active')
     expect(serve).toHaveBeenCalledWith('10.214.0.2')
   })
   it('Docker says there is no such container (not run in Docker): off with the warning, not pending', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const serve = vi.fn()
-    await startEgressServer({ apiVersion: v144, inspect: async () => { throw Object.assign(new Error('no such container'), { statusCode: 404 }) }, serve, asking: fast })
+    await startEgressServer({ inspect: async () => { throw Object.assign(new Error('no such container'), { statusCode: 404 }) }, serve, asking: fast })
     expect(egressStatus()).toBe('off')
     expect(warn).toHaveBeenCalledTimes(1)
     expect(serve).not.toHaveBeenCalled()
@@ -461,7 +437,7 @@ describe('startEgressServer', () => {
   })
   it('a successful inspect without egress-net (an old docker-compose.yml): off for the run', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
-    await startEgressServer({ apiVersion: v144, inspect: inspect(), serve: vi.fn(), asking: fast })
+    await startEgressServer({ inspect: inspect(), serve: vi.fn(), asking: fast })
     expect(egressStatus()).toBe('off')
   })
   it('a create in the start window waits for its answer (I2)', async () => {
@@ -469,7 +445,7 @@ describe('startEgressServer', () => {
     let answer!: () => void
     const slow = () => new Promise<{ NetworkSettings: { Networks: Record<string, { IPAddress: string }> } }>(r => { answer = () => r({ NetworkSettings: { Networks: { 'egress-net': { IPAddress: '10.214.0.2' } } } }) })
     const serve = vi.fn(async () => ({ ports: { authz: 1, log: 2, inside: 3, dns: 4 }, close: async () => {} }))
-    const start = startEgressServer({ apiVersion: v144, inspect: slow, serve, asking: { timeoutMs: 5000 } })
+    const start = startEgressServer({ inspect: slow, serve, asking: { timeoutMs: 5000 } })
     await new Promise(r => setTimeout(r, 10))
     expect(egressStatus()).toBe('pending')
     const create = egressStatusSettled(5000)
@@ -482,21 +458,21 @@ describe('startEgressServer', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const serve = vi.fn(async () => ({ ports: { authz: 1, log: 2, inside: 3, dns: 4 }, close: async () => {} }))
     vi.stubEnv('HOST_ADDRESSES', '')
-    try { await startEgressServer({ apiVersion: v144, inspect: inspect('10.214.0.2'), serve }) } finally { vi.stubEnv('HOST_ADDRESSES', '') }
+    try { await startEgressServer({ inspect: inspect('10.214.0.2'), serve }) } finally { vi.stubEnv('HOST_ADDRESSES', '') }
     expect(warn).toHaveBeenCalledTimes(1)
     expect(String(warn.mock.calls[0][0])).toMatch(/HOST_ADDRESSES is empty: the host's own public addresses .* ordinary addresses.*setup\.sh/)
     warn.mockClear()
     vi.stubEnv('HOST_ADDRESSES', '203.0.113.7')
-    try { await startEgressServer({ apiVersion: v144, inspect: inspect('10.214.0.2'), serve }) } finally { vi.stubEnv('HOST_ADDRESSES', '') }
+    try { await startEgressServer({ inspect: inspect('10.214.0.2'), serve }) } finally { vi.stubEnv('HOST_ADDRESSES', '') }
     expect(warn).not.toHaveBeenCalled()
     // Off: nothing to warn about
-    await startEgressServer({ apiVersion: v144, inspect: inspect(), serve })
+    await startEgressServer({ inspect: inspect(), serve })
     expect(warn.mock.calls.map(c => String(c[0])).join('\n')).not.toMatch(/HOST_ADDRESSES/)
   })
   it('on egress-net: listens on that address only, and is active', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     const serve = vi.fn(async () => ({ ports: { authz: 1, log: 2, inside: 3, dns: 4 }, close: async () => {} }))
-    await startEgressServer({ apiVersion: v144, inspect: inspect('10.214.0.2'), serve })
+    await startEgressServer({ inspect: inspect('10.214.0.2'), serve })
     expect(serve).toHaveBeenCalledWith('10.214.0.2')
     expect(egressActive()).toBe(true)
   })

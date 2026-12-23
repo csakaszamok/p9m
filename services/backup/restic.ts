@@ -4,10 +4,15 @@ import crypto from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { writeFileAtomic } from '../atomicWrite'
-import { ownMountSource, resolveHostSandboxesDir } from '../docker'
+import { ownMountSource } from '../docker'
 import { BACKUP_EXCLUDES, BACKUP_ID, BACKUP_TAG, DROP_DEVICES, REMOTE, REPOSITORY_FOLDER, RESTIC_WAIT, SNAPSHOT_ID, SSH_TARGET, SYS_ADMIN_PROFILE, VOLUME_SUFFIX, emptyScript } from '../helperCommands'
 import { sandboxDir, sandboxesDir } from '../sandboxPaths'
+import { usesSystemVolume } from '../composeFiles'
+import { assertNoDiskIn } from '../diskInFolder'
 import { SYSTEM_FOLDER } from '../executor/systemBase'
+import { stackOfFiles } from '../executor/ownFolders'
+import { dockerode } from '../dockerClient'
+import { sandboxesVolume, systemVolume } from '../dockerFilter/volumeNames'
 import type { BackupConfig } from './config'
 
 /**
@@ -258,17 +263,19 @@ export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
   }
 
   /**
-   * How a volume is mounted at /data/<suffix>: by its name, or for an overlay its upper folder in the sandbox's directory
+   * How a volume is mounted at /data/<suffix>: by its name, or for an overlay its upper folder in the sandbox's own volume
    * (the sandbox's own changes, with the overlay's whiteouts, attributes and owners), never the whole folder over the
-   * shared base. Not from the volume's options: from where the sandbox's directory is.
+   * shared base. Of a sandbox made before 0.26 that could not be moved: the one in its directory, only to read. Not from the volume's options: from where the sandbox's directory is.
    */
   async function mountOf(sandbox: string, volume: string, suffix: string, overlay: boolean, readOnly: boolean): Promise<string[]> {
     if (!overlay) return ['-v', `${volume}:/data/${suffix}${readOnly ? ':ro' : ''}`]
     const dir = sandboxDir(sandbox)
     const folder = /^system_([a-z]{1,16})$/.exec(suffix)?.[1]
     if (!dir || !folder) throw new ResticError('other', `Not a system folder of ${sandbox}: ${volume}`)
-    const upper = `${await resolveHostSandboxesDir()}${dir.slice(sandboxesDir().length)}/${SYSTEM_FOLDER}/${folder}/upper`
-    return ['--mount', `type=bind,src=${upper},dst=/data/${suffix}${readOnly ? ',readonly' : ''}`]
+    // Only the folder itself of the sandbox's volume, a subpath: its work folder is the kernel's
+    if (usesSystemVolume(dir)) return ['--mount', `type=volume,src=${systemVolume(sandbox)},dst=/data/${suffix}${readOnly ? ',readonly' : ''},volume-nocopy,volume-subpath=${folder}/upper`]
+    if (!readOnly) throw new ResticError('other', `${sandbox} still has its system folders as before 0.26: its data cannot be loaded into it. Restart it, or see in the log of p9m-executor why it was not moved`)
+    return ['--mount', `type=volume,src=${sandboxesVolume(await stackOfFiles())},dst=/data/${suffix},readonly,volume-nocopy,volume-subpath=${dir.slice(sandboxesDir().length + 1)}/${SYSTEM_FOLDER}/${folder}/upper`]
   }
 
   /** What a backup has at this path: a folder comes with what is in it. */
@@ -321,6 +328,8 @@ export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
       signal?.throwIfAborted()
       const dir = sandboxDir(sandbox)
       if (!dir) throw new ResticError('other', `Sandbox not found: ${sandbox}`)
+      // Its files would be missing from the backup, and nobody told
+      try { assertNoDiskIn(dir) } catch (err) { throw new ResticError('other', (err as Error).message) }
       if (!volumes.length) throw new ResticError('other', `${sandbox} has no volumes`)
       for (const v of volumes) if (!v.startsWith(`${sandbox}_`)) throw new ResticError('other', `Not a volume of ${sandbox}: ${v}`)
       // The upper folders are backed up as their volumes: not a second time with the directory
@@ -329,8 +338,13 @@ export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
       const overlays = await volumesExist(volumes)
       const mounts: string[] = []
       for (const v of volumes) mounts.push(...await mountOf(sandbox, v, suffixId(v.slice(sandbox.length + 1)), overlays.has(v), true))
-      const config = `${await resolveHostSandboxesDir()}${dir.slice(sandboxesDir().length)}`
-      const r = await run(command, [...SYS_ADMIN, ...mounts, '--mount', `type=bind,src=${config},dst=/data/_config,readonly`], signal)
+      // By the folder, not by how the sandbox's own containers mount it: also for one made before 0.26. The place is the
+      // one 0.25 used, so its backups restore and restic knows the files again
+      const files = sandboxesVolume(await stackOfFiles())
+      // With docker-filter's rules off `docker run` would make a missing one itself, empty
+      await dockerode().getVolume(files).inspect().catch(() => {})
+      const config = `type=volume,src=${files},dst=/data/_config,readonly,volume-nocopy,volume-subpath=${dir.slice(sandboxesDir().length + 1)}`
+      const r = await run(command, [...SYS_ADMIN, ...mounts, '--mount', config], signal)
       const summary = jsonLines(r.stdout).find(l => l.message_type === 'summary')
       const id = typeof summary?.snapshot_id === 'string' ? summary.snapshot_id : null
       // 3: some files could not be read. Those of a running sandbox come and go

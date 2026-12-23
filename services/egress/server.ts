@@ -9,7 +9,7 @@ import { decide, type Connection } from './decide'
 import { MAX_QUERY, answer, refused, truncated, udpLimit } from './dns'
 import { LOG_EVERY_S, PORTS } from './envoyConfig'
 import { egressNet, egressStartBegins, egressStartEnds, egressStatus, firewallOn, offBecause, sandboxAt } from './gateways'
-import { egressEngineWarning, hostAddressesWarning } from '../configWarnings'
+import { hostAddressesWarning } from '../configWarnings'
 import { executor, systemCaller } from '../executor'
 import { insideServer } from './inside'
 import { namesFor, noteConnection, noteRefused, rememberNames } from './seen'
@@ -464,7 +464,7 @@ async function egressAddress(inspect: SelfInspect | undefined, ask: StartAsking)
  * docker-compose.yml, not in Docker): nothing listens, no sandbox gets a gateway. Docker not answering is no such
  * answer: the status stays pending (nothing listens, no sandbox is made, none is moved), never off.
  */
-export async function startEgressServer(opts: { inspect?: SelfInspect; serve?: (address: string) => Promise<EgressServers>; apiVersion?: () => Promise<string>; asking?: Partial<StartAsking> } = {}): Promise<void> {
+export async function startEgressServer(opts: { inspect?: SelfInspect; serve?: (address: string) => Promise<EgressServers>; asking?: Partial<StartAsking> } = {}): Promise<void> {
   egressStartBegins()
   let end: Parameters<typeof egressStartEnds>[0] = 'off'
   // For an off the start found: what an admin does about it (egressOffWhy; EGRESS_FIREWALL and EGRESS_NET it reads itself)
@@ -475,13 +475,6 @@ export async function startEgressServer(opts: { inspect?: SelfInspect; serve?: (
     const n = egressNet()
     if (n.warnings.length) return
     const ask = { ...ASKING, ...opts.asking }
-    // Docker Engine older than 25.0: no gateway can be made (compose connects its second network after create, which
-    // the filter refuses), and the migration would take every sandbox down for nothing. Off for this run: nothing is
-    // moved, made or taken down. An engine that cannot be asked is not taken for an old one: off would leave new
-    // sandboxes open
-    const version = await within((opts.apiVersion ?? (async () => (await (await import('../hostInfo')).hostInfo(systemCaller('egress'), ['apiVersion'])).apiVersion))(), ask.timeoutMs).catch(() => '')
-    const old = egressEngineWarning(version)
-    if (old) { console.warn(`[egress] ${old}`); why = offBecause.oldEngine(old); return }
     const address = await egressAddress(opts.inspect, ask)
     if (address === 'unknown') {
       end = 'pending'

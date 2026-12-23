@@ -3,17 +3,20 @@ import { backupWarnings } from '../backup/config'
 import { persistedRangesStore, useRangesStore } from '../egress/ranges'
 import { filesMaxUpload } from '../sandboxFiles'
 import { sandboxesDir } from '../sandboxPaths'
+import { recordNewInstall } from '../versionStep'
 import { letWebReadAll } from '../webUser'
 import { recordCall, recordTokens, startExecutorAudit } from './audit'
 import { startExecutorBackground } from './background'
 import { checked } from './checks'
 import { executorFile } from './data'
+import { EngineTooOld, requireEngine } from './engine'
 import { createInProcessExecutor, inProcessOps } from './inProcess'
 import type { Handlers } from './inProcess'
 import type { Handler } from './ops'
 import { startNameOwners } from './nameOwners'
 import { proofCheck, useProofs, type ProofCheck } from './proof'
 import { startRegistryKey } from './registryKey'
+import { realRefuseDeps, REFUSED_HOLD_MS } from './select'
 import { startExecutorServer } from './server'
 import { dropShortKeys, rewriteDollarOwners } from './sshKeys'
 
@@ -34,12 +37,15 @@ export interface Running { close(): Promise<void>; egressReady: Promise<void> }
  * Starts it: its audit log, the socket, then its background work (after the web's egress.ready). Its files were copied
  * from data/ before, by the one-shot p9m-executor-data (moveData.ts): it never mounts data/ itself.
  */
-export async function startExecutor(o: { path?: string; background?: boolean; proofs?: ProofCheck } = {}): Promise<Running> {
+export async function startExecutor(o: { path?: string; background?: boolean; proofs?: ProofCheck; engine?: () => Promise<void> } = {}): Promise<Running> {
   // Without it nobody's proof could be checked, and there is no way to do without (run.ts has said so before this)
   if (!o.proofs && !process.env.P9M_LOGIN_KEY) throw new Error('P9M_LOGIN_KEY is not set: it names the login service\'s public key')
   // Nor a sandbox's Docker asked. That the reader does not answer is no reason: it may be on its way
   if (!process.env.P9M_INNER_SOCKET) throw new Error('P9M_INNER_SOCKET is not set: it names the socket of p9m-inner, which reads the sandboxes\' Docker')
   const proofs = o.proofs ?? proofCheck({ keyFile: process.env.P9M_LOGIN_KEY! })
+  // Before it writes anything or listens: compose then does not start the web, which waits for the socket
+  await (o.engine ?? requireEngine)()
+  try { recordNewInstall() } catch (err) { console.warn(`[executor] WARNING: data/executor/version.json could not be written: ${err instanceof Error ? err.message : err}`) }
   useProofs(proofs)
   // Its own log, apart from the web's
   process.env.AUDIT_DIR ??= executorFile('audit')
@@ -84,9 +90,15 @@ export async function startExecutor(o: { path?: string; background?: boolean; pr
 
 /** As PID 1: SIGTERM and SIGINT close the socket and exit 0 */
 export function runAsProcess(): void {
-  void startExecutor().then(running => {
-    for (const signal of ['SIGTERM', 'SIGINT'] as const) process.once(signal, () => { void running.close().finally(() => process.exit(0)) })
-  }, err => {
+  let running: Running | undefined
+  // From the first moment: it may be waiting for Docker
+  for (const signal of ['SIGTERM', 'SIGINT'] as const) process.once(signal, () => { void Promise.resolve(running?.close()).finally(() => process.exit(0)) })
+  void startExecutor().then(r => { running = r }, err => {
+    if (err instanceof EngineTooOld) {
+      realRefuseDeps.log(`FATAL: ${err.message}`)
+      realRefuseDeps.hold(REFUSED_HOLD_MS)
+      realRefuseDeps.exit(1)
+    }
     console.error('[executor] failed to start:', err instanceof Error ? err.message : err)
     process.exit(1)
   })

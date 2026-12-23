@@ -84,7 +84,7 @@ describe('a docker-compose.yml from before 0.26.0', () => {
     const waits = (s: string) => (compose.services[s] as { depends_on?: Record<string, unknown> }).depends_on
     const done = { condition: 'service_completed_successfully' }
     expect(waits('p9m-executor-data')).toBeUndefined()
-    expect(waits('p9m-login-data')).toEqual({ 'p9m-executor-data': done })
+    expect(waits('p9m-login-data')).toEqual({ 'p9m-executor-data': done, 'p9m-engine': done })
     expect(waits('p9m-web-data')).toEqual({ 'p9m-login-data': done })
   })
 

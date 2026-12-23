@@ -62,8 +62,9 @@ describe('project helpers', () => {
   })
 
   it('lists project volumes by label', async () => {
-    psOutput = 'p9m-x_docker_data\n\n'
-    expect(await listProjectVolumes('p9m-x')).toEqual(['p9m-x_docker_data'])
+    psOutput = 'p9m-x_docker_data \n\np9m-x_system p9m\np9m-y_system \n'
+    // Not the one behind a VM's system folders: an archive or a backup would hold them twice. An admin's own `system` is as any other
+    expect(await listProjectVolumes('p9m-x')).toEqual(['p9m-x_docker_data', 'p9m-y_system'])
   })
 
   it('exports a volume with tar, leaving out what it is told to', async () => {

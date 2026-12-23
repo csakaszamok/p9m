@@ -98,8 +98,7 @@ export function giveReaderItsFolders(o: { ops: string; carry: string }): void {
 
 /**
  * The key pair the web signed the registry's tokens with before 0.26: the executor has its own (executor/registryKey.ts),
- * and the registry trusts no other. The key first: 0.25, after a rollback, makes a new pair when it finds no key, and
- * does not start with a key alone. The names only, so a link goes and what it points to stays.
+ * and the registry trusts no other. The names only, so a link goes and what it points to stays.
  */
 export function dropOldRegistryKey(dataDir: string, log: Log = say): void {
   const gone: string[] = []

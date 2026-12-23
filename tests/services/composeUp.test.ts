@@ -1,4 +1,9 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { hostRootVolume } from '../../services/dockerFilter/volumeNames'
+import { withMounts } from '../../services/hostMounts'
 import { composeUp, containersByService, startDependencies, type ComposeShell } from '../../services/compose'
 
 const FILE = '/s/p9m-a/docker-compose.yml'
@@ -86,6 +91,19 @@ describe('composeUp', () => {
     await f.release('socat')
     await expect(up).rejects.toThrow('cannot start egress')
     expect(f.startsAsked()).not.toContain('sandbox')
+  })
+
+  it('a host folder that is gone by now: the failure names it, not Docker\'s path of its volume', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-up-')), file = path.join(dir, 'docker-compose.yml')
+    fs.writeFileSync(file, withMounts('services: {sandbox: {image: x}}', [{ host: '/srv/shared/a', target: '/mnt/a', readonly: true }], { stack: 'p9m', roots: ['/srv'] }))
+    const v = `/var/lib/docker/volumes/${hostRootVolume('p9m', '/srv')}/_data`
+    const failing = (stderr: string) => { const fail = async () => { throw Object.assign(new Error('Command failed: docker compose up'), { stderr }) }; return composeUp(file, 'missing', { run: fail, out: fail }) }
+    await expect(failing(`Error response from daemon: cannot access path ${v}/shared/a: lstat ${v}/shared/a: no such file or directory`)).rejects.toMatchObject({ message: 'the host folder /srv/shared/a does not exist, or is behind a link that leads out of /srv' })
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await expect(failing('Error response from daemon: path concatenation escapes the base directory, base: /var/lib/docker/volumes/p9m_sandboxes/_data, subpath: admin/p9m-a/ssh-host-keys')).rejects.toMatchObject({ message: 'a file of the sandbox was replaced by a link: ssh-host-keys' })
+    expect(said).toHaveBeenCalledWith(expect.stringContaining('escapes the base directory'))
+    await expect(failing('no space left on device')).rejects.toThrow('Command failed')
+    fs.rmSync(dir, { recursive: true })
   })
 
   // A profile not chosen is no such service: `docker compose config` leaves it out

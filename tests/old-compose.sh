@@ -7,6 +7,7 @@
 #   - check-host.sh names the file as insecure;
 #   - data of a version more than one minor older is refused by this release's own files the same way: by its record, and
 #     without one (from before 0.25.0), with nothing changed, and so is a newer version's; with data/executor as a link to elsewhere it is not;
+#   - on a Docker that says it is 25.0.5 (a stub before docker-filter) this release's own files are refused the same way;
 #   - with this checkout's compose files again all is back: the sandbox, its app, the access tokens.
 # The stack is put back with this checkout's compose files at the end, also when a check fails.
 #
@@ -79,6 +80,7 @@ data_back() {
 put_back() {
   set +e
   data_back
+  [ -z "${stub:-}" ] || docker rm -f "$stub" >/dev/null 2>&1
   info "putting the stack back with this checkout's compose files"
   docker compose up -d --wait --remove-orphans >/dev/null 2>&1 || docker compose up -d --wait --remove-orphans
   rm -f "$OLD"
@@ -179,6 +181,36 @@ sudo sh -c 'mv data/executor .executor-elsewhere && ln -s "$PWD/.executor-elsewh
 docker compose run --rm -T p9m-login-data > "$work/up" 2>&1 || { cat "$work/up"; docker compose logs --no-color --tail 5 p9m-executor-data; fail "with data/executor as a link the one-shots refuse"; }
 data_back
 pass "with data/executor as a link to another folder the start is not refused"
+
+# ── A Docker that is too old ─────────────────────────────────────────────────
+# Docker itself stays: docker-filter gets another socket, which answers /version as 25.0.5 does and passes on the rest
+stub="p9m-old-docker-$NAME"
+mkdir "$work/sock"
+docker run -d --name "$stub" --network none --user 0:0 -v /var/run/docker.sock:/real.sock -v "$work/sock:/sock" --entrypoint node "$image" -e '
+  const http = require("http"), fs = require("fs")
+  const server = http.createServer((q, r) => {
+    if (/^(\/v[0-9.]+)?\/version$/.test(q.url)) { r.setHeader("content-type", "application/json"); return r.end(JSON.stringify({ Version: "25.0.5", ApiVersion: "1.44", MinAPIVersion: "1.24" })) }
+    const on = http.request({ socketPath: "/real.sock", method: q.method, path: q.url, headers: q.headers, agent: false }, a => { r.writeHead(a.statusCode, a.headers); r.flushHeaders(); a.pipe(r) })
+    on.on("error", () => r.destroy()); r.on("close", () => on.destroy()); q.pipe(on)
+  })
+  server.requestTimeout = 0
+  server.listen("/sock/docker.sock", () => fs.chmodSync("/sock/docker.sock", 0o666))' >/dev/null || fail "the stub before Docker does not start"
+for _ in $(seq 1 30); do [ ! -S "$work/sock/docker.sock" ] || break; sleep 1; done
+[ -S "$work/sock/docker.sock" ] || { docker logs "$stub"; fail "the stub before Docker does not listen"; }
+printf 'services:\n  docker-filter:\n    volumes:\n      - %s:/var/run/docker.sock\n' "$work/sock/docker.sock" > "$work/old-docker.yml"
+files=$(sed -n 's/^COMPOSE_FILE=//p' .env | tail -1)
+on_old_docker() { COMPOSE_FILE="${files:-docker-compose.yml}:$work/old-docker.yml" docker compose "$@"; }
+docker compose stop p9m p9m-login p9m-executor >/dev/null 2>&1 || fail "docker compose stop"
+data_sum > "$work/data-before"
+since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+if on_old_docker up -d --remove-orphans > "$work/up" 2>&1; then cat "$work/up"; fail "docker compose up -d goes through on Docker 25.0.5"; fi
+log=$(on_old_docker logs --no-color --no-log-prefix --since "$since" p9m-engine 2>/dev/null)
+grep -q '^FATAL: this is Docker Engine 25\.0\.5 .*nothing was changed.*then docker compose up -d' <<<"$log" || { cat "$work/up"; on_old_docker ps -a; fail "p9m-engine does not say what to do: $(tail -5 <<<"$log")"; }
+for s in p9m p9m-executor p9m-login; do [ -z "$(on_old_docker ps -q --status running "$s")" ] || fail "$s runs on Docker 25.0.5"; done
+data_sum > "$work/data-after"
+cmp -s "$work/data-before" "$work/data-after" || fail "data/ changed although Docker 25.0.5 was refused: $(diff "$work/data-before" "$work/data-after" | head -20)"
+[ "$(containers)" = "$before" ] || fail "the running sandbox's containers changed on Docker 25.0.5"
+pass "Docker 25.0.5 is refused: the log says so, nothing in data/ and no sandbox changed"
 
 put_back
 set -e

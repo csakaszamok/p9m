@@ -3,7 +3,7 @@ import path from 'node:path'
 import { writeFileDurable } from '../atomicWrite'
 import { SESSION_MAX_AGE } from '../cookies'
 import { loginFile } from '../dataPaths'
-import { oldId, readHubSession, signedSession, type HubSession, type SignedSession } from '../session'
+import { readHubSession, signedSession, type HubSession, type SignedSession } from '../session'
 
 /**
  * Who has signed out, in data/login/sessions.json: a cookie is a signed text that stays right until its end, so what
@@ -97,8 +97,6 @@ export function voidSession(value: string, now = Date.now(), env: NodeJS.Process
   const o = load(env)
   if (isVoid(s, o)) return null
   o.voided.set(s.id, s.exp)
-  // 0.25 renews a session without its id: after a way back to it and forward again, that text is this session too
-  o.voided.set(oldId(s), s.exp)
   noteSignOut(o, s.sub, now)
   save(o, now, env)
   return s.sub

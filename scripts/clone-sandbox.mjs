@@ -12,6 +12,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
+import yaml from 'js-yaml'
 import { web } from './web-call.mjs'
 
 const COPIES = process.env.P9M_COPIES_DIR ?? '/app/data/executor/copies'
@@ -89,6 +90,25 @@ async function apiOk(method, url, body) {
 
 const imageIn = text => /^\s*image:\s*["']?(\S*foxglove\S*?)["']?\s*$/m.exec(text)?.[1] ?? null
 const sandbox = name => `/sandboxes/${encodeURIComponent(name)}`
+
+/** A sandbox's volumes. Not the one behind a VM's system folders (services/executor/systemBase.ts): their overlays have the same, whole */
+export const volumeList = name => ['volume', 'ls', '--format', '{{.Name}} {{.Label "p9m.system"}}', '--filter', `label=com.docker.compose.project=${name}`]
+export const volumesIn = stdout => stdout.split('\n').map(v => v.trim()).filter(v => v && !v.includes(' '))
+
+/** The overlays its file names that Docker does not have (a VM just moved to 0.26, in deep sleep): the copy would lack its system folders */
+export const missingOverlays = (name, text, volumes) => Object.entries(yaml.load(text)?.volumes ?? {})
+  .filter(([, v]) => v?.driver_opts?.type === 'overlay').map(([key]) => `${name}_${key}`).filter(v => !volumes.includes(v))
+
+/** Throws, not die: a sandbox stopped for the copy is started again */
+async function volumesToCopy(name) {
+  const volumes = volumesIn((await run('docker', volumeList(name))).stdout)
+  if (!volumes.length) throw new Error(`${name} has no volumes`)
+  const text = sourceFile(name, 'docker-compose.yml')
+  if (!text) throw new Error(`${name}: its docker-compose.yml cannot be read`)
+  const missing = missingOverlays(name, text, volumes)
+  if (missing.length) throw new Error(`${name} has no volume ${missing.join(', ')}, so its system folders would not be in the copy. Start it once, then run this again`)
+  return volumes
+}
 
 /** When the sandbox container last started ('' when it has none): it must not change while its volumes are read or written. */
 async function startedAt(name) {
@@ -248,9 +268,7 @@ async function pack(name, opts) {
   // A VM sandbox's apps are its declared ports, kept in its folder, not in its volumes
   const ports = info.app_source === 'declared' ? (await apiOk('GET', `${sandbox(name)}/ports`)).ports : null
   const egress = egressForPack(sourceFile(name, 'egress.json'))
-  const { stdout } = await run('docker', ['volume', 'ls', '-q', '--filter', `label=com.docker.compose.project=${name}`])
-  const volumes = stdout.split('\n').map(v => v.trim()).filter(Boolean)
-  if (!volumes.length) die(`${name} has no volumes`)
+  await volumesToCopy(name) // before the owner's permission is used up
 
   const claim = await api('POST', `${sandbox(name)}/copy-claim`, opts.noConsent ? { no_consent: true, reason: opts.reason } : {})
   if (claim.json.error === 'consent_required') {
@@ -267,7 +285,10 @@ async function pack(name, opts) {
   const wasRunning = info.status === 'running'
   if (wasRunning) { console.log(`Stopping ${name} for the copy...`); await apiOk('POST', `${sandbox(name)}/stop`) }
   if (!await isStopped(name)) die(`${name} is still running`)
+  let volumes = []
   try {
+    // Once more, now that it stands still: it may have been moved, or made anew, since
+    volumes = await volumesToCopy(name)
     const before = await startedAt(name)
     const files = []
     await reportFailure({ action: 'sandbox.copy.pack', target: { kind: 'sandbox', name, owner: info.owner }, detail: { copy: id } }, async () => {

@@ -1,4 +1,4 @@
-import { parseHostMountRoots } from './hostMounts'
+import { parseHostMountRoots, WHOLE_ROOT } from './hostMounts'
 import { publicPullOn } from './registryAccess'
 import { backupWarnings } from './backup/config'
 import { parseKeep } from './audit/retention'
@@ -38,12 +38,12 @@ export function auditWarnings(env: NodeJS.ProcessEnv = process.env): string[] {
   return warnings
 }
 
-/** HOST_MOUNT_ROOTS entries that are ignored, and a root of /, which docker-filter does not count (dockerFilter/p9mHost.ts mountRootsOf). */
+/** HOST_MOUNT_ROOTS entries that are ignored, and /, which is not taken. Those that hold Purgatorium's own folder the executor and docker-filter name: they can ask Docker. */
 export function hostMountWarnings(env: NodeJS.ProcessEnv = process.env): string[] {
-  const { roots, invalid } = parseHostMountRoots(env.HOST_MOUNT_ROOTS)
+  const { invalid, whole } = parseHostMountRoots(env.HOST_MOUNT_ROOTS)
   const warnings: string[] = []
   if (invalid.length) warnings.push(`WARNING: HOST_MOUNT_ROOTS: ignored (not absolute, or with ..): ${invalid.join(', ')}`)
-  if (roots.includes('/')) warnings.push('WARNING: HOST_MOUNT_ROOTS includes /: with DOCKER_RULES=enforce (the default) docker-filter does not count it, and refuses a mount that no other entry covers; with report or off the admin can mount any folder of the host but those with Purgatorium\'s own files into a sandbox. Name the folders themselves.')
+  if (whole) warnings.push(`WARNING: ${WHOLE_ROOT}`)
   return warnings
 }
 
@@ -72,21 +72,6 @@ export function hostAddressesWarning(env: NodeJS.ProcessEnv = process.env): stri
     return !!t && t.port === undefined && isAddress(t.host)
   })
   return good ? null : "WARNING: HOST_ADDRESSES is empty: the host's own public addresses are not known, and are treated as ordinary addresses outside (an owner can allow them, and monitor mode lets a sandbox reach them); only its private ones are kept for the admin. This is a best effort: run setup.sh again, or set HOST_ADDRESSES in .env to the host's addresses (comma-separated), then docker compose up -d."
-}
-
-/** Docker Engine 25.0 (API 1.44): compose then gives a container all its networks at its create, which the gateway needs */
-const ENGINE_API = [1, 44]
-
-/**
- * The engine's API version below 1.44: the firewall is off for this run (startEgressServer), and this says so. A version
- * that cannot be read (no answer from Docker) is not an old engine: null.
- */
-export function egressEngineWarning(apiVersion: string): string | null {
-  const m = /^(\d+)\.(\d+)$/.exec(apiVersion.trim())
-  if (!m) return null
-  const [major, minor] = [Number(m[1]), Number(m[2])]
-  if (major > ENGINE_API[0] || (major === ENGINE_API[0] && minor >= ENGINE_API[1])) return null
-  return `WARNING: Docker's API ${apiVersion.trim()} is older than Docker Engine 25.0 (API 1.44), which the egress gateways need: the egress firewall is off for this run, no sandbox gets a gateway, nothing the sandboxes send out is filtered (those that have a gateway are left as they are, and cannot start). Update Docker Engine, then docker compose up -d.`
 }
 
 /**

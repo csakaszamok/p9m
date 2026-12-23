@@ -17,7 +17,7 @@ afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 const docker = vi.hoisted(() => ({ commands: [] as string[], fail: false }))
 vi.mock('node:child_process', async orig => ({
   ...(await orig<typeof import('node:child_process')>()),
-  exec: (cmd: string, done: (err: Error | null, out: { stdout: string; stderr: string }) => void) => {
+  exec: (cmd: string, _o: object, done: (err: Error | null, out: { stdout: string; stderr: string }) => void) => {
     docker.commands.push(cmd)
     setImmediate(() => docker.fail ? done(Object.assign(new Error('compose failed'), { stdout: '', stderr: 'compose failed' }), { stdout: '', stderr: 'compose failed' }) : done(null, { stdout: '', stderr: '' }))
   },
@@ -27,6 +27,7 @@ vi.mock('../../services/docker', async orig => ({
   ...(await orig<typeof import('../../services/docker')>()),
   listManagedContainers: vi.fn(async () => live), getSandboxState: vi.fn(async () => null), listedSandboxState: vi.fn(async () => null), restartIfRunning: vi.fn(async () => {}),
 }))
+vi.mock('../../services/executor/systemBase', async orig => ({ ...(await orig<object>()), removeHolder: vi.fn(async () => {}), removeSystemVolume: vi.fn(async () => {}), hasSystemVolume: vi.fn(async () => false), cleanUnusedBases: vi.fn(async () => []) }))
 vi.mock('../../services/project', async orig => ({
   ...(await orig<typeof import('../../services/project')>()), removeProjectContainers: vi.fn(async () => {}), nudgeTraefik: vi.fn(async () => {}), listProjectVolumes: vi.fn(async () => []),
 }))
