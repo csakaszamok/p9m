@@ -71,7 +71,7 @@ import { assertFoldersThere } from './refusedStarts'
 import { noteFailedStart, startWasRefused } from '../mountRefusal'
 import { fileTurn, forgetMove, movingStopped, startedAgain } from './moveState'
 import { removeLeftHolders } from './holders'
-import { assertOwnHolder, cleanUnusedBases, ensureBase, dropOldSystem, hasSystemVolume, makeSystem, noteArchived, noteHalfMade, removeHolder, removeSystemVolume, systemDirsOf, SYSTEM_FOLDER, volumesToSave, wasArchived, withSystemVolume, type Base } from './systemBase'
+import { assertOwnHolder, cleanUnusedBases, ensureBase, dropOldSystem, hasSystemVolume, LOST_FILE, makeSystem, noteArchived, noteHalfMade, removeHolder, removeSystemVolume, saidLost, systemDirsOf, SYSTEM_FOLDER, volumesToSave, wasArchived, withSystemVolume, type Base } from './systemBase'
 
 // The key files sshd in a sandbox makes (foxglove's sshd-prepare.sh), private and public
 const HOST_KEY_FILES = ['ed25519', 'ecdsa', 'rsa'].flatMap(t => [`ssh_host_${t}_key`, `ssh_host_${t}_key.pub`])
@@ -738,8 +738,8 @@ async function archive(name: string): Promise<string> {
   let owner = meta?.owner
   if (!owner) { try { owner = ownerOfCompose(fs.readFileSync(composePath, 'utf8')) } catch { owner = 'admin' } }
   const dest = `${archiveRoot(owner)}/${name}-${archivedAt.toISOString().replace(/[:.]/g, '-')}`
-  const volumes = await volumesToSave(name)
-  await assertSystemShown(name, volumes)
+  const volumes = await volumesToSave(name, undefined, { toDelete: true })
+  if (!saidLost(dir)) await assertSystemShown(name, volumes)
   // Only Purgatorium reads an archive: it holds the sandbox's data and keys
   fs.mkdirSync(path.dirname(dest), { recursive: true })
   fs.mkdirSync(dest, { mode: 0o700 })
@@ -753,7 +753,7 @@ async function archive(name: string): Promise<string> {
     // after the delete; nor the claude-code container's authorized_keys: deleting took the sandbox off every token's list,
     // and the container would let those keys in until a connection made the file again from claude-code-keys.json
     // nor its system folders' upper folders: the volumes' archives hold the whole folders, as the machine saw them
-    copySandboxDir(dir, `${dest}/config`, ['ssh-host-keys', SYSTEM_FOLDER, HOLD_FILE, LOCK_FILE, STATE_FILE, MANIFEST_FILE, MOVE_FILE, 'inner/claude-code/authorized_keys'])
+    copySandboxDir(dir, `${dest}/config`, ['ssh-host-keys', SYSTEM_FOLDER, LOST_FILE, HOLD_FILE, LOCK_FILE, STATE_FILE, MANIFEST_FILE, MOVE_FILE, 'inner/claude-code/authorized_keys'])
     // Its SSH host keys, so one put back by hand is the same machine to the SSH clients that knew it (their known_hosts):
     // the sandbox writes that folder, so only the key files by name, and only regular ones
     copySandboxFiles(`${dir}/ssh-host-keys`, `${dest}/config/ssh-host-keys`, HOST_KEY_FILES)
@@ -775,7 +775,7 @@ async function archive(name: string): Promise<string> {
   // Archive is complete — only now remove the live sandbox.
   await archivedBefore(async () => {
     if (usesSystemVolume(dir)) noteArchived(name, true)
-    await removeLive(name, dir, volumes)
+    await removeLive(name, dir, saidLost(dir) ? await listProjectVolumes(name) : volumes)
   })
   if (backups) recordBackups(name, owner, meta?.runtime ?? '', backups)
   removeEmptyOwnerDir(dir)

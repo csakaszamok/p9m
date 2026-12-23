@@ -23,6 +23,7 @@ import { announceStarted } from './executor/events'
 import { lookAtFolder, noRootWords, rememberLooks, type Look } from './executor/hostFolders'
 import { clearProblem, fileTurn, isKept, movingDone, noteMoving, readMoving, setProblem, settled, type Ran } from './executor/moveState'
 import { nameNotMadeAgain } from './executor/notMadeAgain'
+import { dropInner } from './executor/innerLink'
 import { heldElsewhere, OF_ANOTHER } from './executor/otherInstall'
 import { assertMountsAllowed, ownFolders, stackOfFiles } from './executor/ownFolders'
 import { assertOwnHolder, baseOfPin, beginMove, copiesInUse, copyInUse, copyOldSystem, dropOldSystem, ensureHolder, makeOverlays, oldSystemBytes, putBackWhole, RenamedError, undoMove } from './executor/systemBase'
@@ -172,6 +173,8 @@ type ProjectContainers = Awaited<ReturnType<typeof projectContainers>>
 /** Which containers there are, and whether it runs: not each state, which goes up and down by itself */
 const shapeOf = (list: ProjectContainers): string => [wasOf(list), ...list.map(c => c.service).sort()].join()
 
+const hasOwn = (list: ProjectContainers): boolean => list.some(c => c.service === 'sandbox')
+
 function kept(name: string, err: unknown, hasContainers: boolean): NotMovedError {
   const why = messageOf(err)
   setProblem(name, { why: `This sandbox was not made anew for this version of Purgatorium: ${why}. ${hasContainers ? 'Until then it goes on with its old containers, and its settings cannot be changed' : 'It cannot start until then'}. Once that is put right, restart the sandbox`, state: 'kept' })
@@ -179,7 +182,11 @@ function kept(name: string, err: unknown, hasContainers: boolean): NotMovedError
 }
 
 async function move(name: string, dir: string, o: MoveOptions): Promise<'moved' | 'nothing' | 'held'> {
-  try { return await tryMove(name, dir, o) } finally { await undoUnused(name, dir) }
+  try {
+    const did = await tryMove(name, dir, o)
+    if (did === 'moved') await dropInner(name) // to the containers that are gone
+    return did
+  } finally { await undoUnused(name, dir) }
 }
 
 async function tryMove(name: string, dir: string, o: MoveOptions): Promise<'moved' | 'nothing' | 'held'> {
@@ -207,7 +214,7 @@ async function tryMove(name: string, dir: string, o: MoveOptions): Promise<'move
       const now = textNow(file)
       if (now === null || isRemoving(name)) return 'held'
       if (now !== before && tries < 5) continue
-      throw kept(name, err, !list || list.length > 0)
+      throw kept(name, err, !list || hasOwn(list))
     }
     console.log(`[subpaths] ${name}: it was changed or stopped meanwhile, looked at again`)
   }
@@ -299,7 +306,8 @@ async function replace(name: string, dir: string, { before, next: planned, oldIm
         console.error(`[subpaths] ${name}: its old containers did not start again: ${messageOf(e)}`); return false
       })
       if (again && list.length) movingDone(name)
-      throw kept(name, err, list.length > 0)
+      // The copy may have failed with its container gone already
+      throw kept(name, err, hasOwn(await projectContainers(name).catch(() => list)))
     }
     try {
       if (list.length) await composeDown(file, { orphans: true, limitMs: STEP_MS })

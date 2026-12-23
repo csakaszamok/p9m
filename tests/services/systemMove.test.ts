@@ -266,6 +266,37 @@ describe('a sysbox-vm sandbox made before 0.26', () => {
     before('none'); await start(); for (const v of [...FOLDERS, SYSTEM, `${NAME}-holder`]) { docker().volumes.delete(v); docker().boxes.delete(v) }
     await expect(del()).rejects.toThrow(/p9m-vm_system.*not there/); expect(fs.existsSync(note)).toBe(true)
   })
+  it('its own volume is gone: not deleted before the admin says that its system folders are lost, then wholly', async () => {
+    for (const overlays of [true, false]) {
+      before('none'); await start(); w.copied.clear(); docker().volume(`${NAME}_docker_data`, { 'com.docker.compose.project': NAME })
+      for (const v of [SYSTEM, `${NAME}-holder`, ...(overlays ? [] : FOLDERS)]) { docker().volumes.delete(v); docker().boxes.delete(v) }
+      await expect(toSave()).rejects.toThrow(/p9m-vm_system.*not there/)
+      await expect(del()).rejects.toThrow('touch opt/sandboxes/admin/p9m-vm/system-lost')
+      expect([w.saved, fs.existsSync(note)]).toEqual([[], true])
+      fs.writeFileSync(path.join(dir, 'system-lost'), '')
+      await expect(toSave(), 'a backup never goes without them').rejects.toThrow(/p9m-vm_system.*not there/)
+      const { archiveDir } = await del()
+      expect(w.saved).toEqual([`${NAME}_docker_data`]); expect(fs.existsSync(path.join(archiveDir, 'config', 'system-lost'))).toBe(false)
+      expect([fs.existsSync(dir), [...docker().volumes.keys()].filter(v => v.startsWith(NAME)), [...docker().boxes.keys()]]).toEqual([false, [], []])
+    }
+  })
+  it('system-lost at one whose system folders are all there: they are saved all the same', async () => {
+    before('none'); await start(); fs.writeFileSync(path.join(dir, 'system-lost'), ''); await del()
+    expect(w.saved).toEqual(expect.arrayContaining(FOLDERS)); expect(fs.existsSync(dir)).toBe(false)
+  })
+  it('its folder is gone, and no overlay is left: what the refusal says ends in a deleted sandbox', async () => {
+    before('running'); await start(); fs.rmSync(dir, { recursive: true }); for (const v of FOLDERS) docker().volumes.delete(v)
+    ;(await import('../../services/sandboxPaths')).forgetSandboxDir(NAME)
+    await expect(del()).rejects.toThrow(`docker rm -f ${NAME}-holder; docker volume rm ${SYSTEM}`)
+    docker().boxes.delete(`${NAME}-holder`); docker().volumes.delete(SYSTEM); await del()
+    expect([[...docker().volumes.keys()].filter(v => v.startsWith(NAME)), [...docker().boxes.keys()]]).toEqual([[], []])
+  })
+  it('the copy fails with its container gone: it does not say that it goes on in it', async () => {
+    before('running'); w.during = () => { docker().boxes.delete(NAME); throw new Error('no room') }
+    expect(await start()).toMatchObject({ failed: [NAME] })
+    const why = (await import('../../services/executor/moveState')).moveProblem(NAME)
+    expect(why).toContain('no room'); expect(why).not.toContain('goes on with its old containers'); expect(why).toContain('It cannot start until then')
+  })
   it('a delete cut short after its archive goes on to the end', async () => {
     before('none'); await start(); const at = w.steps.length + 1
     const n = async () => { before('none'); await start(); w.steps.length = 0; await del(); return w.steps.length }

@@ -115,5 +115,10 @@ An easier alternative, also explicit: run `apt full-upgrade` inside the machine,
 - **Sysbox's shared id range only.** The design depends on every Sysbox container using the same range, which is Sysbox CE's default. With exclusive per-container ranges, the base's owners would be wrong in every container but one.
 - **A base's content is not tied to the digest in its name.** Purgatorium fills it from that image, but nothing checks it afterwards: whoever controls `p9m-executor` could fill a new base with anything, for the sandboxes made on it.
 - **Keep the name of the install folder** (and `COMPOSE_PROJECT_NAME`), or set `COMPOSE_PROJECT_NAME` in `.env` to the old name when you rename the folder. The bases are named after Purgatorium's compose project, and `docker-filter` keeps the sandboxes on them from any other project, since that could be a copy of the install. Under another name no `sysbox-vm` sandbox starts, is backed up or can be deleted; the log and the start say so, with the name to set. Nothing of them is lost or touched.
-- **A sandbox whose system folders cannot be found is not archived, backed up, copied or deleted.** Each reads them through the overlay volumes. If one is missing it is made again; if `<sandbox>_system` itself is gone, or the sandbox's directory is and nothing says how to make the overlays, the delete is refused with the reason, since its archive would lack them without a word.
+- **A sandbox whose system folders cannot be found is not archived, backed up, copied or deleted.** Each reads them through the overlay volumes. If one is missing it is made again; if `<sandbox>_system` itself is gone, or the sandbox's directory is and nothing says how to make the overlays, the delete is refused with the reason, since its archive would lack them without a word. **To delete it all the same**, as an admin who accepts that the changes in its system folders are lost: put an empty file `system-lost` into its folder, in Purgatorium's folder on the host, and delete it again. Its archive then has everything but the system folders. If its folder is gone too, the refusal names the two commands to run first.
+
+    ```bash
+    sudo touch opt/sandboxes/<owner>/<sandbox>/system-lost
+    ```
+
 - The upper folder and the work folder must be on the same file system, which they are: both are in the sandbox's own volume.

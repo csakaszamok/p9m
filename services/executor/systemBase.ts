@@ -81,6 +81,9 @@ export const SYSTEM_BASE = '${system_base}'
 export const BASE_FILE = 'system-base'
 /** The sandbox directory's folder of upper and work folders. services/helperCommands.ts has this name too, in what a backup leaves out. */
 export const SYSTEM_FOLDER = 'system'
+/** The admin puts it into a sandbox's folder whose system folders are lost, so that it can be deleted without them */
+export const LOST_FILE = 'system-lost'
+export const saidLost = (dir: string): boolean => fs.existsSync(`${dir}/${LOST_FILE}`)
 
 export interface Shift { uid: number; gid: number }
 
@@ -749,14 +752,15 @@ async function settle(name: string, run: Docker, all = false): Promise<void> {
   if (containers.length) await run(['compose', '-f', file, 'up', '--no-start'])
 }
 
-/** The overlays its file names that are missing, or are others than it says */
-async function notAsInFile(name: string, dir: string, run: Docker): Promise<string[]> {
+/** bad: the overlays its file names that are missing, or are others than it says. there: some overlay is there (one put back by hand has plain volumes) */
+async function notAsInFile(name: string, dir: string, run: Docker): Promise<{ bad: string[]; there: boolean }> {
   let doc: Doc
-  try { doc = await parsed(textIfAny(`${dir}/docker-compose.yml`)) } catch { return [] } // a sandbox whose file is damaged can be deleted: sandboxOps.ts looks for its volume
+  try { doc = await parsed(textIfAny(`${dir}/docker-compose.yml`)) } catch { return { bad: [], there: false } } // a sandbox whose file is damaged can be deleted: sandboxOps.ts looks for its volume
   const inFile = overlaysIn(doc).map(o => ({ volume: `${systemVolume(name)}_${o.dir}`, o: String(o.opts.o).replaceAll('$$', '$') }))
-  if (!inFile.length) return []
+  if (!inFile.length) return { bad: [], there: false }
   const seen = await volumesNamed(inFile.map(v => v.volume), run)
-  return inFile.filter(v => { const there = seen.get(v.volume); return !there || (isOverlay(there.Options) && there.Options!.o !== v.o) }).map(v => v.volume)
+  const bad = inFile.filter(v => { const there = seen.get(v.volume); return !there || (isOverlay(there.Options) && there.Options!.o !== v.o) }).map(v => v.volume)
+  return { bad, there: [...seen.values()].some(v => isOverlay(v.Options)) }
 }
 
 /** The overlays of a sandbox that stands still, which else compose makes at its next start */
@@ -764,22 +768,38 @@ export const makeOverlays = (name: string, run: Docker = docker): Promise<void> 
 
 /**
  * A sandbox's volumes for its archive or backup. Its system folders are saved through their overlays, and in deep sleep
- * there may be none: they are made then. Throws when one that its file names is not there: without it what is saved would
- * have no system folders, and nobody would know.
+ * there may be none: they are made then. Throws when one that its file names is not there, or what they stand on: without
+ * it what is saved would have no system folders, and nobody would know. toDelete: unless the admin has said that they are
+ * lost (LOST_FILE), then it is saved without them.
  */
-export async function volumesToSave(name: string, run: Docker = docker): Promise<string[]> {
-  const dir = sandboxDir(name)
+export async function volumesToSave(name: string, run: Docker = docker, o: { toDelete?: boolean } = {}): Promise<string[]> {
+  const dir = sandboxDir(name), volume = systemVolume(name)
+  let without = false
   if (dir) await inTurn(name, async () => {
-    let bad = await notAsInFile(name, dir, run)
-    if (!bad.length) return
-    const volume = systemVolume(name), own = (await volumesNamed([volume], run)).has(volume)
+    let { bad, there } = await notAsInFile(name, dir, run)
+    if (!bad.length && !(there && usesSystemVolume(dir))) return
+    const own = (await volumesNamed([volume], run)).has(volume)
+    if (!bad.length && own) return
     // A delete that was cut short after its archive: what is left of it goes
     if (!own && wasArchived(name)) return
     const runs = (await run(['ps', '-q', '--filter', `label=com.docker.compose.project=${name}`])).stdout.trim()
-    if (own && !runs && usesSystemVolume(dir)) { await settle(name, run, true); bad = await notAsInFile(name, dir, run) }
-    if (bad.length) throw new Error(`Nothing of ${name} is saved or removed: the volume ${bad[0]} of its system folders ${own ? 'is not as its docker-compose.yml says' : `is not there, nor is ${volume}, which holds the changes in them`}`)
+    let why = ''
+    if (own && !runs && usesSystemVolume(dir)) {
+      try { await settle(name, run, true) } catch (err) { if (!o.toDelete || err instanceof RenamedError) throw err; why = messageOf(err) }
+      bad = (await notAsInFile(name, dir, run)).bad
+      if (!bad.length) return
+    }
+    if (o.toDelete && saidLost(dir)) {
+      console.warn(`[base] ${name}: deleted without its system folders, as its file ${LOST_FILE} says`)
+      without = true
+      return
+    }
+    why ||= own ? `the volume ${bad[0]} of its system folders is not as its docker-compose.yml says`
+      : `the volume ${volume}, which holds the changes in its system folders, is not there${bad.length ? `, nor is ${bad[0]}` : ''}`
+    throw new Error(`Nothing of ${name} is saved or removed: ${why}.${o.toDelete ? ` An admin who accepts that these changes are lost: touch opt/sandboxes/${path.basename(path.dirname(dir))}/${name}/${LOST_FILE} in Purgatorium's folder on the host, then delete it again` : ''}`)
   })
-  return listProjectVolumes(name)
+  const volumes = await listProjectVolumes(name)
+  return without ? volumes.filter(v => !v.startsWith(`${volume}_`)) : volumes
 }
 
 /** Before whatever makes or starts a sandbox's containers (services/compose.ts) */

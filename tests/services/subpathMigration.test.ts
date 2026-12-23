@@ -92,6 +92,8 @@ vi.mock('../../services/imageMigration', async orig => ({ ...(await orig<object>
 vi.mock('../../services/egress/gateways', async orig => ({ ...(await orig<object>()), egressStatus: () => 'active' }))
 vi.mock('../../services/executor/egressFiles', async orig => ({ ...(await orig<object>()), applyMode: vi.fn(async (name: string) => { fs.writeFileSync(path.join(sandboxes, 'admin', name, 'envoy.yaml'), '{}') }) }))
 vi.mock('../../services/executor/systemBase', async orig => ({ ...(await orig<object>()), assertOwnHolder: vi.fn(async () => {}), ensureHolder: vi.fn(async () => {}), removeHolder: vi.fn(async () => {}), removeSystemVolume: vi.fn(async () => {}), hasSystemVolume: vi.fn(async () => false), cleanUnusedBases: vi.fn(async () => []) }))
+const dropInner = vi.hoisted(() => vi.fn(async (_name: string) => {}))
+vi.mock('../../services/executor/innerLink', () => ({ dropInner }))
 vi.mock('../../services/sleepPrune', async orig => ({ ...(await orig<object>()), keepLastPrune: vi.fn(async () => {}) }))
 const started: string[] = []
 vi.mock('../../services/executor/events', () => ({ announceStarted: vi.fn((name: string) => { started.push(name) }), announceStopped: vi.fn(), announce: vi.fn() }))
@@ -128,6 +130,7 @@ const media = (name: string, hosts = ['/srv/media/a']) => withOldMounts(compose0
 const states = (name: string) => [...new Set((made.get(name) ?? []).map(c => c.state))]
 
 beforeEach(() => {
+  dropInner.mockClear()
   fs.rmSync(sandboxes, { recursive: true, force: true }); fs.rmSync(path.join(root, 'executor'), { recursive: true, force: true })
   fs.mkdirSync(path.join(root, 'executor'), { recursive: true })
   made.clear(); host.steps.length = 0; host.fail.clear(); host.device = HOST; host.overlays = []; started.length = 0; filterSays.refuse = null
@@ -149,6 +152,10 @@ describe('the round at the start', () => {
     host.steps.length = 0
     expect(await migrateSubpaths()).toEqual({ moved: [], failed: [], held: [] })
     expect(host.steps).toEqual([])
+  })
+  it("the reader's kept connections to its Docker end once it is made anew, and only then", async () => {
+    sandbox('p9m-a', 'running'); await migrateSubpaths(); expect(dropInner.mock.calls).toEqual([['p9m-a']])
+    await migrateSubpaths(); expect(dropInner).toHaveBeenCalledTimes(1)
   })
   it('leaves no copy of the older file: there is no way back', async () => {
     sandbox('p9m-a', 'running')
