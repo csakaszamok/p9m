@@ -88,6 +88,13 @@ Name it in `.env` (`ALLOWED_RUNTIMES=sysbox,sysbox-vm,my-runtime`), then `docker
 
 - **Images:** those the files in `docker-filter`'s folder name in their `image:` lines, by repository, whatever the tag. An image from another repository is refused while `docker-filter` does not have the file.
 - **Names:** `container_name` is `${name}` for the `sandbox` service and `${name}-<service>` for the others, or left out.
+- **Services:** `sandbox`, `frps`, `socat` and `dns`, no other.
+- **Commands:** `sandbox` has no `command`, `entrypoint`, `user`, `working_dir` or `healthcheck` (put them into its image); the others have exactly those of the shipped files.
+- **Labels and names:** every `traefik.*` and `sablier.*` label exactly as in the shipped files, those of the router all of them and on `socat` only; labels of your own under other names are free. Only `frps` and `socat` are on `traefik-net`, with no alias but `${name}` for `frps`. No `hostname`.
+- **OCI runtime:** the `runtime:` beside the image in the file (`runc` without one). `frps`, `socat` and `dns` have none. A sandbox made with an earlier version of the image runs on it too; when the files of one repository name several OCI runtimes, end the tag as the shipped ones do (`1.2.0-sysbox`, `-sysbox-vm`, `-kata`, `-qemu`).
+- **Variables:** `frps` and `dns` have none, `socat` only `FRPS_API_AUTH` as in the shipped files. A `sandbox` service without a `runtime:` has none that names a program (`PATH`, `LD_*`, ...), and values without quotes, `$` and other signs of a shell.
+- **Commands in a sandbox on `runc`** (Purgatorium's terminal, Files tab and starter stack): only through `p9m-vm-exec`, so the file has the label `p9m.exec: p9m-vm-exec` and the image that program.
+- **Mounts on `runc`:** a `sandbox` service without a `runtime:` mounts only below `/vm/rootfs/`; `frps` and `dns` mount only their settings file, `socat` nothing.
 - **Volumes and networks:** without a `name:` of their own (Docker Compose then calls them `<sandbox>_<name>`), or with one that begins with `${name}_`. One that is there already under another name can still be used.
 - **Files of `${sandbox_dir}`:** those the shipped runtimes mount, and writable only where they do.
 - **Not allowed, whatever the file says:** a capability (but under `kata`), a device other than `/dev/kvm`, a host folder outside `HOST_MOUNT_ROOTS`, an OCI runtime other than `runc`, `sysbox-runc` and `kata`. For these set `DOCKER_RULES=report` or `off` ([Configuration](configuration.md)), which takes the protection away for everything Purgatorium asks Docker.

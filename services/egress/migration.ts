@@ -19,6 +19,7 @@ import { allocateSubnet } from '../subnetPool'
 import { serial } from '../executor/egress'
 import { applyMode, writeState } from '../executor/egressFiles'
 import { readMounts, withMounts } from '../hostMounts'
+import { assertMadeAgain } from '../executor/notMadeAgain'
 import { assertMountsAllowed } from '../executor/ownFolders'
 import { EgressError, NOT_FILTERED } from './rules'
 import { GATEWAY_SERVICE, hasGateway, sandboxAddressesIn, withGateway, withoutGateway, type ComposeDoc } from './compose'
@@ -193,6 +194,7 @@ const removeNote = (dir: string) => fs.rmSync(path.join(dir, MOVE_FILE), { force
 
 /** Before its containers are taken down: throws when they could not be made again from this file. */
 async function assertComesBack(name: string, composePath: string): Promise<void> {
+  assertMadeAgain(name)
   assertEnvoyFile(composePath)
   await assertMountsAllowed(name, fs.readFileSync(composePath, 'utf8'))
 }
@@ -268,8 +270,9 @@ function move(name: string, dir: string, plan: Exclude<Plan, { kind: 'none' | 's
     // A new gateway image: only the gateway's container is made anew (its address is fixed in the file, the sandbox's
     // route goes on to it); the sandbox runs on
     const gateway = plan.kind === 'image' ? list?.find(c => c.service === GATEWAY_SERVICE) : undefined
-    if (was !== 'none' && !gateway) {
-      try { await assertMountsAllowed(name, fs.readFileSync(composePath, 'utf8')) } catch (e) { throw new EgressError(409, messageOf(e)) }
+    if (was !== 'none') {
+      // Also for the gateway alone: undo takes every container down
+      try { assertMadeAgain(name); if (!gateway) await assertMountsAllowed(name, fs.readFileSync(composePath, 'utf8')) } catch (e) { throw new EgressError(409, messageOf(e)) }
     }
     let noted = false
     try {

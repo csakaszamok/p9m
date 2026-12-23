@@ -5,6 +5,7 @@ import { appsDomain } from './domains'
 import { rawNameOf } from './naming'
 import { entriesIn, listSandboxDirs } from './sandboxPaths'
 import { skipHeld } from './hold'
+import { skipNotMadeAgain } from './executor/notMadeAgain'
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
@@ -52,7 +53,7 @@ export async function migrateAppsDomain(flatDir?: string, to = appsDomain()): Pr
     try { original = fs.readFileSync(composePath, 'utf8') } catch { continue }
     const from = routedDomain(original, raw)
     if (!from || from === to) continue
-    if (skipHeld('apps-domain', name, dir)) continue
+    if (skipHeld('apps-domain', name, dir) || skipNotMadeAgain('apps-domain', name)) continue
     try {
       fs.writeFileSync(composePath, withAppsDomain(original, raw, from, to))
       for (const what of REMEMBERED) {

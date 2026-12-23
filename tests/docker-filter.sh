@@ -9,7 +9,7 @@
 #     pid namespace, a capability, a backup's SYS_ADMIN without its seccomp profile, a container that is not a sandbox's or a helper, an image Purgatorium does not run, a second spelling of HostConfig, and
 #     anything done to Traefik's container are refused; a plain helper is not; a command runs in a sandbox itself, not in
 #     its frps, and nothing attaches to either; a sandbox's container mounts its own files by name, not another
-#     sandbox's folder nor its own docker-compose.yml;
+#     sandbox's folder nor its own docker-compose.yml, and has the command and the OCI runtime of its runtime;
 #   - DOCKER_RULES=report lets a call through and logs it, off lets it through without a word (.env is changed for it
 #     and put back, the executor and the filter recreated);
 #   - a runtime of one's own, added as docs/runtimes-templates.md says (its docker-compose.override.yml, word for word):
@@ -132,6 +132,9 @@ refused traefik POST "/containers/$p9m_id/stop" "stopping a container"
 refused traefik GET "/containers/$p9m_id/../../images/json" "a path that climbs out"
 refused sablier POST /containers/create "creating a container"
 refused sablier GET "/containers/$p9m_id/archive?path=/app/data" "downloading a container's files"
+# Only a sandbox's (sablier-wake.sh, below, has one stopped and woken). Start: were it let through, nothing would stop
+for svc in p9m traefik docker-filter; do refused sablier POST "/containers/$(docker compose ps -q "$svc")/start" "starting $svc, a container of the stack"; done
+has "$(filter_log)" 'refused sablier POST /containers/.*/start: whose: container' || fail "the log does not say why Sablier's start was refused"
 
 # ── 5. A container's details, without its secrets ────────────────────────────
 # The login service's: it holds them
@@ -217,17 +220,19 @@ pass "Purgatorium creates and removes a plain helper container"
 # Two stand-ins for a sandbox's containers, by the labels compose writes (this script may run where no sandbox is):
 # commands run in the sandbox itself only, and nothing attaches to either
 probe_sandbox="p9m-filter-probe-$$"
-stand_in() { # stand_in <service> <name>
-  docker run -d --name "$2" --network none --label "com.docker.compose.project=$probe_sandbox" --label "com.docker.compose.service=$1" \
-    --label "com.docker.compose.project.working_dir=/opt/sandboxes/admin/$probe_sandbox" "$HELPER_IMAGE" sleep 300 >/dev/null || fail "cannot start the stand-in $2"
+stand_in() { # stand_in <service> <name> [network] [the sandboxes folder in its label]
+  docker run -d --name "$2" --network "${3:-none}" --label "com.docker.compose.project=$probe_sandbox" --label "com.docker.compose.service=$1" \
+    --label "com.docker.compose.project.working_dir=${4:-/opt/sandboxes}/admin/$probe_sandbox" "$HELPER_IMAGE" sleep 300 >/dev/null || fail "cannot start the stand-in $2"
 }
-drop_stand_ins() { docker rm -f "$probe_sandbox" "$probe_sandbox-frps" >/dev/null 2>&1 || true; }
+drop_stand_ins() { docker rm -f "$probe_sandbox" "$probe_sandbox-frps" "$probe_sandbox-socat" >/dev/null 2>&1 || true; }
 trap drop_stand_ins EXIT
 stand_in sandbox "$probe_sandbox"
-stand_in frps "$probe_sandbox-frps"
-out=$(as_p9m POST "/containers/$probe_sandbox/exec" '{"Cmd":["true"]}')
+stand_in frps "$probe_sandbox-frps" bridge
+# The stand-in runs on the host's kernel, as a qemu sandbox's container does: only a command for its VM (made, not started)
+out=$(as_p9m POST "/containers/$probe_sandbox/exec" '{"Cmd":["p9m-vm-exec","--","true"]}')
 [ "$(status_of "$out")" = 201 ] || fail "Purgatorium cannot make a command in a sandbox: ${out:0:300}"
 pass "Purgatorium makes a command in a sandbox"
+p9m_refused "running a command beside a sandbox's VM" POST "/containers/$probe_sandbox/exec" '{"Cmd":["true"]}'
 p9m_refused "running a command in a sandbox's frps" POST "/containers/$probe_sandbox-frps/exec" '{"Cmd":["true"]}'
 p9m_refused "attaching to a sandbox" POST "/containers/$probe_sandbox/attach?stream=1&stdin=1"
 p9m_refused "attaching to a sandbox's frps" POST "/containers/$probe_sandbox-frps/attach?stream=1&stdin=1"
@@ -237,9 +242,11 @@ p9m_refused "killing a sandbox's container" POST "/containers/$probe_sandbox/kil
 # What it mounts of the sandboxes folder: its own files, by name
 sandboxes=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/opt/sandboxes"}}{{.Source}}{{end}}{{end}}' "$(docker compose ps -q docker-filter)")
 [ -n "$sandboxes" ] || fail "docker-filter does not mount the sandboxes folder"
-beside() { # beside <path below the sandboxes folder>: the create body of a container of that sandbox that mounts it read-only
-  printf '{"Image":"%s","Cmd":["true"],"Labels":{"com.docker.compose.project":"%s","com.docker.compose.service":"dns","com.docker.compose.project.working_dir":"/opt/sandboxes/admin/%s"},"HostConfig":{"NetworkMode":"none","Mounts":[{"Type":"bind","Source":"%s/%s","Target":"/x","ReadOnly":true}]}}' \
-    "$HELPER_IMAGE" "$probe_sandbox" "$probe_sandbox" "$sandboxes" "$1"
+# beside <path below the sandboxes folder> [command] [more of HostConfig, with a leading comma]: the create body of that
+# sandbox's dns container (on the stand-ins' image), which mounts it read-only where its settings file goes
+beside() {
+  printf '{"Image":"%s","Cmd":%s,"Labels":{"com.docker.compose.project":"%s","com.docker.compose.service":"dns","com.docker.compose.project.working_dir":"/opt/sandboxes/admin/%s"},"HostConfig":{"NetworkMode":"none","Mounts":[{"Type":"bind","Source":"%s/%s","Target":"/etc/coredns/Corefile","ReadOnly":true}]%s}}' \
+    "$HELPER_IMAGE" "${2:-[\"-conf\",\"/etc/coredns/Corefile\"]}" "$probe_sandbox" "$probe_sandbox" "$sandboxes" "$1" "${3:-}"
 }
 p9m_refused "a bind of another sandbox's folder" POST "/containers/create?name=$probe_sandbox-dns" "$(beside "admin/$probe_sandbox-other")"
 p9m_refused "a bind of another sandbox's certificate" POST "/containers/create?name=$probe_sandbox-dns" "$(beside "admin/$probe_sandbox-other/certs/server")"
@@ -248,8 +255,66 @@ p9m_refused "a bind of a sandbox's docker-compose.yml" POST "/containers/create?
 out=$(as_p9m POST "/containers/create?name=$probe_sandbox-dns" "$(beside "admin/$probe_sandbox/Corefile")")
 [ "$(status_of "$out")" = 400 ] && has "$out" 'bind source path does not exist' || fail "Purgatorium: a sandbox's own Corefile did not get to Docker: ${out:0:300}"
 pass "Purgatorium: a sandbox's own Corefile passes the rules"
+# One brought up by hand on the host has the host's folder in its label: Sablier and Purgatorium reach it (it runs: 304),
+# but Purgatorium makes none like it
+stand_in socat "$probe_sandbox-socat" none "$sandboxes"
+out=$(via sablier POST "/containers/$probe_sandbox-socat/start")
+[ "$(status_of "$out")" = 304 ] || fail "Sablier: a sandbox brought up by hand is refused: ${out:0:300}"
+out=$(as_p9m POST "/containers/$probe_sandbox-socat/start")
+[ "$(status_of "$out")" = 304 ] || fail "Purgatorium: a sandbox brought up by hand is refused: ${out:0:300}"
+pass "a sandbox brought up by hand on the host is Sablier's and Purgatorium's to start"
+body=$(beside "admin/$probe_sandbox/Corefile")
+p9m_refused "a container with the host's folder in its label" POST "/containers/create?name=$probe_sandbox-dns" "${body/working_dir\":\"\/opt\/sandboxes/working_dir\":\"$sandboxes}"
+# Its shape: that same container (accepted just now) with another command, on another OCI runtime, or as a service no
+# runtime has
+not_its_shape() { # not_its_shape <what> <the rule's words> <body>
+  local out; out=$(as_p9m POST "/containers/create?name=$probe_sandbox-dns" "$3")
+  [ "$(status_of "$out")" = 403 ] && has "$out" "$2" || fail "Purgatorium: $1 was not refused for its shape: ${out:0:300}"
+  pass "Purgatorium: $1 is refused, with the reason"
+}
+not_its_shape "a sandbox's dns with a command of its own" 'only the command, user and health check' "$(beside "admin/$probe_sandbox/Corefile" '["sh"]')"
+not_its_shape "a sandbox's dns on Kata" 'only on the OCI runtime' "$(beside "admin/$probe_sandbox/Corefile" '' ',"Runtime":"kata"')"
+not_its_shape "a variable for a sandbox's dns" 'only the variables its runtime gives it' "$(beside "admin/$probe_sandbox/Corefile" | sed 's/"Labels":{/"Env":["X=1"],&/')"
+not_its_shape "a second health check, spelled healthcheck" 'a key given twice' "$(beside "admin/$probe_sandbox/Corefile" | sed 's/"Labels":{/"Healthcheck":{},"healthcheck":{"Test":["CMD","id"]},&/')"
+other_service=$(beside "admin/$probe_sandbox/Corefile" | sed 's/"com.docker.compose.service":"dns"/"com.docker.compose.service":"extra"/')
+out=$(as_p9m POST "/containers/create?name=$probe_sandbox-extra" "$other_service")
+[ "$(status_of "$out")" = 403 ] && has "$out" 'a sandbox has only the containers' || fail "Purgatorium: a container no runtime has was not refused: ${out:0:300}"
+pass "Purgatorium: a sandbox's container that no runtime has is refused, with the reason"
+# What Traefik and Sablier read of it: that same container with a sandbox's Sablier labels passes, with a router it does not
+labelled() { beside "admin/$probe_sandbox/Corefile" | sed "s/\"Labels\":{/&$1,/"; } # labelled <more labels, as JSON>
+out=$(as_p9m POST "/containers/create?name=$probe_sandbox-dns" "$(labelled "\"sablier.enable\":\"true\",\"sablier.group\":\"$probe_sandbox\"")")
+[ "$(status_of "$out")" = 400 ] && has "$out" 'bind source path does not exist' || fail "Purgatorium: a sandbox's own Sablier labels did not get to Docker: ${out:0:300}"
+pass "Purgatorium: a sandbox's own Sablier labels pass the rules"
+not_its_shape "a router of its own on a sandbox's container" 'only the Traefik and Sablier labels' "$(labelled '"traefik.http.routers.x.rule":"PathPrefix(`\/`)"')"
+# Its names on traefik-net, where Purgatorium's services are
+out=$(as_p9m POST /networks/traefik-net/connect "{\"Container\":\"$probe_sandbox-frps\",\"EndpointConfig\":{\"Aliases\":[\"p9m-registry-cache\"]}}")
+[ "$(status_of "$out")" = 403 ] && has "$out" 'on traefik-net a sandbox has only its own names' || fail "Purgatorium: a sandbox's frps under the registry cache's name was not refused: ${out:0:300}"
+pass "Purgatorium: a sandbox's frps under the registry cache's name is refused, with the reason"
+out=$(as_p9m POST /networks/traefik-net/connect "{\"Container\":\"$probe_sandbox-frps\",\"EndpointConfig\":{\"Aliases\":[\"frps\",\"$probe_sandbox\"]}}")
+[ "$(status_of "$out")" = 200 ] || fail "Purgatorium: a sandbox's frps cannot join traefik-net under its own names: ${out:0:300}"
+pass "Purgatorium: a sandbox's frps joins traefik-net under its own names"
 p9m_refused "disconnecting a sandbox from a network" POST /networks/traefik-net/disconnect "{\"Container\":\"$probe_sandbox\"}"
 drop_stand_ins
+trap - EXIT
+
+# A sandbox is told by its name's beginning, never by a folder: someone's compose project that is down, with a folder of
+# its name beside the sandboxes (the executor writes there), stays theirs. The same under a sandbox's name is one's own
+prefix=$(docker compose exec -T p9m-executor printenv SANDBOX_PREFIX | tr -d '\r')
+[ -n "$prefix" ] || fail "p9m-executor has no SANDBOX_PREFIX: is docker-compose.yml this release's?"
+theirs="filterprobe$$"; ours="$prefix-filterprobe$$"
+name_probe() { docker compose exec -T p9m-executor sh -c "$1" || fail "the executor cannot write in the sandboxes folder"; }
+drop_name_probe() {
+  docker volume rm "${theirs}_data" "${ours}_data" >/dev/null 2>&1 || true
+  docker compose exec -T p9m-executor sh -c "rm -f /opt/sandboxes/admin/$theirs/docker-compose.yml; rmdir /opt/sandboxes/admin/$theirs; rmdir /opt/sandboxes/admin" >/dev/null 2>&1 || true
+}
+trap drop_name_probe EXIT
+name_probe "mkdir -p /opt/sandboxes/admin/$theirs && echo 'services: {}' > /opt/sandboxes/admin/$theirs/docker-compose.yml"
+for of in "$theirs" "$ours"; do docker volume create --label "com.docker.compose.project=$of" "${of}_data" >/dev/null; done
+p9m_refused "removing a volume of someone's project that is down, with a folder of its name" DELETE "/volumes/${theirs}_data"
+out=$(as_p9m DELETE "/volumes/${ours}_data")
+[ "$(status_of "$out")" = 204 ] || fail "Purgatorium cannot remove a volume under a sandbox's name: ${out:0:300}"
+pass "Purgatorium removes a volume under a sandbox's name"
+drop_name_probe
 trap - EXIT
 
 # The SSH keys of an sftp backup: ./backup/ssh as the host names it, read-only and no other way, in a create as
@@ -369,15 +434,15 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
 
   # Host folders. From inside the executor's container, as a container of that sandbox
   with_folder() { # with_folder <host folder>: the create body of a container of the sandbox that mounts it read-only
-    printf '{"Image":"%s","Cmd":["true"],"Labels":{"com.docker.compose.project":"p9m-%s","com.docker.compose.service":"dns","com.docker.compose.project.working_dir":"/opt/sandboxes/admin/p9m-%s"},"HostConfig":{"NetworkMode":"none","Mounts":[{"Type":"bind","Source":"%s","Target":"/x","ReadOnly":true}]}}' \
+    printf '{"Image":"%s","Labels":{"com.docker.compose.project":"p9m-%s","com.docker.compose.service":"sandbox","com.docker.compose.project.working_dir":"/opt/sandboxes/admin/p9m-%s"},"HostConfig":{"Runtime":"sysbox-runc","NetworkMode":"none","Mounts":[{"Type":"bind","Source":"%s","Target":"/x","ReadOnly":true}]}}' \
       "$own_image" "$own_sandbox" "$own_sandbox" "$1"
   }
   for folder in "$above" "$install" "$install/data" "$install/certs" "$sandboxes"; do
-    out=$(as_p9m POST "/containers/create?name=p9m-$own_sandbox-dns" "$(with_folder "$folder")")
+    out=$(as_p9m POST "/containers/create?name=p9m-$own_sandbox" "$(with_folder "$folder")")
     [ "$(status_of "$out")" = 403 ] && has "$out" "Purgatorium's or Docker's own files" || fail "a mount of $folder was not refused for what is in it: ${out:0:300}"
     pass "Purgatorium: a mount of $folder is refused, with the reason"
   done
-  out=$(as_p9m POST "/containers/create?name=p9m-$own_sandbox-dns" "$(with_folder "$beside_dir-none")")
+  out=$(as_p9m POST "/containers/create?name=p9m-$own_sandbox" "$(with_folder "$beside_dir-none")")
   [ "$(status_of "$out")" = 400 ] && has "$out" 'bind source path does not exist' || fail "a folder beside Purgatorium's did not get to Docker: ${out:0:300}"
   pass "Purgatorium: a folder beside its own passes the rules"
   # And through the API

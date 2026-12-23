@@ -190,6 +190,16 @@ describe('setMounts', () => {
       expect(mountsOf('p9m-shop', f)).toEqual([m1])
     }
   })
+  // The container goes before the new one is made, and one still laid out as before 0.12.23 would be refused
+  it('a sandbox whose containers could not be made again: nothing changes', async () => {
+    for (const status of ['running', 'exited']) {
+      const f = file(), before = fs.readFileSync(f, 'utf8')
+      const recreate = vi.fn(async () => {})
+      await expect(setMounts('p9m-internal', status, [m1], { composePath: () => f, recreate, ownFolders })).rejects.toThrow('could not be made again')
+      expect(fs.readFileSync(f, 'utf8')).toBe(before)
+      expect(recreate).not.toHaveBeenCalled()
+    }
+  })
   it('deep sleep: only the file (it applies when the sandbox wakes)', async () => {
     const f = file()
     const recreate = vi.fn(async () => {})

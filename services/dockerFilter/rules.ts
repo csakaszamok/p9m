@@ -24,6 +24,7 @@ const RULES: Rule[] = [
   { method: 'GET', path: /^\/events$/, name: '/events', trim: 'events', clients: BOTH },
   { method: 'GET', path: /^\/containers\/json$/, name: '/containers/json', trim: 'list', clients: BOTH },
   { method: 'GET', path: new RegExp(`^/containers/(${ID})/json$`), name: '/containers/{id}/json', trim: 'details', clients: BOTH },
+  // These three only for a container of a sandbox (proxy.ts, by actsOn)
   { method: 'POST', path: new RegExp(`^/containers/(${ID})/start$`), name: '/containers/{id}/start', trim: 'none', clients: ['sablier'] },
   { method: 'POST', path: new RegExp(`^/containers/(${ID})/stop$`), name: '/containers/{id}/stop', trim: 'none', clients: ['sablier'] },
   // Sablier waits for a container it stopped (condition=not-running). The answer holds only an exit code
@@ -61,6 +62,14 @@ export function verdict(client: Client, method: string, url: string): Verdict {
 export function ruleName(client: Client, method: string, url: string): string | null {
   const rule = ruleOf(client, method, url)
   return rule ? `${rule.method} ${rule.name}` : null
+}
+
+const ACT = new RegExp(`^/containers/(${ID})/(start|stop|wait)$`)
+
+/** Of a call that passes: the container it does something to, by the id or name it gives; null for one that only reads. */
+export function actsOn(client: Client, method: string, url: string): { id: string; start: boolean } | null {
+  const m = ruleOf(client, method, url)?.method === 'POST' ? ACT.exec(pathOf(url)) : null
+  return m && { id: m[1], start: m[2] === 'start' }
 }
 
 type Obj = Record<string, unknown>

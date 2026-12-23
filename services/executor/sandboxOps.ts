@@ -61,6 +61,7 @@ import { rangesStore } from '../egress/ranges'
 import { applyMode, writeState } from './egressFiles'
 import { envoyBeforeStart } from '../egress/beforeStart'
 import { BASES_DIR } from '../dockerFilter/p9mRules'
+import { isStackName } from '../dockerFilter/sandboxLabels'
 import { cleanUnusedBases, ensureBase, ensurePinnedBase, prepareUppers, systemDirsOf, SYSTEM_FOLDER, type Base } from './systemBase'
 
 // The key files sshd in a sandbox makes (foxglove's sshd-prepare.sh), private and public
@@ -219,6 +220,8 @@ export const sandboxOps = {
     // Its router would also answer for one of Purgatorium's own addresses (a UI_HOST of console-admin.<domain>)
     const own = ownHostTaken(rawName)
     if (own) throw new Error(`Sandbox name "${rawName}" would take Purgatorium's own address ${own}`)
+    // Its frps answers under the sandbox's name beside Purgatorium's own services (docker-filter refuses it too)
+    if (isStackName(name)) throw new Error(`Sandbox name "${rawName}" is not possible: ${name} is one of Purgatorium's own services`)
 
     // Both before anything is written: an unknown name must not leave a half-made sandbox dir behind
     const runtime = loadRuntime(resolvedRuntimeName)

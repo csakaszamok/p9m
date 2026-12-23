@@ -4,6 +4,7 @@ import { getSandboxState, resolveHostSandboxesDir } from './docker'
 import path from 'path'
 import { entriesIn, listSandboxDirs } from './sandboxPaths'
 import { skipHeld } from './hold'
+import { skipNotMadeAgain } from './executor/notMadeAgain'
 import { BASES_DIR } from './dockerFilter/p9mRules'
 import { assertMountsAllowed } from './executor/ownFolders'
 import { overlayVolumes, type Docker } from './executor/systemBase'
@@ -56,7 +57,7 @@ export async function migrateHostPaths(flatDir?: string, hostDir?: string): Prom
     try { original = fs.readFileSync(composePath, 'utf8') } catch { continue }
     const from = mountedUsersDir(original, name)
     if (!from || from === target) continue
-    if (skipHeld('paths', name, dir)) continue
+    if (skipHeld('paths', name, dir) || skipNotMadeAgain('paths', name)) continue
     try {
       // A sysbox-vm sandbox's system folders: the base's path moved too, and its overlay volumes are made again (Docker
       // keeps a volume's options from its create)

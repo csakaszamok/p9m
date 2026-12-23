@@ -6,6 +6,7 @@ import { assertNotSealed } from './lock'
 import { hasDocker } from './capabilities'
 import { NO_DOCKER } from './noDocker'
 import { assertEnvoyFile } from './egress/envoyFile'
+import { notMadeAgain, assertMadeAgain } from './executor/notMadeAgain'
 
 const execAsync = promisify(exec)
 
@@ -188,6 +189,9 @@ async function startOrRecreate(composePath: string, exec: (cmd: string) => Promi
     const why = /already pre-registered/.test(msg) ? 'sysbox refused to start it again'
       : KATA_STALE_SOCKET.test(msg) ? "Kata's shim failed on a socket an earlier VM left" : null
     if (!why) throw err
+    const name = path.basename(path.dirname(composePath))
+    if (notMadeAgain(name)) console.warn(`[compose] ${composePath}: ${why}, and its containers could not be made again`)
+    assertMadeAgain(name)
     console.warn(`[compose] ${composePath}: ${why}, recreating its containers`)
     await exec(`docker compose -f "${composePath}" up -d --force-recreate --pull never`)
   }

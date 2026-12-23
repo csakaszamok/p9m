@@ -21,26 +21,34 @@ If the sandbox had [backups](backups.md), they are kept as well, for `BACKUP_KEE
 
 The volume tarballs are the volumes as they were, so whatever root in the sandbox put there is in them too: setuid files and, from a `sysbox` sandbox, device nodes. Treat them as untrusted. Restore them only onto a `nosuid,nodev` filesystem, or, as below, strip setuid and setgid bits and device nodes (other than the 0:0 overlay whiteouts) right after extracting, the sweep export-restore runs.
 
-Restoring by hand, an archive of any release:
+Restoring by hand, an archive of any release, as root (only root can read the archive), in the folder of Purgatorium's `docker-compose.yml`:
 
 ```bash
 (set -e   # in a shell of its own, which stops at the first error
 A=opt/archive/alice@example.com/p9m-alice-2026-09-26T21-47-01-401Z
 mkdir -p opt/sandboxes/alice@example.com
 cp -r $A/config opt/sandboxes/alice@example.com/p9m-alice
-chmod 700 opt/sandboxes/alice@example.com/p9m-alice   # as Purgatorium makes a sandbox directory
+chmod 700 opt/sandboxes/alice@example.com/p9m-alice
+SYSBOX_ID=$(sed -n 's/^sysbox:\([0-9]*\):.*/\1/p' /etc/subuid || true)
 for f in $A/volumes/*.tar.gz; do
-  v=$(basename $f .tar.gz)
+  v=$(basename $f .tar.gz) shift=
+  # The system folders of a sysbox-vm sandbox: archived with the owners the host sees, Sysbox's first id and up
+  case $v in *_system_*) shift=$SYSBOX_ID;; esac
   docker volume create --label com.docker.compose.project=p9m-alice $v
-  docker run --rm --network none -v $v:/data -v "$PWD/$A/volumes":/archive:ro debian:13-slim sh -ec '
+  docker run --rm --network none -e shift=$shift -v $v:/data -v "$PWD/$A/volumes":/archive:ro debian:13-slim sh -ec '
     tar --numeric-owner -xzf /archive/$1.tar.gz -C /data
+    if [ -n "$shift" ]; then
+      find /data -printf "%U\n" | sort -un | while read -r n; do [ $n -lt $shift ] || find /data -uid $n -exec chown -h $((n - shift)) {} +; done
+      find /data -printf "%G\n" | sort -un | while read -r n; do [ $n -lt $shift ] || find /data -gid $n -exec chgrp -h $((n - shift)) {} +; done
+    fi
     find /data \( -perm -4000 -o -perm -2000 \) -exec chmod ug-s {} +
     find /data \( -type b -o -type c \) -exec sh -c "for f; do [ \"\$(stat -c %t:%T \"\$f\")\" = 0:0 ] || rm -f \"\$f\"; done" _ {} +
     if [ -f /data/p9m-docker.img ] && [ ! -L /data/p9m-docker.img ]; then
       fallocate --dig-holes /data/p9m-docker.img || echo "warning: p9m-docker.img takes its whole size on the disk" >&2
     fi' _ $v
 done
-docker compose -f opt/sandboxes/alice@example.com/p9m-alice/docker-compose.yml up -d
+docker compose exec p9m-executor docker compose -f /opt/sandboxes/alice@example.com/p9m-alice/docker-compose.yml up -d
+docker compose restart p9m-executor   # at its start it lets the web service read the copied folder
 )
 ```
 
@@ -48,3 +56,7 @@ A `qemu` sandbox's `docker_data` keeps the inner Docker in one file, `p9m-docker
 
 - `--numeric-owner` keeps the files' owners: the archives hold user names too, and the same name can be another number in another image.
 - `fallocate --dig-holes` is for a `qemu` archive from before 0.26.0, which has the empty parts written out: the file takes its whole size on the disk until that line has run. A newer one is unpacked without them. Where the file system cannot do it, the data is right all the same.
+
+A `sysbox-vm` sandbox comes back with its system folders as plain volumes, not as overlays over the image's: they take the space of the whole folders. Its `sudo`, `su` and `passwd` lost their setuid bit above: as root in it, `chmod u+s /usr/bin/sudo /usr/bin/su /usr/bin/passwd` (those that are there).
+
+The `up` runs in `p9m-executor`, as Purgatorium's own starts do, so `docker-filter` checks what the archived compose file asks for ([Security](security.md)). If it refuses a file (one from before 0.12.23, or of a runtime you have changed or removed since), the message names the rule.

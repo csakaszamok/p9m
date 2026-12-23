@@ -19,6 +19,7 @@ import { migrateVhostTimeout } from '../uploadTimeoutMigration'
 import { startUsageSampler } from '../usageSampler'
 import { listSandboxDirs } from '../sandboxPaths'
 import { systemCaller } from './index'
+import { notMadeAgainWarnings } from './notMadeAgain'
 import { ownFolders } from './ownFolders'
 import { cleanUnusedBases } from './systemBase'
 
@@ -81,6 +82,8 @@ export function startExecutorBackground(o: { egressReady: Promise<unknown> }): v
   if (mounted.length) void ownFolders().then(own => { for (const w of refusedMountWarnings(mounted, own)) console.warn(w) }).catch(err => console.error('[mounts] the host folders could not be checked:', err instanceof Error ? err.message : err))
   // Sandboxes made with the removed dind runtime keep running, privileged: name them
   { const left = leftoverDindWarning(leftoverDindSandboxes()); if (left) console.warn(left) }
+  // Those whose name or address is refused now
+  for (const w of notMadeAgainWarnings(listSandboxDirs().map(s => s.name))) console.warn(w)
   sayRuntime()
   startRegistryGc()
   // Bases of sysbox-vm system folders that no sandbox uses since an earlier Purgatorium (each removal cleans up too)
