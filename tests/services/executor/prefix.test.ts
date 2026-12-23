@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { prefixProblem, refuseOtherPrefix } from '../../../services/executor/prefix'
+import { filterPrefixWarning } from '../../../services/otherPrefix'
 import { ROOT } from '../../helpers/importGraph'
 
 describe('SANDBOX_PREFIX and the sandboxes that are there', () => {
@@ -25,6 +26,22 @@ describe('SANDBOX_PREFIX and the sandboxes that are there', () => {
     // A name that only starts alike
     vi.stubEnv('SANDBOX_PREFIX', 'p9')
     expect(prefixProblem()).toContain('box-c, p9m-a, p9m-b')
+  })
+  it('a prefix that only extends the old one, or the other way round: told by the name the sandbox was given', () => {
+    make('admin/p9m-team-x'); make('admin/p9m-team-x', 'instance-name')
+    fs.writeFileSync(path.join(top, 'admin/p9m-team-x/instance-name'), 'team-x\n')
+    expect(prefixProblem()).toBeNull()
+    vi.stubEnv('SANDBOX_PREFIX', 'p9m-team')
+    expect(prefixProblem()).toContain('made with another one: p9m-team-x.')
+    fs.writeFileSync(path.join(top, 'admin/p9m-team-x/instance-name'), 'x')
+    expect(prefixProblem()).toBeNull()
+    vi.stubEnv('SANDBOX_PREFIX', 'p9m')
+    expect(prefixProblem()).toContain('p9m-team-x')
+  })
+  it('docker-filter with another prefix than the services: its log names the sandboxes and says where the setting goes', () => {
+    make('admin/box-a'); make('admin/box-b')
+    expect(filterPrefixWarning({})).toMatch(/^WARNING: docker-filter has SANDBOX_PREFIX=p9m, .*box-a, box-b.*Set SANDBOX_PREFIX in \.env, which docker-compose\.yml passes to p9m, p9m-executor and docker-filter/)
+    expect(filterPrefixWarning({ SANDBOX_PREFIX: 'box' })).toBeNull()
   })
   it('what is no sandbox does not count: a folder without a compose file, the shared bases', () => {
     make('admin/notes', 'x.txt'); make('.Bases/sha256.aa.1.1')

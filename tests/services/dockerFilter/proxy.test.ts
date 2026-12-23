@@ -316,8 +316,10 @@ describe('docker filter: its code', () => {
     expect(files.sort()).toEqual(['check.cjs', 'images.ts', 'listeners.ts', 'main.ts', 'ownFolders.ts', 'p9mHost.ts', 'p9mProxy.ts', 'p9mRules.ts', 'proxy.ts', 'refused.ts', 'rules.ts', 'sandboxLabels.ts', 'sandboxShape.ts'])
     for (const file of files) {
       const imports = [...fs.readFileSync(path.join(dir, file), 'utf8').matchAll(/from '([^']+)'|import\('([^']+)'\)|require\('([^']+)'\)/g)].map(m => m[1] ?? m[2] ?? m[3])
-      for (const from of imports) expect(from, `${file} imports ${from}`).toMatch(/^(node:[a-z/_]+|\.\/(rules|proxy|p9mRules|p9mProxy|p9mHost|listeners|images|ownFolders|refused|sandboxLabels|sandboxShape)|\.\.\/egress\/image|\.\.\/helperImage|\.\.\/uiHost|\.\.\/helperCommands)$/)
+      for (const from of imports) expect(from, `${file} imports ${from}`).toMatch(/^(node:[a-z/_]+|\.\/(rules|proxy|p9mRules|p9mProxy|p9mHost|listeners|images|ownFolders|refused|sandboxLabels|sandboxShape)|\.\.\/egress\/image|\.\.\/helperImage|\.\.\/uiHost|\.\.\/otherPrefix|\.\.\/helperCommands)$/)
     }
+    // Which sandboxes there are: by the file system only
+    for (const file of ['otherPrefix.ts', 'sandboxPaths.ts']) for (const m of fs.readFileSync(path.join(dir, '..', file), 'utf8').matchAll(/from '([^']+)'/g)) expect(m[1], file).toMatch(/^(node:)?(fs|path)$|^\.\/sandboxPaths$/)
     // The gateway's image name, read by the rules: it imports nothing
     const image = fs.readFileSync(path.join(dir, '..', 'egress', 'image.ts'), 'utf8')
     expect(image).not.toMatch(/\bimport\b|\brequire\(/)
