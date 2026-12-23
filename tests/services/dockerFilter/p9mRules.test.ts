@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
+import { hostRootVolume } from '../../../services/dockerFilter/volumeNames'
 import fs from 'node:fs'
 import path from 'node:path'
 import yaml from 'js-yaml'
@@ -65,7 +66,8 @@ function recorded(): Recorded[] {
 /**
  * The recording holds environment variables as names only, and a sandbox's commands as their number of words: values are
  * put in, and for a masked folder name. It was made before the helpers with SYS_ADMIN had a seccomp profile, which the
- * executor sends since: put in too. Everything else, a helper's command above all, is as it was recorded.
+ * executor sends since: put in too. And before the sandbox's folder and a host folder were subpaths of volumes: the
+ * helpers' mounts of those are as they are made now. Everything else, a helper's command above all, is as it was recorded.
  */
 function restored(recorded: Record<string, unknown>): Record<string, unknown> {
   // A base being made: the recording masks its random name
@@ -88,6 +90,12 @@ function restored(recorded: Record<string, unknown>): Record<string, unknown> {
   }
   const check = body.Healthcheck as { Test?: unknown } | undefined
   const hc = body.HostConfig as { CapAdd?: string[] | null } | undefined
+  const mounts = (body.HostConfig as { Mounts?: Record<string, unknown>[] } | undefined)?.Mounts
+  for (const [i, m] of (mounts ?? []).entries()) {
+    const now = m.Target === '/data/_config' ? ['p9m_sandboxes', String(m.Source).replace('/srv/p9m/opt/sandboxes/', '')]
+      : m.Target === '/m' ? [hostRootVolume('p9m', '/mnt/disk'), 'x'] : null
+    if (now) mounts![i] = { Type: 'volume', Source: now[0], Target: m.Target, ReadOnly: true, VolumeOptions: { NoCopy: true, Subpath: now[1] } }
+  }
   const sysAdmin = ['restic', 'clone'].includes((body.Labels as Labels | undefined)?.['p9m.helper'] ?? '') && !!hc?.CapAdd?.length
   return {
     ...body, ...(sysAdmin ? { HostConfig: { ...hc, SecurityOpt: WITH_PROFILE } } : {}), ...(body.Env === undefined ? {} : { Env: env }), ...(body.Cmd === undefined ? {} : { Cmd: words(body.Cmd, 'Cmd') }),
@@ -134,7 +142,7 @@ describe('p9m rules: what CI recorded passes', () => {
 
   it('every recorded container passes, and loses nothing that was set', async () => {
     // Recorded with a root in Docker's folder, which is refused since (ownFolders.test.ts)
-    const host = fakeHost({ mountRoots: ['/var/lib/docker'] })
+    const host = fakeHost({ mountRoots: ['/var/lib/docker', '/mnt/disk'] })
     for (const r of all.filter(x => x.kind === 'body' && x.path === '/containers/create')) {
       const body = restored(r.body!)
       const kept = await checkCreate(body, host)
@@ -574,8 +582,8 @@ describe('p9m rules: a helper mounts the host folders of its kind', () => {
     return asMount.split(':')[0]
   }
 
-  it('restic: a sandbox\'s folder read-only at /data/_config, and its system folders\' uppers', async () => {
-    expect(await mount('restic', OWN, '/data/_config', true)).toBe('passed')
+  it('restic: its system folders\' uppers; a sandbox\'s folder is a subpath (subpaths.test.ts), no longer a bind', async () => {
+    expect(await mount('restic', OWN, '/data/_config', true)).toBe('bind')
     expect(await mount('restic', OWN, '/data/_config', false)).toBe('bind')
     expect(await mount('restic', OWN, '/data/sandbox_home', true)).toBe('bind')
     for (const ro of [true, false]) expect(await mount('restic', `${OWN}/system/etc/upper`, '/data/system_etc', ro)).toBe('passed')
@@ -601,11 +609,8 @@ describe('p9m rules: a helper mounts the host folders of its kind', () => {
     expect(await mount('system-base', TMP, '/out', false)).toBe('passed')
     for (const p of [BASE, `${S}/.Bases`, `${S}/.Bases/.tmp-x`, `${TMP}/etc`, `${TMP}0`, OWN, `${OWN}/system/etc/upper`]) expect(await mount('system-base', p, '/out', false), p).toBe('bind')
   })
-  it('mount-options: a HOST_MOUNT_ROOTS folder, read-only', async () => {
-    expect(await mount('mount-options', '/mnt/disk/x', '/m', true)).toBe('passed')
-    expect(await mount('mount-options', '/mnt/disk/x', '/m', false)).toBe('bind')
-    for (const p of ['/etc', '/srv/backups', OWN]) expect(await mount('mount-options', p, '/m', true), p).toBe('bind')
-    expect(await mount('mount-options', '/srv/p9m/data', '/m', true, fakeHost({ mountRoots: ['/srv'] }))).toBe(OWN_FOLDER_RULE)
+  it('mount-options: a HOST_MOUNT_ROOTS folder is a subpath too: no bind', async () => {
+    for (const p of ['/mnt/disk/x', '/mnt/disk', '/etc', '/srv/backups', OWN]) for (const ro of [true, false]) expect(await mount('mount-options', p, '/m', ro), p).toBe('bind')
   })
   it('subid: its two files, each at its place', async () => {
     expect(await mount('subid', '/etc/subgid', '/subgid', true)).toBe('passed')
@@ -618,7 +623,7 @@ describe('p9m rules: a helper mounts the host folders of its kind', () => {
   })
   it('through a symlink: refused, for a helper too', async () => {
     const swapped = fakeHost({ sandboxPath: () => 'symlink' })
-    for (const [kind, p, at] of [['restic', OWN, '/data/_config'], ['restic', `${OWN}/system/etc/upper`, '/data/system_etc'], ['disk-usage', `${OWN}/system/etc/upper`, '/d/x'], ['system-base', TMP, '/out']]) {
+    for (const [kind, p, at] of [['restic', `${OWN}/system/etc/upper`, '/data/system_etc'], ['disk-usage', `${OWN}/system/etc/upper`, '/d/x'], ['system-base', TMP, '/out']]) {
       expect(await mount(kind, p, at, true, swapped), kind).toBe('bind through a symlink')
     }
   })
@@ -690,7 +695,7 @@ describe('p9m rules: what a sandbox and a helper do get', () => {
     await checkCreate(helper('restic', { Binds: ['p9m-restic-cache:/cache'], Mounts: [
       { Type: 'bind', Source: '/srv/backups', Target: '/repo' },
       { Type: 'bind', Source: '/srv/p9m/backup/ssh', Target: '/root/.ssh', ReadOnly: true },
-      { Type: 'bind', Source: '/srv/p9m/opt/sandboxes/admin/p9m-X', Target: '/data/_config', ReadOnly: true },
+      { Type: 'volume', Source: 'p9m_sandboxes', Target: '/data/_config', ReadOnly: true, VolumeOptions: { NoCopy: true, Subpath: 'admin/p9m-X' } },
     ] }, { ...SNAPSHOTS, Image: RESTIC_IMAGE }), host)
     await checkCreate(helper('sysbox-version', { Binds: ['/usr/bin/sysbox-runc:/sysbox-runc:ro'] }, runs(helperCommand('sysbox-version'))), host)
     // Sysbox's id range (services/executor/systemBase.ts)

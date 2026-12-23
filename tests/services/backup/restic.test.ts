@@ -12,6 +12,8 @@ vi.mock('../../../services/docker', () => ({
   ownMountSource: async (destination: string) => destination === '/app/backup' ? '/srv/p9m/backup' : null,
 }))
 
+vi.mock('../../../services/executor/ownFolders', () => ({ stackOfFiles: async () => 'p9m' }))
+
 import { restic, ResticError, RESTIC_IMAGE, type Exec, type ExecResult } from '../../../services/backup/restic'
 import { forgetSandboxDir, sandboxesDir } from '../../../services/sandboxPaths'
 import type { BackupConfig } from '../../../services/backup/config'
@@ -511,13 +513,35 @@ describe('errors', () => {
   })
 })
 
+/** The sandbox's folder: a subpath of the volume docker-filter makes of opt/sandboxes */
+const CONFIG = 'type=volume,src=p9m_sandboxes,dst=/data/_config,readonly,volume-nocopy,volume-subpath=a@b.c/p9m-shop'
+
 describe('backup', () => {
+  // What a snapshot of 0.25 has of the folder, by restic ls: the same files now, or nothing of it would be known again
+  it("a path in a backup of 0.25 is the same file, and is read from it as before", async () => {
+    const of025 = ['app-names.json', 'authorized_keys', 'backup-manifest.json', 'backup.json', 'certs/ca.pem', 'certs/client/key.pem', 'certs/server/cert.pem', 'daemon.json',
+      'docker-compose.yml', 'egress.json', 'envoy.yaml', 'frps.toml', 'inner/docker-compose.yml', 'instance-name', 'system-base'].map(f => `/data/_config/${f}`)
+    const f = fake(args => backedUp(args) ?? (isRestic(args, 'ls') ? { stdout: node(command(args).at(-1)!, { type: 'file', size: 2 }) } : isRestic(args, 'dump') ? { stdout: 'ok' } : undefined))
+    const r = restic(cfg(), f.exec)
+    await r.backup(backupOf())
+    const parts = new Map(values(runOf(f.calls, 'backup').args, '--mount')[0].split(',').map(p => [p.split('=')[0], p.split('=')[1]]))
+    const file = (p: string) => p.replace(parts.get('dst')!, `/srv/p9m/opt/sandboxes/${parts.get('volume-subpath')}`)
+    expect(of025.map(file)).toEqual(of025.map(p => p.replace('/data/_config', '/srv/p9m/opt/sandboxes/a@b.c/p9m-shop')))
+    for (const p of of025) expect(await r.readConfig(ID, p.slice('/data/_config/'.length)), p).toBe('ok')
+  })
+  it('a restore, also of a backup of 0.25, mounts nothing of the folder: only the volume it writes', async () => {
+    const f = fake(args => isRestic(args, 'ls') ? { stdout: node('/data/sandbox_srv') } : undefined)
+    await restic(cfg(), f.exec).restoreVolume({ snapshot: ID, suffix: 'sandbox_srv', volume: 'p9m-shop_sandbox_srv' })
+    expect(f.calls.flatMap(c => values(c.args, '--mount'))).toEqual([])
+    expect(new Set(f.calls.flatMap(c => values(c.args, '-v')))).toEqual(new Set(['p9m-restic-cache:/cache', 'p9m-shop_sandbox_srv:/data/sandbox_srv']))
+  })
+
   it('reads the volumes and the sandbox directory, read-only, under the backup id', async () => {
     const f = fake(backedUp)
     expect(await restic(cfg(), f.exec).backup(backupOf())).toEqual({ id: ID, added: 1234 })
     const { args } = runOf(f.calls, 'backup')
     expect(values(args, '-v').filter(v => v.includes(':/data/'))).toEqual(['p9m-shop_docker_data:/data/docker_data:ro', 'p9m-shop_sandbox_srv:/data/sandbox_srv:ro'])
-    expect(values(args, '--mount')).toEqual(['type=bind,src=/srv/p9m/opt/sandboxes/a@b.c/p9m-shop,dst=/data/_config,readonly'])
+    expect(values(args, '--mount')).toEqual([CONFIG])
     const cmd = command(args)
     expect(values(cmd, '--host')).toEqual(['id1'])
     expect(values(cmd, '--tag')).toEqual(['p9m:backup', 'name:p9m-shop', 'owner:a@b.c'])
@@ -538,7 +562,7 @@ describe('backup', () => {
       await restic(cfg(), f.exec).backup(backupOf({ volumes: ['p9m-shop_system_usr', 'p9m-shop_sandbox_srv'] }))
       const { args } = runOf(f.calls, 'backup')
       expect(values(args, '-v').filter(v => v.includes(':/data/'))).toEqual(['p9m-shop_sandbox_srv:/data/sandbox_srv:ro'])
-      expect(values(args, '--mount')).toEqual([`type=bind,src=${UPPER},dst=/data/system_usr,readonly`, 'type=bind,src=/srv/p9m/opt/sandboxes/a@b.c/p9m-shop,dst=/data/_config,readonly'])
+      expect(values(args, '--mount')).toEqual([`type=bind,src=${UPPER},dst=/data/system_usr,readonly`, CONFIG])
       // Its whiteouts are devices and its opaque folders trusted.* attributes: SYS_ADMIN reads them
       expect(values(args, '--cap-add')).toEqual(['SYS_ADMIN'])
     })

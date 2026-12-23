@@ -8,6 +8,8 @@ import { ownMountSource, resolveHostSandboxesDir } from '../docker'
 import { BACKUP_EXCLUDES, BACKUP_ID, BACKUP_TAG, DROP_DEVICES, REMOTE, REPOSITORY_FOLDER, RESTIC_WAIT, SNAPSHOT_ID, SSH_TARGET, SYS_ADMIN_PROFILE, VOLUME_SUFFIX, emptyScript } from '../helperCommands'
 import { sandboxDir, sandboxesDir } from '../sandboxPaths'
 import { SYSTEM_FOLDER } from '../executor/systemBase'
+import { stackOfFiles } from '../executor/ownFolders'
+import { sandboxesVolume } from '../dockerFilter/volumeNames'
 import type { BackupConfig } from './config'
 
 /**
@@ -329,8 +331,10 @@ export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
       const overlays = await volumesExist(volumes)
       const mounts: string[] = []
       for (const v of volumes) mounts.push(...await mountOf(sandbox, v, suffixId(v.slice(sandbox.length + 1)), overlays.has(v), true))
-      const config = `${await resolveHostSandboxesDir()}${dir.slice(sandboxesDir().length)}`
-      const r = await run(command, [...SYS_ADMIN, ...mounts, '--mount', `type=bind,src=${config},dst=/data/_config,readonly`], signal)
+      // By the folder, not by how the sandbox's own containers mount it: also for one made before 0.26. The place is the
+      // one 0.25 used, so its backups restore and restic knows the files again
+      const config = `type=volume,src=${sandboxesVolume(await stackOfFiles())},dst=/data/_config,readonly,volume-nocopy,volume-subpath=${dir.slice(sandboxesDir().length + 1)}`
+      const r = await run(command, [...SYS_ADMIN, ...mounts, '--mount', config], signal)
       const summary = jsonLines(r.stdout).find(l => l.message_type === 'summary')
       const id = typeof summary?.snapshot_id === 'string' ? summary.snapshot_id : null
       // 3: some files could not be read. Those of a running sandbox come and go

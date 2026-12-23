@@ -1,5 +1,6 @@
 /**
- * What a sandbox's containers mount of the volume of opt/sandboxes (ownVolumes.ts): their own files, each as a subpath.
+ * What is mounted of the volume of opt/sandboxes (ownVolumes.ts), each as a subpath: a sandbox's containers get their own
+ * files, a backup one sandbox's folder.
  * Only the text is checked here, as a whole. Whether a link on the way leads out Docker itself looks up inside the
  * volume, at every start: a look of the filter's would be over by then.
  *
@@ -14,6 +15,8 @@ export const SUBPATH_RULE = "a sandbox's container mounts only its own files of 
 export const MODE_RULE = "a sandbox's own files are mounted read-only, and only its SSH host keys writable"
 export const NOCOPY_RULE = "a sandbox's files are mounted with nocopy, or Docker would write the image's files among them"
 export const HOST_FOLDER_RULE = 'a host folder is mounted from the volume of its folder in HOST_MOUNT_ROOTS, by its path below it'
+
+export const BACKUP_RULE = "a backup mounts one sandbox's folder, whole and read-only, at /data/_config"
 
 export type MountPlace = { service: 'sandbox' | 'frps' | 'dns' | 'egress'; subpath: string; mode: 'ro' | 'rw' }
 /** One of HostConfig.Mounts, read already: no field but those p9mRules.ts lists */
@@ -40,6 +43,17 @@ export function subpathProblem(m: MountBody, o: { own: string; service: string; 
   const place = OWN.test(o.own) ? SANDBOX_SUBPATHS.find(p => p.service === o.service && options.Subpath === `${o.own}/${p.subpath}`) : undefined
   if (!place || m.Type !== 'volume' || m.Source !== o.volume || !isEmpty(m.BindOptions) || !isEmpty(m.TmpfsOptions)) return SUBPATH_RULE
   if (place.mode === 'ro' ? m.ReadOnly !== true : !isEmpty(m.ReadOnly)) return MODE_RULE
+  return options.NoCopy === true ? null : NOCOPY_RULE
+}
+
+/** <owner>/<name> and nothing else: an owner's folder has all their sandboxes in it, and .Bases are no sandbox */
+const SANDBOX_FOLDER = /^(?!\.{1,2}\/|\.Bases\/)[^/\\\x00-\x1f\x7f]+\/[\w-]+$/
+
+/** The rule a backup's mount of that volume breaks, or null. The first one: it reads one sandbox at a time */
+export function backupMountProblem(m: MountBody, o: { volume: string; first: boolean }): string | null {
+  const options = isObj(m.VolumeOptions) ? m.VolumeOptions : {}
+  const one = typeof options.Subpath === 'string' && SANDBOX_FOLDER.test(options.Subpath)
+  if (!o.first || !one || m.Type !== 'volume' || m.Source !== o.volume || m.Target !== '/data/_config' || m.ReadOnly !== true || !isEmpty(m.BindOptions) || !isEmpty(m.TmpfsOptions)) return BACKUP_RULE
   return options.NoCopy === true ? null : NOCOPY_RULE
 }
 

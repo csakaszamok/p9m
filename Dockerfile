@@ -7,6 +7,9 @@ RUN apk upgrade --no-cache && apk add --no-cache docker-cli docker-cli-compose t
 RUN v=$(docker compose version --short) && v=${v#v} && major=${v%%.*} && rest=${v#*.} && minor=${rest%%.*} \
  && { [ "$major" -gt 2 ] || { [ "$major" -eq 2 ] && [ "$minor" -ge 26 ]; }; } \
  || { echo "Docker Compose 2.26.0 or newer is needed, this is '$v'" >&2; exit 1; }
+# An older CLI does not know a mount's volume-subpath: no backup, and no look at a host folder, would start
+RUN v=$(docker --version) && v=${v#Docker version } && major=${v%%.*} \
+ && { [ "$major" -ge 26 ] || { echo "Docker CLI 26.0 or newer is needed, this is '$v'" >&2; exit 1; }; }
 WORKDIR /app
 # Node resolves names (and reads files) on this many threads, 4 by default: a few slow lookups held up the rest
 ENV UV_THREADPOOL_SIZE=16

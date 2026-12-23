@@ -260,6 +260,13 @@ pass "Backed up: $(bk "$SB" | jq -r .last.text)"
 restic_ ls --json "$FIRST" > "$TMP/ls" || fail "restic ls"
 grep -q '"path":"/data/docker_data/volumes/appdata/_data/index.html"' "$TMP/ls" && pass "The repository has the app's volume" || fail "no appdata in the backup"
 grep -q '"path":"/data/_config/backup-manifest.json"' "$TMP/ls" && pass "...and the sandbox's folder, with its manifest" || fail "no manifest in the backup"
+# Until 0.26 the folder was mounted by its path. What restic goes by to leave an unchanged file unread has to be the same
+STACK=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$(docker compose ps -q p9m-executor)")
+BOXES=$(docker volume inspect -f '{{.Options.device}}' "${STACK}_sandboxes"); OWN=$(dir "$SB"); OWN=${OWN#/opt/sandboxes/}
+seen() { docker run --rm --mount "$1" ghcr.io/csakaszamok/alpine:3.22 sh -c 'cd /c && find . -type f ! -name "hold.json" ! -name "lock.json" ! -name "backup*.json" ! -path "./system/*" -exec stat -c "%n %i %s %Y %Z" {} + | sort'; }
+BY_PATH=$(seen "type=bind,src=$BOXES/$OWN,dst=/c,readonly"); BY_SUBPATH=$(seen "type=volume,src=${STACK}_sandboxes,dst=/c,readonly,volume-nocopy,volume-subpath=$OWN")
+[ -n "$BY_PATH" ] && [ "$BY_PATH" = "$BY_SUBPATH" ] && pass "...whose files have the inode, size and times they had by their path: an upgrade reads none anew" \
+  || fail "files differ by path and by subpath: $(diff <(echo "$BY_PATH") <(echo "$BY_SUBPATH") | head -5)"
 # Paths only: the snapshot's own record lists what was excluded
 ! grep -q '"path":"[^"]*claude_secrets' "$TMP/ls" && grep -q '"excludes":\[[^]]*/data/docker_data/volumes/claude_secrets' "$TMP/ls" && pass "No claude_secrets in the repository" || fail "claude_secrets is in the backup, or not excluded: $(grep -o '"path":"[^"]*claude_secrets[^"]*"' "$TMP/ls" | head -5 | paste -sd ' ')"
 ! grep -q '"path":"/data/_config/ssh-host-keys/' "$TMP/ls" && ! grep -q '"path":"/data/_config/hold.json"' "$TMP/ls" && pass "...nor its SSH host keys or hold" || fail "host keys or hold in the backup"

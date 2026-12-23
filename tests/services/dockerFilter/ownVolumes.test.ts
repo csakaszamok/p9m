@@ -247,7 +247,7 @@ describe('nobody else makes, removes or mounts one', () => {
     let looks = 0
     const h = host({ mountRoots: ['/mnt/disk'], ownVolumeProblem: async () => { looks++; return null } })
     // Refused at the first; several that are right: subpaths.test.ts
-    await said(checkCreate({ Image: 'x', Labels: { 'p9m.helper': 'restic' }, HostConfig: { Mounts: [0, 1, 2].map(i => ({ Type: 'volume', Source: names[0], Target: `/${i}` })) } }, h))
+    await said(checkCreate({ Image: 'x', Labels: { 'p9m.helper': 'clone' }, HostConfig: { Mounts: [0, 1, 2].map(i => ({ Type: 'volume', Source: names[0], Target: `/${i}` })) } }, h))
     expect(looks).toBe(1)
   })
   it('its creates are refused by name, with both folders, when it points elsewhere; whole also when it is right (a subpath, and the root of a host folder: subpaths.test.ts)', async () => {

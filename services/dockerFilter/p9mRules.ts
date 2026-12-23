@@ -15,7 +15,7 @@ import { hostPath, ownFolderHit, wayBelow, type OwnFolder } from './ownFolders'
 import { isEmpty, isObj, PROJECT, Refused, SERVICE, type Labels, type Obj } from './refused'
 import { ALIAS_RULE, checkRoutingLabels, checkTraefikEndpoint, traefikAliases } from './sandboxLabels'
 import { checkSandboxShape } from './sandboxShape'
-import { HOST_FOLDER_RULE, hostFolderOf, subpathProblem } from './subpaths'
+import { backupMountProblem, HOST_FOLDER_RULE, hostFolderOf, subpathProblem } from './subpaths'
 import { isOwnVolume, sandboxesVolume } from './volumeNames'
 import { isHelperCommand, isHelperEnv, isHelperTarget, REPOSITORY_FOLDER, RUNTIME_TARGETS, SSH_TARGET } from '../helperCommands'
 
@@ -480,6 +480,13 @@ async function allowedSubpath(mount: Obj, service: string, labels: Labels, host:
   if (problem) throw new Refused(problem, at)
 }
 
+/** A backup's mount, read already, of a sandbox's folder */
+async function allowedBackupFolder(mount: Obj, first: boolean, host: Host, at: string, look: OwnVolumeLook): Promise<void> {
+  const volume = sandboxesVolume(await host.ownProject())
+  const problem = backupMountProblem(mount, { volume, first }) ?? await look(volume)
+  if (problem) throw new Refused(problem, at)
+}
+
 /** A mount, read already, of the volume of a mount root: the admin's host folder */
 async function allowedHostFolder(mount: Obj, helper: string | null, host: Host, at: string, look: OwnVolumeLook): Promise<void> {
   const name = String(mount.Source), stack = await host.ownProject()
@@ -554,25 +561,22 @@ async function sandboxMayBind(labels: Labels, p: string, below: string | null, r
 }
 
 /**
- * A sandbox's whole folder, and the upper folder of one of its system folders. With the owner's folder only, as
- * services/sandboxPaths.ts finds sandboxes: one name alone could be an owner's folder, with every sandbox in it.
+ * The upper folder of one of a sandbox's system folders. With the owner's folder only, as services/sandboxPaths.ts finds
+ * sandboxes.
  */
-const SANDBOX_FOLDER = /^[^/]+\/[\w-]+$/
 const UPPER_FOLDER = /^[^/]+\/[\w-]+\/system\/([a-z]{1,16})\/upper$/
 
-/** The host folders of each kind; one that is not here has none */
-async function helperMayBind(helper: string, p: string, below: string | null, readOnly: boolean, target: unknown, host: Host, at: string): Promise<boolean> {
+/** The host folders of each kind, by their path; one that is not here has none. A sandbox's folder and those of HOST_MOUNT_ROOTS are subpaths */
+async function helperMayBind(helper: string, p: string, below: string | null, readOnly: boolean, target: unknown, host: Host): Promise<boolean> {
   const upper = below === null ? undefined : UPPER_FOLDER.exec(below)?.[1]
   switch (helper) {
     case 'restic':
       if (target === REPOSITORY_FOLDER) return host.backupFolder !== null && p === hostPath(host.backupFolder)
       // An ssh config may name programs: only the host's own, never a file Purgatorium can write
       if (target === SSH_TARGET) return readOnly && p === await host.backupSshDir()
-      if (target === '/data/_config') return readOnly && below !== null && SANDBOX_FOLDER.test(below)
       return upper !== undefined && target === `/data/system_${upper}`
     case 'disk-usage': return readOnly && upper !== undefined
     case 'system-base': return below !== null && inside(below, BASES_DIR) && BASE_TMP.test(below.slice(BASES_DIR.length + 1))
-    case 'mount-options': return readOnly && below === null && mayMountHost(p, host, at)
     // It is the program: only an installed runtime
     case 'kata-version': case 'sysbox-version': return readOnly && (await host.runtimeBinaries()).includes(p)
     case 'subid': return readOnly && typeof target === 'string' && has(SUBID_FILES, target) && SUBID_FILES[target] === p
@@ -594,7 +598,7 @@ async function allowedBind(source: unknown, readOnly: boolean, host: Host, at: s
   if (sandboxes && below !== null) noLink(p, sandboxes, host, at)
   const may = who.kind === 'sandbox'
     ? await sandboxMayBind(who.labels, p, below, readOnly, who.target, host, at)
-    : await helperMayBind(who.helper, p, below, readOnly, who.target, host, at)
+    : await helperMayBind(who.helper, p, below, readOnly, who.target, host)
   if (!may) throw new Refused('bind', at)
 }
 
@@ -748,6 +752,7 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
           const ofRoot = kept.Source !== sandboxesVolume(stack) && isOwnVolume(kept.Source, stack) && (helper === null ? labels[SERVICE] === 'sandbox' : helper === 'mount-options')
           if (ofRoot) await allowedHostFolder(kept, helper, host, where, look)
           else if (helper === null && kept.Source === sandboxesVolume(stack)) await allowedSubpath(kept, labels[SERVICE] ?? '', labels, host, where, look)
+          else if (helper === 'restic' && kept.Source === sandboxesVolume(stack)) await allowedBackupFolder(kept, !out.some(m => isObj(m) && m.Source === kept.Source), host, where, look)
           else if (isObj(kept.VolumeOptions) && !isEmpty(kept.VolumeOptions.Subpath)) throw new Refused('subpath', where)
           else await allowedVolume(kept.Source, host, `${where}.Source`, look)
         } else if (kept.Type !== 'tmpfs' || kept.Source !== undefined) throw new Refused('mount', where)

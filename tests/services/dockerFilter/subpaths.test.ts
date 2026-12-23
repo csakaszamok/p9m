@@ -3,11 +3,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { decide } from '../../../services/dockerFilter/p9mProxy'
 import { checkCreate, Refused, type Host } from '../../../services/dockerFilter/p9mRules'
-import { HOST_FOLDER_RULE, MODE_RULE, NOCOPY_RULE, SANDBOX_SUBPATHS, SUBPATH_RULE, subpathProblem } from '../../../services/dockerFilter/subpaths'
+import { BACKUP_RULE, HOST_FOLDER_RULE, MODE_RULE, NOCOPY_RULE, SANDBOX_SUBPATHS, SUBPATH_RULE, subpathProblem } from '../../../services/dockerFilter/subpaths'
 import { MOUNT_RULE } from '../../../services/dockerFilter/sandboxShape'
 import { fakeHost } from '../../helpers/filterHost'
 import { hostRootVolume } from '../../../services/dockerFilter/volumeNames'
-import { OWN_FOLDER_RULE } from '../../../services/dockerFilter/p9mRules'
+import { OWN_FOLDER_RULE, RESTIC_IMAGE } from '../../../services/dockerFilter/p9mRules'
 import { helperCommand } from '../../../services/helperCommands'
 import { createBodies, SANDBOXES_VOLUME, type CreateBody } from '../../helpers/composeBodies'
 import { newCompose, RUNTIME_NAMES } from '../../helpers/sandboxCompose'
@@ -264,6 +264,36 @@ describe('a host folder, as a subpath of the volume of its root', () => {
   })
   it('when the volume is not as it should be: refused, saying so', async () => {
     expect(await refusal(body('/mnt/disk', 'a'), host({ mountRoots: ROOTS, ownVolumeProblem: async n => `volume points elsewhere: ${n}` }))).toBe(`volume points elsewhere: ${vol('/mnt/disk')}: HostConfig.Mounts[0]`)
+  })
+})
+
+describe("a backup reads one sandbox's folder", () => {
+  const SNAPSHOT_LIST = ['snapshots', '--json']
+  const one = (over: object = {}) => ({ Type: 'volume', Source: SANDBOXES_VOLUME, Target: '/data/_config', ReadOnly: true, VolumeOptions: { NoCopy: true, Subpath: OWN }, ...over })
+  const body = (mounts: object[], kind = 'restic', more: object = {}) => ({ Image: RESTIC_IMAGE, Labels: { 'p9m.helper': kind }, Cmd: SNAPSHOT_LIST, HostConfig: { Mounts: mounts }, ...more })
+  const at = (sub: unknown) => one({ VolumeOptions: { NoCopy: true, Subpath: sub } })
+
+  it('read-only, by <owner>/<name>, to Docker as it came', async () => {
+    for (const sub of [OWN, 'a@b.c/p9m-shop', '.x/p9m-y']) expect(((await checkCreate(body([at(sub)]), host())) as CreateBody).HostConfig.Mounts, sub).toEqual([at(sub)])
+  })
+  it('never writable, whole, over nothing of its own, or with anything else in it', async () => {
+    for (const over of [{ ReadOnly: false }, { ReadOnly: undefined }, { ReadOnly: 'true' }, { Target: '/data/sandbox_srv' }, { Target: '/cache' }, { VolumeOptions: { NoCopy: true } }, { VolumeOptions: undefined },
+      { BindOptions: { Propagation: 'rprivate' } }, { TmpfsOptions: { SizeBytes: 1 } }]) expect(await refusal(body([one(over)]), host()), JSON.stringify(over)).toBe(`${BACKUP_RULE}: HostConfig.Mounts[0]`)
+    expect(await refusal(body([one({ VolumeOptions: { Subpath: OWN } })]), host())).toBe(`${NOCOPY_RULE}: HostConfig.Mounts[0]`)
+  })
+  it.each([OWN.split('/')[0], '', '.', '..', '../x', './x', 'admin/..', 'admin/.', '/admin/p9m-x', 'admin/p9m-x/', 'admin//p9m-x', 'admin/p9m-x/certs', '.Bases/x', `.Bases/sha256.${'a'.repeat(64)}.1.1`, 'admin\\p9m-x', 'ad\nmin/p9m-x', null, 1])('the subpath %j is refused', async sub => {
+    expect(await refusal(body([at(sub)]), host())).toBe(`${BACKUP_RULE}: HostConfig.Mounts[0]`)
+  })
+  it('one sandbox only: a second one is refused', async () => {
+    expect(await refusal(body([one(), at('ann/p9m-y')]), host())).toBe(`${BACKUP_RULE}: HostConfig.Mounts[1]`)
+    expect(await refusal(body([one(), one()]), host())).toBe(`${BACKUP_RULE}: HostConfig.Mounts[1]`)
+  })
+  it('no other helper, and not in Binds', async () => {
+    for (const kind of ['clone', 'export', 'disk-usage', 'mount-options', 'system-base', 'probe']) expect(await refusal(body([one()], kind), host()), kind).not.toBe('passed')
+    expect(await refusal(body([], 'restic', { HostConfig: { Binds: [`${SANDBOXES_VOLUME}/${OWN}:/data/_config:ro`] } }), host())).not.toBe('passed')
+  })
+  it('when the volume is not as it should be: refused, saying so', async () => {
+    expect(await refusal(body([one()]), host({ ownVolumeProblem: async () => 'volume points elsewhere' }))).toBe('volume points elsewhere: HostConfig.Mounts[0]')
   })
 })
 

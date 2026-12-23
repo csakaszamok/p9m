@@ -80,6 +80,15 @@ describe('the image: its Compose', () => {
   })
 })
 
+describe('the image: its docker CLI', () => {
+  const step = /^RUN (v=\$\(docker --version\)[^]*?[^\\])\n/m.exec(fs.readFileSync(path.join(__dirname, '..', 'Dockerfile'), 'utf8').replace(/\r\n/g, '\n'))?.[1] ?? ''
+  const builds = (says: string) => { try { execFileSync('sh', ['-c', `docker() { ${says}; }\n${step.replace(/\\\n/g, '')}`], { stdio: 'pipe' }); return true } catch { return false } }
+  it.each([['echo Docker version 26.0.0, build 2ae903e', true], ['echo Docker version 28.3.3, build 980b856', true], ['echo Docker version 25.0.5, build 5dc9bcc', false], ['echo', false], ['return 1', false]])('%s: it knows volume-subpath, and the build goes on: %s', (says, goesOn) => {
+    expect(step).not.toBe('')
+    expect(builds(says)).toBe(goesOn)
+  })
+})
+
 /** What it says of the data in a folder with these files; `release`: its own version */
 function ofData(release: string, files: Record<string, string | null>, before = '', user?: string): string {
   const part = /^# The version the data in[^]*?(?=^section )/m.exec(script)![0].replace(/releases\/download\/v[^/]+\//, `releases/download/v${release}/`)
