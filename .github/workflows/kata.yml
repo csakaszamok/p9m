@@ -196,15 +196,9 @@ jobs:
       - name: tests/image-migration.sh (a running sandbox moves to the runtime's image)
         if: (inputs.only == '' && matrix.shard == 2) || inputs.only == 'image-migration.sh'
         env:
-          # The older -kata tag the sandbox is put back on. 0.13.0-kata is the first -kata image, so there is none
-          # yet: set it to 0.13.0 once runtimes/kata.yaml moves to a newer foxglove
-          KATA_OLD_TAG: ''
-        run: |
-          if [ -z "$KATA_OLD_TAG" ]; then
-            echo "::notice::skipped: no -kata image older than the runtime's to migrate from"
-            exit 0
-          fi
-          OLD_TAG=$KATA_OLD_TAG bash tests/image-migration.sh
+          # The older -kata tag the sandbox is put back on: the first -kata image
+          OLD_TAG: 0.13.0
+        run: bash tests/image-migration.sh
 
       - name: tests/app-streaming.sh (Server-Sent Events and chunked streams reach the client as they are written)
         if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'app-streaming.sh'

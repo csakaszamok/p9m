@@ -170,6 +170,20 @@ export const systemFoldersCommand = (uid: number, gid: number, dirs: string[]): 
 /** As in clone-sandbox.mjs: of the devices, untrusted, only 0:0 stay (the overlay whiteouts a Docker's data needs). */
 export const DROP_DEVICES = `find /data \\( -type b -o -type c \\) -exec sh -c 'for f; do [ "$(stat -c %t:%T "$f")" = 0:0 ] || rm -f "$f"; done' _ {} +`
 
+/** The volumes that hold a sysbox-vm machine's /etc and /var: overlays, or whole ones from before 0.23.7 */
+const MACHINE_VOLUMES = ['system_etc', 'system_var', 'sandbox_etc', 'sandbox_var']
+/**
+ * For a machine copied to a new one, while both live on: a machine-id of its own in the copy's /etc, at `dir`. Written
+ * into the file there, which keeps its owner and mode. An overlay's upper folder without one has its image's, which
+ * foxglove replaces at the start; an empty one systemd fills in. D-Bus's own copy in /var becomes a link to it, as
+ * Debian has it. The files are the sandbox's: a link is left alone. Null: another volume.
+ */
+export function newMachineIdScript(suffix: string, dir: string): string | null {
+  if (!MACHINE_VOLUMES.includes(suffix)) return null
+  if (suffix.endsWith('_etc')) return `f=${dir}/machine-id; [ -L $f ] || [ ! -f $f ] || [ ! -s $f ] || tr -d - < /proc/sys/kernel/random/uuid > $f`
+  return `f=${dir}/lib/dbus/machine-id; [ -L $f ] || [ ! -f $f ] || { o=$(stat -c %u:%g $f); ln -sf /etc/machine-id $f; chown -h $o $f; }`
+}
+
 /** Empties the volume at /data/<suffix>. No link in it is followed: find and rm do not. */
 export function emptyScript(suffix: string): string {
   const all = (dir: string, but = '') => `find ${dir} -mindepth 1 -maxdepth 1 ${but}-exec rm -rf {} +`
@@ -243,6 +257,8 @@ function isTar(words: string[], before: string[]): boolean {
 const CLONE_TAR = ['--xattrs', '--xattrs-include=*', '--numeric-owner']
 const CLONE_PACK = ['tar', ...CLONE_TAR, '--sparse', '-czf', '-']
 const CLONE_UNPACK = `set -e; find /data -mindepth 1 -delete; tar ${CLONE_TAR.map(f => `'${f}'`).join(' ')} -xzf - -C /data; ${DROP_DEVICES}`
+/** Each volume alone at /data */
+const CLONE_UNPACKS = [CLONE_UNPACK, ...MACHINE_VOLUMES.map(s => `${CLONE_UNPACK}; ${newMachineIdScript(s, '/data')}`)]
 
 const areIds = (...ids: (string | undefined)[]) => ids.every(id => id !== undefined && /^\d{1,10}$/.test(id))
 /** Each once: the second would find the first in its place */
@@ -300,7 +316,8 @@ function isRestic([command, ...words]: string[]): boolean {
 function isResticScript(script: string): boolean {
   if (script === DROP_DEVICES || script === emptyScript('docker_data')) return true
   const suffix = /^find \/data\/(\S+) /.exec(script)?.[1]
-  return suffix !== undefined && VOLUME_SUFFIX.test(suffix) && script === emptyScript(suffix)
+  if (suffix !== undefined) return VOLUME_SUFFIX.test(suffix) && script === emptyScript(suffix)
+  return MACHINE_VOLUMES.some(s => script === newMachineIdScript(s, `/data/${s}`))
 }
 
 const isWords = (v: unknown): v is string[] => Array.isArray(v) && v.every(w => typeof w === 'string')
@@ -312,7 +329,7 @@ export function isHelperCommand(kind: string, c: HelperCommand): boolean {
   switch (kind) {
     case 'export': return !entrypoint.length && isTar(cmd, ['tar', 'czf', '-'])
     case 'export-sparse': return same(entrypoint, ['tar']) && isTar(cmd, SPARSE_TAR)
-    case 'clone': return !entrypoint.length && (isTar(cmd, CLONE_PACK) || same(cmd, ['sh', '-c', CLONE_UNPACK]))
+    case 'clone': return !entrypoint.length && (isTar(cmd, CLONE_PACK) || CLONE_UNPACKS.some(script => same(cmd, ['sh', '-c', script])))
     case 'system-base': return same(entrypoint, ['/bin/sh']) && isSystemBase(cmd)
     case 'system-folders': return !entrypoint.length && isSystemFolders(cmd)
     case 'system-move': return !entrypoint.length && isSystemMove(cmd)

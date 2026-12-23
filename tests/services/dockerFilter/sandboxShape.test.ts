@@ -86,7 +86,7 @@ describe('a sandbox an earlier release made', () => {
   it('0.12.0: its socat from before the networks were split is refused, and what the network migration makes of it passes', async () => {
     expect((await verdicts(old('v0.12.0-sysbox'))).socat).toBe(`${COMMAND_RULE}: Cmd`)
     const moved = network(old('v0.12.0-sysbox'))!
-    expect(moved).toContain('foxglove:0.15')
+    expect(moved).toContain('foxglove:0.16')
     await passes(moved)
   })
 })

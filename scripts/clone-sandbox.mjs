@@ -133,19 +133,27 @@ async function packVolume(volume, file, exclude) {
   return hash.digest('hex')
 }
 
+/** newMachineIdScript in services/helperCommands.ts, which says why; docker-filter lets this one run only as it is there */
+function newMachineId(suffix) {
+  if (/^(system|sandbox)_etc$/.test(suffix)) return '; f=/data/machine-id; [ -L $f ] || [ ! -f $f ] || [ ! -s $f ] || tr -d - < /proc/sys/kernel/random/uuid > $f'
+  if (/^(system|sandbox)_var$/.test(suffix)) return '; f=/data/lib/dbus/machine-id; [ -L $f ] || [ ! -f $f ] || { o=$(stat -c %u:%g $f); ln -sf /etc/machine-id $f; chown -h $o $f; }'
+  return ''
+}
+
 /**
  * The script that loads a copied volume: the copy is the source sandbox's, so untrusted. After the extract, character
  * and block devices are dropped except 0:0, the overlay whiteout a Docker's data needs (a real device would reach the
  * host's disks wherever the volume is opened as host root, as under Kata). A failed extract still fails the script.
+ * A VM's /etc and /var: the copy also gets a machine-id of its own.
  */
-export function unpackScript() {
+export function unpackScript(suffix) {
   return `set -e; find /data -mindepth 1 -delete; tar ${TAR_FLAGS.map(f => `'${f}'`).join(' ')} -xzf - -C /data; ` +
-    `find /data \\( -type b -o -type c \\) -exec sh -c 'for f; do [ "$(stat -c %t:%T "$f")" = 0:0 ] || rm -f "$f"; done' _ {} +`
+    `find /data \\( -type b -o -type c \\) -exec sh -c 'for f; do [ "$(stat -c %t:%T "$f")" = 0:0 ] || rm -f "$f"; done' _ {} +${newMachineId(suffix)}`
 }
 
-function unpackVolume(volume, file) {
+function unpackVolume(volume, suffix, file) {
   return new Promise((resolve, reject) => {
-    const proc = spawn('docker', [...TAR_RUN, '-v', `${volume}:/data`, TAR_IMAGE, 'sh', '-c', unpackScript()], { stdio: ['pipe', 'ignore', 'pipe'] })
+    const proc = spawn('docker', [...TAR_RUN, '-v', `${volume}:/data`, TAR_IMAGE, 'sh', '-c', unpackScript(suffix)], { stdio: ['pipe', 'ignore', 'pipe'] })
     let stderr = ''
     proc.stderr.on('data', d => { stderr += d })
     // Its end closes what tar reads: a file that cannot be read fails the tar. A tar that ended first says why itself
@@ -357,7 +365,7 @@ async function unpack(id, newName, opts) {
   await reportFailure({ action: 'sandbox.copy.unpack', target: { kind: 'sandbox', name: target }, detail: { copy: id, source: String(manifest.source) } }, async () => {
     for (const f of manifest.files) {
       console.log(`Loading ${f.suffix}...`)
-      await unpackVolume(`${target}_${f.suffix}`, path.join(dir, f.file))
+      await unpackVolume(`${target}_${f.suffix}`, f.suffix, path.join(dir, f.file))
     }
   })
   if (!await isStopped(target) || await startedAt(target) !== before) {

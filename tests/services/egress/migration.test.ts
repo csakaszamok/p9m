@@ -107,7 +107,7 @@ const { markWoken, isCreating } = await import('../../../services/executor/busy'
 const { removeOnce } = await import('../../../services/removing')
 
 const OLD = 'ghcr.io/csakaszamok/foxglove:0.14.2-sysbox'
-const NEW = 'ghcr.io/csakaszamok/foxglove:0.15.0-sysbox'
+const NEW = 'ghcr.io/csakaszamok/foxglove:0.16.0-sysbox'
 
 /** A runtime file's compose as services/sandbox.ts renders it for a sandbox made before the firewall */
 function rendered(runtime: string, name: string, image?: string): string {
@@ -723,7 +723,7 @@ describe('migrateEgress', () => {
   })
 
   it('a Kata sandbox keeps its own /28 (its dns service holds .2)', async () => {
-    put('p9m-k', rendered('kata', 'p9m-k', 'ghcr.io/csakaszamok/foxglove:0.15.0-kata'))
+    put('p9m-k', rendered('kata', 'p9m-k', 'ghcr.io/csakaszamok/foxglove:0.16.0-kata'))
     await m.migrateEgress()
     const doc = docOf('p9m-k')
     expect(doc.networks.default.ipam!.config[0].subnet).toBe('10.213.0.0/28')

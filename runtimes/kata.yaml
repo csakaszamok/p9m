@@ -11,7 +11,7 @@ egress: { network: macvlan }
 docker_compose:
   services:
     sandbox:
-      image: ghcr.io/csakaszamok/foxglove:0.15.0-kata
+      image: ghcr.io/csakaszamok/foxglove:0.16.0-kata
       container_name: ${name}
       runtime: kata
       # Not privileged: under Docker that passes every host device into the VM. These give guest root what dockerd

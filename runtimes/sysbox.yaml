@@ -19,10 +19,10 @@ egress: { network: macvlan }
 docker_compose:
   services:
     sandbox:
-      image: ghcr.io/csakaszamok/foxglove:0.15.0-sysbox
+      image: ghcr.io/csakaszamok/foxglove:0.16.0-sysbox
       container_name: ${name}
       runtime: sysbox-runc
-      # Docker's small init as the first process: the image's entrypoint is a shell script until supervisord takes over,
+      # Docker's small init as the first process: the image's entrypoint is a shell script until s6 takes over,
       # and a first process without a handler of its own never sees the stop signal. A sandbox stopped or deleted within
       # about its first second waited the whole stop_grace_period
       init: true
