@@ -22,6 +22,8 @@ export async function readerProcess(dir: string): Promise<ReaderProcess> {
   const child = spawn(process.execPath, ['--no-warnings', '--experimental-transform-types', '--import', pathToFileURL(path.join(ROOT, 'tests/helpers/readerHooks.mjs')).href, path.join(ROOT, 'services/inner/run.ts')], {
     cwd: ROOT, env: { PATH: process.env.PATH, P9M_INNER_SOCKET: ops, P9M_INNER_CARRY: web, NODE_OPTIONS: '--max-old-space-size=400' }, stdio: ['ignore', 'pipe', 'pipe'],
   })
+  // A test that is cut off while this starts has nothing to end it by
+  process.once('exit', () => { child.kill('SIGKILL') })
   let out = '', over = false
   for (const s of [child.stdout!, child.stderr!]) s.on('data', c => { out += c })
   const end = new Promise<string | number | null>(r => child.once('exit', (code, signal) => { over = true; r(signal ?? code) }))

@@ -207,14 +207,15 @@ export function followLogs(source: LogSource, emit: (e: LogEvent) => void, o: Fo
           k.lastT = t
           line({ container: k.name, stream, line: truncate(text), t })
         })
-        split.push(piece)
+        // What is no log is not read to its end
+        if (!split.push(piece)) { k.rest = []; s.destroy() }
       }
       telling = k.rest.length > 0
       pace(k)
       if (telling) return turn(tell)
       if (!gone || !mine()) return
       split?.end()
-      if (k.leaving) left(id, k); else closed(k, now() - from, undefined)
+      if (k.leaving) left(id, k); else closed(k, now() - from, whole || o.follow ? undefined : 'broken off')
     }
     // One slice may have come in hundreds of pieces: told together, still in the same turn (gate.ts)
     let got: Buffer[] = []
@@ -272,7 +273,9 @@ export function followLogs(source: LogSource, emit: (e: LogEvent) => void, o: Fo
       const ids = new Set(list.map(c => c.id))
       for (const [id, k] of known) {
         if (ids.has(id)) { clearTimeout(k.leaving); k.leaving = undefined; continue }
-        left(id, k)
+        // Its log ends by itself after its last line
+        if (!k.open) left(id, k)
+        else k.leaving ??= setTimeout(() => left(id, k), o.lastMs ?? LAST_MS)
       }
       let more = 0
       for (const c of list) {
@@ -318,7 +321,8 @@ export function followLogs(source: LogSource, emit: (e: LogEvent) => void, o: Fo
     if (stopped) return
     if (!o.follow) return allTold()
     timer = setInterval(() => { void relist() }, o.relistMs ?? RETRY_MS)
-    if (settling) settleTimer = setTimeout(settle, o.settleMs ?? 500)
+    // From when all have begun: with many, or a slow Docker, that takes longer than the lines do
+    void Promise.race([Promise.all(first), after(FIRST_MS)]).then(() => { if (settling && !stopped) settleTimer = setTimeout(settle, o.settleMs ?? 500) })
   })()
 
   return { stop, done, ready, relist, wait }

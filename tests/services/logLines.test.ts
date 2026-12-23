@@ -68,6 +68,14 @@ describe('lineSplitter, bytes no Docker sends', () => {
     expect(slow.got).toHaveLength(1024)
     expect(tiny.got.length).toBeGreaterThan(5)
   }, 60_000)
+  it('a line of 16 KiB with its time, cut by a read at any place, stays one line', () => {
+    const line = `2026-10-02T09:00:00.123456789Z ${'x'.repeat(16 * 1024)}`, all = Buffer.concat([frame(1, line), frame(1, `${line.slice(0, 40)}\n`)])
+    for (const at of [16_392, 16_410, all.length - 5]) {
+      const { got, s } = collect(false)
+      s.push(all.subarray(0, at)); s.push(all.subarray(at)); s.end()
+      expect(got.map(g => g[1].length), String(at)).toEqual([line.length + 40])
+    }
+  })
   it('empty frames, and a carriage return cut off from its line end', () => {
     const { got, s } = collect(false)
     s.push(Buffer.concat([frame(1, ''), frame(2, 'a\r'), frame(1, ''), frame(2, '\nb\r')]))

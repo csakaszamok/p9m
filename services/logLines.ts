@@ -36,35 +36,40 @@ export function lineSplitter(tty: boolean, onLine: (stream: 'out' | 'err', raw: 
   let broken = false
   const decoders = { out: new StringDecoder('utf8'), err: new StringDecoder('utf8') }
   const partial = { out: '', err: '' }
-  const text = (stream: 'out' | 'err', bytes: Buffer) => {
+  // With its time, a line that Docker cut is a little longer than its 16 KiB
+  const HELD = MAX_LINE * 2 + 100
+  /** whole: a frame ends here. A line may be cut only there: what a read ends with is no end of anything */
+  const text = (stream: 'out' | 'err', bytes: Buffer, whole: boolean) => {
     const parts = decoders[stream].write(bytes).split('\n')
-    // Only what is new was looked through for line ends
-    parts[0] = partial[stream] + parts[0]
+    // Only what is new was looked through for line ends. Of a longer line no more is kept: nobody is shown it
+    if (partial[stream].length <= HELD) parts[0] = partial[stream] + parts[0]; else parts[0] = partial[stream]
     partial[stream] = parts.pop() ?? ''
     for (const p of parts) onLine(stream, p.endsWith('\r') ? p.slice(0, -1) : p)
     // A "line" with no newline in sight (a progress bar, binary output) is let go rather than held in memory
-    if (partial[stream].length > MAX_LINE * 2) { onLine(stream, partial[stream]); partial[stream] = '' }
+    if (whole && partial[stream].length > HELD) { onLine(stream, partial[stream]); partial[stream] = '' }
   }
   return {
-    push(chunk: Buffer) {
-      if (tty) return text('out', chunk)
+    /** False: this is no log of Docker's, and nothing more of it can be read */
+    push(chunk: Buffer): boolean {
+      if (tty) { text('out', chunk, true); return true }
       for (let at = 0; at < chunk.length && !broken;) {
         if (left) {
           const bytes = chunk.subarray(at, at + left)
           at += bytes.length
           left -= bytes.length
-          text(header[0] === 2 ? 'err' : 'out', bytes)
+          text(header[0] === 2 ? 'err' : 'out', bytes, left === 0)
           continue
         }
         const n = chunk.copy(header, got, at, at + 8 - got)
         at += n
         got += n
-        if (got < 8) return
+        if (got < 8) return true
         got = 0
         left = header.readUInt32BE(4)
         // Nor can the next one be found after it
         if (left > MAX_FRAME) broken = true
       }
+      return !broken
     },
     end() {
       for (const s of ['out', 'err'] as const) {

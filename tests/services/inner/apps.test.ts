@@ -227,8 +227,8 @@ describe('what is too much is left out, never so that an app opens by it', () =>
   })
   it('a list made to be slow is refused before any work on it', () => {
     const lists: Record<string, unknown[]> = {
-      containers: Array.from({ length: 1_000_000 }, () => ({ ...FULL })),
-      ports: [{ ...FULL, Ports: Array.from({ length: 1_000_000 }, () => published(80)) }],
+      containers: Array(1_000_000).fill(FULL),
+      ports: [{ ...FULL, Ports: Array(1_000_000).fill(published(80)) }],
       labels: [{ ...FULL, Labels: Object.fromEntries(Array.from({ length: 300_000 }, (_, i) => [`p9m.x${i}`, ''])) }],
     }
     for (const [what, list] of Object.entries(lists)) {
@@ -273,8 +273,8 @@ describe('the web\'s rounds', () => {
   it('the round over 40 sandboxes goes on when one does not answer, and keeps that one\'s last apps', async () => {
     const s = server()
     expect((await refreshRunningLinks()).size).toBe(40)
-    // One after the other, as before
-    expect([s.asked, s.most]).toEqual([ALL, 1])
+    // Eight at a time: one that drips its answer does not keep the others waiting
+    expect([s.asked, s.most]).toEqual([ALL, 8])
     const before = guards()
     expect([before['access-p9m-s7'], before['access-p9m-s8']]).toEqual(['asks', 'open'])
 
@@ -287,13 +287,13 @@ describe('the web\'s rounds', () => {
     expect(guards()).toEqual(before)
   })
 
-  it("the web's own connection for it is away: the round ends at the first one, which waited 5 s, and every level stays", async () => {
+  it("the web's own connection for it is away: the round ends with the first ones, which waited 5 s, and every level stays", async () => {
     const s = server()
     await refreshRunningLinks()
     const before = guards()
     s.away = true; s.asked.length = 0
     await refreshRunningLinks()
-    expect(s.asked).toEqual(['p9m-s0'])
+    expect(s.asked).toEqual(ALL.slice(0, 8))
     expect(guards()).toEqual(before)
     s.away = false; s.asked.length = 0
     await refreshRunningLinks()

@@ -88,7 +88,10 @@ describe('followLogs', () => {
     expect(f.calls.slice(1)).toEqual([['web', { follow: true, since: Date.parse('2026-10-02T09:00:05Z') / 1000 + 0.001 }], ['db', { follow: true, tail: 100 }]])
     f.set([DB])
     await h.relist()
-    expect(texts().at(-1)).toBe('# web stopped')
+    // Its last lines may still be on their way
+    expect(texts()).not.toContain('# web stopped')
+    f.streams.get('web')!.end(frame(1, at(6, 'the last one')))
+    await vi.waitFor(() => expect(texts().slice(-2)).toEqual(['web:out:the last one', '# web stopped']))
     expect(f.streams.get('web')!.destroyed).toBe(true)
     f.streams.get('db')!.write(frame(1, at(6, 'still here')))
     await vi.waitFor(() => expect(texts().at(-1)).toBe('db:out:still here'))
@@ -233,8 +236,76 @@ describe('followLogs', () => {
   })
 })
 
-describe('followLogs, many lines', () => {
+describe('followLogs, to the end of each log', () => {
   const wrote = (f: ReturnType<typeof fake>, n: string, ...lines: string[]) => { for (const l of lines) f.streams.get(n)!.write(frame(1, l)) }
+
+  it('a container that ended is read to its last line, for a few seconds at most', async () => {
+    const f = fake([WEB, DB])
+    const { h, texts } = run(f, { lastMs: 200 })
+    await h.ready
+    f.set([])
+    await h.relist()
+    wrote(f, 'web', at(1, 'its last words')); f.streams.get('web')!.end()
+    await vi.waitFor(() => expect(texts()).toContain('# web stopped'))
+    expect(texts().indexOf('web:out:its last words')).toBe(texts().indexOf('# web stopped') - 1)
+    // One that goes on although its container is gone
+    expect(texts()).not.toContain('# db stopped')
+    await vi.waitFor(() => expect(texts()).toContain('# db stopped'))
+    expect(f.streams.get('db')!.destroyed).toBe(true)
+  })
+
+  it('the first lines are in the order of their time also when one log opens late; one that does not open is waited for a few seconds', async () => {
+    const f = fake([WEB, DB])
+    let answer!: (s: PassThrough) => void
+    f.source.logs.mockImplementationOnce(() => new Promise<PassThrough>(r => { answer = r }))
+    const { h, texts } = run(f, { settleMs: 50 })
+    await h.ready
+    wrote(f, 'db', at(2, 'second'))
+    await wait(700)
+    expect(texts()).toEqual(['# following'])
+    const late = new PassThrough()
+    late.write(frame(1, at(1, 'first')))
+    answer(late)
+    await vi.waitFor(() => expect(texts()).toEqual(['# following', 'web:out:first', 'db:out:second']))
+
+    const g = fake([WEB, DB])
+    g.source.logs.mockImplementationOnce(() => new Promise<PassThrough>(() => {}))
+    const never = run(g, { settleMs: 50 }), from = performance.now()
+    await never.h.ready
+    wrote(g, 'db', at(2, 'second'))
+    await vi.waitFor(() => expect(never.texts()).toContain('db:out:second'), 6000)
+    expect(performance.now() - from).toBeLessThan(5000)
+  })
+
+  it('what is no log is let go at its first impossible frame', async () => {
+    const f = fake([WEB])
+    const { h } = run(f)
+    await h.ready
+    const s = f.streams.get('web')!
+    s.write(frame(1, at(1, 'fine')))
+    s.write(Buffer.from([1, 0, 0, 0, 255, 255, 255, 255]))
+    await vi.waitFor(() => expect(s.destroyed).toBe(true))
+  })
+
+  it('without follow, one that broke off in the middle is not taken for told', async () => {
+    const f = fake([WEB, DB])
+    const { h, texts } = run(f, { follow: false })
+    await h.ready
+    f.streams.get('db')!.end(frame(1, at(1, 'all of it')))
+    f.streams.get('web')!.write(frame(1, at(2, 'a part')))
+    await wait(20)
+    f.streams.get('web')!.destroy(new Error('reset'))
+    await h.done
+    expect(texts()).toEqual(['db:out:all of it', 'web:out:a part', '# the logs of 1 containers could not be read to their end'])
+  })
+
+  it('gone before anybody listened to it: closed like any other', async () => {
+    const f = fake([WEB])
+    f.source.logs.mockImplementationOnce(async () => { const s = new PassThrough(); s.destroy(); await wait(5); return s })
+    const { h, texts } = run(f, { follow: false })
+    await h.done
+    expect(texts()).toEqual(['# the logs of 1 containers could not be read to their end'])
+  })
 
   it('at most 1000 lines in a turn, none lost, and nothing more is read meanwhile', async () => {
     const f = fake([WEB]), turns: Array<() => void> = []

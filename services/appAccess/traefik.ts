@@ -78,16 +78,23 @@ const refreshDefaults: RefreshDeps = {
   away: carrierAway,
 }
 
+/** One that drips its answer for half a minute does not keep the others' new levels waiting */
+const AT_ONCE = 8
+
 /** Reads the running sandboxes' app links (and so their p9m.access) every 10 s: a new label applies within seconds. */
 export async function refreshRunningLinks(deps: Partial<RefreshDeps> = {}): Promise<Map<string, AppLink[]>> {
   const d = { ...refreshDefaults, ...deps }
   const live = new Map<string, AppLink[]>()
-  for (const name of new Set(await d.running())) {
-    const links = await d.links(name).catch(() => null)
-    if (Array.isArray(links)) live.set(name, links as AppLink[])
-    // Each of the others would wait its 5 s for the same: the next round reads them
-    if (d.away(name)) break
-  }
+  const names = [...new Set(await d.running())]
+  let away = false
+  await Promise.all(Array.from({ length: AT_ONCE }, async () => {
+    // Away: each of the others would wait its 5 s for the same. The next round reads them
+    for (let name = names.shift(); name !== undefined && !away; name = names.shift()) {
+      const links = await d.links(name).catch(() => null)
+      if (Array.isArray(links)) live.set(name, links as AppLink[])
+      if (d.away(name)) away = true
+    }
+  }))
   return live
 }
 
