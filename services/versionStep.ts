@@ -8,7 +8,7 @@ import { WEB_GID } from './webUser'
 /**
  * An upgrade goes one minor version at a time (docs/upgrading.md). The executor records the version that ran last in its
  * own folder, which the web cannot write; the one-shot p9m-executor-data reads it before anything is moved
- * (executor/requiredVersion.ts). A backup's manifest names one too, for a server restore. check-host.sh has the same rule.
+ * (executor/requiredVersion.ts), and refuses a newer version's data: there is no way back. A backup's manifest names one too, for a server restore. check-host.sh has the same rule.
  */
 
 /** Major and minor; null for what is no version (dev). A pre-release counts as its version */
@@ -17,9 +17,18 @@ function minorOf(v: unknown): [number, number] | null {
   return m && [Number(m[1]), Number(m[2])]
 }
 
+/** Whether `a` is a newer version than `b`, by all three numbers; false when either is no version */
+function newerThan(a: unknown, b: unknown): boolean {
+  const numbers = (v: unknown) => minorOf(v) && [...minorOf(v)!, Number(/^v?\d+\.\d+\.(\d{1,6})(?!\d)/.exec(v as string)?.[1] ?? 0)]
+  const x = numbers(a), y = numbers(b)
+  if (!x || !y) return false
+  const i = x.findIndex((n, at) => n !== y[at])
+  return i >= 0 && x[i] > y[i]
+}
+
 /**
  * The version to install first when `to` is more than one minor version newer than `from`; null: goes on. Which minor is
- * a major's last is not known here, so x.y goes to (x+1).0 from any y. Going back is not refused.
+ * a major's last is not known here, so x.y goes to (x+1).0 from any y. Going back is judgeData's to refuse.
  */
 export function stepOver(from: unknown, to: unknown): string | null {
   const f = minorOf(from), t = minorOf(to)
@@ -81,6 +90,7 @@ export function judgeData(o: { data?: string; executor?: string; version?: strin
     warn(`WARNING: this Purgatorium does not know its own version (${now}), so it is not checked whether it may follow ${from}`)
     return goesOn
   }
+  if (newerThan(from, now)) return { refusal: `data/ is from Purgatorium ${from}, newer than this one (${now}), and there is no way back to an older version (docs/upgrading.md, https://csakaszamok.github.io/p9m/latest/upgrading/). ${BACK}`, fresh: false }
   const first = stepOver(from, now)
   return first ? { refusal: `data/ is from Purgatorium ${from}, more than one minor version older than this one (${now}), and ${RULE}. Install ${newest(first)} first, let it start, then go on to the next. ${BACK}`, fresh: false } : goesOn
 }

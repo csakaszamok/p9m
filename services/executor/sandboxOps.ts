@@ -23,11 +23,12 @@ import { appHostsFromCompose } from '../appUrls'
 import { creatingDone, isCreating, markCreating, markWoken, wokenAtOf } from './busy'
 import { announceStarted, announceStopped } from './events'
 import { dropInner } from './innerLink'
+import { claimName, nameRemoved, refuseOthersName } from './nameOwners'
 import { CleaningUpError, beginRemoval, pendingRemoval, removalFailed, removalGone } from './removals'
 import { incarnationOf, newIncarnation } from './runs'
 import { writeAuthorizedKeys, createGeneratedKey } from './sshKeys'
 import { resourceDefaults, memoryForCompose } from '../resources'
-import { sandboxName } from '../naming'
+import { rawNameOf, sandboxName } from '../naming'
 import { sessionDurationOf, cappedSleepDefault } from '../sleepSettings'
 import { listManagedContainers, resolveHostSandboxesDir, execRun, type SandboxMeta } from '../docker'
 import { sandboxDir, sandboxParent, newSandboxDir, archiveRoot, ownerDirName, ownerOfCompose, sandboxesDir, forgetSandboxDir, sandboxesMounted, SANDBOX_NAME } from '../sandboxPaths'
@@ -201,6 +202,8 @@ export const sandboxOps = {
     const timer = createStepTimer()
 
     if (sandboxDir(name) !== null) throw new Error(`Sandbox already exists: ${name}`)
+    // It was another user's: whoever asks, their images may still be there
+    refuseOthersName(rawName, owner)
     // A restore job's: checked here, whoever asks (a prepared job of this owner, for this name)
     const job = restoreJob === undefined ? null : jobToCreate(restoreJob, owner, name)
     // Removed, and the web not done forgetting it: a new one would meet what it knew of the old one
@@ -275,8 +278,11 @@ export const sandboxOps = {
     // 0750 with the web's group (letWebRead), closed to others: under Kata the guest writes the bound ssh-host-keys dir
     // as host root and can chmod it, but not this parent, so a setuid file it plants there stays out of reach of
     // unprivileged host users
-    fs.mkdirSync(path.dirname(dir), { recursive: true })
-    fs.mkdirSync(dir, { mode: 0o700 })
+    const undoClaim = claimName(rawName, owner)
+    try {
+      fs.mkdirSync(path.dirname(dir), { recursive: true })
+      fs.mkdirSync(dir, { mode: 0o700 })
+    } catch (err) { undoClaim(); throw err }
     if (certs) {
       const serverCertsDir = `${dir}/certs/server`
       const clientCertsDir = `${dir}/certs/client`
@@ -311,6 +317,7 @@ export const sandboxOps = {
       forgetSandboxDir(name)
       removeEmptyOwnerDir(dir)
       forgetGateways()
+      undoClaim()
       throw err
     }
     if (egress) {
@@ -632,12 +639,17 @@ export const sandboxOps = {
 async function inPhases(name: string, remove: () => Promise<string>): Promise<string> {
   const id = beginRemoval(name, incarnationOf(name) ?? 'unknown')
   let result: string
+  // Read before its folder goes; not ownerOfSandbox, which says admin when it cannot read it
+  let owner: string | null = null
+  try { owner = ownerOfCompose(fs.readFileSync(`${sandboxDir(name)}/docker-compose.yml`, 'utf8')) } catch { /* not known */ }
+  // Its folder is gone: no token to push is given for it from now on. The name stays its owner's
+  const gone = () => { const raw = rawNameOf(name); if (raw) nameRemoved(raw, owner); removalGone(id) }
   try { result = await remove() } catch (err) {
-    if (sandboxDir(name) === null) removalGone(id)
+    if (sandboxDir(name) === null) gone()
     else removalFailed(id)
     throw err
   } finally { await dropInner(name, { streams: true }) }
-  removalGone(id) // its remove takes its folder away, or throws
+  gone() // its remove takes its folder away, or throws
   return result
 }
 

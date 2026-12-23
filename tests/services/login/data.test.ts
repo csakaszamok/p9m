@@ -1,16 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
-import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { writeFileAtomic, type ListFile } from '../../../services/atomicWrite'
 import { inside, openFolder } from '../../../services/webUser'
-import { LISTS, moveLoginData, takeLists, tryAs } from '../../../services/login/data'
+import { LISTS, moveLoginData, tryAs } from '../../../services/login/data'
 import { addSshKey, sshKeysOf } from '../../../services/sshKeys'
 import { addCreatedSandbox, createToken, listTokens, resolveToken } from '../../../services/tokens'
 import { createCreatorToken } from '../../helpers/creatorToken'
-import { testSocket } from '../../helpers/testSocket'
 
 const TOKENS = 'access-tokens.json', KEYS = 'ssh-keys.json'
 const KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f ann@laptop'
@@ -35,7 +33,6 @@ const old = (name: string, dir = from): ListFile => ({ file: path.join(dir, name
 const at = (name: string) => old(name, to)
 const text = (dir: string, name: string) => fs.readFileSync(path.join(dir, name), 'utf8')
 const move = () => moveLoginData({ from, to, log })
-const take = () => takeLists({ from, to, log })
 const here = (dir: string) => fs.readdirSync(dir).filter(f => f !== 'login').sort()
 /** Names, contents, modes: that nothing changed */
 const state = (dir: string) => (fs.readdirSync(dir, { recursive: true }) as string[]).sort().map(f => {
@@ -108,7 +105,7 @@ describe.skipIf(process.platform !== 'linux')('the lists move, once', () => {
     expect(text(to, TOKENS)).toBe('[]')
   })
 
-  it('a newer file in data/ is not taken, and the log names the command', () => {
+  it('a newer file in data/ is not taken, and the log says what to do if it is to count', () => {
     const token = seed(); move(); said.length = 0
     const later = planted()
     const before = [state(from), state(to)]
@@ -116,7 +113,7 @@ describe.skipIf(process.platform !== 'linux')('the lists move, once', () => {
     expect([state(from), state(to)]).toEqual(before)
     expect([resolves(token), resolves(later)]).toEqual(['ann@x.test', null])
     expect(said).toHaveLength(1)
-    expect(said[0]).toContain('docker compose run --rm p9m-login-data take-lists')
+    expect(said[0]).toMatch(/docker compose stop p9m-login, move the list in .*login away, then docker compose up -d/)
   })
 
   it('a file beside a moved list is never opened: a link, a FIFO or no JSON there stops nothing', () => {
@@ -222,8 +219,7 @@ describe.skipIf(process.platform !== 'linux')('the lists move, once', () => {
     vi.spyOn(fs, 'linkSync').mockImplementation((a, b) => { real(a, b); if (String(b).endsWith(TOKENS)) createToken('bob@x.test', 'late', 'never', NOW, null, old(TOKENS)) })
     expect(move()).toEqual({ moved: [...LISTS], newer: [TOKENS] })
     expect(listTokens('bob@x.test', old(TOKENS))).toHaveLength(1)
-    expect(said.join('\n')).toContain('take-lists')
-    expect(said.join('\n')).toContain('a token revoked there still works')
+    expect(said.join('\n')).toMatch(/WARNING: not used: .*access-tokens\.json/)
   })
 
   it.each([
@@ -244,7 +240,6 @@ describe.skipIf(process.platform !== 'linux')('the lists move, once', () => {
     fs.mkdirSync(`${top}/elsewhere`)
     fs.symlinkSync(`${top}/elsewhere`, to)
     expect(move).toThrow(/login.*link/)
-    expect(take).toThrow(/login.*link/)
     expect(here(`${top}/elsewhere`)).toEqual([])
     fs.rmSync(to); fs.symlinkSync(`${top}/not-there`, to)
     expect(move).toThrow(/login.*link/)
@@ -333,9 +328,10 @@ describe.skipIf(process.platform !== 'linux')('the lists move, once', () => {
     fs.rmSync(to, { recursive: true })
     expect(move()).toEqual({ moved: [], newer: [] })
     expect(LISTS.map(f => text(to, f))).toEqual(['[]', '[]'])
-    for (const f of LISTS) expect(said.filter(s => s.includes(`${path.join(from, f)}.moved`) && s.includes('WARNING') && s.includes('take-lists'))).toHaveLength(1)
+    for (const f of LISTS) expect(said.filter(s => s.includes(`${path.join(from, f)}.moved`) && s.includes('WARNING') && s.includes('docker compose stop p9m-login'))).toHaveLength(1)
     for (const f of LISTS) fs.renameSync(path.join(from, `${f}.moved`), path.join(from, f))
-    expect(take().taken).toEqual([...LISTS])
+    for (const f of LISTS) fs.rmSync(path.join(to, f))
+    expect(move().moved).toEqual([...LISTS])
     expect(resolves(token)).toBe('ann@x.test')
   })
 
@@ -365,7 +361,7 @@ describe.skipIf(process.platform !== 'linux')('the lists move, once', () => {
     const all = ['', ...LISTS].map(f => path.join(to, f))
     expect([...all, volume].map(own)).toEqual(Array(4).fill('10002:10002'))
     expect([own(path.join(from, `${TOKENS}.moved`)), own(from), own(path.join(volume, 'sock'))]).toEqual(['10001:10001', '0:0', '0:0'])
-    for (const p of all) fs.chownSync(p, 10001, 10001) // 0.25's p9m-web-data, after a rollback
+    for (const p of all) fs.chownSync(p, 10001, 10001) // changed by hand
     run()
     expect(all.map(own)).toEqual(Array(3).fill('10002:10002'))
     expect(execFileSync('stat', ['-c', '%a', volume]).toString().trim()).toBe('755')
@@ -405,7 +401,6 @@ describe.skipIf(process.platform !== 'linux')("a folder that cannot be given to 
       const before = all()
       vi.spyOn(fs, 'fchownSync').mockImplementation(chown)
       expect(move, `there: ${there}`).toThrow(/data\/login.*10002:10002.*no list was changed.*root_squash/)
-      expect(take, `there: ${there}`).toThrow(/root_squash/)
       vi.restoreAllMocks()
       expect(all()).toEqual(before)
     }
@@ -476,109 +471,13 @@ describe.skipIf(process.platform !== 'linux')("a folder that cannot be given to 
   })
 })
 
-describe.skipIf(process.platform !== 'linux')('take-lists', () => {
-  /** What was kept of a list, oldest first */
-  const before = (name: string) => here(to).filter(f => f.startsWith(`${name}.before-`)).map(f => text(to, f))
-
-  it('takes it, and keeps the old one as .before', () => {
-    const token = seed(); move()
-    const was = text(to, TOKENS), keys = text(to, KEYS)
-    const later = planted()
-    expect(take()).toEqual({ taken: [TOKENS] })
-    if (root) expect(here(to).map(f => fs.statSync(path.join(to, f)).uid)).toEqual([10002, 10002, 10002])
-    expect([resolves(token), resolves(later)]).toEqual([null, 'ann@x.test'])
-    expect(before(TOKENS)).toEqual([was])
-    expect(text(to, KEYS)).toBe(keys) // none in data/: stays
-    expect(here(to)).toHaveLength(3)
-    expect(said.at(-1)).toContain(`${TOKENS}.before-`)
-    expect(move()).toEqual({ moved: [], newer: [] }) // no warning any more
-  })
-
-  it('both or neither: with one that is not of its form nothing changes', () => {
-    seed(); move()
-    planted(); fs.writeFileSync(path.join(from, KEYS), '{')
-    const before = [state(from), state(to)]
-    expect(take).toThrow(/ssh-keys\.json/)
-    expect([state(from), state(to)]).toEqual(before)
-  })
-
-  it('a full disk: nothing changes', () => {
-    seed(); move(); planted()
-    const before = [state(from), state(to)]
-    const real = fs.writeFileSync
-    let n = 0
-    const full = vi.spyOn(fs, 'writeFileSync').mockImplementation(((f: number, d: Buffer) => { if (++n === 2) throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }); real(f, d) }) as typeof fs.writeFileSync)
-    expect(take).toThrow(/ENOSPC/)
-    full.mockRestore()
-    expect([state(from), state(to)]).toEqual(before)
-  })
-
-  it('a second time: the first .before stays', () => {
-    seed(); move()
-    const was = text(to, TOKENS)
-    planted(); take()
-    const second = text(to, TOKENS)
-    planted(); take()
-    expect(before(TOKENS)).toEqual([was, second])
-  })
-
-  it('a list with nothing before it: no word of .before', () => {
-    planted(); take()
-    expect(said.join('\n')).not.toContain('.before')
-  })
-
-  it('both lists, cut between the two last renames: run again, both are taken and both old ones are there', () => {
-    seed(); move()
-    const was = LISTS.map(f => text(to, f))
-    planted(); addSshKey('bob@x.test', KEY, 'late', NOW, old(KEYS))
-    const wanted = LISTS.map(f => text(from, f))
-    const real = fs.renameSync
-    const cut = vi.spyOn(fs, 'renameSync').mockImplementation((a, b) => { if (String(b).endsWith(`/${KEYS}`)) throw Object.assign(new Error('cut'), { code: 'EIO' }); real(a, b) })
-    expect(take).toThrow('cut'); cut.mockRestore()
-    expect(LISTS.map(f => text(to, f))).toEqual([wanted[0], was[1]])
-    expect(here(from)).toEqual(expect.arrayContaining([...LISTS]))
-    expect(take()).toEqual({ taken: [...LISTS] })
-    expect(LISTS.map(f => text(to, f))).toEqual(wanted)
-    LISTS.forEach((f, i) => expect(new Set(before(f))).toEqual(new Set([was[i]])))
-  })
-
-  it('cut half-way and run again: .before is still the list from before', () => {
-    seed(); move()
-    const was = text(to, TOKENS)
-    planted()
-    const real = fs.renameSync
-    const cut = vi.spyOn(fs, 'renameSync').mockImplementation((a, b) => { if (String(b).endsWith('.moved')) throw Object.assign(new Error('cut'), { code: 'EIO' }); real(a, b) })
-    take(); cut.mockRestore()
-    expect(take()).toEqual({ taken: [TOKENS] })
-    expect(before(TOKENS)).toEqual([was])
-  })
-
-  it('takes over from a list that is broken there', () => {
-    seed(); move()
-    fs.writeFileSync(path.join(to, TOKENS), '{broken')
-    const later = planted()
-    take()
-    expect(resolves(later)).toBe('ann@x.test')
-  })
-
-  it('nothing in data/: nothing taken, and said', () => {
-    seed(); move(); said.length = 0
-    const before = state(to)
-    expect(take()).toEqual({ taken: [] })
-    expect(state(to)).toEqual(before)
-    expect(said).toHaveLength(1)
-  })
-})
-
 describe.skipIf(process.platform !== 'linux')('the one-shot p9m-login-data', { timeout: 60_000 }, () => {
   /** The entry itself, in this process: its exit code and what it said */
-  const run = async (env: Record<string, string> = {}, ...args: string[]) => {
+  const run = async (env: Record<string, string> = {}) => {
     const all = { P9M_COMPOSE: '0.26', LOGIN_DATA_DIR: to, P9M_LOGIN_SOCKET: `${top}/none.sock`, P9M_LOGIN_SCRIPTS_SOCKET: `${top}/none2.sock`, P9M_LOGIN_KEY_OUT: `${top}/key/public.pem`, ...env }
     for (const [k, v] of Object.entries(all)) vi.stubEnv(k, v)
     const out: string[] = []
     const spies = [vi.spyOn(console, 'log'), vi.spyOn(console, 'error')].map(s => s.mockImplementation((...a: unknown[]) => { if (!notGiven(a.join(' '))) out.push(a.join(' ')) }))
-    const argv = process.argv
-    process.argv = ['node', 'moveData.ts', ...args]
     vi.resetModules()
     try {
       const code = await new Promise<number>((resolve, reject) => {
@@ -586,7 +485,7 @@ describe.skipIf(process.platform !== 'linux')('the one-shot p9m-login-data', { t
         import('../../../services/login/moveData').catch(reject)
       })
       return { code, out: out.join('\n') }
-    } finally { process.argv = argv; for (const s of spies) s.mockRestore(); vi.unstubAllEnvs() }
+    } finally { for (const s of spies) s.mockRestore(); vi.unstubAllEnvs() }
   }
 
   it('moves, and exits 1 with one plain line when it cannot', async () => {
@@ -606,28 +505,6 @@ describe.skipIf(process.platform !== 'linux')('the one-shot p9m-login-data', { t
     const r = await run({ P9M_LOGIN_SOCKET: `${dirs[0]}/login.sock`, P9M_LOGIN_SCRIPTS_SOCKET: `${dirs[1]}/scripts.sock`, P9M_LOGIN_KEY_OUT: `${dirs[2]}/public.pem` })
     expect(r.code).toBe(0)
     expect(dirs.map(d => { const s = fs.statSync(d); return [s.uid, s.gid, s.mode & 0o7777] })).toEqual(Array(3).fill([10002, 10002, 0o755]))
-  })
-
-  it.each(['P9M_LOGIN_SOCKET', 'P9M_LOGIN_SCRIPTS_SOCKET'])('take-lists stops while p9m-login answers on %s, and takes them when it does not', async name => {
-    seed(); await run(); const later = planted()
-    const sock = testSocket()
-    const server = net.createServer(s => s.destroy())
-    await new Promise<void>(r => server.listen(sock, r))
-    const before = [state(from), state(to)]
-    try {
-      const r = await run({ [name]: sock }, 'take-lists')
-      expect(r.code).toBe(1)
-      expect(r.out).toContain('docker compose stop p9m-login')
-      expect([state(from), state(to)]).toEqual(before)
-    } finally { await new Promise(r => server.close(r)) }
-    expect((await run({ [name]: sock }, 'take-lists')).code).toBe(0)
-    expect(resolves(later)).toBe('ann@x.test')
-  })
-
-  it('another word is refused: nothing moves', async () => {
-    seed()
-    expect((await run({}, 'take-list')).code).toBe(1)
-    expect(here(from)).toEqual([...LISTS])
   })
 })
 

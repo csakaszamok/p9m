@@ -9,6 +9,9 @@
 #   - after a restart of p9m-executor (its key pair kept, the registry not restarted) login, push and pull work;
 #   - a version deleted through the API is gone for every client, the others stay; the garbage collection frees it, asked
 #     for as p9m-executor asks (through docker-filter);
+#   - a layer of another's image cannot be taken over into one's own repository (a cross-repository blob mount);
+#   - a removed sandbox's name stays its owner's: nobody else gets it, the owner finds the images again, and after the
+#     admin freed it (DELETE /names/:name) it is anybody's, without them;
 #   - with REGISTRY_PUBLIC_PULL=true a clean image is pulled without a login, a flagged one is not, and nothing is pushed.
 # Not here: a token after its five minutes (docker gets a new one for each push and pull; the wait would be the test).
 # It sets REGISTRY_PUBLIC_PULL in .env, and puts .env back at the end.
@@ -256,6 +259,70 @@ pull password "$ONE/app:3" "$third" "the password after the garbage collection"
 # Now not even for who has the manifest
 gone "$ONE/app@$second"
 pass "the garbage collection takes the deleted version, also for a Docker that knew it, and leaves the others"
+
+# ── Another's layers ─────────────────────────────────────────────────────────
+# bearer <user:password> <scope>...: the registry's token for them, without Docker
+bearer() {
+  local s scopes=()
+  for s in "${@:2}"; do scopes+=(--data-urlencode "scope=$s"); done
+  curl -s -m 30 -G -u "$1" --data-urlencode "service=registry.$HOST_DOMAIN" "${scopes[@]}" "$P9M_API/v2/auth" | jq -r .token
+}
+# mount <token> <digest> <to repository> <from repository>: the status. 201: it is there without an upload
+mount() { curl -sk -m 30 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $1" "https://$REG/v2/$3/blobs/uploads/?mount=$2&from=$4" || true; }
+# layer <token> <repository> <manifest's digest>
+layer() { curl -sk -m 30 -H "Authorization: Bearer $1" -H 'Accept: application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.manifest.v1+json' "https://$REG/v2/$2/manifests/$3" | jq -r '.layers[0].digest'; }
+theirs=$(layer "$(bearer "$OTHER:$other_password" "repository:$OTHER/app:pull")" "$OTHER/app" "$others")
+mine=$(bearer "$ONE:$password" "repository:$ONE/mounted:pull,push" "repository:$ONE/app:pull" "repository:$OTHER/app:pull")
+ours=$(layer "$mine" "$ONE/app" "$first")
+[[ "$theirs" == sha256:* && "$ours" == sha256:* ]] || fail "no layer to mount: '$theirs', '$ours'"
+code=$(mount "$mine" "$ours" "$ONE/mounted" "$ONE/app"); [ "$code" = 201 ] || fail "mounting a layer of one's own image: $code (this shows nothing about another's)"
+code=$(mount "$mine" "$theirs" "$ONE/mounted" "$OTHER/app"); [ "$code" = 401 ] || fail "mounting a layer of another user's image: $code instead of 401"
+code=$(curl -sk -m 30 -I -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $mine" "https://$REG/v2/$ONE/mounted/blobs/$theirs" || true)
+[ "$code" = 404 ] || fail "another user's layer is in one's own repository: $code"
+pass "a layer is mounted from one's own image, not from another user's"
+
+# ── A removed sandbox's name ─────────────────────────────────────────────────
+remove_other() { code=$(with "$P9M_TOKEN" DELETE "/sandboxes/p9m-$OTHER"); [ "$code" = 200 ] || [ "$code" = 204 ] || fail "DELETE /sandboxes/p9m-$OTHER: $code $(said)"; }
+remove_other
+for who in "registry2-$id@example.com" admin; do
+  make "$OTHER" "$who"
+  [ "$(cat "$work/$OTHER.code")" = 409 ] || fail "a sandbox for $who under another's old name: $(cat "$work/$OTHER.code")"
+  grep -q "belongs to another user's removed sandbox" "$work/$OTHER.made" || fail "refused for another reason: $(jq -r .error "$work/$OTHER.made")"
+done
+make "$OTHER" "registry-$id@example.com"
+[ "$(cat "$work/$OTHER.code")" = 201 ] || fail "its owner does not get the name back: $(cat "$work/$OTHER.code") $(jq -r .error "$work/$OTHER.made")"
+other_password=$(jq -r .registry_password "$work/$OTHER.made")
+signin other "$OTHER" "$other_password" || fail "docker login with the new sandbox's password: $(out)"
+pull other "$OTHER/app:1" "$others" "the same owner, in a new sandbox of the name"
+pass "a removed sandbox's name is refused to another user and to the admin; its owner gets it back, with the images"
+
+remove_other
+code=$(with "$P9M_TOKEN" DELETE "/names/$OTHER"); [ "$code" = 409 ] || fail "freeing a name right after the removal: $code $(said)"
+code=$(with "$scoped" DELETE "/names/$OTHER"); [ "$code" = 403 ] || fail "freeing a name with a token for one sandbox: $code $(said)"
+# As if it had been removed long ago
+docker compose exec -T p9m-executor node -e "
+  const fs = require('fs'), f = '/app/data/executor/name-owners.json', long = '2020-01-01T00:00:00.000Z', v = JSON.parse(fs.readFileSync(f))
+  v.built = long; v.names['$OTHER'].removedAt = long; fs.writeFileSync(f, JSON.stringify(v))" || fail "the names' file"
+docker compose restart p9m-executor >/dev/null 2>&1 || fail "docker compose restart p9m-executor"
+docker compose up -d --wait > "$work/up" 2>&1 || { cat "$work/up"; fail "p9m-executor is not healthy after its restart"; }
+api_up || fail "the API does not answer after p9m-executor's restart"
+code=$(with "$P9M_TOKEN" GET /names); [ "$code" = 200 ] && [ "$(jq -c --arg n "$OTHER" '[.names[] | select(.name == $n) | [.owner, .images]]' "$work/body")" = "[[\"registry-$id@example.com\",true]]" ] || fail "GET /names: $code $(said)"
+code=$(with "$P9M_TOKEN" DELETE "/names/$OTHER"); [ "$code" = 200 ] || fail "freeing the name: $code $(said)"
+make "$OTHER" "registry2-$id@example.com"
+[ "$(cat "$work/$OTHER.code")" = 201 ] || fail "a freed name is refused: $(cat "$work/$OTHER.code") $(jq -r .error "$work/$OTHER.made")"
+other_password=$(jq -r .registry_password "$work/$OTHER.made")
+signin other "$OTHER" "$other_password" || fail "docker login with the new user's password: $(out)"
+# The registry itself is asked, as above
+new=$(bearer "$OTHER:$other_password" "repository:$OTHER/app:pull")
+for r in "manifests/1" "manifests/$others" "blobs/$theirs"; do
+  code=$(curl -sk -m 30 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $new" -H 'Accept: application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.manifest.v1+json' "https://$REG/v2/$OTHER/app/$r" || true)
+  [ "$code" = 404 ] || fail "the new user of a freed name gets the earlier one's $r: $code"
+done
+with "$P9M_TOKEN" GET "/sandboxes/p9m-$OTHER/registry" >/dev/null
+[ "$(jq '.repos | length' "$work/body")" = 0 ] || fail "the earlier user's images are still listed: $(said)"
+image "$OTHER/app:1"; push other "$OTHER/app:1" "the new user"
+pull token "$ONE/app:1" "$first" "the token, after another name was freed"
+pass "the admin frees the name once no push can come: its images are gone, and another user gets it"
 
 # ── Images for everybody ─────────────────────────────────────────────────────
 for d in "$third" "$fourth"; do wait_state "$ONE" "$ONE/app" "$d" clean; done

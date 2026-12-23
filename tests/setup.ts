@@ -4,11 +4,14 @@ import path from 'path'
 
 // Tests never write to the real data directory (/app/data: not writable on CI's Linux, the live data on a dev box)
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-test-data-'))
+// The registry's storage: there, and nothing pushed
+fs.mkdirSync(path.join(dir, 'registry-data'))
 const defaults: Record<string, string> = {
   REGISTRY_KEY_DIR: path.join(dir, 'registry-key'),
   REGISTRY_CERT_DIR: path.join(dir, 'registry-cert'),
   ACCESS_TOKENS_FILE: path.join(dir, 'access-tokens.json'),
   SSH_KEYS_FILE: path.join(dir, 'ssh-keys.json'),
+  REGISTRY_DATA_DIR: path.join(dir, 'registry-data'),
   REGISTRY_SCANS_FILE: path.join(dir, 'registry-scans.json'),
   REGISTRY_GC_FILE: path.join(dir, 'registry-gc.json'),
   REGISTRY_NOTIFY_SECRET_FILE: path.join(dir, 'registry-notify.secret'),

@@ -11,6 +11,7 @@ import { executorFile } from './data'
 import { createInProcessExecutor, inProcessOps } from './inProcess'
 import type { Handlers } from './inProcess'
 import type { Handler } from './ops'
+import { startNameOwners } from './nameOwners'
 import { proofCheck, useProofs, type ProofCheck } from './proof'
 import { startRegistryKey } from './registryKey'
 import { startExecutorServer } from './server'
@@ -63,6 +64,8 @@ export async function startExecutor(o: { path?: string; background?: boolean; pr
   letWebReadAll(sandboxesDir())
   rewriteDollarOwners()
   dropShortKeys()
+  // After the owners in the compose files are as they are meant: whose each name is, the removed sandboxes' too
+  startNameOwners()
   // Before it listens: the registry waits for that, and reads the certificate as it starts. Without it (a full disk)
   // only the registry stands still, no sandbox
   try { startRegistryKey() } catch (err) { console.error(`[executor] no key pair for the registry's tokens, nobody can sign in to it: ${err instanceof Error ? err.message : err}. Then docker compose restart p9m-executor registry`) }

@@ -5,6 +5,7 @@ import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vites
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-backup-requests-'))
 vi.stubEnv('SANDBOXES_DIR', path.join(root, 'sandboxes'))
+vi.stubEnv('EXECUTOR_DATA_DIR', path.join(root, 'executor'))
 vi.stubEnv('BACKUPS_DELETED_FILE', path.join(root, 'backups-deleted.json'))
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 
@@ -28,6 +29,7 @@ import { copyConsent } from '../../../services/copyConsent'
 import { grantCopyConsent } from '../../../services/executor/copies'
 import { forgetSandboxDir } from '../../../services/sandboxPaths'
 import { resetJobsForTests } from '../../../services/backup/restoreJobs'
+import { claimName, nameRemoved } from '../../../services/executor/nameOwners'
 import { holdSandbox } from '../../../services/holdWrite'
 
 // The rest is in tests/routes/backups.test.ts: here what the page never asks for
@@ -114,6 +116,17 @@ describe('a qemu sandbox', () => {
 it('off on the server: nothing', () => {
   vi.stubEnv('BACKUP_REPOSITORY', '')
   expect([...settings(ann), asNew(ann), inPlace(ann)]).toEqual(Array(5).fill('OFF'))
+})
+
+it("as new under a name that was another user's: refused before the backup is looked at", () => {
+  claimName('bobs', 'bob@x')
+  nameRemoved('bobs', 'bob@x')
+  expect(codeOf(() => askRestore(ann, { sandbox: 'p9m-shop' }, ID, { how: 'restore_as_new', name: 'bobs' }))).toBe('INVALID')
+  expect(() => askRestore(ann, { sandbox: 'p9m-shop' }, ID, { how: 'restore_as_new', name: 'bobs' })).toThrow("this name belongs to another user's removed sandbox: choose another, or ask the admin to free it")
+  expect(scheduler.queueRestore).not.toHaveBeenCalled()
+  expect(asNew(ann, 'copy2')).toBe('done')
+  claimName('mine', 'ann@x'); nameRemoved('mine', 'ann@x')
+  expect(asNew(ann, 'mine')).toBe('done')
 })
 
 describe("the admin with another's", () => {

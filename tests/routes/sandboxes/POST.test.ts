@@ -10,6 +10,7 @@ vi.mock('../../../services/sandbox', () => ({
   sandboxService: {
     createSandbox: vi.fn().mockImplementation(async (_caller: unknown, { rawName: name }: { rawName: string }) => {
       if (name === 'dupe') throw new Error('Sandbox already exists: dupe')
+      if (name === 'others' || name === 'taken1') throw Object.assign(new Error("this name belongs to another user's removed sandbox: choose another, or ask the admin to free it"), { code: 'NAME_OWNED' })
       if (name === 'nofree') throw new Error('No free ports available in template range')
       if (name === 'nosubnet') throw new Error('No free subnet in SANDBOX_SUBNET_POOL')
       if (name === 'egresspending') throw new Error("Purgatorium's egress firewall is still starting: try again in a minute")
@@ -102,6 +103,14 @@ describe('POST /sandboxes', () => {
   it('returns 409 when sandbox already exists', async () => {
     const res = await handler(jsonReq({ name: 'dupe' }))
     expect(res.status).toBe(409)
+  })
+
+  it("another user's removed sandbox had the name: 409 with the reason; a generated one is drawn again", async () => {
+    const res = await handler(jsonReq({ name: 'others' }))
+    expect([res.status, (await res.json()).error]).toEqual([409, "this name belongs to another user's removed sandbox: choose another, or ask the admin to free it"])
+    vi.mocked(sandboxService.suggestName).mockResolvedValueOnce('taken1')
+    const drawn = await handler(jsonReq({}))
+    expect([drawn.status, (await drawn.json()).name]).toEqual([201, 'k3x9q2'])
   })
 
   it('returns 503 when port range exhausted', async () => {

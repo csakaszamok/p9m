@@ -37,6 +37,8 @@ describe("the executor's entry point", () => {
     const at = testSocket()
     running = await startExecutor({ path: at, background: false, proofs })
     expect(fs.existsSync(path.join(data, 'executor', 'registry-gc.json'))).toBe(false)
+    // Whose the names are is known before anybody can ask for one
+    expect(JSON.parse(fs.readFileSync(path.join(data, 'executor', 'name-owners.json'), 'utf8'))).toMatchObject({ names: {} })
     const exec = createSocketExecutor({ path: at, proofFor })
     // audit.event is the admin's; a user is refused before any handler runs
     await exec.call(ADMIN, 'audit.event', { event: { action: 'backup.restore', outcome: 'ok', channel: 'api', actor: { sub: 'admin' } } })

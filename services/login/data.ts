@@ -24,7 +24,8 @@ const LOGIN_USER: User = { uid: 10002, gid: 10002 }
 /** What each record is good for only with these; the rest is there for people */
 const NEEDS: Record<List, string[]> = { 'access-tokens.json': ['id', 'owner', 'hash'], 'ssh-keys.json': ['id', 'owner', 'key'] }
 
-const TAKE = 'docker compose stop p9m-login, then docker compose run --rm p9m-login-data take-lists, then docker compose up -d'
+/** For the admin alone to do: with none there, the list in data/ is taken */
+const instead = (to: string) => `docker compose stop p9m-login, move the list in ${to} away, then docker compose up -d`
 
 /** Larger is none of these files */
 const MAX_BYTES = 64 * 1024 * 1024
@@ -250,7 +251,7 @@ function syncQuietly(folder: string): void {
 /** An empty list counts from now on: said, as nobody would look for the reason why no token works */
 function sayEmpty(from: string, to: string, name: List, log: Log): void {
   const moved = path.join(from, `${name}.moved`)
-  if (lookAt(moved)) log(`[login] WARNING: ${name} is in neither ${to} nor ${from}, so p9m-login goes on with an empty one. ${moved} is there: a list that moved earlier, not read by itself as the web service could have written it. If ${to} was lost and it is to count: rename it to ${name}, then ${TAKE}`)
+  if (lookAt(moved)) log(`[login] WARNING: ${name} is in neither ${to} nor ${from}, so p9m-login goes on with an empty one. ${moved} is there: a list that moved earlier, not read by itself as the web service could have written it. If ${to} was lost and it is to count: rename it to ${name}, ${instead(to)}`)
   else log(`[login] ${name}: none in ${from}, so p9m-login starts with an empty list`)
 }
 
@@ -298,48 +299,7 @@ export function moveLoginData(o: { from: string; to: string; owner?: User; volum
       syncQuietly(from)
       log(`[login] moved into ${to}: ${moved.map(f => `${f.name} (${f.entries})`).join(', ')}. ${from} keeps them as .moved, which nothing reads`)
     }
-    if (newer.length) log(`[login] WARNING: not used: ${newer.map(f => path.join(from, f)).join(', ')}: p9m-login has its own list, and the web service could have written this one. If an older Purgatorium changed it after a rollback, that does not count here (a token revoked there still works) until: ${TAKE}. If not, delete it`)
+    if (newer.length) log(`[login] WARNING: not used: ${newer.map(f => path.join(from, f)).join(', ')}: p9m-login has its own list, and the web service could have written this one. Delete it. If it is to count all the same: ${instead(to)}`)
     return { moved: moved.map(f => f.name), newer }
-  } finally { fs.closeSync(dir) }
-}
-
-/**
- * docker compose run --rm p9m-login-data take-lists: replaces the lists by those in data/, keeps the old as
- * .before-<time>, each time under a name of its own.
- * For the way forward after a rollback, with p9m-login stopped. Both are checked and on the disk before either counts;
- * one that is not in data/ stays as it is.
- */
-export function takeLists(o: { from: string; to: string; log?: Log }): { taken: string[] } {
-  const { from, to, log = say } = o
-  needFolder(from)
-  needUsable(from, to, LOGIN_USER, tryAs)
-  const dir = openLoginFolder(to, LOGIN_USER, log)
-  try {
-    const found = LISTS.map(name => readList(from, name, log)).filter(f => f !== null)
-    if (!found.length) { log(`[login] nothing taken: ${from} has neither ${LISTS.join(' nor ')}`); return { taken: [] } }
-    const tmps: string[] = [], kept: string[] = []
-    const aside = (name: string, data: Buffer) => { const tmp = writeAside(dir, name, data, LOGIN_USER); tmps.push(tmp); return { tmp, name } }
-    try {
-      const stamp = new Date().toISOString().replace(/[-:.]/g, '')
-      // The same: an earlier take-lists was cut short, and has kept the old one
-      const old = found.flatMap(f => {
-        const was = lookAt(inside(dir, f.name)) ? fs.readFileSync(inside(dir, f.name)) : null
-        return was && !was.equals(f.data) ? [aside(`${f.name}.before-${stamp}`, was)] : []
-      })
-      const lists = found.map(f => aside(f.name, f.data))
-      for (const { tmp, name } of old) {
-        if (!putNew(dir, tmp, name)) throw new Error(`${path.join(to, name)} is there already; nothing taken: run the same command again`)
-        kept.push(name)
-      }
-      fs.fsyncSync(dir)
-      for (const { tmp, name } of lists) fs.renameSync(inside(dir, tmp), inside(dir, name))
-      fs.fsyncSync(dir)
-    } finally { removeAll(dir, tmps) }
-    syncFolder(path.dirname(to))
-    const changed = found.filter(f => !setAside(from, f, log))
-    syncQuietly(from)
-    log(`[login] taken from ${from}: ${found.map(f => `${f.name} (${f.entries})`).join(', ')}${kept.length ? `. From before, in ${to}: ${kept.join(', ')}` : ''}`)
-    if (changed.length) log(`[login] WARNING: ${changed.map(f => f.name).join(', ')} in ${from} changed meanwhile: is an older Purgatorium still running?`)
-    return { taken: found.map(f => f.name) }
   } finally { fs.closeSync(dir) }
 }

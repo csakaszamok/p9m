@@ -137,6 +137,9 @@ export const ACTIONS: Record<string, ActionEntry> = {
   'POST ssh-keys': { action: 'ssh_key.add', detail: ['name', 'type', 'fingerprint'] },
   'DELETE ssh-keys/[id]': { action: 'ssh_key.remove', target: { kind: 'ssh-key', param: 'id' } },
   'GET users': { action: 'user.list' },
+  'GET names': { action: 'name.list' },
+  // Its images are deleted, and anybody may take it
+  'DELETE names/[name]': { action: 'name.free' },
   'POST users/sign-out-all': { action: 'session.end_all' },
   'DELETE users/[sub]': { action: 'user.remove', target: { kind: 'user', param: 'sub' } },
 

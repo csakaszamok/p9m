@@ -185,10 +185,9 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
     for (const f of files) expect(runs(f), f).toEqual(expect.arrayContaining(['sysbox.yml login.sh', 'sysbox.yml break-in.sh']))
     for (const f of ['tests/compose/oidc-provider.yml', 'tests/compose/oidc-provider.mjs']) expect(runs(f), f).toEqual(['sysbox.yml egress.sh', 'sysbox.yml login.sh'])
   })
-  it("the lists' move: the way back; what refuses an old compose file: an old one", () => {
-    for (const f of ['services/login/data.ts', 'services/login/moveData.ts']) expect(runs(f), f).toContain('sysbox.yml rollback.sh')
+  it("what refuses an old compose file, or another version's data: an old compose file", () => {
+    for (const f of ['services/versionStep.ts', 'services/executor/requiredVersion.ts']) expect(runs(f), f).toContain('sysbox.yml old-compose.sh')
     for (const f of ['select', 'required', 'requiredExecutor', 'requiredOnce']) expect(runs(`services/login/${f}.ts`), f).toContain('sysbox.yml old-compose.sh')
-    expect(runs('services/login/core.ts')).not.toContain('sysbox.yml rollback.sh')
     expect(runs('services/login/core.ts')).not.toContain('sysbox.yml old-compose.sh')
   })
   it('login.sh runs in the first shard, with the admin password', () => {
@@ -211,9 +210,9 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
   })
   it('the web runs without root only: no workflow sets who it runs as; its own checks run when that changes', () => {
     for (const f of ['sysbox.yml', 'kata.yml', 'qemu.yml', 'full-e2e.yml']) expect(text(f), f).not.toMatch(/WEB_USER|web_user/)
-    for (const f of ['services/webUser.ts', 'services/webData.ts']) expect(runs(f), f).toEqual(['sysbox.yml break-in.sh', 'sysbox.yml egress.sh', 'sysbox.yml rollback.sh', 'sysbox.yml web-user.sh'])
+    for (const f of ['services/webUser.ts', 'services/webData.ts']) expect(runs(f), f).toEqual(['sysbox.yml break-in.sh', 'sysbox.yml egress.sh', 'sysbox.yml web-user.sh'])
     // The login service's secrets, folder and sockets are the compose file's too
-    expect(runs('docker-compose.yml')).toEqual(['break-in.sh', 'egress.sh', 'login.sh', 'registry.sh', 'rollback.sh', 'web-user.sh'].map(s => `sysbox.yml ${s}`))
+    expect(runs('docker-compose.yml')).toEqual(['break-in.sh', 'egress.sh', 'login.sh', 'registry.sh', 'web-user.sh'].map(s => `sysbox.yml ${s}`))
     for (const f of ['services/tlsConfig.ts', 'services/tcpCert.ts']) expect(runs(f), f).toEqual(['sysbox.yml egress.sh', 'sysbox.yml web-user.sh'])
   })
   it('starts nothing for a fork, and puts no value of the pull request into the shell text', () => {

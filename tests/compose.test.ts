@@ -291,6 +291,10 @@ describe('docker-compose.yml', () => {
       expect(web.environment?.BACKUP_PASSWORD).toBeUndefined()
       expect(env.BACKUP_PASSWORD).toBe('${BACKUP_PASSWORD:-}')
     })
+    it("the registry's storage: the executor looks there whose images there are; nobody else but the registry", () => {
+      expect(mounting('registry_data:')).toEqual(['p9m-executor', 'registry'])
+      expect(ex.volumes).toContain('registry_data:/registry-data')
+    })
     it("the registry's key: only the executor mounts it; the certificate goes to the registry, read-only, and to nobody else", () => {
       const registry = services.registry
       expect(mounting('p9m_registry_key:')).toEqual(['p9m-executor'])

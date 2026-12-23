@@ -67,6 +67,11 @@ export function forgetVersion(repo: string, digest: string): void {
   save(s)
 }
 
+/** A freed name's: all of its repositories, whose images are gone */
+export function forgetNamespace(raw: string): void {
+  save(Object.fromEntries(Object.entries(load()).filter(([repo]) => repo !== raw && !repo.startsWith(`${raw}/`))))
+}
+
 function setResult(repo: string, digest: string, state: ScanState, findings: Finding[], error?: string): void {
   const s = load()
   const v = s[repo]?.[digest]

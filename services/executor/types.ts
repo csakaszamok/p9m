@@ -19,6 +19,9 @@ export type Caller = Principal | SystemCaller
 /** What a registry token lets do, as the registry reads it */
 export type RegistryAccess = Array<{ type: 'repository' | 'registry'; name: string; actions: string[] }>
 
+/** A name that is somebody's and no sandbox has now, without the prefix. owner null: not known whose. images: something was pushed to it */
+export interface RemovedName { name: string; owner: string | null; removed_at?: string; images: boolean }
+
 /** What is being done with a sandbox just now */
 export interface Busy {
   creating?: true
