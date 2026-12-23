@@ -2,7 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import { writeFileDurable } from '../atomicWrite'
 import { executorFile } from '../dataPaths'
-import { readSandboxFileIfAny, shortenSandboxFile, writeSandboxFile } from '../sandboxFs'
+import { overwriteSandboxFile, readSandboxFileIfAny, shortenSandboxFile, writeSandboxFile } from '../sandboxFs'
 import { listSandboxDirs, sandboxParent } from '../sandboxPaths'
 import { hasGeneratedKey, keyFile, sandboxHasSsh, whichSandbox } from '../sandboxSsh'
 import { generateSshKeyPair } from '../sshKeygen'
@@ -39,7 +39,7 @@ export function writeAuthorizedKeys(name: string, ownerKeys: string[], usersDir 
   // In place, not tmp + rename: the sandbox has this one file bind-mounted, and such a mount follows
   // the file, not the path — after a rename a running sandbox (Linux engine) would keep the old keys.
   // sshd reads it on every login, so the worst case is one login during the write.
-  fs.writeFileSync(path.join(dir, 'authorized_keys'), lines.map(l => `${l}\n`).join(''))
+  overwriteSandboxFile(dir, 'authorized_keys', lines.map(l => `${l}\n`).join(''))
   return lines.length
 }
 

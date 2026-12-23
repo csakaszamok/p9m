@@ -195,6 +195,22 @@ describe('sandbox authorized_keys', () => {
     expect(fs.statSync(f).ino).toBe(ino)
     expect(fs.readFileSync(f, 'utf8')).toBe(`${LINE} laptop\n`)
   })
+  // Emptied first, a full disk would shut the owner out until the next change of their keys
+  it.each([['longer', 'old key\n'], ['shorter', `${'old key\n'.repeat(40)}`]])('a write that fails half way (a full disk), the new text %s: the old keys stay, in the same file', (_, old) => {
+    sandbox('p9m-full', { 'p9m.ssh': 'true' })
+    const f = path.join(users, 'p9m-full', 'authorized_keys')
+    fs.writeFileSync(f, old)
+    const ino = fs.statSync(f).ino, real = fs.writeSync
+    let calls = 0
+    const spy = vi.spyOn(fs, 'writeSync').mockImplementation(((fd: number, data: Buffer, at: number, length: number, position: number) => {
+      if (++calls === 2) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
+      return real(fd, data, at, calls === 1 ? 20 : length, position)
+    }) as never)
+    try { expect(() => writeAuthorizedKeys('p9m-full', [`${LINE} laptop`], users)).toThrow('ENOSPC') } finally { spy.mockRestore() }
+    expect([fs.readFileSync(f, 'utf8'), fs.statSync(f).ino]).toEqual([old, ino])
+    writeAuthorizedKeys('p9m-full', [`${LINE} laptop`], users)
+    expect([fs.readFileSync(f, 'utf8'), fs.statSync(f).ino]).toEqual([`${LINE} laptop\n`, ino])
+  })
 
   it('creates a generated key once: private file, public file, and the public key in authorized_keys', () => {
     sandbox('p9m-g', { 'p9m.ssh': 'true', 'p9m.owner': 'alice' })

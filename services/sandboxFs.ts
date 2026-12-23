@@ -55,8 +55,27 @@ export function shortenSandboxFile(base: string, rel: string, edit: (text: strin
     if (text === null) return
     const data = Buffer.from(text)
     if (data.length > Buffer.byteLength(was)) throw new Error(`Not shorter: ${file}`)
-    for (let at = 0; at < data.length;) at += fs.writeSync(fd, data, at, data.length - at, at)
-    fs.ftruncateSync(fd, data.length)
+    writeOver(fd, data)
+  } finally { fs.closeSync(fd) }
+}
+
+function writeOver(fd: number, data: Buffer): void {
+  for (let at = 0; at < data.length;) at += fs.writeSync(fd, data, at, data.length - at, at)
+  fs.ftruncateSync(fd, data.length)
+}
+
+/** Such a mounted file with a new text of any length, made when it is not there. If the write fails, the old text is put back. */
+export function overwriteSandboxFile(base: string, rel: string, text: string): void {
+  const file = checkedParent(base, rel, false)
+  const fd = fs.openSync(file, fs.constants.O_RDWR | fs.constants.O_CREAT | NOFOLLOW | NONBLOCK, 0o644)
+  try {
+    if (!fs.fstatSync(fd).isFile()) throw new Error(`Not a file: ${file}`)
+    const was = fs.readFileSync(fd)
+    try { writeOver(fd, Buffer.from(text)) } catch (err) {
+      // Its room on the disk is still there
+      try { writeOver(fd, was) } catch { /* the first reason counts */ }
+      throw err
+    }
   } finally { fs.closeSync(fd) }
 }
 
