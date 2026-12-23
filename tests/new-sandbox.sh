@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # A new sandbox, made as the UI makes it, must come up: running in the list and in its details (not deep_sleep), its
-# container not restarting, every bind mount's source there on the host, its app answering.
+# container not restarting, every bind mount's source there on the host, its app answering, and its containers listed, their
+# logs shown and a terminal opened in one (through p9m-inner: on every runtime once, the rest is inner-reader.sh's).
 # Against a running stack (sysbox.yml starts one; locally: docker compose up -d), as root or with docker access.
-# Usage: P9M_TOKEN=… [P9M_API=http://localhost:8081] [APP_BASE=http://localhost] bash tests/new-sandbox.sh
+# Usage: P9M_TOKEN=… P9M_PASSWORD=… (ADMIN_LOGIN=on) [P9M_API=http://localhost:8081] [APP_BASE=http://localhost] bash tests/new-sandbox.sh
 set -euo pipefail
 # sbx: a command in a sandbox, also in one that is a VM (qemu)
 . "$(dirname "$0")/sandbox-exec.sh"
@@ -10,6 +11,7 @@ RED='\033[0;31m'; GREEN='\033[0;32m'; RESET='\033[0m'
 pass() { echo -e "${GREEN}PASS${RESET}: $*"; }
 fail() { echo -e "${RED}FAIL${RESET}: $*"; exit 1; }
 : "${P9M_TOKEN:?set P9M_TOKEN to the ADMIN_TOKEN of the stack}"
+: "${P9M_PASSWORD:?set P9M_PASSWORD to the ADMIN_PASSWORD of the stack}"
 API=${P9M_API:-http://localhost:8081} APP=${APP_BASE:-http://localhost} DOMAIN=${HOST_DOMAIN:-lvh.me}
 api() { curl -sf -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' "$@"; }
 
@@ -54,6 +56,20 @@ for i in $(seq 1 40); do
   sleep 3
 done
 [ -n "$answers" ] && pass "its app answers" || fail "its app never answered"
+
+# Its own Docker, asked through p9m-inner
+mark=$((100000 + RANDOM))
+sbx "$full" docker run -d --name marks ghcr.io/csakaszamok/alpine:3.22 sh -c "echo line-$mark; exec sleep 86400" >/dev/null || fail "no container could be started in it"
+list=$(api -m 30 "$API/sandboxes/$full/containers") || fail "its containers are not listed"
+jq -e '.containers | any(.name == "marks" and .state == "running")' <<<"$list" >/dev/null && pass "its containers are listed" || fail "its containers: $(head -c 300 <<<"$list")"
+log=$(curl -sN -m 10 -H "Authorization: Bearer $P9M_TOKEN" "$API/sandboxes/$full/logs/stream" || true)
+grep -q "line-$mark" <<<"$log" && pass "its containers' logs are shown" || fail "its containers' logs: $(head -c 300 <<<"$log")"
+# A terminal is a browser session's only
+cookie=$(curl -s -m 30 -D - -o /dev/null -H "Origin: $API" --data-urlencode "username=admin" --data-urlencode "password=$P9M_PASSWORD" "$API/login" \
+  | tr -d '\r' | sed -n 's/^[Ss]et-[Cc]ookie: \(p9m_session=[^;]*\).*/\1/p' | head -1 || true)
+[ -n "$cookie" ] || fail "no session from POST /login (ADMIN_LOGIN=on, P9M_PASSWORD?)"
+out=$(docker compose exec -T p9m node -e "$(cat "$(dirname "$0")/terminal-client.cjs")" "$API" "$full" marks "$mark" 1 <<<"$cookie" 2>&1) || fail "a terminal in its container: $out"
+grep -q '^READY$' <<<"$out" && pass "a terminal opens in its container (a key's echo: $(sed -n 's/^ECHO //p' <<<"$out") ms)" || fail "a terminal in its container: $out"
 
 # A fork bomb stays in its sandbox: the process limit holds, the sandbox and its app live on
 limit=$(docker inspect -f '{{.HostConfig.PidsLimit}}' "$full")

@@ -501,6 +501,8 @@ describe('the Containers tab', () => {
     expect(html).toContain('old&lt;b&gt;')
     expect(html.match(/data-container-terminal/g)).toHaveLength(1)
     expect(P.containersTable({ containers: [] })).toContain('No containers')
+    expect(html).not.toContain('not shown')
+    expect(P.containersTable({ containers, more: true })).toContain('There are more, not shown here')
   })
 })
 
@@ -561,6 +563,8 @@ describe('the Files tab', () => {
     expect(html).toContain('3f9a &lt;x&gt;')
     expect(html).toMatch(/files-root on[^>]*data-files-volumes/)
     expect(P.volumesView({ volumes: [] }, { ...ctx, name: 'p9m-shop' })).toContain('No volumes')
+    expect(html).not.toContain('not shown')
+    expect(P.volumesView({ volumes: [vol], more: true }, { ...ctx, name: 'p9m-shop' })).toContain('There are more, not shown here')
   })
 })
 

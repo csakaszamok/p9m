@@ -3,14 +3,13 @@ import type { Duplex } from 'node:stream'
 import { WebSocketServer } from 'ws'
 import { checkTerminalUpgrade, type GateResult } from './terminalGate'
 import { runTerminal, type TerminalDeps } from './terminalSession'
-import { openContainerShell } from './sandboxContainers'
 import type { TerminalResume } from './terminalResume'
 import { clientAddress } from './clientAddress'
 import { cookieIn, SESSION_COOKIE } from './cookies'
 import { executor } from './executor'
 import { signedOut } from './login/asCaller'
 import { LoginDownError } from './login/client'
-import { proofFor, takeProof, withLogin } from './login/context'
+import { takeProof, withLogin } from './login/context'
 import type { Principal } from './principal'
 import { recordEvent, recordUnauthenticated } from './audit/index'
 import { ANONYMOUS, outcomeOf } from './audit/event'
@@ -22,10 +21,10 @@ interface Deps {
   run(ws: never, name: string, by: Principal, container?: string, resume?: TerminalResume): Promise<void>
 }
 
-/** Each with a proof as of now: the wake before it may have taken longer than the upgrade's lasts, and they may have signed out */
+/** Each with a proof as of now (executor/client.ts): the wake before it may have taken longer than the upgrade's lasts, and they may have signed out */
 const shellsOf = (by: Principal): Pick<TerminalDeps, 'openShell' | 'openContainerShell'> => ({
   openShell: (name, cols, rows) => executor().shell(by, name, { cols, rows }),
-  openContainerShell: async (...a) => { await proofFor(by); return openContainerShell(...a) },
+  openContainerShell: (name, container, cols, rows, resume) => executor().innerShell(by, name, { container, cols, rows, ...(resume ? { resume } : {}) }),
 })
 
 /** Browser terminals: /sandboxes/:name/terminal upgraded to a websocket (checked before the upgrade). */

@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 
 const gave: Array<{ roots: string[]; skip: string[] }> = []
-vi.mock('../../services/webData', () => ({ giveWebItsFiles: vi.fn(o => { gave.push(o) }), copyCerts: vi.fn() }))
+vi.mock('../../services/webData', () => ({ giveWebItsFiles: vi.fn(o => { gave.push(o) }), copyCerts: vi.fn(), giveReaderItsFolders: vi.fn() }))
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs() })
 
 it("the one-shot gives the web data/, but not what is another service's in it: the executor's, and p9m-login's", async () => {

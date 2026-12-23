@@ -39,9 +39,12 @@ services:
       - p9m_certs:/run/p9m-certs:ro
       # Who is asking, and all that makes a sign-in: asked of p9m-login on its socket (services/login/client.ts)
       - p9m_login:/run/p9m-login:ro
+      # Where it brings p9m-inner the connections to the sandboxes' own Docker
+      - p9m_inner_carry:/run/p9m-inner-carry:ro
     environment:
       # Who may call a route is asked of p9m-login (services/login/context.ts)
       P9M_LOGIN_SOCKET: /run/p9m-login/login.sock
+      P9M_INNER_CARRY: /run/p9m-inner-carry/carry.sock
       # Only to refuse one that is still in .env: the web service always runs as the user above
       WEB_USER: ${WEB_USER:-}
       # /tmp is the only place of its own it can write
@@ -162,6 +165,9 @@ services:
         condition: service_completed_successfully
       # Started, not healthy: with the login service ill the web still wakes sandboxes for their visitors
       p9m-login:
+        condition: service_started
+      # Likewise: without it no containers and no logs are shown, and all else goes on
+      p9m-inner:
         condition: service_started
     labels:
       traefik.enable: "true"
@@ -299,8 +305,9 @@ services:
     logging: *logging
 
   # One-shot, on every up, before p9m: data/ (without data/executor and data/login), dynamic/ and the scripts' socket
-  # folder belong to the web's user, only what is not so yet (root's files from before 0.26.0). The web may not be able to
-  # read certs/: it gets a copy of the certificate, certs/ stays as the admin made it (services/webData.ts)
+  # folder belong to the web's user, only what is not so yet (root's files from before 0.26.0), and p9m-inner's two
+  # folders to p9m-inner's. The web may not be able to read certs/: it gets a copy of the certificate, certs/ stays as
+  # the admin made it (services/webData.ts)
   p9m-web-data:
     image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.25.1}
     entrypoint: ["node_modules/.bin/tsx", "services/webDataRun.ts"]
@@ -312,6 +319,9 @@ services:
       - p9m_web:/run/p9m-web
       - ./certs:/app/certs:ro
       - p9m_certs:/run/p9m-certs
+      # p9m-inner's two folders: a new volume is root's
+      - p9m_inner_ops:/run/p9m-inner-ops
+      - p9m_inner_carry:/run/p9m-inner-carry
     environment:
       P9M_COMPOSE: "0.26"
       WEB_USER: ${WEB_USER:-}
@@ -369,6 +379,8 @@ services:
       # The admin's proof for those scripts, and the key every proof is checked with: both p9m-login's, not the web's
       - p9m_login_scripts:/run/p9m-login-scripts:ro
       - p9m_login_key:/run/p9m-login-key:ro
+      # Where it asks p9m-inner about a sandbox's own Docker
+      - p9m_inner_ops:/run/p9m-inner-ops:ro
       # The key the registry's tokens are signed with, nobody else's; and its certificate, for the registry
       # (services/executor/registryKey.ts)
       - p9m_registry_key:/run/p9m-registry-key
@@ -387,6 +399,8 @@ services:
       DOCKER_HOST: unix:///run/docker-filter/docker.sock
       # Without it (a docker-compose.yml from before 0.26.0) it does not start
       P9M_LOGIN_KEY: /run/p9m-login-key/public.pem
+      # Nor without this one
+      P9M_INNER_SOCKET: /run/p9m-inner-ops/inner.sock
       # Its own audit log; the web forwards its events (AUDIT_SYSLOG is the web's: this container has no network)
       AUDIT_DIR: /app/data/executor/audit
       AUDIT_LOG: ${AUDIT_LOG:-on}
@@ -459,6 +473,49 @@ services:
         condition: service_healthy
       # Its files from data/ first (a file there that cannot be read stops the start: no backup state left behind)
       p9m-executor-data:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    logging: *logging
+
+  # The reader: it asks the sandboxes' own Docker and reads what they say, for p9m-executor. That Docker is in its user's
+  # hands, so nothing here has a right to anything: no Docker socket, no sandbox's folder, no network (the web carries its
+  # connections as bytes it cannot read). It may be ended at any time and starts again (services/inner; docs/security.md)
+  p9m-inner:
+    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.25.1}
+    entrypoint: ["node_modules/.bin/tsx", "services/inner/run.ts"]
+    # The web's group: its socket for the web is that group's
+    user: "10003:10001"
+    volumes:
+      # Its socket for the executor, which nobody else mounts, and which sandbox it had to end for
+      - p9m_inner_ops:/run/p9m-inner-ops
+      # Its socket for the web
+      - p9m_inner_carry:/run/p9m-inner-carry
+    environment:
+      # tsx's own files
+      HOME: /tmp
+      # With much less Node would end by itself before the watchdog does, which says whose doing it was (services/inner/watchdog.mjs)
+      NODE_OPTIONS: --max-old-space-size=400
+    network_mode: none
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # Not process 1: its watchdog could not end it
+    init: true
+    mem_limit: 512m
+    cpus: 1
+    pids_limit: 100
+    healthcheck:
+      # Plain node: its sockets take a connection
+      test: ["CMD", "node", "services/dockerFilter/check.cjs", "/run/p9m-inner-ops/inner.sock", "/run/p9m-inner-carry/carry.sock"]
+      # As p9m's
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+    depends_on:
+      # Gives it its two folders
+      p9m-web-data:
         condition: service_completed_successfully
     restart: unless-stopped
     logging: *logging
@@ -698,6 +755,8 @@ volumes:
   p9m_login:
   p9m_login_scripts:
   p9m_login_key:
+  p9m_inner_ops:
+  p9m_inner_carry:
   p9m_registry_key:
   p9m_registry_cert:
 

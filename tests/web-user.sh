@@ -16,7 +16,7 @@ set -euo pipefail
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; RESET='\033[0m'
 pass() { echo -e "${GREEN}PASS${RESET}: $*"; }
-fail() { echo -e "${RED}FAIL${RESET}: $*"; docker compose logs --no-color --tail 30 p9m p9m-login p9m-login-data p9m-web-data p9m-executor 2>&1 | tail -60 || true; exit 1; }
+fail() { echo -e "${RED}FAIL${RESET}: $*"; docker compose logs --no-color --tail 30 p9m p9m-login p9m-login-data p9m-web-data p9m-executor p9m-inner 2>&1 | tail -60 || true; exit 1; }
 info() { echo -e "${YELLOW}----${RESET} $*"; }
 
 P9M_API="${P9M_API:-http://localhost:8081}"
@@ -111,6 +111,8 @@ api 201 POST /sandboxes -d "{\"name\":\"$NAME\",\"create_inner_stack\":false}"
 works
 server_key() { inexec "stat -c '%a' /opt/sandboxes/*/$FULL/certs/server/key.pem" | tr -d '[:space:]'; }
 [ "$(server_key)" = 600 ] || fail "a new sandbox's server key is $(server_key), not 600"
+client_key() { inexec "stat -c '%a' /opt/sandboxes/*/$FULL/certs/client /opt/sandboxes/*/$FULL/certs/client/key.pem" | tr -d '\r' | tr '\n' ' '; }
+[ "$(client_key)" = "700 600 " ] || fail "a new sandbox's client keys are $(client_key), not 700 600"
 docker_answers "after the create"
 pass "without root it makes a sandbox, reads it and writes its files"
 
@@ -118,7 +120,7 @@ info "Files as a release whose web was root left them"
 docker compose stop p9m p9m-executor >/dev/null 2>&1
 DIR=$(docker compose run --rm --no-deps -T --entrypoint sh p9m-executor -c "ls -d /opt/sandboxes/*/$FULL" | tr -d '\r')
 [[ "$DIR" == /opt/sandboxes/* ]] || fail "no folder of $FULL"
-docker compose run --rm --no-deps -T --entrypoint sh p9m-executor -c "chown -R 0:0 '$DIR' && chmod 700 '$DIR' && chmod 644 '$DIR/certs/client/key.pem' '$DIR/certs/server/key.pem' && for f in egress.json backup.json; do [ ! -e '$DIR'/\$f ] || chmod 600 '$DIR'/\$f; done; chmod 700 /app/data/executor" || fail "could not set the old modes"
+docker compose run --rm --no-deps -T --entrypoint sh p9m-executor -c "chown -R 0:0 '$DIR' && chmod 700 '$DIR' && chmod 755 '$DIR/certs/client' && chmod 644 '$DIR/certs/client/key.pem' '$DIR/certs/server/key.pem' && for f in egress.json backup.json; do [ ! -e '$DIR'/\$f ] || chmod 600 '$DIR'/\$f; done; chmod 700 /app/data/executor" || fail "could not set the old modes"
 onfiles 'find /app/data /app/traefik-dynamic /run/p9m-web \( -path /app/data/executor -o -path /app/data/login \) -prune -o -exec chown -h 0:0 {} +' || fail "could not set the old owners"
 o=$(owners); [[ "$o" != *10001* ]] || fail "not every file is root's: this would show nothing: $o"
 
@@ -126,6 +128,9 @@ up
 works
 [ "$(inexec "stat -c '%a %g' '$DIR'")" = "750 10001" ] || fail "the sandbox's folder: $(inexec "stat -c '%a %g' '$DIR'")"
 [ "$(server_key)" = 600 ] || fail "an older sandbox's server key is $(server_key), not 600"
+[ "$(client_key)" = "700 600 " ] || fail "an older sandbox's client keys are $(client_key), not 700 600"
+docker compose exec -T p9m sh -c "test -r '$DIR/docker-compose.yml'" || fail "the web does not read the sandbox's folder: this would show nothing"
+! docker compose exec -T p9m sh -c "ls '$DIR/certs/client' || cat '$DIR/certs/client/key.pem'" >/dev/null 2>&1 || fail "the web reads the sandbox's Docker client key"
 api 200 POST "/sandboxes/$FULL/restart"
 docker_answers "after a restart with its server key 0600"
 o=$(owners); [[ "$o" =~ ^\ ?[0-9]+\ 10001:10001\ ?$ ]] || fail "not every file is the web's: $o"
@@ -170,7 +175,7 @@ pass "with nothing to change it changes nothing"
 
 # Stopped first: a running web writes in data/ all the time
 data_state() { onfiles "find /app/data -exec stat -c '%n %F %u:%g %a %Y %Z' {} + | sort"; }
-docker compose stop p9m p9m-login p9m-executor >/dev/null 2>&1
+docker compose stop p9m p9m-login p9m-executor p9m-inner >/dev/null 2>&1
 before=$(data_state) || fail "could not list data/"
 [[ "$before" == */app/data/login* ]] || fail "data/ was not listed whole: $before"
 { cat "$work/env"; echo; echo 'WEB_USER=0:0'; } > .env

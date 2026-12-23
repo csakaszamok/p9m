@@ -19,19 +19,25 @@ export const READ_OPS: ReadonlySet<string> = new Set([
   'host.info', 'host.webNetworks', 'sandboxes.list', 'sandbox.state', 'sandbox.busy', 'sandbox.stats', 'sandbox.usage', 'sandbox.disk',
   'sandbox.lastPrune', 'sandbox.wakeEnded', 'egress.dropped', 'egress.gatewayStarted', 'files.list', 'files.readText', 'files.download',
   'backup.config', 'backup.view', 'backup.brief', 'backup.overview', 'backup.page', 'backup.restoreJob',
-  'events.drain', 'sandbox.removalPending', 'audit.drain', 'sandbox.shellResize', 'sandbox.shellExit', 'names.removed',
+  'inner.apps', 'inner.containers', 'inner.volumes', 'inner.logs', 'events.drain', 'sandbox.removalPending', 'audit.drain', 'sandbox.shellResize', 'sandbox.shellExit', 'names.removed',
   // Not a read, but only what the web saw a running sandbox show, kept for while it sleeps: as often as its apps change
   'sandbox.remember',
   // recordTokens says which of them are worth an event
   'registry.token',
 ])
 
+/** Answered by a sandbox's own Docker */
+const INNER_LISTS: ReadonlySet<string> = new Set(['inner.apps', 'inner.containers', 'inner.volumes'])
+
 const VIAS: readonly Via[] = ['session', 'token', 'admin-token', 'user-session', 'one-time', 'registry-password']
 const cut = (s: string) => s.length > 512 ? `${s.slice(0, 511)}…` : s
 
 /** The event of one call, or null for a read that was answered */
 export function auditOfCall(r: CallRecord): EventInput | null {
-  return READ_OPS.has(r.op) && r.status < 400 ? null : eventOf(r)
+  if (READ_OPS.has(r.op) && r.status < 400) return null
+  // Nor when a sandbox's Docker does not answer: nobody was refused, and it is asked again every 10 s, by an open tab every 2 s
+  if (INNER_LISTS.has(r.op) && r.status >= 500) return null
+  return eventOf(r)
 }
 
 function eventOf(r: Omit<CallRecord, 'ms'>): EventInput {
@@ -43,6 +49,7 @@ function eventOf(r: Omit<CallRecord, 'ms'>): EventInput {
     ...(c.tokenId ? { token_id: c.tokenId } : {}),
     ...(c.sandbox ? { scope: c.sandbox } : {}),
   }
+  const detail = { ...(r.rule ? { rule: cut(r.rule) } : {}), ...(system ? { task: system.task } : {}), ...(r.container ? { container: r.container } : {}) }
   return {
     action: `executor.${r.op}`,
     outcome: r.status === 101 ? 'ok' : outcomeOf(r.status),
@@ -51,7 +58,7 @@ function eventOf(r: Omit<CallRecord, 'ms'>): EventInput {
     actor,
     ...(r.target ? { target: { kind: 'sandbox', name: r.target } } : {}),
     ...(r.requestId ? { request: r.requestId } : {}),
-    ...(r.rule ? { detail: { rule: cut(r.rule), ...(system ? { task: system.task } : {}) } } : system ? { detail: { task: system.task } } : {}),
+    ...(Object.keys(detail).length ? { detail } : {}),
   }
 }
 

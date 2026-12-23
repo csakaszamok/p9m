@@ -2,14 +2,13 @@ import { describe, it, expect, vi } from 'vitest'
 import fs from 'node:fs'
 
 vi.stubEnv('SESSION_SECRET', 'test-secret')
-vi.mock('../../services/sandbox', () => ({
-  sandboxService: {
-    getSandbox: vi.fn(async (_caller: unknown, n: string) => {
-      if (n !== 'p9m-mine') throw new Error(`Sandbox not found: ${n}`)
-      return { name: n, owner: 'alice@example.com' }
-    }),
-  },
-}))
+vi.mock('../../services/sandbox', () => {
+  const one = async (_caller: unknown, n: string) => {
+    if (n !== 'p9m-mine') throw new Error(`Sandbox not found: ${n}`)
+    return { name: n, owner: 'alice@example.com' }
+  }
+  return { sandboxService: { getSandbox: vi.fn(one), sandboxMeta: vi.fn(one) } }
+})
 // The server's sandboxes cannot be counted here, whether or not the machine running the tests has Docker
 const allStates = vi.hoisted(() => vi.fn(async () => { throw new Error('no Docker') }))
 vi.mock('../../services/quotaLists', async original => ({ ...await original<object>(), allStates }))

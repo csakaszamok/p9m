@@ -111,6 +111,8 @@ async function main() {
   try {
     console.log('Saving the images...')
     await keepAwake()
+    // They stay: taking such a tag away again could take the image's digest with it
+    for (const { image, tag } of model.tags) await inner(sandbox, 'tag', image, tag)
     sums.push([await saveHashed(path.join(dir, 'images.tar.gz'), [...execIn(sandbox), 'docker', 'save', ...model.images], true), 'images.tar.gz'])
     for (const volume of model.volumes) {
       console.log(`Saving volume ${volume}...`)

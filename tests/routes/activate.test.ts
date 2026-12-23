@@ -195,7 +195,7 @@ describe('/activate', () => {
     expect(html).toContain('<button type="button" data-copy-from="[data-confirm]">Copy</button>')
     const confirm = confirmOf(html)
     expect(confirm).toMatch(/^[A-Z]{4}-[A-Z]{4}$/)
-    expect(redeemDevice(device_code, confirm)).toEqual({ status: 'approved', sandbox: 'p9m-shop', owner: 'alice@example.com', desktop: false, of: null, grant: expect.any(String) })
+    expect(redeemDevice(device_code, confirm)).toEqual({ status: 'approved', sandbox: 'p9m-shop', owner: 'alice@example.com', desktop: false, of: null, grant: expect.any(String), keys: expect.any(String) })
     expect(rotate).not.toHaveBeenCalled()
     expect(createSandboxRequest).not.toHaveBeenCalled()
   })
@@ -250,7 +250,7 @@ describe('/activate', () => {
     const html = await (await send({ code: user_code, decision: 'approve' })).text()
     expect(createSandboxRequest).toHaveBeenCalledTimes(1)
     expect(vi.mocked(createSandboxRequest).mock.calls[0]).toEqual([{ sub: 'alice@example.com', role: 'user', via: 'session' }, { template: 'tcp-demo' }])
-    expect(redeemDevice(device_code, confirmOf(html))).toEqual({ status: 'approved', sandbox: 'p9m-k3x9q2', owner: 'alice@example.com', desktop: false, of: null, grant: expect.any(String) })
+    expect(redeemDevice(device_code, confirmOf(html))).toEqual({ status: 'approved', sandbox: 'p9m-k3x9q2', owner: 'alice@example.com', desktop: false, of: null, grant: expect.any(String), keys: expect.any(String) })
   })
 
   it('the audit log: the approver from the browser session, the sandbox, new when the approval created it', async () => {
@@ -329,6 +329,9 @@ describe('/activate', () => {
       if (r.status !== 'approved') throw new Error(r.status)
       expect(await login().call('grant.use', { code: r.grant })).toMatchObject({ ok: true, info: { owner: 'alice@example.com', sandbox: 'p9m-shop' }, principal: { sub: 'alice@example.com', role: 'user', sandbox: 'p9m-shop' } })
       expect(await login().call('grant.use', { code: r.grant })).toEqual({ ok: false })
+      // And its Docker keys, once, as the owner
+      expect(await login().call('grant.keys', { code: r.keys! })).toMatchObject({ ok: true, principal: { sub: 'alice@example.com', role: 'user', sandbox: 'p9m-shop' } })
+      expect(await login().call('grant.keys', { code: r.keys! })).toEqual({ ok: false })
     }
     await use('alice@example.com', 'user')
     // The admin approves a user's sandbox: the token is the user's
@@ -390,7 +393,7 @@ describe('/activate', () => {
   it("the admin approving a user's sandbox: the grant is the owner's", async () => {
     const { device_code, user_code } = startDevice({ sandbox: 'shop' })
     const html = await (await send({ code: user_code, decision: 'approve' }, cookie('admin', 'admin'))).text()
-    expect(redeemDevice(device_code, confirmOf(html))).toEqual({ status: 'approved', sandbox: 'p9m-shop', owner: 'alice@example.com', desktop: false, of: null, grant: expect.any(String) })
+    expect(redeemDevice(device_code, confirmOf(html))).toEqual({ status: 'approved', sandbox: 'p9m-shop', owner: 'alice@example.com', desktop: false, of: null, grant: expect.any(String), keys: expect.any(String) })
   })
 
   it('POST deny: denied', async () => {

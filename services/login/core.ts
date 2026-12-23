@@ -35,6 +35,9 @@ const asSigned: Check<Principal> = v => ({ ok: true, value: v as Principal })
 /** A token for one sandbox, or for those it made: it must not get its owner's other rights out of here */
 const limited = (p: Principal) => p.sandbox !== undefined || p.creator !== undefined
 
+/** As far as a token's limits say; whose the sandbox is, the executor knows */
+const reaches = (p: Principal, sandbox: string) => (p.sandbox === undefined || p.sandbox === sandbox) && (p.creator === undefined || p.creator.includes(sandbox))
+
 /** As the executor takes one. An empty name would be a token without a limit */
 const isName = (v: unknown): v is string => typeof v === 'string' && SANDBOX_NAME.test(v)
 
@@ -222,18 +225,24 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
       const p = provedToWrite(proof)
       // Someone agrees in their browser. A token never does: what it made would outlive it, and an admin's own token,
       // which is a user's, would come back as an admin's proof
-      if (p.via !== 'session' || (owner !== undefined && (!isAdmin(p) || !owner))) return null
-      if (!(what.kind === 'sandbox' ? isName(what.sandbox) : what.kind === 'creator' && (what.sandbox === null || isName(what.sandbox)))) return null
-      const code = grants.make({ owner: owner ?? p.sub, admin: isAdmin(p), for: what })
+      // The keys are different: a token that reaches the sandbox reads them anyway, and no more comes back
+      if ((p.via !== 'session' && what.kind !== 'keys') || (owner !== undefined && (!isAdmin(p) || !owner))) return null
+      // Nor does what grant.keys gave leave another: they would never end, whatever is revoked or signed out
+      if (p.via === 'token' && p.tokenId === undefined) return null
+      if (!(what.kind === 'sandbox' ? isName(what.sandbox)
+        : what.kind === 'keys' ? isName(what.sandbox) && reaches(p, what.sandbox)
+        : what.kind === 'creator' && (what.sandbox === null || isName(what.sandbox)))) return null
+      const code = grants.make({ owner: owner ?? p.sub, admin: isAdmin(p), tokenId: p.tokenId, for: what })
       return code === null ? null : { code }
     },
     'grant.use': ({ code, replaces, tokenName }) => {
       // One more sandbox for a token that is gone meanwhile: refused before the grant is used up
       const asked = grants.look(code)
+      if (asked?.for.kind === 'keys') return { ok: false }
       if (asked?.for.kind === 'creator' && asked.for.sandbox !== null && replaces !== undefined && !isLiveCreator(replaces, asked.owner, today(), tokensFile())) return { ok: false }
       const g = grants.take(code)
       // Taken off the lists since they agreed: their token would not work, and this answer's proof must not either
-      if (!g || !subAllowed(g.owner, 'user', env)) return { ok: false }
+      if (!g || g.for.kind === 'keys' || !subAllowed(g.owner, 'user', env)) return { ok: false }
       const made = g.for.kind === 'creator'
         ? replaceCreatorToken({ owner: g.owner, sandbox: g.for.sandbox, replaces, name: tokenName, max: CREATOR_MAX }, today(), tokensFile())
         : { ...createToken(g.owner, tokenName ?? `Claude Code init ${today().toISOString().slice(0, 10)}`, '90d', today(), g.for.sandbox, tokensFile()), replaced: null }
@@ -247,6 +256,16 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
         ...(g.for.kind === 'creator' ? { creator: made.info.sandboxes ?? [] } : { sandbox: g.for.sandbox }),
       }
       return { ok: true, ...made, proof: sign(principal), principal }
+    },
+    'grant.keys': ({ code }) => {
+      if (grants.look(code)?.for.kind !== 'keys') return { ok: false }
+      const g = grants.take(code)
+      if (g?.for.kind !== 'keys') return { ok: false }
+      if (g.tokenId !== undefined && !tokenIsLive(g.tokenId, today(), tokensFile())) return { ok: false }
+      // An admin gets at the sandbox of someone who is off the lists too
+      if (!g.admin && !subAllowed(g.owner, 'user', env)) return { ok: false }
+      const principal: Principal = { sub: g.owner, role: 'user', via: 'token', sandbox: g.for.sandbox }
+      return { ok: true, proof: sign(principal), principal }
     },
   }
 

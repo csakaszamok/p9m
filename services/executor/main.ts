@@ -37,6 +37,8 @@ export interface Running { close(): Promise<void>; egressReady: Promise<void> }
 export async function startExecutor(o: { path?: string; background?: boolean; proofs?: ProofCheck } = {}): Promise<Running> {
   // Without it nobody's proof could be checked, and there is no way to do without (run.ts has said so before this)
   if (!o.proofs && !process.env.P9M_LOGIN_KEY) throw new Error('P9M_LOGIN_KEY is not set: it names the login service\'s public key')
+  // Nor a sandbox's Docker asked. That the reader does not answer is no reason: it may be on its way
+  if (!process.env.P9M_INNER_SOCKET) throw new Error('P9M_INNER_SOCKET is not set: it names the socket of p9m-inner, which reads the sandboxes\' Docker')
   const proofs = o.proofs ?? proofCheck({ keyFile: process.env.P9M_LOGIN_KEY! })
   useProofs(proofs)
   // Its own log, apart from the web's

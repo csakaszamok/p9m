@@ -31,7 +31,7 @@ export function webCanRead(st: fs.Stats): boolean {
 
 /**
  * What the web's modules read in a sandbox's folder (tests/services/webUser.test.ts). Not here: what only the executor
- * and the sandbox read (the server's private key, the generated SSH key, the registry password's hash, frpc's files, the claude-code container's
+ * and the sandbox read (the Docker client's keys, the server's private key, the generated SSH key, the registry password's hash, frpc's files, the claude-code container's
  * keys, its system folders).
  */
 export const READ_IN_SANDBOX = [
@@ -39,7 +39,7 @@ export const READ_IN_SANDBOX = [
   'apps.json', 'access.json', 'allow.json', 'tcp.json', 'hub.json', 'last-running.json', 'slept-by-hand.json', 'claude-login.json',
   'egress.json', 'hold.json', 'lock.json', 'backup.json', 'copy-consent.json', 'copy-log.jsonl',
   'authorized_keys', 'ssh-host-keys/ssh_host_ed25519_key.pub', 'ssh-host-keys/ssh_host_ecdsa_key.pub', 'ssh-host-keys/ssh_host_rsa_key.pub',
-  'certs/client/ca.pem', 'certs/client/cert.pem', 'certs/client/key.pem', 'certs/server/ca.pem', 'certs/server/cert.pem',
+  'certs/server/ca.pem', 'certs/server/cert.pem',
   'inner/docker-compose.yml', 'inner/claude-code/ssh_host_ed25519_key.pub',
 ] as const
 
@@ -85,11 +85,13 @@ function letReadIn(fd: number, names: Tree): void {
   }
 }
 
-/** Never the web's to read: it asks the executor for the SSH key as whoever wants it (sandbox.generatedKey), and has no use for the others */
-const CLOSED = [['ssh-key'], ['registry.hash'], ['certs', 'server', 'key.pem']]
+/** Never the web's to read: it asks the executor for the SSH key and the Docker client's keys as whoever wants them (sandbox.generatedKey, inner.keys), and has no use for the others */
+const CLOSED = [['ssh-key'], ['registry.hash'], ['certs', 'server', 'key.pem'], ['certs', 'client', 'key.pem']]
+/** Nor to list. No secret by itself: with its key closed, that it stays open is not worth a warning */
+const CLOSED_FOLDER = ['certs', 'client']
 
-/** One key 0600, no link followed on the way (the sandbox could write its certs before 0.12.22) */
-function closeKey(dir: number, folders: string[], name: string): void {
+/** One key 0600, or a folder 0700, and not the web's own (one copied on the host by a user with its id), no link followed on the way (the sandbox could write its certs before 0.12.22) */
+function close(dir: number, folders: string[], name: string, folder = false): void {
   const fds: number[] = []
   try {
     let at = dir
@@ -98,13 +100,18 @@ function closeKey(dir: number, folders: string[], name: string): void {
       fds.push(at = openFolder(inside(at, d)))
     }
     const st = fs.lstatSync(inside(at, name))
-    if (!st.isFile() || !(st.mode & 0o077)) return
+    const right = (s: fs.Stats) => folder ? s.isDirectory() : s.isFile()
+    const open = (s: fs.Stats) => !!(s.mode & 0o077) || s.uid === WEB_UID
+    if (!right(st) || !open(st)) return
     const key = fs.openSync(inside(at, name), O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
     fds.push(key)
-    if (!fs.fstatSync(key).isFile()) return
-    fs.fchmodSync(key, 0o600)
+    const now = fs.fstatSync(key)
+    if (!right(now)) return
+    fs.fchmodSync(key, folder ? 0o700 : 0o600)
+    if (now.uid === WEB_UID) fs.fchownSync(key, process.geteuid!(), now.gid)
     // Some file systems take it and do nothing (Docker Desktop's folders)
-    if (fs.fstatSync(key).mode & 0o077) throw new Error('the chmod had no effect')
+    const after = fs.fstatSync(key)
+    if (open(after)) throw new Error(`the ${after.uid === WEB_UID ? 'chown' : 'chmod'} had no effect`)
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err // not every sandbox has each
   } finally { for (const fd of fds) fs.closeSync(fd) }
@@ -121,7 +128,8 @@ export class KeysOpenError extends Error {
 function closeKeys(dir: number): KeysOpenError | null {
   const files: string[] = []
   let why = ''
-  for (const key of CLOSED) try { closeKey(dir, key.slice(0, -1), key.at(-1)!) } catch (err) { files.push(key.join('/')); why ||= text(err) }
+  for (const key of CLOSED) try { close(dir, key.slice(0, -1), key.at(-1)!) } catch (err) { files.push(key.join('/')); why ||= text(err) }
+  try { close(dir, CLOSED_FOLDER.slice(0, -1), CLOSED_FOLDER.at(-1)!, true) } catch { /* its key is what counts */ }
   return files.length ? new KeysOpenError(files, why) : null
 }
 
@@ -129,8 +137,8 @@ function closeKeys(dir: number): KeysOpenError | null {
  * The executor's: a sandbox's folder 0750 with the web's group, and in it what the web reads readable to that group;
  * the rest stays as it is. 0750 and not more: under Kata the guest writes ssh-host-keys as host root and may leave a
  * setuid file there, which this folder keeps out of other host users' reach. The keys that are not the web's are closed
- * first, whatever fails after that: the server's was readable to all in one made before 0.25, the generated SSH key and
- * the registry password's hash to the web in one made before 0.26. A stat per file when nothing has to change.
+ * first, whatever fails after that: the server's was readable to all in one made before 0.25, the Docker client's, the
+ * generated SSH key and the registry password's hash to the web in one made before 0.26. A stat per file when nothing has to change.
  */
 export function letWebRead(dir: string): void {
   if (process.platform !== 'linux') return
@@ -176,5 +184,5 @@ export function letWebReadAll(sandboxesDir: string, log: (s: string) => void = s
     for (const dir of folders(owner)) attempt(dir, () => letWebRead(dir))
   }
   if (failed.length) log(`[executor] ${failed.length} of the sandboxes' folders could not be given to the web's group ${WEB_GID} (${some(failed)}: ${why}): the web may not be able to read them. Fix their owner or mode on the host, then docker compose up -d`)
-  if (keys.length) log(`[executor] ${keys.length} secret files in the sandboxes' folders could not be closed (${some(keys)}: ${whyKeys}): p9m and others on the host may read them. Set their mode to 600 on the host; on a file system without modes, let no one else reach the folder`)
+  if (keys.length) log(`[executor] ${keys.length} secret files in the sandboxes' folders could not be closed (${some(keys)}: ${whyKeys}): p9m and others on the host may read them. Set their mode to 600 and their owner to root on the host; on a file system without modes, let no one else reach the folder`)
 }

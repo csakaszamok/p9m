@@ -144,6 +144,10 @@ fi
 
 if $docker_ok; then
   section "Sandbox runtime"
+  # p9m-inner has "cpus" in docker-compose.yml: without CFS quotas in the kernel Docker refuses to make the container
+  if [ "$(docker info --format '{{.CPUCfsQuota}}' 2>/dev/null)" = false ]; then
+    fail "the kernel has no CPU quotas (CONFIG_CFS_BANDWIDTH)" "p9m-inner has a CPU limit and cannot start without them: use a kernel that has them, or take the line cpus: 1 of p9m-inner out of docker-compose.yml"
+  fi
   runtimes=$(docker info --format '{{range $k, $v := .Runtimes}}{{$k}} {{end}}' 2>/dev/null)
   # ALLOWED_RUNTIMES=all allows Kata wherever Docker has it: then its host checks apply too
   [[ ",$allowed," == *",all,"* && " $runtimes " == *" kata "* ]] && kata_wanted=true
@@ -664,6 +668,12 @@ if [ -f .env ]; then
         insecure "docker-compose.yml without p9m-login: the web service holds the sign-in secrets, and Purgatorium 0.26.0 or later does not start with it" "download this release's docker-compose.yml, then docker compose up -d"
       else
         ok "the web service holds no sign-in secret; only p9m-login has them"
+        # Of the same release: what reads the sandboxes' own Docker
+        if ! docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' $(docker ps -aq --filter label=com.docker.compose.service=p9m 2>/dev/null) 2>/dev/null | grep -c '^P9M_INNER_CARRY=.' >/dev/null; then
+          insecure "docker-compose.yml without p9m-inner: what a sandbox's Docker says is to be read apart from everything else, and Purgatorium 0.26.0 or later does not start without it" "download this release's docker-compose.yml, then docker compose up -d"
+        else
+          ok "what the sandboxes' Docker says is read by p9m-inner, which has no rights on the host"
+        fi
       fi
     fi
     case "$(env_get DOCKER_RULES)" in
@@ -710,9 +720,11 @@ if [ -f .env ]; then
   [ -z "$web_name" ] || warn "user 10001 on this host is $web_name: it can read and change the web service's files in data/ (its keys)" "give $web_name another id (usermod -u), then docker compose up -d"
   login_name=$(getent passwd 10002 2>/dev/null | cut -d: -f1 || true)
   [ -z "$login_name" ] || warn "user 10002 on this host is $login_name: it can read and change the login service's files in data/login (the access tokens' list, the users' SSH keys)" "give $login_name another id (usermod -u), then docker compose up -d"
+  inner_name=$(getent passwd 10003 2>/dev/null | cut -d: -f1 || true)
+  [ -z "$inner_name" ] || warn "user 10003 on this host is $inner_name: the service that holds the sandboxes' Docker keys while it uses them (p9m-inner) runs with the same id" "give $inner_name another id (usermod -u), then docker compose up -d"
   # The sandboxes' folders are open to this group, for the web service: nobody on the host should be in it
   members=$( { getent group 10001 | cut -d: -f1,4 | grep -v ':$'; getent passwd | awk -F: '$4 == 10001 { print $1 }'; } 2>/dev/null | tr '\n' ' ' || true)
-  [ -z "$members" ] || warn "group 10001 has users on this host ($members): they can read the sandboxes' folders, their Docker keys too" "give that group another id (groupmod -g), or take its users out"
+  [ -z "$members" ] || warn "group 10001 has users on this host ($members): they can read what the web service reads in the sandboxes' folders (settings, owners, who may open what)" "give that group another id (groupmod -g), or take its users out"
   case "$(env_get ADMIN_LOGIN | tr 'A-Z' 'a-z' | tr -d ' ')" in
     on|true|1|yes) insecure "ADMIN_LOGIN is on: the admin can sign in with a password" "it is for emergencies: ADMIN_LOGIN=off once you are done, then docker compose up -d" ;;
     *) ok "the admin's password sign-in is off (ADMIN_LOGIN)" ;;

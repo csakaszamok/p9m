@@ -24,8 +24,8 @@ const USER_CODE_ALPHABET = 'BCDFGHJKLMNPQRSTVWXZ'
 type Status = 'pending' | 'working' | 'approved' | 'denied'
 /** sandbox: one of the user's to tie to; null: a new one, from template (null: the default). desktop: the Claude desktop app asks for a creator token (no sandbox, no template) */
 export interface DeviceRequest { sandbox: string | null; template: string | null; desktop: boolean; ip: string | null }
-/** owner: whose token it gives; of: which sandbox of the name it is for, so that a later one is no match; grant: the login service's code for the token the approval gives, which works once */
-export interface Approval { sandbox: string | null; owner: string; of: WhichSandbox | null; grant: string }
+/** owner: whose token it gives; of: which sandbox of the name it is for, so that a later one is no match; grant: the login service's code for the token the approval gives, which works once; keys: another one, for the sandbox's Docker keys (not for the desktop app) */
+export interface Approval { sandbox: string | null; owner: string; of: WhichSandbox | null; grant: string; keys?: string }
 interface Entry extends DeviceRequest { userCode: string; status: Status; expires: number; tries: number; confirm?: string; approval?: Approval }
 
 const devices = new Map<string, Entry>()
@@ -114,7 +114,7 @@ export function approveDevice(userCode: string, approval: Approval, now = Date.n
   if (!f || f[1].status !== 'working') return null
   const e = f[1]
   e.status = 'approved'
-  e.approval = { sandbox: approval.sandbox, owner: approval.owner, of: approval.of, grant: approval.grant }
+  e.approval = { sandbox: approval.sandbox, owner: approval.owner, of: approval.of, grant: approval.grant, ...(approval.keys !== undefined ? { keys: approval.keys } : {}) }
   e.confirm = newCode()
   // The time to paste it starts now (a create can take a while)
   e.expires = now + DEVICE_TTL_MS
@@ -138,7 +138,7 @@ function sameCode(a: string, b: string): boolean {
 export type Redeemed =
   | { status: 'pending' } | { status: 'denied' } | { status: 'expired' }
   | { status: 'wrong'; tries_left: number }
-  | { status: 'approved'; sandbox: string | null; owner: string; of: WhichSandbox | null; desktop: boolean; grant: string }
+  | ({ status: 'approved'; desktop: boolean } & Approval)
 
 /** The agent hands in the confirmation code the user pasted; approved and denied are told once, then the entry is gone */
 export function redeemDevice(deviceCode: string, confirm: string, now = Date.now()): Redeemed {

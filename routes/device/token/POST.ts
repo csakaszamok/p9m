@@ -60,15 +60,15 @@ export default audited('POST device/token', async (req: Request): Promise<Respon
   if (r.status === 'denied') return Response.json(r, { status: 403, headers })
   if (r.status === 'pending') return Response.json(r, { status: 409, headers })
   if (r.status === 'wrong') return Response.json(r, { status: 400, headers })
-  const { sandbox, owner, of, grant } = r
+  const { sandbox, owner, of, grant, keys } = r
   setAuditActor({ sub: owner, role: isAdminOwner(owner) ? 'admin' : 'user', via: 'one-time' })
   addAuditDetail({ desktop: r.desktop })
   if (sandbox) setAuditTarget({ kind: 'sandbox', name: sandbox })
   const gone = () => Response.json({ status: 'expired' }, { status: 410, headers })
   if (!r.desktop) {
     redeemDevice(device_code, code)
-    if (!sandbox || !of) return gone()
-    return Response.json({ status: 'approved', sandbox, name: rawNameOf(sandbox) ?? sandbox, ...projectLinkAnswer(sandbox, issueProjectLink(sandbox, of, Date.now(), grant)) }, { headers })
+    if (!sandbox || !of || !keys) return gone()
+    return Response.json({ status: 'approved', sandbox, name: rawNameOf(sandbox) ?? sandbox, ...projectLinkAnswer(sandbox, issueProjectLink(sandbox, of, keys, Date.now(), grant)) }, { headers })
   }
 
   // The desktop's own token, which the new one takes the place of; any other previous_token is ignored

@@ -20,13 +20,14 @@ const { sandboxOps } = await import('../../../services/executor/sandboxOps')
 afterAll(() => { vi.unstubAllEnvs(); fs.rmSync(root, { recursive: true, force: true }) })
 
 describe.skipIf(process.getuid?.() !== 0)("a new sandbox's folder", () => {
-  it("the web's group reads the folder and the client key; the server's key is for the executor and the sandbox alone", async () => {
+  it("the web's group reads the folder, and no key in it: the client's is the executor's, the server's the sandbox's too", async () => {
     await sandboxOps.createSandbox({ rawName: 'made', owner: 'admin', innerStack: false, ownerKeys: [] })
     const dir = path.join(root, 'sb', 'admin', 'p9m-made')
     const of = (f: string) => { const s = fs.statSync(path.join(dir, f)); return `${(s.mode & 0o7777).toString(8)} ${s.uid}:${s.gid}` }
     expect(of('')).toBe('750 0:10001')
     expect(of('certs/server/key.pem')).toBe('600 0:0')
-    expect(of('certs/client/key.pem')).toBe('640 0:10001')
+    expect(of('certs/client/key.pem')).toBe('600 0:0')
+    expect(of('certs/client')).toBe('700 0:0')
     expect(of('certs/server/cert.pem')).toBe('644 0:0')
   }, 60_000)
 })

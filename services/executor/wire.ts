@@ -6,9 +6,11 @@ import { EgressError } from '../egress/rules'
 import { HeldError } from '../hold'
 import { MountError } from '../hostMounts'
 import { LockedError } from '../lock'
+import { NO_DOCKER } from '../noDocker'
 import { SANDBOX_NAME } from '../sandboxPaths'
 import { PASSWORD_MAX, REPO_MAX, REPO_NAME, REPOS_MAX } from '../naming'
 import { ExecutorError } from './errors'
+import { InnerError } from '../inner/carry'
 import type { OpIn, OpName } from './ops'
 import { CleaningUpError } from './removals'
 import { PathOutsideError } from '../sandboxFiles'
@@ -54,7 +56,7 @@ export function decodeSystem(h: string): SystemCaller | null | { rule: string } 
 /** What the routes tell apart by class (instanceof): each crosses the wire as itself */
 export const ERROR_CLASSES = {
   HeldError, LockedError, RefusedError, TooLateError, EgressError, MountError, BusyError, ExecutorError,
-  CleaningUpError, QuietTimeoutError, ResticError,
+  CleaningUpError, QuietTimeoutError, ResticError, InnerError,
 } as const
 type ErrorClassName = keyof typeof ERROR_CLASSES
 
@@ -102,8 +104,10 @@ const classOf = (err: unknown): ErrorClassName | null => {
 function statusOf(err: unknown, cls: ErrorClassName | null): number {
   if (err instanceof ExecutorError) return err.status
   if (err instanceof PathOutsideError) return 400
+  if (err instanceof InnerError) return err.why === 'no web' || err.why === 'no reader' ? 503 : 502
   if (cls === 'HeldError' || cls === 'LockedError' || cls === 'BusyError' || cls === 'CleaningUpError') return 409
   if (err instanceof Error && err.message.startsWith('Sandbox not found:')) return 404
+  if (err instanceof Error && err.message === NO_DOCKER) return 409
   return 500
 }
 
@@ -250,6 +254,11 @@ export const OP_SCHEMAS: Schemas = {
   'files.mkdir': s(withName({ path: PATH })),
   'files.remove': s(withName({ path: PATH })),
   'claudeCode.up': s(named),
+
+  'inner.apps': s(named),
+  'inner.containers': s(named),
+  'inner.volumes': s(named),
+  'inner.keys': s(named),
 
   'egress.change': s(withName({ change: oneKeyOf({ allow: RULE_BODY, remove: RULE_BODY, mode: RULE_BODY, gateway: RULE_BODY, expire: oneOf(true) }) })),
   'egress.dropped': s(named),

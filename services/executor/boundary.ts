@@ -5,7 +5,7 @@
 
 /** Reached only through services/executor: Docker, compose, and what writes a sandbox's folder or the backups */
 export const EXECUTOR_ONLY = [
-  'services/docker.ts', 'services/dockerClient.ts', 'services/diskFree.ts', 'services/defaultRuntime.ts', 'services/qemuHost.ts', 'services/compose.ts', 'services/project.ts', 'services/cgroupUsage.ts', 'services/usageSampler.ts', 'services/hostLoad.ts',
+  'services/docker.ts', 'services/dockerClient.ts', 'services/ttyShell.ts', 'services/diskFree.ts', 'services/defaultRuntime.ts', 'services/qemuHost.ts', 'services/compose.ts', 'services/project.ts', 'services/cgroupUsage.ts', 'services/usageSampler.ts', 'services/hostLoad.ts',
   'services/registryGc.ts', 'services/kataVersion.ts', 'services/sysboxVersion.ts', 'services/healthcheckCompat.ts',
   'services/sandboxSubnet.ts', 'services/removing.ts', 'services/sleepPrune.ts', 'services/startClaim.ts', 'services/socketMounts.ts', 'services/*Migration.ts',
   'services/egress/migration.ts', 'services/egress/beforeStart.ts', 'services/egress/dropped.ts',
@@ -39,7 +39,7 @@ export const MIXED_READS: Record<string, string[]> = {
 export const WEB_ONLY = [
   'services/appLinks.ts', 'services/appProbe.ts', 'services/repoInfo.ts', 'services/registryScans.ts',
   'services/portainerToken.ts', 'services/tokens.ts', 'services/session.ts', 'services/oidc.ts', 'services/principal.ts',
-  'services/tcpGateway.ts', 'services/tcpRoutes.ts', 'services/clientAddress.ts', 'services/loginGuard.ts', 'services/terminalServer.ts', 'services/wake.ts',
+  'services/tcpGateway.ts', 'services/tcpRoutes.ts', 'services/clientAddress.ts', 'services/loginGuard.ts', 'services/terminalServer.ts', 'services/wake.ts', 'services/innerCarrier.ts',
   'services/egress/dns.ts', 'services/egress/server.ts', 'services/egress/seen.ts', 'services/audit/syslog.ts', 'services/audit/forward.ts', 'services/ui/**',
   // The Hub but its settings (hub/config.ts reads only the environment)
   'services/hub/appStart.ts', 'services/hub/apps.ts', 'services/hub/feed.ts', 'services/hub/feedKey.ts', 'services/hub/images.ts', 'services/hub/list.ts', 'services/hub/names.ts', 'services/hub/page.ts', 'services/hub/router.ts', 'services/hub/session.ts', 'services/hub/votes.ts',
@@ -60,11 +60,19 @@ export const DOORS = ['services/executor/index.ts', 'services/executor/ops.ts', 
   // Its refusal and its waiting are the login service's too (login/select.ts, login/index.ts): paths and numbers, no work
   'services/executor/select.ts']
 
+/**
+ * The reader's own (p9m-inner): what a sandbox's Docker says is read there and nowhere else. INNER_SHARED: what the
+ * others may import of it, the words the executor and it have in common, and for the web the two upgrades it opens there
+ */
+export const INNER_ONLY = ['services/inner/**']
+export const INNER_SHARED = { executor: ['services/inner/carry.ts', 'services/inner/wire.ts'], web: ['services/inner/open.ts'] }
+
 /** The packages the executor may use besides Node's own */
 export const EXECUTOR_PACKAGES = ['js-yaml', 'node-forge', 'dockerode', 'croner', 'bcryptjs']
 
-/** Packages that reach Docker or the host, and the web's modules that may use them (a sandbox's own Docker; reading the audit log) */
+/** Packages that reach Docker or the host, and the web's modules that may use them (reading the audit log) */
 export const WEB_PACKAGES: Record<string, string[]> = {
-  dockerode: ['services/innerDocker.ts'],
+  // Nobody's: what a sandbox's Docker says is asked of the executor (inner.*)
+  dockerode: [],
   child_process: ['services/audit/verify.ts'],
 }

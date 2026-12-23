@@ -690,6 +690,8 @@
   }
 
   // ---------- the Containers tab (GET /sandboxes/:name/containers) ----------
+  /** Under a list of its Docker that was too long to give whole */
+  const moreNote = d => d.more ? '<p class="muted">There are more, not shown here: use Docker in the sandbox to see them all.</p>' : ''
   function containersTable(d) {
     if (!d.containers.length) return `<p class="muted">No containers in this sandbox's Docker yet.</p>`
     const rows = d.containers.map(c => {
@@ -699,7 +701,7 @@
         <td${running ? '' : ' class="muted"'}>${esc(c.status || c.state)}</td>
         <td>${running ? `<button data-container-terminal="${esc(c.name)}">Terminal</button>` : ''}</td></tr>`
     })
-    return table(['Container', 'Project / service', 'Image', 'State', ''], rows)
+    return table(['Container', 'Project / service', 'Image', 'State', ''], rows) + moreNote(d)
       + `<p class="muted">Terminal opens a shell in the container in a new tab, as the container's own user, in its working directory. Closing the tab ends the shell.</p>`
   }
 
@@ -751,7 +753,7 @@
       return `<tr><td class="files-name"><button class="link" data-files-path="${esc(v.path)}">${esc(v.name)}/</button></td><td>${v.project ? esc(v.project) : '<span class="muted">—</span>'}</td><td>${users}</td></tr>`
     })
     return `<div class="files-roots">${rootChips(roots, 'volumes', ctx)}</div>
-      ${rows.length ? table(['Volume', 'Project', 'Used by'], rows, 'files-table') : `<p class="muted files-empty">No volumes in this sandbox's Docker yet.</p>`}
+      ${rows.length ? table(['Volume', 'Project', 'Used by'], rows, 'files-table') : `<p class="muted files-empty">No volumes in this sandbox's Docker yet.</p>`}${moreNote(d)}
       <p class="muted files-note">The volumes of the apps in this sandbox's own Docker (a database's data, an app's uploads). They are kept over a deep sleep.</p>
       <p class="muted" data-files-status hidden></p>`
   }

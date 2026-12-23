@@ -31,7 +31,7 @@ function setup(more: Partial<CheckDeps> = {}) {
       there.set(name, `made-${there.size + 1}`)
       return { name }
     }),
-    shell: vi.fn(), download: vi.fn(), upload: vi.fn(),
+    shell: vi.fn(), download: vi.fn(), upload: vi.fn(), logs: vi.fn(),
   } as unknown as Executor
   return checked(inner, {
     ownerOf: n => owners[n] ?? null, allowedRuntimes: () => ['sysbox'], templates: () => ['starter', 'empty'], hostLimits: async () => ({ cpus: 8, memory: 16 * G }),

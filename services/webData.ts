@@ -82,6 +82,20 @@ export function giveWebItsFiles(o: { roots: string[]; skip: string[]; log?: Log;
   return { changed, failed }
 }
 
+/** The user p9m-inner runs as, in the web's group (docker-compose.yml) */
+export const INNER_UID = 10003
+
+/**
+ * p9m-inner's two volumes. ops: its socket for the executor alone, so the folder is nobody else's; carry: its socket for
+ * the web, which comes in as the group. Throws: with neither, no sandbox's Docker can be asked.
+ */
+export function giveReaderItsFolders(o: { ops: string; carry: string }): void {
+  for (const [dir, mode] of [[o.ops, 0o700], [o.carry, 0o750]] as const) {
+    fs.chownSync(dir, INNER_UID, WEB_GID)
+    fs.chmodSync(dir, mode)
+  }
+}
+
 /**
  * The key pair the web signed the registry's tokens with before 0.26: the executor has its own (executor/registryKey.ts),
  * and the registry trusts no other. The key first: 0.25, after a rollback, makes a new pair when it finds no key, and

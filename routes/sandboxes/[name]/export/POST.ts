@@ -7,6 +7,7 @@ import { login } from '../../../../services/login/index'
 import type { TokenExpiry } from '../../../../services/tokens'
 import { dockerAccessState } from '../../../../services/dockerAccess'
 import { prepareExport } from '../../../../services/agentExport'
+import { executor } from '../../../../services/executor'
 import { zip } from '../../../../services/zip'
 import { rawNameOf } from '../../../../services/naming'
 import { portainerAccess } from '../../../../services/portainerToken'
@@ -47,7 +48,8 @@ export default audited('POST sandboxes/[name]/export', async (req: Request): Pro
   const tokenName = typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 80) : `export ${new Date().toISOString().slice(0, 10)}`
   addAuditDetail({ kind: asEnv ? 'env' : 'zip', docker, name: tokenName, expires })
   let build
-  try { build = prepareExport(name, { docker }) } catch (err) {
+  try { build = prepareExport(name, { docker, keys: docker && !asEnv ? await executor().call(p, 'inner.keys', { name }) : null }) } catch (err) {
+    throwSignIn(err)
     return Response.json({ error: `cannot read the sandbox's Docker certificates: ${err instanceof Error ? err.message : err}` }, { status: 500 })
   }
   // Only now: a token nobody receives is never made

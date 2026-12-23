@@ -14,6 +14,13 @@ export async function getOwnedSandbox(p: Principal, name: string) {
   return sandbox
 }
 
+/** The same, without its apps: for what must not wait for the sandbox's own Docker */
+export async function getOwnedMeta(p: Principal, name: string): Promise<SandboxMeta> {
+  const sandbox = await sandboxService.sandboxMeta(p, name)
+  if (!canAccess(p, sandbox.owner, sandbox.name)) throw new Error(`Sandbox not found: ${name}`)
+  return sandbox
+}
+
 /** States and owners only (no app links): for counting. `all`: a listing the caller already has. */
 export async function visibleSandboxStates(p: Principal, all?: SandboxMeta[]) {
   return (all ?? await sandboxService.listSandboxStates(p)).filter(s => canAccess(p, s.owner, s.name))

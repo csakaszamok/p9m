@@ -44,12 +44,22 @@ describe("an executor call's event", () => {
     })
   })
 
+  it('a shell in a container: which one, opened and refused', () => {
+    expect(auditOfCall(call('inner.shell', 101, { container: 'web' }))).toMatchObject({ action: 'executor.inner.shell', outcome: 'ok', target: { kind: 'sandbox', name: 'p9m-a' }, detail: { container: 'web' } })
+    expect(auditOfCall(call('inner.shell', 403, { container: 'web', rule: 'only from a browser session: open a shell' }))).toMatchObject({ outcome: 'denied', detail: { container: 'web', rule: 'only from a browser session: open a shell' } })
+  })
+
   it('a read is recorded only when refused, with the rule it broke', () => {
     expect(auditOfCall(call('sandboxes.list', 200))).toBeNull()
     expect(auditOfCall(call('sandbox.state', 404, { rule: undefined }))).toMatchObject({ action: 'executor.sandbox.state', outcome: 'failed', status: 404 })
     expect(auditOfCall(call('files.readText', 403, { rule: 'system: tcp may not files.readText', caller: { sub: 'system', role: 'system', via: 'system', task: 'tcp' } }))).toMatchObject({
       outcome: 'denied', channel: 'system', actor: { sub: 'system' }, detail: { rule: 'system: tcp may not files.readText', task: 'tcp' },
     })
+  })
+
+  it("a sandbox's Docker that does not answer is no event: it is asked every 10 s, and by an open tab every 2 s; a refusal is one", () => {
+    for (const op of ['inner.apps', 'inner.containers', 'inner.volumes']) expect([200, 500, 502, 503].map(s => auditOfCall(call(op, s)))).toEqual([null, null, null, null])
+    expect(auditOfCall(call('inner.apps', 403, { rule: 'system: wake may not inner.apps' }))).toMatchObject({ outcome: 'denied' })
   })
 
   it('one refused before it was known who asks: nobody is named, only the rule', () => {

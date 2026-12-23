@@ -481,6 +481,81 @@ describe('grants', () => {
     expect(await role(was)).toBe('user')
   })
 
+  describe('for the keys', () => {
+    const keys = (sandbox: string) => ({ kind: 'keys', sandbox }) as const
+    const leave = async (proof: string, sandbox = 'p9m-a', owner?: string) => (await core.call('grant.make', { proof, for: keys(sandbox), ...(owner !== undefined ? { owner } : {}) }))?.code ?? null
+
+    it('a keys grant works once, for one sandbox, and makes no token', async () => {
+      const code = (await leave(ann()))!
+      const [r, again] = await Promise.all([core.call('grant.keys', { code }), core.call('grant.keys', { code })])
+      if (!r.ok) throw new Error('refused')
+      expect(again).toEqual({ ok: false })
+      expect(Object.keys(r).sort()).toEqual(['ok', 'principal', 'proof'])
+      expect(r.principal).toEqual({ sub: ANN, role: 'user', via: 'token', sandbox: 'p9m-a' })
+      expect(verifyProof(r.proof, createPublicKey(core.publicPem), principalCheck, now)).toMatchObject({ principal: r.principal })
+      expect(await core.call('tokens.list', { proof: ann() })).toEqual([])
+      // The proof gives none either, nor another grant for more than the keys
+      await expect(core.call('tokens.create', { proof: r.proof, name: 'x', expiresIn: '90d', sandbox: 'p9m-a' })).rejects.toThrow(ProofRefused)
+      expect(await core.call('grant.make', { proof: r.proof, for: { kind: 'sandbox', sandbox: 'p9m-a' } })).toBeNull()
+      // Not for the keys again either: one after the other they would never end, whatever is revoked or signed out
+      expect(await leave(r.proof)).toBeNull()
+      const late = (await leave(ann()))!
+      now += 15 * MIN
+      expect(await core.call('grant.keys', { code: late })).toEqual({ ok: false })
+    })
+
+    it('grant.use refuses a keys grant and leaves it unused; grant.keys every other', async () => {
+      const code = (await leave(ann()))!
+      expect(await core.call('grant.use', { code })).toEqual({ ok: false })
+      expect(await core.call('tokens.list', { proof: ann() })).toEqual([])
+      expect(await core.call('grant.keys', { code })).toMatchObject({ ok: true })
+      for (const what of [{ kind: 'sandbox', sandbox: 'p9m-a' }, { kind: 'creator', sandbox: null }] as const) {
+        const other = await grantOf(ann(), what)
+        expect(await core.call('grant.keys', { code: other })).toEqual({ ok: false })
+        expect(await core.call('grant.use', { code: other })).toMatchObject({ ok: true })
+      }
+      expect(await core.call('grant.keys', { code: 'none' })).toEqual({ ok: false })
+    })
+
+    it('a token may leave one for a sandbox it reaches, not for another; revoked since: refused', async () => {
+      const one = await core.call('tokens.create', { proof: ann(), name: 'one', expiresIn: '90d', sandbox: 'p9m-a' })
+      const made = await creator(ann(), 'p9m-a')
+      for (const { token, info } of [one, made]) {
+        const proof = proofOf({ authorization: `Bearer ${token}` })
+        expect(await leave(proof, 'p9m-b')).toBeNull()
+        const [first, second] = [(await leave(proof))!, (await leave(proof))!]
+        expect(await core.call('grant.keys', { code: first })).toMatchObject({ ok: true, principal: { sub: ANN, sandbox: 'p9m-a' } })
+        await core.call('tokens.revoke', { proof: ann(), id: info.id })
+        expect(await core.call('grant.keys', { code: second })).toEqual({ ok: false })
+        await expect(leave(proof)).rejects.toThrow('revoked token')
+      }
+      // A creator token of no sandbox yet reaches none
+      const none = await creator(ann(), null)
+      expect(await leave(proofOf({ authorization: `Bearer ${none.token}` }))).toBeNull()
+      expect(await leave(proofOf({ authorization: `Bearer ${await newToken(ann())}` }))).not.toBeNull()
+    })
+
+    it("an admin's, for another's sandbox: a proof of its owner, never an admin's; nobody else names an owner", async () => {
+      for (const proof of [admin(), adminHere(), boss()]) {
+        expect(await core.call('grant.keys', { code: (await leave(proof, 'p9m-a', ANN))! })).toMatchObject({ ok: true, principal: { sub: ANN, role: 'user', sandbox: 'p9m-a' } })
+        expect(await leave(proof, 'p9m-a', '')).toBeNull()
+      }
+      // Its owner is off the lists: the admin still gets at the sandbox
+      expect(await core.call('grant.keys', { code: (await leave(admin(), 'p9m-a', 'gone@y.test'))! })).toMatchObject({ ok: true })
+      expect(await leave(bob(), 'p9m-a', ANN)).toBeNull()
+      expect(await leave(proofOf({ authorization: `Bearer ${await newToken(boss())}` }), 'p9m-a', ANN)).toBeNull()
+      expect(await leave((await creator(boss(), 'p9m-a')).proof, 'p9m-a', ANN)).toBeNull()
+    })
+
+    it('sign-out of everyone ends it, a sandbox that is no name makes none', async () => {
+      const code = (await leave(ann()))!
+      expect(await core.call('signOutAll', { proof: adminHere() })).not.toBeNull()
+      expect(await core.call('grant.keys', { code })).toEqual({ ok: false })
+      now += 2000
+      for (const sandbox of ['', 'P9m', 'a/b', undefined, null, 1] as string[]) expect((await core.call('grant.make', { proof: ann(), for: keys(sandbox) }))).toBeNull()
+    })
+  })
+
   it('a sandbox that is no name makes no grant: an empty one would be a token without a limit', async () => {
     for (const sandbox of ['', 'P9m', 'a/b', undefined, null, 1] as string[]) {
       expect(await core.call('grant.make', { proof: ann(), for: { kind: 'sandbox', sandbox } })).toBeNull()

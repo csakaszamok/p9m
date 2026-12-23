@@ -11,13 +11,16 @@ import type { DroppedLine } from '../egress/dropped'
 import type { EgressStatus } from '../egress/gateways'
 import type { HostMount } from '../hostMounts'
 import type { Lock } from '../lock'
+import type { ContainerRow, LogEvent, Shown, VolumeRow } from '../innerTypes'
 import type { Limits } from '../resources'
 import type { FileEntry } from '../sandboxFiles'
 import type { Prune } from '../sleepPrune'
 import type { SleepSettings } from '../sleepSettings'
+import type { InnerContainer } from '../tcpNames'
 import type { Usage } from '../usageSampler'
 import type { DrainAnswer } from './events'
 import type { Cursor } from './journal'
+import type { TerminalResume } from '../terminalResume'
 import type { Busy, Caller, CreatedSandbox, DockerStats, Download, HostInfo, RegistryAccess, Removed, RemovedName, SandboxMeta, SandboxState, ShellHandle, StartAnswer, WakeAnswer } from './types'
 
 type None = Record<string, never>
@@ -159,6 +162,15 @@ export interface ExecutorOps {
   /** It runs already; its keys are claudeCode.keys'. note: its image could not be pulled, and the container goes on with the one it has */
   'claudeCode.up': { in: Named; out: { note?: string } }
 
+  // The sandbox's own Docker
+  /** Its running containers, as its apps are read from them: names, state, ports, p9m's labels and compose's names, nothing else (inner/apps.ts) */
+  'inner.apps': { in: Named; out: InnerContainer[] }
+  /** For its Containers and Files tabs, a user's only: rows, never Docker's own answer (inner/lists.ts) */
+  'inner.containers': { in: Named; out: Shown<ContainerRow> }
+  'inner.volumes': { in: Named; out: Shown<VolumeRow> }
+  /** What its Docker lets in: its CA, and the client certificate with its private key (PEM); '' for one that is not there. Only as the answer to a user's own request */
+  'inner.keys': { in: Named; out: { ca_cert: string; client_cert: string; client_key: string } }
+
   // Outgoing traffic
   /** expired: whose time was over, now gone too (ping entries left out); until: the new entries'; privateClosed: private open ended with it */
   'egress.change': { in: Named & { change: EgressChange }; out: { expired: Target[]; until?: string; privateClosed?: true; warning?: string } }
@@ -239,6 +251,13 @@ export type Handler<K extends OpName> = (caller: Caller, args: OpIn<K>, opts?: {
 export interface Executor {
   call<K extends OpName>(caller: Caller, op: K, args: OpIn<K>, opts?: { requestId?: string; signal?: AbortSignal }): Promise<OpOut<K>>
   shell(caller: Caller, name: string, size: { cols: number; rows: number }): Promise<ShellHandle>
+  /** In one of the containers in its Docker (inner/shell.ts) */
+  innerShell(caller: Caller, name: string, o: { container: string; cols: number; rows: number; resume?: TerminalResume }): Promise<ShellHandle>
   download(caller: Caller, name: string, path: string): Promise<Download>
   upload(caller: Caller, name: string, path: string, data: Buffer): Promise<void>
+  /**
+   * What the containers in its Docker write (inner/logs.ts): the last tail lines of each, or of the one named; with
+   * follow then new ones, until signal. Checked when it begins: it may go on for longer than the caller's proof
+   */
+  logs(caller: Caller, name: string, o: { container?: string; tail: number; follow: boolean }, signal: AbortSignal): Promise<AsyncIterable<LogEvent>>
 }

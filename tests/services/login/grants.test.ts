@@ -55,6 +55,14 @@ describe('grants', () => {
     expect(g.make(ANN)).not.toBeNull()
   })
 
+  it("what tokens left counts apart: they do not use up what the user agrees to in the browser", () => {
+    const g = createGrants(() => T)
+    const ofToken = (tokenId: string) => ({ ...ANN, tokenId, for: { kind: 'keys', sandbox: 'p9m-a' } }) as const
+    for (let i = 0; i < GRANT_MAX_PER_OWNER; i++) expect(g.make(ofToken(`t${i % 7}`))).not.toBeNull()
+    expect(g.make(ofToken('t8'))).toBeNull()
+    expect(g.take(g.make(ANN)!)).toEqual(ANN)
+  })
+
   it('a clock set back does not make one last longer: it is over', () => {
     let now = T
     const g = createGrants(() => now)

@@ -5,7 +5,9 @@ vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
 const owners: Record<string, string> = { 'p9m-a1': 'alice@example.com', 'p9m-b1': 'bob@example.com' }
 vi.mock('../../services/sandbox', () => ({
   sandboxService: {
-    getSandbox: vi.fn(async (_caller: unknown, name: string) => {
+    // With its app links, which a Docker that does not answer keeps for a minute
+    getSandbox: vi.fn(() => new Promise(() => {})),
+    sandboxMeta: vi.fn(async (_caller: unknown, name: string) => {
       if (!owners[name]) throw new Error(`Sandbox not found: ${name}`)
       return { name, owner: owners[name] }
     }),

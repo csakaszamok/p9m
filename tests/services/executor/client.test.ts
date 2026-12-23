@@ -168,6 +168,37 @@ describe('a follow-up (a restore\'s create)', () => {
   }, 30_000)
 })
 
+describe("what a sandbox's Docker runs (inner.apps)", () => {
+  it('many that do not answer hold up no wake, and the kept list stays', async () => {
+    let end!: () => void
+    const until = new Promise<void>(r => { end = r })
+    const { exec, inner } = await setup({ call: vi.fn(async (_c: Caller, op: string) => { if (op === 'inner.apps') await until; return [] }) as never })
+    await exec.call(systemCaller('access'), 'sandboxes.list', {})
+    const slow = Array.from({ length: 70 }, () => exec.call(systemCaller('hub'), 'inner.apps', { name: 'p9m-a' }))
+    await exec.call(systemCaller('access'), 'sandboxes.list', {})
+    expect(vi.mocked(inner.call).mock.calls.filter(c => c[1] === 'sandboxes.list')).toHaveLength(1)
+    await exec.call(systemCaller('wake'), 'sandbox.wake', { name: 'p9m-a' })
+    end()
+    await Promise.all(slow)
+  }, 30_000)
+
+  it("a user's tabs that wait for one hold up no user's other call, nor the rounds; the kept list stays", async () => {
+    let end!: () => void
+    const until = new Promise<void>(r => { end = r })
+    const { exec, inner } = await setup({ call: vi.fn(async (_c: Caller, op: string) => { if (['inner.containers', 'inner.volumes'].includes(op)) await until; return [] }) as never })
+    await signedIn(async () => {
+      await exec.call(ANN, 'sandboxes.list', {})
+      const slow = Array.from({ length: 140 }, (_, i) => exec.call(ANN, i % 2 ? 'inner.containers' : 'inner.volumes', { name: `p9m-a${i}` }))
+      await exec.call(ANN, 'sandboxes.list', {})
+      expect(vi.mocked(inner.call).mock.calls.filter(c => c[1] === 'sandboxes.list')).toHaveLength(1)
+      await exec.call(ANN, 'sandbox.stats', { name: 'p9m-a' })
+      await exec.call(systemCaller('access'), 'inner.apps', { name: 'p9m-a' })
+      end()
+      await Promise.all(slow)
+    })
+  }, 30_000)
+})
+
 describe("checks of a registry password", () => {
   const check = (user: string) => ({ want: [], password: { user, password: 'x' } })
   it('1200 that do not end hold up no wake; those that do not fit in their line are "too many" at once, and one given up frees its place', async () => {

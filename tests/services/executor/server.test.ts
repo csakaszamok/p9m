@@ -23,8 +23,10 @@ function fakeExec(more: Partial<Executor> = {}): Executor {
   return {
     call: vi.fn(async (_c, op, args) => ({ op, args })) as never,
     shell: vi.fn(async () => { throw new Error('no shell') }),
+    innerShell: vi.fn(async () => { throw new Error('no shell') }),
     download: vi.fn(async () => { throw new Error('no download') }),
     upload: vi.fn(async () => undefined),
+    logs: vi.fn(async () => { throw new Error('no logs') }),
     ...more,
   }
 }
@@ -60,6 +62,24 @@ describe('the executor server', () => {
       const a = await request(path, m, p, { headers: asAnn })
       expect([m, p, a.status, a.body.length]).toEqual([m, p, 404, 0])
     }
+  })
+
+  it('a target that is no address: 404, with and without an upgrade, and the executor goes on', async () => {
+    const path = await serve(fakeExec())
+    const raw = (target: string, more = '') => new Promise<string>((resolve, reject) => {
+      const sock = net.connect(path)
+      let got = ''
+      sock.setTimeout(2000, () => { sock.destroy(); reject(new Error(`${target}: no answer`)) })
+      sock.on('data', c => { got += c })
+      sock.on('error', reject)
+      sock.on('close', () => resolve(got.split('\r\n')[0]))
+      sock.write(`POST ${target} HTTP/1.1\r\nhost: x\r\n${more || 'connection: close\r\n'}content-length: 0\r\n\r\n`)
+    })
+    for (const target of ['//', 'http://', '//x:99999/']) {
+      expect([target, await raw(target)]).toEqual([target, 'HTTP/1.1 404 Not Found'])
+      for (const to of ['p9m-shell', 'p9m-inner']) expect([target, to, await raw(target, `connection: Upgrade\r\nupgrade: ${to}\r\n`)]).toEqual([target, to, 'HTTP/1.1 404 Not Found'])
+    }
+    expect((await request(path, 'POST', '/v1/host.info', { headers: asAnn, body: '{}' })).status).toBe(200)
   })
 
   it('an operation: its answer as JSON, with the caller and request id passed on', async () => {
@@ -140,6 +160,24 @@ describe('the executor server', () => {
     const exit = await request(path, 'POST', '/v1/sandbox.shellExit', { headers: asAnn, body: JSON.stringify({ id }) })
     expect(JSON.parse(exit.body.toString())).toEqual({ code: 3 })
     expect(handle.kill).not.toHaveBeenCalled()
+  })
+
+  it('a terminal whose connection is gone by the time its shell is there: the shell goes too', async () => {
+    let ready!: (h: ShellHandle) => void
+    const asked = vi.fn(() => new Promise<ShellHandle>(r => { ready = r }))
+    const path = testSocket()
+    const s = await startExecutorServer({ path, exec: fakeExec({ shell: asked }), proofs, maxUpload: 1 })
+    const sock = net.connect(path)
+    sock.on('error', () => {})
+    sock.write(`POST /v1/sandbox.shell HTTP/1.1\r\nhost: x\r\nconnection: Upgrade\r\nupgrade: p9m-shell\r\nx-p9m-proof: ${prove(ANN)}\r\nx-p9m-args: {"name":"p9m-a","cols":80,"rows":24}\r\n\r\n`)
+    await vi.waitFor(() => expect(asked).toHaveBeenCalled())
+    await s.close()
+    // Its own 'close' comes a moment after the server's
+    await new Promise(r => setTimeout(r, 20))
+    const handle: ShellHandle = { stream: new PassThrough(), resize: vi.fn(async () => {}), exitCode: vi.fn(async () => 0), kill: vi.fn(async () => {}) }
+    ready(handle)
+    await vi.waitFor(() => expect(handle.kill).toHaveBeenCalledTimes(1))
+    expect(handle.stream.destroyed).toBe(true)
   })
 
   it('a terminal refused: its status and error, no upgrade', async () => {
@@ -309,7 +347,7 @@ describe('every operation needs a known caller, or is known to need none', () =>
   it('without a caller each is a 401, but the three a shell\'s id is enough for', async () => {
     const exec = fakeExec()
     const path = await serve(exec)
-    for (const op of ops.filter(op => op !== 'sandbox.shell')) {
+    for (const op of ops.filter(op => op !== 'sandbox.shell' && op !== 'inner.shell')) {
       const a = await request(path, 'POST', `/v1/${op}`, { body: JSON.stringify({ id: '00000000-0000-4000-8000-000000000000', cols: 80, rows: 24 }) })
       expect([op, a.status]).toEqual([op, callerClass(op) === 'none' ? op === 'sandbox.shellResize' ? 404 : 400 : 401])
     }
