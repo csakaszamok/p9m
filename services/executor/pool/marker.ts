@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { runtimeAllowed } from '../../allowedRuntimes'
-import { syncFolder, syncTree, writeFileDurable } from '../../atomicWrite'
+import { syncFolder, syncTreeNow, writeFileDurable } from '../../atomicWrite'
 import { memoryTooSmall } from '../../capacity'
 import { runtimeMissing } from '../../defaultRuntime'
 import { listManagedContainers } from '../../docker'
@@ -110,7 +110,7 @@ export async function makeReady(key: string): Promise<string> {
       const m = readMarker(dir)
       if (m?.state !== 'filling') throw new Error(`${name} was taken away while it was made`)
       // All of it on the disk by then: the hand-out syncs only what it writes
-      syncTree(dir)
+      syncTreeNow(dir)
       writeMarker(dir, { ...m, state: 'ready' })
     } catch (err) {
       await dropPoolSandbox(name).catch(e => console.error(`[pool] ${name}: not all of it could be removed:`, messageOf(e)))

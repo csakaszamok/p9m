@@ -61,10 +61,10 @@ export function syncFile(file: string): void {
   try { fs.fsyncSync(fd) } finally { fs.closeSync(fd) }
 }
 
-/** All of a folder, its own files and folders only */
-export function syncTree(dir: string): void {
+/** All of a folder, its own files and folders only, without giving way in between */
+export function syncTreeNow(dir: string): void {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (e.isDirectory()) syncTree(path.join(dir, e.name))
+    if (e.isDirectory()) syncTreeNow(path.join(dir, e.name))
     else if (e.isFile()) syncFile(path.join(dir, e.name))
   }
   syncFolder(dir)
