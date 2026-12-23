@@ -4,9 +4,13 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.25.1] - 2026-12-23
+
+Recommended for every server where people you do not fully trust have a sandbox. From 0.25.0: download the new `docker-compose.yml` as in [Upgrading](docs/upgrading.md) and start it; running sandboxes go on running.
+
 ### Security
 
-- **A sandbox's Docker can no longer stop the web service with a malformed answer.** Whoever has root in a sandbox decides what its Docker answers, and some answers ended the web service's process, or kept it from reading the other sandboxes' app access, for everyone on the server. Such an answer is now an error for that sandbox only.
+- **A sandbox's Docker can no longer stop the web service with a malformed answer.** Whoever has root in a sandbox decides what its Docker answers, and some answers ended the web service's process, or kept it from reading the other sandboxes' app access, for everyone on the server. Such an answer is now an error for that sandbox only. A log view follows at most 200 containers at once, and says when there are more.
 
 ## [0.25.0] - 2026-12-22
 
