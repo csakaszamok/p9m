@@ -29,7 +29,7 @@ jobs:
   measure:
     name: ${{ matrix.job }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -117,7 +117,7 @@ jobs:
           docker info --format '{{json .Runtimes}}' | jq -e 'has("kata")'
 
       - name: The trial
-        timeout-minutes: 18
+        timeout-minutes: 32
         env:
           JOB: ${{ matrix.job }}
           # Other versions of compose, in one job: the first with volume.subpath is looked for between them

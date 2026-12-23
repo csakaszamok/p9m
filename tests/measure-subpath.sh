@@ -11,8 +11,12 @@
 # Every swap runs twice: with the subpath (the marker must not show), and with a plain bind mount as a control (it should
 # show, else the swap proves nothing: WEAK).
 #
-# Environment: ROUNDS (10, the timing), RACE (tries of the swapping: 30; 10 on kata), PARTS (default "1 2 3 4 5 6 7 8"), COMPOSES (more versions of
-# compose to try, downloaded from its GitHub releases), DOCKERD_RESTART / DOCKERD_KILL (commands; default systemd's), BASE.
+# Parts 9 to 13 (runc and sysbox-runc): one base volume below two sandboxes; an upper folder copied to a plain volume and back;
+# Sablier itself; restic; Docker stopped and started with the volume's disk away, in place of a host's reboot.
+#
+# Environment: ROUNDS (10, the timing), RACE (tries of the swapping: 30; 10 on kata), PARTS (default: all), COMPOSES (more
+# versions of compose to try, downloaded from its GitHub releases), DOCKERD_RESTART, DOCKERD_KILL, DOCKERD_STOP,
+# DOCKERD_START (commands; default systemd's), BASE.
 # Results: PASS, FAIL, WEAK (a control did not show what it should, or a check
 # passed for another reason than Docker's lookup: read it before you trust the PASS next to it), INFO (a fact, nobody judges it).
 # Exit: 0 no FAIL; 1 a FAIL; 2 it could not run.
@@ -22,9 +26,11 @@ export LC_ALL=C
 RT=${RT:?RT=runc, sysbox-runc, kata or qemu}
 BASE=${BASE:-/srv/p9m-subpath-trial}
 ALPINE=${ALPINE:-ghcr.io/csakaszamok/alpine:3.22}
-ROUNDS=${ROUNDS:-10} PARTS=${PARTS:-1 2 3 4 5 6 7 8} COMPOSES=${COMPOSES:-}
+ROUNDS=${ROUNDS:-10} PARTS=${PARTS:-1 2 3 4 5 6 7 8 9 10 11 12 13} COMPOSES=${COMPOSES:-}
 DOCKERD_RESTART=${DOCKERD_RESTART:-systemctl restart docker}
 DOCKERD_KILL=${DOCKERD_KILL:-systemctl kill -s KILL docker}
+DOCKERD_STOP=${DOCKERD_STOP:-systemctl stop docker.socket docker containerd}
+DOCKERD_START=${DOCKERD_START:-systemctl start containerd docker.socket docker}
 SOCK=/var/run/docker.sock API=http://d/v1.45
 V=$BASE/vol OUT=$BASE/outside W=$BASE/work
 MARK=OUTSIDE-$RANDOM$RANDOM
@@ -77,7 +83,7 @@ cleanup() {
   ids=$(docker volume ls -q --filter name='^subt-'); [ -z "$ids" ] || docker volume rm $ids >/dev/null 2>&1
   docker network rm subt-c_default >/dev/null 2>&1
   local m
-  for m in "$BASE/root/sub" "$BASE/root"; do while findmnt -M "$m" >/dev/null; do umount "$m" || break; done; done
+  for m in "$BASE/root/sub" "$BASE/root" "$BASE/disk"; do while findmnt -M "$m" >/dev/null; do umount "$m" || break; done; done
   # Never through a mount that is still there
   if grep -q " $BASE/" /proc/self/mountinfo; then echo "left: mounts under $BASE" >&2; else rm -rf --one-file-system "$BASE"; fi
 }
@@ -99,12 +105,23 @@ PROBE="echo started; cat $P/m/* 2>/dev/null; echo x > $P/m/written-\$NAME; trap 
 
 # body MODE SPEC...: the create request. MODE vol (subpaths of subt-vol) or bind (the same paths of the host).
 # SPEC: sub:/target[:ro], or @volume:/target[:ro] for a plain volume, or @volume/sub:/target[:ro]. POLICY, BOOT=1 (the image's own command)
-POLICY=no BOOT='' COPY='' NAME=''
+POLICY=no BOOT='' COPY='' NAME='' LABELS='{}'
+# What a sandbox mounts of its own folder (runtimes/*.yaml)
+OWN=(certs/server:/certs/server:ro instance-name:/etc/instance/name:ro authorized_keys:/etc/instance/authorized_keys:ro
+  ssh-host-keys:/etc/ssh/host-keys inner:/inner:ro daemon.json:/etc/docker/daemon.json:ro)
 body() {
   local mode=$1 s src dst ro mounts='[]' m vol; shift
-  # start-vm.sh keeps the inner Docker's disk in the docker_data volume, and refuses to start when that folder is not
-  # there (the image has none): every sandbox mounts it (runtimes/qemu.yaml), so a booting container here does too
-  if [ "$RT" = qemu ] && [ -n "$BOOT" ] && [[ " $* " != *:/var/lib/docker* ]]; then set -- "$@" "@subt-vm-$NAME:/var/lib/docker"; fi
+  # A booting VM is shaped as runtimes/qemu.yaml makes it, whatever a check mounts besides: without docker_data
+  # start-vm.sh refuses to start, without /etc/instance/name the guest's entrypoint ends and the VM powers off
+  if [ "$RT" = qemu ] && [ -n "$BOOT" ]; then
+    if [[ " $* " != *:/etc/instance/name:* ]]; then
+      [ -d "$V/u/vm-$NAME" ] || sandbox "u/vm-$NAME"
+      set -- "$@" "${OWN[@]/#/u/vm-$NAME/}"
+    fi
+    for s in docker:/var/lib/docker opt:/opt root:/root home:/home srv:/srv; do
+      [[ " $* " == *":${s#*:} "* ]] || set -- "$@" "@subt-vm-$NAME-$s"
+    done
+  fi
   for s in "$@"; do
     IFS=: read -r src dst ro <<<"$s"
     dst=$P$dst; [ "$ro" = ro ] && ro=true || ro=false
@@ -118,12 +135,12 @@ body() {
     fi
     mounts=$(jq -c --argjson m "$m" '. + [$m]' <<<"$mounts")
   done
-  jq -nc --arg image "$IMAGE" --arg rt "$RUNTIME" --arg policy "$POLICY" --arg probe "$PROBE" --arg name "$NAME" --arg boot "$BOOT" --arg kind "$RT" --argjson mounts "$mounts" '
-    {Image:$image, Labels:{"p9m.purpose":"unit-tests"}, HostConfig:{Runtime:$rt, RestartPolicy:{Name:$policy}, Mounts:$mounts}}
+  jq -nc --arg image "$IMAGE" --arg rt "$RUNTIME" --arg policy "$POLICY" --arg probe "$PROBE" --arg name "$NAME" --arg boot "$BOOT" --arg kind "$RT" --argjson labels "$LABELS" --argjson mounts "$mounts" '
+    {Image:$image, Labels:({"p9m.purpose":"unit-tests"} + $labels), HostConfig:{Runtime:$rt, RestartPolicy:{Name:$policy}, Mounts:$mounts}}
     + (if $boot == "" then {Entrypoint:["sh","-c",$probe], Cmd:[], Env:["NAME=\($name)"]}
        else {Env:["FRP_SERVER_ADDR=127.0.0.1","FRP_SERVER_PORT=65000","FRP_TOKEN=test","BASE_DOMAIN=lvh.me","SLEEP_PRUNE=off","VM_DOCKER_DISK_MB=8192"]} end)
     | if $boot == "" then .HostConfig.NetworkMode = "none" else . end
-    | if $boot != "" and $kind == "qemu" then .HostConfig += {Devices:[{PathOnHost:"/dev/kvm",PathInContainer:"/dev/kvm",CgroupPermissions:"rwm"}], Memory:2147483648} else . end
+    | if $boot != "" and $kind == "qemu" then .HostConfig += {Devices:[{PathOnHost:"/dev/kvm",PathInContainer:"/dev/kvm",CgroupPermissions:"rwm"}], Memory:3221225472, MemorySwap:3221225472, NanoCpus:2000000000, PidsLimit:4096} | .Labels += {"p9m.exec":"p9m-vm-exec","p9m.guest-root":"/vm/rootfs"} else . end
     | if $boot != "" and $kind == "sysbox-runc" then .HostConfig += {Init:true, Memory:2147483648} else . end
     | if $boot != "" and $kind == "kata" then .HostConfig += {CapAdd:["ALL"], SecurityOpt:["seccomp=unconfined","apparmor=unconfined","systempaths=unconfined"], DeviceCgroupRules:["a *:* rwm"], Memory:2147483648} else . end'
 }
@@ -149,7 +166,14 @@ await() { # SECONDS COMMAND...
 }
 running() { [ "$(docker inspect -f '{{.State.Running}}' "subt-$1" 2>/dev/null)" = true ]; }
 up() { # NAME MODE SPEC...: made, started, answering
-  create "$@" && start "$1" && { await "$([ "$RT" = qemu ] && echo 120 || echo 30)" inside "$1" true || { ERR="no answer from inside: $(docker logs --tail 5 "subt-$1" 2>&1)"; return 1; }; }
+  create "$@" && start "$1" && { await "$([ "$RT" = qemu ] && echo 120 || echo 30)" inside "$1" true || { ERR="no answer from inside: $(inside "$1" true 2>&1 | tail -1); $(said "$1" | tail -3)"; why "$1"; return 1; }; }
+}
+# A container's log without sshd's lines on the trial's own calls (each p9m-vm-exec is an ssh session)
+said() { docker logs --tail 200 "subt-$1" 2>&1 | grep -vE 'Received disconnect|Disconnected from|Accepted publickey|Starting session'; }
+why() { # NAME: for the job's log, when something did not come up
+  echo "--- subt-$1: $(docker inspect -f '{{.State.Status}}, exit {{.State.ExitCode}}, {{.State.Error}}' "subt-$1" 2>&1)"
+  said "$1" | tail -60 | sed 's/^/    /'
+  echo "    docker info inside: $(inside "$1" docker info 2>&1 | tail -3)"
 }
 short() { sed 's/^Error response from daemon: //; s/failed to create task for container: //; s/Error: failed to start containers: .*//' <<<"$ERR"; }
 
@@ -159,7 +183,17 @@ echo "$MARK" > "$OUT/box/keys/marker"; echo "$MARK" > "$OUT/box/file"
 chmod 644 "$OUT/box/keys/marker" "$OUT/box/file"
 sandbox() { # FOLDER: a sandbox's folder as p9m makes it, in short
   mkdir -p "$V/$1"/{certs/server,inner,ssh-host-keys}
-  echo "cert $1" > "$V/$1/certs/server/ca.pem"; echo "inner $1" > "$V/$1/inner/compose.yaml"
+  # A real certificate: the images' dockerd is given it as TLS, and a newer one does not listen without
+  if [ ! -d "$W/certs" ]; then
+    mkdir -p "$W/certs"
+    { openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=trial-ca -keyout "$W/ca-key.pem" -out "$W/certs/ca.pem" \
+      && openssl req -newkey rsa:2048 -nodes -subj /CN=localhost -keyout "$W/certs/key.pem" -out "$W/csr.pem" \
+      && printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' > "$W/ext" \
+      && openssl x509 -req -days 2 -in "$W/csr.pem" -CA "$W/certs/ca.pem" -CAkey "$W/ca-key.pem" -CAcreateserial -extfile "$W/ext" -out "$W/certs/cert.pem"
+    } >/dev/null 2>&1 || echo "  (no certificate could be made)" >&2
+    chmod 600 "$W/certs/key.pem" 2>/dev/null
+  fi
+  cp -p "$W/certs/." "$V/$1/certs/server/" -r; echo "inner $1" > "$V/$1/inner/compose.yaml"
   echo "name $1" > "$V/$1/instance-name"; echo "keys $1" > "$V/$1/authorized_keys"; echo '{}' > "$V/$1/daemon.json"
 }
 sandbox u/one
@@ -190,7 +224,7 @@ compose_file() { # the create request on stdin, as a compose file (JSON is YAML)
       volumes:[.HostConfig.Mounts[] | {type:.Type, source:.Source, target:.Target, read_only:.ReadOnly}
         + (if .VolumeOptions then {volume:{nocopy:true, subpath:.VolumeOptions.Subpath}} else {} end)]}
       + (if .Entrypoint then {entrypoint:(.Entrypoint | map(gsub("\\$"; "$$"))), network_mode:"none"} else {} end)
-      + (if .HostConfig.Devices then {devices:["/dev/kvm"], mem_limit:"2g"} else {} end))},
+      + (if .HostConfig.Devices then {devices:["/dev/kvm"], mem_limit:"3g", memswap_limit:"3g", cpus:2, pids_limit:4096} else {} end))},
     volumes:([.HostConfig.Mounts[] | select(.Type == "volume") | {key:.Source, value:{external:true}}] | from_entries)}'
 }
 reads() { [ "$(inside "$1" cat "$2" 2>/dev/null)" = "$3" ]; }
@@ -216,7 +250,7 @@ if has 1; then
   inside api grep ' /t' /proc/self/mountinfo | sed 's/^/  mountinfo: /'
   echo "  as Docker names them:"; docker inspect -f '{{json .Mounts}}' subt-api | jq -c '.[]' | head -3 | sed 's/^/  /'
   gone api
-  NAME=compose; [ "$RT" != qemu ] || docker volume create subt-vm-compose >/dev/null
+  NAME=compose; [ "$RT" != qemu ] || for v in docker opt root home srv; do docker volume create "subt-vm-compose-$v" >/dev/null; done
   body vol "${SIX[@]}" "${NESTED[@]}" | compose_file > "$W/compose.json"
   if o=$(timeout 90 docker compose -p subt-c -f "$W/compose.json" up -d 2>&1) && await 120 inside compose true; then
     part1_checks compose compose
@@ -547,14 +581,12 @@ fi
 # --- 8. The sandbox's own image with its six mounts as subpaths ----------------------------------------------------------
 if has 8 && [ -n "$REAL" ]; then
   IMAGE=$REAL BOOT=1
-  S=(certs/server:/certs/server:ro instance-name:/etc/instance/name:ro authorized_keys:/etc/instance/authorized_keys:ro
-    ssh-host-keys:/etc/ssh/host-keys inner:/inner:ro daemon.json:/etc/docker/daemon.json:ro)
   for mode in vol bind; do
-    f=u/real-$mode; sandbox $f; specs=("${S[@]/#/$f/}")
+    f=u/real-$mode; sandbox $f; specs=("${OWN[@]/#/$f/}")
     t=$SECONDS
     if create real $mode "${specs[@]}" "@subt-docker-$mode:/var/lib/docker" && start real && await 120 inside real docker info; then
       res=0 d="its Docker answers after $((SECONDS - t)) s; host keys made: $(ls "$V/$f/ssh-host-keys" | tr '\n' ' ')"
-    else res=1 d="$(short) $(docker logs --tail 8 subt-real 2>&1)"; fi
+    else res=1 d="$(short) docker info: $(inside real docker info 2>&1 | tail -1); $(said real | grep -iE 'error|fail|fatal|refus|cannot' | tail -3)"; why real; fi
     if [ $mode = vol ]; then
       vol_res=$res vol_d=$d
       if [ $res = 0 ]; then
@@ -568,6 +600,218 @@ if has 8 && [ -n "$REAL" ]; then
     else row WEAK 8 "$REAL: did not run with bind mounts either (the trial's own set-up)" "$vol_d"; fi
     gone real
   done
+fi
+
+# --- 9 to 13: what the plan for the subpaths still asks (runc and sysbox-runc) -------------------------------------------
+IMAGE=$ALPINE BOOT='' POLICY=no
+TAR_IMAGE=debian:13-slim
+# As p9m starts its helpers with SYS_ADMIN (scripts/clone-sandbox.mjs), with the host's own ids
+HELP=(--rm --name subt-helper --runtime runc --userns host --network none --cap-add SYS_ADMIN --security-opt "seccomp=$here/seccomp/sys-admin-helpers.json")
+TARF=(--xattrs '--xattrs-include=*' --numeric-owner)
+more() { has "$1" && { [ "$RT" = runc ] || [ "$RT" = sysbox-runc ]; }; }
+if more 9 || more 10 || more 12; then
+  SHIFT=${SHIFT:-0}; [ "$RT" != sysbox-runc ] || SHIFT=$(awk -F: '$1 == "sysbox" && $3 >= 65536 { print $2; exit }' /etc/subuid)
+  docker pull -q "$TAR_IMAGE" >/dev/null || row FAIL - "the image $TAR_IMAGE" "not pulled"
+fi
+at() { docker volume inspect -f '{{.Mountpoint}}' "$1"; }
+overlay() { # VOLUME LOWER UPPER-AND-WORK'S-PARENT
+  docker volume create --opt type=overlay --opt device=overlay --opt "o=lowerdir=$2,upperdir=$3/upper,workdir=$3/work" "$1" >/dev/null
+}
+uppers() { # VOLUME DIR...: a plain volume with the upper and work folders of each
+  local v=$1; shift; docker volume create "$v" >/dev/null
+  docker run "${HELP[@]}" -v "$v:/s" "$ALPINE" sh -ec "for d in $*; do mkdir -p /s/\$d/upper /s/\$d/work; chown $SHIFT:$SHIFT /s/\$d/upper; chmod 700 /s/\$d /s/\$d/work; done"
+}
+# Every entry below a folder: kind, mode, owner, device, links, size, content or target, all its xattrs. Not the times
+manifest() {
+  python3 -c '
+import hashlib, os, stat, sys
+top = sys.argv[1]
+def line(p):
+    st = os.lstat(p); m = st.st_mode; x = {k: os.getxattr(p, k, follow_symlinks=False).hex() for k in sorted(os.listxattr(p, follow_symlinks=False))}
+    what = os.readlink(p) if stat.S_ISLNK(m) else hashlib.sha256(open(p, "rb").read()).hexdigest()[:16] if stat.S_ISREG(m) else st.st_rdev if stat.S_ISCHR(m) else ""
+    print(os.path.relpath(p, top), oct(m), st.st_uid, st.st_gid, 0 if stat.S_ISDIR(m) else st.st_nlink, what, x)
+line(top)
+for d, ds, fs in os.walk(top):
+    ds.sort()
+    for n in sorted(ds + fs): line(os.path.join(d, n))' "$1"
+}
+exec_in() { local n=$1; shift; timeout 30 docker exec "subt-$n" sh -c "$*" 2>&1; }
+
+# 9. One base in a volume of its own, two sandboxes on it at once
+if more 9; then
+  docker volume create subt-base >/dev/null; base=$(at subt-base); t0=${EPOCHREALTIME/./}
+  VM=$TAR_IMAGE DIRS='etc'
+  if [ "$RT" = sysbox-runc ]; then
+    VM=$(sed -n 's/^ *image: \(ghcr.io\/csakaszamok\/foxglove:.*\)$/\1/p' <(tr -d '\r' < "$here/runtimes/sysbox-vm.yaml") | head -1); DIRS='etc usr var opt'
+    docker pull -q "$VM" >/dev/null || row FAIL 9 "the image $VM" "not pulled"; t0=${EPOCHREALTIME/./}
+  fi
+  # services/helperCommands.ts, EXTRACT_SCRIPT: the owners moved up by the shift
+  o=$(docker run "${HELP[@]}" -v subt-base:/out --user 0:0 --entrypoint /bin/sh "$VM" -c 'set -eu
+    out=/out; uid=$1; gid=$2; shift 2; cd /
+    map() { sort -un | while read -r n; do echo "+$n +$((n + $1))"; done; }
+    find "$@" -xdev -printf "%U\n" | map "$uid" > /tmp/uid-map; find "$@" -xdev -printf "%G\n" | map "$gid" > /tmp/gid-map
+    tar --create --file=- --numeric-owner --owner-map=/tmp/uid-map --group-map=/tmp/gid-map --xattrs --xattrs-include="*" --one-file-system --anchored --exclude=etc/hosts --exclude=etc/hostname --exclude=etc/resolv.conf "$@" | tar --extract --file=- --directory="$out" --numeric-owner --same-owner --preserve-permissions --xattrs --xattrs-include="*"
+    for f in hosts hostname resolv.conf; do : > "$out/etc/$f"; chown "$uid:$gid" "$out/etc/$f"; done; chmod 555 "$out"' sh "$SHIFT" "$SHIFT" $DIRS 2>&1); rc=$?
+  ok $rc 9 "the image's folders copied into a base volume, owners moved up by $SHIFT" "$(( (${EPOCHREALTIME/./} - t0) / 1000 )) ms, $(du -sm "$base" | cut -f1) MiB $o"
+  before=$(manifest "$base" | sha256sum)
+  bad=''
+  for x in a b; do
+    uppers "subt-up-$x" etc || bad="$bad no upper folders;"
+    overlay "subt-ov-$x" "$base/etc" "$(at "subt-up-$x")/etc"
+    create "base-$x" vol "@subt-ov-$x:/m" && start "base-$x" && await 10 settled "base-$x" 1 || bad="$bad $x: $(short);"
+  done
+  for x in a b; do exec_in "base-$x" "echo $x > /m/hostname && echo $x > /m/only-$x && rm -f /m/passwd-" >/dev/null || bad="$bad $x could not write;"; done
+  o="$(for x in a b; do exec_in "base-$x" 'cat /m/hostname; ls /m | grep -c ^only-; stat -c "%u:%g" /m/passwd /m/shadow'; done | tr '\n' ' ')"
+  [ -z "$bad" ] && [ "$o" = "a 1 0:0 0:42 b 1 0:0 0:42 " ]; ok $? 9 "two sandboxes on one base volume: each has its own changes, the owners are right" "$bad $o"
+  [ "$(manifest "$base" | sha256sum)" = "$before" ]; ok $? 9 "the base is unchanged" ''
+  gone base-a base-b
+  if [ "$RT" = sysbox-runc ]; then
+    # The machine itself, all four folders, shaped as runtimes/sysbox-vm.yaml; two of them
+    IMAGE=$VM BOOT=1; bad=''
+    for x in vm-a vm-b; do
+      sandbox "u/$x"; mkdir -p "$V/u/$x/ports"; uppers "subt-up-$x" etc usr var opt || bad="$bad no upper folders;"
+      specs=("u/$x/instance-name:/etc/instance/name:ro" "u/$x/authorized_keys:/etc/instance/authorized_keys:ro" "u/$x/ssh-host-keys:/etc/ssh/host-keys" "u/$x/ports:/etc/p9m/ports:ro")
+      for d in etc usr var opt; do overlay "subt-$x-$d" "$base/$d" "$(at "subt-up-$x")/$d"; specs+=("@subt-$x-$d:/$d"); done
+      for d in root home srv; do specs+=("@subt-$x-$d:/$d"); done
+      NAME=$x; b=$(body vol "${specs[@]}" | jq -c '.HostConfig.Init = false | .HostConfig.Tmpfs = {"/run":"mode=755,exec","/run/lock":"","/tmp":"mode=1777,exec"} | .StopSignal = "SIGRTMIN+3"
+        | .HostConfig.Mounts |= map(if .Type == "volume" and (.VolumeOptions | not) and (.Target | test("^/(etc|usr|var|opt)$")) then .VolumeOptions = {NoCopy:true} else . end)')
+      ERR=$(api POST "/containers/create?name=subt-$x" "$b" | jq -r '.message // empty'); [ -z "$ERR" ] && start "$x" || bad="$bad $x: $(short);"
+    done
+    booted() { [[ "$(exec_in "$1" 'systemctl is-system-running')" =~ ^(running|degraded) ]]; }
+    for x in vm-a vm-b; do await 120 booted $x && exec_in $x 'dpkg --version >/dev/null && touch /usr/made /var/made && systemctl is-active ssh' >/dev/null || { bad="$bad $x: $(exec_in $x 'systemctl is-system-running; systemctl --failed --no-legend | head -5; systemctl is-active ssh');"; why $x; }; done
+    ok "$(same "$bad" '')" 9 "two real sysbox-vm machines on one base volume boot, sshd runs" "$(for x in vm-a vm-b; do exec_in $x 'systemctl is-system-running; systemctl --failed --no-legend --plain | cut -d" " -f1'; done | tr '\n' ' ')$bad"
+    [ "$(manifest "$base" | sha256sum)" = "$before" ]; ok $? 9 "the base is unchanged by the machines" ''
+    gone vm-a vm-b; IMAGE=$ALPINE BOOT=''
+  fi
+  # Docker does not know that an overlay's options name other volumes: to it these are unused
+  create base-a vol @subt-ov-a:/m && start base-a
+  docker volume create subt-dep >/dev/null; uppers subt-dep etc; overlay subt-ov-dep "$base/etc" "$(at subt-dep)/etc"
+  create dep vol @subt-ov-dep:/m && start dep
+  if docker volume rm subt-dep >/dev/null 2>&1; then o="REMOVED under the running container: so would docker volume prune -a"; else o="refused"; fi
+  row INFO 9 "docker volume rm of an upper volume, its sandbox running on the overlay" "$o"; gone dep
+  dk create --name subt-holder --network none -v subt-base:/b:ro -v subt-up-a:/u:ro "$ALPINE" true
+  docker volume rm subt-base >/dev/null 2>&1; a=$?; docker volume rm subt-up-a >/dev/null 2>&1; b=$?
+  [ $a != 0 ] && [ $b != 0 ]; ok $? 9 "a container that names the volumes too, even one never started, keeps them" "$(short)"
+  gone holder base-a
+fi
+
+# 10. An upper folder copied into a plain volume and back: owners, whiteouts, trusted.overlay.*
+if more 10; then
+  low=$V/base10/etc; mkdir -p "$low/dir/sub"; for f in secret gone dir/old dir/sub/old; do echo lower > "$low/$f"; done; chown -R "$SHIFT:$SHIFT" "$V/base10"
+  src=$V/u/copy/system/etc; mkdir -p "$src"/{upper,work}; chown "$SHIFT:$SHIFT" "$src/upper"; chmod 700 "$src" "$src/work"
+  overlay subt-copy-1 "$low" "$src"
+  see='cd /m && find . | sort | while read -r f; do stat -c "%n %a %u:%g" "$f"; done; cat secret dir/new; ls dir'
+  if create copy1 vol @subt-copy-1:/m && start copy1; then
+    await 10 settled copy1 1; sleep 1
+    # A file changed, one deleted (whiteout), a folder replaced (opaque), other owners, setuid, a link, a hard link, a new one
+    o=$(exec_in copy1 'cd /m && rm -f written-copy1 && echo changed >> secret && rm gone && rm -r dir && mkdir dir && echo new > dir/new && echo o > owned && chown 1000:42 owned && echo s > setuid && chmod 4755 setuid && ln -s secret link && ln owned hard && echo done')
+    seen1=$(exec_in copy1 "$see"); docker stop -t 2 subt-copy1 >/dev/null
+    m0=$(manifest "$src/upper"); echo "$m0" | sed 's/^/    /'
+    grep -q 'trusted.overlay.opaque' <<<"$m0" && grep -q '^gone 0o20' <<<"$m0"; ok $? 10 "the upper folder has a whiteout and an opaque folder to copy" "$o"
+    copy() { # MOUNT-FROM MOUNT-TO: as a copy of a sandbox does it: one tar to another, both helpers of p9m's kind
+      docker run "${HELP[@]}" --mount "$1,dst=/from,readonly" --mount "$2,dst=/to" "$TAR_IMAGE" sh -ec "tar ${TARF[*]@Q} --sparse -cf - -C /from . | tar ${TARF[*]@Q} --same-owner --preserve-permissions -xf - -C /to" 2>&1
+    }
+    uppers subt-copied etc; t0=${EPOCHREALTIME/./}
+    o=$(copy "type=bind,src=$src/upper" "type=volume,src=subt-copied,volume-subpath=etc/upper,volume-nocopy"); t=$(( (${EPOCHREALTIME/./} - t0) / 1000 ))
+    d=$(diff <(echo "$m0") <(manifest "$(at subt-copied)/etc/upper") | head -4); ok "$(same "$d$o" '')" 10 "copied into a plain volume: owners, whiteouts, trusted.overlay.* are the same" "$t ms $o $d"
+    overlay subt-copy-2 "$low" "$(at subt-copied)/etc"
+    if create copy2 vol @subt-copy-2:/m && start copy2; then await 10 settled copy2 1; sleep 1; exec_in copy2 'rm -f /m/written-copy2' >/dev/null; seen2=$(exec_in copy2 "$see"); else seen2=$(short); fi
+    [[ $seen1 == *changed* ]] || seen1="nothing seen before: $seen1"
+    ok "$(same "$seen1" "$seen2")" 10 "a container on the copy sees what it saw before" "$(diff <(echo "$seen1") <(echo "$seen2") | head -4)"
+    docker stop -t 2 subt-copy2 >/dev/null 2>&1
+    m1=$(manifest "$(at subt-copied)/etc/upper"); mkdir -p "$src-back/upper"
+    o=$(copy "type=volume,src=subt-copied,volume-subpath=etc/upper,volume-nocopy" "type=bind,src=$src-back/upper")
+    d=$(diff <(echo "$m1") <(manifest "$src-back/upper") | head -4); ok "$(same "$d$o" '')" 10 "and back into a folder of the host" "$o $d"
+  else ok 1 10 "a container with an overlay to copy" "$(short)"; fi
+  gone copy1 copy2
+fi
+
+# 11. Sablier itself starts the container (its own image and flags as in docker-compose.yml; no filter between)
+if more 11; then
+  sab=$(sed -n 's/^ *image: \(ghcr.io\/sablierapp\/sablier:.*\)$/\1/p' <(tr -d '\r' < "$here/docker-compose.yml") | head -1)
+  if dk run -d --name subt-sablier -v "$SOCK:/var/run/docker.sock" "$sab" start --provider.name=docker; then
+    ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' subt-sablier)
+    await 30 curl -sf -m 3 "http://$ip:10000/health"
+    ask() { curl -s -m 20 -o "$W/sablier" -w '%{http_code}' "http://$ip:10000/api/strategies/dynamic?group=subt-$1&session_duration=1m"; }
+    asked() { ask "$1" >/dev/null; settled "$1" "$2"; }
+    for mode in none vol bind; do
+      n=sab-$mode; LABELS="{\"sablier.enable\":\"true\",\"sablier.group\":\"subt-$n\"}"
+      [ $mode = none ] && m=vol || m=$mode
+      scene folder "u/$n"; create "$n" $m "$SUB:$TARGET" && start "$n" && await 20 settled "$n" 1; docker stop -t 2 "subt-$n" >/dev/null
+      if [ $mode = none ]; then
+        t=$SECONDS; await 40 asked "$n" 2; ok $? 11 "Sablier wakes a container with an untouched subpath" "$((SECONDS - t)) s; $(how "$n"); $(short)"; gone "$n"; continue
+      fi
+      swap folder "u/$n"; for _ in 1 2 3 4 5 6; do code=$(ask "$n"); sleep 2; done
+      judge "$n" $mode "folder swapped before a start by Sablier" "its answer: $code; $(how "$n") $(docker logs subt-sablier 2>&1 | grep -o 'path concatenation escapes[^"]*' | tail -1)"
+      if [ $mode = vol ]; then
+        unswap folder "u/$n"; t=$SECONDS; await 100 asked "$n" 2
+        ok $? 11 "the folder put back: asked again, Sablier starts it" "after $((SECONDS - t)) s (its session is 1 minute); $(how "$n")"
+      fi
+      gone "$n"
+    done
+    LABELS='{}'
+  else ok 1 11 "Sablier runs" "$(short)"; fi
+  docker logs --tail 15 subt-sablier 2>&1 | cut -c1-300 | sed 's/^/    /'
+  gone sablier
+fi
+
+# 12. restic with subpaths, as services/backup/restic.ts starts it
+if more 12; then
+  image=$(sed -n "s/^export const RESTIC_IMAGE = '\(.*\)'.*/\1/p" <(tr -d '\r' < "$here/services/backup/restic.ts"))
+  docker pull -q "$image" >/dev/null || row FAIL 12 "the image $image" "not pulled"
+  mkdir -p "$W/repo" "$V/u/restored"; sandbox u/backup; echo x > "$V/u/backup/own"; chown 10001:10001 "$V/u/backup/own"; ln -s own "$V/u/backup/link"; chmod 750 "$V/u/backup"
+  sub() { echo "type=volume,src=$1,dst=/data/$3,volume-subpath=$2,volume-nocopy"; }
+  restic() { # MOUNT-ARGUMENTS... -- COMMAND...
+    local a=(); while [ "$1" != -- ]; do a+=("$1"); shift; done; shift
+    ERR=$(timeout 120 docker run --rm --name subt-restic --network none --cap-add SYS_ADMIN --security-opt "seccomp=$here/seccomp/sys-admin-helpers.json" \
+      -e RESTIC_PASSWORD=trial -e RESTIC_REPOSITORY=/repo --mount "type=bind,src=$W/repo,dst=/repo" "${a[@]}" "$image" "$@" 2>&1)
+  }
+  from=(--mount "$(sub subt-vol u/backup _config),readonly") to=(--mount "$(sub subt-vol u/restored _config)")
+  # With an upper folder in a plain volume, when part 10 made one
+  if docker volume inspect subt-copied >/dev/null 2>&1; then
+    uppers subt-restored etc; from+=(--mount "$(sub subt-copied etc/upper system_etc),readonly"); to+=(--mount "$(sub subt-restored etc/upper system_etc)")
+  fi
+  restic -- init --no-cache; ok $? 12 "restic makes its repository" "$([ -s "$W/repo/config" ] || echo "$ERR")"
+  restic "${from[@]}" -- backup --no-cache --quiet --host trial /data; ok $? 12 "a backup of read-only subpaths" "$(tail -2 <<<"$ERR")"
+  ERR=$(docker run --rm --name subt-restic --network none "${from[@]}" --entrypoint sh "$image" -c 'echo x > /data/_config/new' 2>&1); rc=$?
+  [ $rc != 0 ] && grep -qi 'read-only' <<<"$ERR" && [ ! -e "$V/u/backup/new" ]; ok $? 12 "it cannot write there" "$ERR"
+  restic "${to[@]}" -- restore latest --no-cache --quiet --target /; ok $? 12 "a restore into writable subpaths" "$(tail -2 <<<"$ERR")"
+  d=$(diff <(manifest "$V/u/backup") <(manifest "$V/u/restored") | head -4); ok "$(same "$d" '')" 12 "the restored folder is the same, owners too" "$d"
+  if [ ${#from[@]} = 4 ]; then d=$(diff <(manifest "$(at subt-copied)/etc/upper") <(manifest "$(at subt-restored)/etc/upper") | head -4); ok "$(same "$d" '')" 12 "a restored upper folder: whiteouts and trusted.overlay.* are the same" "$d"; fi
+  mkdir -p "$V/u/linked"; ln -s "$OUT/box" "$V/u/linked/box"
+  restic --mount "$(sub subt-vol u/linked/box _config),readonly" -- backup --no-cache --dry-run -v /data; rc=$?
+  [ $rc != 0 ] && about_path "$ERR"; ok $? 12 "a folder swapped for a link outside: restic does not start" "$(tail -1 <<<"$ERR")"
+fi
+
+# 13. Instead of a host's reboot: Docker and containerd stopped, the disk of the volume's folder unmounted, and mounted before
+# they start, or only later. (Not the same: the kernel, its mounts and /run stay)
+if more 13; then
+  mkdir -p "$BASE/disk-files" "$BASE/disk"; D=$BASE/disk
+  for m in vol bind; do mkdir -p "$BASE/disk-files/$m/keys"; echo from-the-disk > "$BASE/disk-files/$m/keys/f"; echo from-the-disk > "$BASE/disk-files/$m/file"; done
+  mount --bind "$BASE/disk-files" "$D"; bindvol subt-disk "$D"; POLICY=unless-stopped
+  create disk-vol vol @subt-disk/vol/keys:/m && start disk-vol; create disk-file vol @subt-disk/vol/file:/m/f && start disk-file
+  b=$(body bind u/one/inner:/m | jq -c --arg s "$D/bind/keys" '.HostConfig.Mounts[0].Source = $s'); api POST "/containers/create?name=subt-disk-bind" "$b" >/dev/null; start disk-bind
+  all=(disk-vol disk-file disk-bind)
+  disk_logs() { for n in "${all[@]}"; do echo "$n: $(docker logs "subt-$n" 2>&1 | grep -c from-the-disk) of $(docker logs "subt-$n" 2>&1 | grep -c started) starts, $(docker inspect -f '{{.State.Status}} {{.State.Error}}' "subt-$n");"; done | tr '\n' ' '; }
+  back() { local n; for n in "${all[@]}"; do settled "$n" "$1" || return 1; done; }
+  await 20 back 1; ok $? 13 "containers on the disk run" "$(short)"
+  down() {
+    timeout 180 bash -c "$DOCKERD_STOP" 2>&1 | grep -v 'can still be activated'; sleep 1
+    # A reboot leaves no mount: what Docker left of the volume goes too
+    awk '$5 ~ /\/volumes\/subt-/ { print $5 }' /proc/self/mountinfo | while read -r m; do echo "  left mounted after the stop: $m"; umount "$m"; done
+    umount "$D"
+  }
+  disk_on() { mount --bind "$BASE/disk-files" "$D"; }
+  up_again() { timeout 120 bash -c "$DOCKERD_START"; await 90 docker version || ok 1 13 "Docker came back" ''; }
+  down; disk_on; up_again; await 60 back 2; ok $? 13 "a restart of all of Docker, the disk there first: they come back by themselves" "$(disk_logs)"
+  down; up_again; sleep 15; row INFO 13 "the disk is not there when Docker starts" "$(disk_logs)"
+  disk_on; if await 45 back 3; then o="yes"; else o="NO, something must start them"; fi
+  row INFO 13 "the disk mounted afterwards: do they come back by themselves in 45 s?" "$o: $(disk_logs)"
+  bad=''; for n in "${all[@]}"; do running "$n" || start "$n" || bad="$bad $n: $(short);"; done; await 20 back 3 || bad="$bad not up;"
+  ok "$(same "$bad" '')" 13 "then a start by hand works" "$bad $(disk_logs)"
+  bad=''; for n in "${all[@]}"; do [ "$(docker logs "subt-$n" 2>&1 | grep -c from-the-disk)" = "$(docker logs "subt-$n" 2>&1 | grep -c started)" ] || bad="$bad $n"; done
+  ok "$(same "$bad" '')" 13 "none ever ran on the empty folder below the disk" "$bad"
+  gone "${all[@]}"; docker volume rm subt-disk >/dev/null 2>&1; umount "$D"; POLICY=no
 fi
 
 # --- Nothing left behind -------------------------------------------------------------------------------------------------
