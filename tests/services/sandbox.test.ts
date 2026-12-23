@@ -209,6 +209,12 @@ describe('sandbox service', () => {
     // The starter has no Portainer
     expect(result.extras).toEqual({})
     expect(result.tunnel_urls).toEqual(['p9m-u1-inner-http-echo-port5678.my.local'])
+    // Its starter stack runs on its Docker already
+    expect(result).not.toHaveProperty('docker_starting')
+  }, 60000)
+
+  it('without a starter stack the answer says that its Docker is still starting', async () => {
+    expect(await createSandbox('u1e', false, undefined, undefined, 'admin', 'starter')).toMatchObject({ name: 'p9m-u1e', docker_starting: true })
   }, 60000)
 
   it("a name that was another user's: refused before anything is made", async () => {

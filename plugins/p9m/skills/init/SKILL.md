@@ -160,6 +160,9 @@ Run them yourself, with the project's root folder, absolute, put inside the quot
 docker --context <context> compose ls
 ```
 
+A connection refused or reset (`EOF`) right after the sandbox was made: its Docker is still starting; try again
+every 2 seconds, for 30 seconds at most.
+
 A TLS error: never repair or guess at a key; tell the user and stop.
 
 Then:

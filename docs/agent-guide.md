@@ -45,6 +45,8 @@ GET  /sandboxes/p9m-shop        → repeat until "status": "running"
 
 Waking from `exited` takes a few seconds; from `deep_sleep` about 30 seconds. Connecting to the Docker daemon does **not** wake it: while the sandbox sleeps, `docker` fails to connect (connection reset or EOF), so wake it first.
 
+A sandbox just made without a starter stack answers `"docker_starting": true` to its `POST /sandboxes`: its Docker takes connections a few seconds later (a shell works already), so try `docker` again until then.
+
 A request to an app address while the sandbox is not ready returns an HTML **waiting page** ("Sandbox is waking up") with status 200, instead of the real answer: treat it as "not ready yet" and retry after a few seconds.
 
 ## 2. Connect the docker command line

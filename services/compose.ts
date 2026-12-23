@@ -326,7 +326,7 @@ export const innerDockerCmd = (args: string[]): string[] => ['env', '-i', 'PATH=
 type InnerOpts = { exec: SandboxExec; sleep?: (ms: number) => Promise<void> }
 
 /**
- * Runs it, again every half second while the sandbox's dockerd is starting (it answers ~1.5 s after its container
+ * Runs it, again a tenth of a second later while the sandbox's dockerd is starting (it answers ~1.5 s after its container
  * starts, and the container may not be running yet); the result and how many tries it took.
  */
 export async function runInner(name: string, cmd: string[], opts: InnerOpts): Promise<{ code: number; stdout: string; stderr: string; tries: number }> {
@@ -347,7 +347,7 @@ export async function runInner(name: string, cmd: string[], opts: InnerOpts): Pr
     const notYet = r.code !== 0 && (/Cannot connect to the Docker daemon|Is the docker daemon running|failed to connect to the docker API|container (\S+ )?is (not running|restarting)/i.test(r.stderr)
       || (r.code === 255 && !r.stderr.trim()))
     if (!notYet) return { ...r, tries }
-    await sleep(500)
+    await sleep(100)
   }
   throw new Error("Timed out waiting for the sandbox's Docker to accept docker compose")
 }
