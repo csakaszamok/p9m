@@ -5,7 +5,7 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { writeFileAtomic, type ListFile } from '../../../services/atomicWrite'
-import { openFolder } from '../../../services/webUser'
+import { inside, openFolder } from '../../../services/webUser'
 import { LISTS, moveLoginData, takeLists, tryAs } from '../../../services/login/data'
 import { addSshKey, sshKeysOf } from '../../../services/sshKeys'
 import { addCreatedSandbox, createToken, listTokens, resolveToken } from '../../../services/tokens'
@@ -439,6 +439,38 @@ describe.skipIf(process.platform !== 'linux')("a folder that cannot be given to 
     fs.chownSync(to, 10002, 10002)
     expect(asked()).toBe('')
     expect(here(to)).toEqual([])
+    // Cut short: what it wrote goes all the same
+    fs.writeFileSync(path.join(to, '.try'), '', { mode: 0o600 })
+    expect(asked()).toMatch(/denied/i)
+    expect(here(to)).toEqual([])
+  })
+  it('both lists moved long ago: nothing is tried, so a full disk does not stop the start', () => {
+    seed(); move()
+    vi.spyOn(fs, 'fchownSync').mockImplementation(() => {})
+    const tried = vi.fn(() => 'ENOSPC')
+    const mkdir = vi.spyOn(fs, 'mkdirSync')
+    expect(moveLoginData({ from, to, owner: { uid: 4242, gid: 4242 }, log, tried })).toEqual({ moved: [], newer: [] })
+    expect(tried).not.toHaveBeenCalled()
+    expect(mkdir).not.toHaveBeenCalled()
+    // One is still to come
+    fs.renameSync(path.join(to, KEYS), path.join(from, KEYS))
+    expect(() => moveLoginData({ from, to, owner: { uid: 4242, gid: 4242 }, log, tried })).toThrow(/ENOSPC/)
+  })
+  it.each([['ENOSPC', '.try: No space left on device'], ['EDQUOT', '.try: Disk quota exceeded']])('%s: says that there is no room, not that the file system is the wrong one', (code, text) => {
+    seed()
+    vi.spyOn(fs, 'fchownSync').mockImplementation(() => {})
+    // What it wrote stays: the folder that cannot go hides nothing
+    const tried = (dir: number) => { fs.writeFileSync(inside(dir, 'left'), ''); return text }
+    const start = (how: typeof tried) => { try { moveLoginData({ from, to, owner: { uid: 4242, gid: 4242 }, log, tried: how }); return '' } catch (err) { return (err as Error).message } }
+    const real = fs.mkdirSync
+    const said = [start(tried)]
+    vi.spyOn(fs, 'mkdirSync').mockImplementation(((p: string, o: object) => { if (p.startsWith(from)) throw Object.assign(new Error(code), { code }); return real(p, o) }) as never)
+    said.push(start(tried))
+    for (const s of said) {
+      expect(s).toMatch(new RegExp(`no room.*(${code}|${text}).*no list was changed`))
+      expect(s).not.toContain('root_squash')
+    }
+    expect(LISTS.every(f => fs.existsSync(path.join(from, f)))).toBe(true)
   })
 })
 

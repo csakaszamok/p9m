@@ -250,7 +250,7 @@ describe("an admin's limited token is not the admin", () => {
     ['a creator that made none yet', { ...BOSS, creator: [] }],
   ]
   const reachesA = LIMITED.slice(0, 2)
-  const run = (c: Caller, op: OpName, args: unknown) => checked(fakeInner().inner, deps()).call(c, op as never, args as never)
+  const run = (c: Caller, op: OpName, args: unknown, own = false) => checked(fakeInner().inner, deps(own ? { ownerOf: () => BOSS.sub } : {})).call(c, op as never, args as never)
 
   it.each(LIMITED)("%s: none of the admin's operations", async (_, c) => {
     for (const op of (Object.keys(ACCESS) as OpName[]).filter(o => ACCESS[o] === 'admin')) await expect(run(c, op, SAMPLE[op]), op).rejects.toMatchObject({ status: 403, message: `the admin's only: ${op}` })
@@ -262,9 +262,21 @@ describe("an admin's limited token is not the admin", () => {
     await expect(run(c, 'sandbox.create', SAMPLE['sandbox.create'])).rejects.toMatchObject({ status: 403 })
   })
   it.each(reachesA)('%s: limits as a user has them', async (_, c) => {
-    await expect(run(c, 'sandbox.setLimits', { name: 'p9m-a', limits: { cpus: 5 } })).rejects.toMatchObject({ status: 400, message: 'limits.cpus: over what a user may set' })
-    await expect(run(c, 'sandbox.setLimits', { name: 'p9m-a', limits: { memory: 9 * 2 ** 30 } })).rejects.toMatchObject({ status: 400, message: 'limits.memory: over what a user may set' })
-    await expect(run(c, 'sandbox.setLimits', { name: 'p9m-a', limits: { cpus: 4 } })).resolves.toBeNull()
+    await expect(run(c, 'sandbox.setLimits', { name: 'p9m-a', limits: { cpus: 5 } }, true)).rejects.toMatchObject({ status: 400, message: 'limits.cpus: over what a user may set' })
+    await expect(run(c, 'sandbox.setLimits', { name: 'p9m-a', limits: { memory: 9 * 2 ** 30 } }, true)).rejects.toMatchObject({ status: 400, message: 'limits.memory: over what a user may set' })
+    await expect(run(c, 'sandbox.setLimits', { name: 'p9m-a', limits: { cpus: 4 } }, true)).resolves.toBeNull()
+  })
+  // Deleted, and made again by another user while the proof still counts
+  it("for one sandbox: not one of its name that is another user's now", async () => {
+    const c = LIMITED[0][1]
+    await expect(run(c, 'sandbox.state', { name: 'p9m-a' })).rejects.toMatchObject({ message: 'Sandbox not found: p9m-a' })
+    await expect(checked(fakeInner().inner, deps()).shell(c, 'p9m-a', { cols: 80, rows: 24 })).rejects.toMatchObject({ message: 'Sandbox not found: p9m-a' })
+    expect(await run(c, 'sandboxes.list', {})).toEqual([])
+    await expect(run(c, 'sandbox.state', { name: 'p9m-a' }, true)).resolves.toBeNull()
+  })
+  // The admin's desktop app opens a user's sandbox: the token is the admin's own, and its key goes in with this proof
+  it("a creator token reaches another user's sandbox that the admin agreed to", async () => {
+    await expect(run(LIMITED[1][1], 'sandbox.addExtraKey', SAMPLE['sandbox.addExtraKey'])).resolves.toBeNull()
   })
   it('a creator token still makes its own sandboxes', async () => {
     await expect(run(LIMITED[2][1], 'sandbox.create', { ...SAMPLE['sandbox.create'] as object, owner: BOSS.sub })).resolves.toBeNull()

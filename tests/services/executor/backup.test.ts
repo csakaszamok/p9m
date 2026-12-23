@@ -116,8 +116,8 @@ describe('where the storage is stays the admin\'s', () => {
   beforeEach(() => updateBackupState('p9m-shop', s => ({ ...s, last: { at: '2026-12-09T03:00:00.000Z', result: 'failed', message: failed } })))
   it('the brief: the admin reads restic as it is, the owner without the address', async () => {
     expect((await ex.call(admin, 'backup.brief', { name: 'p9m-shop' })).problem).toContain('store.example.net')
-    // An admin's token for one sandbox reads it as its owner does
-    const limited = { sub: 'boss@x.test', role: 'admin', via: 'token', tokenId: 't9', sandbox: 'p9m-shop' } as const
+    // An admin's token that reaches it (their desktop app opened it) reads it as its owner does
+    const limited = { sub: 'boss@x.test', role: 'admin' as const, via: 'token' as const, tokenId: 't9', creator: ['p9m-shop'] }
     for (const who of [annSession, limited]) {
       const own = (await ex.call(who, 'backup.brief', { name: 'p9m-shop' })).problem!
       expect(own).toContain('connection refused')

@@ -54,19 +54,29 @@ type Try = (dir: number, user: User) => string | null
  */
 export const tryAs: Try = (dir, { uid, gid }) => {
   const r = spawnSync('/bin/sh', ['-c', 'echo x > .try && cat .try > /dev/null && rm .try'], { cwd: `/proc/${process.pid}/fd/${dir}`, uid, gid, stdio: ['ignore', 'ignore', 'pipe'], timeout: 10_000 })
-  if (r.error) return null
+  // A shell that was cut short, or had no room to write, leaves it
+  try { fs.rmSync(inside(dir, '.try'), { force: true }) } catch { /* the reason below is the one to tell */ }
+  if (r.error) return codeOf(r.error) === 'ETIMEDOUT' ? 'no answer in 10 seconds' : null
   return r.status === 0 ? '' : r.stderr.toString().trim().split('\n').at(-1)!.slice(0, 200) || `it ended with ${r.status ?? r.signal}`
 }
+
+/** A code, or the shell's words */
+const NO_ROOM = /ENOSPC|EDQUOT|no space left|quota exceeded/i
 
 /**
  * Before anything is moved or closed: a folder made here is one that user can use. On an NFS export with root_squash
  * root is nobody, and the lists would lie where p9m-login never gets at them. Whose a folder is does not say it:
  * Docker Desktop's show another owner and let everyone in. Tried in a folder of its own, so a refusal changes nothing.
+ * Not with the lists there already: they were moved after such a trial, and a full disk would stop p9m at every start.
  */
 function needUsable(from: string, to: string, user: User, tried: Try): void {
   const now = lookAt(to)
   if (now?.isDirectory() && now.uid === user.uid && now.gid === user.gid) return
-  const refuse = (why: string) => new Error(`${to} cannot be used by ${user.uid}:${user.gid}, the user p9m-login runs as (${why}); no list was changed. On this file system root may not give a folder to another user: an NFS export with root_squash? Put data/ on a disk of this server, or export it with no_root_squash, then docker compose up -d`)
+  const there = LISTS.filter(name => lookAt(path.join(to, name)))
+  if (there.length && LISTS.every(name => there.includes(name) || !lookAt(path.join(from, name)))) return
+  const refuse = (why: string) => new Error(NO_ROOM.test(why)
+    ? `${to} cannot be made ready for p9m-login: no room on its disk, or a quota is used up (${why}); no list was changed. Make room, then docker compose up -d`
+    : `${to} cannot be used by ${user.uid}:${user.gid}, the user p9m-login runs as (${why}); no list was changed. On this file system root may not give a folder to another user: an NFS export with root_squash? Put data/ on a disk of this server, or export it with no_root_squash, then docker compose up -d`)
   const at = path.join(from, `.login-try-${crypto.randomBytes(6).toString('hex')}`)
   try { fs.mkdirSync(at, { mode: 0o700 }) } catch (err) { throw refuse(codeOf(err)) }
   try {
@@ -77,7 +87,10 @@ function needUsable(from: string, to: string, user: User, tried: Try): void {
       const why = own(dir, 0o700, user) ? '' : tried(dir, user)
       if (why) throw refuse(why)
     } finally { fs.closeSync(dir) }
-  } finally { fs.rmdirSync(at) }
+  } finally {
+    // Left behind rather than in the way of the reason
+    try { fs.rmdirSync(at) } catch { /* empty, and nobody's */ }
+  }
 }
 
 /** writeAside's names, and how old one is before it is a killed start's: another one-shot may be running now */

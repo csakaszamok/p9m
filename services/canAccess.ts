@@ -12,5 +12,7 @@ export function canAccess(p: Principal, owner: string, name?: string): boolean {
   if (p.sandbox !== undefined && p.sandbox !== name) return false
   // A creator token reaches only the sandboxes it made, not the owner's others
   if (p.creator && (name === undefined || !p.creator.includes(name))) return false
-  return p.role === 'admin' || owner === p.sub
+  // A token for one sandbox is always its owner's (grant.make): one made again by another user under that name is not
+  // reached. An admin's creator token may list a user's sandbox, which their desktop app opened
+  return (p.role === 'admin' && p.sandbox === undefined) || owner === p.sub
 }
