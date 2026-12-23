@@ -1,0 +1,184 @@
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import fs from 'node:fs'
+import net from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
+import type { Duplex } from 'node:stream'
+import { checked } from '../../../services/executor/checks'
+import { createSocketExecutor } from '../../../services/executor/client'
+import { dropInner } from '../../../services/executor/innerLink'
+import { createInProcessExecutor } from '../../../services/executor/inProcess'
+import { startExecutorServer, type CallRecord } from '../../../services/executor/server'
+import type { Caller } from '../../../services/executor/types'
+import { encodeCaller } from '../../../services/executor/wire'
+import { dropPool } from '../../../services/inner/docker'
+import { forgetSandboxDir } from '../../../services/sandboxPaths'
+import { generateCertBundle, type CertBundle } from '../../../services/tls'
+import { fakeCarrier } from '../../helpers/fakeInnerDocker'
+import { fakeShells } from '../../helpers/fakeShells'
+import { testProofs } from '../../helpers/proofs'
+import { startTestReader } from '../../helpers/reader'
+import { testSocket } from '../../helpers/testSocket'
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'inner-shell-'))
+const ANN: Caller = { sub: 'ann@x.test', role: 'user', via: 'session' }, BOB: Caller = { sub: 'bob@x.test', role: 'user', via: 'session' }
+const RESUME = { resume: '0f8e2a4c-1b3d-4e5f-8a9b-0c1d2e3f4a5b', dir: '/home/agent/workspace/shop' }
+const WEB = { container: 'web', cols: 80, rows: 24 }
+const { proofs, prove, proofFor } = testProofs()
+const closers: Array<() => unknown> = []
+let keys: CertBundle
+
+beforeAll(() => { keys = generateCertBundle('127.0.0.1', 'p9m-shop') }, 60_000)
+beforeEach(() => {
+  vi.stubEnv('SANDBOXES_DIR', root)
+  const dir = path.join(root, 'ann@x.test', 'p9m-shop')
+  fs.mkdirSync(path.join(dir, 'certs/client'), { recursive: true })
+  fs.writeFileSync(path.join(dir, 'docker-compose.yml'), 'services:\n  sandbox:\n    labels:\n      p9m.owner: "ann@x.test"\n      p9m.docker: "true"\n      p9m.apps: "labels"\n')
+  for (const [f, v] of [['ca', keys.caCert], ['cert', keys.clientCert], ['key', keys.clientKey]]) fs.writeFileSync(path.join(dir, `certs/client/${f}.pem`), v)
+})
+afterEach(async () => {
+  while (closers.length) await closers.pop()!()
+  dropPool('p9m-shop')
+  forgetSandboxDir('p9m-shop')
+  vi.unstubAllEnvs(); vi.restoreAllMocks()
+})
+afterAll(() => { fs.rmSync(root, { recursive: true, force: true }) })
+
+/** A web, an executor, the reader and a sandbox's Docker */
+async function setup(talk?: Parameters<typeof fakeShells>[1]) {
+  const d = await fakeShells(keys, talk)
+  const reader = await startTestReader()
+  const { asked } = fakeCarrier(reader.carry, new Map([['p9m-shop', d.docker.port]]))
+  const socket = testSocket(), calls: CallRecord[] = []
+  const server = await startExecutorServer({ path: socket, exec: checked(createInProcessExecutor()), proofs, maxUpload: 1000, onCall: c => calls.push(c) })
+  closers.push(() => d.docker.close(), () => reader.close(), () => server.close())
+  /** An upgrade as bytes: the answer's status, and its text */
+  const raw = (who: Record<string, string>, args: unknown) => new Promise<{ status: number; text: string; socket: net.Socket }>(resolve => {
+    const s = net.connect(socket)
+    let text = ''
+    s.on('error', () => {})
+    closers.push(() => s.destroy())
+    s.on('data', c => { text += c; if (text.includes('\r\n\r\n')) resolve({ status: Number(text.slice(9, 12)), text, socket: s }) })
+    s.write(`POST /v1/inner.shell HTTP/1.1\r\nhost: x\r\nconnection: Upgrade\r\nupgrade: p9m-shell\r\n${Object.entries(who).map(([k, v]) => `${k}: ${v}\r\n`).join('')}x-p9m-args: ${JSON.stringify(args)}\r\n\r\n`)
+  })
+  return { ...d, asked, calls, raw, server, reader, exec: createSocketExecutor({ path: socket, proofFor }) }
+}
+/** Those for this shell: one of the test before may still be on its way */
+const hupsOf = (d: Pick<Awaited<ReturnType<typeof fakeShells>>, 'shells' | 'hups'>) => { const pid = /\/tmp\/\.p9m-term-r[\w-]+/.exec(d.shells()[0].script)![0]; return d.hups().filter(e => e.script.includes(pid)) }
+const listen = (s: Duplex) => { let got = '', ended = false; s.on('data', c => { got += c }); s.on('end', () => { ended = true }); s.on('error', () => {}); return { got: () => got, ended: () => ended } }
+
+describe('a shell in a container', { timeout: 20_000 }, () => {
+  it('what is typed and shown, its size, and its exit code after its end', async () => {
+    const d = await setup(), { exec, shells, calls } = d
+    const sh = await exec.innerShell(ANN, 'p9m-shop', { ...WEB, resume: RESUME })
+    const out = listen(sh.stream)
+    sh.stream.write('echo é\r')
+    await vi.waitFor(() => expect(out.got()).toBe('echo é\r'), 5000)
+    const [e] = shells()
+    expect([e.container, e.sizes]).toEqual(['web', ['?w=80&h=24']])
+    expect(e.script).toContain(`cd ${RESUME.dir}`)
+    expect(e.script).toContain(`claude --resume ${RESUME.resume}`)
+    await sh.resize(120, 40)
+    await vi.waitFor(() => expect(e.sizes.at(-1)).toBe('?w=120&h=40'), 5000)
+    e.code = 7
+    e.socket!.end('bye')
+    await vi.waitFor(() => expect(out.ended()).toBe(true), 5000)
+    expect(out.got()).toBe('echo é\rbye')
+    expect(await sh.exitCode()).toBe(7)
+    // It ended by itself: nobody is sent a HUP
+    await new Promise(r => setTimeout(r, 100))
+    expect(hupsOf(d)).toEqual([])
+    expect(calls[0]).toMatchObject({ op: 'inner.shell', status: 101, target: 'p9m-shop', container: 'web', caller: ANN })
+    expect(JSON.stringify(calls)).not.toContain('echo')
+  })
+
+  it('many sizes at once: the last one is what stays', async () => {
+    const { exec, shells } = await setup()
+    const sh = await exec.innerShell(ANN, 'p9m-shop', WEB)
+    sh.stream.on('error', () => {})
+    for (let i = 1; i <= 30; i++) await sh.resize(100 + i, 40)
+    await vi.waitFor(() => expect(shells()[0].sizes.at(-1)).toBe('?w=130&h=40'), 5000)
+  })
+
+  it("the web's connection cut: the shell is sent a HUP, once, by the reader", async () => {
+    const d = await setup()
+    const a = await d.raw({ 'x-p9m-proof': prove(ANN) }, { name: 'p9m-shop', ...WEB })
+    expect(a.status).toBe(101)
+    a.socket.destroy()
+    await vi.waitFor(() => expect(hupsOf(d)).toHaveLength(1), 5000)
+    expect(hupsOf(d)[0]).toMatchObject({ container: 'web', script: expect.stringContaining('kill -s HUP') })
+    await vi.waitFor(() => expect(d.shells()[0].socket!.destroyed).toBe(true), 5000)
+    await new Promise(r => setTimeout(r, 100))
+    expect(hupsOf(d)).toHaveLength(1)
+  })
+
+  it('the executor gone: the same', async () => {
+    const d = await setup()
+    listen((await d.exec.innerShell(ANN, 'p9m-shop', WEB)).stream)
+    await d.server.close()
+    await vi.waitFor(() => expect(hupsOf(d)).toHaveLength(1), 5000)
+  })
+
+  it('the reader gone: the terminal ends without an exit code', async () => {
+    const { exec, reader } = await setup()
+    const sh = await exec.innerShell(ANN, 'p9m-shop', WEB), out = listen(sh.stream)
+    await reader.close()
+    await vi.waitFor(() => expect(out.ended()).toBe(true), 5000)
+    expect(await sh.exitCode()).toBeNull()
+  })
+
+  it('a removed sandbox: its shells end; a stopped one ends them itself', async () => {
+    const { exec } = await setup()
+    const out = listen((await exec.innerShell(ANN, 'p9m-shop', WEB)).stream)
+    await dropInner('p9m-shop')
+    await new Promise(r => setTimeout(r, 200))
+    expect(out.ended()).toBe(false)
+    await dropInner('p9m-shop', { streams: true })
+    await vi.waitFor(() => expect(out.ended()).toBe(true), 5000)
+  })
+
+  it('a container that does not run: Docker\'s own words', async () => {
+    const { exec } = await setup()
+    await expect(exec.innerShell(ANN, 'p9m-shop', { ...WEB, container: 'stopped' })).rejects.toThrow('is not running')
+  })
+
+  it("a token's proof, an old one, another user's, none, and every system task: refused, and no connection is made", async () => {
+    const { raw, asked, calls } = await setup()
+    const args = { name: 'p9m-shop', ...WEB }
+    const as = async (who: Record<string, string>) => (await raw(who, args)).status
+    expect(await as({ 'x-p9m-proof': prove({ ...ANN, via: 'token', tokenId: 't1' } as Caller) })).toBe(403)
+    expect(await as({ 'x-p9m-proof': prove(ANN, Date.now() - 61_000) })).toBe(401)
+    expect(await as({ 'x-p9m-proof': prove(BOB) })).toBe(404)
+    expect(await as({})).toBe(401)
+    for (const task of ['wake', 'tcp', 'access', 'hub', 'backup', 'follow-up'] as const) expect(await as({ 'x-p9m-principal': encodeCaller({ sub: 'system', role: 'system', via: 'system', task }) }), task).toBeGreaterThanOrEqual(400)
+    expect(asked).toEqual([])
+    expect(calls.every(c => c.op === 'inner.shell' && c.status >= 400)).toBe(true)
+  })
+
+  it('what is not of its form is refused before a connection is made', async () => {
+    const { raw, asked } = await setup()
+    const more: object[] = [
+      { container: 'x;id' }, { container: '' }, { container: undefined }, { cols: 0 }, { rows: 1001 }, { cols: '80' }, { cmd: ['id'] }, { resume: 'x' }, { resume: { resume: RESUME.resume } },
+      { resume: { ...RESUME, resume: `${RESUME.resume};id` } }, { resume: { ...RESUME, dir: '/home/agent/workspace/a b' } }, { resume: { ...RESUME, dir: '/home/agent/workspace/../..' } }, { resume: { ...RESUME, more: 1 } }, { name: '../x' },
+    ]
+    for (const m of more) expect([m, (await raw({ 'x-p9m-proof': prove(ANN) }, { name: 'p9m-shop', ...WEB, ...m })).status]).toEqual([m, 400])
+    expect(asked).toEqual([])
+  })
+
+  it('1 MiB pasted into a shell that is slow to read arrives whole, and does not wait in anybody\'s memory', async () => {
+    const { exec, shells } = await setup(s => { s.pause() })
+    const sh = await exec.innerShell(ANN, 'p9m-shop', WEB)
+    listen(sh.stream)
+    const text = Buffer.alloc(1024 * 1024)
+    for (let i = 0; i < text.length; i++) text[i] = 32 + (i * 7 + (i >> 8)) % 90
+    let all = false
+    sh.stream.write(text, () => { all = true })
+    await new Promise(r => setTimeout(r, 500))
+    const s = shells()[0]
+    expect(s.bytes).toBe(0)
+    s.socket!.resume()
+    await vi.waitFor(() => expect(s.bytes).toBe(text.length), 10_000)
+    expect(all).toBe(true)
+    expect(s.typed()).toBe(text.toString())
+  })
+})

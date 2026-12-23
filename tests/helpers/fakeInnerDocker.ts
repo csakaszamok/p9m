@@ -23,7 +23,8 @@ export interface FakeDocker {
 
 const files = (b: CertBundle) => ({ ca: b.caCert, cert: b.serverCert, key: b.serverKey })
 
-export async function fakeDocker(b: CertBundle, answer: (req: IncomingMessage, res: ServerResponse) => void): Promise<FakeDocker> {
+/** shell: in place of the one that gives back what it gets */
+export async function fakeDocker(b: CertBundle, answer: (req: IncomingMessage, res: ServerResponse) => void, shell?: (req: IncomingMessage, s: Duplex, head: Buffer) => void): Promise<FakeDocker> {
   const server = https.createServer({ ...files(b), requestCert: true, rejectUnauthorized: true }, (req, res) => {
     fake.requests.push(`${req.method} ${req.url}`)
     fake.clients.push((req.socket as TLSSocket).getPeerCertificate().fingerprint256)
@@ -39,8 +40,9 @@ export async function fakeDocker(b: CertBundle, answer: (req: IncomingMessage, r
   server.on('tlsClientError', () => {})
   server.on('connection', (s: net.Socket) => { fake.open.add(s); s.on('error', () => {}); s.once('close', () => fake.open.delete(s)) })
   // A shell: bytes come back as they are; exec "bad": an error without end
-  server.on('upgrade', (req, s: Duplex) => {
+  server.on('upgrade', (req, s: Duplex, head: Buffer) => {
     s.on('error', () => {})
+    if (shell) return shell(req, s, head)
     if (req.url!.startsWith('/exec/bad/')) {
       s.write('HTTP/1.1 500 X\r\n\r\n')
       const more = () => { while (!s.destroyed && s.write('x'.repeat(64 * 1024))); }

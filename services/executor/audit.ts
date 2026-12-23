@@ -41,6 +41,7 @@ export function auditOfCall(r: CallRecord): EventInput | null {
     ...(c.tokenId ? { token_id: c.tokenId } : {}),
     ...(c.sandbox ? { scope: c.sandbox } : {}),
   }
+  const detail = { ...(r.rule ? { rule: cut(r.rule) } : {}), ...(system ? { task: system.task } : {}), ...(r.container ? { container: r.container } : {}) }
   return {
     action: `executor.${r.op}`,
     outcome: r.status === 101 ? 'ok' : outcomeOf(r.status),
@@ -49,7 +50,7 @@ export function auditOfCall(r: CallRecord): EventInput | null {
     actor,
     ...(r.target ? { target: { kind: 'sandbox', name: r.target } } : {}),
     ...(r.requestId ? { request: r.requestId } : {}),
-    ...(r.rule ? { detail: { rule: cut(r.rule), ...(system ? { task: system.task } : {}) } } : system ? { detail: { task: system.task } } : {}),
+    ...(Object.keys(detail).length ? { detail } : {}),
   }
 }
 

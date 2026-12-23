@@ -181,7 +181,7 @@ export const ACCESS: Record<OpName, Who> = {
 const SESSION_ONLY: ReadonlySet<OpName> = new Set<OpName>(['sandbox.lock', 'sandbox.unlock', 'copyConsent.set'])
 
 /** What goes over the socket besides the operations (server.ts) */
-export const STREAM_OPS = ['sandbox.shell', 'sandbox.shellResize', 'sandbox.shellExit', 'sandbox.shellKill', 'files.download', 'files.upload', 'inner.logs'] as const
+export const STREAM_OPS = ['sandbox.shell', 'sandbox.shellResize', 'sandbox.shellExit', 'sandbox.shellKill', 'files.download', 'files.upload', 'inner.logs', 'inner.shell'] as const
 export type StreamOp = typeof STREAM_OPS[number]
 
 /**
@@ -191,7 +191,7 @@ export type StreamOp = typeof STREAM_OPS[number]
 export type CallerClass = 'user' | 'system' | 'none'
 const STREAM_CALLER: Record<StreamOp, CallerClass> = {
   'sandbox.shell': 'user', 'sandbox.shellResize': 'none', 'sandbox.shellExit': 'none', 'sandbox.shellKill': 'none',
-  'files.download': 'user', 'files.upload': 'user', 'inner.logs': 'user',
+  'files.download': 'user', 'files.upload': 'user', 'inner.logs': 'user', 'inner.shell': 'user',
 }
 /** undefined: no such operation, or one nobody has given a class (the server takes that for user) */
 export function callerClass(op: string): CallerClass | undefined {
@@ -329,6 +329,8 @@ export function checked(inner: Executor, given: Partial<CheckDeps> = {}): Execut
     // Only a person: no system task has a way into a sandbox
     if (isSystem(caller)) throw refused(`system: ${caller.task} may not ${doing}`)
     await reach(caller, name)
+    // A token, which an agent has, opens no terminal
+    if (doing === 'open a shell' && caller.via !== 'session') throw refused(`only from a browser session: ${doing}`)
   }
 
   return {
@@ -342,6 +344,10 @@ export function checked(inner: Executor, given: Partial<CheckDeps> = {}): Execut
     async shell(caller, name, size) {
       await streamTarget(caller, name, 'open a shell')
       return inner.shell(caller, name, size)
+    },
+    async innerShell(caller, name, o) {
+      await streamTarget(caller, name, 'open a shell')
+      return inner.innerShell(caller, name, o)
     },
     async download(caller, name, path) {
       await streamTarget(caller, name, 'reach files')

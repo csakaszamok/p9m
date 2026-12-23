@@ -41,7 +41,7 @@ describe("the reader's socket for the executor", { timeout: 20_000 }, () => {
   })
   it('what is no question, or none it knows, is told so and nothing is dialled; a question without end is cut', async () => {
     const { ask, send, docker } = await reader()
-    for (const op of ['x', 'constructor', '__proto__', 'shell']) expect(JSON.parse(await text(ask(op)))).toEqual({ error: `no such operation: ${op}` })
+    for (const op of ['x', 'constructor', '__proto__', 'shells']) expect(JSON.parse(await text(ask(op)))).toEqual({ error: `no such operation: ${op}` })
     for (const line of ['nonsense\n', '\n']) expect(JSON.parse(await text(send(line)))).toEqual({ error: 'no question' })
     expect(JSON.parse(await text(send('x'.repeat(600 * 1024))).catch(() => '{"error":"too long a question"}'))).toEqual({ error: 'too long a question' })
     expect(docker.requests).toEqual([])

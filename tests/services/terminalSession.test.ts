@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { PassThrough } from 'node:stream'
+import { Duplex, PassThrough } from 'node:stream'
 
 vi.mock('../../services/docker', () => ({ getSandboxState: vi.fn(), openShell: vi.fn() }))
 vi.mock('../../services/sandbox', () => ({ sandboxService: { startSandbox: vi.fn() } }))
@@ -153,6 +153,25 @@ describe('runTerminal', () => {
     ws.bufferedAmount = 0
     await new Promise(r => setTimeout(r, 150))
     expect(s.out.isPaused()).toBe(false)
+    ws.close()
+  })
+
+  it('a paste the shell is slow to take: nothing is lost, and past 2 MiB no more is read from the browser until it is', async () => {
+    const ws = Object.assign(fakeWs(), { paused: false, pause: () => { ws.paused = true }, resume: () => { ws.paused = false } })
+    const got: Buffer[] = [], waiting: Array<() => void> = []
+    const stream = new Duplex({ read() {}, write(c: Buffer, _e, done) { got.push(c); waiting.push(done) } })
+    await runTerminal(ws, 'p9m-a1', { openContainerShell: vi.fn(), state: async () => ({ status: 'running' }), wake: async () => {}, openShell: async () => ({ stream, resize: async () => {}, exitCode: async () => 0, kill: async () => {} }), keepAlive: async () => {}, keepAliveMs: 60_000, wakeTimeoutMs: 1000, pollMs: 10 })
+    const piece = 'é'.repeat(8000)
+    let n = 0
+    // 1 MiB waits here and its tab is still listened to: one that closes ends the shell
+    for (; n * 16_000 < 1024 * 1024; n++) ws.emit('message', JSON.stringify({ type: 'input', data: piece }))
+    expect(ws.paused).toBe(false)
+    for (; !ws.paused && n < 500; n++) ws.emit('message', JSON.stringify({ type: 'input', data: piece }))
+    expect(n * 16_000).toBeLessThan(2.2 * 1024 * 1024)
+    while (got.length < n) { waiting.shift()!(); await new Promise(r => setImmediate(r)) }
+    waiting.shift()!()
+    await vi.waitFor(() => expect(ws.paused).toBe(false))
+    expect(Buffer.concat(got).toString()).toBe(piece.repeat(n))
     ws.close()
   })
 

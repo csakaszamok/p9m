@@ -30,7 +30,16 @@ function connect() {
   ws.onclose = () => { status.textContent = 'disconnected'; again.hidden = false }
 }
 function sendResize() { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows })) }
-term.onData(data => { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'input', data })) })
+// The server takes messages of up to 64 KiB: a paste goes in pieces, never between the two halves of a character
+const PIECE = 8000
+term.onData(data => {
+  for (let at = 0; at < data.length && ws && ws.readyState === 1;) {
+    let to = at + PIECE
+    if (to < data.length && /[\uD800-\uDBFF]/.test(data[to - 1])) to--
+    ws.send(JSON.stringify({ type: 'input', data: data.slice(at, to) }))
+    at = to
+  }
+})
 addEventListener('resize', () => { fit.fit(); sendResize() })
 again.addEventListener('click', connect)
 connect()

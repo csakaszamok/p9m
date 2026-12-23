@@ -1,12 +1,16 @@
+import crypto from 'node:crypto'
 import net from 'node:net'
 import { pipeline, Transform, type Duplex, type Readable } from 'node:stream'
+import { text } from 'node:stream/consumers'
 import { hasDocker } from '../capabilities'
 import { InnerError } from '../inner/carry'
 import { END, LINE_MAX, readLine, type FirstLine, type InnerKeys, type InnerOp } from '../inner/wire'
 import { NO_DOCKER } from '../noDocker'
 import { readSandboxFile } from '../sandboxFs'
 import { ownerOfSandbox, sandboxParent } from '../sandboxPaths'
+import type { TerminalResume } from '../terminalResume'
 import { ExecutorError } from './errors'
+import type { ShellHandle } from './types'
 
 export type { InnerKeys, InnerOp } from '../inner/wire'
 
@@ -19,6 +23,9 @@ export type { InnerKeys, InnerOp } from '../inner/wire'
 /** Longer than anything the reader waits for itself; a reader that stands still is ended after 5 s (watchdog.mjs) */
 const FIRST_LINE_MS = 60_000
 const LIST_MAX = 8 * 1024 * 1024, DROP_MS = 1_000
+
+/** About what the reader has already: no key is needed */
+const BY_NAME: ReadonlySet<InnerOp> = new Set<InnerOp>(['drop', 'shellResize', 'shellExit', 'shellKill'])
 
 /** An operation's answer that is JSON already: the server writes it out as it comes */
 export class RawAnswer { constructor(readonly body: Readable) {} }
@@ -44,9 +51,9 @@ export function askInner(op: InnerOp, args: { name: string; [arg: string]: unkno
   const { name, ...more } = args, { signal } = o
   return new Promise((resolve, reject) => {
     signal?.throwIfAborted()
-    const drop = op === 'drop'
-    if (!drop && !hasDocker(name)) throw new Error(NO_DOCKER)
-    const question = JSON.stringify({ op, name, owner: drop ? '' : ownerOfSandbox(name) ?? '', keys: drop ? null : keysOf(name), args: more })
+    const known = BY_NAME.has(op)
+    if (!known && !hasDocker(name)) throw new Error(NO_DOCKER)
+    const question = JSON.stringify({ op, name, owner: known ? '' : ownerOfSandbox(name) ?? '', keys: known ? null : keysOf(name), args: more })
     const path = process.env.P9M_INNER_SOCKET
     if (!path) throw new InnerError('no reader', name)
 
@@ -101,6 +108,23 @@ export function wholeAnswer(name: string, from: Duplex, max = LIST_MAX): RawAnsw
   })
   pipeline(from, body, () => {})
   return new RawAnswer(body)
+}
+
+/** A shell in one of its containers: its bytes are the reader's connection, the rest goes by the id made here */
+export async function shellHandle(name: string, o: { container: string; cols: number; rows: number; resume?: TerminalResume }): Promise<ShellHandle> {
+  const id = crypto.randomUUID()
+  const stream = await askInner('shell', { name, id, ...o })
+  const tell = async (op: InnerOp, more: object = {}) => { (await askInner(op, { name, id, ...more })).destroy() }
+  return {
+    stream,
+    resize: (cols, rows) => tell('shellResize', { cols, rows }).catch(() => {}),
+    kill: () => tell('shellKill').catch(() => {}),
+    // A number the reader made sure of. A reader that is gone knows none
+    exitCode: async () => {
+      const code: unknown = JSON.parse(await text(wholeAnswer(name, await askInner('shellExit', { name, id }), 64).body))
+      return Number.isInteger(code) ? code as number : null
+    },
+  }
 }
 
 /**

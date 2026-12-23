@@ -229,11 +229,11 @@ export function createSocketExecutor(o: SocketExecutorOptions): Executor {
     return await answer as OpOut<K>
   }
 
-  function shell(caller: Caller, name: string, size: { cols: number; rows: number }): Promise<ShellHandle> {
+  function openShell(caller: Caller, op: 'sandbox.shell' | 'inner.shell', args: object): Promise<ShellHandle> {
     return as(caller, who => new Promise((resolve, reject) => {
       const req = http.request({
-        socketPath: o.path, method: 'POST', path: '/v1/sandbox.shell', agent: false,
-        headers: headers(who, null, { connection: 'Upgrade', upgrade: 'p9m-shell', 'x-p9m-args': JSON.stringify({ name, ...size }) }),
+        socketPath: o.path, method: 'POST', path: `/v1/${op}`, agent: false,
+        headers: headers(who, null, { connection: 'Upgrade', upgrade: 'p9m-shell', 'x-p9m-args': JSON.stringify(args) }),
       })
       req.on('upgrade', (res, socket: Duplex, head: Buffer) => {
         const id = res.headers['x-p9m-shell']
@@ -253,6 +253,9 @@ export function createSocketExecutor(o: SocketExecutorOptions): Executor {
       req.end()
     }))
   }
+
+  const shell: Executor['shell'] = (caller, name, size) => openShell(caller, 'sandbox.shell', { name, ...size })
+  const innerShell: Executor['innerShell'] = (caller, name, o) => openShell(caller, 'inner.shell', { name, ...o })
 
   /** Its place is taken until its bytes were read, or its reader went away */
   async function download(caller: Caller, name: string, path: string): Promise<Download> {
@@ -293,5 +296,5 @@ export function createSocketExecutor(o: SocketExecutorOptions): Executor {
     return jsonLines(res, signal) as AsyncIterable<LogEvent>
   }
 
-  return { call: call as Executor['call'], shell, download, upload, logs }
+  return { call: call as Executor['call'], shell, innerShell, download, upload, logs }
 }

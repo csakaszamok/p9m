@@ -5,6 +5,7 @@ import type { Duplex } from 'node:stream'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { runAuditCall } from '../audit/context'
+import { CONTAINER_NAME, DIR, UUID, type TerminalResume } from '../terminalResume'
 import { WEB_GID } from '../webUser'
 import { callerClass, STREAM_OPS, type StreamOp } from './checks'
 import { ExecutorError } from './errors'
@@ -23,7 +24,7 @@ import { bool, int, name as nameCheck, object, str, type Check } from './schema'
  */
 
 /** caller: null when it was refused before anybody knew who it is */
-export interface CallRecord { op: string; caller: Caller | null; requestId: string | null; status: number; ms: number; target?: string; rule?: string }
+export interface CallRecord { op: string; caller: Caller | null; requestId: string | null; status: number; ms: number; target?: string; container?: string; rule?: string }
 
 export interface ServerOptions { path: string; exec: Executor; proofs: ProofCheck; onCall?: (e: CallRecord) => void; maxUpload: number }
 
@@ -37,6 +38,10 @@ const REQUEST_ID = /^[A-Za-z0-9-]{1,64}$/
 const OP_PATH = /^\/v1\/([a-zA-Z]+\.[a-zA-Z]+)$/
 
 const shellArgs = object<{ name: string; cols: number; rows: number }>({ name: nameCheck, cols: int(1, 1000), rows: int(1, 1000) })
+const inContainer = object<{ name: string; container: string; cols: number; rows: number; resume?: TerminalResume }>({
+  name: nameCheck, container: str(CONTAINER_NAME, 128), cols: int(1, 1000), rows: int(1, 1000),
+  resume: object<{ resume: string; dir: string }>({ resume: str(UUID, 36), dir: str(DIR, 200) }),
+}, { optional: ['resume'] })
 const ID = str(/^[0-9a-f-]{36}$/, 36)
 const shellId = object<{ id: string }>({ id: ID })
 const resizeArgs = object<{ id: string; cols: number; rows: number }>({ id: ID, cols: int(1, 1000), rows: int(1, 1000) })
@@ -46,7 +51,7 @@ const logsArgs = object<{ name: string; container?: string; tail: number; follow
 }, { optional: ['container'] })
 
 /** Only by an upgrade, and the protocol it asks for */
-const UPGRADES = { 'sandbox.shell': 'p9m-shell' } as const
+const UPGRADES = { 'sandbox.shell': 'p9m-shell', 'inner.shell': 'p9m-shell' } as const
 const isUpgrade = (op: string): op is keyof typeof UPGRADES => Object.hasOwn(UPGRADES, op)
 
 type ByIdAlone = 'sandbox.shellResize' | 'sandbox.shellExit' | 'sandbox.shellKill'
@@ -261,14 +266,18 @@ export async function startExecutorServer(o: ServerOptions): Promise<{ close(): 
     if (!op || !isUpgrade(op) || String(header(req, 'upgrade')).toLowerCase() !== UPGRADES[op]) return refuse(404)
     let caller: Caller | null = null
     let requestId: string | null = null
-    let target: string | undefined
+    let target: string | undefined, container: string | undefined
     try {
       requestId = requestIdOf(req)
       const by = caller = who(req)
-      const { name, cols, rows } = argsOf(req, shellArgs)
+      const inner = op === 'inner.shell' ? argsOf(req, inContainer) : null
+      const { name, cols, rows } = inner ?? argsOf(req, shellArgs)
       target = name
+      container = inner?.container
       if (shells.size >= MAX_SHELLS) throw new ExecutorError(409, 'shell: too many terminals open')
-      const handle = await o.exec.shell(by, name, { cols, rows })
+      const handle = inner
+        ? await o.exec.innerShell(by, name, { container: inner.container, cols, rows, ...(inner.resume ? { resume: inner.resume } : {}) })
+        : await o.exec.shell(by, name, { cols, rows })
       // Its connection went while the shell was made: its 'close' has been, and nobody else would end the shell
       if (socket.destroyed) {
         handle.stream.on('error', () => {})
@@ -279,7 +288,7 @@ export async function startExecutorServer(o: ServerOptions): Promise<{ close(): 
       const id = crypto.randomUUID()
       shells.set(id, { handle, caller: by, socket })
       socket.write(`HTTP/1.1 101 Switching Protocols\r\nconnection: Upgrade\r\nupgrade: p9m-shell\r\nx-p9m-shell: ${id}\r\n\r\n`)
-      record({ op: 'sandbox.shell', caller, requestId, status: 101, target }, start)
+      record({ op, caller, requestId, status: 101, target, container }, start)
       let ended = false
       // Its own end (the shell exited): its code kept for a while, then the socket ends
       handle.stream.once('end', () => {
@@ -303,10 +312,13 @@ export async function startExecutorServer(o: ServerOptions): Promise<{ close(): 
       handle.stream.on('error', () => socket.destroy())
       handle.stream.on('data', (chunk: Buffer) => { if (!socket.write(chunk)) { handle.stream.pause(); socket.once('drain', () => handle.stream.resume()) } })
       socket.on('data', (chunk: Buffer) => { if (!handle.stream.write(chunk)) { socket.pause(); handle.stream.once('drain', () => socket.resume()) } })
+      // The reader's connection comes paused; one that is gone by now says so to nobody any more
+      handle.stream.resume()
+      if (handle.stream.destroyed) socket.destroy()
     } catch (err) {
       const w = toWireError(err)
       refuse(w.status, JSON.stringify(w))
-      record({ op: 'sandbox.shell', caller, requestId, status: w.status, target, ...(w.name === 'ExecutorError' ? { rule: w.message } : {}) }, start)
+      record({ op, caller, requestId, status: w.status, target, container, ...(w.name === 'ExecutorError' ? { rule: w.message } : {}) }, start)
     }
   }
 

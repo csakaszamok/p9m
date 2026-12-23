@@ -4,12 +4,11 @@ import { cookieHeader } from '../../../../services/cookies'
 import { NEXT_COOKIE } from '../../../../services/appAccess/start'
 import { signNext } from '../../../../services/appAccess/sign'
 import { onAdminHost, onAdvancedConsole, userUrl } from '../../../../services/userHost'
-import { terminalResume } from '../../../../services/terminalResume'
+import { CONTAINER_NAME, terminalResume } from '../../../../services/terminalResume'
 import { getOwnedSandbox } from '../../../../services/access'
 import { throwSignIn } from '../../../../services/login/asCaller'
 import { rawNameOf } from '../../../../services/naming'
 import { faviconTag, logoImg, titleSuffix } from '../../../../services/ui/brand'
-import { CONTAINER_NAME } from '../../../../services/sandboxContainers'
 import { audited } from '../../../../services/audit/audited'
 
 const goTo = (location: string, cookie?: string) => new Response(null, { status: 303, headers: { location, 'cache-control': 'no-store', ...(cookie ? { 'set-cookie': cookie } : {}) } })

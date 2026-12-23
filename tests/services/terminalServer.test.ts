@@ -18,8 +18,6 @@ import { testProofs } from '../helpers/proofs'
 import { testSocket } from '../helpers/testSocket'
 import { tempAuditLog } from '../helpers/auditLog'
 
-const container = vi.hoisted(() => ({ open: vi.fn() }))
-vi.mock('../../services/sandboxContainers', async orig => ({ ...(await orig<typeof import('../../services/sandboxContainers')>()), openContainerShell: container.open }))
 vi.mock('../../services/access', () => ({ getOwnedSandbox: vi.fn(async (_p: unknown, name: string) => ({ name })) }))
 
 const UPGRADE = 'GET /sandboxes/p9m-a1/terminal HTTP/1.1\r\nHost: a\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n'
@@ -162,6 +160,10 @@ describe('attachTerminals', () => {
           return null
         },
         shell: async (c: Caller) => { ran.push(`${c.sub} shell`); return { stream: new PassThrough(), resize: async () => {}, exitCode: async () => 0, kill: async () => {} } },
+        innerShell: async (c: Caller, name: string, o: object) => {
+          ran.push(`${c.sub} shell in ${name} ${JSON.stringify(o)}`)
+          return { stream: new PassThrough(), resize: async (cols: number, rows: number) => { ran.push(`${cols}x${rows}`) }, exitCode: async () => 0, kill: async () => {} }
+        },
       } as unknown as Executor
       const path = testSocket()
       const ex = await startExecutorServer({ path, exec: checked(inner, { ownerOf: () => 'alice' }), maxUpload: 1, proofs: l.proofs })
@@ -203,18 +205,33 @@ describe('attachTerminals', () => {
       expect(t.asked).toHaveBeenCalledTimes(2)
     })
 
-    it("a container's shell, which the web opens itself, asks the same: signed out while it woke, none", async () => {
-      container.open.mockReset().mockImplementation(async () => ({ stream: new PassThrough(), resize: async () => {}, exitCode: async () => 0, kill: async () => {} }))
+    it("a container's shell asks the same: signed out while it woke, none", async () => {
       let asks = 0
       const out = await open(70_000, () => ++asks === 1, '?container=web')
       await vi.waitFor(() => expect(out.said.at(-1)).toEqual({ type: 'error', text: 'You are signed out: sign in, then open the terminal again' }))
-      expect(container.open).not.toHaveBeenCalled()
+      expect(out.ran.filter(r => !r.startsWith('tcp '))).toEqual([])
       out.ws.close(); await close?.(); await new Promise<void>(r => server!.close(() => r()))
       vi.useRealTimers()
       const stays = await open(70_000, () => true, '?container=web')
       await vi.waitFor(() => expect(stays.said).toContainEqual({ type: 'status', text: 'connected' }))
-      expect(container.open).toHaveBeenCalledExactlyOnceWith('p9m-a1', 'web', 80, 24, undefined)
+      expect(stays.ran.filter(r => !r.startsWith('tcp '))).toEqual(['alice shell in p9m-a1 {"container":"web","cols":80,"rows":24}'])
       expect(stays.asked).toHaveBeenCalledTimes(2)
+    })
+
+    it.each(['', '?container=web'])('one that is open goes on when its person signs out, as long as it is open: typed, shown and resized %s', async query => {
+      let signedIn = true
+      const t = await open(1000, () => signedIn, query)
+      await vi.waitFor(() => expect(t.said).toContainEqual({ type: 'status', text: 'connected' }))
+      signedIn = false
+      vi.setSystemTime(Date.now() + 3_600_000)
+      t.ws.send(JSON.stringify({ type: 'input', data: 'still here' }))
+      await vi.waitFor(() => expect(t.said).toContainEqual({ type: 'output', data: 'still here' }))
+      if (query) {
+        t.ws.send(JSON.stringify({ type: 'resize', cols: 120, rows: 40 }))
+        await vi.waitFor(() => expect(t.ran).toContain('120x40'))
+      }
+      expect(t.ws.readyState).toBe(WebSocket.OPEN)
+      expect(t.asked).toHaveBeenCalledTimes(1)
     })
   })
 

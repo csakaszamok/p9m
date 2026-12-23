@@ -2,7 +2,6 @@ import { StringDecoder } from 'node:string_decoder'
 import { executor, systemCaller } from './executor'
 import { sandboxService } from './sandbox'
 import { primeSablierSession } from './wake'
-import type { openContainerShell } from './sandboxContainers'
 import type { ShellHandle } from './executor/types'
 import type { TerminalResume } from './terminalResume'
 
@@ -11,14 +10,17 @@ export interface WsLike {
   close(): void
   on(ev: 'message', f: (d: Buffer | string) => void): void
   on(ev: 'close', f: () => void): void
+  /** Whether more is read from the browser */
+  pause?(): void
+  resume?(): void
 }
 export interface TerminalDeps {
   state(name: string): Promise<{ status: string } | null>
   wake(name: string): Promise<void>
   /** As whoever opened the terminal, with their proof: no system task opens a shell */
   openShell(name: string, cols: number, rows: number): Promise<ShellHandle>
-  /** The web opens it itself (the sandbox's Docker), so whoever gives this asks first whether they are still signed in */
-  openContainerShell: typeof openContainerShell
+  /** The same, in one of the containers in its Docker */
+  openContainerShell(name: string, container: string, cols: number, rows: number, resume?: TerminalResume): Promise<ShellHandle>
   keepAlive(name: string): Promise<void>
   keepAliveMs: number
   wakeTimeoutMs: number
@@ -28,6 +30,8 @@ export interface TerminalDeps {
 export const TERMINAL_KEEPALIVE_MS = 20_000
 /** Output waiting to reach the browser above which the shell is paused */
 const MAX_BUFFERED = 1024 * 1024
+/** Input waiting for a shell that does not read it, above which no more is taken from the browser: then a closed tab is not seen either, so not for ever */
+const MAX_TYPED = 2 * 1024 * 1024, NOT_READ_MS = 60_000
 const defaults: Omit<TerminalDeps, 'openShell' | 'openContainerShell'> = {
   state: name => executor().call(systemCaller('tcp'), 'sandbox.state', { name }), wake: async n => { await sandboxService.startSandbox(systemCaller('tcp'), n) },
   keepAlive: async n => { await primeSablierSession(n) },
@@ -107,10 +111,21 @@ export async function runTerminal(ws: WsLike, name: string, overrides: Partial<T
     send({ type: 'exit', code: await shell!.exitCode().catch(() => null) })
     ws.close()
   })
+  let held = false
+  const takeMoreWhenRead = (left: number, since: number) => {
+    if (closed) return
+    const now = out.writableLength
+    if (now <= MAX_TYPED / 2) { held = false; ws.resume?.(); return }
+    if (now >= left && Date.now() - since > NOT_READ_MS) { send({ type: 'error', text: 'The terminal ended: what was pasted is not being read' }); ws.close(); end(); return }
+    setTimeout(takeMoreWhenRead, 50, now, now < left ? Date.now() : since)
+  }
   ws.on('message', raw => {
     let m: { type?: string; data?: unknown; cols?: unknown; rows?: unknown }
     try { m = JSON.parse(raw.toString()) } catch { return }
-    if (m.type === 'input' && typeof m.data === 'string' && !out.destroyed && !out.writableEnded) out.write(m.data)
+    if (m.type === 'input' && typeof m.data === 'string' && !out.destroyed && !out.writableEnded) {
+      out.write(m.data)
+      if (out.writableLength > MAX_TYPED && !held) { held = true; ws.pause?.(); setTimeout(takeMoreWhenRead, 50, out.writableLength, Date.now()) }
+    }
     if (m.type === 'resize' && Number.isInteger(m.cols) && Number.isInteger(m.rows)) shell!.resize(m.cols as number, m.rows as number)
   })
 }

@@ -316,7 +316,7 @@
   <h2>Known weak spots</h2>
   <ul class="notes">
     <li><strong>Signing in needs <code>p9m-login</code>:</strong> the service that alone holds the sign-in secrets, the access tokens and the SSH keys (<code>data/login</code>). While it is down nobody can sign in or use the API; sandboxes run, wake and sleep as before.</li>
-    <li><strong>Lists of containers and logs need <code>p9m-inner</code>:</strong> the service that reads what a sandbox's own Docker says, with no rights on the host. While it is down these are missing; sandboxes run, wake and sleep as before.</li>
+    <li><strong>Lists of containers, logs and terminals in a container need <code>p9m-inner</code>:</strong> the service that reads what a sandbox's own Docker says, with no rights on the host. While it is down these are missing; sandboxes run, wake and sleep as before.</li>
     <li><strong>Waking needs Purgatorium:</strong> while Purgatorium is down, running sandboxes keep serving web traffic, but no sandbox can be woken, and TLS TCP addresses and Docker access (through its TCP gateway) do not work.</li>
     <li><strong>Restart policy:</strong> after a wake, only inner containers with <code>restart: unless-stopped</code> or <code>always</code> start again (an accepted, documented trade-off).</li>
     <li><strong>Activity:</strong> web requests and open Docker connections keep a sandbox awake; a TLS TCP connection alone (e.g. a database client) does not, and drops when the sandbox sleeps.</li>

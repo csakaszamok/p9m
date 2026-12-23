@@ -2,8 +2,7 @@ import { pageSession } from './ui/layout'
 import { getOwnedSandbox } from './access'
 import { signedOut, throwSignIn } from './login/asCaller'
 import type { Principal } from './principal'
-import { CONTAINER_NAME } from './sandboxContainers'
-import { terminalResume, type TerminalResume } from './terminalResume'
+import { CONTAINER_NAME, terminalResume, type TerminalResume } from './terminalResume'
 
 export const MAX_TERMINALS_PER_USER = 5
 const open = new Map<string, number>()

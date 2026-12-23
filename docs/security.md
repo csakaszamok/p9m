@@ -116,18 +116,18 @@ If a folder cannot be given to it (some file systems have no owners, such as Win
 
 ## The reader of the sandboxes' Docker
 
-The Docker inside a sandbox belongs to its user, so what it answers (the list of its containers, their logs) can be anything: endless, malformed, or made to cost as much work as possible. `p9m-inner` is the one service that reads such answers for `p9m-executor`. It has no network, no Docker socket, no sandbox's folder, no capability, a read-only root, a user of its own (`10003`), and limits of 512 MB and one processor.
+The Docker inside a sandbox belongs to its user, so what it answers (the list of its containers, their logs, what a terminal in one of them shows) can be anything: endless, malformed, or made to cost as much work as possible. `p9m-inner` is the one service that reads such answers for `p9m-executor`. It has no network, no Docker socket, no sandbox's folder, no capability, a read-only root, a user of its own (`10003`), and limits of 512 MB and one processor.
 
 - **It decides nothing.** The executor checks who asks and for which sandbox, then sends the question with that sandbox's Docker client key. The web carries the connection to the sandbox as bytes it cannot read. The executor hands the answer on without reading it.
 - **One sandbox does not hold up the others.** Each gets its turn, and one whose answers cost much work waits longer for its next. When one makes the reader stand still for 5 seconds, or fill its memory, the reader ends itself and starts again within seconds; that sandbox is then not asked for a minute, the next time for two, at most for 30. `docker compose logs p9m-inner` names it.
-- **While it is down** the lists of containers and volumes and the containers' logs are missing, and apps keep the access level they had. Sandboxes run, wake, sleep and are backed up as before.
+- **While it is down** the lists of containers and volumes and the containers' logs are missing, no terminal opens in a container (those that are open end), and apps keep the access level they had. Sandboxes run, wake, sleep and are backed up as before.
 - **What a bug in it would give away:** the Docker client keys of the sandboxes that are asked for while someone controls it. Purgatorium asks every running sandbox for its apps every 10 seconds, so that is root in every running sandbox. It would not give the host, the registry, the backups, or anyone's sign-in.
 
 ## What a break-in into the web can still do
 
 Someone who controls the web service (a bug in it, a dependency) cannot act as a user or as the admin by themselves, and cannot reach the Docker socket or the host's files, the sandboxes' folders there included. This is what is left.
 
-**The web still holds the sandboxes' Docker keys, so this release alone does not close the way to the sandboxes.** It reads each sandbox's Docker client key (`certs/client/key.pem`), which it uses for a terminal in one of the sandbox's containers and to give the key to its owner. With that key one is root in every running sandbox, and the web can wake the others: no proof is asked for there.
+**The web still holds the sandboxes' Docker keys, so this release alone does not close the way to the sandboxes.** It reads each sandbox's Docker client key (`certs/client/key.pem`), which it uses only to give the key to its owner. With that key one is root in every running sandbox, and the web can wake the others: no proof is asked for there.
 
 **Without any user**, by Purgatorium's own background tasks, which need no proof:
 

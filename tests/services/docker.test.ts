@@ -321,7 +321,7 @@ describe('execs into a sandbox with a p9m.exec label', () => {
     await shell.kill()
     expect(sent()).toHaveLength(1)
     expect(sent()[0].slice(0, 2)).toEqual(['p9m-vm-exec', '--'])
-    expect(sent()[0].join(' ')).toContain('kill -HUP')
+    expect(sent()[0].join(' ')).toContain('kill -s HUP -- -$p')
   })
 
   it('passes the shell its env and directory as arguments of the prefix', async () => {

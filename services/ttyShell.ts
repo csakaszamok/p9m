@@ -7,7 +7,7 @@ import { inGuest } from './guestExec'
 /** A shell with a TTY in any container (the sandbox's, or one in its own Docker), run by `sh -c script(pidFile)`. */
 export async function ttyShell(container: Dockerode.Container, cols: number, rows: number, script: (pidFile: string) => string, opts: { Env: string[]; WorkingDir?: string }, prefix: string | null = null): Promise<ShellHandle> {
   // The shell notes its pid (exec keeps it): Docker does not end an exec's process when its connection
-  // goes, so closing the terminal HUPs that process group with a second exec
+  // goes, so closing the terminal HUPs that process group with a second exec (dash takes a group only after -s HUP --)
   const pidFile = `/tmp/.p9m-term-${crypto.randomUUID()}`
   const exec = await container.exec(inGuest(prefix, {
     Cmd: ['sh', '-c', script(pidFile)],
@@ -21,7 +21,7 @@ export async function ttyShell(container: Dockerode.Container, cols: number, row
     resize: (c: number, r: number) => exec.resize({ h: r, w: c }).then(() => {}, () => {}),
     exitCode: async () => (await exec.inspect()).ExitCode ?? null,
     kill: async () => {
-      const k = await container.exec(inGuest(prefix, { Cmd: ['sh', '-c', `p=$(cat ${pidFile} 2>/dev/null) && { kill -HUP -- -$p $p 2>/dev/null; true; }; rm -f ${pidFile}`] }))
+      const k = await container.exec(inGuest(prefix, { Cmd: ['sh', '-c', `p=$(cat ${pidFile} 2>/dev/null) && { { kill -s HUP -- -$p || kill -HUP -$p; kill -HUP $p; } 2>/dev/null; true; }; rm -f ${pidFile}`] }))
       await k.start({ Detach: true })
     },
   }

@@ -5,6 +5,7 @@ import { Readable, type Duplex } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { InnerError, type Carry } from './carry'
 import { dropPool } from './docker'
+import type { ShellArgs } from './shell'
 import { END, lineOf, type FirstLine, type InnerOp, type Question } from './wire'
 
 /**
@@ -80,18 +81,35 @@ export async function startReaderServer(o: ReaderOptions): Promise<{ close(): Pr
       line({ ok: true })
       return void s.end()
     }
+    // About a shell that is open, or was: nothing here waits for the sandbox's Docker
+    if (q.op === 'shellResize' || q.op === 'shellExit' || q.op === 'shellKill') {
+      const { exitOfShell, killShell, resizeShell } = await import('./shell'), { id, cols, rows } = q.args as { id: string; cols: number; rows: number }
+      if (q.op === 'shellExit') return list(exitOfShell(q.name, id))
+      if (q.op === 'shellKill') killShell(q.name, id); else resizeShell(q.name, id, cols, rows)
+      line({ ok: true })
+      return void s.end()
+    }
     if (o.blamed?.(q.name)) throw new InnerError('too slow', q.name)
+    /** It goes on until its viewer leaves, or the sandbox is gone */
+    const stream = () => {
+      const open = streams.get(q.name) ?? new Set()
+      streams.set(q.name, open.add(gone))
+      s.once('close', () => { open.delete(gone); if (!open.size && streams.get(q.name) === open) streams.delete(q.name) })
+    }
     const ops: Partial<Record<InnerOp, () => Promise<void>>> = {
       apps: async () => list((await import('./apps')).appsOf(q)),
       containers: async () => list((await import('./lists')).containersOf(q)),
       volumes: async () => list((await import('./lists')).volumesOf(q)),
       logs: async () => {
-        const open = streams.get(q.name) ?? new Set()
-        streams.set(q.name, open.add(gone))
-        s.once('close', () => { open.delete(gone); if (!open.size && streams.get(q.name) === open) streams.delete(q.name) })
+        stream()
         const events = await (await import('./logs')).logsOf(q, q.args as never, gone.signal)
         line({ ok: true })
         await pipeline(Readable.from(jsonLines(events), { objectMode: false }), s)
+      },
+      shell: async () => {
+        stream()
+        gone.signal.addEventListener('abort', () => s.destroy(), { once: true })
+        await (await import('./shell')).openShell(q, q.args as unknown as ShellArgs, s, () => line({ ok: true }))
       },
     }
     const op = Object.hasOwn(ops, q.op) ? ops[q.op] : undefined

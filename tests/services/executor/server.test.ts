@@ -23,6 +23,7 @@ function fakeExec(more: Partial<Executor> = {}): Executor {
   return {
     call: vi.fn(async (_c, op, args) => ({ op, args })) as never,
     shell: vi.fn(async () => { throw new Error('no shell') }),
+    innerShell: vi.fn(async () => { throw new Error('no shell') }),
     download: vi.fn(async () => { throw new Error('no download') }),
     upload: vi.fn(async () => undefined),
     logs: vi.fn(async () => { throw new Error('no logs') }),
@@ -346,7 +347,7 @@ describe('every operation needs a known caller, or is known to need none', () =>
   it('without a caller each is a 401, but the three a shell\'s id is enough for', async () => {
     const exec = fakeExec()
     const path = await serve(exec)
-    for (const op of ops.filter(op => op !== 'sandbox.shell')) {
+    for (const op of ops.filter(op => op !== 'sandbox.shell' && op !== 'inner.shell')) {
       const a = await request(path, 'POST', `/v1/${op}`, { body: JSON.stringify({ id: '00000000-0000-4000-8000-000000000000', cols: 80, rows: 24 }) })
       expect([op, a.status]).toEqual([op, callerClass(op) === 'none' ? op === 'sandbox.shellResize' ? 404 : 400 : 401])
     }

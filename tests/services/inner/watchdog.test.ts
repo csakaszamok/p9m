@@ -57,12 +57,14 @@ describe.skipIf(process.platform !== 'linux')('the watchdog', { timeout: 90_000 
     closers.push(() => d.close())
     return d.port
   }
-  /** The reader, and the web beside it */
+  let web: ReturnType<typeof startInnerCarrier> | undefined
+  /** The reader, and the one web beside it: a second would cut off the first one's connections */
   async function start(ports: Record<string, number>): Promise<ReaderProcess> {
     const r = await readerProcess(dir)
     closers.push(() => { r.child.kill('SIGKILL'); return r.end })
-    const web = startInnerCarrier({ socketPath: r.web, known: () => true, connect: name => net.connect({ host: '127.0.0.1', port: ports[name], allowHalfOpen: true }) })
-    closers.push(() => web.stop())
+    web?.stop()
+    const mine = web = startInnerCarrier({ socketPath: r.web, known: () => true, connect: name => net.connect({ host: '127.0.0.1', port: ports[name], allowHalfOpen: true }) })
+    closers.push(() => mine.stop())
     return r
   }
   async function ask(r: ReaderProcess, name: string): Promise<{ line: FirstLine | null; rest: string }> {

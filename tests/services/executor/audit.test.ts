@@ -44,6 +44,11 @@ describe("an executor call's event", () => {
     })
   })
 
+  it('a shell in a container: which one, opened and refused', () => {
+    expect(auditOfCall(call('inner.shell', 101, { container: 'web' }))).toMatchObject({ action: 'executor.inner.shell', outcome: 'ok', target: { kind: 'sandbox', name: 'p9m-a' }, detail: { container: 'web' } })
+    expect(auditOfCall(call('inner.shell', 403, { container: 'web', rule: 'only from a browser session: open a shell' }))).toMatchObject({ outcome: 'denied', detail: { container: 'web', rule: 'only from a browser session: open a shell' } })
+  })
+
   it('a read is recorded only when refused, with the rule it broke', () => {
     expect(auditOfCall(call('sandboxes.list', 200))).toBeNull()
     expect(auditOfCall(call('sandbox.state', 404, { rule: undefined }))).toMatchObject({ action: 'executor.sandbox.state', outcome: 'failed', status: 404 })

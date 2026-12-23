@@ -20,6 +20,7 @@ import type { InnerContainer } from '../tcpNames'
 import type { Usage } from '../usageSampler'
 import type { DrainAnswer } from './events'
 import type { Cursor } from './journal'
+import type { TerminalResume } from '../terminalResume'
 import type { Busy, Caller, CreatedSandbox, DockerStats, Download, HostInfo, Removed, SandboxMeta, SandboxState, ShellHandle, StartAnswer, WakeAnswer } from './types'
 
 type None = Record<string, never>
@@ -232,6 +233,8 @@ export type Handler<K extends OpName> = (caller: Caller, args: OpIn<K>, opts?: {
 export interface Executor {
   call<K extends OpName>(caller: Caller, op: K, args: OpIn<K>, opts?: { requestId?: string; signal?: AbortSignal }): Promise<OpOut<K>>
   shell(caller: Caller, name: string, size: { cols: number; rows: number }): Promise<ShellHandle>
+  /** In one of the containers in its Docker (inner/shell.ts) */
+  innerShell(caller: Caller, name: string, o: { container: string; cols: number; rows: number; resume?: TerminalResume }): Promise<ShellHandle>
   download(caller: Caller, name: string, path: string): Promise<Download>
   upload(caller: Caller, name: string, path: string, data: Buffer): Promise<void>
   /**

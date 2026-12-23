@@ -1,8 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { execFileSync } from 'node:child_process'
 import { containerRows } from '../../services/inner/lists'
-import { CONTAINER_NAME, CONTAINER_SHELL } from '../../services/sandboxContainers'
-import { resumeScript, terminalResume } from '../../services/terminalResume'
+import { CONTAINER_NAME, terminalResume } from '../../services/terminalResume'
 
 describe('containerRows', () => {
   it('running ones first, then by compose project and name; a container without a name by its short id', () => {
@@ -24,22 +22,7 @@ describe('CONTAINER_NAME', () => {
   })
 })
 
-describe('CONTAINER_SHELL', () => {
-  const sh = (() => { try { execFileSync('sh', ['-c', 'true']); return true } catch { return false } })()
-  it.skipIf(!sh)("picks a shell to run (the user's login shell, else bash, else sh), never nologin", () => {
-    const script = CONTAINER_SHELL('/dev/null').replace(/exec "\$s" -l$/, 'echo "$s"')
-    const out = execFileSync('sh', ['-c', script]).toString().trim()
-    expect(out).toMatch(/\w$/)
-    expect(out).not.toMatch(/nologin|false/)
-  })
-})
-
 describe('a terminal that continues a teleported conversation', () => {
-  it('runs claude --resume in the folder, then leaves the login shell', () => {
-    const script = CONTAINER_SHELL('/dev/null', resumeScript({ resume: '0f8e2a4c-1b3d-4e5f-8a9b-0c1d2e3f4a5b', dir: '/home/agent/workspace/shop' }))
-    expect(script).toMatch(/cd \/home\/agent\/workspace\/shop 2>\/dev\/null \|\| cd; "\$s" -l -c 'claude --resume 0f8e2a4c-1b3d-4e5f-8a9b-0c1d2e3f4a5b'; exec "\$s" -l$/)
-    expect(CONTAINER_SHELL('/dev/null')).toMatch(/\nexec "\$s" -l$/)
-  })
   it('takes only a UUID and a teleport folder, both, with a container', () => {
     const q = (s: string) => terminalResume(new URLSearchParams(s))
     expect(q('container=claude')).toBeNull()

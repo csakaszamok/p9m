@@ -27,6 +27,7 @@ function fakeInner() {
       return op === 'sandboxes.list' ? Object.entries(OWNERS).filter(([n]) => !n.endsWith('-frps')).map(([name, owner]) => ({ name, owner })) : null
     }) as never,
     shell: vi.fn(async () => ({}) as never),
+    innerShell: vi.fn(async () => ({}) as never),
     download: vi.fn(async () => ({}) as never),
     upload: vi.fn(async () => undefined),
     logs: vi.fn(async () => ({}) as never),
@@ -335,6 +336,22 @@ describe('what may never be done to the host', () => {
     expect(inner.shell).toHaveBeenCalledTimes(1)
   })
 
+  it('a shell in a container: the same, and both only from a browser session', async () => {
+    const { inner } = fakeInner()
+    const exec = checked(inner, deps()), o = { container: 'web', cols: 80, rows: 24 }
+    await expect(exec.innerShell(CALLERS.owner, 'p9m-a-frps', o)).rejects.toThrow(/^Sandbox not found: /)
+    await expect(exec.innerShell(CALLERS.other, 'p9m-a', o)).rejects.toThrow(/^Sandbox not found: /)
+    for (const t of TASKS) await expect(exec.innerShell(sys(t), 'p9m-a', o), t).rejects.toMatchObject({ status: 403 })
+    for (const via of ['token', 'admin-token', 'one-time'] as const) {
+      const c = { ...CALLERS.owner, via } as Caller
+      await expect(exec.innerShell(c, 'p9m-a', o), via).rejects.toMatchObject({ status: 403 })
+      await expect(exec.shell(c, 'p9m-a', o), via).rejects.toMatchObject({ status: 403 })
+    }
+    expect([inner.shell, inner.innerShell].map(f => vi.mocked(f as () => unknown).mock.calls.length)).toEqual([0, 0])
+    await exec.innerShell(CALLERS.owner, 'p9m-a', o)
+    expect(inner.innerShell).toHaveBeenCalledExactlyOnceWith(CALLERS.owner, 'p9m-a', o)
+  })
+
   it("a sandbox's logs: whoever reaches it; no system task", async () => {
     const { inner } = fakeInner()
     const exec = checked(inner, deps())
@@ -370,7 +387,7 @@ describe('the session watch through the checks', () => {
         seen.push(op)
         return op === 'sandbox.start' ? { result: 'started', from: 'sleep', ms: 1 } : null
       }) as never,
-      shell: vi.fn() as never, download: vi.fn() as never, upload: vi.fn() as never, logs: vi.fn() as never,
+      shell: vi.fn() as never, innerShell: vi.fn() as never, download: vi.fn() as never, upload: vi.fn() as never, logs: vi.fn() as never,
     }
     setExecutorForTests(checked(inner, deps()))
     try {
