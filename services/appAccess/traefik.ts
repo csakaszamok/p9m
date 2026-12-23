@@ -1,4 +1,4 @@
-import { listSandboxDirs, ownerOfSandbox } from '../sandboxPaths'
+import { allSandboxDirs, isNobodys, listSandboxDirs, ownerOfSandbox } from '../sandboxPaths'
 import { rememberedAccess, rememberedAllow, rememberedApps, appLinks, forgetAppLinks, carrierAway, linksUnread, type AppLink, type AccessMap } from '../appLinks'
 import { executor, systemCaller } from '../executor'
 import { sandboxAccess } from './hosts'
@@ -11,9 +11,12 @@ import { rawNameOf } from '../naming'
  * What Traefik's HTTP provider reads every 2 s: access-<name> for every sandbox, used by its router before Sablier.
  * All its apps public: a no-op (it only removes a client-sent X-P9m-User), so the apps do not depend on Purgatorium;
  * otherwise a forwardAuth to /auth/app. Every known sandbox has one: a router referencing a missing one is disabled.
+ * A ready one of the pool has the forwardAuth (which answers 404), or its first app would wait for the next poll.
  */
 export interface TraefikDeps {
   sandboxes: () => string[]
+  /** One that is nobody's: closed, whatever is remembered of its apps */
+  nobodys?: (name: string) => boolean
   access: (name: string) => AccessMap | null
   /** The running sandboxes' links, as the last refresh read them */
   running: () => Map<string, AppLink[]>
@@ -26,12 +29,12 @@ export interface TraefikDeps {
 let lastLive = new Map<string, AppLink[]>()
 /** Built once per answer: every sandbox's raw name and grants */
 function problemNow(env: NodeJS.ProcessEnv): (sandbox: string, grant: string) => string | null {
-  const names = listSandboxDirs().map(e => e.name)
+  const names = allSandboxDirs().map(e => e.name)
   const grants = allGrants()
   return (sandbox, grant) => grantProblem(grant, grantContextFor(sandbox, names, grants, env))
 }
 const defaults = (): TraefikDeps => ({
-  sandboxes: () => listSandboxDirs().map(e => e.name), access: rememberedAccess, running: () => lastLive, grants: readGrants,
+  sandboxes: () => allSandboxDirs().map(e => e.name), nobodys: isNobodys, access: rememberedAccess, running: () => lastLive, grants: readGrants,
   problem: problemNow(process.env), env: process.env,
 })
 const LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/
@@ -46,7 +49,7 @@ export function traefikAccessConfig(deps: Partial<TraefikDeps> = {}): { http: { 
   const middlewares: Record<string, object> = {}
   const routers: Record<string, object> = {}
   // From the labels of every app (not only those frps serves yet); none known (just created): forwardAuth, never open
-  for (const name of d.sandboxes()) middlewares[`access-${name}`] = sandboxAccess(d.access(name)) === 'public' ? NOOP : AUTH
+  for (const name of d.sandboxes()) middlewares[`access-${name}`] = !d.nobodys?.(name) && sandboxAccess(d.access(name)) === 'public' ? NOOP : AUTH
   // App names the admin granted: a router per covered p9m.subdomain of a running sandbox, through the same access and
   // Sablier, then the Host its frps knows (the app's prefixed address). Asleep: no router, the catch-all wakes it
   const domain = appsDomain(d.env)

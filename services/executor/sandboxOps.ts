@@ -31,7 +31,7 @@ import { resourceDefaults, memoryForCompose } from '../resources'
 import { rawNameOf, sandboxName } from '../naming'
 import { sessionDurationOf, cappedSleepDefault } from '../sleepSettings'
 import { listManagedContainers, resolveHostSandboxesDir, execRun, type SandboxMeta } from '../docker'
-import { sandboxDir, sandboxParent, newSandboxDir, archiveRoot, ownerDirName, ownerOfCompose, sandboxesDir, forgetSandboxDir, sandboxesMounted, SANDBOX_NAME } from '../sandboxPaths'
+import { isNobodys, sandboxDir, sandboxParent, newSandboxDir, archiveRoot, ownerDirName, ownerOfCompose, sandboxesDir, forgetSandboxDir, sandboxesMounted, SANDBOX_NAME } from '../sandboxPaths'
 import { keepLastPrune, recreateIfSleepPruneChanged } from '../sleepPrune'
 import { composeUp, composeStop, composeStart, composeDown, composeUpInner, startUnderWay } from '../compose'
 import { concurrency } from '../concurrency'
@@ -246,7 +246,7 @@ export const sandboxOps = {
     if (!sandboxesMounted()) throw new Error('opt/sandboxes is not mounted from the host (see docker-compose.yml): a sandbox created now would be lost')
     forgetMove(name) // of one whose folder was taken away by hand
     const dir = newSandboxDir(owner, name)
-    const existing = await listManagedContainers({ fresh: true })
+    const existing = await listManagedContainers({ fresh: true, nobodys: true })
     const rawNames = existingRawNames(existing)
     // Same raw name under another prefix (SANDBOX_PREFIX changed) would share every URL.
     if (rawNames.has(rawName)) throw new Error(`Sandbox already exists: ${rawName}`)
@@ -575,7 +575,7 @@ export const sandboxOps = {
    * Asleep (its router exists only while it runs) or in deep sleep (no containers): started, within the limits.
    */
   async wakeSandbox(name: string): Promise<WakeAnswer> {
-    if (isRemoving(name)) return { result: 'not_found' }
+    if (isRemoving(name) || isNobodys(name)) return { result: 'not_found' }
     // Locked and asleep: before a hold, so that the visit has no one wake it after the backup. One that runs, or ran
     // until its backup, is as any other
     const lock = lockOf(name)

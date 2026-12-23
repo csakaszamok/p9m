@@ -12,6 +12,8 @@ import { lineSplitter } from './logLines'
 import type { DockerStats, ProjectContainer, SandboxMeta, SandboxState, ShellHandle } from './executor/types'
 import { keptContainerList } from './containerList'
 import { ownFileWords } from './mountRefusal'
+import { NOBODY } from './sandboxIdentity'
+import { isNobodys, sandboxDir } from './sandboxPaths'
 
 export type { DockerStats, ProjectContainer, SandboxMeta, SandboxState }
 
@@ -134,11 +136,14 @@ function cachedStartError(c: { Id: string; Status: string }): Promise<string | u
  * with ~160), and nearly every request, the usage sampler and Traefik's refresh asked for one: the list is shared for
  * LIST_KEEP_MS (services/containerList.ts), by the calls made meanwhile too. Every executor operation that changes something forgets it before
  * and after (services/executor/inProcess.ts); `fresh` asks Docker anyway. Each caller gets its own copy.
+ * Those that are nobody's (the pool's) are left out but with `nobodys`, for a caller that asks which names are taken.
  */
 
-export async function listManagedContainers(opts: { fresh?: boolean } = {}): Promise<SandboxMeta[]> {
+export async function listManagedContainers(opts: { fresh?: boolean; nobodys?: boolean } = {}): Promise<SandboxMeta[]> {
   if (opts.fresh) keptContainerList.forget()
-  return (await keptContainerList()).map(m => ({ ...m }))
+  // Asked now, not when the list was made: one may have been given since. One made for the pool whose folder is gone is nobody's
+  const nobodys = (m: SandboxMeta) => isNobodys(m.name) || (m.owner === NOBODY && sandboxDir(m.name) === null)
+  return (await keptContainerList()).filter(m => opts.nobodys || !nobodys(m)).map(m => ({ ...m }))
 }
 
 /** Asks Docker: use listManagedContainers. */

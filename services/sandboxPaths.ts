@@ -1,9 +1,11 @@
 import fs from 'fs'
 import path from 'path'
+import { identityOf, NOBODY, writtenIdentity } from './sandboxIdentity'
 
 /**
  * Where a sandbox's files live: opt/sandboxes/<owner>/<name>/ (in the container /opt/sandboxes/…), archives under
- * opt/archive/<owner>/.
+ * opt/archive/<owner>/. One made for the pool of ready sandboxes is in opt/sandboxes/Pool/<name>/ for life, also once it
+ * is somebody's.
  */
 
 /** A sandbox directory name (= sandbox name). */
@@ -18,28 +20,13 @@ export function ownerDirName(owner: string): string {
   return s === '' || s === '.' || s === '..' ? '_' : s
 }
 
-/**
- * The owner label of a sandbox compose file (p9m.owner), admin without one. Created ones are
- * JSON-quoted (an e-mail may hold ' or "); older ones may be bare or single-quoted.
- */
-export function ownerOfCompose(text: string): string {
-  // The create writes a $ as $$: undone, so the owner is as in Docker's label and in a proof
-  return ownerAsWritten(text).replaceAll('$$', '$')
-}
+/** Whose sandbox a compose file is of, admin's when it does not say */
+export const ownerOfCompose = (text: string): string => identityOf(text).owner
 /**
  * An owner kept outside a compose file (the list of deleted sandboxes, a backup's manifest and tags) by a release before
  * 0.26, which may have written each $ as $$: whether it is a$$b's or a$b's cannot be told.
  */
 export const unsureOwner = (owner: string): boolean => owner.includes('$$')
-function ownerAsWritten(text: string): string {
-  const v = /^\s*p9m\.owner:\s*(.+?)\s*$/m.exec(text)?.[1]
-  if (!v) return 'admin'
-  if (v.startsWith('"')) {
-    try { const o: unknown = JSON.parse(v); if (typeof o === 'string' && o) return o } catch { /* below */ }
-  }
-  if (v.length > 1 && v.startsWith("'") && v.endsWith("'")) return v.slice(1, -1).replace(/''/g, "'") || 'admin'
-  return v.replace(/^["']|["']$/g, '') || 'admin'
-}
 
 /**
  * Whether opt/sandboxes is a mount of its own (a bind from the host), not p9m's container layer, where files would be
@@ -50,6 +37,11 @@ export function sandboxesMounted(): boolean {
   try { return fs.statSync(sandboxesDir()).dev !== fs.statSync('/').dev } catch { return false }
 }
 
+/** The folder of the sandboxes made for the pool: no owner's has a capital letter (ownerDirName) */
+export const POOL_DIR = 'Pool'
+/** In the folder of one of them for as long as it is nobody's: its removal gives it to the owner its compose file names */
+export const POOL_MARKER = 'pool.json'
+
 export interface SandboxDirEntry { name: string; owner: string; dir: string }
 
 const subdirs = (p: string): string[] => {
@@ -57,10 +49,25 @@ const subdirs = (p: string): string[] => {
 }
 // A sandbox's owner never changes: read once per directory (listings run on every wake request)
 const owners = new Map<string, string>()
-const ownerOfDir = (dir: string) => {
+
+/** Only "there is none" is no marker: one that cannot be looked at keeps the sandbox closed */
+function marked(dir: string): boolean {
+  try { fs.lstatSync(`${dir}/${POOL_MARKER}`); return true } catch (err) { return (err as NodeJS.ErrnoException).code !== 'ENOENT' }
+}
+
+/** Whose the sandbox in this directory is; null: nobody's, it waits in the pool (or was lost there without its marker) */
+function ownerOfDir(dir: string): string | null {
+  // The marker first: once it is gone the file names the owner. Of one that is nobody's nothing is kept
+  const pool = path.basename(path.dirname(dir)) === POOL_DIR
+  if (pool && marked(dir)) return null
   let o = owners.get(dir)
   if (o === undefined) {
-    try { o = ownerOfCompose(fs.readFileSync(`${dir}/docker-compose.yml`, 'utf8')) } catch { return 'admin' }
+    let text: string
+    try { text = fs.readFileSync(`${dir}/docker-compose.yml`, 'utf8') } catch { return 'admin' }
+    o = ownerOfCompose(text)
+    if (pool && o === NOBODY) return null
+    // One being written just now may be read empty: a given one is not the admin's from then on
+    if (pool && writtenIdentity(text).owner === null) return o
     owners.set(dir, o)
   }
   return o
@@ -68,40 +75,59 @@ const ownerOfDir = (dir: string) => {
 
 let cache = new Map<string, string>()
 
-/** Every sandbox directory (opt/sandboxes/<owner>/<name>). */
-export function listSandboxDirs(): SandboxDirEntry[] {
-  const seen = new Map<string, SandboxDirEntry>()
+/** Every sandbox directory (opt/sandboxes/<owner>/<name>), whosever it is. */
+function everyDir(): Array<{ name: string; dir: string }> {
+  const seen = new Map<string, string>()
   for (const o of subdirs(sandboxesDir())) {
     for (const name of subdirs(`${sandboxesDir()}/${o}`)) {
-      if (!SANDBOX_NAME.test(name) || seen.has(name)) continue
-      const dir = `${sandboxesDir()}/${o}/${name}`
-      seen.set(name, { name, owner: ownerOfDir(dir), dir })
+      if (SANDBOX_NAME.test(name) && !seen.has(name)) seen.set(name, `${sandboxesDir()}/${o}/${name}`)
     }
   }
-  cache = new Map([...seen.values()].map(e => [e.name, e.dir]))
-  return [...seen.values()]
+  cache = seen
+  return [...seen].map(([name, dir]) => ({ name, dir }))
+}
+
+const withOwner = ({ name, dir }: { name: string; dir: string }): SandboxDirEntry[] => {
+  const owner = ownerOfDir(dir)
+  return owner === null ? [] : [{ name, owner, dir }]
+}
+
+/** Every sandbox somebody has: not the ready ones of the pool. */
+export function listSandboxDirs(): SandboxDirEntry[] {
+  return everyDir().flatMap(withOwner)
+}
+
+/** Those that are nobody's too: for what is taken (names, addresses, bases), never for what is shown or done. */
+export function allSandboxDirs(): Array<{ name: string; dir: string; nobodys: boolean }> {
+  return everyDir().map(e => ({ ...e, nobodys: ownerOfDir(e.dir) === null }))
 }
 
 /** Every sandbox (listSandboxDirs), or the sandboxes of one directory when given (tests). */
 export function entriesIn(flatDir?: string): SandboxDirEntry[] {
   if (flatDir === undefined) return listSandboxDirs()
   return subdirs(flatDir).filter(n => SANDBOX_NAME.test(n))
-    .map(name => ({ name, owner: ownerOfDir(`${flatDir}/${name}`), dir: `${flatDir}/${name}` }))
+    .flatMap(name => withOwner({ name, dir: `${flatDir}/${name}` }))
 }
 
-/** The sandbox's directory, or null. */
+/** The sandbox's directory, or null. Of one that is nobody's too: ask ownerOfSandbox before anything is shown or done. */
 export function sandboxDir(name: string): string | null {
   if (!SANDBOX_NAME.test(name)) return null
   const hit = cache.get(name)
   if (hit && fs.existsSync(hit)) return hit
-  listSandboxDirs()
+  everyDir()
   return cache.get(name) ?? null
 }
 
-/** Whose sandbox it is, from its own folder; null when there is no such sandbox. */
+/** Whose sandbox it is, from its own folder; null when there is no such sandbox, and for one that is nobody's. */
 export function ownerOfSandbox(name: string): string | null {
   const dir = sandboxDir(name)
   return dir ? ownerOfDir(dir) : null
+}
+
+/** It is there, and nobody's: a ready one of the pool. For everybody, the admin too, there is no such sandbox. */
+export function isNobodys(name: string): boolean {
+  const dir = sandboxDir(name)
+  return dir !== null && ownerOfDir(dir) === null
 }
 
 /** The directory holding the sandbox's directory; for an unknown sandbox opt/sandboxes (its paths then do not exist). */

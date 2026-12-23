@@ -2,7 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
-import { sandboxesDir, sandboxDir, forgetSandboxDir, listSandboxDirs } from '../sandboxPaths'
+import { allSandboxDirs, sandboxesDir, sandboxDir, forgetSandboxDir, listSandboxDirs } from '../sandboxPaths'
 import { HELPER_IMAGE } from '../helperImage'
 import { baseCheckCommand, baseStreamCommand, baseUnpackCommand, helperCommand, SYS_ADMIN_PROFILE, systemFoldersCommand, systemMoveCommand } from '../helperCommands'
 import { CLONE_IMAGE } from '../dockerFilter/images'
@@ -814,7 +814,7 @@ export const ensureHolder = (name: string, run: Docker = docker): Promise<void> 
 /** At the executor's start: `docker container prune` takes a container that never ran, those in deep sleep are open then */
 export async function ensureHolders(run: Docker = docker): Promise<void> {
   const renamed = new Map<string | null, string[]>()
-  for (const { name } of listSandboxDirs()) {
+  for (const { name } of allSandboxDirs()) {
     if (isCreating(name) || isRemoving(name)) continue
     try { await ensureHolder(name, run) } catch (err) {
       if (err instanceof RenamedError) { renamed.set(err.old, [...renamed.get(err.old) ?? [], name]); continue }

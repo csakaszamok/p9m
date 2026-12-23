@@ -19,7 +19,7 @@ export const EXECUTOR_ONLY = [
 /** Modules both sides use: what the web may import of each (it reads); the rest changes something, or is of what the web may not read */
 export const MIXED_READS: Record<string, string[]> = {
   'services/appNames.ts': ['parseGrant', 'grantCovers', 'grantProblem', 'validateGrants', 'nameTakenByGrant', 'readGrantsFrom', 'readGrants',
-    'allGrants', 'shortHostTarget', 'alsoHosts', 'grantContextFor', 'inactiveGrants', 'allActiveGrants', 'activeGrants'],
+    'allGrants', 'shortHostTarget', 'alsoHosts', 'grantContextFor', 'grantContextOf', 'inactiveGrants', 'allActiveGrants', 'activeGrants'],
   'services/declaredPorts.ts': ['validatePorts', 'readPorts', 'portsOfText', 'frpcInclude', 'declaredContainers', 'LABELS_SANDBOX'],
   'services/diskUsage.ts': ['diskDefault', 'diskPaths', 'diskLimitOf', 'withDiskLimit'],
   'services/egress/state.ts': ['stateOf', 'cachedState', 'parseState', 'forCopy', 'EGRESS_FILE', 'MOVE_FILE'],

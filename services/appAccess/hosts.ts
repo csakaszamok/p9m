@@ -10,7 +10,8 @@ import { rawNameOf } from '../naming'
 export interface HostAccess { sandbox: string; owner: string; access: Access; allow?: string[] }
 export interface HostDeps {
   sandboxOf: (host: string) => string | null
-  ownerOf: (name: string) => string
+  /** null: there is no such sandbox, or it is nobody's */
+  ownerOf: (name: string) => string | null
   /** Every app's level by its link name, as last read from the labels (null if never) */
   accessMap: (name: string) => AccessMap | null
   /** The same, read now from the inner Docker (null when it is not running or cannot be asked) */
@@ -27,7 +28,7 @@ const freshAt = new Map<string, number>()
 
 const defaults: HostDeps = {
   sandboxOf: findSandboxDirByHost,
-  ownerOf: name => listSandboxDirs().find(e => e.name === name)?.owner ?? 'admin',
+  ownerOf: name => listSandboxDirs().find(e => e.name === name)?.owner ?? null,
   accessMap: rememberedAccess,
   allowMap: rememberedAllow,
   fresh: async name => {
@@ -77,6 +78,8 @@ export async function accessOfHost(host: string, deps: Partial<HostDeps> = {}): 
 async function lookUp(h: string, d: HostDeps): Promise<HostAccess | null> {
   const sandbox = d.sandboxOf(h)
   if (!sandbox) return null
+  const owner = d.ownerOf(sandbox)
+  if (owner === null) return null
   // A granted short host (no prefix): its app's prefixed link name
   const first = h.split('.')[0]
   const raw = rawNameOf(sandbox) ?? sandbox
@@ -87,5 +90,5 @@ async function lookUp(h: string, d: HostDeps): Promise<HostAccess | null> {
   // non-public app never gets a session and never sleeps. Nothing answers there but frps's 404
   if (access === undefined && label === `${rawNameOf(sandbox) ?? sandbox}-p9m-wake`) access = 'public'
   const allow = access === 'invited' ? d.allowMap(sandbox)?.[label] : undefined
-  return { sandbox, owner: d.ownerOf(sandbox), access: access ?? 'owner', ...(Array.isArray(allow) && allow.length ? { allow } : {}) }
+  return { sandbox, owner, access: access ?? 'owner', ...(Array.isArray(allow) && allow.length ? { allow } : {}) }
 }

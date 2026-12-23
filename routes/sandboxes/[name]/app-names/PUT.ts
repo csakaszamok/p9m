@@ -1,8 +1,7 @@
 import { requirePrincipal } from '../../../../services/principal'
 import { throwSignIn } from '../../../../services/login/asCaller'
 import { getOwnedSandbox } from '../../../../services/access'
-import { listSandboxDirs } from '../../../../services/sandboxPaths'
-import { allGrants, validateGrants, grantContextFor } from '../../../../services/appNames'
+import { validateGrants, grantContextOf } from '../../../../services/appNames'
 import { turns } from '../../../../services/inTurn'
 import { executor } from '../../../../services/executor'
 import { audited } from '../../../../services/audit/audited'
@@ -49,7 +48,7 @@ export default audited('PUT sandboxes/[name]/app-names', async (req: Request): P
   // Checked and written in one turn: two saves at the same moment run one after the other, the second seeing the
   // first. (A sandbox created meanwhile is caught by the provider's check on every build: closed.)
   return inTurn('', async () => {
-    const v = validateGrants(names as string[], grantContextFor(name, listSandboxDirs().map(e => e.name), allGrants(), process.env))
+    const v = validateGrants(names as string[], grantContextOf(name))
     if ('error' in v) return Response.json({ error: v.error }, { status: 400 })
     addAuditDetail({ names: v.ok.join(' ') })
     await executor().call(p, 'sandbox.setAppNames', { name, grants: v.ok })

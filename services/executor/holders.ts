@@ -2,7 +2,7 @@ import path from 'path'
 import { dockerode } from '../dockerClient'
 import { projectContainers } from '../docker'
 import { systemVolume } from '../dockerFilter/systemVolumes'
-import { listSandboxDirs } from '../sandboxPaths'
+import { allSandboxDirs } from '../sandboxPaths'
 import { holdersOf } from './holderList'
 import { ownStack } from './ownFolders'
 import { foldersGone } from './refusedStarts'
@@ -27,7 +27,7 @@ export async function removeLeftHolders(now = Date.now()): Promise<void> {
     if (!old.length) return
     // Throws when a folder cannot be read, where sandboxDir would call its sandboxes gone
     const folders = new Set(everySandboxDir().map(d => path.basename(d)))
-    if (!listSandboxDirs().length) return
+    if (!allSandboxDirs().length) return
     for (const h of old) {
       if (folders.has(h.project) || (await projectContainers(h.project)).length) continue
       try {

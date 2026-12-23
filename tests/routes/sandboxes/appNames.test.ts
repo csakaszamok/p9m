@@ -30,6 +30,7 @@ vi.mock('../../../services/sandboxPaths', async orig => ({
   ...(await orig<typeof import('../../../services/sandboxPaths')>()),
   sandboxDir: (n: string) => sandboxes.some(s => s.name === n) ? dirOf(n) : null,
   listSandboxDirs: () => sandboxes.map(s => ({ name: s.name, owner: s.owner, dir: dirOf(s.name), legacy: false })),
+  allSandboxDirs: () => sandboxes.map(s => ({ name: s.name, dir: dirOf(s.name), nobodys: false })),
 }))
 const { default: put } = await import('../../../routes/sandboxes/[name]/app-names/PUT')
 const { readGrants } = await import('../../../services/appNames')

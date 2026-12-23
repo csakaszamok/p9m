@@ -6,7 +6,7 @@ import { lockOf } from '../lock'
 import { belowSandboxes, mountRefusal, ownFileWords, type MountRefusal } from '../mountRefusal'
 import { rawNameOf } from '../naming'
 import { isRemoving } from '../removing'
-import { listSandboxDirs, sandboxesDir } from '../sandboxPaths'
+import { allSandboxDirs, listSandboxDirs, sandboxesDir } from '../sandboxPaths'
 import { sleptByHand } from '../sleptByHand'
 import { startInProgress } from '../startClaim'
 import { isCreating } from './busy'
@@ -48,7 +48,7 @@ export const foldersGone = (): boolean => gone
 export async function noFolders(pauseMs?: number): Promise<string | null> {
   gone = false; wayOut = ''
   // Docker is asked only when there is a doubt
-  if (listSandboxDirs().length) return null
+  if (allSandboxDirs().length) return null
   try {
     const { all, own, holding } = await asked(async () => {
       const all = await containersByProject(), own = await ownStack() ?? ''

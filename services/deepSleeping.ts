@@ -3,11 +3,11 @@ import { metaCapabilities } from './capabilities'
 import { parseComposeText } from './composeCache'
 import type { SandboxMeta } from './executor/types'
 import { readLabel } from './naming'
-import { listSandboxDirs, SANDBOX_NAME, sandboxDir, sandboxParent } from './sandboxPaths'
+import { isNobodys, listSandboxDirs, SANDBOX_NAME, sandboxDir, sandboxParent } from './sandboxPaths'
 
 /** Sandbox dir with a compose file but no containers = deep sleep. Template info comes from the compose labels. */
 export function deepSleepMeta(name: string): SandboxMeta | null {
-  if (!SANDBOX_NAME.test(name)) return null
+  if (!SANDBOX_NAME.test(name) || isNobodys(name)) return null
   const composePath = `${sandboxDir(name) ?? `${sandboxParent(name)}/${name}`}/docker-compose.yml`
   if (!fs.existsSync(composePath)) return null
   let labels: Record<string, string> = {}

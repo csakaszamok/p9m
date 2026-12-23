@@ -5,7 +5,7 @@ import { writeFileDurable } from '../atomicWrite'
 import { deletedSandboxes } from '../backup/state'
 import { rawNameOf, sandboxName } from '../naming'
 import { isRemoving } from '../removing'
-import { archiveDir, listSandboxDirs, ownerOfCompose, sandboxDir, unsureOwner } from '../sandboxPaths'
+import { archiveDir, isNobodys, listSandboxDirs, ownerOfCompose, sandboxDir, unsureOwner } from '../sandboxPaths'
 import { creatingDone, isCreating, markCreating } from './busy'
 import { executorFile } from './data'
 import { ExecutorError } from './errors'
@@ -227,6 +227,8 @@ const refused = (why: string) => new ExecutorError(409, why)
 
 function assertGone(raw: string): void {
   const s = known(), e = s.names.get(raw), name = sandboxName(raw)
+  // A ready one of the pool: nobody is told of it
+  if (isNobodys(name)) throw new ExecutorError(404, 'no removed sandbox had this name')
   if (sandboxDir(name) !== null || isRemoving(name) || pendingRemoval(name)) throw refused('there is a sandbox of this name: delete it first')
   if (!e && !hasNamespace(raw)) throw new ExecutorError(404, 'no removed sandbox had this name')
   // One from before the list: as if removed when the list was made, or at this start
@@ -238,7 +240,7 @@ function assertGone(raw: string): void {
 type Leftovers = (name: string) => Promise<boolean>
 const inDocker: Leftovers = async name => {
   const [{ listManagedContainers }, { listProjectVolumes }] = await Promise.all([import('../docker'), import('../project')])
-  return (await listManagedContainers({ fresh: true })).some(c => c.name === name) || (await listProjectVolumes(name)).length > 0
+  return (await listManagedContainers({ fresh: true, nobodys: true })).some(c => c.name === name) || (await listProjectVolumes(name)).length > 0
 }
 
 /**
