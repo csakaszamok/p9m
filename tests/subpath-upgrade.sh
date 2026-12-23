@@ -364,6 +364,15 @@ wait_api || fail "the web does not answer after the upgrade"
 # ── [3/4] Each as it was ─────────────────────────────────────────────────────
 info "[3/4] each as it was before"
 for n in $RUNNING; do wait_status "$n" running 60; wait_app "$n" 180; done
+# Its own Docker is asked through p9m-inner, which 0.25 did not have: in the new containers, and in the old ones of those left
+for n in $RUNNING; do
+  for _ in $(seq 1 30); do
+    code=$(curl -s -m 30 -o "$work/body" -w '%{http_code}' -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$FULL$n/containers" || true)
+    [ "$code" != 200 ] || break
+    sleep 2
+  done
+  [ "$code" = 200 ] && jq -e '.containers | length > 0' "$work/body" >/dev/null || fail "the containers in $FULL$n are not listed after the upgrade: $code $(head -c 300 "$work/body")"
+done
 for n in "$STOPPED" "$ASLEEP"; do
   s=$(status "$n"); [[ "$s" = exited || "$s" = created ]] || fail "$FULL$n was asleep and is now '$s'"
   [ -n "$(containers "$n")" ] || fail "$FULL$n was asleep and has no containers now"

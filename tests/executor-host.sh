@@ -12,6 +12,7 @@
 # Also: the folder a backup reads and the one the move of an old sysbox-vm sandbox reads; the volumes behind a sysbox-vm
 # sandbox's system folders are not removed while it is there, in deep sleep too; the files of opt/sandboxes away while
 # Docker restarts; Docker's words for a mount it cannot make, from a real restart, against services/mountRefusal.ts.
+# The parts 2 to 7 do not need each other: one that fails is said, everything is put back, and the next one runs.
 # What the filter itself refuses (a bind, another volume, a name) is in tests/docker-filter.sh.
 #
 # RESTARTS DOCKER on this machine, twice, and changes .env (HOST_MOUNT_ROOTS), which it puts back. It touches no sandbox but
@@ -50,7 +51,7 @@ cp .env "$work/env"
 out="$work/outside"; mkdir -p "$out/etc/upper"
 for f in p9m-marker instance-name envoy.yaml etc/upper/p9m-marker; do echo "OUTSIDE-$NAME" > "$out/$f"; done
 chmod -R a+rX "$out"
-IDS='' away=''
+IDS='' away="$files.p9m-away"
 
 filter_log() { docker compose logs --no-color --no-log-prefix docker-filter 2>/dev/null; }
 nothing_refused() { local log; log=$(filter_log); if has "$log" ' refused '; then grep ' refused ' <<<"$log" | sort | uniq -c; fail "docker-filter refused calls: $1"; fi; }
@@ -114,6 +115,25 @@ wait_sessions() {
   done
   fail "Sablier has no session for every container of $FULL$1"
 }
+# Purgatorium starts it with a session of its own idle timeout (2h), some time after it runs. sessions_since <id> <time>:
+# waits for that one, for each container of it. Without it the sandbox would never sleep; and a session asked for before
+# it is there would be renewed by it
+sessions_since() {
+  local first many
+  for _ in $(seq 1 90); do
+    many=$(docker ps -q --filter "label=com.docker.compose.project=$FULL$1" --filter label=sablier.enable=true | wc -l)
+    first=$(docker compose exec -T p9m node -e 'fetch("http://sablier:10000/metrics").then(r=>r.text()).then(t=>{const at=t.split("\n").filter(l=>l.startsWith("sablier_session_expires_at")&&l.includes(`group="${process.argv[1]}"`)).map(l=>Number(l.split(" ").pop()));console.log(at.length===Number(process.argv[2])&&at.length?Math.floor(Math.min(...at)):0)})' "$FULL$1" "$many" 2>/dev/null || true)
+    [ "${first:-0}" -ge $(( $2 + 7200 )) ] && return 0
+    sleep 2
+  done
+  fail "Purgatorium opened no session of 2h for all of $FULL$1 after it started it: it would not go to sleep (the first ends at ${first:-?}, started after $2)"
+}
+# Its own Docker is asked through p9m-inner, which may be up a moment later than the web
+asked_inside() {
+  local code
+  for _ in $(seq 1 30); do code=$(curl -s -m 30 -o "$work/body" -w '%{http_code}' -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$FULL$1/containers" || true); [ "$code" != 200 ] || return 0; sleep 2; done
+  fail "the containers in $FULL$1 are not listed (p9m-inner): $code $(head -c 300 "$work/body")"
+}
 # sablier <id> <session> <seconds>: what a visit to its address does (sablier-plugin/config.go)
 sablier() { docker compose exec -T p9m node -e 'const [g, d, t] = process.argv.slice(1); fetch(`http://sablier:10000/api/strategies/blocking?group=${g}&session_duration=${d}&timeout=${t}s`, { signal: AbortSignal.timeout(1000 * t + 5000) }).then(r => console.log(r.status), e => console.log(e.message))' "$FULL$1" "$2" "$3"; }
 
@@ -160,19 +180,41 @@ broken_start() { # broken_start <container> <part> <start|restart?t=5>
 }
 start_by_api() { api 200 POST "/sandboxes/$FULL$1/start"; wait_running "$1" 120; }
 
+files_back() { # what a part took away or swapped, wherever it stopped
+  sudo test ! -d "$away" || sudo sh -c 'find "$1" -mindepth 1 -maxdepth 1 -exec mv -t "$2" {} + && rmdir "$1"' sh "$away" "$files" || return 1
+  back
+  [ ! -e "$hosts/shared/sub.p9m-kept" ] || { sudo rm -f "$hosts/shared/sub"; sudo mv "$hosts/shared/sub.p9m-kept" "$hosts/shared/sub"; }
+}
+own_gone() { # the containers and volumes of our own
+  docker ps -aq --filter "name=^$NAME-" | xargs -r docker rm -f >/dev/null
+  docker volume ls -q --filter "name=^$NAME-" | xargs -r docker volume rm >/dev/null
+}
+
+# part <function>: in a shell of its own, so that its failure ends it alone. Then all sandboxes are made to run again
+FAILED=''
+part() {
+  local r=0 id
+  set +e; ( set -e; "$1" ); r=$?; set -e
+  [ "$r" != 0 ] || return 0
+  FAILED="$FAILED $1"
+  info "$1 failed: everything is put back for the next part"
+  sudo systemctl start docker; docker_up || fail "Docker does not come back"
+  files_back || fail "the files cannot be put back"
+  own_gone
+  restart_executor
+  for id in $IDS; do running "$FULL$id" || start_by_api "$id"; done
+}
+
 cleanup() {
   local r=$?
   set +e
   info "putting everything back"
   sudo systemctl start docker; docker_up || r=1
-  [ -z "$away" ] || sudo sh -c 'find "$1" -mindepth 1 -maxdepth 1 -exec mv -t "$2" {} + && rmdir "$1"' sh "$away" "$files" || r=1
-  back
-  [ ! -e "$hosts/shared/sub.p9m-kept" ] || { sudo rm -f "$hosts/shared/sub"; sudo mv "$hosts/shared/sub.p9m-kept" "$hosts/shared/sub"; }
+  files_back || r=1
   up || r=1
   wait_api || r=1
   for id in $IDS; do curl -s -m 600 -o /dev/null -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$FULL$id"; done
-  docker ps -aq --filter "name=^$NAME-" | xargs -r docker rm -f >/dev/null
-  docker volume ls -q --filter "name=^$NAME-" | xargs -r docker volume rm >/dev/null
+  own_gone
   docker volume rm "${FULL}x_system" >/dev/null 2>&1
   sudo sh -c 'rm -rf "$1"/*/"$2"x' sh "$files" "$FULL"
   cp "$work/env" .env
@@ -211,6 +253,7 @@ done
 for id in $IDS; do
   wait_running "$id" 120
   seen "$id" "$(part_of "$id")"
+  asked_inside "$id"
   case "$id" in
     *k) [ "$(inside "$FULL$id" media/disk1 file)" = disk ] || fail "$FULL$id does not see the disk below the host root"
         running "$FULL$id-egress" || fail "$FULL$id has no gateway: is the egress firewall off?"
@@ -221,169 +264,191 @@ done
 pass "each sandbox reads what is in its own files; a disk below a host root is seen"
 
 # ── 2. Start and restart ─────────────────────────────────────────────────────
-info "[2/7] a link instead of the file: start and restart through docker-filter, and Purgatorium's own Start"
-for id in $IDS; do
-  c="$FULL$id"; part=$(part_of "$id"); to="$out"; [ "$part" != instance-name ] || to="$out/instance-name"
-  swap "$id" "$part" "$to"
-  broken_start "$c" "$part" 'restart?t=5'
-  broken_start "$c" "$part" start
-  api 500 POST "/sandboxes/$c/start"
-  has "$(cat "$work/body")" 'replaced by a link' || fail "Start does not say why: $(head -c 400 "$work/body")"
-  kept_out "Purgatorium's Start" "$c" "$part"
-  back
-  case "$id" in
-    *k) # In a circle
-        swap "$id" "$part" "$part"
-        answer=$(as_p9m POST "/containers/$c/start")
-        refused_by_docker "$answer" && ! running "$c" && has "$(error_of "$c")" 'too many links' || fail "$c with a link to itself: ${answer:0:400}"
-        back
-        # Its gateway
-        answer=$(as_p9m POST "/containers/$c-egress/stop?t=5"); wait_down "$c-egress" 30 "stopped through the filter (${answer:0:100})"
-        swap "$id" envoy.yaml "$out/envoy.yaml"
-        broken_start "$c-egress" envoy.yaml start
-        back ;;
-    *f) sudo mv "$hosts/shared/sub" "$hosts/shared/sub.p9m-kept"; sudo ln -s "$out" "$hosts/shared/sub"
-        broken_start "$c" shared/sub start
-        sudo rm "$hosts/shared/sub"; sudo mv "$hosts/shared/sub.p9m-kept" "$hosts/shared/sub" ;;
-  esac
-  start_by_api "$id"; seen "$id" "$part"
-done
-pass "refused each time, the gateway's envoy.yaml and a host folder too; with the file back, Start brings the sandbox up"
+part_2_starts() {
+  info "[2/7] a link instead of the file: start and restart through docker-filter, and Purgatorium's own Start"
+  for id in $IDS; do
+    c="$FULL$id"; part=$(part_of "$id"); to="$out"; [ "$part" != instance-name ] || to="$out/instance-name"
+    swap "$id" "$part" "$to"
+    broken_start "$c" "$part" 'restart?t=5'
+    broken_start "$c" "$part" start
+    api 500 POST "/sandboxes/$c/start"
+    has "$(cat "$work/body")" 'replaced by a link' || fail "Start does not say why: $(head -c 400 "$work/body")"
+    kept_out "Purgatorium's Start" "$c" "$part"
+    back
+    case "$id" in
+      *k) # In a circle
+          swap "$id" "$part" "$part"
+          answer=$(as_p9m POST "/containers/$c/start")
+          refused_by_docker "$answer" && ! running "$c" && has "$(error_of "$c")" 'too many links' || fail "$c with a link to itself: ${answer:0:400}"
+          back
+          # Its gateway
+          answer=$(as_p9m POST "/containers/$c-egress/stop?t=5"); wait_down "$c-egress" 30 "stopped through the filter (${answer:0:100})"
+          swap "$id" envoy.yaml "$out/envoy.yaml"
+          broken_start "$c-egress" envoy.yaml start
+          back ;;
+      *f) sudo mv "$hosts/shared/sub" "$hosts/shared/sub.p9m-kept"; sudo ln -s "$out" "$hosts/shared/sub"
+          broken_start "$c" shared/sub start
+          sudo rm "$hosts/shared/sub"; sudo mv "$hosts/shared/sub.p9m-kept" "$hosts/shared/sub" ;;
+    esac
+    start_by_api "$id"; seen "$id" "$part"
+  done
+  pass "refused each time, the gateway's envoy.yaml and a host folder too; with the file back, Start brings the sandbox up"
+}
+part part_2_starts
 
 # ── 3. The helpers that read a sandbox's folder ──────────────────────────────
-info "[3/7] a backup's container, and the one that moves an old sysbox-vm sandbox's system folders"
-# On a folder that is no sandbox's: nothing of Purgatorium looks at it meanwhile
-in_executor 'mkdir -p /opt/sandboxes/admin/"$1"/system/etc/upper; echo mine > /opt/sandboxes/admin/"$1"/p9m-marker; echo mine > /opt/sandboxes/admin/"$1"/system/etc/upper/p9m-marker' "${FULL}x"
-docker volume create --label "com.docker.compose.project=${FULL}x" --label "p9m.system=$project" "${FULL}x_system" >/dev/null
-from_code() { docker compose exec -T p9m-executor node_modules/.bin/tsx -e "$1" | tr -d '\r'; }
-restic_image=$(sed -n "s/^export const RESTIC_IMAGE = '\(.*\)'\r\{0,1\}$/\1/p" "$here/../services/backup/restic.ts")
-move_image=$(from_code "import('./services/dockerFilter/images').then(m => console.log(m.CLONE_IMAGE))")
-move_cmd=$(from_code "import('./services/helperCommands').then(m => console.log(JSON.stringify(m.systemMoveCommand(['etc']).cmd)))")
-[ -n "$restic_image" ] && [ -n "$move_image" ] && has "$move_cmd" bash || fail "the helpers' images or command were not found: '$restic_image' '$move_image' '${move_cmd:0:60}'"
-for i in "$restic_image" "$move_image"; do docker image inspect "$i" >/dev/null 2>&1 || docker pull -q "$i" >/dev/null || fail "cannot pull $i"; done
-reads() { printf '{"Type":"volume","Source":"%s_sandboxes","Target":"%s","ReadOnly":true,"VolumeOptions":{"NoCopy":true,"Subpath":"admin/%sx%s"}}' "$project" "$1" "$FULL" "$2"; }
-# helper_reads <what> <create body> <the marker in it> <what is swapped, below opt/sandboxes/admin>
-helper_reads() {
-  local answer made
-  answer=$(as_p9m POST /containers/create "$2"); [ "$(status_of "$answer")" = 201 ] || fail "$1: its container is not made: ${answer:0:400}"
-  made=$(id_of "$answer")
-  in_executor 'cd /opt/sandboxes/admin; mv "$1" "$1.was"; ln -s "$2" "$1"' "$4" "$out"
-  answer=$(as_p9m POST "/containers/$made/start")
-  refused_by_docker "$answer" && has "$(error_of "$made")" 'escapes the base directory' || fail "$1: started with its folder behind a link: ${answer:0:400}"
-  in_executor 'cd /opt/sandboxes/admin; rm "$1"; mv "$1.was" "$1"' "$4"
-  answer=$(as_p9m POST "/containers/$made/start"); [ "$(status_of "$answer")" = 204 ] || fail "$1: does not start on the real folder: ${answer:0:400}"
-  docker wait "$made" >/dev/null
-  [ "$(docker cp "$made:$3" - | tar -xO)" = mine ] || fail "$1: the real folder is not seen in it: this test could see no marker either"
-  docker rm "$made" >/dev/null
+part_3_helpers() {
+  info "[3/7] a backup's container, and the one that moves an old sysbox-vm sandbox's system folders"
+  # On a folder that is no sandbox's: nothing of Purgatorium looks at it meanwhile
+  in_executor 'mkdir -p /opt/sandboxes/admin/"$1"/system/etc/upper; echo mine > /opt/sandboxes/admin/"$1"/p9m-marker; echo mine > /opt/sandboxes/admin/"$1"/system/etc/upper/p9m-marker' "${FULL}x"
+  docker volume create --label "com.docker.compose.project=${FULL}x" --label "p9m.system=$project" "${FULL}x_system" >/dev/null
+  from_code() { docker compose exec -T p9m-executor node_modules/.bin/tsx -e "$1" | tr -d '\r'; }
+  restic_image=$(sed -n "s/^export const RESTIC_IMAGE = '\(.*\)'\r\{0,1\}$/\1/p" "$here/../services/backup/restic.ts")
+  move_image=$(from_code "import('./services/dockerFilter/images').then(m => console.log(m.CLONE_IMAGE))")
+  move_cmd=$(from_code "import('./services/helperCommands').then(m => console.log(JSON.stringify(m.systemMoveCommand(['etc']).cmd)))")
+  [ -n "$restic_image" ] && [ -n "$move_image" ] && has "$move_cmd" bash || fail "the helpers' images or command were not found: '$restic_image' '$move_image' '${move_cmd:0:60}'"
+  for i in "$restic_image" "$move_image"; do docker image inspect "$i" >/dev/null 2>&1 || docker pull -q "$i" >/dev/null || fail "cannot pull $i"; done
+  reads() { printf '{"Type":"volume","Source":"%s_sandboxes","Target":"%s","ReadOnly":true,"VolumeOptions":{"NoCopy":true,"Subpath":"admin/%sx%s"}}' "$project" "$1" "$FULL" "$2"; }
+  # helper_reads <what> <create body> <the marker in it> <what is swapped, below opt/sandboxes/admin>
+  helper_reads() {
+    local answer made
+    answer=$(as_p9m POST /containers/create "$2"); [ "$(status_of "$answer")" = 201 ] || fail "$1: its container is not made: ${answer:0:400}"
+    made=$(id_of "$answer")
+    in_executor 'cd /opt/sandboxes/admin; mv "$1" "$1.was"; ln -s "$2" "$1"' "$4" "$out"
+    answer=$(as_p9m POST "/containers/$made/start")
+    refused_by_docker "$answer" && has "$(error_of "$made")" 'escapes the base directory' || fail "$1: started with its folder behind a link: ${answer:0:400}"
+    in_executor 'cd /opt/sandboxes/admin; rm "$1"; mv "$1.was" "$1"' "$4"
+    answer=$(as_p9m POST "/containers/$made/start"); [ "$(status_of "$answer")" = 204 ] || fail "$1: does not start on the real folder: ${answer:0:400}"
+    docker wait "$made" >/dev/null
+    [ "$(docker cp "$made:$3" - | tar -xO)" = mine ] || fail "$1: the real folder is not seen in it: this test could see no marker either"
+    docker rm "$made" >/dev/null
+  }
+  helper_reads "a backup" "{\"Image\":\"$restic_image\",\"Cmd\":[\"snapshots\",\"--json\"],\"Labels\":{\"p9m.helper\":\"restic\"},\"HostConfig\":{\"NetworkMode\":\"none\",\"Mounts\":[$(reads /data/_config '')]}}" /data/_config/p9m-marker "${FULL}x"
+  helper_reads "the move of system folders" "{\"Image\":\"$move_image\",\"Cmd\":$move_cmd,\"Labels\":{\"p9m.helper\":\"system-move\"},\"HostConfig\":{\"NetworkMode\":\"none\",\"Mounts\":[$(reads /from /system),{\"Type\":\"volume\",\"Source\":\"${FULL}x_system\",\"Target\":\"/s\",\"VolumeOptions\":{\"NoCopy\":true}}]}}" /from/etc/upper/p9m-marker "${FULL}x/system"
+  in_executor 'rm -rf /opt/sandboxes/admin/"$1"' "${FULL}x"; docker volume rm "${FULL}x_system" >/dev/null
+  pass "neither starts on a folder behind a link, and both read the real one"
 }
-helper_reads "a backup" "{\"Image\":\"$restic_image\",\"Cmd\":[\"snapshots\",\"--json\"],\"Labels\":{\"p9m.helper\":\"restic\"},\"HostConfig\":{\"NetworkMode\":\"none\",\"Mounts\":[$(reads /data/_config '')]}}" /data/_config/p9m-marker "${FULL}x"
-helper_reads "the move of system folders" "{\"Image\":\"$move_image\",\"Cmd\":$move_cmd,\"Labels\":{\"p9m.helper\":\"system-move\"},\"HostConfig\":{\"NetworkMode\":\"none\",\"Mounts\":[$(reads /from /system),{\"Type\":\"volume\",\"Source\":\"${FULL}x_system\",\"Target\":\"/s\",\"VolumeOptions\":{\"NoCopy\":true}}]}}" /from/etc/upper/p9m-marker "${FULL}x/system"
-in_executor 'rm -rf /opt/sandboxes/admin/"$1"' "${FULL}x"; docker volume rm "${FULL}x_system" >/dev/null
-pass "neither starts on a folder behind a link, and both read the real one"
+part part_3_helpers
 
 # ── 4. Docker restarts ───────────────────────────────────────────────────────
-info "[4/7] Docker restarts with the links there"
-# Its words for a mount it cannot make, from containers of our own
-mkdir -p "$work/vol/missing" "$work/vol/outside" "$work/vol/circle" "$work/gone"; chmod -R a+rX "$work/vol" "$work/gone"
-docker volume create --opt type=none --opt o=bind,slave --opt "device=$work/vol" "$NAME-vol" >/dev/null
-docker volume create --opt type=none --opt o=bind,slave --opt "device=$work/gone" "$NAME-gonevol" >/dev/null
-docker image inspect "$HELPER_IMAGE" >/dev/null 2>&1 || docker pull -q "$HELPER_IMAGE" >/dev/null
-for s in missing outside circle; do docker run -d --name "$NAME-$s" --restart unless-stopped --network none --mount "type=volume,src=$NAME-vol,dst=/m,volume-subpath=$s,volume-nocopy" "$HELPER_IMAGE" sleep 100000 >/dev/null || fail "cannot start $NAME-$s"; done
-docker run -d --name "$NAME-gone" --restart unless-stopped --network none --mount "type=volume,src=$NAME-gonevol,dst=/m,volume-nocopy" "$HELPER_IMAGE" sleep 100000 >/dev/null || fail "cannot start $NAME-gone"
-rmdir "$work/vol/missing" "$work/vol/outside" "$work/vol/circle" "$work/gone"
-ln -s "$out" "$work/vol/outside"; ln -s circle "$work/vol/circle"
-for id in $IDS; do wait_sessions "$id"; done
-for id in $IDS; do part=$(part_of "$id"); if [ "$part" = instance-name ]; then swap "$id" "$part" "$out/instance-name"; else swap "$id" "$part" "$out"; fi; done
-sudo systemctl restart docker || fail "Docker does not restart"
-docker_up || fail "Docker does not come back"
-wait_api || fail "the web does not answer after Docker's restart"
-for id in $IDS; do wait_down "$FULL$id" 60 "after Docker's restart"; kept_out "Docker's restart" "$FULL$id" "$(part_of "$id")"; done
-at=$(docker volume inspect --format '{{.Mountpoint}}' "$NAME-vol"); at_gone=$(docker volume inspect --format '{{.Mountpoint}}' "$NAME-gonevol")
-info "Docker $(docker version --format '{{.Server.Version}}') says:"
-docker_says() { # docker_says <which> <missing|outside: what Purgatorium takes it for> <its text>
-  local text kind; text=$(error_of "$NAME-$1")
-  echo "     $1: $text"
-  ! running "$NAME-$1" || fail "$NAME-$1 runs"
-  # The mount's flags are not looked at
-  [ "$(sed 's/flags: 0x[0-9a-f]*/flags: 0x0/' <<<"$text")" = "$3" ] || fail "Docker's text for a mount that is $1 is not the one tests/services/executor/refusedStarts.test.ts has: put the new one there. Expected: $3"
-  kind=$(docker compose exec -T -e "TEXT=$text" p9m-executor node_modules/.bin/tsx -e "import('./services/mountRefusal').then(m => console.log(m.mountRefusal(process.env.TEXT)?.kind))" | tr -d '\r')
-  [ "$kind" = "$2" ] || fail "services/mountRefusal.ts takes Docker's text for '$kind', not for '$2': $text"
+part_4_docker_restart() {
+  info "[4/7] Docker restarts with the links there"
+  # Its words for a mount it cannot make, from containers of our own
+  mkdir -p "$work/vol/missing" "$work/vol/outside" "$work/vol/circle" "$work/gone"; chmod -R a+rX "$work/vol" "$work/gone"
+  docker volume create --opt type=none --opt o=bind,slave --opt "device=$work/vol" "$NAME-vol" >/dev/null
+  docker volume create --opt type=none --opt o=bind,slave --opt "device=$work/gone" "$NAME-gonevol" >/dev/null
+  docker image inspect "$HELPER_IMAGE" >/dev/null 2>&1 || docker pull -q "$HELPER_IMAGE" >/dev/null
+  for s in missing outside circle; do docker run -d --name "$NAME-$s" --restart unless-stopped --network none --mount "type=volume,src=$NAME-vol,dst=/m,volume-subpath=$s,volume-nocopy" "$HELPER_IMAGE" sleep 100000 >/dev/null || fail "cannot start $NAME-$s"; done
+  docker run -d --name "$NAME-gone" --restart unless-stopped --network none --mount "type=volume,src=$NAME-gonevol,dst=/m,volume-nocopy" "$HELPER_IMAGE" sleep 100000 >/dev/null || fail "cannot start $NAME-gone"
+  rmdir "$work/vol/missing" "$work/vol/outside" "$work/vol/circle" "$work/gone"
+  ln -s "$out" "$work/vol/outside"; ln -s circle "$work/vol/circle"
+  for id in $IDS; do wait_sessions "$id"; done
+  for id in $IDS; do part=$(part_of "$id"); if [ "$part" = instance-name ]; then swap "$id" "$part" "$out/instance-name"; else swap "$id" "$part" "$out"; fi; done
+  sudo systemctl restart docker || fail "Docker does not restart"
+  docker_up || fail "Docker does not come back"
+  wait_api || fail "the web does not answer after Docker's restart"
+  for id in $IDS; do wait_down "$FULL$id" 60 "after Docker's restart"; kept_out "Docker's restart" "$FULL$id" "$(part_of "$id")"; done
+  at=$(docker volume inspect --format '{{.Mountpoint}}' "$NAME-vol"); at_gone=$(docker volume inspect --format '{{.Mountpoint}}' "$NAME-gonevol")
+  info "Docker $(docker version --format '{{.Server.Version}}') says:"
+  docker_says() { # docker_says <which> <missing|outside: what Purgatorium takes it for> <its text>
+    local text kind; text=$(error_of "$NAME-$1")
+    echo "     $1: $text"
+    ! running "$NAME-$1" || fail "$NAME-$1 runs"
+    # The mount's flags are not looked at
+    [ "$(sed 's/flags: 0x[0-9a-f]*/flags: 0x0/' <<<"$text")" = "$3" ] || fail "Docker's text for a mount that is $1 is not the one tests/services/executor/refusedStarts.test.ts has: put the new one there. Expected: $3"
+    kind=$(docker compose exec -T -e "TEXT=$text" p9m-executor node_modules/.bin/tsx -e "import('./services/mountRefusal').then(m => console.log(m.mountRefusal(process.env.TEXT)?.kind))" | tr -d '\r')
+    [ "$kind" = "$2" ] || fail "services/mountRefusal.ts takes Docker's text for '$kind', not for '$2': $text"
+  }
+  docker_says missing missing "cannot access path $at/missing: lstat $at/missing: no such file or directory"
+  docker_says outside outside "path concatenation escapes the base directory, base: $at, subpath: outside"
+  docker_says circle outside "error while resolving symlinks in combined path \"$at/circle\": EvalSymlinks: too many links"
+  docker_says gone missing "error while mounting volume '$at_gone': failed to mount local volume: mount $work/gone:$at_gone, flags: 0x0: no such file or directory"
+  docker rm -f "$NAME-missing" "$NAME-outside" "$NAME-circle" "$NAME-gone" >/dev/null
+  back
+  again=$(date +%s)
+  restart_executor
+  for id in $IDS; do sessions_since "$id" "$again"; done
+  for id in $IDS; do wait_running "$id" 180; seen "$id" "$(part_of "$id")"; asked_inside "$id"; done
+  pass "after Docker's restart none runs with a link; with the files back a restart of p9m-executor brings all up; Docker's words are the known ones"
 }
-docker_says missing missing "cannot access path $at/missing: lstat $at/missing: no such file or directory"
-docker_says outside outside "path concatenation escapes the base directory, base: $at, subpath: outside"
-docker_says circle outside "error while resolving symlinks in combined path \"$at/circle\": EvalSymlinks: too many links"
-docker_says gone missing "error while mounting volume '$at_gone': failed to mount local volume: mount $work/gone:$at_gone, flags: 0x0: no such file or directory"
-docker rm -f "$NAME-missing" "$NAME-outside" "$NAME-circle" "$NAME-gone" >/dev/null
-back
-restart_executor
-for id in $IDS; do wait_running "$id" 180; seen "$id" "$(part_of "$id")"; done
-pass "after Docker's restart none runs with a link; with the files back a restart of p9m-executor brings all up; Docker's words are the known ones"
+part part_4_docker_restart
 
 # ── 5. A wake by Sablier ─────────────────────────────────────────────────────
-info "[5/7] Sablier wakes them with the links there"
-for id in $IDS; do wait_sessions "$id"; done
-for id in $IDS; do sablier "$id" 15s 10 >/dev/null; done
-for id in $IDS; do wait_down "$FULL$id" 150 "its session was to end"; done
-sleep 5 # its other containers go to sleep too
-for id in $IDS; do part=$(part_of "$id"); if [ "$part" = instance-name ]; then swap "$id" "$part" "$out/instance-name"; else swap "$id" "$part" "$out"; fi; done
-for id in $IDS; do info "Sablier, for $FULL$id: $(sablier "$id" 2h 10)"; kept_out "a wake by Sablier" "$FULL$id" "$(part_of "$id")"; done
-back
-for id in $IDS; do case "$id" in *k|*i) start_by_api "$id" ;; esac; done
-restart_executor
-for id in $IDS; do wait_running "$id" 180; seen "$id" "$(part_of "$id")"; done
-pass "refused; with the files back, Start brings two up, and a restart of p9m-executor the third"
+part_5_sablier_wake() {
+  info "[5/7] Sablier wakes them with the links there"
+  # Its session is the last one Purgatorium opens for that start
+  again=$(date +%s)
+  for id in $IDS; do api 200 POST "/sandboxes/$FULL$id/restart"; done
+  for id in $IDS; do sessions_since "$id" "$again"; done
+  for id in $IDS; do sablier "$id" 15s 10 >/dev/null; done
+  for id in $IDS; do wait_down "$FULL$id" 150 "its session was to end"; done
+  sleep 5 # its other containers go to sleep too
+  for id in $IDS; do part=$(part_of "$id"); if [ "$part" = instance-name ]; then swap "$id" "$part" "$out/instance-name"; else swap "$id" "$part" "$out"; fi; done
+  for id in $IDS; do info "Sablier, for $FULL$id: $(sablier "$id" 2h 10)"; kept_out "a wake by Sablier" "$FULL$id" "$(part_of "$id")"; done
+  back
+  for id in $IDS; do case "$id" in *k|*i) start_by_api "$id" ;; esac; done
+  restart_executor
+  for id in $IDS; do wait_running "$id" 180; seen "$id" "$(part_of "$id")"; done
+  pass "refused; with the files back, Start brings two up, and a restart of p9m-executor the third"
+}
+part part_5_sablier_wake
 
 # ── 6. The volumes of a sysbox-vm sandbox ────────────────────────────────────
-vm=''; for r in "${!RT[@]}"; do [ "${RT[$r]}" != sysbox-vm ] || vm="${r}i"; done
-if [ -n "$vm" ]; then
-  info "[6/7] docker volume rm of what $FULL$vm's system folders stand on"
-  base=$(docker volume inspect --format '{{.Options.o}}' "$FULL${vm}_system_etc" | sed -n 's|^lowerdir=[^,]*/\([^/,]*\)/_data/etc,.*|\1|p')
-  [ -n "$base" ] && docker volume inspect "$base" "$FULL${vm}_system" >/dev/null || fail "the volumes behind $FULL$vm were not found: '$base'"
-  docker exec "$FULL$vm" sh -c "echo $NAME > /etc/p9m-kept" || fail "cannot write into $FULL$vm"
-  stay() {
-    local v said
-    for v in "$FULL${vm}_system" "$base"; do
-      if said=$(docker volume rm "$v" 2>&1); then fail "$1: Docker removed $v"; fi
-      has "$said" 'in use' || fail "$1: $v was not removed, but not since it is in use: $said"
-    done
-  }
-  stay "while it runs"
-  api 200 POST "/sandboxes/$FULL$vm/deep-sleep"
-  [ -z "$(docker ps -aq --filter "name=^/$FULL$vm\$")" ] || fail "$FULL$vm is not in deep sleep"
-  stay "in deep sleep"
-  # What docker container prune does to it, and to nothing else here
-  docker rm "$FULL$vm-holder" >/dev/null || fail "$FULL$vm has no holder"
-  restart_executor
-  for _ in $(seq 1 60); do docker inspect "$FULL$vm-holder" >/dev/null 2>&1 && break; sleep 1; done
-  stay "after its holder was removed and p9m-executor restarted"
-  start_by_api "$vm"
-  [ "$(docker exec "$FULL$vm" cat /etc/p9m-kept)" = "$NAME" ] || fail "$FULL$vm lost what was written into its /etc"
-  pass "Docker keeps them while it runs and in deep sleep; the container that holds them comes back"
-fi
+part_6_system_volumes() {
+  vm=''; for r in "${!RT[@]}"; do [ "${RT[$r]}" != sysbox-vm ] || vm="${r}i"; done
+  if [ -n "$vm" ]; then
+    info "[6/7] docker volume rm of what $FULL$vm's system folders stand on"
+    base=$(docker volume inspect --format '{{.Options.o}}' "$FULL${vm}_system_etc" | sed -n 's|^lowerdir=[^,]*/\([^/,]*\)/_data/etc,.*|\1|p')
+    [ -n "$base" ] && docker volume inspect "$base" "$FULL${vm}_system" >/dev/null || fail "the volumes behind $FULL$vm were not found: '$base'"
+    docker exec "$FULL$vm" sh -c "echo $NAME > /etc/p9m-kept" || fail "cannot write into $FULL$vm"
+    stay() {
+      local v said
+      for v in "$FULL${vm}_system" "$base"; do
+        if said=$(docker volume rm "$v" 2>&1); then fail "$1: Docker removed $v"; fi
+        has "$said" 'in use' || fail "$1: $v was not removed, but not since it is in use: $said"
+      done
+    }
+    stay "while it runs"
+    api 200 POST "/sandboxes/$FULL$vm/deep-sleep"
+    [ -z "$(docker ps -aq --filter "name=^/$FULL$vm\$")" ] || fail "$FULL$vm is not in deep sleep"
+    stay "in deep sleep"
+    # What docker container prune does to it, and to nothing else here
+    docker rm "$FULL$vm-holder" >/dev/null || fail "$FULL$vm has no holder"
+    restart_executor
+    for _ in $(seq 1 60); do docker inspect "$FULL$vm-holder" >/dev/null 2>&1 && break; sleep 1; done
+    stay "after its holder was removed and p9m-executor restarted"
+    start_by_api "$vm"
+    [ "$(docker exec "$FULL$vm" cat /etc/p9m-kept)" = "$NAME" ] || fail "$FULL$vm lost what was written into its /etc"
+    pass "Docker keeps them while it runs and in deep sleep; the container that holds them comes back"
+  fi
+}
+part part_6_system_volumes
 
 # ── 7. The files away while Docker restarts ──────────────────────────────────
-info "[7/7] opt/sandboxes is empty while Docker restarts"
-for id in $IDS; do case "$id" in *i) api 200 POST "/sandboxes/$FULL$id/stop"; wait_down "$FULL$id" 60 "stopped by hand" ;; *) wait_sessions "$id" ;; esac; done
-declare -A SLEPT=()
-for id in $IDS; do case "$id" in *i) SLEPT[$id]=$(docker inspect --format '{{.Id}} {{.State.StartedAt}}' "$FULL$id") ;; esac; done
-sudo systemctl stop docker.socket docker || fail "Docker does not stop"
-away="$files.p9m-away"
-sudo sh -c 'mkdir "$1" && find "$2" -mindepth 1 -maxdepth 1 -exec mv -t "$1" {} +' sh "$away" "$files" || fail "the files cannot be moved away"
-sudo systemctl start docker || fail "Docker does not start"
-docker_up || fail "Docker does not come back"
-for id in $IDS; do case "$id" in
-  *i) ;;
-  *) wait_down "$FULL$id" 60 "with no files"
-     has "$(error_of "$FULL$id")" 'no such file or directory' || fail "$FULL$id does not run, but not for its files: $(error_of "$FULL$id")" ;;
-esac; done
-sudo sh -c 'find "$1" -mindepth 1 -maxdepth 1 -exec mv -t "$2" {} + && rmdir "$1"' sh "$away" "$files" || fail "the files cannot be moved back"
-away=''
-restart_executor
-for id in $IDS; do case "$id" in *i) ;; *) wait_running "$id" 180; seen "$id" "$(part_of "$id")" ;; esac; done
-for id in "${!SLEPT[@]}"; do
-  ! running "$FULL$id" && [ "$(docker inspect --format '{{.Id}} {{.State.StartedAt}}' "$FULL$id")" = "${SLEPT[$id]}" ] || fail "$FULL$id slept, and was started"
-done
-pass "with the files back and p9m-executor restarted, those that ran run, and the ones that slept sleep"
+part_7_files_away() {
+  info "[7/7] opt/sandboxes is empty while Docker restarts"
+  for id in $IDS; do case "$id" in *i) api 200 POST "/sandboxes/$FULL$id/stop"; wait_down "$FULL$id" 60 "stopped by hand" ;; *) wait_sessions "$id" ;; esac; done
+  declare -A SLEPT=()
+  for id in $IDS; do case "$id" in *i) SLEPT[$id]=$(docker inspect --format '{{.Id}} {{.State.StartedAt}}' "$FULL$id") ;; esac; done
+  sudo systemctl stop docker.socket docker || fail "Docker does not stop"
+  sudo sh -c 'mkdir "$1" && find "$2" -mindepth 1 -maxdepth 1 -exec mv -t "$1" {} +' sh "$away" "$files" || fail "the files cannot be moved away"
+  sudo systemctl start docker || fail "Docker does not start"
+  docker_up || fail "Docker does not come back"
+  for id in $IDS; do case "$id" in
+    *i) ;;
+    *) wait_down "$FULL$id" 60 "with no files"
+       has "$(error_of "$FULL$id")" 'no such file or directory' || fail "$FULL$id does not run, but not for its files: $(error_of "$FULL$id")" ;;
+  esac; done
+  sudo sh -c 'find "$1" -mindepth 1 -maxdepth 1 -exec mv -t "$2" {} + && rmdir "$1"' sh "$away" "$files" || fail "the files cannot be moved back"
+  restart_executor
+  for id in $IDS; do case "$id" in *i) ;; *) wait_running "$id" 180; seen "$id" "$(part_of "$id")" ;; esac; done
+  for id in "${!SLEPT[@]}"; do
+    ! running "$FULL$id" && [ "$(docker inspect --format '{{.Id}} {{.State.StartedAt}}' "$FULL$id")" = "${SLEPT[$id]}" ] || fail "$FULL$id slept, and was started"
+  done
+  pass "with the files back and p9m-executor restarted, those that ran run, and the ones that slept sleep"
+}
+part part_7_files_away
 
 nothing_refused "this script asks it for nothing it should refuse"
+[ -z "$FAILED" ] || fail "failed:$FAILED (in $(( $(date +%s) - began )) s)"
 pass "all of it in $(( $(date +%s) - began )) s"
