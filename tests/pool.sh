@@ -153,6 +153,8 @@ session() {
   data=$(printf '{"sub":"%s","role":"user","exp":%s,"seen":%s}' "$1" $((t + 3600)) "$t" | b64url)
   printf 'p9m_session=%s.%s' "$data" "$(printf '%s' "$data" | openssl dgst -sha256 -hmac "$SECRET" -binary | b64url)"
 }
+# signed_in USER METHOD PATH [BODY]: as with, in that user's browser session
+signed_in() { curl -s -m 600 -o "$work/body" -w '%{http_code}' -X "$2" -H "Host: $UI_HOST" -H "Origin: http://$UI_HOST" -H "Cookie: $(session "$1")" -H 'Content-Type: application/json' ${4:+-d "$4"} "$P9M_API$3" || echo 000; }
 S3_KEY="p9mtest$ID" S3_SECRET=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
 ROOT_ACCESS_KEY_ID=$S3_KEY ROOT_SECRET_ACCESS_KEY=$S3_SECRET docker run -d --name "$S3" --label p9m.test=pool -e ROOT_ACCESS_KEY_ID -e ROOT_SECRET_ACCESS_KEY -v /data "$S3_IMAGE" --port :9000 posix /data >/dev/null
 docker exec "$S3" mkdir /data/pool
@@ -168,7 +170,7 @@ RUNTIME="${RUNTIME:-$RUNTIME_IS}"
 declare -A TOKEN
 for u in "$ANN" "$BOB"; do
   ssh-keygen -q -t ed25519 -N '' -C "$u" -f "$work/$u"
-  code=$(curl -s -o "$work/body" -w '%{http_code}' -X POST -H "Host: $UI_HOST" -H "Origin: http://$UI_HOST" -H "Cookie: $(session "$u")" -H 'Content-Type: application/json' -d '{"name":"pool","expires_in":"30d"}' "$P9M_API/tokens")
+  code=$(signed_in "$u" POST /tokens '{"name":"pool","expires_in":"30d"}')
   [ "$code" = 201 ] || fail "a token for $u: $code $(said)"
   TOKEN[$u]=$(jq -r .token "$work/body")
   [ "$(with "${TOKEN[$u]}" POST /ssh-keys "{\"key\":$(jq -Rs 'rtrimstr("\n")' "$work/$u.pub")}")" = 201 ] || fail "the SSH key of $u: $(said)"
@@ -341,12 +343,13 @@ pass "In deep sleep, and awake after a visit, with its data and its owner's key"
 
 backups() { admin GET "/sandboxes/$G/backups" >/dev/null; jq -r "$1" "$work/body"; }
 ended() { [ "$(backups "$1 // \"\"")" != "$2" ] && [ "$(jq -r '.doing // ""' "$work/body")" = '' ] && [ "$(jq '.being_made | length' "$work/body")" = 0 ]; }
-[ "$(admin PUT "/sandboxes/$G/backups" '{"enabled":true,"cron":"0 3 * * *","time_zone":"UTC"}')" = 200 ] || fail "turning its backups on: $(said)"
-B4=$(backups '.last.at // ""'); [ "$(admin POST "/sandboxes/$G/backups")" = 202 ] || fail "back up now: $(said)"
+# Its backups are its owner's, signed in, and what is made from one belongs to who asks
+[ "$(signed_in "$ANN" PUT "/sandboxes/$G/backups" '{"enabled":true,"cron":"0 3 * * *","time_zone":"UTC"}')" = 200 ] || fail "turning its backups on: $(said)"
+B4=$(backups '.last.at // ""'); [ "$(signed_in "$ANN" POST "/sandboxes/$G/backups")" = 202 ] || fail "back up now: $(said)"
 wait_for 600 "the backup does not end" ended .last.at "$B4"
 [ "$(backups .last.result)" = ok ] || fail "the backup: $(said)"
 SNAP=$(backups '[.backups[] | select(.safety_until == null)][0].id')
-B4=$(backups '.last_restore.at // ""'); [ "$(admin POST "/sandboxes/$G/backups/$SNAP/restore" "{\"as\":\"back$ID\"}")" = 202 ] || fail "restore: $(said)"
+B4=$(backups '.last_restore.at // ""'); [ "$(signed_in "$ANN" POST "/sandboxes/$G/backups/$SNAP/restore" "{\"as\":\"back$ID\"}")" = 202 ] || fail "restore: $(said)"
 wait_for 900 "the restore does not end" ended .last_restore.at "$B4"
 [ "$(backups .last_restore.result)" = ok ] || fail "the restore: $(said)"
 NEW="p9m-back$ID"; [[ "$(admin POST "/sandboxes/$NEW/start")" == 2* ]] || fail "starting $NEW: $(said)"
