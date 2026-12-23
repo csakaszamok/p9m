@@ -51,8 +51,7 @@ export function ensureKeyPair(): KeyPair {
 
 const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
 
-// The web makes the key pair at its start (server.ts), before the registry container starts: not at import, which the
-// executor does too (hashPassword) without access to data/
+// Until the executor signs the web makes a pair of its own at its start (server.ts)
 function base32Encode(buf: Buffer): string {
   let result = ''
   let bits = 0
@@ -99,27 +98,4 @@ export function issueToken(subject: string, service: string, access: RegistryAcc
   const sig = Buffer.from(privateKey.sign(md), 'binary').toString('base64url')
 
   return `${signingInput}.${sig}`
-}
-
-export async function hashPassword(password: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const salt = crypto.randomBytes(16).toString('hex')
-    crypto.scrypt(password, salt, 32, (err, hash) => {
-      if (err) reject(err)
-      else resolve(`${salt}:${hash.toString('hex')}`)
-    })
-  })
-}
-
-export async function verifyPassword(password: string, stored: string): Promise<boolean> {
-  return new Promise((resolve, reject) => {
-    const [salt, hashHex] = stored.split(':')
-    crypto.scrypt(password, salt, 32, (err, derived) => {
-      if (err) reject(err)
-      else {
-        try { resolve(crypto.timingSafeEqual(derived, Buffer.from(hashHex, 'hex'))) }
-        catch { resolve(false) }
-      }
-    })
-  })
 }

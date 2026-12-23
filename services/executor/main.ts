@@ -12,6 +12,7 @@ import { createInProcessExecutor, inProcessOps } from './inProcess'
 import type { Handlers } from './inProcess'
 import type { Handler } from './ops'
 import { proofCheck, useProofs, type ProofCheck } from './proof'
+import { ensureRegistryKey } from './registryKey'
 import { startExecutorServer } from './server'
 import { dropShortKeys, rewriteDollarOwners } from './sshKeys'
 
@@ -59,6 +60,9 @@ export async function startExecutor(o: { path?: string; background?: boolean; pr
   letWebReadAll(sandboxesDir())
   rewriteDollarOwners()
   dropShortKeys()
+  // Before it listens: the registry waits for that, and reads the certificate as it starts. Without it (a full disk)
+  // only the registry stands still, no sandbox
+  try { ensureRegistryKey() } catch (err) { console.error(`[executor] no key pair for the registry's tokens, nobody can sign in to it: ${err instanceof Error ? err.message : err}. Then docker compose restart p9m-executor registry`) }
   const at = o.path ?? socketPath()
   const server = await startExecutorServer({ path: at, exec: checked(createInProcessExecutor(ops)), proofs, onCall: recordCall, maxUpload: filesMaxUpload() })
   console.log(`[executor] listening on ${at}`)

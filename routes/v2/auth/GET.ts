@@ -1,5 +1,6 @@
 import { systemCaller } from '../../../services/executor'
-import { issueToken, verifyPassword } from '../../../services/registryAuth'
+import { issueToken } from '../../../services/registryAuth'
+import { verifyPassword } from '../../../services/passwordHash'
 import { grantFor, publicPullOn, type Who } from '../../../services/registryAccess'
 import { registryHashOf } from '../../../services/registryPasswords'
 import { proveAlso, type Proved } from '../../../services/login/context'
