@@ -28,12 +28,12 @@ const ALL: Action[] = ['pull', 'push', 'delete']
 const want = (repo: string, ...actions: Action[]) => [{ repo, actions }]
 const given = (repo: string, ...actions: Action[]) => [{ type: 'repository', name: repo, actions }]
 
-/** hashes: a user's stored hash; clock: ms. verify: right when the password is the hash's text after `is:`. No refusal is held back, unless a test looks at that */
+/** hashes: a user's stored hash; clock: ms. verify: right when the password is the hash's text after `is:` */
 function setup(over: Partial<Parameters<typeof createRegistryToken>[0]> = {}) {
   const hashes: Record<string, string> = { shop: 'is:right', bobs: 'is:bobs-own' }
   const clock = { ms: 1000 }
   const verify = vi.fn(async (password: string, stored: string) => stored === `is:${password}`)
-  const handler = createRegistryToken({ ownerOf, hashOf: u => hashes[u] ?? null, verify, now: () => clock.ms, sleep: async () => {}, ...over })
+  const handler = createRegistryToken({ ownerOf, hashOf: u => hashes[u] ?? null, verify, now: () => clock.ms, ...over })
   const exec = checked(createInProcessExecutor({ 'registry.token': handler }), { ownerOf })
   const ask = (caller: Caller, args: Ask) => exec.call(caller, 'registry.token', args)
   const access = async (caller: Caller, args: Ask) => { const out = await ask(caller, args); return 'refused' in out ? out.refused : out.access }
@@ -196,23 +196,6 @@ describe('registry.token: wrong passwords', () => {
     go()
     expect(new Set(await Promise.all(waiting))).toEqual(new Set(['password']))
   })
-  it('a refusal comes a second after the question, whoever the name is: how long it took says nothing', async () => {
-    const slept: number[] = []
-    const s = setup({ sleep: async ms => { slept.push(ms) }, verify: async () => { s.clock.ms += 60; return false } })
-    expect(await s.login('shop', 'x')).toBe('password')
-    expect(await s.login('made-up', 'x')).toBe('password')
-    expect(slept).toEqual([940, 940])
-    // Without a comparison too: ten of a name are counted, and the next is refused
-    for (let i = 0; i < 9; i++) await s.login('made-up', `x${i}`)
-    slept.length = 0
-    expect(await s.login('made-up', 'y')).toBe('too many')
-    expect(slept).toEqual([1000])
-  })
-  it('a right password is not held back', async () => {
-    const sleep = vi.fn(async () => {}), s = setup({ sleep })
-    expect([await s.login('shop', 'right'), await s.login('shop', 'right')]).toEqual(['sandbox', 'sandbox'])
-    expect(sleep).not.toHaveBeenCalled()
-  })
   it('30 right logins at once for one sandbox: one comparison, and all are in', async () => {
     const s = setup({}), many = await Promise.all(Array.from({ length: 30 }, () => s.login('shop', 'right')))
     expect(new Set(many)).toEqual(new Set(['sandbox']))
@@ -224,7 +207,7 @@ describe('registry.token: wrong passwords', () => {
   })
   it('the minute is not the wall clock\'s, which may be set back or forward', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(1_000_000)
-    const handler = createRegistryToken({ ownerOf, hashOf: () => 'is:right', verify: async (p, s) => s === `is:${p}`, sleep: async () => {} })
+    const handler = createRegistryToken({ ownerOf, hashOf: () => 'is:right', verify: async (p, s) => s === `is:${p}` })
     const login = (password: string) => handler(SYSTEM, { want: [], password: { user: 'shop', password } })
     for (let i = 0; i < 10; i++) await login(`no${i}`)
     vi.mocked(Date.now).mockReturnValue(9_000_000)

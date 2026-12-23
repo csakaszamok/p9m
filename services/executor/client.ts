@@ -6,7 +6,7 @@ import { LoginDownError } from '../login/client'
 import { proofFor } from '../login/context'
 import type { Principal } from '../principal'
 import { ExecutorError } from './errors'
-import type { Executor, OpName, OpOut } from './ops'
+import type { Executor, OpIn, OpName, OpOut } from './ops'
 import type { Caller, Download, ShellHandle } from './types'
 import { encodeCaller, fromWireError, type WireError } from './wire'
 
@@ -32,6 +32,12 @@ export const LIST_CACHE_MS = 1000
 
 /** Calls under way at once, of the users, of the system tasks and downloads each: a user's long work holds up no wake, a slow reader no other call */
 const AT_ONCE = 64
+/**
+ * Checks of a registry password under way at once, apart from the system tasks: anybody on the internet can ask for them.
+ * None waits here; more are "too many". The executor compares for at most 50 names at a time (registryToken.ts), and the
+ * rest is for the passwords it knows already.
+ */
+const PASSWORDS_AT_ONCE = 100
 
 class Unreadable extends Error {}
 
@@ -60,6 +66,7 @@ export function createSocketExecutor(o: SocketExecutorOptions): Executor {
   // Without a limit: a call waits for its turn before its proof is asked for, never after, with a proof that gets old
   const agent = new http.Agent({ keepAlive: true, maxFreeSockets: AT_ONCE })
   const users = concurrency(AT_ONCE), system = concurrency(AT_ONCE), downloads = concurrency(AT_ONCE)
+  let passwords = 0
   const lists = new Map<string, { at: number; answer: Promise<unknown> }>()
   const detail = o.onAuditDetail ?? addAuditDetail
   const proofOf = o.proofFor ?? proofFor
@@ -120,6 +127,11 @@ export function createSocketExecutor(o: SocketExecutorOptions): Executor {
 
   async function call<K extends OpName>(caller: Caller, op: K, args: unknown, opts?: { requestId?: string; signal?: AbortSignal }): Promise<OpOut<K>> {
     opts?.signal?.throwIfAborted()
+    if (op === 'registry.token' && caller.role === 'system' && (args as OpIn<'registry.token'>).password) {
+      if (passwords >= PASSWORDS_AT_ONCE) return { refused: 'too many' } as OpOut<K>
+      passwords++
+      try { return await inTurn(caller, who => json(`/v1/${op}`, who, args, opts)) as OpOut<K> } finally { passwords-- }
+    }
     const ask = () => as(caller, who => {
       // As it is sent: asking for the proof may have taken a while
       if (op !== 'sandboxes.list') lists.clear()

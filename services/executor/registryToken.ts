@@ -63,18 +63,16 @@ const WAIT_ONE = 10
  */
 const SANDBOXES = { atOnce: 3, places: 40 }
 const NOBODYS = { atOnce: 1, places: 10 }
-/** A refusal comes this long after the question: longer than the wait in the nobodys' lane, which would tell them apart */
-const REFUSED_AFTER_MS = 1000
 
 type Verdict = 'right' | 'password' | 'too many'
 
 /**
  * Whether a sandbox's password is right. Anybody on the internet may ask, so what a wrong one costs is limited; and so
  * that they cannot lock the owner out with it, a password that was right before passes without a comparison, and also
- * while there were too many wrong ones. Whether a name is a sandbox's, no answer says, nor how long it took (but a wait
- * of more than REFUSED_AFTER_MS, with many sandboxes' names asked for at once).
+ * while there were too many wrong ones. A name that is no sandbox's gets the answers a sandbox's gets; how long they
+ * took may tell it, and nothing is held back to hide that: the names are in the apps' public addresses.
  */
-function passwords(o: { hashOf: (user: string) => string | null; verify: (password: string, stored: string) => Promise<boolean>; now: () => number; sleep: (ms: number) => Promise<void> }) {
+function passwords(o: { hashOf: (user: string) => string | null; verify: (password: string, stored: string) => Promise<boolean>; now: () => number }) {
   const wrongs = new Map<string, { since: number; count: number }>()
   const queues = new Map<string, { run: ReturnType<typeof concurrency>; waiting: number }>()
   // The same password again, while it is compared (a push asks for a few tokens together): one comparison, one place
@@ -136,17 +134,13 @@ function passwords(o: { hashOf: (user: string) => string | null; verify: (passwo
   }
   return async (user: string, password: string): Promise<Verdict> => {
     if (known(user, password)) return 'right'
-    const asked = o.now()
     const key = `${user} ${digest(password).toString('hex')}`
     let verdict = running.get(key)
     if (!verdict) {
       verdict = queued(user, password).finally(() => { running.delete(key) })
       running.set(key, verdict)
     }
-    const is = await verdict
-    const early = REFUSED_AFTER_MS - (o.now() - asked)
-    if (is !== 'right' && early > 0) await o.sleep(early)
-    return is
+    return verdict
   }
 }
 
@@ -157,12 +151,11 @@ export interface TokenDeps {
   verify: (password: string, stored: string) => Promise<boolean>
   /** For the limits, in ms: a clock nobody sets */
   now: () => number
-  sleep: (ms: number) => Promise<void>
   key: () => RegistryKey
 }
 
 export function createRegistryToken(given: Partial<TokenDeps> = {}): Handler<'registry.token'> {
-  const d: TokenDeps = { ownerOf: ownerOfSandbox, hashOf: registryHashOf, verify: verifyPassword, now: () => performance.now(), sleep: ms => new Promise(r => setTimeout(r, ms)), key: registryKey, ...given }
+  const d: TokenDeps = { ownerOf: ownerOfSandbox, hashOf: registryHashOf, verify: verifyPassword, now: () => performance.now(), key: registryKey, ...given }
   const check = passwords(d)
   return async (caller, asked) => {
     const token = (who: Who, subject: string, as: 'admin' | 'owner' | 'sandbox' | 'system') => {

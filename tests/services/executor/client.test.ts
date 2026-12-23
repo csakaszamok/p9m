@@ -167,6 +167,26 @@ describe('a follow-up (a restore\'s create)', () => {
   }, 30_000)
 })
 
+describe("checks of a registry password", () => {
+  const check = (user: string) => ({ want: [], password: { user, password: 'x' } })
+  it('200 that do not end hold up no wake; those over their limit are "too many" at once, and one given up frees its place', async () => {
+    const { exec, inner } = await setup({ call: vi.fn((_c: Caller, op: string, a: { password?: unknown }) => op === 'registry.token' && a.password ? new Promise(() => {}) : Promise.resolve({ ok: op })) as never })
+    const gone = new AbortController(), refused: unknown[] = []
+    let ended = 0
+    for (let i = 0; i < 200; i++) void exec.call(systemCaller('registry'), 'registry.token', check(`s${i}`), { signal: gone.signal }).then(r => { refused.push(r) }, () => { ended++ })
+    expect(await exec.call(systemCaller('wake'), 'sandbox.wake', { name: 'p9m-a' })).toEqual({ ok: 'sandbox.wake' })
+    // The scans' tokens are no password check
+    expect(await exec.call(systemCaller('registry'), 'registry.token', { want: [] })).toEqual({ ok: 'registry.token' })
+    expect(refused).toEqual(Array(100).fill({ refused: 'too many' }))
+    const sent = () => vi.mocked(inner.call).mock.calls.filter(c => (c[2] as { password?: unknown }).password).length
+    await vi.waitFor(() => expect(sent()).toBe(100), 15_000)
+    gone.abort()
+    await vi.waitFor(() => expect(ended).toBe(100), 15_000)
+    void exec.call(systemCaller('registry'), 'registry.token', check('shop')).catch(() => {})
+    await vi.waitFor(() => expect(sent()).toBe(101), 15_000)
+  }, 60_000)
+})
+
 describe('long work', () => {
   it('a create that takes 5 minutes, then keys changed meanwhile: setAuthorizedKeys carries a proof made after the create', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })

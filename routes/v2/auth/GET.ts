@@ -50,9 +50,9 @@ type Found = { token: Token; actor: () => Actor } | { refused: 'password' | 'too
  * A token for Basic credentials: the admin token or a p9m token (any user name), whose proof the executor checks, or a
  * sandbox's registry password, which only the executor can; and, made only when an event is recorded, the actor for the
  * audit log. The login service down or broken: a registry password still works; anything else could be a good one, so
- * its error goes on and it is no refusal.
+ * its error goes on and it is no refusal. The signal: a client that goes away frees its place at the executor.
  */
-async function tokenFor(authHeader: string, asked: Asked): Promise<Found> {
+async function tokenFor(authHeader: string, asked: Asked, signal: AbortSignal): Promise<Found> {
   const decoded = Buffer.from(authHeader.slice(6), 'base64').toString('utf8')
   const i = decoded.indexOf(':')
   if (i === -1) return { refused: 'password', actor: () => ANONYMOUS }
@@ -66,7 +66,7 @@ async function tokenFor(authHeader: string, asked: Asked): Promise<Found> {
   }
   const p = proved?.principal
   if (p && !p.creator) {
-    const out = await executor().call(p, 'registry.token', asked)
+    const out = await executor().call(p, 'registry.token', asked, { signal })
     if ('refused' in out) return { refused: out.refused, actor: () => actorOf(p) }
     return { token: out, actor: () => actorOf(p) }
   }
@@ -74,7 +74,7 @@ async function tokenFor(authHeader: string, asked: Asked): Promise<Found> {
   const actor = refusedActor(user, 'registry-password')
   // Not of a password's form: not asked, as the executor would refuse the call
   const out = RAW_NAME.test(user) && password.length <= PASSWORD_MAX && !/[\u0000-\u001f\u007f]/.test(password)
-    ? await executor().call(systemCaller('registry'), 'registry.token', { ...asked, password: { user, password } })
+    ? await executor().call(systemCaller('registry'), 'registry.token', { ...asked, password: { user, password } }, { signal })
     : { refused: 'password' as const }
   if ('refused' in out) {
     if (out.refused === 'password' && failed) throw failed.err
@@ -119,11 +119,11 @@ export default audited('GET v2/auth', async (req: Request): Promise<Response> =>
   const isPublic = pulled.filter((_, i) => clean[i])
   if (!auth) {
     // The executor lets the web pull anything, for its scans: what nobody signed in for is these only
-    const out = await executor().call(systemCaller('registry'), 'registry.token', { want: isPublic.map(repo => ({ repo, actions: ['pull'] })) })
+    const out = await executor().call(systemCaller('registry'), 'registry.token', { want: isPublic.map(repo => ({ repo, actions: ['pull'] })) }, { signal: req.signal })
     return 'refused' in out ? unauthorized() : answer(out)
   }
   // A wrong password is an error, never a silent anonymous pull
-  const found = await tokenFor(auth, { want, public: isPublic, ...(catalog ? { catalog: true } : {}) })
+  const found = await tokenFor(auth, { want, public: isPublic, ...(catalog ? { catalog: true } : {}) }, req.signal)
   if ('refused' in found) {
     const many = found.refused === 'too many'
     record(req, 'registry.login', 'denied', many ? 429 : 401, found.actor)

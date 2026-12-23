@@ -33,7 +33,7 @@ beforeEach(() => {
   fs.writeFileSync(path.join(SHOP, 'docker-compose.yml'), 'services:\n  sandbox:\n    labels:\n      p9m.owner: alice\n')
   asked = []
   // One for each test: it counts the wrong passwords
-  const handler = createRegistryToken({ sleep: async () => {} })
+  const handler = createRegistryToken()
   setExecutorForTests(checked(createInProcessExecutor({ 'registry.token': (caller, args) => { asked.push({ caller, args }); return handler(caller, args) } })))
 })
 afterEach(() => { setExecutorForTests(null); fs.rmSync(SHOP, { recursive: true, force: true }) })
@@ -138,6 +138,15 @@ describe('GET /v2/auth: what the web passes on', () => {
     expect([res.status, res.headers.get('retry-after')]).toEqual([429, '60'])
     expect(await res.json()).toMatchObject({ errors: [{ code: 'TOOMANYREQUESTS' }] })
     for (const login of ['shop:regpw', 'shop:p9m_alice']) expect((await get(req('repository:shop/todo:push', login))).status).toBe(200)
+  })
+  it('gives its signal on: a client that goes away frees the place of its check', async () => {
+    const signals: unknown[] = []
+    setExecutorForTests({ call: async (_c: unknown, _op: unknown, _a: unknown, o?: { signal?: AbortSignal }) => { signals.push(o?.signal); return { refused: 'password' } } } as never)
+    for (const login of ['shop:no', 'x:p9m_alice', undefined]) {
+      const r = req('repository:shop/todo:push', login)
+      await get(r)
+      expect(signals.at(-1)).toBe(r.signal)
+    }
   })
   it('what cannot be a password is refused without the executor', async () => {
     for (const login of ['Shop:x', 'a b:x', `shop:${'x'.repeat(201)}`, 'shop:a\u0000b']) expect((await get(req('repository:shop/todo:pull', login))).status).toBe(401)
