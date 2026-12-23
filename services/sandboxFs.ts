@@ -64,16 +64,20 @@ function writeOver(fd: number, data: Buffer): void {
   fs.ftruncateSync(fd, data.length)
 }
 
-/** Such a mounted file with a new text of any length, made when it is not there. If the write fails, the old text is put back. */
+/** Such a mounted file with a new text of any length, made when it is not there. If the write fails, its old
+ * lines stay, but for those the new text does not have: a key that is being removed does not come back. */
 export function overwriteSandboxFile(base: string, rel: string, text: string): void {
   const file = checkedParent(base, rel, false)
   const fd = fs.openSync(file, fs.constants.O_RDWR | fs.constants.O_CREAT | NOFOLLOW | NONBLOCK, 0o644)
   try {
     if (!fs.fstatSync(fd).isFile()) throw new Error(`Not a file: ${file}`)
-    const was = fs.readFileSync(fd)
+    const was = fs.readFileSync(fd, 'utf8')
     try { writeOver(fd, Buffer.from(text)) } catch (err) {
-      // Its room on the disk is still there
-      try { writeOver(fd, was) } catch { /* the first reason counts */ }
+      const lines = new Set(text.split('\n'))
+      // Not longer than it was: its room on the disk is still there
+      try { writeOver(fd, Buffer.from(was.split('\n').filter(l => l && lines.has(l)).map(l => `${l}\n`).join(''))) } catch (again) {
+        console.error(`[ssh-keys] ${file} could not be written, nor put back (${again instanceof Error ? again.message : again}): a removed key may still open the sandbox, and one that should may not`)
+      }
       throw err
     }
   } finally { fs.closeSync(fd) }

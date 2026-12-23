@@ -11,8 +11,8 @@ import { isShortRsa, keyForLog, parsePublicKey } from '../sshKeyFormat'
 /** Which keys open a sandbox with SSH. The owner's own come with the call: their store is the web's. */
 
 /**
- * One more key for this sandbox only (ssh-extra-keys, as POST /sandboxes' ssh_keys), then authorized_keys again; nothing
- * when it is there already. The key is checked first: it goes into sshd's file.
+ * One more key for this sandbox only (ssh-extra-keys, as POST /sandboxes' ssh_keys), then authorized_keys again, also
+ * when it is there already: that write may have failed the last time. The key is checked first: it goes into sshd's file.
  */
 export function addSandboxKey(name: string, key: string, ownerKeys: string[], usersDir = sandboxParent(name)): { error: string } | { added: boolean } {
   if (!sandboxHasSsh(name, usersDir)) return { error: 'the sandbox has no SSH (made before SSH came)' }
@@ -20,11 +20,11 @@ export function addSandboxKey(name: string, key: string, ownerKeys: string[], us
   if ('error' in parsed) return parsed
   const extraFile = path.join(usersDir, name, 'ssh-extra-keys')
   const extra = fs.existsSync(extraFile) ? fs.readFileSync(extraFile, 'utf8').split('\n').map(l => l.trim()).filter(Boolean) : []
-  if (extra.some(l => l === parsed.line || l.startsWith(`${parsed.line} `))) return { added: false }
+  const added = !extra.some(l => l === parsed.line || l.startsWith(`${parsed.line} `))
   const line = parsed.comment ? `${parsed.line} ${parsed.comment}` : parsed.line
-  overwriteSandboxFile(path.join(usersDir, name), 'ssh-extra-keys', [...extra, line].map(l => `${l}\n`).join(''))
+  if (added) overwriteSandboxFile(path.join(usersDir, name), 'ssh-extra-keys', [...extra, line].map(l => `${l}\n`).join(''))
   writeAuthorizedKeys(name, ownerKeys, usersDir)
-  return { added: true }
+  return { added }
 }
 
 /** authorized_keys = the owner's keys (a line each, named) + the keys given when the sandbox was created. sshd reads it on every login. */

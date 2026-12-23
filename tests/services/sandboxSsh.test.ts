@@ -211,7 +211,8 @@ describe('sandbox authorized_keys', () => {
     expect(texts()[1]).toContain(LINE)
   })
   // Emptied first, a full disk would shut the owner out until the next change of their keys
-  it.each([['longer', 'old key\n'], ['shorter', `${'old key\n'.repeat(40)}`]])('a write that fails half way (a full disk), the new text %s: the old keys stay, in the same file', (_, old) => {
+  it.each([['longer', ''], ['shorter', 'old key\n'.repeat(40)]])('a write that fails half way (a full disk), the new text %s: the old keys stay, in the same file, but for one that is being removed', (_, gone) => {
+    const stays = `${LINE} laptop\n`, old = gone + stays
     sandbox('p9m-full', { 'p9m.ssh': 'true' })
     const f = path.join(users, 'p9m-full', 'authorized_keys')
     fs.writeFileSync(f, old)
@@ -221,10 +222,32 @@ describe('sandbox authorized_keys', () => {
       if (++calls === 2) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
       return real(fd, data, at, calls === 1 ? 20 : length, position)
     }) as never)
-    try { expect(() => writeAuthorizedKeys('p9m-full', [`${LINE} laptop`], users)).toThrow('ENOSPC') } finally { spy.mockRestore() }
-    expect([fs.readFileSync(f, 'utf8'), fs.statSync(f).ino]).toEqual([old, ino])
-    writeAuthorizedKeys('p9m-full', [`${LINE} laptop`], users)
-    expect([fs.readFileSync(f, 'utf8'), fs.statSync(f).ino]).toEqual([`${LINE} laptop\n`, ino])
+    const keys = [`${LINE} laptop`, `${EXTRA} new`]
+    try { expect(() => writeAuthorizedKeys('p9m-full', keys, users)).toThrow('ENOSPC') } finally { spy.mockRestore() }
+    expect([fs.readFileSync(f, 'utf8'), fs.statSync(f).ino]).toEqual([stays, ino])
+    writeAuthorizedKeys('p9m-full', keys, users)
+    expect([fs.readFileSync(f, 'utf8'), fs.statSync(f).ino]).toEqual([`${stays}${EXTRA} new\n`, ino])
+  })
+  it('a disk that takes nothing at all: the log says that a removed key may still open the sandbox', () => {
+    sandbox('p9m-dead', { 'p9m.ssh': 'true' })
+    fs.writeFileSync(path.join(users, 'p9m-dead', 'authorized_keys'), 'old key\n')
+    const spy = vi.spyOn(fs, 'writeSync').mockImplementation(() => { throw new Error('EIO') })
+    const cut = vi.spyOn(fs, 'ftruncateSync').mockImplementation(() => { throw new Error('EIO') })
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      expect(() => writeAuthorizedKeys('p9m-dead', [`${LINE} laptop`], users)).toThrow('EIO')
+      expect(said.mock.calls.join()).toMatch(/p9m-dead\/authorized_keys.*a removed key may still open the sandbox/)
+    } finally { for (const s of [spy, cut, said]) s.mockRestore() }
+  })
+  it('one more key, in ssh-extra-keys but not in authorized_keys (that write failed): the next try puts it there', () => {
+    sandbox('p9m-again', { 'p9m.ssh': 'true' }, EXTRA)
+    const f = path.join(users, 'p9m-again', 'authorized_keys')
+    fs.mkdirSync(f)
+    expect(() => addSandboxKey('p9m-again', KEY, [], users)).toThrow()
+    fs.rmdirSync(f)
+    expect(addSandboxKey('p9m-again', KEY, [], users)).toEqual({ added: false })
+    expect(fs.readFileSync(f, 'utf8')).toContain(LINE)
+    expect(fs.readFileSync(path.join(users, 'p9m-again', 'ssh-extra-keys'), 'utf8').split(LINE)).toHaveLength(2)
   })
 
   it('creates a generated key once: private file, public file, and the public key in authorized_keys', () => {
