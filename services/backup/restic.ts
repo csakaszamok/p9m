@@ -7,6 +7,7 @@ import { writeFileAtomic } from '../atomicWrite'
 import { ownMountSource, resolveHostSandboxesDir } from '../docker'
 import { BACKUP_EXCLUDES, BACKUP_ID, BACKUP_TAG, DROP_DEVICES, REMOTE, REPOSITORY_FOLDER, RESTIC_WAIT, SNAPSHOT_ID, SSH_TARGET, SYS_ADMIN_PROFILE, VOLUME_SUFFIX, emptyScript } from '../helperCommands'
 import { sandboxDir, sandboxesDir } from '../sandboxPaths'
+import { assertNoDiskIn } from '../diskInFolder'
 import { SYSTEM_FOLDER } from '../executor/systemBase'
 import { stackOfFiles } from '../executor/ownFolders'
 import { sandboxesVolume } from '../dockerFilter/volumeNames'
@@ -323,6 +324,8 @@ export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
       signal?.throwIfAborted()
       const dir = sandboxDir(sandbox)
       if (!dir) throw new ResticError('other', `Sandbox not found: ${sandbox}`)
+      // Its files would be missing from the backup, and nobody told
+      try { assertNoDiskIn(dir) } catch (err) { throw new ResticError('other', (err as Error).message) }
       if (!volumes.length) throw new ResticError('other', `${sandbox} has no volumes`)
       for (const v of volumes) if (!v.startsWith(`${sandbox}_`)) throw new ResticError('other', `Not a volume of ${sandbox}: ${v}`)
       // The upper folders are backed up as their volumes: not a second time with the directory

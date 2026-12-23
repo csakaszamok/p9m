@@ -99,3 +99,12 @@ export function createBodies(compose: string, project: string, dir = `/opt/sandb
     } as CreateBody]
   }))
 }
+
+/** A sandbox's file with host folders as 0.25 wrote them: binds, and the label */
+export function withOldMounts(compose: string, mounts: { host: string; target: string; readonly: boolean }[]): string {
+  const doc = yaml.load(compose) as { services: { sandbox: { volumes?: unknown[]; labels?: Record<string, string> } } }, sb = doc.services.sandbox
+  const root = sb.labels?.['p9m.guest-root'] ?? ''
+  sb.volumes = [...(sb.volumes ?? []), ...mounts.map(m => ({ type: 'bind', source: m.host, target: root + m.target, read_only: m.readonly, bind: { create_host_path: false } }))]
+  sb.labels = { ...sb.labels, 'p9m.mounts': JSON.stringify(mounts) }
+  return yaml.dump(doc, { lineWidth: -1 })
+}

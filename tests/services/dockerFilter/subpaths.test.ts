@@ -7,7 +7,7 @@ import { BACKUP_RULE, HOST_FOLDER_RULE, MODE_RULE, NOCOPY_RULE, SANDBOX_SUBPATHS
 import { MOUNT_RULE } from '../../../services/dockerFilter/sandboxShape'
 import { fakeHost } from '../../helpers/filterHost'
 import { hostRootVolume } from '../../../services/dockerFilter/volumeNames'
-import { OWN_FOLDER_RULE, RESTIC_IMAGE } from '../../../services/dockerFilter/p9mRules'
+import { OWN_FOLDER_RULE, RESTIC_IMAGE, ROOT_RULE } from '../../../services/dockerFilter/p9mRules'
 import { helperCommand } from '../../../services/helperCommands'
 import { createBodies, SANDBOXES_VOLUME, type CreateBody } from '../../helpers/composeBodies'
 import { newCompose, RUNTIME_NAMES } from '../../helpers/sandboxCompose'
@@ -228,10 +228,11 @@ describe('a host folder, as a subpath of the volume of its root', () => {
     expect(await refusal(body('/etc', 'a'), host({ mountRoots: ROOTS, ownVolumeProblem: async () => 'volume of a folder that is not in HOST_MOUNT_ROOTS' }))).toBe('volume of a folder that is not in HOST_MOUNT_ROOTS: HostConfig.Mounts[0]')
   })
   it("Purgatorium's and Docker's own folders, by the path it comes to; the Docker socket", async () => {
-    for (const sub of ['p9m', 'p9m/data', 'p9m/opt/sandboxes/admin/p9m-y/certs', undefined]) expect(await refusal(body('/srv', sub), on), String(sub)).toBe(`${OWN_FOLDER_RULE}: HostConfig.Mounts[0]`)
-    expect(await refusal(body('/srv', 'media'), on)).toBe('passed')
+    // A link in such a root could lead to them and stay inside it: none of its folders, though the look at the volume finds nothing
+    for (const sub of ['p9m', 'p9m/data', 'p9m/opt/sandboxes/admin/p9m-y/certs', 'media', undefined]) expect(await refusal(body('/srv', sub), on), String(sub)).toBe(`${ROOT_RULE}: HostConfig.Mounts[0]`)
+    expect(ROOT_RULE).toContain('name the folders themselves')
     const desktop = host({ mountRoots: ROOTS, ownFolders: async () => [{ path: 'c:/Work/p9m2', what: 'its own' }] })
-    expect(await refusal(body('/run/desktop/mnt/host/c/Work', 'P9M2/data'), desktop)).toBe(`${OWN_FOLDER_RULE}: HostConfig.Mounts[0]`)
+    expect(await refusal(body('/run/desktop/mnt/host/c/Work', 'P9M2/data'), desktop)).toBe(`${ROOT_RULE}: HostConfig.Mounts[0]`)
     expect(await refusal(body('/mnt/disk', 'run/docker.sock'), on)).toBe(`${HOST_FOLDER_RULE}: HostConfig.Mounts[0]`)
     // The host's folder of opt/sandboxes cannot be told: nor whether this is in it
     expect(await refusal(body('/mnt/disk', 'a'), host({ mountRoots: ROOTS, hostSandboxesDir: async () => null }))).toBe(`${HOST_FOLDER_RULE}: HostConfig.Mounts[0]`)
@@ -259,7 +260,11 @@ describe('a host folder, as a subpath of the volume of its root', () => {
     })
     for (const sub of ['a', undefined]) expect(await refusal(helper('mount-options', '/mnt/disk', sub), on)).toBe('passed')
     expect(await refusal(helper('mount-options', '/mnt/disk', 'a', false), on)).toBe(`${HOST_FOLDER_RULE}: HostConfig.Mounts[0]`)
-    expect(await refusal(helper('mount-options', '/srv', 'p9m/data'), on)).toBe(`${OWN_FOLDER_RULE}: HostConfig.Mounts[0]`)
+    expect(await refusal(helper('mount-options', '/srv', 'media'), on)).toBe(`${ROOT_RULE}: HostConfig.Mounts[0]`)
+    // The folder, and its root whole beside it
+    const both = helper('mount-options', '/mnt/disk', 'a'), whole = helper('mount-options', '/mnt/disk').HostConfig.Mounts[0]
+    both.HostConfig.Mounts.push({ ...whole, Target: '/r' })
+    expect(await refusal(both, on)).toBe('passed')
     for (const kind of ['disk-free', 'nudge'] as const) for (const sub of ['a', undefined]) expect(await refusal(helper(kind, '/mnt/disk', sub), on), kind).not.toBe('passed')
   })
   it('when the volume is not as it should be: refused, saying so', async () => {

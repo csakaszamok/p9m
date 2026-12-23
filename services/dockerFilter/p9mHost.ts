@@ -8,7 +8,7 @@ import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
 import { runtimeServices } from './images'
-import { ownFoldersOf } from './ownFolders'
+import { ownFoldersOf, rootRefusal, rootsBeside } from './ownFolders'
 import { ownVolumeKeeper, ownVolumesOf, type DockerCall } from './ownVolumes'
 import { containerIsOurs, hostPath, type Host, type Labels, type SablierHost } from './p9mRules'
 import { ownHosts } from '../uiHost'
@@ -169,9 +169,10 @@ export function dockerHost(o: HostOptions): Host & SablierHost & { makeOwnVolume
   // As services/naming.ts reads it: empty is not set
   const prefix = `${o.env.SANDBOX_PREFIX || 'p9m'}-`
   const services = runtimeServices()
+  const rootsNow = async () => (host.mountRoots.length ? rootsBeside(host.mountRoots, await host.ownFolders()) : { roots: [], refused: [] })
   const volumes = ownVolumeKeeper({
     stack: async () => (await own()).project,
-    want: async () => ownVolumesOf({ stack: (await own()).project, sandboxes: await host.hostSandboxesDir(), roots: host.mountRoots }),
+    want: async () => ownVolumesOf({ stack: (await own()).project, sandboxes: await host.hostSandboxesDir(), roots: (await rootsNow()).roots }),
     call: dockerCall(o.upstream),
   })
 
@@ -271,5 +272,10 @@ export function dockerHost(o: HostOptions): Host & SablierHost & { makeOwnVolume
       return { id: answer.body.Id, name: String(answer.body.Name ?? ''), labels: labelsOf(answer.body.Labels) }
     },
   }
-  return Object.assign(host, { makeOwnVolumes: volumes.make })
+  return Object.assign(host, {
+    async makeOwnVolumes(log: (line: string) => void) {
+      for (const r of (await rootsNow()).refused) log(`WARNING: HOST_MOUNT_ROOTS: ${rootRefusal(r)}`)
+      await volumes.make(log)
+    },
+  })
 }

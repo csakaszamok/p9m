@@ -1,8 +1,10 @@
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import yaml from 'js-yaml'
+const disk = vi.hoisted(() => ({ at: '' }))
+vi.mock('../../services/diskInFolder', () => ({ assertNoDiskIn: (dir: string) => { if (disk.at.startsWith(dir)) throw new Error('a disk') } }))
 import { assertFilesThere, fileMount, fileOf, withFilesVolume, withoutFilesVolume } from '../../services/composeFiles'
 import { composeCreate, composeStart, composeUp, composeUpService } from '../../services/compose'
 import { diskPaths } from '../../services/diskUsage'
@@ -118,6 +120,11 @@ describe('a file that is not there', () => {
     makeAll(newCompose('sysbox', NAME))
     fs.writeFileSync(file, newCompose('sysbox', NAME).split(`${OWN}/`).join('ann/p9m-x/'))
     expect(() => assertFilesThere(file)).toThrow(/^p9m-x is not started: its docker-compose\.yml mounts the files of opt\/sandboxes\/ann\/p9m-x, but it is in opt\/sandboxes\/admin\/p9m-x/)
+  })
+  it('a disk mounted in its folder, which its containers would not see: refused', () => {
+    makeAll(newCompose('sysbox', NAME)); fs.writeFileSync(file, newCompose('sysbox', NAME))
+    disk.at = path.join(dir, 'inner')
+    try { expect(() => assertFilesThere(file)).toThrow(/a disk/) } finally { disk.at = '' }
   })
   it('an old file with binds, and one that cannot be read, are left to Docker', () => {
     fs.writeFileSync(file, withBinds(newCompose('sysbox', NAME), `${HOST_SANDBOXES}/${OWN}`))

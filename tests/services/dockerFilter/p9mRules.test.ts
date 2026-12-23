@@ -5,7 +5,7 @@ import path from 'node:path'
 import yaml from 'js-yaml'
 import {
   checkCreate, checkExec, checkRegistryExec, checkGatewayExec, checkUpdate, checkVolumeCreate, checkNetworkCreate, checkNetworkJoin, routeOf, mayExec, mayAttach, mayRename, mayCreateAs, mayConnect, takesGatewayCommands,
-  containerIsOurs, volumeIsOurs, networkIsOurs, inOwnStack, hostPath, parseBind, inPool, Refused, RESTIC_IMAGE, REGISTRY_GC, EGRESS_NETWORK, STACK_NAMES, OWN_FOLDER_RULE, type Host, type Labels,
+  containerIsOurs, volumeIsOurs, networkIsOurs, inOwnStack, hostPath, parseBind, inPool, Refused, RESTIC_IMAGE, REGISTRY_GC, EGRESS_NETWORK, STACK_NAMES, OWN_FOLDER_RULE, type Host, type Labels, ROOT_RULE,
 } from '../../../services/dockerFilter/p9mRules'
 import { createBodies } from '../../helpers/composeBodies'
 import { fileOf } from '../../../services/composeFiles'
@@ -96,6 +96,8 @@ function restored(recorded: Record<string, unknown>): Record<string, unknown> {
       : m.Target === '/m' ? [hostRootVolume('p9m', '/mnt/disk'), 'x'] : null
     if (now) mounts![i] = { Type: 'volume', Source: now[0], Target: m.Target, ReadOnly: true, VolumeOptions: { NoCopy: true, Subpath: now[1] } }
   }
+  // The look at a host folder read its options only
+  if (labelled?.['p9m.helper'] === 'mount-options') body.Cmd = helperCommand('mount-options').cmd
   const sysAdmin = ['restic', 'clone'].includes((body.Labels as Labels | undefined)?.['p9m.helper'] ?? '') && !!hc?.CapAdd?.length
   return {
     ...body, ...(sysAdmin ? { HostConfig: { ...hc, SecurityOpt: WITH_PROFILE } } : {}), ...(body.Env === undefined ? {} : { Env: env }), ...(body.Cmd === undefined ? {} : { Cmd: words(body.Cmd, 'Cmd') }),
@@ -552,11 +554,12 @@ describe('p9m rules: a sandbox mounts its own files, by name', () => {
     const real = fakeHost()
     expect(await both('/mnt/disk/shared', '/mnt/shared', false, SANDBOX_LABELS, real)).toBe('passed')
     for (const p of ['/usr/bin/sysbox-runc', '/srv/backups', '/srv/p9m/backup/ssh', '/etc/subuid']) expect(await both(p, '/x', true, SANDBOX_LABELS, real), p).toBe('bind')
-    // A wide root opens its other folders only: not the sandboxes folder or Purgatorium's own, what is in them, or what
+    // A root that holds Purgatorium's own opens nothing, though a narrower one beside it does: not the sandboxes folder or Purgatorium's own, what is in them, or what
     // holds them
     const wide = fakeHost({ mountRoots: ['/srv'] })
     expect(await both(`${S}/admin/p9m-Y/inner`, '/x', true, SANDBOX_LABELS, wide)).toBe('bind')
-    expect(await both('/srv/shared', '/x', false, SANDBOX_LABELS, wide)).toBe('passed')
+    expect(await both('/srv/shared', '/x', false, SANDBOX_LABELS, wide)).toBe(ROOT_RULE)
+    expect(await both('/srv/shared/a', '/x', false, SANDBOX_LABELS, fakeHost({ mountRoots: ['/srv', '/srv/shared'] }))).toBe('passed')
     for (const p of [S, '/srv/p9m', '/srv/p9m/data', '/srv/p9m/shared', '/srv']) expect(await both(p, '/x', true, SANDBOX_LABELS, wide), p).toBe(OWN_FOLDER_RULE)
     expect(OWN_FOLDER_RULE).toContain('unmount it')
   })

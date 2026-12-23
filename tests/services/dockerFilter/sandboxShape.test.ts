@@ -5,7 +5,7 @@ import { checkCreate, Refused, type Host } from '../../../services/dockerFilter/
 import { servicesIn } from '../../../services/dockerFilter/images'
 import { AUTH_RULE, COMMAND_RULE, ENV_RULE, IMAGE_RULE, MOUNT_RULE, RUNTIME_RULE, runtimesOf, SERVICE_RULE } from '../../../services/dockerFilter/sandboxShape'
 import { fakeHost, SANDBOX } from '../../helpers/filterHost'
-import { createBodies, withBinds, type CreateBody } from '../../helpers/composeBodies'
+import { createBodies, withBinds, type CreateBody, withOldMounts } from '../../helpers/composeBodies'
 import { HOST_SANDBOXES, newCompose, oldCompose, RUNTIME_NAMES } from '../../helpers/sandboxCompose'
 import { withMounts } from '../../../services/hostMounts'
 import { withLimits } from '../../../services/resources'
@@ -54,7 +54,8 @@ describe.each(RUNTIME_NAMES)('a sandbox made with runtimes/%s.yaml passes, whate
   it('with a host folder as 0.25 mounted it, the root itself, and one below a root in another root', async () => {
     const mounts = [{ host: '/mnt/disk/a/b c', target: '/mnt/x', readonly: false }, { host: '/mnt/disk/a', target: '/mnt/y', readonly: true }]
     const on = { ...host, mountRoots: ['/mnt/disk', '/mnt/disk/a'] }
-    for (const roots of [[], ['/mnt/disk'], ['/mnt/disk/a', '/mnt/disk']]) await passes(withMounts(plain, mounts, { stack: 'p9m', roots }), on)
+    await passes(withOldMounts(plain, mounts), on)
+    for (const roots of [['/mnt/disk'], ['/mnt/disk/a', '/mnt/disk']]) await passes(withMounts(plain, mounts, { stack: 'p9m', roots }), on)
   })
   it('moved to another apps domain, or from an older image', async () => {
     await passes(withAppsDomain(plain, 'X', 'apps.example.com', 'other.example.org'))

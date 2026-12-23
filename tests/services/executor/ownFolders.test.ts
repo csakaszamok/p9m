@@ -7,7 +7,8 @@ vi.mock('../../../services/selfContainer', () => ({ selfContainerId: () => 'self
 vi.stubEnv('HOST_SANDBOXES_DIR', '/big/sandboxes')
 vi.stubEnv('BACKUP_REPOSITORY', '/nas/backups')
 
-const { assertMountsAllowed, ownFolders } = await import('../../../services/executor/ownFolders')
+const { assertMountsAllowed, mountRootsNow, ownFolders } = await import('../../../services/executor/ownFolders')
+const { withOldMounts } = await import('../../helpers/composeBodies')
 const { withMounts } = await import('../../../services/hostMounts')
 
 describe('ownFolders: what the executor asks Docker', () => {
@@ -28,22 +29,36 @@ describe('ownFolders: what the executor asks Docker', () => {
 })
 
 describe('assertMountsAllowed: before a sandbox\'s containers are taken down to be made anew', () => {
-  const text = (host: string) => withMounts('services:\n  sandbox:\n    image: x\n', [{ host, target: '/mnt/x', readonly: true }], { stack: '', roots: [] })
-  const own = vi.fn(async () => [{ path: '/srv/p9m', what: "Purgatorium's own folder" }])
+  const text = (host: string) => withMounts('services:\n  sandbox:\n    image: x\n', [{ host, target: '/mnt/x', readonly: true }], { stack: 'p9m', roots: ['/srv', '/srv/media'] })
+  const folders = vi.fn(async () => [{ path: '/srv/p9m', what: "Purgatorium's own folder" }])
+  const own = { folders, stack: async () => 'p9m', look: async () => ({ options: [] as string[], below: [] as string[] }) }
+  vi.stubEnv('HOST_MOUNT_ROOTS', '/srv/media')
   it('a folder that is refused: the sandbox, the folder, and what to do', async () => {
     await expect(assertMountsAllowed('p9m-a', text('/srv'), own)).rejects.toThrow(/p9m-a.*\/mnt\/x.*\/srv holds \/srv\/p9m.*unmount it/)
     await expect(assertMountsAllowed('p9m-a', text('/srv/media'), own)).resolves.toBeUndefined()
   })
   it('no mounts: Docker is not asked; Docker does not answer: an error', async () => {
-    own.mockClear()
+    folders.mockClear()
     await assertMountsAllowed('p9m-a', 'services:\n  sandbox:\n    image: x\n', own)
-    expect(own).not.toHaveBeenCalled()
-    await expect(assertMountsAllowed('p9m-a', text('/srv/media'), async () => { throw new Error('no list') })).rejects.toThrow('no list')
+    expect(folders).not.toHaveBeenCalled()
+    await expect(assertMountsAllowed('p9m-a', text('/srv/media'), { ...own, folders: async () => { throw new Error('no list') } })).rejects.toThrow('no list')
   })
-  it('DOCKER_RULES=report or off: docker-filter lets it be made anew, so nothing is held back', async () => {
+  it('a folder that is gone, or has a disk below it: the same, with what is wrong', async () => {
+    for (const look of [async () => { throw new Error('no such file or directory') }, async () => ({ options: [], below: ['/srv/media/a/d'] })]) await expect(assertMountsAllowed('p9m-a', text('/srv/media/a'), { ...own, look })).rejects.toThrow(/p9m-a.*\/mnt\/x.*\/srv\/media\/a.*unmount it/)
+  })
+  it('mountRootsNow: without those that hold an own folder; none named: Docker is not asked', async () => {
+    vi.stubEnv('HOST_MOUNT_ROOTS', '/srv,/srv/media,/srv/p9m/x')
+    expect(await mountRootsNow(folders)).toEqual({ roots: ['/srv/media'], refused: [{ root: '/srv', problem: expect.stringContaining('/srv holds /srv/p9m') }, { root: '/srv/p9m/x', problem: expect.stringContaining('is in') }] })
+    vi.stubEnv('HOST_MOUNT_ROOTS', ''); folders.mockClear()
+    expect(await mountRootsNow(folders)).toEqual({ roots: [], refused: [] })
+    expect(folders).not.toHaveBeenCalled()
+    vi.stubEnv('HOST_MOUNT_ROOTS', '/srv/media')
+  })
+  it('DOCKER_RULES=report or off: docker-filter lets a bind be made anew, so nothing is held back', async () => {
+    const bind = withOldMounts('services:\n  sandbox:\n    image: x\n', [{ host: '/srv', target: '/mnt/x', readonly: true }])
     for (const mode of ['report', 'off']) {
       vi.stubEnv('DOCKER_RULES', mode)
-      await expect(assertMountsAllowed('p9m-a', text('/srv'), own)).resolves.toBeUndefined()
+      await expect(assertMountsAllowed('p9m-a', bind, own)).resolves.toBeUndefined()
     }
     vi.stubEnv('DOCKER_RULES', '')
   })

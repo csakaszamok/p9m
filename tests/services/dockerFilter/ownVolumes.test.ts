@@ -29,7 +29,7 @@ function fakeDocker(o: { volumes?: Vol[]; containers?: Box[]; os?: string; fail?
     if (failed) return { status: failed, body: { message: 'broken' } }
     const [p, q] = url.split('?')
     const filters = JSON.parse(new URLSearchParams(q).get('filters') ?? '{}') as Record<string, string[]>
-    if (p === '/info') return { status: 200, body: { OperatingSystem: o.os ?? 'Ubuntu 24.04.1 LTS' } }
+    if (p === '/info') return { status: 200, body: { OperatingSystem: o.os ?? 'Ubuntu 24.04.1 LTS', DockerRootDir: '/var/lib/docker' } }
     // As Docker: a mount's path in the container counts as a hit too
     if (p === '/containers/json') return { status: 200, body: containers.filter(c => new URLSearchParams(q).get('all') && c.Mounts.some(m => m.Name === filters.volume?.[0] || m.Destination === filters.volume?.[0])) }
     if (p === '/volumes') return { status: 200, body: { Volumes: [...volumes.values()].filter(v => filters.name.some(n => v.Name.includes(n))) } }
@@ -294,6 +294,14 @@ describe('docker-filter itself', () => {
     expect(there).toBe(false)
     expect(d.calls).toEqual([`make p9m_sandboxes bind,slave ${BOXES}`, `make ${ROOT} rbind,rslave /mnt/disk`])
     expect(log).toEqual([])
+  })
+  it("no volume of a root that holds Purgatorium's or Docker's own folder: the log names it, and one there is removed", async () => {
+    const wide = `p9m_host_${sha12('/srv')}`
+    const d = fakeDocker({ volumes: [bind(wide, '/srv', 'rbind,rslave')] }), { host } = await filterHost(d, { HOST_MOUNT_ROOTS: '/srv,/var,/mnt/disk' })
+    const log: string[] = []
+    await host.makeOwnVolumes(l => log.push(l))
+    expect(d.calls).toEqual([`make p9m_sandboxes bind,slave ${BOXES}`, `make ${ROOT} rbind,rslave /mnt/disk`, `remove ${wide}`])
+    for (const root of ['/srv', '/var']) expect(log.join('\n')).toMatch(new RegExp(`WARNING: HOST_MOUNT_ROOTS.*${root} holds .*name the folders themselves`))
   })
   it('a Docker that hangs or fails does not keep Traefik and Sablier from their sockets', async () => {
     const sock = path.join(os.tmpdir(), `p9m-own-${randomBytes(6).toString('hex')}.sock`)

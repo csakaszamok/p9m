@@ -19,7 +19,7 @@ export const DU_COMMAND = 'nice -n 19 du -sk /d/*'
 const FIXED: ReadonlyMap<string, HelperCommand> = new Map(Object.entries({
   'disk-free': { entrypoint: ['sh', '-c', 'df -Pk /d | tail -1'], cmd: [] },
   'disk-usage': { entrypoint: ['sh', '-c', DU_COMMAND], cmd: [] },
-  'mount-options': { entrypoint: null, cmd: ['awk', '$2 == "/m" { o = $4 } END { print o }', '/proc/self/mounts'] },
+  'mount-options': { entrypoint: null, cmd: ['cat', '/proc/self/mountinfo'] },
   subid: { entrypoint: null, cmd: ['sh', '-c', 'cat /subuid; echo ---; cat /subgid'] },
   'kata-version': { entrypoint: ['/kata-shim'], cmd: ['--version'] },
   'sysbox-version': { entrypoint: ['/sysbox-runc'], cmd: ['--version'] },
@@ -236,7 +236,7 @@ export const RUNTIME_TARGETS = ['/kata-shim', '/sysbox-runc'] as const
 const TARGETS: ReadonlyMap<string, (t: string) => boolean> = new Map(Object.entries({
   'disk-free': t => t === '/d',
   'disk-usage': t => t.startsWith('/d/') && VOLUME_SUFFIX.test(t.slice('/d/'.length)),
-  'mount-options': t => t === '/m',
+  'mount-options': t => t === '/m' || t === '/r', // the folder, and the root that holds it
   subid: t => t === '/subuid' || t === '/subgid',
   'system-base': t => t === '/out',
   'kata-version': t => t === RUNTIME_TARGETS[0],

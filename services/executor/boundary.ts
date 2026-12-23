@@ -22,7 +22,7 @@ export const MIXED_READS: Record<string, string[]> = {
   'services/diskUsage.ts': ['diskDefault', 'diskPaths', 'diskLimitOf', 'withDiskLimit'],
   'services/egress/state.ts': ['stateOf', 'cachedState', 'parseState', 'forCopy', 'EGRESS_FILE', 'MOVE_FILE'],
   'services/hold.ts': ['holdOf', 'holdIn', 'resumingOf', 'resumingIn', 'HeldError', 'HOLD_FILE', 'NOTHING_HELD'],
-  'services/hostMounts.ts': ['cleanPath', 'parseHostMountRoots', 'hostMountRoots', 'underRoot', 'readMounts', 'ownTargets', 'validateMount', 'hostMountOf', 'isRootMount',
+  'services/hostMounts.ts': ['cleanPath', 'parseHostMountRoots', 'WHOLE_ROOT', 'hostMountRoots', 'underRoot', 'readMounts', 'ownTargets', 'validateMount', 'hostMountOf', 'isRootMount',
     'mountsOf', 'MountError', 'SYSTEM_DIRS', 'MOUNTS_LABEL'],
   'services/lock.ts': ['lockOf', 'lockIn', 'lockView', 'lockedNames', 'LockedError', 'LOCK_FILE'],
   'services/resourceSettings.ts': ['runtimeOf', 'limitsOf'],

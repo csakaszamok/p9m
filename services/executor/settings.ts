@@ -1,16 +1,12 @@
 import fs from 'fs'
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import yaml from 'js-yaml'
 import { memoryTooSmall } from '../capacity'
 import { composeUpService } from '../compose'
 import { withDiskLimit } from '../diskUsage'
 import { containerStats, updateResources } from '../docker'
-import { HELPER_IMAGE } from '../helperImage'
-import { helperCommand } from '../helperCommands'
 import { assertNotHeld } from '../hold'
-import { ownFolderProblem, type OwnFolder } from '../dockerFilter/ownFolders'
-import { hostRootVolume } from '../dockerFilter/volumeNames'
+import { modeOf } from '../dockerFilter/p9mProxy'
+import { ownFolderProblem, rootsBeside, type OwnFolder } from '../dockerFilter/ownFolders'
 import { hostFolderWords, hostMountOf, hostMountRoots, MountError, readMounts, sameMount, withMounts, type HostMount } from '../hostMounts'
 import { nudgeTraefik } from '../project'
 import { formatBytes, readLimits, resourceDefaults, withLimits, type Limits } from '../resources'
@@ -18,6 +14,7 @@ import { runtimeOf } from '../resourceSettings'
 import { composePathOf, readSleepSettings, withSleepSettings, type SleepSettings } from '../sleepSettings'
 import { usageFromStats } from '../usageSampler'
 import { markWoken } from './busy'
+import { brokenMounts, dockerWords, lookAtFolder, noRootWords, type FolderLook, type Look, type MountsOn } from './hostFolders'
 import { assertMadeAgain } from './notMadeAgain'
 import { sandboxOps } from './sandboxOps'
 
@@ -89,8 +86,8 @@ export interface MountDeps {
   composePath?: (name: string) => string
   /** Recreates the sandbox container from the compose file: started, or left stopped */
   recreate?: (composePath: string, start: boolean) => Promise<void>
-  /** The mount options of the host filesystem a folder is on (Kata check) */
-  mountOptions?: (host: string) => Promise<string[]>
+  /** The look at a folder, mounted as the sandbox would have it (hostFolders.ts) */
+  look?: Look
   /** Purgatorium's own compose project, which the roots' volumes are named after */
   stack?: () => Promise<string>
   /** The host folders with Purgatorium's own files */
@@ -99,60 +96,22 @@ export interface MountDeps {
   statusOf?: (name: string) => Promise<string>
 }
 
-const execFileAsync = promisify(execFile)
-
-/** The options of the mount holding this host folder: a mount of it keeps its source mount's flags, so a throw-away container reads them, in its /proc/self/mounts (alpine has no findmnt; the last line for /m is the one in effect). --mount, not -v: it errors on a missing folder instead of creating it on the host, and a colon in the path is safe. As a sandbox gets it: a subpath of its root's volume (a bind only where docker-filter makes no volume), so it fails where the sandbox's start would. The timeout keeps a pull or a hung docker from hanging the request. */
-export async function hostMountOptions(host: string): Promise<string[]> {
-  const at = hostMountOf({ host }, { roots: hostMountRoots() })
-  const mount = at
-    ? `type=volume,src=${hostRootVolume(await (await import('./ownFolders')).stackOfFiles(), at.root)},dst=/m,readonly,volume-nocopy${at.subpath && `,volume-subpath=${at.subpath}`}`
-    : `type=bind,src=${host},dst=/m,readonly`
-  const { stdout } = await execFileAsync('docker', ['run', '--rm', '--label', 'p9m.helper=mount-options', '--network', 'none', '--mount', mount, HELPER_IMAGE, ...helperCommand('mount-options').cmd], { timeout: 60_000 })
-  return stdout.trim().split(',').filter(Boolean)
-}
-
 /** Whether the sandbox's compose file says it runs under Kata (an old sandbox's empty runtime label is not). */
 function isKata(text: string): boolean {
   try { return (yaml.load(text) as { services?: { sandbox?: { labels?: Record<string, unknown> } } } | null)?.services?.sandbox?.labels?.['p9m.runtime'] === 'kata' } catch { return false }
 }
 
-/** What Docker said (compose's stderr), not "Command failed: docker compose …". */
-const dockerWords = (err: unknown) => {
-  const stderr = (err as { stderr?: unknown })?.stderr
-  return (typeof stderr === 'string' && stderr.trim()) || (err instanceof Error ? err.message : String(err))
-}
-
-/** Guest root of a Kata VM reaches a read-write folder through virtiofsd as host root and could leave setuid-root files there: only nosuid,nodev on the host defuses that. The mounts it has already are not asked about again. next: the compose file with these mounts */
-async function checkKataMounts(text: string, next: string, mounts: HostMount[], mountOptions: (host: string) => Promise<string[]>): Promise<void> {
+/** Guest root of a Kata VM reaches a read-write folder through virtiofsd as host root and could leave setuid-root files there: only nosuid,nodev on the host defuses that. The mounts it has already do not count again */
+async function checkKataMounts(text: string, mounts: HostMount[], options: (m: HostMount) => Promise<string[]>): Promise<void> {
   const has = readMounts(text)
   for (const m of mounts) {
     if (m.readonly || has.some(h => h.host === m.host && h.target === m.target && !h.readonly)) continue
-    let options: string[]
-    try { options = await mountOptions(m.host) } catch (err) {
-      const said = hostFolderWords(dockerWords(err), next)
-      if (said) throw new MountError(said, 400)
-      // A missing host folder lands here too (--mount does not create it)
+    let flags: string[]
+    try { flags = await options(m) } catch (err) {
       throw new MountError(`could not read the mount options of ${m.host} on the host (does the folder exist?): ${dockerWords(err)}`, 400)
     }
-    if (!options.includes('nosuid') || !options.includes('nodev')) {
+    if (!flags.includes('nosuid') || !flags.includes('nodev')) {
       throw new MountError('A Kata sandbox gets a read-write host folder only where the host mounts it nosuid,nodev; mount it read-only', 400)
-    }
-  }
-}
-
-/**
- * A folder that is not there, or behind a link that leads out of its root, is found by Docker at the sandbox's start
- * only: one that sleeps would take it now and not wake. So a new one is mounted once before anything is changed. What
- * else goes wrong with that look is no reason to refuse.
- */
-async function checkFolders(text: string, next: string, mounts: HostMount[], mountOptions: (host: string) => Promise<string[]>): Promise<void> {
-  const has = readMounts(text)
-  for (const m of mounts) {
-    if (has.some(h => h.host === m.host)) continue
-    try { await mountOptions(m.host) } catch (err) {
-      const said = hostFolderWords(dockerWords(err), next)
-      if (said) throw new MountError(said, 400)
-      console.warn(`[mounts] ${m.host} could not be looked at before it is mounted: ${dockerWords(err)}`)
     }
   }
 }
@@ -162,16 +121,10 @@ async function checkFolders(text: string, next: string, mounts: HostMount[], mou
  * before that was refused goes with whatever is taken away (its container is made with none of them), and is to be
  * unmounted first when something is added.
  */
-async function withoutOwnFolders(name: string, text: string, mounts: HostMount[], ownFolders: () => Promise<OwnFolder[]>): Promise<HostMount[]> {
-  if (!mounts.length) return mounts
+function withoutOwnFolders(name: string, text: string, mounts: HostMount[], own: OwnFolder[]): HostMount[] {
   const has = readMounts(text)
   const isNew = (m: HostMount) => !has.some(sameMount(m))
   const adds = mounts.some(isNew)
-  let own: OwnFolder[]
-  try { own = await ownFolders() } catch (err) {
-    if (adds) throw err
-    return mounts // taking one away is always allowed; docker-filter still looks at the rest
-  }
   const kept: HostMount[] = []
   for (const m of mounts) {
     const problem = ownFolderProblem(m.host, own)
@@ -200,16 +153,36 @@ export async function setMounts(name: string, status: string, asked: HostMount[]
   const file = (deps.composePath ?? composePathOf)(name)
   const recreate = deps.recreate ?? ((f: string, start: boolean) => recreateSandbox(name, f, start))
   const text = fs.readFileSync(file, 'utf8')
-  const mounts = await withoutOwnFolders(name, text, asked, deps.ownFolders ?? (await import('./ownFolders')).ownFolders)
-  const has = readMounts(text)
-  let to = { stack: '', roots: hostMountRoots() }
-  try { if (mounts.length) to.stack = await (deps.stack ?? (await import('./ownFolders')).stackOfFiles)() } catch (err) {
-    if (mounts.some(m => !has.some(sameMount(m)))) throw err
-    to = { stack: '', roots: [] } // taking one away is always allowed: the rest stays as it is
+  const has = readMounts(text), isNew = (m: HostMount) => !has.some(sameMount(m))
+  // Taking one away is always allowed, also while Docker does not say where Purgatorium is: the rest stays as it is, and
+  // docker-filter still looks at it
+  let mounts = asked, to = { stack: '', roots: [] as string[] }, known: Omit<MountsOn, 'look'> | null = null
+  if (asked.length) try {
+    const own = await (deps.ownFolders ?? (await import('./ownFolders')).ownFolders)()
+    mounts = withoutOwnFolders(name, text, asked, own)
+    to = { stack: await (deps.stack ?? (await import('./ownFolders')).stackOfFiles)(), roots: rootsBeside(hostMountRoots(), own).roots }
+    known = { stack: to.stack, roots: hostMountRoots(), own, enforce: modeOf(process.env.DOCKER_RULES) === 'enforce' }
+  } catch (err) {
+    if (err instanceof MountError || asked.some(isNew)) throw err
   }
-  const next = withMounts(text, mounts, to), mountOptions = deps.mountOptions ?? hostMountOptions
-  if (isKata(text)) await checkKataMounts(text, next, mounts, mountOptions)
-  if (status !== 'running') await checkFolders(text, next, mounts, mountOptions)
+  if (known) for (const m of mounts) if (isNew(m) && !hostMountOf(m, to)) throw new MountError(noRootWords(m.host, known), 400)
+  const next = withMounts(text, mounts, to)
+  // Before anything is changed. A new one always; those that stay too when it runs, since it would not come back without
+  // them. While it does not run they may be broken: so two of them can be taken away one by one
+  if (known) {
+    const looks = new Map<string, Promise<FolderLook>>(), ask = deps.look ?? lookAtFolder
+    const look: Look = (host, root, stack) => {
+      const now = looks.get(host) ?? ask(host, root, stack)
+      looks.set(host, now)
+      return now
+    }
+    const [broken] = await brokenMounts(next, { ...known, look }, m => status === 'running' || isNew(m))
+    if (broken) {
+      throw new MountError(isNew(broken.mount) ? broken.problem
+        : `nothing was changed, since the sandbox would not start again with its mount on ${broken.mount.target}: ${broken.problem}. Put that right or unmount it first; if several are like that, stop the sandbox and unmount them one by one`, 400)
+    }
+    if (isKata(text)) await checkKataMounts(text, mounts, async m => (await look(m.host, hostMountOf(m, to)!.root, to.stack)).options)
+  }
   if (status === 'running') assertNotHeld(file) // before anything is changed
   if (status !== 'deep_sleep') assertMadeAgain(name) // the old container goes before the new one is made
   // Read again: that check can take a minute, and the file may have changed since

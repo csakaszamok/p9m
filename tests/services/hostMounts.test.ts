@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -7,12 +7,12 @@ import {
   MOUNTS_LABEL, SYSTEM_DIRS, guestRootOf, hostMountRoots, parseHostMountRoots, cleanPath, underRoot, ownTargets,
   validateMount, readMounts, withMounts as withMountsFrom, copyMounts, hostMountOf, hostFolderWords, mountsOf, MountError, type HostMount,
 } from '../../services/hostMounts'
-import { setMounts, type MountDeps } from '../../services/executor/settings'
+import { setMounts as setMountsWith, type MountDeps } from '../../services/executor/settings'
 // Where docker-compose.yml would have Purgatorium
 vi.mock('../../services/executor/ownFolders', () => ({ ownFolders: async () => [{ path: '/opt/p9m', what: 'its own' }], stackOfFiles: async () => 'p9m' }))
 import { hostRootVolume } from '../../services/dockerFilter/volumeNames'
 import { diskPaths } from '../../services/diskUsage'
-import { withBinds } from '../helpers/composeBodies'
+import { withBinds, withOldMounts } from '../helpers/composeBodies'
 import { withUsersDir, mountedUsersDir } from '../../services/pathMigration'
 
 // The sandbox's compose file as created from runtimes/sysbox.yaml (its mounts are what the targets must keep clear of)
@@ -21,9 +21,12 @@ const HOST = '/data/p9m/opt/sandboxes/admin'
 /** As 0.25 made it: its files as binds */
 const asBinds = (text: string, dir = `${HOST}/p9m-shop`) => withBinds(text.split('${sandbox_path}').join('admin/p9m-shop'), dir)
 const ROOTS = ['/srv/shared', '/data/projects', '/srv']
+/** What the look at a folder finds (executor/hostFolders.ts): it can be mounted, with these options of its mount */
+const RW = { options: ['rw'], below: [] as string[] }
+const setMounts = (name: string, status: string, mounts: HostMount[], deps: MountDeps) => setMountsWith(name, status, mounts, { look: async () => RW, ...deps })
+beforeEach(() => { vi.stubEnv('HOST_MOUNT_ROOTS', '/srv/shared,/data/projects') })
+afterEach(() => { vi.unstubAllEnvs() })
 const withMounts = (text: string, mounts: HostMount[], roots = ROOTS) => withMountsFrom(text, mounts, { stack: 'p9m', roots })
-/** As 0.25 wrote them */
-const withOldMounts = (text: string, mounts: HostMount[]) => withMounts(text, mounts, [])
 /** A mount of a host folder in its compose file */
 const entry = (root: string, subpath: string, target: string, read_only: boolean) => ({ type: 'volume', source: `p9m_host_${hostRootVolume('p9m', root).slice(-12)}`, target, read_only, volume: { ...(subpath ? { subpath } : {}), nocopy: true } })
 const compose = () => asBinds(yaml.dump(RUNTIME.docker_compose, { lineWidth: -1 })).split('${name}').join('p9m-shop')
@@ -44,7 +47,11 @@ describe('HOST_MOUNT_ROOTS', () => {
     expect(hostMountRoots({ HOST_MOUNT_ROOTS: '/srv/shared/, /data//projects ,' })).toEqual(['/srv/shared', '/data/projects'])
   })
   it('relative ones and ones with .. are left out (and reported)', () => {
-    expect(parseHostMountRoots('srv/x,/a/../b,/ok')).toEqual({ roots: ['/ok'], invalid: ['srv/x', '/a/../b'] })
+    expect(parseHostMountRoots('srv/x,/a/../b,/ok')).toEqual({ roots: ['/ok'], invalid: ['srv/x', '/a/../b'], whole: false })
+  })
+  it('/ is not taken: everything would be in it. Kept apart, so that nobody is told that nothing was named', () => {
+    expect(parseHostMountRoots('/, /ok')).toEqual({ roots: ['/ok'], invalid: [], whole: true })
+    expect(parseHostMountRoots('//')).toEqual({ roots: [], invalid: [], whole: true })
   })
 })
 
@@ -60,7 +67,6 @@ describe('cleanPath / underRoot', () => {
     expect(underRoot('/srv/shared/team/a', ['/srv/shared'])).toBe(true)
     expect(underRoot('/srv/shared2', ['/srv/shared'])).toBe(false)
     expect(underRoot('/srv', ['/srv/shared'])).toBe(false)
-    expect(underRoot('/anything', ['/'])).toBe(true)
     expect(underRoot('/srv/shared', [])).toBe(false)
   })
 })
@@ -112,9 +118,8 @@ describe('validateMount', () => {
     // A sibling that only starts with the same letters is fine
     expect(validateMount({ host: '/srv/shared', target: '/etcetera' }, ctx())).toMatchObject({ target: '/etcetera' })
   })
-  it('the host path / has no default target; readonly must be a boolean', () => {
-    const all = { ...ctx(), roots: ['/'] }
-    expect(validateMount({ host: '/' }, all)).toMatch(/target/)
+  it('the host path / is under no root; readonly must be a boolean', () => {
+    expect(validateMount({ host: '/', target: '/x' }, ctx())).toMatch(/not under HOST_MOUNT_ROOTS/)
     expect(validateMount({ host: '/srv/shared', readonly: 'yes' }, ctx())).toMatch(/readonly/)
   })
 })
@@ -181,8 +186,8 @@ describe('host folders as subpaths of their root', () => {
     expect(hostMountOf(at('/srv/shared/a b/ő/ű c'), { roots })).toEqual({ root: '/srv/shared/a b/ő', subpath: 'ű c' })
     expect(hostMountOf(at('/run/desktop/mnt/host/c/Work/x'), { roots: ['/run/desktop/mnt/host/c/Work'] })).toEqual({ root: '/run/desktop/mnt/host/c/Work', subpath: 'x' })
     for (const host of ['/etc', '/srvx', '/srv/../etc', '/srv//x', '/srv/shared/', 'srv']) expect(hostMountOf(at(host), { roots }), host).toBeNull()
-    // docker-filter makes no volume of /: a folder only / holds is a bind, which it refuses as before (DOCKER_RULES=report lets it through)
-    expect(hostMountOf(at('/etc'), { roots: ['/'] })).toBeNull()
+    // A new one that no root holds is never written, as a bind neither
+    expect(() => withMounts(compose(), [at('/etc')])).toThrow(/\/etc is not under HOST_MOUNT_ROOTS/)
   })
   it('spaces and letters of any language go through; a $ or a comma has never been taken', () => {
     const m = at('/srv/shared/közös mappa/日本', '/mnt/日本')
@@ -206,6 +211,10 @@ describe('host folders as subpaths of their root', () => {
     const text = withMounts(compose(), [at('/srv/shared/a/b')], ['/srv/shared'])
     expect(theirs(withMounts(text, readMounts(text), ['/srv/shared/a']))).toEqual([entry('/srv/shared/a', 'b', '/mnt/x', true)])
     expect(withMounts(text, readMounts(text), ['/other'])).toBe(withMounts(text, readMounts(text), ['/srv/shared']))
+  })
+  it('a longer root named since: the folder is mounted from that one, a disk below it with it', () => {
+    const text = withMounts(compose(), [at('/srv/shared/a')], ['/srv/shared'])
+    expect(theirs(withMounts(text, readMounts(text), ['/srv/shared', '/srv/shared/a']))).toEqual([entry('/srv/shared/a', '', '/mnt/x', true)])
   })
   it('the mounts are shown, not what the label says of them', () => {
     const text = withMounts(compose(), [at('/srv/shared/a'), at('/srv/shared/b', '/mnt/b')])
@@ -235,7 +244,17 @@ describe('host folders as subpaths of their root', () => {
     const text = withMounts(compose(), [at('/srv/shared/a/b'), at('/srv/shared/c', '/mnt/c')])
     const v = `/var/lib/docker/volumes/${hostRootVolume('p9m', '/srv/shared')}/_data`
     const gone = `Error response from daemon: cannot access path ${v}/a/b: lstat ${v}/a: no such file or directory`
-    expect(hostFolderWords(gone, text)).toBe('the host folder /srv/shared/a/b does not exist')
+    expect(hostFolderWords(gone, text)).toBe('the host folder /srv/shared/a/b does not exist, or is behind a link that leads out of /srv/shared')
+    // The root itself is no link's doing
+    expect(hostFolderWords(`failed to mount local volume: mount /srv/shared:${v}, flags: 0x1000: no such file or directory`, withMounts(compose(), [at('/srv/shared')]))).toBe('the host folder /srv/shared does not exist')
+    for (const loop of ['too many links', 'too many levels of symbolic links']) expect(hostFolderWords(`cannot access path ${v}/a/b: ${loop}`, text)).toMatch(/^the host folder \/srv\/shared\/a\/b is behind links that lead in a circle/)
+    // Its root left the list, and docker-filter removed the volume: no hash for the admin to look up
+    const [name] = v.match(/p9m_host_\w+/)!
+    for (const w of [`external volume "${name}" not found`, `refused: HostConfig.Mounts[0] (rule: volume of a folder that is not in HOST_MOUNT_ROOTS) ${name}`]) {
+      const s = hostFolderWords(w, text)!
+      expect(s).toMatch(/\/srv\/shared\/a\/b, \/srv\/shared\/c.*HOST_MOUNT_ROOTS/)
+      expect(s).not.toContain(name)
+    }
     const out = `Error response from daemon: path concatenation escapes the base directory, base: ${v}, subpath: c`
     expect(hostFolderWords(out, text)).toMatch(/^the host folder \/srv\/shared\/c is behind a link that leads out of \/srv\/shared.*HOST_MOUNT_ROOTS/)
     for (const other of ['no space left on device', gone.replace(/p9m_host_\w+/g, 'p9m_sandboxes')]) expect(hostFolderWords(other, text)).toBeNull()
@@ -259,9 +278,8 @@ describe('a sandbox made since 0.26, whose own files are subpaths too', () => {
   it('setMounts: added beside its files, taken away again without a trace; refused by Docker, the file is as it was', async () => {
     const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-made-')), 'docker-compose.yml'), before = made()
     fs.writeFileSync(f, before)
-    const deps = { composePath: () => f, recreate: vi.fn(async () => {}), ownFolders: async () => [], mountOptions: async () => ['rw'] }
-    vi.stubEnv('HOST_MOUNT_ROOTS', '/srv/shared')
-    try {
+    const deps = { composePath: () => f, recreate: vi.fn(async () => {}), ownFolders: async () => [] }
+    {
       expect(await setMounts('p9m-shop', 'running', [a], deps)).toEqual([a])
       const doc = yaml.load(fs.readFileSync(f, 'utf8')) as { services: { sandbox: { volumes: unknown[] } }; volumes: Record<string, unknown> }
       expect(doc.services.sandbox.volumes).toEqual([...(yaml.load(before) as typeof doc).services.sandbox.volumes, entry('/srv/shared', 'a', '/mnt/a', false)])
@@ -271,7 +289,7 @@ describe('a sandbox made since 0.26, whose own files are subpaths too', () => {
       fs.writeFileSync(f, before)
       await expect(setMounts('p9m-shop', 'running', [a], { ...deps, recreate: vi.fn().mockRejectedValueOnce(new Error('no')).mockResolvedValueOnce(undefined) })).rejects.toMatchObject({ status: 409 })
       expect(fs.readFileSync(f, 'utf8')).toBe(before)
-    } finally { vi.unstubAllEnvs() }
+    }
   })
 })
 
@@ -288,7 +306,7 @@ describe('setMounts', () => {
     for (const [status, start] of [['running', true], ['exited', false], ['created', false]] as const) {
       const f = file()
       const recreate = vi.fn(async () => {})
-      expect(await setMounts('p9m-shop', status, [m1], { composePath: () => f, recreate, ownFolders, mountOptions: async () => ['rw'] })).toEqual([m1])
+      expect(await setMounts('p9m-shop', status, [m1], { composePath: () => f, recreate, ownFolders })).toEqual([m1])
       expect(recreate).toHaveBeenCalledWith(f, start)
       expect(mountsOf('p9m-shop', f)).toEqual([m1])
     }
@@ -298,7 +316,7 @@ describe('setMounts', () => {
     for (const status of ['running', 'exited']) {
       const f = file(), before = fs.readFileSync(f, 'utf8')
       const recreate = vi.fn(async () => {})
-      await expect(setMounts('p9m-internal', status, [m1], { composePath: () => f, recreate, ownFolders, mountOptions: async () => ['rw'] })).rejects.toThrow('could not be made again')
+      await expect(setMounts('p9m-internal', status, [m1], { composePath: () => f, recreate, ownFolders })).rejects.toThrow('could not be made again')
       expect(fs.readFileSync(f, 'utf8')).toBe(before)
       expect(recreate).not.toHaveBeenCalled()
     }
@@ -306,7 +324,7 @@ describe('setMounts', () => {
   it('deep sleep: only the file (it applies when the sandbox wakes)', async () => {
     const f = file()
     const recreate = vi.fn(async () => {})
-    await setMounts('p9m-shop', 'deep_sleep', [m1], { composePath: () => f, recreate, ownFolders, mountOptions: async () => ['rw'] })
+    await setMounts('p9m-shop', 'deep_sleep', [m1], { composePath: () => f, recreate, ownFolders })
     expect(recreate).not.toHaveBeenCalled()
     expect(mountsOf('p9m-shop', f)).toEqual([m1])
   })
@@ -316,7 +334,7 @@ describe('setMounts', () => {
     const recreate = vi.fn()
       .mockRejectedValueOnce(Object.assign(new Error('Command failed: docker compose up'), { stderr: 'Error response from daemon: invalid mount config for type "bind": bind source path does not exist: /srv/shared\n' }))
       .mockResolvedValueOnce(undefined)
-    await expect(setMounts('p9m-shop', 'running', [m1], { composePath: () => f, recreate, ownFolders, mountOptions: async () => ['rw'] })).rejects.toThrow(/bind source path does not exist: \/srv\/shared/)
+    await expect(setMounts('p9m-shop', 'running', [m1], { composePath: () => f, recreate, ownFolders })).rejects.toThrow(/bind source path does not exist: \/srv\/shared/)
     expect(fs.readFileSync(f, 'utf8')).toBe(before)
     expect(recreate).toHaveBeenCalledTimes(2)
     expect(recreate).toHaveBeenLastCalledWith(f, true)
@@ -336,21 +354,51 @@ describe('setMounts', () => {
     }
     expect(fs.readFileSync(f, 'utf8')).toBe(before)
   })
-  it('while it sleeps nothing is started, so the folder is looked at first: missing, nothing changes', async () => {
+  /** The look at a folder that Docker cannot mount */
+  const missing = (host: string) => {
+    const v = `/var/lib/docker/volumes/${hostRootVolume('p9m', '/srv/shared')}/_data`, sub = host.slice('/srv/shared/'.length)
+    return Object.assign(new Error('Command failed: docker run'), { stderr: `docker: Error response from daemon: cannot access path ${v}/${sub}: lstat ${v}/${sub}: no such file or directory` })
+  }
+  const lookWithout = (...gone: string[]) => async (host: string) => { if (gone.includes(host)) throw missing(host); return RW }
+  const x = { host: '/srv/shared/x', target: '/mnt/x', readonly: false }, y = { host: '/srv/shared/y', target: '/mnt/y', readonly: false }
+  const having = (...mounts: HostMount[]) => { const f = file(); fs.writeFileSync(f, withMounts(compose(), mounts)); return f }
+
+  it('a new folder is looked at before anything is changed, whatever the sandbox does: missing, or with a disk below it that would be left out', async () => {
+    for (const status of ['running', 'exited', 'deep_sleep']) for (const [look, words] of [
+      [lookWithout(x.host), /^the host folder \/srv\/shared\/x does not exist/], [async () => ({ options: [], below: ['/srv/shared/x/disk1'] }), /\/srv\/shared\/x\/disk1.*name \/srv\/shared\/x itself in HOST_MOUNT_ROOTS/],
+    ] as const) {
+      const f = file(), before = fs.readFileSync(f, 'utf8'), recreate = vi.fn(async () => {})
+      await expect(setMounts('p9m-shop', status, [x], { composePath: () => f, recreate, ownFolders, look })).rejects.toMatchObject({ status: 400, message: expect.stringMatching(words) })
+      expect(fs.readFileSync(f, 'utf8')).toBe(before)
+      expect(recreate).not.toHaveBeenCalled()
+    }
+  })
+  it('one it has is gone: a running sandbox is not taken down, for another folder or without one; it is named, with the way out', async () => {
+    for (const asked of [[x, y], [x]]) {
+      const f = having(x, m1), before = fs.readFileSync(f, 'utf8'), recreate = vi.fn(async () => {})
+      await expect(setMounts('p9m-shop', 'running', asked, { composePath: () => f, recreate, ownFolders, look: lookWithout(x.host) })).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/\/mnt\/x.*\/srv\/shared\/x does not exist.*unmount/) })
+      expect(fs.readFileSync(f, 'utf8')).toBe(before)
+      expect(recreate).not.toHaveBeenCalled()
+    }
+    // That one itself can go; and any while the sandbox does not run, so two of them are no trap
+    const f = having(x, m1), g = having(x, y)
+    expect(await setMounts('p9m-shop', 'running', [m1], { composePath: () => f, recreate: async () => {}, ownFolders, look: lookWithout(x.host) })).toEqual([m1])
+    for (const status of ['exited', 'deep_sleep']) {
+      fs.writeFileSync(g, withMounts(compose(), [x, y]))
+      expect(await setMounts('p9m-shop', status, [y], { composePath: () => g, recreate: async () => {}, ownFolders, look: lookWithout(x.host, y.host) })).toEqual([y])
+    }
+  })
+  it('the root of one it has left the list: the same', async () => {
+    const f = having(x, { ...y, host: '/data/projects/y' }), recreate = vi.fn(async () => {})
+    vi.stubEnv('HOST_MOUNT_ROOTS', '/data/projects')
+    await expect(setMounts('p9m-shop', 'running', [x], { composePath: () => f, recreate, ownFolders })).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/\/srv\/shared\/x is not at or under a folder of HOST_MOUNT_ROOTS/) })
+    expect(recreate).not.toHaveBeenCalled()
+  })
+  it("a root that holds Purgatorium's own folder: nothing below it is mounted, and what to name is said", async () => {
     vi.stubEnv('HOST_MOUNT_ROOTS', '/srv')
-    const v = `/var/lib/docker/volumes/${hostRootVolume('p9m', '/srv')}/_data`
-    const mountOptions = async () => { throw Object.assign(new Error('Command failed: docker run'), { stderr: `docker: Error response from daemon: cannot access path ${v}/shared: lstat ${v}/shared: no such file or directory` }) }
-    try {
-      for (const status of ['exited', 'deep_sleep']) {
-        const f = file(), before = fs.readFileSync(f, 'utf8'), recreate = vi.fn(async () => {})
-        await expect(setMounts('p9m-shop', status, [m1], { composePath: () => f, recreate, ownFolders, mountOptions })).rejects.toMatchObject({ status: 400, message: 'the host folder /srv/shared does not exist' })
-        expect(fs.readFileSync(f, 'utf8')).toBe(before)
-        expect(recreate).not.toHaveBeenCalled()
-        // One it has is not asked about again
-        fs.writeFileSync(f, withMounts(before, [m1]))
-        expect(await setMounts('p9m-shop', status, [m1], { composePath: () => f, recreate, ownFolders, mountOptions })).toEqual([m1])
-      }
-    } finally { vi.unstubAllEnvs() }
+    const f = file()
+    await expect(setMounts('p9m-shop', 'exited', [x], { composePath: () => f, recreate: async () => {}, ownFolders })).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/\/srv holds \/srv\/p9m.*name the folders themselves/) })
+    expect(mountsOf('p9m-shop', f)).toEqual([])
   })
   describe("a folder with Purgatorium's own files", () => {
     const own1 = { host: '/srv', target: '/mnt/srv', readonly: true }, own2 = { host: '/srv/p9m/data', target: '/mnt/data', readonly: false }
@@ -361,7 +409,7 @@ describe('setMounts', () => {
     it('is not mounted: said before anything is done, whatever the sandbox does', async () => {
       for (const status of ['running', 'exited', 'deep_sleep']) for (const m of [own1, own2]) {
         const f = file(), before = fs.readFileSync(f, 'utf8'), recreate = docker()
-        await expect(setMounts('p9m-shop', status, [m], { composePath: () => f, recreate, ownFolders, mountOptions: async () => ['rw'] })).rejects.toMatchObject({ status: 400, message: expect.stringContaining('/srv/p9m') })
+        await expect(setMounts('p9m-shop', status, [m], { composePath: () => f, recreate, ownFolders })).rejects.toMatchObject({ status: 400, message: expect.stringContaining('/srv/p9m') })
         expect(fs.readFileSync(f, 'utf8')).toBe(before)
         expect(recreate).not.toHaveBeenCalled()
       }
@@ -380,7 +428,7 @@ describe('setMounts', () => {
     })
     it('another folder beside it: first unmount that one, and nothing was done', async () => {
       const f = having([own1]), recreate = docker()
-      await expect(setMounts('p9m-shop', 'running', [own1, m1], { composePath: () => f, recreate, ownFolders, mountOptions: async () => ['rw'] })).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/\/mnt\/srv.*unmount/) })
+      await expect(setMounts('p9m-shop', 'running', [own1, m1], { composePath: () => f, recreate, ownFolders })).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/\/mnt\/srv.*unmount/) })
       expect(mountsOf('p9m-shop', f)).toEqual([own1])
       expect(recreate).not.toHaveBeenCalled()
     })
@@ -436,11 +484,10 @@ describe('qemu sandboxes: host mounts under the guest root', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-qemu-mounts-'))
     const f = `${dir}/docker-compose.yml`
     fs.writeFileSync(f, qemuCompose())
-    const mountOptions = vi.fn(async () => ['rw'])
+    const look = vi.fn(async () => RW)
     const recreate = vi.fn(async () => {})
-    const result = await addMount('p9m-shop', 'running', { host: '/srv/shared/a', target: '/data' }, { env: { HOST_MOUNT_ROOTS: '/srv/shared' }, composePath: () => f, recreate, mountOptions })
+    const result = await addMount('p9m-shop', 'running', { host: '/srv/shared/a', target: '/data' }, { env: { HOST_MOUNT_ROOTS: '/srv/shared' }, composePath: () => f, recreate, look })
     expect(result).toEqual([{ host: '/srv/shared/a', target: '/data', readonly: false }])
-    expect(mountOptions).not.toHaveBeenCalled()
     expect(binds(fs.readFileSync(f, 'utf8'))[0].target).toBe('/vm/rootfs/data')
   })
 })
@@ -458,16 +505,16 @@ describe('addMount: Kata sandboxes', () => {
   const rw = { host: '/srv/shared/a', target: '/mnt/a' }
   const run = (text: string, input: unknown, options: string[]) => {
     const f = file(text)
-    const mountOptions = vi.fn(async () => options)
+    const look = vi.fn(async () => ({ options, below: [] }))
     const recreate = vi.fn(async () => {})
-    return { mountOptions, recreate, result: addMount('p9m-shop', 'running', input, { env, composePath: () => f, recreate, mountOptions }) }
+    return { look, recreate, result: addMount('p9m-shop', 'running', input, { env, composePath: () => f, recreate, look }) }
   }
 
   it('read-write on a host mount without nosuid and nodev: refused', async () => {
-    const { result, recreate, mountOptions } = run(kataCompose(), rw, ['rw', 'relatime'])
+    const { result, recreate, look } = run(kataCompose(), rw, ['rw', 'relatime'])
     await expect(result).rejects.toThrow('A Kata sandbox gets a read-write host folder only where the host mounts it nosuid,nodev; mount it read-only')
     await expect(result).rejects.toBeInstanceOf(MountError)
-    expect(mountOptions).toHaveBeenCalledWith('/srv/shared/a')
+    expect(look).toHaveBeenCalledWith('/srv/shared/a', '/srv/shared', 'p9m')
     expect(recreate).not.toHaveBeenCalled()
   })
   it('read-write needs both flags: nosuid alone is refused', async () => {
@@ -477,35 +524,32 @@ describe('addMount: Kata sandboxes', () => {
     expect(await run(kataCompose(), rw, ['rw', 'nosuid', 'nodev']).result).toEqual([{ ...rw, readonly: false }])
   })
   it('read-only: added whatever the host mount flags are', async () => {
-    const { result, mountOptions } = run(kataCompose(), { ...rw, readonly: true }, ['rw'])
+    const { result } = run(kataCompose(), { ...rw, readonly: true }, ['rw'])
     expect(await result).toEqual([{ ...rw, readonly: true }])
-    expect(mountOptions).not.toHaveBeenCalled()
   })
-  it('the read-write mounts it has already are not asked about again, also when one is taken away', async () => {
+  it('the flags of the read-write mounts it has already do not count again, also when one is taken away', async () => {
     const f = file(withMounts(kataCompose(), [{ ...rw, readonly: false }, { host: '/srv/shared/b', target: '/mnt/b', readonly: false }]))
-    const mountOptions = vi.fn(async () => ['rw'])
-    expect(await setMounts('p9m-shop', 'running', [{ ...rw, readonly: false }], { composePath: () => f, recreate: async () => {}, mountOptions })).toHaveLength(1)
-    expect(mountOptions).not.toHaveBeenCalled()
+    const look = vi.fn(async () => RW)
+    expect(await setMounts('p9m-shop', 'running', [{ ...rw, readonly: false }], { composePath: () => f, recreate: async () => {}, look })).toHaveLength(1)
     // A read-only one made read-write is a new one
     fs.writeFileSync(f, withMounts(kataCompose(), [{ ...rw, readonly: true }]))
-    await expect(setMounts('p9m-shop', 'running', [{ ...rw, readonly: false }], { composePath: () => f, recreate: async () => {}, mountOptions })).rejects.toThrow(/nosuid,nodev/)
+    await expect(setMounts('p9m-shop', 'running', [{ ...rw, readonly: false }], { composePath: () => f, recreate: async () => {}, look })).rejects.toThrow(/nosuid,nodev/)
   })
   it('what is written into its compose file while the host is asked stays', async () => {
     const f = file(kataCompose())
-    const mountOptions = async () => { fs.writeFileSync(f, fs.readFileSync(f, 'utf8') + '\nx-since: kept\n'); return ['nosuid', 'nodev'] }
-    await setMounts('p9m-shop', 'running', [{ ...rw, readonly: false }], { composePath: () => f, recreate: async () => {}, mountOptions })
+    const look = async () => { fs.writeFileSync(f, fs.readFileSync(f, 'utf8') + '\nx-since: kept\n'); return { options: ['nosuid', 'nodev'], below: [] } }
+    await setMounts('p9m-shop', 'running', [{ ...rw, readonly: false }], { composePath: () => f, recreate: async () => {}, look })
     expect(yaml.load(fs.readFileSync(f, 'utf8'))).toMatchObject({ 'x-since': 'kept' })
     expect(mountsOf('p9m-shop', f)).toHaveLength(1)
   })
-  it('a sysbox sandbox: read-write added, and the host mount is never inspected', async () => {
-    const { result, mountOptions } = run(compose(), rw, ['rw'])
+  it('a sysbox sandbox: read-write added, whatever the host mount flags are', async () => {
+    const { result } = run(compose(), rw, ['rw'])
     expect(await result).toEqual([{ ...rw, readonly: false }])
-    expect(mountOptions).not.toHaveBeenCalled()
   })
   it('fails closed: if the host mount options cannot be read, nothing is added or recreated', async () => {
     const f = file(kataCompose())
     const recreate = vi.fn(async () => {})
-    await expect(addMount('p9m-shop', 'running', rw, { env, composePath: () => f, recreate, mountOptions: async () => { throw new Error('docker unavailable') } })).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/could not read the mount options of \/srv\/shared\/a.*docker unavailable/) })
+    await expect(addMount('p9m-shop', 'running', rw, { env, composePath: () => f, recreate, look: async () => { throw new Error('docker unavailable') } })).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/could not read the mount options of \/srv\/shared\/a.*docker unavailable/) })
     expect(recreate).not.toHaveBeenCalled()
     expect(mountsOf('p9m-shop', f)).toEqual([])
   })
@@ -513,9 +557,9 @@ describe('addMount: Kata sandboxes', () => {
     const f = file(kataCompose())
     const recreate = vi.fn(async () => {})
     const missing = Object.assign(new Error('Command failed: docker run'), { stderr: 'docker: Error response from daemon: invalid mount config for type "bind": bind source path does not exist: /srv/shared/a' })
-    const err = await addMount('p9m-shop', 'running', rw, { env, composePath: () => f, recreate, mountOptions: async () => { throw missing } }).catch(e => e)
+    const err = await addMount('p9m-shop', 'running', rw, { env, composePath: () => f, recreate, look: async () => { throw missing } }).catch(e => e)
     expect(err).toBeInstanceOf(MountError)
-    expect(err.message).toContain('bind source path does not exist: /srv/shared/a')
+    expect(err.message).toContain('/srv/shared/a does not exist')
     expect(err.message).not.toContain('Command failed')
     expect(recreate).not.toHaveBeenCalled()
   })

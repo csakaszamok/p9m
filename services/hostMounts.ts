@@ -39,19 +39,24 @@ export function cleanPath(p: unknown): string | null {
   return n.length > 1 ? n.replace(/\/+$/, '') : n
 }
 
-/** HOST_MOUNT_ROOTS: the usable roots, and the entries left out (not absolute, or with ..). */
-export function parseHostMountRoots(raw: string | undefined): { roots: string[]; invalid: string[] } {
+/** HOST_MOUNT_ROOTS: the usable roots, the entries left out (not absolute, or with ..), and whether / was among them, which is not taken. */
+export function parseHostMountRoots(raw: string | undefined): { roots: string[]; invalid: string[]; whole: boolean } {
   const roots: string[] = [], invalid: string[] = []
+  let whole = false
   for (const entry of (raw ?? '').split(',').map(s => s.trim()).filter(Boolean)) {
-    const root = cleanPath(entry)
-    if (root) { if (!roots.includes(root)) roots.push(root) } else invalid.push(entry)
+    const root = cleanPath(entry)?.replace(/^\/+$/, '/')
+    if (root === '/') whole = true
+    else if (root) { if (!roots.includes(root)) roots.push(root) } else invalid.push(entry)
   }
-  return { roots, invalid }
+  return { roots, invalid, whole }
 }
+
+/** What to do about a / there */
+export const WHOLE_ROOT = 'HOST_MOUNT_ROOTS: / (the whole host) is not taken, since Purgatorium\'s own files are in it: name the folders themselves, for example /srv/shared'
 
 export const hostMountRoots = (env: NodeJS.ProcessEnv = process.env) => parseHostMountRoots(env.HOST_MOUNT_ROOTS).roots
 
-const within = (p: string, dir: string) => dir === '/' || p === dir || p.startsWith(`${dir}/`)
+const within = (p: string, dir: string) => p === dir || p.startsWith(`${dir}/`)
 
 /** At or under one of the roots: /srv/shared2 is not under /srv/shared. */
 export function underRoot(host: string, roots: string[]): boolean {
@@ -85,10 +90,10 @@ function labelled(doc: Doc | null): HostMount[] {
 }
 
 /** The root that holds a mount's folder, the longest of them, and the folder's way below it ('' for the root itself).
- * Null: none does. Never /, which docker-filter makes no volume of. */
+ * Null: none does. */
 export function hostMountOf(mount: Pick<HostMount, 'host'>, o: { roots: string[] }): { root: string; subpath: string } | null {
   if (cleanPath(mount.host) !== mount.host) return null
-  const root = o.roots.filter(r => r !== '/' && within(mount.host, r)).sort((a, b) => b.length - a.length)[0]
+  const root = o.roots.filter(r => within(mount.host, r)).sort((a, b) => b.length - a.length)[0]
   return root ? { root, subpath: mount.host.slice(root.length + 1) } : null
 }
 
@@ -130,6 +135,10 @@ function mountsIn(doc: Doc | null, root: string, roots: string[]): Found[] {
   return found
 }
 
+/** The same with the form of each: the volume of its root, or null for a bind of 0.25 */
+export const mountForms = (text: string): { mount: HostMount; volume: string | null }[] =>
+  mountsIn(load(text), guestRootOf(text), hostMountRoots()).map(({ mount, volume }) => ({ mount, volume }))
+
 /** The host folders this compose file mounts; [] for one that cannot be read. */
 export function readMounts(text: string, roots: string[] = hostMountRoots()): HostMount[] {
   return mountsIn(load(text), guestRootOf(text), roots).map(f => f.mount)
@@ -162,8 +171,8 @@ function put(doc: Doc, root: string, mounts: { entry: Obj; mount: HostMount; vol
 
 /**
  * The compose file with exactly these mounts, and the label. stack: Purgatorium's own compose project; roots:
- * HOST_MOUNT_ROOTS. One it has already keeps its form (a bind of 0.25 too), unless its root's volume is another now.
- * A folder no root holds but / is a bind: docker-filter has no volume for it.
+ * HOST_MOUNT_ROOTS. One it has already keeps its form when it is a bind of 0.25, or when no root holds it now; else it
+ * is mounted from the longest root that does. Throws for a new one that none holds.
  */
 export function withMounts(text: string, mounts: HostMount[], o: { stack: string; roots: string[] }): string {
   const doc = load(text)
@@ -171,12 +180,11 @@ export function withMounts(text: string, mounts: HostMount[], o: { stack: string
   // A qemu sandbox's container holds the guest's root at /vm/rootfs: the mount goes there, the label keeps the guest's path
   const root = guestRootOf(text)
   const has = mountsIn(doc, root, o.roots)
-  const there = new Set(o.roots.map(r => hostRootVolume(o.stack, r)))
   put(doc, root, mounts.map(mount => {
     const same = has.find(f => sameMount(mount)(f.mount)), at = hostMountOf(mount, o)
-    if (same && (same.volume === null || there.has(same.volume) || !at)) return same
+    if (same && (same.volume === null || !at || same.volume === hostRootVolume(o.stack, at.root))) return same
+    if (!at) throw new Error(`${mount.host} is not under HOST_MOUNT_ROOTS (${o.roots.join(', ')})`)
     const common = { target: root + mount.target, read_only: mount.readonly }
-    if (!at) return { mount, volume: null, entry: { type: 'bind', source: mount.host, ...common, bind: { create_host_path: false } } }
     const volume = { ...(at.subpath ? { subpath: at.subpath } : {}), nocopy: true }
     return { mount, volume: hostRootVolume(o.stack, at.root), entry: { type: 'volume', source: rootKey(hostRootId(at.root)), ...common, volume } }
   }))
@@ -194,25 +202,35 @@ export function copyMounts(into: string, from: string): string {
   return yaml.dump(doc, { lineWidth: -1 })
 }
 
+/** What Docker's words say of this folder, by its own path; missing: it may just not be there. Null: something else. */
+export function folderWords(words: string, m: { host: string; root: string }): { text: string; missing: boolean } | null {
+  const to = 'mount the folder the link leads to, at or under a folder of HOST_MOUNT_ROOTS'
+  if (/escapes the base directory/.test(words)) return { text: `the host folder ${m.host} is behind a link that leads out of ${m.root}, or that is an absolute path: ${to}`, missing: false }
+  if (/too many (links|levels of symbolic links)/.test(words)) return { text: `the host folder ${m.host} is behind links that lead in a circle`, missing: false }
+  if (!/no such file or directory|does not exist/.test(words)) return null
+  // A relative link that leads out Docker looks up beside its own folder of the volume, and finds nothing there
+  return { text: `the host folder ${m.host} does not exist${m.host === m.root ? '' : `, or is behind a link that leads out of ${m.root}`}`, missing: true }
+}
+
 /**
  * What Docker says of a host folder that is not there, or is behind a link it does not follow out of the root, by the
  * folder's own path: Docker names only its own path of the volume. Null: it is about something else.
  */
 export function hostFolderWords(words: string, text: string): string | null {
-  const escapes = /escapes the base directory/.test(words)
-  if (!escapes && !/no such file or directory|does not exist/.test(words)) return null
+  const noVolume = /external volume .* not found|not in HOST_MOUNT_ROOTS/.test(words)
+  if (!noVolume && !folderWords(words, { host: '', root: '' })) return null
   const doc = load(text)
   const named = mountsIn(doc, guestRootOf(text), hostMountRoots()).filter(f => f.volume && words.includes(f.volume)).map(f => {
     const sub = isObj(f.entry.volume) ? String(f.entry.volume.subpath ?? '') : ''
     return { host: f.mount.host, sub, root: sub ? f.mount.host.slice(0, -sub.length - 1) : f.mount.host }
   })
+  if (noVolume) return named.length ? `the host folder ${named.map(n => n.host).join(', ')} is not at or under a folder of HOST_MOUNT_ROOTS: name it there, or unmount it` : null
   // Several folders of one root: the one whose way below it is named, to its end
   const ends = (sub: string) => sub !== '' && new RegExp(`[/ "']${sub.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[\\s:;,"'])`).test(words)
   const m = named.filter(n => ends(n.sub)).sort((a, b) => b.sub.length - a.sub.length)[0]
-  if (m) return escapes
-    ? `the host folder ${m.host} is behind a link that leads out of ${m.root}, or that is an absolute path: mount the folder the link leads to, at or under a folder of HOST_MOUNT_ROOTS`
-    : `the host folder ${m.host} does not exist`
-  return named.length && !escapes && words.includes(named[0].root) ? `the host folder ${named[0].root} does not exist` : null
+  if (m) return folderWords(words, m)!.text
+  const root = named[0]?.root
+  return root && words.includes(root) && folderWords(words, { host: root, root })!.missing ? `the host folder ${root} does not exist` : null
 }
 
 /** A request body → the mount to add, or why not. Whether the folder has Purgatorium's own files the executor says
@@ -225,7 +243,6 @@ export function validateMount(body: unknown, ctx: { roots: string[]; existing: H
   if (!host) return 'host must be an absolute path, without .., $, a comma, a backslash or a control character'
   if (!underRoot(host, ctx.roots)) return `${host} is not under HOST_MOUNT_ROOTS (${ctx.roots.join(', ')})`
   const defaultTarget = b.target === undefined || b.target === ''
-  if (defaultTarget && host === '/') return 'give a target for the host folder /'
   const target = defaultTarget ? `/mnt/${path.posix.basename(host)}` : cleanPath(b.target)
   if (!target) return 'target must be an absolute path, without .., $, a comma, a backslash or a control character'
   if (target === '/') return 'target: not / itself'

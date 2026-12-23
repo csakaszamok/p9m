@@ -103,6 +103,19 @@ export function ownFolderHit(host: string, folders: OwnFolder[]): OwnFolder | nu
   return folders.find(f => isIn(p, f.path)) ?? folders.filter(f => isIn(f.path, p)).pop() ?? null
 }
 
+export interface RefusedRoot { root: string; problem: string }
+
+/**
+ * The folders of HOST_MOUNT_ROOTS that are taken: none that is, holds or is in an own folder. A sandbox can put a link
+ * into a folder it may write, and Docker follows one that stays inside the root: no own folder may be in reach there.
+ */
+export function rootsBeside(roots: string[], folders: OwnFolder[]): { roots: string[]; refused: RefusedRoot[] } {
+  const refused = roots.flatMap(root => { const problem = ownFolderProblem(root, folders); return problem ? [{ root, problem }] : [] })
+  return { roots: roots.filter(r => !refused.some(x => x.root === r)), refused }
+}
+
+export const rootRefusal = (r: RefusedRoot): string => `${r.root} in HOST_MOUNT_ROOTS is not taken, since ${r.problem}: name the folders themselves there, for example /srv/shared`
+
 /** Why this folder is not mounted: which own folder it is about and what is there; null: it may be. */
 export function ownFolderProblem(host: string, folders: OwnFolder[]): string | null {
   const own = ownFolderHit(host, folders)

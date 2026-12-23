@@ -2,7 +2,7 @@ import fs from 'fs'
 import { parseDuration } from './duration'
 import { executor } from './executor'
 import type { Caller } from './executor/types'
-import { cleanPath, hostMountRoots, MountError, mountsOf, ownTargets, readMounts, validateMount, type HostMount } from './hostMounts'
+import { cleanPath, hostMountRoots, parseHostMountRoots, WHOLE_ROOT, MountError, mountsOf, ownTargets, readMounts, validateMount, type HostMount } from './hostMounts'
 import { turns } from './inTurn'
 import { openSleepSession, primeSablierSession } from './sleepSession'
 import { composePathOf, type SleepSettings } from './sleepSettings'
@@ -55,6 +55,7 @@ async function setMounts(caller: Caller, name: string, status: string, mounts: H
 /** Adds one mount (admin, HOST_MOUNT_ROOTS set): the new list. */
 export async function addMount(caller: Caller, name: string, status: string, input: unknown): Promise<HostMount[]> {
   const roots = hostMountRoots()
+  if (!roots.length && parseHostMountRoots(process.env.HOST_MOUNT_ROOTS).whole) throw new MountError(WHOLE_ROOT, 409)
   if (!roots.length) throw new MountError('host mounts are off on this server: set HOST_MOUNT_ROOTS to the host folders that may be mounted', 409)
   return inTurn(name, async () => {
     const text = fs.readFileSync(composePathOf(name), 'utf8')

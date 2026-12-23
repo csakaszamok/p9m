@@ -11,12 +11,12 @@
  */
 import { DROPPED_READ, EGRESS_IMAGE, gatewayCommand } from '../egress/image'
 import { CLONE_IMAGE, helperImageAllowed, OWN_IMAGE_KINDS, pullAllowed, RESTIC_IMAGE, sandboxImageAllowed, type RuntimeService } from './images'
-import { hostPath, ownFolderHit, wayBelow, type OwnFolder } from './ownFolders'
+import { hostPath, ownFolderHit, rootsBeside, wayBelow, type OwnFolder } from './ownFolders'
 import { isEmpty, isObj, PROJECT, Refused, SERVICE, type Labels, type Obj } from './refused'
 import { ALIAS_RULE, checkRoutingLabels, checkTraefikEndpoint, traefikAliases } from './sandboxLabels'
 import { checkSandboxShape } from './sandboxShape'
 import { backupMountProblem, HOST_FOLDER_RULE, hostFolderOf, subpathProblem } from './subpaths'
-import { isOwnVolume, sandboxesVolume } from './volumeNames'
+import { hostRootVolume, isOwnVolume, sandboxesVolume } from './volumeNames'
 import { isHelperCommand, isHelperEnv, isHelperTarget, REPOSITORY_FOLDER, RUNTIME_TARGETS, SSH_TARGET } from '../helperCommands'
 
 export { CLONE_IMAGE, DROPPED_READ, gatewayCommand, hostPath, Refused, RESTIC_IMAGE, type Labels }
@@ -490,10 +490,12 @@ async function allowedBackupFolder(mount: Obj, first: boolean, host: Host, at: s
 /** A mount, read already, of the volume of a mount root: the admin's host folder */
 async function allowedHostFolder(mount: Obj, helper: string | null, host: Host, at: string, look: OwnVolumeLook): Promise<void> {
   const name = String(mount.Source), stack = await host.ownProject()
+  const taken = await rootsTaken(host)
+  if (host.mountRoots.some(r => hostRootVolume(stack, r) === name && !taken.includes(r))) throw new Refused(ROOT_RULE, at)
   // Of no root of now: what the look says of it tells the admin more
   const looked = await look(name)
   if (looked) throw new Refused(looked, at)
-  const folder = hostFolderOf(mount, { stack, roots: host.mountRoots })
+  const folder = hostFolderOf(mount, { stack, roots: taken })
   if ('problem' in folder) throw new Refused(folder.problem, at)
   if ((helper !== null && mount.ReadOnly !== true) || DOCKER_SOCKET.test(folder.path) || !await mayMountHost(folder.path, host, at)) throw new Refused(HOST_FOLDER_RULE, at)
 }
@@ -543,10 +545,14 @@ function ownFolder(labels: Labels, host: Host): string | null {
 /** What a sandbox's owner or the admin reads when its container cannot be made: what to do is in it */
 export const OWN_FOLDER_RULE = "a host folder with Purgatorium's or Docker's own files, unmount it on the sandbox's Resources tab"
 
+export const ROOT_RULE = "a host folder whose entry in HOST_MOUNT_ROOTS also holds Purgatorium's or Docker's own files, name the folders themselves there, for example /srv/shared"
+const rootsTaken = async (host: Host): Promise<string[]> => (host.mountRoots.length ? rootsBeside(host.mountRoots, await host.ownFolders()).roots : [])
+
 /** The admin's host mounts (services/hostMounts.ts): at or under a root, but never Purgatorium's own folders */
 async function mayMountHost(p: string, host: Host, at: string): Promise<boolean> {
   if (!host.mountRoots.some(root => atOrInside(p, root)) || await host.hostSandboxesDir() === null) return false
   if (ownFolderHit(p, await host.ownFolders())) throw new Refused(OWN_FOLDER_RULE, at)
+  if (!(await rootsTaken(host)).some(root => atOrInside(p, root))) throw new Refused(ROOT_RULE, at)
   return true
 }
 

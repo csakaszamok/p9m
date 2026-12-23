@@ -244,7 +244,7 @@ async function undo(name: string, dir: string, note: Note): Promise<boolean> {
     forgetGateways()
     putBack(dir, DAEMON, note.daemon, 0o644)
     putBack(dir, EGRESS_FILE, note.egress, WEB_READS)
-    if (note.was !== 'none') { assertEnvoyFile(composePath); assertFilesThere(composePath) }
+    if (note.was !== 'none') { assertEnvoyFile(composePath); assertFilesThere(composePath); await assertMountsAllowed(name, note.compose) }
     await takeDown(name, composePath, note.was)
     await bringUp(name, composePath, note.was)
     removeNote(dir)
@@ -273,7 +273,7 @@ function move(name: string, dir: string, plan: Exclude<Plan, { kind: 'none' | 's
     const gateway = plan.kind === 'image' ? list?.find(c => c.service === GATEWAY_SERVICE) : undefined
     if (was !== 'none') {
       // Also for the gateway alone: undo takes every container down. Envoy's file the move itself writes
-      try { assertMadeAgain(name); assertFilesThere(composePath, ENVOY_FILE); if (!gateway) await assertMountsAllowed(name, fs.readFileSync(composePath, 'utf8')) } catch (e) { throw new EgressError(409, messageOf(e)) }
+      try { assertMadeAgain(name); assertFilesThere(composePath, ENVOY_FILE); await assertMountsAllowed(name, fs.readFileSync(composePath, 'utf8')) } catch (e) { throw new EgressError(409, messageOf(e)) }
     }
     let noted = false
     try {

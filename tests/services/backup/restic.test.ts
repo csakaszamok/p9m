@@ -12,6 +12,8 @@ vi.mock('../../../services/docker', () => ({
   ownMountSource: async (destination: string) => destination === '/app/backup' ? '/srv/p9m/backup' : null,
 }))
 
+const disk = vi.hoisted(() => ({ at: '' }))
+vi.mock('../../../services/diskInFolder', () => ({ assertNoDiskIn: (dir: string) => { if (disk.at && dir.endsWith(disk.at)) throw new Error('a disk') } }))
 vi.mock('../../../services/executor/ownFolders', () => ({ stackOfFiles: async () => 'p9m' }))
 
 import { restic, ResticError, RESTIC_IMAGE, type Exec, type ExecResult } from '../../../services/backup/restic'
@@ -528,6 +530,12 @@ describe('backup', () => {
     const file = (p: string) => p.replace(parts.get('dst')!, `/srv/p9m/opt/sandboxes/${parts.get('volume-subpath')}`)
     expect(of025.map(file)).toEqual(of025.map(p => p.replace('/data/_config', '/srv/p9m/opt/sandboxes/a@b.c/p9m-shop')))
     for (const p of of025) expect(await r.readConfig(ID, p.slice('/data/_config/'.length)), p).toBe('ok')
+  })
+  it('a disk mounted in the folder would be left out without a word: no backup, and it is named', async () => {
+    disk.at = 'p9m-shop'
+    const f = fake(backedUp)
+    try { await expect(restic(cfg(), f.exec).backup(backupOf())).rejects.toThrow(/a disk/) } finally { disk.at = '' }
+    expect(f.calls.filter(c => isRestic(c.args, 'backup'))).toEqual([])
   })
   it('a restore, also of a backup of 0.25, mounts nothing of the folder: only the volume it writes', async () => {
     const f = fake(args => isRestic(args, 'ls') ? { stdout: node('/data/sandbox_srv') } : undefined)

@@ -1,4 +1,4 @@
-import { parseHostMountRoots } from './hostMounts'
+import { parseHostMountRoots, WHOLE_ROOT } from './hostMounts'
 import { publicPullOn } from './registryAccess'
 import { backupWarnings } from './backup/config'
 import { parseKeep } from './audit/retention'
@@ -38,12 +38,12 @@ export function auditWarnings(env: NodeJS.ProcessEnv = process.env): string[] {
   return warnings
 }
 
-/** HOST_MOUNT_ROOTS entries that are ignored, and a root of /, which docker-filter does not count (dockerFilter/p9mHost.ts mountRootsOf). */
+/** HOST_MOUNT_ROOTS entries that are ignored, and /, which is not taken. Those that hold Purgatorium's own folder the executor and docker-filter name: they can ask Docker. */
 export function hostMountWarnings(env: NodeJS.ProcessEnv = process.env): string[] {
-  const { roots, invalid } = parseHostMountRoots(env.HOST_MOUNT_ROOTS)
+  const { invalid, whole } = parseHostMountRoots(env.HOST_MOUNT_ROOTS)
   const warnings: string[] = []
   if (invalid.length) warnings.push(`WARNING: HOST_MOUNT_ROOTS: ignored (not absolute, or with ..): ${invalid.join(', ')}`)
-  if (roots.includes('/')) warnings.push('WARNING: HOST_MOUNT_ROOTS includes /: with DOCKER_RULES=enforce (the default) docker-filter does not count it, and refuses a mount that no other entry covers; with report or off the admin can mount any folder of the host but those with Purgatorium\'s own files into a sandbox. Name the folders themselves.')
+  if (whole) warnings.push(`WARNING: ${WHOLE_ROOT}`)
   return warnings
 }
 

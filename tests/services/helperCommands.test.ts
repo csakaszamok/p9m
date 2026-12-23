@@ -203,7 +203,7 @@ describe('the environment', () => {
 
 describe('where something may be mounted', () => {
   const OK: Record<string, string[]> = {
-    'disk-free': ['/d'], 'disk-usage': ['/d/p9m-a_docker_data', `/d/${'a'.repeat(64)}`], 'mount-options': ['/m'], subid: ['/subuid', '/subgid'], 'system-base': ['/out'],
+    'disk-free': ['/d'], 'disk-usage': ['/d/p9m-a_docker_data', `/d/${'a'.repeat(64)}`], 'mount-options': ['/m', '/r'], subid: ['/subuid', '/subgid'], 'system-base': ['/out'],
     'kata-version': ['/kata-shim'], 'sysbox-version': ['/sysbox-runc'], export: ['/data'], 'export-sparse': ['/data'], clone: ['/data'], nudge: [], 'kvm-probe': [],
     restic: ['/cache', '/repo', SSH_TARGET, '/data/docker_data', '/data/system_etc', '/data/My.data-1', '/data/_config'],
   }

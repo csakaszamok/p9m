@@ -61,9 +61,11 @@ vi.mock('../../../services/executor/egressFiles', async orig => {
   const real = await orig<typeof import('../../../services/executor/egressFiles')>()
   return { ...real, applyMode: vi.fn(real.applyMode) }
 })
+/** Host folders that are not there */
+const gone = new Set<string>()
 vi.mock('../../../services/executor/ownFolders', async orig => {
   const real = await orig<typeof import('../../../services/executor/ownFolders')>()
-  return { ...real, stackOfFiles: vi.fn(async () => 'p9m'), assertMountsAllowed: (name: string, text: string) => real.assertMountsAllowed(name, text, async () => [{ path: '/srv/p9m', what: "Purgatorium's own folder" }]) }
+  return { ...real, stackOfFiles: vi.fn(async () => 'p9m'), assertMountsAllowed: (name: string, text: string) => real.assertMountsAllowed(name, text, { folders: async () => [{ path: '/srv/p9m', what: "Purgatorium's own folder" }], stack: async () => 'p9m', look: async host => { if (gone.has(host)) throw new Error('no such file or directory'); return { options: [], below: [] } } }) }
 })
 let sysbox: number[] | null = [0, 7, 1]
 vi.mock('../../../services/sysboxVersion', async orig => ({ ...await orig<typeof import('../../../services/sysboxVersion')>(), sysboxVersion: vi.fn(async () => sysbox) }))
@@ -318,8 +320,28 @@ describe('migrateEgress', () => {
   })
 
   describe('with a host folder that is refused now', () => {
-    const mounted = (name: string, host = '/srv') => withMounts(rendered('sysbox', name, NEW), [{ host, target: '/mnt/x', readonly: true }], { stack: 'p9m', roots: ['/srv'] })
+    const mounted = (name: string, host = '/srv') => withMounts(rendered('sysbox', name, NEW), [{ host, target: '/mnt/x', readonly: true }], { stack: 'p9m', roots: ['/srv', '/srv/media'] })
     const said = () => err.mock.calls.flat().join(' ')
+    beforeEach(() => { vi.stubEnv('HOST_MOUNT_ROOTS', '/srv/media') })
+    afterEach(() => { gone.clear(); vi.stubEnv('HOST_MOUNT_ROOTS', '') })
+    it('a folder that is gone, or whose root left the list: not taken down either; a new gateway image alone waits too', async () => {
+      put('p9m-a', mounted('p9m-a', '/srv/media')); states.set('p9m-a', state('running'))
+      gone.add('/srv/media')
+      expect(await m.migrateEgress()).toEqual([])
+      expect(said()).toMatch(/\/srv\/media does not exist/)
+      gone.clear(); vi.stubEnv('HOST_MOUNT_ROOTS', '')
+      expect(await m.migrateEgress()).toEqual([])
+      expect(said()).toMatch(/not at or under a folder of HOST_MOUNT_ROOTS/)
+      expect(steps).toEqual([])
+      vi.stubEnv('HOST_MOUNT_ROOTS', '/srv/media')
+      expect(await m.migrateEgress()).toEqual(['p9m-a'])
+      steps.length = 0; gone.add('/srv/media')
+      const before = fileOf(composeOf('p9m-a')).replace(EGRESS_IMAGE, `${EGRESS_IMAGE.split(':')[0]}:0.0.1`)
+      fs.writeFileSync(composeOf('p9m-a'), before)
+      expect(await m.migrateEgress()).toEqual([])
+      expect(steps).toEqual([])
+      expect(fileOf(composeOf('p9m-a'))).toBe(before)
+    })
     it('it is not taken down, since it could not come back: left as it is, the log says to unmount it; the others are moved', async () => {
       put('p9m-a', mounted('p9m-a'))
       put('p9m-b', mounted('p9m-b', '/srv/media'))
@@ -340,7 +362,7 @@ describe('migrateEgress', () => {
     it('containers not made from its file: not taken down to be healed either', async () => {
       put('p9m-a', mounted('p9m-a', '/srv/media'))
       await m.migrateEgress() // deep sleep: the file only
-      fs.writeFileSync(composeOf('p9m-a'), withMounts(fileOf(composeOf('p9m-a')), [{ host: '/srv', target: '/mnt/x', readonly: true }], { stack: 'p9m', roots: ['/srv'] }))
+      fs.writeFileSync(composeOf('p9m-a'), withMounts(fileOf(composeOf('p9m-a')), [{ host: '/srv', target: '/mnt/x', readonly: true }], { stack: 'p9m', roots: ['/srv', '/srv/media'] }))
       projects.set('p9m-a', [{ service: 'sandbox', state: 'running', error: '' }])
       await m.migrateEgress()
       expect(steps).toEqual([])
@@ -350,7 +372,7 @@ describe('migrateEgress', () => {
     it('a move left half done: its containers are left as they are, and its note stays', async () => {
       put('p9m-a', mounted('p9m-a', '/srv/media'))
       await m.migrateEgress()
-      const text = withMounts(fileOf(composeOf('p9m-a')), [{ host: '/srv', target: '/mnt/x', readonly: true }], { stack: 'p9m', roots: ['/srv'] })
+      const text = withMounts(fileOf(composeOf('p9m-a')), [{ host: '/srv', target: '/mnt/x', readonly: true }], { stack: 'p9m', roots: ['/srv', '/srv/media'] })
       put('p9m-a', text, { [MOVE_FILE]: JSON.stringify({ was: 'running', compose: text, daemon: null, egress: null }) })
       await m.migrateEgress()
       expect(steps).toEqual([])
@@ -360,7 +382,7 @@ describe('migrateEgress', () => {
       const keep = { host: '/srv/media', target: '/mnt/m', readonly: true }
       /** Its note has the folder, its file does not (but one mounted since) */
       const left = () => {
-        put('p9m-a', withMounts(rendered('sysbox', 'p9m-a', NEW), [keep], { stack: 'p9m', roots: ['/srv'] }), { [MOVE_FILE]: JSON.stringify({ was: 'running', compose: mounted('p9m-a'), daemon: '', egress: null }) })
+        put('p9m-a', withMounts(rendered('sysbox', 'p9m-a', NEW), [keep], { stack: 'p9m', roots: ['/srv', '/srv/media'] }), { [MOVE_FILE]: JSON.stringify({ was: 'running', compose: mounted('p9m-a'), daemon: '', egress: null }) })
       }
       it('is finished: behind its gateway, up again', async () => {
         left()
@@ -382,7 +404,7 @@ describe('migrateEgress', () => {
     it('No gateway by an admin: refused, saying what to do', async () => {
       put('p9m-a', mounted('p9m-a', '/srv/media'))
       await m.migrateEgress()
-      fs.writeFileSync(composeOf('p9m-a'), withMounts(fileOf(composeOf('p9m-a')), [{ host: '/srv', target: '/mnt/x', readonly: true }], { stack: 'p9m', roots: ['/srv'] }))
+      fs.writeFileSync(composeOf('p9m-a'), withMounts(fileOf(composeOf('p9m-a')), [{ host: '/srv', target: '/mnt/x', readonly: true }], { stack: 'p9m', roots: ['/srv', '/srv/media'] }))
       states.set('p9m-a', state('running'))
       await expect(m.setGateway('p9m-a', false)).rejects.toMatchObject({ status: 409, message: expect.stringContaining('unmount it') })
       expect(steps).toEqual([])

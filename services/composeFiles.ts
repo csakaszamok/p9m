@@ -1,5 +1,6 @@
 import fs from 'fs'
 import path from 'path'
+import { assertNoDiskIn } from './diskInFolder'
 import yaml from 'js-yaml'
 import { sandboxesVolume } from './dockerFilter/volumeNames'
 
@@ -51,7 +52,9 @@ export function assertFilesThere(composePath: string, except?: string): void {
   let doc: unknown
   try { doc = yaml.load(fs.readFileSync(composePath, 'utf8')) } catch { return } // compose says what is wrong with it
   const dir = path.dirname(composePath), name = path.basename(dir), own = `${path.basename(path.dirname(dir))}/${name}`
-  for (const mount of mountsIn(doc)) {
+  const mounts = mountsIn(doc)
+  if (mounts.some(fileOf)) assertNoDiskIn(dir)
+  for (const mount of mounts) {
     const f = fileOf(mount)
     if (!f || f.file === except) continue
     if (f.own !== own) throw new Error(`${name} is not started: its docker-compose.yml mounts the files of opt/sandboxes/${f.own}, but it is in opt/sandboxes/${own}. Move it back there`)

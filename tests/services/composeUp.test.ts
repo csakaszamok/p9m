@@ -98,7 +98,7 @@ describe('composeUp', () => {
     fs.writeFileSync(file, withMounts('services: {sandbox: {image: x}}', [{ host: '/srv/shared/a', target: '/mnt/a', readonly: true }], { stack: 'p9m', roots: ['/srv'] }))
     const v = `/var/lib/docker/volumes/${hostRootVolume('p9m', '/srv')}/_data`
     const failing = (stderr: string) => { const fail = async () => { throw Object.assign(new Error('Command failed: docker compose up'), { stderr }) }; return composeUp(file, 'missing', { run: fail, out: fail }) }
-    await expect(failing(`Error response from daemon: cannot access path ${v}/shared/a: lstat ${v}/shared/a: no such file or directory`)).rejects.toMatchObject({ message: 'the host folder /srv/shared/a does not exist' })
+    await expect(failing(`Error response from daemon: cannot access path ${v}/shared/a: lstat ${v}/shared/a: no such file or directory`)).rejects.toMatchObject({ message: 'the host folder /srv/shared/a does not exist, or is behind a link that leads out of /srv' })
     await expect(failing('no space left on device')).rejects.toThrow('Command failed')
     fs.rmSync(dir, { recursive: true })
   })

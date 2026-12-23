@@ -185,17 +185,18 @@ describe('check-host.sh: a runtime file from before 0.26, as services/runtimeLoa
   })
 })
 
-/** What it says of the mounted host folders. make: the host, in $D; the compose file's mounts are of $D too */
-function ofHostFolders(make: string, hosts: string[], roots = '$D/root'): string {
-  const part = /^ {2}# A host folder behind a link[^]*?^ {2}done\n/m.exec(script)![0]
+/** What it says of the mounted host folders. make: the host, in $D, the compose file's mounts are of $D too */
+function ofHostFolders(make: string, hosts: string[], roots = '$D/root', disks: string[] = []): string {
+  const part = /^ {2}# HOST_MOUNT_ROOTS as 0\.26 takes it[^]*?(?=^ {2}# As services\/otherPrefix)/m.exec(script)![0]
   const env = /^env_get\(\).*\n[^]*?(?=^has\(\))/m.exec(script)![0]
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'check-host-')))
   const inDir = (s: string) => s.replace(/\$D/g, dir)
-  fs.mkdirSync(path.join(dir, 'opt/sandboxes/admin/p9m-a'), { recursive: true })
-  fs.writeFileSync(path.join(dir, '.env'), inDir(`HOST_MOUNT_ROOTS=${roots}\n`))
+  fs.mkdirSync(path.join(dir, 'p9m/opt/sandboxes/admin/p9m-a'), { recursive: true })
+  fs.writeFileSync(path.join(dir, 'p9m/.env'), inDir(`HOST_MOUNT_ROOTS=${roots}\n`))
   const label = JSON.stringify(hosts.map((h, i) => ({ host: inDir(h), target: `/mnt/${i}`, readonly: true })))
-  fs.writeFileSync(path.join(dir, 'opt/sandboxes/admin/p9m-a/docker-compose.yml'), `services:\n  sandbox:\n    labels:\n      p9m.mounts: '${label}'\n`)
-  try { return execFileSync('bash', ['-c', `set -euo pipefail\nwarn() { echo "WARN $1 -> $2"; }\n${env}\nD=${dir}\nmkdir -p "$D/root/real/sub" "$D/out/x"\n${make}\n${part}`], { cwd: dir, encoding: 'utf8' }).split(dir).join('$D') } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+  fs.writeFileSync(path.join(dir, 'p9m/opt/sandboxes/admin/p9m-a/docker-compose.yml'), `services:\n  sandbox:\n    labels:\n      p9m.mounts: '${label.replace(/'/g, "''")}'\n`)
+  fs.writeFileSync(path.join(dir, 'mountinfo'), disks.map(d => `1 1 8:1 / ${inDir(d).replace(/ /g, '\\040')} rw - ext4 /dev/x rw\n`).join(''))
+  try { return execFileSync('bash', ['-c', `set -euo pipefail\nwarn() { echo "WARN $1 -> $2"; }\n${env}\ndocker_ok=false\nP9M_MOUNTINFO=${dir}/mountinfo\nD=${dir}\nmkdir -p "$D/root/real/sub" "$D/out/x"\n${make}\n${part}`], { cwd: path.join(dir, 'p9m'), encoding: 'utf8' }).split(dir).join('$D') } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 }
 
 describe('check-host.sh: a mounted host folder behind a link that leads out of its root', () => {
@@ -206,6 +207,7 @@ describe('check-host.sh: a mounted host folder behind a link that leads out of i
     ['a link to a link out', 'ln -s ../out "$D/root/b"; ln -s b/x "$D/root/l"', '$D/root/l'],
     ['a link to itself', 'ln -s l "$D/root/l"', '$D/root/l'],
     ['spaces and other letters', 'ln -s "$D/out" "$D/root/közös mappa"', '$D/root/közös mappa'],
+    ['an apostrophe, which YAML doubles', `ln -s "$D/out" "$D/root/john's"`, "$D/root/john's"],
   ])('%s: warned of, with the sandbox and the folder', (_is, make, host) => {
     const out = ofHostFolders(make, [host])
     expect(out).toContain(`WARN p9m-a mounts the host folder ${host}`)
@@ -223,6 +225,27 @@ describe('check-host.sh: a mounted host folder behind a link that leads out of i
     expect(ofHostFolders(make, ['$D/root/sub2/l'], '"$D/root, $D/root/sub2/"')).toContain('WARN')
   })
   it('no roots, no host folders: nothing', () => { expect(ofHostFolders(':', [], '')).toBe('') })
+})
+
+describe('check-host.sh: what 0.26 does not take of HOST_MOUNT_ROOTS, and disks it would leave out', () => {
+  it('/, and a root that holds this folder or is in it: named, with the folders mounted from it', () => {
+    expect(ofHostFolders(':', [], '/')).toMatch(/^WARN HOST_MOUNT_ROOTS has \/ .*name the folders themselves/)
+    const out = ofHostFolders(':', ['$D/root/real'], '$D')
+    expect(out).toMatch(/WARN HOST_MOUNT_ROOTS \$D .*-> .*\$D\/root\/real/)
+    expect(ofHostFolders(':', [], '$D/p9m/opt')).toContain('WARN HOST_MOUNT_ROOTS $D/p9m/opt')
+    // A narrower one beside it has the folder
+    expect(ofHostFolders(':', ['$D/root/real'], '$D,$D/root')).toMatch(/^WARN HOST_MOUNT_ROOTS \$D .*example \/srv\/shared\n$/)
+  })
+  it('a disk mounted below a mounted folder: named; not one at the folder itself, and not below a root mounted whole', () => {
+    expect(ofHostFolders(':', ['$D/root/real'], '$D/root', ['$D/root/real/my disk'])).toMatch(/WARN p9m-a mounts the host folder \$D\/root\/real, .*\$D\/root\/real\/my disk.* -> .*\$D\/root\/real.*HOST_MOUNT_ROOTS/)
+    expect(ofHostFolders(':', ['$D/root/real'], '$D/root', ['$D/root/real', '$D/root/real2/d'])).toBe('')
+    expect(ofHostFolders(':', ['$D/root'], '$D/root', ['$D/root/real/d'])).toBe('')
+    expect(ofHostFolders('ln -s real "$D/root/l"', ['$D/root/l'], '$D/root', ['$D/root/real/d'])).toContain('WARN')
+  })
+  it("a disk mounted in opt/sandboxes: named", () => {
+    expect(ofHostFolders(':', [], '', ['$D/p9m/opt/sandboxes/admin'])).toContain('WARN a disk is mounted at $D/p9m/opt/sandboxes/admin')
+    expect(ofHostFolders(':', [], '', ['$D/p9m/opt/sandboxes', '$D/p9m/opt/sandboxes/admin/p9m-a/system/usr'])).toBe('')
+  })
 })
 
 /** What it says of SANDBOX_PREFIX: .env's line, and the sandboxes there, folder → the name given at the create (null: no such file) */

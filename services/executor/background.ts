@@ -20,7 +20,7 @@ import { startUsageSampler } from '../usageSampler'
 import { recordVersion } from '../versionStep'
 import { listSandboxDirs } from '../sandboxPaths'
 import { systemCaller } from './index'
-import { migrateHostRoots } from './hostRoots'
+import { migrateHostRoots, sayRefusedRoots } from './hostRoots'
 import { copiedFolderWarnings } from './copiedFolders'
 import { notMadeAgainWarnings } from './notMadeAgain'
 import { ownFolders } from './ownFolders'
@@ -32,8 +32,10 @@ function migrate(): Promise<unknown> {
   const failure = (what: string, work = 'migration') => (err: unknown) => { failed.push(what); console.error(`[${what}] ${work} failed:`, err) }
   // Sandboxes whose install directory was moved or renamed: point their mounts at the current directory; then those
   // made under another apps domain (APPS_DOMAIN set or changed): their apps under the current one
-  return migrateHostPaths().catch(failure('paths'))
+  // The roots of their host folders first: whoever makes a container anew looks whether each is there
+  return sayRefusedRoots().catch(failure('host-roots', 'the look at HOST_MOUNT_ROOTS'))
     .then(() => migrateHostRoots()).catch(failure('host-roots'))
+    .then(() => migrateHostPaths()).catch(failure('paths'))
     .then(() => migrateAppsDomain()).catch(failure('apps-domain'))
     .then(() => migrateReadOnlyMounts()).catch(failure('mounts'))
     .then(() => migrateIsolatedNetwork()).catch(failure('network'))

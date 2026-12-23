@@ -14,7 +14,8 @@
 #     and put back, the executor and the filter recreated);
 #   - a runtime of one's own, added as docs/runtimes-templates.md says (its docker-compose.override.yml, word for word):
 #     a sandbox is made from it, on an image that the shipped runtimes do not name;
-#   - with HOST_MOUNT_ROOTS naming the folder above the install folder: a folder beside it is mounted into that sandbox
+#   - with HOST_MOUNT_ROOTS naming the folder above the install folder, which is not taken, and one beside it, which is:
+#     a folder of that one is mounted into that sandbox
 #     and unmounted; the install folder, what holds it and what is in it are refused, by the filter to the executor's own
 #     container and by the API;
 #   - with the filter recreated under them, Traefik and Sablier carry on: a sandbox sleeps and wakes (sablier-wake.sh).
@@ -412,12 +413,14 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
     docker compose up -d --wait docker-filter p9m-executor p9m >/dev/null 2>&1 \
       || { docker compose logs --no-color --tail=50 docker-filter p9m-executor p9m; echo "the stack did not come back healthy without the override"; r=1; }
     docker rmi "$own_image" >/dev/null 2>&1 || true
+    # What is still mounted there would be emptied with it
+    ! mountpoint -q "${beside_dir:-/none}/media/disk1" || sudo umount -l "$beside_dir/media/disk1" || return 1
     [ -z "${beside_dir:-}" ] || rm -rf "$beside_dir"
     rm -rf "$own_work"
     return "$r"
   }
   trap 'own_back || exit 1' EXIT
-  # A root for host folders that holds Purgatorium's own folder, and a folder beside that one. The executor was made anew
+  # A root for host folders that holds Purgatorium's own folder: not taken. And a folder beside that one, named itself. The executor was made anew
   # since the start of this script (DOCKER_RULES): its id is asked again
   install=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$(docker compose ps -q p9m-executor)")
   [ -n "$install" ] || fail "p9m-executor has no label with the install folder"
@@ -441,12 +444,15 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
   tr -d '\r' < "$here/../docs/runtimes-templates.md" | sed -n '/^# docker-compose.override.yml/,/^```$/p' | sed '$d' | sed "s#\./runtimes:#$own_work/runtimes:#" > "$own_work/override.yml"
   [ "$(grep -c "$own_work/runtimes:/app/runtimes:ro" "$own_work/override.yml")" = 3 ] || { cat "$own_work/override.yml"; fail "the docs' docker-compose.override.yml does not mount the folder into three services"; }
   files=$(sed -n 's/^COMPOSE_FILE=//p' .env | tail -1)
-  { grep -v '^COMPOSE_FILE=\|^ALLOWED_RUNTIMES=\|^HOST_MOUNT_ROOTS=' "$own_work/env"; echo "COMPOSE_FILE=${files:-docker-compose.yml}:$own_work/override.yml"; echo 'ALLOWED_RUNTIMES=sysbox,sysbox-vm,my-runtime,old-runtime'; echo "HOST_MOUNT_ROOTS=$above"; } > .env
+  { grep -v '^COMPOSE_FILE=\|^ALLOWED_RUNTIMES=\|^HOST_MOUNT_ROOTS=' "$own_work/env"; echo "COMPOSE_FILE=${files:-docker-compose.yml}:$own_work/override.yml"; echo 'ALLOWED_RUNTIMES=sysbox,sysbox-vm,my-runtime,old-runtime'; echo "HOST_MOUNT_ROOTS=$above,$beside_dir"; } > .env
   docker compose up -d --wait docker-filter p9m-executor p9m > "$own_work/up" 2>&1 \
     || { cat "$own_work/up"; docker compose logs --no-color --tail=50 docker-filter p9m-executor p9m; fail "the stack does not come up with the docs' docker-compose.override.yml"; }
   code=$(own_api -o "$own_work/body" -w '%{http_code}' -X POST "${P9M_API:-http://localhost:8081}/sandboxes" -d "{\"name\":\"$own_sandbox\",\"runtime\":\"my-runtime\",\"template\":\"empty\"}")
   above_volume="${project}_host_$(printf %s "$above" | sha256sum | cut -c1-12)"
-  [ "$(docker volume inspect --format '{{.Options.type}} {{.Options.o}} {{.Options.device}}' "$above_volume")" = "none rbind,rslave $above" ] || fail "the volume of HOST_MOUNT_ROOTS=$above: $(docker volume inspect "$above_volume" 2>&1)"
+  if docker volume inspect "$above_volume" >/dev/null 2>&1; then fail "docker-filter made a volume of $above, which holds Purgatorium's own folder"; fi
+  has "$(docker compose logs --no-color docker-filter)" "$above in HOST_MOUNT_ROOTS is not taken" || fail "docker-filter's log does not say that $above is not taken"
+  beside_volume="${project}_host_$(printf %s "$beside_dir" | sha256sum | cut -c1-12)"
+  [ "$(docker volume inspect --format '{{.Options.type}} {{.Options.o}} {{.Options.device}}' "$beside_volume")" = "none rbind,rslave $beside_dir" ] || fail "the volume of $beside_dir: $(docker volume inspect "$beside_volume" 2>&1)"
   log=$(filter_log)
   if has "$log" ' refused '; then grep ' refused ' <<<"$log"; fail "the filter refused calls for a runtime of one's own"; fi
   [ "$code" = 201 ] || fail "no sandbox from a runtime of one's own: $code $(head -c 300 "$own_work/body")"
@@ -467,7 +473,9 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
     [ "$(status_of "$out")" = 403 ] && has "$out" "Purgatorium's or Docker's own files" || fail "a mount of $folder was not refused for what is in it: ${out:0:300}"
     pass "Purgatorium: a mount of $folder is refused, with the reason"
   done
-  out=$(as_p9m POST "/containers/create?name=p9m-$own_sandbox" "$(with_folder "$beside_dir-none")")
+  out=$(as_p9m POST "/containers/create?name=p9m-$own_sandbox" "$(with_folder "$above/p9m-beside-none")")
+  [ "$(status_of "$out")" = 403 ] && has "$out" 'name the folders themselves' || fail "a folder below $above, which is not taken, was not refused: ${out:0:300}"
+  out=$(as_p9m POST "/containers/create?name=p9m-$own_sandbox" "$(with_folder "$beside_dir/none")")
   [ "$(status_of "$out")" = 400 ] && has "$out" 'bind source path does not exist' || fail "a folder beside Purgatorium's did not get to Docker: ${out:0:300}"
   pass "Purgatorium: a folder beside its own passes the rules"
   # And through the API
@@ -484,7 +492,7 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
   # It is a subpath of its root's volume. The root itself is that volume whole
   add_mount() { own_api -o "$own_work/body" -w '%{http_code}' -X POST "$mounts" -d "{\"host\":\"$1\",\"target\":\"/mnt/x\",\"readonly\":true}"; }
   mount_type() { docker inspect --format '{{range .Mounts}}{{if eq .Destination "/mnt/x"}}{{.Type}} {{.Name}}{{end}}{{end}}' "p9m-$own_sandbox"; }
-  mkdir "$beside_dir/a b"; echo below > "$beside_dir/a b/file"; ln -s /etc "$beside_dir/out"
+  mkdir "$beside_dir/a b"; echo below > "$beside_dir/a b/file"; ln -s /etc "$beside_dir/out"; ln -s ../../../../../../../../etc "$beside_dir/up"
   code=$(add_mount "$beside_dir/a b")
   [ "$code" = 200 ] && [ "$(docker exec "p9m-$own_sandbox" cat /mnt/x/file)" = below ] || fail "a folder with a space is not mounted: $code $(head -c 300 "$own_work/body")"
   has "$(mount_type)" "volume ${project}_host_" || fail "a host folder is not mounted from its root's volume: $(mount_type)"
@@ -494,6 +502,34 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
   [ "$code" != 200 ] && has "$(cat "$own_work/body")" "the host folder $beside_dir/none does not exist" || fail "a missing host folder: $code $(head -c 400 "$own_work/body")"
   code=$(add_mount "$beside_dir/out")
   [ "$code" != 200 ] && has "$(cat "$own_work/body")" "the host folder $beside_dir/out is behind a link" || fail "a link that leads out of its root: $code $(head -c 400 "$own_work/body")"
+  # Docker looks a relative one up beside its own folder of the volume, and may find nothing there
+  code=$(add_mount "$beside_dir/up")
+  [ "$code" != 200 ] && has "$(cat "$own_work/body")" "behind a link that leads out of $beside_dir" || fail "a relative link that leads out of its root: $code $(head -c 400 "$own_work/body")"
+  # A disk below a folder: Docker mounts a subpath without it. Refused, and the sandbox is not taken down
+  mkdir -p "$beside_dir/media/disk1" "$beside_dir/plain"
+  sudo mount -t tmpfs p9m-probe "$beside_dir/media/disk1"; sudo sh -c "echo disk > '$beside_dir/media/disk1/file'"
+  bare=$(docker run --rm --network none --mount "type=volume,src=$beside_volume,dst=/m,volume-subpath=media,volume-nocopy,readonly" "$HELPER_IMAGE" sh -c 'cat /m/disk1/file 2>/dev/null || echo unseen')
+  [ "$bare" = unseen ] || info "this Docker shows a disk below a subpath: the check for it could go"
+  code=$(add_mount "$beside_dir/media")
+  [ "$code" = 400 ] && has "$(cat "$own_work/body")" "$beside_dir/media/disk1" && has "$(cat "$own_work/body")" "name $beside_dir/media itself in HOST_MOUNT_ROOTS" \
+    || fail "a folder with a disk below it: $code $(head -c 400 "$own_work/body")"
+  # The disk itself, and the root whole, have it
+  for folder in "$beside_dir/media/disk1:/mnt/x/file" "$beside_dir:/mnt/x/media/disk1/file"; do
+    code=$(add_mount "${folder%%:*}")
+    [ "$code" = 200 ] && [ "$(docker exec "p9m-$own_sandbox" cat "${folder#*:}")" = disk ] || fail "the disk is not seen through ${folder%%:*}: $code $(head -c 400 "$own_work/body")"
+    own_api -o /dev/null -X DELETE "$mounts?target=/mnt/x"
+  done
+  pass "a disk below a mounted folder is not left out without a word: refused, and seen when the disk or the root is mounted"
+  # One it has that is gone: another change does not take the running sandbox down
+  code=$(add_mount "$beside_dir/plain"); [ "$code" = 200 ] || fail "a plain folder is not mounted: $code $(head -c 300 "$own_work/body")"
+  started=$(docker inspect --format '{{.Id}} {{.State.StartedAt}}' "p9m-$own_sandbox")
+  mv "$beside_dir/plain" "$beside_dir/plain.was"
+  code=$(own_api -o "$own_work/body" -w '%{http_code}' -X POST "$mounts" -d "{\"host\":\"$beside_dir/a b\",\"target\":\"/mnt/y\",\"readonly\":true}")
+  [ "$code" = 400 ] && has "$(cat "$own_work/body")" "$beside_dir/plain does not exist" || fail "a second folder while the first is gone: $code $(head -c 400 "$own_work/body")"
+  [ "$(docker inspect --format '{{.Id}} {{.State.StartedAt}}' "p9m-$own_sandbox")" = "$started" ] || fail "the sandbox was made anew for a mount that was refused"
+  own_api -o /dev/null -X DELETE "$mounts?target=/mnt/x"
+  sudo umount -l "$beside_dir/media/disk1"
+  pass "a mounted folder that is gone: the sandbox runs on, and the refusal names it"
   [ "$(docker inspect --format '{{.State.Running}}' "p9m-$own_sandbox")" = true ] || fail "the sandbox does not run after the refused mounts"
   pass "the API mounts and unmounts a folder beside Purgatorium's, and refuses its own, a missing one and one behind a link out"
 

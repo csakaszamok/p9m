@@ -3,9 +3,9 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-vi.mock('../../../services/executor/ownFolders', () => ({ stackOfFiles: vi.fn(async () => 'p9m') }))
+vi.mock('../../../services/executor/ownFolders', () => ({ stackOfFiles: vi.fn(async () => 'p9m'), mountRootsNow: async () => ({ roots: (process.env.HOST_MOUNT_ROOTS ?? '').split(',').filter(r => r && r !== '/srv/wide'), refused: (process.env.HOST_MOUNT_ROOTS ?? '').includes('/srv/wide') ? [{ root: '/srv/wide', problem: '/srv/wide holds /srv/wide/p9m (its own)' }] : [] }) }))
 const { stackOfFiles } = await import('../../../services/executor/ownFolders')
-const { migrateHostRoots } = await import('../../../services/executor/hostRoots')
+const { migrateHostRoots, sayRefusedRoots } = await import('../../../services/executor/hostRoots')
 const { readMounts, withMounts } = await import('../../../services/hostMounts')
 
 describe('HOST_MOUNT_ROOTS changed: the compose files name the volumes there are now', () => {
@@ -20,20 +20,26 @@ describe('HOST_MOUNT_ROOTS changed: the compose files name the volumes there are
   afterEach(() => { vi.unstubAllEnvs(); vi.mocked(console.log).mockRestore(); for (const n of fs.readdirSync(root)) fs.rmSync(path.join(root, n), { recursive: true }) })
 
   it('a folder whose root is gone, but which another root holds, is mounted from that one', async () => {
-    put('p9m-a', '/srv/shared/x', ['/srv']); put('p9m-b', '/srv/other', ['/srv']); put('p9m-c', '/srv/shared/x', ['/srv/shared']); put('p9m-old', '/srv/shared/x', [])
-    const before = ['p9m-b', 'p9m-c', 'p9m-old'].map(text)
+    put('p9m-a', '/srv/shared/x', ['/srv']); put('p9m-b', '/srv/other', ['/srv']); put('p9m-c', '/srv/shared/x', ['/srv/shared'])
+    const before = ['p9m-b', 'p9m-c'].map(text)
     vi.stubEnv('HOST_MOUNT_ROOTS', '/srv/shared')
     expect(await migrateHostRoots(root)).toEqual(['p9m-a'])
     expect(text('p9m-a')).toBe(text('p9m-c'))
-    // No root holds it any more: refused at its next making. A bind of 0.25 is moved by the migration to subpaths
-    expect(['p9m-b', 'p9m-c', 'p9m-old'].map(text)).toEqual(before)
+    // No root holds it any more: refused at its next making
+    expect(['p9m-b', 'p9m-c'].map(text)).toEqual(before)
     expect(await migrateHostRoots(root)).toEqual([])
   })
-  it('a narrower root added changes nothing: the wider one is still there', async () => {
+  it('a narrower root added holds it from now on: it may be named for a disk below the folder', async () => {
     put('p9m-a', '/srv/shared/x', ['/srv'])
     vi.stubEnv('HOST_MOUNT_ROOTS', '/srv/shared,/srv')
-    expect(await migrateHostRoots(root)).toEqual([])
+    expect(await migrateHostRoots(root)).toEqual(['p9m-a'])
     expect(readMounts(text('p9m-a'))).toHaveLength(1)
+    expect(await migrateHostRoots(root)).toEqual([])
+  })
+  it("a root that is not taken is named in the log, with why and what to do", async () => {
+    vi.stubEnv('HOST_MOUNT_ROOTS', '/srv/wide,/srv/shared')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try { await sayRefusedRoots(); expect(warn.mock.calls.flat()).toEqual([expect.stringMatching(/WARNING: HOST_MOUNT_ROOTS.*\/srv\/wide holds.*name the folders themselves/)]) } finally { warn.mockRestore() }
   })
   it('no host folder anywhere: Docker is not asked', async () => {
     fs.mkdirSync(path.join(root, 'p9m-n')); fs.writeFileSync(file('p9m-n'), 'services: {}\n')

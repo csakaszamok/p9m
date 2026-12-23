@@ -30,16 +30,16 @@ vi.mock('../../../services/sandboxPaths', async orig => ({ ...(await orig<typeof
 vi.mock('../../../services/docker', async orig => ({ ...(await orig<typeof import('../../../services/docker')>()), listManagedContainers: vi.fn(async () => sandboxes.filter(s => s.status !== 'deep_sleep')) }))
 vi.mock('../../../services/compose', async orig => ({ ...(await orig<typeof import('../../../services/compose')>()), composeUpService: vi.fn((f: string, _service: string, start: boolean) => recreate(f, start)) }))
 const openSleepSession = vi.fn()
-vi.mock('../../../services/executor/ownFolders', () => ({ ownFolders: async () => [{ path: '/data/projects/p9m', what: "Purgatorium's own folder" }, { path: '/h/sandboxes', what: "the sandboxes' own files and keys" }], stackOfFiles: async () => 'p9m' }))
+/** Where Purgatorium is */
+const own = vi.hoisted(() => ({ path: '/h/p9m' }))
+vi.mock('../../../services/executor/ownFolders', () => ({ ownFolders: async () => [{ path: own.path, what: "Purgatorium's own folder" }, { path: '/h/sandboxes', what: "the sandboxes' own files and keys" }], stackOfFiles: async () => 'p9m' }))
 // The look at a new folder, for a sandbox that sleeps
 vi.mock('../../../services/executor/settings', async orig => {
   const real = await orig<typeof import('../../../services/executor/settings')>()
-  return { ...real, setMounts: (n: string, s: string, m: Parameters<typeof real.setMounts>[2]) => real.setMounts(n, s, m, { mountOptions: async () => ['rw'] }) }
+  return { ...real, setMounts: (n: string, s: string, m: Parameters<typeof real.setMounts>[2]) => real.setMounts(n, s, m, { look: async () => ({ options: ['rw'], below: [] }) }) }
 })
 vi.mock('../../../services/sleepSession', async orig => ({ ...(await orig<typeof import('../../../services/sleepSession')>()), openSleepSession: (n: string) => openSleepSession(n) }))
-const { withMounts } = await import('../../../services/hostMounts')
-/** As 0.25 wrote them: binds */
-const OLD = { stack: '', roots: [] }
+const { withOldMounts } = await import('../../helpers/composeBodies')
 const { default: get } = await import('../../../routes/sandboxes/[name]/mounts/GET')
 const { default: post } = await import('../../../routes/sandboxes/[name]/mounts/POST')
 const { default: del } = await import('../../../routes/sandboxes/[name]/mounts/DELETE')
@@ -54,9 +54,12 @@ const req = (method: string, name: string, token: string | null, body?: unknown,
 const composeOf = (n: string) => yaml.load(fs.readFileSync(`${dir}/${n}/docker-compose.yml`, 'utf8')) as { services: { sandbox: { volumes: unknown[]; labels: Record<string, string> } } }
 
 describe('/sandboxes/<name>/mounts', () => {
+  /** Purgatorium in one of the roots, which is not taken then; two folders beside it are named themselves */
+  const inProjects = () => { own.path = '/data/projects/p9m'; vi.stubEnv('HOST_MOUNT_ROOTS', '/srv/shared,/data/projects,/data/projects/media,/data/projects/w') }
   beforeEach(() => {
     vi.clearAllMocks()
     vi.stubEnv('HOST_MOUNT_ROOTS', '/srv/shared,/data/projects')
+    own.path = '/h/p9m'
     for (const s of sandboxes) { fs.mkdirSync(`${dir}/${s.name}`, { recursive: true }); fs.writeFileSync(`${dir}/${s.name}/docker-compose.yml`, COMPOSE) }
   })
 
@@ -86,6 +89,7 @@ describe('/sandboxes/<name>/mounts', () => {
   })
 
   it("a folder that is, holds or is in Purgatorium's own is refused under a wide root (400, with the reason); one beside it is not", async () => {
+    inProjects()
     for (const host of ['/data/projects', '/data/projects/p9m', '/data/projects/p9m/data']) {
       const res = await post(req('POST', 'p9m-a1', 'admin-secret', { host }))
       expect(res.status, host).toBe(400)
@@ -96,10 +100,11 @@ describe('/sandboxes/<name>/mounts', () => {
   })
 
   it('one from before that was refused: DELETE takes it away, asleep or not', async () => {
+    inProjects()
     const mounts = [{ host: '/data/projects', target: '/mnt/all', readonly: false }]
     for (const name of ['p9m-a1', 'p9m-b1']) {
       const file = `${dir}/${name}/docker-compose.yml`
-      fs.writeFileSync(file, withMounts(fs.readFileSync(file, 'utf8'), mounts, OLD))
+      fs.writeFileSync(file, withOldMounts(fs.readFileSync(file, 'utf8'), mounts))
       const res = await del(req('DELETE', name, 'admin-secret', undefined, '?target=/mnt/all'))
       expect(res.status, name).toBe(200)
       expect((await res.json()).mounts).toEqual([])
@@ -108,9 +113,10 @@ describe('/sandboxes/<name>/mounts', () => {
   })
 
   it('the others that go with it are named, in the answer and in the audit event', async () => {
+    inProjects()
     const m = (host: string, target: string) => ({ host, target, readonly: false })
     const file = `${dir}/p9m-a1/docker-compose.yml`
-    fs.writeFileSync(file, withMounts(fs.readFileSync(file, 'utf8'), [m('/srv/shared', '/mnt/s'), m('/data/projects', '/mnt/all'), m('/data/projects/p9m/data', '/mnt/d'), m('/data/projects/w', '/mnt/w')], OLD))
+    fs.writeFileSync(file, withOldMounts(fs.readFileSync(file, 'utf8'), [m('/srv/shared', '/mnt/s'), m('/data/projects', '/mnt/all'), m('/data/projects/p9m/data', '/mnt/d'), m('/data/projects/w', '/mnt/w')]))
     const { cleanDetail } = await import('../../../services/audit/audited')
     const context = await import('../../../services/audit/context')
     const { ACTIONS } = await import('../../../services/audit/actions')
@@ -173,6 +179,16 @@ describe('/sandboxes/<name>/mounts', () => {
     expect((await res.json()).error).toMatch(/HOST_MOUNT_ROOTS/)
     expect((await (await get(req('GET', 'p9m-a1', 'admin-secret'))).json()).enabled).toBe(false)
     expect((await del(req('DELETE', 'p9m-a1', 'admin-secret', undefined, '?target=/mnt/shared'))).status).toBe(200)
+  })
+
+  it('HOST_MOUNT_ROOTS is only /: not taken, and said as that, not as "off"', async () => {
+    vi.stubEnv('HOST_MOUNT_ROOTS', '/')
+    const res = await post(req('POST', 'p9m-a1', 'admin-secret', { host: '/srv/shared/x' }))
+    expect(res.status).toBe(409)
+    const { error } = await res.json()
+    expect(error).toMatch(/HOST_MOUNT_ROOTS.* \/ .*name the folders themselves/)
+    expect(error).not.toContain('off')
+    expect(await (await get(req('GET', 'p9m-a1', 'admin-secret'))).json()).toMatchObject({ enabled: true, roots: [] })
   })
 
   it('400s a path outside the roots or a bad target, 404s a missing sandbox', async () => {

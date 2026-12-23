@@ -683,15 +683,72 @@ if [ -f .env ]; then
       warn "$f has $old, from before 0.26: Purgatorium 0.26.0 or later makes no new sandbox with this runtime (those there run on)" "$how"
     done
   done < <({ echo runtimes; sed -n 's|^[^#]*[^A-Za-z0-9_./~-]\([A-Za-z0-9_./~-]*\):/app/runtimes.*|\1|p' docker-compose*.yml 2>/dev/null; } | sed 's|^[.]/||; s|/$||' | sort -u)
+  # HOST_MOUNT_ROOTS as 0.26 takes it: no / and nothing that is, holds or is in Purgatorium's or Docker's own folders, since
+  # a link put into such a folder could lead to them (services/dockerFilter/ownFolders.ts). P9M_MOUNTINFO: for the tests
+  disk_points=$(awk '{print $5}' "${P9M_MOUNTINFO:-/proc/self/mountinfo}" 2>/dev/null || true)
+  disks_below() { # disks_below FOLDER: what is mounted below it, one a line
+    local at
+    while IFS= read -r at; do
+      at=$(printf '%b' "$at")
+      case "$at" in "$1"/*) printf '%s\n' "$at" ;; esac
+    done <<< "$disk_points"
+  }
+  own_dirs=("$PWD" "$(pwd -P)" /var/lib/containerd /run/containerd)
+  [ ! -d opt/sandboxes ] || own_dirs+=("$(cd opt/sandboxes && pwd -P)")
+  docker_dir=''; ! $docker_ok || docker_dir=$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || true)
+  own_dirs+=("${docker_dir:-/var/lib/docker}")
+  mounted_folders() { # mounted_folders COMPOSE_FILE: the host folders its sandbox mounts, one a line. YAML doubles an apostrophe
+    grep '^ *p9m\.mounts:' "$1" 2>/dev/null | sed "s/''/'/g" | grep -o '"host":"[^"]*"' | sed 's/^"host":"//; s/"$//' || true
+  }
+  IFS=, read -ra named_roots <<< "$(env_bare HOST_MOUNT_ROOTS)"
+  mount_roots=(); wide_roots=()
+  for r in "${named_roots[@]}"; do
+    r=${r#"${r%%[![:space:]]*}"}; r=${r%"${r##*[![:space:]]}"}
+    [ -n "$r" ] || continue
+    r=${r%/}
+    if [ -z "$r" ]; then
+      warn "HOST_MOUNT_ROOTS has / (the whole host): Purgatorium 0.26.0 or later does not take it" "name the folders themselves there, for example /srv/shared"
+      continue
+    fi
+    mount_roots+=("$r"); hit=''
+    for own in "${own_dirs[@]}"; do
+      case "$own/" in "$r"/*) hit="holds $own" ;; esac
+      case "$r/" in "$own"/*) hit="is in $own" ;; esac
+      [ -z "$hit" ] || break
+    done
+    [ -z "$hit" ] || wide_roots+=("$r|$hit")
+  done
+  for w in "${wide_roots[@]}"; do
+    r=${w%%|*}; those=''
+    for f in opt/sandboxes/*/*/docker-compose.yml; do
+      while IFS= read -r folder; do
+        case "$folder/" in "$r"/*) ;; *) continue ;; esac
+        for other in "${mount_roots[@]}"; do
+          # A narrower one that is taken has it already
+          case " ${wide_roots[*]}" in *" $other|"*) continue ;; esac
+          case "$folder/" in "$other"/*) continue 2 ;; esac
+        done
+        those="$those${those:+, }$folder"
+      done < <(mounted_folders "$f")
+    done
+    warn "HOST_MOUNT_ROOTS $r ${w#*|}, with Purgatorium's or Docker's own files: Purgatorium 0.26.0 or later does not take it" "name the folders themselves there, for example ${those:-/srv/shared}"
+  done
+  # Containers and backups see no disk that is mounted in opt/sandboxes (services/diskInFolder.ts)
+  if [ -d opt/sandboxes ]; then
+    while IFS= read -r at; do
+      case "$at" in ''|*/system/*) continue ;; esac
+      warn "a disk is mounted at $at: Purgatorium 0.26.0 or later makes and backs up no sandbox whose folder has to do with it" "mount the disk at opt/sandboxes itself, or put its files into the folder"
+    done < <(disks_below "$(cd opt/sandboxes && pwd -P)")
+  fi
   # A host folder behind a link that leads out of its folder in HOST_MOUNT_ROOTS: Docker followed it until 0.26, which
   # mounts it by its way below that folder. Docker takes no absolute link there either, wherever it leads
-  IFS=, read -ra mount_roots <<< "$(env_bare HOST_MOUNT_ROOTS)"
+  unseen=false
+  for d in opt/sandboxes/*/ opt/sandboxes/*/*/; do if [ -d "$d" ] && { [ ! -x "$d" ] || [ ! -r "$d" ]; }; then unseen=true; fi; done
   for f in opt/sandboxes/*/*/docker-compose.yml; do
     name=${f%/docker-compose.yml}; name=${name##*/}
     while IFS= read -r folder; do
       root=''
       for r in "${mount_roots[@]}"; do
-        r=${r#"${r%%[![:space:]]*}"}; r=${r%"${r##*[![:space:]]}"}; r=${r%/}
         case "$folder/" in "$r"/*) [ "${#r}" -le "${#root}" ] || root=$r ;; esac
       done
       [ -n "$root" ] || continue
@@ -703,6 +760,7 @@ if [ -f .env ]; then
           ''|.) continue ;;
           ..) if [ -z "$at" ]; then leaves=true; break; fi; at=${at%/*}; continue ;;
         esac
+        if [ -d "$root$at" ] && [ ! -x "$root$at" ]; then unseen=true; break; fi
         if [ ! -L "$root$at/$part" ]; then at="$at/$part"; continue; fi
         to=$(readlink "$root$at/$part"); links=$((links + 1))
         case "$to" in /*) leaves=true; break ;; esac
@@ -710,8 +768,15 @@ if [ -f .env ]; then
         todo="$to${todo:+/$todo}"
       done
       if $leaves; then warn "$name mounts the host folder $folder, which is behind a link that is an absolute path or leads out of $root: Purgatorium 0.26.0 or later refuses that" "unmount it on the sandbox's Resources tab and mount the folder the link leads to, at or under a folder of HOST_MOUNT_ROOTS"; fi
-    done < <(grep '^ *p9m\.mounts:' "$f" 2>/dev/null | grep -o '"host":"[^"]*"' | sed 's/^"host":"//; s/"$//')
+      # Below a root Docker mounts the folder alone, without the disks in it; a root itself whole
+      if ! $leaves && [ "$folder" != "$root" ]; then
+        real=$(readlink -f "$folder" 2>/dev/null || true)
+        disks=$(disks_below "${real:-$folder}" | sort -u | paste -sd ' ' -)
+        [ -z "$disks" ] || warn "$name mounts the host folder $folder, and a disk is mounted below it ($disks): Purgatorium 0.26.0 or later refuses that, since the sandbox would not see the disk" "name $folder itself in HOST_MOUNT_ROOTS too: it is then mounted whole"
+      fi
+    done < <(mounted_folders "$f")
   done
+  if $unseen; then warn "some folders cannot be looked into: a sandbox's host folder behind a link, or with a disk below it, may be missing from this list" "run this script as root"; fi
   # As services/otherPrefix.ts: by the name given at the create, else (or where only root may look) by the folder's
   prefix=$(env_bare SANDBOX_PREFIX); prefix=${prefix:-p9m}
   if [[ "$prefix" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
