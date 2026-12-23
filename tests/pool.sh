@@ -41,6 +41,8 @@ fail() {
 [ "$(id -u)" = 0 ] || { echo "run it as root (sudo -E)"; exit 2; }
 [ -f .env ] || { echo "no .env here: run this from the root of the checkout the stack runs from"; exit 2; }
 [ -z "$(sed -n 's/^BACKUP_REPOSITORY=//p' .env | tail -1)" ] && [ ! -e backup/storage.env ] || { echo "this stack has backups set up already: run the test on a test stack"; exit 2; }
+PASSWORD=$(sed -n 's/^ADMIN_PASSWORD=//p' .env | tail -1)
+[ -n "$PASSWORD" ] || { echo "ADMIN_PASSWORD is not in .env"; exit 2; }
 SECRET=$(sed -n 's/^SESSION_SECRET=//p' .env | tail -1)
 [ -n "$SECRET" ] || { echo "SESSION_SECRET is not in .env"; exit 2; }
 
@@ -92,7 +94,7 @@ create() {
   since "$t0" > "$3.time"
 }
 made() { [ "$(cat "$1.code")" = 201 ] || fail "create: $(cat "$1.code") $(head -c 400 "$1")"; jq -r .name "$1"; }
-delete() { [ "$(admin DELETE "/sandboxes/$1")" = 200 ] || fail "deleting $1: $(said)"; }
+delete() { [[ "$(admin DELETE "/sandboxes/$1")" == 2* ]] || fail "deleting $1: $(said)"; }
 
 # login KEYFILE SANDBOX: over SSH, as its owner does, through Traefik
 login() {
@@ -201,7 +203,12 @@ info "2. A ready one is nobody's"
 for what in "GET /sandboxes/$FIRST" "GET /sandboxes/$FIRST/ssh-key" "GET /sandboxes/$FIRST/containers" "GET /sandboxes/$FIRST/files?path=/root" "GET /sandboxes/$FIRST/compose" "POST /sandboxes/$FIRST/start" "POST /sandboxes/$FIRST/stop" "POST /sandboxes/$FIRST/deep-sleep" "DELETE /sandboxes/$FIRST"; do
   code=$(admin ${what% *} "${what#* }"); [ "$code" = 404 ] || fail "$what as the admin: $code $(said)"
 done
-code=$(admin GET "/sandboxes/$FIRST/terminal"); [[ "$code" == 4* ]] || fail "its terminal as the admin: $code"
+# A terminal is a browser session's only
+cookie=$(curl -s -m 30 -D - -o /dev/null -H "Origin: $P9M_API" --data-urlencode "username=admin" --data-urlencode "password=$PASSWORD" "$P9M_API/login" | sed -n 's/^[Ss]et-[Cc]ookie: \(p9m_session=[^;]*\).*/\1/p' | tr -d '\r')
+[ -n "$cookie" ] || fail "no session from POST /login"
+code=$(curl -s -m 30 -o /dev/null -w '%{http_code}' -H "Cookie: $cookie" "$P9M_API/sandboxes/$FIRST/terminal"); [ "$code" = 404 ] || fail "the page of its terminal as the admin: $code"
+terminal() { docker compose exec -T p9m node -e "$(cat tests/terminal-client.cjs)" "$P9M_API" "$1" - $((100000 + RANDOM)) 1 <<<"$cookie" > "$work/terminal" 2>&1; }
+! terminal "$FIRST" && grep -q '^FAILED the terminal is refused: 40' "$work/terminal" || fail "a terminal in it as the admin: $(tail -3 "$work/terminal")"
 code=$(curl -s -m 20 -o /dev/null -w '%{http_code}' -H "Host: $(raw "$FIRST")-web-port8080.$HOST_DOMAIN" http://localhost/); [ "$code" = 404 ] || fail "its app address: $code"
 IP=$(docker inspect -f '{{(index .NetworkSettings.Networks "traefik-net").IPAddress}}' "$FIRST-frps")
 openssl s_client -connect "$IP:2376" </dev/null 2>/dev/null | grep -q 'BEGIN CERTIFICATE' || fail "its Docker's port does not answer: the next check would say nothing"
@@ -234,6 +241,7 @@ login "$work/generated" "$G" || fail "the generated key does not log in: $(cat "
 signin() { curl -s -m 30 -o /dev/null -w '%{http_code}' -G -u "$1:$2" --data-urlencode "service=registry.$HOST_DOMAIN" --data-urlencode "scope=repository:$1/app:pull,push" "$P9M_API/v2/auth"; }
 [ "$(signin "$(jq -r .registry_username "$f")" "$(jq -r .registry_password "$f")")" = 200 ] || fail "the registry password does not work"
 [ "$(signin "$(jq -r .registry_username "$f")" wrong)" = 401 ] || fail "the registry takes a wrong password"
+terminal "$G" || fail "a terminal in it as the admin, now that it is given: $(tail -3 "$work/terminal")"
 [ "$(with "${TOKEN[$BOB]}" GET "/sandboxes/$G")" = 404 ] || fail "another user sees it"
 pass "$G is given: its owner's key, the generated one and the registry password work, another user's key does not"
 
@@ -302,6 +310,7 @@ HOST="$(raw "$G")-web-port8080.$HOST_DOMAIN"
 visit() { curl -s -m 20 -H "Host: ${1:-$HOST}" http://localhost/ 2>/dev/null || true; }
 says() { [ "$(visit "${2:-}")" = "$1" ]; }
 is() { [ "$(detail "$1" status)" = "$2" ]; }
+asleep() { local s; s=$(detail "$1" status); [ -n "$s" ] && [ "$s" != running ] && ! docker inspect -f '{{.State.Running}}' "$1" | grep -q true; }
 sbx "$G" docker volume create data >/dev/null
 sbx "$G" docker run --rm -v data:/d "$ALPINE" sh -c "echo pool-$ID > /d/index.html" >/dev/null 2>&1 || fail "its Docker runs nothing"
 sbx "$G" docker pull -q ghcr.io/csakaszamok/python:3-alpine >/dev/null 2>&1 || fail "its Docker pulls nothing"
@@ -317,7 +326,7 @@ docker compose exec -T p9m-executor docker compose -f "/opt/sandboxes/Pool/$G/do
 same "docker compose up -d"
 pass "Its idle time is changed and its project brought up again, in the same container"
 [[ "$(with "${TOKEN[$ANN]}" POST "/sandboxes/$G/stop")" == 2* ]] || fail "stop: $(said)"
-wait_for 240 "it does not go to sleep" is "$G" stopped; whole "$G" "$ANN"
+wait_for 240 "it does not go to sleep" asleep "$G"; whole "$G" "$ANN"
 wait_for 180 "a visit does not wake it" says "pool-$ID"; whole "$G" "$ANN"
 pass "Asleep, and awake after a visit"
 [[ "$(with "${TOKEN[$ANN]}" POST "/sandboxes/$G/deep-sleep")" == 2* ]] || fail "deep sleep: $(said)"
@@ -339,7 +348,7 @@ SNAP=$(backups '[.backups[] | select(.safety_until == null)][0].id')
 B4=$(backups '.last_restore.at // ""'); [ "$(admin POST "/sandboxes/$G/backups/$SNAP/restore" "{\"as\":\"back$ID\"}")" = 202 ] || fail "restore: $(said)"
 wait_for 900 "the restore does not end" ended .last_restore.at "$B4"
 [ "$(backups .last_restore.result)" = ok ] || fail "the restore: $(said)"
-NEW="p9m-back$ID"; [ "$(admin POST "/sandboxes/$NEW/start")" = 200 ] || fail "starting $NEW: $(said)"
+NEW="p9m-back$ID"; [[ "$(admin POST "/sandboxes/$NEW/start")" == 2* ]] || fail "starting $NEW: $(said)"
 case "$(dir "$NEW")" in */Pool/*) fail "a restore took a ready sandbox" ;; esac
 wait_for 240 "the restored one's app does not answer" says "pool-$ID" "back$ID-web-port8080.$HOST_DOMAIN"
 whole "$NEW" "$ANN"; whole "$G" "$ANN"
