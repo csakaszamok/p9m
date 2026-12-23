@@ -243,11 +243,14 @@ services:
       P9M_COMPOSE: "0.26"
       # Only to refuse one that is still in .env
       WEB_USER: ${WEB_USER:-}
-    # The lists stay where 0.25 has them when Docker is too old
+    network_mode: none
+    # They say whether this version may start on the data here (services/executor/requiredVersion.ts), and on this Docker:
+    # nothing moves before
     depends_on:
+      p9m-executor-data:
+        condition: service_completed_successfully
       p9m-engine:
         condition: service_completed_successfully
-    network_mode: none
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]
@@ -363,9 +366,12 @@ services:
     volumes:
       - ./data:/app/legacy-data:ro
       - ./data/executor:/app/data/executor
+      # Only looked at: sandboxes of another SANDBOX_PREFIX stop the start before anything is moved
+      - ./opt/sandboxes:/opt/sandboxes:ro
     environment:
       LEGACY_DATA_DIR: /app/legacy-data
       P9M_COMPOSE: "0.26"
+      SANDBOX_PREFIX: ${SANDBOX_PREFIX:-p9m}
       WEB_USER: ${WEB_USER:-}
     network_mode: none
     read_only: true
@@ -490,6 +496,10 @@ services:
       - ./dynamic:/out/dynamic
     network_mode: none
     restart: "no"
+    # A start that p9m-executor-data refuses (data from too old a version) changes nothing here either
+    depends_on:
+      p9m-executor-data:
+        condition: service_completed_successfully
 
   registry:
     image: ghcr.io/csakaszamok/registry:2.8.3

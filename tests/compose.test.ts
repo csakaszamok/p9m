@@ -101,6 +101,8 @@ describe('docker-compose.yml', () => {
     expect(traefik.command).toContain('--experimental.localPlugins.sablier.moduleName=github.com/sablierapp/sablier-traefik-plugin')
     expect(traefik.command.some(c => c.startsWith('--experimental.plugins.'))).toBe(false)
     expect(traefik.volumes).toContain('sablier_plugin:/plugins-local/src/github.com/sablierapp/sablier-traefik-plugin:ro')
+    // Not beside a start that is refused (data from too old a version)
+    expect((compose.services['p9m-init'] as unknown as { depends_on: unknown }).depends_on).toEqual({ 'p9m-executor-data': { condition: 'service_completed_successfully' } })
     expect((compose.services['p9m-init'] as unknown as { volumes: string[] }).volumes).toContain('sablier_plugin:/out/sablier-plugin')
   })
   // Its API (every router: every user's sandboxes and apps) was open to the sandboxes on traefik-net
@@ -173,6 +175,9 @@ describe('docker-compose.yml', () => {
       expect(once.depends_on).toEqual({ 'docker-filter': { condition: 'service_healthy' } })
       const after = (n: string): string[] => Object.keys(services[n].depends_on ?? {}).flatMap(d => [d, ...after(d)])
       for (const n of ['p9m-login-data', 'p9m-login', 'p9m-web-data', 'p9m-executor', 'p9m']) expect(after(n), n).toContain('p9m-engine')
+      const done = { condition: 'service_completed_successfully' }
+      expect(services['p9m-login-data'].depends_on).toEqual({ 'p9m-executor-data': done, 'p9m-engine': done })
+      expect(services['p9m-executor-data'].depends_on).toBeUndefined()
       // On an old Docker they come up again all the same; the apps answer once the web, which says who may open them, does
       for (const n of ['docker-filter', 'p9m-init', 'traefik', 'sablier']) expect(after(n), n).not.toContain('p9m-engine')
     })
@@ -258,8 +263,8 @@ describe('docker-compose.yml', () => {
       const once = services['p9m-executor-data']
       expect(once.image).toBe(web.image)
       expect(once.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/executor/moveData.ts'])
-      expect(once.volumes).toEqual(['./data:/app/legacy-data:ro', './data/executor:/app/data/executor'])
-      expect(once.environment).toEqual({ LEGACY_DATA_DIR: '/app/legacy-data', P9M_COMPOSE: '0.26', WEB_USER: '${WEB_USER:-}' })
+      expect(once.volumes).toEqual(['./data:/app/legacy-data:ro', './data/executor:/app/data/executor', './opt/sandboxes:/opt/sandboxes:ro'])
+      expect(once.environment).toEqual({ LEGACY_DATA_DIR: '/app/legacy-data', P9M_COMPOSE: '0.26', SANDBOX_PREFIX: ex.environment!.SANDBOX_PREFIX, WEB_USER: '${WEB_USER:-}' })
       expect([once.network_mode, once.read_only, once.restart]).toEqual(['none', true, 'no'])
       expect(once.cap_drop).toEqual(['ALL'])
       expect(ex.depends_on?.['p9m-executor-data']?.condition).toBe('service_completed_successfully')
@@ -378,7 +383,7 @@ describe('docker-compose.yml', () => {
       expect(once.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/login/moveData.ts'])
       expect(once.volumes).toEqual(['./data:/app/data', ...lg.volumes!.slice(1)])
       expect(once.environment).toEqual({ P9M_COMPOSE: '0.26', WEB_USER: '${WEB_USER:-}' })
-      expect(Object.keys((once as { depends_on?: object }).depends_on ?? {})).toEqual(['p9m-engine'])
+      expect(Object.keys((once as { depends_on?: object }).depends_on ?? {})).toEqual(['p9m-executor-data', 'p9m-engine'])
       expect([once.network_mode, once.read_only, once.restart, once.user, once.tmpfs]).toEqual(['none', true, 'no', undefined, ['/tmp']])
       // SETUID, SETGID: it tries the folder as p9m-login's user, where that cannot be told by its owner (services/login/data.ts)
       expect([once.cap_drop, once.cap_add, once.security_opt]).toEqual([['ALL'], ['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'SETUID', 'SETGID'], ['no-new-privileges:true']])

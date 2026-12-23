@@ -80,6 +80,62 @@ describe('the image: its Compose', () => {
   })
 })
 
+/** What it says of the data in a folder with these files; `release`: its own version */
+function ofData(release: string, files: Record<string, string | null>, before = '', user?: string): string {
+  const part = /^# The version the data in[^]*?(?=^section )/m.exec(script)![0].replace(/releases\/download\/v[^/]+\//, `releases/download/v${release}/`)
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'check-host-'))
+  for (const [f, text] of Object.entries(files)) {
+    if (text === null) { fs.mkdirSync(path.join(dir, f), { recursive: true }); continue }
+    fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), text)
+  }
+  const run = (script: string) => {
+    if (!user) return execFileSync('bash', ['-c', script], { cwd: dir, encoding: 'utf8' })
+    fs.chmodSync(dir, 0o755); fs.chmodSync(path.join(dir, 'data/executor'), 0o700)
+    return execFileSync('runuser', ['-u', user, '--', 'bash', '-c', script], { cwd: dir, encoding: 'utf8' })
+  }
+  try { return run(`set -uo pipefail\nfail() { echo "FAIL $1 $2"; }\nok() { echo "ok $1"; }\nwarn() { echo "WARN $1 $2"; }\nsection() { :; }\ndocker_ok=false\n${before}\n${part}`) } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+}
+
+describe('check-host.sh: one minor version at a time, as services/versionStep.ts', () => {
+  const ran = { 'data/registry-auth.crt': 'x' }
+  const from25 = { ...ran, 'data/executor/copies': null, 'data/executor/exports': null }
+  const record = (version: string) => ({ ...from25, 'data/executor/version.json': JSON.stringify({ version }) })
+  it('a new install, or a folder without data: not a word', () => {
+    expect([ofData('0.26.0', {}), ofData('0.26.0', { 'data/executor': null })]).toEqual(['', ''])
+  })
+  it('data from before 0.25: refused, naming 0.25', () => {
+    for (const files of [ran, { ...ran, 'data/executor/copies': null }]) expect(ofData('0.26.0', files)).toMatch(/^FAIL data\/ is from a Purgatorium before 0\.25\.0.*newest 0\.25 .*releases\?q=0\.25/)
+    expect(ofData('0.26.0', ran)).toContain('through each minor version')
+  })
+  it('data/executor where the container has it, when it is not here', () => {
+    const at = fs.mkdtempSync(path.join(os.tmpdir(), 'check-host-ex-'))
+    fs.writeFileSync(path.join(at, 'version.json'), '{"version":"0.26.1"}')
+    const docker = `docker_ok=true; docker() { case "$1" in ps) echo id;; inspect) echo "${at.replaceAll('\\', '/')}";; esac; }`
+    expect(ofData('0.27.0', ran, docker)).toBe('')
+    expect(ofData('0.29.0', ran, docker)).toContain('newest 0.27 ')
+  })
+  const elsewhere = `docker_ok=true; docker() { case "$1" in ps) echo id;; inspect) echo /run/desktop/mnt/host/c/p9m/data/executor;; esac; }`
+  it('the container names a folder that is not on this machine (Docker Desktop, a remote Docker): the one here counts', () => {
+    expect(ofData('0.26.0', from25, elsewhere)).toBe('')
+    expect(ofData('0.29.0', record('0.26.1'), elsewhere)).toContain('newest 0.27 ')
+    expect(ofData('0.26.0', { ...ran, 'data/executor/audit': null }, elsewhere)).toContain('FAIL data/ is from a Purgatorium before 0.25.0')
+  })
+  it('neither is to be seen, or data/executor is a link to nowhere: not checked, never a failure', () => {
+    const unknown = /^WARN data\/executor cannot be read: not checked/
+    expect(ofData('0.26.0', ran, elsewhere)).toMatch(unknown)
+    for (const docker of ['', elsewhere]) expect(ofData('0.26.0', ran, `${docker}\nmkdir -p data; ln -s /nowhere/at-all data/executor`)).toMatch(unknown)
+  })
+  it.runIf(process.getuid?.() === 0)('files that cannot be read: says that it could not check, and how', () => {
+    expect(ofData('0.26.0', from25, '', 'nobody')).toMatch(/^WARN .*sudo bash check-host\.sh/)
+  })
+  it.each([['0.26.0', from25, ''], ['0.27.0', from25, '0.26'], ['0.27.0', record('0.26.1'), ''], ['0.28.0', record('0.26.1'), '0.27'], ['0.26.0', record('0.28.0'), ''], ['1.0.0', record('0.30.0'), ''], ['1.1.0', record('0.30.0'), '1.0'], ['0.28.0', record('dev'), '']] as const)(
+    "%s's, data %j: names %j", (release, files, first) => {
+      const out = ofData(release, files as Record<string, string | null>)
+      if (first) expect(out).toContain(`newest ${first} `)
+      else expect(out).not.toContain('FAIL')
+    })
+})
+
 describe('check-host.sh: WEB_USER as docker compose reads it', () => {
   it.each(['', 'WEB_USER=', 'WEB_USER=10001:10001', 'WEB_USER=10001:10001 # the web', 'WEB_USER="10001:10001" # the web', "WEB_USER='10001:10001'", 'WEB_USER=  10001:10001  ', 'WEB_USER=10001:10001\r', 'WEB_USER=""'])('%j: nothing to say', line => {
     expect(said(line)).toBe('')
@@ -88,4 +144,65 @@ describe('check-host.sh: WEB_USER as docker compose reads it', () => {
   it.each([['WEB_USER=0:0', '0:0'], ['WEB_USER="0:0" # root', '0:0'], ["WEB_USER='0:0'", '0:0'], ['WEB_USER=0:0 # root', '0:0'], ['WEB_USER=10001:10001#x', '10001:10001#x'], ['WEB_USER="10001:10001 "', '10001:10001 ']])('%j: refused, by its value', (line, value) => {
     expect(said(line)).toContain(`WEB_USER=${value}: Purgatorium 0.26.0 or later does not start with it`)
   })
+})
+
+/** What it says of SANDBOX_PREFIX: .env's line, and the sandboxes there, folder → the name given at the create (null: no such file) */
+function ofPrefix(line: string, sandboxes: Record<string, string | null>, more: Record<string, string> = {}): string {
+  const reads = /^env_get\(\).*\n[^]*?(?=^has\(\))/m.exec(script)![0]
+  const part = /^ {2}prefix=[^]*?^ {2}fi\n/m.exec(script)![0]
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'check-host-'))
+  fs.writeFileSync(path.join(dir, '.env'), `A=1\n${line}\n`)
+  for (const [name, given] of Object.entries(sandboxes)) {
+    const d = path.join(dir, 'opt/sandboxes/alice@example.com', name)
+    fs.mkdirSync(d, { recursive: true })
+    if (!name.endsWith('-half')) fs.writeFileSync(path.join(d, 'docker-compose.yml'), '')
+    if (given !== null) fs.writeFileSync(path.join(d, 'instance-name'), given)
+  }
+  for (const [rel, text] of Object.entries(more)) {
+    const f = path.join(dir, 'opt/sandboxes', rel)
+    fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text)
+  }
+  try { return execFileSync('bash', ['-c', `set -uo pipefail\nfail() { echo "FAIL $1 -> $2"; }\nwarn() { echo "WARN $1 -> $2"; }\n${reads}${part}`], { cwd: dir, encoding: 'utf8' }) } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+}
+
+describe('check-host.sh: SANDBOX_PREFIX, as services/otherPrefix.ts', () => {
+  it.each([
+    ['', {}], ['SANDBOX_PREFIX=team', {}], ['', { 'p9m-a': 'a', 'p9m-old': null }], ['SANDBOX_PREFIX=', { 'p9m-a': 'a' }],
+    ['SANDBOX_PREFIX="team" # ours', { 'team-a': 'a\n' }], ['SANDBOX_PREFIX=p9m-team', { 'p9m-team-x': 'x' }], ['', { 'p9m-team-x': 'team-x' }],
+    // A folder copied by hand
+    ['', { 'p9m-shop': 'shop', 'p9m-shop-old': 'shop\n' }],
+    // No compose file: not a sandbox
+    ['', { 'team-half': 'half' }],
+  ] as [string, Record<string, string | null>][])('%j with %j: nothing to say', (line, sandboxes) => { expect(ofPrefix(line, sandboxes)).toBe('') })
+  it.each([
+    ['SANDBOX_PREFIX=team', { 'p9m-a': 'a', 'p9m-b': null, 'team-c': 'c' }, 'team', 'p9m-a p9m-b'],
+    ['', { 'p9m-a': 'a', 'team-c': 'c' }, 'p9m', 'team-c'],
+    ['SANDBOX_PREFIX=p9m', { 'p9m-team-x': 'x' }, 'p9m', 'p9m-team-x'],
+    ['SANDBOX_PREFIX=box', { 'p9m-shop': 'shop', 'p9m-shop-old': 'shop' }, 'box', 'p9m-shop'],
+  ] as [string, Record<string, string | null>, string, string][])('%j with %j: does not start, and names them', (line, sandboxes, prefix, names) => {
+    const out = ofPrefix(line, sandboxes)
+    expect(out).toContain(`FAIL SANDBOX_PREFIX is ${prefix}, but these sandboxes were made with another one: ${names}: Purgatorium 0.26.0 or later does not start`)
+    expect(out).toContain('in .env')
+    expect(out).toContain('a folder copied by hand is no sandbox: move it out of opt/sandboxes')
+  })
+  describe('a folder copied by hand, as services/executor/copiedFolders.ts', () => {
+    const gated = (ip: string) => `services:\n  egress:\n    networks:\n      default:\n        ipv4_address: 10.213.0.3\n      egress-net:\n        ipv4_address: ${ip}\nnetworks:\n  egress-net:\n    external: true\n`
+    const at = 'alice@example.com', id = (x: string) => `{\n  "backupId": "${x}",\n  "enabled": true\n}`
+    const two = { 'p9m-shop': 'shop', 'p9m-shop-old': 'shop\n' }
+    it('the same gateway address, or without one the same backups: a warning, no failure', () => {
+      const out = ofPrefix('', two, { [`${at}/p9m-shop/docker-compose.yml`]: gated('10.214.1.0'), [`${at}/p9m-shop-old/docker-compose.yml`]: gated('10.214.1.0') })
+      expect(out).toMatch(/^WARN opt\/sandboxes\/alice@example\.com\/p9m-shop-old is a copy of opt\/sandboxes\/alice@example\.com\/p9m-shop.*outgoing traffic.*short app names.* -> move opt\/sandboxes\/alice@example\.com\/p9m-shop-old out of opt\/sandboxes[^\n]*\n$/)
+      const kept = ofPrefix('', two, { [`${at}/p9m-shop/backup.json`]: id('aa'), [`${at}/p9m-shop-old/backup.json`]: id('aa') })
+      expect(kept).toMatch(/^WARN .*short app names/)
+      expect(kept).not.toContain('traffic')
+    })
+    it('no false alarm: a clone or a restore, one name with two owners', () => {
+      expect(ofPrefix('', { 'p9m-shop': 'shop', 'p9m-shop-back': 'shop-back' }, {
+        [`${at}/p9m-shop/docker-compose.yml`]: gated('10.214.1.0'), [`${at}/p9m-shop/backup.json`]: id('aa'),
+        [`${at}/p9m-shop-back/docker-compose.yml`]: gated('10.214.1.1'), [`${at}/p9m-shop-back/backup.json`]: id('aa'),
+        'bob/p9m-shop/docker-compose.yml': gated('10.214.1.2'), 'bob/p9m-shop/instance-name': 'shop',
+      })).toBe('')
+    })
+  })
+  it.each(['SANDBOX_PREFIX=Team', 'SANDBOX_PREFIX=-x', 'SANDBOX_PREFIX=a.b'])('%s cannot begin a name', line => { expect(ofPrefix(line, {})).toMatch(/^FAIL SANDBOX_PREFIX=\S+ cannot begin a sandbox's name/) })
 })

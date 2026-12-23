@@ -84,8 +84,8 @@ describe('the operations', () => {
     const ino = fs.statSync(file).ino
     try {
       // One that fails is tried again at the next start
-      const real = fs.writeFileSync
-      const write = vi.spyOn(fs, 'writeFileSync').mockImplementation((f, ...a) => { if (f === file) throw new Error('EIO'); return real(f, ...a) })
+      const real = fs.openSync
+      const write = vi.spyOn(fs, 'openSync').mockImplementation((f, flags, ...a) => { if (f === file && (Number(flags) & fs.constants.O_RDWR)) throw new Error('EIO'); return real(f, flags, ...a) })
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       rewriteDollarOwners()
       rewriteDollarOwners() // fails at the next one too
