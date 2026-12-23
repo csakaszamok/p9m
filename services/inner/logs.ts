@@ -38,6 +38,8 @@ const ONCE_MS = 30_000
 const RETRY_MS = 5_000, RETRY_MAX_MS = 30_000
 /** A log that was open for this long did not break at once */
 const LASTED_MS = 60_000
+/** How long a viewer keeps the place of a log that ended: its container may only start again, or be made anew */
+const KEPT_MS = 60_000
 /** A container that ended: how long its last lines may take. And how long the first of all logs are waited for */
 const LAST_MS = 3_000, FIRST_MS = 3_000
 
@@ -117,6 +119,7 @@ export interface FollowOptions {
   /** Runs work later, when it is this sandbox's turn */
   turn?: (work: () => void) => void
   lastMs?: number
+  keptMs?: number
   /** Where all that waits here is entered */
   counts?: Counts
 }
@@ -140,6 +143,23 @@ export function followLogs(source: LogSource, emit: (e: LogEvent) => void, o: Fo
   let resolveDone!: () => void
   const done = new Promise<void>(r => { resolveDone = r })
   const out = (e: LogEvent) => { if (!stopped) emit(e) }
+
+  const kept = new Set<{ free: () => void }>()
+  /** One it kept, or a new one */
+  function placeFor(): (() => void) | null {
+    const [had] = kept
+    kept.delete(had)
+    const free = had?.free ?? place()
+    let held = true
+    return free && (() => {
+      if (!held) return
+      held = false
+      if (stopped || !o.follow) return free()
+      const one = { free }
+      kept.add(one)
+      setTimeout(() => { if (kept.delete(one)) free() }, o.keptMs ?? KEPT_MS).unref()
+    })
+  }
 
   function settle(): void {
     clearTimeout(settleTimer)
@@ -299,7 +319,7 @@ export function followLogs(source: LogSource, emit: (e: LogEvent) => void, o: Fo
       for (const c of list) {
         let k = known.get(c.id)
         if (k && (k.open || now() < k.notBefore)) continue
-        const free = place()
+        const free = placeFor()
         if (!free) { more++; continue }
         if (!k) known.set(c.id, k = { name: c.name, open: false, broke: 0, notBefore: 0, rest: counts.flat(), held: false })
         // Not waited for: one that does not answer holds up neither the others nor the next list
@@ -331,6 +351,8 @@ export function followLogs(source: LogSource, emit: (e: LogEvent) => void, o: Fo
     over.abort()
     for (const k of known.values()) { clearTimeout(k.leaving); k.stream?.destroy() }
     known.clear()
+    for (const { free } of kept) free()
+    kept.clear()
     resolveDone()
   }
 

@@ -184,6 +184,39 @@ describe('followLogs', () => {
     expect(f.calls).toHaveLength(8)
   })
 
+  it('a place it had is kept for a container that starts again, also when others wait for one; not for ever', async () => {
+    const f = fake([WEB, DB])
+    let free = 2
+    // As with owners near their share: what is given back is nobody's to take again
+    const place = () => { if (!free) return null; free--; let held = true; return () => { if (held) back++; held = false } }
+    let back = 0
+    const { h } = run(f, { place, keptMs: 300 })
+    await h.ready
+    f.set([WEB]); f.streams.get('db')!.end()
+    await vi.waitFor(() => expect(f.streams.get('db')!.destroyed).toBe(true))
+    await h.relist()
+    f.set([WEB, { id: 'c'.repeat(64), name: 'db' }])
+    await h.relist()
+    expect(f.calls).toHaveLength(3)
+    expect(back).toBe(0)
+    f.set([WEB]); f.streams.get('c'.repeat(64))!.end()
+    await vi.waitFor(() => expect(back).toBe(1), 3000)
+    h.stop()
+    await vi.waitFor(() => expect(back).toBe(2))
+  })
+
+  it('stopped, it gives back the places it kept', async () => {
+    const f = fake([WEB])
+    let back = 0
+    const { h } = run(f, { place: () => () => { back++ } })
+    await h.ready
+    f.streams.get('web')!.end()
+    await vi.waitFor(() => expect(f.streams.get('web')!.destroyed).toBe(true))
+    expect(back).toBe(0)
+    h.stop()
+    expect(back).toBe(1)
+  })
+
   it('more containers than there are places: says so, and follows the others when one goes', async () => {
     const f = fake([WEB, DB])
     let free = 1
@@ -194,7 +227,7 @@ describe('followLogs', () => {
     f.set([DB])
     f.streams.get('web')!.end()
     await h.relist()
-    await vi.waitFor(() => expect(free).toBe(1))
+    await vi.waitFor(() => expect(f.streams.get('web')!.destroyed).toBe(true))
     await h.relist()
     expect([f.calls.map(c => c[0]), texts().at(-1)]).toEqual([['web', 'db'], '# following'])
   })

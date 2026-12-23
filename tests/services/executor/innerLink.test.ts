@@ -148,11 +148,15 @@ describe("the executor's way to the reader", { timeout: 20_000 }, () => {
     expect(asked).toEqual([])
   })
 
-  it('keys that are not there: refused, by the name of the error alone', async () => {
+  it('keys that are not there: refused, by the name of the error alone; said once an hour, for each sandbox', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
     const { asked } = await fakeReader(s => { s.end(OK) })
     fs.rmSync(path.join(root, 'ann@x.test/p9m-shop/certs/client/key.pem'))
     await expect(askInner('apps', { name: 'p9m-shop' })).rejects.toMatchObject({ why: 'refused', cause: 'ENOENT' })
+    await expect(askInner('containers', { name: 'p9m-shop' })).rejects.toMatchObject({ why: 'refused' })
     expect(asked).toEqual([])
+    expect(log.mock.calls).toEqual([['[inner] p9m-shop: the executor cannot read the keys to its Docker (ENOENT)']])
+    log.mockRestore()
   })
 
   it('the reader away: 503 at once; back: the next call works, with no restart of the others', async () => {

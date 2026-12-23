@@ -54,7 +54,7 @@ describe("the script of a container's shell", () => {
       fs.rmSync(`${at('new1')}b`, { force: true })
     })
     const SHELLS = ['dash', 'bash', 'busybox'].filter(s => { try { execFileSync('sh', ['-c', `command -v ${s}`]); return true } catch { return false } })
-    const by = (shell: string, script: string) => execFileSync(shell, shell === 'busybox' ? ['sh', '-c', script] : ['-c', script], { env: { PATH: '/nowhere' } }).toString().trim()
+    const by = (shell: string, script: string) => execFileSync(shell, path.basename(shell) === 'busybox' ? ['sh', '-c', script] : ['-c', script], { env: { PATH: '/nowhere' } }).toString().trim()
     it.each(SHELLS)('%s: when a shell began is found without sed or cut, whatever the program is called', async shell => {
       const c = spawn('bash', ['-c', 'exec -a "a) 1 2 (b" sleep 60'], { stdio: 'ignore' })
       closers.push(() => { c.kill('SIGKILL') })

@@ -49,11 +49,13 @@ function questionOf(s: net.Socket): Promise<Question> {
     }
     const gone = () => settle(new Error('gone'))
     const more = (c: Buffer) => {
-      got.push(c)
-      size += c.length
       const at = c.indexOf(10)
-      if (at < 0) { if (size > QUESTION_MAX) settle(new Error('too long a question')); return }
-      try { settle(null, JSON.parse(Buffer.concat(got).toString('utf8', 0, size - c.length + at)) as Question) } catch { settle(new Error('no question')) }
+      const mine = at < 0 ? c : c.subarray(0, at)
+      size += mine.length
+      if (size > QUESTION_MAX) return settle(new Error('too long a question'))
+      got.push(mine)
+      if (at < 0) return
+      try { settle(null, JSON.parse(Buffer.concat(got).toString('utf8')) as Question) } catch { settle(new Error('no question')) }
     }
     s.on('data', more)
     s.once('close', gone)

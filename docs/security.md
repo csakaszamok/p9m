@@ -98,6 +98,7 @@ If a folder cannot be given to it (some file systems have no owners, such as Win
 - **The login service and the executor must agree on the time**, because a proof counts by the clock. In the shipped `docker-compose.yml` they run on one host, with one clock.
 - **Making a token, adding an SSH key and signing everyone out** need a proof too. An owner's SSH keys go into a sandbox only as the login service signed them.
 - **Signing out ends that session at once**, also for a copy of its cookie; other browsers stay signed in. A revoked token stops at once. A proof already given out holds for the rest of its 60 seconds.
+- **A token's Docker keys outlive it.** A token limited to one sandbox, or to those it made, may fetch their Docker keys (`include_keys`, a project link): whoever deploys needs them. Those keys do not end with the token: after a token leaked, revoke it **and** rotate the Docker keys of each sandbox it reaches (**Rotate Docker keys…**, which restarts the sandbox).
 - **While it is down** nobody can sign in or use the API (`503`). Running sandboxes run on, and sleeping ones still wake and fall asleep.
 - **If it does not start**, `docker compose logs p9m-login` says why. It writes its public key into a Docker volume at each start, so a full disk stops it too: make room, then `docker compose up -d`. `cannot tell whether another p9m-login answers on /run/p9m-login-scripts/scripts.sock (EACCES)` means that a process of another user left its socket there, for example a `p9m-login` you ran by hand as root. Take it away:
 
