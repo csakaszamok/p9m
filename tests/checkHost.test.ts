@@ -52,3 +52,37 @@ describe('check-host.sh: WEB_USER as docker compose reads it', () => {
     expect(said(line)).toContain(`WEB_USER=${value}: Purgatorium 0.26.0 or later does not start with it`)
   })
 })
+
+/** What it says of SANDBOX_PREFIX: .env's line, and the sandboxes there, folder → the name given at the create (null: no such file) */
+function ofPrefix(line: string, sandboxes: Record<string, string | null>): string {
+  const reads = /^env_get\(\).*\n[^]*?(?=^has\(\))/m.exec(script)![0]
+  const part = /^ {2}prefix=[^]*?^ {2}fi\n/m.exec(script)![0]
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'check-host-'))
+  fs.writeFileSync(path.join(dir, '.env'), `A=1\n${line}\n`)
+  for (const [name, given] of Object.entries(sandboxes)) {
+    const d = path.join(dir, 'opt/sandboxes/alice@example.com', name)
+    fs.mkdirSync(d, { recursive: true })
+    if (!name.endsWith('-half')) fs.writeFileSync(path.join(d, 'docker-compose.yml'), '')
+    if (given !== null) fs.writeFileSync(path.join(d, 'instance-name'), given)
+  }
+  try { return execFileSync('bash', ['-c', `set -uo pipefail\nfail() { echo "FAIL $1 -> $2"; }\n${reads}${part}`], { cwd: dir, encoding: 'utf8' }) } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+}
+
+describe('check-host.sh: SANDBOX_PREFIX, as services/otherPrefix.ts', () => {
+  it.each([
+    ['', {}], ['SANDBOX_PREFIX=team', {}], ['', { 'p9m-a': 'a', 'p9m-old': null }], ['SANDBOX_PREFIX=', { 'p9m-a': 'a' }],
+    ['SANDBOX_PREFIX="team" # ours', { 'team-a': 'a\n' }], ['SANDBOX_PREFIX=p9m-team', { 'p9m-team-x': 'x' }], ['', { 'p9m-team-x': 'team-x' }],
+    // No compose file: not a sandbox
+    ['', { 'team-half': 'half' }],
+  ] as [string, Record<string, string | null>][])('%j with %j: nothing to say', (line, sandboxes) => { expect(ofPrefix(line, sandboxes)).toBe('') })
+  it.each([
+    ['SANDBOX_PREFIX=team', { 'p9m-a': 'a', 'p9m-b': null, 'team-c': 'c' }, 'team', 'p9m-a p9m-b'],
+    ['', { 'p9m-a': 'a', 'team-c': 'c' }, 'p9m', 'team-c'],
+    ['SANDBOX_PREFIX=p9m', { 'p9m-team-x': 'x' }, 'p9m', 'p9m-team-x'],
+  ] as [string, Record<string, string | null>, string, string][])('%j with %j: does not start, and names them', (line, sandboxes, prefix, names) => {
+    const out = ofPrefix(line, sandboxes)
+    expect(out).toContain(`FAIL SANDBOX_PREFIX is ${prefix}, but these sandboxes were made with another one: ${names}: Purgatorium 0.26.0 or later does not start`)
+    expect(out).toContain('in .env')
+  })
+  it.each(['SANDBOX_PREFIX=Team', 'SANDBOX_PREFIX=-x', 'SANDBOX_PREFIX=a.b'])('%s cannot begin a name', line => { expect(ofPrefix(line, {})).toMatch(/^FAIL SANDBOX_PREFIX=\S+ cannot begin a sandbox's name/) })
+})

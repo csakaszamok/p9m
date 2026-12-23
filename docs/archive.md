@@ -52,6 +52,12 @@ docker compose restart p9m-executor   # at its start it lets the web service rea
 )
 ```
 
+**An archive made before 0.26.0, of an owner with a `$` in their address:** its `config/authorized_keys` may hold another user's SSH keys ([why](upgrading.md#owners-with-a-in-their-address)), and what took them out of the sandboxes at the upgrade does not run again. Add this line to the block, after its `chmod`; the owner's own keys come back when they add or delete one on their SSH keys page:
+
+```bash
+(cd opt/sandboxes/alice@example.com/p9m-alice && cat ssh-extra-keys ssh-key.pub > authorized_keys 2> /dev/null || true)
+```
+
 A `qemu` sandbox's `docker_data` keeps the inner Docker in one file, `p9m-docker.img`, as large as the disk limit and mostly empty. From 0.26.0 on its archive leaves the empty parts out, which makes the delete much faster, and **needs GNU tar or bsdtar to unpack**: BusyBox's tar, the one in `alpine`, stops with `unknown typeflag: 0x53` and leaves the file out. Hence `debian` above. Every other volume's archive, and all from before 0.26.0, unpack with any tar.
 
 - `--numeric-owner` keeps the files' owners: the archives hold user names too, and the same name can be another number in another image.

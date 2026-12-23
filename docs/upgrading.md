@@ -22,32 +22,40 @@ Who is signed in is decided by a new service, `p9m-login`. It alone holds the ad
 1. Look for these lines in `.env`:
 
     ```bash
-    grep -nE '^(WEB_USER|P9M_VERSION|SANDBOX_QUOTA_MAX|FILES_MAX_UPLOAD)=' .env
+    grep -nE '^(WEB_USER|P9M_VERSION|SANDBOX_PREFIX|SANDBOX_QUOTA_MAX|FILES_MAX_UPLOAD)=' .env
     ```
 
     - `WEB_USER`: remove it. With `WEB_USER=0:0` nothing starts any more.
     - `P9M_VERSION`: remove it, or set it to `0.26.0`.
+    - `SANDBOX_PREFIX`: **it did nothing until now, and counts from 0.26 on.** If your sandboxes' names begin with `p9m-`, remove it: with any other value Purgatorium does not start ([more](#sandbox_prefix)).
     - `SANDBOX_QUOTA_MAX`: **it did nothing until now, and counts from 0.26 on.** Users may run up to that many sandboxes while the server has room, and `0` means no maximum. Empty, or no line: nobody gets more than `SANDBOX_QUOTA`, as before.
     - `FILES_MAX_UPLOAD`: it did nothing either (the limit was `100m`), and counts now.
-2. If you have a `docker-compose.override.yml`, look at what it gives `p9m` for signing in: `extra_hosts`, `dns`, `NODE_EXTRA_CA_CERTS`, `OIDC_*`, `SESSION_SECRET`, `ADMIN_*`. **Move all of that to `p9m-login`**, which signs people in now. Left at `p9m`, signing in with OIDC fails or is off without a word, and the secrets stay in the service that faces the internet.
-3. Run this release's `check-host.sh`, which knows what 0.26 does not start with. Before the upgrade it also names `docker-compose.yml` as insecure: step 4 mends that.
+2. If you have a `docker-compose.override.yml`, look at what it gives `p9m` for signing in: `extra_hosts`, `dns`, `NODE_EXTRA_CA_CERTS`, `OIDC_*`, `SESSION_SECRET`, `ADMIN_*`. **Move all of that to `p9m-login`**, which signs people in now. Left at `p9m`, signing in with OIDC fails or is off without a word, and the secrets stay in the service that faces the internet. A `SANDBOX_PREFIX` there goes to `.env` ([more](#sandbox_prefix)).
+3. Look whether one of these is yours, and do what it says **before you go on**. On most servers none is:
+    - [an OIDC provider in a container of this host](#an-oidc-provider-on-this-host): without its new network nobody can sign in with it;
+    - [a runtime of your own](#a-runtime-of-your-own) (a file you added to `runtimes/`): what it does may have to move into its image;
+    - [sandboxes of two prefixes](#sandbox_prefix), from before and after `SANDBOX_PREFIX` was changed: those of one have to go;
+    - [containers of your own that Sablier starts and stops](#containers-of-your-own-on-purgatoriums-sablier): they need another one.
+4. Run this release's `check-host.sh`, which knows what 0.26 does not start with. Before the upgrade it also names `docker-compose.yml` as insecure: step 5 mends that.
 
     ```bash
     curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.25.1/check-host.sh
     bash check-host.sh
     ```
 
-4. **Replace `docker-compose.yml`** with this release's (the download at the top of this page), then `docker compose pull && docker compose up -d`.
-5. Run `bash check-host.sh` once more: what it still names is open.
+5. **Replace `docker-compose.yml`** with this release's (the download at the top of this page), then `docker compose pull && docker compose up -d`.
+6. Run `bash check-host.sh` once more: what it still names is open.
+7. Once it runs, look through what else is new for you: [sysbox 0.7.2](#sysbox-072), [RSA keys under 2048 bits](#rsa-keys-under-2048-bits), [three sandbox names](#sandboxes-named-internal-registry-cache-or-registry-cache-ghcr) and [owners with a `$` in their address](#owners-with-a-in-their-address).
 
-**If `docker compose up -d` fails**, Purgatorium does not start, and nothing in `data/` is changed. Running sandboxes run on meanwhile, but their apps do not answer, no sandbox wakes, and there is no web UI, no API, no registry and no SSH or TCP address. Look for the reason, mend it, and run `docker compose up -d` again:
+**If `docker compose up -d` fails**, Purgatorium does not start, and nothing in `data/` is changed (but see `SANDBOX_PREFIX` below). Running sandboxes run on meanwhile, but their apps do not answer, no sandbox wakes, and there is no web UI, no API, no registry and no SSH or TCP address. Look for the reason, mend it, and run `docker compose up -d` again:
 
 ```bash
 docker compose logs | grep FATAL
 docker compose logs p9m-login-data
 ```
 
-- **A `WEB_USER=0:0` line, or the old `docker-compose.yml` with the new version:** the first command says so. Do steps 1 and 4.
+- **A `WEB_USER=0:0` line, or the old `docker-compose.yml` with the new version:** the first command says so. Do steps 1 and 5.
+- **`SANDBOX_PREFIX is ...`, or `cannot begin a sandbox's name`:** `p9m-executor` does not start, and `p9m` waits for it. The log names the sandboxes. Do step 1; with sandboxes of two prefixes see [`SANDBOX_PREFIX`](#sandbox_prefix). The lists of tokens and SSH keys have moved by then, which does no harm; to go back to 0.25 instead, follow [Going back](#going-back-to-025).
 - **`Cannot find module` (`ERR_MODULE_NOT_FOUND`):** the new `docker-compose.yml` with an older version in `P9M_VERSION`, such as `0.25`. Do step 1.
 - **A list that cannot be read:** the second command names the file.
 - **`data/login cannot be used by 10002:10002`:** `data/` is on a file system where root cannot give a folder to another user, such as an NFS export with `root_squash`. Put `data/` on a disk of this server, or export it with `no_root_squash`. `data/login cannot be made ready for p9m-login: no room on its disk` is only a full disk or quota: make room.
@@ -55,18 +63,71 @@ docker compose logs p9m-login-data
 What changes:
 
 - **The lists move, once:** `data/access-tokens.json` and `data/ssh-keys.json` go to `data/login/`, which only `p9m-login` can read. The originals stay as `data/access-tokens.json.moved` and `data/ssh-keys.json.moved`. Nothing uses them, but the web service can still read them (the tokens' hashes, and who has which SSH key), so delete them once you are sure.
-- **An OIDC provider in a container of the same host:** `p9m-login` asks the provider, and it is on a network of its own, `login-net`. If `OIDC_ISSUER` names that container, put it on this network too, in `docker-compose.override.yml`:
-
-    ```yaml
-    services:
-      my-provider: { networks: [default, login-net] }
-    ```
-
-    `docker compose logs p9m-login` warns at the start when the provider does not answer. A provider on the internet needs nothing.
 - **Wrong sign-in settings stop only `p9m-login`:** a default secret with an `https://` `PUBLIC_URL`, or OIDC open to anyone. The web then answers `503` to a sign-in and to the API, while sandboxes run, wake and sleep as before. `docker compose logs p9m-login` says what to fix.
 - **Signing out ends the session itself**, so a copied cookie stops too.
 - **The admin scripts** need `p9m-login` running, besides `p9m`.
 - **After a break-in** there is a list of what to change: [Security](security.md#after-a-break-in-into-the-web).
+
+### Also in 0.26.0
+
+#### An OIDC provider on this host
+
+`p9m-login` asks the provider, and it is on a network of its own, `login-net`. If `OIDC_ISSUER` names a container of this host, put it on this network too, in `docker-compose.override.yml`, together with step 5 (0.25's `docker-compose.yml` does not have the network):
+
+```yaml
+services:
+  my-provider: { networks: [default, login-net] }
+```
+
+`docker compose logs p9m-login` warns at the start when the provider does not answer. A provider on the internet needs nothing.
+
+#### Sysbox 0.7.2
+
+Update sysbox on the host, after the upgrade or before it: 0.7.2 closes ways for root in a sandbox to write to what is mounted read-only into it. All sandboxes and Purgatorium are down meanwhile: [Update sysbox](install.md#update-sysbox) has the steps.
+
+#### RSA keys under 2048 bits
+
+They open no sandbox any more. The first start takes them out of all sandboxes. On their **SSH keys** page (Settings) users see theirs marked *too short, not used*, and add a new one (`ssh-keygen -t ed25519`). A key given to one sandbox only is on no such page: `docker compose logs p9m-executor | grep 'under 2048 bits'` names each key that went, by its fingerprint and comment, with its sandbox. Tell those who used them. A line with `may still open it` is a sandbox where it did not work, with the reason; mend that, then `docker compose restart p9m-executor`.
+
+#### A new image for `qemu` sandboxes
+
+Only on Docker Desktop for Windows, where sandboxes run on `qemu`; other sandboxes are not touched. Their image is now foxglove 0.15.1, and Purgatorium moves each one to it at its first start: a running sandbox is restarted once, and the containers in it come back only if they have a [restart policy](https://docs.docker.com/engine/containers/start-containers-automatically/); start the others again yourself. Its files and volumes stay. An asleep one is made anew without being started, a deep-sleeping one gets the image when it wakes, and one held for a backup is moved at the next start.
+
+#### `SANDBOX_PREFIX`
+
+Only if you ever set it, in `.env` or in an override file. It is what a sandbox's name begins with, `p9m` when not set. `docker-compose.yml` now passes it on from `.env`; before, a line there did nothing. If you set it in an override file, move it to `.env`: `docker-filter` must have the same one, or it refuses everything Purgatorium asks Docker for your sandboxes (its log then names them). A sandbox is known by it alone, so `p9m-executor` does not start while `opt/sandboxes` holds a sandbox with another prefix: its log (`docker compose logs p9m-executor`) names them. Set `SANDBOX_PREFIX` to what their names begin with (remove the line for `p9m-...`), then `docker compose up -d`. `bash check-host.sh` says before the upgrade whether the two go together. With sandboxes of two prefixes, delete those of one of them (that [archives](archive.md) them) in the release you have, before you upgrade.
+
+#### Sandboxes named `internal`, `registry-cache` or `registry-cache-ghcr`
+
+No others. On the network they share with Purgatorium they have the name of one of its own services, and took part of its traffic. They run, sleep and wake on the containers they have, but once those are removed they cannot be made again, and no new sandbox gets such a name. So Purgatorium no longer puts them into deep sleep, does not move them (behind an egress gateway, to another install folder or apps domain), does not restore a backup in place, and refuses a new idle time or host folder for them; `p9m-executor` names them in its log at each start. [Copy each to a new sandbox](copy-sandbox.md) under another name, which works also when its containers are gone already, then delete it:
+
+```bash
+docker compose exec p9m-executor node /app/scripts/clone-sandbox.mjs pack p9m-internal
+docker compose exec p9m-executor node /app/scripts/clone-sandbox.mjs unpack <copy> <new name>
+```
+
+The same goes for a sandbox whose app addresses match `UI_HOST`, `USER_HOST` or `HUB_HOST`, which only happens when you changed one of these after the sandbox was made: change it back, or copy the sandbox.
+
+#### A runtime of your own
+
+A file you added to `runtimes/`; the shipped ones are not touched. `docker-filter` now lets a sandbox have only the shipped runtimes' services, commands and health checks, and each image only on the OCI runtime its file names. A file with a service of its own, a `command`, an `entrypoint`, a `user`, a `hostname`, or other `traefik.*` or `sablier.*` labels or `traefik-net` aliases is refused, for the sandboxes made from it too: they run on, but cannot be made again after a deep sleep. Move what it does into the image before you upgrade ([what is allowed](runtimes-templates.md#adding-a-runtime)). With `DOCKER_RULES=report` in `.env`, `docker compose logs docker-filter` lists what would be refused, and nothing is.
+
+#### Containers of your own on Purgatorium's Sablier
+
+Only if you gave one `sablier.enable` labels yourself. `docker-filter` now lets Sablier start and stop the containers of sandboxes only, since whoever breaks into the web service can ask Sablier for any. Yours stays as it is, running or stopped: a request no longer wakes it, and Sablier can no longer stop it. `docker compose logs docker-filter` shows `refused sablier POST /containers/<name>/start: whose: container`. Run a Sablier of your own for them. Until then `DOCKER_RULES=report` in `.env` and `docker compose up -d` let it through, but that turns off the refusals for Purgatorium's own calls too.
+
+#### Owners with a `$` in their address
+
+No others are touched. Releases before this one could take a sandbox of `a$b@example.com` for one of `a$$b@example.com`, another user:
+
+- The first start takes the owner's own SSH keys out of these sandboxes once, since the other user's may be among them; `docker compose logs p9m-executor` names each. The keys given to one sandbox only and its generated key stay. The owner's come back when they add or delete a key on their SSH keys page.
+- Backups of a deleted sandbox whose owner is recorded with `$$` may be either user's. Neither sees them on the Backups page any more, also when the address really has `$$`; the admin's overview still lists them. Once you know whose it is, bring it back on the server under its old name, with its backup id from `restore-backups.mjs list` and the address in single quotes:
+
+    ```bash
+    docker compose exec p9m-executor node /app/scripts/restore-backups.mjs restore <backup id> --owner='a$b@example.com' --old-server-is-gone
+    ```
+
+    `--old-server-is-gone` is right when the backups are this server's own. After losing a server the same choice is asked for each such sandbox, and `restore --all` leaves them out.
 
 ### Going back to 0.25
 
@@ -101,36 +162,6 @@ docker compose up -d
 ```
 
 The lists it replaces stay in `data/login`, with `.before-` and the time in their names. If you do not want those of 0.25, delete `data/access-tokens.json` and `data/ssh-keys.json`, and revoke again on 0.26 what you revoked on 0.25.
-
-### Also in 0.26.0
-
-**A new image for `qemu` sandboxes.** Only on Docker Desktop for Windows, where sandboxes run on `qemu`; other sandboxes are not touched. Their image is now foxglove 0.15.1, and Purgatorium moves each one to it at its first start: a running sandbox is restarted once, and the containers in it come back only if they have a [restart policy](https://docs.docker.com/engine/containers/start-containers-automatically/); start the others again yourself. Its files and volumes stay. An asleep one is made anew without being started, a deep-sleeping one gets the image when it wakes, and one held for a backup is moved at the next start.
-
-**`SANDBOX_PREFIX`** (only if you ever set it, in `.env` or in an override file): what a sandbox's name begins with, `p9m` when not set. `docker-compose.yml` now passes it on from `.env`; before, a line there did nothing. If you set it in an override file, move it to `.env`: `docker-filter` must have the same one, or it refuses everything Purgatorium asks Docker for your sandboxes (its log then names them). A sandbox is known by it alone, so `p9m-executor` does not start while `opt/sandboxes` holds a sandbox with another prefix: its log (`docker compose logs p9m-executor`) names them. Set `SANDBOX_PREFIX` to what their names begin with (remove the line for `p9m-...`), then `docker compose up -d`. With sandboxes of two prefixes, delete those of one of them (that [archives](archive.md) them) in the release you have, before you upgrade.
-
-**Sandboxes named `internal`, `registry-cache` or `registry-cache-ghcr`** (no others): on the network they share with Purgatorium they have the name of one of its own services, and took part of its traffic. They run, sleep and wake on the containers they have, but once those are removed they cannot be made again, and no new sandbox gets such a name. So Purgatorium no longer puts them into deep sleep, does not move them (behind an egress gateway, to another install folder or apps domain), does not restore a backup in place, and refuses a new idle time or host folder for them; `p9m-executor` names them in its log at each start. [Copy each to a new sandbox](copy-sandbox.md) under another name, which works also when its containers are gone already, then delete it:
-
-```bash
-docker compose exec p9m-executor node /app/scripts/clone-sandbox.mjs pack p9m-internal
-docker compose exec p9m-executor node /app/scripts/clone-sandbox.mjs unpack <copy> <new name>
-```
-
-The same goes for a sandbox whose app addresses match `UI_HOST`, `USER_HOST` or `HUB_HOST`, which only happens when you changed one of these after the sandbox was made: change it back, or copy the sandbox.
-
-**A runtime of your own** (a file you added to `runtimes/`; the shipped ones are not touched): `docker-filter` now lets a sandbox have only the shipped runtimes' services, commands and health checks, and each image only on the OCI runtime its file names. A file with a service of its own, a `command`, an `entrypoint`, a `user`, a `hostname`, or other `traefik.*` or `sablier.*` labels or `traefik-net` aliases is refused, for the sandboxes made from it too: they run on, but cannot be made again after a deep sleep. Move what it does into the image before you upgrade ([what is allowed](runtimes-templates.md#adding-a-runtime)). With `DOCKER_RULES=report` in `.env`, `docker compose logs docker-filter` lists what would be refused, and nothing is.
-
-**Containers of your own on Purgatorium's Sablier** (only if you gave one `sablier.enable` labels yourself): `docker-filter` now lets Sablier start and stop the containers of sandboxes only, since whoever breaks into the web service can ask Sablier for any. Yours stays as it is, running or stopped: a request no longer wakes it, and Sablier can no longer stop it. `docker compose logs docker-filter` shows `refused sablier POST /containers/<name>/start: whose: container`. Run a Sablier of your own for them. Until then `DOCKER_RULES=report` in `.env` and `docker compose up -d` let it through, but that turns off the refusals for Purgatorium's own calls too.
-
-**Owners with a `$` in their address** (no others are touched). Releases before this one could take a sandbox of `a$b@example.com` for one of `a$$b@example.com`, another user:
-
-- The first start takes the owner's own SSH keys out of these sandboxes once, since the other user's may be among them; `docker compose logs p9m-executor` names each. The keys given to one sandbox only and its generated key stay. The owner's come back when they add or delete a key on their SSH keys page.
-- Backups of a deleted sandbox whose owner is recorded with `$$` may be either user's. Neither sees them on the Backups page any more, also when the address really has `$$`; the admin's overview still lists them. Once you know whose it is, bring it back on the server under its old name, with its backup id from `restore-backups.mjs list` and the address in single quotes:
-
-    ```bash
-    docker compose exec p9m-executor node /app/scripts/restore-backups.mjs restore <backup id> --owner='a$b@example.com' --old-server-is-gone
-    ```
-
-    `--old-server-is-gone` is right when the backups are this server's own. After losing a server the same choice is asked for each such sandbox, and `restore --all` leaves them out.
 
 ## To 0.25.0: the web service with fewer rights
 
