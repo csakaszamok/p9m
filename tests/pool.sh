@@ -373,8 +373,10 @@ wait_for 90 "$R does not run 90 s after Sablier's restart" all_run "$R"
 pass "Sablier restarted: it runs"
 docker compose down >/dev/null 2>&1 || true
 docker compose up -d --wait > "$work/up" 2>&1 || { cat "$work/up"; fail "docker compose up -d"; }
-api_up; sleep 10
-[ "$(ready)" = "$R" ] && all_run "$R" || fail "after docker compose down and up -d $(ready || echo nothing) is ready, not $R"
+api_up
+# Sablier, which starts too, may stop it once: it is in the executor's list again when it has started
+wait_for 90 "$R does not run 90 s after docker compose down and up -d" all_run "$R"; sleep 5
+[ "$(ready)" = "$R" ] || fail "after docker compose down and up -d $(ready || echo nothing) is ready, not $R"
 f="$work/after"; create "${TOKEN[$ANN]}" '{}' "$f"; [ "$(made "$f")" = "$R" ] || fail "got $(made "$f"), not $R"
 answers "$f" "$work/$ANN"; whole "$R" "$ANN"
 pass "docker compose down and up -d: the same one is ready, and is given"
