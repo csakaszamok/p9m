@@ -30,7 +30,7 @@ vi.mock('../../../services/executor/holders', () => ({ removeLeftHolders: async 
 const off = vi.hoisted(() => ({ said: [] as string[] }))
 vi.mock('../../../services/backup/scheduler', () => ({ startBackupScheduler: vi.fn(() => { order.push('backup scheduler') }), leaveBackupsOff: (why: string) => { off.said.push(why) } }))
 vi.mock('../../../services/registryGc', () => ({ startRegistryGc: vi.fn(() => { order.push('registry gc') }) }))
-vi.mock('../../../services/diskSampler', () => ({ startDiskSampler: vi.fn(() => { order.push('disk sampler') }) }))
+vi.mock('../../../services/diskSampler', () => ({ dropLeftMeasurements: vi.fn(async () => {}), startDiskSampler: vi.fn(() => { order.push('disk sampler') }) }))
 vi.mock('../../../services/usageSampler', () => ({ startUsageSampler: vi.fn((ms: number) => { order.push(`usage sampler ${ms}`) }) }))
 vi.mock('../../../services/socketMounts', () => ({ projectContainers: vi.fn(async () => []), directSocketWarning: () => null, ownSocketWarning: () => null }))
 vi.mock('../../../services/leftoverDind', () => ({ leftoverDindSandboxes: () => [] }))

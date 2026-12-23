@@ -2,7 +2,7 @@ import { recoverBackups } from '../backup/run'
 import { leaveBackupsOff, startBackupScheduler } from '../backup/scheduler'
 import { KVM_UNCHECKED, runtimeAllowed } from '../allowedRuntimes'
 import { dockerRulesWarning, leftoverDindWarning, refusedMountWarnings } from '../dockerWarnings'
-import { startDiskSampler } from '../diskSampler'
+import { dropLeftMeasurements, startDiskSampler } from '../diskSampler'
 import { migrateEgress } from '../egress/migration'
 import { holdOf } from '../hold'
 import { hostInfo } from '../hostInfo'
@@ -129,6 +129,8 @@ export function startExecutorBackground(o: { egressReady: Promise<unknown> }): v
       leaveBackupsOff()
       return
     }
+    // Before the migrations, which remove volumes too
+    await dropLeftMeasurements(listSandboxDirs().map(s => s.name)).catch(err => console.error('[disk] measurements left behind were not looked for:', err instanceof Error ? err.message : err))
     // Bases of sysbox-vm system folders that no sandbox uses since an earlier Purgatorium (each removal cleans up too)
     // A holder left behind keeps its base, so those go first. Then those in use are made where they are missing
     void cleanHalfMade().then(() => removeLeftHolders()).then(() => cleanUnusedBases()).catch(err => console.error('[base] clean-up failed:', err instanceof Error ? err.message : err)).then(() => ensureHolders()).then(() => dropOldSystems())

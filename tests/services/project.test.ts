@@ -3,16 +3,24 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 const calls: string[][] = []
 let psOutput = ''
 let exit = 0
+/** Containers that hold a volume: id, p9m.helper label. Each `left` more tries, or until it is removed */
+let holds: { id: string; kind: string; left: number }[] = []
 
 vi.mock('node:child_process', async (orig) => {
   const actual = await orig<typeof import('node:child_process')>()
   const execFile = (cmd: string, args: string[], cb: (err: Error | null, res: { stdout: string; stderr: string }) => void) => {
     calls.push([cmd, ...args])
+    if (args[0] === 'volume' && args[1] === 'rm') {
+      holds = holds.filter(h => h.left-- > 0)
+      if (holds.length) { cb(Object.assign(new Error('Command failed: docker volume rm'), { stderr: `Error response from daemon: remove ${args[2]}: volume is in use - [${holds[0].id}]` }), { stdout: '', stderr: '' }); return }
+    }
+    if (args[0] === 'rm') holds = holds.filter(h => !args.includes(h.id))
+    if (args[0] === 'ps' && args.some(a => a.startsWith('volume='))) { cb(null, { stdout: holds.map(h => `${h.id} ${h.kind}\n`).join(''), stderr: '' }); return }
     cb(null, { stdout: args[0] === 'ps' || args[0] === 'volume' ? psOutput : '', stderr: '' })
   }
   // promisify uses the custom symbol when present; mimic child_process.execFile's { stdout, stderr } result
   ;(execFile as unknown as Record<symbol, unknown>)[Symbol.for('nodejs.util.promisify.custom')] =
-    (cmd: string, args: string[]) => new Promise(resolve => execFile(cmd, args, (_e, res) => resolve(res)))
+    (cmd: string, args: string[]) => new Promise((resolve, reject) => execFile(cmd, args, (e, res) => e ? reject(e) : resolve(res)))
   // exportVolume: a docker run whose output is the tarball; here it only records its arguments and ends with 0
   const spawn = (cmd: string, args: string[]) => {
     calls.push([cmd, ...args])
@@ -31,10 +39,10 @@ vi.mock('../../services/dockerClient', () => ({ dockerode: () => ({ getContainer
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { stopProjectContainers, removeProjectContainers, listProjectVolumes, nudgeTraefik, exportVolume, holdsDiskFile } from '../../services/project'
+import { stopProjectContainers, removeProjectContainers, listProjectVolumes, nudgeTraefik, exportVolume, holdsDiskFile, removeVolume } from '../../services/project'
 
 describe('project helpers', () => {
-  beforeEach(() => { calls.length = 0; psOutput = ''; exit = 0 })
+  beforeEach(() => { calls.length = 0; psOutput = ''; exit = 0; holds = [] })
 
   it('stops all containers carrying the compose project label', async () => {
     psOutput = 'aaa\nbbb\n'
@@ -65,6 +73,21 @@ describe('project helpers', () => {
     psOutput = 'p9m-x_docker_data \n\np9m-x_system p9m\np9m-y_system \n'
     // Not the one behind a VM's system folders: an archive or a backup would hold them twice. An admin's own `system` is as any other
     expect(await listProjectVolumes('p9m-x')).toEqual(['p9m-x_docker_data', 'p9m-y_system'])
+  })
+
+  it('a volume that a container of ours still holds: a measurement or an export left behind is ended, any other waited for', async () => {
+    for (const kind of ['disk-usage', 'export', 'export-sparse']) {
+      calls.length = 0; holds = [{ id: 'aaa', kind, left: 99 }]
+      await removeVolume('p9m-x_docker_data')
+      expect(calls.filter(c => c[1] === 'rm'), kind).toEqual([['docker', 'rm', '-f', 'aaa']])
+    }
+    for (const kind of ['restic', 'clone', '']) {
+      calls.length = 0; holds = [{ id: 'bbb', kind, left: 2 }]
+      await removeVolume('p9m-x_docker_data', 1)
+      expect(calls.filter(c => c[1] === 'rm'), kind).toEqual([])
+    }
+    holds = [{ id: 'ccc', kind: 'clone', left: 99 }]
+    await expect(removeVolume('p9m-x_docker_data', 1)).rejects.toThrow('docker volume rm'); expect(holds).toHaveLength(1)
   })
 
   it('exports a volume with tar, leaving out what it is told to', async () => {
