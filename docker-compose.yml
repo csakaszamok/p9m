@@ -40,8 +40,7 @@ services:
       # Who is asking, and all that makes a sign-in: asked of p9m-login on its socket (services/login/client.ts)
       - p9m_login:/run/p9m-login:ro
     environment:
-      # NOTE: Do NOT set TOKEN here — the base image's global TOKEN gate would block the UI and sign-in.
-      # Who may call a route is asked of p9m-login (services/login/context.ts) instead.
+      # Who may call a route is asked of p9m-login (services/login/context.ts)
       P9M_LOGIN_SOCKET: /run/p9m-login/login.sock
       # Only to refuse one that is still in .env: the web service always runs as the user above
       WEB_USER: ${WEB_USER:-}

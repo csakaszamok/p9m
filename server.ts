@@ -144,7 +144,6 @@ async function scanRoutes(dir: string, base = ""): Promise<Array<{ path: string;
 async function buildSpec(): Promise<object> {
   const routes = await scanRoutes(join(process.cwd(), "routes"));
   const paths: Record<string, Record<string, unknown>> = {};
-  const hasAuth = !!TOKEN;
 
   for (const { path, method } of routes) {
     const mod = await loadHandler(path.replace(/^\//, "") || "/", method);
@@ -166,7 +165,7 @@ async function buildSpec(): Promise<object> {
       ...(meta.requestBody ? { requestBody: meta.requestBody } : {}),
       responses: meta.responses ?? { 200: { description: "OK" } },
       tags: (meta.tags as string[] | undefined) ?? [path.split("/").filter(Boolean)[0] ?? "default"],
-      ...(meta.security ? { security: meta.security } : hasAuth ? { security: [{ bearerAuth: [] }] } : {}),
+      ...(meta.security ? { security: meta.security } : {}),
     };
   }
 
@@ -175,22 +174,11 @@ async function buildSpec(): Promise<object> {
     openapi: "3.0.0",
     info: { title: apiTitle, version: p9mVersion() ?? "0.0.0" },
     components: { securitySchemes: { bearerAuth: { type: "http", scheme: "bearer" } } },
-    ...(hasAuth ? { security: [{ bearerAuth: [] }] } : {}),
     paths,
   };
 }
 
 // --- HTTP szerver ---
-
-const TOKEN = process.env.TOKEN;
-
-function authorized(req: IncomingMessage): boolean {
-  if (!TOKEN) return true;
-  const header = req.headers.authorization;
-  if (header === `Bearer ${TOKEN}`) return true;
-  const qs = new URL(req.url ?? "/", "http://localhost").searchParams;
-  return qs.get("token") === TOKEN;
-}
 
 // Convert IncomingMessage to Web API Request
 // Read into memory, so capped (services/bodyLimit): 2 MB, the largest Files upload for a signed-in one
@@ -282,8 +270,6 @@ async function answer(req: IncomingMessage, res: ServerResponse, path: string): 
     res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(spec, null, 2));
     return;
   }
-
-  if (!authorized(req)) { res.writeHead(401, { "WWW-Authenticate": "Bearer" }).end("Unauthorized"); return; }
 
   if (path === "/") path = "/index";
 
