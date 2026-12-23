@@ -55,8 +55,31 @@ export function shortenSandboxFile(base: string, rel: string, edit: (text: strin
     if (text === null) return
     const data = Buffer.from(text)
     if (data.length > Buffer.byteLength(was)) throw new Error(`Not shorter: ${file}`)
-    for (let at = 0; at < data.length;) at += fs.writeSync(fd, data, at, data.length - at, at)
-    fs.ftruncateSync(fd, data.length)
+    writeOver(fd, data)
+  } finally { fs.closeSync(fd) }
+}
+
+function writeOver(fd: number, data: Buffer): void {
+  for (let at = 0; at < data.length;) at += fs.writeSync(fd, data, at, data.length - at, at)
+  fs.ftruncateSync(fd, data.length)
+}
+
+/** Such a mounted file with a new text of any length, made when it is not there. If the write fails, its old
+ * lines stay, but for those the new text does not have: a key that is being removed does not come back. */
+export function overwriteSandboxFile(base: string, rel: string, text: string): void {
+  const file = checkedParent(base, rel, false)
+  const fd = fs.openSync(file, fs.constants.O_RDWR | fs.constants.O_CREAT | NOFOLLOW | NONBLOCK, 0o644)
+  try {
+    if (!fs.fstatSync(fd).isFile()) throw new Error(`Not a file: ${file}`)
+    const was = fs.readFileSync(fd, 'utf8')
+    try { writeOver(fd, Buffer.from(text)) } catch (err) {
+      const lines = new Set(text.split('\n'))
+      // Not longer than it was: its room on the disk is still there
+      try { writeOver(fd, Buffer.from(was.split('\n').filter(l => l && lines.has(l)).map(l => `${l}\n`).join(''))) } catch (again) {
+        console.error(`[ssh-keys] ${file} could not be written, nor put back (${again instanceof Error ? again.message : again}): a removed key may still open the sandbox, and one that should may not`)
+      }
+      throw err
+    }
   } finally { fs.closeSync(fd) }
 }
 

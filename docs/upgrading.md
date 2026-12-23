@@ -1,8 +1,11 @@
 # Upgrading
 
-To this version, in the install directory (for another, change `v0.25.1`; the newest is on the [releases page](https://github.com/csakaszamok/p9m/releases)):
+**One minor version at a time.** From 0.25.x to 0.26.y, then to 0.27.z; within 0.26 to any other 0.26.y; to 1.0 from any 0.x, but not past 1.0. Take the newest patch of each version on the way ([releases](https://github.com/csakaszamok/p9m/releases)), read its section below, and let it start before you go on: `sudo cat data/executor/version.json` names the version once its start is through. From 0.26 on Purgatorium refuses data that is older than that before it changes anything: `docker compose logs | grep FATAL` says which version to install first, and the version you had can simply be started again.
+
+**From 0.25: do [the steps below](#to-0260-the-login-service) instead**, of which these commands are one. To this version, in the install directory (for another, change `v0.25.1`; the newest is on the [releases page](https://github.com/csakaszamok/p9m/releases)):
 
 ```bash
+cp -n docker-compose.yml docker-compose.yml.before   # going back needs the old one; delete an earlier upgrade's .before first
 curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.25.1/docker-compose.yml
 docker compose pull && docker compose up -d
 ```
@@ -13,7 +16,7 @@ If `.env` sets `P9M_VERSION`, change or remove it. Each release's notes are in t
 
 Who is signed in is decided by a new service, `p9m-login`. It alone holds the admin's token and password, the sign-in secrets and the lists of access tokens and SSH keys; the web service, which faces the internet, has none of them any more and always runs without root ([Security](security.md#the-login-service)). Users notice nothing: their tokens, SSH keys and, with a `SESSION_SECRET` in `.env`, their sign-ins go on.
 
-**0.26 is reached from 0.25.x only.** Upgrades go one minor version at a time: from 0.24 or older go to 0.25.1 first, by [its own section](#to-0250-the-web-service-with-fewer-rights), let it start, then come back here.
+**0.26 is reached from 0.25.x only.** From 0.24 go to 0.25.1 first, by [its own section](#to-0250-the-web-service-with-fewer-rights), let it start, then come back here; from an older one [one minor version at a time](#upgrading). 0.25 and older recorded no version, so 0.26 knows them by what 0.25 leaves in `data/executor` at each start: the folders `copies` and `exports`, or the folder's own mode and group. A 0.24 where both folders were made by hand or by the admin scripts is not recognised: do not skip 0.25 there either.
 
 > **Read [Going back to 0.25](#going-back-to-025) before you go back.** Without its command 0.25 starts with no access token and no SSH key, and a token you revoke on 0.25 works again on 0.26.
 
@@ -32,31 +35,40 @@ Who is signed in is decided by a new service, `p9m-login`. It alone holds the ad
     - `FILES_MAX_UPLOAD`: it did nothing either (the limit was `100m`), and counts now.
 2. If you have a `docker-compose.override.yml`, look at what it gives `p9m` for signing in: `extra_hosts`, `dns`, `NODE_EXTRA_CA_CERTS`, `OIDC_*`, `SESSION_SECRET`, `ADMIN_*`. **Move all of that to `p9m-login`**, which signs people in now. Left at `p9m`, signing in with OIDC fails or is off without a word, and the secrets stay in the service that faces the internet. A `SANDBOX_PREFIX` there goes to `.env` ([more](#sandbox_prefix)).
 3. Look whether one of these is yours, and do what it says **before you go on**. On most servers none is:
-    - [an OIDC provider in a container of this host](#an-oidc-provider-on-this-host): without its new network nobody can sign in with it;
+    - [an OIDC provider in a container of this host](#an-oidc-provider-on-this-host): without its new network nobody can sign in with it. Only prepare its lines now, and put them in at step 5: before that every `docker compose` command fails on them;
     - [a runtime of your own](#a-runtime-of-your-own) (a file you added to `runtimes/`): what it does may have to move into its image;
     - [sandboxes of two prefixes](#sandbox_prefix), from before and after `SANDBOX_PREFIX` was changed: those of one have to go;
-    - [containers of your own that Sablier starts and stops](#containers-of-your-own-on-purgatoriums-sablier): they need another one.
+    - [containers of your own that Sablier starts and stops](#containers-of-your-own-on-purgatoriums-sablier): they need another one;
+    - a sandbox's folder you copied by hand inside `opt/sandboxes`: move the copy out. Purgatorium takes it for a sandbox, refuses all outgoing traffic of the original and closes its short app names. `check-host.sh` names it.
 4. Run this release's `check-host.sh`, which knows what 0.26 does not start with. Before the upgrade it also names `docker-compose.yml` as insecure: step 5 mends that.
 
     ```bash
     curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.25.1/check-host.sh
-    bash check-host.sh
+    sudo bash check-host.sh   # without root it cannot see which version the data is from
     ```
 
-5. **Replace `docker-compose.yml`** with this release's (the download at the top of this page), then `docker compose pull && docker compose up -d`.
-6. Run `bash check-host.sh` once more: what it still names is open.
+5. **Replace `docker-compose.yml`** with this release's and start it: the commands at the top of this page, which keep a copy of the old file. What you prepared for an OIDC provider goes in after the download, before `docker compose pull`.
+6. Run `sudo bash check-host.sh` once more: what it still names is open.
 7. Once it runs, look through what else is new for you: [sysbox 0.7.2](#sysbox-072), [RSA keys under 2048 bits](#rsa-keys-under-2048-bits), [three sandbox names](#sandboxes-named-internal-registry-cache-or-registry-cache-ghcr) and [owners with a `$` in their address](#owners-with-a-in-their-address).
 
-**If `docker compose up -d` fails**, Purgatorium does not start, and nothing in `data/` is changed (but see `SANDBOX_PREFIX` below). Running sandboxes run on meanwhile, but their apps do not answer, no sandbox wakes, and there is no web UI, no API, no registry and no SSH or TCP address. Look for the reason, mend it, and run `docker compose up -d` again:
+**If `docker compose up -d` fails**, Purgatorium does not start, and what a `FATAL` line refuses is refused before anything in `data/` is changed (but see `TOKEN` below). Running sandboxes run on meanwhile, but their apps do not answer, no sandbox wakes, and there is no web UI, no API, no registry and no SSH or TCP address. Look for the reason, mend it, and run `docker compose up -d` again:
 
 ```bash
 docker compose logs | grep FATAL
 docker compose logs p9m-login-data
 ```
 
+- **`data/ is from a Purgatorium before 0.25.0`:** put back the `docker-compose.yml` of the version you had (and `P9M_VERSION`, if `.env` set it), and go up to 0.25 first. If you kept no copy, `docker image ls ghcr.io/csakaszamok/p9m` lists the versions that were here; with yours in place of `<version>` (three numbers, such as `0.24.2`):
+
+    ```bash
+    curl -fsSL -o docker-compose.yml https://raw.githubusercontent.com/csakaszamok/p9m/v<version>/docker-compose.yml
+    docker compose up -d --remove-orphans
+    ```
+
+    If 0.25 did run here, an empty folder got lost, for example when `data/` was moved: `sudo mkdir -p data/executor/copies data/executor/exports`, then `docker compose up -d`.
 - **A `WEB_USER=0:0` line, or the old `docker-compose.yml` with the new version:** the first command says so. Do steps 1 and 5.
 - **`TOKEN is not possible any more`:** `p9m` does not start, because an override file of yours sets `TOKEN` on it. That gate is gone; signing in and access tokens protect Purgatorium. Remove the line. The lists of tokens and SSH keys have moved by then, which does no harm.
-- **`SANDBOX_PREFIX is ...`, or `cannot begin a sandbox's name`:** `p9m-executor` does not start, and `p9m` waits for it. The log names the sandboxes. Do step 1; with sandboxes of two prefixes see [`SANDBOX_PREFIX`](#sandbox_prefix). The lists of tokens and SSH keys have moved by then, which does no harm; to go back to 0.25 instead, follow [Going back](#going-back-to-025).
+- **`SANDBOX_PREFIX is ...`, or `cannot begin a sandbox's name`:** the first command names the sandboxes. Do step 1; with sandboxes of two prefixes see [`SANDBOX_PREFIX`](#sandbox_prefix).
 - **`Cannot find module` (`ERR_MODULE_NOT_FOUND`):** the new `docker-compose.yml` with an older version in `P9M_VERSION`, such as `0.25`. Do step 1.
 - **A list that cannot be read:** the second command names the file.
 - **`data/login cannot be used by 10002:10002`:** `data/` is on a file system where root cannot give a folder to another user, such as an NFS export with `root_squash`. Put `data/` on a disk of this server, or export it with `no_root_squash`. `data/login cannot be made ready for p9m-login: no room on its disk` is only a full disk or quota: make room.
@@ -73,7 +85,7 @@ What changes:
 
 #### An OIDC provider on this host
 
-`p9m-login` asks the provider, and it is on a network of its own, `login-net`. If `OIDC_ISSUER` names a container of this host, put it on this network too, in `docker-compose.override.yml`, together with step 5 (0.25's `docker-compose.yml` does not have the network):
+`p9m-login` asks the provider, and it is on a network of its own, `login-net`. If `OIDC_ISSUER` names a container of this host, put it on this network too, in `docker-compose.override.yml`, at step 5 and not before (0.25's `docker-compose.yml` does not have the network):
 
 ```yaml
 services:
@@ -96,7 +108,7 @@ Only on Docker Desktop for Windows, where sandboxes run on `qemu`; other sandbox
 
 #### `SANDBOX_PREFIX`
 
-Only if you ever set it, in `.env` or in an override file. It is what a sandbox's name begins with, `p9m` when not set. `docker-compose.yml` now passes it on from `.env`; before, a line there did nothing. If you set it in an override file, move it to `.env`: `docker-filter` must have the same one, or it refuses everything Purgatorium asks Docker for your sandboxes (its log then names them). A sandbox is known by it alone, so `p9m-executor` does not start while `opt/sandboxes` holds a sandbox with another prefix: its log (`docker compose logs p9m-executor`) names them. Set `SANDBOX_PREFIX` to what their names begin with (remove the line for `p9m-...`), then `docker compose up -d`. `bash check-host.sh` says before the upgrade whether the two go together. With sandboxes of two prefixes, delete those of one of them (that [archives](archive.md) them) in the release you have, before you upgrade.
+Only if you ever set it, in `.env` or in an override file. It is what a sandbox's name begins with, `p9m` when not set. `docker-compose.yml` now passes it on from `.env`; before, a line there did nothing. If you set it in an override file, move it to `.env`: `docker-filter` must have the same one, or it refuses everything Purgatorium asks Docker for your sandboxes (its log then names them). A sandbox is known by it alone, so Purgatorium does not start while `opt/sandboxes` holds a sandbox with another prefix: `docker compose logs | grep FATAL` names them. A folder you copied there by hand is no sandbox: move it out of `opt/sandboxes`. Set `SANDBOX_PREFIX` to what their names begin with (remove the line for `p9m-...`), then `docker compose up -d`. `sudo bash check-host.sh` says before the upgrade whether the two go together. With sandboxes of two prefixes, delete those of one of them (that [archives](archive.md) them) in the release you have, before you upgrade.
 
 #### Sandboxes named `internal`, `registry-cache` or `registry-cache-ghcr`
 
@@ -153,6 +165,8 @@ No others are touched. Releases before this one could take a sandbox of `a$b@exa
 **While 0.25 runs, its web service, which faces the internet, can read and write `data/login`.** What is written there counts again on 0.26, without any command. So stay on 0.25 no longer than you have to, and once you are on 0.26 again look through the Access tokens page for tokens nobody knows, and have users look through their SSH keys.
 
 **Before you go forward again, remove the `WEB_USER` line.** A session somebody signs out on 0.25 is noted nowhere: a copy of its cookie works on 0.26 until it runs out.
+
+**From 0.25 go to 0.26 again before 0.27.** 0.25 records no version, so 0.27 would take the data for 0.26's and not refuse it.
 
 **Forward again, 0.26 goes on with its own lists**, not with what changed on 0.25: a token revoked there works again, one made there does not, and SSH keys likewise. `docker compose logs p9m-login-data` warns of it at each start. To take the lists of 0.25 over:
 

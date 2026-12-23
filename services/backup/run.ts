@@ -15,6 +15,7 @@ import { QUIET_WAIT_MS, QuietTimeoutError, waitQuiet } from './quiet'
 import { writeSandboxFileAtomic } from '../sandboxFs'
 import { listSandboxDirs, ownerOfCompose, sandboxDir } from '../sandboxPaths'
 import { sleepSettingsOf } from '../sleepSettings'
+import { p9mVersion } from '../version'
 import { backupConfig, type BackupConfig } from './config'
 import { GRACE_MS, orAbort, within } from './limit'
 import { restic, type Restic } from './restic'
@@ -198,7 +199,7 @@ function writeManifest(name: string, box: Box, state: BackupState): void {
     format: 1, source: name, owner: box.owner, runtime: box.runtime, template: box.template, image: compose?.services?.sandbox?.image ?? null,
     limits: limitsOf(name), idle_timeout: sleep.idle_timeout ?? null, deep_sleep_after: sleep.deep_sleep_after ?? null,
     copied_at: new Date().toISOString(), secrets_excluded: true, volumes: box.volumes.map(v => v.slice(name.length + 1)),
-    backupId: state.backupId, schedule: state.schedule,
+    backupId: state.backupId, schedule: state.schedule, p9m_version: p9mVersion(),
   }, null, 2), 0o600)
 }
 

@@ -267,6 +267,8 @@ upgrade() {
   [ "$(me_with "$old_cookie")" = 200 ] || fail "$OLD_TAG: its session does not work"
   for f in access-tokens.json ssh-keys.json; do sudo test -s "data/$f" || fail "$OLD_TAG keeps no data/$f"; done
   old stop p9m p9m-executor >/dev/null 2>&1 || fail "docker compose stop"
+  # As on a server that never had this release: 0.25.0 records no version, and is known without
+  sudo rm -f data/executor/version.json
 
   # A list that cannot be read: no start, and the other one stays where it is too
   sudo cp -p data/ssh-keys.json data/.ssh-keys-right.json
@@ -286,6 +288,9 @@ upgrade() {
   for f in access-tokens.json ssh-keys.json; do ! sudo test -e "data/$f" && sudo test -s "data/$f.moved" && sudo test -s "data/login/$f" || fail "data/$f was not moved"; done
   log=$(docker compose logs --no-color --no-log-prefix --since "$since" p9m-login-data 2>/dev/null)
   grep -q 'moved into .*access-tokens.json.*ssh-keys.json' <<<"$log" || fail "p9m-login-data does not say that it moved the lists: $(tail -5 <<<"$log")"
+  # Written once the start's migrations are through
+  for _ in $(seq 1 60); do sudo test -s data/executor/version.json && break; sleep 2; done
+  [ "$(sudo jq -r .version data/executor/version.json)" = "$(jq -r .version package.json)" ] || fail "after the upgrade data/executor/version.json does not name this release's version"
   pass "the upgrade from $OLD_TAG: its token, SSH key and session work, the lists are moved, and the log says so"
 }
 there_and_back() {
