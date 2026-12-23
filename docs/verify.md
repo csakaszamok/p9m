@@ -37,6 +37,8 @@ The other images:
 | `p9m-claude-code-minimal`, `p9m-claude-code-ecc` | the weekly workflow: `--certificate-identity https://github.com/csakaszamok/p9m/.github/workflows/claude-code-images.yml@refs/heads/main` |
 | `p9m-codex` | its own weekly workflow: `--certificate-identity https://github.com/csakaszamok/p9m/.github/workflows/codex-image.yml@refs/heads/main`. Its provenance describes the last step only, which signs the image that the same run built and tested before |
 
+**The Claude Code templates take the newest build.** `claude-code-minimal` and `claude-code-ecc` start `:latest` of our images, on purpose: they are built weekly, and a fresh Claude Code is their point. So a new sandbox may run a newer build than the last one did. To stay with one, copy the template's folder under a new name ([Adding a template](runtimes-templates.md#adding-a-template)) and put a build's digest into its `compose.yaml`, after checking it as above: `image: ghcr.io/csakaszamok/p9m-claude-code-minimal:cc-<Claude Code version>@sha256:<digest>`. `docker buildx imagetools inspect <image>:cc-<version>` prints the digest. Every other image in the shipped templates is named by its digest already, and gets newer with a release of Purgatorium.
+
 The copies of other projects' images under `ghcr.io/csakaszamok` (`alpine`, `node`, `registry`...) are not signed here: they have the digest of the original, and its makers' signature, if any, is with the original.
 
 ## The files

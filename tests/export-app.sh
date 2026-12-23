@@ -50,7 +50,8 @@ services:
       p9m.access: public
       mine: kept
   prep:
-    image: alpine
+    # By its digest, as the templates have theirs: docker load gives it none
+    image: ghcr.io/csakaszamok/alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
     command: ["true"]
 volumes:
   data:

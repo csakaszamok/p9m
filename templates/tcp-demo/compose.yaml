@@ -4,7 +4,7 @@
 # into *PASSWORD* variables, so Starter stack… masks it.
 services:
   db:
-    image: postgres:16-alpine
+    image: postgres:16.16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     container_name: db
     environment:
       POSTGRES_PASSWORD: ${demo_password}
@@ -44,7 +44,7 @@ services:
       p9m.connect.user: postgres
 
   redis:
-    image: redis:7-alpine
+    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     container_name: redis
     environment:
       REDIS_PASSWORD: ${demo_password}
@@ -59,7 +59,7 @@ services:
       p9m.tcp: "true"
 
   ssh:
-    image: lscr.io/linuxserver/openssh-server:latest
+    image: lscr.io/linuxserver/openssh-server:version-10.3_p1-r2@sha256:a4fbc36e47f31ff1c2283d010e71f8b6579e546b4cba90dde14610eeb710dc05
     container_name: ssh
     environment:
       PUID: "1000"
@@ -76,7 +76,7 @@ services:
       p9m.connect.user: demo
 
   pgweb:
-    image: sosedoff/pgweb:latest
+    image: sosedoff/pgweb:0.17.0@sha256:a5256d416e2e8b92d69a4459058e3eca33a9f075d8325491644411d0bc3bd70b
     container_name: pgweb
     environment:
       DB_PASSWORD: ${demo_password}

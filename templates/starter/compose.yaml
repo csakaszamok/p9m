@@ -1,6 +1,6 @@
 services:
   http-echo:
-    image: hashicorp/http-echo:latest
+    image: hashicorp/http-echo:1.0.0@sha256:fcb75f691c8b0414d670ae570240cbf95502cc18a9ba57e982ecac589760a186
     container_name: http-echo
     command:
       - "-text=hello ${name}"

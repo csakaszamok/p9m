@@ -27,7 +27,7 @@ It checks the files, loads the images and the data, and starts the app. It stops
 
 `compose.yaml` is made from what the containers ran, without Purgatorium's labels. If you have the project's own compose file, it is the better one to keep.
 
-- It has no `build:` sections: it runs the images in the export.
+- It has no `build:` sections: it runs the images in the export. One that was named by its digest is there under a tag, `<tag>-<start of the digest>`, which the sandbox's Docker gets too.
 - The settings in `env/` are the source's: check them, they may point at the sandbox's addresses or send mail.
 - One replica per service, and no fixed addresses on networks. The export says so when it drops these.
 - The images are for the processor they were built on: from an `amd64` server they need emulation on an `arm64` machine, or do not run. `restore.sh` warns about it.
