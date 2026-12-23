@@ -12,12 +12,11 @@ COPY package.json package-lock.json ./p9m/
 COPY scripts/image-deps.mjs ./p9m/
 # Exactly what package-lock.json says, in a folder of its own: `npm ci` empties the node_modules it installs into, and
 # /app/node_modules holds the base image's programs. image-deps.mjs links ours into it.
-# The build tools only while npm may compile, and npm itself after it: Purgatorium runs neither, and npm's
-# own dependencies (tar, cross-spawn...) were a good part of the image's security findings
-RUN apk add --no-cache --virtual .build-deps python3 make g++ \
- && (cd p9m && npm ci --omit=dev --no-audit --no-fund) \
+# No package's install script runs: the lockfile's need none (ssh2 and cpu-features only try to compile a faster part), so no
+# compiler either. npm itself goes after it: Purgatorium does not run it, and its own dependencies (tar, cross-spawn...)
+# were a good part of the image's security findings
+RUN (cd p9m && npm ci --omit=dev --ignore-scripts --no-audit --no-fund) \
  && node p9m/image-deps.mjs /app \
- && apk del .build-deps \
  && npm cache clean --force \
  && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx /usr/local/lib/node_modules/corepack /usr/local/bin/corepack
 # The web service's user (services/webUser.ts) and the login service's (services/login/data.ts): names for their ids

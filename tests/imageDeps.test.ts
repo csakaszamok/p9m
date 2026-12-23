@@ -56,7 +56,7 @@ describe('the Dockerfile', () => {
   const dockerfile = fs.readFileSync('Dockerfile', 'utf8')
   it('installs from package-lock.json only', () => {
     expect(dockerfile).toMatch(/^COPY package\.json package-lock\.json \.\/p9m\/\r?$/m)
-    expect(dockerfile).toMatch(/npm ci --omit=dev /)
+    expect(dockerfile).toMatch(/npm ci --omit=dev --ignore-scripts /)
     expect(dockerfile).not.toMatch(/^[^#]*npm (install|i|add) /m)
   })
   it('names the base image by its digest', () => {
