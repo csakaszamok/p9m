@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import { identityOf, NOBODY, writtenIdentity } from './sandboxIdentity'
+import { identityOf, NOBODY, writtenIdentity, type Identity } from './sandboxIdentity'
 
 /**
  * Where a sandbox's files live: opt/sandboxes/<owner>/<name>/ (in the container /opt/sandboxes/…), archives under
@@ -20,8 +20,6 @@ export function ownerDirName(owner: string): string {
   return s === '' || s === '.' || s === '..' ? '_' : s
 }
 
-/** Whose sandbox a compose file is of, admin's when it does not say */
-export const ownerOfCompose = (text: string): string => identityOf(text).owner
 /**
  * An owner kept outside a compose file (the list of deleted sandboxes, a backup's manifest and tags) by a release before
  * 0.26, which may have written each $ as $$: whether it is a$$b's or a$b's cannot be told.
@@ -64,7 +62,7 @@ function ownerOfDir(dir: string): string | null {
   if (o === undefined) {
     let text: string
     try { text = fs.readFileSync(`${dir}/docker-compose.yml`, 'utf8') } catch { return 'admin' }
-    o = ownerOfCompose(text)
+    o = identityOf(text).owner
     if (pool && o === NOBODY) return null
     // One being written just now may be read empty: a given one is not the admin's from then on
     if (pool && writtenIdentity(text).owner === null) return o
@@ -128,6 +126,15 @@ export function ownerOfSandbox(name: string): string | null {
 export function isNobodys(name: string): boolean {
   const dir = sandboxDir(name)
   return dir !== null && ownerOfDir(dir) === null
+}
+
+/** Whose it is and since when, from its compose file as it is now; null: nobody's, not there, or the file does not say. */
+export function sandboxIdentity(name: string): Identity | null {
+  if (ownerOfSandbox(name) === null) return null
+  try {
+    const text = fs.readFileSync(`${sandboxDir(name)}/docker-compose.yml`, 'utf8')
+    return writtenIdentity(text).owner === null ? null : identityOf(text)
+  } catch { return null }
 }
 
 /** The directory holding the sandbox's directory; for an unknown sandbox opt/sandboxes (its paths then do not exist). */

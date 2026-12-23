@@ -4,7 +4,8 @@ import { writeFileDurable } from '../atomicWrite'
 import { executorFile } from '../dataPaths'
 import { overwriteSandboxFile, readSandboxFileIfAny, shortenSandboxFile, writeSandboxFile } from '../sandboxFs'
 import { listSandboxDirs, sandboxParent } from '../sandboxPaths'
-import { hasGeneratedKey, keyFile, sandboxHasSsh, whichSandbox } from '../sandboxSsh'
+import { writtenIdentity } from '../sandboxIdentity'
+import { hasGeneratedKey, keyFile, sandboxHasSsh } from '../sandboxSsh'
 import { generateSshKeyPair } from '../sshKeygen'
 import { isShortRsa, keyForLog, parsePublicKey } from '../sshKeyFormat'
 
@@ -76,6 +77,10 @@ export function rewriteDollarOwners(): void {
   const done = executorFile('dollar-owners.json')
   const why = (err: unknown) => err instanceof Error ? err.message : String(err)
   const note = (left: string[]) => writeFileDurable(done, JSON.stringify({ left }))
+  // As the file has it: there a $ is $$
+  const dollars = (name: string, usersDir: string) => {
+    try { return !!writtenIdentity(fs.readFileSync(path.join(usersDir, name, 'docker-compose.yml'), 'utf8')).owner?.includes('$$') } catch { return false }
+  }
   let left: string[] | null = null // null: never done
   try {
     const was = (JSON.parse(fs.readFileSync(done, 'utf8')) as { left?: unknown } | null)?.left
@@ -88,7 +93,7 @@ export function rewriteDollarOwners(): void {
     }
   }
   const todo = left?.length === 0 ? [] : listSandboxDirs().map(({ name, dir }) => ({ name, usersDir: path.dirname(dir) }))
-    .filter(({ name, usersDir }) => (!left || left.includes(name)) && whichSandbox(name, usersDir)?.owner.includes('$$') && sandboxHasSsh(name, usersDir))
+    .filter(({ name, usersDir }) => (!left || left.includes(name)) && dollars(name, usersDir) && sandboxHasSsh(name, usersDir))
   const failed: string[] = []
   for (const [i, { name, usersDir }] of todo.entries()) {
     const others = [...failed, ...todo.slice(i + 1).map(t => t.name)]

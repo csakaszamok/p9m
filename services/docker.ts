@@ -12,8 +12,8 @@ import { lineSplitter } from './logLines'
 import type { DockerStats, ProjectContainer, SandboxMeta, SandboxState, ShellHandle } from './executor/types'
 import { keptContainerList } from './containerList'
 import { ownFileWords } from './mountRefusal'
-import { NOBODY } from './sandboxIdentity'
-import { isNobodys, sandboxDir } from './sandboxPaths'
+import { identityOfLabels, NOBODY } from './sandboxIdentity'
+import { isNobodys, ownerOfSandbox, sandboxDir, sandboxIdentity } from './sandboxPaths'
 
 export type { DockerStats, ProjectContainer, SandboxMeta, SandboxState }
 
@@ -136,6 +136,7 @@ function cachedStartError(c: { Id: string; Status: string }): Promise<string | u
  * with ~160), and nearly every request, the usage sampler and Traefik's refresh asked for one: the list is shared for
  * LIST_KEEP_MS (services/containerList.ts), by the calls made meanwhile too. Every executor operation that changes something forgets it before
  * and after (services/executor/inProcess.ts); `fresh` asks Docker anyway. Each caller gets its own copy.
+ * Whose each is and since when is in its folder: Docker's label of one made for the pool names nobody, for life.
  * Those that are nobody's (the pool's) are left out but with `nobodys`, for a caller that asks which names are taken.
  */
 
@@ -143,7 +144,13 @@ export async function listManagedContainers(opts: { fresh?: boolean; nobodys?: b
   if (opts.fresh) keptContainerList.forget()
   // Asked now, not when the list was made: one may have been given since. One made for the pool whose folder is gone is nobody's
   const nobodys = (m: SandboxMeta) => isNobodys(m.name) || (m.owner === NOBODY && sandboxDir(m.name) === null)
-  return (await keptContainerList()).filter(m => opts.nobodys || !nobodys(m)).map(m => ({ ...m }))
+  return (await keptContainerList()).flatMap(m => {
+    if (nobodys(m)) return opts.nobodys ? [{ ...m, owner: NOBODY }] : []
+    const id = sandboxIdentity(m.name)
+    // A given one whose file cannot be read is the admin's, as everywhere
+    const owner = id?.owner ?? (m.owner === NOBODY ? ownerOfSandbox(m.name) ?? 'admin' : m.owner)
+    return [{ ...m, owner, created_at: id?.createdAt || m.created_at }]
+  })
 }
 
 /** Asks Docker: use listManagedContainers. */
@@ -160,16 +167,17 @@ export async function listManagedContainersAfresh(): Promise<SandboxMeta[]> {
   const stopped = new Set(containers.filter(c => c.State !== 'running').map(c => c.Id))
   for (const id of startErrors.keys()) if (!stopped.has(id)) startErrors.delete(id)
   return Promise.all(containers.map(async c => {
+    const id = identityOfLabels(c.Labels)
     const meta: SandboxMeta = {
       name: readLabel(c.Labels, 'name') ?? c.Names[0].replace(/^\//, ''),
       template: readLabel(c.Labels, 'template') ?? '',
       runtime: readLabel(c.Labels, 'runtime') ?? '',
       compose: readLabel(c.Labels, 'compose') === 'edited' ? 'edited' : 'template',
       ssh: readLabel(c.Labels, 'ssh') === 'true',
-      owner: readLabel(c.Labels, 'owner') ?? 'admin',
+      owner: id.owner,
       status: c.State,
       container_id: c.Id,
-      created_at: readLabel(c.Labels, 'created_at') ?? '',
+      created_at: id.createdAt,
       ...metaCapabilities(c.Labels),
     }
     // An asleep sandbox and one that cannot start look the same in the list: tell them apart

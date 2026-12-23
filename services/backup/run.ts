@@ -13,7 +13,8 @@ import { sandboxStates } from '../executor/list'
 import { sandboxOps } from '../executor/sandboxOps'
 import { QUIET_WAIT_MS, QuietTimeoutError, waitQuiet } from './quiet'
 import { writeSandboxFileAtomic } from '../sandboxFs'
-import { listSandboxDirs, ownerOfCompose, sandboxDir } from '../sandboxPaths'
+import { identityOf } from '../sandboxIdentity'
+import { listSandboxDirs, sandboxDir } from '../sandboxPaths'
 import { sleepSettingsOf } from '../sleepSettings'
 import { p9mVersion } from '../version'
 import { backupConfig, type BackupConfig } from './config'
@@ -524,5 +525,5 @@ async function cleanUp(r: Pick<Restic, 'cleanUp'>): Promise<void> {
 }
 
 function ownerOf(name: string): string {
-  try { return ownerOfCompose(fs.readFileSync(`${sandboxDir(name)}/docker-compose.yml`, 'utf8')) } catch { return 'admin' }
+  try { return identityOf(fs.readFileSync(`${sandboxDir(name)}/docker-compose.yml`, 'utf8')).owner } catch { return 'admin' }
 }

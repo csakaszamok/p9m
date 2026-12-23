@@ -31,7 +31,8 @@ import { resourceDefaults, memoryForCompose } from '../resources'
 import { rawNameOf, sandboxName } from '../naming'
 import { sessionDurationOf, cappedSleepDefault } from '../sleepSettings'
 import { listManagedContainers, resolveHostSandboxesDir, execRun, type SandboxMeta } from '../docker'
-import { isNobodys, sandboxDir, sandboxParent, newSandboxDir, archiveRoot, ownerDirName, ownerOfCompose, sandboxesDir, forgetSandboxDir, sandboxesMounted, SANDBOX_NAME } from '../sandboxPaths'
+import { identityOf } from '../sandboxIdentity'
+import { isNobodys, sandboxDir, sandboxParent, newSandboxDir, archiveRoot, ownerDirName, sandboxesDir, forgetSandboxDir, sandboxesMounted, SANDBOX_NAME } from '../sandboxPaths'
 import { keepLastPrune, recreateIfSleepPruneChanged } from '../sleepPrune'
 import { composeUp, composeStop, composeStart, composeDown, composeUpInner, startUnderWay } from '../compose'
 import { concurrency } from '../concurrency'
@@ -600,7 +601,7 @@ export const sandboxOps = {
       const composePath = `${dirOf(name)}/docker-compose.yml`
       // Locked, and it does not run: it stays so. A settings change takes its container away for a moment: wait for that
       if (lockOf(name)) return { result: startUnderWay(composePath) ? 'in_progress' : 'locked' }
-      const owner = live?.owner ?? ownerOfCompose(fs.readFileSync(composePath, 'utf8'))
+      const owner = live?.owner ?? identityOf(fs.readFileSync(composePath, 'utf8')).owner
       const { reserveWake } = await import('../quota')
       const reserved = await reserveWake(owner, name, live ? live.status : 'deep_sleep')
       if (!reserved.ok) return { result: 'limit', refusal: reserved.refusal }
@@ -696,7 +697,7 @@ async function inPhases(name: string, remove: () => Promise<string>): Promise<st
   let result: string
   // Read before its folder goes; not ownerOfSandbox, which says admin when it cannot read it
   let owner: string | null = null
-  try { owner = ownerOfCompose(fs.readFileSync(`${sandboxDir(name)}/docker-compose.yml`, 'utf8')) } catch { /* not known */ }
+  try { owner = identityOf(fs.readFileSync(`${sandboxDir(name)}/docker-compose.yml`, 'utf8')).owner } catch { /* not known */ }
   // Its folder is gone: no token to push is given for it from now on. The name stays its owner's
   const gone = () => { const raw = rawNameOf(name); if (raw) nameRemoved(raw, owner); removalGone(id) }
   try { result = await remove() } catch (err) {
@@ -736,7 +737,7 @@ async function archive(name: string): Promise<string> {
 
   const archivedAt = new Date()
   let owner = meta?.owner
-  if (!owner) { try { owner = ownerOfCompose(fs.readFileSync(composePath, 'utf8')) } catch { owner = 'admin' } }
+  if (!owner) { try { owner = identityOf(fs.readFileSync(composePath, 'utf8')).owner } catch { owner = 'admin' } }
   const dest = `${archiveRoot(owner)}/${name}-${archivedAt.toISOString().replace(/[:.]/g, '-')}`
   const volumes = await volumesToSave(name, undefined, { toDelete: true })
   if (!saidLost(dir)) await assertSystemShown(name, volumes)

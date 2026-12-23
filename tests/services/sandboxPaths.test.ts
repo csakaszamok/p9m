@@ -3,7 +3,8 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { createdCompose, rewritten } from '../helpers/createdCompose'
-import { ownerDirName, ownerOfCompose, listSandboxDirs, entriesIn, sandboxDir, sandboxParent, newSandboxDir, archiveRoot, forgetSandboxDir } from '../../services/sandboxPaths'
+import { identityOf } from '../../services/sandboxIdentity'
+import { ownerDirName, listSandboxDirs, entriesIn, sandboxDir, sandboxParent, newSandboxDir, archiveRoot, forgetSandboxDir } from '../../services/sandboxPaths'
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-sp-')).replace(/\\/g, '/')
 const put = (dir: string, owner?: string) => {
@@ -28,17 +29,17 @@ describe('ownerDirName', () => {
   })
 })
 
-describe('ownerOfCompose', () => {
+describe('the owner in a compose file', () => {
   it('reads the p9m.owner label only, admin without one', () => {
-    expect(ownerOfCompose('      p9m.owner: "a@b.c"\n')).toBe('a@b.c')
-    expect(ownerOfCompose('      p9m.owner: bob\n')).toBe('bob')
-    expect(ownerOfCompose('      leander.owner: bob\n')).toBe('admin')
-    expect(ownerOfCompose('services: {}')).toBe('admin')
+    expect(identityOf('      p9m.owner: "a@b.c"\n').owner).toBe('a@b.c')
+    expect(identityOf('      p9m.owner: bob\n').owner).toBe('bob')
+    expect(identityOf('      leander.owner: bob\n').owner).toBe('admin')
+    expect(identityOf('services: {}').owner).toBe('admin')
   })
   it('a $, which the create writes as $$, is one again: an$n and an$$n are two people', () => {
     for (const owner of ['an$n@x.test', 'an$$n@x.test', 'an$$$n@x.test']) {
       const text = createdCompose('p9m-shop', owner, '2026-12-22T10:00:00.000Z')
-      for (const t of [text, rewritten(text)]) expect(ownerOfCompose(t)).toBe(owner)
+      for (const t of [text, rewritten(text)]) expect(identityOf(t).owner).toBe(owner)
     }
   })
 })
@@ -76,8 +77,8 @@ describe('entriesIn', () => {
 
 describe('review fixes', () => {
   it("reads an owner label with an apostrophe or quotes (JSON-quoted as written at create)", () => {
-    expect(ownerOfCompose(`      p9m.owner: ${JSON.stringify("o'brien@x.com")}\n`)).toBe("o'brien@x.com")
-    expect(ownerOfCompose(`      p9m.owner: ${JSON.stringify('a"b@x')}\n`)).toBe('a"b@x')
-    expect(ownerOfCompose("      p9m.owner: 'it''s@x'\n")).toBe("it's@x")
+    expect(identityOf(`      p9m.owner: ${JSON.stringify("o'brien@x.com")}\n`).owner).toBe("o'brien@x.com")
+    expect(identityOf(`      p9m.owner: ${JSON.stringify('a"b@x')}\n`).owner).toBe('a"b@x')
+    expect(identityOf("      p9m.owner: 'it''s@x'\n").owner).toBe("it's@x")
   })
 })

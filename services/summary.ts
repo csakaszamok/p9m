@@ -1,7 +1,8 @@
 import fs from 'fs'
 import { isAdminOwner } from './allowlist'
 import { quotaLimit, serverLimit, runningLimit } from './quota'
-import { archiveDir, ownerOfCompose } from './sandboxPaths'
+import { identityOf } from './sandboxIdentity'
+import { archiveDir } from './sandboxPaths'
 import type { Capacity } from './capacity'
 import type { Principal } from './principal'
 
@@ -128,7 +129,7 @@ export async function archivedOwners(dir = archiveDir()): Promise<string[]> {
       const m = JSON.parse(fs.readFileSync(`${entry}/manifest.json`, 'utf8')) as { owner?: unknown }
       if (typeof m.owner === 'string' && m.owner) return m.owner
     } catch { /* unreadable manifest: the label */ }
-    try { return ownerOfCompose(fs.readFileSync(`${entry}/config/docker-compose.yml`, 'utf8')) } catch { return 'admin' }
+    try { return identityOf(fs.readFileSync(`${entry}/config/docker-compose.yml`, 'utf8')).owner } catch { return 'admin' }
   }
   for (const n of names) {
     const flat = ownerOf(`${dir}/${n}`)

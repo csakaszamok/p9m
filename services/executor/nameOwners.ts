@@ -5,7 +5,8 @@ import { writeFileDurable } from '../atomicWrite'
 import { deletedSandboxes } from '../backup/state'
 import { rawNameOf, sandboxName } from '../naming'
 import { isRemoving } from '../removing'
-import { archiveDir, isNobodys, listSandboxDirs, ownerOfCompose, sandboxDir, unsureOwner } from '../sandboxPaths'
+import { identityOf } from '../sandboxIdentity'
+import { archiveDir, isNobodys, listSandboxDirs, sandboxDir, unsureOwner } from '../sandboxPaths'
 import { creatingDone, isCreating, markCreating } from './busy'
 import { executorFile } from './data'
 import { ExecutorError } from './errors'
@@ -54,7 +55,7 @@ function live(): Map<string, string | null> {
     const raw = rawNameOf(name)
     if (!raw) continue
     let owner: string | null = null
-    try { owner = ownerOfCompose(fs.readFileSync(`${dir}/docker-compose.yml`, 'utf8')) } catch { /* not known */ }
+    try { owner = identityOf(fs.readFileSync(`${dir}/docker-compose.yml`, 'utf8')).owner } catch { /* not known */ }
     out.set(raw, owner)
   }
   return out
