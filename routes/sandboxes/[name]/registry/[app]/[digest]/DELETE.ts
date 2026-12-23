@@ -10,7 +10,7 @@ import { addAuditDetail } from '../../../../../../services/audit/context'
 export const openapi = {
   mcp: { name: 'delete_sandbox_image_version' },
   summary: "Delete a version of one of the sandbox's images from the p9m registry",
-  description: 'The app name is URL-encoded when it has slashes (team%2Fapi for <sandbox>/team/api). An index takes its platform manifests with it; the space comes back at the weekly garbage collection.',
+  description: 'The app name is URL-encoded when it has slashes (team%2Fapi for <sandbox>/team/api). An index takes its platform manifests with it; its layers go, and the space comes back, at the weekly garbage collection: until then a Docker that has pulled or pushed it before can still pull it by its digest.',
   tags: ['sandboxes'],
   security: [{ bearerAuth: [] }],
   responses: { 200: { description: '{ deleted }' }, 404: { description: 'No such sandbox or version' }, 502: { description: 'The registry refused' } },

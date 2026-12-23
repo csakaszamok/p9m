@@ -226,9 +226,18 @@ code=$(with "$scoped" DELETE "/sandboxes/p9m-$OTHER/registry/app/$others"); [ "$
 code=$(with "$scoped" DELETE "/sandboxes/p9m-$ONE/registry/app/$second"); [ "$code" = 200 ] || fail "deleting a version through the API: $code $(said)"
 [ "$(jq -r .deleted "$work/body")" = "$second" ] || fail "the API deleted something else: $(said)"
 # gone <reference>
-gone() { forget "$1"; if as token pull "$REG/$1"; then fail "$1 can still be pulled"; fi; grep -qiE 'not found|manifest unknown' "$work/out" || fail "pulling the deleted $1 fails for another reason: $(out)"; }
+gone() { forget "$1"; if as token pull "$REG/$1"; then fail "$1 can still be pulled"; fi; grep -qiE 'not found|manifest unknown|unknown blob|blob unknown' "$work/out" || fail "pulling the deleted $1 fails for another reason: $(out)"; }
+# manifest <digest>: the registry's status for that version of $ONE/app
+manifest() {
+  local t
+  t=$(curl -s -m 30 -G -u "p9m:$scoped" --data-urlencode "service=registry.$HOST_DOMAIN" --data-urlencode "scope=repository:$ONE/app:pull" "$P9M_API/v2/auth" | jq -r .token)
+  curl -sk -m 30 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $t" -H 'Accept: application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.manifest.v1+json' "https://$REG/v2/$ONE/app/manifests/$1" || true
+}
 gone "$ONE/app:2"
-gone "$ONE/app@$second"
+# By its digest the registry itself is asked, not by a docker pull: this host's Docker keeps the manifests it has seen, and
+# with one it needs only the layers, which the registry has until the garbage collection
+[ "$(manifest "$first")" = 200 ] || fail "the registry does not give the version that stays: $(manifest "$first")"
+code=$(manifest "$second"); [ "$code" = 404 ] || fail "the registry still gives the deleted version by its digest: $code"
 [ "$(state "$ONE" "$ONE/app" "$second")" = "not known" ] || fail "the deleted version is still in the list: $(said)"
 pull token "$ONE/app:1" "$first" "the token, of another version of the same image"
 pull other "$OTHER/app:1" "$others" "the other user, after somebody else's try to delete it"
@@ -244,7 +253,9 @@ for _ in $(seq 1 60); do blob "$second" || break; sleep 1; done
 if blob "$second"; then fail "the garbage collection left the deleted version"; fi
 for d in "$first" "$third" "$fourth" "$flagged" "$others"; do blob "$d" || fail "the garbage collection took $d, which was not deleted"; done
 pull password "$ONE/app:3" "$third" "the password after the garbage collection"
-pass "the garbage collection takes the deleted version and leaves the others"
+# Now not even for who has the manifest
+gone "$ONE/app@$second"
+pass "the garbage collection takes the deleted version, also for a Docker that knew it, and leaves the others"
 
 # ── Images for everybody ─────────────────────────────────────────────────────
 for d in "$third" "$fourth"; do wait_state "$ONE" "$ONE/app" "$d" clean; done
