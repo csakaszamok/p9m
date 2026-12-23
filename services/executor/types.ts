@@ -79,7 +79,7 @@ export interface HostInfo {
 }
 
 /** A container of a compose project: its service, its state (running, exited, created...) and why its start failed. */
-export interface ProjectContainer { service: string; state: string; error: string; mounts?: { Type?: string; Name?: string; Destination: string }[] }
+export interface ProjectContainer { service: string; state: string; error: string; mounts?: { Type?: string; Name?: string; Source?: string; Destination: string }[] }
 
 export interface SandboxMeta {
   name: string

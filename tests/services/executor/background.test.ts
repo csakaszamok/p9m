@@ -35,6 +35,8 @@ vi.mock('../../../services/hostInfo', () => ({ hostInfo: vi.fn(async () => ({ de
 
 const folders = vi.hoisted(() => ({ gone: null as string | null }))
 vi.mock('../../../services/executor/refusedStarts', () => ({ noFolders: async () => folders.gone, startRefused: step('refused starts'), assertFoldersThere: () => {} }))
+const beside = vi.hoisted(() => ({ why: null as string | null }))
+vi.mock('../../../services/executor/otherInstall', () => ({ noRoundBeside: async () => beside.why, heldElsewhere: () => new Map() }))
 const bases = vi.hoisted(() => ({ clean: vi.fn(() => []) }))
 vi.mock('../../../services/executor/systemBase', async orig => ({ ...(await orig<object>()), cleanUnusedBases: bases.clean }))
 vi.mock('../../../services/executor/copiedFolders', () => ({ copiedFolderWarnings: () => ['WARNING: a copy'] }))
@@ -58,6 +60,14 @@ describe('startExecutorBackground', () => {
     expect(warn.mock.calls.filter(c => c[0] === 'WARNING: a copy')).toHaveLength(1)
     // It counts as run all the same, and that is said
     expect(console.error).toHaveBeenLastCalledWith(expect.stringMatching(/^\[version\] WARNING: .*network.*next minor version/))
+  })
+  it('a copy of an install that runs here: no migration, its version not recorded, a line in the log', async () => {
+    order.length = 0; beside.why = 'another Purgatorium runs here'
+    startExecutorBackground({ egressReady: Promise.resolve() })
+    await vi.waitFor(() => expect(order).toContain('backup scheduler'))
+    beside.why = null
+    expect(order.slice(order.indexOf('recover begins'))).toEqual(['recover begins', 'recover ends', 'backup scheduler'])
+    expect(console.error).toHaveBeenCalledWith('[start] another Purgatorium runs here')
   })
   it('one held for a backup is looked at once more by the later migrations, and only that one', async () => {
     order.length = 0

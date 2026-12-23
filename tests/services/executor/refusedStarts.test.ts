@@ -11,6 +11,7 @@ afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 interface C { service: string; state: string; error: string }
 const made = vi.hoisted(() => new Map<string, { service: string; state: string; error: string }[]>())
 const docker = vi.hoisted(() => ({ down: false }))
+vi.mock('../../../services/executor/ownFolders', () => ({ ownStack: async () => 'p9m' }))
 vi.mock('../../../services/docker', () => ({
   projectContainers: async (name: string) => structuredClone(made.get(name) ?? []),
   // As Docker's list: without why a start failed
@@ -128,6 +129,13 @@ describe('an empty opt/sandboxes', () => {
     docker.down = true // not even asked
     expect(await noFolders()).toBeNull()
     expect(() => assertFoldersThere()).not.toThrow()
+  })
+
+  it('a new install beside another one that runs, whose sandboxes they are: not that case', async () => {
+    const mounts = [{ Type: 'bind', Source: '/srv/other/opt/sandboxes', Destination: '/opt/sandboxes' }]
+    made.set('other', [{ service: 'p9m-executor', state: 'running', error: '', mounts } as never])
+    made.set('p9m-a', [{ service: 'sandbox', state: 'running', error: '', mounts: [{ Type: 'volume', Name: 'other_sandboxes', Destination: '/inner' }] } as never])
+    expect(await noFolders()).toBeNull()
   })
 
   it('empty, and Docker does not say what it has: taken for that case', async () => {

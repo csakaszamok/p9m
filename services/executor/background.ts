@@ -23,6 +23,7 @@ import { systemCaller } from './index'
 import { migrateHostRoots, sayRefusedRoots } from './hostRoots'
 import { copiedFolderWarnings } from './copiedFolders'
 import { notMadeAgainWarnings } from './notMadeAgain'
+import { noRoundBeside } from './otherInstall'
 import { ownFolders } from './ownFolders'
 import { noFolders, startRefused } from './refusedStarts'
 import { cleanUnusedBases } from './systemBase'
@@ -30,9 +31,10 @@ import { cleanUnusedBases } from './systemBase'
 /** The migrations, in this order: each one's failure is logged, and the next goes on. Then the version is recorded, and
  * what Docker had refused to start is started. None of it when there is a reason against (stop) */
 async function migrate(backups: () => void, stop: Promise<string | null>): Promise<unknown> {
-  const why = await stop
   // Nor is the version recorded: this start is not through
-  if (why) return
+  if (await stop) return
+  const beside = await noRoundBeside()
+  if (beside) { console.error(`[start] ${beside}`); return }
   const failed: string[] = []
   const failure = (what: string, work = 'migration') => (err: unknown) => { failed.push(what); console.error(`[${what}] ${work} failed:`, err) }
   const later = () => migrateAppsDomain().catch(failure('apps-domain'))

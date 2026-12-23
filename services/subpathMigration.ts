@@ -22,6 +22,7 @@ import { announceStarted } from './executor/events'
 import { lookAtFolder, noRootWords, rememberLooks, type Look } from './executor/hostFolders'
 import { clearProblem, fileTurn, isKept, movingDone, noteMoving, readMoving, setProblem, settled, type Ran } from './executor/moveState'
 import { nameNotMadeAgain } from './executor/notMadeAgain'
+import { heldElsewhere, OF_ANOTHER } from './executor/otherInstall'
 import { assertMountsAllowed, ownFolders, stackOfFiles } from './executor/ownFolders'
 import { ensurePinnedBase } from './executor/systemBase'
 import { assertWouldBeMade, filterHost, refusedBy } from './executor/wouldBeRefused'
@@ -226,6 +227,8 @@ async function prepare(name: string, dir: string, before: string, list: ProjectC
   }
   if (sealed && list.length) { console.log(`[subpaths] ${name}: locked and asleep, left for when it is unlocked`); return 'held' }
   if (o.start) assertNotHeld(path.join(dir, COMPOSE))
+  // A start in a copied install: no round went before it (otherInstall.ts)
+  if (list.length && heldElsewhere(await containersByProject(), await round.stack(), [name]).size) throw new Error(OF_ANOTHER)
   const oldImage = withSubpaths(text, { ...form, always: true })!
   const next = withSubpaths(text, { ...form, always: true, images: await round.images() })!
   return { before, next: await comesBack(name, dir, next, oldImage, want, round), oldImage, want, list }

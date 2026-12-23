@@ -455,6 +455,15 @@ describe('a start before its turn', () => {
     expect(host.steps).toEqual(['up p9m-a']); expect(isNew('p9m-a')).toBe(true)
     expect(await migrateSubpaths()).toEqual({ moved: [], failed: [], held: [] })
   })
+  it('its containers are those of another Purgatorium that runs here: a start leaves them as they are', async () => {
+    sandbox('p9m-a', 'exited')
+    const old = text('p9m-a'), folder = '/srv/original/opt/sandboxes'
+    made.get('p9m-a')![0].mounts.push({ Type: 'bind', Source: `${folder}/admin/p9m-a/inner`, Destination: '/inner' } as never)
+    made.set('original', [{ service: 'p9m-executor', state: 'running', error: '', mounts: [{ Type: 'bind', Source: folder, Destination: '/opt/sandboxes' } as never] }])
+    await sandboxOps.startSandbox('p9m-a')
+    expect(host.steps).toEqual(['start p9m-a']); expect(text('p9m-a')).toBe(old)
+    expect((await listSandboxes('p9m-a'))[0].not_moved).toMatch(/another Purgatorium/)
+  })
   it('two at once make it anew once', async () => {
     sandbox('p9m-a', 'running')
     const did = await Promise.all([moveSandbox('p9m-a', { start: true }), moveSandbox('p9m-a', { start: true })])

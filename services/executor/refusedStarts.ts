@@ -10,6 +10,8 @@ import { listSandboxDirs, sandboxesDir } from '../sandboxPaths'
 import { sleptByHand } from '../sleptByHand'
 import { startInProgress } from '../startClaim'
 import { isCreating } from './busy'
+import { heldElsewhere } from './otherInstall'
+import { ownStack } from './ownFolders'
 
 export { mountRefusal } from '../mountRefusal'
 
@@ -34,7 +36,11 @@ export async function noFolders(): Promise<string | null> {
   // Docker is asked only when there is a doubt
   if (listSandboxDirs().length) return null
   try {
-    const projects = [...await containersByProject()].filter(([p, list]) => rawNameOf(p) !== null && list.some(c => c.service === 'sandbox')).map(([p]) => p)
+    const all = await containersByProject()
+    const named = [...all].filter(([p, list]) => rawNameOf(p) !== null && list.some(c => c.service === 'sandbox')).map(([p]) => p)
+    // A new install beside another one: those are the other's
+    const others = named.length ? heldElsewhere(all, await ownStack() ?? '', named) : null
+    const projects = named.filter(p => !others!.has(p))
     if (!foldersMissing(projects, [])) return null
     gone = true
     return `${EMPTY} (${projects.slice(0, 5).join(', ')}${projects.length > 5 ? ` and ${projects.length - 5} more` : ''}). Nothing is migrated or removed. Mount the disk, then docker compose restart p9m-executor`
