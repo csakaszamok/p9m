@@ -191,8 +191,8 @@ export async function matchSystemFolders(name: string, snapshot: string, backupV
   }
 }
 
-/** Into a held sandbox, whose containers are removed: nothing can start it. emptying: from now on its data is not whole. */
-export async function load(name: string, snapshot: string, volumes: Volume[], job: Job, d: Pick<RestoreDeps, 'down' | 'restic'>, emptying = () => {}): Promise<void> {
+/** Into a held sandbox, whose containers are removed: nothing can start it. emptying: from now on its data is not whole. another: the backup is of another sandbox (Restic.restoreVolume). */
+export async function load(name: string, snapshot: string, volumes: Volume[], job: Job, d: Pick<RestoreDeps, 'down' | 'restic'>, { emptying = () => {}, another = false }: { emptying?: () => void; another?: boolean } = {}): Promise<void> {
   const signal = job.abort.signal
   await orAbort(measurementDone(name), signal, 0) // its container has a volume open
   await orAbort(stillUsing(job, d.down(name)), signal, GRACE_MS)
@@ -201,7 +201,7 @@ export async function load(name: string, snapshot: string, volumes: Volume[], jo
     signal.throwIfAborted()
     refuseIfRemoving(name)
     emptying()
-    await orAbort(stillUsing(job, d.restic.restoreVolume({ snapshot, suffix, volume, signal })), signal, GRACE_MS)
+    await orAbort(stillUsing(job, d.restic.restoreVolume({ snapshot, suffix, volume, ...(another ? { another } : {}), signal })), signal, GRACE_MS)
   }
 }
 
@@ -288,7 +288,7 @@ async function inPlace(found: FoundBackup, job: Job, d: RestoreDeps): Promise<st
     changeHold(name, 'restore', safety)
     // Its data will not be that of its newest backup. Now, since afterwards that might not be noted
     changeBackupState(name, backupId, s => ({ ...s, ranSinceBackup: true }))
-    await load(name, entry.id, volumes.load, job, d, () => { emptied = true })
+    await load(name, entry.id, volumes.load, job, d, { emptying: () => { emptied = true } })
   } catch (err) {
     if (emptied) {
       fail(name, err)
@@ -449,7 +449,7 @@ async function asNew(found: FoundBackup, rj: RestoreJob, job: Job, d: RestoreDep
     await matchSystemFolders(name, found.entry.id, backup.volumes, d, signal)
     const volumes = volumesToLoad(name, await orAbort(d.volumes(name), signal, 0), backup)
     if (volumes.lacks.length) throw new Error(`This backup has volumes that a new sandbox does not have: ${volumes.lacks.join(', ')}`)
-    await load(name, found.entry.id, volumes.load, job, d)
+    await load(name, found.entry.id, volumes.load, job, d, { another: true })
     // Let go only if it is still the job's sandbox (and on each try)
     const stuck = await tries(async () => {
       if (!ours()) throw new Error(`${name} is no longer held for this restore`)

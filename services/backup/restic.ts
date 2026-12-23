@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { writeFileAtomic } from '../atomicWrite'
 import { ownMountSource } from '../docker'
-import { BACKUP_EXCLUDES, BACKUP_ID, BACKUP_TAG, DROP_DEVICES, REMOTE, REPOSITORY_FOLDER, RESTIC_WAIT, SNAPSHOT_ID, SSH_TARGET, SYS_ADMIN_PROFILE, VOLUME_SUFFIX, emptyScript } from '../helperCommands'
+import { BACKUP_EXCLUDES, BACKUP_ID, BACKUP_TAG, DROP_DEVICES, REMOTE, REPOSITORY_FOLDER, RESTIC_WAIT, SNAPSHOT_ID, SSH_TARGET, SYS_ADMIN_PROFILE, VOLUME_SUFFIX, emptyScript, newMachineIdScript } from '../helperCommands'
 import { sandboxDir, sandboxesDir } from '../sandboxPaths'
 import { usesSystemVolume } from '../composeFiles'
 import { assertNoDiskIn } from '../diskInFolder'
@@ -40,8 +40,11 @@ export interface Restic {
   /** volumes: their full names; tags: all of them. added: bytes added to the repository. An abort throws its reason. */
   backup(o: { sandbox: string; backupId: string; volumes: string[]; tags: string[]; signal?: AbortSignal }): Promise<{ id: string; added: number }>
   snapshots(o?: { backupId?: string; signal?: AbortSignal }): Promise<Snapshot[]>
-  /** Replaces what is in the volume. Nothing is touched if the backup has no such volume or cannot be reached. */
-  restoreVolume(o: { snapshot: string; suffix: string; volume: string; signal?: AbortSignal }): Promise<void>
+  /**
+   * Replaces what is in the volume. Nothing is touched if the backup has no such volume or cannot be reached.
+   * another: it is a new sandbox's, not the backup's own: a machine gets a machine-id of its own.
+   */
+  restoreVolume(o: { snapshot: string; suffix: string; volume: string; another?: boolean; signal?: AbortSignal }): Promise<void>
   /** The volumes a backup has, by their suffix. */
   volumesIn(snapshot: string, signal?: AbortSignal): Promise<string[]>
   /** A file of the sandbox's directory (a relative path); null if it has none, or it is not a plain file of at most 1 MiB. */
@@ -368,7 +371,7 @@ export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
       return list.map(s => ({ id: s.id, time: s.time, host: s.hostname, tags: s.tags ?? [], size: bytes(s.summary?.total_bytes_processed), added: bytes(s.summary?.data_added_packed) }))
     },
 
-    async restoreVolume({ snapshot, suffix, volume, signal }) {
+    async restoreVolume({ snapshot, suffix, volume, another, signal }) {
       const path = `/data/${suffixId(suffix)}`
       snapshotId(snapshot)
       const overlay = (await volumesExist([volume])).has(volume)
@@ -384,6 +387,8 @@ export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
       const cleaned = await shell(DROP_DEVICES, mount)
       checked(loaded, signal)
       checked(cleaned)
+      const machineId = another ? newMachineIdScript(suffix, `/data/${suffix}`) : null
+      if (machineId) checked(await shell(machineId, mount, signal), signal)
     },
 
     async volumesIn(snapshot, signal) {

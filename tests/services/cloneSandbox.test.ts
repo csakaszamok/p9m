@@ -1,7 +1,7 @@
 import { fakeWeb, scriptLogin } from '../helpers/fakeWeb'
 import { describe, it, expect, vi } from 'vitest'
 import { CLONE_IMAGE } from '../../services/dockerFilter/p9mRules'
-import { isHelperCommand, isHelperEnv, isHelperTarget, SYS_ADMIN_PROFILE } from '../../services/helperCommands'
+import { isHelperCommand, isHelperEnv, isHelperTarget, newMachineIdScript, SYS_ADMIN_PROFILE } from '../../services/helperCommands'
 // @ts-expect-error a plain .mjs script
 import { unpackScript, packArgs, seccompProblem, SECRETS_IN_DOCKER_DATA, imageProblem, lockProblem, volumeExcludes, portsOfCopy, volumeList, volumesIn, missingOverlays, reportFailure, egressForCopy, egressForPack, copyOwner, startAgain } from '../../scripts/clone-sandbox.mjs'
 import { forCopy, parseState } from '../../services/egress/state'
@@ -13,6 +13,12 @@ describe('the script that loads a copied volume', () => {
   it('extracts with the attributes, owners and modes the copy was made with', () => {
     expect(script).toContain("'--xattrs' '--xattrs-include=*' '--numeric-owner'")
     expect(script).toContain('-xzf - -C /data')
+  })
+
+  it("a VM's /etc and /var: its machine-id is not the source's; no other volume is touched", () => {
+    expect(unpackScript('system_etc')).toBe(`${script}; ${newMachineIdScript('system_etc', '/data')}`)
+    expect(unpackScript('system_var')).toBe(`${script}; ${newMachineIdScript('system_var', '/data')}`)
+    for (const s of ['docker_data', 'system_usr', 'system_opt', 'sandbox_home', 'my_system_etc']) expect(unpackScript(s), s).toBe(script)
   })
 
   it('then drops device nodes other than the 0:0 whiteout', () => {
@@ -80,7 +86,7 @@ describe('what docker-filter lets the clone helper run', () => {
 
   it('the script\'s own pack and unpack', () => {
     for (const suffix of ['docker_data', 'sandbox_var', 'system_var', 'sandbox_opt']) expect(clone(packed(volumeExcludes(suffix))), suffix).toBe(true)
-    expect(clone(['sh', '-c', unpackScript()])).toBe(true)
+    for (const s of ['docker_data', 'system_etc', 'system_var', 'system_usr', 'sandbox_etc', 'sandbox_var']) expect(clone(['sh', '-c', unpackScript(s)]), s).toBe(true)
   })
   it('with its volume where it puts it, and no environment', () => {
     const args: string[] = packArgs('p9m-a_docker_data', [])
@@ -91,7 +97,7 @@ describe('what docker-filter lets the clone helper run', () => {
   })
   it('nothing else', () => {
     for (const cmd of [
-      [], ['sh', '-c', 'id'], ['sh', '-c', `${unpackScript()}; id`], ['sh', '-c', unpackScript(), 'x'], [...packed([]), '/etc'], packed(['/etc']), packed(['./../x']),
+      [], ['sh', '-c', 'id'], ['sh', '-c', `${unpackScript()}; id`], ['sh', '-c', `${unpackScript('system_etc')}; id`], ['sh', '-c', unpackScript(), 'x'], [...packed([]), '/etc'], packed(['/etc']), packed(['./../x']),
       packed([]).map(w => (w === '/data' ? '/' : w)), ['tar', '--to-command=sh', ...packed([]).slice(1)], packed([]).filter(w => w !== '--sparse'),
     ]) expect(clone(cmd), cmd.join(' ')).toBe(false)
     expect(isHelperCommand('clone', { entrypoint: ['sh'], cmd: packed([]) })).toBe(false)

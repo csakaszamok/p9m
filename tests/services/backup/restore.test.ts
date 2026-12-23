@@ -848,7 +848,7 @@ describe('as a new sandbox', () => {
     expect(log).toEqual(['ready', 'create', 'hold restore', 'down', ...VOLUMES.map(v => `load ${NEW}_${v}`), 'release'])
     expect(d.create).toHaveBeenCalledWith({ sub: OWNER, role: 'user', via: 'session' },
       { name: 'new', create_inner_stack: false, runtime: 'sysbox', template: 'starter', cpus: 2, memory: '4096m', idle_timeout: '45m', deep_sleep_after: '3d' })
-    expect(d.restic.restoreVolume.mock.calls[0][0]).toMatchObject({ snapshot: snap(1), suffix: 'docker_data', volume: `${NEW}_docker_data` })
+    expect(d.restic.restoreVolume.mock.calls[0][0]).toMatchObject({ snapshot: snap(1), suffix: 'docker_data', volume: `${NEW}_docker_data`, another: true })
     expect(holdOf(NEW)).toBeNull()
     expect(resumingOf(NEW)).toBeNull()
     expect(backupState(NEW)).toBeNull()

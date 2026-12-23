@@ -19,7 +19,7 @@ vi.mock('../../../services/executor/ownFolders', () => ({ stackOfFiles: async ()
 import { restic, ResticError, RESTIC_IMAGE, type Exec, type ExecResult } from '../../../services/backup/restic'
 import { forgetSandboxDir, sandboxesDir } from '../../../services/sandboxPaths'
 import type { BackupConfig } from '../../../services/backup/config'
-import { isHelperCommand, isHelperEnv, isHelperTarget, SYS_ADMIN_PROFILE } from '../../../services/helperCommands'
+import { DROP_DEVICES, isHelperCommand, isHelperEnv, isHelperTarget, newMachineIdScript, SYS_ADMIN_PROFILE } from '../../../services/helperCommands'
 // @ts-expect-error a plain script, without types
 import { unpackScript } from '../../../scripts/clone-sandbox.mjs'
 
@@ -831,6 +831,20 @@ describe('restoreVolume', () => {
     const f = fake(answer)
     expect(await caught(restic(cfg(), f.exec).restoreVolume(o))).toBeInstanceOf(ResticError)
     expect(f.calls.filter(c => isShell(c.args))).toEqual([])
+  })
+
+  // Only the copy: the backup's own sandbox stays the machine it was
+  it("a machine's /etc and /var for another sandbox: a machine-id of its own, last; not for its own sandbox, nor in another volume", async () => {
+    const lastOf = async (suffix: string, another?: boolean) => {
+      const f = fake(args => isRestic(args, 'ls') ? { stdout: node(`/data/${suffix}`) } : undefined)
+      await restic(cfg(), f.exec).restoreVolume({ snapshot: ID, suffix, volume: `p9m-new_${suffix}`, another })
+      return f.commands().at(-1)!.at(-1)
+    }
+    for (const s of ['sandbox_etc', 'sandbox_var']) {
+      expect(await lastOf(s, true), s).toBe(newMachineIdScript(s, `/data/${s}`))
+      expect(await lastOf(s), s).toBe(DROP_DEVICES)
+    }
+    expect(await lastOf('sandbox_srv', true)).toBe(DROP_DEVICES)
   })
 
   it('not emptied: nothing is loaded', async () => {

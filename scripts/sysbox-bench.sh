@@ -19,8 +19,8 @@ LABEL=sysbox-bench.run
 PUBLIC_DOCKER=docker:28.5.2-dind
 PUBLIC_VM=nestybox/ubuntu-noble-systemd:latest
 PUBLIC_VM_ARM=nestybox/ubuntu-jammy-systemd:latest  # noble is for amd64 only
-FOXGLOVE_DOCKER=ghcr.io/csakaszamok/foxglove:0.15.0-sysbox
-FOXGLOVE_VM=ghcr.io/csakaszamok/foxglove:0.15.0-sysbox-vm
+FOXGLOVE_DOCKER=ghcr.io/csakaszamok/foxglove:0.16.0-sysbox
+FOXGLOVE_VM=ghcr.io/csakaszamok/foxglove:0.16.0-sysbox-vm
 MAX_ROUNDS=50 MAX_PARALLEL=8
 
 usage() {

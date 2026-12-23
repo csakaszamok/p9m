@@ -129,9 +129,13 @@ done
 
 Begin once every sandbox is made anew (`docker compose logs p9m-executor | grep subpaths`). This restarts each sandbox, one after another, and starts those that are asleep; one in deep sleep gets the new keys without being woken. The exports, `.p9m` folders and docker contexts made before stop working: their owners make them anew. `200` is done. `423` is a locked one that sleeps, `409` one without Docker, or one being backed up or restored: do those later, by hand. `500` as a rule means that the new keys are in place but the restart failed: restart that sandbox, for until then its Docker still takes the old ones.
 
-#### A new image for `qemu` sandboxes
+#### A new image for every sandbox
 
-Only on Docker Desktop for Windows, where sandboxes run on `qemu`; other sandboxes are not touched. Their image is now foxglove 0.15.1, and Purgatorium moves each one to it at its first start: a running sandbox is restarted once, and the containers in it come back only if they have a [restart policy](https://docs.docker.com/engine/containers/start-containers-automatically/); start the others again yourself. Its files and volumes stay. An asleep one is made anew without being started, a deep-sleeping one gets the image when it wakes, and one held for a backup is moved at the next start.
+Every sandbox moves to foxglove 0.16.0 in the step in which it is [made anew](#every-sandbox-is-made-anew-once), without a restart of its own. The containers in it come back only if they have a [restart policy](https://docs.docker.com/engine/containers/start-containers-automatically/); start the others again yourself. Its files, volumes and SSH host keys stay, so nobody's `known_hosts` has to change. What is different:
+
+- SSH works while the sandbox's Docker is still starting.
+- A `sysbox-vm` sandbox gets a machine-id of its own; until now all of them had the image's. Software in it that is licensed or registered by the machine-id takes it for a new machine, once.
+- Loading a large image in a `qemu` sandbox no longer gets its VM killed for memory.
 
 #### `SANDBOX_PREFIX`
 
