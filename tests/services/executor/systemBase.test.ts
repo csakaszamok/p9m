@@ -12,8 +12,8 @@ const data = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-system-base-'))
 vi.stubEnv('EXECUTOR_DATA_DIR', data)
 
 import {
-  baseKey, basesDir, basesInUse, cleanUnusedBases, ensureBase, ensureHolder, ensureHolders, forgetShift, hasSystemVolume, imageDigest, makeSystem, overlayVolumes, pinOf, pipeDocker, removeHolder, removeSystemVolume,
-  repinBase, repositoryOf, shiftOfKey, subidStart, systemDirsOf, systemReady, toNamedSystemVolumes, withSystemVolume, BASE_FILE, type Docker,
+  assertOwnHolder, baseKey, basesDir, basesInUse, cleanUnusedBases, ensureBase, ensureHolder, ensureHolders, forgetShift, hasSystemVolume, imageDigest, makeSystem, overlayVolumes, pinOf, pipeDocker, removeHolder, removeSystemVolume,
+  repinBase, repositoryOf, shiftOfKey, subidStart, systemDirsOf, systemReady, RenamedError, toNamedSystemVolumes, withSystemVolume, BASE_FILE, type Docker,
 } from '../../../services/executor/systemBase'
 import { forgetSandboxDir, sandboxesDir } from '../../../services/sandboxPaths'
 import { BASE_KEY } from '../../../services/dockerFilter/p9mRules'
@@ -346,6 +346,45 @@ describe('before every start', () => {
     await ensureHolders(d.run)
     expect(d.boxes.has(HOLDER)).toBe(true); expect(vi.mocked(console.error).mock.calls.flat().join()).toContain('p9m-a')
     d.boxes.clear(); creating.add(NAME); await ensureHolders(d.run); expect(d.boxes.size).toBe(0)
+  })
+  describe("the install folder was renamed: docker-filter shows nobody the holder, which names a base of the old project", () => {
+    const refused = (args: string[]) => {
+      if (args[0] === 'container' && args.at(-1) === HOLDER) throw failure('Error response from daemon: refused: container (rule: whose)')
+      if (args[0] === 'rm' && args.at(-1) === HOLDER) throw failure('Error response from daemon: refused: container (rule: whose)')
+      return undefined
+    }
+    /** The sandbox of the project `old`, looked at by p9m, with its containers and an overlay that is somewhere else */
+    const renamed = async () => {
+      const d = hostDocker(refused)
+      fs.mkdirSync(own(), { recursive: true }); fs.writeFileSync(path.join(own(), BASE_FILE), `${REPO}@sha256:${HEX}\n${KEY}\n`)
+      const o = overlayOf(mount(baseVolume('old', KEY)), mount(SYSTEM), 'etc')
+      fs.writeFileSync(path.join(own(), 'docker-compose.yml'), yaml.dump({ services: {}, volumes: { system_etc: { driver_opts: { type: 'overlay', device: 'overlay', o } }, system: { labels: { 'p9m.system': 'old' } } } }, { lineWidth: -1 }))
+      d.volume(SYSTEM, { 'com.docker.compose.project': NAME, 'p9m.system': 'old' }); d.volume(`${SYSTEM}_etc`, { 'com.docker.compose.project': NAME }, { type: 'overlay', o })
+      d.boxes.set(NAME, { Image: 'x', Mounts: [], labels: [`com.docker.compose.project=${NAME}`] })
+      return d
+    }
+    const wayOut = /made under another compose project \(old\).*COMPOSE_PROJECT_NAME=old in \.env/
+    it('a start and a delete say the way out; no base is copied, nothing of the sandbox is touched', async () => {
+      const d = await renamed(), file = read('docker-compose.yml')
+      for (const work of [() => systemReady(NAME, d.run), () => ensureHolder(NAME, d.run), () => removeHolder(NAME, d.run), () => removeSystemVolume(NAME, d.run), () => assertOwnHolder(NAME, d.run)]) {
+        const err = await work().catch(e => e)
+        expect(err).toBeInstanceOf(RenamedError); expect(err.message).toMatch(wayOut); expect(err.message).not.toMatch(/docker rm/)
+      }
+      expect(d.did().filter(c => c.at(-1) !== HOLDER)).toEqual([])
+      expect(d.boxes.has(NAME)).toBe(true); expect(read('docker-compose.yml')).toBe(file)
+    })
+    it("the executor's start says it once for all of them", async () => {
+      const d = await renamed(), other = path.join(sandboxesDir(), 'admin', 'p9m-vb')
+      fs.cpSync(own(), other, { recursive: true }); d.volume('p9m-vb_system', { 'com.docker.compose.project': 'p9m-vb', 'p9m.system': 'old' })
+      const over = d.run
+      await ensureHolders(async a => (a.at(-1) === 'p9m-vb-holder' ? over([...a.slice(0, -1), HOLDER]) : over(a)))
+      const said = vi.mocked(console.error).mock.calls.map(c => c.join(' '))
+      expect(said).toHaveLength(1); expect(said[0]).toMatch(wayOut); expect(said[0]).toMatch(/p9m-vb.*p9m-vm|p9m-vm.*p9m-vb/)
+    })
+    it('no compose file to read the old name from', async () => {
+      const d = await renamed(); fs.rmSync(path.join(own(), 'docker-compose.yml'))
+      await expect(removeHolder(NAME, d.run)).rejects.toThrow(/COMPOSE_PROJECT_NAME=<the name it had before>/)
+    })
   })
   it('two at once make one holder', async () => {
     const d = hostDocker()

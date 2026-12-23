@@ -68,7 +68,7 @@ import { assertFoldersThere } from './refusedStarts'
 import { noteFailedStart, startWasRefused } from '../mountRefusal'
 import { fileTurn, forgetMove, movingStopped, startedAgain } from './moveState'
 import { removeLeftHolders } from './holders'
-import { cleanUnusedBases, ensureBase, hasSystemVolume, makeSystem, removeHolder, removeSystemVolume, systemDirsOf, SYSTEM_FOLDER, withSystemVolume, type Base } from './systemBase'
+import { assertOwnHolder, cleanUnusedBases, ensureBase, hasSystemVolume, makeSystem, removeHolder, removeSystemVolume, systemDirsOf, SYSTEM_FOLDER, withSystemVolume, type Base } from './systemBase'
 
 // The key files sshd in a sandbox makes (foxglove's sshd-prepare.sh), private and public
 const HOST_KEY_FILES = ['ed25519', 'ecdsa', 'rsa'].flatMap(t => [`ssh_host_${t}_key`, `ssh_host_${t}_key.pub`])
@@ -124,7 +124,7 @@ async function madeAnew(name: string, hasContainers: boolean): Promise<boolean> 
     return did === 'moved'
   } catch (err) {
     refuseIfRemoving(name)
-    if (!hasContainers || !(err instanceof NotMovedError)) throw err
+    if (!hasContainers || !(err instanceof NotMovedError) || err.renamed) throw err
     console.warn(`[start] ${name}: started on its old containers, it could not be made anew (${err.log})`)
     return false
   }
@@ -712,6 +712,7 @@ async function archive(name: string): Promise<string> {
   // In deep sleep there are no containers to read labels from: the compose file has the same ones
   const meta = (await listManagedContainers()).find(c => c.name === name) ?? deepSleepMeta(name)
 
+  await assertOwnHolder(name)
   await stopProjectContainers(name)
 
   const archivedAt = new Date()
@@ -806,6 +807,7 @@ async function removeLeftover(name: string): Promise<string> {
   const meta = (await listManagedContainers()).find(c => c.name === name)
   const volumes = await listProjectVolumes(name)
   if (!meta && !volumes.length && !await hasSystemVolume(name)) throw new Error(`Sandbox not found: ${name}`)
+  await assertOwnHolder(name)
   await stopProjectContainers(name)
   let dest = ''
   if (volumes.length) {

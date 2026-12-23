@@ -14,6 +14,7 @@ import { executorFile } from '../dataPaths'
 import { selfContainerId } from '../selfContainer'
 import { isRemoving } from '../removing'
 import { writeFileAtomic } from '../atomicWrite'
+import { writeSandboxFileAtomic } from '../sandboxFs'
 import { isCreating } from './busy'
 import { ownStack, stackOfFiles } from './ownFolders'
 
@@ -281,11 +282,42 @@ let imageRead: Promise<string> | undefined
 const ownImage = (run: Docker): Promise<string> =>
   imageRead ??= run(['container', 'inspect', '--format', '{{.Image}}', selfContainerId()]).then(r => r.stdout.trim()).catch(err => { imageRead = undefined; throw err })
 
+/**
+ * The holder names a base of another compose project: the install folder was renamed, or this install is a copy.
+ * docker-filter does not even show it, or a copy could take the original's sandboxes apart.
+ */
+export class RenamedError extends Error {
+  readonly renamed = true
+  constructor(name: string, readonly old: string | null) { super(`${name} was ${madeUnder(old)}`) }
+}
+const madeUnder = (old: string | null) => `made under another compose project${old ? ` (${old})` : ''}, which its system folders are named after: set COMPOSE_PROJECT_NAME=${old ?? '<the name it had before>'} in .env and start Purgatorium again`
+
+/** What to say when Docker did not answer about a holder: that, or the error as it is */
+function ofHolder(name: string, err: unknown): unknown {
+  if (!/refused: container \(rule: whose\)/.test(`${(err as { stderr?: string }).stderr ?? ''} ${messageOf(err)}`)) return err
+  const dir = sandboxDir(name)
+  let old: string | null = null
+  try { old = /lowerdir=[^,]*\/([^/,]+)_base_sha256\./.exec(textIfAny(`${dir}/docker-compose.yml`))?.[1] ?? null } catch { /* said without it */ }
+  return new RenamedError(name, old)
+}
+
+/** Before anything of a sandbox is stopped for good, or for a while: throws RenamedError, since it could not start again */
+export async function assertOwnHolder(name: string, run: Docker = docker): Promise<void> {
+  const dir = sandboxDir(name)
+  if (dir && !usesSystemVolume(dir)) return
+  try { await run(['container', 'inspect', '--format', '{{.Id}}', holderName(name)]) } catch (err) {
+    const said = ofHolder(name, err)
+    if (said instanceof RenamedError) throw said
+  }
+}
+
 /** The holder that names these two volumes, of today's image: an old one would keep the image of an earlier release */
 async function holds(name: string, volumes: string[], run: Docker): Promise<void> {
   const holder = holderName(name), image = await ownImage(run)
   const there = await run(['container', 'inspect', '--format', '{{json .}}', holder]).then(r => JSON.parse(r.stdout) as { Image?: string; Mounts?: { Name?: string }[] }, err => {
     if (noSuch('container', err)) return null
+    const said = ofHolder(name, err)
+    if (said instanceof RenamedError) throw said
     throw new Error(`The container ${holder}, which keeps ${name}'s system folders, cannot be looked at: ${messageOf(err)}`)
   })
   if (there?.Image === image && volumes.every(v => there.Mounts?.some(m => m.Name === v))) return
@@ -328,7 +360,7 @@ export function withSystemVolume(compose: Record<string, unknown>, stack: string
 }
 
 async function dropHolder(name: string, run: Docker): Promise<void> {
-  try { await run(['rm', '-f', holderName(name)]) } catch (err) { if (!noSuch('container', err)) throw err }
+  try { await run(['rm', '-f', holderName(name)]) } catch (err) { if (!noSuch('container', err)) throw ofHolder(name, err) }
 }
 /** The volume with that label only: an admin's own runtime may have a volume `system` too */
 async function systemVolumesOf(name: string, run: Docker): Promise<string[]> {
@@ -535,6 +567,7 @@ async function foundation(name: string, run: Docker) {
   if (own?.Labels?.[SYSTEM_LABEL] === undefined) throw new Error(`${name} cannot start: the volume ${volume}, which holds the changes in its system folders, is gone. Restore its last backup as a new sandbox`)
   let mountpoint = seen.get(baseName)?.Mountpoint
   if (mountpoint === undefined) {
+    await assertOwnHolder(name, run) // under another project's name every base would be copied, for nothing
     console.warn(`[base] ${name}: its base ${pin.key.slice(0, 19)}… is gone: made again from ${pin.ref}`)
     const base = await ensureBase(pin.ref, overlays.map(o => o.dir), run)
     if (base.key !== pin.key) throw new Error(`${name}'s base cannot be made again: ${pin.ref} gives ${base.key}, not ${pin.key}`)
@@ -563,7 +596,7 @@ async function settle(name: string, run: Docker, all = false): Promise<void> {
   }
   if (on.overlays.some(o => o.opts.o !== inFile(o.want))) {
     for (const o of on.overlays) o.opts.o = inFile(o.want)
-    writeFileAtomic(file, (await import('js-yaml')).default.dump(on.doc, { lineWidth: -1 }))
+    writeSandboxFileAtomic(on.dir, 'docker-compose.yml', (await import('js-yaml')).default.dump(on.doc, { lineWidth: -1 }), 0o644)
   }
   if (all || stale.length) {
     const kept = new Set(on.overlays.filter(o => o.there && !stale.includes(o)).map(o => o.volume))
@@ -581,10 +614,15 @@ export const ensureHolder = (name: string, run: Docker = docker): Promise<void> 
 
 /** At the executor's start: `docker container prune` takes a container that never ran, those in deep sleep are open then */
 export async function ensureHolders(run: Docker = docker): Promise<void> {
+  const renamed = new Map<string | null, string[]>()
   for (const { name } of listSandboxDirs()) {
     if (isCreating(name) || isRemoving(name)) continue
-    try { await ensureHolder(name, run) } catch (err) { console.error(`[base] ${name}: its system folders are not kept from a docker volume prune:`, messageOf(err)) }
+    try { await ensureHolder(name, run) } catch (err) {
+      if (err instanceof RenamedError) { renamed.set(err.old, [...renamed.get(err.old) ?? [], name]); continue }
+      console.error(`[base] ${name}: its system folders are not kept from a docker volume prune:`, messageOf(err))
+    }
   }
+  for (const [old, names] of renamed) console.error(`[base] ${names.join(', ')}: not started or deleted, and nothing of them is touched: ${madeUnder(old)}`)
 }
 
 /**

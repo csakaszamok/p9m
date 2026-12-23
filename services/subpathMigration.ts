@@ -24,7 +24,7 @@ import { clearProblem, fileTurn, isKept, movingDone, noteMoving, readMoving, set
 import { nameNotMadeAgain } from './executor/notMadeAgain'
 import { heldElsewhere, OF_ANOTHER } from './executor/otherInstall'
 import { assertMountsAllowed, ownFolders, stackOfFiles } from './executor/ownFolders'
-import { ensureHolder } from './executor/systemBase'
+import { ensureHolder, RenamedError } from './executor/systemBase'
 import { assertWouldBeMade, filterHost, refusedBy } from './executor/wouldBeRefused'
 import { assertNotHeld, HeldError, heldMeanwhile, holdIn, resumingIn, skipHeld } from './hold'
 import { wakeAfterHold } from './holdWrite'
@@ -57,7 +57,10 @@ const STEP_MS = 10 * 60_000
 const docker = (args: string[], timeout = 0) => promisify(execFile)('docker', args, { timeout })
 
 /** It was not touched: its old containers, if it has any, can be started as they are */
-export class NotMovedError extends Error { constructor(message: string, readonly log = message) { super(message) } }
+export class NotMovedError extends Error {
+  /** renamed: nor can those be started (RenamedError) */
+  constructor(message: string, readonly log = message, readonly renamed = false) { super(message) }
+}
 
 /** What is asked of Docker once for a whole round */
 class Round {
@@ -163,7 +166,7 @@ const shapeOf = (list: ProjectContainers): string => [wasOf(list), ...list.map(c
 function kept(name: string, err: unknown, hasContainers: boolean): NotMovedError {
   const why = messageOf(err)
   setProblem(name, { why: `This sandbox was not made anew for this version of Purgatorium: ${why}. ${hasContainers ? 'Until then it goes on with its old containers, and its settings cannot be changed' : 'It cannot start until then'}. Once that is put right, restart the sandbox`, state: 'kept' })
-  return new NotMovedError(why, forLog(err))
+  return new NotMovedError(why, forLog(err), err instanceof RenamedError)
 }
 
 async function move(name: string, dir: string, o: MoveOptions): Promise<'moved' | 'nothing' | 'held'> {
@@ -456,6 +459,7 @@ export async function migrateSubpaths(begun: () => void = () => {}): Promise<{ m
         if (did === 'moved') { out.moved.push(name); console.log(`[subpaths] ${name}: made anew (${++count} of ${todo.length})`) }
       } catch (err) {
         out.failed.push(name)
+        if (err instanceof NotMovedError && err.renamed) return // said once for all of them (systemBase.ts)
         console.error(err instanceof NotMovedError
           ? `[subpaths] ${name}: NOT made anew, it keeps its old containers and file: ${err.log}. Put that right, then restart the sandbox`
           : `[subpaths] ${name}: made anew, but it did not start: ${messageOf(err)}. Its data is there; it is tried again at its next start`)

@@ -250,6 +250,21 @@ describe('one that cannot come back is not touched', () => {
   })
 })
 
+describe('a sysbox-vm sandbox made under another compose project', () => {
+  it('neither moved nor started on its old containers: the start says the way out', async () => {
+    const { ensureHolder, RenamedError } = await import('../../services/executor/systemBase')
+    vi.mocked(ensureHolder).mockImplementation(async n => { if (n === 'p9m-a') throw new RenamedError(n, 'old') })
+    try {
+      sandbox('p9m-a', 'exited'); sandbox('p9m-b', 'running'); const old = text('p9m-a')
+      expect(await migrateSubpaths()).toMatchObject({ moved: ['p9m-b'], failed: ['p9m-a'] })
+      expect(said('error')).toBe('') // systemBase.ts says it once, for all of them
+      await expect(sandboxOps.startSandbox('p9m-a')).rejects.toThrow(/COMPOSE_PROJECT_NAME=old/)
+      expect(host.steps.filter(s => s.endsWith('p9m-a'))).toEqual([]); expect(text('p9m-a')).toBe(old); expect(states('p9m-a')).toEqual(['exited'])
+      expect((await listSandboxes('p9m-a'))[0].not_moved).toMatch(/COMPOSE_PROJECT_NAME=old/)
+    } finally { vi.mocked(ensureHolder).mockReset().mockResolvedValue(undefined) }
+  })
+})
+
 describe('Purgatorium stopped half way, or Docker fails', () => {
   it('after the write, before the containers: the next start makes them anew', async () => {
     sandbox('p9m-a', 'running'); fs.writeFileSync(fileOf('p9m-a'), newCompose('sysbox', 'p9m-a', { gateway: true })); noteMoving('p9m-a', 'running')

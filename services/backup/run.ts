@@ -5,6 +5,7 @@ import { HeldError, holdIn, holdOf, resumingIn, resumingOf, type Hold } from '..
 import { failHold, holdSandbox, ranSinceHeld, releaseHold, resumeDone, wakeAfterHold } from '../holdWrite'
 import { parseComposeText } from '../composeCache'
 import { composeStop } from '../compose'
+import { assertOwnHolder } from '../executor/systemBase'
 import { listProjectVolumes } from '../project'
 import { keepPlace } from '../wakingMarks'
 import { isRemoving, refuseIfRemoving } from '../removing'
@@ -274,6 +275,7 @@ export async function backUpStopped(name: string, opts: { safety?: boolean; keep
   const slow = setTimeout(() => job.abort.abort(new Error(`The storage or Docker did not answer within ${formatDuration(PREPARE_LIMIT_MS)}`)), PREPARE_LIMIT_MS)
   try {
     box = await prepare(name, state, d, signal)
+    if (box.status === 'running') await assertOwnHolder(name) // stopped, it would not start again
     signal.throwIfAborted()
     refuseIfRemoving(name)
     if (opts.stopBefore && Date.now() > opts.stopBefore.getTime() && (box.status === 'running' || isRunning(box.container))) {
