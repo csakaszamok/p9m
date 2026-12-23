@@ -33,7 +33,20 @@ export const LIST_CACHE_MS = 1000
 /** Calls under way at once, of the users, of the system tasks and downloads each: a user's long work holds up no wake, a slow reader no other call */
 const AT_ONCE = 64
 
+/** A shared question's own end: past the 30 s the executor gives a sandbox's Docker */
+const APPS_MS = 35_000
+
 class Unreadable extends Error {}
+
+/** A shared answer, for one who may give up before it comes */
+function unless<T>(signal: AbortSignal | undefined, answer: Promise<T>): Promise<T> {
+  if (!signal) return answer
+  return new Promise((resolve, reject) => {
+    const gone = () => { reject(signal.reason as Error) }
+    signal.addEventListener('abort', gone, { once: true })
+    answer.then(resolve, reject).finally(() => { signal.removeEventListener('abort', gone) })
+  })
+}
 
 async function readAll(res: http.IncomingMessage): Promise<Buffer> {
   const chunks: Buffer[] = []
@@ -62,6 +75,8 @@ export function createSocketExecutor(o: SocketExecutorOptions): Executor {
   const users = concurrency(AT_ONCE), system = concurrency(AT_ONCE), downloads = concurrency(AT_ONCE)
   // A sandbox's Docker that does not answer keeps its question for seconds: many of them hold up no wake
   const rounds = concurrency(AT_ONCE)
+  /** The newest question about each sandbox's apps */
+  const apps = new Map<string, { sent: boolean; answer: Promise<unknown> }>()
   const lists = new Map<string, { at: number; answer: Promise<unknown> }>()
   const detail = o.onAuditDetail ?? addAuditDetail
   const proofOf = o.proofFor ?? proofFor
@@ -120,6 +135,28 @@ export function createSocketExecutor(o: SocketExecutorOptions): Executor {
     return text ? JSON.parse(text) : null
   }
 
+  /**
+   * A sandbox's apps, for the system tasks: one question under way for each sandbox, or whoever has a slow one asked
+   * about often would take every place from the round that reads the levels. Who asks while one is under way shares the
+   * next, never that one: it may have been read before a level was made stricter.
+   */
+  function askApps(caller: Caller, args: { name: string }, requestId?: string): Promise<unknown> {
+    const last = apps.get(args.name)
+    if (last && !last.sent) return last.answer
+    const q = { sent: false, answer: null as unknown as Promise<unknown> }
+    const ask = async () => {
+      await last?.answer.catch(() => {})
+      return as(caller, who => {
+        q.sent = true
+        return json('/v1/inner.apps', who, args, { requestId, signal: AbortSignal.timeout(APPS_MS) })
+      }, undefined, 'inner.apps')
+    }
+    q.answer = ask().finally(() => { if (apps.get(args.name) === q) apps.delete(args.name) })
+    q.answer.catch(() => {}) // whoever asked may have given up
+    apps.set(args.name, q)
+    return q.answer
+  }
+
   async function call<K extends OpName>(caller: Caller, op: K, args: unknown, opts?: { requestId?: string; signal?: AbortSignal }): Promise<OpOut<K>> {
     opts?.signal?.throwIfAborted()
     // What a sandbox's own Docker runs is in no list, and it is asked all the time
@@ -130,6 +167,7 @@ export function createSocketExecutor(o: SocketExecutorOptions): Executor {
       return json(`/v1/${op}`, who, args, opts)
     }, opts?.signal, op)
     if (forgets) lists.clear()
+    if (op === 'inner.apps' && caller.role === 'system') return await unless(opts?.signal, askApps(caller, args as { name: string }, opts?.requestId)) as OpOut<K>
     if (op !== 'sandboxes.list') return await ask() as OpOut<K>
     const key = `${encodeCaller(caller)}\n${JSON.stringify(args ?? {})}`
     const hit = lists.get(key)
