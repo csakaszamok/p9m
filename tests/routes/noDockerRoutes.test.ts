@@ -22,7 +22,7 @@ vi.mock('../../services/agentExport', () => ({ prepareExport: vi.fn(() => () => 
 vi.mock('../../services/tokens', () => ({ createToken: vi.fn(() => ({ token: 'p9m_t', info: { id: 't1' } })) }))
 vi.mock('../../services/portainerToken', () => ({ portainerAccess: vi.fn(async () => ({ skipped: 'none' })) }))
 vi.mock('../../services/projectLink', () => ({
-  readDockerKeys: vi.fn(() => ({ ca_cert: 'a', client_cert: 'b', client_key: 'c' })), checkDockerKeys: vi.fn(),
+  checkDockerKeys: vi.fn(),
   issueProjectLink: vi.fn(() => 'link'), sandboxOfOwner: vi.fn(() => ({ owner: 'admin', created: null })), projectLinkAnswer: vi.fn(() => ({ url: 'u' })),
 }))
 vi.mock('../../services/claudeCode', () => ({ claudeCodeInfo: vi.fn(() => ({ address: 'a', user: 'agent', host_keys: [] })) }))

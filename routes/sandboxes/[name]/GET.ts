@@ -53,8 +53,8 @@ export default audited('GET sandboxes/[name]', async (req: Request): Promise<Res
     const withKeys = new URL(req.url).searchParams.get('include_keys') === 'true'
     // The keys are the sandbox Docker's: one without Docker has none
     if (withKeys && !hasDocker(sandbox.name)) return noDockerResponse()
-    const { app_services, ca_cert, client_cert, client_key, ...info } = sandbox as typeof sandbox & { ca_cert?: string; client_cert?: string; client_key?: string }
-    if (withKeys) Object.assign(info, { ca_cert, client_cert, client_key })
+    const { app_services, ...info } = sandbox
+    if (withKeys) Object.assign(info, await executor().call(p, 'inner.keys', { name }))
     // apps_stale (from getSandbox): frps or its inner Docker did not answer just now, these are the apps it last had
     const apps = sandbox.status === 'running'
       ? await appStatuses(name, (await appLinksForView(name)).links)

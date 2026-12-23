@@ -48,7 +48,7 @@ export interface LoginOps {
   'sshKeys.add': { in: { proof: string; key: string; name?: string }; out: { info: SshKeyInfo } | { error: string; status: 400 | 409 } }
   'sshKeys.remove': { in: { proof: string; id: string }; out: boolean }
   'sshKeys.signed': { in: { owner: string }; out: string }
-  /** Only with a browser session's proof: someone agrees, a token never does. owner: another's; only an admin's proof */
+  /** Only with a browser session's proof: someone agrees, a token never does. For the keys also a token's, of a sandbox it reaches. owner: another's; only an admin's proof */
   'grant.make': {
     in: { proof: string; for: GrantFor; owner?: string }
     out: { code: string } | null
@@ -57,10 +57,15 @@ export interface LoginOps {
     in: { code: string; replaces?: string; tokenName?: string }
     out: { ok: true; token: string; info: TokenInfo; replaced: { id: string; sandboxes: string[] } | null; proof: string; principal: Principal } | { ok: false }
   }
+  /** Of a grant for the keys: a proof for that one sandbox, and no token */
+  'grant.keys': { in: { code: string }; out: { ok: true; proof: string; principal: Principal } | { ok: false } }
 }
 
-/** The token someone agreed to: one for a sandbox, or a creator token (with a sandbox: it reaches that one from the start) */
-export type GrantFor = { kind: 'sandbox'; sandbox: string } | { kind: 'creator'; sandbox: string | null }
+/**
+ * What someone agreed to: a token for a sandbox, a creator token (with a sandbox: it reaches that one from the start),
+ * or that whoever has the code reads that sandbox's Docker keys once (a project link)
+ */
+export type GrantFor = { kind: 'sandbox'; sandbox: string } | { kind: 'creator'; sandbox: string | null } | { kind: 'keys'; sandbox: string }
 
 export interface LoginApi {
   call<K extends keyof LoginOps>(op: K, args: LoginOps[K]['in']): Promise<LoginOps[K]['out']>

@@ -31,7 +31,7 @@ vi.mock('../../services/portainerToken', () => ({ portainerAccess: async () => (
 vi.mock('../../services/claudeCodeUp', () => ({ claudeCodeUp: vi.fn(async () => {}), errorTail: (e: Error) => e.message }))
 vi.mock('../../services/copyConsent', () => ({ copyConsent: () => null, copyHistory: () => [], CONSENT_HOURS: 24 }))
 vi.mock('../../services/sandboxSsh', async orig => ({ ...(await orig<object>()), whichSandbox: () => ({ owner: ANN, created: 'c1' }) }))
-vi.mock('../../services/projectLink', async orig => ({ ...(await orig<object>()), readDockerKeys: () => ({ ca_cert: '', client_cert: '', client_key: '' }), checkDockerKeys: () => 'ok' }))
+vi.mock('../../services/projectLink', async orig => ({ ...(await orig<object>()), checkDockerKeys: () => 'ok' }))
 
 const { proofFor, withLogin } = await import('../../services/login/context')
 const { login, proverForTests, setLoginForTests } = await import('../../services/login/index')

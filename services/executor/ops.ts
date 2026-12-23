@@ -168,6 +168,8 @@ export interface ExecutorOps {
   /** For its Containers and Files tabs, a user's only: rows, never Docker's own answer (inner/lists.ts) */
   'inner.containers': { in: Named; out: Shown<ContainerRow> }
   'inner.volumes': { in: Named; out: Shown<VolumeRow> }
+  /** What its Docker lets in: its CA, and the client certificate with its private key (PEM); '' for one that is not there. Only as the answer to a user's own request */
+  'inner.keys': { in: Named; out: { ca_cert: string; client_cert: string; client_key: string } }
 
   // Outgoing traffic
   /** expired: whose time was over, now gone too (ping entries left out); until: the new entries'; privateClosed: private open ended with it */

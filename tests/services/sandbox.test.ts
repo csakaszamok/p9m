@@ -1342,7 +1342,7 @@ describe('archiveSandbox', () => {
       return realRead(p as string, opts as BufferEncoding)
     }) as typeof fs.readFileSync)
     try {
-      expect(await sandboxService.getSandbox(ADMIN, name)).toMatchObject({ name, status: 'exited', ca_cert: '', client_cert: '', client_key: '' })
+      expect(await sandboxService.getSandbox(ADMIN, name)).toMatchObject({ name, status: 'exited' })
     } finally {
       vi.mocked(sandboxDir).mockImplementation(known)
       vi.mocked(fs.readFileSync).mockImplementation(realRead)

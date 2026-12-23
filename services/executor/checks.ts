@@ -143,6 +143,7 @@ export const ACCESS: Record<OpName, Who> = {
   'inner.apps': 'named',
   'inner.containers': 'named',
   'inner.volumes': 'named',
+  'inner.keys': 'named',
 
   'egress.change': 'named',
   'egress.dropped': 'named',

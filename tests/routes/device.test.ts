@@ -33,7 +33,7 @@ const ask = (b?: unknown, headers?: Record<string, string>) => post(code, b === 
 const redeem = (d: unknown, c: unknown) => post(token, JSON.stringify({ device_code: d, code: c }))
 const agreed = async (userCode: string, sandbox: string | null, kind: 'sandbox' | 'creator', by = ALICE) => {
   claimDevice(userCode)
-  return approveDevice(userCode, { sandbox, owner: by, of: sandbox ? box : null, grant: await approvalOf(by, { kind, sandbox } as Parameters<typeof approvalOf>[1], { role: by === 'admin' ? 'admin' : 'user' }) })!
+  return approveDevice(userCode, { sandbox, owner: by, of: sandbox ? box : null, grant: await approvalOf(by, { kind, sandbox } as Parameters<typeof approvalOf>[1], { role: by === 'admin' ? 'admin' : 'user' }), ...(kind === 'sandbox' ? { keys: await approvalOf(by, { kind: 'keys', sandbox: sandbox! }) } : {}) })!
 }
 const approve = (userCode: string) => agreed(userCode, 'p9m-shop', 'sandbox')
 const desktopApprove = (userCode: string) => agreed(userCode, null, 'creator')
@@ -383,7 +383,7 @@ describe('POST /device/token', () => {
   it("the admin approves a user's sandbox: the token is the user's", async () => {
     const d = await (await ask({ sandbox: 'shop' })).json()
     claimDevice(d.user_code)
-    const confirm = approveDevice(d.user_code, { sandbox: 'p9m-shop', owner: ALICE, of: box, grant: await approvalOf('admin', { kind: 'sandbox', sandbox: 'p9m-shop' }, { role: 'admin', owner: ALICE }) })!
+    const confirm = approveDevice(d.user_code, { sandbox: 'p9m-shop', owner: ALICE, of: box, grant: await approvalOf('admin', { kind: 'sandbox', sandbox: 'p9m-shop' }, { role: 'admin', owner: ALICE }), keys: await approvalOf('admin', { kind: 'keys', sandbox: 'p9m-shop' }, { role: 'admin', owner: ALICE }) })!
     expect((await redeem(d.device_code, confirm)).status).toBe(200)
   })
 

@@ -3,7 +3,7 @@ import { NO_DOCKER } from '../../noDocker'
 import type { InnerOp, RawAnswer } from '../innerLink'
 import type { Handler } from '../ops'
 
-/** What is asked of a sandbox's own Docker, by the reader (services/inner): its answer is handed on as it comes */
+/** What is asked of a sandbox's own Docker, by the reader (services/inner): its answer is handed on as it comes. And the keys to it, which no reader is asked for */
 
 const ask = async (op: InnerOp, name: string): Promise<RawAnswer> => {
   const { askInner, wholeAnswer } = await import('../innerLink')
@@ -52,4 +52,13 @@ const containers: Handler<'inner.containers'> = async (_caller, { name }) => as(
 
 const volumes: Handler<'inner.volumes'> = async (_caller, { name }) => as(await forTab('volumes', name))
 
-export const innerOps = { 'inner.apps': apps, 'inner.containers': containers, 'inner.volumes': volumes }
+const keys: Handler<'inner.keys'> = async (_caller, { name }) => {
+  const { hasDocker } = await import('../../capabilities')
+  if (!hasDocker(name)) throw new Error(NO_DOCKER)
+  const [{ readSandboxFileIfAny }, { sandboxParent }] = await Promise.all([import('../../sandboxFs'), import('../../sandboxPaths')])
+  // No link is followed: the sandbox could write this folder before 0.12.22
+  const read = (f: string) => readSandboxFileIfAny(`${sandboxParent(name)}/${name}`, `certs/client/${f}`, 64 * 1024) ?? ''
+  return { ca_cert: read('ca.pem'), client_cert: read('cert.pem'), client_key: read('key.pem') }
+}
+
+export const innerOps = { 'inner.apps': apps, 'inner.containers': containers, 'inner.volumes': volumes, 'inner.keys': keys }

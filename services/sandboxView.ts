@@ -7,20 +7,16 @@ import { appsDomain } from './domains'
 import { executor } from './executor'
 import type { Caller, SandboxMeta, SandboxState } from './executor/types'
 import { conflictingRawName, existingRawNames, generateSandboxName } from './sandboxNames'
-import { readSandboxFileIfAny } from './sandboxFs'
 import { sandboxDir, sandboxParent } from './sandboxPaths'
 import { loadTemplate } from './templateLoader'
 import { ownHostTaken } from './uiHost'
 
 /**
  * The sandboxes as the web shows them: what the executor says of each (its containers, its state) with what the web
- * itself knows: its apps' links (frps), and its certificates and extras, read from its directory.
+ * itself knows: its apps' links (frps), and its extras, read from its directory. Never its Docker keys (inner.keys).
  */
 
 export interface SandboxInfo extends SandboxMeta {
-  ca_cert: string
-  client_cert: string
-  client_key: string
   /** host → compose service, for a sandbox that is not running (not sent by the API) */
   app_services?: Record<string, string>
   tunnel_urls: string[]
@@ -42,15 +38,6 @@ function createdInMs(dir: string): number | undefined {
   try { text = fs.readFileSync(`${dir}/created-in`, 'utf8') } catch { return undefined }
   const ms = Number(String(text).trim())
   return Number.isSafeInteger(ms) && ms >= 0 ? ms : undefined
-}
-
-/**
- * Empty for a sandbox whose directory is gone (a leftover): its panel still opens, so it can be deleted. No link is
- * followed: the sandbox could write its certs folder before 0.12.22.
- */
-function readClientCerts(name: string): { ca_cert: string; client_cert: string; client_key: string } {
-  const read = (f: string) => readSandboxFileIfAny(dirOf(name), `certs/${f}`, 64 * 1024) ?? ''
-  return { ca_cert: read('server/ca.pem'), client_cert: read('client/cert.pem'), client_key: read('client/key.pem') }
 }
 
 /**
@@ -121,7 +108,6 @@ export async function getSandbox(caller: Caller, name: string): Promise<SandboxI
   const [found] = await executor().call(caller, 'sandboxes.list', { name })
   if (!found) throw new Error(`Sandbox not found: ${name}`)
   const { busy: _busy, ...meta } = found
-  const certs = readClientCerts(name)
   const hasFrps = fs.existsSync(`${dirOf(name)}/frps.toml`)
   const offline = hasFrps && meta.status !== 'running' ? offlineApps(meta) : []
   const view = hasFrps && meta.status === 'running' ? await appLinksForView(name) : null
@@ -133,5 +119,5 @@ export async function getSandbox(caller: Caller, name: string): Promise<SandboxI
     ? JSON.parse(fs.readFileSync(`${dirOf(name)}/extras.json`, 'utf8')) as Record<string, string>
     : {}
   const createdIn = createdInMs(dirOf(name))
-  return { ...meta, ...certs, tunnel_urls, ...(view?.stale ? { apps_stale: true as const } : {}), ...(starting ? { starting: true as const } : {}), extras, ...(createdIn !== undefined ? { created_in_ms: createdIn } : {}), ...(offline.length ? { app_services: Object.fromEntries(offline.map(e => [e.host, e.service])) } : {}) }
+  return { ...meta, tunnel_urls, ...(view?.stale ? { apps_stale: true as const } : {}), ...(starting ? { starting: true as const } : {}), extras, ...(createdIn !== undefined ? { created_in_ms: createdIn } : {}), ...(offline.length ? { app_services: Object.fromEntries(offline.map(e => [e.host, e.service])) } : {}) }
 }
