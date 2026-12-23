@@ -17,6 +17,7 @@ on:
       - .github/actions/release-*/**
       - scripts/sign-release.sh
       - scripts/release-state.sh
+      - scripts/check-release-branch.sh
       - tests/sign-release.sh
 
 permissions: {}
@@ -43,6 +44,12 @@ jobs:
       released: ${{ steps.release.outputs.released }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # First of all: only a commit of main or of the version's own release/X.Y is released, wherever the tag was put.
+      # Before the next step, whose outputs count for the later jobs even when this job fails
+      - if: env.DRY_RUN == 'false'
+        run: bash scripts/check-release-branch.sh "$GITHUB_REF_NAME"
       - id: release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

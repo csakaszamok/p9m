@@ -8,7 +8,7 @@ import path from 'node:path'
 const root = path.join(__dirname, '..')
 const FILES = ['README.md', 'docs/install.md', 'docs/upgrading.md', 'docs/windows-vm.md', 'setup.sh', 'check-host.sh', 'scripts/windows-vm/cloud-init.yaml']
 const version = (JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')) as { version: string }).version
-const CHECKED = [...FILES, 'docker-compose.yml', 'package.json', 'server.json', 'plugins/p9m/.claude-plugin/plugin.json', 'scripts/check-release-version.sh']
+const CHECKED = [...FILES, 'docker-compose.yml', 'package.json', 'package-lock.json', 'server.json', 'plugins/p9m/.claude-plugin/plugin.json', 'scripts/check-release-version.sh']
 
 describe('the install links', () => {
   it.each(FILES)("%s: this version's files, not the latest", file => {
@@ -19,7 +19,7 @@ describe('the install links', () => {
     expect(new Set(named)).toEqual(new Set([version]))
   })
 
-  it('the release check refuses a link to another version, or to the latest', () => {
+  it('the release check refuses a link to another version, or to the latest, and a lockfile of another version', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-links-'))
     const check = () => { try { execFileSync('bash', ['scripts/check-release-version.sh', `v${version}`], { cwd: dir, stdio: 'pipe' }); return 'ok' } catch (e) { return String((e as { stderr: Buffer }).stderr) } }
     try {
@@ -33,6 +33,17 @@ describe('the install links', () => {
         fs.writeFileSync(install, good.replace(`releases/download/v${version}/`, bad))
         expect(check(), bad).toContain('docs/install.md')
       }
+      fs.writeFileSync(install, good)
+      // The lockfile names it twice: at its top, and in the entry of the package itself
+      const lock = path.join(dir, 'package-lock.json'), text = fs.readFileSync(lock, 'utf8')
+      const [first, second] = [...text.matchAll(/"version": "([^"]+)"/g)]
+      expect([first[1], second[1]]).toEqual([version, version])
+      for (const m of [first, second]) {
+        fs.writeFileSync(lock, `${text.slice(0, m.index)}"version": "0.1.0"${text.slice(m.index + m[0].length)}`)
+        expect(check(), String(m.index)).toContain('package-lock.json')
+      }
+      fs.writeFileSync(lock, text)
+      expect(check()).toBe('ok')
     } finally { fs.rmSync(dir, { recursive: true, force: true }) }
   }, 30_000)
 })
