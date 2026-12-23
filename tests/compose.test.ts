@@ -66,6 +66,11 @@ describe('docker-compose.yml', () => {
     expect(p9m.environment?.APPS_DOMAIN).toBe('${APPS_DOMAIN:-}')
     expect(p9m.labels?.['traefik.tcp.routers.p9m-tcp.rule']).toBe('HostSNIRegexp(`^[a-z0-9-]+-(tcp|docker)[.]${APPS_DOMAIN:-${HOST_DOMAIN:-lvh.me}}$$`)')
   })
+  // 1.18.0 could lose sessions without stopping their containers (sablier#1110): a sandbox ran on without its socat
+  it('Sablier is 1.19.0 or newer', () => {
+    const [, major, minor] = /^ghcr\.io\/sablierapp\/sablier:(\d+)\.(\d+)\.\d+$/.exec((compose.services.sablier as unknown as { image: string }).image) ?? []
+    expect(Number(major) * 1000 + Number(minor)).toBeGreaterThanOrEqual(1019)
+  })
   // Not on the published API port: Traefik reaches them on the internal one
   it("Traefik reads the access middlewares from Purgatorium's internal port", () => {
     expect(compose.services.traefik.command).toContain('--providers.http.endpoint=http://p9m-internal:3001/traefik/access')

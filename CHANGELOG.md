@@ -26,6 +26,7 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ### Fixed
 
+- **A woken sandbox no longer now and then stays awake with its apps unreachable for some minutes.** Sablier 1.18.0 could lose the sessions of a sandbox's containers without stopping them ([sablier#1110](https://github.com/sablierapp/sablier/issues/1110)): one of them stopped, the others ran on, until Purgatorium put it right about five minutes later. Sablier is now 1.19.1.
 - **Deleting a `qemu` sandbox no longer takes minutes.** Its archive was made by reading the sandbox's whole disk limit, empty parts included; they are now left out. Such an archive's `docker_data` needs GNU tar or bsdtar to unpack, not BusyBox's (`alpine`): the command in [Delete = archive](docs/archive.md) is changed, and works for older archives too. The archives of the other runtimes are as they were.
 - **A full disk during a delete, a copy or an export no longer ends the process that makes it.** It ended `p9m-executor`, with whatever else it was doing. The delete now fails with the reason, the sandbox stays, and the unfinished archive is removed.
 - **Archiving a sandbox no longer needs room for it twice:** Docker also wrote each archive, and each copy, into the log of the container that made it.

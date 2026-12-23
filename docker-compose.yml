@@ -477,7 +477,7 @@ services:
         condition: service_healthy
 
   sablier:
-    image: ghcr.io/sablierapp/sablier:1.18.0
+    image: ghcr.io/sablierapp/sablier:1.19.1
     command:
       - start
       - --provider.name=docker
