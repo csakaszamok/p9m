@@ -7,7 +7,24 @@ const compose = yaml.load(fs.readFileSync(path.join(__dirname, '..', 'docker-com
   services: Record<string, { environment?: Record<string, string>; command?: string[] }>
 }
 
+/** Settings of .env.example that docker-compose.yml does not read, each with its reason */
+const NOT_OF_COMPOSE: Record<string, string> = {}
+
 describe('docker-compose.yml', () => {
+  // No service has an env_file: what this file does not name reaches nobody, and the setting does nothing without a word
+  it('reads every setting of .env.example, the commented ones too', () => {
+    const at = (f: string) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8')
+    const text = at('docker-compose.yml').replace(/^\s*#.*$/gm, '')
+    const settings = [...at('.env.example').matchAll(/^\s*#?\s*([A-Z][A-Z0-9_]*)=/gm)].map(m => m[1])
+    expect(settings.length).toBeGreaterThan(50)
+    const unread = settings.filter(k => !new RegExp(`\\$\\{${k}\\b`).test(text))
+    expect(unread.filter(k => !(k in NOT_OF_COMPOSE))).toEqual([])
+    expect(Object.keys(NOT_OF_COMPOSE).filter(k => !unread.includes(k)), 'on the list for nothing').toEqual([])
+  })
+  // The web refuses a create or an upload with a reason, the executor checks again
+  it.each([['SANDBOX_QUOTA_MAX', ''], ['FILES_MAX_UPLOAD', '100m']])('gives %s to the web and to the executor', (k, byDefault) => {
+    for (const s of ['p9m', 'p9m-executor']) expect(compose.services[s].environment?.[k], s).toBe(`\${${k}:-${byDefault}}`)
+  })
   // The p9m service lists its environment explicitly: a setting not listed never reaches the container
   it('passes the app access settings to Purgatorium', () => {
     const env = compose.services.p9m.environment ?? {}
