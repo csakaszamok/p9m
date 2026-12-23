@@ -1,5 +1,4 @@
 import { executor, systemCaller } from '../executor'
-import { appsInTime } from '../appContainers'
 import { activeGrants } from '../appNames'
 import { appsDomain } from '../domains'
 import fs from 'node:fs'
@@ -46,7 +45,7 @@ export interface HubListDeps {
 
 const defaults: HubListDeps = {
   states: () => sandboxService.listSandboxStates(systemCaller('hub')),
-  containers: name => executor().call(systemCaller('hub'), 'inner.apps', { name }, appsInTime()),
+  containers: name => executor().call(systemCaller('hub'), 'inner.apps', { name }),
   instance: name => fs.readFileSync(`${sandboxParent(name)}/${name}/instance-name`, 'utf8').trim(),
   dir: name => `${sandboxParent(name)}/${name}`,
   now: Date.now,

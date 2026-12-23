@@ -51,8 +51,8 @@ describe('readers of a sandbox without Docker', () => {
     expect(containers).not.toHaveBeenCalled()
   })
   it('containers and volumes: none', async () => {
-    expect(await sandboxContainers(ANN, 'p9m-vm')).toEqual([])
-    expect(await sandboxVolumes(ANN, 'p9m-vm')).toEqual([])
+    expect(await sandboxContainers(ANN, 'p9m-vm')).toEqual({ rows: [] })
+    expect(await sandboxVolumes(ANN, 'p9m-vm')).toEqual({ rows: [] })
     noneAsked()
   })
   it('logs: no containers to follow', async () => {

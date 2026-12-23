@@ -1,7 +1,7 @@
 // The containers in a sandbox's own Docker, for the Containers tab: a terminal opens a shell in a running one.
-import { appsInTime } from './appContainers'
+import { tabInTime } from './appContainers'
 import { innerDocker } from './innerDocker'
-import type { ContainerRow } from './innerTypes'
+import type { ContainerRow, Shown } from './innerTypes'
 import { resumeScript, type TerminalResume } from './terminalResume'
 import { ttyShell } from './ttyShell'
 import { hasDocker } from './capabilities'
@@ -13,8 +13,8 @@ import type { ShellHandle } from './executor/types'
 export const CONTAINER_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/
 
 /** A running sandbox's containers, which the executor asks of its own Docker. */
-export async function sandboxContainers(caller: Principal, name: string): Promise<ContainerRow[]> {
-  return hasDocker(name) ? executor().call(caller, 'inner.containers', { name }, appsInTime()) : []
+export async function sandboxContainers(caller: Principal, name: string): Promise<Shown<ContainerRow>> {
+  return hasDocker(name) ? executor().call(caller, 'inner.containers', { name }, tabInTime()) : { rows: [] }
 }
 
 /**

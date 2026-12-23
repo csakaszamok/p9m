@@ -2,8 +2,8 @@ import { capabilitiesOf } from './capabilities'
 import { declaredContainers, type DeclaredPort } from './declaredPorts'
 import type { InnerContainer } from './tcpNames'
 
-/** For the executor's answer about a sandbox's containers: it gives up on the sandbox's Docker itself, in 30 s at most, and this only on the executor */
-export const appsInTime = () => ({ signal: AbortSignal.timeout(35_000) })
+/** How long a tab waits for a list of its sandbox's Docker, its turn included. The question has a limit of its own (executor/client.ts) */
+export const tabInTime = () => ({ signal: AbortSignal.timeout(35_000) })
 
 /**
  * The containers a sandbox's apps are read from: for apps: declared, its declared ports as the containers a labelled

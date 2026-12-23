@@ -41,6 +41,8 @@ export async function filesRoute(req: Request, run: (c: FilesCall) => Promise<Re
     if (DOCKER_STARTING.has((err as { code?: string } | null)?.code ?? '')) {
       return Response.json({ error: "The sandbox's Docker is still starting: try again in a few seconds", reason: 'docker_starting' }, { status: 409 })
     }
+    // The web's own connection for it is away for a moment (executor/inner/carry.ts)
+    if ((err as { why?: unknown } | null)?.why === 'no web') return Response.json({ error: (err as Error).message }, { status: 503 })
     const msg = err instanceof Error ? err.message : String(err)
     const status = STATUS.find(([re]) => re.test(msg))?.[1] ?? 500
     if (status === 500) console.error(`[files] ${name}:`, err)

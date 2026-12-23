@@ -432,23 +432,23 @@ let filesListing = null
 const filesBase = name => `/sandboxes/${encodeURIComponent(name)}/files`
 const IN_VOLUME = /^\/var\/lib\/docker\/volumes\/[^/]+\/_data(\/|$)/
 async function listVolumes(name) {
-  const { volumes } = await api(`/sandboxes/${encodeURIComponent(name)}/volumes`)
-  volumesOf.set(name, volumes)
-  return volumes
+  const d = await api(`/sandboxes/${encodeURIComponent(name)}/volumes`)
+  volumesOf.set(name, d.volumes)
+  return d
 }
 async function loadFiles(name, path = filesAt.get(name) || '/root') {
   const box = $('[data-panel] [data-files]')
   if (!box) return
   try {
     if (path === 'volumes') {
-      const volumes = await listVolumes(name)
+      const d = await listVolumes(name)
       if (selected !== name || !box.isConnected) return
       filesAt.set(name, 'volumes')
-      box.innerHTML = P9mPanel.volumesView({ volumes }, { name, now: Date.now(), roots: filesListing?.roots, docker: dockerOf(name) })
+      box.innerHTML = P9mPanel.volumesView(d, { name, now: Date.now(), roots: filesListing?.roots, docker: dockerOf(name) })
       return
     }
     const [d, volumes] = await Promise.all([api(`${filesBase(name)}?path=${encodeURIComponent(path)}`),
-      IN_VOLUME.test(path) ? (volumesOf.get(name) ?? listVolumes(name).catch(() => [])) : null])
+      IN_VOLUME.test(path) ? (volumesOf.get(name) ?? listVolumes(name).then(d => d.volumes, () => [])) : null])
     if (selected !== name || !box.isConnected) return
     filesAt.set(name, d.path); filesListing = d
     const volume = volumes?.find(v => d.path === v.path || d.path.startsWith(`${v.path}/`))

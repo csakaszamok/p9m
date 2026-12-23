@@ -27,8 +27,8 @@ vi.mock('../../services/projectLink', () => ({
 }))
 vi.mock('../../services/claudeCode', () => ({ claudeCodeInfo: vi.fn(() => ({ address: 'a', user: 'agent', host_keys: [] })) }))
 vi.mock('../../services/claudeCodeUp', () => ({ claudeCodeUp: vi.fn(async () => ({})), errorTail: vi.fn(() => '') }))
-vi.mock('../../services/sandboxContainers', () => ({ sandboxContainers: vi.fn(async () => []) }))
-vi.mock('../../services/sandboxVolumes', () => ({ sandboxVolumes: vi.fn(async () => []) }))
+vi.mock('../../services/sandboxContainers', () => ({ sandboxContainers: vi.fn(async () => ({ rows: [] })) }))
+vi.mock('../../services/sandboxVolumes', () => ({ sandboxVolumes: vi.fn(async () => ({ rows: [] })) }))
 vi.mock('../../services/sandboxLogs', () => ({
   acquireViewer: vi.fn(() => () => {}), innerLogSource: vi.fn(), sseLogStream: vi.fn(() => new ReadableStream({ start: c => c.close() })),
 }))

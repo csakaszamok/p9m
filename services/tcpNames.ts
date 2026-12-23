@@ -5,7 +5,7 @@ import { sandboxParent } from './sandboxPaths'
 import { rememberLastSeen, lastSeen } from './lastSeen'
 import { subdomainOf } from './subdomain'
 import { accessOfLabel } from './appAccess/level'
-import { appContainersOf, appsInTime } from './appContainers'
+import { appContainersOf } from './appContainers'
 import { readPorts } from './declaredPorts'
 
 export interface InnerContainer {
@@ -77,7 +77,7 @@ export async function publicTcpPorts(name: string, usersDir = sandboxParent(name
   const dir = `${usersDir}/${name}`
   const containers = await appContainersOf(name, {
     ports: () => readPorts(name, dir),
-    inner: () => executor().call(systemCaller('tcp'), 'inner.apps', { name }, appsInTime()),
+    inner: () => executor().call(systemCaller('tcp'), 'inner.apps', { name }),
     composePath: `${dir}/docker-compose.yml`,
   })
   if (!containers.length) return []

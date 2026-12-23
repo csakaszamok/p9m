@@ -45,7 +45,7 @@
 | `GET` | `/sandboxes/:name/files/text` | A text file's content as JSON (UTF-8, up to 1 MB): for agents |
 | `POST` | `/sandboxes/:name/files/mkdir` | Create a folder (`{"path": "/srv/data"}`) |
 | `DELETE` | `/sandboxes/:name/files` | Delete a file or a folder (`path`), not the four folders themselves (nor a volume's folder) |
-| `GET` | `/sandboxes/:name/volumes` | The volumes of the apps in the sandbox's own Docker: `name`, `path` (for the routes above), `project`, `containers` that use it |
+| `GET` | `/sandboxes/:name/volumes` | The volumes of the apps in the sandbox's own Docker: `name`, `path` (for the routes above), `project`, `containers` that use it; `more` is true when not all of them are listed (over 1000) |
 | `GET` | `/sandboxes/:name/mounts` | The host folders mounted into the sandbox: `mounts` (`host`, `target`, `readonly`), `enabled` (`HOST_MOUNT_ROOTS` is set); the admin also gets `roots`. Owner, admin, and a token limited to the sandbox. See [Host folders](web-ui.md#host-folders) |
 | `POST` | `/sandboxes/:name/mounts` | Mount a host folder (admin only, `HOST_MOUNT_ROOTS` set, else 403 / 409): `{"host": "/srv/shared/team", "target": "/mnt/team", "readonly": true}`, `target` defaulting to `/mnt/<last part of host>`. The sandbox container is recreated (a running one restarts). 400 for a path outside the roots, one with Purgatorium's or Docker's own files, or a target that is not allowed; 409 with Docker's words when Docker refuses it (e.g. the host folder does not exist), the mounts as they were |
 | `DELETE` | `/sandboxes/:name/mounts?target=/mnt/team` | Unmount it (admin only; also with `HOST_MOUNT_ROOTS` unset); the sandbox container is recreated. Its other mounts that are no longer allowed (with Purgatorium's or Docker's own files) go with it: `also_removed` lists them |
@@ -60,7 +60,7 @@
 | `POST` | `/ssh-keys` | Add a public key (`key`, optional `name`); it lets you into all your sandboxes with SSH |
 | `GET` | `/sandboxes/:name/ssh-key` | The sandbox's generated SSH private key (download) |
 | `POST` | `/sandboxes/:name/ssh-key` | Generate it for an SSH sandbox that has none yet |
-| `GET` | `/sandboxes/:name/containers` | The containers in the sandbox's own Docker: `name`, `project`, `service`, `image`, `state`, `status`, running ones first; the sandbox must be running (409 `not_running` otherwise) |
+| `GET` | `/sandboxes/:name/containers` | The containers in the sandbox's own Docker: `name`, `project`, `service`, `image`, `state`, `status`, running ones first, at most 1000 (`more` is true when there are more); the sandbox must be running (409 `not_running` otherwise) |
 | `GET` | `/sandboxes/:name/terminal` | The browser terminal (page; the same path as a websocket: the shell; `?container=<name>`: in that container of the sandbox's own Docker) |
 | `GET` | `/sandboxes/:name/logs` | The logs page (signed-in browsers) |
 | `GET` | `/sandboxes/:name/logs/stream` | The sandbox's app logs as Server-Sent Events: the last 100 lines of every container, then live (token too) |

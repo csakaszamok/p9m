@@ -38,6 +38,9 @@ const TAB_LISTS: ReadonlySet<OpName> = new Set<OpName>(['inner.containers', 'inn
 /** A shared question's own end: past the 30 s the executor gives a sandbox's Docker */
 const APPS_MS = 35_000
 
+/** Of them for one sandbox: whoever has many tokens takes no more places with a slow one */
+const TABS_EACH = 2
+
 class Unreadable extends Error {}
 
 /** A shared answer, for one who may give up before it comes */
@@ -79,6 +82,8 @@ export function createSocketExecutor(o: SocketExecutorOptions): Executor {
   const rounds = concurrency(AT_ONCE)
   // Nor any other user's call, when it is asked for a user's open tabs; those of one caller for one list share a question
   const tabs = concurrency(AT_ONCE), tabsAsk = new Map<string, Promise<unknown>>()
+  /** Each sandbox's turns among them; left: who has one or waits for one */
+  const turns = new Map<string, { take: ReturnType<typeof concurrency>; left: number }>()
   /** The newest question about each sandbox's apps */
   const apps = new Map<string, { sent: boolean; answer: Promise<unknown> }>()
   const lists = new Map<string, { at: number; answer: Promise<unknown> }>()
@@ -161,6 +166,16 @@ export function createSocketExecutor(o: SocketExecutorOptions): Executor {
     return q.answer
   }
 
+  /** One list for a sandbox's tabs, with a time limit from when it is sent */
+  async function askTab(caller: Caller, op: OpName, args: { name: string }, requestId?: string): Promise<unknown> {
+    let turn = turns.get(args.name)
+    if (!turn) turns.set(args.name, turn = { take: concurrency(TABS_EACH), left: 0 })
+    turn.left++
+    try {
+      return await turn.take(() => as(caller, who => json(`/v1/${op}`, who, args, { requestId, signal: AbortSignal.timeout(APPS_MS) }), undefined, op))
+    } finally { if (!--turn.left) turns.delete(args.name) }
+  }
+
   async function call<K extends OpName>(caller: Caller, op: K, args: unknown, opts?: { requestId?: string; signal?: AbortSignal }): Promise<OpOut<K>> {
     opts?.signal?.throwIfAborted()
     // What a sandbox's own Docker runs is in no list, and it is asked all the time
@@ -175,11 +190,17 @@ export function createSocketExecutor(o: SocketExecutorOptions): Executor {
     const key = `${encodeCaller(caller)}\n${JSON.stringify(args ?? {})}`
     if (TAB_LISTS.has(op)) {
       const tab = `${op}\n${key}`, now = tabsAsk.get(tab)
-      // Each with its own request's proof: one that was refused says nothing of the others
-      if (now) try { return await now as OpOut<K> } catch (err) { if (!ofItsRequest(err)) throw err; return await ask() as OpOut<K> }
-      const mine = ask().finally(() => { tabsAsk.delete(tab) })
+      const anew = () => askTab(caller, op, args as { name: string }, opts?.requestId)
+      if (now) try { return await unless(opts?.signal, now) as OpOut<K> } catch (err) {
+        // Each with its own request's proof: one that was refused says nothing of the others
+        if (!ofItsRequest(err)) throw err
+        opts?.signal?.throwIfAborted()
+        return await unless(opts?.signal, anew()) as OpOut<K>
+      }
+      const mine = anew().finally(() => { tabsAsk.delete(tab) })
+      mine.catch(() => {}) // whoever asked may have given up
       tabsAsk.set(tab, mine)
-      return await mine as OpOut<K>
+      return await unless(opts?.signal, mine) as OpOut<K>
     }
     if (op !== 'sandboxes.list') return await ask() as OpOut<K>
     const hit = lists.get(key)

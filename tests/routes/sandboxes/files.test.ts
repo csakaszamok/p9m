@@ -20,7 +20,7 @@ const files = {
 }
 vi.mock('../../../services/executor/files', () => ({ sandboxFiles: files }))
 const vols = [{ name: 'shop_db', path: '/var/lib/docker/volumes/shop_db/_data', project: 'shop', containers: [{ name: 'shop-db-1', service: 'db', running: true, mount: '/var/lib/postgresql/data' }] }]
-const sandboxVolumes = vi.fn(async () => vols)
+const sandboxVolumes = vi.fn(async () => ({ rows: vols }))
 vi.mock('../../../services/sandboxVolumes', () => ({ sandboxVolumes }))
 
 const list = (await import('../../../routes/sandboxes/[name]/files/GET')).default

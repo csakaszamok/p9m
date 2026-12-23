@@ -9,7 +9,7 @@ import { setExecutorForTests, systemCaller } from '../../../services/executor/in
 import { createInProcessExecutor } from '../../../services/executor/inProcess'
 import { createCarry } from '../../../services/executor/inner/carry'
 import { dropInner, setDial } from '../../../services/executor/inner/docker'
-import { containerRows, CONTAINERS_MAX, ENTRIES_MAX, NAME_MAX, USERS_MAX, volumeRows, VOLUMES_MAX } from '../../../services/executor/inner/lists'
+import { containerRows, containersOf, CONTAINERS_MAX, ENTRIES_MAX, NAME_MAX, USERS_MAX, volumeRows, VOLUMES_MAX } from '../../../services/executor/inner/lists'
 import type { Executor } from '../../../services/executor/ops'
 import { startExecutorServer, type CallRecord } from '../../../services/executor/server'
 import type { Caller, SystemTask } from '../../../services/executor/types'
@@ -21,6 +21,9 @@ import { testProofs } from '../../helpers/proofs'
 import { testSocket } from '../../helpers/testSocket'
 
 vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
+/** When the host's Docker says the sandbox started; null: it does not run */
+let startedAt: number | null = null
+vi.mock('../../../services/docker', async orig => ({ ...(await orig<object>()), containerRunState: vi.fn(async () => startedAt === null ? null : { running: true, startedAt: new Date(startedAt).toISOString(), finishedAt: '' }) }))
 vi.mock('../../../services/access', () => ({ getOwnedSandbox: vi.fn(async (_p: unknown, name: string) => ({ name, owner: 'ann@x.test', status: 'running' })) }))
 const containersTab = (await import('../../../routes/sandboxes/[name]/containers/GET')).default
 const volumesTab = (await import('../../../routes/sandboxes/[name]/volumes/GET')).default
@@ -108,6 +111,7 @@ beforeAll(() => { keys = generateCertBundle('127.0.0.1', 'p9m-shop') }, 60_000)
 beforeEach(() => {
   vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
   vi.stubEnv('SANDBOXES_DIR', root)
+  startedAt = Date.now() - 10_000
   const carry = createCarry()
   setDial(carry.dial)
   asked = fakeCarrier(carry, at).asked
@@ -129,7 +133,7 @@ describe('inner.containers and inner.volumes', { timeout: 20_000 }, () => {
     expect(await tab('volumes')).toEqual({ status: 200, body: { volumes: VOLUME_ROWS } })
     expect(docker.requests.sort()).toEqual(['GET /containers/json?all=true', 'GET /containers/json?all=true', 'GET /volumes'])
     const rows = [await exec.call(ANN, 'inner.containers', { name: 'p9m-shop' }), await exec.call(ANN, 'inner.volumes', { name: 'p9m-shop' })]
-    expect(rows).toEqual([CONTAINER_ROWS, VOLUME_ROWS])
+    expect(rows).toEqual([{ rows: CONTAINER_ROWS }, { rows: VOLUME_ROWS }])
     expect(JSON.stringify(rows)).not.toContain('hunter2')
   })
 
@@ -170,6 +174,41 @@ describe('inner.containers and inner.volumes', { timeout: 20_000 }, () => {
     expect((await both()).map(a => a.status)).toEqual([200, 200])
   })
 
+  it('no answer in 5 s from one that runs for long, or not at all, is no start: it says so', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await theWay(() => {})
+    const silent = { status: 500, body: { error: 'Docker in p9m-shop did not answer in 5 s' } }
+    startedAt = Date.now() - 100_000
+    expect(await tab('containers')).toEqual(silent)
+    startedAt = null
+    expect(await tab('volumes')).toEqual(silent)
+  })
+
+  it('the web\'s carrying connection is away: 503, try again', async () => {
+    await theWay(says([], {}))
+    setDial(createCarry().dial)
+    expect(await tab('containers')).toEqual({ status: 503, body: { error: 'Docker in p9m-shop cannot be reached just now: try again' } })
+  })
+
+  it('more than is shown: the answer says so', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await theWay(says(Array.from({ length: CONTAINERS_MAX + 1 }, (_, i) => ({ Id: `c${i}` })), { Volumes: Array.from({ length: VOLUMES_MAX + 1 }, (_, i) => ({ Name: `v${i}`, Driver: 'local' })) }))
+    const c = (await tab('containers')).body, v = (await tab('volumes')).body
+    expect([c.containers.length, c.more, v.volumes.length, v.more]).toEqual([CONTAINERS_MAX, true, VOLUMES_MAX, true])
+  })
+
+  it('no more is read than such a list needs: 4 MiB of containers, 2 MiB of volumes', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const mib = (n: number) => 'x'.repeat(n * 1024 * 1024)
+    let answer = says([{ Id: 'a', Env: mib(3) }], { Volumes: [], Warnings: mib(1) })
+    await theWay((req, res) => answer(req, res))
+    expect([(await tab('containers')).status, (await tab('volumes')).status]).toEqual([200, 200])
+    answer = says([{ Id: 'a', Env: mib(4) }], { Volumes: [] })
+    for (const which of ['containers', 'volumes'] as const) expect((await tab(which)).body.error).toContain('too large')
+    answer = says([], { Volumes: [], Warnings: mib(2) })
+    expect([(await tab('containers')).status, (await tab('volumes')).body.error]).toEqual([200, expect.stringContaining('too large')])
+  })
+
   it('what no waiting mends is not taken for a start: keys that are not there, another one\'s certificate, a refusal', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     let answer = says({ message: 'No such hunter2' }, { message: 'not found: hunter2' }, 500)
@@ -191,17 +230,28 @@ describe('inner.containers and inner.volumes', { timeout: 20_000 }, () => {
     const until = new Promise<void>(r => { end = r })
     const { exec, docker, calls } = await theWay((req, res) => { void until.then(() => says(CONTAINERS, VOLUMES)(req, res)) })
     const ADMIN: Caller = { sub: 'admin', role: 'admin', via: 'admin-token' }
-    // Two callers: one question each on the web's side, one for both in the executor
+    // Two callers: one question of each kind for each, and those of the second after the first's (two at a time for a sandbox)
     const all = [ANN, ADMIN].flatMap(who => Array.from({ length: 100 }, () => LISTS.map(op => exec.call(who, op, { name: 'p9m-shop' })))).flat()
     await vi.waitFor(() => expect(docker.requests).toHaveLength(3))
     await new Promise(r => setTimeout(r, 200))
     end()
     const got = await Promise.all(all)
-    expect([got[0], got[1], got.length]).toEqual([CONTAINER_ROWS, VOLUME_ROWS, 400])
-    expect([docker.requests.length, calls.length]).toEqual([3, 4])
+    expect([got[0], got[1], got.length]).toEqual([{ rows: CONTAINER_ROWS }, { rows: VOLUME_ROWS }, 400])
+    expect([docker.requests.length, calls.length]).toEqual([6, 4])
     // Not kept: the next one is asked anew
     await exec.call(ANN, 'inner.containers', { name: 'p9m-shop' })
-    expect(docker.requests).toHaveLength(4)
+    expect(docker.requests).toHaveLength(7)
+  })
+
+  it('two who ask the executor itself for the same list meanwhile share one question', async () => {
+    let end!: () => void
+    const until = new Promise<void>(r => { end = r })
+    const { docker } = await theWay((req, res) => { void until.then(() => says(CONTAINERS, VOLUMES)(req, res)) })
+    const both = [containersOf('p9m-shop'), containersOf('p9m-shop')]
+    await vi.waitFor(() => expect(docker.requests).toHaveLength(1))
+    end()
+    expect(await Promise.all(both)).toEqual([{ rows: CONTAINER_ROWS }, { rows: CONTAINER_ROWS }])
+    expect(docker.requests).toHaveLength(1)
   })
 
   it('odd answers: a list that is none is an error, and the executor goes on', async () => {
@@ -220,10 +270,10 @@ describe('inner.containers and inner.volumes', { timeout: 20_000 }, () => {
     // Docker's own ways to say none
     for (const none of [{}, { Volumes: null }]) {
       answer = says([], none)
-      expect(await exec.call(ANN, 'inner.volumes', { name: 'p9m-shop' })).toEqual([])
+      expect(await exec.call(ANN, 'inner.volumes', { name: 'p9m-shop' })).toEqual({ rows: [] })
     }
     answer = says([null, ...CONTAINERS, 5], { Volumes: [null, ...VOLUMES.Volumes, 5] })
-    expect(await exec.call(ANN, 'inner.volumes', { name: 'p9m-shop' })).toEqual(VOLUME_ROWS)
+    expect(await exec.call(ANN, 'inner.volumes', { name: 'p9m-shop' })).toEqual({ rows: VOLUME_ROWS })
   })
 })
 
