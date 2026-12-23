@@ -405,7 +405,7 @@ export async function cleanHalfMade(run: Docker = docker): Promise<void> {
       if (containers || (dir && fs.existsSync(`${dir}/docker-compose.yml`))) { noteHalfMade(name, false); continue }
       await removeSystemVolume(name, run)
       if (dir) { fs.rmSync(dir, { recursive: true, force: true }); forgetSandboxDir(name) }
-      console.warn(`[base] ${name}: its create was cut short before it had a container: what was made of it is removed, the name is free again`)
+      console.warn(`[base] ${name}: its create was cut short before it had a container: what was made of it is removed, and its owner can use the name again`)
     } catch (err) { console.error(`[base] what is left of the create of ${name} stays:`, messageOf(err)) }
   }
 }

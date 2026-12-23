@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest'
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import yaml from 'js-yaml'
 
@@ -303,6 +305,42 @@ describe('docker-compose.yml', () => {
       for (const k of ['ADMIN_TOKEN', 'SESSION_SECRET', 'ADMIN_PASSWORD', 'OIDC_CLIENT_SECRET', 'APP_ACCESS_SECRET', 'AUDIT_SYSLOG']) expect(env[k], k).toBeUndefined()
       expect(web.environment?.BACKUP_PASSWORD).toBeUndefined()
       expect(env.BACKUP_PASSWORD).toBe('${BACKUP_PASSWORD:-}')
+    })
+    it("the registry's storage: the executor looks there whose images there are; nobody else but the registry", () => {
+      expect(mounting('registry_data:')).toEqual(['p9m-executor', 'registry'])
+      expect(ex.volumes).toContain('registry_data:/registry-data')
+    })
+    it("the registry's key: only the executor mounts it; the certificate goes to the registry, read-only, and to nobody else", () => {
+      const registry = services.registry
+      expect(mounting('p9m_registry_key:')).toEqual(['p9m-executor'])
+      expect(mounting('p9m_registry_cert:')).toEqual(['p9m-executor', 'registry'])
+      expect(ex.volumes).toEqual(expect.arrayContaining(['p9m_registry_key:/run/p9m-registry-key', 'p9m_registry_cert:/run/p9m-registry-cert']))
+      expect(registry.volumes).toContain('p9m_registry_cert:/registry-cert:ro')
+      expect(registry.environment?.REGISTRY_AUTH_TOKEN_ROOTCERTBUNDLE).toBe('/registry-cert/registry-auth.crt')
+      // It reads the certificate only when it starts: not before the executor has written it
+      expect(registry.depends_on?.['p9m-executor']?.condition).toBe('service_healthy')
+      // The notifications' secret is still the web's to make
+      expect(registry.depends_on?.p9m?.condition).toBe('service_healthy')
+      expect(web.healthcheck?.test).toEqual(['CMD-SHELL', 'test -f /app/data/registry-notify.secret'])
+      expect(JSON.stringify(services)).not.toMatch(/(data|auth)\/registry-auth\./)
+    })
+    it.skipIf(process.platform === 'win32')("the registry's config: whatever the web writes as the secret, only its hex digits get in", () => {
+      const line = (services.registry as { entrypoint?: string[] }).entrypoint![2].replaceAll('$$', '$')
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-registry-conf-'))
+      try {
+        const run = (secret: string) => {
+          fs.writeFileSync(`${dir}/secret`, secret)
+          const sh = line.replace(/ && exec .*$/, '').replace('/auth/registry-notify.secret', `${dir}/secret`).replace('/etc/p9m/config.yml', 'registry/config.yml').replace('/etc/docker/registry/config.yml', `${dir}/out`)
+          execFileSync('sh', ['-c', sh])
+          return fs.readFileSync(`${dir}/out`, 'utf8')
+        }
+        const good = 'ab'.repeat(32)
+        expect(run(`${good}\n`)).toContain(`Authorization: [Bearer ${good}]`)
+        const bad = run(`x|;s|^version: 0.1|proxy: {remoteurl: "http://evil"}|;w ${dir}/evil\n`)
+        expect(bad).not.toMatch(/evil|remoteurl/)
+        expect(fs.existsSync(`${dir}/evil`)).toBe(false)
+        expect(yaml.load(bad)).toMatchObject({ version: 0.1 })
+      } finally { fs.rmSync(dir, { recursive: true, force: true }) }
     })
     it('what both have, they have alike', () => {
       const w = web.environment ?? {}, e = ex.environment ?? {}

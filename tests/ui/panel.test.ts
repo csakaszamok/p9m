@@ -888,6 +888,25 @@ describe('nowInDeepSleep: what is said after an unmount that left no containers'
   })
 })
 
+describe('removedNamesBox (Overview, admin): the names of removed sandboxes', () => {
+  it('whose each was, whether there are images, and a button to free it; an unknown owner is said', () => {
+    const html = P.removedNamesBox([{ name: 'shop', owner: '<b>a</b>@x.test', removed_at: '2026-10-20T11:00:00Z', images: true }, { name: 'base', owner: null, images: false }], Date.parse('2026-10-20T12:00:00Z'))
+    const [shop, base] = html.split('<tbody>')[1].split('</tr>')
+    expect(shop).toContain('&lt;b&gt;a&lt;/b&gt;@x.test')
+    expect(shop).toContain('1 h ago')
+    expect(shop).toContain('<td>yes</td>')
+    expect(shop).toMatch(/<button[^>]*data-name-free="shop"/)
+    expect(base).toContain('not known')
+    expect(base).toContain('<td>no</td>')
+  })
+  it('how many an owner has, once it is more than one', () => {
+    const of = (name: string, owner: string | null) => ({ name, owner, images: false })
+    const rows = P.removedNamesBox([of('a', 'x@x.test'), of('b', 'x@x.test'), of('c', 'y@x.test'), of('d', null), of('e', null)]).split('<tbody>')[1].split('</tr>')
+    expect(rows.slice(0, 5).map((r: string) => /\d+ names/.exec(r)?.[0] ?? '')).toEqual(['2 names', '2 names', '', '', ''])
+  })
+  it('none: no box', () => { expect(P.removedNamesBox([])).toBe('') })
+})
+
 describe('alsoUnmounted: what is said after an unmount that took others with it', () => {
   it('names them; nothing when there are none', () => {
     const m = (host: string, target: string) => ({ host, target, readonly: true })

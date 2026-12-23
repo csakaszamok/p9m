@@ -262,6 +262,12 @@ jobs:
         if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'export-app.sh'
         run: bash tests/export-app.sh
 
+      # It sets REGISTRY_PUBLIC_PULL in .env, recreates Purgatorium, and puts .env back at the end
+      - name: tests/registry.sh (docker login, push, pull, delete and public images with a real Docker client)
+        if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'registry.sh'
+        timeout-minutes: 20
+        run: bash tests/registry.sh
+
       # Its sandboxes go out only through their gateways; it stops and starts Purgatorium
       # In two of the jobs, a part of it in each; whole when it runs alone
       - name: tests/egress.sh (a new sandbox goes out only through its egress gateway)
@@ -308,13 +314,6 @@ jobs:
         if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'web-user.sh'
         timeout-minutes: 20
         run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/web-user.sh
-
-      # It brings the stack up with 0.25.1's docker-compose.yml and released image and back with
-      # this checkout's, and puts .env back at the end
-      - name: tests/rollback.sh (back to 0.25.1 and forward again, with a running sandbox and the token list)
-        if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'rollback.sh'
-        timeout-minutes: 40
-        run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/rollback.sh
 
       - name: tests/seccomp.sh (a backup's container can keep a sandbox's Docker layers whole, and cannot mount)
         if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'seccomp.sh'

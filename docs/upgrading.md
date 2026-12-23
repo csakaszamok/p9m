@@ -1,11 +1,13 @@
 # Upgrading
 
-**One minor version at a time.** From 0.25.x to 0.26.y, then to 0.27.z; within 0.26 to any other 0.26.y; to 1.0 from any 0.x, but not past 1.0. Take the newest patch of each version on the way ([releases](https://github.com/csakaszamok/p9m/releases)), read its section below, and let it start before you go on: `sudo cat data/executor/version.json` names the version once its start is through. From 0.26 on Purgatorium refuses data that is older than that before it changes anything: `docker compose logs | grep FATAL` says which version to install first, and the version you had can simply be started again.
+**One minor version at a time.** From 0.25.x to 0.26.y, then to 0.27.z; within 0.26 to any later 0.26.y; to 1.0 from any 0.x, but not past 1.0. Take the newest patch of each version on the way ([releases](https://github.com/csakaszamok/p9m/releases)), read its section below, and let it start before you go on: `sudo cat data/executor/version.json` names the version once its start is through. From 0.26 on Purgatorium refuses data that is older than that before it changes anything: `docker compose logs | grep FATAL` says which version to install first, and the version you had can simply be started again.
+
+**There is no way back to an older version.** Take a snapshot or a backup of the whole server before an upgrade: that is what you return to if the new version does not do for you. From 0.26 on Purgatorium refuses to start on data that a newer version wrote, a patch version newer too, and changes nothing then.
 
 **From 0.25: do [the steps below](#to-0260-the-login-service) instead**, of which these commands are one. To this version, in the install directory (for another, change `v0.25.1`; the newest is on the [releases page](https://github.com/csakaszamok/p9m/releases)):
 
 ```bash
-cp -n docker-compose.yml docker-compose.yml.before   # going back needs the old one; delete an earlier upgrade's .before first
+cp -n docker-compose.yml docker-compose.yml.before   # if the new version refuses to start here; delete an earlier upgrade's .before first
 curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.25.1/docker-compose.yml
 docker compose pull && docker compose up -d
 ```
@@ -18,7 +20,7 @@ Who is signed in is decided by a new service, `p9m-login`. It alone holds the ad
 
 **0.26 is reached from 0.25.x only.** From 0.24 go to 0.25.1 first, by [its own section](#to-0250-the-web-service-with-fewer-rights), let it start, then come back here; from an older one [one minor version at a time](#upgrading). 0.25 and older recorded no version, so 0.26 knows them by what 0.25 leaves in `data/executor` at each start: the folders `copies` and `exports`, or the folder's own mode and group. A 0.24 where both folders were made by hand or by the admin scripts is not recognised: do not skip 0.25 there either.
 
-> **Read [Going back to 0.25](#going-back-to-025) before you go back.** Without its command 0.25 starts with no access token and no SSH key, and a token you revoke on 0.25 works again on 0.26.
+> **There is no way back to 0.25: take a snapshot or a backup of the server first.** 0.25 does not refuse the data of 0.26, but it finds no access token and no SSH key there.
 
 **Do these in this order**, in the install directory:
 
@@ -54,7 +56,7 @@ Who is signed in is decided by a new service, `p9m-login`. It alone holds the ad
 6. Run `sudo bash check-host.sh` once more: what it still names is open.
 7. Once it runs, look through what else is new for you: [sysbox 0.7.2](#sysbox-072), [RSA keys under 2048 bits](#rsa-keys-under-2048-bits), [three sandbox names](#sandboxes-named-internal-registry-cache-or-registry-cache-ghcr) and [owners with a `$` in their address](#owners-with-a-in-their-address).
 
-**If `docker compose up -d` fails**, Purgatorium does not start, and what a `FATAL` line refuses is refused before anything in `data/` is changed. Running sandboxes run on meanwhile, but their apps do not answer, no sandbox wakes, and there is no web UI, no API, no registry and no SSH or TCP address. Look for the reason, mend it, and run `docker compose up -d` again:
+**If `docker compose up -d` fails**, Purgatorium does not start, and what a `FATAL` line refuses is refused before anything in `data/` is changed (but see `TOKEN` below). Running sandboxes run on meanwhile, but their apps do not answer, no sandbox wakes, and there is no web UI, no API, no registry and no SSH or TCP address. Look for the reason, mend it, and run `docker compose up -d` again:
 
 ```bash
 docker compose logs | grep FATAL
@@ -72,6 +74,7 @@ docker compose logs p9m-login-data
 - **`this is Docker Engine ...`:** Docker is too old. Nothing was moved: update Docker ([its own steps](https://docs.docker.com/engine/install/)), then `docker compose up -d`. If you cannot update now, put back the `docker-compose.yml` of the newest 0.25 (and `P9M_VERSION`, if `.env` set it), then `docker compose up -d --remove-orphans`.
 - **`Docker does not answer`:** `docker compose logs docker-filter` and Docker's own log say why. Then `docker compose up -d` again.
 - **A `WEB_USER=0:0` line, or the old `docker-compose.yml` with the new version:** the first command says so. Do steps 1 and 5.
+- **`TOKEN is not possible any more`:** `p9m` does not start, because an override file of yours sets `TOKEN` on it. That gate is gone; signing in and access tokens protect Purgatorium. Remove the line. The lists of tokens and SSH keys have moved by then, which does no harm.
 - **`SANDBOX_PREFIX is ...`, or `cannot begin a sandbox's name`:** the first command names the sandboxes. Do step 1; with sandboxes of two prefixes see [`SANDBOX_PREFIX`](#sandbox_prefix).
 - **`Cannot find module` (`ERR_MODULE_NOT_FOUND`):** the new `docker-compose.yml` with an older version in `P9M_VERSION`, such as `0.25`. Do step 1.
 - **A list that cannot be read:** the second command names the file.
@@ -83,6 +86,7 @@ What changes:
 - **Wrong sign-in settings stop only `p9m-login`:** a default secret with an `https://` `PUBLIC_URL`, or OIDC open to anyone. The web then answers `503` to a sign-in and to the API, while sandboxes run, wake and sleep as before. `docker compose logs p9m-login` says what to fix.
 - **Signing out ends the session itself**, so a copied cookie stops too.
 - **The admin scripts** need `p9m-login` running, besides `p9m`.
+- **The registry's signing key is new**, and only `p9m-executor` has it ([Security](security.md#the-executor)). `docker login`s, tokens and registry passwords go on. A push or pull that runs during the upgrade fails: repeat it. The old pair, `data/registry-auth.key` and `data/registry-auth.crt`, is deleted at the start: if your `docker-compose.override.yml` mounts one of them, or gives the registry a `REGISTRY_AUTH_TOKEN_ROOTCERTBUNDLE`, take that out first.
 - **After a break-in** there is a list of what to change: [Security](security.md#after-a-break-in-into-the-web).
 
 ### Also in 0.26.0
@@ -208,43 +212,7 @@ No others are touched. Releases before this one could take a sandbox of `a$b@exa
     docker compose exec p9m-executor node /app/scripts/restore-backups.mjs restore <backup id> --owner='a$b@example.com' --old-server-is-gone
     ```
 
-    `--old-server-is-gone` is right when the backups are this server's own. After losing a server the same choice is asked for each such sandbox, and `restore --all` leaves them out.
-
-### Going back to 0.25
-
-1. Before you go back, change two lines in `.env`:
-    - `SESSION_SECRET`: a new value. 0.25 does not know who signed out on 0.26, so with the old one those sessions count again. Everyone has to sign in once more.
-    - `WEB_USER=10001:10001`: without this line 0.25 runs its web service as root.
-2. Put back 0.25.1's `docker-compose.yml` (and `P9M_VERSION=0.25.1`, if `.env` sets it):
-
-    ```bash
-    curl -fsSL -o docker-compose.yml https://raw.githubusercontent.com/csakaszamok/p9m/v0.25.1/docker-compose.yml
-    docker compose up -d --remove-orphans
-    ```
-
-3. **At once, before anyone makes a token or adds an SSH key there**, give 0.25 the lists. It has none until then, and the command overwrites what is there:
-
-    ```bash
-    docker compose exec p9m cp data/login/access-tokens.json data/login/ssh-keys.json data/
-    ```
-
-    This brings back the tokens and SSH keys from before the upgrade and those made on 0.26. If `docker compose exec` says `p9m` is not running, wait a few seconds and run it again.
-
-**While 0.25 runs, its web service, which faces the internet, can read and write `data/login`.** What is written there counts again on 0.26, without any command. So stay on 0.25 no longer than you have to, and once you are on 0.26 again look through the Access tokens page for tokens nobody knows, and have users look through their SSH keys.
-
-**Before you go forward again, remove the `WEB_USER` line.** A session somebody signs out on 0.25 is noted nowhere: a copy of its cookie works on 0.26 until it runs out.
-
-**From 0.25 go to 0.26 again before 0.27.** 0.25 records no version, so 0.27 would take the data for 0.26's and not refuse it.
-
-**Forward again, 0.26 goes on with its own lists**, not with what changed on 0.25: a token revoked there works again, one made there does not, and SSH keys likewise. `docker compose logs p9m-login-data` warns of it at each start. To take the lists of 0.25 over:
-
-```bash
-docker compose stop p9m-login
-docker compose run --rm p9m-login-data take-lists
-docker compose up -d
-```
-
-The lists it replaces stay in `data/login`, with `.before-` and the time in their names. If you do not want those of 0.25, delete `data/access-tokens.json` and `data/ssh-keys.json`, and revoke again on 0.26 what you revoked on 0.25.
+    Its name is nobody's until you [free it](security.md#a-removed-sandboxs-name-and-images), so do that first; it deletes the images pushed to the registry under that name. `--old-server-is-gone` is right when the backups are this server's own. After losing a server the same choice is asked for each such sandbox, and `restore --all` leaves them out.
 
 ## To 0.25.0: the web service with fewer rights
 
@@ -265,12 +233,11 @@ What changes:
 
 - **A `docker-compose.yml` from before 0.24.0 (without `p9m-executor`) is refused.** With it `p9m` only writes what to do in its log (`docker compose logs p9m`), once a minute, and changes nothing in `data/`; `docker compose ps` may still call it healthy. Until the new file is there and `docker compose up -d` has run, running sandboxes run on only until their idle timeout is over, also those in use, and then stay asleep: nothing renews their time or wakes them (only one that never sleeps runs on; one started moments before may be stopped at once). Meanwhile there is no web UI, API, SSH, TCP or Docker address and no registry sign-in; the sandboxes' apps do not answer (Traefik asks Purgatorium who may open them); a sandbox behind its [gateway](egress.md) opens no new outgoing connection and resolves no name. Nothing is lost: with the new file they wake again at the next visit. To go back instead, set `P9M_VERSION` in `.env` to the version you had, then `docker compose up -d`.
 - **Coming from 0.23 or older:** go [to 0.24](#to-0240-the-executor-the-web-service-without-docker) first, one minor version at a time.
-- **Five files in `data/` are no longer read:** `backup-repositories.json`, `backups-deleted.json`, `backup-upkeep.json`, `disk-usage.json` and `registry-gc.json` (0.24.0 copied them to `data/executor`). Purgatorium does not delete them. You may, once you are sure you will not go back to a version before 0.24.0.
+- **Five files in `data/` are no longer read:** `backup-repositories.json`, `backups-deleted.json`, `backup-upkeep.json`, `disk-usage.json` and `registry-gc.json` (0.24.0 copied them to `data/executor`). Purgatorium does not delete them. You may.
 - **The web service's container is read-only now** but for `data/`, `dynamic/` and `/tmp`, and has two capabilities instead of Docker's default set. If you mounted something of your own into `p9m` that it writes, it still can; anything else it wrote in its container is refused.
 - **It can run without root:** `WEB_USER=10001:10001` in `.env`, then `docker compose up -d` ([Security](security.md#the-web-service)). `WEB_USER=0:0` and `docker compose up -d` goes back. The default stays `0:0` in this release; from the next one the web service runs without root only, and a `WEB_USER=0:0` line must then be removed. So try it now.
 - **A new one-shot service, `p9m-web-data`,** gives the web its files before each start, without root also a copy of the certificate in `certs/` (in the new volume `p9m_certs`; `certs/` itself is not changed). So after a renewal run `docker compose up -d`, then `docker compose restart traefik p9m` ([HTTPS](https.md)). If `docker compose up -d` says it `didn't complete successfully`, `docker compose logs p9m-web-data` says why (a `WEB_USER` it does not know).
 - **The sandboxes' folders** become `0750` with the group `10001` (they were `0700`), with either `WEB_USER`. If your host has a group with that id and users in it, `check-host.sh` warns: they could read them.
-- **To go back to 0.24.2:** if you set `WEB_USER`, first set `WEB_USER=0:0` and run `docker compose up -d`: that removes the copy of the certificate's key from the volume `p9m_certs`, which 0.24 does not use and would leave there. Then put back 0.24.2's `docker-compose.yml` (and `P9M_VERSION`, if `.env` sets it) and run `docker compose up -d --remove-orphans`. The files need nothing: 0.24 runs the web as root, which reads and writes them whoever they belong to.
 
 ## To 0.24.0: the executor, the web service without Docker
 
@@ -280,9 +247,8 @@ Purgatorium's Docker work moves out of the web service (`p9m`) into a new servic
 - **`P9M_VERSION` in `.env`**, if it is set: `0.24` or `0.24.0`. The new `docker-compose.yml` does not start with an older image, which has no executor.
 - **The settings stay in `.env`**; the compose file gives each service the ones it uses: the backup settings no longer go to `p9m`, nor does `DOCKER_RULES` (`docker-filter` and `p9m-executor` have it), and the sign-in secrets go to `p9m` only ([Configuration](configuration.md#which-service-gets-which)).
 - **The admin scripts** (`clone-sandbox.mjs`, `restore-backups.mjs`, `export-app.mjs`, `export-compose.mjs`) run in `p9m-executor`: `docker compose exec p9m-executor node /app/scripts/…`. They reach the web on a socket in the new `p9m_web` volume, so `p9m` must be running; in `p9m` they no longer work (no Docker there). `verify-audit.mjs` still runs in `p9m` for the web's log, and in `p9m-executor` for its own (`/app/data/executor/audit`).
-- **`data/executor`** (create it with `mkdir -p data/executor` if `setup.sh` did not) holds the executor's files. Before it starts, a one-shot service, `p9m-executor-data` (it alone reads `data/`, read-only, with no network), copies `backup-repositories.json`, `backups-deleted.json`, `backup-upkeep.json`, `disk-usage.json` and `registry-gc.json` there from `data/`, and keeps the originals: after a rollback the old version sees the backup state as it was at the upgrade, and an upgrade again copies what it wrote meanwhile. A file there it cannot read stops the start (`docker compose logs p9m-executor-data` names it): fix its owner or mode, then `docker compose up -d`. Folders made by the scripts in `data/copies` and `data/exports` move by hand: `mv data/copies data/exports data/executor/`.
+- **`data/executor`** (create it with `mkdir -p data/executor` if `setup.sh` did not) holds the executor's files. Before it starts, a one-shot service, `p9m-executor-data` (it alone reads `data/`, read-only, with no network), copies `backup-repositories.json`, `backups-deleted.json`, `backup-upkeep.json`, `disk-usage.json` and `registry-gc.json` there from `data/`, and keeps the originals. A file there it cannot read stops the start (`docker compose logs p9m-executor-data` names it): fix its owner or mode, then `docker compose up -d`. Folders made by the scripts in `data/copies` and `data/exports` move by hand: `mv data/copies data/exports data/executor/`.
 - **The old `docker-compose.yml` still works** with 0.24.x, as before, but with a warning in the log every hour, on every admin page, and in `check-host.sh`; 0.25.0 refuses to start with it.
-- **To roll back:** put back the previous release's `docker-compose.yml`, set `P9M_VERSION` to it, then `docker compose up -d`. The `p9m-executor` container is left over until `docker compose up -d --remove-orphans`.
 
 ## To 0.23.4: the gateway image `p9m-egress:0.3.0`
 
@@ -337,7 +303,6 @@ From 0.23.0 or 0.23.1 nothing is to be done. The gateways' image goes by a versi
 - **Set `HOST_ADDRESSES`**: the host's own addresses, which only an admin lets a sandbox reach. Purgatorium learns them only from this setting: without it, an owner can allow the host's public address like any other. `bash setup.sh` in the install directory fills it in from the host's interfaces (it keeps every value you set); add a public address that no interface has (behind NAT) by hand. While it is empty, Purgatorium warns at each start.
 - **Run `./check-host.sh`** in the install directory before and after: the gateways need Docker Engine 25.0 or newer; it checks that `egress-net`'s range (`EGRESS_NET`, default `10.214.0.0/16`) is free on this host, that the host can make the sandboxes' `macvlan` networks, and `HOST_ADDRESSES`. If `10.214` is taken (a VPN, a LAN), set `EGRESS_NET` to a free `10.x` in `.env` before the upgrade. **Set it before Purgatorium's first start of 0.23.0; changing it later is not supported** (every gateway's address is fixed in its sandbox's compose file); Purgatorium warns at start when a gateway's address is outside it.
 - **If Docker does not answer at Purgatorium's start**, the firewall is not taken as off: no sandbox is made (`503`) until Purgatorium is restarted once Docker answers, and its log says so ([the three states](egress.md#settings)).
-- **To go back to 0.22**, set `EGRESS_FIREWALL=off` and run `docker compose up -d` once first, so that every gateway is taken out: 0.22's Docker filter has no rule for them.
 
 ## To Purgatorium without the Docker socket
 
@@ -352,8 +317,6 @@ If something that worked is now refused, the message names the rule (`docker-fil
 - a [custom runtime](runtimes-templates.md) in `RUNTIMES_DIR` that asks for more than the built-in ones (a capability, a device, a host folder): use `report` or `off`;
 - a sandbox left from the removed `dind` runtime: it sleeps and wakes, but after a deep sleep it cannot be made again, because it ran privileged. Export its app or archive it first, or use `off` while you move it;
 - while the filter is down or being recreated, Purgatorium has no Docker: sandboxes keep running, creating, waking and terminals wait until it is back (`restart: unless-stopped`).
-
-To go back to an older release, put back that release's `docker-compose.yml` too (for the reason above).
 
 ## To the Docker filter: Traefik and Sablier without the Docker socket
 

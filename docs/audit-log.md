@@ -32,6 +32,8 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 | `ssh_key.remove` | An SSH key is removed |
 | `user.list` | The admin lists the accounts |
 | `user.remove` | The admin forgets an account's stats row (`DELETE /users/:account`) |
+| `name.list` | The admin lists the names of deleted sandboxes, with their owners |
+| `name.free` | The admin frees a deleted sandbox's name (`DELETE /names/:name`; `target`: the sandbox that was): its images are deleted, and anybody may use it |
 | `device.code.create` | A device approval starts (`/p9m:init`, the Claude desktop app's installer); nobody is identified yet |
 | `device.approve` | A signed-in user approves or denies a device code (`decision`; `new` when the approval created the sandbox) |
 | `device.token.redeem` | The code from the approval page is handed in, and the token or the `.p9m` folder goes out (`token_id` of a token it made for a sandbox) |
@@ -99,7 +101,7 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 | `backup.pruned` | Older backups of it were removed (`removed`) |
 | `server.restore.started` | `restore-backups.mjs` starts restoring sandboxes after a lost server |
 | `server.restore.finished` | It is done (`restored`, `failed`) |
-| `registry.login` | A login to the registry is refused |
+| `registry.login` | A login to the registry is refused (status `429`: too many wrong passwords for that sandbox) |
 | `registry.push_token` | The registry gives out a token that may push (`repository`). Tokens for pulls are not recorded |
 | `registry.push` | The registry reports a pushed image (`repository`, `digest`), with who pushed it when the registry names them |
 | `registry.gc` | The registry's weekly garbage collection ran |
@@ -213,7 +215,7 @@ The time in `at` is the server's clock: keep it synchronized (NTP). A file is ne
 
 ## The executor's own log
 
-The executor (the container that does Purgatorium's Docker and host work, `p9m-executor`) keeps a log of its own, in the same format and with its own hash chain: `data/executor/audit` (`/app/data/executor/audit` in its container). It records each call the web made that changed something or was refused (`executor.<operation>`, e.g. `executor.sandbox.stop`; a call that only read is recorded only when it was refused, with the rule it broke in `detail.rule`), and its own work (backups, pruning, registry cleanup). Check it as the web's:
+The executor (the container that does Purgatorium's Docker and host work, `p9m-executor`) keeps a log of its own, in the same format and with its own hash chain: `data/executor/audit` (`/app/data/executor/audit` in its container). It records each call the web made that changed something or was refused (`executor.<operation>`, e.g. `executor.sandbox.stop`; a call that only read is recorded only when it was refused, with the rule it broke in `detail.rule`; `executor.registry.token` for each token that may push or delete, with `repository` and `actions`, and for each refused registry password), and its own work (backups, pruning, registry cleanup). Check it as the web's:
 
 ```bash
 docker compose exec p9m-executor node /app/scripts/verify-audit.mjs /app/data/executor/audit

@@ -75,6 +75,9 @@ vi.mock('../../services/sandboxPaths', async orig => {
 })
 
 vi.mock('../../services/executor/ownFolders', () => ({ ownStack: async () => null, stackOfFiles: vi.fn(async () => 'mystack') }))
+// Whose a name is (tests/services/executor/nameOwners.test.ts): anybody's here, unless a test says otherwise
+const undoClaim = vi.hoisted(() => vi.fn())
+vi.mock('../../services/executor/nameOwners', () => ({ refuseOthersName: vi.fn(), claimName: vi.fn(() => undoClaim), nameRemoved: vi.fn() }))
 // Its removals file in memory: readFileSync is faked here. The web's event worker runs (a delete waits for its forget)
 vi.mock('../../services/executor/removals', async orig => (await import('../helpers/memoryRemovals')).memoryRemovals(orig))
 vi.mock('fs', async (orig) => {
@@ -161,6 +164,7 @@ import { announced } from '../helpers/executorEvents'
 import { newKeyPair, signKeys } from '../../services/login/seal'
 import { proofCheck, useProofs } from '../../services/executor/proof'
 import { setLoginForTests } from '../../services/login/index'
+import { claimName, nameRemoved, refuseOthersName } from '../../services/executor/nameOwners'
 import { startExecutorEvents, type EventWorker } from '../../services/executorEvents'
 
 // The web's event worker, as in the server: what it does after the executor's work happens here too
@@ -203,6 +207,30 @@ describe('sandbox service', () => {
     // The starter has no Portainer
     expect(result.extras).toEqual({})
     expect(result.tunnel_urls).toEqual(['p9m-u1-inner-http-echo-port5678.my.local'])
+  }, 60000)
+
+  it("a name that was another user's: refused before anything is made", async () => {
+    vi.mocked(refuseOthersName).mockImplementationOnce(() => { throw Object.assign(new Error('another user'), { code: 'NAME_OWNED' }) })
+    vi.mocked(fs.mkdirSync).mockClear(); vi.mocked(fs.writeFileSync).mockClear(); vi.mocked(claimName).mockClear()
+    await expect(createSandbox('u1n', true, undefined, undefined, 'bob@x.io')).rejects.toMatchObject({ code: 'NAME_OWNED' })
+    expect(refuseOthersName).toHaveBeenLastCalledWith('u1n', 'bob@x.io')
+    expect([fs.mkdirSync, fs.writeFileSync, claimName].map(f => vi.mocked(f as () => unknown).mock.calls.length)).toEqual([0, 0, 0])
+  })
+  it('the name is written down as its owner\'s before its folder is made; not written down, nothing is made', async () => {
+    const steps: string[] = []
+    vi.mocked(claimName).mockImplementationOnce((raw, owner) => { steps.push(`claim ${raw} ${owner}`); return undoClaim })
+    vi.mocked(fs.mkdirSync).mockImplementation(((p: string) => { if (/p9m-u1w$/.test(String(p))) steps.push('folder') }) as never)
+    await createSandbox('u1w', true, undefined, undefined, 'bob@x.io', 'starter')
+    expect(steps.slice(0, 2)).toEqual(['claim u1w bob@x.io', 'folder'])
+    vi.mocked(fs.mkdirSync).mockReset()
+    vi.mocked(claimName).mockImplementationOnce(() => { throw new Error('disk full') })
+    await expect(createSandbox('u1x', true, undefined, undefined, 'bob@x.io', 'starter')).rejects.toThrow('disk full')
+    expect(fs.mkdirSync).not.toHaveBeenCalled()
+    // Its folder cannot be made: the name is given back
+    undoClaim.mockClear()
+    vi.mocked(fs.mkdirSync).mockImplementation(((p: string) => { if (/p9m-u1y$/.test(String(p))) throw new Error('no space') }) as never)
+    try { await expect(createSandbox('u1y', true, undefined, undefined, 'bob@x.io', 'starter')).rejects.toThrow('no space') } finally { vi.mocked(fs.mkdirSync).mockReset() }
+    expect(undoClaim).toHaveBeenCalledTimes(1)
   }, 60000)
 
   // The executor checks a creator token's list on every call: what it made is on it for the rest of the request
@@ -867,10 +895,11 @@ describe('sandbox service', () => {
     it('a failure while its gateway is being set up takes the half-made directory away, so the name is free again', async () => {
       vi.mocked(egressActive).mockReturnValue(true)
       vi.mocked(applyMode).mockRejectedValueOnce(new Error('envoy.yaml not written'))
-      vi.mocked(fs.rmSync).mockClear(); vi.mocked(forgetSandboxDir).mockClear()
+      vi.mocked(fs.rmSync).mockClear(); vi.mocked(forgetSandboxDir).mockClear(); undoClaim.mockClear()
       await expect(createSandbox('egr1', false, undefined, undefined, 'admin', 'starter', 'sysbox')).rejects.toThrow('envoy.yaml not written')
       expect(vi.mocked(fs.rmSync).mock.calls.map(c => String(c[0]).replace(/\\/g, '/'))).toContain('/opt/sandboxes/admin/p9m-egr1')
       expect(forgetSandboxDir).toHaveBeenCalledWith('p9m-egr1')
+      expect(undoClaim).toHaveBeenCalledTimes(1)
       expect(forgetGateways).toHaveBeenCalled()
       expect(composeUp).not.toHaveBeenCalledWith(expect.stringContaining('p9m-egr1'))
     }, 60000)
@@ -1060,9 +1089,13 @@ describe('archiveSandbox', () => {
   it('forgets the sandbox for creator tokens once archived, not when the archive fails', async () => {
     vi.mocked(forgetSandbox).mockClear()
     vi.mocked(exportVolume).mockRejectedValueOnce(new Error('disk full'))
+    vi.mocked(nameRemoved).mockClear()
     await expect(sandboxService.archiveSandbox(ADMIN, name)).rejects.toThrow('disk full')
     expect(forgetSandbox).not.toHaveBeenCalled()
+    expect(nameRemoved).not.toHaveBeenCalled()
     await sandboxService.archiveSandbox(ADMIN, name)
+    // From when on nobody gets a new push token for it
+    expect(nameRemoved).toHaveBeenCalledExactlyOnceWith(name.replace(/^p9m-/, ''), 'admin')
     expect(forgetSandbox).toHaveBeenCalledExactlyOnceWith(name)
   })
 

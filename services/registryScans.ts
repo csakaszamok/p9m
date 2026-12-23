@@ -2,7 +2,7 @@ import fs from 'fs'
 import { Readable } from 'stream'
 import { checkName, checkContent, isText, type Finding } from './secretRules'
 import { readTarEntries } from './tarReader'
-import { issueToken } from './registryAuth'
+import { executor, systemCaller } from './executor/index'
 import { writeFileAtomic } from './atomicWrite'
 
 export type ScanState = 'scanning' | 'clean' | 'flagged' | 'error'
@@ -67,6 +67,11 @@ export function forgetVersion(repo: string, digest: string): void {
   save(s)
 }
 
+/** A freed name's: all of its repositories, whose images are gone */
+export function forgetNamespace(raw: string): void {
+  save(Object.fromEntries(Object.entries(load()).filter(([repo]) => repo !== raw && !repo.startsWith(`${raw}/`))))
+}
+
 function setResult(repo: string, digest: string, state: ScanState, findings: Finding[], error?: string): void {
   const s = load()
   const v = s[repo]?.[digest]
@@ -79,18 +84,22 @@ function setResult(repo: string, digest: string, state: ScanState, findings: Fin
 }
 
 const registry = () => process.env.REGISTRY_INTERNAL_URL ?? 'http://registry:5000'
-const service = () => `registry.${process.env.HOST_DOMAIN ?? 'lvh.me'}`
 const MAX_BYTES = 2 * 1024 ** 3
 const MAX_MS = 5 * 60_000
 const MANIFEST_TYPES = [
   'application/vnd.oci.image.index.v1+json', 'application/vnd.docker.distribution.manifest.list.v2+json',
   'application/vnd.oci.image.manifest.v1+json', 'application/vnd.docker.distribution.manifest.v2+json',
 ].join(', ')
-const pullAuth = (repo: string) => ({ Authorization: `Bearer ${issueToken('p9m-scanner', service(), [{ type: 'repository', name: repo, actions: ['pull'] }])}` })
+/** A pull is all the web gets from the executor without a user. Good for 5 minutes: as long as a scan may take */
+async function pullAuth(repo: string): Promise<{ Authorization: string }> {
+  const out = await executor().call(systemCaller('registry'), 'registry.token', { want: [{ repo, actions: ['pull'] }] })
+  if ('refused' in out) throw new Error(`no token to pull ${repo}`)
+  return { Authorization: `Bearer ${out.token}` }
+}
 
 /** Every file of every layer, and the config (ENV, labels, history), of each platform of the image. */
 const registryWalk: Walk = async (repo, digest, onFile, signal) => {
-  const auth = pullAuth(repo)
+  const auth = await pullAuth(repo)
   type Manifest = { mediaType?: string; manifests?: Array<{ digest: string }>; config?: { digest: string }; layers?: Array<{ digest: string; size: number; mediaType?: string }> }
   const get = async (url: string, accept?: string) => {
     const r = await fetch(`${registry()}/v2/${repo}/${url}`, { headers: { ...auth, ...(accept ? { Accept: accept } : {}) }, signal })
@@ -173,15 +182,27 @@ export async function resumeScans(deps: { walk?: Walk } = {}): Promise<void> {
 }
 
 type RegistryDeps = { tags: (repo: string) => Promise<string[]>; digestOf: (repo: string, tag: string) => Promise<string | undefined> }
+/** One token for a look at all of a repo's tags, not one each */
+const looks = new Map<string, { at: number; auth: ReturnType<typeof pullAuth> }>()
+function lookAuth(repo: string): ReturnType<typeof pullAuth> {
+  const now = Date.now()
+  for (const [r, l] of looks) if (now - l.at >= 60_000) looks.delete(r)
+  const hit = looks.get(repo)
+  if (hit) return hit.auth
+  const auth = pullAuth(repo)
+  looks.set(repo, { at: now, auth })
+  auth.catch(() => { if (looks.get(repo)?.auth === auth) looks.delete(repo) })
+  return auth
+}
 const registryDeps: RegistryDeps = {
   tags: async repo => {
-    const r = await fetch(`${registry()}/v2/${repo}/tags/list`, { headers: pullAuth(repo) })
+    const r = await fetch(`${registry()}/v2/${repo}/tags/list`, { headers: await lookAuth(repo) })
     if (r.status === 404) return []
     if (!r.ok) throw new Error(`tags: HTTP ${r.status}`)
     return ((await r.json()) as { tags?: string[] | null }).tags ?? []
   },
   digestOf: async (repo, tag) => {
-    const r = await fetch(`${registry()}/v2/${repo}/manifests/${tag}`, { method: 'HEAD', headers: { ...pullAuth(repo), Accept: MANIFEST_TYPES } })
+    const r = await fetch(`${registry()}/v2/${repo}/manifests/${tag}`, { method: 'HEAD', headers: { ...await lookAuth(repo), Accept: MANIFEST_TYPES } })
     return r.ok ? r.headers.get('docker-content-digest') ?? undefined : undefined
   },
 }

@@ -8,3 +8,18 @@ tests
 .codex-temp
 *.md
 .claudecode-temp
+# Local files with secrets, or nobody else's business: the builder (which may be another machine) is not sent them
+**/.env
+**/.env.*
+backup
+certs
+**/.p9m
+.claude
+.codex
+.superpowers
+.vscode
+docker-compose*.yml
+.old-compose.yml
+# Made by a build or a test run
+site
+test-results

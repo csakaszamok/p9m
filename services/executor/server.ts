@@ -5,6 +5,7 @@ import type { Duplex } from 'node:stream'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { runAuditCall } from '../audit/context'
+import { sandboxName } from '../naming'
 import { WEB_GID } from '../webUser'
 import { callerClass, STREAM_OPS, type StreamOp } from './checks'
 import { ExecutorError } from './errors'
@@ -165,6 +166,8 @@ export async function startExecutorServer(o: ServerOptions): Promise<{ close(): 
       } else {
         const args = await readJson(req, MAX_BODY) as Record<string, unknown>
         if (typeof args?.name === 'string') target = args.name.slice(0, 80)
+        // A removed one's name (names.clear)
+        else if (typeof args?.raw === 'string') target = sandboxName(args.raw.slice(0, 80))
         if (op === 'files.download') {
           const shape = OP_SCHEMAS['files.list'](args, 'args')
           if (!shape.ok) throw new ExecutorError(400, shape.rule)

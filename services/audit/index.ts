@@ -57,11 +57,11 @@ const limiter = new AuditLimiter(e => void recordEvent(e))
 /**
  * For an event whose caller was not authenticated (anyone on the internet can cause one): written unless its address
  * and action, or all addresses together, are over their limit; then counted, and an audit.limited event says how many
- * (services/audit/limit.ts). Never throws, never waits.
+ * (services/audit/limit.ts). `more` is asked only for one that is written. Never throws, never waits.
  */
-export function recordUnauthenticated(input: EventInput): void {
+export function recordUnauthenticated(input: EventInput, more?: () => Partial<EventInput>): void {
   try {
-    if (auditOn()) limiter.record(input)
+    if (auditOn()) limiter.record(input, more)
   } catch { /* the audit log never fails a request */ }
 }
 

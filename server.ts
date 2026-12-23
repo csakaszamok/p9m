@@ -28,7 +28,6 @@ import { startTcpGateway } from "./services/tcpGateway";
 import { resolveTcpHost, sshSandboxOf, resolveDockerHost } from "./services/tcpRoutes";
 import { findSandboxDirByHost, primeSablierSession } from "./services/wake";
 import { tcpTlsCredentials } from "./services/tcpCert";
-import { ensureKeyPair } from "./services/registryAuth";
 import { stat, readdir } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -38,10 +37,11 @@ import { attachTerminals } from "./services/terminalServer";
 import { clientAddress, startTraefikWatch } from "./services/clientAddress";
 import { askedWith, takeProof, withLogin } from "./services/login/context";
 import { initLogin } from "./services/login/index";
-import { answerWith } from "./services/webAnswer";
+import { answerWith, goneSignal } from "./services/webAnswer";
 import { repoInfo, p9mVersion } from "./services/repoInfo";
 import { isHubHost } from "./services/hub/config";
 import { handleHub } from "./services/hub/router";
+import { swaggerPage } from "./services/ui/swaggerPage";
 import { mcpCaller, mcpToolsFor } from "./services/mcp";
 import { runWithAuditContext } from "./services/audit/context";
 import { CLIENT_IP_HEADER, requestAddress } from "./services/clientIp";
@@ -144,7 +144,6 @@ async function scanRoutes(dir: string, base = ""): Promise<Array<{ path: string;
 async function buildSpec(): Promise<object> {
   const routes = await scanRoutes(join(process.cwd(), "routes"));
   const paths: Record<string, Record<string, unknown>> = {};
-  const hasAuth = !!TOKEN;
 
   for (const { path, method } of routes) {
     const mod = await loadHandler(path.replace(/^\//, "") || "/", method);
@@ -166,7 +165,7 @@ async function buildSpec(): Promise<object> {
       ...(meta.requestBody ? { requestBody: meta.requestBody } : {}),
       responses: meta.responses ?? { 200: { description: "OK" } },
       tags: (meta.tags as string[] | undefined) ?? [path.split("/").filter(Boolean)[0] ?? "default"],
-      ...(meta.security ? { security: meta.security } : hasAuth ? { security: [{ bearerAuth: [] }] } : {}),
+      ...(meta.security ? { security: meta.security } : {}),
     };
   }
 
@@ -175,34 +174,16 @@ async function buildSpec(): Promise<object> {
     openapi: "3.0.0",
     info: { title: apiTitle, version: p9mVersion() ?? "0.0.0" },
     components: { securitySchemes: { bearerAuth: { type: "http", scheme: "bearer" } } },
-    ...(hasAuth ? { security: [{ bearerAuth: [] }] } : {}),
     paths,
   };
 }
 
-const SWAGGER_UI = `<!DOCTYPE html>
-<html><head><title>Rododentron API</title><meta charset="utf-8">
-<link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist/swagger-ui.css"></head>
-<body style="margin:0"><div id="ui"></div>
-<script src="https://unpkg.com/swagger-ui-dist/swagger-ui-bundle.js"></script>
-<script>SwaggerUIBundle({url:"/swagger.json",dom_id:"#ui",deepLinking:true,layout:"BaseLayout",persistAuthorization:true})</script>
-</body></html>`;
-
 // --- HTTP szerver ---
-
-const TOKEN = process.env.TOKEN;
-
-function authorized(req: IncomingMessage): boolean {
-  if (!TOKEN) return true;
-  const header = req.headers.authorization;
-  if (header === `Bearer ${TOKEN}`) return true;
-  const qs = new URL(req.url ?? "/", "http://localhost").searchParams;
-  return qs.get("token") === TOKEN;
-}
 
 // Convert IncomingMessage to Web API Request
 // Read into memory, so capped (services/bodyLimit): 2 MB, the largest Files upload for a signed-in one
-async function toWebRequest(req: IncomingMessage): Promise<Request> {
+// signal: aborts what only a client that is still there needs
+async function toWebRequest(req: IncomingMessage, signal?: AbortSignal): Promise<Request> {
   const url = new URL(req.url ?? "/", `http://localhost`);
   const headers = new Headers();
   for (const [k, v] of Object.entries(req.headers)) {
@@ -216,6 +197,7 @@ async function toWebRequest(req: IncomingMessage): Promise<Request> {
     method: req.method ?? "GET",
     headers,
     body: body.length > 0 ? new Uint8Array(body) : undefined,
+    signal,
   });
 }
 
@@ -226,9 +208,6 @@ if (closed.length) {
   process.exit(1);
 }
 console.log(`[tls] HTTPS ${syncTlsConfig()} (certs/tls.crt + certs/tls.key)`);
-// The registry mounts the certificate and the healthcheck waits for it, so on a
-// fresh install it has to exist before the first sandbox is created.
-ensureKeyPair();
 // The registry reads its notification secret from the data dir when it starts
 notifySecret();
 
@@ -269,7 +248,8 @@ async function answer(req: IncomingMessage, res: ServerResponse, path: string): 
   }
 
   if (path === "/swagger") {
-    res.writeHead(200, { "Content-Type": "text/html" }).end(SWAGGER_UI);
+    const page = swaggerPage();
+    res.writeHead(200, page.headers).end(page.body);
     return;
   }
   if (path === "/mcp") {
@@ -290,8 +270,6 @@ async function answer(req: IncomingMessage, res: ServerResponse, path: string): 
     return;
   }
 
-  if (!authorized(req)) { res.writeHead(401, { "WWW-Authenticate": "Bearer" }).end("Unauthorized"); return; }
-
   if (path === "/") path = "/index";
 
   // Replace [name] dynamic segments: /sandboxes/foo -> /sandboxes/[name]
@@ -310,7 +288,8 @@ async function answer(req: IncomingMessage, res: ServerResponse, path: string): 
     }
     if (!("default" in handler)) { res.writeHead(500).end("Invalid handler module"); return null; }
     // New-style Web API handler
-    const webReq = await toWebRequest(req);
+    // Reads only: a change that was asked for is made, whoever waits for it
+    const webReq = await toWebRequest(req, method === "GET" ? goneSignal(res) : undefined);
     const response = await runWithAuditContext({ ip: requestAddress(webReq), channel: "api" }, () => (handler as NewHandlerModule).default(webReq));
     return { response, renewFor: webReq };
   });

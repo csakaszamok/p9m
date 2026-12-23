@@ -28,7 +28,7 @@ afterAll(() => { vi.unstubAllEnvs(); fs.rmSync(root, { recursive: true, force: t
 const USES: Record<string, SystemTask[]> = {
   'routes/backups/GET.ts': ['backup'],
   'routes/backups/POST.ts': ['backup'],
-  'routes/v2/auth/GET.ts': ['access'],
+  'routes/v2/auth/GET.ts': ['registry'],
   'services/appAccess/hosts.ts': ['access'],
   'services/appAccess/traefik.ts': ['access'],
   'services/appReady.ts': ['access'],
@@ -45,6 +45,7 @@ const USES: Record<string, SystemTask[]> = {
   'services/lockWatch.ts': ['lock-watch'],
   'services/portainerToken.ts': ['wake'],
   'services/quotaLists.ts': ['quota'],
+  'services/registryScans.ts': ['registry'],
   'services/restoreAsNew.ts': ['follow-up'],
   'services/sandbox.ts': ['follow-up'],
   'services/sandboxCreate.ts': ['summary'],
@@ -65,7 +66,6 @@ const USES: Record<string, SystemTask[]> = {
 const LISTS: OpName[] = ['sandboxes.list']
 const START: OpName[] = ['sandbox.start']
 const HELPERS: Record<string, OpName[]> = {
-  'routes/v2/auth/GET.ts: access listSandboxStates': LISTS,
   'services/claudeCodeUp.ts: wake getSandbox': LISTS,
   'services/claudeCodeUp.ts: wake refreshClaudeCodeKeys': ['claudeCode.keys'],
   'services/claudeCodeUp.ts: wake startSandbox': START,

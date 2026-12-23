@@ -394,7 +394,7 @@ describe('proofs', () => {
 })
 
 /** The caller asked for, and a route, /mcp or the Hub (hub.lvh.me) answered as server.ts does (webAnswer.ts) */
-async function served(run: (get: (path: string, headers?: Record<string, string>, method?: string, body?: string) => Promise<Response>) => Promise<void>, hub: () => Promise<Response> = async () => new Response('hub')) {
+async function served(run: (get: (path: string, headers?: Record<string, string>, method?: string, body?: string) => Promise<Response>) => Promise<void>, hub: () => Promise<Response> = async () => new Response('hub'), about?: () => Promise<Response>) {
   const routes: Record<string, () => Promise<{ default: (r: Request) => Response | Promise<Response> }>> = {
     'GET /about': () => import('../../../routes/about/GET'), 'GET /sandboxes': () => import('../../../routes/sandboxes/GET'),
     'GET /wake': () => import('../../../routes/wake/GET'), 'GET /me/active': () => import('../../../routes/me/active/GET'),
@@ -410,7 +410,7 @@ async function served(run: (get: (path: string, headers?: Record<string, string>
         const caller = mcpCaller(webReq)
         return { response: caller instanceof Response ? caller : Response.json({ sub: caller.sub }) }
       })
-      return answerWith(req, res, { log: ['[%s]', path], body: String }, async () => ({ response: await (await routes[`${req.method} ${path}`]()).default(webReq), renewFor: webReq }))
+      return answerWith(req, res, { log: ['[%s]', path], body: String }, async () => ({ response: about && path === '/about' ? await about() : await (await routes[`${req.method} ${path}`]()).default(webReq), renewFor: webReq }))
     })
   })
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
@@ -430,6 +430,41 @@ async function served(run: (get: (path: string, headers?: Record<string, string>
   try { await run(get) } finally { await new Promise(r => server.close(r)) }
 }
 const cookie = { cookie: 'p9m_session=s' }
+
+describe('an error nobody foresaw', () => {
+  const raw = 'connect ENOENT /run/p9m-executor/executor.sock'
+  beforeEach(() => { vi.spyOn(console, 'log').mockImplementation(() => {}) })
+  afterEach(() => { vi.restoreAllMocks() })
+
+  it('not signed in: a general text, and the whole error in the log', async () => {
+    const { wakeByHost } = await import('../../../services/wake')
+    vi.mocked(wakeByHost).mockRejectedValueOnce(new Error(raw))
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await served(async get => {
+      // A session cookie does not count where nobody asks who it is
+      const res = await get('/wake', { host: 'shop.lvh.me', ...cookie })
+      expect([res.status, await res.text()]).toEqual([500, 'Internal Server Error'])
+    })
+    expect(log.mock.calls.flat().map(String).join(' ')).toContain(raw)
+  })
+
+  it('a token that is nobody\'s is not signed in', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await served(async get => {
+      const res = await get('/about', { authorization: 'Bearer p9m_unknown' })
+      expect([res.status, await res.text()]).toEqual([500, 'Internal Server Error'])
+    }, undefined, async () => { throw new Error(raw) })
+  })
+
+  it('signed in: the error itself, as before', async () => {
+    fake.who.set('p9m_a', user('alice@example.com'))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await served(async get => {
+      const res = await get('/about', { authorization: 'Bearer p9m_a' })
+      expect([res.status, await res.text()]).toEqual([500, `Error: ${raw}`])
+    }, undefined, async () => { throw new Error(raw) })
+  })
+})
 
 describe('the login service down', () => {
   beforeEach(() => { fake.fail = new LoginDownError(); vi.spyOn(console, 'log').mockImplementation(() => {}) })
@@ -484,18 +519,19 @@ describe('signed out while the request was at work', () => {
 })
 
 describe('another error', () => {
-  it('a 500 with its text, on the Hub without it; a body over the limit is a 413', async () => {
+  it('who asks is not known: a 500 without its text, which is in the log; a body over the limit is a 413', async () => {
     const said = vi.spyOn(console, 'error').mockImplementation(() => {})
     fake.fail = new Error('p9m-login: prove failed (500)')
     try {
       await served(async get => {
         const route = await get('/sandboxes', cookie)
-        expect([route.status, await route.text()]).toEqual([500, 'Error: p9m-login: prove failed (500)'])
+        expect([route.status, await route.text()]).toEqual([500, 'Internal Server Error'])
         const mcp = await get('/mcp', { authorization: 'Bearer p9m_a' }, 'POST')
-        expect([mcp.status, await mcp.text()]).toEqual([500, 'Error: p9m-login: prove failed (500)'])
+        expect([mcp.status, await mcp.text()]).toEqual([500, 'Internal Server Error'])
         const hub = await get('/', { host: 'hub.lvh.me' })
         expect([hub.status, await hub.text()]).toEqual([500, 'Internal Server Error'])
         expect(said.mock.calls.map(c => c.slice(0, -1))).toEqual([['[%s]', '/sandboxes'], ['[mcp]'], ['[hub]']])
+        expect(said.mock.calls.slice(0, 2).map(c => String(c.at(-1)))).toEqual(Array(2).fill('Error: p9m-login: prove failed (500)'))
         const big = await get('/mcp', {}, 'POST', 'x'.repeat(11))
         expect([big.status, await big.json()]).toEqual([413, { error: 'Request body too large' }])
       }, async () => { throw new Error('broken') })

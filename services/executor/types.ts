@@ -11,10 +11,16 @@ import type { Run } from './runs'
  */
 
 /** What Purgatorium does by itself, not for a signed-in user */
-export type SystemTask = 'deep-sleep' | 'session-watch' | 'lock-watch' | 'wake' | 'tcp' | 'egress' | 'access' | 'audit' | 'backup' | 'disk' | 'hub' | 'quota' | 'summary' | 'web-start' | 'events' | 'last-seen' | 'follow-up'
+export type SystemTask = 'deep-sleep' | 'session-watch' | 'lock-watch' | 'wake' | 'tcp' | 'egress' | 'access' | 'audit' | 'backup' | 'disk' | 'hub' | 'quota' | 'summary' | 'web-start' | 'events' | 'last-seen' | 'follow-up' | 'registry'
 export interface SystemCaller { sub: 'system'; role: 'system'; via: 'system'; task: SystemTask }
 /** Who an operation is done for */
 export type Caller = Principal | SystemCaller
+
+/** What a registry token lets do, as the registry reads it */
+export type RegistryAccess = Array<{ type: 'repository' | 'registry'; name: string; actions: string[] }>
+
+/** A name that is somebody's and no sandbox has now, without the prefix. owner null: not known whose. images: something was pushed to it */
+export interface RemovedName { name: string; owner: string | null; removed_at?: string; images: boolean }
 
 /** What is being done with a sandbox just now */
 export interface Busy {

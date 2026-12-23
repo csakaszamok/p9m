@@ -365,10 +365,12 @@ if [ -e data/registry-auth.crt ] || [ -e data/registry-notify.secret ]; then
     [ -e data/executor ] || { [ -z "$ex" ] && [ ! -L data/executor ]; } || hidden=true
     ex=data/executor
   fi
-  from='' first='' way='install' rule='an upgrade goes one minor version at a time (https://csakaszamok.github.io/p9m/latest/upgrading/)'
+  from='' full='' first='' way='install' rule='an upgrade goes one minor version at a time (https://csakaszamok.github.io/p9m/latest/upgrading/)'
   if $hidden || [ -e "$ex" ] && ! { [ -r "$ex" ] && [ -x "$ex" ]; } || { [ -e "$ex/version.json" ] && [ ! -r "$ex/version.json" ]; }; then
     warn "$ex cannot be read: not checked whether $this may follow the version this data is from" "run it as root: sudo bash check-host.sh"
-  elif [ -e "$ex/version.json" ]; then from=$(sed -n 's/.*"version":"\([0-9]*\.[0-9]*\)[."+-].*/\1/p' "$ex/version.json")
+  elif [ -e "$ex/version.json" ]; then
+    full=$(sed -n 's/.*"version":"\([0-9]*\.[0-9]*\(\.[0-9]*\)\{0,1\}\)["+-].*/\1/p' "$ex/version.json")
+    from=$(cut -d. -f1,2 <<< "$full")
   elif { [ -e "$ex/copies" ] && [ -e "$ex/exports" ]; } || [ "$(stat -Lc '%a %g' "$ex" 2>/dev/null)" = '750 10001' ]; then from=0.25
   else from=old first=0.25; [ -e "$ex/audit" ] || way='go through each minor version, up to'; fi
   if [[ "$from" =~ ^[0-9]+\.[0-9]+$ ]]; then
@@ -376,7 +378,10 @@ if [ -e data/registry-auth.crt ] || [ -e data/registry-notify.secret ]; then
     if [ "$f_major" = "$t_major" ]; then [ $((t_minor - f_minor)) -le 1 ] || first=$f_major.$((f_minor + 1))
     elif [ "$f_major" -lt "$t_major" ]; then [ "$t_major.$t_minor" = "$((f_major + 1)).0" ] || first=$((f_major + 1)).0; fi
   fi
-  if [ -n "$first" ]; then
+  if [ -n "$full" ] && ! version_ge "$this" "$full"; then
+    section "Upgrade"
+    fail "data/ is from Purgatorium $full: $this does not start with it, there is no way back to an older version (https://csakaszamok.github.io/p9m/latest/upgrading/)" "install $full or a newer one"
+  elif [ -n "$first" ]; then
     section "Upgrade"
     [ "$from" = old ] && from='a Purgatorium before 0.25.0' || from="Purgatorium $from"
     fail "data/ is from $from: $this does not start with it, $rule" "$way the newest $first first (https://github.com/csakaszamok/p9m/releases?q=$first), let it start, then go on to the next"

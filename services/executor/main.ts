@@ -5,7 +5,7 @@ import { filesMaxUpload } from '../sandboxFiles'
 import { sandboxesDir } from '../sandboxPaths'
 import { recordNewInstall } from '../versionStep'
 import { letWebReadAll } from '../webUser'
-import { recordCall, startExecutorAudit } from './audit'
+import { recordCall, recordTokens, startExecutorAudit } from './audit'
 import { startExecutorBackground } from './background'
 import { checked } from './checks'
 import { executorFile } from './data'
@@ -13,7 +13,9 @@ import { EngineTooOld, requireEngine } from './engine'
 import { createInProcessExecutor, inProcessOps } from './inProcess'
 import type { Handlers } from './inProcess'
 import type { Handler } from './ops'
+import { startNameOwners } from './nameOwners'
 import { proofCheck, useProofs, type ProofCheck } from './proof'
+import { startRegistryKey } from './registryKey'
 import { realRefuseDeps, REFUSED_HOLD_MS } from './select'
 import { startExecutorServer } from './server'
 import { dropShortKeys, rewriteDollarOwners } from './sshKeys'
@@ -54,6 +56,7 @@ export async function startExecutor(o: { path?: string; background?: boolean; pr
   const ops: Handlers = {
     ...inProcessOps,
     ...audit.ops,
+    'registry.token': recordTokens(inProcessOps['registry.token']),
     // Ready once the web's answer was taken: a failure is the web's to send again (drain.ts, egress/server.ts)
     'egress.ready': async (caller: Parameters<Handler<'egress.ready'>>[0], args: Parameters<Handler<'egress.ready'>>[1]) => {
       const out = await inProcessOps['egress.ready']!(caller, args)
@@ -65,6 +68,11 @@ export async function startExecutor(o: { path?: string; background?: boolean; pr
   letWebReadAll(sandboxesDir())
   rewriteDollarOwners()
   dropShortKeys()
+  // After the owners in the compose files are as they are meant: whose each name is, the removed sandboxes' too
+  startNameOwners()
+  // Before it listens: the registry waits for that, and reads the certificate as it starts. Without it (a full disk)
+  // only the registry stands still, no sandbox
+  try { startRegistryKey() } catch (err) { console.error(`[executor] no key pair for the registry's tokens, nobody can sign in to it: ${err instanceof Error ? err.message : err}. Then docker compose restart p9m-executor registry`) }
   const at = o.path ?? socketPath()
   const server = await startExecutorServer({ path: at, exec: checked(createInProcessExecutor(ops)), proofs, onCall: recordCall, maxUpload: filesMaxUpload() })
   console.log(`[executor] listening on ${at}`)

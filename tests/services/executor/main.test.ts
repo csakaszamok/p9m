@@ -36,6 +36,8 @@ describe("the executor's entry point", () => {
     const at = testSocket()
     running = await startExecutor({ path: at, background: false, proofs, engine: async () => {} })
     expect(fs.existsSync(path.join(data, 'executor', 'registry-gc.json'))).toBe(false)
+    // Whose the names are is known before anybody can ask for one
+    expect(JSON.parse(fs.readFileSync(path.join(data, 'executor', 'name-owners.json'), 'utf8'))).toMatchObject({ names: {} })
     const exec = createSocketExecutor({ path: at, proofFor })
     // audit.event is the admin's; a user is refused before any handler runs
     await exec.call(ADMIN, 'audit.event', { event: { action: 'backup.restore', outcome: 'ok', channel: 'api', actor: { sub: 'admin' } } })
@@ -43,6 +45,23 @@ describe("the executor's entry point", () => {
     const drained = await exec.call(systemCaller('audit'), 'audit.drain', { after: { boot: 'none', seq: 0 } })
     expect(drained.events.map(e => e.action)).toEqual(['backup.restore', 'executor.audit.event', 'executor.audit.event'])
     expect(fs.readdirSync(path.join(data, 'executor', 'audit')).length).toBe(1)
+  })
+
+  it("the registry's key pair is there before it listens; without one only the registry stands still", async () => {
+    const data = dataDir()
+    vi.stubEnv('REGISTRY_KEY_DIR', path.join(data, 'key'))
+    vi.stubEnv('REGISTRY_CERT_DIR', path.join(data, 'cert'))
+    const listen = vi.spyOn(net.Server.prototype, 'listen').mockImplementationOnce(() => { throw new Error('listening now') })
+    await expect(startExecutor({ path: testSocket(), background: false, proofs, engine: async () => {} })).rejects.toThrow('listening now')
+    listen.mockRestore()
+    expect([fs.existsSync(path.join(data, 'key', 'registry-auth.key')), fs.existsSync(path.join(data, 'cert', 'registry-auth.crt'))]).toEqual([true, true])
+    // A file where its folder should be
+    vi.stubEnv('REGISTRY_KEY_DIR', path.join(data, 'cert', 'registry-auth.crt'))
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const at = testSocket()
+    running = await startExecutor({ path: at, background: false, proofs, engine: async () => {} })
+    expect(errors.mock.calls.flat().join()).toMatch(/no key pair for the registry's tokens/)
+    expect(await createSocketExecutor({ path: at, proofFor }).call(systemCaller('audit'), 'audit.drain', { after: { boot: 'none', seq: 0 } })).toMatchObject({ events: [] })
   })
 
   it('its background waits for the first egress.ready', async () => {

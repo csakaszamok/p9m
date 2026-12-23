@@ -29,6 +29,12 @@ export function refuseWebUser(setting: string | undefined, holdMs: number, o: Re
   refuse(`WEB_USER=${setting} is not possible any more: from 0.26.0 on the web service always runs without root. Remove the WEB_USER line from .env, then docker compose up -d. Nothing in data/ was changed`, holdMs, o)
 }
 
+/** TOKEN on the p9m service, from an override file: until 0.26 nothing but /swagger and /mcp answered without it. Not ignored: who set it counts on that gate. Its value is never said */
+export function refuseToken(setting: string | undefined, holdMs: number, o: RefuseDeps = realRefuseDeps): void {
+  if (!setting) return
+  refuse("TOKEN is not possible any more: from 0.26.0 on the web service has no gate of its own, signing in and access tokens protect it. Remove TOKEN from the p9m service in your compose override file, then docker compose up -d", holdMs, o)
+}
+
 /** Data of a version this one may not follow (versionStep.ts) */
 export function refuseOldData(why: string | null, holdMs: number, o: RefuseDeps = realRefuseDeps): void {
   if (why) refuse(why, holdMs, o)

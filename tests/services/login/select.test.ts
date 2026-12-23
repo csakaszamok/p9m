@@ -31,7 +31,7 @@ class Exit extends Error { constructor(readonly code: unknown) { super(`exit ${c
 /** Loads a file as its process does, with these variables; what it said, how long it waited, and its exit code (null: it goes on) */
 async function load(file: string, env: Record<string, string | undefined>): Promise<{ said: string; held: number[]; code: unknown }> {
   vi.resetModules()
-  for (const k of ['P9M_LOGIN_SOCKET', 'P9M_LOGIN_KEY', 'P9M_COMPOSE', 'WEB_USER', 'SANDBOX_PREFIX']) vi.stubEnv(k, env[k])
+  for (const k of ['P9M_LOGIN_SOCKET', 'P9M_LOGIN_KEY', 'P9M_COMPOSE', 'WEB_USER', 'SANDBOX_PREFIX', 'TOKEN']) vi.stubEnv(k, env[k])
   const said = vi.spyOn(console, 'error').mockImplementation(() => {})
   const held: number[] = []
   vi.spyOn(Atomics, 'wait').mockImplementation(((_a: unknown, _i: number, _v: number, ms: number) => { held.push(ms); return 'timed-out' }) as never)
@@ -118,6 +118,22 @@ describe('WEB_USER: the web service always runs without root', () => {
     expect(did).toEqual([])
     refuseWithoutLogin(undefined, 5, deps)
     expect(did).toEqual([`FATAL: ${NO_LOGIN}`, 5, 'exit 1'])
+  })
+})
+
+describe('TOKEN: the gate of its own the web service had', () => {
+  const { required, setting, hold } = PARTS.web
+  it('set: the web does not start without the gate it was meant to have; the log says what to do, never the token', async () => {
+    const r = await load(required, { [setting]: 'x', TOKEN: 'a-secret' })
+    expect([r.code, r.held]).toEqual([1, [hold]])
+    expect(r.said).toMatch(/^FATAL: TOKEN .*Remove TOKEN from the p9m service.*docker compose up -d/)
+    expect(r.said).not.toMatch(/a-secret|\n/)
+  })
+  it.each([undefined, ''])('%s: it starts', async v => {
+    expect(await load(required, { [setting]: 'x', TOKEN: v })).toEqual({ said: '', held: [], code: null })
+  })
+  it('only the web is asked', async () => {
+    for (const part of (Object.keys(PARTS) as Part[]).filter(p => p !== 'web')) expect((await load(PARTS[part].required, { [PARTS[part].setting]: 'x', TOKEN: 'a-secret' })).said, part).not.toContain('TOKEN')
   })
 })
 

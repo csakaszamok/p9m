@@ -26,17 +26,17 @@ const OWN = [
   [/^services\/lock\w*\.ts$/, 'lock.sh'],
   [/^services\/imageMigration\.ts$/, 'image-migration.sh'],
   [/^(images|templates)\/claude-code/, 'claude-code-container.sh'],
-  // An old docker-compose.yml (no p9m-executor, or no p9m-login) is refused
-  [/^services\/executor\/(select|index|required)\.ts$|^services\/login\/(select|required\w*)\.ts$|^services\/dockerFilter\/(listeners\.ts|check\.cjs)$|^check-host\.sh$/, 'old-compose.sh'],
+  // An old docker-compose.yml (no p9m-executor, or no p9m-login) is refused, and so is another version's data
+  [/^services\/versionStep\.ts$|^services\/executor\/(select|index|required|requiredVersion)\.ts$|^services\/login\/(select|required\w*)\.ts$|^services\/dockerFilter\/(listeners\.ts|check\.cjs)$|^check-host\.sh$/, 'old-compose.sh'],
   // The web without root: its files' owners, and the certificate it serves
   [/^services\/(web(User|Data|DataRun)|tlsConfig|tcpCert)\.ts$|^docker-compose\.yml$/, 'web-user.sh'],
-  // The way back to the release before, and what it finds in the web's files
-  [/^services\/web(User|Data|DataRun)\.ts$|^services\/login\/(data|moveData)\.ts$|^docker-compose\.yml$/, 'rollback.sh'],
-  // The upgrade that makes every sandbox anew, and what decides whether one can be
-  [/^services\/(subpath(Form|Migration)|composeFiles|hostMounts)\.ts$|^services\/executor\/(moveState|notMadeAgain|hostFolders|background)\.ts$/, 'subpath-upgrade.sh'],
+  // The upgrade that makes every sandbox anew, and what decides whether one can be; and the lists it moves
+  [/^services\/(subpath(Form|Migration)|composeFiles|hostMounts)\.ts$|^services\/executor\/(moveState|notMadeAgain|hostFolders|background|systemBase)\.ts$|^services\/login\/(data|moveData)\.ts$/, 'subpath-upgrade.sh'],
   // Who is asking: every way in, and a break-in without a proof. The modules beside login/ are only its own
   [/^services\/login\/|^services\/(principal|cookies|tokens|sshKeys|session|oidc|loginGuard|executor\/proof)\.ts$|^docker-compose\.yml$|^tests\/compose\/oidc-provider\./, 'login.sh'],
   [/^services\/login\/|^services\/(principal|cookies|tokens|sshKeys|session|oidc|loginGuard|executor\/proof)\.ts$/, 'break-in.sh'],
+  // The registry: who may push and pull, its tokens, the scan, the deletes and the garbage collection
+  [/^services\/(registry\w*|passwordHash|secretRules|tarReader)\.ts$|^services\/executor\/(registry\w*|inProcess\/registry)\.ts$|^routes\/(v2\/auth|registry|sandboxes\/\[name\]\/registry)\/|^registry\/|^docker-compose\.yml$/, 'registry.sh'],
   // What keeps a break-in into the web away from Docker: the executor's socket and checks, the compose split
   [/^services\/executor\/(checks|followUp|schema|wire|server)\.ts$|^services\/scriptSocket\.ts$|^scripts\/web-call\.mjs$|^services\/web(User|Data|DataRun)\.ts$|^docker-compose\.yml$/, 'break-in.sh'],
 ]

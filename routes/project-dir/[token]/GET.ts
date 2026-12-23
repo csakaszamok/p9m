@@ -47,7 +47,9 @@ export default audited('GET project-dir/[token]', async (req: Request): Promise<
     } else files = projectDirFiles({ name, ...readDockerKeys(name), docker_host: dockerHostName(name) }, userUrl())
   } catch (err) {
     if (err instanceof LoginDownError) throw err
-    return new Response(`cannot give the sandbox's Docker keys: ${err instanceof Error ? err.message : err}\n`, { status: 500, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
+    // Whoever has the link is not signed in: the error may name a path on the server
+    console.error(`[project-dir] ${name}: cannot give the sandbox's Docker keys:`, err)
+    return text("the sandbox's Docker keys cannot be given: ask the administrator, the reason is in Purgatorium's log\n", 500)
   }
   return new Response(new Uint8Array(tarFiles(files)), { headers: { 'Content-Type': 'application/x-tar', 'Cache-Control': 'no-store' } })
 })

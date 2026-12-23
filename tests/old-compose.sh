@@ -6,7 +6,7 @@
 #   - its app does not answer meanwhile: Traefik has who may open it from the web, and does not open it without;
 #   - check-host.sh names the file as insecure;
 #   - data of a version more than one minor older is refused by this release's own files the same way: by its record, and
-#     without one (from before 0.25.0), with nothing changed; with data/executor as a link to elsewhere it is not;
+#     without one (from before 0.25.0), with nothing changed, and so is a newer version's; with data/executor as a link to elsewhere it is not;
 #   - on a Docker that says it is 25.0.5 (a stub before docker-filter) this release's own files are refused the same way;
 #   - with this checkout's compose files again all is back: the sandbox, its app, the access tokens.
 # The stack is put back with this checkout's compose files at the end, also when a check fails.
@@ -146,7 +146,7 @@ out=$(sudo -E bash check-host.sh 2>&1 || true)
 grep -q 'docker-compose.yml without p9m-login: .*does not start with it' <<<"$out" \
   && pass "check-host.sh names it as insecure" || { tail -40 <<<"$out"; fail "check-host.sh does not name the compose file without p9m-login"; }
 
-# ── Data of a version too old ────────────────────────────────────────────────
+# ── Data of a version too old, or newer ────────────────────────────────────────────────
 # Its record, as the executor writes it, and what 0.25 makes at each start and 0.24 did not
 REC=data/executor/version.json
 sudo test -s "$REC" || fail "the start before this test recorded no version in $REC"
@@ -169,6 +169,8 @@ refused_data() { # refused_data <what> <what the log names>
 }
 echo '{"version":"0.1.0"}' | sudo tee "$REC" >/dev/null
 refused_data "data recorded as 0.1.0's" 'Purgatorium 0\.1\.0,.*newest 0\.2 '
+echo '{"version":"99.0.0"}' | sudo tee "$REC" >/dev/null
+refused_data "data of a newer version" 'Purgatorium 99\.0\.0, newer than this one.*no way back'
 # 0700: as 0.24 leaves the folder
 sudo sh -c "rm '$REC' && mv data/executor/copies data/executor/.copies-aside && chmod 700 data/executor"
 refused_data "data from before 0.25.0" 'before 0\.25\.0,.*newest 0\.25 '
