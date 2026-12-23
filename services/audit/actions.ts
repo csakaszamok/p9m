@@ -161,6 +161,7 @@ export const ACTIONS: Record<string, ActionEntry> = {
   'POST sandboxes/[name]/egress/entries': { action: 'egress.allow', target: sandbox, detail: ['entries', 'for'] },
   'DELETE sandboxes/[name]/egress/entries': { action: 'egress.remove', target: sandbox, detail: ['host'] },
   'POST sandboxes/[name]/egress/refuse': { action: 'egress.refuse', target: sandbox, detail: ['host'] },
+  'DELETE sandboxes/[name]/egress/refuse': { action: 'egress.unrefuse', target: sandbox, detail: ['host'] },
   // Its {gateway} body (No gateway, set by an admin) is an act of its own: egress.gateway (OTHER_ACTIONS)
   'PATCH sandboxes/[name]/egress': { action: 'egress.mode', target: sandbox, detail: ['mode', 'base_list', 'private_open', 'gateway'] },
   // Only a new request (the handler skips the rest), at most 50 a day for a sandbox; reason: as the waiting list keeps
@@ -175,6 +176,7 @@ export const ACTIONS: Record<string, ActionEntry> = {
   'POST sandboxes/[name]/egress-page/allow': { action: 'egress.allow', target: sandbox, detail: ['entries', 'for'], actor: 'handler' },
   'POST sandboxes/[name]/egress-page/remove': { action: 'egress.remove', target: sandbox, detail: ['host'], actor: 'handler' },
   'POST sandboxes/[name]/egress-page/refuse': { action: 'egress.refuse', target: sandbox, detail: ['host'], actor: 'handler' },
+  'POST sandboxes/[name]/egress-page/unrefuse': { action: 'egress.unrefuse', target: sandbox, detail: ['host'], actor: 'handler' },
   'POST sandboxes/[name]/egress-page/mode': { action: 'egress.mode', target: sandbox, detail: ['mode', 'base_list'], actor: 'handler' },
 
   // The Hub

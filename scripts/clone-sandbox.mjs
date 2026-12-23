@@ -6,6 +6,7 @@
 // A new sandbox is made for the copy and only its volumes are replaced, so its addresses, certificates, keys and paths
 // are its own, for its own name and server.
 import { spawn, execFile } from 'node:child_process'
+import { saveOutput } from './save-output.mjs'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -23,7 +24,9 @@ const TAR_FLAGS = ['--xattrs', "--xattrs-include=*", '--numeric-owner']
 // p9m.helper=clone: docker-filter lets a helper of this kind, on this image, have SYS_ADMIN, and only with this seccomp
 // profile, which takes mount and namespaces from it (services/dockerFilter/p9mRules.ts; SYS_ADMIN_PROFILE in
 // services/helperCommands.ts, which this script cannot load)
-const TAR_RUN = ['run', '--rm', '--label', 'p9m.helper=clone', '-i', '--network', 'none', '--cap-add', 'SYS_ADMIN',
+// No log: Docker would write the whole copy into it. No --init: it sets the terminal's process group, which that profile
+// refuses. So a tar whose copy could not be written goes on to its end, unseen; it only reads
+const TAR_RUN = ['run', '--rm', '--log-driver', 'none', '--label', 'p9m.helper=clone', '-i', '--network', 'none', '--cap-add', 'SYS_ADMIN',
   '--security-opt', 'seccomp=/app/seccomp/sys-admin-helpers.json']
 /**
  * A project teleported into the sandbox keeps its secrets here (in docker_data): never copied, as they are never
@@ -102,18 +105,12 @@ export function packArgs(volume, exclude) {
   return [...TAR_RUN, '-v', `${volume}:/data:ro`, TAR_IMAGE, 'tar', ...TAR_FLAGS, '--sparse', '-czf', '-', ...exclude.map(e => `--exclude=${e}`), '-C', '/data', '.']
 }
 
-function packVolume(volume, file, exclude) {
-  return new Promise((resolve, reject) => {
-    const hash = createHash('sha256')
-    const out = fs.createWriteStream(file, { mode: 0o600 })
-    const proc = spawn('docker', packArgs(volume, exclude), { stdio: ['ignore', 'pipe', 'pipe'] })
-    let stderr = ''
-    proc.stderr.on('data', d => { stderr += d })
-    proc.stdout.on('data', d => hash.update(d))
-    proc.stdout.pipe(out)
-    proc.on('error', reject)
-    proc.on('close', code => out.close(() => code === 0 ? resolve(hash.digest('hex')) : reject(new Error(`volume ${volume}: ${stderr.trim()}`))))
-  })
+async function packVolume(volume, file, exclude) {
+  const hash = createHash('sha256')
+  const proc = spawn('docker', packArgs(volume, exclude), { stdio: ['ignore', 'pipe', 'pipe'] })
+  proc.stdout.on('data', d => hash.update(d))
+  try { await saveOutput(proc, file) } catch (err) { throw new Error(`volume ${volume}: ${err.message}`) }
+  return hash.digest('hex')
 }
 
 /**
@@ -131,7 +128,9 @@ function unpackVolume(volume, file) {
     const proc = spawn('docker', [...TAR_RUN, '-v', `${volume}:/data`, TAR_IMAGE, 'sh', '-c', unpackScript()], { stdio: ['pipe', 'ignore', 'pipe'] })
     let stderr = ''
     proc.stderr.on('data', d => { stderr += d })
-    fs.createReadStream(file).pipe(proc.stdin)
+    // Its end closes what tar reads: a file that cannot be read fails the tar. A tar that ended first says why itself
+    fs.createReadStream(file).on('error', err => { stderr += err.message; proc.stdin.destroy() }).pipe(proc.stdin)
+    proc.stdin.on('error', () => {})
     proc.on('error', reject)
     proc.on('close', code => code === 0 ? resolve() : reject(new Error(`volume ${volume}: ${stderr.trim()}`)))
   })

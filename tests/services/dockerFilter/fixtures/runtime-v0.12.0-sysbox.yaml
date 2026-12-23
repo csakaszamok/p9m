@@ -1,0 +1,131 @@
+# How a sandbox runs: its own compose file (the DinD container, frps, socat, Traefik and Sablier labels).
+# The stack inside comes from a template (templates/<name>/compose.yaml).
+description: "Sysbox: no privileged mode, isolated by the sysbox runtime (needs sysbox on a Linux host)"
+
+# The sysbox image runs plain `dockerd` (no dind entrypoint), so TLS and the
+# 2376 listener come from daemon.json. Certs are mounted at /certs.
+daemon_json:
+  hosts: ["unix:///var/run/docker.sock", "tcp://0.0.0.0:2376"]
+  tls: true
+  tlsverify: true
+  tlscacert: /certs/server/ca.pem
+  tlscert: /certs/server/cert.pem
+  tlskey: /certs/server/key.pem
+
+docker_compose:
+  services:
+    sandbox:
+      image: ghcr.io/csakaszamok/foxglove:0.9.0-sysbox
+      container_name: ${name}
+      runtime: sysbox-runc
+      environment:
+        FRP_SERVER_ADDR: "${name}-frps"
+        FRP_SERVER_PORT: "7000"
+        FRP_TOKEN: "${frp_token}"
+        BASE_DOMAIN: "${host_domain}"
+      volumes:
+        - "${sandbox_dir}/certs:/certs"
+        - "${sandbox_dir}/instance-name:/etc/instance/name:ro"
+        - "${sandbox_dir}/authorized_keys:/etc/instance/authorized_keys:ro"
+        - "${sandbox_dir}/ssh-host-keys:/etc/ssh/host-keys"
+        - "${sandbox_dir}/inner:/inner"
+        - "${sandbox_dir}/daemon.json:/etc/docker/daemon.json:ro"
+        - docker_data:/var/lib/docker
+        # The sandbox's own files survive a deep sleep or a recreated container
+        - sandbox_opt:/opt
+        - sandbox_root:/root
+        - sandbox_home:/home
+        - sandbox_srv:/srv
+      restart: unless-stopped
+      cpus: ${cpus}
+      mem_limit: ${memory}
+      memswap_limit: ${memory}
+      networks:
+        - default
+        - traefik-net
+      labels:
+        p9m.managed: "true"
+        p9m.name: ${name}
+        p9m.template: ${template_name}
+        p9m.runtime: ${runtime_name}
+        p9m.compose: ${compose_source}
+        p9m.ssh: "true"
+        p9m.created_at: ${created_at}
+        p9m.deep_sleep_after: ${deep_sleep_after}
+        p9m.owner: ${owner}
+        sablier.enable: "true"
+        sablier.group: ${name}
+
+    frps:
+      image: fatedier/frps:v0.62.1
+      container_name: ${name}-frps
+      command:
+        - -c
+        - /etc/frp/frps.toml
+      volumes:
+        - "${sandbox_dir}/frps.toml:/etc/frp/frps.toml:ro"
+      networks:
+        - default
+      restart: unless-stopped
+      labels:
+        sablier.enable: "true"
+        sablier.group: ${name}
+
+    socat:
+      image: alpine/socat:1.8.1.3
+      container_name: ${name}-socat
+      entrypoint: /bin/sh
+      command: -c "trap 'exit 0' TERM; socat -d -d TCP-LISTEN:8080,fork,reuseaddr TCP:${name}-frps:8080 & socat -d -d TCP-LISTEN:7500,fork,reuseaddr TCP:${name}-frps:7500 & wait"
+      # The frps API has a password: other sandboxes reach its port through this socat over traefik-net
+      environment:
+        FRPS_API_AUTH: "${frps_api_auth}"
+      networks:
+        - default
+        - traefik-net
+      restart: unless-stopped
+      depends_on:
+        - frps
+      # Healthy only once frpc inside the sandbox has registered its proxies,
+      # so Sablier does not redirect the user before the tunnel works.
+      healthcheck:
+        test: ["CMD-SHELL", "wget -qO- http://$$FRPS_API_AUTH@127.0.0.1:7500/api/proxy/http | grep -q online"]
+        # Every 10 s once up (each check is a `docker exec`: with many sandboxes, every 2 s kept dockerd busy);
+        # a broken tunnel still takes its router away within 2 minutes
+        interval: 10s
+        timeout: 2s
+        retries: 12
+        # Every 0.5 s while it starts, so its router (and its app address) shows up as soon as the tunnel does;
+        # needs Docker Engine 25, below which Purgatorium leaves start_interval out
+        start_period: 60s
+        start_interval: 500ms
+      labels:
+        sablier.enable: "true"
+        sablier.group: ${name}
+        # No allownonrunning: the router exists only while the sandbox runs, so running traffic never goes
+        # through p9m; asleep, its requests fall to p9m's catch-all (p9m-wake), which wakes it within the limits
+        traefik.enable: "true"
+        traefik.http.routers.frps-${name}.rule: "HostRegexp(`^${raw_name}-[a-z0-9-]+[.]${host_domain}$`)"
+        traefik.http.routers.frps-${name}.middlewares: access-${name}@http,sablier-${name}
+        traefik.http.middlewares.sablier-${name}.plugin.sablier.sablierUrl: http://sablier:10000
+        traefik.http.middlewares.sablier-${name}.plugin.sablier.group: ${name}
+        traefik.http.middlewares.sablier-${name}.plugin.sablier.sessionDuration: ${idle_timeout}
+        traefik.http.middlewares.sablier-${name}.plugin.sablier.dynamic.displayName: ${raw_name}
+        traefik.http.middlewares.sablier-${name}.plugin.sablier.dynamic.theme: p9m
+        traefik.http.middlewares.sablier-${name}.plugin.sablier.dynamic.refreshFrequency: 3s
+        traefik.http.routers.frps-${name}.entrypoints: web,websecure
+        # By name, not the container's address: Traefik learns a woken container's address only ~1.5 s after
+        # Sablier lets the request through, and meanwhile sent it to the stopped one's empty address (500)
+        traefik.http.services.frps-${name}.loadbalancer.server.url: http://${name}-socat:8080
+        traefik.docker.network: traefik-net
+
+  volumes:
+    docker_data:
+    sandbox_opt:
+    sandbox_root:
+    sandbox_home:
+    sandbox_srv:
+
+  networks:
+    traefik-net:
+      external: true
+

@@ -105,7 +105,7 @@ sablier_back() { docker compose unpause sablier >/dev/null 2>&1; SABLIER_HELD=; 
 
 api() { curl -s -m "${API_TIMEOUT:-30}" -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' "$@"; }
 
-# A delete archives the sandbox first, minutes on qemu, and nothing here looks at the archive: the test goes on
+# A delete stops and archives the sandbox first, and nothing here looks at the archive: the test goes on
 # meanwhile. delete_later SANDBOX...: waits for the deletes before it, so the disk never holds more than the last ones
 DELETING=()
 delete_later() {
@@ -322,6 +322,9 @@ run_runtime() {
     docker logs --tail 30 "$full-egress" 2>&1 | sed 's/^/    gateway: /'
   fi
   expect "$rt block: an unlisted name" 000 "$(get "$full" https://www.iana.org/)"
+  # The list of what was refused by hand: in the view, empty; only a browser session changes it
+  expect "$rt block: nothing is refused by hand" '[]' "$(api "$P9M_API/sandboxes/$full/egress" | jq -c .refused)"
+  expect "$rt block: no token takes a refusal back" 403 "$(api -o /dev/null -w '%{http_code}' -X DELETE "$P9M_API/sandboxes/$full/egress/refuse" -d '{"host":"www.iana.org"}')"
   expect "$rt block: the inside page lists the sandbox's own refusal" yes "$(b "$full" 'curl -s -m 10 http://egress.p9m/' | grep -q '"host":"www.iana.org"' && echo yes || echo no)"
   if [ -n "$full2" ]; then
     local page2

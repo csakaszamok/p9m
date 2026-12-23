@@ -32,8 +32,9 @@ const GONE = new Set(['ECONNRESET', 'EPIPE'])
 /** An error's text, for docker-modem to put in its own: it joins them, and throws at what cannot be a text */
 function errorText(json: unknown, body: Buffer): { message: string } {
   const { message, error } = (json && typeof json === 'object' ? json : {}) as { message?: unknown; error?: unknown }
-  const text = [message, error].find(v => typeof v === 'string' && v !== '')
-  return { message: text as string | undefined ?? body.toString() }
+  const said = [message, error, json, json && typeof json === 'object' && !Buffer.isBuffer(json) ? '' : body.toString()].find(v => typeof v === 'string' && v.trim() !== '')
+  // Never empty: docker-modem would write "[object Object]" in its place
+  return { message: said as string | undefined ?? 'it gave no reason' }
 }
 
 /**

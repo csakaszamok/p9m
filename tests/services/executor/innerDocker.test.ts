@@ -202,6 +202,12 @@ describe("the executor's client of a sandbox's Docker", { timeout: 20_000 }, () 
     await allFree('p9m-a')
   })
 
+  it.each([['no body', ''], ['an empty message', '{"message":""}'], ['spaces', ' \n'], ['no text at all', '{"a":1}']])('an error without a text says so in plain words: %s', async (_what, body) => {
+    odd = body
+    await docker('p9m-a')
+    const err = await error(innerDocker('p9m-a').getContainer('odd').inspect())
+    expect(err).toMatchObject({ statusCode: 500, message: expect.stringContaining('it gave no reason') as string })
+  })
   it("an error's text without end is cut, also a stream's and a shell's", async () => {
     const d = await docker('p9m-a')
     const s = innerStream('p9m-a')

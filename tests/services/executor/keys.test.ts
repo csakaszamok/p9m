@@ -15,7 +15,7 @@ const { copyConsent, copyHistory } = await import('../../../services/copyConsent
 const { addClaudeCodeKey, ownerKeysOf, refreshClaudeCodeKeys, refreshOwnerSandboxes, revokeTokenAndKeys } = await import('../../../services/sandboxKeys')
 const { withLogin } = await import('../../../services/login/context')
 const { addSshKey, listSshKeys, removeSshKey } = await import('../../../services/sshKeys')
-const { createCreatorToken } = await import('../../../services/tokens')
+const { createCreatorToken } = await import('../../helpers/creatorToken')
 
 const admin = { sub: 'admin', role: 'admin', via: 'admin-token' } as const
 const alice = { sub: 'alice', role: 'user', via: 'session' } as const

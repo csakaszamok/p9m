@@ -6,7 +6,7 @@
  */
 
 export type HelperKind = 'disk-free' | 'disk-usage' | 'mount-options' | 'subid' | 'system-base' | 'kata-version'
-  | 'sysbox-version' | 'export' | 'nudge' | 'kvm-probe' | 'restic' | 'clone'
+  | 'sysbox-version' | 'export' | 'export-sparse' | 'nudge' | 'kvm-probe' | 'restic' | 'clone'
 /** entrypoint null: the image's own */
 export interface HelperCommand { entrypoint: string[] | null; cmd: string[] }
 
@@ -97,9 +97,14 @@ export const BACKUP_TAG = /^[^,]+$/
 
 // ---- Starting one
 
-/** How a helper is started. The kinds with arguments: export (excludes), system-base (uid, gid, dirs) */
+/** GNU tar, which reads only the written parts of a file with holes. BusyBox tar cannot, nor unpack what this makes */
+const SPARSE_TAR = ['--sparse', '-czf', '-']
+
+/** How a helper is started. The kinds with arguments: export and export-sparse (excludes), system-base (uid, gid, dirs) */
 export function helperCommand(kind: Exclude<HelperKind, 'restic' | 'clone'>, args: string[] = []): HelperCommand {
-  if (kind === 'export') return { entrypoint: null, cmd: ['tar', 'czf', '-', ...args.map(e => `--exclude=${e}`), '-C', '/data', '.'] }
+  const volume = [...args.map(e => `--exclude=${e}`), '-C', '/data', '.']
+  if (kind === 'export') return { entrypoint: null, cmd: ['tar', 'czf', '-', ...volume] }
+  if (kind === 'export-sparse') return { entrypoint: ['tar'], cmd: [...SPARSE_TAR, ...volume] }
   if (kind === 'system-base') return { entrypoint: ['/bin/sh'], cmd: ['-c', EXTRACT_SCRIPT, 'sh', ...args] }
   const { entrypoint, cmd } = FIXED.get(kind)!
   return { entrypoint: entrypoint && [...entrypoint], cmd: [...cmd] }
@@ -176,6 +181,7 @@ export function isHelperCommand(kind: string, c: HelperCommand): boolean {
   if (!isWords(entrypoint) || !isWords(cmd)) return false
   switch (kind) {
     case 'export': return !entrypoint.length && isTar(cmd, ['tar', 'czf', '-'])
+    case 'export-sparse': return same(entrypoint, ['tar']) && isTar(cmd, SPARSE_TAR)
     case 'clone': return !entrypoint.length && (isTar(cmd, CLONE_PACK) || same(cmd, ['sh', '-c', CLONE_UNPACK]))
     case 'system-base': return same(entrypoint, ['/bin/sh']) && isSystemBase(cmd)
     case 'restic': return entrypoint.length ? same(entrypoint, ['sh']) && cmd.length === 2 && cmd[0] === '-ec' && isResticScript(cmd[1]) : isRestic(cmd)
@@ -236,6 +242,7 @@ const TARGETS: ReadonlyMap<string, (t: string) => boolean> = new Map(Object.entr
   'kata-version': t => t === RUNTIME_TARGETS[0],
   'sysbox-version': t => t === RUNTIME_TARGETS[1],
   export: t => t === '/data',
+  'export-sparse': t => t === '/data',
   clone: t => t === '/data',
   restic: t => ['/cache', REPOSITORY_FOLDER, SSH_TARGET, '/data/_config'].includes(t) || isVolumePath(t),
 } satisfies Record<string, (t: string) => boolean>))

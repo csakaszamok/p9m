@@ -27,7 +27,8 @@ vi.mock('../../../services/executor/copies', () => consent)
 const claim = (await import('../../../routes/sandboxes/[name]/copy-claim/POST')).default
 const pageGet = (await import('../../../routes/sandboxes/[name]/copy-consent/GET')).default
 const pagePost = (await import('../../../routes/sandboxes/[name]/copy-consent/POST')).default
-const { createSession, SESSION_COOKIE } = await import('../../../services/session')
+const { createSession } = await import('../../../services/session')
+const { SESSION_COOKIE } = await import('../../../services/cookies')
 
 const claimReq = (name: string, body: unknown = {}, auth = 'Bearer admin-secret') =>
   new Request(`http://p9m.lvh.me/sandboxes/${name}/copy-claim`, { method: 'POST', headers: { authorization: auth, 'content-type': 'application/json' }, body: JSON.stringify(body) })

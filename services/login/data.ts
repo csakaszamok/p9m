@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -43,6 +44,53 @@ function own(fd: number, mode: number, { uid, gid }: User): boolean {
   try { if ((fs.fstatSync(fd).mode & 0o7777) !== mode) fs.fchmodSync(fd, mode) } catch { /* seen below */ }
   const s = fs.fstatSync(fd)
   return right(s) && (s.mode & 0o7777) === mode
+}
+
+type Try = (dir: number, user: User) => string | null
+
+/**
+ * Makes, reads and removes a file in an open folder as that user: '' when it works, else why not; null when it cannot
+ * be tried (no right to become another user). As its working folder: that user may not get there by its path.
+ */
+export const tryAs: Try = (dir, { uid, gid }) => {
+  const r = spawnSync('/bin/sh', ['-c', 'echo x > .try && cat .try > /dev/null && rm .try'], { cwd: `/proc/${process.pid}/fd/${dir}`, uid, gid, stdio: ['ignore', 'ignore', 'pipe'], timeout: 10_000 })
+  // A shell that was cut short, or had no room to write, leaves it
+  try { fs.rmSync(inside(dir, '.try'), { force: true }) } catch { /* the reason below is the one to tell */ }
+  if (r.error) return codeOf(r.error) === 'ETIMEDOUT' ? 'no answer in 10 seconds' : null
+  return r.status === 0 ? '' : r.stderr.toString().trim().split('\n').at(-1)!.slice(0, 200) || `it ended with ${r.status ?? r.signal}`
+}
+
+/** A code, or the shell's words */
+const NO_ROOM = /ENOSPC|EDQUOT|no space left|quota exceeded/i
+
+/**
+ * Before anything is moved or closed: a folder made here is one that user can use. On an NFS export with root_squash
+ * root is nobody, and the lists would lie where p9m-login never gets at them. Whose a folder is does not say it:
+ * Docker Desktop's show another owner and let everyone in. Tried in a folder of its own, so a refusal changes nothing.
+ * Not with the lists there already: they were moved after such a trial, and a full disk would stop p9m at every start.
+ */
+function needUsable(from: string, to: string, user: User, tried: Try): void {
+  const now = lookAt(to)
+  if (now?.isDirectory() && now.uid === user.uid && now.gid === user.gid) return
+  const there = LISTS.filter(name => lookAt(path.join(to, name)))
+  if (there.length && LISTS.every(name => there.includes(name) || !lookAt(path.join(from, name)))) return
+  const refuse = (why: string) => new Error(NO_ROOM.test(why)
+    ? `${to} cannot be made ready for p9m-login: no room on its disk, or a quota is used up (${why}); no list was changed. Make room, then docker compose up -d`
+    : `${to} cannot be used by ${user.uid}:${user.gid}, the user p9m-login runs as (${why}); no list was changed. On this file system root may not give a folder to another user: an NFS export with root_squash? Put data/ on a disk of this server, or export it with no_root_squash, then docker compose up -d`)
+  const at = path.join(from, `.login-try-${crypto.randomBytes(6).toString('hex')}`)
+  try { fs.mkdirSync(at, { mode: 0o700 }) } catch (err) { throw refuse(codeOf(err)) }
+  try {
+    const dir = openFolder(at)
+    try {
+      // Another one put in its place meanwhile is not touched
+      if (fs.readdirSync(inside(dir, '.')).length) throw refuse(`${at} was changed`)
+      const why = own(dir, 0o700, user) ? '' : tried(dir, user)
+      if (why) throw refuse(why)
+    } finally { fs.closeSync(dir) }
+  } finally {
+    // Left behind rather than in the way of the reason
+    try { fs.rmdirSync(at) } catch { /* empty, and nobody's */ }
+  }
 }
 
 /** writeAside's names, and how old one is before it is a killed start's: another one-shot may be running now */
@@ -218,9 +266,10 @@ function needFolder(from: string): void {
  * the web and the executor look into theirs). A list missing in data/ is written empty: from then on a file put there
  * counts as little as one beside a list that moved. Both are checked before either is written.
  */
-export function moveLoginData(o: { from: string; to: string; owner?: User; volumes?: string[]; log?: Log }): { moved: string[]; newer: string[] } {
+export function moveLoginData(o: { from: string; to: string; owner?: User; volumes?: string[]; log?: Log; tried?: Try }): { moved: string[]; newer: string[] } {
   const { from, to, owner = LOGIN_USER, log = say } = o
   needFolder(from)
+  needUsable(from, to, owner, o.tried ?? tryAs)
   for (const v of o.volumes ?? []) {
     if (!lookAt(v)) continue
     const fd = openFolder(v)
@@ -249,7 +298,7 @@ export function moveLoginData(o: { from: string; to: string; owner?: User; volum
       syncQuietly(from)
       log(`[login] moved into ${to}: ${moved.map(f => `${f.name} (${f.entries})`).join(', ')}. ${from} keeps them as .moved, which nothing reads`)
     }
-    if (newer.length) log(`[login] WARNING: not used: ${newer.map(f => path.join(from, f)).join(', ')}: p9m-login has its own list, and the web service could have written this one. If an older Purgatorium changed it after a rollback and it is to count: ${TAKE}. If not, delete it`)
+    if (newer.length) log(`[login] WARNING: not used: ${newer.map(f => path.join(from, f)).join(', ')}: p9m-login has its own list, and the web service could have written this one. If an older Purgatorium changed it after a rollback, that does not count here (a token revoked there still works) until: ${TAKE}. If not, delete it`)
     return { moved: moved.map(f => f.name), newer }
   } finally { fs.closeSync(dir) }
 }
@@ -263,6 +312,7 @@ export function moveLoginData(o: { from: string; to: string; owner?: User; volum
 export function takeLists(o: { from: string; to: string; log?: Log }): { taken: string[] } {
   const { from, to, log = say } = o
   needFolder(from)
+  needUsable(from, to, LOGIN_USER, tryAs)
   const dir = openLoginFolder(to, LOGIN_USER, log)
   try {
     const found = LISTS.map(name => readList(from, name, log)).filter(f => f !== null)

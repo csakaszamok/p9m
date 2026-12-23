@@ -23,7 +23,8 @@ vi.mock('../../services/sandbox', () => ({
 }))
 
 const { createSession } = await import('../../services/session')
-const { createToken, createCreatorToken, addCreatedSandbox, forgetSandbox, resolveToken } = await import('../../services/tokens')
+const { createToken, addCreatedSandbox, forgetSandbox, resolveToken } = await import('../../services/tokens')
+const { createCreatorToken } = await import('../helpers/creatorToken')
 const { getPrincipal } = await import('../../services/principal')
 const { canAccess } = await import('../../services/access')
 const deleteSelf = (await import('../../routes/tokens/self/DELETE')).default

@@ -1,5 +1,5 @@
 // The page where a sandbox's owner, who has no panel, sees and changes its outgoing traffic (GET
-// /sandboxes/:name/egress-page, and its four forms: POST …/egress-page/allow, remove, refuse, mode). As lock-page: the
+// /sandboxes/:name/egress-page, and its five forms: POST …/egress-page/allow, remove, refuse, unrefuse, mode). As lock-page: the
 // owner's browser session only, from this site. Every host and reason on it comes from the sandbox: escaped.
 import path from 'node:path'
 import { createRequire } from 'node:module'
@@ -10,17 +10,17 @@ import { rawNameOf } from '../naming'
 import { sameOrigin, type Principal } from '../principal'
 import { setAuditActor } from '../audit/context'
 import { egressView, type EgressView } from '../egress/view'
-import { allow, EgressError, refuse, remove, setMode } from '../egress/actions'
-import type { Waiting } from '../egress/seen'
+import { allow, EgressError, refuse, remove, setMode, unrefuse } from '../egress/actions'
+import type { Refused, Waiting } from '../egress/seen'
 
 const HEADING = 'Outgoing traffic'
 const REASON = 200
 const BODY_MAX = 16 * 1024
 
 /** The tab's words (ui/egress.js), one source for both: why it is not filtered, and what to do about a needs-an-admin line */
-interface TabWords { FILTERED: Record<Exclude<EgressView['filtered'], 'yes'>, string>; ASK_TEXT: string; WAS: Record<NonNullable<Waiting['was']>, string> }
+interface TabWords { FILTERED: Record<Exclude<EgressView['filtered'], 'yes'>, string>; ASK_TEXT: string; REFUSED_TEXT: Record<EgressView['mode'], string>; WAS: Record<NonNullable<Waiting['was']>, string> }
 const words = createRequire(path.join(process.cwd(), 'ui', 'egress.js'))('./egress.js') as TabWords
-export const { FILTERED, ASK_TEXT, WAS } = words
+export const { FILTERED, ASK_TEXT, REFUSED_TEXT, WAS } = words
 
 // Not 404: Traefik puts its own not-found page in place of every 404
 export const notOwner = () => activatePage('<p class="error">Only the owner of this sandbox can see and change its outgoing traffic here.</p>', 403, HEADING)
@@ -43,7 +43,8 @@ function forms(name: string) {
     allow: (t: Target) => `<form method="post" action="${to('allow')}">${hidden(t)}${t.port === undefined ? port : ''}<button>Allow</button> <button name="for" value="1h">1 hour</button></form>`,
     add: () => `<form method="post" action="${to('allow')}"><input name="host" required maxlength="300" placeholder="api.example.com" aria-label="Name, address or range">${port}<button>Allow</button> <button name="for" value="1h">1 hour</button></form>`,
     refuse: (t: Target) => `<form method="post" action="${to('refuse')}">${hidden(t)}<button>Refuse</button></form>`,
-    remove: (t: Target) => `<form method="post" action="${to('remove')}">${hidden(t)}<button>Remove</button></form>`,
+    unrefuse: (t: Target) => `<form method="post" action="${to('unrefuse')}">${hidden(t)}<button aria-label="${escapeHtml(`Forget the refusal of ${text(t)}`)}">Remove</button></form>`,
+    remove: (t: Target) => `<form method="post" action="${to('remove')}">${hidden(t)}<button aria-label="${escapeHtml(`Remove ${text(t)} from allowed`)}">Remove</button></form>`,
     mode: (field: string, value: string, label: string) => `<form method="post" action="${to('mode')}"><button name="${field}" value="${value}">${label}</button></form>`,
   }
 }
@@ -55,6 +56,13 @@ function waitingLine(w: Waiting, v: EgressView, f: ReturnType<typeof forms>): st
     ? `<p><span class="egress-needs">needs an admin</span> <span class="muted">${escapeHtml(ASK_TEXT)}</span></p>`
     : w.folded === undefined ? f.allow(w) : ''
   return `<li><code>${escapeHtml(text(w))}</code> ${escapeHtml(String(Number(w.count)))}× · ${ago(w.last)}${folded}${w.was ? `<br><span class="muted">${escapeHtml(WAS[w.was])}</span>` : ''}${asked}${open}${f.refuse(w)}</li>`
+}
+
+function refusedLine(x: Refused, v: EgressView, f: ReturnType<typeof forms>): string {
+  const count = Number(x.count)
+  const tried = count === 0 ? 'not tried since' : `tried ${escapeHtml(String(count))}× since${x.last === undefined ? '' : `, ${ago(x.last)}`}`
+  const open = x.needs === 'admin' && !v.may.admin ? '<p><span class="egress-needs">needs an admin</span></p>' : x.folded === undefined ? f.allow(x) : ''
+  return `<li><code>${escapeHtml(text(x))}</code> refused ${ago(x.at)} · ${tried}${open}${f.unrefuse(x)}</li>`
 }
 
 /** The page: the rules of a sandbox its owner (the session) sees; a note (what was done) or an error above them. */
@@ -72,12 +80,14 @@ export function egressPageBody(name: string, v: EgressView, said: { note?: strin
     ? `<p>${short} is in <strong>block</strong> mode: only what is allowed gets out (the list below and the base list); the rest is refused and waits here.</p>${v.may.monitor ? f.mode('mode', 'monitor', 'Switch to monitor mode') : '<p class="muted">Only an admin can switch it to monitor mode.</p>'}`
     : `<p>${short} is in <strong>monitor</strong> mode: everything gets out but private addresses, and is listed here.${v.private_open ? ' Private addresses are open too (set by an admin).' : ''}</p>${f.mode('mode', 'block', 'Switch to block mode')}`
   const waiting = v.waiting.length ? `<ul class="egress-list">${v.waiting.map(w => waitingLine(w, v, f)).join('')}</ul>` : '<p class="muted">Nothing waits: nothing was refused lately.</p>'
+  const refused = v.refused.length ? `
+  <h2>Refused (${v.refused.length})</h2><p class="muted">${escapeHtml(REFUSED_TEXT[v.mode])}</p><ul class="egress-list">${v.refused.map(x => refusedLine(x, v, f)).join('')}</ul>` : ''
   const left = (until: string) => `${Math.max(1, Math.ceil((Date.parse(until) - Date.now()) / 60000))} minutes left`
   const entries = v.entries.map(e => `<li><code>${escapeHtml(text(e))}</code> <span class="muted">${e.until ? left(e.until) : 'until removed'}${e.by_admin ? ' · by an admin' : ''}</span>${!e.by_admin || v.may.admin ? f.remove(e) : ''}</li>`)
   const base = `<p>Base list (${v.base_list.entries.length}): ${v.base_list.on ? 'on' : 'off'} <span class="muted">(allowed for every sandbox in block mode, set by the admin)</span></p>${f.mode('base_list', v.base_list.on ? 'off' : 'on', v.base_list.on ? 'Turn the base list off' : 'Turn the base list on')}`
   const where = v.destinations.length ? `<ul class="egress-list">${v.destinations.map(d => `<li><code>${escapeHtml(text(d))}</code> <span class="muted">${escapeHtml(String(Number(d.connections)))} connections</span></li>`).join('')}</ul>` : '<p class="muted">Nothing yet.</p>'
   return `${top}${mode}
-  <h2>Waiting (${v.waiting.length})</h2>${waiting}
+  <h2>Waiting (${v.waiting.length})</h2>${waiting}${refused}
   <h2>Allowed here</h2>${entries.length ? `<ul class="egress-list">${entries.join('')}</ul>` : '<p class="muted">Nothing allowed here yet.</p>'}${base}
   <h2>Allow an address</h2><p class="muted">A name, *.name, an address or range; the port is 443 unless you change it; empty: 80 and 443.</p>${f.add()}
   <h2>Where it talked to, 30 days</h2>${where}`
@@ -98,7 +108,7 @@ function targetIn(q: URLSearchParams): Record<string, unknown> {
 const said = (t: Record<string, unknown>) => t.ping === true ? `ping ${t.host}` : t.port === undefined ? String(t.host) : `${t.host}:${t.port}`
 
 /** What each form does, and what the page says after it */
-const PAGE_ACTIONS: Record<'allow' | 'remove' | 'refuse' | 'mode', (name: string, who: Principal, q: URLSearchParams) => Promise<string>> = {
+const PAGE_ACTIONS: Record<'allow' | 'remove' | 'refuse' | 'unrefuse' | 'mode', (name: string, who: Principal, q: URLSearchParams) => Promise<string>> = {
   async allow(name, who, q) {
     const t = targetIn(q), hour = q.get('for') === '1h'
     await allow(name, who, { entries: [t], ...(hour ? { for: '1h' } : {}) })
@@ -106,13 +116,18 @@ const PAGE_ACTIONS: Record<'allow' | 'remove' | 'refuse' | 'mode', (name: string
   },
   async remove(name, who, q) {
     const t = targetIn(q)
-    await remove(name, who, t)
+    if (!await remove(name, who, t)) return `Not in the allowed list any more: ${said(t)}.`
     return `Removed: ${said(t)}. Connections open stay open.${t.ping === true ? '' : ' It waits again, unless something else allows it.'}`
   },
   async refuse(name, who, q) {
     const t = targetIn(q)
     await refuse(name, t, who)
-    return `Refused: ${said(t)}. It waits no more, until it is asked for again with a reason.`
+    return `Refused: ${said(t)}. It waits no more, until it is asked for again with a reason or taken off the refused list.`
+  },
+  async unrefuse(name, who, q) {
+    const t = targetIn(q)
+    await unrefuse(name, t, who)
+    return `No longer refused by hand: ${said(t)}. Nothing is opened: the next time it is tried, it waits again.`
   },
   async mode(name, who, q) {
     const keys = [...q.keys()]

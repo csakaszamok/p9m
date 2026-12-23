@@ -58,12 +58,12 @@ const forgottenWaiters = new Map<string, Set<() => void>>()
 /** When the web last finished forgetting a removal of each name */
 const forgottenAt = new Map<string, number>()
 
-/** Resolves once the web has forgotten a removal of the name finished since `since` (forgetClock(): its sandbox.removed
- * applied and acknowledged), or after ms */
 /** The time waitForgotten compares: finer than a millisecond, so an earlier forget of the name never counts for a later
  * delete begun in the same millisecond */
 export const forgetClock = (): number => performance.timeOrigin + performance.now()
 
+/** Resolves once the web has forgotten a removal of the name finished since `since` (forgetClock(): its sandbox.removed
+ * applied and acknowledged), or after ms */
 export function waitForgotten(name: string, since: number, ms: number): Promise<void> {
   if ((forgottenAt.get(name) ?? -1) >= since) return Promise.resolve()
   return new Promise(resolve => {

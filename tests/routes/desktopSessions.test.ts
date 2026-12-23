@@ -40,7 +40,8 @@ vi.mock('../../services/claudeCode', () => ({
 }))
 
 const { createSession } = await import('../../services/session')
-const { createToken, createCreatorToken, resolveToken, revokeToken } = await import('../../services/tokens')
+const { createToken, resolveToken, takeToken } = await import('../../services/tokens')
+const { createCreatorToken } = await import('../helpers/creatorToken')
 const { CREATOR_MAX } = await import('../../services/login/seal')
 const { sessionById, _resetSessions } = await import('../../services/desktopSessions')
 const { nextAfterSignIn } = await import('../../services/appAccess/start')
@@ -271,7 +272,7 @@ describe('POST /desktop/choose', () => {
 
   it('the menu item\'s token revoked or expired since it asked: 410 before anything is claimed or made', async () => {
     const s = await started()
-    revokeToken(s.tokenId)
+    takeToken(s.tokenId)
     for (const fields of [{ id: s.id, sandbox: 'p9m-shop' }, { id: s.id, new: '1' }] as Array<Record<string, string>>) {
       expect((await choose(fields)).status).toBe(410)
     }
@@ -390,6 +391,20 @@ describe('POST /desktop/choose', () => {
     expect(sandboxService.startSandbox).not.toHaveBeenCalled()
   })
 
+  it('New sandbox, and p9m-login started again while it was made: the token gains it with a proof of now', async () => {
+    const { login, proverForTests, setLoginForTests } = await import('../../services/login/index')
+    const { createLoginCore } = await import('../../services/login/core')
+    const usual = { ...login(), proveNow: proverForTests()! }
+    // The key that signs is new at each start
+    let running = createLoginCore()
+    setLoginForTests({ proveNow: a => running.proveNow(a), call: (o, a) => running.call(o, a) })
+    vi.mocked(createSandboxRequest).mockImplementationOnce(async () => { running = createLoginCore(); return Response.json({ name: 'p9m-k3x9q2' }, { status: 201 }) })
+    try {
+      const { token, id } = await started()
+      expect((await choose({ id, new: '1' })).status).toBe(200)
+      expect(resolveToken(token)!.creator).toEqual(['p9m-k3x9q2'])
+    } finally { setLoginForTests(usual) }
+  })
   it('New sandbox at the limit: the page shows Purgatorium\'s message, poll says failed with it', async () => {
     vi.mocked(createSandboxRequest).mockResolvedValueOnce(Response.json({ error: 'You already have 2 running sandboxes (your limit)' }, { status: 409 }))
     const s = await started()

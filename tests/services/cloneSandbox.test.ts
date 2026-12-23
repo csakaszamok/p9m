@@ -32,7 +32,9 @@ describe('the tar that saves a volume', () => {
 
   it('its container says what it is (p9m.helper=clone): docker-filter gives SYS_ADMIN to that helper only, on the image its rules name', () => {
     const args: string[] = packArgs('p9m-a_docker_data', [])
-    expect(args.slice(0, 4)).toEqual(['run', '--rm', '--label', 'p9m.helper=clone'])
+    expect(args.slice(0, 6)).toEqual(['run', '--rm', '--log-driver', 'none', '--label', 'p9m.helper=clone'])
+    // Docker's init sets the terminal's process group, which the seccomp profile refuses: no such container ever starts
+    expect(args).not.toContain('--init')
     expect(args).toContain(CLONE_IMAGE)
   })
 

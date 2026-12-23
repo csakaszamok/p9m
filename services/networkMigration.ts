@@ -5,6 +5,7 @@ import { getSandboxState } from './docker'
 import { FRPS_PORTS } from './frpsApi'
 import { entriesIn, listSandboxDirs } from './sandboxPaths'
 import { skipHeld } from './hold'
+import { skipNotMadeAgain } from './executor/notMadeAgain'
 import { uiHost } from './uiHost'
 import { listRuntimes } from './runtimeLoader'
 
@@ -101,7 +102,7 @@ export async function migrateIsolatedNetwork(flatDir?: string, env?: { registryH
     let next: string | null
     try { next = withIsolatedNetwork(original, name, env) } catch { continue }
     if (next === null) continue
-    if (skipHeld('network', name, dir)) continue
+    if (skipHeld('network', name, dir) || skipNotMadeAgain('network', name)) continue
     try {
       fs.writeFileSync(tomlPath, withFrpsPorts(toml))
       fs.writeFileSync(composePath, next)

@@ -4,6 +4,7 @@ import { composeCreate, composeUp } from './compose'
 import { getSandboxState } from './docker'
 import { entriesIn, listSandboxDirs } from './sandboxPaths'
 import { skipHeld } from './hold'
+import { skipNotMadeAgain } from './executor/notMadeAgain'
 import { COMPOSE_LOGGING, LOG_ROTATION } from './logRotation'
 
 export { COMPOSE_LOGGING, LOG_ROTATION }
@@ -49,7 +50,7 @@ export async function migrateLogLimits(flatDir?: string): Promise<string[]> {
     let next: string | null
     try { next = withLogLimitsText(original) } catch { continue }
     if (next === null) continue
-    if (skipHeld('logs', name, dir)) continue
+    if (skipHeld('logs', name, dir) || skipNotMadeAgain('logs', name)) continue
     try {
       fs.writeFileSync(composePath, next)
       const state = await getSandboxState(name)

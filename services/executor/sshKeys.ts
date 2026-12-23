@@ -6,7 +6,7 @@ import { readSandboxFileIfAny, writeSandboxFile } from '../sandboxFs'
 import { listSandboxDirs, sandboxParent } from '../sandboxPaths'
 import { hasGeneratedKey, keyFile, sandboxHasSsh, whichSandbox } from '../sandboxSsh'
 import { generateSshKeyPair } from '../sshKeygen'
-import { parsePublicKey } from '../sshKeyFormat'
+import { isShortRsa, parsePublicKey } from '../sshKeyFormat'
 
 /** Which keys open a sandbox with SSH. The owner's own come with the call: their store is the web's. */
 
@@ -34,12 +34,29 @@ export function writeAuthorizedKeys(name: string, ownerKeys: string[], usersDir 
   const extra = fs.existsSync(extraFile) ? fs.readFileSync(extraFile, 'utf8').split('\n').map(l => l.trim()).filter(Boolean) : []
   const genPub = path.join(dir, 'ssh-key.pub')
   const generated = fs.existsSync(genPub) ? [fs.readFileSync(genPub, 'utf8').trim()].filter(Boolean) : []
-  const lines = [...ownerKeys, ...extra, ...generated]
+  const all = [...ownerKeys, ...extra, ...generated], lines = all.filter(l => !isShortRsa(l))
+  if (lines.length < all.length) console.warn(`[ssh-keys] ${name}: ${all.length - lines.length} RSA key(s) under 2048 bits left out`)
   // In place, not tmp + rename: the sandbox has this one file bind-mounted, and such a mount follows
   // the file, not the path — after a rename a running sandbox (Linux engine) would keep the old keys.
   // sshd reads it on every login, so the worst case is one login during the write.
   fs.writeFileSync(path.join(dir, 'authorized_keys'), lines.map(l => `${l}\n`).join(''))
   return lines.length
+}
+
+/**
+ * At each start: RSA keys too short, from before they were refused, out of every sandbox. From the file itself, so it
+ * needs nobody's list of keys. In place, as writeAuthorizedKeys does it. One sandbox failing stops no other.
+ */
+export function dropShortKeys(): void {
+  for (const { name, dir } of listSandboxDirs()) {
+    try {
+      const all = readSandboxFileIfAny(dir, 'authorized_keys')?.split('\n').filter(l => l.trim()) ?? []
+      const kept = all.filter(l => !isShortRsa(l))
+      if (kept.length === all.length) continue
+      fs.writeFileSync(path.join(dir, 'authorized_keys'), kept.map(l => `${l}\n`).join(''))
+      console.warn(`[ssh-keys] ${name}: ${all.length - kept.length} RSA key(s) under 2048 bits taken out`)
+    } catch (err) { console.error(`[ssh-keys] ${name}: RSA keys under 2048 bits may still open it: ${err instanceof Error ? err.message : err}`) }
+  }
 }
 
 /**

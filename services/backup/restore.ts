@@ -1,6 +1,7 @@
 import { isCreating } from '../executor/busy'
 import { isAdminOwner } from '../allowlist'
 import { parseComposeText } from '../composeCache'
+import { assertMadeAgain } from '../executor/notMadeAgain'
 import { takeDownNow } from '../executor/takeDown'
 import { measurementDone } from '../diskSampler'
 import { hostResources } from '../docker'
@@ -241,6 +242,8 @@ async function inPlace(found: FoundBackup, job: Job, d: RestoreDeps): Promise<st
   const { name, owner, backupId, entry } = found, signal = job.abort.signal
   // No other job has it: held for a restore, that one failed
   const failed = holdOf(name)
+  // It is loaded without its containers: one that could not be made again would stay so
+  assertMadeAgain(name)
   if (failed && failed.reason !== 'restore') throw new HeldError(name, failed)
   // restore-backups was stopped before it could say that there was nothing in it to keep
   if (failed && !failed.safety && failed.remade) throw new Error(`${name} was being brought back from its backups by restore-backups when that was stopped: delete it, then run restore-backups again`)

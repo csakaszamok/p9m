@@ -103,8 +103,7 @@ export interface ExecutorOps {
   /** ifDue: the scheduler's, nothing unless its time has come (or its network is gone) */
   'sandbox.deepSleep': { in: Named & { ifDue?: boolean }; out: void }
   'sandbox.create': { in: CreateArgs; out: CreatedSandbox }
-  /** Its create is over: how long it took until its addresses answered (ms) */
-  /** incarnation: of the one that create made (its answer's run) */
+  /** Its create is over. ms: how long it took until its addresses answered; incarnation: of the one that create made (its answer's run) */
   'sandbox.created': { in: Named & { ms: number; incarnation: string }; out: void }
   /** archive: its data and config are saved first; false only for one made a moment ago for a restore that failed */
   'sandbox.remove': { in: Named & { archive: boolean }; out: Removed }
@@ -216,8 +215,10 @@ export interface ExecutorOps {
   'sandbox.quiet': { in: { name: string; holdId: string }; out: { counted: boolean } }
 
   // The audit log
-  /** The executor's audit events after the cursor, as written in its log; gap: some were missed (another start, or older than kept) */
-  /** seqs: each event's place in the executor's journal (a cursor), not the event's own seq in its log */
+  /**
+   * The executor's audit events after the cursor, as written in its log. gap: some were missed (another start, or older
+   * than kept); seqs: each event's place in the executor's journal (a cursor), not the event's own seq in its log
+   */
   'audit.drain': { in: { after: AuditCursor }; out: AuditCursor & { events: AuditEvent[]; seqs: number[]; gap?: true } }
   'audit.event': { in: { event: EventInput }; out: void }
 }

@@ -35,7 +35,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: bash -n setup.sh check-host.sh tests/web-user.sh tests/break-in.sh scripts/install-assets.sh scripts/export-restore.sh tests/export-restore.sh scripts/install-kata.sh tests/install-kata.sh
+      - run: bash -n setup.sh check-host.sh tests/web-user.sh tests/break-in.sh scripts/install-assets.sh scripts/export-restore.sh tests/export-restore.sh scripts/install-kata.sh tests/install-kata.sh scripts/sysbox-bench.sh tests/sysbox-bench.sh
       - run: bash tests/install-assets.sh
       - run: bash tests/export-restore.sh
       - run: bash tests/setup.sh
@@ -100,6 +100,14 @@ jobs:
         with:
           context: images/claude-code-ecc
           push: false
+      # and the codex one, loaded locally and tested
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: images/codex
+          load: true
+          push: false
+          tags: p9m-codex:test
+      - run: SKIP_BUILD=1 bash tests/codex-image.sh
       # and the egress gateway's, loaded locally and tested; the test writes Envoy's file with the repository's code
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:

@@ -7,9 +7,11 @@
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
-import { runtimeImages } from './images'
+import { runtimeServices } from './images'
 import { ownFoldersOf } from './ownFolders'
-import { containerIsOurs, hostPath, type Host, type Labels } from './p9mRules'
+import { containerIsOurs, hostPath, type Host, type Labels, type SablierHost } from './p9mRules'
+import { ownHosts } from '../uiHost'
+import { lockIn } from '../lock'
 import { SYS_ADMIN_PROFILE } from '../helperCommands'
 
 export type DockerAnswer = { status: number; body: unknown }
@@ -96,7 +98,7 @@ export interface HostOptions {
  */
 export const LIST_KEEP_MS = 2_000
 
-export function dockerHost(o: HostOptions): Host {
+export function dockerHost(o: HostOptions): Host & SablierHost {
   const mount = o.sandboxesMount ?? '/opt/sandboxes'
   const keep = o.keep ?? 30_000
   const get = (url: string) => dockerGet(o.upstream, url)
@@ -149,17 +151,6 @@ export function dockerHost(o: HostOptions): Host {
     return list
   }
 
-  /** opt/sandboxes/<owner>/<name> or the older opt/sandboxes/<name>, as a real folder with its compose file. */
-  const hasFolder = (name: string): boolean => {
-    const isSandbox = (dir: string) => {
-      try { return fs.lstatSync(dir).isDirectory() && fs.lstatSync(path.join(dir, 'docker-compose.yml')).isFile() } catch { return false }
-    }
-    if (isSandbox(path.join(mount, name))) return true
-    let owners: fs.Dirent[] = []
-    try { owners = fs.readdirSync(mount, { withFileTypes: true }) } catch { return false }
-    return owners.some(owner => owner.isDirectory() && isSandbox(path.join(mount, owner.name, name)))
-  }
-
   /** A container of the own stack, by its service; null: none. Throws when Docker does not say. */
   const serviceContainer = async (service: string): Promise<Obj | null> => {
     const filters = encodeURIComponent(JSON.stringify({ label: [`${PROJECT}=${(await own()).project}`, `com.docker.compose.service=${service}`] }))
@@ -168,10 +159,14 @@ export function dockerHost(o: HostOptions): Host {
     return list.body.filter(isObj)[0] ?? null
   }
 
-  const prefix = `${o.env.SANDBOX_PREFIX ?? 'p9m'}-`
+  // As services/naming.ts reads it: empty is not set
+  const prefix = `${o.env.SANDBOX_PREFIX || 'p9m'}-`
+  const services = runtimeServices()
 
-  const host: Host = {
+  const host: Host & SablierHost = {
+    sealed: folder => lockIn(path.join(mount, folder))?.asleep === true,
     ownProject: async () => (await own()).project,
+    sandboxPrefix: prefix,
     sandboxesDir: (o.env.SANDBOXES_DIR ?? '/opt/sandboxes').replace(/\/$/, ''),
     hostSandboxesDir: async () => (o.env.HOST_SANDBOXES_DIR ? hostPath(o.env.HOST_SANDBOXES_DIR) : mountSource((await own()).mounts, mount)),
     sandboxPath(p, hostSandboxesDir, mustExist = false) {
@@ -186,6 +181,7 @@ export function dockerHost(o: HostOptions): Host {
       }
       return 'ok'
     },
+    ownHosts: ownHosts(o.env),
     mountRoots: mountRootsOf(o.env.HOST_MOUNT_ROOTS),
     ownFolders: () => cached('own folders', async () => {
       const filters = encodeURIComponent(JSON.stringify({ label: [`${PROJECT}=${(await own()).project}`] }))
@@ -218,7 +214,8 @@ export function dockerHost(o: HostOptions): Host {
       const id = (await serviceContainer('p9m-executor'))?.ImageID
       return typeof id === 'string' ? id : null
     }),
-    runtimeImages: runtimeImages(),
+    runtimeServices: services,
+    runtimeImages: [...new Set(services.map(s => s.image))].sort(),
     sysAdminProfile: sysAdminProfile(),
     async projectImages(project) {
       const images: string[] = []
@@ -233,11 +230,11 @@ export function dockerHost(o: HostOptions): Host {
       return images
     },
     async isSandboxProject(project) {
-      if (!SANDBOX_NAME.test(project) || project === (await own()).project) return false
+      // By its name alone, never by a folder: whoever writes the sandboxes folder could make any project one
+      if (!SANDBOX_NAME.test(project) || !project.startsWith(prefix) || project === prefix || project === (await own()).project) return false
       // A project that holds anything foreign is not a sandbox, whatever it is called
       for (const { labels } of await containersOf(project)) if (!await containerIsOurs(labels, host)) return false
-      // Its folder; or, for what a broken-off create or delete left behind without one, its name
-      return hasFolder(project) || project.startsWith(prefix)
+      return true
     },
     async volume(name) {
       const answer = await get(`/volumes/${encodeURIComponent(name)}`)

@@ -47,7 +47,7 @@ import { recordDeleted } from '../backup/stateWrite'
 import { hashPassword } from '../registryAuth'
 import { ownHostTaken, uiHost } from '../uiHost'
 import { userHost } from '../userHost'
-import { listProjectVolumes, exportVolume, volumeExcludes, removeVolume, stopProjectContainers, removeProjectContainers } from '../project'
+import { listProjectVolumes, exportVolume, holdsDiskFile, volumeExcludes, removeVolume, stopProjectContainers, removeProjectContainers } from '../project'
 import { freeSubnet, subnetLock } from '../sandboxSubnet'
 import { LOG_ROTATION, withLogLimits } from '../logMigration'
 import { defaultTemplateName } from '../defaultTemplate'
@@ -62,6 +62,7 @@ import { rangesStore } from '../egress/ranges'
 import { applyMode, writeState } from './egressFiles'
 import { envoyBeforeStart } from '../egress/beforeStart'
 import { BASES_DIR } from '../dockerFilter/p9mRules'
+import { isStackName } from '../dockerFilter/sandboxLabels'
 import { cleanUnusedBases, ensureBase, ensurePinnedBase, prepareUppers, systemDirsOf, SYSTEM_FOLDER, type Base } from './systemBase'
 
 // The key files sshd in a sandbox makes (foxglove's sshd-prepare.sh), private and public
@@ -221,6 +222,8 @@ export const sandboxOps = {
     // Its router would also answer for one of Purgatorium's own addresses (a UI_HOST of console-admin.<domain>)
     const own = ownHostTaken(rawName)
     if (own) throw new Error(`Sandbox name "${rawName}" would take Purgatorium's own address ${own}`)
+    // Its frps answers under the sandbox's name beside Purgatorium's own services (docker-filter refuses it too)
+    if (isStackName(name)) throw new Error(`Sandbox name "${rawName}" is not possible: ${name} is one of Purgatorium's own services`)
 
     // Both before anything is written: an unknown name must not leave a half-made sandbox dir behind
     const runtime = loadRuntime(resolvedRuntimeName)
@@ -670,29 +673,31 @@ async function archive(name: string): Promise<string> {
   // Only Purgatorium reads an archive: it holds the sandbox's data and keys
   fs.mkdirSync(path.dirname(dest), { recursive: true })
   fs.mkdirSync(dest, { mode: 0o700 })
-  fs.mkdirSync(`${dest}/volumes`)
-  // A project teleported into the sandbox keeps its secrets in the inner Docker's claude_secrets volume: never archived
-  for (const volume of volumes) await exportVolume(volume, `${dest}/volumes/${volume}.tar.gz`, volumeExcludes(volume))
-  // Regular files only, nothing the sandbox could have planted (setuid files, devices, links). Nor what would not fit a
-  // sandbox put back by hand: a hold or a lock (it could not start), a half-done move behind its egress gateway (it would
-  // be started), and its backups, which go once they were kept long enough
-  // after the delete; nor the claude-code container's authorized_keys: deleting took the sandbox off every token's list,
-  // and the container would let those keys in until a connection made the file again from claude-code-keys.json
-  // nor its system folders' upper folders: the volumes' archives hold the whole folders, as the machine saw them
-  copySandboxDir(dir, `${dest}/config`, ['ssh-host-keys', SYSTEM_FOLDER, HOLD_FILE, LOCK_FILE, STATE_FILE, MANIFEST_FILE, MOVE_FILE, 'inner/claude-code/authorized_keys'])
-  // Its SSH host keys, so one put back by hand is the same machine to the SSH clients that knew it (their known_hosts):
-  // the sandbox writes that folder, so only the key files by name, and only regular ones
-  copySandboxFiles(`${dir}/ssh-host-keys`, `${dest}/config/ssh-host-keys`, HOST_KEY_FILES)
-  fs.writeFileSync(`${dest}/manifest.json`, JSON.stringify({
-    name,
-    owner,
-    template: meta?.template ?? null,
-    runtime: meta?.runtime || null,
-    created_at: meta?.created_at ?? null,
-    archived_at: archivedAt.toISOString(),
-    volumes,
-    secrets_excluded: true
-  }, null, 2))
+  await wholeOrGone(dest, async () => {
+    fs.mkdirSync(`${dest}/volumes`)
+    // A project teleported into the sandbox keeps its secrets in the inner Docker's claude_secrets volume: never archived
+    for (const volume of volumes) await exportVolume(volume, `${dest}/volumes/${volume}.tar.gz`, volumeExcludes(volume), holdsDiskFile(meta?.runtime, volume))
+    // Regular files only, nothing the sandbox could have planted (setuid files, devices, links). Nor what would not fit a
+    // sandbox put back by hand: a hold or a lock (it could not start), a half-done move behind its egress gateway (it would
+    // be started), and its backups, which go once they were kept long enough
+    // after the delete; nor the claude-code container's authorized_keys: deleting took the sandbox off every token's list,
+    // and the container would let those keys in until a connection made the file again from claude-code-keys.json
+    // nor its system folders' upper folders: the volumes' archives hold the whole folders, as the machine saw them
+    copySandboxDir(dir, `${dest}/config`, ['ssh-host-keys', SYSTEM_FOLDER, HOLD_FILE, LOCK_FILE, STATE_FILE, MANIFEST_FILE, MOVE_FILE, 'inner/claude-code/authorized_keys'])
+    // Its SSH host keys, so one put back by hand is the same machine to the SSH clients that knew it (their known_hosts):
+    // the sandbox writes that folder, so only the key files by name, and only regular ones
+    copySandboxFiles(`${dir}/ssh-host-keys`, `${dest}/config/ssh-host-keys`, HOST_KEY_FILES)
+    fs.writeFileSync(`${dest}/manifest.json`, JSON.stringify({
+      name,
+      owner,
+      template: meta?.template ?? null,
+      runtime: meta?.runtime || null,
+      created_at: meta?.created_at ?? null,
+      archived_at: archivedAt.toISOString(),
+      volumes,
+      secrets_excluded: true
+    }, null, 2))
+  })
 
   let backups: BackupState | null = null
   try { backups = backupState(name) } catch (err) { console.error(`[archive] ${name}: its backups stay in the storage:`, err instanceof Error ? err.message : err) }
@@ -702,6 +707,14 @@ async function archive(name: string): Promise<string> {
   if (backups) recordBackups(name, owner, meta?.runtime ?? '', backups)
   removeEmptyOwnerDir(dir)
   return dest
+}
+
+/** Writes an archive into its new folder, which goes again when that fails: half an archive only takes up the disk. */
+async function wholeOrGone(dest: string, write: () => Promise<void>): Promise<void> {
+  try { await write() } catch (err) {
+    try { fs.rmSync(dest, { recursive: true, force: true }) } catch (e) { console.error(`[archive] ${dest} is incomplete and cannot be removed:`, e instanceof Error ? e.message : e) }
+    throw err
+  }
 }
 
 /** What follows the archive: its failure says that the archive was written (for the audit log). */
@@ -748,9 +761,11 @@ async function removeLeftover(name: string): Promise<string> {
     dest = `${archiveRoot(meta?.owner || 'admin')}/${name}-${archivedAt.toISOString().replace(/[:.]/g, '-')}`
     fs.mkdirSync(path.dirname(dest), { recursive: true })
     fs.mkdirSync(dest, { mode: 0o700 })
-    fs.mkdirSync(`${dest}/volumes`)
-    for (const volume of volumes) await exportVolume(volume, `${dest}/volumes/${volume}.tar.gz`)
-    fs.writeFileSync(`${dest}/manifest.json`, JSON.stringify({ name, owner: meta?.owner || 'admin', leftover: true, archived_at: archivedAt.toISOString(), volumes }, null, 2))
+    await wholeOrGone(dest, async () => {
+      fs.mkdirSync(`${dest}/volumes`)
+      for (const volume of volumes) await exportVolume(volume, `${dest}/volumes/${volume}.tar.gz`, volumeExcludes(volume), holdsDiskFile(meta?.runtime, volume))
+      fs.writeFileSync(`${dest}/manifest.json`, JSON.stringify({ name, owner: meta?.owner || 'admin', leftover: true, archived_at: archivedAt.toISOString(), volumes, secrets_excluded: true }, null, 2))
+    })
   }
   const remove = async () => {
     await removeProjectContainers(name)

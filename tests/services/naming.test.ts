@@ -6,6 +6,8 @@ afterEach(() => { vi.unstubAllEnvs() })
 describe('naming', () => {
   it('names new sandboxes p9m-<raw>, or SANDBOX_PREFIX when set', () => {
     expect(sandboxPrefix()).toBe('p9m')
+    vi.stubEnv('SANDBOX_PREFIX', '')
+    expect(sandboxPrefix()).toBe('p9m')
     expect(sandboxName('shop')).toBe('p9m-shop')
     vi.stubEnv('SANDBOX_PREFIX', 'acme')
     expect(sandboxName('shop')).toBe('acme-shop')

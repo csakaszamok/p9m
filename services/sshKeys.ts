@@ -2,16 +2,17 @@ import fs from 'fs'
 import crypto from 'node:crypto'
 import type { ListFile } from './atomicWrite'
 import { keysFile } from './login/files'
-import { parsePublicKey } from './sshKeyFormat'
+import { isShortRsa, parsePublicKey } from './sshKeyFormat'
 
-export { parsePublicKey, MAX_SSH_KEY, type ParsedKey } from './sshKeyFormat'
+export { isShortRsa, parsePublicKey, MAX_SSH_KEY, type ParsedKey } from './sshKeyFormat'
 
 const MAX_KEYS = 20
 const CONTROL = /[\x00-\x1f\x7f]/
 const CONTROL_ALL = /[\x00-\x1f\x7f]/g
 
 interface KeyRecord { id: string; owner: string; name: string; key: string; type: string; fingerprint: string; created_at: string }
-export type SshKeyInfo = Pick<KeyRecord, 'id' | 'name' | 'type' | 'fingerprint' | 'created_at'>
+/** problem: why it lets nobody in, when it does not */
+export type SshKeyInfo = Pick<KeyRecord, 'id' | 'name' | 'type' | 'fingerprint' | 'created_at'> & { problem?: string }
 
 /** Missing file = no keys; a corrupt file throws so it is never silently overwritten. */
 function load({ file: f }: ListFile): KeyRecord[] {
@@ -23,7 +24,7 @@ function save(list: KeyRecord[], to: ListFile): void {
   to.write(to.file, JSON.stringify(list, null, 2))
 }
 
-const info = (r: KeyRecord): SshKeyInfo => ({ id: r.id, name: r.name, type: r.type, fingerprint: r.fingerprint, created_at: r.created_at })
+const info = (r: KeyRecord): SshKeyInfo => ({ id: r.id, name: r.name, type: r.type, fingerprint: r.fingerprint, created_at: r.created_at, ...(isShortRsa(r.key) ? { problem: 'too short, not used' } : {}) })
 
 export function listSshKeys(owner: string, file = keysFile()): SshKeyInfo[] {
   return load(file).filter(r => r.owner === owner).map(info)

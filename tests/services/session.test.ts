@@ -3,7 +3,10 @@ import { describe, it, expect, vi } from 'vitest'
 vi.stubEnv('SESSION_SECRET', 'test-secret')
 vi.stubEnv('PUBLIC_URL', 'http://p9m.lvh.me')
 
-import { createSession, readSession, signValue, verifyValue, getCookie, cookieHeader, publicUrl, SESSION_MAX_AGE, idleTimeout, idleLeft, renewedSession, setsSessionCookie } from '../../services/session'
+import { createSession, signValue, verifyValue, idleTimeout, idleLeft, renewedSession } from '../../services/session'
+import { getCookie, cookieHeader, SESSION_MAX_AGE, setsSessionCookie } from '../../services/cookies'
+import { publicUrl } from '../../services/publicUrl'
+import { readSession } from '../helpers/readSession'
 
 describe('signed out for doing nothing (SESSION_IDLE_TIMEOUT)', () => {
   const now = Date.UTC(2026, 9, 26, 12)

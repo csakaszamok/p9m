@@ -27,6 +27,8 @@ export type TokenExpiry = '30d' | '90d' | 'never'
 
 const EXPIRY_DAYS: Record<TokenExpiry, number | null> = { '30d': 30, '90d': 90, never: null }
 const LAST_USED_RESOLUTION_MS = 60_000
+/** When the log last said that it could not be written: not at each call */
+let notSavedAt = 0
 
 /** Missing file = no tokens; a corrupt file throws so it is never silently overwritten. */
 function load({ file: f }: ListFile): TokenRecord[] {
@@ -57,13 +59,6 @@ export function createToken(owner: string, name: string, expiresIn: TokenExpiry,
     sandbox,
     hint: `${token.slice(0, 8)}…${token.slice(-4)}`
   }
-  save([...list, record], file)
-  return { token, info: toInfo(record) }
-}
-
-export function createCreatorToken(owner: string, now = new Date(), inherit: string[] = [], file = tokensFile()): { token: string; info: TokenInfo } {
-  const list = load(file)
-  const { token, record } = creatorRecord(owner, inherit, now)
   save([...list, record], file)
   return { token, info: toInfo(record) }
 }
@@ -154,10 +149,6 @@ export function listTokens(owner?: string, file = tokensFile()): TokenInfo[] {
   return load(file).filter(t => owner === undefined || t.owner === owner).map(toInfo)
 }
 
-export function revokeToken(id: string, owner?: string, file = tokensFile()): boolean {
-  return takeToken(id, owner, file) !== null
-}
-
 /** Revokes it, and says what it was; null when it is not there, or not this owner's */
 export function takeToken(id: string, owner?: string, file = tokensFile()): TokenInfo | null {
   const list = load(file)
@@ -178,7 +169,13 @@ export function resolveToken(token: string, now = new Date(), file = tokensFile(
   const last = record.last_used_at ? Date.parse(record.last_used_at) : 0
   if (now.getTime() - last >= LAST_USED_RESOLUTION_MS) {
     record.last_used_at = now.toISOString()
-    save(list, file)
+    // A full disk: the token counts all the same
+    try { save(list, file) } catch (err) {
+      if (now.getTime() - notSavedAt >= LAST_USED_RESOLUTION_MS || now.getTime() < notSavedAt) {
+        notSavedAt = now.getTime()
+        console.error(`[tokens] when a token was last used cannot be written: ${err instanceof Error ? err.message : err}`)
+      }
+    }
   }
   return { id: record.id, owner: record.owner, sandbox: record.sandbox ?? null, creator: record.kind === 'creator' ? [...(record.sandboxes ?? [])] : null }
 }

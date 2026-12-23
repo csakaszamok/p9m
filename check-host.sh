@@ -3,7 +3,7 @@
 # Changes nothing on the host; the sysbox check runs one `docker run --rm ghcr.io/csakaszamok/alpine:3.22` (pulls it), the Kata check another,
 # and the egress firewall's check makes a test macvlan network and removes it.
 #
-#   curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.25.0/check-host.sh | bash -s -- [domain]
+#   curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.25.1/check-host.sh | bash -s -- [domain]
 #   ./check-host.sh [domain]     # domain: the HOST_DOMAIN you plan to use, e.g. dev.example.com (UI: p9m.dev.example.com)
 #
 # Exit code 1 if any check failed (✘), 0 otherwise (warnings ⚠ allowed). What is not secure (!) is listed again at the end.
@@ -95,7 +95,7 @@ sysbox_allowed=false kata_allowed=false kata_wanted=false
 
 section "System"
 if [ "$(uname -s)" != Linux ]; then
-  fail "Not Linux ($(uname -s))" "Purgatorium runs on a Linux host (Docker Desktop on Windows with KVM works for trying it, not for a server)"
+  fail "Not Linux ($(uname -s))" "Purgatorium runs on a Linux host (Docker Desktop on Windows with KVM works for trying it, not for a server; Windows without KVM: a Linux VM, https://csakaszamok.github.io/p9m/latest/windows-vm/)"
 else
   # shellcheck disable=SC1091
   os=$( (. /etc/os-release 2>/dev/null && echo "$PRETTY_NAME") || echo Linux)
@@ -162,7 +162,7 @@ if $docker_ok; then
            "install sysbox (https://github.com/nestybox/sysbox), or take sysbox out of ALLOWED_RUNTIMES (e.g. ALLOWED_RUNTIMES=kata)"
     else
       fail "sysbox is not installed: new sandboxes cannot be created (only sysbox is allowed)" \
-           "install sysbox: https://github.com/nestybox/sysbox (on a laptop: run Purgatorium in a Linux VM with Docker and sysbox)"
+           "install sysbox: https://github.com/nestybox/sysbox (on a laptop: run Purgatorium in a Linux VM with Docker and sysbox; on Windows: https://csakaszamok.github.io/p9m/latest/windows-vm/)"
     fi
   else
     inactive=""
@@ -177,6 +177,9 @@ if $docker_ok; then
       fail "sysbox $sysbox_version is too old: new sandboxes cannot be created" "upgrade sysbox to 0.7.0 or newer: https://github.com/nestybox/sysbox/releases"
     elif out=$(timeout 120 docker run --rm --runtime=sysbox-runc ghcr.io/csakaszamok/alpine:3.22 true 2>&1); then
       ok "sysbox works (new sandboxes use it: no privileged containers)"
+      if [ -n "$sysbox_version" ] && ! version_ge "$sysbox_version" 0.7.2; then
+        warn "sysbox $sysbox_version has known security holes, closed in 0.7.2 (writing to read-only mounts, host files through links)" "update sysbox: https://csakaszamok.github.io/p9m/latest/install/#update-sysbox"
+      fi
     else
       fail "sysbox is installed, but a test container did not start" "$(echo "$out" | tail -1)"
     fi
@@ -609,15 +612,17 @@ if [ -f .env ]; then
     if ! $direct && [ -n "$(docker ps -q --filter label=com.docker.compose.service=docker-filter 2>/dev/null)" ]; then
       ok "Traefik, Sablier and Purgatorium reach Docker through docker-filter, not the socket"
     fi
-    # 0.24.0: the executor is a container of its own; the web service holds no Docker access
-    if [ -n "$(docker ps -q --filter label=com.docker.compose.service=p9m 2>/dev/null)" ]; then
-      if [ -z "$(docker ps -q --filter label=com.docker.compose.service=p9m-executor 2>/dev/null)" ]; then
+    # 0.24.0: the executor is a container of its own; the web service holds no Docker access. Not only of what runs: with
+    # an older file nothing of this release starts, and the containers are only made
+    if [ -n "$(docker ps -aq --filter label=com.docker.compose.service=p9m 2>/dev/null)" ]; then
+      if [ -z "$(docker ps -aq --filter label=com.docker.compose.service=p9m-executor 2>/dev/null)" ]; then
         insecure "docker-compose.yml without p9m-executor: the web service holds Docker access, and Purgatorium 0.25.0 or later does not start with it" "download this release's docker-compose.yml, then docker compose up -d"
       else
         ok "the web service holds no Docker socket; only p9m-executor reaches docker-filter"
       fi
-      # 0.26.0: so is the login service, with the secrets that make a sign-in
-      if [ -z "$(docker ps -q --filter label=com.docker.compose.service=p9m-login 2>/dev/null)" ]; then
+      # 0.26.0: so is the login service, with the secrets that make a sign-in. Asked of the web's container, which the
+      # file made: one of p9m-login may be left over from another file
+      if ! docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' $(docker ps -aq --filter label=com.docker.compose.service=p9m 2>/dev/null) 2>/dev/null | grep -c '^P9M_LOGIN_SOCKET=.' >/dev/null; then
         insecure "docker-compose.yml without p9m-login: the web service holds the sign-in secrets, and Purgatorium 0.26.0 or later does not start with it" "download this release's docker-compose.yml, then docker compose up -d"
       else
         ok "the web service holds no sign-in secret; only p9m-login has them"

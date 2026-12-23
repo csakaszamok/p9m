@@ -17,6 +17,7 @@ import { runtimeOf } from '../resourceSettings'
 import { composePathOf, readSleepSettings, withSleepSettings, type SleepSettings } from '../sleepSettings'
 import { usageFromStats } from '../usageSampler'
 import { markWoken } from './busy'
+import { assertMadeAgain } from './notMadeAgain'
 import { sandboxOps } from './sandboxOps'
 
 /** A sandbox's settings: written into its compose file, and into its containers where they have them. */
@@ -70,6 +71,7 @@ export async function updateSleepSettings(
   const after = withSleepSettings(before, name, changes)
   const idleChanged = readSleepSettings(before, name).idle_timeout !== readSleepSettings(after, name).idle_timeout
   if (idleChanged && status === 'running') assertNotHeld(composePath) // before anything is changed
+  if (idleChanged && status !== 'deep_sleep') assertMadeAgain(name) // the old socat goes before the new one is made
   fs.writeFileSync(composePath, after)
   if (idleChanged && status !== 'deep_sleep') {
     await composeUpService(composePath, 'socat', status === 'running')
@@ -175,6 +177,7 @@ export async function setMounts(name: string, status: string, asked: HostMount[]
   const mounts = await withoutOwnFolders(name, text, asked, deps.ownFolders ?? (await import('./ownFolders')).ownFolders)
   if (isKata(text)) await checkKataMounts(text, mounts, deps.mountOptions ?? hostMountOptions)
   if (status === 'running') assertNotHeld(file) // before anything is changed
+  if (status !== 'deep_sleep') assertMadeAgain(name) // the old container goes before the new one is made
   // Read again: that check can take a minute, and the file may have changed since
   const before = fs.readFileSync(file, 'utf8')
   fs.writeFileSync(file, withMounts(before, mounts))

@@ -7,7 +7,24 @@ const compose = yaml.load(fs.readFileSync(path.join(__dirname, '..', 'docker-com
   services: Record<string, { environment?: Record<string, string>; command?: string[] }>
 }
 
+/** Settings of .env.example that docker-compose.yml does not read, each with its reason */
+const NOT_OF_COMPOSE: Record<string, string> = {}
+
 describe('docker-compose.yml', () => {
+  // No service has an env_file: what this file does not name reaches nobody, and the setting does nothing without a word
+  it('reads every setting of .env.example, the commented ones too', () => {
+    const at = (f: string) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8')
+    const text = at('docker-compose.yml').replace(/^\s*#.*$/gm, '')
+    const settings = [...at('.env.example').matchAll(/^\s*#?\s*([A-Z][A-Z0-9_]*)=/gm)].map(m => m[1])
+    expect(settings.length).toBeGreaterThan(50)
+    const unread = settings.filter(k => !new RegExp(`\\$\\{${k}\\b`).test(text))
+    expect(unread.filter(k => !(k in NOT_OF_COMPOSE))).toEqual([])
+    expect(Object.keys(NOT_OF_COMPOSE).filter(k => !unread.includes(k)), 'on the list for nothing').toEqual([])
+  })
+  // The web refuses a create or an upload with a reason, the executor checks again
+  it.each([['SANDBOX_QUOTA_MAX', ''], ['FILES_MAX_UPLOAD', '100m']])('gives %s to the web and to the executor', (k, byDefault) => {
+    for (const s of ['p9m', 'p9m-executor']) expect(compose.services[s].environment?.[k], s).toBe(`\${${k}:-${byDefault}}`)
+  })
   // The p9m service lists its environment explicitly: a setting not listed never reaches the container
   it('passes the app access settings to Purgatorium', () => {
     const env = compose.services.p9m.environment ?? {}
@@ -65,6 +82,11 @@ describe('docker-compose.yml', () => {
     const p9m = compose.services.p9m as { environment?: Record<string, string>; labels?: Record<string, string> }
     expect(p9m.environment?.APPS_DOMAIN).toBe('${APPS_DOMAIN:-}')
     expect(p9m.labels?.['traefik.tcp.routers.p9m-tcp.rule']).toBe('HostSNIRegexp(`^[a-z0-9-]+-(tcp|docker)[.]${APPS_DOMAIN:-${HOST_DOMAIN:-lvh.me}}$$`)')
+  })
+  // 1.18.0 could lose sessions without stopping their containers (sablier#1110): a sandbox ran on without its socat
+  it('Sablier is 1.19.0 or newer', () => {
+    const [, major, minor] = /^ghcr\.io\/sablierapp\/sablier:(\d+)\.(\d+)\.\d+$/.exec((compose.services.sablier as unknown as { image: string }).image) ?? []
+    expect(Number(major) * 1000 + Number(minor)).toBeGreaterThanOrEqual(1019)
   })
   // Not on the published API port: Traefik reaches them on the internal one
   it("Traefik reads the access middlewares from Purgatorium's internal port", () => {
@@ -151,11 +173,14 @@ describe('docker-compose.yml', () => {
       const f = services['docker-filter'].environment ?? {}
       expect(f.DOCKER_RULES).toBe('${DOCKER_RULES:-enforce}')
       expect(services['p9m-executor'].environment?.DOCKER_RULES).toBe(f.DOCKER_RULES)
-      for (const key of ['HOST_MOUNT_ROOTS', 'BACKUP_REPOSITORY', 'SANDBOX_SUBNET_POOL', 'HOST_SANDBOXES_DIR']) {
+      expect(services.p9m.environment?.SANDBOX_PREFIX).toBe('${SANDBOX_PREFIX:-p9m}')
+      for (const key of ['HOST_MOUNT_ROOTS', 'BACKUP_REPOSITORY', 'SANDBOX_SUBNET_POOL', 'HOST_SANDBOXES_DIR', 'SANDBOX_PREFIX']) {
         expect(f[key], key).toBe(services['p9m-executor'].environment?.[key])
       }
+      // Purgatorium's own addresses, which no sandbox may take: as the web has them
+      for (const key of ['HOST_DOMAIN', 'UI_HOST', 'USER_HOST', 'HUB_HOST']) expect(f[key], key).toBe(services.p9m.environment?.[key])
       // Nothing else of Purgatorium's settings: no token, no sign-in secret
-      expect(Object.keys(f).sort()).toEqual(['BACKUP_REPOSITORY', 'DOCKER_RULES', 'HOST_MOUNT_ROOTS', 'HOST_SANDBOXES_DIR', 'SANDBOX_SUBNET_POOL'])
+      expect(Object.keys(f).sort()).toEqual(['BACKUP_REPOSITORY', 'DOCKER_RULES', 'HOST_DOMAIN', 'HOST_MOUNT_ROOTS', 'HOST_SANDBOXES_DIR', 'HUB_HOST', 'SANDBOX_PREFIX', 'SANDBOX_SUBNET_POOL', 'UI_HOST', 'USER_HOST'])
     })
   })
   describe('the web holds no Docker access (0.24.0)', () => {
@@ -336,13 +361,14 @@ describe('docker-compose.yml', () => {
       expect(lg.restart).toBe('unless-stopped')
       expect(lg.environment?.ADMIN_TOKEN).toMatch(/^\$\{ADMIN_TOKEN:\?/)
     })
-    it('its one-shot: no network, the three file capabilities, data/ and the three volumes where p9m-login has them', () => {
+    it('its one-shot: no network, only the capabilities for its files, data/ and the three volumes where p9m-login has them', () => {
       expect(once.image).toBe(web.image)
       expect(once.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/login/moveData.ts'])
       expect(once.volumes).toEqual(['./data:/app/data', ...lg.volumes!.slice(1)])
       expect(once.environment).toEqual({ P9M_COMPOSE: '0.26', WEB_USER: '${WEB_USER:-}' })
       expect([once.network_mode, once.read_only, once.restart, once.user, once.tmpfs]).toEqual(['none', true, 'no', undefined, ['/tmp']])
-      expect([once.cap_drop, once.cap_add, once.security_opt]).toEqual([['ALL'], ['CHOWN', 'DAC_OVERRIDE', 'FOWNER'], ['no-new-privileges:true']])
+      // SETUID, SETGID: it tries the folder as p9m-login's user, where that cannot be told by its owner (services/login/data.ts)
+      expect([once.cap_drop, once.cap_add, once.security_opt]).toEqual([['ALL'], ['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'SETUID', 'SETGID'], ['no-new-privileges:true']])
     })
     it('the image has a name for both users; the development file builds each service of the release image', () => {
       expect(fs.readFileSync('Dockerfile', 'utf8')).toMatch(/-u 10001 [\s\S]*-u 10002 /)

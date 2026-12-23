@@ -6,7 +6,7 @@ import { approveSession, claimSession, markFailed, markReady, releaseSession, se
 import { getOwnedSandbox } from '../../../services/access'
 import { createSandboxRequest } from '../../../services/sandboxCreate'
 import { signedOut, toSignIn, throwSignIn } from '../../../services/login/asCaller'
-import { proofFor } from '../../../services/login/context'
+import { proofFor, staleProofs } from '../../../services/login/context'
 import { login } from '../../../services/login/index'
 import { CREATOR_MAX } from '../../../services/login/seal'
 import type { TokenInfo } from '../../../services/tokens'
@@ -103,6 +103,8 @@ export default audited('POST desktop/choose', async (req: Request): Promise<Resp
   setAuditTarget({ kind: 'sandbox', name })
   if (!approveSession(id, name)) return chooseExpired()
   try {
+    // Making one takes a while: p9m-login started again since takes no proof from before
+    staleProofs()
     if (!await login().call('tokens.addSandbox', { proof: await proofFor(p), tokenId: s.tokenId, sandbox: name })) throw new Error("the app's token does not take it any more")
     const added = await addClaudeCodeKey(p, name, s.tokenId, s.key)
     if ('error' in added) throw new Error(added.error)

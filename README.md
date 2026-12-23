@@ -1,6 +1,6 @@
 # <img src="ui/logo.svg" alt="" width="40" align="top"> Purgatorium (p9m)
 
-[![Docs](https://img.shields.io/badge/docs-csakaszamok.github.io%2Fp9m-ea580c)](https://csakaszamok.github.io/p9m/latest/) [![CI](https://github.com/csakaszamok/p9m/actions/workflows/ci.yml/badge.svg)](https://github.com/csakaszamok/p9m/actions/workflows/ci.yml) [![License](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
+[![Docs](https://img.shields.io/badge/docs-csakaszamok.github.io%2Fp9m-ea580c)](https://csakaszamok.github.io/p9m/latest/) [![CI](https://github.com/csakaszamok/p9m/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/csakaszamok/p9m/actions/workflows/ci.yml) [![License](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE) [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18574/badge)](https://www.bestpractices.dev/projects/18574)
 
 > [!NOTE]
 > **Early, before 1.0.** It works and is tested (CI on every change, releases with a changelog), but expect rough edges, and breaking changes between minor versions.
@@ -39,12 +39,13 @@ With curl through the [API](https://csakaszamok.github.io/p9m/latest/api/), by a
 
 ## Try it on your laptop
 
-With Docker Desktop on Windows where KVM works (WSL 2 with nested virtualization), or on Linux with Docker Engine, the compose plugin and [sysbox](https://github.com/nestybox/sysbox); ports 80 and 443 free (on Windows, in Git Bash or WSL). On a Mac, or on Windows without KVM, Purgatorium starts but no sandbox can be created: use a Linux virtual machine with Docker and sysbox.
+With Docker Desktop on Windows where KVM works (WSL 2 with nested virtualization), or on Linux with Docker Engine, the compose plugin and [sysbox](https://github.com/nestybox/sysbox); ports 80 and 443 free (on Windows, in Git Bash or WSL). On a Mac, or on Windows without KVM, Purgatorium starts but no sandbox can be created: use a Linux virtual machine with Docker and sysbox ([on Windows, step by step](https://csakaszamok.github.io/p9m/latest/windows-vm/)).
 
 ```bash
 mkdir p9m && cd p9m
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.25.0/docker-compose.yml
-curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.25.0/setup.sh | bash   # prints the admin password
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.25.1/docker-compose.yml
+curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.25.1/setup.sh | bash   # prints the admin password
+sed -i 's/^ADMIN_LOGIN=.*/ADMIN_LOGIN=on/' .env   # its sign-in is off by default, for servers
 docker compose up -d
 ```
 
@@ -59,17 +60,17 @@ To remove it: delete the sandboxes in the UI first (each is a compose project of
 On a Linux host with Docker Engine, the compose plugin and [sysbox](https://github.com/nestybox/sysbox), no clone needed. First check the host; it changes nothing:
 
 ```bash
-curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.25.0/check-host.sh | bash -s -- dev.example.com
+curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.25.1/check-host.sh | bash -s -- dev.example.com
 ```
 
 Then:
 
 ```bash
 mkdir p9m && cd p9m
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.25.0/docker-compose.yml
-curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.25.0/setup.sh | bash -s -- dev.example.com   # .env with your domain and random secrets
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.25.1/docker-compose.yml
+curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.25.1/setup.sh | bash -s -- dev.example.com   # .env with your domain and random secrets
 docker compose up -d
-curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.25.0/check-host.sh | bash   # again, in p9m: what is not secure yet
+curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.25.1/check-host.sh | bash   # again, in p9m: what is not secure yet
 ```
 
 Then sign in at `http://p9m.<HOST_DOMAIN>` (by default `http://p9m.lvh.me`). Rather read the scripts before running them? Download them instead of piping them into `bash`: see [Install](https://csakaszamok.github.io/p9m/latest/install/).

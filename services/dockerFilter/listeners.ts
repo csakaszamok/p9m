@@ -14,7 +14,7 @@ export function listeners(env: NodeJS.ProcessEnv = process.env): Listener[] {
   const mode = modeOf(env.DOCKER_RULES)
   return [
     { client: 'traefik', path: '/run/docker-filter/traefik/docker.sock' },
-    { client: 'sablier', path: '/run/docker-filter/sablier/docker.sock' },
+    { client: 'sablier', path: '/run/docker-filter/sablier/docker.sock', host, mode },
     { client: 'executor', path: '/run/docker-filter/executor/docker.sock', host, mode, optional: true },
   ]
 }

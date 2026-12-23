@@ -10,29 +10,29 @@
  * Only Node's standard library: this runs in the docker-filter container, beside the Docker socket.
  */
 import { DROPPED_READ, EGRESS_IMAGE, gatewayCommand } from '../egress/image'
-import { CLONE_IMAGE, helperImageAllowed, OWN_IMAGE_KINDS, pullAllowed, RESTIC_IMAGE, sandboxImageAllowed } from './images'
-import { hostPath, ownFolderHit, type OwnFolder } from './ownFolders'
+import { CLONE_IMAGE, helperImageAllowed, OWN_IMAGE_KINDS, pullAllowed, RESTIC_IMAGE, sandboxImageAllowed, type RuntimeService } from './images'
+import { hostPath, ownFolderHit, wayBelow, type OwnFolder } from './ownFolders'
+import { isEmpty, isObj, PROJECT, Refused, SERVICE, type Labels, type Obj } from './refused'
+import { ALIAS_RULE, checkRoutingLabels, checkTraefikEndpoint, traefikAliases } from './sandboxLabels'
+import { checkSandboxShape } from './sandboxShape'
 import { isHelperCommand, isHelperEnv, isHelperTarget, REPOSITORY_FOLDER, RUNTIME_TARGETS, SSH_TARGET } from '../helperCommands'
 
-export { CLONE_IMAGE, DROPPED_READ, gatewayCommand, hostPath, RESTIC_IMAGE }
-
-/** A refusal: the rule that said no and the field (or call) it was about. Never holds a value. */
-export class Refused extends Error {
-  constructor(public readonly rule: string, public readonly field: string) { super(`refused: ${field} (rule: ${rule})`) }
-}
-
-export type Labels = Record<string, string>
+export { CLONE_IMAGE, DROPPED_READ, gatewayCommand, hostPath, Refused, RESTIC_IMAGE, type Labels }
 
 /** What the rules must know about the host; services/dockerFilter/p9mHost.ts answers from Docker and the folder. */
 export interface Host {
   /** The compose project docker-filter itself runs in (Purgatorium's own stack). */
   ownProject(): Promise<string>
+  /** SANDBOX_PREFIX with its -: what every sandbox's compose project begins with. */
+  sandboxPrefix: string
   /** opt/sandboxes as Purgatorium's compose sees it (the working directory compose writes on its containers). */
   sandboxesDir: string
   /** The host's path of opt/sandboxes; null when it cannot be told (no bind from it passes then). */
   hostSandboxesDir(): Promise<string | null>
   /** 'ok': inside opt/sandboxes with no symlink on the way (a part that does not exist yet is fine, unless mustExist). */
   sandboxPath(hostPath: string, hostSandboxesDir: string, mustExist?: boolean): 'ok' | 'symlink' | 'unreadable' | 'missing'
+  /** Purgatorium's own addresses (services/uiHost.ts), which no sandbox's router may take. */
+  ownHosts: string[]
   /** HOST_MOUNT_ROOTS, cleaned; never "/". */
   mountRoots: string[]
   /** The host folders with Purgatorium's own files (ownFolders.ts), none of which a mount root opens. */
@@ -51,6 +51,8 @@ export interface Host {
   executorImageId(): Promise<string | null>
   /** The runtimes' images, read once at the start. */
   runtimeImages: string[]
+  /** The same files' services, each with its image and OCI runtime. */
+  runtimeServices: RuntimeService[]
   /** The seccomp profile of the helpers with SYS_ADMIN as JSON.stringify writes it, read once at the start. Null: not there. */
   sysAdminProfile: string | null
   /** The images the containers of this project were made on, as they were named. */
@@ -77,17 +79,10 @@ export const STACK_NAMES: readonly string[] = [
   'default', TRAEFIK_NET, 'sablier-net', 'login-net', EGRESS_NETWORK,
 ]
 
-const PROJECT = 'com.docker.compose.project'
-const SERVICE = 'com.docker.compose.service'
 const WORKING_DIR = 'com.docker.compose.project.working_dir'
 const HELPER = 'p9m.helper'
 /** The helpers that may have SYS_ADMIN, each on its own image, and only with the seccomp profile of Host.sysAdminProfile */
 const SYS_ADMIN_HELPERS: Record<string, string> = { restic: RESTIC_IMAGE, clone: CLONE_IMAGE }
-
-type Obj = Record<string, unknown>
-const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
-const isEmpty = (v: unknown): boolean =>
-  v === null || v === undefined || v === '' || v === 0 || v === false || (Array.isArray(v) && v.length === 0) || (isObj(v) && Object.keys(v).length === 0)
 
 const inside = (p: string, dir: string) => p.startsWith(`${dir}/`)
 const atOrInside = (p: string, dir: string) => p === dir || inside(p, dir)
@@ -107,12 +102,40 @@ const isPath = (source: string) => /^([A-Za-z]:)?[\\/]/.test(source)
 // Whose is it
 // ---------------------------------------------------------------------------------------------------------------------
 
-/** A container of a sandbox (compose wrote where its project lives) or one of Purgatorium's helpers. */
-export async function containerIsOurs(labels: Labels, host: Host): Promise<boolean> {
+type Places = Pick<Host, 'ownProject' | 'sandboxPrefix' | 'sandboxesDir' | 'hostSandboxesDir'>
+
+/**
+ * Where below the sandboxes folder compose says a container's project lives (<owner>/<name>); null: not there. Under
+ * the host's path too: a sandbox the admin brought up by hand on the host (docs/archive.md said so before 0.26.0). Only
+ * someone with the host's own Docker makes such a container, a create of Purgatorium's is refused (labelsOf); and that
+ * path is from the filter's own mount or its environment, neither of which Purgatorium can change.
+ */
+async function folderOf(labels: Labels, host: Places): Promise<string | null> {
+  const dir = hostPath(labels[WORKING_DIR])
+  if (!dir) return null
+  if (inside(dir, host.sandboxesDir)) return dir.slice(host.sandboxesDir.length + 1)
+  const sandboxes = await host.hostSandboxesDir()
+  return sandboxes === null ? null : wayBelow(dir, sandboxes)
+}
+
+/** A container of a sandbox (by its project's name, and where compose says it lives) or one of Purgatorium's helpers. */
+export async function containerIsOurs(labels: Labels, host: Places): Promise<boolean> {
   const project = labels[PROJECT]
   if (project === undefined) return typeof labels[HELPER] === 'string'
-  const dir = labels[WORKING_DIR]
-  return typeof dir === 'string' && inside(dir, host.sandboxesDir) && project !== await host.ownProject()
+  return project.startsWith(host.sandboxPrefix) && project !== await host.ownProject() && await folderOf(labels, host) !== null
+}
+
+/** What the rule for Sablier's calls needs of the host */
+export interface SablierHost extends Places {
+  /** Whether the sandbox with this folder (its way below the sandboxes folder) is locked and was seen asleep: nothing starts it then. */
+  sealed(folder: string): boolean
+}
+
+/** What Sablier may start, stop and wait for: a sandbox's container, by where compose says it lives. Throws Refused. */
+export async function checkSablierTarget(labels: Labels, start: boolean, host: SablierHost): Promise<void> {
+  if (labels[PROJECT] === undefined || labels[HELPER] !== undefined || !await containerIsOurs(labels, host)) throw new Refused('whose', 'container')
+  const folder = start ? await folderOf(labels, host) : null
+  if (folder !== null && host.sealed(folder)) throw new Refused('locked', 'container')
 }
 
 export async function inOwnStack(labels: Labels, host: Host): Promise<boolean> {
@@ -205,7 +228,7 @@ export function mayCreateAs(labels: Labels, names: string[]): boolean {
  */
 export const mayConnect = (labels: Labels, image: unknown, network: { name: string; labels: Labels }): boolean =>
   labels[PROJECT] !== undefined && labels[HELPER] === undefined && !takesGatewayCommands(labels, image) &&
-  (network.name === TRAEFIK_NET || network.labels[PROJECT] === labels[PROJECT])
+  (network.name === TRAEFIK_NET ? traefikAliases(labels) !== null : network.labels[PROJECT] === labels[PROJECT])
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Reading an object field by field
@@ -215,7 +238,22 @@ export const mayConnect = (labels: Labels, image: unknown, network: { name: stri
 type Field = (value: unknown, at: string) => unknown | Promise<unknown>
 type Spec = Record<string, Field>
 
-const any: Field = v => v
+/**
+ * A value, or a list of values, as it came: a text, a number, true or false. Never an object, whose keys Docker reads in
+ * any case: a spelling the rules do not look at would pass. What may hold one is read with object, listOf or mapOf.
+ */
+const plain: Field = (v, at) => {
+  if (isObj(v) && isEmpty(v)) return undefined
+  if ((Array.isArray(v) ? v : [v]).some(x => typeof x === 'object' && x !== null)) throw new Refused('shape', at)
+  return v
+}
+/** Names of the asker's own choosing (Docker reads them as they are), each with a text */
+const texts: Field = (v, at) => {
+  if (isEmpty(v)) return undefined
+  if (!isObj(v)) throw new Refused('shape', at)
+  for (const [key, x] of Object.entries(v)) if (typeof x !== 'string') throw new Refused('shape', `${at}.${key}`)
+  return v
+}
 const empty: Field = (v, at) => { if (!isEmpty(v)) throw new Refused('not allowed', at); return undefined }
 const oneOf = (...allowed: unknown[]): Field => (v, at) => {
   if (isEmpty(v)) return undefined
@@ -236,6 +274,13 @@ const mapOf = (spec: Spec): Field => async (v, at) => {
   const out: Obj = {}
   for (const [key, item] of Object.entries(v)) out[key] = (await read(item, spec, `${at}.${key}`)) ?? {}
   return out
+}
+
+/** Such names with nothing to them ({"80/tcp": {}}) */
+const names: Field = (v, at) => {
+  if (isEmpty(v)) return undefined
+  if (!isObj(v) || Object.values(v).some(x => !isEmpty(x))) throw new Refused('shape', at)
+  return v
 }
 
 /** The listed fields as their Field says; any other: left out when empty, refused otherwise. */
@@ -290,43 +335,47 @@ function isProfile(opt: unknown, profile: string | null): boolean {
 /** A list of exactly these words (sorted), in any order, each read as Docker reads it. */
 const exactly = (words: string[], name: (w: unknown) => string, rule = 'gateway'): Field => (v, at) => {
   if (isEmpty(v)) return undefined
-  if (!Array.isArray(v) || v.map(name).sort().join('\n') !== words.join('\n')) throw new Refused(rule, at)
+  if (!Array.isArray(v) || v.some(w => typeof w !== 'string') || v.map(name).sort().join('\n') !== words.join('\n')) throw new Refused(rule, at)
   return v
 }
 
-const ENDPOINT: Spec = { Aliases: any, IPAMConfig: object({ IPv4Address: any, IPv6Address: any }), IPAddress: any, MacAddress: any, DNSNames: any, GwPriority: any }
+const ENDPOINT: Spec = { Aliases: plain, IPAMConfig: object({ IPv4Address: plain, IPv6Address: plain }), IPAddress: plain, MacAddress: plain, DNSNames: plain, GwPriority: plain }
 
 async function labelsOf(value: unknown, host: Host): Promise<{ labels: Labels; helper: string | null }> {
   if (!isObj(value) || Object.values(value).some(v => typeof v !== 'string')) throw new Refused('shape', 'Labels')
   const labels = value as Labels
   if (labels[PROJECT] !== undefined) {
     // Named as a sandbox's: a real one's, and never Purgatorium's own stack (a container there could pose as its registry)
-    if (!await containerIsOurs(labels, host) || !await host.isSandboxProject(labels[PROJECT])) throw new Refused('whose', `Labels.${PROJECT}`)
+    // Its folder as Purgatorium's own compose names it, never the host's path (folderOf)
+    if (!await containerIsOurs(labels, host) || !inside(labels[WORKING_DIR], host.sandboxesDir) || !await host.isSandboxProject(labels[PROJECT])) throw new Refused('whose', `Labels.${PROJECT}`)
     return { labels, helper: null }
   }
   if (typeof labels[HELPER] !== 'string' || !labels[HELPER]) throw new Refused('whose', 'Labels')
   return { labels, helper: labels[HELPER] }
 }
 
-/** `gateway`: the labels of the egress gateway being made, null for any other container. */
-async function allowedNetwork(name: unknown, host: Host, at: string, traefik: boolean, gateway: Labels | null): Promise<void> {
+/** For a container with these labels; `gateway`: it is an egress gateway. */
+async function allowedNetwork(name: unknown, host: Host, at: string, traefik: boolean, labels: Labels, gateway: boolean): Promise<void> {
   if (typeof name !== 'string') throw new Refused('shape', at)
   // Docker's own bridge would be a way out round the gateway
   if (!gateway && (BUILT_IN_NETWORKS.includes(name) || (traefik && name === TRAEFIK_NET))) return
   const network = await host.network(name)
   if (!network) throw new Refused('network', at)
   const egress = await isEgressNet(network, host)
-  if (!gatewayMayJoin(gateway !== null, egress, network.labels, gateway ?? {})) throw new Refused('network', at)
-  if (!egress && !await networkIsOurs(network.labels, host)) throw new Refused('network', at)
+  if (!gatewayMayJoin(gateway, egress, network.labels, labels)) throw new Refused('network', at)
+  // Another sandbox's never: under an alias there it could stand in for one of that sandbox's containers. Nor does a
+  // helper need one
+  if (!egress && (network.labels[PROJECT] !== labels[PROJECT] || !await networkIsOurs(network.labels, host))) throw new Refused('network', at)
 }
 
-/** A container's networks (NetworkingConfig.EndpointsConfig), each where it may be. */
-const endpoints = (host: Host, gateway: Labels | null): Field => async (v, at) => {
+/** A container's networks (NetworkingConfig.EndpointsConfig), each where it may be, by its labels. */
+const endpoints = (host: Host, labels: Labels, gateway: boolean): Field => async (v, at) => {
   if (isEmpty(v)) return undefined
   if (!isObj(v)) throw new Refused('shape', at)
   const out: Obj = {}
   for (const [name, endpoint] of Object.entries(v)) {
-    await allowedNetwork(name, host, `${at}.${name}`, true, gateway)
+    await allowedNetwork(name, host, `${at}.${name}`, true, labels, gateway)
+    if (name === TRAEFIK_NET) { out[name] = checkTraefikEndpoint(endpoint, labels, await host.ownProject(), `${at}.${name}`); continue }
     out[name] = isEmpty(endpoint) ? {} : await read(endpoint, ENDPOINT, `${at}.${name}`)
   }
   return out
@@ -341,7 +390,7 @@ const endpoints = (host: Host, gateway: Labels | null): Field => async (v, at) =
  */
 async function checkGatewayCreate(body: Obj, labels: Labels, host: Host): Promise<Obj> {
   const kept = await read(body, {
-    Image: any, Labels: any, AttachStdout: oneOf(true), AttachStderr: oneOf(true),
+    Image: plain, Labels: texts, AttachStdout: oneOf(true), AttachStderr: oneOf(true),
     // BASH_ENV or LD_PRELOAD would run a file of Purgatorium's with the gateway's rights
     Env: (v, at) => {
       if (isEmpty(v)) return undefined
@@ -363,7 +412,7 @@ async function checkGatewayCreate(body: Obj, labels: Labels, host: Host): Promis
         noLink(own, sandboxes, host, at)
         return v
       },
-      NetworkMode: async (v, at) => { await allowedNetwork(v, host, at, false, labels); return v },
+      NetworkMode: async (v, at) => { await allowedNetwork(v, host, at, false, labels, true); return v },
       RestartPolicy: (v, at) => {
         if (isEmpty(v)) return undefined
         if (!isObj(v) || v.Name !== 'unless-stopped' || !isEmpty(v.MaximumRetryCount) || Object.keys(v).some(k => k !== 'Name' && k !== 'MaximumRetryCount')) throw new Refused('gateway', at)
@@ -380,11 +429,11 @@ async function checkGatewayCreate(body: Obj, labels: Labels, host: Host): Promis
       },
       // Its capabilities are the host's own, not a VM's or a user namespace's
       Runtime: oneOf('runc'),
-      LogConfig: object({ Type: oneOf('json-file', 'local', 'none'), Config: any }),
+      LogConfig: object({ Type: oneOf('json-file', 'local', 'none'), Config: texts }),
       // Compose sends [0, 0]; a size only matters to a terminal, which it has none of
       ConsoleSize: (v, at) => { if (Array.isArray(v) && v.every(n => n === 0)) return undefined; if (!isEmpty(v)) throw new Refused('value', at); return undefined },
     }),
-    NetworkingConfig: object({ EndpointsConfig: endpoints(host, labels) }),
+    NetworkingConfig: object({ EndpointsConfig: endpoints(host, labels, true) }),
   }, '')
   // What its shape needs, there and not only allowed
   if (kept.Env === undefined) throw new Refused('gateway', 'Env')
@@ -569,7 +618,10 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
   const runtime = typeof hostConfig.Runtime === 'string' ? hostConfig.Runtime : ''
   const kata = runtime === 'kata'
   const image = body.Image
-  if (isGateway(labels, image)) return checkGatewayCreate(body, labels, host)
+  if (isGateway(labels, image)) {
+    checkRoutingLabels(labels, host.sandboxPrefix, host.ownHosts)
+    return checkGatewayCreate(body, labels, host)
+  }
   const sysAdminHelper = helper !== null && SYS_ADMIN_HELPERS[helper] !== undefined && SYS_ADMIN_HELPERS[helper] === image
   const sysAdmin = sysAdminHelper && !isEmpty(hostConfig.CapAdd)
   let profiled = false
@@ -577,21 +629,21 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
 
   const hostSpec: Spec = {
     // Resources and behaviour: nothing here reaches outside the container
-    AutoRemove: any, Memory: any, MemorySwap: any, MemoryReservation: any, MemorySwappiness: any, NanoCpus: any,
-    CpuShares: any, CpuPeriod: any, CpuQuota: any, CpuRealtimePeriod: any, CpuRealtimeRuntime: any, CpusetCpus: any,
-    CpusetMems: any, CpuCount: any, CpuPercent: any, PidsLimit: any, OomKillDisable: any, ShmSize: any, Ulimits: any,
-    RestartPolicy: any, ReadonlyRootfs: any, Dns: any, DnsOptions: any, DnsSearch: any, ExtraHosts: any, Init: any,
-    ConsoleSize: any, Tmpfs: any, BlkioWeight: any,
+    AutoRemove: plain, Memory: plain, MemorySwap: plain, MemoryReservation: plain, MemorySwappiness: plain, NanoCpus: plain,
+    CpuShares: plain, CpuPeriod: plain, CpuQuota: plain, CpuRealtimePeriod: plain, CpuRealtimeRuntime: plain, CpusetCpus: plain,
+    CpusetMems: plain, CpuCount: plain, CpuPercent: plain, PidsLimit: plain, OomKillDisable: plain, ShmSize: plain, Ulimits: listOf({ Name: plain, Soft: plain, Hard: plain }),
+    RestartPolicy: object({ Name: plain, MaximumRetryCount: plain }), ReadonlyRootfs: plain, Dns: plain, DnsOptions: plain, DnsSearch: plain, ExtraHosts: plain, Init: plain,
+    ConsoleSize: plain, Tmpfs: texts, BlkioWeight: plain,
     OomScoreAdj: (v, at) => { if (typeof v !== 'number' || v < 0) throw new Refused('value', at); return v },
     IpcMode: oneOf('private'), CgroupnsMode: oneOf('private'),
     Runtime: oneOf('runc', 'sysbox-runc', 'kata'),
-    NetworkMode: async (v, at) => { await allowedNetwork(v, host, at, false, null); return v },
-    LogConfig: object({ Type: oneOf('json-file', 'local', 'none'), Config: any }),
+    NetworkMode: async (v, at) => { await allowedNetwork(v, host, at, false, labels, false); return v },
+    LogConfig: object({ Type: oneOf('json-file', 'local', 'none'), Config: texts }),
     Sysctls: sysctls,
-    CapDrop: any,
+    CapDrop: plain,
     CapAdd: (v, at) => {
       if (isEmpty(v)) return undefined
-      if (!Array.isArray(v)) throw new Refused('shape', at)
+      if (!Array.isArray(v) || v.some(c => typeof c !== 'string')) throw new Refused('shape', at)
       if (kata) return v
       if (!sysAdminHelper || v.some(c => capName(c) !== 'SYS_ADMIN')) throw new Refused('capability', at)
       return v
@@ -608,8 +660,8 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
       })
     },
     // An empty list is not "nothing": it unmasks /proc and /sys. Only in a Kata sandbox, whose kernel is its own
-    MaskedPaths: (v, at) => { if (v === null || v === undefined) return undefined; if (!kata) throw new Refused('system paths', at); return v },
-    ReadonlyPaths: (v, at) => { if (v === null || v === undefined) return undefined; if (!kata) throw new Refused('system paths', at); return v },
+    MaskedPaths: (v, at) => { if (v === null || v === undefined) return undefined; if (!kata) throw new Refused('system paths', at); return plain(v, at) },
+    ReadonlyPaths: (v, at) => { if (v === null || v === undefined) return undefined; if (!kata) throw new Refused('system paths', at); return plain(v, at) },
     DeviceCgroupRules: (v, at) => {
       if (isEmpty(v)) return undefined
       if (!kata || !Array.isArray(v) || v.some(rule => rule !== 'a *:* rwm')) throw new Refused('device', at)
@@ -636,9 +688,9 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
         const where = `${at}[${i}]`
         if (!isObj(mount)) throw new Refused('shape', where)
         const kept = await read(mount, {
-          Type: oneOf('bind', 'volume', 'tmpfs'), Source: any, Target: any, ReadOnly: any, TmpfsOptions: any,
-          BindOptions: object({ Propagation: oneOf('rprivate'), CreateMountpoint: any, NonRecursive: any }),
-          VolumeOptions: object({ NoCopy: any }),
+          Type: oneOf('bind', 'volume', 'tmpfs'), Source: plain, Target: plain, ReadOnly: plain, TmpfsOptions: object({ SizeBytes: plain, Mode: plain }),
+          BindOptions: object({ Propagation: oneOf('rprivate'), CreateMountpoint: plain, NonRecursive: plain }),
+          VolumeOptions: object({ NoCopy: plain }),
         }, where)
         if (kept.Type === 'bind') await allowedBind(kept.Source, kept.ReadOnly === true, host, `${where}.Source`, bindFor(kept.Target))
         else if (kept.Type === 'volume') {
@@ -652,23 +704,26 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
   }
 
   const kept = await read(body, {
-    Hostname: any, Domainname: any, User: any, AttachStdin: any, AttachStdout: any, AttachStderr: any, Tty: any,
-    OpenStdin: any, StdinOnce: any, Env: any, Cmd: any, Entrypoint: any, Image: any, WorkingDir: any, Labels: any,
-    StopSignal: any, StopTimeout: any, Healthcheck: any, NetworkDisabled: any, ExposedPorts: any, Shell: any,
-    ArgsEscaped: any, MacAddress: any,
+    Hostname: plain, Domainname: plain, User: plain, AttachStdin: plain, AttachStdout: plain, AttachStderr: plain, Tty: plain,
+    OpenStdin: plain, StdinOnce: plain, Env: plain, Cmd: plain, Entrypoint: plain, Image: plain, WorkingDir: plain, Labels: texts,
+    StopSignal: plain, StopTimeout: plain, 
+    Healthcheck: object({ Test: plain, Interval: plain, Timeout: plain, Retries: plain, StartPeriod: plain, StartInterval: plain }), NetworkDisabled: plain, ExposedPorts: names, Shell: plain,
+    ArgsEscaped: plain, MacAddress: plain,
     // Anonymous volumes: container paths only
-    Volumes: (v, at) => { if (isEmpty(v)) return undefined; if (!isObj(v) || Object.values(v).some(x => !isEmpty(x))) throw new Refused('shape', at); return v },
+    Volumes: names,
     HostConfig: object(hostSpec),
-    NetworkingConfig: object({ EndpointsConfig: endpoints(host, null) }),
+    NetworkingConfig: object({ EndpointsConfig: endpoints(host, labels, false) }),
   }, '')
   // Without it SYS_ADMIN is a way to mount the host's disks
   if (sysAdmin && !profiled) throw new Refused('security option', 'HostConfig.SecurityOpt')
-  if (helper !== null) {
-    checkHelper(helper, kept)
-    // An empty list is not "none": Docker would run the command's first word instead of the image's entrypoint
-    if (isEmpty(kept.Entrypoint)) delete kept.Entrypoint
-  }
+  if (helper !== null) checkHelper(helper, kept)
+  // An empty list is not "none": Docker would run the command's first word instead of the image's entrypoint
+  if (isEmpty(kept.Entrypoint)) delete kept.Entrypoint
   await allowedImage(image, helper, labels, host)
+  // Docker's DNS answers for a container's host name too, on every network it is on
+  for (const field of ['Hostname', 'Domainname']) if (helper === null && !isEmpty(kept[field])) throw new Refused(ALIAS_RULE, field)
+  if (helper === null) checkSandboxShape(kept, labels, host.runtimeServices, bind => parseBind(bind)?.target)
+  checkRoutingLabels(labels, host.sandboxPrefix, host.ownHosts)
   return kept
 }
 
@@ -676,14 +731,34 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
 // The other bodies
 // ---------------------------------------------------------------------------------------------------------------------
 
-const EXEC: Spec = { AttachStdin: any, AttachStdout: any, AttachStderr: any, Tty: any, Cmd: any, Env: any, WorkingDir: any, User: any, DetachKeys: any, ConsoleSize: any }
+const EXEC: Spec = { AttachStdin: plain, AttachStdout: plain, AttachStderr: plain, Tty: plain, Cmd: plain, Env: plain, WorkingDir: plain, User: plain, DetachKeys: plain, ConsoleSize: plain }
 
 /** A command in a sandbox (never privileged: the field is not listed). */
 export const checkExec = (body: unknown): Promise<Obj> => read(body, EXEC, '')
 
+// Read by whoever finds a command refused
+export const VM_EXEC_RULE = "in a sandbox that is a VM Purgatorium runs commands only in the VM, not beside the program that starts it"
+/** The program of a qemu sandbox's container that runs a command in its VM (its p9m.exec label, services/guestExec.ts) */
+export const VM_EXEC = 'p9m-vm-exec'
+
+/**
+ * A sandbox's container on the host's own kernel, by Docker's HostConfig of it. Not one left from the removed dind
+ * runtime: it has no VM to run a command in, is privileged as it is, and cannot be made again.
+ */
+export const runsOnHost = (hostConfig: unknown): boolean =>
+  !isObj(hostConfig) || (hostConfig.Privileged !== true && (isEmpty(hostConfig.Runtime) || hostConfig.Runtime === 'runc'))
+
+/** A command in the VM of a qemu sandbox: as services/guestExec.ts writes it, its settings among the command's own words */
+export async function checkVmExec(body: unknown): Promise<Obj> {
+  const kept = await checkExec(body)
+  if (!Array.isArray(kept.Cmd) || kept.Cmd[0] !== VM_EXEC) throw new Refused(VM_EXEC_RULE, 'Cmd')
+  for (const field of ['Env', 'WorkingDir', 'User']) if (!isEmpty(kept[field])) throw new Refused(VM_EXEC_RULE, field)
+  return kept
+}
+
 /** In Purgatorium's own stack: the registry's garbage collection, word for word, and nothing with it. */
 export async function checkRegistryExec(body: unknown): Promise<Obj> {
-  const kept = await read(body, { Cmd: any, AttachStdin: empty, AttachStdout: any, AttachStderr: any, Tty: empty }, '')
+  const kept = await read(body, { Cmd: plain, AttachStdin: empty, AttachStdout: plain, AttachStderr: plain, Tty: empty }, '')
   if (!Array.isArray(kept.Cmd) || kept.Cmd.length !== REGISTRY_GC.length || kept.Cmd.some((word, i) => word !== REGISTRY_GC[i])) throw new Refused('own stack', 'Cmd')
   return kept
 }
@@ -693,7 +768,7 @@ export async function checkRegistryExec(body: unknown): Promise<Obj> {
  * dropped, the ping set's add, delete and flush of one address), word by word, and nothing with them.
  */
 export async function checkGatewayExec(body: unknown): Promise<Obj> {
-  const kept = await read(body, { Cmd: any, AttachStdin: empty, AttachStdout: any, AttachStderr: any, Tty: empty }, '')
+  const kept = await read(body, { Cmd: plain, AttachStdin: empty, AttachStdout: plain, AttachStderr: plain, Tty: empty }, '')
   if (!gatewayCommand(kept.Cmd)) throw new Refused('gateway', 'Cmd')
   return kept
 }
@@ -703,7 +778,7 @@ export const sameWords = (words: unknown, cmd: string[]): boolean =>
   Array.isArray(words) && words.length === cmd.length && words.every((word, i) => word === cmd[i])
 
 export const checkUpdate = (body: unknown): Promise<Obj> =>
-  read(body, { NanoCpus: any, CpuQuota: any, CpuPeriod: any, Memory: any, MemorySwap: any }, '')
+  read(body, { NanoCpus: plain, CpuQuota: plain, CpuPeriod: plain, Memory: plain, MemorySwap: plain }, '')
 
 /**
  * opt/sandboxes/.Bases: the image's system folders that sysbox-vm sandboxes share, read-only, one copy per image digest
@@ -755,7 +830,9 @@ async function projectsName(name: unknown, project: string, host: Host): Promise
 }
 
 export async function checkVolumeCreate(body: unknown, host: Host): Promise<Obj> {
-  const kept = await read(body, { Name: any, Labels: any, Driver: oneOf('local'), DriverOpts: v => (isEmpty(v) ? undefined : v) }, '')
+  const kept = await read(body, { Name: plain, Labels: texts, Driver: oneOf('local'), 
+    // Read whole by overlayOptions below
+    DriverOpts: v => (isEmpty(v) ? undefined : v) }, '')
   const labels = isObj(kept.Labels) ? kept.Labels as Labels : {}
   if (labels[PROJECT] === undefined || !await host.isSandboxProject(labels[PROJECT])) throw new Refused('whose', `Labels.${PROJECT}`)
   await projectsName(kept.Name, labels[PROJECT], host)
@@ -786,7 +863,7 @@ export function inPool(block: unknown, pool: string): boolean {
 export async function checkNetworkCreate(body: unknown, host: Host): Promise<Obj> {
   const inside = (v: unknown, at: string) => { if (isEmpty(v)) return undefined; if (!inPool(v, host.subnetPool)) throw new Refused('subnet', at); return v }
   const kept = await read(body, {
-    Name: any, Labels: any, Driver: oneOf('bridge', 'macvlan'), Scope: oneOf('local'), Internal: any, EnableIPv4: oneOf(true),
+    Name: plain, Labels: texts, Driver: oneOf('bridge', 'macvlan'), Scope: oneOf('local'), Internal: plain, EnableIPv4: oneOf(true),
     // A bridge without an address of the host on it (the qemu runtime's sandbox network behind its gateway)
     Options: (v, at) => {
       if (isEmpty(v)) return undefined
@@ -809,7 +886,11 @@ export async function checkNetworkCreate(body: unknown, host: Host): Promise<Obj
 
 /** The body of a network connect: which container, and how it joins. */
 export const checkNetworkJoin = (body: unknown): Promise<Obj> =>
-  read(body, { Container: any, EndpointConfig: object(ENDPOINT) }, '')
+  read(body, { Container: plain, EndpointConfig: object(ENDPOINT) }, '')
+
+/** How it joins traefik-net, once Docker said whose container it is: as at its create */
+export const checkTraefikJoin = async (kept: Obj, labels: Labels, host: Host): Promise<Obj> =>
+  ({ ...kept, EndpointConfig: checkTraefikEndpoint(kept.EndpointConfig, labels, await host.ownProject(), 'EndpointConfig') })
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The calls

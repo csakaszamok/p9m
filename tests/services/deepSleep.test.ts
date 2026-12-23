@@ -24,7 +24,7 @@ vi.mock('fs', async (orig) => {
 
 import { runDeepSleepOnce, deepSleepIntervalMs } from '../../services/deepSleep'
 import { isDeepSleepDue } from '../../services/deepSleepDue'
-import { deepSleepNow } from '../../services/executor/takeDown'
+import { deepSleepNow, takeDownNow } from '../../services/executor/takeDown'
 import type { SandboxState } from '../../services/executor/types'
 import { listManagedContainers, getSandboxState } from '../../services/docker'
 import { composeDown, composeStop } from '../../services/compose'
@@ -117,6 +117,18 @@ describe('deepSleepIntervalMs', () => {
     expect(deepSleepIntervalMs('5m')).toBe(300_000)
     expect(deepSleepIntervalMs('7d')).toBe(60_000)
     expect(deepSleepIntervalMs('soon')).toBe(60_000)
+  })
+})
+
+describe('a sandbox docker-filter would not let be made again', () => {
+  beforeEach(() => { vi.clearAllMocks() })
+  it('is not taken down: not when its time has come, nor on request, which says why and how to move it', async () => {
+    vi.mocked(listManagedContainers).mockResolvedValue([meta('p9m-registry-cache')])
+    vi.mocked(getSandboxState).mockResolvedValue(state({ name: 'p9m-registry-cache' }))
+    await runDeepSleepOnce(NOW)
+    await expect(deepSleepNow('p9m-registry-cache')).rejects.toThrow(/clone-sandbox\.mjs pack p9m-registry-cache/)
+    await expect(takeDownNow('p9m-registry-cache')).rejects.toThrow('could not be made again')
+    for (const f of [composeDown, composeStop, removeProjectContainers]) expect(f).not.toHaveBeenCalled()
   })
 })
 

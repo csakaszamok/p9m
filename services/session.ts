@@ -2,10 +2,6 @@ import crypto from 'node:crypto'
 import { SESSION_MAX_AGE } from './cookies'
 import { parseDuration } from './duration'
 
-// Moved: whoever only handles cookies needs none of what signs a session
-export { publicUrl } from './publicUrl'
-export { cookieHeader, cookieName, getCookie, setsSessionCookie, SESSION_COOKIE, SESSION_MAX_AGE } from './cookies'
-
 export type Role = 'user' | 'admin'
 /** seen: when its user last did something (seconds); the session ends SESSION_IDLE_TIMEOUT after it */
 export interface Session { sub: string; role: Role; exp: number; seen?: number }
@@ -89,19 +85,10 @@ function isIdle(s: Session, now: number, env: NodeJS.ProcessEnv): boolean {
   return idle !== null && Math.floor(now / 1000) - seenOf(s) >= idle
 }
 
-/** As signedSession, null once it is idle */
+/** As signedSession, null once it is idle. Whether it was signed out only the login service knows (login/sessions.ts) */
 export function activeSession(value: string | undefined, now = Date.now(), env: NodeJS.ProcessEnv = process.env): SignedSession | null {
   const s = signedSession(value, now, env)
   return s && !isIdle(s, now, env) ? s : null
-}
-
-/**
- * Whose session it is, env giving the idle time only. Whether it was signed out is not looked at: only the login service
- * knows (login/sessions.ts).
- */
-export function readSession(value: string | undefined, now = Date.now(), env: NodeJS.ProcessEnv = process.env): Session | null {
-  const s = signedSession(value, now)
-  return s && !isIdle(s, now, env) ? { sub: s.sub, role: s.role, exp: s.exp, seen: s.seen } : null
 }
 
 /** Seconds left before the session ends for doing nothing (null: no idle limit). */

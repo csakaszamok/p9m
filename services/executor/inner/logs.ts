@@ -256,7 +256,7 @@ export function followLogs(source: LogSource, emit: (e: LogEvent) => void, o: Fo
         // Not waited for: one that does not answer holds up neither the others nor the next list
         void open(c.id, k, free)
       }
-      if (left) say({ status: 'following', note: `following ${list.length - left} of ${list.length} containers: no more can be followed at once` })
+      if (left) say({ status: 'following', note: `following ${list.length - left} of ${list.length} containers: ${left} more are not shown` })
       else if (!list.length) say({ status: 'empty', note: 'no apps running in this sandbox yet' })
       else if (o.follow) say({ status: 'following', note: 'following' })
     } finally { busy = false }

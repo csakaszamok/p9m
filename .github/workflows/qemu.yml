@@ -43,8 +43,8 @@ jobs:
       fail-fast: false
       matrix:
         # Six jobs, each on its own runner with its own stack, the scripts spread by how long each took there (no job
-        # holds two of the long ones); one job when inputs.only names a script. A delete takes about 3 minutes here (the
-        # archive of the VM's disk), so the number of sandboxes a script makes counts most. backup.sh stays last in its
+        # holds two of the long ones); one job when inputs.only names a script. A delete took about 3 minutes here (the
+        # archive of the VM's disk, its empty parts included until 0.26.0), so the number of sandboxes a script makes counts most. backup.sh stays last in its
         # job (it turns backups on and changes .env). GitHub runs at most 20 jobs at once for this account, and the full
         # round has 18 with Sysbox's and Kata's
         shard: ${{ inputs.only && fromJSON('[1]') || fromJSON('[1, 2, 3, 4, 5, 6]') }}

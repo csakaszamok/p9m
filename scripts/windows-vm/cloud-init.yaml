@@ -1,0 +1,115 @@
+#cloud-config
+# An Ubuntu 24.04 VM with Docker, sysbox and the files of this Purgatorium release, for Windows without KVM in Docker
+# Desktop. How to use it: https://csakaszamok.github.io/p9m/latest/windows-vm/
+#
+#   multipass launch 24.04 --name p9m --cpus 4 --memory 8G --disk 60G --timeout 1800 --cloud-init windows-vm-cloud-init.yaml
+#
+# It runs once, at the VM's first boot, and holds no password and no token: setup.sh, which you run afterwards, makes them.
+# What it did, and what failed: /var/log/p9m-vm-setup.log in the VM. After a failure it can be run again there:
+#   sudo /usr/local/sbin/p9m-vm-setup
+#
+# Checked by checksum: Docker's signing key and sysbox's package. Docker's packages have their versions fixed here and are
+# checked by apt with that key. Purgatorium's own files are named by release and come over HTTPS, without a checksum.
+
+write_files:
+  # Both settings are there before Docker and sysbox are: sysbox's installer adds its own only where there is none, and
+  # needs no restart of Docker then. All in 10.x, as Windows gives the VM an address in 172.16.0.0/12 or 192.168.0.0/16,
+  # which can be another one after a reboot
+  - path: /etc/docker/daemon.json
+    content: |
+      {
+        "bip": "10.10.0.1/24",
+        "default-address-pools": [ { "base": "10.64.0.0/12", "size": 28 } ]
+      }
+
+  - path: /usr/local/sbin/p9m-vm-setup
+    permissions: '0755'
+    content: |
+      #!/bin/bash
+      set -Eeuo pipefail
+      trap 'echo "p9m VM setup: FAILED at line $LINENO: $BASH_COMMAND" >&2' ERR
+      fail() { echo "p9m VM setup: FAILED: $1" >&2; exit 1; }
+      export HOME=/root DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a LC_ALL=C.UTF-8
+
+      DOCKER_VERSION='5:29.10.2-1~ubuntu.24.04~noble'
+      CONTAINERD_VERSION='2.4.3-1~ubuntu.24.04~noble'
+      COMPOSE_VERSION='5.8.1-1~ubuntu.24.04~noble'
+      DOCKER_KEY_SHA256=1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570
+      # The sysbox our tests run on (.github/workflows/sysbox.yml)
+      SYSBOX_VERSION=0.7.2
+      SYSBOX_SHA256=50cde0e1124c2f028792ca66ab6b3949730ec38768dca1ef93d669802275ddd9
+      P9M_FILES=https://github.com/csakaszamok/p9m/releases/download/v0.25.1/
+      P9M_DIR=/home/ubuntu/p9m
+
+      [ "$(. /etc/os-release && echo "$VERSION_CODENAME")" = noble ] || fail "this is for Ubuntu 24.04"
+      [ "$(dpkg --print-architecture)" = amd64 ] || fail "this is for x86_64 (amd64) only"
+
+      download() { curl -fsSL --connect-timeout 20 --max-time 300 --retry 5 --retry-connrefused "$1" -o "$2"; }
+      checked() { echo "$2  $1" | sha256sum -c --quiet - || fail "$1 is not the file it should be (checksum)"; }
+      # Ubuntu's own updates may hold a lock at the first boot. apt can wait for one of them only, not for that of the
+      # package lists, nor can dpkg: tried again for 10 minutes. Any other failure ends it at once
+      unlocked() {
+        local log n
+        log=$(mktemp)
+        for n in $(seq 60); do
+          if "$@" 2>&1 | tee "$log"; then rm "$log"; return 0; fi
+          grep -Eqi 'could not get lock|unable to (acquire|lock)|lock was locked' "$log" || break
+          echo "another program holds the package lock: once more in 10 s ($n of 60)"
+          sleep 10
+        done
+        fail "$*"
+      }
+      apt() { unlocked apt-get -q "$@"; }
+
+      # An install cut off by an earlier run
+      unlocked dpkg --configure -a
+      apt update
+      apt install -y ca-certificates curl jq
+
+      echo "== Docker"
+      install -m 0755 -d /etc/apt/keyrings
+      download https://download.docker.com/linux/ubuntu/gpg /etc/apt/keyrings/docker.asc
+      checked /etc/apt/keyrings/docker.asc "$DOCKER_KEY_SHA256"
+      chmod a+r /etc/apt/keyrings/docker.asc
+      printf '%s\n' 'Types: deb' 'URIs: https://download.docker.com/linux/ubuntu' 'Suites: noble' 'Components: stable' \
+        'Architectures: amd64' 'Signed-By: /etc/apt/keyrings/docker.asc' > /etc/apt/sources.list.d/docker.sources
+      apt update
+      if ! command -v dockerd >/dev/null; then
+        apt install -y "docker-ce=$DOCKER_VERSION" "docker-ce-cli=$DOCKER_VERSION" "containerd.io=$CONTAINERD_VERSION" \
+          "docker-compose-plugin=$COMPOSE_VERSION"
+      fi
+      # An update of Docker stops every container: only when asked for (docs: windows-vm.md)
+      apt-mark hold docker-ce docker-ce-cli containerd.io docker-compose-plugin
+      usermod -aG docker ubuntu
+
+      echo "== sysbox"
+      if ! command -v sysbox-runc >/dev/null; then
+        deb=$(mktemp -d)/sysbox.deb
+        download "https://github.com/nestybox/sysbox/releases/download/v$SYSBOX_VERSION/sysbox-ce_$SYSBOX_VERSION.linux_amd64.deb" "$deb"
+        checked "$deb" "$SYSBOX_SHA256"
+        chmod -R a+rX "$(dirname "$deb")"
+        apt install -y "$deb"
+        rm -r "$(dirname "$deb")"
+      fi
+      # Its start has hung now and then in our tests: once more, then the test container below tells
+      systemctl is-active -q sysbox-mgr && systemctl is-active -q sysbox-fs || timeout 120 systemctl restart sysbox
+      docker rm -f p9m-vm-check >/dev/null 2>&1 || true
+      timeout -k 10 300 docker run --rm --name p9m-vm-check --runtime=sysbox-runc ghcr.io/csakaszamok/alpine:3.22 true \
+        || fail "a test container on sysbox did not run in 5 minutes"
+
+      echo "== Purgatorium's files"
+      # Set up already: this file's version may be older than what runs
+      if [ -f "$P9M_DIR/.env" ]; then
+        echo "$P9M_DIR has an .env: its files are left as they are"
+      else
+        install -d -o ubuntu -g ubuntu "$P9M_DIR"
+        for f in docker-compose.yml setup.sh check-host.sh; do download "$P9M_FILES$f" "$P9M_DIR/$f"; done
+        # Two addresses per running sandbox: a /28 of the pools holds only 4 (docs: install.md)
+        printf '%s\n' 'networks:' '  traefik-net:' '    ipam:' '      config:' '        - subnet: 10.11.0.0/20' \
+          > "$P9M_DIR/docker-compose.override.yml"
+        chown ubuntu:ubuntu "$P9M_DIR"/*
+      fi
+      echo "p9m VM setup: done"
+
+runcmd:
+  - [bash, -c, 'set -o pipefail; /usr/local/sbin/p9m-vm-setup 2>&1 | tee -a /var/log/p9m-vm-setup.log']

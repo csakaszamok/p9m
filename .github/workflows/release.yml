@@ -1,117 +1,108 @@
+# A release: a tag vX.Y.Z builds the images and the GitHub release. Nothing gets a tag, and nothing is announced, before
+# it is signed and the signature checked (scripts/sign-release.sh; how a user checks one: docs/verify.md).
+# A dry run does the same without publishing: the images go to a registry on the runner, the signatures are made with a
+# key of the moment and are in no public log, no release is made. It runs on a pull request that changes this
+# file, its actions or its scripts, and by hand: gh workflow run release.yml --ref <branch>.
+# A run that failed can be run again. Once the release is out its images are never built again: only what comes after
+# it (the MCP Registry) runs.
 name: Release
 
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - .github/actions/release-*/**
+      - scripts/sign-release.sh
+      - scripts/release-state.sh
+      - tests/sign-release.sh
 
-permissions:
-  contents: write
-  packages: write
+permissions: {}
+
+# Two runs of one tag would sign and tag side by side
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
-  HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_TOKEN != '' }}
+  DRY_RUN: ${{ github.event_name != 'push' }}
+  # What each image carries in its index: the list of its packages (SPDX) and how it was built (SLSA provenance)
+  SBOM: generator=docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
+  PROVENANCE: mode=max,version=v1,builder-id=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
 
 jobs:
-  image:
+  # The tests and npm's packages run here, where nothing can be pushed or signed
+  check:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     outputs:
-      is_latest: ${{ steps.latest.outputs.is_latest }}
+      tag: ${{ steps.release.outputs.tag }}
+      released: ${{ steps.release.outputs.released }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      # A fix for an older series (v0.3.2 after v0.4.0) must not become `latest`
-      - id: latest
+      - id: release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          newest=$(git tag --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
-          if [ "$newest" = "$GITHUB_REF_NAME" ]; then echo "is_latest=true" >> "$GITHUB_OUTPUT"; else echo "is_latest=false" >> "$GITHUB_OUTPUT"; fi
+          tag=$GITHUB_REF_NAME
+          if [ "$DRY_RUN" = true ]; then tag=v$(jq -r .version package.json); fi
+          state=$(bash scripts/release-state.sh "$tag")
+          printf '%s\n' "tag=$tag" "$state" >> "$GITHUB_OUTPUT"
+      # Before anything is pushed: the compose file attached to the release must run this tag's image
+      - env:
+          TAG: ${{ steps.release.outputs.tag }}
+        run: bash scripts/check-release-version.sh "$TAG"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: env.DRY_RUN == 'false' && steps.release.outputs.released == 'false'
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
-      - run: npm test
-      # Before anything is pushed: the compose file attached to the release must run this tag's image
-      - run: bash scripts/check-release-version.sh "${{ github.ref_name }}"
+      # A dry run leaves the tests to ci.yml
+      - if: env.DRY_RUN == 'false' && steps.release.outputs.released == 'false'
+        run: npm ci && npm test
 
-      # Docker Hub's pull limit for anonymous pulls is shared by GitHub's runners (429 on the base image);
-      # logged in it is far higher. Skipped without the secret (e.g. a pull request from a fork).
-      - name: Log in to Docker Hub
-        if: env.HAS_DOCKERHUB == 'true'
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+  images:
+    needs: check
+    if: github.event_name == 'push' && needs.check.outputs.released == 'false'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      # Who the signatures are from: this workflow's identity at GitHub
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/release-images
         with:
           registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - id: meta
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-        with:
-          images: ghcr.io/${{ github.repository }}
-          # v0.1.0 → 0.1.0, 0.1 and (the highest version only) latest
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable=${{ steps.latest.outputs.is_latest }}
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          tag: ${{ needs.check.outputs.tag }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          dockerhub-username: ${{ secrets.DOCKERHUB_USERNAME }}
+          dockerhub-token: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      # The claude-code-minimal and claude-code-ecc templates' images are not here: claude-code-images.yml refreshes
-      # them weekly, when a new Claude Code is out
-      # The claude-code-ssh image (the Claude desktop app's sessions in a sandbox), with the same tags: Purgatorium pulls
-      # it by its own minor release (services/claudeCode.ts)
-      - id: meta-claude-ssh
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+  release:
+    needs: [check, images]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      # The SBOMs of the job before
+      actions: read
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ needs.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/release-files
         with:
-          images: ghcr.io/${{ github.repository_owner }}/p9m-claude-code-ssh
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable=${{ steps.latest.outputs.is_latest }}
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: images/claude-code-ssh
-          push: true
-          tags: ${{ steps.meta-claude-ssh.outputs.tags }}
-          labels: ${{ steps.meta-claude-ssh.outputs.labels }}
-      # The egress gateway's image goes by its own version (images/egress/VERSION, named in services/egress/image.ts):
-      # pushed once, when that tag is new, so a sandbox's gateway never changes under it
-      - id: egress
-        env:
-          IMAGE: ghcr.io/${{ github.repository_owner }}/p9m-egress
-        run: |
-          v=$(cat images/egress/VERSION)
-          echo "tag=$IMAGE:$v" >> "$GITHUB_OUTPUT"
-          if out=$(docker buildx imagetools inspect "$IMAGE:$v" 2>&1); then
-            echo "push=false" >> "$GITHUB_OUTPUT"
-          # ghcr.io may say "denied" for a package that is not there yet; without the right to push, the push fails too
-          elif echo "$out" | grep -Eqi 'not found|unknown|denied|403'; then
-            echo "push=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "$out"; exit 1
-          fi
-      - if: steps.egress.outputs.push == 'true'
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: images/egress
-          push: true
-          tags: ${{ steps.egress.outputs.tag }}
-
+          tag: ${{ needs.check.outputs.tag }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      # A draft first: it is seen by nobody until all its files are there
       - name: GitHub release from CHANGELOG.md
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
-          LATEST: ${{ steps.latest.outputs.is_latest }}
         run: |
           version=${TAG#v}
           # The section of CHANGELOG.md for this version, without its heading
@@ -119,30 +110,50 @@ jobs:
             /^## / { if (found) exit; if (index($0, "[" v "]")) { found=1; next } }
             found { print }
           ' CHANGELOG.md > notes.md
-          # The install files of this release: the compose file, the scripts, and env.example (no leading dot in an asset name)
-          mkdir dist
-          cp docker-compose.yml check-host.sh scripts/install-kata.sh dist/
-          cp .env.example dist/env.example
-          sed "s/^P9M_RELEASE=.*/P9M_RELEASE=$TAG/" setup.sh > dist/setup.sh
-          grep -q "^P9M_RELEASE=$TAG\$" dist/setup.sh
-          gh release create "$TAG" --title "$TAG" --notes-file notes.md --latest="$LATEST" dist/*
-
-      - name: The release has its install files
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
-        run: |
+          # The draft of a run that failed
+          if [ "$(gh release view "$TAG" --json isDraft -q .isDraft 2>/dev/null)" = true ]; then gh release delete "$TAG" --yes; fi
+          gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes-file notes.md dist/*
           assets=$(gh release view "$TAG" --json assets -q '.assets[].name')
-          for f in check-host.sh install-kata.sh docker-compose.yml setup.sh env.example; do
-            echo "$assets" | grep -qx "$f" || { echo "missing release asset: $f"; exit 1; }
+          for f in dist/*; do
+            f=${f#dist/}
+            echo "$assets" | grep -qxF "$f" || { echo "missing release asset: $f"; exit 1; }
           done
+          # Asked now: a newer version may have come out since this run began
+          state=$(bash scripts/release-state.sh "$TAG" --unreleased)
+          gh release edit "$TAG" --draft=false --latest="$(sed -n 's/^is_latest=//p' <<<"$state")"
+
+  # The same steps in a job of its own, which runs a pull request's code: it can neither push, nor sign as this workflow
+  dry-run:
+    needs: check
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # This run's own artifact
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/release-images
+        with:
+          registry: localhost:5000
+          tag: ${{ needs.check.outputs.tag }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          dockerhub-username: ${{ secrets.DOCKERHUB_USERNAME }}
+          dockerhub-token: ${{ secrets.DOCKERHUB_TOKEN }}
+      - uses: ./.github/actions/release-files
+        with:
+          tag: ${{ needs.check.outputs.tag }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      # and what must be refused: a changed file, another key, an image without its SBOM or provenance
+      - run: bash tests/sign-release.sh localhost:5000
 
   # The newest version on the MCP Registry, as io.github.p9m-team/p9m: the name belongs to the p9m-team GitHub user,
   # which the repository's OIDC token cannot prove, so it signs in with that user's token (a classic PAT, no scopes),
   # kept as the secret MCP_REGISTRY_TOKEN. Only for the highest version (an older series' fix does not go back in time).
   mcp-registry:
-    needs: image
-    if: needs.image.outputs.is_latest == 'true'
+    needs: [check, release]
+    # Also when the release was out before this run
+    if: ${{ !cancelled() && github.event_name == 'push' && (needs.release.result == 'success' || needs.check.outputs.released == 'true') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -151,13 +162,20 @@ jobs:
       PUBLISHER_SHA256: a06c9096dcb9727c13555b6be26c7effa707b01f06a4c561ba7a3635443cf2cc
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: now
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/release-state.sh "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
       - name: mcp-publisher
+        if: steps.now.outputs.is_latest == 'true'
         run: |
           curl -fsSL -o mcp-publisher.tar.gz "https://github.com/modelcontextprotocol/registry/releases/download/$PUBLISHER_VERSION/mcp-publisher_linux_amd64.tar.gz"
           echo "$PUBLISHER_SHA256  mcp-publisher.tar.gz" | sha256sum -c -
           tar -xzf mcp-publisher.tar.gz mcp-publisher
-      - run: bash scripts/check-release-version.sh "${{ github.ref_name }}"
+      - if: steps.now.outputs.is_latest == 'true'
+        run: bash scripts/check-release-version.sh "$GITHUB_REF_NAME"
       - name: Sign in as p9m-team
+        if: steps.now.outputs.is_latest == 'true'
         env:
           MCP_REGISTRY_TOKEN: ${{ secrets.MCP_REGISTRY_TOKEN }}
         run: |
@@ -166,4 +184,5 @@ jobs:
             exit 1
           fi
           ./mcp-publisher login github --token "$MCP_REGISTRY_TOKEN"
-      - run: ./mcp-publisher publish
+      - if: steps.now.outputs.is_latest == 'true'
+        run: ./mcp-publisher publish

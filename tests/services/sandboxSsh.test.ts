@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterAll } from 'vitest'
+import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -9,7 +9,7 @@ const users = path.join(root, 'sb', 'owner')
 process.env.SANDBOXES_DIR = path.join(root, 'sb')
 const { addSshKey } = await import('../../services/sshKeys')
 const { sandboxHasSsh, sandboxOwner, sshKeyCount, hasGeneratedKey, sshHostKeys } = await import('../../services/sandboxSsh')
-const { addSandboxKey, createGeneratedKey, readGeneratedKey, writeAuthorizedKeys } = await import('../../services/executor/sshKeys')
+const { addSandboxKey, createGeneratedKey, dropShortKeys, readGeneratedKey, writeAuthorizedKeys } = await import('../../services/executor/sshKeys')
 const { systemCaller } = await import('../../services/executor')
 const { forgetSandboxDir } = await import('../../services/sandboxPaths')
 const sandboxKeys = await import('../../services/sandboxKeys')
@@ -47,6 +47,33 @@ describe('sandbox authorized_keys', () => {
     expect(writeAuthorizedKeys('p9m-a', await ownerKeysOf('alice'), users)).toBe(2)
     expect(fs.readFileSync(path.join(users, 'p9m-a', 'authorized_keys'), 'utf8')).toBe(`${LINE} laptop\n${EXTRA}\n`)
     expect(sshKeyCount('p9m-a', users)).toBe(2)
+  })
+
+  it('leaves out an RSA key under 2048 bits that was added before those were refused', () => {
+    // 1024 bits: the type, the exponent 65537 and a modulus of 128 bytes after its zero byte
+    const short = `ssh-rsa ${Buffer.concat([Buffer.from('000000077373682d727361' + '00000003010001' + '0000008100', 'hex'), Buffer.alloc(128, 0xff)]).toString('base64')}`
+    sandbox('p9m-s', { 'p9m.ssh': 'true', 'p9m.owner': 'alice' }, `${short} old\n${EXTRA}`)
+    const said = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    expect(writeAuthorizedKeys('p9m-s', [`${short} laptop`, `${LINE} new`], users)).toBe(2)
+    expect(said).toHaveBeenCalledWith('[ssh-keys] p9m-s: 2 RSA key(s) under 2048 bits left out')
+    said.mockRestore()
+    expect(fs.readFileSync(path.join(users, 'p9m-s', 'authorized_keys'), 'utf8')).toBe(`${LINE} new\n${EXTRA}\n`)
+  })
+
+  it('takes such a key out of every sandbox at the start, and leaves the other files as they are', () => {
+    const short = `ssh-rsa ${Buffer.concat([Buffer.from('000000077373682d727361' + '00000003010001' + '0000008100', 'hex'), Buffer.alloc(128, 0xff)]).toString('base64')}`
+    for (const n of ['p9m-s1', 'p9m-s2', 'p9m-s3']) sandbox(n, { 'p9m.ssh': 'true', 'p9m.owner': 'alice' })
+    const file = (n: string) => path.join(users, n, 'authorized_keys')
+    fs.writeFileSync(file('p9m-s1'), `${short} old\n${LINE} laptop\n${short}\n`)
+    fs.writeFileSync(file('p9m-s2'), `${LINE} laptop`)
+    const said = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    dropShortKeys()
+    dropShortKeys()
+    expect(said.mock.calls).toEqual([['[ssh-keys] p9m-s1: 2 RSA key(s) under 2048 bits taken out']])
+    said.mockRestore()
+    expect(fs.readFileSync(file('p9m-s1'), 'utf8')).toBe(`${LINE} laptop\n`)
+    expect(fs.readFileSync(file('p9m-s2'), 'utf8')).toBe(`${LINE} laptop`)
+    expect(fs.existsSync(file('p9m-s3'))).toBe(false)
   })
 
   it('one more key for one sandbox: into ssh-extra-keys once, then authorized_keys; a bad key or no SSH changes nothing', async () => {

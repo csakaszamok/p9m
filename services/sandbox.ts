@@ -28,13 +28,25 @@ function started(name: string, a: StartAnswer): StartAnswer['result'] {
  * that a new one of its name can be made right after it; not in the way for long. */
 const forgotten = (name: string, since: number) => waitForgotten(name, since, 5000)
 
+/** p9m-login may be starting again just then: it is back within seconds */
+const LIST_AGAIN_MS = [1000, 2000, 4000]
+
 /** A creator token reaches what it made: that list is all it reaches. The sandbox is there either way, so a failure is only logged */
 async function onCreatorsList(caller: Caller, name: string): Promise<void> {
   if (!('creator' in caller) || !caller.creator || !caller.tokenId) return
   try {
-    const proof = await proofFor(caller)
     try {
-      if (!await login().call('tokens.addSandbox', { proof, tokenId: caller.tokenId, sandbox: name })) throw new Error('the login service did not add it')
+      for (let again = 0; ; again++) {
+        // The proof held is from before the create, which takes a while: p9m-login started again since takes none of its old ones
+        staleProofs()
+        try {
+          if (!await login().call('tokens.addSandbox', { proof: await proofFor(caller), tokenId: caller.tokenId, sandbox: name })) throw new Error('the login service did not add it')
+          break
+        } catch (err) {
+          if (!(err instanceof LoginDownError) || again >= LIST_AGAIN_MS.length) throw err
+        }
+        await new Promise(r => setTimeout(r, LIST_AGAIN_MS[again]))
+      }
       // Also after a lost answer: it may be on the list
     } finally { staleProofs() }
   } catch (err) { console.error(`[create] ${name}: not on its token's list:`, err instanceof Error ? err.message : err) }
