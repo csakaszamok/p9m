@@ -118,9 +118,14 @@ const parsed = (text: string): unknown => { try { return JSON.parse(text) } catc
 
 /** MEASUREMENT ONLY (measure/create-3s): the same with one start of compose in place of three, and Docker's API in place of `docker start` */
 async function upFast(composePath: string, pull: string, sh: ComposeShell): Promise<boolean> {
+  const flags = fs.readFileSync('/app/services/.fast', 'utf8')
+  // shares: the sandbox goes before what else the host does (in earnest: only until it is up)
+  if (flags.includes('shares')) fs.writeFileSync(composePath, fs.readFileSync(composePath, 'utf8').replace(/^    cpus: .*$/m, '$&\n    cpu_shares: 4096'))
   const config = yaml.load(fs.readFileSync(composePath, 'utf8')) as { name?: string; services?: Record<string, { container_name?: string }> }
   const deps = startDependencies(config)
   if (!deps) return false
+  // late: what only the web addresses need, after the sandbox
+  if (flags.includes('late') && deps.has('socat') && !deps.get('sandbox')?.includes('socat')) deps.get('socat')!.push('sandbox')
   const name = path.basename(path.dirname(composePath)), t0 = performance.now(), steps: string[] = []
   const lap = (what: string) => steps.push(`${what}=${((performance.now() - t0) / 1000).toFixed(3)}`)
   await sh.run(`docker compose -f "${composePath}" up --no-start --pull ${pull}`)

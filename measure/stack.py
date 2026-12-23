@@ -30,9 +30,16 @@ def use(variant):
         else:
             images[image] = f'measure/{len(images)}-{RUNTIME}'; sh('docker', 'build', '-q', '--build-arg', 'BASE=measure/orig-' + RUNTIME, '--build-arg', f"FAST={'' if image == '-' else image}", '-t', images[image], DIR, check=True, timeout=300)
     sh('docker', 'tag', images[image], TAG, check=True)
-    if 'fast' in flags: open('services/.fast', 'w').close()
+    if 'fast' in flags: open('services/.fast', 'w').write(' '.join(flags))
     elif os.path.exists('services/.fast'): os.unlink('services/.fast')
+    # shares: p9m's executor and docker-filter go before the other containers; host: Docker, containerd and Sysbox too
+    want = (8192 if 'shares' in flags else 1024, 1000 if 'host' in flags else 100)
+    if want != weights[0]:
+        for s in ('p9m-executor', 'docker-filter'): sh('docker', 'update', '--cpu-shares', str(want[0]), sh('docker', 'compose', 'ps', '-q', s, check=True).strip(), check=True)
+        for s in ('docker', 'containerd', 'sysbox-fs', 'sysbox-mgr'): sh('systemctl', 'set-property', '--runtime', s + '.service', f'CPUWeight={want[1]}', check=True)
+        weights[0] = want
     return name
+weights = [None]
 def frps_ip(n):
     d = inspect(n + '-frps'); ip = d and d['State']['Running'] and d['NetworkSettings']['Networks'].get('traefik-net', {}).get('IPAddress')
     if not ip: raise RuntimeError('no address')
