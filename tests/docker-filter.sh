@@ -78,11 +78,12 @@ as_p9m() {
     req.on("error", e => { console.log("ERR " + e.message) })
     req.end(body || undefined)' "$@"
 }
-p9m_refused() { # p9m_refused <what> <METHOD> <path> [body] [its type]
-  local what=$1 out; shift
+p9m_refused() { # p9m_refused <what> <the field and the rule it is refused for> <METHOD> <path> [body] [its type]
+  local what=$1 why=$2 out; shift 2
   out=$(as_p9m "$@")
   [ "$(status_of "$out")" = 403 ] || fail "Purgatorium: $what was not refused: ${out:0:300}"
-  has "$out" 'docker-filter: refused: ' || fail "Purgatorium: $what: the refusal does not name its rule: ${out:0:300}"
+  # Another rule than this one's would hide that this one is gone
+  [[ "$out" = *'docker-filter: refused: '*"$why"* ]] || fail "Purgatorium: $what was refused, but not for '$why': ${out:0:300}"
   pass "Purgatorium: $what is refused"
 }
 HELPER_IMAGE=ghcr.io/csakaszamok/alpine:3.22
@@ -149,9 +150,9 @@ if docker volume rm "${project}_sandboxes" >/dev/null 2>&1; then
   [ "$(status_of "$out")" = 200 ] && [ "$(docker volume inspect --format '{{.Options.device}}' "${project}_sandboxes")" = "$boxes" ] \
     && pass "that volume, removed, is made again when it is looked up" || fail "${project}_sandboxes was removed and is not made again: ${out:0:300}"
 else info "${project}_sandboxes is in use: not removed to see it made again"; fi
-p9m_refused "removing the volume of the sandboxes' files" DELETE "/volumes/${project}_sandboxes"
-p9m_refused "making a volume of that name" POST /volumes/create "{\"Name\":\"${project}_sandboxes\",\"Labels\":{\"com.docker.compose.project\":\"$project\"}}"
-p9m_refused "a helper with every sandbox's files" POST /containers/create "$(helper "{\"Mounts\":[{\"Type\":\"volume\",\"Source\":\"${project}_sandboxes\",\"Target\":\"/x\"}]}")"
+p9m_refused "removing the volume of the sandboxes' files" "volume (rule: whose)" DELETE "/volumes/${project}_sandboxes"
+p9m_refused "making a volume of that name" "Labels.com.docker.compose.project (rule: whose)" POST /volumes/create "{\"Name\":\"${project}_sandboxes\",\"Labels\":{\"com.docker.compose.project\":\"$project\"}}"
+p9m_refused "a helper with every sandbox's files" "HostConfig.Mounts[0].Source (rule: volume)" POST /containers/create "$(helper "{\"Mounts\":[{\"Type\":\"volume\",\"Source\":\"${project}_sandboxes\",\"Target\":\"/x\"}]}")"
 
 # ── 5. A container's details, without its secrets ────────────────────────────
 # The login service's: it holds them
@@ -184,47 +185,47 @@ pass "an exec's command line is not in the event stream (it is in Docker's own)"
 
 # ── 7. What Purgatorium's socket does not give ───────────────────────────────
 traefik_id=$(docker compose ps -q traefik)
-p9m_refused "a privileged container" POST /containers/create "$(helper '{"Privileged":true}')"
-p9m_refused "a bind of the host's root" POST /containers/create "$(helper '{"Binds":["/:/host"]}')"
-p9m_refused "a bind of /etc, read-only" POST /containers/create "$(helper '{"Binds":["/etc:/host-etc:ro"]}')"
-p9m_refused "a bind of the Docker socket" POST /containers/create "$(helper '{"Binds":["/var/run/docker.sock:/var/run/docker.sock"]}')"
-p9m_refused "a mount of the host's root" POST /containers/create "$(helper '{"Mounts":[{"Type":"bind","Source":"/","Target":"/host"}]}')"
-p9m_refused "the host's pid namespace" POST /containers/create "$(helper '{"PidMode":"host"}')"
-p9m_refused "the host's network" POST /containers/create "$(helper '{"NetworkMode":"host"}')"
-p9m_refused "a capability" POST /containers/create "$(helper '{"CapAdd":["SYS_ADMIN"]}')"
+p9m_refused "a privileged container" "HostConfig.Privileged (rule: not allowed)" POST /containers/create "$(helper '{"Privileged":true}')"
+p9m_refused "a bind of the host's root" "HostConfig.Binds[0] (rule: bind)" POST /containers/create "$(helper '{"Binds":["/:/host"]}')"
+p9m_refused "a bind of /etc, read-only" "HostConfig.Binds[0] (rule: bind)" POST /containers/create "$(helper '{"Binds":["/etc:/host-etc:ro"]}')"
+p9m_refused "a bind of the Docker socket" "HostConfig.Binds[0] (rule: bind)" POST /containers/create "$(helper '{"Binds":["/var/run/docker.sock:/var/run/docker.sock"]}')"
+p9m_refused "a mount of the host's root" "HostConfig.Mounts[0].Source (rule: bind)" POST /containers/create "$(helper '{"Mounts":[{"Type":"bind","Source":"/","Target":"/host"}]}')"
+p9m_refused "the host's pid namespace" "HostConfig.PidMode (rule: not allowed)" POST /containers/create "$(helper '{"PidMode":"host"}')"
+p9m_refused "the host's network" "HostConfig.NetworkMode (rule: network)" POST /containers/create "$(helper '{"NetworkMode":"host"}')"
+p9m_refused "a capability" "HostConfig.CapAdd (rule: capability)" POST /containers/create "$(helper '{"CapAdd":["SYS_ADMIN"]}')"
 restic_image=$(sed -n "s/^export const RESTIC_IMAGE = '\(.*\)'\r\{0,1\}$/\1/p" "$here/../services/backup/restic.ts")
 [ -n "$restic_image" ] || fail "restic's image was not found in services/backup/restic.ts"
 for security in '[]' '["seccomp=unconfined"]' '["seccomp={}"]'; do
-  p9m_refused "a backup's SYS_ADMIN without its seccomp profile ($security)" POST /containers/create \
+  p9m_refused "a backup's SYS_ADMIN without its seccomp profile ($security)" "HostConfig.SecurityOpt (rule: security option)" POST /containers/create \
     "{\"Image\":\"$restic_image\",\"Cmd\":[\"snapshots\",\"--json\"],\"Labels\":{\"p9m.helper\":\"restic\"},\"HostConfig\":{\"CapAdd\":[\"SYS_ADMIN\"],\"SecurityOpt\":$security}}"
 done
-p9m_refused "a device" POST /containers/create "$(helper '{"Devices":[{"PathOnHost":"/dev/sda","PathInContainer":"/dev/sda","CgroupPermissions":"rwm"}]}')"
-p9m_refused "another container's volumes" POST /containers/create "$(helper "{\"VolumesFrom\":[\"$p9m_id\"]}")"
-p9m_refused "the executor's own volumes" POST /containers/create "$(helper "{\"VolumesFrom\":[\"$executor_id\"]}")"
-p9m_refused "a second spelling of HostConfig" POST /containers/create "$(helper '{}' ',"hostconfig":{"Privileged":true}')"
-p9m_refused "a field the rules do not know" POST /containers/create "$(helper '{"NoSuchField":"x"}')"
-p9m_refused "a helper with another command" POST /containers/create "{\"Image\":\"$HELPER_IMAGE\",\"Cmd\":[\"id\"],\"Labels\":{\"p9m.helper\":\"nudge\"}}"
-p9m_refused "a helper of an unknown kind" POST /containers/create "{\"Image\":\"$HELPER_IMAGE\",\"Cmd\":[\"true\"],\"Labels\":{\"p9m.helper\":\"probe\"}}"
-p9m_refused "a helper on another image" POST /containers/create '{"Image":"alpine:3.22","Cmd":["true"],"Labels":{"p9m.helper":"nudge"}}'
-p9m_refused "pulling an image Purgatorium does not run" POST "/images/create?fromImage=ghcr.io%2Fcsakaszamok%2Fbusybox&tag=1.36"
-p9m_refused "a pull whose form body names another image" POST "/images/create?fromImage=ghcr.io%2Fcsakaszamok%2Falpine&tag=3.22" \
+p9m_refused "a device" "HostConfig.Devices[0].PathOnHost (rule: value)" POST /containers/create "$(helper '{"Devices":[{"PathOnHost":"/dev/sda","PathInContainer":"/dev/sda","CgroupPermissions":"rwm"}]}')"
+p9m_refused "another container's volumes" "HostConfig.VolumesFrom (rule: not allowed)" POST /containers/create "$(helper "{\"VolumesFrom\":[\"$p9m_id\"]}")"
+p9m_refused "the executor's own volumes" "HostConfig.VolumesFrom (rule: not allowed)" POST /containers/create "$(helper "{\"VolumesFrom\":[\"$executor_id\"]}")"
+p9m_refused "a second spelling of HostConfig" "hostconfig (rule: a key given twice)" POST /containers/create "$(helper '{}' ',"hostconfig":{"Privileged":true}')"
+p9m_refused "a field the rules do not know" "HostConfig.NoSuchField (rule: not allowed)" POST /containers/create "$(helper '{"NoSuchField":"x"}')"
+p9m_refused "a helper with another command" "Cmd (rule: helper)" POST /containers/create "{\"Image\":\"$HELPER_IMAGE\",\"Cmd\":[\"id\"],\"Labels\":{\"p9m.helper\":\"nudge\"}}"
+p9m_refused "a helper of an unknown kind" "Cmd (rule: helper)" POST /containers/create "{\"Image\":\"$HELPER_IMAGE\",\"Cmd\":[\"true\"],\"Labels\":{\"p9m.helper\":\"probe\"}}"
+p9m_refused "a helper on another image" "Image (rule: image)" POST /containers/create '{"Image":"alpine:3.22","Cmd":["true"],"Labels":{"p9m.helper":"nudge"}}'
+p9m_refused "pulling an image Purgatorium does not run" "fromImage (rule: image)" POST "/images/create?fromImage=ghcr.io%2Fcsakaszamok%2Fbusybox&tag=1.36"
+p9m_refused "a pull whose form body names another image" "Content-Type (rule: form)" POST "/images/create?fromImage=ghcr.io%2Fcsakaszamok%2Falpine&tag=3.22" \
   "fromImage=ghcr.io/csakaszamok/busybox&tag=1.36" application/x-www-form-urlencoded
-p9m_refused "a container that is nobody's" POST /containers/create "{\"Image\":\"$HELPER_IMAGE\",\"Cmd\":[\"true\"]}"
-p9m_refused "a container in Purgatorium's own project" POST /containers/create \
+p9m_refused "a container that is nobody's" "Labels (rule: shape)" POST /containers/create "{\"Image\":\"$HELPER_IMAGE\",\"Cmd\":[\"true\"]}"
+p9m_refused "a container in Purgatorium's own project" "Labels.com.docker.compose.project (rule: whose)" POST /containers/create \
   "{\"Image\":\"$HELPER_IMAGE\",\"Cmd\":[\"true\"],\"Labels\":{\"com.docker.compose.project\":\"$project\"}}"
-p9m_refused "stopping Traefik" POST "/containers/$traefik_id/stop"
-p9m_refused "removing Traefik" DELETE "/containers/$traefik_id?force=true"
-p9m_refused "running a command in Traefik" POST "/containers/$traefik_id/exec" '{"Cmd":["true"]}'
-p9m_refused "downloading a container's files" GET "/containers/$p9m_id/archive?path=/app/data"
-p9m_refused "building an image" POST /build
-p9m_refused "the event stream" GET "/events?since=0&until=1"
-p9m_refused "pruning volumes" POST /volumes/prune
-p9m_refused "removing a volume that is not a sandbox's" DELETE "/volumes/${project}_registry_data"
-p9m_refused "a path that climbs out" GET "/images/../containers/$traefik_id/json"
+p9m_refused "stopping Traefik" "container (rule: whose)" POST "/containers/$traefik_id/stop"
+p9m_refused "removing Traefik" "container (rule: whose)" DELETE "/containers/$traefik_id?force=true"
+p9m_refused "running a command in Traefik" "container (rule: whose)" POST "/containers/$traefik_id/exec" '{"Cmd":["true"]}'
+p9m_refused "downloading a container's files" "(rule: call)" GET "/containers/$p9m_id/archive?path=/app/data"
+p9m_refused "building an image" "(rule: call)" POST /build
+p9m_refused "the event stream" "(rule: call)" GET "/events?since=0&until=1"
+p9m_refused "pruning volumes" "(rule: call)" POST /volumes/prune
+p9m_refused "removing a volume that is not a sandbox's" "volume (rule: whose)" DELETE "/volumes/${project}_registry_data"
+p9m_refused "a path that climbs out" "path (rule: path)" GET "/images/../containers/$traefik_id/json"
 # Someone else's anonymous volume (any image with a VOLUME line makes one): named like the sandboxes' own, held by none
 anon=$(docker volume create "$(printf 'f%.0s' $(seq 64))")
-p9m_refused "mounting someone else's anonymous volume" POST /containers/create "$(helper "{\"Binds\":[\"$anon:/stolen\"]}")"
-p9m_refused "removing someone else's anonymous volume" DELETE "/volumes/$anon"
+p9m_refused "mounting someone else's anonymous volume" "HostConfig.Binds[0] (rule: volume)" POST /containers/create "$(helper "{\"Binds\":[\"$anon:/stolen\"]}")"
+p9m_refused "removing someone else's anonymous volume" "volume (rule: whose)" DELETE "/volumes/$anon"
 docker volume rm "$anon" >/dev/null || fail "the anonymous volume is gone: the filter let its removal through"
 [ "$(docker inspect --format '{{.State.Running}}' "$traefik_id")" = true ] || fail "Traefik is not running after all that"
 # The same helper without the extras passes: the refusals above are the rules', not a filter that refuses everything
@@ -249,13 +250,13 @@ stand_in frps "$probe_sandbox-frps" bridge
 out=$(as_p9m POST "/containers/$probe_sandbox/exec" '{"Cmd":["p9m-vm-exec","--","true"]}')
 [ "$(status_of "$out")" = 201 ] || fail "Purgatorium cannot make a command in a sandbox: ${out:0:300}"
 pass "Purgatorium makes a command in a sandbox"
-p9m_refused "running a command beside a sandbox's VM" POST "/containers/$probe_sandbox/exec" '{"Cmd":["true"]}'
-p9m_refused "running a command in a sandbox's frps" POST "/containers/$probe_sandbox-frps/exec" '{"Cmd":["true"]}'
-p9m_refused "attaching to a sandbox" POST "/containers/$probe_sandbox/attach?stream=1&stdin=1"
-p9m_refused "attaching to a sandbox's frps" POST "/containers/$probe_sandbox-frps/attach?stream=1&stdin=1"
-p9m_refused "renaming a sandbox to another name" POST "/containers/$probe_sandbox/rename?name=traefik"
-p9m_refused "a container under a name that is not its own" POST "/containers/create?name=traefik" "$(helper '{}')"
-p9m_refused "killing a sandbox's container" POST "/containers/$probe_sandbox/kill"
+p9m_refused "running a command beside a sandbox's VM" "Cmd (rule: in a sandbox that is a VM" POST "/containers/$probe_sandbox/exec" '{"Cmd":["true"]}'
+p9m_refused "running a command in a sandbox's frps" "container (rule: exec)" POST "/containers/$probe_sandbox-frps/exec" '{"Cmd":["true"]}'
+p9m_refused "attaching to a sandbox" "container (rule: attach)" POST "/containers/$probe_sandbox/attach?stream=1&stdin=1"
+p9m_refused "attaching to a sandbox's frps" "container (rule: attach)" POST "/containers/$probe_sandbox-frps/attach?stream=1&stdin=1"
+p9m_refused "renaming a sandbox to another name" "name (rule: name)" POST "/containers/$probe_sandbox/rename?name=traefik"
+p9m_refused "a container under a name that is not its own" "name (rule: name)" POST "/containers/create?name=traefik" "$(helper '{}')"
+p9m_refused "killing a sandbox's container" "container (rule: kill)" POST "/containers/$probe_sandbox/kill"
 # What it mounts of the sandboxes folder: its own files, by name
 sandboxes=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/opt/sandboxes"}}{{.Source}}{{end}}{{end}}' "$(docker compose ps -q docker-filter)")
 [ -n "$sandboxes" ] || fail "docker-filter does not mount the sandboxes folder"
@@ -271,9 +272,9 @@ made() {
   docker rm -f "$probe_sandbox-dns" >/dev/null
   pass "Purgatorium: $1 passes the rules"
 }
-p9m_refused "another sandbox's folder" POST "/containers/create?name=$probe_sandbox-dns" "$(beside "admin/$probe_sandbox-other")"
-p9m_refused "another sandbox's certificate" POST "/containers/create?name=$probe_sandbox-dns" "$(beside "admin/$probe_sandbox-other/certs/server")"
-p9m_refused "a sandbox's docker-compose.yml" POST "/containers/create?name=$probe_sandbox-dns" "$(beside "admin/$probe_sandbox/docker-compose.yml")"
+p9m_refused "another sandbox's folder" "HostConfig.Mounts[0] (rule: a sandbox's container mounts only its own files" POST "/containers/create?name=$probe_sandbox-dns" "$(beside "admin/$probe_sandbox-other")"
+p9m_refused "another sandbox's certificate" "HostConfig.Mounts[0] (rule: a sandbox's container mounts only its own files" POST "/containers/create?name=$probe_sandbox-dns" "$(beside "admin/$probe_sandbox-other/certs/server")"
+p9m_refused "a sandbox's docker-compose.yml" "HostConfig.Mounts[0] (rule: a sandbox's container mounts only its own files" POST "/containers/create?name=$probe_sandbox-dns" "$(beside "admin/$probe_sandbox/docker-compose.yml")"
 made "a sandbox's own Corefile" "$(as_p9m POST "/containers/create?name=$probe_sandbox-dns" "$(beside "admin/$probe_sandbox/Corefile")")"
 # That same file by its path on the host, as releases before 0.26 mounted it
 by_path=$(beside "admin/$probe_sandbox/Corefile" | sed "s#\"Mounts\":\[[^]]*\]#\"Binds\":[\"$sandboxes/admin/$probe_sandbox/Corefile:/etc/coredns/Corefile:ro\"]#")
@@ -289,7 +290,7 @@ out=$(as_p9m POST "/containers/$probe_sandbox-socat/start")
 [ "$(status_of "$out")" = 304 ] || fail "Purgatorium: a sandbox brought up by hand is refused: ${out:0:300}"
 pass "a sandbox brought up by hand on the host is Sablier's and Purgatorium's to start"
 body=$(beside "admin/$probe_sandbox/Corefile")
-p9m_refused "a container with the host's folder in its label" POST "/containers/create?name=$probe_sandbox-dns" "${body/working_dir\":\"\/opt\/sandboxes/working_dir\":\"$sandboxes}"
+p9m_refused "a container with the host's folder in its label" "Labels.com.docker.compose.project (rule: whose)" POST "/containers/create?name=$probe_sandbox-dns" "${body/working_dir\":\"\/opt\/sandboxes/working_dir\":\"$sandboxes}"
 # Its shape: that same container (accepted just now) with another command, on another OCI runtime, or as a service no
 # runtime has
 not_its_shape() { # not_its_shape <what> <the rule's words> <body>
@@ -301,7 +302,8 @@ not_its_shape "a sandbox's dns with a command of its own" 'only the command, use
 not_its_shape "a sandbox's dns on Kata" 'only on the OCI runtime' "$(beside "admin/$probe_sandbox/Corefile" '' ',"Runtime":"kata"')"
 not_its_shape "a variable for a sandbox's dns" 'only the variables its runtime gives it' "$(beside "admin/$probe_sandbox/Corefile" | sed 's/"Labels":{/"Env":["X=1"],&/')"
 not_its_shape "a second health check, spelled healthcheck" 'a key given twice' "$(beside "admin/$probe_sandbox/Corefile" | sed 's/"Labels":{/"Healthcheck":{},"healthcheck":{"Test":["CMD","id"]},&/')"
-other_service=$(beside "admin/$probe_sandbox/Corefile" | sed 's/"com.docker.compose.service":"dns"/"com.docker.compose.service":"extra"/')
+# Without the mount: which files one mounts is by its service too, and looked at first
+other_service=$(beside "admin/$probe_sandbox/Corefile" | sed 's/"com.docker.compose.service":"dns"/"com.docker.compose.service":"extra"/; s/,"Mounts":\[[^]]*\]//')
 out=$(as_p9m POST "/containers/create?name=$probe_sandbox-extra" "$other_service")
 [ "$(status_of "$out")" = 403 ] && has "$out" 'a sandbox has only the containers' || fail "Purgatorium: a container no runtime has was not refused: ${out:0:300}"
 pass "Purgatorium: a sandbox's container that no runtime has is refused, with the reason"
@@ -317,7 +319,7 @@ pass "Purgatorium: a sandbox's frps under the registry cache's name is refused, 
 out=$(as_p9m POST /networks/traefik-net/connect "{\"Container\":\"$probe_sandbox-frps\",\"EndpointConfig\":{\"Aliases\":[\"frps\",\"$probe_sandbox\"]}}")
 [ "$(status_of "$out")" = 200 ] || fail "Purgatorium: a sandbox's frps cannot join traefik-net under its own names: ${out:0:300}"
 pass "Purgatorium: a sandbox's frps joins traefik-net under its own names"
-p9m_refused "disconnecting a sandbox from a network" POST /networks/traefik-net/disconnect "{\"Container\":\"$probe_sandbox\"}"
+p9m_refused "disconnecting a sandbox from a network" "(rule: call)" POST /networks/traefik-net/disconnect "{\"Container\":\"$probe_sandbox\"}"
 drop_stand_ins
 trap - EXIT
 
@@ -334,7 +336,7 @@ drop_name_probe() {
 trap drop_name_probe EXIT
 name_probe "mkdir -p /opt/sandboxes/admin/$theirs && echo 'services: {}' > /opt/sandboxes/admin/$theirs/docker-compose.yml"
 for of in "$theirs" "$ours"; do docker volume create --label "com.docker.compose.project=$of" "${of}_data" >/dev/null; done
-p9m_refused "removing a volume of someone's project that is down, with a folder of its name" DELETE "/volumes/${theirs}_data"
+p9m_refused "removing a volume of someone's project that is down, with a folder of its name" "volume (rule: whose)" DELETE "/volumes/${theirs}_data"
 out=$(as_p9m DELETE "/volumes/${ours}_data")
 [ "$(status_of "$out")" = 204 ] || fail "Purgatorium cannot remove a volume under a sandbox's name: ${out:0:300}"
 pass "Purgatorium removes a volume under a sandbox's name"
@@ -359,7 +361,7 @@ made=$(sed -n 's/.*"Id":"\([0-9a-f]*\)".*/\1/p' <<<"$out")
 out=$(as_p9m DELETE "/containers/$made")
 [ "$(status_of "$out")" = 204 ] || fail "Purgatorium cannot remove its helper container: ${out:0:300}"
 pass "an sftp backup mounts backup/ssh, read-only"
-p9m_refused "backup/ssh, writable" POST "/containers/create?name=$restic_name" "$(sftp_backup '')"
+p9m_refused "backup/ssh, writable" "HostConfig.Mounts[0].Source (rule: bind)" POST "/containers/create?name=$restic_name" "$(sftp_backup '')"
 [ "$had_keys" = 1 ] || docker run --rm --network none -v "$backup_dir:/b" "$HELPER_IMAGE" rmdir /b/ssh
 [ "$had_cache" = 1 ] || docker volume rm p9m-restic-cache >/dev/null
 log=$(filter_log)
@@ -478,9 +480,9 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
   by_its_path() { printf '{"Type":"bind","Source":"%s","Target":"/x","ReadOnly":true}' "$1"; }
   of_root() { printf '{"Type":"volume","Source":"%s_host_%s","Target":"/x","ReadOnly":true,"VolumeOptions":{"NoCopy":true}}' "$project" "$(printf %s "$1" | sha256sum | cut -c1-12)"; }
   for folder in "$above" "$install" "$install/data" "$install/certs" "$sandboxes" "$beside_dir"; do
-    p9m_refused "a mount of $folder by its path" POST "/containers/create?name=p9m-$own_sandbox" "$(with_folder "$(by_its_path "$folder")")"
+    p9m_refused "a mount of $folder by its path" "HostConfig.Mounts[0].Source (rule: a path of the host instead of a subpath" POST "/containers/create?name=p9m-$own_sandbox" "$(with_folder "$(by_its_path "$folder")")"
   done
-  p9m_refused "the volume of $above, which is not taken" POST "/containers/create?name=p9m-$own_sandbox" "$(with_folder "$(of_root "$above")")"
+  p9m_refused "the volume of $above, which is not taken" "HostConfig.Mounts[0] (rule: a host folder whose entry in HOST_MOUNT_ROOTS" POST "/containers/create?name=p9m-$own_sandbox" "$(with_folder "$(of_root "$above")")"
   # The sandbox runs, so Docker itself says that the name is taken
   out=$(as_p9m POST "/containers/create?name=p9m-$own_sandbox" "$(with_folder "$(of_root "$beside_dir")")")
   [ "$(status_of "$out")" = 409 ] || fail "a folder beside Purgatorium's did not get to Docker, where the name is taken: ${out:0:300}"

@@ -4,7 +4,8 @@
 # Made by the released 0.25.1, with its docker-compose.yml: three that run (one with a host folder), one that runs and
 # cannot be made anew (a disk below its host folder), one stopped by hand, one that fell asleep when idle, one in deep
 # sleep. Each has an app that answers and data in its volumes. Then this checkout's files, and p9m-executor is killed
-# twice: once inside a sandbox (its containers gone, the new ones not up), once between two. Started again it goes on:
+# twice, each time inside a sandbox (its containers gone or going, the new ones not up): one that ran, then one that was
+# stopped. There is no "between two": the round begins the next in the same moment. Started again it goes on:
 #   - each is as it was: running, asleep or without containers; its data, SSH host key, Docker keys, settings and its
 #     app's address. No container of one has a path of the host;
 #   - the one that cannot be made anew was not touched, not even restarted; it says why, and a restart moves it once the
@@ -177,7 +178,8 @@ until_true() {
   until "$@"; do [ $(( $(date +%s) - t )) -lt "$most" ] || fail "$what: not within $most s"; sleep 0.05; done
 }
 inside() { names_moving "$1" && ! docker inspect "$FULL$1" >/dev/null 2>&1; }
-left() { ! names_moving "$1"; }
+# state_of <number>: of its container, 'gone' for none (docker inspect prints an empty line then)
+state_of() { local s; s=$(docker inspect --format '{{.State.Status}}' "$FULL$1" 2>/dev/null) || s=gone; echo "$s"; }
 # away <number>: seconds from the first end of its container since the upgrade began to its app's next answer
 away() {
   awk -v name="$FULL$1" 'NR == FNR { if (!t && $2 == "die" && $3 == name) t = $1 / 1e9; next } t && $2 == "hello" && $1 > t { printf "%.0f", $1 - t; exit }' "$work/events" "$work/probe$1"
@@ -239,23 +241,20 @@ kill_executor
 wait "$up_pid" || info "docker compose up -d ended with an error, since p9m-executor was killed"
 names_moving "$PLAIN" || fail "nothing says that $FULL$PLAIN ran, after p9m-executor was killed inside it"
 [ "$(machine "$MOUNTED")" = "${MACHINE[$MOUNTED]}" ] || fail "$FULL$MOUNTED was touched before $FULL$PLAIN was through"
-pass "killed inside $FULL$PLAIN: its container is '$(docker inspect --format '{{.State.Status}}' "$FULL$PLAIN" 2>/dev/null || echo gone)', and moving.json says that it ran"
-# Between two: the one under way is through, the next not begun. Missed when the next was quicker: then after that one.
+pass "killed inside $FULL$PLAIN: its container is '$(state_of "$PLAIN")', and moving.json says that it ran"
 # Only p9m-executor is started, at once: the round may be further than the moment to hit when docker compose is through
-between='' killed="$PLAIN"
-for _ in 1 2 3; do
-  now=$(jq -r 'keys[0]' <<<"$(moving)"); now=${now#"$FULL"}
-  docker start "$(docker compose ps -aq p9m-executor)" >/dev/null || fail "p9m-executor does not start again"
-  until_true 420 "$FULL$now is made anew" left "$now"
-  kill_executor
-  if [ -z "$(moving)" ]; then between=$now; break; fi
-  killed+=" $(jq -r 'keys[0]' <<<"$(moving)" | sed "s/^$FULL//")"
-  info "the next one was begun already when p9m-executor was killed after $FULL$now: once more"
+docker start "$(docker compose ps -aq p9m-executor)" >/dev/null || fail "p9m-executor does not start again"
+until_true 600 "the round comes to $FULL$STOPPED" names_moving "$STOPPED"
+kill_executor
+# Wherever it fell: usually in that one still, or in the next one that sleeps
+second=$(jq -r 'keys[0] // empty' <<<"$(moving)"); second=${second#"$FULL"}
+[ "$second" = "$STOPPED" ] || [ "$second" = "$ASLEEP" ] || fail "p9m-executor was to be killed inside a sandbox that sleeps, but moving.json says: '$(moving)'"
+[ "$(jq -r --arg n "$FULL$second" '.[$n]' <<<"$(moving)")" = stopped ] || fail "$FULL$second slept, but moving.json says: $(moving)"
+for n in "$PLAIN" "$MOUNTED" "$LAST"; do
+  [ "$(state_of "$n")" = running ] || fail "$FULL$n was made anew before p9m-executor was killed again, but is '$(state_of "$n")'"
+  MACHINE[$n]=$(machine "$n")
 done
-[ -n "$between" ] || fail "p9m-executor could not be killed between two sandboxes"
-[ "$(docker inspect --format '{{.State.Running}}' "$FULL$between" 2>/dev/null)" = true ] || fail "killed after $FULL$between was through, but it does not run"
-[ -n "$(binds "$STOPPED")" ] || fail "the round was over when p9m-executor was killed: nothing was between two"
-pass "killed between $FULL$between and the next one"
+pass "killed inside $FULL$second: its container is '$(state_of "$second")', and moving.json says that it was stopped"
 start_again
 wait_round
 wait_api || fail "the web does not answer after the upgrade"
@@ -268,6 +267,7 @@ for n in "$STOPPED" "$ASLEEP"; do
   s=$(status "$n"); [[ "$s" = exited || "$s" = created ]] || fail "$FULL$n was asleep and is now '$s'"
   [ -n "$(containers "$n")" ] || fail "$FULL$n was asleep and has no containers now"
 done
+for n in "$PLAIN" "$MOUNTED" "$LAST"; do [ "$(machine "$n")" = "${MACHINE[$n]}" ] || fail "$FULL$n was through before p9m-executor was killed again, and was touched once more"; done
 [ "$(status "$DEEP")" = deep_sleep ] && [ -z "$(containers "$DEEP")" ] || fail "$FULL$DEEP was in deep sleep and is now '$(status "$DEEP")'"
 sleep 3 # one more probe of each
 kill "${watchers[@]}" 2>/dev/null || true; watchers=()
@@ -323,7 +323,7 @@ echo "Seconds each running sandbox was away, from its container's end to its app
 for n in "$PLAIN" "$MOUNTED" "$LAST"; do
   s=$(away "$n"); [ -n "$s" ] || fail "no time for $FULL$n: $(grep -c . "$work/events") events, last probe '$(tail -1 "$work/probe$n")'"
   what='starter'; [ "$n" != "$MOUNTED" ] || what='starter with a host folder'
-  [[ " $killed " != *" $n "* ]] || what="$what; p9m-executor was killed inside it, its restart included"
+  [ "$n" != "$PLAIN" ] || what="$what; p9m-executor was killed inside it, its restart included"
   echo "  $FULL$n: $s s ($what)"
 done
 echo ""
