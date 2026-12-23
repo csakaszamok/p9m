@@ -11,6 +11,7 @@ import { executorFile } from './data'
 import { createInProcessExecutor, inProcessOps } from './inProcess'
 import type { Handlers } from './inProcess'
 import { createCarry } from './inner/carry'
+import { setDial } from './inner/docker'
 import type { Handler } from './ops'
 import { proofCheck, useProofs, type ProofCheck } from './proof'
 import { startExecutorServer } from './server'
@@ -60,7 +61,9 @@ export async function startExecutor(o: { path?: string; background?: boolean; pr
   letWebReadAll(sandboxesDir())
   rewriteDollarOwners()
   const at = o.path ?? socketPath()
-  const server = await startExecutorServer({ path: at, exec: checked(createInProcessExecutor(ops)), proofs, onCall: recordCall, maxUpload: filesMaxUpload(), carry: createCarry() })
+  const carry = createCarry()
+  setDial(carry.dial)
+  const server = await startExecutorServer({ path: at, exec: checked(createInProcessExecutor(ops)), proofs, onCall: recordCall, maxUpload: filesMaxUpload(), carry })
   console.log(`[executor] listening on ${at}`)
   // The backup settings are its own now (the web, with this docker-compose.yml, no longer has them to warn about)
   for (const w of backupWarnings(process.env)) console.warn(w)

@@ -22,6 +22,7 @@ import { writePorts } from '../declaredPorts'
 import { appHostsFromCompose } from '../appUrls'
 import { creatingDone, isCreating, markCreating, markWoken, wokenAtOf } from './busy'
 import { announceStarted, announceStopped } from './events'
+import { dropInner } from './inner/docker'
 import { CleaningUpError, beginRemoval, pendingRemoval, removalFailed, removalGone } from './removals'
 import { incarnationOf, newIncarnation } from './runs'
 import { writeAuthorizedKeys, createGeneratedKey } from './sshKeys'
@@ -144,6 +145,7 @@ async function restartWithClaim(name: string, own: StartClaim | null): Promise<S
   assertNotHeld(`${dirOf(name)}/docker-compose.yml`) // before it is stopped
   markWoken(name) // while it restarts, its address reaches p9m: a waiting page
   await composeStop(`${dirOf(name)}/docker-compose.yml`)
+  dropInner(name)
   await keepLastPrune(name)
   await recreateIfSleepPruneChanged(name, `${dirOf(name)}/docker-compose.yml`)
   await envoyBeforeStart(name)
@@ -448,6 +450,7 @@ export const sandboxOps = {
     if (heldSince === undefined) resumeDone(name)
     await this.getSandbox(name)
     await composeStop(`${dirOf(name)}/docker-compose.yml`, heldSince)
+    dropInner(name)
     announceStopped(name, dirOf(name))
     // On purpose: a sandbox that never sleeps stays asleep (the session watch starts one stopped any other way)
     if (heldSince === undefined) {
@@ -630,7 +633,7 @@ async function inPhases(name: string, remove: () => Promise<string>): Promise<st
     if (sandboxDir(name) === null) removalGone(id)
     else removalFailed(id)
     throw err
-  }
+  } finally { dropInner(name) }
   removalGone(id) // its remove takes its folder away, or throws
   return result
 }

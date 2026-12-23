@@ -7,6 +7,7 @@ import { setAuditWriterForTests } from '../../../services/audit'
 import { useRangesStore } from '../../../services/egress/ranges'
 import { createSocketExecutor } from '../../../services/executor/client'
 import { systemCaller } from '../../../services/executor/index'
+import { innerDocker } from '../../../services/executor/inner/docker'
 import { openInner } from '../../../services/executor/inner/open'
 import { socketPath, startExecutor, type Running } from '../../../services/executor/main'
 import type { Caller } from '../../../services/executor/types'
@@ -57,6 +58,23 @@ describe("the executor's entry point", () => {
     await running.close()
     running = null
     await closed
+  })
+
+  it("asks on it for the connections of its client of the sandboxes' Docker", async () => {
+    const data = dataDir(), keys = path.join(data, 'sb', 'admin', 'p9m-main', 'certs', 'client')
+    vi.stubEnv('SANDBOXES_DIR', path.join(data, 'sb'))
+    fs.mkdirSync(keys, { recursive: true })
+    for (const f of ['ca.pem', 'cert.pem', 'key.pem']) fs.writeFileSync(path.join(keys, f), 'x')
+    const at = testSocket()
+    running = await startExecutor({ path: at, background: false, proofs })
+    const control = (await openInner(at, 'inner.dial', {}, new AbortController().signal))!
+    const line = new Promise(r => control.once('data', r))
+    const asked = innerDocker('p9m-main').listContainers().catch((err: unknown) => err)
+    const { id, name } = JSON.parse(String(await Promise.race([line, asked]))) as { id: string; name: string }
+    expect(name).toBe('p9m-main')
+    await openInner(at, 'inner.carry', { id, error: 'ECONNREFUSED' }, new AbortController().signal)
+    expect(await asked).toMatchObject({ why: 'refused' })
+    control.destroy()
   })
 
   it('its background waits for the first egress.ready', async () => {

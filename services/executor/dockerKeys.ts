@@ -8,6 +8,7 @@ import { writeSandboxFile } from '../sandboxFs'
 import { sandboxParent } from '../sandboxPaths'
 import { generateCertBundle } from '../tls'
 import { WEB_READS } from '../webUser'
+import { dropInner } from './inner/docker'
 import { sandboxOps } from './sandboxOps'
 import type { StartAnswer } from './types'
 
@@ -38,6 +39,7 @@ export async function rotateDockerKeys(name: string, restart: boolean, usersDir 
   }
   write('server', { 'ca.pem': b.caCert, 'cert.pem': b.serverCert, 'key.pem': b.serverKey })
   write('client', { 'ca.pem': b.caCert, 'cert.pem': b.clientCert, 'key.pem': b.clientKey })
+  dropInner(name) // made with the old keys
   fs.writeFileSync(path.join(dir, 'daemon.json'), withOwnRegistry(path.join(dir, 'daemon.json')))
   return restart ? sandboxOps.restartSandbox(name) : null
 }

@@ -108,8 +108,8 @@ describe('the executor boundary', { timeout: 60_000 }, () => {
     }
     expect(appFiles().filter(f => matches(f, EXECUTOR_ONLY) && matches(f, WEB_ONLY))).toEqual([])
   })
-  it("the host's Docker has one client: dockerClient.ts (a sandbox's own: innerDocker.ts)", () => {
-    expect(appFiles().filter(f => /new Dockerode\(/.test(fs.readFileSync(path.join(ROOT, f), 'utf8')))).toEqual(['services/dockerClient.ts', 'services/innerDocker.ts'])
+  it("the host's Docker has one client: dockerClient.ts (a sandbox's own: executor/inner/docker.ts, and innerDocker.ts while the web still asks)", () => {
+    expect(appFiles().filter(f => /new Dockerode\(/.test(fs.readFileSync(path.join(ROOT, f), 'utf8')))).toEqual(['services/dockerClient.ts', 'services/executor/inner/docker.ts', 'services/innerDocker.ts'])
   })
   it('nothing crosses any more: the executor can run apart (its audit events reach the web by the drain)', () => {
     expect(WEB_BASELINE).toEqual([])

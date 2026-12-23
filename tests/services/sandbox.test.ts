@@ -119,6 +119,7 @@ vi.mock('../../services/egress/gateways', async orig => ({
 vi.mock('../../services/executor/egressFiles', () => ({ writeState: vi.fn(), applyMode: vi.fn(async () => {}) }))
 vi.mock('../../services/egress/settings', async orig => ({ ...(await orig<typeof import('../../services/egress/settings')>()), settings: vi.fn(() => ({ base: [], never: [], newMode: 'block', ownersMayMonitor: true })) }))
 vi.mock('../../services/egress/seen', () => ({ forget: vi.fn() }))
+vi.mock('../../services/executor/inner/docker', async orig => ({ ...(await orig<typeof import('../../services/executor/inner/docker')>()), dropInner: vi.fn() }))
 vi.mock('../../services/egress/beforeStart', () => ({ envoyBeforeStart: vi.fn(async () => {}) }))
 
 vi.mock('../../services/sleptByHand', () => ({ markSleptByHand: vi.fn() }))
@@ -1066,6 +1067,15 @@ describe('archiveSandbox', () => {
     }
   })
 
+  it('drops the kept connections to its Docker, archived or discarded', async () => {
+    const { dropInner } = await import('../../services/executor/inner/docker')
+    for (const what of ['archiveSandbox', 'discardSandbox'] as const) {
+      vi.mocked(dropInner).mockClear()
+      await sandboxService[what](ADMIN, name)
+      expect(dropInner, what).toHaveBeenCalledWith(name)
+    }
+  })
+
   it('still returns the archive when the creator token list cannot be updated', async () => {
     vi.mocked(forgetSandbox).mockImplementationOnce(() => { throw new Error('Token store unreadable') })
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -1641,6 +1651,19 @@ describe('startSandbox and the limits', () => {
     await sandboxService.stopSandbox(ADMIN, 'p9m-x')
     expect(cancelSablierPrime).toHaveBeenCalledWith('p9m-x')
     expect(vi.mocked(cancelSablierPrime).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(composeStop).mock.invocationCallOrder[0])
+    spy.mockRestore()
+  })
+
+  it("a stop and a restart drop the kept connections to its Docker once it is stopped", async () => {
+    const { dropInner } = await import('../../services/executor/inner/docker')
+    const spy = vi.spyOn(sandboxOps, 'getSandbox')
+    spy.mockResolvedValue({ name: 'p9m-x', owner: 'u@x', status: 'running' } as never)
+    for (const what of ['stopSandbox', 'restartSandbox'] as const) {
+      vi.mocked(dropInner).mockClear(); vi.mocked(composeStop).mockClear()
+      await sandboxService[what](ADMIN, 'p9m-x')
+      expect(dropInner, what).toHaveBeenCalledExactlyOnceWith('p9m-x')
+      expect(vi.mocked(composeStop).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(dropInner).mock.invocationCallOrder[0])
+    }
     spy.mockRestore()
   })
 
