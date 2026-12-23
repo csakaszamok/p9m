@@ -95,4 +95,5 @@ if [ -x "$KATA_PREPARE" ]; then "$KATA_PREPARE"; fi
 
 m sshd-prepared
 fast nosup && exec /usr/local/bin/start-all.sh
+fast s6 && exec s6-svscan /etc/s6
 exec supervisord -c /etc/supervisor/conf.d/supervisord.conf

@@ -1,6 +1,6 @@
 # MEASUREMENT ONLY: creates through p9m on a running stack, seen from outside. VARIANTS: label=image[,fast] ; ...
 #   image: orig, or a P9M_FAST list for measure/foxglove (sysbox), a VMFAST list for measure/vm (sysbox-vm); fast: with p9m's own patch (services/.fast)
-import glob, os, re, secrets, sys, time, datetime
+import atexit, glob, os, re, secrets, sys, time, datetime
 sys.path.insert(0, 'measure'); from lib import *
 RUNTIME = os.environ['RUNTIME']; VM = RUNTIME == 'sysbox-vm'; TOKEN = os.environ['P9M_TOKEN']; ROUNDS = int(os.environ.get('ROUNDS', '10'))
 TAG = 'ghcr.io/csakaszamok/foxglove:0.15.0-' + RUNTIME
@@ -15,7 +15,8 @@ def api(method, path, body=None):
     except ValueError: return r.status, raw.decode(errors='replace')
 events = []
 def read_events():
-    p = subprocess.Popen(['docker', 'events', '--format', '{{json .}}', '--filter', 'event=create', '--filter', 'event=start'], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True)
+    p = subprocess.Popen(['docker', 'events', '--format', '{{json .}}', '--filter', 'event=create', '--filter', 'event=start'], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    atexit.register(p.kill)
     for l in p.stdout:
         e = json.loads(l); a = e.get('Actor', {}); events.append((e['timeNano'] / 1e9, e.get('Type'), e['Action'], a.get('Attributes', {}).get('name') or a.get('ID', '')))
 threading.Thread(target=read_events, daemon=True).start()
@@ -36,6 +37,13 @@ def frps_ip(n):
     d = inspect(n + '-frps'); ip = d and d['State']['Running'] and d['NetworkSettings']['Networks'].get('traefik-net', {}).get('IPAddress')
     if not ip: raise RuntimeError('no address')
     return ip
+def life(n, d, group):
+    """Do the replaced parts still do what they did: a program that dies comes back, a stop cleans and ends by itself, a start works"""
+    sh('docker', 'exec', n, 'pkill', '-x', 'frpc'); t = time.time(); time.sleep(0.3); w = Watch(); w.add('back', lambda: banner(frps_ip(n)), timeout=30); w.wait()
+    out('life', f"{group}: frpc killed, SSH through the tunnel again after {w.at.get('back', 0) - t:.1f} s")
+    t = time.time(); sh('docker', 'stop', '-t', '180', n); x = inspect(n)['State']
+    out('life', f"{group}: docker stop {time.time() - t:.1f} s, exit code {x['ExitCode']}, " + ' / '.join(l[:200] for l in (sh('sh', '-c', f'docker logs --tail 40 {n} 2>&1')).split('\n') if 'p9m-prune' in l or 'Daemon shutdown' in l or 'Powering' in l or 'Reached target' in l))
+    t = time.time(); sh('docker', 'start', n); w = Watch(); w.add('ssh', lambda: banner(frps_ip(n)), timeout=60); w.wait(); out('life', f"{group}: started again, SSH after {w.at.get('ssh', 0) - t:.1f} s")
 def one(variant, group, T, template='empty', show=False):
     label = use(variant); group = group.replace('%', label); raw = 'mc' + secrets.token_hex(3); n = f'p9m-{raw}'; w = Watch(); got = {}
     b0, p0, t0 = busy(), procs(), time.time()
@@ -73,17 +81,19 @@ def one(variant, group, T, template='empty', show=False):
                 b, t = busy(), time.time(); sh('docker', 'compose', 'exec', '-T', 'p9m-executor', 'sh', '-c', f'docker compose -f {folder().replace("opt/", "/opt/", 1)}/docker-compose.yml {c} >/dev/null 2>&1; true'); out('log', f'compose {c}: {time.time() - t:.2f} s, {busy() - b:.2f} CPU s (docker compose exec included)')
         for _ in range(3): b, t = busy(), time.time(); sh('docker', 'compose', 'exec', '-T', 'p9m-executor', 'true'); out('log', f'only docker compose exec true: {time.time() - t:.2f} s, {busy() - b:.2f} CPU s')
         for _ in range(3): b, t = busy(), time.time(); sh('docker', 'start', n); out('log', f'docker start of a running one: {time.time() - t:.2f} s, {busy() - b:.2f} CPU s')
+    if os.environ.get('LIFE') and show: life(n, d, group)
     s, x = api('DELETE', f'/sandboxes/{n}')
     if s >= 300: out('errors', f'delete {n}: {s} {x}')
 use('x=orig')
 for v in VARIANTS: one(v, 'warm %', Table())
 if os.environ.get('SHOW'):
-    one(VARIANTS[0], 'warm shown %', Table(), show=True)
-    if not VM: one(VARIANTS[0], 'warm shown starter %', Table(), 'starter', True)
+    for v in VARIANTS: one(v, 'warm shown %', Table(), show=True)
 for n, what in ((0, 'idle'), (int(os.cpu_count() * 1.5), 'busy')):
     T = Table(); load(n)
     try:
+        phase = time.time()
         for r in range(ROUNDS):
+            if time.time() - phase > 1000: break
             for v in VARIANTS[r % len(VARIANTS):] + VARIANTS[:r % len(VARIANTS)]:
                 one(v, f'{what} %', T)
                 if os.environ.get('STARTER'): one(v, f'{what} % starter', T, 'starter')

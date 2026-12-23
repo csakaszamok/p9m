@@ -1,5 +1,24 @@
 // services/tls.ts
 import forge from 'node-forge'
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+
+// MEASUREMENT ONLY (measure/create-3s): three RSA keys made ahead (all when it starts, so as not to disturb the measuring), none used twice
+const ahead: string[] = []
+let made = 0
+function refill(): void {
+  setTimeout(() => {
+    if (made++ >= 150) return
+    crypto.generateKeyPair('rsa', { modulusLength: 2048, publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs1', format: 'pem' } }, (err, _pub, key) => { if (!err) ahead.push(key); refill() })
+  }, 100).unref()
+}
+refill()
+function rsaKeys(bits: number): forge.pki.rsa.KeyPair {
+  const pem = bits === 2048 && fs.existsSync('/app/services/.fast') ? ahead.shift() : undefined
+  if (!pem) return forge.pki.rsa.generateKeyPair(bits)
+  const privateKey = forge.pki.privateKeyFromPem(pem)
+  return { privateKey, publicKey: forge.pki.setRsaPublicKey(privateKey.n, privateKey.e) }
+}
 
 export interface CertBundle {
   caCert: string
@@ -35,14 +54,14 @@ export function generateCertBundle(hostAddress: string, containerName?: string, 
     return cert
   }
 
-  const caKeys = forge.pki.rsa.generateKeyPair(keySize)
+  const caKeys = rsaKeys(keySize)
   const caAttrs = [{ name: 'commonName', value: 'Purgatorium CA' }]
   const caCert = buildCert(caKeys, caAttrs, caAttrs, caKeys.privateKey, '01', [
     { name: 'basicConstraints', cA: true },
     { name: 'keyUsage', keyCertSign: true, cRLSign: true }
   ])
 
-  const serverKeys = forge.pki.rsa.generateKeyPair(keySize)
+  const serverKeys = rsaKeys(keySize)
   const serverCert = buildCert(
     serverKeys,
     [{ name: 'commonName', value: hostAddress }],
@@ -64,7 +83,7 @@ export function generateCertBundle(hostAddress: string, containerName?: string, 
     ]
   )
 
-  const clientKeys = forge.pki.rsa.generateKeyPair(keySize)
+  const clientKeys = rsaKeys(keySize)
   const clientCert = buildCert(
     clientKeys,
     [{ name: 'commonName', value: 'p9m-client' }],

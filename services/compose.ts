@@ -1,4 +1,7 @@
 import { exec } from 'node:child_process'
+import fs from 'node:fs'
+import yaml from 'js-yaml'
+import { dockerode } from './dockerClient'
 import { promisify } from 'node:util'
 import path from 'node:path'
 import { assertNotHeld, holdIn } from './hold'
@@ -113,7 +116,38 @@ export function containersByService(text: string): Map<string, string[]> {
 
 const parsed = (text: string): unknown => { try { return JSON.parse(text) } catch { return null } }
 
+/** MEASUREMENT ONLY (measure/create-3s): the same with one start of compose in place of three, and Docker's API in place of `docker start` */
+async function upFast(composePath: string, pull: string, sh: ComposeShell): Promise<boolean> {
+  const config = yaml.load(fs.readFileSync(composePath, 'utf8')) as { name?: string; services?: Record<string, { container_name?: string }> }
+  const deps = startDependencies(config)
+  if (!deps) return false
+  const name = path.basename(path.dirname(composePath)), t0 = performance.now(), steps: string[] = []
+  const lap = (what: string) => steps.push(`${what}=${((performance.now() - t0) / 1000).toFixed(3)}`)
+  await sh.run(`docker compose -f "${composePath}" up --no-start --pull ${pull}`)
+  lap('containers made')
+  const list = await dockerode().listContainers({ all: true, filters: { label: [`com.docker.compose.project=${config.name ?? name}`] } })
+  const ids = new Map(list.map(c => [c.Labels['com.docker.compose.service'] ?? '', c.Id]))
+  if ([...deps.keys()].some(s => !ids.has(s))) return false
+  const started = new Map<string, Promise<void>>()
+  const start = (service: string): Promise<void> => {
+    let p = started.get(service)
+    if (!p) {
+      p = Promise.all((deps.get(service) ?? []).map(start)).then(async () => { await dockerode().getContainer(ids.get(service)!).start(); lap(`${service} started`) })
+      started.set(service, p)
+    }
+    return p
+  }
+  const failed = (await Promise.allSettled([...deps.keys()].map(start))).find((r): r is PromiseRejectedResult => r.status === 'rejected')
+  if (failed) throw failed.reason
+  console.log(`[steps] ${name} ${steps.join('; ')}`)
+  return true
+}
+
 async function upInParallel(composePath: string, pull: 'always' | 'missing' | 'never', sh: ComposeShell): Promise<void> {
+  if (fs.existsSync('/app/services/.fast')) {
+    if (await upFast(composePath, pull, sh)) return
+    console.log(`[steps] ${path.basename(path.dirname(composePath))} not fast=0`)
+  }
   const file = `docker compose -f "${composePath}"`
   // A file that `config` refuses is an error, meant so: `up` would refuse it too
   const deps = startDependencies(parsed(await sh.out(`${file} config --format json`)))
