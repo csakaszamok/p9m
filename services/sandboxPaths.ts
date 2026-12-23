@@ -48,6 +48,24 @@ const subdirs = (p: string): string[] => {
 // A sandbox's owner never changes: read once per directory (listings run on every wake request)
 const owners = new Map<string, string>()
 
+/** What each compose file said, for as long as it is the same file: a list asks for that of every sandbox */
+const said = new Map<string, { seen: string; identity: Identity | null }>()
+
+/** null: it cannot be read, or does not say */
+function saidIn(dir: string): Identity | null {
+  try {
+    const file = `${dir}/docker-compose.yml`
+    // Before the read: changed in between, it is read again the next time
+    const { mtimeNs, size, ino } = fs.statSync(file, { bigint: true }), seen = `${mtimeNs} ${size} ${ino}`
+    const known = said.get(dir)
+    if (known?.seen === seen) return known.identity
+    const text = fs.readFileSync(file, 'utf8')
+    const identity = writtenIdentity(text).owner === null ? null : identityOf(text)
+    said.set(dir, { seen, identity })
+    return identity
+  } catch { return null }
+}
+
 /** Only "there is none" is no marker: one that cannot be looked at keeps the sandbox closed */
 function marked(dir: string): boolean {
   try { fs.lstatSync(`${dir}/${POOL_MARKER}`); return true } catch (err) { return (err as NodeJS.ErrnoException).code !== 'ENOENT' }
@@ -55,17 +73,15 @@ function marked(dir: string): boolean {
 
 /** Whose the sandbox in this directory is; null: nobody's, it waits in the pool (or was lost there without its marker) */
 function ownerOfDir(dir: string): string | null {
-  // The marker first: once it is gone the file names the owner. Of one that is nobody's nothing is kept
-  const pool = path.basename(path.dirname(dir)) === POOL_DIR
-  if (pool && marked(dir)) return null
+  if (path.basename(path.dirname(dir)) === POOL_DIR) {
+    // The marker first, and each time: once it is gone the file names the owner
+    if (marked(dir)) return null
+    const o = saidIn(dir)?.owner ?? 'admin'
+    return o === NOBODY ? null : o
+  }
   let o = owners.get(dir)
   if (o === undefined) {
-    let text: string
-    try { text = fs.readFileSync(`${dir}/docker-compose.yml`, 'utf8') } catch { return 'admin' }
-    o = identityOf(text).owner
-    if (pool && o === NOBODY) return null
-    // One being written just now may be read empty: a given one is not the admin's from then on
-    if (pool && writtenIdentity(text).owner === null) return o
+    try { o = identityOf(fs.readFileSync(`${dir}/docker-compose.yml`, 'utf8')).owner } catch { return 'admin' }
     owners.set(dir, o)
   }
   return o
@@ -130,11 +146,8 @@ export function isNobodys(name: string): boolean {
 
 /** Whose it is and since when, from its compose file as it is now; null: nobody's, not there, or the file does not say. */
 export function sandboxIdentity(name: string): Identity | null {
-  if (ownerOfSandbox(name) === null) return null
-  try {
-    const text = fs.readFileSync(`${sandboxDir(name)}/docker-compose.yml`, 'utf8')
-    return writtenIdentity(text).owner === null ? null : identityOf(text)
-  } catch { return null }
+  const dir = sandboxDir(name)
+  return dir && ownerOfDir(dir) !== null ? saidIn(dir) : null
 }
 
 /** The directory holding the sandbox's directory; for an unknown sandbox opt/sandboxes (its paths then do not exist). */
@@ -150,6 +163,6 @@ export const archiveRoot = (owner: string) => `${archiveDir()}/${ownerDirName(ow
 /** Drops a cached lookup (all of them without a name). */
 export function forgetSandboxDir(name?: string): void {
   // Its owner by its folder's name: a listing since its removal has dropped it from the cache already
-  if (name) { for (const d of owners.keys()) if (d.endsWith(`/${name}`)) owners.delete(d); cache.delete(name) }
-  else { cache = new Map(); owners.clear() }
+  if (name) { for (const known of [owners, said]) for (const d of known.keys()) if (d.endsWith(`/${name}`)) known.delete(d); cache.delete(name) }
+  else { cache = new Map(); owners.clear(); said.clear() }
 }

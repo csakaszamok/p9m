@@ -84,6 +84,25 @@ describe('a sandbox that was given', () => {
     forgetContainerList()
     expect((await listManagedContainers())).toMatchObject([{ name: 'p9m-left', owner: 'ann@x.test', created_at: MADE }])
   })
+  it('a list reads a compose file again only when it has changed; the marker is looked at each time', async () => {
+    const file = `${root}/sandboxes/Pool/${NAME}/docker-compose.yml`, marker = `${root}/sandboxes/Pool/${NAME}/pool.json`
+    const read = vi.spyOn(fs, 'readFileSync'), reads = () => read.mock.calls.filter(c => String(c[0]) === file).length
+    try {
+      for (let i = 0; i < 5; i++) expect(await listManagedContainers()).toMatchObject([{ owner: BOB }])
+      expect(reads()).toBe(1)
+      fs.writeFileSync(marker, '{}')
+      expect(await listManagedContainers()).toEqual([])
+      fs.rmSync(marker)
+      expect(await listManagedContainers()).toMatchObject([{ owner: BOB }])
+      expect(reads()).toBe(1)
+      // Written anew beside it and renamed, with the same size and time: another inode
+      const { mtime, atime } = fs.statSync(file)
+      fs.writeFileSync(`${file}.new`, fs.readFileSync(file, 'utf8').replace('T10:00:00', 'T11:00:00'))
+      fs.utimesSync(`${file}.new`, atime, mtime)
+      fs.renameSync(`${file}.new`, file)
+      expect(await listManagedContainers()).toMatchObject([{ owner: BOB, created_at: '2026-12-23T11:00:00.000Z' }])
+    } finally { read.mockRestore() }
+  })
   it('deep sleep names its owner', async () => {
     docker.list = []
     expect(deepSleepMeta(NAME)).toMatchObject({ owner: BOB, created_at: GIVEN_AT, status: 'deep_sleep' })
