@@ -104,10 +104,16 @@ export async function listSandboxStates(caller: Caller): Promise<SandboxMeta[]> 
   return (await executor().call(caller, 'sandboxes.list', {})).map(({ busy, ...s }) => beingCreated(s.name, busy) ? { ...s, status: 'creating' } : s)
 }
 
-export async function getSandbox(caller: Caller, name: string): Promise<SandboxInfo> {
+/** One sandbox without its apps: its Docker is not asked, so nobody waits for one that does not answer */
+export async function sandboxMeta(caller: Caller, name: string): Promise<SandboxMeta> {
   const [found] = await executor().call(caller, 'sandboxes.list', { name })
   if (!found) throw new Error(`Sandbox not found: ${name}`)
   const { busy: _busy, ...meta } = found
+  return meta
+}
+
+export async function getSandbox(caller: Caller, name: string): Promise<SandboxInfo> {
+  const meta = await sandboxMeta(caller, name)
   const hasFrps = fs.existsSync(`${dirOf(name)}/frps.toml`)
   const offline = hasFrps && meta.status !== 'running' ? offlineApps(meta) : []
   const view = hasFrps && meta.status === 'running' ? await appLinksForView(name) : null
