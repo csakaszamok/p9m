@@ -152,6 +152,12 @@ if docker volume rm "${project}_sandboxes" >/dev/null 2>&1; then
 else info "${project}_sandboxes is in use: not removed to see it made again"; fi
 p9m_refused "removing the volume of the sandboxes' files" "volume (rule: whose)" DELETE "/volumes/${project}_sandboxes"
 p9m_refused "making a volume of that name" "Labels.com.docker.compose.project (rule: whose)" POST /volumes/create "{\"Name\":\"${project}_sandboxes\",\"Labels\":{\"com.docker.compose.project\":\"$project\"}}"
+probe_volume() { # probe_volume <DriverOpts as json>: the create of a volume of a sandbox's
+  printf '{"Name":"p9m-filter-probe_system_etc","Driver":"local","Labels":{"com.docker.compose.project":"p9m-filter-probe"},"DriverOpts":%s}' "$1"
+}
+p9m_refused "a volume of a sandbox's that is a folder of the host" "DriverOpts (rule: overlay" POST /volumes/create "$(probe_volume '{"type":"none","o":"bind","device":"/etc"}')"
+p9m_refused "an overlay on a folder the executor can write (a base from before 0.26)" "DriverOpts.o (rule: overlay" POST /volumes/create \
+  "$(probe_volume "{\"type\":\"overlay\",\"device\":\"overlay\",\"o\":\"lowerdir=$boxes/.Bases/x/etc,upperdir=$boxes/admin/p9m-filter-probe/system/etc/upper,workdir=$boxes/admin/p9m-filter-probe/system/etc/work\"}")"
 p9m_refused "a helper with every sandbox's files" "HostConfig.Mounts[0].Source (rule: volume)" POST /containers/create "$(helper "{\"Mounts\":[{\"Type\":\"volume\",\"Source\":\"${project}_sandboxes\",\"Target\":\"/x\"}]}")"
 
 # ── 5. A container's details, without its secrets ────────────────────────────
@@ -316,6 +322,9 @@ not_its_shape "a router of its own on a sandbox's container" 'only the Traefik a
 out=$(as_p9m POST /networks/traefik-net/connect "{\"Container\":\"$probe_sandbox-frps\",\"EndpointConfig\":{\"Aliases\":[\"p9m-registry-cache\"]}}")
 [ "$(status_of "$out")" = 403 ] && has "$out" 'on traefik-net a sandbox has only its own names' || fail "Purgatorium: a sandbox's frps under the registry cache's name was not refused: ${out:0:300}"
 pass "Purgatorium: a sandbox's frps under the registry cache's name is refused, with the reason"
+out=$(as_p9m POST /networks/traefik-net/connect "{\"Container\":\"$probe_sandbox-frps\",\"EndpointConfig\":{\"Aliases\":[\"p9m\"]}}")
+[ "$(status_of "$out")" = 403 ] && has "$out" 'on traefik-net a sandbox has only its own names' || fail "Purgatorium: a sandbox's frps under Purgatorium's own name was not refused: ${out:0:300}"
+pass "Purgatorium: a sandbox's frps under Purgatorium's own name is refused, with the reason"
 out=$(as_p9m POST /networks/traefik-net/connect "{\"Container\":\"$probe_sandbox-frps\",\"EndpointConfig\":{\"Aliases\":[\"frps\",\"$probe_sandbox\"]}}")
 [ "$(status_of "$out")" = 200 ] || fail "Purgatorium: a sandbox's frps cannot join traefik-net under its own names: ${out:0:300}"
 pass "Purgatorium: a sandbox's frps joins traefik-net under its own names"

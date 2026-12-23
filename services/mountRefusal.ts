@@ -8,7 +8,7 @@ export interface MountRefusal {
 
 const IN_VOLUME = String.raw`/[^\n]*?/volumes/[^/\n]+/_data`
 const OUTSIDE = new RegExp(String.raw`escapes the base directory, base: "?(${IN_VOLUME})"?, subpath: "?([^"\n]+?)"?\s*$`, 'm')
-const AT = new RegExp(String.raw`cannot access path (${IN_VOLUME}[^\n]*?): [^\n]*?(no such file or directory|too many (?:links|levels of symbolic links))`)
+const AT = new RegExp(String.raw`(?:cannot access path|resolving symlinks in combined path) "?(${IN_VOLUME}[^\n]*?)"?: [^\n]*?(no such file or directory|too many (?:links|levels of symbolic links))`)
 /** The folder of the volume itself: what it is bound from is gone */
 const WHOLE = new RegExp(String.raw`failed to mount local volume: mount [^\n]*?:(${IN_VOLUME}),[^\n]*no such file or directory`)
 

@@ -160,7 +160,7 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
   })
   it('sysbox only, also for the gateway, the runtimes, the Docker filter and the other workflows', () => {
     for (const f of ['images/egress/entry.sh', 'services/egress/ping.ts', 'runtimes/kata.yaml', 'services/qemuHost.ts', 'scripts/install-kata.sh', 'tests/egress.sh', '.github/workflows/kata.yml', '.github/workflows/qemu.yml']) expect(runs(f), f).toEqual(['sysbox.yml egress.sh'])
-    expect(runs('services/dockerFilter/p9mRules.ts')).toEqual(['sysbox.yml docker-filter.sh', 'sysbox.yml egress.sh'])
+    expect(runs('services/dockerFilter/p9mRules.ts')).toEqual(['sysbox.yml docker-filter.sh', 'sysbox.yml egress.sh', 'sysbox.yml executor-host.sh'])
   })
   it('the full round starts only by hand', () => {
     expect(Object.keys((yaml.load(text('full-e2e.yml')) as { on: object }).on)).toEqual(['workflow_dispatch'])
@@ -191,8 +191,15 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
     expect(runs('services/login/core.ts')).not.toContain('sysbox.yml old-compose.sh')
   })
   it('what makes every sandbox anew: the upgrade from the release before', () => {
-    for (const f of ['services/subpathForm.ts', 'services/subpathMigration.ts', 'services/composeFiles.ts', 'services/hostMounts.ts', 'services/executor/moveState.ts', 'services/executor/hostFolders.ts', 'tests/subpath-upgrade.sh']) expect(runs(f), f).toEqual(['sysbox.yml egress.sh', 'sysbox.yml subpath-upgrade.sh'])
+    for (const f of ['services/subpathForm.ts', 'services/subpathMigration.ts', 'services/composeFiles.ts', 'services/hostMounts.ts', 'services/executor/moveState.ts', 'services/executor/hostFolders.ts', 'tests/subpath-upgrade.sh']) expect(runs(f), f).toEqual(expect.arrayContaining(['sysbox.yml egress.sh', 'sysbox.yml subpath-upgrade.sh']))
     expect(runs('services/executor/sandboxOps.ts')).not.toContain('sysbox.yml subpath-upgrade.sh')
+  })
+  it("what keeps a broken executor from the host: tried as one, on every runtime", () => {
+    for (const f of ['services/mountRefusal.ts', 'services/dockerFilter/subpaths.ts', 'services/dockerFilter/ownVolumes.ts', 'services/executor/refusedStarts.ts', 'runtimes/sysbox-vm.yaml', 'tests/executor-host.sh']) {
+      expect(fs.existsSync(path.join(root, f)), f).toBe(true)
+      expect(runs(f), f).toContain('sysbox.yml executor-host.sh')
+    }
+    for (const w of ['sysbox.yml', 'kata.yml', 'qemu.yml']) expect(scriptsIn(text(w)).has('executor-host.sh'), w).toBe(true)
   })
   it('login.sh runs in the first shard, with the admin password', () => {
     const step = load('sysbox.yml').jobs.e2e.steps.find(s => scriptOf(s) === 'login.sh')

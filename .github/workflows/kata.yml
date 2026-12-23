@@ -252,6 +252,11 @@ jobs:
         if: (inputs.only == '' && matrix.shard == 2) || inputs.only == 'claude-code-container.sh'
         timeout-minutes: 30
         run: bash tests/claude-code-container.sh
+      # It restarts Docker, and changes .env and puts it back. Before backup.sh, which stays last
+      - name: tests/executor-host.sh (a broken executor cannot reach the host through a sandbox's files)
+        if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'executor-host.sh'
+        run: bash tests/executor-host.sh
+
 
       # Last: it turns backups on for the stack (a local S3 server), and puts .env back at the end
       - name: tests/backup.sh (backed up, restored in place and as new, Purgatorium killed meanwhile, a lost server restored)

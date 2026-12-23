@@ -32,6 +32,8 @@ const OWN = [
   [/^services\/(web(User|Data|DataRun)|tlsConfig|tcpCert)\.ts$|^docker-compose\.yml$/, 'web-user.sh'],
   // The upgrade that makes every sandbox anew, and what decides whether one can be; and the lists it moves
   [/^services\/(subpath(Form|Migration)|composeFiles|hostMounts)\.ts$|^services\/executor\/(moveState|notMadeAgain|hostFolders|background|systemBase)\.ts$|^services\/login\/(data|moveData)\.ts$/, 'subpath-upgrade.sh'],
+  // What a sandbox's containers mount, who makes those volumes, and what a refused start says and does
+  [/^services\/dockerFilter\/(subpaths|ownVolumes|systemVolumes|p9mRules)\.ts$|^services\/(mountRefusal|composeFiles)\.ts$|^services\/executor\/(refusedStarts|holders)\.ts$|^runtimes\/sysbox(-vm)?\.yaml$/, 'executor-host.sh'],
   // Who is asking: every way in, and a break-in without a proof. The modules beside login/ are only its own
   [/^services\/login\/|^services\/(principal|cookies|tokens|sshKeys|session|oidc|loginGuard|executor\/proof)\.ts$|^docker-compose\.yml$|^tests\/compose\/oidc-provider\./, 'login.sh'],
   [/^services\/login\/|^services\/(principal|cookies|tokens|sshKeys|session|oidc|loginGuard|executor\/proof)\.ts$/, 'break-in.sh'],

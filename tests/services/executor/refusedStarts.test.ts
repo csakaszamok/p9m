@@ -58,6 +58,8 @@ const DOCKER_TEXTS: [string, ReturnType<typeof mountRefusal>][] = [
   [outside('p9m-a/ssh-host-keys'), { kind: 'outside', path: `${DATA}/admin/p9m-a/ssh-host-keys` }],
   [`path concatenation escapes the base directory, base: "${DATA}", subpath: "admin/p9m-a/inner"`, { kind: 'outside', path: `${DATA}/admin/p9m-a/inner` }],
   [`cannot access path ${DATA}/admin/p9m-a/inner: too many links`, { kind: 'outside', path: `${DATA}/admin/p9m-a/inner` }],
+  // The last part of the way is the circle (Docker 28.3)
+  [`error while resolving symlinks in combined path "${DATA}/admin/p9m-a/inner": EvalSymlinks: too many links`, { kind: 'outside', path: `${DATA}/admin/p9m-a/inner` }],
   ['no such network', null],
   ['error mounting "daemon.json": not a directory', null],
   ['OCI runtime create failed: exec: "/init": stat /init: no such file or directory: unknown', null],
