@@ -23,10 +23,15 @@ import { migrateHostRoots, sayRefusedRoots } from './hostRoots'
 import { copiedFolderWarnings } from './copiedFolders'
 import { notMadeAgainWarnings } from './notMadeAgain'
 import { ownFolders } from './ownFolders'
+import { noFolders, startRefused } from './refusedStarts'
 import { cleanUnusedBases } from './systemBase'
 
-/** The migrations, in this order: each one's failure is logged, and the next goes on. Then the version is recorded. */
-function migrate(backups: () => void): Promise<unknown> {
+/** The migrations, in this order: each one's failure is logged, and the next goes on. Then the version is recorded, and
+ * what Docker had refused to start is started. None of it when there is a reason against (stop) */
+async function migrate(backups: () => void, stop: Promise<string | null>): Promise<unknown> {
+  const why = await stop
+  // Nor is the version recorded: this start is not through
+  if (why) return
   const failed: string[] = []
   const failure = (what: string, work = 'migration') => (err: unknown) => { failed.push(what); console.error(`[${what}] ${work} failed:`, err) }
   // The roots of their host folders first: whoever makes a container anew looks whether each is there. Then an install
@@ -57,6 +62,7 @@ function migrate(backups: () => void): Promise<unknown> {
       if (failed.length) console.error(`[version] WARNING: this version is recorded as run here, although not every migration went through (${failed.join(', ')}, above). ${rest}`)
       else console.log(`[version] this version is recorded as run here, also if a line above says that a sandbox's migration failed. ${rest}`)
     }).catch(err => console.error('[version] data/executor/version.json could not be written, so the next upgrade may be refused:', err))
+    .then(() => startRefused()).catch(err => console.error('[start] the sandboxes Docker refused to start could not be looked for:', err))
 }
 
 /** Says once which runtime new sandboxes get, and why not qemu where it could be. */
@@ -106,8 +112,12 @@ export function startExecutorBackground(o: { egressReady: Promise<unknown> }): v
   for (const w of copiedFolderWarnings()) console.warn(w)
   sayRuntime()
   startRegistryGc()
-  // Bases of sysbox-vm system folders that no sandbox uses since an earlier Purgatorium (each removal cleans up too)
-  try { cleanUnusedBases() } catch (err) { console.error('[base] clean-up failed:', err instanceof Error ? err.message : err) }
+  const stop = noFolders().then(why => {
+    if (why) { console.error(`[start] ${why}`); return why }
+    // Bases of sysbox-vm system folders that no sandbox uses since an earlier Purgatorium (each removal cleans up too)
+    try { cleanUnusedBases() } catch (err) { console.error('[base] clean-up failed:', err instanceof Error ? err.message : err) }
+    return null
+  })
   // recoverBackups has let go of what an earlier Purgatorium held before it migrates
-  recoverBackups(() => o.egressReady.then(() => migrate(startBackupScheduler))).catch(err => console.error('[backup] recovery failed:', err)).then(() => startBackupScheduler())
+  recoverBackups(() => o.egressReady.then(() => migrate(startBackupScheduler, stop))).catch(err => console.error('[backup] recovery failed:', err)).then(() => startBackupScheduler())
 }

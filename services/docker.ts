@@ -11,6 +11,7 @@ import { ttyShell } from './ttyShell'
 import { lineSplitter } from './logLines'
 import type { DockerStats, ProjectContainer, SandboxMeta, SandboxState, ShellHandle } from './executor/types'
 import { keptContainerList } from './containerList'
+import { ownFileWords } from './mountRefusal'
 
 export type { DockerStats, ProjectContainer, SandboxMeta, SandboxState }
 
@@ -71,8 +72,8 @@ export async function projectContainers(name: string): Promise<ProjectContainer[
   const list = await docker.listContainers({ all: true, filters: { label: [`com.docker.compose.project=${name}`] } })
   return Promise.all(list.map(async c => {
     const service = c.Labels?.['com.docker.compose.service'] ?? ''
-    // A failed start leaves the sandbox exited with State.Error: the list does not have it
-    const error = service === 'sandbox' && c.State !== 'running' ? (await docker.getContainer(c.Id).inspect()).State.Error ?? '' : ''
+    // A failed start leaves a container exited with State.Error, its gateway or frps too: the list does not have it
+    const error = c.State !== 'running' ? (await docker.getContainer(c.Id).inspect()).State.Error ?? '' : ''
     return { service, state: c.State, error, mounts: c.Mounts }
   }))
 }
@@ -169,7 +170,7 @@ export async function listManagedContainersAfresh(): Promise<SandboxMeta[]> {
     // An asleep sandbox and one that cannot start look the same in the list: tell them apart
     if (c.State !== 'running') {
       const error = await cachedStartError(c)
-      if (error) meta.start_error = error
+      if (error) meta.start_error = ownFileWords(error) ?? error
     }
     return meta
   }))

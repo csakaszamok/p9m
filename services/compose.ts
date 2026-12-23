@@ -8,6 +8,7 @@ import { hasDocker } from './capabilities'
 import { NO_DOCKER } from './noDocker'
 import { assertEnvoyFile } from './egress/envoyFile'
 import { hostFolderWords } from './hostMounts'
+import { ownFileWords } from './mountRefusal'
 import { assertFilesThere } from './composeFiles'
 import { notMadeAgain, assertMadeAgain } from './executor/notMadeAgain'
 
@@ -45,11 +46,12 @@ async function startUnlessHeld(composePath: string, start: () => Promise<void>):
   const p = start()
   underWay.add(p)
   try { await p } catch (err) {
-    // A host folder it mounts is gone, or behind a link that leads out: Docker names only its own path of the volume
+    // A file or host folder it mounts is gone, or behind a link that leads out: Docker names only its own path of the volume
     const { stderr, message } = err as { stderr?: unknown; message?: unknown }
-    let said: string | null = null
-    try { said = hostFolderWords(`${message} ${stderr}`, fs.readFileSync(composePath, 'utf8')) } catch { /* no file to look in */ }
-    throw said ? Object.assign(new Error(said), { stderr: said }) : err
+    let said = ownFileWords(`${stderr}\n${message}`)
+    if (said) console.error(`[start] ${path.basename(path.dirname(composePath))}: ${said} (Docker: ${String(stderr || message).trim()})`)
+    else try { said = hostFolderWords(`${message} ${stderr}`, fs.readFileSync(composePath, 'utf8')) } catch { /* no file to look in */ }
+    throw said ? Object.assign(new Error(said, { cause: err }), { stderr: said }) : err
   } finally {
     underWay.delete(p)
     if (!underWay.size) starts.delete(key)

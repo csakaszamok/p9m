@@ -1,0 +1,137 @@
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-refused-'))
+const sandboxes = path.join(root, 'sandboxes')
+vi.stubEnv('SANDBOXES_DIR', sandboxes); vi.stubEnv('EXECUTOR_DATA_DIR', path.join(root, 'executor'))
+afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
+
+interface C { service: string; state: string; error: string }
+const made = vi.hoisted(() => new Map<string, { service: string; state: string; error: string }[]>())
+const docker = vi.hoisted(() => ({ down: false }))
+vi.mock('../../../services/docker', () => ({
+  projectContainers: async (name: string) => structuredClone(made.get(name) ?? []),
+  // As Docker's list: without why a start failed
+  containersByProject: async () => { if (docker.down) throw new Error('connect ENOENT'); return new Map([...made].map(([n, l]) => [n, l.map(c => ({ ...c, error: '' }))])) },
+}))
+const started = vi.hoisted(() => ({ names: [] as string[], fail: new Set<string>() }))
+vi.mock('../../../services/executor/sandboxOps', () => ({ sandboxOps: { resumeSandbox: async (name: string) => { started.names.push(name); if (started.fail.has(name)) throw new Error('no space left on device') } } }))
+
+import { assertFoldersThere, foldersGone, foldersMissing, mountRefusal, noFolders, startRefused } from '../../../services/executor/refusedStarts'
+import { ownFileWords } from '../../../services/mountRefusal'
+
+const DATA = '/var/lib/docker/volumes/p9m_sandboxes/_data', MEDIA = '/var/lib/docker/volumes/p9m_host_0123456789ab/_data'
+const missing = (file: string) => `cannot access path ${DATA}/admin/${file}: lstat ${DATA}/admin/${file.split('/')[0]}: no such file or directory`
+const outside = (file: string) => `path concatenation escapes the base directory, base: ${DATA}, subpath: admin/${file}`
+
+const dirOf = (name: string) => path.join(sandboxes, 'admin', name)
+function sandbox(name: string, error = '', over: Partial<C>[] = []): string {
+  const dir = dirOf(name)
+  fs.mkdirSync(path.join(dir, 'ssh-host-keys'), { recursive: true })
+  fs.writeFileSync(path.join(dir, 'docker-compose.yml'), 'services: {sandbox: {image: x}}\n')
+  made.set(name, [{ service: 'sandbox', state: 'exited', error }, ...over.map(o => ({ service: 'frps', state: 'exited', error: '', ...o }))])
+  return dir
+}
+let said: string[] = []
+beforeEach(() => {
+  fs.rmSync(sandboxes, { recursive: true, force: true }); fs.mkdirSync(sandboxes, { recursive: true })
+  made.clear(); started.names = []; started.fail.clear(); docker.down = false; said = []
+  for (const kind of ['log', 'warn', 'error'] as const) vi.spyOn(console, kind).mockImplementation((...a: unknown[]) => { said.push(a.map(String).join(' ')) })
+})
+
+const DOCKER_TEXTS: [string, ReturnType<typeof mountRefusal>][] = [
+  [missing('p9m-a/envoy.yaml'), { kind: 'missing', path: `${DATA}/admin/p9m-a/envoy.yaml` }],
+  [`Error response from daemon: ${missing('p9m-a/ssh-host-keys')}\n`, { kind: 'missing', path: `${DATA}/admin/p9m-a/ssh-host-keys` }],
+  [`cannot access path ${MEDIA}/a b: lstat ${MEDIA}/a b: no such file or directory`, { kind: 'missing', path: `${MEDIA}/a b` }],
+  [`error while mounting volume '${DATA}': failed to mount local volume: mount /srv/p9m/opt/sandboxes:${DATA}, flags: 0x81000: no such file or directory`, { kind: 'missing', path: DATA }],
+  [outside('p9m-a/ssh-host-keys'), { kind: 'outside', path: `${DATA}/admin/p9m-a/ssh-host-keys` }],
+  [`path concatenation escapes the base directory, base: "${DATA}", subpath: "admin/p9m-a/inner"`, { kind: 'outside', path: `${DATA}/admin/p9m-a/inner` }],
+  [`cannot access path ${DATA}/admin/p9m-a/inner: too many links`, { kind: 'outside', path: `${DATA}/admin/p9m-a/inner` }],
+  ['no such network', null],
+  ['error mounting "daemon.json": not a directory', null],
+  ['OCI runtime create failed: exec: "/init": stat /init: no such file or directory: unknown', null],
+  [`cannot access path ${DATA}/admin/p9m-a/inner: permission denied`, null],
+  ['', null],
+]
+it.each(DOCKER_TEXTS)('tells a missing path from a link outside, and both from another error: %s', (text, want) => {
+  expect(mountRefusal(text)).toEqual(want)
+})
+
+it("a file of the sandbox by its own path, not Docker's; nothing of a host folder", () => {
+  expect(ownFileWords(outside('p9m-a/ssh-host-keys'))).toBe('a file of the sandbox was replaced by a link: ssh-host-keys')
+  expect(ownFileWords(missing('p9m-a/certs/server'))).toBe('a file of the sandbox is not there: certs/server')
+  expect(ownFileWords(DOCKER_TEXTS[3][0])).toMatch(/opt\/sandboxes is not there.*disk/)
+  expect(ownFileWords(DOCKER_TEXTS[2][0])).toBeNull()
+  expect(ownFileWords('no such network')).toBeNull()
+})
+
+describe('sandboxes Docker refused to start', () => {
+  it('starts the refused ones at its start; not one that sleeps, is held, is locked or was stopped by hand', async () => {
+    sandbox('p9m-a', missing('p9m-a/inner'))
+    sandbox('p9m-asleep')
+    fs.mkdirSync(dirOf('p9m-deep'), { recursive: true }) // no containers
+    fs.writeFileSync(path.join(sandbox('p9m-held', missing('p9m-held/inner')), 'hold.json'), JSON.stringify({ reason: 'backup', since: new Date().toISOString(), wasRunning: true }))
+    fs.writeFileSync(path.join(sandbox('p9m-locked', missing('p9m-locked/inner')), 'lock.json'), JSON.stringify({ at: new Date().toISOString(), by: 'admin', asleep: true }))
+    fs.writeFileSync(path.join(sandbox('p9m-hand', missing('p9m-hand/inner')), 'slept-by-hand.json'), '{}')
+    sandbox('p9m-other', 'no such network')
+    sandbox('p9m-z', missing('p9m-z/inner'))
+    expect(await startRefused()).toEqual(['p9m-a', 'p9m-z'])
+    expect(started.names).toEqual(['p9m-a', 'p9m-z'])
+  })
+
+  it('a gateway or frps that was refused counts, not only the sandbox container', async () => {
+    sandbox('p9m-a', '', [{ error: missing('p9m-a/frps.toml') }])
+    sandbox('p9m-b', '', [{ service: 'egress', error: missing('p9m-b/envoy.yaml') }])
+    made.get('p9m-b')![0].state = 'running'
+    expect(await startRefused()).toEqual(['p9m-a', 'p9m-b'])
+  })
+
+  it('one that fails again is logged; the next is started', async () => {
+    sandbox('p9m-a', missing('p9m-a/inner')); sandbox('p9m-b', missing('p9m-b/inner'))
+    started.fail.add('p9m-a')
+    expect(await startRefused()).toEqual(['p9m-b'])
+    expect(started.names).toEqual(['p9m-a', 'p9m-b'])
+    expect(said.filter(l => /p9m-a.*no space left on device/.test(l))).toHaveLength(1)
+  })
+
+  it('a link that leads out is still there: left alone, and said; once the folder is back it is started', async () => {
+    const keys = path.join(sandbox('p9m-a', outside('p9m-a/ssh-host-keys')), 'ssh-host-keys')
+    fs.rmdirSync(keys); fs.symlinkSync(os.tmpdir(), keys)
+    expect(await startRefused()).toEqual([])
+    expect(said.join('\n')).toMatch(/p9m-a.*replaced by a link: ssh-host-keys/)
+    fs.unlinkSync(keys); fs.mkdirSync(keys)
+    expect(await startRefused()).toEqual(['p9m-a'])
+  })
+})
+
+describe('an empty opt/sandboxes', () => {
+  it('is told from no sandbox anywhere', () => {
+    expect(foldersMissing(['p9m-a'], [])).toBe(true)
+    expect(foldersMissing([], [])).toBe(false)
+    expect(foldersMissing(['p9m-a'], ['p9m-b'])).toBe(false)
+  })
+
+  it('Docker has sandboxes and the folder is empty: said, and nothing is removed in this run', async () => {
+    made.set('p9m-a', [{ service: 'sandbox', state: 'exited', error: '' }])
+    expect(await noFolders()).toMatch(/opt\/sandboxes is empty, but Docker has sandboxes: is its disk mounted\?/)
+    expect(foldersGone()).toBe(true)
+    expect(() => assertFoldersThere()).toThrow(/is its disk mounted/)
+  })
+
+  it('no sandbox anywhere is not that case, nor one of another prefix, nor a folder that has some', async () => {
+    expect(await noFolders()).toBeNull()
+    made.set('other-a', [{ service: 'sandbox', state: 'running', error: '' }]); made.set('p9m-tools', [{ service: 'db', state: 'running', error: '' }])
+    expect(await noFolders()).toBeNull()
+    sandbox('p9m-a')
+    docker.down = true // not even asked
+    expect(await noFolders()).toBeNull()
+    expect(() => assertFoldersThere()).not.toThrow()
+  })
+
+  it('empty, and Docker does not say what it has: taken for that case', async () => {
+    docker.down = true
+    expect(await noFolders()).toMatch(/connect ENOENT/)
+  })
+})

@@ -318,6 +318,23 @@ describe('wakeByHost: every wake through p9m', () => {
     composeText = 'traefik.http.routers.frps-x.entrypoints: web,websecure'
   })
 
+  it('Docker refused to start it (a file it mounts is gone): tried once, then the visit is told, until it was started', async () => {
+    const { announceStarted } = await import('../../services/executor/events')
+    dirs = ['p9m-gone']
+    vi.mocked(listManagedContainers).mockResolvedValue([sandboxMeta({ name: 'p9m-gone', owner: 'u@x', template: 't', status: 'exited', container_id: 'x', created_at: '' })] as never)
+    const words = 'Error response from daemon: cannot access path /var/lib/docker/volumes/p9m_sandboxes/_data/admin/p9m-gone/inner: lstat /var/lib/docker/volumes/p9m_sandboxes/_data/admin: no such file or directory'
+    vi.mocked(composeStart).mockRejectedValue(Object.assign(new Error('a file of the sandbox is not there: inner', { cause: { stderr: words } }), { stderr: '' }))
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect((await wakeByHost('gone-web.lvh.me')).result).toBe('started')
+    await vi.waitFor(async () => expect(await wakeByHost('gone-web.lvh.me')).toEqual({ result: 'refused', name: 'p9m-gone' }))
+    expect(composeStart).toHaveBeenCalledTimes(1)
+    expect(startInProgress('p9m-gone')).toBe(false)
+    announceStarted('p9m-gone', '/opt/sandboxes/admin/p9m-gone')
+    vi.mocked(composeStart).mockReturnValue(new Promise(() => {}))
+    expect((await wakeByHost('gone-web.lvh.me')).result).toBe('started')
+    errors.mockRestore()
+  })
+
   it('a sandbox started from the panel a moment ago: waits for its router (in_progress), not no_route', async () => {
     const { markWoken } = await import('../../services/executor/busy')
     dirs = ['p9m-pn']

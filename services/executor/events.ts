@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto'
 import { forgetContainerList } from '../containerList'
+import { forgetRefusal } from '../mountRefusal'
 import { executorFile } from './data'
 import { createJournal, type Cursor, type Journal } from './journal'
 import type { Removal } from './removals'
@@ -61,6 +62,7 @@ export function announce(e: Omit<Envelope, 'v' | 'eventId' | 'boot' | 'seq' | 'a
 
 /** A start that worked: a new run, and its event. Never in the way of the start (nothing for a sandbox that is gone) */
 export function announceStarted(name: string, dir: string): Run | null {
+  forgetRefusal(name)
   try {
     const run = newRun(name, dir)
     if (run) announce({ kind: 'sandbox.started', name, ...run })

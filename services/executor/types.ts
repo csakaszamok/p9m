@@ -34,7 +34,7 @@ export type StartAnswer = { result: 'started'; from: 'asleep' | 'deep_sleep'; ms
 
 /** What a visit to a sandbox's address found, or began */
 export interface WakeAnswer {
-  result: 'not_found' | 'started' | 'in_progress' | 'running' | 'limit' | 'held' | 'locked'
+  result: 'not_found' | 'started' | 'in_progress' | 'running' | 'limit' | 'held' | 'locked' | 'refused'
   from?: 'asleep' | 'deep_sleep'
   refusal?: WakeRefusal
   reason?: Hold['reason']

@@ -22,6 +22,10 @@ vi.mock('../../../services/socketMounts', () => ({ projectContainers: vi.fn(asyn
 vi.mock('../../../services/leftoverDind', () => ({ leftoverDindSandboxes: () => [] }))
 vi.mock('../../../services/hostInfo', () => ({ hostInfo: vi.fn(async () => ({ defaultRuntime: 'sysbox-runc', runtimeMissing: null, desktopWindows: false, kvm: null })) }))
 
+const folders = vi.hoisted(() => ({ gone: null as string | null }))
+vi.mock('../../../services/executor/refusedStarts', () => ({ noFolders: async () => folders.gone, startRefused: step('refused starts'), assertFoldersThere: () => {} }))
+const bases = vi.hoisted(() => ({ clean: vi.fn(() => []) }))
+vi.mock('../../../services/executor/systemBase', async orig => ({ ...(await orig<object>()), cleanUnusedBases: bases.clean }))
 vi.mock('../../../services/executor/copiedFolders', () => ({ copiedFolderWarnings: () => ['WARNING: a copy'] }))
 
 const { startExecutorBackground } = await import('../../../services/executor/background')
@@ -38,11 +42,20 @@ describe('startExecutorBackground', () => {
     expect(order).toEqual(['usage sampler 10000', 'disk sampler', 'registry gc', 'recover begins'])
     answer()
     await vi.waitFor(() => expect(order).toContain('backup scheduler'))
-    expect(order.slice(4)).toEqual(['paths', 'subpaths', 'subpaths end', 'apps-domain', 'network', 'egress', 'image', 'sleep-prune', 'logs', 'timeout', 'version', 'recover ends', 'backup scheduler'])
+    expect(order.slice(4)).toEqual(['paths', 'subpaths', 'subpaths end', 'apps-domain', 'network', 'egress', 'image', 'sleep-prune', 'logs', 'timeout', 'version', 'refused starts', 'recover ends', 'backup scheduler'])
     expect(console.error).toHaveBeenCalledWith('[network] migration failed:', expect.any(Error))
     expect(warn.mock.calls.filter(c => c[0] === 'WARNING: a copy')).toHaveLength(1)
     // It counts as run all the same, and that is said
     expect(console.error).toHaveBeenLastCalledWith(expect.stringMatching(/^\[version\] WARNING: .*network.*next minor version/))
+  })
+  it('Docker has sandboxes and the folder is empty: no migration, no base removed, a line in the log', async () => {
+    order.length = 0; folders.gone = 'opt/sandboxes is empty'; bases.clean.mockClear()
+    startExecutorBackground({ egressReady: Promise.resolve() })
+    await vi.waitFor(() => expect(order).toContain('backup scheduler'))
+    folders.gone = null
+    expect(order.slice(order.indexOf('recover begins'))).toEqual(['recover begins', 'recover ends', 'backup scheduler'])
+    expect(bases.clean).not.toHaveBeenCalled()
+    expect(console.error).toHaveBeenCalledWith('[start] opt/sandboxes is empty')
   })
   it('sandboxes are to be made anew, which may take an hour: backups do not wait for its end', async () => {
     order.length = 0; work.found = true

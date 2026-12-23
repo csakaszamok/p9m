@@ -65,6 +65,8 @@ import { isStackName } from '../dockerFilter/sandboxLabels'
 import { sandboxesVolume } from '../dockerFilter/volumeNames'
 import { withFilesVolume } from '../composeFiles'
 import { stackOfFiles } from './ownFolders'
+import { assertFoldersThere } from './refusedStarts'
+import { noteFailedStart, startWasRefused } from '../mountRefusal'
 import { fileTurn, forgetMove, movingStopped, startedAgain } from './moveState'
 import { cleanUnusedBases, ensureBase, ensurePinnedBase, prepareUppers, systemDirsOf, SYSTEM_FOLDER, type Base } from './systemBase'
 
@@ -130,6 +132,10 @@ async function madeAnew(name: string, hasContainers: boolean): Promise<boolean> 
 
 /** Starts a sandbox that does not run (`status`). */
 async function startContainers(name: string, status: string): Promise<void> {
+  try { await startThem(name, status) } catch (err) { noteFailedStart(name, err); throw err }
+}
+
+async function startThem(name: string, status: string): Promise<void> {
   const composePath = `${dirOf(name)}/docker-compose.yml`
   // Its address reaches p9m until the router is back: a waiting page, not "does not reach the sandbox"
   markWoken(name)
@@ -565,6 +571,8 @@ export const sandboxOps = {
     try {
       const live = (await listManagedContainers({ fresh: true })).find(c => c.name === name)
       if (live?.status === 'running') return { result: 'running', wokenAt: wokenAtOf(name) }
+      // It would fail again, at every request of the waiting page: its owner starts it, or Purgatorium's next start
+      if (startWasRefused(name)) return { result: 'refused' }
       const from = live ? 'asleep' as const : 'deep_sleep' as const
       claim.setFrom(from)
       const composePath = `${dirOf(name)}/docker-compose.yml`
@@ -784,6 +792,7 @@ function recordBackups(name: string, owner: string, runtime: string, { backupId,
  * Empty when it had no volumes.
  */
 async function removeLeftover(name: string): Promise<string> {
+  assertFoldersThere()
   const meta = (await listManagedContainers()).find(c => c.name === name)
   const volumes = await listProjectVolumes(name)
   if (!meta && !volumes.length) throw new Error(`Sandbox not found: ${name}`)

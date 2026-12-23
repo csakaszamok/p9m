@@ -12,6 +12,7 @@ vi.mock('../../../services/wake', () => ({
       : host.startsWith('rs-') ? { result: 'held', name: 'p9m-rs', reason: 'restore' }
       : host.startsWith('rf-') ? { result: 'held', name: 'p9m-rf', reason: 'restore', failed: true }
       : host.startsWith('lk-') || host.startsWith('own-lk') ? { result: 'locked', name: 'p9m-lk' }
+      : host.startsWith('no-') ? { result: 'refused', name: 'p9m-no' }
       : host.startsWith('nr-') ? { result: 'no_route', name: 'p9m-nr' }
       : { result: 'not_found' }),
   movedAppHost: vi.fn((host: string) => host.startsWith('mv-') ? host.replace(/\.p9m\.dev$/, '.p9m.app') : null),
@@ -65,6 +66,16 @@ describe('GET /wake', () => {
     }
     expect(html).not.toContain('src="/assets/')
     expect(html).toContain('data-coal')
+  })
+
+  it('one Docker refused to start: says so with the way to start it, and does not wait for ever', async () => {
+    const res = await handler(req('no-web.lvh.me'))
+    expect(res.status).toBe(409)
+    const html = await res.text()
+    expect(html).toContain('could not be started')
+    expect(html).toContain('href="https://p9m.lvh.me/"')
+    expect(html).not.toContain('data-p9m-waiting')
+    expect(html).not.toContain('http-equiv="refresh"')
   })
 
   it('a locked sandbox: says so, and does not try again by itself', async () => {

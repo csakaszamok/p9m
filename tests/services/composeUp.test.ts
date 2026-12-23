@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -99,6 +99,9 @@ describe('composeUp', () => {
     const v = `/var/lib/docker/volumes/${hostRootVolume('p9m', '/srv')}/_data`
     const failing = (stderr: string) => { const fail = async () => { throw Object.assign(new Error('Command failed: docker compose up'), { stderr }) }; return composeUp(file, 'missing', { run: fail, out: fail }) }
     await expect(failing(`Error response from daemon: cannot access path ${v}/shared/a: lstat ${v}/shared/a: no such file or directory`)).rejects.toMatchObject({ message: 'the host folder /srv/shared/a does not exist, or is behind a link that leads out of /srv' })
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await expect(failing('Error response from daemon: path concatenation escapes the base directory, base: /var/lib/docker/volumes/p9m_sandboxes/_data, subpath: admin/p9m-a/ssh-host-keys')).rejects.toMatchObject({ message: 'a file of the sandbox was replaced by a link: ssh-host-keys' })
+    expect(said).toHaveBeenCalledWith(expect.stringContaining('escapes the base directory'))
     await expect(failing('no space left on device')).rejects.toThrow('Command failed')
     fs.rmSync(dir, { recursive: true })
   })
