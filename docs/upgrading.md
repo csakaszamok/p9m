@@ -11,6 +11,77 @@ If `.env` sets `P9M_VERSION`, change or remove it. Each release's notes are in t
 
 ## To 0.26.0: the login service
 
+Who is signed in is decided by a new service, `p9m-login`. It alone holds the admin's token and password, the sign-in secrets and the lists of access tokens and SSH keys; the web service, which faces the internet, has none of them any more and always runs without root ([Security](security.md#the-login-service)). Users notice nothing: their tokens, SSH keys and, with a `SESSION_SECRET` in `.env`, their sign-ins go on.
+
+> **Read [Going back to 0.25](#going-back-to-025) before you go back.** Without its command 0.25 starts with no access token and no SSH key, and a token you revoke on 0.25 works again on 0.26.
+
+**Do these in this order**, in the install directory:
+
+1. Look for two lines in `.env`:
+
+    ```bash
+    grep -nE '^(WEB_USER|P9M_VERSION)=' .env
+    ```
+
+    Remove a `WEB_USER` line: with `WEB_USER=0:0` nothing starts any more. Remove `P9M_VERSION`, or set it to `0.26.0`.
+2. **Replace `docker-compose.yml`** with this release's (the download at the top of this page), then `docker compose pull && docker compose up -d`.
+3. See what is still open, with this release's `check-host.sh`:
+
+    ```bash
+    curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.25.0/check-host.sh
+    bash check-host.sh
+    ```
+
+**With a `WEB_USER=0:0` line, or the old `docker-compose.yml` and the new version in `P9M_VERSION`, Purgatorium does not start, and nothing in `data/` is changed.** `docker compose up -d` fails after about 45 seconds, and `docker compose logs p9m-web-data p9m-executor-data` says why. Running sandboxes run on meanwhile, but no sandbox wakes, there is no web UI and no API, and apps that need a sign-in do not answer. Do steps 1 and 2, and it goes on.
+
+What changes:
+
+- **The lists move, once:** `data/access-tokens.json` and `data/ssh-keys.json` go to `data/login/`, which only `p9m-login` can read. The originals stay as `data/access-tokens.json.moved` and `data/ssh-keys.json.moved`; nothing reads them, and you may delete them. If a list cannot be read, the start stops and nothing is moved; `docker compose logs p9m-login-data` names it.
+- **An OIDC provider in a container of the same host:** `p9m-login` asks the provider, and it is on a network of its own, `login-net`. If `OIDC_ISSUER` names that container, put it on this network too, in `docker-compose.override.yml`:
+
+    ```yaml
+    services:
+      my-provider: { networks: [default, login-net] }
+    ```
+
+    `docker compose logs p9m-login` warns at the start when the provider does not answer. A provider on the internet needs nothing.
+- **Wrong sign-in settings stop only `p9m-login`:** a default secret with an `https://` `PUBLIC_URL`, or OIDC open to anyone. The web then answers `503` to a sign-in and to the API, while sandboxes run, wake and sleep as before. `docker compose logs p9m-login` says what to fix.
+- **Signing out ends the session itself**, so a copied cookie stops too.
+- **The admin scripts** need `p9m-login` running, besides `p9m`.
+- **After a break-in** there is a list of what to change: [Security](security.md#after-a-break-in-into-the-web).
+
+### Going back to 0.25
+
+1. Before you go back, give `SESSION_SECRET` in `.env` a new value. 0.25 does not know who signed out on 0.26, so with the old value those sessions count again. Everyone has to sign in once more.
+2. Put back 0.25.0's `docker-compose.yml` (and `P9M_VERSION=0.25.0`, if `.env` sets it):
+
+    ```bash
+    curl -fsSL -o docker-compose.yml https://raw.githubusercontent.com/csakaszamok/p9m/v0.25.0/docker-compose.yml
+    docker compose up -d --remove-orphans
+    ```
+
+3. **At once, before anyone makes a token or adds an SSH key there**, give 0.25 the lists. It has none until then, and the command overwrites what is there:
+
+    ```bash
+    docker compose exec p9m cp data/login/access-tokens.json data/login/ssh-keys.json data/
+    ```
+
+    This brings back the tokens and SSH keys from before the upgrade and those made on 0.26. If `docker compose exec` says `p9m` is not running, wait a few seconds and run it again.
+
+**While 0.25 runs, its web service, which faces the internet, can read and write `data/login`.** What is written there counts again on 0.26, without any command. So stay on 0.25 no longer than you have to, and once you are on 0.26 again look through the Access tokens page for tokens nobody knows, and have users look through their SSH keys.
+
+**Forward again, 0.26 goes on with its own lists**, not with what changed on 0.25: a token revoked there works again, one made there does not, and SSH keys likewise. `docker compose logs p9m-login-data` warns of it at each start. To take the lists of 0.25 over:
+
+```bash
+docker compose stop p9m-login
+docker compose run --rm p9m-login-data take-lists
+docker compose up -d
+```
+
+The lists it replaces stay in `data/login`, with `.before-` and the time in their names. If you do not want those of 0.25, delete `data/access-tokens.json` and `data/ssh-keys.json`, and revoke again on 0.26 what you revoked on 0.25.
+
+### Also in 0.26.0
+
 **A new image for `qemu` sandboxes.** Only on Docker Desktop for Windows, where sandboxes run on `qemu`; other sandboxes are not touched. Their image is now foxglove 0.15.1, and Purgatorium moves each one to it at its first start: a running sandbox is restarted once, and the containers in it come back only if they have a [restart policy](https://docs.docker.com/engine/containers/start-containers-automatically/); start the others again yourself. Its files and volumes stay. An asleep one is made anew without being started, a deep-sleeping one gets the image when it wakes, and one held for a backup is moved at the next start.
 
 **Owners with a `$` in their address** (no others are touched). Releases before this one could take a sandbox of `a$b@example.com` for one of `a$$b@example.com`, another user:
@@ -161,7 +232,7 @@ Purgatorium 0.14.0 no longer starts with open defaults. Before `docker compose u
 
 - **`ADMIN_TOKEN`** must be set: `docker compose` refuses to start without it (the compose file had `abc123` as a fallback). `./setup.sh` fills in a random one; scripts and agents using the old token need the new one.
 - **The API port `8081` listens on the host only.** If something on another machine called `http://<server>:8081` (a script, or docker clients getting registry tokens while `PUBLIC_URL` is empty), point it at `PUBLIC_URL` instead, or set `P9M_API_BIND=0.0.0.0` on a trusted network.
-- **With OIDC on, set `OIDC_ALLOWED_DOMAINS` or `OIDC_ALLOWED_EMAILS`**, or Purgatorium refuses to start (`docker compose logs p9m` says why). To keep letting anyone with an account at the provider in, set `OIDC_ALLOW_ANYONE=true`.
+- **With OIDC on, set `OIDC_ALLOWED_DOMAINS` or `OIDC_ALLOWED_EMAILS`**, or nobody can sign in (`docker compose logs p9m-login` says why; before 0.26.0 Purgatorium does not start, and `docker compose logs p9m` says it). To keep letting anyone with an account at the provider in, set `OIDC_ALLOW_ANYONE=true`.
 
 `./check-host.sh`, run in the install directory, lists what is still open.
 
