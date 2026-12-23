@@ -180,6 +180,22 @@ describe("what a sandbox's Docker runs (inner.apps)", () => {
     end()
     await Promise.all(slow)
   }, 30_000)
+
+  it("a user's tabs that wait for one hold up no user's other call, nor the rounds; the kept list stays", async () => {
+    let end!: () => void
+    const until = new Promise<void>(r => { end = r })
+    const { exec, inner } = await setup({ call: vi.fn(async (_c: Caller, op: string) => { if (['inner.containers', 'inner.volumes'].includes(op)) await until; return [] }) as never })
+    await signedIn(async () => {
+      await exec.call(ANN, 'sandboxes.list', {})
+      const slow = Array.from({ length: 140 }, (_, i) => exec.call(ANN, i % 2 ? 'inner.containers' : 'inner.volumes', { name: `p9m-a${i}` }))
+      await exec.call(ANN, 'sandboxes.list', {})
+      expect(vi.mocked(inner.call).mock.calls.filter(c => c[1] === 'sandboxes.list')).toHaveLength(1)
+      await exec.call(ANN, 'sandbox.stats', { name: 'p9m-a' })
+      await exec.call(systemCaller('access'), 'inner.apps', { name: 'p9m-a' })
+      end()
+      await Promise.all(slow)
+    })
+  }, 30_000)
 })
 
 describe('long work', () => {

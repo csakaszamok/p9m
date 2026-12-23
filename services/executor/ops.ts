@@ -11,6 +11,7 @@ import type { DroppedLine } from '../egress/dropped'
 import type { EgressStatus } from '../egress/gateways'
 import type { HostMount } from '../hostMounts'
 import type { Lock } from '../lock'
+import type { ContainerRow, VolumeRow } from '../innerTypes'
 import type { Limits } from '../resources'
 import type { FileEntry } from '../sandboxFiles'
 import type { Prune } from '../sleepPrune'
@@ -164,6 +165,9 @@ export interface ExecutorOps {
   // The sandbox's own Docker
   /** Its running containers, as its apps are read from them: names, state, ports, p9m's labels and compose's names, nothing else (inner/apps.ts) */
   'inner.apps': { in: Named; out: InnerContainer[] }
+  /** For its Containers and Files tabs, a user's only: rows, never Docker's own answer (inner/lists.ts) */
+  'inner.containers': { in: Named; out: ContainerRow[] }
+  'inner.volumes': { in: Named; out: VolumeRow[] }
 
   // Outgoing traffic
   /** expired: whose time was over, now gone too (ping entries left out); until: the new entries'; privateClosed: private open ended with it */

@@ -89,6 +89,8 @@ const ALL_OPS = [
   'files.remove',
   'claudeCode.up',
   'inner.apps',
+  'inner.containers',
+  'inner.volumes',
   'egress.change',
   'egress.dropped',
   'egress.ping',

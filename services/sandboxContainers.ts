@@ -1,36 +1,20 @@
 // The containers in a sandbox's own Docker, for the Containers tab: a terminal opens a shell in a running one.
+import { appsInTime } from './appContainers'
 import { innerDocker } from './innerDocker'
+import type { ContainerRow } from './innerTypes'
 import { resumeScript, type TerminalResume } from './terminalResume'
 import { ttyShell } from './ttyShell'
 import { hasDocker } from './capabilities'
+import { executor } from './executor'
+import type { Principal } from './principal'
 import type { ShellHandle } from './executor/types'
-
-interface InnerContainer { Id: string; Names: string[]; Image: string; State: string; Status: string; Labels: Record<string, string> | null }
-
-export interface ContainerRow { name: string; project: string | null; service: string | null; image: string; state: string; status: string }
 
 /** A container name (or id) as Docker allows it: nothing else reaches the inner Docker's exec */
 export const CONTAINER_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/
 
-/** Every container, running ones first, then by compose project and name. */
-export function containerRows(containers: InnerContainer[]): ContainerRow[] {
-  return containers
-    .map(c => ({
-      name: c.Names[0]?.replace(/^\//, '') ?? c.Id.slice(0, 12),
-      project: c.Labels?.['com.docker.compose.project'] ?? null,
-      service: c.Labels?.['com.docker.compose.service'] ?? null,
-      image: c.Image,
-      state: c.State,
-      status: c.Status,
-    }))
-    .sort((a, b) => Number(b.state === 'running') - Number(a.state === 'running')
-      || (a.project ?? '').localeCompare(b.project ?? '') || a.name.localeCompare(b.name))
-}
-
-/** A running sandbox's containers, asked of its own Docker. */
-export async function sandboxContainers(name: string): Promise<ContainerRow[]> {
-  if (!hasDocker(name)) return []
-  return containerRows(await innerDocker(name).listContainers({ all: true }) as unknown as InnerContainer[])
+/** A running sandbox's containers, which the executor asks of its own Docker. */
+export async function sandboxContainers(caller: Principal, name: string): Promise<ContainerRow[]> {
+  return hasDocker(name) ? executor().call(caller, 'inner.containers', { name }, appsInTime()) : []
 }
 
 /**

@@ -64,7 +64,7 @@ export function fakeCarrier(carry: Carry, at: Map<string, number>): { raw: Set<n
       const { id, name } = JSON.parse(line) as { id: string; name: string }
       asked.push(name)
       const s = net.connect(at.get(name) ?? 1, '127.0.0.1')
-      s.once('error', err => { carry.carried(id, { error: err.message }) })
+      s.once('error', (err: NodeJS.ErrnoException) => { carry.carried(id, { error: err.code ?? 'ERROR' }) }) // as innerCarrier.ts
       s.once('connect', () => {
         raw.add(s)
         s.once('close', () => raw.delete(s))

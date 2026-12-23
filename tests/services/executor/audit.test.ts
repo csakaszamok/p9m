@@ -52,8 +52,8 @@ describe("an executor call's event", () => {
     })
   })
 
-  it("a sandbox's Docker that does not answer is no event: it is asked every 10 s; a refusal is one", () => {
-    expect([200, 500, 502, 503].map(s => auditOfCall(call('inner.apps', s)))).toEqual([null, null, null, null])
+  it("a sandbox's Docker that does not answer is no event: it is asked every 10 s, and by an open tab every 2 s; a refusal is one", () => {
+    for (const op of ['inner.apps', 'inner.containers', 'inner.volumes']) expect([200, 500, 502, 503].map(s => auditOfCall(call(op, s)))).toEqual([null, null, null, null])
     expect(auditOfCall(call('inner.apps', 403, { rule: 'system: wake may not inner.apps' }))).toMatchObject({ outcome: 'denied' })
   })
 

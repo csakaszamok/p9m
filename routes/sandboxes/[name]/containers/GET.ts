@@ -16,4 +16,4 @@ export const openapi = {
   },
 }
 
-export default audited('GET sandboxes/[name]/containers', (req: Request): Promise<Response> => filesRoute(req, async c => hasDocker(c.name) ? Response.json({ containers: await sandboxContainers(c.name) }) : noDockerResponse()))
+export default audited('GET sandboxes/[name]/containers', (req: Request): Promise<Response> => filesRoute(req, async c => hasDocker(c.name) ? Response.json({ containers: await sandboxContainers(c.caller, c.name) }) : noDockerResponse()))

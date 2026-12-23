@@ -14,8 +14,8 @@ const STATUS: Array<[RegExp, number]> = [
   [new RegExp(`^${NO_DOCKER}$`), 409],
 ]
 
-// The socket's errors while the sandbox's inner Docker (on <name>:2376) is not listening yet
-const DOCKER_STARTING = new Set(['ECONNREFUSED', 'ECONNRESET', 'EHOSTUNREACH'])
+// The executor's word for a sandbox's Docker that is not listening yet (executor/inner/lists.ts), and a socket's errors
+const DOCKER_STARTING = new Set(['docker_starting', 'ECONNREFUSED', 'ECONNRESET', 'EHOSTUNREACH'])
 
 /**
  * The owner (or the admin) of a running sandbox; the path (?path= or from the body) only inside the folders that

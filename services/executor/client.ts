@@ -33,6 +33,8 @@ export const LIST_CACHE_MS = 1000
 /** Calls under way at once, of the users, of the system tasks and downloads each: a user's long work holds up no wake, a slow reader no other call */
 const AT_ONCE = 64
 
+/** What a sandbox's own Docker is asked for the tabs of its details */
+const TAB_LISTS: ReadonlySet<OpName> = new Set<OpName>(['inner.containers', 'inner.volumes'])
 /** A shared question's own end: past the 30 s the executor gives a sandbox's Docker */
 const APPS_MS = 35_000
 
@@ -75,6 +77,8 @@ export function createSocketExecutor(o: SocketExecutorOptions): Executor {
   const users = concurrency(AT_ONCE), system = concurrency(AT_ONCE), downloads = concurrency(AT_ONCE)
   // A sandbox's Docker that does not answer keeps its question for seconds: many of them hold up no wake
   const rounds = concurrency(AT_ONCE)
+  // Nor any other user's call, when it is asked for a user's open tabs; those of one caller for one list share a question
+  const tabs = concurrency(AT_ONCE), tabsAsk = new Map<string, Promise<unknown>>()
   /** The newest question about each sandbox's apps */
   const apps = new Map<string, { sent: boolean; answer: Promise<unknown> }>()
   const lists = new Map<string, { at: number; answer: Promise<unknown> }>()
@@ -93,7 +97,7 @@ export function createSocketExecutor(o: SocketExecutorOptions): Executor {
    */
   const as = <T>(caller: Caller, send: (who: Record<string, string>) => Promise<T>, signal?: AbortSignal, op?: OpName): Promise<T> =>
     // A follow-up is a user's long work too (a create)
-    (caller.role !== 'system' || caller.task === 'follow-up' ? users : op === 'inner.apps' ? rounds : system)(() => inTurn(caller, send), signal)
+    (op && TAB_LISTS.has(op) ? tabs : caller.role !== 'system' || caller.task === 'follow-up' ? users : op === 'inner.apps' ? rounds : system)(() => inTurn(caller, send), signal)
 
   async function inTurn<T>(caller: Caller, send: (who: Record<string, string>) => Promise<T>): Promise<T> {
     const told = async (who: Record<string, string>) => {
@@ -160,7 +164,7 @@ export function createSocketExecutor(o: SocketExecutorOptions): Executor {
   async function call<K extends OpName>(caller: Caller, op: K, args: unknown, opts?: { requestId?: string; signal?: AbortSignal }): Promise<OpOut<K>> {
     opts?.signal?.throwIfAborted()
     // What a sandbox's own Docker runs is in no list, and it is asked all the time
-    const forgets = op !== 'sandboxes.list' && op !== 'inner.apps'
+    const forgets = op !== 'sandboxes.list' && op !== 'inner.apps' && !TAB_LISTS.has(op)
     const ask = () => as(caller, who => {
       // As it is sent: asking for the proof may have taken a while
       if (forgets) lists.clear()
@@ -168,8 +172,16 @@ export function createSocketExecutor(o: SocketExecutorOptions): Executor {
     }, opts?.signal, op)
     if (forgets) lists.clear()
     if (op === 'inner.apps' && caller.role === 'system') return await unless(opts?.signal, askApps(caller, args as { name: string }, opts?.requestId)) as OpOut<K>
-    if (op !== 'sandboxes.list') return await ask() as OpOut<K>
     const key = `${encodeCaller(caller)}\n${JSON.stringify(args ?? {})}`
+    if (TAB_LISTS.has(op)) {
+      const tab = `${op}\n${key}`, now = tabsAsk.get(tab)
+      // Each with its own request's proof: one that was refused says nothing of the others
+      if (now) try { return await now as OpOut<K> } catch (err) { if (!ofItsRequest(err)) throw err; return await ask() as OpOut<K> }
+      const mine = ask().finally(() => { tabsAsk.delete(tab) })
+      tabsAsk.set(tab, mine)
+      return await mine as OpOut<K>
+    }
+    if (op !== 'sandboxes.list') return await ask() as OpOut<K>
     const hit = lists.get(key)
     if (hit && Date.now() - hit.at < LIST_CACHE_MS) {
       try { return await hit.answer as OpOut<K> } catch (err) { if (!ofItsRequest(err)) throw err }

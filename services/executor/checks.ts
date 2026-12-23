@@ -141,6 +141,8 @@ export const ACCESS: Record<OpName, Who> = {
   'claudeCode.up': 'named',
 
   'inner.apps': 'named',
+  'inner.containers': 'named',
+  'inner.volumes': 'named',
 
   'egress.change': 'named',
   'egress.dropped': 'named',

@@ -12,9 +12,9 @@ vi.mock('../../services/innerDocker', () => ({ innerDocker: vi.fn(() => { throw 
 
 const { innerDocker } = await import('../../services/innerDocker')
 const { setExecutorForTests } = await import('../../services/executor')
-const asked = vi.fn(async (_caller: unknown, op: string) => { if (op === 'inner.apps') throw new Error('the inner Docker was asked'); return null })
+const asked = vi.fn(async (_caller: unknown, op: string) => { if (op.startsWith('inner.')) throw new Error('the inner Docker was asked'); return null })
 setExecutorForTests({ call: asked } as never)
-const noneAsked = () => { expect(innerDocker).not.toHaveBeenCalled(); expect(asked.mock.calls.filter(c => c[1] === 'inner.apps')).toEqual([]) }
+const noneAsked = () => { expect(innerDocker).not.toHaveBeenCalled(); expect(asked.mock.calls.filter(c => c[1].startsWith('inner.'))).toEqual([]) }
 const { appLinks, appLinksForView, rememberDeclaredAccess } = await import('../../services/appLinks')
 const { publicTcpPorts } = await import('../../services/tcpNames')
 const { hubEntries, refreshHub } = await import('../../services/hub/list')
@@ -27,6 +27,7 @@ const { alsoHosts } = await import('../../services/appNames')
 const { appsDomain } = await import('../../services/domains')
 type DeclaredPort = import('../../services/declaredPorts').DeclaredPort
 
+const ANN = { sub: 'ann@x.test', role: 'user', via: 'session' } as const
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-nd-'))
 const never = vi.fn(async () => { throw new Error('the inner Docker was asked') })
 
@@ -50,8 +51,8 @@ describe('readers of a sandbox without Docker', () => {
     expect(containers).not.toHaveBeenCalled()
   })
   it('containers and volumes: none', async () => {
-    expect(await sandboxContainers('p9m-vm')).toEqual([])
-    expect(await sandboxVolumes('p9m-vm')).toEqual([])
+    expect(await sandboxContainers(ANN, 'p9m-vm')).toEqual([])
+    expect(await sandboxVolumes(ANN, 'p9m-vm')).toEqual([])
     noneAsked()
   })
   it('logs: no containers to follow', async () => {

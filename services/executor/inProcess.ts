@@ -37,7 +37,7 @@ const KEEPS_LIST: ReadonlySet<OpName> = new Set<OpName>([
   'host.info', 'host.webNetworks',
   'backup.config', 'backup.view', 'backup.brief', 'backup.overview', 'backup.page',
   'egress.dropped', 'egress.gatewayStarted', 'egress.ping',
-  'inner.apps', 'claudeLogin.refresh', 'files.list', 'files.readText', 'sandbox.generatedKey',
+  'inner.apps', 'inner.containers', 'inner.volumes', 'claudeLogin.refresh', 'files.list', 'files.readText', 'sandbox.generatedKey',
   'audit.drain', 'events.drain', 'sandbox.removalPending',
 ])
 

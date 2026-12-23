@@ -254,6 +254,8 @@ export const OP_SCHEMAS: Schemas = {
   'claudeCode.up': s(named),
 
   'inner.apps': s(named),
+  'inner.containers': s(named),
+  'inner.volumes': s(named),
 
   'egress.change': s(withName({ change: oneKeyOf({ allow: RULE_BODY, remove: RULE_BODY, mode: RULE_BODY, gateway: RULE_BODY, expire: oneOf(true) }) })),
   'egress.dropped': s(named),
