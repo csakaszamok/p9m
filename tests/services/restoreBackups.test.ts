@@ -1,7 +1,7 @@
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest'
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-restore-backups-'))
 vi.stubEnv('SANDBOXES_DIR', path.join(root, 'sandboxes'))
@@ -42,6 +42,7 @@ import type { Restic, Snapshot } from '../../services/backup/restic'
 import { holdOf, NOTHING_HELD } from '../../services/hold'
 import { forgetSandboxDir, sandboxDir } from '../../services/sandboxPaths'
 import { loadRuntime } from '../../services/runtimeLoader'
+import { _resetVersion } from '../../services/version'
 // @ts-expect-error a plain .mjs script
 import { parse, printable } from '../../scripts/restore-backups.mjs'
 import { fakeWeb, scriptLogin } from '../helpers/fakeWeb'
@@ -201,6 +202,25 @@ describe('restore', () => {
     expect(state).toMatchObject({ backupId: ID1, enabled: false, schedule: DAILY })
     expect(Date.now() - Date.parse(state.enabledAt)).toBeLessThan(MIN)
     expect(r.notes.join('\n')).toMatch(/off/)
+  })
+
+  describe('a backup made by another version is restored, whatever its age, and the admin is told', () => {
+    const file = path.join(root, 'package.json')
+    const runs = (version: string) => { fs.writeFileSync(file, JSON.stringify({ version })); vi.stubEnv('P9M_PACKAGE_JSON', file); _resetVersion() }
+    afterEach(() => { vi.stubEnv('P9M_PACKAGE_JSON', undefined); _resetVersion() })
+    it.each([
+      ['0.29.0', '0.26.3', /from Purgatorium 0\.26\.3, more than one minor version older.*0\.29\.0.*newest 0\.27/],
+      ['0.26.0', undefined, /does not say which version.*0\.25 or older/], ['0.29.0', 'dev', /does not say which version.*0\.25 or older/], ['0.29.0', 5, /does not say which version/],
+      ['0.27.0', '0.30.0', /from a newer Purgatorium, 0\.30\.0/],
+      ['0.27.0', '0.26.9', null], ['0.27.1', '0.27.4', null],
+    ] as const)('%s restores one of %j', async (now, p9m_version, note) => {
+      runs(now)
+      backedUp(1, { manifest: { p9m_version } })
+      const [r] = await restore(['p9m-shop'])
+      expect(r.ok).toBe(true)
+      if (note) expect(r.notes.join('\n')).toMatch(note)
+      else expect(r.notes.join('\n')).not.toMatch(/version|Purgatorium/)
+    })
   })
 
   it('without --old-server-is-gone it is marked: this server makes and forgets none of its backups', async () => {

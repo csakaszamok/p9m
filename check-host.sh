@@ -3,7 +3,7 @@
 # Changes nothing on the host; the sysbox check runs one `docker run --rm ghcr.io/csakaszamok/alpine:3.22` (pulls it), the Kata check another,
 # and the egress firewall's check makes a test macvlan network and removes it.
 #
-#   curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.25.0/check-host.sh | bash -s -- [domain]
+#   curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.25.1/check-host.sh | bash -s -- [domain]
 #   ./check-host.sh [domain]     # domain: the HOST_DOMAIN you plan to use, e.g. dev.example.com (UI: p9m.dev.example.com)
 #
 # Exit code 1 if any check failed (✘), 0 otherwise (warnings ⚠ allowed). What is not secure (!) is listed again at the end.
@@ -344,6 +344,39 @@ if $docker_ok; then
   else ok "$free_gb GB free for Docker ($root)"; fi
 fi
 
+# The version the data in this folder is from, as services/versionStep.ts: data/executor/version.json, which 0.26 and
+# later write; without it 0.25 is told by two folders it makes, or by its folder's mode and group
+if [ -e data/registry-auth.crt ] || [ -e data/registry-notify.secret ]; then
+  # This script's own release, from its install link (scripts/check-release-version.sh keeps it right)
+  this=https://github.com/csakaszamok/p9m/releases/download/v0.25.1/; this=${this%/}; this=${this##*/v}
+  # Where p9m-executor has it, when it was made: an override file may mount another folder. Only if that is a folder here:
+  # Docker Desktop and a remote Docker name one of their own
+  ex=''
+  $docker_ok && ex=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/app/data/executor"}}{{.Source}}{{end}}{{end}}' "$(docker ps -aq --filter label=com.docker.compose.service=p9m-executor 2>/dev/null | head -1)" 2>/dev/null)
+  hidden=false
+  if [ -z "$ex" ] || [ ! -e "$ex" ]; then
+    # Not there at all is what a version before 0.24 leaves; not if a container has one, or a link leads somewhere
+    [ -e data/executor ] || { [ -z "$ex" ] && [ ! -L data/executor ]; } || hidden=true
+    ex=data/executor
+  fi
+  from='' first='' way='install' rule='an upgrade goes one minor version at a time (https://csakaszamok.github.io/p9m/latest/upgrading/)'
+  if $hidden || [ -e "$ex" ] && ! { [ -r "$ex" ] && [ -x "$ex" ]; } || { [ -e "$ex/version.json" ] && [ ! -r "$ex/version.json" ]; }; then
+    warn "$ex cannot be read: not checked whether $this may follow the version this data is from" "run it as root: sudo bash check-host.sh"
+  elif [ -e "$ex/version.json" ]; then from=$(sed -n 's/.*"version":"\([0-9]*\.[0-9]*\)[."+-].*/\1/p' "$ex/version.json")
+  elif { [ -e "$ex/copies" ] && [ -e "$ex/exports" ]; } || [ "$(stat -Lc '%a %g' "$ex" 2>/dev/null)" = '750 10001' ]; then from=0.25
+  else from=old first=0.25; [ -e "$ex/audit" ] || way='go through each minor version, up to'; fi
+  if [[ "$from" =~ ^[0-9]+\.[0-9]+$ ]]; then
+    IFS=. read -r f_major f_minor <<< "$from"; IFS=. read -r t_major t_minor _ <<< "$this"
+    if [ "$f_major" = "$t_major" ]; then [ $((t_minor - f_minor)) -le 1 ] || first=$f_major.$((f_minor + 1))
+    elif [ "$f_major" -lt "$t_major" ]; then [ "$t_major.$t_minor" = "$((f_major + 1)).0" ] || first=$((f_major + 1)).0; fi
+  fi
+  if [ -n "$first" ]; then
+    section "Upgrade"
+    [ "$from" = old ] && from='a Purgatorium before 0.25.0' || from="Purgatorium $from"
+    fail "data/ is from $from: $this does not start with it, $rule" "$way the newest $first first (https://github.com/csakaszamok/p9m/releases?q=$first), let it start, then go on to the next"
+  fi
+fi
+
 section "Egress firewall"
 egress_net="$(env_get EGRESS_NET)"; egress_net=${egress_net:-10.214}
 egress_range="$egress_net.0.0/16"
@@ -639,6 +672,35 @@ if [ -f .env ]; then
     ""|10001:10001) ;;
     *) fail "WEB_USER=$web_user: Purgatorium 0.26.0 or later does not start with it, its web service always runs without root" "remove the WEB_USER line from .env, then docker compose up -d" ;;
   esac
+  # As services/otherPrefix.ts: by the name given at the create, else (or where only root may look) by the folder's
+  prefix=$(env_bare SANDBOX_PREFIX); prefix=${prefix:-p9m}
+  if [[ "$prefix" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
+    others=''
+    gateway_of() { grep -A1 '^ *egress-net:' "${1}docker-compose.yml" 2>/dev/null | sed -n 's/^ *ipv4_address: *\([0-9.]*\).*/\1/p' | head -1; }
+    backups_of() { sed -n 's/.*"backupId": *"\([^"]*\)".*/\1/p' "${1}backup.json" 2>/dev/null | head -1; }
+    for d in opt/sandboxes/*/*/; do
+      name=${d%/}; name=${name##*/}; given=''
+      [[ "$name" =~ ^[a-z0-9][a-z0-9_-]{0,70}$ ]] || continue
+      if [ -x "$d" ]; then
+        [ -e "${d}docker-compose.yml" ] || continue
+        [ ! -r "${d}instance-name" ] || read -r given < "${d}instance-name" || true
+      fi
+      # As services/executor/copiedFolders.ts: with the original's given name, and its gateway address or its backups
+      if [ -n "$given" ] && [ "$name" != "$prefix-$given" ]; then
+        for of in opt/sandboxes/*/"$prefix-$given"/; do
+          ip=$(gateway_of "$d"); id=$(backups_of "$d"); stops=''
+          if [ -n "$ip" ] && [ "$ip" = "$(gateway_of "$of")" ]; then stops="all outgoing traffic of $prefix-$given is refused, and "
+          elif [ -z "$id" ] || [ "$id" != "$(backups_of "$of")" ]; then continue; fi
+          warn "${d%/} is a copy of ${of%/}, made by hand: as long as it is there, ${stops}the short app names of $prefix-$given do not work" "move ${d%/} out of opt/sandboxes"
+        done
+      fi
+      # A name that does not end in the given one is a folder copied by hand, of no other prefix
+      if [ -n "$given" ]; then case "$name" in "$prefix-$given") ;; *"-$given") others="$others $name" ;; esac
+      else case "$name" in "$prefix"-*) ;; *) others="$others $name" ;; esac; fi
+    done
+    [ -z "$others" ] || fail "SANDBOX_PREFIX is $prefix, but these sandboxes were made with another one:$others: Purgatorium 0.26.0 or later does not start with them" "in .env set SANDBOX_PREFIX to what their names begin with (no such line for p9m-...), then docker compose up -d; a folder copied by hand is no sandbox: move it out of opt/sandboxes; with sandboxes of two prefixes, delete those of one before you upgrade"
+  else fail "SANDBOX_PREFIX=$prefix cannot begin a sandbox's name: Purgatorium 0.26.0 or later does not start with it" "lower-case letters, digits, _ and - only, a letter or digit first; remove the line from .env if the sandboxes' names begin with p9m-"
+  fi
   web_name=$(getent passwd 10001 2>/dev/null | cut -d: -f1 || true)
   [ -z "$web_name" ] || warn "user 10001 on this host is $web_name: it can read and change the web service's files in data/ (its keys)" "give $web_name another id (usermod -u), then docker compose up -d"
   login_name=$(getent passwd 10002 2>/dev/null | cut -d: -f1 || true)

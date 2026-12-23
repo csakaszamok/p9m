@@ -39,7 +39,7 @@ multipass version
 Download the cloud-init file, and read it if you like:
 
 ```powershell
-curl.exe -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.25.0/windows-vm-cloud-init.yaml
+curl.exe -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.25.1/windows-vm-cloud-init.yaml
 notepad windows-vm-cloud-init.yaml
 ```
 
@@ -152,7 +152,7 @@ grep -E '^ +"(bip": "[0-9]|default-address-pools")' /etc/docker/daemon.json
 
 Go on only if the second line said `OK` and the last one shows **two** lines, `bip` and `default-address-pools`. With one of them missing, sysbox's installer wants to restart Docker, and refuses to install while there is any container at all, stopped ones too.
 
-**2. Stop** Purgatorium, then the sandboxes. Nothing is removed. A sandbox may take up to 3 minutes to stop, all of them at about the same time:
+**2. Stop** Purgatorium, then the sandboxes. Nothing is removed. A sandbox may take up to 3 minutes to stop, all of them at about the same time. In the second line `p9m-` is what their names begin with: put your `SANDBOX_PREFIX` there if you set one.
 
 ```bash
 docker compose stop

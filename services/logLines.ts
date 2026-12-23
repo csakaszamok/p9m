@@ -3,6 +3,8 @@ import { StringDecoder } from 'string_decoder'
 /** One line of a sandbox app's log. */
 export interface LogLine { t: string; service: string; stream: 'out' | 'err'; line: string }
 export const MAX_LINE = 8192
+/** A frame larger than this is not Docker's: it cuts a line at 16 KiB */
+const MAX_FRAME = 1024 * 1024
 
 /** The compose service a container belongs to, else the container's own name. */
 export function serviceOf(c: { Names?: string[]; Labels?: Record<string, string> }): string {
@@ -28,6 +30,7 @@ export function truncate(text: string): string {
 /** A container's log bytes → lines: Docker's 8-byte frame headers (non-TTY) or raw text (TTY, all stdout). */
 export function lineSplitter(tty: boolean, onLine: (stream: 'out' | 'err', raw: string) => void) {
   let frames: Buffer = Buffer.alloc(0)
+  let broken = false
   const decoders = { out: new StringDecoder('utf8'), err: new StringDecoder('utf8') }
   const partial = { out: '', err: '' }
   const text = (stream: 'out' | 'err', bytes: Buffer) => {
@@ -40,9 +43,12 @@ export function lineSplitter(tty: boolean, onLine: (stream: 'out' | 'err', raw: 
   return {
     push(chunk: Buffer) {
       if (tty) return text('out', chunk)
+      if (broken) return
       frames = frames.length ? Buffer.concat([frames, chunk]) : chunk
       while (frames.length >= 8) {
         const size = frames.readUInt32BE(4)
+        // Nor can the next one be found after it
+        if (size > MAX_FRAME) { broken = true; frames = Buffer.alloc(0); return }
         if (frames.length < 8 + size) break
         text(frames[0] === 2 ? 'err' : 'out', frames.subarray(8, 8 + size))
         frames = frames.subarray(8 + size)

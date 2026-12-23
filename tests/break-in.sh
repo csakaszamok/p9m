@@ -495,6 +495,8 @@ calls "a proof caught from a request is over after a minute, for the executor an
 none_made "with a proof that is over"
 
 # ── 8. The host as it was ────────────────────────────────────────────────────
+# A helper of the executor's own rounds may run just now: it is gone in seconds, a container left behind is not
+for _ in $(seq 20); do [ "$(docker ps -aq | wc -l)" = "$containers_before" ] && break; sleep 1; done
 [ "$(docker ps -aq | wc -l)" = "$containers_before" ] || {
   docker ps -aq --no-trunc | sort | comm -13 "$work/ids-before" - | xargs -r docker inspect --format '{{.Name}} {{.Config.Image}} {{json .Config.Cmd}}'
   fail "the refused calls left containers (above)"; }

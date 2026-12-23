@@ -28,3 +28,8 @@ export function refuseWebUser(setting: string | undefined, holdMs: number, o: Re
   if (!setting || setting === WEB_USER_ONLY) return
   refuse(`WEB_USER=${setting} is not possible any more: from 0.26.0 on the web service always runs without root. Remove the WEB_USER line from .env, then docker compose up -d. Nothing in data/ was changed`, holdMs, o)
 }
+
+/** Data of a version this one may not follow (versionStep.ts) */
+export function refuseOldData(why: string | null, holdMs: number, o: RefuseDeps = realRefuseDeps): void {
+  if (why) refuse(why, holdMs, o)
+}

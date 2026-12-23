@@ -2,17 +2,17 @@ import fs from 'fs'
 import path from 'path'
 import { writeFileDurable } from '../atomicWrite'
 import { executorFile } from '../dataPaths'
-import { readSandboxFileIfAny, writeSandboxFile } from '../sandboxFs'
+import { overwriteSandboxFile, readSandboxFileIfAny, shortenSandboxFile, writeSandboxFile } from '../sandboxFs'
 import { listSandboxDirs, sandboxParent } from '../sandboxPaths'
 import { hasGeneratedKey, keyFile, sandboxHasSsh, whichSandbox } from '../sandboxSsh'
 import { generateSshKeyPair } from '../sshKeygen'
-import { isShortRsa, parsePublicKey } from '../sshKeyFormat'
+import { isShortRsa, keyForLog, parsePublicKey } from '../sshKeyFormat'
 
 /** Which keys open a sandbox with SSH. The owner's own come with the call: their store is the web's. */
 
 /**
- * One more key for this sandbox only (ssh-extra-keys, as POST /sandboxes' ssh_keys), then authorized_keys again; nothing
- * when it is there already. The key is checked first: it goes into sshd's file.
+ * One more key for this sandbox only (ssh-extra-keys, as POST /sandboxes' ssh_keys), then authorized_keys again, also
+ * when it is there already: that write may have failed the last time. The key is checked first: it goes into sshd's file.
  */
 export function addSandboxKey(name: string, key: string, ownerKeys: string[], usersDir = sandboxParent(name)): { error: string } | { added: boolean } {
   if (!sandboxHasSsh(name, usersDir)) return { error: 'the sandbox has no SSH (made before SSH came)' }
@@ -20,11 +20,11 @@ export function addSandboxKey(name: string, key: string, ownerKeys: string[], us
   if ('error' in parsed) return parsed
   const extraFile = path.join(usersDir, name, 'ssh-extra-keys')
   const extra = fs.existsSync(extraFile) ? fs.readFileSync(extraFile, 'utf8').split('\n').map(l => l.trim()).filter(Boolean) : []
-  if (extra.some(l => l === parsed.line || l.startsWith(`${parsed.line} `))) return { added: false }
+  const added = !extra.some(l => l === parsed.line || l.startsWith(`${parsed.line} `))
   const line = parsed.comment ? `${parsed.line} ${parsed.comment}` : parsed.line
-  fs.writeFileSync(extraFile, [...extra, line].map(l => `${l}\n`).join(''))
+  if (added) overwriteSandboxFile(path.join(usersDir, name), 'ssh-extra-keys', [...extra, line].map(l => `${l}\n`).join(''))
   writeAuthorizedKeys(name, ownerKeys, usersDir)
-  return { added: true }
+  return { added }
 }
 
 /** authorized_keys = the owner's keys (a line each, named) + the keys given when the sandbox was created. sshd reads it on every login. */
@@ -34,28 +34,35 @@ export function writeAuthorizedKeys(name: string, ownerKeys: string[], usersDir 
   const extra = fs.existsSync(extraFile) ? fs.readFileSync(extraFile, 'utf8').split('\n').map(l => l.trim()).filter(Boolean) : []
   const genPub = path.join(dir, 'ssh-key.pub')
   const generated = fs.existsSync(genPub) ? [fs.readFileSync(genPub, 'utf8').trim()].filter(Boolean) : []
-  const all = [...ownerKeys, ...extra, ...generated], lines = all.filter(l => !isShortRsa(l))
-  if (lines.length < all.length) console.warn(`[ssh-keys] ${name}: ${all.length - lines.length} RSA key(s) under 2048 bits left out`)
+  const all = [...ownerKeys, ...extra, ...generated], lines = all.filter(l => !isShortRsa(l)), short = all.filter(isShortRsa)
+  if (short.length) console.warn(`[ssh-keys] ${name}: RSA keys under 2048 bits left out: ${short.map(keyForLog).join(', ')}`)
   // In place, not tmp + rename: the sandbox has this one file bind-mounted, and such a mount follows
   // the file, not the path — after a rename a running sandbox (Linux engine) would keep the old keys.
   // sshd reads it on every login, so the worst case is one login during the write.
-  fs.writeFileSync(path.join(dir, 'authorized_keys'), lines.map(l => `${l}\n`).join(''))
+  overwriteSandboxFile(dir, 'authorized_keys', lines.map(l => `${l}\n`).join(''))
   return lines.length
 }
 
 /**
  * At each start: RSA keys too short, from before they were refused, out of every sandbox. From the file itself, so it
- * needs nobody's list of keys. In place, as writeAuthorizedKeys does it. One sandbox failing stops no other.
+ * needs nobody's list of keys; the log names each, since one given to a sandbox only is on no list its owner sees. One
+ * sandbox failing stops no other.
  */
 export function dropShortKeys(): void {
   for (const { name, dir } of listSandboxDirs()) {
     try {
-      const all = readSandboxFileIfAny(dir, 'authorized_keys')?.split('\n').filter(l => l.trim()) ?? []
-      const kept = all.filter(l => !isShortRsa(l))
-      if (kept.length === all.length) continue
-      fs.writeFileSync(path.join(dir, 'authorized_keys'), kept.map(l => `${l}\n`).join(''))
-      console.warn(`[ssh-keys] ${name}: ${all.length - kept.length} RSA key(s) under 2048 bits taken out`)
-    } catch (err) { console.error(`[ssh-keys] ${name}: RSA keys under 2048 bits may still open it: ${err instanceof Error ? err.message : err}`) }
+      let short: string[] = []
+      shortenSandboxFile(dir, 'authorized_keys', text => {
+        const all = text.split('\n').filter(l => l.trim())
+        short = all.filter(isShortRsa)
+        return short.length ? all.filter(l => !isShortRsa(l)).map(l => `${l}\n`).join('') : null
+      })
+      if (short.length) console.warn(`[ssh-keys] ${name}: RSA keys under 2048 bits taken out: ${short.map(keyForLog).join(', ')}`)
+    } catch (err) {
+      // No SSH in it (made before SSH came), or a folder that is no sandbox
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue
+      console.error(`[ssh-keys] ${name}: RSA keys under 2048 bits may still open it: ${err instanceof Error ? err.message : err}`)
+    }
   }
 }
 

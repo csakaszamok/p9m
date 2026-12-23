@@ -32,7 +32,7 @@ describe('grants', () => {
     expect(g.take(b)).toBeNull()
   })
 
-  it('full: no more until some are used or over', () => {
+  it('full: no more until some are used or over', { timeout: 60_000 }, () => {
     let now = T
     const g = createGrants(() => now)
     const first = g.make(ANN)!

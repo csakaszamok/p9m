@@ -17,28 +17,41 @@ import { startRegistryGc } from '../registryGc'
 import { directSocketWarning, ownSocketWarning, projectContainers } from '../socketMounts'
 import { migrateVhostTimeout } from '../uploadTimeoutMigration'
 import { startUsageSampler } from '../usageSampler'
+import { recordVersion } from '../versionStep'
 import { listSandboxDirs } from '../sandboxPaths'
 import { systemCaller } from './index'
+import { copiedFolderWarnings } from './copiedFolders'
 import { notMadeAgainWarnings } from './notMadeAgain'
 import { ownFolders } from './ownFolders'
 import { cleanUnusedBases } from './systemBase'
 
-/** The migrations, in this order: each one's failure is logged, and the next goes on. */
+/** The migrations, in this order: each one's failure is logged, and the next goes on. Then the version is recorded. */
 function migrate(): Promise<unknown> {
+  const failed: string[] = []
+  const failure = (what: string, work = 'migration') => (err: unknown) => { failed.push(what); console.error(`[${what}] ${work} failed:`, err) }
   // Sandboxes whose install directory was moved or renamed: point their mounts at the current directory; then those
   // made under another apps domain (APPS_DOMAIN set or changed): their apps under the current one
-  return migrateHostPaths().catch(err => console.error('[paths] migration failed:', err))
-    .then(() => migrateAppsDomain()).catch(err => console.error('[apps-domain] migration failed:', err))
-    .then(() => migrateReadOnlyMounts()).catch(err => console.error('[mounts] migration failed:', err))
-    .then(() => migrateIsolatedNetwork()).catch(err => console.error('[network] migration failed:', err))
+  return migrateHostPaths().catch(failure('paths'))
+    .then(() => migrateAppsDomain()).catch(failure('apps-domain'))
+    .then(() => migrateReadOnlyMounts()).catch(failure('mounts'))
+    .then(() => migrateIsolatedNetwork()).catch(failure('network'))
     // Behind their egress gateway (or off it: EGRESS_FIREWALL=off), their image moved with it where the gateway needs a
     // newer one: on the networks the migrations before give them, before the image migration
-    .then(() => migrateEgress()).catch(err => console.error('[egress] migration failed:', err))
-    .then(() => migrateSandboxImage()).catch(err => console.error('[image] migration failed:', err))
+    .then(() => migrateEgress()).catch(failure('egress'))
+    .then(() => migrateSandboxImage()).catch(failure('image'))
     // SLEEP_PRUNE changed in .env since: the sandboxes the image migration did not just move get it
-    .then(() => reconcileSleepPrune()).catch(err => console.error('[sleep-prune] reconcile failed:', err))
-    .then(() => migrateLogLimits()).catch(err => console.error('[logs] migration failed:', err))
-    .then(() => migrateVhostTimeout()).catch(err => console.error('[timeout] migration failed:', err))
+    .then(() => reconcileSleepPrune()).catch(failure('sleep-prune', 'reconcile'))
+    .then(() => migrateLogLimits()).catch(failure('logs'))
+    .then(() => migrateVhostTimeout()).catch(failure('timeout'))
+    // Last: until then this start is not through, and the next minor version is not to follow it yet
+    .then(() => {
+      recordVersion()
+      // It counts as run all the same: one sandbox that never migrates would else keep the server from every upgrade.
+      // Always said: most migrations name a sandbox they could not move in the log, and go on
+      const rest = 'What failed is tried again at the next start: see that it goes through before you upgrade to the next minor version'
+      if (failed.length) console.error(`[version] WARNING: this version is recorded as run here, although not every migration went through (${failed.join(', ')}, above). ${rest}`)
+      else console.log(`[version] this version is recorded as run here, also if a line above says that a sandbox's migration failed. ${rest}`)
+    }).catch(err => console.error('[version] data/executor/version.json could not be written, so the next upgrade may be refused:', err))
 }
 
 /** Says once which runtime new sandboxes get, and why not qemu where it could be. */
@@ -84,6 +97,7 @@ export function startExecutorBackground(o: { egressReady: Promise<unknown> }): v
   { const left = leftoverDindWarning(leftoverDindSandboxes()); if (left) console.warn(left) }
   // Those whose name or address is refused now
   for (const w of notMadeAgainWarnings(listSandboxDirs().map(s => s.name))) console.warn(w)
+  for (const w of copiedFolderWarnings()) console.warn(w)
   sayRuntime()
   startRegistryGc()
   // Bases of sysbox-vm system folders that no sandbox uses since an earlier Purgatorium (each removal cleans up too)

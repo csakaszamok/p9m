@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest'
+import crypto from 'crypto'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -18,6 +19,9 @@ const refreshOwnerSandboxes = (owner: string) => sandboxKeys.refreshOwnerSandbox
 
 const KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILQbLq+klAOn7bvdZ+bf7t83dWYc3AfKM/YVFsjF6tLa test@p9m'
 const LINE = KEY.split(' ').slice(0, 2).join(' ')
+// 1024 bits: the type, the exponent 65537 and a modulus of 128 bytes after its zero byte
+const SHORT = `ssh-rsa ${Buffer.concat([Buffer.from('000000077373682d727361' + '00000003010001' + '0000008100', 'hex'), Buffer.alloc(128, 0xff)]).toString('base64')}`
+const SHORT_PRINT = `SHA256:${crypto.createHash('sha256').update(Buffer.from(SHORT.split(' ')[1], 'base64')).digest('base64').replace(/=+$/, '')}`
 const EXTRA = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILQbLq+klAOn7bvdZ+bf7t83dWYc3AfKM/YVFsjF6tLb'
 
 function sandbox(name: string, labels: Record<string, string>, extra?: string) {
@@ -50,30 +54,72 @@ describe('sandbox authorized_keys', () => {
   })
 
   it('leaves out an RSA key under 2048 bits that was added before those were refused', () => {
-    // 1024 bits: the type, the exponent 65537 and a modulus of 128 bytes after its zero byte
-    const short = `ssh-rsa ${Buffer.concat([Buffer.from('000000077373682d727361' + '00000003010001' + '0000008100', 'hex'), Buffer.alloc(128, 0xff)]).toString('base64')}`
-    sandbox('p9m-s', { 'p9m.ssh': 'true', 'p9m.owner': 'alice' }, `${short} old\n${EXTRA}`)
+    sandbox('p9m-s', { 'p9m.ssh': 'true', 'p9m.owner': 'alice' }, `${SHORT} old\n${EXTRA}`)
     const said = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    expect(writeAuthorizedKeys('p9m-s', [`${short} laptop`, `${LINE} new`], users)).toBe(2)
-    expect(said).toHaveBeenCalledWith('[ssh-keys] p9m-s: 2 RSA key(s) under 2048 bits left out')
+    expect(writeAuthorizedKeys('p9m-s', [`${SHORT} laptop`, `${LINE} new`], users)).toBe(2)
+    expect(said).toHaveBeenCalledWith(`[ssh-keys] p9m-s: RSA keys under 2048 bits left out: ${SHORT_PRINT} (laptop), ${SHORT_PRINT} (old)`)
     said.mockRestore()
     expect(fs.readFileSync(path.join(users, 'p9m-s', 'authorized_keys'), 'utf8')).toBe(`${LINE} new\n${EXTRA}\n`)
   })
 
   it('takes such a key out of every sandbox at the start, and leaves the other files as they are', () => {
-    const short = `ssh-rsa ${Buffer.concat([Buffer.from('000000077373682d727361' + '00000003010001' + '0000008100', 'hex'), Buffer.alloc(128, 0xff)]).toString('base64')}`
     for (const n of ['p9m-s1', 'p9m-s2', 'p9m-s3']) sandbox(n, { 'p9m.ssh': 'true', 'p9m.owner': 'alice' })
     const file = (n: string) => path.join(users, n, 'authorized_keys')
-    fs.writeFileSync(file('p9m-s1'), `${short} old\n${LINE} laptop\n${short}\n`)
+    fs.writeFileSync(file('p9m-s1'), `${SHORT} old\n${LINE} laptop\n${SHORT}\n`)
     fs.writeFileSync(file('p9m-s2'), `${LINE} laptop`)
     const said = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const inode = fs.statSync(file('p9m-s1')).ino
     dropShortKeys()
     dropShortKeys()
-    expect(said.mock.calls).toEqual([['[ssh-keys] p9m-s1: 2 RSA key(s) under 2048 bits taken out']])
+    // A running sandbox has this file mounted, not its name
+    expect(fs.statSync(file('p9m-s1')).ino).toBe(inode)
+    expect(said.mock.calls).toEqual([[`[ssh-keys] p9m-s1: RSA keys under 2048 bits taken out: ${SHORT_PRINT} (old), ${SHORT_PRINT}`]])
     said.mockRestore()
     expect(fs.readFileSync(file('p9m-s1'), 'utf8')).toBe(`${LINE} laptop\n`)
     expect(fs.readFileSync(file('p9m-s2'), 'utf8')).toBe(`${LINE} laptop`)
     expect(fs.existsSync(file('p9m-s3'))).toBe(false)
+  })
+
+  it('a full disk costs no key: the file is as it was, the log says so, and the next sandbox is done', () => {
+    for (const n of ['p9m-s1', 'p9m-s2']) sandbox(n, { 'p9m.ssh': 'true', 'p9m.owner': 'alice' })
+    const file = (n: string) => path.join(users, n, 'authorized_keys')
+    const before = `${SHORT} old\n${LINE} laptop\n`
+    for (const n of ['p9m-s1', 'p9m-s2']) fs.writeFileSync(file(n), before)
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {}), warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const full = vi.spyOn(fs, 'writeSync').mockImplementationOnce(() => { throw new Error('ENOSPC: no space left on device, write') })
+    dropShortKeys()
+    full.mockRestore()
+    expect(said.mock.calls).toEqual([[expect.stringMatching(/^\[ssh-keys\] p9m-s1: RSA keys under 2048 bits may still open it: ENOSPC/)]])
+    said.mockRestore(); warned.mockRestore()
+    expect(fs.readFileSync(file('p9m-s1'), 'utf8')).toBe(before)
+    expect(fs.readFileSync(file('p9m-s2'), 'utf8')).toBe(`${LINE} laptop\n`)
+  })
+
+  it.skipIf(process.platform === 'win32')('a file it cannot look into is named, not passed over: a link, one over 1 MiB, a folder', () => {
+    for (const n of ['p9m-s1', 'p9m-s2', 'p9m-s3', 'p9m-s4']) sandbox(n, { 'p9m.ssh': 'true', 'p9m.owner': 'alice' })
+    const file = (n: string) => path.join(users, n, 'authorized_keys')
+    const other = path.join(users, 'other-file')
+    fs.writeFileSync(other, `${SHORT} old\n`)
+    fs.symlinkSync(other, file('p9m-s1'))
+    fs.writeFileSync(file('p9m-s2'), `${SHORT} ${'x'.repeat(1024 * 1024)}\n`)
+    fs.mkdirSync(file('p9m-s3'))
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    dropShortKeys()
+    const lines = said.mock.calls.map(c => String(c[0])).sort()
+    said.mockRestore()
+    expect(lines.map(l => /^\[ssh-keys\] (\S+): RSA keys under 2048 bits may still open it: ./.exec(l)?.[1])).toEqual(['p9m-s1', 'p9m-s2', 'p9m-s3'])
+    expect(fs.readFileSync(other, 'utf8')).toBe(`${SHORT} old\n`)
+  })
+
+  it("a key's name in the log is one short line, whatever is in it", () => {
+    sandbox('p9m-s', { 'p9m.ssh': 'true', 'p9m.owner': 'alice' })
+    fs.writeFileSync(path.join(users, 'p9m-s', 'authorized_keys'), `${SHORT} a\u001b[2J\r${'b'.repeat(500)}\n`)
+    const said = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    dropShortKeys()
+    const line = String(said.mock.calls[0]?.[0])
+    said.mockRestore()
+    expect(line).toMatch(/\(a\[2J b+\)$/)
+    expect(line.length).toBeLessThan(220)
   })
 
   it('one more key for one sandbox: into ssh-extra-keys once, then authorized_keys; a bad key or no SSH changes nothing', async () => {
@@ -148,6 +194,60 @@ describe('sandbox authorized_keys', () => {
     writeAuthorizedKeys('p9m-m', await ownerKeysOf('alice'), users)
     expect(fs.statSync(f).ino).toBe(ino)
     expect(fs.readFileSync(f, 'utf8')).toBe(`${LINE} laptop\n`)
+  })
+  it('one more key, and the write fails half way: the keys given before stay, in both files', () => {
+    sandbox('p9m-xfull', { 'p9m.ssh': 'true' }, EXTRA)
+    writeAuthorizedKeys('p9m-xfull', [], users)
+    const texts = () => ['ssh-extra-keys', 'authorized_keys'].map(f => fs.readFileSync(path.join(users, 'p9m-xfull', f), 'utf8'))
+    const real = fs.writeSync
+    let calls = 0
+    const spy = vi.spyOn(fs, 'writeSync').mockImplementation(((fd: number, data: Buffer, at: number, length: number, position: number) => {
+      if (++calls === 2) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
+      return real(fd, data, at, calls === 1 ? 20 : length, position)
+    }) as never)
+    try { expect(() => addSandboxKey('p9m-xfull', KEY, [], users)).toThrow('ENOSPC') } finally { spy.mockRestore() }
+    expect(texts()).toEqual([`${EXTRA}\n`, `${EXTRA}\n`])
+    expect(addSandboxKey('p9m-xfull', KEY, [], users)).toEqual({ added: true })
+    expect(texts()[1]).toContain(LINE)
+  })
+  // Emptied first, a full disk would shut the owner out until the next change of their keys
+  it.each([['longer', ''], ['shorter', 'old key\n'.repeat(40)]])('a write that fails half way (a full disk), the new text %s: the old keys stay, in the same file, but for one that is being removed', (_, gone) => {
+    const stays = `${LINE} laptop\n`, old = gone + stays
+    sandbox('p9m-full', { 'p9m.ssh': 'true' })
+    const f = path.join(users, 'p9m-full', 'authorized_keys')
+    fs.writeFileSync(f, old)
+    const ino = fs.statSync(f).ino, real = fs.writeSync
+    let calls = 0
+    const spy = vi.spyOn(fs, 'writeSync').mockImplementation(((fd: number, data: Buffer, at: number, length: number, position: number) => {
+      if (++calls === 2) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
+      return real(fd, data, at, calls === 1 ? 20 : length, position)
+    }) as never)
+    const keys = [`${LINE} laptop`, `${EXTRA} new`]
+    try { expect(() => writeAuthorizedKeys('p9m-full', keys, users)).toThrow('ENOSPC') } finally { spy.mockRestore() }
+    expect([fs.readFileSync(f, 'utf8'), fs.statSync(f).ino]).toEqual([stays, ino])
+    writeAuthorizedKeys('p9m-full', keys, users)
+    expect([fs.readFileSync(f, 'utf8'), fs.statSync(f).ino]).toEqual([`${stays}${EXTRA} new\n`, ino])
+  })
+  it('a disk that takes nothing at all: the log says that a removed key may still open the sandbox', () => {
+    sandbox('p9m-dead', { 'p9m.ssh': 'true' })
+    fs.writeFileSync(path.join(users, 'p9m-dead', 'authorized_keys'), 'old key\n')
+    const spy = vi.spyOn(fs, 'writeSync').mockImplementation(() => { throw new Error('EIO') })
+    const cut = vi.spyOn(fs, 'ftruncateSync').mockImplementation(() => { throw new Error('EIO') })
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      expect(() => writeAuthorizedKeys('p9m-dead', [`${LINE} laptop`], users)).toThrow('EIO')
+      expect(said.mock.calls.join()).toMatch(/p9m-dead\/authorized_keys.*a removed key may still open the sandbox/)
+    } finally { for (const s of [spy, cut, said]) s.mockRestore() }
+  })
+  it('one more key, in ssh-extra-keys but not in authorized_keys (that write failed): the next try puts it there', () => {
+    sandbox('p9m-again', { 'p9m.ssh': 'true' }, EXTRA)
+    const f = path.join(users, 'p9m-again', 'authorized_keys')
+    fs.mkdirSync(f)
+    expect(() => addSandboxKey('p9m-again', KEY, [], users)).toThrow()
+    fs.rmdirSync(f)
+    expect(addSandboxKey('p9m-again', KEY, [], users)).toEqual({ added: false })
+    expect(fs.readFileSync(f, 'utf8')).toContain(LINE)
+    expect(fs.readFileSync(path.join(users, 'p9m-again', 'ssh-extra-keys'), 'utf8').split(LINE)).toHaveLength(2)
   })
 
   it('creates a generated key once: private file, public file, and the public key in authorized_keys', () => {
