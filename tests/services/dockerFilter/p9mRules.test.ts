@@ -8,6 +8,7 @@ import {
 } from '../../../services/dockerFilter/p9mRules'
 import { createBodies } from '../../helpers/composeBodies'
 import { newCompose } from '../../helpers/sandboxCompose'
+import { SUBPATH_RULE } from '../../../services/dockerFilter/subpaths'
 import { fakeHost, OWN_IMAGE, PROFILE, SANDBOX, SANDBOX_LABELS } from '../../helpers/filterHost'
 import { sysAdminProfile } from '../../../services/dockerFilter/p9mHost'
 import { EGRESS_IMAGE } from '../../../services/egress/image'
@@ -985,7 +986,7 @@ describe('p9m rules: the egress gateway', () => {
     ['a deeper working directory, and an envoy.yaml there', gateway({ Binds: ['/srv/p9m/opt/sandboxes/admin/p9m-X/inner/envoy.yaml:/etc/p9m/envoy.yaml:ro'] }, { Labels: { ...gateway().Labels, 'com.docker.compose.project.working_dir': '/opt/sandboxes/admin/p9m-X/inner' } }), 'gateway: HostConfig.Binds'],
     ['a working directory one level up, and an envoy.yaml there', gateway({ Binds: ['/srv/p9m/opt/sandboxes/p9m-X/envoy.yaml:/etc/p9m/envoy.yaml:ro'] }, { Labels: { ...gateway().Labels, 'com.docker.compose.project.working_dir': '/opt/sandboxes/p9m-X' } }), 'gateway: HostConfig.Binds'],
     ['an anonymous volume (filled from the image, mountable elsewhere)', gateway({}, { Volumes: { '/usr/local/bin': {} } }), 'not allowed: Volumes'],
-    ['a volume over its files', gateway({ Mounts: [{ Type: 'volume', Source: `${SANDBOX}_x`, Target: '/usr/local/bin' }] }), 'not allowed: HostConfig.Mounts'],
+    ['a volume over its files', gateway({ Mounts: [{ Type: 'volume', Source: `${SANDBOX}_x`, Target: '/usr/local/bin' }] }), `${SUBPATH_RULE}: HostConfig.Mounts[0]`],
     ['a tmpfs', gateway({ Tmpfs: { '/etc/p9m': '' } }), 'not allowed: HostConfig.Tmpfs'],
     ['a device', gateway({ Devices: [{ PathOnHost: '/dev/kvm', PathInContainer: '/dev/kvm', CgroupPermissions: 'rwm' }] }), 'not allowed: HostConfig.Devices'],
     // The rest of its shape

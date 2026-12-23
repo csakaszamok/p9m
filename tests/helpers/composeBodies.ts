@@ -4,7 +4,7 @@ import yaml from 'js-yaml'
  * The create bodies compose (5.x) sends for a sandbox's compose file, in the shape of those it was recorded sending
  * (tests/services/dockerFilter/fixtures/recorded.txt): $$ is $, a command given as a text is split into words, binds
  * with their mode, named volumes under the project's name, the long syntax as Mounts, each network an endpoint whose
- * aliases begin with the container's name and the service's.
+ * aliases begin with the container's name and the service's. An external volume goes by its own name.
  */
 
 type Obj = Record<string, unknown>
@@ -33,12 +33,32 @@ function labels(v: unknown): Record<string, string> {
   return Object.fromEntries(pairs.map(([k, x]) => [k, x === null ? '' : String(x)]))
 }
 
+/** The volume docker-filter makes of opt/sandboxes, for Purgatorium's own project p9m */
+export const SANDBOXES_VOLUME = 'p9m_sandboxes'
+
+/** A compose file with each mount of the sandbox's folder (on the host: dir) as a subpath of that volume, <owner>/<name>/… */
+export function withSubpaths(compose: string, dir: string): string {
+  const doc = yaml.load(compose, { schema: yaml.CORE_SCHEMA }) as { services: Record<string, Obj>; volumes?: Obj }
+  const own = dir.split('/').slice(-2).join('/')
+  for (const s of Object.values(doc.services)) {
+    if (!Array.isArray(s.volumes)) continue
+    s.volumes = s.volumes.map((v: unknown) => {
+      const [src, target, mode] = isObj(v) ? [String(v.source), v.target, v.read_only ? 'ro' : ''] : String(v).split(':')
+      if (!String(src).startsWith(`${dir}/`)) return v
+      return { type: 'volume', source: 'sandboxes', target, ...(mode === 'ro' ? { read_only: true } : {}), volume: { nocopy: true, subpath: `${own}/${String(src).slice(dir.length + 1)}` } }
+    })
+  }
+  doc.volumes = { ...doc.volumes, sandboxes: { external: true, name: SANDBOXES_VOLUME } }
+  return yaml.dump(doc, { lineWidth: -1 })
+}
+
 export interface CreateBody extends Obj { Image: string; Labels: Record<string, string>; HostConfig: Obj; NetworkingConfig: { EndpointsConfig: Record<string, Obj & { Aliases: string[] }> } }
 
 /** By service. dir: the working directory, as the executor sees the sandbox's folder */
 export function createBodies(compose: string, project: string, dir = `/opt/sandboxes/admin/${project}`): Record<string, CreateBody> {
   // Not the timestamp type of YAML: compose takes a label's date as the text it is
-  const doc = interpolated(yaml.load(compose, { schema: yaml.CORE_SCHEMA })) as { services: Record<string, Obj> }
+  const doc = interpolated(yaml.load(compose, { schema: yaml.CORE_SCHEMA })) as { services: Record<string, Obj>; volumes?: Obj }
+  const volumeName = (key: string) => { const v = mapOf(mapOf(doc.volumes)[key]); return v.external ? String(v.name ?? key) : `${project}_${key}` }
   return Object.fromEntries(Object.entries(doc.services).map(([service, s]) => {
     const container = String(s.container_name ?? `${project}-${service}-1`)
     const volumes = (Array.isArray(s.volumes) ? s.volumes : []) as unknown[]
@@ -58,8 +78,8 @@ export function createBodies(compose: string, project: string, dir = `/opt/sandb
           return [`${src.startsWith('/') ? src : `${project}_${src}`}:${dst}:${mode ?? 'rw'}`]
         }),
         Mounts: volumes.flatMap(v => (!isObj(v) ? [] : [{
-          Type: v.type, Source: v.type === 'volume' ? `${project}_${String(v.source)}` : v.source, Target: v.target, ...(v.read_only ? { ReadOnly: true } : {}),
-          ...(isObj(v.volume) && v.volume.nocopy ? { VolumeOptions: { NoCopy: true } } : {}), ...(isObj(v.bind) ? { BindOptions: {} } : {}),
+          Type: v.type, Source: v.type === 'volume' ? volumeName(String(v.source)) : v.source, Target: v.target, ...(v.read_only ? { ReadOnly: true } : {}),
+          ...(isObj(v.volume) ? { VolumeOptions: { ...(v.volume.nocopy ? { NoCopy: true } : {}), ...(v.volume.subpath ? { Subpath: v.volume.subpath } : {}) } } : {}), ...(isObj(v.bind) ? { BindOptions: {} } : {}),
         }])),
         NetworkMode: netName(Object.keys(nets)[0]), RestartPolicy: s.restart ? { Name: s.restart, MaximumRetryCount: 0 } : null,
         LogConfig: isObj(s.logging) ? { Type: s.logging.driver, Config: s.logging.options } : null,

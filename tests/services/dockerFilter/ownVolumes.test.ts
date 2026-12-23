@@ -220,20 +220,20 @@ describe('nobody else makes, removes or mounts one', () => {
   it('a create with several of them looks once', async () => {
     let looks = 0
     const h = host({ mountRoots: ['/mnt/disk'], lookAtOwnVolumes: async () => { looks++; return () => null } })
-    // Refused at the first today: each is read all the same once a rule lets them through
+    // Refused at the first; several that are right: subpaths.test.ts
     await said(checkCreate({ Image: 'x', Labels: { 'p9m.helper': 'restic' }, HostConfig: { Mounts: [0, 1, 2].map(i => ({ Type: 'volume', Source: names[0], Target: `/${i}` })) } }, h))
     expect(looks).toBe(1)
   })
-  it('its creates are refused by name, with both folders, when it points elsewhere; and until a rule lets a subpath through, also when it is right', async () => {
+  it('its creates are refused by name, with both folders, when it points elsewhere; whole also when it is right (a subpath: subpaths.test.ts)', async () => {
     const body = (hc: object) => ({ Image: 'ghcr.io/csakaszamok/foxglove:0.15.0-sysbox', Labels: { 'com.docker.compose.project': SANDBOX, 'com.docker.compose.project.working_dir': `/opt/sandboxes/admin/${SANDBOX}`, 'com.docker.compose.service': 'sandbox' }, HostConfig: { Runtime: 'sysbox-runc', ...hc } })
     const asked: string[] = []
     let looks = 0
     const h = (problem: string | null) => host({ lookAtOwnVolumes: async () => { looks++; return n => { asked.push(n); return problem } }, volume: async () => ({ labels: { 'com.docker.compose.project': SANDBOX } }) })
-    for (const hc of [{ Mounts: [{ Type: 'volume', Source: names[0], Target: '/x' }] }, { Binds: [`${names[0]}:/x`] }]) {
+    for (const hc of [{ Mounts: [{ Type: 'volume', Source: names[1], Target: '/x' }] }, { Binds: [`${names[0]}:/x`] }]) {
       expect(await said(checkCreate(body(hc), h('volume points elsewhere: /old, not /new')))).toMatch(/HostConfig.*rule: volume points elsewhere: \/old, not \/new/)
       expect(await said(checkCreate(body(hc), h(null)))).toMatch(/rule: volume\)/)
     }
-    expect([asked, looks]).toEqual([[names[0], names[0], names[0], names[0]], 4])
+    expect([asked, looks]).toEqual([[names[1], names[1], names[0], names[0]], 4])
   })
 })
 

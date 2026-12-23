@@ -15,7 +15,8 @@ import { hostPath, ownFolderHit, wayBelow, type OwnFolder } from './ownFolders'
 import { isEmpty, isObj, PROJECT, Refused, SERVICE, type Labels, type Obj } from './refused'
 import { ALIAS_RULE, checkRoutingLabels, checkTraefikEndpoint, traefikAliases } from './sandboxLabels'
 import { checkSandboxShape } from './sandboxShape'
-import { isOwnVolume } from './volumeNames'
+import { subpathProblem } from './subpaths'
+import { isOwnVolume, sandboxesVolume } from './volumeNames'
 import { isHelperCommand, isHelperEnv, isHelperTarget, REPOSITORY_FOLDER, RUNTIME_TARGETS, SSH_TARGET } from '../helperCommands'
 
 export { CLONE_IMAGE, DROPPED_READ, gatewayCommand, hostPath, Refused, RESTIC_IMAGE, type Labels }
@@ -390,12 +391,12 @@ const endpoints = (host: Host, labels: Labels, gateway: boolean): Field => async
 
 /**
  * The egress gateway, a closed shape: what compose sends for exactly its service (cap_drop ALL; cap_add NET_ADMIN,
- * SETUID, SETGID; read_only; no-new-privileges; the two sysctls; its envoy.yaml bound read-only; its four addresses;
+ * SETUID, SETGID; read_only; no-new-privileges; the two sysctls; its envoy.yaml mounted read-only; its four addresses;
  * restart unless-stopped; its sandbox's network and egress-net). Every other field is left out when empty and refused
  * when it holds anything: no command, user, health check, stdin, volume, tmpfs or host name of Purgatorium's choosing
  * runs or lands beside the gateway's rights.
  */
-async function checkGatewayCreate(body: Obj, labels: Labels, host: Host): Promise<Obj> {
+async function checkGatewayCreate(body: Obj, labels: Labels, host: Host, look: () => Promise<OwnVolumeLook>): Promise<Obj> {
   const kept = await read(body, {
     Image: plain, Labels: texts, AttachStdout: oneOf(true), AttachStderr: oneOf(true),
     // BASH_ENV or LD_PRELOAD would run a file of Purgatorium's with the gateway's rights
@@ -418,6 +419,15 @@ async function checkGatewayCreate(body: Obj, labels: Labels, host: Host): Promis
         if (!sandboxes || !own || !bind || hostPath(bind.source) !== own || bind.target !== GATEWAY_FILE || bind.options.join() !== 'ro') throw new Refused('gateway', at)
         noLink(own, sandboxes, host, at)
         return v
+      },
+      // The same file as a subpath of the volume of opt/sandboxes, instead of the bind
+      Mounts: async (v, at) => {
+        if (isEmpty(v)) return undefined
+        if (!Array.isArray(v) || v.length !== 1) throw new Refused('gateway', at)
+        const mount = await read(v[0], MOUNT, `${at}[0]`)
+        await allowedSubpath(mount, 'egress', labels, host, `${at}[0]`, look)
+        if (mount.Target !== GATEWAY_FILE) throw new Refused('gateway', `${at}[0]`)
+        return [mount]
       },
       NetworkMode: async (v, at) => { await allowedNetwork(v, host, at, false, labels, true); return v },
       RestartPolicy: (v, at) => {
@@ -445,13 +455,28 @@ async function checkGatewayCreate(body: Obj, labels: Labels, host: Host): Promis
   // What its shape needs, there and not only allowed
   if (kept.Env === undefined) throw new Refused('gateway', 'Env')
   const hc = isObj(kept.HostConfig) ? kept.HostConfig : {}
-  for (const key of ['Binds', 'NetworkMode', 'RestartPolicy', 'CapAdd', 'CapDrop', 'SecurityOpt', 'ReadonlyRootfs', 'Sysctls']) {
+  if (hc.Binds !== undefined && hc.Mounts !== undefined) throw new Refused('gateway', 'HostConfig.Mounts')
+  for (const key of [hc.Mounts === undefined ? 'Binds' : 'Mounts', 'NetworkMode', 'RestartPolicy', 'CapAdd', 'CapDrop', 'SecurityOpt', 'ReadonlyRootfs', 'Sysctls']) {
     if (hc[key] === undefined) throw new Refused(key === 'CapAdd' ? 'capability' : 'gateway', `HostConfig.${key}`)
   }
   const net = isObj(kept.NetworkingConfig) && isObj(kept.NetworkingConfig.EndpointsConfig) ? kept.NetworkingConfig.EndpointsConfig : {}
   const names = Object.keys(net)
   if (names.length !== 2 || !names.includes(EGRESS_NETWORK) || !names.includes(String(hc.NetworkMode))) throw new Refused('gateway', 'NetworkingConfig.EndpointsConfig')
   return kept
+}
+
+/** One of HostConfig.Mounts. A volume's driver and labels are not among it: with them Docker would make one on the way */
+const MOUNT: Spec = {
+  Type: oneOf('bind', 'volume', 'tmpfs'), Source: plain, Target: plain, ReadOnly: plain, TmpfsOptions: object({ SizeBytes: plain, Mode: plain }),
+  BindOptions: object({ Propagation: oneOf('rprivate'), CreateMountpoint: plain, NonRecursive: plain }),
+  VolumeOptions: object({ NoCopy: plain, Subpath: plain }),
+}
+
+/** A mount, read already, of a file of the project's own folder */
+async function allowedSubpath(mount: Obj, service: string, labels: Labels, host: Host, at: string, look: () => Promise<OwnVolumeLook>): Promise<void> {
+  const volume = sandboxesVolume(await host.ownProject())
+  const problem = subpathProblem(mount, { own: ownFolder(labels, host) ?? '', service, volume }) ?? (await look())(volume)
+  if (problem) throw new Refused(problem, at)
 }
 
 async function allowedVolume(name: string, host: Host, at: string, look: () => Promise<OwnVolumeLook>): Promise<void> {
@@ -631,7 +656,7 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
   const image = body.Image
   if (isGateway(labels, image)) {
     checkRoutingLabels(labels, host.sandboxPrefix, host.ownHosts)
-    return checkGatewayCreate(body, labels, host)
+    return checkGatewayCreate(body, labels, host, look)
   }
   const sysAdminHelper = helper !== null && SYS_ADMIN_HELPERS[helper] !== undefined && SYS_ADMIN_HELPERS[helper] === image
   const sysAdmin = sysAdminHelper && !isEmpty(hostConfig.CapAdd)
@@ -698,15 +723,13 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
       for (const [i, mount] of v.entries()) {
         const where = `${at}[${i}]`
         if (!isObj(mount)) throw new Refused('shape', where)
-        const kept = await read(mount, {
-          Type: oneOf('bind', 'volume', 'tmpfs'), Source: plain, Target: plain, ReadOnly: plain, TmpfsOptions: object({ SizeBytes: plain, Mode: plain }),
-          BindOptions: object({ Propagation: oneOf('rprivate'), CreateMountpoint: plain, NonRecursive: plain }),
-          VolumeOptions: object({ NoCopy: plain }),
-        }, where)
+        const kept = await read(mount, MOUNT, where)
         if (kept.Type === 'bind') await allowedBind(kept.Source, kept.ReadOnly === true, host, `${where}.Source`, bindFor(kept.Target))
         else if (kept.Type === 'volume') {
           if (typeof kept.Source !== 'string' || !kept.Source) throw new Refused('volume', `${where}.Source`)
-          await allowedVolume(kept.Source, host, `${where}.Source`, look)
+          if (helper === null && kept.Source === sandboxesVolume(await host.ownProject())) await allowedSubpath(kept, labels[SERVICE] ?? '', labels, host, where, look)
+          else if (isObj(kept.VolumeOptions) && !isEmpty(kept.VolumeOptions.Subpath)) throw new Refused('subpath', where)
+          else await allowedVolume(kept.Source, host, `${where}.Source`, look)
         } else if (kept.Type !== 'tmpfs' || kept.Source !== undefined) throw new Refused('mount', where)
         out.push(kept)
       }
