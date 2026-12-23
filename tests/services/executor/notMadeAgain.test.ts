@@ -26,7 +26,7 @@ describe('sandboxes docker-filter would not let be made again', () => {
   })
   it('the migrations that make more than the sandbox itself anew leave it alone; the executor names it at its start', () => {
     const text = (f: string) => fs.readFileSync(path.join(ROOT, 'services', f), 'utf8')
-    for (const f of ['pathMigration.ts', 'appsDomainMigration.ts', 'networkMigration.ts', 'logMigration.ts']) expect(text(f), f).toMatch(/if \(skipHeld\([^)]*\) \|\| skipNotMadeAgain\(/)
+    for (const f of ['appsDomainMigration.ts', 'networkMigration.ts', 'logMigration.ts']) expect(text(f), f).toMatch(/if \(skipHeld\([^)]*\) \|\| skipNotMadeAgain\(/)
     expect(text('egress/migration.ts').match(/assertMadeAgain\(name\)/g)).toHaveLength(2)
     expect(text('backup/restore.ts')).toContain('assertMadeAgain(name)')
     expect(text('executor/background.ts')).toContain('notMadeAgainWarnings(')

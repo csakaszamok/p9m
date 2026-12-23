@@ -5,6 +5,7 @@ import { composeCreate, composeUp } from './compose'
 import { getSandboxState } from './docker'
 import { entriesIn, listSandboxDirs } from './sandboxPaths'
 import { skipHeld } from './hold'
+import { skipNotMoved } from './executor/notMadeAgain'
 import { runtimeImages, imageKind, runtimeLabelOf, wantedImage } from './networkMigration'
 import { DOCKER_LOGS } from './executor/sandboxOps'
 import { kataNewEnough, kataVersion, MIN_KATA } from './kataVersion'
@@ -138,7 +139,7 @@ export async function migrateSandboxImage(flatDir?: string, allImages: Record<st
       if (rotated !== null) fs.writeFileSync(daemonPath, rotated)
       continue
     }
-    if (skipHeld('image', name, dir)) continue
+    if (skipHeld('image', name, dir) || skipNotMoved('image', name)) continue
     try {
       if (rotated !== null) fs.writeFileSync(daemonPath, rotated)
       fs.writeFileSync(composePath, next)
@@ -202,7 +203,7 @@ export async function reconcileSleepPrune(flatDir?: string, setting: 'on' | 'off
       if (have === undefined || have === setting) continue
       next = withSleepPrune(original, setting)
     } catch { continue }
-    if (next === original || skipHeld('sleep-prune', name, dir)) continue
+    if (next === original || skipHeld('sleep-prune', name, dir) || skipNotMoved('sleep-prune', name)) continue
     try {
       fs.writeFileSync(composePath, next)
       const state = await getSandboxState(name)

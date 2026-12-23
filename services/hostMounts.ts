@@ -171,8 +171,8 @@ function put(doc: Doc, root: string, mounts: { entry: Obj; mount: HostMount; vol
 
 /**
  * The compose file with exactly these mounts, and the label. stack: Purgatorium's own compose project; roots:
- * HOST_MOUNT_ROOTS. One it has already keeps its form when it is a bind of 0.25, or when no root holds it now; else it
- * is mounted from the longest root that does. Throws for a new one that none holds.
+ * HOST_MOUNT_ROOTS. Each is mounted from the longest root that holds it, a bind of 0.25 too; one it has already that none
+ * holds now stays as it is there. Throws for a new one that none holds.
  */
 export function withMounts(text: string, mounts: HostMount[], o: { stack: string; roots: string[] }): string {
   const doc = load(text)
@@ -182,7 +182,7 @@ export function withMounts(text: string, mounts: HostMount[], o: { stack: string
   const has = mountsIn(doc, root, o.roots)
   put(doc, root, mounts.map(mount => {
     const same = has.find(f => sameMount(mount)(f.mount)), at = hostMountOf(mount, o)
-    if (same && (same.volume === null || !at || same.volume === hostRootVolume(o.stack, at.root))) return same
+    if (same && (!at || same.volume === hostRootVolume(o.stack, at.root))) return same
     if (!at) throw new Error(`${mount.host} is not under HOST_MOUNT_ROOTS (${o.roots.join(', ')})`)
     const common = { target: root + mount.target, read_only: mount.readonly }
     const volume = { ...(at.subpath ? { subpath: at.subpath } : {}), nocopy: true }

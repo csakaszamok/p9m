@@ -1,3 +1,4 @@
+import fs from 'node:fs'
 import path from 'node:path'
 import yaml from 'js-yaml'
 import { applyVars } from '../../services/executor/sandboxOps'
@@ -7,6 +8,7 @@ import { withoutStartInterval } from '../../services/healthcheckCompat'
 import { stampCapabilities } from '../../services/capabilities'
 import { withGateway, type ComposeDoc } from '../../services/egress/compose'
 import { allocateSubnet } from '../../services/subnetPool'
+import { withBinds } from './composeBodies'
 
 export const RUNTIME_NAMES = ['kata', 'qemu', 'sysbox', 'sysbox-vm'] as const
 export const HOST_SANDBOXES = '/srv/p9m/opt/sandboxes'
@@ -35,3 +37,14 @@ export function newCompose(runtimeName: string, name: string, o: { gateway?: boo
 export const oldCompose = (runtimeText: string, name: string, vars: Record<string, string> = {}): string =>
   applyVars((yaml.load(runtimeText) as { docker_compose: Record<string, unknown> }).docker_compose,
     varsOf(name, { host_users_dir: `${HOST_SANDBOXES}/admin`, sandbox_dir: `${HOST_SANDBOXES}/admin/${name}`, ...vars }))
+
+/** What 0.25.0 made of its runtime (its own files: tests/services/dockerFilter/fixtures), its gateway and its files as binds */
+export function compose025(runtimeName: string, name: string, o: { gateway?: boolean; sandboxes?: string; vars?: Record<string, string> } = {}): string {
+  const file = path.join(process.cwd(), `tests/services/dockerFilter/fixtures/runtime-v0.25.0-${runtimeName}.yaml`)
+  const runtime = yaml.load(fs.readFileSync(file, 'utf8')) as { docker_compose: Record<string, unknown>; capabilities?: unknown; egress: { network: 'macvlan' | 'bridge' } }
+  const doc = structuredClone(withLogLimits(runtime.docker_compose))
+  stampCapabilities(doc, loadRuntime(runtimeName, path.join(process.cwd(), 'runtimes')).capabilities)
+  const sandboxes = o.sandboxes ?? HOST_SANDBOXES, dir = `${sandboxes}/admin/${name}`
+  if (o.gateway) withGateway(doc as ComposeDoc, name, { network: runtime.egress.network, block: BLOCK, egressIp: '10.214.1.7', via: '10.214.0.1', own: `admin/${name}` })
+  return withBinds(applyVars(doc, varsOf(name, { runtime_name: runtimeName, sandbox_dir: dir, system_base: `${sandboxes}/.Bases/sha256.${'a'.repeat(64)}.165536.165536`, ...o.vars })), dir)
+}

@@ -13,7 +13,6 @@ vi.mock('../../services/executor/ownFolders', () => ({ ownFolders: async () => [
 import { hostRootVolume } from '../../services/dockerFilter/volumeNames'
 import { diskPaths } from '../../services/diskUsage'
 import { withBinds, withOldMounts } from '../helpers/composeBodies'
-import { withUsersDir, mountedUsersDir } from '../../services/pathMigration'
 
 // The sandbox's compose file as created from runtimes/sysbox.yaml (its mounts are what the targets must keep clear of)
 const RUNTIME = yaml.load(fs.readFileSync(path.join(__dirname, '..', '..', 'runtimes', 'sysbox.yaml'), 'utf8')) as { docker_compose: unknown }
@@ -159,16 +158,6 @@ describe('withMounts / readMounts', () => {
     expect(() => withMounts(yaml.dump({ services: { other: {} } }), [m1])).toThrow(/no sandbox service/)
   })
 
-  it('kept by the host-path migration (a moved install directory)', () => {
-    // A host mount that happens to sit in the sandbox's old directory is not moved with it
-    const inDir = { host: `${HOST}/p9m-shop/shared`, target: '/mnt/x', readonly: false }
-    const text = withOldMounts(compose(), [inDir])
-    expect(mountedUsersDir(text, 'p9m-shop')).toBe(HOST)
-    const moved = withUsersDir(text, 'p9m-shop', HOST, '/new/sandboxes/admin')
-    expect(readMounts(moved)).toEqual([inDir])
-    expect(sandbox(moved).volumes).toContainEqual(expect.objectContaining({ source: inDir.host }))
-    expect(sandbox(moved).volumes).toContain('/new/sandboxes/admin/p9m-shop/certs/server:/certs/server:ro')
-  })
 })
 
 describe('host folders as subpaths of their root', () => {
@@ -198,11 +187,12 @@ describe('host folders as subpaths of their root', () => {
     for (const host of ['/srv/shared/a$b', '/srv/shared/a,b']) expect(validateMount({ host }, ctx()), host).toMatch(/without/)
     expect(parseHostMountRoots('/srv/a$b,/srv/ok').invalid).toEqual(['/srv/a$b'])
   })
-  it('mounts that stay keep the form they have; a new one beside them is a subpath', () => {
+  it('a bind of 0.25 becomes a subpath with whatever is written; one that no root holds stays as it is', () => {
     const old = withOldMounts(compose(), [at('/srv/shared/old', '/mnt/old')])
     expect(theirs(old)).toEqual([{ type: 'bind', source: '/srv/shared/old', target: '/mnt/old', read_only: true, bind: { create_host_path: false } }])
     const both = withMounts(old, [...readMounts(old), at('/srv/shared/new', '/mnt/new')])
-    expect(theirs(both)).toEqual([theirs(old)[0], entry('/srv/shared', 'new', '/mnt/new', true)])
+    expect(theirs(both)).toEqual([entry('/srv/shared', 'old', '/mnt/old', true), entry('/srv/shared', 'new', '/mnt/new', true)])
+    expect(theirs(withMounts(old, readMounts(old), ['/data']))).toEqual(theirs(old))
     expect(readMounts(both)).toEqual([at('/srv/shared/old', '/mnt/old'), at('/srv/shared/new', '/mnt/new')])
     // Made writable: another mount
     expect(theirs(withMounts(old, [at('/srv/shared/old', '/mnt/old', false)]))).toEqual([entry('/srv/shared', 'old', '/mnt/old', false)])

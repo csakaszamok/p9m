@@ -241,7 +241,7 @@ stand_in() { # stand_in <service> <name> [network] [the sandboxes folder in its 
   docker run -d --name "$2" --network "${3:-none}" --label "com.docker.compose.project=$probe_sandbox" --label "com.docker.compose.service=$1" \
     --label "com.docker.compose.project.working_dir=${4:-/opt/sandboxes}/admin/$probe_sandbox" "$HELPER_IMAGE" sleep 300 >/dev/null || fail "cannot start the stand-in $2"
 }
-drop_stand_ins() { docker rm -f "$probe_sandbox" "$probe_sandbox-frps" "$probe_sandbox-socat" >/dev/null 2>&1 || true; }
+drop_stand_ins() { docker rm -f "$probe_sandbox" "$probe_sandbox-dns" "$probe_sandbox-frps" "$probe_sandbox-socat" >/dev/null 2>&1 || true; }
 trap drop_stand_ins EXIT
 stand_in sandbox "$probe_sandbox"
 stand_in frps "$probe_sandbox-frps" bridge
@@ -262,16 +262,24 @@ sandboxes=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/opt
 # beside <path below the sandboxes folder> [command] [more of HostConfig, with a leading comma]: the create body of that
 # sandbox's dns container (on the stand-ins' image), which mounts it read-only where its settings file goes
 beside() {
-  printf '{"Image":"%s","Cmd":%s,"Labels":{"com.docker.compose.project":"%s","com.docker.compose.service":"dns","com.docker.compose.project.working_dir":"/opt/sandboxes/admin/%s"},"HostConfig":{"NetworkMode":"none","Mounts":[{"Type":"bind","Source":"%s/%s","Target":"/etc/coredns/Corefile","ReadOnly":true}]%s}}' \
-    "$HELPER_IMAGE" "${2:-[\"-conf\",\"/etc/coredns/Corefile\"]}" "$probe_sandbox" "$probe_sandbox" "$sandboxes" "$1" "${3:-}"
+  printf '{"Image":"%s","Cmd":%s,"Labels":{"com.docker.compose.project":"%s","com.docker.compose.service":"dns","com.docker.compose.project.working_dir":"/opt/sandboxes/admin/%s"},"HostConfig":{"NetworkMode":"none","Mounts":[{"Type":"volume","Source":"%s_sandboxes","Target":"/etc/coredns/Corefile","ReadOnly":true,"VolumeOptions":{"NoCopy":true,"Subpath":"%s"}}]%s}}' \
+    "$HELPER_IMAGE" "${2:-[\"-conf\",\"/etc/coredns/Corefile\"]}" "$probe_sandbox" "$probe_sandbox" "$project" "$1" "${3:-}"
 }
-p9m_refused "a bind of another sandbox's folder" POST "/containers/create?name=$probe_sandbox-dns" "$(beside "admin/$probe_sandbox-other")"
-p9m_refused "a bind of another sandbox's certificate" POST "/containers/create?name=$probe_sandbox-dns" "$(beside "admin/$probe_sandbox-other/certs/server")"
-p9m_refused "a bind of a sandbox's docker-compose.yml" POST "/containers/create?name=$probe_sandbox-dns" "$(beside "admin/$probe_sandbox/docker-compose.yml")"
-# The same with a file it may have passes the rules: Docker itself says that this stand-in has none
-out=$(as_p9m POST "/containers/create?name=$probe_sandbox-dns" "$(beside "admin/$probe_sandbox/Corefile")")
-[ "$(status_of "$out")" = 400 ] && has "$out" 'bind source path does not exist' || fail "Purgatorium: a sandbox's own Corefile did not get to Docker: ${out:0:300}"
-pass "Purgatorium: a sandbox's own Corefile passes the rules"
+# made <what> <answer>: it passed the rules. Docker looks a subpath up at the start only, so there is a container: gone again
+made() {
+  [ "$(status_of "$2")" = 201 ] || fail "Purgatorium: $1 did not pass the rules: ${2:0:300}"
+  docker rm -f "$probe_sandbox-dns" >/dev/null
+  pass "Purgatorium: $1 passes the rules"
+}
+p9m_refused "another sandbox's folder" POST "/containers/create?name=$probe_sandbox-dns" "$(beside "admin/$probe_sandbox-other")"
+p9m_refused "another sandbox's certificate" POST "/containers/create?name=$probe_sandbox-dns" "$(beside "admin/$probe_sandbox-other/certs/server")"
+p9m_refused "a sandbox's docker-compose.yml" POST "/containers/create?name=$probe_sandbox-dns" "$(beside "admin/$probe_sandbox/docker-compose.yml")"
+made "a sandbox's own Corefile" "$(as_p9m POST "/containers/create?name=$probe_sandbox-dns" "$(beside "admin/$probe_sandbox/Corefile")")"
+# That same file by its path on the host, as releases before 0.26 mounted it
+by_path=$(beside "admin/$probe_sandbox/Corefile" | sed "s#\"Mounts\":\[[^]]*\]#\"Binds\":[\"$sandboxes/admin/$probe_sandbox/Corefile:/etc/coredns/Corefile:ro\"]#")
+out=$(as_p9m POST "/containers/create?name=$probe_sandbox-dns" "$by_path")
+[ "$(status_of "$out")" = 403 ] && has "$out" 'a path of the host instead of a subpath' || fail "Purgatorium: a sandbox's own file by its path on the host was not refused: ${out:0:300}"
+pass "Purgatorium: a sandbox's own file by its path on the host is refused, with the reason"
 # One brought up by hand on the host has the host's folder in its label: Sablier and Purgatorium reach it (it runs: 304),
 # but Purgatorium makes none like it
 stand_in socat "$probe_sandbox-socat" none "$sandboxes"
@@ -300,8 +308,7 @@ pass "Purgatorium: a sandbox's container that no runtime has is refused, with th
 # What Traefik and Sablier read of it: that same container with a sandbox's Sablier labels passes, with a router it does not
 labelled() { beside "admin/$probe_sandbox/Corefile" | sed "s/\"Labels\":{/&$1,/"; } # labelled <more labels, as JSON>
 out=$(as_p9m POST "/containers/create?name=$probe_sandbox-dns" "$(labelled "\"sablier.enable\":\"true\",\"sablier.group\":\"$probe_sandbox\"")")
-[ "$(status_of "$out")" = 400 ] && has "$out" 'bind source path does not exist' || fail "Purgatorium: a sandbox's own Sablier labels did not get to Docker: ${out:0:300}"
-pass "Purgatorium: a sandbox's own Sablier labels pass the rules"
+made "a container with its sandbox's own Sablier labels" "$out"
 not_its_shape "a router of its own on a sandbox's container" 'only the Traefik and Sablier labels' "$(labelled '"traefik.http.routers.x.rule":"PathPrefix(`\/`)"')"
 # Its names on traefik-net, where Purgatorium's services are
 out=$(as_p9m POST /networks/traefik-net/connect "{\"Container\":\"$probe_sandbox-frps\",\"EndpointConfig\":{\"Aliases\":[\"p9m-registry-cache\"]}}")
@@ -464,20 +471,20 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
   pass "a runtime file from before 0.26 is refused by its name; the others go on"
 
   # Host folders. From inside the executor's container, as a container of that sandbox
-  with_folder() { # with_folder <host folder>: the create body of a container of the sandbox that mounts it read-only
-    printf '{"Image":"%s","Labels":{"com.docker.compose.project":"p9m-%s","com.docker.compose.service":"sandbox","com.docker.compose.project.working_dir":"/opt/sandboxes/admin/p9m-%s"},"HostConfig":{"Runtime":"sysbox-runc","NetworkMode":"none","Mounts":[{"Type":"bind","Source":"%s","Target":"/x","ReadOnly":true}]}}' \
+  with_folder() { # with_folder <a mount as JSON>: the create body of a container of the sandbox that has it
+    printf '{"Image":"%s","Labels":{"com.docker.compose.project":"p9m-%s","com.docker.compose.service":"sandbox","com.docker.compose.project.working_dir":"/opt/sandboxes/admin/p9m-%s"},"HostConfig":{"Runtime":"sysbox-runc","NetworkMode":"none","Mounts":[%s]}}' \
       "$own_image" "$own_sandbox" "$own_sandbox" "$1"
   }
-  for folder in "$above" "$install" "$install/data" "$install/certs" "$sandboxes"; do
-    out=$(as_p9m POST "/containers/create?name=p9m-$own_sandbox" "$(with_folder "$folder")")
-    [ "$(status_of "$out")" = 403 ] && has "$out" "Purgatorium's or Docker's own files" || fail "a mount of $folder was not refused for what is in it: ${out:0:300}"
-    pass "Purgatorium: a mount of $folder is refused, with the reason"
+  by_its_path() { printf '{"Type":"bind","Source":"%s","Target":"/x","ReadOnly":true}' "$1"; }
+  of_root() { printf '{"Type":"volume","Source":"%s_host_%s","Target":"/x","ReadOnly":true,"VolumeOptions":{"NoCopy":true}}' "$project" "$(printf %s "$1" | sha256sum | cut -c1-12)"; }
+  for folder in "$above" "$install" "$install/data" "$install/certs" "$sandboxes" "$beside_dir"; do
+    p9m_refused "a mount of $folder by its path" POST "/containers/create?name=p9m-$own_sandbox" "$(with_folder "$(by_its_path "$folder")")"
   done
-  out=$(as_p9m POST "/containers/create?name=p9m-$own_sandbox" "$(with_folder "$above/p9m-beside-none")")
-  [ "$(status_of "$out")" = 403 ] && has "$out" 'name the folders themselves' || fail "a folder below $above, which is not taken, was not refused: ${out:0:300}"
-  out=$(as_p9m POST "/containers/create?name=p9m-$own_sandbox" "$(with_folder "$beside_dir/none")")
-  [ "$(status_of "$out")" = 400 ] && has "$out" 'bind source path does not exist' || fail "a folder beside Purgatorium's did not get to Docker: ${out:0:300}"
-  pass "Purgatorium: a folder beside its own passes the rules"
+  p9m_refused "the volume of $above, which is not taken" POST "/containers/create?name=p9m-$own_sandbox" "$(with_folder "$(of_root "$above")")"
+  # The sandbox runs, so Docker itself says that the name is taken
+  out=$(as_p9m POST "/containers/create?name=p9m-$own_sandbox" "$(with_folder "$(of_root "$beside_dir")")")
+  [ "$(status_of "$out")" = 409 ] || fail "a folder beside Purgatorium's did not get to Docker, where the name is taken: ${out:0:300}"
+  pass "Purgatorium: the volume of a folder beside its own passes the rules"
   # And through the API
   mounts="${P9M_API:-http://localhost:8081}/sandboxes/p9m-$own_sandbox/mounts"
   for folder in "$above" "$install" "$install/data"; do
@@ -533,7 +540,7 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
   [ "$(docker inspect --format '{{.State.Running}}' "p9m-$own_sandbox")" = true ] || fail "the sandbox does not run after the refused mounts"
   pass "the API mounts and unmounts a folder beside Purgatorium's, and refuses its own, a missing one and one behind a link out"
 
-  # A mount an older release left. The executor refuses to add one whatever DOCKER_RULES says, so it is written into the
+  # A mount an older release left, which this one does not take. The executor refuses to add one whatever DOCKER_RULES says, so it is written into the
   # sandbox's compose file as that release did, and the container made from it while the filter checks nothing
   rules_are() { # rules_are <DOCKER_RULES>
     { cat "$own_work/env8b"; echo "DOCKER_RULES=$1"; } > .env
@@ -555,16 +562,18 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
   })().catch(e => { console.error(e instanceof Error ? e.message : e); process.exit(1) })" || fail "the sandbox could not be given the mount of an older release"
   has "$(docker inspect --format '{{range .Mounts}}{{.Source}} {{end}}' "p9m-$own_sandbox") " "$above " || fail "the sandbox does not have the mount of an older release"
   rules_are enforce
+  # The round at the start cannot make it anew: it runs on as it is, and the list says why
+  for _ in $(seq 1 60); do own_api -o "$own_work/body" "$own_url"; grep -q "\"not_moved\":[^}]*$above" "$own_work/body" && break; sleep 1; done
+  grep -q "\"not_moved\":[^}]*$above" "$own_work/body" || fail "the sandbox does not say that $above keeps it from being made anew: $(head -c 900 "$own_work/body")"
   code=$(own_api -o "$own_work/body" -w '%{http_code}' -X POST "$own_url/deep-sleep")
-  [ "$code" = 200 ] || fail "no deep sleep with the mount of an older release: $code $(head -c 300 "$own_work/body")"
-  code=$(own_api -o "$own_work/body" -w '%{http_code}' -X POST "$own_url/start" -d '{}')
-  [ "$code" != 200 ] && has "$(cat "$own_work/body")" "unmount it" || fail "a sandbox with such a mount was made anew, or the error does not say what to do: $code $(head -c 600 "$own_work/body")"
+  [ "$code" != 200 ] && has "$(cat "$own_work/body")" "$above" || fail "its containers were taken away, or the error does not say why not: $code $(head -c 600 "$own_work/body")"
+  [ "$(docker inspect --format '{{.State.Running}}' "p9m-$own_sandbox")" = true ] || fail "the sandbox does not run on with the mount of an older release"
   code=$(own_api -o "$own_work/body" -w '%{http_code}' -X DELETE "$mounts?target=/mnt/old")
   [ "$code" = 200 ] || fail "the mount of an older release cannot be taken away: $code $(head -c 300 "$own_work/body")"
-  code=$(own_api -o "$own_work/body" -w '%{http_code}' -X POST "$own_url/start" -d '{}')
-  [ "$code" = 200 ] || fail "the sandbox does not start once it is unmounted: $code $(head -c 600 "$own_work/body")"
+  binds=$(docker inspect --format '{{range .Mounts}}{{if eq .Type "bind"}}{{.Source}} {{end}}{{end}}' "p9m-$own_sandbox")
+  [ -z "$binds" ] || fail "the sandbox still has paths of the host after it was made anew: $binds"
   [ "$(docker exec "p9m-$own_sandbox" cat /home/p9m-kept)" = kept ] || fail "the sandbox came back without its data"
-  pass "a mount an older release left: made anew it is refused with what to do, unmounted the sandbox is back with its data"
+  pass "a mount an older release left: the sandbox runs on and says why it is not made anew, unmounted it is, with its data"
   trap - EXIT
   own_back || fail "the stack could not be put back"
   pass "a runtime of one's own, added as the docs say: a sandbox runs on its image, the filter refused nothing"

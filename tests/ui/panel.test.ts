@@ -151,6 +151,11 @@ describe('renderPanel', () => {
     expect(panelOf(deep, 'settings')).not.toContain('data-act="deep-sleep"')
     const failed = P.renderPanel({ ...running, status: 'exited', start_error: 'boom <x>' }, ctx)
     expect(failed).toContain('class="error panel-error">boom &lt;x&gt;</p>')
+    // It runs on, and says why it could not be made anew: on its page and in the list
+    const kept = { ...running, not_moved: 'a disk <x>' }
+    expect(P.renderPanel(kept, ctx)).toContain('class="error panel-error">a disk &lt;x&gt;</p>')
+    expect(P.movedMark(kept)).toContain('title="a disk &lt;x&gt;"')
+    expect(P.movedMark(running)).toBe('')
     expect(P.renderPanel({ ...running, idle_timeout: 'off' }, ctx)).toContain('Never sleeps')
   })
 

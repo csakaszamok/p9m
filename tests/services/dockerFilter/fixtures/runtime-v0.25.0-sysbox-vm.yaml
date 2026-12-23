@@ -1,0 +1,164 @@
+# A sandbox that is a small machine, not a Docker host: Debian with systemd as PID 1 (foxglove -sysbox-vm), run by
+# Sysbox, with frps, socat and the Traefik and Sablier labels as the sysbox runtime. Its apps are the ports its owner
+# declares (PUT /sandboxes/<name>/ports, the Ports editor), not containers' labels; it starts with the empty template.
+description: "VM (no Docker): a Debian machine with systemd, its system and home folders kept (needs sysbox on a Linux host)"
+
+capabilities: { docker: false, apps: declared }
+
+# Behind the egress gateway (services/egress/compose.ts) when the firewall is on: the sandbox's own /28 is an internal
+# macvlan network without a parent, so the host has no address or interface on it that the sandbox could reach
+egress: { network: macvlan }
+
+docker_compose:
+  services:
+    sandbox:
+      image: ghcr.io/csakaszamok/foxglove:0.15.0-sysbox-vm
+      container_name: ${name}
+      runtime: sysbox-runc
+      # systemd's own signal to shut down: it stops the machine's services, then exits. More than systemd's own 90 s a
+      # service, so a database the owner runs is not killed while it shuts down
+      stop_signal: SIGRTMIN+3
+      stop_grace_period: 2m
+      # systemd wants its runtime folders on tmpfs (the env p9m's units read is in /run). Not Docker's defaults (noexec,
+      # 1777): /tmp runs what is unpacked there (go test, installers, JNI libraries), /run is systemd's 0755
+      tmpfs: ["/run:mode=755,exec", /run/lock, "/tmp:mode=1777,exec"]
+      environment:
+        FRP_SERVER_ADDR: "${name}-frps"
+        FRP_SERVER_PORT: "65000"
+        FRP_TOKEN: "${frp_token}"
+        BASE_DOMAIN: "${host_domain}"
+        # No inner Docker to clean: kept so every runtime takes the same setting (the machine ignores it)
+        SLEEP_PRUNE: "${sleep_prune}"
+      volumes:
+        - "${sandbox_dir}/instance-name:/etc/instance/name:ro"
+        - "${sandbox_dir}/authorized_keys:/etc/instance/authorized_keys:ro"
+        - "${sandbox_dir}/ssh-host-keys:/etc/ssh/host-keys"
+        # The declared ports, as frpc proxy files (ports/p9m.toml): frpc takes them in and reloads on a change
+        - "${sandbox_dir}/ports:/etc/p9m/ports:ro"
+        # These folders survive a deep sleep, a recreated container and an image upgrade, as on a VM (anything outside
+        # them is the container's own, gone when it is made anew; a read-only root would refuse such writes, but under
+        # Sysbox it leaves /sys/fs/cgroup read-only too and systemd does not start); then the machine's own (its OS
+        # updates too). The system folders are overlays (the volumes below): the image's folders, copied once per image
+        # into a shared read-only base, below the sandbox's own changes; nocopy, or Docker would copy the image's
+        # folders into them (docs/sysbox-vm-system-folders.md)
+        - { type: volume, source: system_etc, target: /etc, volume: { nocopy: true } }
+        - { type: volume, source: system_usr, target: /usr, volume: { nocopy: true } }
+        - { type: volume, source: system_var, target: /var, volume: { nocopy: true } }
+        - { type: volume, source: system_opt, target: /opt, volume: { nocopy: true } }
+        - sandbox_root:/root
+        - sandbox_home:/home
+        - sandbox_srv:/srv
+      restart: unless-stopped
+      cpus: ${cpus}
+      mem_limit: ${memory}
+      memswap_limit: ${memory}
+      # Processes and threads of the whole machine: a fork bomb in it must not use up the host's process table
+      pids_limit: 4096
+      # Its own network only: on traefik-net it reached every other sandbox's ports. Purgatorium reaches its SSH and
+      # TCP ports through frps (frpc's tcp proxies); what it needs outside, through socat
+      networks:
+        - default
+      labels:
+        p9m.managed: "true"
+        p9m.name: ${name}
+        p9m.template: ${template_name}
+        p9m.runtime: ${runtime_name}
+        p9m.compose: ${compose_source}
+        p9m.ssh: "true"
+        p9m.created_at: ${created_at}
+        p9m.deep_sleep_after: ${deep_sleep_after}
+        p9m.owner: ${owner}
+        sablier.enable: "true"
+        sablier.group: ${name}
+
+    frps:
+      image: ghcr.io/fatedier/frps:v0.62.1
+      container_name: ${name}-frps
+      command:
+        - -c
+        - /etc/frp/frps.toml
+      volumes:
+        - "${sandbox_dir}/frps.toml:/etc/frp/frps.toml:ro"
+      networks:
+        default:
+        # Under the sandbox's name: Purgatorium's <name>:22 and :<port> land on frps, which passes them through the
+        # tunnel to the machine
+        traefik-net:
+          aliases: ["${name}"]
+      restart: unless-stopped
+      labels:
+        sablier.enable: "true"
+        sablier.group: ${name}
+
+    socat:
+      image: ghcr.io/csakaszamok/socat:1.8.1.3
+      container_name: ${name}-socat
+      entrypoint: /bin/sh
+      # frps's vhost (65080) and API (65075) for Traefik and Purgatorium; for the sandbox, Purgatorium's Docker Hub and ghcr.io caches
+      # and, under their names, the registry and the UI (Traefik)
+      command: -c "trap 'exit 0' TERM; for r in 8080:${name}-frps:65080 7500:${name}-frps:65075 5000:p9m-registry-cache:5000 5001:p9m-registry-cache-ghcr:5000 80:traefik:80 443:traefik:443; do socat TCP-LISTEN:$${r%%:*},fork,reuseaddr TCP:$${r#*:} & done; wait"
+      # The frps API has a password: other sandboxes reach its port through this socat over traefik-net
+      environment:
+        FRPS_API_AUTH: "${frps_api_auth}"
+      networks:
+        default:
+          aliases: [registry-cache, "${registry_host}", "${ui_host}", "${user_host}"]
+        traefik-net:
+      restart: unless-stopped
+      depends_on:
+        - frps
+      # Healthy only once frpc inside the sandbox has registered its proxies,
+      # so Sablier does not redirect the user before the tunnel works. A stack that publishes no port has
+      # no HTTP proxy: then frpc's readiness marker (<name>.ready, stcp) online for 15 s, in case an
+      # app's proxy is still on its way (the time since the marker was first seen, in /dev/shm: empty
+      # on every start of the container).
+      healthcheck:
+        test: ["CMD-SHELL", "a=http://$$FRPS_API_AUTH@127.0.0.1:7500/api/proxy; wget -qO- $$a/http | grep -q online || { wget -qO- $$a/stcp | grep -q online && { [ -f /dev/shm/ready ] || touch /dev/shm/ready; [ $$(( $$(date +%s) - $$(stat -c %Y /dev/shm/ready) )) -ge 15 ]; }; }"]
+        # Every 10 s once up (each check is a `docker exec`: with many sandboxes, every 2 s kept dockerd busy);
+        # a broken tunnel still takes its router away within 2 minutes
+        interval: 10s
+        timeout: 2s
+        retries: 12
+        # Every 0.5 s while it starts, so its router (and its app address) shows up as soon as the tunnel does;
+        # needs Docker Engine 25, below which Purgatorium leaves start_interval out
+        start_period: 60s
+        start_interval: 500ms
+      labels:
+        sablier.enable: "true"
+        sablier.group: ${name}
+        # No allownonrunning: the router exists only while the sandbox runs, so running traffic never goes
+        # through p9m; asleep, its requests fall to p9m's catch-all (p9m-wake), which wakes it within the limits
+        traefik.enable: "true"
+        traefik.http.routers.frps-${name}.rule: "HostRegexp(`^${raw_name}-[a-z0-9-]+[.]${host_domain}$`)"
+        traefik.http.routers.frps-${name}.middlewares: access-${name}@http,sablier-${name}
+        traefik.http.middlewares.sablier-${name}.plugin.sablier.sablierUrl: http://sablier:10000
+        traefik.http.middlewares.sablier-${name}.plugin.sablier.group: ${name}
+        traefik.http.middlewares.sablier-${name}.plugin.sablier.sessionDuration: ${idle_timeout}
+        traefik.http.middlewares.sablier-${name}.plugin.sablier.dynamic.displayName: ${raw_name}
+        traefik.http.middlewares.sablier-${name}.plugin.sablier.dynamic.theme: p9m
+        traefik.http.middlewares.sablier-${name}.plugin.sablier.dynamic.refreshFrequency: 3s
+        traefik.http.routers.frps-${name}.entrypoints: web,websecure
+        # By name, not the container's address: Traefik learns a woken container's address only ~1.5 s after
+        # Sablier lets the request through, and meanwhile sent it to the stopped one's empty address (500)
+        traefik.http.services.frps-${name}.loadbalancer.server.url: http://${name}-socat:8080
+        traefik.docker.network: traefik-net
+
+  volumes:
+    # ${system_base}: the base of the sandbox image's digest (opt/sandboxes/.Bases/<key>), pinned at create; the upper
+    # and work folders in the sandbox's own directory. docker-filter lets exactly this shape through
+    system_etc:
+      driver_opts: { type: overlay, device: overlay, o: "lowerdir=${system_base}/etc,upperdir=${sandbox_dir}/system/etc/upper,workdir=${sandbox_dir}/system/etc/work" }
+    system_usr:
+      driver_opts: { type: overlay, device: overlay, o: "lowerdir=${system_base}/usr,upperdir=${sandbox_dir}/system/usr/upper,workdir=${sandbox_dir}/system/usr/work" }
+    system_var:
+      driver_opts: { type: overlay, device: overlay, o: "lowerdir=${system_base}/var,upperdir=${sandbox_dir}/system/var/upper,workdir=${sandbox_dir}/system/var/work" }
+    system_opt:
+      driver_opts: { type: overlay, device: overlay, o: "lowerdir=${system_base}/opt,upperdir=${sandbox_dir}/system/opt/upper,workdir=${sandbox_dir}/system/opt/work" }
+    sandbox_root:
+    sandbox_home:
+    sandbox_srv:
+
+  networks:
+    traefik-net:
+      external: true
+

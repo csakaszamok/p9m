@@ -120,7 +120,7 @@ function drawRows() {
       <td>${busy.has(s.name)
         ? `<span class="status starting">${waking.has(s.name) ? P9mPanel.wakingHtml(waking.get(s.name).from, waking.get(s.name).since) : esc(ACTIONS[busy.get(s.name)].row)}</span>`
         : `<span class="status ${esc(statusClass(s))}">${esc(s.start_error ? 'failed to start' : statusLabel(s.status))}</span>${pending.has(s.name) ? ` ${P9mPanel.stopwatch(pending.get(s.name))}` : ''}`}${s.apps_stale ? (s.starting ? ` <span class="muted" title="${esc(P9mPanel.STARTING_APPS)}">⏳</span><span class="sr-only">${esc(P9mPanel.STARTING_APPS)}</span>`
-          : ` <span class="warn" title="${esc(P9mPanel.STALE_APPS)}">⚠</span><span class="sr-only">${esc(P9mPanel.STALE_APPS)}</span>`) : ''}${s.locked ? ` ${P9mPanel.lockMark(s)}` : ''}${P9mPanel.backupMark(s)}${P9mEgress.waitingMark(s)}</td>
+          : ` <span class="warn" title="${esc(P9mPanel.STALE_APPS)}">⚠</span><span class="sr-only">${esc(P9mPanel.STALE_APPS)}</span>`) : ''}${s.locked ? ` ${P9mPanel.lockMark(s)}` : ''}${P9mPanel.movedMark(s)}${P9mPanel.backupMark(s)}${P9mEgress.waitingMark(s)}</td>
       <td>${sleepCell(s)}</td>
       <td class="adv">${deepSleepCell(s)}</td>
       <td class="adv">${usageCell(s)}</td>

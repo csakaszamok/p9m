@@ -184,6 +184,7 @@ export function isHelperCommand(kind: string, c: HelperCommand): boolean {
     case 'export-sparse': return same(entrypoint, ['tar']) && isTar(cmd, SPARSE_TAR)
     case 'clone': return !entrypoint.length && (isTar(cmd, CLONE_PACK) || same(cmd, ['sh', '-c', CLONE_UNPACK]))
     case 'system-base': return same(entrypoint, ['/bin/sh']) && isSystemBase(cmd)
+    case 'mount-options': return !entrypoint.length && (same(cmd, FIXED.get(kind)!.cmd) || isLinks(cmd))
     case 'restic': return entrypoint.length ? same(entrypoint, ['sh']) && cmd.length === 2 && cmd[0] === '-ec' && isResticScript(cmd[1]) : isRestic(cmd)
     default: {
       const fixed = FIXED.get(kind)
@@ -191,6 +192,12 @@ export function isHelperCommand(kind: string, c: HelperCommand): boolean {
     }
   }
 }
+
+/** What is a link on the way to a folder below /r: a line per word, where the link leads, empty for none. Reads only */
+const LINKS_SCRIPT = 'cd /r && for p; do if [ -L "$p" ]; then readlink "$p"; else echo; fi; done'
+/** ways: a, a/b, a/b/c */
+export const linksCommand = (ways: string[]): string[] => ['sh', '-c', LINKS_SCRIPT, 'sh', ...ways]
+const isLinks = (cmd: string[]) => cmd.length > 4 && same(cmd, linksCommand(cmd.slice(4))) && cmd.slice(4).every(w => !w.startsWith('/') && !w.split('/').includes('..'))
 
 // ---- What else could choose the program
 

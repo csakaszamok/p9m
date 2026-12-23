@@ -3,6 +3,8 @@ import path from 'path'
 import { assertNoDiskIn } from './diskInFolder'
 import yaml from 'js-yaml'
 import { sandboxesVolume } from './dockerFilter/volumeNames'
+import { isPath, parseBind } from './dockerFilter/p9mRules'
+import { parseComposeText } from './composeCache'
 
 /**
  * A sandbox's own files in its compose file: each a subpath of the one volume docker-filter makes of opt/sandboxes, never
@@ -43,14 +45,37 @@ export function fileOf(mount: unknown): { own: string; file: string } | null {
   return m ? { own: m[1], file: m[2] } : null
 }
 
+/** A path of the host as the source of a mount, in either way of writing it: null for a volume */
+export function bindOf(v: unknown): { source: string; target: string } | null {
+  if (typeof v === 'string') { const b = parseBind(v); return b && (isPath(b.source) || /^[.~]/.test(b.source)) ? b : null }
+  return isObj(v) && v.type === 'bind' ? { source: String(v.source), target: String(v.target) } : null
+}
+
+/** <service> and <target> of each path of the host that the file still mounts */
+export function hostPathsIn(text: string): Set<string> {
+  let doc: unknown
+  try { doc = parseComposeText(text) } catch { return new Set() }
+  const services = isObj(doc) && isObj(doc.services) ? doc.services : {}
+  return new Set(Object.entries(services).flatMap(([service, s]) => (isObj(s) && Array.isArray(s.volumes) ? s.volumes : [])
+    .flatMap(v => { const b = bindOf(v); return b ? [`${service} ${b.target}`] : [] })))
+}
+
+/** Whether a file of its own is mounted from another folder than <owner>/<name> */
+export function namesAnotherFolder(text: string, own: string): boolean {
+  let doc: unknown
+  try { doc = parseComposeText(text) } catch { return false }
+  const services = isObj(doc) && isObj(doc.services) ? doc.services : {}
+  return Object.values(services).some(s => isObj(s) && Array.isArray(s.volumes) && s.volumes.some(v => { const f = fileOf(v); return f !== null && f.own !== own }))
+}
+
 /**
  * Before containers are made or started: every file they mount is there. Docker makes no missing subpath, as it did a
  * missing bind, and its error does not say which file of whose sandbox it is. A link is not the file: this process would
- * follow it in its own file system, Docker in the volume. except: one that is written before they are made
+ * follow it in its own file system, Docker in the volume. except: one that is written before they are made. text: the file it is about to get
  */
-export function assertFilesThere(composePath: string, except?: string): void {
+export function assertFilesThere(composePath: string, except?: string, text?: string): void {
   let doc: unknown
-  try { doc = yaml.load(fs.readFileSync(composePath, 'utf8')) } catch { return } // compose says what is wrong with it
+  try { doc = yaml.load(text ?? fs.readFileSync(composePath, 'utf8')) } catch { return } // compose says what is wrong with it
   const dir = path.dirname(composePath), name = path.basename(dir), own = `${path.basename(path.dirname(dir))}/${name}`
   const mounts = mountsIn(doc)
   if (mounts.some(fileOf)) assertNoDiskIn(dir)

@@ -65,6 +65,7 @@ import { isStackName } from '../dockerFilter/sandboxLabels'
 import { sandboxesVolume } from '../dockerFilter/volumeNames'
 import { withFilesVolume } from '../composeFiles'
 import { stackOfFiles } from './ownFolders'
+import { startedAgain } from './moveState'
 import { cleanUnusedBases, ensureBase, ensurePinnedBase, prepareUppers, systemDirsOf, SYSTEM_FOLDER, type Base } from './systemBase'
 
 // The key files sshd in a sandbox makes (foxglove's sshd-prepare.sh), private and public
@@ -109,11 +110,25 @@ async function runBeforeScript(
   return result && typeof result === 'object' ? result as Record<string, string> : {}
 }
 
+/**
+ * Before a start: one made before 0.26 is made anew by it, and runs then (true). One that cannot be is started on the
+ * containers it has, as long as it has any.
+ */
+async function madeAnew(name: string, hasContainers: boolean): Promise<boolean> {
+  const { moveSandbox, NotMovedError } = await import('../subpathMigration')
+  try { return await moveSandbox(name, { start: true }) === 'moved' } catch (err) {
+    if (!hasContainers || !(err instanceof NotMovedError)) throw err
+    console.warn(`[start] ${name}: started on its old containers, it could not be made anew (${err.message})`)
+    return false
+  }
+}
+
 /** Starts a sandbox that does not run (`status`). */
 async function startContainers(name: string, status: string): Promise<void> {
   const composePath = `${dirOf(name)}/docker-compose.yml`
   // Its address reaches p9m until the router is back: a waiting page, not "does not reach the sandbox"
   markWoken(name)
+  if (await madeAnew(name, status !== 'deep_sleep')) return
   // Its gateway's Envoy file as its rules say now (they may have been changed behind Purgatorium's back)
   await envoyBeforeStart(name)
   // A sysbox-vm sandbox's base, made again if it is gone (its overlays would have no lower folder)
@@ -122,6 +137,7 @@ async function startContainers(name: string, status: string): Promise<void> {
   if (status === 'deep_sleep') await composeUp(composePath)
   // A SLEEP_PRUNE changed while it ran: its container is made anew from the file first (data in volumes)
   else { await keepLastPrune(name); await recreateIfSleepPruneChanged(name, composePath); await composeStart(composePath) }
+  startedAgain(name)
   // The web opens its session from this (services/executorEvents.ts)
   announceStarted(name, dirOf(name))
 }
@@ -147,6 +163,7 @@ async function restartWithClaim(name: string, own: StartClaim | null): Promise<S
   if (sandbox.status !== 'running') return sandboxOps.startSandbox(name, own ? { claim: own } : {})
   assertNotHeld(`${dirOf(name)}/docker-compose.yml`) // before it is stopped
   markWoken(name) // while it restarts, its address reaches p9m: a waiting page
+  if (await madeAnew(name, true)) return { result: 'running' }
   await composeStop(`${dirOf(name)}/docker-compose.yml`)
   await keepLastPrune(name)
   await recreateIfSleepPruneChanged(name, `${dirOf(name)}/docker-compose.yml`)

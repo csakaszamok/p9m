@@ -489,6 +489,8 @@ The controller runs `executor-host.sh` once more on Docker 26.0 (sysbox and sysb
 - Modify: `tests/rollback.sh`, `docs/upgrading.md`, `docs/security.md`, `docs/sysbox-vm-system-folders.md`, `docs/runtimes-templates.md`, `docs/configuration.md` (`HOST_MOUNT_ROOTS`), `README.md`, `CHANGELOG.md`
 - Test: `tests/services/subpathBack.test.ts`
 
+**From Task 8:** a sandbox that came from 0.25 has its old file beside the new one, `docker-compose.yml.before-0.26` (written anew at each move from the old form). It lacks what was changed on 0.26 (sleep times, mounts, image), and a sandbox made on 0.26 has none, so the script turns today's file back and uses the old one only to compare. It must do so before 0.25.1's executor starts, whose migrations make containers anew. `tests/rollback.sh` makes its sandbox on this release and expects it to come back from deep sleep on 0.25.1: 0.25.1's filter refuses that until the script ran. A sandbox made under 0.25.1 before the upgrade is to be added there, running, with its mounts looked at after each step. Forward again the round moves whatever has host paths.
+
 **Why a script:** 0.25.0's filter refuses `Subpath`, and its code does not know the new files. The files must be turned back while 0.26.0's filter still runs:
 
 ```

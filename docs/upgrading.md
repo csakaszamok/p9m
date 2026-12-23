@@ -159,11 +159,23 @@ A file you added to `runtimes/`. **The files of a sandbox are no longer mounted 
 
 **What such a file may have is less, too.** `docker-filter` now lets a sandbox have only the shipped runtimes' services, commands and health checks, and each image only on the OCI runtime its file names. A file with a service of its own, a `command`, an `entrypoint`, a `user`, a `hostname`, or other `traefik.*` or `sablier.*` labels or `traefik-net` aliases is refused, for the sandboxes made from it too: they run on, but cannot be made again after a deep sleep. Move what it does into the image before you upgrade ([what is allowed](runtimes-templates.md#adding-a-runtime)). With `DOCKER_RULES=report` in `.env`, `docker compose logs docker-filter` lists what would be refused, and nothing is.
 
+#### Every sandbox is made anew once
+
+The containers of 0.25 mount files by their path on the host, which `docker-filter` refuses now. So at the first start of 0.26 `p9m-executor` makes every sandbox anew: those that run first, then the sleeping ones; one in deep sleep only gets a new file. Its data, address, keys and settings stay, and a sandbox that slept sleeps again. A newer image comes in the same step.
+
+- **How long:** one after another. A running sandbox is away for about as long as a restart (an estimate: 15 to 40 seconds, longer if its image has to be pulled, which happens while it still runs); its visitors see the waiting page. With 100 running ones the round may take an hour. `docker compose logs -f p9m-executor` counts along (`[subpaths]`).
+- **Meanwhile** the console works. Whoever starts or restarts a sandbox does not wait for its turn: it is made anew by that start. Its settings can be changed after its turn.
+- **One that could not come back is not touched:** it has a [host folder](#host-folders-behind-a-symbolic-link) that is gone, behind a link, with a disk below it, or [not taken any more](#a-wide-host_mount_roots), or one of its own files is missing. It runs on in its old containers, sleeps and wakes. The console shows why at the sandbox, to its owner too, and the log names it at every start. Put that right, then **Restart** it; unmounting the folder does both.
+- **Power cut, or `p9m-executor` stopped half way:** it goes on at its next start, and a sandbox that ran runs again.
+- The compose file as 0.25 had it stays beside the new one, as `docker-compose.yml.before-0.26`.
+
+If you **move the install folder** (or change `HOST_SANDBOXES_DIR`) from 0.26 on, all sandboxes with containers are taken down at the next start and made anew one after another: Docker keeps the old place as long as any container uses it.
+
 #### A wide HOST_MOUNT_ROOTS
 
 `HOST_MOUNT_ROOTS` no longer takes `/`, nor an entry that is, holds or is inside `opt/sandboxes`, Purgatorium's own folder, a local `BACKUP_REPOSITORY`, or Docker's or containerd's folder. With Purgatorium in `/srv/p9m` that is `/srv`: whoever may write to a mounted folder in there could put a link into it that leads to Purgatorium's `.env`. The entry is ignored, and the logs of `p9m-executor` and `docker-filter` say so.
 
-**Before you upgrade, name the folders themselves**, e.g. `HOST_MOUNT_ROOTS=/srv/media,/srv/projects`. `check-host.sh` names the entry, and the folders that are mounted from it now. A sandbox with a folder that no entry covers keeps it until its container is made anew; it then does not wake from deep sleep, and is not moved to a newer image, until the folder is named or unmounted.
+**Before you upgrade, name the folders themselves**, e.g. `HOST_MOUNT_ROOTS=/srv/media,/srv/projects`. `check-host.sh` names the entry, and the folders that are mounted from it now. A sandbox with a folder that no entry covers runs on with it in its old containers. It does not go into deep sleep, does not wake from one, and its other settings cannot be changed, until the folder is named or unmounted.
 
 #### Host folders behind a symbolic link
 

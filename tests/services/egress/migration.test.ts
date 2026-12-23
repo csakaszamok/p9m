@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest'
+import { hostRootVolume } from '../../../services/dockerFilter/volumeNames'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -61,11 +62,11 @@ vi.mock('../../../services/executor/egressFiles', async orig => {
   const real = await orig<typeof import('../../../services/executor/egressFiles')>()
   return { ...real, applyMode: vi.fn(real.applyMode) }
 })
-/** Host folders that are not there */
+/** Host folders that are not there, in Docker's words */
 const gone = new Set<string>()
 vi.mock('../../../services/executor/ownFolders', async orig => {
   const real = await orig<typeof import('../../../services/executor/ownFolders')>()
-  return { ...real, stackOfFiles: vi.fn(async () => 'p9m'), assertMountsAllowed: (name: string, text: string) => real.assertMountsAllowed(name, text, { folders: async () => [{ path: '/srv/p9m', what: "Purgatorium's own folder" }], stack: async () => 'p9m', look: async host => { if (gone.has(host)) throw new Error('no such file or directory'); return { options: [], below: [] } } }) }
+  return { ...real, stackOfFiles: vi.fn(async () => 'p9m'), assertMountsAllowed: (name: string, text: string) => real.assertMountsAllowed(name, text, { folders: async () => [{ path: '/srv/p9m', what: "Purgatorium's own folder" }], stack: async () => 'p9m', look: async (host, root) => { if (gone.has(host)) throw new Error(`failed to mount local volume: mount ${root}:/var/lib/docker/volumes/${hostRootVolume('p9m', root)}/_data: no such file or directory`); return { options: [], below: [] } } }) }
 })
 let sysbox: number[] | null = [0, 7, 1]
 vi.mock('../../../services/sysboxVersion', async orig => ({ ...await orig<typeof import('../../../services/sysboxVersion')>(), sysboxVersion: vi.fn(async () => sysbox) }))
@@ -210,19 +211,12 @@ describe('migrateEgress', () => {
     expect(there('p9m-a', MOVE_FILE)).toBe(false)
   })
 
-  // Until every sandbox is made anew with subpaths: its own files stay binds, only the gateway's is in the new form
-  it("one made by 0.25 gets its gateway's file from the volume, and loses the volume with the gateway", async () => {
+  it('one that is not made anew for 0.26 yet is left: its containers could not be made from its file', async () => {
     const old = withBinds(rendered('sysbox', 'p9m-a', NEW), '/opt/p9m/opt/sandboxes/admin/p9m-a')
     put('p9m-a', old)
-    await m.migrateEgress()
-    const doc = docOf('p9m-a') as unknown as { services: Record<string, { volumes: unknown[] }>; volumes: Record<string, unknown> }
-    expect(doc.services.egress.volumes).toEqual([fileMount('admin/p9m-a', 'envoy.yaml', '/etc/p9m/envoy.yaml', 'ro')])
-    expect(doc.services.sandbox.volumes).toContain('/opt/p9m/opt/sandboxes/admin/p9m-a/inner:/inner:ro')
-    expect(doc.volumes.p9m_files).toEqual({ external: true, name: 'p9m_sandboxes' })
-    vi.stubEnv('EGRESS_FIREWALL', 'off')
-    await m.migrateEgress()
-    const back = docOf('p9m-a') as unknown as typeof doc
-    expect([back.volumes, back.services]).toEqual([(yaml.load(old) as typeof doc).volumes, (yaml.load(old) as typeof doc).services])
+    expect(await m.migrateEgress()).toEqual([])
+    expect(fileOf(composeOf('p9m-a'))).toBe(old)
+    expect(steps).toEqual([])
   })
 
   it('no compose project to name the volume after: left as it is', async () => {

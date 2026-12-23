@@ -1,10 +1,11 @@
 import { execFile } from 'node:child_process'
+import path from 'node:path'
 import { promisify } from 'node:util'
 import { unescaped } from '../diskInFolder'
 import { dockerode } from '../dockerClient'
 import { rootsBeside, rootRefusal, type OwnFolder } from '../dockerFilter/ownFolders'
 import { hostRootVolume } from '../dockerFilter/volumeNames'
-import { helperCommand } from '../helperCommands'
+import { helperCommand, linksCommand } from '../helperCommands'
 import { HELPER_IMAGE } from '../helperImage'
 import { folderWords, hostMountOf, mountForms, type HostMount } from '../hostMounts'
 
@@ -72,9 +73,21 @@ export async function lookAtFolder(host: string, root: string, stack: string): P
   // With docker-filter's rules off `docker run` would make a missing one itself, empty: asked for, it is made as it should be
   await dockerode().getVolume(hostRootVolume(stack, root)).inspect().catch(() => {})
   const mounts = ['--mount', `${volume},dst=/m,readonly,volume-nocopy${sub && `,volume-subpath=${sub}`}`, ...(sub ? ['--mount', `${volume},dst=/r,readonly,volume-nocopy`] : [])]
-  const { stdout } = await execFileAsync('docker', ['run', '--rm', '--label', 'p9m.helper=mount-options', '--network', 'none', ...mounts, HELPER_IMAGE, ...helperCommand('mount-options').cmd], { timeout: 60_000 })
-  return lookOf(stdout, root, sub)
+  const run = async (mounts: string[], cmd: string[]) => (await execFileAsync('docker', ['run', '--rm', '--label', 'p9m.helper=mount-options', '--network', 'none', ...mounts, HELPER_IMAGE, ...cmd], { timeout: 60_000 })).stdout
+  try { return lookOf(await run(mounts, helperCommand('mount-options').cmd), root, sub) } catch (err) {
+    const words = dockerWords(err)
+    if (!sub || !aboutFolder(words, hostRootVolume(stack, root)) || !folderWords(words, { host, root })?.missing) throw err
+    // A relative link that leads out Docker looks up beside its own folder of the volume, and finds nothing: told apart
+    const ways = waysTo(sub), links = await run(mounts.slice(2), linksCommand(ways)).catch(() => '')
+    throw leadsOut(ways, links.split('\n')) ? new Error(`${hostRootVolume(stack, root)}: path escapes the base directory`) : err
+  }
 }
+
+const waysTo = (sub: string): string[] => sub.split('/').map((_, i, parts) => parts.slice(0, i + 1).join('/'))
+
+/** links: per way, where it leads when it is a link, else '' */
+export const leadsOut = (ways: string[], links: string[]): boolean =>
+  ways.some((way, i) => !!links[i] && (links[i].startsWith('/') || path.posix.join(path.posix.dirname(way), links[i]).split('/')[0] === '..'))
 
 /** What Docker said (compose's stderr), not "Command failed: docker compose …". */
 export const dockerWords = (err: unknown): string => {
@@ -99,7 +112,8 @@ export function noRootWords(host: string, o: Pick<MountsOn, 'roots' | 'own'>): s
 }
 
 /**
- * The host folders of this compose file that a container made from it would not have, or not whole, each with why.
+ * The host folders of this compose file that a container made from it would not have, or not whole, each with why. A
+ * bind of 0.25 is looked at as the subpath it becomes, which has no disks below it and follows no link out of the root.
  * only: just these of them. What else goes wrong with a look (no image, a Docker that hangs) is no reason to refuse.
  */
 export async function brokenMounts(text: string, o: MountsOn, only: (m: HostMount) => boolean = () => true): Promise<{ mount: HostMount; problem: string }[]> {
@@ -114,12 +128,10 @@ export async function brokenMounts(text: string, o: MountsOn, only: (m: HostMoun
     let problem: string | null = null
     try {
       const { below } = await (o.look ?? lookAtFolder)(mount.host, root, o.stack)
-      // A bind of 0.25 has them
-      if (below.length && volume !== null) problem = `${below.join(', ')} ${below.length > 1 ? 'are disks' : 'is a disk'} mounted below the host folder ${mount.host}, which the sandbox would not see: name ${mount.host} itself in HOST_MOUNT_ROOTS too, it is then mounted whole`
+      if (below.length) problem = `${below.join(', ')} ${below.length > 1 ? 'are disks' : 'is a disk'} mounted below the host folder ${mount.host}, which the sandbox would not see: name ${mount.host} itself in HOST_MOUNT_ROOTS too, it is then mounted whole`
     } catch (err) {
       const words = dockerWords(err), said = aboutFolder(words, hostRootVolume(o.stack, root)) ? folderWords(words, { host: mount.host, root }) : null
-      if (volume === null) problem = said?.missing ? said.text : null // and follows links wherever they lead
-      else problem = said?.text ?? (/\(rule: /.test(words) ? `docker-filter refuses the host folder ${mount.host}: ${words}` : null)
+      problem = said?.text ?? (/\(rule: /.test(words) ? `docker-filter refuses the host folder ${mount.host}: ${words}` : null)
       if (!said && !problem) console.warn(`[mounts] ${mount.host} could not be looked at before it is mounted: ${words}`)
     }
     if (problem) broken.push({ mount, problem })

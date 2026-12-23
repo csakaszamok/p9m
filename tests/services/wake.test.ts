@@ -169,7 +169,7 @@ describe('wakeByHost', () => {
     expect(await wakeByHost('w1-web.lvh.me')).toEqual({ result: 'started', name: 'p9m-w1', from: 'deep_sleep' })
     // The waiting page reloads every 3 s: it keeps saying where the sandbox wakes from
     expect(await wakeByHost('w1-web.lvh.me')).toEqual({ result: 'in_progress', name: 'p9m-w1', from: 'deep_sleep' })
-    expect(composeUp).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(composeUp).toHaveBeenCalledTimes(1))
     expect(composeUp).toHaveBeenCalledWith('/opt/sandboxes/admin/p9m-w1/docker-compose.yml')
   })
 
@@ -212,7 +212,7 @@ describe('wakeByHost', () => {
     vi.mocked(composeUp).mockRejectedValueOnce(new Error('pull failed')).mockReturnValue(new Promise(() => {}))
     expect((await wakeByHost('w2-web.lvh.me')).result).toBe('started')
     await vi.waitFor(async () => expect((await wakeByHost('w2-web.lvh.me')).result).toBe('started'))
-    expect(composeUp).toHaveBeenCalledTimes(2)
+    await vi.waitFor(() => expect(composeUp).toHaveBeenCalledTimes(2))
   })
 
   it('opens a Sablier session through the sandbox router once compose up is done', { timeout: 10000 }, async () => {
@@ -366,7 +366,7 @@ describe('wakeByHost: onStart', () => {
     const onStart = vi.fn()
     const all = await Promise.all(Array.from({ length: 5 }, () => wakeByHost('os4-web.lvh.me', { onStart })))
     expect(all.map(r => r.result).sort()).toEqual(['in_progress', 'in_progress', 'in_progress', 'in_progress', 'started'])
-    expect(composeUp).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(composeUp).toHaveBeenCalledTimes(1))
   })
 
   it('a start another path began (Wake in the panel, a TCP connection, the session watch): the wake under way, nothing started', async () => {

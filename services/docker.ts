@@ -73,8 +73,18 @@ export async function projectContainers(name: string): Promise<ProjectContainer[
     const service = c.Labels?.['com.docker.compose.service'] ?? ''
     // A failed start leaves the sandbox exited with State.Error: the list does not have it
     const error = service === 'sandbox' && c.State !== 'running' ? (await docker.getContainer(c.Id).inspect()).State.Error ?? '' : ''
-    return { service, state: c.State, error }
+    return { service, state: c.State, error, mounts: c.Mounts }
   }))
+}
+
+/** The containers of every compose project on the host, by project, in one question; without their start errors. */
+export async function containersByProject(): Promise<Map<string, ProjectContainer[]>> {
+  const by = new Map<string, ProjectContainer[]>()
+  for (const c of await docker.listContainers({ all: true, filters: { label: ['com.docker.compose.project'] } })) {
+    const project = c.Labels['com.docker.compose.project']
+    by.set(project, [...by.get(project) ?? [], { service: c.Labels['com.docker.compose.service'] ?? '', state: c.State, error: '', mounts: c.Mounts }])
+  }
+  return by
 }
 
 /** A container's environment (KEY=value) and whether it runs; null when there is no such container. */

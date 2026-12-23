@@ -2,6 +2,8 @@ import { describe, it, expect, vi } from 'vitest'
 import { promisify } from 'node:util'
 
 const calls: unknown[][] = []
+/** What the folder's container says instead, and what the look at its links prints */
+let gone = '', links = ''
 const MOUNTINFO = [
   '700 600 0:50 / / rw,relatime - overlay overlay rw',
   '701 700 8:1 /srv/media/a\\040b /m ro,nosuid,nodev,relatime - ext4 /dev/sda1 rw',
@@ -11,13 +13,17 @@ const MOUNTINFO = [
 ].join('\n')
 vi.mock('node:child_process', async importOriginal => {
   const execFile = (() => {}) as unknown as Record<symbol, unknown>
-  execFile[promisify.custom] = async (...args: unknown[]) => { calls.push(args); return { stdout: MOUNTINFO, stderr: '' } }
+  execFile[promisify.custom] = async (...args: unknown[]) => { calls.push(args)
+    if ((args[1] as string[]).includes('-c')) return { stdout: links, stderr: '' }
+    if (gone) throw Object.assign(new Error('Command failed'), { stderr: gone })
+    return { stdout: MOUNTINFO, stderr: '' } }
   return { ...(await importOriginal<object>()), execFile }
 })
 
 import yaml from 'js-yaml'
 import { hostRootVolume } from '../../../services/dockerFilter/volumeNames'
-import { brokenMounts, lookAtFolder, lookOf, rememberLooks, type FolderLook } from '../../../services/executor/hostFolders'
+import { isHelperCommand } from '../../../services/helperCommands'
+import { brokenMounts, leadsOut, lookAtFolder, lookOf, rememberLooks, type FolderLook } from '../../../services/executor/hostFolders'
 import { withMounts, type HostMount } from '../../../services/hostMounts'
 
 const V = (root: string) => `type=volume,src=${hostRootVolume('p9m', root)}`
@@ -33,6 +39,29 @@ describe('lookAtFolder: a container of its own mounts the folder as the sandbox 
     calls.length = 0
     expect((await lookAtFolder('/srv/media', '/srv/media', 'p9m')).below).toEqual([])
     expect((calls[0][1] as string[]).filter(a => a.startsWith('type='))).toEqual([`${V('/srv/media')},dst=/m,readonly,volume-nocopy`])
+  })
+})
+
+describe('a folder Docker does not find: gone, or behind a relative link that leads out', () => {
+  const at = `/var/lib/docker/volumes/${hostRootVolume('p9m', '/srv/media')}/_data/a/b`
+  it('is asked of the links on the way, in the root alone, by a command docker-filter knows', async () => {
+    gone = `lstat ${at}: no such file or directory`; calls.length = 0
+    try {
+      links = '\n../../data/b\n'
+      await expect(lookAtFolder('/srv/media/a/b', '/srv/media', 'p9m')).rejects.toThrow(/escapes the base directory/)
+      const args = calls[1][1] as string[], image = args.indexOf('ghcr.io/csakaszamok/alpine:3.22')
+      expect(args.filter(a => a.startsWith('type='))).toEqual([`${V('/srv/media')},dst=/r,readonly,volume-nocopy`])
+      expect(args.slice(-2)).toEqual(['a', 'a/b'])
+      expect(isHelperCommand('mount-options', { entrypoint: null, cmd: args.slice(image + 1) })).toBe(true)
+      links = '\nc\n'
+      await expect(lookAtFolder('/srv/media/a/b', '/srv/media', 'p9m')).rejects.toMatchObject({ stderr: gone })
+    } finally { gone = ''; links = '' }
+  })
+  it('leadsOut: by where the first of them ends up', () => {
+    expect(leadsOut(['a', 'a/b'], ['', '../x'])).toBe(false)
+    expect(leadsOut(['a', 'a/b'], ['', '../../x'])).toBe(true)
+    expect(leadsOut(['a'], ['/etc'])).toBe(true)
+    expect(leadsOut(['a', 'a/b'], ['', ''])).toBe(false)
   })
 })
 
@@ -108,10 +137,11 @@ describe('brokenMounts: what a container made from this file would not have', ()
     try { expect(await broken(text(['/srv/media/a'], ['/srv/media']), ['/srv/media'], said('Unable to find image'))).toEqual([])
       expect(await broken(text(['/srv/media/a'], ['/srv/media']), ['/srv/media'], said('pull access denied for alpine, repository does not exist or may require docker login'))).toEqual([]) } finally { warn.mockRestore() }
   })
-  it('a bind of 0.25: a root of now, and the folder is there; its links and its disks work as they did', async () => {
+  it('a bind of 0.25 is judged as the subpath it becomes: a link that leads out, and a disk below it, too', async () => {
     const gone = said(`lstat /var/lib/docker/volumes/${hostRootVolume('p9m', '/srv/media')}/_data/a: no such file or directory`), out = said('path concatenation escapes the base directory')
     expect(await broken(bind('/srv/media/a'), ['/srv/media'], gone)).toEqual([['/srv/media/a', expect.stringContaining('does not exist')]])
-    for (const look of [out, async () => ({ options: [], below: ['/srv/media/a/d'] })]) expect(await broken(bind('/srv/media/a'), ['/srv/media'], look)).toEqual([])
+    expect(await broken(bind('/srv/media/a'), ['/srv/media'], out)).toEqual([['/srv/media/a', expect.stringMatching(/behind a link that leads out/)]])
+    expect(await broken(bind('/srv/media/a'), ['/srv/media'], async () => ({ options: [], below: ['/srv/media/a/d'] }))).toEqual([['/srv/media/a', expect.stringContaining('/srv/media/a/d')]])
     expect(await broken(bind('/etc'), ['/srv/media'])).toHaveLength(1)
     // DOCKER_RULES=report or off: docker-filter lets it through
     expect(await broken(bind('/etc'), ['/srv/media'], undefined, false)).toEqual([])

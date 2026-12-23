@@ -5,8 +5,9 @@ import path from 'node:path'
 import yaml from 'js-yaml'
 import {
   checkCreate, checkExec, checkRegistryExec, checkGatewayExec, checkUpdate, checkVolumeCreate, checkNetworkCreate, checkNetworkJoin, routeOf, mayExec, mayAttach, mayRename, mayCreateAs, mayConnect, takesGatewayCommands,
-  containerIsOurs, volumeIsOurs, networkIsOurs, inOwnStack, hostPath, parseBind, inPool, Refused, RESTIC_IMAGE, REGISTRY_GC, EGRESS_NETWORK, STACK_NAMES, OWN_FOLDER_RULE, type Host, type Labels, ROOT_RULE,
+  containerIsOurs, volumeIsOurs, networkIsOurs, inOwnStack, hostPath, parseBind, inPool, Refused, RESTIC_IMAGE, REGISTRY_GC, EGRESS_NETWORK, STACK_NAMES, OWN_FOLDER_RULE, OLD_BIND_RULE, type Host, type Labels, ROOT_RULE,
 } from '../../../services/dockerFilter/p9mRules'
+import { MODE_RULE } from '../../../services/dockerFilter/subpaths'
 import { createBodies } from '../../helpers/composeBodies'
 import { fileOf } from '../../../services/composeFiles'
 import { newCompose } from '../../helpers/sandboxCompose'
@@ -142,11 +143,24 @@ describe('p9m rules: what CI recorded passes', () => {
     }
   })
 
-  it('every recorded container passes, and loses nothing that was set', async () => {
+  /** A sandbox's own files as compose sends them since 0.26: the recording has them as the binds of 0.25 */
+  const withSubpathMounts = (body: Record<string, unknown>): Record<string, unknown> | null => {
+    const own = '/srv/p9m/opt/sandboxes/', hc = (body.HostConfig ?? {}) as Record<string, unknown>
+    const binds = (hc.Binds ?? []) as string[], theirs = binds.filter(b => b.startsWith(own))
+    if (!(body.Labels as Labels | undefined)?.['com.docker.compose.project'] || !theirs.length) return null
+    const mounts = theirs.map(b => {
+      const [source, Target, mode] = b.slice(own.length).split(':')
+      return { Type: 'volume', Source: 'p9m_sandboxes', Target, ...(mode === 'ro' ? { ReadOnly: true } : {}), VolumeOptions: { NoCopy: true, Subpath: source } }
+    })
+    return { ...body, HostConfig: { ...hc, Binds: binds.filter(b => !b.startsWith(own)), Mounts: [...(hc.Mounts ?? []) as unknown[], ...mounts] } }
+  }
+
+  it('every recorded container passes, and loses nothing that was set; one of a sandbox with its files as subpaths, not as binds', async () => {
     // Recorded with a root in Docker's folder, which is refused since (ownFolders.test.ts)
     const host = fakeHost({ mountRoots: ['/var/lib/docker', '/mnt/disk'] })
     for (const r of all.filter(x => x.kind === 'body' && x.path === '/containers/create')) {
-      const body = restored(r.body!)
+      const recorded = restored(r.body!), now = withSubpathMounts(recorded), body = now ?? recorded
+      if (now) expect(await refusal(checkCreate(recorded, host))).toMatch(/^(a path of the host instead of a subpath.*|not allowed): HostConfig\.Binds/)
       const kept = await checkCreate(body, host)
       const hc = (body.HostConfig ?? {}) as Record<string, unknown>, keptHc = (kept.HostConfig ?? {}) as Record<string, unknown>
       for (const [key, sent] of Object.entries(hc)) {
@@ -240,7 +254,7 @@ describe('p9m rules: a container that reaches the host is refused', () => {
     ['out of the sandboxes folder with ..', sandbox({ Binds: ['/srv/p9m/opt/sandboxes/../../../etc:/e'] }), 'bind: HostConfig.Binds[0]'],
     ['the sandboxes folder itself', sandbox({ Binds: ['/srv/p9m/opt/sandboxes:/all'] }), 'bind: HostConfig.Binds[0]'],
     ['a folder that only starts like the sandboxes folder', sandbox({ Binds: ['/srv/p9m/opt/sandboxes2/x:/x'] }), 'bind: HostConfig.Binds[0]'],
-    ['through a symlink in the sandboxes folder', sandbox({ Binds: ['/srv/p9m/opt/sandboxes/admin/p9m-X/link:/x'] }), 'bind through a symlink: HostConfig.Binds[0]'],
+    ['one of its own files, by its path', sandbox({ Binds: ['/srv/p9m/opt/sandboxes/admin/p9m-X/link:/x'] }), `${OLD_BIND_RULE}: HostConfig.Binds[0]`],
     ['a relabelling bind', sandbox({ Binds: ['/srv/p9m/opt/sandboxes/admin/p9m-X/inner:/inner:Z'] }), 'bind: HostConfig.Binds[0]'],
     ['a shared-propagation bind', sandbox({ Binds: ['/srv/p9m/opt/sandboxes/admin/p9m-X/inner:/inner:rshared'] }), 'bind: HostConfig.Binds[0]'],
     ['the runtime\'s binary, writable', helper('probe', { Binds: ['/usr/bin/sysbox-runc:/sysbox-runc'] }), 'bind: HostConfig.Binds[0]'],
@@ -471,101 +485,30 @@ describe('p9m rules: a helper runs its own command and no other', () => {
   })
 })
 
-describe('p9m rules: a sandbox mounts its own files, by name', () => {
+describe('p9m rules: no container of a sandbox binds a path of the host', () => {
   const S = '/srv/p9m/opt/sandboxes'
   const OWN = `${S}/admin/${SANDBOX}`
-  // What only a volume or an image needs is not asked: a bind costs no call to Docker (the create speed)
-  const never = async (): Promise<never> => { throw new Error('a bind of a sandbox asks Docker nothing') }
-  const host = fakeHost({ backupSshDir: never, runtimeBinaries: never, projectImages: never, volumeUsers: never, volume: never })
-  const both = async (source: string, target: string, ro: boolean, labels: Labels = SANDBOX_LABELS, on = host) => {
-    const service = labels['com.docker.compose.service']
-    const body = (hc: Record<string, unknown>) => (service === 'frps' || service === 'dns' ? beside(service, hc, { Labels: labels })
-      : sandbox({ ...(target.startsWith('/vm/') ? { Runtime: '' } : {}), ...hc }, { Labels: labels }))
+  const never = async (): Promise<never> => { throw new Error('a bind that is refused asks Docker nothing') }
+  const host = fakeHost({ backupSshDir: never, runtimeBinaries: never, projectImages: never, volumeUsers: never, volume: never, ownFolders: never })
+  const both = async (source: string, target: string, ro: boolean, service = 'sandbox', on = host) => {
+    const Labels = { ...SANDBOX_LABELS, 'com.docker.compose.service': service }
+    const body = (hc: Record<string, unknown>) => (service === 'frps' || service === 'dns' ? beside(service, hc, { Labels }) : sandbox(hc, { Labels }))
     const asBind = await refusal(checkCreate(body({ Binds: [`${source}:${target}:${ro ? 'ro' : 'rw'}`] }), on))
     const asMount = await refusal(checkCreate(body({ Mounts: [{ Type: 'bind', Source: source, Target: target, ReadOnly: ro }] }), on))
     expect(asMount.split(':')[0], `${source} as a mount`).toBe(asBind.split(':')[0])
     return asBind.split(':')[0]
   }
 
-  // Read from the files: a new mount there without a rule fails here. As a bind, which the filter still takes (0.25's form)
-  for (const file of fs.readdirSync('runtimes').filter(f => f.endsWith('.yaml'))) it(`every file of runtimes/${file} passes as a bind`, async () => {
-    type Volume = string | { type?: string; target: string; read_only?: boolean }
-    const doc = yaml.load(fs.readFileSync(path.join('runtimes', file), 'utf8')) as { docker_compose: { services: Record<string, { volumes?: Volume[] }> } }
-    let binds = 0
-    for (const [service, { volumes = [] }] of Object.entries(doc.docker_compose.services)) for (const v of volumes) {
-      if (typeof v === 'string') { expect(v).toMatch(/^[a-z_]+:/); continue }
-      expect(v.type).toBe('volume')
-      const f = fileOf(JSON.parse(JSON.stringify(v).replace('${sandbox_path}', 'admin/x')))
-      if (!f) continue
-      expect(await both(`${OWN}/${f.file}`, v.target, v.read_only === true, { ...SANDBOX_LABELS, 'com.docker.compose.service': service }), f.file).toBe('passed')
-      binds++
+  it('its own files, as 0.25 mounted them, and any other of the sandboxes folder: refused, saying what to do', async () => {
+    for (const [service, f, target] of [['sandbox', 'certs/server', '/certs/server'], ['sandbox', 'inner', '/inner'], ['sandbox', 'instance-name', '/etc/instance-name'], ['frps', 'frps.toml', '/etc/frp/frps.toml'], ['dns', 'Corefile', '/Corefile']]) {
+      expect(await both(`${OWN}/${f}`, target, true, service), f).toBe(OLD_BIND_RULE)
     }
-    expect(binds).toBeGreaterThan(3)
+    for (const p of [OWN, `${OWN}/ssh-host-keys`, `${OWN}/docker-compose.yml`, `${S}/admin/p9m-Y/inner`, `${S}/.Bases/x`]) expect(await both(p, '/x', false), p).toBe(OLD_BIND_RULE)
+    expect(OLD_BIND_RULE).toContain('restart the sandbox')
   })
-
-  // Every other bind a runtime file ever had (git log -- runtimes): a sandbox keeps its compose file until it migrates
-  it('those of a sandbox from before 0.12.22 pass, /certs and /inner writable, and only at their place', async () => {
-    expect(await both(`${OWN}/certs`, '/certs', false)).toBe('passed')
-    expect(await both(`${OWN}/inner`, '/inner', false)).toBe('passed')
-    expect(await both(`${OWN}/certs`, '/x', false)).toBe('bind')
-    expect(await both(`${OWN}/inner`, '/x', false)).toBe('bind')
-    expect(await both(`${OWN}/certs`, '/certs', false, { ...SANDBOX_LABELS, 'com.docker.compose.service': 'frps' })).toBe('bind')
-  })
-  it('so do those of the older layout, opt/sandboxes/<name>', async () => {
-    const flat = { ...SANDBOX_LABELS, 'com.docker.compose.project.working_dir': `/opt/sandboxes/${SANDBOX}` }
-    expect(await both(`${S}/${SANDBOX}/certs/server`, '/certs/server', true, flat)).toBe('passed')
-    // Its own folder is one of the two, not both
-    expect(await both(`${OWN}/certs/server`, '/certs/server', true, flat)).toBe('bind')
-    expect(await both(`${S}/${SANDBOX}/certs/server`, '/certs/server', true)).toBe('bind')
-  })
-  it('anything else below the sandboxes folder is refused, read-only too', async () => {
-    for (const p of [
-      `${S}/admin/p9m-Y/certs/server`, `${S}/bob/${SANDBOX}/inner`, `${S}/admin`, OWN, `${OWN}/docker-compose.yml`, `${OWN}/certs/client`, `${OWN}/certs/server/key.pem`,
-      `${OWN}/system/etc/upper`, `${OWN}/system`, `${OWN}/envoy.yaml`, `${OWN}/inner/x`, `${OWN}/constructor`, `${S}/.Bases/sha256.${'a'.repeat(64)}.1.1`,
-    ]) expect(await both(p, '/x', true), p).toBe('bind')
-  })
-  it('a name spelled another way is not the name', async () => {
-    for (const p of [`${OWN}/./inner`, `${OWN}//inner`, `${OWN}/certs/../docker-compose.yml`, `${S}/admin/p9m-Y/../${SANDBOX}/inner`, `${OWN}/Inner`]) expect(await both(p, '/x', true), p).toBe('bind')
-    // Docker reads a trailing slash as nothing, and so do the rules
-    expect(await both(`${OWN}/inner/`, '/inner', true)).toBe('passed')
-    expect(await both(`${OWN}/docker-compose.yml/`, '/x', true)).toBe('bind')
-  })
-  it('what it may only read is not mounted writable; its host keys are', async () => {
-    for (const k of ['certs/server', 'instance-name', 'authorized_keys', 'inner', 'daemon.json', 'frps.toml', 'Corefile', 'ports']) {
-      expect(await both(`${OWN}/${k}`, '/x', false), k).toBe('bind')
-      expect(await both(`${OWN}/${k}`, '/x', true), k).toBe('passed')
-    }
-    expect(await both(`${OWN}/ssh-host-keys`, '/etc/ssh/host-keys', false)).toBe('passed')
-  })
-  it('a listed name that is a symlink is refused', async () => {
-    const swapped = fakeHost({ sandboxPath: p => (p.endsWith('/inner') ? 'symlink' : 'ok') })
-    expect(await both(`${OWN}/inner`, '/inner', true, SANDBOX_LABELS, swapped)).toBe('bind through a symlink')
-  })
-  it('a working directory that is not its project\'s gives it nothing', async () => {
-    for (const dir of ['admin/p9m-Y', `admin/${SANDBOX}/inner`, `admin/../${SANDBOX}`, `../${SANDBOX}`, `.Bases/${SANDBOX}`]) {
-      const labels = { ...SANDBOX_LABELS, 'com.docker.compose.project.working_dir': `/opt/sandboxes/${dir}` }
-      // Compose writes a clean path: one with .. is nobody's
-      const rule = dir.includes('..') ? 'whose' : 'bind'
-      expect(await both(`${S}/${dir}/inner`, '/inner', true, labels), dir).toBe(rule)
-      expect(await both(`${OWN}/inner`, '/inner', true, labels), dir).toBe(rule)
-    }
-  })
-  it('of the host: the folders of HOST_MOUNT_ROOTS, not a runtime\'s binary, the backups or their keys', async () => {
-    const real = fakeHost()
-    expect(await both('/mnt/disk/shared', '/mnt/shared', false, SANDBOX_LABELS, real)).toBe('passed')
-    for (const p of ['/usr/bin/sysbox-runc', '/srv/backups', '/srv/p9m/backup/ssh', '/etc/subuid']) expect(await both(p, '/x', true, SANDBOX_LABELS, real), p).toBe('bind')
-    // A root that holds Purgatorium's own opens nothing, though a narrower one beside it does: not the sandboxes folder or Purgatorium's own, what is in them, or what
-    // holds them
-    const wide = fakeHost({ mountRoots: ['/srv'] })
-    expect(await both(`${S}/admin/p9m-Y/inner`, '/x', true, SANDBOX_LABELS, wide)).toBe('bind')
-    expect(await both('/srv/shared', '/x', false, SANDBOX_LABELS, wide)).toBe(ROOT_RULE)
-    expect(await both('/srv/shared/a', '/x', false, SANDBOX_LABELS, fakeHost({ mountRoots: ['/srv', '/srv/shared'] }))).toBe('passed')
-    for (const p of [S, '/srv/p9m', '/srv/p9m/data', '/srv/p9m/shared', '/srv']) expect(await both(p, '/x', true, SANDBOX_LABELS, wide), p).toBe(OWN_FOLDER_RULE)
-    expect(OWN_FOLDER_RULE).toContain('unmount it')
-  })
-  it('no host folder while the sandboxes folder is not known, or Docker does not tell the own ones', async () => {
-    expect(await both('/mnt/disk/shared', '/x', true, SANDBOX_LABELS, fakeHost({ hostSandboxesDir: async () => null }))).toBe('bind')
-    await expect(both('/mnt/disk/shared', '/x', true, SANDBOX_LABELS, fakeHost({ ownFolders: async () => { throw new Error('no list') } }))).rejects.toThrow('no list')
+  it('a folder at or under a host root: the same; any other path of the host: refused', async () => {
+    for (const p of ['/mnt/disk', '/mnt/disk/shared']) expect(await both(p, '/x', true), p).toBe(OLD_BIND_RULE)
+    for (const p of [S, '/', '/etc', '/mnt', '/usr/bin/sysbox-runc', '/srv/backups', '/srv/p9m/backup/ssh', '/etc/subuid']) expect(await both(p, '/x', true), p).toBe('bind')
   })
 })
 
@@ -694,7 +637,7 @@ describe('p9m rules: what a sandbox and a helper do get', () => {
   })
 
   it('the listed host folders', async () => {
-    await checkCreate(sandbox({ Binds: ['/srv/p9m/opt/sandboxes/admin/p9m-X/inner:/inner:ro', '/mnt/disk/shared:/mnt/shared:rw', `${SANDBOX}_docker_data:/var/lib/docker:rw`] }), host)
+    await checkCreate(sandbox({ Binds: [`${SANDBOX}_docker_data:/var/lib/docker:rw`] }), host)
     await checkCreate(helper('restic', { Binds: ['p9m-restic-cache:/cache'], Mounts: [
       { Type: 'bind', Source: '/srv/backups', Target: '/repo' },
       { Type: 'bind', Source: '/srv/p9m/backup/ssh', Target: '/root/.ssh', ReadOnly: true },
@@ -708,7 +651,7 @@ describe('p9m rules: what a sandbox and a helper do get', () => {
 
   it('a Windows drive path of Docker Desktop', async () => {
     const desktop = fakeHost({ hostSandboxesDir: async () => 'c:/p9m/opt/sandboxes' })
-    await checkCreate(sandbox({ Runtime: '', Binds: ['C:\\p9m\\opt\\sandboxes\\admin\\p9m-X\\inner:/vm/rootfs/inner:ro'] }), desktop)
+    expect(await refusal(checkCreate(sandbox({ Runtime: '', Binds: ['C:\\p9m\\opt\\sandboxes\\admin\\p9m-X\\inner:/vm/rootfs/inner:ro'] }), desktop))).toBe(`${OLD_BIND_RULE}: HostConfig.Binds[0]`)
     expect(await refusal(checkCreate(sandbox({ Runtime: '', Binds: ['C:\\Windows:/w:ro'] }), desktop))).toBe('bind: HostConfig.Binds[0]')
   })
 
@@ -900,7 +843,8 @@ describe('p9m rules: the other bodies', () => {
 // ---------------------------------------------------------------------------------------------------------------------
 
 const SYSCTLS = { 'net.ipv4.ip_forward': '0', 'net.ipv6.conf.all.disable_ipv6': '1' }
-const GATEWAY_BIND = '/srv/p9m/opt/sandboxes/admin/p9m-X/envoy.yaml:/etc/p9m/envoy.yaml:ro'
+const GATEWAY_FILE = { Type: 'volume', Source: 'p9m_sandboxes', Target: '/etc/p9m/envoy.yaml', ReadOnly: true, VolumeOptions: { NoCopy: true, Subpath: `admin/${SANDBOX}/envoy.yaml` } }
+const envoyOf = (Subpath: string) => ({ ...GATEWAY_FILE, VolumeOptions: { NoCopy: true, Subpath } })
 const endpoint = (ip: string, mac: string) => ({
   IPAMConfig: { IPv4Address: ip }, Links: null, Aliases: ['p9m-X-egress-1', 'egress'], DriverOpts: null, GwPriority: 0, NetworkID: '', EndpointID: '', Gateway: '',
   IPAddress: ip, MacAddress: mac, IPPrefixLen: 0, IPv6Gateway: '', GlobalIPv6Address: '', GlobalIPv6PrefixLen: 0, DNSNames: null,
@@ -914,7 +858,7 @@ const gateway = (hostConfig: Record<string, unknown> = {}, more: Record<string, 
   Env: ['VIP=10.213.0.1', 'OUT_IP=10.214.1.0', 'OUT_VIA=10.214.0.1', 'SB_IP=10.213.0.3'], Cmd: null, Image: EGRESS_IMAGE, Volumes: null, WorkingDir: '', Entrypoint: null,
   Labels: { ...SANDBOX_LABELS, 'com.docker.compose.service': 'egress', 'com.docker.compose.oneoff': 'False', 'sablier.enable': 'true', 'sablier.group': SANDBOX },
   HostConfig: {
-    Binds: [GATEWAY_BIND], ContainerIDFile: '', LogConfig: { Type: '', Config: null }, NetworkMode: `${SANDBOX}_default`, PortBindings: {},
+    Mounts: [GATEWAY_FILE], ContainerIDFile: '', LogConfig: { Type: '', Config: null }, NetworkMode: `${SANDBOX}_default`, PortBindings: {},
     RestartPolicy: { Name: 'unless-stopped', MaximumRetryCount: 0 }, AutoRemove: false, VolumeDriver: '', VolumesFrom: null, ConsoleSize: [0, 0],
     CapAdd: ['CAP_NET_ADMIN', 'CAP_SETGID', 'CAP_SETUID'], CapDrop: ['ALL'], CgroupnsMode: '', Dns: null, DnsOptions: null, DnsSearch: null, ExtraHosts: [],
     GroupAdd: null, IpcMode: '', Cgroup: '', Links: null, OomScoreAdj: 0, PidMode: '', Privileged: false, PublishAllPorts: false, ReadonlyRootfs: true,
@@ -940,7 +884,7 @@ describe('p9m rules: the egress gateway', () => {
   it('the gateway as compose sends it passes, its rights kept', async () => {
     const kept = await checkCreate(gateway(), host)
     expect(kept.HostConfig).toEqual({
-      Binds: [GATEWAY_BIND], LogConfig: {}, NetworkMode: `${SANDBOX}_default`, RestartPolicy: { Name: 'unless-stopped', MaximumRetryCount: 0 },
+      Mounts: [GATEWAY_FILE], LogConfig: {}, NetworkMode: `${SANDBOX}_default`, RestartPolicy: { Name: 'unless-stopped', MaximumRetryCount: 0 },
       CapAdd: ['CAP_NET_ADMIN', 'CAP_SETGID', 'CAP_SETUID'], CapDrop: ['ALL'], ReadonlyRootfs: true, SecurityOpt: ['no-new-privileges:true'], Sysctls: SYSCTLS,
     })
     expect(Object.keys((kept.NetworkingConfig as { EndpointsConfig: object }).EndpointsConfig)).toEqual([EGRESS_NETWORK, `${SANDBOX}_default`])
@@ -951,10 +895,10 @@ describe('p9m rules: the egress gateway', () => {
 
   const cases: [string, unknown, string][] = [
     // Not the gateway: what any other container gets
-    ['another tag of the image', { ...gateway({ Binds: null }), Image: 'ghcr.io/csakaszamok/p9m-egress:1.0.1' }, 'capability: HostConfig.CapAdd'],
-    ['the image by another name', { ...gateway({ Binds: null }), Image: 'ghcr.io/csakaszamok/p9m-egress@sha256:' + 'a'.repeat(64) }, 'capability: HostConfig.CapAdd'],
-    ['another image', { ...gateway({ Binds: null }), Image: 'ghcr.io/csakaszamok/foxglove:0.13.3-sysbox' }, 'capability: HostConfig.CapAdd'],
-    ['a helper (no project) with the image', { ...gateway({ Binds: null }), Labels: { 'p9m.helper': 'egress' } }, 'network: HostConfig.NetworkMode'],
+    ['another tag of the image', { ...gateway({ Mounts: null }), Image: 'ghcr.io/csakaszamok/p9m-egress:1.0.1' }, 'capability: HostConfig.CapAdd'],
+    ['the image by another name', { ...gateway({ Mounts: null }), Image: 'ghcr.io/csakaszamok/p9m-egress@sha256:' + 'a'.repeat(64) }, 'capability: HostConfig.CapAdd'],
+    ['another image', { ...gateway({ Mounts: null }), Image: 'ghcr.io/csakaszamok/foxglove:0.13.3-sysbox' }, 'capability: HostConfig.CapAdd'],
+    ['a helper (no project) with the image', { ...gateway({ Mounts: null }), Labels: { 'p9m.helper': 'egress' } }, 'network: HostConfig.NetworkMode'],
     // Its capabilities: exactly the three
     ['a fourth capability', gateway({ CapAdd: ['NET_ADMIN', 'SETUID', 'SETGID', 'NET_RAW'] }), 'capability: HostConfig.CapAdd'],
     ['every capability', gateway({ CapAdd: ['ALL'] }), 'capability: HostConfig.CapAdd'],
@@ -984,16 +928,15 @@ describe('p9m rules: the egress gateway', () => {
     ['one of the four twice', gateway({}, { Env: ['SB_IP=10.213.0.3', 'SB_IP=10.213.0.4', 'VIP=10.213.0.1', 'OUT_IP=10.214.1.0', 'OUT_VIA=10.214.0.1'] }), 'gateway: Env'],
     ['no environment', gateway({}, { Env: null }), 'gateway: Env'],
     // Its files: its own envoy.yaml, read-only, and nothing else
-    ['a bind that is not read-only', gateway({ Binds: ['/srv/p9m/opt/sandboxes/admin/p9m-X/envoy.yaml:/etc/p9m/envoy.yaml:rw'] }), 'gateway: HostConfig.Binds'],
-    ['a bind without options', gateway({ Binds: ['/srv/p9m/opt/sandboxes/admin/p9m-X/envoy.yaml:/etc/p9m/envoy.yaml'] }), 'gateway: HostConfig.Binds'],
-    ['a bind over its command', gateway({ Binds: [GATEWAY_BIND, '/srv/p9m/opt/sandboxes/admin/p9m-X/x:/usr/local/bin/p9m-egress:ro'] }), 'gateway: HostConfig.Binds'],
-    ['another file as its envoy.yaml', gateway({ Binds: ['/srv/p9m/opt/sandboxes/admin/p9m-X/x:/etc/p9m/envoy.yaml:ro'] }), 'gateway: HostConfig.Binds'],
-    ['another sandbox\'s envoy.yaml', gateway({ Binds: ['/srv/p9m/opt/sandboxes/admin/p9m-Y/envoy.yaml:/etc/p9m/envoy.yaml:ro'] }), 'gateway: HostConfig.Binds'],
-    ['no envoy.yaml', gateway({ Binds: null }), 'gateway: HostConfig.Binds'],
+    ['a bind, as 0.25 had it', gateway({ Mounts: null, Binds: ['/srv/p9m/opt/sandboxes/admin/p9m-X/envoy.yaml:/etc/p9m/envoy.yaml:ro'] }), 'not allowed: HostConfig.Binds'],
+    ['a bind over its command beside it', gateway({ Binds: ['/srv/p9m/opt/sandboxes/admin/p9m-X/x:/usr/local/bin/p9m-egress:ro'] }), 'not allowed: HostConfig.Binds'],
+    ['a file that is not read-only', gateway({ Mounts: [{ ...GATEWAY_FILE, ReadOnly: false }] }), `${MODE_RULE}: HostConfig.Mounts[0]`],
+    ['another file as its envoy.yaml', gateway({ Mounts: [envoyOf('admin/p9m-X/x')] }), `${SUBPATH_RULE}: HostConfig.Mounts[0]`],
+    ['another sandbox\'s envoy.yaml', gateway({ Mounts: [envoyOf('admin/p9m-Y/envoy.yaml')] }), `${SUBPATH_RULE}: HostConfig.Mounts[0]`],
+    ['no envoy.yaml', gateway({ Mounts: null }), 'gateway: HostConfig.Mounts'],
     // The file is its project's: the working directory compose writes must be that project's own sandbox directory
-    ['another sandbox\'s working directory, and its envoy.yaml', gateway({ Binds: ['/srv/p9m/opt/sandboxes/admin/p9m-Y/envoy.yaml:/etc/p9m/envoy.yaml:ro'] }, { Labels: { ...gateway().Labels, 'com.docker.compose.project.working_dir': '/opt/sandboxes/admin/p9m-Y' } }), 'gateway: HostConfig.Binds'],
-    ['a deeper working directory, and an envoy.yaml there', gateway({ Binds: ['/srv/p9m/opt/sandboxes/admin/p9m-X/inner/envoy.yaml:/etc/p9m/envoy.yaml:ro'] }, { Labels: { ...gateway().Labels, 'com.docker.compose.project.working_dir': '/opt/sandboxes/admin/p9m-X/inner' } }), 'gateway: HostConfig.Binds'],
-    ['a working directory one level up, and an envoy.yaml there', gateway({ Binds: ['/srv/p9m/opt/sandboxes/p9m-X/envoy.yaml:/etc/p9m/envoy.yaml:ro'] }, { Labels: { ...gateway().Labels, 'com.docker.compose.project.working_dir': '/opt/sandboxes/p9m-X' } }), 'gateway: HostConfig.Binds'],
+    ...(['admin/p9m-Y', 'admin/p9m-X/inner', 'p9m-Y'] as const).map((dir): [string, unknown, string] => [`the working directory ${dir}, and its envoy.yaml`,
+      gateway({ Mounts: [envoyOf(`${dir}/envoy.yaml`)] }, { Labels: { ...gateway().Labels, 'com.docker.compose.project.working_dir': `/opt/sandboxes/${dir}` } }), `${SUBPATH_RULE}: HostConfig.Mounts[0]`]),
     ['an anonymous volume (filled from the image, mountable elsewhere)', gateway({}, { Volumes: { '/usr/local/bin': {} } }), 'not allowed: Volumes'],
     ['a volume over its files', gateway({ Mounts: [{ Type: 'volume', Source: `${SANDBOX}_x`, Target: '/usr/local/bin' }] }), `${SUBPATH_RULE}: HostConfig.Mounts[0]`],
     ['a tmpfs', gateway({ Tmpfs: { '/etc/p9m': '' } }), 'not allowed: HostConfig.Tmpfs'],

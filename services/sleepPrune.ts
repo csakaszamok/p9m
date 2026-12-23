@@ -126,6 +126,7 @@ export async function recreateIfSleepPruneChanged(name: string, composePath: str
     if (want === undefined) return
     const c = await within((async () => (await import('./docker')).containerEnv(name))(), DOCKER_TIMEOUT_MS)
     if (!c || c.running) return
+    if ((await import('./executor/moveState')).notMovedWhy(name)) return // it only has the container it has
     const have = c.env.find(e => e.startsWith('SLEEP_PRUNE='))?.slice('SLEEP_PRUNE='.length)
     if (have === want) return
     console.log(`[sleep-prune] ${name}: SLEEP_PRUNE ${have ?? '(none)'} -> ${want}, recreating its container before the start`)

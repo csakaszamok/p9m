@@ -305,11 +305,11 @@ describe("a backup reads one sandbox's folder", () => {
 describe('the gateway', () => {
   const gateway = (change: (hc: Record<string, unknown>, m: Mount) => void) => { const b = recorded('sysbox', 'egress'); change(b.HostConfig, mountsOf(b)[0]); return b }
   const BIND = `/srv/p9m/opt/sandboxes/${OWN}/envoy.yaml:/etc/p9m/envoy.yaml:ro`
-  it('its envoy.yaml as a subpath, or (until Task 8) as the bind it was; not both, not neither, no second one', async () => {
+  it('its envoy.yaml as a subpath, not as the bind it was, not both, not neither, no second one', async () => {
     expect(await refusal(gateway(() => {}))).toBe('passed')
-    expect(await refusal(gateway(hc => { delete hc.Mounts; hc.Binds = [BIND] }))).toBe('passed')
-    expect(await refusal(gateway(hc => { hc.Binds = [BIND] }))).toBe('gateway: HostConfig.Mounts')
-    expect(await refusal(gateway(hc => { delete hc.Mounts }))).toBe('gateway: HostConfig.Binds')
+    expect(await refusal(gateway(hc => { delete hc.Mounts; hc.Binds = [BIND] }))).toBe('not allowed: HostConfig.Binds')
+    expect(await refusal(gateway(hc => { hc.Binds = [BIND] }))).toBe('not allowed: HostConfig.Binds')
+    expect(await refusal(gateway(hc => { delete hc.Mounts }))).toBe('gateway: HostConfig.Mounts')
     expect(await refusal(gateway((hc, m) => { hc.Mounts = [m, { ...m, Target: '/x' }] }))).toBe('gateway: HostConfig.Mounts')
     expect(await refusal(gateway((hc, m) => { hc.Mounts = m }))).toBe('gateway: HostConfig.Mounts')
   })

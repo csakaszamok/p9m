@@ -64,7 +64,7 @@ const OLD_COMPOSE = (name: string) => yaml.dump({
     sandbox: {
       // qemu: a kind the image migration moves on any host (sysbox and kata need the host's version)
       image: 'ghcr.io/csakaszamok/foxglove:0.1.0-qemu', environment: { FRP_SERVER_PORT: '7000', BASE_DOMAIN: 'old.example' }, networks: ['default', 'traefik-net'],
-      labels: { 'p9m.owner': 'u@x', 'p9m.deep_sleep_after': '7d' }, volumes: [`/old/${name}/certs:/certs`, `/old/${name}/inner:/inner`],
+      labels: { 'p9m.owner': 'u@x', 'p9m.deep_sleep_after': '7d' }, volumes: ['docker_data:/var/lib/docker'],
     },
     frps: { networks: ['default'] },
     socat: {

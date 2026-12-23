@@ -19,7 +19,7 @@ import { allocateSubnet } from '../subnetPool'
 import { serial } from '../executor/egress'
 import { applyMode, writeState } from '../executor/egressFiles'
 import { copyMounts } from '../hostMounts'
-import { assertMadeAgain } from '../executor/notMadeAgain'
+import { assertMadeAgain, skipNotMoved } from '../executor/notMadeAgain'
 import { assertMountsAllowed, stackOfFiles } from '../executor/ownFolders'
 import { assertFilesThere, withFilesVolume } from '../composeFiles'
 import { EgressError, NOT_FILTERED } from './rules'
@@ -348,7 +348,7 @@ function imagesOnce(): (text: string) => Promise<Record<string, string>> {
  */
 async function migrateOne(name: string, dir: string, env: Env, images: (text: string) => Promise<Record<string, string>>): Promise<boolean> {
   try {
-    if (skipHeld('egress', name, dir)) return false
+    if (skipHeld('egress', name, dir) || skipNotMoved('egress', name)) return false
     if (lockIn(dir)) { console.log(`[egress] ${name}: locked, left for when it is unlocked`); return false }
     if (await beingMadeOrRemoved(name)) { console.log(`[egress] ${name}: being created or deleted, left as it is`); return false }
     const note = readNote(dir)

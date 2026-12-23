@@ -1,12 +1,13 @@
 import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
-import { checkCreate, Refused, type Host } from '../../../services/dockerFilter/p9mRules'
+import { checkCreate, OLD_BIND_RULE, Refused, type Host } from '../../../services/dockerFilter/p9mRules'
 import { servicesIn } from '../../../services/dockerFilter/images'
 import { AUTH_RULE, COMMAND_RULE, ENV_RULE, IMAGE_RULE, MOUNT_RULE, RUNTIME_RULE, runtimesOf, SERVICE_RULE } from '../../../services/dockerFilter/sandboxShape'
 import { fakeHost, SANDBOX } from '../../helpers/filterHost'
-import { createBodies, withBinds, type CreateBody, withOldMounts } from '../../helpers/composeBodies'
-import { HOST_SANDBOXES, newCompose, oldCompose, RUNTIME_NAMES } from '../../helpers/sandboxCompose'
+import { createBodies, type CreateBody, withOldMounts } from '../../helpers/composeBodies'
+import { compose025, HOST_SANDBOXES, newCompose, oldCompose, RUNTIME_NAMES } from '../../helpers/sandboxCompose'
+import { withSubpaths } from '../../../services/subpathForm'
 import { withMounts } from '../../../services/hostMounts'
 import { withLimits } from '../../../services/resources'
 import { withDiskLimit } from '../../../services/diskUsage'
@@ -42,8 +43,12 @@ describe.each(RUNTIME_NAMES)('a sandbox made with runtimes/%s.yaml passes, whate
     await passes(newCompose(rt, SANDBOX, { gateway: true }))
     await passes(newCompose(rt, SANDBOX, { gateway: true, oldEngine: true }))
   })
-  it('as 0.25 made it, its files as binds', async () => {
-    await passes(withBinds(newCompose(rt, SANDBOX, { gateway: true }), `${HOST_SANDBOXES}/admin/${SANDBOX}`))
+  it('as 0.25.0 made it: every service with a file of its own is refused, and what the migration makes of it passes', async () => {
+    const old = compose025(rt, SANDBOX, { gateway: true }), said = await verdicts(old)
+    for (const service of ['sandbox', 'frps', ...(rt === 'kata' ? ['dns'] : [])]) expect(said[service], service).toBe(`${OLD_BIND_RULE}: HostConfig.Binds[0]`)
+    expect(said.egress).toBe('not allowed: HostConfig.Binds')
+    expect(said.socat).toBe('passed')
+    await passes(withSubpaths(old, { own: `admin/${SANDBOX}`, stack: 'p9m', roots: [], images: runtimeImages(), hostSandboxes: HOST_SANDBOXES, enforce: true })!)
   })
   it('its resources, sleep settings and host folders changed', async () => {
     let text = withLimits(plain, { cpus: 1.5, memory: 2 * 1024 ** 3 } as Parameters<typeof withLimits>[1])
@@ -51,10 +56,10 @@ describe.each(RUNTIME_NAMES)('a sandbox made with runtimes/%s.yaml passes, whate
     for (const idle_timeout of ['off', '30s', '24h']) await passes(withSleepSettings(text, SANDBOX, { idle_timeout, deep_sleep_after: 'off' }))
     await passes(withMounts(text, [{ host: '/mnt/disk/shared', target: '/mnt/shared', readonly: true }, { host: '/mnt/disk/w', target: '/data', readonly: false }], { stack: 'p9m', roots: ['/mnt/disk'] }))
   })
-  it('with a host folder as 0.25 mounted it, the root itself, and one below a root in another root', async () => {
+  it('with a host folder, the root itself, and one below a root in another root; as 0.25 mounted it: refused', async () => {
     const mounts = [{ host: '/mnt/disk/a/b c', target: '/mnt/x', readonly: false }, { host: '/mnt/disk/a', target: '/mnt/y', readonly: true }]
     const on = { ...host, mountRoots: ['/mnt/disk', '/mnt/disk/a'] }
-    await passes(withOldMounts(plain, mounts), on)
+    expect((await verdicts(withOldMounts(plain, mounts), on)).sandbox).toMatch(`${OLD_BIND_RULE}: HostConfig.Mounts`)
     for (const roots of [['/mnt/disk'], ['/mnt/disk/a', '/mnt/disk']]) await passes(withMounts(plain, mounts, { stack: 'p9m', roots }), on)
   })
   it('moved to another apps domain, or from an older image', async () => {
@@ -67,7 +72,8 @@ describe.each(RUNTIME_NAMES)('a sandbox made with runtimes/%s.yaml passes, whate
 })
 
 describe('a sandbox an earlier release made', () => {
-  const old = (file: string) => oldCompose(fs.readFileSync(path.join(__dirname, 'fixtures', `runtime-${file}.yaml`), 'utf8'), SANDBOX)
+  // As the round at the start leaves it: the later migrations come after that
+  const old = (file: string) => withSubpaths(oldCompose(fs.readFileSync(path.join(__dirname, 'fixtures', `runtime-${file}.yaml`), 'utf8'), SANDBOX), { own: `admin/${SANDBOX}`, stack: 'p9m', roots: [], images: {}, hostSandboxes: HOST_SANDBOXES, enforce: true })!
   const network = (text: string) => withIsolatedNetwork(text, SANDBOX, { registryHost: 'registry.example.com', uiHost: 'console.example.com', images: runtimeImages() })
 
   it('0.12.23 (no relay to the ghcr.io cache) and 0.21.0 pass as they are', async () => {

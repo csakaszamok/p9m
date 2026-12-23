@@ -6,7 +6,7 @@ import { mountRootsNow, stackOfFiles } from './ownFolders'
 
 /** At the start: which folders of HOST_MOUNT_ROOTS are not taken, and why */
 export async function sayRefusedRoots(): Promise<void> {
-  for (const r of (await mountRootsNow()).refused) console.warn(`WARNING: HOST_MOUNT_ROOTS: ${rootRefusal(r)}. A sandbox that has a folder from there keeps it until its container is made anew`)
+  for (const r of (await mountRootsNow()).refused) console.warn(`WARNING: HOST_MOUNT_ROOTS: ${rootRefusal(r)}. A sandbox that has a folder from there runs on with it, but cannot be made anew until the folder is named or unmounted`)
 }
 
 /**

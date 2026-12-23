@@ -39,13 +39,15 @@ vi.mock('../../../services/executor/settings', async orig => {
   return { ...real, setMounts: (n: string, s: string, m: Parameters<typeof real.setMounts>[2]) => real.setMounts(n, s, m, { look: async () => ({ options: ['rw'], below: [] }) }) }
 })
 vi.mock('../../../services/sleepSession', async orig => ({ ...(await orig<typeof import('../../../services/sleepSession')>()), openSleepSession: (n: string) => openSleepSession(n) }))
-const { withOldMounts } = await import('../../helpers/composeBodies')
+const { withMounts } = await import('../../../services/hostMounts')
+/** As 0.26 wrote them while HOST_MOUNT_ROOTS had other folders */
+const withThen = (text: string, mounts: Parameters<typeof withMounts>[1]) => withMounts(text, mounts, { stack: 'p9m', roots: ['/srv/shared', '/data/projects'] })
 const { default: get } = await import('../../../routes/sandboxes/[name]/mounts/GET')
 const { default: post } = await import('../../../routes/sandboxes/[name]/mounts/POST')
 const { default: del } = await import('../../../routes/sandboxes/[name]/mounts/DELETE')
 
 const COMPOSE = yaml.dump({
-  services: { sandbox: { image: 'dind', volumes: ['/h/p9m-a1/certs:/certs', 'docker_data:/var/lib/docker', 'sandbox_opt:/opt'], labels: { 'p9m.name': 'p9m-a1' } } },
+  services: { sandbox: { image: 'dind', volumes: ['docker_data:/var/lib/docker', 'sandbox_opt:/opt'], labels: { 'p9m.name': 'p9m-a1' } } },
   volumes: { docker_data: null, sandbox_opt: null },
 })
 const req = (method: string, name: string, token: string | null, body?: unknown, query = '') => new Request(`http://p9m.lvh.me/sandboxes/${name}/mounts${query}`, {
@@ -104,7 +106,7 @@ describe('/sandboxes/<name>/mounts', () => {
     const mounts = [{ host: '/data/projects', target: '/mnt/all', readonly: false }]
     for (const name of ['p9m-a1', 'p9m-b1']) {
       const file = `${dir}/${name}/docker-compose.yml`
-      fs.writeFileSync(file, withOldMounts(fs.readFileSync(file, 'utf8'), mounts))
+      fs.writeFileSync(file, withThen(fs.readFileSync(file, 'utf8'), mounts))
       const res = await del(req('DELETE', name, 'admin-secret', undefined, '?target=/mnt/all'))
       expect(res.status, name).toBe(200)
       expect((await res.json()).mounts).toEqual([])
@@ -116,7 +118,7 @@ describe('/sandboxes/<name>/mounts', () => {
     inProjects()
     const m = (host: string, target: string) => ({ host, target, readonly: false })
     const file = `${dir}/p9m-a1/docker-compose.yml`
-    fs.writeFileSync(file, withOldMounts(fs.readFileSync(file, 'utf8'), [m('/srv/shared', '/mnt/s'), m('/data/projects', '/mnt/all'), m('/data/projects/p9m/data', '/mnt/d'), m('/data/projects/w', '/mnt/w')]))
+    fs.writeFileSync(file, withThen(fs.readFileSync(file, 'utf8'), [m('/srv/shared', '/mnt/s'), m('/data/projects', '/mnt/all'), m('/data/projects/p9m/data', '/mnt/d'), m('/data/projects/w', '/mnt/w')]))
     const { cleanDetail } = await import('../../../services/audit/audited')
     const context = await import('../../../services/audit/context')
     const { ACTIONS } = await import('../../../services/audit/actions')

@@ -8,8 +8,6 @@ vi.mock('../../services/diskInFolder', () => ({ assertNoDiskIn: (dir: string) =>
 import { assertFilesThere, fileMount, fileOf, withFilesVolume, withoutFilesVolume } from '../../services/composeFiles'
 import { composeCreate, composeStart, composeUp, composeUpService } from '../../services/compose'
 import { diskPaths } from '../../services/diskUsage'
-import { mountedUsersDir, withBasesDir, withUsersDir } from '../../services/pathMigration'
-import { withReadOnlyMounts } from '../../services/mountMigration'
 import { newCompose, HOST_SANDBOXES, RUNTIME_NAMES } from '../helpers/sandboxCompose'
 import { withBinds } from '../helpers/composeBodies'
 
@@ -65,16 +63,6 @@ describe.each(RUNTIME_NAMES)('a new sandbox of runtimes/%s.yaml', rt => {
     // The disk page lists the sandbox's data, not its files
     expect(diskPaths(text)).toEqual(diskPaths(old))
     expect(diskPaths(text)).not.toHaveProperty('p9m_files')
-    expect(withReadOnlyMounts(text)).toBe(text)
-    // The install folder moved: only what names the host's path needs a new file
-    expect(mountedUsersDir(old, NAME)).toBe(`${HOST_SANDBOXES}/admin`)
-    expect(mountedUsersDir(text, NAME)).toBe(rt === 'sysbox-vm' ? `${HOST_SANDBOXES}/admin` : null)
-    if (rt === 'sysbox-vm') {
-      const moved = withBasesDir(withUsersDir(text, NAME, `${HOST_SANDBOXES}/admin`, '/new/sb/admin'), `${HOST_SANDBOXES}/admin`, '/new/sb/admin')
-      expect(moved).not.toContain(HOST_SANDBOXES)
-      expect(load(moved).volumes.system_usr!.driver_opts!.o).toContain('upperdir=/new/sb/admin/p9m-x/system/usr/upper,')
-      expect(load(moved).services).toEqual(load(text).services)
-    }
   })
 })
 

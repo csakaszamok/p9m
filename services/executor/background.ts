@@ -9,9 +9,8 @@ import { mountsOf } from '../hostMounts'
 import { migrateSandboxImage, reconcileSleepPrune } from '../imageMigration'
 import { leftoverDindSandboxes } from '../leftoverDind'
 import { migrateLogLimits } from '../logMigration'
-import { migrateReadOnlyMounts } from '../mountMigration'
 import { migrateIsolatedNetwork } from '../networkMigration'
-import { migrateHostPaths } from '../pathMigration'
+import { leaveOldFolder, migrateSubpaths, roundAhead } from '../subpathMigration'
 import { migrateAppsDomain } from '../appsDomainMigration'
 import { startRegistryGc } from '../registryGc'
 import { directSocketWarning, ownSocketWarning, projectContainers } from '../socketMounts'
@@ -30,14 +29,14 @@ import { cleanUnusedBases } from './systemBase'
 function migrate(): Promise<unknown> {
   const failed: string[] = []
   const failure = (what: string, work = 'migration') => (err: unknown) => { failed.push(what); console.error(`[${what}] ${work} failed:`, err) }
-  // Sandboxes whose install directory was moved or renamed: point their mounts at the current directory; then those
-  // made under another apps domain (APPS_DOMAIN set or changed): their apps under the current one
-  // The roots of their host folders first: whoever makes a container anew looks whether each is there
+  // The roots of their host folders first: whoever makes a container anew looks whether each is there. Then an install
+  // folder that was moved, and every sandbox from before 0.26 made anew: docker-filter takes no path of the host, so what
+  // follows could make no container of one that is not. Then those made under another apps domain (APPS_DOMAIN)
   return sayRefusedRoots().catch(failure('host-roots', 'the look at HOST_MOUNT_ROOTS'))
     .then(() => migrateHostRoots()).catch(failure('host-roots'))
-    .then(() => migrateHostPaths()).catch(failure('paths'))
+    .then(() => leaveOldFolder()).catch(failure('paths'))
+    .then(() => migrateSubpaths()).catch(failure('subpaths'))
     .then(() => migrateAppsDomain()).catch(failure('apps-domain'))
-    .then(() => migrateReadOnlyMounts()).catch(failure('mounts'))
     .then(() => migrateIsolatedNetwork()).catch(failure('network'))
     // Behind their egress gateway (or off it: EGRESS_FIREWALL=off), their image moved with it where the gateway needs a
     // newer one: on the networks the migrations before give them, before the image migration
@@ -87,6 +86,7 @@ function sayRuntime(): void {
  * new backups, since until then one could be taken for such a one.
  */
 export function startExecutorBackground(o: { egressReady: Promise<unknown> }): void {
+  roundAhead()
   startUsageSampler(10_000)
   startDiskSampler()
   // A docker-compose.yml from before docker-filter: Traefik (on the internet) and Sablier, or Purgatorium itself, still

@@ -79,7 +79,7 @@ export interface HostInfo {
 }
 
 /** A container of a compose project: its service, its state (running, exited, created...) and why its start failed. */
-export interface ProjectContainer { service: string; state: string; error: string }
+export interface ProjectContainer { service: string; state: string; error: string; mounts?: { Type?: string; Name?: string; Destination: string }[] }
 
 export interface SandboxMeta {
   name: string
@@ -96,6 +96,8 @@ export interface SandboxMeta {
   created_at: string
   /** Set when the container is not running because its last start failed (Docker's State.Error) */
   start_error?: string
+  /** Set when it could not be made anew for this version: why, and what to do. Its old containers may run on */
+  not_moved?: string
   /** From the p9m.docker / p9m.apps stamp: whether it runs an inner Docker, and where its apps come from */
   docker?: boolean
   app_source?: 'labels' | 'declared'

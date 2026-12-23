@@ -1,7 +1,7 @@
 import fs from 'fs'
 import yaml from 'js-yaml'
 import { memoryTooSmall } from '../capacity'
-import { composeUpService } from '../compose'
+import { composeDown, composeUpService } from '../compose'
 import { withDiskLimit } from '../diskUsage'
 import { containerStats, updateResources } from '../docker'
 import { assertNotHeld } from '../hold'
@@ -15,7 +15,8 @@ import { composePathOf, readSleepSettings, withSleepSettings, type SleepSettings
 import { usageFromStats } from '../usageSampler'
 import { markWoken } from './busy'
 import { brokenMounts, dockerWords, lookAtFolder, noRootWords, type FolderLook, type Look, type MountsOn } from './hostFolders'
-import { assertMadeAgain } from './notMadeAgain'
+import { notMovedWhy } from './moveState'
+import { assertMadeAgain, nameNotMadeAgain } from './notMadeAgain'
 import { sandboxOps } from './sandboxOps'
 
 /** A sandbox's settings: written into its compose file, and into its containers where they have them. */
@@ -159,6 +160,27 @@ async function recreateSandbox(name: string, composePath: string, start: boolean
 }
 
 /**
+ * A sandbox that is not made anew for 0.26 yet: that and its new mounts in one step, the way out for one that a mount kept
+ * back. One that does not run may lose a mount though another is still in the way, or two such would never go: it keeps
+ * only its file then, as in deep sleep. False: it was made anew meanwhile.
+ */
+async function withTheMove(name: string, file: string, status: string, mounts: HostMount[], to: { stack: string; roots: string[] }, adds: boolean): Promise<boolean> {
+  const { moveSandbox, NotMovedError } = await import('../subpathMigration')
+  const edit = (text: string) => withMounts(text, mounts, to)
+  let did: string
+  try { did = await moveSandbox(name, { edit }) } catch (err) {
+    if (!(err instanceof NotMovedError)) throw new MountError(`The mounts were changed, but the sandbox did not start: ${dockerWords(err)}. Its data is there, start it once that is solved`, 409)
+    if (status === 'running' || adds) throw new MountError(`nothing was changed: ${err.message}`, 400)
+    fs.writeFileSync(file, edit(fs.readFileSync(file, 'utf8')))
+    await composeDown(file, { orphans: true })
+    console.log(`[mounts] ${name}: put into deep sleep without the mount, since it cannot be made anew yet: ${err.message}`)
+    return true
+  }
+  if (did === 'held') throw new MountError(`nothing was changed: ${name} is being started, or held for a backup. Try again when that is done`, 409)
+  return did === 'moved'
+}
+
+/**
  * Writes these mounts into the compose file and recreates the sandbox container (the mounts are part of it):
  * started if it was running, else left stopped (asleep); in deep sleep it has none, so they apply when it wakes.
  * If Docker refuses (e.g. the host folder does not exist) the file goes back as it was, the container is recreated
@@ -200,11 +222,16 @@ export async function setMounts(name: string, status: string, asked: HostMount[]
     if (isKata(text)) await checkKataMounts(text, mounts, async m => (await look(m.host, hostMountOf(m, to)!.root, to.stack)).options)
   }
   if (status === 'running') assertNotHeld(file) // before anything is changed
+  if (status !== 'deep_sleep' && !nameNotMadeAgain(name) && notMovedWhy(name) && await withTheMove(name, file, status, mounts, to, mounts.some(isNew))) return mounts
   if (status !== 'deep_sleep') assertMadeAgain(name) // the old container goes before the new one is made
   // Read again: that check can take a minute, and the file may have changed since
   const before = fs.readFileSync(file, 'utf8')
   fs.writeFileSync(file, withMounts(before, mounts, to))
-  if (status === 'deep_sleep') return mounts
+  if (status === 'deep_sleep') {
+    // One from before 0.26 that this mount kept back: only its file, and what the list says of it
+    if (notMovedWhy(name)) await (await import('../subpathMigration')).moveSandbox(name).catch(err => console.warn(`[mounts] ${name}: ${dockerWords(err)}`))
+    return mounts
+  }
   const start = status === 'running'
   try {
     await recreate(file, start)

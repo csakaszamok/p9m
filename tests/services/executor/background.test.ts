@@ -2,9 +2,8 @@ import { describe, it, expect, vi } from 'vitest'
 
 const order: string[] = []
 const step = (name: string) => vi.fn(async () => { order.push(name) })
-vi.mock('../../../services/pathMigration', () => ({ migrateHostPaths: step('paths') }))
+vi.mock('../../../services/subpathMigration', () => ({ leaveOldFolder: step('paths'), migrateSubpaths: step('subpaths'), roundAhead: vi.fn() }))
 vi.mock('../../../services/appsDomainMigration', () => ({ migrateAppsDomain: step('apps-domain') }))
-vi.mock('../../../services/mountMigration', () => ({ migrateReadOnlyMounts: step('mounts') }))
 vi.mock('../../../services/networkMigration', () => ({ migrateIsolatedNetwork: vi.fn(async () => { order.push('network'); throw new Error('no network') }) }))
 vi.mock('../../../services/egress/migration', () => ({ migrateEgress: step('egress') }))
 vi.mock('../../../services/imageMigration', () => ({ migrateSandboxImage: step('image'), reconcileSleepPrune: step('sleep-prune') }))
@@ -38,7 +37,7 @@ describe('startExecutorBackground', () => {
     expect(order).toEqual(['usage sampler 10000', 'disk sampler', 'registry gc', 'recover begins'])
     answer()
     await vi.waitFor(() => expect(order).toContain('backup scheduler'))
-    expect(order.slice(4)).toEqual(['paths', 'apps-domain', 'mounts', 'network', 'egress', 'image', 'sleep-prune', 'logs', 'timeout', 'version', 'recover ends', 'backup scheduler'])
+    expect(order.slice(4)).toEqual(['paths', 'subpaths', 'apps-domain', 'network', 'egress', 'image', 'sleep-prune', 'logs', 'timeout', 'version', 'recover ends', 'backup scheduler'])
     expect(console.error).toHaveBeenCalledWith('[network] migration failed:', expect.any(Error))
     expect(warn.mock.calls.filter(c => c[0] === 'WARNING: a copy')).toHaveLength(1)
     // It counts as run all the same, and that is said

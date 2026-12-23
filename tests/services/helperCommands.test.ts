@@ -11,6 +11,7 @@ import { SECRETS_IN_DOCKER_DATA, VM_VAR_CACHES } from '../../services/project'
 
 const SNAPSHOT = 'a'.repeat(64)
 const HOST = '6f1c1b6e-2f6b-4d8e-9f6a-0c1d2e3f4a5b'
+// tests/services/executor/hostFolders.test.ts has the links' command as it is sent
 const FIXED = ['disk-free', 'disk-usage', 'mount-options', 'subid', 'kata-version', 'sysbox-version', 'nudge', 'kvm-probe'] as const
 const restic = (...cmd: string[]) => isHelperCommand('restic', { entrypoint: null, cmd })
 const shell = (...cmd: string[]) => isHelperCommand('restic', { entrypoint: ['sh'], cmd })
