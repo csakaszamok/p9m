@@ -12,6 +12,8 @@ export const EXECUTOR_ONLY = [
   'services/backup/restic.ts', 'services/backup/run.ts', 'services/backup/restore.ts', 'services/backup/serverRestore.ts',
   'services/backup/scheduler.ts', 'services/backup/upkeep.ts', 'services/backup/requests.ts', 'services/backup/claim.ts',
   'services/holdWrite.ts', 'services/lockWrite.ts', 'services/backup/stateWrite.ts', 'services/diskSampler.ts',
+  // The sandboxes' registry passwords: the executor checks them, and signs (executor/registryToken.ts)
+  'services/registryPasswords.ts', 'services/passwordHash.ts',
 ]
 
 /** Modules both sides use: what the web may import of each (it reads); the rest changes something, or is of what the web may not read */

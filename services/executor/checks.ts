@@ -61,6 +61,8 @@ export const SYSTEM_OPS: Record<SystemTask, readonly OpName[]> = {
   'last-seen': ['sandbox.remember'],
   // The end of what a person asked for with a proof, done as them, only while that job is open: followUp.ts
   'follow-up': ['sandbox.created', 'backup.restoreJob', 'backup.restoreCreated', 'backup.restoreCommit', 'backup.restoreAbandon', 'sandbox.create'],
+  // A pull, for the scans and for public images; more only with a sandbox's password: registryToken.ts
+  registry: ['registry.token'],
 }
 
 /** Rules on what a system task may give; the text is the rule it breaks */
@@ -69,6 +71,8 @@ export const SYSTEM_ARGS: Partial<Record<SystemTask, Partial<Record<OpName, (arg
   wake: { 'claudeCode.keys': (a: OpIn<'claudeCode.keys'>) => a.add || a.move ? 'it may only take keys away' : null },
   'deep-sleep': { 'sandbox.deepSleep': (a: OpIn<'sandbox.deepSleep'>) => a.ifDue === true ? null : 'only when it is due (ifDue)' },
   egress: { 'egress.change': (a: OpIn<'egress.change'>) => 'expire' in a.change ? null : 'only expire' },
+  // The handler gives no more than that either: refused here, it is seen in the audit log
+  registry: { 'registry.token': (a: OpIn<'registry.token'>) => !a.password && (a.catalog || a.want.some(w => w.actions.some(x => x !== 'pull'))) ? 'without a password it may only pull' : null },
 }
 
 /** The first of SYSTEM_ARGS a system task breaks; for each of them: a start puts no other sandbox to sleep (whose, only its user can say) */
@@ -168,6 +172,9 @@ export const ACCESS: Record<OpName, Who> = {
   'sandbox.removalDone': 'system',
   'sandbox.removalPending': 'system',
   'sandbox.quiet': 'system',
+
+  // Everyone gets what is theirs: the handler decides
+  'registry.token': 'open',
 
   'audit.drain': 'system',
   'audit.event': 'admin',

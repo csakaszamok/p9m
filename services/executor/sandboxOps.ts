@@ -352,7 +352,7 @@ export const sandboxOps = {
       ...(base ? { system_base: `${hostSandboxesDir}/${BASES_DIR}/${base.key}` } : {}),
     }
     const registryPassword = crypto.randomBytes(16).toString('hex')
-    fs.writeFileSync(`${dir}/registry.hash`, await hashPassword(registryPassword))
+    fs.writeFileSync(`${dir}/registry.hash`, await hashPassword(registryPassword), { mode: 0o600 })
     timer.lap('files')
 
     let extras: Record<string, string> = {}

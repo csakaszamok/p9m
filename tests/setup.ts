@@ -5,7 +5,6 @@ import path from 'path'
 // Tests never write to the real data directory (/app/data: not writable on CI's Linux, the live data on a dev box)
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-test-data-'))
 const defaults: Record<string, string> = {
-  REGISTRY_AUTH_DIR: dir,
   REGISTRY_KEY_DIR: path.join(dir, 'registry-key'),
   REGISTRY_CERT_DIR: path.join(dir, 'registry-cert'),
   ACCESS_TOKENS_FILE: path.join(dir, 'access-tokens.json'),

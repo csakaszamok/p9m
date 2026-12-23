@@ -4,7 +4,7 @@ import { persistedRangesStore, useRangesStore } from '../egress/ranges'
 import { filesMaxUpload } from '../sandboxFiles'
 import { sandboxesDir } from '../sandboxPaths'
 import { letWebReadAll } from '../webUser'
-import { recordCall, startExecutorAudit } from './audit'
+import { recordCall, recordTokens, startExecutorAudit } from './audit'
 import { startExecutorBackground } from './background'
 import { checked } from './checks'
 import { executorFile } from './data'
@@ -49,6 +49,7 @@ export async function startExecutor(o: { path?: string; background?: boolean; pr
   const ops: Handlers = {
     ...inProcessOps,
     ...audit.ops,
+    'registry.token': recordTokens(inProcessOps['registry.token']),
     // Ready once the web's answer was taken: a failure is the web's to send again (drain.ts, egress/server.ts)
     'egress.ready': async (caller: Parameters<Handler<'egress.ready'>>[0], args: Parameters<Handler<'egress.ready'>>[1]) => {
       const out = await inProcessOps['egress.ready']!(caller, args)

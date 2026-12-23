@@ -189,6 +189,14 @@ answer_to() { curl -s -m 30 -o /dev/null -w '%{http_code}' -H "Authorization: Be
 # Of the host's files, with root: owner and mode
 owned() { sudo stat -c '%u:%g %a' "$@"; }
 key_mode() { sudo find opt/sandboxes -maxdepth 3 -path "*/$FULL/ssh-key" -printf '%m'; }
+hash_mode() { sudo find opt/sandboxes -maxdepth 3 -path "*/$FULL/registry.hash" -printf '%m'; }
+# The registry takes a token this release signs: each has a key pair of its own
+registry_takes() { # registry_takes <who>
+  local token code
+  token=$(curl -s -m 30 -G -u "admin:$P9M_TOKEN" --data-urlencode "service=registry.$HOST_DOMAIN" --data-urlencode 'scope=registry:catalog:*' "$P9M_API/v2/auth" | jq -r .token || true)
+  code=$(curl -s -m 30 -o "$work/body" -w '%{http_code}' -H "Host: registry.$HOST_DOMAIN" -H "Authorization: Bearer $token" "$TRAEFIK_URL/v2/_catalog" || true)
+  [ "$code" = 200 ] || fail "$1: the registry does not take the admin's token: $code $(head -c 300 "$work/body")"
+}
 # Before the containers, and their logs with them, are replaced
 nothing_refused() { # nothing_refused <who>
   local log
@@ -201,6 +209,7 @@ runs_on() { # runs_on <who>: the sandbox was not touched by the change of files
   [ "$(machine)" = "$before" ] || fail "$1: the running sandbox was restarted or made anew: before '$before', now '$(machine)'"
   wait_status running 60 || fail "$1: $FULL is not running but '$(status)'"
   wait_app 120 || fail "$1: the sandbox's app does not answer: '$(app)'"
+  registry_takes "$1"
 }
 
 # ── The two releases ─────────────────────────────────────────────────────────
@@ -350,6 +359,8 @@ there_and_back() {
   for f in access-tokens.json ssh-keys.json; do [ "$(owned "data/login/$f")" = "10002:10002 600" ] || fail "$who: data/login/$f is $(owned "data/login/$f")"; done
   [ -z "$(docker compose exec -T p9m ls -A data/login)" ] || fail "$who: the web sees data/login"
   [ "$(key_mode)" = 600 ] || fail "$who: the sandbox's generated SSH key has the mode $(key_mode)"
+  [ "$(hash_mode)" = 600 ] || fail "$who: the sandbox's registry.hash has the mode $(hash_mode)"
+  for f in key crt; do ! sudo test -e "data/registry-auth.$f" || fail "$who: data/registry-auth.$f of $OLD_TAG is still there"; done
   pass "$who: data/login and the sandbox's generated SSH key are closed again"
 
   if docker compose run --rm -T p9m-login-data take-lists > "$work/take" 2>&1; then fail "$who: take-lists goes on while p9m-login runs"; fi

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest'
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 
 vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
 vi.mock('../../../services/sandbox', () => ({ sandboxService: { getSandbox: vi.fn(async (_caller: unknown, n: string) => {
@@ -17,6 +17,11 @@ vi.stubGlobal('fetch', fetchMock)
 const S = await import('../../../services/registryScans')
 const { default: get } = await import('../../../routes/sandboxes/[name]/registry/GET')
 const { default: del } = await import('../../../routes/sandboxes/[name]/registry/[app]/[digest]/DELETE')
+const { setExecutorForTests } = await import('../../../services/executor/index')
+const tokens = vi.fn(async (_caller: unknown, _op: string, args: { want: Array<{ repo: string; actions: string[] }> }): Promise<unknown> =>
+  ({ token: 'signed', who: 'owner', access: args.want.map(w => ({ type: 'repository', name: w.repo, actions: w.actions })) }))
+beforeEach(() => { tokens.mockClear(); setExecutorForTests({ call: tokens } as never) })
+afterEach(() => setExecutorForTests(null))
 const h = { Authorization: 'Bearer p9m_scoped' }
 
 describe('sandbox registry', () => {
@@ -30,6 +35,22 @@ describe('sandbox registry', () => {
     expect(res.status).toBe(200)
     expect(String(fetchMock.mock.calls[0][0])).toMatch(/\/v2\/shop\/todo\/manifests\/sha256:a$/)
     expect(S.forgetVersion).toHaveBeenCalledWith('shop/todo', 'sha256:a')
+  })
+  it('with a token the executor gave for the caller\'s own proof and that one repository', async () => {
+    fetchMock.mockClear()
+    await del(new Request('http://localhost/sandboxes/p9m-shop/registry/todo/sha256:a', { method: 'DELETE', headers: h }))
+    expect(tokens.mock.calls).toEqual([[expect.objectContaining({ sub: 'u@example.com', role: 'user', sandbox: 'p9m-shop' }), 'registry.token', { want: [{ repo: 'shop/todo', actions: ['pull', 'delete'] }] }]])
+    expect(fetchMock.mock.calls.length).toBeGreaterThan(0)
+    for (const [, init] of fetchMock.mock.calls) expect((init!.headers as Record<string, string>).Authorization).toBe('Bearer signed')
+  })
+  it('nothing is sent to the registry, and nothing forgotten, when the executor does not give it', async () => {
+    fetchMock.mockClear(); vi.mocked(S.forgetVersion).mockClear()
+    tokens.mockResolvedValueOnce({ token: 'signed', who: 'owner', access: [{ type: 'repository', name: 'shop/todo', actions: ['pull'] }] })
+    expect((await del(new Request('http://localhost/sandboxes/p9m-shop/registry/todo/sha256:a', { method: 'DELETE', headers: h }))).status).toBe(502)
+    tokens.mockRejectedValueOnce(new Error('p9m-executor: down'))
+    await expect(del(new Request('http://localhost/sandboxes/p9m-shop/registry/todo/sha256:a', { method: 'DELETE', headers: h }))).rejects.toThrow('down')
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(S.forgetVersion).not.toHaveBeenCalled()
   })
   it('404 for an unknown version, and for another sandbox', async () => {
     vi.mocked(S.versionsOf).mockReturnValueOnce([])

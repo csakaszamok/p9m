@@ -60,6 +60,7 @@ describe('what the web reads in a sandbox folder', () => {
     const text = (f: string) => fs.readFileSync(path.join(__dirname, '../../services/executor', f), 'utf8')
     expect(text('dockerKeys.ts')).toContain("f !== 'key.pem' ? 0o644 : sub === 'client' ? WEB_READS : 0o600")
     expect(text('sshKeys.ts')).toMatch(/writeSandboxFile\(.*privateKey, 0o600\)/)
+    expect(text('sandboxOps.ts')).toMatch(/registry\.hash`, .*\{ mode: 0o600 \}\)/)
   })
 
   it('no module of the web reads ssh-key', async () => {
@@ -81,7 +82,7 @@ describe.skipIf(!root || process.platform !== 'linux')('letWebRead', () => {
     put(`${dir}/docker-compose.yml`, 0o644)
     put(`${dir}/lock.json`, 0o600); put(`${dir}/certs/client/key.pem`, 0o600)
     fs.chmodSync(`${dir}/certs/client`, 0o700)
-    const closed = ['certs/server/key.pem', 'ssh-key', 'backup-manifest.json', 'claude-code-keys.json', 'inner/claude-code/ssh_host_ed25519_key', 'ssh-host-keys/ssh_host_ed25519_key', 'something-else']
+    const closed = ['certs/server/key.pem', 'ssh-key', 'registry.hash', 'backup-manifest.json', 'claude-code-keys.json', 'inner/claude-code/ssh_host_ed25519_key', 'ssh-host-keys/ssh_host_ed25519_key', 'something-else']
     for (const f of closed) put(`${dir}/${f}`, 0o600)
     fs.chmodSync(dir, 0o700)
     letWebRead(dir)
@@ -97,6 +98,15 @@ describe.skipIf(!root || process.platform !== 'linux')('letWebRead', () => {
     put(key, 0o644); put(`${box()}/certs/server/cert.pem`, 0o644)
     letWebRead(box())
     expect([mode(key), fs.statSync(key).gid, mode(`${box()}/certs/server/cert.pem`)]).toEqual([0o600, 0, 0o644])
+  })
+
+  it("registry.hash of a sandbox made before 0.26, readable to all or to the web's group, is the executor's alone", () => {
+    const hash = `${box()}/registry.hash`
+    for (const [was, gid] of [[0o644, 0], [0o640, WEB_GID]]) {
+      put(hash, was); fs.chownSync(hash, 0, gid); fs.chmodSync(hash, was)
+      letWebReadAll(top)
+      expect([mode(hash), webCanRead(fs.statSync(hash))]).toEqual([0o600, false])
+    }
   })
 
   it("ssh-key of an existing sandbox, 0640 with the web's group, is 0600 after letWebRead", () => {

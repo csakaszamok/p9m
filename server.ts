@@ -27,7 +27,6 @@ import { startTcpGateway } from "./services/tcpGateway";
 import { resolveTcpHost, sshSandboxOf, resolveDockerHost } from "./services/tcpRoutes";
 import { findSandboxDirByHost, primeSablierSession } from "./services/wake";
 import { tcpTlsCredentials } from "./services/tcpCert";
-import { ensureKeyPair } from "./services/registryAuth";
 import { stat, readdir } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -225,9 +224,6 @@ if (closed.length) {
   process.exit(1);
 }
 console.log(`[tls] HTTPS ${syncTlsConfig()} (certs/tls.crt + certs/tls.key)`);
-// The registry mounts the certificate and the healthcheck waits for it, so on a
-// fresh install it has to exist before the first sandbox is created.
-ensureKeyPair();
 // The registry reads its notification secret from the data dir when it starts
 notifySecret();
 

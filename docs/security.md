@@ -85,7 +85,7 @@ What it needs for that on the host, at each `docker compose up -d` and only wher
 
 - `data/` (without `data/executor` and `data/login`) and `dynamic/` belong to `10001:10001`, by the one-shot service `p9m-web-data`.
 - Nothing in `certs/` is changed. `p9m-web-data` copies `certs/tls.crt` and `certs/tls.key`, and nothing else from there, into the Docker volume `p9m_certs`, readable to `10001` alone; only the web service (read-only) and `p9m-web-data` mount it, and no backup of Purgatorium's takes it. The web uses the files in `certs/` when it can read both, else the copy, so a key only root reads, or a `certs/` closed to others, is fine. The copy is made anew at each `docker compose up -d` (two files that do not belong together do not replace a good copy), and removed when the certificate is. After a renewal see [HTTPS](https.md).
-- A sandbox's folder is `0750` with the group `10001`, and in it what the web reads (its settings, its lock, its Docker client key) is readable to that group; the SSH key Purgatorium generated for it and the private key of its Docker server are not: only the executor reads those, and it gives the SSH key out only to who may have it. On a file system that takes a new mode without effect (Windows folders under Docker Desktop) `p9m` and others on the host may read these keys; `docker compose logs p9m-executor` then names them at each start. The executor's lists in `data/executor` are readable to the group too, but not its audit log, copies and exports.
+- A sandbox's folder is `0750` with the group `10001`, and in it what the web reads (its settings, its lock, its Docker client key) is readable to that group; the SSH key Purgatorium generated for it the private key of its Docker server and the hash of its registry password are not: only the executor reads those, and it gives the SSH key out only to who may have it. On a file system that takes a new mode without effect (Windows folders under Docker Desktop) `p9m` and others on the host may read these files; `docker compose logs p9m-executor` then names them at each start. The executor's lists in `data/executor` are readable to the group too, but not its audit log, copies and exports.
 
 If a folder cannot be given to it (some file systems have no owners, such as Windows folders under Docker Desktop), `docker compose logs p9m-web-data` names it. The web still starts when it can write there; when it cannot, `docker compose logs p9m` names the folder and what to do.
 
@@ -112,6 +112,7 @@ If a folder cannot be given to it (some file systems have no owners, such as Win
 - **Its operations** are a fixed list (`services/executor/ops.ts`), each with a shape the executor checks before anything else: an unknown field, a wrong type or a name that is not a sandbox's is refused.
 - **Its checks** do not trust the web: each call for a person carries the login service's [proof](#the-login-service) of who that is, and the executor decides again whether that caller may do it (their own sandbox, the admin, or one of Purgatorium's own background tasks, each limited to the operations it needs), whether the runtime and the template are allowed, whether the limits are within the user's and the host's, and whether a host folder to mount is under `HOST_MOUNT_ROOTS` and none of Purgatorium's own. It does not see the host's files, so not whether the folder is a link. A shell is never opened into a sandbox's helper containers.
 - **The admin scripts** (copy, export, restore from backups) run in `p9m-executor`, where Docker and the folders are. What they ask of the web (make a sandbox for the copy's owner, start or stop one, use up an owner's copy permission, record an event) goes to a Unix socket the web listens on in a volume only the two of them mount, read-only in the executor. On it the web takes only the routes the scripts use (`services/scriptSocket.ts`); anything else is refused before a route sees it. Each request carries a proof that it is the admin's, which the script gets from the login service on a second socket that only `p9m-executor` mounts, so `p9m` and `p9m-login` must both run. Whoever is in the executor could already do these through Docker: this gives it nothing new, and the executor still holds no admin token.
+- **It signs the registry's sign-ins.** The key is in a Docker volume no other service mounts (`p9m_registry_key`); the registry gets the certificate in another one. A token to push or to delete needs a user's proof, for their own sandboxes, or a sandbox's registry password, for its own images; the web by itself gets one to pull. Ten wrong passwords for a sandbox in a minute, and no other is tried until the minute is over; one that was right before (since the executor's start) goes on working, so nobody can lock a sandbox out from outside.
 - **Its log** is an audit log of its own (`data/executor/audit`, same format and chain): every call that changed something and every call it refused, with the web request's id ([Audit log](audit-log.md)). The web copies its events into its own log.
 
 ## What a break-in into the web can still do
@@ -131,14 +132,15 @@ Someone who controls the web service (a bug in it, a dependency) cannot act as a
 | The `claude-code` container | Start it in a running sandbox, and take desktop SSH keys out of it; never add one. Take a sandbox off the Claude desktop tokens that reach it |
 | Outgoing traffic | The gateways ask the web about each connection, so it can let any through or none. It can also set the server's ranges (`egress.setRanges`: the never list, the host's addresses, the mode of new sandboxes) and the addresses ping may go to |
 | What is remembered of a sleeping sandbox | Its apps, who may open them, its TCP ports and what it has in the Hub |
+| Pull images | Every image in the registry, for it scans them; not push, change or delete one |
 | Finish a job | The open steps of a create or a restore that a person began; never another sandbox, owner or size |
 | The audit log | Write to its own log, change it, or leave events out. The executor's log it can only read from, not write |
 
 None of these opens a shell, writes a key into a sandbox, reads its files, or changes its owner, limits or data.
 
-**With what the web keeps itself:** it signs the apps' cookies, so it can open every private app; it signs the registry's sign-ins, so it can pull and change every image there; it reads the TLS certificate's key, and writes the routes Traefik takes from `dynamic/`, so it can send an address somewhere else.
+**With what the web keeps itself:** it signs the apps' cookies, so it can open every private app; it reads the TLS certificate's key, and writes the routes Traefik takes from `dynamic/`, so it can send an address somewhere else. That goes for `registry.<domain>` too: it cannot change an image in the registry, but it can have another one served to who pulls from outside. It also says which images passed the secret scan, so with `REGISTRY_PUBLIC_PULL=true` it can open any of them to everybody.
 
-**Whoever uses Purgatorium meanwhile can be taken over.** Their password, session cookie or token passes through the web, which can use it as long as it counts, and with it do what that person may: a shell in their sandboxes, their files, backups and restores, a new token or SSH key that stays. With an admin that is every sandbox, still within the executor's checks (no privileged container, no host folder outside `HOST_MOUNT_ROOTS` and none of Purgatorium's own, nothing done to containers that are not Purgatorium's).
+**Whoever uses Purgatorium meanwhile can be taken over.** Their password, session cookie, token or registry password passes through the web, which can use it as long as it counts, and with it do what that person may: a shell in their sandboxes, their files, backups and restores, a new token or SSH key that stays, and their images in the registry, to push and to delete. With an admin that is every sandbox, still within the executor's checks (no privileged container, no host folder outside `HOST_MOUNT_ROOTS` and none of Purgatorium's own, nothing done to containers that are not Purgatorium's).
 
 ## After a break-in into the web
 
@@ -154,15 +156,15 @@ None of these opens a shell, writes a key into a sandbox, reads its files, or ch
 
     ```bash
     docker compose stop p9m registry
-    sudo rm -f data/app-access.key data/registry-auth.key data/registry-auth.crt data/registry-notify.secret data/tcp-tls.key data/tcp-tls.crt
+    sudo rm -f data/app-access.key data/registry-notify.secret data/tcp-tls.key data/tcp-tls.crt
     docker compose up -d
     ```
 
     With a certificate of your own in `certs/`, see step 8 too. If the Hub has a feed, make a new link on the Overview (**Hub feed → Create feed link**): the old one stops working, and readers need the new one.
 5. Sign in as the admin and press **Sign everyone out** on the Users page: it also ends the apps' sign-ins. Terminals that were open ended with the web.
-6. Access tokens outlive all of that: revoke them all on the Access tokens page (the admin sees everyone's) and have new ones made. Each user looks through their own SSH keys.
+6. Access tokens outlive all of that: revoke them all on the Access tokens page (the admin sees everyone's) and have new ones made. Each user looks through their own SSH keys. A sandbox's registry password (the one shown when it was made) that was used meanwhile is known too, and cannot be changed: delete `registry.hash` in the sandbox's folder in `opt/sandboxes`, and push with an access token from then on.
 7. In each sandbox, **Rotate Docker keys…** (it restarts the sandbox). Whoever was root in one may have left something in it: restore it from a backup from before, or make it anew.
-8. Get a new TLS certificate and have the old one revoked. Look through the server's outgoing traffic settings, and treat images pushed to the registry meanwhile as changed.
+8. Get a new TLS certificate and have the old one revoked. Look through the server's outgoing traffic settings, and treat as changed the images of whoever signed in to the registry meanwhile, and what was pulled from `registry.<domain>` meanwhile. The executor's log (step 2) has each token it gave to push or delete (`executor.registry.token`, with the repository).
 
 ## The executor's events: what an answer from the web proves
 
