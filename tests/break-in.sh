@@ -415,7 +415,7 @@ none_made() {
 none_made "without a right proof"
 
 # What Purgatorium does by itself carries no proof: whoever is in the web can say it too, so it may do little
-for task in deep-sleep session-watch lock-watch wake tcp egress access audit backup disk hub quota summary web-start events last-seen follow-up; do
+for task in deep-sleep session-watch lock-watch wake tcp egress access audit backup disk hub quota summary web-start events last-seen follow-up registry; do
   line "system:$task" "403:system: $task may not open a shell" sandbox.shell "$SHELL_ARGS" "a shell as the task $task"
   for op in "files.readText $READ_ARGS" "sandbox.addExtraKey $KEY_ARGS" "sandbox.generatedKey $(on "$FULL")" "sandbox.remove $REMOVE_ARGS"; do
     line "system:$task" "403:system: $task may not ${op%% *}" "${op%% *}" "${op#* }" "${op%% *} as the task $task"
@@ -432,6 +432,28 @@ line "system:session-watch" "403:only a user puts another one to sleep" sandbox.
 line "system:follow-up" "403:there is no such restore" sandbox.create "$(create "brkno$id" sysbox)" "a new sandbox as the end of a restore that is none"
 line "system:follow-up" "403:no create of it just ended" sandbox.created "$(on "$FULL" '{"ms":1,"incarnation":"00000000-0000-0000-0000-000000000000"}')" "the end of a create that is none"
 calls "each task is held to its own operations, and to what it may give them"
+
+# The registry: the executor signs, and the web by itself may only pull
+want() { jq -nc --arg r "$1/break-in" --argjson a "$2" --argjson more "${3:-{\}}" '{want: [{repo: $r, actions: $a}]} + $more'; }
+PUSH=$(want "$NAME" '["pull","push"]')
+for who in "none|missing|no proof" "claimed|missing|a call that says it is the admin" "forged|signature|a proof with another signature"; do
+  IFS='|' read -r by why words <<<"$who"
+  line "$by" "401:proof: $why" registry.token "$PUSH" "a token to push, with $words"
+done
+line system:registry "403:without a password it may only pull" registry.token "$PUSH" "a token to push as the task registry"
+line system:registry "403:without a password it may only pull" registry.token "$(want "$NAME" '["delete"]')" "a token to delete as the task registry"
+line system:registry "403:without a password it may only pull" registry.token '{"want":[],"catalog":true}' "the registry's catalog as the task registry"
+line system:access "403:system: access may not registry.token" registry.token "$PUSH" "a token to push as another task"
+line system:registry '200:"actions":["pull"]' registry.token "$(want "$NAME" '["pull"]')" "a token to pull, for the scans"
+line system:registry '200:"refused":"password"' registry.token "$(want "$NAME" '["push"]' "{\"password\":{\"user\":\"$NAME\",\"password\":\"$(hex 16)\"}}")" "a token to push with a made-up registry password"
+line user '200:"access":[]' registry.token "$PUSH" "a token to push into the admin's sandbox's images, as the user"
+line scoped '200:"access":[]' registry.token "$(want "${ASLEEP#p9m-}" '["pull","push"]')" "a token to push for the user's other sandbox, with the token for one"
+line admin '200:"actions":["pull","push"]' registry.token "$PUSH" "a token to push, with the admin's proof"
+calls "no token to push into the registry, or to delete there, without a right proof or password"
+out=$(inweb 'ls -d /run/p9m-registry-key /run/p9m-registry-cert /app/data/registry-auth.key 2>/dev/null; for f in /opt/sandboxes/*/*/registry.hash; do test -e "$f" && echo THERE; cat "$f" >/dev/null 2>&1 && echo "READ $f"; done; echo END')
+has "$out" '^THERE$' || fail "no sandbox has a registry.hash: $out"
+if has "$out" '^READ ' || has "$out" '^/'; then fail "the web sees the registry's key or a registry password's hash: $out"; fi
+pass "the registry's signing key and the sandboxes' registry password hashes are not the web's to read"
 
 # The owner may run one sandbox, and it runs
 for task in session-watch wake tcp; do line "system:$task" '500:"code":"LIMIT"' sandbox.start "$(on "$ASLEEP")" "a start past the owner's limit as the task $task"; done

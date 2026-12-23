@@ -16,6 +16,15 @@ function tooLarge(err: unknown, res: ServerResponse): boolean {
   return true
 }
 
+/** Aborts when the client goes away before it had its whole answer: for a request's signal */
+export function goneSignal(res: ServerResponse): AbortSignal {
+  const gone = new AbortController()
+  // It may have left already: reading the request takes a while
+  if (res.destroyed && !res.writableFinished) gone.abort()
+  res.once('close', () => { if (!res.writableFinished) gone.abort() })
+  return gone.signal
+}
+
 /** make gives null when it has answered by itself */
 export async function answerWith(req: IncomingMessage, res: ServerResponse, failure: Failure, make: () => Promise<Made | null>): Promise<void> {
   try {
@@ -25,6 +34,8 @@ export async function answerWith(req: IncomingMessage, res: ServerResponse, fail
     await writeWebResponse(made.response, res)
   } catch (err) {
     if (tooLarge(err, res) || answerLoginDown(err, req, res) || answerSignedOut(err, req, res)) return
+    // Nobody is there to answer, and it is no fault
+    if (res.destroyed && err instanceof Error && err.name === 'AbortError') return
     console.error(...failure.log, err)
     if (!res.headersSent) res.writeHead(500).end(signedIn() ? failure.body(err) : 'Internal Server Error')
   }

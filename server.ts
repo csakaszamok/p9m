@@ -27,7 +27,6 @@ import { startTcpGateway } from "./services/tcpGateway";
 import { resolveTcpHost, sshSandboxOf, resolveDockerHost } from "./services/tcpRoutes";
 import { findSandboxDirByHost, primeSablierSession } from "./services/wake";
 import { tcpTlsCredentials } from "./services/tcpCert";
-import { ensureKeyPair } from "./services/registryAuth";
 import { stat, readdir } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -37,7 +36,7 @@ import { attachTerminals } from "./services/terminalServer";
 import { clientAddress, startTraefikWatch } from "./services/clientAddress";
 import { askedWith, takeProof, withLogin } from "./services/login/context";
 import { initLogin } from "./services/login/index";
-import { answerWith } from "./services/webAnswer";
+import { answerWith, goneSignal } from "./services/webAnswer";
 import { repoInfo, p9mVersion } from "./services/repoInfo";
 import { isHubHost } from "./services/hub/config";
 import { handleHub } from "./services/hub/router";
@@ -182,7 +181,8 @@ async function buildSpec(): Promise<object> {
 
 // Convert IncomingMessage to Web API Request
 // Read into memory, so capped (services/bodyLimit): 2 MB, the largest Files upload for a signed-in one
-async function toWebRequest(req: IncomingMessage): Promise<Request> {
+// signal: aborts what only a client that is still there needs
+async function toWebRequest(req: IncomingMessage, signal?: AbortSignal): Promise<Request> {
   const url = new URL(req.url ?? "/", `http://localhost`);
   const headers = new Headers();
   for (const [k, v] of Object.entries(req.headers)) {
@@ -196,6 +196,7 @@ async function toWebRequest(req: IncomingMessage): Promise<Request> {
     method: req.method ?? "GET",
     headers,
     body: body.length > 0 ? new Uint8Array(body) : undefined,
+    signal,
   });
 }
 
@@ -206,9 +207,6 @@ if (closed.length) {
   process.exit(1);
 }
 console.log(`[tls] HTTPS ${syncTlsConfig()} (certs/tls.crt + certs/tls.key)`);
-// The registry mounts the certificate and the healthcheck waits for it, so on a
-// fresh install it has to exist before the first sandbox is created.
-ensureKeyPair();
 // The registry reads its notification secret from the data dir when it starts
 notifySecret();
 
@@ -289,7 +287,8 @@ async function answer(req: IncomingMessage, res: ServerResponse, path: string): 
     }
     if (!("default" in handler)) { res.writeHead(500).end("Invalid handler module"); return null; }
     // New-style Web API handler
-    const webReq = await toWebRequest(req);
+    // Reads only: a change that was asked for is made, whoever waits for it
+    const webReq = await toWebRequest(req, method === "GET" ? goneSignal(res) : undefined);
     const response = await runWithAuditContext({ ip: requestAddress(webReq), channel: "api" }, () => (handler as NewHandlerModule).default(webReq));
     return { response, renewFor: webReq };
   });

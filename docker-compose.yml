@@ -193,7 +193,7 @@ services:
     restart: unless-stopped
     logging: *logging
     healthcheck:
-      test: ["CMD-SHELL", "test -f /app/data/registry-auth.crt && test -f /app/data/registry-notify.secret"]
+      test: ["CMD-SHELL", "test -f /app/data/registry-notify.secret"]
       # Each check is a docker exec: every 10 s is enough once it is up. In the start_period Docker 25 and newer checks every
       # 5 s by itself; a start_interval here would make an older compose refuse the whole file
       interval: 10s
@@ -369,6 +369,10 @@ services:
       # The admin's proof for those scripts, and the key every proof is checked with: both p9m-login's, not the web's
       - p9m_login_scripts:/run/p9m-login-scripts:ro
       - p9m_login_key:/run/p9m-login-key:ro
+      # The key the registry's tokens are signed with, nobody else's; and its certificate, for the registry
+      # (services/executor/registryKey.ts)
+      - p9m_registry_key:/run/p9m-registry-key
+      - p9m_registry_cert:/run/p9m-registry-cert
       - ./opt/sandboxes:/opt/sandboxes
       - ./opt/archive:/opt/archive
       - ./data/executor:/app/data/executor
@@ -482,13 +486,16 @@ services:
       REGISTRY_AUTH_TOKEN_REALM: "${PUBLIC_URL:-http://${HOST_ADDRESS:-localhost}:8081}/v2/auth"
       REGISTRY_AUTH_TOKEN_SERVICE: "registry.${HOST_DOMAIN:-lvh.me}"
       REGISTRY_AUTH_TOKEN_ISSUER: p9m
-      REGISTRY_AUTH_TOKEN_ROOTCERTBUNDLE: /auth/registry-auth.crt
+      # The executor's: it signs the tokens. Read only at the start
+      REGISTRY_AUTH_TOKEN_ROOTCERTBUNDLE: /registry-cert/registry-auth.crt
       REGISTRY_HTTP_SECRET: "${REGISTRY_HTTP_SECRET:-changeme}"
-    # config.yml (from the image, via p9m-init) adds push notifications (to Purgatorium, for secret scanning) and deletes
-    entrypoint: ["/bin/sh", "-c", "sed \"s|__NOTIFY_SECRET__|$$(cat /auth/registry-notify.secret)|\" /etc/p9m/config.yml > /etc/docker/registry/config.yml && exec registry serve /etc/docker/registry/config.yml"]
+    # config.yml (from the image, via p9m-init) adds push notifications (to Purgatorium, for secret scanning) and deletes.
+    # The secret is the web's file: nothing of it but its hex digits gets into the registry's config
+    entrypoint: ["/bin/sh", "-c", "sed \"s|__NOTIFY_SECRET__|$$(tr -cd 0-9a-f < /auth/registry-notify.secret | head -c 64)|\" /etc/p9m/config.yml > /etc/docker/registry/config.yml && exec registry serve /etc/docker/registry/config.yml"]
     volumes:
       - registry_data:/var/lib/registry
       - registry_conf:/etc/p9m:ro
+      - p9m_registry_cert:/registry-cert:ro
       - ./data:/auth:ro
     # Nothing where the login service keeps its lists
     tmpfs: [/auth/login]
@@ -503,6 +510,10 @@ services:
     restart: unless-stopped
     logging: *logging
     depends_on:
+      # The certificate
+      p9m-executor:
+        condition: service_healthy
+      # The notifications' secret
       p9m:
         condition: service_healthy
       p9m-init:
@@ -685,6 +696,8 @@ volumes:
   p9m_login:
   p9m_login_scripts:
   p9m_login_key:
+  p9m_registry_key:
+  p9m_registry_cert:
 
 networks:
   traefik-net:

@@ -83,6 +83,23 @@ export function giveWebItsFiles(o: { roots: string[]; skip: string[]; log?: Log;
 }
 
 /**
+ * The key pair the web signed the registry's tokens with before 0.26: the executor has its own (executor/registryKey.ts),
+ * and the registry trusts no other. The key first: 0.25, after a rollback, makes a new pair when it finds no key, and
+ * does not start with a key alone. The names only, so a link goes and what it points to stays.
+ */
+export function dropOldRegistryKey(dataDir: string, log: Log = say): void {
+  const gone: string[] = []
+  for (const name of ['registry-auth.key', 'registry-auth.crt']) {
+    try { fs.unlinkSync(path.join(dataDir, name)); gone.push(name) } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue
+      log(`[web-data] ${path.join(dataDir, name)} could not be deleted (${code(err)}). It is not used any more: delete it by hand`)
+      break
+    }
+  }
+  if (gone.length) log(`[web-data] deleted from ${dataDir}: ${gone.join(', ')}, not used any more (p9m-executor signs for the registry with a key of its own)`)
+}
+
+/**
  * certs/ is the admin's: nothing in it is changed. The web, which is not root, gets a copy of the two files it reads there
  * (tlsPair in tlsConfig.ts), in a volume that only it and this one-shot mount, readable to its user alone. One file for
  * both, so that a key never stands beside another one's certificate; `null` in it: there was no certificate. When

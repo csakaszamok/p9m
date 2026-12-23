@@ -110,6 +110,7 @@ const ALL_OPS = [
   'backup.restoreCreated',
   'backup.restoreCommit',
   'backup.restoreAbandon',
+  'registry.token',
   'audit.drain', 'audit.event',
 ] as const satisfies readonly OpName[]
 type Missing = Exclude<OpName, typeof ALL_OPS[number]>

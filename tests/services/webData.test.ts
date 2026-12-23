@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { certsUnreadable, copyCerts, giveWebItsFiles, unusable } from '../../services/webData'
+import { certsUnreadable, copyCerts, dropOldRegistryKey, giveWebItsFiles, unusable } from '../../services/webData'
 import { certsPresent, syncTlsConfig, tlsPair } from '../../services/tlsConfig'
 import { certPair } from '../helpers/certPair'
 
@@ -220,6 +220,35 @@ describe.skipIf(!root || process.platform !== 'linux')('copyCerts: the TLS files
     run()
     expect(web()).toEqual({ cert: 'C', key: 'K' })
     expect(fs.readdirSync(box)).toEqual(['tls.json'])
+  })
+})
+
+describe("the registry's key pair from before 0.26", () => {
+  const OLD = ['registry-auth.key', 'registry-auth.crt']
+  const all = () => (fs.readdirSync(top, { recursive: true }) as string[]).sort()
+
+  it('is deleted, and nothing else; the second time there is nothing to say', () => {
+    for (const f of ['registry-notify.secret', 'registry-scans.json', 'registry-auth.key.mine']) fs.writeFileSync(path.join(data, f), 'x')
+    const rest = all()
+    for (const f of OLD) fs.writeFileSync(path.join(data, f), 'x')
+    dropOldRegistryKey(data, log)
+    expect(all()).toEqual(rest)
+    expect(said).toHaveLength(1)
+    dropOldRegistryKey(data, log)
+    expect(said).toHaveLength(1)
+  })
+  it.skipIf(process.platform === 'win32')('a link goes, what it points to stays', () => {
+    fs.mkdirSync(`${top}/outside`); fs.writeFileSync(`${top}/outside/f`, 'x')
+    fs.symlinkSync(`${top}/outside/f`, path.join(data, OLD[0])); fs.symlinkSync(`${top}/outside`, path.join(data, OLD[1]))
+    dropOldRegistryKey(data, log)
+    expect(OLD.filter(f => fs.lstatSync(path.join(data, f), { throwIfNoEntry: false }))).toEqual([])
+    expect(fs.readFileSync(`${top}/outside/f`, 'utf8')).toBe('x')
+  })
+  it('a key that cannot be deleted keeps its certificate (0.25 does not start with a key alone), and is said', () => {
+    fs.mkdirSync(path.join(data, OLD[0])); fs.writeFileSync(path.join(data, OLD[1]), 'x')
+    dropOldRegistryKey(data, log)
+    expect(OLD.every(f => fs.existsSync(path.join(data, f)))).toBe(true)
+    expect(said[0]).toMatch(/registry-auth\.key could not be deleted.*by hand/)
   })
 })
 

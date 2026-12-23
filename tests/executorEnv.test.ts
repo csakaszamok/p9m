@@ -24,6 +24,8 @@ const INTERNAL_ENV: Record<string, string> = {
   BACKUP_UPKEEP_FILE: 'data/executor/backup-upkeep.json',
   DISK_USAGE_FILE: 'data/executor/disk-usage.json',
   REGISTRY_GC_FILE: 'data/executor/registry-gc.json',
+  REGISTRY_KEY_DIR: '/run/p9m-registry-key',
+  REGISTRY_CERT_DIR: '/run/p9m-registry-cert',
   RUNTIMES_DIR: '/app/runtimes',
   TEMPLATES_DIR: '/app/templates',
   HOST_CGROUP_ROOT: '/host/sys/fs/cgroup',
@@ -45,7 +47,6 @@ const WEB_ONLY_READS: Record<string, string> = {
   HUB_TITLE: "hub/config.ts: the Hub's pages",
   LOGIN_DATA_DIR: "dataPaths.ts: the login service's own folder, which the executor never opens",
   EGRESS_SETTINGS_FILE: 'egress/settings.ts: the web works out the ranges and sets them (egress.setRanges)',
-  REGISTRY_AUTH_DIR: "registryAuth.ts: the registry's keys; the executor uses only hashPassword",
 }
 
 function readsOfExecutor(): Map<string, string[]> {

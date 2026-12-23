@@ -79,6 +79,7 @@ What changes:
 - **Wrong sign-in settings stop only `p9m-login`:** a default secret with an `https://` `PUBLIC_URL`, or OIDC open to anyone. The web then answers `503` to a sign-in and to the API, while sandboxes run, wake and sleep as before. `docker compose logs p9m-login` says what to fix.
 - **Signing out ends the session itself**, so a copied cookie stops too.
 - **The admin scripts** need `p9m-login` running, besides `p9m`.
+- **The registry's signing key is new**, and only `p9m-executor` has it ([Security](security.md#the-executor)). `docker login`s, tokens and registry passwords go on. A push or pull that runs during the upgrade fails: repeat it. The old pair, `data/registry-auth.key` and `data/registry-auth.crt`, is deleted at the start: if your `docker-compose.override.yml` mounts one of them, or gives the registry a `REGISTRY_AUTH_TOKEN_ROOTCERTBUNDLE`, take that out first.
 - **After a break-in** there is a list of what to change: [Security](security.md#after-a-break-in-into-the-web).
 
 ### Also in 0.26.0
@@ -161,6 +162,8 @@ No others are touched. Releases before this one could take a sandbox of `a$b@exa
     ```
 
     This brings back the tokens and SSH keys from before the upgrade and those made on 0.26. If `docker compose exec` says `p9m` is not running, wait a few seconds and run it again.
+
+The registry needs nothing: 0.25 makes a signing key of its own again, in `data/`, and 0.26 deletes it when you go forward.
 
 **While 0.25 runs, its web service, which faces the internet, can read and write `data/login`.** What is written there counts again on 0.26, without any command. So stay on 0.25 no longer than you have to, and once you are on 0.26 again look through the Access tokens page for tokens nobody knows, and have users look through their SSH keys.
 
