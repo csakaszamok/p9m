@@ -158,6 +158,33 @@ probe_volume() { # probe_volume <DriverOpts as json>: the create of a volume of 
 p9m_refused "a volume of a sandbox's that is a folder of the host" "DriverOpts (rule: overlay" POST /volumes/create "$(probe_volume '{"type":"none","o":"bind","device":"/etc"}')"
 p9m_refused "an overlay on a folder the executor can write (a base from before 0.26)" "DriverOpts.o (rule: overlay" POST /volumes/create \
   "$(probe_volume "{\"type\":\"overlay\",\"device\":\"overlay\",\"o\":\"lowerdir=$boxes/.Bases/x/etc,upperdir=$boxes/admin/p9m-filter-probe/system/etc/upper,workdir=$boxes/admin/p9m-filter-probe/system/etc/work\"}")"
+# The volume behind a sandbox's system folders, swapped: Docker lets it go while a container waits on its overlay, and at
+# that container's start mounts whatever has its name then. So nothing else ever gets the name, nor a mount of it
+probe=p9m-filter-probe probe_key="sha256.$(printf 'e%.0s' $(seq 64)).1.1" probe_helper=''
+drop_probe_volumes() {
+  [ -z "$probe_helper" ] || docker rm -f "$probe_helper" >/dev/null 2>&1 || true
+  docker volume rm -f "${probe}_system_etc" "${probe}_system" "${project}_base_$probe_key" >/dev/null 2>&1 || true
+}
+trap drop_probe_volumes EXIT
+made_volume() { # made_volume <what> <body>
+  local out; out=$(as_p9m POST /volumes/create "$2")
+  [ "$(status_of "$out")" = 201 ] || fail "Purgatorium cannot make $1: ${out:0:300}"
+}
+own_labels="\"com.docker.compose.project\":\"$probe\""
+reads() { printf '{"Image":"%s","Cmd":["tar","czf","-","-C","/data","."],"Labels":{"p9m.helper":"export"},"HostConfig":{"NetworkMode":"none","Mounts":[{"Type":"volume","Source":"%s","Target":"/data","VolumeOptions":{"NoCopy":true}}]}}' "$HELPER_IMAGE" "$1"; }
+made_volume "a base" "{\"Name\":\"${project}_base_$probe_key\",\"Labels\":{\"p9m.base\":\"$project\"}}"
+made_volume "the volume behind a sandbox's system folders" "{\"Name\":\"${probe}_system\",\"Labels\":{$own_labels,\"p9m.system\":\"$project\"}}"
+base_at=$(docker volume inspect --format '{{.Mountpoint}}' "${project}_base_$probe_key") system_at=$(docker volume inspect --format '{{.Mountpoint}}' "${probe}_system")
+made_volume "their overlay" "$(probe_volume "{\"type\":\"overlay\",\"device\":\"overlay\",\"o\":\"lowerdir=$base_at/etc,upperdir=$system_at/etc/upper,workdir=$system_at/etc/work\"}")"
+out=$(as_p9m POST /containers/create "$(reads "${probe}_system_etc")")
+[ "$(status_of "$out")" = 201 ] || fail "Purgatorium cannot make a helper on that overlay: ${out:0:300}"
+probe_helper=$(sed -n 's/.*"Id":"\([0-9a-f]*\)".*/\1/p' <<<"$out")
+out=$(as_p9m DELETE "/volumes/${probe}_system")
+[ "$(status_of "$out")" = 204 ] || fail "the volume behind the overlay was not removed, so the next check shows nothing: ${out:0:300}"
+p9m_refused "an ordinary volume in the place of the one behind a sandbox's system folders" "Name (rule: a volume whose name ends with _system" POST /volumes/create "{\"Name\":\"${probe}_system\",\"Labels\":{$own_labels}}"
+docker volume create --label "com.docker.compose.project=$probe" "${probe}_system" >/dev/null || fail "cannot make ${probe}_system without its label"
+p9m_refused "a helper on such a volume, made without the label" "HostConfig.Mounts[0].Source (rule: the volumes behind a sandbox's system folders" POST /containers/create "$(reads "${probe}_system")"
+drop_probe_volumes; trap - EXIT
 p9m_refused "a helper with every sandbox's files" "HostConfig.Mounts[0].Source (rule: volume)" POST /containers/create "$(helper "{\"Mounts\":[{\"Type\":\"volume\",\"Source\":\"${project}_sandboxes\",\"Target\":\"/x\"}]}")"
 
 # ── 5. A container's details, without its secrets ────────────────────────────

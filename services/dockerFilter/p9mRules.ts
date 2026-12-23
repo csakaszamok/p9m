@@ -17,10 +17,10 @@ import { ALIAS_RULE, checkRoutingLabels, checkTraefikEndpoint, traefikAliases } 
 import { checkSandboxShape } from './sandboxShape'
 import { backupMountProblem, HOST_FOLDER_RULE, hostFolderOf, OLD_SYSTEM_RULE, oldSystemOf, subpathProblem } from './subpaths'
 import {
-  BASE_USED_RULE, folderOf as volumeFolderOf, HOLDER, HOLDER_RULE, holderMountsProblem, holderName, HOLDS, mayBeSystem, NO_NETWORK, overlayProblem, SYSTEM_HELPERS, SYSTEM_RULE, systemMountProblem,
+  BASE_USED_RULE, folderOf as volumeFolderOf, HOLDER, HOLDER_RULE, holderMountsProblem, holderName, HOLDS, mayBeSystem, NO_NETWORK, overlayProblem, SYSTEM_HELPERS, SYSTEM_NAME_RULE, SYSTEM_RULE, systemMountProblem,
   systemVolumeOf, type SystemVolume, type Volume,
 } from './systemVolumes'
-import { BASE_LABEL, baseKeyOf, hostRootVolume, isOwnVolume, sandboxesVolume, SYSTEM_LABEL, systemVolume } from './volumeNames'
+import { BASE_LABEL, baseKeyOf, hostRootVolume, isBaseName, isOwnVolume, sandboxesVolume, SYSTEM_LABEL, systemVolume } from './volumeNames'
 import { isHelperCommand, isHelperEnv, isHelperTarget, REPOSITORY_FOLDER, RUNTIME_TARGETS, SSH_TARGET } from '../helperCommands'
 
 export { CLONE_IMAGE, DROPPED_READ, gatewayCommand, hostPath, Refused, RESTIC_IMAGE, type Labels }
@@ -506,10 +506,11 @@ async function allowedVolume(name: string, host: Host, at: string, look: OwnVolu
   if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(name)) throw new Refused('volume', at)
   // Whole, it is every sandbox's files, or a whole folder of the host
   if (isOwnVolume(name, await host.ownProject())) throw new Refused(await look(name) ?? 'volume', at)
+  // By its name alone (mayBeSystem)
+  if (mayBeSystem(name)) throw new Refused(SYSTEM_RULE, at)
   const volume = await host.volume(name)
   // One that Docker would make on the way: only the backup cache
   if (!volume) { if (name !== RESTIC_CACHE) throw new Refused('volume', at); return }
-  if (systemVolumeOf(name, volume.labels, await host.ownProject())) throw new Refused(SYSTEM_RULE, at)
   if (!await volumeIsOurs(name, volume.labels, host)) throw new Refused('volume', at)
   // An overlay's options are checked again at every container made on it: an earlier release may have made the volume
   if (volume.options && Object.keys(volume.options).length) await overlayOptions(volume.options, name, volume.labels[PROJECT] ?? '', host, at)
@@ -518,7 +519,7 @@ async function allowedVolume(name: string, host: Host, at: string, look: OwnVolu
 /** Which of the volumes behind the system folders a mount names, with its folder on the host; null: none of them */
 async function systemMounted(source: unknown, host: Host): Promise<{ volume: SystemVolume; folder: string | null } | null> {
   const stack = await host.ownProject()
-  if (typeof source !== 'string' || !mayBeSystem(source, stack)) return null
+  if (typeof source !== 'string' || !mayBeSystem(source)) return null
   const found = await host.volume(source)
   const volume = found && systemVolumeOf(source, found.labels, stack)
   return volume && { volume, folder: volumeFolderOf(found) }
@@ -899,7 +900,7 @@ async function overlayOptions(v: unknown, name: unknown, project: string, host: 
  */
 async function projectsName(name: unknown, project: string, host: Host): Promise<void> {
   const own = await host.ownProject()
-  if (typeof name !== 'string' || !name.startsWith(`${project}_`) || name === `${project}_` || isOwnVolume(name, own) || baseKeyOf(name, own) !== null || STACK_NAMES.some(key => name === `${own}_${key}`)) throw new Refused('whose', 'Name')
+  if (typeof name !== 'string' || !name.startsWith(`${project}_`) || name === `${project}_` || isOwnVolume(name, own) || isBaseName(name) || STACK_NAMES.some(key => name === `${own}_${key}`)) throw new Refused('whose', 'Name')
 }
 
 export async function checkVolumeCreate(body: unknown, host: Host): Promise<Obj> {
@@ -920,7 +921,7 @@ export async function checkVolumeCreate(body: unknown, host: Host): Promise<Obj>
     if (labels[SYSTEM_LABEL] !== await host.ownProject()) throw new Refused('whose', 'Labels')
     if (kept.Name !== systemVolume(labels[PROJECT])) throw new Refused('whose', 'Name')
     if (kept.DriverOpts !== undefined) throw new Refused('overlay', 'DriverOpts')
-  }
+  } else if (mayBeSystem(String(kept.Name))) throw new Refused(SYSTEM_NAME_RULE, 'Name')
   if (kept.DriverOpts !== undefined) kept.DriverOpts = await overlayOptions(kept.DriverOpts, kept.Name, labels[PROJECT], host, 'DriverOpts')
   return kept
 }

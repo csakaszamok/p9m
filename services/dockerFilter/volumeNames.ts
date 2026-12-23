@@ -25,8 +25,8 @@ export const BASE_KEY = /^sha256\.[0-9a-f]{64}\.\d{1,10}\.\d{1,10}$/
 export const BASE_LABEL = 'p9m.base'
 /**
  * The label of a sandbox's own changes, beside compose's, with the compose project of the Purgatorium that made it. The
- * name alone does not tell them: any runtime may have a volume `system`, and what a sandbox wrote there must never
- * become an overlay's folder
+ * name alone does not tell them: before 0.26 a runtime could have a volume `system`, and what a sandbox wrote there must
+ * never become an overlay's folder. No new one of that name is made without it, nor is one mounted (p9mRules.ts)
  */
 export const SYSTEM_LABEL = 'p9m.system'
 
@@ -39,6 +39,8 @@ export function baseKeyOf(name: string, stack: string): string | null {
   const start = baseVolume(stack, ''), key = name.slice(start.length)
   return name.startsWith(start) && BASE_KEY.test(key) ? key : null
 }
+/** Such a name, of any stack: this one may have had another name when a container on that base was made */
+export const isBaseName = (name: string): boolean => /_base_sha256\.[0-9a-f]{64}\.\d{1,10}\.\d{1,10}$/.test(name)
 
 /** The options of an overlay volume. base, system: the Mountpoint Docker gives for each volume, as it is */
 export const overlayOf = (base: string, system: string, dir: string): string =>

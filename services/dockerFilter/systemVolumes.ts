@@ -12,10 +12,11 @@
  */
 import { hostPath } from './ownFolders'
 import { isEmpty, isObj, PROJECT, type Labels, type Obj } from './refused'
-import { BASE_LABEL, baseKeyOf, baseVolume, overlayOf, SYSTEM_DIR, SYSTEM_LABEL, systemVolume } from './volumeNames'
+import { BASE_LABEL, baseKeyOf, baseVolume, isBaseName, overlayOf, SYSTEM_DIR, SYSTEM_LABEL, systemVolume } from './volumeNames'
 
 // Each is read by whoever finds its sandbox refused
 export const SYSTEM_RULE = "the volumes behind a sandbox's system folders are mounted only by Purgatorium's own helpers, each at its place, with nocopy"
+export const SYSTEM_NAME_RULE = "a volume whose name ends with _system is only the one behind a sandbox's system folders, a runtime's own needs another key"
 export const BASE_USED_RULE = 'a base that a sandbox uses is not written again'
 export const DATA_FOLDER_RULE = "the path of Docker's data folder has a comma, a colon, an equals sign or a backslash, which an overlay cannot have"
 export const HOLDER_RULE = "the container that keeps a sandbox's system folders is only made and removed, in one shape"
@@ -36,8 +37,12 @@ export function systemVolumeOf(name: string, labels: Labels, stack: string): Sys
   return project !== undefined && labels[SYSTEM_LABEL] !== undefined && name === systemVolume(project) ? { kind: 'system', project } : null
 }
 
-/** Whether Docker is worth asking about it */
-export const mayBeSystem = (name: string, stack: string): boolean => name.endsWith('_system') || baseKeyOf(name, stack) !== null
+/**
+ * Whether the name is one of theirs. What decides who may mount or make such a volume is this name, never a label it has
+ * or has not at the moment: Docker finds an overlay's folders by the name, at every start of a container made long
+ * before, and the volume may have been removed and made again since.
+ */
+export const mayBeSystem = (name: string): boolean => name.endsWith('_system') || isBaseName(name)
 
 /**
  * Its folder on the host, as Docker says it: the data folder may be on any disk, or behind a link. Null: not a plain
