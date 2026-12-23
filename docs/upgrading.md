@@ -13,30 +13,48 @@ If `.env` sets `P9M_VERSION`, change or remove it. Each release's notes are in t
 
 Who is signed in is decided by a new service, `p9m-login`. It alone holds the admin's token and password, the sign-in secrets and the lists of access tokens and SSH keys; the web service, which faces the internet, has none of them any more and always runs without root ([Security](security.md#the-login-service)). Users notice nothing: their tokens, SSH keys and, with a `SESSION_SECRET` in `.env`, their sign-ins go on.
 
+**0.26 is reached from 0.25.x only.** Upgrades go one minor version at a time: from 0.24 or older go to 0.25.0 first, by [its own section](#to-0250-the-web-service-with-fewer-rights), let it start, then come back here.
+
 > **Read [Going back to 0.25](#going-back-to-025) before you go back.** Without its command 0.25 starts with no access token and no SSH key, and a token you revoke on 0.25 works again on 0.26.
 
 **Do these in this order**, in the install directory:
 
-1. Look for two lines in `.env`:
+1. Look for these lines in `.env`:
 
     ```bash
-    grep -nE '^(WEB_USER|P9M_VERSION)=' .env
+    grep -nE '^(WEB_USER|P9M_VERSION|SANDBOX_QUOTA_MAX|FILES_MAX_UPLOAD)=' .env
     ```
 
-    Remove a `WEB_USER` line: with `WEB_USER=0:0` nothing starts any more. Remove `P9M_VERSION`, or set it to `0.26.0`.
-2. **Replace `docker-compose.yml`** with this release's (the download at the top of this page), then `docker compose pull && docker compose up -d`.
-3. See what is still open, with this release's `check-host.sh`:
+    - `WEB_USER`: remove it. With `WEB_USER=0:0` nothing starts any more.
+    - `P9M_VERSION`: remove it, or set it to `0.26.0`.
+    - `SANDBOX_QUOTA_MAX`: **it did nothing until now, and counts from 0.26 on.** Users may run up to that many sandboxes while the server has room, and `0` means no maximum. Empty, or no line: nobody gets more than `SANDBOX_QUOTA`, as before.
+    - `FILES_MAX_UPLOAD`: it did nothing either (the limit was `100m`), and counts now.
+2. If you have a `docker-compose.override.yml`, look at what it gives `p9m` for signing in: `extra_hosts`, `dns`, `NODE_EXTRA_CA_CERTS`, `OIDC_*`, `SESSION_SECRET`, `ADMIN_*`. **Move all of that to `p9m-login`**, which signs people in now. Left at `p9m`, signing in with OIDC fails or is off without a word, and the secrets stay in the service that faces the internet.
+3. Run this release's `check-host.sh`, which knows what 0.26 does not start with. Before the upgrade it also names `docker-compose.yml` as insecure: step 4 mends that.
 
     ```bash
     curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.25.0/check-host.sh
     bash check-host.sh
     ```
 
-**With a `WEB_USER=0:0` line, or the old `docker-compose.yml` and the new version in `P9M_VERSION`, Purgatorium does not start, and nothing in `data/` is changed.** `docker compose up -d` fails, and `docker compose logs p9m-web-data p9m-executor-data` says why. Running sandboxes run on meanwhile, but their apps do not answer, no sandbox wakes, and there is no web UI and no API. Do steps 1 and 2, and it goes on.
+4. **Replace `docker-compose.yml`** with this release's (the download at the top of this page), then `docker compose pull && docker compose up -d`.
+5. Run `bash check-host.sh` once more: what it still names is open.
+
+**If `docker compose up -d` fails**, Purgatorium does not start, and nothing in `data/` is changed. Running sandboxes run on meanwhile, but their apps do not answer, no sandbox wakes, and there is no web UI, no API, no registry and no SSH or TCP address. Look for the reason, mend it, and run `docker compose up -d` again:
+
+```bash
+docker compose logs | grep FATAL
+docker compose logs p9m-login-data
+```
+
+- **A `WEB_USER=0:0` line, or the old `docker-compose.yml` with the new version:** the first command says so. Do steps 1 and 4.
+- **`Cannot find module` (`ERR_MODULE_NOT_FOUND`):** the new `docker-compose.yml` with an older version in `P9M_VERSION`, such as `0.25`. Do step 1.
+- **A list that cannot be read:** the second command names the file.
+- **`data/login cannot be used by 10002:10002`:** `data/` is on a file system where root cannot give a folder to another user, such as an NFS export with `root_squash`. Put `data/` on a disk of this server, or export it with `no_root_squash`.
 
 What changes:
 
-- **The lists move, once:** `data/access-tokens.json` and `data/ssh-keys.json` go to `data/login/`, which only `p9m-login` can read. The originals stay as `data/access-tokens.json.moved` and `data/ssh-keys.json.moved`; nothing reads them, and you may delete them. If a list cannot be read, the start stops and nothing is moved; `docker compose logs p9m-login-data` names it.
+- **The lists move, once:** `data/access-tokens.json` and `data/ssh-keys.json` go to `data/login/`, which only `p9m-login` can read. The originals stay as `data/access-tokens.json.moved` and `data/ssh-keys.json.moved`. Nothing uses them, but the web service can still read them (the tokens' hashes, and who has which SSH key), so delete them once you are sure.
 - **An OIDC provider in a container of the same host:** `p9m-login` asks the provider, and it is on a network of its own, `login-net`. If `OIDC_ISSUER` names that container, put it on this network too, in `docker-compose.override.yml`:
 
     ```yaml
@@ -52,7 +70,9 @@ What changes:
 
 ### Going back to 0.25
 
-1. Before you go back, give `SESSION_SECRET` in `.env` a new value. 0.25 does not know who signed out on 0.26, so with the old value those sessions count again. Everyone has to sign in once more.
+1. Before you go back, change two lines in `.env`:
+    - `SESSION_SECRET`: a new value. 0.25 does not know who signed out on 0.26, so with the old one those sessions count again. Everyone has to sign in once more.
+    - `WEB_USER=10001:10001`: without this line 0.25 runs its web service as root.
 2. Put back 0.25.0's `docker-compose.yml` (and `P9M_VERSION=0.25.0`, if `.env` sets it):
 
     ```bash
@@ -69,6 +89,8 @@ What changes:
     This brings back the tokens and SSH keys from before the upgrade and those made on 0.26. If `docker compose exec` says `p9m` is not running, wait a few seconds and run it again.
 
 **While 0.25 runs, its web service, which faces the internet, can read and write `data/login`.** What is written there counts again on 0.26, without any command. So stay on 0.25 no longer than you have to, and once you are on 0.26 again look through the Access tokens page for tokens nobody knows, and have users look through their SSH keys.
+
+**Before you go forward again, remove the `WEB_USER` line.** A session somebody signs out on 0.25 is noted nowhere: a copy of its cookie works on 0.26 until it runs out.
 
 **Forward again, 0.26 goes on with its own lists**, not with what changed on 0.25: a token revoked there works again, one made there does not, and SSH keys likewise. `docker compose logs p9m-login-data` warns of it at each start. To take the lists of 0.25 over:
 
@@ -113,7 +135,7 @@ Download the new `docker-compose.yml` **first** (above), then `docker compose pu
 What changes:
 
 - **A `docker-compose.yml` from before 0.24.0 (without `p9m-executor`) is refused.** With it `p9m` only writes what to do in its log (`docker compose logs p9m`), once a minute, and changes nothing in `data/`; `docker compose ps` may still call it healthy. Until the new file is there and `docker compose up -d` has run, running sandboxes run on only until their idle timeout is over, also those in use, and then stay asleep: nothing renews their time or wakes them (only one that never sleeps runs on; one started moments before may be stopped at once). Meanwhile there is no web UI, API, SSH, TCP or Docker address and no registry sign-in; the sandboxes' apps do not answer (Traefik asks Purgatorium who may open them); a sandbox behind its [gateway](egress.md) opens no new outgoing connection and resolves no name. Nothing is lost: with the new file they wake again at the next visit. To go back instead, set `P9M_VERSION` in `.env` to the version you had, then `docker compose up -d`.
-- **Coming from 0.23 or older:** read [To 0.24.0](#to-0240-the-executor-the-web-service-without-docker) too; the new file does both steps at once.
+- **Coming from 0.23 or older:** go [to 0.24](#to-0240-the-executor-the-web-service-without-docker) first, one minor version at a time.
 - **Five files in `data/` are no longer read:** `backup-repositories.json`, `backups-deleted.json`, `backup-upkeep.json`, `disk-usage.json` and `registry-gc.json` (0.24.0 copied them to `data/executor`). Purgatorium does not delete them. You may, once you are sure you will not go back to a version before 0.24.0.
 - **The web service's container is read-only now** but for `data/`, `dynamic/` and `/tmp`, and has two capabilities instead of Docker's default set. If you mounted something of your own into `p9m` that it writes, it still can; anything else it wrote in its container is refused.
 - **It can run without root:** `WEB_USER=10001:10001` in `.env`, then `docker compose up -d` ([Security](security.md#the-web-service)). `WEB_USER=0:0` and `docker compose up -d` goes back. The default stays `0:0` in this release; from the next one the web service runs without root only, and a `WEB_USER=0:0` line must then be removed. So try it now.

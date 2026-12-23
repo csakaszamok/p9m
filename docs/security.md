@@ -93,6 +93,13 @@ If a folder cannot be given to it (some file systems have no owners, such as Win
 - **Making a token, adding an SSH key and signing everyone out** need a proof too. An owner's SSH keys go into a sandbox only as the login service signed them.
 - **Signing out ends that session at once**, also for a copy of its cookie; other browsers stay signed in. A revoked token stops at once. A proof already given out holds for the rest of its 60 seconds.
 - **While it is down** nobody can sign in or use the API (`503`). Running sandboxes run on, and sleeping ones still wake and fall asleep.
+- **If it does not start**, `docker compose logs p9m-login` says why. It writes its public key into a Docker volume at each start, so a full disk stops it too: make room, then `docker compose up -d`. `cannot tell whether another p9m-login answers on /run/p9m-login-scripts/scripts.sock (EACCES)` means that a process of another user left its socket there, for example a `p9m-login` you ran by hand as root. Take it away:
+
+    ```bash
+    docker compose stop p9m-login
+    docker compose run --rm --entrypoint rm p9m-login-data -f /run/p9m-login-scripts/scripts.sock /run/p9m-login/login.sock
+    docker compose up -d
+    ```
 
 ## The executor
 
@@ -143,10 +150,11 @@ None of these opens a shell, writes a key into a sandbox, reads its files, or ch
 
     ```bash
     docker compose stop p9m registry
-    sudo rm -f data/app-access.key data/registry-auth.key data/registry-auth.crt data/registry-notify.secret
+    sudo rm -f data/app-access.key data/registry-auth.key data/registry-auth.crt data/registry-notify.secret data/tcp-tls.key data/tcp-tls.crt
     docker compose up -d
     ```
 
+    With a certificate of your own in `certs/`, see step 8 too. If the Hub has a feed, make a new link on the Overview (**Hub feed → Create feed link**): the old one stops working, and readers need the new one.
 5. Sign in as the admin and press **Sign everyone out** on the Users page: it also ends the apps' sign-ins. Terminals that were open ended with the web.
 6. Access tokens outlive all of that: revoke them all on the Access tokens page (the admin sees everyone's) and have new ones made. Each user looks through their own SSH keys.
 7. In each sandbox, **Rotate Docker keys…** (it restarts the sandbox). Whoever was root in one may have left something in it: restore it from a backup from before, or make it anew.
