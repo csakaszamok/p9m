@@ -16,6 +16,7 @@ const HELPER = 'ghcr.io/csakaszamok/alpine:3.22'
 const PROJECT = 'com.docker.compose.project'
 const KEY = `sha256.${'a'.repeat(64)}.165536.165536`
 const BASE = baseVolume('p9m', KEY), SYSTEM = systemVolume(SANDBOX)
+const OWN_LABELS = { [PROJECT]: SANDBOX, 'p9m.system': 'p9m' }
 // A data folder on a disk of its own, not /var/lib/docker
 const at = (name: string) => `/data/docker/volumes/${name}/_data`
 
@@ -24,8 +25,8 @@ type Found = NonNullable<Awaited<ReturnType<Host['volume']>>>
 function hostWith(more: Record<string, Partial<Found> | null> = {}, over: Partial<Host> = {}): Host {
   const plain = (name: string, labels: Record<string, string>): Found => ({ labels, driver: 'local', options: null, mountpoint: at(name) })
   const all: Record<string, Found> = {
-    [SYSTEM]: plain(SYSTEM, { [PROJECT]: SANDBOX }), [BASE]: plain(BASE, { 'p9m.base': 'p9m' }), [`${SANDBOX}_docker_data`]: plain(`${SANDBOX}_docker_data`, { [PROJECT]: SANDBOX }),
-    'p9m-Y_system': plain('p9m-Y_system', { [PROJECT]: 'p9m-Y' }),
+    [SYSTEM]: plain(SYSTEM, OWN_LABELS), [BASE]: plain(BASE, { 'p9m.base': 'p9m' }), [`${SANDBOX}_docker_data`]: plain(`${SANDBOX}_docker_data`, { [PROJECT]: SANDBOX }),
+    'p9m-Y_system': plain('p9m-Y_system', { ...OWN_LABELS, [PROJECT]: 'p9m-Y' }),
   }
   return fakeHost({ volume: async name => (more[name] === null ? null : all[name] || more[name] ? { ...(all[name] ?? plain(name, {})), ...more[name] } : null), ...over })
 }
@@ -58,7 +59,7 @@ describe('the overlay of a system folder', () => {
   })
   it('a volume that is not there, is not what its name says, or is somewhere else once mounted', async () => {
     for (const name of [BASE, SYSTEM]) {
-      const odds: (Partial<Found> | null)[] = [null, { labels: {} }, { labels: { [PROJECT]: 'nextcloud' } }, { driver: 'nfs' }, { options: { type: 'none', o: 'bind', device: '/' } }, { mountpoint: '/' }, { mountpoint: undefined }, { mountpoint: `${at(name)}/../x` }]
+      const odds: (Partial<Found> | null)[] = [null, { labels: {} }, { labels: { [PROJECT]: 'nextcloud', 'p9m.system': 'p9m', 'p9m.base': 'p9m' } }, { labels: { [PROJECT]: SANDBOX } }, { labels: { 'p9m.system': 'p9m' } }, { driver: 'nfs' }, { options: { type: 'none', o: 'bind', device: '/' } }, { mountpoint: '/' }, { mountpoint: undefined }, { mountpoint: `${at(name)}/../x` }]
       for (const odd of odds) {
         expect(await vol(good, hostWith({ [name]: odd })), `${name} ${JSON.stringify(odd)}`).toBe(NO)
       }
@@ -85,11 +86,23 @@ describe('the volumes themselves', () => {
   const make = (Name: string, Labels: Record<string, string>, more: object = {}) => refusal(checkVolumeCreate({ Name, Labels, Driver: 'local', ...more }, host))
   it('a base: its name and its one label, no options; the sandbox\'s own as any of its volumes', async () => {
     expect(await make(BASE, { 'p9m.base': 'p9m' })).toBe('passed')
-    expect(await make(SYSTEM, { [PROJECT]: SANDBOX })).toBe('passed')
+    expect(await make(SYSTEM, OWN_LABELS)).toBe('passed')
+    expect(await make(SYSTEM, { ...OWN_LABELS, 'com.docker.compose.volume': 'system' })).toBe('passed')
+    expect(await make(SYSTEM, OWN_LABELS, { DriverOpts: { type: 'none', o: 'bind', device: '/' } })).toBe('overlay: DriverOpts')
+    for (const name of [`${SANDBOX}_docker_data`, `${SANDBOX}_system_etc`, `${SANDBOX}_x_system`]) expect(await make(name, OWN_LABELS), name).toBe('whose: Name')
+    expect(await make(SYSTEM, { ...OWN_LABELS, 'p9m.system': 'other' })).toBe('whose: Labels')
     expect(await make(BASE, { 'p9m.base': 'p9m' }, { DriverOpts: { type: 'none', o: 'bind', device: '/' } })).toBe('overlay: DriverOpts')
     for (const name of ['p9m_base_x', 'p9m_registry_data', baseVolume('other', KEY), `${BASE}x`]) expect(await make(name, { 'p9m.base': 'p9m' }), name).toBe('whose: Name')
     const odd: Record<string, string>[] = [{ 'p9m.base': 'other' }, { 'p9m.base': 'p9m', [PROJECT]: SANDBOX }, { 'p9m.base': 'p9m', x: 'y' }]
     for (const labels of odd) expect(await make(BASE, labels)).toBe('whose: Labels')
+  })
+  it('the volume `system` of an admin\'s own runtime is as any other: a sandbox wrote in it, so it is never an overlay\'s folder', async () => {
+    const theirs = hostWith({ [SYSTEM]: { labels: { [PROJECT]: SANDBOX } } })
+    expect(await make(SYSTEM, { [PROJECT]: SANDBOX })).toBe('passed')
+    const body = { Image: 'ghcr.io/csakaszamok/foxglove:0.13.3-sysbox', Labels: SANDBOX_LABELS, HostConfig: { Runtime: 'sysbox-runc', Mounts: [{ Type: 'volume', Source: SYSTEM, Target: '/data' }] } }
+    expect(await refusal(checkCreate(body, theirs))).toBe('passed'); expect(await refusal(checkCreate(body, host))).toContain(SYSTEM_RULE)
+    const o = overlayOf(at(BASE), at(SYSTEM), 'etc')
+    expect(await refusal(checkVolumeCreate({ Name: `${SANDBOX}_system_etc`, Driver: 'local', Labels: { [PROJECT]: SANDBOX }, DriverOpts: { type: 'overlay', device: 'overlay', o } }, theirs))).toBe('overlay: DriverOpts.o')
   })
   it('a sandbox gets no volume with a base\'s name: its label would make the base unusable', async () => {
     expect(await make(BASE, { [PROJECT]: SANDBOX })).not.toBe('passed')
@@ -273,6 +286,15 @@ describe.skipIf(process.platform !== 'linux')('the commands\' scripts', () => {
     noBase(unpack(packed(image(), ['etc', 'usr'])), 'no complete')
     noBase(unpack(packed(image(r => fs.symlinkSync('/etc/passwd', path.join(r, 'complete'))), ['etc', 'usr', 'complete'])), 'complete is a link')
     noBase(unpack(packed(image(r => fs.writeFileSync(path.join(r, 'complete'), '')), ['etc', 'complete'])), 'usr missing')
+  })
+  it('another one made it, or began to, during the stream: nothing of it is touched', () => {
+    const { out } = stream(image())
+    for (const meanwhile of [(b: string) => `: > ${b}/complete`, (b: string) => `mkdir ${b}/usr`]) {
+      const b = dir()
+      const r = sh(BASE_UNPACK_SCRIPT.replace(/\/b(?=[/\s"]|$)/gm, b).replace('tar --extract', `${meanwhile(b)}; tar --extract`), [uid, gid, 'img@sha256:x', 'etc', 'usr'], out)
+      expect(r.status).not.toBe(0); expect(r.err).toMatch(/made already|there already/)
+      expect(fs.existsSync(path.join(b, 'etc'))).toBe(false); expect(fs.existsSync(path.join(b, 'usr/bin'))).toBe(false)
+    }
   })
   it('the stream fails when a folder of the image is missing', () => { expect(stream(image(), ['etc', 'opt']).status).not.toBe(0) })
   it('a sandbox\'s folders: upper and work; what is there stays as it is', () => {

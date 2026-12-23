@@ -20,7 +20,7 @@ import {
   BASE_USED_RULE, baseNamed, folderOf as volumeFolderOf, HOLDER, HOLDER_RULE, holderMountsProblem, holderName, HOLDS, mayBeSystem, NO_NETWORK, overlayProblem, SYSTEM_HELPERS, SYSTEM_RULE, systemMountProblem,
   systemVolumeOf, type SystemVolume, type Volume,
 } from './systemVolumes'
-import { BASE_KEY, BASE_LABEL, baseKeyOf, hostRootVolume, isOwnVolume, sandboxesVolume, SYSTEM_DIR } from './volumeNames'
+import { BASE_KEY, BASE_LABEL, baseKeyOf, hostRootVolume, isOwnVolume, sandboxesVolume, SYSTEM_DIR, SYSTEM_LABEL, systemVolume } from './volumeNames'
 import { isHelperCommand, isHelperEnv, isHelperTarget, REPOSITORY_FOLDER, RUNTIME_TARGETS, SSH_TARGET } from '../helperCommands'
 
 export { BASE_KEY, CLONE_IMAGE, DROPPED_READ, gatewayCommand, hostPath, Refused, RESTIC_IMAGE, type Labels }
@@ -943,6 +943,11 @@ export async function checkVolumeCreate(body: unknown, host: Host): Promise<Obj>
   }
   if (labels[PROJECT] === undefined || !await host.isSandboxProject(labels[PROJECT])) throw new Refused('whose', `Labels.${PROJECT}`)
   await projectsName(kept.Name, labels[PROJECT], host)
+  if (labels[SYSTEM_LABEL] !== undefined) {
+    if (labels[SYSTEM_LABEL] !== await host.ownProject()) throw new Refused('whose', 'Labels')
+    if (kept.Name !== systemVolume(labels[PROJECT])) throw new Refused('whose', 'Name')
+    if (kept.DriverOpts !== undefined) throw new Refused('overlay', 'DriverOpts')
+  }
   if (kept.DriverOpts !== undefined) kept.DriverOpts = await overlayOptions(kept.DriverOpts, kept.Name, labels[PROJECT], host, 'DriverOpts')
   return kept
 }

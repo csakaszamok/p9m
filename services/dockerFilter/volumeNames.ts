@@ -23,6 +23,12 @@ export const SYSTEM_DIR = /^[a-z]{1,16}$/
 export const BASE_KEY = /^sha256\.[0-9a-f]{64}\.\d{1,10}\.\d{1,10}$/
 /** A base's label, with Purgatorium's own compose project. A base is of no sandbox, so it has none of compose's */
 export const BASE_LABEL = 'p9m.base'
+/**
+ * The label of a sandbox's own changes, beside compose's, with the compose project of the Purgatorium that made it. The
+ * name alone does not tell them: any runtime may have a volume `system`, and what a sandbox wrote there must never
+ * become an overlay's folder
+ */
+export const SYSTEM_LABEL = 'p9m.system'
 
 /** A sandbox's own changes */
 export const systemVolume = (project: string): string => `${project}_system`

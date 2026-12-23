@@ -12,7 +12,7 @@
  */
 import { hostPath } from './ownFolders'
 import { isEmpty, isObj, PROJECT, type Labels, type Obj } from './refused'
-import { BASE_LABEL, baseKeyOf, baseVolume, overlayOf, SYSTEM_DIR, systemVolume } from './volumeNames'
+import { BASE_LABEL, baseKeyOf, baseVolume, overlayOf, SYSTEM_DIR, SYSTEM_LABEL, systemVolume } from './volumeNames'
 
 // Each is read by whoever finds its sandbox refused
 export const SYSTEM_RULE = "the volumes behind a sandbox's system folders are mounted only by Purgatorium's own helpers, each at its place, with nocopy"
@@ -26,12 +26,14 @@ export type SystemVolume = { kind: 'system'; project: string } | { kind: 'base';
 
 /**
  * Which of the two it is, by its name and its label together: another project may have a volume of the same name
- * (`p9m-a` with the key `b_system`, or anyone's project <stack>_base), and that one is not ours to use here.
+ * (`p9m-a` with the key `b_system`, or anyone's project <stack>_base), and that one is not ours to use here. A sandbox's
+ * keeps the name of the stack that made it when the install folder, and with it the stack, is renamed: that its label is
+ * there is what says that only helpers wrote in it.
  */
 export function systemVolumeOf(name: string, labels: Labels, stack: string): SystemVolume | null {
   const project = labels[PROJECT], key = baseKeyOf(name, stack)
   if (key !== null) return project === undefined && labels[BASE_LABEL] === stack ? { kind: 'base', key } : null
-  return project !== undefined && name === systemVolume(project) ? { kind: 'system', project } : null
+  return project !== undefined && labels[SYSTEM_LABEL] !== undefined && name === systemVolume(project) ? { kind: 'system', project } : null
 }
 
 /** Whether Docker is worth asking about it */

@@ -38,20 +38,20 @@ export function heldElsewhere(all: Map<string, ProjectContainer[]>, own: string,
 /** For its owner too: without the other one's name */
 export const OF_ANOTHER = 'its containers are those of another Purgatorium that runs on this Docker with a sandbox of the same name. The admin finds in the log of p9m-executor what to do'
 
-/** Docker's list, asked for up to half a minute: without it neither migrations nor backups run until the next start */
-async function listed(pauseMs: number): Promise<Map<string, ProjectContainer[]>> {
+/** Docker, asked for up to half a minute: without its answer neither migrations nor backups run until the next start */
+export async function asked<T>(ask: () => Promise<T>, pauseMs = 5_000): Promise<T> {
   for (let left = 5; ; left--) {
-    try { return await containersByProject() } catch (err) { if (!left) throw err }
+    try { return await ask() } catch (err) { if (!left) throw err }
     await new Promise(r => setTimeout(r, pauseMs))
   }
 }
 
 /** Before the migrations and the backups: why there are none in this run (for the log), or null */
-export async function noRoundBeside(pauseMs = 5_000): Promise<string | null> {
+export async function noRoundBeside(pauseMs?: number): Promise<string | null> {
   try {
-    const own = await ownStack()
-    if (!own) return null
-    const held = heldElsewhere(await listed(pauseMs), own, listSandboxDirs().map(s => s.name))
+    const found = await asked(async () => { const own = await ownStack(); return own ? { own, all: await containersByProject() } : null }, pauseMs)
+    if (!found) return null
+    const held = heldElsewhere(found.all, found.own, listSandboxDirs().map(s => s.name))
     if (!held.size) return null
     for (const name of held.keys()) setProblem(name, { why: `This sandbox was not made anew for this version of Purgatorium: ${OF_ANOTHER}`, state: 'kept' })
     const names = [...held.keys()], other = [...held.values()][0]

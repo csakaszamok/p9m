@@ -73,8 +73,8 @@ export async function projectContainers(name: string): Promise<ProjectContainer[
   return Promise.all(list.map(async c => {
     const service = c.Labels?.['com.docker.compose.service'] ?? ''
     // A failed start leaves a container exited with State.Error, its gateway or frps too: the list does not have it
-    const error = c.State !== 'running' ? (await docker.getContainer(c.Id).inspect()).State.Error ?? '' : ''
-    return { service, state: c.State, error, mounts: c.Mounts }
+    const state = c.State !== 'running' ? (await docker.getContainer(c.Id).inspect()).State : null
+    return { service, state: c.State, error: state?.Error ?? '', mounts: c.Mounts, ...(state ? { finishedAt: state.FinishedAt } : {}) }
   }))
 }
 

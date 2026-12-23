@@ -221,7 +221,7 @@ function textIfAny(file: string): string {
  * Every folder that may be a sandbox's (opt/sandboxes/<owner>/<name>, and the older opt/sandboxes/<name>), more than
  * there are: a listing that fails throws, where listSandboxDirs would leave that owner out and its bases look unused.
  */
-function everySandboxDir(): string[] {
+export function everySandboxDir(): string[] {
   const root = sandboxesDir()
   const subdirs = (p: string) => fs.readdirSync(p, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name)
   const dirs: string[] = []

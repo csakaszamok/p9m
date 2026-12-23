@@ -3,9 +3,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 interface M { Type: string; Name?: string; Source?: string; Destination: string }
 interface C { service: string; state: string; error: string; mounts: M[] }
 const all = vi.hoisted(() => new Map<string, unknown[]>()) as unknown as Map<string, C[]>
-const docker = vi.hoisted(() => ({ down: false, fails: 0, own: 'copy' as string | undefined }))
+const docker = vi.hoisted(() => ({ down: false, fails: 0, stackFails: 0, own: 'copy' as string | undefined }))
 vi.mock('../../../services/docker', () => ({ containersByProject: async () => { if (docker.down || docker.fails-- > 0) throw new Error('connect ENOENT'); return all } }))
-vi.mock('../../../services/executor/ownFolders', () => ({ ownStack: async () => docker.own }))
+vi.mock('../../../services/executor/ownFolders', () => ({ ownStack: async () => { if (docker.stackFails-- > 0) throw new Error('connect ENOENT'); return docker.own } }))
 const dirs = vi.hoisted(() => ({ names: ['p9m-a', 'p9m-b'] }))
 vi.mock('../../../services/sandboxPaths', async orig => ({ ...(await orig<object>()), listSandboxDirs: () => dirs.names.map(name => ({ name, owner: 'admin', dir: `/opt/sandboxes/admin/${name}` })) }))
 
@@ -19,7 +19,7 @@ const old = (folder: string, name: string): C[] => [{ service: 'sandbox', state:
 const made = (project: string): C[] => [{ service: 'sandbox', state: 'exited', error: '', mounts: [{ Type: 'volume', Name: `${project}_sandboxes`, Source: `/var/lib/docker/volumes/${project}_sandboxes/_data`, Destination: '/inner' }] }]
 let said = ''
 beforeEach(() => {
-  all.clear(); docker.down = false; docker.fails = 0; docker.own = 'copy'; said = ''
+  all.clear(); docker.down = false; docker.fails = 0; docker.stackFails = 0; docker.own = 'copy'; said = ''
   all.set('copy', stack('/srv/copy'))
   for (const n of dirs.names) clearProblem(n)
   vi.spyOn(console, 'error').mockImplementation((...a: unknown[]) => { said += `${a.join(' ')}\n` })
@@ -63,7 +63,7 @@ describe('goes on as ever', () => {
     expect(await noRoundBeside(0)).toMatch(/connect ENOENT/)
   })
   it('Docker does not say at first: asked again, since without an answer no backup is made either', async () => {
-    docker.fails = 2; all.set('p9m-a', old('/srv/copy', 'p9m-a'))
+    docker.fails = 2; docker.stackFails = 2; all.set('p9m-a', old('/srv/copy', 'p9m-a'))
     expect(await noRoundBeside(0)).toBeNull()
   })
 })

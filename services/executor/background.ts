@@ -4,6 +4,7 @@ import { KVM_UNCHECKED, runtimeAllowed } from '../allowedRuntimes'
 import { dockerRulesWarning, leftoverDindWarning, refusedMountWarnings } from '../dockerWarnings'
 import { startDiskSampler } from '../diskSampler'
 import { migrateEgress } from '../egress/migration'
+import { holdOf } from '../hold'
 import { hostInfo } from '../hostInfo'
 import { mountsOf } from '../hostMounts'
 import { migrateSandboxImage, reconcileSleepPrune } from '../imageMigration'
@@ -121,7 +122,13 @@ export function startExecutorBackground(o: { egressReady: Promise<unknown> }): v
     // which are the original's when this is a copy of an install that runs. Nor is the version recorded: this start is
     // not through
     const stop = why ?? await noRoundBeside()
-    if (stop) { console.error(`[start] ${stop}`); leaveBackupsOff(); return }
+    if (stop) {
+      // Their recovery is part of what is not done
+      const held = listSandboxDirs().filter(s => holdOf(s.name)?.reason === 'backup').map(s => s.name)
+      console.error(`[start] ${stop}${held.length ? `. These stay stopped meanwhile, as a backup that was cut short left them: ${held.join(', ')}` : ''}`)
+      leaveBackupsOff()
+      return
+    }
     // Bases of sysbox-vm system folders that no sandbox uses since an earlier Purgatorium (each removal cleans up too)
     try { cleanUnusedBases() } catch (err) { console.error('[base] clean-up failed:', err instanceof Error ? err.message : err) }
     void removeLeftHolders()

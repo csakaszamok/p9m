@@ -8,14 +8,16 @@ const sandboxes = path.join(root, 'sandboxes')
 vi.stubEnv('SANDBOXES_DIR', sandboxes); vi.stubEnv('EXECUTOR_DATA_DIR', path.join(root, 'executor'))
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 
-interface C { service: string; state: string; error: string }
+interface C { service: string; state: string; error: string; finishedAt?: string }
 const made = vi.hoisted(() => new Map<string, { service: string; state: string; error: string }[]>())
-const docker = vi.hoisted(() => ({ down: false }))
+const docker = vi.hoisted(() => ({ down: false, fails: 0 }))
+const holders = vi.hoisted(() => ({ of: [] as string[] }))
 vi.mock('../../../services/executor/ownFolders', () => ({ ownStack: async () => 'p9m' }))
+vi.mock('../../../services/executor/holderList', () => ({ holdersOf: async (stack: string) => (stack === 'p9m' ? holders.of.map(project => ({ id: project, project, volumes: [], createdMs: 0 })) : []) }))
 vi.mock('../../../services/docker', () => ({
   projectContainers: async (name: string) => structuredClone(made.get(name) ?? []),
   // As Docker's list: without why a start failed
-  containersByProject: async () => { if (docker.down) throw new Error('connect ENOENT'); return new Map([...made].map(([n, l]) => [n, l.map(c => ({ ...c, error: '' }))])) },
+  containersByProject: async () => { if (docker.down || docker.fails-- > 0) throw new Error('connect ENOENT'); return new Map([...made].map(([n, l]) => [n, l.map(c => ({ ...c, error: '' }))])) },
 }))
 const started = vi.hoisted(() => ({ names: [] as string[], fail: new Set<string>(), full: new Set<string>() }))
 // The start with the owner's limit, not the one that goes past it (resumeSandbox)
@@ -44,7 +46,7 @@ function sandbox(name: string, error = '', over: Partial<C>[] = []): string {
 let said: string[] = []
 beforeEach(() => {
   fs.rmSync(sandboxes, { recursive: true, force: true }); fs.mkdirSync(sandboxes, { recursive: true })
-  made.clear(); started.names = []; started.fail.clear(); started.full.clear(); docker.down = false; said = []
+  made.clear(); holders.of = []; docker.fails = 0; started.names = []; started.fail.clear(); started.full.clear(); docker.down = false; said = []
   for (const kind of ['log', 'warn', 'error'] as const) vi.spyOn(console, kind).mockImplementation((...a: unknown[]) => { said.push(a.map(String).join(' ')) })
 })
 
@@ -103,6 +105,11 @@ describe('sandboxes Docker refused to start', () => {
     expect(said.filter(l => /p9m-a.*no space left on device/.test(l))).toHaveLength(1)
   })
 
+  it('the one that ran last comes first: past the limit, one that slept already stays asleep', async () => {
+    for (const [n, finishedAt] of [['p9m-a', '0001-01-01T00:00:00Z'], ['p9m-b', '2026-12-01T10:00:00Z'], ['p9m-c', '2026-12-20T10:00:00Z']]) { sandbox(n, missing(`${n}/inner`)); Object.assign(made.get(n)![0], { finishedAt }) }
+    expect(await startRefused()).toEqual(['p9m-c', 'p9m-b', 'p9m-a'])
+  })
+
   it('past its owner\'s limit: left asleep, said, and the next is started', async () => {
     for (const n of ['p9m-a', 'p9m-b', 'p9m-c']) sandbox(n, missing(`${n}/inner`))
     started.full.add('p9m-b')
@@ -146,6 +153,16 @@ describe('an empty opt/sandboxes', () => {
     }
   })
 
+  it('all in deep sleep, so that only the holders of their system folders are left: the same, and the way out names those', async () => {
+    holders.of = ['p9m-a', 'p9m-b']; made.set('p9m-c', [{ service: 'sandbox', state: 'exited', error: '' }])
+    const said = await noFolders()
+    expect(said).toMatch(/is its disk mounted\?.*p9m-c.*p9m-a.*p9m-b/); expect(foldersGone()).toBe(true)
+    expect(said).toContain('docker rm p9m-a-holder p9m-b-holder')
+    made.clear()
+    const alone = await noFolders()
+    expect(alone).toContain('docker rm p9m-a-holder p9m-b-holder'); expect(alone).not.toContain('docker ps -aq')
+  })
+
   it('no sandbox anywhere is not that case, nor one of another prefix, nor a folder that has some', async () => {
     expect(await noFolders()).toBeNull()
     made.set('other-a', [{ service: 'sandbox', state: 'running', error: '' }]); made.set('p9m-tools', [{ service: 'db', state: 'running', error: '' }])
@@ -163,8 +180,13 @@ describe('an empty opt/sandboxes', () => {
     expect(await noFolders()).toBeNull()
   })
 
+  it('empty, and Docker does not answer at first: asked again', async () => {
+    docker.fails = 2
+    expect(await noFolders(0)).toBeNull(); expect(foldersGone()).toBe(false)
+  })
+
   it('empty, and Docker does not say what it has: taken for that case', async () => {
     docker.down = true
-    expect(await noFolders()).toMatch(/connect ENOENT/)
+    expect(await noFolders(0)).toMatch(/connect ENOENT/)
   })
 })

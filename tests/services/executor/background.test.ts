@@ -66,12 +66,15 @@ describe('startExecutorBackground', () => {
   })
   it('a copy of an install that runs here: no migration, no backup and none taken up again (they stop the original\'s sandboxes), its version not recorded, a line in the log', async () => {
     order.length = 0; beside.why = 'another Purgatorium runs here'; off.said = []
+    const own = path.join(sandboxes, 'admin')
+    for (const [n, reason] of [['p9m-held', 'backup'], ['p9m-free', '']]) { fs.mkdirSync(path.join(own, n), { recursive: true }); if (reason) fs.writeFileSync(path.join(own, n, 'hold.json'), JSON.stringify({ reason, since: 'x', wasRunning: true })) }
     startExecutorBackground({ egressReady: Promise.resolve() })
     await vi.waitFor(() => expect(off.said).toHaveLength(1))
     await new Promise(r => setTimeout(r, 20))
     beside.why = null
     expect(order).toEqual(['usage sampler 10000', 'disk sampler', 'registry gc'])
-    expect(console.error).toHaveBeenCalledWith('[start] another Purgatorium runs here')
+    fs.rmSync(own, { recursive: true })
+    expect(console.error).toHaveBeenCalledWith(expect.stringMatching(/^\[start\] another Purgatorium runs here\. .*stay stopped.*: p9m-held$/))
   })
   it('one held for a backup is looked at once more by the later migrations, and only that one', async () => {
     order.length = 0
