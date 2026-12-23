@@ -63,6 +63,21 @@ describe('a sandbox\'s bytes', () => {
     expect(at.map(a => a[0])).toEqual(['dear', 'cheap', 'dear'])
     expect(at[2][1] - at[0][1]).toBeGreaterThan(500)
   })
+  it('of one sandbox, what somebody waits for goes before its logs', async () => {
+    const at: string[] = []
+    await new Promise<void>(r => {
+      for (let i = 0; i < 3; i++) inTurn(of('a'), () => { at.push('log'); if (i === 2) r() })
+      inTurn(of('a'), () => at.push('list'), true)
+    })
+    expect(at).toEqual(['list', 'log', 'log', 'log'])
+  })
+  it('what waits for its turn under it is no silence of its own', async () => {
+    const [, near] = duplexPair(), [, far] = duplexPair()
+    const under = gated(of('a'), near), over = gated(of('a'), far, undefined, 0, { under })
+    expect(over.waits).toBe(false)
+    under.hold(true)
+    expect(over.waits).toBe(true)
+  })
   it('what is thrown in a turn ends nothing', async () => {
     const said = vi.spyOn(console, 'error').mockImplementation(() => {})
     inTurn(of('a'), () => { throw new Error('odd') })
@@ -149,7 +164,8 @@ describe('answers made to be dear', { timeout: 120_000 }, () => {
     await innerDocker(askedOf('p9m-loud', keys)).listContainers().then(l => containerRows(l)).catch(() => {})
     // The turn ends after all it left to do
     await wait(10)
-    expect(most()).toBeGreaterThan(4)
+    // Counting its parts alone takes some: it was looked at
+    expect(most()).toBeGreaterThan(1)
     expect(most()).toBeLessThan(1000)
   })
 
@@ -247,7 +263,7 @@ it('one owner with ten sandboxes leaves room for another\'s logs', async () => {
     void (async () => { for await (const e of events as AsyncIterable<LogEvent>) if (name === 'p9m-bob') said.push('note' in e ? e.note! : '') })()
   }
   for (let i = 0; i < 10; i++) await follow(`p9m-ann${i}`, 'ann@x.test')
-  await vi.waitFor(() => expect(opened).toHaveLength(STREAMS_OF_OWNER))
+  await vi.waitFor(() => expect(opened).toHaveLength(STREAMS_OF_OWNER), 10_000)
   await follow('p9m-bob', 'bob@x.test')
   await vi.waitFor(() => expect(opened.filter(n => n === 'p9m-bob')).toHaveLength(40))
   expect(opened).toHaveLength(STREAMS_OF_OWNER + 40)

@@ -1,6 +1,7 @@
 import type { InnerContainer } from '../tcpNames'
 import { InnerError } from './carry'
 import { innerDocker } from './docker'
+import { cut as cutTo } from './own'
 import type { Asked } from './wire'
 
 /**
@@ -75,7 +76,7 @@ export function trimmed(list: unknown[], cut: (what: string) => void = () => {})
       Names: listOf(c.Names, 'names').filter(n => typeof n === 'string').slice(0, NAMES_MAX).map(n => text(n, 'long names')),
       Labels: Object.fromEntries(firstOf(keys, LABELS_MAX, k => FIRST.has(k) ? 0 : 1, () => cut('labels')).map(k => [k, label(k)])),
       Ports: firstOf(listOf(c.Ports, 'ports', PORT_ENTRIES_MAX).map(portOf), PORTS_MAX, p => isPublished(p) ? 0 : 1, () => cut('ports')),
-      ...(typeof c.State === 'string' ? { State: c.State.slice(0, 40) } : {}),
+      ...(typeof c.State === 'string' ? { State: cutTo(c.State, 40) } : {}),
     }
   }
   // Those with an address first, and of them those that are not public: with one of these left out, a sandbox whose
@@ -115,7 +116,7 @@ class Refused extends Error {}
 async function read(asked: Asked): Promise<InnerContainer[]> {
   const { name } = asked
   let list: unknown
-  try { list = await innerDocker(asked, { apart: true }).listContainers() } catch (err) {
+  try { list = await innerDocker(asked, { kind: 'apps' }).listContainers() } catch (err) {
     // Its words are the sandbox's: only that it refused goes on
     const status = (err as { statusCode?: unknown } | null)?.statusCode
     throw typeof status === 'number' ? new Refused(`Docker in ${name} answered ${status}`) : err

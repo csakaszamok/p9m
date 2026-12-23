@@ -88,8 +88,8 @@ const refreshDefaults: RefreshDeps = {
   ownerOf: ownerOfSandbox,
 }
 
-/** One that drips its answer for half a minute does not keep the others' new levels waiting, nor do an owner's all together */
-const AT_ONCE = 16, OF_OWNER = 4
+/** One that drips its answer for half a minute does not keep the others' new levels waiting, nor do an owner's all together: they have more than two at once only while nobody else waits */
+const AT_ONCE = 16, OF_OWNER = 4, WHILE_OTHERS_WAIT = 2
 
 /**
  * Reads the running sandboxes' app links (and so their p9m.access) every 10 s: a new label applies within seconds. One
@@ -106,11 +106,14 @@ export async function refreshRunningLinks(deps: Partial<RefreshDeps> = {}, befor
   let away = false
   /** The next one whose owner has not too many under way */
   const next = (): { name: string; owner: string } | null => {
+    let first: { name: string; owner: string } | null = null
     for (const name of names) {
-      const owner = d.ownerOf(name) ?? `/${name}`
-      if ((busy.get(owner) ?? 0) < OF_OWNER) { names.delete(name); return { name, owner } }
+      const owner = d.ownerOf(name) ?? `/${name}`, mine = busy.get(owner) ?? 0
+      if (mine < WHILE_OTHERS_WAIT) { first = { name, owner }; break }
+      if (mine < OF_OWNER) first ??= { name, owner }
     }
-    return null
+    if (first) names.delete(first.name)
+    return first
   }
   const read = async (name: string): Promise<void> => {
     const links = await d.links(name).catch(() => null)

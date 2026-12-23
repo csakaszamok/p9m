@@ -6,12 +6,29 @@ import { CONNECT_MS, InnerError } from './carry'
 import type { Flat } from '../flat'
 import { hold, SLICE } from './gate'
 import { Held, type Who } from './ledger'
+import { makeRoom } from './memory'
 
 /**
  * The largest answer read, and how much of an error's text. Some seven hundred containers with many labels fit; the worst
  * JSON of twice the length takes the parser two seconds and more, in which nobody else has a turn (tests/services/inner/gate.test.ts)
  */
 export const ANSWER_MAX = 2 * 1024 * 1024, ERROR_MAX = 64 * 1024
+/**
+ * What an answer's JSON may be made of: each value costs memory and time whatever its length, and before each is one of
+ * [ { : or a comma. Two thousand honest containers have 276,000 (tests/services/inner/limits.test.ts)
+ */
+export const PARTS_MAX = 280_000
+/** Whether it has more parts than that; what is within a text is none */
+export function tooManyParts(json: Buffer, max = PARTS_MAX): boolean {
+  let parts = 0, text = false
+  for (let i = 0; i < json.length; i++) {
+    const c = json[i]
+    if (text) { if (c === 92) i++; else if (c === 34) text = false; continue }
+    if (c === 34) text = true
+    else if ((c === 44 || c === 58 || c === 91 || c === 123) && ++parts > max) return true
+  }
+  return false
+}
 /** How much of each answer is read without waiting for the others */
 const SHORT = 64 * 1024
 /** A question from its start to its answer's end, a stream until it begins; and how long nothing at all may come to a question */
@@ -84,7 +101,7 @@ function errorText(json: unknown, body: Buffer): { message: string } {
  * address it does not know). So no redirect is followed, and an answer has a limit in size and time. What is asked for
  * as a stream (a followed log, a terminal) is handed on as it is once it begins, without a clock; only its error is read here.
  */
-export function limitAnswers(docker: Dockerode, who: Who, from: Connections, { maxBytes = ANSWER_MAX, apart = false }: { maxBytes?: number; apart?: boolean } = {}): Dockerode {
+export function limitAnswers(docker: Dockerode, who: Who, from: Connections, { maxBytes = ANSWER_MAX, kind = 'lists' }: { maxBytes?: number; kind?: 'lists' | 'apps' } = {}): Dockerode {
   const { name } = who
   const modem = docker.modem as unknown as Modem
   const { buildPayload } = modem
@@ -123,11 +140,14 @@ export function limitAnswers(docker: Dockerode, who: Who, from: Connections, { m
       if (ok && context.hijack) { fail(null); return void res.destroy() }
       if (ok && !question) return buildPayload.call(modem, null, true, codes, context.openStdin, req, res, null, done)
       const max = ok ? maxBytes : ERROR_MAX
-      const got = gathered = new Gathered(res, new Held(who, () => giveUp('full'), apart), max)
+      const got = gathered = new Gathered(res, new Held(who, () => giveUp('full'), kind), max)
       const whole = (): void => {
         // Called by an event: what is thrown here would end the process
         try {
           const body = got.whole()
+          if (tooManyParts(body)) return giveUp('too long')
+          // Its parsing and all that is made of it are one turn: no two large ones are there at once, but for what the last one left behind
+          if (body.length > SHORT) makeRoom()
           let json: unknown = body
           try { json = JSON.parse(body.toString()) as unknown || body } catch { /* as docker-modem: what is no JSON stays a buffer */ }
           buildPayload.call(modem, null, false, codes, false, req, res, ok ? json : errorText(json, body), done)

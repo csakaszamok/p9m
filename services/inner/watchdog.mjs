@@ -1,7 +1,8 @@
 // The reader's watchdog: a thread beside the one that reads what the sandboxes' Docker says. That one tells each 250 ms
 // that it goes on, whose turn it is, and who holds the most memory (ledger.ts). When it stands still for 5 s this writes
-// down whose turn it was; when the process takes too much memory, who held the most of it, whoever's turn it was: memory
-// grows over many turns. Then it ends the process; Docker starts it again, and that sandbox is not asked for a while.
+// down whose turn it was; when the process takes too much memory, who held the most of it, whoever's turn it was, and only
+// if that explains it: memory grows over many turns, and not all of it is in the book. Then it ends the process; Docker
+// starts it again, and that sandbox is not asked for a while. Who sent most in the last seconds is said as a hint.
 // Plain JavaScript and nothing but Node: a thread does not get tsx.
 import fs from 'node:fs'
 import { isMainThread, Worker, workerData } from 'node:worker_threads'
@@ -47,28 +48,32 @@ export function blame(file, name, now = Date.now()) {
   write(file, all)
 }
 
-/** What the two threads share: the beat, and two names with their lengths before them (whose turn it is, who holds the most) */
-const SHARED = 12 + 2 * NAME_MAX
-const partsOf = shared => ({ numbers: new Int32Array(shared, 0, 3), names: [0, 1].map(i => new Uint8Array(shared, 12 + i * NAME_MAX, NAME_MAX)) })
+/** What the two threads share: the beat, the lengths of three texts (whose turn it is, who holds the most, who sent most), how many KiB the second one holds, and the texts */
+const TEXTS = [NAME_MAX, NAME_MAX, 400], NUMBERS = 5, HOLDS = 4
+const partsOf = shared => ({ numbers: new Int32Array(shared, 0, NUMBERS), texts: TEXTS.map((size, i) => new Uint8Array(shared, NUMBERS * 4 + TEXTS.slice(0, i).reduce((a, b) => a + b, 0), size)) })
 
-/** Starts it. turn(name) before a sandbox's turn, turn(null) after it; most(name): who holds the most memory, null: nobody much. tick: called with each beat */
+/** Starts it. turn(name) before a sandbox's turn, turn(null) after it; most(name, bytes): who holds the most memory, null: nobody much. sent(text): who sent most. tick: called with each beat */
 export function startWatchdog({ file, stillMs = STILL_MS, memoryMax = MEMORY_MAX, tick = () => {} }) {
-  const shared = new SharedArrayBuffer(SHARED), { numbers, names } = partsOf(shared)
-  const put = i => name => { Atomics.store(numbers, 1 + i, name === null ? 0 : new TextEncoder().encodeInto(name, names[i]).written) }
+  const shared = new SharedArrayBuffer(NUMBERS * 4 + TEXTS.reduce((a, b) => a + b, 0)), { numbers, texts } = partsOf(shared)
+  const put = i => text => { Atomics.store(numbers, 1 + i, text === null ? 0 : new TextEncoder().encodeInto(text, texts[i]).written) }
+  const most = put(1)
   const beat = setInterval(() => { Atomics.add(numbers, 0, 1); tick() }, TICK_MS)
   const worker = new Worker(new URL(import.meta.url), { workerData: { watchdog: { shared, file, stillMs, memoryMax } }, execArgv: [], env: {} })
   worker.unref()
   worker.on('error', err => { throw err })
   return {
     turn: put(0),
-    most: put(1),
+    most(name, bytes = 0) { Atomics.store(numbers, HOLDS, bytes / 1024); most(name) },
+    sent: put(2),
     async stop() { clearInterval(beat); await worker.terminate() },
   }
 }
 
 function watch({ shared, file, stillMs, memoryMax }) {
-  const { numbers, names } = partsOf(shared)
-  const nameAt = i => { const length = Atomics.load(numbers, 1 + i); return length ? Buffer.from(names[i].slice(0, length)).toString() : null }
+  const { numbers, texts } = partsOf(shared)
+  const textAt = i => { const length = Atomics.load(numbers, 1 + i); return length ? Buffer.from(texts[i].slice(0, length)).toString() : null }
+  // Before anybody was asked anything: what is above it came with the answers
+  const resting = process.memoryUsage.rss()
   let last = Atomics.load(numbers, 0), still = 0, at = performance.now()
   setInterval(() => {
     const now = performance.now(), beat = Atomics.load(numbers, 0), gap = now - at > GAP_MS
@@ -77,9 +82,10 @@ function watch({ shared, file, stillMs, memoryMax }) {
     last = beat
     const memory = process.memoryUsage.rss(), stands = still * TICK_MS >= stillMs
     if (!stands && memory <= memoryMax) return
-    const name = nameAt(stands ? 0 : 1)
+    const explained = Atomics.load(numbers, HOLDS) * 1024 * 2 > memory - resting
+    const name = stands || explained ? textAt(stands ? 0 : 1) : null
     const why = stands ? `stood still for ${stillMs / 1000} s ${name ? `in the turn of ${name}` : "in no sandbox's turn"}`
-      : `took ${Math.round(memory / 1024 / 1024)} MiB of memory, ${name ? `the most of it for ${name}` : 'not much of it for any sandbox'}`
+      : `took ${Math.round(memory / 1024 / 1024)} MiB of memory, ${name ? `the most of it for ${name}` : `and what it holds for any one sandbox does not explain that (most sent in the last 10 s, a hint and no verdict: ${textAt(2) ?? 'nobody much'})`}`
     let said = name ? ', which is not asked for a while' : ''
     try { if (name) blame(file, name) } catch (err) { said += ` (that could not be written down: ${err.message})` }
     // Not the console: its lines go by the thread that stands still

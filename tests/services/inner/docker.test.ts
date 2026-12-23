@@ -10,7 +10,8 @@ import tls from 'node:tls'
 import { createCarry, InnerError, PER_SANDBOX } from '../../../services/inner/carry'
 import * as inner from '../../../services/inner/docker'
 import { dropPool, setDial } from '../../../services/inner/docker'
-import { inTurn } from '../../../services/inner/gate'
+import { hold, inTurn } from '../../../services/inner/gate'
+import { largest } from '../../../services/inner/ledger'
 import { ANSWER_MAX, ERROR_MAX } from '../../../services/inner/limits'
 import { rotateDockerKeys } from '../../../services/executor/dockerKeys'
 import { forgetSandboxDir } from '../../../services/sandboxPaths'
@@ -69,6 +70,8 @@ async function docker(name: string, keys = A): Promise<FakeDocker> {
     if (p === '/containers/up/json') return void req.socket.end('HTTP/1.1 101 X\r\nConnection: Upgrade\r\nUpgrade: x\r\n\r\n')
     if (p === '/containers/ok/logs') return void res.write('first\n')
     if (p === '/containers/quiet/logs') return
+    if (p === '/containers/much/logs') return void res.write(Buffer.alloc(150_000, 'x'))
+    if (p === '/containers/shapes/json') return void res.end(`[${'{"a":0},'.repeat(100_000)}{}]`)
     if (p.startsWith('/containers/odd/')) { res.statusCode = 500; return void res.end(odd) }
     if (p === '/exec/x/json') return void req.socket.destroy()
     res.statusCode = 204; res.end()
@@ -208,6 +211,30 @@ describe("the reader's client of a sandbox's Docker", { timeout: 20_000 }, () =>
     await expect.poll(() => d.open.size).toBe(0)
     expect(sent).toBeLessThan(ANSWER_MAX + 16 * 1024 * 1024)
     await allFree('p9m-a')
+  })
+
+  it('an answer of too many small parts: "too long", before any of it is parsed', async () => {
+    await docker('p9m-a')
+    const parse = vi.spyOn(JSON, 'parse')
+    expect(await why(innerDocker('p9m-a').getContainer('shapes').inspect())).toBe('too long')
+    expect(parse.mock.calls.filter(([t]) => String(t).length > 10_000)).toEqual([])
+    parse.mockRestore()
+  })
+  it('what waits of a connection that is gone stays entered until it is given on or let go', async () => {
+    await docker('p9m-a')
+    const s = innerStream('p9m-a')
+    const logs = await Promise.all(Array.from({ length: 100 }, async () => {
+      const log = await s.getContainer('much').logs({ follow: true, stdout: true }) as unknown as Readable
+      log.on('error', () => {})
+      hold(log, true)
+      return log
+    }))
+    await expect.poll(() => largest()?.size ?? 0).toBeGreaterThan(100 * 128 * 1024)
+    for (const c of carrier.raw) c.destroy()
+    await expect.poll(() => carrier.raw.size).toBe(0)
+    expect(largest()?.size ?? 0).toBeGreaterThan(100 * 90 * 1024)
+    for (const log of logs) log.destroy()
+    await expect.poll(() => largest()).toBeNull()
   })
 
   it.each([['no body', ''], ['an empty message', '{"message":""}'], ['spaces', ' \n'], ['no text at all', '{"a":1}']])('an error without a text says so in plain words: %s', async (_what, body) => {

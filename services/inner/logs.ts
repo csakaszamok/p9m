@@ -6,6 +6,7 @@ import { InnerError } from './carry'
 import { innerDocker, innerStream } from './docker'
 import { hold, inTurn } from './gate'
 import { Held, uncounted, type Counts } from './ledger'
+import { cut, own } from './own'
 import { TooMany, type Asked } from './wire'
 
 /**
@@ -49,8 +50,9 @@ export function containersFrom(list: unknown, only?: string): LogContainer[] {
     if (typeof Id !== 'string' || !/^[0-9a-f]{64}$/.test(Id)) continue
     const first: unknown = Array.isArray(Names) ? Names[0] : undefined
     const service = (Labels && typeof Labels === 'object' ? Labels as Record<string, unknown> : {})['com.docker.compose.service']
-    const own = typeof first === 'string' ? first.slice(0, NAME_MAX + 1) : ''
-    const name = serviceOf({ Names: [own], Labels: typeof service === 'string' ? { 'com.docker.compose.service': service.slice(0, NAME_MAX) } : {} })
+    const own = typeof first === 'string' ? cut(first, NAME_MAX + 1) : ''
+    // It is kept for as long as the log is read
+    const name = serviceOf({ Names: [own], Labels: typeof service === 'string' ? { 'com.docker.compose.service': cut(service, NAME_MAX) } : {} })
     if (only === undefined || only === name || own === `/${only}`) found.set(Id, { id: Id, name })
   }
   return [...found.values()]
@@ -67,7 +69,7 @@ function listOf(asked: Asked): Promise<unknown> {
 }
 
 export function innerLogSource(asked: Asked, container?: string): LogSource {
-  const { modem } = innerStream(asked)
+  const { modem } = innerStream(asked, { paced: true })
   return {
     list: async () => containersFrom(await listOf(asked), container),
     // Not dockerode's logs(): without follow it reads the whole answer into memory first
@@ -81,8 +83,6 @@ export function innerLogSource(asked: Asked, container?: string): LogSource {
   }
 }
 
-/** A text of its own: one cut out of a longer one keeps all of that in memory */
-const own = (text: string): string => Buffer.from(text).toString()
 /** What an event takes: its text, two bytes for each character when one is not Latin, its time, and what an object and its strings have beside that */
 const sizeOf = (e: LogEvent): number => 'line' in e ? 300 + e.line.length * (/[^\x00-\xff]/.test(e.line) ? 2 : 1) : 300
 
@@ -112,6 +112,8 @@ export interface FollowOptions {
   now?: () => number
   /** A place for one more open log, and what gives it back; null: there is none */
   place?: () => (() => void) | null
+  /** Until there is room for what one more log brings at once */
+  room?: (signal: AbortSignal) => Promise<void>
   /** Runs work later, when it is this sandbox's turn */
   turn?: (work: () => void) => void
   lastMs?: number
@@ -189,6 +191,7 @@ export function followLogs(source: LogSource, emit: (e: LogEvent) => void, o: Fo
     k.open = true
     let s: Readable
     try {
+      await o.room?.(over.signal)
       s = await source.logs(id, { follow: o.follow, ...(k.lastT ? { since: sinceAfter(k.lastT) } : { tail: o.tail }) }, over.signal)
     } catch (err) {
       free()
@@ -418,7 +421,7 @@ export async function logsOf(asked: Asked, o: LogOptions, signal: AbortSignal, m
     }
     wake()
   }, {
-    tail: o.tail, follow: o.follow, place: () => streamPlace(asked), turn: work => inTurn(asked, work), counts: held,
+    tail: o.tail, follow: o.follow, place: () => streamPlace(asked), turn: work => inTurn(asked, work), counts: held, room: s => held.toOpen(s),
   })
   /** Nobody reads any more */
   const leave = () => {

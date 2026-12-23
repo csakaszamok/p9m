@@ -115,15 +115,43 @@ describe.skipIf(process.platform !== 'linux')('the watchdog', { timeout: 90_000 
     expect((await ask(r, 'p9m-bad')).line).toBeNull()
     expect(await r.end).toBe('SIGKILL')
     expect(readBlamed(r.blamed)).toEqual({})
-    expect(r.said()).toMatch(/took \d+ MiB of memory, not much of it for any sandbox\. It ends/)
+    expect(r.said()).toMatch(/took \d+ MiB of memory, and what it holds for any one sandbox does not explain that \(.*a hint and no verdict: .*\)\. It ends/)
   })
 
-  it('who holds the most of it is the one that is blamed; for standing still, the one whose turn it is', async () => {
-    const end = async (memoryMax: number, then: string) => {
+  it('after such an end the next question is answered within two seconds of its start again, nobody is refused, and the log has a hint', async () => {
+    const good = generateCertBundle('127.0.0.1', 'p9m-good'), long = `[${JSON.stringify({ Id: 'x'.repeat(1_900_000) })}]`
+    let eat = false
+    const bad = await fakeDocker(keys, (_req, res) => { res.end(eat ? '["EAT"]' : long) }), d = await fakeDocker(good, (_req, res) => { res.end('[]') })
+    closers.push(() => { bad.close(); d.close() })
+    const r = await start({ 'p9m-bad': bad.port, 'p9m-good': d.port })
+    for (let i = 0; i < 3; i++) expect((await ask(r, 'p9m-bad')).line).toEqual({ ok: true })
+    eat = true
+    await ask(r, 'p9m-bad')
+    expect(await r.end).toBe('SIGKILL')
+    expect(r.said()).toMatch(/a hint and no verdict: p9m-bad \d+ MiB\)/)
+    // Docker starts it a tenth of a second later; the web beside it stayed
+    const from = performance.now(), again = await readerProcess(dir), started = performance.now() - from
+    closers.push(() => { again.child.kill('SIGKILL'); return again.end })
+    const askGood = async (name: string, k: CertBundle) => {
+      const s = net.connect(again.ops)
+      s.write(`${JSON.stringify({ op: 'apps', args: {}, ...askedOf(name, k) })}\n`)
+      return text(s)
+    }
+    expect(await askGood('p9m-good', good)).toBe('{"ok":true}\n[]\0')
+    const after = performance.now() - from
+    console.log('listening again after ms:', Math.round(started), 'answered after:', Math.round(after))
+    // A busy machine starts it slower: what the web adds to that is this program's
+    expect(after - started).toBeLessThan(1_000)
+    eat = false
+    expect(await askGood('p9m-bad', keys)).toMatch(/^\{"ok":true\}/)
+  })
+
+  it('who holds the most of it is the one that is blamed, if that explains it; for standing still, the one whose turn it is', async () => {
+    const end = async (memoryMax: number, then: string, holds = 2 ** 40 / 1024) => {
       const file = path.join(dir, 'blamed.json')
       const script = `import { startWatchdog } from ${JSON.stringify(pathToFileURL(path.join(ROOT, 'services/inner/watchdog.mjs')).href)}
         const dog = startWatchdog({ file: ${JSON.stringify(file)}, stillMs: 1000, memoryMax: ${memoryMax} })
-        dog.most('p9m-most'); dog.turn('p9m-turn'); setTimeout(() => { ${then} }, 100); setTimeout(() => {}, 20000)`
+        dog.most('p9m-most', ${holds}); dog.sent('p9m-loud 90 MiB'); dog.turn('p9m-turn'); setTimeout(() => { ${then} }, 100); setTimeout(() => {}, 20000)`
       const child = spawn(process.execPath, ['--input-type=module', '-e', script], { stdio: 'ignore' })
       await new Promise(r => child.once('exit', r))
       const { [Object.keys(readBlamed(file))[0]]: b, ...others } = readBlamed(file)
@@ -132,6 +160,8 @@ describe.skipIf(process.platform !== 'linux')('the watchdog', { timeout: 90_000 
       return [child.signalCode, names, b?.count, others]
     }
     expect(await end(1024, '')).toEqual(['SIGKILL', ['p9m-most'], 1, {}])
+    // It holds much, and most of the memory went elsewhere: nobody is blamed for that
+    expect(await end(1024, 'globalThis.x = Buffer.alloc(200 * 1024 * 1024, 1)', 0)).toEqual(['SIGKILL', [], undefined, {}])
     expect(await end(2 ** 40, 'for (;;);')).toEqual(['SIGKILL', ['p9m-turn'], 1, {}])
   })
 

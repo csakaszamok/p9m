@@ -5,6 +5,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
+import v8 from 'node:v8'
+import vm from 'node:vm'
 import type { LogEvent } from '../../../services/innerTypes'
 import { checked, SYSTEM_OPS } from '../../../services/executor/checks'
 import { createSocketExecutor } from '../../../services/executor/client'
@@ -375,6 +377,14 @@ describe('what waits for the viewers', () => {
 const ODD: unknown[] = [undefined, null, 0, 7, -1.5, true, '', 'x', [], [null], [7], [[]], [{}], {}, { x: 1 }, { length: 2 }, { replace: 1 }]
 
 describe('containersFrom, what a sandbox lists', () => {
+  it('a name or a service cut out of a long text does not keep all of it', () => {
+    v8.setFlagsFromString('--expose-gc')
+    const gc = vm.runInNewContext('gc') as () => void, used = () => { gc(); return process.memoryUsage().heapUsed / 1024 / 1024 }
+    const long = (i: number) => `/${i}${'n'.repeat(1024 * 1024)}`, list = (i: number, service?: string) => JSON.parse(JSON.stringify([{ Id: i.toString(16).padStart(64, '0'), Names: [long(i)], Labels: service ? { 'com.docker.compose.service': long(i) } : {} }])) as unknown
+    const before = used(), kept = Array.from({ length: 50 }, (_, i) => containersFrom(list(i, i % 2 ? 'x' : undefined)))
+    expect(used() - before).toBeLessThan(10)
+    expect(kept.flat().map(c => c.name.length)).toEqual(Array(50).fill(255))
+  })
   const id = 'c'.repeat(64)
   it('any field of any type: containers with an id and a name, no error', () => {
     const list = [...ODD, ...['Names', 'Labels'].flatMap(f => ODD.map((o, i) => ({ Id: String(i % 10).repeat(64), Names: ['/n'], [f]: o }))),

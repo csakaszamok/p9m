@@ -2,7 +2,8 @@ import path from 'node:path'
 import { createCarry } from './carry'
 import { setDial } from './docker'
 import { watchTurns } from './gate'
-import { largest, watchMost } from './ledger'
+import { hint, largest, watchMost } from './ledger'
+import { tidy } from './memory'
 import { startReaderServer } from './server'
 import { blame, blamedUntil, forgive, readBlamed, startWatchdog } from './watchdog.mjs'
 
@@ -18,10 +19,10 @@ const CARRY = () => process.env.P9M_INNER_CARRY ?? '/run/p9m-inner-carry/carry.s
 
 export async function startReader(): Promise<{ close(): Promise<void> }> {
   const ops = OPS(), file = path.join(path.dirname(ops), 'blamed.json')
-  const blamed = readBlamed(file), dog = startWatchdog({ file, tick: () => { largest() } })
+  const blamed = readBlamed(file), dog = startWatchdog({ file, tick: () => { tidy(); largest(); dog.sent(hint()) } })
   let turnOf: string | null = null
   watchTurns(name => { turnOf = name; dog.turn(name) })
-  watchMost(name => { dog.most(name) })
+  watchMost((name, size) => { dog.most(name, size) })
   // An error nobody took is one of this program's; until it is mended the sandbox that brings it on ends the reader again and again
   process.on('uncaughtException', err => {
     console.error(`[inner] ${turnOf ? `in the turn of ${turnOf}: ` : ''}an error nobody took:`, err)

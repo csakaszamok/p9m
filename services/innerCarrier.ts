@@ -13,10 +13,12 @@ import { SANDBOX_NAME } from './sandboxPaths'
 const DOCKER_PORT = 2376
 const CONNECT_MS = 5_000
 /**
- * Between two tries to open the control connection: doubled each time, from the first to the last. Well under the 5 s a
- * dial waits for one (carry.ts), so that one asked right after its start is served
+ * Between two tries to open the control connection: doubled each time, from the first to the last. A reader that had to
+ * end is there again within two seconds, and is not to wait for this
  */
-const FIRST_MS = 100, LAST_MS = 2_000
+const FIRST_MS = 100, LAST_MS = 400
+/** Away for so long, it is said: not for a start a little before the reader's */
+const AWAY_MS = 3_000
 /** How long a connection stays when one side of it has ended */
 const HALF_CLOSED_MS = 30_000
 const LINE_MAX = 512
@@ -62,7 +64,7 @@ export function startInnerCarrier(o: { socketPath: string; connect?: (host: stri
   const over = new AbortController()
   setMaxListeners(0, over.signal)
   let timer: ReturnType<typeof setTimeout> | null = null
-  let wait = FIRST_MS
+  let wait = FIRST_MS, awayFrom = Date.now()
   let said = false
 
   /** Closed at the web's end; never an error nobody listens for */
@@ -128,9 +130,10 @@ export function startInnerCarrier(o: { socketPath: string; connect?: (host: stri
       }
     } catch (err) { why = err instanceof Error ? err.message : String(err) }
     if (over.signal.aborted) return
-    if (since !== null && Date.now() - since >= LAST_MS) wait = FIRST_MS
-    // Once for each time it is away, and not for a start a little before the reader's
-    if (wait >= LAST_MS && !said) { said = true; console.warn(`[inner] no connection to p9m-inner for the sandboxes' Docker (${why}): tried again every ${LAST_MS / 1000} s`) }
+    if (since !== null) awayFrom = Date.now()
+    if (since !== null && Date.now() - since >= AWAY_MS) wait = FIRST_MS
+    // Once for each time it is away
+    if (Date.now() - awayFrom >= AWAY_MS && !said) { said = true; console.warn(`[inner] no connection to p9m-inner for the sandboxes' Docker (${why}): tried again every ${LAST_MS / 1000} s`) }
     timer = setTimeout(() => void round(), wait)
     wait = Math.min(wait * 2, LAST_MS)
   }

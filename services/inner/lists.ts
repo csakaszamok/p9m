@@ -3,6 +3,7 @@ import { VOLUMES_DIR, volumeOf } from '../volumePath'
 import { InnerError } from './carry'
 import { innerDocker } from './docker'
 import { Held } from './ledger'
+import { cut as cutTo, own } from './own'
 import type { Asked } from './wire'
 
 /**
@@ -25,7 +26,7 @@ const none: Cut = () => {}
 const listOf = (v: unknown): unknown[] => Array.isArray(v) ? v : []
 const recordOf = (v: unknown): Fields => v && typeof v === 'object' ? v as Fields : {}
 /** Its end says that it was cut, and nothing of the long one is kept. What is no text: empty */
-const text = (v: unknown, max: number): string => typeof v !== 'string' ? '' : v.length <= max ? v : Buffer.from(`${v.slice(0, max - 1)}…`).toString()
+const text = (v: unknown, max: number): string => typeof v !== 'string' ? '' : v.length <= max ? v : own(`${v.slice(0, max - 1)}…`)
 const label = (labels: unknown, key: string): string | null => {
   const v = recordOf(labels)[`com.docker.compose.${key}`]
   return typeof v === 'string' ? text(v, NAME_MAX) : null
@@ -57,7 +58,7 @@ const byProject = (a: { project: string | null; name: string }, b: { project: st
 export function containerRows(containers: unknown[], cut: Cut = none): ContainerRow[] {
   notTooMany(containers, 'containers')
   const known = containers.flatMap(v => {
-    const c = recordOf(v), name = nameOf(c) || (typeof c.Id === 'string' ? c.Id.slice(0, 12) : '')
+    const c = recordOf(v), name = nameOf(c) || (typeof c.Id === 'string' ? cutTo(c.Id, 12) : '')
     return name ? [{ c, name }] : []
   })
   return firstOf(known, CONTAINERS_MAX, k => isRunning(k.c), () => cut('containers'))
@@ -177,7 +178,7 @@ export const volumesOf = (asked: Asked): Promise<Shown<VolumeRow>> => shared(`vo
   const { name } = asked, cut = new Set<string>(), left = (what: string) => { cut.add(what) }
   let tooMuch!: (err: Error) => void
   const ended = new Promise<never>((_, reject) => { tooMuch = reject })
-  const held = new Held(asked, () => tooMuch(new InnerError('full', name)))
+  const held = new Held(asked, () => tooMuch(new InnerError('full', name)), 'lists')
   // The one that is there first waits for the other, which may take its time: only what is shown of it is kept
   const kept = <T extends object>(rows: T[]): T[] => { held.count(sizeOf(rows)); return rows }
   const local = async (): Promise<Local[]> => {

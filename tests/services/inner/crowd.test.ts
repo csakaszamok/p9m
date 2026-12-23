@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
+import { text } from 'node:stream/consumers'
 import { pathToFileURL } from 'node:url'
 import { generateCertBundle, type CertBundle } from '../../../services/tls'
 import type { Orders } from '../../helpers/crowd'
@@ -31,20 +32,21 @@ describe.skipIf(process.platform !== 'linux')('a crowd of hostile sandboxes', { 
   let keys: CertBundle
   beforeAll(() => { keys = generateCertBundle('127.0.0.1', 'p9m-quiet', 2048, HOSTILE) }, 60_000)
 
-  async function start(names: string[], what: Orders['what']) {
+  async function start(names: string[], what: Orders['what'], honest?: string[]) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'crowd-'))
     closers.push(() => { fs.rmSync(dir, { recursive: true, force: true }) })
     const r = await readerProcess(dir)
     closers.push(() => { r.child.kill('SIGKILL'); return r.end })
+    /** What the ones beside it wrote */
+    const wrote = { dockers: '', web: '' }
     const beside = async (orders: Orders): Promise<Record<string, number>> => {
       const file = path.join(dir, `${orders.role}.json`)
       fs.writeFileSync(file, JSON.stringify(orders))
       const child = spawn(process.execPath, ['--no-warnings', '--experimental-transform-types', '--import', pathToFileURL(path.join(ROOT, 'tests/helpers/readerHooks.mjs')).href, path.join(ROOT, 'tests/helpers/crowd.ts'), file], { cwd: ROOT, stdio: ['ignore', 'pipe', 'inherit'] })
       closers.push(() => { child.kill('SIGKILL') })
-      let out = ''
-      child.stdout.on('data', c => { out += c })
-      await vi.waitFor(() => expect(out).toMatch(/^READY .*\n/m), 30_000)
-      return JSON.parse(/^READY (.*)$/m.exec(out)![1]) as Record<string, number>
+      child.stdout.on('data', c => { wrote[orders.role] += c })
+      await vi.waitFor(() => expect(wrote[orders.role]).toMatch(/^READY .*\n/m), 30_000)
+      return JSON.parse(/^READY (.*)$/m.exec(wrote[orders.role])![1]) as Record<string, number>
     }
     const line = `2026-10-02T09:00:01Z hello\n`
     const quiet = await fakeDocker(keys, (req, res) => {
@@ -53,7 +55,7 @@ describe.skipIf(process.platform !== 'linux')('a crowd of hostile sandboxes', { 
       res.end(JSON.stringify(Array.from({ length: req.url!.includes('all=') ? 100 : 3 }, (_, i) => ({ Id: i.toString(16).padStart(64, '0'), Names: [`/q${i}`], State: 'running', Labels: { a: 'x'.repeat(1000) } }))))
     })
     closers.push(() => quiet.close())
-    const orders: Orders = { role: 'dockers', what, keys, web: r.web, ports: {}, names }
+    const orders: Orders = { role: 'dockers', what, keys, web: r.web, ports: {}, names, honest }
     const ports = await beside(orders)
     await beside({ ...orders, role: 'web', ports: { ...ports, 'p9m-quiet': quiet.port } })
     const ask = (op: string, name: string, owner: string, args: object = {}) => {
@@ -62,7 +64,7 @@ describe.skipIf(process.platform !== 'linux')('a crowd of hostile sandboxes', { 
       s.write(`${JSON.stringify({ op, args, ...askedOf(name, keys, owner) })}\n`)
       return s
     }
-    return { r, ask }
+    return { r, ask, wrote }
   }
 
   /** Until it says so, or its end; in ms */
@@ -77,8 +79,10 @@ describe.skipIf(process.platform !== 'linux')('a crowd of hostile sandboxes', { 
 
   const ONE = () => 'eve@x.test', THREE = (i: number) => `eve${i % 3}@x.test`
   const CASES: Array<[Orders['what'], number, string, (i: number) => string]> = process.env.CROWD_S
-    ? (['lines', 'lists', 'all'] as const).flatMap(what => [3, 10].flatMap(n => [[what, n, 'one owner', ONE], [what, n, 'three owners', THREE]] as Array<[typeof what, number, string, (i: number) => string]>))
-    : [['lines', 3, 'three owners', THREE], ['lists', 10, 'one owner', ONE], ['all', 10, 'three owners', THREE]]
+    ? (['lines', 'lists', 'all', 'json', 'names'] as const).flatMap(what => [3, 10].flatMap(n => [[what, n, 'one owner', ONE], [what, n, 'three owners', THREE]] as Array<[typeof what, number, string, (i: number) => string]>))
+    : [['lines', 3, 'three owners', THREE], ['lists', 10, 'one owner', ONE], ['all', 10, 'three owners', THREE], ['json', 10, 'three owners', THREE]]
+  /** What is asked of a hostile one all the time, beside its logs */
+  const ASKED: Partial<Record<Orders['what'], string[]>> = { lists: ['containers', 'volumes', 'apps', 'apps'], all: ['containers', 'volumes', 'apps', 'apps'], json: ['containers', 'volumes', 'apps'] }
   it.each(CASES)('%s, from %i sandboxes of %s: the reader lives, and a quiet sandbox gets its list, its log and its echo', async (what, n, whose, ownerOf) => {
     const names = HOSTILE.slice(0, n), { r, ask } = await start(names, what)
     let over = false
@@ -94,8 +98,8 @@ describe.skipIf(process.platform !== 'linux')('a crowd of hostile sandboxes', { 
     }
     for (const [i, name] of names.entries()) {
       const owner = ownerOf(i)
-      if (what !== 'lists') for (let v = 0; v < 5; v++) void again('logs', name, owner, () => ({ tail: 1000, follow: true }))
-      if (what !== 'lines') for (const op of ['containers', 'volumes', 'apps', 'apps']) void again(op, name, owner)
+      if (what !== 'lists' && what !== 'json') for (let v = 0; v < 5; v++) void again('logs', name, owner, () => ({ tail: 1000, follow: true }))
+      for (const op of ASKED[what] ?? []) void again(op, name, owner)
       if (what === 'all') void again('shell', name, owner, () => ({ id: crypto.randomUUID(), container: 'c1', cols: 80, rows: 24 }))
     }
     let most = 0
@@ -128,4 +132,51 @@ describe.skipIf(process.platform !== 'linux')('a crowd of hostile sandboxes', { 
     expect(said.echo.middle).toBeLessThan(500 * SLACK)
     expect(Math.max(...took.list, ...took.line, ...took.echo)).toBeLessThan(15_000)
   })
+
+  // What one user with many containers looks at: no share is a reason to end any of it
+  it.each(process.env.CROWD_S ? [[10, 100, 0], [3, 1000, 0], [3, 100, 6]] : [[3, 1000, 0]])('one owner, %i sandboxes of 100 containers, a viewer each with %i lines of the past, beside %i hostile ones: nothing of theirs ends, no list is refused', async (n, tail, beside) => {
+    const names = HOSTILE.slice(0, n), hostile = HOSTILE.slice(n, n + beside), { r, ask, wrote } = await start([...names, ...hostile], 'lines', names)
+    let most = 0, over = false
+    const watch = setInterval(() => { try { most = Math.max(most, r.memory()) } catch { /* it ended */ } }, 50)
+    closers.push(() => { over = true; clearInterval(watch) })
+    for (const [i, name] of hostile.entries()) for (let v = 0; v < 5; v++) void (async () => {
+      while (!over) {
+        const s = ask('logs', name, `mal${i % 3}@x.test`, { tail: 1000, follow: true })
+        s.resume()
+        await new Promise(done => s.once('close', done))
+        await wait(50)
+      }
+    })()
+    const ended: string[] = [], lines: Record<string, number> = {}
+    let lists = 0
+    for (const name of names) {
+      const s = ask('logs', name, ONE(), { tail, follow: true })
+      closers.push(() => s.destroy())
+      lines[name] = 0
+      let last = ''
+      s.on('data', (c: Buffer) => { last = String(c).slice(-300); for (let at = c.indexOf(10); at >= 0; at = c.indexOf(10, at + 1)) lines[name]++ })
+      s.once('close', () => { if (!over) ended.push(`logs ${name}: ${last}`) })
+      void (async () => {
+        while (!over) {
+          for (const op of ['containers', 'volumes', 'apps']) {
+            const said = await text(ask(op, name, ONE())).catch(() => 'broke')
+            if (over) return
+            lists++
+            if (!said.startsWith('{"ok":true}')) ended.push(`${op} ${name}: ${said.slice(0, 100)}`)
+          }
+          await wait(500)
+        }
+      })()
+    }
+    // Three hundred logs are open for an owner (logs.ts), each with its past
+    const all = () => Object.values(lines).reduce((a, b) => a + b), from = Date.now()
+    await wait(Math.max(SECONDS, 15) * 1000)
+    while (all() <= 300 * tail && !ended.length && Date.now() - from < 120_000) await wait(100)
+    const cut = wrote.dockers.split('CUT').length - 1
+    over = true
+    console.log('HONEST', n, tail, beside, 'after s', Math.round((Date.now() - from) / 1000), 'memory', Math.round(most), 'lists', lists, 'lines', JSON.stringify(Object.values(lines)), 'cut', cut, 'ended', ended.length, ended.slice(0, 3).join(' | '), r.child.signalCode ?? 'lives')
+    expect([r.child.exitCode, r.child.signalCode, fs.existsSync(r.blamed)]).toEqual([null, null, false])
+    expect([ended, cut]).toEqual([[], 0])
+    expect(all()).toBeGreaterThan(300 * tail)
+  }, 200_000)
 })

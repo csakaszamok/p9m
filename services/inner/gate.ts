@@ -14,8 +14,8 @@ const TIMES = 3, OWNER_TIMES = 1, WAIT_MAX_MS = 60_000
 /** How far a sandbox may be behind with that before it waits: an ordinary list costs less, and is read without a pause */
 const AHEAD_MS = 30
 
-/** One sandbox's pieces of work, in their order; until: when it has paid for those before */
-interface Line { work: Array<() => void>; until: number }
+/** One sandbox's pieces of work, in their order; soon: before those, what somebody waits for (a list, a terminal), or it would stand behind a hundred logs; until: when it has paid for those before */
+interface Line { soon: Array<() => void>; work: Array<() => void>; until: number }
 /** The one that had its turn last is the last of them; until: when they have paid together */
 interface Owner { lines: Map<string, Line>; until: number }
 /** The same */
@@ -27,14 +27,14 @@ let tell: (name: string | null) => void = () => {}
 /** Who is told whose turn it is, null after it (the watchdog) */
 export function watchTurns(f: (name: string | null) => void): void { tell = f }
 
-/** Runs work when it is the sandbox's turn. It may throw: that is said, and ends nothing */
-export function inTurn(who: Who, work: () => void): void {
+/** Runs work when it is the sandbox's turn. It may throw: that is said, and ends nothing. soon: before what else waits of the same sandbox */
+export function inTurn(who: Who, work: () => void, soon = false): void {
   const key = ownerKey(who)
   let owner = owners.get(key)
   if (!owner) owners.set(key, owner = { lines: new Map(), until: 0 })
   let line = owner.lines.get(who.name)
-  if (!line) owner.lines.set(who.name, line = { work: [], until: 0 })
-  line.work.push(work)
+  if (!line) owner.lines.set(who.name, line = { soon: [], work: [], until: 0 })
+  line[soon ? 'soon' : 'work'].push(work)
   if (running) return
   clearTimeout(timer)
   running = true
@@ -62,7 +62,7 @@ function turn(): void {
     let least: [string, Line] | null = null
     for (const [name, line] of owner.lines) {
       const wait = Math.max(owed(owner.until), owed(line.until)) - AHEAD_MS
-      if (!line.work.length) { if (wait <= 0) owner.lines.delete(name); continue }
+      if (!line.work.length && !line.soon.length) { if (wait <= 0) owner.lines.delete(name); continue }
       if (wait > 0) { soonest = Math.min(soonest, wait); continue }
       if (!least || owed(line.until) < owed(least[1].until)) least = [name, line]
     }
@@ -81,7 +81,7 @@ function turn(): void {
   owners.set(key, owner)
   now = { owner, line, from: at, cpu: process.cpuUsage() }
   tell(name)
-  try { line.work.shift()!() } catch (err) { console.error(`[inner] ${name}: a piece of its answer could not be read:`, err) }
+  try { (line.soon.shift() ?? line.work.shift())!() } catch (err) { console.error(`[inner] ${name}: a piece of its answer could not be read:`, err) }
 }
 
 function paid(): void {
@@ -97,6 +97,9 @@ function paid(): void {
   next()
 }
 
+/** soon: as inTurn's. under: the one inner reads from, when that is gated too */
+interface GateOptions { soon?: boolean; under?: Gated }
+
 /** `inner`'s bytes at the gate's pace. What an http client asks of a socket is here too */
 export class Gated extends Duplex {
   private wanted = false
@@ -104,6 +107,7 @@ export class Gated extends Duplex {
   private held = false
   private over = false
   private stopped = false
+  private shut = false
   /** inner ended or broke: nothing is added to what waits */
   private last: { ended: boolean; err?: Error } | null = null
   private quiet: ReturnType<typeof setTimeout> | undefined
@@ -112,15 +116,14 @@ export class Gated extends Duplex {
   /** http's agent looks at it */
   timeout = 0
 
-  /** beyond: what inner itself still reads after it was told to wait; entered while it does */
-  constructor(private readonly who: Who, private readonly inner: Duplex, private readonly counts: Counts, private readonly beyond: number) {
+  constructor(private readonly who: Who, private readonly inner: Duplex, private readonly counts: Counts, private readonly beyond: number, private readonly o: GateOptions) {
     // What is made of its bytes further on has the same limit (an http answer takes it from here)
     super({ allowHalfOpen: false, readableHighWaterMark: SLICE })
     this.came = counts.flat()
     inner.on('data', (c: Buffer) => {
       if (this.destroyed || this.last) return
       this.came.add(c)
-      if (this.came.length >= SLICE) this.waiting(true)
+      if (this.came.length >= SLICE || this.shut) this.waiting(true)
       this.heard()
       this.ask()
     })
@@ -131,7 +134,7 @@ export class Gated extends Duplex {
 
   /** Whether inner is to wait until there is room here */
   private waiting(on: boolean): void {
-    if (on !== this.stopped) { this.stopped = on; this.counts.count(on ? this.beyond : -this.beyond) }
+    if (on !== this.stopped) { this.stopped = on; this.counts.count(on ? this.beyond : -this.beyond, true) }
     if (on) this.inner.pause(); else this.inner.resume()
   }
 
@@ -152,11 +155,17 @@ export class Gated extends Duplex {
   }
 
   /** Whether it has something that waits for a turn: what is late then is not the sandbox's doing */
-  get waits(): boolean { return this.queued || this.held || this.came.length > 0 || owes(this.who) }
+  get waits(): boolean { return this.queued || this.held || this.came.length > 0 || !!this.o.under?.waits || owes(this.who) }
 
   /** Nothing more is read while it is held: whoever its bytes are for is behind */
   hold(on: boolean): void {
     this.held = on
+    if (!on) this.ask()
+  }
+
+  /** Nothing more is taken from inner, while what is here still goes on */
+  stop(on: boolean): void {
+    this.shut = on
     if (!on) this.ask()
   }
 
@@ -166,19 +175,19 @@ export class Gated extends Duplex {
     if (this.queued || this.over || this.destroyed) return
     if (!this.came.length && this.last) return this.finish()
     if (!this.wanted || this.held) return
-    if (!this.came.length) { if (this.inner.isPaused()) this.waiting(false); return }
+    if (!this.came.length) { if (this.inner.isPaused() && !this.shut) this.waiting(false); return }
     this.queued = true
     inTurn(this.who, () => {
       this.queued = false
       if (this.held || this.destroyed) return
       const slice = this.came.take(SLICE)
-      if (this.came.length < SLICE && !this.last) this.waiting(false)
+      if (this.came.length < SLICE && !this.last && !this.shut) this.waiting(false)
       this.wanted = false
       this.heard()
       // Whoever reads this does so here and now, within the turn
       this.push(slice)
       this.ask()
-    })
+    }, this.o.soon)
   }
 
   override _write(chunk: Buffer, encoding: BufferEncoding, done: (err?: Error | null) => void): void {
@@ -221,8 +230,8 @@ export class Gated extends Duplex {
   }
 }
 
-/** Bytes of a sandbox's Docker come in only here, in slices, each sandbox in its turn; it pays for what they cost. counts: where what waits here is entered (ledger.ts), and beyond, what the socket still reads after it was told to wait */
-export const gated = (who: Who, socket: Duplex, counts: Counts = uncounted, beyond = 0): Gated => new Gated(who, socket, counts, beyond)
+/** Bytes of a sandbox's Docker come in only here, in slices, each sandbox in its turn; it pays for what they cost. counts: where what waits here is entered (ledger.ts), and beyond, what the socket itself still reads after it was told to wait: entered while it does */
+export const gated = (who: Who, socket: Duplex, counts: Counts = uncounted, beyond = 0, o: GateOptions = {}): Gated => new Gated(who, socket, counts, beyond, o)
 
 /** Stops or goes on with what an answer is read from */
 export function hold(answer: Readable, on: boolean): void {

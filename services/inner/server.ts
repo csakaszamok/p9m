@@ -4,7 +4,7 @@ import net from 'node:net'
 import type { Duplex } from 'node:stream'
 import { InnerError, type Carry } from './carry'
 import { dropPool } from './docker'
-import { Held } from './ledger'
+import { Held, type Kind } from './ledger'
 import type { ShellArgs } from './shell'
 import { END, lineOf, type FirstLine, type InnerOp, type Question } from './wire'
 
@@ -76,9 +76,9 @@ export async function startReaderServer(o: ReaderOptions): Promise<{ close(): Pr
   const sockets = new Set<Duplex>()
   /** What goes on for a sandbox until its viewer leaves */
   const streams = new Map<string, Set<AbortController>>()
-  /** For what is written to it. apart: an answer about the apps (ledger.ts) */
-  const holds = (q: Question, s: net.Socket, apart = false): Held => {
-    const held = new Held(q, () => { s.destroy() }, apart)
+  /** For what is written to it */
+  const holds = (q: Question, s: net.Socket, kind: Kind): Held => {
+    const held = new Held(q, () => { s.destroy() }, kind)
     s.once('close', () => held.close())
     if (s.destroyed) held.close()
     return held
@@ -90,7 +90,7 @@ export async function startReaderServer(o: ReaderOptions): Promise<{ close(): Pr
       const json = Buffer.from(`${JSON.stringify(await rows)}${String.fromCharCode(END)}`)
       line({ ok: true })
       // What is asked for by name alone has no owner here, and is a number
-      if (q.keys) holds(q, s, q.op === 'apps').count(json.length)
+      if (q.keys) holds(q, s, q.op === 'apps' ? 'apps' : 'lists').count(json.length)
       s.end(json)
     }
     if (q.op === 'drop') {
@@ -125,7 +125,7 @@ export async function startReaderServer(o: ReaderOptions): Promise<{ close(): Pr
         stream()
         const events = await (await import('./logs')).logsOf(q, q.args as never, gone.signal)
         line({ ok: true })
-        const held = holds(q, s)
+        const held = holds(q, s, 'flows')
         for await (const e of events) if (!await write(s, held, Buffer.from(`${JSON.stringify(e)}\n`))) return
         s.end(Buffer.of(END))
       },
