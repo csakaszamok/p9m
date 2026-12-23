@@ -1,0 +1,85 @@
+name: Measure create
+# ONLY ON BRANCH measure/create-3s, never merged: where the time of a create goes (measure/), read-only
+on:
+  push:
+    branches: [measure/create-3s]
+concurrency:
+  group: measure-create
+  cancel-in-progress: true
+env:
+  HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_TOKEN != '' }}
+  SYSBOX_VERSION: 0.7.2
+  SYSBOX_SHA256: 50cde0e1124c2f028792ca66ab6b3949730ec38768dca1ef93d669802275ddd9
+  P9M_TOKEN: abc123
+permissions:
+  contents: read
+jobs:
+  measure:
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [image, sysbox, sysbox-vm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/docker-mirror
+      - name: Log in to Docker Hub
+        if: env.HAS_DOCKERHUB == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Install sysbox
+        run: |
+          deb="sysbox-ce_${SYSBOX_VERSION}.linux_amd64.deb"
+          wget -q "https://github.com/nestybox/sysbox/releases/download/v${SYSBOX_VERSION}/$deb"
+          echo "$SYSBOX_SHA256  $deb" | sha256sum -c -
+          docker rm -f $(docker ps -aq) 2>/dev/null || true
+          sudo apt-get update -q
+          if ! sudo apt-get install -y -q jq "./$deb"; then
+            sudo systemctl reset-failed docker containerd || true
+            sleep 10
+            sudo systemctl start containerd docker || true
+            sudo dpkg --configure -a
+          fi
+          up() { systemctl is-active -q sysbox-fs && systemctl is-active -q sysbox-mgr; }
+          for _ in 1 2; do
+            up && break
+            sudo systemctl reset-failed sysbox-fs sysbox-mgr sysbox || true
+            sudo systemctl restart sysbox-fs sysbox-mgr || true
+            sudo systemctl start sysbox || true
+          done
+          up
+      - name: Start the stack
+        if: matrix.part != 'image'
+        run: |
+          image=$(sed -n "s/^export const EGRESS_IMAGE = '\(.*\)'$/\1/p" services/egress/image.ts)
+          docker build -q -t "$image" images/egress
+          cat > .env <<EOF
+          ADMIN_TOKEN=$P9M_TOKEN
+          DEFAULT_RUNTIME=${{ matrix.part }}
+          ALLOWED_RUNTIMES=${{ matrix.part }}
+          HOST_ADDRESS=localhost
+          SESSION_SECRET=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+          ADMIN_PASSWORD=$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')
+          APPS_ACCESS_DEFAULT=public
+          COMPOSE_FILE=docker-compose.yml:docker-compose.dev.yml:tests/compose/hostname-not-id.yml:tests/compose/loopback-443.yml
+          EOF
+          docker compose build -q
+          docker compose up -d --wait || { sleep 10; docker compose down; docker compose up -d --wait; }
+      - name: Measure
+        run: |
+          . measure/parts.sh ${{ matrix.part }}
+          sudo -E timeout 2700 python3 -u measure/$SCRIPT.py 2>&1 | tail -c 60000
+          exit ${PIPESTATUS[0]}
+      - { name: Results 1, if: always(), run: python3 measure/say.py 0 }
+      - { name: Results 2, if: always(), run: python3 measure/say.py 1 }
+      - { name: Results 3, if: always(), run: python3 measure/say.py 2 }
+      - { name: Results 4, if: always(), run: python3 measure/say.py 3 }
+      - { name: Results 5, if: always(), run: python3 measure/say.py 4 }
+      - name: What went wrong
+        if: failure()
+        run: |
+          x=$(docker compose logs --no-color --tail 25 p9m p9m-executor docker-filter 2>&1 | cut -c1-300 | tail -c 3000 || true); x=${x//'%'/'%25'}; echo "::error::${x//$'\n'/'%0A'}"
