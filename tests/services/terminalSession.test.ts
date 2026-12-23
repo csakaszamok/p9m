@@ -77,7 +77,7 @@ describe('runTerminal', () => {
     s.out.destroy()
     await new Promise(r => setTimeout(r, 5))
     const keepAlive = vi.fn(async () => {})
-    await runTerminal(ws, 'p9m-a1', { state: async () => ({ status: 'running' }), wake: async () => {}, openShell: async () => s.shell, keepAlive, keepAliveMs: 10, wakeTimeoutMs: 1000, pollMs: 10 })
+    await runTerminal(ws, 'p9m-a1', { openContainerShell: vi.fn(), state: async () => ({ status: 'running' }), wake: async () => {}, openShell: async () => s.shell, keepAlive, keepAliveMs: 10, wakeTimeoutMs: 1000, pollMs: 10 })
     expect(ws.sent).toEqual([{ type: 'error', text: expect.stringContaining('ended') }])
     expect(ws.closed).toBe(true)
     await new Promise(r => setTimeout(r, 40))
