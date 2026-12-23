@@ -1,4 +1,4 @@
-import { exec } from 'node:child_process'
+import { exec, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -13,8 +13,18 @@ import { notMadeAgain, assertMadeAgain } from './executor/notMadeAgain'
 
 const execAsync = promisify(exec)
 
-async function run(cmd: string): Promise<void> {
-  const { stderr } = await execAsync(cmd)
+/** For what a user waits for, whose first start may pull big images. Never none: a Docker that hangs would keep whatever waits for it, for good */
+const LONGEST_MS = 60 * 60_000
+
+async function within(cmd: string, ms: number): Promise<{ stdout: string; stderr: string }> {
+  try { return await execAsync(cmd, { timeout: ms }) } catch (err) {
+    if ((err as { killed?: boolean }).killed) throw new Error(`${cmd} did not end within ${ms >= 60_000 ? `${Math.round(ms / 60_000)} minutes` : `${ms} ms`}: Docker may hang`)
+    throw err
+  }
+}
+
+async function run(cmd: string, ms = LONGEST_MS): Promise<void> {
+  const { stderr } = await within(cmd, ms)
   if (stderr) process.stderr.write(stderr)
 }
 
@@ -60,13 +70,26 @@ export interface ComposeShell {
   out(cmd: string): Promise<string>
 }
 
-const shell: ComposeShell = {
-  run,
+/** Each command of it ends within this time, or fails */
+export const shellWithin = (ms: number): ComposeShell => ({
+  run: cmd => run(cmd, ms),
   async out(cmd) {
-    const { stdout, stderr } = await execAsync(cmd)
+    const { stdout, stderr } = await within(cmd, ms)
     if (stderr) process.stderr.write(stderr)
     return stdout
   },
+})
+const shell = shellWithin(LONGEST_MS)
+
+/** What compose makes of this text as the file of that folder: every default and variable filled in. Nothing is asked of Docker */
+export async function composeConfig(text: string, dir: string): Promise<unknown> {
+  const work = promisify(execFile)('docker', ['compose', '--project-directory', dir, '-f', '-', 'config', '--format', 'json'], { timeout: 60_000, maxBuffer: 16 * 1024 * 1024 })
+  work.child.stdin?.on('error', () => {}) // it ended before it read all: its exit says why
+  work.child.stdin?.end(text)
+  try { return JSON.parse((await work).stdout) } catch (err) {
+    const said = (err as { stderr?: string }).stderr?.trim().split('\n').pop()
+    throw new Error(`docker compose cannot read its docker-compose.yml: ${said || (err instanceof Error ? err.message : err)}`)
+  }
 }
 
 /**
@@ -163,8 +186,8 @@ export async function composeUpService(composePath: string, service: string, sta
 }
 
 /** (Re)creates the services whose config changed without starting them. */
-export function composeCreate(composePath: string): Promise<void> {
-  return startUnlessHeld(composePath, () => run(`docker compose -f "${composePath}" up --no-start`))
+export function composeCreate(composePath: string, exec: (cmd: string) => Promise<void> = run): Promise<void> {
+  return startUnlessHeld(composePath, () => exec(`docker compose -f "${composePath}" up --no-start`))
 }
 
 /** heldSince: for the hold of that time, which may be over once the starts under way have ended: then not at all. */
@@ -209,9 +232,9 @@ async function startOrRecreate(composePath: string, exec: (cmd: string) => Promi
 }
 
 /** orphans: also the project's containers that the file no longer names (a service taken out of it, the egress gateway). */
-export async function composeDown(composePath: string, { orphans = false } = {}): Promise<void> {
+export async function composeDown(composePath: string, { orphans = false, limitMs = LONGEST_MS } = {}): Promise<void> {
   await startsBeforeHold(composePath)
-  return run(`docker compose -f "${composePath}" down${orphans ? ' --remove-orphans' : ''}`)
+  return run(`docker compose -f "${composePath}" down${orphans ? ' --remove-orphans' : ''}`, limitMs)
 }
 
 /** A command run in a sandbox container (docker exec, no TTY): execRun in services/docker. */

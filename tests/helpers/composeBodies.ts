@@ -100,6 +100,32 @@ export function createBodies(compose: string, project: string, dir = `/opt/sandb
   }))
 }
 
+/**
+ * What `docker compose config --format json` says of such a file, as far as services/composeBodies.ts reads it (held to
+ * the recorded outputs by its test): everything in the long form, each $ as $$.
+ */
+export function configOf(compose: string, project: string): Obj {
+  const doc = yaml.load(compose, { schema: yaml.CORE_SCHEMA }) as { services: Record<string, Obj>; volumes?: Obj; networks?: Obj }
+  const escaped = (list: string[] | null) => list?.map(w => w.replace(/\$(?!\$)/g, '$$$$')) ?? null
+  // A text's $$ is one already; words() leaves it
+  const split = (v: unknown) => (typeof v === 'string' ? escaped(words(v.replace(/\$\$/g, '$'))) : v ?? null)
+  const named = (all: unknown) => Object.fromEntries(Object.entries(mapOf(all)).map(([key, v]) => { const x = mapOf(v); return [key, { name: x.external ? key : `${project}_${key}`, ...x }] }))
+  return {
+    name: (doc as Obj).name ?? project, volumes: named(doc.volumes), networks: { default: { name: `${project}_default` }, ...named(doc.networks) },
+    services: Object.fromEntries(Object.entries(doc.services).map(([service, s]) => [service, {
+      ...s, command: split(s.command), entrypoint: split(s.entrypoint),
+      labels: labels(s.labels),
+      ...(s.environment ? { environment: Array.isArray(s.environment) ? Object.fromEntries(s.environment.map(e => { const [k, ...v] = String(e).split('='); return [k, v.join('=')] })) : s.environment } : {}),
+      networks: Array.isArray(s.networks) ? Object.fromEntries(s.networks.map(n => [String(n), null])) : s.networks ?? { default: null },
+      ...(s.volumes ? { volumes: (s.volumes as unknown[]).map(v => {
+        if (typeof v !== 'string') return v
+        const [source, target, mode] = v.split(':'), isBind = /^[/.~]/.test(source)
+        return { type: isBind ? 'bind' : 'volume', source, target, ...(mode === 'ro' ? { read_only: true } : {}), ...(isBind ? { bind: { create_host_path: true } } : { volume: {} }) }
+      }) } : {}),
+    }])),
+  }
+}
+
 /** A sandbox's file with host folders as 0.25 wrote them: binds, and the label */
 export function withOldMounts(compose: string, mounts: { host: string; target: string; readonly: boolean }[]): string {
   const doc = yaml.load(compose) as { services: { sandbox: { volumes?: unknown[]; labels?: Record<string, string> } } }, sb = doc.services.sandbox

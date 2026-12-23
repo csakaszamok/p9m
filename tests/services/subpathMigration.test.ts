@@ -3,6 +3,10 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import yaml from 'js-yaml'
+import { asked } from '../../services/composeBodies'
+import { checkCreate, Refused, type Host } from '../../services/dockerFilter/p9mRules'
+import { configOf } from '../helpers/composeBodies'
+import { fakeHost } from '../helpers/filterHost'
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-subpaths-'))
 const sandboxes = path.join(root, 'sandboxes'), HOST = '/srv/p9m/opt/sandboxes'
@@ -31,9 +35,19 @@ function containersOf(file: string, state: string): C[] {
     }),
   }))
 }
-const make = (file: string, state: string) => {
+/** What docker-filter knows of that host, for the look before the take-down and for each create */
+const filterHost = (over: Partial<Host> = {}): Host => {
+  const base = fakeHost(), mine = (n: string) => ({ 'com.docker.compose.project': /^p9m-[a-z]+/.exec(n)?.[0] ?? '' })
+  return fakeHost({
+    isSandboxProject: async p => /^p9m-[a-z]+$/.test(p), mountRoots: (process.env.HOST_MOUNT_ROOTS ?? '').split(',').filter(Boolean), sandboxesDir: sandboxes, ownFolders: async () => [{ path: '/srv/p9m', what: "Purgatorium's own folder" }],
+    volume: async n => (/^p9m-[a-z]+_/.test(n) && !host.overlays.some(v => v.Name === n) ? { labels: mine(n) } : null),
+    network: async n => (/^p9m-[a-z]+_/.test(n) ? { id: n, name: n, labels: mine(n) } : base.network(n)), ...over,
+  })
+}
+const filterSays = vi.hoisted(() => ({ refuse: null as null | ((body: unknown) => void) }))
+const make = async (file: string, state: string) => {
   const name = nameOf(file), list = containersOf(file, state)
-  if (list.some(c => c.mounts.some(m => m.Type === 'bind'))) throw new Error('refused by docker-filter (rule: a path of the host)')
+  if (process.env.DOCKER_RULES !== 'off') for (const { body } of asked(configOf(fs.readFileSync(file, 'utf8'), name), name, path.dirname(file)).containers) { await checkCreate(body, filterHost()); filterSays.refuse?.(body) }
   const holders = [...made].filter(([, l]) => l.some(c => c.mounts.some(m => m.Name === 'p9m_sandboxes')))
   if (host.device !== HOST) { if (holders.length) throw new Error('refused by docker-filter (rule: points elsewhere)'); host.device = HOST }
   made.set(name, list)
@@ -41,8 +55,9 @@ const make = (file: string, state: string) => {
 const step = (what: string, file: string) => { host.steps.push(`${what} ${nameOf(file)}`); host.fail.get(`${what} ${nameOf(file)}`)?.() }
 vi.mock('../../services/compose', () => ({
   startUnderWay: () => false,
-  composeUp: vi.fn(async (f: string) => { step('up', f); make(f, 'running') }),
-  composeCreate: vi.fn(async (f: string) => { step('create', f); make(f, 'created') }),
+  composeUp: vi.fn(async (f: string) => { step('up', f); await make(f, 'running') }),
+  composeConfig: async (text: string, dir: string) => configOf(text, path.basename(dir)), shellWithin: () => ({}),
+  composeCreate: vi.fn(async (f: string) => { step('create', f); await make(f, 'created') }),
   composeStart: vi.fn(async (f: string) => { step('start', f); for (const c of made.get(nameOf(f)) ?? []) c.state = 'running' }),
   composeStop: vi.fn(async (f: string) => { step('stop', f); for (const c of made.get(nameOf(f)) ?? []) c.state = 'exited' }),
   composeDown: vi.fn(async (f: string) => { step('down', f); made.delete(nameOf(f)) }),
@@ -50,21 +65,23 @@ vi.mock('../../services/compose', () => ({
 }))
 vi.mock('../../services/docker', async orig => ({
   ...(await orig<object>()),
-  projectContainers: async (name: string) => made.get(name) ?? [],
+  projectContainers: async (name: string) => structuredClone(made.get(name) ?? []),
   containersByProject: async () => new Map(made),
   resolveHostSandboxesDir: async () => HOST,
   containerEnv: async () => null, getSandboxState: async () => null,
   listManagedContainers: async () => [...made].map(([name, l]) => ({ name, owner: 'admin', status: l[0].state })),
 }))
-vi.mock('../../services/dockerClient', () => ({ dockerode: () => ({
+vi.mock('../../services/dockerFilter/p9mHost', async orig => ({ ...(await orig<object>()), dockerHost: () => filterHost() }))
+vi.mock('../../services/dockerClient', () => ({ dockerSocketPath: () => '', dockerode: () => ({
   getVolume: (name: string) => ({ inspect: async () => ({ Options: { device: host.device } }), remove: async () => { host.steps.push(`volume rm ${name}`) } }),
-  getImage: () => ({ inspect: async () => ({}) }),
+  getImage: () => ({ inspect: async () => { await pull.work(); return {} } }),
   listVolumes: async () => ({ Volumes: host.overlays }),
 }) }))
 vi.mock('../../services/executor/ownFolders', async orig => {
   const real = await orig<typeof import('../../services/executor/ownFolders')>()
   return { ...real, stackOfFiles: async () => 'p9m', ownFolders: async () => [{ path: '/srv/p9m', what: "Purgatorium's own folder" }] }
 })
+const pull = vi.hoisted(() => ({ work: async () => {} }))
 const look = vi.hoisted(() => ({ below: [] as string[], error: '' }))
 vi.mock('../../services/executor/hostFolders', async orig => {
   const real = await orig<typeof import('../../services/executor/hostFolders')>()
@@ -77,16 +94,18 @@ vi.mock('../../services/executor/egressFiles', async orig => ({ ...(await orig<o
 vi.mock('../../services/executor/systemBase', async orig => ({ ...(await orig<object>()), ensurePinnedBase: vi.fn(async () => {}) }))
 vi.mock('../../services/sleepPrune', async orig => ({ ...(await orig<object>()), keepLastPrune: vi.fn(async () => {}) }))
 const started: string[] = []
-vi.mock('../../services/executor/events', () => ({ announceStarted: vi.fn((name: string) => { started.push(name) }), announceStopped: vi.fn() }))
+vi.mock('../../services/executor/events', () => ({ announceStarted: vi.fn((name: string) => { started.push(name) }), announceStopped: vi.fn(), announce: vi.fn() }))
+vi.mock('../../services/project', async orig => ({ ...(await orig<object>()), listProjectVolumes: async () => [], removeProjectContainers: async (n: string) => { made.delete(n) } }))
 vi.mock('../../services/quota', () => ({ reserveWake: async () => ({ ok: true, release: () => {} }) }))
 
 const { BEFORE_FILE, leaveOldFolder, migrateSubpaths, moveSandbox, NotMovedError } = await import('../../services/subpathMigration')
 const { sandboxOps } = await import('../../services/executor/sandboxOps')
 const { listSandboxes } = await import('../../services/executor/list')
-const { setMounts, updateSleepSettings } = await import('../../services/executor/settings')
+const { applyLimits, setDiskLimit, setMounts, updateSleepSettings } = await import('../../services/executor/settings')
 const { assertMadeAgain, notMadeAgain } = await import('../../services/executor/notMadeAgain')
 const { clearProblem, noteMoving, readMoving } = await import('../../services/executor/moveState')
 const { forgetSandboxDir } = await import('../../services/sandboxPaths')
+const { removeOnce } = await import('../../services/removing')
 const { hostPathsIn } = await import('../../services/composeFiles')
 const { readMounts } = await import('../../services/hostMounts')
 const { withOldMounts } = await import('../helpers/composeBodies')
@@ -110,8 +129,8 @@ const states = (name: string) => [...new Set((made.get(name) ?? []).map(c => c.s
 beforeEach(() => {
   fs.rmSync(sandboxes, { recursive: true, force: true }); fs.rmSync(path.join(root, 'executor'), { recursive: true, force: true })
   fs.mkdirSync(path.join(root, 'executor'), { recursive: true })
-  made.clear(); host.steps.length = 0; host.fail.clear(); host.device = HOST; host.overlays = []; started.length = 0
-  look.below = []; look.error = ''
+  made.clear(); host.steps.length = 0; host.fail.clear(); host.device = HOST; host.overlays = []; started.length = 0; filterSays.refuse = null
+  look.below = []; look.error = ''; pull.work = async () => {}
   forgetSandboxDir(); for (const n of ['p9m-a', 'p9m-b', 'p9m-c', 'p9m-d']) clearProblem(n)
   for (const m of ['log', 'warn', 'error'] as const) vi.spyOn(console, m).mockImplementation(() => {})
 })
@@ -140,12 +159,12 @@ describe('the round at the start', () => {
     expect(fs.readFileSync(`${dirOf('p9m-a')}/${BEFORE_FILE}`, 'utf8')).toBe(later)
   })
   it('image and mounts change in one restart; the new image does not start: once more on the old', async () => {
-    const old = compose025('sysbox', 'p9m-a').replace(/foxglove:[\d.]+-/, 'foxglove:0.14.0-')
-    sandbox('p9m-a', 'running', old)
+    const old = (n: string) => compose025('sysbox', n).replace(/foxglove:[\d.]+-/, 'foxglove:0.14.0-')
+    sandbox('p9m-a', 'running', old('p9m-a'))
     await migrateSubpaths()
     expect(host.steps).toEqual(['down p9m-a', 'up p9m-a'])
     expect(load(fileOf('p9m-a')).services.sandbox.image).not.toContain('0.14.0')
-    sandbox('p9m-b', 'running', old.replaceAll('p9m-a', 'p9m-b'))
+    sandbox('p9m-b', 'running', old('p9m-b'))
     host.fail.set('up p9m-b', () => { if (!text('p9m-b').includes('0.14.0')) throw new Error('no such image') })
     expect((await migrateSubpaths()).moved).toEqual(['p9m-b'])
     expect(text('p9m-b')).toContain('foxglove:0.14.0-')
@@ -272,6 +291,141 @@ describe('Purgatorium stopped half way, or Docker fails', () => {
   })
 })
 
+describe('one docker-filter would not let be made again', () => {
+  const changed = (rt: string, change: (services: Record<string, Record<string, unknown>>) => void) => (name: string) => {
+    const doc = yaml.load(compose025(rt, name)) as { services: Record<string, Record<string, unknown>> }
+    change(doc.services); return yaml.dump(doc, { lineWidth: -1 })
+  }
+  const cases: [string, (name: string) => string, RegExp][] = [
+    ['a service added by hand', changed('sysbox', s => { s.db = { image: 'postgres:16' } }), /container db.*image/],
+    ['a service added by hand, on an image it may have', changed('sysbox', s => { s.more = { image: s.socat.image, restart: 'no' } }), /container more.*has only the containers/],
+    ['a host name', changed('sysbox', s => { s.sandbox.hostname = 'mine' }), /container sandbox.*Hostname/],
+    ['a command', changed('sysbox', s => { s.sandbox.command = ['/bin/sh', '-c', 'true'] }), /container sandbox.*run only the command/],
+    ['privileged', changed('sysbox', s => { s.sandbox.privileged = true }), /container sandbox.*Privileged/],
+    ['a custom runtime', changed('sysbox', s => { s.sandbox.image = 'registry.example.com/mine:1'; (s.sandbox.labels as Record<string, string>)['p9m.runtime'] = 'mine' }), /container sandbox.*image/],
+    ['a port', changed('sysbox', s => { s.frps.ports = [{ target: 80, published: '8080', protocol: 'tcp' }] }), /container frps.*PortBindings/],
+    ['a setting nobody knows', changed('sysbox', s => { s.sandbox.gpus = 'all' }), /sandbox\.gpus/],
+    ['a network of its own choosing', name => changed('sysbox', s => { s.sandbox.networks = { default: null, nextcloud_default: null } })(name).replace('\nnetworks:\n', '\nnetworks:\n  nextcloud_default:\n    external: true\n'), /container sandbox.*network/],
+    ['another project name', name => `name: other\n${changed('sysbox', () => {})(name)}`, /names another project/],
+  ]
+  it.each(cases)('%s: it runs on, named with the rule; nothing is taken down', async (_what, compose, why) => {
+    for (const state of ['running', 'exited', 'none'] as const) {
+      sandbox('p9m-b', state, compose('p9m-b')); sandbox('p9m-c', 'none'); const old = text('p9m-b'); host.steps.length = 0
+      expect(await migrateSubpaths(), state).toMatchObject({ moved: ['p9m-c'], failed: ['p9m-b'] })
+      expect(host.steps).toEqual([]); expect(text('p9m-b')).toBe(old); expect(readMoving()).toEqual({})
+      expect(states('p9m-b')).toEqual(state === 'none' ? [] : [state])
+      expect(said('error')).toMatch(why)
+      if (state !== 'none') expect((await listSandboxes('p9m-b'))[0]).toMatchObject({ not_moved: expect.stringMatching(why) })
+      expect(() => assertMadeAgain('p9m-b')).toThrow(why)
+      made.delete('p9m-b')
+    }
+    // It sleeps and wakes on the containers it has
+    sandbox('p9m-b', 'exited', compose('p9m-b')); await sandboxOps.startSandbox('p9m-b')
+    expect(host.steps).toEqual(['start p9m-b'])
+  })
+  it('one of the removed dind runtime is not even looked at: left on its containers, no failure', async () => {
+    sandbox('p9m-b', 'running', changed('sysbox', s => { s.sandbox.privileged = true; (s.sandbox.labels as Record<string, string>)['p9m.runtime'] = 'dind' })('p9m-b')); const old = text('p9m-b')
+    expect(await migrateSubpaths()).toEqual({ moved: [], failed: [], held: [] })
+    expect(host.steps).toEqual([]); expect(text('p9m-b')).toBe(old)
+    expect(() => assertMadeAgain('p9m-b')).toThrow(/removed dind runtime/)
+    await sandboxOps.restartSandbox('p9m-b'); expect(host.steps).toEqual(['stop p9m-b', 'start p9m-b'])
+  })
+  it('it sleeps, and one of its two faults is a mount: unmounting that takes no container away', async () => {
+    sandbox('p9m-b', 'exited', withOldMounts(changed('sysbox', s => { s.sandbox.hostname = 'mine' })('p9m-b'), [{ host: '/data/x', target: '/mnt/0', readonly: true }]))
+    await migrateSubpaths()
+    await expect(setMounts('p9m-b', 'exited', [])).rejects.toThrow(/nothing was changed.*Hostname/)
+    expect(host.steps).toEqual([]); expect(states('p9m-b')).toEqual(['exited'])
+  })
+  it('DOCKER_RULES=report: docker-filter lets it through, so it is moved', async () => {
+    vi.stubEnv('DOCKER_RULES', 'off')
+    try { sandbox('p9m-b', 'running', cases[2][1]('p9m-b')); expect((await migrateSubpaths()).moved).toEqual(['p9m-b']) } finally { vi.stubEnv('DOCKER_RULES', '') }
+  })
+  it('it refuses after the take-down all the same: the log says whose fault it is, and which rule', async () => {
+    sandbox('p9m-b', 'running'); filterSays.refuse = () => { throw new Refused('some rule', 'HostConfig.New') }
+    expect((await migrateSubpaths()).failed).toEqual(['p9m-b'])
+    expect(said('error')).toMatch(/p9m-b: a fault of Purgatorium's own.*HostConfig\.New \(rule: some rule\)/)
+    filterSays.refuse = null; await sandboxOps.startSandbox('p9m-b'); expect(states('p9m-b')).toEqual(['running'])
+  })
+})
+
+describe('changed while it is looked at', () => {
+  /** What is done during its pull, once */
+  const during = (work: () => Promise<unknown>) => { let done = false; pull.work = async () => { if (!done) { done = true; await work() } } }
+  it('a Stop during the pull: it stays stopped', async () => {
+    sandbox('p9m-a', 'running'); during(() => sandboxOps.stopSandbox('p9m-a'))
+    await migrateSubpaths()
+    expect(host.steps).toEqual(['stop p9m-a', 'down p9m-a', 'create p9m-a']); expect(states('p9m-a')).toEqual(['created'])
+  })
+  it('new limits during the pull are in the new file', async () => {
+    sandbox('p9m-a', 'running')
+    const file = fileOf('p9m-a')
+    during(() => applyLimits('p9m-a', 'running', { cpus: 1.5 }, { composePath: () => file, update: async () => {}, freshUsage: async () => 0, runtime: () => 'sysbox' }).then(() => setDiskLimit('p9m-a', 123 * 1024 ** 2, file)))
+    expect((await migrateSubpaths()).moved).toEqual(['p9m-a'])
+    expect(load(file).services.sandbox).toMatchObject({ cpus: 1.5 }); expect(text('p9m-a')).toContain(String(123)); expect(isNew('p9m-a')).toBe(true)
+  })
+  it('a Stop and new limits while its containers go and come wait for the end, and hold', async () => {
+    sandbox('p9m-a', 'running'); const file = fileOf('p9m-a'); let later: Promise<unknown> = Promise.resolve()
+    host.fail.set('down p9m-a', () => { later = Promise.all([sandboxOps.stopSandbox('p9m-a'), setDiskLimit('p9m-a', 123 * 1024 ** 2, file)]) })
+    await migrateSubpaths(); await later
+    expect(host.steps).toEqual(['down p9m-a', 'up p9m-a', 'stop p9m-a']); expect(states('p9m-a')).toEqual(['exited'])
+    expect(text('p9m-a')).toContain('123'); expect(isNew('p9m-a')).toBe(true)
+  })
+  it('deleted during the pull, or while its containers go: nothing is brought back, and a start says so', async () => {
+    for (const start of [false, true]) {
+      sandbox('p9m-a', 'exited'); host.steps.length = 0
+      during(async () => { void removeOnce('p9m-a', () => new Promise(r => setTimeout(() => r(''), 200))) })
+      if (start) await expect(sandboxOps.startSandbox('p9m-a')).rejects.toThrow(/being deleted/)
+      else expect((await migrateSubpaths()).held).toEqual(['p9m-a'])
+      expect(host.steps).toEqual([])
+      await removeOnce('p9m-a', async () => '')
+    }
+    sandbox('p9m-a', 'exited'); host.fail.set('down p9m-a', () => { void removeOnce('p9m-a', () => new Promise(r => setTimeout(() => r(''), 200))) })
+    await expect(sandboxOps.startSandbox('p9m-a')).rejects.toThrow(/being deleted/)
+    expect(host.steps).toEqual(['down p9m-a']); expect(readMoving()).toEqual({})
+    await removeOnce('p9m-a', async () => '')
+  })
+  it('deleted, and one of its name made: nothing of the old one is said of it', async () => {
+    sandbox('p9m-a', 'running', media('p9m-a', ['/data/x'])); await migrateSubpaths(); noteMoving('p9m-a', 'running')
+    expect((await listSandboxes('p9m-a'))[0].not_moved).toBeDefined()
+    await sandboxOps.discardSandbox('p9m-a')
+    expect(readMoving()).toEqual({}); sandbox('p9m-a', 'running', newCompose('sysbox', 'p9m-a'))
+    expect((await listSandboxes('p9m-a'))[0]).not.toHaveProperty('not_moved'); expect(notMadeAgain('p9m-a')).toBeNull()
+  })
+})
+
+describe('after the round', () => {
+  it('what kept it back is put right: a restart makes it anew', async () => {
+    look.below = ['/srv/media/a/disk1']; sandbox('p9m-b', 'running', media('p9m-b')); await migrateSubpaths(); expect(host.steps).toEqual([])
+    look.below = []; await sandboxOps.restartSandbox('p9m-b')
+    expect(host.steps).toEqual(['down p9m-b', 'up p9m-b']); expect((await listSandboxes('p9m-b'))[0]).not.toHaveProperty('not_moved')
+  })
+  it("the file of another stack (a 0.26 archive put back): its start gives it this one's volumes", async () => {
+    await migrateSubpaths()
+    const other = newCompose('sysbox', 'p9m-b').replaceAll('p9m_sandboxes', 'old_sandboxes'); expect(other).toContain('old_sandboxes')
+    sandbox('p9m-b', 'none', other); await sandboxOps.startSandbox('p9m-b')
+    expect(text('p9m-b')).not.toContain('old_sandboxes'); expect(states('p9m-b')).toEqual(['running'])
+  })
+  it('one Sablier started, asleep again, is not woken by the note of its failed start', async () => {
+    sandbox('p9m-a', 'exited', newCompose('sysbox', 'p9m-a')); noteMoving('p9m-a', 'running')
+    await migrateSubpaths(); expect(host.steps).toEqual([]); expect(readMoving()).toEqual({})
+    // Made, never started: it still is to be
+    made.set('p9m-a', containersOf(fileOf('p9m-a'), 'created')); noteMoving('p9m-a', 'running')
+    await migrateSubpaths(); expect(host.steps).toEqual(['down p9m-a', 'up p9m-a'])
+  })
+  it('held during the round: come back to at its end; held for a backup while it ran, it counts as running', async () => {
+    sandbox('p9m-a', 'exited'); sandbox('p9m-b', 'running')
+    fs.writeFileSync(`${dirOf('p9m-a')}/hold.json`, JSON.stringify({ reason: 'backup', since: 'x', wasRunning: true }))
+    host.fail.set('up p9m-b', () => { fs.writeFileSync(`${dirOf('p9m-a')}/hold.json`, JSON.stringify({ reason: 'backup', since: 'x', wasRunning: true, resuming: true })) })
+    let begun = 0
+    expect(await migrateSubpaths(() => { begun++ })).toEqual({ moved: ['p9m-b', 'p9m-a'], failed: [], held: [] })
+    expect(states('p9m-a')).toEqual(['running']); expect(begun).toBe(1)
+  })
+  it('a hand-written ./inner:/inner is its own folder', async () => {
+    sandbox('p9m-a', 'running', compose025('sysbox', 'p9m-a').replace(/\S*\/inner:\/inner/, './inner:/inner')); expect(text('p9m-a')).toContain('./inner:/inner')
+    expect((await migrateSubpaths()).moved).toEqual(['p9m-a']); expect(text('p9m-a')).toContain('subpath: admin/p9m-a/inner')
+  })
+})
+
 describe('a start before its turn', () => {
   it('a wake from deep sleep moves that one first, and the round finds nothing to do', async () => {
     sandbox('p9m-a', 'none')
@@ -301,6 +455,24 @@ describe('a moved install folder, another owner', () => {
     expect(host.steps).toEqual(['down p9m-a', 'down p9m-b', 'up p9m-a', 'create p9m-b'])
     expect([states('p9m-a'), states('p9m-b'), states('p9m-c')]).toEqual([['running'], ['created'], []])
     expect(await leaveOldFolder()).toEqual([])
+  })
+  it('one does not go down: tried twice, the rest goes, and the log names it; the list names no other sandbox', async () => {
+    host.device = '/old/opt/sandboxes'
+    for (const n of ['p9m-a', 'p9m-b', 'p9m-c']) sandbox(n, 'running', newCompose('sysbox', n))
+    host.fail.set('down p9m-b', () => { throw new Error('Docker hangs') })
+    await expect(leaveOldFolder()).rejects.toThrow(/containers of p9m-b could not/)
+    expect(host.steps).toEqual(['down p9m-a', 'down p9m-b', 'down p9m-b', 'down p9m-c'])
+    expect((await migrateSubpaths()).failed).toEqual(expect.arrayContaining(['p9m-a', 'p9m-c']))
+    expect(said('error')).toMatch(/p9m-a: NOT made anew.*containers of p9m-b use it/)
+    expect(notMadeAgain('p9m-a')).toMatch(/other sandboxes/); expect(notMadeAgain('p9m-a')).not.toContain('p9m-b')
+    host.fail.clear(); await leaveOldFolder(); await migrateSubpaths()
+    for (const n of ['p9m-a', 'p9m-b', 'p9m-c']) expect(states(n), n).toEqual(['running'])
+  })
+  it('locked and asleep: it goes to deep sleep, with no complaint', async () => {
+    host.device = '/old/opt/sandboxes'; sandbox('p9m-a', 'exited', newCompose('sysbox', 'p9m-a'))
+    fs.writeFileSync(`${dirOf('p9m-a')}/lock.json`, JSON.stringify({ by: 'admin', at: new Date().toISOString(), asleep: true }))
+    await leaveOldFolder()
+    expect((await migrateSubpaths()).failed).toEqual([]); expect(host.steps).toEqual(['down p9m-a']); expect(readMoving()).toEqual({})
   })
   it('held by a container that is no sandbox: nobody is taken down', async () => {
     host.device = '/old/opt/sandboxes'; sandbox('p9m-a', 'running', newCompose('sysbox', 'p9m-a')); made.set('other', made.get('p9m-a')!)

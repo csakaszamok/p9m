@@ -1,8 +1,9 @@
 import { describe, it, expect, vi } from 'vitest'
 
 const order: string[] = []
+const work = vi.hoisted(() => ({ found: false }))
 const step = (name: string) => vi.fn(async () => { order.push(name) })
-vi.mock('../../../services/subpathMigration', () => ({ leaveOldFolder: step('paths'), migrateSubpaths: step('subpaths'), roundAhead: vi.fn() }))
+vi.mock('../../../services/subpathMigration', () => ({ leaveOldFolder: step('paths'), migrateSubpaths: vi.fn(async (begun: () => void) => { order.push('subpaths'); if (work.found) begun(); order.push('subpaths end') }), roundAhead: vi.fn() }))
 vi.mock('../../../services/appsDomainMigration', () => ({ migrateAppsDomain: step('apps-domain') }))
 vi.mock('../../../services/networkMigration', () => ({ migrateIsolatedNetwork: vi.fn(async () => { order.push('network'); throw new Error('no network') }) }))
 vi.mock('../../../services/egress/migration', () => ({ migrateEgress: step('egress') }))
@@ -37,10 +38,17 @@ describe('startExecutorBackground', () => {
     expect(order).toEqual(['usage sampler 10000', 'disk sampler', 'registry gc', 'recover begins'])
     answer()
     await vi.waitFor(() => expect(order).toContain('backup scheduler'))
-    expect(order.slice(4)).toEqual(['paths', 'subpaths', 'apps-domain', 'network', 'egress', 'image', 'sleep-prune', 'logs', 'timeout', 'version', 'recover ends', 'backup scheduler'])
+    expect(order.slice(4)).toEqual(['paths', 'subpaths', 'subpaths end', 'apps-domain', 'network', 'egress', 'image', 'sleep-prune', 'logs', 'timeout', 'version', 'recover ends', 'backup scheduler'])
     expect(console.error).toHaveBeenCalledWith('[network] migration failed:', expect.any(Error))
     expect(warn.mock.calls.filter(c => c[0] === 'WARNING: a copy')).toHaveLength(1)
     // It counts as run all the same, and that is said
     expect(console.error).toHaveBeenLastCalledWith(expect.stringMatching(/^\[version\] WARNING: .*network.*next minor version/))
+  })
+  it('sandboxes are to be made anew, which may take an hour: backups do not wait for its end', async () => {
+    order.length = 0; work.found = true
+    startExecutorBackground({ egressReady: Promise.resolve() })
+    await vi.waitFor(() => expect(order).toContain('recover ends'))
+    expect(order.indexOf('recover begins')).toBeLessThan(order.indexOf('backup scheduler'))
+    expect(order.slice(order.indexOf('paths'), order.indexOf('apps-domain'))).toEqual(['paths', 'subpaths', 'backup scheduler', 'subpaths end'])
   })
 })

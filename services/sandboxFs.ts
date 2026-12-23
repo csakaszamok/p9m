@@ -1,5 +1,6 @@
 import fs from 'fs'
 import path from 'path'
+import { syncFolder } from './atomicWrite'
 import { toWebGroup, WEB_READS } from './webUser'
 
 /**
@@ -92,7 +93,7 @@ export function readSandboxFileIfAny(base: string, rel: string, max?: number): s
  * Writes a new plain file below `base`: whatever was at its place (a symlink too) is removed first, never followed.
  * WEB_READS as its mode: not for everyone, but the web, which may run without root, reads it as its group.
  */
-export function writeSandboxFile(base: string, rel: string, data: string, mode = 0o644): void {
+export function writeSandboxFile(base: string, rel: string, data: string, mode = 0o644, sync = false): void {
   const file = checkedParent(base, rel, true)
   try {
     const st = fs.lstatSync(file)
@@ -104,13 +105,18 @@ export function writeSandboxFile(base: string, rel: string, data: string, mode =
     fs.writeFileSync(fd, data)
     if (mode === WEB_READS) toWebGroup(fd)
     fs.fchmodSync(fd, mode) // the umask may have taken bits off; on the open file, not its name
+    if (sync) fs.fsyncSync(fd)
   } finally { fs.closeSync(fd) }
 }
 
-/** The same, whole or not at all (a temp file, then a rename, which replaces a symlink rather than following it). */
+/**
+ * The same, whole or not at all (a temp file, then a rename, which replaces a symlink rather than following it), and on
+ * the disk before it answers: containers are taken down on the strength of it, and a power cut may follow.
+ */
 export function writeSandboxFileAtomic(base: string, rel: string, data: string, mode?: number): void {
-  writeSandboxFile(base, `${rel}.tmp`, data, mode)
+  writeSandboxFile(base, `${rel}.tmp`, data, mode, true)
   fs.renameSync(path.join(base, `${rel}.tmp`), path.join(base, rel))
+  syncFolder(path.dirname(path.join(base, rel)))
 }
 
 /**

@@ -3,7 +3,7 @@ import { promisify } from 'node:util'
 import fs from 'fs'
 import path from 'path'
 import yaml from 'js-yaml'
-import { composeCreate, composeDown, composeStart, composeUp } from './compose'
+import { composeCreate, composeDown, composeStart, composeUp, shellWithin } from './compose'
 import { assertFilesThere, hostPathsIn, namesAnotherFolder } from './composeFiles'
 import { containersByProject, projectContainers, resolveHostSandboxesDir } from './docker'
 import { dockerode } from './dockerClient'
@@ -20,16 +20,17 @@ import { serial } from './executor/egress'
 import { applyMode } from './executor/egressFiles'
 import { announceStarted } from './executor/events'
 import { lookAtFolder, noRootWords, rememberLooks, type Look } from './executor/hostFolders'
-import { clearProblem, movingDone, noteMoving, readMoving, setProblem, type Ran } from './executor/moveState'
+import { clearProblem, fileTurn, isKept, movingDone, noteMoving, readMoving, setProblem, settled, type Ran } from './executor/moveState'
 import { nameNotMadeAgain } from './executor/notMadeAgain'
 import { assertMountsAllowed, ownFolders, stackOfFiles } from './executor/ownFolders'
 import { ensurePinnedBase } from './executor/systemBase'
-import { assertNotHeld, HeldError, skipHeld } from './hold'
+import { assertWouldBeMade, filterHost, refusedBy } from './executor/wouldBeRefused'
+import { assertNotHeld, HeldError, holdIn, resumingIn, skipHeld } from './hold'
 import { wakeAfterHold } from './holdWrite'
 import { hostMountRoots, readMounts } from './hostMounts'
 import { imagesThisHostRuns } from './imageMigration'
 import { lockIn } from './lock'
-import { runtimeImages } from './networkMigration'
+import { isDindText, runtimeImages } from './networkMigration'
 import { isRemoving } from './removing'
 import { readSandboxFileIfAny, writeSandboxFileAtomic } from './sandboxFs'
 import { listSandboxDirs, sandboxDir, sandboxesDir } from './sandboxPaths'
@@ -48,10 +49,14 @@ const COMPOSE = 'docker-compose.yml'
 /** The file as 0.25 had it, for the way back (docs/upgrading.md) */
 export const BEFORE_FILE = 'docker-compose.yml.before-0.26'
 const messageOf = (err: unknown) => err instanceof Error ? err.message : String(err)
+/** For the log, which only the admin reads: with the names of others' sandboxes */
+const forLog = (err: unknown): string => (err as { log?: string } | null)?.log ?? messageOf(err)
+/** Each compose call of a move, its images being there: a stop's grace is 4 minutes at most. One that hangs keeps no other waiting for good */
+const STEP_MS = 10 * 60_000
 const docker = (args: string[], timeout = 0) => promisify(execFile)('docker', args, { timeout })
 
 /** It was not touched: its old containers, if it has any, can be started as they are */
-export class NotMovedError extends Error {}
+export class NotMovedError extends Error { constructor(message: string, readonly log = message) { super(message) } }
 
 /** What is asked of Docker once for a whole round */
 class Round {
@@ -73,6 +78,7 @@ class Round {
     return p
   }
   stack = () => this.ask('stack', stackOfFiles)
+  filter = () => this.ask('filter', async () => filterHost())
   own = (): Promise<OwnFolder[]> => this.ask('own', ownFolders)
   /** /opt/sandboxes without HOST_SANDBOXES_DIR is "cannot tell" */
   host = () => this.ask('host', async () => { const h = await resolveHostSandboxesDir(); return h === '/opt/sandboxes' && !process.env.HOST_SANDBOXES_DIR ? null : h })
@@ -86,15 +92,28 @@ class Round {
   }
 }
 
-/** Its file when it was last found right: nothing is asked for it again */
-const settled = new Map<string, string>()
 /** A round is still to come, or under way: until then also a new file may have old containers */
 let ahead = false
 export const roundAhead = (): void => { ahead = true }
 
-/** Whether a start has to look closer, told from its file alone */
-const mayNeed = (name: string, text: string, own: string): boolean =>
-  settled.get(name) !== text && (ahead || hostPathsIn(text).size > 0 || namesAnotherFolder(text, own) || readMoving()[name] !== undefined)
+/** Purgatorium's own project, asked once: it is the same for as long as this runs. Null: Docker does not say now */
+let ownStack: string | undefined
+async function stackNow(): Promise<string | null> {
+  try { return ownStack ??= await stackOfFiles() } catch { return null }
+}
+
+/** Its volumes of files and host folders are those of another project: put back from an archive of one, or this one was renamed */
+async function ofAnotherStack(text: string): Promise<boolean> {
+  if (!/p9m_(files|host_)/.test(text)) return false
+  const volumes = Object.values((yaml.load(text) as { volumes?: Record<string, { external?: unknown; name?: unknown } | null> } | null)?.volumes ?? {})
+  const names = volumes.filter(v => v?.external).map(v => String(v!.name)).filter(n => /_sandboxes$|_host_[0-9a-f]{12}$/.test(n))
+  const stack = names.length ? await stackNow() : null
+  return stack !== null && names.some(n => n !== sandboxesVolume(stack) && !n.startsWith(`${stack}_host_`))
+}
+
+/** Whether a start has to look closer, told from its file, and from what kept it back before: that may be put right by now */
+const mayNeed = async (name: string, text: string, own: string): Promise<boolean> =>
+  isKept(name) || (settled.get(name) !== text && (ahead || hostPathsIn(text).size > 0 || namesAnotherFolder(text, own) || readMoving()[name] !== undefined || await ofAnotherStack(text)))
 
 const under = new Map<string, Promise<unknown>>()
 
@@ -115,7 +134,7 @@ export async function moveSandbox(name: string, o: MoveOptions = {}): Promise<'m
   if (!dir) return 'nothing'
   const read = () => fs.readFileSync(path.join(dir, COMPOSE), 'utf8')
   const own = dir.slice(sandboxesDir().length + 1)
-  try { if (!o.edit && !o.round && !mayNeed(name, read(), own)) return 'nothing' } catch { return 'nothing' }
+  try { if (!o.edit && !o.round && !await mayNeed(name, read(), own)) return 'nothing' } catch { return 'nothing' }
   // One at a time: a start of the user's during the round waits for the round's
   while (under.has(name)) await under.get(name)!.catch(() => {})
   const work = (async () => {
@@ -130,58 +149,123 @@ export async function moveSandbox(name: string, o: MoveOptions = {}): Promise<'m
   try { return await work } finally { under.delete(name) }
 }
 
+/** Its file now; null: it is gone */
+const textNow = (file: string): string | null => { try { return fs.readFileSync(file, 'utf8') } catch { return null } }
+
+/** What was found of it, and what is to be written */
+interface Plan { before: string; next: string; oldImage: string; want: Ran | 'none'; list: ProjectContainers }
+type ProjectContainers = Awaited<ReturnType<typeof projectContainers>>
+/** Which containers there are, and whether it runs: not each state, which goes up and down by itself */
+const shapeOf = (list: ProjectContainers): string => [wasOf(list), ...list.map(c => c.service).sort()].join()
+
+function kept(name: string, err: unknown, hasContainers: boolean): NotMovedError {
+  const why = messageOf(err)
+  setProblem(name, { why: `This sandbox was not made anew for this version of Purgatorium: ${why}. ${hasContainers ? 'Until then it goes on with its old containers, and its settings cannot be changed' : 'It cannot start until then'}. Once that is put right, restart the sandbox`, state: 'kept' })
+  return new NotMovedError(why, forLog(err))
+}
+
 async function move(name: string, dir: string, o: MoveOptions): Promise<'moved' | 'nothing' | 'held'> {
   const file = path.join(dir, COMPOSE), round = o.round ?? new Round()
-  const before = fs.readFileSync(file, 'utf8')
-  let list: Awaited<ReturnType<typeof projectContainers>>, next: string | null, want: Ran | 'none', oldImage: string
-  try {
-    const text = o.edit ? o.edit(before) : before
-    const form = await round.form(text, dir)
-    list = await projectContainers(name)
-    const noted = readMoving()[name]
-    want = o.start ? 'running' : noted ?? wasOf(list)
-    next = withSubpaths(text, form)
-    if (next === null && !madeBefore(text, list)) {
-      const there = wasOf(list)
-      // A create that failed may have made some of them only
-      if (!noted || (allThere(text, list) && (o.start || there === noted))) {
-        settled.set(name, before); clearProblem(name)
-        if (noted && !o.start) movingDone(name)
-        return 'nothing'
-      }
-      // Cut short after its containers were gone: they are made as they were
-      console.log(`[subpaths] ${name}: an earlier start was stopped half way: its containers are ${noted === 'running' ? 'started' : 'made'} again`)
+  // Looking takes up to minutes (its images), in which its settings are changed or it is stopped: then once more
+  for (let tries = 1; ; tries++) {
+    const before = textNow(file)
+    if (before === null) return 'nothing'
+    let list: ProjectContainers | null = null
+    try {
+      list = await projectContainers(name)
+      const plan = await prepare(name, dir, before, list, o, round)
+      if (typeof plan === 'string') return plan
+      const did = await fileTurn(name, async () => {
+        if (isRemoving(name) || textNow(file) === null) return 'held' as const
+        if (o.start) assertNotHeld(file)
+        else if (skipHeld('subpaths', name, dir)) return 'held' as const
+        if (textNow(file) !== before || shapeOf(await projectContainers(name)) !== shapeOf(plan.list)) return 'changed' as const
+        return replace(name, dir, plan, round)
+      })
+      if (did !== 'changed') return did
+      if (tries === 5) throw new Error('it was changed again and again while it was looked at')
+    } catch (err) {
+      if (err instanceof HeldError || err instanceof GoneError || err instanceof NotMovedError) throw err instanceof GoneError ? err.why : err
+      const now = textNow(file)
+      if (now === null || isRemoving(name)) return 'held'
+      if (now !== before && tries < 5) continue
+      throw kept(name, err, !list || list.length > 0)
     }
-    if (list.length && lockIn(dir)?.asleep && !o.start) { console.log(`[subpaths] ${name}: locked and asleep, left for when it is unlocked`); return 'held' }
-    if (o.start) assertNotHeld(file)
-    oldImage = withSubpaths(text, { ...form, always: true })!
-    next = withSubpaths(text, { ...form, always: true, images: await round.images() })!
-    next = await comesBack(name, dir, next, oldImage, want, round)
-  } catch (err) {
-    if (err instanceof HeldError) throw err
-    const why = messageOf(err)
-    setProblem(name, { why: `This sandbox was not made anew for this version of Purgatorium: ${why}. ${list! && !list.length ? 'It cannot start until then' : 'Until then it goes on with its old containers, and its settings cannot be changed'}. Once that is put right, restart the sandbox`, state: 'kept' })
-    throw new NotMovedError(why)
+    console.log(`[subpaths] ${name}: it was changed or stopped meanwhile, looked at again`)
   }
+}
 
-  // Every time it comes from 0.25: after a way back its settings may be others
-  if (hostPathsIn(before).size && !before.includes('p9m_files')) writeSandboxFileAtomic(dir, BEFORE_FILE, before, 0o644)
+/** It fails with its containers gone: whoever asks gets `why` */
+class GoneError extends Error { constructor(readonly why: Error) { super(why.message) } }
+
+/** Whether it has to be made anew, and that it could be: nothing of it is touched */
+async function prepare(name: string, dir: string, before: string, list: ProjectContainers, o: MoveOptions, round: Round): Promise<Plan | 'nothing' | 'held'> {
+  if (isDindText(before)) {
+    // docker-filter would let none be made: it runs, sleeps and wakes on the containers it has (notMovedWhy)
+    if (o.edit) throw new NotMovedError('it was made with the removed dind runtime, so its container cannot be made again')
+    return 'nothing'
+  }
+  const text = o.edit ? o.edit(before) : before
+  const form = await round.form(text, dir), noted = readMoving()[name]
+  const sealed = !o.start && lockIn(dir)?.asleep === true
+  // Of a backup or a restore cut short: it ran, and runs again afterwards
+  const hold = holdIn(dir) ?? resumingIn(dir)
+  const want: Ran | 'none' = o.start ? 'running' : sealed && !list.length ? 'none' : noted ?? (hold?.wasRunning ? 'running' : wasOf(list))
+  if (withSubpaths(text, form) === null && !madeBefore(text, list)) {
+    const there = wasOf(list)
+    // Sablier started it since, and it sleeps again: not "still to be started", whose containers never ran
+    const slept = there === 'stopped' && list.some(c => c.service === 'sandbox' && c.state === 'exited')
+    // A create that failed may have made some of them only
+    if (!noted || (allThere(text, list) && (o.start || there === noted || slept))) {
+      settled.set(name, before); clearProblem(name)
+      if (noted && !o.start) movingDone(name)
+      return 'nothing'
+    }
+    // Cut short after its containers were gone: they are made as they were
+    console.log(`[subpaths] ${name}: an earlier start was stopped half way: its containers are ${noted === 'running' ? 'started' : 'made'} again`)
+  }
+  if (sealed && list.length) { console.log(`[subpaths] ${name}: locked and asleep, left for when it is unlocked`); return 'held' }
+  if (o.start) assertNotHeld(path.join(dir, COMPOSE))
+  const oldImage = withSubpaths(text, { ...form, always: true })!
+  const next = withSubpaths(text, { ...form, always: true, images: await round.images() })!
+  return { before, next: await comesBack(name, dir, next, oldImage, want, round), oldImage, want, list }
+}
+
+/** Why it could not be made anew even with this change of its file (without any mount); null: it could */
+export async function stillKept(name: string, edit: (text: string) => string): Promise<string | null> {
+  const dir = sandboxDir(name)
+  if (!dir) return null
+  try { await prepare(name, dir, fs.readFileSync(path.join(dir, COMPOSE), 'utf8'), [], { edit }, new Round()); return null } catch (err) { return messageOf(err) }
+}
+
+/** Its old containers go, its new ones come. Throws NotMovedError with everything as it was, GoneError once they are gone */
+async function replace(name: string, dir: string, { before, next: planned, oldImage, want, list }: Plan, round: Round): Promise<'moved' | 'held'> {
+  const file = path.join(dir, COMPOSE)
+  let next = planned
   const write = (text: string) => { writeSandboxFileAtomic(dir, COMPOSE, text, 0o644); forgetGateways() }
-  // On the disk before its containers go: whoever comes after a power cut finds the new file and what it was
-  if (want !== 'none') noteMoving(name, want)
-  write(next)
-  const done = (): void => { movingDone(name); clearProblem(name); settled.set(name, next!) }
+  const noted = readMoving()[name]
+  try {
+    // Every time it comes from 0.25: after a way back its settings may be others
+    if (hostPathsIn(before).size && !before.includes('p9m_files')) writeSandboxFileAtomic(dir, BEFORE_FILE, before, 0o644)
+    // On the disk before its containers go: whoever comes after a power cut finds the new file and what it was
+    if (want !== 'none') noteMoving(name, want)
+    write(next)
+  } catch (err) { // a full disk
+    if (!noted) try { movingDone(name) } catch { /* the same disk: the next round finds nothing to do for the note */ }
+    throw err
+  }
+  const done = (): void => { movingDone(name); clearProblem(name); settled.set(name, next) }
   if (want === 'none') { await noteInNewForm(name, dir, round); await dropOldOverlays(name, next); done(); return 'moved' }
 
   if (want === 'running') markWoken(name) // its address shows the waiting page
   if (list.length) {
     await keepLastPrune(name)
-    try { await composeDown(file, { orphans: true }) } catch (err) {
+    try { await composeDown(file, { orphans: true, limitMs: STEP_MS }) } catch (err) {
       const left = await projectContainers(name).catch(() => [])
       if (left.length === list.length) {
         // Nothing went: back to what it was, and what the take-down stopped is started
         write(before)
-        if (want === 'running') await composeStart(file).catch(e => console.error(`[subpaths] ${name}: its old containers did not start again: ${messageOf(e)}`))
+        if (want === 'running') await composeStart(file, shellWithin(STEP_MS).run).catch(e => console.error(`[subpaths] ${name}: its old containers did not start again: ${messageOf(e)}`))
         movingDone(name)
         setProblem(name, { why: `This sandbox was not made anew for this version of Purgatorium, since its containers could not be taken down: ${messageOf(err)}. Restart it to try again`, state: 'kept' })
         throw new NotMovedError(messageOf(err))
@@ -193,14 +277,15 @@ async function move(name: string, dir: string, o: MoveOptions): Promise<'moved' 
     await noteInNewForm(name, dir, round)
     if (isRemoving(name)) { movingDone(name); return 'held' } // a delete since: nothing is brought back
     await dropOldOverlays(name, next)
-    const up = want === 'running' ? composeUp : composeCreate
-    try { await up(file) } catch (err) {
+    const up = () => want === 'running' ? composeUp(file, 'missing', shellWithin(STEP_MS)) : composeCreate(file, shellWithin(STEP_MS).run)
+    try { await up() } catch (err) {
       if (err instanceof HeldError || next === oldImage) throw err
-      // The new image may be the reason: once more on the one it had
+      // The new image may be the reason: once more on the one it had, if that one may be made
+      try { await wouldBeMade(name, dir, oldImage, round) } catch { throw err }
       console.warn(`[subpaths] ${name}: did not start on its new image (${messageOf(err)}): tried on the one it had`)
-      await composeDown(file, { orphans: true })
+      await composeDown(file, { orphans: true, limitMs: STEP_MS })
       write(next = oldImage)
-      await up(file)
+      await up()
     }
   } catch (err) {
     if (err instanceof HeldError && want === 'running') wakeAfterHold(name) // held since: started afterwards
@@ -215,9 +300,16 @@ const allThere = (text: string, list: { service: string }[]): boolean =>
   Object.keys((yaml.load(text) as { services: object }).services).every(s => list.some(c => c.service === s))
 
 /** Its containers are gone, its file is the new one: a start, or Purgatorium's next start, tries again */
-function failed(name: string, err: unknown): Error {
+function failed(name: string, err: unknown): GoneError {
+  const rule = refusedBy(messageOf(err))
+  if (rule) console.error(`[subpaths] ${name}: a fault of Purgatorium's own, please report it: docker-filter refuses a container that was found right by the same rules before the old one was taken down: ${rule}`)
   setProblem(name, { why: `This sandbox was made anew for this version of Purgatorium, but did not start: ${messageOf(err)}. Its data is there: start it once that is put right`, state: 'down' })
-  return err instanceof Error ? err : new Error(messageOf(err))
+  return new GoneError(err instanceof Error ? err : new Error(messageOf(err)))
+}
+
+/** By docker-filter's own rules, unless it lets everything through */
+async function wouldBeMade(name: string, dir: string, text: string, round: Round): Promise<void> {
+  if (modeOf(process.env.DOCKER_RULES) === 'enforce') await assertWouldBeMade(name, dir, text, await round.filter())
 }
 
 /**
@@ -229,6 +321,7 @@ async function comesBack(name: string, dir: string, next: string, oldImage: stri
   const never = nameNotMadeAgain(name)
   if (never) throw new Error(never)
   await assertMountsAllowed(name, next, { folders: round.own, stack: round.stack, look: round.look })
+  await wouldBeMade(name, dir, next, round)
   if (want === 'none') return next
   const gated = hasGateway(yaml.load(next) as Record<string, unknown>)
   if (gated) {
@@ -238,10 +331,15 @@ async function comesBack(name: string, dir: string, next: string, oldImage: stri
   assertFilesThere(file, undefined, next)
   await ensurePinnedBase(name, resolveHostSandboxesDir)
   const others = (await holdersElsewhere(round)).filter(p => p !== name)
-  if (others.length) throw new Error(`the volume of opt/sandboxes still points to where the install folder was, and ${others.join(', ')} use${others.length > 1 ? '' : 's'} it: restart Purgatorium`)
+  if (others.length) {
+    const says = (who: string) => `the volume of opt/sandboxes still points to where the install folder was, since containers of ${who} use it: restart Purgatorium`
+    // Another owner's sandboxes, maybe: their names are the admin's to read
+    throw Object.assign(new Error(says("other sandboxes (named in p9m-executor's log)")), { log: says(others.join(', ')) })
+  }
   try { await havePulled(next, round); return next } catch (err) {
     if (next === oldImage) throw err
     console.warn(`[subpaths] ${name}: its new image cannot be had (${messageOf(err)}): made anew on the one it has`)
+    await wouldBeMade(name, dir, oldImage, round)
     await havePulled(oldImage, round)
     return oldImage
   }
@@ -275,13 +373,22 @@ export async function leaveOldFolder(): Promise<string[]> {
   const strangers = holders.filter(p => sandboxDir(p) === null)
   if (strangers.length) throw new Error(`the volume ${sandboxesVolume(await round.stack())} points to where the install folder was, and is used by containers that are not of a sandbox here (${strangers.join(', ')}): remove them, then restart Purgatorium`)
   console.warn(`[subpaths] the install folder has moved to ${await round.host()}: all ${holders.length} sandboxes that use its old place are taken down, then made anew one after another`)
-  for (const name of holders) {
-    const list = await projectContainers(name), was = readMoving()[name] ?? wasOf(list)
+  const gone: string[] = [], stay: string[] = []
+  const takeDown = (name: string) => fileTurn(name, async () => {
+    const list = await projectContainers(name), hold = holdIn(sandboxDir(name)!) ?? resumingIn(sandboxDir(name)!)
+    const was = readMoving()[name] ?? (hold?.wasRunning ? 'running' : wasOf(list))
     if (was !== 'none') noteMoving(name, was)
     await keepLastPrune(name)
-    await composeDown(path.join(sandboxDir(name)!, COMPOSE), { orphans: true })
+    await composeDown(path.join(sandboxDir(name)!, COMPOSE), { orphans: true, limitMs: STEP_MS })
+  })
+  for (const name of holders) {
+    // One that does not go down keeps the volume, and with it all of them: once more, then the rest all the same
+    try { await takeDown(name).catch(err => { console.warn(`[subpaths] ${name}: not taken down (${messageOf(err)}): once more`); return takeDown(name) }); gone.push(name) } catch (err) {
+      stay.push(name); console.error(`[subpaths] ${name}: its containers could not be taken down: ${messageOf(err)}`)
+    }
   }
-  return holders
+  if (stay.length) throw new Error(`the install folder has moved, but the containers of ${stay.join(', ')} could not be taken down. Until they are, no sandbox can start: remove them (docker rm -f), then restart Purgatorium. ${gone.length} others were taken down, and are started then`)
+  return gone
 }
 
 /** A sysbox-vm sandbox's overlay volumes that name other folders than its file: Docker keeps a volume's options from its create. Only the volume goes, its files are in the sandbox's folder */
@@ -306,8 +413,9 @@ async function noteInNewForm(name: string, dir: string, round: Round): Promise<v
   } catch (err) { console.warn(`[subpaths] ${name}: its ${MOVE_FILE} is left as it is (${messageOf(err)})`) }
 }
 
-/** Every sandbox, one at a time: those that run, then the stopped ones, then those in deep sleep, which are only a file */
-export async function migrateSubpaths(): Promise<{ moved: string[]; failed: string[]; held: string[] }> {
+/** Every sandbox, one at a time: those that run, then the stopped ones, then those in deep sleep, which are only a file.
+ * begun: once it is known that there is work, which may take an hour */
+export async function migrateSubpaths(begun: () => void = () => {}): Promise<{ moved: string[]; failed: string[]; held: string[] }> {
   const out = { moved: [] as string[], failed: [] as string[], held: [] as string[] }
   const round = new Round(rememberLooks())
   try {
@@ -318,26 +426,34 @@ export async function migrateSubpaths(): Promise<{ moved: string[]; failed: stri
       const list = all.get(name) ?? []
       try {
         const text = fs.readFileSync(path.join(dir, COMPOSE), 'utf8')
+        if (isDindText(text)) { console.log(`[subpaths] ${name}: made with the removed dind runtime, left on the containers it has`); continue }
         if (!noted[name] && !madeBefore(text, list) && withSubpaths(text, await round.form(text, dir)) === null) { settled.set(name, text); continue }
       } catch (err) { if ((err as { code?: string }).code === 'ENOENT') continue } // moveSandbox says what is wrong
-      const was = noted[name] ?? wasOf(list)
+      const was = noted[name] ?? ((holdIn(dir) ?? resumingIn(dir))?.wasRunning ? 'running' : wasOf(list))
       todo.push({ name, order: was === 'running' ? 0 : was === 'stopped' ? 1 : 2 })
     }
     todo.sort((a, b) => a.order - b.order || (a.name < b.name ? -1 : 1))
     const running = todo.filter(t => t.order === 0).length
-    if (todo.length) console.log(`[subpaths] ${todo.length} sandboxes are made anew once for this version, one after another, ${running} of them running: each of those is away for about as long as a restart. The console works meanwhile`)
-    for (const [i, { name }] of todo.entries()) {
+    if (todo.length) {
+      console.log(`[subpaths] ${todo.length} sandboxes are made anew once for this version, one after another, ${running} of them running: each of those is away for about as long as a restart. The console works meanwhile`)
+      begun()
+    }
+    let count = 0
+    const one = async (name: string): Promise<void> => {
       try {
         const did = await moveSandbox(name, { round })
-        if (did === 'moved') { out.moved.push(name); console.log(`[subpaths] ${name}: made anew (${i + 1} of ${todo.length})`) }
-        if (did === 'held') out.held.push(name)
+        if (did === 'held') { out.held.push(name); return }
+        if (did === 'moved') { out.moved.push(name); console.log(`[subpaths] ${name}: made anew (${++count} of ${todo.length})`) }
       } catch (err) {
         out.failed.push(name)
         console.error(err instanceof NotMovedError
-          ? `[subpaths] ${name}: NOT made anew, it keeps its old containers and file: ${messageOf(err)}. Put that right, then restart the sandbox`
+          ? `[subpaths] ${name}: NOT made anew, it keeps its old containers and file: ${err.log}. Put that right, then restart the sandbox`
           : `[subpaths] ${name}: made anew, but it did not start: ${messageOf(err)}. Its data is there; it is tried again at its next start`)
       }
     }
+    for (const { name } of todo) await one(name)
+    // Their backup, or their start, may be over by now. What is held still is made anew by its next start
+    for (const name of out.held.splice(0)) await one(name)
     if (todo.length) console.log(`[subpaths] done: ${out.moved.length} made anew, ${out.failed.length} failed${out.failed.length ? ` (${out.failed.join(', ')})` : ''}, ${out.held.length} left for later`)
   } finally { ahead = false }
   return out

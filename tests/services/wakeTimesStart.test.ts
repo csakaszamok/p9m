@@ -17,7 +17,7 @@ afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 const docker = vi.hoisted(() => ({ commands: [] as string[], fail: false }))
 vi.mock('node:child_process', async orig => ({
   ...(await orig<typeof import('node:child_process')>()),
-  exec: (cmd: string, done: (err: Error | null, out: { stdout: string; stderr: string }) => void) => {
+  exec: (cmd: string, _o: object, done: (err: Error | null, out: { stdout: string; stderr: string }) => void) => {
     docker.commands.push(cmd)
     setImmediate(() => docker.fail ? done(Object.assign(new Error('compose failed'), { stdout: '', stderr: 'compose failed' }), { stdout: '', stderr: 'compose failed' }) : done(null, { stdout: '', stderr: '' }))
   },

@@ -36,6 +36,11 @@ export function runtimeLabelOf(sandbox: { labels?: unknown } | undefined): strin
 export const isDindSandbox = (sandbox: { image?: unknown; labels?: unknown } | undefined): boolean =>
   runtimeLabelOf(sandbox) === 'dind' || imageKind(sandbox?.image) === 'dind'
 
+/** The same of a compose file's text */
+export function isDindText(text: string): boolean {
+  try { return isDindSandbox((yaml.load(text) as { services?: { sandbox?: { image?: unknown; labels?: unknown } } } | null)?.services?.sandbox) } catch { return false }
+}
+
 /** The image a sandbox moves to: its runtime's (p9m.runtime), or, without that label or that runtime, the one its tag's suffix names */
 export function wantedImage(sandbox: { image?: unknown; labels?: unknown } | undefined, images: Record<string, string>): string | undefined {
   const label = runtimeLabelOf(sandbox)

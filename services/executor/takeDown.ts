@@ -9,6 +9,7 @@ import { markAsleepNow } from '../lockWrite'
 import { nudgeTraefik, removeProjectContainers } from '../project'
 import { sandboxParent } from '../sandboxPaths'
 import { keepLastPrune } from '../sleepPrune'
+import { fileTurn } from './moveState'
 import { assertMadeAgain, notMadeAgain } from './notMadeAgain'
 
 /** Deep sleep: a sandbox's containers go, its data stays. */
@@ -16,7 +17,7 @@ import { assertMadeAgain, notMadeAgain } from './notMadeAgain'
 const errMsg = (err: unknown): string => err instanceof Error ? err.message : String(err)
 
 /** Containers and network down, volumes and files kept; the next request (or Wake) rebuilds it. */
-async function takeDown(name: string): Promise<void> {
+const takeDown = (name: string): Promise<void> => fileTurn(name, async () => {
   const composePath = `${sandboxParent(name)}/${name}/docker-compose.yml`
   const there = fs.existsSync(composePath)
   // Stopped first, with the service's own grace period: its prune line is written during the stop. Then the
@@ -26,7 +27,7 @@ async function takeDown(name: string): Promise<void> {
   if (there) await composeDown(composePath)
   await removeProjectContainers(name)
   await nudgeTraefik()
-}
+})
 
 /** Deep sleep on request (the "Deep sleep" button): right away, also for a running sandbox. */
 export async function deepSleepNow(name: string): Promise<void> {

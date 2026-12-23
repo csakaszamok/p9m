@@ -26,7 +26,7 @@ import { ownFolders } from './ownFolders'
 import { cleanUnusedBases } from './systemBase'
 
 /** The migrations, in this order: each one's failure is logged, and the next goes on. Then the version is recorded. */
-function migrate(): Promise<unknown> {
+function migrate(backups: () => void): Promise<unknown> {
   const failed: string[] = []
   const failure = (what: string, work = 'migration') => (err: unknown) => { failed.push(what); console.error(`[${what}] ${work} failed:`, err) }
   // The roots of their host folders first: whoever makes a container anew looks whether each is there. Then an install
@@ -35,7 +35,9 @@ function migrate(): Promise<unknown> {
   return sayRefusedRoots().catch(failure('host-roots', 'the look at HOST_MOUNT_ROOTS'))
     .then(() => migrateHostRoots()).catch(failure('host-roots'))
     .then(() => leaveOldFolder()).catch(failure('paths'))
-    .then(() => migrateSubpaths()).catch(failure('subpaths'))
+    // It may take an hour with many sandboxes, and no backup waits for that: a held one is come back to at its end. The
+    // containers that hold the volume of a moved install folder are gone by now, so a backup's cannot keep it
+    .then(() => migrateSubpaths(backups)).catch(failure('subpaths'))
     .then(() => migrateAppsDomain()).catch(failure('apps-domain'))
     .then(() => migrateIsolatedNetwork()).catch(failure('network'))
     // Behind their egress gateway (or off it: EGRESS_FIREWALL=off), their image moved with it where the gateway needs a
@@ -106,5 +108,6 @@ export function startExecutorBackground(o: { egressReady: Promise<unknown> }): v
   startRegistryGc()
   // Bases of sysbox-vm system folders that no sandbox uses since an earlier Purgatorium (each removal cleans up too)
   try { cleanUnusedBases() } catch (err) { console.error('[base] clean-up failed:', err instanceof Error ? err.message : err) }
-  recoverBackups(() => o.egressReady.then(migrate)).catch(err => console.error('[backup] recovery failed:', err)).then(() => startBackupScheduler())
+  // recoverBackups has let go of what an earlier Purgatorium held before it migrates
+  recoverBackups(() => o.egressReady.then(() => migrate(startBackupScheduler))).catch(err => console.error('[backup] recovery failed:', err)).then(() => startBackupScheduler())
 }

@@ -69,7 +69,8 @@ export function withSubpaths(text: string, o: Form): string | null {
       const bind = bindOf(v)
       if (!bind) return v
       const source = bind.source.replace(/\\/g, '/').replace(/\/+$/, ''), at = source.lastIndexOf(`/${name}/`)
-      let file = at < 0 ? '' : source.slice(at + name.length + 2), target = bind.target
+      // ./inner, as one writes it by hand: beside the file, which is in the sandbox's folder
+      let file = source.startsWith('./') ? path.posix.normalize(source.slice(2)) : at < 0 ? '' : source.slice(at + name.length + 2), target = bind.target
       // Before 0.12.22 the whole folder, with the client's keys in it
       if (service === 'sandbox' && file === 'certs') { file = 'certs/server'; target = `${target}/server` }
       const place = SANDBOX_SUBPATHS.find(p => p.service === service && p.subpath === file)

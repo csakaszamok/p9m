@@ -419,7 +419,7 @@ describe('docker filter: its code', () => {
     // Which sandboxes there are: by the file system only
     for (const file of ['otherPrefix.ts', 'sandboxPaths.ts']) for (const m of fs.readFileSync(path.join(dir, '..', file), 'utf8').matchAll(/from '([^']+)'/g)) expect(m[1], file).toMatch(/^(node:)?(fs|path)$|^\.\/sandboxPaths$/)
     // Whether a sandbox is locked: the same
-    for (const file of ['lock.ts', 'sandboxFs.ts', 'webUser.ts']) for (const m of fs.readFileSync(path.join(dir, '..', file), 'utf8').matchAll(/from '([^']+)'/g)) expect(m[1], file).toMatch(/^(node:)?(fs|path)$|^\.\/(sandboxPaths|sandboxFs|webUser)$/)
+    for (const file of ['lock.ts', 'sandboxFs.ts', 'atomicWrite.ts', 'webUser.ts']) for (const m of fs.readFileSync(path.join(dir, '..', file), 'utf8').matchAll(/from '([^']+)'/g)) expect(m[1], file).toMatch(/^(node:)?(fs|path)$|^\.\/(sandboxPaths|sandboxFs|atomicWrite|webUser)$/)
     // The gateway's image name, read by the rules: it imports nothing
     const image = fs.readFileSync(path.join(dir, '..', 'egress', 'image.ts'), 'utf8')
     expect(image).not.toMatch(/\bimport\b|\brequire\(/)

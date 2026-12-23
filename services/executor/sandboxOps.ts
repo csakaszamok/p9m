@@ -65,7 +65,7 @@ import { isStackName } from '../dockerFilter/sandboxLabels'
 import { sandboxesVolume } from '../dockerFilter/volumeNames'
 import { withFilesVolume } from '../composeFiles'
 import { stackOfFiles } from './ownFolders'
-import { startedAgain } from './moveState'
+import { fileTurn, forgetMove, movingStopped, startedAgain } from './moveState'
 import { cleanUnusedBases, ensureBase, ensurePinnedBase, prepareUppers, systemDirsOf, SYSTEM_FOLDER, type Base } from './systemBase'
 
 // The key files sshd in a sandbox makes (foxglove's sshd-prepare.sh), private and public
@@ -116,9 +116,14 @@ async function runBeforeScript(
  */
 async function madeAnew(name: string, hasContainers: boolean): Promise<boolean> {
   const { moveSandbox, NotMovedError } = await import('../subpathMigration')
-  try { return await moveSandbox(name, { start: true }) === 'moved' } catch (err) {
+  try {
+    const did = await moveSandbox(name, { start: true })
+    refuseIfRemoving(name) // a delete since: its archive is being written
+    return did === 'moved'
+  } catch (err) {
+    refuseIfRemoving(name)
     if (!hasContainers || !(err instanceof NotMovedError)) throw err
-    console.warn(`[start] ${name}: started on its old containers, it could not be made anew (${err.message})`)
+    console.warn(`[start] ${name}: started on its old containers, it could not be made anew (${err.log})`)
     return false
   }
 }
@@ -172,6 +177,7 @@ async function restartWithClaim(name: string, own: StartClaim | null): Promise<S
     if (err instanceof HeldError) wakeAfterHold(name) // held since the stop: started afterwards
     throw err
   }
+  startedAgain(name)
   markWoken(name)
   announceStarted(name, dirOf(name))
   return { result: 'running' }
@@ -224,6 +230,7 @@ export const sandboxOps = {
     // Removed, and the web not done forgetting it: a new one would meet what it knew of the old one
     if (pendingRemoval(name)) throw new CleaningUpError(name)
     if (!sandboxesMounted()) throw new Error('opt/sandboxes is not mounted from the host (see docker-compose.yml): a sandbox created now would be lost')
+    forgetMove(name) // of one whose folder was taken away by hand
     const dir = newSandboxDir(owner, name)
     const existing = await listManagedContainers({ fresh: true })
     const rawNames = existingRawNames(existing)
@@ -471,8 +478,12 @@ export const sandboxOps = {
   /** heldSince: the stop of the hold of that time, not one on purpose: it does nothing once that is over. */
   async stopSandbox(name: string, heldSince?: string): Promise<void> {
     if (heldSince === undefined) resumeDone(name)
-    await this.getSandbox(name)
-    await composeStop(`${dirOf(name)}/docker-compose.yml`, heldSince)
+    // While it is made anew: afterwards, or its start would bring it back
+    await fileTurn(name, async () => {
+      await this.getSandbox(name)
+      if (heldSince === undefined) movingStopped(name)
+      await composeStop(`${dirOf(name)}/docker-compose.yml`, heldSince)
+    })
     announceStopped(name, dirOf(name))
     // On purpose: a sandbox that never sleeps stays asleep (the session watch starts one stopped any other way)
     if (heldSince === undefined) {
@@ -623,6 +634,7 @@ export const sandboxOps = {
       return archiving(async () => {
         // Its container holds the volumes; no new one starts meanwhile (isRemoving)
         await measurementDone(name)
+        await fileTurn(name, async () => {}) // it was being made anew: that ends first, and none begins now
         const dir = await archive(name)
         // A start of the old one is not counted any more (a start that hung)
         clearStartClaim(name)
@@ -637,6 +649,7 @@ export const sandboxOps = {
   async discardSandbox(name: string): Promise<void> {
     await removeOnce(name, () => inPhases(name, async () => {
       await measurementDone(name)
+      await fileTurn(name, async () => {})
       const dir = sandboxDir(name)
       if (!dir) throw new Error(`Sandbox not found: ${name}`)
       await removeLive(name, dir, await listProjectVolumes(name))
@@ -657,6 +670,7 @@ async function inPhases(name: string, remove: () => Promise<string>): Promise<st
     throw err
   }
   removalGone(id) // its remove takes its folder away, or throws
+  forgetMove(name)
   return result
 }
 

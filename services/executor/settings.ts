@@ -15,7 +15,7 @@ import { composePathOf, readSleepSettings, withSleepSettings, type SleepSettings
 import { usageFromStats } from '../usageSampler'
 import { markWoken } from './busy'
 import { brokenMounts, dockerWords, lookAtFolder, noRootWords, type FolderLook, type Look, type MountsOn } from './hostFolders'
-import { notMovedWhy } from './moveState'
+import { fileTurn, notMovedWhy } from './moveState'
 import { assertMadeAgain, nameNotMadeAgain } from './notMadeAgain'
 import { sandboxOps } from './sandboxOps'
 
@@ -29,7 +29,9 @@ async function memoryNow(name: string): Promise<number | null> {
 }
 
 /** New limits for a sandbox: live into its container (docker update, no restart), then into its compose file. */
-export async function applyLimits(
+export const applyLimits: typeof limitsNow = (name, ...rest) => fileTurn(name, () => limitsNow(name, ...rest))
+
+async function limitsNow(
   name: string, status: string, change: Partial<Limits>,
   deps: { composePath: (n: string) => string; update: (n: string, l: Limits) => Promise<void>; freshUsage: (n: string) => Promise<number | null>; runtime: (n: string) => string | null } = { composePath: composePathOf, update: updateResources, freshUsage: memoryNow, runtime: n => runtimeOf(n) }
 ): Promise<Limits> {
@@ -63,7 +65,9 @@ export async function applyLimits(
  * is read from the compose file, so no container changes for it.
  * renew: its running session still has the old time.
  */
-export async function updateSleepSettings(
+export const updateSleepSettings: typeof sleepNow = (name, ...rest) => fileTurn(name, () => sleepNow(name, ...rest))
+
+async function sleepNow(
   name: string, status: string, changes: Partial<SleepSettings>, composePath = composePathOf(name),
 ): Promise<{ settings: SleepSettings; renew: boolean }> {
   const before = fs.readFileSync(composePath, 'utf8')
@@ -80,7 +84,7 @@ export async function updateSleepSettings(
 }
 
 export async function setDiskLimit(name: string, bytes: number, composePath = composePathOf(name)): Promise<void> {
-  fs.writeFileSync(composePath, withDiskLimit(fs.readFileSync(composePath, 'utf8'), bytes))
+  await fileTurn(name, async () => fs.writeFileSync(composePath, withDiskLimit(fs.readFileSync(composePath, 'utf8'), bytes)))
 }
 
 export interface MountDeps {
@@ -165,14 +169,19 @@ async function recreateSandbox(name: string, composePath: string, start: boolean
  * only its file then, as in deep sleep. False: it was made anew meanwhile.
  */
 async function withTheMove(name: string, file: string, status: string, mounts: HostMount[], to: { stack: string; roots: string[] }, adds: boolean): Promise<boolean> {
-  const { moveSandbox, NotMovedError } = await import('../subpathMigration')
+  const { moveSandbox, NotMovedError, stillKept } = await import('../subpathMigration')
   const edit = (text: string) => withMounts(text, mounts, to)
   let did: string
   try { did = await moveSandbox(name, { edit }) } catch (err) {
     if (!(err instanceof NotMovedError)) throw new MountError(`The mounts were changed, but the sandbox did not start: ${dockerWords(err)}. Its data is there, start it once that is solved`, 409)
     if (status === 'running' || adds) throw new MountError(`nothing was changed: ${err.message}`, 400)
-    fs.writeFileSync(file, edit(fs.readFileSync(file, 'utf8')))
-    await composeDown(file, { orphans: true })
+    // Not when more than a mount is in the way: without its containers it could never run again
+    const other = await stillKept(name, text => withMounts(text, [], to))
+    if (other) throw new MountError(`nothing was changed: ${other}`, 400)
+    await fileTurn(name, async () => {
+      fs.writeFileSync(file, edit(fs.readFileSync(file, 'utf8')))
+      await composeDown(file, { orphans: true })
+    })
     console.log(`[mounts] ${name}: put into deep sleep without the mount, since it cannot be made anew yet: ${err.message}`)
     // What the list says of it: not that it goes on with its old containers, they are gone
     await moveSandbox(name).catch(() => {})
@@ -226,24 +235,26 @@ export async function setMounts(name: string, status: string, asked: HostMount[]
   if (status === 'running') assertNotHeld(file) // before anything is changed
   if (status !== 'deep_sleep' && !nameNotMadeAgain(name) && notMovedWhy(name) && await withTheMove(name, file, status, mounts, to, mounts.some(isNew))) return mounts
   if (status !== 'deep_sleep') assertMadeAgain(name) // the old container goes before the new one is made
-  // Read again: that check can take a minute, and the file may have changed since
-  const before = fs.readFileSync(file, 'utf8')
-  fs.writeFileSync(file, withMounts(before, mounts, to))
+  await fileTurn(name, async () => {
+    // Read again: that check can take a minute, and the file may have changed since
+    const before = fs.readFileSync(file, 'utf8')
+    fs.writeFileSync(file, withMounts(before, mounts, to))
+    if (status === 'deep_sleep') return
+    const start = status === 'running'
+    try {
+      await recreate(file, start)
+    } catch (err) {
+      fs.writeFileSync(file, before)
+      try { await recreate(file, start) } catch (again) {
+        const now = await (deps.statusOf ?? statusOf)(name).catch(() => '')
+        throw new MountError(`Docker refused it: ${dockerWords(err)}. The mounts are as they were, but the sandbox's container could not be brought back: ${dockerWords(again)}.${now === 'deep_sleep' ? ' The sandbox is now in deep sleep: its data is there, start it once that is solved' : ''}`, 409)
+      }
+      throw new MountError(`Docker refused it, nothing changed: ${hostFolderWords(dockerWords(err), next) ?? dockerWords(err)}`, 409)
+    }
+  })
   if (status === 'deep_sleep') {
     // One from before 0.26 that this mount kept back: only its file, and what the list says of it
     if (notMovedWhy(name)) await (await import('../subpathMigration')).moveSandbox(name).catch(err => console.warn(`[mounts] ${name}: ${dockerWords(err)}`))
-    return mounts
-  }
-  const start = status === 'running'
-  try {
-    await recreate(file, start)
-  } catch (err) {
-    fs.writeFileSync(file, before)
-    try { await recreate(file, start) } catch (again) {
-      const now = await (deps.statusOf ?? statusOf)(name).catch(() => '')
-      throw new MountError(`Docker refused it: ${dockerWords(err)}. The mounts are as they were, but the sandbox's container could not be brought back: ${dockerWords(again)}.${now === 'deep_sleep' ? ' The sandbox is now in deep sleep: its data is there, start it once that is solved' : ''}`, 409)
-    }
-    throw new MountError(`Docker refused it, nothing changed: ${hostFolderWords(dockerWords(err), next) ?? dockerWords(err)}`, 409)
   }
   return mounts
 }

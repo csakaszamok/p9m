@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Integration test: the upgrade from 0.25.1 with sandboxes of every state. This release makes each anew once, since
 # docker-filter takes no path of the host any more (services/subpathMigration.ts, docs/upgrading.md).
-# Made by the released 0.25.1, with its docker-compose.yml: three that run (one with a host folder), one that runs and
-# cannot be made anew (a disk below its host folder), one stopped by hand, one that fell asleep when idle, one in deep
+# Made by the released 0.25.1, with its docker-compose.yml: three that run (one with a host folder), two that run and
+# cannot be made anew (a disk below its host folder; a service added to its file by hand), one stopped by hand, one that fell asleep when idle, one in deep
 # sleep. Each has an app that answers and data in its volumes. Then this checkout's files, and p9m-executor is killed
 # twice, each time inside a sandbox (its containers gone or going, the new ones not up): one that ran, then one that was
 # stopped. There is no "between two": the round begins the next in the same moment. Started again it goes on:
@@ -10,6 +10,7 @@
 #     app's address. No container of one has a path of the host;
 #   - the one that cannot be made anew was not touched, not even restarted; it says why, and a restart moves it once the
 #     disk is gone;
+#   - the one with a service of its own runs on, that container too, and says which rule keeps it;
 #   - another start of p9m-executor touches none.
 # It prints how long each running one was away, from its container's end to its app's next answer.
 # The stack is put back at the end, with this checkout's compose files, also when a check fails.
@@ -51,8 +52,8 @@ KEEP_OLD=ghcr.io/csakaszamok/p9m:upgrade-old
 NAME="su$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 FULL="p9m-$NAME"
 # In the order the round takes them: those that run first, each group by name
-PLAIN=1 MOUNTED=2 LAST=3 STUCK=4 STOPPED=5 ASLEEP=6 DEEP=7
-RUNNING="$PLAIN $MOUNTED $LAST $STUCK" ALL="$PLAIN $MOUNTED $LAST $STUCK $STOPPED $ASLEEP $DEEP"
+PLAIN=1 MOUNTED=2 LAST=3 STUCK=4 STOPPED=5 ASLEEP=6 DEEP=7 HAND=8
+RUNNING="$PLAIN $MOUNTED $LAST $STUCK $HAND" ALL="$PLAIN $MOUNTED $LAST $STUCK $HAND $STOPPED $ASLEEP $DEEP"
 work=$(mktemp -d); hosts=$(mktemp -d); chmod 755 "$hosts"
 cp .env "$work/env"
 # In the checkout's root: the old file's relative paths (./data, ./opt/sandboxes) are the stack's own
@@ -206,7 +207,7 @@ wait_api || fail "the web of $OLD_TAG does not answer"
 # As on a server that never had this release
 sudo mv data/login "$KEPT" || fail "data/login could not be moved away"
 sudo rm -f data/executor/version.json data/executor/moving.json
-info "[1/4] seven sandboxes under $OLD_TAG"
+info "[1/4] eight sandboxes under $OLD_TAG"
 for n in $ALL; do
   idle=2h; [ "$n" != "$ASLEEP" ] || idle=1m
   api 201 POST /sandboxes -d "{\"name\":\"$NAME$n\",\"template\":\"starter\",\"idle_timeout\":\"$idle\"}"
@@ -225,9 +226,17 @@ for n in $ALL; do
   else [ -n "$(binds "$n")" ] || fail "$FULL$n has no path of the host under $OLD_TAG: there is nothing to move, and this test shows nothing"; fi
 done
 for n in $RUNNING; do wait_sessions "$n"; done
+# A service added to its file by hand, and its container as compose makes it. After the sessions: Sablier has none for it
+extra="$FULL$HAND-extra"; extra_image=$(docker inspect --format '{{.Config.Image}}' "$FULL$HAND-socat")
+file=$(sudo sh -c "ls opt/sandboxes/*/$FULL$HAND/docker-compose.yml")
+sudo sed -i "s|^services:\$|services:\n  extra:\n    image: $extra_image\n    container_name: $extra\n    entrypoint: [sleep]\n    command: ['1000000']\n    network_mode: none|" "$file"
+sudo grep -q "container_name: $extra" "$file" || fail "no service was added to $file"
+docker run -d --name "$extra" --network none --label "com.docker.compose.project=$FULL$HAND" --label com.docker.compose.service=extra \
+  --label "com.docker.compose.project.working_dir=/$(dirname "$file")" --entrypoint sleep "$extra_image" 1000000 >/dev/null || fail "the container of the added service does not run"
+EXTRA=$(docker inspect --format '{{.Id}} {{.State.StartedAt}}' "$extra")
 declare -A MACHINE=()
 for n in $RUNNING; do MACHINE[$n]=$(machine "$n"); done
-pass "$OLD_TAG: four run, one is stopped, one asleep, one in deep sleep; their files are mounted by the host's paths"
+pass "$OLD_TAG: five run, one is stopped, one asleep, one in deep sleep; their files are mounted by the host's paths"
 
 # ── [2/4] The upgrade, killed twice ──────────────────────────────────────────
 docker events --filter type=container --filter event=die --filter event=start --format '{{.TimeNano}} {{.Action}} {{index .Actor.Attributes "name"}}' > "$work/events" & watchers+=($!)
@@ -273,7 +282,7 @@ sleep 3 # one more probe of each
 kill "${watchers[@]}" 2>/dev/null || true; watchers=()
 for n in $ALL; do
   same_facts "$n"
-  [ "$n" = "$STUCK" ] || [ -z "$(binds "$n")" ] || fail "$FULL$n still has paths of the host: $(binds "$n")"
+  [ "$n" = "$STUCK" ] || [ "$n" = "$HAND" ] || [ -z "$(binds "$n")" ] || fail "$FULL$n still has paths of the host: $(binds "$n")"
 done
 for n in $RUNNING; do has_data "$n"; done
 [ "$(docker exec "$FULL$MOUNTED" cat /mnt/x/file)" = shared ] || fail "the host folder is not in $FULL$MOUNTED any more"
@@ -289,6 +298,15 @@ says_why
 code=$(curl -s -m 120 -o "$work/body" -w '%{http_code}' -X POST -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$FULL$STUCK/deep-sleep")
 [ "$code" != 200 ] && grep -qF "$hosts/media/disk1" "$work/body" || fail "$FULL$STUCK was put into deep sleep, or the refusal does not say why: $code $(head -c 400 "$work/body")"
 pass "the one with a disk below its host folder ran on untouched, and says why"
+hand_kept() {
+  [ "$(machine "$HAND")" = "${MACHINE[$HAND]}" ] || fail "$FULL$HAND, which has a service added by hand, was touched: docker-filter lets it not be made again"
+  [ "$(docker inspect --format '{{.Id}} {{.State.StartedAt}}' "$extra" 2>/dev/null)" = "$EXTRA" ] || fail "the added container of $FULL$HAND was touched"
+  api 200 GET "/sandboxes/$FULL$HAND"
+  jq -r '.not_moved // empty' "$work/body" | grep -q 'container extra .*only the containers' || fail "$FULL$HAND does not say that its added service keeps it: $(jq -c '{status, not_moved}' "$work/body")"
+}
+hand_kept
+grep -q "$FULL$HAND: NOT made anew.*container extra" <<<"$(docker compose logs --no-color p9m-executor 2>/dev/null)" || fail "p9m-executor's log does not name $FULL$HAND"
+pass "the one with a service added by hand runs on, that container too, and says why"
 
 for n in "$STOPPED" "$ASLEEP" "$DEEP"; do wait_app "$n" 300; has_data "$n"; [ -z "$(binds "$n")" ] || fail "$FULL$n has paths of the host after its wake: $(binds "$n")"; done
 pass "the sleeping ones and the one in deep sleep wake at a visit, with their data"
@@ -301,8 +319,8 @@ docker compose restart p9m-executor > "$work/up" 2>&1 || { cat "$work/up"; fail 
 wait_round
 for n in $RUNNING; do [ "$(machine "$n")" = "${MACHINE[$n]}" ] || fail "$FULL$n was touched by another start of p9m-executor"; done
 wait_api || fail "the web does not answer after p9m-executor's restart"
-says_why
-pass "another start touches no sandbox, and the one left still says why"
+says_why; hand_kept
+pass "another start touches no sandbox, and the two left still say why"
 disk_off
 api 200 POST "/sandboxes/$FULL$STUCK/restart"
 wait_app "$STUCK" 180
