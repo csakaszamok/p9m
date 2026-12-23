@@ -72,6 +72,18 @@ describe('runTerminal', () => {
     ws.close()
   })
 
+  it('a shell whose connection broke as it opened: the tab says it has ended, never "connected"', async () => {
+    const ws = fakeWs(); const s = fakeShell()
+    s.out.destroy()
+    await new Promise(r => setTimeout(r, 5))
+    const keepAlive = vi.fn(async () => {})
+    await runTerminal(ws, 'p9m-a1', { state: async () => ({ status: 'running' }), wake: async () => {}, openShell: async () => s.shell, keepAlive, keepAliveMs: 10, wakeTimeoutMs: 1000, pollMs: 10 })
+    expect(ws.sent).toEqual([{ type: 'error', text: expect.stringContaining('ended') }])
+    expect(ws.closed).toBe(true)
+    await new Promise(r => setTimeout(r, 40))
+    expect(keepAlive).not.toHaveBeenCalled()
+  })
+
   it('stops the keep-alive when the tab closes', async () => {
     vi.useFakeTimers()
     try {

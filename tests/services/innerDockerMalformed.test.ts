@@ -76,6 +76,14 @@ describe("a sandbox's Docker that answers what Docker never does", { timeout: 20
     expect((await everyWay()).map(e => e.statusCode)).toEqual([500, 500, 500, 500])
   })
 
+  it.each([['no body', ''], ['an empty message', '{"message":""}'], ['spaces', ' \n']])('an error without a text says so in plain words: %s', async (_what, body) => {
+    answer = (_req, res) => { res.statusCode = 500; res.end(body) }
+    for (const e of await everyWay()) {
+      expect(e.message).toContain('it gave no reason')
+      expect(e.message).not.toContain('[object')
+    }
+  })
+
   it('an ordinary error keeps its text', async () => {
     answer = (_req, res) => { res.statusCode = 409; res.end('{"message":"is not running"}') }
     expect((await everyWay())[2].message).toContain('is not running')
