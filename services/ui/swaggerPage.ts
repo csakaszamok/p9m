@@ -5,8 +5,8 @@
  */
 const CSP = [
   "default-src 'none'", "script-src 'self'", "style-src 'self'",
-  // The icons in swagger-ui.css are data: addresses
-  "img-src 'self' data:",
+  // The icons in swagger-ui.css are data: addresses, an image "Try it out" got as its answer is a blob: one
+  "img-src 'self' data: blob:",
   "connect-src 'self'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
 ].join('; ')
 

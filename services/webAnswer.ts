@@ -4,7 +4,7 @@ import { answerLoginDown, answerSignedOut, renewSession, signedIn } from './logi
 
 /** How server.ts sends an answer, and what an error becomes: the same for a route, /mcp and the Hub. A module of its own, for the tests. */
 
-/** log: before the error in the log (never the path in a format string: a % in the URL is no format directive); body: the 500's text for someone signed in; anyone else gets a general one, as the error may name a path or what Docker said */
+/** log: before the error in the log (never the path in a format string: a % in the URL is no format directive); body: the 500's text for someone signed in; anyone else gets a general one, as the error may name a path or what Docker said. The general one goes to Basic credentials (docker login) too, and to everyone on /wake, where nobody is asked who they are */
 export interface Failure { log: string[]; body: (err: unknown) => string }
 /** renewFor: the request, when it may be a page opened by someone signed in: that is doing something, so the idle time starts again (a background poll is no page) */
 export interface Made { response: Response; renewFor?: Request }
