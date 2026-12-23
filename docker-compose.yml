@@ -206,13 +206,13 @@ services:
   # OIDC provider (services/login/main.ts).
   # One-shot, on every up, before p9m-login, p9m-web-data and p9m: moves the two lists from data/ into data/login at the
   # first start of 0.26.0, never again (the web writes data/), and gives that folder and the three volumes to p9m-login
-  # (services/login/data.ts). After a rollback: docker compose run --rm p9m-login-data take-lists
+  # (services/login/data.ts)
   p9m-login-data:
     image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.25.1}
     entrypoint: ["node_modules/.bin/tsx", "services/login/moveData.ts"]
     volumes:
       - ./data:/app/data
-      # All three, where p9m-login has them: take-lists looks here whether it still runs
+      # All three, where p9m-login has them
       - p9m_login:/run/p9m-login
       - p9m_login_scripts:/run/p9m-login-scripts
       - p9m_login_key:/run/p9m-login-key

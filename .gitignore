@@ -60,7 +60,5 @@ data/app-access.key
 # Claude Code's scratch folder
 .claudecode-temp/
 
-# tests/old-compose.sh, tests/rollback.sh: an older release's compose file, while they run
+# tests/old-compose.sh: an older release's compose file, while it runs
 .old-compose.yml
-.rollback-compose.yml
-.rollback-login

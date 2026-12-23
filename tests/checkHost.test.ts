@@ -56,7 +56,7 @@ function ofData(release: string, files: Record<string, string | null>, before = 
     fs.chmodSync(dir, 0o755); fs.chmodSync(path.join(dir, 'data/executor'), 0o700)
     return execFileSync('runuser', ['-u', user, '--', 'bash', '-c', script], { cwd: dir, encoding: 'utf8' })
   }
-  try { return run(`set -uo pipefail\nfail() { echo "FAIL $1 $2"; }\nok() { echo "ok $1"; }\nwarn() { echo "WARN $1 $2"; }\nsection() { :; }\ndocker_ok=false\n${before}\n${part}`) } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+  try { return run(`set -uo pipefail\nfail() { echo "FAIL $1 $2"; }\nok() { echo "ok $1"; }\nwarn() { echo "WARN $1 $2"; }\nsection() { :; }\n${/^version_ge\(\).*$/m.exec(script)![0]}\ndocker_ok=false\n${before}\n${part}`) } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 }
 
 describe('check-host.sh: one minor version at a time, as services/versionStep.ts', () => {
@@ -91,12 +91,16 @@ describe('check-host.sh: one minor version at a time, as services/versionStep.ts
   it.runIf(process.getuid?.() === 0)('files that cannot be read: says that it could not check, and how', () => {
     expect(ofData('0.26.0', from25, '', 'nobody')).toMatch(/^WARN .*sudo bash check-host\.sh/)
   })
-  it.each([['0.26.0', from25, ''], ['0.27.0', from25, '0.26'], ['0.27.0', record('0.26.1'), ''], ['0.28.0', record('0.26.1'), '0.27'], ['0.26.0', record('0.28.0'), ''], ['1.0.0', record('0.30.0'), ''], ['1.1.0', record('0.30.0'), '1.0'], ['0.28.0', record('dev'), '']] as const)(
+  it.each([['0.26.0', from25, ''], ['0.27.0', from25, '0.26'], ['0.27.0', record('0.26.1'), ''], ['0.28.0', record('0.26.1'), '0.27'], ['1.0.0', record('0.30.0'), ''], ['1.1.0', record('0.30.0'), '1.0'], ['0.28.0', record('dev'), '']] as const)(
     "%s's, data %j: names %j", (release, files, first) => {
       const out = ofData(release, files as Record<string, string | null>)
       if (first) expect(out).toContain(`newest ${first} `)
       else expect(out).not.toContain('FAIL')
     })
+  it.each([['0.26.0', '0.28.0'], ['0.26.3', '0.26.4'], ['0.26.9', '0.26.10'], ['0.30.0', '1.0.0']])("%s's on data of %s: refused, there is no way back", (release, was) => {
+    expect(ofData(release, record(was))).toMatch(new RegExp(`^FAIL data/ is from Purgatorium ${was}: ${release} does not start with it, .*no way back`))
+  })
+  it.each([['0.26.4', '0.26.4'], ['0.26.4', '0.26.3'], ['0.26.0', '0.26.0-rc.1']])("%s's on data of %s: not a word", (release, was) => { expect(ofData(release, record(was))).toBe('') })
 })
 
 describe('check-host.sh: WEB_USER as docker compose reads it', () => {

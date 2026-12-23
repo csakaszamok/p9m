@@ -20,7 +20,6 @@ certs
 .vscode
 docker-compose*.yml
 .old-compose.yml
-.rollback-*
 # Made by a build or a test run
 site
 test-results
