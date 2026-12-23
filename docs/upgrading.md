@@ -32,7 +32,7 @@ Who is signed in is decided by a new service, `p9m-login`. It alone holds the ad
     bash check-host.sh
     ```
 
-**With a `WEB_USER=0:0` line, or the old `docker-compose.yml` and the new version in `P9M_VERSION`, Purgatorium does not start, and nothing in `data/` is changed.** `docker compose up -d` fails after about 45 seconds, and `docker compose logs p9m-web-data p9m-executor-data` says why. Running sandboxes run on meanwhile, but no sandbox wakes, there is no web UI and no API, and apps that need a sign-in do not answer. Do steps 1 and 2, and it goes on.
+**With a `WEB_USER=0:0` line, or the old `docker-compose.yml` and the new version in `P9M_VERSION`, Purgatorium does not start, and nothing in `data/` is changed.** `docker compose up -d` fails, and `docker compose logs p9m-web-data p9m-executor-data` says why. Running sandboxes run on meanwhile, but their apps do not answer, no sandbox wakes, and there is no web UI and no API. Do steps 1 and 2, and it goes on.
 
 What changes:
 
