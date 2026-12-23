@@ -476,6 +476,7 @@ pulls "$SB" "Brought back with --old-server-is-gone"
 if curl -sf -H "$A" "$P9M_API/runtimes" | jq -e '.[] | select(.name == "sysbox-vm" and .missing == null)' >/dev/null; then
   info "7. A VM sandbox (sysbox-vm)..."
   VM_RAW="bv$ID"
+  VM_NEW=""
   VM=$(create "{\"name\":\"$VM_RAW\",\"runtime\":\"sysbox-vm\",\"template\":\"empty\"}"); [ -n "$VM" ] && [ "$VM" != null ] || fail "create a VM sandbox"
   # is-system-running exits 1 for degraded: read its answer first (with pipefail the pipe would fail on that exit code)
   vm_up() { local state; state=$(docker exec "$VM" systemctl is-system-running 2>/dev/null) || true; [[ $state =~ ^(running|degraded)$ ]]; }
@@ -484,6 +485,7 @@ if curl -sf -H "$A" "$P9M_API/runtimes" | jq -e '.[] | select(.name == "sysbox-v
   marked() { [ "$(docker exec "$VM" sh -c 'cat /etc/p9m-test /usr/local/share/p9m/test /var/lib/p9m/test /root/p9m-test' 2>/dev/null | sort -u)" = "$1" ]; }
   wait_for 180 "the VM sandbox's systemd did not start" vm_up
   mark first
+  VM_ID=$(docker exec "$VM" cat /etc/machine-id)
   # A file of the image deleted: a whiteout in /usr's upper folder, which the backup keeps
   docker exec "$VM" rm /usr/bin/which
   docker exec "$VM" sh -c 'mkdir -p /var/cache/apt/archives /var/log/journal && head -c 1048576 /dev/zero > /var/cache/apt/archives/p9m-test.deb'
@@ -510,6 +512,15 @@ if curl -sf -H "$A" "$P9M_API/runtimes" | jq -e '.[] | select(.name == "sysbox-v
   docker exec "$VM" test ! -e /usr/bin/which && pass "...and /usr/bin/which is deleted again" || fail "/usr/bin/which is back after the restore"
   [ "$(docker exec "$VM" stat -c %u:%g /etc/shadow /usr/bin/passwd | paste -sd ' ')" = "0:42 0:0" ] && [ "$(docker exec "$VM" stat -c %a /usr/bin/passwd)" = 4755 ] && pass "...owned by root inside (/etc/shadow of the group shadow), setuid kept" || fail "owners after the restore: $(docker exec "$VM" stat -c '%u:%g %a %n' /etc/shadow /usr/bin/passwd | paste -sd ' ')"
   [ "$(docker exec "$VM" cat /proc/1/comm)" = systemd ] && pass "...and systemd runs it" || fail "PID 1 after the restore: $(docker exec "$VM" cat /proc/1/comm)"
+  [ "$(docker exec "$VM" cat /etc/machine-id)" = "$VM_ID" ] && pass "...with the machine-id it had" || fail "the machine-id after the restore: $(docker exec "$VM" cat /etc/machine-id), it was $VM_ID"
+  RESULT=$(restore "$VM" "{\"as\":\"bw$ID\"}" "$VM_FIRST"); [ "$RESULT" = ok ] || fail "VM restore as new: $(bk "$VM" | jq -c .last_restore)"
+  VM_NEW=$(bk "$VM" | jq -r .last_restore.as)
+  start "$VM_NEW"
+  VM_OLD=$VM VM=$VM_NEW
+  wait_for 180 "the VM restored as a new sandbox did not start" vm_up
+  marked first && NEW_ID=$(docker exec "$VM" cat /etc/machine-id) && [[ "$NEW_ID" =~ ^[0-9a-f]{32}$ ]] && [ "$NEW_ID" != "$VM_ID" ] \
+    && pass "Restored as a new sandbox: the same disk, a machine-id of its own" || fail "the VM restored as new: machine-id '$NEW_ID', the source's $VM_ID"
+  VM=$VM_OLD; del "$VM_NEW"
   del "$VM"
 fi
 

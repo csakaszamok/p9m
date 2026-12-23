@@ -15,6 +15,8 @@ import crypto from 'node:crypto'
 import vm from 'node:vm'
 import bcrypt from 'bcryptjs'
 import { generateCertBundle } from '../tls'
+import { rsaKeys } from './rsaStock'
+import { boostStart } from './startBoost'
 import { loadTemplate, type SandboxTemplate } from '../templateLoader'
 import { loadRuntime, type SandboxRuntime } from '../runtimeLoader'
 import { stampCapabilities } from '../capabilities'
@@ -419,7 +421,7 @@ export const sandboxOps = {
     // A runtime that runs no Docker: no Docker certificates, daemon.json, inner folder or inner stack
     const runsDocker = runtime.capabilities?.docker !== false
     if (!runsDocker) createInnerStack = false
-    const certs = runsDocker ? generateCertBundle(hostAddress, name, 2048, [`${rawName}-docker.${appDomain}`]) : null
+    const certs = runsDocker ? generateCertBundle(hostAddress, name, 2048, [`${rawName}-docker.${appDomain}`], rsaKeys) : null
     timer.lap('certificates')
     // System folders as overlays of the image's base (sysbox-vm): the base made the first time its image is used, before
     // anything is written
@@ -530,7 +532,8 @@ export const sandboxOps = {
 
     timer.lap('prepare')
     if (system) noteHalfMade(name, false)
-    await composeUp(`${dir}/docker-compose.yml`)
+    // Not one for the pool: a user's create goes before it
+    await composeUp(`${dir}/docker-compose.yml`, 'missing', undefined, owner === NOBODY ? undefined : ids => boostStart(name, `${dir}/docker-compose.yml`, ids.get('sandbox')?.[0]))
     timer.lap('compose up')
     return { certs, extras, template, innerText, appDomain, registryUrl, hasFrps, timer }
   },
@@ -583,6 +586,8 @@ export const sandboxOps = {
       registry_password: registryPassword,
       extras,
       ...(sshPrivateKey ? { ssh_private_key: sshPrivateKey } : {}),
+      // Nothing was deployed on its Docker, so nobody has waited for it
+      ...(certs && innerText === undefined ? { docker_starting: true as const } : {}),
       expected,
       tunnel: hasFrps && innerText !== undefined,
     }

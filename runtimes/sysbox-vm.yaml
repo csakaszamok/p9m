@@ -12,7 +12,7 @@ egress: { network: macvlan }
 docker_compose:
   services:
     sandbox:
-      image: ghcr.io/csakaszamok/foxglove:0.15.0-sysbox-vm
+      image: ghcr.io/csakaszamok/foxglove:0.16.0-sysbox-vm
       container_name: ${name}
       runtime: sysbox-runc
       # systemd's own signal to shut down: it stops the machine's services, then exits. More than systemd's own 90 s a

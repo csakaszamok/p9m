@@ -308,6 +308,7 @@
   const AGENT_BUTTON = '<div class="actions agent-actions"><button class="primary" data-act="export">Let your agent deploy…</button></div>'
   const STALE_APPS = 'Could not see its apps just now (the server is busy)'
   const STARTING_APPS = 'Starting: its apps show up in a moment'
+  const STARTING_DOCKER = 'Docker is starting in the sandbox: its apps show up in a moment'
 
   /** Beside the status in the list: it could not be made anew for this version */
   const movedMark = s => s.not_moved ? ` <span class="warn" title="${esc(s.not_moved)}">⚠</span><span class="sr-only">${esc(s.not_moved)}</span>` : ''
@@ -323,7 +324,7 @@
     // Running, but the sandbox did not answer just now (a busy server): the apps it last had. Just started
     // (s.starting, the first 90 s): an hourglass, not a warning, as its tunnel and apps are still on their way
     const stale = !s.apps_stale ? ''
-      : s.starting ? `<p class="muted starting">⏳ ${STARTING_APPS}${rows.length ? ': these are the apps it had last time.' : '.'}</p>`
+      : s.starting ? `<p class="muted starting">⏳ ${ctx.docker === false ? STARTING_APPS : STARTING_DOCKER}${rows.length ? ': these are the apps it had last time.' : '.'}</p>`
       : `<p class="not-answering">⚠ ${STALE_APPS}${rows.length ? ': these are the apps it had last time.' : '.'}</p>`
     if (!rows.length) return (stale || (declared ? '<p class="muted">No apps yet — declare the port an app listens on below to get a link.</p>'
       : '<p class="muted">No apps yet — publish a port on all interfaces (e.g. 8080:8080) to get a link.</p>')) + ports + agent

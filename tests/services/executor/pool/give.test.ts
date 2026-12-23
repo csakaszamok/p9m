@@ -64,7 +64,9 @@ afterAll(() => { vi.unstubAllEnvs(); fs.rmSync(root, { recursive: true, force: t
 describe('a create without a name', () => {
   it('gives a ready one: owner, creation time, keys, a new incarnation; the marker is gone; the same answer fields as an ordinary create', async () => {
     const [name] = await ready(1), dir = dirOf(name), before = text(dir)
-    const made = await create({ rawName: 'other' })
+    // Its Docker runs already: that is the one thing its answer does not say
+    const { docker_starting, ...made } = await create({ rawName: 'other' })
+    expect(docker_starting).toBe(true)
     vi.setSystemTime(Date.now() + 3_600_000)
     const at = Date.now(), got = await create()
     expect(got.name).toBe(name)

@@ -48,6 +48,7 @@ export const openapi = {
               registry_username: { type: 'string' },
               registry_password: { type: 'string' },
               tunnel_urls: { type: 'array', items: { type: 'string' } },
+              docker_starting: { type: 'boolean', description: "true: made without a starter stack, and its own Docker is still starting. A shell works already; try docker commands again for a few seconds" },
               extras: { type: 'object', additionalProperties: { type: 'string' }, description: 'Template-specific outputs (e.g. portainer_password, portainer_url)' }
             }
           }

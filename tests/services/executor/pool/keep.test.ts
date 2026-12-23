@@ -118,7 +118,7 @@ describe('the key', () => {
     P9M_INNER_SOCKET: 'how a running one is reached', DISK_USAGE_FILE: 'what was measured', BACKUPS_DELETED_FILE: 'for deletes', DEFAULT_TEMPLATE: "of a create without one; the pool's is always empty",
     EGRESS_GATEWAY: "a sandbox's own variable, not one of Purgatorium's", BACKUP_REPOSITORY: 'which host folders may be mounted', DOCKER_RULES: 'what docker-filter refuses',
     TEMPLATES_DIR: 'where the files are, which are in it', RUNTIMES_DIR: 'where the files are, which are in it', USER_CONSOLE: "shown on the users' address",
-    EGRESS_FIREWALL: 'the test above has it',
+    EGRESS_FIREWALL: 'the test above has it', COMPOSE_PROJECT_NAME: 'who works out the order of the start',
     DEFAULT_RUNTIME: 'the runtime is in PoolSpec; only sysbox is in the pool here', PUBLIC_URL: "the users' address, of which USER_HOST is the name",
     SANDBOX_QUOTA: 'how many', SANDBOX_QUOTA_MAX: 'how many', SANDBOX_MAX_TOTAL: 'how many',
   }

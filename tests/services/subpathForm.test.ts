@@ -41,7 +41,7 @@ describe('withSubpaths', () => {
     expect(oldOverlays(old)).toEqual(dirs); expect(oldOverlays(newCompose('sysbox-vm', NAME))).toEqual([]); expect(oldOverlays('a: [')).toEqual([])
     const half = withSubpaths(old, form({ system: undefined }))!
     expect(oldOverlays(half)).toEqual(dirs); expect(withSubpaths(half, form({ system: undefined }))).not.toBeNull()
-    expect(load(withSubpaths(half, form())!)).toEqual(load(newCompose('sysbox-vm', NAME)))
+    expect(load(withSubpaths(half, form({ images: runtimeImages() }))!)).toEqual(load(newCompose('sysbox-vm', NAME)))
     const whole = withSubpaths(old, form({ system: 'whole' }))!, v = load(whole).volumes
     expect([v.system_etc, v.system_opt, v.system]).toEqual([null, null, undefined]); expect(withSubpaths(whole, form({ system: undefined }))).toBeNull()
     expect(withSubpaths(old, form({ system: { system_base: '/a$b', system_dir: '/c' } }))).toContain('lowerdir=/a$$b/etc,')
@@ -49,7 +49,7 @@ describe('withSubpaths', () => {
   it('a file of 0.12: /inner writable and the whole of certs', () => {
     const old = compose025('sysbox', NAME).replace(/certs\/server:\/certs\/server:ro/, 'certs:/certs').replace(/\/inner:\/inner:ro/, '/inner:/inner')
     expect(old).toMatch(/p9m-X\/certs:\/certs$/m)
-    expect(load(withSubpaths(old, form()))).toEqual(load(newCompose('sysbox', NAME)))
+    expect(load(withSubpaths(old, form({ images: runtimeImages() })))).toEqual(load(newCompose('sysbox', NAME)))
   })
   it('host folders by their label; the root itself is the whole volume', () => {
     const mounts = [{ host: '/srv/media/a b', target: '/mnt/a', readonly: true }, { host: '/srv/media', target: '/mnt/all', readonly: false }]

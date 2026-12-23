@@ -13,7 +13,9 @@ for (const [k, v] of Object.entries({ SANDBOXES_DIR: `${root}/sb`, DEFAULT_TEMPL
   TEMPLATES_DIR: './templates', RUNTIMES_DIR: './runtimes', EXECUTOR_DATA_DIR: `${root}/data`, SANDBOX_SUBNET_POOL: '10.99.0.0/24' })) vi.stubEnv(k, v)
 
 export const SERVICES = ['sandbox', 'frps', 'socat', 'egress']
-const START = { stuck: '', egress: 'active', socatHealthyAfter: 3, asked: 0, dead: '', onUp: async (_name: string): Promise<void> => {}, onList: async (_name: string): Promise<void> => {}, started: [] as string[], images: {} as Record<string, string> }
+const START = { stuck: '', egress: 'active', socatHealthyAfter: 3, asked: 0, dead: '', onUp: async (_name: string): Promise<void> => {}, onList: async (_name: string): Promise<void> => {}, started: [] as string[],
+  /** Those that get more of the CPUs while they start */
+  weighted: [] as string[], images: {} as Record<string, string> }
 export const d = {
   containers: new Map<string, { service: string; state: string }[]>(), networks: new Set<string>(), volumes: new Set<string>(), holders: new Set<string>(),
   /** Made by a compose file that names nobody: their label says so for ever. mounts: the volume their files are in */
@@ -50,8 +52,9 @@ export const mocks = {
     hostResources: async () => ({ cpus: 1, memory: 2 ** 40 }),
   }),
   compose: async (orig: Orig) => ({ ...(await orig()),
-    composeUp: async (file: string) => {
+    composeUp: async (file: string, _pull?: unknown, _sh?: unknown, made?: unknown) => {
       const name = nameOf(file)
+      if (made) d.weighted.push(name)
       await d.onUp(name)
       if (fs.readFileSync(file, 'utf8').match(/^\s*p9m\.owner: ["']?p9m-pool/m)) d.poolMade.add(name)
       d.containers.set(name, SERVICES.map(service => ({ service, state: service === d.dead ? 'exited' : 'running' })))
@@ -76,7 +79,7 @@ export const mocks = {
 /** An empty Docker, and one ordinary sandbox's folder (without it, opt/sandboxes looks like a missing disk) */
 export function clean(): void {
   for (const all of [d.containers, d.networks, d.volumes, d.holders, d.poolMade]) all.clear()
-  Object.assign(d, START, { mounts: 'p9m_sandboxes', started: [], images: {} })
+  Object.assign(d, START, { mounts: 'p9m_sandboxes', started: [], weighted: [], images: {} })
   fs.rmSync(`${root}/sb`, { recursive: true, force: true })
   fs.mkdirSync(`${root}/sb/ann@x.test/p9m-anns`, { recursive: true })
   fs.writeFileSync(`${root}/sb/ann@x.test/p9m-anns/docker-compose.yml`, '      p9m.owner: ann@x.test\n')

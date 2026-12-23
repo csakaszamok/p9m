@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import {
-  baseCheckCommand, baseStreamCommand, BASE_STREAM_SCRIPT, BASE_UNPACK_SCRIPT, baseUnpackCommand, SYSTEM_FOLDERS_SCRIPT, systemFoldersCommand, systemMoveCommand, helperCommand, isHelperCommand, isHelperEnv, isHelperTarget, isRepository, resticEnvRefused, SSH_TARGET, emptyScript, DROP_DEVICES, BACKUP_EXCLUDES, RESTIC_COMMANDS, RESTIC_ENV_REFUSED, type HelperCommand,
+  baseCheckCommand, baseStreamCommand, BASE_STREAM_SCRIPT, BASE_UNPACK_SCRIPT, baseUnpackCommand, SYSTEM_FOLDERS_SCRIPT, systemFoldersCommand, systemMoveCommand, helperCommand, isHelperCommand, isHelperEnv, isHelperTarget, isRepository, resticEnvRefused, SSH_TARGET, emptyScript, newMachineIdScript, DROP_DEVICES, BACKUP_EXCLUDES, RESTIC_COMMANDS, RESTIC_ENV_REFUSED, type HelperCommand,
 } from '../../services/helperCommands'
 import { HOLD_FILE } from '../../services/hold'
 import { LOCK_FILE } from '../../services/lock'
@@ -158,7 +158,7 @@ describe('restic', () => {
   it('the backup leaves out the files that belong to this server', () => {
     for (const f of ['ssh-host-keys', HOLD_FILE, LOCK_FILE, SYSTEM_FOLDER]) expect(BACKUP_EXCLUDES).toContain(`/data/_config/${f}`)
   })
-  it('its two scripts, and no other', () => {
+  it('its scripts, and no other', () => {
     expect(shell('-ec', DROP_DEVICES)).toBe(true)
     // The last as a runtime of the admin's own may name a volume
     for (const s of ['docker_data', 'sandbox_opt', 'system_etc', 'My.data-1']) expect(shell('-ec', emptyScript(s)), s).toBe(true)
@@ -167,6 +167,10 @@ describe('restic', () => {
     expect(shell('-ec', `${DROP_DEVICES}; id`)).toBe(false)
     expect(shell('-ec', `${emptyScript('sandbox_opt')}; id`)).toBe(false)
     expect(shell('-ec', DROP_DEVICES, 'x')).toBe(false)
+    for (const s of ['system_etc', 'system_var', 'sandbox_etc', 'sandbox_var']) expect(shell('-ec', newMachineIdScript(s, `/data/${s}`)!), s).toBe(true)
+    expect(newMachineIdScript('docker_data', '/data/docker_data')).toBeNull()
+    expect(shell('-ec', newMachineIdScript('system_etc', '/data/system_usr')!)).toBe(false)
+    expect(shell('-ec', `${newMachineIdScript('system_etc', '/data/system_etc')}; id`)).toBe(false)
     // docker_data has its own script, which keeps the secrets
     expect(shell('-ec', emptyScript('sandbox_opt').replaceAll('sandbox_opt', 'docker_data'))).toBe(false)
     expect(isHelperCommand('restic', { entrypoint: ['/bin/sh'], cmd: ['-ec', DROP_DEVICES] })).toBe(false)

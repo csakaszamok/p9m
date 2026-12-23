@@ -23,7 +23,7 @@ If the sandbox had [backups](backups.md), they are kept as well, for `BACKUP_KEE
 
 The volume tarballs are the volumes as they were, so whatever root in the sandbox put there is in them too: setuid files and, from a `sysbox` sandbox, device nodes. Treat them as untrusted. Restore them only onto a `nosuid,nodev` filesystem, or, as below, strip setuid and setgid bits and device nodes (other than the 0:0 overlay whiteouts) right after extracting, the sweep export-restore runs.
 
-Restoring by hand, an archive of any release, as root (only root can read the archive), in the folder of Purgatorium's `docker-compose.yml`:
+Restoring by hand, an archive of any release, as root (only root can read the archive), in the folder of Purgatorium's `docker-compose.yml`. **If one delete left two archives, take each volume from the first archive that has it:** the second looks whole, usually with a `config/` and a normal manifest, but has only what was left by then.
 
 ```bash
 (set -e   # in a shell of its own, which stops at the first error

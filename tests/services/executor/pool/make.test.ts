@@ -41,6 +41,8 @@ describe('makeReady', () => {
     for (const f of ['ssh-key', 'ssh-key.pub', 'ssh-extra-keys', 'registry.hash', 'incarnation', 'extras.json']) expect(fs.existsSync(`${dir}/${f}`), f).toBe(false)
     // The host has one CPU: as a create of a user, cut to it
     expect(text(dir)).toMatch(/cpus: '?1'?\n/)
+    // It starts with the weight of any other: a user's create goes before it
+    expect(d.weighted).toEqual([])
     // A user of that name is nobody's either
     expect(identityOf(text(dir)).owner).toBe(NOBODY)
   })

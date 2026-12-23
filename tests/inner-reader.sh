@@ -114,10 +114,12 @@ running() {
 }
 # terminal <container>: opened, used and closed; its echo's median is in $work/echo
 terminal() {
-  local mark=$((100000 + RANDOM)) left='' pid
+  local mark=$((100000 + RANDOM)) left='' seen='' pid
   client "$work/t" "$GOOD" "$1" "$mark" 5 & pid=$!
   ready "$work/t" "a terminal in $1"
-  [ "$(running "$1" "$mark")" = 1 ] || fail "what the terminal in $1 started is not found ('$(running "$1" "$mark")'): its end would show nothing"
+  # The shell may not have started it yet; the terminal stays open for 5 seconds
+  for _ in $(seq 1 8); do seen=$(running "$1" "$mark"); [ "$seen" = 1 ] && break; sleep 0.3; done
+  [ "$seen" = 1 ] || fail "what the terminal in $1 started is not found ('$seen'): its end would show nothing"
   wait "$pid" || fail "the terminal in $1: $(tail -3 "$work/t")"
   for _ in $(seq 1 15); do left=$(running "$1" "$mark"); [ "$left" = 0 ] && break; sleep 1; done
   [ "$left" = 0 ] || fail "the shell in $1 runs on after its terminal was closed"

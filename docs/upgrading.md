@@ -150,9 +150,13 @@ done
 
 Begin once every sandbox is made anew (`docker compose logs p9m-executor | grep subpaths`). This restarts each sandbox, one after another, and starts those that are asleep; one in deep sleep gets the new keys without being woken. The exports, `.p9m` folders and docker contexts made before stop working: their owners make them anew. `200` is done. `423` is a locked one that sleeps, `409` one without Docker, or one being backed up or restored: do those later, by hand. `500` as a rule means that the new keys are in place but the restart failed: restart that sandbox, for until then its Docker still takes the old ones.
 
-#### A new image for `qemu` sandboxes
+#### A new image for every sandbox
 
-Only on Docker Desktop for Windows, where sandboxes run on `qemu`; other sandboxes are not touched. Their image is now foxglove 0.15.1, and Purgatorium moves each one to it at its first start: a running sandbox is restarted once, and the containers in it come back only if they have a [restart policy](https://docs.docker.com/engine/containers/start-containers-automatically/); start the others again yourself. Its files and volumes stay. An asleep one is made anew without being started, a deep-sleeping one gets the image when it wakes, and one held for a backup is moved at the next start.
+Every sandbox moves to foxglove 0.16.0 in the step in which it is [made anew](#every-sandbox-is-made-anew-once), without a restart of its own. The containers in it come back only if they have a [restart policy](https://docs.docker.com/engine/containers/start-containers-automatically/); start the others again yourself. Its files, volumes and SSH host keys stay, so nobody's `known_hosts` has to change. What is different:
+
+- SSH works while the sandbox's Docker is still starting.
+- A `sysbox-vm` sandbox gets a machine-id of its own; until now all of them had the image's. Software in it that is licensed or registered by the machine-id takes it for a new machine, once.
+- Loading a large image in a `qemu` sandbox no longer gets its VM killed for memory.
 
 #### `SANDBOX_PREFIX`
 
@@ -209,9 +213,9 @@ A file you added to `runtimes/`. **The files of a sandbox are no longer mounted 
 Only in a [runtime of your own](#a-runtime-of-your-own). Do this while 0.25 runs, for each sandbox made from that file (here `p9m-shop`, and the volume's new name `tools`):
 
 1. Copy the sandbox: `docker compose exec p9m-executor node /app/scripts/clone-sandbox.mjs pack p9m-shop`. It says the copy's name.
-2. Once all of them are copied, rename the volume in your runtime file, where it is mounted and under `volumes:`, then `docker compose restart docker-filter p9m p9m-executor`.
-3. In `data/executor/copies/<copy>/manifest.json` change `"suffix": "system"` to `"suffix": "tools"`. Leave the name of its `file`.
-4. `docker compose exec p9m-executor node /app/scripts/clone-sandbox.mjs unpack <copy> shop2` makes a new sandbox with all the data. Look whether everything is there, then delete the old one and the copy.
+2. Once all of them are copied, rename the volume in your runtime file, where it is mounted and under `volumes:`, then `docker compose restart docker-filter p9m p9m-executor`. Running sandboxes may fall asleep with that; a visit wakes them.
+3. As root, in `data/executor/copies/<copy>/manifest.json` change `"suffix": "system"` to `"suffix": "tools"`. Leave the name of its `file`.
+4. `docker compose exec p9m-executor node /app/scripts/clone-sandbox.mjs unpack <copy> shop2` makes a new sandbox with all the data, at addresses of its new name, and leaves it stopped. Check its apps' settings, start it, look whether everything is there, then delete the old one and the copy.
 
 [Copy a sandbox](copy-sandbox.md) says what does not come along, and when its owner has to agree.
 
@@ -225,6 +229,7 @@ The containers of 0.25 mount files by their path on the host, which `docker-filt
 - **What goes with the old containers:** what was changed outside a sandbox's volumes, as at every deep sleep or new image. On sysbox, Kata and qemu only `/opt`, `/root`, `/home`, `/srv` and Docker's data are volumes: packages installed with `apt` and changes in `/etc`, `/usr` and `/var` are lost. Before you upgrade, note them or put them into a script in `/root`. A sysbox-vm sandbox keeps them.
 - **A `sysbox-vm` sandbox is away longer:** what it changed in `/etc`, `/usr`, `/var` and `/opt` is copied into a volume while it is stopped, then compared, and only then are the old containers removed ([how](sysbox-vm-system-folders.md#the-move-of-a-sandbox-made-by-0237-to-025)). That takes as long as reading those files three times and writing them once; the log says how much it is. Measured once, on GitHub's runner: 8 seconds with 603 MB, the copy made twice since `p9m-executor` was killed during the first. **It needs twice that much free on the disk**, and the image the sandbox was made from (pulled if it is not there). Without either the sandbox runs on as it is, and says why; restart it once that is put right.
 - **Power cut, or `p9m-executor` stopped half way:** it goes on at its next start, and a sandbox that ran runs again.
+- **One started with `docker start` moments before the upgrade** may stay asleep after it: the upgrade restarts Sablier, which stops every sandbox it has no session for yet. A visit or **Start** wakes it; one that never sleeps starts by itself.
 - **A `sysbox-vm` sandbox that was not moved** takes no backup back in place: that is refused before anything of it is saved or stopped. Move it first (**Restart** it), or restore the backup as a new sandbox.
 - **Do not put an older `docker-compose.yml` of a sandbox back.** It names the folders of before the move, which may be older than what the sandbox wrote since.
 

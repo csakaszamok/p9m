@@ -218,6 +218,7 @@ pass "an exec's command line is not in the event stream (it is in Docker's own)"
 
 # ── 7. What Purgatorium's socket does not give ───────────────────────────────
 traefik_id=$(docker compose ps -q traefik)
+p9m_refused "a CPU weight for a container of the stack" "container (rule: whose)" POST "/containers/$traefik_id/update" '{"CpuShares":1024}'
 p9m_refused "a privileged container" "HostConfig.Privileged (rule: not allowed)" POST /containers/create "$(helper '{"Privileged":true}')"
 p9m_refused "a bind of the host's root" "HostConfig.Binds[0] (rule: bind)" POST /containers/create "$(helper '{"Binds":["/:/host"]}')"
 p9m_refused "a bind of /etc, read-only" "HostConfig.Binds[0] (rule: bind)" POST /containers/create "$(helper '{"Binds":["/etc:/host-etc:ro"]}')"
@@ -507,6 +508,14 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
   code=$(own_api -o "$own_work/body" -w '%{http_code}' -X POST "${P9M_API:-http://localhost:8081}/sandboxes" -d "{\"name\":\"$own_sandbox-old\",\"runtime\":\"old-runtime\",\"template\":\"empty\"}")
   [ "$code" = 400 ] && has "$(cat "$own_work/body")" 'runtime old-runtime is written for a Purgatorium before 0.26' || fail "a runtime file from before 0.26: $code $(head -c 300 "$own_work/body")"
   pass "a runtime file from before 0.26 is refused by its name; the others go on"
+
+  # Its CPU weight: up to the one of a new sandbox, and nothing with it; the containers beside it none
+  out=$(as_p9m POST "/containers/p9m-$own_sandbox/update" '{"CpuShares":4096}')
+  [ "$(status_of "$out")" = 200 ] && [ "$(docker inspect --format '{{.HostConfig.CpuShares}}' "p9m-$own_sandbox")" = 4096 ] || fail "a sandbox's CPU weight cannot be set: ${out:0:300}"
+  pass "Purgatorium: sets a sandbox's CPU weight"
+  p9m_refused "a higher CPU weight" "CpuShares (rule: value)" POST "/containers/p9m-$own_sandbox/update" '{"CpuShares":4097}'
+  p9m_refused "a CPU weight with another setting" "CpusetCpus (rule: not allowed)" POST "/containers/p9m-$own_sandbox/update" '{"CpuShares":1024,"CpusetCpus":"0"}'
+  p9m_refused "a CPU weight for frps" "CpuShares (rule: not allowed)" POST "/containers/$(docker ps -q --filter "label=com.docker.compose.project=p9m-$own_sandbox" --filter label=com.docker.compose.service=frps)/update" '{"CpuShares":1024}'
 
   # Host folders. From inside the executor's container, as a container of that sandbox
   with_folder() { # with_folder <a mount as JSON>: the create body of a container of the sandbox that has it

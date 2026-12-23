@@ -21,6 +21,8 @@ vi.mock('node:child_process', async orig => ({
     void Promise.resolve(docker.gate).then(() => done(null, { stdout: '', stderr: '' }))
   },
 }))
+// It lists no container, so composeUp has compose start them all (up -d)
+vi.mock('../../services/dockerClient', async orig => ({ ...(await orig<object>()), dockerode: () => ({ listContainers: async () => [] }) }))
 let live: SandboxMeta[] = []
 vi.mock('../../services/docker', async orig => ({
   ...(await orig<typeof import('../../services/docker')>()),

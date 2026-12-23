@@ -56,6 +56,8 @@ export interface CreateSandboxResult {
   client_cert: string
   client_key: string
   tunnel_urls: string[]
+  /** Its Docker was not waited for: it takes connections within seconds. Absent once it runs, or for a VM without Docker */
+  docker_starting?: true
   registry_url: string
   registry_username: string
   registry_password: string

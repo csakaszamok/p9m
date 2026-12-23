@@ -69,7 +69,7 @@ describe('an ordinary create', () => {
         authorized_keys: `ssh-ed25519 ${OWNERS} ann\nssh-ed25519 ${EXTRA} extra\nssh-ed25519 <generated>\n`, 'ssh-extra-keys': `ssh-ed25519 ${EXTRA} extra\n`,
         'ssh-key': '<OPENSSH PRIVATE KEY>\n', 'ssh-key.pub': 'ssh-ed25519 <generated>\n', 'registry.hash': '<hex>:<hex>', incarnation: '<uuid>\n', 'extras.json': '{}', 'instance-name': raw,
       })
-      expect(Object.keys(made).sort()).toEqual(['ca_cert', 'client_cert', 'client_key', 'docker_host', 'expected', 'extras', 'name', 'registry_password', 'registry_url', 'registry_username', 'run', 'ssh_private_key', 'tunnel'])
+      expect(Object.keys(made).sort()).toEqual(['ca_cert', 'client_cert', 'client_key', 'docker_host', ...(['kata', 'qemu'].includes(runtime) ? ['docker_starting'] : []), 'expected', 'extras', 'name', 'registry_password', 'registry_url', 'registry_username', 'run', 'ssh_private_key', 'tunnel'])
       expect(made.run.incarnation).toBe(fs.readFileSync(`${dir}/incarnation`, 'utf8').trim())
       expect((await announcedForTests(null)).filter(e => e.name === `p9m-${raw}`).map(e => e.kind)).toEqual(['sandbox.started'])
     }, 60_000)

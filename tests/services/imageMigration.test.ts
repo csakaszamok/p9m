@@ -189,22 +189,22 @@ describe('migrateSandboxImage', () => {
     expect(await migrateSandboxImage(dir, images)).toEqual(['p9m-k'])
     expect(imageOf(fs.readFileSync(`${dir}/p9m-k/docker-compose.yml`, 'utf8'))).toBe(images.kata)
   })
-  it('the shipped runtimes: a qemu sandbox on 0.15.0 or older moves to 0.15.1, once; a held one waits; the others on 0.15.0 stay as they are', async () => {
+  it('the shipped runtimes: a sandbox on an older image moves to 0.16.0, once, whatever its runtime; a held one waits', async () => {
     vi.mocked(getSandboxState).mockResolvedValue(state('running'))
     vi.stubEnv('RUNTIMES_DIR', 'runtimes')
     const shipped = runtimeImages()
     vi.unstubAllEnvs()
     const at = (kind: string, version = '0.15.0') => `ghcr.io/csakaszamok/foxglove:${version}-${kind}`
-    const dir = usersDir(['p9m-new', 'p9m-held'], at('qemu'))
-    const others = ['sysbox', 'sysbox-vm', 'kata']
-    for (const [name, image] of [['p9m-old', at('qemu', '0.14.2')], ...others.map(k => [`p9m-${k}`, at(k)])]) {
+    const dir = usersDir(['p9m-held'], at('qemu', '0.15.1'))
+    const kinds = ['sysbox', 'sysbox-vm', 'kata', 'qemu']
+    for (const [name, image] of [['p9m-older', at('qemu', '0.14.2')], ['p9m-qemu1', at('qemu', '0.15.1')], ...kinds.map(k => [`p9m-${k}`, at(k)])]) {
       fs.mkdirSync(`${dir}/${name}`); fs.writeFileSync(`${dir}/${name}/docker-compose.yml`, compose(image))
     }
     fs.writeFileSync(`${dir}/p9m-held/hold.json`, JSON.stringify({ reason: 'backup', since: '2026-12-22T10:00:00.000Z', wasRunning: true }))
     const imageNow = (n: string) => imageOf(fs.readFileSync(`${dir}/${n}/docker-compose.yml`, 'utf8'))
-    expect((await migrateSandboxImage(dir, shipped)).sort()).toEqual(['p9m-new', 'p9m-old'])
-    expect(['p9m-new', 'p9m-old', 'p9m-held'].map(imageNow)).toEqual([at('qemu', '0.15.1'), at('qemu', '0.15.1'), at('qemu')])
-    for (const k of others) expect(imageNow(`p9m-${k}`)).toBe(at(k))
+    expect((await migrateSandboxImage(dir, shipped)).sort()).toEqual(['p9m-older', 'p9m-qemu1', ...kinds.map(k => `p9m-${k}`)].sort())
+    expect(['p9m-older', 'p9m-qemu1', 'p9m-held'].map(imageNow)).toEqual([at('qemu', '0.16.0'), at('qemu', '0.16.0'), at('qemu', '0.15.1')])
+    for (const k of kinds) expect(imageNow(`p9m-${k}`)).toBe(at(k, '0.16.0'))
     expect(await migrateSandboxImage(dir, shipped)).toEqual([])
   })
   it('an old sysbox does not hold back -dind sandboxes', async () => {
