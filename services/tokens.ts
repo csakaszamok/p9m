@@ -27,6 +27,8 @@ export type TokenExpiry = '30d' | '90d' | 'never'
 
 const EXPIRY_DAYS: Record<TokenExpiry, number | null> = { '30d': 30, '90d': 90, never: null }
 const LAST_USED_RESOLUTION_MS = 60_000
+/** When the log last said that it could not be written: not at each call */
+let notSavedAt = 0
 
 /** Missing file = no tokens; a corrupt file throws so it is never silently overwritten. */
 function load({ file: f }: ListFile): TokenRecord[] {
@@ -167,7 +169,13 @@ export function resolveToken(token: string, now = new Date(), file = tokensFile(
   const last = record.last_used_at ? Date.parse(record.last_used_at) : 0
   if (now.getTime() - last >= LAST_USED_RESOLUTION_MS) {
     record.last_used_at = now.toISOString()
-    save(list, file)
+    // A full disk: the token counts all the same
+    try { save(list, file) } catch (err) {
+      if (now.getTime() - notSavedAt >= LAST_USED_RESOLUTION_MS || now.getTime() < notSavedAt) {
+        notSavedAt = now.getTime()
+        console.error(`[tokens] when a token was last used cannot be written: ${err instanceof Error ? err.message : err}`)
+      }
+    }
   }
   return { id: record.id, owner: record.owner, sandbox: record.sandbox ?? null, creator: record.kind === 'creator' ? [...(record.sandboxes ?? [])] : null }
 }

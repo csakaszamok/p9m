@@ -5,7 +5,8 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { writeFileAtomic, type ListFile } from '../../../services/atomicWrite'
-import { LISTS, moveLoginData, takeLists } from '../../../services/login/data'
+import { openFolder } from '../../../services/webUser'
+import { LISTS, moveLoginData, takeLists, tryAs } from '../../../services/login/data'
 import { addSshKey, sshKeysOf } from '../../../services/sshKeys'
 import { addCreatedSandbox, createToken, listTokens, resolveToken } from '../../../services/tokens'
 import { createCreatorToken } from '../../helpers/creatorToken'
@@ -378,12 +379,66 @@ describe.skipIf(process.platform !== 'linux')('the lists move, once', () => {
   it('owners that cannot be changed (Docker Desktop): said once, with names as they are safe to print; the modes are set all the same', () => {
     seed(); fs.mkdirSync(to, { mode: 0o755 }); fs.writeFileSync(path.join(to, 'a\nb'), '', { mode: 0o644 })
     vi.spyOn(fs, 'fchownSync').mockImplementation(() => { throw Object.assign(new Error('EPERM'), { code: 'EPERM' }) })
-    expect(moveLoginData({ from, to, owner: { uid: 4242, gid: 4242 }, log }).moved).toEqual([...LISTS])
+    expect(moveLoginData({ from, to, owner: { uid: 4242, gid: 4242 }, log, tried: () => '' }).moved).toEqual([...LISTS])
     const line = said.filter(s => /chown -R 4242:4242/.test(s))
     expect(line).toHaveLength(1)
     expect(line[0]).not.toContain('\n')
     expect(line[0]).toContain('a\\nb')
     expect(['', 'a\nb', ...LISTS].map(f => fs.statSync(path.join(to, f)).mode & 0o7777)).toEqual([0o700, 0o600, 0o600, 0o600])
+  })
+})
+
+// NFS with root_squash: root in the container is nobody there, so the folder stays 0700 and another's
+describe.skipIf(process.platform !== 'linux')("a folder that cannot be given to p9m-login's user", () => {
+  const chowns: Array<[string, () => void]> = [
+    ['fails', () => { throw Object.assign(new Error('EPERM'), { code: 'EPERM' }) }],
+    ['does nothing', () => {}],
+  ]
+  const all = () => state(top).map(([f, mode, ino, content]) => [f, mode, ino, content])
+
+  it.skipIf(!root).each(chowns)('a chown that %s: refused with what to do, and nothing is changed', (_, chown) => {
+    seed()
+    for (const there of [false, true]) {
+      if (there) { fs.mkdirSync(to, { mode: 0o755 }); fs.writeFileSync(path.join(to, 'sessions.json'), '{}', { mode: 0o644 }) }
+      const before = all()
+      vi.spyOn(fs, 'fchownSync').mockImplementation(chown)
+      expect(move, `there: ${there}`).toThrow(/data\/login.*10002:10002.*no list was changed.*root_squash/)
+      expect(take, `there: ${there}`).toThrow(/root_squash/)
+      vi.restoreAllMocks()
+      expect(all()).toEqual(before)
+    }
+  })
+  it('data/ takes no new folder: refused the same way', () => {
+    seed()
+    const real = fs.mkdirSync
+    vi.spyOn(fs, 'mkdirSync').mockImplementation(((p: string, o: object) => { if (p.startsWith(from)) throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); return real(p, o) }) as never)
+    expect(move).toThrow(/no list was changed.*root_squash/)
+    expect(here(from)).toEqual([...LISTS])
+  })
+  it('its user can use it all the same (Docker Desktop), or it cannot be tried: it goes on', () => {
+    vi.spyOn(fs, 'fchownSync').mockImplementation(() => {})
+    for (const answer of ['', null]) {
+      seed(); fs.rmSync(to, { recursive: true, force: true })
+      const tried = vi.fn(() => answer)
+      expect(moveLoginData({ from, to, owner: { uid: 4242, gid: 4242 }, log, tried }).moved).toEqual([...LISTS])
+      expect(tried).toHaveBeenCalledTimes(1)
+      expect(here(from)).toEqual([`${TOKENS}.moved`, `${KEYS}.moved`])
+    }
+  })
+  it.skipIf(!root)('one that can be given is not tried, nor is one that was', () => {
+    seed()
+    const tried = vi.fn(() => 'no')
+    const run = () => moveLoginData({ from, to, log, tried })
+    run(); run()
+    expect(tried).not.toHaveBeenCalled()
+  })
+  it.skipIf(!root)('is tried as that user, also below a folder it may not enter', () => {
+    fs.mkdirSync(to, { mode: 0o700 })
+    const asked = () => { const fd = openFolder(to); try { return tryAs(fd, { uid: 10002, gid: 10002 }) } finally { fs.closeSync(fd) } }
+    expect(asked()).toMatch(/denied/i)
+    fs.chownSync(to, 10002, 10002)
+    expect(asked()).toBe('')
+    expect(here(to)).toEqual([])
   })
 })
 

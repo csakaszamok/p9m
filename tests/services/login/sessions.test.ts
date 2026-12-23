@@ -150,6 +150,15 @@ describe('sign everyone out', () => {
 })
 
 describe('sessions.json', () => {
+  it("in a folder p9m-login may not enter: says whose the folder is, not to delete a file that may not be there", () => {
+    const dir = path.dirname(file()), { uid, gid } = fs.statSync(dir)
+    vi.spyOn(fs, 'readFileSync').mockImplementation(() => { throw Object.assign(new Error('EACCES'), { code: 'EACCES' }) })
+    let why = ''
+    try { checkSessions(env) } catch (err) { why = (err as Error).message } finally { vi.restoreAllMocks() }
+    expect(why).toContain(`${dir} belongs to ${uid}:${gid}, mode 700`)
+    expect(why).toContain('docker compose logs p9m-login-data')
+    expect(why).not.toContain('delete')
+  })
   it('missing: nobody has signed out', () => {
     expect(() => checkSessions(env)).not.toThrow()
     expect(isVoid(createSession('ann@x.test', 'user', T, env))).toBe(false)

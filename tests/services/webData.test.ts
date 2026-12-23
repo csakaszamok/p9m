@@ -67,9 +67,18 @@ describe.skipIf(!root || process.platform !== 'linux')('giveWebItsFiles', () => 
     expect(tried).toHaveBeenCalledTimes(1) // not once for each file of a large data/
     expect(said).toHaveLength(1)
     expect(said[0]).toContain(data)
-    expect(said[0]).toMatch(/chown -R 10001:10001.*docker compose up -d/)
+    expect(said[0]).toMatch(/chown -h 10001:10001.*docker compose up -d/)
     fs.chmodSync(data, 0o777)
     expect(as(WEB, `echo x > ${data}/new && echo ok`)).toBe('ok\n')
+  })
+
+  it("the fix leaves out what is another service's: run as it is said, their files stay theirs", () => {
+    fs.mkdirSync(`${data}/login`); fs.writeFileSync(`${data}/login/access-tokens.json`, '[]')
+    give({ chown: () => {}, skip: [`${data}/executor`, `${data}/login`] })
+    const line = /in that folder on the host: (find .* \+)/.exec(said[0])![1]
+    execFileSync('sh', ['-c', line], { cwd: data })
+    for (const p of ['', 'access-tokens.json', 'egress/p9m-a.json']) expect(own(path.join(data, p)), p).toBe('10001:10001')
+    for (const p of ['executor', 'executor/disk-usage.json', 'login', 'login/access-tokens.json']) expect(own(path.join(data, p)), p).toBe('0:0')
   })
 
   it('folders nested thousands deep do not stop it: what is too deep is in failed, said once, the rest is done', () => {

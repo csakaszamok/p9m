@@ -224,7 +224,8 @@ services:
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]
-    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    # SETUID, SETGID: where the owner does not say who may use a folder it tries as 10002 (Docker Desktop, NFS)
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]
     security_opt: ["no-new-privileges:true"]
     restart: "no"
     logging: *logging

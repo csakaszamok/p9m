@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import path from 'node:path'
 import { writeFileDurable } from '../atomicWrite'
 import { SESSION_MAX_AGE } from '../cookies'
 import { loginFile } from '../dataPaths'
@@ -29,6 +30,15 @@ const numbers = (v: unknown): Map<string, number> | null => {
   return all.every(([, n]) => Number.isFinite(n)) ? new Map(all as Array<[string, number]>) : null
 }
 
+/** The file's owner; the folder's when it cannot be entered */
+function whose(f: string): string {
+  for (const at of [f, path.dirname(f)]) try {
+    const { uid, gid, mode } = fs.statSync(at)
+    return `${at} belongs to ${uid}:${gid}, mode ${(mode & 0o777).toString(8)}`
+  } catch { /* the folder's then */ }
+  return 'its folder cannot be looked at either'
+}
+
 /** No file: nobody has signed out. One that is there and unreadable throws: as empty it would bring sessions back */
 function load(env: NodeJS.ProcessEnv): SignOuts {
   const f = file(env)
@@ -37,6 +47,7 @@ function load(env: NodeJS.ProcessEnv): SignOuts {
   try { text = fs.readFileSync(f, 'utf8') } catch (err) {
     const code = (err as NodeJS.ErrnoException).code
     if (code === 'ENOENT') return { before: 0, voided: new Map(), signedOut: new Map() }
+    if (code === 'EACCES' || code === 'EPERM') throw new Error(`${f} cannot be read (${code}), if it is there: ${whose(f)}, and p9m-login runs as ${process.getuid?.()}:${process.getgid?.()}. docker compose up -d gives it its files; docker compose logs p9m-login-data says why it could not`)
     throw broken(code ?? 'error')
   }
   let v: unknown

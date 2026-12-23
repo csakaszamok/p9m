@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -53,6 +53,14 @@ describe('token store', () => {
     expect(listTokens('alice@example.com')[0].last_used_at).toBe('2026-09-27T10:00:10.000Z')
     resolveToken(a.token, new Date('2026-09-27T10:01:20Z'))
     expect(listTokens('alice@example.com')[0].last_used_at).toBe('2026-09-27T10:01:20.000Z')
+    // A full disk: the token counts all the same, and the log is not filled with it
+    const full = { file: FILE, write: () => { throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }) } }
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      for (const s of [0, 10, 59]) expect(resolveToken(a.token, new Date(Date.parse('2026-09-27T10:05:00Z') + s * 1000), full)).toMatchObject({ owner: 'alice@example.com' })
+      expect(errors.mock.calls.flat().join(' ')).toMatch(/last used.*ENOSPC/)
+      expect(errors).toHaveBeenCalledTimes(1)
+    } finally { errors.mockRestore() }
   })
 
   it('binds a token to one sandbox and resolves the binding', () => {

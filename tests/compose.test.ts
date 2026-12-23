@@ -353,13 +353,14 @@ describe('docker-compose.yml', () => {
       expect(lg.restart).toBe('unless-stopped')
       expect(lg.environment?.ADMIN_TOKEN).toMatch(/^\$\{ADMIN_TOKEN:\?/)
     })
-    it('its one-shot: no network, the three file capabilities, data/ and the three volumes where p9m-login has them', () => {
+    it('its one-shot: no network, only the capabilities for its files, data/ and the three volumes where p9m-login has them', () => {
       expect(once.image).toBe(web.image)
       expect(once.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/login/moveData.ts'])
       expect(once.volumes).toEqual(['./data:/app/data', ...lg.volumes!.slice(1)])
       expect(once.environment).toEqual({ P9M_COMPOSE: '0.26', WEB_USER: '${WEB_USER:-}' })
       expect([once.network_mode, once.read_only, once.restart, once.user, once.tmpfs]).toEqual(['none', true, 'no', undefined, ['/tmp']])
-      expect([once.cap_drop, once.cap_add, once.security_opt]).toEqual([['ALL'], ['CHOWN', 'DAC_OVERRIDE', 'FOWNER'], ['no-new-privileges:true']])
+      // SETUID, SETGID: it tries the folder as p9m-login's user, where that cannot be told by its owner (services/login/data.ts)
+      expect([once.cap_drop, once.cap_add, once.security_opt]).toEqual([['ALL'], ['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'SETUID', 'SETGID'], ['no-new-privileges:true']])
     })
     it('the image has a name for both users; the development file builds each service of the release image', () => {
       expect(fs.readFileSync('Dockerfile', 'utf8')).toMatch(/-u 10001 [\s\S]*-u 10002 /)

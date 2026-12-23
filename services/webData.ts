@@ -71,8 +71,11 @@ export function giveWebItsFiles(o: { roots: string[]; skip: string[]; log?: Log;
     const n = failed.length - before
     if (n) {
       const some = failed.slice(before, before + 3).join(', ')
+      // Theirs would be given to the web too
+      const others = o.skip.map(p => path.relative(root, p)).filter(p => p && !p.startsWith('..'))
+      const command = `find . ${others.map(p => `-path ./${p} -prune -o `).join('')}-exec chown -h ${WEB_UID}:${WEB_GID} {} +`
       log(`[web-data] ${root}: ${n === 1 ? 'one place' : `${n} places`} could not be given to ${WEB_UID}:${WEB_GID} (${some}${n > 3 ? ', ...' : ''}). `
-        + `Purgatorium starts if it can write there all the same (Docker Desktop's folders); if its log says it cannot: chown -R ${WEB_UID}:${WEB_GID} that folder on the host, then docker compose up -d`)
+        + `Purgatorium starts if it can write there all the same (Docker Desktop's folders); if its log says it cannot, in that folder on the host: ${command}, then docker compose up -d`)
     }
   }
   if (changed) log(`[web-data] ${changed} files and folders given to ${WEB_UID}:${WEB_GID}`)
