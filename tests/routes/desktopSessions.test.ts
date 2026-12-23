@@ -390,6 +390,20 @@ describe('POST /desktop/choose', () => {
     expect(sandboxService.startSandbox).not.toHaveBeenCalled()
   })
 
+  it('New sandbox, and p9m-login started again while it was made: the token gains it with a proof of now', async () => {
+    const { login, proverForTests, setLoginForTests } = await import('../../services/login/index')
+    const { createLoginCore } = await import('../../services/login/core')
+    const usual = { ...login(), proveNow: proverForTests()! }
+    // The key that signs is new at each start
+    let running = createLoginCore()
+    setLoginForTests({ proveNow: a => running.proveNow(a), call: (o, a) => running.call(o, a) })
+    vi.mocked(createSandboxRequest).mockImplementationOnce(async () => { running = createLoginCore(); return Response.json({ name: 'p9m-k3x9q2' }, { status: 201 }) })
+    try {
+      const { token, id } = await started()
+      expect((await choose({ id, new: '1' })).status).toBe(200)
+      expect(resolveToken(token)!.creator).toEqual(['p9m-k3x9q2'])
+    } finally { setLoginForTests(usual) }
+  })
   it('New sandbox at the limit: the page shows Purgatorium\'s message, poll says failed with it', async () => {
     vi.mocked(createSandboxRequest).mockResolvedValueOnce(Response.json({ error: 'You already have 2 running sandboxes (your limit)' }, { status: 409 }))
     const s = await started()

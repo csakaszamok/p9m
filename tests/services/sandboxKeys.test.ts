@@ -13,6 +13,7 @@ const { setExecutorForTests, systemCaller } = await import('../../services/execu
 const { withLogin, proofFor, provedOf } = await import('../../services/login/context')
 const { login, proverForTests, setLoginForTests } = await import('../../services/login/index')
 const { LoginDownError } = await import('../../services/login/client')
+const { createLoginCore } = await import('../../services/login/core')
 const { ExecutorError } = await import('../../services/executor/errors')
 const { peek } = await import('../../services/login/seal')
 const { createCreatorToken, createToken, listTokens } = await import('../../services/tokens')
@@ -128,15 +129,42 @@ describe('a creator token', () => {
     })
     expect(listTokens().find(t => t.id === info.id)!.sandboxes).toEqual(['p9m-old', 'p9m-new'])
   })
-  it('its list cannot be written: the sandbox is made all the same, asked once only, and the log says so', async () => {
+  it('its list cannot be written: tried a few times, then the sandbox is made all the same, and the log says so', async () => {
     const add = vi.fn(async () => { throw new LoginDownError() })
     but('tokens.addSandbox', add)
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
     try {
-      await as(createCreatorToken(ANN).token, async p => { expect((await create(p)).name).toBe('p9m-new') })
+      const made = as(createCreatorToken(ANN).token, create)
+      await vi.runAllTimersAsync()
+      expect((await made).name).toBe('p9m-new')
       expect(errors.mock.calls.flat().join(' ')).toContain('p9m-new')
-    } finally { errors.mockRestore() }
+    } finally { errors.mockRestore(); vi.useRealTimers() }
+    expect(add).toHaveBeenCalledTimes(4)
+  })
+  it('refused for another reason: not tried again', async () => {
+    const add = vi.fn(async () => { throw new Error('no') })
+    but('tokens.addSandbox', add)
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try { await as(createCreatorToken(ANN).token, create) } finally { errors.mockRestore() }
     expect(add).toHaveBeenCalledTimes(1)
+  })
+  // Its key is new then: it takes no proof from before
+  it('p9m-login started again during the create, and away for a moment: the sandbox is on the list', async () => {
+    let running: { call: (o: never, a: never) => Promise<unknown> } = createLoginCore(), away = 1
+    setLoginForTests({ ...usual!, call: (async (o: string, a: never) => {
+      if (o === 'tokens.addSandbox' && away-- > 0) throw new LoginDownError()
+      return running.call(o as never, a)
+    }) as never })
+    setExecutorForTests({ call: async (_c: unknown, op: string, a: Record<string, unknown>) => { if (op !== 'sandbox.create') return {}; running = createLoginCore(); return { ...MADE, name: `p9m-${a.rawName}` } } } as never)
+    const { token, info } = createCreatorToken(ANN)
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      const made = as(token, create)
+      await vi.runAllTimersAsync()
+      await made
+    } finally { vi.useRealTimers() }
+    expect(listTokens().find(t => t.id === info.id)!.sandboxes).toEqual(['p9m-new'])
   })
   it("another token's new sandbox is on no list", async () => {
     const add = vi.fn(async () => { throw new Error('not asked') })
