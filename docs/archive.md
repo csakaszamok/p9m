@@ -7,6 +7,8 @@
 3. copies the regular files of `opt/sandboxes/<owner>/<name>/` (compose files, certs, credentials; no links, device nodes or other special files) to `.../config/`, and of its `ssh-host-keys` folder only the key files (`ssh_host_{ed25519,ecdsa,rsa}_key` and `.pub`, regular files only) to `.../config/ssh-host-keys/`: a sandbox put back by hand keeps its SSH host keys, so the SSH clients that knew it (the Claude desktop app's included) connect without a changed-key warning and writes `manifest.json` (with the owner, and `secrets_excluded: true`). The archive directory is `0700`;
 4. only then removes the containers, the volumes and `opt/sandboxes/<owner>/<name>/` (and the owner's directory once it is empty). If any archive step fails (a full disk, say) nothing of the sandbox is removed, the unfinished archive is, and the call returns 500.
 
+An archive whose manifest says `"system_folders_lost": true` has no system folders: they were lost already, and an admin had the `sysbox-vm` sandbox [deleted all the same](sysbox-vm-system-folders.md#limits).
+
 A sandbox whose directory is already gone (a delete that broke off half way) is archived without `config/`, and its manifest says `"leftover": true`. Before 0.26.0 such an archive could hold a teleported project's secrets. This lists those archives, as root in Purgatorium's folder:
 
 ```bash

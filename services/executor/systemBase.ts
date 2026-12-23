@@ -767,45 +767,69 @@ async function notAsInFile(name: string, dir: string, run: Docker): Promise<{ ba
 export const makeOverlays = (name: string, run: Docker = docker): Promise<void> => inTurn(name, () => settle(name, run, true))
 
 /**
- * A sandbox's volumes for its archive or backup. Its system folders are saved through their overlays, and in deep sleep
- * there may be none: they are made then. Throws when one that its file names is not there, or what they stand on: without
- * it what is saved would have no system folders, and nobody would know. toDelete: unless the admin has said that they are
- * lost (LOST_FILE), then it is saved without them.
+ * A sandbox's volumes for its backup. Its system folders are saved through their overlays, and in deep sleep there may be
+ * none: they are made then. Throws when one that its file names is not there, or what they stand on: without it what is
+ * saved would have no system folders, and nobody would know.
  */
-export async function volumesToSave(name: string, run: Docker = docker, o: { toDelete?: boolean } = {}): Promise<string[]> {
+export const volumesToSave = async (name: string, run: Docker = docker): Promise<string[]> => (await toSave(name, run, false)).volumes
+
+/**
+ * The same for its archive, after which it is deleted. lost: the admin has said that its system folders are (LOST_FILE),
+ * and their own volume is gone indeed: then volumes is without them. While that volume is there nothing is lost, whatever
+ * the file says: a registry that is down passes.
+ */
+export const volumesToArchive = (name: string, run: Docker = docker): Promise<{ volumes: string[]; lost: boolean }> => toSave(name, run, true)
+
+async function toSave(name: string, run: Docker, toDelete: boolean): Promise<{ volumes: string[]; lost: boolean }> {
   const dir = sandboxDir(name), volume = systemVolume(name)
-  let without = false
+  let lost = false
   if (dir) await inTurn(name, async () => {
+    const no = (why: string): never => { throw new Error(`Nothing of ${name} is saved or removed: ${why}`) }
+    const moved = usesSystemVolume(dir)
     let { bad, there } = await notAsInFile(name, dir, run)
-    if (!bad.length && !(there && usesSystemVolume(dir))) return
+    if (!bad.length && !(there && moved)) return
+    if (!moved && fs.existsSync(`${dir}/${SYSTEM_FOLDER}`)) {
+      no(`the volume ${bad[0]} of its system folders is not there or not as its docker-compose.yml says. Its changes are in its folder ${SYSTEM_FOLDER}: start it once${toDelete ? ', then delete it' : ''}. That copies them, which needs twice their size free on the disk: if it is full, make room first`)
+    }
     const own = (await volumesNamed([volume], run)).has(volume)
     if (!bad.length && own) return
     // A delete that was cut short after its archive: what is left of it goes
     if (!own && wasArchived(name)) return
+    if (!own) {
+      if (toDelete && saidLost(dir)) {
+        console.warn(`[base] ${name}: deleted without its system folders, as its file ${LOST_FILE} says`)
+        lost = true
+        return
+      }
+      no(`the volume ${volume}, which holds the changes in its system folders, is not there${bad.length ? `, nor is ${bad[0]}` : ''}.${toDelete ? ` An admin who accepts that these changes are lost: touch opt/sandboxes/${path.basename(path.dirname(dir))}/${name}/${LOST_FILE} in Purgatorium's folder on the host, then delete it again` : ''}`)
+    }
     const runs = (await run(['ps', '-q', '--filter', `label=com.docker.compose.project=${name}`])).stdout.trim()
     let why = ''
-    if (own && !runs && usesSystemVolume(dir)) {
-      try { await settle(name, run, true) } catch (err) { if (!o.toDelete || err instanceof RenamedError) throw err; why = messageOf(err) }
+    if (!runs && moved) {
+      try { await settle(name, run, true) } catch (err) { if (!toDelete || err instanceof RenamedError) throw err; why = messageOf(err) }
       bad = (await notAsInFile(name, dir, run)).bad
       if (!bad.length) return
     }
-    if (o.toDelete && saidLost(dir)) {
-      console.warn(`[base] ${name}: deleted without its system folders, as its file ${LOST_FILE} says`)
-      without = true
-      return
-    }
-    why ||= own ? `the volume ${bad[0]} of its system folders is not as its docker-compose.yml says`
-      : `the volume ${volume}, which holds the changes in its system folders, is not there${bad.length ? `, nor is ${bad[0]}` : ''}`
-    throw new Error(`Nothing of ${name} is saved or removed: ${why}.${o.toDelete ? ` An admin who accepts that these changes are lost: touch opt/sandboxes/${path.basename(path.dirname(dir))}/${name}/${LOST_FILE} in Purgatorium's folder on the host, then delete it again` : ''}`)
+    why ||= `the volume ${bad[0]} of its system folders is not as its docker-compose.yml says`
+    no(`${why}.${toDelete ? ` The changes in its system folders are still in the volume ${volume}: put that right and delete it again. ${notNeeded(name)}` : ''}`)
   })
   const volumes = await listProjectVolumes(name)
-  return without ? volumes.filter(v => !v.startsWith(`${volume}_`)) : volumes
+  if (!lost) return { volumes, lost }
+  // The overlays show nothing without it. One put back by hand is a plain volume, with a whole folder in it
+  const of = volumes.filter(v => v.startsWith(`${volume}_`)), seen = await volumesNamed(of, run)
+  return { volumes: volumes.filter(v => !of.includes(v) || !isOverlay(seen.get(v)?.Options)), lost }
 }
+
+/** How an admin throws away changes that are still there */
+export const notNeeded = (name: string): string => `An admin who does not need them: docker rm -f ${holderName(name)}; docker volume rm ${systemVolume(name)}`
 
 /** Before whatever makes or starts a sandbox's containers (services/compose.ts) */
 export const systemReady = (name: string, run: Docker = docker): Promise<void> => inTurn(name, async () => {
   await settle(name, run)
   noteArchived(name, false) // of a delete that failed: it writes again
+  // All of them are there: a later delete must not take an old word for it
+  const dir = sandboxDir(name)
+  if (dir) fs.rmSync(`${dir}/${LOST_FILE}`, { force: true })
 })
 
 /** A sandbox's holder, made when it is missing, names another base or is of an earlier release's image */
