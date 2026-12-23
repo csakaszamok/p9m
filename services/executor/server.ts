@@ -136,6 +136,8 @@ export async function startExecutorServer(o: ServerOptions): Promise<{ close(): 
   /** The op a path names, or null: then it is a 404 with nothing in it */
   function opOf(req: http.IncomingMessage): OpName | StreamOp | null {
     if (req.method !== 'POST') return null
+    // A target that is no address ('//') would throw here, where nobody catches it: the end of the executor
+    if (!URL.canParse(req.url ?? '/', 'http://executor')) return null
     const url = new URL(req.url ?? '/', 'http://executor')
     // The raw path as sent: /v1/../x never matches
     const raw = (req.url ?? '').split('?')[0]

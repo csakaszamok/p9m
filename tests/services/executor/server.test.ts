@@ -62,6 +62,24 @@ describe('the executor server', () => {
     }
   })
 
+  it('a target that is no address: 404, with and without an upgrade, and the executor goes on', async () => {
+    const path = await serve(fakeExec())
+    const raw = (target: string, more = '') => new Promise<string>((resolve, reject) => {
+      const sock = net.connect(path)
+      let got = ''
+      sock.setTimeout(2000, () => { sock.destroy(); reject(new Error(`${target}: no answer`)) })
+      sock.on('data', c => { got += c })
+      sock.on('error', reject)
+      sock.on('close', () => resolve(got.split('\r\n')[0]))
+      sock.write(`POST ${target} HTTP/1.1\r\nhost: x\r\n${more || 'connection: close\r\n'}content-length: 0\r\n\r\n`)
+    })
+    for (const target of ['//', 'http://', '//x:99999/']) {
+      expect([target, await raw(target)]).toEqual([target, 'HTTP/1.1 404 Not Found'])
+      for (const to of ['p9m-shell', 'p9m-inner']) expect([target, to, await raw(target, `connection: Upgrade\r\nupgrade: ${to}\r\n`)]).toEqual([target, to, 'HTTP/1.1 404 Not Found'])
+    }
+    expect((await request(path, 'POST', '/v1/host.info', { headers: asAnn, body: '{}' })).status).toBe(200)
+  })
+
   it('an operation: its answer as JSON, with the caller and request id passed on', async () => {
     const exec = fakeExec()
     const calls: CallRecord[] = []
