@@ -5,6 +5,7 @@ import { QuietTimeoutError } from '../../../services/backup/quiet'
 import { ResticError } from '../../../services/backup/restic'
 import { EgressError } from '../../../services/egress/rules'
 import { ExecutorError } from '../../../services/executor/errors'
+import { InnerError } from '../../../services/executor/inner/carry'
 import type { OpName } from '../../../services/executor/ops'
 import { CleaningUpError } from '../../../services/executor/removals'
 import type { Caller } from '../../../services/executor/types'
@@ -29,6 +30,7 @@ describe('errors across the wire', () => {
     ['CleaningUpError', new CleaningUpError('p9m-a')],
     ['QuietTimeoutError', new QuietTimeoutError('p9m-a')],
     ['ResticError', new ResticError('locked', 'repository is locked')],
+    ['InnerError', new InnerError('timeout', 'p9m-a')],
   ]
 
   it('every registered error class survives the wire', () => {
@@ -48,6 +50,7 @@ describe('errors across the wire', () => {
     const status = (e: unknown) => toWireError(e).status
     expect(status(cases[0][1])).toBe(409)
     expect(status(cases[1][1])).toBe(409)
+    expect([status(new InnerError('no web', 'p9m-a')), status(new InnerError('refused', 'p9m-a')), status(new InnerError('full', 'p9m-a'))]).toEqual([503, 502, 502])
     expect(status(new BusyError('x'))).toBe(409)
     expect(status(new CleaningUpError('p9m-a'))).toBe(409)
     expect(status(new ExecutorError(403, 'x'))).toBe(403)

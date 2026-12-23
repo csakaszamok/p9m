@@ -8,11 +8,12 @@ import { runAuditCall } from '../audit/context'
 import { WEB_GID } from '../webUser'
 import { callerClass, STREAM_OPS, type StreamOp } from './checks'
 import { ExecutorError } from './errors'
+import type { Carry } from './inner/carry'
 import type { Executor, OpName } from './ops'
 import type { ProofCheck } from './proof'
 import type { Caller, ShellHandle } from './types'
 import { decodeSystem, OP_SCHEMAS, toWireError, type WireError } from './wire'
-import { int, name as nameCheck, object, str } from './schema'
+import { int, name as nameCheck, object, str, type Check } from './schema'
 
 /**
  * The executor's server: typed operations over a Unix socket (a named pipe on Windows, in tests). POST /v1/<op> with
@@ -24,7 +25,8 @@ import { int, name as nameCheck, object, str } from './schema'
 /** caller: null when it was refused before anybody knew who it is */
 export interface CallRecord { op: string; caller: Caller | null; requestId: string | null; status: number; ms: number; target?: string; rule?: string }
 
-export interface ServerOptions { path: string; exec: Executor; proofs: ProofCheck; onCall?: (e: CallRecord) => void; maxUpload: number }
+/** carry: who takes the web's inner.dial and inner.carry; without it both are a 404 */
+export interface ServerOptions { path: string; exec: Executor; proofs: ProofCheck; onCall?: (e: CallRecord) => void; maxUpload: number; carry?: Carry }
 
 /** A JSON body, at most */
 export const MAX_BODY = 1024 * 1024
@@ -39,6 +41,13 @@ const shellArgs = object<{ name: string; cols: number; rows: number }>({ name: n
 const ID = str(/^[0-9a-f-]{36}$/, 36)
 const shellId = object<{ id: string }>({ id: ID })
 const resizeArgs = object<{ id: string; cols: number; rows: number }>({ id: ID, cols: int(1, 1000), rows: int(1, 1000) })
+
+/** error: why the web could not connect (an error's code) */
+const carryArgs = object<{ id: string; error?: string }>({ id: str(/^[0-9a-f]{32}$/, 32), error: str(/^[A-Z0-9_]+$/, 40) }, { optional: ['error'] })
+
+/** Only by an upgrade, and the protocol each asks for */
+const UPGRADES = { 'sandbox.shell': 'p9m-shell', 'inner.dial': 'p9m-inner', 'inner.carry': 'p9m-inner' } as const
+const isUpgrade = (op: string): op is keyof typeof UPGRADES => Object.hasOwn(UPGRADES, op)
 
 type ByIdAlone = 'sandbox.shellResize' | 'sandbox.shellExit' | 'sandbox.shellKill'
 /** Everything else must say who it is for, also one that nobody gave a class */
@@ -140,7 +149,7 @@ export async function startExecutorServer(o: ServerOptions): Promise<{ close(): 
   async function handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const start = Date.now()
     const op = opOf(req)
-    if (!op || op === 'sandbox.shell') { req.resume(); return notFound(res) }
+    if (!op || isUpgrade(op)) { req.resume(); return notFound(res) }
     let caller: Caller | null = null
     let requestId: string | null = null
     let target: string | undefined
@@ -205,26 +214,58 @@ export async function startExecutorServer(o: ServerOptions): Promise<{ close(): 
     return null
   }
 
-  /** A terminal: 101, then the exec stream both ways; its id in X-P9m-Shell for resize, exit and kill */
-  async function upgrade(req: http.IncomingMessage, socket: Duplex): Promise<void> {
+  /** What an upgrade is given, in its header */
+  function argsOf<T>(req: http.IncomingMessage, check: Check<T>): T {
+    let args: unknown
+    try { args = JSON.parse(header(req, 'x-p9m-args') ?? '') } catch { throw new ExecutorError(400, 'args: not JSON') }
+    const shape = check(args, 'args')
+    if (!shape.ok) throw new ExecutorError(400, shape.rule)
+    return shape.value
+  }
+
+  /**
+   * The web's own two (inner/carry.ts): no user stands behind them, and all they are told is whether an id is waited for.
+   * Recorded only when not of their form: there is one for every connection to a sandbox's Docker.
+   */
+  function inner(op: 'inner.dial' | 'inner.carry', carry: Carry, req: http.IncomingMessage, socket: Duplex, head: Buffer, refuse: (status: number, body?: string) => void): void {
     const start = Date.now()
-    const refuse = (status: number, body = '') => {
-      socket.end(`HTTP/1.1 ${status} ${http.STATUS_CODES[status]}\r\ncontent-type: application/json\r\ncontent-length: ${Buffer.byteLength(body)}\r\nconnection: close\r\n\r\n${body}`)
+    const taken = () => { socket.write('HTTP/1.1 101 Switching Protocols\r\nconnection: Upgrade\r\nupgrade: p9m-inner\r\n\r\n') }
+    if (head.length) socket.unshift(head)
+    if (op === 'inner.dial') { taken(); return carry.control(socket) }
+    try {
+      const { id, error } = argsOf(req, carryArgs)
+      if (error !== undefined) return refuse(carry.carried(id, { error }) ? 200 : 404)
+      if (!carry.carried(id, socket)) return refuse(404)
+      // Whoever waits for it goes on only after this function: the answer comes before their first byte
+      taken()
+    } catch (err) {
+      const w = toWireError(err)
+      refuse(w.status, JSON.stringify(w))
+      record({ op, caller: null, requestId: null, status: w.status, ...(w.name === 'ExecutorError' ? { rule: w.message } : {}) }, start)
     }
-    if (opOf(req) !== 'sandbox.shell' || String(header(req, 'upgrade')).toLowerCase() !== 'p9m-shell') return refuse(404)
+  }
+
+  /** A terminal: 101, then the exec stream both ways; its id in X-P9m-Shell for resize, exit and kill */
+  async function upgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
+    const start = Date.now()
+    // Node's server has let go of it: from here on its error is ours
+    socket.on('error', () => {})
+    const refuse = (status: number, body = '') => {
+      socket.end(`HTTP/1.1 ${status} ${http.STATUS_CODES[status]}\r\ncontent-type: application/json\r\ncontent-length: ${Buffer.byteLength(body)}\r\nconnection: close\r\n\r\n${body}`, () => socket.destroy())
+    }
+    const op = opOf(req)
+    if (!op || !isUpgrade(op) || String(header(req, 'upgrade')).toLowerCase() !== UPGRADES[op]) return refuse(404)
+    if (op !== 'sandbox.shell') return o.carry ? inner(op, o.carry, req, socket, head, refuse) : refuse(404)
     let caller: Caller | null = null
     let requestId: string | null = null
     let target: string | undefined
     try {
       requestId = requestIdOf(req)
       const by = caller = who(req)
-      let args: unknown
-      try { args = JSON.parse(header(req, 'x-p9m-args') ?? '') } catch { throw new ExecutorError(400, 'args: not JSON') }
-      const shape = shellArgs(args, 'args')
-      if (!shape.ok) throw new ExecutorError(400, shape.rule)
-      target = shape.value.name
+      const { name, cols, rows } = argsOf(req, shellArgs)
+      target = name
       if (shells.size >= MAX_SHELLS) throw new ExecutorError(409, 'shell: too many terminals open')
-      const handle = await o.exec.shell(by, shape.value.name, { cols: shape.value.cols, rows: shape.value.rows })
+      const handle = await o.exec.shell(by, name, { cols, rows })
       const id = crypto.randomUUID()
       shells.set(id, { handle, caller: by, socket })
       socket.write(`HTTP/1.1 101 Switching Protocols\r\nconnection: Upgrade\r\nupgrade: p9m-shell\r\nx-p9m-shell: ${id}\r\n\r\n`)
@@ -249,7 +290,6 @@ export async function startExecutorServer(o: ServerOptions): Promise<{ close(): 
       })
       // The server's sockets stay half open (allowHalfOpen): the web's end is the end of it all
       socket.once('end', () => socket.end())
-      socket.on('error', () => {})
       handle.stream.on('error', () => socket.destroy())
       handle.stream.on('data', (chunk: Buffer) => { if (!socket.write(chunk)) { handle.stream.pause(); socket.once('drain', () => handle.stream.resume()) } })
       socket.on('data', (chunk: Buffer) => { if (!handle.stream.write(chunk)) { socket.pause(); handle.stream.once('drain', () => socket.resume()) } })
@@ -264,7 +304,7 @@ export async function startExecutorServer(o: ServerOptions): Promise<{ close(): 
   server.requestTimeout = 0
   server.headersTimeout = 60_000
   server.keepAliveTimeout = 5_000
-  server.on('upgrade', (req, socket) => { void upgrade(req, socket) })
+  server.on('upgrade', (req, socket, head) => { void upgrade(req, socket, head) })
   server.on('connection', s => { sockets.add(s); s.once('close', () => sockets.delete(s)) })
   server.on('clientError', (_err, socket) => { try { socket.end('HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n') } catch { socket.destroy() } })
 

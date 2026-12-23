@@ -7,6 +7,7 @@ import { setAuditWriterForTests } from '../../../services/audit'
 import { useRangesStore } from '../../../services/egress/ranges'
 import { createSocketExecutor } from '../../../services/executor/client'
 import { systemCaller } from '../../../services/executor/index'
+import { openInner } from '../../../services/executor/inner/open'
 import { socketPath, startExecutor, type Running } from '../../../services/executor/main'
 import type { Caller } from '../../../services/executor/types'
 import { testProofs } from '../../helpers/proofs'
@@ -43,6 +44,19 @@ describe("the executor's entry point", () => {
     const drained = await exec.call(systemCaller('audit'), 'audit.drain', { after: { boot: 'none', seq: 0 } })
     expect(drained.events.map(e => e.action)).toEqual(['backup.restore', 'executor.audit.event', 'executor.audit.event'])
     expect(fs.readdirSync(path.join(data, 'executor', 'audit')).length).toBe(1)
+  })
+
+  it("takes the web's connection for the sandboxes' Docker, and ends it with itself", async () => {
+    dataDir()
+    const at = testSocket()
+    running = await startExecutor({ path: at, background: false, proofs })
+    const control = await openInner(at, 'inner.dial', {}, new AbortController().signal)
+    expect(control).not.toBeNull()
+    const closed = new Promise(r => control!.once('close', r))
+    control!.once('end', () => control!.destroy()).resume()
+    await running.close()
+    running = null
+    await closed
   })
 
   it('its background waits for the first egress.ready', async () => {

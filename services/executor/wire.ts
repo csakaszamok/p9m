@@ -8,6 +8,7 @@ import { MountError } from '../hostMounts'
 import { LockedError } from '../lock'
 import { SANDBOX_NAME } from '../sandboxPaths'
 import { ExecutorError } from './errors'
+import { InnerError } from './inner/carry'
 import type { OpIn, OpName } from './ops'
 import { CleaningUpError } from './removals'
 import { PathOutsideError } from '../sandboxFiles'
@@ -53,7 +54,7 @@ export function decodeSystem(h: string): SystemCaller | null | { rule: string } 
 /** What the routes tell apart by class (instanceof): each crosses the wire as itself */
 export const ERROR_CLASSES = {
   HeldError, LockedError, RefusedError, TooLateError, EgressError, MountError, BusyError, ExecutorError,
-  CleaningUpError, QuietTimeoutError, ResticError,
+  CleaningUpError, QuietTimeoutError, ResticError, InnerError,
 } as const
 type ErrorClassName = keyof typeof ERROR_CLASSES
 
@@ -101,6 +102,7 @@ const classOf = (err: unknown): ErrorClassName | null => {
 function statusOf(err: unknown, cls: ErrorClassName | null): number {
   if (err instanceof ExecutorError) return err.status
   if (err instanceof PathOutsideError) return 400
+  if (err instanceof InnerError) return err.why === 'no web' ? 503 : 502
   if (cls === 'HeldError' || cls === 'LockedError' || cls === 'BusyError' || cls === 'CleaningUpError') return 409
   if (err instanceof Error && err.message.startsWith('Sandbox not found:')) return 404
   return 500

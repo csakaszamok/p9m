@@ -177,17 +177,19 @@ export const ACCESS: Record<OpName, Who> = {
 const SESSION_ONLY: ReadonlySet<OpName> = new Set<OpName>(['sandbox.lock', 'sandbox.unlock', 'copyConsent.set'])
 
 /** What goes over the socket besides the operations (server.ts) */
-export const STREAM_OPS = ['sandbox.shell', 'sandbox.shellResize', 'sandbox.shellExit', 'sandbox.shellKill', 'files.download', 'files.upload'] as const
+export const STREAM_OPS = ['sandbox.shell', 'sandbox.shellResize', 'sandbox.shellExit', 'sandbox.shellKill', 'files.download', 'files.upload', 'inner.dial', 'inner.carry'] as const
 export type StreamOp = typeof STREAM_OPS[number]
 
 /**
  * What a call must bring: user: a user's proof, or the name of a system task that may do it; system: a system task's
- * name; none: nothing (an open shell's random id is enough: it outlives the proof it was opened with)
+ * name; none: nothing (an open shell's random id is enough: it outlives the proof it was opened with; inner.*: the web
+ * itself, which carries bytes for the executor and learns nothing by it)
  */
 export type CallerClass = 'user' | 'system' | 'none'
 const STREAM_CALLER: Record<StreamOp, CallerClass> = {
   'sandbox.shell': 'user', 'sandbox.shellResize': 'none', 'sandbox.shellExit': 'none', 'sandbox.shellKill': 'none',
   'files.download': 'user', 'files.upload': 'user',
+  'inner.dial': 'none', 'inner.carry': 'none',
 }
 /** undefined: no such operation, or one nobody has given a class (the server takes that for user) */
 export function callerClass(op: string): CallerClass | undefined {
