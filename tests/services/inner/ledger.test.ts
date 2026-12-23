@@ -68,13 +68,28 @@ describe('what is held for each sandbox', () => {
 
   it('and that still grows: everything of the one sandbox that holds most beside its connections', async () => {
     const said = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const honest = held('p9m-ann', 'ann', 5 * MIB), eve = [held('p9m-most', 'eve', 30 * MIB), held('p9m-most', 'eve', 20 * MIB)], less = held('p9m-less', 'eve', 5 * MIB), mal = held('p9m-mal', 'mal', 44 * MIB)
+    const honest = held('p9m-ann', 'ann', 5 * MIB), eve = [held('p9m-most', 'eve', 30 * MIB), held('p9m-most', 'eve', 20 * MIB)], less = held('p9m-less', 'eve', 5 * MIB), mal = held('p9m-mal', 'mal', 40 * MIB), zoe = held('p9m-zoe', 'zoe', 40 * MIB)
     honest.h.count(55 * MIB, true)
     await later()
-    eve[0].h.count(ALL_END - 158 * MIB)
+    eve[0].h.count(ALL_END - 130 * MIB)
     await later()
-    expect(ends([honest, ...eve, less, mal])).toEqual([0, 1, 1, 0, 0])
+    expect(ends([honest, ...eve, less, mal, zoe])).toEqual([0, 1, 1, 0, 0, 0])
     expect(said.mock.calls.flat().join()).toContain('p9m-most: its logs and terminals are ended')
+  })
+
+  it('connections alone, however many, are no reason to end anything, nor is that they are held', async () => {
+    const said = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const all = Array.from({ length: 10 }, (_, i) => held(`p9m-${i}`, `o${i}`, MIB))
+    for (const x of all) x.h.count(ALL_END / 10, true)
+    await later()
+    for (const x of all) x.h.count(MIB, true)
+    await later()
+    expect([ends(all), said.mock.calls]).toEqual([Array(10).fill(0), []])
+    // What is closed takes its connection's part along, or the others would have room for ever
+    for (const x of all.splice(0, 5)) x.h.close()
+    for (const x of all.slice(0, 3)) x.h.count(45 * MIB)
+    await later()
+    expect(ends(all)).toEqual([1, 0, 0, 0, 0])
   })
 
   it('lists have a place of their own: they wait for no log, and no log for them', async () => {

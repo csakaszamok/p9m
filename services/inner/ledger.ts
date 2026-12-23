@@ -13,8 +13,10 @@ export interface Who { name: string; owner: string }
 /** What something is held for */
 export type Kind = 'flows' | 'lists' | 'apps'
 const MIB = 1024 * 1024
-/** Of logs and terminals: past the first they are held, until there is less than the second; past the third something is ended */
+/** Of logs and terminals: past MAX they are held, until there is less than LOW of it; past END something is ended, for all together by what they hold beside their connections */
 export const OWNER_MAX = 64 * MIB, OWNER_END = 96 * MIB, ALL_MAX = 128 * MIB, ALL_END = 160 * MIB
+/** With many connections ALL_END is less, for they take memory too: so much together, but never so little that honest logs come near it */
+const WITH_CONNECTIONS = 200 * MIB, ALL_END_MIN = 96 * MIB
 const LOW = 7 / 8
 /** Lists beside their long answers, which have room of their own (below): what is made of them, and their connections */
 const LISTS_END = { owner: 32 * MIB, all: 80 * MIB }
@@ -39,6 +41,8 @@ interface Owner {
 const owners = new Map<string, Owner>()
 const all: Record<Kind, number> = { flows: 0, lists: 0, apps: 0 }
 let opening = 0
+/** Of all.flows, what is not the connections' own: many honest logs with hardly a line in them are no reason to end one */
+let beside = 0
 /** Owners that are held, and logs that wait */
 let paused = 0, waiting = 0
 let most: Box | null = null
@@ -98,6 +102,7 @@ export class Held {
     box.size += more
     owner.size[kind] += more
     all[kind] += more
+    if (kind === 'flows' && !known) beside += more
     if (more < 0) { if (paused || waiting) later(); return }
     if (box !== most && box.size >= BLAME_MIN && box.size > (most?.size ?? 0)) { most = box; tell(box.name, box.size) }
     if (owner.size.flows > OWNER_MAX || all.flows > ALL_MAX || owner.size.lists > LISTS_END.owner || all.lists > LISTS_END.all) later()
@@ -114,6 +119,7 @@ export class Held {
   /** It holds nothing any more */
   close(): void {
     if (this.over) return
+    this.count(-this.known, true)
     this.count(-this.size)
     this.over = true
     this.pace = null
@@ -253,7 +259,8 @@ function check(): void {
       while (o.size[kind] > max) { const h = Held.first(o, kind); if (!h) break; h.goes() }
     }
   }
-  while (all.flows > ALL_END && Held.endBox());
+  const tooMuch = () => beside > Math.max(ALL_END_MIN, Math.min(ALL_END, WITH_CONNECTIONS - (all.flows - beside)))
+  while (tooMuch() && Held.endBox());
   while (all.lists > LISTS_END.all) {
     const o = [...owners.values()].reduce((a, b) => b.size.lists > a.size.lists ? b : a), h = Held.first(o, 'lists')
     if (!h) break

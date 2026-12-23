@@ -11,11 +11,13 @@ import { ownerKey, uncounted, type Counts, type Who } from './ledger'
 
 export const SLICE = 4096
 const TIMES = 3, OWNER_TIMES = 1, WAIT_MAX_MS = 60_000
+/** So many of what somebody waits for, then one of the logs, or lists asked for without a pause would silence them */
+const SOON_FIRST = 3
 /** How far a sandbox may be behind with that before it waits: an ordinary list costs less, and is read without a pause */
 const AHEAD_MS = 30
 
-/** One sandbox's pieces of work, in their order; soon: before those, what somebody waits for (a list, a terminal), or it would stand behind a hundred logs; until: when it has paid for those before */
-interface Line { soon: Array<() => void>; work: Array<() => void>; until: number }
+/** One sandbox's pieces of work, in their order; soon: before those, what somebody waits for (a list, a terminal), or it would stand behind a hundred logs; ahead: how many of those went before work that waits; until: when it has paid for those before */
+interface Line { soon: Array<() => void>; work: Array<() => void>; ahead: number; until: number }
 /** The one that had its turn last is the last of them; until: when they have paid together */
 interface Owner { lines: Map<string, Line>; until: number }
 /** The same */
@@ -33,7 +35,7 @@ export function inTurn(who: Who, work: () => void, soon = false): void {
   let owner = owners.get(key)
   if (!owner) owners.set(key, owner = { lines: new Map(), until: 0 })
   let line = owner.lines.get(who.name)
-  if (!line) owner.lines.set(who.name, line = { soon: [], work: [], until: 0 })
+  if (!line) owner.lines.set(who.name, line = { soon: [], work: [], ahead: 0, until: 0 })
   line[soon ? 'soon' : 'work'].push(work)
   if (running) return
   clearTimeout(timer)
@@ -81,7 +83,9 @@ function turn(): void {
   owners.set(key, owner)
   now = { owner, line, from: at, cpu: process.cpuUsage() }
   tell(name)
-  try { (line.soon.shift() ?? line.work.shift())!() } catch (err) { console.error(`[inner] ${name}: a piece of its answer could not be read:`, err) }
+  const soon = line.soon.length > 0 && (!line.work.length || line.ahead < SOON_FIRST)
+  line.ahead = soon && line.work.length ? line.ahead + 1 : 0
+  try { (soon ? line.soon : line.work).shift()!() } catch (err) { console.error(`[inner] ${name}: a piece of its answer could not be read:`, err) }
 }
 
 function paid(): void {

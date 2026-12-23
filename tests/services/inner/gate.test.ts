@@ -71,6 +71,14 @@ describe('a sandbox\'s bytes', () => {
     })
     expect(at).toEqual(['list', 'log', 'log', 'log'])
   })
+  it('and is not all it does: of what never ends, some turns are its logs\'', async () => {
+    let lists = 0, logs = 0
+    const list = () => { lists++; if (logs < 5) inTurn(of('a'), list, true) }
+    for (let i = 0; i < 3; i++) inTurn(of('a'), list, true)
+    for (let i = 0; i < 5; i++) inTurn(of('a'), () => { logs++ })
+    await vi.waitFor(() => expect(logs).toBe(5), 5000)
+    expect(lists).toBeGreaterThan(logs)
+  })
   it('what waits for its turn under it is no silence of its own', async () => {
     const [, near] = duplexPair(), [, far] = duplexPair()
     const under = gated(of('a'), near), over = gated(of('a'), far, undefined, 0, { under })
@@ -269,3 +277,21 @@ it('one owner with ten sandboxes leaves room for another\'s logs', async () => {
   expect(opened).toHaveLength(STREAMS_OF_OWNER + 40)
   expect(said).toEqual(['following'])
 })
+
+it('whoever comes after owners with as many logs as they may have still gets some', async () => {
+  const opened = new Map<string, number>(), gone = new AbortController()
+  closers.push(() => gone.abort())
+  const make = ((asked: { name: string }): LogSource => ({
+    list: async () => Array.from({ length: 100 }, (_, i) => ({ id: i.toString(16).padStart(64, '0'), name: `c${i}` })),
+    logs: async () => { opened.set(asked.name, (opened.get(asked.name) ?? 0) + 1); return new PassThrough() },
+  })) as never
+  const follow = (name: string, owner: string) => logsOf({ name, owner, keys: { ca: '', cert: '', key: '' } }, { tail: 1, follow: true }, gone.signal, make)
+  for (const owner of ['eve', 'mal', 'joe']) {
+    const before = [...opened.values()].reduce((a, b) => a + b, 0)
+    for (let i = 0; i < 3; i++) await follow(`p9m-${owner}${i}`, `${owner}@x.test`)
+    await vi.waitFor(() => expect([...opened.values()].reduce((a, b) => a + b, 0)).toBeGreaterThan(before + 70), 10_000)
+  }
+  await wait(1500)
+  await follow('p9m-ann', 'ann@x.test')
+  await vi.waitFor(() => expect(opened.get('p9m-ann')).toBeGreaterThan(20), 10_000)
+}, 45_000)

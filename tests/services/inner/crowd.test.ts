@@ -133,50 +133,85 @@ describe.skipIf(process.platform !== 'linux')('a crowd of hostile sandboxes', { 
     expect(Math.max(...took.list, ...took.line, ...took.echo)).toBeLessThan(15_000)
   })
 
+  /** A viewer of each one's logs, and its lists asked for all the time, in so many loops with a pause between; ended: what broke or was refused */
+  function view(ask: (op: string, name: string, owner: string, args?: object) => net.Socket, names: string[], ownerOf: (i: number) => string, o: { tail: number; ops: string[]; loops: number; pause: number }) {
+    const seen = { ended: [] as string[], lines: {} as Record<string, number>, lists: 0, over: false }
+    closers.push(() => { seen.over = true })
+    for (const [i, name] of names.entries()) {
+      const s = ask('logs', name, ownerOf(i), { tail: o.tail, follow: true })
+      closers.push(() => s.destroy())
+      seen.lines[name] = 0
+      let last = ''
+      s.on('data', (c: Buffer) => { last = String(c).slice(-300); for (let at = c.indexOf(10); at >= 0; at = c.indexOf(10, at + 1)) seen.lines[name]++ })
+      s.once('close', () => { if (!seen.over) seen.ended.push(`logs ${name}: ${last}`) })
+      for (let l = 0; l < o.loops; l++) void (async () => {
+        while (!seen.over) {
+          for (const op of o.ops) {
+            const said = await text(ask(op, name, ownerOf(i))).catch(() => 'broke')
+            if (seen.over) return
+            seen.lists++
+            if (!said.startsWith('{"ok":true}')) seen.ended.push(`${op} ${name}: ${said.slice(0, 100)}`)
+          }
+          await wait(o.pause)
+        }
+      })()
+    }
+    return seen
+  }
+
+  // Nobody does anything odd: many people look at their own at once. least: what each sandbox's viewer has by the end
+  const OWNERS = (n: number) => (i: number) => `u${i % n}@x.test`
+  const PEOPLE: Array<[string, number, (i: number) => string, number, number, number, number]> = [
+    ['ten owners', 10, OWNERS(10), 200, 1, 3000, 100],
+    ['four owners', 10, OWNERS(4), 1000, 1, 3000, 0],
+    // Its lists come before its logs, and are not all it gets
+    ['one owner, with lists without a pause', 1, OWNERS(1), 1000, 2, 50, 1000],
+    ...process.env.CROWD_S ? [
+      ['eight owners', 8, OWNERS(8), 200, 1, 3000, 100], ['nine owners', 9, OWNERS(9), 100, 1, 3000, 100],
+      ['three of one owner beside seven others', 10, (i: number) => i < 7 ? `u${i}@x.test` : 'ann@x.test', 1000, 1, 3000, 0],
+    ] as Array<[string, number, (i: number) => string, number, number, number, number]> : [],
+  ]
+  it.each(PEOPLE)('%s, %i honest sandboxes of 100 containers: nothing ends, nobody is named', async (whose, n, ownerOf, tail, loops, pause, least) => {
+    const names = HOSTILE.slice(0, n), { r, ask, wrote } = await start(names, 'lines', names)
+    let most = 0
+    const watch = setInterval(() => { try { most = Math.max(most, r.memory()) } catch { /* it ended */ } }, 50)
+    closers.push(() => clearInterval(watch))
+    const seen = view(ask, names, ownerOf, { tail, ops: ['containers'], loops, pause })
+    await wait(Math.max(SECONDS, 20) * 1000)
+    seen.over = true
+    const cut = wrote.dockers.split('CUT').length - 1, named = r.said().split('\n').filter(l => l.includes('p9m-bad'))
+    console.log('PEOPLE', whose, n, tail, 'memory', Math.round(most), 'lists', seen.lists, 'lines', JSON.stringify(Object.values(seen.lines)), 'cut', cut, 'ended', seen.ended.length, seen.ended.slice(0, 3).join(' | '), named.join(' | ').slice(0, 400), r.child.signalCode ?? 'lives')
+    expect([r.child.exitCode, r.child.signalCode, fs.existsSync(r.blamed)]).toEqual([null, null, false])
+    expect([seen.ended, cut, named]).toEqual([[], 0, []])
+    // Beside the whole suite the last ones' logs may not be open yet
+    if (process.env.CROWD_S || n === 1) expect(Math.min(...Object.values(seen.lines))).toBeGreaterThan(least)
+  }, 200_000)
+
   // What one user with many containers looks at: no share is a reason to end any of it
   it.each(process.env.CROWD_S ? [[10, 100, 0], [3, 1000, 0], [3, 100, 6]] : [[3, 1000, 0]])('one owner, %i sandboxes of 100 containers, a viewer each with %i lines of the past, beside %i hostile ones: nothing of theirs ends, no list is refused', async (n, tail, beside) => {
     const names = HOSTILE.slice(0, n), hostile = HOSTILE.slice(n, n + beside), { r, ask, wrote } = await start([...names, ...hostile], 'lines', names)
-    let most = 0, over = false
+    let most = 0
     const watch = setInterval(() => { try { most = Math.max(most, r.memory()) } catch { /* it ended */ } }, 50)
-    closers.push(() => { over = true; clearInterval(watch) })
+    closers.push(() => clearInterval(watch))
+    const seen = view(ask, names, ONE, { tail, ops: ['containers', 'volumes', 'apps'], loops: 1, pause: 500 }), { ended, lines } = seen
     for (const [i, name] of hostile.entries()) for (let v = 0; v < 5; v++) void (async () => {
-      while (!over) {
+      while (!seen.over) {
         const s = ask('logs', name, `mal${i % 3}@x.test`, { tail: 1000, follow: true })
         s.resume()
         await new Promise(done => s.once('close', done))
         await wait(50)
       }
     })()
-    const ended: string[] = [], lines: Record<string, number> = {}
-    let lists = 0
-    for (const name of names) {
-      const s = ask('logs', name, ONE(), { tail, follow: true })
-      closers.push(() => s.destroy())
-      lines[name] = 0
-      let last = ''
-      s.on('data', (c: Buffer) => { last = String(c).slice(-300); for (let at = c.indexOf(10); at >= 0; at = c.indexOf(10, at + 1)) lines[name]++ })
-      s.once('close', () => { if (!over) ended.push(`logs ${name}: ${last}`) })
-      void (async () => {
-        while (!over) {
-          for (const op of ['containers', 'volumes', 'apps']) {
-            const said = await text(ask(op, name, ONE())).catch(() => 'broke')
-            if (over) return
-            lists++
-            if (!said.startsWith('{"ok":true}')) ended.push(`${op} ${name}: ${said.slice(0, 100)}`)
-          }
-          await wait(500)
-        }
-      })()
-    }
-    // Three hundred logs are open for an owner (logs.ts), each with its past
+    // Three hundred logs are open for an owner (logs.ts), each with its past; beside others who have theirs, some
+    const least = (beside ? 20 : 300) * tail
     const all = () => Object.values(lines).reduce((a, b) => a + b), from = Date.now()
     await wait(Math.max(SECONDS, 15) * 1000)
-    while (all() <= 300 * tail && !ended.length && Date.now() - from < 120_000) await wait(100)
+    while (all() <= least && !ended.length && Date.now() - from < 120_000) await wait(100)
     const cut = wrote.dockers.split('CUT').length - 1
-    over = true
-    console.log('HONEST', n, tail, beside, 'after s', Math.round((Date.now() - from) / 1000), 'memory', Math.round(most), 'lists', lists, 'lines', JSON.stringify(Object.values(lines)), 'cut', cut, 'ended', ended.length, ended.slice(0, 3).join(' | '), r.child.signalCode ?? 'lives')
+    seen.over = true
+    console.log('HONEST', n, tail, beside, 'after s', Math.round((Date.now() - from) / 1000), 'memory', Math.round(most), 'lists', seen.lists, 'lines', JSON.stringify(Object.values(lines)), 'cut', cut, 'ended', ended.length, ended.slice(0, 3).join(' | '), r.child.signalCode ?? 'lives')
     expect([r.child.exitCode, r.child.signalCode, fs.existsSync(r.blamed)]).toEqual([null, null, false])
     expect([ended, cut]).toEqual([[], 0])
-    expect(all()).toBeGreaterThan(300 * tail)
+    expect(all()).toBeGreaterThan(least)
   }, 200_000)
 })

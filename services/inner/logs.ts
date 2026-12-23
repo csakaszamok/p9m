@@ -25,8 +25,8 @@ export interface LogOptions { container?: string; tail: number; follow: boolean 
 
 /** At once for a sandbox, and the logs open for all of them, of its 128 connections: the others are for its lists and terminals */
 export const VIEWERS_MAX = 5, STREAMS_MAX = 100
-/** The logs open for all sandboxes: half the connections there are, so that they take none from the rounds over the apps; and for those of one owner */
-const STREAMS_IN_ALL = 1000
+/** The logs open for all sandboxes: so many that their connections alone, held ones too (176 KiB each), stay under what holds everybody (ledger.ts), and none is taken from the rounds over the apps; and for those of one owner */
+const STREAMS_IN_ALL = 600
 export const STREAMS_OF_OWNER = 300
 /** What waits for the web, in bytes as they lie in memory (ledger.ts, where all of it is entered). Past the first nothing more is read of its containers, for so long at most; past the second, or then, the viewer is ended */
 const BEHIND = 1024 * 1024, BEHIND_MS = 5_000, MAX_QUEUED = 4 * 1024 * 1024
@@ -348,13 +348,13 @@ export function followLogs(source: LogSource, emit: (e: LogEvent) => void, o: Fo
   return { stop, done, ready, relist, wait }
 }
 
-/** Places by name, and in all; what gives one back may be called twice */
+/** Places by name; of inAll, one name has no more than are still free, so that whoever comes later finds some. What gives one back may be called twice */
 function places(max: number, inAll = Infinity): (name: string) => (() => void) | null {
   const taken = new Map<string, number>()
   let all = 0
   return name => {
     const n = taken.get(name) ?? 0
-    if (n >= max || all >= inAll) return null
+    if (n >= max || n >= inAll - all) return null
     taken.set(name, n + 1)
     all++
     let held = true
@@ -367,7 +367,7 @@ function places(max: number, inAll = Infinity): (name: string) => (() => void) |
     }
   }
 }
-const viewer = places(VIEWERS_MAX), stream = places(STREAMS_MAX, STREAMS_IN_ALL), ofOwner = places(STREAMS_OF_OWNER)
+const viewer = places(VIEWERS_MAX), stream = places(STREAMS_MAX), ofOwner = places(STREAMS_OF_OWNER, STREAMS_IN_ALL)
 /** One more open log: of the sandbox's places, and of its owner's */
 function streamPlace({ name, owner }: Asked): (() => void) | null {
   const mine = ofOwner(owner)
