@@ -21,6 +21,8 @@ vi.mock('node:child_process', async orig => ({
     void Promise.resolve(docker.gate).then(() => done(null, { stdout: '', stderr: '' }))
   },
 }))
+// It lists no container, so composeUp has compose start them all (up -d)
+vi.mock('../../services/dockerClient', async orig => ({ ...(await orig<object>()), dockerode: () => ({ listContainers: async () => [] }) }))
 let live: SandboxMeta[] = []
 vi.mock('../../services/docker', async orig => ({
   ...(await orig<typeof import('../../services/docker')>()),
@@ -310,12 +312,11 @@ describe('docker compose on a held sandbox', () => {
     holdSandbox('p9m-a', 'backup', true)
     const stopped = stop(file)
     await new Promise(r => setTimeout(r, 20))
-    // composeUp reads the file first (config); the fake answers nothing, so compose starts it all (up -d)
-    expect(docker.commands).toEqual([expect.stringContaining(' config --format json')])
+    expect(docker.commands).toEqual([expect.stringContaining(' up --no-start')])
     up()
     await started
     await stopped
-    expect(docker.commands).toEqual([expect.stringContaining(' config --format json'), expect.stringContaining(' up -d'), expect.stringContaining(` ${what}`)])
+    expect(docker.commands).toEqual([expect.stringContaining(' up --no-start'), expect.stringContaining(' up -d'), expect.stringContaining(` ${what}`)])
   })
 })
 
@@ -429,7 +430,7 @@ describe('resumeSandbox', () => {
     docker.commands.length = 0
     live = [container('p9m-b', 'running')]
     await sandboxService.resumeSandbox(ADMIN, 'p9m-a')
-    expect(docker.commands).toEqual([expect.stringContaining(' config --format json'), expect.stringContaining(' up -d')])
+    expect(docker.commands).toEqual([expect.stringContaining(' up --no-start'), expect.stringContaining(' up -d')])
     // It sleeps again by itself: the event worker opens its session
     await vi.waitFor(async () => { await applyAnnounced('p9m-a'); expect(probes).toContain('a-p9m-wake.lvh.me') })
     vi.stubEnv('SANDBOX_QUOTA', '')

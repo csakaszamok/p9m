@@ -4,15 +4,16 @@ import os from 'node:os'
 import path from 'node:path'
 import { hostRootVolume } from '../../services/dockerFilter/volumeNames'
 import { withMounts } from '../../services/hostMounts'
-import { composeUp, containersByService, startDependencies, type ComposeShell } from '../../services/compose'
+import { apiShell, composeUp, startDependencies, type ComposeShell } from '../../services/compose'
 
 const FILE = '/s/p9m-a/docker-compose.yml'
 const F = `docker compose -f "${FILE}"`
 const ID: Record<string, string> = { egress: 'aaaaaaaaaaaa', sandbox: 'bbbbbbbbbbbb', frps: 'cccccccccccc', socat: 'dddddddddddd' }
-const serviceOf = (cmd: string) => Object.keys(ID).find(s => cmd === `docker start ${ID[s]}`)
+const serviceOf = (cmd: string) => Object.keys(ID).find(s => cmd === `start ${ID[s]}`)
 
 // What the runtimes give, with the egress gateway: the sandbox after its gateway, socat after frps
 const SANDBOX = {
+  name: 'p9m-a',
   services: {
     egress: {},
     sandbox: { depends_on: { egress: { condition: 'service_started', required: true } } },
@@ -20,25 +21,28 @@ const SANDBOX = {
     socat: { depends_on: { frps: { condition: 'service_started', required: true } } },
   },
 }
-const PS = Object.entries(ID).map(([Service, i]) => JSON.stringify({ ID: i, Service, State: 'created' })).join('\n')
+const LISTED = Object.keys(ID)
 
-/** A shell whose `docker start`s end only when the test lets them (release). */
-function fakeShell(config: unknown, opts: { failStart?: string; ps?: string } = {}) {
+/** A shell whose starts end only when the test lets them (release). */
+function fakeShell(config: unknown, opts: { failStart?: string; listed?: string[] } = {}) {
   const cmds: string[] = []
   const waiting = new Map<string, () => void>()
   const sh: ComposeShell = {
-    async run(cmd) {
+    async run(cmd) { cmds.push(cmd) },
+    async start(id) {
+      const cmd = `start ${id}`, s = serviceOf(cmd)!
       cmds.push(cmd)
-      const s = serviceOf(cmd)
-      if (!s) return
       await new Promise<void>(resolve => waiting.set(s, resolve))
       if (opts.failStart === s) throw new Error(`cannot start ${s}`)
     },
     async out(cmd) {
       cmds.push(cmd)
-      if (cmd === `${F} config --format json`) return JSON.stringify(config)
-      if (cmd === `${F} ps -a --format json`) return opts.ps ?? PS
+      if (cmd.endsWith(' config --format json')) return JSON.stringify(config)
       throw new Error(`unexpected: ${cmd}`)
+    },
+    async containers(project) {
+      cmds.push(`list ${project}`)
+      return new Map((opts.listed ?? LISTED).map(s => [s, [ID[s]]]))
     },
   }
   const startsAsked = () => cmds.map(serviceOf).filter(Boolean)
@@ -51,7 +55,7 @@ describe('composeUp', () => {
     const f = fakeShell(SANDBOX)
     const up = composeUp(FILE, 'missing', f.sh)
     await f.settle()
-    expect(f.cmds.slice(0, 3)).toEqual([`${F} config --format json`, `${F} up --no-start --pull missing`, `${F} ps -a --format json`])
+    expect(f.cmds.slice(0, 3)).toEqual([`${F} config --format json`, `${F} up --no-start --pull missing`, 'list p9m-a'])
     // egress and frps together; the sandbox and socat not yet
     expect(f.startsAsked().sort()).toEqual(['egress', 'frps'])
     await f.release('frps')
@@ -65,7 +69,7 @@ describe('composeUp', () => {
   })
 
   it('passes the pull mode on', async () => {
-    const f = fakeShell({ services: { frps: {} } })
+    const f = fakeShell({ name: 'p9m-a', services: { frps: {} } })
     const up = composeUp(FILE, 'never', f.sh)
     await f.settle()
     await f.release('frps')
@@ -74,7 +78,7 @@ describe('composeUp', () => {
   })
 
   it('leaves the whole start to compose when a service waits for more than a start', async () => {
-    const f = fakeShell({ services: { db: { healthcheck: {} }, app: { depends_on: { db: { condition: 'service_healthy' } } } } })
+    const f = fakeShell({ name: 'p9m-a', services: { db: { healthcheck: {} }, app: { depends_on: { db: { condition: 'service_healthy' } } } } })
     await composeUp(FILE, 'missing', f.sh)
     expect(f.cmds).toEqual([`${F} config --format json`, `${F} up -d --pull missing`])
   })
@@ -97,7 +101,7 @@ describe('composeUp', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-up-')), file = path.join(dir, 'docker-compose.yml')
     fs.writeFileSync(file, withMounts('services: {sandbox: {image: x}}', [{ host: '/srv/shared/a', target: '/mnt/a', readonly: true }], { stack: 'p9m', roots: ['/srv'] }))
     const v = `/var/lib/docker/volumes/${hostRootVolume('p9m', '/srv')}/_data`
-    const failing = (stderr: string) => { const fail = async () => { throw Object.assign(new Error('Command failed: docker compose up'), { stderr }) }; return composeUp(file, 'missing', { run: fail, out: fail }) }
+    const failing = (stderr: string) => { const fail = async () => { throw Object.assign(new Error('Command failed: docker compose up'), { stderr }) }; return composeUp(file, 'missing', { run: fail, out: fail, containers: fail, start: fail }) }
     await expect(failing(`Error response from daemon: cannot access path ${v}/shared/a: lstat ${v}/shared/a: no such file or directory`)).rejects.toMatchObject({ message: 'the host folder /srv/shared/a does not exist, or is behind a link that leads out of /srv' })
     const said = vi.spyOn(console, 'error').mockImplementation(() => {})
     await expect(failing('Error response from daemon: path concatenation escapes the base directory, base: /var/lib/docker/volumes/p9m_sandboxes/_data, subpath: admin/p9m-a/ssh-host-keys')).rejects.toMatchObject({ message: 'a file of the sandbox was replaced by a link: ssh-host-keys' })
@@ -107,15 +111,14 @@ describe('composeUp', () => {
   })
 
   // A profile not chosen is no such service: `docker compose config` leaves it out
-  it('a service without a container in the list, or an empty list: compose starts them all, no docker start before it', async () => {
-    const row = (s: string) => JSON.stringify({ ID: ID[s], Service: s })
-    for (const ps of [row('socat'), [row('egress'), row('sandbox'), row('socat')].join('\n'), '', '[]']) {
-      const f = fakeShell(SANDBOX, { ps })
+  it('a service without a container in the list, or an empty list: compose starts them all, no start before it', async () => {
+    for (const listed of [['socat'], ['egress', 'sandbox', 'socat'], []]) {
+      const f = fakeShell(SANDBOX, { listed })
       let done = false
       void composeUp(FILE, 'never', f.sh).then(() => { done = true })
       await f.settle()
-      expect(f.startsAsked(), ps).toEqual([])
-      expect(f.cmds.slice(1), ps).toEqual([`${F} up --no-start --pull never`, `${F} ps -a --format json`, `${F} up -d --pull never`])
+      expect(f.startsAsked()).toEqual([])
+      expect(f.cmds.slice(1)).toEqual([`${F} up --no-start --pull never`, 'list p9m-a', `${F} up -d --pull never`])
       expect(done).toBe(true)
     }
   })
@@ -144,16 +147,60 @@ describe('startDependencies', () => {
   })
 })
 
-describe('containersByService', () => {
-  it('reads one object per line and the older array', () => {
-    const rows = [{ ID: 'aaaaaaaaaaaa', Service: 'egress' }, { ID: 'bbbbbbbbbbbb', Service: 'sandbox' }]
-    const want = new Map([['egress', ['aaaaaaaaaaaa']], ['sandbox', ['bbbbbbbbbbbb']]])
-    expect(containersByService(rows.map(r => JSON.stringify(r)).join('\n'))).toEqual(want)
-    expect(containersByService(JSON.stringify(rows))).toEqual(want)
-    expect(containersByService('')).toEqual(new Map())
+describe('the file itself, read in place of `docker compose config`', () => {
+  const TEXT = 'services: {sandbox: {image: x, cpus: "${CPUS}"}, frps: {}, socat: {depends_on: [frps]}}'
+  const upOf = async (text: string, folder = 'p9m-a') => {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-up-')), folder, 'docker-compose.yml')
+    fs.mkdirSync(path.dirname(file)); fs.writeFileSync(file, text)
+    const f = fakeShell(SANDBOX, { listed: [] })
+    await composeUp(file, 'never', f.sh)
+    return f.cmds.map(c => c.replaceAll(`docker compose -f "${file}" `, ''))
+  }
+
+  it('one start of compose less; the project is the folder\'s name, or the file\'s', async () => {
+    expect(await upOf(TEXT)).toEqual(['up --no-start --pull never', 'list p9m-a', 'up -d --pull never'])
+    expect(await upOf(`name: other\n${TEXT}`)).toContain('list other')
   })
 
-  it('passes over a row whose id is not a container id', () => {
-    expect(containersByService(JSON.stringify({ ID: 'x; rm -rf /', Service: 'frps' }))).toEqual(new Map())
+  it('what only compose can say is asked of it, as before', async () => {
+    for (const text of [
+      'services: {a: {extends: {service: b}}, b: {}}', `include: [more.yml]\n${TEXT}`, 'services: {a: {network_mode: "service:b"}, b: {}}',
+      'services: {a: {pid: "service:b"}, b: {}}', 'services: {a: {links: [b]}, b: {}}', 'services: {a: {volumes_from: [b]}, b: {}}', 'services: {a: {profiles: [x]}, b: {}}',
+      'services: {a: {depends_on: {b: {condition: "${C}"}}}, b: {}}', `name: "\${N}"\n${TEXT}`, 'services: {}', '{', 'services: {a: {}, a: {}}',
+    ]) expect((await upOf(text))[0], text).toBe('config --format json')
+    expect((await upOf(TEXT, 'P9m.A'))[0]).toBe('config --format json')
+    vi.stubEnv('COMPOSE_PROJECT_NAME', 'x')
+    try { expect((await upOf(TEXT))[0]).toBe('config --format json') } finally { vi.unstubAllEnvs() }
+  })
+})
+
+describe('the containers through Docker\'s API', () => {
+  const docker = (start: () => Promise<unknown>, list: unknown[] = []) => {
+    const listContainers = vi.fn(async (_: unknown) => list)
+    return { listContainers, api: apiShell(1000, () => ({ listContainers, getContainer: () => ({ start }) }) as never) }
+  }
+
+  it('lists the project\'s, by service, those of `docker compose run` left out', async () => {
+    const of = (Id: string, service?: string) => ({ Id, Labels: service ? { 'com.docker.compose.service': service } : {} })
+    const d = docker(async () => {}, [of('a1', 'egress'), of('b1', 'sandbox'), of('b2', 'sandbox'), of('c1')])
+    expect(await d.api.containers('p9m-a')).toEqual(new Map([['egress', ['a1']], ['sandbox', ['b1', 'b2']]]))
+    expect(d.listContainers).toHaveBeenCalledWith({ all: true, filters: { label: ['com.docker.compose.project=p9m-a', 'com.docker.compose.oneoff=False'] } })
+  })
+
+  it('one that runs already is started, as `docker start` has it', async () => {
+    await docker(async () => { throw Object.assign(new Error('(HTTP code 304) container already started'), { statusCode: 304 }) }).api.start('a1')
+  })
+
+  it('Docker\'s words of a failure are where compose\'s are read', async () => {
+    const said = 'OCI runtime create failed: ttrpc: closed'
+    await expect(docker(async () => { throw Object.assign(new Error(`(HTTP code 500) server error - ${said} `), { statusCode: 500, json: { message: said } }) }).api.start('a1'))
+      .rejects.toMatchObject({ message: `Error response from daemon: ${said}`, stderr: `Error response from daemon: ${said}` })
+    await expect(docker(async () => { throw new Error('connect ECONNREFUSED') }).api.start('a1')).rejects.toThrow('connect ECONNREFUSED')
+  })
+
+  it('a Docker that hangs: it ends with its time', async () => {
+    const api = apiShell(50, () => ({ listContainers: () => new Promise(() => {}), getContainer: () => ({ start: () => new Promise(() => {}) }) }) as never)
+    await expect(api.start('a1')).rejects.toThrow('did not end within 50 ms: Docker may hang')
+    await expect(api.containers('p9m-a')).rejects.toThrow('did not end within 50 ms: Docker may hang')
   })
 })

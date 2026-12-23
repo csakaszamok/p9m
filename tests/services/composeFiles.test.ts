@@ -87,7 +87,7 @@ describe('a file that is not there', () => {
     expect(() => assertFilesThere(file)).toThrow(SAYS)
     const asked: string[] = []
     const exec = async (cmd: string) => { asked.push(cmd) }
-    await expect(composeUp(file, 'missing', { run: exec, out: async c => { asked.push(c); return '{}' } })).rejects.toThrow(SAYS)
+    await expect(composeUp(file, 'missing', { run: exec, out: async c => { asked.push(c); return '{}' }, containers: async () => new Map(), start: async () => {} })).rejects.toThrow(SAYS)
     await expect(composeStart(file, exec)).rejects.toThrow(SAYS)
     await expect(composeCreate(file)).rejects.toThrow(SAYS)
     for (const start of [true, false]) await expect(composeUpService(file, 'sandbox', start, exec)).rejects.toThrow(SAYS)
