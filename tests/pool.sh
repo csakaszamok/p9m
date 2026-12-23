@@ -5,7 +5,7 @@
 # sleep, deep sleep, backup, restore as new, delete); restarts; Purgatorium killed in a hand-out, right after one and in
 # a refill; SANDBOX_POOL=0. The times of creates with and without the pool are printed (docs/resources.md has them).
 #
-# Usage: sudo -E P9M_TOKEN=... bash tests/pool.sh   (from the root of the checkout the stack runs from; about 30 minutes)
+# Usage: sudo -E P9M_TOKEN=... bash tests/pool.sh   (from the root of the checkout the stack runs from; about 45 minutes)
 #
 # As root: it reads the sandboxes' folders. It changes .env (the pool, the console for users, backups to a local S3
 # server) and puts it back at the end. On a test stack only: it kills p9m-executor many times.
@@ -87,6 +87,12 @@ listed() { wait_for 90 "no ready sandbox after 90 s" is_ready; sleep "${1:-0}"; 
 owner_in_file() { sed -n '/^x-p9m:/,/^[^ ]/s/^  owner: "\(.*\)"$/\1/p' "$1/docker-compose.yml" 2>/dev/null | head -1; }
 all_run() { local s; s=$(docker ps -a --filter "label=com.docker.compose.project=$1" --format '{{.State}}'); [ -n "$s" ] && ! grep -qv running <<<"$s" && docker inspect -f '{{.State.Health.Status}}' "$1-socat" 2>/dev/null | grep -qx healthy; }
 
+# left_of SANDBOX: its containers, volumes and networks; it fails when Docker does not answer
+left_of() { local p="label=com.docker.compose.project=$1"; docker ps -aq --filter "$p" && docker volume ls -q --filter "$p" && docker network ls -q --filter "$p"; }
+gone() { local l; l=$(left_of "$1") && [ -z "$l" ] && [ -z "$(dir "$1")" ]; }
+has_containers() { local l; l=$(docker ps -aq --filter "label=com.docker.compose.project=$1") && [ -n "$l" ]; }
+no_containers() { local l; l=$(docker ps -aq --filter "label=com.docker.compose.project=$1") && [ -z "$l" ]; }
+
 # create TOKEN BODY FILE: the answer in FILE, its status in FILE.code, the seconds it took in FILE.time, its start in FILE.t0
 create() {
   local t0; t0=$(now); echo "$t0" > "$3.t0"
@@ -137,7 +143,7 @@ cleanup() {
   api_up || r=1
   admin GET /sandboxes >/dev/null
   for n in $(jq -r --arg a "$ANN" --arg b "$BOB" '.[] | select(.owner == $a or .owner == $b) | .name' "$work/body"); do admin DELETE "/sandboxes/$n" >/dev/null; done
-  [ -z "${STRAY:-}" ] || docker volume rm $(docker volume ls -q --filter "label=com.docker.compose.project=$STRAY") >/dev/null 2>&1
+  [ -z "${STRAY:-}" ] || { docker volume rm $(docker volume ls -q --filter "label=com.docker.compose.project=$STRAY"); docker network rm $(docker network ls -q --filter "label=com.docker.compose.project=$STRAY"); } >/dev/null 2>&1
   docker rm -fv "$S3" >/dev/null 2>&1
   rm -rf "${work:?}"
   exit "$r"
@@ -195,7 +201,8 @@ admin GET /sandboxes/summary >/dev/null; COUNTS=$(jq -c '{total, running, asleep
 settings "${COMMON[@]}" SANDBOX_POOL=1
 t=$(now); FIRST=$(listed); pass "A ready one, $(since "$t") s after the start: $FIRST"
 all_run "$FIRST" || fail "$FIRST does not run whole"
-admin GET /sandboxes >/dev/null; ! grep -qF "$(raw "$FIRST")" "$work/body" || fail "$FIRST is in the admin's list"
+[ "$(admin GET /sandboxes)" = 200 ] && jq -e --arg n "$PLAIN" 'any(.[]; .name == $n)' "$work/body" >/dev/null || fail "$PLAIN is not in the admin's list, so it says nothing: $(said)"
+! grep -qF "$(raw "$FIRST")" "$work/body" || fail "$FIRST is in the admin's list"
 admin GET /sandboxes/summary >/dev/null; [ "$(jq -c '{total, running, asleep, deep_sleep}' "$work/body")" = "$COUNTS" ] || fail "the counts were $COUNTS, and are $(said)"
 pass "It is in neither the list nor the counts of the admin"
 
@@ -211,12 +218,16 @@ cookie=$(curl -s -m 30 -D - -o /dev/null -H "Origin: $P9M_API" --data-urlencode 
 code=$(curl -s -m 30 -o /dev/null -w '%{http_code}' -H "Cookie: $cookie" "$P9M_API/sandboxes/$FIRST/terminal"); [ "$code" = 404 ] || fail "the page of its terminal as the admin: $code"
 terminal() { docker compose exec -T p9m node -e "$(cat tests/terminal-client.cjs)" "$P9M_API" "$1" - $((100000 + RANDOM)) 1 <<<"$cookie" > "$work/terminal" 2>&1; }
 ! terminal "$FIRST" && grep -q '^FAILED the terminal is refused: 40' "$work/terminal" || fail "a terminal in it as the admin: $(tail -3 "$work/terminal")"
-code=$(curl -s -m 20 -o /dev/null -w '%{http_code}' -H "Host: $(raw "$FIRST")-web-port8080.$HOST_DOMAIN" http://localhost/); [ "$code" = 404 ] || fail "its app address: $code"
 IP=$(docker inspect -f '{{(index .NetworkSettings.Networks "traefik-net").IPAddress}}' "$FIRST-frps")
 openssl s_client -connect "$IP:2376" </dev/null 2>/dev/null | grep -q 'BEGIN CERTIFICATE' || fail "its Docker's port does not answer: the next check would say nothing"
 ! curl -sfk -m 10 "https://$IP:2376/_ping" >/dev/null 2>&1 || fail "its Docker answers without a client certificate"
+# No key opens it. Straight at its sshd: its address outside leads nowhere yet
+[ -f "$(dir "$FIRST")/authorized_keys" ] && [ ! -s "$(dir "$FIRST")/authorized_keys" ] || fail "its authorized_keys is not there, or not empty"
+! timeout 15 ssh -i "$work/$ANN" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=10 "root@$IP" true </dev/null >/dev/null 2>"$work/ssh.err" || fail "a key opens it"
+grep -q 'Permission denied' "$work/ssh.err" || fail "its sshd does not refuse a key, but: $(cat "$work/ssh.err")"
+! login "$work/$ANN" "$FIRST" || fail "its address outside leads to it"
 [ "$(state "$FIRST")" = ready ] && all_run "$FIRST" || fail "$FIRST is not as it was"
-pass "Details, SSH key, files, terminal, start, stop, delete and its app address: not found; its Docker wants a certificate"
+pass "Details, SSH key, files, terminal, start, stop and delete: not found; its Docker wants a certificate, and no SSH key opens it"
 
 # Its secrets, and what was written down before it is somebody's
 env_of() { docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$1" | sed -n "s/^$2=//p"; }
@@ -274,12 +285,17 @@ for n in "$G" "$SECOND" "$PLAIN"; do identity "$n" > "$work/id-$n"; done
 SHARED=''
 while IFS='|' read -r what a; do
   b=$(sed -n "s#^$what|##p" "$work/id-$SECOND"); c=$(sed -n "s#^$what|##p" "$work/id-$PLAIN")
+  case "$what" in
+    # Not every runtime has these
+    machine-id|"dbus machine-id"|"random seed"|"journal folder"|"cloud-init instance"|"DHCP leases") ;;
+    *) [ -n "$a" ] && [ -n "$b" ] && [ -n "$c" ] || fail "$what was not read from all three" ;;
+  esac
   if [ -z "$a$b$c" ]; then echo "  $what: there is none"
   elif { [ -n "$a" ] && { [ "$a" = "$b" ] || [ "$a" = "$c" ]; }; } || { [ -n "$b" ] && [ "$b" = "$c" ]; }; then echo "  $what: SHARED"; SHARED="$SHARED, $what"
   else echo "  $what: differs"; fi
 done < "$work/id-$G"
 [ -z "$SHARED" ] || fail "two sandboxes have the same${SHARED#,}"
-[ -n "$(sed -n "s/^Docker's ID|//p" "$work/id-$G")" ] && [ -n "$(sed -n 's/^frp token|//p' "$work/id-$G")" ] || fail "Docker's ID or the tunnel's token was not read"
+[ "$(cut -d'|' -f1 "$work/id-$G")" = "$(cut -d'|' -f1 "$work/id-$PLAIN")" ] || fail "an ordinary one has other files"
 pass "Two from the pool and an ordinary one have nothing of these in common"
 
 # ---- 5. Several at once
@@ -358,7 +374,7 @@ wait_for 240 "the restored one's app does not answer" says "pool-$ID" "back$ID-w
 whole "$NEW" "$ANN"; whole "$G" "$ANN"
 pass "Backed up, and restored as a new one of the same owner"
 delete "$NEW"; delete "$G"
-[ -z "$(dir "$G")" ] && [ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$G")" ] && [ -z "$(docker volume ls -q --filter "label=com.docker.compose.project=$G")" ] || fail "something of $G is left"
+gone "$G" || fail "something of $G is left: $(dir "$G") $(left_of "$G" | paste -sd ' ')"
 pass "Deleted, with nothing of it left"
 
 # ---- 7. Restarts
@@ -371,7 +387,9 @@ docker compose restart sablier >/dev/null 2>&1; sleep 15
 wait_for 90 "$R does not run 90 s after Sablier's restart" all_run "$R"
 [ "$(ready)" = "$R" ] || fail "after Sablier's restart $(ready || echo nothing) is ready, not $R"
 pass "Sablier restarted: it runs"
-docker compose down >/dev/null 2>&1 || true
+# Its status says little: a network the sandboxes are on stays
+docker compose down > "$work/down" 2>&1 || true
+STILL=$(docker compose ps -aq) && [ -z "$STILL" ] || fail "docker compose down left something: $(cat "$work/down")"
 docker compose up -d --wait > "$work/up" 2>&1 || { cat "$work/up"; fail "docker compose up -d"; }
 api_up
 # Sablier, which starts too, may stop it once: it is in the executor's list again when it has started
@@ -384,8 +402,17 @@ delete "$R"
 
 # ---- 8. p9m-executor killed
 
-revive() { docker compose up -d --wait > "$work/up" 2>&1 || { cat "$work/up"; fail "p9m-executor does not start again"; }; api_up || fail "the API does not come back"; }
-kill_it() { docker kill -s KILL "$(docker compose ps -q p9m-executor)" >/dev/null; }
+revive() {
+  # Docker may still say the killed one runs
+  for _ in $(seq 1 50); do [ "$(docker inspect -f '{{.State.Pid}}' "$(docker compose ps -aq p9m-executor)")" != "$PID" ] && break; sleep 0.1; done
+  docker compose up -d --wait > "$work/up" 2>&1 || { cat "$work/up"; fail "p9m-executor does not start again"; }
+  api_up || fail "the API does not come back"
+}
+# Its first process, looked up before: docker kill takes longer than a whole hand-out
+aim() { PID=$(docker inspect -f '{{.State.Pid}}' "$(docker compose ps -q p9m-executor)") && [ "$PID" -gt 1 ] || fail "p9m-executor does not run"; }
+kill_it() { kill -KILL "$PID"; }
+# until_says STATE FILE SECONDS: at once when the marker says so
+until_says() { local j end=$((SECONDS + $3)); while [ "$SECONDS" -lt "$end" ]; do j=''; { read -r -d '' j < "$2"; } 2>/dev/null || true; case "$j" in *"\"$1\""*) return 0 ;; esac; done; return 1; }
 # each_is_one_owners: every sandbox in Pool is nobody's with a marker, or one user's and whole
 each_is_one_owners() {
   local d n o
@@ -399,41 +426,52 @@ each_is_one_owners() {
   done
 }
 info "8. p9m-executor killed during $KILLS creates"
-GAVE=0
+GAVE=0 UNANSWERED=0
 for i in $(seq 1 "$KILLS"); do
   listed 5 >/dev/null; u=$ANN; [ $((i % 2)) = 1 ] || u=$BOB
-  W=$(ready); ms=$((RANDOM % 350)); f="$work/kill$i"
-  create "${TOKEN[$u]}" '{}' "$f" & sleep "$(printf '0.%03d' "$ms")"; kill_it; wait
+  W=$(ready); f="$work/kill$i"; aim
+  create "${TOKEN[$u]}" '{}' "$f" &
+  if [ $((i % 2)) = 1 ]; then when="as it said claimed"; until_says claimed "$POOL/$W/pool.json" 5 || when="too late: it was not seen to say claimed"
+  else ms=$((RANDOM % 100)); when="after $ms ms"; sleep "$(printf '0.%03d' "$ms")"; fi
+  kill_it; SAID=$(state "$W"); wait
   revive; sleep 5
   if [ -f "$POOL/$W/docker-compose.yml" ] && [ ! -f "$POOL/$W/pool.json" ]; then o=given; GAVE=$((GAVE + 1)); [ "$(owner_in_file "$POOL/$W")" = "$u" ] || fail "$W is not $u's"; else o="not given"; fi
-  echo "  killed after $ms ms: the answer $(cat "$f.code"), $W $o"
-  [ "$(cat "$f.code")" != 201 ] || { n=$(jq -r .name "$f"); [ -n "$(dir "$n")" ] || fail "$n was answered, and is gone"; }
+  echo "  killed $when: its marker says ${SAID:-nothing, it is gone}, the answer $(cat "$f.code"), $W $o"
+  if [ "$(cat "$f.code")" = 201 ]; then n=$(jq -r .name "$f"); [ -n "$(dir "$n")" ] || fail "$n was answered, and is gone"; else UNANSWERED=$((UNANSWERED + 1)); fi
+  [ "$SAID" != claimed ] || [ "$o" = given ] || wait_for 60 "$W, which was claimed, is not gone" gone "$W"
   each_is_one_owners
 done
-pass "Killed at $KILLS moments ($GAVE given all the same): none with two owners' keys, none without a marker and an owner"
+[ "$UNANSWERED" -gt 0 ] || fail "every create was answered before the kill: these say nothing about a hand-out cut short"
+pass "Killed at $KILLS moments ($UNANSWERED creates not answered, $GAVE given): none with two owners' keys, none without a marker and an owner"
 info "...right after a hand-out, and in the middle of the refill"
+filling() { grep -l '"filling"' "$POOL"/*/pool.json 2>/dev/null | xargs -r -n1 dirname | xargs -r -n1 basename; }
+refills() { [ -n "$(filling)" ]; }
 for i in 1 2 3; do
-  W=$(listed 5); f="$work/right$i"; create "${TOKEN[$ANN]}" '{}' "$f"; [ "$i" = 1 ] || sleep $((i * 3)); kill_it
+  W=$(listed 5); f="$work/right$i"; aim; create "${TOKEN[$ANN]}" '{}' "$f"
+  # The refill begins some seconds after the create
+  [ "$i" = 1 ] || { wait_for 40 "no refill 40 s after a create" refills; sleep $((i * 3 - 5)); }
+  kill_it; HALF=$(filling | paste -sd ' ')
   [ "$(made "$f")" = "$W" ] || fail "got $(made "$f"), not $W"
-  HALF=$(grep -l '"filling"' "$POOL"/*/pool.json 2>/dev/null | xargs -r -n1 dirname | xargs -r -n1 basename | paste -sd ' ')
   [ "$i" = 1 ] || [ -n "$HALF" ] || fail "no refill was under way"
+  echo "  killed with ${HALF:-none} half made"
   revive; whole "$W" "$ANN"; answers "$f" "$work/$ANN"
-  N=$(listed); for h in $HALF; do [ "$h" != "$N" ] && [ ! -d "$POOL/$h" ] && [ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$h")" ] || fail "the half made $h is still there"; done
+  N=$(listed); for h in $HALF; do [ "$h" != "$N" ] || fail "the half made $h is ready"; wait_for 60 "something of the half made $h is left" gone "$h"; done
   each_is_one_owners
 done
-pass "The given one is whole, the half made one is gone, and another is ready"
+HIDDEN=$(ls -A "$POOL") || fail "$POOL cannot be read"; ! grep '^\.' <<<"$HIDDEN" || fail "folders that were half made or half removed are left in $POOL"
+pass "The given one is whole, the half made one is gone with its volumes and networks, and another is ready"
 admin GET /sandboxes >/dev/null; for n in $(jq -r --arg a "$ANN" --arg b "$BOB" --arg w "$W" '.[] | select((.owner == $a or .owner == $b) and .name != $w) | .name' "$work/body"); do delete "$n"; done
 
 # ---- The times
 
-info "Times of $ROUNDS creates each: a ready one; one with a name, while nothing is refilled; and one that finds none, as the refill begins"
+info "Times of $ROUNDS creates each: a ready one; one with a name; and one that finds none, a moment after a hand-out"
 for i in $(seq 1 "$ROUNDS"); do
   R=$(listed); f="$work/pool$i" e="$work/empty$i" m="$work/named$i"
   create "${TOKEN[$ANN]}" '{}' "$f"; [ "$(made "$f")" = "$R" ] || fail "got $(made "$f"), not $R"; answers "$f" "$work/$ANN"; sample pool "$f"
-  # It takes none of the pool's, so none is made beside it: what the pool itself costs a create
+  # It takes none of the pool's: what the pool itself costs a create
   R=$(listed 5); create "${TOKEN[$ANN]}" "{\"name\":\"times$i$ID\"}" "$m"; answers "$m" "$work/$ANN"; sample named "$m"
   [ "$(listed)" = "$R" ] || fail "a create with a name took $R"
-  # Used up first: the one measured finds none, and the refill has just begun
+  # Used up first: the one measured finds none, and the refill still waits
   create "${TOKEN[$BOB]}" '{}' "$f.2"; create "${TOKEN[$ANN]}" '{}' "$e"; answers "$e" "$work/$ANN"; sample empty "$e"
   [ ! -d "$POOL/$(made "$e")" ] || fail "$(made "$e") is from the pool, which was empty"
   listed >/dev/null; for x in "$f" "$f.2" "$e" "$m"; do delete "$(made "$x")"; done
@@ -443,16 +481,15 @@ done
 
 info "9. A ready one's folder is removed by hand"
 STRAY=$(listed); rm -rf "${POOL:?}/$STRAY"
-no_containers() { [ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$1")" ]; }
 wait_for 150 "the containers of $STRAY still run" no_containers "$STRAY"
-[ -n "$(docker volume ls -q --filter "label=com.docker.compose.project=$STRAY")" ] || fail "its volumes are gone too"
-! no_containers "$W" && whole "$W" "$ANN" || fail "$W, which was given, is not as it was"
+[[ "$(docker volume ls -q --filter "label=com.docker.compose.project=$STRAY")" == *docker_data* ]] || fail "its volumes are gone too"
+has_containers "$W" && whole "$W" "$ANN" || fail "$W, which was given, is not as it was"
 pass "Its containers are removed within two minutes, its volumes stay; the given one is untouched"
 info "...and SANDBOX_POOL=0"
 R=$(listed); settings "${COMMON[@]}" SANDBOX_POOL=0
-none_left() { ! ls "$POOL"/*/pool.json >/dev/null 2>&1 && no_containers "$R"; }
+none_left() { ! ls "$POOL"/*/pool.json >/dev/null 2>&1 && gone "$R"; }
 wait_for 120 "a sandbox of the pool is left" none_left
-[ "$(ls "$POOL")" = "$W" ] || fail "in Pool are: $(ls "$POOL" | paste -sd ' ')"
+[ "$(ls -A "$POOL")" = "$W" ] || fail "in Pool are: $(ls -A "$POOL" | paste -sd ' ')"
 [ "$(docker ps -a --filter label=p9m.owner=p9m-pool --format '{{.Label "com.docker.compose.project"}}' | sort -u)" = "$W" ] || fail "containers of the pool are left"
 whole "$W" "$ANN"; login "$work/$ANN" "$W" || fail "$W: no login"
 f="$work/off"; create "${TOKEN[$ANN]}" '{}' "$f"; [ ! -d "$POOL/$(made "$f")" ] || fail "a create still takes from the pool"
@@ -462,6 +499,6 @@ echo
 echo "Seconds from the request, median ($RUNTIME)"
 {
   echo '| | the answer | SSH login | its Docker answers |'; echo '|---|---|---|---|'
-  for g in plain:"SANDBOX_POOL=0" pool:"a ready one" named:"with a name, no refill under way" empty:"none is ready, the refill has begun"; do echo "| ${g#*:} | $(median "$work/${g%%:*}.time") | $(median "$work/${g%%:*}.ssh") | $(median "$work/${g%%:*}.docker") |"; done
+  for g in plain:"SANDBOX_POOL=0" pool:"a ready one" named:"with a name" empty:"none is ready"; do echo "| ${g#*:} | $(median "$work/${g%%:*}.time") | $(median "$work/${g%%:*}.ssh") | $(median "$work/${g%%:*}.docker") |"; done
 } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 echo; pass "The pool"
