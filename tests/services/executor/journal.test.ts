@@ -48,7 +48,8 @@ describe('the event journal', () => {
     ]) {
       const { j, dir } = journal({ segmentBytes: 150, segments: 8 }) // two events a segment
       for (let n = 1; n <= 8; n++) j.append({ kind: 'event', n })
-      await new Promise(r => setTimeout(r, 50))
+      // A sealed segment is read once its file is written and closed: until then the harm would be written over
+      expect(await j.read(null, 100, 1e6)).toMatchObject({ events: { length: 8 } })
       const kept = fs.readdirSync(dir).filter(f => f.endsWith('.jsonl')).sort((x, y) => Number(x.match(/-(\d+)\.jsonl$/)![1]) - Number(y.match(/-(\d+)\.jsonl$/)![1]))
       expect(kept.length).toBeGreaterThan(1)
       const first = kept[0] // the oldest kept: sealed
