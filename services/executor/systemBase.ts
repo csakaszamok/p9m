@@ -16,6 +16,7 @@ import { listProjectVolumes } from '../project'
 import { isRemoving } from '../removing'
 import { writeFileAtomic, writeFileDurable } from '../atomicWrite'
 import { writeSandboxFileAtomic } from '../sandboxFs'
+import { archivedTo } from './archivedNote'
 import { isCreating } from './busy'
 import { ownStack, stackOfFiles } from './ownFolders'
 
@@ -402,12 +403,8 @@ function nameList(file: string) {
 const creates = nameList('creating.json')
 /** Their volume is a copy that no sandbox ran on: only such a one may be thrown away for the older folders */
 const copies = nameList('copying.json')
-/** Their archive is whole, and they are being removed: what is gone of them since is in it */
-const archived = nameList('archived.json')
 /** On the disk before the volume is there, and off it before a container could write in it */
 export const noteHalfMade = (name: string, on: boolean): void => creates.set(name, on)
-export const noteArchived = (name: string, on: boolean): void => archived.set(name, on)
-export const wasArchived = (name: string): boolean => archived.names().includes(name)
 
 /** At the executor's start: what is left of creates that never came to a container, with their folder */
 export async function cleanHalfMade(run: Docker = docker): Promise<void> {
@@ -785,23 +782,23 @@ async function toSave(name: string, run: Docker, toDelete: boolean): Promise<{ v
   let lost = false
   if (dir) await inTurn(name, async () => {
     const no = (why: string): never => { throw new Error(`Nothing of ${name} is saved or removed: ${why}`) }
-    const moved = usesSystemVolume(dir)
+    const moved = usesSystemVolume(dir), lostFile = `opt/sandboxes/${path.basename(path.dirname(dir))}/${name}/${LOST_FILE} in Purgatorium's folder on the host`
     let { bad, there } = await notAsInFile(name, dir, run)
     if (!bad.length && !(there && moved)) return
     if (!moved && fs.existsSync(`${dir}/${SYSTEM_FOLDER}`)) {
-      no(`the volume ${bad[0]} of its system folders is not there or not as its docker-compose.yml says. Its changes are in its folder ${SYSTEM_FOLDER}: start it once${toDelete ? ', then delete it' : ''}. That copies them, which needs twice their size free on the disk: if it is full, make room first`)
+      no(`the volume ${bad[0]} of its system folders is not there or not as its docker-compose.yml says. Its changes are in its folder ${SYSTEM_FOLDER}: start it once${toDelete ? ', then delete it' : ''}. That copies them, which needs twice their size free on the disk: if it is full, make room first.${toDelete ? ` If it cannot start, an admin who does not need these changes: remove that folder and touch ${lostFile}, then delete it again` : ''}`)
     }
     const own = (await volumesNamed([volume], run)).has(volume)
     if (!bad.length && own) return
     // A delete that was cut short after its archive: what is left of it goes
-    if (!own && wasArchived(name)) return
+    if (!own && archivedTo(name) !== null) return
     if (!own) {
       if (toDelete && saidLost(dir)) {
         console.warn(`[base] ${name}: deleted without its system folders, as its file ${LOST_FILE} says`)
         lost = true
         return
       }
-      no(`the volume ${volume}, which holds the changes in its system folders, is not there${bad.length ? `, nor is ${bad[0]}` : ''}.${toDelete ? ` An admin who accepts that these changes are lost: touch opt/sandboxes/${path.basename(path.dirname(dir))}/${name}/${LOST_FILE} in Purgatorium's folder on the host, then delete it again` : ''}`)
+      no(`the volume ${volume}, which holds the changes in its system folders, is not there${bad.length ? `, nor is ${bad[0]}` : ''}.${toDelete ? ` An admin who accepts that these changes are lost: touch ${lostFile}, then delete it again` : ''}`)
     }
     const runs = (await run(['ps', '-q', '--filter', `label=com.docker.compose.project=${name}`])).stdout.trim()
     let why = ''
@@ -826,7 +823,6 @@ export const notNeeded = (name: string): string => `An admin who does not need t
 /** Before whatever makes or starts a sandbox's containers (services/compose.ts) */
 export const systemReady = (name: string, run: Docker = docker): Promise<void> => inTurn(name, async () => {
   await settle(name, run)
-  noteArchived(name, false) // of a delete that failed: it writes again
   // All of them are there: a later delete must not take an old word for it
   const dir = sandboxDir(name)
   if (dir) fs.rmSync(`${dir}/${LOST_FILE}`, { force: true })

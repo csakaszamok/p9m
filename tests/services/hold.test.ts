@@ -34,6 +34,8 @@ vi.mock('../../services/project', async orig => ({
 // A create (a restore job's): no egress firewall here
 vi.mock('../../services/egress/gateways', async orig => ({ ...(await orig<typeof import('../../services/egress/gateways')>()), egressStatusSettled: vi.fn(async () => 'off') }))
 vi.mock('../../services/executor/ownFolders', () => ({ ownFolders: async () => [], stackOfFiles: async () => 'p9m', assertMountsAllowed: async () => {} }))
+// The same on any machine, with a Docker or without: a host folder that is refused
+vi.mock('../../services/executor/hostFolders', async orig => ({ ...(await orig<object>()), lookAtFolder: async () => ({ options: [], below: ['/srv/x/disk'] }) }))
 vi.mock('../../services/sysboxVersion', async orig => ({ ...(await orig<typeof import('../../services/sysboxVersion')>()), sysboxVersion: async () => null }))
 vi.mock('../../services/kataVersion', async orig => ({ ...(await orig<typeof import('../../services/kataVersion')>()), kataVersion: async () => null }))
 // Requests through Traefik (the Sablier session probes): frps answers, so the first one is enough

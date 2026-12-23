@@ -216,6 +216,8 @@ export async function setMounts(name: string, status: string, asked: HostMount[]
   }
   if (known) for (const m of mounts) if (isNew(m) && !hostMountOf(m, to)) throw new MountError(noRootWords(m.host, known), 400)
   const next = withMounts(text, mounts, to)
+  // Before the look, which takes a container and up to a minute; and again after it, for a backup may begin meanwhile
+  if (status === 'running') assertNotHeld(file)
   // Before anything is changed. A new one always; those that stay too when it runs, since it would not come back without
   // them. While it does not run they may be broken: so two of them can be taken away one by one
   if (known) {
