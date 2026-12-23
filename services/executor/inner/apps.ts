@@ -34,7 +34,7 @@ export function trimmed(list: unknown[], cut: (what: string) => void = () => {})
   const text = (v: string, what: string, max = VALUE_MAX): string => {
     if (Buffer.byteLength(v) <= max) return v
     cut(what)
-    return `${Buffer.from(v).subarray(0, max - 3).toString().replace(/\ufffd+$/, '')}…`
+    return `${Buffer.from(v).subarray(0, max - 3).toString().replace(/\ufffd$/, '')}…`
   }
   const portOf = (v: unknown): Port[] => {
     const { IP, PrivatePort, PublicPort, Type } = recordOf(v)

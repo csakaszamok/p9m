@@ -162,6 +162,13 @@ describe('what is too much is left out, never so that an app opens by it', () =>
     expect(c.Labels['p9m.description']).not.toContain('\ufffd')
     expect(cut).toEqual(['long labels'])
   })
+  it('a value made to be slow to cut is not: every other sandbox waits meanwhile', () => {
+    const slow = { ...FULL, Labels: { 'p9m.allow': `${'\ufffd'.repeat(21_000)}x${'y'.repeat(5000)}` } }
+    const from = performance.now()
+    const { out } = cutOf(Array.from({ length: 100 }, () => slow))
+    expect(performance.now() - from).toBeLessThan(1000)
+    expect(out.every(c => c.Labels['p9m.allow'].endsWith('…'))).toBe(true)
+  })
   it('p9m.allow: a list over 4 KiB still lets its people in; over 64 KiB it is closed, not a shorter list', () => {
     const people = (n: number, pad: number) => Array.from({ length: n }, (_, i) => `${'a'.repeat(pad)}${i}@partner.example.org`)
     const read = (list: string[]) => { const { out: [c], cut } = cutOf([{ ...FULL, Labels: { 'p9m.access': 'invited', 'p9m.allow': list.join(',') } }]); return { label: c.Labels['p9m.allow'], cut } }
