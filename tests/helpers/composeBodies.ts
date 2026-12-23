@@ -1,4 +1,5 @@
 import yaml from 'js-yaml'
+import { parseMemory } from '../../services/resources'
 
 /**
  * The create bodies compose (5.x) sends for a sandbox's compose file, in the shape of those it was recorded sending
@@ -115,6 +116,7 @@ export function configOf(compose: string, project: string): Obj {
     services: Object.fromEntries(Object.entries(doc.services).map(([service, s]) => [service, {
       ...s, command: split(s.command), entrypoint: split(s.entrypoint),
       labels: labels(s.labels),
+      ...Object.fromEntries(['mem_limit', 'memswap_limit'].filter(k => s[k] !== undefined).map(k => [k, /^\d+$/.test(String(s[k])) ? s[k] : parseMemory(String(s[k]))])),
       ...(s.environment ? { environment: Array.isArray(s.environment) ? Object.fromEntries(s.environment.map(e => { const [k, ...v] = String(e).split('='); return [k, v.join('=')] })) : s.environment } : {}),
       networks: Array.isArray(s.networks) ? Object.fromEntries(s.networks.map(n => [String(n), null])) : s.networks ?? { default: null },
       ...(s.volumes ? { volumes: (s.volumes as unknown[]).map(v => {

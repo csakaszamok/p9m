@@ -89,7 +89,8 @@ const { forgetSandboxDir } = await import('../../../services/sandboxPaths')
 const { subnetLock, freeSubnet } = await import('../../../services/sandboxSubnet')
 const { subnetsInCompose } = await import('../../../services/subnetPool')
 const { readMounts, withMounts } = await import('../../../services/hostMounts')
-const { composeUp, composeDown } = await import('../../../services/compose')
+const { assertNotHeld, HeldError, takeLeft } = await import('../../../services/hold')
+const { composeUp, composeCreate, composeDown } = await import('../../../services/compose')
 const { projectContainers } = await import('../../../services/docker')
 const { claimStart, startInProgress } = await import('../../../services/startClaim')
 const { setLock } = await import('../../../services/lockWrite')
@@ -247,6 +248,47 @@ describe('migrateEgress', () => {
     expect(steps).toEqual(['keep-prune:p9m-a', 'down:p9m-a:orphans', 'create:p9m-a:gateway'])
     expect(has('p9m-b')).toBe(true)
     expect(stateOf('p9m-b')).toMatchObject({ mode: 'monitor', privateOpen: true })
+  })
+
+  it.each(['exited', 'running'])('held between its take-down and its new containers (%s): not put back, made at the second pass', async was => {
+    put('p9m-a', rendered('sysbox', 'p9m-a', NEW)); states.set('p9m-a', state(was))
+    const hold = path.join(dirOf('p9m-a'), 'hold.json'), make = was === 'running' ? 'up' : 'create'
+    const up = vi.mocked(was === 'running' ? composeUp : composeCreate)
+    up.mockImplementationOnce(async p => { fs.writeFileSync(hold, JSON.stringify({ reason: 'backup', since: 'x', wasRunning: was === 'running', wakeAfter: false })); assertNotHeld(p) })
+    takeLeft()
+    expect(await m.migrateEgress()).toEqual([])
+    expect(has('p9m-a')).toBe(true)
+    expect(there('p9m-a', MOVE_FILE)).toBe(true)
+    expect(err).not.toHaveBeenCalled()
+    expect(JSON.parse(fileOf(hold)).wakeAfter).toBe(was === 'running')
+    expect([...takeLeft()]).toEqual(['p9m-a'])
+    fs.rmSync(hold); states.clear(); steps.length = 0
+    await m.migrateEgress()
+    expect(steps.at(-1)).toBe(`${make}:p9m-a:gateway`)
+    expect(there('p9m-a', MOVE_FILE)).toBe(false)
+  })
+
+  it('one that slept when it was noted, and that a visitor woke since: runs on after it is finished', async () => {
+    put('p9m-a', rendered('sysbox', 'p9m-a', NEW)); states.set('p9m-a', state('exited'))
+    vi.mocked(composeCreate).mockRejectedValueOnce(new HeldError('p9m-a', { reason: 'backup', since: 'x', wasRunning: false, wakeAfter: false }))
+    await m.migrateEgress(); takeLeft()
+    expect(JSON.parse(fileOf(path.join(dirOf('p9m-a'), MOVE_FILE))).was).toBe('stopped')
+    states.set('p9m-a', state('running')); steps.length = 0
+    await m.migrateEgress()
+    expect(steps).toEqual(['down:p9m-a:orphans', 'up:p9m-a:gateway'])
+    expect(there('p9m-a', MOVE_FILE)).toBe(false)
+  })
+
+  it('a move that fails while a hold comes: its way back waits for the second pass too', async () => {
+    put('p9m-a', rendered('sysbox', 'p9m-a', NEW)); states.set('p9m-a', state('running'))
+    const hold = path.join(dirOf('p9m-a'), 'hold.json')
+    vi.mocked(composeUp).mockImplementationOnce(async () => { fs.writeFileSync(hold, JSON.stringify({ reason: 'backup', since: 'x', wasRunning: true })); throw new Error('no space left') })
+      .mockImplementationOnce(async p => { assertNotHeld(p) })
+    takeLeft()
+    await m.migrateEgress()
+    expect([...takeLeft()]).toEqual(['p9m-a'])
+    fs.rmSync(hold); states.clear()
+    expect(await m.migrateEgress()).toEqual(['p9m-a'])
   })
 
   it('a stopped one whose last start failed is started, as the other migrations do', async () => {

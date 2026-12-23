@@ -25,7 +25,7 @@ import { nameNotMadeAgain } from './executor/notMadeAgain'
 import { assertMountsAllowed, ownFolders, stackOfFiles } from './executor/ownFolders'
 import { ensurePinnedBase } from './executor/systemBase'
 import { assertWouldBeMade, filterHost, refusedBy } from './executor/wouldBeRefused'
-import { assertNotHeld, HeldError, holdIn, resumingIn, skipHeld } from './hold'
+import { assertNotHeld, HeldError, heldMeanwhile, holdIn, resumingIn, skipHeld } from './hold'
 import { wakeAfterHold } from './holdWrite'
 import { hostMountRoots, readMounts } from './hostMounts'
 import { imagesThisHostRuns } from './imageMigration'
@@ -180,7 +180,7 @@ async function move(name: string, dir: string, o: MoveOptions): Promise<'moved' 
         if (o.start) assertNotHeld(file)
         else if (skipHeld('subpaths', name, dir)) return 'held' as const
         if (textNow(file) !== before || shapeOf(await projectContainers(name)) !== shapeOf(plan.list)) return 'changed' as const
-        return replace(name, dir, plan, round)
+        return replace(name, dir, plan, round, o.start === true)
       })
       if (did !== 'changed') return did
       if (tries === 5) throw new Error('it was changed again and again while it was looked at')
@@ -238,8 +238,8 @@ export async function stillKept(name: string, edit: (text: string) => string): P
   try { await prepare(name, dir, fs.readFileSync(path.join(dir, COMPOSE), 'utf8'), [], { edit }, new Round()); return null } catch (err) { return messageOf(err) }
 }
 
-/** Its old containers go, its new ones come. Throws NotMovedError with everything as it was, GoneError once they are gone */
-async function replace(name: string, dir: string, { before, next: planned, oldImage, want, list }: Plan, round: Round): Promise<'moved' | 'held'> {
+/** Its old containers go, its new ones come. 'held': a backup came in between, and what it was is noted: whoever comes next makes them. Throws NotMovedError with everything as it was, GoneError once they are gone */
+async function replace(name: string, dir: string, { before, next: planned, oldImage, want, list }: Plan, round: Round, start: boolean): Promise<'moved' | 'held'> {
   const file = path.join(dir, COMPOSE)
   let next = planned
   const write = (text: string) => { writeSandboxFileAtomic(dir, COMPOSE, text, 0o644); forgetGateways() }
@@ -288,7 +288,12 @@ async function replace(name: string, dir: string, { before, next: planned, oldIm
       await up()
     }
   } catch (err) {
-    if (err instanceof HeldError && want === 'running') wakeAfterHold(name) // held since: started afterwards
+    if (err instanceof HeldError) {
+      if (want === 'running') wakeAfterHold(name)
+      if (start) throw err
+      heldMeanwhile('subpaths', name, err)
+      return 'held'
+    }
     throw failed(name, err)
   }
   done()

@@ -1,7 +1,7 @@
 import fs from 'fs'
 import { restartIfRunning } from './docker'
 import { withVhostTimeout } from './frpsApi'
-import { entriesIn, listSandboxDirs } from './sandboxPaths'
+import { roundEntries } from './migrationRound'
 import { skipHeld } from './hold'
 
 /**
@@ -10,7 +10,7 @@ import { skipHeld } from './hold'
  * seconds, and its open connections end), any other reads the file when it next starts. Returns the migrated names.
  */
 export async function migrateVhostTimeout(flatDir?: string): Promise<string[]> {
-  const entries = flatDir === undefined ? listSandboxDirs() : entriesIn(flatDir)
+  const entries = roundEntries(flatDir)
   const migrated: string[] = []
   for (const { name, dir } of entries) {
     const tomlPath = `${dir}/frps.toml`

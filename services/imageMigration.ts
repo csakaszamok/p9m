@@ -3,8 +3,8 @@ import path from 'path'
 import yaml from 'js-yaml'
 import { composeCreate, composeUp } from './compose'
 import { getSandboxState } from './docker'
-import { entriesIn, listSandboxDirs } from './sandboxPaths'
-import { skipHeld } from './hold'
+import { roundEntries } from './migrationRound'
+import { heldMeanwhile, skipHeld } from './hold'
 import { skipNotMoved } from './executor/notMadeAgain'
 import { runtimeImages, imageKind, runtimeLabelOf, wantedImage } from './networkMigration'
 import { DOCKER_LOGS } from './executor/sandboxOps'
@@ -122,7 +122,7 @@ export async function imagesThisHostRuns(images: Record<string, string>): Promis
  * are, until a start of Purgatorium after sysbox's upgrade. Returns the migrated sandbox names.
  */
 export async function migrateSandboxImage(flatDir?: string, allImages: Record<string, string> = runtimeImages()): Promise<string[]> {
-  const entries = flatDir === undefined ? listSandboxDirs() : entriesIn(flatDir)
+  const entries = roundEntries(flatDir)
   const images = await imagesThisHostRuns(allImages)
   const migrated: string[] = []
   for (const { name, dir } of entries) {
@@ -161,7 +161,7 @@ export async function migrateSandboxImage(flatDir?: string, allImages: Record<st
     } catch (err) {
       fs.writeFileSync(composePath, original) // retried on the next start
       if (daemon !== null) fs.writeFileSync(daemonPath, daemon)
-      console.error(`[image] ${name} failed:`, err instanceof Error ? err.message : err)
+      if (!heldMeanwhile('image', name, err)) console.error(`[image] ${name} failed:`, err instanceof Error ? err.message : err)
     }
   }
   return migrated
@@ -192,7 +192,7 @@ const STOPPED = new Set(['exited', 'created', 'dead'])
  * Runs after migrateSandboxImage. Returns the names whose file changed.
  */
 export async function reconcileSleepPrune(flatDir?: string, setting: 'on' | 'off' = sleepPruneSetting()): Promise<string[]> {
-  const entries = flatDir === undefined ? listSandboxDirs() : entriesIn(flatDir)
+  const entries = roundEntries(flatDir)
   const changed: string[] = []
   for (const { name, dir } of entries) {
     const composePath = `${dir}/docker-compose.yml`
@@ -215,7 +215,7 @@ export async function reconcileSleepPrune(flatDir?: string, setting: 'on' | 'off
       console.log(`[sleep-prune] ${name}: SLEEP_PRUNE=${setting}${state ? (STOPPED.has(state.status) ? ' (container recreated, still asleep)' : ' (from its next wake)') : ''}`)
     } catch (err) {
       fs.writeFileSync(composePath, original) // retried on the next start
-      console.error(`[sleep-prune] ${name} failed:`, err instanceof Error ? err.message : err)
+      if (!heldMeanwhile('sleep-prune', name, err)) console.error(`[sleep-prune] ${name} failed:`, err instanceof Error ? err.message : err)
     }
   }
   return changed

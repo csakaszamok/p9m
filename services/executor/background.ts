@@ -9,6 +9,7 @@ import { mountsOf } from '../hostMounts'
 import { migrateSandboxImage, reconcileSleepPrune } from '../imageMigration'
 import { leftoverDindSandboxes } from '../leftoverDind'
 import { migrateLogLimits } from '../logMigration'
+import { secondPass } from '../migrationRound'
 import { migrateIsolatedNetwork } from '../networkMigration'
 import { leaveOldFolder, migrateSubpaths, roundAhead } from '../subpathMigration'
 import { migrateAppsDomain } from '../appsDomainMigration'
@@ -34,16 +35,7 @@ async function migrate(backups: () => void, stop: Promise<string | null>): Promi
   if (why) return
   const failed: string[] = []
   const failure = (what: string, work = 'migration') => (err: unknown) => { failed.push(what); console.error(`[${what}] ${work} failed:`, err) }
-  // The roots of their host folders first: whoever makes a container anew looks whether each is there. Then an install
-  // folder that was moved, and every sandbox from before 0.26 made anew: docker-filter takes no path of the host, so what
-  // follows could make no container of one that is not. Then those made under another apps domain (APPS_DOMAIN)
-  return sayRefusedRoots().catch(failure('host-roots', 'the look at HOST_MOUNT_ROOTS'))
-    .then(() => migrateHostRoots()).catch(failure('host-roots'))
-    .then(() => leaveOldFolder()).catch(failure('paths'))
-    // It may take an hour with many sandboxes, and no backup waits for that: a held one is come back to at its end. The
-    // containers that hold the volume of a moved install folder are gone by now, so a backup's cannot keep it
-    .then(() => migrateSubpaths(backups)).catch(failure('subpaths'))
-    .then(() => migrateAppsDomain()).catch(failure('apps-domain'))
+  const later = () => migrateAppsDomain().catch(failure('apps-domain'))
     .then(() => migrateIsolatedNetwork()).catch(failure('network'))
     // Behind their egress gateway (or off it: EGRESS_FIREWALL=off), their image moved with it where the gateway needs a
     // newer one: on the networks the migrations before give them, before the image migration
@@ -53,13 +45,26 @@ async function migrate(backups: () => void, stop: Promise<string | null>): Promi
     .then(() => reconcileSleepPrune()).catch(failure('sleep-prune', 'reconcile'))
     .then(() => migrateLogLimits()).catch(failure('logs'))
     .then(() => migrateVhostTimeout()).catch(failure('timeout'))
+  // The roots of their host folders first: whoever makes a container anew looks whether each is there. Then an install
+  // folder that was moved, and every sandbox from before 0.26 made anew: docker-filter takes no path of the host, so what
+  // follows could make no container of one that is not. Then the rest, those made under another
+  // apps domain (APPS_DOMAIN) first
+  return sayRefusedRoots().catch(failure('host-roots', 'the look at HOST_MOUNT_ROOTS'))
+    .then(() => migrateHostRoots()).catch(failure('host-roots'))
+    .then(() => leaveOldFolder()).catch(failure('paths'))
+    // It may take an hour with many sandboxes, and no backup waits for that: a held one is come back to at its end. The
+    // containers that hold the volume of a moved install folder are gone by now, so a backup's cannot keep it
+    .then(() => migrateSubpaths(backups)).catch(failure('subpaths'))
+    .then(later)
+    // Backups run beside them by now
+    .then(() => secondPass(later))
     // Last: until then this start is not through, and the next minor version is not to follow it yet
     .then(() => {
       recordVersion()
       // It counts as run all the same: one sandbox that never migrates would else keep the server from every upgrade.
       // Always said: most migrations name a sandbox they could not move in the log, and go on
       const rest = 'What failed is tried again at the next start: see that it goes through before you upgrade to the next minor version'
-      if (failed.length) console.error(`[version] WARNING: this version is recorded as run here, although not every migration went through (${failed.join(', ')}, above). ${rest}`)
+      if (failed.length) console.error(`[version] WARNING: this version is recorded as run here, although not every migration went through (${[...new Set(failed)].join(', ')}, above). ${rest}`)
       else console.log(`[version] this version is recorded as run here, also if a line above says that a sandbox's migration failed. ${rest}`)
     }).catch(err => console.error('[version] data/executor/version.json could not be written, so the next upgrade may be refused:', err))
     .then(() => startRefused()).catch(err => console.error('[start] the sandboxes Docker refused to start could not be looked for:', err))

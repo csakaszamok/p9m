@@ -3,7 +3,9 @@ import path from 'path'
 import yaml from 'js-yaml'
 import { composeCreate, composeDown, composeUp, composeUpService } from '../compose'
 import { projectContainers, type ProjectContainer } from '../docker'
-import { HeldError, holdIn, skipHeld } from '../hold'
+import { HeldError, heldMeanwhile, holdIn, skipHeld } from '../hold'
+import { wakeAfterHold } from '../holdWrite'
+import { roundEntries } from '../migrationRound'
 import { foxgloveVersion, imagesThisHostRuns, movedImage, older, withLogRotation } from '../imageMigration'
 import { lockIn } from '../lock'
 import { imageKind, isDindSandbox, runtimeImages, runtimeLabelOf } from '../networkMigration'
@@ -137,6 +139,9 @@ export function wasOf(list: ProjectContainer[]): Was {
   return list.some(c => RUNNING.has(c.state) || c.error) ? 'running' : 'stopped'
 }
 
+/** What the note says it was, but a sandbox somebody started since runs on */
+const wasOrRuns = async (name: string, note: Note): Promise<Was> => wasOf(await projectContainers(name)) === 'running' ? 'running' : note.was
+
 /**
  * Its containers were made from another file than the one it has: a gateway the file names that none of them is, or a
  * gateway container the file no longer names (an earlier move cut short, a take-down that failed). They are made
@@ -221,7 +226,10 @@ async function bringUp(name: string, composePath: string, was: Was): Promise<voi
     throw new GoneMeanwhile(name)
   }
   if (was === 'running') {
-    await composeUp(composePath)
+    try { await composeUp(composePath) } catch (err) {
+      if (err instanceof HeldError) wakeAfterHold(name) // it ran: started after the backup
+      throw err
+    }
     const { markWoken } = await import('../executor/busy')
     markWoken(name)
     // A new run: the web opens its session from its event
@@ -251,7 +259,7 @@ async function undo(name: string, dir: string, note: Note, look?: Look): Promise
     removeNote(dir)
     return true
   } catch (err) {
-    console.error(`[egress] ${name}: could not be put back as it was (${messageOf(err)}): Purgatorium tries again at its next start`)
+    if (!heldMeanwhile('egress', name, err)) console.error(`[egress] ${name}: could not be put back as it was (${messageOf(err)}): Purgatorium tries again at its next start`)
     return false
   }
 }
@@ -266,8 +274,8 @@ function move(name: string, dir: string, plan: Exclude<Plan, { kind: 'none' | 's
     const composePath = path.join(dir, COMPOSE)
     const prior = readNote(dir)
     const list = prior ? null : await projectContainers(name)
-    const was = prior?.was ?? wasOf(list!)
-    const note: Note = prior ?? { was, compose: fs.readFileSync(composePath, 'utf8'), daemon: readSandboxFileIfAny(dir, DAEMON), egress: readSandboxFileIfAny(dir, EGRESS_FILE) }
+    const was = prior ? await wasOrRuns(name, prior) : wasOf(list!)
+    const note: Note = prior ? { ...prior, was } : { was, compose: fs.readFileSync(composePath, 'utf8'), daemon: readSandboxFileIfAny(dir, DAEMON), egress: readSandboxFileIfAny(dir, EGRESS_FILE) }
     const files = plan.kind === 'add' ? { own: dir.slice(sandboxesDir().length + 1), stack: await stackOfFiles() } : null
     // A new gateway image: only the gateway's container is made anew (its address is fixed in the file, the sandbox's
     // route goes on to it); the sandbox runs on
@@ -300,7 +308,9 @@ function move(name: string, dir: string, plan: Exclude<Plan, { kind: 'none' | 's
         await bringUp(name, composePath, was)
       }
     } catch (err) {
-      if (!noted || err instanceof GoneMeanwhile) throw err
+      // Held since its take-down: putting it back would meet the same hold. Its file is the new one, and the note says
+      // what it was: the second pass, or a start, makes its containers
+      if (!noted || err instanceof GoneMeanwhile || err instanceof HeldError) throw err
       const back = await undo(name, dir, note, look)
       throw new Error(`${messageOf(err)}. ${back ? 'It is as it was' : "It could not be put back as it was: Purgatorium tries again at its next start"}`)
     }
@@ -322,9 +332,10 @@ function heal(name: string, dir: string, text: string, list: ProjectContainer[],
 /** A move a stopped Purgatorium left half done, whose file is already right: its containers as they were. */
 async function finish(name: string, dir: string, note: Note, look?: Look): Promise<void> {
   const composePath = path.join(dir, COMPOSE)
-  if (note.was !== 'none') await assertComesBack(name, composePath, look)
-  await takeDown(name, composePath, note.was)
-  await bringUp(name, composePath, note.was)
+  const was = await wasOrRuns(name, note)
+  if (was !== 'none') await assertComesBack(name, composePath, look)
+  await takeDown(name, composePath, was)
+  await bringUp(name, composePath, was)
   removeNote(dir)
 }
 
@@ -381,6 +392,7 @@ async function migrateOne(name: string, dir: string, env: Env, images: (text: st
     return false
   } catch (err) {
     if (err instanceof GoneMeanwhile) { console.log(`[egress] ${name}: ${err.message}`); return false }
+    if (heldMeanwhile('egress', name, err)) return false
     console.error(`[egress] ${name}: left as it is, tried again at the next start (${messageOf(err)})`)
     return false
   }
@@ -399,7 +411,7 @@ export async function migrateEgress(): Promise<string[]> {
   }
   const images = imagesOnce(), look = rememberLooks()
   const moved: string[] = []
-  for (const { name, dir } of listSandboxDirs()) {
+  for (const { name, dir } of roundEntries()) {
     if (await serial(name, () => migrateOne(name, dir, env, images, look))) moved.push(name)
   }
   return moved
@@ -438,7 +450,10 @@ export function setGateway(name: string, on: boolean): Promise<void> {
       if (state.gateway !== on) writeState(name, wanted)
       return
     }
-    await move(name, dir, plan, { wanted })
+    try { await move(name, dir, plan, { wanted }) } catch (err) {
+      if (err instanceof HeldError) throw new EgressError(409, `${err.message}. The change is written: it counts from the sandbox's next start`)
+      throw err
+    }
     console.log(`[egress] ${name}: ${on ? 'put behind its gateway' : 'taken off its gateway'} by an admin`)
   })
 }

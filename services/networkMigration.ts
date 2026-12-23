@@ -3,8 +3,8 @@ import yaml from 'js-yaml'
 import { composeCreate, composeUp } from './compose'
 import { getSandboxState } from './docker'
 import { FRPS_PORTS } from './frpsApi'
-import { entriesIn, listSandboxDirs } from './sandboxPaths'
-import { skipHeld } from './hold'
+import { roundEntries } from './migrationRound'
+import { heldMeanwhile, skipHeld } from './hold'
 import { skipNotMadeAgain } from './executor/notMadeAgain'
 import { uiHost } from './uiHost'
 import { listRuntimes, readRuntime } from './runtimeLoader'
@@ -99,7 +99,7 @@ export function withFrpsPorts(toml: string): string {
  */
 export async function migrateIsolatedNetwork(flatDir?: string, env?: { registryHost: string; uiHost: string; images: Record<string, string> }): Promise<string[]> {
   env ??= { registryHost: `registry.${process.env.HOST_DOMAIN ?? 'lvh.me'}`, uiHost: uiHost(), images: runtimeImages() }
-  const entries = flatDir === undefined ? listSandboxDirs() : entriesIn(flatDir)
+  const entries = roundEntries(flatDir)
   const migrated: string[] = []
   for (const { name, dir } of entries) {
     const composePath = `${dir}/docker-compose.yml`, tomlPath = `${dir}/frps.toml`
@@ -122,7 +122,7 @@ export async function migrateIsolatedNetwork(flatDir?: string, env?: { registryH
     } catch (err) {
       fs.writeFileSync(composePath, original) // retried on the next start
       fs.writeFileSync(tomlPath, toml)
-      console.error(`[network] ${name} failed:`, err instanceof Error ? err.message : err)
+      if (!heldMeanwhile('network', name, err)) console.error(`[network] ${name} failed:`, err instanceof Error ? err.message : err)
     }
   }
   return migrated

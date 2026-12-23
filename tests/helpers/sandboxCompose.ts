@@ -8,6 +8,8 @@ import { withoutStartInterval } from '../../services/healthcheckCompat'
 import { stampCapabilities } from '../../services/capabilities'
 import { withGateway, type ComposeDoc } from '../../services/egress/compose'
 import { allocateSubnet } from '../../services/subnetPool'
+import { withMounts } from '../../services/hostMounts'
+import { withLimits } from '../../services/resources'
 import { withBinds } from './composeBodies'
 
 export const RUNTIME_NAMES = ['kata', 'qemu', 'sysbox', 'sysbox-vm'] as const
@@ -32,6 +34,11 @@ export function newCompose(runtimeName: string, name: string, o: { gateway?: boo
   if (o.gateway) withGateway(doc as ComposeDoc, name, { network: runtime.egress!.network, block: BLOCK, egressIp: '10.214.1.7', via: '10.214.0.1', own: vars.sandbox_path })
   return applyVars(doc, vars)
 }
+
+/** A sandbox's file as the settings leave it: a folder of the root /mnt/disk that is written to, the root itself read-only, other limits */
+export const changedCompose = (compose: string): string => withLimits(withMounts(compose, [
+  { host: '/mnt/disk/a b/media', target: '/mnt/media', readonly: false }, { host: '/mnt/disk', target: '/mnt/all', readonly: true },
+], { stack: 'p9m', roots: ['/mnt/disk'] }), { cpus: 1.5, memory: 3 * 1024 ** 3 })
 
 /** One an earlier release made, from its runtime file's text */
 export const oldCompose = (runtimeText: string, name: string, vars: Record<string, string> = {}): string =>

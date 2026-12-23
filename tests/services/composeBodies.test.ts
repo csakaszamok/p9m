@@ -7,7 +7,7 @@ import { isEmpty, isObj, type Obj } from '../../services/dockerFilter/refused'
 import { withSubpaths } from '../../services/subpathForm'
 import { configOf } from '../helpers/composeBodies'
 import { fakeHost } from '../helpers/filterHost'
-import { compose025, HOST_SANDBOXES, oldCompose, RUNTIME_NAMES } from '../helpers/sandboxCompose'
+import { changedCompose, compose025, HOST_SANDBOXES, oldCompose, RUNTIME_NAMES } from '../helpers/sandboxCompose'
 
 const NAME = 'p9m-x', DIR = `/opt/sandboxes/admin/${NAME}`
 const fixture = (f: string) => fs.readFileSync(path.join(__dirname, 'dockerFilter/fixtures', f), 'utf8')
@@ -17,7 +17,8 @@ const RECORDED = lines('subpath-bodies.txt').map(l => { const [compose, runtime,
 const FORM = { own: `admin/${NAME}`, stack: 'p9m', roots: [], images: {}, hostSandboxes: HOST_SANDBOXES, enforce: true }
 /** The files the configs were recorded of */
 const fileOf = (key: string): string => {
-  const [, release, runtime, gateway] = /^(v[\d.]+)-(.*?)(-gateway)?$/.exec(key)!
+  const [, release, runtime, gateway, changed] = /^(v[\d.]+)-(.*?)(-gateway)?(-changed)?$/.exec(key)!
+  if (changed) return changedCompose(fileOf(key.slice(0, -changed.length)))
   return withSubpaths(release === 'v0.25.0' ? compose025(runtime, NAME, { gateway: gateway !== undefined }) : oldCompose(fixture(`runtime-${key}.yaml`), NAME), FORM)!
 }
 

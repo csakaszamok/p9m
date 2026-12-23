@@ -1,4 +1,11 @@
-import { describe, it, expect, vi } from 'vitest'
+import { afterAll, describe, it, expect, vi } from 'vitest'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+
+const sandboxes = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-background-'))
+vi.stubEnv('SANDBOXES_DIR', sandboxes)
+afterAll(() => fs.rmSync(sandboxes, { recursive: true, force: true }))
 
 const order: string[] = []
 const work = vi.hoisted(() => ({ found: false }))
@@ -8,7 +15,11 @@ vi.mock('../../../services/appsDomainMigration', () => ({ migrateAppsDomain: ste
 vi.mock('../../../services/networkMigration', () => ({ migrateIsolatedNetwork: vi.fn(async () => { order.push('network'); throw new Error('no network') }) }))
 vi.mock('../../../services/egress/migration', () => ({ migrateEgress: step('egress') }))
 vi.mock('../../../services/imageMigration', () => ({ migrateSandboxImage: step('image'), reconcileSleepPrune: step('sleep-prune') }))
-vi.mock('../../../services/logMigration', () => ({ migrateLogLimits: step('logs') }))
+const late = vi.hoisted(() => ({ held: [] as string[] }))
+vi.mock('../../../services/logMigration', async () => {
+  const { skipHeld } = await import('../../../services/hold'), { roundEntries } = await import('../../../services/migrationRound')
+  return { migrateLogLimits: vi.fn(async () => { const seen = roundEntries().map(e => e.name); order.push(['logs', ...seen].join(' ')); for (const n of late.held.splice(0)) skipHeld('logs', n, path.join(sandboxes, 'admin', n)) }) }
+})
 vi.mock('../../../services/uploadTimeoutMigration', () => ({ migrateVhostTimeout: step('timeout') }))
 vi.mock('../../../services/versionStep', () => ({ recordVersion: vi.fn(() => { order.push('version') }) }))
 vi.mock('../../../services/backup/run', () => ({
@@ -47,6 +58,17 @@ describe('startExecutorBackground', () => {
     expect(warn.mock.calls.filter(c => c[0] === 'WARNING: a copy')).toHaveLength(1)
     // It counts as run all the same, and that is said
     expect(console.error).toHaveBeenLastCalledWith(expect.stringMatching(/^\[version\] WARNING: .*network.*next minor version/))
+  })
+  it('one held for a backup is looked at once more by the later migrations, and only that one', async () => {
+    order.length = 0
+    for (const n of ['p9m-a', 'p9m-b']) { fs.mkdirSync(path.join(sandboxes, 'admin', n), { recursive: true }); fs.writeFileSync(path.join(sandboxes, 'admin', n, 'docker-compose.yml'), '') }
+    fs.writeFileSync(path.join(sandboxes, 'admin', 'p9m-a', 'hold.json'), JSON.stringify({ reason: 'backup', since: 'x', wasRunning: true }))
+    late.held = ['p9m-a']
+    startExecutorBackground({ egressReady: Promise.resolve() })
+    await vi.waitFor(() => expect(order).toContain('backup scheduler'))
+    fs.rmSync(path.join(sandboxes, 'admin'), { recursive: true })
+    expect(order.slice(order.indexOf('apps-domain'), order.indexOf('version'))).toEqual([
+      'apps-domain', 'network', 'egress', 'image', 'sleep-prune', 'logs p9m-a p9m-b', 'timeout', 'apps-domain', 'network', 'egress', 'image', 'sleep-prune', 'logs p9m-a', 'timeout'])
   })
   it('Docker has sandboxes and the folder is empty: no migration, no base removed, a line in the log', async () => {
     order.length = 0; folders.gone = 'opt/sandboxes is empty'; bases.clean.mockClear()

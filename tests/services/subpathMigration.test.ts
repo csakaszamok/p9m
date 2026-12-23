@@ -106,6 +106,7 @@ const { assertMadeAgain, notMadeAgain } = await import('../../services/executor/
 const { clearProblem, noteMoving, readMoving } = await import('../../services/executor/moveState')
 const { forgetSandboxDir } = await import('../../services/sandboxPaths')
 const { removeOnce } = await import('../../services/removing')
+const { assertNotHeld } = await import('../../services/hold')
 const { hostPathsIn } = await import('../../services/composeFiles')
 const { readMounts } = await import('../../services/hostMounts')
 const { withOldMounts } = await import('../helpers/composeBodies')
@@ -419,6 +420,27 @@ describe('after the round', () => {
     let begun = 0
     expect(await migrateSubpaths(() => { begun++ })).toEqual({ moved: ['p9m-b', 'p9m-a'], failed: [], held: [] })
     expect(states('p9m-a')).toEqual(['running']); expect(begun).toBe(1)
+  })
+  it.each(['exited', 'running'] as const)('held between its take-down and its new containers (%s): not a failure, the end of the round takes it', async state => {
+    sandbox('p9m-a', state); sandbox('p9m-b', 'none')
+    const hold = `${dirOf('p9m-a')}/hold.json`, make = state === 'running' ? 'up' : 'create'
+    host.fail.set(`${make} p9m-a`, () => {
+      host.fail.delete(`${make} p9m-a`)
+      fs.writeFileSync(hold, JSON.stringify({ reason: 'backup', since: 'x', wasRunning: state === 'running' }))
+      assertNotHeld(fileOf('p9m-a'))
+    })
+    vi.mocked(console.log).mockImplementation((...a: unknown[]) => { if (/p9m-a: .*held/.test(a.join(' '))) fs.rmSync(hold, { force: true }) })
+    expect(await migrateSubpaths()).toEqual({ moved: ['p9m-b', 'p9m-a'], failed: [], held: [] })
+    expect(states('p9m-a')).toEqual([state === 'running' ? 'running' : 'created']); expect(readMoving()).toEqual({})
+    expect(said('error')).toBe(''); expect((await listSandboxes('p9m-a'))[0]).not.toHaveProperty('not_moved')
+  })
+  it('so held to the end of the round: its next start makes it, and nothing says it failed', async () => {
+    sandbox('p9m-a', 'exited'); const hold = `${dirOf('p9m-a')}/hold.json`
+    host.fail.set('create p9m-a', () => { fs.writeFileSync(hold, JSON.stringify({ reason: 'backup', since: 'x', wasRunning: false })); assertNotHeld(fileOf('p9m-a')) })
+    expect(await migrateSubpaths()).toEqual({ moved: [], failed: [], held: ['p9m-a'] })
+    expect(readMoving()).toEqual({ 'p9m-a': 'stopped' })
+    fs.rmSync(hold); host.fail.clear(); await sandboxOps.startSandbox('p9m-a')
+    expect(states('p9m-a')).toEqual(['running']); expect(readMoving()).toEqual({})
   })
   it('a hand-written ./inner:/inner is its own folder', async () => {
     sandbox('p9m-a', 'running', compose025('sysbox', 'p9m-a').replace(/\S*\/inner:\/inner/, './inner:/inner')); expect(text('p9m-a')).toContain('./inner:/inner')
