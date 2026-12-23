@@ -64,7 +64,7 @@ it.each([['', 0], ['0', 0], ['1', 1], ['3', 3], ['4', 0], ['-1', 0], ['x', 0], [
   expect(poolSetting({ SANDBOX_POOL: raw }).warning !== null).toBe(!/^[013]?$/.test(raw))
 })
 
-it.each(['sysbox', 'sysbox-vm'])('%s: one is made ready, and given to a create that asks for nothing of its own', async runtime => {
+it.each(['sysbox', 'sysbox-vm', 'kata'])('%s: one is made ready, and given to a create that asks for nothing of its own', async runtime => {
   vi.stubEnv('DEFAULT_RUNTIME', runtime); vi.stubEnv('ALLOWED_RUNTIMES', runtime)
   try {
     await restart()
