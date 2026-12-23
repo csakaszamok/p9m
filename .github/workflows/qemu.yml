@@ -198,6 +198,16 @@ jobs:
         timeout-minutes: 15
         run: bash tests/break-in.sh
 
+      # It sets SANDBOX_POOL in .env, kills the executor many times, and puts .env back at the end
+      - name: tests/pool.sh (ready sandboxes given to whoever creates one without a name; the times it takes)
+        if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'pool.sh'
+        # Fewer creates and kills in the full round
+        env:
+          ROUNDS: ${{ inputs.only == '' && '3' || '10' }}
+          KILLS: ${{ inputs.only == '' && '4' || '10' }}
+        timeout-minutes: 60
+        run: sudo -E bash tests/pool.sh
+
       # Last in its job: it sets P9M_CLAUDE_CODE_IMAGE in .env (the image it builds), and puts .env back at the end
       - name: tests/claude-code-container.sh (Claude desktop sessions over SSH in the claude-code container)
         if: (inputs.only == '' && matrix.shard == 2) || inputs.only == 'claude-code-container.sh'

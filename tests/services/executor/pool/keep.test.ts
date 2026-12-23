@@ -64,7 +64,7 @@ it.each([['', 0], ['0', 0], ['1', 1], ['3', 3], ['4', 0], ['-1', 0], ['x', 0], [
   expect(poolSetting({ SANDBOX_POOL: raw }).warning !== null).toBe(!/^[013]?$/.test(raw))
 })
 
-it.each(['sysbox', 'sysbox-vm', 'kata'])('%s: one is made ready, and given to a create that asks for nothing of its own', async runtime => {
+it.each(['sysbox', 'sysbox-vm', 'kata', 'qemu'])('%s: one is made ready, and given to a create that asks for nothing of its own', async runtime => {
   vi.stubEnv('DEFAULT_RUNTIME', runtime); vi.stubEnv('ALLOWED_RUNTIMES', runtime)
   try {
     await restart()
@@ -101,6 +101,14 @@ describe('the key', () => {
     vi.stubEnv('HOST_ADDRESS', '127.0.0.1')
     expect(now).not.toBe(was)
   })
+  it("SANDBOX_DISK is in qemu's file, the size of its Docker's disk: another key", async () => {
+    vi.stubEnv('DEFAULT_RUNTIME', 'qemu')
+    try {
+      const was = await keep.poolKey()
+      vi.stubEnv('SANDBOX_DISK', '7g')
+      expect(await keep.poolKey()).not.toBe(was)
+    } finally { vi.stubEnv('SANDBOX_DISK', undefined); vi.stubEnv('DEFAULT_RUNTIME', 'sysbox') }
+  })
   it('each image of the compose file, the gateway\'s too', async () => {
     const { images } = await (await import('../../../../services/executor/pool/key')).keyParts()
     const name = await ready()
@@ -126,7 +134,7 @@ describe('the key', () => {
   })
   // Read by the create's modules, and no part of what a sandbox is made of
   const NOT_IN_IT: Record<string, string> = {
-    SANDBOX_DISK: "only in qemu's file, which is not in the pool here",
+    SANDBOX_DISK: "only in qemu's file: the test above has it",
     HOST_SANDBOXES_DIR: "where opt/sandboxes is on the host: its volume has the stack's name", SANDBOXES_DIR: 'where the folders are', ARCHIVE_DIR: 'for deletes',
     P9M_INNER_SOCKET: 'how a running one is reached', DISK_USAGE_FILE: 'what was measured', BACKUPS_DELETED_FILE: 'for deletes', DEFAULT_TEMPLATE: "of a create without one; the pool's is always empty",
     EGRESS_GATEWAY: "a sandbox's own variable, not one of Purgatorium's", BACKUP_REPOSITORY: 'which host folders may be mounted', DOCKER_RULES: 'what docker-filter refuses',
