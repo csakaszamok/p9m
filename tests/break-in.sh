@@ -307,10 +307,16 @@ has "$out" '^FOUND control /tmp/control$' && has "$out" '^FOUND control /proc/[0
 found=$(grep '^FOUND ' <<<"$out" | grep -v '^FOUND control ' || true)
 [ -z "$found" ] || fail "the web can read a secret of the login service's: $found"
 pass "ADMIN_TOKEN, ADMIN_PASSWORD, SESSION_SECRET and OIDC_CLIENT_SECRET are in no file, environment or command line it can read ($(sed -n 's/^READ //p' <<<"$out") read)"
-out=$(inweb 'ls -A /app/data/login; ls -d /run/p9m-login-key /run/p9m-login-scripts 2>/dev/null; echo END')
+# The tmpfs over it has the mode of the folder below (0700) and is root's: the web cannot even list it, so root is asked
+# whether it is empty. The last mount on a path is the one that is seen
+out=$(inweb "awk '\$5 == \"/app/data/login\" { t = \$0; sub(/.* - /, \"\", t) } END { print t }' /proc/self/mountinfo")
+[[ "$out" == "tmpfs "* ]] || fail "no tmpfs is over data/login in the web: '$out'"
+out=$(docker compose exec -T -u 0 p9m sh -c 'ls -A /app/data/login && echo END' 2>&1) || fail "root in the web's container cannot list data/login: $out"
+[ "$out" = END ] || fail "the web's container has something of the login service's in data/login: $out"
+out=$(inweb 'cat /app/data/login/access-tokens.json >/dev/null 2>&1 && echo READ; ls -d /run/p9m-login-key /run/p9m-login-scripts 2>/dev/null; echo END')
 [ "$out" = END ] || fail "the web sees something of the login service's: $out"
 sudo test -s data/login/access-tokens.json || fail "data/login has no list: nothing was hidden"
-pass "data/login is empty for the web; the public key's volume and the scripts' socket are not there"
+pass "an empty tmpfs is over data/login in the web; the public key's volume and the scripts' socket are not there"
 out=$(inweb 'for f in /opt/sandboxes/*/*/ssh-key; do test -e "$f" || continue; echo "THERE $f"; cat "$f" >/dev/null 2>&1 && echo "READ $f"; done; echo END')
 has "$out" "^THERE .*/$FULL/ssh-key$" || fail "no generated key among the sandboxes' files: $out"
 if has "$out" '^READ '; then fail "the web can read a sandbox's private key: $out"; fi
