@@ -132,6 +132,9 @@ refused traefik POST "/containers/$p9m_id/stop" "stopping a container"
 refused traefik GET "/containers/$p9m_id/../../images/json" "a path that climbs out"
 refused sablier POST /containers/create "creating a container"
 refused sablier GET "/containers/$p9m_id/archive?path=/app/data" "downloading a container's files"
+# Only a sandbox's (sablier-wake.sh, below, has one stopped and woken). Start: were it let through, nothing would stop
+for svc in p9m traefik docker-filter; do refused sablier POST "/containers/$(docker compose ps -q "$svc")/start" "starting $svc, a container of the stack"; done
+has "$(filter_log)" 'refused sablier POST /containers/.*/start: whose: container' || fail "the log does not say why Sablier's start was refused"
 
 # ── 5. A container's details, without its secrets ────────────────────────────
 # The login service's: it holds them

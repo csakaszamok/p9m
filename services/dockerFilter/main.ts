@@ -17,8 +17,8 @@ async function main(): Promise<void> {
   const filter = await startFilter({ upstream: UPSTREAM, listeners: LISTENERS, log })
   log(`listening for ${filter.clients.join(', ')}${filter.clients.includes('executor') ? `; rules for Purgatorium: ${modeOf(process.env.DOCKER_RULES)}` : ''}`)
   // Every new sandbox would be refused, and the refusal does not say why
-  if (LISTENERS.some(l => 'host' in l && l.mode === 'enforce' && !l.host.runtimeImages.length)) log('WARNING: no image found in /app/runtimes: sandboxes cannot be created')
-  if (LISTENERS.some(l => 'host' in l && l.mode === 'enforce' && l.host.sysAdminProfile === null)) log(`WARNING: ${SYS_ADMIN_PROFILE} cannot be read: backups and copies are refused`)
+  if (LISTENERS.some(l => l.client === 'executor' && l.mode === 'enforce' && !l.host.runtimeImages.length)) log('WARNING: no image found in /app/runtimes: sandboxes cannot be created')
+  if (LISTENERS.some(l => l.client === 'executor' && l.mode === 'enforce' && l.host.sysAdminProfile === null)) log(`WARNING: ${SYS_ADMIN_PROFILE} cannot be read: backups and copies are refused`)
   { const prefix = filterPrefixWarning(); if (prefix) log(prefix) }
   // PID 1 gets no default signal handling: without these a stop waits for Docker's kill
   for (const signal of ['SIGTERM', 'SIGINT'] as const) {

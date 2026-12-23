@@ -103,11 +103,23 @@ const isPath = (source: string) => /^([A-Za-z]:)?[\\/]/.test(source)
 // ---------------------------------------------------------------------------------------------------------------------
 
 /** A container of a sandbox (by its project's name, and where compose says it lives) or one of Purgatorium's helpers. */
-export async function containerIsOurs(labels: Labels, host: Host): Promise<boolean> {
+export async function containerIsOurs(labels: Labels, host: Pick<Host, 'ownProject' | 'sandboxPrefix' | 'sandboxesDir'>): Promise<boolean> {
   const project = labels[PROJECT]
   if (project === undefined) return typeof labels[HELPER] === 'string'
   const dir = labels[WORKING_DIR]
   return project.startsWith(host.sandboxPrefix) && typeof dir === 'string' && inside(dir, host.sandboxesDir) && project !== await host.ownProject()
+}
+
+/** What the rule for Sablier's calls needs of the host */
+export interface SablierHost extends Pick<Host, 'ownProject' | 'sandboxPrefix' | 'sandboxesDir'> {
+  /** Whether the sandbox with this folder (as compose sees it) is locked and was seen asleep: nothing starts it then. */
+  sealed(dir: string): boolean
+}
+
+/** What Sablier may start, stop and wait for: a sandbox's container, by where compose says it lives. Throws Refused. */
+export async function checkSablierTarget(labels: Labels, start: boolean, host: SablierHost): Promise<void> {
+  if (labels[PROJECT] === undefined || labels[HELPER] !== undefined || !await containerIsOurs(labels, host)) throw new Refused('whose', 'container')
+  if (start && host.sealed(labels[WORKING_DIR])) throw new Refused('locked', 'container')
 }
 
 export async function inOwnStack(labels: Labels, host: Host): Promise<boolean> {

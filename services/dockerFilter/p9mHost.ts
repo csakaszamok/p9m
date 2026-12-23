@@ -9,8 +9,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { runtimeServices } from './images'
 import { ownFoldersOf } from './ownFolders'
-import { containerIsOurs, hostPath, type Host, type Labels } from './p9mRules'
+import { containerIsOurs, hostPath, type Host, type Labels, type SablierHost } from './p9mRules'
 import { ownHosts } from '../uiHost'
+import { lockIn } from '../lock'
 import { SYS_ADMIN_PROFILE } from '../helperCommands'
 
 export type DockerAnswer = { status: number; body: unknown }
@@ -97,7 +98,7 @@ export interface HostOptions {
  */
 export const LIST_KEEP_MS = 2_000
 
-export function dockerHost(o: HostOptions): Host {
+export function dockerHost(o: HostOptions): Host & SablierHost {
   const mount = o.sandboxesMount ?? '/opt/sandboxes'
   const keep = o.keep ?? 30_000
   const get = (url: string) => dockerGet(o.upstream, url)
@@ -162,7 +163,8 @@ export function dockerHost(o: HostOptions): Host {
   const prefix = `${o.env.SANDBOX_PREFIX || 'p9m'}-`
   const services = runtimeServices()
 
-  const host: Host = {
+  const host: Host & SablierHost = {
+    sealed: dir => lockIn(path.join(mount, dir.slice(host.sandboxesDir.length)))?.asleep === true,
     ownProject: async () => (await own()).project,
     sandboxPrefix: prefix,
     sandboxesDir: (o.env.SANDBOXES_DIR ?? '/opt/sandboxes').replace(/\/$/, ''),

@@ -6,6 +6,8 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { startFilter } from '../../../services/dockerFilter/proxy'
+import { dockerHost } from '../../../services/dockerFilter/p9mHost'
+import type { Mode } from '../../../services/dockerFilter/p9mProxy'
 
 const WIN = process.platform === 'win32'
 /** A socket path of this test: a named pipe on Windows (Node has no Unix sockets there), a file elsewhere. */
@@ -43,12 +45,13 @@ const json = (body: unknown, status = 200): Handler => (_req, res) => {
   res.end(text)
 }
 
-async function filter(upstream: string) {
+/** mode: of the rule whose container Sablier starts and stops; off here, but in that rule's own tests */
+async function filter(upstream: string, mode: Mode = 'off', sandboxesMount = path.join(os.tmpdir(), 'p9m-no-sandboxes')) {
   const lines: string[] = []
   const traefik = sock('traefik'), sablier = sock('sablier')
   const f = await startFilter({
     upstream, log: l => lines.push(l),
-    listeners: [{ client: 'traefik', path: traefik }, { client: 'sablier', path: sablier }],
+    listeners: [{ client: 'traefik', path: traefik }, { client: 'sablier', path: sablier, mode, host: dockerHost({ upstream, env: {}, sandboxesMount, self: () => 'self' }) }],
   })
   cleanups.push(() => f.close())
   return { traefik, sablier, lines }
@@ -295,7 +298,7 @@ describe('docker filter: its sockets', () => {
     const traefik = sock('traefik')
     const missing = path.join(os.tmpdir(), `p9m-test-missing-${crypto.randomBytes(6).toString('hex')}`, 'docker.sock')
     const lines: string[] = []
-    const f = await startFilter({ upstream: docker.path, log: l => lines.push(l), listeners: [{ client: 'sablier', path: missing, optional: true }, { client: 'traefik', path: traefik }] })
+    const f = await startFilter({ upstream: docker.path, log: l => lines.push(l), listeners: [{ client: 'sablier', path: missing, optional: true, mode: 'enforce', host: dockerHost({ upstream: docker.path, env: {} }) }, { client: 'traefik', path: traefik }] })
     cleanups.push(() => f.close())
     expect((await call(traefik, 'GET', '/version')).status).toBe(200)
     expect(lines[0]).toBe(`no socket for sablier: ${path.dirname(missing)} is not there (a docker-compose.yml from before this release?)`)
@@ -309,6 +312,88 @@ describe('docker filter: its sockets', () => {
   })
 })
 
+describe("docker filter: whose container Sablier starts, stops and waits for", () => {
+  const sandboxOf = (name: string, service = 'socat') => ({ 'com.docker.compose.project': name, 'com.docker.compose.service': service, 'com.docker.compose.project.working_dir': `/opt/sandboxes/admin/${name}` })
+  const CONTAINERS: Record<string, { Id: string; labels: Record<string, string> }> = {
+    self: { Id: 'self', labels: { 'com.docker.compose.project': 'p9m', 'com.docker.compose.project.working_dir': '/srv/p9m' } },
+    'p9m-shop-socat': { Id: 'a'.repeat(64), labels: sandboxOf('p9m-shop') },
+    'p9m-traefik-1': { Id: 'b'.repeat(64), labels: { 'com.docker.compose.project': 'p9m', 'com.docker.compose.service': 'traefik', 'com.docker.compose.project.working_dir': '/srv/p9m' } },
+    // The owner's own, which may have Sablier's labels and even a sandbox's name
+    nextcloud: { Id: 'c'.repeat(64), labels: { 'sablier.enable': 'true', 'sablier.group': 'nextcloud' } },
+    'p9m-fake': { Id: 'd'.repeat(64), labels: { 'com.docker.compose.project': 'p9m-fake', 'com.docker.compose.project.working_dir': '/home/me/p9m-fake' } },
+    'other-shop': { Id: 'e'.repeat(64), labels: sandboxOf('other-shop') },
+    'p9m-named': { Id: 'f'.repeat(64), labels: {} },
+    helper: { Id: '1'.repeat(64), labels: { 'p9m.helper': 'restic' } },
+  }
+  const docker = () => fakeDocker((req, res) => {
+    const [, id, act] = /^(?:\/v[\d.]+)?\/containers\/([^/?]+)\/(\w+)/.exec(req.url ?? '') ?? []
+    const found = CONTAINERS[id] ?? Object.values(CONTAINERS).find(c => c.Id === id)
+    if (!found) return json({ message: `No such container: ${id}` }, 404)(req, res)
+    if (act === 'json') return json({ Id: found.Id, Config: { Labels: found.labels } })(req, res)
+    if (act === 'wait') return json({ StatusCode: 0 })(req, res)
+    res.writeHead(204); res.end()
+  })
+  const posts = (d: { seen: Seen[] }) => d.seen.filter(s => s.method === 'POST').map(s => s.url)
+  const ACTS = ['start', 'stop?t=10', 'wait?condition=not-running']
+
+  it("a sandbox's: passed on, under the id Docker gave, with its query", async () => {
+    const d = await docker(), f = await filter(d.path, 'enforce')
+    for (const act of ACTS) expect((await call(f.sablier, 'POST', `/v1.51/containers/p9m-shop-socat/${act}`)).status, act).toBeLessThan(300)
+    expect(posts(d)).toEqual(ACTS.map(act => `/v1.51/containers/${'a'.repeat(64)}/${act}`))
+  })
+
+  it('any other is refused: of the stack, of the owner, one only named like a sandbox, a helper', async () => {
+    const d = await docker(), f = await filter(d.path, 'enforce')
+    const others = Object.entries(CONTAINERS).filter(([name]) => name !== 'p9m-shop-socat')
+    for (const [name, { Id }] of others) for (const id of [name, Id]) for (const act of ACTS) {
+      const a = await call(f.sablier, 'POST', `/containers/${id}/${act}`)
+      expect(a.status, `${id} ${act}`).toBe(403)
+      expect(JSON.parse(a.body).message).toMatch(/^docker-filter: refused: /)
+    }
+    expect(posts(d)).toEqual([])
+    expect(f.lines).toContain('refused sablier POST /containers/nextcloud/stop: whose: container')
+  })
+
+  it("Docker's own answer when there is no such container; 502 when it cannot be checked, and nothing passed", async () => {
+    const d = await docker(), f = await filter(d.path, 'enforce')
+    expect(await call(f.sablier, 'POST', '/containers/gone/stop')).toMatchObject({ status: 404, body: '{"message":"No such container: gone"}' })
+    const broken = await fakeDocker(json({ message: 'no' }, 500)), g = await filter(broken.path, 'enforce')
+    expect((await call(g.sablier, 'POST', '/containers/p9m-shop-socat/stop')).status).toBe(502)
+    expect(posts(broken)).toEqual([])
+  })
+
+  it('DOCKER_RULES=report: passed, and logged; off: passed without a question. What Sablier never may stays refused', async () => {
+    const d = await docker(), f = await filter(d.path, 'report')
+    expect((await call(f.sablier, 'POST', '/containers/nextcloud/start')).status).toBe(204)
+    expect(f.lines).toContain('would refuse sablier POST /containers/nextcloud/start: whose: container')
+    const e = await docker(), g = await filter(e.path, 'off')
+    expect((await call(g.sablier, 'POST', '/containers/nextcloud/start')).status).toBe(204)
+    expect(e.seen).toHaveLength(1)
+    for (const s of [f.sablier, g.sablier]) expect((await call(s, 'POST', '/containers/create')).status).toBe(403)
+  })
+
+  it('a locked sandbox that sleeps is not started; one that still runs may be, and either is stopped', async () => {
+    const mount = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-filter-lock-'))
+    cleanups.push(() => fs.rmSync(mount, { recursive: true, force: true }))
+    const dir = path.join(mount, 'admin', 'p9m-shop')
+    fs.mkdirSync(dir, { recursive: true })
+    const lock = (more: object) => fs.writeFileSync(path.join(dir, 'lock.json'), JSON.stringify({ by: 'a@example.com', role: 'user', at: '2026-12-23T00:00:00.000Z', ...more }))
+    const d = await docker(), f = await filter(d.path, 'enforce', mount)
+    const status = async (act: string) => (await call(f.sablier, 'POST', `/containers/p9m-shop-socat/${act}`)).status
+    lock({})
+    expect(await status('start')).toBe(204)
+    lock({ asleep: true })
+    expect(await status('start')).toBe(403)
+    expect(f.lines).toContain('refused sablier POST /containers/p9m-shop-socat/start: locked: container')
+    expect(await status('stop')).toBe(204)
+    // Damaged: still a lock
+    fs.writeFileSync(path.join(dir, 'lock.json'), '{')
+    expect(await status('start')).toBe(403)
+    fs.rmSync(path.join(dir, 'lock.json'))
+    expect(await status('start')).toBe(204)
+  })
+})
+
 describe('docker filter: its code', () => {
   it('imports only Node\'s standard library and its own files (it runs beside the Docker socket)', () => {
     const dir = path.join(__dirname, '..', '..', '..', 'services', 'dockerFilter')
@@ -316,10 +401,12 @@ describe('docker filter: its code', () => {
     expect(files.sort()).toEqual(['check.cjs', 'images.ts', 'listeners.ts', 'main.ts', 'ownFolders.ts', 'p9mHost.ts', 'p9mProxy.ts', 'p9mRules.ts', 'proxy.ts', 'refused.ts', 'rules.ts', 'sandboxLabels.ts', 'sandboxShape.ts'])
     for (const file of files) {
       const imports = [...fs.readFileSync(path.join(dir, file), 'utf8').matchAll(/from '([^']+)'|import\('([^']+)'\)|require\('([^']+)'\)/g)].map(m => m[1] ?? m[2] ?? m[3])
-      for (const from of imports) expect(from, `${file} imports ${from}`).toMatch(/^(node:[a-z/_]+|\.\/(rules|proxy|p9mRules|p9mProxy|p9mHost|listeners|images|ownFolders|refused|sandboxLabels|sandboxShape)|\.\.\/egress\/image|\.\.\/helperImage|\.\.\/uiHost|\.\.\/otherPrefix|\.\.\/helperCommands)$/)
+      for (const from of imports) expect(from, `${file} imports ${from}`).toMatch(/^(node:[a-z/_]+|\.\/(rules|proxy|p9mRules|p9mProxy|p9mHost|listeners|images|ownFolders|refused|sandboxLabels|sandboxShape)|\.\.\/egress\/image|\.\.\/helperImage|\.\.\/uiHost|\.\.\/otherPrefix|\.\.\/helperCommands|\.\.\/lock)$/)
     }
     // Which sandboxes there are: by the file system only
     for (const file of ['otherPrefix.ts', 'sandboxPaths.ts']) for (const m of fs.readFileSync(path.join(dir, '..', file), 'utf8').matchAll(/from '([^']+)'/g)) expect(m[1], file).toMatch(/^(node:)?(fs|path)$|^\.\/sandboxPaths$/)
+    // Whether a sandbox is locked: the same
+    for (const file of ['lock.ts', 'sandboxFs.ts', 'webUser.ts']) for (const m of fs.readFileSync(path.join(dir, '..', file), 'utf8').matchAll(/from '([^']+)'/g)) expect(m[1], file).toMatch(/^(node:)?(fs|path)$|^\.\/(sandboxPaths|sandboxFs|webUser)$/)
     // The gateway's image name, read by the rules: it imports nothing
     const image = fs.readFileSync(path.join(dir, '..', 'egress', 'image.ts'), 'utf8')
     expect(image).not.toMatch(/\bimport\b|\brequire\(/)

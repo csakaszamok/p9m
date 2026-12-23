@@ -59,7 +59,7 @@ function parse(raw: Buffer): unknown {
 }
 
 /** A container by name or id: Docker's own answer when it is not there; its full id, labels and image when it is. */
-async function container(o: P9mOptions, idOrName: string): Promise<{ answer: DockerAnswer } | { id: string; labels: Labels; image: unknown; onHost: boolean }> {
+export async function container(o: { upstream: string }, idOrName: string): Promise<{ answer: DockerAnswer } | { id: string; labels: Labels; image: unknown; onHost: boolean }> {
   const answer = await dockerGet(o.upstream, `/containers/${idOrName}/json`)
   if (answer.status === 404) return { answer }
   if (answer.status !== 200 || !isObj(answer.body) || typeof answer.body.Id !== 'string') throw new Error('unexpected answer from docker')
@@ -172,7 +172,7 @@ function sendJson(res: http.ServerResponse, status: number, body: unknown): void
   res.end(text)
 }
 
-const refusedBody = (err: Refused) => ({ message: `docker-filter: ${err.message}` })
+export const refusedBody = (err: Refused) => ({ message: `docker-filter: ${err.message}` })
 
 /** The type as Go reads it: what is before the ";", in lower case */
 function refuseForm(req: http.IncomingMessage): void {

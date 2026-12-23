@@ -8,15 +8,16 @@ import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Duplex } from 'node:stream'
-import { verdict, ruleName, trimList, trimDetails, trimEvent, type Client } from './rules'
-import { p9mHandler, p9mUpgrade, type Mode } from './p9mProxy'
-import type { Host } from './p9mRules'
+import { actsOn, verdict, ruleName, trimList, trimDetails, trimEvent, type Client } from './rules'
+import { container, p9mHandler, p9mUpgrade, refusedBody, type Mode } from './p9mProxy'
+import { checkSablierTarget, type Host, type SablierHost } from './p9mRules'
+import { Refused } from './refused'
 
 /**
  * path: a Unix socket path (a named pipe in tests on Windows). The executor's socket (Purgatorium's Docker calls,
- * p9mProxy.ts) has its rules' view of the host and its mode with it.
+ * p9mProxy.ts) has its rules' view of the host and its mode with it, Sablier's what tells whose container it acts on.
  */
-export type Listener = ({ client: Client; path: string } | { client: 'executor'; path: string; host: Host; mode: Mode }) & {
+export type Listener = ({ client: 'traefik'; path: string } | { client: 'sablier'; path: string; host: SablierHost; mode: Mode } | { client: 'executor'; path: string; host: Host; mode: Mode }) & {
   /** Left out, with a line in the log, when the folder of its socket is not there (an older docker-compose.yml). */
   optional?: boolean
 }
@@ -24,6 +25,7 @@ export type FilterOptions = { upstream: string; listeners: Listener[]; log: (lin
 
 const NOT_ALLOWED = JSON.stringify({ message: 'docker-filter: not allowed' })
 const UNREACHABLE = JSON.stringify({ message: 'docker-filter: docker unreachable' })
+const UNCHECKED = JSON.stringify({ message: 'docker-filter: could not check the call' })
 const UNEXPECTED = JSON.stringify({ message: 'docker-filter: unexpected answer from docker' })
 // A list or a container's details larger than this is not an answer of Docker's
 const MAX_JSON = 64 * 1024 * 1024
@@ -101,7 +103,33 @@ function passJson(up: http.IncomingMessage, res: http.ServerResponse, trim: (bod
   })
 }
 
-function handler(client: Client, o: FilterOptions, first: Set<string>) {
+/**
+ * The url to send for a call of Sablier's that starts, stops or waits for a container: a sandbox's only, under the id
+ * Docker gave, so that its name cannot come to mean another meanwhile. Null: it has its answer. Sablier's API asks for no
+ * password and the web is on its network: without this, whoever took over the web could stop Traefik, or the owner's own.
+ * One inspect for each call, nothing kept: what one says of a container is a few milliseconds away.
+ */
+async function sablierUrl(o: FilterOptions, l: { host: SablierHost; mode: Mode }, act: { id: string; start: boolean }, method: string, url: string, res: http.ServerResponse): Promise<string | null> {
+  try {
+    const found = await container(o, act.id)
+    if ('answer' in found) { sendJson(res, found.answer.status, JSON.stringify(found.answer.body ?? { message: 'not found' })); return null }
+    await checkSablierTarget(found.labels, act.start, l.host)
+    return url.replace(`/containers/${act.id}/`, `/containers/${found.id}/`)
+  } catch (err) {
+    if (!(err instanceof Refused)) {
+      o.log(`error sablier ${method} ${logPath(url)}: ${err instanceof Error ? err.message.replace(/[^\x20-\x7e]/g, '?').slice(0, 200) : 'error'}`)
+      sendJson(res, 502, UNCHECKED)
+      return null
+    }
+    o.log(`${l.mode === 'report' ? 'would refuse' : 'refused'} sablier ${method} ${logPath(url)}: ${err.rule}: ${err.field}`)
+    if (l.mode === 'report') return url
+    sendJson(res, 403, JSON.stringify(refusedBody(err)))
+    return null
+  }
+}
+
+function handler(l: Exclude<Listener, { client: 'executor' }>, o: FilterOptions, first: Set<string>) {
+  const client = l.client
   return (req: http.IncomingMessage, res: http.ServerResponse): void => {
     const method = req.method ?? ''
     const url = req.url ?? ''
@@ -113,27 +141,35 @@ function handler(client: Client, o: FilterOptions, first: Set<string>) {
       sendJson(res, 403, NOT_ALLOWED)
       return
     }
+    const trim = v.trim
     const rule = `${client} ${ruleName(client, method, url)}`
     if (!first.has(rule)) { first.add(rule); o.log(`first ${rule}`) }
 
-    const up = http.request({ socketPath: o.upstream, method, path: url, headers: { host: 'docker' }, agent: false }, answer => {
-      answer.on('error', () => res.destroy())
-      if (v.trim === 'list') passJson(answer, res, trimList, o.log)
-      else if (v.trim === 'details') passJson(answer, res, trimDetails, o.log)
-      else if (v.trim === 'events' && answer.statusCode === 200) passEvents(answer, res)
-      else {
-        res.writeHead(answer.statusCode ?? 502, passHeaders(answer.headers))
-        answer.pipe(res)
-      }
-    })
-    up.on('error', (err: NodeJS.ErrnoException) => {
-      if (res.headersSent) { res.destroy(); return }
-      o.log(`docker unreachable: ${String(err.code ?? 'error').replace(/\W/g, '_')}`)
-      sendJson(res, 502, UNREACHABLE)
-    })
-    // The client went away (an event stream's, mostly): Docker's side is closed too
-    res.on('close', () => up.destroy())
-    up.end()
+    const act = l.client === 'sablier' && l.mode !== 'off' ? actsOn(client, method, url) : null
+    if (!act || l.client !== 'sablier') { send(url); return }
+    // A client that went away meanwhile wants nothing done any more
+    void sablierUrl(o, l, act, method, url, res).then(to => { if (to !== null && !res.destroyed) send(to) })
+
+    function send(path: string): void {
+      const up = http.request({ socketPath: o.upstream, method, path, headers: { host: 'docker' }, agent: false }, answer => {
+        answer.on('error', () => res.destroy())
+        if (trim === 'list') passJson(answer, res, trimList, o.log)
+        else if (trim === 'details') passJson(answer, res, trimDetails, o.log)
+        else if (trim === 'events' && answer.statusCode === 200) passEvents(answer, res)
+        else {
+          res.writeHead(answer.statusCode ?? 502, passHeaders(answer.headers))
+          answer.pipe(res)
+        }
+      })
+      up.on('error', (err: NodeJS.ErrnoException) => {
+        if (res.headersSent) { res.destroy(); return }
+        o.log(`docker unreachable: ${String(err.code ?? 'error').replace(/\W/g, '_')}`)
+        sendJson(res, 502, UNREACHABLE)
+      })
+      // The client went away (an event stream's, mostly): Docker's side is closed too
+      res.on('close', () => up.destroy())
+      up.end()
+    }
   }
 }
 
@@ -171,7 +207,7 @@ export async function startFilter(o: FilterOptions): Promise<{ close(): Promise<
         // A terminal sits idle for hours, a backup's wait takes as long as the backup
         server.requestTimeout = 0; server.headersTimeout = 0; server.keepAliveTimeout = 0; server.timeout = 0
       } else {
-        server = http.createServer(handler(l.client, o, new Set()))
+        server = http.createServer(handler(l, o, new Set()))
         server.on('upgrade', refuseUpgrade(l.client, o))
       }
       await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(l.path, () => { server.off('error', reject); resolve() }) })
