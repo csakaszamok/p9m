@@ -34,11 +34,22 @@ const BY_NAME: ReadonlySet<InnerOp> = new Set<InnerOp>(['drop', 'shellResize', '
 /** An operation's answer that is JSON already: the server writes it out as it comes */
 export class RawAnswer { constructor(readonly body: Readable) {} }
 
+const SAID_EVERY_MS = 3_600_000
+const said = new Map<string, number>()
+/** For whoever runs the server, once an hour for each sandbox: a caller is only told that it cannot be reached */
+function sayUnread(name: string, code: string): void {
+  if (Date.now() - (said.get(name) ?? -Infinity) < SAID_EVERY_MS) return
+  said.set(name, Date.now())
+  console.error(`[inner] ${name}: the executor cannot read the keys to its Docker (${code})`)
+}
+
 /** Its keys as they are now. Which file is missing is not said */
 function keysOf(name: string): InnerKeys {
   const read = (f: string) => readSandboxFile(`${sandboxParent(name)}/${name}`, `certs/client/${f}`, 64 * 1024)
   try { return { ca: read('ca.pem'), cert: read('cert.pem'), key: read('key.pem') } } catch (err) {
-    throw Object.assign(new InnerError('refused', name), { cause: String((err as NodeJS.ErrnoException).code ?? 'keys') })
+    const code = String((err as NodeJS.ErrnoException).code ?? 'keys')
+    sayUnread(name, code)
+    throw Object.assign(new InnerError('refused', name), { cause: code })
   }
 }
 

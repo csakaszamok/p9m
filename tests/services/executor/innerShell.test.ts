@@ -340,6 +340,8 @@ describe('typed input that its shell does not read', { timeout: 60_000 }, () => 
     const out = listen((await d.exec.innerShell(ANN, 'p9m-shop', WEB)).stream)
     d.shells()[0].socket!.end()
     await vi.waitFor(() => expect(out.ended()).toBe(true), 5000)
-    await vi.waitFor(() => expect(d.hups().map(e => e.script)).toEqual([expect.stringMatching(/^rm -f \/tmp\/\.p9m-term-r[\w-]+$/)]), 5000)
+    // Its own file: the HUP of the test before may still be on its way
+    const file = /\/tmp\/\.p9m-term-r[\w-]+/.exec(d.shells()[0].script)![0]
+    await vi.waitFor(() => expect(d.hups().map(e => e.script).filter(s => s.includes(file))).toEqual([`rm -f ${file}`]), 5000)
   })
 })

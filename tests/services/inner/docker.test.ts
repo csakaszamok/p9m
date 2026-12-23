@@ -315,6 +315,27 @@ describe("the reader's client of a sandbox's Docker", { timeout: 20_000 }, () =>
     expect(await why(innerDocker('p9m-a').version())).toBe('refused')
   })
 
+  it.each([
+    ['a header that is none', 'HTTP/1.1 200 OK\r\nBad Header\r\n\r\n'],
+    ['headers past the limit', `HTTP/1.1 200 OK\r\nX-Long: ${'x'.repeat(100 * 1024)}\r\n\r\n[]`],
+  ])('%s: refused, its connection is gone, and the next sandbox is answered', async (_what, bytes) => {
+    let gone = 0
+    const s = tls.createServer({ ca: A.caCert, cert: A.serverCert, key: A.serverKey, requestCert: true, rejectUnauthorized: true }, c => {
+      c.on('error', () => {})
+      c.once('close', () => { gone++ })
+      // It does not end it: whoever asked has to
+      c.once('data', () => { c.write(bytes) })
+    })
+    await new Promise<void>(r => s.listen(0, '127.0.0.1', r))
+    s.unref()
+    sandbox('p9m-a', A, (s.address() as AddressInfo).port)
+    await docker('p9m-b', B)
+    expect(await why(innerDocker('p9m-a').listContainers())).toBe('refused')
+    await expect.poll(() => gone).toBeGreaterThan(0)
+    expect(await innerDocker('p9m-b').listContainers()).toEqual([{ Id: 'abc' }])
+    s.close()
+  })
+
   it('a redirect is not followed, an upgrade nobody asked for ends the question', async () => {
     await docker('p9m-a')
     expect(await error(innerDocker('p9m-a').getContainer('away').inspect())).toMatchObject({ statusCode: 302 })
