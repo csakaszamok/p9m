@@ -341,6 +341,7 @@ pass "In deep sleep, and awake after a visit, with its data and its owner's key"
 
 backups() { admin GET "/sandboxes/$G/backups" >/dev/null; jq -r "$1" "$work/body"; }
 ended() { [ "$(backups "$1 // \"\"")" != "$2" ] && [ "$(jq -r '.doing // ""' "$work/body")" = '' ] && [ "$(jq '.being_made | length' "$work/body")" = 0 ]; }
+[ "$(admin PUT "/sandboxes/$G/backups" '{"enabled":true,"cron":"0 3 * * *","time_zone":"UTC"}')" = 200 ] || fail "turning its backups on: $(said)"
 B4=$(backups '.last.at // ""'); [ "$(admin POST "/sandboxes/$G/backups")" = 202 ] || fail "back up now: $(said)"
 wait_for 600 "the backup does not end" ended .last.at "$B4"
 [ "$(backups .last.result)" = ok ] || fail "the backup: $(said)"
