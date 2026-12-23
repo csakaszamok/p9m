@@ -7,7 +7,7 @@ const docker = vi.hoisted(() => ({ down: false, fails: 0, stackFails: 0, own: 'c
 vi.mock('../../../services/docker', () => ({ containersByProject: async () => { if (docker.down || docker.fails-- > 0) throw new Error('connect ENOENT'); return all } }))
 vi.mock('../../../services/executor/ownFolders', () => ({ ownStack: async () => { if (docker.stackFails-- > 0) throw new Error('connect ENOENT'); return docker.own } }))
 const dirs = vi.hoisted(() => ({ names: ['p9m-a', 'p9m-b'] }))
-vi.mock('../../../services/sandboxPaths', async orig => ({ ...(await orig<object>()), listSandboxDirs: () => dirs.names.map(name => ({ name, owner: 'admin', dir: `/opt/sandboxes/admin/${name}` })) }))
+vi.mock('../../../services/sandboxPaths', async orig => ({ ...(await orig<object>()), listSandboxDirs: () => [], allSandboxDirs: () => dirs.names.map(name => ({ name, dir: `/opt/sandboxes/Pool/${name}`, nobodys: true })) }))
 
 import { heldElsewhere, noRoundBeside } from '../../../services/executor/otherInstall'
 import { clearProblem, moveProblem, notMovedWhy } from '../../../services/executor/moveState'

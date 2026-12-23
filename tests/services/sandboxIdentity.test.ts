@@ -103,6 +103,14 @@ describe('a sandbox that was given', () => {
       expect(await listManagedContainers()).toMatchObject([{ owner: BOB, created_at: '2026-12-23T11:00:00.000Z' }])
     } finally { read.mockRestore() }
   })
+  it('containers without a folder: the folders are looked through once a list, not once each', async () => {
+    docker.list = [label, ...Array.from({ length: 20 }, (_, i) => ({ ...label, Id: `x${i}`, Labels: { ...label.Labels, 'p9m.name': `p9m-left${i}`, 'p9m.owner': 'ann@x.test' } }))]
+    const read = vi.spyOn(fs, 'readdirSync')
+    try {
+      expect(await listManagedContainers()).toHaveLength(21)
+      expect(read.mock.calls.filter(c => String(c[0]) === `${root}/sandboxes`)).toHaveLength(1)
+    } finally { read.mockRestore() }
+  })
   it('deep sleep names its owner', async () => {
     docker.list = []
     expect(deepSleepMeta(NAME)).toMatchObject({ owner: BOB, created_at: GIVEN_AT, status: 'deep_sleep' })

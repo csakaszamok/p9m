@@ -13,7 +13,7 @@ import type { DockerStats, ProjectContainer, SandboxMeta, SandboxState, ShellHan
 import { keptContainerList } from './containerList'
 import { ownFileWords } from './mountRefusal'
 import { identityOfLabels, NOBODY } from './sandboxIdentity'
-import { isNobodys, ownerOfSandbox, sandboxDir, sandboxIdentity } from './sandboxPaths'
+import { whoseAre } from './sandboxPaths'
 
 export type { DockerStats, ProjectContainer, SandboxMeta, SandboxState }
 
@@ -142,14 +142,16 @@ function cachedStartError(c: { Id: string; Status: string }): Promise<string | u
 
 export async function listManagedContainers(opts: { fresh?: boolean; nobodys?: boolean } = {}): Promise<SandboxMeta[]> {
   if (opts.fresh) keptContainerList.forget()
-  // Asked now, not when the list was made: one may have been given since. One made for the pool whose folder is gone is nobody's
-  const nobodys = (m: SandboxMeta) => isNobodys(m.name) || (m.owner === NOBODY && sandboxDir(m.name) === null)
-  return (await keptContainerList()).flatMap(m => {
-    if (nobodys(m)) return opts.nobodys ? [{ ...m, owner: NOBODY }] : []
-    const id = sandboxIdentity(m.name)
+  const list = await keptContainerList()
+  // Asked now, not when the list was made: one may have been given since
+  const whose = whoseAre(list.map(m => m.name))
+  return list.flatMap(m => {
+    const w = whose.get(m.name)
+    // One made for the pool whose folder is gone is nobody's too
+    if (w ? w.owner === null : m.owner === NOBODY) return opts.nobodys ? [{ ...m, owner: NOBODY }] : []
     // A given one whose file cannot be read is the admin's, as everywhere
-    const owner = id?.owner ?? (m.owner === NOBODY ? ownerOfSandbox(m.name) ?? 'admin' : m.owner)
-    return [{ ...m, owner, created_at: id?.createdAt || m.created_at }]
+    const owner = w?.said?.owner ?? (m.owner === NOBODY ? w?.owner ?? 'admin' : m.owner)
+    return [{ ...m, owner, created_at: w?.said?.createdAt || m.created_at }]
   })
 }
 

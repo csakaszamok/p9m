@@ -81,7 +81,9 @@ function ownerOfDir(dir: string): string | null {
   }
   let o = owners.get(dir)
   if (o === undefined) {
-    try { o = identityOf(fs.readFileSync(`${dir}/docker-compose.yml`, 'utf8')).owner } catch { return 'admin' }
+    // Not kept unless the file says it: one being written just now may be read empty
+    o = saidIn(dir)?.owner
+    if (o === undefined) return 'admin'
     owners.set(dir, o)
   }
   return o
@@ -144,10 +146,21 @@ export function isNobodys(name: string): boolean {
   return dir !== null && ownerOfDir(dir) === null
 }
 
-/** Whose it is and since when, from its compose file as it is now; null: nobody's, not there, or the file does not say. */
-export function sandboxIdentity(name: string): Identity | null {
-  const dir = sandboxDir(name)
-  return dir && ownerOfDir(dir) !== null ? saidIn(dir) : null
+export interface Whose { owner: string | null; said: Identity | null }
+
+/**
+ * Of a list of sandboxes, those with a folder: whose each is (null: nobody's), and what its compose file says of it as
+ * it is now (null: it does not). The folders are looked through once at most, however many have none.
+ */
+export function whoseAre(names: string[]): Map<string, Whose> {
+  const out = new Map<string, Whose>()
+  let looked = false
+  for (const name of names) {
+    let dir = cache.get(name)
+    if (!looked && !(dir && fs.existsSync(dir))) { everyDir(); looked = true; dir = cache.get(name) }
+    if (dir) out.set(name, { owner: ownerOfDir(dir), said: saidIn(dir) })
+  }
+  return out
 }
 
 /** The directory holding the sandbox's directory; for an unknown sandbox opt/sandboxes (its paths then do not exist). */

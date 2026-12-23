@@ -1,4 +1,4 @@
-import { allSandboxDirs, isNobodys, listSandboxDirs, ownerOfSandbox } from '../sandboxPaths'
+import { allSandboxDirs, listSandboxDirs, ownerOfSandbox } from '../sandboxPaths'
 import { rememberedAccess, rememberedAllow, rememberedApps, appLinks, forgetAppLinks, carrierAway, linksUnread, type AppLink, type AccessMap } from '../appLinks'
 import { executor, systemCaller } from '../executor'
 import { sandboxAccess } from './hosts'
@@ -28,15 +28,17 @@ export interface TraefikDeps {
 }
 let lastLive = new Map<string, AppLink[]>()
 /** Built once per answer: every sandbox's raw name and grants */
-function problemNow(env: NodeJS.ProcessEnv): (sandbox: string, grant: string) => string | null {
-  const names = allSandboxDirs().map(e => e.name)
+function problemNow(names: string[], env: NodeJS.ProcessEnv): (sandbox: string, grant: string) => string | null {
   const grants = allGrants()
   return (sandbox, grant) => grantProblem(grant, grantContextFor(sandbox, names, grants, env))
 }
-const defaults = (): TraefikDeps => ({
-  sandboxes: () => allSandboxDirs().map(e => e.name), nobodys: isNobodys, access: rememberedAccess, running: () => lastLive, grants: readGrants,
-  problem: problemNow(process.env), env: process.env,
-})
+const defaults = (): TraefikDeps => {
+  const all = allSandboxDirs(), names = all.map(e => e.name), nobodys = new Set(all.filter(e => e.nobodys).map(e => e.name))
+  return {
+    sandboxes: () => names, nobodys: name => nobodys.has(name), access: rememberedAccess, running: () => lastLive, grants: readGrants,
+    problem: problemNow(names, process.env), env: process.env,
+  }
+}
 const LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/
 
 const NOOP = { headers: { customRequestHeaders: { 'X-P9m-User': '' } } }

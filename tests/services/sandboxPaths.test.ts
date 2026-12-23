@@ -4,7 +4,7 @@ import os from 'os'
 import path from 'path'
 import { createdCompose, rewritten } from '../helpers/createdCompose'
 import { identityOf } from '../../services/sandboxIdentity'
-import { ownerDirName, listSandboxDirs, entriesIn, sandboxDir, sandboxParent, newSandboxDir, archiveRoot, forgetSandboxDir } from '../../services/sandboxPaths'
+import { ownerDirName, ownerOfSandbox, listSandboxDirs, entriesIn, sandboxDir, sandboxParent, newSandboxDir, archiveRoot, forgetSandboxDir } from '../../services/sandboxPaths'
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-sp-')).replace(/\\/g, '/')
 const put = (dir: string, owner?: string) => {
@@ -27,6 +27,15 @@ describe('ownerDirName', () => {
     expect(ownerDirName('a/b c')).toBe('a_b_c')
     for (const bad of ['', '.', '..']) expect(ownerDirName(bad)).toBe('_')
   })
+})
+
+it("a compose file read while it is being written: not taken for the admin's from then on", () => {
+  const dir = `${process.env.SANDBOXES_DIR}/ann@x.test/p9m-half`
+  put(dir, 'ann@x.test')
+  fs.writeFileSync(`${dir}/docker-compose.yml`, '')
+  expect(ownerOfSandbox('p9m-half')).toBe('admin')
+  put(dir, 'ann@x.test')
+  expect(ownerOfSandbox('p9m-half')).toBe('ann@x.test')
 })
 
 describe('the owner in a compose file', () => {

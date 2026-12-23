@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { writeFileAtomic } from '../atomicWrite'
-import { SANDBOX_NAME, sandboxDir } from '../sandboxPaths'
+import { isNobodys, SANDBOX_NAME, sandboxDir } from '../sandboxPaths'
 import { PRIVATE_RANGES, inRanges, isAddress, normalName, parseTarget, type Target } from './addresses'
 import { decideName, onNeverList, overlaps, privateTarget, targetAllowed, type Known, type Policy, type Reason } from './decide'
 import { forgetBlocked, noteBlocked } from './audit'
@@ -339,11 +339,14 @@ function note(r: Seen, t: Target, needs: Waiting['needs'], now: number): void {
   trimWaiting(r)
 }
 
-/** A refusal, for the audit log and the waiting list. One on the never list is not waiting: nobody can allow it. */
+/**
+ * A refusal, for the audit log and the waiting list. One on the never list is not waiting: nobody can allow it. Of one
+ * that is nobody's yet nothing is noted: its later owner would find it in their lists.
+ */
 export function noteRefused(name: string, t: Target, reason: Reason): void {
   const r = recordOf(name)
   const tt = target(t)
-  if (!r || !tt) return
+  if (!r || !tt || isNobodys(name)) return
   noteBlocked(name, tt, reason)
   if (reason !== 'not-allowed' && reason !== 'private') return
   note(r, tt, reason === 'private' ? 'admin' : 'owner', Date.now())
@@ -356,7 +359,7 @@ export function noteRefused(name: string, t: Target, reason: Reason): void {
  */
 export function noteConnection(name: string, t: { host: string; port: number; sent: number; received: number; opened?: boolean }): void {
   const r = recordOf(name)
-  if (!r || !t || !validPort(t.port)) return
+  if (!r || !t || !validPort(t.port) || isNobodys(name)) return
   const host = validIp(t.host) ? t.host : normalName(t.host)
   if (host === null) return
   const now = Date.now(), at = iso(now)

@@ -20,6 +20,9 @@ import { traefikAccessConfig } from '../../services/appAccess/traefik'
 import { decide } from '../../services/appAccess/decide'
 import { forgetHosts } from '../../services/appAccess/hosts'
 import { appCookieValue, APP_COOKIE } from '../../services/appAccess/sign'
+import { startDevice } from '../../services/deviceAuth'
+import { noteConnection, noteRefused, destinationsOf, waitingOf } from '../../services/egress/seen'
+import { createSession } from '../../services/session'
 import { sandboxFor, sandboxesFor } from '../../services/backup/access'
 import { forgetContainerList } from '../../services/containerList'
 import { deepSleepMeta } from '../../services/deepSleeping'
@@ -146,6 +149,28 @@ describe("a ready one's addresses", () => {
     expect(middlewares![`access-${LOST}`]).toHaveProperty('forwardAuth')
     expect(middlewares![`access-${HERS}`]).toHaveProperty('headers')
   })
+  it('what its gateway refuses is noted nowhere: it would pass to its later owner', () => {
+    vi.stubEnv('EGRESS_SEEN_DIR', `${root}/egress`)
+    for (const n of [READY, GIVEN]) { noteRefused(n, { host: 'evil.example' }, 'not-allowed'); noteConnection(n, { host: 'a.example', port: 443, sent: 1, received: 1 }) }
+    expect([waitingOf(READY).length, destinationsOf(READY).length]).toEqual([0, 0])
+    expect([waitingOf(GIVEN).length, destinationsOf(GIVEN).length]).toEqual([1, 1])
+  })
+  it('/activate for it: as for a name that is not there, the admin too', async () => {
+    vi.stubEnv('SESSION_SECRET', 'test-secret')
+    vi.stubEnv('PUBLIC_URL', 'https://p9m.lvh.me')
+    const [get, post] = [(await import('../../routes/activate/GET')).default, (await import('../../routes/activate/POST')).default]
+    const cookie = `__Host-p9m_session=${createSession('boss@x.test', 'admin')}`
+    const ask = async (sandbox: string) => {
+      const code = startDevice({ sandbox }).user_code
+      const page = await get(new Request(`https://p9m.lvh.me/activate?code=${code}`, { headers: { cookie } }))
+      const sent = await post(new Request('https://p9m.lvh.me/activate', { method: 'POST', body: new URLSearchParams({ code, decision: 'approve' }), headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'https://p9m.lvh.me', cookie } }))
+      return [page.status, (await page.text()).replaceAll(sandbox, 'NAME'), sent.status, await sent.text()]
+    }
+    const got = await ask('a1b2c3')
+    expect(got[1]).toContain('You have no sandbox named NAME')
+    expect([got[0], got[2]]).toEqual([403, 403])
+    expect(got).toEqual(await ask('nosuch'))
+  })
   it('an app host of it: 404 for no cookie, a user and the admin', async () => {
     const host = 'a1b2c3-web.lvh.me'
     const cookie = (sub: string, role: 'user' | 'admin') => `${APP_COOKIE}=${appCookieValue(host, { sub, role }, Date.now(), 3600, Date.now())}`
@@ -248,7 +273,7 @@ it("only what must know that a name, an address or a base is taken asks for thos
   const services = path.join(__dirname, '../../services'), top = path.join(services, '..')
   const files = ['services', 'routes'].flatMap(d => fs.readdirSync(path.join(top, d), { recursive: true }).map(f => `${d}/${String(f).replace(/\\/g, '/')}`)).filter(f => f.endsWith('.ts'))
   expect([...files, 'server.ts'].filter(f => fs.readFileSync(path.join(top, f), 'utf8').includes('allSandboxDirs')).sort()).toEqual([
-    'services/appAccess/traefik.ts', 'services/appNames.ts', 'services/egress/gateways.ts', 'services/executor/egress.ts', 'services/executor/holders.ts', 'services/executor/refusedStarts.ts',
+    'services/appAccess/traefik.ts', 'services/appNames.ts', 'services/egress/gateways.ts', 'services/executor/egress.ts', 'services/executor/holders.ts', 'services/executor/otherInstall.ts', 'services/executor/refusedStarts.ts',
     'services/executor/systemBase.ts', 'services/otherPrefix.ts', 'services/sandboxNames.ts', 'services/sandboxPaths.ts', 'services/sandboxSubnet.ts',
   ])
 })

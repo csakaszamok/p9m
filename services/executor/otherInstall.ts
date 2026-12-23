@@ -1,7 +1,7 @@
 import { containersByProject } from '../docker'
 import { wayBelow } from '../dockerFilter/ownFolders'
 import { sandboxesVolume } from '../dockerFilter/volumeNames'
-import { listSandboxDirs } from '../sandboxPaths'
+import { allSandboxDirs } from '../sandboxPaths'
 import { setProblem } from './moveState'
 import { ownStack } from './ownFolders'
 import type { ProjectContainer } from './types'
@@ -51,7 +51,7 @@ export async function noRoundBeside(pauseMs?: number): Promise<string | null> {
   try {
     const found = await asked(async () => { const own = await ownStack(); return own ? { own, all: await containersByProject() } : null }, pauseMs)
     if (!found) return null
-    const held = heldElsewhere(found.all, found.own, listSandboxDirs().map(s => s.name))
+    const held = heldElsewhere(found.all, found.own, allSandboxDirs().map(s => s.name))
     if (!held.size) return null
     for (const name of held.keys()) setProblem(name, { why: `This sandbox was not made anew for this version of Purgatorium: ${OF_ANOTHER}`, state: 'kept' })
     const names = [...held.keys()], other = [...held.values()][0]
