@@ -265,7 +265,8 @@ killed() {
   is_closed "after the kill"
   [ "$(app inner-http-echo-port5678)" = hello ] || fail "the app of $GOOD does not answer after the kill"
   wait "$lost" || fail "the terminal that was open at the kill: $(tail -3 "$work/lost")"
-  grep -q '^LOST error ' "$work/lost" || fail "the terminal that was open at the kill does not say that it was lost: $(tail -3 "$work/lost")"
+  # That the shell ended, or that its connection was lost; never with a code, which nobody knows
+  grep -qE '^LOST (exit *$|error )' "$work/lost" || fail "the terminal that was open at the kill does not say that it ended: $(tail -3 "$work/lost")"
   wait "$stream" || fail "the log that was open at the kill did not end"
   grep -q 'stopped following' "$work/stream" || fail "the log that was open at the kill does not say that it ended: $(tail -4 "$work/stream")"
   pass "the reader is back in $back ms; the terminal and the log that were open said that they ended"
