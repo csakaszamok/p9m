@@ -60,7 +60,7 @@
 | `POST` | `/ssh-keys` | Add a public key (`key`, optional `name`); it lets you into all your sandboxes with SSH |
 | `GET` | `/sandboxes/:name/ssh-key` | The sandbox's generated SSH private key (download) |
 | `POST` | `/sandboxes/:name/ssh-key` | Generate it for an SSH sandbox that has none yet |
-| `GET` | `/sandboxes/:name/containers` | The containers in the sandbox's own Docker: `name`, `project`, `service`, `image`, `state`, `status`, running ones first, at most 1000 (`more` is true when there are more); the sandbox must be running (409 `not_running` otherwise) |
+| `GET` | `/sandboxes/:name/containers` | The containers in the sandbox's own Docker: `name`, `project`, `service`, `image`, `state`, `status`, running ones first, at most 1000 (`more` is true when there are more); the sandbox must be running (409 `not_running` otherwise); 503 when its Docker cannot be reached just now: try again |
 | `GET` | `/sandboxes/:name/terminal` | The browser terminal (page; the same path as a websocket: the shell; `?container=<name>`: in that container of the sandbox's own Docker) |
 | `GET` | `/sandboxes/:name/logs` | The logs page (signed-in browsers) |
 | `GET` | `/sandboxes/:name/logs/stream` | The sandbox's app logs as Server-Sent Events: the last 100 lines of every container, then live (token too) |
