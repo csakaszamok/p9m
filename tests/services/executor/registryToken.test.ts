@@ -28,12 +28,12 @@ const ALL: Action[] = ['pull', 'push', 'delete']
 const want = (repo: string, ...actions: Action[]) => [{ repo, actions }]
 const given = (repo: string, ...actions: Action[]) => [{ type: 'repository', name: repo, actions }]
 
-/** hashes: a user's stored hash; clock: ms. verify: right when the password is the hash's text after `is:` */
+/** hashes: a user's stored hash; clock: ms. verify: right when the password is the hash's text after `is:`. No refusal is held back, unless a test looks at that */
 function setup(over: Partial<Parameters<typeof createRegistryToken>[0]> = {}) {
   const hashes: Record<string, string> = { shop: 'is:right', bobs: 'is:bobs-own' }
   const clock = { ms: 1000 }
   const verify = vi.fn(async (password: string, stored: string) => stored === `is:${password}`)
-  const handler = createRegistryToken({ ownerOf, hashOf: u => hashes[u] ?? null, verify, now: () => clock.ms, ...over })
+  const handler = createRegistryToken({ ownerOf, hashOf: u => hashes[u] ?? null, verify, now: () => clock.ms, sleep: async () => {}, ...over })
   const exec = checked(createInProcessExecutor({ 'registry.token': handler }), { ownerOf })
   const ask = (caller: Caller, args: Ask) => exec.call(caller, 'registry.token', args)
   const access = async (caller: Caller, args: Ask) => { const out = await ask(caller, args); return 'refused' in out ? out.refused : out.access }
@@ -170,11 +170,71 @@ describe('registry.token: wrong passwords', () => {
     // With the real comparison: nothing passes for a user who has none
     expect(await createRegistryToken({ ownerOf, hashOf: () => null, verify: verifyPassword })(SYSTEM, { want: [], password: { user: 'nobody', password: '' } })).toEqual({ refused: 'password' })
   })
+  it('names that are no sandbox\'s have a lane of their own: a flood of them keeps no owner out', async () => {
+    const running = { real: 0, nobody: 0 }, most = { real: 0, nobody: 0 }
+    const s = setup({ verify: async (password, stored) => {
+      const kind = stored.startsWith('is:') ? 'real' : 'nobody'
+      most[kind] = Math.max(most[kind], ++running[kind])
+      await new Promise(r => setTimeout(r, 10))
+      running[kind]--
+      return stored === `is:${password}`
+    } })
+    const flood = Array.from({ length: 300 }, (_, i) => s.login(`made-up-${i}`, 'x'))
+    expect(await Promise.all([s.login('shop', 'right'), s.login('bobs', 'bobs-own')])).toEqual(['sandbox', 'sandbox'])
+    // Every name's first wrong password has the answer a sandbox's has, also with no place left for a comparison
+    expect(new Set(await Promise.all(flood))).toEqual(new Set(['password']))
+    expect(most.nobody).toBe(1)
+    expect(most.real).toBeLessThanOrEqual(3)
+  })
+  it('a full queue of real names answers a made-up one as it answers a real one', async () => {
+    let go = () => {}
+    const gate = new Promise<void>(r => { go = r })
+    const s = setup({ hashOf: u => u.startsWith('made-up') ? null : 'is:right', verify: async () => { await gate; return false } })
+    const waiting = Array.from({ length: 40 }, (_, i) => s.login(`real${i}`, 'x'))
+    await new Promise(r => setTimeout(r, 20))
+    expect(await Promise.all([s.login('real40', 'x'), s.login('made-up', 'x')])).toEqual(['too many', 'too many'])
+    go()
+    expect(new Set(await Promise.all(waiting))).toEqual(new Set(['password']))
+  })
+  it('a refusal comes a second after the question, whoever the name is: how long it took says nothing', async () => {
+    const slept: number[] = []
+    const s = setup({ sleep: async ms => { slept.push(ms) }, verify: async () => { s.clock.ms += 60; return false } })
+    expect(await s.login('shop', 'x')).toBe('password')
+    expect(await s.login('made-up', 'x')).toBe('password')
+    expect(slept).toEqual([940, 940])
+    // Without a comparison too: ten of a name are counted, and the next is refused
+    for (let i = 0; i < 9; i++) await s.login('made-up', `x${i}`)
+    slept.length = 0
+    expect(await s.login('made-up', 'y')).toBe('too many')
+    expect(slept).toEqual([1000])
+  })
+  it('a right password is not held back', async () => {
+    const sleep = vi.fn(async () => {}), s = setup({ sleep })
+    expect([await s.login('shop', 'right'), await s.login('shop', 'right')]).toEqual(['sandbox', 'sandbox'])
+    expect(sleep).not.toHaveBeenCalled()
+  })
+  it('30 right logins at once for one sandbox: one comparison, and all are in', async () => {
+    const s = setup({}), many = await Promise.all(Array.from({ length: 30 }, () => s.login('shop', 'right')))
+    expect(new Set(many)).toEqual(new Set(['sandbox']))
+    expect(s.verify).toHaveBeenCalledTimes(1)
+    // 30 times the same wrong one is one wrong password; nine more are tried
+    expect(new Set(await Promise.all(Array.from({ length: 30 }, () => s.login('bobs', 'x'))))).toEqual(new Set(['password']))
+    await wrong(s, 9, 'bobs')
+    expect(await s.login('bobs', 'bobs-own')).toBe('too many')
+  })
+  it('the minute is not the wall clock\'s, which may be set back or forward', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(1_000_000)
+    const handler = createRegistryToken({ ownerOf, hashOf: () => 'is:right', verify: async (p, s) => s === `is:${p}`, sleep: async () => {} })
+    const login = (password: string) => handler(SYSTEM, { want: [], password: { user: 'shop', password } })
+    for (let i = 0; i < 10; i++) await login(`no${i}`)
+    vi.mocked(Date.now).mockReturnValue(9_000_000)
+    expect(await login('right')).toEqual({ refused: 'too many' })
+  })
   it('one comparison at a time for a sandbox, four in all; those who wait are not more than the limit allows', async () => {
     let now = 0, most = 0
     const perUser = new Map<string, number>()
-    const s = setup({ verify: async (_p, _stored) => { now++; most = Math.max(most, now); await new Promise(r => setTimeout(r, 5)); now--; return false } })
-    const users = ['shop', 'bobs', 'u1', 'u2', 'u3', 'u4']
+    const s = setup({ verify: async (_p, _stored) => { now++; most = Math.max(most, now); await new Promise(r => setTimeout(r, 5)); now--; return false }, hashOf: u => u.startsWith('u') ? null : 'is:right' })
+    const users = ['shop', 'bobs', 'blog', 'boss', 'u1', 'u2']
     const all = await Promise.all(users.flatMap(u => Array.from({ length: 12 }, async (_, i) => { const r = await s.login(u, `no${i}`); if (r === 'password') perUser.set(u, (perUser.get(u) ?? 0) + 1); return r })))
     expect(most).toBe(4)
     // All asked at once: ten of each are compared, not all because none had failed yet
@@ -204,7 +264,7 @@ describe('the token', () => {
   const top = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-registry-token-'))
   afterAll(() => fs.rmSync(top, { recursive: true, force: true }))
 
-  it("the registry's own check takes the token with the certificate the executor wrote", async () => {
+  it("the token's signature is right by the certificate the executor wrote, and it says what docker-compose.yml has the registry ask for (Node's crypto; tests/registry.sh has the registry)", async () => {
     vi.stubEnv('HOST_DOMAIN', 'p9m.test')
     const dirs = { key: path.join(top, 'key'), cert: path.join(top, 'cert') }
     const { kid } = ensureRegistryKey(dirs)
@@ -257,9 +317,11 @@ describe("the executor's audit log", () => {
     expect(await log.text()).not.toMatch(/hunter2|secret-as-user/)
   })
   it('wrong passwords do not fill it: counted, not written one by one', async () => {
-    const s = setup(), handler = recordTokens(s.handler, { ownerOf })
-    for (let i = 0; i < 40; i++) await handler(SYSTEM, { want: [], password: { user: 'shop', password: `no${i}` } })
+    const asked = vi.fn(ownerOf), s = setup(), handler = recordTokens(s.handler, { ownerOf: asked })
+    for (let i = 0; i < 40; i++) await handler(SYSTEM, { want: [], password: { user: `made-up-${i}`, password: 'x' } })
     expect(await log.events()).toHaveLength(30)
+    // Whose it is takes a look through all folders for a name that is no sandbox's: only for what is written
+    expect(asked).toHaveBeenCalledTimes(30)
   })
 })
 

@@ -39,15 +39,27 @@ function kidOf(key: KeyObject): string {
   return base32(crypto.createHash('sha256').update(der).digest().subarray(0, 30)).match(/.{4}/g)!.join(':')
 }
 
-/** The pair in these folders; null when one is missing, cannot be used, or is not the other's */
+/** A file's bytes; null only when there is none. One that cannot be read now may be a good one: that is an error */
+function bytesOf(file: string): Buffer | null {
+  try { return fs.readFileSync(file) } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw err
+  }
+}
+
+/** The pair in these folders; null when one is missing, is no key or certificate, or is not the other's */
 function read(dirs: KeyDirs): RegistryKey | null {
+  const at = path.join(dirs.key, KEY)
+  const key = bytesOf(at), cert = bytesOf(path.join(dirs.cert, CERT))
+  if (!key || !cert) return null
+  let pair: RegistryKey
   try {
-    const at = path.join(dirs.key, KEY)
-    const privateKey = crypto.createPrivateKey(fs.readFileSync(at, 'utf8'))
-    if (privateKey.asymmetricKeyType !== 'rsa' || !new crypto.X509Certificate(fs.readFileSync(path.join(dirs.cert, CERT))).checkPrivateKey(privateKey)) return null
-    if (process.platform !== 'win32' && fs.statSync(at).mode & 0o077) fs.chmodSync(at, 0o600)
-    return { privateKey, kid: kidOf(privateKey) }
+    const privateKey = crypto.createPrivateKey(key)
+    if (privateKey.asymmetricKeyType !== 'rsa' || !new crypto.X509Certificate(cert).checkPrivateKey(privateKey)) return null
+    pair = { privateKey, kid: kidOf(privateKey) }
   } catch { return null }
+  if (process.platform !== 'win32' && fs.statSync(at).mode & 0o077) fs.chmodSync(at, 0o600)
+  return pair
 }
 
 /** Beside its place, on the disk: only a rename is left */
@@ -89,7 +101,8 @@ function locked(dir: string, work: () => void): void {
     try { fs.closeSync(fs.openSync(lock, 'wx', 0o600)); break } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
     }
-    try { if (Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS) { fs.rmSync(lock, { force: true }); continue } } catch { continue /* gone meanwhile */ }
+    // One from the future too: the clock was set back since
+    try { if (Math.abs(Date.now() - fs.statSync(lock).mtimeMs) > LOCK_STALE_MS) { fs.rmSync(lock, { force: true }); continue } } catch { continue /* gone meanwhile */ }
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)
   }
   try { work() } finally { fs.rmSync(lock, { force: true }) }
@@ -110,4 +123,27 @@ export function ensureRegistryKey(dirs: KeyDirs = defaultDirs()): RegistryKey {
   const made = read(dirs)
   if (!made) throw new Error(`no usable key pair in ${dirs.key} and ${dirs.cert}`)
   return made
+}
+
+/** After a failure the next try: making a key holds up everything else, and anybody can ask for a token */
+const RETRY_MS = 30_000
+
+/** The pair, asked for once; after a failure the same error until RETRY_MS have passed */
+export function keptKey(make: () => RegistryKey, now: () => number = () => performance.now()): () => RegistryKey {
+  let pair: RegistryKey | null = null
+  let failed: { at: number; err: unknown } | null = null
+  return () => {
+    if (pair) return pair
+    if (failed && now() - failed.at < RETRY_MS) throw failed.err
+    try { return pair = make() } catch (err) { failed = { at: now(), err }; throw err }
+  }
+}
+
+let kept = keptKey(() => ensureRegistryKey())
+/** The running executor's pair */
+export const registryKey = (): RegistryKey => kept()
+/** At the executor's start: looked for anew. A failure here counts for the tokens after it */
+export function startRegistryKey(): RegistryKey {
+  kept = keptKey(() => ensureRegistryKey())
+  return kept()
 }

@@ -8,7 +8,7 @@ import { registryHashOf } from '../registryPasswords'
 import { ownerOfSandbox } from '../sandboxPaths'
 import { ExecutorError } from './errors'
 import type { Handler, OpIn } from './ops'
-import { ensureRegistryKey, type RegistryKey } from './registryKey'
+import { registryKey, type RegistryKey } from './registryKey'
 import type { RegistryAccess } from './types'
 
 /**
@@ -16,12 +16,8 @@ import type { RegistryAccess } from './types'
  * sandbox by its password; the web's bare word is good for a pull. So a web that was broken into changes no image.
  */
 
-let pair: RegistryKey | null = null
-/** The pair main.ts made at the start; tried again when that failed */
-const thePair = (): RegistryKey => pair ??= ensureRegistryKey()
-
 /** A registry bearer token for `subject` granting exactly `access`, for 5 minutes and for this server's registry */
-export function issueToken(subject: string, access: RegistryAccess, nowMs = Date.now(), { privateKey, kid }: RegistryKey = thePair()): string {
+export function issueToken(subject: string, access: RegistryAccess, nowMs = Date.now(), { privateKey, kid }: RegistryKey = registryKey()): string {
   const now = Math.floor(nowMs / 1000)
   const part = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url')
   const signed = `${part({ typ: 'JWT', alg: 'RS256', kid })}.${part({
@@ -59,28 +55,38 @@ export function grantFor(who: Who, asked: Pick<OpIn<'registry.token'>, 'want' | 
 /** Wrong passwords of one sandbox in a minute; after that none is compared until the minute is over */
 const WRONG_MAX = 10
 const MINUTE_MS = 60_000
-/** Comparisons waiting, of one sandbox and of all: more are refused at once. A push asks for a few tokens together */
+/** Different passwords waiting for one name: more are refused */
 const WAIT_ONE = 10
-const WAIT_ALL = 40
+/**
+ * Comparisons at once, and names that may wait for one (each has one at a time). Names that are no sandbox's have a
+ * lane of their own, for anybody can make up as many as they like: they never stand before a sandbox's.
+ */
+const SANDBOXES = { atOnce: 3, places: 40 }
+const NOBODYS = { atOnce: 1, places: 10 }
+/** A refusal comes this long after the question: longer than the wait in the nobodys' lane, which would tell them apart */
+const REFUSED_AFTER_MS = 1000
 
 type Verdict = 'right' | 'password' | 'too many'
 
 /**
  * Whether a sandbox's password is right. Anybody on the internet may ask, so what a wrong one costs is limited; and so
  * that they cannot lock the owner out with it, a password that was right before passes without a comparison, and also
- * while there were too many wrong ones.
+ * while there were too many wrong ones. Whether a name is a sandbox's, no answer says, nor how long it took (but a wait
+ * of more than REFUSED_AFTER_MS, with many sandboxes' names asked for at once).
  */
-function passwords(o: { hashOf: (user: string) => string | null; verify: (password: string, stored: string) => Promise<boolean>; now: () => number }) {
+function passwords(o: { hashOf: (user: string) => string | null; verify: (password: string, stored: string) => Promise<boolean>; now: () => number; sleep: (ms: number) => Promise<void> }) {
   const wrongs = new Map<string, { since: number; count: number }>()
   const queues = new Map<string, { run: ReturnType<typeof concurrency>; waiting: number }>()
-  const inAll = concurrency(4)
-  let waiting = 0
+  // The same password again, while it is compared (a push asks for a few tokens together): one comparison, one place
+  const running = new Map<string, Promise<Verdict>>()
+  const lane = ({ atOnce, places }: typeof NOBODYS) => ({ run: concurrency(atOnce), places, waiting: 0 })
+  const sandboxes = lane(SANDBOXES), nobodys = lane(NOBODYS)
   // Each sandbox's last right password, only as a digest under a key of this process, and the hash it was right for
   const right = new Map<string, { stored: string; digest: Buffer }>()
   const secret = crypto.randomBytes(32)
   const digest = (password: string) => crypto.createHmac('sha256', secret).update(password).digest()
-  // For a user that is none: a hash no password has, so that the answer takes as long
-  const nobodys = `${crypto.randomBytes(16).toString('hex')}:${crypto.randomBytes(32).toString('hex')}`
+  // For a user that is none: a hash no password has
+  const nobodysHash = `${crypto.randomBytes(16).toString('hex')}:${crypto.randomBytes(32).toString('hex')}`
 
   function known(user: string, password: string): boolean {
     const r = right.get(user)
@@ -94,8 +100,8 @@ function passwords(o: { hashOf: (user: string) => string | null; verify: (passwo
     return !!w && w.count >= WRONG_MAX
   }
   function wrong(user: string): void {
-    // Not more names than comparisons in a minute, once the old ones go
-    if (wrongs.size > 1000) for (const [u, w] of wrongs) if (o.now() - w.since >= MINUTE_MS) wrongs.delete(u)
+    // The oldest are first: only names of the last minute stay
+    for (const [u, w] of wrongs) { if (o.now() - w.since < MINUTE_MS) break; wrongs.delete(u) }
     const w = wrongs.get(user)
     if (w) w.count++
     else wrongs.set(user, { since: o.now(), count: 1 })
@@ -105,24 +111,42 @@ function passwords(o: { hashOf: (user: string) => string | null; verify: (passwo
     if (known(user, password)) return 'right'
     if (tooMany(user)) return 'too many'
     const stored = o.hashOf(user)
-    const same = await inAll(() => o.verify(password, stored ?? nobodys))
+    // Whoever it is: a made-up name that got another answer here would be known as one
+    if (sandboxes.waiting >= sandboxes.places) return 'too many'
+    const l = stored === null ? nobodys : sandboxes
+    // No place left for a made-up name: it is wrong without a comparison
+    if (l.waiting >= l.places) { wrong(user); return 'password' }
+    l.waiting++
+    let same: boolean
+    try { same = await l.run(() => o.verify(password, stored ?? nobodysHash)) } finally { l.waiting-- }
     if (!same || stored === null) { wrong(user); return 'password' }
     // One changed meanwhile was right a moment ago, and is not kept: known() sees another hash
     right.set(user, { stored, digest: digest(password) })
     return 'right'
   }
-  return async (user: string, password: string): Promise<Verdict> => {
-    if (known(user, password)) return 'right'
+  async function queued(user: string, password: string): Promise<Verdict> {
     if (tooMany(user)) return 'too many'
     const q = queues.get(user) ?? { run: concurrency(1), waiting: 0 }
-    if (q.waiting >= WAIT_ONE || waiting >= WAIT_ALL) return 'too many'
+    if (q.waiting >= WAIT_ONE) return 'too many'
     queues.set(user, q)
     q.waiting++
-    waiting++
     try { return await q.run(() => compare(user, password)) } finally {
-      waiting--
       if (--q.waiting === 0) queues.delete(user)
     }
+  }
+  return async (user: string, password: string): Promise<Verdict> => {
+    if (known(user, password)) return 'right'
+    const asked = o.now()
+    const key = `${user} ${digest(password).toString('hex')}`
+    let verdict = running.get(key)
+    if (!verdict) {
+      verdict = queued(user, password).finally(() => { running.delete(key) })
+      running.set(key, verdict)
+    }
+    const is = await verdict
+    const early = REFUSED_AFTER_MS - (o.now() - asked)
+    if (is !== 'right' && early > 0) await o.sleep(early)
+    return is
   }
 }
 
@@ -131,12 +155,14 @@ export interface TokenDeps {
   /** A sandbox's stored hash, by its raw name */
   hashOf: (user: string) => string | null
   verify: (password: string, stored: string) => Promise<boolean>
+  /** For the limits, in ms: a clock nobody sets */
   now: () => number
+  sleep: (ms: number) => Promise<void>
   key: () => RegistryKey
 }
 
 export function createRegistryToken(given: Partial<TokenDeps> = {}): Handler<'registry.token'> {
-  const d: TokenDeps = { ownerOf: ownerOfSandbox, hashOf: registryHashOf, verify: verifyPassword, now: Date.now, key: thePair, ...given }
+  const d: TokenDeps = { ownerOf: ownerOfSandbox, hashOf: registryHashOf, verify: verifyPassword, now: () => performance.now(), sleep: ms => new Promise(r => setTimeout(r, ms)), key: registryKey, ...given }
   const check = passwords(d)
   return async (caller, asked) => {
     const token = (who: Who, subject: string, as: 'admin' | 'owner' | 'sandbox' | 'system') => {

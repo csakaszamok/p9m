@@ -33,7 +33,7 @@ beforeEach(() => {
   fs.writeFileSync(path.join(SHOP, 'docker-compose.yml'), 'services:\n  sandbox:\n    labels:\n      p9m.owner: alice\n')
   asked = []
   // One for each test: it counts the wrong passwords
-  const handler = createRegistryToken()
+  const handler = createRegistryToken({ sleep: async () => {} })
   setExecutorForTests(checked(createInProcessExecutor({ 'registry.token': (caller, args) => { asked.push({ caller, args }); return handler(caller, args) } })))
 })
 afterEach(() => { setExecutorForTests(null); fs.rmSync(SHOP, { recursive: true, force: true }) })

@@ -14,6 +14,13 @@ function limiter(start = Date.UTC(2026, 11, 16, 10)) {
 }
 
 describe('AuditLimiter', () => {
+  it('what costs a look is asked only for an event that is written', () => {
+    const { l, written } = limiter()
+    let asked = 0
+    for (let i = 0; i < 50; i++) l.record(denied('203.0.113.1'), () => { asked++; return { actor: { sub: 'shop' } } })
+    expect(asked).toBe(PER_ADDRESS)
+    expect(written.every(e => e.actor.sub === 'shop')).toBe(true)
+  })
   it('writes 30 per address and action in 10 minutes, counts the rest, and says how many when the window ends', () => {
     const { l, written, at, limited } = limiter()
     for (let i = 0; i < 50; i++) l.record(denied('203.0.113.1'))

@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { build } from 'vite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ensureRegistryKey } from '../../../services/executor/registryKey'
+import { ensureRegistryKey, keptKey } from '../../../services/executor/registryKey'
 import { ROOT } from '../../helpers/importGraph'
 
 let top: string, dirs: { key: string; cert: string }, KEY: string, CERT: string
@@ -87,6 +87,43 @@ describe("the registry's key pair", () => {
     fs.utimesSync(path.join(dirs.key, 'lock'), old, old)
     ensureRegistryKey(dirs)
     expect(fits()).toBe(true)
+  })
+
+  it('a lock from the future (the clock was set back) is not waited for either', () => {
+    fs.mkdirSync(dirs.key, { recursive: true })
+    fs.writeFileSync(path.join(dirs.key, 'lock'), '')
+    const later = new Date(Date.now() + 3600_000)
+    fs.utimesSync(path.join(dirs.key, 'lock'), later, later)
+    vi.spyOn(Atomics, 'wait').mockImplementation(() => { throw new Error('it waits') })
+    ensureRegistryKey(dirs)
+    expect(fits()).toBe(true)
+  })
+
+  it.each([['EACCES', () => KEY], ['EIO', () => CERT], ['EMFILE', () => KEY]] as const)('%s while reading: an error, and the pair stays', (code, file) => {
+    ensureRegistryKey(dirs)
+    const was = files(), read = fs.readFileSync
+    vi.spyOn(fs, 'readFileSync').mockImplementation(((p: string, o: never) => {
+      if (p === file()) throw Object.assign(new Error(code), { code })
+      return read(p, o)
+    }) as typeof fs.readFileSync)
+    expect(() => ensureRegistryKey(dirs)).toThrow(code)
+    vi.mocked(fs.readFileSync).mockRestore()
+    expect(files()).toEqual(was)
+    expect(names()).toHaveLength(2)
+  })
+
+  it('after a failure it is not tried again for 30 s: each try makes a key, and holds up everything else', () => {
+    let ms = 0
+    const pair = { kid: 'k' } as ReturnType<typeof ensureRegistryKey>
+    const make = vi.fn(() => pair).mockImplementationOnce(() => { throw new Error('ENOSPC') })
+    const kept = keptKey(make, () => ms)
+    expect(kept).toThrow('ENOSPC')
+    ms = 29_999
+    expect(kept).toThrow('ENOSPC')
+    expect(make).toHaveBeenCalledTimes(1)
+    ms = 30_000
+    expect([kept(), kept()]).toEqual([pair, pair])
+    expect(make).toHaveBeenCalledTimes(2)
   })
 
   it('starts at once leave one whole pair, and all have it', { timeout: 60_000 }, async () => {

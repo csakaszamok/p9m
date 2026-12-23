@@ -93,13 +93,13 @@ function record(req: Request, action: string, outcome: Outcome, status: number, 
     const ctx = auditContext()
     const ip = auditIp(req)
     const event = {
-      action, outcome, status, channel: ctx?.channel ?? 'api', actor: actor(),
+      action, outcome, status, channel: ctx?.channel ?? 'api',
       ...(ip ? { ip: ip.slice(0, 100) } : {}),
       ...(repository ? { detail: { repository: repository.slice(0, 512) } } : {}),
     }
-    // A refused login can come from anyone: limited per address
-    if (outcome === 'ok') void recordEvent(event)
-    else recordUnauthenticated(event)
+    // A refused login can come from anyone: limited per address, and who it is looked up only for one that is written
+    if (outcome === 'ok') void recordEvent({ ...event, actor: actor() })
+    else recordUnauthenticated({ ...event, actor: ANONYMOUS }, () => ({ actor: actor() }))
   } catch { /* never mind */ }
 }
 

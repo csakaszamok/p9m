@@ -78,19 +78,17 @@ export function recordTokens(handler: Handler<'registry.token'>, o: { ownerOf?: 
     try {
       const user = args.password?.user
       const sandbox = user === undefined ? null : sandboxName(user)
-      const owner = sandbox === null ? null : ownerOf(sandbox)
       const event = (status: number) => eventOf({ op: 'registry.token', caller, requestId: opts?.requestId ?? null, status })
       if ('refused' in out) {
-        recordUnauthenticated({
-          ...event(out.refused === 'too many' ? 429 : 401), channel: 'api',
-          actor: owner === null ? ANONYMOUS : { sub: user!, via: 'registry-password' }, detail: { refused: out.refused },
-        })
+        // Whose it is only for one that is written: a name that is no sandbox's takes a look through every folder
+        recordUnauthenticated({ ...event(out.refused === 'too many' ? 429 : 401), channel: 'api', actor: ANONYMOUS, detail: { refused: out.refused } },
+          () => sandbox !== null && ownerOf(sandbox) !== null ? { actor: { sub: user!, via: 'registry-password' } } : {})
         return out
       }
       for (const a of out.access) {
         if (a.type !== 'repository' || a.actions.every(x => x === 'pull')) continue
         void recordEvent({
-          ...event(200), ...(sandbox !== null ? { channel: 'api' as const, actor: { sub: owner ?? user!, via: 'registry-password' as const, scope: sandbox } } : {}),
+          ...event(200), ...(sandbox !== null ? { channel: 'api' as const, actor: { sub: ownerOf(sandbox) ?? user!, via: 'registry-password' as const, scope: sandbox } } : {}),
           detail: { repository: a.name, actions: a.actions.join(',') },
         })
       }
