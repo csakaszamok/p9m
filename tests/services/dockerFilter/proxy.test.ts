@@ -318,6 +318,7 @@ describe("docker filter: whose container Sablier starts, stops and waits for", (
     self: { Id: 'self', labels: { 'com.docker.compose.project': 'p9m', 'com.docker.compose.project.working_dir': '/srv/p9m' } },
     'p9m-shop-socat': { Id: 'a'.repeat(64), labels: sandboxOf('p9m-shop') },
     'p9m-traefik-1': { Id: 'b'.repeat(64), labels: { 'com.docker.compose.project': 'p9m', 'com.docker.compose.service': 'traefik', 'com.docker.compose.project.working_dir': '/srv/p9m' } },
+    'p9m-hand-socat': { Id: '2'.repeat(64), labels: { ...sandboxOf('p9m-hand'), 'com.docker.compose.project.working_dir': '/srv/p9m/opt/sandboxes/admin/p9m-hand' } },
     // The owner's own, which may have Sablier's labels and even a sandbox's name
     nextcloud: { Id: 'c'.repeat(64), labels: { 'sablier.enable': 'true', 'sablier.group': 'nextcloud' } },
     'p9m-fake': { Id: 'd'.repeat(64), labels: { 'com.docker.compose.project': 'p9m-fake', 'com.docker.compose.project.working_dir': '/home/me/p9m-fake' } },
@@ -325,11 +326,13 @@ describe("docker filter: whose container Sablier starts, stops and waits for", (
     'p9m-named': { Id: 'f'.repeat(64), labels: {} },
     helper: { Id: '1'.repeat(64), labels: { 'p9m.helper': 'restic' } },
   }
+  /** Where the filter has its mount of the sandboxes folder */
+  let mounted = ''
   const docker = () => fakeDocker((req, res) => {
     const [, id, act] = /^(?:\/v[\d.]+)?\/containers\/([^/?]+)\/(\w+)/.exec(req.url ?? '') ?? []
     const found = CONTAINERS[id] ?? Object.values(CONTAINERS).find(c => c.Id === id)
     if (!found) return json({ message: `No such container: ${id}` }, 404)(req, res)
-    if (act === 'json') return json({ Id: found.Id, Config: { Labels: found.labels } })(req, res)
+    if (act === 'json') return json({ Id: found.Id, Config: { Labels: found.labels }, Mounts: id === 'self' ? [{ Destination: mounted, Source: '/srv/p9m/opt/sandboxes' }] : [] })(req, res)
     if (act === 'wait') return json({ StatusCode: 0 })(req, res)
     res.writeHead(204); res.end()
   })
@@ -342,9 +345,19 @@ describe("docker filter: whose container Sablier starts, stops and waits for", (
     expect(posts(d)).toEqual(ACTS.map(act => `/v1.51/containers/${'a'.repeat(64)}/${act}`))
   })
 
+  it("one brought up by hand on the host, whose label has the host's folder: passed on too, and its lock holds", async () => {
+    const mount = mounted = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-filter-hand-'))
+    cleanups.push(() => fs.rmSync(mount, { recursive: true, force: true }))
+    const d = await docker(), f = await filter(d.path, 'enforce', mount)
+    for (const act of ACTS) expect((await call(f.sablier, 'POST', `/containers/p9m-hand-socat/${act}`)).status, act).toBeLessThan(300)
+    fs.mkdirSync(path.join(mount, 'admin', 'p9m-hand'), { recursive: true })
+    fs.writeFileSync(path.join(mount, 'admin', 'p9m-hand', 'lock.json'), JSON.stringify({ by: 'a', role: 'user', at: 'x', asleep: true }))
+    expect((await call(f.sablier, 'POST', '/containers/p9m-hand-socat/start')).status).toBe(403)
+  })
+
   it('any other is refused: of the stack, of the owner, one only named like a sandbox, a helper', async () => {
     const d = await docker(), f = await filter(d.path, 'enforce')
-    const others = Object.entries(CONTAINERS).filter(([name]) => name !== 'p9m-shop-socat')
+    const others = Object.entries(CONTAINERS).filter(([name]) => !['p9m-shop-socat', 'p9m-hand-socat'].includes(name))
     for (const [name, { Id }] of others) for (const id of [name, Id]) for (const act of ACTS) {
       const a = await call(f.sablier, 'POST', `/containers/${id}/${act}`)
       expect(a.status, `${id} ${act}`).toBe(403)

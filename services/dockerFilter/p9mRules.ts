@@ -11,7 +11,7 @@
  */
 import { DROPPED_READ, EGRESS_IMAGE, gatewayCommand } from '../egress/image'
 import { CLONE_IMAGE, helperImageAllowed, OWN_IMAGE_KINDS, pullAllowed, RESTIC_IMAGE, sandboxImageAllowed, type RuntimeService } from './images'
-import { hostPath, ownFolderHit, type OwnFolder } from './ownFolders'
+import { hostPath, ownFolderHit, wayBelow, type OwnFolder } from './ownFolders'
 import { isEmpty, isObj, PROJECT, Refused, SERVICE, type Labels, type Obj } from './refused'
 import { ALIAS_RULE, checkRoutingLabels, checkTraefikEndpoint, traefikAliases } from './sandboxLabels'
 import { checkSandboxShape } from './sandboxShape'
@@ -102,24 +102,40 @@ const isPath = (source: string) => /^([A-Za-z]:)?[\\/]/.test(source)
 // Whose is it
 // ---------------------------------------------------------------------------------------------------------------------
 
+type Places = Pick<Host, 'ownProject' | 'sandboxPrefix' | 'sandboxesDir' | 'hostSandboxesDir'>
+
+/**
+ * Where below the sandboxes folder compose says a container's project lives (<owner>/<name>); null: not there. Under
+ * the host's path too: a sandbox the admin brought up by hand on the host (docs/archive.md said so before 0.26.0). Only
+ * someone with the host's own Docker makes such a container, a create of Purgatorium's is refused (labelsOf); and that
+ * path is from the filter's own mount or its environment, neither of which Purgatorium can change.
+ */
+async function folderOf(labels: Labels, host: Places): Promise<string | null> {
+  const dir = hostPath(labels[WORKING_DIR])
+  if (!dir) return null
+  if (inside(dir, host.sandboxesDir)) return dir.slice(host.sandboxesDir.length + 1)
+  const sandboxes = await host.hostSandboxesDir()
+  return sandboxes === null ? null : wayBelow(dir, sandboxes)
+}
+
 /** A container of a sandbox (by its project's name, and where compose says it lives) or one of Purgatorium's helpers. */
-export async function containerIsOurs(labels: Labels, host: Pick<Host, 'ownProject' | 'sandboxPrefix' | 'sandboxesDir'>): Promise<boolean> {
+export async function containerIsOurs(labels: Labels, host: Places): Promise<boolean> {
   const project = labels[PROJECT]
   if (project === undefined) return typeof labels[HELPER] === 'string'
-  const dir = labels[WORKING_DIR]
-  return project.startsWith(host.sandboxPrefix) && typeof dir === 'string' && inside(dir, host.sandboxesDir) && project !== await host.ownProject()
+  return project.startsWith(host.sandboxPrefix) && project !== await host.ownProject() && await folderOf(labels, host) !== null
 }
 
 /** What the rule for Sablier's calls needs of the host */
-export interface SablierHost extends Pick<Host, 'ownProject' | 'sandboxPrefix' | 'sandboxesDir'> {
-  /** Whether the sandbox with this folder (as compose sees it) is locked and was seen asleep: nothing starts it then. */
-  sealed(dir: string): boolean
+export interface SablierHost extends Places {
+  /** Whether the sandbox with this folder (its way below the sandboxes folder) is locked and was seen asleep: nothing starts it then. */
+  sealed(folder: string): boolean
 }
 
 /** What Sablier may start, stop and wait for: a sandbox's container, by where compose says it lives. Throws Refused. */
 export async function checkSablierTarget(labels: Labels, start: boolean, host: SablierHost): Promise<void> {
   if (labels[PROJECT] === undefined || labels[HELPER] !== undefined || !await containerIsOurs(labels, host)) throw new Refused('whose', 'container')
-  if (start && host.sealed(labels[WORKING_DIR])) throw new Refused('locked', 'container')
+  const folder = start ? await folderOf(labels, host) : null
+  if (folder !== null && host.sealed(folder)) throw new Refused('locked', 'container')
 }
 
 export async function inOwnStack(labels: Labels, host: Host): Promise<boolean> {
@@ -330,7 +346,8 @@ async function labelsOf(value: unknown, host: Host): Promise<{ labels: Labels; h
   const labels = value as Labels
   if (labels[PROJECT] !== undefined) {
     // Named as a sandbox's: a real one's, and never Purgatorium's own stack (a container there could pose as its registry)
-    if (!await containerIsOurs(labels, host) || !await host.isSandboxProject(labels[PROJECT])) throw new Refused('whose', `Labels.${PROJECT}`)
+    // Its folder as Purgatorium's own compose names it, never the host's path (folderOf)
+    if (!await containerIsOurs(labels, host) || !inside(labels[WORKING_DIR], host.sandboxesDir) || !await host.isSandboxProject(labels[PROJECT])) throw new Refused('whose', `Labels.${PROJECT}`)
     return { labels, helper: null }
   }
   if (typeof labels[HELPER] !== 'string' || !labels[HELPER]) throw new Refused('whose', 'Labels')

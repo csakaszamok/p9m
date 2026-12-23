@@ -38,6 +38,8 @@ const CONTAINERS: Record<string, { Id: string; Config: { Image?: string; Labels:
   'p9m-abc-frps': { Id: ID('02'), Config: { Labels: { ...SANDBOX, 'com.docker.compose.service': 'frps' } } },
   'p9m-abc-socat': { Id: ID('03'), Config: { Labels: { ...SANDBOX, 'com.docker.compose.service': 'socat' } } },
   'p9m-abc-dns': { Id: ID('04'), Config: { Labels: { ...SANDBOX, 'com.docker.compose.service': 'dns' } } },
+  // Brought up by hand on the host: its label has the host's folder
+  'p9m-abc-hand': { Id: ID('08'), Config: { Labels: { ...SANDBOX, 'com.docker.compose.project.working_dir': '/srv/p9m/opt/sandboxes/admin/p9m-abc', 'com.docker.compose.service': 'sandbox' } }, HostConfig: { Runtime: 'sysbox-runc' } },
   // Labelled as both: neither
   'p9m-abc-both': { Id: ID('05'), Config: { Labels: { ...SANDBOX, 'com.docker.compose.service': 'sandbox', 'p9m.helper': 'restic' } } },
   'p9m-egress-helper': { Id: ID('5'), Config: { Image: EGRESS_IMAGE, Labels: { 'p9m.helper': 'egress' } } },
@@ -908,6 +910,15 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
     expect(await says({ ...sandboxBody({ RestartPolicy: { MaximumRetryCount: 0 }, 'Re\u017ftartPolicy': null }) })).toBe('docker-filter: refused: Re?tartPolicy (rule: a key given twice)')
     expect(docker.seen).toEqual([])
     expect((await call(f.at, 'POST', '/containers/create?name=p9m-abc', sandboxBody())).status).toBe(200)
+  })
+
+  it("a sandbox brought up by hand on the host: Purgatorium stops, starts and removes it, and runs commands in it", async () => {
+    const docker = await fakeDocker()
+    const f = await filter(docker)
+    for (const [method, url, body] of [['POST', '/stop'], ['POST', '/start'], ['DELETE', ''], ['POST', '/exec', { Cmd: ['id'] }]] as [string, string, object?][]) {
+      expect((await call(f.at, method, `/containers/p9m-abc-hand${url}`, body)).status, url).toBe(200)
+    }
+    expect(docker.seen).toHaveLength(4)
   })
 
   it('a sandbox whose container runs on the host directly (qemu): commands go to its VM only', async () => {

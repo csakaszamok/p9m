@@ -220,11 +220,11 @@ pass "Purgatorium creates and removes a plain helper container"
 # Two stand-ins for a sandbox's containers, by the labels compose writes (this script may run where no sandbox is):
 # commands run in the sandbox itself only, and nothing attaches to either
 probe_sandbox="p9m-filter-probe-$$"
-stand_in() { # stand_in <service> <name> [network]
+stand_in() { # stand_in <service> <name> [network] [the sandboxes folder in its label]
   docker run -d --name "$2" --network "${3:-none}" --label "com.docker.compose.project=$probe_sandbox" --label "com.docker.compose.service=$1" \
-    --label "com.docker.compose.project.working_dir=/opt/sandboxes/admin/$probe_sandbox" "$HELPER_IMAGE" sleep 300 >/dev/null || fail "cannot start the stand-in $2"
+    --label "com.docker.compose.project.working_dir=${4:-/opt/sandboxes}/admin/$probe_sandbox" "$HELPER_IMAGE" sleep 300 >/dev/null || fail "cannot start the stand-in $2"
 }
-drop_stand_ins() { docker rm -f "$probe_sandbox" "$probe_sandbox-frps" >/dev/null 2>&1 || true; }
+drop_stand_ins() { docker rm -f "$probe_sandbox" "$probe_sandbox-frps" "$probe_sandbox-socat" >/dev/null 2>&1 || true; }
 trap drop_stand_ins EXIT
 stand_in sandbox "$probe_sandbox"
 stand_in frps "$probe_sandbox-frps" bridge
@@ -255,6 +255,16 @@ p9m_refused "a bind of a sandbox's docker-compose.yml" POST "/containers/create?
 out=$(as_p9m POST "/containers/create?name=$probe_sandbox-dns" "$(beside "admin/$probe_sandbox/Corefile")")
 [ "$(status_of "$out")" = 400 ] && has "$out" 'bind source path does not exist' || fail "Purgatorium: a sandbox's own Corefile did not get to Docker: ${out:0:300}"
 pass "Purgatorium: a sandbox's own Corefile passes the rules"
+# One brought up by hand on the host has the host's folder in its label: Sablier and Purgatorium reach it (it runs: 304),
+# but Purgatorium makes none like it
+stand_in socat "$probe_sandbox-socat" none "$sandboxes"
+out=$(via sablier POST "/containers/$probe_sandbox-socat/start")
+[ "$(status_of "$out")" = 304 ] || fail "Sablier: a sandbox brought up by hand is refused: ${out:0:300}"
+out=$(as_p9m POST "/containers/$probe_sandbox-socat/start")
+[ "$(status_of "$out")" = 304 ] || fail "Purgatorium: a sandbox brought up by hand is refused: ${out:0:300}"
+pass "a sandbox brought up by hand on the host is Sablier's and Purgatorium's to start"
+body=$(beside "admin/$probe_sandbox/Corefile")
+p9m_refused "a container with the host's folder in its label" POST "/containers/create?name=$probe_sandbox-dns" "${body/working_dir\":\"\/opt\/sandboxes/working_dir\":\"$sandboxes}"
 # Its shape: that same container (accepted just now) with another command, on another OCI runtime, or as a service no
 # runtime has
 not_its_shape() { # not_its_shape <what> <the rule's words> <body>

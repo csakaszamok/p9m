@@ -258,6 +258,8 @@ describe('p9m rules: a container that reaches the host is refused', () => {
     ['a foreign project\'s name', { Image: 'alpine', Labels: { ...SANDBOX_LABELS, 'com.docker.compose.project': 'nextcloud' } }, 'whose: Labels.com.docker.compose.project'],
     ['Purgatorium\'s own stack (posing as its registry)', { Image: 'alpine', Labels: { ...SANDBOX_LABELS, 'com.docker.compose.project': 'p9m', 'com.docker.compose.service': 'registry' } }, 'whose: Labels.com.docker.compose.project'],
     ['a helper that also names the own stack', { Image: 'alpine', Labels: { 'p9m.helper': 'probe', 'com.docker.compose.project': 'p9m' } }, 'whose: Labels.com.docker.compose.project'],
+    // Only the host's own Docker makes such a container, never a call of Purgatorium's
+    ['the host\'s folder as where the project lives', sandbox({}, { Labels: { ...SANDBOX_LABELS, 'com.docker.compose.project.working_dir': `/srv/p9m/opt/sandboxes/admin/${SANDBOX}` } }), 'whose: Labels.com.docker.compose.project'],
     ['a project that does not live in the sandboxes folder', { Image: 'alpine', Labels: { ...SANDBOX_LABELS, 'com.docker.compose.project.working_dir': '/srv/other' } }, 'whose: Labels.com.docker.compose.project'],
     ['not an object', [], 'shape: body'],
   ]
@@ -529,8 +531,10 @@ describe('p9m rules: a sandbox mounts its own files, by name', () => {
   it('a working directory that is not its project\'s gives it nothing', async () => {
     for (const dir of ['admin/p9m-Y', `admin/${SANDBOX}/inner`, `admin/../${SANDBOX}`, `../${SANDBOX}`, `.Bases/${SANDBOX}`]) {
       const labels = { ...SANDBOX_LABELS, 'com.docker.compose.project.working_dir': `/opt/sandboxes/${dir}` }
-      expect(await both(`${S}/${dir}/inner`, '/inner', true, labels), dir).toBe('bind')
-      expect(await both(`${OWN}/inner`, '/inner', true, labels), dir).toBe('bind')
+      // Compose writes a clean path: one with .. is nobody's
+      const rule = dir.includes('..') ? 'whose' : 'bind'
+      expect(await both(`${S}/${dir}/inner`, '/inner', true, labels), dir).toBe(rule)
+      expect(await both(`${OWN}/inner`, '/inner', true, labels), dir).toBe(rule)
     }
   })
   it('of the host: the folders of HOST_MOUNT_ROOTS, not a runtime\'s binary, the backups or their keys', async () => {
@@ -1090,6 +1094,15 @@ describe('p9m rules: whose is it', () => {
     expect(await containerIsOurs({ 'com.docker.compose.project': 'p9m-prod', 'com.docker.compose.project.working_dir': '/srv/p9m-prod' }, host)).toBe(false)
     // Purgatorium's own stack, even if it were installed inside the sandboxes folder
     expect(await containerIsOurs({ 'com.docker.compose.project': 'p9m-prod', 'com.docker.compose.project.working_dir': '/opt/sandboxes/p9m-prod' }, fakeHost({ ownProject: async () => 'p9m-prod' }))).toBe(false)
+    // Brought up by hand on the host (docs/archive.md of an earlier release): compose writes the host's folder
+    const at = (dir: string, project = SANDBOX) => containerIsOurs({ ...SANDBOX_LABELS, 'com.docker.compose.project': project, 'com.docker.compose.project.working_dir': dir }, host)
+    expect(await at(`/srv/p9m/opt/sandboxes/admin/${SANDBOX}`)).toBe(true)
+    for (const dir of ['/srv/p9m/opt/sandboxes', '/srv/p9m/opt/sandboxes2/a', '/srv/p9m/opt/sandboxes/../../x', '/opt/sandboxes/../x', 'srv/p9m/opt/sandboxes/a']) expect(await at(dir), dir).toBe(false)
+    expect(await at('/srv/p9m/opt/sandboxes/admin/nextcloud', 'nextcloud')).toBe(false)
+    expect(await containerIsOurs({ ...SANDBOX_LABELS, 'com.docker.compose.project.working_dir': `/srv/p9m/opt/sandboxes/admin/${SANDBOX}` }, fakeHost({ hostSandboxesDir: async () => null }))).toBe(false)
+    // Docker Desktop: what compose on Windows writes, and the same folder as Docker names it
+    const desktop = fakeHost({ hostSandboxesDir: async () => '/run/desktop/mnt/host/c/p9m/opt/sandboxes' })
+    expect(await containerIsOurs({ ...SANDBOX_LABELS, 'com.docker.compose.project.working_dir': `C:\\p9m\\opt\\sandboxes\\admin\\${SANDBOX}` }, desktop)).toBe(true)
     // A foreign container cannot pose as a helper by also naming a project
     expect(await containerIsOurs({ 'p9m.helper': 'x', 'com.docker.compose.project': 'nextcloud', 'com.docker.compose.project.working_dir': '/srv/nextcloud' }, host)).toBe(false)
     expect(await containerIsOurs({ 'com.docker.compose.project': 'p9m-x', 'com.docker.compose.project.working_dir': '/opt/sandboxes2/p9m-x' }, host)).toBe(false)

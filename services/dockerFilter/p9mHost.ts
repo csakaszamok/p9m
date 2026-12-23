@@ -164,7 +164,7 @@ export function dockerHost(o: HostOptions): Host & SablierHost {
   const services = runtimeServices()
 
   const host: Host & SablierHost = {
-    sealed: dir => lockIn(path.join(mount, dir.slice(host.sandboxesDir.length)))?.asleep === true,
+    sealed: folder => lockIn(path.join(mount, folder))?.asleep === true,
     ownProject: async () => (await own()).project,
     sandboxPrefix: prefix,
     sandboxesDir: (o.env.SANDBOXES_DIR ?? '/opt/sandboxes').replace(/\/$/, ''),

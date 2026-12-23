@@ -28,5 +28,7 @@ for f in $A/volumes/*.tar.gz; do
     find /data \( -perm -4000 -o -perm -2000 \) -exec chmod ug-s {} +
     find /data \( -type b -o -type c \) -exec sh -c "for f; do [ \"\$(stat -c %t:%T \"\$f\")\" = 0:0 ] || rm -f \"\$f\"; done" _ {} +' _ $v
 done
-docker compose -f opt/sandboxes/alice@example.com/p9m-alice/docker-compose.yml up -d
+docker compose exec p9m-executor docker compose -f /opt/sandboxes/alice@example.com/p9m-alice/docker-compose.yml up -d
 ```
+
+The last command runs in `p9m-executor`, as Purgatorium's own starts do, so `docker-filter` checks what the archived compose file asks for ([Security](security.md)). If it refuses a file (one from before 0.12.23, or of a runtime you have changed or removed since), the message names the rule.

@@ -88,6 +88,14 @@ function desktopPath(p: string): string {
 const within = (p: string, dir: string) => dir === '/' || p === dir || p.startsWith(`${dir}/`)
 const isIn = (p: string, dir: string) => within(p, dir) || within(desktopPath(p), desktopPath(dir))
 
+/** The way from dir to a folder below it, as both are named on the host; null: it is not below it. */
+export function wayBelow(folder: string, dir: string): string | null {
+  const p = hostPath(folder), d = hostPath(dir)
+  if (!p || !d || d === '/') return null
+  const [at, root] = p.startsWith(`${d}/`) ? [p, d] : [desktopPath(p), desktopPath(d)]
+  return at.startsWith(`${root}/`) ? at.slice(root.length + 1) : null
+}
+
 /** The own folder this one is, is in, or (then the widest) holds; null: it has nothing to do with them. */
 export function ownFolderHit(host: string, folders: OwnFolder[]): OwnFolder | null {
   const p = hostPath(host)
