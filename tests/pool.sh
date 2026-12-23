@@ -116,7 +116,7 @@ answers() {
   [ -s "$1.docker" ] || fail "$n: its Docker does not answer"
 }
 # sample GROUP FILE
-sample() { local w; for w in time ssh docker; do cat "$2.$w" >> "$work/$1.$w"; done; echo "  $1: the answer $(cat "$2.time") s, SSH $(cat "$2.ssh") s, its Docker $(cat "$2.docker") s"; }
+sample() { local w; for w in time ssh docker; do echo "$(cat "$2.$w")" >> "$work/$1.$w"; done; echo "  $1: the answer $(cat "$2.time") s, SSH $(cat "$2.ssh") s, its Docker $(cat "$2.docker") s"; }
 
 # whole SANDBOX OWNER: everything of it is one owner's
 whole() {
@@ -426,15 +426,17 @@ admin GET /sandboxes >/dev/null; for n in $(jq -r --arg a "$ANN" --arg b "$BOB" 
 
 # ---- The times
 
-info "Times of $ROUNDS creates each: a ready one, and right after it one while none is ready"
+info "Times of $ROUNDS creates each: a ready one; one with a name, while nothing is refilled; and one that finds none, as the refill begins"
 for i in $(seq 1 "$ROUNDS"); do
-  R=$(listed); f="$work/pool$i" e="$work/empty$i"
+  R=$(listed); f="$work/pool$i" e="$work/empty$i" m="$work/named$i"
   create "${TOKEN[$ANN]}" '{}' "$f"; [ "$(made "$f")" = "$R" ] || fail "got $(made "$f"), not $R"; answers "$f" "$work/$ANN"; sample pool "$f"
-  listed >/dev/null
-  # Used up first: the one measured finds none
+  # It takes none of the pool's, so none is made beside it: what the pool itself costs a create
+  R=$(listed 5); create "${TOKEN[$ANN]}" "{\"name\":\"times$i$ID\"}" "$m"; answers "$m" "$work/$ANN"; sample named "$m"
+  [ "$(listed)" = "$R" ] || fail "a create with a name took $R"
+  # Used up first: the one measured finds none, and the refill has just begun
   create "${TOKEN[$BOB]}" '{}' "$f.2"; create "${TOKEN[$ANN]}" '{}' "$e"; answers "$e" "$work/$ANN"; sample empty "$e"
   [ ! -d "$POOL/$(made "$e")" ] || fail "$(made "$e") is from the pool, which was empty"
-  listed >/dev/null; for x in "$f" "$f.2" "$e"; do delete "$(made "$x")"; done
+  listed >/dev/null; for x in "$f" "$f.2" "$e" "$m"; do delete "$(made "$x")"; done
 done
 
 # ---- 9. A folder removed by hand, and SANDBOX_POOL=0
@@ -460,6 +462,6 @@ echo
 echo "Seconds from the request, median ($RUNTIME)"
 {
   echo '| | the answer | SSH login | its Docker answers |'; echo '|---|---|---|---|'
-  for g in plain:"SANDBOX_POOL=0" pool:"a ready one" empty:"none is ready"; do echo "| ${g#*:} | $(median "$work/${g%%:*}.time") | $(median "$work/${g%%:*}.ssh") | $(median "$work/${g%%:*}.docker") |"; done
+  for g in plain:"SANDBOX_POOL=0" pool:"a ready one" named:"with a name, no refill under way" empty:"none is ready, the refill has begun"; do echo "| ${g#*:} | $(median "$work/${g%%:*}.time") | $(median "$work/${g%%:*}.ssh") | $(median "$work/${g%%:*}.docker") |"; done
 } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 echo; pass "The pool"
