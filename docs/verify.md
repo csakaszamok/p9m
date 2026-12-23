@@ -2,7 +2,7 @@
 
 Each release's images and files are signed by the workflow that built them, on GitHub, so you can check that what you downloaded is what this repository's release workflow made. Nothing here is needed to run Purgatorium.
 
-Signed are the releases that have a `SHA256SUMS.sigstore.json` among their files on the [Releases page](https://github.com/csakaszamok/p9m/releases); 0.25.0 and older are not. You need [Cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 3 or newer. Set these first, with the release you want:
+Signed are the releases that have a `SHA256SUMS.sigstore.json` among their files on the [Releases page](https://github.com/csakaszamok/p9m/releases); 0.25.1 and older are not. You need [Cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 3 or newer. Set these first, with the release you want:
 
 ```bash
 v=X.Y.Z

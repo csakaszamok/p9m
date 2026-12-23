@@ -4,7 +4,7 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
-Upgrading from 0.25: read [Upgrading](docs/upgrading.md#to-0260-the-login-service) first. **You need this release's `docker-compose.yml`, and a `WEB_USER=0:0` line must go from `.env`; with either left as it was nothing starts.** Look at `SANDBOX_QUOTA_MAX` in `.env` too, which counts from now on. Going back to 0.25 needs a command, or no access token and no SSH key works there. From 0.24 or older go to 0.25.0 first.
+Upgrading from 0.25: read [Upgrading](docs/upgrading.md#to-0260-the-login-service) first. **You need this release's `docker-compose.yml`, and a `WEB_USER=0:0` line must go from `.env`; with either left as it was nothing starts.** Look at `SANDBOX_QUOTA_MAX` in `.env` too, which counts from now on. Going back to 0.25 needs a command, or no access token and no SSH key works there. From 0.24 or older go to 0.25.1 first.
 
 ### Security
 
@@ -53,6 +53,14 @@ Upgrading from 0.25: read [Upgrading](docs/upgrading.md#to-0260-the-login-servic
 - **A Claude desktop session no longer waits at each connection for an image its sandbox cannot pull.** After an upgrade to a new minor release a sandbox pulls the new claude-code image; where its outgoing firewall refused the registry, each connection waited about 20 seconds and left a failed event in the audit log, though the container it had worked. That container now goes on, only the first connection waits, and the pull is tried again after an hour. The log and the answer say why it failed, and what to allow if it was the firewall: `ghcr.io` and `pkg-containers.githubusercontent.com` ([Claude desktop app](docs/claude-desktop.md#the-claude-code-container)).
 - **A backup can be restored in place also when the owner's address has a `$`.** It was refused as another sandbox's, to the admin too, unless it was made in deep sleep.
 - **Loading a large image in a `qemu` sandbox no longer gets its VM killed for memory** (the VM then started again, and what ran in it was lost): foxglove 0.15.1. An existing `qemu` sandbox gets it by being restarted once at Purgatorium's first start; the containers in it come back only with a restart policy ([Upgrading](docs/upgrading.md#to-0260-the-login-service)).
+
+## [0.25.1] - 2026-12-23
+
+Recommended for every server where people you do not fully trust have a sandbox. From 0.25.0: download the new `docker-compose.yml` as in [Upgrading](docs/upgrading.md) and start it; running sandboxes go on running.
+
+### Security
+
+- **A sandbox's Docker can no longer stop the web service with a malformed answer.** Whoever has root in a sandbox decides what its Docker answers, and some answers ended the web service's process, or kept it from reading the other sandboxes' app access, for everyone on the server. Such an answer is now an error for that sandbox only. A log view follows at most 200 containers at once, and says when there are more.
 
 ## [0.25.0] - 2026-12-22
 

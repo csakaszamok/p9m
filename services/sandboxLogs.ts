@@ -17,6 +17,8 @@ export type LogEvent =
   | { type: 'stopped'; service: string }
 
 const TAIL = 100
+/** Containers one viewer follows: each takes a connection to the sandbox's Docker */
+const MAX_FOLLOWED = 200
 /** Log text kept in memory for one viewer, in bytes: what it has not read yet. */
 const MAX_QUEUED = 4 * 1024 * 1024
 
@@ -44,6 +46,7 @@ export function followLogs(source: LogSource, emit: (e: LogEvent) => void, opts:
   const known = new Map<string, Known>()
   let stopped = false
   let empty: boolean | undefined
+  let tooMany = false
   let busy = false
   let timer: NodeJS.Timeout | undefined
   let settleTimer: NodeJS.Timeout | undefined
@@ -114,11 +117,15 @@ export function followLogs(source: LogSource, emit: (e: LogEvent) => void, opts:
         empty = nowEmpty
         out(nowEmpty ? { type: 'status', status: 'empty', text: 'no apps running in this sandbox yet' } : { type: 'status', status: 'following', text: 'following' })
       }
-      await Promise.all(list.map(c => {
-        let k = known.get(c.Id)
-        if (!k) { k = { service: serviceOf(c) }; known.set(c.Id, k) }
-        return k.stream || k.opening ? undefined : open(c.Id, k)
-      }))
+      // Those followed stay; the first of the others take the places left
+      for (const c of list) {
+        if (known.size >= MAX_FOLLOWED) break
+        if (!known.has(c.Id)) known.set(c.Id, { service: serviceOf(c) })
+      }
+      const left = ids.size - known.size
+      if (left > 0 && !tooMany) out({ type: 'line', line: { t: new Date().toISOString(), service: 'logs', stream: 'err', line: `… ${left} more containers are not shown: this view follows at most ${MAX_FOLLOWED}` } })
+      tooMany = left > 0
+      await Promise.all([...known].map(([id, k]) => k.stream || k.opening ? undefined : open(id, k)))
     } finally { busy = false }
   }
 

@@ -1,9 +1,9 @@
 # Upgrading
 
-To this version, in the install directory (for another, change `v0.25.0`; the newest is on the [releases page](https://github.com/csakaszamok/p9m/releases)):
+To this version, in the install directory (for another, change `v0.25.1`; the newest is on the [releases page](https://github.com/csakaszamok/p9m/releases)):
 
 ```bash
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.25.0/docker-compose.yml
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.25.1/docker-compose.yml
 docker compose pull && docker compose up -d
 ```
 
@@ -13,7 +13,7 @@ If `.env` sets `P9M_VERSION`, change or remove it. Each release's notes are in t
 
 Who is signed in is decided by a new service, `p9m-login`. It alone holds the admin's token and password, the sign-in secrets and the lists of access tokens and SSH keys; the web service, which faces the internet, has none of them any more and always runs without root ([Security](security.md#the-login-service)). Users notice nothing: their tokens, SSH keys and, with a `SESSION_SECRET` in `.env`, their sign-ins go on.
 
-**0.26 is reached from 0.25.x only.** Upgrades go one minor version at a time: from 0.24 or older go to 0.25.0 first, by [its own section](#to-0250-the-web-service-with-fewer-rights), let it start, then come back here.
+**0.26 is reached from 0.25.x only.** Upgrades go one minor version at a time: from 0.24 or older go to 0.25.1 first, by [its own section](#to-0250-the-web-service-with-fewer-rights), let it start, then come back here.
 
 > **Read [Going back to 0.25](#going-back-to-025) before you go back.** Without its command 0.25 starts with no access token and no SSH key, and a token you revoke on 0.25 works again on 0.26.
 
@@ -33,7 +33,7 @@ Who is signed in is decided by a new service, `p9m-login`. It alone holds the ad
 3. Run this release's `check-host.sh`, which knows what 0.26 does not start with. Before the upgrade it also names `docker-compose.yml` as insecure: step 4 mends that.
 
     ```bash
-    curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.25.0/check-host.sh
+    curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.25.1/check-host.sh
     bash check-host.sh
     ```
 
@@ -73,10 +73,10 @@ What changes:
 1. Before you go back, change two lines in `.env`:
     - `SESSION_SECRET`: a new value. 0.25 does not know who signed out on 0.26, so with the old one those sessions count again. Everyone has to sign in once more.
     - `WEB_USER=10001:10001`: without this line 0.25 runs its web service as root.
-2. Put back 0.25.0's `docker-compose.yml` (and `P9M_VERSION=0.25.0`, if `.env` sets it):
+2. Put back 0.25.1's `docker-compose.yml` (and `P9M_VERSION=0.25.1`, if `.env` sets it):
 
     ```bash
-    curl -fsSL -o docker-compose.yml https://raw.githubusercontent.com/csakaszamok/p9m/v0.25.0/docker-compose.yml
+    curl -fsSL -o docker-compose.yml https://raw.githubusercontent.com/csakaszamok/p9m/v0.25.1/docker-compose.yml
     docker compose up -d --remove-orphans
     ```
 
