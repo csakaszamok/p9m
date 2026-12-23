@@ -1,4 +1,4 @@
-import { composeStart, startUnderWay } from '../compose'
+import { composeStart, composeStop, startUnderWay } from '../compose'
 import { containerRunState, getSandboxState } from '../docker'
 import { envoyBeforeStart } from '../egress/beforeStart'
 import { holdOf, resumingOf } from '../hold'
@@ -7,6 +7,7 @@ import { markAsleep } from '../lockWrite'
 import { isRemoving } from '../removing'
 import { sandboxDir, sandboxParent } from '../sandboxPaths'
 import { changing, markWoken } from './busy'
+import { notMadeAgain } from './notMadeAgain'
 import { takeDownNow } from './takeDown'
 
 /** What the web's timers ask for, where the look and the act must be one. */
@@ -35,7 +36,9 @@ export async function enforceLockOnce(name: string): Promise<{ enforced: boolean
     console.log(`[lock] ${name} is locked and asleep: nothing starts it until it is unlocked`)
   }
   if (!state) return { enforced: false }
-  await takeDownNow(name)
+  // One that could not be made again after an unlock is only stopped: were it started, it is stopped again at the next look
+  if (notMadeAgain(name)) { if (running) await composeStop(`${sandboxParent(name)}/${name}/docker-compose.yml`) }
+  else await takeDownNow(name)
   return { enforced: lock.asleep === true && running }
 }
 

@@ -9,10 +9,11 @@ import { isEmpty, isObj, PROJECT, Refused, SERVICE, type Labels, type Obj } from
 
 // Each is read by whoever finds its sandbox refused: a plain sentence, with why
 export const LABEL_RULE = "a sandbox has only the Traefik and Sablier labels of the runtimes Purgatorium ships, or it could take another address than its own"
-export const OWN_HOST_RULE = "this sandbox's addresses would take one of Purgatorium's own"
+const COPY = 'copy it to a new sandbox with another name (clone-sandbox.mjs pack, then unpack: docs, Copy a sandbox), its data is still there; then delete it'
+export const OWN_HOST_RULE = `this sandbox's addresses would take one of Purgatorium's own: ${COPY}`
 export const JOIN_RULE = 'of a sandbox only frps and socat are on traefik-net, where other sandboxes are'
 export const ALIAS_RULE = "on traefik-net a sandbox has only its own names, or it could stand in for one of Purgatorium's services"
-export const STACK_NAME_RULE = "this sandbox has the name of one of Purgatorium's own services on traefik-net: delete it and make it under another name"
+export const STACK_NAME_RULE = `this sandbox has the name of one of Purgatorium's own services on traefik-net: ${COPY}`
 
 /**
  * The names by which Purgatorium's web, Traefik and the sandboxes find its services, beside <stack>-<service>-1: the

@@ -15,7 +15,7 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 - **A sandbox is known by its name only (`SANDBOX_PREFIX`), not by a folder.** A folder in `opt/sandboxes` made `docker-filter` take any compose project of that name that was down for a sandbox, and let `p9m-executor` read and delete its volumes. `SANDBOX_PREFIX` can now be set in `.env`; with sandboxes made under another prefix `p9m-executor` does not start, and names them ([Upgrading](docs/upgrading.md#to-0260-the-login-service)).
 
-- **A sandbox cannot answer in place of Purgatorium.** `docker-filter` lets a sandbox's containers have only the shipped runtimes' Traefik and Sablier labels, for the sandbox's own addresses, and on `traefik-net` only their own names. Until now whoever took over `p9m-executor` could have a container stand in for the web's address and see the sign-ins, or for the registry cache and change the images sandboxes pull. A sandbox can no longer be named `internal`, `registry-cache` or `registry-cache-ghcr` ([Upgrading](docs/upgrading.md#to-0260-the-login-service)).
+- **A sandbox cannot answer in place of Purgatorium.** `docker-filter` lets a sandbox's containers have only the shipped runtimes' Traefik and Sablier labels, for the sandbox's own addresses, and on `traefik-net` only their own names. Until now whoever took over `p9m-executor` could have a container stand in for the web's address and see the sign-ins, or for the registry cache and change the images sandboxes pull. A sandbox can no longer be named `internal`, `registry-cache` or `registry-cache-ghcr`; one that is keeps running, is no longer put into deep sleep, and is to be copied under another name ([Upgrading](docs/upgrading.md#to-0260-the-login-service)).
 
 ### Changed
 

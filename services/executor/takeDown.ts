@@ -9,6 +9,7 @@ import { markAsleepNow } from '../lockWrite'
 import { nudgeTraefik, removeProjectContainers } from '../project'
 import { sandboxParent } from '../sandboxPaths'
 import { keepLastPrune } from '../sleepPrune'
+import { assertMadeAgain, notMadeAgain } from './notMadeAgain'
 
 /** Deep sleep: a sandbox's containers go, its data stays. */
 
@@ -29,6 +30,7 @@ async function takeDown(name: string): Promise<void> {
 
 /** Deep sleep on request (the "Deep sleep" button): right away, also for a running sandbox. */
 export async function deepSleepNow(name: string): Promise<void> {
+  assertMadeAgain(name)
   resumeDone(name)
   await takeDownNow(name)
   markAsleepNow(name) // a locked one: nothing starts it from here on
@@ -37,6 +39,7 @@ export async function deepSleepNow(name: string): Promise<void> {
 
 /** The same, also for a held sandbox: without its containers nothing can start it (a restore). */
 export async function takeDownNow(name: string): Promise<void> {
+  assertMadeAgain(name)
   // Its containers go: keep when it last ran (now, if it was running)
   const state = await getSandboxState(name).catch(() => null)
   if (state) rememberLastRunning(`${sandboxParent(name)}/${name}`, state.status === 'running' ? new Date().toISOString() : state.finishedAt)
@@ -47,6 +50,8 @@ export async function takeDownNow(name: string): Promise<void> {
 export async function deepSleepIfDue(name: string, now = new Date()): Promise<void> {
   // Stopped for a backup or a restore, which starts it again
   if (holdOf(name)) return
+  // Never to be made again: it stays asleep on the containers it has
+  if (notMadeAgain(name)) return
   // Sablier may have started it since the scan
   const state = await getSandboxState(name)
   if (!state || !isDeepSleepDue(state, now)) return
