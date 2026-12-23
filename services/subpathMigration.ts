@@ -49,8 +49,6 @@ import { madeBefore, oldOverlays, withSubpaths, type Form } from './subpathForm'
  */
 
 const COMPOSE = 'docker-compose.yml'
-/** The file as 0.25 had it, for the way back (docs/upgrading.md) */
-export const BEFORE_FILE = 'docker-compose.yml.before-0.26'
 const messageOf = (err: unknown) => err instanceof Error ? err.message : String(err)
 /** For the log, which only the admin reads: with the names of others' sandboxes */
 const forLog = (err: unknown): string => (err as { log?: string } | null)?.log ?? messageOf(err)
@@ -284,8 +282,6 @@ async function replace(name: string, dir: string, { before, next: planned, oldIm
   const write = (text: string) => { writeSandboxFileAtomic(dir, COMPOSE, text, 0o644); forgetGateways() }
   const noted = readMoving()[name]
   try {
-    // Every time it comes from 0.25: after a way back its settings may be others
-    if (hostPathsIn(before).size && !before.includes('p9m_files')) writeSandboxFileAtomic(dir, BEFORE_FILE, before, 0o644)
     // On the disk before its containers go: whoever comes after a power cut finds the new file and what it was
     if (want !== 'none') noteMoving(name, want)
     if (!system) { await noteInNewForm(name, dir, round, form); write(next) }

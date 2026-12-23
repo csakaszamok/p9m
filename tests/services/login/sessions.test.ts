@@ -14,9 +14,8 @@ const DAY = 86_400_000
 let env: NodeJS.ProcessEnv
 const file = () => path.join(env.LOGIN_DATA_DIR!, 'sessions.json')
 const stored = () => JSON.parse(fs.readFileSync(file(), 'utf8'))
-/** The same session as 0.25 renews it: without its id */
+/** The same session as 0.25 makes it: without its id */
 const from025 = (value: string) => { const s = signedSession(value, T, env)!; return signValue({ sub: s.sub, role: s.role, exp: s.exp, seen: S }, env) }
-const oldIdOf = (value: string) => signedSession(from025(value), T, env)!.id
 const isVoid = (value: string, now = T) => sessionIsVoid(signedSession(value, now, env)!, env)
 
 beforeEach(() => {
@@ -59,7 +58,7 @@ describe('signing out', () => {
     const mine = createSession('Ann@x.test', 'user', T, env), other = createSession('Ann@x.test', 'user', T, env)
     expect(voidSession(mine, T, env)).toBe('Ann@x.test')
     expect([isVoid(mine), isVoid(other)]).toEqual([true, false])
-    expect(stored()).toEqual({ before: 0, voided: { [signedSession(mine, T, env)!.id]: S + SESSION_MAX_AGE, [oldIdOf(mine)]: S + SESSION_MAX_AGE }, signedOut: { 'ann@x.test': T } })
+    expect(stored()).toEqual({ before: 0, voided: { [signedSession(mine, T, env)!.id]: S + SESSION_MAX_AGE }, signedOut: { 'ann@x.test': T } })
     if (process.platform !== 'win32') expect(fs.statSync(file()).mode & 0o777).toBe(0o600)
     expect(fs.readdirSync(env.LOGIN_DATA_DIR!)).toEqual(['sessions.json'])
   })
@@ -75,19 +74,19 @@ describe('signing out', () => {
     expect(fs.readFileSync(file(), 'utf8')).toBe(before)
   })
 
-  it('stays so on 0.25 and back: the text that version renewed, without an id, is void too', () => {
-    const v = createSession('ann@x.test', 'user', T, env)
+  it('one that 0.25 made, without an id, is ended too', () => {
+    const v = from025(createSession('ann@x.test', 'user', T, env))
     voidSession(v, T, env)
-    expect(isVoid(from025(v))).toBe(true)
+    expect(isVoid(v)).toBe(true)
   })
 
   it('is kept 30 days past what it ends, then dropped', () => {
     const out = (sub: string, at: number) => voidSession(createSession(sub, 'user', at, env), at, env)
     out('ann@x.test', T)
     out('bob@x.test', T + 37 * DAY - 1000)
-    expect(Object.keys(stored().voided)).toHaveLength(4)
+    expect(Object.keys(stored().voided)).toHaveLength(2)
     out('cat@x.test', T + 37 * DAY + 1)
-    expect(Object.keys(stored().voided)).toHaveLength(4)
+    expect(Object.keys(stored().voided)).toHaveLength(2)
     expect(Object.keys(stored().signedOut)).toEqual(['bob@x.test', 'cat@x.test'])
   })
 
@@ -145,7 +144,7 @@ describe('sign everyone out', () => {
     expect(voidAll(T, env)).toBe(T)
     expect(voidAll(T - 5000, env)).toBe(T)
     expect(stored()).toMatchObject({ before: T, signedOut: { 'ann@x.test': T } })
-    expect(Object.keys(stored().voided)).toHaveLength(2)
+    expect(Object.keys(stored().voided)).toHaveLength(1)
   })
 })
 

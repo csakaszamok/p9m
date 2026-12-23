@@ -12,8 +12,8 @@
 #     disk is gone;
 #   - the one with a service of its own runs on, that container too, and says which rule keeps it;
 #   - another start of p9m-executor touches none.
-# Two sysbox-vm sandboxes too, one that runs and one in deep sleep, whose system folders (a file and a package more, files
-# and a folder of the image deleted, capabilities) go into volumes; p9m-executor is killed a third time during that copy.
+# Three sysbox-vm sandboxes too, one that runs and two in deep sleep (one of them is deleted right after its move), whose
+# system folders (a file and a package more, files and a folder of the image deleted, capabilities) go into volumes; p9m-executor is killed a third time during that copy.
 # And the sign-in's data: a token, an SSH key and a browser session of 0.25.1 work afterwards; with a damaged list the
 # upgrade does not start, says which, and changes neither.
 # It prints how long each running one was away, from its container's end to its app's next answer.
@@ -48,7 +48,7 @@ OLD_TAG="${OLD_TAG:-v0.25.1}"
 [ -f .env ] && [ -f docker-compose.yml ] || { echo "run this from the root of the checkout the stack runs from"; exit 1; }
 web_id=$(docker compose ps -q p9m)
 [ -n "$web_id" ] || { echo "no p9m container: start the stack first"; exit 1; }
-# As tests/rollback.sh: the two images told apart by their id, the one under test kept under a tag of its own
+# The two images told apart by their id, the one under test kept under a tag of its own
 image=$(docker inspect --format '{{.Config.Image}}' "$web_id")
 new_id=$(docker inspect --format '{{.Image}}' "$web_id")
 RELEASED="ghcr.io/csakaszamok/p9m:${OLD_TAG#v}"
@@ -453,9 +453,15 @@ echo ""
 echo "Seconds each running sandbox was away, from its container's end to its app's next answer:"
 for n in "$PLAIN" "$MOUNTED" "$LAST"; do
   s=$(away "$n"); [ -n "$s" ] || fail "no time for $FULL$n: $(grep -c . "$work/events") events, last probe '$(tail -1 "$work/probe$n")'"
-  what='starter'; [ "$n" != "$MOUNTED" ] || what='starter with a host folder'
+  what='sysbox, starter'; [ "$n" != "$MOUNTED" ] || what='sysbox, starter with a host folder'
   [ "$n" != "$PLAIN" ] || what="$what; p9m-executor was killed inside it, its restart included"
   echo "  $FULL$n: $s s ($what)"
 done
+# It has no app to ask: until its container starts for the last time, before its system is up
+s=$(awk -v name="$FULL$VM" '$3 == name { if ($2 == "die" && !t) t = $1 / 1e9; if ($2 == "start" && t) up = $1 / 1e9 } END { if (up) printf "%.0f", up - t }' "$work/events")
+[ -n "$s" ] || fail "no time for $FULL$VM: $(grep -c "$FULL$VM" "$work/events") events of it"
+log=$(docker compose logs --no-color --no-log-prefix p9m-executor 2>/dev/null)
+echo "  $FULL$VM: $s s until its container ran again (sysbox-vm; p9m-executor was killed during the copy, so it was made twice, that restart included)"
+sed -n "s/.*$FULL$VM: \(its system folders, .*\), are copied.*/    \1/p" <<<"$log" | tail -1
 echo ""
 echo -e "${GREEN}The upgrade from $OLD_TAG with sandboxes of every state: passed${RESET}"

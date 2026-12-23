@@ -33,9 +33,9 @@ function copyOpen(from: number, tmp: string, s: fs.Stats): void {
 }
 
 /**
- * Copies each of MOVED_FILES from data/ into the executor's folder when the copy is missing, or the original is newer
- * (an older Purgatorium, after a rollback, wrote it meanwhile). The originals are never written or deleted: a rollback
- * finds them as they were. Each copy is whole or not there (written aside, then renamed), with the original's time.
+ * Copies each of MOVED_FILES from data/ into the executor's folder when the copy is missing. One that is there stays:
+ * only the web could have written the original since. The originals are never written or deleted. Each copy is whole or
+ * not there (written aside, then renamed), with the original's time.
  * data/ is the web's to write, and this runs as root: only a plain file there is copied, read through the one descriptor
  * that was looked at (a link into the executor's log would else land where the web can read it).
  * The folder is 0750 with the web's group: the web reads the backup lists and figures there without root;
@@ -72,10 +72,7 @@ export function moveExecutorData(o: { from?: string; to?: string; log?: (s: stri
       // Purgatorium never made these so: left out, and the start goes on, or the web could keep the executor from it
       if (!s.isFile()) { refused.push(`${f} (not a plain file)`); continue }
       if (s.size > MAX_BYTES) { refused.push(`${f} (${s.size} bytes)`); continue }
-      let d: fs.Stats | null = null
-      try { d = fs.statSync(dst) } catch { /* not copied yet */ }
-      // A copied time can come out up to a millisecond short (utimes takes seconds as a float)
-      if (d && d.mtimeMs >= s.mtimeMs - 1) continue
+      if (fs.existsSync(dst)) continue
       fs.rmSync(tmp, { force: true })
       copyOpen(fd, tmp, s)
       fs.renameSync(tmp, dst)
@@ -86,7 +83,7 @@ export function moveExecutorData(o: { from?: string; to?: string; log?: (s: stri
     } finally { fs.closeSync(fd) }
   }
   if (refused.length) log(`[executor] not copied from ${from}: ${refused.join(', ')}: Purgatorium writes a plain file there. If you put a link there yourself, put the file in its place, then docker compose up -d`)
-  if (copied.length) log(`[executor] copied into ${to}: ${copied.join(', ')} (the originals in ${from} stay, for a rollback)`)
+  if (copied.length) log(`[executor] copied into ${to}: ${copied.join(', ')} (the originals in ${from} stay)`)
   if (unreadable.length) throw new Error(`data/ has files of the executor's that could not be copied: ${unreadable.join(', ')}`)
   return { copied }
 }

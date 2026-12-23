@@ -91,7 +91,7 @@ export function judgeData(o: { data?: string; executor?: string; version?: strin
     try { recorded = (JSON.parse(fs.readFileSync(recordIn(executor), 'utf8')) as { version?: unknown } | null)?.version } catch { /* damaged */ }
     // Data that has a record is from 0.26 or later: a file that broke does not stop a server that works
     if (!minorOf(recorded)) {
-      warn(`WARNING: ${recordIn(executor)} cannot be read, so it is not known which version this data is from; Purgatorium goes on, and writes the file anew. If that version is more than one minor version older, stop here: ${RULE}`)
+      warn(`WARNING: ${recordIn(executor)} cannot be read, so it is not known which version this data is from; Purgatorium goes on, and writes the file anew. If that version is more than one minor version older than this one, or newer, stop here: ${RULE}, and there is no way back`)
       return goesOn
     }
     from = recorded as string

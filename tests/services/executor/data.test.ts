@@ -50,15 +50,15 @@ describe("the executor's data", () => {
     expect(moveExecutorData({ from, to, log: quiet }).copied).toEqual([])
   })
 
-  it('an original written after its copy (a rollback ran meanwhile): that one again', () => {
+  it('an original written after its copy: only the web can do that, and it is not taken', () => {
     const { from, to } = data()
     moveExecutorData({ from, to, log: quiet })
     const f = path.join(from, 'disk-usage.json')
-    fs.writeFileSync(f, '{"rolled":"back"}')
+    fs.writeFileSync(f, '{"of":"the web"}')
     const later = new Date(Date.now() + 60_000)
     fs.utimesSync(f, later, later)
-    expect(moveExecutorData({ from, to, log: quiet }).copied).toEqual(['disk-usage.json'])
-    expect(fs.readFileSync(path.join(to, 'disk-usage.json'), 'utf8')).toBe('{"rolled":"back"}')
+    expect(moveExecutorData({ from, to, log: quiet }).copied).toEqual([])
+    expect(fs.readFileSync(path.join(to, 'disk-usage.json'), 'utf8')).not.toContain('the web')
   })
 
   it('a missing original is skipped; the copy the executor wrote since is never overwritten by an older one', () => {

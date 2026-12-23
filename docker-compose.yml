@@ -357,7 +357,7 @@ services:
   # and written to its own audit log (data/executor/audit), which the web reads into its own. No network, no secret
   # of the web's (services/executor/main.ts; docs/security.md: The executor).
   # One-shot, before p9m-executor: copies the executor's five files from data/ (read-only here) into data/executor at
-  # the first start of 0.24.0, and again when an older version wrote them after a rollback (services/executor/data.ts).
+  # the first start of 0.24.0 or later (services/executor/data.ts).
   # The executor never mounts data/, which holds the web's secrets
   p9m-executor-data:
     image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.25.1}

@@ -74,7 +74,8 @@ docker compose logs p9m-login-data
 - **`this is Docker Engine ...`:** Docker is too old. Nothing was moved: update Docker ([its own steps](https://docs.docker.com/engine/install/)), then `docker compose up -d`. If you cannot update now, put back the `docker-compose.yml` of the newest 0.25 (and `P9M_VERSION`, if `.env` set it), then `docker compose up -d --remove-orphans`.
 - **`Docker does not answer`:** `docker compose logs docker-filter` and Docker's own log say why. Then `docker compose up -d` again.
 - **A `WEB_USER=0:0` line, or the old `docker-compose.yml` with the new version:** the first command says so. Do steps 1 and 5.
-- **`TOKEN is not possible any more`:** `p9m` does not start, because an override file of yours sets `TOKEN` on it. That gate is gone; signing in and access tokens protect Purgatorium. Remove the line. The lists of tokens and SSH keys have moved by then, which does no harm.
+- **`TOKEN is not possible any more`:** `p9m` does not start, because an override file of yours sets `TOKEN` on it. That gate is gone; signing in and access tokens protect Purgatorium. Remove the line. The lists of tokens and SSH keys have moved by then, which does no harm: mend it and go on, do not go back to 0.25.
+- **`FATAL: refusing to start` from `p9m-login`:** a setting for signing in: an example `ADMIN_TOKEN`, `ADMIN_PASSWORD` or `SESSION_SECRET` with an `https://` `PUBLIC_URL`, or OIDC open to anyone. The line above it names it. Here too the lists have moved by then: mend `.env`, then `docker compose up -d`, and do not go back to 0.25.
 - **`SANDBOX_PREFIX is ...`, or `cannot begin a sandbox's name`:** the first command names the sandboxes. Do step 1; with sandboxes of two prefixes see [`SANDBOX_PREFIX`](#sandbox_prefix).
 - **`Cannot find module` (`ERR_MODULE_NOT_FOUND`):** the new `docker-compose.yml` with an older version in `P9M_VERSION`, such as `0.25`. Do step 1.
 - **A list that cannot be read:** the second command names the file.
@@ -173,7 +174,8 @@ The containers of 0.25 mount files by their path on the host, which `docker-filt
 - **What goes with the old containers:** what was changed outside a sandbox's volumes, as at every deep sleep or new image. On sysbox, Kata and qemu only `/opt`, `/root`, `/home`, `/srv` and Docker's data are volumes: packages installed with `apt` and changes in `/etc`, `/usr` and `/var` are lost. Before you upgrade, note them or put them into a script in `/root`. A sysbox-vm sandbox keeps them.
 - **A `sysbox-vm` sandbox is away longer:** what it changed in `/etc`, `/usr`, `/var` and `/opt` is copied into a volume while it is stopped, then compared, and only then are the old containers removed ([how](sysbox-vm-system-folders.md#the-move-of-a-sandbox-made-by-0237-to-025)). That takes as long as reading those files three times and writing them once; the log says how much it is. **It needs twice that much free on the disk**, and the image the sandbox was made from (pulled if it is not there). Without either the sandbox runs on as it is, and says why; restart it once that is put right.
 - **Power cut, or `p9m-executor` stopped half way:** it goes on at its next start, and a sandbox that ran runs again.
-- The compose file as 0.25 had it stays beside the new one, as `docker-compose.yml.before-0.26`.
+- **A `sysbox-vm` sandbox that was not moved** takes no backup back in place: that is refused before anything of it is saved or stopped. Move it first (**Restart** it), or restore the backup as a new sandbox.
+- **Do not put an older `docker-compose.yml` of a sandbox back.** It names the folders of before the move, which may be older than what the sandbox wrote since.
 
 **A copy of an install, started on the same Docker while the original runs,** has sandboxes of the same names, so making them anew would take the original's containers away. `p9m-executor` sees that, migrates nothing, makes no backup (it would stop the original's sandboxes) and says so in its log and at those sandboxes. If the copy takes the original's place, stop the original (`docker compose -p <its project> stop`), then run `docker compose restart p9m-executor` in the copy. To run both, move the copied sandboxes out of the copy's `opt/sandboxes` and give it a `SANDBOX_PREFIX` of its own. Do not use those sandboxes from the copy meanwhile: Start, Stop and Delete there act on the original's containers. This is seen only of a copy with a compose project of its own: in a folder of the same name (or with the same `COMPOSE_PROJECT_NAME`) the copy's `docker compose up` replaces the original's own containers, so give its folder another name first.
 
@@ -196,6 +198,19 @@ A folder with a disk mounted somewhere below it (`/srv/media`, with a disk at `/
 The folders of `HOST_MOUNT_ROOTS` are mounted once for all sandboxes that use them. If you rename one on the host and make a new folder of the old name, sandboxes see the new one only after the last of them that uses it has stopped.
 
 The same goes for `opt/sandboxes`: mount a disk at it, not below it. One mounted below it later is not noticed until `p9m-executor` restarts, and until then a backup can leave out the files on it.
+
+**A disk with Purgatorium's folder, or with a folder of `HOST_MOUNT_ROOTS`, must be mounted before Docker starts.** Docker looks a sandbox's files up at every start, tries once, and leaves the sandbox stopped if they are not there. With the disk in `/etc/fstab`, let Docker wait for it: `sudo systemctl edit docker`, then these two lines with your own path, and `sudo systemctl daemon-reload`:
+
+```ini
+[Unit]
+RequiresMountsFor=/srv/p9m
+```
+
+If it came up after Docker all the same: mount it, then `docker compose restart docker-filter p9m p9m-executor`, which starts the sandboxes that ran.
+
+**A sandbox that says `a file of the sandbox was replaced by a link`** (or that one is missing) was refused by Docker, and a visit does not start it again. Put the file or folder back, for example from a backup, then press **Start**. If you did not put the link there yourself, somebody who can write in `opt/sandboxes` did: look into that first.
+
+**Never run `docker volume prune -a`** (or `docker system prune -a --volumes`) on a server with sandboxes: it deletes the data of those in deep sleep ([why](sysbox-vm-system-folders.md#where-the-files-are)).
 
 #### Containers of your own on Purgatorium's Sablier
 

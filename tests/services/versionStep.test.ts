@@ -189,7 +189,7 @@ describe('the data here, at a start', () => {
     from25(); fs.writeFileSync(record(), text)
     expect(refusal('0.29.0')).toBeNull()
     expect(warned).toHaveLength(1)
-    expect(warned[0]).toMatch(/WARNING.*version\.json.*one minor version at a time/)
+    expect(warned[0]).toMatch(/WARNING.*version\.json.*older than this one, or newer, stop here.*one minor version at a time/)
   })
 
   it('a version that is none (dev) runs on any data with a record, says so, and records nothing', () => {

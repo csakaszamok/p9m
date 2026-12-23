@@ -98,7 +98,7 @@ vi.mock('../../services/executor/events', () => ({ announceStarted: vi.fn((name:
 vi.mock('../../services/project', async orig => ({ ...(await orig<object>()), listProjectVolumes: async () => [], removeProjectContainers: async (n: string) => { made.delete(n) } }))
 vi.mock('../../services/quota', () => ({ reserveWake: async () => ({ ok: true, release: () => {} }) }))
 
-const { BEFORE_FILE, leaveOldFolder, migrateSubpaths, moveSandbox, NotMovedError } = await import('../../services/subpathMigration')
+const { leaveOldFolder, migrateSubpaths, moveSandbox, NotMovedError } = await import('../../services/subpathMigration')
 const { sandboxOps } = await import('../../services/executor/sandboxOps')
 const { listSandboxes } = await import('../../services/executor/list')
 const { applyLimits, setDiskLimit, setMounts, updateSleepSettings } = await import('../../services/executor/settings')
@@ -150,14 +150,10 @@ describe('the round at the start', () => {
     expect(await migrateSubpaths()).toEqual({ moved: [], failed: [], held: [] })
     expect(host.steps).toEqual([])
   })
-  it('the file as 0.25 had it is kept beside it, for the way back', async () => {
-    sandbox('p9m-a', 'running'); const old = text('p9m-a')
+  it('leaves no copy of the older file: there is no way back', async () => {
+    sandbox('p9m-a', 'running')
     await migrateSubpaths()
-    expect(fs.readFileSync(`${dirOf('p9m-a')}/${BEFORE_FILE}`, 'utf8')).toBe(old)
-    // Back on 0.25 its settings changed: the next upgrade keeps that one
-    const later = old.replace('30m', '45m'); sandbox('p9m-a', 'running', later)
-    await migrateSubpaths()
-    expect(fs.readFileSync(`${dirOf('p9m-a')}/${BEFORE_FILE}`, 'utf8')).toBe(later)
+    expect(fs.readdirSync(dirOf('p9m-a')).filter(f => f.startsWith('docker-compose.yml'))).toEqual(['docker-compose.yml'])
   })
   it('image and mounts change in one restart; the new image does not start: once more on the old', async () => {
     const old = (n: string) => compose025('sysbox', n).replace(/foxglove:[\d.]+-/, 'foxglove:0.14.0-')
