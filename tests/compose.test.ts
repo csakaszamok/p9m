@@ -55,6 +55,15 @@ describe('docker-compose.yml', () => {
     const others = Object.entries(compose.services).filter(([, s]) => 'BACKUP_PASSWORD' in (s.environment ?? {})).map(([name]) => name)
     expect(others).toEqual(['p9m-executor'])
   })
+  // The registry makes a random one for its running uploads at each start when it is given none
+  it('gives no service a secret that is the same on every server', () => {
+    expect(compose.services.registry.environment).not.toHaveProperty('REGISTRY_HTTP_SECRET')
+    const secrets = Object.entries(compose.services).flatMap(([s, d]) =>
+      Object.entries(d.environment ?? {}).filter(([k]) => /(SECRET|PASSWORD|TOKEN|_KEY)$/.test(k)).map(([k, v]) => ({ of: `${s} ${k}`, v: String(v) })))
+    expect(secrets.length).toBeGreaterThan(5)
+    // Empty, the path of a key file, or from .env: `${X}`, `${X:-}`, `${X:?why}`
+    expect(secrets.filter(({ v }) => v !== '' && !v.startsWith('/') && !/^\$\{[A-Z0-9_]+(:-|:?\?[^}]*)?\}$/.test(v)).map(x => x.of)).toEqual([])
+  })
   // An older docker-compose.yml without them gets the same defaults: services/audit reads them so
   it('passes the audit log settings to Purgatorium and its executor (its own log; forwarding is the web\'s), and to no other service', () => {
     const env = compose.services.p9m.environment ?? {}
