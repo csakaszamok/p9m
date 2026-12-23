@@ -1,0 +1,330 @@
+#!/usr/bin/env bash
+# Integration test: the upgrade from 0.25.1 with sandboxes of every state. This release makes each anew once, since
+# docker-filter takes no path of the host any more (services/subpathMigration.ts, docs/upgrading.md).
+# Made by the released 0.25.1, with its docker-compose.yml: three that run (one with a host folder), one that runs and
+# cannot be made anew (a disk below its host folder), one stopped by hand, one that fell asleep when idle, one in deep
+# sleep. Each has an app that answers and data in its volumes. Then this checkout's files, and p9m-executor is killed
+# twice: once inside a sandbox (its containers gone, the new ones not up), once between two. Started again it goes on:
+#   - each is as it was: running, asleep or without containers; its data, SSH host key, Docker keys, settings and its
+#     app's address. No container of one has a path of the host;
+#   - the one that cannot be made anew was not touched, not even restarted; it says why, and a restart moves it once the
+#     disk is gone;
+#   - another start of p9m-executor touches none.
+# It prints how long each running one was away, from its container's end to its app's next answer.
+# The stack is put back at the end, with this checkout's compose files, also when a check fails.
+#
+# Run it from the root of the checkout the stack runs from (its .env names the compose files, COMPOSE_FILE). It mounts a
+# tmpfs below a folder it makes (sudo).
+# Usage: P9M_TOKEN=... bash tests/subpath-upgrade.sh
+# Env vars (optional): P9M_API (http://localhost:8081), HOST_DOMAIN (lvh.me), TRAEFIK_URL (http://localhost),
+#   OLD_TAG (v0.25.1: the release it comes from)
+
+set -euo pipefail
+
+RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; RESET='\033[0m'
+pass() { echo -e "${GREEN}PASS${RESET}: $*"; }
+info() { echo -e "${YELLOW}----${RESET} $*"; }
+fail() {
+  echo -e "${RED}FAIL${RESET}: $*"
+  docker compose ps -a 2>&1 | cut -c1-200 || true
+  docker ps -a --filter "name=$FULL" --format '{{.Names}} {{.Status}}' || true
+  echo "moving.json: $(moving)"
+  docker compose logs --no-color --tail 60 p9m p9m-login p9m-login-data p9m-executor docker-filter 2>&1 | tail -200 || true
+  exit 1
+}
+
+P9M_API="${P9M_API:-http://localhost:8081}"
+HOST_DOMAIN="${HOST_DOMAIN:-lvh.me}"
+TRAEFIK_URL="${TRAEFIK_URL:-http://localhost}"
+OLD_TAG="${OLD_TAG:-v0.25.1}"
+: "${P9M_TOKEN:?set P9M_TOKEN to the ADMIN_TOKEN of the stack}"
+[ -f .env ] && [ -f docker-compose.yml ] || { echo "run this from the root of the checkout the stack runs from"; exit 1; }
+web_id=$(docker compose ps -q p9m)
+[ -n "$web_id" ] || { echo "no p9m container: start the stack first"; exit 1; }
+# As tests/rollback.sh: the two images told apart by their id, the one under test kept under a tag of its own
+image=$(docker inspect --format '{{.Config.Image}}' "$web_id")
+new_id=$(docker inspect --format '{{.Image}}' "$web_id")
+RELEASED="ghcr.io/csakaszamok/p9m:${OLD_TAG#v}"
+KEEP_NEW=ghcr.io/csakaszamok/p9m:upgrade-new
+KEEP_OLD=ghcr.io/csakaszamok/p9m:upgrade-old
+NAME="su$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+FULL="p9m-$NAME"
+# In the order the round takes them: those that run first, each group by name
+PLAIN=1 MOUNTED=2 LAST=3 STUCK=4 STOPPED=5 ASLEEP=6 DEEP=7
+RUNNING="$PLAIN $MOUNTED $LAST $STUCK" ALL="$PLAIN $MOUNTED $LAST $STUCK $STOPPED $ASLEEP $DEEP"
+work=$(mktemp -d); hosts=$(mktemp -d); chmod 755 "$hosts"
+cp .env "$work/env"
+# In the checkout's root: the old file's relative paths (./data, ./opt/sandboxes) are the stack's own
+OLD=.upgrade-compose.yml
+overrides=()
+for f in tests/compose/hostname-not-id.yml tests/compose/loopback-443.yml; do
+  [[ ":$(sed -n 's/^COMPOSE_FILE=//p' .env):" == *":$f:"* ]] && overrides+=(-f "$f")
+done
+old() { P9M_VERSION="${KEEP_OLD##*:}" docker compose -f "$OLD" "${overrides[@]}" "$@"; }
+# Lists of an older release in data/: the upgrade would move them, and the cleanup delete them
+for f in access-tokens.json ssh-keys.json access-tokens.json.moved ssh-keys.json.moved; do ! sudo test -e "data/$f" || { echo "data/$f is there: move it away first"; exit 1; }; done
+KEPT=.upgrade-login
+! sudo test -e "$KEPT" || { echo "$KEPT is there, left by a run that was killed: it is data/login"; exit 1; }
+
+wait_api() { for _ in $(seq 1 90); do curl -sf -m 5 -o /dev/null -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes" && return 0; sleep 2; done; return 1; }
+watchers=()
+disk_off() { ! mountpoint -q "$hosts/media/disk1" || sudo umount -l "$hosts/media/disk1"; }
+kept_back() {
+  sudo test -e "$KEPT" || return 0
+  docker compose rm -sf p9m p9m-login p9m-login-data >/dev/null 2>&1
+  sudo sh -c "rm -rf data/login data/access-tokens.json data/ssh-keys.json data/access-tokens.json.moved data/ssh-keys.json.moved && mv '$KEPT' data/login"
+}
+cleanup() {
+  local r=$? n
+  set +e
+  [ "${#watchers[@]}" = 0 ] || kill "${watchers[@]}" 2>/dev/null
+  info "putting the stack back with this checkout's compose files, and archiving the sandboxes"
+  if docker image inspect "$KEEP_NEW" >/dev/null 2>&1; then docker tag "$KEEP_NEW" "$image" || r=1; fi
+  kept_back || r=1
+  # The sandboxes go first, while the root of their host folders is still named
+  docker compose up -d --wait --remove-orphans >/dev/null 2>&1 || docker compose up -d --wait --remove-orphans || r=1
+  wait_api || r=1
+  for n in $ALL; do curl -s -m 600 -o /dev/null -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$FULL$n"; done
+  cp "$work/env" .env
+  docker compose up -d --wait --remove-orphans >/dev/null 2>&1 || r=1
+  wait_api || r=1
+  rm -f "$OLD"
+  docker rmi "$KEEP_OLD" "$KEEP_NEW" >/dev/null 2>&1
+  disk_off
+  # Never what is still mounted
+  mountpoint -q "$hosts/media/disk1" || sudo rm -rf "$hosts"
+  rm -rf "$work"
+  exit "$r"
+}
+
+# ── One sandbox, by its number ───────────────────────────────────────────────
+# api <status> <METHOD> <path> [curl args]: the call answers that; its body is in $work/body
+api() {
+  local want=$1 code; shift
+  code=$(curl -s -m 600 -o "$work/body" -w '%{http_code}' -X "$1" -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' "$P9M_API$2" "${@:3}" || true)
+  [ "$code" = "$want" ] || fail "$1 $2: $code instead of $want: $(head -c 600 "$work/body")"
+}
+status() { curl -s -m 30 -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$FULL$1" | jq -r '.status // empty' 2>/dev/null || true; }
+wait_status() { # wait_status <number> <status> <seconds>
+  local t; t=$(date +%s)
+  until [ "$(status "$1")" = "$2" ]; do [ $(( $(date +%s) - t )) -lt "$3" ] || fail "$FULL$1 is not $2 after $3 s but '$(status "$1")'"; sleep 3; done
+}
+app() { curl -s -m 10 -H "Host: $NAME$1-inner-http-echo-port5678.$HOST_DOMAIN" "$TRAEFIK_URL/" 2>/dev/null | head -c 5 | tr -d '\0\n' || true; }
+wait_app() { # wait_app <number> <seconds>
+  local t; t=$(date +%s)
+  until [ "$(app "$1")" = hello ]; do [ $(( $(date +%s) - t )) -lt "$2" ] || fail "the app of $FULL$1 does not answer after $2 s: '$(app "$1")'"; sleep 2; done
+}
+machine() { docker inspect --format '{{.Id}} {{.State.StartedAt}}' "$FULL$1" 2>/dev/null || echo none; }
+containers() { docker ps -aq --filter "label=com.docker.compose.project=$FULL$1"; }
+binds() { local ids; ids=$(containers "$1"); [ -z "$ids" ] || docker inspect --format '{{$n := .Name}}{{range .Mounts}}{{if eq .Type "bind"}}{{$n}}:{{.Source}} {{end}}{{end}}' $ids | tr -d '\n'; }
+sessions() {
+  docker compose exec -T p9m node -e 'fetch("http://sablier:10000/metrics").then(r=>r.text()).then(t=>console.log(t.split("\n").filter(l=>l.startsWith("sablier_session_expires_at")&&l.includes(`group="${process.argv[1]}"`)).map(l=>/instance="([^"]*)"/.exec(l)[1]).join("\n")))' "$1" 2>/dev/null | sort || true
+}
+# As on a server in use: without a session for each container Sablier stops the sandbox when it is restarted
+wait_sessions() {
+  local names='' have=''
+  for _ in $(seq 1 90); do
+    names=$(docker ps -a --filter "label=com.docker.compose.project=$FULL$1" --format '{{.Names}}' | sort); have=$(sessions "$FULL$1")
+    [ -n "$names" ] && [ "$have" = "$names" ] && return 0
+    sleep 2
+  done
+  fail "Sablier has no session for every container of $FULL$1 after 3 minutes: '$(tr '\n' ' ' <<<"$have")'"
+}
+write_data() {
+  docker exec "$FULL$1" sh -c "echo home-$1 > /home/p9m-kept && docker volume create kept >/dev/null && echo inner-$1 > /var/lib/docker/volumes/kept/_data/file" || fail "cannot write into $FULL$1"
+}
+has_data() {
+  local got; got=$(docker exec "$FULL$1" sh -c 'cat /home/p9m-kept /var/lib/docker/volumes/kept/_data/file' 2>&1 | tr '\n' ' ' || true)
+  [ "$got" = "home-$1 inner-$1 " ] || fail "$FULL$1 does not have its data: '$got'"
+}
+# What must be the same after: its settings and Docker keys as the API says them, its SSH host key
+facts() {
+  api 200 GET "/sandboxes/$FULL$1?include_keys=true"
+  jq -S '{name, owner, runtime, template, compose, ssh, idle_timeout, deep_sleep_after, created_at, ca_cert, client_cert, client_key}' "$work/body" > "$2"
+  jq -e '.client_key and .runtime and .idle_timeout and .created_at' "$2" >/dev/null || fail "$FULL$1: the API does not say what is compared here: $(jq 'keys' -c "$work/body")"
+  sudo sh -c "cat opt/sandboxes/*/$FULL$1/ssh-host-keys/ssh_host_ed25519_key" | sha256sum >> "$2" || fail "$FULL$1 has no SSH host key"
+  api 200 GET "/sandboxes/$FULL$1/mounts"; jq -S .mounts "$work/body" >> "$2"
+}
+same_facts() {
+  facts "$1" "$work/after$1"
+  # Not their text: a private key is in it
+  cmp -s "$work/before$1" "$work/after$1" || fail "$FULL$1 is not what it was, lines $(diff "$work/before$1" "$work/after$1" | grep -E '^[0-9]' | tr '\n' ' ')of: $(sed 's/"client_key".*/(client_key)/; s/\(_cert"\).*/\1/' "$work/after$1" | tr '\n' ' ')"
+}
+
+# ── The executor's round ─────────────────────────────────────────────────────
+# What it noted before it took containers down: {"<name>":"running"}
+moving() { sudo cat data/executor/moving.json 2>/dev/null || true; }
+names_moving() { jq -e --arg n "$FULL$1" 'has($n)' >/dev/null 2>&1 <<<"$(moving)"; }
+since=''
+kill_executor() {
+  docker kill "$(docker compose ps -aq p9m-executor)" >/dev/null || fail "p9m-executor could not be killed"
+}
+up() { docker compose up -d --remove-orphans > "$work/up" 2>&1; }
+start_again() {
+  since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  up || { cat "$work/up"; fail "docker compose up -d after p9m-executor was killed"; }
+}
+wait_round() {
+  for _ in $(seq 1 300); do
+    grep -q '\[subpaths\] done: ' <<<"$(docker compose logs --no-color --since "$since" p9m-executor 2>/dev/null)" && return 0
+    sleep 2
+  done
+  fail "p9m-executor's round was not through after 10 minutes"
+}
+# until_true <seconds> <what> <command...>: looked at as often as it goes: the moments to hit are short
+until_true() {
+  local t what=$2 most=$1; t=$(date +%s); shift 2
+  until "$@"; do [ $(( $(date +%s) - t )) -lt "$most" ] || fail "$what: not within $most s"; sleep 0.05; done
+}
+inside() { names_moving "$1" && ! docker inspect "$FULL$1" >/dev/null 2>&1; }
+left() { ! names_moving "$1"; }
+# away <number>: seconds from the first end of its container since the upgrade began to its app's next answer
+away() {
+  awk -v name="$FULL$1" 'NR == FNR { if (!t && $2 == "die" && $3 == name) t = $1 / 1e9; next } t && $2 == "hello" && $1 > t { printf "%.0f", $1 - t; exit }' "$work/events" "$work/probe$1"
+}
+
+echo "=== From $OLD_TAG to this checkout, with sandboxes of every state ==="
+git fetch -q --depth=1 origin tag "$OLD_TAG" 2>/dev/null || true
+git show "$OLD_TAG:docker-compose.yml" > "$OLD" || { rm -f "$OLD"; echo "no docker-compose.yml at $OLD_TAG"; exit 1; }
+docker rmi "$KEEP_OLD" "$KEEP_NEW" >/dev/null 2>&1 || true
+trap cleanup EXIT
+id_of() { local c; c=$(docker create --network none "$1") || return 1; docker inspect --format '{{.Image}}' "$c"; docker rm -v "$c" >/dev/null; }
+docker tag "$image" "$KEEP_NEW" || fail "cannot tag the image under test ($image)"
+docker pull -q "$RELEASED" >/dev/null || fail "cannot pull $RELEASED"
+docker tag "$RELEASED" "$KEEP_OLD"; docker tag "$KEEP_NEW" "$image"
+[ "$(id_of "$image")" = "$new_id" ] || fail "$image is not the image under test any more"
+[ "$(id_of "$KEEP_OLD")" != "$new_id" ] || fail "the image under test is the released one of $OLD_TAG"
+
+# ── [1/4] The release before, and its sandboxes ──────────────────────────────
+mkdir -p "$hosts/shared" "$hosts/media/disk1"; echo shared > "$hosts/shared/file"
+sudo mount -t tmpfs p9m-upgrade "$hosts/media/disk1"; sudo sh -c "echo disk > '$hosts/media/disk1/file'; chmod 755 '$hosts/media/disk1'"
+{ grep -v '^HOST_MOUNT_ROOTS=' "$work/env"; echo "HOST_MOUNT_ROOTS=$hosts"; } > .env
+old up -d --wait --remove-orphans > "$work/up" 2>&1 || { cat "$work/up"; fail "docker compose up -d with the file of $OLD_TAG"; }
+wait_api || fail "the web of $OLD_TAG does not answer"
+# As on a server that never had this release
+sudo mv data/login "$KEPT" || fail "data/login could not be moved away"
+sudo rm -f data/executor/version.json data/executor/moving.json
+info "[1/4] seven sandboxes under $OLD_TAG"
+for n in $ALL; do
+  idle=2h; [ "$n" != "$ASLEEP" ] || idle=1m
+  api 201 POST /sandboxes -d "{\"name\":\"$NAME$n\",\"template\":\"starter\",\"idle_timeout\":\"$idle\"}"
+done
+api 200 POST "/sandboxes/$FULL$MOUNTED/mounts" -d "{\"host\":\"$hosts/shared\",\"target\":\"/mnt/x\",\"readonly\":true}"
+api 200 POST "/sandboxes/$FULL$STUCK/mounts" -d "{\"host\":\"$hosts/media\",\"target\":\"/mnt/x\",\"readonly\":true}"
+for n in $ALL; do wait_app "$n" 300; write_data "$n"; has_data "$n"; done
+[ "$(docker exec "$FULL$MOUNTED" cat /mnt/x/file)" = shared ] || fail "$OLD_TAG: the host folder is not in $FULL$MOUNTED"
+[ "$(docker exec "$FULL$STUCK" cat /mnt/x/disk1/file)" = disk ] || fail "$OLD_TAG: the disk below its host folder is not in $FULL$STUCK"
+api 200 POST "/sandboxes/$FULL$STOPPED/stop"; wait_status "$STOPPED" exited 120
+api 200 POST "/sandboxes/$FULL$DEEP/deep-sleep"; wait_status "$DEEP" deep_sleep 120
+wait_status "$ASLEEP" exited 400
+for n in $ALL; do
+  facts "$n" "$work/before$n"
+  if [ "$n" = "$DEEP" ]; then [ -z "$(containers "$n")" ] || fail "$FULL$n has containers in deep sleep"
+  else [ -n "$(binds "$n")" ] || fail "$FULL$n has no path of the host under $OLD_TAG: there is nothing to move, and this test shows nothing"; fi
+done
+for n in $RUNNING; do wait_sessions "$n"; done
+declare -A MACHINE=()
+for n in $RUNNING; do MACHINE[$n]=$(machine "$n"); done
+pass "$OLD_TAG: four run, one is stopped, one asleep, one in deep sleep; their files are mounted by the host's paths"
+
+# ── [2/4] The upgrade, killed twice ──────────────────────────────────────────
+docker events --filter type=container --filter event=die --filter event=start --format '{{.TimeNano}} {{.Action}} {{index .Actor.Attributes "name"}}' > "$work/events" & watchers+=($!)
+for n in $RUNNING; do (while :; do a=$(app "$n"); echo "$(date +%s.%N) ${a:-none}"; sleep 1; done > "$work/probe$n") & watchers+=($!); done
+info "[2/4] this checkout's files; p9m-executor is killed inside $FULL$PLAIN"
+since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+# Not waited for: the round begins as soon as the web has spoken
+up & up_pid=$!
+until_true 420 "the round begins with $FULL$PLAIN and takes its containers down" inside "$PLAIN"
+kill_executor
+wait "$up_pid" || info "docker compose up -d ended with an error, since p9m-executor was killed"
+names_moving "$PLAIN" || fail "nothing says that $FULL$PLAIN ran, after p9m-executor was killed inside it"
+[ "$(machine "$MOUNTED")" = "${MACHINE[$MOUNTED]}" ] || fail "$FULL$MOUNTED was touched before $FULL$PLAIN was through"
+pass "killed inside $FULL$PLAIN: its container is '$(docker inspect --format '{{.State.Status}}' "$FULL$PLAIN" 2>/dev/null || echo gone)', and moving.json says that it ran"
+# Between two: the one under way is through, the next not begun. Missed when the next was quicker: then after that one.
+# Only p9m-executor is started, at once: the round may be further than the moment to hit when docker compose is through
+between='' killed="$PLAIN"
+for _ in 1 2 3; do
+  now=$(jq -r 'keys[0]' <<<"$(moving)"); now=${now#"$FULL"}
+  docker start "$(docker compose ps -aq p9m-executor)" >/dev/null || fail "p9m-executor does not start again"
+  until_true 420 "$FULL$now is made anew" left "$now"
+  kill_executor
+  if [ -z "$(moving)" ]; then between=$now; break; fi
+  killed+=" $(jq -r 'keys[0]' <<<"$(moving)" | sed "s/^$FULL//")"
+  info "the next one was begun already when p9m-executor was killed after $FULL$now: once more"
+done
+[ -n "$between" ] || fail "p9m-executor could not be killed between two sandboxes"
+[ "$(docker inspect --format '{{.State.Running}}' "$FULL$between" 2>/dev/null)" = true ] || fail "killed after $FULL$between was through, but it does not run"
+[ -n "$(binds "$STOPPED")" ] || fail "the round was over when p9m-executor was killed: nothing was between two"
+pass "killed between $FULL$between and the next one"
+start_again
+wait_round
+wait_api || fail "the web does not answer after the upgrade"
+[ -z "$(moving)" ] || fail "the round is through, but moving.json still names: $(moving)"
+
+# ── [3/4] Each as it was ─────────────────────────────────────────────────────
+info "[3/4] each as it was before"
+for n in $RUNNING; do wait_status "$n" running 60; wait_app "$n" 180; done
+for n in "$STOPPED" "$ASLEEP"; do
+  s=$(status "$n"); [[ "$s" = exited || "$s" = created ]] || fail "$FULL$n was asleep and is now '$s'"
+  [ -n "$(containers "$n")" ] || fail "$FULL$n was asleep and has no containers now"
+done
+[ "$(status "$DEEP")" = deep_sleep ] && [ -z "$(containers "$DEEP")" ] || fail "$FULL$DEEP was in deep sleep and is now '$(status "$DEEP")'"
+sleep 3 # one more probe of each
+kill "${watchers[@]}" 2>/dev/null || true; watchers=()
+for n in $ALL; do
+  same_facts "$n"
+  [ "$n" = "$STUCK" ] || [ -z "$(binds "$n")" ] || fail "$FULL$n still has paths of the host: $(binds "$n")"
+done
+for n in $RUNNING; do has_data "$n"; done
+[ "$(docker exec "$FULL$MOUNTED" cat /mnt/x/file)" = shared ] || fail "the host folder is not in $FULL$MOUNTED any more"
+pass "states, settings, Docker keys and SSH host keys are what they were; no path of the host is mounted"
+
+[ "$(machine "$STUCK")" = "${MACHINE[$STUCK]}" ] || fail "$FULL$STUCK, which cannot be made anew, was touched"
+[ "$(docker exec "$FULL$STUCK" cat /mnt/x/disk1/file)" = disk ] || fail "$FULL$STUCK does not see its disk any more"
+says_why() {
+  api 200 GET "/sandboxes/$FULL$STUCK"
+  jq -r '.not_moved // empty' "$work/body" | grep -qF "$hosts/media/disk1" || fail "$FULL$STUCK does not say that the disk keeps it from being made anew: $(jq -c '{status, not_moved}' "$work/body")"
+}
+says_why
+code=$(curl -s -m 120 -o "$work/body" -w '%{http_code}' -X POST -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$FULL$STUCK/deep-sleep")
+[ "$code" != 200 ] && grep -qF "$hosts/media/disk1" "$work/body" || fail "$FULL$STUCK was put into deep sleep, or the refusal does not say why: $code $(head -c 400 "$work/body")"
+pass "the one with a disk below its host folder ran on untouched, and says why"
+
+for n in "$STOPPED" "$ASLEEP" "$DEEP"; do wait_app "$n" 300; has_data "$n"; [ -z "$(binds "$n")" ] || fail "$FULL$n has paths of the host after its wake: $(binds "$n")"; done
+pass "the sleeping ones and the one in deep sleep wake at a visit, with their data"
+
+# ── [4/4] Once only, and the way out ─────────────────────────────────────────
+info "[4/4] another start touches none; the last one is moved once its disk is gone"
+for n in $RUNNING; do MACHINE[$n]=$(machine "$n"); done
+since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+docker compose restart p9m-executor > "$work/up" 2>&1 || { cat "$work/up"; fail "docker compose restart p9m-executor"; }
+wait_round
+for n in $RUNNING; do [ "$(machine "$n")" = "${MACHINE[$n]}" ] || fail "$FULL$n was touched by another start of p9m-executor"; done
+wait_api || fail "the web does not answer after p9m-executor's restart"
+says_why
+pass "another start touches no sandbox, and the one left still says why"
+disk_off
+api 200 POST "/sandboxes/$FULL$STUCK/restart"
+wait_app "$STUCK" 180
+[ -z "$(binds "$STUCK")" ] || fail "$FULL$STUCK has paths of the host after its restart: $(binds "$STUCK")"
+api 200 GET "/sandboxes/$FULL$STUCK"
+[ "$(jq -r '.not_moved // empty' "$work/body")" = '' ] || fail "$FULL$STUCK was made anew and still says why not: $(jq -r .not_moved "$work/body")"
+has_data "$STUCK"; same_facts "$STUCK"
+pass "with the disk gone a restart makes it anew, with its data"
+
+# What the move asked of Docker was never refused, and no file was
+log=$(docker compose logs --no-color --no-log-prefix docker-filter 2>&1 | grep ' refused ' || true)
+[ -z "$log" ] || { tail -20 <<<"$log"; fail "docker-filter refused calls"; }
+log=$(docker compose logs --no-color --no-log-prefix p9m p9m-executor 2>&1 | grep -E 'EACCES|EPERM|FATAL' || true)
+[ -z "$log" ] || { tail -20 <<<"$log"; fail "a file was refused"; }
+
+echo ""
+echo "Seconds each running sandbox was away, from its container's end to its app's next answer:"
+for n in "$PLAIN" "$MOUNTED" "$LAST"; do
+  s=$(away "$n"); [ -n "$s" ] || fail "no time for $FULL$n: $(grep -c . "$work/events") events, last probe '$(tail -1 "$work/probe$n")'"
+  what='starter'; [ "$n" != "$MOUNTED" ] || what='starter with a host folder'
+  [[ " $killed " != *" $n "* ]] || what="$what; p9m-executor was killed inside it, its restart included"
+  echo "  $FULL$n: $s s ($what)"
+done
+echo ""
+echo -e "${GREEN}The upgrade from $OLD_TAG with sandboxes of every state: passed${RESET}"

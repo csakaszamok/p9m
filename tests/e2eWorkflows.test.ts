@@ -191,6 +191,10 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
     expect(runs('services/login/core.ts')).not.toContain('sysbox.yml rollback.sh')
     expect(runs('services/login/core.ts')).not.toContain('sysbox.yml old-compose.sh')
   })
+  it('what makes every sandbox anew: the upgrade from the release before', () => {
+    for (const f of ['services/subpathForm.ts', 'services/subpathMigration.ts', 'services/composeFiles.ts', 'services/hostMounts.ts', 'services/executor/moveState.ts', 'services/executor/hostFolders.ts', 'tests/subpath-upgrade.sh']) expect(runs(f), f).toEqual(['sysbox.yml egress.sh', 'sysbox.yml subpath-upgrade.sh'])
+    expect(runs('services/executor/sandboxOps.ts')).not.toContain('sysbox.yml subpath-upgrade.sh')
+  })
   it('login.sh runs in the first shard, with the admin password', () => {
     const step = load('sysbox.yml').jobs.e2e.steps.find(s => scriptOf(s) === 'login.sh')
     expect(step?.if).toBe("(inputs.only == '' && matrix.shard == 1) || inputs.only == 'login.sh'")

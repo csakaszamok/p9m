@@ -32,6 +32,8 @@ const OWN = [
   [/^services\/(web(User|Data|DataRun)|tlsConfig|tcpCert)\.ts$|^docker-compose\.yml$/, 'web-user.sh'],
   // The way back to the release before, and what it finds in the web's files
   [/^services\/web(User|Data|DataRun)\.ts$|^services\/login\/(data|moveData)\.ts$|^docker-compose\.yml$/, 'rollback.sh'],
+  // The upgrade that makes every sandbox anew, and what decides whether one can be
+  [/^services\/(subpath(Form|Migration)|composeFiles|hostMounts)\.ts$|^services\/executor\/(moveState|notMadeAgain|hostFolders|background)\.ts$/, 'subpath-upgrade.sh'],
   // Who is asking: every way in, and a break-in without a proof. The modules beside login/ are only its own
   [/^services\/login\/|^services\/(principal|cookies|tokens|sshKeys|session|oidc|loginGuard|executor\/proof)\.ts$|^docker-compose\.yml$|^tests\/compose\/oidc-provider\./, 'login.sh'],
   [/^services\/login\/|^services\/(principal|cookies|tokens|sshKeys|session|oidc|loginGuard|executor\/proof)\.ts$/, 'break-in.sh'],
