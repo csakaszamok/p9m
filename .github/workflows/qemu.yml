@@ -137,7 +137,7 @@ jobs:
 
       - name: tests/new-sandbox.sh (made as the UI makes it; running in the list and its details, not restarting)
         if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'new-sandbox.sh'
-        run: bash tests/new-sandbox.sh
+        run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/new-sandbox.sh
 
       - name: tests/browser.sh (the New sandbox dialog in a real browser)
         if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'browser.sh'

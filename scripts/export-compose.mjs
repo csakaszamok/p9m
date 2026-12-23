@@ -11,6 +11,15 @@ const MANAGED_LABEL = /^(com\.docker\.|p9m\.|desktop\.docker\.)/
 /** One value of an env file, double-quoted: the one form compose reads back exactly, whatever is in the value. */
 export const envLine = (key, value) => `${key}="${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\$/g, '\\$').replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\t/g, '\\t')}"`
 
+/**
+ * The name an image is saved under. One named by its digest gets a tag of its own (its tag and the digest's start):
+ * docker load gives an image no digest, and its tag alone may be another image in the sandbox.
+ */
+function savedAs(ref) {
+  const m = /^([^@]+?)(?::([\w][\w.-]*))?@sha256:([0-9a-f]{64})$/.exec(ref)
+  return m ? `${m[1]}:${m[2] ? `${m[2].slice(0, 100)}-` : ''}${m[3].slice(0, 12)}` : ref
+}
+
 function envOf(config, image) {
   const inherited = new Set(image?.Config?.Env ?? [])
   return (config.Env ?? []).filter(e => !inherited.has(e) && e.includes('=')).map(e => [e.slice(0, e.indexOf('=')), e.slice(e.indexOf('=') + 1)])
@@ -52,7 +61,7 @@ function portsOf(bindings) {
 /**
  * containers: `docker inspect` of the project's containers; images: of their images, by the name in Config.Image;
  * isDir: of each bind source in the sandbox. Returns the compose object, one env file per service, the volumes and
- * bind sources to save, the images, and what the reader must know before running it.
+ * bind sources to save, the images, the tags some of them need first (savedAs), and what the reader must know before running it.
  */
 export function composeFromInspect({ project, containers, images, isDir }) {
   safe('project', project)
@@ -66,7 +75,7 @@ export function composeFromInspect({ project, containers, images, isDir }) {
   }
 
   for (const [service, { c, extra }] of byService) {
-    const image = images[c.Config.Image], hc = c.HostConfig ?? {}, s = { image: c.Config.Image }
+    const image = images[c.Config.Image], hc = c.HostConfig ?? {}, s = { image: savedAs(c.Config.Image) }
     if (extra) warnings.push(`${service}: ran ${extra + 1} replicas, the export has one`)
     if (!same(c.Config.Entrypoint, image?.Config?.Entrypoint)) s.entrypoint = c.Config.Entrypoint ?? []
     if (!same(c.Config.Cmd, image?.Config?.Cmd)) s.command = c.Config.Cmd ?? []
@@ -151,7 +160,8 @@ export function composeFromInspect({ project, containers, images, isDir }) {
     ...(Object.keys(topVolumes).length ? { volumes: topVolumes } : {}),
     ...(Object.keys(topNetworks).length ? { networks: topNetworks } : {}),
   }
-  return { compose, envFiles, volumes: [...volumes.keys()], binds, images: [...new Set(Object.values(services).map(s => s.image))], warnings }
+  const tags = [...new Set([...byService.values()].map(({ c }) => c.Config.Image))].filter(i => savedAs(i) !== i).map(image => ({ image, tag: savedAs(image) }))
+  return { compose, envFiles, volumes: [...volumes.keys()], binds, images: [...new Set(Object.values(services).map(s => s.image))], tags, warnings }
 }
 
 /** The sandbox's `p9m.exec` label as `docker inspect -f` prints it: Go's `<no value>` for a missing label, like empty, is no prefix. */

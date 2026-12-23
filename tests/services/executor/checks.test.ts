@@ -27,8 +27,10 @@ function fakeInner() {
       return op === 'sandboxes.list' ? Object.entries(OWNERS).filter(([n]) => !n.endsWith('-frps')).map(([name, owner]) => ({ name, owner })) : null
     }) as never,
     shell: vi.fn(async () => ({}) as never),
+    innerShell: vi.fn(async () => ({}) as never),
     download: vi.fn(async () => ({}) as never),
     upload: vi.fn(async () => undefined),
+    logs: vi.fn(async () => ({}) as never),
   }
   return { inner, calls }
 }
@@ -56,7 +58,7 @@ const SAMPLE: Record<OpName, unknown> = {
   'sandbox.setAppNames': { name: 'p9m-a', grants: [] }, 'sandbox.setPorts': { name: 'p9m-a', reload: false },
   'sandbox.lock': { name: 'p9m-a' }, 'sandbox.unlock': { name: 'p9m-a' },
   'files.list': { name: 'p9m-a', path: '/root' }, 'files.readText': { name: 'p9m-a', path: '/root/a' }, 'files.mkdir': { name: 'p9m-a', path: '/root/d' },
-  'files.remove': { name: 'p9m-a', path: '/root/a' }, 'claudeCode.up': { name: 'p9m-a' },
+  'files.remove': { name: 'p9m-a', path: '/root/a' }, 'claudeCode.up': { name: 'p9m-a' }, 'inner.apps': { name: 'p9m-a' }, 'inner.containers': { name: 'p9m-a' }, 'inner.volumes': { name: 'p9m-a' }, 'inner.keys': { name: 'p9m-a' },
   'egress.change': { name: 'p9m-a', change: { expire: true } }, 'egress.dropped': { name: 'p9m-a' }, 'egress.ping': { name: 'p9m-a', set: { flush: true } },
   'egress.gatewayStarted': { name: 'p9m-a' }, 'egress.ready': { status: 'off' },
   'egress.setRanges': { never: [], hostRanges: [], closed: false, newMode: 'block', ownersMayMonitor: false }, 'egress.applyAll': {},
@@ -104,7 +106,7 @@ const KIND: Record<OpName, Record<Who, Outcome>> = {
   'sandbox.setAuthorizedKeys': NAMED, 'sandbox.addExtraKey': NAMED, 'sandbox.createGeneratedKey': NAMED, 'sandbox.generatedKey': NAMED, 'claudeCode.keys': NAMED, 'dockerKeys.rotate': NAMED,
   'copyConsent.set': SESSION, 'copyConsent.take': ADMIN, 'claudeLogin.forget': NAMED, 'claudeLogin.refresh': NAMED,
   'sandbox.setAppNames': NAMED, 'sandbox.setPorts': NAMED, 'sandbox.lock': SESSION, 'sandbox.unlock': SESSION,
-  'files.list': NAMED, 'files.readText': NAMED, 'files.mkdir': NAMED, 'files.remove': NAMED, 'claudeCode.up': NAMED,
+  'files.list': NAMED, 'files.readText': NAMED, 'files.mkdir': NAMED, 'files.remove': NAMED, 'claudeCode.up': NAMED, 'inner.apps': NAMED, 'inner.containers': NAMED, 'inner.volumes': NAMED, 'inner.keys': NAMED,
   'egress.change': NAMED, 'egress.dropped': NAMED, 'egress.ping': SYSTEM, 'egress.gatewayStarted': SYSTEM, 'egress.ready': SYSTEM, 'egress.setRanges': ADMIN, 'egress.applyAll': ADMIN,
   'backup.config': OPEN, 'backup.view': OPEN, 'backup.brief': NAMED, 'backup.overview': OPEN, 'backup.page': OPEN, 'backup.setSchedule': OPEN, 'backup.run': OPEN,
   'backup.restore': OPEN, 'backup.restoreJob': OPEN, 'backup.restoreCreated': OPEN, 'backup.restoreCommit': OPEN, 'backup.restoreAbandon': OPEN,
@@ -206,13 +208,13 @@ describe('what a system task may give', () => {
       'session-watch': ['sandboxes.list', 'sandbox.state', 'sandbox.start', 'timers.keepPrune', 'timers.restartCompanions'],
       'lock-watch': ['sandboxes.list', 'timers.enforceLock'],
       wake: ['sandboxes.list', 'sandbox.state', 'sandbox.busy', 'sandbox.start', 'sandbox.wake', 'sandbox.wakeEnded', 'claudeCode.keys', 'claudeCode.up'],
-      tcp: ['sandbox.state', 'sandbox.busy', 'sandbox.start'],
+      tcp: ['sandbox.state', 'sandbox.busy', 'sandbox.start', 'inner.apps'],
       egress: ['egress.change', 'egress.ping', 'egress.gatewayStarted', 'egress.ready', 'egress.setRanges', 'egress.applyAll'],
-      access: ['sandboxes.list', 'sandbox.state'],
+      access: ['sandboxes.list', 'sandbox.state', 'inner.apps'],
       audit: ['audit.drain'],
       backup: ['backup.config'],
       disk: [],
-      hub: ['sandboxes.list'],
+      hub: ['sandboxes.list', 'inner.apps'],
       quota: ['sandboxes.list'],
       summary: ['host.info', 'sandboxes.list', 'sandbox.state', 'sandbox.usage', 'sandbox.disk'],
       'web-start': ['host.info', 'host.webNetworks'],
@@ -338,6 +340,34 @@ describe('what may never be done to the host', () => {
     expect(inner.shell).toHaveBeenCalledTimes(1)
   })
 
+  it('a shell in a container: the same, and both only from a browser session', async () => {
+    const { inner } = fakeInner()
+    const exec = checked(inner, deps()), o = { container: 'web', cols: 80, rows: 24 }
+    await expect(exec.innerShell(CALLERS.owner, 'p9m-a-frps', o)).rejects.toThrow(/^Sandbox not found: /)
+    await expect(exec.innerShell(CALLERS.other, 'p9m-a', o)).rejects.toThrow(/^Sandbox not found: /)
+    for (const t of TASKS) await expect(exec.innerShell(sys(t), 'p9m-a', o), t).rejects.toMatchObject({ status: 403 })
+    for (const via of ['token', 'admin-token', 'one-time'] as const) {
+      const c = { ...CALLERS.owner, via } as Caller
+      await expect(exec.innerShell(c, 'p9m-a', o), via).rejects.toMatchObject({ status: 403 })
+      await expect(exec.shell(c, 'p9m-a', o), via).rejects.toMatchObject({ status: 403 })
+    }
+    expect([inner.shell, inner.innerShell].map(f => vi.mocked(f as () => unknown).mock.calls.length)).toEqual([0, 0])
+    await exec.innerShell(CALLERS.owner, 'p9m-a', o)
+    expect(inner.innerShell).toHaveBeenCalledExactlyOnceWith(CALLERS.owner, 'p9m-a', o)
+  })
+
+  it("a sandbox's logs: whoever reaches it; no system task", async () => {
+    const { inner } = fakeInner()
+    const exec = checked(inner, deps())
+    const ask = (c: Caller, name = 'p9m-a') => exec.logs(c, name, { tail: 1, follow: true }, new AbortController().signal)
+    await expect(ask(CALLERS.other)).rejects.toThrow(/^Sandbox not found: /)
+    await expect(ask(CALLERS.owner, 'p9m-a-frps')).rejects.toThrow(/^Sandbox not found: /)
+    for (const t of TASKS) await expect(ask(sys(t)), t).rejects.toMatchObject({ status: 403 })
+    expect(inner.logs).not.toHaveBeenCalled()
+    await ask(CALLERS.owner)
+    expect(inner.logs).toHaveBeenCalledTimes(1)
+  })
+
   it('files: whoever reaches the sandbox; no system task', async () => {
     const { inner } = fakeInner()
     const exec = checked(inner, deps())
@@ -361,7 +391,7 @@ describe('the session watch through the checks', () => {
         seen.push(op)
         return op === 'sandbox.start' ? { result: 'started', from: 'sleep', ms: 1 } : null
       }) as never,
-      shell: vi.fn() as never, download: vi.fn() as never, upload: vi.fn() as never,
+      shell: vi.fn() as never, innerShell: vi.fn() as never, download: vi.fn() as never, upload: vi.fn() as never, logs: vi.fn() as never,
     }
     setExecutorForTests(checked(inner, deps()))
     try {

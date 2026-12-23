@@ -324,7 +324,8 @@ describe('what each call takes', () => {
     'sshKeys.add': [{ proof: P, key: 'ssh-ed25519 A\nB' }, { proof: P, key: 'k', name: 'laptop' }],
     'sshKeys.remove': [{ proof: P, id: 'ab12' }],
     'sshKeys.signed': [{ owner: 'ann@x.test' }],
-    'grant.make': [{ proof: P, for: { kind: 'sandbox', sandbox: 'p9m-a' } }, { proof: P, for: { kind: 'creator', sandbox: null }, owner: 'ann@x.test' }],
+    'grant.make': [{ proof: P, for: { kind: 'sandbox', sandbox: 'p9m-a' } }, { proof: P, for: { kind: 'creator', sandbox: null }, owner: 'ann@x.test' }, { proof: P, for: { kind: 'keys', sandbox: 'p9m-a' } }],
+    'grant.keys': [{ code: 'c' }],
     'grant.use': [{ code: 'c' }, { code: 'c', replaces: 'p9m_x', tokenName: 'n' }],
   }
   it('every call of LoginOps, and nothing beside its keys', () => {

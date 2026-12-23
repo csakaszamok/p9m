@@ -17,6 +17,16 @@ describe('the compose file of an exported project', () => {
     expect(compose.name).toBe('shop')
     expect(compose.services.web).toEqual({ image: 'img', env_file: ['env/web.env'], labels: { mine: 'kept' }, ports: ['80:8080'], restart: 'unless-stopped' })
   })
+  // docker load gives an image no digest, so restore.sh would not find one named by it
+  it('an image named by its digest is saved under a tag of the export', () => {
+    const D = `sha256:${'ab12'.repeat(16)}`
+    const by = { ...images, ...Object.fromEntries([`a/web:1.0@${D}`, `reg.test:5000/db@${D}`].map(n => [n, images.img])) }
+    const m = composeFromInspect({ project: 'shop', containers: [ct('web', { Image: `a/web:1.0@${D}` }), ct('db', { Image: `reg.test:5000/db@${D}` }), ct('own')], images: by, isDir: {} })
+    expect(Object.fromEntries(Object.entries(m.compose.services).map(([k, s]) => [k, (s as { image: string }).image]))).toEqual({ web: 'a/web:1.0-ab12ab12ab12', db: 'reg.test:5000/db:ab12ab12ab12', own: 'img' })
+    expect([...m.images].sort()).toEqual(['a/web:1.0-ab12ab12ab12', 'img', 'reg.test:5000/db:ab12ab12ab12'])
+    expect(m.tags).toEqual([{ image: `a/web:1.0@${D}`, tag: 'a/web:1.0-ab12ab12ab12' }, { image: `reg.test:5000/db@${D}`, tag: 'reg.test:5000/db:ab12ab12ab12' }])
+    expect(m.compose.services.web.command).toBeUndefined()
+  })
   it('leaves out Purgatorium\'s and compose\'s labels', () => {
     expect(JSON.stringify(make([ct('web')]).compose)).not.toMatch(/p9m\.|com\.docker/)
   })

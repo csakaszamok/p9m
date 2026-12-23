@@ -8,21 +8,24 @@ vi.mock('../../services/capabilities', () => ({
   hasDocker: vi.fn(() => false),
   capabilitiesOf: vi.fn(() => ({ docker: false, apps: 'declared' })),
 }))
-vi.mock('../../services/innerDocker', () => ({ innerDocker: vi.fn(() => { throw new Error('the inner Docker was asked') }) }))
 
-const { innerDocker } = await import('../../services/innerDocker')
+const { setExecutorForTests } = await import('../../services/executor')
+const asked = vi.fn(async (_caller: unknown, op: string) => { if (op.startsWith('inner.')) throw new Error('the inner Docker was asked'); return null })
+setExecutorForTests({ call: asked } as never)
+const noneAsked = () => { expect(asked.mock.calls.filter(c => c[1].startsWith('inner.'))).toEqual([]) }
 const { appLinks, appLinksForView, rememberDeclaredAccess } = await import('../../services/appLinks')
 const { publicTcpPorts } = await import('../../services/tcpNames')
 const { hubEntries, refreshHub } = await import('../../services/hub/list')
 const { sandboxContainers } = await import('../../services/sandboxContainers')
 const { sandboxVolumes } = await import('../../services/sandboxVolumes')
-const { innerLogSource } = await import('../../services/sandboxLogs')
+const { askInner } = await import('../../services/executor/innerLink')
 const { composeUpInner } = await import('../../services/compose')
 const { writePorts } = await import('../../services/declaredPorts')
 const { alsoHosts } = await import('../../services/appNames')
 const { appsDomain } = await import('../../services/domains')
 type DeclaredPort = import('../../services/declaredPorts').DeclaredPort
 
+const ANN = { sub: 'ann@x.test', role: 'user', via: 'session' } as const
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-nd-'))
 const never = vi.fn(async () => { throw new Error('the inner Docker was asked') })
 
@@ -35,7 +38,7 @@ describe('readers of a sandbox without Docker', () => {
   })
   it('public TCP ports: none', async () => {
     expect(await publicTcpPorts('p9m-vm', tmp())).toEqual([])
-    expect(innerDocker).not.toHaveBeenCalled()
+    noneAsked()
   })
   it('the Hub list leaves it out, without an error', async () => {
     const dir = tmp()
@@ -46,15 +49,12 @@ describe('readers of a sandbox without Docker', () => {
     expect(containers).not.toHaveBeenCalled()
   })
   it('containers and volumes: none', async () => {
-    expect(await sandboxContainers('p9m-vm')).toEqual([])
-    expect(await sandboxVolumes('p9m-vm')).toEqual([])
-    expect(innerDocker).not.toHaveBeenCalled()
+    expect(await sandboxContainers(ANN, 'p9m-vm')).toEqual({ rows: [] })
+    expect(await sandboxVolumes(ANN, 'p9m-vm')).toEqual({ rows: [] })
+    noneAsked()
   })
-  it('logs: no containers to follow', async () => {
-    const make = vi.fn(() => { throw new Error('the inner Docker was asked') })
-    const source = innerLogSource('p9m-vm', tmp(), make as never)
-    expect(await source.list()).toEqual([])
-    expect(make).not.toHaveBeenCalled()
+  it('logs: refused before its Docker is asked', async () => {
+    await expect(askInner('logs', { name: 'p9m-vm', tail: 100, follow: true })).rejects.toThrow('this sandbox runs no Docker')
   })
   it('compose in the sandbox: refused before any exec', async () => {
     const exec = vi.fn(async () => ({ code: 0, stderr: '' }))
@@ -104,7 +104,7 @@ describe('readers of a sandbox with declared ports', () => {
     expect(hosts).toEqual([`vm-db-tcp.${appsDomain()}`, `vm-web-tcp.${appsDomain()}`])
     const plain = sandbox([{ port: 8080, name: 'web', type: 'http' }])
     expect(await publicTcpPorts('p9m-vm', plain.usersDir)).toEqual([])
-    expect(innerDocker).not.toHaveBeenCalled()
+    noneAsked()
   })
   it('the Hub reads the declared ports, not the inner Docker', async () => {
     const { dir } = sandbox()

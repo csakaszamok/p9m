@@ -2,8 +2,12 @@ import { requirePrincipal } from '../../../../../services/principal'
 import { throwSignIn } from '../../../../../services/login/asCaller'
 import { getOwnedSandbox } from '../../../../../services/access'
 import { hasDocker } from '../../../../../services/capabilities'
+import { dockerAway } from '../../../../../services/filesRoute'
 import { noDockerResponse } from '../../../../../services/noDocker'
-import { acquireViewer, innerLogSource, sseLogStream } from '../../../../../services/sandboxLogs'
+import { acquireViewer, sseLogStream } from '../../../../../services/sandboxLogs'
+import { executor } from '../../../../../services/executor'
+import { ExecutorError } from '../../../../../services/executor/errors'
+import type { LogEvent } from '../../../../../services/innerTypes'
 import { audited } from '../../../../../services/audit/audited'
 
 export const openapi = {
@@ -18,6 +22,7 @@ export const openapi = {
     401: { description: 'Unauthorized' },
     404: { description: 'Sandbox not found' },
     429: { description: 'Too many log viewers for this sandbox' },
+    503: { description: 'Its Docker cannot be reached just now: try again' },
   },
 }
 
@@ -33,7 +38,19 @@ export default audited('GET sandboxes/[name]/logs/stream', async (req: Request):
   }
   if (!hasDocker(name)) return noDockerResponse()
   const release = acquireViewer(name)
-  if (!release) return Response.json({ error: 'too many log viewers for this sandbox' }, { status: 429 })
-  const body = sseLogStream({ running: sandbox.status === 'running', source: () => innerLogSource(name), release })
+  const full = () => Response.json({ error: 'too many log viewers for this sandbox' }, { status: 429 })
+  if (!release) return full()
+  const gone = new AbortController()
+  let events: AsyncIterable<LogEvent> | null = null
+  try {
+    if (sandbox.status === 'running') events = await executor().logs(p, name, { tail: 100, follow: true }, gone.signal)
+  } catch (err) {
+    release()
+    throwSignIn(err)
+    const msg = err instanceof Error ? err.message : 'error'
+    if (err instanceof ExecutorError && err.status === 409) return full()
+    return Response.json({ error: msg }, { status: dockerAway(err) ?? (msg.includes('not found') ? 404 : 500) })
+  }
+  const body = sseLogStream({ events, stop: () => { gone.abort(); release() } })
   return new Response(body, { headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' } })
 })

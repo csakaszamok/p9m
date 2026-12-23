@@ -18,9 +18,6 @@ vi.stubEnv('PUBLIC_URL', 'https://p9m.example.com')
 let live: SandboxMeta[] = []
 vi.mock('../../services/docker', async orig => ({ ...(await orig<object>()), listManagedContainers: vi.fn(async () => live), getSandboxState: vi.fn(async () => null) }))
 vi.mock('../../services/dockerAccess', () => ({ dockerAccessState: () => 'ready', dockerHostName: () => 'shop-docker.lvh.me' }))
-vi.mock('../../services/projectLink', async orig => ({
-  ...(await orig<object>()), readDockerKeys: () => ({ ca_cert: keys.caCert, client_cert: keys.clientCert, client_key: keys.clientKey }),
-}))
 const { deepSleepMeta } = await import('../../services/deepSleeping')
 const { forgetSandboxDir } = await import('../../services/sandboxPaths')
 const { createToken } = await import('../../services/tokens')
@@ -33,6 +30,8 @@ function shopOf(owner: string, awake: boolean) {
   const dir = path.join(BOXES, 'someone', 'p9m-shop')
   fs.mkdirSync(dir, { recursive: true })
   fs.writeFileSync(path.join(dir, 'docker-compose.yml'), createdCompose('p9m-shop', owner, '2026-12-22T10:00:00.000Z'))
+  fs.mkdirSync(path.join(dir, 'certs/client'), { recursive: true })
+  for (const [f, v] of [['ca.pem', keys.caCert], ['cert.pem', keys.clientCert], ['key.pem', keys.clientKey]]) fs.writeFileSync(path.join(dir, 'certs/client', f), v)
   forgetSandboxDir()
   live = awake ? [sandboxMeta({ name: 'p9m-shop', owner })] : []
 }

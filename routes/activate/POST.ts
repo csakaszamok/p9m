@@ -44,7 +44,7 @@ export default audited('POST activate', async (req: Request): Promise<Response> 
   // owner: whose token it gives, not always whose sandbox it is (an admin's desktop)
   let approval: { sandbox: string | null; owner: string }
   let sandboxOwner = session.sub
-  let made: { code: string } | null
+  let made: { code: string } | null, keys: { code: string } | null = null
   try {
     if (device.desktop && device.sandbox) {
       // A sandbox of the user's (the admin's: any) for the desktop's token; its key goes in when the token is handed out
@@ -86,20 +86,22 @@ export default audited('POST activate', async (req: Request): Promise<Response> 
       if (failed) { release(); return failed }
       approval = { sandbox: name, owner: session.sub }
     }
-    // What the program gets its token for later, agreed to now, with the approver's own proof
+    // What the program gets later, a token and the Docker keys, agreed to now, with the approver's own proof
     const what: GrantFor = device.desktop ? { kind: 'creator', sandbox: approval.sandbox } : { kind: 'sandbox', sandbox: approval.sandbox! }
-    made = await login().call('grant.make', { proof: await proofFor(p), for: what, ...(approval.owner !== session.sub ? { owner: approval.owner } : {}) })
+    const agreed = async (to: GrantFor) => login().call('grant.make', { proof: await proofFor(p), for: to, ...(approval.owner !== session.sub ? { owner: approval.owner } : {}) })
+    made = await agreed(what)
+    if (made && !device.desktop) keys = await agreed({ kind: 'keys', sandbox: approval.sandbox! })
   } catch (err) {
     release()
     if (signedOut(err)) return toSignIn()
     throw err
   }
   if (approval.sandbox) setAuditTarget({ kind: 'sandbox', name: approval.sandbox })
-  if (!made) {
+  if (!made || (!device.desktop && !keys)) {
     release()
     return messagePage('Too many approvals wait to be used: try again in 15 minutes.', 503, 'error')
   }
-  const confirm = approveDevice(code, { ...approval, of: approval.sandbox ? sandboxOfOwner(approval.sandbox, sandboxOwner) : null, grant: made.code })
+  const confirm = approveDevice(code, { ...approval, of: approval.sandbox ? sandboxOfOwner(approval.sandbox, sandboxOwner) : null, grant: made.code, ...(keys ? { keys: keys.code } : {}) })
   return confirm ? confirmPage(confirm) : expiredPage()
 })
 

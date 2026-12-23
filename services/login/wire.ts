@@ -20,6 +20,7 @@ const sandboxOnly = object<{ sandbox: string }>({ sandbox: name })
 const grantFor = tagged<GrantFor>('kind', {
   sandbox: object<{ kind: 'sandbox'; sandbox: string }>({ kind: oneOf('sandbox'), sandbox: name }),
   creator: object<{ kind: 'creator'; sandbox: string | null }>({ kind: oneOf('creator'), sandbox: nullable(name) }),
+  keys: object<{ kind: 'keys'; sandbox: string }>({ kind: oneOf('keys'), sandbox: name }),
 })
 
 export const LOGIN_SCHEMAS: { [K in keyof LoginOps]: Check<LoginOps[K]['in']> } = {
@@ -43,4 +44,5 @@ export const LOGIN_SCHEMAS: { [K in keyof LoginOps]: Check<LoginOps[K]['in']> } 
   'sshKeys.signed': object<LoginOps['sshKeys.signed']['in']>({ owner: SUB }),
   'grant.make': object<LoginOps['grant.make']['in']>({ proof: PROOF, for: grantFor, owner: SUB }, { optional: ['owner'] }),
   'grant.use': object<LoginOps['grant.use']['in']>({ code: text(200), replaces: LONG, tokenName: NAME }, { optional: ['replaces', 'tokenName'] }),
+  'grant.keys': object<LoginOps['grant.keys']['in']>({ code: text(200) }),
 }

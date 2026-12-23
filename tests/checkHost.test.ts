@@ -19,7 +19,7 @@ function said(line: string): string {
 /** What it says of a docker-compose.yml by the project's containers: service → running, or only made (its one-shots failed) */
 function ofServices(services: Record<string, 'running' | 'created'>, webEnv = ''): string {
   const part = /^ {4}# 0\.24\.0: the executor[^]*?^ {4}fi\n/m.exec(script)![0]
-  const docker = `docker() { case "$*" in "inspect "*) echo A=b; echo "${webEnv}";; ${Object.entries(services).map(([s, is]) => `*" -${is === 'running' ? '' : 'a'}"*"q "*"service=${s}") echo id;;`).join(' ')} esac; }`
+  const docker = `docker() { case "$*" in "inspect "*) echo A=b; printf '${webEnv}\\n';; ${Object.entries(services).map(([s, is]) => `*" -${is === 'running' ? '' : 'a'}"*"q "*"service=${s}") echo id;;`).join(' ')} esac; }`
   return execFileSync('bash', ['-c', `set -uo pipefail\ninsecure() { echo "INSECURE $1"; }\nok() { echo "ok $1"; }\n${docker}\n${part}`], { encoding: 'utf8' })
 }
 
@@ -37,8 +37,14 @@ describe('check-host.sh: a docker-compose.yml from an older release', () => {
   it('a p9m-login container left over from another file does not hide it', () => {
     expect(ofServices({ p9m: 'created', 'p9m-executor': 'created', 'p9m-login': 'created' })).toContain('INSECURE docker-compose.yml without p9m-login: ')
   })
+  const LOGIN = 'P9M_LOGIN_SOCKET=/run/p9m-login/login.sock'
+  it('with p9m-login and without p9m-inner: named', () => {
+    const out = ofServices({ p9m: 'created', 'p9m-executor': 'created', 'p9m-login': 'created' }, LOGIN)
+    expect(out).toContain('INSECURE docker-compose.yml without p9m-inner: ')
+    expect(out).not.toContain('without p9m-login')
+  })
   it("this release's: nothing, also while it is stopped", () => {
-    for (const is of ['running', 'created'] as const) expect(ofServices({ p9m: is, 'p9m-executor': is, 'p9m-login': is }, 'P9M_LOGIN_SOCKET=/run/p9m-login/login.sock'), is).not.toContain('INSECURE')
+    for (const is of ['running', 'created'] as const) expect(ofServices({ p9m: is, 'p9m-executor': is, 'p9m-login': is, 'p9m-inner': is }, `${LOGIN}\nP9M_INNER_CARRY=/run/p9m-inner-carry/carry.sock`), is).not.toContain('INSECURE')
   })
   it('no Purgatorium here: not a word', () => { expect(ofServices({})).toBe('') })
 })
@@ -87,6 +93,15 @@ describe('the image: its docker CLI', () => {
     expect(step).not.toBe('')
     expect(builds(says)).toBe(goesOn)
   })
+})
+
+describe('check-host.sh: a kernel without CPU quotas', () => {
+  const quota = (says: string) => {
+    const part = /^ {2}# p9m-inner has "cpus"[^]*?^ {2}fi\n/m.exec(script)![0]
+    return execFileSync('bash', ['-c', `set -uo pipefail\nfail() { printf '%s' "$1"; }\ndocker() { ${says}; }\n${part}`], { encoding: 'utf8' })
+  }
+  it('named, since p9m-inner cannot be made there', () => { expect(quota('echo false')).toContain('CONFIG_CFS_BANDWIDTH') })
+  it('one that has them, or a Docker that does not say: nothing', () => { expect([quota('echo true'), quota('return 1')]).toEqual(['', '']) })
 })
 
 /** What it says of the data in a folder with these files; `release`: its own version */

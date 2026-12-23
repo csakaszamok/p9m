@@ -49,7 +49,7 @@ vi.mock('node:http', async () => {
 
 // node:https.get mock (used once HTTPS is enabled)
 const httpsCalls: Array<{ hostname: string; port: number; servername: string; rejectUnauthorized: boolean; headers: Record<string, string> }> = []
-vi.mock('node:https', async () => {
+vi.mock('node:https', async orig => {
   const { EventEmitter } = await import('node:events')
   const get = (opts: typeof httpsCalls[number], cb: (res: unknown) => void) => {
     httpsCalls.push(opts)
@@ -59,7 +59,8 @@ vi.mock('node:https', async () => {
     return req
   }
   // requestViaTraefik uses request(); same answers
-  return { default: { get, request: get }, get, request: get }
+  const { Agent } = await orig<typeof import('node:https')>() // the executor's client of the sandboxes' Docker extends it
+  return { default: { get, request: get, Agent }, get, request: get }
 })
 
 import { findSandboxDirByHost, wakeByHost, movedAppHost, primeSablierSession, cancelSablierPrime, sablierStopDone } from '../../services/wake'

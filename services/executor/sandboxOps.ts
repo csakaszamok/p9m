@@ -22,6 +22,7 @@ import { writePorts } from '../declaredPorts'
 import { appHostsFromCompose } from '../appUrls'
 import { creatingDone, isCreating, markCreating, markWoken, wokenAtOf } from './busy'
 import { announceStarted, announceStopped } from './events'
+import { dropInner } from './innerLink'
 import { claimName, nameRemoved, refuseOthersName } from './nameOwners'
 import { CleaningUpError, beginRemoval, pendingRemoval, removalFailed, removalGone } from './removals'
 import { incarnationOf, newIncarnation } from './runs'
@@ -57,7 +58,7 @@ import { markAsleepNow } from '../lockWrite'
 import { egressNet, egressPendingWhy, egressStatusSettled, forgetGateways, freeEgressIp } from '../egress/gateways'
 import { withGateway } from '../egress/compose'
 import { MOVE_FILE } from '../egress/state'
-import { KeysOpenError, letWebRead, WEB_READS } from '../webUser'
+import { KeysOpenError, letWebRead } from '../webUser'
 import { rangesStore } from '../egress/ranges'
 import { applyMode, writeState } from './egressFiles'
 import { envoyBeforeStart } from '../egress/beforeStart'
@@ -178,6 +179,7 @@ async function restartWithClaim(name: string, own: StartClaim | null): Promise<S
   if (await madeAnew(name, true)) return { result: 'running' }
   await assertOwnHolder(name) // stopped, it could not start again
   await composeStop(`${dirOf(name)}/docker-compose.yml`)
+  await dropInner(name)
   await keepLastPrune(name)
   await recreateIfSleepPruneChanged(name, `${dirOf(name)}/docker-compose.yml`)
   await envoyBeforeStart(name)
@@ -322,12 +324,12 @@ export const sandboxOps = {
       const serverCertsDir = `${dir}/certs/server`
       const clientCertsDir = `${dir}/certs/client`
       fs.mkdirSync(serverCertsDir, { recursive: true })
-      fs.mkdirSync(clientCertsDir, { recursive: true })
+      fs.mkdirSync(clientCertsDir, { recursive: true, mode: 0o700 })
       fs.writeFileSync(path.join(serverCertsDir, 'ca.pem'), certs.caCert)
       fs.writeFileSync(path.join(serverCertsDir, 'cert.pem'), certs.serverCert)
       fs.writeFileSync(path.join(serverCertsDir, 'key.pem'), certs.serverKey, { mode: 0o600 }) // the sandbox's dockerd reads it as root
       fs.writeFileSync(path.join(clientCertsDir, 'cert.pem'), certs.clientCert)
-      fs.writeFileSync(path.join(clientCertsDir, 'key.pem'), certs.clientKey, { mode: WEB_READS })
+      fs.writeFileSync(path.join(clientCertsDir, 'key.pem'), certs.clientKey, { mode: 0o600 })
       fs.writeFileSync(path.join(clientCertsDir, 'ca.pem'), certs.caCert)
     }
     try { letWebRead(dir) } catch (err) { console.warn(`[create] ${name}: ${err instanceof KeysOpenError ? '' : "its folder could not be given to the web's group: "}${err instanceof Error ? err.message : err}`) }
@@ -506,6 +508,7 @@ export const sandboxOps = {
       await this.getSandbox(name)
       if (heldSince === undefined) movingStopped(name)
       await composeStop(`${dirOf(name)}/docker-compose.yml`, heldSince)
+      await dropInner(name)
     })
     announceStopped(name, dirOf(name))
     // On purpose: a sandbox that never sleeps stays asleep (the session watch starts one stopped any other way)
@@ -700,7 +703,7 @@ async function inPhases(name: string, remove: () => Promise<string>): Promise<st
     if (sandboxDir(name) === null) gone()
     else removalFailed(id)
     throw err
-  }
+  } finally { await dropInner(name, { streams: true }) }
   gone() // its remove takes its folder away, or throws
   forgetMove(name)
   return result

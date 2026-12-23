@@ -117,7 +117,7 @@ pass "a sandbox runs ($(wc -l <<<"$before") containers), each with a Sablier ses
 
 # ── The old file ─────────────────────────────────────────────────────────────
 # Who writes data/ is stopped first: what changes from here on, the refused start changed
-docker compose stop p9m p9m-login p9m-executor >/dev/null 2>&1 || fail "docker compose stop"
+docker compose stop p9m p9m-login p9m-executor p9m-inner >/dev/null 2>&1 || fail "docker compose stop"
 data_sum > "$work/data-before"
 since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 if old up -d --remove-orphans > "$work/up" 2>&1; then cat "$work/up"; fail "docker compose up -d goes through with the compose file of $OLD_TAG"; fi
@@ -132,7 +132,7 @@ for s in p9m-web-data p9m-executor-data; do
 done
 [ -n "$told" ] || { cat "$work/up"; old ps -a; fail "no one-shot ran"; }
 pass "docker compose up -d fails, and the log says what to do:$told"
-for s in p9m p9m-executor p9m-login; do
+for s in p9m p9m-executor p9m-login p9m-inner; do
   [ -z "$(docker ps -q --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=$s")" ] || fail "$s runs with the compose file of $OLD_TAG"
 done
 curl -s -m 5 -o /dev/null "$P9M_API/" && fail "the web answers with the compose file of $OLD_TAG"

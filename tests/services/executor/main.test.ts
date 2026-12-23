@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach, vi } from 'vitest'
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
@@ -15,6 +15,7 @@ import { testSocket } from '../../helpers/testSocket'
 const { proofs, proofFor } = testProofs()
 const ADMIN: Caller = { sub: 'admin', role: 'admin', via: 'admin-token' }
 let running: Running | null = null
+beforeEach(() => { vi.stubEnv('P9M_INNER_SOCKET', '/nowhere/inner.sock') })
 afterEach(async () => { await running?.close(); running = null; useRangesStore(null); setAuditWriterForTests(null); vi.unstubAllEnvs(); vi.restoreAllMocks() })
 
 function dataDir() {
@@ -81,6 +82,13 @@ describe("the executor's entry point", () => {
 it("does not start without the login service's key: there is no way to do without proofs", async () => {
   vi.stubEnv('P9M_LOGIN_KEY', '')
   await expect(startExecutor({ path: testSocket(), background: false })).rejects.toThrow('P9M_LOGIN_KEY is not set')
+})
+it('does not start without the socket of p9m-inner; that nobody answers there is no reason', async () => {
+  dataDir()
+  vi.stubEnv('P9M_INNER_SOCKET', '')
+  await expect(startExecutor({ path: testSocket(), background: false, proofs })).rejects.toThrow('P9M_INNER_SOCKET is not set')
+  vi.stubEnv('P9M_INNER_SOCKET', testSocket())
+  running = await startExecutor({ path: testSocket(), background: false, proofs, engine: async () => {} })
 })
 
 describe('no network', () => {

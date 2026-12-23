@@ -5,7 +5,6 @@ vi.mock('../../../services/sandbox', () => ({
   sandboxService: {
     getSandbox: vi.fn(async (_caller: unknown, n: string) => ({
       name: n, owner: 'admin', status: n === 'p9m-up' ? 'running' : 'exited', template: 't', created_at: '', extras: {},
-      ca_cert: 'CA PEM', client_cert: 'CERT PEM', client_key: 'KEY PEM',
       tunnel_urls: n === 'p9m-up' ? ['up-inner-web-port8080.lvh.me'] : ['down-inner-web-port8080.lvh.me'],
       ...(n === 'p9m-up' ? {} : { app_services: { 'down-inner-web-port8080.lvh.me': 'web' } }),
     })),
@@ -57,6 +56,7 @@ vi.mock('../../../services/claudeLogin', () => ({
 }))
 // A check that never ends: the record does not wait for it
 vi.mock('../../../services/executor/claudeLogin', () => ({ refreshClaudeLogin: vi.fn(() => new Promise(() => {})) }))
+vi.mock('../../../services/sandboxFs', async orig => ({ ...(await orig<object>()), readSandboxFileIfAny: (_dir: string, f: string) => ({ 'certs/client/ca.pem': 'CA PEM', 'certs/client/cert.pem': 'CERT PEM', 'certs/client/key.pem': 'KEY PEM' })[f] ?? null }))
 const { appStatuses } = await import('../../../services/appProbe')
 const { refreshClaudeLogin } = await import('../../../services/executor/claudeLogin')
 const { sandboxService } = await import('../../../services/sandbox')

@@ -9,6 +9,7 @@ import { markAsleepNow } from '../lockWrite'
 import { nudgeTraefik, removeProjectContainers } from '../project'
 import { sandboxDir, sandboxParent } from '../sandboxPaths'
 import { keepLastPrune } from '../sleepPrune'
+import { dropInner } from './innerLink'
 import { fileTurn } from './moveState'
 import { assertMadeAgain, notMadeAgain } from './notMadeAgain'
 import { assertFoldersThere, foldersGone } from './refusedStarts'
@@ -24,6 +25,7 @@ const takeDown = (name: string): Promise<void> => fileTurn(name, async () => {
   // Stopped first, with the service's own grace period: its prune line is written during the stop. Then the
   // line is kept, as the log goes with the container.
   if (there) await composeStop(composePath).catch(err => console.warn(`[deep-sleep] ${name}: stop before down failed:`, errMsg(err)))
+  await dropInner(name)
   await keepLastPrune(name)
   if (there) await composeDown(composePath)
   await removeProjectContainers(name)

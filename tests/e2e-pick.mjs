@@ -37,6 +37,9 @@ const OWN = [
   // Who is asking: every way in, and a break-in without a proof. The modules beside login/ are only its own
   [/^services\/login\/|^services\/(principal|cookies|tokens|sshKeys|session|oidc|loginGuard|executor\/proof)\.ts$|^docker-compose\.yml$|^tests\/compose\/oidc-provider\./, 'login.sh'],
   [/^services\/login\/|^services\/(principal|cookies|tokens|sshKeys|session|oidc|loginGuard|executor\/proof)\.ts$/, 'break-in.sh'],
+  // The reader of the sandboxes' own Docker, and what carries its connections and terminals
+  [/^services\/inner\/|^services\/(inner\w*|sandboxLogs|termin\w*)\.ts$|^services\/executor\/(innerLink|inProcess\/inner)\.ts$|^tests\/terminal-client\.cjs$/, 'inner-reader.sh'],
+  [/^services\/inner\/|^services\/inner\w*\.ts$|^services\/executor\/(innerLink|inProcess\/inner)\.ts$/, 'break-in.sh'],
   // The registry: who may push and pull, its tokens, the scan, the deletes and the garbage collection
   [/^services\/(registry\w*|passwordHash|secretRules|tarReader)\.ts$|^services\/executor\/(registry\w*|inProcess\/registry)\.ts$|^routes\/(v2\/auth|registry|sandboxes\/\[name\]\/registry)\/|^registry\/|^docker-compose\.yml$/, 'registry.sh'],
   // What keeps a break-in into the web away from Docker: the executor's socket and checks, the compose split

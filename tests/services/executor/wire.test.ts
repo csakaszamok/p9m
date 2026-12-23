@@ -5,6 +5,7 @@ import { QuietTimeoutError } from '../../../services/backup/quiet'
 import { ResticError } from '../../../services/backup/restic'
 import { EgressError } from '../../../services/egress/rules'
 import { ExecutorError } from '../../../services/executor/errors'
+import { InnerError } from '../../../services/inner/carry'
 import type { OpName } from '../../../services/executor/ops'
 import { CleaningUpError } from '../../../services/executor/removals'
 import type { Caller } from '../../../services/executor/types'
@@ -12,6 +13,7 @@ import { decodeSystem, encodeCaller, ERROR_CLASSES, fromWireError, OP_SCHEMAS, p
 import { HeldError } from '../../../services/hold'
 import { MountError } from '../../../services/hostMounts'
 import { LockedError } from '../../../services/lock'
+import { NO_DOCKER } from '../../../services/noDocker'
 
 /** What the server sends, as the client reads it back */
 const across = (err: unknown) => fromWireError(JSON.parse(JSON.stringify(toWireError(err))) as WireError)
@@ -29,6 +31,7 @@ describe('errors across the wire', () => {
     ['CleaningUpError', new CleaningUpError('p9m-a')],
     ['QuietTimeoutError', new QuietTimeoutError('p9m-a')],
     ['ResticError', new ResticError('locked', 'repository is locked')],
+    ['InnerError', new InnerError('timeout', 'p9m-a')],
   ]
 
   it('every registered error class survives the wire', () => {
@@ -48,10 +51,12 @@ describe('errors across the wire', () => {
     const status = (e: unknown) => toWireError(e).status
     expect(status(cases[0][1])).toBe(409)
     expect(status(cases[1][1])).toBe(409)
+    expect([status(new InnerError('no web', 'p9m-a')), status(new InnerError('refused', 'p9m-a')), status(new InnerError('full', 'p9m-a'))]).toEqual([503, 502, 502])
     expect(status(new BusyError('x'))).toBe(409)
     expect(status(new CleaningUpError('p9m-a'))).toBe(409)
     expect(status(new ExecutorError(403, 'x'))).toBe(403)
     expect(status(new Error('Sandbox not found: p9m-x'))).toBe(404)
+    expect(status(new Error(NO_DOCKER))).toBe(409)
     expect(status(new Error('boom'))).toBe(500)
   })
 

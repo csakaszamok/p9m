@@ -10,8 +10,10 @@ let pending: Promise<Executor> | null = null
 const waiting = (p: Promise<Executor>): Executor => ({
   call: async (...a) => (await p).call(...a),
   shell: async (...a) => (await p).shell(...a),
+  innerShell: async (...a) => (await p).innerShell(...a),
   download: async (...a) => (await p).download(...a),
   upload: async (...a) => (await p).upload(...a),
+  logs: async (...a) => (await p).logs(...a),
 })
 
 /** The executor the web calls. Without initExecutor (tests, scripts): the one in this process */

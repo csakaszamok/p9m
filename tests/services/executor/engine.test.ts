@@ -132,7 +132,7 @@ describe('the executor on an old Docker', () => {
       const box = path.join(top, 'sandboxes', 'u', 'demo')
       fs.mkdirSync(box, { recursive: true, mode: 0o700 }); fs.mkdirSync(path.join(top, 'executor'))
       fs.writeFileSync(path.join(box, 'docker-compose.yml'), 'services: {}\n', { mode: 0o600 })
-      vi.stubEnv('SANDBOXES_DIR', path.join(top, 'sandboxes')); vi.stubEnv('EXECUTOR_DATA_DIR', path.join(top, 'executor')); vi.stubEnv('AUDIT_DIR', path.join(top, 'executor', 'audit'))
+      vi.stubEnv('SANDBOXES_DIR', path.join(top, 'sandboxes')); vi.stubEnv('EXECUTOR_DATA_DIR', path.join(top, 'executor')); vi.stubEnv('P9M_INNER_SOCKET', '/nowhere/inner.sock'); vi.stubEnv('AUDIT_DIR', path.join(top, 'executor', 'audit'))
       const state = () => ['.', ...fs.readdirSync(top, { recursive: true }) as string[]].sort().map(f => { const s = fs.lstatSync(path.join(top, f)); return `${f} ${s.mode} ${s.uid}:${s.gid} ${s.ino} ${s.mtimeMs} ${s.ctimeMs}` })
       const before = state(), at = testSocket()
       await expect(startExecutor({ path: at, proofs: testProofs().proofs, engine: () => requireEngine(async () => v('25.0.5', '1.44')) })).rejects.toBeInstanceOf(EngineTooOld)

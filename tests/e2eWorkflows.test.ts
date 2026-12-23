@@ -206,6 +206,18 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
     expect(step?.if).toBe("(inputs.only == '' && matrix.shard == 1) || inputs.only == 'login.sh'")
     expect(step?.run).toContain('P9M_PASSWORD=')
   })
+  it("the reader of the sandboxes' own Docker: what its trouble does to the rest, and a break-in", () => {
+    for (const f of ['services/inner/docker.ts', 'services/inner/logs.ts', 'services/innerCarrier.ts', 'services/executor/innerLink.ts', 'services/executor/inProcess/inner.ts']) {
+      expect(fs.existsSync(path.join(root, f)), f).toBe(true)
+      expect(runs(f), f).toEqual(['sysbox.yml break-in.sh', 'sysbox.yml egress.sh', 'sysbox.yml inner-reader.sh'])
+    }
+    expect(runs('tests/terminal-client.cjs')).toEqual(['sysbox.yml egress.sh', 'sysbox.yml inner-reader.sh'])
+  })
+  it('a terminal needs a browser session: its scripts have the admin password, on every runtime', () => {
+    const steps = ['sysbox.yml', 'kata.yml', 'qemu.yml'].flatMap(f => load(f).jobs.e2e.steps).filter(s => ['new-sandbox.sh', 'inner-reader.sh'].includes(scriptOf(s) ?? ''))
+    expect(steps).toHaveLength(4)
+    for (const s of steps) expect(s.run).toContain('P9M_PASSWORD=')
+  })
   it('the registry: who may push and pull, the scan, the deletes', () => {
     const files = ['services/registryScans.ts', 'services/registryGc.ts', 'services/registryPasswords.ts', 'services/passwordHash.ts', 'services/secretRules.ts', 'services/tarReader.ts', 'services/executor/registryKey.ts',
       'services/executor/registryToken.ts', 'services/executor/inProcess/registry.ts', 'routes/v2/auth/GET.ts', 'routes/registry/notify/POST.ts', 'routes/sandboxes/[name]/registry/[app]/[digest]/DELETE.ts', 'registry/config.yml']

@@ -1,5 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
-import { PassThrough } from 'stream'
+import type { LogEvent } from '../../../services/innerTypes'
+import { setExecutorForTests } from '../../../services/executor'
+import { ExecutorError } from '../../../services/executor/errors'
 
 vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
 vi.mock('../../../services/sandbox', () => ({
@@ -15,18 +17,13 @@ vi.mock('../../../services/sandbox', () => ({
 vi.mock('../../../services/tokens', () => ({
   resolveToken: vi.fn((t: string) => t === 'p9m_u' ? { owner: 'u@example.com', sandbox: null } : t === 'p9m_scoped' ? { owner: 'u@example.com', sandbox: 'p9m-a' } : null),
 }))
-vi.mock('../../../services/sandboxLogs', async orig => {
-  const frame = (s: string) => { const b = Buffer.from(s); const h = Buffer.alloc(8); h[0] = 1; h.writeUInt32BE(b.length, 4); return Buffer.concat([h, b]) }
-  return {
-    ...(await orig<object>()),
-    innerLogSource: vi.fn(() => ({
-      list: async () => [{ Id: 'c1', Labels: { 'com.docker.compose.service': 'web' } }],
-      tty: async () => false,
-      logs: async () => { const s = new PassThrough(); s.write(frame('2026-10-02T09:00:00Z hello\n')); return s },
-    })),
-  }
-})
-const { innerLogSource } = await import('../../../services/sandboxLogs')
+/** The executor's logs, open until their signal */
+const logs = vi.fn(async (_c: unknown, _name: string, _o: unknown, signal: AbortSignal) => (async function* (): AsyncGenerator<LogEvent> {
+  yield { status: 'following', note: 'following' }
+  yield { container: 'web', stream: 'out', line: 'hello', t: '2026-10-02T09:00:00Z' }
+  await new Promise(r => { signal.addEventListener('abort', r) })
+})())
+setExecutorForTests({ logs } as never)
 const { default: get } = await import('../../../routes/sandboxes/[name]/logs/stream/GET')
 const req = (name: string, token?: string) => new Request(`http://localhost/sandboxes/${name}/logs/stream`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
 
@@ -50,12 +47,30 @@ describe('GET /sandboxes/:name/logs/stream', () => {
     }
   })
 
+  it('asks the executor as the caller, and lets go of it when the viewer goes', async () => {
+    logs.mockClear()
+    await readUntil(await get(req('p9m-a', 'p9m_scoped')), 'hello')
+    const [caller, name, what, signal] = logs.mock.calls[0]
+    expect([caller, name, what]).toEqual([expect.objectContaining({ sub: 'u@example.com', sandbox: 'p9m-a' }), 'p9m-a', { tail: 100, follow: true }])
+    expect(signal.aborted).toBe(true)
+  })
+
+  it('refused by the executor: signed out is a 401, too many viewers a 429, and the place is free again', async () => {
+    const refuse = async (err: Error) => { logs.mockRejectedValueOnce(err); return get(req('p9m-a', 'p9m_u')) }
+    for (let i = 0; i < 6; i++) {
+      expect((await refuse(new ExecutorError(409, 'logs: too many viewers for this sandbox'))).status).toBe(429)
+      expect((await refuse(new Error('Sandbox not found: p9m-a'))).status).toBe(404)
+      expect((await refuse(Object.assign(new Error('Docker in p9m-a cannot be reached just now'), { why: 'no reader' }))).status).toBe(503)
+      await expect(refuse(new ExecutorError(401, 'proof: expired'))).rejects.toMatchObject({ status: 401 })
+    }
+  })
+
   it('says asleep and ends for a sandbox that is not running, without touching it', async () => {
-    vi.mocked(innerLogSource).mockClear()
+    logs.mockClear()
     const res = await get(req('p9m-zz', 'p9m_u'))
     const text = await readUntil(res, '\u0000never')
     expect(text).toBe('event: status\ndata: {"status":"asleep","text":"asleep — start it to see its logs"}\n\n')
-    expect(innerLogSource).not.toHaveBeenCalled()
+    expect(logs).not.toHaveBeenCalled()
   })
 
   it('401 without sign-in, 404 for someone else\'s or a missing sandbox', async () => {

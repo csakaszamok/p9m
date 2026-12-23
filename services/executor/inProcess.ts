@@ -4,6 +4,7 @@ import { egressOps } from './inProcess/egress'
 import { fileOps, streams } from './inProcess/exec'
 import { folderOps } from './inProcess/folder'
 import { hostOps } from './inProcess/host'
+import { innerOps } from './inProcess/inner'
 import { keyOps } from './inProcess/keys'
 import { lifecycle } from './inProcess/lifecycle'
 import { readOps } from './inProcess/reads'
@@ -23,7 +24,7 @@ export const BETWEEN_PROCESSES = ['audit.drain', 'audit.event'] as const satisfi
 
 /** What each operation does: every one, but those between processes. Every handler imports what it needs when it is
  * called (await import). */
-export const inProcessOps: { [K in Exclude<OpName, typeof BETWEEN_PROCESSES[number]>]: Handler<K> } = { ...hostOps, ...readOps, ...lifecycle, ...timers, ...settingsOps, ...keyOps, ...folderOps, ...fileOps, ...egressOps, ...backupOps, ...eventOps, ...registryOps }
+export const inProcessOps: { [K in Exclude<OpName, typeof BETWEEN_PROCESSES[number]>]: Handler<K> } = { ...hostOps, ...readOps, ...lifecycle, ...timers, ...settingsOps, ...keyOps, ...folderOps, ...fileOps, ...innerOps, ...egressOps, ...backupOps, ...eventOps, ...registryOps }
 
 /**
  * Not in readOps, and yet they change no container: the console asks most of them with every page and every refresh, the
@@ -35,7 +36,7 @@ const KEEPS_LIST: ReadonlySet<OpName> = new Set<OpName>([
   'host.info', 'host.webNetworks',
   'backup.config', 'backup.view', 'backup.brief', 'backup.overview', 'backup.page',
   'egress.dropped', 'egress.gatewayStarted', 'egress.ping',
-  'claudeLogin.refresh', 'files.list', 'files.readText', 'sandbox.generatedKey',
+  'inner.apps', 'inner.containers', 'inner.volumes', 'inner.keys', 'claudeLogin.refresh', 'files.list', 'files.readText', 'sandbox.generatedKey',
   'audit.drain', 'events.drain', 'sandbox.removalPending', 'registry.token', 'names.removed',
 ])
 

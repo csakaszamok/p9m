@@ -25,6 +25,21 @@ describe('the middlewares Traefik reads', () => {
     await refreshRunningLinks({ running: async () => ['p9m-a', 'p9m-a', 'p9m-b'], links: async n => { asked.push(n); return [] } })
     expect(asked).toEqual(['p9m-a', 'p9m-b'])
   })
+  it('four owners whose Docker drips its answer do not hold every place: two each while others wait', async () => {
+    const slow = Array.from({ length: 24 }, (_, i) => `p9m-slow${i}`), quick = Array.from({ length: 6 }, (_, i) => `p9m-q${i}`), asked: string[] = []
+    let end = () => {}
+    const dripped = new Promise<void>(r => { end = r })
+    const round = refreshRunningLinks({
+      running: async () => [...slow, ...quick], away: () => false, unread: () => false, ownerOf: n => n.startsWith('p9m-slow') ? `eve${Number(n.slice(8)) % 4}` : 'ann',
+      links: async n => { asked.push(n); if (n.startsWith('p9m-slow')) await dripped; return [] },
+    })
+    await new Promise(r => setTimeout(r, 20))
+    expect(asked.filter(n => n.startsWith('p9m-q'))).toEqual(quick)
+    // And with nobody else there, four each
+    expect(asked.filter(n => n.startsWith('p9m-slow'))).toHaveLength(16)
+    end()
+    expect((await round).size).toBe(30)
+  })
 })
 
 describe('the routers of granted app names', () => {

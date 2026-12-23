@@ -1,9 +1,8 @@
 import { pageSession } from './ui/layout'
-import { getOwnedSandbox } from './access'
+import { getOwnedMeta } from './access'
 import { signedOut, throwSignIn } from './login/asCaller'
 import type { Principal } from './principal'
-import { CONTAINER_NAME } from './sandboxContainers'
-import { terminalResume, type TerminalResume } from './terminalResume'
+import { CONTAINER_NAME, terminalResume, type TerminalResume } from './terminalResume'
 
 export const MAX_TERMINALS_PER_USER = 5
 const open = new Map<string, number>()
@@ -43,7 +42,7 @@ export async function checkTerminalUpgrade(url: string, headers: Record<string, 
   const session = pageSession(new Request(`http://localhost${url}`, { headers: { cookie } }))
   if (!session) return { ok: false, status: 401, reason: 'Sign in first' }
   const p = { sub: session.sub, role: session.role, via: 'session' as const }
-  try { await getOwnedSandbox(p, name) } catch (err) {
+  try { await getOwnedMeta(p, name) } catch (err) {
     // Signed out since the page was opened
     if (signedOut(err)) return { ok: false, status: 401, reason: 'Sign in first' }
     throwSignIn(err)

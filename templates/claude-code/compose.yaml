@@ -3,7 +3,7 @@
 # The home directory is a volume: the sign-in and /home/agent/workspace survive a restart and sleep.
 services:
   claude:
-    image: docker/sandbox-templates:claude-code
+    image: docker/sandbox-templates:claude-code-0.10.0@sha256:30ec2b1bb76e3993aff912c553a5c249ad95b595249a32fde7158eafb71bda25
     container_name: claude
     # The image's docker group, to the socket's group (passwordless sudo in the image); then stay up for the terminal
     entrypoint: ["bash", "-c", "g=$$(stat -c %g /var/run/docker.sock); [ \"$$(getent group docker | cut -d: -f3)\" = \"$$g\" ] || sudo groupmod -o -g \"$$g\" docker; exec sleep infinity"]
@@ -13,7 +13,7 @@ services:
     restart: unless-stopped
 
   http-echo:
-    image: hashicorp/http-echo:latest
+    image: hashicorp/http-echo:1.0.0@sha256:fcb75f691c8b0414d670ae570240cbf95502cc18a9ba57e982ecac589760a186
     container_name: http-echo
     command:
       - "-text=hello ${name}"
