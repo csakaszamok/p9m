@@ -242,6 +242,39 @@ describe('host folders as subpaths of their root', () => {
   })
 })
 
+describe('a sandbox made since 0.26, whose own files are subpaths too', () => {
+  const made = () => yaml.dump({ ...RUNTIME.docker_compose as object, volumes: { ...(RUNTIME.docker_compose as { volumes: object }).volumes, p9m_files: { external: true, name: 'p9m_sandboxes' } } }, { lineWidth: -1 })
+    .split('${sandbox_path}').join('admin/p9m-shop').split('${name}').join('p9m-shop')
+  const a = { host: '/srv/shared/a', target: '/mnt/a', readonly: false }
+
+  it('ownTargets: the same as for one with binds, with a host folder or without', () => {
+    expect(ownTargets(made()).sort()).toEqual(ownTargets(compose()).sort())
+    expect(ownTargets(withMounts(made(), [a])).sort()).toEqual(ownTargets(compose()).sort())
+    expect(readMounts(made())).toEqual([])
+  })
+  it('validateMount: refused over its own files, taken beside them', () => {
+    for (const target of ['/inner', '/certs', '/certs/server/a', '/root/x', '/var/lib/docker']) expect(validateMount({ host: '/srv/shared', target }, ctx([], made())), target).toMatch(/own mount/)
+    expect(validateMount({ host: a.host, target: a.target }, ctx([], made()))).toEqual(a)
+  })
+  it('setMounts: added beside its files, taken away again without a trace; refused by Docker, the file is as it was', async () => {
+    const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-made-')), 'docker-compose.yml'), before = made()
+    fs.writeFileSync(f, before)
+    const deps = { composePath: () => f, recreate: vi.fn(async () => {}), ownFolders: async () => [], mountOptions: async () => ['rw'] }
+    vi.stubEnv('HOST_MOUNT_ROOTS', '/srv/shared')
+    try {
+      expect(await setMounts('p9m-shop', 'running', [a], deps)).toEqual([a])
+      const doc = yaml.load(fs.readFileSync(f, 'utf8')) as { services: { sandbox: { volumes: unknown[] } }; volumes: Record<string, unknown> }
+      expect(doc.services.sandbox.volumes).toEqual([...(yaml.load(before) as typeof doc).services.sandbox.volumes, entry('/srv/shared', 'a', '/mnt/a', false)])
+      expect(doc.volumes.p9m_files).toEqual({ external: true, name: 'p9m_sandboxes' })
+      expect(await setMounts('p9m-shop', 'running', [], deps)).toEqual([])
+      expect(yaml.load(fs.readFileSync(f, 'utf8'))).toEqual(yaml.load(before))
+      fs.writeFileSync(f, before)
+      await expect(setMounts('p9m-shop', 'running', [a], { ...deps, recreate: vi.fn().mockRejectedValueOnce(new Error('no')).mockResolvedValueOnce(undefined) })).rejects.toMatchObject({ status: 409 })
+      expect(fs.readFileSync(f, 'utf8')).toBe(before)
+    } finally { vi.unstubAllEnvs() }
+  })
+})
+
 describe('setMounts', () => {
   const file = () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-mounts-'))

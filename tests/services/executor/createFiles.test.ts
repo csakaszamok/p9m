@@ -14,7 +14,7 @@ for (const [k, v] of Object.entries({ SANDBOXES_DIR: path.join(root, 'sb'), DEFA
   TEMPLATES_DIR: './templates', RUNTIMES_DIR: './runtimes', EGRESS_FIREWALL: 'off', EXECUTOR_DATA_DIR: path.join(root, 'data') })) vi.stubEnv(k, v)
 vi.mock('../../../services/docker', () => ({
   listManagedContainers: vi.fn(async () => []), resolveHostSandboxesDir: vi.fn(async () => '/host/opt/sandboxes'), getContainerIdByName: vi.fn(async () => 'c'),
-  getContainerStatus: vi.fn(async () => 'running'), engineApiVersion: vi.fn(async () => '1.48'), execRun: vi.fn(), listedSandboxState: vi.fn(async () => null), dockerSubnets: vi.fn(async () => []),
+  getContainerStatus: vi.fn(async () => 'running'), engineApiVersion: vi.fn(async () => '1.48'), execRun: vi.fn(), listedSandboxState: vi.fn(async () => null), getSandboxState: vi.fn(async () => null), restartIfRunning: vi.fn(async () => {}), dockerSubnets: vi.fn(async () => []),
 }))
 vi.mock('../../../services/compose', () => ({
   composeUp: vi.fn(async (file: string) => { up(file) }), startUnderWay: vi.fn(() => false), composeUpInner: vi.fn(async () => {}), composeStop: vi.fn(async () => {}), composeStart: vi.fn(async () => {}), composeDown: vi.fn(async () => {}),
@@ -35,6 +35,8 @@ vi.mock('../../../services/quota', () => ({ reserveWake: vi.fn(async () => ({ ok
 const { sandboxOps } = await import('../../../services/executor/sandboxOps')
 const { rotateDockerKeys } = await import('../../../services/executor/dockerKeys')
 const { addSandboxKey, writeAuthorizedKeys } = await import('../../../services/executor/sshKeys')
+const { migrateVhostTimeout } = await import('../../../services/uploadTimeoutMigration')
+const { migrateIsolatedNetwork } = await import('../../../services/networkMigration')
 afterAll(() => { vi.unstubAllEnvs(); fs.rmSync(root, { recursive: true, force: true }) })
 
 describe.skipIf(process.getuid?.() !== 0)("a new sandbox's folder", () => {
@@ -66,7 +68,7 @@ describe('the files a sandbox mounts', () => {
   })
 
   // A running container goes on seeing the file or folder it was started with: one put in its place would never reach it
-  it('a new SSH key, new Docker keys and other ports are written into the same file or folder', async () => {
+  it('a new SSH key, new Docker keys and other ports are written into the same file or folder, and so is frps.toml by the migrations', async () => {
     await sandboxOps.createSandbox({ rawName: 'kept', owner: 'admin', innerStack: false, ownerKeys: [] })
     const users = path.join(root, 'sb', 'admin'), dir = path.join(users, 'p9m-kept')
     const files = Object.keys(docker)
@@ -81,6 +83,19 @@ describe('the files a sandbox mounts', () => {
     await rotateDockerKeys('p9m-kept', false, users)
     expect(read('certs/server/cert.pem')).not.toBe(cert)
     expect(read('daemon.json')).toContain('insecure-registries')
+    expect(inodes()).toEqual(before)
+
+    // frps.toml as releases before 0.21.10 and 0.12.23 left it, and what writes it at the start
+    const toml = read('frps.toml')
+    fs.writeFileSync(path.join(dir, 'frps.toml'), toml.replace(/^vhostHTTPTimeout.*\n/m, ''))
+    expect(await migrateVhostTimeout(users)).toEqual(['p9m-kept'])
+    expect(read('frps.toml')).toContain('vhostHTTPTimeout')
+    const file = path.join(dir, 'docker-compose.yml'), doc = yaml.load(fs.readFileSync(file, 'utf8')) as { services: Record<string, { networks?: unknown }> }
+    doc.services.frps.networks = { default: null }
+    fs.writeFileSync(file, yaml.dump(doc))
+    fs.writeFileSync(path.join(dir, 'frps.toml'), toml.replace(/^bindPort = .*$/m, 'bindPort = 7000'))
+    expect(await migrateIsolatedNetwork(users)).toEqual(['p9m-kept'])
+    expect(read('frps.toml')).not.toContain('bindPort = 7000')
     expect(inodes()).toEqual(before)
 
     writePorts('p9m-kept', [], { dir, instance: 'kept', domain: 'example.com' })

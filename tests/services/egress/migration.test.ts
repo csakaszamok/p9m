@@ -78,7 +78,7 @@ const { EGRESS_IMAGE } = await import('../../../services/egress/image')
 const { egressView } = await import('../../../services/egress/view')
 const { EgressError } = await import('../../../services/egress/actions')
 const { stackOfFiles } = await import('../../../services/executor/ownFolders')
-const { fileMount } = await import('../../../services/composeFiles')
+const { fileMount, fileOf: mountedFile } = await import('../../../services/composeFiles')
 const { withBinds } = await import('../../helpers/composeBodies')
 const { forgetSandboxDir } = await import('../../../services/sandboxPaths')
 const { subnetLock, freeSubnet } = await import('../../../services/sandboxSubnet')
@@ -115,6 +115,16 @@ const composeOf = (name: string) => path.join(dirOf(name), 'docker-compose.yml')
 function put(name: string, text: string, files: Record<string, string> = {}): void {
   fs.mkdirSync(dirOf(name), { recursive: true })
   fs.writeFileSync(composeOf(name), text)
+  // The files it mounts are there, as in any sandbox; Envoy's is written by who makes the gateway
+  type Mounting = { services?: Record<string, { volumes?: unknown[] }> } | null
+  let doc = null as Mounting
+  try { doc = yaml.load(text) as Mounting } catch { /* a test's broken file */ }
+  for (const s of Object.values(doc?.services ?? {})) for (const v of s.volumes ?? []) {
+    const f = mountedFile(v)
+    if (!f || f.file === 'envoy.yaml') continue
+    fs.mkdirSync(path.dirname(path.join(dirOf(name), f.file)), { recursive: true })
+    fs.writeFileSync(path.join(dirOf(name), f.file), '')
+  }
   for (const [f, t] of Object.entries(files)) fs.writeFileSync(path.join(dirOf(name), f), t)
   forgetSandboxDir()
 }
@@ -262,13 +272,49 @@ describe('migrateEgress', () => {
       it(what, async () => {
         make()
         states.set('p9m-a', state('running'))
-        const files = () => fs.readdirSync(dirOf('p9m-a')).sort().map(f => [f, fileOf(path.join(dirOf('p9m-a'), f))])
+        const files = () => fs.readdirSync(dirOf('p9m-a')).sort().filter(f => fs.statSync(path.join(dirOf('p9m-a'), f)).isFile()).map(f => [f, fileOf(path.join(dirOf('p9m-a'), f))])
         const before = files()
         expect(await m.migrateEgress()).toEqual([])
         expect(files()).toEqual(before)
         expect(steps).toEqual([])
       })
     }
+  })
+
+  describe('with a file it mounts missing', () => {
+    const said = () => err.mock.calls.flat().join(' ')
+    const LACKS = /p9m-a.*frps\.toml is missing/
+    it('it is not taken down, since it could not come back: left as it is, at each start', async () => {
+      put('p9m-a', rendered('sysbox', 'p9m-a', NEW))
+      fs.rmSync(path.join(dirOf('p9m-a'), 'frps.toml'))
+      states.set('p9m-a', state('running'))
+      const before = fileOf(composeOf('p9m-a'))
+      for (let i = 0; i < 2; i++) {
+        expect(await m.migrateEgress()).toEqual([])
+        expect(steps).toEqual([])
+        expect(fileOf(composeOf('p9m-a'))).toBe(before)
+        expect(there('p9m-a', MOVE_FILE)).toBe(false)
+      }
+      expect(said()).toMatch(LACKS)
+    })
+    it('nor when its containers are not made from its file', async () => {
+      put('p9m-a', rendered('sysbox', 'p9m-a', NEW))
+      await m.migrateEgress() // deep sleep: the file only
+      fs.rmSync(path.join(dirOf('p9m-a'), 'frps.toml'))
+      projects.set('p9m-a', [{ service: 'sandbox', state: 'running', error: '' }])
+      await m.migrateEgress()
+      expect(steps).toEqual([])
+      expect(said()).toMatch(LACKS)
+    })
+    it("the gateway's own file is no reason: the move writes it", async () => {
+      put('p9m-a', rendered('sysbox', 'p9m-a', NEW))
+      await m.migrateEgress()
+      fs.rmSync(path.join(dirOf('p9m-a'), 'envoy.yaml'))
+      fs.writeFileSync(composeOf('p9m-a'), fileOf(composeOf('p9m-a')).replace(EGRESS_IMAGE, 'ghcr.io/csakaszamok/p9m-egress:0.0.1'))
+      states.set('p9m-a', state('running'))
+      expect(await m.migrateEgress()).toEqual(['p9m-a'])
+      expect(there('p9m-a', 'envoy.yaml')).toBe(true)
+    })
   })
 
   describe('with a host folder that is refused now', () => {
@@ -314,7 +360,7 @@ describe('migrateEgress', () => {
       const keep = { host: '/srv/media', target: '/mnt/m', readonly: true }
       /** Its note has the folder, its file does not (but one mounted since) */
       const left = () => {
-        put('p9m-a', withMounts(rendered('sysbox', 'p9m-a', NEW), [keep], { stack: 'p9m', roots: ['/srv'] }), { [MOVE_FILE]: JSON.stringify({ was: 'running', compose: mounted('p9m-a'), daemon: null, egress: null }) })
+        put('p9m-a', withMounts(rendered('sysbox', 'p9m-a', NEW), [keep], { stack: 'p9m', roots: ['/srv'] }), { [MOVE_FILE]: JSON.stringify({ was: 'running', compose: mounted('p9m-a'), daemon: '', egress: null }) })
       }
       it('is finished: behind its gateway, up again', async () => {
         left()
@@ -581,6 +627,19 @@ describe('migrateEgress', () => {
     expect(there('p9m-a', 'envoy.yaml')).toBe(true)
     expect(restarted).toContain('p9m-a-egress')
     expect(steps).toEqual([])
+  })
+
+  it("envoy.yaml changed: another file in its place, which a running gateway never sees, so the gateway is restarted; unchanged: not", async () => {
+    put('p9m-a', rendered('sysbox', 'p9m-a', NEW))
+    await m.migrateEgress()
+    const file = path.join(dirOf('p9m-a'), 'envoy.yaml'), before = fs.statSync(file).ino
+    restarted.length = 0
+    await applyMode('p9m-a')
+    expect([restarted, fs.statSync(file).ino]).toEqual([[], before])
+    writeState('p9m-a', BLOCK_STATE)
+    await applyMode('p9m-a')
+    expect(fs.statSync(file).ino).not.toBe(before)
+    expect(restarted).toEqual(['p9m-a-egress'])
   })
 
   it('a Kata sandbox keeps its own /28 (its dns service holds .2)', async () => {

@@ -112,10 +112,12 @@ describe('a runtime of one\'s own written for a release before 0.26', () => {
   })
   it('stops no other one, and is logged once, not at every list', () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.stubEnv('RUNTIMES_DIR', dir)
     try {
-      for (let i = 0; i < 3; i++) expect(listRuntimes(dir).map(r => r.name)).toEqual(['right'])
+      // The migrations read it between, as it is: that is no reason to say it again
+      for (let i = 0; i < 3; i++) { expect(listRuntimes(dir).map(r => r.name)).toEqual(['right']); expect(runtimeImages()).toHaveProperty('mine') }
       expect(err.mock.calls.map(c => String(c[0]).slice(0, 30))).toEqual(['[catalog] runtime mine skipped', '[catalog] runtime older skippe'])
-    } finally { err.mockRestore() }
+    } finally { err.mockRestore(); vi.unstubAllEnvs() }
   })
   it('is still read for the sandboxes made from it: they stay on its image, and are no unknown runtime', () => {
     expect(readRuntime('mine', dir).egress).toEqual({ network: 'macvlan' })

@@ -96,14 +96,15 @@ export function readRuntime(name: string, dir = defaultDir()): SandboxRuntime {
 
 const told = new Map<string, string>()
 
-/** Loads each entry; one that does not parse is logged and left out, so it cannot hide the rest. */
-export function loadAll<T>(kind: string, names: string[], load: (name: string) => T): T[] {
+/** Loads each entry; one that does not parse is logged and left out, so it cannot hide the rest. reader: another one
+ * than the usual, that takes what the usual one refuses: what it reads says nothing about that one's refusal. */
+export function loadAll<T>(kind: string, names: string[], load: (name: string) => T, reader = ''): T[] {
   return names.flatMap(name => {
-    const key = `${kind} ${name}`
+    const key = `${kind} ${name}${reader && ` (${reader})`}`
     try { const one = load(name); told.delete(key); return [one] } catch (err) {
       const why = err instanceof Error ? err.message : String(err)
       // Once: the lists are read at every request
-      if (told.get(key) !== why) console.error(`[catalog] ${key} skipped: ${why}`)
+      if (told.get(key) !== why) console.error(`[catalog] ${kind} ${name} skipped: ${why}`)
       told.set(key, why)
       return []
     }
@@ -114,5 +115,5 @@ export function loadAll<T>(kind: string, names: string[], load: (name: string) =
 export function listRuntimes(dir = defaultDir(), load: typeof loadRuntime = loadRuntime): SandboxRuntime[] {
   if (!fs.existsSync(dir)) return []
   const names = fs.readdirSync(dir).filter(f => f.endsWith('.yaml')).map(f => path.basename(f, '.yaml')).filter(n => CATALOG_NAME.test(n))
-  return loadAll('runtime', names, n => load(n, dir)).sort((a, b) => a.name.localeCompare(b.name))
+  return loadAll('runtime', names, n => load(n, dir), load === loadRuntime ? '' : 'as it is').sort((a, b) => a.name.localeCompare(b.name))
 }

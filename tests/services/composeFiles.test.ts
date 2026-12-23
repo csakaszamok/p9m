@@ -103,6 +103,22 @@ describe('a file that is not there', () => {
     for (const start of [true, false]) await expect(composeUpService(file, 'sandbox', start, exec)).rejects.toThrow(SAYS)
     expect(asked).toEqual([])
   })
+  it('a link in its place, or on the way to it, is no file: Docker would look it up elsewhere', () => {
+    for (const [at, to] of [['frps.toml', 'other.toml'], ['frps.toml', '/none/frps.toml'], ['certs', 'elsewhere']]) {
+      makeAll(newCompose('sysbox', NAME))
+      fs.writeFileSync(path.join(dir, 'other.toml'), ''); fs.mkdirSync(path.join(dir, 'elsewhere', 'server'), { recursive: true })
+      fs.renameSync(path.join(dir, at), path.join(dir, `${at}.was`))
+      fs.symlinkSync(to, path.join(dir, at))
+      expect(() => assertFilesThere(file), `${at} -> ${to}`).toThrow(new RegExp(`^p9m-x is not started: its ${at === 'certs' ? 'certs/server' : 'frps\\.toml'} was replaced by a link`))
+      fs.rmSync(path.join(dir, at)); fs.renameSync(path.join(dir, `${at}.was`), path.join(dir, at))
+    }
+    expect(() => assertFilesThere(file)).not.toThrow()
+  })
+  it("a file that mounts another sandbox's folder than the one it is in: both are named", () => {
+    makeAll(newCompose('sysbox', NAME))
+    fs.writeFileSync(file, newCompose('sysbox', NAME).split(`${OWN}/`).join('ann/p9m-x/'))
+    expect(() => assertFilesThere(file)).toThrow(/^p9m-x is not started: its docker-compose\.yml mounts the files of opt\/sandboxes\/ann\/p9m-x, but it is in opt\/sandboxes\/admin\/p9m-x/)
+  })
   it('an old file with binds, and one that cannot be read, are left to Docker', () => {
     fs.writeFileSync(file, withBinds(newCompose('sysbox', NAME), `${HOST_SANDBOXES}/${OWN}`))
     expect(() => assertFilesThere(file)).not.toThrow()

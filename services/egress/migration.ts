@@ -21,11 +21,11 @@ import { applyMode, writeState } from '../executor/egressFiles'
 import { copyMounts } from '../hostMounts'
 import { assertMadeAgain } from '../executor/notMadeAgain'
 import { assertMountsAllowed, stackOfFiles } from '../executor/ownFolders'
-import { withFilesVolume } from '../composeFiles'
+import { assertFilesThere, withFilesVolume } from '../composeFiles'
 import { EgressError, NOT_FILTERED } from './rules'
 import { GATEWAY_SERVICE, hasGateway, sandboxAddressesIn, withGateway, withoutGateway, type ComposeDoc } from './compose'
 import { egressNet, egressPendingWhy, egressStatus, firewallOn, forgetGateways, freeEgressIp } from './gateways'
-import { assertEnvoyFile } from './envoyFile'
+import { assertEnvoyFile, ENVOY_FILE } from './envoyFile'
 import { EGRESS_IMAGE } from './image'
 import { EGRESS_FILE, MOVE_FILE, stateOf, type EgressState } from './state'
 
@@ -196,6 +196,7 @@ const removeNote = (dir: string) => fs.rmSync(path.join(dir, MOVE_FILE), { force
 async function assertComesBack(name: string, composePath: string): Promise<void> {
   assertMadeAgain(name)
   assertEnvoyFile(composePath)
+  assertFilesThere(composePath)
   await assertMountsAllowed(name, fs.readFileSync(composePath, 'utf8'))
 }
 
@@ -243,7 +244,7 @@ async function undo(name: string, dir: string, note: Note): Promise<boolean> {
     forgetGateways()
     putBack(dir, DAEMON, note.daemon, 0o644)
     putBack(dir, EGRESS_FILE, note.egress, WEB_READS)
-    if (note.was !== 'none') assertEnvoyFile(composePath)
+    if (note.was !== 'none') { assertEnvoyFile(composePath); assertFilesThere(composePath) }
     await takeDown(name, composePath, note.was)
     await bringUp(name, composePath, note.was)
     removeNote(dir)
@@ -271,8 +272,8 @@ function move(name: string, dir: string, plan: Exclude<Plan, { kind: 'none' | 's
     // route goes on to it); the sandbox runs on
     const gateway = plan.kind === 'image' ? list?.find(c => c.service === GATEWAY_SERVICE) : undefined
     if (was !== 'none') {
-      // Also for the gateway alone: undo takes every container down
-      try { assertMadeAgain(name); if (!gateway) await assertMountsAllowed(name, fs.readFileSync(composePath, 'utf8')) } catch (e) { throw new EgressError(409, messageOf(e)) }
+      // Also for the gateway alone: undo takes every container down. Envoy's file the move itself writes
+      try { assertMadeAgain(name); assertFilesThere(composePath, ENVOY_FILE); if (!gateway) await assertMountsAllowed(name, fs.readFileSync(composePath, 'utf8')) } catch (e) { throw new EgressError(409, messageOf(e)) }
     }
     let noted = false
     try {

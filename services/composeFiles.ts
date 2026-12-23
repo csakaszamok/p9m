@@ -44,16 +44,23 @@ export function fileOf(mount: unknown): { own: string; file: string } | null {
 
 /**
  * Before containers are made or started: every file they mount is there. Docker makes no missing subpath, as it did a
- * missing bind, and its error does not say which file of whose sandbox it is.
+ * missing bind, and its error does not say which file of whose sandbox it is. A link is not the file: this process would
+ * follow it in its own file system, Docker in the volume. except: one that is written before they are made
  */
-export function assertFilesThere(composePath: string): void {
+export function assertFilesThere(composePath: string, except?: string): void {
   let doc: unknown
   try { doc = yaml.load(fs.readFileSync(composePath, 'utf8')) } catch { return } // compose says what is wrong with it
-  const dir = path.dirname(composePath)
+  const dir = path.dirname(composePath), name = path.basename(dir), own = `${path.basename(path.dirname(dir))}/${name}`
   for (const mount of mountsIn(doc)) {
     const f = fileOf(mount)
-    if (f && !fs.existsSync(path.join(dir, f.file))) {
-      throw new Error(`${path.basename(dir)} is not started: its ${f.file} is missing from opt/sandboxes/${f.own}. Put it back, for example from a backup`)
+    if (!f || f.file === except) continue
+    if (f.own !== own) throw new Error(`${name} is not started: its docker-compose.yml mounts the files of opt/sandboxes/${f.own}, but it is in opt/sandboxes/${own}. Move it back there`)
+    let at = dir
+    for (const part of f.file.split('/')) {
+      at = path.join(at, part)
+      const st = fs.lstatSync(at, { throwIfNoEntry: false })
+      if (!st) throw new Error(`${name} is not started: its ${f.file} is missing from opt/sandboxes/${own}. Put it back, for example from a backup`)
+      if (st.isSymbolicLink()) throw new Error(`${name} is not started: its ${f.file} was replaced by a link in opt/sandboxes/${own}. Put the file itself back, for example from a backup`)
     }
   }
 }
