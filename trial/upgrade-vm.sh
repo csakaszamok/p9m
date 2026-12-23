@@ -99,7 +99,8 @@ wait_for 240 "a visit to $N" app "$N"
 [ "$(sbx "$N" cat /root/kept)" = root-kept ] && pass "a visit brings it back, with its data, on $(image "$N")" || fail "its data after the visit"
 
 # A stop: the prune takes an untagged image, and everything ends by itself
-for i in 1 2; do sbx "$S" sh -c "printf 'FROM $A\nRUN echo $i > /x\n' | docker build -q -t again -" >/dev/null 2>&1 || true; done
+# Untagged from the start: a tag that moves leaves none in the containerd image store
+sbx "$S" sh -c "printf 'FROM $A\nRUN echo 1 > /x\n' | docker build -q -" >/dev/null 2>&1 || true
 [ -n "$(sbx "$S" docker images -qf dangling=true)" ] || fail "no untagged image to prune: the test shows nothing"
 t=$SECONDS; api 200 POST "/sandboxes/$S/stop"; wait_for 260 "$S stopped" is "$S" state exited
 code=$(docker inspect -f '{{.State.ExitCode}}' "$S"); echo "MEASURE: stopped in $((SECONDS - t)) s, exit code $code; $(docker logs "$S" 2>&1 | grep '\[p9m-prune\]' | tail -1)"
