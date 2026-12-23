@@ -10,7 +10,7 @@
 # As root: it reads the sandboxes' folders. It changes .env (the pool, the console for users, backups to a local S3
 # server) and puts it back at the end. On a test stack only: it kills p9m-executor many times.
 #
-# Env vars (all optional): RUNTIME (the server's default runtime), ROUNDS (creates measured, 10), KILLS (10),
+# Env vars (all optional): RUNTIME (made the default one; else the server's), ROUNDS (creates measured, 10), KILLS (10),
 # P9M_API (http://localhost:8081), HOST_DOMAIN (lvh.me), UI_HOST
 
 set -euo pipefail
@@ -116,13 +116,15 @@ answers() {
   # A try each 0.2 s only until the first login: sshd shuts an address out after a few refused ones, and none is refused here
   ( for _ in $(seq 1 150); do login "$2" "$n" && { since "$t0" > "$1.ssh"; break; }; sleep 0.2; done ) &
   local a=$!
-  ( for _ in $(seq 1 300); do inner "$1" "$n" && { since "$t0" > "$1.docker"; break; }; sleep 0.1; done ) &
+  # sysbox-vm has no Docker
+  [ -n "$DOCKER" ] || echo - > "$1.docker"
+  ( [ -n "$DOCKER" ] || exit 0; for _ in $(seq 1 300); do inner "$1" "$n" && { since "$t0" > "$1.docker"; break; }; sleep 0.1; done ) &
   wait $a $!
   [ -s "$1.ssh" ] || fail "$n: no SSH login: $(cat "$work/ssh.err")"
   [ -s "$1.docker" ] || fail "$n: its Docker does not answer"
 }
 # sample GROUP FILE
-sample() { local w; for w in time ssh docker; do echo "$(cat "$2.$w")" >> "$work/$1.$w"; done; echo "  $1: the answer $(cat "$2.time") s, SSH $(cat "$2.ssh") s, its Docker $(cat "$2.docker") s"; }
+sample() { local w; for w in time ssh docker; do grep -vx -- - "$2.$w" >> "$work/$1.$w" || true; done; echo "  $1: the answer $(cat "$2.time") s, SSH $(cat "$2.ssh") s, its Docker $(cat "$2.docker") s"; }
 
 # whole SANDBOX OWNER: everything of it is one owner's
 whole() {
@@ -167,11 +169,12 @@ docker exec "$S3" mkdir /data/pool
 S3_IP=$(docker inspect -f '{{with index .NetworkSettings.Networks "bridge"}}{{.IPAddress}}{{end}}' "$S3")
 ( umask 077; printf 'AWS_ACCESS_KEY_ID=%s\nAWS_SECRET_ACCESS_KEY=%s\n' "$S3_KEY" "$S3_SECRET" > backup/storage.env )
 # The disk: a runner has little free, and a ready one is made only where a whole one fits
-COMMON=(USER_CONSOLE=advanced SANDBOX_QUOTA=60 SANDBOX_DISK=5g SANDBOX_MEMORY=2g "BACKUP_REPOSITORY=s3:http://$S3_IP:9000/pool" "BACKUP_PASSWORD=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')")
+COMMON=(${RUNTIME:+"DEFAULT_RUNTIME=$RUNTIME"} USER_CONSOLE=advanced SANDBOX_QUOTA=60 SANDBOX_DISK=5g SANDBOX_MEMORY=2g "BACKUP_REPOSITORY=s3:http://$S3_IP:9000/pool" "BACKUP_PASSWORD=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')")
 settings "${COMMON[@]}" SANDBOX_POOL=0
 RUNTIME_IS=$(curl -sf -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/runtimes" | jq -r '[.[] | select(.default)][0].name')
 RUNTIME="${RUNTIME:-$RUNTIME_IS}"
 [ "$RUNTIME" = "$RUNTIME_IS" ] || fail "RUNTIME=$RUNTIME, but new sandboxes are $RUNTIME_IS here"
+DOCKER=1; [ "$RUNTIME" != sysbox-vm ] || DOCKER=''
 
 declare -A TOKEN
 for u in "$ANN" "$BOB"; do
@@ -219,7 +222,7 @@ code=$(curl -s -m 30 -o /dev/null -w '%{http_code}' -H "Cookie: $cookie" "$P9M_A
 terminal() { docker compose exec -T p9m node -e "$(cat tests/terminal-client.cjs)" "$P9M_API" "$1" - $((100000 + RANDOM)) 1 <<<"$cookie" > "$work/terminal" 2>&1; }
 ! terminal "$FIRST" && grep -q '^FAILED the terminal is refused: 40' "$work/terminal" || fail "a terminal in it as the admin: $(tail -3 "$work/terminal")"
 IP=$(docker inspect -f '{{(index .NetworkSettings.Networks "traefik-net").IPAddress}}' "$FIRST-frps")
-openssl s_client -connect "$IP:2376" </dev/null 2>/dev/null | grep -q 'BEGIN CERTIFICATE' || fail "its Docker's port does not answer: the next check would say nothing"
+[ -z "$DOCKER" ] || openssl s_client -connect "$IP:2376" </dev/null 2>/dev/null | grep -q 'BEGIN CERTIFICATE' || fail "its Docker's port does not answer: the next check would say nothing"
 ! curl -sfk -m 10 "https://$IP:2376/_ping" >/dev/null 2>&1 || fail "its Docker answers without a client certificate"
 # No key opens it. Straight at its sshd: its address outside leads nowhere yet
 [ -f "$(dir "$FIRST")/authorized_keys" ] && [ ! -s "$(dir "$FIRST")/authorized_keys" ] || fail "its authorized_keys is not there, or not empty"
@@ -232,13 +235,16 @@ pass "Details, SSH key, files, terminal, start, stop and delete: not found; its 
 # Its secrets, and what was written down before it is somebody's
 env_of() { docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$1" | sed -n "s/^$2=//p"; }
 middle() { awk '{ l[NR] = $0 } END { print l[int(NR / 2) + 1] }' "$1"; }
-{ env_of "$FIRST" FRP_TOKEN; env_of "$FIRST-socat" FRPS_API_AUTH | cut -d: -f2-; for k in server client; do middle "$(dir "$FIRST")/certs/$k/key.pem"; done
+{ env_of "$FIRST" FRP_TOKEN; env_of "$FIRST-socat" FRPS_API_AUTH | cut -d: -f2-; for k in ${DOCKER:+server client}; do middle "$(dir "$FIRST")/certs/$k/key.pem"; done
   for k in "$(dir "$FIRST")"/ssh-host-keys/*_key; do middle "$k"; done; } > "$work/secrets"
-[ "$(grep -cE '.{16,}' "$work/secrets")" -ge 5 ] && ! grep -qvE '.{16,}' "$work/secrets" || fail "its secrets were not found, so the logs say nothing"
+[ "$(grep -cE '.{16,}' "$work/secrets")" -ge "$([ -n "$DOCKER" ] && echo 5 || echo 3)" ] && ! grep -qvE '.{16,}' "$work/secrets" || fail "its secrets were not found, so the logs say nothing"
 { for c in $(docker ps -a --filter "label=com.docker.compose.project=$FIRST" --format '{{.Names}}'); do docker logs "$c" 2>&1; done; docker compose logs --no-color; } > "$work/logs"
 [ "$(wc -l < "$work/logs")" -gt 50 ] || fail "no logs"
 ! grep -qFf "$work/secrets" "$work/logs" || fail "a secret of $FIRST is in a log"
 pass "None of its $(wc -l < "$work/secrets") secrets is in a log"
+
+MACHINE=$(sbx "$FIRST" cat /etc/machine-id 2>/dev/null | tr -d '\r' || true)
+[ "$RUNTIME" != sysbox-vm ] || [[ "$MACHINE" =~ ^[0-9a-f]{32}$ ]] || fail "the ready $FIRST has no machine-id: $MACHINE"
 
 # ---- 3. Given
 
@@ -258,6 +264,8 @@ terminal "$G" || fail "a terminal in it as the admin, now that it is given: $(ta
 [ "$(with "${TOKEN[$BOB]}" GET "/sandboxes/$G")" = 404 ] || fail "another user sees it"
 pass "$G is given: its owner's key, the generated one and the registry password work, another user's key does not"
 
+[ "$(sbx "$G" cat /etc/machine-id 2>/dev/null | tr -d '\r' || true)" = "$MACHINE" ] || fail "the hand-out changed its machine-id"
+
 # ---- 4. The next one shares nothing with it
 
 info "4. Another ready one, and what the sandboxes share"
@@ -274,10 +282,10 @@ identity() {
   echo "cloud-init instance|$(in_it "$1" 'cat /var/lib/cloud/data/instance-id')"
   echo "DHCP leases|$(in_it "$1" 'cat /var/lib/dhcp/*.leases /run/systemd/netif/leases/*' | sha256sum | grep -v "$(sha256sum </dev/null | cut -c1-64)")"
   echo "host name|$(in_it "$1" hostname)"
-  echo "Docker's ID|$(in_it "$1" 'docker info --format "{{.ID}}"')"
+  [ -z "$DOCKER" ] || echo "Docker's ID|$(in_it "$1" 'docker info --format "{{.ID}}"')"
   echo "frp token|$(env_of "$1" FRP_TOKEN)"
   echo "password of frps's API|$(env_of "$1-socat" FRPS_API_AUTH)"
-  for k in ssh-key ssh-key.pub registry.hash incarnation certs/server/key.pem certs/server/cert.pem certs/client/key.pem certs/client/cert.pem certs/client/ca.pem $(cd "$d" && ls ssh-host-keys/*); do
+  for k in ssh-key ssh-key.pub registry.hash incarnation ${DOCKER:+certs/server/key.pem certs/server/cert.pem certs/client/key.pem certs/client/cert.pem certs/client/ca.pem} $(cd "$d" && ls ssh-host-keys/*); do
     echo "$k|$([ ! -s "$d/$k" ] || sha256sum < "$d/$k")"
   done
 }
@@ -324,15 +332,25 @@ for n in "$A1" "$A2" "$A3" "$B1" "$B2" "$SECOND" "$PLAIN"; do delete "$n"; done
 # ---- 6. A given one lives like any other
 
 info "6. The life of $G"
-HOST="$(raw "$G")-web-port8080.$HOST_DOMAIN"
+APP_HOST="-web${DOCKER:+-port8080}.$HOST_DOMAIN" HOST="$(raw "$G")$APP_HOST"
 visit() { curl -s -m 20 -H "Host: ${1:-$HOST}" http://localhost/ 2>/dev/null || true; }
 says() { [ "$(visit "${2:-}")" = "$1" ]; }
 is() { [ "$(detail "$1" status)" = "$2" ]; }
 asleep() { local s; s=$(detail "$1" status); [ -n "$s" ] && [ "$s" != running ] && ! docker inspect -f '{{.State.Running}}' "$1" | grep -q true; }
-sbx "$G" docker volume create data >/dev/null
-sbx "$G" docker run --rm -v data:/d "$ALPINE" sh -c "echo pool-$ID > /d/index.html" >/dev/null 2>&1 || fail "its Docker runs nothing"
-sbx "$G" docker pull -q ghcr.io/csakaszamok/python:3-alpine >/dev/null 2>&1 || fail "its Docker pulls nothing"
-t=$(now); sbx "$G" docker run -d --restart unless-stopped --name web -l p9m.access=public -p 8080:8080 -v data:/www ghcr.io/csakaszamok/python:3-alpine python3 -m http.server 8080 -d /www >/dev/null
+# Without a Docker: a service of its systemd, on a port its owner declares
+app_in_vm() {
+  sbx "$G" sh -c "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-minimal >/dev/null && mkdir -p /srv/www && echo pool-$ID > /srv/www/index.html &&
+    printf '[Service]\nWorkingDirectory=/srv/www\nExecStart=/usr/bin/python3 -m http.server 8080\n[Install]\nWantedBy=multi-user.target\n' > /etc/systemd/system/web.service" >/dev/null 2>&1 || fail "it installs nothing"
+  t=$(now); sbx "$G" systemctl enable -q --now web.service || fail "web.service"
+  [ "$(with "${TOKEN[$ANN]}" PUT "/sandboxes/$G/ports" '{"ports":[{"port":8080,"name":"web","type":"http","access":"public"}]}')" = 200 ] || fail "its port: $(said)"
+}
+app_in_docker() {
+  sbx "$G" docker volume create data >/dev/null
+  sbx "$G" docker run --rm -v data:/d "$ALPINE" sh -c "echo pool-$ID > /d/index.html" >/dev/null 2>&1 || fail "its Docker runs nothing"
+  sbx "$G" docker pull -q ghcr.io/csakaszamok/python:3-alpine >/dev/null 2>&1 || fail "its Docker pulls nothing"
+  t=$(now); sbx "$G" docker run -d --restart unless-stopped --name web -l p9m.access=public -p 8080:8080 -v data:/www ghcr.io/csakaszamok/python:3-alpine python3 -m http.server 8080 -d /www >/dev/null
+}
+if [ -n "$DOCKER" ]; then app_in_docker; else app_in_vm; fi
 for _ in $(seq 1 300); do says "pool-$ID" && break; sleep 0.1; done
 APP=$(since "$t"); over "$APP" 10 && fail "its first app answered after $APP s, or never: $(visit | head -c 200)"
 pass "Its first app answers $APP s after its start"
@@ -357,6 +375,7 @@ wait_for 240 "a visit does not wake it from deep sleep" says "pool-$ID"; whole "
 wait_for 60 "no login after deep sleep" login "$work/$ANN" "$G"
 pass "In deep sleep, and awake after a visit, with its data and its owner's key"
 
+if [ "$RUNTIME" = qemu ]; then info "No backups of qemu sandboxes yet (tests/backup.sh)"; else
 backups() { admin GET "/sandboxes/$G/backups" >/dev/null; jq -r "$1" "$work/body"; }
 ended() { [ "$(backups "$1 // \"\"")" != "$2" ] && [ "$(jq -r '.doing // ""' "$work/body")" = '' ] && [ "$(jq '.being_made | length' "$work/body")" = 0 ]; }
 # Its backups are its owner's, signed in, and what is made from one belongs to who asks
@@ -370,10 +389,12 @@ wait_for 900 "the restore does not end" ended .last_restore.at "$B4"
 [ "$(backups .last_restore.result)" = ok ] || fail "the restore: $(said)"
 NEW="p9m-back$ID"; [[ "$(admin POST "/sandboxes/$NEW/start")" == 2* ]] || fail "starting $NEW: $(said)"
 case "$(dir "$NEW")" in */Pool/*) fail "a restore took a ready sandbox" ;; esac
-wait_for 240 "the restored one's app does not answer" says "pool-$ID" "back$ID-web-port8080.$HOST_DOMAIN"
+wait_for 240 "the restored one's app does not answer" says "pool-$ID" "back$ID$APP_HOST"
 whole "$NEW" "$ANN"; whole "$G" "$ANN"
 pass "Backed up, and restored as a new one of the same owner"
-delete "$NEW"; delete "$G"
+delete "$NEW"
+fi
+delete "$G"
 gone "$G" || fail "something of $G is left: $(dir "$G") $(left_of "$G" | paste -sd ' ')"
 pass "Deleted, with nothing of it left"
 
@@ -482,7 +503,7 @@ done
 info "9. A ready one's folder is removed by hand"
 STRAY=$(listed); rm -rf "${POOL:?}/$STRAY"
 wait_for 150 "the containers of $STRAY still run" no_containers "$STRAY"
-[[ "$(docker volume ls -q --filter "label=com.docker.compose.project=$STRAY")" == *docker_data* ]] || fail "its volumes are gone too"
+[[ "$(docker volume ls -q --filter "label=com.docker.compose.project=$STRAY")" == *sandbox_root* ]] || fail "its volumes are gone too"
 has_containers "$W" && whole "$W" "$ANN" || fail "$W, which was given, is not as it was"
 pass "Its containers are removed within two minutes, its volumes stay; the given one is untouched"
 info "...and SANDBOX_POOL=0"
