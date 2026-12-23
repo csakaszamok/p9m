@@ -77,6 +77,17 @@ describe('check-host.sh: one minor version at a time, as services/versionStep.ts
     expect(ofData('0.27.0', ran, docker)).toBe('')
     expect(ofData('0.29.0', ran, docker)).toContain('newest 0.27 ')
   })
+  const elsewhere = `docker_ok=true; docker() { case "$1" in ps) echo id;; inspect) echo /run/desktop/mnt/host/c/p9m/data/executor;; esac; }`
+  it('the container names a folder that is not on this machine (Docker Desktop, a remote Docker): the one here counts', () => {
+    expect(ofData('0.26.0', from25, elsewhere)).toBe('')
+    expect(ofData('0.29.0', record('0.26.1'), elsewhere)).toContain('newest 0.27 ')
+    expect(ofData('0.26.0', { ...ran, 'data/executor/audit': null }, elsewhere)).toContain('FAIL data/ is from a Purgatorium before 0.25.0')
+  })
+  it('neither is to be seen, or data/executor is a link to nowhere: not checked, never a failure', () => {
+    const unknown = /^WARN data\/executor cannot be read: not checked/
+    expect(ofData('0.26.0', ran, elsewhere)).toMatch(unknown)
+    for (const docker of ['', elsewhere]) expect(ofData('0.26.0', ran, `${docker}\nmkdir -p data; ln -s /nowhere/at-all data/executor`)).toMatch(unknown)
+  })
   it.runIf(process.getuid?.() === 0)('files that cannot be read: says that it could not check, and how', () => {
     expect(ofData('0.26.0', from25, '', 'nobody')).toMatch(/^WARN .*sudo bash check-host\.sh/)
   })

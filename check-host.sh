@@ -349,12 +349,18 @@ fi
 if [ -e data/registry-auth.crt ] || [ -e data/registry-notify.secret ]; then
   # This script's own release, from its install link (scripts/check-release-version.sh keeps it right)
   this=https://github.com/csakaszamok/p9m/releases/download/v0.25.0/; this=${this%/}; this=${this##*/v}
-  # Where p9m-executor has it, when it was made: an override file may mount another folder
+  # Where p9m-executor has it, when it was made: an override file may mount another folder. Only if that is a folder here:
+  # Docker Desktop and a remote Docker name one of their own
   ex=''
   $docker_ok && ex=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/app/data/executor"}}{{.Source}}{{end}}{{end}}' "$(docker ps -aq --filter label=com.docker.compose.service=p9m-executor 2>/dev/null | head -1)" 2>/dev/null)
-  ex=${ex:-data/executor}
+  hidden=false
+  if [ -z "$ex" ] || [ ! -e "$ex" ]; then
+    # Not there at all is what a version before 0.24 leaves; not if a container has one, or a link leads somewhere
+    [ -e data/executor ] || { [ -z "$ex" ] && [ ! -L data/executor ]; } || hidden=true
+    ex=data/executor
+  fi
   from='' first='' way='install' rule='an upgrade goes one minor version at a time (https://csakaszamok.github.io/p9m/latest/upgrading/)'
-  if [ -e "$ex" ] && ! { [ -r "$ex" ] && [ -x "$ex" ]; } || { [ -e "$ex/version.json" ] && [ ! -r "$ex/version.json" ]; }; then
+  if $hidden || [ -e "$ex" ] && ! { [ -r "$ex" ] && [ -x "$ex" ]; } || { [ -e "$ex/version.json" ] && [ ! -r "$ex/version.json" ]; }; then
     warn "$ex cannot be read: not checked whether $this may follow the version this data is from" "run it as root: sudo bash check-host.sh"
   elif [ -e "$ex/version.json" ]; then from=$(sed -n 's/.*"version":"\([0-9]*\.[0-9]*\)[."+-].*/\1/p' "$ex/version.json")
   elif { [ -e "$ex/copies" ] && [ -e "$ex/exports" ]; } || [ "$(stat -Lc '%a %g' "$ex" 2>/dev/null)" = '750 10001' ]; then from=0.25
