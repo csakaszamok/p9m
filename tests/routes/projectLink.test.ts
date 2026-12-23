@@ -110,9 +110,14 @@ describe('project_dir_link', () => {
 
   it('a link with a token and broken keys: 500, no token', async () => {
     const owner = 'bob@example.com'
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
     const grant = await approvalOf(owner, { kind: 'sandbox', sandbox: 'p9m-bad' })
     const res = await fetchDir(`https://p9m.example.com/project-dir/${issueProjectLink('p9m-bad', which('p9m-bad', owner), Date.now(), grant)}`)
     expect(res.status).toBe(500)
+    // Whoever has the link is not signed in: why is for the log only
+    expect(await res.text()).toBe("the sandbox's Docker keys cannot be given: ask the administrator, the reason is in Purgatorium's log\n")
+    expect(log.mock.calls.flat().join(' ')).toMatch(/p9m-bad.*(private key|certificate)/)
+    log.mockRestore()
     expect(listTokens(owner)).toHaveLength(0)
     // What they agreed to is not used up either
     expect(await login().call('grant.use', { code: grant })).toMatchObject({ ok: true })

@@ -1,10 +1,10 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { writeWebResponse } from './http'
-import { answerLoginDown, answerSignedOut, renewSession } from './login/context'
+import { answerLoginDown, answerSignedOut, renewSession, signedIn } from './login/context'
 
 /** How server.ts sends an answer, and what an error becomes: the same for a route, /mcp and the Hub. A module of its own, for the tests. */
 
-/** log: before the error in the log (never the path in a format string: a % in the URL is no format directive); body: the 500's text */
+/** log: before the error in the log (never the path in a format string: a % in the URL is no format directive); body: the 500's text for someone signed in; anyone else gets a general one, as the error may name a path or what Docker said */
 export interface Failure { log: string[]; body: (err: unknown) => string }
 /** renewFor: the request, when it may be a page opened by someone signed in: that is doing something, so the idle time starts again (a background poll is no page) */
 export interface Made { response: Response; renewFor?: Request }
@@ -26,6 +26,6 @@ export async function answerWith(req: IncomingMessage, res: ServerResponse, fail
   } catch (err) {
     if (tooLarge(err, res) || answerLoginDown(err, req, res) || answerSignedOut(err, req, res)) return
     console.error(...failure.log, err)
-    if (!res.headersSent) res.writeHead(500).end(failure.body(err))
+    if (!res.headersSent) res.writeHead(500).end(signedIn() ? failure.body(err) : 'Internal Server Error')
   }
 }

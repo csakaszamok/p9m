@@ -22,6 +22,7 @@ Upgrading from 0.25: read [Upgrading](docs/upgrading.md#to-0260-the-login-servic
 - **A new sandbox is never taken for the deleted one's owner's.** Two addresses that differ only in a character like `+` (`ann+x@…`, `ann_x@…`) share a folder: when one deleted a sandbox and the other made one of the same name, its private apps let in the first one, not the second, until `p9m` was restarted. A new sandbox of a deleted one's name also no longer starts with the old one's app levels (`public`, invited people): its apps are closed until its own labels are read. Since 0.24.0.
 - **The SSH key Purgatorium generates for a sandbox can be read by `p9m-executor` only.** The internet-facing `p9m` could read the file of every sandbox; now it asks the executor for it in the name of whoever wants it, who must be allowed to have that sandbox. Who can download it, and how, is as before. Existing keys are closed at the first start.
 - **The API page (`/swagger`) loads nothing from other sites.** Its code came from unpkg.com, and could have acted as the signed-in user; now it is in the image, and works without internet. A token typed in there is no longer kept in the browser.
+- **An unforeseen error says nothing about the server to someone who is not signed in.** They get a general text; the whole error is in the log.
 
 ### Added
 

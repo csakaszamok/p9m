@@ -163,6 +163,9 @@ export function provedOf(req: Request): Proved | null {
   return c.proved
 }
 
+/** Whether this request's own credential is someone's: false where nobody asked, or the login service did not answer. Never throws */
+export const signedIn = (): boolean => !!contexts.getStore()?.proved
+
 /** Another credential in the same request (docker login's password). Throws LoginDownError */
 export async function proveAlso(a: Asked): Promise<Proved | null> {
   const c = context()
