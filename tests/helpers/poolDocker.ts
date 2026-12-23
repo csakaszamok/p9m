@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import yaml from 'js-yaml'
 import os from 'node:os'
 import path from 'node:path'
 import { vi } from 'vitest'
@@ -12,8 +13,9 @@ export const POOL = `${root}/sb/Pool`
 for (const [k, v] of Object.entries({ SANDBOXES_DIR: `${root}/sb`, DEFAULT_TEMPLATE: 'empty', DEFAULT_RUNTIME: 'sysbox', HOST_ADDRESS: '127.0.0.1', HOST_DOMAIN: 'lvh.me',
   TEMPLATES_DIR: './templates', RUNTIMES_DIR: './runtimes', EXECUTOR_DATA_DIR: `${root}/data`, SANDBOX_SUBNET_POOL: '10.99.0.0/24' })) vi.stubEnv(k, v)
 
-export const SERVICES = ['sandbox', 'frps', 'socat', 'egress']
 const START = { stuck: '', egress: 'active', socatHealthyAfter: 3, asked: 0, dead: '', onUp: async (_name: string): Promise<void> => {}, onList: async (_name: string): Promise<void> => {}, started: [] as string[],
+  /** What a VM shows of its keys' file; null: the file as it is */
+  guest: null as ((name: string, dir: string) => string) | null, execs: [] as string[],
   /** Those that get more of the CPUs while they start */
   weighted: [] as string[], images: {} as Record<string, string> }
 export const d = {
@@ -48,8 +50,12 @@ export const mocks = {
     listContainers: list,
   }) }),
   docker: async (orig: Orig) => ({ ...(await orig()),
-    listManagedContainers: async () => [], resolveHostSandboxesDir: async () => '/host/opt/sandboxes', dockerRuntimes: async () => ['runc', 'sysbox-runc'], dockerHostInfo: async () => ({ OperatingSystem: 'Ubuntu 24.04', KernelVersion: '6.8.0' }), engineApiVersion: async () => '1.48', dockerSubnets: async () => [], restartIfRunning: async () => {},
+    listManagedContainers: async () => [], resolveHostSandboxesDir: async () => '/host/opt/sandboxes', dockerRuntimes: async () => ['runc', 'sysbox-runc', 'kata'], dockerHostInfo: async () => ({ OperatingSystem: 'Ubuntu 24.04', KernelVersion: '6.8.0' }), engineApiVersion: async () => '1.48', dockerSubnets: async () => [], restartIfRunning: async () => {},
     hostResources: async () => ({ cpus: 1, memory: 2 ** 40 }),
+    execRun: async (name: string, cmd: string[]) => {
+      d.execs.push(`${name} ${cmd.join(' ')}`)
+      return { code: 0, stdout: d.guest ? d.guest(name, `${POOL}/${name}`) : text(`${POOL}/${name}`, 'authorized_keys'), stderr: '' }
+    },
   }),
   compose: async (orig: Orig) => ({ ...(await orig()),
     composeUp: async (file: string, _pull?: unknown, _sh?: unknown, made?: unknown) => {
@@ -57,7 +63,7 @@ export const mocks = {
       if (made) d.weighted.push(name)
       await d.onUp(name)
       if (fs.readFileSync(file, 'utf8').match(/^\s*p9m\.owner: ["']?p9m-pool/m)) d.poolMade.add(name)
-      d.containers.set(name, SERVICES.map(service => ({ service, state: service === d.dead ? 'exited' : 'running' })))
+      d.containers.set(name, Object.keys((yaml.load(fs.readFileSync(file, 'utf8')) as { services: object }).services).map(service => ({ service, state: service === d.dead ? 'exited' : 'running' })))
       d.networks.add(name); d.volumes.add(`${name}_docker_data`); d.holders.add(name)
       refused('compose')
     },
@@ -74,12 +80,14 @@ export const mocks = {
     removeHolder: async (n: string) => { refused('the holder'); d.holders.delete(n) }, removeSystemVolume: async () => {}, hasSystemVolume: async () => false, cleanUnusedBases: async () => [] }),
   gateways: async (orig: Orig) => ({ ...(await orig()), egressStatusSettled: async () => d.egress }),
   sysboxVersion: async (orig: Orig) => ({ ...(await orig()), sysboxVersion: async () => [0, 7, 1] }),
+  kataVersion: async (orig: Orig) => ({ ...(await orig()), kataVersion: async () => [9, 0, 0] }),
+  qemuHost: async (orig: Orig) => ({ ...(await orig()), kvmProblem: async () => null }),
 }
 
 /** An empty Docker, and one ordinary sandbox's folder (without it, opt/sandboxes looks like a missing disk) */
 export function clean(): void {
   for (const all of [d.containers, d.networks, d.volumes, d.holders, d.poolMade]) all.clear()
-  Object.assign(d, START, { mounts: 'p9m_sandboxes', started: [], weighted: [], images: {} })
+  Object.assign(d, START, { mounts: 'p9m_sandboxes', started: [], weighted: [], images: {}, execs: [] })
   fs.rmSync(`${root}/sb`, { recursive: true, force: true })
   fs.mkdirSync(`${root}/sb/ann@x.test/p9m-anns`, { recursive: true })
   fs.writeFileSync(`${root}/sb/ann@x.test/p9m-anns/docker-compose.yml`, '      p9m.owner: ann@x.test\n')

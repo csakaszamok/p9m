@@ -15,6 +15,8 @@ vi.mock('../../../../services/executor/ownFolders', () => mocks.ownFolders())
 vi.mock('../../../../services/executor/systemBase', orig => mocks.systemBase(orig))
 vi.mock('../../../../services/egress/gateways', orig => mocks.gateways(orig))
 vi.mock('../../../../services/sysboxVersion', orig => mocks.sysboxVersion(orig))
+vi.mock('../../../../services/kataVersion', orig => mocks.kataVersion(orig))
+vi.mock('../../../../services/qemuHost', orig => mocks.qemuHost(orig))
 vi.mock('../../../../services/hostLoad', async orig => ({ ...(await orig<object>()), memoryAvailable: () => host.memory }))
 vi.mock('../../../../services/diskFree', () => ({ dockerDiskFree: async () => host.disk }))
 vi.mock('../../../../services/backup/run', async orig => ({ ...(await orig<object>()), anyJob: () => host.job }))
@@ -200,11 +202,11 @@ describe('at the start', () => {
     expect(log.mock.calls.map(c => String(c[0])).find(l => l.includes(made.name))).not.toMatch(/pool/)
   })
   it('the default runtime is not one the pool is for, or not allowed: none is made, and the log says so', async () => {
-    for (const [k, v] of [['DEFAULT_RUNTIME', 'kata'], ['ALLOWED_RUNTIMES', 'kata']]) {
+    for (const [k, v] of [['DEFAULT_RUNTIME', 'mine'], ['ALLOWED_RUNTIMES', 'kata']]) {
       vi.stubEnv(k, v)
       await restart()
       expect([inPool(), keep.poolState().wanted]).toEqual([[], 0])
-      expect(console.warn).toHaveBeenCalledWith(expect.stringMatching(/^\[pool\] SANDBOX_POOL=1, but no sandbox is kept ready: .*(kata|ALLOWED_RUNTIMES)/))
+      expect(console.warn).toHaveBeenCalledWith(expect.stringMatching(/^\[pool\] SANDBOX_POOL=1, but no sandbox is kept ready: .*(mine|ALLOWED_RUNTIMES)/))
       vi.mocked(console.warn).mockClear()
       vi.stubEnv('DEFAULT_RUNTIME', 'sysbox')
     }

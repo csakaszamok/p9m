@@ -11,6 +11,8 @@ vi.mock('../../../../services/executor/ownFolders', () => mocks.ownFolders())
 vi.mock('../../../../services/executor/systemBase', orig => mocks.systemBase(orig))
 vi.mock('../../../../services/egress/gateways', orig => mocks.gateways(orig))
 vi.mock('../../../../services/sysboxVersion', orig => mocks.sysboxVersion(orig))
+vi.mock('../../../../services/kataVersion', orig => mocks.kataVersion(orig))
+vi.mock('../../../../services/qemuHost', orig => mocks.qemuHost(orig))
 vi.mock('../../../../services/wake', async orig => ({ ...(await orig<object>()), primeSablierSession: async () => true }))
 // Real certificates, beside all the other suites
 vi.setConfig({ testTimeout: 60_000 })
@@ -179,6 +181,52 @@ describe('a create without a name', () => {
     const got = await create()
     expect(d.asked).toBe(0)
     expect(log.mock.calls.map(c => String(c[0])).find(l => l.includes(got.name))).not.toMatch(/pool/)
+  })
+})
+
+describe('a VM shows the keys it has just read as they were for a while', () => {
+  const inVm = (runtime: string) => { vi.stubEnv('DEFAULT_RUNTIME', runtime); vi.stubEnv('ALLOWED_RUNTIMES', 'kata,qemu') }
+  afterEach(() => { vi.stubEnv('DEFAULT_RUNTIME', 'sysbox'); vi.stubEnv('ALLOWED_RUNTIMES', undefined) })
+  /** The old keys until this long after they were changed */
+  const late = (ms: number) => {
+    let changed = 0
+    d.guest = (_n, dir) => { const now = text(dir, 'authorized_keys'); if (now && !changed) changed = Date.now(); return Date.now() - changed >= ms ? now : '' }
+  }
+  it.each(['kata', 'qemu'])('%s: 0.8 s late: the answer comes once it shows the new ones', async runtime => {
+    inVm(runtime)
+    const [name] = await ready(1)
+    late(800)
+    const at = Date.now(), got = await create({ runtime })
+    expect(got.name).toBe(name)
+    expect(Date.now() - at).toBeGreaterThanOrEqual(800)
+    expect(new Set(d.execs)).toEqual(new Set([`${name} cat /etc/instance/authorized_keys`]))
+    expect(d.execs.length).toBeGreaterThan(2)
+    whole(dirOf(name))
+  })
+  it.each(['kata', 'qemu'])('%s: not within 3 s, or it cannot be asked: that one is dropped, and the create answers with another name', async runtime => {
+    inVm(runtime)
+    for (const broken of [() => late(4000), () => { d.guest = () => { throw new Error('no such process') } }]) {
+      const [name] = await ready(1)
+      broken()
+      const got = await create({ runtime })
+      expect(got.name).not.toBe(name)
+      expect(fs.existsSync(`${root}/sb/a_b@x.test/${got.name}`)).toBe(true)
+      await settled()
+      expect([fs.readdirSync(POOL), d.containers.has(name)]).toEqual([[], false])
+    }
+  })
+  it('its marker says claimed as long as that takes', async () => {
+    inVm('kata')
+    const [name] = await ready(1), states = new Set<string | undefined>()
+    late(800)
+    const shows = d.guest!
+    d.guest = (n, dir) => { states.add(readMarker(dir)?.state); return shows(n, dir) }
+    expect((await create({ runtime: 'kata' })).name).toBe(name)
+    expect([...states]).toEqual(['claimed'])
+  })
+  it.each(['sysbox', 'sysbox-vm'])('%s is no VM of its own: nothing is asked in it', runtime => {
+    expect(give.keysSeen('p9m-x', runtime, 'keys')).toBeNull()
+    expect(d.execs).toEqual([])
   })
 })
 

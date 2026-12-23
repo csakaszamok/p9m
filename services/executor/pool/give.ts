@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import yaml from 'js-yaml'
 import { syncFile, syncFolder } from '../../atomicWrite'
 import { defaultTemplateName } from '../../defaultTemplate'
+import { execRun } from '../../docker'
 import { dockerode } from '../../dockerClient'
 import { rawNameOf } from '../../naming'
 import { memoryForCompose } from '../../resources'
@@ -117,7 +118,31 @@ async function whyNotGood({ name, dir, key }: Taken, p: Pool): Promise<string | 
 const textIfAny = (file: string): string => { try { return fs.readFileSync(file, 'utf8') } catch (err) { if ((err as NodeJS.ErrnoException).code === 'ENOENT') return ''; throw err } }
 const WRITTEN = ['ssh-extra-keys', 'ssh-key', 'ssh-key.pub', 'authorized_keys', 'registry.hash', 'incarnation', 'extras.json', 'docker-compose.yml']
 
-async function giveThis(t: Taken, a: Omit<CreateArgs, 'ownerKeys'>, ownerKeys: string[], p: Pool): Promise<CreatedSandbox> {
+/** Each in a VM with a kernel of its own, which keeps what it read of a file for up to a second */
+const IN_A_VM: readonly string[] = ['kata', 'qemu']
+const KEYS_IN_IT = '/etc/instance/authorized_keys'
+const LOOK_EVERY = 200, SEEN_WITHIN = 3000
+/**
+ * Until the sandbox itself shows the keys just written: a login before that is refused, and a few refused ones shut
+ * everybody out for a while. Null where a file is the host's own (sysbox, sysbox-vm).
+ */
+export function keysSeen(name: string, runtime: string, text: string): Promise<void> | null {
+  if (!IN_A_VM.includes(runtime)) return null
+  return (async () => {
+    for (const end = Date.now() + SEEN_WITHIN; ;) {
+      let why = 'it still shows the keys of before'
+      try {
+        const r = await execRun(name, ['cat', KEYS_IN_IT], { timeoutMs: Math.max(1, end - Date.now()) })
+        if (r.code === 0 && r.stdout === text) return
+        if (r.code !== 0) why = r.stderr.trim().slice(0, 200) || `cat ended with ${r.code}`
+      } catch (err) { why = messageOf(err) }
+      if (Date.now() + LOOK_EVERY >= end) throw new Error(`its VM does not have the owner's keys after ${SEEN_WITHIN / 1000} s: ${why}`)
+      await new Promise(resolve => setTimeout(resolve, LOOK_EVERY))
+    }
+  })()
+}
+
+async function giveThis(t: Taken, a: Omit<CreateArgs, 'ownerKeys'>, ownerKeys: string[], p: Pool, runtime: string): Promise<CreatedSandbox> {
   const { name, raw, dir } = t, timer = createStepTimer(), compose = `${dir}/docker-compose.yml`
   const why = await whyNotGood(t, p)
   if (why) throw new Error(why)
@@ -133,6 +158,8 @@ async function giveThis(t: Taken, a: Omit<CreateArgs, 'ownerKeys'>, ownerKeys: s
     extras: {}, ...(theirs.sshPrivateKey ? { ssh_private_key: theirs.sshPrivateKey } : {}), expected: [], tunnel: false,
   }
   timer.lap('its owner')
+  const seen = keysSeen(name, runtime, textIfAny(`${dir}/authorized_keys`))
+  if (seen) { await seen; timer.lap('its VM sees the keys') }
   for (const f of WRITTEN) if (fs.existsSync(`${dir}/${f}`)) syncFile(`${dir}/${f}`)
   syncFolder(dir)
   // Still this one's: nothing else may have changed the marker meanwhile
@@ -151,12 +178,14 @@ async function giveThis(t: Taken, a: Omit<CreateArgs, 'ownerKeys'>, ownerKeys: s
 export async function tryReady(a: Omit<CreateArgs, 'ownerKeys'>, ownerKeys: string[]): Promise<{ given: CreatedSandbox } | { why: string | null }> {
   const p = pool
   if (!p) return { why: null }
+  let runtime: string
   try {
-    const why = whyNotReady(a, await poolSpec())
+    const spec = await poolSpec(), why = whyNotReady(a, spec)
     if (why) return { why }
+    runtime = spec.runtime
   } catch (err) { return { why: messageOf(err) } }
   for (let t: Taken | null; (t = take(a.owner));) {
-    try { return { given: await giveThis(t, a, ownerKeys, p) } } catch (err) {
+    try { return { given: await giveThis(t, a, ownerKeys, p, runtime) } } catch (err) {
       console.warn(`[pool] ${t.name} is not given but removed: ${messageOf(err)}`)
       drop(t)
     }
