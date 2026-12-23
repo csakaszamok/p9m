@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
-# Integration test: the way back to 0.24.2 as docs/upgrading.md says it, and forward again, with a sandbox that runs:
-#   - with 0.24.2's docker-compose.yml and its released image the web answers, sign-in, a token and the settings made by
-#     this release are there, and settings can be changed;
+# Integration test: the way back to 0.25.0 as docs/upgrading.md says it, and forward again, with a sandbox that runs:
+#   - with 0.25.0's docker-compose.yml and its released image the web answers, sign-in and the settings made by this
+#     release are there, and settings can be changed; the access tokens and the users' SSH keys once the lists were copied
+#     back, by the command of docs/upgrading.md;
+#   - what 0.25.0 does with data/login, which it does not know: its web can read and write it, as root and as 10001;
 #   - the running sandbox runs on, its app answers; it falls asleep when idle, wakes at a visit, and comes back from
-#     deep sleep (its containers and network made by 0.24.2);
-#   - no file is refused to 0.24.2's web, no Docker call to its services;
-#   - with this checkout's files again the web runs without root and has what was changed meanwhile, the sandbox runs on.
+#     deep sleep (its containers and network made by 0.25.0);
+#   - no file is refused to 0.25.0's web, no Docker call to its services;
+#   - with this checkout's files again data/login is closed again and the lists are its own: a token revoked under 0.25.0
+#     works, one made there does not, and the log names the command (take-lists) after which it is the other way round;
+#     the settings changed meanwhile are there, the sandbox runs on, its generated SSH key is closed again.
 # The released image is pulled, and both images are told apart by their id, not by their name: until a release's own
 # commit the image built here has the name of the last release (docker-compose.yml's default version).
 # The stack is put back at the end, with this checkout's compose files, also when a check fails.
@@ -13,7 +17,7 @@
 # Run it from the root of the checkout the stack runs from (its .env names the compose files, COMPOSE_FILE).
 # Usage: P9M_TOKEN=... P9M_PASSWORD=... (ADMIN_LOGIN=on) bash tests/rollback.sh
 # Env vars (optional): P9M_API (http://localhost:8081), HOST_DOMAIN (lvh.me), TRAEFIK_URL (http://localhost),
-#   OLD_TAG (v0.24.2: the release it goes back to)
+#   OLD_TAG (v0.25.0: the release it goes back to)
 
 set -euo pipefail
 
@@ -23,14 +27,14 @@ info() { echo -e "${YELLOW}----${RESET} $*"; }
 fail() {
   echo -e "${RED}FAIL${RESET}: $*"
   docker compose ps -a 2>&1 | cut -c1-200 || true
-  docker compose logs --no-color --tail 40 p9m p9m-executor docker-filter sablier 2>&1 | tail -150 || true
+  docker compose logs --no-color --tail 40 p9m p9m-login p9m-login-data p9m-executor docker-filter sablier 2>&1 | tail -150 || true
   exit 1
 }
 
 P9M_API="${P9M_API:-http://localhost:8081}"
 HOST_DOMAIN="${HOST_DOMAIN:-lvh.me}"
 TRAEFIK_URL="${TRAEFIK_URL:-http://localhost}"
-OLD_TAG="${OLD_TAG:-v0.24.2}"
+OLD_TAG="${OLD_TAG:-v0.25.0}"
 : "${P9M_TOKEN:?set P9M_TOKEN to the ADMIN_TOKEN of the stack}"
 : "${P9M_PASSWORD:?set P9M_PASSWORD to the ADMIN_PASSWORD of the stack}"
 [ -f .env ] && [ -f docker-compose.yml ] || { echo "run this from the root of the checkout the stack runs from"; exit 1; }
@@ -57,6 +61,8 @@ for f in tests/compose/hostname-not-id.yml tests/compose/loopback-443.yml; do
   [[ ":$(sed -n 's/^COMPOSE_FILE=//p' .env):" == *":$f:"* ]] && overrides+=(-f "$f")
 done
 old() { P9M_VERSION="${KEEP_OLD##*:}" docker compose -f "$OLD" "${overrides[@]}" "$@"; }
+# The lists' leftovers in data/ stop nothing, but would be taken for this run's
+for f in access-tokens.json ssh-keys.json; do ! sudo test -e "data/$f" || { echo "data/$f is there: an older release's, or left by a run that was killed"; exit 1; }; done
 
 wait_api() { for _ in $(seq 1 90); do curl -sf -m 5 -o /dev/null -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes" && return 0; sleep 2; done; return 1; }
 cleanup() {
@@ -121,14 +127,10 @@ wait_sessions() {
 machine() { docker inspect --format '{{.Id}} {{.State.StartedAt}} {{.State.Status}}' "$FULL"; }
 
 # ── What is set in one release and read in the other ─────────────────────────
-TOKENS=() may='' deep=''
-# change <who>: a token, a setting of Purgatorium's (data/) and one of the sandbox's (its folder)
+may='' deep=''
+# change <who>: a setting of Purgatorium's (data/) and one of the sandbox's (its folder)
 change() {
-  local made
   signin
-  made="$NAME-$((${#TOKENS[@]} + 1))"
-  api 201 POST /tokens -d "{\"name\":\"$made\"}"
-  TOKENS+=("$made $(jq -r .token "$work/body")")
   browser GET /egress/settings
   [ "$(jq -r .owners_may_monitor "$work/body")" = true ] && may=false || may=true
   jq -c --argjson may "$may" '{base, never, new_mode, owners_may_monitor: $may}' "$work/body" > "$work/settings"
@@ -137,16 +139,9 @@ change() {
   api 200 PATCH "/sandboxes/$FULL" -d "{\"deep_sleep_after\":\"$deep\"}"
   has_all "$1, right after the change"
 }
-# has_all <who>: every token of before is there and works, the settings are as they were set last
+# has_all <who>: the settings are as they were set last, the web reads the sandbox's files, the audit log holds
 has_all() {
-  local t code
   signin
-  for t in "${TOKENS[@]}"; do
-    api 200 GET /tokens
-    grep -q "\"${t%% *}\"" "$work/body" || fail "$1: the token ${t%% *} is not in the list"
-    code=$(curl -s -m 30 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${t#* }" "$P9M_API/sandboxes" || true)
-    [ "$code" = 200 ] || fail "$1: the token ${t%% *} does not work: $code"
-  done
   browser GET /egress/settings
   [ "$(jq -r .owners_may_monitor "$work/body")" = "$may" ] || fail "$1: owners_may_monitor is not $may: $(head -c 300 "$work/body")"
   jq -e 'has("problem") | not' "$work/body" >/dev/null || fail "$1: the settings file cannot be read: $(jq -r .problem "$work/body")"
@@ -157,6 +152,30 @@ has_all() {
   api 200 GET /audit/verify
   [ "$(jq -r .ok "$work/body")" = true ] || fail "$1: the audit log's chain is broken: $(head -c 300 "$work/body")"
 }
+# The two lists: what each token and SSH key is, by the name it has here
+declare -A TOKEN=() TOKEN_ID=() KEY_ID=()
+make_token() { # make_token <name>
+  api 201 POST /tokens -d "{\"name\":\"$NAME-$1\"}"
+  TOKEN[$1]=$(jq -r .token "$work/body"); TOKEN_ID[$1]=$(jq -r .id "$work/body")
+}
+add_key() { # add_key <name>
+  ssh-keygen -q -t ed25519 -N '' -C "$NAME-$1" -f "$work/$1" < /dev/null
+  api 201 POST /ssh-keys -d "$(jq -nc --arg k "$(cat "$work/$1.pub")" --arg n "$NAME-$1" '{key: $k, name: $n}')"
+  KEY_ID[$1]=$(jq -r .id "$work/body")
+}
+# lists <who> <tokens that work> <tokens that do not> <SSH keys that are there> <that are not>, each apart by spaces
+lists() {
+  local n code
+  for n in $2; do code=$(answer_to "$n"); [ "$code" = 200 ] || fail "$1: the token $n does not work: $code"; done
+  for n in $3; do code=$(answer_to "$n"); [ "$code" = 401 ] || fail "$1: the token $n answers $code instead of 401"; done
+  api 200 GET /ssh-keys
+  for n in $4; do grep -q "\"$NAME-$n\"" "$work/body" || fail "$1: the SSH key $n is not in the list"; done
+  for n in $5; do if grep -q "\"$NAME-$n\"" "$work/body"; then fail "$1: the SSH key $n is in the list"; fi; done
+}
+answer_to() { curl -s -m 30 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${TOKEN[$1]}" "$P9M_API/sandboxes" || true; }
+# Of the host's files, with root: owner and mode
+owned() { sudo stat -c '%u:%g %a' "$@"; }
+key_mode() { sudo find opt/sandboxes -maxdepth 3 -path "*/$FULL/ssh-key" -printf '%m'; }
 # Before the containers, and their logs with them, are replaced
 nothing_refused() { # nothing_refused <who>
   local log
@@ -190,10 +209,10 @@ two_images() {
   [ -n "$old_id" ] && [ "$old_id" != "$new_id" ] || fail "the image under test is the released one of $OLD_TAG: going back to it would show nothing"
   [ "$(id_of "$image")" = "$new_id" ] || fail "$image is not the image under test any more"
 }
-# runs_image <id> <whose>: Purgatorium's three services run on that image
+# runs_image <id> <whose> [service]: Purgatorium's services run on that image
 runs_image() {
   local s id is
-  for s in p9m p9m-executor docker-filter; do
+  for s in p9m p9m-executor docker-filter "${@:3}"; do
     id=$(docker ps -q --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=$s")
     [ -n "$id" ] || fail "$s does not run"
     is=$(docker inspect --format '{{.Image}}' "$id")
@@ -203,25 +222,46 @@ runs_image() {
 new_up() { # this checkout's files
   docker compose up -d --wait --remove-orphans > "$work/up" 2>&1 || { cat "$work/up"; fail "docker compose up -d with this release's file"; }
   wait_api || fail "the web does not answer with this release's file"
-  runs_image "$new_id" "the image under test"
+  runs_image "$new_id" "the image under test" p9m-login
   [ "$(docker compose exec -T p9m id -u | tr -d '[:space:]')" = 10001 ] || fail "the web is not uid 10001"
 }
 old_up() { # docs/upgrading.md: the old docker-compose.yml (and P9M_VERSION), then docker compose up -d --remove-orphans
+  local s
   old up -d --wait --remove-orphans > "$work/up" 2>&1 || { cat "$work/up"; fail "docker compose up -d with the file of $OLD_TAG"; }
   wait_api || fail "the web of $OLD_TAG does not answer"
   [ "$old_id" != "$new_id" ] || fail "the image of $OLD_TAG is the image under test"
   runs_image "$old_id" "the released image of $OLD_TAG"
-  [ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.service=p9m-web-data)" ] || fail "p9m-web-data is left over"
+  for s in p9m-login p9m-login-data; do
+    [ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=$s")" ] || fail "$s is left over"
+  done
 }
 
+# opened <who>: what 0.25 leaves open, which docs/upgrading.md says: its web reaches the lists in data/login
+opened() {
+  old exec -T p9m sh -c 'test -r data/login/access-tokens.json && test -w data/login/access-tokens.json && test -w data/login' \
+    || fail "$1: its web cannot read and write data/login: docs/upgrading.md says it can"
+}
 there_and_back() {
-  local who="$OLD_TAG"
+  local who="$OLD_TAG" since log code f
   old_up
   runs_on "$who"
   has_all "$who"
-  pass "$who: the web answers; sign-in, tokens, settings and the sandbox, which ran on, are there"
+  pass "$who: the web answers; sign-in, settings and the sandbox, which ran on, are there"
+  lists "$who, before the lists are copied back" "" "one two" "" "first"
+  opened "$who"
+  code=$(curl -s -m 30 -o /dev/null -w '%{http_code}' -H "Cookie: $out_cookie" "$P9M_API/me" || true)
+  info "$who: a session signed out under this release answers $code there (200: it counts again)"
+  # The command of docs/upgrading.md
+  old exec -T p9m cp data/login/access-tokens.json data/login/ssh-keys.json data/ || fail "$who: the lists cannot be copied back"
+  lists "$who, the lists copied back" "one two" "" "first" ""
+  pass "$who: no token works until the lists are copied back; then all do, and the SSH keys are there"
+  api 200 DELETE "/tokens/${TOKEN_ID[two]}"
+  make_token three
+  api 200 DELETE "/ssh-keys/${KEY_ID[first]}"
+  add_key second
+  lists "$who, the lists changed" "one three" "two" "second" "first"
   change "$who"
-  pass "$who: a token is made, a setting of Purgatorium's and one of the sandbox's are changed"
+  pass "$who: one token is revoked and one made, one SSH key removed and one added, two settings are changed"
 
   api 200 PATCH "/sandboxes/$FULL" -d '{"idle_timeout":"1m"}'
   wait_app 120 || fail "$who: the app does not answer after its idle timeout was changed"
@@ -238,11 +278,44 @@ there_and_back() {
   nothing_refused "$who"
   pass "$who: no file and no Docker call was refused"
 
+  info "$who: the sandbox's generated SSH key has the mode $(key_mode)"
+  who="$OLD_TAG without root"
+  WEB_USER=10001:10001 old_up
+  [ "$(old exec -T p9m id -u | tr -d '[:space:]')" = 10001 ] || fail "$who: the web is not uid 10001"
+  opened "$who"
+  info "$who: data/login is $(owned data/login)"
+  lists "$who" "one three" "two" "second" "first"
+  nothing_refused "$who"
+  pass "$who: the web answers with the same lists"
+
   wait_sessions; before=$(machine)
   who="this release again"
+  since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   new_up
   runs_on "$who"
   has_all "$who"
+  lists "$who" "one two" "three" "first" "second"
+  log=$(docker compose logs --no-color --no-log-prefix --since "$since" p9m-login-data 2>/dev/null)
+  grep -q 'not used: .*access-tokens.json.*ssh-keys.json.*take-lists' <<<"$log" || fail "$who: p9m-login-data's log does not name what to do: $(tail -5 <<<"$log")"
+  pass "$who: the lists are its own, not the ones 0.25 changed: the revoked token works, the new one does not; the log names take-lists"
+  [ "$(owned data/login)" = "10002:10002 700" ] || fail "$who: data/login is $(owned data/login)"
+  for f in access-tokens.json ssh-keys.json; do [ "$(owned "data/login/$f")" = "10002:10002 600" ] || fail "$who: data/login/$f is $(owned "data/login/$f")"; done
+  [ -z "$(docker compose exec -T p9m ls -A data/login)" ] || fail "$who: the web sees data/login"
+  [ "$(key_mode)" = 600 ] || fail "$who: the sandbox's generated SSH key has the mode $(key_mode)"
+  pass "$who: data/login and the sandbox's generated SSH key are closed again"
+
+  if docker compose run --rm -T p9m-login-data take-lists > "$work/take" 2>&1; then fail "$who: take-lists goes on while p9m-login runs"; fi
+  grep -q 'nothing taken' "$work/take" || fail "$who: take-lists says no reason while p9m-login runs: $(tail -5 "$work/take")"
+  lists "$who, take-lists refused" "one two" "three" "first" "second"
+  docker compose stop p9m-login >/dev/null 2>&1 || fail "$who: docker compose stop p9m-login"
+  docker compose run --rm -T p9m-login-data take-lists > "$work/take" 2>&1 || fail "$who: take-lists: $(tail -5 "$work/take")"
+  new_up
+  lists "$who, after take-lists" "one three" "two" "second" "first"
+  sudo sh -c 'ls data/login/access-tokens.json.before-* data/login/ssh-keys.json.before-*' >/dev/null || fail "$who: take-lists kept no copy of the lists of before"
+  for f in access-tokens.json ssh-keys.json; do ! sudo test -e "data/$f" && sudo test -e "data/$f.moved" || fail "$who: data/$f was not set aside"; done
+  pass "$who: take-lists waits for p9m-login to stop; after it the lists are the ones 0.25 changed"
+
+  runs_on "$who"
   change "$who"
   api 200 POST "/sandboxes/$FULL/stop"
   wait_status exited 60 || fail "$who: the sandbox does not stop: $(status)"
@@ -260,7 +333,7 @@ git show "$OLD_TAG:docker-compose.yml" > "$OLD" || { rm -f "$OLD"; echo "no dock
 # Left by a run that was killed: the cleanup would take it for this run's
 docker rmi "$KEEP_OLD" "$KEEP_NEW" >/dev/null 2>&1 || true
 trap cleanup EXIT
-if grep -q 'p9m-web-data' "$OLD"; then fail "the compose file of $OLD_TAG has a p9m-web-data: it is not one from before 0.25"; fi
+if grep -q 'p9m-login' "$OLD"; then fail "the compose file of $OLD_TAG has a p9m-login: it is not one from before 0.26"; fi
 two_images
 pass "the released image of $OLD_TAG ($old_id) and the image under test ($new_id) are two"
 # The scripts before it in its job: the filter's log goes with its container
@@ -270,14 +343,24 @@ log=$(docker compose logs --no-color --no-log-prefix docker-filter 2>&1 | grep '
 new_up
 api 201 POST /sandboxes -d "{\"name\":\"$NAME\",\"template\":\"starter\",\"idle_timeout\":\"2h\"}"
 wait_app 180 || fail "the app of $FULL never answered"
+api 201 POST "/sandboxes/$FULL/ssh-key"
+make_token one; make_token two
+add_key first
 change "this release"
+# A session of its own, signed out
+signin; out_cookie=$cookie
+curl -s -m 30 -o /dev/null -X POST -H "Cookie: $out_cookie" -H "Origin: $P9M_API" "$P9M_API/logout"
+[ "$(curl -s -m 30 -o /dev/null -w '%{http_code}' -H "Cookie: $out_cookie" "$P9M_API/me" || true)" = 401 ] || fail "the session was not signed out"
+lists "this release" "one two" "" "first" ""
 nothing_refused "this release"
-pass "this release: a sandbox runs, a token and two settings are made"
+pass "this release: a sandbox runs, two tokens, an SSH key and two settings are made"
 
 wait_sessions; before=$(machine)
 there_and_back
 
 # The setting of Purgatorium's as it was: until here it was changed three times
 change "this release, at the end"
+for n in one three; do api 200 DELETE "/tokens/${TOKEN_ID[$n]}"; done
+api 200 DELETE "/ssh-keys/${KEY_ID[second]}"
 echo ""
 echo -e "${GREEN}The way back to $OLD_TAG and forward again: passed${RESET}"

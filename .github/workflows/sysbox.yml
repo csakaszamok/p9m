@@ -198,16 +198,17 @@ jobs:
         timeout-minutes: 20
         run: bash tests/audit.sh
 
-      - name: tests/break-in.sh (a break-in into the web service is not root on the host)
+      # It sets its own secrets and a quota in .env, stops the stack once, and puts .env back at the end
+      - name: tests/break-in.sh (a break-in into the web service is not root on the host, and nobody else)
         if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'break-in.sh'
-        timeout-minutes: 15
+        timeout-minutes: 25
         run: bash tests/break-in.sh
 
-      # This release with 0.23.9's docker-compose.yml: refused, with what to do in the log; the stack is put back with
-      # this checkout's compose files at the end
-      - name: tests/old-compose.sh (a docker-compose.yml from before the executor is refused, sandboxes keep running)
+      # This release with 0.23.9's and 0.25.0's docker-compose.yml: refused, with what to do in the log; the stack is put
+      # back with this checkout's compose files at the end
+      - name: tests/old-compose.sh (a docker-compose.yml from before the executor or the login service is refused, sandboxes keep running)
         if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'old-compose.sh'
-        timeout-minutes: 20
+        timeout-minutes: 30
         run: bash tests/old-compose.sh
 
       # After its job's other scripts: it reads what the filter refused while they ran, then recreates the filter and
@@ -273,15 +274,21 @@ jobs:
         timeout-minutes: 30
         run: bash tests/claude-code-container.sh
 
+      # It adds an OIDC provider of its own to the stack (tests/compose/oidc-provider.yml, .env), and puts .env back at the end
+      - name: tests/login.sh (every way in, signing out, the login service stopped and started again)
+        if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'login.sh'
+        timeout-minutes: 25
+        run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/login.sh
+
       # It puts a refused setting into .env, and puts .env back at the end
       - name: tests/web-user.sh (the web service without root over an older release's files, a closed certs/, root refused)
         if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'web-user.sh'
         timeout-minutes: 20
         run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/web-user.sh
 
-      # It brings the stack up with 0.24.2's docker-compose.yml and released image and back with
+      # It brings the stack up with 0.25.0's docker-compose.yml and released image and back with
       # this checkout's, and puts .env back at the end
-      - name: tests/rollback.sh (back to 0.24.2 and forward again, with a running sandbox)
+      - name: tests/rollback.sh (back to 0.25.0 and forward again, with a running sandbox and the token list)
         if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'rollback.sh'
         timeout-minutes: 40
         run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/rollback.sh

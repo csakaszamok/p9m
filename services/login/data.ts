@@ -249,7 +249,7 @@ export function moveLoginData(o: { from: string; to: string; owner?: User; volum
       syncQuietly(from)
       log(`[login] moved into ${to}: ${moved.map(f => `${f.name} (${f.entries})`).join(', ')}. ${from} keeps them as .moved, which nothing reads`)
     }
-    if (newer.length) log(`[login] WARNING: not used: ${newer.map(f => path.join(from, f)).join(', ')}: p9m-login has its own list, and the web service could have written this one. If an older Purgatorium changed it after a rollback and it is to count: ${TAKE}. If not, delete it`)
+    if (newer.length) log(`[login] WARNING: not used: ${newer.map(f => path.join(from, f)).join(', ')}: p9m-login has its own list, and the web service could have written this one. If an older Purgatorium changed it after a rollback, that does not count here (a token revoked there still works) until: ${TAKE}. If not, delete it`)
     return { moved: moved.map(f => f.name), newer }
   } finally { fs.closeSync(dir) }
 }

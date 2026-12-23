@@ -169,14 +169,33 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
     expect(runs('services/executor/followUp.ts')).toEqual(expect.arrayContaining(['sysbox.yml break-in.sh', 'sysbox.yml backup.sh']))
     expect(runs('services/restoreAsNew.ts')).toContain('sysbox.yml backup.sh')
   })
+  it('who is asking: every way in, and a break-in without a proof', () => {
+    const files = ['services/login/core.ts', 'services/login/seal.ts', 'services/login/a/new-one.ts', 'services/principal.ts', 'services/cookies.ts',
+      'services/tokens.ts', 'services/sshKeys.ts', 'services/session.ts', 'services/oidc.ts', 'services/loginGuard.ts', 'services/executor/proof.ts']
+    for (const f of files) expect(runs(f), f).toEqual(expect.arrayContaining(['sysbox.yml login.sh', 'sysbox.yml break-in.sh']))
+    for (const f of ['tests/compose/oidc-provider.yml', 'tests/compose/oidc-provider.mjs']) expect(runs(f), f).toEqual(['sysbox.yml egress.sh', 'sysbox.yml login.sh'])
+  })
+  it("the lists' move: the way back; what refuses an old compose file: an old one", () => {
+    for (const f of ['services/login/data.ts', 'services/login/moveData.ts']) expect(runs(f), f).toContain('sysbox.yml rollback.sh')
+    for (const f of ['select', 'required', 'requiredExecutor', 'requiredOnce']) expect(runs(`services/login/${f}.ts`), f).toContain('sysbox.yml old-compose.sh')
+    expect(runs('services/login/core.ts')).not.toContain('sysbox.yml rollback.sh')
+    expect(runs('services/login/core.ts')).not.toContain('sysbox.yml old-compose.sh')
+  })
+  it('login.sh runs in the first shard, with the admin password', () => {
+    const step = load('sysbox.yml').jobs.e2e.steps.find(s => scriptOf(s) === 'login.sh')
+    expect(step?.if).toBe("(inputs.only == '' && matrix.shard == 1) || inputs.only == 'login.sh'")
+    expect(step?.run).toContain('P9M_PASSWORD=')
+  })
   it('names only scripts the workflow can run alone', () => {
     const files = fs.readdirSync(path.join(root, 'tests')).map(f => `tests/${f}`)
-    const own = ['services/backup/x.ts', 'services/audit/x.ts', 'seccomp/x.json', 'services/dockerFilter/x.ts', 'services/lock.ts', 'services/imageMigration.ts', 'templates/claude-code/x', 'services/qemuHost.ts', 'services/kataVersion.ts', 'scripts/clone-sandbox.mjs']
+    const own = ['services/backup/x.ts', 'services/audit/x.ts', 'seccomp/x.json', 'services/dockerFilter/x.ts', 'services/lock.ts', 'services/imageMigration.ts', 'templates/claude-code/x', 'services/qemuHost.ts', 'services/kataVersion.ts', 'scripts/clone-sandbox.mjs', 'services/login/data.ts', 'services/login/select.ts']
     for (const [w, s] of pick([...files, ...own], on)) expect(scriptsIn(text(w)).has(s), `${w} ${s}`).toBe(true)
   })
   it('the web runs without root only: no workflow sets who it runs as; its own checks run when that changes', () => {
     for (const f of ['sysbox.yml', 'kata.yml', 'qemu.yml', 'full-e2e.yml']) expect(text(f), f).not.toMatch(/WEB_USER|web_user/)
-    for (const f of ['services/webUser.ts', 'services/webData.ts', 'docker-compose.yml']) expect(runs(f), f).toEqual(['sysbox.yml break-in.sh', 'sysbox.yml egress.sh', 'sysbox.yml rollback.sh', 'sysbox.yml web-user.sh'])
+    for (const f of ['services/webUser.ts', 'services/webData.ts']) expect(runs(f), f).toEqual(['sysbox.yml break-in.sh', 'sysbox.yml egress.sh', 'sysbox.yml rollback.sh', 'sysbox.yml web-user.sh'])
+    // The login service's secrets, folder and sockets are the compose file's too
+    expect(runs('docker-compose.yml')).toEqual(['break-in.sh', 'egress.sh', 'login.sh', 'rollback.sh', 'web-user.sh'].map(s => `sysbox.yml ${s}`))
     for (const f of ['services/tlsConfig.ts', 'services/tcpCert.ts']) expect(runs(f), f).toEqual(['sysbox.yml egress.sh', 'sysbox.yml web-user.sh'])
   })
   it('starts nothing for a fork, and puts no value of the pull request into the shell text', () => {

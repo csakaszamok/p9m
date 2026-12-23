@@ -7,7 +7,7 @@ import { DOORS, LOGIN_ONLY } from '../../../services/executor/boundary'
 import { REFUSED_HOLD_MS, RETRIES, type SelectDeps } from '../../../services/executor/select'
 import { createLoginCore } from '../../../services/login/core'
 import { initLogin, login, setLoginForTests } from '../../../services/login/index'
-import { NO_LOGIN, refuseWebUser, refuseWithoutLogin, WEB_USER_ONLY } from '../../../services/login/select'
+import { NO_LOGIN, ONCE_HOLD_MS, refuseWebUser, refuseWithoutLogin, WEB_USER_ONLY } from '../../../services/login/select'
 import { startLoginServer } from '../../../services/login/server'
 import { WEB_GID, WEB_UID } from '../../../services/webUser'
 import { importGraph, parseImports, ROOT } from '../../helpers/importGraph'
@@ -17,9 +17,9 @@ import { testSocket } from '../../helpers/testSocket'
 const PARTS = {
   web: { service: 'p9m', entry: 'server.ts', required: 'services/login/required.ts', setting: 'P9M_LOGIN_SOCKET', hold: REFUSED_HOLD_MS },
   executor: { service: 'p9m-executor', entry: 'services/executor/run.ts', required: 'services/login/requiredExecutor.ts', setting: 'P9M_LOGIN_KEY', hold: REFUSED_HOLD_MS },
-  'p9m-web-data': { service: 'p9m-web-data', entry: 'services/webDataRun.ts', required: 'services/login/requiredOnce.ts', setting: 'P9M_COMPOSE', hold: 0 },
-  'p9m-executor-data': { service: 'p9m-executor-data', entry: 'services/executor/moveData.ts', required: 'services/login/requiredOnce.ts', setting: 'P9M_COMPOSE', hold: 0 },
-  'p9m-login-data': { service: 'p9m-login-data', entry: 'services/login/moveData.ts', required: 'services/login/requiredOnce.ts', setting: 'P9M_COMPOSE', hold: 0 },
+  'p9m-web-data': { service: 'p9m-web-data', entry: 'services/webDataRun.ts', required: 'services/login/requiredOnce.ts', setting: 'P9M_COMPOSE', hold: ONCE_HOLD_MS },
+  'p9m-executor-data': { service: 'p9m-executor-data', entry: 'services/executor/moveData.ts', required: 'services/login/requiredOnce.ts', setting: 'P9M_COMPOSE', hold: ONCE_HOLD_MS },
+  'p9m-login-data': { service: 'p9m-login-data', entry: 'services/login/moveData.ts', required: 'services/login/requiredOnce.ts', setting: 'P9M_COMPOSE', hold: ONCE_HOLD_MS },
 }
 type Part = keyof typeof PARTS
 const REFUSE_WEB_USER: Part[] = ['web', 'p9m-web-data', 'p9m-executor-data', 'p9m-login-data']
@@ -55,7 +55,7 @@ describe('a docker-compose.yml from before 0.26.0', () => {
     expect(given).toMatch(/^[^$]+$/)
     for (const v of [undefined, '']) {
       // An old file has WEB_USER too: what is said is what to do first
-      expect(await load(required, { [setting]: v, WEB_USER: '0:0' })).toEqual({ said: `FATAL: ${NO_LOGIN}`, held: hold ? [hold] : [], code: 1 })
+      expect(await load(required, { [setting]: v, WEB_USER: '0:0' })).toEqual({ said: `FATAL: ${NO_LOGIN} (this container stops in ${hold / 1000} s)`, held: [hold], code: 1 })
     }
     expect(await load(required, { [setting]: given })).toEqual({ said: '', held: [], code: null })
   })
@@ -92,7 +92,7 @@ describe('WEB_USER: the web service always runs without root', () => {
       const { required, setting, hold } = PARTS[part]
       const r = await load(required, { [setting]: 'x', WEB_USER: v })
       if (starts) { expect(r, part).toEqual({ said: '', held: [], code: null }); continue }
-      expect([r.code, r.held], part).toEqual([1, hold ? [hold] : []])
+      expect([r.code, r.held], part).toEqual([1, [hold]])
       expect(r.said, part).toMatch(new RegExp(`^FATAL: WEB_USER=${v} .*[Rr]emove the WEB_USER line from \\.env, then docker compose up -d`))
       expect(r.said).not.toContain('\n')
     }
@@ -107,8 +107,9 @@ describe('WEB_USER: the web service always runs without root', () => {
     const deps = { log: (s: string) => did.push(s), hold: (ms: number) => did.push(ms), exit: (c: number) => did.push(`exit ${c}`) }
     refuseWithoutLogin('/run/x', 5, deps); refuseWebUser('', 5, deps)
     expect(did).toEqual([])
-    refuseWithoutLogin(undefined, 5, deps)
-    expect(did).toEqual([`FATAL: ${NO_LOGIN}`, 5, 'exit 1'])
+    refuseWithoutLogin(undefined, 5_000, deps)
+    // Said before it waits, not after
+    expect(did).toEqual([`FATAL: ${NO_LOGIN} (this container stops in 5 s)`, 5_000, 'exit 1'])
   })
 })
 
@@ -132,7 +133,7 @@ describe('the one-shots, refused', () => {
       vi.doMock('../../../services/webData', () => ({ giveWebItsFiles: give, copyCerts: copy }))
       const before = state()
       const r = await load(PARTS[part].entry, env)
-      expect([r.code, r.held]).toEqual([1, []])
+      expect([r.code, r.held]).toEqual([1, [ONCE_HOLD_MS]])
       expect(state()).toEqual(before)
       expect([give.mock.calls, copy.mock.calls]).toEqual([[], []])
     })

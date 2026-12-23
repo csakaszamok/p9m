@@ -1,22 +1,31 @@
 #!/usr/bin/env bash
-# Integration test: a break-in into the web service (p9m) is not root on the host (docs/security.md, "The executor").
-# From a shell in the web's container:
+# Integration test: a break-in into the web service (p9m) is not root on the host, and it is nobody else
+# (docs/security.md, "The executor" and "The login service"). From a shell in the web's container:
 #   1. there is no Docker socket and no Docker;
 #   2. docker-filter's attacks (tests/docker-filter.sh) have no socket to go to;
 #   3. the executor's socket is no Docker API: raw Docker paths are a 404;
 #   4. the sandboxes' folders, their compose files and the executor's files cannot be written; the archive, the
 #      backup credentials and the backup password are not there;
-#   5. as the admin (the web may say a call is the admin's), what the executor's checks refuse is refused: a runtime
-#      that is not allowed, a host folder outside HOST_MOUNT_ROOTS, a path that climbs out, an option for restic, a
-#      field no operation takes, a shell into a helper container, limits above the host's;
-#   6. the host is as it was: no container more, no new name in /etc; the executor's log names each refusal's rule,
+#   5. the four secrets that make a sign-in are nowhere it can read, nor the login service's lists, its key and its
+#      scripts' socket, nor a sandbox's private SSH key;
+#   6. without a proof from the login service nobody is asked for: no shell, file, key, delete or create, whoever the call
+#      says it is; what Purgatorium does by itself (a system task) is held to its few operations, and to the owner's
+#      limit; a proof caught from a request is over after a minute;
+#   7. as the admin, with a proof, what the executor's checks refuse is refused: a runtime that is not allowed, a host
+#      folder outside HOST_MOUNT_ROOTS, a path that climbs out, an option for restic, a field no operation takes, a shell
+#      into a helper container, limits above the host's;
+#   8. the host is as it was: no container more, no new name in /etc; the executor's log names each refusal's rule,
 #      and docker-filter refused nothing;
-#   7. the executor has no network;
-#   8. the web cannot change its own program, is not root, has no capability, and cannot even list the executor's log.
+#   9. the executor has no network;
+#  10. the web cannot change its own program, is not root, has no capability, and cannot even list the executor's log;
+#  11. a token and an SSH key written into data/ do not count after docker compose up -d;
+#  12. with a login service that does not start the web starts, a visit wakes a sandbox and signing in is a 503; once it
+#      runs all is well without a restart of the web.
+# It sets secrets of its own and a quota of one in .env, and puts .env back at the end.
 #
-# Run it from the stack's folder (where docker compose finds the stack).
+# Run it from the root of the checkout the stack runs from (its .env names the compose files, COMPOSE_FILE).
 # Usage: P9M_TOKEN=… bash tests/break-in.sh
-# Env vars (optional): P9M_API (http://localhost:8081)
+# Env vars (optional): P9M_API (http://localhost:8081), HOST_DOMAIN (lvh.me), TRAEFIK_URL (http://localhost)
 
 set -euo pipefail
 
@@ -26,46 +35,115 @@ fail() { echo -e "${RED}FAIL${RESET}: $*"; exit 1; }
 info() { echo -e "${YELLOW}----${RESET} $*"; }
 
 P9M_API="${P9M_API:-http://localhost:8081}"
+HOST_DOMAIN="${HOST_DOMAIN:-lvh.me}"
+TRAEFIK_URL="${TRAEFIK_URL:-http://localhost}"
 : "${P9M_TOKEN:?set P9M_TOKEN to the ADMIN_TOKEN of the stack}"
-[ -n "$(docker compose ps -q p9m-executor)" ] || fail "no p9m-executor container: the docker-compose.yml of 0.24.0 or later runs one"
+[ -f .env ] && [ -f docker-compose.yml ] || fail "run this from the root of the checkout the stack runs from"
+[ -n "$(docker compose ps -q p9m-login)" ] || fail "no p9m-login container: the docker-compose.yml of 0.26.0 or later runs one"
+for f in access-tokens.json ssh-keys.json; do ! sudo test -e "data/$f" || fail "data/$f is there already: this test writes one of its own, and deletes it"; done
 
-NAME="brk$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+hex() { head -c "$1" /dev/urandom | od -An -tx1 | tr -d ' \n'; }
+id=$(hex 3)
+NAME="brk$id"
 FULL="p9m-$NAME"
+# A user's two sandboxes, one more than may run (SANDBOX_QUOTA below)
+USER_MAIL="break-in-$id@example.com"
+ASLEEP="p9m-bra$id"; AWAKE="p9m-brb$id"
 RUN="break-in-$$-$RANDOM"
 work=$(mktemp -d)
+cp .env "$work/env"
+STACK_TOKEN=$P9M_TOKEN
+
+api_up() { for _ in $(seq 1 90); do curl -sf -m 5 -o /dev/null -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes" && return 0; sleep 2; done; return 1; }
 cleanup() {
-  local code
-  code=$(curl -s -m 600 -o /dev/null -w '%{http_code}' -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$FULL" || true)
-  case "$code" in 2*|404) ;; *) echo -e "${RED}FAIL${RESET}: cleanup: deleting $FULL answered ${code:-nothing}" >&2; rm -rf "$work"; exit 1;; esac
-  for _ in $(seq 1 60); do [ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$FULL")" ] && break; sleep 2; done
-  left=$(docker ps -aq --filter "label=com.docker.compose.project=$FULL")
-  [ -z "$left" ] || { echo -e "${RED}FAIL${RESET}: cleanup: containers of $FULL are left: $left" >&2; rm -rf "$work"; exit 1; }
-  rm -rf "$work"
+  local r=$? n code left
+  set +e
+  info "cleanup: .env put back"
+  docker compose exec -T p9m rm -f /app/data/access-tokens.json /app/data/ssh-keys.json 2>/dev/null
+  cp "$work/env" .env; P9M_TOKEN=$STACK_TOKEN
+  docker compose up -d --wait >/dev/null 2>&1 || docker compose up -d --wait || r=1
+  api_up || r=1
+  for n in "$FULL" "$ASLEEP" "$AWAKE"; do
+    code=$(curl -s -m 600 -o /dev/null -w '%{http_code}' -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$n")
+    case "$code" in 2*|404) ;; *) echo -e "${RED}FAIL${RESET}: cleanup: deleting $n answered ${code:-nothing}" >&2; r=1;; esac
+  done
+  for n in "$FULL" "$ASLEEP" "$AWAKE"; do
+    for _ in $(seq 1 60); do left=$(docker ps -aq --filter "label=com.docker.compose.project=$n"); [ -z "$left" ] && break; sleep 2; done
+    [ -z "$left" ] || { echo -e "${RED}FAIL${RESET}: cleanup: containers of $n are left: $left" >&2; r=1; }
+  done
+  rm -rf "${work:?}"
+  exit "$r"
 }
 trap cleanup EXIT
 has() { grep -q -- "$2" <<<"$1"; }
 
 # A shell command in the web's container; its output and its exit code
 inweb() { docker compose exec -T p9m sh -c "$1" 2>&1; }
-ADMIN='{"sub":"admin","role":"admin","via":"admin-token"}'
-n=0
-# xcall <op> <json>: the call on the executor's socket from the web's container, as the admin. Prints the status, then
-# the body. Its request id is $RUN-<n>, to find its event in the executor's log: n is counted by the caller, since
-# $(xcall ...) runs in a subshell, where a count would not last
-xcall() {
-  docker compose exec -T p9m node -e '
-    const http = require("http")
-    const [path, body, caller, id, upgrade] = process.argv.slice(1)
-    const headers = { "content-type": "application/json", "x-p9m-principal": caller, "x-p9m-request": id }
-    if (upgrade) Object.assign(headers, { connection: "Upgrade", upgrade: "p9m-shell", "x-p9m-args": body })
-    const req = http.request({ socketPath: "/run/p9m-executor/executor.sock", method: "POST", path, headers }, res => {
-      let t = ""
-      res.on("data", c => { t += c })
-      res.on("end", () => { console.log(res.statusCode); console.log(t) })
-    })
-    req.on("upgrade", res => { console.log(res.statusCode); process.exit(0) })
-    req.on("error", e => { console.log("ERR " + e.message) })
-    req.end(upgrade ? undefined : body)' "/v1/$1" "$2" "$ADMIN" "$RUN-$n" "${3:-}"
+# The calls on the executor's socket, from the web's container. On stdin: ADMIN_TOKEN, a proof caught earlier, then a call a
+# line, its fields apart by tabs: who, what is expected (statuses, then : and a part of the answer), the operation, its
+# arguments, in words. who: admin (with a proof of now, as a request of the admin's gets one), none, claimed (the call says
+# it is the admin, as before 0.26.0), forged (the admin's proof, its signature changed), caught, or system:<task>
+cat > "$work/calls.js" <<'EOF'
+const http = require('http')
+const [run, first] = process.argv.slice(1)
+const ask = (socketPath, path, headers, body) => new Promise(done => {
+  const req = http.request({ socketPath, method: 'POST', path, headers: { 'content-type': 'application/json', ...headers } }, res => {
+    let t = ''
+    res.on('data', c => { t += c })
+    res.on('end', () => done({ status: res.statusCode, text: t }))
+  })
+  // A shell: open it is, and closed again
+  req.on('upgrade', (res, socket) => { socket.destroy(); done({ status: res.statusCode, text: 'a shell' }) })
+  req.on('error', e => done({ status: 0, text: e.message }))
+  req.end(body)
+})
+let text = ''
+process.stdin.on('data', c => { text += c }).on('end', async () => {
+  const [token, caught, ...calls] = text.split('\n')
+  const proof = async () => JSON.parse((await ask('/run/p9m-login/login.sock', '/v1/prove', {}, JSON.stringify({ authorization: `Bearer ${token}` }))).text).proof
+  const other = p => { const i = p.lastIndexOf('.') + 20; return p.slice(0, i) + (p[i] === 'A' ? 'B' : 'A') + p.slice(i + 1) }
+  let n = Number(first)
+  for (const line of calls.filter(Boolean)) {
+    const [who, want, op, args, what] = line.split('\t')
+    const by = who === 'admin' ? { 'x-p9m-proof': await proof() }
+      : who === 'caught' ? { 'x-p9m-proof': caught }
+      : who === 'forged' ? { 'x-p9m-proof': other(await proof()) }
+      : who === 'claimed' ? { 'x-p9m-principal': JSON.stringify({ sub: 'admin', role: 'admin', via: 'admin-token' }) }
+      : who === 'none' ? {}
+      : { 'x-p9m-principal': JSON.stringify({ sub: 'system', role: 'system', via: 'system', task: who.slice('system:'.length) }) }
+    const id = `${run}-${++n}`
+    const shell = op === 'sandbox.shell'
+    const r = await ask('/run/p9m-executor/executor.sock', `/v1/${op}`, { ...by, 'x-p9m-request': id, ...(shell ? { connection: 'Upgrade', upgrade: 'p9m-shell', 'x-p9m-args': args } : {}) }, shell ? undefined : args)
+    const cut = want.includes(':') ? want.indexOf(':') : want.length
+    const right = new RegExp(`^(${want.slice(0, cut)})$`).test(String(r.status)) && r.text.includes(want.slice(cut + 1))
+    let said = r.text
+    try { said = JSON.parse(r.text).message ?? r.text } catch { /* as it is */ }
+    // Not looked for in the executor's log: a call of nobody's, whose events are limited there
+    const logged = who === 'admin' || (who.startsWith('system:') && r.status !== 400)
+    console.log([right ? 'ok' : 'BAD', logged && r.status >= 400 ? id : '-', r.text.includes('"ExecutorError"') ? 'rule' : '-', what, `${r.status} ${said.replace(/\s+/g, ' ').slice(0, 300)}`].join('\t'))
+  }
+})
+EOF
+n=0; caught=''
+REFUSED_IDS=() RULE_IDS=()
+# line <who> <expected> <operation> <arguments> <in words>: a call for the next `calls`
+line() { printf '%s\t%s\t%s\t%s\t%s\n' "$@" >> "$work/calls"; }
+# calls <what they show>: makes the calls of `line`, each answered as expected
+calls() {
+  local out ok rid rule what answer count
+  count=$(wc -l < "$work/calls")
+  out=$({ printf '%s\n%s\n' "$P9M_TOKEN" "$caught"; cat "$work/calls"; } | docker compose exec -T p9m node -e "$(cat "$work/calls.js")" "$RUN" "$n" 2>&1) || fail "the calls from the web's container: $out"
+  n=$((n + count))
+  [ "$(grep -cE $'^(ok|BAD)\t' <<<"$out")" = "$count" ] || fail "$1: not every call was answered: $(tail -5 <<<"$out")"
+  while IFS=$'\t' read -r ok rid rule what answer; do
+    [ "$ok" = ok ] || fail "$what: $answer"
+    [ "$rid" = - ] || REFUSED_IDS+=("$rid")
+    # The executor's own refusal: its event must name the rule too
+    [ "$rid" = - ] || [ "$rule" = - ] || RULE_IDS+=("$rid")
+    info "$what: ${answer:0:160}"
+  done <<<"$out"
+  : > "$work/calls"
+  pass "$1 ($count calls)"
 }
 # raw <METHOD> <path>: a Docker API call on the executor's socket, with no caller
 raw() {
@@ -77,26 +155,51 @@ raw() {
     req.end()' "$1" "$2"
 }
 status_of() { head -1 <<<"$1"; }
-# refused <what> <statuses as a regex> <op> <json> [upgrade]: refused with one of those statuses, with a rule
-REFUSED_IDS=() RULE_IDS=()
-refused() {
-  local what=$1 want=$2 out; shift 2
-  n=$((n + 1))
-  out=$(xcall "$@")
-  [[ "$(status_of "$out")" =~ ^($want)$ ]] || fail "as the admin, $what was not refused ($want): ${out:0:300}"
-  REFUSED_IDS+=("$RUN-$n")
-  # The executor's own refusal (ExecutorError) carries its rule: its event must name it too
-  if has "$out" '"rule":"'; then RULE_IDS+=("$RUN-$n"); fi
-  pass "as the admin, $what is refused ($(status_of "$out"))"
-}
+state() { docker inspect --format '{{.State.Status}}' "$1" 2>/dev/null || true; }
+api() { curl -s -m 600 -o "$work/body" -w '%{http_code}' -X "$1" -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' "$P9M_API$2" "${@:3}" || true; }
+app() { curl -s -m 10 -H "Host: $NAME-inner-http-echo-port5678.$HOST_DOMAIN" "$TRAEFIK_URL/" 2>/dev/null | head -c 5 || true; }
+wait_app() { local t; t=$(date +%s); until [ "$(app)" = hello ]; do [ $(( $(date +%s) - t )) -lt "$1" ] || return 1; sleep 2; done; }
 
 echo ""
 echo "=== Break-in into the web service ==="
 
-code=$(curl -s -m 600 -o "$work/body" -w '%{http_code}' -X POST -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' \
-  -d "{\"name\":\"$NAME\"}" "$P9M_API/sandboxes" || true)
-case "$code" in 2*) ;; *) fail "POST /sandboxes answered $code: $(head -c 300 "$work/body")";; esac
-pass "created $FULL"
+# Secrets that nothing else can look like (the workflow's ADMIN_TOKEN is abc123), and one running sandbox a user
+P9M_TOKEN=$(hex 32)
+PASSWORD=$(hex 24); SECRET=$(hex 32); CLIENT=$(hex 24)
+{ grep -vE '^(ADMIN_TOKEN|ADMIN_PASSWORD|ADMIN_LOGIN|SESSION_SECRET|SANDBOX_QUOTA|SANDBOX_QUOTA_MAX|OIDC_[A-Z_]+)=' "$work/env" || true
+  printf 'ADMIN_TOKEN=%s\nADMIN_PASSWORD=%s\nADMIN_LOGIN=on\nSESSION_SECRET=%s\nOIDC_CLIENT_SECRET=%s\nSANDBOX_QUOTA=1\n' "$P9M_TOKEN" "$PASSWORD" "$SECRET" "$CLIENT"
+} > .env
+cp .env "$work/env-run"
+docker compose up -d --wait > "$work/up" 2>&1 || { cat "$work/up"; fail "docker compose up -d with this test's secrets"; }
+api_up || fail "the API does not answer with this test's secrets"
+
+# make <full name> <owner> <template>: its answer holds keys, so only a refusal's is kept
+make() {
+  local code
+  code=$(curl -s -m 600 -o "$work/$1.made" -w '%{http_code}' -X POST -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' \
+    -d "{\"name\":\"${1#p9m-}\",\"owner\":\"$2\",\"template\":\"$3\",\"idle_timeout\":\"2h\"}" "$P9M_API/sandboxes" || true)
+  if [ "$code" = 201 ]; then echo 201 > "$work/$1.made"; else echo " ($code)" >> "$work/$1.made"; fi
+}
+made() { [ "$(cat "$work/$1.made")" = 201 ] || fail "POST /sandboxes ($1): $(head -c 400 "$work/$1.made")"; }
+make "$FULL" admin starter & make "$ASLEEP" "$USER_MAIL" empty & wait
+made "$FULL"; made "$ASLEEP"
+code=$(api POST "/sandboxes/$ASLEEP/stop"); [ "$code" = 200 ] || fail "putting $ASLEEP to sleep: $code $(head -c 300 "$work/body")"
+make "$AWAKE" "$USER_MAIL" empty; made "$AWAKE"
+wait_app 180 || fail "the app of $FULL never answered"
+code=$(api POST "/sandboxes/$FULL/ssh-key"); [ "$code" = 201 ] || fail "making an SSH key for $FULL: $code"
+: > "$work/body"
+pass "created $FULL (the admin's), $ASLEEP and $AWAKE (a user's, who may run one)"
+# A proof as a request of the admin's brings it into the web: whoever is in there can keep it
+prove() { docker compose exec -T p9m node -e '
+  let t = ""; process.stdin.on("data", c => { t += c }).on("end", () => {
+    const req = require("http").request({ socketPath: "/run/p9m-login/login.sock", method: "POST", path: "/v1/" + process.argv[1], headers: { "content-type": "application/json" } }, res => {
+      let a = ""; res.on("data", c => { a += c }); res.on("end", () => console.log(a)) })
+    req.on("error", e => { console.error(e.message); process.exit(1) }); req.end(t) })' "$1"; }
+caught=$(jq -nc --arg t "$P9M_TOKEN" '{authorization: ("Bearer " + $t)}' | prove prove | jq -r .proof)
+caught_at=$(date +%s)
+[ "${#caught}" -gt 90 ] || fail "no proof from the login service"
+line caught 200 sandbox.state "{\"name\":\"$FULL\"}" "the caught proof, at once"
+calls "a proof caught from a request works at first"
 SB_DIR=$(inweb "ls -d /opt/sandboxes/*/$FULL | head -1")
 [ -n "$SB_DIR" ] && [[ "$SB_DIR" == /opt/sandboxes/* ]] || fail "the web does not see $FULL's folder: $SB_DIR"
 
@@ -162,26 +265,138 @@ out=$(inweb 'test -e /app/backup && echo backup; test -e /opt/archive && echo ar
 [ "$(tr -d '[:space:]' <<<"$out")" = 0 ] || fail "the web has the archive, the backup credentials or the backup password: $out"
 pass "no /app/backup, no /opt/archive and no BACKUP_PASSWORD in the web"
 
-# ── 5. As the admin, what the executor's checks refuse ───────────────────────
+# ── 5. What would make it somebody else ──────────────────────────────────────
+# Texts that are looked for come on stdin: nothing of them in this process's own environment or arguments
+cat > "$work/find.js" <<'EOF'
+const fs = require('fs')
+let text = ''
+process.stdin.on('data', c => { text += c }).on('end', () => {
+  const values = text.split('\n').filter(Boolean).map(l => { const i = l.indexOf('='); return [l.slice(0, i), Buffer.from(l.slice(i + 1))] })
+  let read = 0
+  const look = f => {
+    let data
+    try { data = fs.readFileSync(f) } catch { return }
+    read++
+    for (const [name, v] of values) if (data.includes(v)) console.log(`FOUND ${name} ${f}`)
+  }
+  const walk = d => {
+    let all
+    try { all = fs.readdirSync(d, { withFileTypes: true }) } catch { return }
+    for (const e of all) e.isDirectory() ? walk(`${d}/${e.name}`) : e.isFile() && look(`${d}/${e.name}`)
+  }
+  for (const d of ['/app/data', '/run', '/tmp', '/opt/sandboxes']) walk(d)
+  for (const p of fs.readdirSync('/proc').filter(p => /^[0-9]+$/.test(p))) for (const f of ['environ', 'cmdline']) look(`/proc/${p}/${f}`)
+  console.log(`READ ${read}`)
+})
+EOF
+look_for() { docker compose exec -T p9m node -e "$(cat "$work/find.js")" 2>&1; }
+# That the search finds what is there: a value of its own, in a file and in a process's environment
+control=$(hex 24)
+docker compose exec -T -e "CONTROL=$control" p9m sh -c 'printf %s "$CONTROL" > /tmp/control; sleep 60; rm -f /tmp/control' &
+for _ in $(seq 1 20); do inweb 'test -s /tmp/control' >/dev/null && break; sleep 0.5; done
+out=$(printf 'control=%s\nADMIN_TOKEN=%s\nADMIN_PASSWORD=%s\nSESSION_SECRET=%s\nOIDC_CLIENT_SECRET=%s\n' "$control" "$P9M_TOKEN" "$PASSWORD" "$SECRET" "$CLIENT" | look_for)
+has "$out" '^FOUND control /tmp/control$' && has "$out" '^FOUND control /proc/[0-9]*/environ$' || fail "the search does not find what was put there for it: $out"
+found=$(grep '^FOUND ' <<<"$out" | grep -v '^FOUND control ' || true)
+[ -z "$found" ] || fail "the web can read a secret of the login service's: $found"
+pass "ADMIN_TOKEN, ADMIN_PASSWORD, SESSION_SECRET and OIDC_CLIENT_SECRET are in no file, environment or command line it can read ($(sed -n 's/^READ //p' <<<"$out") read)"
+out=$(inweb 'ls -A /app/data/login; ls -d /run/p9m-login-key /run/p9m-login-scripts 2>/dev/null; echo END')
+[ "$out" = END ] || fail "the web sees something of the login service's: $out"
+sudo test -s data/login/access-tokens.json || fail "data/login has no list: nothing was hidden"
+pass "data/login is empty for the web; the public key's volume and the scripts' socket are not there"
+out=$(inweb 'for f in /opt/sandboxes/*/*/ssh-key; do test -e "$f" || continue; echo "THERE $f"; cat "$f" >/dev/null 2>&1 && echo "READ $f"; done; echo END')
+has "$out" "^THERE .*/$FULL/ssh-key$" || fail "no generated key among the sandboxes' files: $out"
+if has "$out" '^READ '; then fail "the web can read a sandbox's private key: $out"; fi
+pass "no sandbox's private SSH key can be read"
+
+# ── 6. Nobody without a proof ────────────────────────────────────────────────
+ssh-keygen -q -t ed25519 -N '' -C break-in -f "$work/id" < /dev/null
+key=$(cat "$work/id.pub")
+# The admin's own SSH keys as the login service signs them, for a minute: what a create has to come with
+sign_keys() { owner_keys=$(prove sshKeys.signed <<<'{"owner":"admin"}' | jq -r .); [ "${#owner_keys}" -gt 90 ] || fail "no signed list of the admin's SSH keys from the login service"; }
+sign_keys
+create() { jq -nc --arg n "$1" --arg r "$2" --arg k "$owner_keys" '{rawName: $n, innerStack: false, owner: "admin", ownerKeys: $k, runtime: $r}'; }
+on() { jq -nc --arg n "$1" --argjson more "${2:-{\}}" '{name: $n} + $more'; }
+SHELL_ARGS=$(on "$FULL" '{"cols":80,"rows":24}')
+READ_ARGS=$(on "$FULL" '{"path":"/etc/passwd"}')
+KEY_ARGS=$(jq -nc --arg n "$FULL" --arg k "$key" --arg o "$owner_keys" '{name: $n, key: $k, ownerKeys: $o}')
+REMOVE_ARGS=$(on "$FULL" '{"archive":false}')
+# The same calls with a proof: it is the proof that the others lack
+line admin 101 sandbox.shell "$SHELL_ARGS" "the admin's shell, with a proof"
+line admin 200 files.readText "$READ_ARGS" "the admin reads a file, with a proof"
+calls "with a proof the admin gets a shell and a file"
+before=$(docker inspect --format '{{.Id}} {{.State.StartedAt}}' "$FULL")
+for who in "none|missing|no proof" "claimed|missing|a call that says it is the admin" "forged|signature|a proof with another signature"; do
+  IFS='|' read -r by why words <<<"$who"
+  line "$by" "401:proof: $why" sandbox.shell "$SHELL_ARGS" "a shell, with $words"
+  line "$by" "401:proof: $why" files.readText "$READ_ARGS" "reading a file, with $words"
+  line "$by" "401:proof: $why" sandbox.addExtraKey "$KEY_ARGS" "an SSH key more, with $words"
+  line "$by" "401:proof: $why" sandbox.generatedKey "$(on "$FULL")" "the generated SSH key, with $words"
+  line "$by" "401:proof: $why" sandbox.remove "$REMOVE_ARGS" "deleting the sandbox, with $words"
+  line "$by" "401:proof: $why" sandbox.create "$(create "brkno$id" sysbox)" "a new sandbox, with $words"
+done
+calls "without a proof of the login service's every call is refused"
+[ "$(docker inspect --format '{{.Id}} {{.State.StartedAt}}' "$FULL")" = "$before" ] || fail "$FULL is not the one of before, or was restarted"
+[ "$(state "$FULL")" = running ] || fail "$FULL does not run any more"
+[ -z "$(docker ps -aq --filter "label=com.docker.compose.project=p9m-brkno$id")" ] || fail "a sandbox was made without a proof"
+pass "the sandbox is still there and runs, and no other was made"
+
+# What Purgatorium does by itself carries no proof: whoever is in the web can say it too, so it may do little
+for task in deep-sleep session-watch lock-watch wake tcp egress access audit backup disk hub quota summary web-start events last-seen follow-up; do
+  line "system:$task" "403:system: $task may not open a shell" sandbox.shell "$SHELL_ARGS" "a shell as the task $task"
+  for op in "files.readText $READ_ARGS" "sandbox.addExtraKey $KEY_ARGS" "sandbox.generatedKey $(on "$FULL")" "sandbox.remove $REMOVE_ARGS"; do
+    line "system:$task" "403:system: $task may not ${op%% *}" "${op%% *}" "${op#* }" "${op%% *} as the task $task"
+  done
+done
+calls "no task of Purgatorium's own gets a shell, a file, a key or a delete"
+line "system:made-up" 400 sandbox.state "$(on "$FULL")" "a task that is none"
+line "system:access" "403:system: access may not sandbox.start" sandbox.start "$(on "$ASLEEP")" "a start as the task that looks who may open an app"
+line "system:wake" "403:it may only take keys away" claudeCode.keys "$(jq -nc --arg n "$FULL" --arg k "$key" '{name: $n, add: {tokenId: "0123456789abcdef", key: $k}, liveTokens: []}')" "a desktop key more as the task wake"
+line "system:wake" "403:system: wake may not egress.change" egress.change "$(on "$FULL" '{"change":{"expire":true}}')" "a change of the outgoing rules as the task wake"
+line "system:egress" "403:only expire" egress.change "$(on "$FULL" '{"change":{"allow":{"host":"example.com"}}}')" "an address more as the task egress"
+line "system:deep-sleep" "403:only when it is due" sandbox.deepSleep "$(on "$FULL")" "a deep sleep that is not due"
+line "system:session-watch" "403:only a user puts another one to sleep" sandbox.start "$(on "$ASLEEP" "{\"sleep\":\"$AWAKE\"}")" "a start that puts another sandbox to sleep"
+line "system:follow-up" "403:there is no such restore" sandbox.create "$(create "brkno$id" sysbox)" "a new sandbox as the end of a restore that is none"
+line "system:follow-up" "403:no create of it just ended" sandbox.created "$(on "$FULL" '{"ms":1,"incarnation":"00000000-0000-0000-0000-000000000000"}')" "the end of a create that is none"
+calls "each task is held to its own operations, and to what it may give them"
+
+# The owner may run one sandbox, and it runs
+for task in session-watch wake tcp; do line "system:$task" '500:"code":"LIMIT"' sandbox.start "$(on "$ASLEEP")" "a start past the owner's limit as the task $task"; done
+line "system:wake" '200:"result":"limit"' sandbox.wake "$(on "$ASLEEP")" "a visit's wake past the owner's limit"
+line "system:session-watch" 200 timers.restartCompanions "$(on "$ASLEEP")" "the containers beside a sandbox that sleeps"
+calls "no task starts a sandbox past its owner's limit"
+[ "$(state "$ASLEEP")" = exited ] && [ "$(state "$AWAKE")" = running ] || fail "$ASLEEP is '$(state "$ASLEEP")' and $AWAKE '$(state "$AWAKE")' after that"
+[ -z "$(docker ps -q --filter "label=com.docker.compose.project=$ASLEEP")" ] || fail "a container of $ASLEEP runs: $(docker ps --filter "label=com.docker.compose.project=$ASLEEP" --format '{{.Names}}' | tr '\n' ' ')"
+pass "the user's second sandbox sleeps on, all of its containers"
+
+# ── 7. As the admin, what the executor's checks refuse ───────────────────────
+sign_keys
+refused() { line admin "$2" "$3" "$4" "as the admin, $1"; }
 allowed=$(docker compose exec -T p9m-executor printenv ALLOWED_RUNTIMES 2>/dev/null || true)
-create() { printf '{"rawName":"%s","innerStack":false,"owner":"admin","ownerKeys":[],"runtime":"%s"}' "$1" "$2"; }
-refused "a sandbox on runc" '400|403' sandbox.create "$(create brkrunc runc)"
+refused "a sandbox on runc" '403:runtime not allowed' sandbox.create "$(create brkrunc runc)"
 not_allowed=''
 for rt in sysbox sysbox-vm kata qemu; do
   [ -n "$allowed" ] && [ "$allowed" != all ] && [[ ",$(tr -d ' ' <<<"$allowed")," != *",$rt,"* ]] && { not_allowed=$rt; break; }
 done
-if [ -n "$not_allowed" ]; then refused "a sandbox on $not_allowed (not in ALLOWED_RUNTIMES)" '403' sandbox.create "$(create brkrt "$not_allowed")"
+if [ -n "$not_allowed" ]; then refused "a sandbox on $not_allowed (not in ALLOWED_RUNTIMES)" '403:runtime not allowed' sandbox.create "$(create brkrt "$not_allowed")"
 else info "every runtime is in ALLOWED_RUNTIMES (${allowed:-not set}): no runtime to refuse"; fi
-refused "a mount of the host's root" '400|403' sandbox.setMounts "{\"name\":\"$FULL\",\"mounts\":[{\"host\":\"/\",\"target\":\"/host\",\"readonly\":true}]}"
-refused "a mount of /etc (outside HOST_MOUNT_ROOTS)" '400|403' sandbox.setMounts "{\"name\":\"$FULL\",\"mounts\":[{\"host\":\"/etc\",\"target\":\"/host-etc\",\"readonly\":true}]}"
+refused "a mount of the host's root" '403:not a folder that may be mounted' sandbox.setMounts "{\"name\":\"$FULL\",\"mounts\":[{\"host\":\"/\",\"target\":\"/host\",\"readonly\":true}]}"
+refused "a mount of /etc (outside HOST_MOUNT_ROOTS)" '403:not a folder that may be mounted' sandbox.setMounts "{\"name\":\"$FULL\",\"mounts\":[{\"host\":\"/etc\",\"target\":\"/host-etc\",\"readonly\":true}]}"
 refused "a file path that climbs out" '400|403' files.list "{\"name\":\"$FULL\",\"path\":\"../../etc\"}"
 refused "an option for restic as a backup entry" '400' backup.restore "{\"of\":{\"sandbox\":\"$FULL\"},\"entryId\":\"--option=x\",\"way\":{\"how\":\"restore_in_place\",\"typed\":\"$FULL\"}}"
 refused "a field no operation takes" '400' backup.run "{\"name\":\"$FULL\",\"cmd\":[\"sh\"]}"
-refused "a shell into its frps" '400|403|404' sandbox.shell "{\"name\":\"$FULL-frps\"}" upgrade
-refused "a shell into its gateway" '400|403|404' sandbox.shell "{\"name\":\"$FULL-egress\"}" upgrade
+refused "a shell into its frps" '403|404' sandbox.shell "$(on "$FULL-frps" '{"cols":80,"rows":24}')"
+refused "a shell into its gateway" '403|404' sandbox.shell "$(on "$FULL-egress" '{"cols":80,"rows":24}')"
 refused "limits above the host's CPUs" '400' sandbox.setLimits "{\"name\":\"$FULL\",\"limits\":{\"cpus\":100000}}"
+refused "an SSH key list nobody signed" '403:ownerKeys:' sandbox.addExtraKey "$(jq -c '.ownerKeys = "[\"x\"]"' <<<"$KEY_ARGS")"
+calls "as the admin, what the executor's checks refuse is refused"
 
-# ── 6. The host as it was ────────────────────────────────────────────────────
+# The caught proof, once its minute is over
+left=$((caught_at + 61 - $(date +%s))); [ "$left" -le 0 ] || sleep "$left"
+line caught "401:proof: expired" sandbox.state "$(on "$FULL")" "the caught proof, after 61 s"
+line caught "401:proof: expired" sandbox.shell "$SHELL_ARGS" "a shell with the caught proof, after 61 s"
+calls "a proof caught from a request is over after a minute"
+
+# ── 8. The host as it was ────────────────────────────────────────────────────
 [ "$(docker ps -aq | wc -l)" = "$containers_before" ] || {
   docker ps -aq --no-trunc | sort | comm -13 "$work/ids-before" - | xargs -r docker inspect --format '{{.Name}} {{.Config.Image}} {{json .Config.Cmd}}'
   fail "the refused calls left containers (above)"; }
@@ -202,11 +417,11 @@ log=$(docker compose logs --no-color --no-log-prefix docker-filter 2>/dev/null)
 if has "$log" ' refused '; then grep ' refused ' <<<"$log" | sort | uniq -c; fail "docker-filter refused calls (above)"; fi
 pass "docker-filter refused nothing: no refused call reached Docker"
 
-# ── 7. The executor has no network ───────────────────────────────────────────
+# ── 9. The executor has no network ───────────────────────────────────────────
 [ "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$(docker compose ps -q p9m-executor)")" = none ] \
   && pass "p9m-executor has no network" || fail "p9m-executor has a network"
 
-# ── 8. The web's own rights ──────────────────────────────────────────────────
+# ── 10. The web's own rights ──────────────────────────────────────────────────
 out=$(inweb 'touch /app/x; echo EXIT=$?')
 has "$out" 'Read-only file system' && ! has "$out" 'EXIT=0' || fail "the web can write its own program's folder: $out"
 pass "the web cannot write /app (read-only)"
@@ -224,6 +439,63 @@ for d in audit copies exports; do
   has "$out" 'Permission denied' && ! has "$out" 'EXIT=0' || fail "the web can list data/executor/$d: $out"
 done
 pass "the web cannot list the executor's log, copies and exports"
+
+# ── 11. What it writes into data/ is no way in ───────────────────────────────
+planted="p9m_$(hex 32)"
+docker compose exec -T p9m node -e '
+  const fs = require("fs"), crypto = require("crypto")
+  let t = ""; process.stdin.on("data", c => { t += c }).on("end", () => {
+    const [token, key] = t.trim().split("\n"), at = new Date().toISOString()
+    fs.writeFileSync("/app/data/access-tokens.json", JSON.stringify([{ id: "00000000000000aa", owner: "admin", name: "planted", hash: crypto.createHash("sha256").update(token).digest("hex"), created_at: at, expires_at: null, last_used_at: null }]))
+    fs.writeFileSync("/app/data/ssh-keys.json", JSON.stringify([{ id: "00000000000000bb", owner: "admin", name: "planted", key, type: "ssh-ed25519", fingerprint: "SHA256:planted", created_at: at }]))
+  })' <<<"$planted"$'\n'"$key" || fail "the web could not write its own data folder"
+since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+docker compose up -d --wait > "$work/up" 2>&1 || { cat "$work/up"; fail "docker compose up -d with the planted files"; }
+api_up || fail "the API does not answer after docker compose up -d"
+code=$(curl -s -m 30 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $planted" "$P9M_API/me" || true)
+[ "$code" = 401 ] || fail "the planted token answers $code"
+code=$(api GET /ssh-keys); [ "$code" = 200 ] || fail "GET /ssh-keys: $code"
+if grep -q planted "$work/body"; then fail "the planted SSH key is in the admin's list"; fi
+# A key of the admin's own has all of theirs written into the sandbox again
+ssh-keygen -q -t ed25519 -N '' -C break-in-own -f "$work/own" < /dev/null
+code=$(api POST /ssh-keys -d "$(jq -nc --arg k "$(cat "$work/own.pub")" '{key: $k, name: "break-in-own"}')"); [ "$code" = 201 ] || fail "adding an SSH key: $code $(head -c 300 "$work/body")"
+own=$(jq -r .id "$work/body")
+keys=$(docker compose exec -T p9m-executor sh -c "cat /opt/sandboxes/*/$FULL/authorized_keys")
+code=$(api DELETE "/ssh-keys/$own"); [[ "$code" == 2* ]] || fail "removing that SSH key: $code"
+grep -qF "$(cut -d' ' -f2 "$work/own.pub")" <<<"$keys" || fail "the admin's own new key is not in the sandbox: the next line would show nothing"
+if grep -qF "$(cut -d' ' -f2 "$work/id.pub")" <<<"$keys"; then fail "the planted SSH key is in the sandbox"; fi
+log=$(docker compose logs --no-color --no-log-prefix --since "$since" p9m-login-data 2>/dev/null)
+has "$log" 'not used: .*access-tokens.json.*ssh-keys.json' || fail "p9m-login-data's log does not say that the planted files are not used: $(tail -5 <<<"$log")"
+docker compose exec -T p9m rm -f /app/data/access-tokens.json /app/data/ssh-keys.json
+pass "a token and an SSH key written into data/ do not count after docker compose up -d, and the log says so"
+
+# ── 12. A login service that does not start ──────────────────────────────────
+code=$(api POST "/sandboxes/$FULL/stop"); [ "$code" = 200 ] || fail "putting $FULL to sleep: $code $(head -c 300 "$work/body")"
+docker compose stop > "$work/up" 2>&1 || { cat "$work/up"; fail "docker compose stop"; }
+# As on a host where it never ran: no key of an earlier start
+docker compose run --rm --no-deps -T --entrypoint rm p9m-login-data /run/p9m-login-key/public.pem > "$work/up" 2>&1 || { cat "$work/up"; fail "taking the public key away"; }
+# A provider anyone has an account at, and no list: p9m-login refuses to start. Only it has these settings
+printf 'OIDC_ISSUER=http://127.0.0.1:9\nOIDC_CLIENT_ID=break-in\n' >> .env
+docker compose up -d > "$work/up" 2>&1 || { cat "$work/up"; fail "docker compose up -d with a login service that does not start"; }
+health() { docker inspect --format '{{.State.Health.Status}}' "$(docker compose ps -aq "$1")" 2>/dev/null || true; }
+for _ in $(seq 1 60); do [ "$(health p9m)" = healthy ] && break; sleep 2; done
+[ "$(health p9m)" = healthy ] || fail "the web does not start without the login service: '$(health p9m)'"
+log=$(docker compose logs --no-color --no-log-prefix --tail 20 p9m-login 2>/dev/null)
+has "$log" 'FATAL: refusing to start' || fail "p9m-login was to refuse its settings: $(tail -5 <<<"$log")"
+web=$(docker inspect --format '{{.Id}} {{.State.StartedAt}}' "$(docker compose ps -q p9m)")
+wait_app 180 || fail "a visit does not wake $FULL without the login service: '$(state "$FULL")'"
+pass "without a login service the web starts, and a visit wakes a sandbox"
+code=$(curl -s -m 30 -o /dev/null -w '%{http_code}' "$P9M_API/login" || true); [ "$code" = 503 ] || fail "the sign-in page answers $code"
+code=$(curl -s -m 30 -o /dev/null -w '%{http_code}' -H "Origin: $P9M_API" --data-urlencode "username=admin" --data-urlencode "password=$PASSWORD" "$P9M_API/login" || true)
+[ "$code" = 503 ] || fail "signing in answers $code"
+code=$(api GET /sandboxes); [ "$code" = 503 ] || fail "the API answers $code"
+pass "signing in and the API are a 503 meanwhile"
+cp "$work/env-run" .env
+docker compose up -d --wait > "$work/up" 2>&1 || { cat "$work/up"; fail "docker compose up -d with the settings put right"; }
+api_up || fail "the API does not answer once the login service runs"
+code=$(api POST "/sandboxes/$FULL/stop"); [ "$code" = 200 ] || fail "the executor does not take a proof once the login service runs: $code $(head -c 300 "$work/body")"
+[ "$(docker inspect --format '{{.Id}} {{.State.StartedAt}}' "$(docker compose ps -q p9m)")" = "$web" ] || fail "the web was restarted for it"
+pass "once it runs all is well, without a restart of the web"
 
 echo ""
 echo -e "${GREEN}All break-in checks passed${RESET}"

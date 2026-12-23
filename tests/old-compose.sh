@@ -8,11 +8,16 @@
 #     anew by the change of files (which restarts Sablier: at its start it stops what it has no session for);
 #   - check-host.sh names the file as insecure;
 #   - with this checkout's compose files again Purgatorium starts, with the same data and the same sandbox.
+# Then the same with 0.25.0's, which has the executor but no login service: docker compose up -d fails, both one-shots say
+# what to do, nothing in data/ changes, the running sandbox is not touched and its app answers (Traefik is started before
+# the refusal ends the start), check-host.sh names the file, and with this checkout's files all is back, access tokens
+# included.
 # The stack is put back with this checkout's compose files at the end, also when a check fails.
 #
 # Run it from the root of the checkout the stack runs from (its .env names the compose files, COMPOSE_FILE).
 # Usage: P9M_TOKEN=… bash tests/old-compose.sh
-# Env vars (optional): P9M_API (http://localhost:8081), OLD_TAG (v0.23.9: the release whose compose file is used)
+# Env vars (optional): P9M_API (http://localhost:8081), OLD_TAG (v0.23.9: the release whose compose file is used),
+#   OLD_LOGIN_TAG (v0.25.0: the same for the second part), HOST_DOMAIN (lvh.me), TRAEFIK_URL (http://localhost)
 
 set -euo pipefail
 
@@ -23,6 +28,9 @@ info() { echo -e "${YELLOW}----${RESET} $*"; }
 
 P9M_API="${P9M_API:-http://localhost:8081}"
 OLD_TAG="${OLD_TAG:-v0.23.9}"
+OLD_LOGIN_TAG="${OLD_LOGIN_TAG:-v0.25.0}"
+HOST_DOMAIN="${HOST_DOMAIN:-lvh.me}"
+TRAEFIK_URL="${TRAEFIK_URL:-http://localhost}"
 : "${P9M_TOKEN:?set P9M_TOKEN to the ADMIN_TOKEN of the stack}"
 [ -f .env ] && [ -f docker-compose.yml ] || fail "run this from the root of the checkout the stack runs from"
 [ -n "$(docker compose ps -q p9m-executor)" ] || fail "no p9m-executor: start the stack with this checkout's compose files first"
@@ -51,6 +59,21 @@ containers() { docker ps -aq --no-trunc --filter "label=com.docker.compose.proje
 sessions() {
   docker compose exec -T p9m node -e 'fetch("http://sablier:10000/metrics").then(r=>r.text()).then(t=>console.log(t.split("\n").filter(l=>l.startsWith("sablier_session_expires_at")&&l.includes(`group="${process.argv[1]}"`)).map(l=>/instance="([^"]*)"/.exec(l)[1]).join("\n")))' "$FULL" 2>/dev/null | sort || true
 }
+# As on a server in use: the create answers before Purgatorium could open the session, which needs the sandbox's router.
+# Without one for each container, Sablier would stop the sandbox when the old file restarts it
+wait_sessions() {
+  local names='' have=''
+  for _ in $(seq 1 90); do
+    names=$(docker ps -a --filter "label=com.docker.compose.project=$FULL" --format '{{.Names}}' | sort); have=$(sessions)
+    [ -n "$names" ] && [ "$have" = "$names" ] && return 0
+    sleep 2
+  done
+  fail "Sablier has no session for every container of $FULL after 3 minutes: has '$(tr '\n' ' ' <<<"$have")', wanted '$(tr '\n' ' ' <<<"$names")'"
+}
+app() { curl -s -m 10 -H "Host: $NAME-inner-http-echo-port5678.$HOST_DOMAIN" "$TRAEFIK_URL/" 2>/dev/null | head -c 5 || true; }
+wait_app() { local t; t=$(date +%s); until [ "$(app)" = hello ]; do [ $(( $(date +%s) - t )) -lt "$1" ] || return 1; sleep 2; done; }
+# All of data/: names, kinds, owners, modes, and what is in the files
+data_sum() { sudo sh -c 'cd data && { find . -printf "%p %y %U:%G %m %l\n" | LC_ALL=C sort; find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum; }'; }
 weblog() { old logs --no-color --no-log-prefix --since "$since" p9m 2>/dev/null; }
 said() { weblog | grep -cF "$SENTENCE" || true; }
 
@@ -82,17 +105,15 @@ docker tag "$image" ghcr.io/csakaszamok/p9m:under-test
 pass "the image under test ($image) is ghcr.io/csakaszamok/p9m:under-test, for the compose file of $OLD_TAG"
 trap cleanup EXIT
 
-code=$(api -X POST "$P9M_API/sandboxes" -d "{\"name\":\"$NAME\",\"idle_timeout\":\"2h\"}")
+code=$(api -X POST "$P9M_API/sandboxes" -d "{\"name\":\"$NAME\",\"template\":\"starter\",\"idle_timeout\":\"2h\"}")
 case "$code" in 2*) ;; *) fail "POST /sandboxes: $code $(head -c 300 "$work/body")";; esac
 wait_status running 90 || fail "$FULL is not running: $(status)"
-# As on a server in use: the create answers before Purgatorium could open the session, which needs the sandbox's router.
-# Without one for each container, Sablier would stop the sandbox when the old file restarts it
-for _ in $(seq 1 90); do
-  names=$(docker ps -a --filter "label=com.docker.compose.project=$FULL" --format '{{.Names}}' | sort); have=$(sessions)
-  [ -n "$names" ] && [ "$have" = "$names" ] && break
-  sleep 2
-done
-[ -n "$names" ] && [ "$have" = "$names" ] || fail "Sablier has no session for every container of $FULL after 3 minutes: has '$(tr '\n' ' ' <<<"$have")', wanted '$(tr '\n' ' ' <<<"$names")'"
+wait_app 180 || fail "the app of $FULL never answered"
+code=$(api -X POST "$P9M_API/tokens" -d "{\"name\":\"$NAME\"}"); [ "$code" = 201 ] || fail "POST /tokens: $code $(head -c 300 "$work/body")"
+token=$(jq -r .token "$work/body")
+token_works() { [ "$(curl -s -m 30 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" "$P9M_API/sandboxes/$FULL" || true)" = 200 ]; }
+token_works || fail "the token just made does not work"
+wait_sessions
 before=$(containers)
 pass "a sandbox runs ($(wc -l <<<"$before") containers), each with a Sablier session"
 
@@ -151,6 +172,51 @@ if grep -qF "$SENTENCE" <<<"$log"; then
 fi
 wait_status running 30 || fail "$FULL is not running after the stack is back: '$(status)'"
 pass "with this checkout's compose files Purgatorium starts again, with the same data: it knows $FULL, which runs"
+token_works || fail "the access token of before does not work"
+
+# ── 0.25.0's file: an executor, but no login service ─────────────────────────
+echo ""
+echo "=== This release with the docker-compose.yml of $OLD_LOGIN_TAG ==="
+git fetch -q --depth=1 origin tag "$OLD_LOGIN_TAG" 2>/dev/null || true
+git show "$OLD_LOGIN_TAG:docker-compose.yml" > "$OLD" || fail "no docker-compose.yml at $OLD_LOGIN_TAG"
+grep -q 'p9m-executor-data' "$OLD" && ! grep -q 'p9m-login' "$OLD" || fail "the compose file of $OLD_LOGIN_TAG is not one with p9m-executor-data and without p9m-login"
+NO_LOGIN='this docker-compose.yml is from before 0.26.0: it has no p9m-login'
+wait_app 120 || fail "the app of $FULL does not answer once the stack is back"
+wait_sessions; before=$(containers)
+# Who writes data/ is stopped first: what changes from here on, the refused start changed
+docker compose stop p9m p9m-login p9m-executor >/dev/null 2>&1 || fail "docker compose stop"
+data_sum > "$work/data-before"
+since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+if old up -d --remove-orphans > "$work/up" 2>&1; then cat "$work/up"; fail "docker compose up -d goes through with the compose file of $OLD_LOGIN_TAG"; fi
+for s in p9m-web-data p9m-executor-data; do
+  log=$(old logs --no-color --no-log-prefix --since "$since" "$s" 2>/dev/null)
+  grep -qF "$NO_LOGIN" <<<"$log" || { cat "$work/up"; old ps -a; fail "$s does not say what to do: $(tail -5 <<<"$log")"; }
+done
+pass "docker compose up -d fails, and both one-shots say what to do"
+for s in p9m p9m-executor p9m-login; do
+  [ -z "$(docker ps -q --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=$s")" ] || fail "$s runs with the compose file of $OLD_LOGIN_TAG"
+done
+curl -s -m 5 -o /dev/null "$P9M_API/" && fail "the web answers with the compose file of $OLD_LOGIN_TAG"
+data_sum > "$work/data-after"
+cmp -s "$work/data-before" "$work/data-after" || fail "data/ changed although the start was refused: $(diff "$work/data-before" "$work/data-after" | head -20)"
+pass "Purgatorium does not run, and nothing in data/ changed: no name, owner, mode or content"
+wait_app 30 || { cat "$work/up"; old ps -a; fail "the running sandbox's app does not answer: '$(app)'"; }
+[ "$(containers)" = "$before" ] || { echo "before:"; echo "$before"; echo "now:"; containers; fail "the running sandbox's containers changed"; }
+pass "the sandbox runs on, its containers untouched, and its app answers"
+out=$(sudo -E bash check-host.sh 2>&1 || true)
+grep -q 'docker-compose.yml without p9m-login: .*does not start with it' <<<"$out" \
+  && pass "check-host.sh names it as insecure" || { tail -40 <<<"$out"; fail "check-host.sh does not name the compose file without p9m-login"; }
+
+put_back
+set -e
+api_up || { docker compose logs --no-color --tail=40 p9m p9m-login; fail "the API did not come back"; }
+[ "$(containers)" = "$before" ] || fail "the running sandbox's containers changed when the stack was put back"
+wait_status running 30 || fail "$FULL is not running after the stack is back: '$(status)'"
+token_works || fail "the access token of before does not work"
+wait_app 60 || fail "the app does not answer after the stack is back"
+pass "with this checkout's compose files all is back: the sandbox, its app and the access token"
+
+curl -s -m 30 -o /dev/null -X DELETE -H "Authorization: Bearer $token" "$P9M_API/tokens/self"
 code=$(api -X DELETE "$P9M_API/sandboxes/$FULL"); [[ "$code" == 2* ]] || fail "delete: $code $(head -c 300 "$work/body")"
 for _ in $(seq 1 60); do [ "$(api "$P9M_API/sandboxes/$FULL")" = 404 ] && break; sleep 2; done
 [ "$(api "$P9M_API/sandboxes/$FULL")" = 404 ] || fail "$FULL is still there"

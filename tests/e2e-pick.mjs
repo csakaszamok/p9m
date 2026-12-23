@@ -22,14 +22,17 @@ const OWN = [
   [/^services\/lock\w*\.ts$/, 'lock.sh'],
   [/^services\/imageMigration\.ts$/, 'image-migration.sh'],
   [/^(images|templates)\/claude-code/, 'claude-code-container.sh'],
-  // An old docker-compose.yml (no p9m-executor) is refused
-  [/^services\/executor\/(select|index|required)\.ts$|^services\/dockerFilter\/(listeners\.ts|check\.cjs)$|^check-host\.sh$/, 'old-compose.sh'],
+  // An old docker-compose.yml (no p9m-executor, or no p9m-login) is refused
+  [/^services\/executor\/(select|index|required)\.ts$|^services\/login\/(select|required\w*)\.ts$|^services\/dockerFilter\/(listeners\.ts|check\.cjs)$|^check-host\.sh$/, 'old-compose.sh'],
   // The web without root: its files' owners, and the certificate it serves
   [/^services\/(web(User|Data|DataRun)|tlsConfig|tcpCert)\.ts$|^docker-compose\.yml$/, 'web-user.sh'],
   // The way back to the release before, and what it finds in the web's files
-  [/^services\/web(User|Data|DataRun)\.ts$|^docker-compose\.yml$/, 'rollback.sh'],
+  [/^services\/web(User|Data|DataRun)\.ts$|^services\/login\/(data|moveData)\.ts$|^docker-compose\.yml$/, 'rollback.sh'],
+  // Who is asking: every way in, and a break-in without a proof. The modules beside login/ are only its own
+  [/^services\/login\/|^services\/(principal|cookies|tokens|sshKeys|session|oidc|loginGuard|executor\/proof)\.ts$|^docker-compose\.yml$|^tests\/compose\/oidc-provider\./, 'login.sh'],
+  [/^services\/login\/|^services\/(principal|cookies|tokens|sshKeys|session|oidc|loginGuard|executor\/proof)\.ts$/, 'break-in.sh'],
   // What keeps a break-in into the web away from Docker: the executor's socket and checks, the compose split
-  [/^services\/executor\/(checks|followUp|schema|wire|server)\.ts$|^services\/scriptSocket\.ts$|^services\/login\/(context|server)\.ts$|^scripts\/web-call\.mjs$|^services\/web(User|Data|DataRun)\.ts$|^docker-compose\.yml$/, 'break-in.sh'],
+  [/^services\/executor\/(checks|followUp|schema|wire|server)\.ts$|^services\/scriptSocket\.ts$|^scripts\/web-call\.mjs$|^services\/web(User|Data|DataRun)\.ts$|^docker-compose\.yml$/, 'break-in.sh'],
 ]
 
 /** The scripts each workflow can run alone (inputs.only), from its text */

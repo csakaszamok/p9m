@@ -219,6 +219,7 @@ describe.skipIf(process.platform !== 'linux')('the lists move, once', () => {
     expect(move()).toEqual({ moved: [...LISTS], newer: [TOKENS] })
     expect(listTokens('bob@x.test', old(TOKENS))).toHaveLength(1)
     expect(said.join('\n')).toContain('take-lists')
+    expect(said.join('\n')).toContain('a token revoked there still works')
   })
 
   it.each([
