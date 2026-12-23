@@ -64,6 +64,17 @@ it.each([['', 0], ['0', 0], ['1', 1], ['3', 3], ['4', 0], ['-1', 0], ['x', 0], [
   expect(poolSetting({ SANDBOX_POOL: raw }).warning !== null).toBe(!/^[013]?$/.test(raw))
 })
 
+it.each(['sysbox', 'sysbox-vm'])('%s: one is made ready, and given to a create that asks for nothing of its own', async runtime => {
+  vi.stubEnv('DEFAULT_RUNTIME', runtime); vi.stubEnv('ALLOWED_RUNTIMES', runtime)
+  try {
+    await restart()
+    const [name] = inPool()
+    const made = await run(sandboxOps.createSandbox({ ...ARGS, runtime }))
+    expect(made.name).toBe(name)
+    expect(text(`${POOL}/${name}`)).toContain(`p9m.runtime: ${runtime}`)
+  } finally { vi.stubEnv('DEFAULT_RUNTIME', 'sysbox'); vi.stubEnv('ALLOWED_RUNTIMES', undefined) }
+})
+
 describe('the key', () => {
   const change = (f: string) => fs.appendFileSync(f, '\n# x')
   const KEY_INPUTS: Array<[string, () => void]> = [
@@ -121,7 +132,7 @@ describe('the key', () => {
     EGRESS_GATEWAY: "a sandbox's own variable, not one of Purgatorium's", BACKUP_REPOSITORY: 'which host folders may be mounted', DOCKER_RULES: 'what docker-filter refuses',
     TEMPLATES_DIR: 'where the files are, which are in it', RUNTIMES_DIR: 'where the files are, which are in it', USER_CONSOLE: "shown on the users' address",
     EGRESS_FIREWALL: 'the test above has it', COMPOSE_PROJECT_NAME: 'who works out the order of the start',
-    DEFAULT_RUNTIME: 'the runtime is in PoolSpec; only sysbox is in the pool here', PUBLIC_URL: "the users' address, of which USER_HOST is the name",
+    DEFAULT_RUNTIME: 'the runtime is in PoolSpec, and its file in the key', PUBLIC_URL: "the users' address, of which USER_HOST is the name",
     SANDBOX_QUOTA: 'how many', SANDBOX_QUOTA_MAX: 'how many', SANDBOX_MAX_TOTAL: 'how many',
   }
   it("each environment variable that the create's modules read changes the key, or is on a short list with its reason", async () => {

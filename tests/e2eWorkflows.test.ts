@@ -26,8 +26,8 @@ describe.each(['sysbox.yml', 'kata.yml', 'qemu.yml'])('%s', file => {
   const steps = wf.jobs.e2e.steps
 
   it('runs its shards, or one for a single script', () => {
-    // sysbox.yml: egress.sh alone in two, a runtime each
-    expect(wf.jobs.e2e.strategy.matrix.shard).toBe((file === 'sysbox.yml' ? "${{ inputs.only == 'egress.sh' && fromJSON('[1, 2]') || " : '${{ ') +
+    // sysbox.yml: egress.sh and pool.sh alone in two, a runtime each
+    expect(wf.jobs.e2e.strategy.matrix.shard).toBe((file === 'sysbox.yml' ? "${{ (inputs.only == 'egress.sh' || inputs.only == 'pool.sh') && fromJSON('[1, 2]') || " : '${{ ') +
       `inputs.only && fromJSON('[1]') || fromJSON('[${numbers(COUNT[file]).join(', ')}]') }}`)
     expect(wf.on.workflow_dispatch?.inputs?.only).toMatchObject({ type: 'string', default: '' })
   })
@@ -77,6 +77,14 @@ describe.each(['sysbox.yml', 'kata.yml', 'qemu.yml'])('%s', file => {
         expect([part![2], part![3]].sort()).toEqual([...PARTS].sort())
         seen.set(script, a)
         shards.add(a).add(b)
+        continue
+      }
+      if (script === 'pool.sh' && file === 'sysbox.yml') {
+        // A runtime in each of its two shards
+        expect(step.if).toBe("(inputs.only == '' && (matrix.shard == 1 || matrix.shard == 2)) || inputs.only == 'pool.sh'")
+        expect(step.env?.RUNTIME).toBe("${{ matrix.shard == 1 && 'sysbox' || 'sysbox-vm' }}")
+        seen.set(script, 1)
+        shards.add(1).add(2)
         continue
       }
       const m = step.if?.match(/^\(inputs\.only == '' && matrix\.shard == (\d)\) \|\| inputs\.only == '([a-z0-9-]+\.sh)'$/)
