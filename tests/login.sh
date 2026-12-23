@@ -88,6 +88,17 @@ user_in() {
   curl -s -m 30 -D "$work/headers" -o /dev/null -H "Host: $USER_HOST" -H "Cookie: $flow" "$P9M_API/auth/callback?${back#*\?}"
   cookie_of p9m_session "$work/headers"
 }
+# refused_in <e-mail> <verified> <why>: that sign-in ends on the sign-in page, which says why, with no session
+refused_in() {
+  local got at
+  # In an assignment: a fail in $(…) ends only the subshell
+  got=$(user_in "$1" "$2") || exit 1
+  [ -z "$got" ] || fail "$1 (verified: $2) signs in"
+  at=$(location_of "$work/headers")
+  [[ "$at" == "/login?error="* ]] || fail "$1 (verified: $2) is sent to '$at', not to the sign-in page"
+  at=${at#*error=}; at=$(printf '%b' "${at//%/\\x}")
+  [[ "$at" == *"$3"* ]] || fail "$1 (verified: $2) is refused for another reason: $at"
+}
 signed_in() { [ "$(browser "$1" "$2" GET /)" = 200 ]; }
 # signed_out <host> <cookie> <whose>: sent to the sign-in page
 signed_out() { local code; code=$(browser "$1" "$2" GET /); expect 302 "$code" "$3 after the sign-out"; }
@@ -143,6 +154,7 @@ pass "two sandboxes run, a user's and the admin's"
 
 # ── The ways in ──────────────────────────────────────────────────────────────
 [ -z "$(password_in "not-$P9M_PASSWORD")" ] || fail "a wrong password signs the admin in"
+[[ "$(location_of "$work/headers")" == "/login?error="* ]] || fail "a wrong password is not answered with the sign-in page: '$(location_of "$work/headers")'"
 admin_a=$(password_in "$P9M_PASSWORD"); admin_b=$(password_in "$P9M_PASSWORD")
 [ -n "$admin_a" ] && [ -n "$admin_b" ] || fail "the admin's password does not sign in"
 code=$(browser "$UI_HOST" "$admin_a" GET /me); expect 200 "$code" "GET /me with the admin's session"
@@ -162,12 +174,13 @@ code=$(with "$scoped" GET "/sandboxes/p9m-$RUNS"); [[ "$code" =~ ^40[34]$ ]] || 
 code=$(with "$scoped" POST /tokens -d '{"name":"more"}'); expect 403 "$code" "the scoped token making a token"
 pass "ADMIN_TOKEN, a personal token, and one that reaches its own sandbox only"
 
-user_a=$(user_in "$USER_MAIL"); user_b=$(user_in "$USER_MAIL")
+user_a=$(user_in "$USER_MAIL") || exit 1
+user_b=$(user_in "$USER_MAIL") || exit 1
 [ -n "$user_a" ] && [ -n "$user_b" ] || fail "no sign-in through the provider: $(location_of "$work/headers")"
 code=$(browser "$USER_HOST" "$user_a" GET /); expect 200 "$code" "the user's page"
 grep -qF "$USER_MAIL" "$work/body" || fail "the user's page does not say who is signed in"
-[ -z "$(user_in "someone@elsewhere.example")" ] || fail "an e-mail outside OIDC_ALLOWED_DOMAINS signs in"
-[ -z "$(user_in "$USER_MAIL" false)" ] || fail "an e-mail the provider did not verify signs in"
+refused_in "someone@elsewhere.example" true "Your account (someone@elsewhere.example) may not sign in here"
+refused_in "$USER_MAIL" false "Your e-mail address is not verified"
 pass "OIDC signs a user in; an address that is not on the list, or not verified, stays out"
 
 approve '{"desktop":true}' "$user_a"
@@ -194,8 +207,10 @@ pass "the device sign-in ties a project to the user's sandbox; its link works on
 # In a folder of its own: the runner's sign-in at Docker Hub stays as it is
 registry() { printf '%s' "$1" | DOCKER_CONFIG="$work/docker" docker login --username p9m --password-stdin "registry.$HOST_DOMAIN" > "$work/registry" 2>&1; }
 registry "$personal" || fail "docker login with the personal token: $(tail -3 "$work/registry")"
-if registry "$creator"; then fail "docker login takes the creator token"; fi
-if registry "p9m_$(hex 20)"; then fail "docker login takes a token that is none"; fi
+# Refused, not only failed: a registry that is away takes nobody either
+registry_refuses() { ! registry "$1" || fail "docker login takes $2"; grep -qiE 'unauthorized|denied' "$work/registry" || fail "docker login with $2 fails, but is not refused: $(tail -3 "$work/registry")"; }
+registry_refuses "$creator" "the creator token"
+registry_refuses "p9m_$(hex 20)" "a token that is none"
 pass "docker login takes the personal token, not the creator token and not a made-up one"
 
 mcp() { with "$1" POST /mcp -H 'Accept: application/json, text/event-stream' -d "$2"; }
@@ -208,9 +223,10 @@ code=$(browser "$UI_HOST" "$admin_a" POST /mcp -H 'Content-Type: application/jso
 pass "MCP runs a tool with a token, and takes neither a session nor the creator token"
 
 # ── A sandbox's private key ──────────────────────────────────────────────────
-code=$(with "$P9M_TOKEN" POST "/sandboxes/p9m-$RUNS/ssh-key"); [ "$code" = 201 ] || fail "making an SSH key: $code"
-key_sum() { printf '%s' "$1" | tr -d '\r' | sha256sum; }
-made=$(key_sum "$(jq -r .private_key "$work/body")")
+# The create made it
+code=$(with "$P9M_TOKEN" GET "/sandboxes/p9m-$RUNS/ssh-key"); [ "$code" = 200 ] || fail "the sandbox's generated SSH key: $code"
+grep -q 'PRIVATE KEY' "$work/body" || fail "the sandbox's generated SSH key is none"
+made=$(sha256sum < "$work/body")
 in_executor() { docker compose exec -T p9m-executor sh -c "$1"; }
 key_mode() { in_executor "stat -c %a /opt/sandboxes/*/p9m-$RUNS/ssh-key" 2>/dev/null | tr -d '[:space:]' || true; }
 # As 0.25 left it
@@ -223,7 +239,8 @@ api_up || fail "the API does not answer after the executor's restart"
 if docker compose exec -T p9m sh -c "cat /opt/sandboxes/*/p9m-$RUNS/ssh-key" >/dev/null 2>&1; then fail "the web can read the key's file"; fi
 [ "$(docker compose exec -T p9m id -u | tr -d '[:space:]')" = 10001 ] || fail "the web is not uid 10001"
 code=$(with "$P9M_TOKEN" GET "/sandboxes/p9m-$RUNS/ssh-key"); [ "$code" = 200 ] || fail "downloading the key: $code"
-[ "$(key_sum "$(cat "$work/body")")" = "$made" ] || fail "the downloaded key is not the one that was made"
+[ "$(sha256sum < "$work/body")" = "$made" ] || fail "the downloaded key is not the one of before"
+: > "$work/body"
 pass "a generated key that was open to the web's group is closed at the executor's start; its download works"
 
 # ── Signing out ──────────────────────────────────────────────────────────────
@@ -244,7 +261,8 @@ code=$(with "$project" GET "/sandboxes/p9m-$RUNS"); expect 200 "$code" "the proj
 pass "signing everyone out ends every session, and no token"
 
 # ── The login service is away ────────────────────────────────────────────────
-admin_c=$(password_in "$P9M_PASSWORD"); user_c=$(user_in "$USER_MAIL")
+admin_c=$(password_in "$P9M_PASSWORD")
+user_c=$(user_in "$USER_MAIL") || exit 1
 signed_in "$UI_HOST" "$admin_c" && signed_in "$USER_HOST" "$user_c" || fail "no new session after everyone was signed out"
 code=$(with "$P9M_TOKEN" POST "/sandboxes/p9m-$SLEEPS/stop"); expect 200 "$code" "putting $SLEEPS to sleep"
 wait_state "$SLEEPS" exited 60 || fail "$SLEEPS does not sleep: $(state "$SLEEPS")"

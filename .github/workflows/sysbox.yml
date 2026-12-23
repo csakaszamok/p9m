@@ -204,9 +204,9 @@ jobs:
         timeout-minutes: 25
         run: bash tests/break-in.sh
 
-      # This release with 0.23.9's and 0.25.0's docker-compose.yml: refused, with what to do in the log; the stack is put
+      # This release with 0.25.0's docker-compose.yml: refused, with what to do in the log; the stack is put
       # back with this checkout's compose files at the end
-      - name: tests/old-compose.sh (a docker-compose.yml from before the executor or the login service is refused, sandboxes keep running)
+      - name: tests/old-compose.sh (a docker-compose.yml from before the login service is refused, sandboxes keep running)
         if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'old-compose.sh'
         timeout-minutes: 30
         run: bash tests/old-compose.sh

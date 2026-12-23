@@ -617,8 +617,9 @@ if [ -f .env ]; then
       else
         ok "the web service holds no Docker socket; only p9m-executor reaches docker-filter"
       fi
-      # 0.26.0: so is the login service, with the secrets that make a sign-in
-      if [ -z "$(docker ps -aq --filter label=com.docker.compose.service=p9m-login 2>/dev/null)" ]; then
+      # 0.26.0: so is the login service, with the secrets that make a sign-in. Asked of the web's container, which the
+      # file made: one of p9m-login may be left over from another file
+      if ! docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' $(docker ps -aq --filter label=com.docker.compose.service=p9m 2>/dev/null) 2>/dev/null | grep -c '^P9M_LOGIN_SOCKET=.' >/dev/null; then
         insecure "docker-compose.yml without p9m-login: the web service holds the sign-in secrets, and Purgatorium 0.26.0 or later does not start with it" "download this release's docker-compose.yml, then docker compose up -d"
       else
         ok "the web service holds no sign-in secret; only p9m-login has them"

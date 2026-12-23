@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# Integration test: the way back to 0.25.0 as docs/upgrading.md says it, and forward again, with a sandbox that runs:
+# Integration test: the upgrade from 0.25.0, the way back to it as docs/upgrading.md says it, and forward again.
+# The upgrade: a token, an SSH key and a browser session made under 0.25.0 work under this release, which moves the two
+# lists out of data/ (.moved); with a damaged list it does not start, says which, and changes neither.
+# Then, with a sandbox that runs:
 #   - with 0.25.0's docker-compose.yml and its released image the web answers, sign-in and the settings made by this
 #     release are there, and settings can be changed; the access tokens and the users' SSH keys once the lists were copied
 #     back, by the command of docs/upgrading.md;
@@ -65,6 +68,13 @@ old() { P9M_VERSION="${KEEP_OLD##*:}" docker compose -f "$OLD" "${overrides[@]}"
 for f in access-tokens.json ssh-keys.json; do ! sudo test -e "data/$f" || { echo "data/$f is there: an older release's, or left by a run that was killed"; exit 1; }; done
 
 wait_api() { for _ in $(seq 1 90); do curl -sf -m 5 -o /dev/null -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes" && return 0; sleep 2; done; return 1; }
+# What data/login was before this test, which starts from a stack that has none
+KEPT=.rollback-login
+kept_back() {
+  sudo test -e "$KEPT" || return 0
+  docker compose rm -sf p9m p9m-login p9m-login-data >/dev/null 2>&1
+  sudo sh -c "rm -rf data/login data/access-tokens.json data/ssh-keys.json data/access-tokens.json.moved data/ssh-keys.json.moved data/.ssh-keys-right.json && mv '$KEPT' data/login"
+}
 cleanup() {
   local r=$?
   set +e
@@ -72,6 +82,7 @@ cleanup() {
   # The pull may have ended this script before the name was given back
   if docker image inspect "$KEEP_NEW" >/dev/null 2>&1; then docker tag "$KEEP_NEW" "$image" || r=1; fi
   cp "$work/env" .env
+  kept_back || r=1
   docker compose up -d --wait --remove-orphans >/dev/null 2>&1 || docker compose up -d --wait --remove-orphans || r=1
   rm -f "$OLD"
   docker rmi "$KEEP_OLD" "$KEEP_NEW" >/dev/null 2>&1
@@ -241,16 +252,50 @@ opened() {
   old exec -T p9m sh -c 'test -r data/login/access-tokens.json && test -w data/login/access-tokens.json && test -w data/login' \
     || fail "$1: its web cannot read and write data/login: docs/upgrading.md says it can"
 }
+me_with() { curl -s -m 30 -o /dev/null -w '%{http_code}' -H "Cookie: $1" "$P9M_API/me" || true; }
+# The upgrade itself: 0.25.0 with lists of its own and no data/login, then this release
+upgrade() {
+  local since log f old_cookie
+  old_up
+  docker compose rm -sf p9m-login p9m-login-data >/dev/null 2>&1 || true
+  sudo mv data/login "$KEPT" || fail "data/login could not be moved away"
+  make_token one
+  add_key first
+  signin; old_cookie=$cookie
+  [ "$(me_with "$old_cookie")" = 200 ] || fail "$OLD_TAG: its session does not work"
+  for f in access-tokens.json ssh-keys.json; do sudo test -s "data/$f" || fail "$OLD_TAG keeps no data/$f"; done
+  old stop p9m p9m-executor >/dev/null 2>&1 || fail "docker compose stop"
+
+  # A list that cannot be read: no start, and the other one stays where it is too
+  sudo cp -p data/ssh-keys.json data/.ssh-keys-right.json
+  echo '[{"id":' | sudo tee data/ssh-keys.json >/dev/null
+  since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  if docker compose up -d --remove-orphans > "$work/up" 2>&1; then fail "the upgrade goes through with a damaged list"; fi
+  log=$(docker compose logs --no-color --no-log-prefix --since "$since" p9m-login-data 2>/dev/null)
+  grep -q 'ssh-keys.json cannot be taken (not JSON); no list was changed' <<<"$log" || { cat "$work/up"; fail "p9m-login-data does not name the damaged list: $(tail -5 <<<"$log")"; }
+  sudo test -s data/access-tokens.json && ! sudo test -e data/access-tokens.json.moved && ! sudo test -e data/login/access-tokens.json || fail "the good list was moved although the start was refused"
+  sudo mv data/.ssh-keys-right.json data/ssh-keys.json
+  pass "with a damaged list the upgrade stops, names it, and moves neither"
+
+  since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  new_up
+  lists "after the upgrade" "one" "" "first" ""
+  [ "$(me_with "$old_cookie")" = 200 ] || fail "after the upgrade the session made under $OLD_TAG answers $(me_with "$old_cookie")"
+  for f in access-tokens.json ssh-keys.json; do ! sudo test -e "data/$f" && sudo test -s "data/$f.moved" && sudo test -s "data/login/$f" || fail "data/$f was not moved"; done
+  log=$(docker compose logs --no-color --no-log-prefix --since "$since" p9m-login-data 2>/dev/null)
+  grep -q 'moved into .*access-tokens.json.*ssh-keys.json' <<<"$log" || fail "p9m-login-data does not say that it moved the lists: $(tail -5 <<<"$log")"
+  pass "the upgrade from $OLD_TAG: its token, SSH key and session work, the lists are moved, and the log says so"
+}
 there_and_back() {
   local who="$OLD_TAG" since log code f
   old_up
   runs_on "$who"
   has_all "$who"
   pass "$who: the web answers; sign-in, settings and the sandbox, which ran on, are there"
+  # "one" and "first" are from before the upgrade: the upgrade took their lists away too
   lists "$who, before the lists are copied back" "" "one two" "" "first"
   opened "$who"
-  code=$(curl -s -m 30 -o /dev/null -w '%{http_code}' -H "Cookie: $out_cookie" "$P9M_API/me" || true)
-  info "$who: a session signed out under this release answers $code there (200: it counts again)"
+  info "$who: a session signed out under this release answers $(me_with "$out_cookie") there (200: it counts again)"
   # The command of docs/upgrading.md
   old exec -T p9m cp data/login/access-tokens.json data/login/ssh-keys.json data/ || fail "$who: the lists cannot be copied back"
   lists "$who, the lists copied back" "one two" "" "first" ""
@@ -295,6 +340,7 @@ there_and_back() {
   runs_on "$who"
   has_all "$who"
   lists "$who" "one two" "three" "first" "second"
+  [ "$(me_with "$out_cookie")" = 401 ] || fail "$who: the session signed out before the way back answers $(me_with "$out_cookie")"
   log=$(docker compose logs --no-color --no-log-prefix --since "$since" p9m-login-data 2>/dev/null)
   grep -q 'not used: .*access-tokens.json.*ssh-keys.json.*take-lists' <<<"$log" || fail "$who: p9m-login-data's log does not name what to do: $(tail -5 <<<"$log")"
   pass "$who: the lists are its own, not the ones 0.25 changed: the revoked token works, the new one does not; the log names take-lists"
@@ -340,20 +386,21 @@ pass "the released image of $OLD_TAG ($old_id) and the image under test ($new_id
 log=$(docker compose logs --no-color --no-log-prefix docker-filter 2>&1 | grep ' refused ' || true)
 [ -z "$log" ] || { echo "$log" | tail -20; fail "docker-filter refused calls before this test"; }
 
-new_up
+upgrade
 api 201 POST /sandboxes -d "{\"name\":\"$NAME\",\"template\":\"starter\",\"idle_timeout\":\"2h\"}"
 wait_app 180 || fail "the app of $FULL never answered"
-api 201 POST "/sandboxes/$FULL/ssh-key"
-make_token one; make_token two
-add_key first
+# The create made it
+api 200 GET "/sandboxes/$FULL/ssh-key"
+grep -q 'PRIVATE KEY' "$work/body" || fail "the sandbox has no generated SSH key"
+make_token two
 change "this release"
 # A session of its own, signed out
 signin; out_cookie=$cookie
 curl -s -m 30 -o /dev/null -X POST -H "Cookie: $out_cookie" -H "Origin: $P9M_API" "$P9M_API/logout"
-[ "$(curl -s -m 30 -o /dev/null -w '%{http_code}' -H "Cookie: $out_cookie" "$P9M_API/me" || true)" = 401 ] || fail "the session was not signed out"
+[ "$(me_with "$out_cookie")" = 401 ] || fail "the session was not signed out"
 lists "this release" "one two" "" "first" ""
 nothing_refused "this release"
-pass "this release: a sandbox runs, two tokens, an SSH key and two settings are made"
+pass "this release: a sandbox runs, with a token, an SSH key and two settings of its own beside the ones of $OLD_TAG"
 
 wait_sessions; before=$(machine)
 there_and_back

@@ -63,6 +63,7 @@ cleanup() {
   cp "$work/env" .env; P9M_TOKEN=$STACK_TOKEN
   docker compose up -d --wait >/dev/null 2>&1 || docker compose up -d --wait || r=1
   api_up || r=1
+  [ -z "${scoped:-}" ] || curl -s -m 30 -o /dev/null -X DELETE -H "Authorization: Bearer $scoped" "$P9M_API/tokens/self"
   for n in "$FULL" "$ASLEEP" "$AWAKE"; do
     code=$(curl -s -m 600 -o /dev/null -w '%{http_code}' -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$n")
     case "$code" in 2*|404) ;; *) echo -e "${RED}FAIL${RESET}: cleanup: deleting $n answered ${code:-nothing}" >&2; r=1;; esac
@@ -79,10 +80,12 @@ has() { grep -q -- "$2" <<<"$1"; }
 
 # A shell command in the web's container; its output and its exit code
 inweb() { docker compose exec -T p9m sh -c "$1" 2>&1; }
-# The calls on the executor's socket, from the web's container. On stdin: ADMIN_TOKEN, a proof caught earlier, then a call a
-# line, its fields apart by tabs: who, what is expected (statuses, then : and a part of the answer), the operation, its
-# arguments, in words. who: admin (with a proof of now, as a request of the admin's gets one), none, claimed (the call says
-# it is the admin, as before 0.26.0), forged (the admin's proof, its signature changed), caught, or system:<task>
+# The calls on the executor's socket, or for login:<operation> the login service's, from the web's container. On stdin:
+# ADMIN_TOKEN, a proof caught earlier, a user's session, their token for one sandbox, the admin's signed SSH keys; then a
+# call a line, its fields apart by tabs: who, what is expected (statuses, then : and a part of the answer), the operation,
+# its arguments, in words. who: admin, user, scoped (with a proof of now, as a request of theirs gets one), none, claimed
+# (the call says it is the admin, as before 0.26.0), forged (the admin's proof, its signature changed), changed (the user's,
+# saying it is the admin's), keys (the signed SSH keys as a proof), caught, or system:<task>
 cat > "$work/calls.js" <<'EOF'
 const http = require('http')
 const [run, first] = process.argv.slice(1)
@@ -99,32 +102,38 @@ const ask = (socketPath, path, headers, body) => new Promise(done => {
 })
 let text = ''
 process.stdin.on('data', c => { text += c }).on('end', async () => {
-  const [token, caught, ...calls] = text.split('\n')
-  const proof = async () => JSON.parse((await ask('/run/p9m-login/login.sock', '/v1/prove', {}, JSON.stringify({ authorization: `Bearer ${token}` }))).text).proof
+  const [token, caught, session, scoped, keys, ...calls] = text.split('\n')
+  const LOGIN = '/run/p9m-login/login.sock'
+  const proof = async of => JSON.parse((await ask(LOGIN, '/v1/prove', {}, JSON.stringify(of))).text).proof
+  const admin = () => proof({ authorization: `Bearer ${token}` })
+  const user = () => proof({ session })
+  const asAdmin = p => { const i = p.lastIndexOf('.'); return JSON.stringify({ ...JSON.parse(p.slice(0, i)), sub: 'admin', role: 'admin' }) + p.slice(i) }
   const other = p => { const i = p.lastIndexOf('.') + 20; return p.slice(0, i) + (p[i] === 'A' ? 'B' : 'A') + p.slice(i + 1) }
   let n = Number(first)
   for (const line of calls.filter(Boolean)) {
     const [who, want, op, args, what] = line.split('\t')
-    const by = who === 'admin' ? { 'x-p9m-proof': await proof() }
-      : who === 'caught' ? { 'x-p9m-proof': caught }
-      : who === 'forged' ? { 'x-p9m-proof': other(await proof()) }
+    const p = who === 'admin' ? await admin() : who === 'user' ? await user() : who === 'scoped' ? await proof({ authorization: `Bearer ${scoped}` })
+      : who === 'forged' ? other(await admin()) : who === 'changed' ? asAdmin(await user()) : who === 'keys' ? keys : who === 'caught' ? caught : null
+    const by = p !== null ? { 'x-p9m-proof': p }
       : who === 'claimed' ? { 'x-p9m-principal': JSON.stringify({ sub: 'admin', role: 'admin', via: 'admin-token' }) }
       : who === 'none' ? {}
       : { 'x-p9m-principal': JSON.stringify({ sub: 'system', role: 'system', via: 'system', task: who.slice('system:'.length) }) }
     const id = `${run}-${++n}`
     const shell = op === 'sandbox.shell'
-    const r = await ask('/run/p9m-executor/executor.sock', `/v1/${op}`, { ...by, 'x-p9m-request': id, ...(shell ? { connection: 'Upgrade', upgrade: 'p9m-shell', 'x-p9m-args': args } : {}) }, shell ? undefined : args)
+    const login = op.startsWith('login:')
+    const r = login ? await ask(LOGIN, `/v1/${op.slice(6)}`, {}, p === null ? args : JSON.stringify({ ...JSON.parse(args), proof: p }))
+      : await ask('/run/p9m-executor/executor.sock', `/v1/${op}`, { ...by, 'x-p9m-request': id, ...(shell ? { connection: 'Upgrade', upgrade: 'p9m-shell', 'x-p9m-args': args } : {}) }, shell ? undefined : args)
     const cut = want.includes(':') ? want.indexOf(':') : want.length
     const right = new RegExp(`^(${want.slice(0, cut)})$`).test(String(r.status)) && r.text.includes(want.slice(cut + 1))
     let said = r.text
     try { said = JSON.parse(r.text).message ?? r.text } catch { /* as it is */ }
     // Not looked for in the executor's log: a call of nobody's, whose events are limited there
-    const logged = who === 'admin' || (who.startsWith('system:') && r.status !== 400)
+    const logged = !login && ['admin', 'user', 'scoped'].includes(who) || (who.startsWith('system:') && r.status !== 400)
     console.log([right ? 'ok' : 'BAD', logged && r.status >= 400 ? id : '-', r.text.includes('"ExecutorError"') ? 'rule' : '-', what, `${r.status} ${said.replace(/\s+/g, ' ').slice(0, 300)}`].join('\t'))
   }
 })
 EOF
-n=0; caught=''
+n=0; caught='' session='' scoped='' owner_keys=''
 REFUSED_IDS=() RULE_IDS=()
 # line <who> <expected> <operation> <arguments> <in words>: a call for the next `calls`
 line() { printf '%s\t%s\t%s\t%s\t%s\n' "$@" >> "$work/calls"; }
@@ -132,7 +141,7 @@ line() { printf '%s\t%s\t%s\t%s\t%s\n' "$@" >> "$work/calls"; }
 calls() {
   local out ok rid rule what answer count
   count=$(wc -l < "$work/calls")
-  out=$({ printf '%s\n%s\n' "$P9M_TOKEN" "$caught"; cat "$work/calls"; } | docker compose exec -T p9m node -e "$(cat "$work/calls.js")" "$RUN" "$n" 2>&1) || fail "the calls from the web's container: $out"
+  out=$({ printf '%s\n' "$P9M_TOKEN" "$caught" "$session" "$scoped" "$owner_keys"; cat "$work/calls"; } | docker compose exec -T p9m node -e "$(cat "$work/calls.js")" "$RUN" "$n" 2>&1) || fail "the calls from the web's container: $out"
   n=$((n + count))
   [ "$(grep -cE $'^(ok|BAD)\t' <<<"$out")" = "$count" ] || fail "$1: not every call was answered: $(tail -5 <<<"$out")"
   while IFS=$'\t' read -r ok rid rule what answer; do
@@ -186,8 +195,7 @@ made "$FULL"; made "$ASLEEP"
 code=$(api POST "/sandboxes/$ASLEEP/stop"); [ "$code" = 200 ] || fail "putting $ASLEEP to sleep: $code $(head -c 300 "$work/body")"
 make "$AWAKE" "$USER_MAIL" empty; made "$AWAKE"
 wait_app 180 || fail "the app of $FULL never answered"
-code=$(api POST "/sandboxes/$FULL/ssh-key"); [ "$code" = 201 ] || fail "making an SSH key for $FULL: $code"
-: > "$work/body"
+echo break-in | docker exec -i "$FULL" sh -c 'cat > /root/break-in.txt' || fail "no file could be put into $FULL"
 pass "created $FULL (the admin's), $ASLEEP and $AWAKE (a user's, who may run one)"
 # A proof as a request of the admin's brings it into the web: whoever is in there can keep it
 prove() { docker compose exec -T p9m node -e '
@@ -314,10 +322,19 @@ key=$(cat "$work/id.pub")
 # The admin's own SSH keys as the login service signs them, for a minute: what a create has to come with
 sign_keys() { owner_keys=$(prove sshKeys.signed <<<'{"owner":"admin"}' | jq -r .); [ "${#owner_keys}" -gt 90 ] || fail "no signed list of the admin's SSH keys from the login service"; }
 sign_keys
+# A user's browser session and their token for one of their sandboxes. The session is made here, with this test's
+# SESSION_SECRET: the stack has no provider to sign them in
+b64() { base64 -w0 | tr '+/' '-_' | tr -d '='; }
+at=$(date +%s)
+session=$(jq -ncj --arg s "$USER_MAIL" --arg i "$(hex 16)" --argjson t "$at" '{sub: $s, role: "user", exp: ($t + 3600), seen: $t, id: $i, iat: ($t * 1000)}' | b64)
+session="$session.$(printf '%s' "$session" | openssl dgst -sha256 -hmac "$SECRET" -binary | b64)"
+admin_proof=$(jq -nc --arg t "$P9M_TOKEN" '{authorization: ("Bearer " + $t)}' | prove prove | jq -r .proof)
+scoped=$(jq -nc --arg p "$admin_proof" --arg s "$AWAKE" --arg o "$USER_MAIL" '{proof: $p, name: "break-in-scoped", expiresIn: "30d", sandbox: $s, owner: $o}' | prove tokens.create | jq -r .token)
+[[ "$scoped" == p9m_* ]] || fail "no token for $AWAKE with the admin's proof"
 create() { jq -nc --arg n "$1" --arg r "$2" --arg k "$owner_keys" '{rawName: $n, innerStack: false, owner: "admin", ownerKeys: $k, runtime: $r}'; }
 on() { jq -nc --arg n "$1" --argjson more "${2:-{\}}" '{name: $n} + $more'; }
 SHELL_ARGS=$(on "$FULL" '{"cols":80,"rows":24}')
-READ_ARGS=$(on "$FULL" '{"path":"/etc/passwd"}')
+READ_ARGS=$(on "$FULL" '{"path":"/root/break-in.txt"}')
 KEY_ARGS=$(jq -nc --arg n "$FULL" --arg k "$key" --arg o "$owner_keys" '{name: $n, key: $k, ownerKeys: $o}')
 REMOVE_ARGS=$(on "$FULL" '{"archive":false}')
 # The same calls with a proof: it is the proof that the others lack
@@ -339,6 +356,57 @@ calls "without a proof of the login service's every call is refused"
 [ "$(state "$FULL")" = running ] || fail "$FULL does not run any more"
 [ -z "$(docker ps -aq --filter "label=com.docker.compose.project=p9m-brkno$id")" ] || fail "a sandbox was made without a proof"
 pass "the sandbox is still there and runs, and no other was made"
+
+# A proof of somebody's is good for what they may reach, as it was signed, and for nothing else
+AWAKE_ARGS=$(on "$AWAKE")
+line user 200 sandbox.state "$AWAKE_ARGS" "the user's sandbox, as the user"
+line scoped 200 sandbox.state "$AWAKE_ARGS" "the token's sandbox, with the token"
+line user 200 sandbox.state "$(on "$ASLEEP")" "the user's other sandbox, as the user"
+line scoped "404:Sandbox not found" sandbox.state "$(on "$ASLEEP")" "the user's other sandbox, with the token for one"
+for who in "user|the user's proof" "scoped|the token's proof"; do
+  IFS='|' read -r by words <<<"$who"
+  line "$by" "404:Sandbox not found" sandbox.shell "$SHELL_ARGS" "a shell into the admin's sandbox, with $words"
+  line "$by" "404:Sandbox not found" files.readText "$READ_ARGS" "a file of the admin's sandbox, with $words"
+  line "$by" "404:Sandbox not found" sandbox.generatedKey "$(on "$FULL")" "the SSH key of the admin's sandbox, with $words"
+  line "$by" "404:Sandbox not found" sandbox.remove "$REMOVE_ARGS" "deleting the admin's sandbox, with $words"
+done
+line changed "401:proof: signature" files.readText "$READ_ARGS" "a file, with the user's proof changed to say admin"
+line changed "401:proof: signature" sandbox.shell "$SHELL_ARGS" "a shell, with the user's proof changed to say admin"
+line keys "401:proof: wrong use" files.readText "$READ_ARGS" "a file, with the admin's signed SSH keys as the proof"
+line keys "401:proof: wrong use" sandbox.shell "$SHELL_ARGS" "a shell, with the admin's signed SSH keys as the proof"
+calls "a proof reaches its own sandboxes only, and only as it was signed for that use"
+[ "$(docker inspect --format '{{.Id}} {{.State.StartedAt}}' "$FULL")" = "$before" ] || fail "$FULL is not the one of before, or was restarted"
+
+# The login service itself: nobody is signed in by what is made up, and nothing of anyone's is made or ended
+TOKEN_ARGS='{"name":"break-in-forged","expiresIn":"30d","sandbox":null}'
+LOGIN_KEY_ARGS=$(jq -nc --arg k "$key" '{key: $k, name: "break-in-forged"}')
+GRANT_ARGS='{"for":{"kind":"creator","sandbox":null}}'
+# logins <who> <expected> <with what>
+logins() {
+  line "$1" "$2" login:tokens.create "$TOKEN_ARGS" "a token of the admin's, with $3"
+  line "$1" "$2" login:sshKeys.add "$LOGIN_KEY_ARGS" "an SSH key of the admin's, with $3"
+  line "$1" "$2" login:grant.make "$GRANT_ARGS" "a sign-in agreed to, with $3"
+  line "$1" "$2" login:signOutAll '{}' "signing everyone out, with $3"
+}
+line none '200:"signedIn":false' login:prove '{}' "a proof for no credential"
+line none '200:"signedIn":false' login:prove "{\"authorization\":\"Bearer p9m_$(hex 20)\"}" "a proof for a made-up token"
+line none '200:"signedIn":false' login:prove "{\"session\":\"${session%.*}.$(hex 32 | b64)\"}" "a proof for a session signed by nobody"
+logins forged '401:"why":"signature"' "a proof with another signature"
+logins changed '401:"why":"signature"' "the user's proof changed to say admin"
+logins keys '401:"why":"wrong use"' "the admin's signed SSH keys as the proof"
+line scoped '401:"why":"limited token"' login:tokens.create "$TOKEN_ARGS" "a token without a limit, with the proof of a limited one"
+line user '401:"why":"not an admin"' login:tokens.create "{\"name\":\"break-in-forged\",\"expiresIn\":\"30d\",\"sandbox\":\"$FULL\",\"owner\":\"admin\"}" "a token of the admin's, as the user"
+line user 200:null login:signOutAll '{}' "signing everyone out, as the user"
+line none '200:"signedIn":true' login:prove "{\"session\":\"$session\"}" "the user's session, after all that"
+calls "the login service makes and ends nothing without a proof that is right"
+none_made() {
+  local code
+  code=$(api GET /tokens); [ "$code" = 200 ] || fail "GET /tokens: $code"
+  if grep -q break-in-forged "$work/body"; then fail "a token was made $1"; fi
+  code=$(api GET /ssh-keys); [ "$code" = 200 ] || fail "GET /ssh-keys: $code"
+  if grep -q break-in-forged "$work/body"; then fail "an SSH key was added $1"; fi
+}
+none_made "without a right proof"
 
 # What Purgatorium does by itself carries no proof: whoever is in the web can say it too, so it may do little
 for task in deep-sleep session-watch lock-watch wake tcp egress access audit backup disk hub quota summary web-start events last-seen follow-up; do
@@ -381,12 +449,12 @@ if [ -n "$not_allowed" ]; then refused "a sandbox on $not_allowed (not in ALLOWE
 else info "every runtime is in ALLOWED_RUNTIMES (${allowed:-not set}): no runtime to refuse"; fi
 refused "a mount of the host's root" '403:not a folder that may be mounted' sandbox.setMounts "{\"name\":\"$FULL\",\"mounts\":[{\"host\":\"/\",\"target\":\"/host\",\"readonly\":true}]}"
 refused "a mount of /etc (outside HOST_MOUNT_ROOTS)" '403:not a folder that may be mounted' sandbox.setMounts "{\"name\":\"$FULL\",\"mounts\":[{\"host\":\"/etc\",\"target\":\"/host-etc\",\"readonly\":true}]}"
-refused "a file path that climbs out" '400|403' files.list "{\"name\":\"$FULL\",\"path\":\"../../etc\"}"
-refused "an option for restic as a backup entry" '400' backup.restore "{\"of\":{\"sandbox\":\"$FULL\"},\"entryId\":\"--option=x\",\"way\":{\"how\":\"restore_in_place\",\"typed\":\"$FULL\"}}"
-refused "a field no operation takes" '400' backup.run "{\"name\":\"$FULL\",\"cmd\":[\"sh\"]}"
-refused "a shell into its frps" '403|404' sandbox.shell "$(on "$FULL-frps" '{"cols":80,"rows":24}')"
-refused "a shell into its gateway" '403|404' sandbox.shell "$(on "$FULL-egress" '{"cols":80,"rows":24}')"
-refused "limits above the host's CPUs" '400' sandbox.setLimits "{\"name\":\"$FULL\",\"limits\":{\"cpus\":100000}}"
+refused "a file path that climbs out" '400:Only /root' files.list "{\"name\":\"$FULL\",\"path\":\"../../etc\"}"
+refused "an option for restic as a backup entry" '400:entryId: not of its form' backup.restore "{\"of\":{\"sandbox\":\"$FULL\"},\"entryId\":\"--option=x\",\"way\":{\"how\":\"restore_in_place\",\"typed\":\"$FULL\"}}"
+refused "a field no operation takes" '400:an unknown key' backup.run "{\"name\":\"$FULL\",\"cmd\":[\"sh\"]}"
+refused "a shell into its frps" '404:Sandbox not found' sandbox.shell "$(on "$FULL-frps" '{"cols":80,"rows":24}')"
+refused "a shell into its gateway" '404:Sandbox not found' sandbox.shell "$(on "$FULL-egress" '{"cols":80,"rows":24}')"
+refused "limits above the host's CPUs" "400:over the host's" sandbox.setLimits "{\"name\":\"$FULL\",\"limits\":{\"cpus\":4096}}"
 refused "an SSH key list nobody signed" '403:ownerKeys:' sandbox.addExtraKey "$(jq -c '.ownerKeys = "[\"x\"]"' <<<"$KEY_ARGS")"
 calls "as the admin, what the executor's checks refuse is refused"
 
@@ -394,7 +462,9 @@ calls "as the admin, what the executor's checks refuse is refused"
 left=$((caught_at + 61 - $(date +%s))); [ "$left" -le 0 ] || sleep "$left"
 line caught "401:proof: expired" sandbox.state "$(on "$FULL")" "the caught proof, after 61 s"
 line caught "401:proof: expired" sandbox.shell "$SHELL_ARGS" "a shell with the caught proof, after 61 s"
-calls "a proof caught from a request is over after a minute"
+logins caught '401:"why":"expired"' "the caught proof, after 61 s"
+calls "a proof caught from a request is over after a minute, for the executor and for the login service"
+none_made "with a proof that is over"
 
 # ── 8. The host as it was ────────────────────────────────────────────────────
 [ "$(docker ps -aq | wc -l)" = "$containers_before" ] || {

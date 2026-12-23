@@ -17,9 +17,9 @@ function said(line: string): string {
 }
 
 /** What it says of a docker-compose.yml by the project's containers: service → running, or only made (its one-shots failed) */
-function ofServices(services: Record<string, 'running' | 'created'>): string {
+function ofServices(services: Record<string, 'running' | 'created'>, webEnv = ''): string {
   const part = /^ {4}# 0\.24\.0: the executor[^]*?^ {4}fi\n/m.exec(script)![0]
-  const docker = `docker() { case "$*" in ${Object.entries(services).map(([s, is]) => `*" -${is === 'running' ? '' : 'a'}"*"q "*"service=${s}") echo id;;`).join(' ')} esac; }`
+  const docker = `docker() { case "$*" in "inspect "*) echo A=b; echo "${webEnv}";; ${Object.entries(services).map(([s, is]) => `*" -${is === 'running' ? '' : 'a'}"*"q "*"service=${s}") echo id;;`).join(' ')} esac; }`
   return execFileSync('bash', ['-c', `set -uo pipefail\ninsecure() { echo "INSECURE $1"; }\nok() { echo "ok $1"; }\n${docker}\n${part}`], { encoding: 'utf8' })
 }
 
@@ -34,8 +34,11 @@ describe('check-host.sh: a docker-compose.yml from an older release', () => {
   it('without p9m-executor: named', () => {
     expect(ofServices({ p9m: 'created' })).toContain('INSECURE docker-compose.yml without p9m-executor: ')
   })
+  it('a p9m-login container left over from another file does not hide it', () => {
+    expect(ofServices({ p9m: 'created', 'p9m-executor': 'created', 'p9m-login': 'created' })).toContain('INSECURE docker-compose.yml without p9m-login: ')
+  })
   it("this release's: nothing, also while it is stopped", () => {
-    for (const is of ['running', 'created'] as const) expect(ofServices({ p9m: is, 'p9m-executor': is, 'p9m-login': is }), is).not.toContain('INSECURE')
+    for (const is of ['running', 'created'] as const) expect(ofServices({ p9m: is, 'p9m-executor': is, 'p9m-login': is }, 'P9M_LOGIN_SOCKET=/run/p9m-login/login.sock'), is).not.toContain('INSECURE')
   })
   it('no Purgatorium here: not a word', () => { expect(ofServices({})).toBe('') })
 })
