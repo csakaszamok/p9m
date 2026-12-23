@@ -315,7 +315,13 @@ export async function startExecutorServer(o: ServerOptions): Promise<{ close(): 
       shells.set(id, { handle, caller: by, socket, web: from, end })
       socket.write(`HTTP/1.1 101 Switching Protocols\r\nconnection: Upgrade\r\nupgrade: p9m-shell\r\nx-p9m-shell: ${id}\r\n\r\n`)
       record({ op, caller, requestId, status: 101, target, container }, start)
-      const typed = (chunk: Buffer) => { if (!handle.stream.write(chunk)) { socket.pause(); handle.stream.once('drain', () => socket.resume()) } }
+      const typed = (chunk: Buffer) => {
+        if (handle.stream.write(chunk)) return
+        socket.pause()
+        handle.stream.once('drain', () => socket.resume())
+        // Of a web that is gone: it was not stuck when the next one came (webOf), and is now
+        if (from !== web) void end().catch(() => {})
+      }
       // Its own end (the shell exited): its code kept for a while, then the socket ends
       const over = (broke: boolean) => {
         if (ended || !shells.has(id)) return

@@ -202,6 +202,11 @@ describe('typed input that its shell does not read', { timeout: 60_000 }, () => 
     }
     return { exec: { ...createInProcessExecutor(), shell } as Executor, kills: () => kills, ends }
   }
+  /** What was written goes on no more: every hop waits by now, however busy this machine is */
+  const stuck = async (s: { writableLength: number }) => {
+    for (let last = -1; s.writableLength !== last;) { last = s.writableLength; await new Promise(r => setTimeout(r, 300)) }
+    expect(s.writableLength).toBeGreaterThan(0)
+  }
   const paste = async (sh: ShellHandle) => {
     sh.stream.write(Buffer.alloc(16 * 1024 * 1024, 'x'))
     await new Promise(r => setTimeout(r, 200))
@@ -250,7 +255,7 @@ describe('typed input that its shell does not read', { timeout: 60_000 }, () => 
     const d = await setup(s => { s.pause() }, 1)
     const a = await d.raw({ 'x-p9m-proof': prove(ANN), 'x-p9m-web': 'one' }, { name: 'p9m-shop', ...WEB })
     a.socket.write(Buffer.alloc(16 * 1024 * 1024, 'x'))
-    await new Promise(r => setTimeout(r, 200))
+    await stuck(a.socket)
     a.socket.destroy()
     await new Promise(r => setTimeout(r, 200))
     expect(hupsOf(d)).toHaveLength(0) // nothing tells it
@@ -266,23 +271,65 @@ describe('typed input that its shell does not read', { timeout: 60_000 }, () => 
     expect(mine.stream.destroyed).toBe(false)
   })
 
+  it('the web killed while its shell still read: it ends as soon as that waits', async () => {
+    const d = await setup()
+    const a = await d.raw({ 'x-p9m-proof': prove(ANN), 'x-p9m-web': 'one' }, { name: 'p9m-shop', ...WEB })
+    a.socket.write('ls')
+    await vi.waitFor(() => expect(d.shells()[0].typed()).toBe('ls'), 5000)
+    await d.exec.call(ANN, 'inner.containers', { name: 'p9m-shop' })
+    await new Promise(r => setTimeout(r, 200))
+    expect(hupsOf(d)).toHaveLength(0)
+    d.shells()[0].socket!.pause()
+    a.socket.write(Buffer.alloc(16 * 1024 * 1024, 'x'))
+    await vi.waitFor(() => expect(hupsOf(d)).toHaveLength(1), 5000)
+  })
+
+  /** A question to the reader, as the start `by` of the executor asks it */
+  const asking = (d: Awaited<ReturnType<typeof setup>>) => (by: string, op: string, args: object) => {
+    const s = net.connect(d.reader.ops)
+    s.on('error', () => {})
+    closers.push(() => s.destroy())
+    s.write(`${JSON.stringify({ op, args, by, ...askedOf('p9m-shop', keys) })}\n`)
+    return s
+  }
+  const answered = (s: net.Socket) => new Promise(r => s.once('data', r))
+
+  it('the executor killed while a shell still read: the reader ends it as soon as that waits', async () => {
+    const d = await setup(), ask = asking(d)
+    const s = ask('one', 'shell', { id: 'x', ...WEB })
+    await answered(s)
+    await answered(ask('two', 'shell', { id: 'y', ...WEB }))
+    await new Promise(r => setTimeout(r, 200))
+    expect(hupsOf(d)).toHaveLength(0)
+    d.shells()[0].socket!.pause()
+    s.write(Buffer.alloc(16 * 1024 * 1024, 'x'))
+    await vi.waitFor(() => expect(hupsOf(d)).toHaveLength(1), 5000)
+  })
+
+  it("restore-backups.mjs beside the executor, with a start of its own: no terminal ends", async () => {
+    const d = await setup(s => { s.pause() }), ask = asking(d)
+    const s = ask('one', 'shell', { id: 'x', ...WEB })
+    await answered(s)
+    s.write(Buffer.alloc(16 * 1024 * 1024, 'x'))
+    await stuck(s)
+    await answered(ask('script', 'drop', {}))
+    await answered(ask('one', 'containers', {}))
+    await new Promise(r => setTimeout(r, 200))
+    expect(hupsOf(d)).toHaveLength(0)
+    expect(s.destroyed).toBe(false)
+    await answered(ask('one', 'shellKill', { id: 'x' })) // not left to the next test
+  })
+
   it('the executor killed: the same in the reader', async () => {
-    const d = await setup(s => { s.pause() })
-    const ask = (by: string, op: string, args: object) => {
-      const s = net.connect(d.reader.ops)
-      s.on('error', () => {})
-      closers.push(() => s.destroy())
-      s.write(`${JSON.stringify({ op, args, by, ...askedOf('p9m-shop', keys) })}\n`)
-      return s
-    }
+    const d = await setup(s => { s.pause() }), ask = asking(d)
     const s = ask('one', 'shell', { id: 'x', ...WEB })
     await new Promise(r => s.once('data', r))
     s.write(Buffer.alloc(16 * 1024 * 1024, 'x'))
-    await new Promise(r => setTimeout(r, 200))
+    await stuck(s)
     s.destroy()
     await new Promise(r => setTimeout(r, 200))
     expect(hupsOf(d)).toHaveLength(0) // nothing tells it
-    ask('two', 'shellExit', { id: 'none' })
+    ask('two', 'shell', { id: 'y', ...WEB })
     await vi.waitFor(() => expect(hupsOf(d)).toHaveLength(1), 5000)
     d.shells()[0].socket!.resume() // this end too sees it only once it has read
     await vi.waitFor(() => expect(d.shells()[0].socket!.destroyed).toBe(true), 5000)

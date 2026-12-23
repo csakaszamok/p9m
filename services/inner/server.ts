@@ -140,7 +140,6 @@ export async function startReaderServer(o: ReaderOptions): Promise<{ close(): Pr
     await op()
   }
 
-  let asker: string | undefined
   const ops = net.createServer(s => {
     keep(s)
     const gone = new AbortController()
@@ -150,10 +149,6 @@ export async function startReaderServer(o: ReaderOptions): Promise<{ close(): Pr
     void questionOf(s).then(q => {
       // Read on, or its end would not be seen
       s.resume()
-      if (q.by !== asker) {
-        if (asker !== undefined) void import('./shell').then(m => m.endStuck())
-        asker = q.by
-      }
       return answer(q, s, gone, line)
     }).catch(err => {
       // After its first line the missing end says it

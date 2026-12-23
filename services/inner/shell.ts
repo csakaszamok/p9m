@@ -4,7 +4,7 @@ import { untilWritten } from '../pidFile'
 import type { TerminalResume } from '../terminalResume'
 import { innerDocker, innerStream } from './docker'
 import { Held } from './ledger'
-import type { Asked } from './wire'
+import type { Question } from './wire'
 
 /**
  * A shell in one of a sandbox's containers. What it shows comes in through the gate, as everything of that Docker does
@@ -56,12 +56,22 @@ case "$s" in */nologin|*/false) s= ;; esac
 ${then}`
 }
 
-interface Shell { name: string; resize(cols: number, rows: number): void; hup(): void; /** What is typed waits: its program does not read it */ stuck(): boolean }
+interface Shell { name: string; by: string | undefined; resize(cols: number, rows: number): void; hup(): void; /** What is typed waits: its program does not read it */ stuck(): boolean }
 const shells = new Map<string, Shell>()
 const exits = new Map<string, { name: string; code: Promise<number | null> }>()
 
+/** Which start of the executor opens terminals. Only that says it: restore-backups.mjs asks too, beside the executor */
+let asker: string | undefined
+/** Another one: what is stuck of the last one's would not tell that it is gone */
+function askedBy(by: string | undefined): void {
+  if (by === asker) return
+  asker = by
+  for (const s of [...shells.values()]) if (s.by !== by && s.stuck()) s.hup()
+}
+
 /** Opens it on `to`, the executor's connection; ready: called when what comes next on it is the shell's */
-export async function openShell(asked: Asked, { id, container, cols, rows, resume }: ShellArgs, to: Duplex, ready: () => void): Promise<void> {
+export async function openShell(asked: Question, { id, container, cols, rows, resume }: ShellArgs, to: Duplex, ready: () => void): Promise<void> {
+  askedBy(asked.by)
   const pidFile = `/tmp/.p9m-term-r${START}-${crypto.randomUUID()}`
   const docker = innerDocker(asked), box = docker.getContainer(container)
   const { id: execId } = await box.exec({
@@ -91,7 +101,7 @@ export async function openShell(asked: Asked, { id, container, cols, rows, resum
   // One at a time, and of those that came meanwhile only the last: a window being drawn larger sends dozens
   let next: [number, number] | null = null, sizing = true
   const resizeAll = async () => { sizing = true; while (next && !over) { const [c, r] = next; next = null; await size(c, r) } sizing = false }
-  shells.set(id, { name: asked.name, hup, stuck: () => to.isPaused(), resize: (c, r) => { next = [c, r]; if (!sizing) void resizeAll() } })
+  shells.set(id, { name: asked.name, by: asked.by, hup, stuck: () => to.isPaused(), resize: (c, r) => { next = [c, r]; if (!sizing) void resizeAll() } })
 
   const codeNow = () => exec.inspect().then(i => !i.Running && Number.isInteger(i.ExitCode) ? i.ExitCode as number : null).catch(() => null)
   const ended = (code: () => Promise<number | null>) => {
@@ -123,7 +133,9 @@ export async function openShell(asked: Asked, { id, container, cols, rows, resum
     held.count(c.length)
     if (!b.write(c, () => held.count(-c.length))) { a.pause(); b.once('drain', () => a.resume()) }
   }
-  const typed = give(to, from)
+  const pass = give(to, from)
+  // Of an executor that is gone: it was not stuck when the next one came, and is now
+  const typed = (c: Buffer) => { pass(c); if (to.isPaused() && asked.by !== asker) hup() }
   from.on('data', give(from, to)).pause()
   to.on('data', typed)
   await size(cols, rows)
@@ -136,7 +148,5 @@ export async function openShell(asked: Asked, { id, container, cols, rows, resum
 const own = <T extends { name: string }>(v: T | undefined, name: string): T | undefined => v?.name === name ? v : undefined
 export function resizeShell(name: string, id: string, cols: number, rows: number): void { own(shells.get(id), name)?.resize(cols, rows) }
 export function killShell(name: string, id: string): void { own(shells.get(id), name)?.hup() }
-/** Another executor asks now: what is stuck of the last one's would not tell that it is gone */
-export function endStuck(): void { for (const s of [...shells.values()]) if (s.stuck()) s.hup() }
 /** null: none is known */
 export async function exitOfShell(name: string, id: string): Promise<number | null> { return await own(exits.get(id), name)?.code ?? null }
