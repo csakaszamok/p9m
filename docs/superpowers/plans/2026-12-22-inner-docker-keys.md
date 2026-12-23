@@ -4,7 +4,7 @@
 
 **Goal:** a break-in into the web service gives neither the sandboxes' Docker client keys, which are root in every sandbox, nor the key that signs registry tokens.
 
-**Architecture:** the executor does all TLS with a sandbox's Docker, over a TCP connection the web carries for it as bytes it cannot read, because the executor has no network. The web asks for typed operations (`inner.*`): a user's with a proof, and only the list of apps as a system task. The registry's key pair moves to the executor, which signs a token after checking a proof or a registry password; without either it signs only `pull`.
+**Architecture:** the executor checks every call; a service without rights of its own, `p9m-inner`, then speaks TLS with the sandbox's Docker and reads its answers (since Task 5a; Tasks 1-5 were built with this inside the executor), over a TCP connection the web carries for it as bytes it cannot read, because neither has a network. The web asks for typed operations (`inner.*`): a user's with a proof, and only the list of apps as a system task. The registry's key pair moves to the executor, which signs a token after checking a proof or a registry password; without either it signs only `pull`.
 
 **Tech Stack:** TypeScript on tsx, Node's `tls` and `http` over Unix sockets, dockerode (executor only), vitest, Docker Compose, bash end-to-end scripts.
 
@@ -16,6 +16,7 @@
 |---|---|
 | A1-A2 and A9 | the inner connection against the registry's keys; they share only one line each in `boundary.ts` |
 | A3, A4, A5, A6 after A2 | each has its own handler and its own web module. All four add lines to `ops.ts`, `checks.ts`, `wire.ts`: the second to finish rebases those. Two at a time, not four |
+| A5a and A7 | A5a moves `services/executor/inner/`; A6 comes after it |
 | A7 (login grant) and A3-A6 | A7 works in `services/login/**`, the routes and `projectLink.ts` |
 | A1-A7 and B2-B7 | B works in `services/dockerFilter/**`, `runtimes/`, `hostMounts.ts`, `services/egress/`, `services/backup/` |
 
@@ -43,6 +44,7 @@ Not at the same time, whoever does them: A8 and B5 (`sandboxOps.ts`, `webUser.ts
 
 ## Decisions that hold for all tasks
 
+- **Since Task 5a** "the executor" in the next two points is `p9m-inner`: it asks the web for connections and does the TLS. Who may ask what is still the executor's to check.
 - **Who opens the connection.** The executor cannot call the web, so the web opens one long upgrade, `inner.dial`, and keeps it open. When the executor needs a sandbox, it writes one line on it, `{"id":"<32 hex>","name":"<sandbox>"}`. The web connects to `<name>:2376` and opens a second upgrade, `inner.carry`, with that id; from there both sides only copy bytes. If the connect fails it sends `inner.carry` with `error`. One mechanism serves lists, any number of log streams, and a shell with its resize calls beside it.
 - **What a broken-into web can do with it.** It can refuse or cut a connection, and see how much is sent. It cannot read or change it: the executor checks the sandbox's own CA and its name in the certificate (`servername`), as `innerDocker()` does today.
 - **What replaces each use:**
@@ -249,11 +251,100 @@ it('the sixth viewer of a sandbox is refused, also when the web does not count')
 
 ---
 
+### Task 5a: A service of its own reads the sandboxes' Docker
+
+A sandbox's Docker is wholly in its user's hands. Three reviews in a row found ways for its answers to stand the executor's one event loop still or to fill its memory. So everything that reads such an answer moves into a new service, `p9m-inner` ("the reader"). It may stand still or die: wakes, creates, backups, the sandboxes' own terminals and proofs go on.
+
+**Files:**
+- Create: `services/inner/run.ts`, `main.ts`, `server.ts` (its two sockets), `gate.ts`, `watchdog.mjs`; `services/executor/innerLink.ts`; move `services/executor/inner/*` to `services/inner/`
+- Modify: `docker-compose.yml`, `services/webData.ts` (owner of two volumes), `services/dockerFilter/p9mRules.ts` (`STACK_NAMES`), `services/executor/{server,main,boundary,checks,inProcess,dockerKeys,sandboxOps,takeDown}.ts`, `inProcess/inner.ts`, `services/innerCarrier.ts` (other socket)
+- Delete: `inner/pace.ts` (the gate takes its place); in `services/executor/server.ts` the upgrades `inner.dial` and `inner.carry`
+- Test: `tests/services/inner/{server,gate,watchdog}.test.ts`, `tests/services/executor/innerLink.test.ts`, the existing `inner*.test.ts`, the compose tests
+
+**The service:** the same image, `user: "10003:10001"`, `network_mode: none`, `read_only`, `cap_drop: [ALL]`, `no-new-privileges`, `init: true`, `mem_limit: 512m`, `cpus: 1`, `pids_limit: 100`, `restart: unless-stopped`, tmpfs `/tmp`, the usual logging and a health check on its socket. Two volumes and nothing else: `p9m_inner_ops` (mounted by `p9m-executor` too) and `p9m_inner_carry` (by `p9m` too, read-only). `p9m-web-data` gives both to 10003; the folder of the first is 0700.
+
+**Interfaces:**
+
+```ts
+// services/executor/innerLink.ts: one connection for each call
+export interface InnerKeys { ca: string; cert: string; key: string }
+export type InnerOp = 'apps' | 'containers' | 'volumes' | 'logs' | 'shell' | 'shellResize' | 'shellExit' | 'shellKill' | 'drop'
+/** The answer's first line was "ok"; the rest are bytes the executor hands on and never parses */
+export function askInner(op: InnerOp, args: object, o?: { signal?: AbortSignal }): Promise<Duplex>
+/** An operation's answer that is JSON already: the server writes it out as it comes */
+export class RawAnswer { constructor(readonly body: Readable) }
+// services/inner/gate.ts
+/** Bytes of a sandbox's Docker come in only here, in slices, each sandbox in its turn; it pays for what they cost */
+export function gated(name: string, socket: Duplex): Duplex
+```
+
+On `p9m_inner_ops` the executor writes one line, `{op, name, owner, keys, args}`. The reader answers one line of at most 16 KiB, `{"ok":true}` or `{why}` or `{error}`, then bytes until the end.
+
+Decisions:
+- **A service, not a child of the executor.** The executor is root in its container, with `DAC_OVERRIDE` and Docker's socket, and without `SETUID`: a child would have all of that and could not give it up. It would mend the standstill only. The service has no Docker socket, no sandbox folder, no network, no right to anything but its two sockets. Docker restarts it, limits its memory and keeps its log apart. The price is one more container for the owner.
+- **The executor checks, as now,** the proof, the rights, the arguments, `hasDocker`; then it reads the three key files and sends them with the call. The reader keeps no key beyond the connections made with it, and checks nobody: only the executor can reach that socket. TLS is done in the reader, since its records are the sandbox's bytes too.
+- **What a bug there would give away:** the keys of the sandboxes asked for while it lasts, and the access round asks for all that run. So root in those sandboxes, but not the host, not the registry, no proof, no backup. `docs/security.md` says it. One process per sandbox would close that too; at 40 sandboxes that is some gigabytes: not done.
+- **The web dials for the reader directly.** `createCarry` moves as it is; the web keeps its `inner.dial` on the socket in `p9m_inner_carry`, which knows only `inner.dial` and `inner.carry`. No byte of a sandbox's Docker passes the executor before the reader has made p9m's own answer of it.
+- **Answers are handed on, not parsed.** The executor reads the first line (`why` from the fixed list, so `InnerError` keeps its class; another text cut at 2 KiB), then pipes. More than 8 MiB of a list: the connection is cut. `RawAnswer` passes `checked()`; in tests the in-process executor may answer with an object, as before.
+- **`dropInner(name)`** becomes the call `drop`, not waited for longer than 1 s and never an error: if the reader is down, there is nothing to drop. The reader keeps its pools by name **and** a hash of the keys, so after a rotation the old connections are never used, even when the call was lost. A removal sends `{ streams: true }`: open logs and shells of that name end too, so none goes on into a later sandbox of the name (M2).
+- **Audit and call records stay the executor's**, written when the first line has come. The reader has only log lines.
+- **Down or restarted.** A call fails with a new `InnerWhy`, `'no reader'`: 503 and the text of `no web`; no waiting. The access round keeps the last apps (`apps_stale`). Open logs and terminals in containers end; the console opens logs again by itself, a terminal says that the connection was lost. The web's `inner.dial` comes back by its own retry.
+- **The compose file is needed:** without `P9M_INNER_SOCKET` the executor refuses to start, as without `P9M_LOGIN_KEY`. A reader that is down is no reason not to start.
+- **The gate** is the one place for fairness. It sits between TLS and Node's HTTP parser and gives the parser at most 4 KiB at a time, one sandbox after another, with `setImmediate` between. It measures what a slice cost, everything done with it included, and leaves that sandbox alone for three times as long, at most 60 s; nobody else waits. While a viewer is behind, the gate stops reading for it.
+- **The watchdog** is a worker thread in plain JavaScript that shares a small buffer with the main thread: a heartbeat each 250 ms, and which sandbox has its turn. At 5 s without a beat, or above 440 MiB resident, it writes that name to `blamed.json` in `p9m_inner_ops`, logs it, and ends the process with SIGKILL (hence `init: true`: a process 1 cannot do that). Docker starts it again; estimate 1 to 2 s.
+- **Who is blamed** is not asked again for 1 minute, then 2, 4, up to 30; the count is forgotten after a quiet day. Its calls fail with `too slow`. Without this one sandbox could end the reader at every round. The memory limit itself is the last resort, and blames nobody.
+
+What becomes of Task 5's findings and of what is open from Task 2:
+
+| Finding | Now |
+|---|---|
+| C1, C2 tiny chunks | still needed, much smaller: the gate bounds one turn. A list's pieces are copied into one growing buffer, so 8 MiB stay 8 MiB; at most 64 MiB of lists are read at once, others wait. Small chunks are not refused |
+| I1 a flood starves others | the gate, by sandbox. `oneAtATime` and `aPiece` in `logs.ts` go; at most 1000 lines are told in a turn |
+| I2 one user takes all open logs | needed: at most 300 of the 1000 for one `owner`, which the executor sends |
+| Queues of all viewers | new: 4 MiB each, together at most 128 MiB; past that the viewer with the most ends |
+| I3, M1, M3, M4, M5 | mended as found: they are about right answers, not about standing still |
+| M2 | `drop` with `streams` |
+| Counting `{ [ , :` before a parse; the pause after a slow parse | not needed: 8 MiB of the worst JSON costs its own sandbox time, and at most a blink of others'. **If it takes over 1 s in the test below, the limits go down, not a new check in** |
+
+- **One reader, not two.** The access round shares it with logs and shells. A second one for the round costs as much memory again and is hurt by a bad list just the same. If the reader dies, the round is late by one turn. If measuring says otherwise it is the same service twice, with other sockets.
+- **Cost, estimated, measured in Task 12:** 70 to 100 MB at rest; under 1 ms more per call; the 10 s round of 40 sandboxes makes 40 local connections. A key press in a container's terminal passes one more socket. The limits in Global Constraints stay.
+
+- [ ] **Step 1: Write the failing tests**
+
+```ts
+// server, innerLink
+it('an answer reaches the web byte for byte, and the executor parses none of it')
+it('a first line that is too long, no JSON, or names an unknown why is an error, never an exception')
+it('no proof, another user\'s sandbox, no Docker in it: the reader is not asked')
+it('the socket for the web takes inner.dial and inner.carry and no operation')
+it('new keys: a kept connection of the old ones is not used, also when "drop" was lost')
+it('a removed sandbox: its logs and shells end')
+it('the reader away: 503 at once; back: the next call works, with no restart of the others')
+it('the executor answers a wake within 100 ms while the reader stands still')
+// gate
+it('100 logs of 1-byte chunks beside a quiet sandbox: its line is there within 500 ms')
+it('a list of 1-byte chunks: at most 32 MiB more memory, no turn over 100 ms')
+it('8 MiB of the worst JSON: under 1 s')
+it('one owner with ten sandboxes leaves room for another\'s logs')
+// watchdog
+it('a loop without end: the process is gone within 6 s, and blamed.json names the sandbox that had its turn')
+it('started again: the blamed one is refused for a minute, the others are asked')
+it('memory past the limit ends it the same way')
+// compose and boundary
+it('p9m-inner mounts its two volumes only, has no capability, no network, and the web does not mount the first')
+it('nothing under services/inner imports dockerClient, sandboxPaths or a file that writes')
+```
+
+- [ ] **Step 2:** Run. Expected: FAIL. **Step 3:** Move, then implement: sockets and link; gate; watchdog; then I2, I3, M1, M3-M5. **Step 4:** All `inner` tests and the type check. Expected: PASS.
+- [ ] **Step 5:** Commits: `What a sandbox's Docker says is read by a service of its own`, then one for the findings
+
+---
+
 ### Task 6: The shell in a container
 
 **Files:**
-- Create: `services/executor/inner/shell.ts` (from `services/ttyShell.ts` and `openContainerShell`)
-- Modify: `services/executor/server.ts` (the upgrade `p9m-shell` also takes `inner.shell`), `client.ts`, `ops.ts` (`Executor.innerShell`), `checks.ts`, `services/terminalServer.ts` (`shellsOf`), `services/sandboxContainers.ts`
+- Create: `services/inner/shell.ts` (from `services/ttyShell.ts` and `openContainerShell`)
+- Modify: `services/executor/server.ts` (the upgrade `p9m-shell` also takes `inner.shell`), `services/executor/innerLink.ts` (`shellHandle`), `services/inner/server.ts`, `client.ts`, `ops.ts` (`Executor.innerShell`), `checks.ts`, `services/terminalServer.ts` (`shellsOf`), `services/sandboxContainers.ts`
 - Test: `tests/services/executor/innerShell.test.ts`, existing terminal tests
 
 **Interfaces:**
@@ -265,15 +356,18 @@ innerShell(caller: Caller, name: string, o: { container: string; cols: number; r
 `ShellHandle` is `sandbox.shell`'s (stream, resize, exit code, kill), so `terminalSession.ts` stays as it is.
 
 Decisions:
-- `container` is checked with today's `CONTAINER_NAME`, `cols` and `rows` 1..1000, `resume` as `{ resume, dir }` with the two patterns of `services/terminalResume.ts`, checked again in the executor: they go into a script unquoted. `resumeScript` and `CONTAINER_SHELL` run in the executor.
+- `container` is checked with today's `CONTAINER_NAME`, `cols` and `rows` 1..1000, `resume` as `{ resume, dir }` with the two patterns of `services/terminalResume.ts`, checked again in the executor: they go into a script unquoted. `resumeScript` and `CONTAINER_SHELL` run in the reader, from the arguments the executor checked.
+- **The shell is in the reader** (Task 5a): what a terminal shows is the sandbox's Docker speaking, without end. The executor makes the shell's id and sends it with the call; its `ShellHandle` is the connection to the reader as `stream`, and `shellResize`, `shellExit`, `shellKill` with that id. So the executor's `server.ts` treats both kinds of shells alike. The bytes pass it unread.
+- Output goes through the gate as well: a terminal that floods waits for its own sandbox's turns. Keys typed do not.
+- The reader dies: the terminal ends, its exit code is null, and no HUP is sent; the shell in the container ends when its Docker sees the connection gone, or stays until the container stops. The next shell in that container sends the HUP for those left: a pid file's name carries the reader's start, and only those of an earlier start are ended, never a live terminal.
 - `SESSION_ONLY`: the proof must say `via: 'session'`, as for `sandbox.shell`. A token gets no terminal, as today.
 - Resize, exit code and kill go by the shell's id (`sandbox.shellResize`, `…Exit`, `…Kill` as they are). They count in the same `MAX_SHELLS`.
-- The second exec that sends HUP when the terminal closes runs in the executor also when the web is gone; that is the only new thing it does by itself.
+- The second exec that sends HUP when the terminal closes runs in the reader, as soon as its connection to the executor ends: so also when the web or the executor is gone.
 - Its audit event: `inner.shell`, with sandbox and container, never what is typed.
 
-- [ ] **Step 1: Write the failing tests:** echo and resize through a fake inner Docker; exit code after the end; the web's socket cut → HUP sent within 5 s; a token's proof, an old proof, another user's and every system task are refused; `container: "x;id"`, `cols: 0`, an unknown field are refused before a connection is dialled.
+- [ ] **Step 1: Write the failing tests:** echo and resize through a fake inner Docker; exit code after the end; the web's socket cut → HUP sent within 5 s, the same when the executor goes; the reader killed → the terminal ends with no exit code, and the next shell ends the one left behind; a token's proof, an old proof, another user's and every system task are refused; `container: "x;id"`, `cols: 0`, an unknown field are refused before a connection is dialled.
 - [ ] **Step 2:** Run. Expected: FAIL. **Step 3:** Implement. **Step 4:** Run with the terminal tests. Expected: PASS.
-- [ ] **Step 5:** Commit: `The shell in a container is the executor's`
+- [ ] **Step 5:** Commit: `The shell in a container goes through the executor`
 
 ---
 
@@ -299,6 +393,7 @@ Decisions:
 - **Order in `GET project-dir`:** take the link; `stillTheOne`; `grant.keys`; `inner.keys`; `checkDockerKeys`; `prepareExport`; only then `grant.use` for the token, if the link has one. So a token nobody receives is still never made. A fault after `grant.keys` uses the link up; the answer says to ask for a new link.
 - The device sign-in leaves both grants when the user approves. An admin's link for another's sandbox: `owner` as in `grant.make` today, admin only.
 - **The details view reads no keys any more**: `sandboxView.ts` loses `readClientCerts`. Only `include_keys=true` calls `inner.keys`. `prepareExport(sandbox, { keys, … })` takes the keys as an argument instead of `readCert`.
+- **`inner.keys` is answered by the executor itself**, from the files; the reader is not asked.
 - `POST project-link` checked the keys before it gave the link. It now asks `inner.keys` once for that with the caller's proof, and forgets the answer.
 
 - [ ] **Step 1: Write the failing tests**
@@ -329,6 +424,7 @@ it('include_keys gives the same three texts as before')
 Decisions:
 - `certs/client/{ca,cert,key}.pem` leave `READ_IN_SANDBOX`; `['certs','client','key.pem']` joins `CLOSED`. So `letWebReadAll` at the executor's start sets every existing key to 0600 before it listens, and `letWebRead` does the same after a create, copy, restore and rotation. A key that cannot be closed gives today's `KeysOpenError` warning (Docker Desktop has no modes).
 - `WEB_PACKAGES` loses `dockerode`: the web's import graph may not reach it. `dockerode` stays in the image, which the two share.
+- The executor alone reads the client keys, to send them with a call (Task 5a). The reader has no folder of the sandboxes; its place in `boundary.ts` is a list of its own, `INNER_ONLY` (`services/inner/**`), with `INNER_PACKAGES` (`dockerode`). The web and the executor import only its types and error class, and the web `open.ts`, with which it dials.
 - **Old keys stay valid.** Whoever broke into a web before the upgrade may have a copy; closing the file does not take that back. The upgrade notes tell the admin how to renew the keys of all sandboxes (`dockerKeys.rotate`, which restarts each); it is not done by itself.
 - The way back needs nothing: 0.25.0's executor gives the group its read right again at its start.
 
@@ -418,13 +514,16 @@ it('no file of the web reads registry.hash or signs a token')
 ### Task 11: End to end
 
 **Files:**
+- Create: `tests/inner-reader.sh`
 - Modify: `tests/break-in.sh`, `tests/rollback.sh`, `tests/login.sh`, `.github/workflows/sysbox.yml`, `tests/e2e-pick.mjs`, `tests/e2eWorkflows.test.ts`
 
 What proves it:
 
 | Script | What it adds or must keep |
 |---|---|
-| `break-in.sh` (new checks) | From the web's shell: no `certs/client/key.pem` and no `registry-auth.key` can be read anywhere; `<name>:2376` without a client certificate is refused; `inner.shell`, `inner.logs`, `inner.keys`, `inner.containers` without a proof, with an old one and with another user's are refused; `inner.apps` holds a marker label `p9m.title` but neither a marker environment variable nor a marker foreign label; a system `registry.token` for `push`, `delete` and the catalog gets none; a carried connection's bytes hold no plain HTTP |
+| `break-in.sh` (new checks) | From the web's shell: no `certs/client/key.pem` and no `registry-auth.key` can be read anywhere; `<name>:2376` without a client certificate is refused; `inner.shell`, `inner.logs`, `inner.keys`, `inner.containers` without a proof, with an old one and with another user's are refused; `inner.apps` holds a marker label `p9m.title` but neither a marker environment variable nor a marker foreign label; a system `registry.token` for `push`, `delete` and the catalog gets none; a carried connection's bytes hold no plain HTTP; the web's volume of `p9m-inner` takes no operation, and the other one is not there |
+| `break-in.sh`, from the shell of `p9m-inner` | No Docker socket, no network, no sandbox folder, no key file, no `data/`; nothing can be written but its two volumes and `/tmp`; not root, no capability |
+| `inner-reader.sh` (new, sysbox) | A sandbox whose port 2376 is taken by a test server that answers with 1-byte chunks: another sandbox's containers tab and a terminal in its container still answer. Then `p9m-inner` paused with `docker pause`: a wake, a create and a sandbox's own terminal work. Then its process killed: back within 10 s, the access round goes on, logs can be opened again (the watchdog itself is in the unit tests) |
 | `rollback.sh` | With 0.25.0: containers tab, a container's shell, logs, a project link, push and pull. Forward again: the same, and the keys are 0600 again |
 | `login.sh` | `p9m-login` down: apps and the 10 s round go on; a project link answers 503 and can still be used after |
 | Unchanged and green | `access.sh`, `hub.sh`, `export-app.sh`, `clone-sandbox.sh`, `self-service.sh`, `user-console.sh`, `browser.sh` (terminal and logs in the console), `sandbox-exec.sh`, `claude-code-container.sh`, `vm-runtime.sh` (no Docker: 409s as before), `web-user.sh`; on kata and qemu the containers tab, a shell and the logs once each |
@@ -444,6 +543,9 @@ What `docs/security.md` must say openly:
 - It can still read every image in the registry, because the scan needs that right.
 - It sees which apps every sandbox runs (names, ports, `p9m.*` labels), and can cut connections.
 - App access is still decided in the web.
+- `p9m-inner` reads what the sandboxes' Docker answers. A fault in it could give away the Docker keys of the sandboxes it asks meanwhile, which the 10 s round makes all running ones; not the host.
+
+`docs/upgrading.md` and `docs/configuration.md` name the new container, its 512 MB limit, and what its log line about a sandbox that made it stand still means.
 
 **Measuring.** `tests/measure-executor.sh` compares 0.25.0 with this branch on one host, in turn, on four runners in alternating order. Added to its rounds:
 
@@ -454,7 +556,8 @@ What `docs/security.md` must say openly:
 | first log line | 50 openings of a container that has lines |
 | app links | the time of one round over all sandboxes, from the web's log line |
 | `exec_start`, `create`, `start` events | `scripts/measure-events.mjs`, 10 minutes with nobody at the console, then 10 with one details page open |
-| at rest | CPU seconds of `p9m`, `p9m-executor`, `dockerd` and memory of the first two, 10 minutes |
+| at rest | CPU seconds of `p9m`, `p9m-executor`, `p9m-inner`, `dockerd` and memory of the first three, 10 minutes |
+| `p9m-inner` started again | time from its end to the first answered call, 20 times |
 
 Pass: the limits in Global Constraints. Not met: measure dial, handshake and the socket's round trip apart before changing anything. More `exec_start` events: 2a is not merged.
 
@@ -486,6 +589,7 @@ About 40 sandboxes with four containers each (sandbox, `frps`, `socat`, gateway)
 | 2a: `inner.apps` and its three users | 3 |
 | 2a: containers, volumes; logs; shell | 4; 5; 6 |
 | 2a: keys, routes, project link | 7 |
+| not in the design: a service of its own for the answers | 5a |
 | 2a: keys closed, `dockerode` out of the web | 8 |
 | 2a: no more exec events, 5 ms | 12 |
 | 2b: key pair, volumes, restart once | 9 |
@@ -500,3 +604,4 @@ About 40 sandboxes with four containers each (sandbox, `frps`, `socat`, gateway)
 3. The registry's key "to the executor" cannot mean its data folder: the web reads that. It gets a volume of its own (Task 9).
 4. The registry password's hash was readable by the web, which could try passwords offline. The check moves to the executor, so the hash is closed too (Task 10).
 5. "Wrong passwords limited": the web has a limit for its log lines only, none on the attempts. This one is new (Task 10).
+6. The design has the executor read the sandboxes' Docker. Its answers can hold up or fill whoever reads them, and the executor is the one that must not stop. A service without rights reads them (Task 5a).
