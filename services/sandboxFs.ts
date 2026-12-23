@@ -32,14 +32,32 @@ function checkedParent(base: string, rel: string, create: boolean): string {
 export function readSandboxFile(base: string, rel: string, max = 1024 * 1024): string {
   const file = checkedParent(base, rel, false)
   const fd = fs.openSync(file, fs.constants.O_RDONLY | NOFOLLOW | NONBLOCK)
+  try { return textOf(fd, file, max) } finally { fs.closeSync(fd) }
+}
+
+function textOf(fd: number, file: string, max: number): string {
+  const st = fs.fstatSync(fd)
+  if (!st.isFile()) throw new Error(`Not a file: ${file}`)
+  if (st.size > max) throw new Error(`Larger than ${max} bytes: ${file}`)
+  return fs.readFileSync(fd, 'utf8')
+}
+
+/**
+ * Makes such a file shorter in place, for one a running sandbox has mounted (the mount follows the file, not its name).
+ * `edit` gives the new text, or null to leave it. Written over the old one, then cut: a full disk loses nothing, where
+ * emptying it first would. Throws when it is not there, or is no plain file of at most `max` bytes.
+ */
+export function shortenSandboxFile(base: string, rel: string, edit: (text: string) => string | null, max = 1024 * 1024): void {
+  const file = checkedParent(base, rel, false)
+  const fd = fs.openSync(file, fs.constants.O_RDWR | NOFOLLOW | NONBLOCK)
   try {
-    const st = fs.fstatSync(fd)
-    if (!st.isFile()) throw new Error(`Not a file: ${file}`)
-    if (st.size > max) throw new Error(`Larger than ${max} bytes: ${file}`)
-    return fs.readFileSync(fd, 'utf8')
-  } finally {
-    fs.closeSync(fd)
-  }
+    const was = textOf(fd, file, max), text = edit(was)
+    if (text === null) return
+    const data = Buffer.from(text)
+    if (data.length > Buffer.byteLength(was)) throw new Error(`Not shorter: ${file}`)
+    for (let at = 0; at < data.length;) at += fs.writeSync(fd, data, at, data.length - at, at)
+    fs.ftruncateSync(fd, data.length)
+  } finally { fs.closeSync(fd) }
 }
 
 /** The same, or null when it is not there (or not a plain file). */
