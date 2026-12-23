@@ -10,8 +10,8 @@ import { assertEnvoyFile } from './egress/envoyFile'
 import { hostFolderWords } from './hostMounts'
 import { ownFileWords } from './mountRefusal'
 import { assertFilesThere, usesSystemVolume } from './composeFiles'
-import { noteArchived } from './executor/archivedNote'
 import { notMadeAgain, assertMadeAgain } from './executor/notMadeAgain'
+import { refuseIfRemoving } from './removing'
 
 const execAsync = promisify(exec)
 
@@ -41,7 +41,6 @@ async function startUnlessHeld(composePath: string, start: () => Promise<void>):
   assertNotHeld(composePath)
   assertEnvoyFile(composePath)
   assertFilesThere(composePath)
-  noteArchived(path.basename(path.dirname(composePath)), null) // of a delete that failed: it writes again
   const key = path.resolve(composePath)
   const underWay = starts.get(key) ?? new Set<Promise<void>>()
   starts.set(key, underWay)
@@ -104,7 +103,8 @@ export async function composeConfig(text: string, dir: string): Promise<unknown>
  * start (service_healthy, service_completed_successfully) is left to compose.
  */
 export function composeUp(composePath: string, pull: 'always' | 'missing' | 'never' = 'missing', sh: ComposeShell = shell): Promise<void> {
-  return startUnlessHeld(composePath, () => upInParallel(composePath, pull, sh))
+  return startUnlessHeld(composePath, () => upInParallel(composePath, pull, sh)
+    .catch(err => afterLostMount(composePath, err, () => sh.run(allAnew(composePath)))))
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -187,7 +187,7 @@ export async function composeUpService(composePath: string, service: string, sta
     await exec(`docker compose -f "${composePath}" up ${start ? '-d' : '--no-start'} --no-deps "${service}"`)
   }
   if (!start) { assertEnvoyFile(composePath); assertFilesThere(composePath) }
-  await (start ? startUnlessHeld(composePath, recreate) : recreate())
+  await (start ? startUnlessHeld(composePath, () => recreate().catch(err => afterLostMount(composePath, err, recreate))) : recreate())
 }
 
 /** (Re)creates the services whose config changed without starting them. */
@@ -211,10 +211,37 @@ export async function composeStop(composePath: string, heldSince?: string): Prom
 export const KATA_STALE_SOCKET = /failed to create shim task: ttrpc: closed|failed to start shim:[\s\S]*Address in use/
 
 /**
+ * sysbox-fs makes a mount for each container that starts, and can take it for failed although it was made: its reaper
+ * of ended processes was faster than the wait for the mount's helper (0.7.2; likelier the more sandboxes run). The mount
+ * stays, so every later start of that container ID fails too. A new container may meet it at its first start.
+ */
+export const SYSBOX_LOST_MOUNT = /failed to pre-register container with sysbox-fs:[^\n]*Initialization error for container-id/
+
+const allAnew = (composePath: string) => `docker compose -f "${composePath}" up -d --force-recreate --pull never`
+const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err))
+
+/** Makes containers anew once after a start of them failed so (why); not when it was held, locked or deleted since that began */
+async function madeAnewOnce(composePath: string, why: string, make: () => Promise<void>): Promise<void> {
+  assertNotSealed(composePath)
+  assertNotHeld(composePath)
+  refuseIfRemoving(path.basename(path.dirname(composePath)))
+  console.warn(`[compose] ${composePath}: ${why}, recreating its containers`)
+  await make()
+}
+
+const LOST_MOUNT_SAID = 'sysbox-fs lost its mount for a container'
+
+/** For a start that made its containers itself */
+async function afterLostMount(composePath: string, err: unknown, make: () => Promise<void>): Promise<void> {
+  if (!SYSBOX_LOST_MOUNT.test(messageOf(err)) || notMadeAgain(path.basename(path.dirname(composePath)))) throw err
+  await madeAnewOnce(composePath, LOST_MOUNT_SAID, make)
+}
+
+/**
  * Starts a stopped sandbox. Some failures stay with the container, however often it is asked: sysbox refuses one
- * after a failed start ("already pre-registered" with sysbox-fs), and Kata runtime-rs's shim fails on a socket an
- * earlier VM of that container ID left behind (KATA_STALE_SOCKET). Then its containers are created anew, with new IDs.
- * Its data is in volumes and stays.
+ * after a failed start ("already pre-registered" with sysbox-fs) or a lost mount (SYSBOX_LOST_MOUNT), and Kata
+ * runtime-rs's shim fails on a socket an earlier VM of that container ID left behind (KATA_STALE_SOCKET). Then its
+ * containers are created anew, with new IDs. Its data is in volumes and stays.
  */
 export function composeStart(composePath: string, exec: (cmd: string) => Promise<void> = run): Promise<void> {
   return startUnlessHeld(composePath, () => startOrRecreate(composePath, exec))
@@ -224,15 +251,15 @@ async function startOrRecreate(composePath: string, exec: (cmd: string) => Promi
   try {
     await exec(`docker compose -f "${composePath}" start`)
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err)
+    const msg = messageOf(err)
     const why = /already pre-registered/.test(msg) ? 'sysbox refused to start it again'
+      : SYSBOX_LOST_MOUNT.test(msg) ? LOST_MOUNT_SAID
       : KATA_STALE_SOCKET.test(msg) ? "Kata's shim failed on a socket an earlier VM left" : null
     if (!why) throw err
     const name = path.basename(path.dirname(composePath))
     if (notMadeAgain(name)) console.warn(`[compose] ${composePath}: ${why}, and its containers could not be made again`)
     assertMadeAgain(name)
-    console.warn(`[compose] ${composePath}: ${why}, recreating its containers`)
-    await exec(`docker compose -f "${composePath}" up -d --force-recreate --pull never`)
+    await madeAnewOnce(composePath, why, () => exec(allAnew(composePath)))
   }
 }
 

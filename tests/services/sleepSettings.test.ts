@@ -9,6 +9,8 @@ vi.mock('../../services/project', () => ({ nudgeTraefik: vi.fn().mockResolvedVal
 
 import { readSleepSettings, withSleepSettings, validateSleepSettings, composeDeepSleepAfter, sleepSettingsOf, normalizeIdleTimeout, normalizeDeepSleepAfter, sessionDurationOf } from '../../services/sleepSettings'
 import { updateSleepSettings } from '../../services/executor/settings'
+import { fileTurn } from '../../services/executor/moveState'
+import { removeOnce } from '../../services/removing'
 import { composeUpService } from '../../services/compose'
 import { nudgeTraefik } from '../../services/project'
 
@@ -64,6 +66,16 @@ describe('validateSleepSettings', () => {
 })
 
 describe('updateSleepSettings', () => {
+  it('whose delete began while it waited for its turn: nothing is changed or started', async () => {
+    const file = tempCompose(), before = fs.readFileSync(file, 'utf8')
+    let done = () => {}, go = () => {}
+    const wait = new Promise<void>(r => { go = r }), turn = fileTurn(NAME, () => wait), change = updateSleepSettings(NAME, 'running', { idle_timeout: '1h' }, file)
+    const gone = removeOnce(NAME, () => new Promise<string>(r => { done = () => r('') }))
+    go(); await turn
+    await expect(change).rejects.toThrow('is being deleted')
+    done(); await gone
+    expect(fs.readFileSync(file, 'utf8')).toBe(before); expect(composeUpService).not.toHaveBeenCalled()
+  })
   beforeEach(() => { vi.clearAllMocks() })
   afterEach(() => { vi.unstubAllEnvs() })
 
