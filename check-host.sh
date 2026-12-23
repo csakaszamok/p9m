@@ -348,7 +348,7 @@ fi
 # later write; without it 0.25 is told by two folders it makes, or by its folder's mode and group
 if [ -e data/registry-auth.crt ] || [ -e data/registry-notify.secret ]; then
   # This script's own release, from its install link (scripts/check-release-version.sh keeps it right)
-  this=https://github.com/csakaszamok/p9m/releases/download/v0.25.0/; this=${this%/}; this=${this##*/v}
+  this=https://github.com/csakaszamok/p9m/releases/download/v0.25.1/; this=${this%/}; this=${this##*/v}
   # Where p9m-executor has it, when it was made: an override file may mount another folder. Only if that is a folder here:
   # Docker Desktop and a remote Docker name one of their own
   ex=''
