@@ -406,6 +406,81 @@ describe("the executor's client of a sandbox's Docker", { timeout: 20_000 }, () 
     expect(await innerDocker('p9m-a').listContainers()).toEqual([{ Id: 'abc' }])
   })
 
+  describe('an answer that is slow to parse', () => {
+    /** How long the next answers take to parse, by the test's clock; the network goes on in real time */
+    let slow = 0
+    beforeEach(() => {
+      slow = 0
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+      const parse = JSON.parse
+      vi.spyOn(JSON, 'parse').mockImplementation(((t: string, r?: never) => { if (t.startsWith('[{"Id"')) vi.advanceTimersByTime(slow); return parse(t, r) as unknown }) as typeof JSON.parse)
+      vi.spyOn(process, 'cpuUsage').mockImplementation(() => ({ user: performance.now() * 1000, system: 0 }))
+    })
+    afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
+    const real = (ms: number) => new Promise<void>(r => { const t = setInterval(() => { clearInterval(t); r() }, ms) })
+    const list = (name = 'p9m-a') => innerDocker(name).listContainers()
+
+    it("its next question waits 20 times that long; another sandbox's does not", async () => {
+      const a = await docker('p9m-a'), d = await docker('p9m-d', generateCertBundle('127.0.0.1', 'p9m-d'))
+      slow = 100
+      await list()
+      slow = 0
+      const next = Promise.all([list(), innerDocker('p9m-a').getContainer('no').inspect().catch(() => 'no')])
+      expect(await list('p9m-d')).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(1_990)
+      await real(100)
+      expect([a.requests.length, d.requests.length]).toEqual([1, 1])
+      await vi.advanceTimersByTimeAsync(20)
+      expect((await next)[1]).toBe('no')
+      expect(a.requests).toHaveLength(3)
+      // Read quickly: nothing is held against it
+      await list()
+    })
+
+    it('up to 50 ms nobody waits, nor when it was the machine that was busy', async () => {
+      await docker('p9m-a')
+      slow = 50
+      for (let i = 0; i < 3; i++) await list()
+      slow = 5000
+      vi.mocked(process.cpuUsage).mockImplementation(() => ({ user: 0, system: 0 }))
+      for (let i = 0; i < 2; i++) await list()
+    })
+
+    it("the waiting is part of the question's 30 s, ends with who asks, and with dropInner", async () => {
+      const d = await docker('p9m-a')
+      slow = 10_000 // 200 s, so 60
+      await list()
+      slow = 0
+      const late = why(list())
+      const stop = new AbortController()
+      const left = error(innerDocker('p9m-a').listContainers({ abortSignal: stop.signal } as never) as unknown as Promise<unknown>)
+      stop.abort(new Error('the reader left'))
+      expect((await left)?.message).toBe('the reader left')
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(await late).toBe('too slow')
+      const next = list()
+      await vi.advanceTimersByTimeAsync(29_000)
+      await real(100)
+      expect(d.requests).toHaveLength(1)
+      dropInner('p9m-a')
+      expect(await next).toHaveLength(1)
+      expect(await list()).toHaveLength(1)
+    })
+
+    it('two slow answers at once: both are waited for', async () => {
+      const d = await docker('p9m-a')
+      slow = 100
+      await Promise.all([list(), list()])
+      slow = 0
+      const next = list()
+      await vi.advanceTimersByTimeAsync(3_800)
+      await real(100)
+      expect(d.requests).toHaveLength(2)
+      await vi.advanceTimersByTimeAsync(200)
+      expect(await next).toHaveLength(1)
+    })
+  })
+
   it('a name without keys leaves nothing behind', async () => {
     const set = vi.spyOn(Map.prototype, 'set')
     try {

@@ -3,6 +3,7 @@ import https from 'node:https'
 import type { Duplex } from 'node:stream'
 import type Dockerode from 'dockerode'
 import { CONNECT_MS, InnerError } from './carry'
+import { inTurn, timed } from './pace'
 
 /** The largest answer read (a list of some thousand containers), and how much of an error's text */
 export const ANSWER_MAX = 8 * 1024 * 1024, ERROR_MAX = 64 * 1024
@@ -82,7 +83,7 @@ export function limitAnswers(docker: Dockerode, name: string, from: Connections,
         try {
           const body = Buffer.concat(chunks).subarray(0, max)
           let json: unknown = body
-          try { json = JSON.parse(body.toString()) || body } catch { /* as docker-modem: what is no JSON stays a buffer */ }
+          try { json = timed(name, () => JSON.parse(body.toString()) as unknown) || body } catch { /* as docker-modem: what is no JSON stays a buffer */ }
           buildPayload.call(modem, null, false, codes, false, req, res, ok ? json : errorText(json, body), done)
         } catch (err) { fail(err) }
       }
@@ -123,7 +124,13 @@ export function limitAnswers(docker: Dockerode, name: string, from: Connections,
       if (data !== undefined) r.write(data)
       if (!context.openStdin) r.end()
     }
-    try { send() } catch (err) { fail(err) }
+    const start = (): void => {
+      if (settled) return // given up while it waited
+      try { send() } catch (err) { fail(err) }
+    }
+    if (!question) return start()
+    signal?.addEventListener('abort', () => fail(null), { once: true })
+    inTurn(name, start)
   }
   return docker
 }

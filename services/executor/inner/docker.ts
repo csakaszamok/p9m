@@ -9,6 +9,7 @@ import { readSandboxFile } from '../../sandboxFs'
 import { sandboxParent } from '../../sandboxPaths'
 import { CONNECT_MS, InnerError, type Dial } from './carry'
 import { innerFault, limitAnswers } from './limits'
+import { clearPause } from './pace'
 
 /**
  * The Docker daemon inside a sandbox. The executor does the TLS itself, with the sandbox's client certificate, over a
@@ -128,4 +129,5 @@ export function dropInner(name: string): void {
   const pool = pools.get(name)
   pools.delete(name)
   pool?.drop()
+  clearPause(name)
 }
