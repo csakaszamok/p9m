@@ -1,3 +1,4 @@
+import type { ClientRequest } from 'node:http'
 import https from 'node:https'
 import tls from 'node:tls'
 import type { Duplex } from 'node:stream'
@@ -25,7 +26,7 @@ export function setDial(d: Dial): void { dial = d }
 /** Its keys as they are now: read for each new connection, never kept */
 function keysOf(name: string): { ca: string; cert: string; key: string } {
   const read = (f: string) => readSandboxFile(`${sandboxParent(name)}/${name}`, `certs/client/${f}`, 64 * 1024)
-  return { ca: read('ca.pem'), cert: read('cert.pem'), key: read('key.pem') }
+  try { return { ca: read('ca.pem'), cert: read('cert.pem'), key: read('key.pem') } } catch (err) { throw innerFault(name, 'refused', err) }
 }
 
 /** The errors of a connection that broke; any other during a handshake is about who answered */
@@ -35,8 +36,7 @@ const BROKEN = new Set(['ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'ENOTCONN', 'ECANCEL
  * has what they left of it */
 async function connect(name: string, signal: AbortSignal): Promise<tls.TLSSocket> {
   const from = performance.now()
-  let keys: ReturnType<typeof keysOf>
-  try { keys = keysOf(name) } catch (err) { throw innerFault(name, 'refused', err) }
+  const keys = keysOf(name)
   const raw = await dial(name, signal)
   return new Promise((resolve, reject) => {
     const settled = () => { clearTimeout(timer); signal.removeEventListener('abort', dropped) }
@@ -60,8 +60,10 @@ async function connect(name: string, signal: AbortSignal): Promise<tls.TLSSocket
 /** One sandbox's connections: kept for the next question, or each for one use */
 class InnerAgent extends https.Agent {
   private readonly over = new AbortController()
+  /** When each kept one goes. Not the agent's own timeout: the other end can set that back by sending something */
+  private readonly idle = new WeakMap<Duplex, ReturnType<typeof setTimeout>>()
   constructor(private readonly sandbox: string, keep: boolean) {
-    super(keep ? { keepAlive: true, maxFreeSockets: KEPT, timeout: IDLE_MS } : { keepAlive: false })
+    super(keep ? { keepAlive: true, maxFreeSockets: KEPT } : { keepAlive: false })
   }
   override createConnection(_options: unknown, cb?: (err: Error | null, socket: Duplex) => void): undefined {
     const none = undefined as unknown as Duplex, { signal } = this.over
@@ -70,6 +72,17 @@ class InnerAgent extends https.Agent {
       s.destroy()
       cb!(signal.reason as Error, none)
     }, (err: Error) => cb!(err, none))
+  }
+  /** Whether to keep it: Node reads the answer, though its types do not say so */
+  override keepSocketAlive(socket: Duplex): boolean {
+    if (super.keepSocketAlive(socket) as unknown === false) return false
+    if (!this.idle.has(socket)) socket.once('close', () => clearTimeout(this.idle.get(socket)))
+    this.idle.set(socket, setTimeout(() => socket.destroy(), IDLE_MS))
+    return true
+  }
+  override reuseSocket(socket: Duplex, req: ClientRequest): void {
+    clearTimeout(this.idle.get(socket))
+    super.reuseSocket(socket, req)
   }
   dropIdle(): void {
     for (const list of Object.values(this.freeSockets)) for (const s of [...list ?? []]) s.destroy()
@@ -87,21 +100,24 @@ class InnerAgent extends https.Agent {
 const pools = new Map<string, InnerAgent>()
 function poolOf(name: string): InnerAgent {
   let pool = pools.get(name)
-  if (!pool) pools.set(name, pool = new InnerAgent(name, true))
+  if (pool) return pool
+  keysOf(name) // throws for a name that is no sandbox: nothing is kept for one
+  pools.set(name, pool = new InnerAgent(name, true))
   return pool
 }
 
-function client(name: string, agent: () => https.Agent, stale: () => void): Dockerode {
+function client(name: string, agent: () => https.Agent, stale: () => void, maxBytes?: number): Dockerode {
   if (!hasDocker(name)) throw new Error(NO_DOCKER)
-  return limitAnswers(new Dockerode({ host: name, port: 2376, protocol: 'https' }), name, { agent, stale })
+  return limitAnswers(new Dockerode({ host: name, port: 2376, protocol: 'https' }), name, { agent, stale }, maxBytes)
 }
 
-/** For lists: connections are kept and used again. Throws for a sandbox without Docker */
-export function innerDocker(name: string): Dockerode {
-  return client(name, () => poolOf(name), () => pools.get(name)?.dropIdle())
+/** For lists: connections are kept and used again. maxBytes: of an answer, when less than ANSWER_MAX will do. Throws
+ * for a sandbox without Docker */
+export function innerDocker(name: string, o: { maxBytes?: number } = {}): Dockerode {
+  return client(name, () => poolOf(name), () => pools.get(name)?.dropIdle(), o.maxBytes)
 }
 
-/** For a stream: a connection of its own, no end in time */
+/** For a stream: a connection of its own, no end in time once it has begun */
 export function innerStream(name: string): Dockerode {
   const agent = new InnerAgent(name, false)
   return client(name, () => agent, () => {})

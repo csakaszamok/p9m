@@ -6,7 +6,7 @@ import { CONNECT_MS, InnerError } from './carry'
 
 /** The largest answer read (a list of some thousand containers), and how much of an error's text */
 export const ANSWER_MAX = 8 * 1024 * 1024, ERROR_MAX = 64 * 1024
-/** A question from its start to its answer's end; and how long nothing at all may come */
+/** A question from its start to its answer's end, a stream until it begins; and how long nothing at all may come to a question */
 export const DEADLINE_MS = 30_000, SILENT_MS = CONNECT_MS
 
 type Callback = (err: unknown, data?: unknown) => void
@@ -28,13 +28,20 @@ export function innerFault(name: string, why: 'refused' | 'tls', err: unknown): 
 /** Gone while it was kept, before a byte of an answer */
 const GONE = new Set(['ECONNRESET', 'EPIPE'])
 
+/** An error's text, for docker-modem to put in its own: it joins them, and throws at what cannot be a text */
+function errorText(json: unknown, body: Buffer): { message: string } {
+  const { message, error } = (json && typeof json === 'object' ? json : {}) as { message?: unknown; error?: unknown }
+  const text = [message, error].find(v => typeof v === 'string' && v !== '')
+  return { message: text as string | undefined ?? body.toString() }
+}
+
 /**
  * Makes docker-modem's requests in its place. A sandbox's Docker belongs to the sandbox: root there can answer without
  * end, never, or with a redirect, which docker-modem would follow and could end this process with (it throws at an
  * address it does not know). So no redirect is followed, and an answer has a limit in size and time. What is asked for
- * as a stream (a followed log, a terminal) is handed on as it is, without a clock; only its error is read here.
+ * as a stream (a followed log, a terminal) is handed on as it is once it begins, without a clock; only its error is read here.
  */
-export function limitAnswers(docker: Dockerode, name: string, from: Connections): Dockerode {
+export function limitAnswers(docker: Dockerode, name: string, from: Connections, maxBytes = ANSWER_MAX): Dockerode {
   const modem = docker.modem as unknown as Modem
   const { buildPayload } = modem
 
@@ -42,7 +49,7 @@ export function limitAnswers(docker: Dockerode, name: string, from: Connections)
     if (data !== undefined && typeof data !== 'string' && !Buffer.isBuffer(data)) return cb(new Error('nothing is uploaded to a sandbox\'s Docker'))
     const question = !context.isStream && !context.hijack
     const signal = options.signal
-    let req: http.ClientRequest, timer: ReturnType<typeof setTimeout> | undefined
+    let req: http.ClientRequest | undefined
     let settled = false, again = question && options.method === 'GET'
 
     const done: Callback = (err, out) => {
@@ -59,21 +66,25 @@ export function limitAnswers(docker: Dockerode, name: string, from: Connections)
     const giveUp = (why: 'timeout' | 'too slow' | 'too long'): void => {
       if (why === 'timeout') from.stale()
       fail(new InnerError(why, name))
-      req.destroy()
+      req?.destroy()
     }
-    const clock = () => { timer ??= setTimeout(() => giveUp('too slow'), DEADLINE_MS) }
+    const timer = setTimeout(() => giveUp('too slow'), DEADLINE_MS)
 
     const answer = (res: http.IncomingMessage): void => {
       const codes = context.statusCodes, ok = codes[String(res.statusCode)] === true
+      // Docker opens a terminal by an upgrade, never by an answer
+      if (ok && context.hijack) { fail(null); return void res.destroy() }
       if (ok && !question) return buildPayload.call(modem, null, true, codes, context.openStdin, req, res, null, done)
-      clock()
-      const chunks: Buffer[] = [], max = ok ? ANSWER_MAX : ERROR_MAX
+      const chunks: Buffer[] = [], max = ok ? maxBytes : ERROR_MAX
       let size = 0
       const whole = (): void => {
-        const body = Buffer.concat(chunks).subarray(0, max)
-        let json: unknown = body
-        try { json = JSON.parse(body.toString()) || body } catch { /* as docker-modem: what is no JSON stays a buffer */ }
-        buildPayload.call(modem, null, false, codes, false, req, res, json, done)
+        // Called by an event: what is thrown here would end the process
+        try {
+          const body = Buffer.concat(chunks).subarray(0, max)
+          let json: unknown = body
+          try { json = JSON.parse(body.toString()) || body } catch { /* as docker-modem: what is no JSON stays a buffer */ }
+          buildPayload.call(modem, null, false, codes, false, req, res, ok ? json : errorText(json, body), done)
+        } catch (err) { fail(err) }
       }
       res.on('data', (c: Buffer) => {
         if (settled) return
@@ -82,7 +93,7 @@ export function limitAnswers(docker: Dockerode, name: string, from: Connections)
         if (size <= max) return
         if (ok) return giveUp('too long')
         whole() // an error's text: its beginning will do
-        req.destroy()
+        res.destroy()
       })
       res.on('end', () => { if (!settled) whole() })
       res.on('error', fail)
@@ -104,14 +115,14 @@ export function limitAnswers(docker: Dockerode, name: string, from: Connections)
         if (settled || r !== req) return
         if (r.reusedSocket) from.stale()
         // A kept connection its other end had closed meanwhile. A read may be asked twice, and only a read
-        if (again && r.reusedSocket && !answered && !signal?.aborted && GONE.has(String(err.code))) { again = false; return send() }
-        fail(err)
+        if (!(again && r.reusedSocket && !answered && !signal?.aborted && GONE.has(String(err.code)))) return fail(err)
+        again = false
+        try { send() } catch (e) { fail(e) }
       })
       r.on('close', () => { if (r === req && !answered) fail(null) })
       if (data !== undefined) r.write(data)
       if (!context.openStdin) r.end()
     }
-    if (question) clock()
     try { send() } catch (err) { fail(err) }
   }
   return docker

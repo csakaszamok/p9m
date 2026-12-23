@@ -3,9 +3,11 @@ import { X509Certificate } from 'node:crypto'
 import fs from 'node:fs'
 import type { ServerResponse } from 'node:http'
 import net, { type AddressInfo } from 'node:net'
+import https from 'node:https'
 import os from 'node:os'
 import path from 'node:path'
 import type { Duplex, Readable } from 'node:stream'
+import tls from 'node:tls'
 import { createCarry, InnerError, PER_SANDBOX } from '../../../services/executor/inner/carry'
 import { dropInner, innerDocker, innerStream, setDial } from '../../../services/executor/inner/docker'
 import { ERROR_MAX } from '../../../services/executor/inner/limits'
@@ -38,6 +40,8 @@ function sandbox(name: string, keys: CertBundle, port: number, docker = true): v
 
 const CHUNK = Buffer.alloc(64 * 1024, 'x')
 let sent = 0
+/** The body of the 500 at /containers/odd/ */
+let odd = ''
 const flood = (res: ServerResponse) => {
   sent = 0
   const more = () => { while (!res.destroyed && res.write(CHUNK)) sent += CHUNK.length }
@@ -57,6 +61,7 @@ async function docker(name: string, keys = A): Promise<FakeDocker> {
     if (p === '/containers/up/json') return void req.socket.end('HTTP/1.1 101 X\r\nConnection: Upgrade\r\nUpgrade: x\r\n\r\n')
     if (p === '/containers/ok/logs') return void res.write('first\n')
     if (p === '/containers/quiet/logs') return
+    if (p.startsWith('/containers/odd/')) { res.statusCode = 500; return void res.end(odd) }
     if (p === '/exec/x/json') return void req.socket.destroy()
     res.statusCode = 204; res.end()
   })
@@ -70,6 +75,16 @@ async function mute(): Promise<number> {
   await new Promise<void>(r => s.listen(0, '127.0.0.1', r))
   s.unref()
   return (s.address() as AddressInfo).port
+}
+/** A sandbox's Docker that says what it likes at each question */
+async function raw(name: string, say: (s: tls.TLSSocket) => void): Promise<Set<net.Socket>> {
+  const open = new Set<net.Socket>()
+  const s = tls.createServer({ ca: A.caCert, cert: A.serverCert, key: A.serverKey, requestCert: true }, c => { c.on('error', () => {}); c.on('data', () => say(c)) })
+  s.on('connection', (c: net.Socket) => { open.add(c); c.once('close', () => open.delete(c)) })
+  await new Promise<void>(r => s.listen(0, '127.0.0.1', r))
+  s.unref()
+  sandbox(name, A, (s.address() as AddressInfo).port)
+  return open
 }
 const error = (p: Promise<unknown>) => p.then(() => null, (e: unknown) => e as InnerError & { statusCode?: number; cause?: unknown })
 const why = async (p: Promise<unknown>) => (await error(p))?.why
@@ -306,6 +321,97 @@ describe("the executor's client of a sandbox's Docker", { timeout: 20_000 }, () 
     sh.destroy()
     await expect.poll(() => d.open.size).toBe(0)
     await allFree('p9m-a')
+  })
+
+  it.each([
+    ['no text', '{"message":{"toString":1}}'],
+    ['no text at all', '{"toString":1,"valueOf":1}'],
+    ['nested deep', `{"error":${'['.repeat(32_000)}${']'.repeat(32_000)}}`],
+  ])("an error's body that is %s is an error like any other, of a question and of a stream", async (_what, body) => {
+    await docker('p9m-a')
+    odd = body
+    const asks = [() => innerDocker('p9m-a').getContainer('odd').inspect(), () => innerStream('p9m-a').getContainer('odd').logs({ follow: true, stdout: true })]
+    for (const ask of asks) {
+      const err = await Promise.race([error(ask()), new Promise<null>(r => setTimeout(r, 2000, null))])
+      expect(err?.statusCode).toBe(500)
+    }
+    odd = '{"message":"","error":"in words"}'
+    expect((await error(asks[0]()))?.message).toContain('in words')
+  })
+
+  it('a shell that is answered but not opened: refused, and its connection is gone', async () => {
+    const open = await raw('p9m-a', s => { s.write('HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n') })
+    expect(await why(innerStream('p9m-a').getExec('x').start({ hijack: true, stdin: true }))).toBe('refused')
+    await expect.poll(() => open.size).toBe(0)
+  })
+
+  it('a stream or a shell that does not begin: "too slow" at 30 s', async () => {
+    let asked = 0
+    const open = await raw('p9m-a', () => { asked++ })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const ends: unknown[] = []
+      const s = innerStream('p9m-a')
+      for (const ask of [() => s.getContainer('x').logs({ follow: true, stdout: true }), () => s.getExec('x').start({ hijack: true, stdin: true })]) void why(ask()).then(w => ends.push(w))
+      while (asked < 2) await new Promise(r => setImmediate(r))
+      await vi.advanceTimersByTimeAsync(29_000)
+      expect(ends).toEqual([])
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(ends).toEqual(['too slow', 'too slow'])
+    } finally { vi.useRealTimers() }
+    await expect.poll(() => open.size).toBe(0)
+  })
+
+  it('a kept connection that speaks unasked goes at once', async () => {
+    const open = await raw('p9m-a', s => {
+      s.write('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n[]')
+      setTimeout(() => s.write(' '), 300)
+    })
+    expect(await innerDocker('p9m-a').listContainers()).toEqual([])
+    expect(open.size).toBe(1)
+    await expect.poll(() => open.size).toBe(0)
+  })
+
+  it('a kept connection goes 30 s after its question, by a clock nothing it does can set back', async () => {
+    const open = await raw('p9m-a', s => { s.write('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n[]') })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      expect(await innerDocker('p9m-a').listContainers()).toEqual([])
+      const pause = () => new Promise(r => { const t = setInterval(() => { clearInterval(t); r(null) }, 200) })
+      await pause()
+      await vi.advanceTimersByTimeAsync(29_000)
+      expect(open.size).toBe(1)
+      await vi.advanceTimersByTimeAsync(1_000)
+      await pause()
+      expect(open.size).toBe(0)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('a connection used many times gathers no listeners', async () => {
+    const d = await docker('p9m-a')
+    const warned: Error[] = [], warn = (w: Error) => { warned.push(w) }
+    process.on('warning', warn)
+    try {
+      for (let i = 0; i < 15; i++) await innerDocker('p9m-a').listContainers()
+      await new Promise(r => setTimeout(r, 50))
+    } finally { process.off('warning', warn) }
+    expect([d.handshakes, warned.map(w => w.message)]).toEqual([1, []])
+  })
+
+  it('who asks may want less: "too long" at its own limit, on the same connections', async () => {
+    const d = await docker('p9m-a') // its list has 14 bytes
+    expect(await innerDocker('p9m-a', { maxBytes: 14 }).listContainers()).toEqual([{ Id: 'abc' }])
+    expect(await why(innerDocker('p9m-a', { maxBytes: 13 }).listContainers())).toBe('too long')
+    expect(d.handshakes).toBe(1)
+    expect(await innerDocker('p9m-a').listContainers()).toEqual([{ Id: 'abc' }])
+  })
+
+  it('a name without keys leaves nothing behind', async () => {
+    const set = vi.spyOn(Map.prototype, 'set')
+    try {
+      expect(await error(innerDocker('p9m-none').listContainers())).toMatchObject({ why: 'refused' })
+      expect(set.mock.calls.filter(([k, v]) => k === 'p9m-none' && v instanceof https.Agent)).toEqual([])
+    } finally { set.mockRestore() }
   })
 
   it('no Docker in it, no keys, no web, nothing there: refused, and no key in what is said', async () => {
