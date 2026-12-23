@@ -17,7 +17,6 @@ export function fakeHost(over: Partial<Host> = {}): Host {
     sandboxPrefix: 'p9m-',
     sandboxesDir: '/opt/sandboxes',
     hostSandboxesDir: async () => '/srv/p9m/opt/sandboxes',
-    sandboxPath: p => (p.includes('/link') ? 'symlink' : 'ok'),
     ownHosts: ['console.example.com', 'sbx.example.com', 'registry.example.com', 'hub.example.com'],
     mountRoots: ['/mnt/disk'],
     ownFolders: async () => [{ path: '/srv/p9m/opt/sandboxes', what: 'the sandboxes' }, { path: '/srv/p9m', what: 'its own' }],

@@ -12,12 +12,16 @@
 #     disk is gone;
 #   - the one with a service of its own runs on, that container too, and says which rule keeps it;
 #   - another start of p9m-executor touches none.
+# Two sysbox-vm sandboxes too, one that runs and one in deep sleep, whose system folders (a file and a package more, files
+# and a folder of the image deleted, capabilities) go into volumes; p9m-executor is killed a third time during that copy.
+# And the sign-in's data: a token, an SSH key and a browser session of 0.25.1 work afterwards; with a damaged list the
+# upgrade does not start, says which, and changes neither.
 # It prints how long each running one was away, from its container's end to its app's next answer.
 # The stack is put back at the end, with this checkout's compose files, also when a check fails.
 #
 # Run it from the root of the checkout the stack runs from (its .env names the compose files, COMPOSE_FILE). It mounts a
 # tmpfs below a folder it makes (sudo).
-# Usage: P9M_TOKEN=... bash tests/subpath-upgrade.sh
+# Usage: P9M_TOKEN=... P9M_PASSWORD=... bash tests/subpath-upgrade.sh
 # Env vars (optional): P9M_API (http://localhost:8081), HOST_DOMAIN (lvh.me), TRAEFIK_URL (http://localhost),
 #   OLD_TAG (v0.25.1: the release it comes from)
 
@@ -40,6 +44,7 @@ HOST_DOMAIN="${HOST_DOMAIN:-lvh.me}"
 TRAEFIK_URL="${TRAEFIK_URL:-http://localhost}"
 OLD_TAG="${OLD_TAG:-v0.25.1}"
 : "${P9M_TOKEN:?set P9M_TOKEN to the ADMIN_TOKEN of the stack}"
+: "${P9M_PASSWORD:?set P9M_PASSWORD to the ADMIN_PASSWORD of the stack}"
 [ -f .env ] && [ -f docker-compose.yml ] || { echo "run this from the root of the checkout the stack runs from"; exit 1; }
 web_id=$(docker compose ps -q p9m)
 [ -n "$web_id" ] || { echo "no p9m container: start the stack first"; exit 1; }
@@ -54,6 +59,8 @@ FULL="p9m-$NAME"
 # In the order the round takes them: those that run first, each group by name
 PLAIN=1 MOUNTED=2 LAST=3 STUCK=4 STOPPED=5 ASLEEP=6 DEEP=7 HAND=8
 RUNNING="$PLAIN $MOUNTED $LAST $STUCK $HAND" ALL="$PLAIN $MOUNTED $LAST $STUCK $HAND $STOPPED $ASLEEP $DEEP"
+# The sysbox-vm ones: the last of those that run, and the first in deep sleep
+VM=9 VMDEEP=0
 work=$(mktemp -d); hosts=$(mktemp -d); chmod 755 "$hosts"
 cp .env "$work/env"
 # In the checkout's root: the old file's relative paths (./data, ./opt/sandboxes) are the stack's own
@@ -74,7 +81,7 @@ disk_off() { ! mountpoint -q "$hosts/media/disk1" || sudo umount -l "$hosts/medi
 kept_back() {
   sudo test -e "$KEPT" || return 0
   docker compose rm -sf p9m p9m-login p9m-login-data >/dev/null 2>&1
-  sudo sh -c "rm -rf data/login data/access-tokens.json data/ssh-keys.json data/access-tokens.json.moved data/ssh-keys.json.moved && mv '$KEPT' data/login"
+  sudo sh -c "rm -rf data/login data/access-tokens.json data/ssh-keys.json data/access-tokens.json.moved data/ssh-keys.json.moved data/.ssh-keys-right.json && mv '$KEPT' data/login"
 }
 cleanup() {
   local r=$? n
@@ -86,7 +93,7 @@ cleanup() {
   # The sandboxes go first, while the root of their host folders is still named
   docker compose up -d --wait --remove-orphans >/dev/null 2>&1 || docker compose up -d --wait --remove-orphans || r=1
   wait_api || r=1
-  for n in $ALL; do curl -s -m 600 -o /dev/null -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$FULL$n"; done
+  for n in $ALL $VM $VMDEEP; do curl -s -m 600 -o /dev/null -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$FULL$n"; done
   cp "$work/env" .env
   docker compose up -d --wait --remove-orphans >/dev/null 2>&1 || r=1
   wait_api || r=1
@@ -151,6 +158,52 @@ same_facts() {
   facts "$1" "$work/after$1"
   # Not their text: a private key is in it
   cmp -s "$work/before$1" "$work/after$1" || fail "$FULL$1 is not what it was, lines $(diff "$work/before$1" "$work/after$1" | grep -E '^[0-9]' | tr '\n' ' ')of: $(sed 's/"client_key".*/(client_key)/; s/\(_cert"\).*/\1/' "$work/after$1" | tr '\n' ' ')"
+}
+
+# ── The sysbox-vm ones ───────────────────────────────────────────────────────
+vm_state() { docker exec "$FULL$1" systemctl is-system-running 2>/dev/null || true; }
+wait_vm() { # wait_vm <number>
+  local t; t=$(date +%s)
+  until [[ "$(vm_state "$1")" =~ ^(running|degraded)$ ]]; do [ $(( $(date +%s) - t )) -lt 240 ] || fail "the machine $FULL$1 is not up after 240 s: '$(vm_state "$1")'"; sleep 3; done
+}
+# A new file, a package, a file with capabilities, a file of the image deleted, a folder of it deleted and made again
+# (opaque), and with <MB> as much more, so that the copy takes a while
+vm_write() { # vm_write <number> <MB>
+  docker exec "$FULL$1" sh -ec "echo etc-$1 > /etc/p9m-kept; chown 1000:1000 /etc/p9m-kept; chmod 640 /etc/p9m-kept
+    apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tree libcap2-bin >/dev/null
+    cp /usr/bin/true /usr/local/bin/p9m-cap; setcap cap_net_raw+ep /usr/local/bin/p9m-cap
+    test -e /usr/bin/which; rm /usr/bin/which; test -e /etc/skel/.profile; rm -r /etc/skel; mkdir /etc/skel; echo mine > /etc/skel/mine
+    head -c $(($2 * 1000000)) /dev/urandom > /opt/p9m-big; sync" || fail "cannot write into $FULL$1"
+}
+vm_data() {
+  docker exec "$FULL$1" sh -c 'cat /etc/p9m-kept; stat -c "%u:%g %a %n" /etc/p9m-kept /etc/shadow /usr/bin/passwd; dpkg -s tree | grep ^Status; tree --version | head -c 4; echo
+    getcap /usr/local/bin/p9m-cap; ls -d /usr/bin/which 2>/dev/null || echo no which; ls -A /etc/skel; sha256sum < /opt/p9m-big' 2>&1 || true
+}
+vm_has_data() {
+  vm_data "$1" > "$work/vm-after$1"
+  cmp -s "$work/vm$1" "$work/vm-after$1" || fail "the machine $FULL$1 is not what it was: $(diff "$work/vm$1" "$work/vm-after$1" | head -20)"
+}
+vm_folder() { sudo sh -c "ls -d opt/sandboxes/*/$FULL$1"; }
+vm_options() { docker volume inspect --format '{{.Options.o}}' "$FULL$1_system_etc" 2>/dev/null || echo none; }
+# vm_moved <number>: its file, and what Docker has of its overlays, name its volume
+vm_moved() {
+  local o; o=$(vm_options "$1")
+  ! sudo grep -q '/\.Bases/' "$(vm_folder "$1")/docker-compose.yml" || fail "the file of $FULL$1 still names its older system folders"
+  [[ "$o" = none || "$o" = *"/$FULL$1_system/_data/etc/upper"* ]] || fail "the overlay of $FULL$1 is not on its volume: $o"
+  docker inspect "$FULL$1-holder" >/dev/null 2>&1 || fail "$FULL$1 has no holder"
+}
+no_older_folders() { ! sudo test -e "$(vm_folder "$1")/system"; }
+copying() { [ -n "$(docker ps -q --filter label=p9m.helper=system-move --filter "volume=$FULL$1_system")" ]; }
+
+# ── The sign-in's data ───────────────────────────────────────────────────────
+login_token='' cookie=''
+login_data() { # login_data <who>: the token, the SSH key and the session of the release before work
+  local code
+  code=$(curl -s -m 30 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $login_token" "$P9M_API/sandboxes" || true)
+  [ "$code" = 200 ] || fail "$1: the access token made under $OLD_TAG answers $code"
+  api 200 GET /ssh-keys; grep -q "\"$NAME-key\"" "$work/body" || fail "$1: the SSH key added under $OLD_TAG is not in the list"
+  code=$(curl -s -m 30 -o /dev/null -w '%{http_code}' -H "Cookie: $cookie" "$P9M_API/me" || true)
+  [ "$code" = 200 ] || fail "$1: the session made under $OLD_TAG answers $code"
 }
 
 # ── The executor's round ─────────────────────────────────────────────────────
@@ -220,12 +273,31 @@ for n in $ALL; do wait_app "$n" 300; write_data "$n"; has_data "$n"; done
 api 200 POST "/sandboxes/$FULL$STOPPED/stop"; wait_status "$STOPPED" exited 120
 api 200 POST "/sandboxes/$FULL$DEEP/deep-sleep"; wait_status "$DEEP" deep_sleep 120
 wait_status "$ASLEEP" exited 400
+info "two sysbox-vm sandboxes under $OLD_TAG, each with changes in its system folders"
+for n in "$VM" "$VMDEEP"; do api 201 POST /sandboxes -d "{\"name\":\"$NAME$n\",\"runtime\":\"sysbox-vm\",\"template\":\"empty\",\"idle_timeout\":\"2h\"}"; done
+wait_vm "$VM"; vm_write "$VM" 600; wait_vm "$VMDEEP"; vm_write "$VMDEEP" 1
+for n in "$VM" "$VMDEEP"; do
+  vm_data "$n" > "$work/vm$n"
+  grep -q '^Status: install ok installed' "$work/vm$n" && grep -q cap_net_raw "$work/vm$n" && grep -qx 'no which' "$work/vm$n" && grep -qx mine "$work/vm$n" || fail "$FULL$n does not have what was written into it: $(cat "$work/vm$n")"
+  [[ "$(vm_options "$n")" = */.Bases/* ]] || fail "$OLD_TAG: $FULL$n has its system folders elsewhere: there is nothing to move: $(vm_options "$n")"
+done
+api 200 POST "/sandboxes/$FULL$VMDEEP/deep-sleep"; wait_status "$VMDEEP" deep_sleep 120
+
+api 201 POST /tokens -d "{\"name\":\"$NAME-token\"}"; login_token=$(jq -r .token "$work/body")
+ssh-keygen -q -t ed25519 -N '' -C "$NAME-key" -f "$work/key" < /dev/null
+api 201 POST /ssh-keys -d "$(jq -nc --arg k "$(cat "$work/key.pub")" --arg n "$NAME-key" '{key: $k, name: $n}')"
+cookie=$(curl -s -m 30 -D - -o /dev/null -H "Origin: $P9M_API" --data-urlencode "username=admin" --data-urlencode "password=$P9M_PASSWORD" "$P9M_API/login" \
+  | tr -d '\r' | sed -n 's/^[Ss]et-[Cc]ookie: \([^;]*p9m_session=[^;]*\).*/\1/p' | head -1 || true)
+[ -n "$cookie" ] || fail "no session from POST /login (ADMIN_LOGIN=on, P9M_PASSWORD?)"
+login_data "$OLD_TAG"
+for f in access-tokens.json ssh-keys.json; do sudo test -s "data/$f" || fail "$OLD_TAG keeps no data/$f"; done
+
 for n in $ALL; do
   facts "$n" "$work/before$n"
   if [ "$n" = "$DEEP" ]; then [ -z "$(containers "$n")" ] || fail "$FULL$n has containers in deep sleep"
   else [ -n "$(binds "$n")" ] || fail "$FULL$n has no path of the host under $OLD_TAG: there is nothing to move, and this test shows nothing"; fi
 done
-for n in $RUNNING; do wait_sessions "$n"; done
+for n in $RUNNING $VM; do wait_sessions "$n"; done
 # A service added to its file by hand, and its container as compose makes it. After the sessions: Sablier has none for it
 extra="$FULL$HAND-extra"; extra_image=$(docker inspect --format '{{.Config.Image}}' "$FULL$HAND-socat")
 file=$(sudo sh -c "ls opt/sandboxes/*/$FULL$HAND/docker-compose.yml")
@@ -238,7 +310,20 @@ declare -A MACHINE=()
 for n in $RUNNING; do MACHINE[$n]=$(machine "$n"); done
 pass "$OLD_TAG: five run, one is stopped, one asleep, one in deep sleep; their files are mounted by the host's paths"
 
-# ── [2/4] The upgrade, killed twice ──────────────────────────────────────────
+# A list that cannot be read: no start, and the other one stays where it is too
+old stop p9m p9m-executor >/dev/null 2>&1 || fail "docker compose stop"
+sudo cp -p data/ssh-keys.json data/.ssh-keys-right.json
+echo '[{"id":' | sudo tee data/ssh-keys.json >/dev/null
+since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+if up; then fail "the upgrade goes through with a damaged list"; fi
+log=$(docker compose logs --no-color --no-log-prefix --since "$since" p9m-login-data 2>/dev/null)
+grep -q 'ssh-keys.json cannot be taken (not JSON); no list was changed' <<<"$log" || { cat "$work/up"; fail "p9m-login-data does not name the damaged list: $(tail -5 <<<"$log")"; }
+sudo test -s data/access-tokens.json && ! sudo test -e data/access-tokens.json.moved && ! sudo test -e data/login/access-tokens.json || fail "the good list was moved although the start was refused"
+[ -z "$(moving)" ] || fail "sandboxes are moved although the start was refused: $(moving)"
+sudo mv data/.ssh-keys-right.json data/ssh-keys.json
+pass "with a damaged list the upgrade stops, names it, and moves neither"
+
+# ── [2/4] The upgrade, killed three times ────────────────────────────────────
 docker events --filter type=container --filter event=die --filter event=start --format '{{.TimeNano}} {{.Action}} {{index .Actor.Attributes "name"}}' > "$work/events" & watchers+=($!)
 for n in $RUNNING; do (while :; do a=$(app "$n"); echo "$(date +%s.%N) ${a:-none}"; sleep 1; done > "$work/probe$n") & watchers+=($!); done
 info "[2/4] this checkout's files; p9m-executor is killed inside $FULL$PLAIN"
@@ -252,6 +337,12 @@ names_moving "$PLAIN" || fail "nothing says that $FULL$PLAIN ran, after p9m-exec
 [ "$(machine "$MOUNTED")" = "${MACHINE[$MOUNTED]}" ] || fail "$FULL$MOUNTED was touched before $FULL$PLAIN was through"
 pass "killed inside $FULL$PLAIN: its container is '$(state_of "$PLAIN")', and moving.json says that it ran"
 # Only p9m-executor is started, at once: the round may be further than the moment to hit when docker compose is through
+docker start "$(docker compose ps -aq p9m-executor)" >/dev/null || fail "p9m-executor does not start again"
+until_true 600 "the system folders of $FULL$VM are copied" copying "$VM"
+kill_executor
+names_moving "$VM" || fail "nothing says that $FULL$VM ran, after p9m-executor was killed while its system folders were copied"
+sudo grep -q '/\.Bases/' "$(vm_folder "$VM")/docker-compose.yml" && ! no_older_folders "$VM" || fail "$FULL$VM was to be killed during the copy, but its file is the new one"
+pass "killed while the system folders of $FULL$VM were copied: its container is '$(state_of "$VM")', its file and its older folders are there"
 docker start "$(docker compose ps -aq p9m-executor)" >/dev/null || fail "p9m-executor does not start again"
 until_true 600 "the round comes to $FULL$STOPPED" names_moving "$STOPPED"
 kill_executor
@@ -285,6 +376,20 @@ for n in $ALL; do
   [ "$n" = "$STUCK" ] || [ "$n" = "$HAND" ] || [ -z "$(binds "$n")" ] || fail "$FULL$n still has paths of the host: $(binds "$n")"
 done
 for n in $RUNNING; do has_data "$n"; done
+wait_status "$VM" running 60; wait_vm "$VM"; vm_moved "$VM"; vm_has_data "$VM"
+until_true 120 "the older system folders of $FULL$VM go" no_older_folders "$VM"
+grep -q "$FULL$VM: its system folders, .* are copied into its volume" <<<"$(docker compose logs --no-color p9m-executor 2>/dev/null)" || fail "p9m-executor's log does not say that the system folders of $FULL$VM are copied"
+[ "$(status "$VMDEEP")" = deep_sleep ] && ! docker inspect "$FULL$VMDEEP" >/dev/null 2>&1 || fail "$FULL$VMDEEP was in deep sleep and is now '$(status "$VMDEEP")'"
+vm_moved "$VMDEEP"; ! no_older_folders "$VMDEEP" || fail "the older system folders of $FULL$VMDEEP are gone before it has started on its volume"
+api 200 POST "/sandboxes/$FULL$VMDEEP/start"; wait_status "$VMDEEP" running 180; wait_vm "$VMDEEP"; vm_moved "$VMDEEP"; vm_has_data "$VMDEEP"
+until_true 120 "the older system folders of $FULL$VMDEEP go" no_older_folders "$VMDEEP"
+pass "the sysbox-vm ones: files, a package, owners, capabilities and what was deleted are as before, on their volumes; the older folders are gone"
+login_data "after the upgrade"
+for f in access-tokens.json ssh-keys.json; do ! sudo test -e "data/$f" && sudo test -s "data/$f.moved" && sudo test -s "data/login/$f" || fail "data/$f was not moved"; done
+grep -q 'moved into .*access-tokens.json.*ssh-keys.json' <<<"$(docker compose logs --no-color --no-log-prefix p9m-login-data 2>/dev/null)" || fail "p9m-login-data does not say that it moved the lists"
+for _ in $(seq 1 60); do sudo test -s data/executor/version.json && break; sleep 2; done
+[ "$(sudo jq -r .version data/executor/version.json)" = "$(jq -r .version package.json)" ] || fail "data/executor/version.json does not name this release's version"
+pass "the access token, the SSH key and the session of $OLD_TAG work, and its lists are moved"
 [ "$(docker exec "$FULL$MOUNTED" cat /mnt/x/file)" = shared ] || fail "the host folder is not in $FULL$MOUNTED any more"
 pass "states, settings, Docker keys and SSH host keys are what they were; no path of the host is mounted"
 

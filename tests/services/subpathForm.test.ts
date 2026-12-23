@@ -1,15 +1,15 @@
 import { describe, it, expect } from 'vitest'
 import yaml from 'js-yaml'
-import { madeBefore, MoveError, needsMove, withSubpaths, type Form } from '../../services/subpathForm'
+import { madeBefore, MoveError, needsMove, oldOverlays, withSubpaths, type Form } from '../../services/subpathForm'
 import { runtimeImages } from '../../services/networkMigration'
 import { readMounts } from '../../services/hostMounts'
 import { hostRootVolume } from '../../services/dockerFilter/volumeNames'
 import { withOldMounts } from '../helpers/composeBodies'
-import { compose025, HOST_SANDBOXES, newCompose, RUNTIME_NAMES } from '../helpers/sandboxCompose'
+import { compose025, newCompose, RUNTIME_NAMES, VM_BASE } from '../helpers/sandboxCompose'
 
 process.env.RUNTIMES_DIR = './runtimes'
 const NAME = 'p9m-X', OWN = `admin/${NAME}`
-const form = (over: Partial<Form> = {}): Form => ({ own: OWN, stack: 'p9m', roots: ['/srv/media'], images: {}, hostSandboxes: HOST_SANDBOXES, enforce: true, ...over })
+const form = (over: Partial<Form> = {}): Form => ({ own: OWN, stack: 'p9m', roots: ['/srv/media'], images: {}, system: { system_base: `/var/lib/docker/volumes/p9m_base_${VM_BASE}/_data`, system_dir: `/var/lib/docker/volumes/${NAME}_system/_data` }, enforce: true, ...over })
 // Writable is what a mount is that does not say
 const load = (t: string | null) => yaml.load(t!.replace(/^ *read_only: false\n/gm, ''), { schema: yaml.CORE_SCHEMA }) as { services: Record<string, { image: string; volumes?: unknown[]; labels: Record<string, string> }>; volumes: Record<string, { name?: string; driver_opts?: { o: string } }> }
 
@@ -35,10 +35,16 @@ describe('withSubpaths', () => {
     const now = newCompose('sysbox-vm', NAME, { gateway: true })
     expect(load(withSubpaths(now, form({ stack: 'copy' }))).volumes.p9m_files.name).toBe('copy_sandboxes')
     expect(withSubpaths(now, form({ own: `bob/${NAME}` }))).toContain(`subpath: bob/${NAME}/instance-name`)
-    const o = load(withSubpaths(now, form({ hostSandboxes: '/new/sb' }))).volumes.system_etc.driver_opts!.o
-    expect(o).toBe(`lowerdir=/new/sb/.Bases/sha256.${'a'.repeat(64)}.165536.165536/etc,upperdir=/new/sb/${OWN}/system/etc/upper,workdir=/new/sb/${OWN}/system/etc/work`)
-    // Not known where it is: never a guess
-    expect(withSubpaths(now, form({ hostSandboxes: null }))).toBeNull()
+  })
+  it('the older system folders of sysbox-vm: to be moved until it is known where to; plain volumes from an archive stay plain', () => {
+    const old = compose025('sysbox-vm', NAME), dirs = ['etc', 'usr', 'var', 'opt']
+    expect(oldOverlays(old)).toEqual(dirs); expect(oldOverlays(newCompose('sysbox-vm', NAME))).toEqual([]); expect(oldOverlays('a: [')).toEqual([])
+    const half = withSubpaths(old, form({ system: undefined }))!
+    expect(oldOverlays(half)).toEqual(dirs); expect(withSubpaths(half, form({ system: undefined }))).not.toBeNull()
+    expect(load(withSubpaths(half, form())!)).toEqual(load(newCompose('sysbox-vm', NAME)))
+    const whole = withSubpaths(old, form({ system: 'whole' }))!, v = load(whole).volumes
+    expect([v.system_etc, v.system_opt, v.system]).toEqual([null, null, undefined]); expect(withSubpaths(whole, form({ system: undefined }))).toBeNull()
+    expect(withSubpaths(old, form({ system: { system_base: '/a$b', system_dir: '/c' } }))).toContain('lowerdir=/a$$b/etc,')
   })
   it('a file of 0.12: /inner writable and the whole of certs', () => {
     const old = compose025('sysbox', NAME).replace(/certs\/server:\/certs\/server:ro/, 'certs:/certs').replace(/\/inner:\/inner:ro/, '/inner:/inner')

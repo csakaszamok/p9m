@@ -6,7 +6,7 @@
  */
 
 export type HelperKind = 'disk-free' | 'disk-usage' | 'mount-options' | 'subid' | 'system-base' | 'kata-version'
-  | 'sysbox-version' | 'export' | 'export-sparse' | 'nudge' | 'kvm-probe' | 'restic' | 'clone' | 'system-folders' | 'base-unpack' | 'holder'
+  | 'sysbox-version' | 'export' | 'export-sparse' | 'nudge' | 'kvm-probe' | 'restic' | 'clone' | 'system-folders' | 'system-move' | 'base-unpack' | 'holder'
 /** entrypoint null: the image's own */
 export interface HelperCommand { entrypoint: string[] | null; cmd: string[] }
 
@@ -32,35 +32,20 @@ const FIXED: ReadonlyMap<string, HelperCommand> = new Map(Object.entries({
 // ---- system-base
 
 /**
- * The script a helper of the image itself runs as root (with runc, not sysbox): its folders into /bases/<tmp>, every
- * owner moved up by the shift. GNU tar's owner and group maps do the shift, so modes (setuid) and attributes (file
+ * The script a helper of the image itself runs as root (with runc, not sysbox): its folders as a stream, every owner
+ * moved up by the shift. GNU tar's owner and group maps do the shift, so modes (setuid) and attributes (file
  * capabilities) are set after the owner, as tar always does. Docker's own files in /etc (hosts, hostname, resolv.conf)
- * stay out: empty, as in the image; Docker mounts its own over them in the sandbox.
- */
-export const EXTRACT_SCRIPT = [
-  'set -eu',
-  'out=/out; uid=$1; gid=$2; shift 2',
-  'cd /',
-  'map() { sort -un | while read -r n; do echo "+$n +$((n + $1))"; done; }',
-  'find "$@" -xdev -printf "%U\\n" | map "$uid" > /tmp/uid-map',
-  'find "$@" -xdev -printf "%G\\n" | map "$gid" > /tmp/gid-map',
-  'tar --create --file=- --numeric-owner --owner-map=/tmp/uid-map --group-map=/tmp/gid-map --xattrs --xattrs-include="*" --one-file-system --anchored --exclude=etc/hosts --exclude=etc/hostname --exclude=etc/resolv.conf "$@" | tar --extract --file=- --directory="$out" --numeric-owner --same-owner --preserve-permissions --xattrs --xattrs-include="*"',
-  'if [ -d "$out/etc" ]; then for f in hosts hostname resolv.conf; do : > "$out/etc/$f"; chown "$uid:$gid" "$out/etc/$f"; chmod 644 "$out/etc/$f"; done; fi',
-].join('\n')
-
-/** The owners' shift, for the script below and the one above */
-const SHIFTED = EXTRACT_SCRIPT.split('\n').filter(l => /^(map\(\)|find )/.test(l))
-
-/**
- * The same as a stream, which nothing of the image's writes anywhere: the programs that run here are the image's own.
- * base-unpack makes the base of it. Its last file says that nothing was cut off: GNU tar takes an archive that ends
- * between two files for a whole one.
+ * stay out: empty, as in the image; Docker mounts its own over them in the sandbox. Nothing of the image's writes
+ * anywhere: base-unpack makes the base of it. Its last file says that nothing was cut off: GNU tar takes an archive that
+ * ends between two files for a whole one.
  */
 export const BASE_STREAM_SCRIPT = [
   'set -eu',
   'uid=$1; gid=$2; shift 2',
   'cd /',
-  ...SHIFTED,
+  'map() { sort -un | while read -r n; do echo "+$n +$((n + $1))"; done; }',
+  'find "$@" -xdev -printf "%U\\n" | map "$uid" > /tmp/uid-map',
+  'find "$@" -xdev -printf "%G\\n" | map "$gid" > /tmp/gid-map',
   ': > /tmp/complete',
   'tar --create --file=- --numeric-owner --owner-map=/tmp/uid-map --group-map=/tmp/gid-map --xattrs --xattrs-include="*" --one-file-system --anchored --exclude=etc/hosts --exclude=etc/hostname --exclude=etc/resolv.conf "$@" --directory=/tmp complete',
 ].join('\n')
@@ -113,6 +98,60 @@ export const SYSTEM_FOLDERS_SCRIPT = [
   'done',
 ].join('\n')
 
+/**
+ * A tar stream with each file's attributes in one order: a file system gives them in the order they were set, or its
+ * own. Of the headers only the size is read, also that of a file of 8 GB or more.
+ */
+const SORT_ATTRIBUTES = [
+  'binmode STDIN; binmode STDOUT; my ($end, $size) = (0, undef);',
+  'sub take { my ($n, $b) = (shift, ""); while (length($b) < $n) { read(STDIN, $b, $n - length($b), length($b)) or die "cut short\\n" } $b }',
+  'while (!$end) {',
+  '  my $h = take(512); print $h;',
+  '  if ($h !~ /[^\\0]/) { $end = 1; last }',
+  '  my $type = substr($h, 156, 1); (my $field = substr($h, 124, 12)) =~ s/[\\0 ].*//s;',
+  '  my $n = $type eq "x" || !defined $size ? oct($field || 0) : $size; my $pad = (512 - $n % 512) % 512;',
+  '  if ($type eq "x") {',
+  '    my ($data, @records) = (take($n + $pad)); $data = substr($data, 0, $n); $size = undef;',
+  '    while ($data =~ /\\G(\\d+) /gc) { my $r = substr($data, $-[0], $1); pos($data) = $-[0] + $1; push @records, $r; $size = $1 if $r =~ /^\\d+ size=(\\d+)\\n/ }',
+  '    print sort(@records), "\\0" x $pad;',
+  '  } else {',
+  '    $size = undef;',
+  '    for (my $left = $n + $pad; $left > 0;) { my $part = $left < 65536 ? $left : 65536; print take($part); $left -= $part }',
+  '  }',
+  '}',
+].join('\n')
+
+/**
+ * The changes a sandbox made before 0.26 has in its own directory (/from, its folder `system`), into its volume, /s: a
+ * copy that is compared before an overlay's folder is made of it. Compared is every entry's type, mode, owner, device,
+ * content, links and attributes, by the stream tar makes of each side; not the times, nor how many links a whiteout has,
+ * since the kernel keeps one more in the work folder. tar leaves sockets out on both sides: their services make them.
+ * complete is written last. /from is only read. bash, for its pipefail.
+ */
+export const SYSTEM_MOVE_SCRIPT = [
+  'set -euo pipefail',
+  'no() { echo "$1" >&2; exit 1; }',
+  '[ -z "$(ls -A /s)" ] || no "the volume is not empty"',
+  'mkdir -m 700 /s/.new',
+  `sum() { tar --create --file=- --directory="$1" --sort=name --format=posix --pax-option=exthdr.name=%d/%f,delete=atime,delete=ctime --mtime=@0 --numeric-owner --xattrs --xattrs-include="*" --acls upper | perl -e '${SORT_ATTRIBUTES}' | sha256sum; }`,
+  'for d; do',
+  '  [ -d "/from/$d/upper" ] && [ ! -L "/from/$d" ] && [ ! -L "/from/$d/upper" ] || no "/$d has no folder of changes"',
+  '  [ -z "$(find "/from/$d/upper" \\( -type b -o -type c \\) -exec stat -c %t:%T {} + | grep -vx 0:0 | head -n 1)" ] || no "/$d holds a device"',
+  '  mkdir -m 700 "/s/.new/$d"',
+  '  tar --create --file=- --directory="/from/$d" --sparse --format=posix --numeric-owner --xattrs --xattrs-include="*" --acls upper | tar --extract --file=- --directory="/s/.new/$d" --numeric-owner --same-owner --preserve-permissions --xattrs --xattrs-include="*" --acls',
+  '  before=$(sum "/from/$d"); after=$(sum "/s/.new/$d")',
+  '  [ "$before" = "$after" ] || no "the copy of /$d is not the same"',
+  '  mkdir -m 700 "/s/.new/$d/work"',
+  'done',
+  // Docker follows a link on the way of an overlay's folder, and /from may have changed since it was looked at
+  'for d; do for f in "$d" "$d/upper" "$d/work"; do [ -d "/s/.new/$f" ] && [ ! -L "/s/.new/$f" ] || no "the copy of /$f is not a folder"; done; done',
+  'for d; do mv -T "/s/.new/$d" "/s/$d"; done',
+  'rmdir /s/.new',
+  'sync -f /s',
+  ': > /s/complete',
+  'sync -f /s',
+].join('\n')
+
 const inShell = (script: string, args: string[]): string[] => ['sh', '-c', script, 'sh', ...args]
 export const baseStreamCommand = (uid: number, gid: number, dirs: string[]): HelperCommand => {
   const [entrypoint, ...cmd] = inShell(BASE_STREAM_SCRIPT, [String(uid), String(gid), ...dirs])
@@ -122,6 +161,7 @@ export const baseStreamCommand = (uid: number, gid: number, dirs: string[]): Hel
 export const baseUnpackCommand = (uid: number, gid: number, ref: string, dirs: string[]): HelperCommand =>
   ({ entrypoint: null, cmd: inShell(BASE_UNPACK_SCRIPT, [String(uid), String(gid), ref, ...dirs]) })
 export const baseCheckCommand = (): HelperCommand => ({ entrypoint: null, cmd: [...BASE_CHECK] })
+export const systemMoveCommand = (dirs: string[]): HelperCommand => ({ entrypoint: null, cmd: ['bash', '-c', SYSTEM_MOVE_SCRIPT, 'bash', ...dirs] })
 export const systemFoldersCommand = (uid: number, gid: number, dirs: string[]): HelperCommand =>
   ({ entrypoint: null, cmd: inShell(SYSTEM_FOLDERS_SCRIPT, [String(uid), String(gid), ...dirs]) })
 
@@ -179,12 +219,11 @@ export const BACKUP_TAG = /^[^,]+$/
 /** GNU tar, which reads only the written parts of a file with holes. BusyBox tar cannot, nor unpack what this makes */
 const SPARSE_TAR = ['--sparse', '-czf', '-']
 
-/** How a helper is started. The kinds with arguments: export and export-sparse (excludes), system-base (uid, gid, dirs) */
-export function helperCommand(kind: Exclude<HelperKind, 'restic' | 'clone' | 'system-folders' | 'base-unpack'>, args: string[] = []): HelperCommand {
+/** How a helper is started. The kinds with arguments: export and export-sparse (excludes) */
+export function helperCommand(kind: Exclude<HelperKind, 'restic' | 'clone' | 'system-base' | 'system-folders' | 'system-move' | 'base-unpack'>, args: string[] = []): HelperCommand {
   const volume = [...args.map(e => `--exclude=${e}`), '-C', '/data', '.']
   if (kind === 'export') return { entrypoint: null, cmd: ['tar', 'czf', '-', ...volume] }
   if (kind === 'export-sparse') return { entrypoint: ['tar'], cmd: [...SPARSE_TAR, ...volume] }
-  if (kind === 'system-base') return { entrypoint: ['/bin/sh'], cmd: ['-c', EXTRACT_SCRIPT, 'sh', ...args] }
   const { entrypoint, cmd } = FIXED.get(kind)!
   return { entrypoint: entrypoint && [...entrypoint], cmd: [...cmd] }
 }
@@ -211,9 +250,10 @@ const areDirs = (dirs: string[]) => dirs.length > 0 && dirs.every(d => /^[a-z]{1
 const isImageRef = (ref: string | undefined) => ref !== undefined && ref.length <= 300 && /^[A-Za-z0-9][A-Za-z0-9._/:@-]*$/.test(ref)
 
 const isSystemBase = ([c, script, sh, uid, gid, ...dirs]: string[]) =>
-  c === '-c' && (script === EXTRACT_SCRIPT || script === BASE_STREAM_SCRIPT) && sh === 'sh' && areIds(uid, gid) && areDirs(dirs)
+  c === '-c' && script === BASE_STREAM_SCRIPT && sh === 'sh' && areIds(uid, gid) && areDirs(dirs)
 /** `sh -c <script> sh <uid> <gid> …`: what follows, or null */
 const afterIds = (cmd: string[], script: string) => (same(cmd.slice(0, 4), inShell(script, [])) && areIds(cmd[4], cmd[5]) ? cmd.slice(6) : null)
+const isSystemMove = (cmd: string[]) => same(cmd, systemMoveCommand(cmd.slice(4)).cmd) && areDirs(cmd.slice(4))
 const isSystemFolders = (cmd: string[]) => areDirs(afterIds(cmd, SYSTEM_FOLDERS_SCRIPT) ?? [])
 function isBaseUnpack(cmd: string[]): boolean {
   const [ref, ...dirs] = afterIds(cmd, BASE_UNPACK_SCRIPT) ?? []
@@ -275,6 +315,7 @@ export function isHelperCommand(kind: string, c: HelperCommand): boolean {
     case 'clone': return !entrypoint.length && (isTar(cmd, CLONE_PACK) || same(cmd, ['sh', '-c', CLONE_UNPACK]))
     case 'system-base': return same(entrypoint, ['/bin/sh']) && isSystemBase(cmd)
     case 'system-folders': return !entrypoint.length && isSystemFolders(cmd)
+    case 'system-move': return !entrypoint.length && isSystemMove(cmd)
     case 'base-unpack': return !entrypoint.length && isBaseUnpack(cmd)
     case 'mount-options': return !entrypoint.length && (same(cmd, FIXED.get(kind)!.cmd) || isLinks(cmd))
     case 'restic': return entrypoint.length ? same(entrypoint, ['sh']) && cmd.length === 2 && cmd[0] === '-ec' && isResticScript(cmd[1]) : isRestic(cmd)
@@ -337,8 +378,8 @@ const TARGETS: ReadonlyMap<string, (t: string) => boolean> = new Map(Object.entr
   'disk-usage': t => t.startsWith('/d/') && VOLUME_SUFFIX.test(t.slice('/d/'.length)),
   'mount-options': t => t === '/m' || t === '/r', // the folder, and the root that holds it
   subid: t => t === '/subuid' || t === '/subgid',
-  'system-base': t => t === '/out',
   'system-folders': t => t === '/s',
+  'system-move': t => t === '/s' || t === '/from',
   'base-unpack': t => t === '/b',
   holder: t => t === '/system' || t === '/base',
   'kata-version': t => t === RUNTIME_TARGETS[0],

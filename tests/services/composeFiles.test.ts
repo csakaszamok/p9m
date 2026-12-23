@@ -54,7 +54,7 @@ describe.each(RUNTIME_NAMES)('a new sandbox of runtimes/%s.yaml', rt => {
     // sysbox-vm's system folders are overlays, whose options need the host's path (docs/sysbox-vm-system-folders.md)
     const rest = text.split('\n').filter(l => !/^\s*o: /.test(l)).join('\n')
     expect(rest).not.toContain(HOST_SANDBOXES)
-    expect(text.includes(HOST_SANDBOXES)).toBe(rt === 'sysbox-vm')
+    expect(text).not.toContain(HOST_SANDBOXES)
     expect(text).not.toMatch(/\$\{(files_volume|sandbox_|system_)/)
   })
   it('the readers of a compose file take both forms', () => {

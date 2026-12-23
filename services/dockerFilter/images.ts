@@ -101,7 +101,7 @@ export function helperImageAllowed(kind: string, image: unknown, runtimes: strin
   switch (kind) {
     case 'restic': return image === RESTIC_IMAGE
     // GNU tar, for the attributes
-    case 'clone': case 'base-unpack': return image === CLONE_IMAGE
+    case 'clone': case 'base-unpack': case 'system-move': return image === CLONE_IMAGE
     // By its id: an image built on the host, which has no digest of a registry
     case 'system-base': return /^sha256:[0-9a-f]{64}$/.test(image) || (repositoryOf(image).endsWith('/foxglove') && sandboxImageAllowed(image, runtimes))
     default: return image === HELPER_IMAGE

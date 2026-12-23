@@ -293,6 +293,13 @@ describe("a backup reads one sandbox's folder", () => {
     expect(await refusal(body([one(), at('ann/p9m-y')]), host())).toBe(`${BACKUP_RULE}: HostConfig.Mounts[1]`)
     expect(await refusal(body([one(), one()]), host())).toBe(`${BACKUP_RULE}: HostConfig.Mounts[1]`)
   })
+  it('a system folder of before 0.26: its changes, read-only, at the name of its volume; of the same sandbox', async () => {
+    const up = (sub = `${OWN}/system/etc/upper`, over = {}) => one({ Target: '/data/system_etc', VolumeOptions: { NoCopy: true, Subpath: sub }, ...over })
+    expect(await refusal(body([one(), up(), up(`${OWN}/system/usr/upper`, { Target: '/data/system_usr' })]), host())).toBe('passed')
+    for (const m of [up(undefined, { ReadOnly: false }), up(undefined, { Target: '/data/system_usr' }), up(undefined, { Target: '/data/_config' }), up(`${OWN}/system/etc/work`), up(`${OWN}/system/etc`), up(`${OWN}/system`), up(`${OWN}/inner/etc/upper`), up(`${OWN}/system/../etc/upper`), up('ann/p9m-y/system/etc/upper')])
+      expect(await refusal(body([one(), m]), host()), JSON.stringify(m)).toBe(`${BACKUP_RULE}: HostConfig.Mounts[1]`)
+    expect(await refusal(body([up(), up()]), host())).toBe(`${BACKUP_RULE}: HostConfig.Mounts[1]`)
+  })
   it('no other helper, and not in Binds', async () => {
     for (const kind of ['clone', 'export', 'disk-usage', 'mount-options', 'system-base', 'probe']) expect(await refusal(body([one()], kind), host()), kind).not.toBe('passed')
     expect(await refusal(body([], 'restic', { HostConfig: { Binds: [`${SANDBOXES_VOLUME}/${OWN}:/data/_config:ro`] } }), host())).not.toBe('passed')

@@ -27,13 +27,24 @@ In Docker volumes, which only short-lived helpers with fixed commands write. `<s
 opt/sandboxes/<owner>/<sandbox>/system-base         the sandbox's pin: the image reference, then the base's key
 ```
 
-The compose file of the sandbox names both folders in each overlay volume's options, by where Docker keeps the two volumes on the host. The pin says which base it is: a recreated container, a wake from deep sleep, a restore in place and a restart of Purgatorium all use the same one. If Docker's data folder was moved, the sandbox's next start through Purgatorium makes the overlay volumes and its containers again with the new paths. Nothing is lost: the files are in the other two volumes.
+The compose file of the sandbox names both folders in each overlay volume's options, by where Docker keeps the two volumes on the host. The pin says which base it is: a recreated container, a wake from deep sleep, a restore in place and a restart of Purgatorium all use the same one. If Docker's data folder was moved, the sandbox's next start through Purgatorium makes the overlay volumes and its containers again with the new paths. Nothing is lost: the files are in the other two volumes. A visit to an app of a sleeping sandbox does not do this: its containers still name the old paths and do not start, so start the sandbox in the console once.
 
 **The container `<sandbox>-holder` belongs here. It never runs, and must not be removed.** Docker does not know that an overlay uses other volumes: to it `<sandbox>_system` and the base are unused. The holder names both, so Docker refuses to remove them, also while the sandbox is in deep sleep and has no other container. Purgatorium makes it again before each start of the sandbox and whenever Purgatorium itself starts, if it is missing or of an earlier release's image.
 
 > **Never run `docker volume prune -a` (or `docker system prune -a --volumes`) on a server with sandboxes.** `docker container prune` and `docker system prune` remove the holders, as containers that do not run. A `docker volume prune -a` after that, before Purgatorium was restarted, deletes what the sandboxes changed in their system folders. The other volumes of a sandbox in deep sleep have no holder at all, and any `docker volume prune -a` deletes them. After a `docker container prune`, restart Purgatorium.
 
-A sandbox made by 0.23.7 to 0.25 has its upper folders in its own directory (`system/<dir>`) and its base under `opt/sandboxes/.Bases`. It works as before until Purgatorium moves it.
+A sandbox made by 0.23.7 to 0.25 has its upper folders in its own directory (`system/<dir>`) and its base under `opt/sandboxes/.Bases`. Purgatorium moves it into volumes at the first start of 0.26 (below).
+
+## The move of a sandbox made by 0.23.7 to 0.25
+
+It is part of [making every sandbox anew](upgrading.md#every-sandbox-is-made-anew-once), one sandbox after another:
+
+1. While the sandbox still runs, Purgatorium makes its base as a volume, from the image its pin names, and an empty `<sandbox>_system` with its holder. If the image cannot be had, or the disk has less free than twice what the upper folders take, the sandbox is not touched: it runs on, and the log and the console say why. A restart of the sandbox tries again.
+2. The sandbox is stopped. A helper without a network, which only reads the old folders, copies the upper folders into the volume, then reads both sides and compares every file: type, mode, owner, content, hard links and all attributes. The log names the sandbox and the size: it is away for that long.
+3. Only if both sides are the same are its old containers and overlay volumes removed, its compose file written, and its new containers started. If the copy fails, the old containers start again.
+4. Once the sandbox runs on its volume, `system/` is removed from its directory. One that was asleep keeps it until it has started and Purgatorium has seen it run: at that start, or at Purgatorium's own next start.
+
+If Purgatorium is stopped on the way, its next start begins the copy again from the old folders, so nothing the sandbox wrote meanwhile is lost. Sockets are not copied: the services that use them make them again. The bases under `opt/sandboxes/.Bases` are removed when no sandbox names them any more.
 
 ## Why the owners are shifted
 
@@ -80,9 +91,9 @@ o=lowerdir=<base volume's folder>/<dir>,upperdir=<<project>_system's folder>/<di
 
 The volume's name must be `<project>_system_<dir>`, and its project must be a sandbox. Where the two volumes are, the filter asks Docker itself. The base must have Purgatorium's label `p9m.base`, and `<project>_system` the label `p9m.system`; a volume of either kind can have no options. The filter checks an overlay's options again at every container made on it. Any other option is refused: a bind of a host folder, a second lower folder, `index=off`, another device.
 
-No sandbox can mount a base or `<project>_system` itself. The helpers can, each with its one fixed command and in its one place: `base-unpack` (a base), `system-folders` (makes the empty upper and work folders), the backup and the disk measurement (one upper folder each, by its subpath; the measurement read-only), and the holder (both, read-only; it can be made, looked at and removed, never started). So nobody but the sandbox itself can put a link there, and Docker finds the folders inside volumes, not in a folder that `p9m-executor` can write.
+No sandbox can mount a base or `<project>_system` itself. The helpers can, each with its one fixed command and in its one place: `base-unpack` (a base), `system-folders` (makes the empty upper and work folders), `system-move` (copies an older sandbox's upper folders: it reads that same sandbox's `system/`, as a subpath of the sandboxes' volume), the backup and the disk measurement (one upper folder each, by its subpath; the measurement read-only), and the holder (both, read-only; it can be made, looked at and removed, never started). So nobody but the sandbox itself can put a link there, and Docker finds the folders inside volumes, not in a folder that `p9m-executor` can write.
 
-The filter still takes the older shape too, with the folders under `opt/sandboxes`, for the sandboxes that were not moved yet. There whoever controls `p9m-executor` can swap a folder for a link after the check ([Security](security.md#where-to-run-it)).
+The older shape, with the folders under `opt/sandboxes`, is refused. A sandbox that could not be moved runs, sleeps and wakes with the containers it has, and no new ones can be made for it.
 
 Only the helper that reads the id range (label `p9m.helper=subid`, on Purgatorium's helper image) may mount `/etc/subuid` and `/etc/subgid`, read-only, and nothing else of `/etc`.
 

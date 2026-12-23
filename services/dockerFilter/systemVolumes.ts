@@ -80,14 +80,15 @@ type Place = { kind: SystemVolume['kind']; target: string | null; mode: 'ro' | '
 /** upper: only <dir>/upper of it, as a subpath */
 const PLACES: ReadonlyMap<string, Place> = new Map(Object.entries({
   'system-folders': { kind: 'system', target: '/s', mode: 'rw', upper: 'no' },
+  'system-move': { kind: 'system', target: '/s', mode: 'rw', upper: 'no' },
   // Read-only for its look whether a base is whole
   'base-unpack': { kind: 'base', target: '/b', mode: 'any', upper: 'no' },
   restic: { kind: 'system', target: null, mode: 'any', upper: 'must' },
   'disk-usage': { kind: 'system', target: null, mode: 'ro', upper: 'may' },
 } satisfies Record<string, Place>))
 
-/** The kinds that mount nothing else at all */
-export const SYSTEM_HELPERS: readonly string[] = ['system-folders', 'base-unpack']
+/** The kinds that mount nothing else at all, but for what system-move reads (subpaths.ts) */
+export const SYSTEM_HELPERS: readonly string[] = ['system-folders', 'system-move', 'base-unpack']
 /** The kinds without any network: the first runs an image's programs as root */
 export const NO_NETWORK: readonly string[] = ['system-base', ...SYSTEM_HELPERS]
 

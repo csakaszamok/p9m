@@ -12,12 +12,13 @@ const data = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-system-base-'))
 vi.stubEnv('EXECUTOR_DATA_DIR', data)
 
 import {
-  assertOwnHolder, baseKey, basesDir, basesInUse, cleanUnusedBases, ensureBase, ensureHolder, ensureHolders, forgetShift, hasSystemVolume, imageDigest, makeSystem, overlayVolumes, pinOf, pipeDocker, removeHolder, removeSystemVolume,
+  assertOwnHolder, baseKey, basesDir, basesInUse, cleanHalfMade, cleanUnusedBases, ensureBase, ensureHolder, ensureHolders, forgetShift, hasSystemVolume, imageDigest, makeSystem, overlayVolumes, pinOf, pipeDocker, removeHolder, removeSystemVolume,
   repinBase, repositoryOf, shiftOfKey, subidStart, systemDirsOf, systemReady, RenamedError, toNamedSystemVolumes, withSystemVolume, BASE_FILE, type Docker,
 } from '../../../services/executor/systemBase'
+import { executorFile } from '../../../services/dataPaths'
 import { forgetSandboxDir, sandboxesDir } from '../../../services/sandboxPaths'
-import { BASE_KEY } from '../../../services/dockerFilter/p9mRules'
-import { baseVolume, overlayOf } from '../../../services/dockerFilter/volumeNames'
+import { failure, hostDocker } from '../../helpers/hostDocker'
+import { BASE_KEY, baseVolume, overlayOf } from '../../../services/dockerFilter/volumeNames'
 
 const HEX = 'd'.repeat(64)
 const HEX2 = 'e'.repeat(64)
@@ -27,66 +28,8 @@ const SHIFT = { uid: 165536, gid: 165536 }
 const KEY = baseKey(HEX, SHIFT)
 const KEY2 = baseKey(HEX2, SHIFT)
 const BASE = baseVolume('p9m', KEY), BASE2 = baseVolume('p9m', KEY2)
-const SUBIDS = 'root:100000:65536\nsysbox:165536:65536\n---\nsysbox:165536:65536\n'
 const NAME = 'p9m-vm', SYSTEM = `${NAME}_system`, HOLDER = `${NAME}-holder`
 
-interface Vol { Name: string; Labels: Record<string, string>; Options: Record<string, string> | null; Mountpoint: string; CreatedAt: string }
-interface Box { Image: string; Mounts: { Name: string }[]; labels: string[] }
-const failure = (stderr: string, code = 1, stdout = '') => Object.assign(new Error(`Command failed\n${stderr}`), { code, stderr, stdout })
-const all = (args: string[], flag: string) => args.flatMap((a, i) => (args[i - 1] === flag ? [a] : []))
-const sourceOf = (mount: string) => /src=([^,]+)/.exec(mount)![1]
-
-/** A Docker with volumes and containers. over: another answer, or a failure */
-function hostDocker(over: (args: string[]) => string | undefined = () => undefined) {
-  const calls: string[][] = [], volumes = new Map<string, Vol>(), boxes = new Map<string, Box>(), whole = new Set<string>()
-  const d = { calls, volumes, boxes, whole, root: '/var/lib/docker', image: 'sha256:today', digest: HEX, made: 0,
-    /** The calls that change something */
-    did: () => calls.filter(c => !['image', 'ps', 'container'].includes(c[0]) && !(c[0] === 'volume' && ['ls', 'inspect'].includes(c[1])) && !c.includes('p9m.helper=subid')),
-    volume(Name: string, Labels: Record<string, string> = {}, Options: Vol['Options'] = null, ageHours = 0) {
-      volumes.set(Name, { Name, Labels, Options, Mountpoint: '', CreatedAt: new Date(Date.now() - ageHours * 3_600_000 + d.made++ * 1000).toISOString() })
-    } }
-  const at = (v: Vol) => ({ ...v, Mountpoint: `${d.root}/volumes/${v.Name}/_data` })
-  const answer = (args: string[]): string => {
-    calls.push(args)
-    const said = over(args)
-    if (said !== undefined) return said
-    const [what, verb] = args, last = args.at(-1)!
-    if (what === 'image') return `["${REPO}@sha256:${args.at(-1)!.includes('@') ? args.at(-1)!.slice(-64) : d.digest}"] sha256:${'f'.repeat(64)}`
-    if (what === 'volume' && verb === 'inspect') {
-      const names = args.slice(2), there = names.filter(n => volumes.has(n)), out = JSON.stringify(there.map(n => at(volumes.get(n)!)))
-      if (there.length < names.length) throw failure('Error response from daemon: get x: no such volume', 1, out)
-      return out
-    }
-    if (what === 'volume' && verb === 'ls') {
-      const want = all(args, '--filter').map(f => f.replace(/^label=/, '').split('='))
-      return [...volumes.values()].filter(v => want.every(([k, x]) => k in v.Labels && (x === undefined || v.Labels[k] === x))).map(v => v.Name).join('\n')
-    }
-    if (what === 'volume' && verb === 'create') {
-      const pairs = (flag: string) => Object.fromEntries(all(args, flag).map(l => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]))
-      if (!volumes.has(last)) d.volume(last, pairs('--label'), all(args, '--opt').length ? pairs('--opt') : null)
-      return last
-    }
-    if (what === 'volume' && verb === 'rm') {
-      if ([...boxes.values()].some(b => b.Mounts.some(m => m.Name === last))) throw failure(`remove ${last}: volume is in use`)
-      volumes.delete(last); whole.delete(last)
-      return last
-    }
-    if (what === 'container') {
-      if (last === 'self') return `${d.image}\n`
-      if (!boxes.has(last)) throw failure(`Error response from daemon: No such container: ${last}`)
-      return JSON.stringify(boxes.get(last))
-    }
-    if (what === 'create') { boxes.set(all(args, '--name')[0], { Image: last, Mounts: all(args, '--mount').map(m => ({ Name: sourceOf(m) })), labels: all(args, '--label') }); return 'id' }
-    if (what === 'ps') { const l = all(args, '--filter')[0].replace(/^label=/, ''); return [...boxes].filter(([, b]) => b.labels.includes(l)).map(([n]) => n).join('\n') }
-    if (what === 'rm') { for (const n of args.slice(2)) if (!boxes.delete(n)) throw failure(`No such container: ${n}`); return '' }
-    if (args.includes('p9m.helper=subid')) return SUBIDS
-    if (args.includes('p9m.helper=base-unpack') && !whole.has(sourceOf(all(args, '--mount')[0]))) throw failure('', 1)
-    return ''
-  }
-  const run: Docker = async args => ({ stdout: answer(args) })
-  run.pipe = async (from, to) => { answer(from); calls.push(to); whole.add(sourceOf(all(to, '--mount')[0])) }
-  return Object.assign(d, { run })
-}
 type Host = ReturnType<typeof hostDocker>
 
 const own = () => path.join(sandboxesDir(), 'admin', NAME)
@@ -108,7 +51,7 @@ async function sandbox(d: Host, key = KEY): Promise<void> {
   d.calls.length = 0
 }
 
-beforeEach(() => { forgetShift(); creating.clear(); fs.mkdirSync(sandboxesDir(), { recursive: true }); fs.rmSync(path.join(data, 'bases.json'), { force: true }); for (const k of ['log', 'warn', 'error'] as const) vi.spyOn(console, k).mockImplementation(() => {}) })
+beforeEach(() => { forgetShift(); creating.clear(); fs.mkdirSync(sandboxesDir(), { recursive: true }); for (const f of ['bases.json', 'creating.json']) fs.rmSync(path.join(data, f), { force: true }); for (const k of ['log', 'warn', 'error'] as const) vi.spyOn(console, k).mockImplementation(() => {}) })
 afterEach(() => { fs.rmSync(sandboxesDir(), { recursive: true, force: true }); forgetSandboxDir() })
 
 describe('reading', () => {
@@ -429,12 +372,35 @@ describe('which bases go', () => {
   })
 })
 
+describe('a create cut short', () => {
+  const marked = () => { try { return JSON.parse(fs.readFileSync(executorFile('creating.json'), 'utf8')) } catch { return [] } }
+  it('is marked before its volume is there, until its containers are made; one that failed leaves no mark', async () => {
+    const d = hostDocker(a => { if (a[0] === 'volume' && a[1] === 'create' && a.at(-1) === SYSTEM) expect(marked()).toEqual([NAME]); return undefined })
+    await sandbox(d); expect(marked()).toEqual([NAME])
+    await removeSystemVolume(NAME, d.run); expect(marked()).toEqual([])
+  })
+  it('at the next start all of it goes, and the name is free; not one with a compose file or a container', async () => {
+    const d = hostDocker(), dir = path.join(sandboxesDir(), 'admin', NAME)
+    await sandbox(d); fs.rmSync(path.join(dir, 'docker-compose.yml'), { force: true })
+    await cleanHalfMade(d.run)
+    expect(d.volumes.has(SYSTEM)).toBe(false); expect(d.boxes.has(`${NAME}-holder`)).toBe(false); expect(fs.existsSync(dir)).toBe(false); expect(marked()).toEqual([])
+    for (const what of ['file', 'container']) {
+      const e = hostDocker(); await sandbox(e); fs.mkdirSync(dir, { recursive: true }); fs.rmSync(path.join(dir, 'docker-compose.yml'), { force: true })
+      if (what === 'file') fs.writeFileSync(path.join(dir, 'docker-compose.yml'), 'services: {}\n')
+      else e.boxes.set(NAME, { Image: 'x', Mounts: [], labels: [`com.docker.compose.project=${NAME}`], state: 'created' })
+      await cleanHalfMade(e.run)
+      expect(e.volumes.has(SYSTEM), what).toBe(true); expect(fs.existsSync(dir), what).toBe(true); expect(marked(), what).toEqual([])
+      fs.rmSync(dir, { recursive: true })
+    }
+  })
+})
+
 describe('for a restore', () => {
   const pin = (hex: string, key: string) => ({ ref: `${REPO}@sha256:${hex}`, key })
   it("the overlay volumes of a project, from Docker's options", async () => {
     const d = hostDocker()
     await sandbox(d); d.volume(`${NAME}_sandbox_root`, { 'com.docker.compose.project': NAME }); d.volume(`${SYSTEM}_x`, { 'com.docker.compose.project': NAME })
-    expect([...(await overlayVolumes(NAME, d.run)).entries()]).toEqual([[`${SYSTEM}_etc`, { dir: 'etc' }]])
+    expect([...(await overlayVolumes(NAME, d.run)).entries()]).toEqual([[`${SYSTEM}_etc`, expect.objectContaining({ dir: 'etc' })]])
   })
   it('the same base: nothing; an overlay missing since a repin that was cut short: only that one made', async () => {
     const d = hostDocker()

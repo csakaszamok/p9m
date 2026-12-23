@@ -57,7 +57,7 @@ describe('sandboxAddressesIn', () => {
 
 const DIR = path.join(process.cwd(), 'runtimes')
 const NAME = 'p9m-X'
-const OWN = `admin/${NAME}`, HOST_DIR = `/srv/p9m/opt/sandboxes/${OWN}`
+const OWN = `admin/${NAME}`
 // The second /28 of the pool: .16 the network, .17 the sandbox's default gateway, .18 dns, .19 the gateway, .20 socat
 const BLOCK = allocateSubnet('10.213.0.0/16', ['10.213.0.0/28'])!
 const EGRESS_IP = '10.214.1.7'
@@ -218,14 +218,16 @@ describe('withGateway: walking the services, not their names', () => {
 // What compose makes of it passes the Docker filter (Task 3's rules)
 // ---------------------------------------------------------------------------------------------------------------------
 
-const host = () => fakeHost({ sandboxPath: () => 'ok' })
+const BASE = `p9m_base_sha256.${'a'.repeat(64)}.165536.165536`
+const at = (v: string, labels: Record<string, string>) => ({ labels, driver: 'local', options: null, mountpoint: `/var/lib/docker/volumes/${v}/_data` })
+const host = () => fakeHost({ volume: async v => (v === `${NAME}_system` ? at(v, { 'com.docker.compose.project': NAME, 'p9m.system': 'p9m' }) : v === BASE ? at(v, { 'p9m.base': 'p9m' }) : v.startsWith(`${NAME}_`) ? at(v, { 'com.docker.compose.project': NAME }) : null) })
 
 /** The values Purgatorium puts in for ${…}, as a sandbox's file would have them. */
 function concrete(doc: Doc): Doc {
   const vars: Record<string, string> = {
-    name: NAME, raw_name: 'X', sandbox_path: OWN, files_volume: 'p9m_sandboxes', system_dir: `${HOST_DIR}/system`, subnet: BLOCK.subnet, ip_range: BLOCK.ip_range,
+    name: NAME, raw_name: 'X', sandbox_path: OWN, files_volume: 'p9m_sandboxes', system_dir: `/var/lib/docker/volumes/${NAME}_system/_data`, subnet: BLOCK.subnet, ip_range: BLOCK.ip_range,
     dns_ip: BLOCK.dns_ip, cpus: '2', memory: '4g', disk_mb: '10240', owner: 'admin', idle_timeout: '30m', frps_api_auth: `p9m:${'0a'.repeat(16)}`,
-    system_base: `/srv/p9m/opt/sandboxes/.Bases/sha256.${'a'.repeat(64)}.165536.165536`,
+    system_base: `/var/lib/docker/volumes/${BASE}/_data`,
   }
   return JSON.parse(JSON.stringify(doc).replace(/\$\{(\w+)\}/g, (_, k: string) => vars[k] ?? 'x')) as Doc
 }

@@ -224,6 +224,13 @@ describe('measureVolumes', () => {
     expect(HostConfig.Mounts).toEqual(['etc', 'usr'].map(d => ({ Type: 'volume', Source: 'p9m-a_system', Target: `/d/p9m-a_system_${d}`, ReadOnly: true, VolumeOptions: { NoCopy: true, Subpath: `${d}/upper` } })))
   })
 
+  it('of one made before 0.26 and not moved yet the overlays are left out: they would count the shared base', async () => {
+    fake.volumes = [vol('p9m-a', 'sandbox_root'), { ...vol('p9m-a', 'system_etc'), Options: { type: 'overlay', o: 'lowerdir=/x/opt/sandboxes/.Bases/k/etc,upperdir=/x' } }]
+    fake.logs = '9\t/d/p9m-a_sandbox_root\n'
+    expect(await measureVolumes('p9m-a')).toEqual({ sandbox_root: 9 * 1024 })
+    expect((fake.created[0] as { HostConfig: { Binds: string[] } }).HostConfig.Binds).toEqual(['p9m-a_sandbox_root:/d/p9m-a_sandbox_root:ro'])
+  })
+
   it('du failing on a file still gives the sizes; no size at all is an error; no volume is not measured', async () => {
     fake.volumes = [vol('p9m-a', 'docker_data')]
     fake.status = 1

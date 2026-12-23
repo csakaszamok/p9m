@@ -6,7 +6,7 @@ import { servicesIn } from '../../../services/dockerFilter/images'
 import { AUTH_RULE, COMMAND_RULE, ENV_RULE, IMAGE_RULE, MOUNT_RULE, RUNTIME_RULE, runtimesOf, SERVICE_RULE } from '../../../services/dockerFilter/sandboxShape'
 import { fakeHost, SANDBOX } from '../../helpers/filterHost'
 import { createBodies, type CreateBody, withOldMounts } from '../../helpers/composeBodies'
-import { compose025, HOST_SANDBOXES, newCompose, oldCompose, RUNTIME_NAMES } from '../../helpers/sandboxCompose'
+import { compose025, newCompose, oldCompose, RUNTIME_NAMES, VM_BASE } from '../../helpers/sandboxCompose'
 import { withSubpaths } from '../../../services/subpathForm'
 import { withMounts } from '../../../services/hostMounts'
 import { withLimits } from '../../../services/resources'
@@ -48,7 +48,7 @@ describe.each(RUNTIME_NAMES)('a sandbox made with runtimes/%s.yaml passes, whate
     for (const service of ['sandbox', 'frps', ...(rt === 'kata' ? ['dns'] : [])]) expect(said[service], service).toBe(`${OLD_BIND_RULE}: HostConfig.Binds[0]`)
     expect(said.egress).toBe('not allowed: HostConfig.Binds')
     expect(said.socat).toBe('passed')
-    await passes(withSubpaths(old, { own: `admin/${SANDBOX}`, stack: 'p9m', roots: [], images: runtimeImages(), hostSandboxes: HOST_SANDBOXES, enforce: true })!)
+    await passes(withSubpaths(old, { own: `admin/${SANDBOX}`, stack: 'p9m', roots: [], images: runtimeImages(), system: { system_base: `/var/lib/docker/volumes/p9m_base_${VM_BASE}/_data`, system_dir: `/var/lib/docker/volumes/${SANDBOX}_system/_data` }, enforce: true })!)
   })
   it('its resources, sleep settings and host folders changed', async () => {
     let text = withLimits(plain, { cpus: 1.5, memory: 2 * 1024 ** 3 } as Parameters<typeof withLimits>[1])
@@ -73,7 +73,7 @@ describe.each(RUNTIME_NAMES)('a sandbox made with runtimes/%s.yaml passes, whate
 
 describe('a sandbox an earlier release made', () => {
   // As the round at the start leaves it: the later migrations come after that
-  const old = (file: string) => withSubpaths(oldCompose(fs.readFileSync(path.join(__dirname, 'fixtures', `runtime-${file}.yaml`), 'utf8'), SANDBOX), { own: `admin/${SANDBOX}`, stack: 'p9m', roots: [], images: {}, hostSandboxes: HOST_SANDBOXES, enforce: true })!
+  const old = (file: string) => withSubpaths(oldCompose(fs.readFileSync(path.join(__dirname, 'fixtures', `runtime-${file}.yaml`), 'utf8'), SANDBOX), { own: `admin/${SANDBOX}`, stack: 'p9m', roots: [], images: {}, enforce: true })!
   const network = (text: string) => withIsolatedNetwork(text, SANDBOX, { registryHost: 'registry.example.com', uiHost: 'console.example.com', images: runtimeImages() })
 
   it('0.12.23 (no relay to the ghcr.io cache) and 0.21.0 pass as they are', async () => {

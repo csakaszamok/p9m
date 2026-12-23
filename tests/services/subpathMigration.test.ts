@@ -530,12 +530,6 @@ describe('a moved install folder, another owner', () => {
     await expect(leaveOldFolder()).rejects.toThrow(/other/)
     expect(host.steps).toEqual([])
   })
-  it('a sysbox-vm sandbox: its overlays are made anew where its folder is now', async () => {
-    sandbox('p9m-a', 'exited', newCompose('sysbox-vm', 'p9m-a').replaceAll(HOST, '/old/sb'))
-    host.overlays = [{ Name: 'p9m-a_system_etc', Options: { type: 'overlay', o: 'lowerdir=/old/sb/x' } }, { Name: 'p9m-a_sandbox_root', Options: {} }]
-    await migrateSubpaths()
-    expect(host.steps).toEqual(['down p9m-a', 'volume rm p9m-a_system_etc', 'create p9m-a']); expect(text('p9m-a')).not.toContain('/old/sb')
-  })
   it('put back from an archive under another owner: its files are mounted from where they are', async () => {
     sandbox('p9m-a', 'none', newCompose('sysbox', 'p9m-a'))
     fs.mkdirSync(path.join(sandboxes, 'bob')); fs.renameSync(dirOf('p9m-a'), dirOf('p9m-a', 'bob')); forgetSandboxDir()

@@ -122,7 +122,6 @@ function fakeHost(): Host {
     ownProject: async () => 'p9m',
     sandboxPrefix: 'p9m-', ownHosts: [], sandboxesDir: '/opt/sandboxes',
     hostSandboxesDir: async () => '/srv/p9m/opt/sandboxes',
-    sandboxPath: () => 'ok',
     mountRoots: [],
     ownFolders: async () => [],
     backupFolder: null,
@@ -1061,25 +1060,6 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
     await expect(host.isSandboxProject('p9m-abc')).rejects.toThrow('cannot list containers')
     fail = false
     expect(await host.isSandboxProject('p9m-abc')).toBe(true)
-  })
-
-  it.skipIf(WIN)('a path in the sandboxes folder: fine when real or not there yet, refused through a symlink (also a dangling one)', async () => {
-    const dir = folder()
-    const host = dockerHost({ upstream: await hostDocker(), env: {}, sandboxesMount: dir, self: () => 'self' })
-    const sandbox = path.join(dir, 'admin', 'p9m-abc')
-    fs.mkdirSync(path.join(sandbox, 'inner'))
-    fs.symlinkSync('/etc', path.join(sandbox, 'live'))
-    fs.symlinkSync('/nowhere-yet', path.join(sandbox, 'dangling'))
-    fs.symlinkSync('/etc', path.join(dir, 'admin', 'linked-sandbox'))
-    const at = (rel: string) => host.sandboxPath(`/host/sandboxes/${rel}`, '/host/sandboxes')
-    expect(at('admin/p9m-abc')).toBe('ok')
-    expect(at('admin/p9m-abc/inner')).toBe('ok')
-    expect(at('admin/p9m-abc/not-yet/deeper')).toBe('ok')
-    expect(at('admin/p9m-abc/live')).toBe('symlink')
-    expect(at('admin/p9m-abc/live/hostname')).toBe('symlink')
-    expect(at('admin/p9m-abc/dangling')).toBe('symlink')
-    expect(at('admin/p9m-abc/dangling/x')).toBe('symlink')
-    expect(at('admin/linked-sandbox/x')).toBe('symlink')
   })
 
   it('HOST_MOUNT_ROOTS without "/", BACKUP_REPOSITORY when a folder', () => {

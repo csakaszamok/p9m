@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import {
-  baseCheckCommand, baseStreamCommand, BASE_STREAM_SCRIPT, BASE_UNPACK_SCRIPT, baseUnpackCommand, SYSTEM_FOLDERS_SCRIPT, systemFoldersCommand, helperCommand, isHelperCommand, isHelperEnv, isHelperTarget, isRepository, resticEnvRefused, SSH_TARGET, emptyScript, DROP_DEVICES, EXTRACT_SCRIPT, BACKUP_EXCLUDES, RESTIC_COMMANDS, RESTIC_ENV_REFUSED, type HelperCommand,
+  baseCheckCommand, baseStreamCommand, BASE_STREAM_SCRIPT, BASE_UNPACK_SCRIPT, baseUnpackCommand, SYSTEM_FOLDERS_SCRIPT, systemFoldersCommand, systemMoveCommand, helperCommand, isHelperCommand, isHelperEnv, isHelperTarget, isRepository, resticEnvRefused, SSH_TARGET, emptyScript, DROP_DEVICES, BACKUP_EXCLUDES, RESTIC_COMMANDS, RESTIC_ENV_REFUSED, type HelperCommand,
 } from '../../services/helperCommands'
 import { HOLD_FILE } from '../../services/hold'
 import { LOCK_FILE } from '../../services/lock'
@@ -76,22 +76,15 @@ describe('export', () => {
   })
 })
 
-describe('system-base', () => {
-  const base = (...args: string[]) => isHelperCommand('system-base', helperCommand('system-base', args))
-  it('its script, the two ids and the folders', () => {
-    expect(base('165536', '165536', 'etc', 'usr', 'var', 'opt')).toBe(true)
-    expect(helperCommand('system-base', ['1', '2', 'etc'])).toEqual({ entrypoint: ['/bin/sh'], cmd: ['-c', EXTRACT_SCRIPT, 'sh', '1', '2', 'etc'] })
-  })
-  it('no other id, folder or script', () => {
-    for (const args of [['1', '2'], ['1'], ['-1', '2', 'etc'], ['1', '2.5', 'etc'], ['1', '2', '/etc'], ['1', '2', 'etc', '../out'], ['1', '2', '-delete'], ['1', '2', 'Etc'], ['1', '2', 'a'.repeat(17)], ['$(id)', '2', 'etc'], ['1\n', '2', 'etc']]) expect(base(...args), args.join(' ')).toBe(false)
-    expect(isHelperCommand('system-base', { entrypoint: ['/bin/sh'], cmd: ['-c', `${EXTRACT_SCRIPT}; id`, 'sh', '1', '2', 'etc'] })).toBe(false)
-  })
-})
-
 describe('the folders behind the overlays, in volumes', () => {
   const REF = `ghcr.io/x/foxglove@sha256:${'a'.repeat(64)}`
   it('what starts them is what the filter takes, word by word', () => {
     expect(baseStreamCommand(1, 2, ['etc'])).toEqual({ entrypoint: ['/bin/sh'], cmd: ['-c', BASE_STREAM_SCRIPT, 'sh', '1', '2', 'etc'] })
+    const move = systemMoveCommand(['etc', 'usr'])
+    expect(isHelperCommand('system-move', move)).toBe(true)
+    for (const dirs of [[], ['/etc'], ['..'], ['etc', '-x'], ['Etc']]) expect(isHelperCommand('system-move', systemMoveCommand(dirs)), String(dirs)).toBe(false)
+    expect(isHelperCommand('system-move', { ...move, cmd: move.cmd.map((c, i) => (i === 2 ? `${c}; id` : c)) })).toBe(false)
+    expect(isHelperCommand('system-move', { ...move, entrypoint: ['bash'] })).toBe(false)
     expect(baseUnpackCommand(1, 2, REF, ['etc', 'usr'])).toEqual({ entrypoint: null, cmd: ['sh', '-c', BASE_UNPACK_SCRIPT, 'sh', '1', '2', REF, 'etc', 'usr'] })
     expect(baseCheckCommand()).toEqual({ entrypoint: null, cmd: ['test', '-f', '/b/complete'] })
     expect(systemFoldersCommand(1, 2, ['etc'])).toEqual({ entrypoint: null, cmd: ['sh', '-c', SYSTEM_FOLDERS_SCRIPT, 'sh', '1', '2', 'etc'] })
@@ -228,7 +221,7 @@ describe('the environment', () => {
 
 describe('where something may be mounted', () => {
   const OK: Record<string, string[]> = {
-    'disk-free': ['/d'], 'disk-usage': ['/d/p9m-a_docker_data', `/d/${'a'.repeat(64)}`], 'mount-options': ['/m', '/r'], subid: ['/subuid', '/subgid'], 'system-base': ['/out'], 'system-folders': ['/s'], 'base-unpack': ['/b'], holder: ['/system', '/base'],
+    'disk-free': ['/d'], 'disk-usage': ['/d/p9m-a_docker_data', `/d/${'a'.repeat(64)}`], 'mount-options': ['/m', '/r'], subid: ['/subuid', '/subgid'], 'system-base': [], 'system-move': ['/s', '/from'], 'system-folders': ['/s'], 'base-unpack': ['/b'], holder: ['/system', '/base'],
     'kata-version': ['/kata-shim'], 'sysbox-version': ['/sysbox-runc'], export: ['/data'], 'export-sparse': ['/data'], clone: ['/data'], nudge: [], 'kvm-probe': [],
     restic: ['/cache', '/repo', SSH_TARGET, '/data/docker_data', '/data/system_etc', '/data/My.data-1', '/data/_config'],
   }

@@ -182,18 +182,6 @@ export function dockerHost(o: HostOptions): Host & SablierHost & { makeOwnVolume
     sandboxPrefix: prefix,
     sandboxesDir: (o.env.SANDBOXES_DIR ?? '/opt/sandboxes').replace(/\/$/, ''),
     hostSandboxesDir: async () => (o.env.HOST_SANDBOXES_DIR ? hostPath(o.env.HOST_SANDBOXES_DIR) : mountSource((await own()).mounts, mount)),
-    sandboxPath(p, hostSandboxesDir, mustExist = false) {
-      // Part by part, never following a link: the first part that is not there ends the walk (nothing can point out of
-      // the folder through a name that does not exist)
-      let at = mount
-      for (const part of p.slice(hostSandboxesDir.length + 1).split('/')) {
-        at = path.join(at, part)
-        let stat: fs.Stats
-        try { stat = fs.lstatSync(at) } catch (err) { return (err as NodeJS.ErrnoException).code !== 'ENOENT' ? 'unreadable' : mustExist ? 'missing' : 'ok' }
-        if (stat.isSymbolicLink()) return 'symlink'
-      }
-      return 'ok'
-    },
     ownHosts: ownHosts(o.env),
     mountRoots: mountRootsOf(o.env.HOST_MOUNT_ROOTS),
     ownFolders: () => cached('own folders', async () => {

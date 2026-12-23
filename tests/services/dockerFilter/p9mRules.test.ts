@@ -18,7 +18,7 @@ import { EGRESS_IMAGE } from '../../../services/egress/image'
 import { GATEWAY_SERVICE } from '../../../services/egress/envoyFile'
 import { loadRuntime } from '../../../services/runtimeLoader'
 import { RESTIC_IMAGE as RESTIC_IMAGE_USED, restic } from '../../../services/backup/restic'
-import { helperCommand, emptyScript, DROP_DEVICES, RESTIC_COMMANDS, RESTIC_ENV_REFUSED, SYS_ADMIN_PROFILE } from '../../../services/helperCommands'
+import { baseStreamCommand, helperCommand, emptyScript, DROP_DEVICES, RESTIC_COMMANDS, RESTIC_ENV_REFUSED, SYS_ADMIN_PROFILE } from '../../../services/helperCommands'
 // @ts-expect-error a plain .mjs script
 import { packArgs } from '../../../scripts/clone-sandbox.mjs'
 
@@ -158,9 +158,12 @@ describe('p9m rules: what CI recorded passes', () => {
   it('every recorded container passes, and loses nothing that was set; one of a sandbox with its files as subpaths, not as binds', async () => {
     // Recorded with a root in Docker's folder, which is refused since (ownFolders.test.ts)
     const host = fakeHost({ mountRoots: ['/var/lib/docker', '/mnt/disk'] })
+    let older = 0
     for (const r of all.filter(x => x.kind === 'body' && x.path === '/containers/create')) {
       const recorded = restored(r.body!), now = withSubpathMounts(recorded), body = now ?? recorded
       if (now) expect(await refusal(checkCreate(recorded, host))).toMatch(/^(a path of the host instead of a subpath.*|not allowed): HostConfig\.Binds/)
+      // System folders in opt/sandboxes, as before 0.26
+      if (/\/\.Bases\/|\/system\/[a-z]+\/upper/.test(JSON.stringify(body))) { older++; expect(await refusal(checkCreate(body, host))).toMatch(/^bind: /); continue }
       const kept = await checkCreate(body, host)
       const hc = (body.HostConfig ?? {}) as Record<string, unknown>, keptHc = (kept.HostConfig ?? {}) as Record<string, unknown>
       for (const [key, sent] of Object.entries(hc)) {
@@ -180,13 +183,15 @@ describe('p9m rules: what CI recorded passes', () => {
       const keptNets = Object.keys((kept.NetworkingConfig as { EndpointsConfig?: object } | undefined)?.EndpointsConfig ?? {})
       expect(keptNets).toEqual(sentNets)
     }
+    expect(older).toBeGreaterThan(0)
   })
 
   it('every recorded volume, network and exec passes', async () => {
     const host = fakeHost()
     for (const r of all.filter(x => x.kind === 'body' && x.path !== '/containers/create')) {
       const body = restored(r.body!)
-      if (r.path === '/volumes/create') await checkVolumeCreate(body, host)
+      if (r.path === '/volumes/create' && JSON.stringify(body).includes('/.Bases/')) expect(await refusal(checkVolumeCreate(body, host))).toBe('overlay: DriverOpts.o')
+      else if (r.path === '/volumes/create') await checkVolumeCreate(body, host)
       else if (r.path === '/networks/create') {
         const ipam = body.IPAM as { Config?: { Subnet?: string; IPRange?: string }[] } | null
         for (const c of ipam?.Config ?? []) { c.Subnet = '10.213.0.16/28'; c.IPRange = '10.213.0.16/28' }
@@ -387,7 +392,7 @@ describe('p9m rules: a helper runs its own command and no other', () => {
 
   it('its own passes', async () => {
     for (const kind of ['disk-free', 'disk-usage', 'mount-options', 'subid', 'kata-version', 'sysbox-version', 'nudge', 'kvm-probe', 'export', 'export-sparse'] as const) await checkCreate(helper(kind, {}, runs(helperCommand(kind))), host)
-    await checkCreate(helper('system-base', { NetworkMode: 'none' }, runs(helperCommand('system-base', ['165536', '165536', 'etc']))), host)
+    await checkCreate(helper('system-base', { NetworkMode: 'none' }, runs(baseStreamCommand(165536, 165536, ['etc']))), host)
     await checkCreate(restic({ Entrypoint: ['sh'], Cmd: ['-ec', emptyScript('docker_data')] }), host)
   })
   it('another command, none, or an unknown kind is refused', async () => {
@@ -519,7 +524,7 @@ describe('p9m rules: a helper mounts the host folders of its kind', () => {
   const host = fakeHost()
   const COMMANDS: Record<string, Record<string, unknown>> = {
     ...Object.fromEntries((['disk-free', 'disk-usage', 'mount-options', 'subid', 'kata-version', 'sysbox-version', 'nudge', 'kvm-probe', 'export', 'export-sparse'] as const).map(k => [k, runs(helperCommand(k))])),
-    'system-base': runs(helperCommand('system-base', ['165536', '165536', 'etc'])), restic: { ...SNAPSHOTS, Image: RESTIC_IMAGE }, clone: CLONE_PACK,
+    'system-base': runs(baseStreamCommand(165536, 165536, ['etc'])), restic: { ...SNAPSHOTS, Image: RESTIC_IMAGE }, clone: CLONE_PACK,
   }
   const alone = (kind: string) => (kind === 'system-base' ? { NetworkMode: 'none' } : {})
   const mount = async (kind: string, Source: string, Target: string, ReadOnly: boolean, on = host) => {
@@ -529,13 +534,12 @@ describe('p9m rules: a helper mounts the host folders of its kind', () => {
     return asMount.split(':')[0]
   }
 
-  it('restic: its system folders\' uppers; a sandbox\'s folder is a subpath (subpaths.test.ts), no longer a bind', async () => {
+  it('restic: a sandbox\'s folder, and its system folders of before 0.26, are subpaths (subpaths.test.ts), no longer binds', async () => {
     expect(await mount('restic', OWN, '/data/_config', true)).toBe('bind')
     expect(await mount('restic', OWN, '/data/_config', false)).toBe('bind')
     expect(await mount('restic', OWN, '/data/sandbox_home', true)).toBe('bind')
-    for (const ro of [true, false]) expect(await mount('restic', `${OWN}/system/etc/upper`, '/data/system_etc', ro)).toBe('passed')
     for (const [p, at] of [
-      [`${OWN}/system/etc/upper`, '/data/system_usr'], [`${OWN}/system/etc/work`, '/data/system_etc'], [`${OWN}/system/etc`, '/data/system_etc'], [`${OWN}/inner/etc/upper`, '/data/system_etc'],
+      [`${OWN}/system/etc/upper`, '/data/system_etc'], [`${OWN}/system/etc/upper`, '/data/system_usr'], [`${OWN}/system/etc/work`, '/data/system_etc'], [`${OWN}/system/etc`, '/data/system_etc'], [`${OWN}/inner/etc/upper`, '/data/system_etc'],
       // An owner's folder, with every sandbox in it; the bases; the sandboxes folder
       [`${S}/admin`, '/data/_config'], [S, '/data/_config'], [`${S}/.Bases`, '/data/_config'], [BASE, '/data/_config'], [TMP, '/data/_config'], [`${OWN}/certs/client`, '/data/_config'],
     ]) expect(await mount('restic', p, at, true), p).toBe('bind')
@@ -545,16 +549,6 @@ describe('p9m rules: a helper mounts the host folders of its kind', () => {
     expect(await mount('restic', '/srv/backups', '/data/x', false)).toBe('bind')
     for (const p of ['/srv/backups/x', '/srv', '/mnt/disk', '/usr/bin/sysbox-runc', '/srv/p9m/backup/ssh']) expect(await mount('restic', p, '/repo', true), p).toBe('bind')
     expect(await mount('restic', '/srv/backups', '/repo', false, fakeHost({ backupFolder: null }))).toBe('bind')
-  })
-  it('disk-usage: the uppers, read-only', async () => {
-    const at = `/d/${SANDBOX}_system_etc`
-    expect(await mount('disk-usage', `${OWN}/system/etc/upper`, at, true)).toBe('passed')
-    expect(await mount('disk-usage', `${OWN}/system/etc/upper`, at, false)).toBe('bind')
-    for (const p of [OWN, `${OWN}/inner`, '/mnt/disk', '/srv/backups']) expect(await mount('disk-usage', p, at, true), p).toBe('bind')
-  })
-  it('system-base: only a base being made', async () => {
-    expect(await mount('system-base', TMP, '/out', false)).toBe('passed')
-    for (const p of [BASE, `${S}/.Bases`, `${S}/.Bases/.tmp-x`, `${TMP}/etc`, `${TMP}0`, OWN, `${OWN}/system/etc/upper`]) expect(await mount('system-base', p, '/out', false), p).toBe('bind')
   })
   it('mount-options: a HOST_MOUNT_ROOTS folder is a subpath too: no bind', async () => {
     for (const p of ['/mnt/disk/x', '/mnt/disk', '/etc', '/srv/backups', OWN]) for (const ro of [true, false]) expect(await mount('mount-options', p, '/m', ro), p).toBe('bind')
@@ -566,13 +560,7 @@ describe('p9m rules: a helper mounts the host folders of its kind', () => {
   })
   it('every other kind: none', async () => {
     const everywhere = [OWN, `${OWN}/inner`, `${OWN}/system/etc/upper`, TMP, '/mnt/disk/x', '/srv/backups', '/srv/p9m/backup/ssh', '/usr/bin/sysbox-runc', '/etc/subuid']
-    for (const kind of ['export', 'export-sparse', 'clone', 'disk-free', 'nudge', 'kvm-probe', 'probe']) for (const p of everywhere) expect(await mount(kind, p, '/data', true), `${kind} ${p}`).toBe('bind')
-  })
-  it('through a symlink: refused, for a helper too', async () => {
-    const swapped = fakeHost({ sandboxPath: () => 'symlink' })
-    for (const [kind, p, at] of [['restic', `${OWN}/system/etc/upper`, '/data/system_etc'], ['disk-usage', `${OWN}/system/etc/upper`, '/d/x'], ['system-base', TMP, '/out']]) {
-      expect(await mount(kind, p, at, true, swapped), kind).toBe('bind through a symlink')
-    }
+    for (const kind of ['export', 'export-sparse', 'clone', 'disk-free', 'disk-usage', 'nudge', 'kvm-probe', 'probe', 'system-base']) for (const p of everywhere) expect(await mount(kind, p, '/data', true), `${kind} ${p}`).toBe('bind')
   })
 })
 
@@ -614,7 +602,7 @@ describe('p9m rules: only the images Purgatorium runs', () => {
   it('a helper runs on its kind\'s image', async () => {
     for (const [body, Image] of [
       [helper('nudge', {}, { Cmd: ['true'] }), 'alpine'], [helper('disk-free', {}, runs(helperCommand('disk-free'))), 'ghcr.io/csakaszamok/alpine:3.22'],
-      [helper('system-base', { NetworkMode: 'none' }, runs(helperCommand('system-base', ['1', '1', 'etc']))), 'ghcr.io/evil/foxglove:1'], [helper('restic', {}, SNAPSHOTS), 'ghcr.io/csakaszamok/restic:latest'],
+      [helper('system-base', { NetworkMode: 'none' }, runs(baseStreamCommand(1, 1, ['etc']))), 'ghcr.io/evil/foxglove:1'], [helper('restic', {}, SNAPSHOTS), 'ghcr.io/csakaszamok/restic:latest'],
     ] as const) expect(await refusal(checkCreate({ ...body, Image }, fakeHost())), Image).toBe('image: Image')
   })
 })
@@ -730,82 +718,14 @@ describe('p9m rules: the other bodies', () => {
     await checkCreate(sandbox({ Binds: ['my-data:/data'], NetworkMode: 'my-net' }), named)
   })
 
-  describe('a sysbox-vm system folder: an overlay volume of exactly one shape', () => {
-    const labels = { 'com.docker.compose.project': SANDBOX }
-    const S = '/srv/p9m/opt/sandboxes'
-    const KEY = `sha256.${'a'.repeat(64)}.165536.165536`
-    const own = `${S}/admin/${SANDBOX}/system/etc`
-    const o = (lower = `${S}/.Bases/${KEY}/etc`, upper = `${own}/upper`, work = `${own}/work`) => `lowerdir=${lower},upperdir=${upper},workdir=${work}`
-    const vol = (opts: Record<string, unknown>, name = `${SANDBOX}_system_etc`) => checkVolumeCreate({ Name: name, Labels: labels, Driver: 'local', DriverOpts: opts }, host)
-    const ok = { type: 'overlay', device: 'overlay', o: o() }
-
-    it('passes: a base\'s folder under .Bases, upper and work in the sandbox\'s own folder', async () => {
-      expect((await vol(ok)).DriverOpts).toEqual(ok)
-      // Compose sends empty options for an ordinary volume
-      expect(await checkVolumeCreate({ Name: `${SANDBOX}_x`, Labels: labels, DriverOpts: {} }, host)).toEqual({ Name: `${SANDBOX}_x`, Labels: labels })
-    })
-
-    it('refuses any other option or type', async () => {
-      expect(await refusal(vol({ ...ok, extra: 'x' }))).toBe('overlay: DriverOpts')
-      expect(await refusal(vol({ type: 'none', device: '/', o: 'bind' }))).toBe('overlay: DriverOpts')
-      expect(await refusal(vol({ ...ok, device: '/dev/sda1' }))).toBe('overlay: DriverOpts')
-      expect(await refusal(vol({ ...ok, o: `${o()},index=off` }))).toBe('overlay: DriverOpts.o')
-      expect(await refusal(vol({ ...ok, o: o(`${S}/.Bases/${KEY}/e\\tc`) }))).toBe('overlay: DriverOpts.o')
-      expect(await refusal(vol({ ...ok, o: `lowerdir=${S}/.Bases/${KEY}/etc:/etc,upperdir=${own}/upper,workdir=${own}/work` }))).toBe('overlay: DriverOpts.o')
-      expect(await refusal(vol({ ...ok, o: `upperdir=${own}/upper,lowerdir=${S}/.Bases/${KEY}/etc,workdir=${own}/work` }))).toBe('overlay: DriverOpts.o')
-    })
-
-    it('refuses a lower folder that is not a base\'s', async () => {
-      expect(await refusal(vol({ ...ok, o: o('/etc') }))).toBe('overlay: DriverOpts.o')
-      expect(await refusal(vol({ ...ok, o: o(`${S}/admin/p9m-Y/system/etc/upper`) }))).toBe('overlay: DriverOpts.o')
-      expect(await refusal(vol({ ...ok, o: o(`${S}/.Bases/${KEY}`) }))).toBe('overlay: DriverOpts.o')
-      expect(await refusal(vol({ ...ok, o: o(`${S}/.Bases/${KEY}/etc/ssh`) }))).toBe('overlay: DriverOpts.o')
-      expect(await refusal(vol({ ...ok, o: o(`${S}/.Bases/latest/etc`) }))).toBe('overlay: DriverOpts.o')
-      expect(await refusal(vol({ ...ok, o: o(`${S}/.Bases/${KEY}/../x/etc`) }))).toBe('overlay: DriverOpts.o')
-      // Another folder than the upper's
-      expect(await refusal(vol({ ...ok, o: o(`${S}/.Bases/${KEY}/usr`) }))).toBe('overlay: DriverOpts.o')
-    })
-
-    it('refuses upper and work folders outside the sandbox\'s own folder', async () => {
-      expect(await refusal(vol({ ...ok, o: o(undefined, `${S}/admin/p9m-Y/system/etc/upper`) }))).toBe('overlay: DriverOpts.o')
-      expect(await refusal(vol({ ...ok, o: o(undefined, '/var/lib/x/upper') }))).toBe('overlay: DriverOpts.o')
-      expect(await refusal(vol({ ...ok, o: o(undefined, `${own}/upper`, `${S}/admin/p9m-Y/system/etc/work`) }))).toBe('overlay: DriverOpts.o')
-      expect(await refusal(vol({ ...ok, o: o(undefined, `${own}/work`, `${own}/upper`) }))).toBe('overlay: DriverOpts.o')
-      expect(await refusal(vol({ ...ok, o: o(undefined, `${S}/admin/${SANDBOX}/system/usr/upper`) }))).toBe('overlay: DriverOpts.o')
-      // Named for another folder, or another project's
-      expect(await refusal(vol(ok, `${SANDBOX}_system_usr`))).toBe('overlay: DriverOpts.o')
-      expect(await refusal(vol(ok, `${SANDBOX}_x`))).toBe('overlay: DriverOpts.o')
-    })
-
-    it('refuses a symlink on any of the three paths', async () => {
-      expect(await refusal(vol({ ...ok, o: o(`${S}/.Bases/${KEY}/link`) }))).toBe('overlay: DriverOpts.o')
-      const linked = fakeHost({ sandboxPath: p => (p.includes('/system/etc/work') ? 'symlink' : 'ok') })
-      expect(await refusal(checkVolumeCreate({ Name: `${SANDBOX}_system_etc`, Labels: labels, DriverOpts: ok }, linked))).toBe('overlay through a symlink: DriverOpts.o')
-      const unreadable = fakeHost({ sandboxPath: p => (p.includes('.Bases') ? 'unreadable' : 'ok') })
-      expect(await refusal(checkVolumeCreate({ Name: `${SANDBOX}_system_etc`, Labels: labels, DriverOpts: ok }, unreadable))).toBe('overlay: DriverOpts.o')
-    })
-
-    it('refuses a folder that is not there yet (it could be made a symlink before a mount)', async () => {
-      const missing = fakeHost({ sandboxPath: (p, _s, mustExist) => (mustExist && p.endsWith('/system/etc/upper') ? 'missing' : 'ok') })
-      expect(await refusal(checkVolumeCreate({ Name: `${SANDBOX}_system_etc`, Labels: labels, DriverOpts: ok }, missing))).toBe('overlay: DriverOpts.o')
-    })
-
-    it('checks its folders again at every container made on it', async () => {
-      const volume = async (name: string) => ({ labels: { 'com.docker.compose.project': SANDBOX }, options: name === `${SANDBOX}_system_etc` ? ok : null })
-      const mount = { Mounts: [{ Type: 'volume', Source: `${SANDBOX}_system_etc`, Target: '/etc', VolumeOptions: { NoCopy: true } }] }
-      await checkCreate(sandbox(mount), fakeHost({ volume }))
-      const swapped = fakeHost({ volume, sandboxPath: p => (p.endsWith('/system/etc/upper') ? 'symlink' : 'ok') })
-      expect(await refusal(checkCreate(sandbox(mount), swapped))).toBe('overlay through a symlink: HostConfig.Mounts[0].Source.o')
-      // Options other than this overlay's, on a volume Docker has
-      const odd = fakeHost({ volume: async () => ({ labels: { 'com.docker.compose.project': SANDBOX }, options: { type: 'none', device: '/', o: 'bind' } }) })
-      expect(await refusal(checkCreate(sandbox(mount), odd))).toBe('overlay: HostConfig.Mounts[0].Source')
-      expect(await refusal(checkCreate(sandbox({ Binds: [`${SANDBOX}_system_etc:/etc`] }), swapped))).toBe('overlay through a symlink: HostConfig.Binds[0].o')
-    })
-
-    it('refuses it when the host\'s path of opt/sandboxes is not known, or another project\'s', async () => {
-      expect(await refusal(checkVolumeCreate({ Name: `${SANDBOX}_system_etc`, Labels: labels, DriverOpts: ok }, fakeHost({ hostSandboxesDir: async () => null })))).toBe('overlay: DriverOpts')
-      expect(await refusal(checkVolumeCreate({ Name: 'x', Labels: { 'com.docker.compose.project': 'nextcloud' }, DriverOpts: ok }, host))).toBe('whose: Labels.com.docker.compose.project')
-    })
+  it('a system folder over a base in opt/sandboxes, as before 0.26: no more, new or there already', async () => {
+    const S = '/srv/p9m/opt/sandboxes', labels = { 'com.docker.compose.project': SANDBOX }, own = `${S}/admin/${SANDBOX}/system/etc`
+    const old = { type: 'overlay', device: 'overlay', o: `lowerdir=${S}/.Bases/sha256.${'a'.repeat(64)}.165536.165536/etc,upperdir=${own}/upper,workdir=${own}/work` }
+    expect(await refusal(checkVolumeCreate({ Name: `${SANDBOX}_system_etc`, Labels: labels, Driver: 'local', DriverOpts: old }, host))).toMatch(/^overlay/)
+    const there = fakeHost({ volume: async () => ({ labels, options: old }) })
+    expect(await refusal(checkCreate(sandbox({ Mounts: [{ Type: 'volume', Source: `${SANDBOX}_system_etc`, Target: '/etc', VolumeOptions: { NoCopy: true } }] }), there))).toMatch(/^overlay/)
+    // Compose sends empty options for an ordinary volume
+    expect(await checkVolumeCreate({ Name: `${SANDBOX}_x`, Labels: labels, DriverOpts: {} }, host)).toEqual({ Name: `${SANDBOX}_x`, Labels: labels })
   })
 
   it('a network: a sandbox\'s bridge, its addresses inside the pool', async () => {

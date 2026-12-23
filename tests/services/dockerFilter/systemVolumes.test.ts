@@ -8,9 +8,9 @@ import { BASE_USED_RULE, DATA_FOLDER_RULE, HOLDER_RULE, SYSTEM_RULE } from '../.
 import { baseVolume, overlayOf, systemVolume } from '../../../services/dockerFilter/volumeNames'
 import { CLONE_IMAGE } from '../../../services/dockerFilter/images'
 import {
-  baseCheckCommand, baseStreamCommand, BASE_STREAM_SCRIPT, BASE_UNPACK_SCRIPT, baseUnpackCommand, DROP_DEVICES, emptyScript, helperCommand, SYSTEM_FOLDERS_SCRIPT, systemFoldersCommand, type HelperCommand,
+  baseCheckCommand, baseStreamCommand, BASE_STREAM_SCRIPT, BASE_UNPACK_SCRIPT, baseUnpackCommand, DROP_DEVICES, emptyScript, helperCommand, SYSTEM_FOLDERS_SCRIPT, SYSTEM_MOVE_SCRIPT, systemFoldersCommand, systemMoveCommand, type HelperCommand,
 } from '../../../services/helperCommands'
-import { fakeHost, OWN_IMAGE, SANDBOX, SANDBOX_LABELS } from '../../helpers/filterHost'
+import { fakeHost, OWN_IMAGE, PROFILE, SANDBOX, SANDBOX_LABELS } from '../../helpers/filterHost'
 
 const HELPER = 'ghcr.io/csakaszamok/alpine:3.22'
 const PROJECT = 'com.docker.compose.project'
@@ -153,6 +153,16 @@ describe('who mounts them', () => {
     // One with options is another folder of the host
     expect(await run('base-unpack', { Mounts: [mount(BASE, '/b')] }, hostWith({ [BASE]: { options: { type: 'none', o: 'bind', device: '/' } } }))).toBe(NO)
   })
+  it('the move of an older sandbox: its own folder, only read, and its own volume; both, and nothing else', async () => {
+    const OLD = mount('p9m_sandboxes', '/from', { ro: true, sub: `admin/${SANDBOX}/system` }), S = mount(SYSTEM, '/s')
+    const go = async (...Mounts: unknown[]) => (await refusal(checkCreate({ Image: CLONE_IMAGE, Labels: { 'p9m.helper': 'system-move' }, Cmd: systemMoveCommand(['etc']).cmd, HostConfig: { NetworkMode: 'none', CapAdd: ['SYS_ADMIN'], SecurityOpt: [`seccomp=${PROFILE}`], Mounts } }, host)))
+    expect(await go(OLD, S)).toBe('passed')
+    for (const m of [[OLD], [S], [], [OLD, S, mount(`${SANDBOX}_docker_data`, '/x')], [OLD, mount('p9m-Y_system', '/s')], [OLD, mount(BASE, '/s')], [OLD, { ...S, ReadOnly: true }], [OLD, mount(SYSTEM, '/s', { sub: 'etc' })],
+      [{ ...OLD, ReadOnly: false }, S], [mount('p9m_sandboxes', '/from', { ro: true, sub: 'admin/p9m-Y/system' }), S],
+      ...[`admin/${SANDBOX}`, `admin/${SANDBOX}/system/etc`, `admin/${SANDBOX}/inner`, `admin/../admin/${SANDBOX}/system`, undefined].map(sub => [mount('p9m_sandboxes', '/from', { ro: true, sub }), S]),
+      [mount('p9m_sandboxes', '/from', { ro: true, sub: `admin/${SANDBOX}/system`, nocopy: false }), S], [{ Type: 'bind', Source: `/srv/p9m/opt/sandboxes/admin/${SANDBOX}/system`, Target: '/from', ReadOnly: true }, S],
+    ]) expect(await go(...m), JSON.stringify(m)).not.toBe('passed')
+  })
   it('a base that an overlay names is only read', async () => {
     const asked: string[] = []
     const used = hostWith({}, { overlayOn: async folder => { asked.push(folder); return true } })
@@ -220,7 +230,8 @@ describe('the holder', () => {
 
 // The scripts as they are, with their folders below a temporary one. As the user of the tests and a shift of 0: CI is not root
 describe.skipIf(process.platform !== 'linux')('the commands\' scripts', () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-system-'))
+  // A container's own folders are an overlay, where no whiteout can be made
+  const shm = '/dev/shm', tmp = fs.mkdtempSync(path.join(fs.existsSync(shm) ? shm : os.tmpdir(), 'p9m-system-'))
   afterAll(() => { spawnSync('chmod', ['-R', 'u+w', tmp]); fs.rmSync(tmp, { recursive: true, force: true }) })
   const [uid, gid] = [process.getuid!(), process.getgid!()].map(String)
   let n = 0
@@ -296,6 +307,64 @@ describe.skipIf(process.platform !== 'linux')('the commands\' scripts', () => {
     }
   })
   it('the stream fails when a folder of the image is missing', () => { expect(stream(image(), ['etc', 'opt']).status).not.toBe(0) })
+  describe('the move of an older sandbox\'s folders', () => {
+    const py = (code: string, ...args: string[]) => { const r = spawnSync('python3', ['-c', `import os,sys\n${code}`, ...args]); if (r.status) throw new Error(String(r.stderr)) }
+    /** Its folder `system`: a file with two attributes, one with a hard link, one with holes, a link out, an odd name */
+    function old(): string {
+      const from = dir(), etc = path.join(from, 'etc/upper')
+      for (const d of ['etc/upper/deep', 'etc/work', 'usr/upper']) fs.mkdirSync(path.join(from, d), { recursive: true })
+      fs.writeFileSync(path.join(etc, 'mine'), 'mine', { mode: 0o4711 }); fs.chmodSync(path.join(etc, 'mine'), 0o4711)
+      py('os.setxattr(sys.argv[1],"user.b",b"1\\n2=\\x00");os.setxattr(sys.argv[1],"user.a",b"2")', path.join(etc, 'mine'))
+      fs.linkSync(path.join(etc, 'mine'), path.join(etc, 'deep/also mine')); fs.symlinkSync('/etc/passwd', path.join(etc, 'out')); fs.writeFileSync(path.join(etc, 'deep/új\nsor'), '')
+      fs.closeSync(fs.openSync(path.join(etc, 'holes'), 'w')); fs.truncateSync(path.join(etc, 'holes'), 3_000_000); fs.chmodSync(etc, 0o711)
+      return from
+    }
+    const move = (from: string, s = dir(), change = (script: string) => script, dirs = ['etc', 'usr']) => {
+      const r = spawnSync('bash', ['-c', change(SYSTEM_MOVE_SCRIPT).replaceAll('/from', from).replace(/\/s(?=[/ )\n]|$)/g, s), 'bash', ...dirs])
+      return { s, status: r.status, err: String(r.stderr) }
+    }
+    const node = (p: string, ...what: string[]) => spawnSync('mknod', [p, ...what]).status === 0
+    const nodes = uid === '0' && node(path.join(tmp, 'probe'), 'c', '0', '0'), devices = nodes && node(path.join(tmp, 'disk'), 'b', '8', '0')
+    const at = (s: string, p: string) => fs.statSync(path.join(s, p))
+    it('all of it is there, compared, with an empty work folder; complete comes last', () => {
+      const from = old(), r = move(from)
+      expect(r).toMatchObject({ status: 0, err: '' })
+      expect(fs.readdirSync(r.s).sort()).toEqual(['complete', 'etc', 'usr']); expect(fs.readdirSync(path.join(r.s, 'etc')).sort()).toEqual(['upper', 'work'])
+      expect(at(r.s, 'etc/upper/mine').ino).toBe(at(r.s, 'etc/upper/deep/also mine').ino)
+      expect([at(r.s, 'etc/upper/mine').mode & 0o7777, at(r.s, 'etc/upper').mode & 0o777, at(r.s, 'etc/work').mode & 0o777]).toEqual([0o4711, 0o711, 0o700])
+      expect(fs.readlinkSync(path.join(r.s, 'etc/upper/out'))).toBe('/etc/passwd'); expect(at(r.s, 'etc/upper/holes')).toMatchObject({ size: 3_000_000, blocks: 0 })
+      expect(fs.existsSync(path.join(from, 'etc/upper/mine'))).toBe(true)
+      // What it left is never taken for the start of another
+      expect(move(from, r.s)).toMatchObject({ status: 1, err: 'the volume is not empty\n' })
+    })
+    it('a copy that differs in anything is none: no overlay folder, no complete', () => {
+      const spoiled: [string, string][] = [
+        ['mode', 'chmod 711 "$f/mine"'], ['content', 'printf mINE > "$f/mine"'], ['a file missing', 'rm "$f/out"'], ['one more', ': > "$f/more"'], ['a hard link', 'cp -a "$f/mine" "$f/x"; mv "$f/x" "$f/mine"'],
+        ['an attribute', 'python3 -c "import os,sys;os.removexattr(sys.argv[1],\'user.a\')" "$f/mine"'], ['its value', 'python3 -c "import os,sys;os.setxattr(sys.argv[1],\'user.a\',b\'3\')" "$f/mine"'],
+        ['where a link leads', 'ln -sfn /etc/shadow "$f/out"'], ...(nodes ? [['owner', 'chown 7 "$f/out" -h'], ['a whiteout', 'rm -f "$f/gone"']] as [string, string][] : []),
+      ]
+      for (const [what, how] of spoiled) {
+        const from = old()
+        if (nodes) spawnSync('mknod', [path.join(from, 'etc/upper/gone'), 'c', '0', '0'])
+        const r = move(from, dir(), s => s.replace('  before=', `  f="/s/.new/$d/upper"; if [ "$d" = etc ]; then ${how}; fi\n  before=`))
+        expect(r.status, what).toBe(1); expect(r.err, what).toBe('the copy of /etc is not the same\n'); expect(fs.readdirSync(r.s), what).toEqual(['.new'])
+      }
+    }, 60_000)
+    it('the order of the attributes, the times and a whiteout\'s other links are no difference', () => {
+      const from = old(), gone = path.join(from, 'etc/upper/gone')
+      if (nodes) { spawnSync('mknod', [gone, 'c', '0', '0']); fs.linkSync(gone, path.join(from, 'etc/work/one')) }
+      const r = move(from, dir(), s => s.replace('  before=', `  f="/s/.new/$d/upper/mine"; if [ "$d" = etc ]; then python3 -c "import os,sys;f=sys.argv[1];v=os.getxattr(f,'user.b');os.removexattr(f,'user.b');os.setxattr(f,'user.b',v);os.utime(f,(1,1))" "$f"; fi\n  before=`))
+      expect(r).toMatchObject({ status: 0, err: '' })
+    })
+    it('a reading or a writing that fails, a folder missing or behind a link, a device: none', () => {
+      expect(move(old(), dir(), s => s.replace('--acls upper | tar --extract', '--acls upper nothing | tar --extract')).status).not.toBe(0)
+      expect(move(old(), dir(), s => s.replace('--acls upper | perl', '--acls upper nothing | perl')).status).not.toBe(0)
+      expect(move(old(), dir(), s => s, ['etc', 'var'])).toMatchObject({ status: 1, err: '/var has no folder of changes\n' })
+      const from = old(); fs.renameSync(path.join(from, 'usr'), path.join(from, 'x')); fs.symlinkSync('x', path.join(from, 'usr'))
+      const r = move(from); expect(r.status).toBe(1); expect(fs.existsSync(path.join(r.s, 'complete'))).toBe(false)
+      if (devices) { const f = old(); spawnSync('mknod', [path.join(f, 'etc/upper/disk'), 'b', '8', '0']); expect(move(f)).toMatchObject({ status: 1, err: '/etc holds a device\n' }) }
+    })
+  })
   it('a sandbox\'s folders: upper and work; what is there stays as it is', () => {
     const s = dir()
     const make = () => sh(SYSTEM_FOLDERS_SCRIPT.replace('cd /s', `cd ${s}`), [uid, gid, 'etc', 'usr'])

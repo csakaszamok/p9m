@@ -4,7 +4,7 @@ import crypto from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { writeFileAtomic } from '../atomicWrite'
-import { ownMountSource, resolveHostSandboxesDir } from '../docker'
+import { ownMountSource } from '../docker'
 import { BACKUP_EXCLUDES, BACKUP_ID, BACKUP_TAG, DROP_DEVICES, REMOTE, REPOSITORY_FOLDER, RESTIC_WAIT, SNAPSHOT_ID, SSH_TARGET, SYS_ADMIN_PROFILE, VOLUME_SUFFIX, emptyScript } from '../helperCommands'
 import { sandboxDir, sandboxesDir } from '../sandboxPaths'
 import { usesSystemVolume } from '../composeFiles'
@@ -264,9 +264,8 @@ export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
 
   /**
    * How a volume is mounted at /data/<suffix>: by its name, or for an overlay its upper folder in the sandbox's own volume
-   * (one made before 0.26: in its directory)
    * (the sandbox's own changes, with the overlay's whiteouts, attributes and owners), never the whole folder over the
-   * shared base. Not from the volume's options: from where the sandbox's directory is.
+   * shared base. Of a sandbox made before 0.26 that could not be moved: the one in its directory, only to read. Not from the volume's options: from where the sandbox's directory is.
    */
   async function mountOf(sandbox: string, volume: string, suffix: string, overlay: boolean, readOnly: boolean): Promise<string[]> {
     if (!overlay) return ['-v', `${volume}:/data/${suffix}${readOnly ? ':ro' : ''}`]
@@ -275,8 +274,8 @@ export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
     if (!dir || !folder) throw new ResticError('other', `Not a system folder of ${sandbox}: ${volume}`)
     // Only the folder itself of the sandbox's volume, a subpath: its work folder is the kernel's
     if (usesSystemVolume(dir)) return ['--mount', `type=volume,src=${systemVolume(sandbox)},dst=/data/${suffix}${readOnly ? ',readonly' : ''},volume-nocopy,volume-subpath=${folder}/upper`]
-    const upper = `${await resolveHostSandboxesDir()}${dir.slice(sandboxesDir().length)}/${SYSTEM_FOLDER}/${folder}/upper`
-    return ['--mount', `type=bind,src=${upper},dst=/data/${suffix}${readOnly ? ',readonly' : ''}`]
+    if (!readOnly) throw new ResticError('other', `${sandbox} still has its system folders as before 0.26: its data cannot be loaded into it. Restart it, or see in the log of p9m-executor why it was not moved`)
+    return ['--mount', `type=volume,src=${sandboxesVolume(await stackOfFiles())},dst=/data/${suffix},readonly,volume-nocopy,volume-subpath=${dir.slice(sandboxesDir().length + 1)}/${SYSTEM_FOLDER}/${folder}/upper`]
   }
 
   /** What a backup has at this path: a folder comes with what is in it. */

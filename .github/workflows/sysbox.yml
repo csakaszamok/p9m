@@ -240,10 +240,10 @@ jobs:
 
       # It brings the stack up with 0.25.1's docker-compose.yml and released image, then with this checkout's, and puts
       # .env back at the end
-      - name: tests/subpath-upgrade.sh (from 0.25.1 with sandboxes of every state; Purgatorium killed inside two of them)
+      - name: tests/subpath-upgrade.sh (from 0.25.1 with sandboxes of every state; two with system folders of their own; Purgatorium killed inside three of them)
         if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'subpath-upgrade.sh'
-        timeout-minutes: 45
-        run: bash tests/subpath-upgrade.sh
+        timeout-minutes: 60
+        run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/subpath-upgrade.sh
 
       - name: tests/sleep-prune.sh (a sandbox cleans its inner Docker when it falls asleep, and keeps its data)
         if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'sleep-prune.sh'

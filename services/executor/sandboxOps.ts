@@ -68,7 +68,7 @@ import { assertFoldersThere } from './refusedStarts'
 import { noteFailedStart, startWasRefused } from '../mountRefusal'
 import { fileTurn, forgetMove, movingStopped, startedAgain } from './moveState'
 import { removeLeftHolders } from './holders'
-import { assertOwnHolder, cleanUnusedBases, ensureBase, hasSystemVolume, makeSystem, removeHolder, removeSystemVolume, systemDirsOf, SYSTEM_FOLDER, withSystemVolume, type Base } from './systemBase'
+import { assertOwnHolder, cleanUnusedBases, ensureBase, dropOldSystem, hasSystemVolume, makeSystem, noteHalfMade, removeHolder, removeSystemVolume, systemDirsOf, SYSTEM_FOLDER, withSystemVolume, type Base } from './systemBase'
 
 // The key files sshd in a sandbox makes (foxglove's sshd-prepare.sh), private and public
 const HOST_KEY_FILES = ['ed25519', 'ecdsa', 'rsa'].flatMap(t => [`ssh_host_${t}_key`, `ssh_host_${t}_key.pub`])
@@ -147,6 +147,7 @@ async function startThem(name: string, status: string): Promise<void> {
   // A SLEEP_PRUNE changed while it ran: its container is made anew from the file first (data in volumes)
   else { await keepLastPrune(name); await recreateIfSleepPruneChanged(name, composePath); await composeStart(composePath) }
   startedAgain(name)
+  void dropOldSystem(name)
   // The web opens its session from this (services/executorEvents.ts)
   announceStarted(name, dirOf(name))
 }
@@ -182,6 +183,7 @@ async function restartWithClaim(name: string, own: StartClaim | null): Promise<S
     throw err
   }
   startedAgain(name)
+  void dropOldSystem(name)
   markWoken(name)
   announceStarted(name, dirOf(name))
   return { result: 'running' }
@@ -258,8 +260,7 @@ export const sandboxOps = {
     // Both before anything is written: an unknown name must not leave a half-made sandbox dir behind
     const runtime = loadRuntime(resolvedRuntimeName)
     const template = loadTemplate(resolvedTemplateName)
-    // Where opt/sandboxes is on the host, for a sysbox-vm sandbox's overlays; docker-filter needs it for the volume the
-    // others mount their files from. /opt/sandboxes without HOST_SANDBOXES_DIR is resolveHostSandboxesDir's "cannot
+    // Where opt/sandboxes is on the host: docker-filter needs it for the volume that sandboxes mount their files from. /opt/sandboxes without HOST_SANDBOXES_DIR is resolveHostSandboxesDir's "cannot
     // tell": a sandbox mounted under a guess restarts for ever, so none is made
     const hostSandboxesDir = await resolveHostSandboxesDir()
     if (hostSandboxesDir === '/opt/sandboxes' && !process.env.HOST_SANDBOXES_DIR) {
@@ -438,6 +439,7 @@ export const sandboxOps = {
     const sshPrivateKey = String(runtimeLabels['p9m.ssh']) === 'true' ? createGeneratedKey(name) : undefined
 
     timer.lap('prepare')
+    if (system) noteHalfMade(name, false)
     await composeUp(`${dir}/docker-compose.yml`)
     timer.lap('compose up')
 

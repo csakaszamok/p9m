@@ -16,7 +16,7 @@ export const MODE_RULE = "a sandbox's own files are mounted read-only, and only 
 export const NOCOPY_RULE = "a sandbox's files are mounted with nocopy, or Docker would write the image's files among them"
 export const HOST_FOLDER_RULE = 'a host folder is mounted from the volume of its folder in HOST_MOUNT_ROOTS, by its path below it'
 
-export const BACKUP_RULE = "a backup mounts one sandbox's folder, whole and read-only, at /data/_config"
+export const BACKUP_RULE = "a backup mounts one sandbox's folder, whole and read-only, at /data/_config, and its older system folders beside it"
 
 export type MountPlace = { service: 'sandbox' | 'frps' | 'dns' | 'egress'; subpath: string; mode: 'ro' | 'rw' }
 /** One of HostConfig.Mounts, read already: no field but those p9mRules.ts lists */
@@ -49,11 +49,27 @@ export function subpathProblem(m: MountBody, o: { own: string; service: string; 
 /** <owner>/<name> and nothing else: an owner's folder has all their sandboxes in it, and .Bases are no sandbox */
 const SANDBOX_FOLDER = /^(?!\.{1,2}\/|\.Bases\/)[^/\\\x00-\x1f\x7f]+\/[\w-]+$/
 
-/** The rule a backup's mount of that volume breaks, or null. The first one: it reads one sandbox at a time */
-export function backupMountProblem(m: MountBody, o: { volume: string; first: boolean }): string | null {
+/** Below it: a system folder's changes, of a sandbox made before 0.26 that could not be moved yet */
+const OLD_UPPER = /^(.+)\/system\/([a-z]{1,16})\/upper$/
+const partOf = (m: MountBody): { own: string; target: string } | null => {
+  const subpath = isObj(m.VolumeOptions) && typeof m.VolumeOptions.Subpath === 'string' ? m.VolumeOptions.Subpath : ''
+  const [, own, dir] = OLD_UPPER.exec(subpath) ?? [, subpath, null]
+  return SANDBOX_FOLDER.test(own!) ? { own: own!, target: dir ? `/data/system_${dir}` : '/data/_config' } : null
+}
+
+export const OLD_SYSTEM_RULE = "a sandbox's older system folders are only read, whole, to be copied into its own volume"
+/** The sandbox whose folder `system` this is, mounted for its move into its volume; null: it is not that */
+export function oldSystemOf(m: MountBody, volume: string): string | null {
   const options = isObj(m.VolumeOptions) ? m.VolumeOptions : {}
-  const one = typeof options.Subpath === 'string' && SANDBOX_FOLDER.test(options.Subpath)
-  if (!o.first || !one || m.Type !== 'volume' || m.Source !== o.volume || m.Target !== '/data/_config' || m.ReadOnly !== true || !isEmpty(m.BindOptions) || !isEmpty(m.TmpfsOptions)) return BACKUP_RULE
+  const own = typeof options.Subpath === 'string' && options.Subpath.endsWith('/system') ? options.Subpath.slice(0, -'/system'.length) : ''
+  const good = SANDBOX_FOLDER.test(own) && m.Type === 'volume' && m.Source === volume && m.Target === '/from' && m.ReadOnly === true && options.NoCopy === true && isEmpty(m.BindOptions) && isEmpty(m.TmpfsOptions)
+  return good ? own.split('/')[1] : null
+}
+
+/** The rule a backup's mount of that volume breaks, or null. before: those it has already, for it reads one sandbox at a time */
+export function backupMountProblem(m: MountBody, o: { volume: string; before: MountBody[] }): string | null {
+  const options = isObj(m.VolumeOptions) ? m.VolumeOptions : {}, part = partOf(m)
+  if (!part || m.Target !== part.target || o.before.some(b => partOf(b)?.own !== part.own || b.Target === m.Target) || m.Type !== 'volume' || m.Source !== o.volume || m.ReadOnly !== true || !isEmpty(m.BindOptions) || !isEmpty(m.TmpfsOptions)) return BACKUP_RULE
   return options.NoCopy === true ? null : NOCOPY_RULE
 }
 

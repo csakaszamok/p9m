@@ -563,29 +563,22 @@ describe('backup', () => {
   describe('an overlay volume', () => {
     const OVERLAY = (args: string[]): Answer => args[0] === 'volume' && args[1] === 'inspect'
       ? { stdout: JSON.stringify(args.slice(2).map(Name => ({ Name, Options: Name.includes('_system_') ? { type: 'overlay', device: 'overlay', o: 'lowerdir=/elsewhere' } : null }))) } : undefined
-    const UPPER = '/srv/p9m/opt/sandboxes/a@b.c/p9m-shop/system/usr/upper'
+    const OLD = 'type=volume,src=p9m_sandboxes,dst=/data/system_usr,readonly,volume-nocopy,volume-subpath=a@b.c/p9m-shop/system/usr/upper'
 
     it('is backed up as its upper folder, from where the sandbox\'s directory is (not its options), read-only', async () => {
       const f = fake(args => OVERLAY(args) ?? backedUp(args))
       await restic(cfg(), f.exec).backup(backupOf({ volumes: ['p9m-shop_system_usr', 'p9m-shop_sandbox_srv'] }))
       const { args } = runOf(f.calls, 'backup')
       expect(values(args, '-v').filter(v => v.includes(':/data/'))).toEqual(['p9m-shop_sandbox_srv:/data/sandbox_srv:ro'])
-      expect(values(args, '--mount')).toEqual([`type=bind,src=${UPPER},dst=/data/system_usr,readonly`, CONFIG])
+      expect(values(args, '--mount')).toEqual([OLD, CONFIG])
       // Its whiteouts are devices and its opaque folders trusted.* attributes: SYS_ADMIN reads them
       expect(values(args, '--cap-add')).toEqual(['SYS_ADMIN'])
     })
 
-    it('is restored into its upper folder: emptied, loaded with its attributes, devices other than whiteouts dropped', async () => {
+    it('a sandbox that still has them as before 0.26 is not restored into: said, and nothing is emptied', async () => {
       const f = fake(args => OVERLAY(args) ?? (isRestic(args, 'ls') ? { stdout: node('/data/system_usr') } : undefined))
-      await restic(cfg(), f.exec).restoreVolume({ snapshot: ID, suffix: 'system_usr', volume: 'p9m-shop_system_usr' })
-      const runs = f.calls.filter(c => c.args[0] === 'run' && !isRestic(c.args, 'ls'))
-      expect(runs).toHaveLength(3)
-      for (const { args } of runs) {
-        expect(values(args, '--mount').filter(m => m.includes('/data/'))).toEqual([`type=bind,src=${UPPER},dst=/data/system_usr`])
-        expect(values(args, '-v').filter(v => v.includes('/data/'))).toEqual([])
-      }
-      expect(command(runs[1].args).slice(0, 3)).toEqual(['restore', ID, '--target'])
-      expect(values(runs[1].args, '--cap-add')).toEqual(['SYS_ADMIN'])
+      expect((await caught(restic(cfg(), f.exec).restoreVolume({ snapshot: ID, suffix: 'system_usr', volume: 'p9m-shop_system_usr' }))).message).toMatch(/still has its system folders as before 0\.26/)
+      expect(f.calls.filter(c => c.args[0] === 'run' && !isRestic(c.args, 'ls'))).toEqual([])
     })
 
     it("of a sandbox made since 0.26: the upper folder in the sandbox's own volume, by its subpath, for both", async () => {
@@ -600,6 +593,7 @@ describe('backup', () => {
         await r.restoreVolume({ snapshot: ID, suffix: 'system_usr', volume: 'p9m-shop_system_usr' })
         const runs = f.calls.filter(c => c.args[0] === 'run' && !isRestic(c.args, 'ls'))
         expect(runs).toHaveLength(3)
+        expect(command(runs[1].args).slice(0, 3)).toEqual(['restore', ID, '--target']); expect(values(runs[1].args, '--cap-add')).toEqual(['SYS_ADMIN'])
         for (const { args } of runs) expect(values(args, '--mount').filter(m => m.includes('/data/'))).toEqual([`${own},volume-nocopy,volume-subpath=usr/upper`])
       } finally { fs.rmSync(file) }
     })

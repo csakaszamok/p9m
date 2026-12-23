@@ -28,7 +28,7 @@ import { noRoundBeside } from './otherInstall'
 import { ownFolders } from './ownFolders'
 import { noFolders, startRefused } from './refusedStarts'
 import { removeLeftHolders } from './holders'
-import { cleanUnusedBases, ensureHolders } from './systemBase'
+import { cleanHalfMade, cleanUnusedBases, dropOldSystems, ensureHolders } from './systemBase'
 
 /** The migrations, in this order: each one's failure is logged, and the next goes on. Then the version is recorded, and
  * what Docker had refused to start is started */
@@ -131,7 +131,7 @@ export function startExecutorBackground(o: { egressReady: Promise<unknown> }): v
     }
     // Bases of sysbox-vm system folders that no sandbox uses since an earlier Purgatorium (each removal cleans up too)
     // A holder left behind keeps its base, so those go first. Then those in use are made where they are missing
-    void removeLeftHolders().then(() => cleanUnusedBases()).catch(err => console.error('[base] clean-up failed:', err instanceof Error ? err.message : err)).then(() => ensureHolders())
+    void cleanHalfMade().then(() => removeLeftHolders()).then(() => cleanUnusedBases()).catch(err => console.error('[base] clean-up failed:', err instanceof Error ? err.message : err)).then(() => ensureHolders()).then(() => dropOldSystems())
     // recoverBackups has let go of what an earlier Purgatorium held before it migrates
     await recoverBackups(() => o.egressReady.then(() => migrate(startBackupScheduler))).catch(err => console.error('[backup] recovery failed:', err))
     startBackupScheduler()

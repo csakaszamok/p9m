@@ -3,9 +3,10 @@ import yaml from 'js-yaml'
 import { bindOf, fileMount, fileOf, hostPathsIn, withFilesVolume } from './composeFiles'
 import { BASES_DIR } from './dockerFilter/p9mRules'
 import { SANDBOX_SUBPATHS } from './dockerFilter/subpaths'
-import { hostRootVolume } from './dockerFilter/volumeNames'
+import { hostRootVolume, overlayOf } from './dockerFilter/volumeNames'
 import { GATEWAY_SERVICE, hasGateway, withoutGateway, type ComposeDoc } from './egress/compose'
 import { EGRESS_IMAGE } from './egress/image'
+import { withSystemVolume } from './executor/systemBase'
 import { guestRootOf, hostMountOf, mountForms, withMounts } from './hostMounts'
 import { movedImage } from './imageMigration'
 
@@ -26,8 +27,9 @@ export interface Form {
   roots: string[]
   /** The runtimes' images this host runs: one that is newer goes into the same write */
   images: Record<string, string>
-  /** Where opt/sandboxes is on the host, for the overlays of sysbox-vm; null: not known, they are left alone */
-  hostSandboxes: string | null
+  /** Where a sysbox-vm sandbox's changes are moved to, once that is made (executor/systemBase.ts). 'whole': its folders are plain
+   * volumes, put back from an archive. Without it a file with older ones still has to be moved */
+  system?: { system_base: string; system_dir: string } | 'whole'
   /** docker-filter refuses what it does not know; with its rules off such a mount stays as it is */
   enforce: boolean
   /** The firewall is off: no gateway is made again */
@@ -80,11 +82,13 @@ export function withSubpaths(text: string, o: Form): string | null {
     })
   }
   if (files) withFilesVolume(doc, o.stack)
-  if (o.hostSandboxes) for (const v of Object.values(isObj(doc.volumes) ? doc.volumes : {})) {
-    if (!isObj(v) || !isObj(v.driver_opts) || v.driver_opts.type !== 'overlay' || typeof v.driver_opts.o !== 'string') continue
-    v.driver_opts.o = overlayHere(v.driver_opts.o, o.own, o.hostSandboxes)
+  const old = oldIn(doc), volumes = doc.volumes as Obj
+  if (o.system) for (const dir of old) {
+    if (o.system === 'whole') volumes[`system_${dir}`] = null
+    else (volumes[`system_${dir}`] as { driver_opts: Obj }).driver_opts.o = overlayOf(o.system.system_base, o.system.system_dir, dir).replace(/\$/g, '$$$$') // compose reads $$ as $
   }
-  if (!o.always && JSON.stringify(doc) === before) return null
+  if (old.length && o.system && o.system !== 'whole') withSystemVolume(doc, o.stack)
+  if (!o.always && !old.length && JSON.stringify(doc) === before) return null
 
   // In the same write, so that it restarts once: docker-filter makes a gateway on this release's image only
   if (hasGateway(doc)) {
@@ -95,16 +99,20 @@ export function withSubpaths(text: string, o: Form): string | null {
   return movedImage(next, o.images) ?? next
 }
 
-/** An overlay's options with its base and its own folders where they are now */
-function overlayHere(options: string, own: string, hostSandboxes: string): string {
-  const name = path.posix.basename(own), here = hostSandboxes.replace(/\$/g, '$$$$') // compose reads $$ as $
-  return options.split(',').map(option => {
-    const [key, value = ''] = [option.slice(0, option.indexOf('=')), option.slice(option.indexOf('=') + 1)]
-    const from = (mark: string, to: string) => { const at = value.lastIndexOf(mark); return at < 0 ? option : `${key}=${to}/${value.slice(at + mark.length)}` }
-    if (key === 'lowerdir') return from(`/${BASES_DIR}/`, `${here}/${BASES_DIR}`)
-    return key === 'upperdir' || key === 'workdir' ? from(`/${name}/system/`, `${here}/${own}/system`) : option
-  }).join(',')
+/** One laid over a base below opt/sandboxes, as before 0.26 */
+const isOldOverlay = (v: unknown): v is Obj => isObj(v) && isObj(v.driver_opts) && v.driver_opts.type === 'overlay' && String(v.driver_opts.o).includes(`/${BASES_DIR}/`)
+
+/** The system folders of a sysbox-vm sandbox that its file still has in its own directory: etc, usr, … */
+export function oldOverlays(text: string): string[] {
+  if (!text.includes(`/${BASES_DIR}/`)) return []
+  let doc: unknown
+  try { doc = yaml.load(text) } catch { return [] }
+  return oldIn(isObj(doc) ? doc : {})
 }
+const oldIn = (doc: Obj): string[] => Object.entries(isObj(doc.volumes) ? doc.volumes : {}).flatMap(([key, v]) => {
+  const dir = /^system_([a-z]{1,16})$/.exec(key)?.[1]
+  return dir && isOldOverlay(v) ? [dir] : []
+})
 
 /** A container as far as this looks at it */
 export interface MadeContainer { service: string; mounts?: { Type?: string; Name?: string; Destination: string }[] }

@@ -2,18 +2,18 @@ import fs from 'fs'
 import path from 'path'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
-import { sandboxesDir, sandboxDir, listSandboxDirs } from '../sandboxPaths'
+import { sandboxesDir, sandboxDir, forgetSandboxDir, listSandboxDirs } from '../sandboxPaths'
 import { HELPER_IMAGE } from '../helperImage'
-import { baseCheckCommand, baseStreamCommand, baseUnpackCommand, helperCommand, systemFoldersCommand } from '../helperCommands'
+import { baseCheckCommand, baseStreamCommand, baseUnpackCommand, helperCommand, SYS_ADMIN_PROFILE, systemFoldersCommand, systemMoveCommand } from '../helperCommands'
 import { CLONE_IMAGE } from '../dockerFilter/images'
-import { BASES_DIR, BASE_TMP } from '../dockerFilter/p9mRules'
+import { BASES_DIR } from '../dockerFilter/p9mRules'
 import { HOLDER, HOLDS, holderName } from '../dockerFilter/systemVolumes'
-import { BASE_KEY, BASE_LABEL, baseVolume, overlayOf, SYSTEM_LABEL, systemVolume } from '../dockerFilter/volumeNames'
+import { BASE_KEY, BASE_LABEL, baseVolume, overlayOf, sandboxesVolume, SYSTEM_LABEL, systemVolume } from '../dockerFilter/volumeNames'
 import { usesSystemVolume } from '../composeFiles'
 import { executorFile } from '../dataPaths'
 import { selfContainerId } from '../selfContainer'
 import { isRemoving } from '../removing'
-import { writeFileAtomic } from '../atomicWrite'
+import { writeFileAtomic, writeFileDurable } from '../atomicWrite'
 import { writeSandboxFileAtomic } from '../sandboxFs'
 import { isCreating } from './busy'
 import { ownStack, stackOfFiles } from './ownFolders'
@@ -33,15 +33,15 @@ import { ownStack, stackOfFiles } from './ownFolders'
  * the kernel (it writes as the container's root, that is the range's first id).
  *
  * A sandbox made before 0.26 has its upper folders in its own directory and its base under opt/sandboxes/.Bases, until
- * it is moved: its compose file has no volume with SYSTEM_LABEL.
+ * it is moved (subpathMigration.ts, with `The move` below): its compose file has no volume with SYSTEM_LABEL.
  */
 
 const execFileAsync = promisify(execFile)
 
 /** `docker <args>`, and one `docker <from>` into another; tests replace it. */
-export type Docker = ((args: string[]) => Promise<{ stdout: string }>) & { pipe?: (from: string[], to: string[]) => Promise<void> }
+export type Docker = ((args: string[], ms?: number) => Promise<{ stdout: string }>) & { pipe?: (from: string[], to: string[]) => Promise<void> }
 const LONGEST_MS = 15 * 60_000
-const docker: Docker = args => execFileAsync('docker', args, { maxBuffer: 16 * 1024 * 1024, timeout: LONGEST_MS })
+const docker: Docker = (args, ms = LONGEST_MS) => execFileAsync('docker', args, { maxBuffer: 16 * 1024 * 1024, timeout: ms })
 docker.pipe = (from, to) => pipeDocker(from, to)
 
 const messageOf = (err: unknown): string => err instanceof Error ? err.message : String(err)
@@ -108,7 +108,8 @@ export function shiftOfKey(key: string): Shift | null {
   return { uid: Number(uid), gid: Number(gid) }
 }
 
-/** The bases of sandboxes made before 0.26 */
+/** The bases of sandboxes made before 0.26, and one that was being made then */
+const BASE_TMP = /^\.tmp-[0-9a-f]{12}$/
 export const basesDir = () => `${sandboxesDir()}/${BASES_DIR}`
 
 let shiftRead: Promise<Shift> | undefined
@@ -330,6 +331,16 @@ async function holds(name: string, volumes: string[], run: Docker): Promise<void
 /** A sandbox's pin to its base */
 const writePin = (dir: string, base: Pick<Base, 'ref' | 'key'>): void => writeFileAtomic(`${dir}/${BASE_FILE}`, `${base.ref}\n${base.key}\n`)
 
+/** A sandbox's own volume, empty, and its holder: where the two volumes are */
+async function ownVolumes(name: string, stack: string, base: Base, run: Docker): Promise<{ system_base: string; system_dir: string }> {
+  const volume = systemVolume(name)
+  await run(['volume', 'create', '--label', `com.docker.compose.project=${name}`, '--label', 'com.docker.compose.volume=system', '--label', `${SYSTEM_LABEL}=${stack}`, volume])
+  const made = await ownVolume(volume, SYSTEM_LABEL, stack, run)
+  if (!made) throw new Error(`The volume ${volume} is gone right after it was made`)
+  await holds(name, [volume, baseVolume(stack, base.key)], run)
+  return { system_base: base.mountpoint, system_dir: made.Mountpoint }
+}
+
 /**
  * A new sandbox's own volume with its empty upper and work folders, its holder and its pin. Its overlays are made by
  * compose, from what this returns: the values of ${system_base} and ${system_dir}. Nothing of it is left when it fails.
@@ -340,13 +351,11 @@ export function makeSystem(name: string, dir: string, dirs: string[], base: Base
     // `docker volume create` would give it back as it is, with what an earlier sandbox's user kept in it
     if ((await volumesNamed([volume], run)).has(volume)) throw new Error(`The volume ${volume} of an earlier sandbox of this name is still there. An admin removes it: docker rm -f ${holderName(name)}; docker volume rm ${volume}`)
     try {
-      await run(['volume', 'create', '--label', `com.docker.compose.project=${name}`, '--label', 'com.docker.compose.volume=system', '--label', `${SYSTEM_LABEL}=${stack}`, volume])
-      const made = await ownVolume(volume, SYSTEM_LABEL, stack, run)
-      if (!made) throw new Error(`The volume ${volume} is gone right after it was made`)
-      await holds(name, [volume, baseVolume(stack, base.key)], run)
+      noteHalfMade(name, true)
+      const made = await ownVolumes(name, stack, base, run)
       await run(['run', '--rm', '--label', 'p9m.helper=system-folders', '--network', 'none', '--mount', `type=volume,src=${volume},dst=/s,volume-nocopy`, HELPER_IMAGE, ...systemFoldersCommand(base.shift.uid, base.shift.gid, dirs).cmd])
       writePin(dir, base)
-      return { system_base: base.mountpoint, system_dir: made.Mountpoint }
+      return made
     } catch (err) {
       await dropHolder(name, run).then(() => dropSystemVolume(name, run)).catch(e => console.error(`[base] ${name}: what was made of its system folders stays:`, messageOf(e)))
       throw err
@@ -369,6 +378,36 @@ async function systemVolumesOf(name: string, run: Docker): Promise<string[]> {
 }
 async function dropSystemVolume(name: string, run: Docker): Promise<void> {
   for (const volume of await systemVolumesOf(name, run)) await run(['volume', 'rm', volume])
+  noteHalfMade(name, false)
+}
+
+// ---- A create cut short: its volume would keep the name from everybody, and nothing else tells that it was never used
+
+const halfMadeFile = () => executorFile('creating.json')
+function halfMade(): string[] {
+  try { return JSON.parse(fs.readFileSync(halfMadeFile(), 'utf8')) as string[] } catch { return [] }
+}
+/** On the disk before the volume is there, and off it before a container could write in it */
+export function noteHalfMade(name: string, on: boolean): void {
+  const names = halfMade()
+  if (names.includes(name) === on) return
+  const now = on ? [...names, name] : names.filter(n => n !== name)
+  if (now.length) writeFileDurable(halfMadeFile(), JSON.stringify(now)); else fs.rmSync(halfMadeFile(), { force: true })
+}
+
+/** At the executor's start: what is left of creates that never came to a container, with their folder */
+export async function cleanHalfMade(run: Docker = docker): Promise<void> {
+  for (const name of halfMade()) {
+    if (isCreating(name)) continue
+    try {
+      const dir = sandboxDir(name), containers = (await run(['ps', '-aq', '--filter', `label=com.docker.compose.project=${name}`])).stdout.trim()
+      // With its file and no container it is a sandbox in deep sleep: started or deleted as any
+      if (containers || (dir && fs.existsSync(`${dir}/docker-compose.yml`))) { noteHalfMade(name, false); continue }
+      await removeSystemVolume(name, run)
+      if (dir) { fs.rmSync(dir, { recursive: true, force: true }); forgetSandboxDir(name) }
+      console.warn(`[base] ${name}: its create was cut short before it had a container: what was made of it is removed, the name is free again`)
+    } catch (err) { console.error(`[base] what is left of the create of ${name} stays:`, messageOf(err)) }
+  }
 }
 
 /** At a delete, first of all: it would keep the volume. */
@@ -462,19 +501,20 @@ function cleanOldBases(now: number, used: Set<string>): string[] {
       removed.push(name)
     } catch (err) { console.error(`[base] cannot remove ${name}:`, err instanceof Error ? err.message : err) }
   }
+  try { fs.rmdirSync(bases) } catch { /* not empty yet */ }
   return removed
 }
 
 /** The sandbox's overlay volumes (Docker's local driver with type=overlay), by name → its upper folder's suffix. */
-export async function overlayVolumes(project: string, run: Docker = docker): Promise<Map<string, { dir: string }>> {
+export async function overlayVolumes(project: string, run: Docker = docker): Promise<Map<string, { dir: string; options: string }>> {
   const { stdout } = await run(['volume', 'ls', '-q', '--filter', `label=com.docker.compose.project=${project}`])
   const names = stdout.split('\n').map(l => l.trim()).filter(Boolean)
-  const out = new Map<string, { dir: string }>()
+  const out = new Map<string, { dir: string; options: string }>()
   if (!names.length) return out
   const { stdout: json } = await run(['volume', 'inspect', ...names])
   for (const v of JSON.parse(json) as { Name: string; Options?: Record<string, string> | null }[]) {
     const dir = /^system_([a-z]{1,16})$/.exec(v.Name.slice(project.length + 1))?.[1]
-    if (v.Options?.type === 'overlay' && dir && v.Name.startsWith(`${project}_`)) out.set(v.Name, { dir })
+    if (v.Options?.type === 'overlay' && dir && v.Name.startsWith(`${project}_`)) out.set(v.Name, { dir, options: v.Options.o ?? '' })
   }
   return out
 }
@@ -482,12 +522,80 @@ export async function overlayVolumes(project: string, run: Docker = docker): Pro
 /** Whether a volume's options say overlay (`docker volume inspect`'s Options). */
 export const isOverlay = (options: Record<string, string> | null | undefined): boolean => options?.type === 'overlay'
 
-/** Before 0.26: the host path of a sandbox's upper folder of `dir`, from the host's path of opt/sandboxes. */
-export function upperOf(name: string, dir: string, hostSandboxes: string): string {
-  const own = sandboxDir(name)
-  if (!own || !/^[a-z]{1,16}$/.test(dir)) throw new Error(`No upper folder ${dir} of ${name}`)
-  return `${hostSandboxes}${own.slice(sandboxesDir().length)}/${SYSTEM_FOLDER}/${dir}/upper`
+// ---- The move of a sandbox made before 0.26 (subpathMigration.ts)
+
+/** Several GB, many small files among them, on a slow disk */
+const COPY_MS = 6 * 60 * 60_000
+const MOVES = 'p9m.helper=system-move'
+
+/** Whether these overlays of its file are plain volumes: put back by hand from an archive, which holds the whole folders */
+export async function putBackWhole(name: string, dirs: string[], run: Docker = docker): Promise<boolean> {
+  const there = [...(await volumesNamed(dirs.map(d => `${systemVolume(name)}_${d}`), run)).values()]
+  return there.length > 0 && !there.some(v => isOverlay(v.Options))
 }
+
+/** The base its pin names, as a volume: the same content, made from the same image */
+export async function baseOfPin(dir: string, dirs: string[], run: Docker = docker): Promise<Base> {
+  const pin = pinOf(textIfAny(`${dir}/${BASE_FILE}`))
+  if (!pin) throw new Error(`its file ${BASE_FILE}, which names the image of its system folders, is gone or cannot be read`)
+  for (const d of dirs) if (!fs.existsSync(`${dir}/${SYSTEM_FOLDER}/${d}/upper`)) throw new Error(`its folder ${SYSTEM_FOLDER}/${d}/upper, with the changes in its /${d}, is missing`)
+  const base = await ensureBase(pin.ref, dirs, run).catch(err => { throw new Error(`the image of its system folders, ${pin.ref}, cannot be had: ${lastWords(err)}`) })
+  if (base.key !== pin.key) throw new Error(`its system folders were made on ${pin.key}, and ${pin.ref} gives ${base.key} here`)
+  return base
+}
+
+/** Of a command that failed, not the command, which may hold a whole script */
+const lastWords = (err: unknown): string => (err as { stderr?: string }).stderr?.trim().split('\n').pop() || messageOf(err).split('\n')[0]
+
+/** Bytes on the disk of its older system folders */
+export async function oldSystemBytes(dir: string): Promise<number> {
+  // One that could not be read in part still says the rest
+  const { stdout } = await execFileAsync('du', ['-sk', `${dir}/${SYSTEM_FOLDER}`], { timeout: LONGEST_MS }).catch((err: { stdout?: string }) => ({ stdout: err.stdout ?? '' }))
+  return (Number(/^\d+/.exec(stdout)?.[0]) || 0) * 1024
+}
+
+/** Its own volume, always anew: what an earlier try copied may be older than what the sandbox wrote since */
+export const beginMove = (name: string, base: Base, run: Docker = docker): Promise<{ system_base: string; system_dir: string }> => inTurn(name, async () => {
+  await dropMoved(name, run)
+  // While the sandbox still runs
+  await run(['image', 'inspect', '--format', '{{.Id}}', CLONE_IMAGE]).catch(() => run(['pull', '--quiet', CLONE_IMAGE]))
+  return ownVolumes(name, await stackOfFiles(), base, run)
+})
+
+/** The copy itself, compared (SYSTEM_MOVE_SCRIPT), of a sandbox that stands still. own: <owner>/<name> */
+export async function copyOldSystem(name: string, own: string, dirs: string[], run: Docker = docker): Promise<void> {
+  try {
+    // No --init: tini needs a call that the profile refuses
+    await run(['run', '--rm', '--label', MOVES, '--network', 'none', '--cap-add', 'SYS_ADMIN', '--security-opt', `seccomp=${SYS_ADMIN_PROFILE}`,
+      '--mount', `type=volume,src=${sandboxesVolume(await stackOfFiles())},dst=/from,readonly,volume-nocopy,volume-subpath=${own}/${SYSTEM_FOLDER}`,
+      '--mount', `type=volume,src=${systemVolume(name)},dst=/s,volume-nocopy`, CLONE_IMAGE, ...systemMoveCommand(dirs).cmd], COPY_MS)
+  } catch (err) { throw new Error(`its system folders could not be copied: ${lastWords(err)}`) }
+}
+
+async function dropMoved(name: string, run: Docker): Promise<void> {
+  // The copy of a Purgatorium that was stopped goes on without it
+  const copying = (await run(['ps', '-aq', '--filter', `label=${MOVES}`, '--filter', `volume=${systemVolume(name)}`])).stdout.split('\n').map(l => l.trim()).filter(Boolean)
+  if (copying.length) await run(['rm', '-f', ...copying])
+  await dropHolder(name, run); await dropSystemVolume(name, run)
+}
+/** Only while its file still names the older folders */
+export const undoMove = (name: string, run: Docker = docker): Promise<void> => inTurn(name, () => dropMoved(name, run))
+
+/** The older folders go once the sandbox has started on the volumes; one that sleeps keeps them till then. Never throws */
+export async function dropOldSystem(name: string, run: Docker = docker): Promise<void> {
+  const dir = sandboxDir(name)
+  if (!dir || !usesSystemVolume(dir) || !fs.existsSync(`${dir}/${SYSTEM_FOLDER}`)) return
+  try {
+    const runs = (await run(['ps', '-q', '--filter', `label=com.docker.compose.project=${name}`, '--filter', 'label=com.docker.compose.service=sandbox'])).stdout.trim()
+    const overlays = [...(await overlayVolumes(name, run)).values()]
+    // The file is new, but its containers may be the old ones still: then their overlays name the older folders
+    if (!runs || !overlays.length || overlays.some(o => o.options.includes(`/${BASES_DIR}/`))) return
+    await fs.promises.rm(`${dir}/${SYSTEM_FOLDER}`, { recursive: true, force: true })
+    console.log(`[base] ${name} runs on its volume: its older system folders are removed`)
+  } catch (err) { console.error(`[base] ${name}: its older system folders stay for now:`, messageOf(err)) }
+}
+/** At the executor's start: of those Sablier woke since, or whose removal was cut short */
+export async function dropOldSystems(): Promise<void> { for (const { name } of listSandboxDirs()) await dropOldSystem(name) }
 
 /**
  * A sandbox whose containers are down, given the base a backup of it names (restore as a new sandbox, restore on another
