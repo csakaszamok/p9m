@@ -683,6 +683,35 @@ if [ -f .env ]; then
       warn "$f has $old, from before 0.26: Purgatorium 0.26.0 or later makes no new sandbox with this runtime (those there run on)" "$how"
     done
   done < <({ echo runtimes; sed -n 's|^[^#]*[^A-Za-z0-9_./~-]\([A-Za-z0-9_./~-]*\):/app/runtimes.*|\1|p' docker-compose*.yml 2>/dev/null; } | sed 's|^[.]/||; s|/$||' | sort -u)
+  # A host folder behind a link that leads out of its folder in HOST_MOUNT_ROOTS: Docker followed it until 0.26, which
+  # mounts it by its way below that folder. Docker takes no absolute link there either, wherever it leads
+  IFS=, read -ra mount_roots <<< "$(env_bare HOST_MOUNT_ROOTS)"
+  for f in opt/sandboxes/*/*/docker-compose.yml; do
+    name=${f%/docker-compose.yml}; name=${name##*/}
+    while IFS= read -r folder; do
+      root=''
+      for r in "${mount_roots[@]}"; do
+        r=${r#"${r%%[![:space:]]*}"}; r=${r%"${r##*[![:space:]]}"}; r=${r%/}
+        case "$folder/" in "$r"/*) [ "${#r}" -le "${#root}" ] || root=$r ;; esac
+      done
+      [ -n "$root" ] || continue
+      todo=${folder#"$root"}; todo=${todo#/}; at=''; links=0; leaves=false
+      while [ -n "$todo" ]; do
+        part=${todo%%/*}
+        case "$todo" in */*) todo=${todo#*/} ;; *) todo='' ;; esac
+        case "$part" in
+          ''|.) continue ;;
+          ..) if [ -z "$at" ]; then leaves=true; break; fi; at=${at%/*}; continue ;;
+        esac
+        if [ ! -L "$root$at/$part" ]; then at="$at/$part"; continue; fi
+        to=$(readlink "$root$at/$part"); links=$((links + 1))
+        case "$to" in /*) leaves=true; break ;; esac
+        if [ "$links" -gt 40 ]; then leaves=true; break; fi
+        todo="$to${todo:+/$todo}"
+      done
+      if $leaves; then warn "$name mounts the host folder $folder, which is behind a link that is an absolute path or leads out of $root: Purgatorium 0.26.0 or later refuses that" "unmount it on the sandbox's Resources tab and mount the folder the link leads to, at or under a folder of HOST_MOUNT_ROOTS"; fi
+    done < <(grep '^ *p9m\.mounts:' "$f" 2>/dev/null | grep -o '"host":"[^"]*"' | sed 's/^"host":"//; s/"$//')
+  done
   # As services/otherPrefix.ts: by the name given at the create, else (or where only root may look) by the folder's
   prefix=$(env_bare SANDBOX_PREFIX); prefix=${prefix:-p9m}
   if [[ "$prefix" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then

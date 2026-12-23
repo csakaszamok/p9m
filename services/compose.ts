@@ -1,11 +1,13 @@
 import { exec } from 'node:child_process'
 import { promisify } from 'node:util'
+import fs from 'node:fs'
 import path from 'node:path'
 import { assertNotHeld, holdIn } from './hold'
 import { assertNotSealed } from './lock'
 import { hasDocker } from './capabilities'
 import { NO_DOCKER } from './noDocker'
 import { assertEnvoyFile } from './egress/envoyFile'
+import { hostFolderWords } from './hostMounts'
 import { assertFilesThere } from './composeFiles'
 import { notMadeAgain, assertMadeAgain } from './executor/notMadeAgain'
 
@@ -32,7 +34,13 @@ async function startUnlessHeld(composePath: string, start: () => Promise<void>):
   starts.set(key, underWay)
   const p = start()
   underWay.add(p)
-  try { await p } finally {
+  try { await p } catch (err) {
+    // A host folder it mounts is gone, or behind a link that leads out: Docker names only its own path of the volume
+    const { stderr, message } = err as { stderr?: unknown; message?: unknown }
+    let said: string | null = null
+    try { said = hostFolderWords(`${message} ${stderr}`, fs.readFileSync(composePath, 'utf8')) } catch { /* no file to look in */ }
+    throw said ? Object.assign(new Error(said), { stderr: said }) : err
+  } finally {
     underWay.delete(p)
     if (!underWay.size) starts.delete(key)
   }

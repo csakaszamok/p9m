@@ -49,7 +49,12 @@ describe.each(RUNTIME_NAMES)('a sandbox made with runtimes/%s.yaml passes, whate
     let text = withLimits(plain, { cpus: 1.5, memory: 2 * 1024 ** 3 } as Parameters<typeof withLimits>[1])
     if (rt === 'qemu') text = withDiskLimit(text, 40 * 1024 ** 3)
     for (const idle_timeout of ['off', '30s', '24h']) await passes(withSleepSettings(text, SANDBOX, { idle_timeout, deep_sleep_after: 'off' }))
-    await passes(withMounts(text, [{ host: '/mnt/disk/shared', target: '/mnt/shared', readonly: true }, { host: '/mnt/disk/w', target: '/data', readonly: false }]))
+    await passes(withMounts(text, [{ host: '/mnt/disk/shared', target: '/mnt/shared', readonly: true }, { host: '/mnt/disk/w', target: '/data', readonly: false }], { stack: 'p9m', roots: ['/mnt/disk'] }))
+  })
+  it('with a host folder as 0.25 mounted it, the root itself, and one below a root in another root', async () => {
+    const mounts = [{ host: '/mnt/disk/a/b c', target: '/mnt/x', readonly: false }, { host: '/mnt/disk/a', target: '/mnt/y', readonly: true }]
+    const on = { ...host, mountRoots: ['/mnt/disk', '/mnt/disk/a'] }
+    for (const roots of [[], ['/mnt/disk'], ['/mnt/disk/a', '/mnt/disk']]) await passes(withMounts(plain, mounts, { stack: 'p9m', roots }), on)
   })
   it('moved to another apps domain, or from an older image', async () => {
     await passes(withAppsDomain(plain, 'X', 'apps.example.com', 'other.example.org'))

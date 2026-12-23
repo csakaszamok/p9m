@@ -107,7 +107,7 @@ describe("migrateHostPaths: a sandbox with a host folder that is refused now", (
   const put = (host: string) => {
     const dir = usersDir({ 'p9m-m': OLD })
     const file = `${dir}/p9m-m/docker-compose.yml`
-    fs.writeFileSync(file, withMounts(read(dir, 'p9m-m').replace('  frps:', `${BASE}  frps:`), [{ host, target: '/mnt/x', readonly: true }]))
+    fs.writeFileSync(file, withMounts(read(dir, 'p9m-m').replace('  frps:', `${BASE}  frps:`), [{ host, target: '/mnt/x', readonly: true }], { stack: '', roots: [] }))
     return dir
   }
   it('is not taken down, since it could not come back: left as it is, and the log says to unmount it', async () => {
@@ -125,7 +125,7 @@ describe("migrateHostPaths: a sandbox with a host folder that is refused now", (
   it('in deep sleep it has nothing to take down: its file is moved', async () => {
     vi.mocked(getSandboxState).mockResolvedValue(null)
     const dir = usersDir({ 'p9m-m': OLD })
-    fs.writeFileSync(`${dir}/p9m-m/docker-compose.yml`, withMounts(read(dir, 'p9m-m'), [{ host: '/srv', target: '/mnt/x', readonly: true }]))
+    fs.writeFileSync(`${dir}/p9m-m/docker-compose.yml`, withMounts(read(dir, 'p9m-m'), [{ host: '/srv', target: '/mnt/x', readonly: true }], { stack: '', roots: [] }))
     expect(await migrateHostPaths(dir, NEW)).toEqual(['p9m-m'])
   })
 })

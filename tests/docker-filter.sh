@@ -481,7 +481,21 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
   [ "$(docker exec "p9m-$own_sandbox" cat /mnt/x/file)" = seen ] || fail "the mounted folder is not in the sandbox"
   code=$(own_api -o "$own_work/body" -w '%{http_code}' -X DELETE "$mounts?target=/mnt/x")
   [ "$code" = 200 ] || fail "the folder is not unmounted: $code $(head -c 300 "$own_work/body")"
-  pass "the API mounts and unmounts a folder beside Purgatorium's, and refuses its own"
+  # It is a subpath of its root's volume. The root itself is that volume whole
+  add_mount() { own_api -o "$own_work/body" -w '%{http_code}' -X POST "$mounts" -d "{\"host\":\"$1\",\"target\":\"/mnt/x\",\"readonly\":true}"; }
+  mount_type() { docker inspect --format '{{range .Mounts}}{{if eq .Destination "/mnt/x"}}{{.Type}} {{.Name}}{{end}}{{end}}' "p9m-$own_sandbox"; }
+  mkdir "$beside_dir/a b"; echo below > "$beside_dir/a b/file"; ln -s /etc "$beside_dir/out"
+  code=$(add_mount "$beside_dir/a b")
+  [ "$code" = 200 ] && [ "$(docker exec "p9m-$own_sandbox" cat /mnt/x/file)" = below ] || fail "a folder with a space is not mounted: $code $(head -c 300 "$own_work/body")"
+  has "$(mount_type)" "volume ${project}_host_" || fail "a host folder is not mounted from its root's volume: $(mount_type)"
+  own_api -o /dev/null -X DELETE "$mounts?target=/mnt/x"
+  # Docker finds these at the start only: refused with the folder's own path, and the sandbox runs on without
+  code=$(add_mount "$beside_dir/none")
+  [ "$code" != 200 ] && has "$(cat "$own_work/body")" "the host folder $beside_dir/none does not exist" || fail "a missing host folder: $code $(head -c 400 "$own_work/body")"
+  code=$(add_mount "$beside_dir/out")
+  [ "$code" != 200 ] && has "$(cat "$own_work/body")" "the host folder $beside_dir/out is behind a link" || fail "a link that leads out of its root: $code $(head -c 400 "$own_work/body")"
+  [ "$(docker inspect --format '{{.State.Running}}' "p9m-$own_sandbox")" = true ] || fail "the sandbox does not run after the refused mounts"
+  pass "the API mounts and unmounts a folder beside Purgatorium's, and refuses its own, a missing one and one behind a link out"
 
   # A mount an older release left. The executor refuses to add one whatever DOCKER_RULES says, so it is written into the
   # sandbox's compose file as that release did, and the container made from it while the filter checks nothing
@@ -495,9 +509,12 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
   docker exec "p9m-$own_sandbox" sh -c 'echo kept > /home/p9m-kept' || fail "cannot write into the sandbox"
   rules_are off
   docker compose exec -T -e NAME="p9m-$own_sandbox" -e FOLDER="$above" p9m-executor node_modules/.bin/tsx -e "(async () => {
-    const fs = await import('fs'), { withMounts } = await import('./services/hostMounts'), { composeUpService } = await import('./services/compose'), { composePathOf } = await import('./services/sleepSettings')
+    const fs = await import('fs'), yaml = (await import('js-yaml')).default, { composeUpService } = await import('./services/compose'), { composePathOf } = await import('./services/sleepSettings')
     const file = composePathOf(process.env.NAME)
-    fs.writeFileSync(file, withMounts(fs.readFileSync(file, 'utf8'), [{ host: process.env.FOLDER, target: '/mnt/old', readonly: true }]))
+    const doc = yaml.load(fs.readFileSync(file, 'utf8')), sb = doc.services.sandbox, host = process.env.FOLDER, target = '/mnt/old'
+    sb.volumes.push({ type: 'bind', source: host, target, read_only: true, bind: { create_host_path: false } })
+    sb.labels = { ...sb.labels, 'p9m.mounts': JSON.stringify([{ host, target, readonly: true }]) }
+    fs.writeFileSync(file, yaml.dump(doc, { lineWidth: -1 }))
     await composeUpService(file, 'sandbox', true)
   })().catch(e => { console.error(e instanceof Error ? e.message : e); process.exit(1) })" || fail "the sandbox could not be given the mount of an older release"
   has "$(docker inspect --format '{{range .Mounts}}{{.Source}} {{end}}' "p9m-$own_sandbox") " "$above " || fail "the sandbox does not have the mount of an older release"

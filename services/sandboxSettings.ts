@@ -2,7 +2,7 @@ import fs from 'fs'
 import { parseDuration } from './duration'
 import { executor } from './executor'
 import type { Caller } from './executor/types'
-import { cleanPath, hostMountRoots, hostSandboxesOf, MountError, mountsOf, ownTargets, readMounts, validateMount, type HostMount } from './hostMounts'
+import { cleanPath, hostMountRoots, MountError, mountsOf, ownTargets, readMounts, validateMount, type HostMount } from './hostMounts'
 import { turns } from './inTurn'
 import { openSleepSession, primeSablierSession } from './sleepSession'
 import { composePathOf, type SleepSettings } from './sleepSettings'
@@ -59,7 +59,7 @@ export async function addMount(caller: Caller, name: string, status: string, inp
   return inTurn(name, async () => {
     const text = fs.readFileSync(composePathOf(name), 'utf8')
     const existing = readMounts(text)
-    const mount = validateMount(input, { roots, existing, own: ownTargets(text), sandboxes: hostSandboxesOf(text) })
+    const mount = validateMount(input, { roots, existing, own: ownTargets(text) })
     if (typeof mount === 'string') throw new MountError(mount, 400)
     return setMounts(caller, name, status, [...existing, mount])
   })

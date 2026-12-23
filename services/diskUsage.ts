@@ -4,6 +4,7 @@ import yaml from 'js-yaml'
 import { parseMemory } from './resources'
 import { writeFileAtomic } from './atomicWrite'
 import { composePathOf } from './sleepSettings'
+import { isRootMount } from './hostMounts'
 import { volumeTarget } from './dataVolumes'
 import { fileOf } from './composeFiles'
 import { parseComposeText } from './composeCache'
@@ -62,9 +63,10 @@ type Doc = { services?: Record<string, { labels?: Record<string, string> | strin
 /** The sandbox service's named volumes and where the sandbox sees them (a qemu VM's root, /vm/rootfs, left off). */
 export function diskPaths(composeText: string): Record<string, string> {
   const out: Record<string, string> = {}
-  const volumes = (parseComposeText(composeText) as Doc | null)?.services?.sandbox?.volumes
+  const doc = parseComposeText(composeText) as Doc | null
+  const volumes = doc?.services?.sandbox?.volumes
   for (const v of Array.isArray(volumes) ? volumes : []) {
-    if (fileOf(v)) continue // its settings and keys, not its data
+    if (fileOf(v) || isRootMount(doc, v)) continue // its settings and keys, or the host's folders: not its data
     const source = typeof v === 'string' ? v.split(':')[0] : (v as { source?: unknown } | null)?.source
     const target = volumeTarget(v)
     if (typeof source !== 'string' || !/^[A-Za-z0-9][\w.-]*$/.test(source) || !target) continue

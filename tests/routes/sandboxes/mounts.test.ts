@@ -30,9 +30,16 @@ vi.mock('../../../services/sandboxPaths', async orig => ({ ...(await orig<typeof
 vi.mock('../../../services/docker', async orig => ({ ...(await orig<typeof import('../../../services/docker')>()), listManagedContainers: vi.fn(async () => sandboxes.filter(s => s.status !== 'deep_sleep')) }))
 vi.mock('../../../services/compose', async orig => ({ ...(await orig<typeof import('../../../services/compose')>()), composeUpService: vi.fn((f: string, _service: string, start: boolean) => recreate(f, start)) }))
 const openSleepSession = vi.fn()
-vi.mock('../../../services/executor/ownFolders', () => ({ ownFolders: async () => [{ path: '/data/projects/p9m', what: "Purgatorium's own folder" }] }))
+vi.mock('../../../services/executor/ownFolders', () => ({ ownFolders: async () => [{ path: '/data/projects/p9m', what: "Purgatorium's own folder" }, { path: '/h/sandboxes', what: "the sandboxes' own files and keys" }], stackOfFiles: async () => 'p9m' }))
+// The look at a new folder, for a sandbox that sleeps
+vi.mock('../../../services/executor/settings', async orig => {
+  const real = await orig<typeof import('../../../services/executor/settings')>()
+  return { ...real, setMounts: (n: string, s: string, m: Parameters<typeof real.setMounts>[2]) => real.setMounts(n, s, m, { mountOptions: async () => ['rw'] }) }
+})
 vi.mock('../../../services/sleepSession', async orig => ({ ...(await orig<typeof import('../../../services/sleepSession')>()), openSleepSession: (n: string) => openSleepSession(n) }))
 const { withMounts } = await import('../../../services/hostMounts')
+/** As 0.25 wrote them: binds */
+const OLD = { stack: '', roots: [] }
 const { default: get } = await import('../../../routes/sandboxes/[name]/mounts/GET')
 const { default: post } = await import('../../../routes/sandboxes/[name]/mounts/POST')
 const { default: del } = await import('../../../routes/sandboxes/[name]/mounts/DELETE')
@@ -59,7 +66,7 @@ describe('/sandboxes/<name>/mounts', () => {
     const m = { host: '/srv/shared/team', target: '/mnt/team', readonly: true }
     expect(await res.json()).toEqual({ name: 'p9m-a1', mounts: [m] })
     const sb = composeOf('p9m-a1').services.sandbox
-    expect(sb.volumes).toContainEqual({ type: 'bind', source: '/srv/shared/team', target: '/mnt/team', read_only: true, bind: { create_host_path: false } })
+    expect(sb.volumes).toContainEqual({ type: 'volume', source: expect.stringMatching(/^p9m_host_[0-9a-f]{12}$/), target: '/mnt/team', read_only: true, volume: { subpath: 'team', nocopy: true } })
     expect(JSON.parse(sb.labels['p9m.mounts'])).toEqual([m])
     expect(recreate).toHaveBeenCalledWith(`${dir}/p9m-a1/docker-compose.yml`, true)
     // A second one is added next to it; the same target again is refused
@@ -72,7 +79,6 @@ describe('/sandboxes/<name>/mounts', () => {
 
   it('a folder in the sandboxes folder is refused, whatever the roots, and nothing is recreated', async () => {
     vi.stubEnv('HOST_MOUNT_ROOTS', '/h')
-    fs.writeFileSync(`${dir}/p9m-a1/docker-compose.yml`, COMPOSE.replace('/h/p9m-a1/certs:/certs', '/h/sandboxes/alice/p9m-a1/instance-name:/etc/instance/name:ro'))
     const res = await post(req('POST', 'p9m-a1', 'admin-secret', { host: '/h/sandboxes/bob/p9m-b1/certs' }))
     expect(res.status).toBe(400)
     expect((await res.json()).error).toMatch(/sandboxes' own files/)
@@ -93,7 +99,7 @@ describe('/sandboxes/<name>/mounts', () => {
     const mounts = [{ host: '/data/projects', target: '/mnt/all', readonly: false }]
     for (const name of ['p9m-a1', 'p9m-b1']) {
       const file = `${dir}/${name}/docker-compose.yml`
-      fs.writeFileSync(file, withMounts(fs.readFileSync(file, 'utf8'), mounts))
+      fs.writeFileSync(file, withMounts(fs.readFileSync(file, 'utf8'), mounts, OLD))
       const res = await del(req('DELETE', name, 'admin-secret', undefined, '?target=/mnt/all'))
       expect(res.status, name).toBe(200)
       expect((await res.json()).mounts).toEqual([])
@@ -104,7 +110,7 @@ describe('/sandboxes/<name>/mounts', () => {
   it('the others that go with it are named, in the answer and in the audit event', async () => {
     const m = (host: string, target: string) => ({ host, target, readonly: false })
     const file = `${dir}/p9m-a1/docker-compose.yml`
-    fs.writeFileSync(file, withMounts(fs.readFileSync(file, 'utf8'), [m('/srv/shared', '/mnt/s'), m('/data/projects', '/mnt/all'), m('/data/projects/p9m/data', '/mnt/d'), m('/data/projects/w', '/mnt/w')]))
+    fs.writeFileSync(file, withMounts(fs.readFileSync(file, 'utf8'), [m('/srv/shared', '/mnt/s'), m('/data/projects', '/mnt/all'), m('/data/projects/p9m/data', '/mnt/d'), m('/data/projects/w', '/mnt/w')], OLD))
     const { cleanDetail } = await import('../../../services/audit/audited')
     const context = await import('../../../services/audit/context')
     const { ACTIONS } = await import('../../../services/audit/actions')

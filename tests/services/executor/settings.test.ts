@@ -97,7 +97,7 @@ describe('mounts changed at the same moment', () => {
     inside.setMounts.mockImplementation(async (_n: string, _s: string, mounts: HostMount[]) => {
       await new Promise(r => setTimeout(r, 5))
       if (mounts.some(m => m.target === '/bad')) throw new MountError('Docker refused it', 409)
-      fs.writeFileSync(file, withMounts(fs.readFileSync(file, 'utf8'), mounts))
+      fs.writeFileSync(file, withMounts(fs.readFileSync(file, 'utf8'), mounts, { stack: 'p9m', roots: ['/srv'] }))
       return mounts
     })
     const r = await Promise.allSettled(['/a', '/bad', '/b', '/a'].map(target => addMount(admin, A, 'exited', { host: '/srv/x', target })))

@@ -176,6 +176,46 @@ describe('check-host.sh: a runtime file from before 0.26, as services/runtimeLoa
   })
 })
 
+/** What it says of the mounted host folders. make: the host, in $D; the compose file's mounts are of $D too */
+function ofHostFolders(make: string, hosts: string[], roots = '$D/root'): string {
+  const part = /^ {2}# A host folder behind a link[^]*?^ {2}done\n/m.exec(script)![0]
+  const env = /^env_get\(\).*\n[^]*?(?=^has\(\))/m.exec(script)![0]
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'check-host-')))
+  const inDir = (s: string) => s.replace(/\$D/g, dir)
+  fs.mkdirSync(path.join(dir, 'opt/sandboxes/admin/p9m-a'), { recursive: true })
+  fs.writeFileSync(path.join(dir, '.env'), inDir(`HOST_MOUNT_ROOTS=${roots}\n`))
+  const label = JSON.stringify(hosts.map((h, i) => ({ host: inDir(h), target: `/mnt/${i}`, readonly: true })))
+  fs.writeFileSync(path.join(dir, 'opt/sandboxes/admin/p9m-a/docker-compose.yml'), `services:\n  sandbox:\n    labels:\n      p9m.mounts: '${label}'\n`)
+  try { return execFileSync('bash', ['-c', `set -euo pipefail\nwarn() { echo "WARN $1 -> $2"; }\n${env}\nD=${dir}\nmkdir -p "$D/root/real/sub" "$D/out/x"\n${make}\n${part}`], { cwd: dir, encoding: 'utf8' }).split(dir).join('$D') } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+}
+
+describe('check-host.sh: a mounted host folder behind a link that leads out of its root', () => {
+  it.each([
+    ['the folder is a link out', 'ln -s "$D/out" "$D/root/l"', '$D/root/l'],
+    ['a link on the way', 'ln -s ../out "$D/root/l"', '$D/root/l/x'],
+    ['an absolute link, though it stays inside', 'ln -s "$D/root/real" "$D/root/l"', '$D/root/l/sub'],
+    ['a link to a link out', 'ln -s ../out "$D/root/b"; ln -s b/x "$D/root/l"', '$D/root/l'],
+    ['a link to itself', 'ln -s l "$D/root/l"', '$D/root/l'],
+    ['spaces and other letters', 'ln -s "$D/out" "$D/root/közös mappa"', '$D/root/közös mappa'],
+  ])('%s: warned of, with the sandbox and the folder', (_is, make, host) => {
+    const out = ofHostFolders(make, [host])
+    expect(out).toContain(`WARN p9m-a mounts the host folder ${host}`)
+    expect(out.trim().split('\n')).toHaveLength(1)
+  })
+  it.each([
+    ['no link', ':', ['$D/root/real', '$D/root', '$D/root/gone']],
+    ['a relative link that stays inside', 'ln -s real "$D/root/l"; ln -s ../real/sub "$D/root/real/up"', ['$D/root/l/sub', '$D/root/real/up']],
+    ['the root itself is a link, or behind one', 'mv "$D/root" "$D/there"; ln -s there "$D/root"', ['$D/root', '$D/root/real']],
+    ['no root holds it', 'ln -s "$D/out" "$D/l"', ['$D/l']],
+  ])('%s: nothing', (_is, make, hosts) => { expect(ofHostFolders(make, hosts)).toBe('') })
+  it('of several roots the longest counts, with spaces and quotes around them', () => {
+    const make = 'mkdir "$D/root/sub2"; ln -s ../real "$D/root/sub2/l"'
+    expect(ofHostFolders(make, ['$D/root/sub2/l'])).toBe('')
+    expect(ofHostFolders(make, ['$D/root/sub2/l'], '"$D/root, $D/root/sub2/"')).toContain('WARN')
+  })
+  it('no roots, no host folders: nothing', () => { expect(ofHostFolders(':', [], '')).toBe('') })
+})
+
 /** What it says of SANDBOX_PREFIX: .env's line, and the sandboxes there, folder → the name given at the create (null: no such file) */
 function ofPrefix(line: string, sandboxes: Record<string, string | null>, more: Record<string, string> = {}): string {
   const reads = /^env_get\(\).*\n[^]*?(?=^has\(\))/m.exec(script)![0]

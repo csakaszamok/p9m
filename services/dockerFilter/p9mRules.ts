@@ -15,7 +15,7 @@ import { hostPath, ownFolderHit, wayBelow, type OwnFolder } from './ownFolders'
 import { isEmpty, isObj, PROJECT, Refused, SERVICE, type Labels, type Obj } from './refused'
 import { ALIAS_RULE, checkRoutingLabels, checkTraefikEndpoint, traefikAliases } from './sandboxLabels'
 import { checkSandboxShape } from './sandboxShape'
-import { subpathProblem } from './subpaths'
+import { HOST_FOLDER_RULE, hostFolderOf, subpathProblem } from './subpaths'
 import { isOwnVolume, sandboxesVolume } from './volumeNames'
 import { isHelperCommand, isHelperEnv, isHelperTarget, REPOSITORY_FOLDER, RUNTIME_TARGETS, SSH_TARGET } from '../helperCommands'
 
@@ -480,6 +480,17 @@ async function allowedSubpath(mount: Obj, service: string, labels: Labels, host:
   if (problem) throw new Refused(problem, at)
 }
 
+/** A mount, read already, of the volume of a mount root: the admin's host folder */
+async function allowedHostFolder(mount: Obj, helper: string | null, host: Host, at: string, look: OwnVolumeLook): Promise<void> {
+  const name = String(mount.Source), stack = await host.ownProject()
+  // Of no root of now: what the look says of it tells the admin more
+  const looked = await look(name)
+  if (looked) throw new Refused(looked, at)
+  const folder = hostFolderOf(mount, { stack, roots: host.mountRoots })
+  if ('problem' in folder) throw new Refused(folder.problem, at)
+  if ((helper !== null && mount.ReadOnly !== true) || DOCKER_SOCKET.test(folder.path) || !await mayMountHost(folder.path, host, at)) throw new Refused(HOST_FOLDER_RULE, at)
+}
+
 async function allowedVolume(name: string, host: Host, at: string, look: OwnVolumeLook): Promise<void> {
   if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(name)) throw new Refused('volume', at)
   // Whole, it is every sandbox's files, or a whole folder of the host
@@ -732,7 +743,11 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
         if (kept.Type === 'bind') await allowedBind(kept.Source, kept.ReadOnly === true, host, `${where}.Source`, bindFor(kept.Target))
         else if (kept.Type === 'volume') {
           if (typeof kept.Source !== 'string' || !kept.Source) throw new Refused('volume', `${where}.Source`)
-          if (helper === null && kept.Source === sandboxesVolume(await host.ownProject())) await allowedSubpath(kept, labels[SERVICE] ?? '', labels, host, where, look)
+          const stack = await host.ownProject()
+          // The sandbox itself, and the look at a folder before it is mounted (services/executor/settings.ts)
+          const ofRoot = kept.Source !== sandboxesVolume(stack) && isOwnVolume(kept.Source, stack) && (helper === null ? labels[SERVICE] === 'sandbox' : helper === 'mount-options')
+          if (ofRoot) await allowedHostFolder(kept, helper, host, where, look)
+          else if (helper === null && kept.Source === sandboxesVolume(stack)) await allowedSubpath(kept, labels[SERVICE] ?? '', labels, host, where, look)
           else if (isObj(kept.VolumeOptions) && !isEmpty(kept.VolumeOptions.Subpath)) throw new Refused('subpath', where)
           else await allowedVolume(kept.Source, host, `${where}.Source`, look)
         } else if (kept.Type !== 'tmpfs' || kept.Source !== undefined) throw new Refused('mount', where)

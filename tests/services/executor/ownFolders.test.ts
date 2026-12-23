@@ -28,7 +28,7 @@ describe('ownFolders: what the executor asks Docker', () => {
 })
 
 describe('assertMountsAllowed: before a sandbox\'s containers are taken down to be made anew', () => {
-  const text = (host: string) => withMounts('services:\n  sandbox:\n    image: x\n', [{ host, target: '/mnt/x', readonly: true }])
+  const text = (host: string) => withMounts('services:\n  sandbox:\n    image: x\n', [{ host, target: '/mnt/x', readonly: true }], { stack: '', roots: [] })
   const own = vi.fn(async () => [{ path: '/srv/p9m', what: "Purgatorium's own folder" }])
   it('a folder that is refused: the sandbox, the folder, and what to do', async () => {
     await expect(assertMountsAllowed('p9m-a', text('/srv'), own)).rejects.toThrow(/p9m-a.*\/mnt\/x.*\/srv holds \/srv\/p9m.*unmount it/)

@@ -18,7 +18,7 @@ import { claimStart } from '../startClaim'
 import { allocateSubnet } from '../subnetPool'
 import { serial } from '../executor/egress'
 import { applyMode, writeState } from '../executor/egressFiles'
-import { readMounts, withMounts } from '../hostMounts'
+import { copyMounts } from '../hostMounts'
 import { assertMadeAgain } from '../executor/notMadeAgain'
 import { assertMountsAllowed, stackOfFiles } from '../executor/ownFolders'
 import { withFilesVolume } from '../composeFiles'
@@ -177,10 +177,7 @@ async function claimed<T>(name: string, dir: string, fn: () => Promise<T>): Prom
  * The note's compose file with the host mounts the sandbox has now: one the admin took away (or added) since the note was
  * made stays so when the file is put back.
  */
-function withMountsOfNow(dir: string, compose: string): string {
-  const now = readMounts(fs.readFileSync(path.join(dir, COMPOSE), 'utf8'))
-  return JSON.stringify(readMounts(compose)) === JSON.stringify(now) ? compose : withMounts(compose, now)
-}
+const withMountsOfNow = (dir: string, compose: string): string => copyMounts(compose, fs.readFileSync(path.join(dir, COMPOSE), 'utf8'))
 
 /** null: no note; throws for one that cannot be read (nothing tells what the sandbox was: it is left alone) */
 function readNote(dir: string): Note | null {

@@ -250,11 +250,11 @@ describe('nobody else makes, removes or mounts one', () => {
     await said(checkCreate({ Image: 'x', Labels: { 'p9m.helper': 'restic' }, HostConfig: { Mounts: [0, 1, 2].map(i => ({ Type: 'volume', Source: names[0], Target: `/${i}` })) } }, h))
     expect(looks).toBe(1)
   })
-  it('its creates are refused by name, with both folders, when it points elsewhere; whole also when it is right (a subpath: subpaths.test.ts)', async () => {
+  it('its creates are refused by name, with both folders, when it points elsewhere; whole also when it is right (a subpath, and the root of a host folder: subpaths.test.ts)', async () => {
     const body = (hc: object) => ({ Image: 'ghcr.io/csakaszamok/foxglove:0.15.0-sysbox', Labels: { 'com.docker.compose.project': SANDBOX, 'com.docker.compose.project.working_dir': `/opt/sandboxes/admin/${SANDBOX}`, 'com.docker.compose.service': 'sandbox' }, HostConfig: { Runtime: 'sysbox-runc', ...hc } })
     const asked: string[] = []
     const h = (problem: string | null) => host({ ownVolumeProblem: async n => { asked.push(n); return problem }, volume: async () => ({ labels: { 'com.docker.compose.project': SANDBOX } }) })
-    for (const hc of [{ Mounts: [{ Type: 'volume', Source: names[1], Target: '/x' }] }, { Binds: [`${names[0]}:/x`] }]) {
+    for (const hc of [{ Binds: [`${names[1]}:/x`] }, { Binds: [`${names[0]}:/x`] }]) {
       expect(await said(checkCreate(body(hc), h('volume points elsewhere: /old, not /new')))).toMatch(/HostConfig.*rule: volume points elsewhere: \/old, not \/new/)
       expect(await said(checkCreate(body(hc), h(null)))).toMatch(/rule: volume\)/)
     }

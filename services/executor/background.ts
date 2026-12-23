@@ -20,6 +20,7 @@ import { startUsageSampler } from '../usageSampler'
 import { recordVersion } from '../versionStep'
 import { listSandboxDirs } from '../sandboxPaths'
 import { systemCaller } from './index'
+import { migrateHostRoots } from './hostRoots'
 import { copiedFolderWarnings } from './copiedFolders'
 import { notMadeAgainWarnings } from './notMadeAgain'
 import { ownFolders } from './ownFolders'
@@ -32,6 +33,7 @@ function migrate(): Promise<unknown> {
   // Sandboxes whose install directory was moved or renamed: point their mounts at the current directory; then those
   // made under another apps domain (APPS_DOMAIN set or changed): their apps under the current one
   return migrateHostPaths().catch(failure('paths'))
+    .then(() => migrateHostRoots()).catch(failure('host-roots'))
     .then(() => migrateAppsDomain()).catch(failure('apps-domain'))
     .then(() => migrateReadOnlyMounts()).catch(failure('mounts'))
     .then(() => migrateIsolatedNetwork()).catch(failure('network'))

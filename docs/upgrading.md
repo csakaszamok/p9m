@@ -39,6 +39,7 @@ Who is signed in is decided by a new service, `p9m-login`. It alone holds the ad
     - [a runtime of your own](#a-runtime-of-your-own) (a file you added to `runtimes/`): its mounts have to be changed, and what it does may have to move into its image. Prepare the changed file now, and put it in at step 5: 0.25 cannot use it;
     - [sandboxes of two prefixes](#sandbox_prefix), from before and after `SANDBOX_PREFIX` was changed: those of one have to go;
     - [containers of your own that Sablier starts and stops](#containers-of-your-own-on-purgatoriums-sablier): they need another one;
+    - [host folders behind a symbolic link](#host-folders-behind-a-symbolic-link), if you mount host folders into sandboxes: `check-host.sh` names them;
     - a sandbox's folder you copied by hand inside `opt/sandboxes`: move the copy out. Purgatorium takes it for a sandbox, refuses all outgoing traffic of the original and closes its short app names. `check-host.sh` names it.
 4. Run this release's `check-host.sh`, which knows what 0.26 does not start with. New is Docker's version: **Docker Engine 26.0 and Docker Compose 2.26.0, or newer**. Update Docker first if it says so. Before the upgrade it also names `docker-compose.yml` as insecure: step 5 mends that.
 
@@ -155,6 +156,10 @@ A file you added to `runtimes/`. **The files of a sandbox are no longer mounted 
     The mount of `frps.toml` in `frps` (and of `Corefile` in `dns`) changes in the same way. A file made from `sysbox-vm.yaml` also has `${sandbox_dir}/system/` in its `volumes:`: write `${system_dir}/` there.
 
 **What such a file may have is less, too.** `docker-filter` now lets a sandbox have only the shipped runtimes' services, commands and health checks, and each image only on the OCI runtime its file names. A file with a service of its own, a `command`, an `entrypoint`, a `user`, a `hostname`, or other `traefik.*` or `sablier.*` labels or `traefik-net` aliases is refused, for the sandboxes made from it too: they run on, but cannot be made again after a deep sleep. Move what it does into the image before you upgrade ([what is allowed](runtimes-templates.md#adding-a-runtime)). With `DOCKER_RULES=report` in `.env`, `docker compose logs docker-filter` lists what would be refused, and nothing is.
+
+#### Host folders behind a symbolic link
+
+A host folder you mount into a sandbox is looked up inside the folder of `HOST_MOUNT_ROOTS` that holds it. A symbolic link on the way that leads out of that folder, or that is an absolute path, worked until now and is refused from 0.26 on; a relative link that stays inside still works. `check-host.sh` names the sandboxes that mount such a folder: unmount it on the sandbox's **Resources** tab and mount the folder the link leads to, at or under a folder of `HOST_MOUNT_ROOTS`.
 
 #### Containers of your own on Purgatorium's Sablier
 
