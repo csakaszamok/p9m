@@ -19,7 +19,7 @@ export const READ_OPS: ReadonlySet<string> = new Set([
   'host.info', 'host.webNetworks', 'sandboxes.list', 'sandbox.state', 'sandbox.busy', 'sandbox.stats', 'sandbox.usage', 'sandbox.disk',
   'sandbox.lastPrune', 'sandbox.wakeEnded', 'egress.dropped', 'egress.gatewayStarted', 'files.list', 'files.readText', 'files.download',
   'backup.config', 'backup.view', 'backup.brief', 'backup.overview', 'backup.page', 'backup.restoreJob',
-  'events.drain', 'sandbox.removalPending', 'audit.drain', 'sandbox.shellResize', 'sandbox.shellExit',
+  'events.drain', 'sandbox.removalPending', 'audit.drain', 'sandbox.shellResize', 'sandbox.shellExit', 'names.removed',
   // Not a read, but only what the web saw a running sandbox show, kept for while it sleeps: as often as its apps change
   'sandbox.remember',
   // recordTokens says which of them are worth an event

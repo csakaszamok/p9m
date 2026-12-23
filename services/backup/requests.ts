@@ -1,4 +1,5 @@
 import { isAdminOwner } from '../allowlist'
+import { refuseOthersName } from '../executor/nameOwners'
 import { holdOf } from '../hold'
 import { RAW_NAME, rawNameOf, sandboxName } from '../naming'
 import type { Principal } from '../principal'
@@ -135,6 +136,7 @@ export function askRestore(actor: Actor, of: { sandbox: string } | { backupId: s
     if (!RAW_NAME.test(raw)) throw new RefusedError('INVALID', 'A name is 1 to 63 lower-case letters, digits, - and _, and begins with a letter or a digit')
     name = sandboxName(raw)
     if (sandboxDir(name) || isRemoving(name) || jobOf(name) || askedOf(name) || jobFor(name)) throw new RefusedError('INVALID', `There is a sandbox named ${raw} already`)
+    try { refuseOthersName(raw, actor.kind === 'session' ? actor.sub : actor.p.sub) } catch (err) { throw new RefusedError('INVALID', err instanceof Error ? err.message : String(err)) }
   } else if (source.live && backupState(name)?.foreign && !restoreFailed(name)) {
     // It begins with a backup of what the sandbox holds; after a failed one there is none
     throw new RefusedError('NOT_ALLOWED', FOREIGN_TEXT)

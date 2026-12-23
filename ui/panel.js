@@ -943,6 +943,17 @@
     return out
   }
 
+  /** Overview's box of removed sandboxes' names (admin): each stays its owner's until it is freed here */
+  function removedNamesBox(names, now = Date.now(), sort = null) {
+    if (!names.length) return ''
+    const cols = [
+      { label: 'Name', value: n => n.name }, { label: 'Owner', value: n => n.owner || '' }, { label: 'Removed', desc: true, value: n => timeValue(n.removed_at) },
+      { label: 'Images', title: 'Whether something was pushed to the registry under it', value: n => n.images ? 0 : 1 }, { label: '' },
+    ]
+    const rows = sortRows(names, cols, sort).map(n => `<tr><td>${esc(n.name)}</td><td>${n.owner ? esc(n.owner === 'admin' ? 'admin API' : n.owner) : '<span class="muted">not known</span>'}</td><td>${n.removed_at ? `<span title="${esc(n.removed_at)}">${esc(relativeAge(new Date(n.removed_at), now))}</span>` : '<span class="muted">—</span>'}</td><td>${n.images ? 'yes' : 'no'}</td><td><button type="button" class="link" data-name-free="${esc(n.name)}" title="Delete its images, then anybody may use the name">Free…</button></td></tr>`).join('')
+    return `<section class="ov-box"><h2>Names of removed sandboxes</h2><div class="ov-tablewrap"><table class="ov-table"><thead>${headRow('ov-names', cols, sort)}</thead><tbody>${rows}</tbody></table></div><p class="ov-note">Only its owner can make a sandbox of such a name again, and finds the images there. Freeing one deletes its images from the registry; then anybody may use it.</p></section>`
+  }
+
   /**
    * Overview's Users table (admin): one row per account, newest last seen first. An owner from before the stats were
    * kept has no dates and no delete button (nothing stored to delete).
@@ -999,7 +1010,7 @@
     usage: undefined, claude_login: s.claude_login?.stored })
   const vanished = (selected, list, pending) => !!selected && !pending.has(selected) && !list.some(s => s.name === selected)
 
-  const api = { alsoUnmounted, gonePanel, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, portsUnchanged, TCP_WARNING, backupsSection, backupsOverview, backupMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, diskBreakdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS, wakingHtml }
+  const api = { alsoUnmounted, gonePanel, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, portsUnchanged, TCP_WARNING, backupsSection, backupsOverview, backupMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, removedNamesBox, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, diskBreakdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS, wakingHtml }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mPanel = api
 })(typeof window !== 'undefined' ? window : globalThis)

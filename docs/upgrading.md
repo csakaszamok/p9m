@@ -141,7 +141,7 @@ No others are touched. Releases before this one could take a sandbox of `a$b@exa
     docker compose exec p9m-executor node /app/scripts/restore-backups.mjs restore <backup id> --owner='a$b@example.com' --old-server-is-gone
     ```
 
-    `--old-server-is-gone` is right when the backups are this server's own. After losing a server the same choice is asked for each such sandbox, and `restore --all` leaves them out.
+    Its name is nobody's until you [free it](security.md#a-removed-sandboxs-name-and-images), so do that first; it deletes the images pushed to the registry under that name. `--old-server-is-gone` is right when the backups are this server's own. After losing a server the same choice is asked for each such sandbox, and `restore --all` leaves them out.
 
 ### Going back to 0.25
 

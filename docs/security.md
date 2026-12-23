@@ -166,11 +166,21 @@ None of these opens a shell, writes a key into a sandbox, reads its files, or ch
 7. In each sandbox, **Rotate Docker keys…** (it restarts the sandbox). Whoever was root in one may have left something in it: restore it from a backup from before, or make it anew.
 8. Get a new TLS certificate and have the old one revoked. Look through the server's outgoing traffic settings, and treat as changed the images of whoever signed in to the registry meanwhile, and what was pulled from `registry.<domain>` meanwhile. The executor's log (step 2) has each token it gave to push or delete (`executor.registry.token`, with the repository).
 
+## A removed sandbox's name and images
+
+Deleting a sandbox leaves the images pushed to `registry.<domain>/<name>/…` in the registry. So the name stays its owner's:
+
+- **Nobody else can take it.** The executor writes down whose a name is before it makes the sandbox (`data/executor/name-owners.json`), and it stays there after the delete. A create, a copy or a restore as a new sandbox under a name that was another user's is refused, for the admin too: `this name belongs to another user's removed sandbox: choose another`. Its owner can use it again, and finds the images. All admins count as one owner.
+- **The admin can free a name:** the Overview, *Names of removed sandboxes*, or `DELETE /names/:name` (`GET /names` lists them). The images under it are deleted first, with their scan results, and then anybody may use the name. This cannot be undone. It is refused while there is a sandbox of that name, and for 6 minutes after it was deleted: a token for a push holds 5 minutes, also when what it was given for is revoked meanwhile, and the registry takes it for one more. The layers lie on the disk until the weekly garbage collection, but nobody can pull them through that name.
+- **At the first start of 0.26** the names of the sandboxes there are written down, and of deleted ones as far as their archives and the list of deleted sandboxes with backups say who had them. Where these name more than one user, or do not say who, and where the registry has images under a name nobody is known to have had, the name is somebody else's for everybody until the admin frees it. A deleted sandbox with no archive, no backups and no images left is not known, and its name is free.
+- **Before 0.26 a name could go to another user**, who then had the earlier one's images too. The images do not say whose they are, so nothing is changed there: the log of `p9m-executor` names such sandboxes at that first start. Look through their **Registry** tab, and delete what is not their owner's.
+- If the file is lost or damaged, the executor says so in its log and builds it again in the same way (a damaged one is kept beside it, as `.damaged`). While it cannot, no sandbox can be created. Back `data/executor` up with the rest of `data`.
+
 ## The executor's events: what an answer from the web proves
 
 The part of Purgatorium that does the Docker work (the executor) tells the web what happened: a sandbox started, stopped, was removed, or is held for a backup. Since 0.24.0 they are two containers. The web answers twice:
 
-- **A removal is done** (`sandbox.removalDone`): the web has forgotten what it knew of the sandbox (its route, tokens, seen addresses), so the name is free for a new sandbox. Until then the executor refuses a new sandbox of that name.
+- **A removal is done** (`sandbox.removalDone`): the web has forgotten what it knew of the sandbox (its route, tokens, seen addresses), so its owner can have a new sandbox of that name. Until then the executor refuses one.
 - **It is quiet for a hold** (`sandbox.quiet`): the web has stopped its Sablier session probes, so the backup may stop the sandbox.
 
 What such an answer proves: only that the web's event worker said so. Only that worker may send them (any other caller, the admin included, is refused), and the executor takes each only for what it names: a removal that is gone and not answered yet, a hold that is the sandbox's current one and not past its deadline. It never proves that the web really did its part. Once the two run apart, a web that is broken into can lie in them, and then:

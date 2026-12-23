@@ -32,6 +32,8 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 | `ssh_key.remove` | An SSH key is removed |
 | `user.list` | The admin lists the accounts |
 | `user.remove` | The admin forgets an account's stats row (`DELETE /users/:account`) |
+| `name.list` | The admin lists the names of deleted sandboxes, with their owners |
+| `name.free` | The admin frees a deleted sandbox's name (`DELETE /names/:name`; `target`: the sandbox that was): its images are deleted, and anybody may use it |
 | `device.code.create` | A device approval starts (`/p9m:init`, the Claude desktop app's installer); nobody is identified yet |
 | `device.approve` | A signed-in user approves or denies a device code (`decision`; `new` when the approval created the sandbox) |
 | `device.token.redeem` | The code from the approval page is handed in, and the token or the `.p9m` folder goes out (`token_id` of a token it made for a sandbox) |

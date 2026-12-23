@@ -154,10 +154,15 @@ async function loadQuota() {
 
 // ---------- overview ----------
 let overview = null
+// Removed sandboxes' names (admin): asked for when the page opens and after one is freed, not with every refresh
+let removedNames = []
+async function loadNames() {
+  try { removedNames = (await api('/names')).names; renderOverview() } catch (e) { if (e.message !== 'signed out') console.error(e) }
+}
 const renderOverview = () => keepingSortFocus(() => {
   if (!overview) return
   const { sum, list, users } = overview
-  $('[data-overview]').innerHTML = P9mPanel.overviewHtml(sum, list, { isAdmin, shortName, sorts }) + P9mPanel.usersTable(users, undefined, sorts['ov-users'])
+  $('[data-overview]').innerHTML = P9mPanel.overviewHtml(sum, list, { isAdmin, shortName, sorts }) + P9mPanel.usersTable(users, undefined, sorts['ov-users']) + P9mPanel.removedNamesBox(removedNames, undefined, sorts['ov-names'])
 })
 async function loadOverview() {
   try {
@@ -171,6 +176,7 @@ async function loadOverview() {
 function initOverview() {
   redraw = renderOverview
   loadOverview()
+  if (isAdmin) loadNames()
   // Above the Users table: everyone's sessions end, this one too, so on to the sign-in page
   $('[data-overview]').addEventListener('click', async e => {
     const b = e.target.closest('[data-sign-out-all]'); if (!b) return
@@ -182,6 +188,13 @@ function initOverview() {
     const b = e.target.closest('[data-user-delete]'); if (!b) return
     if (!await confirmDialog(`Forget the stats of ${b.dataset.userDelete}? The account and its sandboxes stay.`, 'Delete')) return
     try { await api(`/users/${encodeURIComponent(b.dataset.userDelete)}`, { method: 'DELETE' }); loadOverview() } catch (err) { if (err.message !== 'signed out') console.error(err) }
+  })
+  $('[data-overview]').addEventListener('click', async e => {
+    const b = e.target.closest('[data-name-free]'); if (!b) return
+    const name = b.dataset.nameFree
+    if (!await confirmDialog(`Free the name ${name}? The images pushed to the registry under it are deleted, for good, and then anybody may make a sandbox of that name.`, 'Delete images and free')) return
+    try { await api(`/names/${encodeURIComponent(name)}`, { method: 'DELETE' }) } catch (err) { if (err.message !== 'signed out') alert(err.message) }
+    loadNames()
   })
   setInterval(() => { if (!document.hidden) loadOverview() }, 10_000)
   initHubFeed()

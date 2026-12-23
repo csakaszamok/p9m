@@ -24,6 +24,7 @@ const INTERNAL_ENV: Record<string, string> = {
   BACKUP_UPKEEP_FILE: 'data/executor/backup-upkeep.json',
   DISK_USAGE_FILE: 'data/executor/disk-usage.json',
   REGISTRY_GC_FILE: 'data/executor/registry-gc.json',
+  REGISTRY_DATA_DIR: '/registry-data',
   REGISTRY_KEY_DIR: '/run/p9m-registry-key',
   REGISTRY_CERT_DIR: '/run/p9m-registry-cert',
   RUNTIMES_DIR: '/app/runtimes',

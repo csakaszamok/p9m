@@ -73,6 +73,8 @@
 | `POST` | `/tokens` | Mint a personal access token (`name`, optional `expires_in` like `30d`/`90d`/`never`) |
 | `DELETE` | `/tokens/:id` | Revoke a personal access token (a Claude desktop item's: its SSH key leaves its sandboxes' claude-code containers at once) |
 | `DELETE` | `/tokens/self` | Revoke the access token that makes the call (the desktop app signing out, its SSH key out of the claude-code containers); 400 for a session or the admin token |
+| `GET` | `/names` | The names of deleted sandboxes, which stay their owners' (admin): `{ names }`, each with `name`, `owner` (`null`: not known), `removed_at` and `images` (whether the registry has something under it) |
+| `DELETE` | `/names/:name` | Free such a name (admin): its images are deleted from the registry, for good, then anybody may use it ([Security](security.md#a-removed-sandboxs-name-and-images)). `409` while there is a sandbox of that name and for 6 minutes after its delete, `404` for one nobody had |
 | `GET` | `/users` | Accounts (admin): first and last seen, last sign-in, sign-ins, sandboxes now and created, last API use |
 | `POST` | `/users/sign-out-all` | Sign everyone out of Purgatorium, the Hub and the apps, the caller too (admin, signed in with a browser; no token can call it): `{ at }`, when, in ms. Access tokens keep working, and terminals already open stay open until they are closed. `500`: done, but for the apps it could not be saved, so a restart would bring their old sign-ins back |
 | `DELETE` | `/users/:account` | Forget an account's stats row (admin); the account and its sandboxes stay |

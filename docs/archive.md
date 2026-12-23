@@ -15,7 +15,7 @@ grep -l '"leftover": true' opt/archive/*/*/manifest.json | xargs -r grep -L secr
 
 `tar tzf <folder>/volumes/<name>_docker_data.tar.gz | grep claude_secrets` shows whether one does. If so, delete that file, or the archive's whole folder, if you do not need it; Purgatorium does not use it.
 
-Afterwards the name is free again and the sandbox URL returns 404. Archives are never pruned automatically; expect a few hundred MB per sandbox, more with large images.
+Afterwards the sandbox URL returns 404. **The name stays its owner's**: they can make or restore a sandbox of that name again and find the images they pushed to the registry; nobody else can, the admin neither, until the admin [frees the name](security.md#a-removed-sandboxs-name-and-images). Archives are never pruned automatically; expect a few hundred MB per sandbox, more with large images.
 
 If the sandbox had [backups](backups.md), they are kept as well, for `BACKUP_KEEP_DELETED` (30 days by default): its owner restores one as a new sandbox on the Backups page, which is easier than restoring the archive by hand below. A new sandbox with its name sees none of them.
 

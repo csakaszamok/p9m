@@ -18,7 +18,7 @@ import type { SleepSettings } from '../sleepSettings'
 import type { Usage } from '../usageSampler'
 import type { DrainAnswer } from './events'
 import type { Cursor } from './journal'
-import type { Busy, Caller, CreatedSandbox, DockerStats, Download, HostInfo, RegistryAccess, Removed, SandboxMeta, SandboxState, ShellHandle, StartAnswer, WakeAnswer } from './types'
+import type { Busy, Caller, CreatedSandbox, DockerStats, Download, HostInfo, RegistryAccess, Removed, RemovedName, SandboxMeta, SandboxState, ShellHandle, StartAnswer, WakeAnswer } from './types'
 
 type None = Record<string, never>
 export type RestoreJobPhase = 'preparing' | 'prepared' | 'created' | 'committed' | 'done' | 'failed'
@@ -214,6 +214,12 @@ export interface ExecutorOps {
     in: { want: Array<{ repo: string; actions: Array<'pull' | 'push' | 'delete'> }>; catalog?: true; password?: { user: string; password: string }; public?: string[] }
     out: { token: string; access: RegistryAccess; who: 'admin' | 'owner' | 'sandbox' | 'system' } | { refused: 'password' | 'too many' }
   }
+
+  // The names of removed sandboxes (raw, without the prefix), which stay their owners'
+  'names.removed': { in: Record<string, never>; out: RemovedName[] }
+  /** The admin frees one. clear: its images go from the registry; forget: it is anybody's. The web forgets its scan records between them */
+  'names.clear': { in: { raw: string }; out: void }
+  'names.forget': { in: { raw: string }; out: void }
 
   // The audit log
   /**

@@ -162,4 +162,9 @@ describe('review fixes: BuildKit indexes (found live)', () => {
     expect(S.versionsOf('shop/bk')[0].findings.map(f => f.rule)).toEqual(['github-token']) // found in the attestation
     vi.unstubAllGlobals()
   })
+  it("a freed name: every record of its images goes, no other's", () => {
+    S.markPushed('freed/a', 'sha256:1', '1'); S.markPushed('freed/team/b', 'sha256:2', '1'); S.markPushed('freed-2/a', 'sha256:3', '1')
+    S.forgetNamespace('freed')
+    expect([S.reposOf('freed'), S.reposOf('freed-2')]).toEqual([[], ['freed-2/a']])
+  })
 })

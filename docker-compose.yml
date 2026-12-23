@@ -373,6 +373,8 @@ services:
       # (services/executor/registryKey.ts)
       - p9m_registry_key:/run/p9m-registry-key
       - p9m_registry_cert:/run/p9m-registry-cert
+      # The registry's storage: whose images there are, and a freed name's taken away (services/executor/registryStorage.ts)
+      - registry_data:/registry-data
       - ./opt/sandboxes:/opt/sandboxes
       - ./opt/archive:/opt/archive
       - ./data/executor:/app/data/executor

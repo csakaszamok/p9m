@@ -175,6 +175,9 @@ export const ACCESS: Record<OpName, Who> = {
 
   // Everyone gets what is theirs: the handler decides
   'registry.token': 'open',
+  'names.removed': 'admin',
+  'names.clear': 'admin',
+  'names.forget': 'admin',
 
   'audit.drain': 'system',
   'audit.event': 'admin',

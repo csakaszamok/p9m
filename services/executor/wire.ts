@@ -287,6 +287,10 @@ export const OP_SCHEMAS: Schemas = {
     password: object({ user: RAW_NAME, password: LINE(PASSWORD_MAX) }), public: arrayOf(REPO, REPOS_MAX),
   }, { optional: ['catalog', 'password', 'public'] })),
 
+  'names.removed': s(object({})),
+  'names.clear': s(object({ raw: RAW_NAME })),
+  'names.forget': s(object({ raw: RAW_NAME })),
+
   'events.drain': s(object({ after: nullable(cursor), max: int(1, 500) }, { optional: ['max'] })),
   'sandbox.removalDone': s(object({ deletionId: ID })),
   'sandbox.removalPending': s(object({ deletionId: ID })),
