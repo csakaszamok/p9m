@@ -69,6 +69,7 @@ const SAMPLE: Record<OpName, unknown> = {
   'backup.restoreAbandon': { jobId: 'j1', message: 'x' },
   'events.drain': { after: null }, 'sandbox.removalDone': { deletionId: 'd1' }, 'sandbox.removalPending': { deletionId: 'd1' },
   'sandbox.quiet': { name: 'p9m-a', holdId: 'h1' },
+  'registry.token': { want: [{ repo: 'a/web', actions: ['pull'] }] },
   'audit.drain': { after: { boot: 'b', seq: 0 } },
   'audit.event': { event: { action: 'x.y', outcome: 'ok', channel: 'script', actor: { sub: 'admin' } } },
 }
@@ -109,7 +110,7 @@ const KIND: Record<OpName, Record<Who, Outcome>> = {
   'backup.config': OPEN, 'backup.view': OPEN, 'backup.brief': NAMED, 'backup.overview': OPEN, 'backup.page': OPEN, 'backup.setSchedule': OPEN, 'backup.run': OPEN,
   'backup.restore': OPEN, 'backup.restoreJob': OPEN, 'backup.restoreCreated': OPEN, 'backup.restoreCommit': OPEN, 'backup.restoreAbandon': OPEN,
   'events.drain': SYSTEM, 'sandbox.removalDone': SYSTEM, 'sandbox.removalPending': SYSTEM, 'sandbox.quiet': SYSTEM,
-  'audit.drain': SYSTEM, 'audit.event': ADMIN,
+  'registry.token': OPEN, 'audit.drain': SYSTEM, 'audit.event': ADMIN,
 }
 
 async function outcome(exec: Executor, caller: Caller, op: OpName, args: unknown): Promise<Outcome | 400 | string> {
@@ -181,6 +182,7 @@ describe('what a system task may give', () => {
     ['wake', 'egress.change'], ['access', 'sandbox.setAuthorizedKeys'], ['access', 'claudeCode.keys'], ['deep-sleep', 'sandbox.deepSleep', { ifDue: undefined }], ['deep-sleep', 'sandbox.deepSleep', { ifDue: false }],
     ['backup', 'backup.run'], ['backup', 'sandbox.resume'], ['wake', 'sandbox.start', { sleep: 'p9m-other' }], ['tcp', 'sandbox.start', { sleep: 'p9m-other' }], ['session-watch', 'sandbox.start', { sleep: 'p9m-other' }],
     ['egress', 'egress.change', { change: { mode: {} } }], ['egress', 'egress.change', { change: { gateway: {} } }], ['audit', 'audit.event'],
+    ['registry', 'registry.token', { want: [{ repo: 'a/web', actions: ['pull', 'push'] }] }], ['registry', 'registry.token', { want: [{ repo: 'a/web', actions: ['delete'] }] }], ['registry', 'registry.token', { catalog: true }], ['access', 'registry.token'], ['registry', 'sandboxes.list'],
   ])('system %s may not %s %j', async (task, op, more = {}) => {
     const { inner, calls } = fakeInner()
     const exec = checked(inner, deps())
@@ -218,6 +220,7 @@ describe('what a system task may give', () => {
       events: ['events.drain', 'sandbox.quiet', 'sandbox.removalDone', 'sandbox.removalPending'],
       'last-seen': ['sandbox.remember'],
       'follow-up': ['sandbox.created', 'backup.restoreJob', 'backup.restoreCreated', 'backup.restoreCommit', 'backup.restoreAbandon', 'sandbox.create'],
+      registry: ['registry.token'],
     })
   })
 })

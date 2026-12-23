@@ -8,6 +8,7 @@ import { MountError } from '../hostMounts'
 import { LockedError } from '../lock'
 import { NO_DOCKER } from '../noDocker'
 import { SANDBOX_NAME } from '../sandboxPaths'
+import { PASSWORD_MAX, REPO_MAX, REPO_NAME, REPOS_MAX } from '../naming'
 import { ExecutorError } from './errors'
 import { InnerError } from '../inner/carry'
 import type { OpIn, OpName } from './ops'
@@ -25,7 +26,7 @@ import type { Caller, SystemCaller, SystemTask } from './types'
 // ---- The caller
 
 /** Every system task: a header naming another is refused */
-export const SYSTEM_TASKS = ['deep-sleep', 'session-watch', 'lock-watch', 'wake', 'tcp', 'egress', 'access', 'audit', 'backup', 'disk', 'hub', 'quota', 'summary', 'web-start', 'events', 'last-seen', 'follow-up'] as const satisfies readonly SystemTask[]
+export const SYSTEM_TASKS = ['deep-sleep', 'session-watch', 'lock-watch', 'wake', 'tcp', 'egress', 'access', 'audit', 'backup', 'disk', 'hub', 'quota', 'summary', 'web-start', 'events', 'last-seen', 'follow-up', 'registry'] as const satisfies readonly SystemTask[]
 // Each SystemTask is in the list (a task added to types.ts and not here fails to compile)
 const allTasks: Record<SystemTask, true> = Object.fromEntries(SYSTEM_TASKS.map(t => [t, true])) as Record<(typeof SYSTEM_TASKS)[number], true>
 void allTasks
@@ -155,6 +156,7 @@ const SIGNED_KEYS = str(/^[\x20-\x7e]+$/, 1024 * 1024)
 /** A key someone pasted: its handler checks it and says what is wrong with it (a second line, a private key) */
 const PASTED_KEY = TEXT(16 * 1024)
 const NAMES = arrayOf(name, 10_000)
+const REPO = str(REPO_NAME, REPO_MAX)
 const RAW_NAME = str(/^[a-z0-9][a-z0-9_-]{0,62}$/, 63)
 const SNAPSHOT_ID = str(/^[0-9a-f]{64}$/, 64)
 const SLEEP_VALUE = str(/^[0-9a-z]+$/, 20)
@@ -288,6 +290,11 @@ export const OP_SCHEMAS: Schemas = {
   'backup.restoreCreated': s(object({ jobId: UUIDISH, name, incarnation: UUIDISH }, { optional: ['incarnation'] })),
   'backup.restoreCommit': s(object({ jobId: UUIDISH })),
   'backup.restoreAbandon': s(object({ jobId: UUIDISH, message: TEXT(2000) })),
+
+  'registry.token': s(object({
+    want: arrayOf(object({ repo: REPO, actions: arrayOf(oneOf('pull', 'push', 'delete'), 3) }), REPOS_MAX), catalog: oneOf(true),
+    password: object({ user: RAW_NAME, password: LINE(PASSWORD_MAX) }), public: arrayOf(REPO, REPOS_MAX),
+  }, { optional: ['catalog', 'password', 'public'] })),
 
   'events.drain': s(object({ after: nullable(cursor), max: int(1, 500) }, { optional: ['max'] })),
   'sandbox.removalDone': s(object({ deletionId: ID })),

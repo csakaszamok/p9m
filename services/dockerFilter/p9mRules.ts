@@ -75,7 +75,8 @@ export const EGRESS_NETWORK = 'egress-net'
 /** The volumes and networks of Purgatorium's own docker-compose.yml, as named there (a test holds the two together) */
 export const STACK_NAMES: readonly string[] = [
   'registry_data', 'sablier_data', 'registry_cache_data', 'registry_cache_ghcr_data', 'sablier_themes', 'sablier_plugin', 'registry_conf',
-  'docker_filter_traefik', 'docker_filter_sablier', 'docker_filter_executor', 'p9m_executor', 'p9m_web', 'p9m_certs', 'p9m_login', 'p9m_login_scripts', 'p9m_login_key', 'p9m_inner_ops', 'p9m_inner_carry',
+  'docker_filter_traefik', 'docker_filter_sablier', 'docker_filter_executor', 'p9m_executor', 'p9m_web', 'p9m_certs', 'p9m_login', 'p9m_login_scripts', 'p9m_login_key',
+  'p9m_inner_ops', 'p9m_inner_carry', 'p9m_registry_key', 'p9m_registry_cert',
   'default', TRAEFIK_NET, 'sablier-net', 'login-net', EGRESS_NETWORK,
 ]
 

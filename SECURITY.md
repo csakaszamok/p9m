@@ -8,7 +8,7 @@ Include what you found, how to reproduce it, and which version or commit you ran
 
 ## Supported versions
 
-Fixes go to the latest release series (e.g. 0.13.x) and to `main`. Purgatorium is before 1.0: upgrade to the latest release to get a fix.
+Fixes go to the latest release series (e.g. 0.13.x) and to `main`. Purgatorium is before 1.0: upgrade to the latest release to get a fix, [one minor version at a time](docs/upgrading.md).
 
 ## Security model
 

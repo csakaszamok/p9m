@@ -196,6 +196,14 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
     expect(step?.if).toBe("(inputs.only == '' && matrix.shard == 1) || inputs.only == 'login.sh'")
     expect(step?.run).toContain('P9M_PASSWORD=')
   })
+  it('the registry: who may push and pull, the scan, the deletes', () => {
+    const files = ['services/registryScans.ts', 'services/registryGc.ts', 'services/registryPasswords.ts', 'services/passwordHash.ts', 'services/secretRules.ts', 'services/tarReader.ts', 'services/executor/registryKey.ts',
+      'services/executor/registryToken.ts', 'services/executor/inProcess/registry.ts', 'routes/v2/auth/GET.ts', 'routes/registry/notify/POST.ts', 'routes/sandboxes/[name]/registry/[app]/[digest]/DELETE.ts', 'registry/config.yml']
+    for (const f of files) {
+      expect(fs.existsSync(path.join(root, f)), f).toBe(true)
+      expect(runs(f), f).toEqual(['sysbox.yml egress.sh', 'sysbox.yml registry.sh'])
+    }
+  })
   it('names only scripts the workflow can run alone', () => {
     const files = fs.readdirSync(path.join(root, 'tests')).map(f => `tests/${f}`)
     const own = ['services/backup/x.ts', 'services/audit/x.ts', 'seccomp/x.json', 'services/dockerFilter/x.ts', 'services/lock.ts', 'services/imageMigration.ts', 'templates/claude-code/x', 'services/qemuHost.ts', 'services/kataVersion.ts', 'scripts/clone-sandbox.mjs', 'services/login/data.ts', 'services/login/select.ts']
@@ -205,7 +213,7 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
     for (const f of ['sysbox.yml', 'kata.yml', 'qemu.yml', 'full-e2e.yml']) expect(text(f), f).not.toMatch(/WEB_USER|web_user/)
     for (const f of ['services/webUser.ts', 'services/webData.ts']) expect(runs(f), f).toEqual(['sysbox.yml break-in.sh', 'sysbox.yml egress.sh', 'sysbox.yml rollback.sh', 'sysbox.yml web-user.sh'])
     // The login service's secrets, folder and sockets are the compose file's too
-    expect(runs('docker-compose.yml')).toEqual(['break-in.sh', 'egress.sh', 'login.sh', 'rollback.sh', 'web-user.sh'].map(s => `sysbox.yml ${s}`))
+    expect(runs('docker-compose.yml')).toEqual(['break-in.sh', 'egress.sh', 'login.sh', 'registry.sh', 'rollback.sh', 'web-user.sh'].map(s => `sysbox.yml ${s}`))
     for (const f of ['services/tlsConfig.ts', 'services/tcpCert.ts']) expect(runs(f), f).toEqual(['sysbox.yml egress.sh', 'sysbox.yml web-user.sh'])
   })
   it('starts nothing for a fork, and puts no value of the pull request into the shell text', () => {

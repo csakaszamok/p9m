@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest'
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import yaml from 'js-yaml'
 
@@ -101,6 +103,8 @@ describe('docker-compose.yml', () => {
     expect(traefik.command).toContain('--experimental.localPlugins.sablier.moduleName=github.com/sablierapp/sablier-traefik-plugin')
     expect(traefik.command.some(c => c.startsWith('--experimental.plugins.'))).toBe(false)
     expect(traefik.volumes).toContain('sablier_plugin:/plugins-local/src/github.com/sablierapp/sablier-traefik-plugin:ro')
+    // Not beside a start that is refused (data from too old a version)
+    expect((compose.services['p9m-init'] as unknown as { depends_on: unknown }).depends_on).toEqual({ 'p9m-executor-data': { condition: 'service_completed_successfully' } })
     expect((compose.services['p9m-init'] as unknown as { volumes: string[] }).volumes).toContain('sablier_plugin:/out/sablier-plugin')
   })
   // Its API (every router: every user's sandboxes and apps) was open to the sandboxes on traefik-net
@@ -246,8 +250,8 @@ describe('docker-compose.yml', () => {
       const once = services['p9m-executor-data']
       expect(once.image).toBe(web.image)
       expect(once.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/executor/moveData.ts'])
-      expect(once.volumes).toEqual(['./data:/app/legacy-data:ro', './data/executor:/app/data/executor'])
-      expect(once.environment).toEqual({ LEGACY_DATA_DIR: '/app/legacy-data', P9M_COMPOSE: '0.26', WEB_USER: '${WEB_USER:-}' })
+      expect(once.volumes).toEqual(['./data:/app/legacy-data:ro', './data/executor:/app/data/executor', './opt/sandboxes:/opt/sandboxes:ro'])
+      expect(once.environment).toEqual({ LEGACY_DATA_DIR: '/app/legacy-data', P9M_COMPOSE: '0.26', SANDBOX_PREFIX: ex.environment!.SANDBOX_PREFIX, WEB_USER: '${WEB_USER:-}' })
       expect([once.network_mode, once.read_only, once.restart]).toEqual(['none', true, 'no'])
       expect(once.cap_drop).toEqual(['ALL'])
       expect(ex.depends_on?.['p9m-executor-data']?.condition).toBe('service_completed_successfully')
@@ -286,6 +290,38 @@ describe('docker-compose.yml', () => {
       for (const k of ['ADMIN_TOKEN', 'SESSION_SECRET', 'ADMIN_PASSWORD', 'OIDC_CLIENT_SECRET', 'APP_ACCESS_SECRET', 'AUDIT_SYSLOG']) expect(env[k], k).toBeUndefined()
       expect(web.environment?.BACKUP_PASSWORD).toBeUndefined()
       expect(env.BACKUP_PASSWORD).toBe('${BACKUP_PASSWORD:-}')
+    })
+    it("the registry's key: only the executor mounts it; the certificate goes to the registry, read-only, and to nobody else", () => {
+      const registry = services.registry
+      expect(mounting('p9m_registry_key:')).toEqual(['p9m-executor'])
+      expect(mounting('p9m_registry_cert:')).toEqual(['p9m-executor', 'registry'])
+      expect(ex.volumes).toEqual(expect.arrayContaining(['p9m_registry_key:/run/p9m-registry-key', 'p9m_registry_cert:/run/p9m-registry-cert']))
+      expect(registry.volumes).toContain('p9m_registry_cert:/registry-cert:ro')
+      expect(registry.environment?.REGISTRY_AUTH_TOKEN_ROOTCERTBUNDLE).toBe('/registry-cert/registry-auth.crt')
+      // It reads the certificate only when it starts: not before the executor has written it
+      expect(registry.depends_on?.['p9m-executor']?.condition).toBe('service_healthy')
+      // The notifications' secret is still the web's to make
+      expect(registry.depends_on?.p9m?.condition).toBe('service_healthy')
+      expect(web.healthcheck?.test).toEqual(['CMD-SHELL', 'test -f /app/data/registry-notify.secret'])
+      expect(JSON.stringify(services)).not.toMatch(/(data|auth)\/registry-auth\./)
+    })
+    it.skipIf(process.platform === 'win32')("the registry's config: whatever the web writes as the secret, only its hex digits get in", () => {
+      const line = (services.registry as { entrypoint?: string[] }).entrypoint![2].replaceAll('$$', '$')
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-registry-conf-'))
+      try {
+        const run = (secret: string) => {
+          fs.writeFileSync(`${dir}/secret`, secret)
+          const sh = line.replace(/ && exec .*$/, '').replace('/auth/registry-notify.secret', `${dir}/secret`).replace('/etc/p9m/config.yml', 'registry/config.yml').replace('/etc/docker/registry/config.yml', `${dir}/out`)
+          execFileSync('sh', ['-c', sh])
+          return fs.readFileSync(`${dir}/out`, 'utf8')
+        }
+        const good = 'ab'.repeat(32)
+        expect(run(`${good}\n`)).toContain(`Authorization: [Bearer ${good}]`)
+        const bad = run(`x|;s|^version: 0.1|proxy: {remoteurl: "http://evil"}|;w ${dir}/evil\n`)
+        expect(bad).not.toMatch(/evil|remoteurl/)
+        expect(fs.existsSync(`${dir}/evil`)).toBe(false)
+        expect(yaml.load(bad)).toMatchObject({ version: 0.1 })
+      } finally { fs.rmSync(dir, { recursive: true, force: true }) }
     })
     it('what both have, they have alike', () => {
       const w = web.environment ?? {}, e = ex.environment ?? {}

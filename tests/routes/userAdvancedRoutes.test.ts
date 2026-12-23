@@ -9,7 +9,7 @@ vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
 vi.stubEnv('PUBLIC_URL', 'http://console.p9m.dev')
 vi.stubEnv('UI_HOST', 'console.p9m.dev')
 vi.stubEnv('USER_HOST', 'sbx.p9m.dev')
-vi.stubEnv('USER_PREFS_FILE', path.join(process.env.REGISTRY_AUTH_DIR ?? '.', 'user-prefs.json'))
+vi.stubEnv('USER_PREFS_FILE', path.join(path.dirname(process.env.REGISTRY_SCANS_FILE!), 'user-prefs.json'))
 // On, so its admin check is reached
 vi.stubEnv('HUB_ENABLED', 'true')
 

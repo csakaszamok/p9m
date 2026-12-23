@@ -62,7 +62,7 @@ Each sandbox's files (compose file, certificates, tunnel config) live in `opt/sa
 >         - subnet: 10.11.0.0/20
 > ```
 >
-> On a server already running, the network must be made again: take Purgatorium and the sandboxes' containers down (their data stays: they wake as from a deep sleep), remove the network, and start Purgatorium again:
+> On a server already running, the network must be made again: take Purgatorium and the sandboxes' containers down (their data stays: they wake as from a deep sleep), remove the network, and start Purgatorium again (`p9m-` in the second line is what the sandboxes' names begin with: your `SANDBOX_PREFIX`, if you set one):
 >
 > ```sh
 > docker compose down
@@ -109,7 +109,7 @@ grep -E '^ +"(bip": "[0-9]|default-address-pools")' /etc/docker/daemon.json
 
 Go on only if the second line said `OK` and the last one shows **two** lines, `bip` and `default-address-pools`. With one of them missing, sysbox's installer wants to restart Docker, and refuses to install while there is any container at all, stopped ones too.
 
-**2. Stop** Purgatorium, then the sandboxes. Nothing is removed. A sandbox may take up to 3 minutes to stop, all of them at about the same time:
+**2. Stop** Purgatorium, then the sandboxes. Nothing is removed. A sandbox may take up to 3 minutes to stop, all of them at about the same time. In the second line `p9m-` is what their names begin with: put your `SANDBOX_PREFIX` there if you set one.
 
 ```bash
 docker compose stop

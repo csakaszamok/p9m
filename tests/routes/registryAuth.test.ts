@@ -6,10 +6,13 @@ import { tempAuditLog } from '../helpers/auditLog'
 vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
 vi.mock('../../services/tokens', () => ({ resolveToken: vi.fn((t: string) => t === 'p9m_scoped' ? { owner: 'alice', sandbox: 'p9m-shop' } : t === 'p9m_alice' ? { owner: 'alice', sandbox: null, creator: null } : t === 'p9m_creator' ? { owner: 'alice', sandbox: null, creator: ['p9m-mine'] } : null) }))
 vi.mock('../../services/registryScans', () => ({ publicPullAllowed: vi.fn(async (r: string) => r !== 'shop/unscanned') }))
-vi.mock('../../services/sandbox', () => ({ sandboxService: { listSandboxStates: vi.fn(async () => [{ name: 'p9m-shop', owner: 'alice' }]) } }))
-vi.mock('../../services/registryAuth', async orig => ({ ...(await orig<object>()), verifyPassword: vi.fn(async (pw: string) => pw === 'regpw') }))
+vi.mock('../../services/passwordHash', () => ({ verifyPassword: vi.fn(async (pw: string, stored: string) => pw === 'regpw' && stored === 'salt:hash') }))
 vi.mock('../../services/registryPasswords', () => ({ registryHashOf: vi.fn((user: string) => (user === 'shop' ? 'salt:hash' : null)) }))
 const { default: get } = await import('../../routes/v2/auth/GET')
+const { checked } = await import('../../services/executor/checks')
+const { createInProcessExecutor } = await import('../../services/executor/inProcess')
+const { createRegistryToken } = await import('../../services/executor/registryToken')
+const { setExecutorForTests } = await import('../../services/executor/index')
 const { login, proverForTests, setLoginForTests } = await import('../../services/login/index')
 const { LoginDownError } = await import('../../services/login/client')
 const { CallRefused } = await import('../../services/login/ops')
@@ -20,7 +23,20 @@ beforeAll(() => { tests = { ...login(), proveNow: proverForTests()! } })
 const payload = async (res: Response) => JSON.parse(Buffer.from((await res.json()).token.split('.')[1], 'base64url').toString())
 const req = (scope: string, auth?: string) => new Request(`http://localhost/v2/auth?service=registry.lvh.me&scope=${encodeURIComponent(scope)}`, { headers: auth ? { Authorization: `Basic ${Buffer.from(auth).toString('base64')}` } : {} })
 
-beforeEach(() => { vi.stubEnv('REGISTRY_PUBLIC_PULL', 'true') })
+/** Alice's shop, as p9m-executor finds it */
+const SHOP = path.join(process.env.SANDBOXES_DIR!, 'alice', 'p9m-shop')
+/** What the web asked the executor for */
+let asked: Array<{ caller: { role: string }; args: Record<string, unknown> }> = []
+beforeEach(() => {
+  vi.stubEnv('REGISTRY_PUBLIC_PULL', 'true')
+  fs.mkdirSync(SHOP, { recursive: true })
+  fs.writeFileSync(path.join(SHOP, 'docker-compose.yml'), 'services:\n  sandbox:\n    labels:\n      p9m.owner: alice\n')
+  asked = []
+  // One for each test: it counts the wrong passwords
+  const handler = createRegistryToken()
+  setExecutorForTests(checked(createInProcessExecutor({ 'registry.token': (caller, args) => { asked.push({ caller, args }); return handler(caller, args) } })))
+})
+afterEach(() => { setExecutorForTests(null); fs.rmSync(SHOP, { recursive: true, force: true }) })
 
 describe('GET /v2/auth', () => {
   it.each([undefined, '', 'false', 'yes'])('anonymous pulls nothing unless REGISTRY_PUBLIC_PULL is true (%s)', async v => {
@@ -91,6 +107,53 @@ describe('GET /v2/auth and the login service', () => {
   })
 })
 
+describe('GET /v2/auth: what the web passes on', () => {
+  const bothOf = async (scope: string, login?: string) => (await payload(await get(req(scope, login)))).access
+  it('never a delete, also for the admin and an owner: only the console deletes', async () => {
+    for (const login of ['x:admin-secret', 'x:p9m_alice', 'shop:regpw', undefined]) {
+      expect(await bothOf('repository:shop/todo:pull,push,delete,*', login)).toEqual([{ type: 'repository', name: 'shop/todo', actions: login ? ['pull', 'push'] : ['pull'] }])
+    }
+    expect(JSON.stringify(asked)).not.toMatch(/delete|\*/)
+  })
+  it('for nobody signed in: a pull of the public ones, as the task registry; the others are not asked for', async () => {
+    await get(req('repository:shop/todo:pull,push repository:shop/unscanned:pull registry:catalog:*'))
+    expect(asked).toEqual([{ caller: expect.objectContaining({ role: 'system', task: 'registry' }), args: { want: [{ repo: 'shop/todo', actions: ['pull'] }] } }])
+  })
+  it('the catalog: the admin only', async () => {
+    expect(await bothOf('registry:catalog:*', 'x:admin-secret')).toEqual([{ type: 'registry', name: 'catalog', actions: ['*'] }])
+    for (const login of ['x:p9m_alice', 'shop:regpw', undefined]) expect(await bothOf('registry:catalog:*', login)).toEqual([])
+  })
+  it('two scopes of one repository are one; what is no repository is left out; more than twenty are refused', async () => {
+    expect(await bothOf('repository:shop/todo:pull repository:shop/todo:push repository:shop/../x:push repository:Shop/x:push repository:shop repository registry :', 'x:p9m_alice')).toEqual([{ type: 'repository', name: 'shop/todo', actions: ['pull', 'push'] }])
+    expect((await get(req(Array.from({ length: 21 }, (_, i) => `repository:shop/a${i}:pull`).join(' '), 'x:p9m_alice'))).status).toBe(400)
+  })
+  it('an audience of the caller\'s own is not taken: the token is for this server\'s registry', async () => {
+    const res = await get(new Request('http://localhost/v2/auth?service=registry.elsewhere.example&scope=repository:shop/todo:pull'))
+    expect((await payload(res)).aud).toBe(`registry.${process.env.HOST_DOMAIN ?? 'lvh.me'}`)
+  })
+  it('ten wrong passwords: 429 with when to come back; one that was right before still pushes, and a token too', async () => {
+    expect((await get(req('repository:shop/todo:push', 'shop:regpw'))).status).toBe(200)
+    for (let i = 0; i < 10; i++) expect((await get(req('repository:shop/todo:push', `shop:no${i}`))).status).toBe(401)
+    const res = await get(req('repository:shop/todo:push', 'shop:no'))
+    expect([res.status, res.headers.get('retry-after')]).toEqual([429, '60'])
+    expect(await res.json()).toMatchObject({ errors: [{ code: 'TOOMANYREQUESTS' }] })
+    for (const login of ['shop:regpw', 'shop:p9m_alice']) expect((await get(req('repository:shop/todo:push', login))).status).toBe(200)
+  })
+  it('gives its signal on: a client that goes away frees the place of its check', async () => {
+    const signals: unknown[] = []
+    setExecutorForTests({ call: async (_c: unknown, _op: unknown, _a: unknown, o?: { signal?: AbortSignal }) => { signals.push(o?.signal); return { refused: 'password' } } } as never)
+    for (const login of ['shop:no', 'x:p9m_alice', undefined]) {
+      const r = req('repository:shop/todo:push', login)
+      await get(r)
+      expect(signals.at(-1)).toBe(r.signal)
+    }
+  })
+  it('what cannot be a password is refused without the executor', async () => {
+    for (const login of ['Shop:x', 'a b:x', `shop:${'x'.repeat(201)}`, 'shop:a\u0000b']) expect((await get(req('repository:shop/todo:pull', login))).status).toBe(401)
+    expect(asked).toEqual([])
+  })
+})
+
 describe('GET /v2/auth, review fixes', () => {
   it('anonymous pull is refused for a repo the registry has versions of that were never scanned', async () => {
     expect((await payload(await get(req('repository:shop/unscanned:pull')))).access).toEqual([])
@@ -117,15 +180,10 @@ describe('GET /v2/auth, the audit log', () => {
   })
 
   it('the registry password: via registry-password, the sandbox\'s owner', async () => {
-    const dir = path.join(process.env.SANDBOXES_DIR!, 'alice', 'p9m-shop')
-    fs.mkdirSync(dir, { recursive: true })
-    fs.writeFileSync(path.join(dir, 'docker-compose.yml'), 'services:\n  sandbox:\n    labels:\n      p9m.owner: alice@example.com\n')
-    try {
-      await get(req('repository:shop/todo:push', 'shop:regpw'))
-      const [ev] = await log.events()
-      expect(ev).toMatchObject({ action: 'registry.push_token', actor: { sub: 'alice@example.com', via: 'registry-password' }, detail: { repository: 'shop/todo' } })
-      expect(await log.text()).not.toContain('regpw')
-    } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+    await get(req('repository:shop/todo:push', 'shop:regpw'))
+    const [ev] = await log.events()
+    expect(ev).toMatchObject({ action: 'registry.push_token', actor: { sub: 'alice', via: 'registry-password', scope: 'p9m-shop' }, detail: { repository: 'shop/todo' } })
+    expect(await log.text()).not.toContain('regpw')
   })
 
   it('a refused login with a user name that is no registry user: anonymous, nothing typed recorded', async () => {
@@ -147,7 +205,7 @@ describe('GET /v2/auth, the audit log', () => {
   })
 
   it('refused logins are limited: 30 per address in 10 minutes, the rest counted', async () => {
-    for (let i = 0; i < 35; i++) expect((await get(req('repository:shop/todo:pull', 'shop:wrong'))).status).toBe(401)
+    for (let i = 0; i < 35; i++) expect((await get(req('repository:shop/todo:pull', 'shop:wrong'))).status).toBe(i < 10 ? 401 : 429)
     const evs = await log.events()
     expect(evs.filter(e => e.action === 'registry.login')).toHaveLength(30)
   })

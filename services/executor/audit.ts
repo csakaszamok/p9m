@@ -2,6 +2,8 @@ import { onAuditWrite, recordEvent, recordUnauthenticated } from '../audit/index
 import { ANONYMOUS, outcomeOf, SYSTEM } from '../audit/event'
 import type { Actor, AuditEvent, EventInput, Via } from '../audit/event'
 import { createJournal, type Journal } from './journal'
+import { sandboxName } from '../naming'
+import { ownerOfSandbox } from '../sandboxPaths'
 import type { AuditCursor, Handler } from './ops'
 import type { CallRecord } from './server'
 
@@ -20,6 +22,8 @@ export const READ_OPS: ReadonlySet<string> = new Set([
   'inner.apps', 'inner.containers', 'inner.volumes', 'inner.logs', 'events.drain', 'sandbox.removalPending', 'audit.drain', 'sandbox.shellResize', 'sandbox.shellExit',
   // Not a read, but only what the web saw a running sandbox show, kept for while it sleeps: as often as its apps change
   'sandbox.remember',
+  // recordTokens says which of them are worth an event
+  'registry.token',
 ])
 
 /** Answered by a sandbox's own Docker */
@@ -33,6 +37,10 @@ export function auditOfCall(r: CallRecord): EventInput | null {
   if (READ_OPS.has(r.op) && r.status < 400) return null
   // Nor when a sandbox's Docker does not answer: nobody was refused, and it is asked again every 10 s, by an open tab every 2 s
   if (INNER_LISTS.has(r.op) && r.status >= 500) return null
+  return eventOf(r)
+}
+
+function eventOf(r: Omit<CallRecord, 'ms'>): EventInput {
   const c = r.caller
   const system = c?.role === 'system' ? c : null
   const actor: Actor = !c ? ANONYMOUS : c.role === 'system' ? SYSTEM : {
@@ -63,6 +71,37 @@ export function recordCall(r: CallRecord): void {
     if (r.caller) void recordEvent(e)
     else recordUnauthenticated(e)
   } catch { /* the audit log never fails a call */ }
+}
+
+/**
+ * registry.token with its events: one for each repository a token may change, and one for a refused password. Tokens
+ * that only pull are none (several to a pull, and it changes nothing). A user name that is no sandbox's is not written:
+ * it may be a token typed in the wrong place.
+ */
+export function recordTokens(handler: Handler<'registry.token'>, o: { ownerOf?: (name: string) => string | null } = {}): Handler<'registry.token'> {
+  const ownerOf = o.ownerOf ?? ownerOfSandbox
+  return async (caller, args, opts) => {
+    const out = await handler(caller, args, opts)
+    try {
+      const user = args.password?.user
+      const sandbox = user === undefined ? null : sandboxName(user)
+      const event = (status: number) => eventOf({ op: 'registry.token', caller, requestId: opts?.requestId ?? null, status })
+      if ('refused' in out) {
+        // Whose it is only for one that is written: a name that is no sandbox's takes a look through every folder
+        recordUnauthenticated({ ...event(out.refused === 'too many' ? 429 : 401), channel: 'api', actor: ANONYMOUS, detail: { refused: out.refused } },
+          () => sandbox !== null && ownerOf(sandbox) !== null ? { actor: { sub: user!, via: 'registry-password' } } : {})
+        return out
+      }
+      for (const a of out.access) {
+        if (a.type !== 'repository' || a.actions.every(x => x === 'pull')) continue
+        void recordEvent({
+          ...event(200), ...(sandbox !== null ? { channel: 'api' as const, actor: { sub: ownerOf(sandbox) ?? user!, via: 'registry-password' as const, scope: sandbox } } : {}),
+          detail: { repository: a.name, actions: a.actions.join(',') },
+        })
+      }
+    } catch { /* the audit log never fails a call */ }
+    return out
+  }
 }
 
 /** One drain's events, at most */

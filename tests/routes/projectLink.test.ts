@@ -112,9 +112,14 @@ describe('project_dir_link', () => {
 
   it('a link with a token and broken keys: 500, no token', async () => {
     const owner = 'bob@example.com'
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
     const grant = await approvalOf(owner, { kind: 'sandbox', sandbox: 'p9m-bad' })
     const res = await fetchDir(await initLink(owner, 'p9m-bad', which('p9m-bad', owner), grant))
     expect(res.status).toBe(500)
+    // What to do is said to whoever runs curl, and the administrator finds it in the log
+    expect(await res.text()).toMatch(/^the sandbox's Docker keys cannot be used, .*: make new ones .*Rotate Docker keys.*\n$/)
+    expect(log.mock.calls.flat().join(' ')).toMatch(/p9m-bad.*(private key|certificate)/)
+    log.mockRestore()
     expect(listTokens(owner)).toHaveLength(0)
     // What they agreed to is not used up either
     expect(await login().call('grant.use', { code: grant })).toMatchObject({ ok: true })

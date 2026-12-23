@@ -25,8 +25,11 @@ export class AuditLimiter {
 
   constructor(private write: (e: EventInput) => void, private now: () => number = () => performance.now(), private wall: () => number = Date.now) {}
 
-  /** Writes the event, or counts it when its address and action, or all addresses, are over their limit. */
-  record(e: EventInput): void {
+  /**
+   * Writes the event, or counts it when its address and action, or all addresses, are over their limit. `more`: what
+   * costs something to find out, asked only for an event that is written.
+   */
+  record(e: EventInput, more?: () => Partial<EventInput>): void {
     const t = this.now()
     this.rollAll(t)
     const key = `${e.ip ?? ''} ${e.action}`
@@ -44,7 +47,7 @@ export class AuditLimiter {
     }
     c.n++
     this.all.n++
-    this.write(e)
+    this.write(more ? { ...e, ...more() } : e)
   }
 
   /** Writes what the windows that ended left out, and forgets them (the timer's work; tests call it). */

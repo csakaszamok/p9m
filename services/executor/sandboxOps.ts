@@ -44,7 +44,7 @@ import { jobToCreate } from '../backup/restoreJobs'
 import { claimStart, clearStartClaim, startFrom, startInProgress, type StartClaim } from '../startClaim'
 import { backupState, MANIFEST_FILE, STATE_FILE, type BackupState } from '../backup/state'
 import { recordDeleted } from '../backup/stateWrite'
-import { hashPassword } from '../registryAuth'
+import { hashPassword } from '../passwordHash'
 import { ownHostTaken, uiHost } from '../uiHost'
 import { userHost } from '../userHost'
 import { listProjectVolumes, exportVolume, holdsDiskFile, volumeExcludes, removeVolume, stopProjectContainers, removeProjectContainers } from '../project'
@@ -354,7 +354,7 @@ export const sandboxOps = {
       ...(base ? { system_base: `${hostSandboxesDir}/${BASES_DIR}/${base.key}` } : {}),
     }
     const registryPassword = crypto.randomBytes(16).toString('hex')
-    fs.writeFileSync(`${dir}/registry.hash`, await hashPassword(registryPassword))
+    fs.writeFileSync(`${dir}/registry.hash`, await hashPassword(registryPassword), { mode: 0o600 })
     timer.lap('files')
 
     let extras: Record<string, string> = {}

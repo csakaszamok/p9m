@@ -42,6 +42,7 @@ export default audited('GET project-dir/[token]', async (req: Request): Promise<
     keepProof(allowed.proof, allowed.principal)
     const k = await executor().call(allowed.principal, 'inner.keys', { name })
     try { checkDockerKeys(k.ca_cert, k.client_cert, k.client_key) } catch (err) {
+      console.error(`[project-dir] ${name}: its Docker keys cannot be used:`, (err as Error).message)
       return text(`the sandbox's Docker keys cannot be used, ${(err as Error).message}: make new ones in Purgatorium (the sandbox, Access, Rotate Docker keys), then ask for a new link (project_dir_link)\n`, 500)
     }
     let files: Array<{ name: string; data: string; mode?: number }>

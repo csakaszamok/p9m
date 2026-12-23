@@ -46,6 +46,23 @@ describe("the executor's entry point", () => {
     expect(fs.readdirSync(path.join(data, 'executor', 'audit')).length).toBe(1)
   })
 
+  it("the registry's key pair is there before it listens; without one only the registry stands still", async () => {
+    const data = dataDir()
+    vi.stubEnv('REGISTRY_KEY_DIR', path.join(data, 'key'))
+    vi.stubEnv('REGISTRY_CERT_DIR', path.join(data, 'cert'))
+    const listen = vi.spyOn(net.Server.prototype, 'listen').mockImplementationOnce(() => { throw new Error('listening now') })
+    await expect(startExecutor({ path: testSocket(), background: false, proofs })).rejects.toThrow('listening now')
+    listen.mockRestore()
+    expect([fs.existsSync(path.join(data, 'key', 'registry-auth.key')), fs.existsSync(path.join(data, 'cert', 'registry-auth.crt'))]).toEqual([true, true])
+    // A file where its folder should be
+    vi.stubEnv('REGISTRY_KEY_DIR', path.join(data, 'cert', 'registry-auth.crt'))
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const at = testSocket()
+    running = await startExecutor({ path: at, background: false, proofs })
+    expect(errors.mock.calls.flat().join()).toMatch(/no key pair for the registry's tokens/)
+    expect(await createSocketExecutor({ path: at, proofFor }).call(systemCaller('audit'), 'audit.drain', { after: { boot: 'none', seq: 0 } })).toMatchObject({ events: [] })
+  })
+
   it('its background waits for the first egress.ready', async () => {
     dataDir()
     const at = testSocket()

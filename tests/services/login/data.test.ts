@@ -19,7 +19,9 @@ const NOW = new Date('2026-12-22T10:00:00Z')
 
 let top: string, from: string, to: string
 const said: string[] = []
-const log = (s: string) => { said.push(s) }
+// Only root can give files away: run by another user (a CI runner), each start says so, and that is not what is tested
+const notGiven = (s: string) => process.getuid?.() !== 0 && / could not be given to 10002:/.test(s)
+const log = (s: string) => { if (!notGiven(s)) said.push(s) }
 beforeEach(() => {
   said.length = 0
   top = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-login-data-'))
@@ -574,7 +576,7 @@ describe.skipIf(process.platform !== 'linux')('the one-shot p9m-login-data', { t
     const all = { P9M_COMPOSE: '0.26', LOGIN_DATA_DIR: to, P9M_LOGIN_SOCKET: `${top}/none.sock`, P9M_LOGIN_SCRIPTS_SOCKET: `${top}/none2.sock`, P9M_LOGIN_KEY_OUT: `${top}/key/public.pem`, ...env }
     for (const [k, v] of Object.entries(all)) vi.stubEnv(k, v)
     const out: string[] = []
-    const spies = [vi.spyOn(console, 'log'), vi.spyOn(console, 'error')].map(s => s.mockImplementation((...a: unknown[]) => { out.push(a.join(' ')) }))
+    const spies = [vi.spyOn(console, 'log'), vi.spyOn(console, 'error')].map(s => s.mockImplementation((...a: unknown[]) => { if (!notGiven(a.join(' '))) out.push(a.join(' ')) }))
     const argv = process.argv
     process.argv = ['node', 'moveData.ts', ...args]
     vi.resetModules()

@@ -35,6 +35,8 @@ const OWN = [
   // Who is asking: every way in, and a break-in without a proof. The modules beside login/ are only its own
   [/^services\/login\/|^services\/(principal|cookies|tokens|sshKeys|session|oidc|loginGuard|executor\/proof)\.ts$|^docker-compose\.yml$|^tests\/compose\/oidc-provider\./, 'login.sh'],
   [/^services\/login\/|^services\/(principal|cookies|tokens|sshKeys|session|oidc|loginGuard|executor\/proof)\.ts$/, 'break-in.sh'],
+  // The registry: who may push and pull, its tokens, the scan, the deletes and the garbage collection
+  [/^services\/(registry\w*|passwordHash|secretRules|tarReader)\.ts$|^services\/executor\/(registry\w*|inProcess\/registry)\.ts$|^routes\/(v2\/auth|registry|sandboxes\/\[name\]\/registry)\/|^registry\/|^docker-compose\.yml$/, 'registry.sh'],
   // What keeps a break-in into the web away from Docker: the executor's socket and checks, the compose split
   [/^services\/executor\/(checks|followUp|schema|wire|server)\.ts$|^services\/scriptSocket\.ts$|^scripts\/web-call\.mjs$|^services\/web(User|Data|DataRun)\.ts$|^docker-compose\.yml$/, 'break-in.sh'],
 ]

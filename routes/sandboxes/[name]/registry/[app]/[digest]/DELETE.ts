@@ -2,7 +2,7 @@ import { requirePrincipal } from '../../../../../../services/principal'
 import { throwSignIn } from '../../../../../../services/login/asCaller'
 import { getOwnedSandbox } from '../../../../../../services/access'
 import { versionsOf, forgetVersion } from '../../../../../../services/registryScans'
-import { issueToken } from '../../../../../../services/registryAuth'
+import { executor } from '../../../../../../services/executor'
 import { rawNameOf } from '../../../../../../services/naming'
 import { audited } from '../../../../../../services/audit/audited'
 import { addAuditDetail } from '../../../../../../services/audit/context'
@@ -10,7 +10,7 @@ import { addAuditDetail } from '../../../../../../services/audit/context'
 export const openapi = {
   mcp: { name: 'delete_sandbox_image_version' },
   summary: "Delete a version of one of the sandbox's images from the p9m registry",
-  description: 'The app name is URL-encoded when it has slashes (team%2Fapi for <sandbox>/team/api). An index takes its platform manifests with it; the space comes back at the weekly garbage collection.',
+  description: 'The app name is URL-encoded when it has slashes (team%2Fapi for <sandbox>/team/api). An index takes its platform manifests with it; its layers go, and the space comes back, at the weekly garbage collection: until then a Docker that has pulled or pushed it before can still pull it by its digest.',
   tags: ['sandboxes'],
   security: [{ bearerAuth: [] }],
   responses: { 200: { description: '{ deleted }' }, 404: { description: 'No such sandbox or version' }, 502: { description: 'The registry refused' } },
@@ -27,7 +27,10 @@ export default audited('DELETE sandboxes/[name]/registry/[app]/[digest]', async 
   const repo = `${rawNameOf(name) ?? name}/${app}`
   addAuditDetail({ repository: repo, digest })
   if (!versionsOf(repo).some(v => v.digest === digest)) return Response.json({ error: 'no such version' }, { status: 404 })
-  const auth = { Authorization: `Bearer ${issueToken('p9m', `registry.${process.env.HOST_DOMAIN ?? 'lvh.me'}`, [{ type: 'repository', name: repo, actions: ['pull', 'push', 'delete'] }])}` }
+  // With the caller's own proof, for this one repository: the web by itself may only pull
+  const out = await executor().call(p, 'registry.token', { want: [{ repo, actions: ['pull', 'delete'] }] })
+  if ('refused' in out || !out.access.some(a => a.name === repo && a.actions.includes('delete'))) return Response.json({ error: 'registry: no right to delete it' }, { status: 502 })
+  const auth = { Authorization: `Bearer ${out.token}` }
   const base = `${process.env.REGISTRY_INTERNAL_URL ?? 'http://registry:5000'}/v2/${repo}/manifests`
   // An index's platform manifests stay pullable by digest unless they go too
   let children: string[] = []

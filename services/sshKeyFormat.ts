@@ -31,8 +31,18 @@ export function parsePublicKey(text: string): ParsedKey | { error: string } {
     if (bits === null) return { error: 'not a public key: its data is broken' }
     if (bits < MIN_RSA_BITS) return { error: `the RSA key has ${bits} bits, at least ${MIN_RSA_BITS} are needed: make a new one (ssh-keygen -t ed25519)` }
   }
-  const fingerprint = `SHA256:${crypto.createHash('sha256').update(blob).digest('base64').replace(/=+$/, '')}`
+  const fingerprint = fingerprintOf(blob)
   return { type, base64, comment: comment.join(' '), fingerprint, line: `${type} ${base64}` }
+}
+
+const fingerprintOf = (blob: Buffer) => `SHA256:${crypto.createHash('sha256').update(blob).digest('base64').replace(/=+$/, '')}`
+
+/** A line of authorized_keys for the log: its fingerprint, and its comment as far as it is short and plain */
+export function keyForLog(line: string): string {
+  const [, base64 = '', ...comment] = line.trim().split(/\s+/)
+  // eslint-disable-next-line no-control-regex
+  const said = comment.join(' ').replace(/[\u0000-\u001f\u007f-\u009f]/g, '').slice(0, 80)
+  return fingerprintOf(Buffer.from(base64, 'base64')) + (said && ` (${said})`)
 }
 
 /** The length of an ssh-rsa key's modulus, the third of its fields (type, exponent, modulus); null when it is cut off */

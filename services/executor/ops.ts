@@ -21,7 +21,7 @@ import type { Usage } from '../usageSampler'
 import type { DrainAnswer } from './events'
 import type { Cursor } from './journal'
 import type { TerminalResume } from '../terminalResume'
-import type { Busy, Caller, CreatedSandbox, DockerStats, Download, HostInfo, Removed, SandboxMeta, SandboxState, ShellHandle, StartAnswer, WakeAnswer } from './types'
+import type { Busy, Caller, CreatedSandbox, DockerStats, Download, HostInfo, RegistryAccess, Removed, SandboxMeta, SandboxState, ShellHandle, StartAnswer, WakeAnswer } from './types'
 
 type None = Record<string, never>
 export type RestoreJobPhase = 'preparing' | 'prepared' | 'created' | 'committed' | 'done' | 'failed'
@@ -216,6 +216,16 @@ export interface ExecutorOps {
   'sandbox.removalPending': { in: { deletionId: string }; out: { pending: boolean } }
   /** The web has stopped the session probes of a held sandbox (its sandbox.holding). counted: false when it was not the hold waited for, or too late */
   'sandbox.quiet': { in: { name: string; holdId: string }; out: { counted: boolean } }
+
+  // The registry
+  /**
+   * A token for the registry, signed: what of `want` the caller may do. The admin's catalog. password: a sandbox's (its
+   * raw name), system task registry only. public: the web's word that these passed their scan, good for a pull
+   */
+  'registry.token': {
+    in: { want: Array<{ repo: string; actions: Array<'pull' | 'push' | 'delete'> }>; catalog?: true; password?: { user: string; password: string }; public?: string[] }
+    out: { token: string; access: RegistryAccess; who: 'admin' | 'owner' | 'sandbox' | 'system' } | { refused: 'password' | 'too many' }
+  }
 
   // The audit log
   /**
