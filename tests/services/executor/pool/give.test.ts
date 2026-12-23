@@ -4,13 +4,13 @@ import path from 'node:path'
 import { clean, d, fakeTime, mocks, POOL, root, run, text } from '../../../helpers/poolDocker'
 
 vi.mock('../../../../services/dockerClient', () => mocks.dockerClient())
-vi.mock('../../../../services/docker', async orig => ({ ...(await mocks.docker(orig)), dockerRuntimes: async () => ['runc', 'sysbox-runc'], dockerHostInfo: async () => ({ OperatingSystem: 'Ubuntu 24.04', KernelVersion: '6.8.0' }) }))
+vi.mock('../../../../services/docker', orig => mocks.docker(orig))
 vi.mock('../../../../services/compose', orig => mocks.compose(orig))
 vi.mock('../../../../services/project', orig => mocks.project(orig))
 vi.mock('../../../../services/executor/ownFolders', () => mocks.ownFolders())
 vi.mock('../../../../services/executor/systemBase', orig => mocks.systemBase(orig))
 vi.mock('../../../../services/egress/gateways', orig => mocks.gateways(orig))
-vi.mock('../../../../services/sysboxVersion', async orig => ({ ...(await orig<object>()), sysboxVersion: async () => [0, 7, 1] }))
+vi.mock('../../../../services/sysboxVersion', orig => mocks.sysboxVersion(orig))
 vi.mock('../../../../services/wake', async orig => ({ ...(await orig<object>()), primeSablierSession: async () => true }))
 // Real certificates, beside all the other suites
 vi.setConfig({ testTimeout: 60_000 })
@@ -34,7 +34,6 @@ const ANN = 'a$b@x.test'
 const ARGS = { owner: ANN, innerStack: false, template: 'empty', runtime: 'sysbox', ownerKeys: [OWNERS] }
 const create = (more: object = {}) => run(sandboxOps.createSandbox({ ...ARGS, ...more }))
 const dirOf = (name: string) => `${POOL}/${name}`
-const given = vi.fn()
 /** Ready ones, oldest first, as the pool's round makes them */
 const ready = async (n: number) => {
   const all: string[] = []
@@ -54,9 +53,9 @@ const whole = (dir: string, owner = ANN) => {
 let log = vi.spyOn(console, 'log')
 
 beforeEach(() => {
-  fakeTime(); clean(); forgetSandboxDir(); given.mockReset(); quota.full = false
+  fakeTime(); clean(); forgetSandboxDir(); quota.full = false
   for (const n of give.readyNow()) give.takeOut(n)
-  give.connectPool({ key: async () => 'k', given })
+  give.connectPool({ key: async () => 'k' })
   log = vi.spyOn(console, 'log').mockImplementation(() => {})
 })
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
@@ -84,7 +83,6 @@ describe('a create without a name', () => {
     // What an ordinary one has, no more and no less
     expect(fs.readdirSync(dir).sort()).toEqual(fs.readdirSync(`${root}/sb/a_b@x.test/${made.name}`).sort())
     expect((await announcedForTests(null)).filter(e => e.name === name)).toEqual([expect.objectContaining({ kind: 'sandbox.started', ...got.run })])
-    expect(given).toHaveBeenCalledTimes(1)
     expect(give.readyNow()).toEqual([])
     expect(log.mock.calls.map(c => String(c[0])).filter(l => l.includes(name))).toContainEqual(expect.stringMatching(/^\[create\] \S+ given in [\d.]+ s: /))
     // The name is its owner's, also once it is removed
@@ -223,11 +221,11 @@ describe('an error on the way', () => {
   })
   it('the answer is lost after the commit: it is in its owner\'s list, whole, and the next create gives another one', async () => {
     const [one, two] = await ready(2)
-    given.mockImplementation(() => { throw new Error('the connection is gone') })
-    await create().catch(() => {})
+    void sandboxOps.createSandbox(ARGS).catch(() => {})
+    await run((async () => { while (fs.existsSync(`${dirOf(one)}/pool.json`)) await new Promise(r => setTimeout(r, 1)) })())
+    forgetSandboxDir()
     whole(dirOf(one))
     expect(ownerOfSandbox(one)).toBe(ANN)
-    given.mockReset()
     expect((await create()).name).toBe(two)
   })
 })

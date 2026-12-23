@@ -3,6 +3,9 @@ const removing = new Map<string, Promise<string>>()
 
 export function isRemoving(name: string): boolean { return removing.has(name) }
 
+/** Those being deleted now */
+export const removingNow = (): string[] => [...removing.keys()]
+
 /** For whatever would start a sandbox. */
 export function refuseIfRemoving(name: string): void {
   if (isRemoving(name)) throw new Error(`Sandbox not found: ${name} is being deleted`)

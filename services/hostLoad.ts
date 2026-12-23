@@ -30,6 +30,11 @@ export function parseMeminfo(text: string): number | null {
   return total === null || avail === null ? null : Math.max(0, total - avail) * 1024
 }
 
+/** MemAvailable, in bytes: what a new sandbox could take; null where it cannot be read */
+export function memoryAvailable(read: (path: string) => string = p => readFileSync(p, 'utf8')): number | null {
+  try { const m = /^MemAvailable:\s+(\d+) kB$/m.exec(read('/proc/meminfo')); return m ? Number(m[1]) * 1024 : null } catch { return null }
+}
+
 /** Cores busy between two readings. */
 export function coresBusy(prev: CpuTimes, cur: CpuTimes): number | null {
   const dTotal = cur.total - prev.total, dBusy = cur.busy - prev.busy

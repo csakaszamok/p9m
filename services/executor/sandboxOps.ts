@@ -16,11 +16,11 @@ import vm from 'node:vm'
 import bcrypt from 'bcryptjs'
 import { generateCertBundle } from '../tls'
 import { loadTemplate, type SandboxTemplate } from '../templateLoader'
-import { loadRuntime } from '../runtimeLoader'
+import { loadRuntime, type SandboxRuntime } from '../runtimeLoader'
 import { stampCapabilities } from '../capabilities'
 import { writePorts } from '../declaredPorts'
 import { appHostsFromCompose } from '../appUrls'
-import { creatingDone, isCreating, markCreating, markWoken, wokenAtOf } from './busy'
+import { asCreate, creatingDone, isCreating, markCreating, markWoken, wokenAtOf } from './busy'
 import { announceStarted, announceStopped } from './events'
 import { ExecutorError } from './errors'
 import { dropInner } from './innerLink'
@@ -59,10 +59,10 @@ import { markSleptByHand } from '../sleptByHand'
 import { LOCK_FILE, LockedError, lockOf } from '../lock'
 import { markAsleepNow } from '../lockWrite'
 import { egressNet, egressPendingWhy, egressStatusSettled, forgetGateways, freeEgressIp } from '../egress/gateways'
-import { withGateway } from '../egress/compose'
+import { withGateway, type GatewayPlace } from '../egress/compose'
 import { MOVE_FILE } from '../egress/state'
 import { KeysOpenError, letWebRead } from '../webUser'
-import { rangesStore } from '../egress/ranges'
+import { newState } from '../egress/ranges'
 import { applyMode, writeState } from './egressFiles'
 import { envoyBeforeStart } from '../egress/beforeStart'
 import { isStackName } from '../dockerFilter/sandboxLabels'
@@ -209,6 +209,78 @@ export interface Made { certs: ReturnType<typeof generateCertBundle> | null; ext
 const nameTaken = (why: string) => Object.assign(new Error(why), { code: 'NAME_TAKEN' })
 const DRAW_AGAIN = ['NAME_TAKEN', 'CLEANING_UP', 'NAME_OWNED']
 
+// ---- The files a create writes that hold neither certificates nor what is its owner's. The pool's key is made of the
+// same (pool/key.ts), so all that goes into one of them has to come through here
+
+type Services = Record<string, unknown>
+const servicesOf = (runtime: SandboxRuntime): Services => (runtime.docker_compose.services ?? {}) as Services
+
+/** Beside the compose file, by name */
+export function configFiles(runtime: SandboxRuntime, gated: boolean, tokens: { frpToken: string; frpsApiPassword: string }): Record<string, string> {
+  const services = servicesOf(runtime)
+  return {
+    ...(runtime.capabilities?.docker !== false ? { 'daemon.json': daemonJson(process.env.HOST_DOMAIN ?? 'lvh.me', runtime.daemon_json) } : {}),
+    ...('frps' in services ? { 'frps.toml': frpsToml(tokens.frpToken, tokens.frpsApiPassword) } : {}),
+    ...('dns' in services ? { Corefile: gated ? GATEWAY_COREFILE : COREFILE } : {}),
+  }
+}
+
+export interface VarsOf {
+  name: string; rawName: string; runtime: string; template: string; createdAt: string; stack: string; own: string; owner: string
+  frpToken: string; frpsApiPassword: string; limits: Limits; sleep: { idleTimeout: string; deepSleepAfter: string }
+  system: { system_base: string; system_dir: string } | null
+}
+/** The ${variables} of its compose file */
+export const composeVars = (o: VarsOf): Record<string, string> => ({
+  name: o.name,
+  raw_name: o.rawName,
+  runtime_name: o.runtime,
+  template_name: o.template,
+  // p9m.compose label: "edited" on sandboxes made from a changed compose text before it was removed
+  compose_source: 'template',
+  created_at: o.createdAt,
+  // Its files are subpaths of the volume of opt/sandboxes (services/composeFiles.ts)
+  files_volume: sandboxesVolume(o.stack),
+  sandbox_path: o.own,
+  host_domain: appsDomain(),
+  frp_token: o.frpToken,
+  frps_api_auth: `p9m:${o.frpsApiPassword}`,
+  // Names the sandbox reaches through its socat (Traefik): the registry, the UI and the users' address (the UI's when off)
+  registry_host: `registry.${process.env.HOST_DOMAIN ?? 'lvh.me'}`,
+  ui_host: uiHost(),
+  user_host: userHost() ?? uiHost(),
+  idle_timeout: o.sleep.idleTimeout,
+  deep_sleep_after: o.sleep.deepSleepAfter,
+  owner: JSON.stringify(o.owner),
+  cpus: String(o.limits.cpus),
+  memory: memoryForCompose(o.limits.memory),
+  // The inner Docker's disk in MiB: only the qemu runtime uses it (VM_DOCKER_DISK_MB)
+  disk_mb: String(Math.round(diskDefault().bytes / 1024 ** 2)),
+  // SLEEP_PRUNE=off: the inner Docker keeps its dangling images and build cache when the sandbox stops
+  sleep_prune: process.env.SLEEP_PRUNE === 'off' ? 'off' : 'on',
+  // Where the overlays' lower folders are (the base this sandbox is pinned to), and its own upper ones
+  ...o.system,
+})
+
+/** The runtime's compose file for a new sandbox, its ${variables} and its gateway not in it yet */
+export async function newComposeDoc(runtime: SandboxRuntime, system: boolean, stack: string): Promise<Record<string, unknown>> {
+  // start_interval (a router sooner) needs Docker Engine 25: taken out below it, or compose refuses the file
+  // Every container's log rotated on the host (withLogLimits)
+  const doc = withLogLimits((await startIntervalSupported()) ? runtime.docker_compose : withoutStartInterval(runtime.docker_compose))
+  // What the runtime provides goes with the sandbox (capabilitiesOf reads it from here)
+  stampCapabilities(doc, runtime.capabilities)
+  if (system) withSystemVolume(doc, stack)
+  return doc
+}
+
+/** A copy of it with its egress gateway */
+export function gatedDoc(doc: Record<string, unknown>, name: string, place: GatewayPlace, stack: string): Record<string, unknown> {
+  const gated = structuredClone(doc)
+  withGateway(gated, name, place)
+  withFilesVolume(gated, stack) // there already, but in a runtime of one's own that mounts none of the files
+  return gated
+}
+
 /**
  * What of a sandbox is its owner's: their keys, its own key pair, its registry password, and which sandbox of its name
  * it is (the web never takes an event of an earlier one for it).
@@ -239,7 +311,9 @@ export const sandboxOps = {
   },
 
   /** Creates a sandbox; while it does, a request to its address waits instead of starting it (wake.ts). */
-  async createSandbox(asked: Creating): Promise<CreatedSandbox> {
+  createSandbox(asked: Creating): Promise<CreatedSandbox> { return asCreate(() => this.createAny(asked)) },
+
+  async createAny(asked: Creating): Promise<CreatedSandbox> {
     // Without a name it may be one that already runs
     const r = await (await import('./pool/give')).tryReady(asked, asked.ownerKeys)
     if ('given' in r) return r.given
@@ -321,7 +395,7 @@ export const sandboxOps = {
     }
     const stack = await stackOfFiles()
 
-    const services = (runtime.docker_compose.services ?? {}) as Record<string, unknown>
+    const services = servicesOf(runtime)
     const hasFrps = 'frps' in services
     // Out through an egress gateway: the firewall is on (Purgatorium is on egress-net) and the runtime says on what
     // network. Otherwise the sandbox is made as it was before the firewall. Wanted but not ready (Purgatorium's start
@@ -404,54 +478,23 @@ export const sandboxOps = {
     }
     // Apps from declared ports: none yet, and frpc's include file for them (the machine mounts ports/)
     if (runtime.capabilities?.apps === 'declared') writePorts(name, [], { dir, instance: rawName, domain: appDomain })
-    if (runsDocker) {
-      fs.mkdirSync(`${dir}/inner`, { recursive: true })
-      fs.writeFileSync(`${dir}/daemon.json`, daemonJson(hostDomain, runtime.daemon_json))
-    }
+    if (runsDocker) fs.mkdirSync(`${dir}/inner`, { recursive: true })
 
-    const frpToken = crypto.randomBytes(16).toString('hex')
-    const frpsApiPassword = newFrpsApiPassword()
-    if (hasFrps) fs.writeFileSync(`${dir}/frps.toml`, frpsToml(frpToken, frpsApiPassword))
-    if ('dns' in services) fs.writeFileSync(`${dir}/Corefile`, egress ? GATEWAY_COREFILE : COREFILE)
+    const tokens = { frpToken: crypto.randomBytes(16).toString('hex'), frpsApiPassword: newFrpsApiPassword() }
+    for (const [file, text] of Object.entries(configFiles(runtime, egress !== null, tokens))) fs.writeFileSync(`${dir}/${file}`, text)
     if (egress) {
       // Its rules, then Envoy's file from them: both there before the gateway's container is made
       try {
-        writeState(name, { mode: rangesStore.get().newMode, baseList: true, gateway: true, entries: [] })
+        writeState(name, newState())
         await applyMode(name)
       } catch (err) { await dropHalfMade(err) }
     }
 
     const sleep = writtenSleep(template, owner, { idleTimeout, deepSleepAfter })
-    const vars: Record<string, string> = {
-      name,
-      raw_name: rawName,
-      runtime_name: runtime.name,
-      template_name: template.name,
-      // p9m.compose label: "edited" on sandboxes made from a changed compose text before it was removed
-      compose_source: 'template',
-      created_at: createdAt,
-      // Its files are subpaths of the volume of opt/sandboxes (services/composeFiles.ts)
-      files_volume: sandboxesVolume(stack),
-      sandbox_path: `${path.basename(path.dirname(dir))}/${name}`,
-      host_domain: appDomain,
-      frp_token: frpToken,
-      frps_api_auth: `p9m:${frpsApiPassword}`,
-      // Names the sandbox reaches through its socat (Traefik): the registry, the UI and the users' address (the UI's when off)
-      registry_host: registryUrl,
-      ui_host: uiHost(),
-      user_host: userHost() ?? uiHost(),
-      idle_timeout: sleep.idleTimeout,
-      deep_sleep_after: sleep.deepSleepAfter,
-      owner: JSON.stringify(owner),
-      cpus: String(limits.cpus),
-      memory: memoryForCompose(limits.memory),
-      // The inner Docker's disk in MiB: only the qemu runtime uses it (VM_DOCKER_DISK_MB)
-      disk_mb: String(Math.round(diskDefault().bytes / 1024 ** 2)),
-      // SLEEP_PRUNE=off: the inner Docker keeps its dangling images and build cache when the sandbox stops
-      sleep_prune: process.env.SLEEP_PRUNE === 'off' ? 'off' : 'on',
-      // Where the overlays' lower folders are (the base this sandbox is pinned to), and its own upper ones
-      ...system,
-    }
+    const vars = composeVars({
+      name, rawName, runtime: runtime.name, template: template.name, createdAt, stack, own: `${path.basename(path.dirname(dir))}/${name}`,
+      owner, ...tokens, limits, sleep, system,
+    })
     timer.lap('files')
 
     let extras: Record<string, string> = {}
@@ -460,12 +503,7 @@ export const sandboxOps = {
       Object.assign(vars, extras)
     }
 
-    // start_interval (a router sooner) needs Docker Engine 25: taken out below it, or compose refuses the file
-    // Every container's log rotated on the host (withLogLimits)
-    const runtimeCompose = withLogLimits((await startIntervalSupported()) ? runtime.docker_compose : withoutStartInterval(runtime.docker_compose))
-    // What the runtime provides goes with the sandbox (capabilitiesOf reads it from here)
-    stampCapabilities(runtimeCompose, runtime.capabilities)
-    if (system) withSystemVolume(runtimeCompose, stack)
+    const runtimeCompose = await newComposeDoc(runtime, system !== null, stack)
     const writeCompose = (compose = runtimeCompose) => fs.writeFileSync(`${dir}/docker-compose.yml`, applyVars(compose, vars))
     if (needsSubnet) {
       await subnetLock(async () => {
@@ -473,10 +511,7 @@ export const sandboxOps = {
         Object.assign(vars, block)
         if (!egress) { writeCompose(); return }
         // Its address on egress-net too: the first that no compose file names, taken before this one names it
-        const gated = structuredClone(runtimeCompose)
-        withGateway(gated, name, { network: egress.network, block, egressIp: freeEgressIp(), via: egressNet().via, own: vars.sandbox_path })
-        withFilesVolume(gated, stack) // there already, but in a runtime of one's own that mounts none of the files
-        writeCompose(gated)
+        writeCompose(gatedDoc(runtimeCompose, name, { network: egress.network, block, egressIp: freeEgressIp(), via: egressNet().via, own: vars.sandbox_path }, stack))
         forgetGateways()
       }).catch(err => egress ? dropHalfMade(err) : Promise.reject(err))
     } else writeCompose()

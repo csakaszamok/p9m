@@ -13,7 +13,7 @@ for (const [k, v] of Object.entries({ SANDBOXES_DIR: `${root}/sb`, DEFAULT_TEMPL
   TEMPLATES_DIR: './templates', RUNTIMES_DIR: './runtimes', EXECUTOR_DATA_DIR: `${root}/data`, SANDBOX_SUBNET_POOL: '10.99.0.0/24' })) vi.stubEnv(k, v)
 
 export const SERVICES = ['sandbox', 'frps', 'socat', 'egress']
-const START = { stuck: '', socatHealthyAfter: 3, asked: 0, dead: '', onUp: async (_name: string): Promise<void> => {}, onList: async (_name: string): Promise<void> => {}, started: [] as string[], images: {} as Record<string, string> }
+const START = { stuck: '', egress: 'active', socatHealthyAfter: 3, asked: 0, dead: '', onUp: async (_name: string): Promise<void> => {}, onList: async (_name: string): Promise<void> => {}, started: [] as string[], images: {} as Record<string, string> }
 export const d = {
   containers: new Map<string, { service: string; state: string }[]>(), networks: new Set<string>(), volumes: new Set<string>(), holders: new Set<string>(), ...START,
 }
@@ -34,11 +34,14 @@ export const mocks = {
   dockerClient: () => ({ dockerode: () => ({
     listNetworks: async (o?: { filters?: { label: string[] } }) => [...d.networks].filter(n => !o || ofFilter(o) === n).map(n => ({ Id: n, Name: `${n}_default` })),
     getNetwork: (id: string) => ({ remove: async () => { refused('a network'); d.networks.delete(id) } }),
-    getImage: (ref: string) => ({ inspect: async () => ({ Id: d.images[ref] ?? `sha256:${ref}` }) }),
+    getImage: (ref: string) => ({ inspect: async () => {
+      if (d.images[ref] === '') throw Object.assign(new Error('No such image'), { statusCode: 404 })
+      return { Id: d.images[ref] ?? `sha256:${ref}` }
+    } }),
     listContainers: list,
   }) }),
   docker: async (orig: Orig) => ({ ...(await orig()),
-    listManagedContainers: async () => [], resolveHostSandboxesDir: async () => '/host/opt/sandboxes', engineApiVersion: async () => '1.48', dockerSubnets: async () => [], restartIfRunning: async () => {},
+    listManagedContainers: async () => [], resolveHostSandboxesDir: async () => '/host/opt/sandboxes', dockerRuntimes: async () => ['runc', 'sysbox-runc'], dockerHostInfo: async () => ({ OperatingSystem: 'Ubuntu 24.04', KernelVersion: '6.8.0' }), engineApiVersion: async () => '1.48', dockerSubnets: async () => [], restartIfRunning: async () => {},
     hostResources: async () => ({ cpus: 1, memory: 2 ** 40 }),
   }),
   compose: async (orig: Orig) => ({ ...(await orig()),
@@ -60,7 +63,8 @@ export const mocks = {
   systemBase: async (orig: Orig) => ({ ...(await orig()),
     ensureBase: async () => ({ ref: 'x', key: 'k', shift: { uid: 165536, gid: 165536 }, mountpoint: '/b' }), makeSystem: async () => ({ system_base: '/b', system_dir: '/s' }),
     removeHolder: async (n: string) => { refused('the holder'); d.holders.delete(n) }, removeSystemVolume: async () => {}, hasSystemVolume: async () => false, cleanUnusedBases: async () => [] }),
-  gateways: async (orig: Orig) => ({ ...(await orig()), egressStatusSettled: async () => 'active' }),
+  gateways: async (orig: Orig) => ({ ...(await orig()), egressStatusSettled: async () => d.egress }),
+  sysboxVersion: async (orig: Orig) => ({ ...(await orig()), sysboxVersion: async () => [0, 7, 1] }),
 }
 
 /** An empty Docker, and one ordinary sandbox's folder (without it, opt/sandboxes looks like a missing disk) */

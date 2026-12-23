@@ -46,6 +46,9 @@ export function startInProgress(name: string): boolean {
   return current(name) !== undefined
 }
 
+/** The sandboxes that are being started or woken now. */
+export const startsUnderWay = (): string[] => [...claims.keys()].filter(startInProgress)
+
 /** Where the start under way wakes it from, when known. */
 export function startFrom(name: string): 'asleep' | 'deep_sleep' | undefined {
   return current(name)?.from

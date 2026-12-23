@@ -10,6 +10,7 @@ vi.mock('../../../../services/project', orig => mocks.project(orig))
 vi.mock('../../../../services/executor/ownFolders', () => mocks.ownFolders())
 vi.mock('../../../../services/executor/systemBase', orig => mocks.systemBase(orig))
 vi.mock('../../../../services/egress/gateways', orig => mocks.gateways(orig))
+vi.mock('../../../../services/sysboxVersion', orig => mocks.sysboxVersion(orig))
 
 const { dropPoolSandbox, makeReady, newPoolDir, readMarker, writeMarker } = await import('../../../../services/executor/pool/marker')
 const { announceStarted, announceStopped, announcedForTests } = await import('../../../../services/executor/events')

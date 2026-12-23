@@ -28,8 +28,8 @@ export type { PoolSpec } from './spec'
  * that is nobody's still, and is removed at the next start.
  */
 
-/** What the pool's upkeep (keep.ts) tells: the key a ready one has to have, and what to do once one was given */
-export interface Pool { key: () => Promise<string>; given: () => void }
+/** What the pool's upkeep (keep.ts) tells: the key a ready one has to have. It asks for a refill itself, once no create is under way */
+export interface Pool { key: () => Promise<string> }
 let pool: Pool | null = null
 /** null: it is off, and every create goes on as if there were none */
 export function connectPool(p: Pool | null): void { pool = p }
@@ -150,14 +150,10 @@ export async function tryReady(a: Omit<CreateArgs, 'ownerKeys'>, ownerKeys: stri
     if (why) return { why }
   } catch (err) { return { why: messageOf(err) } }
   for (let t: Taken | null; (t = take(a.owner));) {
-    let given: CreatedSandbox
-    try { given = await giveThis(t, a, ownerKeys, p) } catch (err) {
+    try { return { given: await giveThis(t, a, ownerKeys, p) } } catch (err) {
       console.warn(`[pool] ${t.name} is not given but removed: ${messageOf(err)}`)
       drop(t)
-      continue
     }
-    try { p.given() } catch (err) { console.error('[pool] no refill was asked for:', messageOf(err)) }
-    return { given }
   }
   return { why: 'none is ready' }
 }

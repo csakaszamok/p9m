@@ -154,6 +154,9 @@ export function stillUsing<T>(job: Job, p: Promise<T>): Promise<T> {
 /** What is being done with a sandbox now. Held for a restore and none under way: that failed, also if its hold does not say so. */
 export const jobOf = (name: string): Job['kind'] | null => jobs.get(name)?.kind ?? null
 
+/** Whether any sandbox is being backed up or restored now */
+export const anyJob = (): boolean => jobs.size > 0
+
 /** Ends a job, and its upload, and waits until it has let go of the sandbox. */
 export async function cancel(job: Job, why: string): Promise<void> {
   job.cancelled = true

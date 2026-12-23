@@ -1,6 +1,9 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { runtimeAllowed } from '../../allowedRuntimes'
 import { syncFolder, syncTree, writeFileDurable } from '../../atomicWrite'
+import { memoryTooSmall } from '../../capacity'
+import { runtimeMissing } from '../../defaultRuntime'
 import { listManagedContainers } from '../../docker'
 import { dockerode } from '../../dockerClient'
 import { forgetGateways } from '../../egress/gateways'
@@ -61,7 +64,7 @@ export function newPoolDir(name: string, key: string): string {
 }
 
 /** Null once every container of it runs and its tunnel is up (socat's health); else what is missing */
-async function notReadyWhy(name: string): Promise<string | null> {
+export async function notReadyWhy(name: string): Promise<string | null> {
   try {
     const all = (await dockerode().listContainers({ all: true, filters: { label: [`com.docker.compose.project=${name}`] } }))
       .map(c => ({ service: c.Labels['com.docker.compose.service'] ?? '?', runs: c.State === 'running', status: c.Status }))
@@ -70,7 +73,7 @@ async function notReadyWhy(name: string): Promise<string | null> {
   } catch (err) { return messageOf(err) }
 }
 
-async function untilReady(name: string): Promise<void> {
+export async function untilReady(name: string): Promise<void> {
   const end = Date.now() + READY_WITHIN_S * 1000
   for (;;) {
     const why = await notReadyWhy(name)
@@ -90,12 +93,15 @@ export async function makeReady(key: string): Promise<string> {
   for (const n of claimed) taken.add(rawNameOf(n) ?? n)
   const rawName = freeRawName(taken)
   if (!rawName) throw new Error('No free sandbox name was found')
+  const { runtime, template, limits } = await poolSpec()
+  // What a create through the web is refused for
+  const no = !runtimeAllowed(runtime) ? `the runtime ${runtime} is not in ALLOWED_RUNTIMES` : memoryTooSmall(runtime, limits.memory) ?? await runtimeMissing(runtime)
+  if (no) throw new Error(no)
   const name = sandboxName(rawName), began = Date.now()
   refuseOthersName(rawName, NOBODY)
   if (pendingRemoval(name)) throw new CleaningUpError(name)
   if (!markCreating(name)) throw new Error(`Sandbox already exists: ${name}`)
   try {
-    const { runtime, template, limits } = await poolSpec()
     const dir = newPoolDir(name, key)
     try {
       // The file has to be there for its container to start; no key opens it
@@ -113,6 +119,13 @@ export async function makeReady(key: string): Promise<string> {
   } finally { creatingDone(name) }
   console.log(`[pool] ${name} is ready, after ${Math.round((Date.now() - began) / 1000)} s`)
   return name
+}
+
+/** What a make or a removal that was cut short left beside the sandboxes' folders: nothing in Docker belongs to it */
+export function clearLeftFolders(): void {
+  let names: string[] = []
+  try { names = fs.readdirSync(poolDir()) } catch { return }
+  for (const n of names) if (/^\.(new|gone)-/.test(n)) fs.rmSync(`${poolDir()}/${n}`, { recursive: true, force: true })
 }
 
 const networksOf = async (name: string) => dockerode().listNetworks({ filters: { label: [`com.docker.compose.project=${name}`] } })

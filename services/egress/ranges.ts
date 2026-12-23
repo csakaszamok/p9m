@@ -3,7 +3,7 @@ import path from 'node:path'
 import type { ServerRanges } from '../executor/ops'
 import type { Policy } from './decide'
 import { CLOSED, fixedNever, hostAddresses, settings, settingsClosed } from './settings'
-import { cachedState } from './state'
+import { cachedState, type EgressState } from './state'
 
 /**
  * What the executor needs of the server and the admin's settings, worked out where the networks and data/egress.json
@@ -64,9 +64,14 @@ export function useRangesStore(s: RangesStore | null): void {
 /** The ranges the executor goes by */
 export const rangesStore: RangesStore = { get: () => store.get(), set: r => store.set(r) }
 
+/** The rules a new sandbox behind a gateway starts with */
+export const newState = (): EgressState => ({ mode: rangesStore.get().newMode, baseList: true, gateway: true, entries: [] })
+
 /** A sandbox's policy by these ranges, without the base list: for its gateway and for what may be added to its rules. */
-export function policyBy(name: string, r: ServerRanges): Policy {
+export const policyBy = (name: string, r: ServerRanges): Policy => policyWith(cachedState(name), r)
+
+/** The same for a sandbox with this state */
+export function policyWith(state: EgressState | null, r: ServerRanges): Policy {
   if (r.closed) return CLOSED
-  const state = cachedState(name)
   return { mode: state?.mode ?? 'block', privateOpen: state?.privateOpen === true, entries: state?.entries ?? [], base: [], never: r.never, hostRanges: r.hostRanges }
 }

@@ -38,6 +38,7 @@ vi.mock('../../../services/hostInfo', () => ({ hostInfo: vi.fn(async () => ({ de
 
 const folders = vi.hoisted(() => ({ gone: null as string | null }))
 vi.mock('../../../services/executor/refusedStarts', () => ({ noFolders: async () => folders.gone, startRefused: step('refused starts'), assertFoldersThere: () => {} }))
+vi.mock('../../../services/executor/pool/keep', () => ({ startPool: step('pool') }))
 const beside = vi.hoisted(() => ({ why: null as string | null }))
 vi.mock('../../../services/executor/otherInstall', () => ({ noRoundBeside: async () => beside.why, heldElsewhere: () => new Map() }))
 const bases = vi.hoisted(() => ({ clean: vi.fn(async () => []), hold: vi.fn(async () => {}) }))
@@ -58,7 +59,7 @@ describe('startExecutorBackground', () => {
     expect(order).toEqual(['usage sampler 10000', 'disk sampler', 'registry gc', 'recover begins'])
     answer()
     await vi.waitFor(() => expect(order).toContain('backup scheduler'))
-    expect(order.slice(4)).toEqual(['paths', 'subpaths', 'subpaths end', 'apps-domain', 'network', 'egress', 'image', 'sleep-prune', 'logs', 'timeout', 'version', 'refused starts', 'recover ends', 'backup scheduler'])
+    expect(order.slice(4)).toEqual(['paths', 'subpaths', 'subpaths end', 'apps-domain', 'network', 'egress', 'image', 'sleep-prune', 'logs', 'timeout', 'version', 'refused starts', 'pool', 'recover ends', 'backup scheduler'])
     expect(console.error).toHaveBeenCalledWith('[network] migration failed:', expect.any(Error))
     expect(warn.mock.calls.filter(c => c[0] === 'WARNING: a copy')).toHaveLength(1)
     // It counts as run all the same, and that is said
