@@ -47,7 +47,7 @@ export const SYSTEM_OPS: Record<SystemTask, readonly OpName[]> = {
   'lock-watch': ['sandboxes.list', 'timers.enforceLock'],
   wake: ['sandboxes.list', 'sandbox.state', 'sandbox.busy', 'sandbox.start', 'sandbox.wake', 'sandbox.wakeEnded', 'claudeCode.keys', 'claudeCode.up'],
   tcp: ['sandbox.state', 'sandbox.busy', 'sandbox.start'],
-  egress: ['host.info', 'egress.change', 'egress.ping', 'egress.gatewayStarted', 'egress.ready', 'egress.setRanges', 'egress.applyAll'],
+  egress: ['egress.change', 'egress.ping', 'egress.gatewayStarted', 'egress.ready', 'egress.setRanges', 'egress.applyAll'],
   access: ['sandboxes.list', 'sandbox.state'],
   audit: ['audit.drain'],
   backup: ['backup.config'],

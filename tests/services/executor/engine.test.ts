@@ -1,0 +1,88 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { askEngine, engineProblem, EngineTooOld, requireEngine } from '../../../services/executor/engine'
+import { startExecutor } from '../../../services/executor/main'
+import { testProofs } from '../../helpers/proofs'
+import { testSocket } from '../../helpers/testSocket'
+
+const v = (engine: string, api: string, compose = '2.39.1') => ({ engine, api, compose })
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs() })
+
+describe('engineProblem', () => {
+  it.each([['25.0.5', '1.44'], ['24', '1.43'], ['20.10.24+dfsg1', '1.41'], ['dev', '1.44'], ['', '1.44'], ['25.0.5', ''], ['24', '']])('Docker Engine %j, API %j: too old', (engine, api) => {
+    expect(engineProblem(v(engine, api))).toMatch(/needs Docker Engine 26\.0 \(API 1\.45\) and Docker Compose 2\.26\.0/)
+  })
+  it.each([['26.0.0', '1.45'], ['26.1.4-ce', '1.45'], ['27.0.0-rc.1', '1.46'], ['29.1', '1.52'], ['26.1.5+dfsg1', '1.45'], ['28.2.2-0ubuntu1~24.04.1', '1.50'],
+    // The API is the engine's own word on what it can do, whatever its version is called
+    ['dev', '1.45'], ['', '1.48'], ['0.0.0-20251201', '1.52'], ['5f3e2a1', '1.47'], ['library-import', '1.51'], ['25.0.13', '1.45'], ['x', '2.0'],
+    // No API version: then the engine's
+    ['26.1.4-ce', ''], ['27.0.0-rc.1', ''], ['v29.1.0', 'x'],
+    // Neither can be read: not known to be old
+    ['dev', ''], ['', ''], ['0.0.0-dev', ''], ['5f3e2a1', '']])('Docker Engine %j, API %j: goes on', (engine, api) => {
+    expect(engineProblem(v(engine, api))).toBeNull()
+  })
+  it.each(['v2.25.0', '2.25.0', '2.9.0', '1.29.2'])('Compose %s: too old', compose => { expect(engineProblem(v('29.1.0', '1.52', compose))).toContain(compose.replace('v', '')) })
+  it.each(['2.26.0', 'v2.26.0', '5.8.1', '2.29.1-desktop.1', '2.33.1+ds1-0ubuntu1', 'dev', ''])('Compose %j: goes on', compose => { expect(engineProblem(v('29.1.0', '1.52', compose))).toBeNull() })
+  it('names both versions, what is needed, and both ways on, in one line', () => {
+    const said = engineProblem(v('25.0.5', '1.44', 'v2.39.1'))!
+    for (const part of ['25.0.5', '1.44', '2.39.1', 'nothing was changed; update Docker, or go back to the newest 0.25']) expect(said).toContain(part)
+    expect(said).not.toContain('\n')
+  })
+})
+
+describe('requireEngine', () => {
+  const quiet = () => ({ sleep: vi.fn(async (_ms: number) => {}), log: vi.fn((_s: string) => {}) })
+  it('an old engine: EngineTooOld; a new one: goes on', async () => {
+    await expect(requireEngine(async () => v('25.0.5', '1.44'), quiet())).rejects.toBeInstanceOf(EngineTooOld)
+    await requireEngine(async () => v('26.0.0', '1.45'), quiet())
+  })
+  it('Docker does not answer: waited for, said once in a while, not taken for old', async () => {
+    let n = 0
+    const o = quiet()
+    await requireEngine(async () => { if (++n < 40) throw new Error('connect ENOENT /run/docker-filter/docker.sock'); return v('29.1.0', '1.52') }, o)
+    expect(n).toBe(40)
+    expect(o.sleep).toHaveBeenCalledTimes(39)
+    expect(o.log).toHaveBeenCalledTimes(2)
+    expect(o.log.mock.calls[0][0]).toMatch(/Docker does not answer.*ENOENT/)
+  })
+  it('an old one that answers late is still refused', async () => {
+    let n = 0
+    await expect(requireEngine(async () => { if (++n < 3) throw new Error('no'); return v('24.0.7', '1.43') }, quiet())).rejects.toBeInstanceOf(EngineTooOld)
+  })
+  it('with a number of tries it gives up, and does not call Docker old', async () => {
+    const err = await requireEngine(async () => { throw new Error('no daemon') }, { ...quiet(), tries: 3 }).then(() => null, (e: Error) => e)
+    expect(err).not.toBeInstanceOf(EngineTooOld)
+    expect(err!.message).toMatch(/Docker does not answer.*no daemon.*[Nn]othing was changed/)
+  })
+  it('neither version can be read: goes on, and says so', async () => {
+    const o = quiet()
+    await requireEngine(async () => v('dev', ''), o)
+    expect(o.log.mock.calls.flat().join()).toMatch(/WARNING.*cannot be read.*26\.0/)
+  })
+  it('asks Docker and its own compose; a compose that does not run is not an old one, a Docker that hangs is no answer', async () => {
+    const docker = async () => ({ Version: '26.1.4', ApiVersion: '1.45' })
+    expect(await askEngine({ docker, compose: async () => 'v2.39.1\n' })).toEqual({ engine: '26.1.4', api: '1.45', compose: '2.39.1' })
+    expect(await askEngine({ docker, compose: async () => { throw new Error('ENOENT') } })).toEqual({ engine: '26.1.4', api: '1.45', compose: '' })
+    expect(await askEngine({ docker: async () => ({}), compose: async () => '' })).toEqual({ engine: '', api: '', compose: '' })
+    await expect(askEngine({ docker: () => new Promise(() => {}), compose: async () => '', timeoutMs: 20 })).rejects.toThrow('no answer')
+  })
+})
+
+describe('the executor on an old Docker', () => {
+  it('ends before it touches a file or listens', async () => {
+    const top = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-engine-'))
+    try {
+      const box = path.join(top, 'sandboxes', 'u', 'demo')
+      fs.mkdirSync(box, { recursive: true, mode: 0o700 }); fs.mkdirSync(path.join(top, 'executor'))
+      fs.writeFileSync(path.join(box, 'docker-compose.yml'), 'services: {}\n', { mode: 0o600 })
+      vi.stubEnv('SANDBOXES_DIR', path.join(top, 'sandboxes')); vi.stubEnv('EXECUTOR_DATA_DIR', path.join(top, 'executor')); vi.stubEnv('AUDIT_DIR', path.join(top, 'executor', 'audit'))
+      const state = () => ['.', ...fs.readdirSync(top, { recursive: true }) as string[]].sort().map(f => { const s = fs.lstatSync(path.join(top, f)); return `${f} ${s.mode} ${s.uid}:${s.gid} ${s.ino} ${s.mtimeMs} ${s.ctimeMs}` })
+      const before = state(), at = testSocket()
+      await expect(startExecutor({ path: at, proofs: testProofs().proofs, engine: () => requireEngine(async () => v('25.0.5', '1.44')) })).rejects.toBeInstanceOf(EngineTooOld)
+      expect(state()).toEqual(before)
+      expect(fs.existsSync(at)).toBe(false)
+    } finally { fs.rmSync(top, { recursive: true, force: true }) }
+  })
+})

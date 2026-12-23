@@ -74,21 +74,6 @@ export function hostAddressesWarning(env: NodeJS.ProcessEnv = process.env): stri
   return good ? null : "WARNING: HOST_ADDRESSES is empty: the host's own public addresses are not known, and are treated as ordinary addresses outside (an owner can allow them, and monitor mode lets a sandbox reach them); only its private ones are kept for the admin. This is a best effort: run setup.sh again, or set HOST_ADDRESSES in .env to the host's addresses (comma-separated), then docker compose up -d."
 }
 
-/** Docker Engine 25.0 (API 1.44): compose then gives a container all its networks at its create, which the gateway needs */
-const ENGINE_API = [1, 44]
-
-/**
- * The engine's API version below 1.44: the firewall is off for this run (startEgressServer), and this says so. A version
- * that cannot be read (no answer from Docker) is not an old engine: null.
- */
-export function egressEngineWarning(apiVersion: string): string | null {
-  const m = /^(\d+)\.(\d+)$/.exec(apiVersion.trim())
-  if (!m) return null
-  const [major, minor] = [Number(m[1]), Number(m[2])]
-  if (major > ENGINE_API[0] || (major === ENGINE_API[0] && minor >= ENGINE_API[1])) return null
-  return `WARNING: Docker's API ${apiVersion.trim()} is older than Docker Engine 25.0 (API 1.44), which the egress gateways need: the egress firewall is off for this run, no sandbox gets a gateway, nothing the sandboxes send out is filtered (those that have a gateway are left as they are, and cannot start). Update Docker Engine, then docker compose up -d.`
-}
-
 /**
  * Gateways whose address on egress-net is outside EGRESS_NET: it was changed after they were made. Their address is
  * fixed in their compose file; Purgatorium does not move them, and nothing of theirs is answered. A bad EGRESS_NET is

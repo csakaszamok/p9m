@@ -43,6 +43,34 @@ describe('check-host.sh: a docker-compose.yml from an older release', () => {
   it('no Purgatorium here: not a word', () => { expect(ofServices({})).toBe('') })
 })
 
+/** What it says of the Docker and Compose versions; '' for one that does not answer */
+function ofDocker(engine: string, api: string, compose = '2.39.1'): string {
+  const part = /^ {2}docker_ok=true\n([^]*?)^fi\n/m.exec(script)![1]
+  const ge = /^version_ge\(\).*\n/m.exec(script)![0]
+  const say = ['ok', 'warn', 'fail'].map(f => `${f}() { echo "${f} $1"; }`).join('\n')
+  const dk = `dk() { case "$*" in *Server.Version*) echo '${engine}';; *Server.APIVersion*) echo '${api}';; "compose version"*) ${compose ? `echo '${compose}'` : 'return 1'};; esac; }`
+  return execFileSync('bash', ['-c', `set -uo pipefail\n${say}\n${ge}${dk}\n${part}`], { encoding: 'utf8' })
+}
+
+describe('check-host.sh: Docker 26 and Compose 2.26', () => {
+  it.each([['25.0.5', '1.44'], ['24.0.7', '1.43'], ['dev', '1.44'], ['25.0.5', '']])('Docker Engine %j, API %j: fails', (engine, api) => {
+    expect(ofDocker(engine, api)).toMatch(/^fail Docker Engine/m)
+  })
+  it.each([['26.0.2', '1.45'], ['26.1.4-ce', '1.45'], ['27.0.0-rc.1', '1.46'], ['29.1.0', '1.52'], ['dev', '1.45'], ['', '1.48'], ['0.0.0-20251201', '1.52'], ['26.1.4-ce', '']])('Docker Engine %j, API %j: fine', (engine, api) => {
+    expect(ofDocker(engine, api)).toMatch(/^ok Docker Engine[^]*^ok Docker Compose/m)
+  })
+  it.each(['26.0.0', '26.0.1', '26.0.0-ce'])('Docker Engine %s: a warning, an open docker exec can hang there', engine => {
+    expect(ofDocker(engine, '1.45')).toMatch(/^warn Docker Engine/m)
+  })
+  it.each([['dev', ''], ['', ''], ['0.0.0-dev', '']])('Docker Engine %j, API %j: cannot be told, a warning', (engine, api) => {
+    expect(ofDocker(engine, api)).toMatch(/^warn Docker Engine/m)
+  })
+  it.each([['2.25.0', 'fail'], ['v2.17.3', 'fail'], ['2.26.0', 'ok'], ['v2.29.1-desktop.1', 'ok'], ['5.8.1', 'ok'], ['dev', 'warn']])('Compose %s: %s', (compose, is) => {
+    expect(ofDocker('29.1.0', '1.52', compose)).toMatch(new RegExp(`^${is} Docker Compose`, 'm'))
+  })
+  it('no compose plugin: fails', () => { expect(ofDocker('29.1.0', '1.52', '')).toMatch(/^fail the docker compose plugin/m) })
+})
+
 describe('check-host.sh: WEB_USER as docker compose reads it', () => {
   it.each(['', 'WEB_USER=', 'WEB_USER=10001:10001', 'WEB_USER=10001:10001 # the web', 'WEB_USER="10001:10001" # the web', "WEB_USER='10001:10001'", 'WEB_USER=  10001:10001  ', 'WEB_USER=10001:10001\r', 'WEB_USER=""'])('%j: nothing to say', line => {
     expect(said(line)).toBe('')

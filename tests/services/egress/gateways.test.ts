@@ -230,11 +230,6 @@ describe('egressOffWhy', () => {
     expect(why).toBe(g.egressNet().warnings[0].replace(/^WARNING: /, ''))
     expect(why).toMatch(/EGRESS_NET/)
   })
-  it('Docker Engine older than 25.0: the engine warning', async () => {
-    const { egressEngineWarning } = await import('../../../services/configWarnings')
-    g.egressStartBegins(); g.egressStartEnds('off', g.offBecause.oldEngine(egressEngineWarning('1.43')!))
-    expect(g.egressOffWhy()).toMatch(/^Docker's API 1\.43 is older than Docker Engine 25\.0.*Update Docker Engine/)
-  })
   it("not on egress-net (an old docker-compose.yml): this release's file to download, and docker compose up -d", () => {
     vi.stubEnv('P9M_PACKAGE_JSON', path.resolve('package.json'))
     g.egressStartBegins(); g.egressStartEnds('off', g.offBecause.notOnEgressNet())

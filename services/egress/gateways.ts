@@ -99,8 +99,6 @@ const unwarned = (w: string) => w.replace(/^WARNING: /, '')
 
 /** Why the start found the firewall cannot work this run: one sentence each, for the admin (egressOffWhy). */
 export const offBecause = {
-  /** configWarnings.ts egressEngineWarning's text (imported there from here, so given by the caller) */
-  oldEngine: (warning: string) => unwarned(warning),
   notOnEgressNet: () => {
     const v = p9mVersion()
     const url = v ? `https://github.com/${REPO}/releases/download/v${v}/docker-compose.yml` : "the docker-compose.yml of this release (on its GitHub release page)"

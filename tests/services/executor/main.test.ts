@@ -34,7 +34,7 @@ describe("the executor's entry point", () => {
     const data = dataDir()
     fs.writeFileSync(path.join(data, 'registry-gc.json'), '{}')
     const at = testSocket()
-    running = await startExecutor({ path: at, background: false, proofs })
+    running = await startExecutor({ path: at, background: false, proofs, engine: async () => {} })
     expect(fs.existsSync(path.join(data, 'executor', 'registry-gc.json'))).toBe(false)
     const exec = createSocketExecutor({ path: at, proofFor })
     // audit.event is the admin's; a user is refused before any handler runs
@@ -48,7 +48,7 @@ describe("the executor's entry point", () => {
   it('its background waits for the first egress.ready', async () => {
     dataDir()
     const at = testSocket()
-    running = await startExecutor({ path: at, background: false, proofs })
+    running = await startExecutor({ path: at, background: false, proofs, engine: async () => {} })
     let ready = false
     void running.egressReady.then(() => { ready = true })
     await new Promise(r => setTimeout(r, 20))
@@ -83,7 +83,7 @@ describe('no network', () => {
     dataDir()
     vi.stubEnv('DOCKER_HOST', '')
     const at = testSocket()
-    running = await startExecutor({ path: at, background: false, proofs })
+    running = await startExecutor({ path: at, background: false, proofs, engine: async () => {} })
     const exec = createSocketExecutor({ path: at, proofFor })
     // Operations that reach Docker, the host and the folders: they may fail here (no Docker), never by TCP
     for (const [op, args] of [['host.info', { want: ['defaultRuntime', 'kvm'] }], ['sandboxes.list', {}], ['sandbox.state', { name: 'p9m-nope' }], ['backup.config', {}]] as const)

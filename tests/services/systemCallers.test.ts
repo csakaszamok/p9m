@@ -70,7 +70,6 @@ const HELPERS: Record<string, OpName[]> = {
   'services/claudeCodeUp.ts: wake refreshClaudeCodeKeys': ['claudeCode.keys'],
   'services/claudeCodeUp.ts: wake startSandbox': START,
   'services/egress/actions.ts: egress change': ['egress.change'],
-  'services/egress/server.ts: egress hostInfo': ['host.info'],
   'services/hub/list.ts: hub listSandboxStates': LISTS,
   'services/portainerToken.ts: wake startSandbox': START,
   'services/sandboxCreate.ts: summary hostInfo': ['host.info'],

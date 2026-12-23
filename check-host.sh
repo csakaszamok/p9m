@@ -128,15 +128,21 @@ elif [ "$docker_rc" != 0 ]; then
   fail "the Docker daemon is not reachable" "is it running? Run this as root or as a member of the docker group"
 else
   docker_ok=true
-  engine=$(dk version --format '{{.Server.Version}}' 2>/dev/null)
-  if version_ge "$engine" 24; then ok "Docker Engine $engine"
-  else warn "Docker Engine $engine" "Purgatorium is tested on Docker 24 or newer"; fi
+  engine=$(dk version --format '{{.Server.Version}}' 2>/dev/null); api=$(dk version --format '{{.Server.APIVersion}}' 2>/dev/null)
+  # As services/executor/engine.ts: the API version decides (some builds have a version of their own), then the engine's
+  needs='Purgatorium 0.26.0 or later needs Docker Engine 26.0 (API 1.45) or newer and does not start without it'
+  engine_old=unknown
+  if [[ "$api" =~ ^[0-9]+\.[0-9]+$ ]]; then version_ge "$api" 1.45 && engine_old=no || engine_old=yes
+  elif [[ "$engine" =~ ^v?([1-9][0-9]*)([.+~-]|$) ]]; then [ "${BASH_REMATCH[1]}" -ge 26 ] && engine_old=no || engine_old=yes; fi
+  if [ $engine_old = yes ]; then fail "Docker Engine ${engine:-?} (API ${api:-?}): $needs" "update Docker Engine: https://docs.docker.com/engine/install/"
+  elif [ $engine_old = unknown ]; then warn "Docker Engine ${engine:-?} (API ${api:-?}): its version cannot be read" "$needs"
+  elif [[ "$engine" =~ ^v?26\.0\.[01]([^0-9]|$) ]]; then warn "Docker Engine $engine: when it refuses to restart a container, a docker exec open in it hangs" "update to 26.0.2 or newer"
+  else ok "Docker Engine ${engine:-(API $api)}"; fi
   if compose=$(dk compose version --short 2>/dev/null); then
     compose=${compose#v}
-    if version_ge "$compose" 2.20; then ok "Docker Compose $compose"
-    # p9m-init: depends_on with restart: true needs 2.17
-    elif version_ge "$compose" 2.17; then warn "Docker Compose $compose" "Purgatorium is tested on Compose 2.20 or newer"
-    else fail "Docker Compose $compose" "Purgatorium needs Compose 2.17 or newer: update docker-compose-plugin"; fi
+    if ! [[ "$compose" =~ ^[1-9][0-9]*\.[0-9] ]]; then warn "Docker Compose ${compose:-?}: its version cannot be read" "Purgatorium needs Compose 2.26.0 or newer"
+    elif version_ge "$compose" 2.26; then ok "Docker Compose $compose"
+    else fail "Docker Compose $compose" "Purgatorium needs Compose 2.26.0 or newer: update docker-compose-plugin"; fi
   else
     fail "the docker compose plugin is not installed" "install docker-compose-plugin (Compose v2)"
   fi
@@ -351,14 +357,6 @@ egress_range="$egress_net.0.0/16"
 if [ -f docker-compose.yml ]; then
   if grep -q 'egress-net' docker-compose.yml; then ok "docker-compose.yml has egress-net (the sandboxes' gateways)"
   else warn "docker-compose.yml has no egress-net: the egress firewall is off, every sandbox reaches every address" "download the docker-compose.yml of this release, then docker compose up -d"; fi
-fi
-if $docker_ok; then
-  # The gateways need Docker to give a container all its networks at create (API 1.44): Compose connects the
-  # second one afterwards on an older engine, and docker-filter refuses that
-  api=$(dk version --format '{{.Server.APIVersion}}' 2>/dev/null)
-  if [ -n "$api" ] && ! version_ge "$api" 1.44; then
-    warn "Docker Engine ${engine:-?} (API $api): the egress gateways need Docker Engine 25.0 (API 1.44) or newer" "update Docker Engine: until then a sandbox behind a gateway cannot start"
-  fi
 fi
 if has ip; then
   # egress-net's range must not be one the host already reaches some other way (a VPN, a LAN): its own route is fine
