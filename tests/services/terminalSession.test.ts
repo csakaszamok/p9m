@@ -175,6 +175,27 @@ describe('runTerminal', () => {
     ws.close()
   })
 
+  it('a paste the shell takes nothing of: the terminal ends and says why; one that goes on slowly does not', async () => {
+    const paste = async (takes: boolean) => {
+      const ws = Object.assign(fakeWs(), { paused: false, pause: () => { ws.paused = true }, resume: () => { ws.paused = false } })
+      const waiting: Array<() => void> = []
+      const stream = new Duplex({ read() {}, write(_c, _e, done) { waiting.push(done) } })
+      const kill = vi.fn(async () => {})
+      await runTerminal(ws, 'p9m-a1', { openContainerShell: vi.fn(), state: async () => ({ status: 'running' }), wake: async () => {}, openShell: async () => ({ stream, resize: async () => {}, exitCode: async () => 0, kill }), keepAlive: async () => {}, keepAliveMs: 60_000, wakeTimeoutMs: 1000, pollMs: 10, notReadMs: 400 })
+      while (!ws.paused) ws.emit('message', JSON.stringify({ type: 'input', data: 'x'.repeat(16_000) }))
+      const slow = takes ? setInterval(() => waiting.shift()?.(), 50) : undefined
+      return { ws, stream, kill, stop: () => { clearInterval(slow); ws.close() } }
+    }
+    const [stuck, slow] = await Promise.all([paste(false), paste(true)])
+    await vi.waitFor(() => expect(stuck.ws.closed).toBe(true), { timeout: 4000 })
+    expect(stuck.ws.sent.at(-1)).toEqual({ type: 'error', text: 'The terminal ended: what was pasted is not being read' })
+    expect(stuck.kill).toHaveBeenCalled()
+    expect(stuck.stream.destroyed).toBe(true)
+    await new Promise(r => setTimeout(r, 500))
+    expect(slow.ws.closed).toBe(false)
+    slow.stop()
+  })
+
   it('says so when the sandbox does not wake in time', async () => {
     const ws = fakeWs()
     await runTerminal(ws, 'p9m-a1', { openContainerShell: vi.fn(), state: async () => ({ status: 'exited' }), wake: async () => {}, openShell: vi.fn(), keepAlive: async () => {}, keepAliveMs: 60_000, wakeTimeoutMs: 50, pollMs: 10 })

@@ -25,17 +25,19 @@ export interface TerminalDeps {
   keepAliveMs: number
   wakeTimeoutMs: number
   pollMs: number
+  /** How long input may wait for a shell that takes none of it */
+  notReadMs: number
 }
 /** Shorter than any sensible idle timeout (they go down to seconds): one cheap request through the sandbox router */
 export const TERMINAL_KEEPALIVE_MS = 20_000
 /** Output waiting to reach the browser above which the shell is paused */
 const MAX_BUFFERED = 1024 * 1024
 /** Input waiting for a shell that does not read it, above which no more is taken from the browser: then a closed tab is not seen either, so not for ever */
-const MAX_TYPED = 2 * 1024 * 1024, NOT_READ_MS = 60_000
+const MAX_TYPED = 2 * 1024 * 1024
 const defaults: Omit<TerminalDeps, 'openShell' | 'openContainerShell'> = {
   state: name => executor().call(systemCaller('tcp'), 'sandbox.state', { name }), wake: async n => { await sandboxService.startSandbox(systemCaller('tcp'), n) },
   keepAlive: async n => { await primeSablierSession(n) },
-  keepAliveMs: TERMINAL_KEEPALIVE_MS, wakeTimeoutMs: 90_000, pollMs: 1000,
+  keepAliveMs: TERMINAL_KEEPALIVE_MS, wakeTimeoutMs: 90_000, pollMs: 1000, notReadMs: 60_000,
 }
 
 /** One browser terminal: wake the sandbox if needed, then a shell (in the sandbox, or in one of its containers) piped as JSON messages. */
@@ -116,7 +118,7 @@ export async function runTerminal(ws: WsLike, name: string, overrides: Partial<T
     if (closed) return
     const now = out.writableLength
     if (now <= MAX_TYPED / 2) { held = false; ws.resume?.(); return }
-    if (now >= left && Date.now() - since > NOT_READ_MS) { send({ type: 'error', text: 'The terminal ended: what was pasted is not being read' }); ws.close(); end(); return }
+    if (now >= left && Date.now() - since > d.notReadMs) { send({ type: 'error', text: 'The terminal ended: what was pasted is not being read' }); ws.close(); end(); return }
     setTimeout(takeMoreWhenRead, 50, now, now < left ? Date.now() : since)
   }
   ws.on('message', raw => {
