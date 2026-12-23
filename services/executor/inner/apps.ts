@@ -8,6 +8,8 @@ import { innerDocker } from './docker'
  */
 
 export const CONTAINERS_MAX = 1000, PORTS_MAX = 256, LABELS_MAX = 64, VALUE_MAX = 4096
+/** p9m.allow: some hundred addresses are more than the others may have */
+export const ALLOW_MAX = 64 * 1024
 const NAMES_MAX = 16, KEY_MAX = 200
 const COMPOSE = ['com.docker.compose.project', 'com.docker.compose.service']
 /** Taken before any other when there are too many: an app whose level was left out would get the server's default */
@@ -29,10 +31,10 @@ function firstOf<T>(list: T[], max: number, rank: (v: T) => number, over: () => 
 /** cut: told what there was too much of */
 export function trimmed(list: unknown[], cut: (what: string) => void = () => {}): InnerContainer[] {
   // Its end says that it was cut: an address or a level that lost its own end must not read as another, valid one
-  const text = (v: string, what: string): string => {
-    if (Buffer.byteLength(v) <= VALUE_MAX) return v
+  const text = (v: string, what: string, max = VALUE_MAX): string => {
+    if (Buffer.byteLength(v) <= max) return v
     cut(what)
-    return `${Buffer.from(v).subarray(0, VALUE_MAX - 3).toString().replace(/\ufffd+$/, '')}…`
+    return `${Buffer.from(v).subarray(0, max - 3).toString().replace(/\ufffd+$/, '')}…`
   }
   const portOf = (v: unknown): Port[] => {
     const { IP, PrivatePort, PublicPort, Type } = recordOf(v)
@@ -44,7 +46,7 @@ export function trimmed(list: unknown[], cut: (what: string) => void = () => {})
     const keys = Object.keys(all).filter(k => typeof all[k] === 'string' && k.length <= KEY_MAX && (k.startsWith('p9m.') || COMPOSE.includes(k)))
     return {
       Names: listOf(c.Names).filter(n => typeof n === 'string').slice(0, NAMES_MAX).map(n => text(n, 'long names')),
-      Labels: Object.fromEntries(firstOf(keys, LABELS_MAX, k => FIRST.has(k) ? 0 : 1, () => cut('labels')).map(k => [k, text(all[k] as string, 'long labels')])),
+      Labels: Object.fromEntries(firstOf(keys, LABELS_MAX, k => FIRST.has(k) ? 0 : 1, () => cut('labels')).map(k => [k, text(all[k] as string, 'long labels', k === 'p9m.allow' ? ALLOW_MAX : VALUE_MAX)])),
       Ports: firstOf(listOf(c.Ports).flatMap(portOf), PORTS_MAX, p => isPublished(p) ? 0 : 1, () => cut('ports')),
       ...(typeof c.State === 'string' ? { State: c.State.slice(0, 40) } : {}),
     }

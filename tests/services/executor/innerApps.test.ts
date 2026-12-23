@@ -2,13 +2,14 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { parseAllow } from '../../../services/appAccess/allow'
 import { traefikAccessConfig, refreshRunningLinks } from '../../../services/appAccess/traefik'
 import { appLinksForView, forgetAppLinks, rememberedAccess } from '../../../services/appLinks'
 import { checked, SYSTEM_OPS } from '../../../services/executor/checks'
 import { createSocketExecutor } from '../../../services/executor/client'
 import { setExecutorForTests, systemCaller } from '../../../services/executor/index'
 import { createInProcessExecutor } from '../../../services/executor/inProcess'
-import { CONTAINERS_MAX, LABELS_MAX, PORTS_MAX, trimmed, VALUE_MAX } from '../../../services/executor/inner/apps'
+import { ALLOW_MAX, CONTAINERS_MAX, LABELS_MAX, PORTS_MAX, trimmed, VALUE_MAX } from '../../../services/executor/inner/apps'
 import { createCarry, InnerError } from '../../../services/executor/inner/carry'
 import { dropInner, setDial } from '../../../services/executor/inner/docker'
 import type { Executor, OpName } from '../../../services/executor/ops'
@@ -160,6 +161,18 @@ describe('what is too much is left out, never so that an app opens by it', () =>
     for (const v of Object.values(c.Labels)) { expect(Buffer.byteLength(v)).toBeLessThanOrEqual(VALUE_MAX); expect(v.endsWith('…')).toBe(true) }
     expect(c.Labels['p9m.description']).not.toContain('\ufffd')
     expect(cut).toEqual(['long labels'])
+  })
+  it('p9m.allow: a list over 4 KiB still lets its people in; over 64 KiB it is closed, not a shorter list', () => {
+    const people = (n: number, pad: number) => Array.from({ length: n }, (_, i) => `${'a'.repeat(pad)}${i}@partner.example.org`)
+    const read = (list: string[]) => { const { out: [c], cut } = cutOf([{ ...FULL, Labels: { 'p9m.access': 'invited', 'p9m.allow': list.join(',') } }]); return { label: c.Labels['p9m.allow'], cut } }
+    const long = people(190, 20), got = read(long)
+    expect(long.join(',').length).toBeGreaterThan(VALUE_MAX)
+    expect([parseAllow(got.label), got.cut]).toEqual([{ allow: long, invalid: false }, []])
+    // Few enough entries that only the size closes it
+    const over = people(190, 400), closed = read(over)
+    expect(over.join(',').length).toBeGreaterThan(ALLOW_MAX)
+    expect(parseAllow(over.join(',')).invalid).toBe(false)
+    expect([parseAllow(closed.label), closed.cut]).toEqual([{ allow: [], invalid: true }, ['long labels']])
   })
   it('what is not of its shape: left out, no error', () => {
     expect(trimmed([null, 7, { Names: 'x', Labels: { 'p9m.access': 1 }, Ports: [null, { PrivatePort: 'a', Type: 'tcp' }, { IP: 5, PrivatePort: 1, PublicPort: 1, Type: 'tcp' }] }])).toEqual([
