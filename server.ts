@@ -41,6 +41,7 @@ import { answerWith } from "./services/webAnswer";
 import { repoInfo, p9mVersion } from "./services/repoInfo";
 import { isHubHost } from "./services/hub/config";
 import { handleHub } from "./services/hub/router";
+import { swaggerPage } from "./services/ui/swaggerPage";
 import { mcpCaller, mcpToolsFor } from "./services/mcp";
 import { runWithAuditContext } from "./services/audit/context";
 import { CLIENT_IP_HEADER, requestAddress } from "./services/clientIp";
@@ -179,14 +180,6 @@ async function buildSpec(): Promise<object> {
   };
 }
 
-const SWAGGER_UI = `<!DOCTYPE html>
-<html><head><title>Rododentron API</title><meta charset="utf-8">
-<link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist/swagger-ui.css"></head>
-<body style="margin:0"><div id="ui"></div>
-<script src="https://unpkg.com/swagger-ui-dist/swagger-ui-bundle.js"></script>
-<script>SwaggerUIBundle({url:"/swagger.json",dom_id:"#ui",deepLinking:true,layout:"BaseLayout",persistAuthorization:true})</script>
-</body></html>`;
-
 // --- HTTP szerver ---
 
 const TOKEN = process.env.TOKEN;
@@ -268,7 +261,8 @@ async function answer(req: IncomingMessage, res: ServerResponse, path: string): 
   }
 
   if (path === "/swagger") {
-    res.writeHead(200, { "Content-Type": "text/html" }).end(SWAGGER_UI);
+    const page = swaggerPage();
+    res.writeHead(200, page.headers).end(page.body);
     return;
   }
   if (path === "/mcp") {
