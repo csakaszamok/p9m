@@ -79,6 +79,7 @@ nav:
       - VM system folders: sysbox-vm-system-folders.md
       - Sleep and wake: sleep-wake.md
       - CPU, memory and disk: resources.md
+      - When a create is slow: slow-create.md
       - Deep sleep: deep-sleep.md
       - Delete = archive: archive.md
       - Backups: backups.md
@@ -135,6 +136,7 @@ plugins:
           - sysbox-vm-system-folders.md
           - sleep-wake.md
           - resources.md
+          - slow-create.md
           - deep-sleep.md
           - archive.md
           - backups.md

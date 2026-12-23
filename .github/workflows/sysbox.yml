@@ -116,12 +116,15 @@ jobs:
 
       # The egress gateway's image, from this checkout, under the name Purgatorium gives its gateways (EGRESS_IMAGE)
       - name: Build the egress gateway's image
+        if: inputs.only != 'sysbox-bench.sh'
         run: |
           image=$(sed -n "s/^export const EGRESS_IMAGE = '\(.*\)'$/\1/p" services/egress/image.ts)
           [ -n "$image" ]
           docker build -q -t "$image" images/egress
 
+      # Not for sysbox-bench.sh: it measures sysbox without Purgatorium
       - name: Start the stack (DEFAULT_RUNTIME=sysbox)
+        if: inputs.only != 'sysbox-bench.sh'
         run: |
           cat > .env <<EOF
           ADMIN_TOKEN=$P9M_TOKEN
@@ -318,6 +321,12 @@ jobs:
         timeout-minutes: 40
         run: bash tests/sysbox-upgrade.sh
 
+      # Only by hand (inputs.only), never in the shards: a measurement, without Purgatorium
+      - name: tests/sysbox-bench.sh (scripts/sysbox-bench.sh measures, and removes what it made and nothing else)
+        if: inputs.only == 'sysbox-bench.sh'
+        timeout-minutes: 30
+        run: bash tests/sysbox-bench.sh
+
       # Last: it turns backups on for the stack (a local S3 server), and puts .env back at the end
       - name: tests/backup.sh (backed up, restored in place and as new, Purgatorium killed meanwhile, a lost server restored)
         if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'backup.sh'
@@ -338,7 +347,7 @@ jobs:
       - name: Logs
         if: failure()
         run: |
-          docker compose logs --no-color --tail=200
+          docker compose logs --no-color --tail=200 || true
           for c in $(docker ps -a --filter label=p9m.managed=true --format '{{.Names}}'); do
             echo "=== $c"; docker logs --tail=100 "$c" 2>&1
           done
