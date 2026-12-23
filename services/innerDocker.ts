@@ -68,7 +68,7 @@ function volumesOf(answer: unknown): object {
 /** An error's text, for docker-modem to put in its own: only a text may go there */
 function errorText(json: unknown, body: Buffer): object {
   const { message, error } = isObject(json) ? json : {}
-  return { message: text(message) || text(error) || body.toString() }
+  return { message: text(message) || text(error) || (text(json) || (isObject(json) ? '' : body.toString())).trim() || 'it gave no reason' }
 }
 
 /**

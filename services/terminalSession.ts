@@ -75,6 +75,12 @@ export async function runTerminal(ws: WsLike, name: string, overrides: Partial<T
     send({ type: 'error', text: 'The connection to the sandbox was lost' })
     ws.close()
   })
+  // Broke before anyone listened: neither its error nor its end comes any more
+  if (out.destroyed) {
+    send({ type: 'error', text: 'The terminal ended as it was opened: try again' })
+    ws.close()
+    return
+  }
   send({ type: 'status', text: 'connected' })
   // Only HTTP traffic keeps a sandbox awake: while the terminal is open, keep its Sablier session alive
   const ping = () => { d.keepAlive(name).catch(() => {}) }
