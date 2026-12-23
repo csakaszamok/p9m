@@ -38,6 +38,15 @@ describe('SANDBOX_PREFIX and the sandboxes that are there', () => {
     vi.stubEnv('SANDBOX_PREFIX', 'p9m')
     expect(prefixProblem()).toContain('p9m-team-x')
   })
+  it("a folder copied by hand, with the name it was copied from still in it: no prefix's, so it stops nothing", () => {
+    for (const f of ['p9m-shop', 'p9m-shop-old']) { make(`admin/${f}`); fs.writeFileSync(path.join(top, 'admin', f, 'instance-name'), 'shop\n') }
+    expect(prefixProblem()).toBeNull()
+    // One that looks like another prefix's all the same: the message has the way out
+    make('admin/old-p9m-shop'); fs.writeFileSync(path.join(top, 'admin/old-p9m-shop/instance-name'), 'shop\n')
+    expect(prefixProblem()).toMatch(/another one: old-p9m-shop\. .*copied by hand is no sandbox: move it out of opt\/sandboxes/)
+    vi.stubEnv('SANDBOX_PREFIX', 'box')
+    expect(prefixProblem()).toContain('another one: old-p9m-shop, p9m-shop. ')
+  })
   it('docker-filter with another prefix than the services: its log names the sandboxes and says where the setting goes', () => {
     make('admin/box-a'); make('admin/box-b')
     expect(filterPrefixWarning({})).toMatch(/^WARNING: docker-filter has SANDBOX_PREFIX=p9m, .*box-a, box-b.*Set SANDBOX_PREFIX in \.env, which docker-compose\.yml passes to p9m, p9m-executor and docker-filter/)

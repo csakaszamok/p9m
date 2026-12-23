@@ -128,6 +128,8 @@ describe('check-host.sh: SANDBOX_PREFIX, as services/otherPrefix.ts', () => {
   it.each([
     ['', {}], ['SANDBOX_PREFIX=team', {}], ['', { 'p9m-a': 'a', 'p9m-old': null }], ['SANDBOX_PREFIX=', { 'p9m-a': 'a' }],
     ['SANDBOX_PREFIX="team" # ours', { 'team-a': 'a\n' }], ['SANDBOX_PREFIX=p9m-team', { 'p9m-team-x': 'x' }], ['', { 'p9m-team-x': 'team-x' }],
+    // A folder copied by hand
+    ['', { 'p9m-shop': 'shop', 'p9m-shop-old': 'shop\n' }],
     // No compose file: not a sandbox
     ['', { 'team-half': 'half' }],
   ] as [string, Record<string, string | null>][])('%j with %j: nothing to say', (line, sandboxes) => { expect(ofPrefix(line, sandboxes)).toBe('') })
@@ -135,10 +137,12 @@ describe('check-host.sh: SANDBOX_PREFIX, as services/otherPrefix.ts', () => {
     ['SANDBOX_PREFIX=team', { 'p9m-a': 'a', 'p9m-b': null, 'team-c': 'c' }, 'team', 'p9m-a p9m-b'],
     ['', { 'p9m-a': 'a', 'team-c': 'c' }, 'p9m', 'team-c'],
     ['SANDBOX_PREFIX=p9m', { 'p9m-team-x': 'x' }, 'p9m', 'p9m-team-x'],
+    ['SANDBOX_PREFIX=box', { 'p9m-shop': 'shop', 'p9m-shop-old': 'shop' }, 'box', 'p9m-shop'],
   ] as [string, Record<string, string | null>, string, string][])('%j with %j: does not start, and names them', (line, sandboxes, prefix, names) => {
     const out = ofPrefix(line, sandboxes)
     expect(out).toContain(`FAIL SANDBOX_PREFIX is ${prefix}, but these sandboxes were made with another one: ${names}: Purgatorium 0.26.0 or later does not start`)
     expect(out).toContain('in .env')
+    expect(out).toContain('a folder copied by hand is no sandbox: move it out of opt/sandboxes')
   })
   it.each(['SANDBOX_PREFIX=Team', 'SANDBOX_PREFIX=-x', 'SANDBOX_PREFIX=a.b'])('%s cannot begin a name', line => { expect(ofPrefix(line, {})).toMatch(/^FAIL SANDBOX_PREFIX=\S+ cannot begin a sandbox's name/) })
 })

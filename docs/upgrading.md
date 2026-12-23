@@ -5,7 +5,7 @@
 **From 0.25: do [the steps below](#to-0260-the-login-service) instead**, of which these commands are one. To this version, in the install directory (for another, change `v0.25.1`; the newest is on the [releases page](https://github.com/csakaszamok/p9m/releases)):
 
 ```bash
-cp docker-compose.yml docker-compose.yml.before   # going back needs the old one
+cp -n docker-compose.yml docker-compose.yml.before   # going back needs the old one; delete an earlier upgrade's .before first
 curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.25.1/docker-compose.yml
 docker compose pull && docker compose up -d
 ```
@@ -106,7 +106,7 @@ Only on Docker Desktop for Windows, where sandboxes run on `qemu`; other sandbox
 
 #### `SANDBOX_PREFIX`
 
-Only if you ever set it, in `.env` or in an override file. It is what a sandbox's name begins with, `p9m` when not set. `docker-compose.yml` now passes it on from `.env`; before, a line there did nothing. If you set it in an override file, move it to `.env`: `docker-filter` must have the same one, or it refuses everything Purgatorium asks Docker for your sandboxes (its log then names them). A sandbox is known by it alone, so Purgatorium does not start while `opt/sandboxes` holds a sandbox with another prefix: `docker compose logs | grep FATAL` names them. Set `SANDBOX_PREFIX` to what their names begin with (remove the line for `p9m-...`), then `docker compose up -d`. `sudo bash check-host.sh` says before the upgrade whether the two go together. With sandboxes of two prefixes, delete those of one of them (that [archives](archive.md) them) in the release you have, before you upgrade.
+Only if you ever set it, in `.env` or in an override file. It is what a sandbox's name begins with, `p9m` when not set. `docker-compose.yml` now passes it on from `.env`; before, a line there did nothing. If you set it in an override file, move it to `.env`: `docker-filter` must have the same one, or it refuses everything Purgatorium asks Docker for your sandboxes (its log then names them). A sandbox is known by it alone, so Purgatorium does not start while `opt/sandboxes` holds a sandbox with another prefix: `docker compose logs | grep FATAL` names them. A folder you copied there by hand is no sandbox: move it out of `opt/sandboxes`. Set `SANDBOX_PREFIX` to what their names begin with (remove the line for `p9m-...`), then `docker compose up -d`. `sudo bash check-host.sh` says before the upgrade whether the two go together. With sandboxes of two prefixes, delete those of one of them (that [archives](archive.md) them) in the release you have, before you upgrade.
 
 #### Sandboxes named `internal`, `registry-cache` or `registry-cache-ghcr`
 

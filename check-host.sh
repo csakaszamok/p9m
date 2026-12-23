@@ -683,10 +683,11 @@ if [ -f .env ]; then
         [ -e "${d}docker-compose.yml" ] || continue
         [ ! -r "${d}instance-name" ] || read -r given < "${d}instance-name" || true
       fi
-      if [ -n "$given" ]; then [ "$name" = "$prefix-$given" ] || others="$others $name"
+      # A name that does not end in the given one is a folder copied by hand, of no other prefix
+      if [ -n "$given" ]; then case "$name" in "$prefix-$given") ;; *"-$given") others="$others $name" ;; esac
       else case "$name" in "$prefix"-*) ;; *) others="$others $name" ;; esac; fi
     done
-    [ -z "$others" ] || fail "SANDBOX_PREFIX is $prefix, but these sandboxes were made with another one:$others: Purgatorium 0.26.0 or later does not start with them" "in .env set SANDBOX_PREFIX to what their names begin with (no such line for p9m-...), then docker compose up -d; with sandboxes of two prefixes, delete those of one before you upgrade"
+    [ -z "$others" ] || fail "SANDBOX_PREFIX is $prefix, but these sandboxes were made with another one:$others: Purgatorium 0.26.0 or later does not start with them" "in .env set SANDBOX_PREFIX to what their names begin with (no such line for p9m-...), then docker compose up -d; a folder copied by hand is no sandbox: move it out of opt/sandboxes; with sandboxes of two prefixes, delete those of one before you upgrade"
   else fail "SANDBOX_PREFIX=$prefix cannot begin a sandbox's name: Purgatorium 0.26.0 or later does not start with it" "lower-case letters, digits, _ and - only, a letter or digit first; remove the line from .env if the sandboxes' names begin with p9m-"
   fi
   web_name=$(getent passwd 10001 2>/dev/null | cut -d: -f1 || true)

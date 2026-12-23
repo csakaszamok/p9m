@@ -11,7 +11,7 @@ export function prefixProblem(prefix = sandboxPrefix(), dirs: { name: string; di
   if (!PREFIX.test(prefix)) return `SANDBOX_PREFIX=${prefix} cannot begin a sandbox's name: lower-case letters, digits, _ and - only, a letter or digit first. Correct it in .env, then docker compose up -d`
   const names = otherPrefix(prefix, dirs)
   if (names === null) return null
-  return `SANDBOX_PREFIX is ${prefix}, but these sandboxes were made with another one: ${names}. A sandbox is known by its prefix only, so Purgatorium could neither wake nor delete them. Set SANDBOX_PREFIX in .env to what their names begin with (without the -; p9m when it was never set), then docker compose up -d (docs: Upgrading). Nothing was changed`
+  return `SANDBOX_PREFIX is ${prefix}, but these sandboxes were made with another one: ${names}. A sandbox is known by its prefix only, so Purgatorium could neither wake nor delete them. Set SANDBOX_PREFIX in .env to what their names begin with (without the -; p9m when it was never set), then docker compose up -d (docs: Upgrading). A folder copied by hand is no sandbox: move it out of opt/sandboxes. Nothing was changed`
 }
 
 /**
