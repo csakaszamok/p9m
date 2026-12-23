@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { MIXED_READS } from '../../services/executor/boundary'
 import { appFiles, ROOT } from '../helpers/importGraph'
-import { letWebRead, letWebReadAll, READ_IN_SANDBOX, WEB_GID, webCanRead } from '../../services/webUser'
+import { letWebRead, letWebReadAll, READ_IN_SANDBOX, WEB_GID, WEB_UID, webCanRead } from '../../services/webUser'
 
 const root = process.getuid?.() === 0
 let top: string
@@ -100,6 +100,19 @@ describe.skipIf(!root || process.platform !== 'linux')('letWebRead', () => {
     expect([mode(key), fs.statSync(key).gid, mode(`${box()}/certs/server/cert.pem`)]).toEqual([0o600, 0, 0o644])
   })
 
+  it("a key that belongs to the web's own user, as in a folder copied on the host, becomes the executor's; one that cannot is named", () => {
+    const client = `${box()}/certs/client`, key = `${client}/key.pem`
+    put(key, 0o600)
+    const theirs = () => { for (const p of [client, key]) { fs.chownSync(p, WEB_UID, WEB_GID); fs.chmodSync(p, p === key ? 0o600 : 0o700) } }
+    theirs()
+    letWebRead(box())
+    expect([key, client].map(p => [fs.statSync(p).uid, mode(p)])).toEqual([[0, 0o600], [0, 0o700]])
+    theirs()
+    const real = fs.fchownSync
+    const chown = vi.spyOn(fs, 'fchownSync').mockImplementation((fd, uid, gid) => { if (uid !== 0 || fs.fstatSync(fd).uid !== WEB_UID) real(fd, uid, gid) })
+    expect(() => letWebRead(box())).toThrow(/certs\/client\/key\.pem.*the chown had no effect/)
+    chown.mockRestore()
+  })
   it("the Docker client key of a sandbox made before 0.26 is the executor's alone, and its folder closed to the web", () => {
     const client = `${box()}/certs/client`
     for (const [was, folder] of [[0o640, 0o755], [0o644, 0o750]]) {

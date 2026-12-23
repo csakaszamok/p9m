@@ -90,7 +90,7 @@ const CLOSED = [['ssh-key'], ['registry.hash'], ['certs', 'server', 'key.pem'], 
 /** Nor to list. No secret by itself: with its key closed, that it stays open is not worth a warning */
 const CLOSED_FOLDER = ['certs', 'client']
 
-/** One key 0600, or a folder 0700, no link followed on the way (the sandbox could write its certs before 0.12.22) */
+/** One key 0600, or a folder 0700, and not the web's own (one copied on the host by a user with its id), no link followed on the way (the sandbox could write its certs before 0.12.22) */
 function close(dir: number, folders: string[], name: string, folder = false): void {
   const fds: number[] = []
   try {
@@ -101,13 +101,17 @@ function close(dir: number, folders: string[], name: string, folder = false): vo
     }
     const st = fs.lstatSync(inside(at, name))
     const right = (s: fs.Stats) => folder ? s.isDirectory() : s.isFile()
-    if (!right(st) || !(st.mode & 0o077)) return
+    const open = (s: fs.Stats) => !!(s.mode & 0o077) || s.uid === WEB_UID
+    if (!right(st) || !open(st)) return
     const key = fs.openSync(inside(at, name), O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
     fds.push(key)
-    if (!right(fs.fstatSync(key))) return
+    const now = fs.fstatSync(key)
+    if (!right(now)) return
     fs.fchmodSync(key, folder ? 0o700 : 0o600)
+    if (now.uid === WEB_UID) fs.fchownSync(key, process.geteuid!(), now.gid)
     // Some file systems take it and do nothing (Docker Desktop's folders)
-    if (fs.fstatSync(key).mode & 0o077) throw new Error('the chmod had no effect')
+    const after = fs.fstatSync(key)
+    if (open(after)) throw new Error(`the ${after.uid === WEB_UID ? 'chown' : 'chmod'} had no effect`)
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err // not every sandbox has each
   } finally { for (const fd of fds) fs.closeSync(fd) }
@@ -180,5 +184,5 @@ export function letWebReadAll(sandboxesDir: string, log: (s: string) => void = s
     for (const dir of folders(owner)) attempt(dir, () => letWebRead(dir))
   }
   if (failed.length) log(`[executor] ${failed.length} of the sandboxes' folders could not be given to the web's group ${WEB_GID} (${some(failed)}: ${why}): the web may not be able to read them. Fix their owner or mode on the host, then docker compose up -d`)
-  if (keys.length) log(`[executor] ${keys.length} secret files in the sandboxes' folders could not be closed (${some(keys)}: ${whyKeys}): p9m and others on the host may read them. Set their mode to 600 on the host; on a file system without modes, let no one else reach the folder`)
+  if (keys.length) log(`[executor] ${keys.length} secret files in the sandboxes' folders could not be closed (${some(keys)}: ${whyKeys}): p9m and others on the host may read them. Set their mode to 600 and their owner to root on the host; on a file system without modes, let no one else reach the folder`)
 }

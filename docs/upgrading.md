@@ -118,7 +118,7 @@ curl -fsS -H "Authorization: Bearer $T" "$P9M/sandboxes" | jq -r '.[].name' | wh
 done
 ```
 
-This restarts each sandbox, one after another, and starts those that are asleep; one in deep sleep gets the new keys without being woken. The exports, `.p9m` folders and docker contexts made before stop working: their owners make them anew. `200` is done. `423` is a locked one that sleeps, `409` one without Docker, or one being backed up or restored: do those later, by hand.
+This restarts each sandbox, one after another, and starts those that are asleep; one in deep sleep gets the new keys without being woken. The exports, `.p9m` folders and docker contexts made before stop working: their owners make them anew. `200` is done. `423` is a locked one that sleeps, `409` one without Docker, or one being backed up or restored: do those later, by hand. `500` as a rule means that the new keys are in place but the restart failed: restart that sandbox, for until then its Docker still takes the old ones.
 
 #### A new image for `qemu` sandboxes
 
