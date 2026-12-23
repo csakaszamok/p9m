@@ -71,6 +71,15 @@ describe('check-host.sh: Docker 26 and Compose 2.26', () => {
   it('no compose plugin: fails', () => { expect(ofDocker('29.1.0', '1.52', '')).toMatch(/^fail the docker compose plugin/m) })
 })
 
+describe('the image: its Compose', () => {
+  const step = /^RUN (v=\$\(docker compose version --short\)[^]*?[^\\])\n/m.exec(fs.readFileSync(path.join(__dirname, '..', 'Dockerfile'), 'utf8').replace(/\r\n/g, '\n'))?.[1] ?? ''
+  const builds = (says: string) => { try { execFileSync('sh', ['-c', `docker() { ${says}; }\n${step.replace(/\\\n/g, '')}`], { stdio: 'pipe' }); return true } catch { return false } }
+  it.each([['echo 2.26.0', true], ['echo v2.26.0', true], ['echo 5.8.1', true], ['echo 2.25.0', false], ['echo 2.9.0', false], ['echo', false], ['return 1', false]])('%s: the build goes on: %s', (says, goesOn) => {
+    expect(step).not.toBe('')
+    expect(builds(says)).toBe(goesOn)
+  })
+})
+
 describe('check-host.sh: WEB_USER as docker compose reads it', () => {
   it.each(['', 'WEB_USER=', 'WEB_USER=10001:10001', 'WEB_USER=10001:10001 # the web', 'WEB_USER="10001:10001" # the web', "WEB_USER='10001:10001'", 'WEB_USER=  10001:10001  ', 'WEB_USER=10001:10001\r', 'WEB_USER=""'])('%j: nothing to say', line => {
     expect(said(line)).toBe('')

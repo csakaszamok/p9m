@@ -203,8 +203,8 @@ services:
       start_period: 60s
 
   # One-shot, on every up, before p9m-login-data moves anything and before p9m-executor: is Docker new enough (Engine 26.0)?
-  # If not it says so and nothing of Purgatorium starts, while docker-filter, Traefik and Sablier do: running sandboxes stay
-  # reachable (services/executor/engine.ts). It has docker-filter's socket and nothing else
+  # If not it says so and nothing of Purgatorium starts (services/executor/engine.ts): running sandboxes run on, but their
+  # apps do not answer, as Traefik asks the web who may open them. It has docker-filter's socket and nothing else
   p9m-engine:
     image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.25.1}
     entrypoint: ["node_modules/.bin/tsx", "services/executor/askEngine.ts"]

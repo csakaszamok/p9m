@@ -64,10 +64,12 @@ export interface Host {
   volume(name: string): Promise<{ labels: Labels; options?: Record<string, unknown> | null } | null>
   /** Every container, running or not, that mounts this volume: its labels and its image as Docker lists it. */
   volumeUsers(name: string): Promise<{ labels: Labels; image: unknown }[]>
-  /** One of the filter's own volumes (ownVolumes.ts): the rule a container that mounts it now would break; null: it is as it should be. */
-  ownVolumeProblem(name: string): Promise<string | null>
+  /** A look at the filter's own volumes (ownVolumes.ts), one per create: the rule a container that mounts this one now would break; null: it is as it should be. */
+  lookAtOwnVolumes(): Promise<OwnVolumeLook>
   network(nameOrId: string): Promise<{ id: string; name: string; labels: Labels } | null>
 }
+
+type OwnVolumeLook = (name: string) => string | null
 
 export const RESTIC_CACHE = 'p9m-restic-cache'
 export const TRAEFIK_NET = 'traefik-net'
@@ -452,10 +454,10 @@ async function checkGatewayCreate(body: Obj, labels: Labels, host: Host): Promis
   return kept
 }
 
-async function allowedVolume(name: string, host: Host, at: string): Promise<void> {
+async function allowedVolume(name: string, host: Host, at: string, look: () => Promise<OwnVolumeLook>): Promise<void> {
   if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(name)) throw new Refused('volume', at)
   // Whole, it is every sandbox's files, or a whole folder of the host
-  if (isOwnVolume(name, await host.ownProject())) throw new Refused(await host.ownVolumeProblem(name) ?? 'volume', at)
+  if (isOwnVolume(name, await host.ownProject())) throw new Refused((await look())(name) ?? 'volume', at)
   const volume = await host.volume(name)
   // One that Docker would make on the way: only the backup cache
   if (!volume) { if (name !== RESTIC_CACHE) throw new Refused('volume', at); return }
@@ -622,6 +624,8 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
   if (!isObj(body)) throw new Refused('shape', 'body')
   const { labels, helper } = await labelsOf(body.Labels, host)
   const hostConfig = isObj(body.HostConfig) ? body.HostConfig : {}
+  let looked: Promise<OwnVolumeLook> | undefined
+  const look = () => (looked ??= host.lookAtOwnVolumes())
   const runtime = typeof hostConfig.Runtime === 'string' ? hostConfig.Runtime : ''
   const kata = runtime === 'kata'
   const image = body.Image
@@ -683,7 +687,7 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
         const parsed = parseBind(bind)
         if (!parsed || parsed.options.some(o => o !== 'ro' && o !== 'rw')) throw new Refused('bind', where)
         if (isPath(parsed.source)) await allowedBind(parsed.source, parsed.options.includes('ro'), host, where, bindFor(parsed.target))
-        else await allowedVolume(parsed.source, host, where)
+        else await allowedVolume(parsed.source, host, where, look)
       }
       return v
     },
@@ -702,7 +706,7 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
         if (kept.Type === 'bind') await allowedBind(kept.Source, kept.ReadOnly === true, host, `${where}.Source`, bindFor(kept.Target))
         else if (kept.Type === 'volume') {
           if (typeof kept.Source !== 'string' || !kept.Source) throw new Refused('volume', `${where}.Source`)
-          await allowedVolume(kept.Source, host, `${where}.Source`)
+          await allowedVolume(kept.Source, host, `${where}.Source`, look)
         } else if (kept.Type !== 'tmpfs' || kept.Source !== undefined) throw new Refused('mount', where)
         out.push(kept)
       }

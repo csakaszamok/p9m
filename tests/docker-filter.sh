@@ -138,8 +138,10 @@ has "$(filter_log)" 'refused sablier POST /containers/.*/start: whose: container
 
 # ── 4a. The volume of the sandboxes' files: the filter's own ─────────────────
 boxes=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/opt/sandboxes"}}{{.Source}}{{end}}{{end}}' "$(docker compose ps -q docker-filter)")
-[ "$(docker volume inspect --format '{{.Driver}} {{.Options.type}} {{.Options.o}} {{.Options.device}}' "${project}_sandboxes")" = "local none bind $boxes" ] \
+[ "$(docker volume inspect --format '{{.Driver}} {{.Options.type}} {{.Options.o}} {{.Options.device}}' "${project}_sandboxes")" = "local none bind,slave $boxes" ] \
   && pass "docker-filter made ${project}_sandboxes, a bind of $boxes" || fail "${project}_sandboxes: $(docker volume inspect "${project}_sandboxes" 2>&1)"
+out=$(as_p9m GET "/volumes/${project}_sandboxes")
+[ "$(status_of "$out")" = 200 ] && pass "Purgatorium: reads that volume, as compose does with an external one" || fail "the executor cannot read ${project}_sandboxes: ${out:0:300}"
 p9m_refused "removing the volume of the sandboxes' files" DELETE "/volumes/${project}_sandboxes"
 p9m_refused "making a volume of that name" POST /volumes/create "{\"Name\":\"${project}_sandboxes\",\"Labels\":{\"com.docker.compose.project\":\"$project\"}}"
 p9m_refused "a helper with every sandbox's files" POST /containers/create "$(helper "{\"Mounts\":[{\"Type\":\"volume\",\"Source\":\"${project}_sandboxes\",\"Target\":\"/x\"}]}")"
@@ -434,6 +436,8 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
   docker compose up -d --wait docker-filter p9m-executor p9m > "$own_work/up" 2>&1 \
     || { cat "$own_work/up"; docker compose logs --no-color --tail=50 docker-filter p9m-executor p9m; fail "the stack does not come up with the docs' docker-compose.override.yml"; }
   code=$(own_api -o "$own_work/body" -w '%{http_code}' -X POST "${P9M_API:-http://localhost:8081}/sandboxes" -d "{\"name\":\"$own_sandbox\",\"runtime\":\"my-runtime\",\"template\":\"empty\"}")
+  above_volume="${project}_host_$(printf %s "$above" | sha256sum | cut -c1-12)"
+  [ "$(docker volume inspect --format '{{.Options.type}} {{.Options.o}} {{.Options.device}}' "$above_volume")" = "none rbind,rslave $above" ] || fail "the volume of HOST_MOUNT_ROOTS=$above: $(docker volume inspect "$above_volume" 2>&1)"
   log=$(filter_log)
   if has "$log" ' refused '; then grep ' refused ' <<<"$log"; fail "the filter refused calls for a runtime of one's own"; fi
   [ "$code" = 201 ] || fail "no sandbox from a runtime of one's own: $code $(head -c 300 "$own_work/body")"
@@ -510,6 +514,42 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
   root_before=$(root_files)
   docker volume create --opt type=none --opt o=rbind --opt "device=$root_dir" "$root_volume" >/dev/null
   [ "$(docker run --rm --network none -v "$root_volume:/m" "$HELPER_IMAGE" cat /m/sub/file)" = kept ] || fail "a container does not see the folder through $root_volume"
+
+  # A disk below the folder of such a volume stays the host's own. Docker's unmount, when the last container ends, goes on
+  # to where the folder's mount is shared, as systemd shares every mount: made shared here, whatever this host does
+  disk_dir=$(mktemp -d); disk_volume="p9m-disk-probe-$$"; disk_holder=''
+  disks_off() {
+    [ -z "$disk_holder" ] || docker rm -f "$disk_holder" >/dev/null 2>&1 || true
+    docker volume rm "$disk_volume" >/dev/null 2>&1 || true
+    ! mountpoint -q "$disk_dir" || sudo umount -R -l "$disk_dir" || true
+    # Never rm -r: what is still mounted there would be emptied
+    sudo rmdir "$disk_dir/early" "$disk_dir/late" 2>/dev/null || true
+  }
+  trap 'disks_off; rmdir "$disk_dir" 2>/dev/null || true' EXIT
+  # disks_after <the volume's o>: one disk mounted before a container has the volume, one while it runs. What is left on
+  # the host after the last container, and whether a container started later saw the second
+  disks_after() {
+    mkdir "$disk_dir/early" "$disk_dir/late"
+    sudo mount --bind "$disk_dir" "$disk_dir"; sudo mount --make-shared "$disk_dir"
+    sudo mount -t tmpfs p9m-probe "$disk_dir/early"
+    docker volume create --opt type=none --opt "o=$1" --opt "device=$disk_dir" "$disk_volume" >/dev/null
+    disk_holder=$(docker run -d --network none -v "$disk_volume:/m" "$HELPER_IMAGE" sleep 300)
+    sudo mount -t tmpfs p9m-probe "$disk_dir/late"; echo seen > "$disk_dir/late/file"
+    disks=$(docker run --rm --network none -v "$disk_volume:/m" "$HELPER_IMAGE" cat /m/late/file 2>/dev/null || echo unseen)
+    docker rm -f "$disk_holder" >/dev/null; disk_holder=''
+    for d in early late; do if mountpoint -q "$disk_dir/$d"; then disks="$disks $d"; else disks="$disks -"; fi; done
+    disks_off
+  }
+  disks_after rbind
+  info "a root's volume without rslave: $disks (seen early late: this host would not have shown the fault)"
+  for o in rbind,rslave bind,slave; do
+    disks_after "$o"
+    [ "$disks" = 'seen early late' ] || fail "a volume with o=$o: '$disks', wanted 'seen early late' (- is a disk the host itself lost)"
+  done
+  rmdir "$disk_dir"
+  trap - EXIT
+  pass "disks below the folder of a volume stay mounted on the host after its last container, and one mounted later is seen inside"
+
   info "recreating docker-filter"
   docker compose up -d --force-recreate --no-deps --wait docker-filter >/dev/null 2>&1 \
     || { docker compose logs --no-color --tail=50 docker-filter; fail "docker-filter did not come back healthy"; }

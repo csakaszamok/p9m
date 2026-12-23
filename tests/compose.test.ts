@@ -173,7 +173,7 @@ describe('docker-compose.yml', () => {
       expect(once.depends_on).toEqual({ 'docker-filter': { condition: 'service_healthy' } })
       const after = (n: string): string[] => Object.keys(services[n].depends_on ?? {}).flatMap(d => [d, ...after(d)])
       for (const n of ['p9m-login-data', 'p9m-login', 'p9m-web-data', 'p9m-executor', 'p9m']) expect(after(n), n).toContain('p9m-engine')
-      // On an old Docker the sandboxes that run stay reachable, and a sleeping one can wake
+      // On an old Docker they come up again all the same; the apps answer once the web, which says who may open them, does
       for (const n of ['docker-filter', 'p9m-init', 'traefik', 'sablier']) expect(after(n), n).not.toContain('p9m-engine')
     })
     it('the filter sees the sandboxes folder read-only (whose a container is, and no symlink in a bind), and no other folder of the host', () => {

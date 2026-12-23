@@ -25,7 +25,7 @@ Not at the same time, whoever does them: B5 and A8 (`sandboxOps.ts`, `webUser.ts
 
 - For 0.26.0, in one release with the login service and plan A.
 - **Least versions:** Docker Engine 26.0 (API 1.45), Docker Compose 2.26.0. Compose 2.25.0 ignores `subpath` without a word and mounts the whole volume, so the version is checked, not tried out. Below them nothing of a sandbox is rewritten.
-- **Volumes the filter makes, and nobody else:** `<stack>_sandboxes` (`type=none`, `o=bind`, `device=<host's opt/sandboxes>`); one per root of `HOST_MOUNT_ROOTS`, `<stack>_host_<first 12 hex digits of the root's sha256>` (`type=none`, `o=rbind`). `<stack>` is p9m's own compose project.
+- **Volumes the filter makes, and nobody else:** `<stack>_sandboxes` (`type=none`, `o=bind,slave`, `device=<host's opt/sandboxes>`); one per root of `HOST_MOUNT_ROOTS`, `<stack>_host_<first 12 hex digits of the root's sha256>` (`type=none`, `o=rbind,rslave`). `<stack>` is p9m's own compose project. **Never without `slave`/`rslave`:** Docker's unmount when the last container ends would go on to the host, and take a disk below the folder away from it.
 - **A mount of them** always has a non-empty `Subpath` (one exception: a host mount of the root itself), always `NoCopy: true`, and no `DriverConfig` and no labels. In `Binds` these volumes are refused.
 - **The only subpaths of a sandbox's containers**, each below `<owner>/<name>/`:
 
@@ -100,8 +100,8 @@ Not at the same time, whoever does them: B5 and A8 (`sandboxOps.ts`, `webUser.ts
 **Interfaces:** `engineProblem(v: { engine: string; api: string; compose: string }): string | null` and `requireEngine(ask?: …): Promise<void>`, which throws `EngineTooOld`.
 
 Decisions:
-- The executor asks `/version` (allowed already) and its own `docker compose version`, before it touches a file and before it listens. Too old: it logs the two versions, what is needed and "nothing was changed; update Docker, or go back to 0.25.0", and ends with code 1. Compose then does not start the web, which waits for it.
-- `docker-filter`, Traefik and Sablier start all the same: running sandboxes and their apps go on, and Sablier can still wake a sleeping one, whose containers are there.
+- The executor asks `/version` (allowed already) and its own `docker compose version`, before it touches a file and before it listens. Too old: it logs the two versions, what is needed and "nothing was changed; update Docker, or go back to the newest 0.25, then docker compose up -d", and ends with code 1. Compose then does not start the web, which waits for it.
+- `docker-filter`, Traefik and Sablier start all the same. Running sandboxes run on, but their apps do **not** answer and none wakes until Purgatorium runs: Traefik asks the web who may open them (`tests/old-compose.sh`).
 - An unreachable Docker is not "too old": it is waited for, as today.
 - `check-host.sh` fails, not warns, below Engine 26.0 and Compose 2.26.0. Docker Engine 26.0.0 and 26.0.1 get a warning: when Docker refuses a restart, an open `docker exec` hangs there.
 
@@ -123,7 +123,7 @@ Decisions:
 ```ts
 export const sandboxesVolume = (stack: string) => `${stack}_sandboxes`
 export const hostRootVolume = (stack: string, root: string) => `${stack}_host_${sha256(root).slice(0, 12)}`
-export interface OwnVolume { name: string; options: { type: 'none'; o: 'bind' | 'rbind'; device: string } }
+export interface OwnVolume { name: string; options: { type: 'none'; o: 'bind,slave' | 'rbind,rslave'; device: string } }
 export function ownVolumesOf(o: { stack: string; sandboxes: string; roots: string[] }): OwnVolume[]
 /** Makes what is missing, makes anew what points elsewhere and is unused; a problem is an answer per volume */
 export function ensureOwnVolumes(want: OwnVolume[], call: DockerCall): Promise<Map<string, string | null>>
@@ -132,14 +132,14 @@ export function sameDevice(a: string, b: string, desktop: boolean): boolean
 ```
 
 Decisions:
-- At the filter's start, before it listens, and again when a create names one of them and the last look is older than 30 s. The name functions live in a file without imports, because the executor uses them for the compose files.
-- **`rbind` for the host roots, `bind` for `opt/sandboxes`.** With `bind`, a disk mounted below a host root is missing and the sandbox does not start; today's binds show it.
+- At the filter's start, before it listens, and again at each create that names one of them, once per create. The executor may read them (`GET /volumes/<name>`: compose looks an external volume up), not make or remove them. The name functions live in a file without imports, because the executor uses them for the compose files.
+- **`rbind,rslave` for the host roots, `bind,slave` for `opt/sandboxes`.** Not without slave: systemd shares every mount, Docker unmounts a volume with `MNT_DETACH`, and in a shared mount that takes the disks below the folder away from the host too. Not `bind,rslave`: `rslave` carries `MS_REC`, which makes it an rbind. Volumes with other options are made anew when unused. With `bind`, a disk mounted below a host root is missing and the sandbox does not start; today's binds show it.
 - `device` is the path as p9m knows it: Docker Desktop takes all three forms.
 - An existing volume is compared by driver and all three options, `device` with `sameDevice`. **Other options and no container uses it** (`GET /containers/json?all=1&filters={"volume":[…]}`): removed and made anew. **In use:** left alone, and every create that names it is refused with the rule `volume points elsewhere`, naming both folders. Task 8 handles the moved install folder.
 - A root's volume that is no longer in `HOST_MOUNT_ROOTS` and unused is removed; removing one never deletes files, since the device is a bind.
 - The filter cannot tell the host's `opt/sandboxes` (no `HOST_SANDBOXES_DIR`, no such mount): it does not make the volume, and says so, as `hostSandboxesDir` does today.
 - `nosuid,nodev` are not set, as with today's binds.
-- **To be documented:** Docker mounts a volume once, while any container uses it. A disk mounted below a host root later is seen only when no running container uses that root's volume any more.
+- **To be documented:** Docker mounts a volume once, while any container uses it. As a slave of the host's mount the volume gets a disk that is mounted below a host root later, if the host shares that mount (systemd does). A container that runs already does not see it: after its next start it does. `tests/docker-filter.sh` §9 tries it.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -149,7 +149,7 @@ it('leaves one alone that is right; makes one anew that points elsewhere and is 
 it('one that points elsewhere and is used, also by a stopped container, stays, and its creates are refused by name')
 it('the executor may neither make nor remove one, with a sandbox\'s labels either')
 it('on Docker Desktop C:/p9m/opt/sandboxes and /run/desktop/mnt/host/c/p9m/opt/sandboxes are one folder; on Linux they are not')
-it('a host root\'s volume is made with rbind; one there with bind is made anew when unused')
+it('a host root\'s volume is made with rbind,rslave; one there with bind or rbind is made anew when unused')
 it('two roots that differ in a trailing slash are one')
 ```
 
@@ -541,7 +541,7 @@ About 40 sandboxes with four containers each. The times are **estimates until Ta
 | The filter makes the volume; options compared | 3 |
 | Subpath rule, table, `NoCopy`, `Binds` | 4 |
 | Sandbox folders on every runtime | 5 |
-| Host mounts, one volume per root, `rbind` | 6 |
+| Host mounts, one volume per root, `rbind,rslave` | 6 |
 | Helpers | 7, 9 |
 | Migration, old form refused | 8 |
 | 1c: volumes, base, helper, backup, disk use, archive, copy | 9, 10 |
@@ -559,6 +559,6 @@ About 40 sandboxes with four containers each. The times are **estimates until Ta
 4. "Migration, then plain binds are refused" cannot be two moments: the filter starts before the migration runs. So the migration is the first of all, and every start moves its sandbox first (Task 8).
 5. A base in a volume can be a link that the image itself made, and no one can see that from outside. So the image's programs no longer write into it (Task 9).
 6. The migration of a moved install folder rewrote paths. The path is now in one volume, which Docker does not change while a container uses it: all sandboxes go down for that move (Task 8).
-7. A volume is mounted once for all its users: a disk mounted below a host root later is not seen until they stopped. Binds did not have that (Task 3, docs).
+7. A volume is mounted once for all its users: a disk mounted below a host root later reaches it only because it is a slave of the host's mount, and a container only at its next start (Task 3, docs).
 8. Compose 2.24 refuses a subpath, 2.25 ignores it and mounts everything: so the check is by version (Task 2).
 9. Volumes under Docker's own folder were meant to be safe from the executor; they are not safe from Docker's own clean-up, which does not see an overlay's use of them. A container that never runs names them (Tasks 9, 10).

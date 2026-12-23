@@ -193,7 +193,7 @@ export async function startFilter(o: FilterOptions): Promise<{ close(): Promise<
   if (o.before) {
     let timer: NodeJS.Timeout | undefined
     const late = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error('Docker takes too long to answer')), o.beforeMs ?? 15_000) })
-    await Promise.race([o.before(), late]).catch((err: unknown) => o.log(`WARNING: Purgatorium's volumes were not looked at (${err instanceof Error ? err.message : String(err)}): done when a sandbox needs one`)).finally(() => clearTimeout(timer))
+    await Promise.race([o.before(), late]).catch((err: unknown) => o.log(`WARNING: Purgatorium's volumes were not all looked at (${err instanceof Error ? err.message : String(err)}): done when a sandbox needs one`)).finally(() => clearTimeout(timer))
   }
   try {
     for (const l of o.listeners) {

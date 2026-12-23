@@ -27,7 +27,7 @@ describe('engineProblem', () => {
   it.each(['2.26.0', 'v2.26.0', '5.8.1', '2.29.1-desktop.1', '2.33.1+ds1-0ubuntu1', 'dev', ''])('Compose %j: goes on', compose => { expect(engineProblem(v('29.1.0', '1.52', compose))).toBeNull() })
   it('names both versions, what is needed, and both ways on, in one line', () => {
     const said = engineProblem(v('25.0.5', '1.44', 'v2.39.1'))!
-    for (const part of ['25.0.5', '1.44', '2.39.1', 'nothing was changed; update Docker, or go back to the newest 0.25']) expect(said).toContain(part)
+    for (const part of ['25.0.5', '1.44', '2.39.1', 'nothing was changed; update Docker, or go back to the newest 0.25', 'then docker compose up -d']) expect(said).toContain(part)
     expect(said).not.toContain('\n')
   })
 })
@@ -51,10 +51,27 @@ describe('requireEngine', () => {
     let n = 0
     await expect(requireEngine(async () => { if (++n < 3) throw new Error('no'); return v('24.0.7', '1.43') }, quiet())).rejects.toBeInstanceOf(EngineTooOld)
   })
-  it('with a number of tries it gives up, and does not call Docker old', async () => {
-    const err = await requireEngine(async () => { throw new Error('no daemon') }, { ...quiet(), tries: 3 }).then(() => null, (e: Error) => e)
+  it('with a time limit it gives up, and does not call Docker old', async () => {
+    let clock = 0
+    const err = await requireEngine(async () => { throw new Error('no daemon') }, { log: () => {}, sleep: async ms => { clock += ms }, now: () => clock, forMs: 10_000 }).then(() => null, (e: Error) => e)
+    expect(clock).toBeLessThanOrEqual(10_000)
     expect(err).not.toBeInstanceOf(EngineTooOld)
     expect(err!.message).toMatch(/Docker does not answer.*no daemon.*[Nn]othing was changed/)
+  })
+  it('the limit is for all of it: a Docker that hangs does not make it longer', async () => {
+    const started = Date.now()
+    await expect(requireEngine(() => new Promise(() => {}), { log: () => {}, forMs: 60 })).rejects.toThrow(/Docker does not answer/)
+    expect(Date.now() - started).toBeLessThan(5_000)
+  })
+  it.each(['', 'dev'])('a Compose that says %j: goes on, and says so', async compose => {
+    const o = quiet()
+    await requireEngine(async () => v('29.1.0', '1.52', compose), o)
+    expect(o.log.mock.calls.flat().join()).toMatch(/WARNING.*Compose.*cannot be read.*2\.26\.0/)
+  })
+  it('both can be read: not a word', async () => {
+    const o = quiet()
+    await requireEngine(async () => v('29.1.0', '1.52'), o)
+    expect(o.log).not.toHaveBeenCalled()
   })
   it('neither version can be read: goes on, and says so', async () => {
     const o = quiet()
@@ -67,6 +84,44 @@ describe('requireEngine', () => {
     expect(await askEngine({ docker, compose: async () => { throw new Error('ENOENT') } })).toEqual({ engine: '26.1.4', api: '1.45', compose: '' })
     expect(await askEngine({ docker: async () => ({}), compose: async () => '' })).toEqual({ engine: '', api: '', compose: '' })
     await expect(askEngine({ docker: () => new Promise(() => {}), compose: async () => '', timeoutMs: 20 })).rejects.toThrow('no answer')
+  })
+})
+
+describe('the one-shot p9m-engine', () => {
+  /** The entry itself, in this process, on a Docker of its own: its exit code, when, and what it said */
+  async function run(ask: () => Promise<{ engine: string; api: string; compose: string }>) {
+    vi.resetModules()
+    vi.useFakeTimers()
+    vi.doMock('../../../services/executor/engine', async load => {
+      const real = await load() as typeof import('../../../services/executor/engine')
+      return { ...real, requireEngine: (_: unknown, o: object) => real.requireEngine(ask, o) }
+    })
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {}); vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const exits: Array<[unknown, number]> = [], started = Date.now()
+    vi.spyOn(process, 'exit').mockImplementation(((code: unknown) => { exits.push([code, Date.now() - started]) }) as never)
+    try {
+      await import('../../../services/executor/askEngine')
+      const at = async (ms: number) => { await vi.advanceTimersByTimeAsync(ms); return [...exits] }
+      return { early: await at(9_000), later: await at(2_000), end: await at(10 * 60_000), said: said.mock.calls.flat().join('\n') }
+    } finally { vi.useRealTimers(); vi.doUnmock('../../../services/executor/engine') }
+  }
+  it('Docker is new enough: 0, at once', async () => {
+    const r = await run(async () => v('29.1.0', '1.52'))
+    expect([r.early, r.end.length, r.said]).toEqual([[[0, 0]], 1, ''])
+  })
+  it('too old: says FATAL, and exits 1 ten seconds later (compose starts nothing more after it)', async () => {
+    const r = await run(async () => v('25.0.5', '1.44'))
+    expect([r.early, r.later]).toEqual([[], [[1, 10_000]]])
+    expect(r.said).toMatch(/^FATAL: .*25\.0\.5.*then docker compose up -d/)
+  })
+  it('Docker does not answer, or hangs: 1 within about two minutes in all', async () => {
+    for (const ask of [async () => { throw new Error('ENOENT') }, () => new Promise<never>(() => {})]) {
+      const r = await run(ask)
+      expect(r.end).toHaveLength(1)
+      expect(r.end[0][0]).toBe(1)
+      expect(r.end[0][1]).toBeLessThanOrEqual(130_000)
+      expect(r.said).toMatch(/^FATAL: Docker does not answer/)
+    }
   })
 })
 

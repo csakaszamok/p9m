@@ -15,7 +15,7 @@ import { testSocket } from '../../helpers/testSocket'
 const sha12 = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 12)
 type Vol = { Name: string; Driver: string; Options: Record<string, string> | null; Labels: Record<string, string> | null }
 type Box = { Mounts: Array<{ Type: string; Name?: string; Destination?: string; Source?: string }>; State?: string }
-const bind = (Name: string, device: string, o = 'bind'): Vol => ({ Name, Driver: 'local', Options: { type: 'none', o, device }, Labels: null })
+const bind = (Name: string, device: string, o = 'bind,slave'): Vol => ({ Name, Driver: 'local', Options: { type: 'none', o, device }, Labels: null })
 const uses = (Name: string, State = 'running'): Box => ({ State, Mounts: [{ Type: 'volume', Name }] })
 
 /** A Docker with volumes and containers. `lost`: the volumes whose own files went with them: any but a bind of a folder */
@@ -45,7 +45,7 @@ function fakeDocker(o: { volumes?: Vol[]; containers?: Box[]; os?: string; fail?
     if (method === 'GET') return { status: 200, body: v }
     if (containers.some(c => c.Mounts.some(m => m.Name === name))) return { status: 409, body: { message: 'volume is in use' } }
     calls.push(`remove ${name}`)
-    if (v.Driver !== 'local' || v.Options?.type !== 'none' || !/^r?bind$/.test(v.Options.o)) lost.push(name)
+    if (v.Driver !== 'local' || v.Options?.type !== 'none' || !/^r?bind(,r?slave)?$/.test(v.Options.o)) lost.push(name)
     volumes.delete(name)
     return { status: 204, body: null }
   }
@@ -61,8 +61,8 @@ afterEach(async () => { for (const c of cleanups.splice(0).reverse()) await c() 
 describe('the volumes docker-filter makes', () => {
   it('their names and options', () => {
     expect(want()).toEqual([
-      { name: 'p9m_sandboxes', options: { type: 'none', o: 'bind', device: BOXES } },
-      { name: ROOT, options: { type: 'none', o: 'rbind', device: '/mnt/disk' } },
+      { name: 'p9m_sandboxes', options: { type: 'none', o: 'bind,slave', device: BOXES } },
+      { name: ROOT, options: { type: 'none', o: 'rbind,rslave', device: '/mnt/disk' } },
     ])
     expect([sandboxesVolume('p9m'), hostRootVolume('p9m', '/mnt/disk')]).toEqual(['p9m_sandboxes', ROOT])
   })
@@ -75,27 +75,37 @@ describe('the volumes docker-filter makes', () => {
   it('makes what is missing, then leaves it alone', async () => {
     const d = fakeDocker()
     expect([...await ensureOwnVolumes(want(), d.call)]).toEqual([['p9m_sandboxes', null], [ROOT, null]])
-    expect(d.calls).toEqual([`make p9m_sandboxes bind ${BOXES}`, `make ${ROOT} rbind /mnt/disk`])
+    expect(d.calls).toEqual([`make p9m_sandboxes bind,slave ${BOXES}`, `make ${ROOT} rbind,rslave /mnt/disk`])
     await ensureOwnVolumes(want(), d.call)
     expect(d.calls).toHaveLength(2)
   })
+  // bind,rslave would be an rbind: the kernel's flag for "recursive" is the same
+  it.each(['bind', 'rbind', 'bind,rslave'])("the sandboxes' volume with %s is made anew with bind,slave", async o => {
+    const d = fakeDocker({ volumes: [bind('p9m_sandboxes', BOXES, o)] })
+    expect((await ensureOwnVolumes(want({ roots: [] }), d.call)).get('p9m_sandboxes')).toBeNull()
+    expect(d.calls).toEqual(['remove p9m_sandboxes', `make p9m_sandboxes bind,slave ${BOXES}`])
+  })
   it('leaves one alone that is right; makes one anew that points elsewhere and is unused', async () => {
-    const d = fakeDocker({ volumes: [bind('p9m_sandboxes', '/old/opt/sandboxes'), bind(ROOT, '/mnt/disk/', 'rbind')] })
+    const d = fakeDocker({ volumes: [bind('p9m_sandboxes', '/old/opt/sandboxes'), bind(ROOT, '/mnt/disk/', 'rbind,rslave')] })
     expect([...(await ensureOwnVolumes(want(), d.call)).values()]).toEqual([null, null])
-    expect(d.calls).toEqual(['remove p9m_sandboxes', `make p9m_sandboxes bind ${BOXES}`])
+    expect(d.calls).toEqual(['remove p9m_sandboxes', `make p9m_sandboxes bind,slave ${BOXES}`])
     expect(d.lost).toEqual([])
     // Never by force
     expect(d.urls.filter(u => u.startsWith('DELETE'))).toEqual(['DELETE /volumes/p9m_sandboxes'])
   })
-  it("a host root's volume is made with rbind; one there with bind is made anew when unused", async () => {
-    const d = fakeDocker({ volumes: [bind(ROOT, '/mnt/disk')] })
+  // Without slave Docker's unmount goes on to the host: the last container that ends takes a disk below the root away from it
+  it.each(['bind', 'rbind', 'bind,rslave', 'rbind,slave'])("a host root's volume is made with rbind,rslave; one there with %s is made anew when unused, and named when used", async o => {
+    const d = fakeDocker({ volumes: [bind(ROOT, '/mnt/disk', o)], containers: [uses(ROOT)] })
+    expect((await ensureOwnVolumes(want(), d.call)).get(ROOT)).toMatch(/volume points elsewhere.*rbind,rslave/)
+    d.containers.length = 0
     expect((await ensureOwnVolumes(want(), d.call)).get(ROOT)).toBeNull()
-    expect(d.volumes.get(ROOT)!.Options).toEqual({ type: 'none', o: 'rbind', device: '/mnt/disk' })
+    expect(d.lost).toEqual([])
+    expect(d.volumes.get(ROOT)!.Options).toEqual({ type: 'none', o: 'rbind,rslave', device: '/mnt/disk' })
   })
   it.each(['running', 'exited', 'created'])('one that points elsewhere and is used by a container (%s) stays, and the answer names both folders', async state => {
     const d = fakeDocker({ volumes: [bind('p9m_sandboxes', '/old/opt/sandboxes')], containers: [uses('p9m_sandboxes', state)] })
     expect((await ensureOwnVolumes(want(), d.call)).get('p9m_sandboxes')).toMatch(new RegExp(`^volume points elsewhere.*/old/opt/sandboxes.*${BOXES}`))
-    expect(d.calls).toEqual([`make ${ROOT} rbind /mnt/disk`])
+    expect(d.calls).toEqual([`make ${ROOT} rbind,rslave /mnt/disk`])
   })
   it('a container that came between the look and the removal: Docker says it is used, it stays', async () => {
     const d = fakeDocker({ volumes: [bind('p9m_sandboxes', '/old')], fail: m => (m === 'DELETE' ? 409 : undefined) })
@@ -120,7 +130,7 @@ describe('the volumes docker-filter makes', () => {
     const v = bind('p9m_sandboxes', BOXES); v.Options!.size = '1g'
     const d = fakeDocker({ volumes: [v] })
     await ensureOwnVolumes(want({ roots: [] }), d.call)
-    expect(d.calls).toEqual(['remove p9m_sandboxes', `make p9m_sandboxes bind ${BOXES}`])
+    expect(d.calls).toEqual(['remove p9m_sandboxes', `make p9m_sandboxes bind,slave ${BOXES}`])
   })
   it('Docker gives back one that somebody made meanwhile: not taken for ours', async () => {
     const d = fakeDocker()
@@ -141,9 +151,14 @@ describe('the volumes docker-filter makes', () => {
 
   it("the volume of a root that is no longer in HOST_MOUNT_ROOTS goes when unused; a used one, another stack's and one with files of its own stay", async () => {
     const old = `p9m_host_${sha12('/old')}`, used = `p9m_host_${sha12('/used')}`, plain = `p9m_host_${sha12('/plain')}`
-    const d = fakeDocker({ volumes: [bind(ROOT, '/mnt/disk', 'rbind'), bind(old, '/old', 'rbind'), bind(used, '/used', 'rbind'), { ...bind(plain, ''), Options: null }, bind('p9m_host_data', '/x'), bind(`xp9m_host_${sha12('/old')}`, '/old', 'rbind')], containers: [uses(used, 'exited')] })
-    expect(await dropOldRoots('p9m', want(), d.call)).toEqual([old])
+    const d = fakeDocker({ volumes: [bind(ROOT, '/mnt/disk', 'rbind,rslave'), bind(old, '/old', 'rbind,rslave'), bind(used, '/used', 'rbind,rslave'), { ...bind(plain, ''), Options: null }, bind('p9m_host_data', '/x'), bind(`xp9m_host_${sha12('/old')}`, '/old', 'rbind,rslave')], containers: [uses(used, 'exited')] })
+    expect(await dropOldRoots('p9m', want(), d.call)).toEqual({ removed: [old], failed: [] })
     expect([d.calls, d.lost]).toEqual([[`remove ${old}`], []])
+  })
+  it('one of them that Docker does not remove: the others go on, and it is named', async () => {
+    const [a, b] = ['/a', '/b'].map(r => `p9m_host_${sha12(r)}`)
+    const d = fakeDocker({ volumes: [bind(a, '/a'), bind(b, '/b')], fail: (m, u) => (m === 'DELETE' && u.endsWith(a) ? 500 : undefined) })
+    expect(await dropOldRoots('p9m', want(), d.call)).toEqual({ removed: [b], failed: [[a, expect.stringContaining('500')]] })
   })
 })
 
@@ -194,15 +209,31 @@ describe('nobody else makes, removes or mounts one', () => {
       expect(await said(decide({ upstream: at, host: host(), mode: 'enforce', log: () => {} }, 'DELETE', url, null)), url).toMatch(/whose/)
     }
   })
+  it('the executor may read one (compose looks an external volume up), under its very name only', async () => {
+    const at = testSocket()
+    const docker = http.createServer((_q, res) => { res.end(JSON.stringify({ Name: names[0], Labels: null })) })
+    await new Promise<void>(r => docker.listen(at, () => r())); cleanups.push(() => { docker.closeAllConnections(); docker.close() })
+    const o = { upstream: at, host: host(), mode: 'enforce' as const, log: () => {} }
+    for (const n of names) expect(await decide(o, 'GET', `/v1.45/volumes/${n}`, null)).toMatchObject({ url: `/v1.45/volumes/${n}` })
+    for (const n of [`${own}_sandboxes2`, `${own}_registry_data`]) expect(await said(decide(o, 'GET', `/volumes/${n}`, null)), n).toMatch(/whose/)
+  })
+  it('a create with several of them looks once', async () => {
+    let looks = 0
+    const h = host({ mountRoots: ['/mnt/disk'], lookAtOwnVolumes: async () => { looks++; return () => null } })
+    // Refused at the first today: each is read all the same once a rule lets them through
+    await said(checkCreate({ Image: 'x', Labels: { 'p9m.helper': 'restic' }, HostConfig: { Mounts: [0, 1, 2].map(i => ({ Type: 'volume', Source: names[0], Target: `/${i}` })) } }, h))
+    expect(looks).toBe(1)
+  })
   it('its creates are refused by name, with both folders, when it points elsewhere; and until a rule lets a subpath through, also when it is right', async () => {
     const body = (hc: object) => ({ Image: 'ghcr.io/csakaszamok/foxglove:0.15.0-sysbox', Labels: { 'com.docker.compose.project': SANDBOX, 'com.docker.compose.project.working_dir': `/opt/sandboxes/admin/${SANDBOX}`, 'com.docker.compose.service': 'sandbox' }, HostConfig: { Runtime: 'sysbox-runc', ...hc } })
     const asked: string[] = []
-    const h = (problem: string | null) => host({ ownVolumeProblem: async n => { asked.push(n); return problem }, volume: async () => ({ labels: { 'com.docker.compose.project': SANDBOX } }) })
+    let looks = 0
+    const h = (problem: string | null) => host({ lookAtOwnVolumes: async () => { looks++; return n => { asked.push(n); return problem } }, volume: async () => ({ labels: { 'com.docker.compose.project': SANDBOX } }) })
     for (const hc of [{ Mounts: [{ Type: 'volume', Source: names[0], Target: '/x' }] }, { Binds: [`${names[0]}:/x`] }]) {
       expect(await said(checkCreate(body(hc), h('volume points elsewhere: /old, not /new')))).toMatch(/HostConfig.*rule: volume points elsewhere: \/old, not \/new/)
       expect(await said(checkCreate(body(hc), h(null)))).toMatch(/rule: volume\)/)
     }
-    expect(asked).toEqual([names[0], names[0], names[0], names[0]])
+    expect([asked, looks]).toEqual([[names[0], names[0], names[0], names[0]], 4])
   })
 })
 
@@ -210,7 +241,6 @@ describe('docker-filter itself', () => {
   /** The filter's host on a Docker of its own socket */
   async function filterHost(d: ReturnType<typeof fakeDocker>, env: Record<string, string> = {}, mounts: unknown[] = [{ Destination: '/opt/sandboxes', Source: BOXES }]) {
     const at = testSocket()
-    let clock = 0
     const server = http.createServer((req, res) => {
       const chunks: Buffer[] = []
       req.on('data', c => chunks.push(c)); req.on('end', () => void (async () => {
@@ -220,7 +250,7 @@ describe('docker-filter itself', () => {
       })())
     })
     await new Promise<void>(r => server.listen(at, () => r())); cleanups.push(() => { server.closeAllConnections(); server.close() })
-    return { host: dockerHost({ upstream: at, env, self: () => 'me', now: () => clock }), at, pass: (ms: number) => { clock += ms } }
+    return { host: dockerHost({ upstream: at, env, self: () => 'me' }), at }
   }
 
   it('dockerCall sends a body and reads an answer without one', async () => {
@@ -237,7 +267,7 @@ describe('docker-filter itself', () => {
     const filter = await startFilter({ upstream: at, listeners: [{ client: 'traefik', path: sock }], log: l => log.push(l), before: async () => { await host.makeOwnVolumes(l => log.push(l)); there = fs.existsSync(sock) } })
     cleanups.push(() => filter.close())
     expect(there).toBe(false)
-    expect(d.calls).toEqual([`make p9m_sandboxes bind ${BOXES}`, `make ${ROOT} rbind /mnt/disk`])
+    expect(d.calls).toEqual([`make p9m_sandboxes bind,slave ${BOXES}`, `make ${ROOT} rbind,rslave /mnt/disk`])
     expect(log).toEqual([])
   })
   it('a Docker that hangs or fails does not keep Traefik and Sablier from their sockets', async () => {
@@ -250,38 +280,50 @@ describe('docker-filter itself', () => {
       await filter.close()
     }
   })
-  it('looks again at a create when the last look is older than 30 s; at once when there was a problem', async () => {
-    const d = fakeDocker(), { host, pass } = await filterHost(d)
+  it('looks at each create: also right after the last look (docker volume prune -a by the admin)', async () => {
+    const d = fakeDocker(), { host } = await filterHost(d)
     await host.makeOwnVolumes(() => {})
+    d.volumes.clear()
+    expect((await host.lookAtOwnVolumes())('p9m_sandboxes')).toBeNull()
+    expect(d.volumes.has('p9m_sandboxes')).toBe(true)
     d.volumes.set('p9m_sandboxes', bind('p9m_sandboxes', '/moved')); d.containers.push(uses('p9m_sandboxes'))
-    pass(29_000)
-    expect(await host.ownVolumeProblem('p9m_sandboxes')).toBeNull()
-    pass(2_000)
-    expect(await host.ownVolumeProblem('p9m_sandboxes')).toMatch(/^volume points elsewhere.*\/moved/)
+    expect((await host.lookAtOwnVolumes())('p9m_sandboxes')).toMatch(/^volume points elsewhere.*\/moved/)
     d.containers.length = 0
-    expect(await host.ownVolumeProblem('p9m_sandboxes')).toBeNull()
+    expect((await host.lookAtOwnVolumes())('p9m_sandboxes')).toBeNull()
     expect(d.volumes.get('p9m_sandboxes')!.Options!.device).toBe(BOXES)
   })
   it('creates at the same moment share one look', async () => {
     const d = fakeDocker(), { host } = await filterHost(d)
-    expect(await Promise.all([1, 2, 3].map(() => host.ownVolumeProblem('p9m_sandboxes')))).toEqual([null, null, null])
+    expect(await Promise.all([1, 2, 3].map(async () => (await host.lookAtOwnVolumes())('p9m_sandboxes')))).toEqual([null, null, null])
     expect(d.calls).toHaveLength(1)
   })
   it("cannot tell the host's opt/sandboxes: does not make its volume, and says so, at the start and at a create", async () => {
     const d = fakeDocker(), { host } = await filterHost(d, { HOST_MOUNT_ROOTS: '/mnt/disk' }, [])
     const log: string[] = []
     await host.makeOwnVolumes(l => log.push(l))
-    expect(d.calls).toEqual([`make ${ROOT} rbind /mnt/disk`])
+    expect(d.calls).toEqual([`make ${ROOT} rbind,rslave /mnt/disk`])
     expect(log.join()).toMatch(/WARNING.*p9m_sandboxes.*HOST_SANDBOXES_DIR/)
-    expect(await host.ownVolumeProblem('p9m_sandboxes')).toMatch(/HOST_SANDBOXES_DIR/)
+    expect((await host.lookAtOwnVolumes())('p9m_sandboxes')).toMatch(/HOST_SANDBOXES_DIR/)
   })
   it("a root's volume that is not wanted any more", async () => {
     const { host } = await filterHost(fakeDocker())
-    expect(await host.ownVolumeProblem(`p9m_host_${sha12('/gone')}`)).toMatch(/not in HOST_MOUNT_ROOTS/)
+    expect((await host.lookAtOwnVolumes())(`p9m_host_${sha12('/gone')}`)).toMatch(/not in HOST_MOUNT_ROOTS/)
+  })
+  it("an old root's volume that cannot be removed: the log names it, and does not say that nothing was looked at", async () => {
+    const [a, b] = ['/a', '/b'].map(r => `p9m_host_${sha12(r)}`)
+    const d = fakeDocker({ volumes: [bind(a, '/a'), bind(b, '/b')], fail: (m, u) => (m === 'DELETE' && u.endsWith(a) ? 500 : undefined) })
+    const log: string[] = [], { host } = await filterHost(d)
+    await host.makeOwnVolumes(l => log.push(l))
+    expect(log).toEqual([expect.stringMatching(`^WARNING: ${a}.*500`), expect.stringMatching(`^removed ${b}`)])
+  })
+  it('the list of volumes cannot be had: said as that', async () => {
+    const log: string[] = [], { host } = await filterHost(fakeDocker({ fail: (_m, u) => (u.startsWith('/volumes?') ? 500 : undefined) }))
+    await host.makeOwnVolumes(l => log.push(l))
+    expect(log).toEqual([expect.stringMatching(/^WARNING: .*no longer in HOST_MOUNT_ROOTS.*500/)])
   })
   it('says at the start which one points elsewhere, and what it removed', async () => {
     const gone = `p9m_host_${sha12('/gone')}`
-    const d = fakeDocker({ volumes: [bind('p9m_sandboxes', '/old'), bind(gone, '/gone', 'rbind')], containers: [uses('p9m_sandboxes', 'exited')] })
+    const d = fakeDocker({ volumes: [bind('p9m_sandboxes', '/old'), bind(gone, '/gone', 'rbind,rslave')], containers: [uses('p9m_sandboxes', 'exited')] })
     const log: string[] = [], { host } = await filterHost(d)
     await host.makeOwnVolumes(l => log.push(l))
     expect(log.join('\n')).toMatch(new RegExp(`WARNING: p9m_sandboxes: volume points elsewhere.*/old.*${BOXES}`))

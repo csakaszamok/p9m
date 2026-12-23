@@ -17,21 +17,25 @@ import { hostRootVolume, isOwnVolume, sandboxesVolume } from './volumeNames'
 export { hostRootVolume, isOwnVolume, sandboxesVolume }
 
 export type DockerCall = (method: 'GET' | 'POST' | 'DELETE', url: string, body?: unknown) => Promise<DockerAnswer>
-export interface OwnVolume { name: string; options: { type: 'none'; o: 'bind' | 'rbind'; device: string } }
+export interface OwnVolume { name: string; options: { type: 'none'; o: 'bind,slave' | 'rbind,rslave'; device: string } }
+
+const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err))
 
 /** A Windows drive by its upper-case letter, the form Docker Desktop was tried with */
 const deviceOf = (p: string) => p.replace(/^[a-z](?=:\/)/, d => d.toUpperCase())
 
 /**
  * sandboxes: the host's opt/sandboxes; null: it cannot be told, no volume. A root with rbind: with bind a disk mounted
- * below it would be missing.
+ * below it would be missing. Both as slaves of the host's own mount: systemd shares every mount, and Docker's unmount,
+ * when the last container ends, would take a disk below the folder away from the host itself. `slave`, not `rslave`,
+ * with bind: that one says "recursive" by the same flag, and would make it an rbind.
  */
 export function ownVolumesOf(o: { stack: string; sandboxes: string | null; roots: string[] }): OwnVolume[] {
-  const out: OwnVolume[] = o.sandboxes ? [{ name: sandboxesVolume(o.stack), options: { type: 'none', o: 'bind', device: deviceOf(o.sandboxes) } }] : []
+  const out: OwnVolume[] = o.sandboxes ? [{ name: sandboxesVolume(o.stack), options: { type: 'none', o: 'bind,slave', device: deviceOf(o.sandboxes) } }] : []
   for (const raw of o.roots) {
     const root = hostPath(raw)
     const name = root && hostRootVolume(o.stack, root)
-    if (root && name && !out.some(v => v.name === name)) out.push({ name, options: { type: 'none', o: 'rbind', device: root } })
+    if (root && name && !out.some(v => v.name === name)) out.push({ name, options: { type: 'none', o: 'rbind,rslave', device: root } })
   }
   return out
 }
@@ -107,39 +111,31 @@ async function ensure(want: OwnVolume, call: DockerCall): Promise<string | null>
 export async function ensureOwnVolumes(want: OwnVolume[], call: DockerCall): Promise<Map<string, string | null>> {
   const out = new Map<string, string | null>()
   for (const v of want) {
-    out.set(v.name, await ensure(v, call).catch((err: unknown) => `volume ${v.name} could not be checked or made: ${err instanceof Error ? err.message : String(err)}`))
+    out.set(v.name, await ensure(v, call).catch((err: unknown) => `volume ${v.name} could not be checked or made: ${messageOf(err)}`))
   }
   return out
 }
 
-/** The volumes of roots HOST_MOUNT_ROOTS no longer has, once nobody uses them. What it removed */
-export async function dropOldRoots(stack: string, want: OwnVolume[], call: DockerCall): Promise<string[]> {
+/** Removes the volumes of roots HOST_MOUNT_ROOTS no longer has, once nobody uses them; one that fails does not hold up the others */
+export async function dropOldRoots(stack: string, want: OwnVolume[], call: DockerCall): Promise<{ removed: string[]; failed: [name: string, why: string][] }> {
   const answer = await call('GET', `/volumes?filters=${encodeURIComponent(JSON.stringify({ name: [`${stack}_host_`] }))}`)
   if (answer.status !== 200 || !isObj(answer.body)) throw new Error(`Docker answered ${answer.status} about the volumes`)
-  const out: string[] = []
+  const removed: string[] = [], failed: [string, string][] = []
   for (const v of Array.isArray(answer.body.Volumes) ? answer.body.Volumes.filter(isObj) : []) {
     const name = v.Name
     if (typeof name !== 'string' || !isOwnVolume(name, stack) || name === sandboxesVolume(stack) || want.some(w => w.name === name)) continue
-    if (isBind(foundIn(v)!) && await remove(name, call)) out.push(name)
+    try {
+      if (isBind(foundIn(v)!) && await remove(name, call)) removed.push(name)
+    } catch (err) { failed.push([name, messageOf(err)]) }
   }
-  return out
+  return { removed, failed }
 }
 
-/** How long a look that found everything right is good for */
-export const LOOK_MS = 30_000
-
 /** The filter's volumes over its life. `want` throws when Docker does not say whose stack this is */
-export function ownVolumeKeeper(o: { stack: () => Promise<string>; want: () => Promise<OwnVolume[]>; call: DockerCall; now?: () => number }) {
-  const now = o.now ?? Date.now
-  let last: { at: number; found: Map<string, string | null> } | null = null
+export function ownVolumeKeeper(o: { stack: () => Promise<string>; want: () => Promise<OwnVolume[]>; call: DockerCall }) {
   let looking: Promise<Map<string, string | null>> | null = null
   // One look at a time: two would remove and make side by side
-  const look = () => (looking ??= (async () => {
-    const at = now()
-    const found = await ensureOwnVolumes(await o.want(), o.call)
-    last = { at, found }
-    return found
-  })().finally(() => { looking = null }))
+  const look = () => (looking ??= (async () => ensureOwnVolumes(await o.want(), o.call))().finally(() => { looking = null }))
   const notMade = (stack: string) => `volume ${sandboxesVolume(stack)} is not made: docker-filter cannot tell the host's path of opt/sandboxes; set HOST_SANDBOXES_DIR in .env`
 
   return {
@@ -149,15 +145,20 @@ export function ownVolumeKeeper(o: { stack: () => Promise<string>; want: () => P
       const found = await look()
       if (!found.has(sandboxesVolume(stack))) log(`WARNING: ${notMade(stack)}`)
       for (const [name, problem] of found) if (problem) log(`WARNING: ${name}: ${problem}`)
-      for (const name of await dropOldRoots(stack, await o.want(), o.call)) log(`removed ${name}: its folder is no longer in HOST_MOUNT_ROOTS (the folder itself is untouched)`)
+      const old = await dropOldRoots(stack, await o.want(), o.call).catch((err: unknown) => {
+        log(`WARNING: the volumes of folders no longer in HOST_MOUNT_ROOTS were not looked for: ${messageOf(err)}`)
+        return { removed: [], failed: [] }
+      })
+      for (const [name, why] of old.failed) log(`WARNING: ${name}: its folder is no longer in HOST_MOUNT_ROOTS, and the volume could not be removed: ${why}`)
+      for (const name of old.removed) log(`removed ${name}: its folder is no longer in HOST_MOUNT_ROOTS (the folder itself is untouched)`)
     },
-    /** Why a container may not have this one now; null: it is as it should be */
-    async problem(name: string): Promise<string | null> {
-      const fresh = last && now() - last.at < LOOK_MS && last.found.get(name) === null
-      const found = fresh ? last!.found : await look()
-      if (found.has(name)) return found.get(name)!
-      const stack = await o.stack()
-      return name === sandboxesVolume(stack) ? notMade(stack) : 'volume of a folder that is not in HOST_MOUNT_ROOTS'
+    /** One look, for one create: why its container may not have a volume of these now; null: it is as it should be */
+    async lookAt(): Promise<(name: string) => string | null> {
+      const [stack, found] = [await o.stack(), await look()]
+      return name => {
+        if (found.has(name)) return found.get(name)!
+        return name === sandboxesVolume(stack) ? notMade(stack) : 'volume of a folder that is not in HOST_MOUNT_ROOTS'
+      }
     },
   }
 }

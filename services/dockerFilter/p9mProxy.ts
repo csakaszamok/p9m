@@ -19,6 +19,7 @@ import {
   type Host, type Labels, type Route,
 } from './p9mRules'
 import { refuseTwins } from './refused'
+import { isOwnVolume } from './volumeNames'
 import { dockerGet, type DockerAnswer } from './p9mHost'
 
 export type Mode = 'enforce' | 'report' | 'off'
@@ -126,7 +127,9 @@ export async function decide(o: P9mOptions, method: string, url: string, rawBody
     const answer = await dockerGet(o.upstream, `/volumes/${route.id!}`)
     if (answer.status === 404) return { answer }
     if (answer.status !== 200 || !isObj(answer.body)) throw new Error('unexpected answer from docker')
-    if (!await volumeIsOurs(route.id!, labelsOf(answer.body.Labels), o.host)) throw new Refused('whose', 'volume')
+    // The filter's own are read (compose looks an external volume up), never removed
+    const own = !route.removes && isOwnVolume(route.id!, await o.host.ownProject())
+    if (!own && !await volumeIsOurs(route.id!, labelsOf(answer.body.Labels), o.host)) throw new Refused('whose', 'volume')
     // The backups' cache is used, never removed
     if (route.removes && route.id === RESTIC_CACHE) throw new Refused('whose', 'volume')
   } else if (route.target === 'network') {

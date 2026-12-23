@@ -172,7 +172,7 @@ export function dockerHost(o: HostOptions): Host & SablierHost & { makeOwnVolume
   const volumes = ownVolumeKeeper({
     stack: async () => (await own()).project,
     want: async () => ownVolumesOf({ stack: (await own()).project, sandboxes: await host.hostSandboxesDir(), roots: host.mountRoots }),
-    call: dockerCall(o.upstream), now,
+    call: dockerCall(o.upstream),
   })
 
   const host: Host & SablierHost = {
@@ -254,7 +254,7 @@ export function dockerHost(o: HostOptions): Host & SablierHost & { makeOwnVolume
       if (answer.status !== 200 || !isObj(answer.body)) throw new Error('docker-filter cannot read a volume')
       return { labels: labelsOf(answer.body.Labels), options: isObj(answer.body.Options) ? answer.body.Options : null }
     },
-    ownVolumeProblem: volumes.problem,
+    lookAtOwnVolumes: volumes.lookAt,
     async volumeUsers(name) {
       const filters = encodeURIComponent(JSON.stringify({ volume: [name] }))
       const answer = await get(`/containers/json?all=true&filters=${filters}`)
