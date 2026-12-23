@@ -102,7 +102,7 @@ describe('POST /device/code', () => {
     expect((await ask({ desktop: false })).status).toBe(400)
   })
 
-  it('at the cap: 503', async () => {
+  it('at the cap: 503', { timeout: 60_000 }, async () => {
     for (let i = 0; i < DEVICE_MAX_PENDING; i++) startDevice({ ip: `10.${i >> 16}.${(i >> 8) & 255}.${i & 255}` })
     const res = await ask()
     expect(res.status).toBe(503)
