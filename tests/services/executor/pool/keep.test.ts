@@ -144,7 +144,7 @@ describe('the key', () => {
 
 describe('whyNoRefill', () => {
   const G = 1024 ** 3
-  const FINE = { now: 1e9, busy: 0, jobs: false, running: 3, ready: 0, limit: 10, memoryFree: 20 * G, oneMemory: 4 * G, diskFree: 100 * G, oneDisk: 20 * G, failed: [] as number[], foldersMissing: false }
+  const FINE = { now: 1e9, busy: 0, waits: false, jobs: false, running: 3, ready: 0, limit: 10, memoryFree: 20 * G, oneMemory: 4 * G, diskFree: 100 * G, oneDisk: 20 * G, failed: [] as number[], foldersMissing: false }
   it('nothing speaks against it', () => {
     expect(keep.whyNoRefill(FINE)).toBeNull()
     expect(keep.whyNoRefill({ ...FINE, limit: null, running: 999 })).toBeNull()
@@ -156,7 +156,7 @@ describe('whyNoRefill', () => {
   it.each([
     ['a create, a start or a wake is under way', { busy: 1 }, /made or started/], ['SANDBOX_MAX_TOTAL', { running: 8, ready: 2 }, /SANDBOX_MAX_TOTAL \(10\)/],
     ['the memory', { memoryFree: 6 * G - 1 }, /memory/], ['the memory is not known', { memoryFree: null }, /memory/], ['the disk', { diskFree: 20 * G - 1 }, /disk/], ['the disk is not known', { diskFree: null }, /disk/],
-    ['a backup, an archive, a restore', { jobs: true }, /backed up/], ['three in a row failed', { failed: [1, 2, 1e9 - 599_999] }, /last three/], ['the disk of the sandboxes is not there', { foldersMissing: true }, /empty/],
+    ['one was made just now', { waits: true }, /just now/], ['a backup, an archive, a restore', { jobs: true }, /backed up/], ['three in a row failed', { failed: [1, 2, 1e9 - 599_999] }, /last three/], ['the disk of the sandboxes is not there', { foldersMissing: true }, /empty/],
   ])('%s: no refill, and why', (_w, more, why) => { expect(keep.whyNoRefill({ ...FINE, ...more })).toMatch(why) })
 })
 
@@ -284,9 +284,47 @@ describe('the round', () => {
     d.onUp = async () => { if (!answered) early = true }
     const made = await run(sandboxOps.createSandbox(ARGS).then(r => { answered = true; return r }))
     expect(had).toContain(made.name)
-    await after(10_000)
+    await after(20_000)
     expect([early, inPool().length, readyNow().length]).toEqual([false, 3, 2])
     expect(readyNow().filter(n => had.includes(n))).toHaveLength(1)
+  })
+  describe('the wait after a create', () => {
+    const made = () => run(sandboxOps.createSandbox(ARGS))
+    const pass = (ms: number) => run(new Promise(r => setTimeout(r, ms)))
+    /** When the containers of the next ready ones were made. The clock goes in steps of a quarter of a second */
+    const refilled = () => { const at: number[] = []; d.onUp = async name => { if (fs.existsSync(`${POOL}/${name}/pool.json`)) at.push(Date.now()) }; return at }
+    it('the refill begins 10 s after a hand-out, also when the minute\'s round comes sooner', async () => {
+      await restart()
+      const at = refilled()
+      await made()
+      const end = Date.now()
+      await pass(5000); await run(keep.poolRound())
+      expect([at, keep.poolState().why]).toEqual([[], 'a sandbox was made just now'])
+      await pass(30_000); await run(keep.poolRound())
+      expect(at).toHaveLength(1)
+      expect(at[0] - end).toBeGreaterThan(9000)
+      expect(at[0] - end).toBeLessThan(13_000)
+      expect(readyNow()).toHaveLength(1)
+    })
+    it('each create starts the wait again, but never past 60 s after the first', () => {
+      const untils: number[] = []
+      let q: Parameters<typeof keep.quietAfter>[0] = null
+      for (const at of [0, 4, 8, 48, 52, 58, 61, 70]) { q = keep.quietAfter(q, 1e6 + at * 1000); untils.push((q.until - 1e6) / 1000) }
+      expect(untils).toEqual([10, 14, 18, 58, 60, 60, 60, 60])
+      // Nothing was made for over a minute: those were another group
+      expect(keep.quietAfter(q, 1e6 + 131_000).until).toBe(1e6 + 141_000)
+    })
+    it('the next wait is a whole one again', async () => {
+      await restart()
+      await made()
+      await pass(60_000); await run(keep.poolRound())
+      expect(readyNow()).toHaveLength(1)
+      const at = refilled()
+      await made()
+      const end = Date.now()
+      await pass(30_000); await run(keep.poolRound())
+      expect(at[0] - end).toBeGreaterThan(9000)
+    })
   })
   it('a create or a start is under way: the refill waits', async () => {
     const claim = claimStart('p9m-anns')!

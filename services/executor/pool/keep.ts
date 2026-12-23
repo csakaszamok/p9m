@@ -26,13 +26,18 @@ export { poolKey } from './key'
 export { POOL_RUNTIMES } from './runtimes'
 
 /**
- * The pool's upkeep, once a minute and after each hand-out: what is not to be given any more goes, what was stopped is
- * started again, and one at a time is made while nothing of a user's is under way. A user's sandbox comes first.
+ * The pool's upkeep, once a minute and some seconds after each create: what is not to be given any more goes, what was stopped is
+ * started again, and one at a time is made while nothing of a user's is under way, nor was just now. A user's sandbox
+ * comes first.
  */
 
 const MINUTE = 60_000
 /** Memory that is left to the server and the users' sandboxes */
 const KEPT_FREE = 2 * 1024 ** 3
+/** A refill beside a create makes that one slower, and creates come in groups: it begins this long after the last one */
+const QUIET = 10_000
+/** ... but at the latest this long after the first of them */
+const QUIET_AT_MOST = MINUTE
 const messageOf = (err: unknown): string => err instanceof Error ? err.message : String(err)
 
 export const poolSize = (env: NodeJS.ProcessEnv = process.env): number => poolSetting(env).size
@@ -42,6 +47,8 @@ export interface RefillState {
   now: number
   /** Creates, starts and wakes of users under way */
   busy: number
+  /** A create ended just now */
+  waits: boolean
   /** Sandboxes being removed, archived, backed up or restored */
   jobs: boolean
   /** Running ones of users, and those the pool has */
@@ -57,6 +64,7 @@ export interface RefillState {
 export function whyNoRefill(s: RefillState): string | null {
   if (s.foldersMissing) return 'opt/sandboxes is empty, but Docker has sandboxes'
   if (s.busy) return 'a sandbox is being made or started'
+  if (s.waits) return 'a sandbox was made just now'
   if (s.jobs) return 'a sandbox is being removed, backed up or restored'
   if (s.limit !== null && s.running + s.ready + 1 > s.limit) return `SANDBOX_MAX_TOTAL (${s.limit}) leaves no room`
   if (s.memoryFree === null) return 'it is not known how much memory is free'
@@ -76,6 +84,23 @@ let saidOff = ''
 const vain = new Map<string, number>()
 /** When its removal was last tried in this process: at its start each is tried at once */
 const triedAt = new Map<string, number>()
+
+/** The creates since the last refill: when the first and the last of them ended, and until when a refill waits for more */
+export interface Quiet { first: number; last: number; until: number }
+/** One more create ended. A minute without one: the next is a first one again */
+export function quietAfter(was: Quiet | null, now: number): Quiet {
+  const first = was && now - was.last <= QUIET_AT_MOST ? was.first : now
+  return { first, last: now, until: Math.min(now + QUIET, first + QUIET_AT_MOST) }
+}
+let quiet: Quiet | null = null
+let quietTimer: ReturnType<typeof setTimeout> | undefined
+function noWait(): void { clearTimeout(quietTimer); quietTimer = undefined; quiet = null }
+function createEnded(): void {
+  const now = Date.now()
+  quiet = quietAfter(quiet, now)
+  clearTimeout(quietTimer)
+  quietTimer = setTimeout(() => { void poolRound() }, quiet.until - now).unref()
+}
 
 const toldGiven = new Set<string>()
 /** Somebody's, though its file does not say whose: left alone, and said once */
@@ -155,13 +180,14 @@ async function refillState(have: number): Promise<RefillState> {
   const memoryFree = memoryAvailable(p => readFileSync(p, 'utf8')), diskFree = await dockerDiskFree()
   // Last: what a user began while these were asked
   return {
-    now: Date.now(), busy: createsUnderWay() + startsUnderWay().filter(n => !isNobodys(n)).length, jobs: anyJob() || removingNow().some(n => !isNobodys(n)),
+    now: Date.now(), busy: createsUnderWay() + startsUnderWay().filter(n => !isNobodys(n)).length, waits: quiet !== null && Date.now() < quiet.until, jobs: anyJob() || removingNow().some(n => !isNobodys(n)),
     running, ready: have, limit: serverLimit(), memoryFree, oneMemory: limits.memory + vmOverhead(runtime), diskFree, oneDisk: diskDefault().bytes,
     failed, foldersMissing: foldersMissing(projects, allSandboxDirs().map(s => s.name)),
   }
 }
 
 async function fill(): Promise<boolean> {
+  noWait()
   filling = true
   try {
     const before = await keyParts(), name = await makeReady(keyOf(before))
@@ -228,7 +254,7 @@ async function once(): Promise<void> {
     why = 'too little memory is free'
     return
   }
-  if (have() >= wanted) { why = undefined; return }
+  if (have() >= wanted) { noWait(); why = undefined; return }
   const no = whyNoRefill(await refillState(have()))
   if (no) { why = no; return }
   why = undefined
@@ -258,7 +284,7 @@ export async function startPool(): Promise<void> {
   clearLeftFolders()
   // As if there were none: no work each minute, nothing on a create
   if (!size && !ours().length) return strays()
-  if (size) whenNoCreate(() => { void poolRound() })
+  if (size) whenNoCreate(createEnded)
   timer ??= setInterval(() => { void poolRound() }, MINUTE).unref()
   await poolRound()
 }
@@ -266,7 +292,7 @@ export async function startPool(): Promise<void> {
 /** For tests: as a fresh process */
 export function resetPool(): void {
   clearInterval(timer); timer = undefined
-  whenNoCreate(null); connectPool(null)
+  whenNoCreate(null); connectPool(null); noWait()
   for (const n of readyNow()) takeOut(n)
   claimed.clear(); handing.clear(); toldGiven.clear(); vain.clear(); triedAt.clear()
   wanted = 0; filling = false; why = undefined; failed = []; saidOff = ''; round = null; again = false
