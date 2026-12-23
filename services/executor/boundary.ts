@@ -5,7 +5,7 @@
 
 /** Reached only through services/executor: Docker, compose, and what writes a sandbox's folder or the backups */
 export const EXECUTOR_ONLY = [
-  'services/docker.ts', 'services/dockerClient.ts', 'services/diskFree.ts', 'services/defaultRuntime.ts', 'services/qemuHost.ts', 'services/compose.ts', 'services/project.ts', 'services/cgroupUsage.ts', 'services/usageSampler.ts', 'services/hostLoad.ts',
+  'services/docker.ts', 'services/dockerClient.ts', 'services/ttyShell.ts', 'services/diskFree.ts', 'services/defaultRuntime.ts', 'services/qemuHost.ts', 'services/compose.ts', 'services/project.ts', 'services/cgroupUsage.ts', 'services/usageSampler.ts', 'services/hostLoad.ts',
   'services/registryGc.ts', 'services/kataVersion.ts', 'services/sysboxVersion.ts', 'services/healthcheckCompat.ts',
   'services/sandboxSubnet.ts', 'services/removing.ts', 'services/sleepPrune.ts', 'services/startClaim.ts', 'services/socketMounts.ts', 'services/*Migration.ts',
   'services/egress/migration.ts', 'services/egress/beforeStart.ts', 'services/egress/dropped.ts',
@@ -70,8 +70,9 @@ export const INNER_SHARED = { executor: ['services/inner/carry.ts', 'services/in
 /** The packages the executor may use besides Node's own */
 export const EXECUTOR_PACKAGES = ['js-yaml', 'node-forge', 'dockerode', 'croner', 'bcryptjs']
 
-/** Packages that reach Docker or the host, and the web's modules that may use them (a sandbox's own Docker; reading the audit log) */
+/** Packages that reach Docker or the host, and the web's modules that may use them (reading the audit log) */
 export const WEB_PACKAGES: Record<string, string[]> = {
-  dockerode: ['services/innerDocker.ts'],
+  // Nobody's: what a sandbox's Docker says is asked of the executor (inner.*)
+  dockerode: [],
   child_process: ['services/audit/verify.ts'],
 }

@@ -111,6 +111,8 @@ api 201 POST /sandboxes -d "{\"name\":\"$NAME\",\"create_inner_stack\":false}"
 works
 server_key() { inexec "stat -c '%a' /opt/sandboxes/*/$FULL/certs/server/key.pem" | tr -d '[:space:]'; }
 [ "$(server_key)" = 600 ] || fail "a new sandbox's server key is $(server_key), not 600"
+client_key() { inexec "stat -c '%a' /opt/sandboxes/*/$FULL/certs/client /opt/sandboxes/*/$FULL/certs/client/key.pem" | tr -d '\r' | tr '\n' ' '; }
+[ "$(client_key)" = "700 600 " ] || fail "a new sandbox's client keys are $(client_key), not 700 600"
 docker_answers "after the create"
 pass "without root it makes a sandbox, reads it and writes its files"
 
@@ -118,7 +120,7 @@ info "Files as a release whose web was root left them"
 docker compose stop p9m p9m-executor >/dev/null 2>&1
 DIR=$(docker compose run --rm --no-deps -T --entrypoint sh p9m-executor -c "ls -d /opt/sandboxes/*/$FULL" | tr -d '\r')
 [[ "$DIR" == /opt/sandboxes/* ]] || fail "no folder of $FULL"
-docker compose run --rm --no-deps -T --entrypoint sh p9m-executor -c "chown -R 0:0 '$DIR' && chmod 700 '$DIR' && chmod 644 '$DIR/certs/client/key.pem' '$DIR/certs/server/key.pem' && for f in egress.json backup.json; do [ ! -e '$DIR'/\$f ] || chmod 600 '$DIR'/\$f; done; chmod 700 /app/data/executor" || fail "could not set the old modes"
+docker compose run --rm --no-deps -T --entrypoint sh p9m-executor -c "chown -R 0:0 '$DIR' && chmod 700 '$DIR' && chmod 755 '$DIR/certs/client' && chmod 644 '$DIR/certs/client/key.pem' '$DIR/certs/server/key.pem' && for f in egress.json backup.json; do [ ! -e '$DIR'/\$f ] || chmod 600 '$DIR'/\$f; done; chmod 700 /app/data/executor" || fail "could not set the old modes"
 onfiles 'find /app/data /app/traefik-dynamic /run/p9m-web \( -path /app/data/executor -o -path /app/data/login \) -prune -o -exec chown -h 0:0 {} +' || fail "could not set the old owners"
 o=$(owners); [[ "$o" != *10001* ]] || fail "not every file is root's: this would show nothing: $o"
 
@@ -126,6 +128,9 @@ up
 works
 [ "$(inexec "stat -c '%a %g' '$DIR'")" = "750 10001" ] || fail "the sandbox's folder: $(inexec "stat -c '%a %g' '$DIR'")"
 [ "$(server_key)" = 600 ] || fail "an older sandbox's server key is $(server_key), not 600"
+[ "$(client_key)" = "700 600 " ] || fail "an older sandbox's client keys are $(client_key), not 700 600"
+docker compose exec -T p9m sh -c "test -r '$DIR/docker-compose.yml'" || fail "the web does not read the sandbox's folder: this would show nothing"
+! docker compose exec -T p9m sh -c "ls '$DIR/certs/client' || cat '$DIR/certs/client/key.pem'" >/dev/null 2>&1 || fail "the web reads the sandbox's Docker client key"
 api 200 POST "/sandboxes/$FULL/restart"
 docker_answers "after a restart with its server key 0600"
 o=$(owners); [[ "$o" =~ ^\ ?[0-9]+\ 10001:10001\ ?$ ]] || fail "not every file is the web's: $o"

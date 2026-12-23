@@ -8,13 +8,11 @@ vi.mock('../../services/capabilities', () => ({
   hasDocker: vi.fn(() => false),
   capabilitiesOf: vi.fn(() => ({ docker: false, apps: 'declared' })),
 }))
-vi.mock('../../services/innerDocker', () => ({ innerDocker: vi.fn(() => { throw new Error('the inner Docker was asked') }) }))
 
-const { innerDocker } = await import('../../services/innerDocker')
 const { setExecutorForTests } = await import('../../services/executor')
 const asked = vi.fn(async (_caller: unknown, op: string) => { if (op.startsWith('inner.')) throw new Error('the inner Docker was asked'); return null })
 setExecutorForTests({ call: asked } as never)
-const noneAsked = () => { expect(innerDocker).not.toHaveBeenCalled(); expect(asked.mock.calls.filter(c => c[1].startsWith('inner.'))).toEqual([]) }
+const noneAsked = () => { expect(asked.mock.calls.filter(c => c[1].startsWith('inner.'))).toEqual([]) }
 const { appLinks, appLinksForView, rememberDeclaredAccess } = await import('../../services/appLinks')
 const { publicTcpPorts } = await import('../../services/tcpNames')
 const { hubEntries, refreshHub } = await import('../../services/hub/list')

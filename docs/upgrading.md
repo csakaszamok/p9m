@@ -81,6 +81,7 @@ What changes:
 - **One more container, `p9m-inner`:** it reads what the sandboxes' own Docker says, apart from everything that has rights on the host ([Security](security.md#the-reader-of-the-sandboxes-docker)). It takes some 100 MB of memory and has no settings. If user `10003` exists on the host, `check-host.sh` names it.
 - **The admin scripts** need `p9m-login` running, besides `p9m`.
 - **The registry's signing key is new**, and only `p9m-executor` has it ([Security](security.md#the-executor)). `docker login`s, tokens and registry passwords go on. A push or pull that runs during the upgrade fails: repeat it. The old pair, `data/registry-auth.key` and `data/registry-auth.crt`, is deleted at the start: if your `docker-compose.override.yml` mounts one of them, or gives the registry a `REGISTRY_AUTH_TOKEN_ROOTCERTBUNDLE`, take that out first.
+- **The web service can no longer read the sandboxes' Docker keys.** The first start closes the files; the keys themselves stay as they are, and so do the exports and `.p9m` folders made with them. If you have a reason to think somebody was in the web service before, [make new ones](#new-docker-keys-for-the-sandboxes).
 - **After a break-in** there is a list of what to change: [Security](security.md#after-a-break-in-into-the-web).
 
 ### Also in 0.26.0
@@ -103,6 +104,19 @@ Update sysbox on the host, after the upgrade or before it: 0.7.2 closes ways for
 #### RSA keys under 2048 bits
 
 They open no sandbox any more. The first start takes them out of all sandboxes. On their **SSH keys** page (Settings) users see theirs marked *too short, not used*, and add a new one (`ssh-keygen -t ed25519`). A key given to one sandbox only is on no such page: `docker compose logs p9m-executor | grep 'under 2048 bits'` names each key that went, by its fingerprint and comment, with its sandbox. Tell those who used them. A line with `may still open it` is a sandbox where it did not work, with the reason; mend that, then `docker compose restart p9m-executor`.
+
+#### New Docker keys for the sandboxes
+
+Only if somebody may have broken into the web service before this upgrade: until 0.26 it could read each sandbox's Docker client key, and a copy of one is good until that sandbox gets new keys. One sandbox: **Rotate Docker keys…** on its **Access** tab. All of them, with the `ADMIN_TOKEN` from `.env` (needs `jq`):
+
+```bash
+P9M=https://p9m.example.com; read -rsp 'ADMIN_TOKEN: ' T; echo
+curl -fsS -H "Authorization: Bearer $T" "$P9M/sandboxes" | jq -r '.[].name' | while read -r s; do
+  echo "$s $(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $T" "$P9M/sandboxes/$s/docker-keys")"
+done
+```
+
+This restarts each sandbox, one after another, and starts those that are asleep; one in deep sleep gets the new keys without being woken. The exports, `.p9m` folders and docker contexts made before stop working: their owners make them anew. `200` is done. `423` is a locked one that sleeps, `409` one without Docker, or one being backed up or restored: do those later, by hand.
 
 #### A new image for `qemu` sandboxes
 

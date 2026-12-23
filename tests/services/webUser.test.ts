@@ -23,7 +23,7 @@ describe('what the web reads in a sandbox folder', () => {
   it('every file name its modules read is on the list', () => {
     const text = (f: string) => fs.readFileSync(path.join(__dirname, '../../services', f), 'utf8')
     const names = new Set<string>()
-    const modules = ['lock.ts', 'hold.ts', 'egress/state.ts', 'egress/gateways.ts', 'copyConsent.ts', 'backup/state.ts', 'innerDocker.ts', 'sandboxView.ts', 'sandboxSsh.ts',
+    const modules = ['lock.ts', 'hold.ts', 'egress/state.ts', 'egress/gateways.ts', 'copyConsent.ts', 'backup/state.ts', 'sandboxView.ts', 'sandboxSsh.ts',
       'projectLink.ts', 'agentExport.ts', 'dockerAccess.ts', 'appNames.ts', 'appUrls.ts', 'appLinks.ts', 'tcpNames.ts', 'composeView.ts', 'claudeLogin.ts', 'declaredPorts.ts', 'lastRunning.ts', 'sleptByHand.ts']
     // ssh-key: its place, in sandboxSsh.ts, only to see whether it is there (hasGeneratedKey)
     const mayName = (m: string, n: string) => n === 'ssh-key' && m === 'sandboxSsh.ts'
@@ -56,15 +56,15 @@ describe('what the web reads in a sandbox folder', () => {
     }
   })
 
-  it('the key files: the client key for the group, the server key and the generated SSH key for the executor alone', () => {
+  it('the key files: all of them for the executor alone', () => {
     const text = (f: string) => fs.readFileSync(path.join(__dirname, '../../services/executor', f), 'utf8')
-    expect(text('dockerKeys.ts')).toContain("f !== 'key.pem' ? 0o644 : sub === 'client' ? WEB_READS : 0o600")
+    expect(text('dockerKeys.ts')).toContain("f === 'key.pem' ? 0o600 : 0o644")
     expect(text('sshKeys.ts')).toMatch(/writeSandboxFile\(.*privateKey, 0o600\)/)
     expect(text('sandboxOps.ts')).toMatch(/registry\.hash`, .*\{ mode: 0o600 \}\)/)
   })
 
   it('no module of the web reads ssh-key', async () => {
-    expect(READ_IN_SANDBOX.filter(f => /ssh-key$|server\/key\.pem$/.test(f))).toEqual([])
+    expect(READ_IN_SANDBOX.filter(f => /ssh-key$|key\.pem$|^certs\/client/.test(f))).toEqual([])
     // What gives its place, and what reads it, is the executor's (services/executor/boundary.ts)
     expect(MIXED_READS['services/sandboxSsh.ts']).not.toContain('keyFile')
     expect(await import('../../services/sandboxSsh')).not.toHaveProperty('readGeneratedKey')
@@ -80,15 +80,15 @@ describe.skipIf(!root || process.platform !== 'linux')('letWebRead', () => {
   it('the folder 0750 with the group; what the web reads readable to it; everything else as it was', () => {
     const dir = box()
     put(`${dir}/docker-compose.yml`, 0o644)
-    put(`${dir}/lock.json`, 0o600); put(`${dir}/certs/client/key.pem`, 0o600)
-    fs.chmodSync(`${dir}/certs/client`, 0o700)
-    const closed = ['certs/server/key.pem', 'ssh-key', 'registry.hash', 'backup-manifest.json', 'claude-code-keys.json', 'inner/claude-code/ssh_host_ed25519_key', 'ssh-host-keys/ssh_host_ed25519_key', 'something-else']
+    put(`${dir}/lock.json`, 0o600); put(`${dir}/certs/server/cert.pem`, 0o600)
+    fs.chmodSync(`${dir}/certs/server`, 0o700)
+    const closed = ['certs/client/key.pem', 'certs/server/key.pem', 'ssh-key', 'registry.hash', 'backup-manifest.json', 'claude-code-keys.json', 'inner/claude-code/ssh_host_ed25519_key', 'ssh-host-keys/ssh_host_ed25519_key', 'something-else']
     for (const f of closed) put(`${dir}/${f}`, 0o600)
     fs.chmodSync(dir, 0o700)
     letWebRead(dir)
     expect([mode(dir), fs.statSync(dir).gid]).toEqual([0o750, WEB_GID])
-    for (const f of ['lock.json', 'certs/client/key.pem']) expect([f, mode(`${dir}/${f}`), fs.statSync(`${dir}/${f}`).gid]).toEqual([f, 0o640, WEB_GID])
-    expect(webCanRead(fs.statSync(`${dir}/certs/client`))).toBe(true)
+    for (const f of ['lock.json', 'certs/server/cert.pem']) expect([f, mode(`${dir}/${f}`), fs.statSync(`${dir}/${f}`).gid]).toEqual([f, 0o640, WEB_GID])
+    expect(webCanRead(fs.statSync(`${dir}/certs/server`))).toBe(true)
     for (const f of closed) expect([f, mode(`${dir}/${f}`), fs.statSync(`${dir}/${f}`).gid]).toEqual([f, 0o600, 0])
     expect(fs.statSync(`${dir}/docker-compose.yml`).gid).toBe(0) // anyone could read it: not touched
   })
@@ -98,6 +98,17 @@ describe.skipIf(!root || process.platform !== 'linux')('letWebRead', () => {
     put(key, 0o644); put(`${box()}/certs/server/cert.pem`, 0o644)
     letWebRead(box())
     expect([mode(key), fs.statSync(key).gid, mode(`${box()}/certs/server/cert.pem`)]).toEqual([0o600, 0, 0o644])
+  })
+
+  it("the Docker client key of a sandbox made before 0.26 is the executor's alone, and its folder closed to the web", () => {
+    const client = `${box()}/certs/client`
+    for (const [was, folder] of [[0o640, 0o755], [0o644, 0o750]]) {
+      for (const f of ['ca.pem', 'cert.pem', 'key.pem']) put(`${client}/${f}`, f === 'key.pem' ? was : 0o644)
+      for (const p of [client, `${client}/key.pem`]) fs.chownSync(p, 0, WEB_GID)
+      fs.chmodSync(`${client}/key.pem`, was); fs.chmodSync(client, folder)
+      letWebReadAll(top)
+      expect([mode(`${client}/key.pem`), mode(client), webCanRead(fs.statSync(client))]).toEqual([0o600, 0o700, false])
+    }
   })
 
   it("registry.hash of a sandbox made before 0.26, readable to all or to the web's group, is the executor's alone", () => {

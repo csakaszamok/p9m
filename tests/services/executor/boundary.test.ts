@@ -92,7 +92,6 @@ describe('the executor boundary', { timeout: 60_000 }, () => {
     expect(web('services/executor/background.ts')).toEqual(['routes/a/GET.ts -> services/executor/background.ts'])
     expect(web('services/executor/index.ts')).toEqual([])
     expect(web('pkg:dockerode')).toEqual(['routes/a/GET.ts -> pkg:dockerode'])
-    expect(web('pkg:dockerode', ['default'], 'services/innerDocker.ts')).toEqual([])
     expect(web(null)).toEqual(['routes/a/GET.ts -> (computed import)'])
     expect(web('services/compose.ts', ['x'], 'services/docker.ts')).toEqual([])
     expect(web('services/inner/docker.ts')).toEqual(['routes/a/GET.ts -> services/inner/docker.ts'])
@@ -122,8 +121,15 @@ describe('the executor boundary', { timeout: 60_000 }, () => {
     }
     expect(appFiles().filter(f => matches(f, EXECUTOR_ONLY) && matches(f, WEB_ONLY))).toEqual([])
   })
-  it("the host's Docker has one client: dockerClient.ts (a sandbox's own: inner/docker.ts, and innerDocker.ts while the web still asks)", () => {
-    expect(appFiles().filter(f => /new Dockerode\(/.test(fs.readFileSync(path.join(ROOT, f), 'utf8')))).toEqual(['services/dockerClient.ts', 'services/inner/docker.ts', 'services/innerDocker.ts'])
+  it("the host's Docker has one client: dockerClient.ts (a sandbox's own: inner/docker.ts)", () => {
+    expect(appFiles().filter(f => /new Dockerode\(/.test(fs.readFileSync(path.join(ROOT, f), 'utf8')))).toEqual(['services/dockerClient.ts', 'services/inner/docker.ts'])
+  })
+  it("the web has no way to a sandbox's Docker: nothing it loads imports dockerode, or names where the client keys are", () => {
+    const edges = WEB(), side = [...new Set(edges.map(e => e.from))].filter(f => !matches(f, ['services/executor/**', ...EXECUTOR_ONLY]))
+    expect(side).toContain('services/dockerAccess.ts')
+    expect(sorted(edges.filter(e => e.to === 'pkg:dockerode' && side.includes(e.from)).map(e => line(e)))).toEqual([])
+    // webUser.ts names them to close them
+    expect(side.filter(f => /certs\/client|'client'/.test(fs.readFileSync(path.join(ROOT, f), 'utf8')))).toEqual(['services/webUser.ts'])
   })
   it('nothing crosses any more: the executor can run apart (its audit events reach the web by the drain)', () => {
     expect(WEB_BASELINE).toEqual([])

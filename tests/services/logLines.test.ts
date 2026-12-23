@@ -22,6 +22,17 @@ describe('lineSplitter', () => {
     expect(got).toEqual([['out', 'one'], ['out', 'two'], ['err', 'oops'], ['out', 'three']])
   })
 
+  it('a frame larger than Docker makes is not kept in memory', () => {
+    const { got, s } = collect(false)
+    const huge = Buffer.alloc(8); huge[0] = 1; huge.writeUInt32BE(0xffffffff, 4)
+    s.push(Buffer.concat([frame(1, 'ok\n'), huge]))
+    const chunk = Buffer.alloc(1024 * 1024, 'x'), from = process.memoryUsage().arrayBuffers
+    for (let i = 0; i < 64; i++) s.push(chunk)
+    s.end()
+    expect(got).toEqual([['out', 'ok']])
+    expect(process.memoryUsage().arrayBuffers - from).toBeLessThan(16 * 1024 * 1024)
+  })
+
   it('keeps a multi-byte character split across chunks intact', () => {
     const { got, s } = collect(false)
     const bytes = Buffer.from('árvíztűrő\n')

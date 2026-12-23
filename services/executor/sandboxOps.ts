@@ -57,7 +57,7 @@ import { markAsleepNow } from '../lockWrite'
 import { egressNet, egressPendingWhy, egressStatusSettled, forgetGateways, freeEgressIp } from '../egress/gateways'
 import { withGateway } from '../egress/compose'
 import { MOVE_FILE } from '../egress/state'
-import { KeysOpenError, letWebRead, WEB_READS } from '../webUser'
+import { KeysOpenError, letWebRead } from '../webUser'
 import { rangesStore } from '../egress/ranges'
 import { applyMode, writeState } from './egressFiles'
 import { envoyBeforeStart } from '../egress/beforeStart'
@@ -281,12 +281,12 @@ export const sandboxOps = {
       const serverCertsDir = `${dir}/certs/server`
       const clientCertsDir = `${dir}/certs/client`
       fs.mkdirSync(serverCertsDir, { recursive: true })
-      fs.mkdirSync(clientCertsDir, { recursive: true })
+      fs.mkdirSync(clientCertsDir, { recursive: true, mode: 0o700 })
       fs.writeFileSync(path.join(serverCertsDir, 'ca.pem'), certs.caCert)
       fs.writeFileSync(path.join(serverCertsDir, 'cert.pem'), certs.serverCert)
       fs.writeFileSync(path.join(serverCertsDir, 'key.pem'), certs.serverKey, { mode: 0o600 }) // the sandbox's dockerd reads it as root
       fs.writeFileSync(path.join(clientCertsDir, 'cert.pem'), certs.clientCert)
-      fs.writeFileSync(path.join(clientCertsDir, 'key.pem'), certs.clientKey, { mode: WEB_READS })
+      fs.writeFileSync(path.join(clientCertsDir, 'key.pem'), certs.clientKey, { mode: 0o600 })
       fs.writeFileSync(path.join(clientCertsDir, 'ca.pem'), certs.caCert)
     }
     try { letWebRead(dir) } catch (err) { console.warn(`[create] ${name}: ${err instanceof KeysOpenError ? '' : "its folder could not be given to the web's group: "}${err instanceof Error ? err.message : err}`) }
