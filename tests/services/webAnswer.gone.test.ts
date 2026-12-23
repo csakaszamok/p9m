@@ -32,6 +32,18 @@ it('a client that goes away ends its request, and that is no error in the log', 
   expect(errors).not.toHaveBeenCalled()
 })
 
+it('a client that had left before the signal was made: ended at once', async () => {
+  let res!: http.ServerResponse
+  server = http.createServer((_req, r) => { res = r })
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
+  const c = http.get({ port: (server.address() as AddressInfo).port, host: '127.0.0.1' }).on('error', () => {})
+  await vi.waitFor(() => expect(res).toBeDefined())
+  c.destroy()
+  await vi.waitFor(() => expect(res.destroyed).toBe(true))
+  await new Promise(r => setTimeout(r, 20))
+  expect(goneSignal(res).aborted).toBe(true)
+})
+
 it('one that was answered is not ended', async () => {
   const s = await serve(async () => new Response('ok'))
   expect(await (await fetch(`http://127.0.0.1:${s.port}/`)).text()).toBe('ok')

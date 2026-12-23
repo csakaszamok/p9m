@@ -34,10 +34,12 @@ export const LIST_CACHE_MS = 1000
 const AT_ONCE = 64
 /**
  * Checks of a registry password under way at once, apart from the system tasks: anybody on the internet can ask for them.
- * None waits here; more are "too many". The executor compares for at most 50 names at a time (registryToken.ts), and the
- * rest is for the passwords it knows already.
+ * The executor holds at most two different passwords for each of 50 names (registryToken.ts) and answers the rest at once,
+ * also one it knows: so a line here is short, and one that came in a burst of wrong ones waits rather than being refused.
+ * More than fit in the line are "too many".
  */
 const PASSWORDS_AT_ONCE = 100
+const PASSWORDS_IN_LINE = 1000
 
 class Unreadable extends Error {}
 
@@ -66,6 +68,7 @@ export function createSocketExecutor(o: SocketExecutorOptions): Executor {
   // Without a limit: a call waits for its turn before its proof is asked for, never after, with a proof that gets old
   const agent = new http.Agent({ keepAlive: true, maxFreeSockets: AT_ONCE })
   const users = concurrency(AT_ONCE), system = concurrency(AT_ONCE), downloads = concurrency(AT_ONCE)
+  const checks = concurrency(PASSWORDS_AT_ONCE)
   let passwords = 0
   const lists = new Map<string, { at: number; answer: Promise<unknown> }>()
   const detail = o.onAuditDetail ?? addAuditDetail
@@ -128,9 +131,9 @@ export function createSocketExecutor(o: SocketExecutorOptions): Executor {
   async function call<K extends OpName>(caller: Caller, op: K, args: unknown, opts?: { requestId?: string; signal?: AbortSignal }): Promise<OpOut<K>> {
     opts?.signal?.throwIfAborted()
     if (op === 'registry.token' && caller.role === 'system' && (args as OpIn<'registry.token'>).password) {
-      if (passwords >= PASSWORDS_AT_ONCE) return { refused: 'too many' } as OpOut<K>
+      if (passwords >= PASSWORDS_AT_ONCE + PASSWORDS_IN_LINE) return { refused: 'too many' } as OpOut<K>
       passwords++
-      try { return await inTurn(caller, who => json(`/v1/${op}`, who, args, opts)) as OpOut<K> } finally { passwords-- }
+      try { return await checks(() => inTurn(caller, who => json(`/v1/${op}`, who, args, opts)), opts?.signal) as OpOut<K> } finally { passwords-- }
     }
     const ask = () => as(caller, who => {
       // As it is sent: asking for the proof may have taken a while

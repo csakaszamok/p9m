@@ -220,7 +220,7 @@ describe('registry.token: wrong passwords', () => {
     const users = ['shop', 'bobs', 'blog', 'boss', 'u1', 'u2']
     const all = await Promise.all(users.flatMap(u => Array.from({ length: 12 }, async (_, i) => { const r = await s.login(u, `no${i}`); if (r === 'password') perUser.set(u, (perUser.get(u) ?? 0) + 1); return r })))
     expect(most).toBe(4)
-    // All asked at once: ten of each are compared, not all because none had failed yet
+    // All asked at once: not all are compared because none had failed yet
     expect([...perUser.values()].every(n => n <= 10)).toBe(true)
     expect(all.filter(r => r === 'too many').length).toBeGreaterThanOrEqual(12)
     let one = 0, oneMost = 0

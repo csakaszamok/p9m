@@ -55,8 +55,8 @@ export function grantFor(who: Who, asked: Pick<OpIn<'registry.token'>, 'want' | 
 /** Wrong passwords of one sandbox in a minute; after that none is compared until the minute is over */
 const WRONG_MAX = 10
 const MINUTE_MS = 60_000
-/** Different passwords waiting for one name: more are refused */
-const WAIT_ONE = 10
+/** Different passwords under way for one name, the one being compared too: more are refused. Each holds a place in the web's client (client.ts) */
+const WAIT_ONE = 2
 /**
  * Comparisons at once, and names that may wait for one (each has one at a time). Names that are no sandbox's have a
  * lane of their own, for anybody can make up as many as they like: they never stand before a sandbox's.

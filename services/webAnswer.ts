@@ -19,6 +19,8 @@ function tooLarge(err: unknown, res: ServerResponse): boolean {
 /** Aborts when the client goes away before it had its whole answer: for a request's signal */
 export function goneSignal(res: ServerResponse): AbortSignal {
   const gone = new AbortController()
+  // It may have left already: reading the request takes a while
+  if (res.destroyed && !res.writableFinished) gone.abort()
   res.once('close', () => { if (!res.writableFinished) gone.abort() })
   return gone.signal
 }

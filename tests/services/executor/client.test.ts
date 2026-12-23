@@ -5,6 +5,7 @@ import { ExecutorError } from '../../../services/executor/errors'
 import { systemCaller } from '../../../services/executor/index'
 import type { Executor } from '../../../services/executor/ops'
 import { proofCheck, type ProofCheck } from '../../../services/executor/proof'
+import { createRegistryToken } from '../../../services/executor/registryToken'
 import { startExecutorServer, type CallRecord } from '../../../services/executor/server'
 import type { Caller } from '../../../services/executor/types'
 import { LoginDownError } from '../../../services/login/client'
@@ -169,11 +170,11 @@ describe('a follow-up (a restore\'s create)', () => {
 
 describe("checks of a registry password", () => {
   const check = (user: string) => ({ want: [], password: { user, password: 'x' } })
-  it('200 that do not end hold up no wake; those over their limit are "too many" at once, and one given up frees its place', async () => {
+  it('1200 that do not end hold up no wake; those that do not fit in their line are "too many" at once, and one given up frees its place', async () => {
     const { exec, inner } = await setup({ call: vi.fn((_c: Caller, op: string, a: { password?: unknown }) => op === 'registry.token' && a.password ? new Promise(() => {}) : Promise.resolve({ ok: op })) as never })
     const gone = new AbortController(), refused: unknown[] = []
     let ended = 0
-    for (let i = 0; i < 200; i++) void exec.call(systemCaller('registry'), 'registry.token', check(`s${i}`), { signal: gone.signal }).then(r => { refused.push(r) }, () => { ended++ })
+    for (let i = 0; i < 1200; i++) void exec.call(systemCaller('registry'), 'registry.token', check(`s${i}`), { signal: gone.signal }).then(r => { refused.push(r) }, () => { ended++ })
     expect(await exec.call(systemCaller('wake'), 'sandbox.wake', { name: 'p9m-a' })).toEqual({ ok: 'sandbox.wake' })
     // The scans' tokens are no password check
     expect(await exec.call(systemCaller('registry'), 'registry.token', { want: [] })).toEqual({ ok: 'registry.token' })
@@ -181,10 +182,28 @@ describe("checks of a registry password", () => {
     const sent = () => vi.mocked(inner.call).mock.calls.filter(c => (c[2] as { password?: unknown }).password).length
     await vi.waitFor(() => expect(sent()).toBe(100), 15_000)
     gone.abort()
-    await vi.waitFor(() => expect(ended).toBe(100), 15_000)
+    await vi.waitFor(() => expect(ended).toBe(1100), 15_000)
     void exec.call(systemCaller('registry'), 'registry.token', check('shop')).catch(() => {})
     await vi.waitFor(() => expect(sent()).toBe(101), 15_000)
   }, 60_000)
+})
+
+describe('a flood of wrong registry passwords at real sandboxes', () => {
+  it.each([10, 20, 40])('ten different ones at once for each of %i: a password the executor knows is still taken', async names => {
+    const handler = createRegistryToken({
+      ownerOf: () => 'ann@x.test', hashOf: () => 'is:right', key: () => { throw new Error('not for a refusal') },
+      verify: async (password, stored) => { await new Promise(r => setTimeout(r, 20)); return stored === `is:${password}` },
+    })
+    // Which password was right, not the token
+    const { exec } = await setup({ call: vi.fn(async (c: Caller, _op: string, a: never) => handler(c, a).catch(() => 'taken')) as never })
+    const login = (user: string, password: string) => exec.call(systemCaller('registry'), 'registry.token', { want: [], password: { user, password } }) as Promise<unknown>
+    expect(await login('shop', 'right')).toBe('taken')
+    const flood = Array.from({ length: 10 }, (_, i) => Array.from({ length: names }, (_, n) => login(`s${n}`, `no${i}`))).flat()
+    const got: unknown[] = []
+    for (let i = 0; i < 40; i++) { got.push(await login('shop', 'right')); await new Promise(r => setTimeout(r, 5)) }
+    expect(got.filter(g => g !== 'taken')).toEqual([])
+    await Promise.all(flood)
+  }, 30_000)
 })
 
 describe('long work', () => {
