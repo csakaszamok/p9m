@@ -1,9 +1,11 @@
-import { describe, it, expect, vi, afterEach } from 'vitest'
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import net from 'node:net'
+import tls from 'node:tls'
 import type { Duplex } from 'node:stream'
-import { createCarry, InnerError, type Carry } from '../../services/executor/inner/carry'
+import { createCarry, InnerError, PER_SANDBOX, type Carry } from '../../services/executor/inner/carry'
 import { startExecutorServer } from '../../services/executor/server'
 import { startInnerCarrier } from '../../services/innerCarrier'
+import { generateCertBundle } from '../../services/tls'
 import { testProofs } from '../helpers/proofs'
 import { testSocket } from '../helpers/testSocket'
 
@@ -37,6 +39,26 @@ function web(socketPath: string, port: number, known: (n: string) => boolean = (
 }
 const read = (s: Duplex) => new Promise<string>(r => s.once('data', c => r(String(c))))
 const why = (carry: Carry, name: string) => carry.dial(name).then(() => 'open', (err: unknown) => err instanceof InnerError ? err.why : err)
+
+/** An executor of the test's own: it says these lines on inner.dial, and keeps what comes as inner.carry */
+async function fakeExecutor(lines: string[]) {
+  const path = testSocket()
+  const carries: Array<{ args: { id: string; error?: string }; socket: net.Socket }> = []
+  const all: net.Socket[] = []
+  const server = net.createServer({ allowHalfOpen: true }, s => {
+    all.push(s)
+    s.on('error', () => {})
+    s.once('data', head => {
+      const args = JSON.parse(/x-p9m-args: (.*)\r\n/i.exec(String(head))![1]) as { id: string; error?: string }
+      if (String(head).startsWith('POST /v1/inner.carry')) carries.push({ args, socket: s })
+      s.write(`HTTP/1.1 101 Switching Protocols\r\nconnection: Upgrade\r\nupgrade: p9m-inner\r\n\r\n${String(head).startsWith('POST /v1/inner.dial') ? lines.map(l => `${l}\n`).join('') : ''}`)
+    })
+  })
+  await new Promise<void>(r => server.listen(path, r))
+  closers.push(() => { for (const s of all) s.destroy(); server.close() })
+  return { path, carries }
+}
+const ID = 'a'.repeat(32)
 
 describe('the web carries connections to the sandboxes', () => {
   it('carries bytes both ways to the port of the sandbox it named', async () => {
@@ -116,12 +138,9 @@ describe('the web carries connections to the sandboxes', () => {
     const s = await carry.dial('p9m-a')
     s.write('x'); await read(s)
     d.got[0].resetAndDestroy()
-    // Over a Unix socket a death looks like an end: the reader sees it at once, and its own end closes the rest
+    // Over a Unix socket a death looks like an end, and that is taken for one
     s.resume()
-    await new Promise(r => s.once('end', r))
-    expect(w.made[0].destroyed).toBe(true)
-    s.end()
-    await vi.waitFor(() => expect(s.destroyed).toBe(true))
+    await vi.waitFor(() => expect([s.destroyed, w.made[0].destroyed]).toEqual([true, true]))
     const t = await carry.dial('p9m-a')
     t.write('x'); await read(t)
     t.destroy()
@@ -166,6 +185,99 @@ describe('the web carries connections to the sandboxes', () => {
     await vi.waitFor(() => expect([s.destroyed, w.made[0].destroyed]).toEqual([true, true]))
     web(path, d.port)
     expect(await why(carry, 'p9m-a')).toBe('open')
+  })
+
+  it('TLS over it: when the sandbox goes, the connection ends and its place is free', async () => {
+    const path = testSocket()
+    const { carry } = await executor(path)
+    const certs = generateCertBundle('127.0.0.1', 'p9m-a')
+    const got: tls.TLSSocket[] = []
+    const server = tls.createServer({ key: certs.serverKey, cert: certs.serverCert, ca: certs.caCert, requestCert: true }, s => { got.push(s); s.on('error', () => {}); s.pipe(s) })
+    await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
+    closers.push(() => { for (const s of got) s.destroy(); server.close() })
+    web(path, (server.address() as net.AddressInfo).port)
+    const open = async () => {
+      const socket = await carry.dial('p9m-a')
+      const closed = new Promise<void>(r => socket.once('close', () => r()))
+      const t = tls.connect({ socket, ca: certs.caCert, key: certs.clientKey, cert: certs.clientCert, servername: 'p9m-a' })
+      t.on('error', () => {})
+      await new Promise(r => t.once('secureConnect', r))
+      t.write('x')
+      await read(t)
+      t.resume()
+      return { t, closed }
+    }
+    for (const go of [(s: tls.TLSSocket) => s.end(), (s: tls.TLSSocket) => s.destroy()]) {
+      const kept = await Promise.all(Array.from({ length: PER_SANDBOX }, open))
+      expect(await why(carry, 'p9m-a')).toBe('full')
+      got.splice(0).forEach(go)
+      await Promise.all(kept.map(k => k.closed))
+      const again = await open()
+      again.t.destroy()
+      got.length = 0
+      await again.closed
+    }
+  }, 30_000)
+
+  it('a name that is no sandbox name is not even looked for', async () => {
+    const x = await fakeExecutor([JSON.stringify({ id: ID, name: '../x' })])
+    const known = vi.fn(() => true)
+    const w = web(x.path, 1, known)
+    await vi.waitFor(() => expect(x.carries.map(c => c.args)).toEqual([{ id: ID, error: 'UNKNOWN' }]))
+    expect([w.to, known.mock.calls]).toEqual([[], []])
+  })
+
+  describe('its limits in time', () => {
+    beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] }) })
+    afterEach(() => { vi.useRealTimers() })
+    /** What is real (sockets) goes on for a moment */
+    const breathe = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)) }
+    const until = async (ok: () => boolean) => { for (let i = 0; i < 500 && !ok(); i++) await breathe(); expect(ok()).toBe(true) }
+
+    it('a sandbox that takes no connection in 5 s: given up, and said', async () => {
+      const x = await fakeExecutor([JSON.stringify({ id: ID, name: 'p9m-a' })])
+      const never = new net.Socket()
+      const connect = vi.fn(() => never)
+      const c = startInnerCarrier({ socketPath: x.path, known: () => true, connect })
+      closers.push(() => c.stop())
+      await until(() => connect.mock.calls.length === 1)
+      await vi.advanceTimersByTimeAsync(4_900)
+      await breathe()
+      expect([never.destroyed, x.carries.length]).toEqual([false, 0])
+      await vi.advanceTimersByTimeAsync(100)
+      await until(() => x.carries.length === 1)
+      expect([never.destroyed, x.carries[0].args]).toEqual([true, { id: ID, error: 'ETIMEDOUT' }])
+    })
+
+    it('one side ended and the other did not: both end after 30 s', async () => {
+      const x = await fakeExecutor([JSON.stringify({ id: ID, name: 'p9m-a' })])
+      const d = await docker(() => {})
+      const w = web(x.path, d.port)
+      await until(() => x.carries.length === 1 && d.got.length === 1)
+      let ended = false
+      x.carries[0].socket.once('end', () => { ended = true })
+      x.carries[0].socket.resume()
+      d.got[0].end()
+      await until(() => ended)
+      await vi.advanceTimersByTimeAsync(29_000)
+      await breathe()
+      expect(w.made[0].destroyed).toBe(false)
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(w.made[0].destroyed).toBe(true)
+    })
+
+    it('however long the executor was away, a dial right after its start is served', async () => {
+      const path = testSocket()
+      const d = await docker()
+      web(path, d.port)
+      for (let s = 0; s < 57; s++) { await breathe(); await vi.advanceTimersByTimeAsync(1_000) }
+      const { carry } = await executor(path)
+      let end: unknown = null
+      void why(carry, 'p9m-a').then(e => { end = e })
+      for (let ms = 0; ms < 2_000; ms += 100) { await vi.advanceTimersByTimeAsync(100); await breathe() }
+      await until(() => end !== null)
+      expect(end).toBe('open')
+    })
   })
 
   it('a line too long or not of its form ends the control connection', async () => {

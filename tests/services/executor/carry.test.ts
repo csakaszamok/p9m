@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import http from 'node:http'
 import net from 'node:net'
-import { duplexPair, type Duplex } from 'node:stream'
+import { Duplex, duplexPair } from 'node:stream'
 import { CONNECT_MS, createCarry, IN_ALL, InnerError, PER_SANDBOX, type Carry } from '../../../services/executor/inner/carry'
 import { startExecutorServer, type CallRecord } from '../../../services/executor/server'
 import { testProofs } from '../../helpers/proofs'
@@ -191,6 +191,19 @@ describe('the carried connections', () => {
     expect(w.asked).toEqual([])
   })
 
+  it('a web that does not read what it is asked is cut off, before that takes much memory', async () => {
+    const carry = createCarry()
+    const deaf = new Duplex({ read() {}, write() { /* never done */ } })
+    carry.control(deaf)
+    for (let i = 0; i < 20_000 && !deaf.destroyed; i++) {
+      const gone = new AbortController()
+      const d = how(carry.dial('p9m-a', gone.signal))
+      gone.abort()
+      await d
+    }
+    expect(deaf.destroyed).toBe(true)
+  })
+
   it('half closed, it ends after 30 s; an error nobody listens for ends only it', async () => {
     const carry = createCarry()
     const w = web(carry)
@@ -255,6 +268,17 @@ describe('the two upgrades on the socket', () => {
     expect(await whole(path, ask('inner.dial', undefined, 'p9m-shell'))).toMatch(/^HTTP\/1.1 404 /)
     expect(await whole(path, ask('sandbox.shell', undefined, 'p9m-inner'))).toMatch(/^HTTP\/1.1 404 /)
     expect(await whole((await serve()).path, ask('inner.dial'))).toMatch(/^HTTP\/1.1 404 /)
+  })
+  it('a refused one is closed whole, also when its client never ends its side', async () => {
+    const { path } = await serve(createCarry())
+    const sock = net.connect({ path, allowHalfOpen: true })
+    const broken = new Promise<NodeJS.ErrnoException>(r => sock.on('error', r))
+    sock.write(ask('inner.carry', { id: 'a'.repeat(32) }))
+    sock.resume()
+    await new Promise(r => sock.once('end', r))
+    // Half closed, it would still take this
+    const more = setInterval(() => sock.write('x'), 10)
+    try { expect((await broken).code).toBe('EPIPE') } finally { clearInterval(more); sock.destroy() }
   })
   it('a client that is gone before its answer takes nothing with it', async () => {
     const carry = createCarry()

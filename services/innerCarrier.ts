@@ -12,8 +12,11 @@ import { SANDBOX_NAME } from './sandboxPaths'
 
 const DOCKER_PORT = 2376
 const CONNECT_MS = 5_000
-/** Between two tries to open the control connection: doubled each time, from the first to the last */
-const FIRST_MS = 100, LAST_MS = 5_000
+/**
+ * Between two tries to open the control connection: doubled each time, from the first to the last. Well under the 5 s a
+ * dial waits for one (carry.ts), so that one asked right after the executor's start is served
+ */
+const FIRST_MS = 100, LAST_MS = 2_000
 /** How long a connection stays when one side of it has ended */
 const HALF_CLOSED_MS = 30_000
 const LINE_MAX = 512

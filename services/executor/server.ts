@@ -268,6 +268,13 @@ export async function startExecutorServer(o: ServerOptions): Promise<{ close(): 
       target = name
       if (shells.size >= MAX_SHELLS) throw new ExecutorError(409, 'shell: too many terminals open')
       const handle = await o.exec.shell(by, name, { cols, rows })
+      // Its connection went while the shell was made: its 'close' has been, and nobody else would end the shell
+      if (socket.destroyed) {
+        handle.stream.on('error', () => {})
+        void handle.kill().catch(() => {})
+        handle.stream.destroy()
+        return
+      }
       const id = crypto.randomUUID()
       shells.set(id, { handle, caller: by, socket })
       socket.write(`HTTP/1.1 101 Switching Protocols\r\nconnection: Upgrade\r\nupgrade: p9m-shell\r\nx-p9m-shell: ${id}\r\n\r\n`)

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import net from 'node:net'
 import type { Duplex } from 'node:stream'
 import { SANDBOX_NAME } from '../../sandboxPaths'
 
@@ -146,6 +147,9 @@ export function createCarry(o: { now?: () => number } = {}): Carry {
     }
     const halfClosed = () => { half ??= setTimeout(cut, HALF_CLOSED_MS) }
     by.carried.add(cut)
+    // The other side's end is the end. TLS takes this over from the socket it runs on, and the http server's sockets stay
+    // half open: a sandbox that went away would keep its place for good, as TLS lets neither 'end' nor 'finish' through
+    if (socket instanceof net.Socket) socket.allowHalfOpen = false
     socket.on('error', () => {})
     socket.once('end', halfClosed)
     socket.once('finish', halfClosed)

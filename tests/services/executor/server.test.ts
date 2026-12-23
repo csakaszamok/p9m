@@ -160,6 +160,24 @@ describe('the executor server', () => {
     expect(handle.kill).not.toHaveBeenCalled()
   })
 
+  it('a terminal whose connection is gone by the time its shell is there: the shell goes too', async () => {
+    let ready!: (h: ShellHandle) => void
+    const asked = vi.fn(() => new Promise<ShellHandle>(r => { ready = r }))
+    const path = testSocket()
+    const s = await startExecutorServer({ path, exec: fakeExec({ shell: asked }), proofs, maxUpload: 1 })
+    const sock = net.connect(path)
+    sock.on('error', () => {})
+    sock.write(`POST /v1/sandbox.shell HTTP/1.1\r\nhost: x\r\nconnection: Upgrade\r\nupgrade: p9m-shell\r\nx-p9m-proof: ${prove(ANN)}\r\nx-p9m-args: {"name":"p9m-a","cols":80,"rows":24}\r\n\r\n`)
+    await vi.waitFor(() => expect(asked).toHaveBeenCalled())
+    await s.close()
+    // Its own 'close' comes a moment after the server's
+    await new Promise(r => setTimeout(r, 20))
+    const handle: ShellHandle = { stream: new PassThrough(), resize: vi.fn(async () => {}), exitCode: vi.fn(async () => 0), kill: vi.fn(async () => {}) }
+    ready(handle)
+    await vi.waitFor(() => expect(handle.kill).toHaveBeenCalledTimes(1))
+    expect(handle.stream.destroyed).toBe(true)
+  })
+
   it('a terminal refused: its status and error, no upgrade', async () => {
     const path = await serve(fakeExec({ shell: vi.fn(async () => { throw new Error('Sandbox not found: p9m-a') }) }))
     const sock = net.connect(path)
