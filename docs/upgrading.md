@@ -94,6 +94,7 @@ What changes:
 - **The registry's signing key is new**, and only `p9m-executor` has it ([Security](security.md#the-executor)). `docker login`s, tokens and registry passwords go on. A push or pull that runs during the upgrade fails: repeat it. The old pair, `data/registry-auth.key` and `data/registry-auth.crt`, is deleted at the start: if your `docker-compose.override.yml` mounts one of them, or gives the registry a `REGISTRY_AUTH_TOKEN_ROOTCERTBUNDLE`, take that out first.
 - **The web service can no longer read the sandboxes' Docker keys.** The first start closes the files; the keys themselves stay as they are, and so do the exports and `.p9m` folders made with them. If you have a reason to think somebody was in the web service before, [make new ones](#new-docker-keys-for-the-sandboxes).
 - **After a break-in** there is a list of what to change: [Security](security.md#after-a-break-in-into-the-web).
+- **`REGISTRY_HTTP_SECRET` is not read any more:** remove it from `.env`, if you set it. The registry makes a random one at each start. An image layer on its way while the registry restarts is sent again from its beginning: `docker push` tries again by itself or fails, and then repeat it.
 
 ### Also in 0.26.0
 
