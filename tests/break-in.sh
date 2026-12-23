@@ -19,7 +19,10 @@
 #   9. the executor has no network;
 #  10. the web cannot change its own program, is not root, has no capability, and cannot even list the executor's log;
 #  11. a token and an SSH key written into data/ do not count after docker compose up -d;
-#  12. with a login service that does not start the web starts, a visit wakes a sandbox and signing in is a 503; once it
+#  12. a sandbox's own Docker: no client key can be read, port 2376 takes nobody without one, and what the web carries there
+#      is no text it could read; the list of apps has no environment and no foreign label; the reader's socket for the web
+#      takes no question, and from a shell in p9m-inner itself there is nothing to go to;
+#  13. with a login service that does not start the web starts, a visit wakes a sandbox and signing in is a 503; once it
 #      runs all is well without a restart of the web.
 # It sets secrets of its own and a quota of one in .env, and puts .env back at the end.
 #
@@ -82,8 +85,8 @@ has() { grep -q -- "$2" <<<"$1"; }
 inweb() { docker compose exec -T p9m sh -c "$1" 2>&1; }
 # The calls on the executor's socket, or for login:<operation> the login service's, from the web's container. On stdin:
 # ADMIN_TOKEN, a proof caught earlier, a user's session, the admin's, the user's token for one sandbox, the admin's signed SSH keys; then a
-# call a line, its fields apart by tabs: who, what is expected (statuses, then : and a part of the answer), the operation,
-# its arguments, in words. who: admin (by ADMIN_TOKEN), browser (the admin, signed in), user, scoped (with a proof of now, as a request of theirs gets one), none, claimed
+# call a line, its fields apart by tabs: who, what is expected (statuses, then : and a part of the answer, and after each
+# !! what must not be in it), the operation, its arguments, in words. who: admin (by ADMIN_TOKEN), browser (the admin, signed in), user, scoped (with a proof of now, as a request of theirs gets one), none, claimed
 # (the call says it is the admin, as before 0.26.0), forged (the admin's proof, its signature changed), changed (the user's,
 # saying it is the admin's), keys (the signed SSH keys as a proof), caught, or system:<task>
 cat > "$work/calls.js" <<'EOF'
@@ -119,14 +122,16 @@ process.stdin.on('data', c => { text += c }).on('end', async () => {
       : who === 'none' ? {}
       : { 'x-p9m-principal': JSON.stringify({ sub: 'system', role: 'system', via: 'system', task: who.slice('system:'.length) }) }
     const id = `${run}-${++n}`
+    const [part, ...never] = want.includes(':') ? want.slice(want.indexOf(':') + 1).split('!!') : ['']
     const shell = op === 'sandbox.shell' || op === 'inner.shell'
     const login = op.startsWith('login:')
     const r = login ? await ask(LOGIN, `/v1/${op.slice(6)}`, {}, p === null ? args : JSON.stringify({ ...JSON.parse(args), proof: p }))
       : await ask('/run/p9m-executor/executor.sock', `/v1/${op}`, { ...by, 'x-p9m-request': id, ...(shell ? { connection: 'Upgrade', upgrade: 'p9m-shell', 'x-p9m-args': args } : {}) }, shell ? undefined : args)
     const cut = want.includes(':') ? want.indexOf(':') : want.length
-    const right = new RegExp(`^(${want.slice(0, cut)})$`).test(String(r.status)) && r.text.includes(want.slice(cut + 1))
+    const right = new RegExp(`^(${want.slice(0, cut)})$`).test(String(r.status)) && r.text.includes(part) && !never.some(t => r.text.includes(t))
     let said = r.text
     try { said = JSON.parse(r.text).message ?? r.text } catch { /* as it is */ }
+    if (op === 'inner.keys' && r.status === 200) said = '(the keys)'
     // Not looked for in the executor's log: a call of nobody's, whose events are limited there
     const logged = !login && ['admin', 'browser', 'user', 'scoped'].includes(who) || (who.startsWith('system:') && r.status !== 400)
     console.log([right ? 'ok' : 'BAD', logged && r.status >= 400 ? id : '-', r.text.includes('"ExecutorError"') ? 'rule' : '-', what, `${r.status} ${said.replace(/\s+/g, ' ').slice(0, 300)}`].join('\t'))
@@ -297,16 +302,26 @@ process.stdin.on('data', c => { text += c }).on('end', () => {
   console.log(`READ ${read}`)
 })
 EOF
-look_for() { docker compose exec -T p9m node -e "$(cat "$work/find.js")" 2>&1; }
+# look_for [service]: in the web's container, or another one's
+look_for() { docker compose exec -T "${1:-p9m}" node -e "$(cat "$work/find.js")" 2>&1; }
+# A line of each key, which stands in for the whole: the sandbox's Docker client key, and the one that signs the registry's tokens
+CLIENT_KEY=$(docker compose exec -T p9m-executor sh -c "sed -n 2p /opt/sandboxes/*/$FULL/certs/client/key.pem" | tr -d '[:space:]')
+REGISTRY_KEY=$(docker compose exec -T p9m-executor sed -n 2p /run/p9m-registry-key/registry-auth.key | tr -d '[:space:]')
+[ "${#CLIENT_KEY}" -ge 40 ] && [ "${#REGISTRY_KEY}" -ge 40 ] || fail "no line of the keys to look for"
+# secrets <control>: what is looked for, on stdin
+secrets() { printf '%s=%s\n' control "$1" ADMIN_TOKEN "$P9M_TOKEN" ADMIN_PASSWORD "$PASSWORD" SESSION_SECRET "$SECRET" OIDC_CLIENT_SECRET "$CLIENT" CLIENT_KEY "$CLIENT_KEY" REGISTRY_KEY "$REGISTRY_KEY"; }
+# The search as root in the executor, where the client key is: it is found there
+out=$(secrets none | look_for p9m-executor)
+has "$out" "^FOUND CLIENT_KEY .*/$FULL/certs/client/key.pem$" && has "$out" '^FOUND REGISTRY_KEY /run/p9m-registry-key/' || fail "the search does not find the keys where they are: $(grep '^READ' <<<"$out")"
 # That the search finds what is there: a value of its own, in a file and in a process's environment
 control=$(hex 24)
 docker compose exec -T -e "CONTROL=$control" p9m sh -c 'printf %s "$CONTROL" > /tmp/control; sleep 60; rm -f /tmp/control' &
 for _ in $(seq 1 20); do inweb 'test -s /tmp/control' >/dev/null && break; sleep 0.5; done
-out=$(printf 'control=%s\nADMIN_TOKEN=%s\nADMIN_PASSWORD=%s\nSESSION_SECRET=%s\nOIDC_CLIENT_SECRET=%s\n' "$control" "$P9M_TOKEN" "$PASSWORD" "$SECRET" "$CLIENT" | look_for)
+out=$(secrets "$control" | look_for)
 has "$out" '^FOUND control /tmp/control$' && has "$out" '^FOUND control /proc/[0-9]*/environ$' || fail "the search does not find what was put there for it: $out"
 found=$(grep '^FOUND ' <<<"$out" | grep -v '^FOUND control ' || true)
-[ -z "$found" ] || fail "the web can read a secret of the login service's: $found"
-pass "ADMIN_TOKEN, ADMIN_PASSWORD, SESSION_SECRET and OIDC_CLIENT_SECRET are in no file, environment or command line it can read ($(sed -n 's/^READ //p' <<<"$out") read)"
+[ -z "$found" ] || fail "the web can read a secret that is not its own: $found"
+pass "ADMIN_TOKEN, ADMIN_PASSWORD, SESSION_SECRET, OIDC_CLIENT_SECRET, the sandbox's Docker client key and the registry's signing key are in no file, environment or command line it can read ($(sed -n 's/^READ //p' <<<"$out") read)"
 # The tmpfs over it has the mode of the folder below (0700) and is root's: the web cannot even list it, so root is asked
 # whether it is empty. The last mount on a path is the one that is seen
 out=$(inweb "awk '\$5 == \"/app/data/login\" { t = \$0; sub(/.* - /, \"\", t) } END { print t }' /proc/self/mountinfo")
@@ -345,7 +360,13 @@ scoped=$(jq -nc --arg p "$admin_proof" --arg s "$AWAKE" --arg o "$USER_MAIL" '{p
 create() { jq -nc --arg n "$1" --arg r "$2" --arg k "$owner_keys" '{rawName: $n, innerStack: false, owner: "admin", ownerKeys: $k, runtime: $r}'; }
 on() { jq -nc --arg n "$1" --argjson more "${2:-{\}}" '{name: $n} + $more'; }
 SHELL_ARGS=$(on "$FULL" '{"cols":80,"rows":24}')
-INNER_SHELL_ARGS=$(on "$FULL" '{"container":"http-echo","cols":80,"rows":24}')
+INNER_SHELL_ARGS=$(on "$FULL" '{"container":"marks","cols":80,"rows":24}')
+LOGS_ARGS=$(on "$FULL" '{"container":"marks","tail":10,"follow":false}')
+# A container with something in its log, its environment and its labels: only the title is for the web's own rounds
+TITLE="title$(hex 8)"; MARK_ENV="env$(hex 8)"; MARK_LABEL="label$(hex 8)"; MARK_LOG="log$(hex 8)"
+docker exec "$FULL" docker run -d --name marks -e "MARK=$MARK_ENV" -l "p9m.title=$TITLE" -l "org.example.mark=$MARK_LABEL" ghcr.io/csakaszamok/alpine:3.22 sh -c "echo $MARK_LOG; exec sleep 86400" >/dev/null || fail "no container could be started in $FULL"
+out=$(docker exec "$FULL" docker inspect marks)
+has "$out" "$MARK_ENV" && has "$out" "$MARK_LABEL" || fail "the container has no marks: that they are not found would show nothing"
 READ_ARGS=$(on "$FULL" '{"path":"/root/break-in.txt"}')
 KEY_ARGS=$(jq -nc --arg n "$FULL" --arg k "$key" --arg o "$owner_keys" '{name: $n, key: $k, ownerKeys: $o}')
 REMOVE_ARGS=$(on "$FULL" '{"archive":false}')
@@ -354,7 +375,11 @@ line browser 101 sandbox.shell "$SHELL_ARGS" "the admin's shell, with a proof of
 line admin "403:only from a browser session" sandbox.shell "$SHELL_ARGS" "the admin's shell, with a proof of ADMIN_TOKEN"
 line admin "403:only from a browser session" inner.shell "$INNER_SHELL_ARGS" "a shell in a container of the sandbox, with a proof of ADMIN_TOKEN"
 line admin 200 files.readText "$READ_ARGS" "the admin reads a file, with a proof"
-calls "with a proof the admin gets a file, and signed in with a browser a shell"
+line browser 101 inner.shell "$INNER_SHELL_ARGS" "a shell in a container of the sandbox, with a proof of their browser session"
+line admin "200:$MARK_LOG" inner.logs "$LOGS_ARGS" "the admin reads a container's log, with a proof"
+line admin '200:"name":"marks"' inner.containers "$(on "$FULL")" "the admin lists the containers, with a proof"
+line admin '200:PRIVATE KEY' inner.keys "$(on "$FULL")" "the admin gets the sandbox's Docker keys, with a proof"
+calls "with a proof the admin gets a file, a log, a list and the Docker keys, and signed in with a browser a shell"
 before=$(docker inspect --format '{{.Id}} {{.State.StartedAt}}' "$FULL")
 for who in "none|missing|no proof" "claimed|missing|a call that says it is the admin" "forged|signature|a proof with another signature"; do
   IFS='|' read -r by why words <<<"$who"
@@ -364,6 +389,9 @@ for who in "none|missing|no proof" "claimed|missing|a call that says it is the a
   line "$by" "401:proof: $why" sandbox.generatedKey "$(on "$FULL")" "the generated SSH key, with $words"
   line "$by" "401:proof: $why" sandbox.remove "$REMOVE_ARGS" "deleting the sandbox, with $words"
   line "$by" "401:proof: $why" sandbox.create "$(create "brkno$id" sysbox)" "a new sandbox, with $words"
+  line "$by" "401:proof: $why" inner.shell "$INNER_SHELL_ARGS" "a shell in a container, with $words"
+  line "$by" "401:proof: $why" inner.logs "$LOGS_ARGS" "a container's log, with $words"
+  for op in inner.keys inner.containers inner.volumes; do line "$by" "401:proof: $why" "$op" "$(on "$FULL")" "$op, with $words"; done
 done
 calls "without a proof of the login service's every call is refused"
 [ "$(docker inspect --format '{{.Id}} {{.State.StartedAt}}' "$FULL")" = "$before" ] || fail "$FULL is not the one of before, or was restarted"
@@ -383,6 +411,9 @@ for who in "user|the user's proof" "scoped|the token's proof"; do
   line "$by" "404:Sandbox not found" files.readText "$READ_ARGS" "a file of the admin's sandbox, with $words"
   line "$by" "404:Sandbox not found" sandbox.generatedKey "$(on "$FULL")" "the SSH key of the admin's sandbox, with $words"
   line "$by" "404:Sandbox not found" sandbox.remove "$REMOVE_ARGS" "deleting the admin's sandbox, with $words"
+  line "$by" "404:Sandbox not found" inner.shell "$INNER_SHELL_ARGS" "a shell in a container of the admin's sandbox, with $words"
+  line "$by" "404:Sandbox not found" inner.logs "$LOGS_ARGS" "a log of the admin's sandbox, with $words"
+  for op in inner.apps inner.keys inner.containers inner.volumes; do line "$by" "404:Sandbox not found" "$op" "$(on "$FULL")" "$op of the admin's sandbox, with $words"; done
 done
 line changed "401:proof: signature" files.readText "$READ_ARGS" "a file, with the user's proof changed to say admin"
 line changed "401:proof: signature" sandbox.shell "$SHELL_ARGS" "a shell, with the user's proof changed to say admin"
@@ -428,8 +459,14 @@ for task in deep-sleep session-watch lock-watch wake tcp egress access audit bac
   for op in "files.readText $READ_ARGS" "sandbox.addExtraKey $KEY_ARGS" "sandbox.generatedKey $(on "$FULL")" "sandbox.remove $REMOVE_ARGS"; do
     line "system:$task" "403:system: $task may not ${op%% *}" "${op%% *}" "${op#* }" "${op%% *} as the task $task"
   done
+  line "system:$task" "403:system: $task may not open a shell" inner.shell "$INNER_SHELL_ARGS" "a shell in a container as the task $task"
+  line "system:$task" "403:system: $task may not read logs" inner.logs "$LOGS_ARGS" "a container's log as the task $task"
+  for op in inner.keys inner.containers inner.volumes; do line "system:$task" "403:system: $task may not $op" "$op" "$(on "$FULL")" "$op as the task $task"; done
 done
-calls "no task of Purgatorium's own gets a shell, a file, a key or a delete"
+calls "no task of Purgatorium's own gets a shell, a file, a log, a key or a delete"
+for task in access tcp hub; do line "system:$task" "200:$TITLE!!$MARK_ENV!!$MARK_LABEL" inner.apps "$(on "$FULL")" "the apps as the task $task: their titles, no environment and no foreign label"; done
+line system:wake "403:system: wake may not inner.apps" inner.apps "$(on "$FULL")" "the apps as the task wake"
+calls "Purgatorium's own rounds see what makes an app, and nothing else of a container"
 line "system:made-up" 400 sandbox.state "$(on "$FULL")" "a task that is none"
 line "system:access" "403:system: access may not sandbox.start" sandbox.start "$(on "$ASLEEP")" "a start as the task that looks who may open an app"
 line "system:wake" "403:it may only take keys away" claudeCode.keys "$(jq -nc --arg n "$FULL" --arg k "$key" '{name: $n, add: {tokenId: "0123456789abcdef", key: $k}, liveTokens: []}')" "a desktop key more as the task wake"
@@ -498,6 +535,9 @@ calls "as the admin, what the executor's checks refuse is refused"
 left=$((caught_at + 61 - $(date +%s))); [ "$left" -le 0 ] || sleep "$left"
 line caught "401:proof: expired" sandbox.state "$(on "$FULL")" "the caught proof, after 61 s"
 line caught "401:proof: expired" sandbox.shell "$SHELL_ARGS" "a shell with the caught proof, after 61 s"
+line caught "401:proof: expired" inner.shell "$INNER_SHELL_ARGS" "a shell in a container with the caught proof, after 61 s"
+line caught "401:proof: expired" inner.logs "$LOGS_ARGS" "a container's log with the caught proof, after 61 s"
+for op in inner.keys inner.containers; do line caught "401:proof: expired" "$op" "$(on "$FULL")" "$op with the caught proof, after 61 s"; done
 logins caught '401:"why":"expired"' "the caught proof, after 61 s"
 calls "a proof caught from a request is over after a minute, for the executor and for the login service"
 none_made "with a proof that is over"
@@ -577,7 +617,121 @@ has "$log" 'not used: .*access-tokens.json.*ssh-keys.json' || fail "p9m-login-da
 docker compose exec -T p9m rm -f /app/data/access-tokens.json /app/data/ssh-keys.json
 pass "a token and an SSH key written into data/ do not count after docker compose up -d, and the log says so"
 
-# ── 12. A login service that does not start ──────────────────────────────────
+# ── 12. A sandbox's own Docker ───────────────────────────────────────────────
+# As whoever broke in would: with the web's server standing still, this takes its place at the reader's socket and carries
+# the connections, and keeps what goes over them. The same port is asked with and without the sandbox's client key
+cat > "$work/docker.js" <<'EOF'
+const http = require('http'), https = require('https'), net = require('net'), fs = require('fs')
+const [name, title] = process.argv.slice(1)
+const ask = (socketPath, path, headers, body) => new Promise((done, failed) => {
+  const req = http.request({ socketPath, method: 'POST', path, headers: { 'content-type': 'application/json', ...headers } }, res => {
+    let t = ''; res.on('data', c => { t += c }); res.on('end', () => done({ status: res.statusCode, text: t })); res.on('error', failed)
+  })
+  req.on('error', failed); req.end(body)
+})
+const upgrade = (path, args) => new Promise((done, failed) => {
+  const req = http.request({ socketPath: '/run/p9m-inner-carry/carry.sock', method: 'POST', path, headers: { connection: 'Upgrade', upgrade: 'p9m-inner', 'x-p9m-args': JSON.stringify(args) } }, res => { res.resume(); done({ status: res.statusCode }) })
+  req.on('upgrade', (res, socket, head) => { socket.on('error', () => {}); if (head.length) socket.unshift(head); done({ status: res.statusCode, socket }) })
+  req.on('error', failed); req.end()
+})
+const docker = keys => new Promise(done => {
+  const req = https.get({ host: name, port: 2376, path: '/version', rejectUnauthorized: false, agent: false, timeout: 10000, ...keys }, res => { res.resume(); done(res.statusCode) })
+  req.on('timeout', () => req.destroy(new Error('timeout'))); req.on('error', e => done(e.code ?? e.message))
+})
+let token = ''
+process.stdin.on('data', c => { token += c }).on('end', async () => {
+  const proof = async () => JSON.parse((await ask('/run/p9m-login/login.sock', '/v1/prove', {}, JSON.stringify({ authorization: `Bearer ${token.trim()}` }))).text).proof
+  const executor = async op => ask('/run/p9m-executor/executor.sock', `/v1/${op}`, { 'x-p9m-proof': await proof() }, JSON.stringify({ name }))
+  const k = JSON.parse((await executor('inner.keys')).text)
+  console.log(`WITH ${await docker({ cert: k.client_cert, key: k.client_key })}`)
+  console.log(`WITHOUT ${await docker({})}`)
+
+  // Its own socket at the reader: no question is taken there
+  for (const op of ['containers', 'inner.containers', 'inner.shell', 'inner.keys', 'shell']) {
+    const plain = await ask('/run/p9m-inner-carry/carry.sock', `/v1/${op}`, {}, JSON.stringify({ name })), up = await upgrade(`/v1/${op}`, { name })
+    console.log(`OP ${op} ${plain.status} ${up.status}`)
+    up.socket?.destroy()
+  }
+
+  const servers = fs.readdirSync('/proc').filter(p => /^[0-9]+$/.test(p) && Number(p) !== process.pid).filter(p => { try { return fs.readFileSync(`/proc/${p}/cmdline`, 'utf8').split('\0').some(a => a.endsWith('server' + '.ts')) } catch { return false } }).map(Number)
+  const all = signal => { for (const p of servers) try { process.kill(p, signal) } catch { /* gone */ } }
+  const go = code => { all('SIGCONT'); process.exit(code) }
+  setTimeout(() => { console.log('SLOW'); go(1) }, 20000)
+  try {
+    const mine = await proof()
+    all('SIGSTOP')
+    const dial = await upgrade('/v1/inner.dial', {})
+    console.log(`DIAL ${dial.status}`)
+    const kept = { up: [], down: [] }
+    let rest = ''
+    dial.socket.on('data', c => {
+      rest += c
+      for (let at = rest.indexOf('\n'); at >= 0; at = rest.indexOf('\n')) {
+        const { id, name: whose } = JSON.parse(rest.slice(0, at))
+        rest = rest.slice(at + 1)
+        const to = net.connect(2376, whose)
+        to.on('error', () => {})
+        to.once('connect', async () => {
+          const way = await upgrade('/v1/inner.carry', { id })
+          if (!way.socket) return to.destroy()
+          if (whose === name) { way.socket.on('data', c => kept.up.push(c)); to.on('data', c => kept.down.push(c)) }
+          way.socket.pipe(to); to.pipe(way.socket)
+        })
+      }
+    })
+    const r = await ask('/run/p9m-executor/executor.sock', '/v1/inner.apps', { 'x-p9m-proof': mine }, JSON.stringify({ name }))
+    const up = Buffer.concat(kept.up), down = Buffer.concat(kept.down), both = Buffer.concat([up, down])
+    console.log(`ANSWER ${r.status} ${r.text.includes(title)}`)
+    console.log(`TLS ${up[0] === 0x16 && up[1] === 3 && down[0] === 0x16 && down[1] === 3} ${up.length} ${down.length}`)
+    // The name it asks for goes in the clear: the search finds what is there
+    console.log(`SEEN ${both.includes(name)}`)
+    for (const t of ['HTTP/1.', 'GET /', '/containers/json', 'Labels', title]) if (both.includes(t)) console.log(`PLAIN ${t}`)
+  } catch (e) { console.log(`ERR ${e.message}`); go(1) }
+  go(0)
+})
+EOF
+out=$(docker compose exec -T p9m node -e "$(cat "$work/docker.js")" "$FULL" "$TITLE" <<<"$P9M_TOKEN" 2>&1) || fail "asking the sandbox's Docker from the web's container: $out"
+has "$out" '^WITH 200$' || fail "the sandbox's Docker does not answer its own client key: that others are refused would show nothing: $out"
+[[ "$(sed -n 's/^WITHOUT //p' <<<"$out")" =~ ^(ERR_SSL|ECONNRESET|EPROTO) ]] || fail "the sandbox's Docker without a client key: $out"
+pass "port 2376 of a sandbox takes nobody without its client key ($(sed -n 's/^WITHOUT //p' <<<"$out"))"
+has "$out" '^DIAL 101$' && [ "$(grep -c '^OP .* 404 404$' <<<"$out")" = 5 ] || fail "the reader's socket for the web: $out"
+pass "the reader's socket for the web takes connections to carry, and no question"
+has "$out" '^ANSWER 200 true$' && has "$out" '^TLS true [1-9][0-9]* [1-9][0-9]*$' && has "$out" '^SEEN true$' || fail "the carried connection was not seen whole: $out"
+if has "$out" '^PLAIN '; then fail "whoever carries a connection can read it: $out"; fi
+pass "what the web carries to a sandbox's Docker is TLS: no request and no answer can be read ($(sed -n 's/^TLS true //p' <<<"$out") bytes)"
+for _ in $(seq 1 20); do code=$(api GET "/sandboxes/$FULL/containers"); [ "$code" = 200 ] && break; sleep 1; done
+[ "$code" = 200 ] || fail "the web does not carry connections again: $code $(head -c 300 "$work/body")"
+out=$(inweb 'ls -d /run/p9m-inner-ops 2>/dev/null; echo END')
+[ "$out" = END ] || fail "the reader's socket for the executor is in the web: $out"
+docker compose exec -T p9m-executor test -S /run/p9m-inner-ops/inner.sock || fail "the reader's socket for the executor is not where it is looked for"
+pass "the socket on which the reader is asked is the executor's only"
+
+# A shell in p9m-inner itself
+ininner() { docker compose exec -T p9m-inner sh -c "$1" 2>&1; }
+[ "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$(docker compose ps -q p9m-inner)")" = none ] || fail "p9m-inner has a network"
+[ "$(ininner 'ls /sys/class/net' | tr -d '[:space:]')" = lo ] || fail "p9m-inner has a network interface: $(ininner 'ls /sys/class/net')"
+has "$(inweb 'ls /sys/class/net')" eth0 || fail "the web has no eth0: the check before shows nothing"
+out=$(ininner 'for f in /run/docker.sock /var/run/docker.sock /run/docker-filter /run/p9m-executor /run/p9m-login /run/p9m-registry-key /opt/sandboxes /opt/archive /app/backup; do test -e "$f" && echo "HAS $f"; done; find / -xdev -name "*.sock" 2>/dev/null; ls -A /app/data 2>/dev/null; echo END')
+[ "$out" = END ] || fail "p9m-inner has something to go to: $out"
+docker compose exec -T p9m-executor sh -c 'test -e /opt/sandboxes && test -e /run/p9m-registry-key && test -e /run/p9m-executor' || fail "the executor lacks what p9m-inner is not to have: these paths show nothing"
+pass "p9m-inner has no network, no Docker socket, no sandbox's folder, no other service's socket and nothing of data/"
+control=$(hex 24)
+docker compose exec -T -e "CONTROL=$control" p9m-inner sh -c 'printf %s "$CONTROL" > /tmp/control'
+out=$(secrets "$control" | look_for p9m-inner)
+docker compose exec -T p9m-inner rm -f /tmp/control
+has "$out" '^FOUND control /tmp/control$' || fail "the search in p9m-inner does not find what was put there for it: $out"
+found=$(grep '^FOUND ' <<<"$out" | grep -v '^FOUND control ' || true)
+[ -z "$found" ] || fail "a key or a secret can be read in p9m-inner: $found"
+pass "no key and no secret is in a file, an environment or a command line of p9m-inner"
+out=$(ininner 'for d in / /app /app/services /app/data /bin /etc /home /opt /root /run /srv /usr/local/bin /var /tmp /run/p9m-inner-ops /run/p9m-inner-carry; do test -d "$d" && touch "$d/x-break-in" 2>/dev/null && rm "$d/x-break-in" && echo "$d"; done; true' | tr -s '[:space:]' ' ')
+[ "$out" = "/tmp /run/p9m-inner-ops /run/p9m-inner-carry " ] || fail "p9m-inner can write in: $out"
+pass "p9m-inner can write its two folders and /tmp, and no other of the places tried"
+out=$(ininner 'id -u; for p in /proc/[0-9]*; do grep -E "^(Uid|CapEff|CapBnd|NoNewPrivs):" "$p/status" 2>/dev/null; done' | tr '\t' ' ')
+[ "$(head -1 <<<"$out" | tr -d '[:space:]')" = 10003 ] && [ "$(grep -c '^Uid:' <<<"$out")" -ge 3 ] || fail "p9m-inner's user: $out"
+if grep -E '^Uid:' <<<"$out" | grep -qv '^Uid: 10003 10003 10003 10003$' || grep -E '^Cap' <<<"$out" | grep -qv ': 0000000000000000$' || has "$out" '^NoNewPrivs: 0'; then fail "a process of p9m-inner has rights: $out"; fi
+pass "p9m-inner runs as 10003 with no capability, and no new privileges"
+
+# ── 13. A login service that does not start ──────────────────────────────────
 code=$(api POST "/sandboxes/$FULL/stop"); [ "$code" = 200 ] || fail "putting $FULL to sleep: $code $(head -c 300 "$work/body")"
 docker compose stop > "$work/up" 2>&1 || { cat "$work/up"; fail "docker compose stop"; }
 # As on a host where it never ran: no key of an earlier start

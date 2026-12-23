@@ -177,7 +177,7 @@ jobs:
 
       - name: tests/new-sandbox.sh (made as the UI makes it; running in the list and its details, not restarting)
         if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'new-sandbox.sh'
-        run: bash tests/new-sandbox.sh
+        run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/new-sandbox.sh
 
       - name: tests/browser.sh (the New sandbox dialog and the Audit log page in a real browser)
         if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'browser.sh'
@@ -295,6 +295,11 @@ jobs:
         if: (inputs.only == '' && matrix.shard == 2) || inputs.only == 'claude-code-container.sh'
         timeout-minutes: 30
         run: bash tests/claude-code-container.sh
+
+      - name: tests/inner-reader.sh (terminals and logs of containers, a sandbox's Docker without end, p9m-inner paused and killed)
+        if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'inner-reader.sh'
+        timeout-minutes: 15
+        run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/inner-reader.sh
 
       # It adds an OIDC provider of its own to the stack (tests/compose/oidc-provider.yml, .env), and puts .env back at the end
       - name: tests/login.sh (every way in, signing out, the login service stopped and started again)

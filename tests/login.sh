@@ -7,7 +7,8 @@
 #   - signing out: a copy of the cookie is refused, another browser's is not; "Sign everyone out" ends all of them, and no
 #     token;
 #   - with p9m-login stopped the API and the sign-in page are a 503, while a running app answers, a sleeping one wakes and
-#     an idle one falls asleep; started again, the same token and session work without a restart of the web or the executor.
+#     an idle one falls asleep, a new app opens (the round over the apps goes on), and a project link is a 503; started
+#     again, the same token and session work without a restart of the web or the executor.
 # It sets the OIDC settings in .env, and puts .env back at the end.
 #
 # Run it from the root of the checkout the stack runs from (its .env names the compose files, COMPOSE_FILE).
@@ -266,6 +267,12 @@ user_c=$(user_in "$USER_MAIL") || exit 1
 signed_in "$UI_HOST" "$admin_c" && signed_in "$USER_HOST" "$user_c" || fail "no new session after everyone was signed out"
 code=$(with "$P9M_TOKEN" POST "/sandboxes/p9m-$SLEEPS/stop"); expect 200 "$code" "putting $SLEEPS to sleep"
 wait_state "$SLEEPS" exited 60 || fail "$SLEEPS does not sleep: $(state "$SLEEPS")"
+# Two project links, of which one is used while the login service is away
+link_of() { approve "{\"sandbox\":\"$RUNS\"}" "$user_c"; link=$(jq -r .url "$work/body"); [[ "$link" == "http://$USER_HOST/project-dir/"* ]] || fail "no project link from the device sign-in"; }
+link_of; link_away=$link
+link_of; link_kept=$link
+late() { curl -s -m 10 -H "Host: $RUNS-late-port5679.$HOST_DOMAIN" "$TRAEFIK_URL/" 2>/dev/null | head -c 5 || true; }
+[ "$(late)" != hello ] || fail "an app answers that is not there yet: its opening would show nothing"
 before=$(steady)
 docker compose stop p9m-login >/dev/null 2>&1 || fail "docker compose stop p9m-login"
 code=$(with "$P9M_TOKEN" GET /sandboxes); expect 503 "$code" "the API with ADMIN_TOKEN and no p9m-login"
@@ -276,6 +283,13 @@ code=$(browser "$UI_HOST" "" GET /login); expect 503 "$code" "the sign-in page w
 pass "without p9m-login the API and the sign-in page are a 503, for a right credential and a wrong one"
 wait_app "$RUNS" 10 || fail "the running app does not answer while p9m-login is stopped: '$(app "$RUNS")'"
 pass "a running app answers"
+docker exec "p9m-$RUNS" docker run -d --name late -p 5679:5678 -l p9m.access=public hashicorp/http-echo -text=hello >/dev/null || fail "no new app could be started in $RUNS"
+for _ in $(seq 1 60); do [ "$(late)" = hello ] && break; sleep 1; done
+[ "$(late)" = hello ] || fail "a new app is not opened while p9m-login is stopped: '$(late)'"
+pass "a new app opens: the round over the sandboxes' apps goes on"
+link=$link_away; code=$(get_link); [ "$code" = 503 ] || fail "a project link while p9m-login is stopped: $code $(head -c 300 "$work/link.tar")"
+if grep -aq 'PRIVATE KEY' "$work/link.tar"; then fail "a project link gave keys while p9m-login is stopped"; fi
+pass "a project link is a 503, and gives nothing"
 wait_app "$SLEEPS" 180 || fail "the sleeping app does not wake while p9m-login is stopped: $(state "$SLEEPS")"
 pass "a sleeping app wakes at a visit"
 wait_state "$SLEEPS" exited 300 || fail "the idle sandbox does not fall asleep while p9m-login is stopped"
@@ -288,6 +302,12 @@ expect 200 "$code" "the same token once p9m-login is back"
 code=$(browser "$UI_HOST" "$admin_c" GET /me); expect 200 "$code" "the same session once p9m-login is back"
 signed_in "$USER_HOST" "$user_c" || fail "the user's session is over once p9m-login is back"
 signed_out "$UI_HOST" "$admin_b" "a session that ended before p9m-login's restart"
+# A link is good for 5 minutes, and what stands behind it is the login service's memory: a new one after its restart
+link=$link_kept; code=$(get_link); [ "$code" = 410 ] || fail "a project link of before p9m-login's restart: $code"
+link_of; code=$(get_link); [ "$code" = 200 ] || fail "a new project link once p9m-login is back: $code $(head -c 300 "$work/link.tar")"
+tar -xOf "$work/link.tar" .p9m/docker/key.pem | grep -q 'PRIVATE KEY' || fail "the project link has no Docker key"
+project=$(tar -xOf "$work/link.tar" .p9m/p9m.env | sed -n 's/^P9M_TOKEN=//p' | tr -d '"\r'); tokens+=("$project")
+pass "a project link works again once p9m-login is back"
 # The executor takes a proof made with the new key
 code=$(with "$personal" POST "/sandboxes/p9m-$SLEEPS/start"); expect 200 "$code" "waking a sandbox with the token once p9m-login is back"
 pass "p9m-login is back: the same token and sessions work, with the same web and executor"
