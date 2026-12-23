@@ -344,6 +344,28 @@ if $docker_ok; then
   else ok "$free_gb GB free for Docker ($root)"; fi
 fi
 
+# The version the data in this folder is from, as services/versionStep.ts: data/executor/version.json, which 0.26 and
+# later write; without it 0.25 is told by two folders it makes. Said only where the files can be read (as root)
+if [ -e data/registry-auth.crt ] || [ -e data/registry-notify.secret ]; then
+  # This script's own release, from its install link (scripts/check-release-version.sh keeps it right)
+  this=https://github.com/csakaszamok/p9m/releases/download/v0.25.0/; this=${this%/}; this=${this##*/v}
+  from='' first='' rule='an upgrade goes one minor version at a time (https://csakaszamok.github.io/p9m/latest/upgrading/)'
+  if [ -r data/executor/version.json ]; then from=$(sed -n 's/.*"version":"\([0-9]*\.[0-9]*\)[."+-].*/\1/p' data/executor/version.json)
+  elif [ -e data/executor/version.json ]; then :
+  elif [ -e data/executor/copies ] && [ -e data/executor/exports ]; then from=0.25
+  elif [ -x data/executor ] || [ ! -e data/executor ]; then from=old first=0.25; fi
+  if [[ "$from" =~ ^[0-9]+\.[0-9]+$ ]]; then
+    IFS=. read -r f_major f_minor <<< "$from"; IFS=. read -r t_major t_minor _ <<< "$this"
+    if [ "$f_major" = "$t_major" ]; then [ $((t_minor - f_minor)) -le 1 ] || first=$f_major.$((f_minor + 1))
+    elif [ "$f_major" -lt "$t_major" ]; then [ "$t_major.$t_minor" = "$((f_major + 1)).0" ] || first=$((f_major + 1)).0; fi
+  fi
+  if [ -n "$first" ]; then
+    section "Upgrade"
+    [ "$from" = old ] && from='a Purgatorium before 0.25.0' || from="Purgatorium $from"
+    fail "data/ is from $from: $this does not start with it, $rule" "install the newest $first first (https://github.com/csakaszamok/p9m/releases?q=$first), let it start, then go on to the next"
+  fi
+fi
+
 section "Egress firewall"
 egress_net="$(env_get EGRESS_NET)"; egress_net=${egress_net:-10.214}
 egress_range="$egress_net.0.0/16"

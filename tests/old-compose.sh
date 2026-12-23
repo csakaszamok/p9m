@@ -5,6 +5,8 @@
 #   - nothing in data/ changes, and a running sandbox is not touched;
 #   - its app does not answer meanwhile: Traefik has who may open it from the web, and does not open it without;
 #   - check-host.sh names the file as insecure;
+#   - data of a version more than one minor older is refused by this release's own files the same way: by its record, and
+#     without one (from before 0.25.0), with nothing changed;
 #   - with this checkout's compose files again all is back: the sandbox, its app, the access tokens.
 # The stack is put back with this checkout's compose files at the end, also when a check fails.
 #
@@ -68,8 +70,14 @@ wait_app() { local t; t=$(date +%s); until [ "$(app)" = hello ]; do [ $(( $(date
 # All of data/: names, kinds, owners, modes, and what is in the files
 data_sum() { sudo sh -c 'cd data && { find . -printf "%p %y %U:%G %m %l\n" | LC_ALL=C sort; find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum; }'; }
 
+# The record and the folder that the last part takes away
+data_back() {
+  [ ! -e "$work/version.json" ] || sudo cp -p "$work/version.json" data/executor/version.json
+  ! sudo test -e data/executor/.copies-aside || sudo mv data/executor/.copies-aside data/executor/copies
+}
 put_back() {
   set +e
+  data_back
   info "putting the stack back with this checkout's compose files"
   docker compose up -d --wait --remove-orphans >/dev/null 2>&1 || docker compose up -d --wait --remove-orphans
   rm -f "$OLD"
@@ -134,6 +142,33 @@ pass "the sandbox runs on, its containers untouched; its app does not answer"
 out=$(sudo -E bash check-host.sh 2>&1 || true)
 grep -q 'docker-compose.yml without p9m-login: .*does not start with it' <<<"$out" \
   && pass "check-host.sh names it as insecure" || { tail -40 <<<"$out"; fail "check-host.sh does not name the compose file without p9m-login"; }
+
+# ── Data of a version too old ────────────────────────────────────────────────
+# Its record, as the executor writes it, and what 0.25 makes at each start and 0.24 did not
+REC=data/executor/version.json
+sudo test -s "$REC" || fail "the start before this test recorded no version in $REC"
+sudo cp -p "$REC" "$work/version.json"
+refused_data() { # refused_data <what> <what the log names>
+  local since is log
+  data_sum > "$work/data-before"
+  since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  if docker compose up -d --remove-orphans > "$work/up" 2>&1; then cat "$work/up"; fail "docker compose up -d goes through with $1"; fi
+  for _ in $(seq 1 30); do is=$(docker inspect --format '{{.State.Status}}' "$(docker compose ps -aq p9m-executor-data)" 2>/dev/null || true); [ "$is" = running ] || break; sleep 1; done
+  log=$(docker compose logs --no-color --no-log-prefix --since "$since" p9m-login-data p9m-executor-data 2>/dev/null)
+  grep -q "^FATAL: data/ is from .*$2.*can simply be started again" <<<"$log" || { cat "$work/up"; docker compose ps -a; fail "$1: the log does not say what to do: $(tail -5 <<<"$log")"; }
+  for s in p9m p9m-executor p9m-login; do [ -z "$(docker compose ps -q --status running "$s")" ] || fail "$s runs with $1"; done
+  data_sum > "$work/data-after"
+  cmp -s "$work/data-before" "$work/data-after" || fail "data/ changed although $1 was refused: $(diff "$work/data-before" "$work/data-after" | head -20)"
+  [ "$(containers)" = "$before" ] || fail "the running sandbox's containers changed with $1"
+  out=$(sudo -E bash check-host.sh 2>&1 || true)
+  grep -q "data/ is from .*does not start with it" <<<"$out" || { tail -40 <<<"$out"; fail "check-host.sh does not name $1"; }
+  pass "$1 is refused: the log and check-host.sh say so, nothing in data/ and no sandbox changed"
+}
+echo '{"version":"0.1.0"}' | sudo tee "$REC" >/dev/null
+refused_data "data recorded as 0.1.0's" 'Purgatorium 0\.1\.0,.*newest 0\.2 '
+sudo sh -c "rm '$REC' && mv data/executor/copies data/executor/.copies-aside"
+refused_data "data from before 0.25.0" 'before 0\.25\.0,.*newest 0\.25 '
+data_back
 
 put_back
 set -e

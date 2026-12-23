@@ -4,7 +4,7 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
-Upgrading from 0.25: read [Upgrading](docs/upgrading.md#to-0260-the-login-service) first. **You need this release's `docker-compose.yml`, and a `WEB_USER=0:0` line must go from `.env`; with either left as it was nothing starts.** Look at `SANDBOX_QUOTA_MAX` in `.env` too, which counts from now on. Going back to 0.25 needs a command, or no access token and no SSH key works there. From 0.24 or older go to 0.25.0 first.
+Upgrading from 0.25: read [Upgrading](docs/upgrading.md#to-0260-the-login-service) first. **You need this release's `docker-compose.yml`, and a `WEB_USER=0:0` line must go from `.env`; with either left as it was nothing starts.** Look at `SANDBOX_QUOTA_MAX` in `.env` too, which counts from now on. Going back to 0.25 needs a command, or no access token and no SSH key works there. From 0.24 or older go to the newest 0.25 first: 0.26 does not start on older data.
 
 ### Security
 
@@ -33,6 +33,7 @@ Upgrading from 0.25: read [Upgrading](docs/upgrading.md#to-0260-the-login-servic
 ### Changed
 
 - **A `docker-compose.yml` from before this release (without `p9m-login`) is refused.** `docker compose up -d` fails and changes nothing in `data/`; until the new file is there running sandboxes run on, but their apps do not answer.
+- **An upgrade goes one minor version at a time, and anything older is refused.** `p9m-executor` records the version that ran last in `data/executor/version.json`. At the next start, before anything is moved, data that is more than one minor version older stops `docker compose up -d`: the log names the version to install first, nothing in `data/` is changed, and the old version can simply be started again. 0.26 itself refuses data from before 0.25. `restore-backups.mjs` holds a backup to the same rule, and `check-host.sh`, run as root, says it before the upgrade ([Upgrading](docs/upgrading.md)).
 - **The lists of access tokens and SSH keys move from `data/` to `data/login`**, at the first start. The originals stay beside them as `.moved`: delete them once you are sure. If `data/` is on a file system where root cannot give files away (NFS with `root_squash`), the start stops before anything is moved.
 - **Wrong sign-in settings no longer stop everything.** With example secrets behind an `https://` address, or OIDC open to anyone, only `p9m-login` does not start: signing in and the API answer `503`, and the sandboxes go on.
 - **An OIDC provider in a container of the same host has to be on the new network `login-net`**, and what an override file gave `p9m` for signing in (`extra_hosts`, a CA certificate, `OIDC_*`) belongs to `p9m-login` now ([Upgrading](docs/upgrading.md#to-0260-the-login-service)).

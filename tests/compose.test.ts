@@ -101,6 +101,8 @@ describe('docker-compose.yml', () => {
     expect(traefik.command).toContain('--experimental.localPlugins.sablier.moduleName=github.com/sablierapp/sablier-traefik-plugin')
     expect(traefik.command.some(c => c.startsWith('--experimental.plugins.'))).toBe(false)
     expect(traefik.volumes).toContain('sablier_plugin:/plugins-local/src/github.com/sablierapp/sablier-traefik-plugin:ro')
+    // Not beside a start that is refused (data from too old a version)
+    expect((compose.services['p9m-init'] as unknown as { depends_on: unknown }).depends_on).toEqual({ 'p9m-executor-data': { condition: 'service_completed_successfully' } })
     expect((compose.services['p9m-init'] as unknown as { volumes: string[] }).volumes).toContain('sablier_plugin:/out/sablier-plugin')
   })
   // Its API (every router: every user's sandboxes and apps) was open to the sandboxes on traefik-net

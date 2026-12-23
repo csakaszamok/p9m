@@ -463,6 +463,10 @@ services:
       - ./dynamic:/out/dynamic
     network_mode: none
     restart: "no"
+    # A start that p9m-executor-data refuses (data from too old a version) changes nothing here either
+    depends_on:
+      p9m-executor-data:
+        condition: service_completed_successfully
 
   registry:
     image: ghcr.io/csakaszamok/registry:2.8.3

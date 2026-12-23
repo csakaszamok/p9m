@@ -1,5 +1,7 @@
 # Upgrading
 
+**One minor version at a time.** From 0.25.x to 0.26.y, then to 0.27.z; within 0.26 to any other 0.26.y; to 1.0 from any 0.x, but not past 1.0. Take the newest patch of each version on the way ([releases](https://github.com/csakaszamok/p9m/releases)), read its section below, and let it start before you go on: `sudo cat data/executor/version.json` names the version once its start is through. From 0.26 on Purgatorium refuses data that is older than that before it changes anything: `docker compose logs | grep FATAL` says which version to install first, and the version you had can simply be started again.
+
 To this version, in the install directory (for another, change `v0.25.0`; the newest is on the [releases page](https://github.com/csakaszamok/p9m/releases)):
 
 ```bash
@@ -13,7 +15,7 @@ If `.env` sets `P9M_VERSION`, change or remove it. Each release's notes are in t
 
 Who is signed in is decided by a new service, `p9m-login`. It alone holds the admin's token and password, the sign-in secrets and the lists of access tokens and SSH keys; the web service, which faces the internet, has none of them any more and always runs without root ([Security](security.md#the-login-service)). Users notice nothing: their tokens, SSH keys and, with a `SESSION_SECRET` in `.env`, their sign-ins go on.
 
-**0.26 is reached from 0.25.x only.** Upgrades go one minor version at a time: from 0.24 or older go to 0.25.0 first, by [its own section](#to-0250-the-web-service-with-fewer-rights), let it start, then come back here.
+**0.26 is reached from 0.25.x only.** From 0.24 go to the newest 0.25.x first, by [its own section](#to-0250-the-web-service-with-fewer-rights), let it start, then come back here; from an older one [one minor version at a time](#upgrading). 0.25 and older recorded no version, so 0.26 knows older data by the folders `copies` and `exports` in `data/executor`, which 0.25 makes at each start. A 0.24 where both were made by hand or by the admin scripts is not recognised: do not skip 0.25 there either.
 
 > **Read [Going back to 0.25](#going-back-to-025) before you go back.** Without its command 0.25 starts with no access token and no SSH key, and a token you revoke on 0.25 works again on 0.26.
 
@@ -47,6 +49,7 @@ docker compose logs | grep FATAL
 docker compose logs p9m-login-data
 ```
 
+- **`data/ is from a Purgatorium before 0.25.0`:** put back the `docker-compose.yml` (and `P9M_VERSION`) of the version you had, and go to 0.25 first.
 - **A `WEB_USER=0:0` line, or the old `docker-compose.yml` with the new version:** the first command says so. Do steps 1 and 4.
 - **`Cannot find module` (`ERR_MODULE_NOT_FOUND`):** the new `docker-compose.yml` with an older version in `P9M_VERSION`, such as `0.25`. Do step 1.
 - **A list that cannot be read:** the second command names the file.
@@ -91,6 +94,8 @@ What changes:
 **While 0.25 runs, its web service, which faces the internet, can read and write `data/login`.** What is written there counts again on 0.26, without any command. So stay on 0.25 no longer than you have to, and once you are on 0.26 again look through the Access tokens page for tokens nobody knows, and have users look through their SSH keys.
 
 **Before you go forward again, remove the `WEB_USER` line.** A session somebody signs out on 0.25 is noted nowhere: a copy of its cookie works on 0.26 until it runs out.
+
+**From 0.25 go to 0.26 again before 0.27.** 0.25 records no version, so 0.27 would take the data for 0.26's and not refuse it.
 
 **Forward again, 0.26 goes on with its own lists**, not with what changed on 0.25: a token revoked there works again, one made there does not, and SSH keys likewise. `docker compose logs p9m-login-data` warns of it at each start. To take the lists of 0.25 over:
 

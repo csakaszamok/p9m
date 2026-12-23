@@ -114,7 +114,7 @@ Not in it:
 - The sandbox's SSH host keys: a sandbox made from a backup gets new ones.
 - Host folders the admin mounted into it (Mounts): the page says *Not backed up: the server's folders mounted into it*.
 - What was only in memory.
-- **Purgatorium's own folders**: `data/` (the [audit log](audit-log.md#backups) too), `.env`, `certs/`, `backup/`, `dynamic/`, `opt/archive/` and the registry's images (the `registry_data` volume). Save them by other means, if you need more than the sandboxes after losing the server: the [restore below](#after-losing-the-server) needs only the backups and the settings.
+- **Purgatorium's own folders**: `data/` (the [audit log](audit-log.md#backups) too), `.env`, `certs/`, `backup/`, `dynamic/`, `opt/archive/` and the registry's images (the `registry_data` volume). A saved `data/` that is put back is held to [the rule for upgrades](upgrading.md) too: keep `data/executor` with it. Save them by other means, if you need more than the sandboxes after losing the server: the [restore below](#after-losing-the-server) needs only the backups and the settings.
 
 ### When they run
 
@@ -160,6 +160,8 @@ docker compose exec p9m-executor node /app/scripts/restore-backups.mjs restore -
 ```
 
 restores the newest backup of each one named (by name, name without the prefix, or backup id), or of all of them. Each comes back under its former name and owner, without the owner's permission (it is the same sandbox in its own place), and is left stopped; the owner's sandbox quota is not applied. It refuses a name that exists here. An owner who cannot sign in to this server is refused: add them to `OIDC_ALLOWED_*` first. A name that several sandboxes had (one deleted, then the name used again) needs the backup id from `list`. One whose owner is recorded with `$$` needs `--owner='<address>'` ([why](upgrading.md#to-0260-the-login-service)). The exit code is 0 when all were restored, 1 when any was not, 2 for a wrong command line.
+
+**A backup is restored here only if the version that made it is at most one minor version older** than this server's, as with [an upgrade](upgrading.md). Otherwise the script says which version to install on a new server first: restore there, then upgrade it one minor version at a time. Backups made before 0.26.0 do not say their version: 0.26 restores them, with a note, and later versions take them for 0.25's. Restoring on a sandbox's Backups page is not limited so.
 
 What comes back: the data, the backup id and schedule, the app names it was granted (one that clashes here is listed, not active), the SSH keys it was made with, the passwords its template generated, and its template's stack. What is new: its certificates, SSH host keys, generated SSH key (download it again), tokens and registry password. A project tied to it with `/p9m:init` needs `/p9m:init` again. The owner's own SSH keys come back only with the old server's `data/login/ssh-keys.json` (before 0.26.0 `data/ssh-keys.json`): put it into `data/` as `ssh-keys.json`, then [`take-lists`](upgrading.md#going-back-to-025). Host folders it had mounted are only listed: add them again under Mounts, since this server's folders may differ.
 

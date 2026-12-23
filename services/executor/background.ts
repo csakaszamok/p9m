@@ -17,13 +17,14 @@ import { startRegistryGc } from '../registryGc'
 import { directSocketWarning, ownSocketWarning, projectContainers } from '../socketMounts'
 import { migrateVhostTimeout } from '../uploadTimeoutMigration'
 import { startUsageSampler } from '../usageSampler'
+import { recordVersion } from '../versionStep'
 import { listSandboxDirs } from '../sandboxPaths'
 import { systemCaller } from './index'
 import { notMadeAgainWarnings } from './notMadeAgain'
 import { ownFolders } from './ownFolders'
 import { cleanUnusedBases } from './systemBase'
 
-/** The migrations, in this order: each one's failure is logged, and the next goes on. */
+/** The migrations, in this order: each one's failure is logged, and the next goes on. Then the version is recorded. */
 function migrate(): Promise<unknown> {
   // Sandboxes whose install directory was moved or renamed: point their mounts at the current directory; then those
   // made under another apps domain (APPS_DOMAIN set or changed): their apps under the current one
@@ -39,6 +40,8 @@ function migrate(): Promise<unknown> {
     .then(() => reconcileSleepPrune()).catch(err => console.error('[sleep-prune] reconcile failed:', err))
     .then(() => migrateLogLimits()).catch(err => console.error('[logs] migration failed:', err))
     .then(() => migrateVhostTimeout()).catch(err => console.error('[timeout] migration failed:', err))
+    // Last: until then this start is not through, and the next minor version is not to follow it yet
+    .then(() => recordVersion()).catch(err => console.error('[version] data/executor/version.json could not be written, so the next upgrade may be refused:', err))
 }
 
 /** Says once which runtime new sandboxes get, and why not qemu where it could be. */

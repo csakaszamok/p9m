@@ -65,7 +65,7 @@ describe('a docker-compose.yml from before 0.26.0', () => {
     for (const part of ['0.26.0', 'p9m-login', 'docker-compose.yml', 'docker compose up -d', 'Nothing in data/ was changed']) expect(NO_LOGIN).toContain(part)
   })
 
-  it('the refusal comes before any other module: first import of run.ts, moveData.ts and webDataRun.ts, second of server.ts; it imports nothing but select.ts', () => {
+  it('the refusal comes before any other module: first import of run.ts, moveData.ts and webDataRun.ts, second of server.ts; it imports only what a refusal needs', () => {
     const firsts = (f: string) => parseImports(fs.readFileSync(path.join(ROOT, f), 'utf8')).slice(0, 2)
     const resolved = (f: string, spec: string | null) => path.posix.join(path.posix.dirname(f), spec!) + '.ts'
     for (const [part, { entry, required }] of Object.entries(PARTS)) {
@@ -73,7 +73,9 @@ describe('a docker-compose.yml from before 0.26.0', () => {
       if (part === 'web') expect(imports[0]).toEqual({ spec: './services/executor/required', names: [] })
       const mine = imports[part === 'web' ? 1 : 0]
       expect([resolved(entry, mine.spec), mine.names], part).toEqual([required, []])
-      expect([...new Set(importGraph([required]).map(e => e.to).filter(t => !t?.startsWith('pkg:')))].sort(), part).toEqual(['services/executor/select.ts', 'services/login/select.ts'])
+      // The one-shots also look at which version the data is from
+      const step = ONE_SHOTS.includes(part as Part) ? ['services/atomicWrite.ts', 'services/dataPaths.ts', 'services/version.ts', 'services/versionStep.ts'] : []
+      expect([...new Set(importGraph([required]).map(e => e.to).filter(t => !t?.startsWith('pkg:')))].sort(), part).toEqual([...step, 'services/executor/select.ts', 'services/login/select.ts'].sort())
     }
     // Its constants and the way it says it are the executor's: the one module of that side besides the doors
     expect(DOORS).toContain('services/executor/select.ts')
@@ -121,11 +123,15 @@ describe('the one-shots, refused', () => {
     return `${f} ${s.uid}:${s.gid} ${s.mode.toString(8)} ${s.ino} ${s.mtimeMs} ${s.ctimeMs} ${s.isFile() ? fs.readFileSync(p, 'utf8') : ''}`
   })
 
-  it.each(ONE_SHOTS.flatMap(p => [[p, 'an old compose file', {}], [p, 'WEB_USER=0:0', { P9M_COMPOSE: '0.26', WEB_USER: '0:0' }]] as const))(
-    '%s, %s: names, contents, modes and owners in data/ are as before', async (part, _, env) => {
+  const NOW = { P9M_COMPOSE: '0.26', WEB_USER: '' }
+  it.each(ONE_SHOTS.flatMap(p => [[p, 'an old compose file', {}, null], [p, 'WEB_USER=0:0', { ...NOW, WEB_USER: '0:0' }, null], [p, 'data from before 0.25', NOW, null], [p, 'data of a version too old', NOW, '0.1.0']] as const))(
+    '%s, %s: names, contents, modes and owners in data/ are as before', async (part, _, env, recorded) => {
       const data = path.join(top, 'data')
       fs.mkdirSync(path.join(data, 'executor'), { recursive: true }); fs.mkdirSync(path.join(data, 'egress'))
       for (const f of ['access-tokens.json', 'ssh-keys.json', 'backup-repositories.json', 'disk-usage.json']) fs.writeFileSync(path.join(data, f), '[]', { mode: 0o600 })
+      fs.writeFileSync(path.join(data, 'registry-auth.crt'), 'x')
+      if (recorded) fs.writeFileSync(path.join(data, 'executor', 'version.json'), JSON.stringify({ version: recorded }))
+      vi.stubEnv('P9M_PACKAGE_JSON', path.join(ROOT, 'package.json'))
       vi.stubEnv('LOGIN_DATA_DIR', path.join(data, 'login')); vi.stubEnv('EXECUTOR_DATA_DIR', path.join(data, 'executor')); vi.stubEnv('LEGACY_DATA_DIR', data)
       // Its folders are fixed paths: whether it would do anything at all
       const give = vi.fn(), copy = vi.fn()
@@ -133,6 +139,7 @@ describe('the one-shots, refused', () => {
       const before = state()
       const r = await load(PARTS[part].entry, env)
       expect([r.code, r.held]).toEqual([1, []])
+      expect(r.said).toMatch(/^FATAL: [^\n]+$/)
       expect(state()).toEqual(before)
       expect([give.mock.calls, copy.mock.calls]).toEqual([[], []])
     })

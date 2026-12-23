@@ -43,6 +43,35 @@ describe('check-host.sh: a docker-compose.yml from an older release', () => {
   it('no Purgatorium here: not a word', () => { expect(ofServices({})).toBe('') })
 })
 
+/** What it says of the data in a folder with these files; `release`: its own version */
+function ofData(release: string, files: Record<string, string | null>): string {
+  const part = /^# The version the data in[^]*?(?=^section )/m.exec(script)![0].replace(/releases\/download\/v[^/]+\//, `releases/download/v${release}/`)
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'check-host-'))
+  for (const [f, text] of Object.entries(files)) {
+    if (text === null) { fs.mkdirSync(path.join(dir, f), { recursive: true }); continue }
+    fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), text)
+  }
+  try { return execFileSync('bash', ['-c', `set -uo pipefail\nfail() { echo "FAIL $1 $2"; }\nok() { echo "ok $1"; }\nsection() { :; }\n${part}`], { cwd: dir, encoding: 'utf8' }) } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+}
+
+describe('check-host.sh: one minor version at a time, as services/versionStep.ts', () => {
+  const ran = { 'data/registry-auth.crt': 'x' }
+  const from25 = { ...ran, 'data/executor/copies': null, 'data/executor/exports': null }
+  const record = (version: string) => ({ ...from25, 'data/executor/version.json': JSON.stringify({ version }) })
+  it('a new install, or a folder without data: not a word', () => {
+    expect([ofData('0.26.0', {}), ofData('0.26.0', { 'data/executor': null })]).toEqual(['', ''])
+  })
+  it('data from before 0.25: refused, naming 0.25', () => {
+    for (const files of [ran, { ...ran, 'data/executor/copies': null }]) expect(ofData('0.26.0', files)).toMatch(/^FAIL data\/ is from a Purgatorium before 0\.25\.0.*newest 0\.25 .*releases\?q=0\.25/)
+  })
+  it.each([['0.26.0', from25, ''], ['0.27.0', from25, '0.26'], ['0.27.0', record('0.26.1'), ''], ['0.28.0', record('0.26.1'), '0.27'], ['0.26.0', record('0.28.0'), ''], ['1.0.0', record('0.30.0'), ''], ['1.1.0', record('0.30.0'), '1.0'], ['0.28.0', record('dev'), '']] as const)(
+    "%s's, data %j: names %j", (release, files, first) => {
+      const out = ofData(release, files as Record<string, string | null>)
+      if (first) expect(out).toContain(`newest ${first} `)
+      else expect(out).not.toContain('FAIL')
+    })
+})
+
 describe('check-host.sh: WEB_USER as docker compose reads it', () => {
   it.each(['', 'WEB_USER=', 'WEB_USER=10001:10001', 'WEB_USER=10001:10001 # the web', 'WEB_USER="10001:10001" # the web', "WEB_USER='10001:10001'", 'WEB_USER=  10001:10001  ', 'WEB_USER=10001:10001\r', 'WEB_USER=""'])('%j: nothing to say', line => {
     expect(said(line)).toBe('')
