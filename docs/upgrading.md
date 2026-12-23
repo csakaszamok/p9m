@@ -208,9 +208,9 @@ A file you added to `runtimes/`. **The files of a sandbox are no longer mounted 
 Only in a [runtime of your own](#a-runtime-of-your-own). Do this while 0.25 runs, for each sandbox made from that file (here `p9m-shop`, and the volume's new name `tools`):
 
 1. Copy the sandbox: `docker compose exec p9m-executor node /app/scripts/clone-sandbox.mjs pack p9m-shop`. It says the copy's name.
-2. Once all of them are copied, rename the volume in your runtime file, where it is mounted and under `volumes:`, then `docker compose restart docker-filter p9m p9m-executor`.
-3. In `data/executor/copies/<copy>/manifest.json` change `"suffix": "system"` to `"suffix": "tools"`. Leave the name of its `file`.
-4. `docker compose exec p9m-executor node /app/scripts/clone-sandbox.mjs unpack <copy> shop2` makes a new sandbox with all the data. Look whether everything is there, then delete the old one and the copy.
+2. Once all of them are copied, rename the volume in your runtime file, where it is mounted and under `volumes:`, then `docker compose restart docker-filter p9m p9m-executor`. Running sandboxes may fall asleep with that; a visit wakes them.
+3. As root, in `data/executor/copies/<copy>/manifest.json` change `"suffix": "system"` to `"suffix": "tools"`. Leave the name of its `file`.
+4. `docker compose exec p9m-executor node /app/scripts/clone-sandbox.mjs unpack <copy> shop2` makes a new sandbox with all the data, at addresses of its new name, and leaves it stopped. Check its apps' settings, start it, look whether everything is there, then delete the old one and the copy.
 
 [Copy a sandbox](copy-sandbox.md) says what does not come along, and when its owner has to agree.
 
