@@ -2,6 +2,8 @@
 // data/ (read-only at LEGACY_DATA_DIR) into data/executor. The executor itself never mounts data/: it is the web's.
 // First: with an old docker-compose.yml it stops here, before a file is touched
 import '../login/requiredOnce'
+// Then: with data of too old a version too
+import './requiredVersion'
 import { moveExecutorData } from './data'
 
 try {

@@ -65,7 +65,7 @@ describe('a docker-compose.yml from before 0.26.0', () => {
     for (const part of ['0.26.0', 'p9m-login', 'docker-compose.yml', 'docker compose up -d', 'Nothing in data/ was changed']) expect(NO_LOGIN).toContain(part)
   })
 
-  it('the refusal comes before any other module: first import of run.ts, moveData.ts and webDataRun.ts, second of server.ts; it imports only what a refusal needs', () => {
+  it('the refusal comes before any other module: first import of run.ts, moveData.ts and webDataRun.ts, second of server.ts; it imports nothing but select.ts', () => {
     const firsts = (f: string) => parseImports(fs.readFileSync(path.join(ROOT, f), 'utf8')).slice(0, 2)
     const resolved = (f: string, spec: string | null) => path.posix.join(path.posix.dirname(f), spec!) + '.ts'
     for (const [part, { entry, required }] of Object.entries(PARTS)) {
@@ -73,12 +73,19 @@ describe('a docker-compose.yml from before 0.26.0', () => {
       if (part === 'web') expect(imports[0]).toEqual({ spec: './services/executor/required', names: [] })
       const mine = imports[part === 'web' ? 1 : 0]
       expect([resolved(entry, mine.spec), mine.names], part).toEqual([required, []])
-      // The one-shots also look at which version the data is from
-      const step = ONE_SHOTS.includes(part as Part) ? ['services/atomicWrite.ts', 'services/dataPaths.ts', 'services/version.ts', 'services/versionStep.ts'] : []
-      expect([...new Set(importGraph([required]).map(e => e.to).filter(t => !t?.startsWith('pkg:')))].sort(), part).toEqual([...step, 'services/executor/select.ts', 'services/login/select.ts'].sort())
+      expect([...new Set(importGraph([required]).map(e => e.to).filter(t => !t?.startsWith('pkg:')))].sort(), part).toEqual(['services/executor/select.ts', 'services/login/select.ts'])
     }
     // Its constants and the way it says it are the executor's: the one module of that side besides the doors
     expect(DOORS).toContain('services/executor/select.ts')
+  })
+
+  it('p9m-executor-data, which alone has data/executor wherever it is, then looks at which version the data is from; the others wait for it', () => {
+    expect(parseImports(fs.readFileSync(path.join(ROOT, 'services/executor/moveData.ts'), 'utf8'))[1]).toEqual({ spec: './requiredVersion', names: [] })
+    const waits = (s: string) => (compose.services[s] as { depends_on?: Record<string, unknown> }).depends_on
+    const done = { condition: 'service_completed_successfully' }
+    expect(waits('p9m-executor-data')).toBeUndefined()
+    expect(waits('p9m-login-data')).toEqual({ 'p9m-executor-data': done })
+    expect(waits('p9m-web-data')).toEqual({ 'p9m-login-data': done })
   })
 
   it("no module of the web's import graph is the login core", { timeout: 60_000 }, () => {
@@ -124,7 +131,11 @@ describe('the one-shots, refused', () => {
   })
 
   const NOW = { P9M_COMPOSE: '0.26', WEB_USER: '' }
-  it.each(ONE_SHOTS.flatMap(p => [[p, 'an old compose file', {}, null], [p, 'WEB_USER=0:0', { ...NOW, WEB_USER: '0:0' }, null], [p, 'data from before 0.25', NOW, null], [p, 'data of a version too old', NOW, '0.1.0']] as const))(
+  const CASES: [Part, string, Record<string, string>, string | null][] = [
+    ...ONE_SHOTS.flatMap((p): typeof CASES => [[p, 'an old compose file', {}, null], [p, 'WEB_USER=0:0', { ...NOW, WEB_USER: '0:0' }, null]]),
+    ['p9m-executor-data', 'data from before 0.25', NOW, null], ['p9m-executor-data', 'data of a version too old', NOW, '0.1.0'],
+  ]
+  it.each(CASES)(
     '%s, %s: names, contents, modes and owners in data/ are as before', async (part, _, env, recorded) => {
       const data = path.join(top, 'data')
       fs.mkdirSync(path.join(data, 'executor'), { recursive: true }); fs.mkdirSync(path.join(data, 'egress'))

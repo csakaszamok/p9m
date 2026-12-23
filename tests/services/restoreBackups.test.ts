@@ -204,35 +204,22 @@ describe('restore', () => {
     expect(r.notes.join('\n')).toMatch(/off/)
   })
 
-  describe('one minor version at a time, for a backup too', () => {
+  describe('a backup made by another version is restored, whatever its age, and the admin is told', () => {
     const file = path.join(root, 'package.json')
     const runs = (version: string) => { fs.writeFileSync(file, JSON.stringify({ version })); vi.stubEnv('P9M_PACKAGE_JSON', file); _resetVersion() }
     afterEach(() => { vi.stubEnv('P9M_PACKAGE_JSON', undefined); _resetVersion() })
-
-    it('one made by a version more than a minor older is refused before anything is made, naming the version to restore it with', async () => {
-      runs('0.29.0')
-      backedUp(1, { manifest: { p9m_version: '0.26.3' } })
-      const [r] = await restore(['p9m-shop'])
-      expect(r.ok).toBe(false)
-      expect(r.message).toMatch(/is from Purgatorium 0\.26\.3,.*0\.29\.0.*newest 0\.27, then upgrade/)
-      expect(d.create).not.toHaveBeenCalled()
-    })
-    it.each([undefined, 'dev', 5])('one that names no version (%j) counts as from 0.25: 0.26 takes it and says what it cannot know, 0.27 refuses it', async p9m_version => {
+    it.each([
+      ['0.29.0', '0.26.3', /from Purgatorium 0\.26\.3, more than one minor version older.*0\.29\.0.*newest 0\.27/],
+      ['0.26.0', undefined, /does not say which version.*0\.25 or older/], ['0.29.0', 'dev', /does not say which version.*0\.25 or older/], ['0.29.0', 5, /does not say which version/],
+      ['0.27.0', '0.30.0', /from a newer Purgatorium, 0\.30\.0/],
+      ['0.27.0', '0.26.9', null], ['0.27.1', '0.27.4', null],
+    ] as const)('%s restores one of %j', async (now, p9m_version, note) => {
+      runs(now)
       backedUp(1, { manifest: { p9m_version } })
-      runs('0.27.0')
-      expect((await restore(['p9m-shop']))[0]).toMatchObject({ ok: false, message: expect.stringMatching(/0\.25 or older.*newest 0\.26, then upgrade/) })
-      runs('0.26.0')
       const [r] = await restore(['p9m-shop'])
       expect(r.ok).toBe(true)
-      expect(r.notes.join('\n')).toMatch(/does not say which version.*0\.25/)
-    })
-    it('one of the version before, or of a newer one, is restored without a word about it', async () => {
-      runs('0.27.0')
-      backedUp(1, { manifest: { p9m_version: '0.26.9' } })
-      backedUp(2, { backupId: ID2, name: 'p9m-blog', manifest: { p9m_version: '0.30.0' } })
-      const all = await restoreAll()
-      expect(all.map(r => r.ok)).toEqual([true, true])
-      expect(all.flatMap(r => r.notes).join('\n')).not.toMatch(/version/)
+      if (note) expect(r.notes.join('\n')).toMatch(note)
+      else expect(r.notes.join('\n')).not.toMatch(/version|Purgatorium/)
     })
   })
 

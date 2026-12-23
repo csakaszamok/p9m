@@ -2,6 +2,8 @@
 
 **One minor version at a time.** From 0.25.x to 0.26.y, then to 0.27.z; within 0.26 to any other 0.26.y; to 1.0 from any 0.x, but not past 1.0. Take the newest patch of each version on the way ([releases](https://github.com/csakaszamok/p9m/releases)), read its section below, and let it start before you go on: `sudo cat data/executor/version.json` names the version once its start is through. From 0.26 on Purgatorium refuses data that is older than that before it changes anything: `docker compose logs | grep FATAL` says which version to install first, and the version you had can simply be started again.
 
+**Save a copy of `docker-compose.yml` first** (`cp docker-compose.yml docker-compose.yml.before`): the download overwrites it, and the version you had needs its own.
+
 To this version, in the install directory (for another, change `v0.25.0`; the newest is on the [releases page](https://github.com/csakaszamok/p9m/releases)):
 
 ```bash
@@ -15,7 +17,7 @@ If `.env` sets `P9M_VERSION`, change or remove it. Each release's notes are in t
 
 Who is signed in is decided by a new service, `p9m-login`. It alone holds the admin's token and password, the sign-in secrets and the lists of access tokens and SSH keys; the web service, which faces the internet, has none of them any more and always runs without root ([Security](security.md#the-login-service)). Users notice nothing: their tokens, SSH keys and, with a `SESSION_SECRET` in `.env`, their sign-ins go on.
 
-**0.26 is reached from 0.25.x only.** From 0.24 go to the newest 0.25.x first, by [its own section](#to-0250-the-web-service-with-fewer-rights), let it start, then come back here; from an older one [one minor version at a time](#upgrading). 0.25 and older recorded no version, so 0.26 knows older data by the folders `copies` and `exports` in `data/executor`, which 0.25 makes at each start. A 0.24 where both were made by hand or by the admin scripts is not recognised: do not skip 0.25 there either.
+**0.26 is reached from 0.25.x only.** From 0.24 go to the newest 0.25.x first, by [its own section](#to-0250-the-web-service-with-fewer-rights), let it start, then come back here; from an older one [one minor version at a time](#upgrading). 0.25 and older recorded no version, so 0.26 knows them by what 0.25 leaves in `data/executor` at each start: the folders `copies` and `exports`, or the folder's own mode and group. A 0.24 where both folders were made by hand or by the admin scripts is not recognised: do not skip 0.25 there either.
 
 > **Read [Going back to 0.25](#going-back-to-025) before you go back.** Without its command 0.25 starts with no access token and no SSH key, and a token you revoke on 0.25 works again on 0.26.
 
@@ -36,7 +38,7 @@ Who is signed in is decided by a new service, `p9m-login`. It alone holds the ad
 
     ```bash
     curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.25.0/check-host.sh
-    bash check-host.sh
+    sudo bash check-host.sh   # without root it cannot see which version the data is from
     ```
 
 4. **Replace `docker-compose.yml`** with this release's (the download at the top of this page), then `docker compose pull && docker compose up -d`.
@@ -49,7 +51,14 @@ docker compose logs | grep FATAL
 docker compose logs p9m-login-data
 ```
 
-- **`data/ is from a Purgatorium before 0.25.0`:** put back the `docker-compose.yml` (and `P9M_VERSION`) of the version you had, and go to 0.25 first.
+- **`data/ is from a Purgatorium before 0.25.0`:** put back the `docker-compose.yml` of the version you had (and `P9M_VERSION`, if `.env` set it), and go up to 0.25 first. If you kept no copy, `docker image ls ghcr.io/csakaszamok/p9m` lists the versions that were here; with yours in place of `<version>` (three numbers, such as `0.24.2`):
+
+    ```bash
+    curl -fsSL -o docker-compose.yml https://raw.githubusercontent.com/csakaszamok/p9m/v<version>/docker-compose.yml
+    docker compose up -d --remove-orphans
+    ```
+
+    If 0.25 did run here, an empty folder got lost, for example when `data/` was moved: `sudo mkdir -p data/executor/copies data/executor/exports`, then `docker compose up -d`.
 - **A `WEB_USER=0:0` line, or the old `docker-compose.yml` with the new version:** the first command says so. Do steps 1 and 4.
 - **`Cannot find module` (`ERR_MODULE_NOT_FOUND`):** the new `docker-compose.yml` with an older version in `P9M_VERSION`, such as `0.25`. Do step 1.
 - **A list that cannot be read:** the second command names the file.

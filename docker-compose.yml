@@ -223,6 +223,10 @@ services:
       # Only to refuse one that is still in .env
       WEB_USER: ${WEB_USER:-}
     network_mode: none
+    # It says whether this version may start on the data here (services/executor/requiredVersion.ts): nothing moves before
+    depends_on:
+      p9m-executor-data:
+        condition: service_completed_successfully
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]

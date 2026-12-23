@@ -37,5 +37,7 @@ describe('startExecutorBackground', () => {
     await vi.waitFor(() => expect(order).toContain('backup scheduler'))
     expect(order.slice(4)).toEqual(['paths', 'apps-domain', 'mounts', 'network', 'egress', 'image', 'sleep-prune', 'logs', 'timeout', 'version', 'recover ends', 'backup scheduler'])
     expect(console.error).toHaveBeenCalledWith('[network] migration failed:', expect.any(Error))
+    // It counts as run all the same, and that is said
+    expect(console.error).toHaveBeenLastCalledWith(expect.stringMatching(/^\[version\] WARNING: .*network.*next minor version/))
   })
 })

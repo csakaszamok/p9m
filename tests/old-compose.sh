@@ -6,7 +6,7 @@
 #   - its app does not answer meanwhile: Traefik has who may open it from the web, and does not open it without;
 #   - check-host.sh names the file as insecure;
 #   - data of a version more than one minor older is refused by this release's own files the same way: by its record, and
-#     without one (from before 0.25.0), with nothing changed;
+#     without one (from before 0.25.0), with nothing changed; with data/executor as a link to elsewhere it is not;
 #   - with this checkout's compose files again all is back: the sandbox, its app, the access tokens.
 # The stack is put back with this checkout's compose files at the end, also when a check fails.
 #
@@ -73,7 +73,8 @@ data_sum() { sudo sh -c 'cd data && { find . -printf "%p %y %U:%G %m %l\n" | LC_
 # The record and the folder that the last part takes away
 data_back() {
   [ ! -e "$work/version.json" ] || sudo cp -p "$work/version.json" data/executor/version.json
-  ! sudo test -e data/executor/.copies-aside || sudo mv data/executor/.copies-aside data/executor/copies
+  ! sudo test -e data/executor/.copies-aside || { sudo mv data/executor/.copies-aside data/executor/copies; sudo chmod 750 data/executor; }
+  ! sudo test -L data/executor || { sudo rm data/executor; sudo mv .executor-elsewhere data/executor; }
 }
 put_back() {
   set +e
@@ -154,7 +155,7 @@ refused_data() { # refused_data <what> <what the log names>
   since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   if docker compose up -d --remove-orphans > "$work/up" 2>&1; then cat "$work/up"; fail "docker compose up -d goes through with $1"; fi
   for _ in $(seq 1 30); do is=$(docker inspect --format '{{.State.Status}}' "$(docker compose ps -aq p9m-executor-data)" 2>/dev/null || true); [ "$is" = running ] || break; sleep 1; done
-  log=$(docker compose logs --no-color --no-log-prefix --since "$since" p9m-login-data p9m-executor-data 2>/dev/null)
+  log=$(docker compose logs --no-color --no-log-prefix --since "$since" p9m-executor-data 2>/dev/null)
   grep -q "^FATAL: data/ is from .*$2.*can simply be started again" <<<"$log" || { cat "$work/up"; docker compose ps -a; fail "$1: the log does not say what to do: $(tail -5 <<<"$log")"; }
   for s in p9m p9m-executor p9m-login; do [ -z "$(docker compose ps -q --status running "$s")" ] || fail "$s runs with $1"; done
   data_sum > "$work/data-after"
@@ -166,9 +167,16 @@ refused_data() { # refused_data <what> <what the log names>
 }
 echo '{"version":"0.1.0"}' | sudo tee "$REC" >/dev/null
 refused_data "data recorded as 0.1.0's" 'Purgatorium 0\.1\.0,.*newest 0\.2 '
-sudo sh -c "rm '$REC' && mv data/executor/copies data/executor/.copies-aside"
+# 0700: as 0.24 leaves the folder
+sudo sh -c "rm '$REC' && mv data/executor/copies data/executor/.copies-aside && chmod 700 data/executor"
 refused_data "data from before 0.25.0" 'before 0\.25\.0,.*newest 0\.25 '
 data_back
+
+# On another disk: only p9m-executor-data sees it, and p9m-login-data takes its word
+sudo sh -c 'mv data/executor .executor-elsewhere && ln -s "$PWD/.executor-elsewhere" data/executor'
+docker compose run --rm -T p9m-login-data > "$work/up" 2>&1 || { cat "$work/up"; docker compose logs --no-color --tail 5 p9m-executor-data; fail "with data/executor as a link the one-shots refuse"; }
+data_back
+pass "with data/executor as a link to another folder the start is not refused"
 
 put_back
 set -e

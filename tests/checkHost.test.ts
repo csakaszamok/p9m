@@ -44,14 +44,19 @@ describe('check-host.sh: a docker-compose.yml from an older release', () => {
 })
 
 /** What it says of the data in a folder with these files; `release`: its own version */
-function ofData(release: string, files: Record<string, string | null>): string {
+function ofData(release: string, files: Record<string, string | null>, before = '', user?: string): string {
   const part = /^# The version the data in[^]*?(?=^section )/m.exec(script)![0].replace(/releases\/download\/v[^/]+\//, `releases/download/v${release}/`)
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'check-host-'))
   for (const [f, text] of Object.entries(files)) {
     if (text === null) { fs.mkdirSync(path.join(dir, f), { recursive: true }); continue }
     fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), text)
   }
-  try { return execFileSync('bash', ['-c', `set -uo pipefail\nfail() { echo "FAIL $1 $2"; }\nok() { echo "ok $1"; }\nsection() { :; }\n${part}`], { cwd: dir, encoding: 'utf8' }) } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+  const run = (script: string) => {
+    if (!user) return execFileSync('bash', ['-c', script], { cwd: dir, encoding: 'utf8' })
+    fs.chmodSync(dir, 0o755); fs.chmodSync(path.join(dir, 'data/executor'), 0o700)
+    return execFileSync('runuser', ['-u', user, '--', 'bash', '-c', script], { cwd: dir, encoding: 'utf8' })
+  }
+  try { return run(`set -uo pipefail\nfail() { echo "FAIL $1 $2"; }\nok() { echo "ok $1"; }\nwarn() { echo "WARN $1 $2"; }\nsection() { :; }\ndocker_ok=false\n${before}\n${part}`) } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 }
 
 describe('check-host.sh: one minor version at a time, as services/versionStep.ts', () => {
@@ -63,6 +68,17 @@ describe('check-host.sh: one minor version at a time, as services/versionStep.ts
   })
   it('data from before 0.25: refused, naming 0.25', () => {
     for (const files of [ran, { ...ran, 'data/executor/copies': null }]) expect(ofData('0.26.0', files)).toMatch(/^FAIL data\/ is from a Purgatorium before 0\.25\.0.*newest 0\.25 .*releases\?q=0\.25/)
+    expect(ofData('0.26.0', ran)).toContain('through each minor version')
+  })
+  it('data/executor where the container has it, when it is not here', () => {
+    const at = fs.mkdtempSync(path.join(os.tmpdir(), 'check-host-ex-'))
+    fs.writeFileSync(path.join(at, 'version.json'), '{"version":"0.26.1"}')
+    const docker = `docker_ok=true; docker() { case "$1" in ps) echo id;; inspect) echo "${at.replaceAll('\\', '/')}";; esac; }`
+    expect(ofData('0.27.0', ran, docker)).toBe('')
+    expect(ofData('0.29.0', ran, docker)).toContain('newest 0.27 ')
+  })
+  it.runIf(process.getuid?.() === 0)('files that cannot be read: says that it could not check, and how', () => {
+    expect(ofData('0.26.0', from25, '', 'nobody')).toMatch(/^WARN .*sudo bash check-host\.sh/)
   })
   it.each([['0.26.0', from25, ''], ['0.27.0', from25, '0.26'], ['0.27.0', record('0.26.1'), ''], ['0.28.0', record('0.26.1'), '0.27'], ['0.26.0', record('0.28.0'), ''], ['1.0.0', record('0.30.0'), ''], ['1.1.0', record('0.30.0'), '1.0'], ['0.28.0', record('dev'), '']] as const)(
     "%s's, data %j: names %j", (release, files, first) => {

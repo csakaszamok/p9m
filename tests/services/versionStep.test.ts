@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { oldDataRefusal, recordVersion, stepOver } from '../../services/versionStep'
+import { judgeData, recordVersion, stepOver } from '../../services/versionStep'
 
 describe('one minor version at a time', () => {
   it.each([
@@ -26,7 +26,8 @@ describe('the data here, at a start', () => {
   let data: string
   let warned: string[]
   const record = () => path.join(data, 'executor', 'version.json')
-  const refusal = (to: string | null = '0.26.0') => oldDataRefusal({ data, executor: path.join(data, 'executor'), version: to, warn: s => warned.push(s) })
+  const judge = (to: string | null = '0.26.0') => judgeData({ data, executor: path.join(data, 'executor'), version: to, warn: s => warned.push(s) })
+  const refusal = (to?: string | null) => judge(to).refusal
   const mkdir = (...p: string[]) => fs.mkdirSync(path.join(data, ...p), { recursive: true })
   /** What the web of every version leaves at its first start */
   const ranHere = () => { for (const f of ['registry-auth.crt', 'registry-notify.secret']) fs.writeFileSync(path.join(data, f), 'x') }
@@ -34,13 +35,48 @@ describe('the data here, at a start', () => {
   beforeEach(() => { data = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-step-')); mkdir('executor'); warned = []; vi.stubEnv('EXECUTOR_DATA_DIR', path.join(data, 'executor')) })
   afterEach(() => { vi.unstubAllEnvs(); fs.rmSync(data, { recursive: true, force: true }) })
 
-  it('a new install starts: nothing there, what setup.sh and the admin put there, or a first start cut short', () => {
-    expect(refusal()).toBeNull()
+  it('a new install starts, and is known as one: nothing there, or what setup.sh and the admin put there', () => {
+    expect(judge()).toEqual({ refusal: null, fresh: true })
     fs.writeFileSync(path.join(data, 'logo.png'), 'x'); fs.writeFileSync(path.join(data, 'ssh-keys.json'), '[]')
-    expect(refusal()).toBeNull()
-    for (const d of ['audit', 'copies', 'exports']) mkdir('executor', d)
-    expect([refusal(), refusal('0.27.0')]).toEqual([null, null])
+    expect(judge()).toEqual({ refusal: null, fresh: true })
+    from25()
+    expect(judge()).toEqual({ refusal: null, fresh: false })
     expect(warned).toEqual([])
+  })
+
+  it('a first start of 0.26 that fails early is not taken for 0.25 later: its version is recorded at once', async () => {
+    const load = async (version: string) => {
+      const pkg = path.join(data, 'package.json')
+      fs.writeFileSync(pkg, JSON.stringify({ version }))
+      vi.stubEnv('P9M_PACKAGE_JSON', pkg); vi.stubEnv('LEGACY_DATA_DIR', data)
+      vi.resetModules()
+      await import('../../services/executor/requiredVersion')
+    }
+    await load('0.26.0')
+    expect(JSON.parse(fs.readFileSync(record(), 'utf8'))).toEqual({ version: '0.26.0' })
+    from25()
+    expect([refusal('0.26.0'), refusal('0.27.0')]).toEqual([null, null])
+    // Data that is there gets its version once the start is through, not before
+    await load('0.27.0')
+    expect(JSON.parse(fs.readFileSync(record(), 'utf8'))).toEqual({ version: '0.26.0' })
+  })
+
+  it("0.25's without the registry's files: by the executor's folder alone", () => {
+    for (const d of ['audit', 'copies', 'exports']) mkdir('executor', d)
+    expect(judge()).toEqual({ refusal: null, fresh: false })
+    expect(refusal('0.27.0')).toMatch(/newest 0\.26 /)
+  })
+
+  // Root and a file system with owners: as in the one-shot
+  it.runIf(process.getuid?.() === 0)("0.25's that lost an empty folder: known by the folder's mode and group, which 0.24 does not leave", () => {
+    from25(); fs.rmdirSync(path.join(data, 'executor', 'exports'))
+    const dir = path.join(data, 'executor')
+    fs.chmodSync(dir, 0o750)
+    expect(refusal()).toMatch(/before 0\.25\.0/)
+    fs.chownSync(dir, 0, 10001)
+    expect(refusal()).toBeNull()
+    fs.chmodSync(dir, 0o700)
+    expect(refusal()).toMatch(/before 0\.25\.0/)
   })
 
   it("0.25's data, which has no record: 0.26 goes on, 0.27 names 0.26", () => {
@@ -51,9 +87,16 @@ describe('the data here, at a start', () => {
   })
 
   it.each([['0.23, no data/executor', () => fs.rmdirSync(path.join(data, 'executor'))], ['0.23, the folder made by Docker', () => {}], ['0.24', () => { mkdir('executor', 'audit'); mkdir('executor', 'copies') }]])(
-    'data from before 0.25 (%s) is refused, naming 0.25, whatever version runs', (_, make) => {
+    'data from before 0.25 (%s) is refused, naming the way and what to do if it is 0.25 after all, whatever version runs', (is, make) => {
       ranHere(); make()
-      for (const to of ['0.26.0', '0.27.1', 'dev', null]) expect(refusal(to)).toMatch(/^data\/ is from a Purgatorium before 0\.25\.0,.*newest 0\.25 /)
+      for (const to of ['0.26.0', '0.27.1', 'dev', null]) {
+        const said = refusal(to)!
+        expect(said).toMatch(/^data\/ is from a Purgatorium before 0\.25\.0,.*newest 0\.25 /)
+        expect(said).toMatch(/If 0\.25 did run here.*copies.*exports.*mkdir -p data\/executor\/copies data\/executor\/exports/)
+        // From 0.24 it is one step; from older ones 0.24 comes before
+        if (is === '0.24') expect(said).not.toMatch(/each minor version/)
+        else expect(said).toMatch(/through each minor version, up to the newest 0\.25 /)
+      }
     })
 
   it('the record decides, whatever else is there', () => {

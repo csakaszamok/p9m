@@ -13,7 +13,7 @@ import { writeSandboxFileAtomic } from '../sandboxFs'
 import { EGRESS_FILE, parseState } from '../egress/state'
 import { listSandboxDirs, sandboxDir, unsureOwner } from '../sandboxPaths'
 import { parsePublicKey } from '../sshKeyFormat'
-import { backupStep } from '../versionStep'
+import { backupNote } from '../versionStep'
 import { WEB_READS } from '../webUser'
 import { NoProof, web } from '../../scripts/web-call.mjs'
 import { backupConfig, hideRepository, type BackupConfig } from './config'
@@ -228,8 +228,6 @@ async function look(found: Found, { oldServerIsGone, owner: named }: LookOpts, d
   const manifest = readManifest(text)
   if (manifest.backupId !== backupId) throw new Error('This backup is of another sandbox: its manifest has another backup id')
   const more = JSON.parse(text!) as Record<string, unknown> // readManifest read it
-  const step = backupStep(more.p9m_version)
-  if (step.refusal) throw new Error(step.refusal)
   const name = typeof more.source === 'string' ? more.source : ''
   const raw = rawNameOf(name)
   if (!raw || !RAW_NAME.test(raw)) throw new Error(`Its manifest names it ${JSON.stringify(name)}, not a sandbox name of this server (SANDBOX_PREFIX=${sandboxPrefix()}): set SANDBOX_PREFIX as on the old server`)
@@ -244,7 +242,8 @@ async function look(found: Found, { oldServerIsGone, owner: named }: LookOpts, d
   assertMakeable(manifest)
 
   // The rest of its directory that it keeps; its certificates, keys and tokens are made new
-  const notes: string[] = step.note ? [step.note] : []
+  const madeBy = backupNote(more.p9m_version)
+  const notes: string[] = madeBy ? [madeBy] : []
   const mounts = readMounts(await read('docker-compose.yml') ?? '')
   if (mounts.length) {
     notes.push(`Its host mounts were not made, since this server's folders may differ (Mounts in its panel): ${mounts.map(m => `${m.host} at ${m.target}${m.readonly ? ' (read-only)' : ''}`).join(', ')}`)
