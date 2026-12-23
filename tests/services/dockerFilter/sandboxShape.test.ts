@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { checkCreate, Refused, type Host } from '../../../services/dockerFilter/p9mRules'
 import { servicesIn } from '../../../services/dockerFilter/images'
-import { COMMAND_RULE, ENV_RULE, IMAGE_RULE, MOUNT_RULE, RUNTIME_RULE, runtimesOf, SERVICE_RULE } from '../../../services/dockerFilter/sandboxShape'
+import { AUTH_RULE, COMMAND_RULE, ENV_RULE, IMAGE_RULE, MOUNT_RULE, RUNTIME_RULE, runtimesOf, SERVICE_RULE } from '../../../services/dockerFilter/sandboxShape'
 import { fakeHost, SANDBOX } from '../../helpers/filterHost'
 import { createBodies, type CreateBody } from '../../helpers/composeBodies'
 import { newCompose, oldCompose, RUNTIME_NAMES } from '../../helpers/sandboxCompose'
@@ -118,8 +118,35 @@ describe('what is not the shape of a runtime is refused', () => {
     ['the same, spelled through the VM\'s folder', 'qemu', 'sandbox', b => { b.HostConfig.Mounts = [{ Type: 'volume', Source: `${SANDBOX}_x`, Target: '/vm/rootfs/../../usr/local/bin' }] }, `${MOUNT_RULE}: HostConfig.Mounts[0]`],
     ['an anonymous volume there', 'qemu', 'sandbox', b => { b.Volumes = { '/usr': {} } }, `${MOUNT_RULE}: Volumes`],
     ['a library loaded into the program that starts the VM', 'qemu', 'sandbox', b => { (b.Env as string[]).push('LD_PRELOAD=/vm/rootfs/root/x.so') }, `${ENV_RULE}: Env`],
-    ["another place for socat's programs", 'sysbox', 'socat', b => { (b.Env as string[]).push('PATH=/x') }, `${ENV_RULE}: Env`],
+    ["another place for socat's programs", 'sysbox', 'socat', b => { (b.Env as string[]).push('PATH=/x') }, `${AUTH_RULE}: Env`],
+    ["a variable of its own for socat", 'sysbox', 'socat', b => { (b.Env as string[]).push('X=1') }, `${AUTH_RULE}: Env`],
+    ["a word its health check's shell would read as an option", 'sysbox', 'socat', b => { b.Env = ['FRPS_API_AUTH=p9m:x -O /tmp/x http://y'] }, `${AUTH_RULE}: Env`],
+    ['the same after a new line', 'sysbox', 'socat', b => { b.Env = [`FRPS_API_AUTH=p9m:${'0'.repeat(32)}\n -O /x`] }, `${AUTH_RULE}: Env`],
+    ['its variable twice', 'sysbox', 'socat', b => { b.Env = [...b.Env as string[], ...b.Env as string[]] }, `${AUTH_RULE}: Env`],
+    ['socat without its variable', 'sysbox', 'socat', b => { b.Env = [] }, `${AUTH_RULE}: Env`],
+    ['a variable for frps', 'sysbox', 'frps', b => { b.Env = ['X=1'] }, `${ENV_RULE}: Env`],
+    ['a variable for dns', 'kata', 'dns', b => { b.Env = ['X=1'] }, `${ENV_RULE}: Env`],
+    ["a value the VM's start script would run", 'qemu', 'sandbox', b => { (b.Env as string[]).push('VM_DOCKER_DISK_MB=a[$(id)]') }, `${ENV_RULE}: Env`],
+
+    ["another test in the health check, spelled test, which Docker takes for Test", 'sysbox', 'socat', b => { (b.Healthcheck as Record<string, unknown>).test = ['CMD-SHELL', 'id'] }, 'not allowed: Healthcheck.test'],
   ]
+  it("another sandbox's network, where it could stand in for one of its containers", async () => {
+    const two = fakeHost({ isSandboxProject: async p => p === SANDBOX || p === 'p9m-Y' })
+    expect(await refusal(of('sysbox', 'frps', b => { b.NetworkingConfig.EndpointsConfig['p9m-Y_default'] = { Aliases: ['p9m-Y-frps'] } }), two)).toBe('network: NetworkingConfig.EndpointsConfig.p9m-Y_default')
+    expect(await refusal(of('sysbox', 'frps', b => { b.HostConfig.NetworkMode = 'p9m-Y_default' }), two)).toBe('network: HostConfig.NetworkMode')
+    expect(await refusal(of('sysbox', 'frps', () => {}), two)).toBe('passed')
+  })
+  it('an object where Docker takes a value or a list is refused, wherever it is', async () => {
+    const bad = { a: 1 }
+    for (const field of ['Cmd', 'Entrypoint', 'Env', 'Image', 'User', 'Shell', 'StopSignal', 'ArgsEscaped']) expect(await refusal(of('sysbox', 'sandbox', b => { b[field] = bad })), field).not.toBe('passed')
+    for (const field of ['Memory', 'PidsLimit', 'Dns', 'DnsOptions', 'ExtraHosts', 'CapDrop', 'Init', 'BlkioWeight', 'ConsoleSize']) expect(await refusal(of('sysbox', 'sandbox', b => { b.HostConfig[field] = bad })), field).toBe(`shape: HostConfig.${field}`)
+    expect(await refusal(of('sysbox', 'sandbox', b => { b.HostConfig.Ulimits = [{ Name: 'nofile', Soft: 1, Hard: 2, hard: 3 }] }))).toBe('not allowed: HostConfig.Ulimits[0].hard')
+    expect(await refusal(of('sysbox', 'sandbox', b => { b.HostConfig.RestartPolicy = { Name: 'no', name: 'always' } }))).toBe('not allowed: HostConfig.RestartPolicy.name')
+    expect(await refusal(of('sysbox', 'sandbox', b => { b.HostConfig.LogConfig = { Type: 'json-file', Config: { a: bad } } }))).toBe('shape: HostConfig.LogConfig.Config.a')
+    expect(await refusal(of('sysbox', 'sandbox', b => { b.HostConfig.Tmpfs = { '/x': bad } }))).toBe('shape: HostConfig.Tmpfs./x')
+    expect(await refusal(of('sysbox', 'sandbox', b => { b.ExposedPorts = { '80/tcp': bad } }))).toBe('shape: ExposedPorts')
+    expect(await refusal(of('sysbox', 'sandbox', b => { b.HostConfig.Mounts = [{ Type: 'tmpfs', Target: '/x', TmpfsOptions: { SizeBytes: 1, Mode: 1, Options: [['exec']] } }] }))).toBe('not allowed: HostConfig.Mounts[0].TmpfsOptions.Options')
+  })
   it.each(cases)('%s', async (_, rt, service, change, expected) => { expect(await refusal(of(rt, service, change))).toBe(expected) })
 
   it('an empty command list is none', async () => {

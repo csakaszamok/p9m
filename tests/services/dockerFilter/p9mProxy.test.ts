@@ -1,3 +1,4 @@
+import { inGuest } from '../../../services/guestExec'
 import { ALIAS_RULE } from '../../../services/dockerFilter/sandboxLabels'
 import { describe, it, expect, afterEach } from 'vitest'
 import http from 'node:http'
@@ -10,7 +11,7 @@ import type { Duplex } from 'node:stream'
 import { startFilter } from '../../../services/dockerFilter/proxy'
 import { dockerHost, mountRootsOf, backupFolderOf, selfId } from '../../../services/dockerFilter/p9mHost'
 import { modeOf, decide, type Mode } from '../../../services/dockerFilter/p9mProxy'
-import { REGISTRY_GC, type Host } from '../../../services/dockerFilter/p9mRules'
+import { REGISTRY_GC, VM_EXEC_RULE, type Host } from '../../../services/dockerFilter/p9mRules'
 import { DROPPED_READ, EGRESS_IMAGE, PING_FLUSH, pingAdd, pingDelete, pingReplace } from '../../../services/egress/image'
 
 const WIN = process.platform === 'win32'
@@ -24,8 +25,11 @@ afterEach(async () => { for (const c of cleanups.splice(0).reverse()) await c() 
 
 const ID = (c: string) => c.repeat(64 / c.length)
 const SANDBOX = { 'com.docker.compose.project': 'p9m-abc', 'com.docker.compose.project.working_dir': '/opt/sandboxes/admin/p9m-abc' }
-const CONTAINERS: Record<string, { Id: string; Config: { Image?: string; Labels: Record<string, string> } }> = {
-  'p9m-abc': { Id: ID('a'), Config: { Labels: { ...SANDBOX, 'com.docker.compose.service': 'sandbox' } } },
+const CONTAINERS: Record<string, { Id: string; Config: { Image?: string; Labels: Record<string, string> }; HostConfig?: { Runtime: string; Privileged?: boolean } }> = {
+  'p9m-abc': { Id: ID('a'), Config: { Labels: { ...SANDBOX, 'com.docker.compose.service': 'sandbox' } }, HostConfig: { Runtime: 'sysbox-runc' } },
+  // A qemu sandbox's, and one of the removed dind runtime
+  'p9m-abc-vm': { Id: ID('06'), Config: { Labels: { ...SANDBOX, 'com.docker.compose.service': 'sandbox' } }, HostConfig: { Runtime: 'runc', Privileged: false } },
+  'p9m-abc-dind': { Id: ID('07'), Config: { Labels: { ...SANDBOX, 'com.docker.compose.service': 'sandbox' } }, HostConfig: { Runtime: 'runc', Privileged: true } },
   'p9m-abc-egress': { Id: ID('f'), Config: { Image: EGRESS_IMAGE, Labels: { ...SANDBOX, 'com.docker.compose.service': 'egress' } } },
   // The image under another tag: not the gateway
   'p9m-abc-fake': { Id: ID('0'), Config: { Image: `${EGRESS_IMAGE}-x`, Labels: { ...SANDBOX, 'com.docker.compose.service': 'fake' } } },
@@ -37,7 +41,7 @@ const CONTAINERS: Record<string, { Id: string; Config: { Image?: string; Labels:
   // Labelled as both: neither
   'p9m-abc-both': { Id: ID('05'), Config: { Labels: { ...SANDBOX, 'com.docker.compose.service': 'sandbox', 'p9m.helper': 'restic' } } },
   'p9m-egress-helper': { Id: ID('5'), Config: { Image: EGRESS_IMAGE, Labels: { 'p9m.helper': 'egress' } } },
-  [ID('a')]: { Id: ID('a'), Config: { Labels: { ...SANDBOX, 'com.docker.compose.service': 'sandbox' } } },
+  [ID('a')]: { Id: ID('a'), Config: { Labels: { ...SANDBOX, 'com.docker.compose.service': 'sandbox' } }, HostConfig: { Runtime: 'sysbox-runc' } },
   nextcloud: { Id: ID('b'), Config: { Labels: { 'com.docker.compose.project': 'nextcloud', 'com.docker.compose.project.working_dir': '/srv/nextcloud' } } },
   [ID('b')]: { Id: ID('b'), Config: { Labels: { 'com.docker.compose.project': 'nextcloud' } } },
   'p9m-traefik-1': { Id: ID('c'), Config: { Labels: { 'com.docker.compose.project': 'p9m', 'com.docker.compose.service': 'traefik' } } },
@@ -47,6 +51,8 @@ const CONTAINERS: Record<string, { Id: string; Config: { Image?: string; Labels:
 }
 const EXECS: Record<string, unknown> = {
   ours: { ID: ID('1'), ContainerID: ID('a'), ProcessConfig: { entrypoint: 'sh', arguments: [] } },
+  'vm-command': { ID: ID('b1'), ContainerID: ID('06'), ProcessConfig: { entrypoint: 'p9m-vm-exec', arguments: ['--', 'id'] } },
+  'vm-shell': { ID: ID('b2'), ContainerID: ID('06'), ProcessConfig: { entrypoint: 'sh', arguments: [] } },
   foreign: { ID: ID('2'), ContainerID: ID('b'), ProcessConfig: { entrypoint: 'sh', arguments: [] } },
   gc: { ID: ID('3'), ContainerID: ID('d'), ProcessConfig: { entrypoint: REGISTRY_GC[0], arguments: REGISTRY_GC.slice(1) } },
   'registry-shell': { ID: ID('4'), ContainerID: ID('d'), ProcessConfig: { entrypoint: 'sh', arguments: [] } },
@@ -773,12 +779,12 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
   let broken: [number, unknown] | null = null
   let infoFails = false
   let listFails = false
-  async function hostDocker(projects: Record<string, Record<string, string>[]> = {}) {
+  async function hostDocker(projects: Record<string, Record<string, string>[]> = {}, own = 'stack') {
     const at = sock('hostdocker')
     const server = http.createServer((req, res) => {
       const url = new URL(req.url ?? '', 'http://d')
       const json = (status: number, body: unknown) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)) }
-      if (url.pathname === '/containers/self/json') return json(200, { Id: 'self', Image: 'sha256:own', Config: { Labels: { 'com.docker.compose.project': 'stack' } }, Mounts: [{ Destination: '/opt/sandboxes', Source: '/srv/p9m/opt/sandboxes' }, { Destination: '/var/run/docker.sock', Source: '/var/run/docker.sock' }] })
+      if (url.pathname === '/containers/self/json') return json(200, { Id: 'self', Image: 'sha256:own', Config: { Labels: { 'com.docker.compose.project': own } }, Mounts: [{ Destination: '/opt/sandboxes', Source: '/srv/p9m/opt/sandboxes' }, { Destination: '/var/run/docker.sock', Source: '/var/run/docker.sock' }] })
       if (url.pathname === '/containers/json' && url.searchParams.get('filters')?.includes('"volume"')) {
         asked.push(`${url.searchParams.get('all')} ${url.searchParams.get('filters')}`)
         // As Docker answers the filter: by the volume's name, and by a mount's path in the container too
@@ -892,6 +898,39 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
     expect(await host.hostSandboxesDir()).toBe('c:/p9m/opt/sandboxes')
   })
 
+  it('two keys that Docker would take for one are refused, at any depth', async () => {
+    const docker = await fakeDocker()
+    const f = await filter(docker)
+    const says = async (body: object) => JSON.parse((await call(f.at, 'POST', '/containers/create?name=p9m-abc', body)).body).message
+    expect(await says({ ...sandboxBody(), hostConfig: null })).toBe('docker-filter: refused: hostConfig (rule: a key given twice)')
+    expect(await says({ ...sandboxBody({ Mounts: [{ Type: 'volume', type: '' }] }) })).toBe('docker-filter: refused: type (rule: a key given twice)')
+    // Go folds the long s too
+    expect(await says({ ...sandboxBody({ RestartPolicy: { MaximumRetryCount: 0 }, 'Re\u017ftartPolicy': null }) })).toBe('docker-filter: refused: Re?tartPolicy (rule: a key given twice)')
+    expect(docker.seen).toEqual([])
+    expect((await call(f.at, 'POST', '/containers/create?name=p9m-abc', sandboxBody())).status).toBe(200)
+  })
+
+  it('a sandbox whose container runs on the host directly (qemu): commands go to its VM only', async () => {
+    const docker = await fakeDocker()
+    const f = await filter(docker)
+    const make = (body: object) => call(f.at, 'POST', '/containers/p9m-abc-vm/exec', body)
+    const spec = { Cmd: ['id'], AttachStdin: true, AttachStdout: true, AttachStderr: true, Tty: true, Env: ['TERM=xterm'], WorkingDir: '/root' }
+    // As Purgatorium sends it (services/guestExec.ts), and the docker CLI, with what it leaves empty
+    expect((await make(inGuest('p9m-vm-exec', spec))).status).toBe(200)
+    expect((await make({ User: '', Privileged: false, Tty: false, Env: null, WorkingDir: '', DetachKeys: '', Cmd: ['p9m-vm-exec', '--', 'id'] })).status).toBe(200)
+    expect((await call(f.at, 'POST', '/exec/vm-command/start', { Detach: true })).status).toBe(200)
+    docker.seen.splice(0)
+    for (const [body, field] of [[spec, 'Cmd'], [{ Cmd: ['sh', 'p9m-vm-exec'] }, 'Cmd'], [{ Cmd: ['/tmp/p9m-vm-exec', '--', 'id'] }, 'Cmd'], [{ Cmd: 'p9m-vm-exec' }, 'Cmd'], [{}, 'Cmd'],
+      [{ Cmd: ['p9m-vm-exec', '--', 'id'], Env: ['PATH=/x'] }, 'Env'], [{ Cmd: ['p9m-vm-exec', '--', 'id'], WorkingDir: '/x' }, 'WorkingDir'], [{ Cmd: ['p9m-vm-exec', '--', 'id'], User: '1' }, 'User']] as [object, string][]) {
+      const res = await make(body)
+      expect([res.status, JSON.parse(res.body).message], JSON.stringify(body)).toEqual([403, `docker-filter: refused: ${field} (rule: ${VM_EXEC_RULE})`])
+    }
+    expect(JSON.parse((await call(f.at, 'POST', '/exec/vm-shell/start', { Detach: true })).body).message).toBe(`docker-filter: refused: exec (rule: ${VM_EXEC_RULE})`)
+    // One left from the removed dind runtime has no VM: it is privileged as it is
+    expect((await call(f.at, 'POST', '/containers/p9m-abc-dind/exec', { Cmd: ['sh'] })).status).toBe(200)
+    expect(docker.seen).toHaveLength(1)
+  })
+
   it('a sandbox project: by SANDBOX_PREFIX only, whatever folder is there; never the own stack, never one that holds a foreign container', async () => {
     const dir = folder()
     const upstream = await hostDocker({
@@ -910,6 +949,9 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
     expect(await host.isSandboxProject('nextcloud')).toBe(false)
     expect(await host.isSandboxProject('empty')).toBe(false)        // a folder without a compose file
     expect(await host.isSandboxProject('stack')).toBe(false)        // the own stack
+    const itself = dockerHost({ upstream: await hostDocker({}, 'p9m-stack'), env: {}, sandboxesMount: dir, self: () => 'self' })
+    expect(await itself.isSandboxProject('p9m-stack')).toBe(false)  // the own stack, though named like a sandbox
+    expect(await itself.isSandboxProject('p9m-other')).toBe(true)
     expect(await host.isSandboxProject('p9m-prod')).toBe(false)     // named like one, but a foreign stack runs in it
     expect(await host.isSandboxProject('p9m-mixed')).toBe(false)
     expect(await host.isSandboxProject('../etc')).toBe(false)

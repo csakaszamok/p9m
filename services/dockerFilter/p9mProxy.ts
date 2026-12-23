@@ -14,10 +14,11 @@ import http from 'node:http'
 import net from 'node:net'
 import type { Duplex } from 'node:stream'
 import {
-  Refused, routeOf, checkCreate, checkPull, checkExec, checkRegistryExec, checkGatewayExec, sameWords, gatewayCommand, checkUpdate, checkVolumeCreate, checkNetworkCreate, checkNetworkJoin,
+  Refused, routeOf, checkCreate, checkPull, checkExec, checkVmExec, runsOnHost, VM_EXEC, VM_EXEC_RULE, checkRegistryExec, checkGatewayExec, sameWords, gatewayCommand, checkUpdate, checkVolumeCreate, checkNetworkCreate, checkNetworkJoin,
   containerIsOurs, inOwnStack, volumeIsOurs, networkIsOurs, isEgressNet, takesGatewayCommands, mayExec, mayAttach, mayRename, mayCreateAs, mayConnect, checkTraefikJoin, RESTIC_CACHE, TRAEFIK_NET, REGISTRY_GC,
   type Host, type Labels, type Route,
 } from './p9mRules'
+import { refuseTwins } from './refused'
 import { dockerGet, type DockerAnswer } from './p9mHost'
 
 export type Mode = 'enforce' | 'report' | 'off'
@@ -51,16 +52,19 @@ function logPath(url: string): string {
 }
 
 function parse(raw: Buffer): unknown {
-  try { return JSON.parse(raw.toString('utf8')) } catch { throw new Refused('shape', 'body') }
+  let body: unknown
+  try { body = JSON.parse(raw.toString('utf8')) } catch { throw new Refused('shape', 'body') }
+  refuseTwins(body)
+  return body
 }
 
 /** A container by name or id: Docker's own answer when it is not there; its full id, labels and image when it is. */
-async function container(o: P9mOptions, idOrName: string): Promise<{ answer: DockerAnswer } | { id: string; labels: Labels; image: unknown }> {
+async function container(o: P9mOptions, idOrName: string): Promise<{ answer: DockerAnswer } | { id: string; labels: Labels; image: unknown; onHost: boolean }> {
   const answer = await dockerGet(o.upstream, `/containers/${idOrName}/json`)
   if (answer.status === 404) return { answer }
   if (answer.status !== 200 || !isObj(answer.body) || typeof answer.body.Id !== 'string') throw new Error('unexpected answer from docker')
   const config = isObj(answer.body.Config) ? answer.body.Config : {}
-  return { id: answer.body.Id, labels: labelsOf(config.Labels), image: config.Image }
+  return { id: answer.body.Id, labels: labelsOf(config.Labels), image: config.Image, onHost: runsOnHost(answer.body.HostConfig) }
 }
 
 /** Purgatorium's own container, or (for the calls that allow it) one of its own stack. Returns whether it is the latter. */
@@ -81,6 +85,7 @@ export async function decide(o: P9mOptions, method: string, url: string, rawBody
   let path = (url.indexOf('?') < 0 ? url : url.slice(0, url.indexOf('?'))).replace(VERSION_PREFIX, '')
   let ownStack = false
   let gateway = false
+  let vm = false
   let network: { name: string; labels: Labels } | null = null
 
   if (route.target === 'container') {
@@ -90,6 +95,7 @@ export async function decide(o: P9mOptions, method: string, url: string, rawBody
     // A command in the gateway would run with its capabilities: only Purgatorium's own (checkGatewayExec)
     gateway = takesGatewayCommands(found.labels, found.image)
     if (route.body === 'exec' && !ownStack && !gateway && !mayExec(found.labels)) throw new Refused('exec', 'container')
+    vm = found.onHost
     // Attach is the container call that turns into a stream
     if (route.upgrade && !mayAttach(found.labels)) throw new Refused('attach', 'container')
     if (route.name === '/containers/{id}/kill' && !mayAttach(found.labels)) throw new Refused('kill', 'container')
@@ -114,6 +120,7 @@ export async function decide(o: P9mOptions, method: string, url: string, rawBody
     } else if (takesGatewayCommands(found.labels, found.image)) {
       if (!gatewayCommand(words)) throw new Refused('gateway', 'exec')
     } else if (!mayExec(found.labels)) throw new Refused('exec', 'container')
+    else if (found.onHost && process.entrypoint !== VM_EXEC) throw new Refused(VM_EXEC_RULE, 'exec')
     path = `/exec/${answer.body.ID}${route.rest}`
   } else if (route.target === 'volume') {
     const answer = await dockerGet(o.upstream, `/volumes/${route.id!}`)
@@ -142,7 +149,7 @@ export async function decide(o: P9mOptions, method: string, url: string, rawBody
     kept = await checkCreate(given, o.host)
     if (!mayCreateAs(kept.Labels as Labels, query.getAll('name'))) throw new Refused('name', 'name')
   }
-  else if (route.body === 'exec') kept = ownStack ? await checkRegistryExec(given) : gateway ? await checkGatewayExec(given) : await checkExec(given)
+  else if (route.body === 'exec') kept = ownStack ? await checkRegistryExec(given) : gateway ? await checkGatewayExec(given) : vm ? await checkVmExec(given) : await checkExec(given)
   else if (route.body === 'update') kept = await checkUpdate(given)
   else if (route.body === 'volume') kept = await checkVolumeCreate(given, o.host)
   else if (route.body === 'network') kept = await checkNetworkCreate(given, o.host)

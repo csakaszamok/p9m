@@ -223,7 +223,7 @@ const host = () => fakeHost({ sandboxPath: () => 'ok' })
 function concrete(doc: Doc): Doc {
   const vars: Record<string, string> = {
     name: NAME, raw_name: 'X', sandbox_dir: HOST_DIR, host_users_dir: '/srv/p9m/opt/sandboxes/admin', subnet: BLOCK.subnet, ip_range: BLOCK.ip_range,
-    dns_ip: BLOCK.dns_ip, cpus: '2', memory: '4g', disk_mb: '10240', owner: 'admin', idle_timeout: '30m',
+    dns_ip: BLOCK.dns_ip, cpus: '2', memory: '4g', disk_mb: '10240', owner: 'admin', idle_timeout: '30m', frps_api_auth: `p9m:${'0a'.repeat(16)}`,
     system_base: `/srv/p9m/opt/sandboxes/.Bases/sha256.${'a'.repeat(64)}.165536.165536`,
   }
   return JSON.parse(JSON.stringify(doc).replace(/\$\{(\w+)\}/g, (_, k: string) => vars[k] ?? 'x')) as Doc

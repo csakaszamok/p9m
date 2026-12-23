@@ -14,7 +14,8 @@ export const IMAGE_RULE = "this image belongs to another of a sandbox's containe
 export const RUNTIME_RULE = 'an image runs only on the OCI runtime its runtime file gives it, or a sandbox could run with less isolation'
 export const COMMAND_RULE = "a sandbox's containers run only the command, user and health check of the runtimes Purgatorium ships"
 export const MOUNT_RULE = 'nothing is mounted over the programs of a container that runs on the host directly'
-export const ENV_RULE = 'no variable puts another program in the place of a container\'s own'
+export const ENV_RULE = "a container that runs on the host directly has only the variables its runtime gives it, or one could name another program"
+export const AUTH_RULE = "socat has one variable, the password Purgatorium made for frps, or its health check would run what is in it"
 
 /** The OCI runtime by the tag's ending, for a tag no runtime file names: an older release's, or a removed file's */
 const BY_KIND: Record<string, string> = { sysbox: 'sysbox-runc', 'sysbox-vm': 'sysbox-runc', kata: 'kata', qemu: 'runc' }
@@ -85,6 +86,11 @@ function targetsOf(body: Obj, bindTarget: (bind: unknown) => unknown): { target:
   ]
 }
 
+/** p9m:<hex>, in every release (services/frpsApi.ts, services/executor/sandboxOps.ts): the health check has it unquoted */
+const AUTH = /^FRPS_API_AUTH=p9m:[0-9a-f]{32}$(?!\n)/
+/** What a value of the runtimes' variables is made of: a name, a number, a token. bash's arithmetic runs an a[$(…)] */
+const PLAIN_VALUE = /^[\w.:/@+=, -]*$(?!\n)/
+
 /** Variables by which a shell or the loader runs something else */
 const PROGRAM_ENV = /^(PATH|ENV|BASH_ENV|SHELLOPTS|BASHOPTS|IFS|PS4|LD_.*|BASH_FUNC_.*)$/
 
@@ -113,5 +119,7 @@ export function checkSandboxShape(body: Obj, labels: Labels, files: RuntimeServi
   if (runtime !== 'runc') return
   for (const { target, at } of targetsOf(body, bindTarget)) if (shape ? target !== shape.file : !inGuest(target)) throw new Refused(MOUNT_RULE, at)
   const env = isEmpty(body.Env) ? [] : body.Env
-  if (!Array.isArray(env) || env.some(e => typeof e !== 'string' || PROGRAM_ENV.test(e.split('=')[0]))) throw new Refused(ENV_RULE, 'Env')
+  if (service === 'socat') {
+    if (!Array.isArray(env) || env.length !== 1 || typeof env[0] !== 'string' || !AUTH.test(env[0])) throw new Refused(AUTH_RULE, 'Env')
+  } else if (shape ? !isEmpty(env) : !Array.isArray(env) || env.some(e => typeof e !== 'string' || PROGRAM_ENV.test(e.split('=')[0]) || !PLAIN_VALUE.test(e.slice(e.indexOf('=') + 1)))) throw new Refused(ENV_RULE, 'Env')
 }

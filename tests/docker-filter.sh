@@ -225,9 +225,11 @@ drop_stand_ins() { docker rm -f "$probe_sandbox" "$probe_sandbox-frps" >/dev/nul
 trap drop_stand_ins EXIT
 stand_in sandbox "$probe_sandbox"
 stand_in frps "$probe_sandbox-frps" bridge
-out=$(as_p9m POST "/containers/$probe_sandbox/exec" '{"Cmd":["true"]}')
+# The stand-in runs on the host's kernel, as a qemu sandbox's container does: only a command for its VM (made, not started)
+out=$(as_p9m POST "/containers/$probe_sandbox/exec" '{"Cmd":["p9m-vm-exec","--","true"]}')
 [ "$(status_of "$out")" = 201 ] || fail "Purgatorium cannot make a command in a sandbox: ${out:0:300}"
 pass "Purgatorium makes a command in a sandbox"
+p9m_refused "running a command beside a sandbox's VM" POST "/containers/$probe_sandbox/exec" '{"Cmd":["true"]}'
 p9m_refused "running a command in a sandbox's frps" POST "/containers/$probe_sandbox-frps/exec" '{"Cmd":["true"]}'
 p9m_refused "attaching to a sandbox" POST "/containers/$probe_sandbox/attach?stream=1&stdin=1"
 p9m_refused "attaching to a sandbox's frps" POST "/containers/$probe_sandbox-frps/attach?stream=1&stdin=1"
@@ -259,6 +261,8 @@ not_its_shape() { # not_its_shape <what> <the rule's words> <body>
 }
 not_its_shape "a sandbox's dns with a command of its own" 'only the command, user and health check' "$(beside "admin/$probe_sandbox/Corefile" '["sh"]')"
 not_its_shape "a sandbox's dns on Kata" 'only on the OCI runtime' "$(beside "admin/$probe_sandbox/Corefile" '' ',"Runtime":"kata"')"
+not_its_shape "a variable for a sandbox's dns" 'only the variables its runtime gives it' "$(beside "admin/$probe_sandbox/Corefile" | sed 's/"Labels":{/"Env":["X=1"],&/')"
+not_its_shape "a second health check, spelled healthcheck" 'a key given twice' "$(beside "admin/$probe_sandbox/Corefile" | sed 's/"Labels":{/"Healthcheck":{},"healthcheck":{"Test":["CMD","id"]},&/')"
 other_service=$(beside "admin/$probe_sandbox/Corefile" | sed 's/"com.docker.compose.service":"dns"/"com.docker.compose.service":"extra"/')
 out=$(as_p9m POST "/containers/create?name=$probe_sandbox-extra" "$other_service")
 [ "$(status_of "$out")" = 403 ] && has "$out" 'a sandbox has only the containers' || fail "Purgatorium: a container no runtime has was not refused: ${out:0:300}"

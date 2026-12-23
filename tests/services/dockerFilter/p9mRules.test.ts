@@ -27,8 +27,8 @@ const sandbox = (hostConfig: Record<string, unknown> = {}, more: Record<string, 
 /** The containers beside a sandbox as compose asks for them, without their networks and mounts */
 const made = createBodies(newCompose('kata', SANDBOX), SANDBOX)
 const beside = (service: 'frps' | 'socat' | 'dns', hostConfig: Record<string, unknown> = {}, more: Record<string, unknown> = {}) => {
-  const { Image, Labels, Cmd, Entrypoint, Healthcheck } = made[service]
-  return { Image, Labels, Cmd, Entrypoint, ...(Healthcheck ? { Healthcheck } : {}), HostConfig: hostConfig, ...more }
+  const { Image, Labels, Cmd, Entrypoint, Healthcheck, Env } = made[service]
+  return { Image, Labels, Cmd, Entrypoint, Env, ...(Healthcheck ? { Healthcheck } : {}), HostConfig: hostConfig, ...more }
 }
 const helper = (kind: string, hostConfig: Record<string, unknown> = {}, more: Record<string, unknown> = {}) =>
   ({ Image: ['disk-free', 'disk-usage', 'kvm-probe'].includes(kind) ? OWN_IMAGE : kind === 'system-base' ? `ghcr.io/csakaszamok/foxglove@sha256:${'a'.repeat(64)}` : 'ghcr.io/csakaszamok/alpine:3.22',
@@ -72,7 +72,7 @@ function restored(recorded: Record<string, unknown>): Record<string, unknown> {
   const now = made[labelled?.['com.docker.compose.service'] ?? '']?.Labels ?? { 'sablier.enable': 'true', 'sablier.group': SANDBOX }
   for (const key of Object.keys(labelled ?? {})) if (/^(traefik|sablier)/.test(key)) labelled![key] = now[key]
   const remote = !JSON.stringify([body.HostConfig ?? null]).includes('"/repo"')
-  const value = (name: string) => (name === 'RESTIC_REPOSITORY' ? (remote ? 's3:s3.example.com/bucket' : '/repo') : GATEWAY_VALUES.includes(name) ? '10.213.0.2' : 'x')
+  const value = (name: string) => (name === 'RESTIC_REPOSITORY' ? (remote ? 's3:s3.example.com/bucket' : '/repo') : GATEWAY_VALUES.includes(name) ? '10.213.0.2' : name === 'FRPS_API_AUTH' ? `p9m:${'0a'.repeat(16)}` : 'x')
   const env = Array.isArray(body.Env) ? (body.Env as string[]).map(name => `${name}=${value(name)}`) : body.Env
   // By service: what the runtimes give it now (only their number was recorded)
   const its = made[(body.Labels as Labels | undefined)?.['com.docker.compose.service'] ?? '']
@@ -397,7 +397,7 @@ describe('p9m rules: a helper runs its own command and no other', () => {
       [restic({ HostConfig: { Binds: ['p9m-restic-cache:/cache', `${volume}:/usr/bin`] } }), 'HostConfig.Binds[1]'],
       [restic({ HostConfig: { Mounts: [{ Type: 'bind', Source: '/srv/p9m/opt/sandboxes/admin/p9m-X', Target: '/usr/bin/restic' }] } }), 'HostConfig.Mounts[0].Source', 'bind'],
       [restic({ HostConfig: { Mounts: [{ Type: 'volume', Source: volume, Target: ['/data/x'] }] } }), 'HostConfig.Mounts[0].Target'],
-      [restic({ HostConfig: { Tmpfs: ['/usr/bin'] } }), 'HostConfig.Tmpfs'],
+      [restic({ HostConfig: { Tmpfs: ['/usr/bin'] } }), 'HostConfig.Tmpfs', 'shape'],
     ]
     for (const [body, at, rule = 'helper'] of cases) expect(await refusal(checkCreate(body, host))).toBe(`${rule}: ${at}`)
     await checkCreate(helper('disk-free', {}, { ...runs(helperCommand('disk-free')), Volumes: { '/d': {} } }), host)
@@ -444,7 +444,8 @@ describe('p9m rules: a helper runs its own command and no other', () => {
   })
   it('restic\'s environment names no program to run', async () => {
     for (const name of RESTIC_ENV_REFUSED) for (const Env of [[`${name}=sh -c id`], ['RESTIC_PASSWORD=x', name]]) expect(await refusal(checkCreate(restic({ Env }), host))).toBe('helper: Env')
-    for (const Env of ['RESTIC_PASSWORD_COMMAND=id', [1], { a: 1 }]) expect(await refusal(checkCreate(restic({ Env }), host))).toBe('helper: Env')
+    for (const Env of ['RESTIC_PASSWORD_COMMAND=id', [1]]) expect(await refusal(checkCreate(restic({ Env }), host))).toBe('helper: Env')
+    expect(await refusal(checkCreate(restic({ Env: { a: 1 } }), host))).toBe('shape: Env')
   })
   it('the credentials of any storage (storage.env) pass', async () => {
     const Env = ['B2_ACCOUNT_ID', 'AZURE_ACCOUNT_KEY', 'GOOGLE_PROJECT_ID', 'OS_PASSWORD', 'AWS_SECRET_ACCESS_KEY', 'RESTIC_PASSWORD', 'RESTIC_CACHE_DIR'].map(n => `${n}=x=y`).concat('RESTIC_REPOSITORY=b2:bucket:p9m')
@@ -924,7 +925,7 @@ describe('p9m rules: the egress gateway', () => {
   it('the gateway as compose sends it passes, its rights kept', async () => {
     const kept = await checkCreate(gateway(), host)
     expect(kept.HostConfig).toEqual({
-      Binds: [GATEWAY_BIND], LogConfig: { Config: null }, NetworkMode: `${SANDBOX}_default`, RestartPolicy: { Name: 'unless-stopped', MaximumRetryCount: 0 },
+      Binds: [GATEWAY_BIND], LogConfig: {}, NetworkMode: `${SANDBOX}_default`, RestartPolicy: { Name: 'unless-stopped', MaximumRetryCount: 0 },
       CapAdd: ['CAP_NET_ADMIN', 'CAP_SETGID', 'CAP_SETUID'], CapDrop: ['ALL'], ReadonlyRootfs: true, SecurityOpt: ['no-new-privileges:true'], Sysctls: SYSCTLS,
     })
     expect(Object.keys((kept.NetworkingConfig as { EndpointsConfig: object }).EndpointsConfig)).toEqual([EGRESS_NETWORK, `${SANDBOX}_default`])
@@ -938,7 +939,7 @@ describe('p9m rules: the egress gateway', () => {
     ['another tag of the image', { ...gateway({ Binds: null }), Image: 'ghcr.io/csakaszamok/p9m-egress:1.0.1' }, 'capability: HostConfig.CapAdd'],
     ['the image by another name', { ...gateway({ Binds: null }), Image: 'ghcr.io/csakaszamok/p9m-egress@sha256:' + 'a'.repeat(64) }, 'capability: HostConfig.CapAdd'],
     ['another image', { ...gateway({ Binds: null }), Image: 'ghcr.io/csakaszamok/foxglove:0.13.3-sysbox' }, 'capability: HostConfig.CapAdd'],
-    ['a helper (no project) with the image', { ...gateway({ Binds: null }), Labels: { 'p9m.helper': 'egress' } }, 'capability: HostConfig.CapAdd'],
+    ['a helper (no project) with the image', { ...gateway({ Binds: null }), Labels: { 'p9m.helper': 'egress' } }, 'network: HostConfig.NetworkMode'],
     // Its capabilities: exactly the three
     ['a fourth capability', gateway({ CapAdd: ['NET_ADMIN', 'SETUID', 'SETGID', 'NET_RAW'] }), 'capability: HostConfig.CapAdd'],
     ['every capability', gateway({ CapAdd: ['ALL'] }), 'capability: HostConfig.CapAdd'],
@@ -1086,12 +1087,12 @@ describe('p9m rules: whose is it', () => {
     // Without the prefix it is no sandbox, wherever it says it lives
     expect(await containerIsOurs({ 'com.docker.compose.project': 'nextcloud', 'com.docker.compose.project.working_dir': '/opt/sandboxes/admin/nextcloud' }, host)).toBe(false)
     expect(await containerIsOurs({}, host)).toBe(false)
-    expect(await containerIsOurs({ 'com.docker.compose.project': 'nextcloud', 'com.docker.compose.project.working_dir': '/srv/nextcloud' }, host)).toBe(false)
+    expect(await containerIsOurs({ 'com.docker.compose.project': 'p9m-prod', 'com.docker.compose.project.working_dir': '/srv/p9m-prod' }, host)).toBe(false)
     // Purgatorium's own stack, even if it were installed inside the sandboxes folder
-    expect(await containerIsOurs({ 'com.docker.compose.project': 'p9m', 'com.docker.compose.project.working_dir': '/opt/sandboxes/p9m' }, host)).toBe(false)
+    expect(await containerIsOurs({ 'com.docker.compose.project': 'p9m-prod', 'com.docker.compose.project.working_dir': '/opt/sandboxes/p9m-prod' }, fakeHost({ ownProject: async () => 'p9m-prod' }))).toBe(false)
     // A foreign container cannot pose as a helper by also naming a project
     expect(await containerIsOurs({ 'p9m.helper': 'x', 'com.docker.compose.project': 'nextcloud', 'com.docker.compose.project.working_dir': '/srv/nextcloud' }, host)).toBe(false)
-    expect(await containerIsOurs({ 'com.docker.compose.project': 'x', 'com.docker.compose.project.working_dir': '/opt/sandboxes2/x' }, host)).toBe(false)
+    expect(await containerIsOurs({ 'com.docker.compose.project': 'p9m-x', 'com.docker.compose.project.working_dir': '/opt/sandboxes2/p9m-x' }, host)).toBe(false)
     expect(await inOwnStack({ 'com.docker.compose.project': 'p9m' }, host)).toBe(true)
     expect(await inOwnStack(SANDBOX_LABELS, host)).toBe(false)
     expect(await inOwnStack({}, host)).toBe(false)
