@@ -541,7 +541,8 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
     disks_off
   }
   disks_after rbind
-  info "a root's volume without rslave: $disks (seen early late: this host would not have shown the fault)"
+  # Without rslave the host does lose them: were it not so here, the two checks below would pass whatever Docker does
+  [ "$disks" = 'seen - -' ] || fail "a volume with plain rbind: '$disks', wanted 'seen - -': this host does not show the fault, so the checks for it prove nothing"
   for o in rbind,rslave bind,slave; do
     disks_after "$o"
     [ "$disks" = 'seen early late' ] || fail "a volume with o=$o: '$disks', wanted 'seen early late' (- is a disk the host itself lost)"

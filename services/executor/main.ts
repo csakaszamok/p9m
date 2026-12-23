@@ -3,6 +3,7 @@ import { backupWarnings } from '../backup/config'
 import { persistedRangesStore, useRangesStore } from '../egress/ranges'
 import { filesMaxUpload } from '../sandboxFiles'
 import { sandboxesDir } from '../sandboxPaths'
+import { recordNewInstall } from '../versionStep'
 import { letWebReadAll } from '../webUser'
 import { recordCall, startExecutorAudit } from './audit'
 import { startExecutorBackground } from './background'
@@ -40,6 +41,7 @@ export async function startExecutor(o: { path?: string; background?: boolean; pr
   const proofs = o.proofs ?? proofCheck({ keyFile: process.env.P9M_LOGIN_KEY! })
   // Before it writes anything or listens: compose then does not start the web, which waits for the socket
   await (o.engine ?? requireEngine)()
+  try { recordNewInstall() } catch (err) { console.warn(`[executor] WARNING: data/executor/version.json could not be written: ${err instanceof Error ? err.message : err}`) }
   useProofs(proofs)
   // Its own log, apart from the web's
   process.env.AUDIT_DIR ??= executorFile('audit')

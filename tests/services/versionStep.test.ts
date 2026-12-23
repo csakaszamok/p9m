@@ -44,7 +44,52 @@ describe('the data here, at a start', () => {
     expect(warned).toEqual([])
   })
 
-  it('a first start of 0.26 that fails early is not taken for 0.25 later: its version is recorded at once', async () => {
+  describe('a first start', () => {
+    /** The one-shot p9m-executor-data of this version: judges, then makes the executor's folder as 0.25 has it */
+    const oneShot = async (version: string) => {
+      const pkg = path.join(data, 'package.json')
+      fs.writeFileSync(pkg, JSON.stringify({ version }))
+      vi.stubEnv('P9M_PACKAGE_JSON', pkg); vi.stubEnv('LEGACY_DATA_DIR', data)
+      vi.resetModules()
+      await import('../../services/executor/requiredVersion')
+      ;(await import('../../services/executor/data')).moveExecutorData()
+    }
+    const executor = async () => { (await import('../../services/versionStep')).recordNewInstall() }
+    const files = () => fs.readdirSync(path.join(data, 'executor')).sort()
+    const FOLDERS = ['audit', 'copies', 'exports']
+    const recorded = () => (JSON.parse(fs.readFileSync(record(), 'utf8')) as { version: string }).version
+
+    it('its version is recorded by the executor, once Docker was found good, and not by the one-shot', async () => {
+      await oneShot('0.26.0')
+      expect(fs.existsSync(record())).toBe(false)
+      await executor()
+      expect([recorded(), files()]).toEqual(['0.26.0', [...FOLDERS, 'version.json']])
+      ranHere()
+      expect(refusal('0.27.0')).toBeNull()
+    })
+    it("that ends before the executor is not taken for 0.25's: any later version is a new install too", async () => {
+      await oneShot('0.26.0')
+      expect(judge('0.28.0')).toEqual({ refusal: null, fresh: true })
+      await oneShot('0.28.0'); await executor()
+      expect(recorded()).toBe('0.28.0')
+    })
+    it('refused for its Docker, then 0.25 taken instead: that is 0.25, whose next is 0.26', async () => {
+      await oneShot('0.26.0')
+      ranHere()
+      expect(refusal('0.27.0')).toMatch(/newest 0\.26 /)
+      expect(judge('0.26.0')).toEqual({ refusal: null, fresh: false })
+      // The upgrade is recorded once it is through, not at once as a new install's
+      await oneShot('0.26.0'); await executor()
+      expect(files()).toEqual(FOLDERS)
+    })
+    it('the mark beside a record says nothing, and goes', async () => {
+      await oneShot('0.26.0'); fs.writeFileSync(record(), '{"version":"0.27.1"}')
+      await executor()
+      expect([recorded(), files()]).toEqual(['0.27.1', [...FOLDERS, 'version.json']])
+    })
+  })
+
+  it('data that has a version keeps it until a start is through', async () => {
     const load = async (version: string) => {
       const pkg = path.join(data, 'package.json')
       fs.writeFileSync(pkg, JSON.stringify({ version }))
@@ -52,11 +97,7 @@ describe('the data here, at a start', () => {
       vi.resetModules()
       await import('../../services/executor/requiredVersion')
     }
-    await load('0.26.0')
-    expect(JSON.parse(fs.readFileSync(record(), 'utf8'))).toEqual({ version: '0.26.0' })
-    from25()
-    expect([refusal('0.26.0'), refusal('0.27.0')]).toEqual([null, null])
-    // Data that is there gets its version once the start is through, not before
+    from25(); fs.writeFileSync(record(), '{"version":"0.26.0"}')
     await load('0.27.0')
     expect(JSON.parse(fs.readFileSync(record(), 'utf8'))).toEqual({ version: '0.26.0' })
   })

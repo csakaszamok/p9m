@@ -138,6 +138,14 @@ describe('the executor on an old Docker', () => {
       await expect(startExecutor({ path: at, proofs: testProofs().proofs, engine: () => requireEngine(async () => v('25.0.5', '1.44')) })).rejects.toBeInstanceOf(EngineTooOld)
       expect(state()).toEqual(before)
       expect(fs.existsSync(at)).toBe(false)
+      // A new install's version: not on a Docker that is refused, at once on one that is not
+      const [mark, record] = ['new-install', 'version.json'].map(f => path.join(top, 'executor', f))
+      fs.writeFileSync(mark, ''); vi.stubEnv('P9M_PACKAGE_JSON', path.join(process.cwd(), 'package.json'))
+      await expect(startExecutor({ path: at, proofs: testProofs().proofs, engine: () => requireEngine(async () => v('25.0.5', '1.44')) })).rejects.toBeInstanceOf(EngineTooOld)
+      expect([fs.existsSync(mark), fs.existsSync(record)]).toEqual([true, false])
+      const running = await startExecutor({ path: at, background: false, proofs: testProofs().proofs, engine: async () => {} })
+      await running.close()
+      expect([fs.existsSync(mark), fs.existsSync(record)]).toEqual([false, true])
     } finally { fs.rmSync(top, { recursive: true, force: true }) }
   })
 })

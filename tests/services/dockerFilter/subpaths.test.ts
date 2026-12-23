@@ -151,12 +151,12 @@ describe('a mount of that volume that is refused', () => {
   })
   it('when the volume itself is not as it should be, once a create', async () => {
     let looks = 0
-    const on = host({ lookAtOwnVolumes: async () => { looks++; return n => `volume points elsewhere: ${n}` } })
+    const on = host({ ownVolumeProblem: async n => { looks++; return `volume points elsewhere: ${n}` } })
     expect(await refusal(recorded('sysbox', 'frps'), on)).toBe(`volume points elsewhere: ${SANDBOXES_VOLUME}: HostConfig.Mounts[0]`)
     expect(await refusal(recorded('sysbox', 'egress'), on)).toBe(`volume points elsewhere: ${SANDBOXES_VOLUME}: HostConfig.Mounts[0]`)
     expect(looks).toBe(2)
     looks = 0
-    expect(await refusal(recorded('sysbox', 'sandbox'), host({ lookAtOwnVolumes: async () => { looks++; return () => null } }))).toBe('passed')
+    expect(await refusal(recorded('sysbox', 'sandbox'), host({ ownVolumeProblem: async () => { looks++; return null } }))).toBe('passed')
     expect(looks).toBe(1)
   })
 })

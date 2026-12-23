@@ -254,7 +254,7 @@ export function dockerHost(o: HostOptions): Host & SablierHost & { makeOwnVolume
       if (answer.status !== 200 || !isObj(answer.body)) throw new Error('docker-filter cannot read a volume')
       return { labels: labelsOf(answer.body.Labels), options: isObj(answer.body.Options) ? answer.body.Options : null }
     },
-    lookAtOwnVolumes: volumes.lookAt,
+    ownVolumeProblem: volumes.problem,
     async volumeUsers(name) {
       const filters = encodeURIComponent(JSON.stringify({ volume: [name] }))
       const answer = await get(`/containers/json?all=true&filters=${filters}`)

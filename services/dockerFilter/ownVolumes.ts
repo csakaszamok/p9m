@@ -107,12 +107,14 @@ async function ensure(want: OwnVolume, call: DockerCall): Promise<string | null>
   return await isRight(now, want, call) ? null : elsewhere(now)
 }
 
-/** Makes what is missing, makes anew what points elsewhere and is unused; a problem is an answer per volume */
-export async function ensureOwnVolumes(want: OwnVolume[], call: DockerCall): Promise<Map<string, string | null>> {
+/** Makes it when it is missing, makes it anew when it points elsewhere and is unused. The answer: the problem, or null */
+const ensureOne = (v: OwnVolume, call: DockerCall): Promise<string | null> =>
+  ensure(v, call).catch((err: unknown) => `volume ${v.name} could not be checked or made: ${messageOf(err)}`)
+
+/** The same for each; a problem is an answer per volume */
+export async function ensureOwnVolumes(want: OwnVolume[], call: DockerCall, one: typeof ensureOne = ensureOne): Promise<Map<string, string | null>> {
   const out = new Map<string, string | null>()
-  for (const v of want) {
-    out.set(v.name, await ensure(v, call).catch((err: unknown) => `volume ${v.name} could not be checked or made: ${messageOf(err)}`))
-  }
+  for (const v of want) out.set(v.name, await one(v, call))
   return out
 }
 
@@ -133,16 +135,20 @@ export async function dropOldRoots(stack: string, want: OwnVolume[], call: Docke
 
 /** The filter's volumes over its life. `want` throws when Docker does not say whose stack this is */
 export function ownVolumeKeeper(o: { stack: () => Promise<string>; want: () => Promise<OwnVolume[]>; call: DockerCall }) {
-  let looking: Promise<Map<string, string | null>> | null = null
-  // One look at a time: two would remove and make side by side
-  const look = () => (looking ??= (async () => ensureOwnVolumes(await o.want(), o.call))().finally(() => { looking = null }))
+  // One look at a volume at a time: two would remove and make it side by side
+  const looking = new Map<string, Promise<string | null>>()
+  const look: typeof ensureOne = (v, call) => {
+    const now = looking.get(v.name) ?? ensureOne(v, call).finally(() => { looking.delete(v.name) })
+    looking.set(v.name, now)
+    return now
+  }
   const notMade = (stack: string) => `volume ${sandboxesVolume(stack)} is not made: docker-filter cannot tell the host's path of opt/sandboxes; set HOST_SANDBOXES_DIR in .env`
 
   return {
     /** At the filter's start */
     async make(log: (line: string) => void): Promise<void> {
       const stack = await o.stack()
-      const found = await look()
+      const found = await ensureOwnVolumes(await o.want(), o.call, look)
       if (!found.has(sandboxesVolume(stack))) log(`WARNING: ${notMade(stack)}`)
       for (const [name, problem] of found) if (problem) log(`WARNING: ${name}: ${problem}`)
       const old = await dropOldRoots(stack, await o.want(), o.call).catch((err: unknown) => {
@@ -152,13 +158,12 @@ export function ownVolumeKeeper(o: { stack: () => Promise<string>; want: () => P
       for (const [name, why] of old.failed) log(`WARNING: ${name}: its folder is no longer in HOST_MOUNT_ROOTS, and the volume could not be removed: ${why}`)
       for (const name of old.removed) log(`removed ${name}: its folder is no longer in HOST_MOUNT_ROOTS (the folder itself is untouched)`)
     },
-    /** One look, for one create: why its container may not have a volume of these now; null: it is as it should be */
-    async lookAt(): Promise<(name: string) => string | null> {
-      const [stack, found] = [await o.stack(), await look()]
-      return name => {
-        if (found.has(name)) return found.get(name)!
-        return name === sandboxesVolume(stack) ? notMade(stack) : 'volume of a folder that is not in HOST_MOUNT_ROOTS'
-      }
+    /** A look at this one: why a container may not have it now; null: it is as it should be */
+    async problem(name: string): Promise<string | null> {
+      const wanted = (await o.want()).find(v => v.name === name)
+      if (wanted) return look(wanted, o.call)
+      const stack = await o.stack()
+      return name === sandboxesVolume(stack) ? notMade(stack) : 'volume of a folder that is not in HOST_MOUNT_ROOTS'
     },
   }
 }

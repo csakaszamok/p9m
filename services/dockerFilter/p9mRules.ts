@@ -65,12 +65,13 @@ export interface Host {
   volume(name: string): Promise<{ labels: Labels; options?: Record<string, unknown> | null } | null>
   /** Every container, running or not, that mounts this volume: its labels and its image as Docker lists it. */
   volumeUsers(name: string): Promise<{ labels: Labels; image: unknown }[]>
-  /** A look at the filter's own volumes (ownVolumes.ts), one per create: the rule a container that mounts this one now would break; null: it is as it should be. */
-  lookAtOwnVolumes(): Promise<OwnVolumeLook>
+  /** A look at one of the filter's own volumes (ownVolumes.ts): the rule a container that mounts it now would break; null: it is as it should be. */
+  ownVolumeProblem(name: string): Promise<string | null>
   network(nameOrId: string): Promise<{ id: string; name: string; labels: Labels } | null>
 }
 
-type OwnVolumeLook = (name: string) => string | null
+/** Host.ownVolumeProblem for one create: each volume is looked at once, however many mounts name it */
+type OwnVolumeLook = Host['ownVolumeProblem']
 
 export const RESTIC_CACHE = 'p9m-restic-cache'
 export const TRAEFIK_NET = 'traefik-net'
@@ -396,7 +397,7 @@ const endpoints = (host: Host, labels: Labels, gateway: boolean): Field => async
  * when it holds anything: no command, user, health check, stdin, volume, tmpfs or host name of Purgatorium's choosing
  * runs or lands beside the gateway's rights.
  */
-async function checkGatewayCreate(body: Obj, labels: Labels, host: Host, look: () => Promise<OwnVolumeLook>): Promise<Obj> {
+async function checkGatewayCreate(body: Obj, labels: Labels, host: Host, look: OwnVolumeLook): Promise<Obj> {
   const kept = await read(body, {
     Image: plain, Labels: texts, AttachStdout: oneOf(true), AttachStderr: oneOf(true),
     // BASH_ENV or LD_PRELOAD would run a file of Purgatorium's with the gateway's rights
@@ -473,16 +474,16 @@ const MOUNT: Spec = {
 }
 
 /** A mount, read already, of a file of the project's own folder */
-async function allowedSubpath(mount: Obj, service: string, labels: Labels, host: Host, at: string, look: () => Promise<OwnVolumeLook>): Promise<void> {
+async function allowedSubpath(mount: Obj, service: string, labels: Labels, host: Host, at: string, look: OwnVolumeLook): Promise<void> {
   const volume = sandboxesVolume(await host.ownProject())
-  const problem = subpathProblem(mount, { own: ownFolder(labels, host) ?? '', service, volume }) ?? (await look())(volume)
+  const problem = subpathProblem(mount, { own: ownFolder(labels, host) ?? '', service, volume }) ?? await look(volume)
   if (problem) throw new Refused(problem, at)
 }
 
-async function allowedVolume(name: string, host: Host, at: string, look: () => Promise<OwnVolumeLook>): Promise<void> {
+async function allowedVolume(name: string, host: Host, at: string, look: OwnVolumeLook): Promise<void> {
   if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(name)) throw new Refused('volume', at)
   // Whole, it is every sandbox's files, or a whole folder of the host
-  if (isOwnVolume(name, await host.ownProject())) throw new Refused((await look())(name) ?? 'volume', at)
+  if (isOwnVolume(name, await host.ownProject())) throw new Refused(await look(name) ?? 'volume', at)
   const volume = await host.volume(name)
   // One that Docker would make on the way: only the backup cache
   if (!volume) { if (name !== RESTIC_CACHE) throw new Refused('volume', at); return }
@@ -649,8 +650,12 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
   if (!isObj(body)) throw new Refused('shape', 'body')
   const { labels, helper } = await labelsOf(body.Labels, host)
   const hostConfig = isObj(body.HostConfig) ? body.HostConfig : {}
-  let looked: Promise<OwnVolumeLook> | undefined
-  const look = () => (looked ??= host.lookAtOwnVolumes())
+  const looked = new Map<string, Promise<string | null>>()
+  const look: OwnVolumeLook = name => {
+    const problem = looked.get(name) ?? host.ownVolumeProblem(name)
+    looked.set(name, problem)
+    return problem
+  }
   const runtime = typeof hostConfig.Runtime === 'string' ? hostConfig.Runtime : ''
   const kata = runtime === 'kata'
   const image = body.Image

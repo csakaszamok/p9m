@@ -219,7 +219,7 @@ describe('nobody else makes, removes or mounts one', () => {
   })
   it('a create with several of them looks once', async () => {
     let looks = 0
-    const h = host({ mountRoots: ['/mnt/disk'], lookAtOwnVolumes: async () => { looks++; return () => null } })
+    const h = host({ mountRoots: ['/mnt/disk'], ownVolumeProblem: async () => { looks++; return null } })
     // Refused at the first; several that are right: subpaths.test.ts
     await said(checkCreate({ Image: 'x', Labels: { 'p9m.helper': 'restic' }, HostConfig: { Mounts: [0, 1, 2].map(i => ({ Type: 'volume', Source: names[0], Target: `/${i}` })) } }, h))
     expect(looks).toBe(1)
@@ -227,13 +227,12 @@ describe('nobody else makes, removes or mounts one', () => {
   it('its creates are refused by name, with both folders, when it points elsewhere; whole also when it is right (a subpath: subpaths.test.ts)', async () => {
     const body = (hc: object) => ({ Image: 'ghcr.io/csakaszamok/foxglove:0.15.0-sysbox', Labels: { 'com.docker.compose.project': SANDBOX, 'com.docker.compose.project.working_dir': `/opt/sandboxes/admin/${SANDBOX}`, 'com.docker.compose.service': 'sandbox' }, HostConfig: { Runtime: 'sysbox-runc', ...hc } })
     const asked: string[] = []
-    let looks = 0
-    const h = (problem: string | null) => host({ lookAtOwnVolumes: async () => { looks++; return n => { asked.push(n); return problem } }, volume: async () => ({ labels: { 'com.docker.compose.project': SANDBOX } }) })
+    const h = (problem: string | null) => host({ ownVolumeProblem: async n => { asked.push(n); return problem }, volume: async () => ({ labels: { 'com.docker.compose.project': SANDBOX } }) })
     for (const hc of [{ Mounts: [{ Type: 'volume', Source: names[1], Target: '/x' }] }, { Binds: [`${names[0]}:/x`] }]) {
       expect(await said(checkCreate(body(hc), h('volume points elsewhere: /old, not /new')))).toMatch(/HostConfig.*rule: volume points elsewhere: \/old, not \/new/)
       expect(await said(checkCreate(body(hc), h(null)))).toMatch(/rule: volume\)/)
     }
-    expect([asked, looks]).toEqual([[names[1], names[1], names[0], names[0]], 4])
+    expect(asked).toEqual([names[1], names[1], names[0], names[0]])
   })
 })
 
@@ -284,17 +283,24 @@ describe('docker-filter itself', () => {
     const d = fakeDocker(), { host } = await filterHost(d)
     await host.makeOwnVolumes(() => {})
     d.volumes.clear()
-    expect((await host.lookAtOwnVolumes())('p9m_sandboxes')).toBeNull()
+    expect(await host.ownVolumeProblem('p9m_sandboxes')).toBeNull()
     expect(d.volumes.has('p9m_sandboxes')).toBe(true)
     d.volumes.set('p9m_sandboxes', bind('p9m_sandboxes', '/moved')); d.containers.push(uses('p9m_sandboxes'))
-    expect((await host.lookAtOwnVolumes())('p9m_sandboxes')).toMatch(/^volume points elsewhere.*\/moved/)
+    expect(await host.ownVolumeProblem('p9m_sandboxes')).toMatch(/^volume points elsewhere.*\/moved/)
     d.containers.length = 0
-    expect((await host.lookAtOwnVolumes())('p9m_sandboxes')).toBeNull()
+    expect(await host.ownVolumeProblem('p9m_sandboxes')).toBeNull()
     expect(d.volumes.get('p9m_sandboxes')!.Options!.device).toBe(BOXES)
+  })
+  it('looks only at the volume the create names, not at another that is wrong', async () => {
+    const d = fakeDocker({ volumes: [bind('p9m_sandboxes', '/moved'), bind(ROOT, '/elsewhere')], containers: [uses('p9m_sandboxes')] })
+    const { host } = await filterHost(d, { HOST_MOUNT_ROOTS: '/mnt/disk' })
+    expect(await host.ownVolumeProblem(ROOT)).toBeNull()
+    expect(d.calls).toEqual([`remove ${ROOT}`, `make ${ROOT} rbind,rslave /mnt/disk`])
+    expect(d.urls.filter(u => u.includes('p9m_sandboxes'))).toEqual([])
   })
   it('creates at the same moment share one look', async () => {
     const d = fakeDocker(), { host } = await filterHost(d)
-    expect(await Promise.all([1, 2, 3].map(async () => (await host.lookAtOwnVolumes())('p9m_sandboxes')))).toEqual([null, null, null])
+    expect(await Promise.all([1, 2, 3].map(() => host.ownVolumeProblem('p9m_sandboxes')))).toEqual([null, null, null])
     expect(d.calls).toHaveLength(1)
   })
   it("cannot tell the host's opt/sandboxes: does not make its volume, and says so, at the start and at a create", async () => {
@@ -303,11 +309,11 @@ describe('docker-filter itself', () => {
     await host.makeOwnVolumes(l => log.push(l))
     expect(d.calls).toEqual([`make ${ROOT} rbind,rslave /mnt/disk`])
     expect(log.join()).toMatch(/WARNING.*p9m_sandboxes.*HOST_SANDBOXES_DIR/)
-    expect((await host.lookAtOwnVolumes())('p9m_sandboxes')).toMatch(/HOST_SANDBOXES_DIR/)
+    expect(await host.ownVolumeProblem('p9m_sandboxes')).toMatch(/HOST_SANDBOXES_DIR/)
   })
   it("a root's volume that is not wanted any more", async () => {
     const { host } = await filterHost(fakeDocker())
-    expect((await host.lookAtOwnVolumes())(`p9m_host_${sha12('/gone')}`)).toMatch(/not in HOST_MOUNT_ROOTS/)
+    expect(await host.ownVolumeProblem(`p9m_host_${sha12('/gone')}`)).toMatch(/not in HOST_MOUNT_ROOTS/)
   })
   it("an old root's volume that cannot be removed: the log names it, and does not say that nothing was looked at", async () => {
     const [a, b] = ['/a', '/b'].map(r => `p9m_host_${sha12(r)}`)
