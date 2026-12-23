@@ -120,12 +120,12 @@ it('off on the server: nothing', () => {
 
 it("as new under a name that was another user's: refused before the backup is looked at", () => {
   claimName('bobs', 'bob@x')
-  nameRemoved('bobs')
+  nameRemoved('bobs', 'bob@x')
   expect(codeOf(() => askRestore(ann, { sandbox: 'p9m-shop' }, ID, { how: 'restore_as_new', name: 'bobs' }))).toBe('INVALID')
-  expect(() => askRestore(ann, { sandbox: 'p9m-shop' }, ID, { how: 'restore_as_new', name: 'bobs' })).toThrow("this name belongs to another user's removed sandbox: choose another")
+  expect(() => askRestore(ann, { sandbox: 'p9m-shop' }, ID, { how: 'restore_as_new', name: 'bobs' })).toThrow("this name belongs to another user's removed sandbox: choose another, or ask the admin to free it")
   expect(scheduler.queueRestore).not.toHaveBeenCalled()
   expect(asNew(ann, 'copy2')).toBe('done')
-  claimName('mine', 'ann@x'); nameRemoved('mine')
+  claimName('mine', 'ann@x'); nameRemoved('mine', 'ann@x')
   expect(asNew(ann, 'mine')).toBe('done')
 })
 

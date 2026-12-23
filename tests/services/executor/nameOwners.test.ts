@@ -18,7 +18,7 @@ const { creatingDone, markCreating } = await import('../../../services/executor/
 const { forgetSandboxDir } = await import('../../../services/sandboxPaths')
 
 const ALICE = 'alice@x.test', BOB = 'bob@x.test'
-const OTHERS = { code: 'NAME_OWNED', status: 409, message: "this name belongs to another user's removed sandbox: choose another" }
+const OTHERS = { code: 'NAME_OWNED', status: 409, message: "this name belongs to another user's removed sandbox: choose another, or ask the admin to free it" }
 const tops: string[] = []
 let top = ''
 const file = () => path.join(top, 'executor', 'name-owners.json')
@@ -64,7 +64,7 @@ describe('whose a name is', () => {
     N.startNameOwners()
     N.claimName('shop', ALICE)
     expect(saved()).toEqual({ shop: { owner: ALICE } })
-    N.nameRemoved('shop')
+    N.nameRemoved('shop', ALICE)
     expect(saved()).toEqual({ shop: { owner: ALICE, removedAt: expect.any(String) } })
     for (const other of [BOB, 'admin', 'boss@x.test']) expect(() => N.claimName('shop', other)).toThrow(expect.objectContaining(OTHERS))
     // Also after a restart
@@ -76,14 +76,23 @@ describe('whose a name is', () => {
   it("every admin's names are the admin's", () => {
     N.startNameOwners()
     N.claimName('tools', 'boss@x.test')
-    N.nameRemoved('tools')
+    N.nameRemoved('tools', 'admin')
     expect([may('tools', 'admin'), may('tools', ALICE)]).toEqual(['yes', 'NAME_OWNED'])
+  })
+  it("its removed sandbox was another's than the file says: nobody's; not known whose it was: as the file says", () => {
+    N.startNameOwners()
+    N.claimName('shop', ALICE); N.nameRemoved('shop', BOB)
+    N.claimName('mine', ALICE); N.nameRemoved('mine', ALICE)
+    N.claimName('torn', ALICE); N.nameRemoved('torn', null)
+    N.nameRemoved('byhand', BOB)
+    expect(Object.fromEntries(Object.entries(saved()).map(([k, e]) => [k, e.owner]))).toEqual({ shop: null, mine: ALICE, torn: ALICE, byhand: BOB })
+    expect([may('shop', ALICE), may('shop', BOB)]).toEqual(['NAME_OWNED', 'NAME_OWNED'])
   })
   it('a create given up before anything was made leaves the name as it was', () => {
     N.startNameOwners()
     N.claimName('shop', ALICE)()
     expect(may('shop', BOB)).toBe('yes')
-    N.claimName('shop', ALICE); N.nameRemoved('shop')
+    N.claimName('shop', ALICE); N.nameRemoved('shop', ALICE)
     const before = saved()
     N.claimName('shop', ALICE)()
     expect(saved()).toEqual(before)
@@ -167,7 +176,7 @@ describe('the file', () => {
   })
   it('one put back by hand and a removal cut short are put right at the next start', () => {
     N.startNameOwners()
-    N.claimName('back', ALICE); N.nameRemoved('back')
+    N.claimName('back', ALICE); N.nameRemoved('back', ALICE)
     N.claimName('cut', ALICE)
     sandbox('back', ALICE); sandbox('byhand', BOB)
     N.startNameOwners()
@@ -181,7 +190,7 @@ describe('the admin frees a name', () => {
     N.startNameOwners()
     N.claimName(raw, ALICE)
     push(raw); push(raw, 'other')
-    N.nameRemoved(raw)
+    N.nameRemoved(raw, ALICE)
   }
   it("its images go first, then it is anybody's; another's images stay", async () => {
     removed('shop'); push('shop-2')
@@ -203,6 +212,17 @@ describe('the admin frees a name', () => {
     await expect(N.clearName('shop')).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/try again in 6 min/) })
     expect(() => N.forgetName('shop')).toThrow()
     expect(fs.existsSync(repo('shop'))).toBe(true)
+  })
+  it('nor when the time of the removal could not be written', async () => {
+    const { error } = quiet()
+    vi.useFakeTimers({ now: Date.now(), toFake: ['Date'] })
+    N.startNameOwners()
+    N.claimName('shop', ALICE); push('shop')
+    vi.setSystemTime(Date.now() + 3600_000)
+    disk.fail = true
+    N.nameRemoved('shop', ALICE)
+    expect(error.mock.calls.flat().join()).toMatch(/shop.*disk full/)
+    await expect(N.clearName('shop')).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/try again in 6 min/) })
   })
   it('not while there is a sandbox of that name, one is being made, or something of it is left in Docker', async () => {
     removed('shop'); later()

@@ -223,6 +223,11 @@ describe('sandbox service', () => {
     vi.mocked(claimName).mockImplementationOnce(() => { throw new Error('disk full') })
     await expect(createSandbox('u1x', true, undefined, undefined, 'bob@x.io', 'starter')).rejects.toThrow('disk full')
     expect(fs.mkdirSync).not.toHaveBeenCalled()
+    // Its folder cannot be made: the name is given back
+    undoClaim.mockClear()
+    vi.mocked(fs.mkdirSync).mockImplementation(((p: string) => { if (/p9m-u1y$/.test(String(p))) throw new Error('no space') }) as never)
+    try { await expect(createSandbox('u1y', true, undefined, undefined, 'bob@x.io', 'starter')).rejects.toThrow('no space') } finally { vi.mocked(fs.mkdirSync).mockReset() }
+    expect(undoClaim).toHaveBeenCalledTimes(1)
   }, 60000)
 
   // The executor checks a creator token's list on every call: what it made is on it for the rest of the request
@@ -1070,7 +1075,7 @@ describe('archiveSandbox', () => {
     expect(nameRemoved).not.toHaveBeenCalled()
     await sandboxService.archiveSandbox(ADMIN, name)
     // From when on nobody gets a new push token for it
-    expect(nameRemoved).toHaveBeenCalledExactlyOnceWith(name.replace(/^p9m-/, ''))
+    expect(nameRemoved).toHaveBeenCalledExactlyOnceWith(name.replace(/^p9m-/, ''), 'admin')
     expect(forgetSandbox).toHaveBeenCalledExactlyOnceWith(name)
   })
 

@@ -184,7 +184,7 @@ function pushedTo(raw: string): boolean {
 export function refuseOthersName(raw: string, owner: string): void {
   const e = known().names.get(raw)
   if (e ? e.owner !== null && sameOwner(e.owner, owner) : !pushedTo(raw)) return
-  throw Object.assign(new ExecutorError(409, "this name belongs to another user's removed sandbox: choose another"), { code: 'NAME_OWNED' })
+  throw Object.assign(new ExecutorError(409, "this name belongs to another user's removed sandbox: choose another, or ask the admin to free it"), { code: 'NAME_OWNED' })
 }
 
 /** The name is this user's from now on, on the disk before anything of the sandbox is made. The answer undoes it */
@@ -195,12 +195,22 @@ export function claimName(raw: string, owner: string): () => void {
   return () => { try { commit(withName(known(), raw, before)) } catch (err) { console.error(`[names] ${raw}: stays ${owner}'s:`, textOf(err)) } }
 }
 
-/** Its sandbox is gone: from when on no new push token is given for it */
-export function nameRemoved(raw: string): void {
+/**
+ * Its sandbox is gone: from when on no new push token is given for it. owner: whose the sandbox was (null: not known);
+ * another than the file says (one put there by hand), and the name is nobody's to take: the images may be of either.
+ */
+export function nameRemoved(raw: string, owner: string | null): void {
+  let next: Names | null = null
   try {
-    const s = load()
-    commit(withName(s, raw, { owner: s.names.get(raw)?.owner ?? null, removedAt: new Date().toISOString() }))
-  } catch (err) { console.error(`[names] ${raw}: when it was removed is not kept:`, textOf(err)) }
+    const s = load(), e = s.names.get(raw)
+    const whose = !e ? owner : owner !== null && e.owner !== null && !sameOwner(owner, e.owner) ? null : e.owner
+    next = withName(s, raw, { owner: whose, removedAt: new Date().toISOString() })
+    commit(next)
+  } catch (err) {
+    // Not on the disk: remembered here, so that clearName waits for the last push all the same
+    if (next) state = next
+    console.error(`[names] ${raw}: when it was removed is not written down:`, textOf(err))
+  }
 }
 
 /** The names no sandbox has now and that are somebody's */

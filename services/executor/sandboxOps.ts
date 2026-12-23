@@ -277,8 +277,10 @@ export const sandboxOps = {
     // as host root and can chmod it, but not this parent, so a setuid file it plants there stays out of reach of
     // unprivileged host users
     const undoClaim = claimName(rawName, owner)
-    fs.mkdirSync(path.dirname(dir), { recursive: true })
-    fs.mkdirSync(dir, { mode: 0o700 })
+    try {
+      fs.mkdirSync(path.dirname(dir), { recursive: true })
+      fs.mkdirSync(dir, { mode: 0o700 })
+    } catch (err) { undoClaim(); throw err }
     if (certs) {
       const serverCertsDir = `${dir}/certs/server`
       const clientCertsDir = `${dir}/certs/client`
@@ -634,8 +636,11 @@ export const sandboxOps = {
 async function inPhases(name: string, remove: () => Promise<string>): Promise<string> {
   const id = beginRemoval(name, incarnationOf(name) ?? 'unknown')
   let result: string
+  // Read before its folder goes; not ownerOfSandbox, which says admin when it cannot read it
+  let owner: string | null = null
+  try { owner = ownerOfCompose(fs.readFileSync(`${sandboxDir(name)}/docker-compose.yml`, 'utf8')) } catch { /* not known */ }
   // Its folder is gone: no token to push is given for it from now on. The name stays its owner's
-  const gone = () => { const raw = rawNameOf(name); if (raw) nameRemoved(raw); removalGone(id) }
+  const gone = () => { const raw = rawNameOf(name); if (raw) nameRemoved(raw, owner); removalGone(id) }
   try { result = await remove() } catch (err) {
     if (sandboxDir(name) === null) gone()
     else removalFailed(id)

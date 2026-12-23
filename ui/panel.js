@@ -950,7 +950,10 @@
       { label: 'Name', value: n => n.name }, { label: 'Owner', value: n => n.owner || '' }, { label: 'Removed', desc: true, value: n => timeValue(n.removed_at) },
       { label: 'Images', title: 'Whether something was pushed to the registry under it', value: n => n.images ? 0 : 1 }, { label: '' },
     ]
-    const rows = sortRows(names, cols, sort).map(n => `<tr><td>${esc(n.name)}</td><td>${n.owner ? esc(n.owner === 'admin' ? 'admin API' : n.owner) : '<span class="muted">not known</span>'}</td><td>${n.removed_at ? `<span title="${esc(n.removed_at)}">${esc(relativeAge(new Date(n.removed_at), now))}</span>` : '<span class="muted">—</span>'}</td><td>${n.images ? 'yes' : 'no'}</td><td><button type="button" class="link" data-name-free="${esc(n.name)}" title="Delete its images, then anybody may use the name">Free…</button></td></tr>`).join('')
+    const count = new Map()
+    for (const n of names) count.set(n.owner, (count.get(n.owner) || 0) + 1)
+    const many = n => count.get(n.owner) > 1 ? ` <span class="muted">(${count.get(n.owner)} names)</span>` : ''
+    const rows = sortRows(names, cols, sort).map(n => `<tr><td>${esc(n.name)}</td><td>${n.owner ? esc(n.owner === 'admin' ? 'admin API' : n.owner) + many(n) : '<span class="muted">not known</span>'}</td><td>${n.removed_at ? `<span title="${esc(n.removed_at)}">${esc(relativeAge(new Date(n.removed_at), now))}</span>` : '<span class="muted">—</span>'}</td><td>${n.images ? 'yes' : 'no'}</td><td><button type="button" class="link" data-name-free="${esc(n.name)}" title="Delete its images, then anybody may use the name">Free…</button></td></tr>`).join('')
     return `<section class="ov-box"><h2>Names of removed sandboxes</h2><div class="ov-tablewrap"><table class="ov-table"><thead>${headRow('ov-names', cols, sort)}</thead><tbody>${rows}</tbody></table></div><p class="ov-note">Only its owner can make a sandbox of such a name again, and finds the images there. Freeing one deletes its images from the registry; then anybody may use it.</p></section>`
   }
 
