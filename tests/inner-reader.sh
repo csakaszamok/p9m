@@ -159,8 +159,12 @@ for _ in $(seq 1 30); do code=$(containers "$BAD"); [ "$code" = 200 ] && break; 
 [ "$code" = 200 ] || fail "the containers of $BAD before its Docker is changed: $code"
 inside "$BAD" docker run -d --name endless --network host -v /certs/server:/certs:ro ghcr.io/csakaszamok/python:3-alpine python3 -u -c "$SERVER" >/dev/null || fail "no test server in $BAD"
 inside "$BAD" iptables -t nat -I PREROUTING 1 -p tcp --dport 2376 -j REDIRECT --to-ports 9999 || fail "port 2376 of $BAD cannot be taken"
-# A connection kept from before still reaches its dockerd: for 30 s at most
-for _ in $(seq 1 45); do code=$(containers "$BAD" 40); [ "$code" = 200 ] || break; sleep 1; done
+# The rule is for new connections only, and those the reader keeps from before are in use every 10 s, so they never
+# go by themselves: a new reader has none
+docker restart -t 1 "$inner" >/dev/null || fail "p9m-inner cannot be restarted"
+for _ in $(seq 1 60); do code=$(containers "$GOOD" 5); [ "$code" = 200 ] && break; sleep 0.5; done
+[ "$code" = 200 ] || fail "the containers of $GOOD after a restart of the reader: $code"
+code=$(containers "$BAD" 40)
 [ "$code" != 200 ] || fail "$BAD is still answered by its own Docker: what follows would show nothing"
 asked() { inside "$BAD" docker logs endless 2>/dev/null | grep -c '^ASKED ' || true; }
 before=$(asked); [ "$before" -gt 0 ] || fail "nobody asked the test server in $BAD"
