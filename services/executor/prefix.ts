@@ -21,6 +21,6 @@ export function prefixProblem(prefix = sandboxPrefix(), dirs: { name: string; di
 export function refuseOtherPrefix(holdMs: number, o: Pick<RefuseDeps, 'log' | 'hold' | 'exit'> = realRefuseDeps, problem = prefixProblem()): void {
   if (!problem) return
   o.log(`FATAL: ${problem}`)
-  o.hold(holdMs)
+  if (holdMs) o.hold(holdMs)
   o.exit(1)
 }

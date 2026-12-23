@@ -342,9 +342,12 @@ services:
     volumes:
       - ./data:/app/legacy-data:ro
       - ./data/executor:/app/data/executor
+      # Only looked at: sandboxes of another SANDBOX_PREFIX stop the start before anything is moved
+      - ./opt/sandboxes:/opt/sandboxes:ro
     environment:
       LEGACY_DATA_DIR: /app/legacy-data
       P9M_COMPOSE: "0.26"
+      SANDBOX_PREFIX: ${SANDBOX_PREFIX:-p9m}
       WEB_USER: ${WEB_USER:-}
     network_mode: none
     read_only: true

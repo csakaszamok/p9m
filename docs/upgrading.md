@@ -2,7 +2,7 @@
 
 **One minor version at a time.** From 0.25.x to 0.26.y, then to 0.27.z; within 0.26 to any other 0.26.y; to 1.0 from any 0.x, but not past 1.0. Take the newest patch of each version on the way ([releases](https://github.com/csakaszamok/p9m/releases)), read its section below, and let it start before you go on: `sudo cat data/executor/version.json` names the version once its start is through. From 0.26 on Purgatorium refuses data that is older than that before it changes anything: `docker compose logs | grep FATAL` says which version to install first, and the version you had can simply be started again.
 
-To this version, in the install directory (for another, change `v0.25.1`; the newest is on the [releases page](https://github.com/csakaszamok/p9m/releases)):
+**From 0.25: do [the steps below](#to-0260-the-login-service) instead**, of which these commands are one. To this version, in the install directory (for another, change `v0.25.1`; the newest is on the [releases page](https://github.com/csakaszamok/p9m/releases)):
 
 ```bash
 cp docker-compose.yml docker-compose.yml.before   # going back needs the old one
@@ -35,7 +35,7 @@ Who is signed in is decided by a new service, `p9m-login`. It alone holds the ad
     - `FILES_MAX_UPLOAD`: it did nothing either (the limit was `100m`), and counts now.
 2. If you have a `docker-compose.override.yml`, look at what it gives `p9m` for signing in: `extra_hosts`, `dns`, `NODE_EXTRA_CA_CERTS`, `OIDC_*`, `SESSION_SECRET`, `ADMIN_*`. **Move all of that to `p9m-login`**, which signs people in now. Left at `p9m`, signing in with OIDC fails or is off without a word, and the secrets stay in the service that faces the internet. A `SANDBOX_PREFIX` there goes to `.env` ([more](#sandbox_prefix)).
 3. Look whether one of these is yours, and do what it says **before you go on**. On most servers none is:
-    - [an OIDC provider in a container of this host](#an-oidc-provider-on-this-host): without its new network nobody can sign in with it;
+    - [an OIDC provider in a container of this host](#an-oidc-provider-on-this-host): without its new network nobody can sign in with it. Only prepare its lines now, and put them in at step 5: before that every `docker compose` command fails on them;
     - [a runtime of your own](#a-runtime-of-your-own) (a file you added to `runtimes/`): what it does may have to move into its image;
     - [sandboxes of two prefixes](#sandbox_prefix), from before and after `SANDBOX_PREFIX` was changed: those of one have to go;
     - [containers of your own that Sablier starts and stops](#containers-of-your-own-on-purgatoriums-sablier): they need another one.
@@ -46,11 +46,11 @@ Who is signed in is decided by a new service, `p9m-login`. It alone holds the ad
     sudo bash check-host.sh   # without root it cannot see which version the data is from
     ```
 
-5. **Replace `docker-compose.yml`** with this release's and start it: the commands at the top of this page, which keep a copy of the old file.
+5. **Replace `docker-compose.yml`** with this release's and start it: the commands at the top of this page, which keep a copy of the old file. What you prepared for an OIDC provider goes in after the download, before `docker compose pull`.
 6. Run `sudo bash check-host.sh` once more: what it still names is open.
 7. Once it runs, look through what else is new for you: [sysbox 0.7.2](#sysbox-072), [RSA keys under 2048 bits](#rsa-keys-under-2048-bits), [three sandbox names](#sandboxes-named-internal-registry-cache-or-registry-cache-ghcr) and [owners with a `$` in their address](#owners-with-a-in-their-address).
 
-**If `docker compose up -d` fails**, Purgatorium does not start, and nothing in `data/` is changed (but see `SANDBOX_PREFIX` below). Running sandboxes run on meanwhile, but their apps do not answer, no sandbox wakes, and there is no web UI, no API, no registry and no SSH or TCP address. Look for the reason, mend it, and run `docker compose up -d` again:
+**If `docker compose up -d` fails**, Purgatorium does not start, and what a `FATAL` line refuses is refused before anything in `data/` is changed. Running sandboxes run on meanwhile, but their apps do not answer, no sandbox wakes, and there is no web UI, no API, no registry and no SSH or TCP address. Look for the reason, mend it, and run `docker compose up -d` again:
 
 ```bash
 docker compose logs | grep FATAL
@@ -66,7 +66,7 @@ docker compose logs p9m-login-data
 
     If 0.25 did run here, an empty folder got lost, for example when `data/` was moved: `sudo mkdir -p data/executor/copies data/executor/exports`, then `docker compose up -d`.
 - **A `WEB_USER=0:0` line, or the old `docker-compose.yml` with the new version:** the first command says so. Do steps 1 and 5.
-- **`SANDBOX_PREFIX is ...`, or `cannot begin a sandbox's name`:** `p9m-executor` does not start, and `p9m` waits for it. The log names the sandboxes. Do step 1; with sandboxes of two prefixes see [`SANDBOX_PREFIX`](#sandbox_prefix). The lists of tokens and SSH keys have moved by then, which does no harm; to go back to 0.25 instead, follow [Going back](#going-back-to-025).
+- **`SANDBOX_PREFIX is ...`, or `cannot begin a sandbox's name`:** the first command names the sandboxes. Do step 1; with sandboxes of two prefixes see [`SANDBOX_PREFIX`](#sandbox_prefix).
 - **`Cannot find module` (`ERR_MODULE_NOT_FOUND`):** the new `docker-compose.yml` with an older version in `P9M_VERSION`, such as `0.25`. Do step 1.
 - **A list that cannot be read:** the second command names the file.
 - **`data/login cannot be used by 10002:10002`:** `data/` is on a file system where root cannot give a folder to another user, such as an NFS export with `root_squash`. Put `data/` on a disk of this server, or export it with `no_root_squash`. `data/login cannot be made ready for p9m-login: no room on its disk` is only a full disk or quota: make room.
@@ -83,7 +83,7 @@ What changes:
 
 #### An OIDC provider on this host
 
-`p9m-login` asks the provider, and it is on a network of its own, `login-net`. If `OIDC_ISSUER` names a container of this host, put it on this network too, in `docker-compose.override.yml`, together with step 5 (0.25's `docker-compose.yml` does not have the network):
+`p9m-login` asks the provider, and it is on a network of its own, `login-net`. If `OIDC_ISSUER` names a container of this host, put it on this network too, in `docker-compose.override.yml`, at step 5 and not before (0.25's `docker-compose.yml` does not have the network):
 
 ```yaml
 services:
@@ -106,7 +106,7 @@ Only on Docker Desktop for Windows, where sandboxes run on `qemu`; other sandbox
 
 #### `SANDBOX_PREFIX`
 
-Only if you ever set it, in `.env` or in an override file. It is what a sandbox's name begins with, `p9m` when not set. `docker-compose.yml` now passes it on from `.env`; before, a line there did nothing. If you set it in an override file, move it to `.env`: `docker-filter` must have the same one, or it refuses everything Purgatorium asks Docker for your sandboxes (its log then names them). A sandbox is known by it alone, so `p9m-executor` does not start while `opt/sandboxes` holds a sandbox with another prefix: its log (`docker compose logs p9m-executor`) names them. Set `SANDBOX_PREFIX` to what their names begin with (remove the line for `p9m-...`), then `docker compose up -d`. `sudo bash check-host.sh` says before the upgrade whether the two go together. With sandboxes of two prefixes, delete those of one of them (that [archives](archive.md) them) in the release you have, before you upgrade.
+Only if you ever set it, in `.env` or in an override file. It is what a sandbox's name begins with, `p9m` when not set. `docker-compose.yml` now passes it on from `.env`; before, a line there did nothing. If you set it in an override file, move it to `.env`: `docker-filter` must have the same one, or it refuses everything Purgatorium asks Docker for your sandboxes (its log then names them). A sandbox is known by it alone, so Purgatorium does not start while `opt/sandboxes` holds a sandbox with another prefix: `docker compose logs | grep FATAL` names them. Set `SANDBOX_PREFIX` to what their names begin with (remove the line for `p9m-...`), then `docker compose up -d`. `sudo bash check-host.sh` says before the upgrade whether the two go together. With sandboxes of two prefixes, delete those of one of them (that [archives](archive.md) them) in the release you have, before you upgrade.
 
 #### Sandboxes named `internal`, `registry-cache` or `registry-cache-ghcr`
 

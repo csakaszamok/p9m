@@ -248,8 +248,8 @@ describe('docker-compose.yml', () => {
       const once = services['p9m-executor-data']
       expect(once.image).toBe(web.image)
       expect(once.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/executor/moveData.ts'])
-      expect(once.volumes).toEqual(['./data:/app/legacy-data:ro', './data/executor:/app/data/executor'])
-      expect(once.environment).toEqual({ LEGACY_DATA_DIR: '/app/legacy-data', P9M_COMPOSE: '0.26', WEB_USER: '${WEB_USER:-}' })
+      expect(once.volumes).toEqual(['./data:/app/legacy-data:ro', './data/executor:/app/data/executor', './opt/sandboxes:/opt/sandboxes:ro'])
+      expect(once.environment).toEqual({ LEGACY_DATA_DIR: '/app/legacy-data', P9M_COMPOSE: '0.26', SANDBOX_PREFIX: ex.environment!.SANDBOX_PREFIX, WEB_USER: '${WEB_USER:-}' })
       expect([once.network_mode, once.read_only, once.restart]).toEqual(['none', true, 'no'])
       expect(once.cap_drop).toEqual(['ALL'])
       expect(ex.depends_on?.['p9m-executor-data']?.condition).toBe('service_completed_successfully')

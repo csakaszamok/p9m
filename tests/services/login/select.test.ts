@@ -31,7 +31,7 @@ class Exit extends Error { constructor(readonly code: unknown) { super(`exit ${c
 /** Loads a file as its process does, with these variables; what it said, how long it waited, and its exit code (null: it goes on) */
 async function load(file: string, env: Record<string, string | undefined>): Promise<{ said: string; held: number[]; code: unknown }> {
   vi.resetModules()
-  for (const k of ['P9M_LOGIN_SOCKET', 'P9M_LOGIN_KEY', 'P9M_COMPOSE', 'WEB_USER']) vi.stubEnv(k, env[k])
+  for (const k of ['P9M_LOGIN_SOCKET', 'P9M_LOGIN_KEY', 'P9M_COMPOSE', 'WEB_USER', 'SANDBOX_PREFIX']) vi.stubEnv(k, env[k])
   const said = vi.spyOn(console, 'error').mockImplementation(() => {})
   const held: number[] = []
   vi.spyOn(Atomics, 'wait').mockImplementation(((_a: unknown, _i: number, _v: number, ms: number) => { held.push(ms); return 'timed-out' }) as never)
@@ -134,6 +134,10 @@ describe('the one-shots, refused', () => {
   const CASES: [Part, string, Record<string, string>, string | null][] = [
     ...ONE_SHOTS.flatMap((p): typeof CASES => [[p, 'an old compose file', {}, null], [p, 'WEB_USER=0:0', { ...NOW, WEB_USER: '0:0' }, null]]),
     ['p9m-executor-data', 'data from before 0.25', NOW, null], ['p9m-executor-data', 'data of a version too old', NOW, '0.1.0'],
+    ['p9m-executor-data', 'sandboxes of another SANDBOX_PREFIX', { ...NOW, SANDBOX_PREFIX: 'box' }, '0.25.0'],
+    ['p9m-executor-data', 'a SANDBOX_PREFIX no name can begin with', { ...NOW, SANDBOX_PREFIX: 'P9M' }, '0.25.0'],
+    // What it says first: which version to go through, not the prefix
+    ['p9m-executor-data', 'both', { ...NOW, SANDBOX_PREFIX: 'box' }, '0.1.0'],
   ]
   it.each(CASES)(
     '%s, %s: names, contents, modes and owners in data/ are as before', async (part, _, env, recorded) => {
@@ -142,6 +146,9 @@ describe('the one-shots, refused', () => {
       for (const f of ['access-tokens.json', 'ssh-keys.json', 'backup-repositories.json', 'disk-usage.json']) fs.writeFileSync(path.join(data, f), '[]', { mode: 0o600 })
       fs.writeFileSync(path.join(data, 'registry-auth.crt'), 'x')
       if (recorded) fs.writeFileSync(path.join(data, 'executor', 'version.json'), JSON.stringify({ version: recorded }))
+      const sandbox = path.join(top, 'sandboxes', 'admin', 'p9m-a')
+      fs.mkdirSync(sandbox, { recursive: true }); fs.writeFileSync(path.join(sandbox, 'docker-compose.yml'), 'services: {}\n')
+      vi.stubEnv('SANDBOXES_DIR', path.join(top, 'sandboxes'))
       vi.stubEnv('P9M_PACKAGE_JSON', path.join(ROOT, 'package.json'))
       vi.stubEnv('LOGIN_DATA_DIR', path.join(data, 'login')); vi.stubEnv('EXECUTOR_DATA_DIR', path.join(data, 'executor')); vi.stubEnv('LEGACY_DATA_DIR', data)
       // Its folders are fixed paths: whether it would do anything at all
@@ -151,6 +158,7 @@ describe('the one-shots, refused', () => {
       const r = await load(PARTS[part].entry, env)
       expect([r.code, r.held]).toEqual([1, []])
       expect(r.said).toMatch(/^FATAL: [^\n]+$/)
+      if (env.SANDBOX_PREFIX) expect(r.said).toMatch(recorded === '0.1.0' ? /^FATAL: data\/ is from / : /^FATAL: SANDBOX_PREFIX/)
       expect(state()).toEqual(before)
       expect([give.mock.calls, copy.mock.calls]).toEqual([[], []])
     })
