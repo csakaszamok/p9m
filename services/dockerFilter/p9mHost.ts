@@ -253,7 +253,13 @@ export function dockerHost(o: HostOptions): Host & SablierHost & { makeOwnVolume
       const answer = await get(`/volumes/${encodeURIComponent(name)}`)
       if (answer.status === 404) return null
       if (answer.status !== 200 || !isObj(answer.body)) throw new Error('docker-filter cannot read a volume')
-      return { labels: labelsOf(answer.body.Labels), options: isObj(answer.body.Options) ? answer.body.Options : null }
+      return { labels: labelsOf(answer.body.Labels), options: isObj(answer.body.Options) ? answer.body.Options : null, driver: answer.body.Driver, mountpoint: answer.body.Mountpoint }
+    },
+    async overlayOn(folder) {
+      const answer = await get('/volumes')
+      if (answer.status !== 200 || !isObj(answer.body)) throw new Error('docker-filter cannot list volumes')
+      return (Array.isArray(answer.body.Volumes) ? answer.body.Volumes.filter(isObj) : [])
+        .some(v => isObj(v.Options) && typeof v.Options.o === 'string' && v.Options.o.includes(`${folder}/`))
     },
     ownVolumeProblem: volumes.problem,
     async volumeUsers(name) {

@@ -25,6 +25,8 @@ vi.mock('../../../services/versionStep', () => ({ recordVersion: vi.fn(() => { o
 vi.mock('../../../services/backup/run', () => ({
   recoverBackups: vi.fn(async (around: () => Promise<unknown>) => { order.push('recover begins'); await around(); order.push('recover ends') }),
 }))
+const holders = vi.hoisted(() => ({ looks: 0 }))
+vi.mock('../../../services/executor/holders', () => ({ removeLeftHolders: async () => { holders.looks++ } }))
 const off = vi.hoisted(() => ({ said: [] as string[] }))
 vi.mock('../../../services/backup/scheduler', () => ({ startBackupScheduler: vi.fn(() => { order.push('backup scheduler') }), leaveBackupsOff: (why: string) => { off.said.push(why) } }))
 vi.mock('../../../services/registryGc', () => ({ startRegistryGc: vi.fn(() => { order.push('registry gc') }) }))
@@ -83,13 +85,14 @@ describe('startExecutorBackground', () => {
       'apps-domain', 'network', 'egress', 'image', 'sleep-prune', 'logs p9m-a p9m-b', 'timeout', 'apps-domain', 'network', 'egress', 'image', 'sleep-prune', 'logs p9m-a', 'timeout'])
   })
   it('Docker has sandboxes and the folder is empty: no migration, no backup, no base removed, a line in the log', async () => {
-    order.length = 0; folders.gone = 'opt/sandboxes is empty'; bases.clean.mockClear(); off.said = []
+    expect(holders.looks).toBeGreaterThan(0) // by the starts above
+    order.length = 0; folders.gone = 'opt/sandboxes is empty'; bases.clean.mockClear(); holders.looks = 0; off.said = []
     startExecutorBackground({ egressReady: Promise.resolve() })
     await vi.waitFor(() => expect(off.said).toHaveLength(1))
     await new Promise(r => setTimeout(r, 20))
     folders.gone = null
     expect(order).toEqual(['usage sampler 10000', 'disk sampler', 'registry gc'])
-    expect(bases.clean).not.toHaveBeenCalled()
+    expect(bases.clean).not.toHaveBeenCalled(); expect(holders.looks).toBe(0)
     expect(console.error).toHaveBeenCalledWith('[start] opt/sandboxes is empty')
   })
   it('sandboxes are to be made anew, which may take an hour: backups do not wait for its end', async () => {

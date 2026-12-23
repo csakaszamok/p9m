@@ -387,7 +387,7 @@ describe('p9m rules: a helper runs its own command and no other', () => {
 
   it('its own passes', async () => {
     for (const kind of ['disk-free', 'disk-usage', 'mount-options', 'subid', 'kata-version', 'sysbox-version', 'nudge', 'kvm-probe', 'export', 'export-sparse'] as const) await checkCreate(helper(kind, {}, runs(helperCommand(kind))), host)
-    await checkCreate(helper('system-base', {}, runs(helperCommand('system-base', ['165536', '165536', 'etc']))), host)
+    await checkCreate(helper('system-base', { NetworkMode: 'none' }, runs(helperCommand('system-base', ['165536', '165536', 'etc']))), host)
     await checkCreate(restic({ Entrypoint: ['sh'], Cmd: ['-ec', emptyScript('docker_data')] }), host)
   })
   it('another command, none, or an unknown kind is refused', async () => {
@@ -521,9 +521,10 @@ describe('p9m rules: a helper mounts the host folders of its kind', () => {
     ...Object.fromEntries((['disk-free', 'disk-usage', 'mount-options', 'subid', 'kata-version', 'sysbox-version', 'nudge', 'kvm-probe', 'export', 'export-sparse'] as const).map(k => [k, runs(helperCommand(k))])),
     'system-base': runs(helperCommand('system-base', ['165536', '165536', 'etc'])), restic: { ...SNAPSHOTS, Image: RESTIC_IMAGE }, clone: CLONE_PACK,
   }
+  const alone = (kind: string) => (kind === 'system-base' ? { NetworkMode: 'none' } : {})
   const mount = async (kind: string, Source: string, Target: string, ReadOnly: boolean, on = host) => {
-    const asMount = await refusal(checkCreate(helper(kind, { Mounts: [{ Type: 'bind', Source, Target, ReadOnly }] }, COMMANDS[kind]), on))
-    const asBind = await refusal(checkCreate(helper(kind, { Binds: [`${Source}:${Target}${ReadOnly ? ':ro' : ''}`] }, COMMANDS[kind]), on))
+    const asMount = await refusal(checkCreate(helper(kind, { ...alone(kind), Mounts: [{ Type: 'bind', Source, Target, ReadOnly }] }, COMMANDS[kind]), on))
+    const asBind = await refusal(checkCreate(helper(kind, { ...alone(kind), Binds: [`${Source}:${Target}${ReadOnly ? ':ro' : ''}`] }, COMMANDS[kind]), on))
     expect(asBind.split(':')[0], `${kind} ${Source} in Binds`).toBe(asMount.split(':')[0])
     return asMount.split(':')[0]
   }
@@ -613,7 +614,7 @@ describe('p9m rules: only the images Purgatorium runs', () => {
   it('a helper runs on its kind\'s image', async () => {
     for (const [body, Image] of [
       [helper('nudge', {}, { Cmd: ['true'] }), 'alpine'], [helper('disk-free', {}, runs(helperCommand('disk-free'))), 'ghcr.io/csakaszamok/alpine:3.22'],
-      [helper('system-base', {}, runs(helperCommand('system-base', ['1', '1', 'etc']))), 'ghcr.io/evil/foxglove:1'], [helper('restic', {}, SNAPSHOTS), 'ghcr.io/csakaszamok/restic:latest'],
+      [helper('system-base', { NetworkMode: 'none' }, runs(helperCommand('system-base', ['1', '1', 'etc']))), 'ghcr.io/evil/foxglove:1'], [helper('restic', {}, SNAPSHOTS), 'ghcr.io/csakaszamok/restic:latest'],
     ] as const) expect(await refusal(checkCreate({ ...body, Image }, fakeHost())), Image).toBe('image: Image')
   })
 })

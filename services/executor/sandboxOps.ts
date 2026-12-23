@@ -68,6 +68,7 @@ import { stackOfFiles } from './ownFolders'
 import { assertFoldersThere } from './refusedStarts'
 import { noteFailedStart, startWasRefused } from '../mountRefusal'
 import { fileTurn, forgetMove, movingStopped, startedAgain } from './moveState'
+import { removeLeftHolders } from './holders'
 import { cleanUnusedBases, ensureBase, ensurePinnedBase, prepareUppers, systemDirsOf, SYSTEM_FOLDER, type Base } from './systemBase'
 
 // The key files sshd in a sandbox makes (foxglove's sshd-prepare.sh), private and public
@@ -777,6 +778,7 @@ async function removeLive(name: string, dir: string, volumes: string[]): Promise
   forgetGateways()
   // Its base, if no other sandbox uses it
   try { cleanUnusedBases() } catch (err) { console.error('[base] clean-up failed:', err instanceof Error ? err.message : err) }
+  void removeLeftHolders()
 }
 
 /** A deleted sandbox's backups are kept for BACKUP_KEEP_DELETED; an upload ahead has to go from the storage too. */

@@ -16,10 +16,14 @@ import { isEmpty, isObj, PROJECT, Refused, SERVICE, type Labels, type Obj } from
 import { ALIAS_RULE, checkRoutingLabels, checkTraefikEndpoint, traefikAliases } from './sandboxLabels'
 import { checkSandboxShape } from './sandboxShape'
 import { backupMountProblem, HOST_FOLDER_RULE, hostFolderOf, subpathProblem } from './subpaths'
-import { hostRootVolume, isOwnVolume, sandboxesVolume } from './volumeNames'
+import {
+  BASE_USED_RULE, baseNamed, folderOf as volumeFolderOf, HOLDER, HOLDER_RULE, holderMountsProblem, holderName, HOLDS, mayBeSystem, NO_NETWORK, overlayProblem, SYSTEM_HELPERS, SYSTEM_RULE, systemMountProblem,
+  systemVolumeOf, type SystemVolume, type Volume,
+} from './systemVolumes'
+import { BASE_KEY, BASE_LABEL, baseKeyOf, hostRootVolume, isOwnVolume, sandboxesVolume, SYSTEM_DIR } from './volumeNames'
 import { isHelperCommand, isHelperEnv, isHelperTarget, REPOSITORY_FOLDER, RUNTIME_TARGETS, SSH_TARGET } from '../helperCommands'
 
-export { CLONE_IMAGE, DROPPED_READ, gatewayCommand, hostPath, Refused, RESTIC_IMAGE, type Labels }
+export { BASE_KEY, CLONE_IMAGE, DROPPED_READ, gatewayCommand, hostPath, Refused, RESTIC_IMAGE, type Labels }
 
 /** What the rules must know about the host; services/dockerFilter/p9mHost.ts answers from Docker and the folder. */
 export interface Host {
@@ -61,8 +65,10 @@ export interface Host {
   projectImages(project: string): Promise<string[]>
   /** A compose project that is a sandbox of this Purgatorium: not the own stack, no foreign container in it. */
   isSandboxProject(project: string): Promise<boolean>
-  /** A volume's labels, and its driver's options (null: none). */
-  volume(name: string): Promise<{ labels: Labels; options?: Record<string, unknown> | null } | null>
+  /** A volume as Docker describes it now; its driver's options null: none. */
+  volume(name: string): Promise<Volume | null>
+  /** Whether some overlay volume names a folder below this one of the host. */
+  overlayOn(folder: string): Promise<boolean>
   /** Every container, running or not, that mounts this volume: its labels and its image as Docker lists it. */
   volumeUsers(name: string): Promise<{ labels: Labels; image: unknown }[]>
   /** A look at one of the filter's own volumes (ownVolumes.ts): the rule a container that mounts it now would break; null: it is as it should be. */
@@ -156,6 +162,8 @@ export async function volumeIsOurs(name: string, labels: Labels, host: Host): Pr
   // The filter's own, whatever its labels say
   if (isOwnVolume(name, await host.ownProject())) return false
   if (labels[PROJECT] !== undefined) return host.isSandboxProject(labels[PROJECT])
+  // Looked at and removed; who mounts it is systemVolumes.ts's to say
+  if (systemVolumeOf(name, labels, await host.ownProject())?.kind === 'base') return true
   // An anonymous volume has no label saying whose it is, and any image with a VOLUME line makes one, for anyone on the
   // host: ours is one that containers of ours hold, and nobody else's (compose names it when it recreates a container,
   // while the old container is still there). One the egress gateway holds is no one else's to mount: whoever wrote in
@@ -227,6 +235,7 @@ const RESTIC_NAME = /^p9m-restic-[0-9a-f]{12}$/
 /** names: every `name` of the create's query. A helper has none, or restic's: Docker makes one up. */
 export function mayCreateAs(labels: Labels, names: string[]): boolean {
   if (labels[PROJECT] !== undefined) return names.length === 1 && mayRename(labels, names[0])
+  if (labels[HELPER] === HOLDER) return labels[HOLDS] !== undefined && names.length === 1 && names[0] === holderName(labels[HOLDS])
   return names.length === 0 || (names.length === 1 && labels[HELPER] === 'restic' && RESTIC_NAME.test(names[0]))
 }
 
@@ -494,10 +503,58 @@ async function allowedVolume(name: string, host: Host, at: string, look: OwnVolu
   const volume = await host.volume(name)
   // One that Docker would make on the way: only the backup cache
   if (!volume) { if (name !== RESTIC_CACHE) throw new Refused('volume', at); return }
+  if (systemVolumeOf(name, volume.labels, await host.ownProject())) throw new Refused(SYSTEM_RULE, at)
   if (!await volumeIsOurs(name, volume.labels, host)) throw new Refused('volume', at)
   // An overlay's folders are looked up again at every mount: checked again at every container made on it (a folder
   // swapped for a symlink since the volume was made would be followed)
   if (volume.options && Object.keys(volume.options).length) await overlayOptions(volume.options, name, volume.labels[PROJECT] ?? '', host, at)
+}
+
+/** Which of the volumes behind the system folders a mount names, with its folder on the host; null: none of them */
+async function systemMounted(source: unknown, host: Host): Promise<{ volume: SystemVolume; folder: string | null } | null> {
+  const stack = await host.ownProject()
+  if (typeof source !== 'string' || !mayBeSystem(source, stack)) return null
+  const found = await host.volume(source)
+  const volume = found && systemVolumeOf(source, found.labels, stack)
+  return volume && { volume, folder: volumeFolderOf(found) }
+}
+
+/** Whether it is one of them, and this helper may mount it so. Throws when it may not */
+async function allowedSystemVolume(mount: Obj, helper: string, host: Host, at: string): Promise<boolean> {
+  const found = await systemMounted(mount.Source, host)
+  if (!found) return false
+  const { volume, folder } = found
+  // One with options is some other folder of the host
+  const problem = folder === null || (volume.kind === 'system' && !await host.isSandboxProject(volume.project)) ? SYSTEM_RULE : systemMountProblem(mount, helper, volume)
+  if (problem) throw new Refused(problem, at)
+  if (volume.kind === 'base' && mount.ReadOnly !== true && await host.overlayOn(folder!)) throw new Refused(BASE_USED_RULE, at)
+  return true
+}
+
+/** The holder (systemVolumes.ts), a closed shape as the gateway's: what `docker create` sends for exactly this container */
+async function checkHolderCreate(body: Obj, labels: Labels, host: Host): Promise<Obj> {
+  const project = labels[HOLDS]
+  if (Object.keys(labels).sort().join() !== [HELPER, HOLDS].sort().join() || !await host.isSandboxProject(project)) throw new Refused(HOLDER_RULE, 'Labels')
+  const only = (...allowed: unknown[]): Field => (v, at) => { if (!isEmpty(v) && !allowed.includes(v)) throw new Refused(HOLDER_RULE, at); return isEmpty(v) ? undefined : v }
+  const kept = await read(body, {
+    Image: plain, Labels: texts, Env: plain, Cmd: plain, Entrypoint: plain, AttachStdout: only(true), AttachStderr: only(true),
+    HostConfig: object({
+      Mounts: listOf(MOUNT), NetworkMode: only('none'), CapDrop: exactly(['ALL'], capName, HOLDER_RULE), RestartPolicy: object({ Name: only('no') }),
+      LogConfig: object({ Type: oneOf('json-file', 'local', 'none'), Config: texts }), MemorySwappiness: only(-1),
+      ConsoleSize: (v, at) => { if (!Array.isArray(v) ? !isEmpty(v) : v.some(n => typeof n !== 'number')) throw new Refused(HOLDER_RULE, at); return undefined },
+    }),
+    NetworkingConfig: object({ EndpointsConfig: object({ none: object({}) }) }),
+  }, '')
+  const hc = isObj(kept.HostConfig) ? kept.HostConfig : {}
+  for (const key of ['NetworkMode', 'CapDrop']) if (hc[key] === undefined) throw new Refused(HOLDER_RULE, `HostConfig.${key}`)
+  const mounts = Array.isArray(hc.Mounts) ? hc.Mounts as Obj[] : []
+  const volumes: (SystemVolume | null)[] = []
+  for (const m of mounts) { const found = await systemMounted(m.Source, host); volumes.push(found?.folder ? found.volume : null) }
+  const problem = holderMountsProblem(mounts, volumes, project)
+  if (problem) throw new Refused(problem, 'HostConfig.Mounts')
+  checkHelper(HOLDER, kept)
+  await allowedImage(kept.Image, HOLDER, labels, host)
+  return kept
 }
 
 const DOCKER_SOCKET = /(^|\/)docker\.sock$/
@@ -593,6 +650,11 @@ function checkHelper(helper: string, body: Obj): void {
   if (!isHelperEnv(helper, entrypoint.length > 0, wordsOf(body.Env, 'Env'))) throw new Refused('helper', 'Env')
 
   const hc = isObj(body.HostConfig) ? body.HostConfig : {}
+  if (NO_NETWORK.includes(helper)) {
+    if (hc.NetworkMode !== 'none') throw new Refused('helper', 'HostConfig.NetworkMode')
+    const net = isObj(body.NetworkingConfig) && isObj(body.NetworkingConfig.EndpointsConfig) ? body.NetworkingConfig.EndpointsConfig : {}
+    if (Object.keys(net).some(n => n !== 'none')) throw new Refused('helper', 'NetworkingConfig.EndpointsConfig')
+  }
   /** bind: a host folder or file is bound there, which helperMayBind allowed at this place */
   const target = (t: unknown, bind: boolean, at: string) => {
     if (typeof t !== 'string' || !isHelperTarget(helper, t)) throw new Refused('helper', at)
@@ -650,6 +712,7 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
     checkRoutingLabels(labels, host.sandboxPrefix, host.ownHosts)
     return checkGatewayCreate(body, labels, host, look)
   }
+  if (helper === HOLDER) return checkHolderCreate(body, labels, host)
   const sysAdminHelper = helper !== null && SYS_ADMIN_HELPERS[helper] !== undefined && SYS_ADMIN_HELPERS[helper] === image
   const sysAdmin = sysAdminHelper && !isEmpty(hostConfig.CapAdd)
   let profiled = false
@@ -702,6 +765,7 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
         const where = `${at}[${i}]`
         const parsed = parseBind(bind)
         if (!parsed || parsed.options.some(o => o !== 'ro' && o !== 'rw')) throw new Refused('bind', where)
+        if (helper !== null && SYSTEM_HELPERS.includes(helper)) throw new Refused(SYSTEM_RULE, where)
         if (isPath(parsed.source)) await allowedBind(parsed.source, parsed.options.includes('ro'), host, where, helper, parsed.target)
         else await allowedVolume(parsed.source, host, where, look)
       }
@@ -715,6 +779,8 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
         const where = `${at}[${i}]`
         if (!isObj(mount)) throw new Refused('shape', where)
         const kept = await read(mount, MOUNT, where)
+        if (helper !== null && kept.Type === 'volume' && await allowedSystemVolume(kept, helper, host, where)) { out.push(kept); continue }
+        if (helper !== null && SYSTEM_HELPERS.includes(helper)) throw new Refused(SYSTEM_RULE, where)
         if (kept.Type === 'bind') await allowedBind(kept.Source, kept.ReadOnly === true, host, `${where}.Source`, helper, kept.Target)
         else if (kept.Type === 'volume') {
           if (typeof kept.Source !== 'string' || !kept.Source) throw new Refused('volume', `${where}.Source`)
@@ -815,11 +881,8 @@ export const checkUpdate = (body: unknown): Promise<Obj> =>
  * and Sysbox id range (services/executor/systemBase.ts). No owner's folder can have this name (ownerDirName lowers it).
  */
 export const BASES_DIR = '.Bases'
-/** A base's folder name: sha256.<image digest>.<uid offset>.<gid offset> */
-export const BASE_KEY = /^sha256\.[0-9a-f]{64}\.\d{1,10}\.\d{1,10}$/
 /** A base being made: `.tmp-<random>`, renamed to its key when whole */
 export const BASE_TMP = /^\.tmp-[0-9a-f]{12}$/
-const SYSTEM_DIR = /^[a-z]{1,16}$/
 
 /**
  * The one shape of a volume with options: a sysbox-vm system folder, an overlay of a base's folder (read only) with
@@ -830,6 +893,13 @@ async function overlayOptions(v: unknown, name: unknown, project: string, host: 
   if (!isObj(v) || Object.keys(v).sort().join() !== 'device,o,type' || v.type !== 'overlay' || v.device !== 'overlay' || typeof v.o !== 'string') throw new Refused('overlay', at)
   // The kernel reads a backslash in the options as an escape: none, whatever it would escape
   if (v.o.includes('\\')) throw new Refused('overlay', `${at}.o`)
+  const stack = await host.ownProject()
+  if (baseNamed(v.o, stack) !== null) {
+    const problem = await overlayProblem(v.o, name, { project, stack, volume: n => host.volume(n) })
+    if (problem) throw new Refused(problem, `${at}.o`)
+    return { type: 'overlay', device: 'overlay', o: v.o }
+  }
+  // As before 0.26, with its folders below opt/sandboxes
   const sandboxes = await host.hostSandboxesDir()
   if (!sandboxes || /[,:=]/.test(sandboxes)) throw new Refused('overlay', at)
   const m = /^lowerdir=([^,:=]+),upperdir=([^,:=]+),workdir=([^,:=]+)$/.exec(v.o)
@@ -856,7 +926,7 @@ async function overlayOptions(v: unknown, name: unknown, project: string, host: 
  */
 async function projectsName(name: unknown, project: string, host: Host): Promise<void> {
   const own = await host.ownProject()
-  if (typeof name !== 'string' || !name.startsWith(`${project}_`) || name === `${project}_` || isOwnVolume(name, own) || STACK_NAMES.some(key => name === `${own}_${key}`)) throw new Refused('whose', 'Name')
+  if (typeof name !== 'string' || !name.startsWith(`${project}_`) || name === `${project}_` || isOwnVolume(name, own) || baseKeyOf(name, own) !== null || STACK_NAMES.some(key => name === `${own}_${key}`)) throw new Refused('whose', 'Name')
 }
 
 export async function checkVolumeCreate(body: unknown, host: Host): Promise<Obj> {
@@ -864,6 +934,13 @@ export async function checkVolumeCreate(body: unknown, host: Host): Promise<Obj>
     // Read whole by overlayOptions below
     DriverOpts: v => (isEmpty(v) ? undefined : v) }, '')
   const labels = isObj(kept.Labels) ? kept.Labels as Labels : {}
+  if (labels[BASE_LABEL] !== undefined) {
+    const stack = await host.ownProject()
+    if (labels[BASE_LABEL] !== stack || Object.keys(labels).length !== 1) throw new Refused('whose', 'Labels')
+    if (typeof kept.Name !== 'string' || baseKeyOf(kept.Name, stack) === null) throw new Refused('whose', 'Name')
+    if (kept.DriverOpts !== undefined) throw new Refused('overlay', 'DriverOpts')
+    return kept
+  }
   if (labels[PROJECT] === undefined || !await host.isSandboxProject(labels[PROJECT])) throw new Refused('whose', `Labels.${PROJECT}`)
   await projectsName(kept.Name, labels[PROJECT], host)
   if (kept.DriverOpts !== undefined) kept.DriverOpts = await overlayOptions(kept.DriverOpts, kept.Name, labels[PROJECT], host, 'DriverOpts')

@@ -26,6 +26,7 @@ import { notMadeAgainWarnings } from './notMadeAgain'
 import { noRoundBeside } from './otherInstall'
 import { ownFolders } from './ownFolders'
 import { noFolders, startRefused } from './refusedStarts'
+import { removeLeftHolders } from './holders'
 import { cleanUnusedBases } from './systemBase'
 
 /** The migrations, in this order: each one's failure is logged, and the next goes on. Then the version is recorded, and
@@ -123,6 +124,7 @@ export function startExecutorBackground(o: { egressReady: Promise<unknown> }): v
     if (stop) { console.error(`[start] ${stop}`); leaveBackupsOff(); return }
     // Bases of sysbox-vm system folders that no sandbox uses since an earlier Purgatorium (each removal cleans up too)
     try { cleanUnusedBases() } catch (err) { console.error('[base] clean-up failed:', err instanceof Error ? err.message : err) }
+    void removeLeftHolders()
     // recoverBackups has let go of what an earlier Purgatorium held before it migrates
     await recoverBackups(() => o.egressReady.then(() => migrate(startBackupScheduler))).catch(err => console.error('[backup] recovery failed:', err))
     startBackupScheduler()

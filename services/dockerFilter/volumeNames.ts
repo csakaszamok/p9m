@@ -14,3 +14,26 @@ export const hostRootVolume = (stack: string, root: string): string => `${stack}
 /** One of them by its name, a root's also when HOST_MOUNT_ROOTS no longer has the root */
 export const isOwnVolume = (name: string, stack: string): boolean =>
   name === sandboxesVolume(stack) || (name.startsWith(`${stack}_host_`) && /^[0-9a-f]{12}$/.test(name.slice(`${stack}_host_`.length)))
+
+// ---- The system folders of the sysbox-vm sandboxes (systemVolumes.ts)
+
+/** One of them: etc, usr, … */
+export const SYSTEM_DIR = /^[a-z]{1,16}$/
+/** A base's name: sha256.<image digest>.<uid offset>.<gid offset> */
+export const BASE_KEY = /^sha256\.[0-9a-f]{64}\.\d{1,10}\.\d{1,10}$/
+/** A base's label, with Purgatorium's own compose project. A base is of no sandbox, so it has none of compose's */
+export const BASE_LABEL = 'p9m.base'
+
+/** A sandbox's own changes */
+export const systemVolume = (project: string): string => `${project}_system`
+/** The folders of an image */
+export const baseVolume = (stack: string, key: string): string => `${stack}_base_${key}`
+/** The key in such a name; null: it is none of this stack's */
+export function baseKeyOf(name: string, stack: string): string | null {
+  const start = baseVolume(stack, ''), key = name.slice(start.length)
+  return name.startsWith(start) && BASE_KEY.test(key) ? key : null
+}
+
+/** The options of an overlay volume. base, system: the Mountpoint Docker gives for each volume, as it is */
+export const overlayOf = (base: string, system: string, dir: string): string =>
+  `lowerdir=${base}/${dir},upperdir=${system}/${dir}/upper,workdir=${system}/${dir}/work`
