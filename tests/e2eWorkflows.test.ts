@@ -149,6 +149,12 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
     expect(runs('.github/actions/release-images/action.yml', 'scripts/sign-release.sh', 'scripts/release-state.sh', 'tests/sign-release.sh')).toEqual([])
     expect(runs('.github/actions/kata-stack/action.yml')).toEqual(['sysbox.yml egress.sh'])
   })
+  it('nothing for the measurement of sysbox alone, which runs by hand and without the stack', () => {
+    expect(runs('scripts/sysbox-bench.sh', 'tests/sysbox-bench.sh')).toEqual([])
+    const steps = load('sysbox.yml').jobs.e2e.steps
+    expect(steps.find(s => scriptOf(s) === 'sysbox-bench.sh')?.if).toBe("inputs.only == 'sysbox-bench.sh'")
+    expect(steps.find(s => s.name?.startsWith('Start the stack'))?.if).toBe("inputs.only != 'sysbox-bench.sh'")
+  })
   it('egress.sh on sysbox for the rest, one it does not know included', () => {
     for (const f of ['services/quota.ts', 'routes/logout/POST.ts', 'server.ts', 'package-lock.json', 'something-new.ts']) expect(runs(f, 'ui/app.js'), f).toEqual(['sysbox.yml egress.sh'])
   })

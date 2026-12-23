@@ -8,7 +8,9 @@ const NONE = [/^docs\//, /\.md$/, /^mkdocs\.yml$/, /^ui\//, /^services\/ui\//, /
   /^error-pages\//, /^\.github\/(?!workflows\/(sysbox|kata|qemu)\.yml$|actions\/(?!release-))/, /^\.(git|docker)ignore$/, /^\.gitattributes$/, /^(LICENSE|NOTICE|glama\.json|server\.json|vitest\.config\.ts|tsconfig\.json)$/,
   /^tests\/e2e-pick\.mjs$/,
   // The releases' own: tried by release.yml's dry run
-  /^(scripts|tests)\/sign-release\.sh$/, /^scripts\/release-state\.sh$/]
+  /^(scripts|tests)\/sign-release\.sh$/, /^scripts\/release-state\.sh$/,
+  // A measurement of sysbox alone, by hand (sysbox.yml)
+  /^(scripts|tests)\/sysbox-bench\.sh$/]
 
 /** Files with a script of their own, run besides egress.sh */
 const OWN = [
