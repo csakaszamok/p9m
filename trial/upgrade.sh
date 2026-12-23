@@ -4,7 +4,7 @@
 set -euo pipefail
 OLD_TAG=v0.25.1 D=lvh.me API=http://localhost:8081
 pass() { echo "PASS: $*"; }
-fail() { echo "FAIL: $*"; for c in "${S:-x}" "${V:-x}"; do echo "== $c $(docker inspect -f '{{json .State}}' "$c" 2>&1)"; docker logs --tail 6 "$c" 2>&1 | cut -c1-200; done; docker compose logs --no-color --no-log-prefix p9m-executor 2>&1 | grep -v ' first ' | tail -22 | cut -c1-300 || true; docker compose logs --no-color --no-log-prefix docker-filter | grep ' refused ' | tail -4 || true; exit 1; }
+fail() { echo "FAIL: $*"; tail -30 "$W/events" 2>/dev/null || true; for c in "${S:-x}" "${V:-x}"; do echo "== $c $(docker inspect -f '{{json .State}}' "$c" 2>&1)"; docker logs --tail 6 "$c" 2>&1 | cut -c1-200; done; docker compose logs --no-color --no-log-prefix p9m-executor 2>&1 | grep -v ' first ' | tail -22 | cut -c1-300 || true; docker compose logs --no-color --no-log-prefix docker-filter | grep ' refused ' | tail -4 || true; exit 1; }
 W=$(mktemp -d); raw="ug$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 S="p9m-${raw}s" V="p9m-${raw}v"
 api() { # api <status> <METHOD> <path> [body]
@@ -53,6 +53,15 @@ for n in "$S" "$V"; do for k in rsa ed25519; do
   [ -s "$W/known-$n-$k" ] || fail "no $k key in known_hosts of $n"
 done; done
 pass "$OLD_TAG: both take SSH, with an RSA and an ed25519 host key; containers and data are in place"
+
+# As on a server in use: without a session for each container Sablier stops the sandbox when it is restarted
+sessions() {
+  old exec -T p9m node -e 'fetch("http://sablier:10000/metrics").then(r=>r.text()).then(t=>console.log(t.split("\n").filter(l=>l.startsWith("sablier_session_expires_at")&&l.includes(`group="${process.argv[1]}"`)).map(l=>/instance="([^"]*)"/.exec(l)[1]).join("\n")))' "$1" 2>/dev/null | sort || true
+}
+all_sessions() { [ "$(sessions "$1")" = "$(docker ps -a --filter "label=com.docker.compose.project=$1" --format '{{.Names}}' | sort)" ]; }
+for n in "$S" "$V"; do wait_for 180 "a session for every container of $n" all_sessions "$n"; done
+docker events --filter type=container --filter event=die --filter event=start --format '{{.TimeNano}} {{.Action}} {{.Actor.Attributes.name}} {{.Actor.Attributes.exitCode}}' > "$W/events" &
+trap 'kill %1 2>/dev/null || true' EXIT
 
 since=$(date -u +%Y-%m-%dT%H:%M:%SZ); t=$SECONDS
 docker compose up -d --remove-orphans >"$W/up" 2>&1 || { cat "$W/up"; fail "docker compose up -d of this checkout"; }
