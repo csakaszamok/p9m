@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Security
+
+- **A sandbox's Docker can no longer stop the web service with a malformed answer.** Whoever has root in a sandbox decides what its Docker answers, and some answers ended the web service's process, or kept it from reading the other sandboxes' app access, for everyone on the server. Such an answer is now an error for that sandbox only.
+
 ## [0.25.0] - 2026-12-22
 
 Upgrading from 0.24: read [Upgrading](docs/upgrading.md#to-0250-the-web-service-with-fewer-rights) first, above all with a runtime of your own, a `backup/storage.env` with unusual names, or a host folder with Purgatorium's own files mounted into a sandbox. Coming from 0.23.9 or older: read 0.24.0's note too.

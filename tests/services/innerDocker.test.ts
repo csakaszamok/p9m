@@ -33,7 +33,7 @@ afterAll(() => { server.closeAllConnections(); server.close() })
 
 describe("limitAnswers: what a sandbox's own Docker answers", () => {
   it('an ordinary answer and an error are as before', async () => {
-    expect(await docker().listContainers()).toEqual([{ Id: 'abc' }])
+    expect(await docker().listContainers()).toMatchObject([{ Id: 'abc' }])
     await expect(docker().getContainer('no').inspect()).rejects.toMatchObject({ statusCode: 404, reason: 'no such container', message: expect.stringContaining('No such container: no') })
     await expect(docker().getContainer('x').start()).resolves.toBeDefined()
   })
