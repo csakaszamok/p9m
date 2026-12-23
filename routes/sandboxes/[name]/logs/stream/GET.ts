@@ -2,6 +2,7 @@ import { requirePrincipal } from '../../../../../services/principal'
 import { throwSignIn } from '../../../../../services/login/asCaller'
 import { getOwnedSandbox } from '../../../../../services/access'
 import { hasDocker } from '../../../../../services/capabilities'
+import { dockerAway } from '../../../../../services/filesRoute'
 import { noDockerResponse } from '../../../../../services/noDocker'
 import { acquireViewer, sseLogStream } from '../../../../../services/sandboxLogs'
 import { executor } from '../../../../../services/executor'
@@ -21,6 +22,7 @@ export const openapi = {
     401: { description: 'Unauthorized' },
     404: { description: 'Sandbox not found' },
     429: { description: 'Too many log viewers for this sandbox' },
+    503: { description: 'Its Docker cannot be reached just now: try again' },
   },
 }
 
@@ -47,7 +49,7 @@ export default audited('GET sandboxes/[name]/logs/stream', async (req: Request):
     throwSignIn(err)
     const msg = err instanceof Error ? err.message : 'error'
     if (err instanceof ExecutorError && err.status === 409) return full()
-    return Response.json({ error: msg }, { status: msg.includes('not found') ? 404 : 500 })
+    return Response.json({ error: msg }, { status: dockerAway(err) ?? (msg.includes('not found') ? 404 : 500) })
   }
   const body = sseLogStream({ events, stop: () => { gone.abort(); release() } })
   return new Response(body, { headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' } })

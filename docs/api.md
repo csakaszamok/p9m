@@ -63,7 +63,7 @@
 | `GET` | `/sandboxes/:name/containers` | The containers in the sandbox's own Docker: `name`, `project`, `service`, `image`, `state`, `status`, running ones first, at most 1000 (`more` is true when there are more); the sandbox must be running (409 `not_running` otherwise); 503 when its Docker cannot be reached just now: try again |
 | `GET` | `/sandboxes/:name/terminal` | The browser terminal (page; the same path as a websocket: the shell; `?container=<name>`: in that container of the sandbox's own Docker) |
 | `GET` | `/sandboxes/:name/logs` | The logs page (signed-in browsers) |
-| `GET` | `/sandboxes/:name/logs/stream` | The sandbox's app logs as Server-Sent Events: the last 100 lines of every container, then live (token too) |
+| `GET` | `/sandboxes/:name/logs/stream` | The sandbox's app logs as Server-Sent Events: the last 100 lines of every container, then live (token too); 503 when its Docker cannot be reached just now: try again |
 | `DELETE` | `/ssh-keys/:id` | Delete one of your keys (it stops working at once) |
 | `GET` | `/templates/:name` | A template's `compose.yaml` as written (`compose`), to show before a create |
 | `GET` | `/me` | Who you are signed in as, Purgatorium's own address (`url`), your running sandboxes and limit, and `server_places`: the sandbox places on the server, `used` and `limit` (`null` without a server limit) |

@@ -1,4 +1,3 @@
-import net from 'node:net'
 import { forgetContainerList } from '../containerList'
 import { backupOps } from './inProcess/backup'
 import { egressOps } from './inProcess/egress'
@@ -12,7 +11,6 @@ import { readOps } from './inProcess/reads'
 import { settingsOps } from './inProcess/settings'
 import { timers } from './inProcess/timers'
 import { ExecutorError } from './errors'
-import { CONNECT_MS, InnerError, type Dial } from '../inner/carry'
 import type { Executor, Handler, OpName } from './ops'
 import { eventOps } from './inProcess/events'
 import { registryOps } from './inProcess/registry'
@@ -43,19 +41,6 @@ const KEEPS_LIST: ReadonlySet<OpName> = new Set<OpName>([
 ])
 
 const notWired = (what: string) => new ExecutorError(501, `not wired: ${what}`)
-
-/** Straight to the sandbox's Docker, for the tests: neither the executor nor the reader has a network, the connections are carried (inner/carry.ts) */
-export const directDial: Dial = (name, signal) => new Promise((resolve, reject) => {
-  if (signal?.aborted) return reject(signal.reason as Error)
-  const s = net.connect({ host: name, port: 2376 })
-  const settled = () => { clearTimeout(timer); signal?.removeEventListener('abort', aborted) }
-  const failed = (err: Error) => { settled(); s.destroy(); reject(err) }
-  const aborted = () => failed(signal!.reason as Error)
-  const timer = setTimeout(() => failed(new InnerError('timeout', name)), CONNECT_MS)
-  signal?.addEventListener('abort', aborted, { once: true })
-  s.on('error', cause => failed(Object.assign(new InnerError('refused', name), { cause })))
-  s.once('connect', () => { settled(); resolve(s) })
-})
 
 /** The executor inside this process (p9m-executor's own, and the tests'): an operation is a call of its handler. */
 export function createInProcessExecutor(ops: Handlers = inProcessOps): Executor {

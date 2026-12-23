@@ -125,7 +125,7 @@ describe('GET /sandboxes/:name/volumes', () => {
     expect(body).toMatchObject({ reason: 'docker_starting' })
     expect(body.error).not.toMatch(/cannot be reached/)
   })
-  it.each([['too long', 502], ['full', 503], ['no reader', 503]])('its Docker "%s": %i, and not a line in the log for each look', async (why, status) => {
+  it.each<[string, number]>([['too long', 502], ['full', 503], ['no reader', 503], ['no web', 503], ['refused', 503], ['tls', 503], ['timeout', 503], ['too slow', 503]])('its Docker "%s": %i, and not a line in the log for each look', async (why, status) => {
     const said = vi.spyOn(console, 'error').mockImplementation(() => {})
     sandboxVolumes.mockRejectedValueOnce(Object.assign(new Error(`p9m-mine: ${why}`), { why }))
     const res = await volumes(req('/sandboxes/p9m-mine/volumes'))

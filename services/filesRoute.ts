@@ -17,6 +17,14 @@ const STATUS: Array<[RegExp, number]> = [
 // The executor's word for a sandbox's Docker that is not listening yet (executor/inProcess/inner.ts), and a socket's errors
 const DOCKER_STARTING = new Set(['docker_starting', 'ECONNREFUSED', 'ECONNRESET', 'EHOSTUNREACH'])
 
+/** The web's own connection for it, or p9m-inner itself, is away for a moment, too much is open for the sandbox, or its Docker does not answer as one (inner/carry.ts) */
+const AWAY = new Set(['no web', 'no reader', 'full', 'refused', 'tls', 'timeout', 'too slow'])
+/** The status for a sandbox's Docker that could not be asked, null for any other error. Its own doing or soon over, and asked for again at each look: not for the log */
+export function dockerAway(err: unknown): 502 | 503 | null {
+  const why = String((err as { why?: unknown } | null)?.why)
+  return AWAY.has(why) ? 503 : why === 'too long' ? 502 : null
+}
+
 /**
  * The owner (or the admin) of a running sandbox; the path (?path= or from the body) only inside the folders that
  * outlive a deep sleep. A sleeping sandbox: 409 with reason not_running (waking it is the caller's choice); one just
@@ -41,11 +49,8 @@ export async function filesRoute(req: Request, run: (c: FilesCall) => Promise<Re
     if (DOCKER_STARTING.has((err as { code?: string } | null)?.code ?? '')) {
       return Response.json({ error: "The sandbox's Docker is still starting: try again in a few seconds", reason: 'docker_starting' }, { status: 409 })
     }
-    // The web's own connection for it, or p9m-inner itself, is away for a moment, or too much is open for the sandbox (inner/carry.ts)
-    const why = String((err as { why?: unknown } | null)?.why)
-    if (['no web', 'no reader', 'full'].includes(why)) return Response.json({ error: (err as Error).message }, { status: 503 })
-    // Its Docker's doing, asked for again at each look: not for the log
-    if (why === 'too long') return Response.json({ error: (err as Error).message }, { status: 502 })
+    const away = dockerAway(err)
+    if (away) return Response.json({ error: (err as Error).message }, { status: away })
     const msg = err instanceof Error ? err.message : String(err)
     const status = STATUS.find(([re]) => re.test(msg))?.[1] ?? 500
     if (status === 500) console.error(`[files] ${name}:`, err)

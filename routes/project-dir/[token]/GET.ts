@@ -17,7 +17,7 @@ export const openapi = {
   tags: ['sandboxes'],
   responses: {
     200: { description: 'application/x-tar' },
-    410: { description: 'The link has expired or was used, its sandbox is gone, or who made it is signed out or their token revoked' },
+    410: { description: 'The link has expired or was used, its sandbox is gone, everyone was signed out since, or the token that asked for it was revoked' },
     500: { description: "The sandbox's Docker keys cannot be read or do not belong together: the link is used up" },
     503: { description: 'Purgatorium cannot give them just now: the link is used up' },
   },

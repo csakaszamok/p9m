@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { BETWEEN_PROCESSES, createInProcessExecutor, directDial, ExecutorError, inProcessOps } from '../../../services/executor/inProcess'
+import { BETWEEN_PROCESSES, createInProcessExecutor, ExecutorError, inProcessOps } from '../../../services/executor/inProcess'
 import type { OpName } from '../../../services/executor/ops'
 import { executor, setExecutorForTests } from '../../../services/executor'
 import type { Caller } from '../../../services/executor/types'
@@ -127,9 +127,4 @@ describe('the operations', () => {
     expect(Object.keys(inProcessOps).sort()).toEqual(ALL_OPS.filter(op => !(BETWEEN_PROCESSES as readonly string[]).includes(op)).sort())
     expect([...new Set(ALL_OPS)]).toHaveLength(ALL_OPS.length)
   })
-})
-
-it("the tests' own way to a sandbox's Docker: refused where nothing listens, given up when asked to", async () => {
-  await expect(directDial('127.0.0.1')).rejects.toMatchObject({ name: 'InnerError', why: 'refused' })
-  await expect(directDial('127.0.0.1', AbortSignal.abort(new Error('gave up')))).rejects.toThrow('gave up')
 })

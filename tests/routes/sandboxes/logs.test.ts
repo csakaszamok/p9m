@@ -60,6 +60,7 @@ describe('GET /sandboxes/:name/logs/stream', () => {
     for (let i = 0; i < 6; i++) {
       expect((await refuse(new ExecutorError(409, 'logs: too many viewers for this sandbox'))).status).toBe(429)
       expect((await refuse(new Error('Sandbox not found: p9m-a'))).status).toBe(404)
+      expect((await refuse(Object.assign(new Error('Docker in p9m-a cannot be reached just now'), { why: 'no reader' }))).status).toBe(503)
       await expect(refuse(new ExecutorError(401, 'proof: expired'))).rejects.toMatchObject({ status: 401 })
     }
   })

@@ -179,7 +179,7 @@ describe('inner.containers and inner.volumes', { timeout: 20_000 }, () => {
   it('no answer in 5 s from one that runs for long, or not at all, is no start: it says so', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     await theWay(() => {})
-    const silent = { status: 500, body: { error: 'Docker in p9m-shop did not answer in 5 s' } }
+    const silent = { status: 503, body: { error: 'Docker in p9m-shop did not answer in 5 s' } }
     startedAt = Date.now() - 100_000
     expect(await tab('containers')).toEqual(silent)
     startedAt = null
@@ -220,11 +220,11 @@ describe('inner.containers and inner.volumes', { timeout: 20_000 }, () => {
     answer = says(CONTAINERS, VOLUMES)
     docker.rekey(generateCertBundle('127.0.0.1', 'p9m-shop'))
     dropPool('p9m-shop')
-    expect(await tab('containers')).toMatchObject({ status: 500, body: { error: expect.stringContaining('certificate') } })
+    expect(await tab('containers')).toMatchObject({ status: 503, body: { error: expect.stringContaining('certificate') } })
     fs.rmSync(path.join(dir, 'certs/client/key.pem'))
     dropPool('p9m-shop')
     const gone = await tab('volumes')
-    expect([gone.status, gone.body.reason]).toEqual([500, undefined])
+    expect([gone.status, gone.body.reason]).toEqual([503, undefined])
   }, 60_000)
 
   it('many tabs on a Docker that does not come to an end: one question of each kind, and all have its answer', async () => {
