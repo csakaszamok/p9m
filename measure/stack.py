@@ -48,6 +48,9 @@ def life(n, d, group):
     """Do the replaced parts still do what they did: a program that dies comes back, a stop cleans and ends by itself, a start works"""
     sh('docker', 'exec', n, 'pkill', '-x', 'frpc'); t = time.time(); time.sleep(0.3); w = Watch(); w.add('back', lambda: banner(frps_ip(n)), timeout=30); w.wait()
     out('life', f"{group}: frpc killed, SSH through the tunnel again after {w.at.get('back', 0) - t:.1f} s")
+    if VM:
+        for c in ('loginctl list-seats --no-legend; echo code $?', 'systemctl is-active systemd-logind', 'systemctl --failed --no-legend', 'dpkg -l libpam-systemd 2>&1 | tail -1', 'systemctl show -p After ssh.service'):
+            t = time.time(); r = subprocess.run(['docker', 'exec', n, 'sh', '-c', c], capture_output=True, text=True); out('life', f"{group}: {c}: {(r.stdout + r.stderr).strip()[:300]} ({time.time() - t:.1f} s)")
     t = time.time(); sh('docker', 'stop', '-t', '180', n); x = inspect(n)['State']
     out('life', f"{group}: docker stop {time.time() - t:.1f} s, exit code {x['ExitCode']}, " + ' / '.join(l[:200] for l in (sh('sh', '-c', f'docker logs --tail 40 {n} 2>&1')).split('\n') if 'p9m-prune' in l or 'Daemon shutdown' in l or 'Powering' in l or 'Reached target' in l))
     t = time.time(); sh('docker', 'start', n); w = Watch(); w.add('ssh', lambda: banner(frps_ip(n)), timeout=60); w.wait(); out('life', f"{group}: started again, SSH after {w.at.get('ssh', 0) - t:.1f} s")
