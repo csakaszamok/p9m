@@ -34,15 +34,16 @@ function ownWeight(composePath: string): boolean {
 /**
  * The shares that weigh as much as none set. Docker can only set another number, never "none" again, and with cgroup v2
  * the default weight is 100: what 1024 shares become depends on the runtime. The older reckoning, Sysbox's, makes 39 of
- * them, and 157 of START_SHARES; there 2598 shares are the 100. The newer one makes 100 of 1024.
+ * them, and 157 of START_SHARES; there 2598 shares are the 100. The newer one makes 100 of 1024, and about 300 of
+ * START_SHARES. Which one it was shows in the weight it has now; without one (it does not run) its runtime tells.
  */
-function defaultShares(id: string): number {
+function defaultShares(id: string, runtime: string | undefined): number {
   if (!hostCgroupsReadable()) return 1024
   const dir = cgroupDirOf(id)
-  if (!dir) return 2598 // it does not run: as Sysbox reckons
   let weight = NaN
-  try { weight = Number(fs.readFileSync(path.join(dir, 'cpu.weight'), 'utf8')) } catch { /* it stopped just now */ }
-  return weight > 200 ? 1024 : 2598
+  try { if (dir) weight = Number(fs.readFileSync(path.join(dir, 'cpu.weight'), 'utf8')) } catch { /* it stopped just now */ }
+  if (weight > 200) return 1024
+  return weight > 120 || runtime === 'sysbox-runc' ? 2598 : 1024
 }
 
 const setShares = (id: string, shares: number): Promise<unknown> => dockerode().getContainer(id).update({ CpuShares: shares })
@@ -55,14 +56,21 @@ async function dockerAnswers(name: string): Promise<boolean> {
   try { (await askInner('containers', { name }, { signal: AbortSignal.timeout(ANSWER_MS) })).destroy(); return true } catch { return false }
 }
 
-async function putBack(name: string, id: string): Promise<void> {
+/** Again until it is done or its container is gone; after a while it is given up, and said */
+async function untilDone(name: string, work: () => Promise<unknown>): Promise<void> {
   for (let tried = 1; ; tried++) {
-    try { await setShares(id, defaultShares(id)); return } catch (err) {
+    try { await work(); return } catch (err) {
       if (gone(err)) return
-      if (tried >= TRIES) { console.warn(`[boost] ${name}: its CPU weight of a new sandbox stays until p9m-executor starts again: ${messageOf(err)}`); return }
+      if (tried >= TRIES) { console.warn(`[boost] ${name}: its CPU weight of a new sandbox may stay until p9m-executor starts again: ${messageOf(err)}`); return }
     }
     await wait(AGAIN_MS)
   }
+}
+
+const inspect = (nameOrId: string) => dockerode().getContainer(nameOrId).inspect()
+
+async function putBack(id: string): Promise<void> {
+  await setShares(id, defaultShares(id, (await inspect(id)).HostConfig?.Runtime))
 }
 
 async function untilUp(name: string, id: string, answers: (name: string) => Promise<boolean>): Promise<void> {
@@ -72,7 +80,7 @@ async function untilUp(name: string, id: string, answers: (name: string) => Prom
     await wait(ASK_EVERY_MS)
     if (asks && await answers(name)) break
   }
-  await putBack(name, id)
+  await untilDone(name, () => putBack(id))
 }
 
 /** For a new sandbox's container (its id), made and not started yet. It never fails: without it the start is as before */
@@ -86,11 +94,14 @@ export async function boostStart(name: string, composePath: string, id: string |
 
 /** At the executor's start: the weights an earlier one did not come to put back */
 export async function dropLeftBoosts(): Promise<void> {
+  const waiting: Promise<void>[] = []
   for (const { name, dir } of listSandboxDirs()) {
-    try {
-      const { Id, HostConfig } = await dockerode().getContainer(name).inspect()
-      if (HostConfig?.CpuShares !== START_SHARES || boosted.has(name) || ownWeight(`${dir}/docker-compose.yml`)) continue
-      await putBack(name, Id)
-    } catch (err) { if (!gone(err)) console.warn(`[boost] ${name}: whether it has the CPU weight of a new sandbox still was not seen: ${messageOf(err)}`) }
+    const look = async () => {
+      const { Id, HostConfig } = await inspect(name)
+      if (HostConfig?.CpuShares === START_SHARES && !boosted.has(name) && !ownWeight(`${dir}/docker-compose.yml`)) await putBack(Id)
+    }
+    // One after another; those it failed for wait beside each other
+    try { await look() } catch (err) { if (!gone(err)) waiting.push(wait(AGAIN_MS).then(() => untilDone(name, look))) }
   }
+  await Promise.all(waiting)
 }

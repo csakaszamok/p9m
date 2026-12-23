@@ -217,6 +217,20 @@ describe('sandbox service', () => {
     expect(await createSandbox('u1e', false, undefined, undefined, 'admin', 'starter')).toMatchObject({ name: 'p9m-u1e', docker_starting: true })
   }, 60000)
 
+  it("a runtime of one's own without frps: its Docker is ready when its starter stack runs on it", async () => {
+    const real = await vi.importActual<typeof import('fs')>('fs')
+    const dir = real.mkdtempSync(require('path').join(require('os').tmpdir(), 'p9m-runtimes-'))
+    const runtime = yaml.load(real.readFileSync('./runtimes/sysbox.yaml', 'utf8')) as { docker_compose: { services: Record<string, unknown> } }
+    delete runtime.docker_compose.services.frps; delete runtime.docker_compose.services.socat
+    real.writeFileSync(`${dir}/direct.yaml`, yaml.dump(runtime))
+    vi.stubEnv('RUNTIMES_DIR', dir)
+    try {
+      const made = await createSandbox('u1d', true, undefined, undefined, 'admin', 'starter', 'direct')
+      expect(composeUpInner).toHaveBeenCalled()
+      expect(made).not.toHaveProperty('docker_starting')
+    } finally { vi.stubEnv('RUNTIMES_DIR', './runtimes') }
+  }, 60000)
+
   it("a name that was another user's: refused before anything is made", async () => {
     vi.mocked(refuseOthersName).mockImplementationOnce(() => { throw Object.assign(new Error('another user'), { code: 'NAME_OWNED' }) })
     vi.mocked(fs.mkdirSync).mockClear(); vi.mocked(fs.writeFileSync).mockClear(); vi.mocked(claimName).mockClear()

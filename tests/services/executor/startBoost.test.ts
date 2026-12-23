@@ -10,12 +10,15 @@ afterAll(() => { vi.useRealTimers(); fs.rmSync(root, { recursive: true, force: t
 
 const ID = 'a'.repeat(64)
 /** Docker, which outlives an executor: the shares each container has, by name; `fail`: its next updates fail so */
-const docker = vi.hoisted(() => ({ shares: new Map<string, number>(), fail: [] as object[], set: [] as number[] }))
+const docker = vi.hoisted(() => ({ shares: new Map<string, number>(), fail: [] as object[], unseen: 0, runtime: 'sysbox-runc', set: [] as number[] }))
 vi.mock('../../../services/dockerClient', () => ({ dockerSocketPath: () => '', dockerode: () => ({ getContainer: (id: string) => {
   const name = id.length === 64 ? 'p9m-a' : id
   const there = () => { if (!docker.shares.has(name)) throw Object.assign(new Error('no such container'), { statusCode: 404 }) }
   return {
-    inspect: async () => { there(); return { Id: 'a'.repeat(64), HostConfig: { CpuShares: docker.shares.get(name) } } },
+    inspect: async () => {
+      if (docker.unseen > 0) { docker.unseen--; throw new Error('Docker is busy') }
+      there(); return { Id: 'a'.repeat(64), HostConfig: { CpuShares: docker.shares.get(name), Runtime: docker.runtime } }
+    },
     update: async (body: { CpuShares: number }) => {
       const err = docker.fail.shift()
       if (err) throw err
@@ -40,7 +43,7 @@ const never = async () => false
 
 beforeEach(() => {
   vi.useFakeTimers()
-  docker.shares = new Map([['p9m-a', 0]]); docker.fail = []; docker.set = []
+  docker.shares = new Map([['p9m-a', 0]]); docker.fail = []; docker.unseen = 0; docker.runtime = 'sysbox-runc'; docker.set = []
   write('services: {sandbox: {image: x}}')
   fs.mkdirSync(path.join(root, 'cgroup'), { recursive: true }); fs.writeFileSync(path.join(root, 'cgroup/cgroup.controllers'), 'cpu')
   weight(157)
@@ -48,8 +51,9 @@ beforeEach(() => {
 
 describe('the CPU weight of a new sandbox', () => {
   it('goes back once its Docker answers, to what weighs as much as none set', async () => {
-    for (const [now, back] of [[157, 2598], [302, 1024], [null, 2598]] as const) {
-      weight(now)
+    // No weight to read, it does not run: as its runtime reckons
+    for (const [now, runtime, back] of [[157, 'sysbox-runc', 2598], [302, 'runc', 1024], [157, 'runc', 2598], [null, 'sysbox-runc', 2598], [null, 'runc', 1024], [null, 'kata', 1024]] as const) {
+      weight(now); docker.runtime = runtime
       const { boostStart } = await executor()
       let up = false
       await boostStart('p9m-a', FILE, ID, async () => up)
@@ -112,5 +116,24 @@ describe('the CPU weight of a new sandbox', () => {
     await next.dropLeftBoosts()
     await vi.advanceTimersByTimeAsync(62_000)
     expect(docker.shares.size).toBe(0)
+  })
+
+  it('a Docker too busy at the executor\'s start is asked again, for the one left too', async () => {
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    docker.shares.set('p9m-a', 4096)
+    docker.unseen = 2; docker.fail = [new Error('busy')]
+    const left = (await executor()).dropLeftBoosts()
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(docker.shares.get('p9m-a')).toBe(4096)
+    await vi.advanceTimersByTimeAsync(10_000)
+    await left
+    expect(docker.shares.get('p9m-a')).toBe(2598)
+    // Never without end
+    docker.shares.set('p9m-a', 4096); docker.unseen = Infinity
+    const never = (await executor()).dropLeftBoosts()
+    await vi.advanceTimersByTimeAsync(300_000)
+    await never
+    expect(warned).toHaveBeenCalledWith(expect.stringContaining('p9m-a'))
+    warned.mockRestore()
   })
 })

@@ -491,6 +491,8 @@ export const sandboxOps = {
       registry_password: registryPassword,
       extras,
       ...(sshPrivateKey ? { ssh_private_key: sshPrivateKey } : {}),
+      // Nothing was deployed on its Docker, so nobody has waited for it
+      ...(certs && !createInnerStack ? { docker_starting: true as const } : {}),
       expected,
       tunnel: hasFrps && createInnerStack,
     }
