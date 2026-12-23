@@ -17,6 +17,8 @@ export const ALLOW_MAX = 64 * 1024
 const NAMES_MAX = 16, KEY_MAX = 200
 /** More of anything is refused before it is gone through: every other sandbox waits meanwhile */
 const ENTRIES_MAX = 20_000
+/** Of one container's ports: a published range has two for each port, IPv4 and IPv6. All there are, tcp and udp */
+const PORT_ENTRIES_MAX = 262_144
 const COMPOSE = ['com.docker.compose.project', 'com.docker.compose.service']
 /** Taken before any other when there are too many: an app whose level was left out would get the server's default */
 const FIRST = new Set([...COMPOSE, ...['access', 'allow', 'tcp', 'hidden', 'subdomain', 'publish', 'connect.user', 'title', 'description', 'image'].map(l => `p9m.${l}`)])
@@ -30,10 +32,10 @@ class Odd extends Error {
   constructor(what: string) { super(`the sandbox's Docker answered with no list of containers: ${what}`) }
 }
 /** Docker writes none as null too */
-function listOf(v: unknown, what: string): unknown[] {
+function listOf(v: unknown, what: string, max = ENTRIES_MAX): unknown[] {
   if (v === null || v === undefined) return []
   if (!Array.isArray(v)) throw new Odd(what)
-  if (v.length > ENTRIES_MAX) throw new Odd(`too many ${what}`)
+  if (v.length > max) throw new Odd(`too many ${what}`)
   return v
 }
 function recordOf(v: unknown, what: string): Record<string, unknown> {
@@ -74,7 +76,7 @@ export function trimmed(list: unknown[], cut: (what: string) => void = () => {})
     return {
       Names: listOf(c.Names, 'names').filter(n => typeof n === 'string').slice(0, NAMES_MAX).map(n => text(n, 'long names')),
       Labels: Object.fromEntries(firstOf(keys, LABELS_MAX, k => FIRST.has(k) ? 0 : 1, () => cut('labels')).map(k => [k, label(k)])),
-      Ports: firstOf(listOf(c.Ports, 'ports').map(portOf), PORTS_MAX, p => isPublished(p) ? 0 : 1, () => cut('ports')),
+      Ports: firstOf(listOf(c.Ports, 'ports', PORT_ENTRIES_MAX).map(portOf), PORTS_MAX, p => isPublished(p) ? 0 : 1, () => cut('ports')),
       ...(typeof c.State === 'string' ? { State: c.State.slice(0, 40) } : {}),
     }
   }
@@ -82,7 +84,7 @@ export function trimmed(list: unknown[], cut: (what: string) => void = () => {})
   // other apps are all public would be taken for public as a whole, and it would be open
   const rank = (v: unknown): number => {
     const c = recordOf(v, 'a container')
-    if (!listOf(c.Ports, 'ports').map(portOf).some(isPublished)) return 2
+    if (!listOf(c.Ports, 'ports', PORT_ENTRIES_MAX).map(portOf).some(isPublished)) return 2
     const access = recordOf(c.Labels ?? {}, 'labels')['p9m.access']
     return typeof access === 'string' && access.trim().toLowerCase() === 'public' ? 1 : 0
   }

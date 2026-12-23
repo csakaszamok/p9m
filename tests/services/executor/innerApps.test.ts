@@ -180,6 +180,11 @@ describe('what is too much is left out, never so that an app opens by it', () =>
     expect([Object.keys(c.Labels).length, c.Labels['p9m.access'], c.Ports.length, c.Ports[0]]).toEqual([LABELS_MAX, 'owner', PORTS_MAX, published(8080)])
     expect(cut.sort()).toEqual(['labels', 'ports'])
   })
+  it('a published range of ports, 10000-20000, on IPv4 and IPv6: read, and the web port beside it is there', () => {
+    const range = Array.from({ length: 10_001 }, (_, i) => ['0.0.0.0', '::'].map(IP => ({ IP, PrivatePort: 10_000 + i, PublicPort: 10_000 + i, Type: 'udp' }))).flat()
+    const { out: [c], cut } = cutOf([{ ...FULL, Ports: [...range, published(8080)] }])
+    expect([range.length, c.Ports.length, c.Ports[0], cut]).toEqual([20_002, PORTS_MAX, published(8080), ['ports']])
+  })
   it('a long value: cut, and it does not read as another one', () => {
     const { out: [c], cut } = cutOf([{ ...FULL, Labels: { 'p9m.access': `public${' '.repeat(5000)}x`, 'p9m.description': 'é'.repeat(5000) } }])
     for (const v of Object.values(c.Labels)) { expect(Buffer.byteLength(v)).toBeLessThanOrEqual(VALUE_MAX); expect(v.endsWith('…')).toBe(true) }
