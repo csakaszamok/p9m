@@ -553,3 +553,7 @@ export const queueRestore = (name: string, job: () => Promise<unknown>): Answer 
 export const askedOf = (name: string): 'backup' | 'restore' | null => scheduler.askedOf(name)
 /** Once recoverBackups is done: until then a backup could be taken for one that an earlier Purgatorium left. */
 export const startBackupScheduler = (): void => scheduler.start()
+let leftOff = false
+/** Never started in this run (executor/background.ts): what is asked for would wait in the queue for ever */
+export const leaveBackupsOff = (): void => { leftOff = true }
+export const backupsLeftOff = (): boolean => leftOff

@@ -329,6 +329,11 @@ describe('wakeByHost: every wake through p9m', () => {
     await vi.waitFor(async () => expect(await wakeByHost('gone-web.lvh.me')).toEqual({ result: 'refused', name: 'p9m-gone' }))
     expect(composeStart).toHaveBeenCalledTimes(1)
     expect(startInProgress('p9m-gone')).toBe(false)
+    // The session watch and a TCP connection do not try it again either; its owner's Start does
+    const { sandboxOps } = await import('../../services/executor/sandboxOps')
+    await expect(sandboxOps.startSandbox('p9m-gone', { unlessUnderWay: true })).rejects.toThrow(/refused its last start/)
+    expect(startInProgress('p9m-gone')).toBe(false)
+    expect(composeStart).toHaveBeenCalledTimes(1)
     announceStarted('p9m-gone', '/opt/sandboxes/admin/p9m-gone')
     vi.mocked(composeStart).mockReturnValue(new Promise(() => {}))
     expect((await wakeByHost('gone-web.lvh.me')).result).toBe('started')

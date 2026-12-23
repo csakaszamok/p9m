@@ -12,6 +12,7 @@ const scheduler = vi.hoisted(() => ({
   backUpNow: vi.fn(() => 'queued'),
   queueRestore: vi.fn<(name: string, job: () => Promise<unknown>) => string>(),
   askedOf: vi.fn<(name: string) => string | null>(),
+  backupsLeftOff: vi.fn(() => false),
 }))
 vi.mock('../../../services/backup/scheduler', () => scheduler)
 const run = vi.hoisted(() => ({ jobOf: vi.fn<(name: string) => string | null>() }))
@@ -62,6 +63,14 @@ beforeEach(() => {
   run.jobOf.mockReset().mockReturnValue(null)
 })
 afterEach(() => { vi.restoreAllMocks() })
+
+it('backups were left off at this start (a copy of an install that runs): refused, not queued for ever', () => {
+  scheduler.backUpNow.mockClear(); scheduler.backupsLeftOff.mockReturnValue(true)
+  expect(codeOf(() => askBackup(ann, 'p9m-shop'))).toBe('NOT_ALLOWED')
+  expect(asNew(ann)).toBe('NOT_ALLOWED')
+  scheduler.backupsLeftOff.mockReturnValue(false)
+  expect(scheduler.backUpNow).not.toHaveBeenCalled(); expect(scheduler.queueRestore).not.toHaveBeenCalled()
+})
 
 describe("one brought back from another server's backups", () => {
   beforeEach(() => {

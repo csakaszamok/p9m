@@ -336,11 +336,11 @@ export function startRefused(): Promise<string[]>
 
 Decisions:
 - **Both: p9m starts them, and the docs give the order.** Today's binds do not come back either, but p9m can tell who should run: a container that Sablier, p9m or a user stopped has no `State.Error`; one that Docker refused has.
-- **Once, at the executor's start, after the migrations**, through `startContainers`, one at a time; not a loop. If the disk came late, the executor's own mount of `opt/sandboxes` shows the empty folder below the disk until it is restarted too. So the admin restarts p9m once the disk is there (`docker compose restart p9m-executor`), and that brings the sandboxes back.
+- **Once, at the executor's start, after the migrations**, through `startContainers`, one at a time; not a loop. If the disk came late, the executor's own mount of `opt/sandboxes` shows the empty folder below the disk until it is restarted too. So the admin restarts all three that have the folder once the disk is there (`docker compose restart docker-filter p9m p9m-executor`), and that brings the sandboxes back.
 - Left alone: held and locked ones, sleeping and deep-sleeping ones, one whose error is another, and `outside` while the link is still there. Each start that fails is logged and not tried again before the next start of p9m.
 - **An empty folder is never taken for "no sandboxes".** When every sandbox that Docker has containers of lacks its folder, the executor logs "opt/sandboxes is empty, but Docker has sandboxes: is its disk mounted?", and runs no migration, no clean-up of bases and no removal in that run. The upgrade notes say the same for `docker compose up` with a disk that is not there.
 - The console's Start does the same for one sandbox at any time. The waiting page of a refused one shows "could not be started" with the owner's way to Start, not an endless wait; the web knows it by `start_error`.
-- **For the docs (Task 13):** a disk that holds p9m's folder is mounted before Docker: a drop-in for `docker.service` with `RequiresMountsFor=<install folder>`.
+- **For the docs (Task 13):** a disk that holds p9m's folder is mounted before Docker: a drop-in for `docker.service` with `RequiresMountsFor=<install folder>`. A disk that came late: `docker compose restart docker-filter p9m p9m-executor`, never the executor alone.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -468,6 +468,7 @@ Decisions, for one sandbox, inside `moveSandbox` and before the new file is writ
 - On `sysbox-vm`: `docker volume rm` of the running sandbox's `_system` and of its base is refused; the same while it is in deep sleep. After `docker container prune -f` and a restart of `p9m-executor` again. The test never runs `volume prune -a`.
 - The files of `opt/sandboxes` away while Docker restarts, then back, then `p9m-executor` restarted: those that ran run, the sleeping ones sleep.
 - The same for `envoy.yaml`, a restic run's `/data/_config`, a folder below a host root, and on `sysbox-vm` the old `system/` folder and a base.
+- Docker's four texts for a mount it cannot make (`services/mountRefusal.ts`) are recorded from a real restart of the daemon, on Docker 26 and on the newest, and compared with the ones in `tests/services/executor/refusedStarts.test.ts`.
 - Asked of the filter directly and refused: a plain bind, a volume with `type=none`, making or removing `<stack>_sandboxes`, `compose down` of another project's volume, p9m's host name or `p9m-registry-cache` as an alias.
 - Control: on 0.25.0 the marker does show. Without that the test proves nothing.
 

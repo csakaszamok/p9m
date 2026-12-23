@@ -11,7 +11,7 @@ import { restoreInPlace, runRestoreAsNew } from './restore'
 import { failJob, jobFor, makingFrom, newJob } from './restoreJobs'
 import { jobOf } from './run'
 import { scheduleError, type Schedule } from './schedule'
-import { askedOf, backUpNow, queueRestore } from './scheduler'
+import { askedOf, backUpNow, backupsLeftOff, queueRestore } from './scheduler'
 import { backupState, FOREIGN_TEXT, newBackupState } from './state'
 import { changeBackupState, writeBackupState } from './stateWrite'
 import { QEMU_NO_BACKUPS } from './words'
@@ -25,6 +25,10 @@ function config(): BackupConfig {
   const c = backupConfig()
   if (!c) throw new RefusedError('OFF', 'Backups are off on this server')
   return c
+}
+
+function notLeftOff(): void {
+  if (backupsLeftOff()) throw new RefusedError('NOT_ALLOWED', 'No backup is made or restored now: Purgatorium did not get through its start. The admin finds in the log of p9m-executor why')
 }
 
 /** Backups of a qemu sandbox are refused for now */
@@ -86,6 +90,7 @@ export function turnOff(actor: Actor, name: string): void {
 export function askBackup(actor: Actor, name: string): void {
   config()
   sandboxFor(actor, name, 'now')
+  notLeftOff()
   notQemu(name)
   notRemoving(name)
   const state = backupState(name)
@@ -123,6 +128,7 @@ export function askRestore(actor: Actor, of: { sandbox: string } | { backupId: s
   config()
   const source = 'sandbox' in of ? sourceOfSandbox(actor, of.sandbox, way.how === 'restore_in_place' ? way.how : 'see') : sourceFor(actor, of.backupId)
   if (!source.backups.some(b => b.id === entryId)) throw gone()
+  notLeftOff()
   if (source.live) {
     notRemoving(source.name)
     notBusy(source.name)

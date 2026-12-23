@@ -231,6 +231,7 @@ export const sandboxOps = {
     const timer = createStepTimer()
 
     if (sandboxDir(name) !== null) throw new Error(`Sandbox already exists: ${name}`)
+    assertFoldersThere('No sandbox is made')
     // A restore job's: checked here, whoever asks (a prepared job of this owner, for this name)
     const job = restoreJob === undefined ? null : jobToCreate(restoreJob, owner, name)
     // Removed, and the web not done forgetting it: a new one would meet what it knew of the old one
@@ -510,6 +511,8 @@ export const sandboxOps = {
     // path's start under way does not stop this one (Start answers as it always has); that one is the one named.
     const own = opts.claim ? null : claimStart(name)
     if (!own && opts.unlessUnderWay) return { result: 'under_way' }
+    // Nobody asked for it by hand: as at a visit (wakeSandbox), it would only fail again
+    if (opts.unlessUnderWay && startWasRefused(name)) { own?.release(); throw new Error('Docker refused its last start, since a file or folder it mounts was not there: start it by hand once that is put right') }
     try {
       refuseIfRemoving(name)
       const composePath = `${dirOf(name)}/docker-compose.yml`

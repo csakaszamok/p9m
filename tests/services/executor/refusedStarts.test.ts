@@ -17,8 +17,14 @@ vi.mock('../../../services/docker', () => ({
   // As Docker's list: without why a start failed
   containersByProject: async () => { if (docker.down) throw new Error('connect ENOENT'); return new Map([...made].map(([n, l]) => [n, l.map(c => ({ ...c, error: '' }))])) },
 }))
-const started = vi.hoisted(() => ({ names: [] as string[], fail: new Set<string>() }))
-vi.mock('../../../services/executor/sandboxOps', () => ({ sandboxOps: { resumeSandbox: async (name: string) => { started.names.push(name); if (started.fail.has(name)) throw new Error('no space left on device') } } }))
+const started = vi.hoisted(() => ({ names: [] as string[], fail: new Set<string>(), full: new Set<string>() }))
+// The start with the owner's limit, not the one that goes past it (resumeSandbox)
+vi.mock('../../../services/executor/sandboxOps', () => ({ sandboxOps: { startSandbox: async (name: string) => {
+  started.names.push(name)
+  if (started.fail.has(name)) throw new Error('no space left on device')
+  if (started.full.has(name)) throw Object.assign(new Error('At most 1 of your sandboxes can run'), { code: 'LIMIT' })
+  return { result: 'started' }
+} } }))
 
 import { assertFoldersThere, foldersGone, foldersMissing, mountRefusal, noFolders, startRefused } from '../../../services/executor/refusedStarts'
 import { ownFileWords } from '../../../services/mountRefusal'
@@ -38,7 +44,7 @@ function sandbox(name: string, error = '', over: Partial<C>[] = []): string {
 let said: string[] = []
 beforeEach(() => {
   fs.rmSync(sandboxes, { recursive: true, force: true }); fs.mkdirSync(sandboxes, { recursive: true })
-  made.clear(); started.names = []; started.fail.clear(); docker.down = false; said = []
+  made.clear(); started.names = []; started.fail.clear(); started.full.clear(); docker.down = false; said = []
   for (const kind of ['log', 'warn', 'error'] as const) vi.spyOn(console, kind).mockImplementation((...a: unknown[]) => { said.push(a.map(String).join(' ')) })
 })
 
@@ -97,6 +103,13 @@ describe('sandboxes Docker refused to start', () => {
     expect(said.filter(l => /p9m-a.*no space left on device/.test(l))).toHaveLength(1)
   })
 
+  it('past its owner\'s limit: left asleep, said, and the next is started', async () => {
+    for (const n of ['p9m-a', 'p9m-b', 'p9m-c']) sandbox(n, missing(`${n}/inner`))
+    started.full.add('p9m-b')
+    expect(await startRefused()).toEqual(['p9m-a', 'p9m-c'])
+    expect(said.filter(l => /p9m-b.*left asleep.*At most 1/.test(l))).toHaveLength(1)
+  })
+
   it('a link that leads out is still there: left alone, and said; once the folder is back it is started', async () => {
     const keys = path.join(sandbox('p9m-a', outside('p9m-a/ssh-host-keys')), 'ssh-host-keys')
     fs.rmdirSync(keys); fs.symlinkSync(os.tmpdir(), keys)
@@ -118,7 +131,19 @@ describe('an empty opt/sandboxes', () => {
     made.set('p9m-a', [{ service: 'sandbox', state: 'exited', error: '' }])
     expect(await noFolders()).toMatch(/opt\/sandboxes is empty, but Docker has sandboxes: is its disk mounted\?/)
     expect(foldersGone()).toBe(true)
-    expect(() => assertFoldersThere()).toThrow(/is its disk mounted/)
+    expect(() => assertFoldersThere()).toThrow(/is its disk mounted.*Nothing is removed/)
+    expect(() => assertFoldersThere('No sandbox is made')).toThrow(/is its disk mounted.*No sandbox is made/)
+  })
+
+  it('says which services see the disk only after a restart, and the way out when the sandboxes are really gone', async () => {
+    made.set('p9m-a', [{ service: 'sandbox', state: 'exited', error: '' }])
+    const said = await noFolders()
+    let refusal = ''
+    try { assertFoldersThere() } catch (err) { refusal = (err as Error).message }
+    for (const text of [said, refusal]) {
+      expect(text).toContain('docker compose restart docker-filter p9m p9m-executor')
+      expect(text).toContain('docker rm -f $(docker ps -aq --filter label=com.docker.compose.project=p9m-a)')
+    }
   })
 
   it('no sandbox anywhere is not that case, nor one of another prefix, nor a folder that has some', async () => {

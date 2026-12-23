@@ -32,6 +32,8 @@ vi.mock('../../../services/executor/ownFolders', () => ({ stackOfFiles: vi.fn(as
 vi.mock('../../../services/executor/systemBase', async orig => ({ ...(await orig<typeof import('../../../services/executor/systemBase')>()),
   ensureBase: vi.fn(async () => ({ ref: 'x', key: 'k', shift: { uid: 165536, gid: 165536 } })), prepareUppers: vi.fn() }))
 vi.mock('../../../services/quota', () => ({ reserveWake: vi.fn(async () => ({ ok: true, release: () => {} })) }))
+const folders = vi.hoisted(() => ({ gone: false }))
+vi.mock('../../../services/executor/refusedStarts', async orig => ({ ...(await orig<object>()), assertFoldersThere: (what: string) => { if (folders.gone) throw new Error(what) } }))
 const { sandboxOps } = await import('../../../services/executor/sandboxOps')
 const { rotateDockerKeys } = await import('../../../services/executor/dockerKeys')
 const { addSandboxKey, writeAuthorizedKeys } = await import('../../../services/executor/sshKeys')
@@ -49,6 +51,13 @@ describe.skipIf(process.getuid?.() !== 0)("a new sandbox's folder", () => {
     expect(of('certs/client/key.pem')).toBe('640 0:10001')
     expect(of('certs/server/cert.pem')).toBe('644 0:0')
   }, 60_000)
+})
+
+it('opt/sandboxes was empty at the start although Docker has sandboxes: none is made, or the next start would take the folder for whole', async () => {
+  folders.gone = true
+  await expect(sandboxOps.createSandbox({ rawName: 'nodisk', owner: 'admin', innerStack: false, ownerKeys: [] })).rejects.toThrow('No sandbox is made')
+  folders.gone = false
+  expect(fs.existsSync(path.join(root, 'sb', 'admin', 'p9m-nodisk'))).toBe(false)
 })
 
 describe('the files a sandbox mounts', () => {

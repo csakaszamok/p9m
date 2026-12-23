@@ -133,10 +133,11 @@ type Was = 'running' | 'stopped' | 'none'
 interface Note { was: Was; compose: string; daemon: string | null; egress: string | null }
 
 const RUNNING = new Set(['running', 'restarting', 'paused'])
-/** What its project was, from every container of it: none (deep sleep), running (one runs, or its last start failed), stopped. */
+/** What its project was, from every container of it: none (deep sleep), running (one runs, or its own last start failed), stopped.
+ * Not the error of one beside it: Docker tries those of a sandbox put to sleep too, when it starts itself */
 export function wasOf(list: ProjectContainer[]): Was {
   if (!list.length) return 'none'
-  return list.some(c => RUNNING.has(c.state) || c.error) ? 'running' : 'stopped'
+  return list.some(c => RUNNING.has(c.state) || (c.service === 'sandbox' && c.error)) ? 'running' : 'stopped'
 }
 
 /** What the note says it was, but a sandbox somebody started since runs on */

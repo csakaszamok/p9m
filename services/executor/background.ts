@@ -1,5 +1,5 @@
 import { recoverBackups } from '../backup/run'
-import { startBackupScheduler } from '../backup/scheduler'
+import { leaveBackupsOff, startBackupScheduler } from '../backup/scheduler'
 import { KVM_UNCHECKED, runtimeAllowed } from '../allowedRuntimes'
 import { dockerRulesWarning, leftoverDindWarning, refusedMountWarnings } from '../dockerWarnings'
 import { startDiskSampler } from '../diskSampler'
@@ -29,12 +29,8 @@ import { noFolders, startRefused } from './refusedStarts'
 import { cleanUnusedBases } from './systemBase'
 
 /** The migrations, in this order: each one's failure is logged, and the next goes on. Then the version is recorded, and
- * what Docker had refused to start is started. None of it when there is a reason against (stop) */
-async function migrate(backups: () => void, stop: Promise<string | null>): Promise<unknown> {
-  // Nor is the version recorded: this start is not through
-  if (await stop) return
-  const beside = await noRoundBeside()
-  if (beside) { console.error(`[start] ${beside}`); return }
+ * what Docker had refused to start is started */
+async function migrate(backups: () => void): Promise<unknown> {
   const failed: string[] = []
   const failure = (what: string, work = 'migration') => (err: unknown) => { failed.push(what); console.error(`[${what}] ${work} failed:`, err) }
   const later = () => migrateAppsDomain().catch(failure('apps-domain'))
@@ -119,12 +115,16 @@ export function startExecutorBackground(o: { egressReady: Promise<unknown> }): v
   for (const w of copiedFolderWarnings()) console.warn(w)
   sayRuntime()
   startRegistryGc()
-  const stop = noFolders().then(why => {
-    if (why) { console.error(`[start] ${why}`); return why }
+  void noFolders().then(async why => {
+    // Before the backups too, and the recovery of those cut short: both stop and start containers by a sandbox's name,
+    // which are the original's when this is a copy of an install that runs. Nor is the version recorded: this start is
+    // not through
+    const stop = why ?? await noRoundBeside()
+    if (stop) { console.error(`[start] ${stop}`); leaveBackupsOff(); return }
     // Bases of sysbox-vm system folders that no sandbox uses since an earlier Purgatorium (each removal cleans up too)
     try { cleanUnusedBases() } catch (err) { console.error('[base] clean-up failed:', err instanceof Error ? err.message : err) }
-    return null
+    // recoverBackups has let go of what an earlier Purgatorium held before it migrates
+    await recoverBackups(() => o.egressReady.then(() => migrate(startBackupScheduler))).catch(err => console.error('[backup] recovery failed:', err))
+    startBackupScheduler()
   })
-  // recoverBackups has let go of what an earlier Purgatorium held before it migrates
-  recoverBackups(() => o.egressReady.then(() => migrate(startBackupScheduler, stop))).catch(err => console.error('[backup] recovery failed:', err)).then(() => startBackupScheduler())
 }

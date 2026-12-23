@@ -26,13 +26,19 @@ const messageOf = (err: unknown) => err instanceof Error ? err.message : String(
 export const foldersMissing = (projects: string[], folders: string[]): boolean => projects.length > 0 && folders.length === 0
 
 const EMPTY = 'opt/sandboxes is empty, but Docker has sandboxes: is its disk mounted?'
+/** All three have the folder from their own start on: one that started before the disk goes on seeing the empty one */
+const ONCE_BACK = 'Mount the disk, then docker compose restart docker-filter p9m p9m-executor'
 let gone = false
+/** Its containers are what is left of a sandbox whose folder was removed by hand: then that is no missing disk */
+let wayOut = ''
+const wayOutOf = (projects: string[]): string => projects.length
+  ? ` If the sandboxes are really gone, remove what is left of each: docker rm -f $(docker ps -aq --filter label=com.docker.compose.project=${projects[0]})${projects.length > 1 ? ` (the same for ${projects.slice(1).join(', ')})` : ''}, then the same restart` : ''
 /** So it was at this start: nothing is removed until the next one */
 export const foldersGone = (): boolean => gone
 
 /** At the start: why nothing may be migrated or cleaned up in this run, or null */
 export async function noFolders(): Promise<string | null> {
-  gone = false
+  gone = false; wayOut = ''
   // Docker is asked only when there is a doubt
   if (listSandboxDirs().length) return null
   try {
@@ -42,17 +48,20 @@ export async function noFolders(): Promise<string | null> {
     const others = named.length ? heldElsewhere(all, await ownStack() ?? '', named) : null
     const projects = named.filter(p => !others!.has(p))
     if (!foldersMissing(projects, [])) return null
-    gone = true
-    return `${EMPTY} (${projects.slice(0, 5).join(', ')}${projects.length > 5 ? ` and ${projects.length - 5} more` : ''}). Nothing is migrated or removed. Mount the disk, then docker compose restart p9m-executor`
+    gone = true; wayOut = wayOutOf(projects)
+    return `${EMPTY} (${projects.slice(0, 5).join(', ')}${projects.length > 5 ? ` and ${projects.length - 5} more` : ''}). Nothing is migrated, made, removed or backed up. ${ONCE_BACK}.${wayOut}`
   } catch (err) {
     gone = true
-    return `opt/sandboxes is empty, and Docker does not say whether it has sandboxes (${messageOf(err)}). Nothing is migrated or removed until the next start of p9m-executor`
+    return `opt/sandboxes is empty, and Docker does not say whether it has sandboxes (${messageOf(err)}). Nothing is migrated, made, removed or backed up until the next start of p9m-executor`
   }
 }
 
-/** Before a sandbox without a folder is taken for a leftover, and its volumes for nobody's */
-export function assertFoldersThere(): void {
-  if (gone) throw new Error('opt/sandboxes was empty when Purgatorium started: is its disk mounted? Nothing is removed until it is there and p9m-executor was restarted')
+/**
+ * Before a sandbox without a folder is taken for a leftover, and its volumes for nobody's; and before one is made: at
+ * the next start the folder would not be empty any more, and all the others would look removed. what: what is not done
+ */
+export function assertFoldersThere(what = 'Nothing is removed'): void {
+  if (gone) throw new Error(`opt/sandboxes was empty when Purgatorium started: is its disk mounted? ${what} until then. ${ONCE_BACK}.${wayOut}`)
 }
 
 /** Whether a link is still on the way to it, seen on the executor's own mount. Of a host folder it cannot tell: Docker looks again */
@@ -84,11 +93,13 @@ export async function startRefused(): Promise<string[]> {
         continue
       }
       const { sandboxOps } = await import('./sandboxOps')
-      await sandboxOps.resumeSandbox(name)
+      // Within its owner's limit: a sleeping one that a visit tried to wake has the same error
+      if ((await sandboxOps.startSandbox(name)).result === 'under_way') continue
       started.push(name)
       console.log(`[start] ${name}: Docker had refused to start it, since a file or folder of it was not there; started again`)
     } catch (err) {
       const why = messageOf(err)
+      if ((err as { code?: unknown }).code === 'LIMIT') { console.warn(`[start] ${name}: Docker had refused to start it, and now it is left asleep: ${why}`); continue }
       console.error(`[start] ${name}: Docker had refused to start it, and it does not start now either: ${ownFileWords(why) ?? why}. Start it once that is put right`)
     }
   }

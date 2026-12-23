@@ -19,7 +19,7 @@ vi.setConfig({ testTimeout: 60_000 })
 
 interface C { service: string; state: string; error: string; mounts: { Type: string; Name?: string; Destination: string }[] }
 /** The host's Docker: each project's containers, the volume of opt/sandboxes, and what was asked, in order */
-const host = vi.hoisted(() => ({ made: new Map<string, unknown[]>(), device: '' as string, overlays: [] as { Name: string; Options: Record<string, string> }[], steps: [] as string[], fail: new Map<string, () => void>() }))
+const host = vi.hoisted(() => ({ made: new Map<string, unknown[]>(), device: '' as string, lists: 0, overlays: [] as { Name: string; Options: Record<string, string> }[], steps: [] as string[], fail: new Map<string, () => void>() }))
 const made = host.made as unknown as Map<string, C[]>
 const nameOf = (file: string) => path.basename(path.dirname(file))
 const load = (file: string) => yaml.load(fs.readFileSync(file, 'utf8')) as { services: Record<string, { image: string; volumes?: (string | { type: string; source: string; target: string })[] }>; volumes?: Record<string, { name?: string }> }
@@ -66,7 +66,7 @@ vi.mock('../../services/compose', () => ({
 vi.mock('../../services/docker', async orig => ({
   ...(await orig<object>()),
   projectContainers: async (name: string) => structuredClone(made.get(name) ?? []),
-  containersByProject: async () => new Map(made),
+  containersByProject: async () => { host.lists++; return new Map(made) },
   resolveHostSandboxesDir: async () => HOST,
   containerEnv: async () => null, getSandboxState: async () => null,
   listManagedContainers: async () => [...made].map(([name, l]) => ({ name, owner: 'admin', status: l[0].state })),
@@ -463,6 +463,11 @@ describe('a start before its turn', () => {
     await sandboxOps.startSandbox('p9m-a')
     expect(host.steps).toEqual(['start p9m-a']); expect(text('p9m-a')).toBe(old)
     expect((await listSandboxes('p9m-a'))[0].not_moved).toMatch(/another Purgatorium/)
+  })
+  it('every container of the host is listed a fixed number of times, however many sandboxes a round makes anew', async () => {
+    const asked = async (names: string[]) => { for (const n of names) sandbox(n, 'running'); host.lists = 0; await migrateSubpaths(); return host.lists }
+    const one = await asked(['p9m-a'])
+    expect(await asked(['p9m-b', 'p9m-c', 'p9m-d'])).toBe(one)
   })
   it('two at once make it anew once', async () => {
     sandbox('p9m-a', 'running')

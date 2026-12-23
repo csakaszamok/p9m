@@ -34,6 +34,14 @@ vi.mock('../../../services/compose', () => ({
   composeCreate: vi.fn(async (p: string) => { steps.push(`create:${nameOf(p)}:${gated(p)}`) }),
   composeDown: vi.fn(async (p: string, o?: { orphans?: boolean }) => { steps.push(`down:${nameOf(p)}${o?.orphans ? ':orphans' : ''}`) }),
 }))
+it('what a sandbox was: by its own container; one put to sleep whose gateway or frps Docker then refused did not run', async () => {
+  const { wasOf } = await import('../../../services/egress/migration')
+  const c = (service: string, state: string, error = '') => ({ service, state, error })
+  expect(wasOf([c('sandbox', 'exited'), c('frps', 'exited', 'cannot access path'), c('egress', 'created', 'x')])).toBe('stopped')
+  expect(wasOf([c('sandbox', 'exited', 'cannot access path'), c('frps', 'exited')])).toBe('running')
+  expect(wasOf([c('sandbox', 'exited'), c('frps', 'running')])).toBe('running')
+  expect(wasOf([])).toBe('none')
+})
 const states = new Map<string, { name: string; status: string; finishedAt: string; deepSleepAfter: string; staleNetwork: boolean; error: string }>()
 const state = (status: string, error = '') => ({ name: 'x', status, finishedAt: '', deepSleepAfter: '7d', staleNetwork: false, error })
 const restarted: string[] = []

@@ -17,6 +17,7 @@ afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 const scheduler = vi.hoisted(() => ({
   backUpNow: vi.fn<(name: string) => 'queued' | 'already'>(),
   queueRestore: vi.fn<(name: string, job: () => Promise<unknown>) => 'queued' | 'already'>(),
+  backupsLeftOff: () => false,
   askedOf: vi.fn<(name: string) => 'backup' | 'restore' | null>(),
 }))
 vi.mock('../../services/backup/scheduler', () => scheduler)

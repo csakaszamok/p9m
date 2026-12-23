@@ -25,7 +25,8 @@ vi.mock('../../../services/versionStep', () => ({ recordVersion: vi.fn(() => { o
 vi.mock('../../../services/backup/run', () => ({
   recoverBackups: vi.fn(async (around: () => Promise<unknown>) => { order.push('recover begins'); await around(); order.push('recover ends') }),
 }))
-vi.mock('../../../services/backup/scheduler', () => ({ startBackupScheduler: vi.fn(() => { order.push('backup scheduler') }) }))
+const off = vi.hoisted(() => ({ said: [] as string[] }))
+vi.mock('../../../services/backup/scheduler', () => ({ startBackupScheduler: vi.fn(() => { order.push('backup scheduler') }), leaveBackupsOff: (why: string) => { off.said.push(why) } }))
 vi.mock('../../../services/registryGc', () => ({ startRegistryGc: vi.fn(() => { order.push('registry gc') }) }))
 vi.mock('../../../services/diskSampler', () => ({ startDiskSampler: vi.fn(() => { order.push('disk sampler') }) }))
 vi.mock('../../../services/usageSampler', () => ({ startUsageSampler: vi.fn((ms: number) => { order.push(`usage sampler ${ms}`) }) }))
@@ -61,12 +62,13 @@ describe('startExecutorBackground', () => {
     // It counts as run all the same, and that is said
     expect(console.error).toHaveBeenLastCalledWith(expect.stringMatching(/^\[version\] WARNING: .*network.*next minor version/))
   })
-  it('a copy of an install that runs here: no migration, its version not recorded, a line in the log', async () => {
-    order.length = 0; beside.why = 'another Purgatorium runs here'
+  it('a copy of an install that runs here: no migration, no backup and none taken up again (they stop the original\'s sandboxes), its version not recorded, a line in the log', async () => {
+    order.length = 0; beside.why = 'another Purgatorium runs here'; off.said = []
     startExecutorBackground({ egressReady: Promise.resolve() })
-    await vi.waitFor(() => expect(order).toContain('backup scheduler'))
+    await vi.waitFor(() => expect(off.said).toHaveLength(1))
+    await new Promise(r => setTimeout(r, 20))
     beside.why = null
-    expect(order.slice(order.indexOf('recover begins'))).toEqual(['recover begins', 'recover ends', 'backup scheduler'])
+    expect(order).toEqual(['usage sampler 10000', 'disk sampler', 'registry gc'])
     expect(console.error).toHaveBeenCalledWith('[start] another Purgatorium runs here')
   })
   it('one held for a backup is looked at once more by the later migrations, and only that one', async () => {
@@ -80,12 +82,13 @@ describe('startExecutorBackground', () => {
     expect(order.slice(order.indexOf('apps-domain'), order.indexOf('version'))).toEqual([
       'apps-domain', 'network', 'egress', 'image', 'sleep-prune', 'logs p9m-a p9m-b', 'timeout', 'apps-domain', 'network', 'egress', 'image', 'sleep-prune', 'logs p9m-a', 'timeout'])
   })
-  it('Docker has sandboxes and the folder is empty: no migration, no base removed, a line in the log', async () => {
-    order.length = 0; folders.gone = 'opt/sandboxes is empty'; bases.clean.mockClear()
+  it('Docker has sandboxes and the folder is empty: no migration, no backup, no base removed, a line in the log', async () => {
+    order.length = 0; folders.gone = 'opt/sandboxes is empty'; bases.clean.mockClear(); off.said = []
     startExecutorBackground({ egressReady: Promise.resolve() })
-    await vi.waitFor(() => expect(order).toContain('backup scheduler'))
+    await vi.waitFor(() => expect(off.said).toHaveLength(1))
+    await new Promise(r => setTimeout(r, 20))
     folders.gone = null
-    expect(order.slice(order.indexOf('recover begins'))).toEqual(['recover begins', 'recover ends', 'backup scheduler'])
+    expect(order).toEqual(['usage sampler 10000', 'disk sampler', 'registry gc'])
     expect(bases.clean).not.toHaveBeenCalled()
     expect(console.error).toHaveBeenCalledWith('[start] opt/sandboxes is empty')
   })

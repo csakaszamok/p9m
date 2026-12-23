@@ -38,20 +38,28 @@ export function heldElsewhere(all: Map<string, ProjectContainer[]>, own: string,
 /** For its owner too: without the other one's name */
 export const OF_ANOTHER = 'its containers are those of another Purgatorium that runs on this Docker with a sandbox of the same name. The admin finds in the log of p9m-executor what to do'
 
-/** Before the migrations: why there are none in this run (for the log), or null */
-export async function noRoundBeside(): Promise<string | null> {
+/** Docker's list, asked for up to half a minute: without it neither migrations nor backups run until the next start */
+async function listed(pauseMs: number): Promise<Map<string, ProjectContainer[]>> {
+  for (let left = 5; ; left--) {
+    try { return await containersByProject() } catch (err) { if (!left) throw err }
+    await new Promise(r => setTimeout(r, pauseMs))
+  }
+}
+
+/** Before the migrations and the backups: why there are none in this run (for the log), or null */
+export async function noRoundBeside(pauseMs = 5_000): Promise<string | null> {
   try {
     const own = await ownStack()
     if (!own) return null
-    const held = heldElsewhere(await containersByProject(), own, listSandboxDirs().map(s => s.name))
+    const held = heldElsewhere(await listed(pauseMs), own, listSandboxDirs().map(s => s.name))
     if (!held.size) return null
     for (const name of held.keys()) setProblem(name, { why: `This sandbox was not made anew for this version of Purgatorium: ${OF_ANOTHER}`, state: 'kept' })
     const names = [...held.keys()], other = [...held.values()][0]
     return `WARNING: another Purgatorium runs on this Docker, and ${names.length} sandboxes here have its containers: ${names.slice(0, 5).join(', ')}${names.length > 5 ? ', …' : ''} (compose project ${other}). `
-      + 'Is this install a copy of it? Migrating them here would take its containers away, so nothing is migrated. '
+      + 'Is this install a copy of it? Migrating them here would take its containers away, so nothing is migrated and no backup is made. '
       + `If this one takes its place: docker compose -p ${other} stop, then docker compose restart p9m-executor here. `
       + 'To run both: move the copied sandboxes out of opt/sandboxes here, set another SANDBOX_PREFIX in .env, then docker compose up -d'
   } catch (err) {
-    return `nothing is migrated in this run: Docker does not say whether another Purgatorium runs here (${err instanceof Error ? err.message : err}). Restart p9m-executor to try again`
+    return `nothing is migrated and no backup is made in this run: Docker does not say whether another Purgatorium runs here (${err instanceof Error ? err.message : err}). Restart p9m-executor to try again`
   }
 }
