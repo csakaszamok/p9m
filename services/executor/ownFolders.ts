@@ -8,10 +8,14 @@ import { selfContainerId } from '../selfContainer'
 
 const PROJECT = 'com.docker.compose.project'
 
+/** Purgatorium's own compose project, which its volumes are named after (dockerFilter/volumeNames.ts); undefined: not one of compose's */
+export const ownStack = async (): Promise<string | undefined> =>
+  (await dockerode().getContainer(selfContainerId()).inspect()).Config?.Labels?.[PROJECT]
+
 /** The host folders no sandbox gets (dockerFilter/ownFolders.ts), as Docker tells them. Throws when it does not. */
 export async function ownFolders(): Promise<OwnFolder[]> {
   const docker = dockerode()
-  const project = (await docker.getContainer(selfContainerId()).inspect()).Config?.Labels?.[PROJECT]
+  const project = await ownStack()
   const stack = project ? await docker.listContainers({ all: true, filters: JSON.stringify({ label: [`${PROJECT}=${project}`] }) }) : []
   return ownFoldersOf(stack, await resolveHostSandboxesDir(), backupFolderOf(process.env.BACKUP_REPOSITORY), (await docker.info()).DockerRootDir)
 }

@@ -136,6 +136,14 @@ refused sablier GET "/containers/$p9m_id/archive?path=/app/data" "downloading a 
 for svc in p9m traefik docker-filter; do refused sablier POST "/containers/$(docker compose ps -q "$svc")/start" "starting $svc, a container of the stack"; done
 has "$(filter_log)" 'refused sablier POST /containers/.*/start: whose: container' || fail "the log does not say why Sablier's start was refused"
 
+# ── 4a. The volume of the sandboxes' files: the filter's own ─────────────────
+boxes=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/opt/sandboxes"}}{{.Source}}{{end}}{{end}}' "$(docker compose ps -q docker-filter)")
+[ "$(docker volume inspect --format '{{.Driver}} {{.Options.type}} {{.Options.o}} {{.Options.device}}' "${project}_sandboxes")" = "local none bind $boxes" ] \
+  && pass "docker-filter made ${project}_sandboxes, a bind of $boxes" || fail "${project}_sandboxes: $(docker volume inspect "${project}_sandboxes" 2>&1)"
+p9m_refused "removing the volume of the sandboxes' files" DELETE "/volumes/${project}_sandboxes"
+p9m_refused "making a volume of that name" POST /volumes/create "{\"Name\":\"${project}_sandboxes\",\"Labels\":{\"com.docker.compose.project\":\"$project\"}}"
+p9m_refused "a helper with every sandbox's files" POST /containers/create "$(helper "{\"Mounts\":[{\"Type\":\"volume\",\"Source\":\"${project}_sandboxes\",\"Target\":\"/x\"}]}")"
+
 # ── 5. A container's details, without its secrets ────────────────────────────
 # The login service's: it holds them
 login_id=$(docker compose ps -q p9m-login)
@@ -494,10 +502,21 @@ fi
 
 # ── 9. The filter recreated under Traefik, Sablier and Purgatorium ───────────
 if [ "${FILTER_RESTART:-1}" = 1 ]; then
+  # The volume of a host folder that is no longer in HOST_MOUNT_ROOTS: the filter removes it at its start, never the folder's
+  # files. Used once before, so that Docker has mounted it
+  root_dir=$(mktemp -d); mkdir "$root_dir/sub"; echo kept > "$root_dir/sub/file"; ln -s /etc "$root_dir/link"
+  root_volume="${project}_host_$(printf %s "$root_dir" | sha256sum | cut -c1-12)"
+  root_files() { (cd "$root_dir" && find . -printf '%p %y %U:%G %m %s %T@ %l\n' | LC_ALL=C sort; cat "$root_dir/sub/file"); }
+  root_before=$(root_files)
+  docker volume create --opt type=none --opt o=rbind --opt "device=$root_dir" "$root_volume" >/dev/null
+  [ "$(docker run --rm --network none -v "$root_volume:/m" "$HELPER_IMAGE" cat /m/sub/file)" = kept ] || fail "a container does not see the folder through $root_volume"
   info "recreating docker-filter"
   docker compose up -d --force-recreate --no-deps --wait docker-filter >/dev/null 2>&1 \
     || { docker compose logs --no-color --tail=50 docker-filter; fail "docker-filter did not come back healthy"; }
   pass "docker-filter is healthy again"
+  if docker volume inspect "$root_volume" >/dev/null 2>&1; then fail "docker-filter left $root_volume, whose folder is not in HOST_MOUNT_ROOTS"; fi
+  [ "$(root_files)" = "$root_before" ] || fail "the folder of the removed $root_volume changed: $(root_files)"
+  pass "docker-filter removed the volume of a folder no longer in HOST_MOUNT_ROOTS, and none of the folder's files"
   # At once: Sablier reopens its event stream by itself, a few seconds later each time the filter went away (here four
   # times in a row), and may see only a part of a sandbox made before that; it must fall asleep all the same
   # (partial-session.sh tests that case by itself)

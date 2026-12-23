@@ -79,7 +79,7 @@ export function ownFoldersOf(containers: unknown[], sandboxes: string | null, re
 }
 
 /** Docker Desktop has a Windows folder under several names: the one its VM uses, in lower case as Windows takes any */
-function desktopPath(p: string): string {
+export function desktopPath(p: string): string {
   if (p === '/mnt') return '/run/desktop/mnt'
   const m = /^\/(?:run\/desktop\/mnt\/host|mnt\/host|host_mnt)((?:\/[a-z](?:\/.*)?)?)$/i.exec(p.replace(/^([a-z]):/i, '/host_mnt/$1'))
   return m ? `/run/desktop/mnt/host${m[1]}`.toLowerCase() : p

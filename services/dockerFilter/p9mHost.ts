@@ -9,6 +9,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { runtimeServices } from './images'
 import { ownFoldersOf } from './ownFolders'
+import { ownVolumeKeeper, ownVolumesOf, type DockerCall } from './ownVolumes'
 import { containerIsOurs, hostPath, type Host, type Labels, type SablierHost } from './p9mRules'
 import { ownHosts } from '../uiHost'
 import { lockIn } from '../lock'
@@ -17,9 +18,14 @@ import { SYS_ADMIN_PROFILE } from '../helperCommands'
 export type DockerAnswer = { status: number; body: unknown }
 
 /** One GET to Docker, its JSON answer read whole. */
-export function dockerGet(upstream: string, url: string): Promise<DockerAnswer> {
+export const dockerGet = (upstream: string, url: string): Promise<DockerAnswer> => dockerCall(upstream)('GET', url)
+
+/** The filter's own calls to Docker, which no rule reads: only for what the filter itself decides (ownVolumes.ts) */
+export const dockerCall = (upstream: string): DockerCall => (method, url, body) => {
+  const text = body === undefined ? null : JSON.stringify(body)
+  const headers = { host: 'docker', ...(text === null ? {} : { 'content-type': 'application/json', 'content-length': Buffer.byteLength(text) }) }
   return new Promise((resolve, reject) => {
-    const req = http.request({ socketPath: upstream, method: 'GET', path: url, headers: { host: 'docker' }, agent: false }, res => {
+    const req = http.request({ socketPath: upstream, method, path: url, headers, agent: false }, res => {
       const chunks: Buffer[] = []
       res.on('data', (c: Buffer) => chunks.push(c))
       res.on('error', reject)
@@ -30,7 +36,7 @@ export function dockerGet(upstream: string, url: string): Promise<DockerAnswer> 
       })
     })
     req.on('error', reject)
-    req.end()
+    req.end(text ?? undefined)
   })
 }
 
@@ -98,7 +104,8 @@ export interface HostOptions {
  */
 export const LIST_KEEP_MS = 2_000
 
-export function dockerHost(o: HostOptions): Host & SablierHost {
+/** makeOwnVolumes: at the filter's start, before it listens (ownVolumes.ts) */
+export function dockerHost(o: HostOptions): Host & SablierHost & { makeOwnVolumes(log: (line: string) => void): Promise<void> } {
   const mount = o.sandboxesMount ?? '/opt/sandboxes'
   const keep = o.keep ?? 30_000
   const get = (url: string) => dockerGet(o.upstream, url)
@@ -162,6 +169,11 @@ export function dockerHost(o: HostOptions): Host & SablierHost {
   // As services/naming.ts reads it: empty is not set
   const prefix = `${o.env.SANDBOX_PREFIX || 'p9m'}-`
   const services = runtimeServices()
+  const volumes = ownVolumeKeeper({
+    stack: async () => (await own()).project,
+    want: async () => ownVolumesOf({ stack: (await own()).project, sandboxes: await host.hostSandboxesDir(), roots: host.mountRoots }),
+    call: dockerCall(o.upstream), now,
+  })
 
   const host: Host & SablierHost = {
     sealed: folder => lockIn(path.join(mount, folder))?.asleep === true,
@@ -242,6 +254,7 @@ export function dockerHost(o: HostOptions): Host & SablierHost {
       if (answer.status !== 200 || !isObj(answer.body)) throw new Error('docker-filter cannot read a volume')
       return { labels: labelsOf(answer.body.Labels), options: isObj(answer.body.Options) ? answer.body.Options : null }
     },
+    ownVolumeProblem: volumes.problem,
     async volumeUsers(name) {
       const filters = encodeURIComponent(JSON.stringify({ volume: [name] }))
       const answer = await get(`/containers/json?all=true&filters=${filters}`)
@@ -258,5 +271,5 @@ export function dockerHost(o: HostOptions): Host & SablierHost {
       return { id: answer.body.Id, name: String(answer.body.Name ?? ''), labels: labelsOf(answer.body.Labels) }
     },
   }
-  return host
+  return Object.assign(host, { makeOwnVolumes: volumes.make })
 }

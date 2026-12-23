@@ -15,6 +15,7 @@ import { hostPath, ownFolderHit, wayBelow, type OwnFolder } from './ownFolders'
 import { isEmpty, isObj, PROJECT, Refused, SERVICE, type Labels, type Obj } from './refused'
 import { ALIAS_RULE, checkRoutingLabels, checkTraefikEndpoint, traefikAliases } from './sandboxLabels'
 import { checkSandboxShape } from './sandboxShape'
+import { isOwnVolume } from './volumeNames'
 import { isHelperCommand, isHelperEnv, isHelperTarget, REPOSITORY_FOLDER, RUNTIME_TARGETS, SSH_TARGET } from '../helperCommands'
 
 export { CLONE_IMAGE, DROPPED_READ, gatewayCommand, hostPath, Refused, RESTIC_IMAGE, type Labels }
@@ -63,6 +64,8 @@ export interface Host {
   volume(name: string): Promise<{ labels: Labels; options?: Record<string, unknown> | null } | null>
   /** Every container, running or not, that mounts this volume: its labels and its image as Docker lists it. */
   volumeUsers(name: string): Promise<{ labels: Labels; image: unknown }[]>
+  /** One of the filter's own volumes (ownVolumes.ts): the rule a container that mounts it now would break; null: it is as it should be. */
+  ownVolumeProblem(name: string): Promise<string | null>
   network(nameOrId: string): Promise<{ id: string; name: string; labels: Labels } | null>
 }
 
@@ -146,6 +149,8 @@ const ANONYMOUS = /^[0-9a-f]{64}$/
 
 export async function volumeIsOurs(name: string, labels: Labels, host: Host): Promise<boolean> {
   if (name === RESTIC_CACHE) return true
+  // The filter's own, whatever its labels say
+  if (isOwnVolume(name, await host.ownProject())) return false
   if (labels[PROJECT] !== undefined) return host.isSandboxProject(labels[PROJECT])
   // An anonymous volume has no label saying whose it is, and any image with a VOLUME line makes one, for anyone on the
   // host: ours is one that containers of ours hold, and nobody else's (compose names it when it recreates a container,
@@ -449,6 +454,8 @@ async function checkGatewayCreate(body: Obj, labels: Labels, host: Host): Promis
 
 async function allowedVolume(name: string, host: Host, at: string): Promise<void> {
   if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(name)) throw new Refused('volume', at)
+  // Whole, it is every sandbox's files, or a whole folder of the host
+  if (isOwnVolume(name, await host.ownProject())) throw new Refused(await host.ownVolumeProblem(name) ?? 'volume', at)
   const volume = await host.volume(name)
   // One that Docker would make on the way: only the backup cache
   if (!volume) { if (name !== RESTIC_CACHE) throw new Refused('volume', at); return }
@@ -826,7 +833,7 @@ async function overlayOptions(v: unknown, name: unknown, project: string, host: 
  */
 async function projectsName(name: unknown, project: string, host: Host): Promise<void> {
   const own = await host.ownProject()
-  if (typeof name !== 'string' || !name.startsWith(`${project}_`) || name === `${project}_` || STACK_NAMES.some(key => name === `${own}_${key}`)) throw new Refused('whose', 'Name')
+  if (typeof name !== 'string' || !name.startsWith(`${project}_`) || name === `${project}_` || isOwnVolume(name, own) || STACK_NAMES.some(key => name === `${own}_${key}`)) throw new Refused('whose', 'Name')
 }
 
 export async function checkVolumeCreate(body: unknown, host: Host): Promise<Obj> {
