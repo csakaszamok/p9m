@@ -185,14 +185,13 @@ describe('who mounts them', () => {
 describe('the holder', () => {
   const LABELS = { 'p9m.helper': 'holder', 'p9m.holds': SANDBOX }
   const mounts = [mount(SYSTEM, '/system', { ro: true }), mount(BASE, '/base', { ro: true })]
-  // As `docker create` writes it
-  const cli = { Hostname: '', Domainname: '', User: '', AttachStdin: false, AttachStdout: true, AttachStderr: true, Tty: false, OpenStdin: false, StdinOnce: false, Env: null, Cmd: null, Volumes: {}, WorkingDir: '', OnBuild: null }
-  const cliHost = { Binds: null, ContainerIDFile: '', LogConfig: { Type: '', Config: {} }, PortBindings: {}, RestartPolicy: { Name: 'no', MaximumRetryCount: 0 }, AutoRemove: false, ConsoleSize: [0, 0], CapAdd: null, MemorySwappiness: -1, OomKillDisable: false, PidsLimit: 0, MaskedPaths: null, ReadonlyPaths: null }
-  const body = (hc: object = {}, more: object = {}) =>
-    ({ ...cli, Image: OWN_IMAGE, Entrypoint: ['true'], Labels: LABELS, HostConfig: { ...cliHost, NetworkMode: 'none', CapDrop: ['ALL'], Mounts: mounts, ...hc }, NetworkingConfig: { EndpointsConfig: {} }, ...more })
+  // What `docker create` of the docker CLI 29.10.2 sent to a stand-in for Docker, for the arguments of systemBase.ts
+  const cli = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'holder-create.json'), 'utf8')) as Record<string, unknown> & { HostConfig: object }
+  const body = (hc: object = {}, more: object = {}) => ({ ...cli, HostConfig: { ...cli.HostConfig, ...hc }, ...more })
   const check = (b: unknown, on = host) => refusal(checkCreate(b as Record<string, unknown>, on))
 
   it('passes in its one shape, and as compose or an API client writes it', async () => {
+    expect(cli).toMatchObject({ Image: OWN_IMAGE, Labels: LABELS, HostConfig: { Mounts: mounts } })
     expect(await check(body())).toBe('passed')
     expect(await check({ Image: OWN_IMAGE, Entrypoint: ['true'], Labels: LABELS, HostConfig: { NetworkMode: 'none', CapDrop: ['ALL'], Mounts: [...mounts].reverse() } })).toBe('passed')
   })

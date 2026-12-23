@@ -29,7 +29,7 @@ export async function assertWouldBeMade(name: string, dir: string, text: string,
     projectImages: async () => [],
     // docker-filter makes its own volumes right when the first container asks for them
     ownVolumeProblem: async () => null,
-    // The base and the upper folders are made before the start, if they are not there (ensurePinnedBase)
+    // The base and the upper folders are made before the start, if they are not there (systemBase.ts)
     sandboxPath: (p, sandboxes) => host.sandboxPath(p, sandboxes),
     network: async n => (networks.has(n) ? { id: n, name: n, labels: own } : host.network(n)),
     volume: async n => {

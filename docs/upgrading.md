@@ -155,7 +155,7 @@ A file you added to `runtimes/`. **The files of a sandbox are no longer mounted 
       docker_data:
     ```
 
-    The mount of `frps.toml` in `frps` (and of `Corefile` in `dns`) changes in the same way. A file made from `sysbox-vm.yaml` also has `${sandbox_dir}/system/` in its `volumes:`: write `${system_dir}/` there.
+    The mount of `frps.toml` in `frps` (and of `Corefile` in `dns`) changes in the same way. A file made from `sysbox-vm.yaml` also has `${sandbox_dir}/system/` in its `volumes:`: write `${system_dir}/` there. Leave the `volumes:` otherwise as they are: Purgatorium adds the volume `system`, which holds these folders, by itself.
 
 **What such a file may have is less, too.** `docker-filter` now lets a sandbox have only the shipped runtimes' services, commands and health checks, and each image only on the OCI runtime its file names. A file with a service of its own, a `command`, an `entrypoint`, a `user`, a `hostname`, or other `traefik.*` or `sablier.*` labels or `traefik-net` aliases is refused, for the sandboxes made from it too: they run on, but cannot be made again after a deep sleep. Move what it does into the image before you upgrade ([what is allowed](runtimes-templates.md#adding-a-runtime)). With `DOCKER_RULES=report` in `.env`, `docker compose logs docker-filter` lists what would be refused, and nothing is.
 

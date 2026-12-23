@@ -30,9 +30,9 @@ function up(file: string): void {
 }
 vi.mock('../../../services/executor/ownFolders', () => ({ stackOfFiles: vi.fn(async () => 'p9m') }))
 vi.mock('../../../services/executor/systemBase', async orig => ({ ...(await orig<typeof import('../../../services/executor/systemBase')>()),
-  ensureBase: vi.fn(async () => ({ ref: 'x', key: 'k', shift: { uid: 165536, gid: 165536 } })), prepareUppers: vi.fn() }))
+  ensureBase: vi.fn(async () => ({ ref: 'x', key: 'k', shift: { uid: 165536, gid: 165536 }, mountpoint: '/b' })), makeSystem: vi.fn(async () => { if (folders.noSystem) throw new Error('no space left'); return { system_base: '/b', system_dir: '/s' } }), removeSystemVolume: vi.fn(async () => {}) }))
 vi.mock('../../../services/quota', () => ({ reserveWake: vi.fn(async () => ({ ok: true, release: () => {} })) }))
-const folders = vi.hoisted(() => ({ gone: false }))
+const folders = vi.hoisted(() => ({ gone: false, noSystem: false }))
 vi.mock('../../../services/executor/refusedStarts', async orig => ({ ...(await orig<object>()), assertFoldersThere: (what: string) => { if (folders.gone) throw new Error(what) } }))
 const { sandboxOps } = await import('../../../services/executor/sandboxOps')
 const { rotateDockerKeys } = await import('../../../services/executor/dockerKeys')
@@ -58,6 +58,15 @@ it('opt/sandboxes was empty at the start although Docker has sandboxes: none is 
   await expect(sandboxOps.createSandbox({ rawName: 'nodisk', owner: 'admin', innerStack: false, ownerKeys: [] })).rejects.toThrow('No sandbox is made')
   folders.gone = false
   expect(fs.existsSync(path.join(root, 'sb', 'admin', 'p9m-nodisk'))).toBe(false)
+})
+
+it('its system folders cannot be made: nothing keeps the name', async () => {
+  folders.noSystem = true
+  await expect(sandboxOps.createSandbox({ rawName: 'nospace', owner: 'admin', innerStack: false, ownerKeys: [], runtime: 'sysbox-vm' })).rejects.toThrow('no space left')
+  folders.noSystem = false
+  // Not its business: the volume may be an earlier sandbox's, which it refused to build on
+  expect((await import('../../../services/executor/systemBase')).removeSystemVolume).not.toHaveBeenCalled()
+  expect(fs.existsSync(path.join(root, 'sb', 'admin', 'p9m-nospace'))).toBe(false)
 })
 
 describe('the files a sandbox mounts', () => {

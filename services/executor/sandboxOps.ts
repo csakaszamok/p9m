@@ -60,7 +60,6 @@ import { KeysOpenError, letWebRead, WEB_READS } from '../webUser'
 import { rangesStore } from '../egress/ranges'
 import { applyMode, writeState } from './egressFiles'
 import { envoyBeforeStart } from '../egress/beforeStart'
-import { BASES_DIR } from '../dockerFilter/p9mRules'
 import { isStackName } from '../dockerFilter/sandboxLabels'
 import { sandboxesVolume } from '../dockerFilter/volumeNames'
 import { withFilesVolume } from '../composeFiles'
@@ -69,7 +68,7 @@ import { assertFoldersThere } from './refusedStarts'
 import { noteFailedStart, startWasRefused } from '../mountRefusal'
 import { fileTurn, forgetMove, movingStopped, startedAgain } from './moveState'
 import { removeLeftHolders } from './holders'
-import { cleanUnusedBases, ensureBase, ensurePinnedBase, prepareUppers, systemDirsOf, SYSTEM_FOLDER, type Base } from './systemBase'
+import { cleanUnusedBases, ensureBase, hasSystemVolume, makeSystem, removeHolder, removeSystemVolume, systemDirsOf, SYSTEM_FOLDER, withSystemVolume, type Base } from './systemBase'
 
 // The key files sshd in a sandbox makes (foxglove's sshd-prepare.sh), private and public
 const HOST_KEY_FILES = ['ed25519', 'ecdsa', 'rsa'].flatMap(t => [`ssh_host_${t}_key`, `ssh_host_${t}_key.pub`])
@@ -143,8 +142,6 @@ async function startThem(name: string, status: string): Promise<void> {
   if (await madeAnew(name, status !== 'deep_sleep')) return
   // Its gateway's Envoy file as its rules say now (they may have been changed behind Purgatorium's back)
   await envoyBeforeStart(name)
-  // A sysbox-vm sandbox's base, made again if it is gone (its overlays would have no lower folder)
-  await ensurePinnedBase(name, () => resolveHostSandboxesDir())
   // Deep sleep removed the containers: recreate them instead of starting
   if (status === 'deep_sleep') await composeUp(composePath)
   // A SLEEP_PRUNE changed while it ran: its container is made anew from the file first (data in volumes)
@@ -302,7 +299,7 @@ export const sandboxOps = {
     if (systemDirs.length) {
       const image = (services.sandbox as { image?: unknown } | undefined)?.image
       if (typeof image !== 'string') throw new Error(`Runtime ${runtime.name}: its system folders need the sandbox service's image`)
-      base = await ensureBase(image, systemDirs, `${hostSandboxesDir}/${BASES_DIR}`)
+      base = await ensureBase(image, systemDirs)
       timer.lap('base')
     }
     const createdAt = new Date().toISOString()
@@ -327,7 +324,22 @@ export const sandboxOps = {
     try { letWebRead(dir) } catch (err) { console.warn(`[create] ${name}: ${err instanceof KeysOpenError ? '' : "its folder could not be given to the web's group: "}${err instanceof Error ? err.message : err}`) }
 
     fs.writeFileSync(`${dir}/instance-name`, rawName)
-    if (base) prepareUppers(dir, systemDirs, base)
+    // Its gateway could not be set up (the files, the address taken meanwhile), or its system folders: the half-made
+    // directory goes, or it would hold the name
+    let system: { system_base: string; system_dir: string } | null = null
+    const dropHalfMade = async (err: unknown): Promise<never> => {
+      if (system) await removeSystemVolume(name).catch(e => console.error(`[create] ${name}: the volume of its system folders stays:`, e instanceof Error ? e.message : e))
+      fs.rmSync(dir, { recursive: true, force: true })
+      forgetSandboxDir(name)
+      removeEmptyOwnerDir(dir)
+      forgetGateways()
+      throw err
+    }
+    if (base) {
+      // It leaves nothing when it fails; and what it refuses to build on is an earlier sandbox's volume, which stays
+      system = await makeSystem(name, dir, systemDirs, base).catch(dropHalfMade)
+      timer.lap('system folders')
+    }
     // Apps from declared ports: none yet, and frpc's include file for them (the machine mounts ports/)
     if (runtime.capabilities?.apps === 'declared') writePorts(name, [], { dir, instance: rawName, domain: appDomain })
     if (runsDocker) {
@@ -339,21 +351,12 @@ export const sandboxOps = {
     const frpsApiPassword = newFrpsApiPassword()
     if (hasFrps) fs.writeFileSync(`${dir}/frps.toml`, frpsToml(frpToken, frpsApiPassword))
     if ('dns' in services) fs.writeFileSync(`${dir}/Corefile`, egress ? GATEWAY_COREFILE : COREFILE)
-    // Its gateway could not be set up (the files, the address taken meanwhile): the half-made directory goes, or it
-    // would hold the name
-    const dropHalfMade = (err: unknown): never => {
-      fs.rmSync(dir, { recursive: true, force: true })
-      forgetSandboxDir(name)
-      removeEmptyOwnerDir(dir)
-      forgetGateways()
-      throw err
-    }
     if (egress) {
       // Its rules, then Envoy's file from them: both there before the gateway's container is made
       try {
         writeState(name, { mode: rangesStore.get().newMode, baseList: true, gateway: true, entries: [] })
         await applyMode(name)
-      } catch (err) { dropHalfMade(err) }
+      } catch (err) { await dropHalfMade(err) }
     }
 
     const vars: Record<string, string> = {
@@ -385,7 +388,7 @@ export const sandboxOps = {
       // SLEEP_PRUNE=off: the inner Docker keeps its dangling images and build cache when the sandbox stops
       sleep_prune: process.env.SLEEP_PRUNE === 'off' ? 'off' : 'on',
       // Where the overlays' lower folders are (the base this sandbox is pinned to), and its own upper ones
-      ...(base ? { system_base: `${hostSandboxesDir}/${BASES_DIR}/${base.key}`, system_dir: `${hostSandboxesDir}/${ownerDirName(owner)}/${name}/${SYSTEM_FOLDER}` } : {}),
+      ...system,
     }
     const registryPassword = crypto.randomBytes(16).toString('hex')
     fs.writeFileSync(`${dir}/registry.hash`, await hashPassword(registryPassword))
@@ -402,6 +405,7 @@ export const sandboxOps = {
     const runtimeCompose = withLogLimits((await startIntervalSupported()) ? runtime.docker_compose : withoutStartInterval(runtime.docker_compose))
     // What the runtime provides goes with the sandbox (capabilitiesOf reads it from here)
     stampCapabilities(runtimeCompose, runtime.capabilities)
+    if (system) withSystemVolume(runtimeCompose, stack)
     const writeCompose = (compose = runtimeCompose) => fs.writeFileSync(`${dir}/docker-compose.yml`, applyVars(compose, vars))
     if (needsSubnet) {
       await subnetLock(async () => {
@@ -770,15 +774,16 @@ async function archivedBefore(work: () => Promise<void>): Promise<void> {
 /** A sandbox's containers, volumes and directory. */
 async function removeLive(name: string, dir: string, volumes: string[]): Promise<void> {
   const composePath = `${dir}/docker-compose.yml`
+  await removeHolder(name)
   if (fs.existsSync(composePath)) await composeDown(composePath)
   await removeProjectContainers(name)
   for (const volume of volumes) await removeVolume(volume)
+  await removeSystemVolume(name)
   fs.rmSync(dir, { recursive: true, force: true })
   forgetSandboxDir(name)
   forgetGateways()
-  // Its base, if no other sandbox uses it
-  try { cleanUnusedBases() } catch (err) { console.error('[base] clean-up failed:', err instanceof Error ? err.message : err) }
-  void removeLeftHolders()
+  // Its base, if no other sandbox uses it; a holder left behind would keep it
+  void removeLeftHolders().then(() => cleanUnusedBases()).catch(err => console.error('[base] clean-up failed:', err instanceof Error ? err.message : err))
 }
 
 /** A deleted sandbox's backups are kept for BACKUP_KEEP_DELETED; an upload ahead has to go from the storage too. */
@@ -800,7 +805,7 @@ async function removeLeftover(name: string): Promise<string> {
   assertFoldersThere()
   const meta = (await listManagedContainers()).find(c => c.name === name)
   const volumes = await listProjectVolumes(name)
-  if (!meta && !volumes.length) throw new Error(`Sandbox not found: ${name}`)
+  if (!meta && !volumes.length && !await hasSystemVolume(name)) throw new Error(`Sandbox not found: ${name}`)
   await stopProjectContainers(name)
   let dest = ''
   if (volumes.length) {
@@ -815,8 +820,10 @@ async function removeLeftover(name: string): Promise<string> {
     })
   }
   const remove = async () => {
+    await removeHolder(name)
     await removeProjectContainers(name)
     for (const volume of volumes) await removeVolume(volume)
+    await removeSystemVolume(name)
   }
   await (dest ? archivedBefore(remove) : remove())
   return dest

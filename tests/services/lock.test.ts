@@ -26,6 +26,7 @@ vi.mock('../../services/docker', async orig => ({
   ...(await orig<typeof import('../../services/docker')>()),
   listManagedContainers: vi.fn(async () => live), getSandboxState: vi.fn(async () => null), listedSandboxState: vi.fn(async () => null), restartIfRunning: vi.fn(async () => {}),
 }))
+vi.mock('../../services/executor/systemBase', async orig => ({ ...(await orig<object>()), removeHolder: vi.fn(async () => {}), removeSystemVolume: vi.fn(async () => {}), hasSystemVolume: vi.fn(async () => false), cleanUnusedBases: vi.fn(async () => []) }))
 vi.mock('../../services/project', async orig => ({
   ...(await orig<typeof import('../../services/project')>()), removeProjectContainers: vi.fn(async () => {}), nudgeTraefik: vi.fn(async () => {}),
   stopProjectContainers: vi.fn(async () => { throw new Error('docker down') }), listProjectVolumes: vi.fn(),

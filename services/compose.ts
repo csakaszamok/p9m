@@ -9,7 +9,7 @@ import { NO_DOCKER } from './noDocker'
 import { assertEnvoyFile } from './egress/envoyFile'
 import { hostFolderWords } from './hostMounts'
 import { ownFileWords } from './mountRefusal'
-import { assertFilesThere } from './composeFiles'
+import { assertFilesThere, usesSystemVolume } from './composeFiles'
 import { notMadeAgain, assertMadeAgain } from './executor/notMadeAgain'
 
 const execAsync = promisify(exec)
@@ -43,7 +43,8 @@ async function startUnlessHeld(composePath: string, start: () => Promise<void>):
   const key = path.resolve(composePath)
   const underWay = starts.get(key) ?? new Set<Promise<void>>()
   starts.set(key, underWay)
-  const p = start()
+  // A sysbox-vm sandbox's system folders stand on volumes of their own (systemBase.ts): there, kept, and where the file says
+  const p = usesSystemVolume(path.dirname(composePath)) ? import('./executor/systemBase').then(m => m.systemReady(path.basename(path.dirname(composePath)))).then(start) : start()
   underWay.add(p)
   try { await p } catch (err) {
     // A file or host folder it mounts is gone, or behind a link that leads out: Docker names only its own path of the volume

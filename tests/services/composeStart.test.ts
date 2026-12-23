@@ -1,5 +1,11 @@
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
 import { describe, it, expect, vi } from 'vitest'
 import { composeStart } from '../../services/compose'
+
+const ready = vi.hoisted(() => vi.fn(async (_name: string) => {}))
+vi.mock('../../services/executor/systemBase', () => ({ systemReady: ready }))
 
 const SYSBOX = 'Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: failed to pre-register with sysbox-fs: failed to pre-register container with sysbox-fs: rpc error: code = AlreadyExists desc = Container 2bdf already pre-registered: unknown'
 // Kata runtime-rs: its shim panicked on a shim-monitor.sock an earlier VM of the container left (Kata #14014), or its
@@ -16,6 +22,19 @@ describe('composeStart', () => {
     const exec = vi.fn(async () => {})
     await composeStart('/s/p9m-a/docker-compose.yml', exec)
     expect(exec.mock.calls).toEqual([['docker compose -f "/s/p9m-a/docker-compose.yml" start']])
+  })
+
+  it("a VM's own volume, base and holder are there first; without them it does not start", async () => {
+    const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-start-')), 'p9m-vm'), file = path.join(dir, 'docker-compose.yml')
+    fs.mkdirSync(dir)
+    fs.writeFileSync(file, 'volumes: { system: { labels: { p9m.system: p9m } } }\n')
+    const exec = vi.fn(async () => {})
+    ready.mockImplementationOnce(async () => { expect(exec).not.toHaveBeenCalled() })
+    await composeStart(file, exec)
+    expect(ready.mock.calls).toEqual([['p9m-vm']]); expect(exec).toHaveBeenCalledTimes(1)
+    ready.mockImplementationOnce(async () => { throw new Error('its volume is gone') })
+    await expect(composeStart(file, exec)).rejects.toThrow('its volume is gone')
+    expect(exec).toHaveBeenCalledTimes(1)
   })
 
   // sysbox refuses that container for good after one failed start: a wake would fail every time

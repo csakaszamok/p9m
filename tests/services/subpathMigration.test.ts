@@ -91,7 +91,7 @@ vi.mock('../../services/executor/hostFolders', async orig => {
 vi.mock('../../services/imageMigration', async orig => ({ ...(await orig<object>()), imagesThisHostRuns: async (i: unknown) => i }))
 vi.mock('../../services/egress/gateways', async orig => ({ ...(await orig<object>()), egressStatus: () => 'active' }))
 vi.mock('../../services/executor/egressFiles', async orig => ({ ...(await orig<object>()), applyMode: vi.fn(async (name: string) => { fs.writeFileSync(path.join(sandboxes, 'admin', name, 'envoy.yaml'), '{}') }) }))
-vi.mock('../../services/executor/systemBase', async orig => ({ ...(await orig<object>()), ensurePinnedBase: vi.fn(async () => {}) }))
+vi.mock('../../services/executor/systemBase', async orig => ({ ...(await orig<object>()), ensureHolder: vi.fn(async () => {}), removeHolder: vi.fn(async () => {}), removeSystemVolume: vi.fn(async () => {}), hasSystemVolume: vi.fn(async () => false), cleanUnusedBases: vi.fn(async () => []) }))
 vi.mock('../../services/sleepPrune', async orig => ({ ...(await orig<object>()), keepLastPrune: vi.fn(async () => {}) }))
 const started: string[] = []
 vi.mock('../../services/executor/events', () => ({ announceStarted: vi.fn((name: string) => { started.push(name) }), announceStopped: vi.fn(), announce: vi.fn() }))

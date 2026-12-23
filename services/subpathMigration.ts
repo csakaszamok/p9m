@@ -24,7 +24,7 @@ import { clearProblem, fileTurn, isKept, movingDone, noteMoving, readMoving, set
 import { nameNotMadeAgain } from './executor/notMadeAgain'
 import { heldElsewhere, OF_ANOTHER } from './executor/otherInstall'
 import { assertMountsAllowed, ownFolders, stackOfFiles } from './executor/ownFolders'
-import { ensurePinnedBase } from './executor/systemBase'
+import { ensureHolder } from './executor/systemBase'
 import { assertWouldBeMade, filterHost, refusedBy } from './executor/wouldBeRefused'
 import { assertNotHeld, HeldError, heldMeanwhile, holdIn, resumingIn, skipHeld } from './hold'
 import { wakeAfterHold } from './holdWrite'
@@ -338,7 +338,8 @@ async function comesBack(name: string, dir: string, next: string, oldImage: stri
     await serial(name, () => applyMode(name))
   }
   assertFilesThere(file, undefined, next)
-  await ensurePinnedBase(name, resolveHostSandboxesDir)
+  // What its system folders stand on, while it still runs: a base that is gone is copied from its image
+  await ensureHolder(name)
   const others = (await holdersElsewhere(round)).filter(p => p !== name)
   if (others.length) {
     const says = (who: string) => `the volume of opt/sandboxes still points to where the install folder was, since containers of ${who} use it: restart Purgatorium`

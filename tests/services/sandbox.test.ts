@@ -65,8 +65,8 @@ vi.mock('../../services/project', async (orig) => ({
 
 // The archive's config copy: steps are recorded in place of copying
 // sysbox-vm's system folders: the base of its image (a helper container) and its upper folders (owned by Sysbox's root)
-const BASE = vi.hoisted(() => ({ ref: 'ghcr.io/csakaszamok/foxglove@sha256:' + 'c'.repeat(64), key: `sha256.${'c'.repeat(64)}.165536.165536`, shift: { uid: 165536, gid: 165536 } }))
-vi.mock('../../services/executor/systemBase', async orig => ({ ...(await orig<typeof import('../../services/executor/systemBase')>()), ensureBase: vi.fn(async () => BASE), prepareUppers: vi.fn(), cleanUnusedBases: vi.fn(() => []) }))
+const BASE = vi.hoisted(() => ({ ref: 'ghcr.io/csakaszamok/foxglove@sha256:' + 'c'.repeat(64), key: `sha256.${'c'.repeat(64)}.165536.165536`, shift: { uid: 165536, gid: 165536 }, mountpoint: '/data/base/_data' }))
+vi.mock('../../services/executor/systemBase', async orig => ({ ...(await orig<typeof import('../../services/executor/systemBase')>()), ensureBase: vi.fn(async () => BASE), makeSystem: vi.fn(async () => ({ system_base: '/data/base/_data', system_dir: '/data/own/_data' })), removeHolder: vi.fn(async () => {}), removeSystemVolume: vi.fn(async () => {}), hasSystemVolume: vi.fn(async () => false), cleanUnusedBases: vi.fn(async () => []) }))
 vi.mock('../../services/sandboxFs', async orig => ({ ...(await orig<typeof import('../../services/sandboxFs')>()), copySandboxDir: vi.fn(), copySandboxFiles: vi.fn() }))
 // Sandbox directories on the mocked fs: /opt/sandboxes/admin; new sandboxes are written to /opt/sandboxes/<owner>/<name>
 vi.mock('../../services/sandboxPaths', async orig => {
@@ -74,7 +74,7 @@ vi.mock('../../services/sandboxPaths', async orig => {
   return { ...flat, ownerOfSandbox: vi.fn(flat.ownerOfSandbox) }
 })
 
-vi.mock('../../services/executor/ownFolders', () => ({ stackOfFiles: vi.fn(async () => 'mystack') }))
+vi.mock('../../services/executor/ownFolders', () => ({ ownStack: async () => null, stackOfFiles: vi.fn(async () => 'mystack') }))
 // Its removals file in memory: readFileSync is faked here. The web's event worker runs (a delete waits for its forget)
 vi.mock('../../services/executor/removals', async orig => (await import('../helpers/memoryRemovals')).memoryRemovals(orig))
 vi.mock('fs', async (orig) => {
@@ -492,18 +492,18 @@ describe('sandbox service', () => {
   }, 60000)
 
   it('a VM sandbox\'s system folders are overlays of its image\'s base, pinned, with its own upper folders; /root, /home, /srv stay volumes', async () => {
-    const { ensureBase, prepareUppers } = await import('../../services/executor/systemBase')
+    const { ensureBase, makeSystem } = await import('../../services/executor/systemBase')
     vi.mocked(ensureBase).mockClear()
-    vi.mocked(prepareUppers).mockClear()
+    vi.mocked(makeSystem).mockClear()
     await createSandbox('vm2', false, undefined, undefined, 'admin', 'empty', 'sysbox-vm')
-    expect(vi.mocked(ensureBase).mock.calls[0]).toEqual([expect.stringMatching(/\/foxglove:[\d.]+-sysbox-vm$/), ['etc', 'usr', 'var', 'opt'], '/host/opt/sandboxes/.Bases'])
-    expect(String(vi.mocked(prepareUppers).mock.calls[0][0]).replace(/\\/g, '/')).toMatch(/\/admin\/p9m-vm2$/)
-    expect(vi.mocked(prepareUppers).mock.calls[0].slice(1)).toEqual([['etc', 'usr', 'var', 'opt'], BASE])
-    const doc = yaml.load(written('p9m-vm2', 'docker-compose.yml')!) as { services: { sandbox: { volumes: unknown[] } }; volumes: Record<string, { driver_opts?: Record<string, string> } | null> }
+    expect(vi.mocked(ensureBase).mock.calls[0]).toEqual([expect.stringMatching(/\/foxglove:[\d.]+-sysbox-vm$/), ['etc', 'usr', 'var', 'opt']])
+    expect(vi.mocked(makeSystem).mock.calls[0]).toEqual(['p9m-vm2', expect.stringMatching(/\/admin\/p9m-vm2$/), ['etc', 'usr', 'var', 'opt'], BASE])
+    const doc = yaml.load(written('p9m-vm2', 'docker-compose.yml')!) as { services: { sandbox: { volumes: unknown[] } }; volumes: Record<string, { driver_opts?: Record<string, string>; labels?: object } | null> }
+    expect(doc.volumes.system).toEqual({ labels: { 'p9m.system': 'mystack' } })
     expect(doc.services.sandbox.volumes).toContainEqual({ type: 'volume', source: 'system_usr', target: '/usr', volume: { nocopy: true } })
     expect(doc.services.sandbox.volumes).toContain('sandbox_home:/home')
     expect(doc.volumes.system_usr!.driver_opts).toEqual({ type: 'overlay', device: 'overlay',
-      o: `lowerdir=/host/opt/sandboxes/.Bases/${BASE.key}/usr,upperdir=/host/opt/sandboxes/admin/p9m-vm2/system/usr/upper,workdir=/host/opt/sandboxes/admin/p9m-vm2/system/usr/work` })
+      o: 'lowerdir=/data/base/_data/usr,upperdir=/data/own/_data/usr/upper,workdir=/data/own/_data/usr/work' })
     expect(doc.volumes.sandbox_root).toBeNull()
     expect(Object.keys(doc.volumes).filter(v => v.startsWith('sandbox_') || v.startsWith('system_')).sort()).toEqual(['sandbox_home', 'sandbox_root', 'sandbox_srv', 'system_etc', 'system_opt', 'system_usr', 'system_var'])
   }, 60000)
@@ -1064,6 +1064,28 @@ describe('archiveSandbox', () => {
     expect(forgetSandbox).not.toHaveBeenCalled()
     await sandboxService.archiveSandbox(ADMIN, name)
     expect(forgetSandbox).toHaveBeenCalledExactlyOnceWith(name)
+  })
+
+  it("a VM's holder goes before its volumes, which it would keep, and their volume after them; a failed archive removes neither, a leftover's too", async () => {
+    const systemBase = await import('../../services/executor/systemBase')
+    vi.mocked(systemBase.removeHolder).mockImplementation(async () => { steps.push('holder') })
+    vi.mocked(systemBase.removeSystemVolume).mockImplementation(async () => { steps.push('system') })
+    const there = vi.mocked(fs.existsSync).getMockImplementation()!
+    try {
+      for (const gone of [false, true]) {
+        if (gone) vi.mocked(fs.existsSync).mockImplementation(realExists)
+        steps.length = 0
+        vi.mocked(exportVolume).mockRejectedValueOnce(new Error('disk full'))
+        await expect(sandboxService.archiveSandbox(ADMIN, name)).rejects.toThrow('disk full')
+        expect(steps.filter(s => s === 'holder' || s === 'system')).toEqual([])
+        await sandboxService.archiveSandbox(ADMIN, name)
+        const removed = steps.slice(steps.indexOf('manifest') + 1).filter(s => s !== 'rmdir')
+        expect(removed).toEqual(gone ? ['holder', 'rmcontainers', `rmvol:${vol}`, 'system'] : ['holder', 'down', 'rmcontainers', `rmvol:${vol}`, 'system'])
+      }
+    } finally {
+      vi.mocked(fs.existsSync).mockImplementation(there)
+      vi.mocked(systemBase.removeHolder).mockImplementation(async () => {}); vi.mocked(systemBase.removeSystemVolume).mockImplementation(async () => {})
+    }
   })
 
   it('clears a start claim of the sandbox once archived: a new sandbox of the name is not held up by it', async () => {

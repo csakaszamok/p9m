@@ -1,32 +1,77 @@
 import fs from 'fs'
 import path from 'path'
-import crypto from 'node:crypto'
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
-import { sandboxesDir, sandboxDir } from '../sandboxPaths'
+import { sandboxesDir, sandboxDir, listSandboxDirs } from '../sandboxPaths'
 import { HELPER_IMAGE } from '../helperImage'
-import { helperCommand } from '../helperCommands'
-import { BASES_DIR, BASE_KEY, BASE_TMP } from '../dockerFilter/p9mRules'
+import { baseCheckCommand, baseStreamCommand, baseUnpackCommand, helperCommand, systemFoldersCommand } from '../helperCommands'
+import { CLONE_IMAGE } from '../dockerFilter/images'
+import { BASES_DIR, BASE_TMP } from '../dockerFilter/p9mRules'
+import { HOLDER, HOLDS, holderName } from '../dockerFilter/systemVolumes'
+import { BASE_KEY, BASE_LABEL, baseVolume, overlayOf, SYSTEM_LABEL, systemVolume } from '../dockerFilter/volumeNames'
+import { usesSystemVolume } from '../composeFiles'
+import { executorFile } from '../dataPaths'
+import { selfContainerId } from '../selfContainer'
+import { isRemoving } from '../removing'
 import { writeFileAtomic } from '../atomicWrite'
+import { isCreating } from './busy'
+import { ownStack, stackOfFiles } from './ownFolders'
 
 /**
  * A sysbox-vm sandbox's system folders (/etc, /usr, /var, /opt) as overlays: the image's folders, copied once per image
- * digest into a base under opt/sandboxes/.Bases (read-only, shared), below the sandbox's own upper and work folders in
- * its directory (system/<dir>/upper, system/<dir>/work). A create then copies nothing: ~3 s instead of ~6 s for a
- * volume Docker seeds from the image (docs/sysbox-vm-system-folders.md).
+ * digest into a base (read-only, shared), below the sandbox's own upper and work folders. A create then copies nothing:
+ * ~3 s instead of ~6 s for a volume Docker seeds from the image (docs/sysbox-vm-system-folders.md).
+ *
+ * Docker mounts an overlay's folders by their paths on the host and follows links on the way, so they are in volumes
+ * that only helpers with fixed commands write (dockerFilter/systemVolumes.ts): the base in <stack>_base_<key>, a
+ * sandbox's own in <sandbox>_system. Docker does not know that an overlay uses them; a container that never runs, the
+ * holder, names both and so keeps them from `docker volume prune -a`.
  *
  * Sysbox runs every container as the same range of host ids (/etc/subuid's sysbox line) and id-maps bind mounts and
  * volumes, but not an overlay mounted for it: the base's owners are shifted into that range once, as the upper's are by
  * the kernel (it writes as the container's root, that is the range's first id).
+ *
+ * A sandbox made before 0.26 has its upper folders in its own directory and its base under opt/sandboxes/.Bases, until
+ * it is moved: its compose file has no volume with SYSTEM_LABEL.
  */
-
-export { EXTRACT_SCRIPT } from '../helperCommands'
 
 const execFileAsync = promisify(execFile)
 
-/** `docker <args>`; tests replace it. */
-export type Docker = (args: string[]) => Promise<{ stdout: string }>
-const docker: Docker = args => execFileAsync('docker', args, { maxBuffer: 16 * 1024 * 1024, timeout: 15 * 60_000 })
+/** `docker <args>`, and one `docker <from>` into another; tests replace it. */
+export type Docker = ((args: string[]) => Promise<{ stdout: string }>) & { pipe?: (from: string[], to: string[]) => Promise<void> }
+const LONGEST_MS = 15 * 60_000
+const docker: Docker = args => execFileAsync('docker', args, { maxBuffer: 16 * 1024 * 1024, timeout: LONGEST_MS })
+docker.pipe = (from, to) => pipeDocker(from, to)
+
+const messageOf = (err: unknown): string => err instanceof Error ? err.message : String(err)
+/** Docker's answer that there is none, not a failure of its own */
+const noSuch = (what: 'volume' | 'container', err: unknown): boolean => `${(err as { stderr?: string }).stderr ?? ''} ${messageOf(err)}`.toLowerCase().includes(`no such ${what}`)
+
+/**
+ * The output of one `docker run` into another. An image is not trusted: one whose copy never ends, or fills the disk, is
+ * stopped. Both containers have an init, or they would ignore the signal.
+ */
+export async function pipeDocker(from: string[], to: string[], limits: { ms?: number; bytes?: number } = {}): Promise<void> {
+  const { ms = LONGEST_MS, bytes = 20 * 1024 ** 3 } = limits
+  const a = spawn('docker', from, { stdio: ['ignore', 'pipe', 'pipe'] }), b = spawn('docker', to, { stdio: ['pipe', 'ignore', 'pipe'] })
+  let why = '', seen = 0
+  const stop = (said: string) => { why ||= said; a.kill(); b.kill() }
+  const timer = setTimeout(() => stop(`it took longer than ${ms / 1000} s`), ms)
+  a.stdout.on('data', (chunk: Buffer) => { if ((seen += chunk.length) > bytes) stop(`it is larger than ${bytes} bytes`) })
+  b.stdin.on('error', () => {}) // it ended first: its own words say why
+  a.stdout.pipe(b.stdin)
+  const ended = (p: typeof a | typeof b) => new Promise<string>(resolve => {
+    let said = ''
+    p.stderr.on('data', (chunk: Buffer) => { said = (said + chunk).slice(-4000) })
+    p.on('error', err => resolve(messageOf(err)))
+    p.on('close', code => resolve(code === 0 ? '' : said.trim().split('\n').pop() || `docker ended with ${code}`))
+  })
+  try {
+    const second = ended(b).then(said => { if (said) stop(said); return said })
+    const failed = [await ended(a), await second].find(Boolean)
+    if (why || failed) throw new Error(why || failed)
+  } finally { clearTimeout(timer) }
+}
 
 /** In a runtime's compose text: the base's path, which the create fills in. */
 export const SYSTEM_BASE = '${system_base}'
@@ -62,6 +107,7 @@ export function shiftOfKey(key: string): Shift | null {
   return { uid: Number(uid), gid: Number(gid) }
 }
 
+/** The bases of sandboxes made before 0.26 */
 export const basesDir = () => `${sandboxesDir()}/${BASES_DIR}`
 
 let shiftRead: Promise<Shift> | undefined
@@ -83,7 +129,7 @@ export function sysboxShift(run: Docker = docker): Promise<Shift> {
 }
 
 /** Forgets the shift read (tests). */
-export function forgetShift(): void { shiftRead = undefined }
+export function forgetShift(): void { shiftRead = undefined; imageRead = undefined; lately.clear() }
 
 /** An image's repository, without its tag or digest. */
 export function repositoryOf(image: string): string {
@@ -118,90 +164,187 @@ export async function imageDigest(image: string, run: Docker = docker): Promise<
   return { ref: id, hex: m[1] }
 }
 
-/** Used now: its age starts again, so the clean-up leaves it while a create writes the compose file that names it. */
-function touch(dir: string): void {
-  const now = new Date()
-  try { fs.utimesSync(dir, now, now) } catch { /* read-only file system: the hour still holds from its making */ }
+/** A volume as `docker volume inspect` describes it */
+interface Vol { Name: string; Labels?: Record<string, string> | null; Options?: Record<string, string> | null; Mountpoint: string; CreatedAt?: string }
+
+/** Those of them that are there, by name. Throws when Docker does not say */
+async function volumesNamed(names: string[], run: Docker): Promise<Map<string, Vol>> {
+  let out: string
+  try { out = (await run(['volume', 'inspect', ...names])).stdout } catch (err) {
+    // It prints the others all the same
+    if (!noSuch('volume', err)) throw err
+    out = (err as { stdout?: string }).stdout || '[]'
+  }
+  return new Map((JSON.parse(out) as Vol[]).map(v => [v.Name, v]))
 }
 
-/** Bases being made, by key: a second create of the same image waits for the first one's. */
-const making = new Map<string, Promise<void>>()
+/** The bases known to be whole, by volume, with when Docker made it: one made again since has another time */
+const basesFile = () => executorFile('bases.json')
+function wholeBases(): Record<string, string> {
+  try { return JSON.parse(fs.readFileSync(basesFile(), 'utf8')) as Record<string, string> } catch { return {} } // looked at again
+}
+function noteWhole(v: Vol): void {
+  try { writeFileAtomic(basesFile(), JSON.stringify({ ...wholeBases(), [v.Name]: v.CreatedAt ?? '' })) } catch (err) { console.error('[base] bases.json cannot be written:', messageOf(err)) }
+}
+
+/** Bases being made, by volume: a second create of the same image waits for the first one's. */
+const making = new Map<string, Promise<Vol>>()
+/** When each was last asked for: a create does so before it writes the pin that names it */
+const lately = new Map<string, number>()
 
 export interface Base {
   /** The image reference it was made from (repository@sha256:…, or the id of an image built here) */
   ref: string
-  /** Its folder name under .Bases */
+  /** The image's digest and the id shift, which its volume is named after */
   key: string
   shift: Shift
+  /** Its volume's folder on the host */
+  mountpoint: string
 }
 
 /**
  * The base of the image's folders: made the first time an image digest is used (with this host's Sysbox range), then
- * shared by every sandbox of it, never written again. `hostBases`: .Bases as the host sees it, for the helper's mount.
+ * shared by every sandbox of it, never written again.
  */
-export async function ensureBase(image: string, dirs: string[], hostBases: string, run: Docker = docker): Promise<Base> {
+export async function ensureBase(image: string, dirs: string[], run: Docker = docker): Promise<Base> {
   if (!dirs.length || dirs.some(d => !/^[a-z]{1,16}$/.test(d))) throw new Error(`Not system folders: ${dirs.join(', ')}`)
-  const [{ ref, hex }, shift] = await Promise.all([imageDigest(image, run), sysboxShift(run)])
-  const key = baseKey(hex, shift)
-  const dir = `${basesDir()}/${key}`
-  const whole = () => dirs.every(d => fs.existsSync(`${dir}/${d}`))
-  if (fs.existsSync(dir)) {
-    // A base is never changed once made: sandboxes may run on it
-    if (!whole()) throw new Error(`The base ${key} lacks a folder of ${dirs.join(', ')}: remove it by hand once no sandbox uses it`)
-    touch(dir)
-    return { ref, key, shift }
-  }
-  let made = making.get(key)
+  const [{ ref, hex }, shift, stack] = await Promise.all([imageDigest(image, run), sysboxShift(run), stackOfFiles()])
+  const key = baseKey(hex, shift), volume = baseVolume(stack, key)
+  lately.set(volume, Date.now())
+  let made = making.get(volume)
   if (!made) {
-    made = makeBase(ref, key, shift, dirs, hostBases, run).finally(() => making.delete(key))
-    making.set(key, made)
+    made = wholeBase({ ref, shift, volume, stack }, dirs, run).finally(() => making.delete(volume))
+    making.set(volume, made)
   }
-  await made
-  if (!whole()) throw new Error(`The base ${key} lacks a folder of ${dirs.join(', ')}`)
-  return { ref, key, shift }
+  return { ref, key, shift, mountpoint: (await made).Mountpoint }
 }
 
-async function makeBase(ref: string, key: string, shift: Shift, dirs: string[], hostBases: string, run: Docker): Promise<void> {
-  const bases = basesDir()
-  const dir = `${bases}/${key}`
-  // Only Purgatorium goes in there: the files are the machine's own, as root of a sandbox sees them
-  fs.mkdirSync(bases, { recursive: true, mode: 0o700 })
-  const tmp = `.tmp-${crypto.randomBytes(6).toString('hex')}`
-  const t0 = Date.now()
-  try {
-    // Only its own new folder: the image runs as root here, and the other bases are other sandboxes' machines
-    fs.mkdirSync(`${bases}/${tmp}`, { mode: 0o755 })
-    const { entrypoint, cmd } = helperCommand('system-base', [String(shift.uid), String(shift.gid), ...dirs])
-    await run(['run', '--rm', '--label', 'p9m.helper=system-base', '--network', 'none', '--user', '0:0', '--entrypoint', ...entrypoint!,
-      '--mount', `type=bind,src=${hostBases}/${tmp},dst=/out`, ref, ...cmd])
-    fs.writeFileSync(`${bases}/${tmp}/image`, `${ref}\n`)
-    // Another Purgatorium process may have made it meanwhile: theirs stays
-    if (fs.existsSync(dir)) { fs.rmSync(`${bases}/${tmp}`, { recursive: true, force: true }); return }
-    fs.renameSync(`${bases}/${tmp}`, dir)
-    // Read-only: nothing adds or removes a folder of it
-    fs.chmodSync(dir, 0o555)
-  } catch (err) {
-    fs.rmSync(`${bases}/${tmp}`, { recursive: true, force: true })
-    throw new Error(`The system folders of ${ref} could not be copied: ${err instanceof Error ? err.message : err}`)
-  }
-  console.log(`[base] ${key.slice(0, 19)}… made from ${ref} in ${((Date.now() - t0) / 1000).toFixed(1)} s`)
+const baseMount = (volume: string, more = ''): string[] => ['--network', 'none', '--mount', `type=volume,src=${volume},dst=/b${more},volume-nocopy`]
+
+/** `docker volume create` gives back a volume that is there, as it is: only the label tells whose it is */
+async function ownVolume(name: string, label: string, stack: string, run: Docker): Promise<Vol | undefined> {
+  const v = (await volumesNamed([name], run)).get(name)
+  if (v && v.Labels?.[label] !== stack) throw new Error(`The volume ${name} is not Purgatorium's: it has no label ${label}=${stack}`)
+  return v
 }
+
+async function wholeBase(o: { ref: string; shift: Shift; volume: string; stack: string }, dirs: string[], run: Docker): Promise<Vol> {
+  const { ref, shift, volume, stack } = o
+  const there = await ownVolume(volume, BASE_LABEL, stack, run)
+  if (there) {
+    if (there.CreatedAt && wholeBases()[volume] === there.CreatedAt) return there
+    if (await isWhole(volume, run)) { noteWhole(there); return there }
+    // Its making was cut short. No sandbox is on it: its holder is made only once the base is whole
+    console.warn(`[base] ${volume} was left half made: made again`)
+    await run(['volume', 'rm', volume])
+  }
+  const t0 = Date.now()
+  await run(['volume', 'create', '--label', `${BASE_LABEL}=${stack}`, volume])
+  await ownVolume(volume, BASE_LABEL, stack, run)
+  try {
+    // The image's own programs read it, as root, and never see the volume; ours write it
+    const out = baseStreamCommand(shift.uid, shift.gid, dirs), into = baseUnpackCommand(shift.uid, shift.gid, ref, dirs)
+    await run.pipe!(['run', '--rm', '--init', '--label', 'p9m.helper=system-base', '--network', 'none', '--user', '0:0', '--entrypoint', ...out.entrypoint!, ref, ...out.cmd],
+      ['run', '--rm', '--init', '-i', '--label', 'p9m.helper=base-unpack', ...baseMount(volume), CLONE_IMAGE, ...into.cmd])
+  } catch (err) {
+    // Left there, it is made again by the next create all the same
+    await run(['volume', 'rm', volume]).catch(e => console.error(`[base] the half-made ${volume} stays:`, messageOf(e)))
+    throw new Error(`The system folders of ${ref} could not be copied: ${messageOf(err)}`)
+  }
+  const made = (await volumesNamed([volume], run)).get(volume)
+  if (!made) throw new Error(`The volume ${volume} is gone right after it was made`)
+  noteWhole(made)
+  console.log(`[base] ${volume} made from ${ref} in ${((Date.now() - t0) / 1000).toFixed(1)} s`)
+  return made
+}
+
+async function isWhole(volume: string, run: Docker): Promise<boolean> {
+  try { await run(['run', '--rm', '--label', 'p9m.helper=base-unpack', ...baseMount(volume, ',readonly'), CLONE_IMAGE, ...baseCheckCommand().cmd]); return true } catch (err) {
+    if ((err as { code?: unknown }).code === 1) return false // `test` said no; anything else is Docker's own failure
+    throw err
+  }
+}
+
+// ---- A sandbox's own
+
+/** One thing at a time for a sandbox: its holder is made by its start, and by the executor's */
+const turns = new Map<string, Promise<unknown>>()
+function inTurn<T>(name: string, work: () => Promise<T>): Promise<T> {
+  const p = (turns.get(name) ?? Promise.resolve()).then(work, work)
+  const settled = p.catch(() => {}).finally(() => { if (turns.get(name) === settled) turns.delete(name) })
+  turns.set(name, settled)
+  return p
+}
+
+let imageRead: Promise<string> | undefined
+/** Purgatorium's own image: surely on the host */
+const ownImage = (run: Docker): Promise<string> =>
+  imageRead ??= run(['container', 'inspect', '--format', '{{.Image}}', selfContainerId()]).then(r => r.stdout.trim()).catch(err => { imageRead = undefined; throw err })
+
+/** The holder that names these two volumes, of today's image: an old one would keep the image of an earlier release */
+async function holds(name: string, volumes: string[], run: Docker): Promise<void> {
+  const holder = holderName(name), image = await ownImage(run)
+  const there = await run(['container', 'inspect', '--format', '{{json .}}', holder]).then(r => JSON.parse(r.stdout) as { Image?: string; Mounts?: { Name?: string }[] }, err => {
+    if (noSuch('container', err)) return null
+    throw new Error(`The container ${holder}, which keeps ${name}'s system folders, cannot be looked at: ${messageOf(err)}`)
+  })
+  if (there?.Image === image && volumes.every(v => there.Mounts?.some(m => m.Name === v))) return
+  if (there) await run(['rm', '-f', holder])
+  const [system, base] = volumes
+  await run(['create', '--pull', 'never', '--name', holder, '--label', `p9m.helper=${HOLDER}`, '--label', `${HOLDS}=${name}`, '--network', 'none', '--cap-drop', 'ALL', '--entrypoint', ...helperCommand('holder').entrypoint!,
+    '--mount', `type=volume,src=${system},dst=/system,readonly,volume-nocopy`, '--mount', `type=volume,src=${base},dst=/base,readonly,volume-nocopy`, image])
+}
+
+/** A sandbox's pin to its base */
+const writePin = (dir: string, base: Pick<Base, 'ref' | 'key'>): void => writeFileAtomic(`${dir}/${BASE_FILE}`, `${base.ref}\n${base.key}\n`)
 
 /**
- * A new sandbox's upper and work folders, empty: the upper the container's root's (the range's first ids), the work
- * folder the kernel's own. Its pin to the base too.
+ * A new sandbox's own volume with its empty upper and work folders, its holder and its pin. Its overlays are made by
+ * compose, from what this returns: the values of ${system_base} and ${system_dir}. Nothing of it is left when it fails.
  */
-export function prepareUppers(dir: string, dirs: string[], base: Base): void {
-  const system = `${dir}/${SYSTEM_FOLDER}`
-  fs.mkdirSync(system, { mode: 0o700 })
-  for (const d of dirs) {
-    fs.mkdirSync(`${system}/${d}`, { mode: 0o700 })
-    fs.mkdirSync(`${system}/${d}/upper`, { mode: 0o755 })
-    fs.chownSync(`${system}/${d}/upper`, base.shift.uid, base.shift.gid)
-    fs.mkdirSync(`${system}/${d}/work`, { mode: 0o700 })
-  }
-  writeFileAtomic(`${dir}/${BASE_FILE}`, `${base.ref}\n${base.key}\n`)
+export function makeSystem(name: string, dir: string, dirs: string[], base: Base, run: Docker = docker): Promise<{ system_base: string; system_dir: string }> {
+  return inTurn(name, async () => {
+    const volume = systemVolume(name), stack = await stackOfFiles()
+    // `docker volume create` would give it back as it is, with what an earlier sandbox's user kept in it
+    if ((await volumesNamed([volume], run)).has(volume)) throw new Error(`The volume ${volume} of an earlier sandbox of this name is still there. An admin removes it: docker rm -f ${holderName(name)}; docker volume rm ${volume}`)
+    try {
+      await run(['volume', 'create', '--label', `com.docker.compose.project=${name}`, '--label', 'com.docker.compose.volume=system', '--label', `${SYSTEM_LABEL}=${stack}`, volume])
+      const made = await ownVolume(volume, SYSTEM_LABEL, stack, run)
+      if (!made) throw new Error(`The volume ${volume} is gone right after it was made`)
+      await holds(name, [volume, baseVolume(stack, base.key)], run)
+      await run(['run', '--rm', '--label', 'p9m.helper=system-folders', '--network', 'none', '--mount', `type=volume,src=${volume},dst=/s,volume-nocopy`, HELPER_IMAGE, ...systemFoldersCommand(base.shift.uid, base.shift.gid, dirs).cmd])
+      writePin(dir, base)
+      return { system_base: base.mountpoint, system_dir: made.Mountpoint }
+    } catch (err) {
+      await dropHolder(name, run).then(() => dropSystemVolume(name, run)).catch(e => console.error(`[base] ${name}: what was made of its system folders stays:`, messageOf(e)))
+      throw err
+    }
+  })
 }
+
+/** In the compose file of a sandbox with overlays: its own volume, which no service mounts; its label tells this form */
+export function withSystemVolume(compose: Record<string, unknown>, stack: string): void {
+  compose.volumes = { ...compose.volumes as object, system: { labels: { [SYSTEM_LABEL]: stack } } }
+}
+
+async function dropHolder(name: string, run: Docker): Promise<void> {
+  try { await run(['rm', '-f', holderName(name)]) } catch (err) { if (!noSuch('container', err)) throw err }
+}
+/** The volume with that label only: an admin's own runtime may have a volume `system` too */
+async function systemVolumesOf(name: string, run: Docker): Promise<string[]> {
+  const { stdout } = await run(['volume', 'ls', '-q', '--filter', `label=com.docker.compose.project=${name}`, '--filter', `label=${SYSTEM_LABEL}`])
+  return stdout.split('\n').map(l => l.trim()).filter(Boolean)
+}
+async function dropSystemVolume(name: string, run: Docker): Promise<void> {
+  for (const volume of await systemVolumesOf(name, run)) await run(['volume', 'rm', volume])
+}
+
+/** At a delete, first of all: it would keep the volume. */
+export const removeHolder = (name: string, run: Docker = docker): Promise<void> => inTurn(name, () => dropHolder(name, run))
+/** At a delete, once the overlays on it are gone */
+export const removeSystemVolume = (name: string, run: Docker = docker): Promise<void> => inTurn(name, async () => { await dropHolder(name, run); await dropSystemVolume(name, run) })
+/** Whether a removed sandbox left it */
+export const hasSystemVolume = async (name: string, run: Docker = docker): Promise<boolean> => (await systemVolumesOf(name, run)).length > 0
 
 /** A sandbox's pin, from its directory's file (or that file's text, as a backup holds it); null when it has none. */
 export function pinOf(text: string | null): { ref: string; key: string } | null {
@@ -238,6 +381,7 @@ export function basesInUse(dirs = everySandboxDir()): Set<string> {
   const used = new Set<string>()
   for (const dir of dirs) {
     const text = textIfAny(`${dir}/docker-compose.yml`)
+    for (const m of text.matchAll(/_base_(sha256\.[0-9a-f]{64}\.\d+\.\d+)\/_data\//g)) used.add(m[1])
     for (const m of text.matchAll(new RegExp(`/${BASES_DIR.replace('.', '\\.')}/(sha256\\.[0-9a-f]{64}\\.\\d+\\.\\d+)/`, 'g'))) used.add(m[1])
     const pin = pinOf(textIfAny(`${dir}/${BASE_FILE}`))
     if (pin) used.add(pin.key)
@@ -248,9 +392,27 @@ export function basesInUse(dirs = everySandboxDir()): Set<string> {
 /**
  * Removes the bases no sandbox uses any more, and copies an earlier Purgatorium left half made. One younger than an
  * hour stays: a create may have made it and not yet written its compose file. Archives and backups do not need one: an
- * archive holds the whole folders, and a restore makes the base again from the image (repository@sha256:…).
+ * archive holds the whole folders, and a restore makes the base again from the image (repository@sha256:…). Files and pins
+ * say what is used, not Docker: a holder may be missing for a moment. One that a holder names stays, Docker refuses it.
  */
-export function cleanUnusedBases(now = Date.now(), used = basesInUse()): string[] {
+export async function cleanUnusedBases(now = Date.now(), run: Docker = docker): Promise<string[]> {
+  // Read once Docker has said which there are: a create names its base before it makes anything of it
+  const stack = await ownStack()
+  const names = stack ? (await run(['volume', 'ls', '-q', '--filter', `label=${BASE_LABEL}=${stack}`])).stdout.split('\n').map(l => l.trim()).filter(Boolean) : []
+  const found = names.length ? await volumesNamed(names, run) : new Map<string, Vol>()
+  const used = basesInUse(), removed = cleanOldBases(now, used)
+  const fresh = (at: number | undefined) => at !== undefined && now - at < 3_600_000
+  for (const v of found.values()) {
+    const key = v.Name.slice(baseVolume(stack!, '').length), madeAt = Date.parse(v.CreatedAt ?? '')
+    if (used.has(key) || making.has(v.Name) || !Number.isFinite(madeAt) || fresh(madeAt) || fresh(lately.get(v.Name))) continue
+    try { await run(['volume', 'rm', v.Name]); removed.push(key) } catch (err) { console.error(`[base] cannot remove ${v.Name}:`, messageOf(err)) }
+  }
+  if (removed.length) console.log(`[base] removed ${removed.length} unused: ${removed.map(n => `${n.slice(0, 19)}…`).join(', ')}`)
+  return removed
+}
+
+/** The folders of sandboxes made before 0.26 */
+function cleanOldBases(now: number, used: Set<string>): string[] {
   // A compose file is written in place (truncated first) by some migrations: one read empty a moment ago would make its
   // base look unused. The pin file (written atomically) names it too, and the hour covers a create in between
   const bases = basesDir()
@@ -259,7 +421,7 @@ export function cleanUnusedBases(now = Date.now(), used = basesInUse()): string[
   const removed: string[] = []
   for (const name of names) {
     if (!BASE_KEY.test(name) && !BASE_TMP.test(name)) continue
-    if (used.has(name) || [...making.keys()].includes(name)) continue
+    if (used.has(name)) continue
     const at = `${bases}/${name}`
     try {
       if (now - fs.statSync(at).mtimeMs < 3_600_000) continue
@@ -268,7 +430,6 @@ export function cleanUnusedBases(now = Date.now(), used = basesInUse()): string[
       removed.push(name)
     } catch (err) { console.error(`[base] cannot remove ${name}:`, err instanceof Error ? err.message : err) }
   }
-  if (removed.length) console.log(`[base] removed ${removed.length} unused: ${removed.map(n => `${n.slice(0, 19)}…`).join(', ')}`)
   return removed
 }
 
@@ -289,7 +450,7 @@ export async function overlayVolumes(project: string, run: Docker = docker): Pro
 /** Whether a volume's options say overlay (`docker volume inspect`'s Options). */
 export const isOverlay = (options: Record<string, string> | null | undefined): boolean => options?.type === 'overlay'
 
-/** The host path of a sandbox's upper folder of `dir`, from the host's path of opt/sandboxes. */
+/** Before 0.26: the host path of a sandbox's upper folder of `dir`, from the host's path of opt/sandboxes. */
 export function upperOf(name: string, dir: string, hostSandboxes: string): string {
   const own = sandboxDir(name)
   if (!own || !/^[a-z]{1,16}$/.test(dir)) throw new Error(`No upper folder ${dir} of ${name}`)
@@ -299,24 +460,22 @@ export function upperOf(name: string, dir: string, hostSandboxes: string): strin
 /**
  * A sandbox whose containers are down, given the base a backup of it names (restore as a new sandbox, restore on another
  * server): its compose file names that base instead, made from the backup's image if it is not here, and its overlay
- * volumes go (compose makes them again with the new lower folder). Only an image of the repository its runtime uses:
+ * volumes are made again with the new lower folder. Only an image of the repository its runtime uses:
  * a backup cannot make Purgatorium pull and run another. Nothing when it is that base already.
  */
-export async function repinBase(name: string, pin: { ref: string; key: string }, hostSandboxes: string, run: Docker = docker): Promise<boolean> {
+export async function repinBase(name: string, pin: { ref: string; key: string }, run: Docker = docker): Promise<boolean> {
   const dir = sandboxDir(name)
   if (!dir) throw new Error(`Sandbox not found: ${name}`)
   const composePath = `${dir}/docker-compose.yml`
   const text = fs.readFileSync(composePath, 'utf8')
   const now = pinOf(fs.existsSync(`${dir}/${BASE_FILE}`) ? fs.readFileSync(`${dir}/${BASE_FILE}`, 'utf8') : null)
   if (!now) throw new Error(`${name} has no system folders of its own to restore into`)
-  // That base already: a repin that failed after its pin was written (a volume not made) is made whole on a retry
   // A backup names its image by digest, the one its key is of: never a tag, which could be any image of the repository
   const digest = /(?:^|@)sha256:([0-9a-f]{64})$/.exec(pin.ref)?.[1]
   if (!digest || pin.key.split('.')[1] !== digest) throw new Error(`This backup's base ${pin.key} is not of the image ${pin.ref}`)
-  if (now.key === pin.key) {
-    await createOverlayVolumes(name, text, run, new Set((await overlayVolumes(name, run)).keys()))
-    return false
-  }
+  // That base already: a repin that was cut short after its pin was written is made whole on a retry
+  if (now.key === pin.key) { await inTurn(name, () => settle(name, run, true)); return false }
+  if (!text.includes(SYSTEM_LABEL)) throw new Error(`${name} was not moved to this version's form of its system folders yet: restart Purgatorium, then try again`)
   const want = shiftOfKey(pin.key), have = shiftOfKey(now.key)
   if (!want || !have || want.uid !== have.uid || want.gid !== have.gid) {
     throw new Error(`This backup was made where Sysbox runs sandboxes as ids from ${want?.uid}, and here it is ${have?.uid}: its system folders' owners would be wrong`)
@@ -326,16 +485,12 @@ export async function repinBase(name: string, pin: { ref: string; key: string },
   if ((local(pin.ref) || local(now.ref)) ? pin.ref !== now.ref : repositoryOf(pin.ref) !== repositoryOf(now.ref)) {
     throw new Error(`This backup's system folders are of the image ${pin.ref}, not of ${local(now.ref) ? now.ref : repositoryOf(now.ref)}`)
   }
-  const dirs = [...new Set([...text.matchAll(new RegExp(`/${BASES_DIR.replace('.', '\\.')}/${now.key.replace(/\./g, '\\.')}/([a-z]{1,16})(?=[,"'\\s]|$)`, 'g'))].map(m => m[1]))]
-  const base = await ensureBase(pin.ref, dirs, `${hostSandboxes}/${BASES_DIR}`, run)
+  const base = await ensureBase(pin.ref, overlaysIn(await parsed(text)).map(o => o.dir), run)
   if (base.key !== pin.key) throw new Error(`The image ${pin.ref} gives the base ${base.key}, not ${pin.key}`)
-  for (const volume of (await overlayVolumes(name, run)).keys()) await run(['volume', 'rm', volume])
-  const repinned = text.split(`/${BASES_DIR}/${now.key}/`).join(`/${BASES_DIR}/${pin.key}/`)
-  writeFileAtomic(composePath, repinned)
-  writeFileAtomic(`${dir}/${BASE_FILE}`, `${base.ref}\n${base.key}\n`)
-  // Made again at once, as compose would make them: the backup is loaded into their upper folders, and a restore
-  // matches the backup's volumes with the sandbox's own
-  await createOverlayVolumes(name, repinned, run)
+  // The pin says which base; the compose file, the overlays and the holder follow it. All of them at once: the backup is
+  // loaded into the upper folders, and a restore matches the backup's volumes with the sandbox's own
+  writePin(dir, base)
+  await inTurn(name, () => settle(name, run, true))
   return true
 }
 
@@ -347,35 +502,95 @@ export async function createOverlayVolumes(name: string, composeText: string, ru
   for (const [key, v] of Object.entries(volumes)) {
     const opts = v?.driver_opts
     if (!/^system_[a-z]{1,16}$/.test(key) || opts?.type !== 'overlay' || typeof opts.o !== 'string' || existing.has(`${name}_${key}`)) continue
-    await run(['volume', 'create', '--driver', 'local', '--opt', 'type=overlay', '--opt', 'device=overlay', '--opt', `o=${opts.o}`,
+    await run(['volume', 'create', '--driver', 'local', '--opt', 'type=overlay', '--opt', 'device=overlay', '--opt', `o=${opts.o.replaceAll('$$', '$')}`,
       '--label', `com.docker.compose.project=${name}`, '--label', `com.docker.compose.volume=${key}`, `${name}_${key}`])
     made.push(`${name}_${key}`)
   }
   return made
 }
 
+interface Doc { services?: { sandbox?: { volumes?: unknown[] } }; volumes?: Record<string, { driver_opts?: Record<string, unknown>; labels?: unknown } | null> }
+const parsed = async (text: string): Promise<Doc> => ((await import('js-yaml')).default.load(text) ?? {}) as Doc
+const overlaysIn = (doc: Doc): { dir: string; opts: Record<string, unknown> }[] => Object.entries(doc.volumes ?? {}).flatMap(([key, v]) => {
+  const dir = /^system_([a-z]{1,16})$/.exec(key)?.[1], opts = v?.driver_opts
+  return dir && opts?.type === 'overlay' ? [{ dir, opts }] : []
+})
+
 /**
- * The base a sandbox is pinned to, made again from its image if it is gone (Purgatorium's folder restored without
- * .Bases, say): before its containers are made or started, or the overlay has no lower folder. Nothing for a sandbox
- * without one, or whose base is there.
+ * What a sandbox's overlays stand on, there and kept: its own volume, its base (made again from its image if it is gone),
+ * and the holder that names both. Null: it has none of this.
  */
-export async function ensurePinnedBase(name: string, hostSandboxes: () => Promise<string>, run: Docker = docker): Promise<void> {
+async function foundation(name: string, run: Docker) {
   const dir = sandboxDir(name)
-  const pin = dir ? pinOf(textIfAny(`${dir}/${BASE_FILE}`)) : null
-  if (!dir || !pin) return
-  if (fs.existsSync(`${basesDir()}/${pin.key}`)) { touch(`${basesDir()}/${pin.key}`); return }
-  const text = textIfAny(`${dir}/docker-compose.yml`)
-  const dirs = [...new Set([...text.matchAll(new RegExp(`/${BASES_DIR.replace('.', '\\.')}/${pin.key.replace(/\./g, '\\.')}/([a-z]{1,16})(?=[,"'\\s]|$)`, 'g'))].map(m => m[1]))]
-  if (!dirs.length) return
-  console.warn(`[base] ${name}: its base ${pin.key.slice(0, 19)}… is gone: made again from ${pin.ref}`)
-  const base = await ensureBase(pin.ref, dirs, `${await hostSandboxes()}/${BASES_DIR}`, run)
-  if (base.key !== pin.key) throw new Error(`${name}'s base cannot be made again: ${pin.ref} gives ${base.key}, not ${pin.key}`)
+  if (!dir || !usesSystemVolume(dir)) return null
+  const doc = await parsed(textIfAny(`${dir}/docker-compose.yml`)), overlays = overlaysIn(doc)
+  if (!overlays.length) return null
+  const pin = pinOf(textIfAny(`${dir}/${BASE_FILE}`))
+  if (!pin) throw new Error(`${name} cannot start: its file ${BASE_FILE}, which names the image of its system folders, is gone or cannot be read`)
+  const volume = systemVolume(name), of = (d: string) => `${volume}_${d}`, baseName = baseVolume(await stackOfFiles(), pin.key)
+  const seen = await volumesNamed([volume, baseName, ...overlays.map(o => of(o.dir))], run)
+  // Put back by hand from an archive: whole folders in plain volumes, which need neither
+  if (overlays.some(o => seen.has(of(o.dir)) && !isOverlay(seen.get(of(o.dir))!.Options))) return null
+  const own = seen.get(volume)
+  if (own?.Labels?.[SYSTEM_LABEL] === undefined) throw new Error(`${name} cannot start: the volume ${volume}, which holds the changes in its system folders, is gone. Restore its last backup as a new sandbox`)
+  let mountpoint = seen.get(baseName)?.Mountpoint
+  if (mountpoint === undefined) {
+    console.warn(`[base] ${name}: its base ${pin.key.slice(0, 19)}… is gone: made again from ${pin.ref}`)
+    const base = await ensureBase(pin.ref, overlays.map(o => o.dir), run)
+    if (base.key !== pin.key) throw new Error(`${name}'s base cannot be made again: ${pin.ref} gives ${base.key}, not ${pin.key}`)
+    mountpoint = base.mountpoint
+  }
+  await holds(name, [volume, baseName], run)
+  return { dir, doc, overlays: overlays.map(o => ({ ...o, volume: of(o.dir), there: seen.get(of(o.dir)), want: overlayOf(mountpoint, own.Mountpoint, o.dir) })) }
+}
+
+/**
+ * The same, and its overlays name the two volumes' folders as Docker says them now: its data folder may have been moved,
+ * and a volume keeps the options it was made with. Then they are made again, with nothing lost: the files are in the two.
+ * all: those that are missing too, which else compose makes
+ */
+async function settle(name: string, run: Docker, all = false): Promise<void> {
+  const on = await foundation(name, run)
+  if (!on) return
+  const file = `${on.dir}/docker-compose.yml`, inFile = (o: string) => o.replaceAll('$', '$$$$') // compose reads $$ as $
+  const stale = on.overlays.filter(o => o.there && o.there.Options?.o !== o.want)
+  let containers: string[] = []
+  if (stale.length) {
+    console.warn(`[base] ${name}: the overlays of its system folders are made again, where its volumes are now`)
+    containers = (await run(['ps', '-aq', '--filter', `label=com.docker.compose.project=${name}`])).stdout.split('\n').map(l => l.trim()).filter(Boolean)
+    if (containers.length) await run(['rm', '-f', ...containers])
+    for (const o of stale) await run(['volume', 'rm', o.volume])
+  }
+  if (on.overlays.some(o => o.opts.o !== inFile(o.want))) {
+    for (const o of on.overlays) o.opts.o = inFile(o.want)
+    writeFileAtomic(file, (await import('js-yaml')).default.dump(on.doc, { lineWidth: -1 }))
+  }
+  if (all || stale.length) {
+    const kept = new Set(on.overlays.filter(o => o.there && !stale.includes(o)).map(o => o.volume))
+    await createOverlayVolumes(name, fs.readFileSync(file, 'utf8'), run, kept)
+  }
+  // Whoever asked may only start what is there
+  if (containers.length) await run(['compose', '-f', file, 'up', '--no-start'])
+}
+
+/** Before whatever makes or starts a sandbox's containers (services/compose.ts) */
+export const systemReady = (name: string, run: Docker = docker): Promise<void> => inTurn(name, () => settle(name, run))
+
+/** A sandbox's holder, made when it is missing, names another base or is of an earlier release's image */
+export const ensureHolder = (name: string, run: Docker = docker): Promise<void> => inTurn(name, async () => { await foundation(name, run) })
+
+/** At the executor's start: `docker container prune` takes a container that never ran, those in deep sleep are open then */
+export async function ensureHolders(run: Docker = docker): Promise<void> {
+  for (const { name } of listSandboxDirs()) {
+    if (isCreating(name) || isRemoving(name)) continue
+    try { await ensureHolder(name, run) } catch (err) { console.error(`[base] ${name}: its system folders are not kept from a docker volume prune:`, messageOf(err)) }
+  }
 }
 
 /**
  * A sandbox whose containers are down, made with overlay system folders, given a backup made before them (its volumes
  * sandbox_etc, sandbox_usr, …: whole folders): its compose file gets those named volumes again, as a sandbox made then
- * had them, and its overlay volumes, upper folders and pin go. Compose makes the named volumes (empty) at its next up.
+ * had them, and its overlay volumes, its own volume and pin go. Compose makes the named volumes (empty) at its next up.
  */
 export async function toNamedSystemVolumes(name: string, run: Docker = docker): Promise<string[]> {
   const dir = sandboxDir(name)
@@ -396,8 +611,11 @@ export async function toNamedSystemVolumes(name: string, run: Docker = docker): 
     delete doc.volumes?.[`system_${d}`]
     doc.volumes = { ...doc.volumes, [`sandbox_${d}`]: null }
   }
+  const own = usesSystemVolume(dir)
+  if (own) delete doc.volumes?.system
   for (const volume of (await overlayVolumes(name, run)).keys()) await run(['volume', 'rm', volume])
   fs.writeFileSync(composePath, yaml.dump(doc, { lineWidth: -1 }))
+  if (own) await removeSystemVolume(name, run)
   fs.rmSync(`${dir}/${SYSTEM_FOLDER}`, { recursive: true, force: true })
   fs.rmSync(`${dir}/${BASE_FILE}`, { force: true })
   // Made here, empty, for the backup to be loaded into (compose takes them as its own by their labels); Docker copies

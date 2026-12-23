@@ -197,7 +197,7 @@ export function callerClass(op: string): CallerClass | undefined {
 }
 
 /** A sandbox's own companions: never a shell's target, whatever its name looks like */
-const COMPANION = /-(frps|egress|socat)$/
+const COMPANION = /-(frps|egress|socat|holder)$/
 
 const isSystem = (c: Caller): c is SystemCaller => c.role === 'system'
 const notFound = (name: string) => new Error(`Sandbox not found: ${name}`)

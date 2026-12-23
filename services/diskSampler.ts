@@ -3,6 +3,7 @@ import { measureBinds } from './dataVolumes'
 import { holdOf } from './hold'
 import { lineSplitter } from './logLines'
 import { diskDefault, layersByProject, save, store } from './diskUsage'
+import { SYSTEM_LABEL } from './dockerFilter/volumeNames'
 import { helperCommand } from './helperCommands'
 
 export { DU_COMMAND } from './helperCommands'
@@ -15,6 +16,8 @@ export async function containerLayers(): Promise<Map<string, number>> {
   const docker = dockerode()
   return layersByProject(await docker.listContainers({ all: true, size: true }))
 }
+
+interface MountConfig { Type: 'volume'; Source: string; Target: string; ReadOnly: true; VolumeOptions: { NoCopy: true; Subpath: string } }
 
 const measuring = new Map<string, Promise<unknown>>()
 
@@ -84,11 +87,16 @@ export async function measureVolumes(name: string): Promise<Record<string, numbe
   const docker = dockerode()
   const { Volumes } = await docker.listVolumes({ filters: JSON.stringify({ label: [`com.docker.compose.project=${name}`] }) })
   const partOf = new Map((Volumes ?? []).map(v => [v.Name, v.Labels?.['com.docker.compose.volume'] || v.Name.replace(`${name}_`, '')]))
-  const volumes = [...partOf.keys()]
+  // The one behind a sysbox-vm sandbox's system folders: measured folder by folder, in place of their overlays
+  const system = (Volumes ?? []).find(v => v.Labels?.[SYSTEM_LABEL] !== undefined)?.Name
+  const volumes = [...partOf.keys()].filter(v => v !== system)
   if (!volumes.length) throw new Error('no volume')
-  const uppers = new Map<string, string>()
+  const uppers = new Map<string, string>(), mounts: MountConfig[] = []
   const overlays = (Volumes ?? []).filter(v => v.Options?.type === 'overlay')
-  if (overlays.length) {
+  if (system) for (const v of overlays) {
+    const dir = /_system_([a-z]{1,16})$/.exec(v.Name)?.[1]
+    if (dir) mounts.push({ Type: 'volume', Source: system, Target: `/d/${v.Name}`, ReadOnly: true, VolumeOptions: { NoCopy: true, Subpath: `${dir}/upper` } })
+  } else if (overlays.length) {
     const [{ resolveHostSandboxesDir }, { upperOf }] = await Promise.all([import('./docker'), import('./executor/systemBase')])
     const host = await resolveHostSandboxesDir()
     for (const v of overlays) {
@@ -103,7 +111,7 @@ export async function measureVolumes(name: string): Promise<Record<string, numbe
     Entrypoint: entrypoint!,
     Cmd: cmd,
     NetworkDisabled: true,
-    HostConfig: { Binds: measureBinds(volumes, uppers), AutoRemove: false },
+    HostConfig: { Binds: measureBinds(volumes.filter(v => !mounts.some(m => m.Target === `/d/${v}`)), uppers), ...(mounts.length ? { Mounts: mounts as never } : {}), AutoRemove: false },
     Labels: { 'p9m.helper': 'disk-usage' },
   })
   try {

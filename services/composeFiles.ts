@@ -2,7 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import { assertNoDiskIn } from './diskInFolder'
 import yaml from 'js-yaml'
-import { sandboxesVolume } from './dockerFilter/volumeNames'
+import { sandboxesVolume, SYSTEM_LABEL } from './dockerFilter/volumeNames'
 import { isPath, parseBind } from './dockerFilter/p9mRules'
 import { parseComposeText } from './composeCache'
 
@@ -26,6 +26,11 @@ export const fileMount = (own: string, file: string, target: string, mode: 'ro' 
 /** The volume those mounts name, in place. stack: Purgatorium's own compose project */
 export function withFilesVolume(doc: Obj, stack: string): void {
   doc.volumes = { ...(isObj(doc.volumes) ? doc.volumes : {}), [FILES_VOLUME]: { external: true, name: sandboxesVolume(stack) } }
+}
+
+/** Whether a sandbox's system folders are in a volume of its own (executor/systemBase.ts), by its compose file; not: it has none, or was made before 0.26 */
+export function usesSystemVolume(dir: string): boolean {
+  try { return fs.readFileSync(path.join(dir, 'docker-compose.yml'), 'utf8').includes(SYSTEM_LABEL) } catch { return false }
 }
 
 const mountsIn = (doc: unknown): unknown[] =>

@@ -40,8 +40,8 @@ const folders = vi.hoisted(() => ({ gone: null as string | null }))
 vi.mock('../../../services/executor/refusedStarts', () => ({ noFolders: async () => folders.gone, startRefused: step('refused starts'), assertFoldersThere: () => {} }))
 const beside = vi.hoisted(() => ({ why: null as string | null }))
 vi.mock('../../../services/executor/otherInstall', () => ({ noRoundBeside: async () => beside.why, heldElsewhere: () => new Map() }))
-const bases = vi.hoisted(() => ({ clean: vi.fn(() => []) }))
-vi.mock('../../../services/executor/systemBase', async orig => ({ ...(await orig<object>()), cleanUnusedBases: bases.clean }))
+const bases = vi.hoisted(() => ({ clean: vi.fn(async () => []), hold: vi.fn(async () => {}) }))
+vi.mock('../../../services/executor/systemBase', async orig => ({ ...(await orig<object>()), cleanUnusedBases: bases.clean, ensureHolders: bases.hold }))
 vi.mock('../../../services/executor/copiedFolders', () => ({ copiedFolderWarnings: () => ['WARNING: a copy'] }))
 
 const { startExecutorBackground } = await import('../../../services/executor/background')
@@ -89,19 +89,21 @@ describe('startExecutorBackground', () => {
   })
   it('Docker has sandboxes and the folder is empty: no migration, no backup, no base removed, a line in the log', async () => {
     expect(holders.looks).toBeGreaterThan(0) // by the starts above
+    bases.hold.mockClear()
     order.length = 0; folders.gone = 'opt/sandboxes is empty'; bases.clean.mockClear(); holders.looks = 0; off.said = []
     startExecutorBackground({ egressReady: Promise.resolve() })
     await vi.waitFor(() => expect(off.said).toHaveLength(1))
     await new Promise(r => setTimeout(r, 20))
     folders.gone = null
     expect(order).toEqual(['usage sampler 10000', 'disk sampler', 'registry gc'])
-    expect(bases.clean).not.toHaveBeenCalled(); expect(holders.looks).toBe(0)
+    expect(bases.clean).not.toHaveBeenCalled(); expect(bases.hold).not.toHaveBeenCalled(); expect(holders.looks).toBe(0)
     expect(console.error).toHaveBeenCalledWith('[start] opt/sandboxes is empty')
   })
   it('sandboxes are to be made anew, which may take an hour: backups do not wait for its end', async () => {
     order.length = 0; work.found = true
     startExecutorBackground({ egressReady: Promise.resolve() })
     await vi.waitFor(() => expect(order).toContain('recover ends'))
+    expect(bases.hold).toHaveBeenCalledTimes(1)
     expect(order.indexOf('recover begins')).toBeLessThan(order.indexOf('backup scheduler'))
     expect(order.slice(order.indexOf('paths'), order.indexOf('apps-domain'))).toEqual(['paths', 'subpaths', 'backup scheduler', 'subpaths end'])
   })

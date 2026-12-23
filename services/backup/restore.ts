@@ -33,7 +33,6 @@ import { backupState, MANIFEST_FILE, type RestoreResult } from './state'
 import { changeDeleted } from './stateWrite'
 import { changeBackupState } from './stateWrite'
 import { BASE_FILE, pinOf, repinBase, toNamedSystemVolumes } from '../executor/systemBase'
-import { resolveHostSandboxesDir } from '../docker'
 
 /**
  * Restoring a backup, in place or as a new sandbox. Nothing is emptied before what it held is saved, and the backup was
@@ -182,7 +181,7 @@ export async function matchSystemFolders(name: string, snapshot: string, backupV
     const pin = pinOf(await orAbort(d.restic.readConfig(snapshot, BASE_FILE, signal), signal, 0))
     if (!pin) throw new Error(`This backup does not say which base its system folders are on (${BASE_FILE})`)
     await orAbort(d.down(name), signal, 0)
-    if (await repinBase(name, pin, await resolveHostSandboxesDir())) console.log(`[backup] ${name}: on the base of its backup, ${pin.ref}`)
+    if (await repinBase(name, pin)) console.log(`[backup] ${name}: on the base of its backup, ${pin.ref}`)
   } else if (backupVolumes.some(s => NAMED_SYSTEM_SUFFIX.test(s))) {
     await orAbort(d.down(name), signal, 0)
     const dirs = await toNamedSystemVolumes(name)

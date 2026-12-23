@@ -1206,7 +1206,7 @@ describe('p9m rules: which container a command, an attach and a rename are for',
   })
 
   // Every place that starts a helper: a new name has to be known to mayCreateAs
-  it('no helper but restic is started with a name', () => {
+  it('no helper but restic and the holder is started with a name', () => {
     const root = path.join(__dirname, '../../..')
     const starts: string[] = [], named: string[] = []
     for (const dir of ['services', 'routes', 'scripts']) for (const f of fs.readdirSync(path.join(root, dir), { recursive: true }) as string[]) {
@@ -1217,7 +1217,8 @@ describe('p9m rules: which container a command, an attach and a rename are for',
       for (const m of text.matchAll(/\.createContainer\(\{[\s\S]*?\n\s*\}\)/g)) { starts.push(file); if (/\bname\s*[:,]/i.test(m[0])) named.push(file) }
     }
     expect(starts.sort()).toEqual(['services/diskFree.ts', 'services/diskSampler.ts', 'services/qemuHost.ts'])
-    expect(named).toEqual(['services/backup/restic.ts'])
+    // The holder of a VM's volumes: `-holder` is no sandbox's name (COMPANION), and docker-filter lets it through in one shape only
+    expect(named).toEqual(['services/backup/restic.ts', 'services/executor/systemBase.ts'])
   })
 
   it('every shipped runtime: its sandbox takes commands, and compose may make each container, anew too, and name it back', () => {

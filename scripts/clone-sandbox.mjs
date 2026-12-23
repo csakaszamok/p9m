@@ -90,6 +90,10 @@ async function apiOk(method, url, body) {
 const imageIn = text => /^\s*image:\s*["']?(\S*foxglove\S*?)["']?\s*$/m.exec(text)?.[1] ?? null
 const sandbox = name => `/sandboxes/${encodeURIComponent(name)}`
 
+/** A sandbox's volumes. Not the one behind a VM's system folders (services/executor/systemBase.ts): their overlays have the same, whole */
+export const volumeList = name => ['volume', 'ls', '--format', '{{.Name}} {{.Label "p9m.system"}}', '--filter', `label=com.docker.compose.project=${name}`]
+export const volumesIn = stdout => stdout.split('\n').map(v => v.trim()).filter(v => v && !v.includes(' '))
+
 /** When the sandbox container last started ('' when it has none): it must not change while its volumes are read or written. */
 async function startedAt(name) {
   return run('docker', ['inspect', '-f', '{{.State.StartedAt}}', name]).then(r => r.stdout.trim()).catch(() => '')
@@ -248,8 +252,8 @@ async function pack(name, opts) {
   // A VM sandbox's apps are its declared ports, kept in its folder, not in its volumes
   const ports = info.app_source === 'declared' ? (await apiOk('GET', `${sandbox(name)}/ports`)).ports : null
   const egress = egressForPack(sourceFile(name, 'egress.json'))
-  const { stdout } = await run('docker', ['volume', 'ls', '-q', '--filter', `label=com.docker.compose.project=${name}`])
-  const volumes = stdout.split('\n').map(v => v.trim()).filter(Boolean)
+  const { stdout } = await run('docker', volumeList(name))
+  const volumes = volumesIn(stdout)
   if (!volumes.length) die(`${name} has no volumes`)
 
   const claim = await api('POST', `${sandbox(name)}/copy-claim`, opts.noConsent ? { no_consent: true, reason: opts.reason } : {})

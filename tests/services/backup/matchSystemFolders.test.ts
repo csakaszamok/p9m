@@ -39,7 +39,7 @@ describe("a sandbox's system folders, matched with its backup's", () => {
     repinBase.mockClear()
     await matchSystemFolders('p9m-retry', 'snap', ['system_etc', 'sandbox_root'], deps(['p9m-retry_sandbox_root']), new AbortController().signal)
     expect(repinBase).toHaveBeenCalledTimes(1)
-    expect(repinBase.mock.calls[0]).toEqual(['p9m-retry', { ref: `ghcr.io/csakaszamok/foxglove@sha256:${HEX}`, key: KEY }, '/srv/p9m/opt/sandboxes'])
+    expect(repinBase.mock.calls[0]).toEqual(['p9m-retry', { ref: `ghcr.io/csakaszamok/foxglove@sha256:${HEX}`, key: KEY }])
   })
 
   it('nothing for a sandbox with neither overlay volumes nor a pin', async () => {

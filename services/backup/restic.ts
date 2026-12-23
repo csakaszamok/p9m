@@ -7,11 +7,12 @@ import { writeFileAtomic } from '../atomicWrite'
 import { ownMountSource, resolveHostSandboxesDir } from '../docker'
 import { BACKUP_EXCLUDES, BACKUP_ID, BACKUP_TAG, DROP_DEVICES, REMOTE, REPOSITORY_FOLDER, RESTIC_WAIT, SNAPSHOT_ID, SSH_TARGET, SYS_ADMIN_PROFILE, VOLUME_SUFFIX, emptyScript } from '../helperCommands'
 import { sandboxDir, sandboxesDir } from '../sandboxPaths'
+import { usesSystemVolume } from '../composeFiles'
 import { assertNoDiskIn } from '../diskInFolder'
 import { SYSTEM_FOLDER } from '../executor/systemBase'
 import { stackOfFiles } from '../executor/ownFolders'
 import { dockerode } from '../dockerClient'
-import { sandboxesVolume } from '../dockerFilter/volumeNames'
+import { sandboxesVolume, systemVolume } from '../dockerFilter/volumeNames'
 import type { BackupConfig } from './config'
 
 /**
@@ -262,7 +263,8 @@ export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
   }
 
   /**
-   * How a volume is mounted at /data/<suffix>: by its name, or for an overlay its upper folder in the sandbox's directory
+   * How a volume is mounted at /data/<suffix>: by its name, or for an overlay its upper folder in the sandbox's own volume
+   * (one made before 0.26: in its directory)
    * (the sandbox's own changes, with the overlay's whiteouts, attributes and owners), never the whole folder over the
    * shared base. Not from the volume's options: from where the sandbox's directory is.
    */
@@ -271,6 +273,8 @@ export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
     const dir = sandboxDir(sandbox)
     const folder = /^system_([a-z]{1,16})$/.exec(suffix)?.[1]
     if (!dir || !folder) throw new ResticError('other', `Not a system folder of ${sandbox}: ${volume}`)
+    // Only the folder itself of the sandbox's volume, a subpath: its work folder is the kernel's
+    if (usesSystemVolume(dir)) return ['--mount', `type=volume,src=${systemVolume(sandbox)},dst=/data/${suffix}${readOnly ? ',readonly' : ''},volume-nocopy,volume-subpath=${folder}/upper`]
     const upper = `${await resolveHostSandboxesDir()}${dir.slice(sandboxesDir().length)}/${SYSTEM_FOLDER}/${folder}/upper`
     return ['--mount', `type=bind,src=${upper},dst=/data/${suffix}${readOnly ? ',readonly' : ''}`]
   }

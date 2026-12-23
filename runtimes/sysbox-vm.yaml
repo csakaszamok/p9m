@@ -146,8 +146,9 @@ docker_compose:
   volumes:
     # The volume of opt/sandboxes, which docker-filter makes: a sandbox mounts its own files of it, each by its name
     p9m_files: { external: true, name: "${files_volume}" }
-    # ${system_base}: the base of the sandbox image's digest (opt/sandboxes/.Bases/<key>), pinned at create; the upper
-    # and work folders in the sandbox's own directory (${system_dir}). docker-filter lets exactly this shape through
+    # ${system_base}: where the volume with the base of the sandbox image's digest is on the host, pinned at create;
+    # ${system_dir}: where the sandbox's own volume is, <name>_system, with its upper and work folders (Purgatorium adds
+    # that one here). docker-filter lets exactly this shape through
     system_etc:
       driver_opts: { type: overlay, device: overlay, o: "lowerdir=${system_base}/etc,upperdir=${system_dir}/etc/upper,workdir=${system_dir}/etc/work" }
     system_usr:

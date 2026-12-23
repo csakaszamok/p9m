@@ -2,7 +2,7 @@
 # A VM sandbox (the sysbox-vm runtime, no Docker): made with the empty template only; systemd runs it, it has no
 # Docker; root gets in over SSH; a package installed and a systemd service it runs; the ports declared for it get an
 # app address (and a TCP address only for a tcp port); its system folders are overlays over the image's shared base,
-# small, root's inside, and what was installed or deleted survives its container made anew; asleep, a visit wakes it and its service answers again; moved to
+# small, root's inside, in volumes that a container which never runs keeps from a prune, and what was installed or deleted survives its container made anew; asleep, a visit wakes it and its service answers again; moved to
 # a newer image by the image migration, it keeps what was installed; the Docker routes refuse it; deleted, it is
 # archived with its whole disk (without the apt cache) and leaves no volume behind. Its backups: tests/backup.sh.
 # Against a running stack on a host with sysbox (sysbox.yml starts one), from the root of its checkout.
@@ -83,24 +83,46 @@ EOF
 systemctl daemon-reload && systemctl enable --now web.service' || fail "web.service"
 pass "python3 installed, web.service enabled and started"
 
-# 3b. The system folders: overlays over the image's base, the sandbox's own changes in its directory
+# 3b. The system folders: overlays over the image's base, the sandbox's own changes in a volume of its own
 # (docs/sysbox-vm-system-folders.md); a package installed and a file of the image deleted survive the container made
 # anew, as after a deep sleep
 in_executor() { docker compose exec -T p9m-executor sh -c "d=\$(ls -d /opt/sandboxes/*/$full); $1"; }
 for v in etc usr var opt; do
   [ "$(docker volume inspect -f '{{.Options.type}}' "${full}_system_$v")" = overlay ] || fail "${full}_system_$v is not an overlay: $(docker volume inspect "${full}_system_$v")"
 done
-upper_kb=$(in_executor 'du -sk "$d/system" | cut -f1')
+# What the host sees in one of its volumes, read-only
+in_volume() { docker run --rm --network none --mount "type=volume,src=$1,dst=/v,readonly,volume-nocopy" ghcr.io/csakaszamok/alpine:3.22 sh -c "$2"; }
+upper_kb=$(in_volume "${full}_system" 'du -sk /v | cut -f1')
 [ "$upper_kb" -lt 150000 ] && pass "/etc, /usr, /var and /opt are overlays; the sandbox's own changes take ${upper_kb} KiB" || fail "its upper folders take ${upper_kb} KiB"
 [ "$(sbx "$full" stat -c %u:%g /etc/shadow /usr/bin/passwd | paste -sd ' ')" = "0:42 0:0" ] && [ "$(sbx "$full" stat -c %a /usr/bin/passwd)" = 4755 ] \
   && pass "...owned by root inside (/etc/shadow of the group shadow), setuid kept" || fail "owners inside: $(sbx "$full" stat -c '%u:%g %a %n' /etc/shadow /usr/bin/passwd | paste -sd ' ')"
+# A file's capabilities come from the base too (Debian's ping has them, where it is installed at all)
+if sbx "$full" sh -c 'command -v getcap >/dev/null && test -e /usr/bin/ping' 2>/dev/null; then
+  sbx "$full" getcap /usr/bin/ping | grep -q cap_net_raw && pass "...and the capabilities of /usr/bin/ping" || fail "ping has no capabilities: $(sbx "$full" getcap /usr/bin/ping)"
+fi
+holder_volumes() { docker inspect -f '{{range .Mounts}}{{println .Name}}{{end}}' "$full-holder" 2>/dev/null; }
+base=$(holder_volumes | grep _base_) || fail "no holder that names a base: $(docker inspect "$full-holder" 2>&1 | head -40)"
+holder_volumes | grep -qx "${full}_system" && [ "$(docker inspect -f '{{.State.Status}}' "$full-holder")" = created ] \
+  && pass "$full-holder names its volume and its base, and never ran" || fail "the holder: $(docker inspect -f '{{.State.Status}} {{json .Mounts}}' "$full-holder")"
+first=$(awk -F: '$1 == "sysbox" { print $2; exit }' /etc/subuid)
+[ "$(in_volume "$base" 'test -f /v/complete && stat -c %u:%g /v/etc /v/etc/shadow | paste -sd " " -')" = "$first:$first $first:$((first + 42))" ] \
+  && pass "The base is whole, its owners are Sysbox's ($first and up)" || fail "the base's owners: $(in_volume "$base" 'ls -la /v; stat -c "%u:%g %n" /v/etc /v/etc/shadow' 2>&1)"
+devices=$(in_volume "$base" 'find /v -type b -o -type c' | head -5)
+[ -z "$devices" ] && pass "...with no device node in it" || fail "device nodes in the base: $devices"
+# Docker does not know that the overlays use the two: only the holder keeps them, also while the sandbox has no containers
+kept() { for v in "${full}_system" "$base"; do docker volume rm "$v" >/dev/null 2>&1 && return 1; done; return 0; }
+kept && pass "Docker refuses to remove either volume" || fail "Docker removed a volume of $full's system folders"
 sbx "$full" rm /usr/bin/which
 in_executor 'docker compose -f "$d/docker-compose.yml" down' >/dev/null 2>&1 || fail "compose down of $full"
+kept && pass "...nor while the sandbox has no containers" || fail "without containers Docker removed a volume of $full's system folders"
+# As after docker container prune: the start makes the holder again
+docker rm "$full-holder" >/dev/null || fail "the holder could not be removed"
 api -X POST "$API/sandboxes/$full/start" >/dev/null || fail "start after its containers were removed"
 boot_end=$((SECONDS + 177))
 wait_for 180 "systemd finished starting in the container made anew" booted_or_tell
 sbx "$full" sh -c 'command -v python3' >/dev/null && sbx "$full" test ! -e /usr/bin/which && [ "$(sbx "$full" systemctl is-active web.service)" = active ] \
   && pass "Made anew: python3 and web.service are there, the deleted /usr/bin/which stays deleted" || fail "after the container was made anew: $(sbx "$full" sh -c 'ls -l /usr/bin/which; command -v python3' 2>&1 | paste -sd ' ')"
+holder_volumes | grep -qx "$base" && pass "Its holder, removed meanwhile, is there again" || fail "no holder after the start"
 
 # 4. A declared port gets an address
 [ "$(call PUT "/sandboxes/$full/ports" '{"ports":[{"port":8080,"name":"web","type":"http","access":"public"}]}')" = 200 ] || fail "PUT ports: $(body)"
@@ -170,6 +192,7 @@ done
 # Its system folders whole, through the overlay: the image's own files too
 usr_list=$(tar -tzf "$LOCAL/volumes/${full}_system_usr.tar.gz") || fail "cannot list the archived system_usr"
 grep -qx '\./bin/bash' <<<"$usr_list" && pass "...its /usr whole, the base's files with it" || fail "the archived /usr has no bin/bash"
+ls "$LOCAL/volumes/${full}_system.tar.gz" >/dev/null 2>&1 && fail "the archive has the volume behind the overlays too: its files twice"
 test ! -e "$LOCAL/config/system" && pass "...and not its upper folders in the config" || fail "the archive's config has the upper folders"
 pass "Archived to $ARCHIVE with its whole disk"
 # Listed first, then searched: grep -q leaving early would end tar with SIGPIPE, which pipefail counts
@@ -180,6 +203,7 @@ grep -qx '\./log/journal/\?' <<<"$var_list" || fail "the archive has no /var/log
 grep -q 'systemd/system/web.service' <<<"$etc_list" && pass "...its web.service unit in system_etc, without the apt cache" || fail "no web.service in the archived /etc"
 left=$(docker volume ls -q --filter "label=com.docker.compose.project=$full")
 [ -z "$left" ] && pass "No volume of $full is left" || fail "volumes left: $left"
+docker inspect "$full-holder" >/dev/null 2>&1 && fail "$full-holder is still there" || pass "...nor its holder"
 full=
 rm -rf "$LOCAL"
 
