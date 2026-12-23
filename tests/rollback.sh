@@ -66,6 +66,8 @@ done
 old() { P9M_VERSION="${KEEP_OLD##*:}" docker compose -f "$OLD" "${overrides[@]}" "$@"; }
 # The lists' leftovers in data/ stop nothing, but would be taken for this run's
 for f in access-tokens.json ssh-keys.json; do ! sudo test -e "data/$f" || { echo "data/$f is there: an older release's, or left by a run that was killed"; exit 1; }; done
+# The way back deletes them, and with an upgraded server's they are its last copy of the old lists
+for f in access-tokens.json.moved ssh-keys.json.moved; do ! sudo test -e "data/$f" || { echo "data/$f is there, and this test would delete it: move it away first"; exit 1; }; done
 
 wait_api() { for _ in $(seq 1 90); do curl -sf -m 5 -o /dev/null -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes" && return 0; sleep 2; done; return 1; }
 # What data/login was before this test, which starts from a stack that has none
