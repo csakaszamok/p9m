@@ -15,6 +15,8 @@ const creating = new Set<string>()
 export function markCreating(name: string): boolean { if (creating.has(name)) return false; creating.add(name); return true }
 export function creatingDone(name: string): void { creating.delete(name) }
 export function isCreating(name: string): boolean { return creating.has(name) }
+/** Whether any is: what can wait keeps off the CPU meanwhile */
+export const creatingAny = (): boolean => creating.size > 0
 
 /** When its last start began, or its containers ran, per sandbox */
 const wokenAt = new Map<string, number>()

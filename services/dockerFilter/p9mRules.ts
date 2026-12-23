@@ -868,8 +868,18 @@ export async function checkGatewayExec(body: unknown): Promise<Obj> {
 export const sameWords = (words: unknown, cmd: string[]): boolean =>
   Array.isArray(words) && words.length === cmd.length && words.every((word, i) => word === cmd[i])
 
-export const checkUpdate = (body: unknown): Promise<Obj> =>
-  read(body, { NanoCpus: plain, CpuQuota: plain, CpuPeriod: plain, Memory: plain, MemorySwap: plain }, '')
+/** The CPU weight of a new sandbox until it is up (services/executor/startBoost.ts); Docker's own default is 1024 */
+export const START_SHARES = 4096
+
+/**
+ * The limits of a container; or, alone, the CPU weight of a sandbox itself (`sandbox`: mayExec), which it has while it
+ * starts and gives back: a whole number up to START_SHARES. A weight shares out busy CPUs and lifts no limit.
+ */
+export async function checkUpdate(body: unknown, sandbox: boolean): Promise<Obj> {
+  if (!isObj(body) || isEmpty(body.CpuShares)) return read(body, { NanoCpus: plain, CpuQuota: plain, CpuPeriod: plain, Memory: plain, MemorySwap: plain }, '')
+  if (!sandbox) throw new Refused('not allowed', 'CpuShares')
+  return read(body, { CpuShares: (v, at) => { if (!Number.isInteger(v) || Number(v) < 2 || Number(v) > START_SHARES) throw new Refused('value', at); return v } }, '')
+}
 
 /**
  * opt/sandboxes/.Bases: before 0.26 the image's system folders that sysbox-vm sandboxes share, until the last of them is

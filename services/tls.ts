@@ -10,7 +10,7 @@ export interface CertBundle {
   clientKey: string
 }
 
-export function generateCertBundle(hostAddress: string, containerName?: string, keySize = 2048, extraDnsNames: string[] = []): CertBundle {
+export function generateCertBundle(hostAddress: string, containerName?: string, keySize = 2048, extraDnsNames: string[] = [], newKeys = (bits: number): forge.pki.rsa.KeyPair => forge.pki.rsa.generateKeyPair(bits)): CertBundle {
   const now = new Date()
   const expiry = new Date(now)
   expiry.setFullYear(now.getFullYear() + 10)
@@ -35,14 +35,14 @@ export function generateCertBundle(hostAddress: string, containerName?: string, 
     return cert
   }
 
-  const caKeys = forge.pki.rsa.generateKeyPair(keySize)
+  const caKeys = newKeys(keySize)
   const caAttrs = [{ name: 'commonName', value: 'Purgatorium CA' }]
   const caCert = buildCert(caKeys, caAttrs, caAttrs, caKeys.privateKey, '01', [
     { name: 'basicConstraints', cA: true },
     { name: 'keyUsage', keyCertSign: true, cRLSign: true }
   ])
 
-  const serverKeys = forge.pki.rsa.generateKeyPair(keySize)
+  const serverKeys = newKeys(keySize)
   const serverCert = buildCert(
     serverKeys,
     [{ name: 'commonName', value: hostAddress }],
@@ -64,7 +64,7 @@ export function generateCertBundle(hostAddress: string, containerName?: string, 
     ]
   )
 
-  const clientKeys = forge.pki.rsa.generateKeyPair(keySize)
+  const clientKeys = newKeys(keySize)
   const clientCert = buildCert(
     clientKeys,
     [{ name: 'commonName', value: 'p9m-client' }],

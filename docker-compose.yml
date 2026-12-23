@@ -394,6 +394,8 @@ services:
   p9m-executor:
     image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.25.1}
     entrypoint: ["node_modules/.bin/tsx", "services/executor/run.ts"]
+    # Before the sandboxes while the CPUs are busy: a create, a wake and a stop wait for it. A weight, no limit
+    cpu_shares: 8192
     volumes:
       # Docker through docker-filter, which checks every call (services/dockerFilter/p9mRules.ts)
       - docker_filter_executor:/run/docker-filter:ro
@@ -611,6 +613,8 @@ services:
   docker-filter:
     image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.25.1}
     entrypoint: ["node_modules/.bin/tsx", "services/dockerFilter/main.ts"]
+    # As p9m-executor: every call to Docker waits for it
+    cpu_shares: 8192
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - docker_filter_traefik:/run/docker-filter/traefik

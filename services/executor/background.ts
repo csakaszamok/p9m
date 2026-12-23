@@ -15,6 +15,8 @@ import { migrateIsolatedNetwork } from '../networkMigration'
 import { leaveOldFolder, migrateSubpaths, roundAhead } from '../subpathMigration'
 import { migrateAppsDomain } from '../appsDomainMigration'
 import { startRegistryGc } from '../registryGc'
+import { startRsaStock } from './rsaStock'
+import { dropLeftBoosts } from './startBoost'
 import { directSocketWarning, ownSocketWarning, projectContainers } from '../socketMounts'
 import { migrateVhostTimeout } from '../uploadTimeoutMigration'
 import { startUsageSampler } from '../usageSampler'
@@ -102,6 +104,8 @@ export function startExecutorBackground(o: { egressReady: Promise<unknown> }): v
   roundAhead()
   startUsageSampler(10_000)
   startDiskSampler()
+  startRsaStock()
+  void dropLeftBoosts()
   // A docker-compose.yml from before docker-filter: Traefik (on the internet) and Sablier, or Purgatorium itself, still
   // hold the Docker socket
   void projectContainers().then(containers => { for (const warning of [directSocketWarning(containers), ownSocketWarning(containers)]) if (warning) console.warn(warning) })

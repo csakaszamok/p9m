@@ -15,6 +15,8 @@ import crypto from 'node:crypto'
 import vm from 'node:vm'
 import bcrypt from 'bcryptjs'
 import { generateCertBundle } from '../tls'
+import { rsaKeys } from './rsaStock'
+import { boostStart } from './startBoost'
 import { loadTemplate } from '../templateLoader'
 import { loadRuntime } from '../runtimeLoader'
 import { stampCapabilities } from '../capabilities'
@@ -298,7 +300,7 @@ export const sandboxOps = {
     // A runtime that runs no Docker: no Docker certificates, daemon.json, inner folder or inner stack
     const runsDocker = runtime.capabilities?.docker !== false
     if (!runsDocker) createInnerStack = false
-    const certs = runsDocker ? generateCertBundle(hostAddress, name, 2048, [`${rawName}-docker.${appDomain}`]) : null
+    const certs = runsDocker ? generateCertBundle(hostAddress, name, 2048, [`${rawName}-docker.${appDomain}`], rsaKeys) : null
     timer.lap('certificates')
     // System folders as overlays of the image's base (sysbox-vm): the base made the first time its image is used, before
     // anything is written
@@ -451,7 +453,7 @@ export const sandboxOps = {
 
     timer.lap('prepare')
     if (system) noteHalfMade(name, false)
-    await composeUp(`${dir}/docker-compose.yml`)
+    await composeUp(`${dir}/docker-compose.yml`, 'missing', undefined, ids => boostStart(name, `${dir}/docker-compose.yml`, ids.get('sandbox')?.[0]))
     timer.lap('compose up')
 
     if (createInnerStack) {

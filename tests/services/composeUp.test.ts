@@ -58,14 +58,39 @@ describe('composeUp', () => {
     expect(f.cmds.slice(0, 3)).toEqual([`${F} config --format json`, `${F} up --no-start --pull missing`, 'list p9m-a'])
     // egress and frps together; the sandbox and socat not yet
     expect(f.startsAsked().sort()).toEqual(['egress', 'frps'])
+    // socat also after the sandbox, whose start it would slow down
     await f.release('frps')
-    expect(f.startsAsked()).toEqual(['egress', 'frps', 'socat'])
+    expect(f.startsAsked()).toEqual(['egress', 'frps'])
     await f.release('egress')
-    expect(f.startsAsked()).toEqual(['egress', 'frps', 'socat', 'sandbox'])
-    await f.release('socat')
+    expect(f.startsAsked()).toEqual(['egress', 'frps', 'sandbox'])
     await f.release('sandbox')
+    expect(f.startsAsked()).toEqual(['egress', 'frps', 'sandbox', 'socat'])
+    await f.release('socat')
     await up
     expect(f.cmds).toHaveLength(7)
+  })
+
+  it('a socat that fails is an error, though it is last; one the sandbox waits for goes first', async () => {
+    const f = fakeShell(SANDBOX, { failStart: 'socat' })
+    const up = composeUp(FILE, 'missing', f.sh)
+    const failed = expect(up).rejects.toThrow('cannot start socat')
+    await f.settle()
+    for (const s of ['frps', 'egress', 'sandbox', 'socat']) await f.release(s)
+    await failed
+    const g = fakeShell({ name: 'p9m-a', services: { sandbox: { depends_on: ['frps'] }, frps: { depends_on: ['socat'] }, socat: {} } })
+    const other = composeUp(FILE, 'missing', g.sh)
+    await g.settle()
+    for (const s of ['socat', 'frps', 'sandbox']) await g.release(s)
+    await other
+  })
+
+  it('what is done with the containers comes before the first start, and not when compose starts them', async () => {
+    const f = fakeShell(SANDBOX), seen: unknown[] = []
+    void composeUp(FILE, 'missing', f.sh, async ids => { seen.push(ids.get('sandbox'), f.startsAsked().length) })
+    await f.settle()
+    expect(seen).toEqual([[ID.sandbox], 0])
+    await composeUp(FILE, 'missing', fakeShell(SANDBOX, { listed: [] }).sh, async () => { seen.push('no') })
+    expect(seen).toHaveLength(2)
   })
 
   it('passes the pull mode on', async () => {

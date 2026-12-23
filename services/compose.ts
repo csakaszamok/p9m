@@ -80,6 +80,8 @@ export interface ComposeShell {
   start(id: string): Promise<void>
 }
 
+type Made = (ids: Map<string, string[]>) => Promise<void>
+
 /** Docker's API for composeUp: a `docker` command costs a process and its start each time */
 export function apiShell(ms: number, docker: () => ReturnType<typeof dockerode> = dockerode): Pick<ComposeShell, 'containers' | 'start'> {
   const inTime = async <T>(what: string, work: Promise<T>): Promise<T> => {
@@ -137,9 +139,11 @@ export async function composeConfig(text: string, dir: string): Promise<unknown>
  * at the same time. `docker compose up -d` started them one after another, ~1 s each, also those that wait for
  * nothing (frps after the sandbox, socat after frps): ~2 s of every create. A dependency that asks for more than a
  * start (service_healthy, service_completed_successfully) is left to compose.
+ * made: what is done with the containers (their ids, by service) once they are there, before the first starts; not when
+ * compose is left to start them.
  */
-export function composeUp(composePath: string, pull: 'always' | 'missing' | 'never' = 'missing', sh: ComposeShell = shell): Promise<void> {
-  return startUnlessHeld(composePath, () => upInParallel(composePath, pull, sh))
+export function composeUp(composePath: string, pull: 'always' | 'missing' | 'never' = 'missing', sh: ComposeShell = shell, made?: Made): Promise<void> {
+  return startUnlessHeld(composePath, () => upInParallel(composePath, pull, sh, made))
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -204,7 +208,11 @@ async function planFromCompose(file: string, sh: ComposeShell): Promise<Plan | n
   return deps && isObj(config) && typeof config.name === 'string' ? { project: config.name, deps } : null
 }
 
-async function upInParallel(composePath: string, pull: 'always' | 'missing' | 'never', sh: ComposeShell): Promise<void> {
+/** Whether it starts only after the other, by however many between them (there is no cycle: startDependencies) */
+const waitsFor = (deps: Map<string, string[]>, service: string, other: string): boolean =>
+  (deps.get(service) ?? []).some(d => d === other || waitsFor(deps, d, other))
+
+async function upInParallel(composePath: string, pull: 'always' | 'missing' | 'never', sh: ComposeShell, made?: Made): Promise<void> {
   const file = `docker compose -f "${composePath}"`
   const plan = planInFile(composePath) ?? await planFromCompose(file, sh)
   if (!plan) return sh.run(`${file} up -d --pull ${pull}`)
@@ -214,11 +222,16 @@ async function upInParallel(composePath: string, pull: 'always' | 'missing' | 'n
   const ids = await sh.containers(plan.project)
   // A service the list leaves out would stay down unnoticed: compose starts what is there, or says what is wrong
   if ([...deps.keys()].some(s => !ids.has(s))) return sh.run(`${file} up -d --pull ${pull}`)
+  await made?.(ids)
+  // socat after the sandbox, for the CPU: only the web addresses need it, which come later than SSH and Docker. A
+  // sandbox that does not start does not keep it down
+  const socatLast = deps.has('socat') && deps.has('sandbox') && !waitsFor(deps, 'sandbox', 'socat')
   const started = new Map<string, Promise<void>>()
   const start = (service: string): Promise<void> => {
     let p = started.get(service)
     if (!p) {
-      p = Promise.all((deps.get(service) ?? []).map(start)).then(async () => { for (const id of ids.get(service)!) await sh.start(id) })
+      const own = Promise.all((deps.get(service) ?? []).map(start))
+      p = (socatLast && service === 'socat' ? own.then(() => start('sandbox').catch(() => {})) : own).then(async () => { for (const id of ids.get(service)!) await sh.start(id) })
       started.set(service, p)
     }
     return p
