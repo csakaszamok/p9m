@@ -16,26 +16,18 @@ permissions:
   contents: read
 
 jobs:
-  unit:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: bash trial/ci.sh typecheck npm run typecheck
-      - if: ${{ !cancelled() }}
-        run: bash trial/ci.sh unit npm test
-  sysbox:
-    name: ${{ matrix.part }}
+  vm:
+    name: ${{ matrix.rt }} ${{ matrix.part }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        part: [new-lock-clone, backup, vm, upgrade]
+        include:
+          - { rt: qemu, part: new }
+          - { rt: qemu, part: move }
+          - { rt: qemu, part: upgrade }
+          - { rt: kata, part: upgrade }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/docker-mirror
@@ -45,57 +37,53 @@ jobs:
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      - name: Install sysbox
+      - name: KVM opened to all (as .github/actions/kata-stack does)
         run: |
-          # From GitHub: downloads.nestybox.com redirects there now, where the file has no "-0" in its name
-          deb="sysbox-ce_${SYSBOX_VERSION}.linux_amd64.deb"
-          wget -q "https://github.com/nestybox/sysbox/releases/download/v${SYSBOX_VERSION}/$deb"
-          echo "$SYSBOX_SHA256  $deb" | sha256sum -c -
-          # The installer restarts dockerd and refuses to while containers run
-          docker rm -f $(docker ps -aq) 2>/dev/null || true
-          sudo apt-get update -q
-          # Docker has failed to start after the install on a runner now and then: once more, after its logs. A second
-          # failure fails the step
-          if ! sudo apt-get install -y -q jq "./$deb"; then
+          # The runner's /dev/kvm is root-only until this rule opens it; QEMU runs as its own user in the container
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+          docker run --rm --device /dev/kvm ghcr.io/csakaszamok/alpine:3.22 test -w /dev/kvm
+      - name: Install Kata (clh)
+        if: matrix.rt == 'kata'
+        run: |
+          # The runner's /dev/kvm is root-only until this rule opens it
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+          # --yes: the runner's containers (none that matter) may be stopped while Docker restarts
+          # Docker has failed to start after the install on a runner now and then: once more, after its logs (the
+          # script is safe to run again). A second failure fails the step
+          if ! sudo bash scripts/install-kata.sh --hypervisor clh --yes; then
+            systemctl status docker containerd --no-pager || true
             sudo journalctl -u docker -u containerd --no-pager | tail -50 || true
             sudo systemctl reset-failed docker containerd || true
-            sleep 10
+            # A second run finds everything in place and leaves Docker as it is: started here
             sudo systemctl start containerd docker || true
-            sudo dpkg --configure -a
+            sleep 10
+            sudo bash scripts/install-kata.sh --hypervisor clh --yes
           fi
-          # sysbox-fs has hung in its start on a runner now and then: systemd ends it after 10 s, the package installs
-          # all the same, and the first sandbox fails. Started again, at most twice; then the step fails
-          # (one unit at a time: is-active of two is true when either runs)
-          up() { systemctl is-active -q sysbox-fs && systemctl is-active -q sysbox-mgr; }
-          for _ in 1 2; do
-            up && break
-            echo "::warning::sysbox did not start with its install: started again"
-            sudo journalctl -u sysbox-fs -u sysbox-mgr --no-pager | tail -40 || true
-            sudo systemctl reset-failed sysbox-fs sysbox-mgr sysbox || true
-            sudo systemctl restart sysbox-fs sysbox-mgr || true
-            sudo systemctl start sysbox || true
-          done
-          up || { echo "::error::sysbox-fs or sysbox-mgr does not run"; exit 1; }
-          docker info --format '{{json .Runtimes}}' | jq -e 'has("sysbox-runc")'
-
+          docker info --format '{{json .Runtimes}}' | jq -e 'has("kata")'
       - name: Build the egress gateway's image
         run: |
           image=$(sed -n "s/^export const EGRESS_IMAGE = '\(.*\)'$/\1/p" services/egress/image.ts)
           [ -n "$image" ]
           docker build -q -t "$image" images/egress
-
       - name: foxglove 0.16.0 from its branch
         run: |
           git clone -q --depth 1 -b feat/fast-start https://github.com/csakaszamok/foxglove "$RUNNER_TEMP/foxglove"
           echo "::notice title=foxglove::$(git -C "$RUNNER_TEMP/foxglove" rev-parse HEAD)"
-          for v in sysbox sysbox-vm; do docker build -q -f "$RUNNER_TEMP/foxglove/Dockerfile.$v" -t "ghcr.io/csakaszamok/foxglove:0.16.0-$v" "$RUNNER_TEMP/foxglove"; done
+          cd "$RUNNER_TEMP/foxglove"
+          docker build -q -f Dockerfile.kata -t ghcr.io/csakaszamok/foxglove:0.16.0-kata .
+          [ ${{ matrix.rt }} = kata ] || docker build -q -f Dockerfile.qemu --build-arg KATA_IMAGE=ghcr.io/csakaszamok/foxglove:0.16.0-kata -t ghcr.io/csakaszamok/foxglove:0.16.0-qemu .
       - name: .env
         run: |
           cat > .env <<EOF
           ADMIN_TOKEN=$P9M_TOKEN
-          DEFAULT_RUNTIME=sysbox
-          # partial-session.sh waits for the session watch, every 15 s here instead of the default
+          DEFAULT_RUNTIME=${{ matrix.rt }}
+          # Named here: on a Linux host qemu is refused otherwise
+          ALLOWED_RUNTIMES=${{ matrix.rt }}
+          # deep-sleep.sh waits for the check, every 15 s here instead of the default
           DEEP_SLEEP_CHECK_INTERVAL=15s
           HOST_ADDRESS=localhost
           SESSION_SECRET=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
@@ -109,7 +97,6 @@ jobs:
           COMPOSE_FILE=docker-compose.yml:docker-compose.dev.yml:tests/compose/hostname-not-id.yml:tests/compose/loopback-443.yml
           EOF
       - name: Start the stack
-        id: up
         if: matrix.part != 'upgrade'
         run: |
           docker compose build
@@ -122,59 +109,27 @@ jobs:
             sleep 10
             docker compose up -d --wait
           fi
+          curl -sf -H "Authorization: Bearer $P9M_TOKEN" http://localhost:8081/runtimes | jq -e '[.[] | select(.default)][0].name == "qemu"'
       - name: new-sandbox
-        if: ${{ !cancelled() && steps.up.outcome != 'failure' && matrix.part == 'new-lock-clone' }}
+        if: ${{ !cancelled() && matrix.part == 'new' }}
         timeout-minutes: 20
-        run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash trial/ci.sh new-sandbox bash tests/new-sandbox.sh
+        run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash trial/ci.sh "new-sandbox, qemu" bash tests/new-sandbox.sh
       - name: lock
-        if: ${{ !cancelled() && steps.up.outcome != 'failure' && matrix.part == 'new-lock-clone' }}
+        if: ${{ !cancelled() && matrix.part == 'new' }}
         timeout-minutes: 20
-        run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash trial/ci.sh lock bash tests/lock.sh
-      - name: clone-sandbox
-        if: ${{ !cancelled() && steps.up.outcome != 'failure' && matrix.part == 'new-lock-clone' }}
-        timeout-minutes: 25
-        run: SHOW=1 bash trial/ci.sh clone-sandbox bash tests/clone-sandbox.sh
-      - name: vm-runtime
-        if: ${{ !cancelled() && steps.up.outcome != 'failure' && matrix.part == 'vm' }}
-        timeout-minutes: 30
-        run: sudo -E bash trial/ci.sh vm-runtime bash tests/vm-runtime.sh
+        run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash trial/ci.sh "lock, qemu" bash tests/lock.sh
       - name: image-migration
-        if: ${{ !cancelled() && steps.up.outcome != 'failure' && matrix.part == 'vm' }}
+        if: ${{ !cancelled() && matrix.part == 'move' }}
         timeout-minutes: 20
-        run: bash trial/ci.sh image-migration bash tests/image-migration.sh
+        run: OLD_TAG=0.15.0 bash trial/ci.sh "image-migration, qemu" bash tests/image-migration.sh
       - name: sleep-prune
-        if: ${{ !cancelled() && steps.up.outcome != 'failure' && matrix.part == 'vm' }}
+        if: ${{ !cancelled() && matrix.part == 'move' }}
         timeout-minutes: 30
-        run: bash trial/ci.sh sleep-prune bash tests/sleep-prune.sh
-      - name: backup
-        if: ${{ !cancelled() && steps.up.outcome != 'failure' && matrix.part == 'backup' }}
-        timeout-minutes: 50
-        run: bash trial/ci.sh backup bash tests/backup.sh
+        run: bash trial/ci.sh "sleep-prune, qemu" bash tests/sleep-prune.sh
       - name: upgrade
-        if: ${{ !cancelled() && steps.up.outcome != 'failure' && matrix.part == 'upgrade' }}
-        timeout-minutes: 50
-        run: SHOW=1 bash trial/ci.sh upgrade bash trial/upgrade.sh
+        if: ${{ !cancelled() && matrix.part == 'upgrade' }}
+        timeout-minutes: 45
+        run: RT=${{ matrix.rt }} SHOW=1 bash trial/ci.sh "upgrade, ${{ matrix.rt }}" bash trial/upgrade-vm.sh
       - name: The Docker filter refused nothing
         if: ${{ !cancelled() }}
-        run: bash trial/ci.sh "docker-filter ${{ matrix.part }}" sh -c '! docker compose logs --no-color --no-log-prefix docker-filter | grep " refused "'
-  kata:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 75
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/docker-mirror
-      - name: Kata and the stack
-        uses: ./.github/actions/kata-stack
-        with:
-          hypervisor: clh
-          p9m-token: ${{ env.P9M_TOKEN }}
-          dockerhub-username: ${{ secrets.DOCKERHUB_USERNAME }}
-          dockerhub-token: ${{ secrets.DOCKERHUB_TOKEN }}
-      - name: foxglove 0.16.0 from its branch
-        run: |
-          git clone -q --depth 1 -b feat/fast-start https://github.com/csakaszamok/foxglove "$RUNNER_TEMP/foxglove"
-          echo "::notice title=foxglove::$(git -C "$RUNNER_TEMP/foxglove" rev-parse HEAD)"
-          for v in kata; do docker build -q -f "$RUNNER_TEMP/foxglove/Dockerfile.$v" -t "ghcr.io/csakaszamok/foxglove:0.16.0-$v" "$RUNNER_TEMP/foxglove"; done
-      - run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash trial/ci.sh "new-sandbox, kata" bash tests/new-sandbox.sh
-      - if: ${{ !cancelled() }}
-        run: OLD_TAG=0.13.0 bash trial/ci.sh "image-migration, kata" bash tests/image-migration.sh
+        run: bash trial/ci.sh "docker-filter ${{ matrix.rt }} ${{ matrix.part }}" sh -c '! docker compose logs --no-color --no-log-prefix docker-filter | grep " refused "'

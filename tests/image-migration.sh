@@ -15,6 +15,7 @@
 #   DEADLINE    - default 180  (seconds for each wait)
 
 set -euo pipefail
+. "$(dirname "$0")/sandbox-exec.sh"
 
 P9M_API="${P9M_API:-http://localhost:8081}"
 P9M_TOKEN="${P9M_TOKEN:-abc123}"
@@ -82,8 +83,8 @@ GRACE=$(docker inspect -f '{{.Config.StopTimeout}}' "$FULL")
 PRUNE_ENV=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$FULL" | grep -xE 'SLEEP_PRUNE=(on|off)' || true)
 [ -n "$PRUNE_ENV" ] || fail "no SLEEP_PRUNE in the sandbox container's environment after the move"
 pass "stop timeout ${GRACE}s and $PRUNE_ENV after the move"
-docker exec "$FULL" docker ps --format '{{.Names}} {{.Status}}'
-docker exec "$FULL" runc --version | head -1
+sbx "$FULL" docker ps --format '{{.Names}} {{.Status}}'
+sbx "$FULL" runc --version | head -1
 # Behind its gateway, in the same step: the rules of a sandbox moved, so that nothing it reached before stops working
 [ "$(docker inspect -f '{{.State.Status}}' "$FULL-egress" 2>&1)" = running ] || fail "no running gateway after the move: $(docker inspect -f '{{.State.Status}}' "$FULL-egress" 2>&1)"
 RULES=$(docker compose exec -T p9m-executor sh -c "cat \$(ls -d /opt/sandboxes/*/$FULL)/egress.json" | jq -c '{mode, privateOpen, baseList, gateway}')
