@@ -213,6 +213,15 @@ describe('an error on the way', () => {
     vi.restoreAllMocks()
     expect((await create()).name).toBe(name)
   })
+  it("its name is somebody's (a hand-out was cut short right after it): it goes, and an ordinary create follows", async () => {
+    const [name] = await ready(1)
+    names.claimName(name.slice(4), 'bob@x.test')
+    const got = await create()
+    expect(got.name).not.toBe(name)
+    expect(give.readyNow()).toEqual([])
+    for (let i = 0; i < 200 && fs.existsSync(dirOf(name)); i++) await run(new Promise(r => setTimeout(r, 1)))
+    expect([fs.existsSync(dirOf(name)), d.containers.has(name)]).toEqual([false, false])
+  })
   it('after the commit nothing takes it back: the folder\'s sync fails, and it is given all the same', async () => {
     const [name] = await ready(1), dir = dirOf(name), ino = fs.statSync(dir).ino
     failing('fsyncSync', fd => fs.fstatSync(fd as number).ino === ino && !fs.existsSync(`${dir}/pool.json`))

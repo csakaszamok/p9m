@@ -9,6 +9,8 @@ export const NOBODY = 'p9m-pool'
 
 /** Written into the labels by the create, and read here only */
 const OWNER = 'p9m.owner', CREATED_AT = 'p9m.created_at'
+/** For Docker's lists: containers made for the pool, of given sandboxes too */
+export const MADE_FOR_NOBODY = `${OWNER}=${NOBODY}`
 
 /** The block, which compose leaves alone: a change of it makes no container anew. The file's own top level only */
 const BLOCK = /^x-p9m:[ \t]*\r?\n(?:[ \t]+\S.*(?:\r?\n|$))*/m

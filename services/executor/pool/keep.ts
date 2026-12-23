@@ -18,7 +18,7 @@ import { createsUnderWay, whenNoCreate } from '../busy'
 import { foldersGone, foldersMissing } from '../refusedStarts'
 import { addReady, connectPool, readyNow, takeOut } from './give'
 import { keyOf, keyParts, poolKey } from './key'
-import { claimed, clearLeftFolders, dropPoolSandbox, handing, makeReady, notReadyWhy, readMarker, untilReady, writeMarker, type Marker } from './marker'
+import { claimed, clearLeftFolders, dropPoolSandbox, handing, makeReady, notReadyWhy, readMarker, removeStrays, untilReady, wasGiven, writeMarker, type Marker } from './marker'
 import { POOL_RUNTIMES } from './runtimes'
 import { poolSpec } from './spec'
 
@@ -30,7 +30,9 @@ export { POOL_RUNTIMES } from './runtimes'
  * started again, and one at a time is made while nothing of a user's is under way. A user's sandbox comes first.
  */
 
-const MINUTE = 60_000, GiB = 1024 ** 3
+const MINUTE = 60_000
+/** Memory that is left to the server and the users' sandboxes */
+const KEPT_FREE = 2 * 1024 ** 3
 const messageOf = (err: unknown): string => err instanceof Error ? err.message : String(err)
 
 export const poolSize = (env: NodeJS.ProcessEnv = process.env): number => poolSetting(env).size
@@ -58,7 +60,7 @@ export function whyNoRefill(s: RefillState): string | null {
   if (s.jobs) return 'a sandbox is being removed, backed up or restored'
   if (s.limit !== null && s.running + s.ready + 1 > s.limit) return `SANDBOX_MAX_TOTAL (${s.limit}) leaves no room`
   if (s.memoryFree === null) return 'it is not known how much memory is free'
-  if (s.memoryFree - s.oneMemory < 2 * GiB) return 'too little memory is free'
+  if (s.memoryFree - s.oneMemory < KEPT_FREE) return 'too little memory is free'
   if (s.diskFree === null) return 'it is not known how much disk is free'
   if (s.diskFree < s.oneDisk) return 'too little disk is free'
   if (s.failed.length >= 3 && s.now - s.failed[s.failed.length - 1] < 10 * MINUTE) return 'the last three could not be made'
@@ -75,9 +77,17 @@ const vain = new Map<string, number>()
 /** When its removal was last tried in this process: at its start each is tried at once */
 const triedAt = new Map<string, number>()
 
+const toldGiven = new Set<string>()
+/** Somebody's, though its file does not say whose: left alone, and said once */
+function leftAlone(name: string, dir: string): boolean {
+  if (!wasGiven(name, dir)) return false
+  if (!toldGiven.has(name)) console.warn(`[pool] ${name} was given to somebody, but its docker-compose.yml does not say to whom: it stays as it is. Its first lines have to be x-p9m:, and under it owner: and created_at:, each on a line of its own`)
+  toldGiven.add(name)
+  return true
+}
 /** Those of the pool, but not one that is being given just now */
 const ours = (): Array<{ name: string; dir: string; marker: Marker | null }> =>
-  allSandboxDirs().filter(s => s.nobodys && !handing.has(s.name)).map(({ name, dir }) => ({ name, dir, marker: readMarker(dir) }))
+  allSandboxDirs().filter(s => s.nobodys && !handing.has(s.name) && !leftAlone(s.name, s.dir)).map(({ name, dir }) => ({ name, dir, marker: readMarker(dir) }))
 const isStuck = (m: Marker | null): boolean => m?.state === 'dropping' && (m.failures ?? 0) > 0
 
 export function poolState(): { wanted: number; ready: number; filling: boolean; why?: string; stuck: Array<{ name: string; failures: number; error: string }> } {
@@ -171,6 +181,9 @@ async function fill(): Promise<boolean> {
   } finally { filling = false }
 }
 
+/** What stops this stops nothing else */
+const strays = () => removeStrays().catch(err => console.error('[pool] sandboxes without a folder were not looked for:', messageOf(err)))
+
 async function once(): Promise<void> {
   // The disk of the sandboxes is not there: what looks left over may be somebody's
   if (foldersGone()) { why = 'opt/sandboxes was empty when Purgatorium started'; return }
@@ -186,6 +199,9 @@ async function once(): Promise<void> {
     else if (!wanted) await drop(name, 'the pool is off')
     else if (key !== null && marker.key !== key) await drop(name, 'another one would be made now')
   }
+  const there = new Set(allSandboxDirs().map(s => s.name))
+  for (const n of readyNow()) if (!there.has(n)) takeOut(n)
+  await strays()
   if (!wanted) {
     why = undefined
     if (!poolSize() && !ours().length) { clearInterval(timer); timer = undefined }
@@ -203,6 +219,13 @@ async function once(): Promise<void> {
     const last = readyNow().at(-1)
     if (last) await drop(last, `the users' sandboxes need its place (SANDBOX_MAX_TOTAL)`)
     why = `SANDBOX_MAX_TOTAL (${limit}) leaves no room`
+    return
+  }
+  // The memory they hold is worth more to those that run. One a round: what it held is seen in the next one
+  const free = memoryAvailable()
+  if (free !== null && free < KEPT_FREE && readyNow().length) {
+    await drop(readyNow().at(-1)!, 'too little memory is free')
+    why = 'too little memory is free'
     return
   }
   if (have() >= wanted) { why = undefined; return }
@@ -233,8 +256,8 @@ export async function startPool(): Promise<void> {
   if (warning) console.warn(warning)
   if (foldersGone()) return
   clearLeftFolders()
-  // As if there were none: no list, no work each minute, nothing on a create
-  if (!size && !ours().length) return
+  // As if there were none: no work each minute, nothing on a create
+  if (!size && !ours().length) return strays()
   if (size) whenNoCreate(() => { void poolRound() })
   timer ??= setInterval(() => { void poolRound() }, MINUTE).unref()
   await poolRound()
@@ -245,6 +268,6 @@ export function resetPool(): void {
   clearInterval(timer); timer = undefined
   whenNoCreate(null); connectPool(null)
   for (const n of readyNow()) takeOut(n)
-  claimed.clear(); handing.clear(); vain.clear(); triedAt.clear()
+  claimed.clear(); handing.clear(); toldGiven.clear(); vain.clear(); triedAt.clear()
   wanted = 0; filling = false; why = undefined; failed = []; saidOff = ''; round = null; again = false
 }

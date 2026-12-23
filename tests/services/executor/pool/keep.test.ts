@@ -20,14 +20,13 @@ vi.mock('../../../../services/diskFree', () => ({ dockerDiskFree: async () => ho
 vi.mock('../../../../services/backup/run', async orig => ({ ...(await orig<object>()), anyJob: () => host.job }))
 const version = vi.hoisted(() => ({ now: '0.26.0' }))
 vi.mock('../../../../services/version', async orig => ({ ...(await orig<object>()), p9mVersion: () => version.now }))
-// sysbox gets into the list once tests/pool.sh was green with it
-vi.mock('../../../../services/executor/pool/runtimes', () => ({ POOL_RUNTIMES: ['sysbox'] }))
 vi.setConfig({ testTimeout: 60_000 })
 
 const keep = await import('../../../../services/executor/pool/keep')
 const { makeReady, readMarker } = await import('../../../../services/executor/pool/marker')
 const { readyNow } = await import('../../../../services/executor/pool/give')
 const { sandboxOps } = await import('../../../../services/executor/sandboxOps')
+const names = await import('../../../../services/executor/nameOwners')
 const { claimStart } = await import('../../../../services/startClaim')
 const { rangesStore, useRangesStore } = await import('../../../../services/egress/ranges')
 const { allSandboxDirs, forgetSandboxDir, ownerOfSandbox } = await import('../../../../services/sandboxPaths')
@@ -227,6 +226,32 @@ describe('at the start', () => {
   })
 })
 
+describe('no marker, and its file names nobody', () => {
+  const unreadable = async () => {
+    await restart()
+    const { name } = await run(sandboxOps.createSandbox(ARGS)), dir = `${POOL}/${name}`
+    // As an admin's editor may leave it: the block in one line is not read
+    fs.writeFileSync(`${dir}/docker-compose.yml`, text(dir).replace(/^x-p9m:\n(  .*\n)+/, 'x-p9m: {owner: ann@x.test}\n'))
+    forgetSandboxDir()
+    expect(ownerOfSandbox(name)).toBeNull()
+    return { name, dir }
+  }
+  it.each([
+    ['it was given', () => {}],
+    ['it was given, and only its incarnation says so', () => { fs.rmSync(`${root}/data/name-owners.json`); names.startNameOwners() }],
+    ["it was given, and only its name's record says so", (dir: string) => fs.rmSync(`${dir}/incarnation`)],
+  ])('%s: it stays with all it has, and the log says so, with SANDBOX_POOL=0 too', async (_w, change) => {
+    const { name, dir } = await unreadable()
+    change(dir)
+    await minute()
+    vi.stubEnv('SANDBOX_POOL', '0')
+    await restart()
+    await minute()
+    expect([fs.existsSync(`${dir}/docker-compose.yml`), d.containers.has(name), d.volumes.has(`${name}_docker_data`)]).toEqual([true, true, true])
+    expect(console.warn).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`${name}.*x-p9m`)))
+  })
+})
+
 describe('the round', () => {
   it('a volume cannot be removed: tried again after 1, 2 and 4 minutes, in stuck meanwhile; then it is gone, also with SANDBOX_POOL=0', async () => {
     const name = await ready('older')
@@ -282,6 +307,34 @@ describe('the round', () => {
     expect([readyNow(), inPool()]).toEqual([[], [name]])
     await minute()
     expect(inPool()).not.toContain(name)
+    expect(readyNow()).toHaveLength(1)
+  })
+  it('memory runs low: a ready one goes each round, and none is made until there is room for a whole one', async () => {
+    vi.stubEnv('SANDBOX_POOL', '2')
+    await restart()
+    const [first] = readyNow()
+    host.memory = 2 * 1024 ** 3
+    await minute()
+    expect(readyNow()).toHaveLength(2)
+    host.memory--
+    await minute()
+    expect([readyNow(), keep.poolState().why]).toEqual([[first], expect.stringMatching(/memory/)])
+    await minute()
+    expect(inPool()).toEqual([])
+    host.memory = 3 * 1024 ** 3
+    await minute()
+    expect(inPool()).toEqual([])
+    host.memory = null
+    await minute()
+    expect(inPool()).toEqual([])
+    host.memory = 64 * 1024 ** 3
+    await minute()
+    expect(readyNow().length).toBeGreaterThan(0)
+  })
+  it('it is not known how much memory is free: those there stay', async () => {
+    await restart()
+    host.memory = null
+    await minute()
     expect(readyNow()).toHaveLength(1)
   })
   it('users fill the server: a ready one goes each round, and none is made', async () => {
@@ -340,6 +393,55 @@ describe('the round', () => {
     vi.spyOn(sysbox, 'sysboxVersion').mockResolvedValue([0, 1, 0] as never)
     await restart()
     expect([inPool(), keep.poolState().why]).toEqual([[], expect.stringMatching(/too old/)])
+  })
+  describe('the folder of a ready one was removed by hand', () => {
+    const without = async (name: string) => { fs.rmSync(`${POOL}/${name}`, { recursive: true }); forgetSandboxDir(name); await minute() }
+    it('its containers go, its volumes stay and are named in the log, and another one is made', async () => {
+      await restart()
+      const [name] = readyNow()
+      await without(name)
+      expect([d.containers.has(name), d.volumes.has(`${name}_docker_data`)]).toEqual([false, true])
+      expect(console.warn).toHaveBeenCalledWith(expect.stringContaining(`${name}_docker_data`))
+      expect([inPool().length, readyNow().length, readyNow().includes(name)]).toEqual([1, 1, false])
+    })
+    it('they could not be removed: the next round tries again', async () => {
+      await restart()
+      const [name] = readyNow()
+      d.stuck = 'a container'
+      await without(name)
+      expect(d.containers.has(name)).toBe(true)
+      d.stuck = ''
+      await minute()
+      expect(d.containers.has(name)).toBe(false)
+    })
+    it('SANDBOX_POOL=0: at the start', async () => {
+      await restart()
+      const [name] = readyNow()
+      fs.rmSync(`${POOL}/${name}`, { recursive: true })
+      vi.stubEnv('SANDBOX_POOL', '0')
+      await restart()
+      expect([d.containers.has(name), inPool()]).toEqual([false, []])
+    })
+    it("one that was given keeps everything: its data is its owner's, whatever its label says", async () => {
+      await restart()
+      const { name } = await run(sandboxOps.createSandbox(ARGS))
+      expect(d.poolMade.has(name)).toBe(true)
+      await without(name)
+      expect([d.containers.has(name), d.volumes.has(`${name}_docker_data`)]).toEqual([true, true])
+      expect(console.warn).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`${name}.*folder`)))
+    })
+    it("another Purgatorium's on this Docker, and all while opt/sandboxes is empty: nothing is touched", async () => {
+      await restart()
+      const [name] = readyNow()
+      d.mounts = 'other_sandboxes'
+      await without(name)
+      expect(d.containers.has(name)).toBe(true)
+      d.mounts = 'p9m_sandboxes'
+      fs.renameSync(`${root}/sb`, `${root}/away`); fs.mkdirSync(`${root}/sb`); forgetSandboxDir()
+      await minute()
+      expect(d.containers.has(name)).toBe(true)
+      fs.rmSync(`${root}/sb`, { recursive: true }); fs.renameSync(`${root}/away`, `${root}/sb`); forgetSandboxDir()
+    })
   })
   it('two calls at once are one round, and one more after it', async () => {
     await restart()

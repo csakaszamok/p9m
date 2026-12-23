@@ -80,6 +80,12 @@ function take(owner: string): Taken | null {
     if (!dir || raw === null || m?.state !== 'ready' || claimed.has(name)) { takeOut(name); continue }
     let undoClaim: () => void
     try { undoClaim = claimName(raw, owner) } catch (err) {
+      // Somebody's for good: a hand-out was cut short right after it had the name. Nobody else could ever get it
+      if ((err as { code?: unknown }).code === 'NAME_OWNED') {
+        console.warn(`[pool] ${name} is not given but removed: ${messageOf(err)}`)
+        takeOut(name); drop(name)
+        continue
+      }
       console.error(`[pool] ${name} stays, its name could not be claimed:`, messageOf(err))
       continue
     }

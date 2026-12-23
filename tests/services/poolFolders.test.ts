@@ -273,7 +273,7 @@ it("only what must know that a name, an address or a base is taken asks for thos
   const services = path.join(__dirname, '../../services'), top = path.join(services, '..')
   const files = ['services', 'routes'].flatMap(d => fs.readdirSync(path.join(top, d), { recursive: true }).map(f => `${d}/${String(f).replace(/\\/g, '/')}`)).filter(f => f.endsWith('.ts'))
   expect([...files, 'server.ts'].filter(f => fs.readFileSync(path.join(top, f), 'utf8').includes('allSandboxDirs')).sort()).toEqual([
-    'services/appAccess/traefik.ts', 'services/appNames.ts', 'services/egress/gateways.ts', 'services/executor/egress.ts', 'services/executor/holders.ts', 'services/executor/otherInstall.ts', 'services/executor/pool/keep.ts', 'services/executor/refusedStarts.ts',
+    'services/appAccess/traefik.ts', 'services/appNames.ts', 'services/egress/gateways.ts', 'services/executor/egress.ts', 'services/executor/holders.ts', 'services/executor/otherInstall.ts', 'services/executor/pool/keep.ts', 'services/executor/pool/marker.ts', 'services/executor/refusedStarts.ts',
     'services/executor/systemBase.ts', 'services/otherPrefix.ts', 'services/sandboxNames.ts', 'services/sandboxPaths.ts', 'services/sandboxSubnet.ts',
   ])
 })

@@ -6,16 +6,18 @@ import { memoryTooSmall } from '../../capacity'
 import { runtimeMissing } from '../../defaultRuntime'
 import { listManagedContainers } from '../../docker'
 import { dockerode } from '../../dockerClient'
+import { sandboxesVolume } from '../../dockerFilter/volumeNames'
 import { forgetGateways } from '../../egress/gateways'
 import { rawNameOf, sandboxName } from '../../naming'
 import { listProjectVolumes, removeProjectContainers, removeVolume } from '../../project'
-import { removeOnce } from '../../removing'
-import { NOBODY } from '../../sandboxIdentity'
+import { isRemoving, removeOnce } from '../../removing'
+import { MADE_FOR_NOBODY, NOBODY } from '../../sandboxIdentity'
 import { existingRawNames, freeRawName } from '../../sandboxNames'
-import { forgetSandboxDir, isNobodys, POOL_DIR, POOL_MARKER, sandboxDir, sandboxesDir, sandboxesMounted } from '../../sandboxPaths'
-import { creatingDone, markCreating } from '../busy'
+import { allSandboxDirs, forgetSandboxDir, isNobodys, POOL_DIR, POOL_MARKER, sandboxDir, sandboxesDir, sandboxesMounted } from '../../sandboxPaths'
+import { creatingDone, isCreating, markCreating } from '../busy'
 import { removeLeftHolders } from '../holders'
-import { refuseOthersName } from '../nameOwners'
+import { refuseOthersName, wasNobodys } from '../nameOwners'
+import { ownStack } from '../ownFolders'
 import { assertFoldersThere } from '../refusedStarts'
 import { CleaningUpError, pendingRemoval } from '../removals'
 import { makeSandbox } from '../sandboxOps'
@@ -44,6 +46,16 @@ export function readMarker(dir: string): Marker | null {
     const m = JSON.parse(fs.readFileSync(`${dir}/${POOL_MARKER}`, 'utf8')) as Marker | null
     return m && typeof m.state === 'string' ? m : null
   } catch { return null }
+}
+
+/**
+ * Without its marker, but it was given: only its file does not say to whom (changed by hand). Not known counts as given.
+ * Such a one is never the pool's to remove.
+ */
+export function wasGiven(name: string, dir: string): boolean {
+  if (fs.existsSync(`${dir}/${POOL_MARKER}`)) return false
+  if (fs.existsSync(`${dir}/incarnation`)) return true
+  try { return !wasNobodys(rawNameOf(name) ?? name) } catch { return true }
 }
 
 export function writeMarker(dir: string, m: Marker): void {
@@ -151,7 +163,7 @@ export async function dropPoolSandbox(name: string): Promise<void> {
   await removeOnce(name, async () => {
     const dir = sandboxDir(name), gone = `${poolDir()}/.gone-${name}`
     if (handing.has(name)) throw new Error(`${name} is being given: it is not removed`)
-    if (dir && !isNobodys(name)) throw new Error(`${name} is somebody's: the pool does not remove it`)
+    if (dir && (!isNobodys(name) || wasGiven(name, dir))) throw new Error(`${name} is somebody's: the pool does not remove it`)
     if (dir) {
       const m: Marker = { key: '', madeAt: new Date().toISOString(), ...readMarker(dir), state: 'dropping' }
       writeMarker(dir, m)
@@ -173,4 +185,36 @@ export async function dropPoolSandbox(name: string): Promise<void> {
     fs.rmSync(gone, { recursive: true, force: true })
     return ''
   })
+}
+
+const toldStray = new Set<string>()
+
+/**
+ * Ready ones whose folder was removed by hand: their containers go, so that they do not run for ever. Their volumes
+ * stay, and the log names them: the label is of a given one's containers too, for life, and only the name's record
+ * tells the two apart. Any doubt keeps the containers as well. Never while opt/sandboxes is empty (its disk may be
+ * missing), nor another Purgatorium's.
+ */
+export async function removeStrays(): Promise<void> {
+  const stack = await ownStack()
+  if (!stack) return
+  const files = sandboxesVolume(stack)
+  const found = (await dockerode().listContainers({ all: true, filters: { label: [MADE_FOR_NOBODY] } }))
+    .filter(c => c.Mounts?.some(m => m.Type === 'volume' && m.Name === files)).map(c => c.Labels['com.docker.compose.project'] ?? '')
+  for (const name of new Set(found)) {
+    // Looked at for each one, after what was awaited: a create or a restore may have made its folder
+    const folders = allSandboxDirs(), raw = rawNameOf(name)
+    if (!folders.length) return
+    if (raw === null || folders.some(s => s.name === name) || isCreating(name) || isRemoving(name) || pendingRemoval(name) || handing.has(name)) continue
+    if (!wasNobodys(raw)) {
+      if (!toldStray.has(name)) console.warn(`[pool] ${name} has no folder, but its name is somebody's: its containers and its data stay`)
+      toldStray.add(name)
+      continue
+    }
+    try {
+      await removeOnce(name, async () => { await removeProjectContainers(name); return '' })
+      const volumes = await listProjectVolumes(name)
+      console.warn(`[pool] ${name} had no folder any more: its containers are removed${volumes.length ? `, its volumes stay: ${volumes.join(', ')}` : ''}`)
+    } catch (err) { console.error(`[pool] ${name}, whose folder is gone: its containers could not be removed, it is tried again:`, messageOf(err)) }
+  }
 }

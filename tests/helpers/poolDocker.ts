@@ -15,11 +15,16 @@ for (const [k, v] of Object.entries({ SANDBOXES_DIR: `${root}/sb`, DEFAULT_TEMPL
 export const SERVICES = ['sandbox', 'frps', 'socat', 'egress']
 const START = { stuck: '', egress: 'active', socatHealthyAfter: 3, asked: 0, dead: '', onUp: async (_name: string): Promise<void> => {}, onList: async (_name: string): Promise<void> => {}, started: [] as string[], images: {} as Record<string, string> }
 export const d = {
-  containers: new Map<string, { service: string; state: string }[]>(), networks: new Set<string>(), volumes: new Set<string>(), holders: new Set<string>(), ...START,
+  containers: new Map<string, { service: string; state: string }[]>(), networks: new Set<string>(), volumes: new Set<string>(), holders: new Set<string>(),
+  /** Made by a compose file that names nobody: their label says so for ever. mounts: the volume their files are in */
+  poolMade: new Set<string>(), mounts: 'p9m_sandboxes', ...START,
 }
 const refused = (what: string) => { if (d.stuck === what) throw new Error(`Docker says no to ${what}`) }
 const ofFilter = (o?: { filters?: { label?: string[] } }) => o?.filters?.label?.[0].split('=')[1]
 const list = async (o?: { filters?: { label?: string[] } }) => {
+  if (o?.filters?.label?.[0] === 'p9m.owner=p9m-pool') {
+    return [...d.containers.keys()].filter(n => d.poolMade.has(n)).map(name => ({ Id: name, State: 'running', Status: 'Up', Labels: { 'com.docker.compose.project': name, 'com.docker.compose.service': 'sandbox' }, Mounts: [{ Type: 'volume', Name: d.mounts }] }))
+  }
   const one = ofFilter(o)
   if (one) { d.asked++; await d.onList(one) }
   return [...d.containers].filter(([name]) => !one || name === one).flatMap(([name, all]) => all.map(c => ({
@@ -48,6 +53,7 @@ export const mocks = {
     composeUp: async (file: string) => {
       const name = nameOf(file)
       await d.onUp(name)
+      if (fs.readFileSync(file, 'utf8').match(/^\s*p9m\.owner: ["']?p9m-pool/m)) d.poolMade.add(name)
       d.containers.set(name, SERVICES.map(service => ({ service, state: service === d.dead ? 'exited' : 'running' })))
       d.networks.add(name); d.volumes.add(`${name}_docker_data`); d.holders.add(name)
       refused('compose')
@@ -59,7 +65,7 @@ export const mocks = {
     listProjectVolumes: async (n: string) => [...d.volumes].filter(v => v.startsWith(`${n}_`)),
     removeVolume: async (v: string) => { refused('a volume'); d.volumes.delete(v) },
   }),
-  ownFolders: () => ({ stackOfFiles: async () => 'p9m', ownStack: async () => null }),
+  ownFolders: () => ({ stackOfFiles: async () => 'p9m', ownStack: async () => 'p9m' }),
   systemBase: async (orig: Orig) => ({ ...(await orig()),
     ensureBase: async () => ({ ref: 'x', key: 'k', shift: { uid: 165536, gid: 165536 }, mountpoint: '/b' }), makeSystem: async () => ({ system_base: '/b', system_dir: '/s' }),
     removeHolder: async (n: string) => { refused('the holder'); d.holders.delete(n) }, removeSystemVolume: async () => {}, hasSystemVolume: async () => false, cleanUnusedBases: async () => [] }),
@@ -69,8 +75,8 @@ export const mocks = {
 
 /** An empty Docker, and one ordinary sandbox's folder (without it, opt/sandboxes looks like a missing disk) */
 export function clean(): void {
-  for (const all of [d.containers, d.networks, d.volumes, d.holders]) all.clear()
-  Object.assign(d, START, { started: [], images: {} })
+  for (const all of [d.containers, d.networks, d.volumes, d.holders, d.poolMade]) all.clear()
+  Object.assign(d, START, { mounts: 'p9m_sandboxes', started: [], images: {} })
   fs.rmSync(`${root}/sb`, { recursive: true, force: true })
   fs.mkdirSync(`${root}/sb/ann@x.test/p9m-anns`, { recursive: true })
   fs.writeFileSync(`${root}/sb/ann@x.test/p9m-anns/docker-compose.yml`, '      p9m.owner: ann@x.test\n')

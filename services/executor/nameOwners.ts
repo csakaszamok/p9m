@@ -188,6 +188,9 @@ export function refuseOthersName(raw: string, owner: string): void {
   throw Object.assign(new ExecutorError(409, "this name belongs to another user's removed sandbox: choose another, or ask the admin to free it"), { code: 'NAME_OWNED' })
 }
 
+/** No sandbox of this name was ever anybody's. Throws while that is not known */
+export const wasNobodys = (raw: string): boolean => !known().names.has(raw) && !pushedTo(raw)
+
 /** The name is this user's from now on, on the disk before anything of the sandbox is made. The answer undoes it */
 export function claimName(raw: string, owner: string): () => void {
   refuseOthersName(raw, owner)
