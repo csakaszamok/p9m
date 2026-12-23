@@ -103,7 +103,8 @@ describe('renderPanel', () => {
     expect(apps).not.toContain('is not answering')
     expect(apps).toContain('✓')
     const stale = panelOf(P.renderPanel({ ...running, starting: true, apps_stale: true }, ctx), 'apps')
-    expect(stale).toContain('⏳ Starting: its apps show up in a moment: these are the apps it had last time.')
+    expect(stale).toContain('⏳ Docker is starting in the sandbox: its apps show up in a moment: these are the apps it had last time.')
+    expect(panelOf(P.renderPanel({ ...running, starting: true, apps_stale: true }, { ...ctx, docker: false }), 'apps')).toContain('⏳ Starting: its apps show up in a moment')
     expect(stale).not.toContain('Could not see its apps')
   })
 

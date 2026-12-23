@@ -2,9 +2,11 @@ import { exec, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import fs from 'node:fs'
 import path from 'node:path'
+import yaml from 'js-yaml'
 import { assertNotHeld, holdIn } from './hold'
 import { assertNotSealed } from './lock'
 import { hasDocker } from './capabilities'
+import { dockerode } from './dockerClient'
 import { NO_DOCKER } from './noDocker'
 import { assertEnvoyFile } from './egress/envoyFile'
 import { hostFolderWords } from './hostMounts'
@@ -18,9 +20,11 @@ const execAsync = promisify(exec)
 /** For what a user waits for, whose first start may pull big images. Never none: a Docker that hangs would keep whatever waits for it, for good */
 const LONGEST_MS = 60 * 60_000
 
+const tooLong = (what: string, ms: number) => new Error(`${what} did not end within ${ms >= 60_000 ? `${Math.round(ms / 60_000)} minutes` : `${ms} ms`}: Docker may hang`)
+
 async function within(cmd: string, ms: number): Promise<{ stdout: string; stderr: string }> {
   try { return await execAsync(cmd, { timeout: ms }) } catch (err) {
-    if ((err as { killed?: boolean }).killed) throw new Error(`${cmd} did not end within ${ms >= 60_000 ? `${Math.round(ms / 60_000)} minutes` : `${ms} ms`}: Docker may hang`)
+    if ((err as { killed?: boolean }).killed) throw tooLong(cmd, ms)
     throw err
   }
 }
@@ -68,10 +72,44 @@ async function startsBeforeHold(composePath: string): Promise<void> {
   if (holdIn(path.dirname(composePath))) await Promise.allSettled([...(starts.get(path.resolve(composePath)) ?? [])])
 }
 
-/** A shell for composeUp: `run` passes the command's stderr on, `out` gives its stdout. */
+/** For composeUp: `run` passes the command's stderr on, `out` gives its stdout; the other two ask Docker's API. */
 export interface ComposeShell {
   run(cmd: string): Promise<void>
   out(cmd: string): Promise<string>
+  /** The ids of the project's containers, by service */
+  containers(project: string): Promise<Map<string, string[]>>
+  start(id: string): Promise<void>
+}
+
+type Made = (ids: Map<string, string[]>) => Promise<void>
+
+/** Docker's API for composeUp: a `docker` command costs a process and its start each time */
+export function apiShell(ms: number, docker: () => ReturnType<typeof dockerode> = dockerode): Pick<ComposeShell, 'containers' | 'start'> {
+  const inTime = async <T>(what: string, work: Promise<T>): Promise<T> => {
+    let timer: NodeJS.Timeout | undefined
+    try { return await Promise.race([work, new Promise<never>((_, no) => { timer = setTimeout(() => no(tooLong(what, ms)), ms) })]) } finally { clearTimeout(timer) }
+  }
+  return {
+    async containers(project) {
+      const list = await inTime(`The list of ${project}'s containers`, docker().listContainers({ all: true, filters: { label: [`com.docker.compose.project=${project}`, 'com.docker.compose.oneoff=False'] } }))
+      const ids = new Map<string, string[]>()
+      for (const { Id, Labels } of list) {
+        const service = Labels['com.docker.compose.service']
+        if (service) ids.set(service, [...ids.get(service) ?? [], Id])
+      }
+      return ids
+    },
+    async start(id) {
+      try { await inTime(`The start of container ${id.slice(0, 12)}`, docker().getContainer(id).start()) } catch (err) {
+        const { statusCode, json } = err as { statusCode?: number; json?: { message?: unknown } }
+        if (statusCode === 304) return // it runs already
+        if (typeof json?.message !== 'string') throw err
+        // As the docker command says it: what reads a failed start looks in stderr
+        const said = `Error response from daemon: ${json.message}`
+        throw Object.assign(new Error(said, { cause: err }), { stderr: said })
+      }
+    },
+  }
 }
 
 /** Each command of it ends within this time, or fails */
@@ -82,6 +120,7 @@ export const shellWithin = (ms: number): ComposeShell => ({
     if (stderr) process.stderr.write(stderr)
     return stdout
   },
+  ...apiShell(ms),
 })
 const shell = shellWithin(LONGEST_MS)
 
@@ -101,9 +140,11 @@ export async function composeConfig(text: string, dir: string): Promise<unknown>
  * at the same time. `docker compose up -d` started them one after another, ~1 s each, also those that wait for
  * nothing (frps after the sandbox, socat after frps): ~2 s of every create. A dependency that asks for more than a
  * start (service_healthy, service_completed_successfully) is left to compose.
+ * made: what is done with the containers (their ids, by service) once they are there, before the first starts; not when
+ * compose is left to start them.
  */
-export function composeUp(composePath: string, pull: 'always' | 'missing' | 'never' = 'missing', sh: ComposeShell = shell): Promise<void> {
-  return startUnlessHeld(composePath, () => upInParallel(composePath, pull, sh)
+export function composeUp(composePath: string, pull: 'always' | 'missing' | 'never' = 'missing', sh: ComposeShell = shell, made?: Made): Promise<void> {
+  return startUnlessHeld(composePath, () => upInParallel(composePath, pull, sh, made)
     .catch(err => afterLostMount(composePath, err, () => sh.run(allAnew(composePath)))))
 }
 
@@ -138,34 +179,61 @@ export function startDependencies(config: unknown): Map<string, string[]> | null
   return [...deps.keys()].every(acyclic) ? deps : null
 }
 
-/** `docker compose ps --format json`: one object per line (compose 2.21 on), or one array before. */
-export function containersByService(text: string): Map<string, string[]> {
-  const trimmed = text.trim()
-  const rows: unknown[] = !trimmed ? [] : trimmed.startsWith('[') ? JSON.parse(trimmed) : trimmed.split('\n').filter(l => l.trim()).map(l => JSON.parse(l))
-  const ids = new Map<string, string[]>()
-  for (const r of rows) {
-    if (!isObj(r) || typeof r.Service !== 'string' || typeof r.ID !== 'string' || !/^[0-9a-f]{12,64}$/.test(r.ID)) continue
-    ids.set(r.Service, [...ids.get(r.Service) ?? [], r.ID])
-  }
-  return ids
-}
-
 const parsed = (text: string): unknown => { try { return JSON.parse(text) } catch { return null } }
 
-async function upInParallel(composePath: string, pull: 'always' | 'missing' | 'never', sh: ComposeShell): Promise<void> {
+/** What composeUp has to know of a file: its project, and which service waits for which */
+interface Plan { project: string; deps: Map<string, string[]> }
+
+/** The same as compose makes of a name; of another one only compose knows what it becomes */
+const PROJECT = /^[a-z0-9][a-z0-9_-]*$/
+
+/** What makes a service wait for another, or be left out, without a word in depends_on: compose works that out */
+const asksCompose = (s: Record<string, unknown>): boolean =>
+  ['extends', 'links', 'volumes_from', 'profiles'].some(k => s[k] !== undefined) || ['network_mode', 'ipc', 'pid', 'uts'].some(k => String(s[k]).startsWith('service:'))
+
+/** Read from the file itself, which saves a start of compose (0.1-0.5 s). Null: compose is asked */
+function planInFile(composePath: string): Plan | null {
+  // It goes before the file's own name
+  if (process.env.COMPOSE_PROJECT_NAME) return null
+  let doc: unknown
+  try { doc = yaml.load(fs.readFileSync(composePath, 'utf8')) } catch { return null }
+  if (!isObj(doc) || doc.include !== undefined || !isObj(doc.services) || Object.values(doc.services).some(s => isObj(s) && asksCompose(s))) return null
+  const project = doc.name ?? path.basename(path.dirname(path.resolve(composePath)))
+  const deps = startDependencies(doc)
+  return typeof project === 'string' && PROJECT.test(project) && deps?.size ? { project, deps } : null
+}
+
+/** The same from `docker compose config`, which refuses a file that `up` would refuse */
+async function planFromCompose(file: string, sh: ComposeShell): Promise<Plan | null> {
+  const config = parsed(await sh.out(`${file} config --format json`))
+  const deps = startDependencies(config)
+  return deps && isObj(config) && typeof config.name === 'string' ? { project: config.name, deps } : null
+}
+
+/** Whether it starts only after the other, by however many between them (there is no cycle: startDependencies) */
+const waitsFor = (deps: Map<string, string[]>, service: string, other: string): boolean =>
+  (deps.get(service) ?? []).some(d => d === other || waitsFor(deps, d, other))
+
+async function upInParallel(composePath: string, pull: 'always' | 'missing' | 'never', sh: ComposeShell, made?: Made): Promise<void> {
   const file = `docker compose -f "${composePath}"`
-  // A file that `config` refuses is an error, meant so: `up` would refuse it too
-  const deps = startDependencies(parsed(await sh.out(`${file} config --format json`)))
-  if (!deps) return sh.run(`${file} up -d --pull ${pull}`)
+  const plan = planInFile(composePath) ?? await planFromCompose(file, sh)
+  if (!plan) return sh.run(`${file} up -d --pull ${pull}`)
+  const { deps } = plan
+  // Compose reads the whole file here, and refuses a wrong one before it makes anything
   await sh.run(`${file} up --no-start --pull ${pull}`)
-  const ids = containersByService(await sh.out(`${file} ps -a --format json`))
+  const ids = await sh.containers(plan.project)
   // A service the list leaves out would stay down unnoticed: compose starts what is there, or says what is wrong
   if ([...deps.keys()].some(s => !ids.has(s))) return sh.run(`${file} up -d --pull ${pull}`)
+  await made?.(ids)
+  // socat after the sandbox, for the CPU: only the web addresses need it, which come later than SSH and Docker. A
+  // sandbox that does not start does not keep it down
+  const socatLast = deps.has('socat') && deps.has('sandbox') && !waitsFor(deps, 'sandbox', 'socat')
   const started = new Map<string, Promise<void>>()
   const start = (service: string): Promise<void> => {
     let p = started.get(service)
     if (!p) {
-      p = Promise.all((deps.get(service) ?? []).map(start)).then(() => sh.run(`docker start ${ids.get(service)!.join(' ')}`))
+      const own = Promise.all((deps.get(service) ?? []).map(start))
+      p = (socatLast && service === 'socat' ? own.then(() => start('sandbox').catch(() => {})) : own).then(async () => { for (const id of ids.get(service)!) await sh.start(id) })
       started.set(service, p)
     }
     return p
@@ -287,7 +355,7 @@ export const innerDockerCmd = (args: string[]): string[] => ['env', '-i', 'PATH=
 type InnerOpts = { exec: SandboxExec; sleep?: (ms: number) => Promise<void> }
 
 /**
- * Runs it, again every half second while the sandbox's dockerd is starting (it answers ~1.5 s after its container
+ * Runs it, again a tenth of a second later while the sandbox's dockerd is starting (it answers ~1.5 s after its container
  * starts, and the container may not be running yet); the result and how many tries it took.
  */
 export async function runInner(name: string, cmd: string[], opts: InnerOpts): Promise<{ code: number; stdout: string; stderr: string; tries: number }> {
@@ -308,7 +376,7 @@ export async function runInner(name: string, cmd: string[], opts: InnerOpts): Pr
     const notYet = r.code !== 0 && (/Cannot connect to the Docker daemon|Is the docker daemon running|failed to connect to the docker API|container (\S+ )?is (not running|restarting)/i.test(r.stderr)
       || (r.code === 255 && !r.stderr.trim()))
     if (!notYet) return { ...r, tries }
-    await sleep(500)
+    await sleep(100)
   }
   throw new Error("Timed out waiting for the sandbox's Docker to accept docker compose")
 }

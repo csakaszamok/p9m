@@ -24,7 +24,7 @@ describe('composeUpInner', () => {
 
   // The sandbox's dockerd starts about 1.5 s after its container: the first try right after compose up nearly always
   // meets "Cannot connect", and a 3 s pause after it was most of the inner stack's time
-  it('tries again every half second while the sandbox or its dockerd is starting, and says how many tries it took', async () => {
+  it('tries again ten times a second while the sandbox or its dockerd is starting, and says how many tries it took', async () => {
     let calls = 0
     const waits: number[] = []
     const exec: SandboxExec = async () => {
@@ -38,7 +38,7 @@ describe('composeUpInner', () => {
       return ok
     }
     expect(await composeUpInner('p9m-x', 'inner', { exec, sleep: async ms => { waits.push(ms) } })).toBe(5)
-    expect(waits).toEqual([500, 500, 500, 500])
+    expect(waits).toEqual([100, 100, 100, 100])
   })
 
   // A VM sandbox right after its start: ssh to the guest can drop before the guest's sshd answers, and p9m-vm-exec then

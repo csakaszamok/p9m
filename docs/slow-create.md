@@ -36,3 +36,19 @@ docker compose logs p9m p9m-executor | grep '\[create\]'
 - **Only slow with `--full`:** `--add network`, then `--add volume` and so on, shows which of them costs the time.
 
 `--json` prints the same numbers, every round included, for a program to compare; it holds no host name. `--parallel 4` makes four at once. All options: `bash sysbox-bench.sh --help`.
+
+## Docker first, on a busy server (optional)
+
+Making a sandbox is mostly the work of Docker, containerd and sysbox. When the sandboxes keep all the processors busy, these wait in the same queue. You can put them first; Purgatorium never does this itself:
+
+```bash
+for s in docker containerd sysbox-fs sysbox-mgr; do sudo systemctl set-property "$s.service" CPUWeight=1000; done
+```
+
+It works at once and stays after a reboot; nothing is restarted. It is a weight, no limit: it counts only while the processors are busy. The price: a sandbox that keeps Docker busy, with builds or many starts and stops, takes more from the others.
+
+To undo it, set the usual weight again:
+
+```bash
+for s in docker containerd sysbox-fs sysbox-mgr; do sudo systemctl set-property "$s.service" CPUWeight=100; done
+```

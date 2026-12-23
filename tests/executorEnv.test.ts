@@ -34,6 +34,7 @@ const INTERNAL_ENV: Record<string, string> = {
   REGISTRY_CACHE_HOST: 'p9m-registry-cache',
   REGISTRY_CACHE_GHCR_HOST: 'p9m-registry-cache-ghcr',
   EGRESS_GATEWAY: 'the release gateway image',
+  COMPOSE_PROJECT_NAME: "compose's own variable: set by nobody, only asked whether it is (compose.ts)",
 }
 
 /**

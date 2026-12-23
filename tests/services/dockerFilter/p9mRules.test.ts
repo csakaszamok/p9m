@@ -674,10 +674,23 @@ describe('p9m rules: the other bodies', () => {
   })
 
   it('an update: cpu and memory only', async () => {
-    expect(await checkUpdate({ NanoCpus: 2e9, Memory: 1, MemorySwap: 1 })).toEqual({ NanoCpus: 2e9, Memory: 1, MemorySwap: 1 })
-    expect(await refusal(checkUpdate({ Privileged: true }))).toBe('not allowed: Privileged')
-    expect(await refusal(checkUpdate({ Devices: [{ PathOnHost: '/dev/sda' }] }))).toBe('not allowed: Devices')
-    expect(await refusal(checkUpdate({ RestartPolicy: { Name: 'always' } }))).toBe('not allowed: RestartPolicy')
+    for (const sandbox of [true, false]) {
+      expect(await checkUpdate({ NanoCpus: 2e9, Memory: 1, MemorySwap: 1 }, sandbox)).toEqual({ NanoCpus: 2e9, Memory: 1, MemorySwap: 1 })
+      expect(await refusal(checkUpdate({ Privileged: true }, sandbox))).toBe('not allowed: Privileged')
+      expect(await refusal(checkUpdate({ Devices: [{ PathOnHost: '/dev/sda' }] }, sandbox))).toBe('not allowed: Devices')
+      expect(await refusal(checkUpdate({ RestartPolicy: { Name: 'always' } }, sandbox))).toBe('not allowed: RestartPolicy')
+    }
+  })
+
+  it('an update: the CPU weight of a sandbox itself, alone and no higher than a new one\'s', async () => {
+    for (const CpuShares of [2, 1024, 2598, 4096]) expect(await checkUpdate({ CpuShares }, true)).toEqual({ CpuShares })
+    for (const CpuShares of [1, -1, 4097, 262144, 1024.5, '1024', true, [1024], { a: 1 }]) expect(await refusal(checkUpdate({ CpuShares }, true)), String(CpuShares)).toBe('value: CpuShares')
+    expect(await refusal(checkUpdate({ CpuShares: 1024 }, false))).toBe('not allowed: CpuShares')
+    expect(await refusal(checkUpdate({ cpushares: 1024 }, true))).toBe('not allowed: cpushares')
+    // Nothing beside it, what an update may set alone neither
+    for (const more of [{ NanoCpus: 2e9 }, { Memory: 1 }, { CpusetCpus: '0' }, { CpuRealtimeRuntime: 1 }, { BlkioWeight: 10 }, { Privileged: true }]) {
+      expect(await refusal(checkUpdate({ CpuShares: 1024, ...more }, true))).toBe(`not allowed: ${Object.keys(more)[0]}`)
+    }
   })
 
   it('a volume: a sandbox\'s, on the local driver, without options', async () => {

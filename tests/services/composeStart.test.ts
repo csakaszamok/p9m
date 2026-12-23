@@ -2,7 +2,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { afterEach, describe, it, expect, vi } from 'vitest'
-import { composeStart, composeUp, composeUpService, type ComposeShell } from '../../services/compose'
+import { apiShell, composeStart, composeUp, composeUpService, type ComposeShell } from '../../services/compose'
 import { removeOnce } from '../../services/removing'
 
 const ready = vi.hoisted(() => vi.fn(async (_name: string) => {}))
@@ -107,9 +107,12 @@ describe('composeStart', () => {
     // A new container meets it too: a create, or a wake from deep sleep
     const shell = (file: string, fail: (cmd: string) => Error | null) => {
       const cmds: string[] = []
+      const run = async (cmd: string) => { cmds.push(cmd); const err = fail(cmd); if (err) throw err }
       const sh: ComposeShell = {
-        async run(cmd) { cmds.push(cmd); const err = fail(cmd); if (err) throw err },
-        out: async cmd => cmd.includes(' config ') ? '{"services":{"sandbox":{}}}' : JSON.stringify({ ID: '47044e44afeb', Service: 'sandbox' }),
+        run,
+        out: async () => '{"name":"p9m-a","services":{"sandbox":{}}}',
+        containers: async () => new Map([['sandbox', ['47044e44afeb']]]),
+        start: id => run(`docker start ${id}`),
       }
       return { cmds, up: () => composeUp(file, 'missing', sh) }
     }
@@ -126,6 +129,19 @@ describe('composeStart', () => {
       const other = shell(file, cmd => cmd.startsWith('docker start') ? new Error('no space left on device') : null)
       await expect(other.up()).rejects.toThrow('no space left')
       expect(other.cmds).toEqual(first)
+    })
+
+    it('as Docker\'s API says it, not compose: a create makes them anew too', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const { file } = sandbox()
+      const message = LOST_MOUNT.replace('Error response from daemon: ', '')
+      const start = vi.fn(async () => { throw Object.assign(new Error(`(HTTP code 500) server error - ${message} `), { statusCode: 500, reason: 'server error', json: { message } }) })
+      const listContainers = async () => [{ Id: '47044e44afeb', Labels: { 'com.docker.compose.service': 'sandbox' } }]
+      const cmds: string[] = []
+      const api = apiShell(1000, () => ({ listContainers, getContainer: () => ({ start }) }) as never)
+      await composeUp(file, 'missing', { ...api, run: async cmd => { cmds.push(cmd) }, out: async () => '{"name":"p9m-a","services":{"sandbox":{}}}' })
+      expect(start).toHaveBeenCalledTimes(1)
+      expect(cmds).toEqual([`docker compose -f "${file}" up --no-start --pull missing`, anew(file)])
     })
 
     it('one service made anew after a change: once more, that one alone', async () => {

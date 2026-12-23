@@ -315,6 +315,19 @@ describe('p9m socket: whose container, volume, network', () => {
     expect(f.logs.join()).not.toContain('secret-word')
   })
 
+  it('a CPU weight for the sandbox itself, for none of its other containers, a helper or one of the own stack', async () => {
+    const docker = await fakeDocker()
+    const f = await filter(docker)
+    expect((await call(f.at, 'POST', '/containers/p9m-abc/update', { CpuShares: 4096 })).status).toBe(200)
+    expect(docker.seen.map(s => `${s.method} ${s.url} ${s.body}`)).toEqual([expect.stringMatching(/^POST \/containers\/[0-9a-f]{64}\/update \{"CpuShares":4096\}$/)])
+    docker.seen.length = 0
+    expect((await call(f.at, 'POST', '/containers/p9m-abc/update', { CpuShares: 4096, Memory: 1 })).status).toBe(403)
+    for (const name of ['p9m-abc-frps', 'p9m-abc-socat', 'p9m-abc-egress-old', 'p9m-restic-1', 'p9m-egress-helper', 'p9m-traefik-1', 'nextcloud']) {
+      expect((await call(f.at, 'POST', `/containers/${name}/update`, { CpuShares: 1024 })).status, name).toBe(403)
+    }
+    expect(docker.seen).toEqual([])
+  })
+
   it('a gateway of an earlier release takes the gateway\'s commands, and no other', async () => {
     const docker = await fakeDocker()
     const f = await filter(docker)

@@ -27,6 +27,18 @@ full=$(jq -r .name <<<"$body")
 [ -n "$full" ] && [ "$full" != null ] || fail "create gave no name"
 pass "created $full"
 
+# While it starts it goes before the others (cpu_shares 4096); then it weighs as much as one that was never given any
+shares() { docker inspect -f '{{.HostConfig.CpuShares}}' "$1" 2>/dev/null || echo none; }
+usual_weight() { # usual_weight <container>: waits until its weight is the usual one again
+  local id file weight='' now i
+  id=$(docker inspect -f '{{.Id}}' "$1") file=/sys/fs/cgroup/system.slice/docker-$id.scope/cpu.weight
+  for i in $(seq 1 90); do now=$(shares "$1"); [ "$now" = 4096 ] || break; sleep 1; done
+  [ "$now" = 1024 ] || [ "$now" = 2598 ] || fail "$1 has $now CPU shares"
+  if [ -r "$file" ]; then weight=$(cat "$file"); [ "$weight" = 100 ] || fail "$1 has a CPU weight of $weight with $now shares, not the usual 100"; fi
+  pass "$1 has the usual CPU weight (${now} shares${weight:+, weight $weight})"
+}
+usual_weight "$full"
+
 # Up, and staying up: a sandbox whose mounts point nowhere restarts every few seconds
 sleep 30
 restarts=$(docker inspect -f '{{.RestartCount}}' "$full")
@@ -95,4 +107,15 @@ if [ "$(docker inspect -f '{{.HostConfig.Runtime}}' "$full")" = sysbox-runc ]; t
   api -m 600 -o /dev/null -X DELETE "$API/sandboxes/$early" || fail "deleting $early failed"
   took=$(($(date +%s) - t0))
   [ "$took" -lt 60 ] && pass "a sandbox deleted right after its create is gone in $took s" || fail "a sandbox deleted right after its create took $took s: its stop waited for the kill"
+
+  # p9m-executor killed while a new sandbox has its extra CPU weight: the next one takes it back
+  s='' killed="p9m-ek$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+  trap 'docker compose up -d --wait p9m-executor >/dev/null 2>&1 || true; for s in "$full" "$early" "$killed"; do api -X DELETE "$API/sandboxes/$s" >/dev/null 2>&1 || true; done' EXIT
+  api -m 600 -o /dev/null -d "{\"name\":\"${killed#p9m-}\",\"template\":\"empty\"}" "$API/sandboxes" >/dev/null 2>&1 & creating=$!
+  for _ in $(seq 1 300); do [ "$(shares "$killed")" != 4096 ] || break; sleep 0.1; done
+  docker compose kill p9m-executor >/dev/null 2>&1
+  [ "$(shares "$killed")" = 4096 ] || fail "the executor was not killed in time: $killed has $(shares "$killed") CPU shares"
+  wait "$creating" || true
+  docker compose up -d --wait p9m-executor >/dev/null 2>&1 || fail "p9m-executor did not start again"
+  usual_weight "$killed"
 fi

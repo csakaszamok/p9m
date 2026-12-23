@@ -89,6 +89,7 @@ export async function decide(o: P9mOptions, method: string, url: string, rawBody
   let ownStack = false
   let gateway = false
   let vm = false
+  let sandbox = false
   let network: { name: string; labels: Labels } | null = null
 
   if (route.target === 'container') {
@@ -105,6 +106,7 @@ export async function decide(o: P9mOptions, method: string, url: string, rawBody
     gateway = takesGatewayCommands(found.labels, found.image)
     if (route.body === 'exec' && !ownStack && !gateway && !mayExec(found.labels)) throw new Refused('exec', 'container')
     vm = found.onHost
+    sandbox = mayExec(found.labels)
     // Attach is the container call that turns into a stream
     if (route.upgrade && !mayAttach(found.labels)) throw new Refused('attach', 'container')
     if (route.name === '/containers/{id}/kill' && !mayAttach(found.labels)) throw new Refused('kill', 'container')
@@ -168,7 +170,7 @@ export async function decide(o: P9mOptions, method: string, url: string, rawBody
     if (!mayCreateAs(kept.Labels as Labels, query.getAll('name'))) throw new Refused('name', 'name')
   }
   else if (route.body === 'exec') kept = ownStack ? await checkRegistryExec(given) : gateway ? await checkGatewayExec(given) : vm ? await checkVmExec(given) : await checkExec(given)
-  else if (route.body === 'update') kept = await checkUpdate(given)
+  else if (route.body === 'update') kept = await checkUpdate(given, sandbox)
   else if (route.body === 'volume') kept = await checkVolumeCreate(given, o.host)
   else if (route.body === 'network') kept = await checkNetworkCreate(given, o.host)
   else {
