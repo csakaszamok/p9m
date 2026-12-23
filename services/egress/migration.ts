@@ -270,8 +270,9 @@ function move(name: string, dir: string, plan: Exclude<Plan, { kind: 'none' | 's
     // A new gateway image: only the gateway's container is made anew (its address is fixed in the file, the sandbox's
     // route goes on to it); the sandbox runs on
     const gateway = plan.kind === 'image' ? list?.find(c => c.service === GATEWAY_SERVICE) : undefined
-    if (was !== 'none' && !gateway) {
-      try { assertMadeAgain(name); await assertMountsAllowed(name, fs.readFileSync(composePath, 'utf8')) } catch (e) { throw new EgressError(409, messageOf(e)) }
+    if (was !== 'none') {
+      // Also for the gateway alone: undo takes every container down
+      try { assertMadeAgain(name); if (!gateway) await assertMountsAllowed(name, fs.readFileSync(composePath, 'utf8')) } catch (e) { throw new EgressError(409, messageOf(e)) }
     }
     let noted = false
     try {

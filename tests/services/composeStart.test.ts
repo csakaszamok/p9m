@@ -45,6 +45,16 @@ ${msg}`) })
     })
   }
 
+  it('does not recreate containers that could not be made again: says so instead', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    for (const msg of [SYSBOX, KATA_MONITOR]) {
+      const exec = vi.fn(async () => { throw new Error(msg) })
+      await expect(composeStart('/s/p9m-internal/docker-compose.yml', exec)).rejects.toThrow(/p9m-internal could not be made again.*clone-sandbox\.mjs pack p9m-internal/)
+      expect(exec.mock.calls).toEqual([['docker compose -f "/s/p9m-internal/docker-compose.yml" start']])
+    }
+    warn.mockRestore()
+  })
+
   it('passes on a shim failure that a new container would have too', async () => {
     const msg = 'Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: exec: "/entrypoint.sh": no such file or directory: unknown'
     const exec = vi.fn(async () => { throw new Error(msg) })

@@ -452,6 +452,22 @@ describe('migrateEgress', () => {
     expect(docOf('p9m-a').services.egress.image).toBe(EGRESS_IMAGE)
   })
 
+  // Were its new gateway refused, putting it back would take all its containers down, for good
+  it('a newer gateway image, but its containers could not be made again: nothing is touched', async () => {
+    put('p9m-a', rendered('sysbox', 'p9m-a', NEW))
+    await m.migrateEgress()
+    const older = fileOf(composeOf('p9m-a')).split(EGRESS_IMAGE).join('ghcr.io/csakaszamok/p9m-egress:0.9.0')
+    fs.writeFileSync(composeOf('p9m-a'), older)
+    states.set('p9m-a', state('running'))
+    steps.length = 0
+    const before = process.env.UI_HOST
+    vi.stubEnv('UI_HOST', 'a-x.lvh.me')
+    try { expect(await m.migrateEgress()).toEqual([]) } finally { vi.stubEnv('UI_HOST', before) }
+    expect(steps).toEqual([])
+    expect(fileOf(composeOf('p9m-a'))).toBe(older)
+    expect(err).toHaveBeenCalledWith(expect.stringMatching(/could not be made again/))
+  })
+
   describe('the gateway on the image of 0.23.0/0.23.1 (p9m-egress:1.0.0)', () => {
     const PREVIOUS = 'ghcr.io/csakaszamok/p9m-egress:1.0.0'
     /** A sandbox behind its gateway as 0.23.1 made it: the same file, its gateway on PREVIOUS */
