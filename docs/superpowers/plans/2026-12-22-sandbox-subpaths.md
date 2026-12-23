@@ -19,7 +19,7 @@
 | B9 and B8 after B5 | the filter's overlay rules and the two new helpers against the migration of the files |
 | B2-B7 and A1-A7 | A works in `services/executor/inner/`, `services/login/` and the web's modules |
 
-Not at the same time, whoever does them: B5 and A8 (`sandboxOps.ts`, `webUser.ts`); B2 or B3 and A9 (`docker-compose.yml`, `STACK_NAMES`); B8, B10 and B11 (`background.ts`, `systemBase.ts`); B12 and A11 (`sysbox.yml`, `e2e-pick.mjs`); B13 and A12 (docs, `rollback.sh`). B1 comes first and stops everything behind it that it does not pass.
+Not at the same time, whoever does them: B5 and A8 (`sandboxOps.ts`, `webUser.ts`); B2 or B3 and A9 (`docker-compose.yml`, `STACK_NAMES`); B8, B8a, B10 and B11 (`background.ts`, `systemBase.ts`); B12 and A11 (`sysbox.yml`, `e2e-pick.mjs`); B13 and A12 (docs, `rollback.sh`). B8a comes after B8, and before B12 runs. B1 is done.
 
 ## Global Constraints
 
@@ -46,7 +46,7 @@ Not at the same time, whoever does them: B5 and A8 (`sandboxOps.ts`, `webUser.ts
 
 ## Review Focus
 
-1. **`ssh-host-keys` swapped for a link to a folder outside after the container was made**, then a start, a restart, Docker's own restart, a wake by Sablier. The marker outside must never show, and the sandbox starts again once the folder is back. Test in Task 12.
+1. **`ssh-host-keys` swapped for a link to a folder outside after the container was made**, then a start, a restart, Docker's own restart, a wake by Sablier. The marker outside must never show, and p9m's own Start works once the folder is back (Sablier alone does not start it again). Tests in Tasks 8a and 12.
 2. **The migration stopped between the new file and the new containers.** The next start must see that the containers are old and finish, not take the new file as proof. Test in Task 8.
 3. **A wake from deep sleep during the upgrade, of a sandbox not moved yet.** Its old file has binds the filter now refuses; the wake must move it first, not fail. Test in Task 8.
 4. **An image whose `/usr` is a link to `/`.** Its base must not become the host's root as the overlay's lower folder. Test in Task 9.
@@ -64,24 +64,29 @@ Not at the same time, whoever does them: B5 and A8 (`sandboxOps.ts`, `webUser.ts
 
 ---
 
-### Task 1: The gate: what the trial has not shown
+### Task 1: The gate: what the trial showed (done 2026-12-23)
 
-**Files:** none in the product. On the branch `measure/subpath`: `tests/measure-subpath.sh` and its workflow. The controller runs it.
+`tests/measure-subpath.sh` on the branch `measure/subpath`, never merged; the last run on Docker 28.0.4, Compose 2.38.2.
 
-| Question | Where | If it fails |
+| Question | Result | What it means here |
 |---|---|---|
-| parts 1, 3, 4, 8 on qemu | runner with KVM | B5 and B8 for qemu wait; ask the owner |
-| part 6 on real Sysbox (upper folder in a plain volume, owner = the range's first id) | sysbox runner | B9-B11 wait; `sysbox-vm` needs another way |
-| a base in a volume of its own as `lowerdir`, two sandboxes on it | sysbox runner | as above |
-| copy of an upper folder with owners, whiteouts, `trusted.overlay.*` into a plain volume, and back | sysbox runner | B11 waits |
-| Docker Desktop for Windows: a volume whose `device` is a Windows folder | **passed 2026-12-22** on Docker Desktop 4.103 (Engine 29.10, Compose 5.8) with throwaway files: `/run/desktop/mnt/host/c/…`, `/c/…` and `C:/…` all work as `device`; a folder, a single file and a writable folder as subpaths; a file rewritten in place is seen; a folder swapped for a link out makes the restart fail. The qemu runtime itself there: not tried | — |
-| a host reboot: do containers with subpaths come back, after the volume's disk is there | a VM | the filter starts them again; new task |
-| Sablier itself starts a sandbox whose folder was swapped, and one put back | runner | Review Focus 1 is not met: stop |
-| restic with `volume-subpath`, `volume-nocopy`, read-only | runner | B7 needs another way |
+| qemu, all parts | passed; its Docker answers after 5 s, `authorized_keys` rewritten in place is seen | B5 and B8 hold for qemu |
+| Upper folder in a plain volume on real Sysbox, owner = the range's first id | passed. Owned by the host's root it fails, as expected | B9, B10 |
+| A base in a volume of its own | passed: two real `sysbox-vm` machines boot on one, sshd runs, the base stays unchanged; made in 2.7 s, 136 MiB | B9, B10 |
+| Does Docker know that an overlay uses these volumes? | **No.** `docker volume rm` took an upper volume away under a running container. A container that names the volumes too, even one never started, keeps them | the holder: B9, B10 |
+| Copy of an upper folder into a volume and back | works. The row says FAIL because a deleted file's marker (device 0:0) has link count 1 instead of 2: overlayfs links such markers to one in its `work` folder, which is not copied. Harmless. The row prints only the first difference; a container on the copy sees the same names, modes, owners and contents, and the way back is identical | B11 compares every entry itself, without that count |
+| Sablier starts a sandbox with a swapped folder | the outside does not show | Review Focus 1 |
+| The folder put back: Sablier asked again | **FAIL:** not started in 100 s. The trial asked all the time, as a waiting page does, so the one-minute session never ran out; whether a quiet minute helps is not known | p9m starts it: B8a |
+| restic with subpaths | passed: read-only backup, restore, owners, markers; a swapped folder stops it | B7 |
+| All of Docker restarted, the disk there first | everything comes back by itself | - |
+| The disk with the files comes after Docker | **nothing comes back by itself**, a container with a bind neither; a start by hand works; none ran on the empty folder | B8a |
+| A disk below a host root | seen with `o=rbind`, missing with `o=bind` | B3 |
+| Docker Desktop for Windows (4.103, Engine 29.10, Compose 5.8), throwaway files | passed: `/run/desktop/mnt/host/c/…`, `/c/…` and `C:/…` all work as `device`; folder, file, writable folder; a swapped folder makes the restart fail | B3 |
+| Time of a create and start with 6 mounts, bind against subpath | sysbox 188 and 209 ms, qemu's container 65 and 66 ms | within the limit |
 
-Docker Desktop takes a Windows path as a volume's `device` too (see the table).
+**Not shown:** the qemu runtime itself on Docker Desktop; a real reboot; SELinux; base volumes, restic and Sablier on Docker 26 (only 28.0.4). B12 runs its script once on 26.0 for the last.
 
-- [ ] **Step 1:** Add the missing parts to the trial script. **Step 2:** The controller runs them. **Step 3:** Write each result into this table. Every row passes, or the owner decided: only then the tasks named in it begin.
+**May begin now: B2 and B3, at the same time.** Then B4; after it B5, B6, B7; after B5 B8 and B9. No task waits for the trial any more. B3 and everything after it need `feat/filter-rules` merged in first.
 
 ---
 
@@ -122,13 +127,15 @@ export interface OwnVolume { name: string; options: { type: 'none'; o: 'bind' | 
 export function ownVolumesOf(o: { stack: string; sandboxes: string; roots: string[] }): OwnVolume[]
 /** Makes what is missing, makes anew what points elsewhere and is unused; a problem is an answer per volume */
 export function ensureOwnVolumes(want: OwnVolume[], call: DockerCall): Promise<Map<string, string | null>>
-/** A host path as Docker's daemon sees it: Docker Desktop's drives below /run/desktop/mnt/host */
-export function devicePath(host: string, desktop: boolean): string
+/** One folder under two names: on Docker Desktop C:/x, /c/x and /run/desktop/mnt/host/c/x are the same */
+export function sameDevice(a: string, b: string, desktop: boolean): boolean
 ```
 
 Decisions:
 - At the filter's start, before it listens, and again when a create names one of them and the last look is older than 30 s. The name functions live in a file without imports, because the executor uses them for the compose files.
-- An existing volume is compared by driver and all three options. **Other options and no container uses it** (`GET /containers/json?all=1&filters={"volume":[…]}`): removed and made anew. **In use:** left alone, and every create that names it is refused with the rule `volume points elsewhere`, naming both folders. Task 8 handles the moved install folder.
+- **`rbind` for the host roots, `bind` for `opt/sandboxes`.** With `bind`, a disk mounted below a host root is missing and the sandbox does not start; today's binds show it.
+- `device` is the path as p9m knows it: Docker Desktop takes all three forms.
+- An existing volume is compared by driver and all three options, `device` with `sameDevice`. **Other options and no container uses it** (`GET /containers/json?all=1&filters={"volume":[…]}`): removed and made anew. **In use:** left alone, and every create that names it is refused with the rule `volume points elsewhere`, naming both folders. Task 8 handles the moved install folder.
 - A root's volume that is no longer in `HOST_MOUNT_ROOTS` and unused is removed; removing one never deletes files, since the device is a bind.
 - The filter cannot tell the host's `opt/sandboxes` (no `HOST_SANDBOXES_DIR`, no such mount): it does not make the volume, and says so, as `hostSandboxesDir` does today.
 - `nosuid,nodev` are not set, as with today's binds.
@@ -141,7 +148,8 @@ it('makes the sandboxes volume and one per root before it listens')
 it('leaves one alone that is right; makes one anew that points elsewhere and is unused')
 it('one that points elsewhere and is used, also by a stopped container, stays, and its creates are refused by name')
 it('the executor may neither make nor remove one, with a sandbox\'s labels either')
-it('C:/p9m/opt/sandboxes on Docker Desktop is /run/desktop/mnt/host/c/p9m/opt/sandboxes')
+it('on Docker Desktop C:/p9m/opt/sandboxes and /run/desktop/mnt/host/c/p9m/opt/sandboxes are one folder; on Linux they are not')
+it('a host root\'s volume is made with rbind; one there with bind is made anew when unused')
 it('two roots that differ in a trailing slash are one')
 ```
 
@@ -307,6 +315,49 @@ it('a moved install folder: all down, the volume is made anew, those that ran ru
 
 ---
 
+### Task 8a: Sandboxes that Docker refused to start
+
+Docker tries each container once when it starts. A mount that cannot be found then leaves the container `exited` with the reason in `State.Error`, and nobody tries again: not Docker, and not Sablier while visitors wait.
+
+**Files:**
+- Create: `services/executor/refusedStarts.ts`
+- Modify: `services/executor/background.ts`, `services/executor/systemBase.ts` (`cleanUnusedBases`), `services/executor/sandboxOps.ts` (the error's text), `services/docker.ts` (`State.Error` of all containers of a project, not only `sandbox`)
+- Test: `tests/services/executor/refusedStarts.test.ts`
+
+**Interfaces:**
+
+```ts
+/** Docker's text for a mount it could not find or that leads out of its volume, else null */
+export function mountRefusal(error: string): { kind: 'missing' | 'outside'; path: string } | null
+/** Docker has containers of sandboxes whose folders are not there: the disk is probably not mounted */
+export function foldersMissing(projects: string[], folders: string[]): boolean
+export function startRefused(): Promise<string[]>
+```
+
+Decisions:
+- **Both: p9m starts them, and the docs give the order.** Today's binds do not come back either, but p9m can tell who should run: a container that Sablier, p9m or a user stopped has no `State.Error`; one that Docker refused has.
+- **Once, at the executor's start, after the migrations**, through `startContainers`, one at a time; not a loop. If the disk came late, the executor's own mount of `opt/sandboxes` shows the empty folder below the disk until it is restarted too. So the admin restarts p9m once the disk is there (`docker compose restart p9m-executor`), and that brings the sandboxes back.
+- Left alone: held and locked ones, sleeping and deep-sleeping ones, one whose error is another, and `outside` while the link is still there. Each start that fails is logged and not tried again before the next start of p9m.
+- **An empty folder is never taken for "no sandboxes".** When every sandbox that Docker has containers of lacks its folder, the executor logs "opt/sandboxes is empty, but Docker has sandboxes: is its disk mounted?", and runs no migration, no clean-up of bases and no removal in that run. The upgrade notes say the same for `docker compose up` with a disk that is not there.
+- The console's Start does the same for one sandbox at any time. The waiting page of a refused one shows "could not be started" with the owner's way to Start, not an endless wait; the web knows it by `start_error`.
+- **For the docs (Task 13):** a disk that holds p9m's folder is mounted before Docker: a drop-in for `docker.service` with `RequiresMountsFor=<install folder>`.
+
+- [ ] **Step 1: Write the failing tests**
+
+```ts
+it.each(DOCKER_TEXTS)('tells a missing path from a link outside, and both from another error: %s')
+it('starts the refused ones at its start; not one that sleeps, is held, is locked or was stopped by hand')
+it('a gateway or frps that was refused counts, not only the sandbox container')
+it('one that fails again is logged; the next is started')
+it('Docker has sandboxes and the folder is empty: no migration, no base removed, a line in the log')
+it('no sandbox anywhere is not that case')
+```
+
+- [ ] **Step 2:** Run. Expected: FAIL. **Step 3:** Implement. **Step 4:** Run. Expected: PASS.
+- [ ] **Step 5:** Commit: `Sandboxes that Docker refused to start are started once their files are there`
+
+---
+
 ### Task 9: The filter's side of `sysbox-vm`'s volumes
 
 **Files:**
@@ -331,16 +382,18 @@ it('a moved install folder: all down, the volume is made anew, those that ran ru
 | `system-folders` | `<project>_system` at `/s` | makes the folders and their owners |
 | `system-base` | none | the image's own `tar` writes its folders to the output, owners shifted (today's `EXTRACT_SCRIPT` without its second half) |
 | `base-unpack` | the base's volume at `/b` | unpacks that stream on `debian:13-slim`, as the copy script's helper does, then checks |
+| `holder` | `<project>_system` at `/system` and the sandbox's base at `/base`, both read-only | nothing: it is made and never started |
 | `system-move` | the sandbox's `system/` as a subpath, and `<project>_system`; one of them read-only | Task 11, and the way back |
 
 Decisions:
 - **Why the base is made by two containers.** `system-base` runs the programs of the sandbox image as root. Today it gets a folder of p9m's to write into, and the filter looks for links there afterwards. Nobody can look into a volume from outside. So the image's programs only write a stream, and p9m's own helper unpacks it and checks that each of the folders is a real directory of the volume, not a link; else the volume is removed and the create fails (Review Focus 4).
 - `base-unpack` writes `complete` as its last step. A base volume without it is removed and made again; the executor notes complete ones in `data/executor/bases.json`.
-- **None of the three plain volumes may be mounted by a sandbox's container**, nor by any helper but these four, `restic` (`<dir>/upper` as a subpath, Task 10) and `disk-usage` (read-only). A writable mount of a base volume is refused as soon as one overlay volume names it.
+- **None of the three plain volumes may be mounted by a sandbox's container**, nor by any helper but these five, `restic` (`<dir>/upper` as a subpath, Task 10) and `disk-usage` (read-only). A writable mount of a base volume is refused as soon as one overlay volume names it.
+- **The holder.** Docker does not see that an overlay's options use a volume: `docker volume rm` and `docker volume prune -a` would remove a running machine's changes. A container that names the volume stops both. It is one per `sysbox-vm` sandbox, `<name>-holder`, on p9m's own image with `true` as its command, no network, no capability, labels `p9m.helper=holder` and `p9m.holds=<project>`, but **no compose project label**: so it stays when deep sleep takes the containers down. The filter takes exactly this body, and no exec, attach or network for it. It is not the sandbox's own container because no container that runs may see these folders.
 - `Subpath` on `<project>_system` is taken only as `<dir>/upper` with a dir of `SYSTEM_DIR`.
 - The old options below `opt/sandboxes` are refused from Task 11 on.
 
-- [ ] **Step 1: Write the failing tests:** the options with the right mountpoints pass; another project's system volume, a base that is not one, a base with options, a dir that differs between the three, a fourth option, `/` are refused; a sandbox container that mounts `_system` or a base is refused; a stream whose `usr` is a link to `/`, one with `../x`, one cut in the middle leave no base; the commands match word by word.
+- [ ] **Step 1: Write the failing tests:** the options with the right mountpoints pass; another project's system volume, a base that is not one, a base with options, a dir that differs between the three, a fourth option, `/` are refused; a sandbox container that mounts `_system` or a base is refused; a holder with a writable mount, another project's volume, a network, another command or a compose project label is refused; a stream whose `usr` is a link to `/`, one with `../x`, one cut in the middle leave no base; the commands match word by word.
 - [ ] **Step 2:** Run. Expected: FAIL. **Step 3:** Implement. **Step 4:** Run. Expected: PASS.
 - [ ] **Step 5:** Commit: `docker-filter: the overlay's folders are in volumes of their own`
 
@@ -356,19 +409,22 @@ Who reads the folders, and how that changes:
 
 | Use | Before | After |
 |---|---|---|
-| create | the executor makes the folders | volume `<project>_system`, then `system-folders`, then the overlay volumes |
+| create | the executor makes the folders | volume `<project>_system`, then the holder, then `system-folders`, then the overlay volumes |
 | disk use | binds of each `upper` | `<project>_system` read-only, one size per folder; the overlay volumes are not counted, nor the base |
 | backup | bind of each `upper` at `/data/system_<dir>` | the same place, from the subpath `<dir>/upper` |
 | restore | empties and fills the `upper` | the same through the subpath, while the containers are down |
 | archive, copy | through the overlay volumes | the same; `<project>_system` is left out of the list, else everything would be packed twice |
-| delete | with the sandbox's folder | `compose down -v` plus `<project>_system` by name |
+| delete | with the sandbox's folder | the holder first, since it keeps the volume; then `compose down -v` and `<project>_system` by name |
 | unused bases | folders older than an hour | volumes older than an hour that no compose file and no pin names |
 
 - The pin file `system-base` keeps its text and place, so backups of 0.25.0 restore: the paths inside a backup do not change.
 - `<project>_system` is in the sandbox's compose file as a volume without a service that mounts it; the executor makes it before the overlays, with compose's labels.
 - The `work` folder is never backed up.
+- **`ensureHolder(name: string): Promise<void>`** in `systemBase.ts` makes a missing holder, or makes it anew when it names another base (`repinBase`). It runs at a create, before every start, and for all `sysbox-vm` sandboxes, deep-sleeping ones too, at the executor's start: `docker container prune` removes a container that never ran. Between such a prune and the next of these moments the volumes are open again; `docs/sysbox-vm-system-folders.md` says never to run `docker volume prune -a` on a server with sandboxes. A deep-sleeping sandbox's other volumes have no container today either.
+- `-holder` joins the endings no sandbox name may have (`COMPANION` in `checks.ts`). Lists, stats, quota and the count of containers leave holders out.
+- `cleanUnusedBases` does not ask Docker who uses a base: files and pins say it, as today. A holder left behind by a delete that failed is removed there first.
 
-- [ ] **Step 1: Write the failing tests:** the order of a create; two creates of one image make one base; a half-made base is made again; each row of the table by its Docker arguments; a backup from 0.25.0 restored in place and as new; the archive holds each folder once.
+- [ ] **Step 1: Write the failing tests:** the order of a create; two creates of one image make one base; a half-made base is made again; each row of the table by its Docker arguments; a backup from 0.25.0 restored in place and as new; the archive holds each folder once; the holder is there after a create, a deep sleep, a restore and a prune with a restart of p9m, names the pinned base, and is gone after a delete.
 - [ ] **Step 2:** Run. Expected: FAIL. **Step 3:** Implement. **Step 4:** Run. Expected: PASS.
 - [ ] **Step 5:** Commit: `sysbox-vm keeps its system folders where the executor cannot write`
 
@@ -384,7 +440,7 @@ Decisions, for one sandbox, inside `moveSandbox` and before the new file is writ
 1. Its base as a volume, made from the image reference in its pin. If the image cannot be had, the sandbox stays as it is, running, with a clear line in the log.
 2. The free space is checked: twice the size of `system/`. Too little: the same.
 3. Stop it, and `compose down` without volumes; remove its overlay volumes (options only; the files stay).
-4. `<project>_system` made; `system-move` copies `system/<dir>/upper` with numbers of owners, whiteouts, hard links and all extended attributes, then compares the number of entries and bytes, and writes `complete`.
+4. `<project>_system` and the holder made; `system-move` copies `system/<dir>/upper` with numbers of owners, whiteouts, hard links and all extended attributes, then compares every entry (type, mode, owner, device, content, extended attributes; not times, and not the link count of a device 0:0, which is 2 before and 1 after), and writes `complete`.
 5. New overlay volumes, new file, up.
 
 - `system-move` needs `SYS_ADMIN` for `trusted.overlay.*`, with the seccomp profile the copy and restic helpers have.
@@ -394,7 +450,7 @@ Decisions, for one sandbox, inside `moveSandbox` and before the new file is writ
 - Sandboxes from before the overlays (whole named volumes) take only Task 8's step.
 - `.Bases` is deleted when no file names it any more.
 
-- [ ] **Step 1: Write the failing tests:** the order of the calls; stopped after each of the five steps, the next start ends in the same state and it runs if it ran; a full disk leaves it running on the old file; a wrong count is no success; an unknown base image leaves it running.
+- [ ] **Step 1: Write the failing tests:** the order of the calls; stopped after each of the five steps, the next start ends in the same state and it runs if it ran; a full disk leaves it running on the old file; a changed owner, a lost attribute or a missing marker is no success, a marker's link count is no difference; an unknown base image leaves it running.
 - [ ] **Step 2:** Run. Expected: FAIL. **Step 3:** Implement. **Step 4:** The whole suite and the type check. Expected: PASS.
 - [ ] **Step 5:** Commit: `Existing sysbox-vm sandboxes move to the new volumes`
 
@@ -407,12 +463,17 @@ Decisions, for one sandbox, inside `moveSandbox` and before the new file is writ
 - Modify: `.github/workflows/{sysbox,kata,qemu}.yml`, `tests/e2e-pick.mjs`, `tests/e2eWorkflows.test.ts`, `tests/docker-filter.sh`
 
 **`tests/executor-host.sh`**, on sysbox, sysbox-vm, kata and qemu, only with sandboxes and a marker folder it makes itself. It acts as a broken executor: it writes in `opt/sandboxes` and calls the filter's socket.
-- `ssh-host-keys`, `inner` and `instance-name`, each swapped for a link to the marker outside: start, restart, Docker's restart, a wake by Sablier. The marker is never in the sandbox; put back, it starts.
+- `ssh-host-keys`, `inner` and `instance-name`, each swapped for a link to the marker outside: start, restart, Docker's restart, a wake by Sablier. The marker is never in the sandbox. Put back after the refused wake: p9m's own Start brings it up, and so does a restart of `p9m-executor`; that Sablier does is not asked.
+- A disk (a bind mount the test makes) below a host root is seen in the sandbox.
+- On `sysbox-vm`: `docker volume rm` of the running sandbox's `_system` and of its base is refused; the same while it is in deep sleep. After `docker container prune -f` and a restart of `p9m-executor` again. The test never runs `volume prune -a`.
+- The files of `opt/sandboxes` away while Docker restarts, then back, then `p9m-executor` restarted: those that ran run, the sleeping ones sleep.
 - The same for `envoy.yaml`, a restic run's `/data/_config`, a folder below a host root, and on `sysbox-vm` the old `system/` folder and a base.
 - Asked of the filter directly and refused: a plain bind, a volume with `type=none`, making or removing `<stack>_sandboxes`, `compose down` of another project's volume, p9m's host name or `p9m-registry-cache` as an alias.
 - Control: on 0.25.0 the marker does show. Without that the test proves nothing.
 
 **`tests/subpath-upgrade.sh`:** 0.25.0 with a running, a stopped, a deep-sleeping, a host-mounted and a `sysbox-vm` sandbox with a file in `/etc`, a deleted file and an installed package; upgrade; the executor killed (`docker kill`) between two sandboxes and once inside one; start again. Each is as it was, its data and address the same, none has a bind. Then the way back (Task 13), and forward again.
+
+The controller runs `executor-host.sh` once more on Docker 26.0 (sysbox and sysbox-vm).
 
 **Unchanged and green:** `docker-filter.sh`, `new-sandbox.sh`, `backup.sh`, `archive.sh`, `clone-sandbox.sh`, `deep-sleep.sh`, `sablier-wake.sh`, `vm-runtime.sh`, `egress.sh`, `image-migration.sh`, `isolation.sh`, `export-restore.sh`, `quota.sh`, `rollback.sh`.
 
@@ -442,6 +503,8 @@ Decisions:
 - `sysbox-vm`: each is stopped, `system-move` copies its folders back, the old overlay volumes are made by 0.25.0 at the next start. It stays down until 0.25.0 runs. 0.25.0 makes the base again from the pin.
 - It can be run twice, and goes on where it stopped. It prints what is left to do by hand.
 - Forward again is the same migration as the first time.
+
+`docs/upgrading.md` and `docs/configuration.md` also say: the mount of p9m's disk comes before Docker (Task 8a); a sandbox refused for a replaced folder is started with Start once it is right; a disk below a host root (Task 3); no `docker volume prune -a`. The way back removes the holders.
 
 `docs/security.md` may say after this: a broken executor cannot reach the host through mounts. It must say what stays: Docker's own faults and the kernel's; it can still do everything to the sandboxes; host roots are as open as the admin made them. Not a word of "not root" for a server where a sandbox could not be moved: the start says which.
 
@@ -485,15 +548,17 @@ About 40 sandboxes with four containers each. The times are **estimates until Ta
 | 1c: existing sandboxes | 11 |
 | `tests/executor-host.sh` on every runtime | 12 |
 | Create and wake before and after | 13 |
-| Trial's open points (qemu, sysbox part 6, reboot, Docker Desktop, Sablier, restic) | 1 |
+| Trial's open points (qemu, sysbox part 6, Docker Desktop, Sablier, restic) | 1 |
+| A start that Docker refused; a disk that comes late | 8a |
 
 ## Where the code differs from the design
 
 1. **The gateway's `envoy.yaml` is a bind of the sandbox's folder too.** The design's and the trial's tables leave it out. Its filter rule asks for exactly that bind, so the rule changes with it (Tasks 4, 5).
-2. The design lists Docker Desktop for the trial; it was not tried. A volume's `device` is not translated there as a bind's source is. It is a gate now (Task 1).
+2. The design has nobody who starts a sandbox again after a refused start. Sablier does not while visitors ask, and Docker tries once (Task 8a).
 3. "The web is not touched": the web reads the host's path of `opt/sandboxes` from a sandbox's bind for its check of host mounts. There is no such bind any more; that check stays with the executor and the filter (Task 6).
 4. "Migration, then plain binds are refused" cannot be two moments: the filter starts before the migration runs. So the migration is the first of all, and every start moves its sandbox first (Task 8).
 5. A base in a volume can be a link that the image itself made, and no one can see that from outside. So the image's programs no longer write into it (Task 9).
 6. The migration of a moved install folder rewrote paths. The path is now in one volume, which Docker does not change while a container uses it: all sandboxes go down for that move (Task 8).
 7. A volume is mounted once for all its users: a disk mounted below a host root later is not seen until they stopped. Binds did not have that (Task 3, docs).
 8. Compose 2.24 refuses a subpath, 2.25 ignores it and mounts everything: so the check is by version (Task 2).
+9. Volumes under Docker's own folder were meant to be safe from the executor; they are not safe from Docker's own clean-up, which does not see an overlay's use of them. A container that never runs names them (Tasks 9, 10).
