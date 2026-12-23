@@ -56,6 +56,15 @@ const recordIn = (executor: string) => path.join(executor, 'version.json')
  */
 const markIn = (executor: string) => path.join(executor, 'new-install')
 
+/**
+ * Beside the mark the folders are 0.26's own, and so was the mode. 0.24, taken after it, closes the folder (0700) and
+ * leaves the group; 0.25 opens it at every start. 0.23 and older never touch it, and a disk without modes and owners
+ * shows the same for all: those cannot be told from 0.25, and go on.
+ */
+function from24(executor: string): boolean {
+  try { const s = fs.statSync(executor); return (s.mode & 0o777) === 0o700 && s.gid === WEB_GID } catch { return false }
+}
+
 /** Why this version does not start on the data here (null: it does), and whether nothing ran here yet. Changes nothing */
 export function judgeData(o: { data?: string; executor?: string; version?: string | null; warn?: (s: string) => void } = {}): { refusal: string | null; fresh: boolean } {
   const executor = o.executor ?? executorDataDir()
@@ -66,6 +75,7 @@ export function judgeData(o: { data?: string; executor?: string; version?: strin
   const goesOn = { refusal: null, fresh: false }
   // Every web before 0.26 made these two in data/ at its first start
   const webRan = ['registry-auth.crt', 'registry-notify.secret'].some(f => there(path.join(data, f)))
+  const marked = there(markIn(executor))
   let from: string
   if (there(recordIn(executor))) {
     let recorded: unknown
@@ -76,14 +86,15 @@ export function judgeData(o: { data?: string; executor?: string; version?: strin
       return goesOn
     }
     from = recorded as string
-  } else if (there(markIn(executor)) && !webRan) return { refusal: null, fresh: true }
-  else if (from25(executor)) from = UNRECORDED
+  } else if (marked && !webRan) return { refusal: null, fresh: true }
+  else if (marked ? !from24(executor) : from25(executor)) from = UNRECORDED
   else {
     // The executor's log is there since 0.24
     const since24 = there(path.join(executor, 'audit'))
     if (!since24 && !webRan) return { refusal: null, fresh: true }
     const way = since24 ? `Install ${newest(UNRECORDED)} first` : `Go through each minor version, up to ${newest(UNRECORDED)}`
-    return { refusal: `data/ is from a Purgatorium before ${UNRECORDED}.0, and ${RULE}. ${way}, let it start, then come back to this one. If ${UNRECORDED} did run here, a folder it made is missing (data/executor/copies or exports): mkdir -p data/executor/copies data/executor/exports, then docker compose up -d. ${BACK}`, fresh: false }
+    const after = marked ? `If ${UNRECORDED} did run here after all: rm data/executor/new-install` : `If ${UNRECORDED} did run here, a folder it made is missing (data/executor/copies or exports): mkdir -p data/executor/copies data/executor/exports`
+    return { refusal: `data/ is from a Purgatorium before ${UNRECORDED}.0, and ${RULE}. ${way}, let it start, then come back to this one. ${after}, then docker compose up -d. ${BACK}`, fresh: false }
   }
   if (!minorOf(now)) {
     warn(`WARNING: this Purgatorium does not know its own version (${now}), so it is not checked whether it may follow ${from}`)

@@ -142,6 +142,12 @@ boxes=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/opt/san
   && pass "docker-filter made ${project}_sandboxes, a bind of $boxes" || fail "${project}_sandboxes: $(docker volume inspect "${project}_sandboxes" 2>&1)"
 out=$(as_p9m GET "/volumes/${project}_sandboxes")
 [ "$(status_of "$out")" = 200 ] && pass "Purgatorium: reads that volume, as compose does with an external one" || fail "the executor cannot read ${project}_sandboxes: ${out:0:300}"
+# Gone (docker volume prune -a): compose looks it up before any create, and must find it. A container that has it keeps it
+if docker volume rm "${project}_sandboxes" >/dev/null 2>&1; then
+  out=$(as_p9m GET "/volumes/${project}_sandboxes")
+  [ "$(status_of "$out")" = 200 ] && [ "$(docker volume inspect --format '{{.Options.device}}' "${project}_sandboxes")" = "$boxes" ] \
+    && pass "that volume, removed, is made again when it is looked up" || fail "${project}_sandboxes was removed and is not made again: ${out:0:300}"
+else info "${project}_sandboxes is in use: not removed to see it made again"; fi
 p9m_refused "removing the volume of the sandboxes' files" DELETE "/volumes/${project}_sandboxes"
 p9m_refused "making a volume of that name" POST /volumes/create "{\"Name\":\"${project}_sandboxes\",\"Labels\":{\"com.docker.compose.project\":\"$project\"}}"
 p9m_refused "a helper with every sandbox's files" POST /containers/create "$(helper "{\"Mounts\":[{\"Type\":\"volume\",\"Source\":\"${project}_sandboxes\",\"Target\":\"/x\"}]}")"
@@ -542,7 +548,7 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
   }
   disks_after rbind
   # Without rslave the host does lose them: were it not so here, the two checks below would pass whatever Docker does
-  [ "$disks" = 'seen - -' ] || fail "a volume with plain rbind: '$disks', wanted 'seen - -': this host does not show the fault, so the checks for it prove nothing"
+  [ "$disks" = 'seen - -' ] || fail "a volume with plain rbind: '$disks', wanted 'seen - -': the checks below would prove nothing. Likely a dockerd in a mount namespace of its own (systemd's PrivateMounts or MountFlags, a rootless Docker): its unmounts do not reach the host"
   for o in rbind,rslave bind,slave; do
     disks_after "$o"
     [ "$disks" = 'seen early late' ] || fail "a volume with o=$o: '$disks', wanted 'seen early late' (- is a disk the host itself lost)"

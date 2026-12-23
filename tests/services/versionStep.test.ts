@@ -82,6 +82,20 @@ describe('the data here, at a start', () => {
       await oneShot('0.26.0'); await executor()
       expect(files()).toEqual(FOLDERS)
     })
+    // The folders are 0.26's own there, no proof of 0.25; 0.24 closes the executor's folder again (root, as in the one-shot)
+    it.runIf(process.getuid?.() === 0)('refused for its Docker, then 0.24 taken instead: that is 0.24, whose next is 0.25', async () => {
+      await oneShot('0.26.0')
+      ranHere()
+      const dir = path.join(data, 'executor')
+      fs.chmodSync(dir, 0o700)
+      expect(judge('0.26.0').refusal).toMatch(/before 0\.25\.0.*newest 0\.25 .*rm data\/executor\/new-install/)
+      expect(judge('0.26.0').refusal).not.toMatch(/mkdir/)
+      // A disk without modes and owners shows the same for everything: it cannot be told, so it goes on
+      for (const [mode, gid] of [[0o777, 0], [0o755, 0], [0o700, 0]]) {
+        fs.chmodSync(dir, mode); fs.chownSync(dir, 0, gid)
+        expect(judge('0.26.0'), mode.toString(8)).toEqual({ refusal: null, fresh: false })
+      }
+    })
     it('the mark beside a record says nothing, and goes', async () => {
       await oneShot('0.26.0'); fs.writeFileSync(record(), '{"version":"0.27.1"}')
       await executor()

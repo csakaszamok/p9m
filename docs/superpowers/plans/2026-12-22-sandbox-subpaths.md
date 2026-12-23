@@ -170,7 +170,7 @@ it('two roots that differ in a trailing slash are one')
 ```ts
 export type MountPlace = { service: 'sandbox' | 'frps' | 'dns' | 'egress'; subpath: string; mode: 'ro' | 'rw' }
 export const SANDBOX_SUBPATHS: readonly MountPlace[]
-/** The rule a mount breaks, or null. own: "<owner>/<name>", from the project's folder, never from the request */
+/** The rule a mount breaks, or null. own: "<owner>/<name>", from the project's label, never from the mount itself: a create that names another owner stays inside opt/sandboxes */
 export function subpathProblem(m: MountBody, o: { own: string; service: string; volume: string }): string | null
 ```
 

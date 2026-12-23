@@ -124,12 +124,19 @@ export async function decide(o: P9mOptions, method: string, url: string, rawBody
     else if (found.onHost && process.entrypoint !== VM_EXEC) throw new Refused(VM_EXEC_RULE, 'exec')
     path = `/exec/${answer.body.ID}${route.rest}`
   } else if (route.target === 'volume') {
-    const answer = await dockerGet(o.upstream, `/volumes/${route.id!}`)
+    const filters = !route.removes && isOwnVolume(route.id!, await o.host.ownProject())
+    let answer = await dockerGet(o.upstream, `/volumes/${route.id!}`)
+    // The filter's own, gone (docker volume prune -a): compose stops at the 404, so the create that would make it anew
+    // never comes
+    if (answer.status === 404 && filters && method === 'GET') {
+      const problem = await o.host.ownVolumeProblem(route.id!)
+      if (problem) o.log(`WARNING: ${problem}`)
+      else answer = await dockerGet(o.upstream, `/volumes/${route.id!}`)
+    }
     if (answer.status === 404) return { answer }
     if (answer.status !== 200 || !isObj(answer.body)) throw new Error('unexpected answer from docker')
     // The filter's own are read (compose looks an external volume up), never removed
-    const own = !route.removes && isOwnVolume(route.id!, await o.host.ownProject())
-    if (!own && !await volumeIsOurs(route.id!, labelsOf(answer.body.Labels), o.host)) throw new Refused('whose', 'volume')
+    if (!filters && !await volumeIsOurs(route.id!, labelsOf(answer.body.Labels), o.host)) throw new Refused('whose', 'volume')
     // The backups' cache is used, never removed
     if (route.removes && route.id === RESTIC_CACHE) throw new Refused('whose', 'volume')
   } else if (route.target === 'network') {

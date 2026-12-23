@@ -31,7 +31,7 @@ export const SANDBOX_SUBPATHS: readonly MountPlace[] = [
 /** <owner>/<name>, neither of them a step up or none */
 const OWN = /^(?!\.{1,2}\/)[^/\\]+\/(?!\.{1,2}$)[^/\\]+$/
 
-/** The rule a mount breaks, or null. own: "<owner>/<name>", from the project's folder, never from the mount itself */
+/** The rule a mount breaks, or null. own: "<owner>/<name>", from the project's label, never from the mount itself */
 export function subpathProblem(m: MountBody, o: { own: string; service: string; volume: string }): string | null {
   const options = isObj(m.VolumeOptions) ? m.VolumeOptions : {}
   const place = OWN.test(o.own) ? SANDBOX_SUBPATHS.find(p => p.service === o.service && options.Subpath === `${o.own}/${p.subpath}`) : undefined

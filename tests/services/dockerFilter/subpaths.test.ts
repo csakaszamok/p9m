@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
+import { decide } from '../../../services/dockerFilter/p9mProxy'
 import { checkCreate, Refused, type Host } from '../../../services/dockerFilter/p9mRules'
 import { MODE_RULE, NOCOPY_RULE, SANDBOX_SUBPATHS, SUBPATH_RULE, subpathProblem } from '../../../services/dockerFilter/subpaths'
 import { MOUNT_RULE } from '../../../services/dockerFilter/sandboxShape'
@@ -124,6 +125,29 @@ describe('a mount of that volume that is refused', () => {
       const { body, at } = changed(change)
       expect(await refusal(body)).toBe(rule.replace('AT', at))
     }
+  })
+  it('a key given twice, or once more in another case: in HostConfig and in the mount', async () => {
+    // As text: an object cannot have a key twice. Docker is not asked: a create looks nothing up through `upstream`
+    const send = async (from: string, to: string) => {
+      const text = JSON.stringify(recorded('sysbox', 'sandbox'))
+      expect(text.split(from).length, from).toBeGreaterThan(1)
+      const o = { upstream: '/nowhere', host: host(), mode: 'enforce' as const, log: () => {} }
+      const d = await decide(o, 'POST', `/v1.45/containers/create?name=${NAME}`, Buffer.from(text.replace(from, () => to))).catch((e: unknown) => { if (e instanceof Refused) return e; throw e })
+      return d instanceof Refused ? `${d.rule}: ${d.field}` : 'body' in d ? JSON.parse(String(d.body)) as CreateBody : d
+    }
+    const inner = `"Subpath":"${OWN}/inner"`, evil = '"Subpath":"admin"'
+    const passed = await send(inner, inner)
+    expect(ofSandboxes(passed as CreateBody).length).toBeGreaterThan(0)
+    // Exactly twice: the last is the one that is checked, and the only one that goes to Docker
+    expect(await send(inner, `${evil},${inner}`)).toEqual(passed)
+    expect(await send(inner, `${inner},${evil}`)).toMatch(new RegExp(`^${SUBPATH_RULE}: HostConfig\\.Mounts`))
+    expect(await send('"Mounts":[', '"Mounts":[{"Type":"bind","Source":"/","Target":"/x"}],"Mounts":[')).toEqual(passed)
+    expect(await send('"HostConfig":{', '"HostConfig":{"Privileged":true},"HostConfig":{')).toEqual(passed)
+    // In another case Docker would read both as one
+    for (const [from, to, field] of [
+      [inner, `${inner},"subPath":"admin"`, 'subPath'], ['"Mounts":[', '"mounts":[],"Mounts":[', 'Mounts'], ['"Type":"volume"', '"Type":"volume","source":"/"', 'Source'],
+      ['"VolumeOptions":{', '"volumeoptions":{},"VolumeOptions":{', 'VolumeOptions'], ['"HostConfig":{', '"hostConfig":{},"HostConfig":{', 'HostConfig'],
+    ]) expect(await send(from, to), to).toBe(`a key given twice: ${field}`)
   })
   it('as another type', async () => {
     for (const Type of ['bind', 'tmpfs', 'image', 'cluster', '']) expect(await refusal(changed(m => { m.Type = Type }).body), Type).not.toBe('passed')

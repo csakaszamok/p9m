@@ -217,6 +217,32 @@ describe('nobody else makes, removes or mounts one', () => {
     for (const n of names) expect(await decide(o, 'GET', `/v1.45/volumes/${n}`, null)).toMatchObject({ url: `/v1.45/volumes/${n}` })
     for (const n of [`${own}_sandboxes2`, `${own}_registry_data`]) expect(await said(decide(o, 'GET', `/volumes/${n}`, null)), n).toMatch(/whose/)
   })
+  it('one that is gone (docker volume prune -a) is made when compose looks it up: it stops at a 404, before any create', async () => {
+    const at = testSocket()
+    const there = new Set<string>(), looked: string[] = [], logged: string[] = []
+    const docker = http.createServer((q, res) => {
+      const name = decodeURIComponent(q.url!.split('/').pop()!)
+      res.statusCode = there.has(name) ? 200 : 404
+      res.end(JSON.stringify(there.has(name) ? { Name: name, Labels: null } : { message: `get ${name}: no such volume` }))
+    })
+    await new Promise<void>(r => docker.listen(at, () => r())); cleanups.push(() => { docker.closeAllConnections(); docker.close() })
+    let problem: string | null = null
+    const h = host({ ownVolumeProblem: async n => { looked.push(n); if (!problem) there.add(n); return problem } })
+    const ask = (method: string, name: string) => decide({ upstream: at, host: h, mode: 'enforce', log: l => logged.push(l) }, method, `/v1.45/volumes/${name}`, null)
+    expect(await ask('GET', names[0])).toMatchObject({ url: `/v1.45/volumes/${names[0]}` })
+    // There now: no second look
+    await ask('GET', names[0])
+    expect([looked, logged]).toEqual([[names[0]], []])
+    // It cannot be made: Docker's own answer, and why in the log
+    problem = 'volume x is not made: HOST_SANDBOXES_DIR'
+    expect(await ask('GET', names[1])).toMatchObject({ answer: { status: 404 } })
+    expect(logged.join()).toContain(problem)
+    // Never for a removal, nor for a volume that is not the filter's
+    looked.length = 0
+    expect(await ask('DELETE', names[2])).toMatchObject({ answer: { status: 404 } })
+    expect(await ask('GET', `${SANDBOX}_docker_data`)).toMatchObject({ answer: { status: 404 } })
+    expect(looked).toEqual([])
+  })
   it('a create with several of them looks once', async () => {
     let looks = 0
     const h = host({ mountRoots: ['/mnt/disk'], ownVolumeProblem: async () => { looks++; return null } })
