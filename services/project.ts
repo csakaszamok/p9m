@@ -65,8 +65,23 @@ export async function exportVolume(volume: string, destFile: string, exclude: st
   }
 }
 
-export async function removeVolume(volume: string): Promise<void> {
-  await execFileAsync('docker', ['volume', 'rm', volume])
+/** Helpers that only read a sandbox's volume. While it is deleted nobody waits for them: they are of a Purgatorium that was stopped meanwhile */
+const ENDED = ['disk-usage', 'export', 'export-sparse']
+const TRIES = 20
+
+/** Docker removes none that a container names, not even one that has ended: ours are ended, or have some seconds to go */
+export async function removeVolume(volume: string, pauseMs = 500): Promise<void> {
+  for (let tries = 1; ; tries++) {
+    try { await execFileAsync('docker', ['volume', 'rm', volume]); return } catch (err) {
+      const { stderr, message } = err as { stderr?: string; message?: string }
+      if (tries === TRIES || !/volume is in use/.test(`${stderr} ${message}`)) throw err
+    }
+    const { stdout } = await execFileAsync('docker', ['ps', '-a', '--no-trunc', '--filter', `volume=${volume}`, '--format', '{{.ID}} {{.Label "p9m.helper"}}'])
+    const left = stdout.split('\n').map(l => l.trim().split(' ')).filter(([id, kind]) => id && ENDED.includes(kind)).map(([id]) => id)
+    // It may go by itself in the same moment
+    if (left.length) await execFileAsync('docker', ['rm', '-f', ...left]).catch(() => {})
+    else await new Promise(resolve => setTimeout(resolve, pauseMs))
+  }
 }
 
 async function projectContainerIds(project: string): Promise<string[]> {

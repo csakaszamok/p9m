@@ -34,6 +34,11 @@ runs:
         sed "s/^P9M_RELEASE=.*/P9M_RELEASE=$TAG/" setup.sh > dist/setup.sh
         grep -q "^P9M_RELEASE=$TAG\$" dist/setup.sh
         # and what is in its images
-        gh run download "$GITHUB_RUN_ID" --name sboms --dir dist
+        # GitHub may answer 404 for some seconds after the upload
+        for try in 1 2 3 4 5 6 7 8 9 10; do
+          gh run download "$GITHUB_RUN_ID" --name sboms --dir dist && break
+          [ "$try" != 10 ] || { echo "the SBOMs of this run cannot be downloaded" >&2; exit 1; }
+          sleep 6
+        done
         bash scripts/sign-release.sh files dist
         ls -l dist

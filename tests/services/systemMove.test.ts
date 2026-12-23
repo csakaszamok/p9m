@@ -292,7 +292,7 @@ describe('a sysbox-vm sandbox made before 0.26', () => {
       before('none'); for (const v of FOLDERS) docker().volumes.delete(v)
       if (lost) fs.writeFileSync(path.join(dir, 'system-lost'), '')
       const said = await del().then(() => 'deleted', (e: Error) => e.message)
-      expect(said).toMatch(/in its folder system: start it once, then delete it.*make room/); expect(said).not.toContain('system-lost')
+      expect(said).toMatch(/in its folder system: start it once, then delete it.*make room.*cannot start.*remove that folder.*system-lost/)
       expect([w.saved, fs.existsSync(note)]).toEqual([[], true])
       await start(); await del(); expect(w.saved).toEqual(expect.arrayContaining(FOLDERS))
     }
@@ -345,6 +345,14 @@ describe('a sysbox-vm sandbox made before 0.26', () => {
     expect(await start()).toMatchObject({ failed: [NAME] })
     const why = (await import('../../services/executor/moveState')).moveProblem(NAME)
     expect(why).toContain('no room'); expect(why).not.toContain('goes on with its old containers'); expect(why).toContain('It cannot start until then')
+  })
+  it('a volume could not be removed: asked again, what is left of it is archived too, and the first archive stays', async () => {
+    const DATA = `${NAME}_docker_data`, archives = () => fs.readdirSync(path.join(process.env.ARCHIVE_DIR!, 'admin')).filter(f => f.startsWith(NAME))
+    before('running'); await start(); docker().volume(DATA, { 'com.docker.compose.project': NAME }); w.fail.set(`volume rm ${DATA}`, 'no such luck')
+    await expect(del()).rejects.toThrow('Command failed'); w.fail.clear(); w.saved = []
+    const first = archives(); await del()
+    expect(w.saved).toContain(DATA)
+    expect([archives().length, archives().filter(a => first.includes(a)), fs.existsSync(dir), docker().volumes.has(DATA), docker().volumes.has(SYSTEM)]).toEqual([first.length + 1, first, false, false, false])
   })
   it('a delete cut short after its archive goes on to the end', async () => {
     before('none'); await start(); const at = w.steps.length + 1

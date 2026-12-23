@@ -135,6 +135,20 @@ export async function measureVolumes(name: string): Promise<Record<string, numbe
   }
 }
 
+/**
+ * At the executor's start: a measurement it was stopped in left its container behind, which would hold the sandbox's
+ * volumes for good. before: when this process began (ms); its own come later
+ */
+export async function dropLeftMeasurements(sandboxes: string[], before = Date.now() - process.uptime() * 1000): Promise<void> {
+  const { dockerode } = await import('./dockerClient')
+  const docker = dockerode()
+  for (const c of await docker.listContainers({ all: true, filters: { label: ['p9m.helper=disk-usage'] } })) {
+    // Another Purgatorium on this Docker has its own
+    if (c.Created * 1000 >= before || !c.Mounts.some(m => sandboxes.some(s => m.Name?.startsWith(`${s}_`)))) continue
+    await docker.getContainer(c.Id).remove({ force: true }).catch(err => console.error('[disk] a measurement left behind stays:', err instanceof Error ? err.message : err))
+  }
+}
+
 let timer: NodeJS.Timeout | undefined
 /** Checks every minute which sandboxes are due (see measureOnce); one round at a time. */
 export function startDiskSampler(): void {

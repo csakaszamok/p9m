@@ -9,11 +9,12 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-disk-'))
 vi.stubEnv('DISK_USAGE_FILE', `${dir}/disk-usage.json`)
 
 // The measuring container: a fake Docker that records what it was asked and answers with `du`'s output
-const fake = vi.hoisted(() => ({ volumes: [] as Array<{ Name: string; Labels?: Record<string, string>; Options?: Record<string, string> }>, created: [] as unknown[], logs: '', status: 0, removed: 0 }))
+const fake = vi.hoisted(() => ({ volumes: [] as Array<{ Name: string; Labels?: Record<string, string>; Options?: Record<string, string> }>, created: [] as unknown[], logs: '', status: 0, removed: 0, listed: [] as { Id: string; Created: number; Mounts: { Name: string }[] }[], gone: [] as string[] }))
 vi.mock('dockerode', () => ({
   default: class {
     async listVolumes() { return { Volumes: fake.volumes } }
-    getContainer() { return { inspect: async () => ({ Image: 'sha256:self' }) } }
+    async listContainers() { return fake.listed }
+    getContainer(id: string) { return { inspect: async () => ({ Image: 'sha256:self' }), remove: async () => { fake.gone.push(id) } } }
     async createContainer(opts: unknown) {
       fake.created.push(opts)
       return { start: async () => {}, wait: async () => ({ StatusCode: fake.status }), logs: async () => frame(fake.logs), remove: async () => { fake.removed++ } }
@@ -28,7 +29,7 @@ function frame(text: string): Buffer {
 vi.mock('../../services/selfContainer', () => ({ selfContainerId: () => 'self' }))
 
 const { diskDefault, diskLimitOf, withDiskLimit, diskOf, _resetDiskUsage, layersByProject, diskPaths } = await import('../../services/diskUsage')
-const { DU_COMMAND, measureOnce, measurementDone, measureVolumes } = await import('../../services/diskSampler')
+const { dropLeftMeasurements, DU_COMMAND, measureOnce, measurementDone, measureVolumes } = await import('../../services/diskSampler')
 
 const G = 1024 ** 3
 const M = 1024 ** 2
@@ -69,6 +70,15 @@ describe('withDiskLimit: the inner Docker disk of a qemu sandbox', () => {
   it('an environment without the variable is left alone', () => {
     const text = yaml.dump({ services: { sandbox: { labels: {}, environment: { FRP_TOKEN: 't' } } } })
     expect(sandbox(withDiskLimit(text, 30 * G)).environment).toEqual({ FRP_TOKEN: 't' })
+  })
+})
+
+describe('a measurement that Purgatorium was stopped in', () => {
+  it('goes at the next start: only of its own sandboxes, and none made since', async () => {
+    const c = (Id: string, Name: string, Created: number) => ({ Id, Created, Mounts: [{ Name }] })
+    fake.listed = [c('left', 'p9m-a_docker_data', 100), c('now', 'p9m-a_docker_data', 300), c('other', 'other-a_docker_data', 100)]
+    await dropLeftMeasurements(['p9m-a', 'p9m-b'], 200_000)
+    expect(fake.gone).toEqual(['left'])
   })
 })
 

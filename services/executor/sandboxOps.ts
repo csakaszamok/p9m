@@ -47,6 +47,7 @@ import { failHold, holdSandbox, resumeDone, wakeAfterHold } from '../holdWrite'
 import { jobToCreate } from '../backup/restoreJobs'
 import { claimStart, clearStartClaim, startFrom, startInProgress, type StartClaim } from '../startClaim'
 import { backupState, MANIFEST_FILE, STATE_FILE, type BackupState } from '../backup/state'
+import { syncTree } from '../atomicWrite'
 import { recordDeleted } from '../backup/stateWrite'
 import { hashPassword } from '../passwordHash'
 import { ownHostTaken, uiHost } from '../uiHost'
@@ -870,7 +871,7 @@ async function archive(name: string): Promise<string> {
   try { backups = backupState(name) } catch (err) { console.error(`[archive] ${name}: its backups stay in the storage:`, err instanceof Error ? err.message : err) }
 
   // Archive is complete — only now remove the live sandbox.
-  await archivedBefore(async () => {
+  await archivedBefore(dest, async () => {
     if (usesSystemVolume(dir)) noteArchived(name, true)
     await removeLive(name, dir, lost ? await listProjectVolumes(name) : volumes)
   })
@@ -879,17 +880,23 @@ async function archive(name: string): Promise<string> {
   return dest
 }
 
-/** Writes an archive into its new folder, which goes again when that fails: half an archive only takes up the disk. */
+/**
+ * Writes an archive into its new folder, which goes again when that fails: half an archive only takes up the disk. On the
+ * disk before it answers: the volumes go next, and after a power cut there would be neither
+ */
 async function wholeOrGone(dest: string, write: () => Promise<void>): Promise<void> {
-  try { await write() } catch (err) {
+  try { await write(); await syncTree(dest) } catch (err) {
     try { fs.rmSync(dest, { recursive: true, force: true }) } catch (e) { console.error(`[archive] ${dest} is incomplete and cannot be removed:`, e instanceof Error ? e.message : e) }
     throw err
   }
 }
 
 /** What follows the archive: its failure says that the archive was written (for the audit log). */
-async function archivedBefore(work: () => Promise<void>): Promise<void> {
-  try { await work() } catch (err) { throw err instanceof Error ? Object.assign(err, { archived: true }) : err }
+async function archivedBefore(dest: string, work: () => Promise<void>): Promise<void> {
+  try { await work() } catch (err) {
+    console.error(`[archive] ${dest} is whole, but not all of the sandbox could be removed. Deleted again, what is left gets an archive of its own: keep both`)
+    throw err instanceof Error ? Object.assign(err, { archived: true }) : err
+  }
 }
 
 /** A sandbox's containers, volumes and directory. */
@@ -957,6 +964,6 @@ async function removeLeftover(name: string): Promise<string> {
     await removeSystemVolume(name)
     noteArchived(name, false)
   }
-  await (dest ? archivedBefore(remove) : remove())
+  await (dest ? archivedBefore(dest, remove) : remove())
   return dest
 }

@@ -785,11 +785,11 @@ async function toSave(name: string, run: Docker, toDelete: boolean): Promise<{ v
   let lost = false
   if (dir) await inTurn(name, async () => {
     const no = (why: string): never => { throw new Error(`Nothing of ${name} is saved or removed: ${why}`) }
-    const moved = usesSystemVolume(dir)
+    const moved = usesSystemVolume(dir), lostFile = `opt/sandboxes/${path.basename(path.dirname(dir))}/${name}/${LOST_FILE} in Purgatorium's folder on the host`
     let { bad, there } = await notAsInFile(name, dir, run)
     if (!bad.length && !(there && moved)) return
     if (!moved && fs.existsSync(`${dir}/${SYSTEM_FOLDER}`)) {
-      no(`the volume ${bad[0]} of its system folders is not there or not as its docker-compose.yml says. Its changes are in its folder ${SYSTEM_FOLDER}: start it once${toDelete ? ', then delete it' : ''}. That copies them, which needs twice their size free on the disk: if it is full, make room first`)
+      no(`the volume ${bad[0]} of its system folders is not there or not as its docker-compose.yml says. Its changes are in its folder ${SYSTEM_FOLDER}: start it once${toDelete ? ', then delete it' : ''}. That copies them, which needs twice their size free on the disk: if it is full, make room first.${toDelete ? ` If it cannot start, an admin who does not need these changes: remove that folder and touch ${lostFile}, then delete it again` : ''}`)
     }
     const own = (await volumesNamed([volume], run)).has(volume)
     if (!bad.length && own) return
@@ -801,7 +801,7 @@ async function toSave(name: string, run: Docker, toDelete: boolean): Promise<{ v
         lost = true
         return
       }
-      no(`the volume ${volume}, which holds the changes in its system folders, is not there${bad.length ? `, nor is ${bad[0]}` : ''}.${toDelete ? ` An admin who accepts that these changes are lost: touch opt/sandboxes/${path.basename(path.dirname(dir))}/${name}/${LOST_FILE} in Purgatorium's folder on the host, then delete it again` : ''}`)
+      no(`the volume ${volume}, which holds the changes in its system folders, is not there${bad.length ? `, nor is ${bad[0]}` : ''}.${toDelete ? ` An admin who accepts that these changes are lost: touch ${lostFile}, then delete it again` : ''}`)
     }
     const runs = (await run(['ps', '-q', '--filter', `label=com.docker.compose.project=${name}`])).stdout.trim()
     let why = ''

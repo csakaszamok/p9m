@@ -9,6 +9,7 @@ import { dockerCall, dockerHost } from '../../../services/dockerFilter/p9mHost'
 import { checkCreate, checkVolumeCreate, volumeIsOurs, type Host } from '../../../services/dockerFilter/p9mRules'
 import { decide } from '../../../services/dockerFilter/p9mProxy'
 import { startFilter } from '../../../services/dockerFilter/proxy'
+import { helperCommand } from '../../../services/helperCommands'
 import { fakeHost, SANDBOX } from '../../helpers/filterHost'
 import { testSocket } from '../../helpers/testSocket'
 
@@ -259,6 +260,51 @@ describe('nobody else makes, removes or mounts one', () => {
       expect(await said(checkCreate(body(hc), h(null)))).toMatch(/rule: volume\)/)
     }
     expect(asked).toEqual([names[1], names[1], names[0], names[0]])
+  })
+})
+
+describe('every protected name, at every way in', () => {
+  const PROJECT = 'com.docker.compose.project', KEY = `sha256.${'c'.repeat(64)}.165536.165536`, HEX = 'a1b2c3d4e5f6'
+  const compose = (project: string) => ({ [PROJECT]: project, [`${PROJECT}.working_dir`]: `/opt/sandboxes/admin/${project}`, 'com.docker.compose.service': 'frps' })
+  /** With the project whose own volume it would be */
+  const PROTECTED: [name: string, project: string][] = [['p9m_sandboxes', 'p9m'], [`p9m_host_${HEX}`, 'p9m'], [`p9m_host_${sha12('/mnt/disk')}`, 'p9m_host'], [`${SANDBOX}_system`, SANDBOX], [`${SANDBOX}_data_system`, SANDBOX], [`p9m_base_${KEY}`, 'p9m'], [`${SANDBOX}_base_${KEY}`, SANDBOX]]
+  /** One character or word off: a volume as any other */
+  const NEAR: [name: string, project: string][] = [
+    ['p9m_sandboxes2', 'p9m'], ['p9m_host_data', 'p9m'], [`p9m_host_${HEX}0`, 'p9m'], [`p9m_host_${HEX.slice(1)}`, 'p9m'], [`p9m_host_${HEX.toUpperCase()}`, 'p9m'], ['p9m_base_data', 'p9m'], [`p9m_base_${KEY}0x`, 'p9m'],
+    [`${SANDBOX}_sandboxes`, SANDBOX], [`${SANDBOX}_host_${HEX}`, SANDBOX], [`${SANDBOX}_system_etc`, SANDBOX], [`${SANDBOX}_system2`, SANDBOX], [`${SANDBOX}_filesystem`, SANDBOX],
+  ]
+  // The kindest Docker there is: every project is a sandbox, every volume is there and is that sandbox's, and right
+  const host = (project: string) => fakeHost({ isSandboxProject: async () => true, volume: async () => ({ labels: { [PROJECT]: project }, driver: 'local', options: null }), ownVolumeProblem: async () => null })
+  async function ask(url: string, body: object, h: Host): Promise<{ said: string; reached: number }> {
+    const at = testSocket(); let reached = 0
+    const docker = http.createServer((_q, res) => { reached++; res.end('{}') })
+    await new Promise<void>(r => docker.listen(at, () => r())); cleanups.push(() => { docker.closeAllConnections(); docker.close() })
+    const said = await decide({ upstream: at, host: h, mode: 'enforce', log: () => {} }, 'POST', url, Buffer.from(JSON.stringify(body))).then(() => 'passed', (e: Error) => e.message)
+    return { said, reached }
+  }
+  const mounts = (name: string): [string, object][] => [
+    ['Binds', { Binds: [`${name}:/data`] }], ['Binds, read-only', { Binds: [`${name}:/data:ro`] }],
+    ['Mounts', { Mounts: [{ Type: 'volume', Source: name, Target: '/data' }] }], ['Mounts, NoCopy', { Mounts: [{ Type: 'volume', Source: name, Target: '/data', ReadOnly: true, VolumeOptions: { NoCopy: true } }] }],
+  ]
+  const helper = (hc: object) => ({ Image: 'ghcr.io/csakaszamok/alpine:3.22', Labels: { 'p9m.helper': 'export' }, Cmd: helperCommand('export').cmd, HostConfig: { NetworkMode: 'none', ...hc } })
+  const service = (hc: object) => ({ Image: 'ghcr.io/csakaszamok/frps:0.61.0', Labels: compose(SANDBOX), HostConfig: { Runtime: 'runc', ...hc } })
+
+  it.each(PROTECTED)('%s: no mount of it', async (name, project) => {
+    for (const [how, hc] of mounts(name)) for (const [body, p] of [[helper(hc), project], [service(hc), SANDBOX]] as const) {
+      const { said, reached } = await ask('/v1.45/containers/create', body, host(p))
+      expect(said, how).toMatch(/HostConfig\.(Binds|Mounts)\[0\]/); expect(reached).toBe(0)
+    }
+  })
+  it.each(PROTECTED)("%s: not made as a sandbox's own", async (name, project) => {
+    for (const p of [project, SANDBOX]) for (const more of [{}, { DriverOpts: { type: 'none', o: 'bind', device: '/' } }]) {
+      const { said, reached } = await ask('/v1.45/volumes/create', { Name: name, Driver: 'local', Labels: { ...compose(p), 'com.docker.compose.volume': name.slice(p.length + 1) }, ...more }, host(p))
+      expect(said).toMatch(/Name.*\(rule: (whose|a volume whose name ends with _system)/); expect(reached).toBe(0)
+    }
+  })
+  it.each(NEAR)('%s: as any other volume of its project, and no other project makes it', async (name, project) => {
+    for (const [how, hc] of mounts(name)) expect((await ask('/v1.45/containers/create', helper(hc), host(project))).said, how).toBe('passed')
+    const make = async (p: string) => (await ask('/v1.45/volumes/create', { Name: name, Driver: 'local', Labels: compose(p) }, host(p))).said
+    expect(await make(project)).toBe('passed'); expect(await make('p9m-other')).toMatch(/Name.*\(rule: whose/)
   })
 })
 

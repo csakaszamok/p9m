@@ -575,7 +575,6 @@ services:
       REGISTRY_AUTH_TOKEN_ISSUER: p9m
       # The executor's: it signs the tokens. Read only at the start
       REGISTRY_AUTH_TOKEN_ROOTCERTBUNDLE: /registry-cert/registry-auth.crt
-      REGISTRY_HTTP_SECRET: "${REGISTRY_HTTP_SECRET:-changeme}"
     # config.yml (from the image, via p9m-init) adds push notifications (to Purgatorium, for secret scanning) and deletes.
     # The secret is the web's file: nothing of it but its hex digits gets into the registry's config
     entrypoint: ["/bin/sh", "-c", "sed \"s|__NOTIFY_SECRET__|$$(tr -cd 0-9a-f < /auth/registry-notify.secret | head -c 64)|\" /etc/p9m/config.yml > /etc/docker/registry/config.yml && exec registry serve /etc/docker/registry/config.yml"]

@@ -9,6 +9,7 @@ import { modeOf } from '../dockerFilter/p9mProxy'
 import { ownFolderProblem, rootsBeside, type OwnFolder } from '../dockerFilter/ownFolders'
 import { hostFolderWords, hostMountOf, hostMountRoots, MountError, readMounts, sameMount, withMounts, type HostMount } from '../hostMounts'
 import { nudgeTraefik } from '../project'
+import { refuseIfRemoving } from '../removing'
 import { formatBytes, readLimits, resourceDefaults, withLimits, type Limits } from '../resources'
 import { runtimeOf } from '../resourceSettings'
 import { composePathOf, readSleepSettings, withSleepSettings, type SleepSettings } from '../sleepSettings'
@@ -71,6 +72,7 @@ export const updateSleepSettings: typeof sleepNow = (name, ...rest) => fileTurn(
 async function sleepNow(
   name: string, status: string, changes: Partial<SleepSettings>, composePath = composePathOf(name),
 ): Promise<{ settings: SleepSettings; renew: boolean }> {
+  refuseIfRemoving(name) // it may have begun while this waited for its turn
   const before = fs.readFileSync(composePath, 'utf8')
   const after = withSleepSettings(before, name, changes)
   const idleChanged = readSleepSettings(before, name).idle_timeout !== readSleepSettings(after, name).idle_timeout
@@ -180,6 +182,7 @@ async function withTheMove(name: string, file: string, status: string, mounts: H
     const other = await stillKept(name, text => withMounts(text, [], to))
     if (other) throw new MountError(`nothing was changed: ${other}`, 400)
     await fileTurn(name, async () => {
+      refuseIfRemoving(name)
       rewriteSandboxFile(file, edit(fs.readFileSync(file, 'utf8')))
       await composeDown(file, { orphans: true })
     })
@@ -217,6 +220,8 @@ export async function setMounts(name: string, status: string, asked: HostMount[]
   }
   if (known) for (const m of mounts) if (isNew(m) && !hostMountOf(m, to)) throw new MountError(noRootWords(m.host, known), 400)
   const next = withMounts(text, mounts, to)
+  // Before the look, which takes a container and up to a minute; and again after it, for a backup may begin meanwhile
+  if (status === 'running') assertNotHeld(file)
   // Before anything is changed. A new one always; those that stay too when it runs, since it would not come back without
   // them. While it does not run they may be broken: so two of them can be taken away one by one
   if (known) {
@@ -237,6 +242,7 @@ export async function setMounts(name: string, status: string, asked: HostMount[]
   if (status !== 'deep_sleep' && !nameNotMadeAgain(name) && notMovedWhy(name) && await withTheMove(name, file, status, mounts, to, mounts.some(isNew))) return mounts
   if (status !== 'deep_sleep') assertMadeAgain(name) // the old container goes before the new one is made
   await fileTurn(name, async () => {
+    refuseIfRemoving(name) // its containers may be gone by now: made again, a visit would start them
     // Read again: that check can take a minute, and the file may have changed since
     const before = fs.readFileSync(file, 'utf8')
     rewriteSandboxFile(file, withMounts(before, mounts, to))

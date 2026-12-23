@@ -76,3 +76,18 @@ export function syncFolder(dir: string): void {
   const fd = fs.openSync(dir, 'r')
   try { fs.fsyncSync(fd) } finally { fs.closeSync(fd) }
 }
+
+/** A folder made a moment ago with all in it, and its name in the two folders above it: on the disk when it answers. No link is followed */
+export async function syncTree(dir: string): Promise<void> {
+  if (process.platform === 'win32') return
+  const sync = async (p: string) => { const f = await fs.promises.open(p, 'r'); try { await f.sync() } finally { await f.close() } }
+  const all = async (at: string): Promise<void> => {
+    for (const e of await fs.promises.readdir(at, { withFileTypes: true })) {
+      const p = path.join(at, e.name)
+      if (e.isDirectory()) await all(p); else if (e.isFile()) await sync(p)
+    }
+    await sync(at)
+  }
+  await all(dir)
+  await sync(path.dirname(dir)); await sync(path.dirname(path.dirname(dir)))
+}
