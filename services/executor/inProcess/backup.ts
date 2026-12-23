@@ -1,4 +1,5 @@
 import type { Actor } from '../../backup/access'
+import { isAdmin } from '../../canAccess'
 import type { Principal } from '../../principal'
 import type { Handler } from '../ops'
 import type { Caller } from '../types'
@@ -47,7 +48,7 @@ const brief: Handler<'backup.brief'> = async (caller, { name }) => {
 
 const overview: Handler<'backup.overview'> = async caller => {
   const c = await needSettings()
-  if (caller.role !== 'admin') { const { RefusedError } = await import('../../backup/access'); throw new RefusedError('NOT_ALLOWED', 'Only the admin sees this') }
+  if (!isAdmin(caller)) { const { RefusedError } = await import('../../backup/access'); throw new RefusedError('NOT_ALLOWED', 'Only the admin sees this') }
   return (await import('../../backup/view')).backupOverview(c)
 }
 

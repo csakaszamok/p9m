@@ -103,6 +103,10 @@ describe('who asks is the caller', () => {
   })
   it('the overview is the admin\'s only', async () => {
     await expect(ex.call(annSession, 'backup.overview', {})).rejects.toMatchObject({ code: 'NOT_ALLOWED' })
+    // Nor for an admin's token of one sandbox, or of what it made
+    for (const limited of [{ sandbox: 'p9m-a' }, { creator: ['p9m-a'] }]) {
+      await expect(ex.call({ sub: 'boss@x.test', role: 'admin', via: 'token', tokenId: 't9', ...limited }, 'backup.overview', {})).rejects.toMatchObject({ code: 'NOT_ALLOWED' })
+    }
     expect(await ex.call(admin, 'backup.overview', {})).toMatchObject({ deleted: [], problem: null })
   })
 })
@@ -112,9 +116,13 @@ describe('where the storage is stays the admin\'s', () => {
   beforeEach(() => updateBackupState('p9m-shop', s => ({ ...s, last: { at: '2026-12-09T03:00:00.000Z', result: 'failed', message: failed } })))
   it('the brief: the admin reads restic as it is, the owner without the address', async () => {
     expect((await ex.call(admin, 'backup.brief', { name: 'p9m-shop' })).problem).toContain('store.example.net')
-    const own = (await ex.call(annSession, 'backup.brief', { name: 'p9m-shop' })).problem!
-    expect(own).toContain('connection refused')
-    expect(own).not.toMatch(/store\.example|10\.1\.2\.3|s3cret/)
+    // An admin's token for one sandbox reads it as its owner does
+    const limited = { sub: 'boss@x.test', role: 'admin', via: 'token', tokenId: 't9', sandbox: 'p9m-shop' } as const
+    for (const who of [annSession, limited]) {
+      const own = (await ex.call(who, 'backup.brief', { name: 'p9m-shop' })).problem!
+      expect(own).toContain('connection refused')
+      expect(own).not.toMatch(/store\.example|10\.1\.2\.3|s3cret/)
+    }
   })
   it('the page: without it for everyone, also in a failed restore and a deleted one\'s', async () => {
     holdSandbox('p9m-shop', 'restore', false)

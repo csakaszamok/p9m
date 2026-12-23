@@ -1,3 +1,4 @@
+import { isAdmin } from '../canAccess'
 import type { Principal } from '../principal'
 import { holdOf, type Hold } from '../hold'
 import { mountsOf } from '../hostMounts'
@@ -41,7 +42,7 @@ function plainWords(said: (s: string) => string, warning = (inner: string) => ` 
 }
 
 export const saidFor = (p: Principal, config: Pick<BackupConfig, 'repository'>) =>
-  (s: string) => p.role === 'admin' ? String(s) : hideRepository(String(s), config)
+  (s: string) => isAdmin(p) ? String(s) : hideRepository(String(s), config)
 
 /** A restore that did not finish, or (while it is on) a failed or missed backup. */
 function problemOf(name: string, state: BackupState | null, said: (s: string) => string): string | null {
@@ -112,7 +113,7 @@ export function backupView(actor: Actor & { kind: 'principal' }, name: string, c
       // Its first backup would be one of another server's sandbox: only one whose restore failed, which makes none
       restore_in_place: restorable && !qemu && (!foreign || failed) && may('restore_in_place'),
       // The admin may restore another's as a new sandbox with its owner's permission, as for copying
-      restore_as_new: restorable && (may('restore_as_new') || actor.p.role === 'admin'),
+      restore_as_new: restorable && (may('restore_as_new') || isAdmin(actor.p)),
     },
   }
 }

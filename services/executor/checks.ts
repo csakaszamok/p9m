@@ -1,4 +1,4 @@
-import { canAccess } from '../canAccess'
+import { canAccess, isAdmin } from '../canAccess'
 import type { HostMount } from '../hostMounts'
 import type { Principal } from '../principal'
 import { clampToHost, type Limits } from '../resources'
@@ -238,14 +238,15 @@ export function checked(inner: Executor, given: Partial<CheckDeps> = {}): Execut
   async function withinLimits(p: Principal, limits: Partial<Limits>): Promise<void> {
     const deps = await d()
     const host = await deps.hostLimits()
-    const max = p.role === 'admin' ? host : { cpus: Math.min(host.cpus, deps.userMax().cpus), memory: Math.min(host.memory, deps.userMax().memory) }
-    if (limits.cpus !== undefined && limits.cpus > max.cpus) throw new ExecutorError(400, `limits.cpus: over ${p.role === 'admin' ? "the host's" : 'what a user may set'}`)
-    if (limits.memory !== undefined && limits.memory > max.memory) throw new ExecutorError(400, `limits.memory: over ${p.role === 'admin' ? "the host's" : 'what a user may set'}`)
+    const admin = isAdmin(p)
+    const max = admin ? host : { cpus: Math.min(host.cpus, deps.userMax().cpus), memory: Math.min(host.memory, deps.userMax().memory) }
+    if (limits.cpus !== undefined && limits.cpus > max.cpus) throw new ExecutorError(400, `limits.cpus: over ${admin ? "the host's" : 'what a user may set'}`)
+    if (limits.memory !== undefined && limits.memory > max.memory) throw new ExecutorError(400, `limits.memory: over ${admin ? "the host's" : 'what a user may set'}`)
   }
 
   async function checkCreate(p: Principal, args: OpIn<'sandbox.create'>): Promise<void> {
     if (p.sandbox !== undefined) throw refused('a token for one sandbox makes none')
-    if (p.role !== 'admin' && args.owner !== p.sub) throw refused('owner: only the admin makes a sandbox for someone else')
+    if (!isAdmin(p) && args.owner !== p.sub) throw refused('owner: only the admin makes a sandbox for someone else')
     const deps = await d()
     if (args.runtime !== undefined && !deps.allowedRuntimes().includes(args.runtime)) throw refused('runtime not allowed')
     if (args.template !== undefined && !deps.templates().includes(args.template)) throw refused('template not known')
@@ -292,13 +293,13 @@ export function checked(inner: Executor, given: Partial<CheckDeps> = {}): Execut
     }
     const p = isSystem(caller) ? followUpCaller(op, args) : caller
     // What the whole server does now is the admin's to see: no other user's, no system task's
-    if (op === 'host.info' && (args as OpIn<'host.info'>).want?.includes('load') && p.role !== 'admin') throw refused("the admin's only: host.info load")
+    if (op === 'host.info' && (args as OpIn<'host.info'>).want?.includes('load') && !isAdmin(p)) throw refused("the admin's only: host.info load")
     if (isSystem(caller) && op === 'sandbox.create') await checkJobLimits(args as OpIn<'sandbox.create'>)
     const a = args as Record<string, unknown>
     switch (ACCESS[op]) {
       case 'system': throw refused(`only Purgatorium itself: ${op}`)
       case 'admin':
-        if (p.role !== 'admin') throw refused(`the admin's only: ${op}`)
+        if (!isAdmin(p)) throw refused(`the admin's only: ${op}`)
         if (typeof a.name === 'string') await reach(p, a.name)
         break
       case 'named': await reach(p, a.name as string); break

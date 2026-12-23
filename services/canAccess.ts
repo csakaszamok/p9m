@@ -1,5 +1,12 @@
 import type { Principal } from './principal'
 
+/**
+ * The admin, with all their rights. An admin's token for one sandbox, or for what it made, has the role too (grant.use),
+ * and none of what only the admin may: its proof reaches the web, and must be worth no more than the token
+ */
+export const isAdmin = (p: { role: string; sandbox?: string; creator?: readonly string[] }): boolean =>
+  p.role === 'admin' && p.sandbox === undefined && p.creator === undefined
+
 export function canAccess(p: Principal, owner: string, name?: string): boolean {
   // A token limited to one sandbox sees nothing else, whoever owns it
   if (p.sandbox !== undefined && p.sandbox !== name) return false

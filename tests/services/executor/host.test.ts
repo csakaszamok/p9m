@@ -38,7 +38,7 @@ describe('host.info', () => {
     })
   })
   it("everything, for anyone but the admin: without the whole server's use", async () => {
-    for (const c of [{ sub: 'ann@x.test', role: 'user', via: 'session' }, { sub: 'system', role: 'system', via: 'system', task: 'web-start' }] as const) {
+    for (const c of [{ sub: 'ann@x.test', role: 'user', via: 'session' }, { sub: 'boss@x.test', role: 'admin', via: 'token', tokenId: 't9', sandbox: 'p9m-a' }, { sub: 'system', role: 'system', via: 'system', task: 'web-start' }] as const) {
       const all = await executor().call(c, 'host.info', {})
       expect(all).toHaveProperty('kvm')
       expect(all).not.toHaveProperty('load')

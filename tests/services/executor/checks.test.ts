@@ -241,6 +241,36 @@ describe('the shape comes first', () => {
   })
 })
 
+// What grant.use gives when an admin agreed: the admin's role, for one sandbox or for what a creator token made
+describe("an admin's limited token is not the admin", () => {
+  const BOSS = { sub: 'boss@x.test', role: 'admin', via: 'token', tokenId: 't9' } as const
+  const LIMITED: Array<[string, Caller]> = [
+    ['for one sandbox', { ...BOSS, sandbox: 'p9m-a' }],
+    ['for what it made', { ...BOSS, creator: ['p9m-a'] }],
+    ['a creator that made none yet', { ...BOSS, creator: [] }],
+  ]
+  const reachesA = LIMITED.slice(0, 2)
+  const run = (c: Caller, op: OpName, args: unknown) => checked(fakeInner().inner, deps()).call(c, op as never, args as never)
+
+  it.each(LIMITED)("%s: none of the admin's operations", async (_, c) => {
+    for (const op of (Object.keys(ACCESS) as OpName[]).filter(o => ACCESS[o] === 'admin')) await expect(run(c, op, SAMPLE[op]), op).rejects.toMatchObject({ status: 403, message: `the admin's only: ${op}` })
+  })
+  it.each(LIMITED)("%s: not the whole server's use", async (_, c) => {
+    await expect(run(c, 'host.info', { want: ['load'] })).rejects.toMatchObject({ status: 403, message: "the admin's only: host.info load" })
+  })
+  it.each(LIMITED)('%s: no sandbox for someone else', async (_, c) => {
+    await expect(run(c, 'sandbox.create', SAMPLE['sandbox.create'])).rejects.toMatchObject({ status: 403 })
+  })
+  it.each(reachesA)('%s: limits as a user has them', async (_, c) => {
+    await expect(run(c, 'sandbox.setLimits', { name: 'p9m-a', limits: { cpus: 5 } })).rejects.toMatchObject({ status: 400, message: 'limits.cpus: over what a user may set' })
+    await expect(run(c, 'sandbox.setLimits', { name: 'p9m-a', limits: { memory: 9 * 2 ** 30 } })).rejects.toMatchObject({ status: 400, message: 'limits.memory: over what a user may set' })
+    await expect(run(c, 'sandbox.setLimits', { name: 'p9m-a', limits: { cpus: 4 } })).resolves.toBeNull()
+  })
+  it('a creator token still makes its own sandboxes', async () => {
+    await expect(run(LIMITED[2][1], 'sandbox.create', { ...SAMPLE['sandbox.create'] as object, owner: BOSS.sub })).resolves.toBeNull()
+  })
+})
+
 describe('what may never be done to the host', () => {
   it('a runtime that is not allowed, or a template not there, is refused even to the admin', async () => {
     const { inner } = fakeInner()
