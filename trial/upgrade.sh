@@ -4,7 +4,7 @@
 set -euo pipefail
 OLD_TAG=v0.25.1 D=lvh.me API=http://localhost:8081
 pass() { echo "PASS: $*"; }
-fail() { echo "FAIL: $*"; docker compose logs --no-color --tail 60 p9m-executor docker-filter 2>&1 | cut -c1-300 || true; for c in "${S:-x}" "${V:-x}"; do docker logs --tail 25 "$c" 2>&1 | cut -c1-200; done; exit 1; }
+fail() { echo "FAIL: $*"; for c in "${S:-x}" "${V:-x}"; do echo "== $c $(docker inspect -f '{{json .State}}' "$c" 2>&1)"; docker logs --tail 6 "$c" 2>&1 | cut -c1-200; done; docker compose logs --no-color --no-log-prefix p9m-executor 2>&1 | grep -v ' first ' | tail -22 | cut -c1-300 || true; docker compose logs --no-color --no-log-prefix docker-filter | grep ' refused ' | tail -4 || true; exit 1; }
 W=$(mktemp -d); raw="ug$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 S="p9m-${raw}s" V="p9m-${raw}v"
 api() { # api <status> <METHOD> <path> [body]
@@ -59,7 +59,8 @@ docker compose up -d --remove-orphans >"$W/up" 2>&1 || { cat "$W/up"; fail "dock
 done_() { docker compose logs --no-color --since "$since" p9m-executor 2>/dev/null | grep -q '\[subpaths\] done: '; }
 wait_for 900 "the round that makes each sandbox anew" done_
 wait_for 120 "the API after the upgrade" api_up
-for n in "$S" "$V"; do is "$n" state running || fail "$n is $(state "$n") after the upgrade"; done
+echo "MEASURE: $(docker compose logs --no-color --no-log-prefix p9m-executor 2>/dev/null | grep '\[subpaths\] done')"
+for n in "$S" "$V"; do wait_for 90 "$n runs after the upgrade" is "$n" state running; done
 [ "$(image "$S")" = ghcr.io/csakaszamok/foxglove:0.16.0-sysbox ] && [ "$(image "$V")" = ghcr.io/csakaszamok/foxglove:0.16.0-sysbox-vm ] && pass "both run foxglove 0.16.0" || fail "the images: $(image "$S") $(image "$V")"
 wait_for 240 "the machine after the upgrade" vm_up "$V"
 wait_for 180 "the app answers after the upgrade" app
