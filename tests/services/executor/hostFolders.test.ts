@@ -93,7 +93,9 @@ describe('rememberLooks: for the many sandboxes of one round', () => {
     expect(ask).toHaveBeenCalledTimes(3)
   })
   it('an image that cannot be had, or a pull that hangs, costs its time once; a folder that is gone says nothing of the others', async () => {
-    for (const err of [words('Unable to find image'), words('', { killed: true })]) {
+    // Node's words for one it killed hold the whole command, with the volume's name
+    const killed = Object.assign(new Error(`Command failed: docker run --mount type=volume,src=${hostRootVolume('p9m', '/srv')},dst=/m`), { stderr: '', killed: true })
+    for (const err of [words('Unable to find image'), killed]) {
       const ask = vi.fn(async () => { throw err }), look = rememberLooks(ask)
       for (const f of ['/srv/a', '/srv/b', '/srv/c']) await expect(look(f, '/srv', 'p9m')).rejects.toBe(err)
       expect(ask).toHaveBeenCalledTimes(1)

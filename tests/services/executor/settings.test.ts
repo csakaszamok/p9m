@@ -7,6 +7,8 @@ import type { HostMount } from '../../../services/hostMounts'
 const inside = vi.hoisted(() => ({ statusOf: vi.fn(), setMounts: vi.fn(), applyLimits: vi.fn(), setDiskLimit: vi.fn(), updateSleepSettings: vi.fn() }))
 vi.mock('../../../services/executor/settings', () => inside)
 vi.mock('../../../services/sleepSession', () => ({ primeSablierSession: vi.fn(async () => true), openSleepSession: vi.fn() }))
+const listed = vi.hoisted(() => ({ rows: [] as unknown[] }))
+vi.mock('../../../services/executor/list', async orig => ({ ...(await orig<object>()), listSandboxes: async () => listed.rows }))
 vi.mock('../../../services/sleepTimes', () => ({ sleepTimes: vi.fn(async () => ({ stops_in: null })) }))
 vi.mock('../../../services/hostMounts', async orig => ({ ...(await orig<typeof import('../../../services/hostMounts')>()), mountsOf: () => [{ host: '/srv/shared', target: '/data', readonly: true }] }))
 
@@ -73,6 +75,15 @@ describe('the web around them', () => {
     await removeMount(admin, A, 'exited', '/data')
     expect(openSleepSession).toHaveBeenCalledTimes(2)
     await expect(removeMount(admin, A, 'running', '/other')).rejects.toMatchObject({ status: 404 })
+  })
+  it('one that was asleep and is in deep sleep since: said, with what keeps it from starting', async () => {
+    listed.rows = [{ name: A, owner: 'admin', status: 'deep_sleep', not_moved: 'a disk is below /srv/x' }]
+    try {
+      expect(await removeMount(admin, A, 'exited', '/data')).toEqual({ mounts: [], also: [], deepSleep: { why: 'a disk is below /srv/x' } })
+      expect(await removeMount(admin, A, 'deep_sleep', '/data')).toEqual({ mounts: [], also: [] })
+      listed.rows = [{ name: A, owner: 'admin', status: 'exited' }]
+      expect(await removeMount(admin, A, 'exited', '/data')).toEqual({ mounts: [], also: [] })
+    } finally { listed.rows = [] }
   })
   it('refused before anything was made anew: its session is left as it is', async () => {
     for (const err of [new MountError('mount it read-only', 400), new Error('held')]) {

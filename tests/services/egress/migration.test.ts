@@ -64,9 +64,11 @@ vi.mock('../../../services/executor/egressFiles', async orig => {
 })
 /** Host folders that are not there, in Docker's words */
 const gone = new Set<string>()
+/** The look each check was given: the round's own, which remembers, or none */
+const looks: unknown[] = []
 vi.mock('../../../services/executor/ownFolders', async orig => {
   const real = await orig<typeof import('../../../services/executor/ownFolders')>()
-  return { ...real, stackOfFiles: vi.fn(async () => 'p9m'), assertMountsAllowed: (name: string, text: string) => real.assertMountsAllowed(name, text, { folders: async () => [{ path: '/srv/p9m', what: "Purgatorium's own folder" }], stack: async () => 'p9m', look: async (host, root) => { if (gone.has(host)) throw new Error(`failed to mount local volume: mount ${root}:/var/lib/docker/volumes/${hostRootVolume('p9m', root)}/_data: no such file or directory`); return { options: [], below: [] } } }) }
+  return { ...real, stackOfFiles: vi.fn(async () => 'p9m'), assertMountsAllowed: (name: string, text: string, deps: { look?: unknown } = {}) => looks.push(deps.look) && real.assertMountsAllowed(name, text, { folders: async () => [{ path: '/srv/p9m', what: "Purgatorium's own folder" }], stack: async () => 'p9m', look: async (host, root) => { if (gone.has(host)) throw new Error(`failed to mount local volume: mount ${root}:/var/lib/docker/volumes/${hostRootVolume('p9m', root)}/_data: no such file or directory`); return { options: [], below: [] } } }) }
 })
 let sysbox: number[] | null = [0, 7, 1]
 vi.mock('../../../services/sysboxVersion', async orig => ({ ...await orig<typeof import('../../../services/sysboxVersion')>(), sysboxVersion: vi.fn(async () => sysbox) }))
@@ -318,6 +320,18 @@ describe('migrateEgress', () => {
     const said = () => err.mock.calls.flat().join(' ')
     beforeEach(() => { vi.stubEnv('HOST_MOUNT_ROOTS', '/srv/media') })
     afterEach(() => { gone.clear(); vi.stubEnv('HOST_MOUNT_ROOTS', '') })
+    it('the round looks at a folder once for all its sandboxes; one by itself takes a fresh look', async () => {
+      for (const n of ['p9m-a', 'p9m-b']) { put(n, mounted(n, '/srv/media')); states.set(n, state('running')) }
+      looks.length = 0
+      expect(await m.migrateEgress()).toEqual(['p9m-a', 'p9m-b'])
+      expect(looks[0]).toBeTypeOf('function')
+      expect(new Set(looks).size).toBe(1)
+      looks.length = 0
+      put('p9m-a', mounted('p9m-a', '/srv/media'))
+      await m.migrateEgressOf('p9m-a')
+      expect(looks.length).toBeGreaterThan(0)
+      expect(new Set(looks)).toEqual(new Set([undefined]))
+    })
     it('a folder that is gone, or whose root left the list: not taken down either; a new gateway image alone waits too', async () => {
       put('p9m-a', mounted('p9m-a', '/srv/media')); states.set('p9m-a', state('running'))
       gone.add('/srv/media')

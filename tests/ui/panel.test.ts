@@ -880,6 +880,14 @@ describe('usersTable (Overview, admin)', () => {
   })
 })
 
+describe('nowInDeepSleep: what is said after an unmount that left no containers', () => {
+  it('says so, and why it cannot start yet when that is known', () => {
+    expect(P.nowInDeepSleep({ deep_sleep: true })).toBe('The sandbox is in deep sleep now: its containers are gone, its data is there.')
+    expect(P.nowInDeepSleep({ deep_sleep: true, not_moved: 'A disk is in the way.' })).toBe('The sandbox is in deep sleep now: its containers are gone, its data is there. A disk is in the way.')
+    for (const none of [undefined, null, {}, { mounts: [] }]) expect(P.nowInDeepSleep(none)).toBe('')
+  })
+})
+
 describe('alsoUnmounted: what is said after an unmount that took others with it', () => {
   it('names them; nothing when there are none', () => {
     const m = (host: string, target: string) => ({ host, target, readonly: true })

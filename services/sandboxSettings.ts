@@ -66,14 +66,22 @@ export async function addMount(caller: Caller, name: string, status: string, inp
   })
 }
 
-/** Removes the mount on this target (also with the feature off: taking access away is always allowed): the new list, and the others that went with it. */
-export async function removeMount(caller: Caller, name: string, status: string, target: string): Promise<{ mounts: HostMount[]; also: HostMount[] }> {
+/**
+ * Removes the mount on this target (also with the feature off: taking access away is always allowed): the new list, and
+ * the others that went with it. deepSleep: it was asleep and has no containers since, as another of its mounts keeps it
+ * from being made anew; why: what the list says of that.
+ */
+export async function removeMount(caller: Caller, name: string, status: string, target: string): Promise<{ mounts: HostMount[]; also: HostMount[]; deepSleep?: { why?: string } }> {
   return inTurn(name, async () => {
     const existing = mountsOf(name)
     const t = cleanPath(target) ?? target
     if (!existing.some(m => m.target === t)) throw new MountError(`no mount on ${target}`, 404)
     const rest = existing.filter(m => m.target !== t)
     const mounts = await setMounts(caller, name, status, rest)
-    return { mounts, also: rest.filter(m => !mounts.some(k => k.target === m.target)) }
+    const also = rest.filter(m => !mounts.some(k => k.target === m.target))
+    if (status === 'running' || status === 'deep_sleep') return { mounts, also }
+    // The mount is gone either way: a list that fails now does not make it an error
+    const [now] = await executor().call(caller, 'sandboxes.list', { name }).catch(() => [])
+    return { mounts, also, ...(now?.status === 'deep_sleep' ? { deepSleep: now.not_moved ? { why: now.not_moved } : {} } : {}) }
   })
 }

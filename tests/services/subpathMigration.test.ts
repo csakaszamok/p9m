@@ -10,6 +10,9 @@ vi.stubEnv('SANDBOXES_DIR', sandboxes); vi.stubEnv('RUNTIMES_DIR', './runtimes')
 vi.stubEnv('HOST_SANDBOXES_DIR', HOST); vi.stubEnv('HOST_MOUNT_ROOTS', '/srv/media'); vi.stubEnv('DOCKER_RULES', ''); vi.stubEnv('EGRESS_FIREWALL', '')
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 
+// A round is pure work, no timer: on a loaded machine the first one takes longer than vitest's 5 s. Only a hang may end a test
+vi.setConfig({ testTimeout: 60_000 })
+
 interface C { service: string; state: string; error: string; mounts: { Type: string; Name?: string; Destination: string }[] }
 /** The host's Docker: each project's containers, the volume of opt/sandboxes, and what was asked, in order */
 const host = vi.hoisted(() => ({ made: new Map<string, unknown[]>(), device: '' as string, overlays: [] as { Name: string; Options: Record<string, string> }[], steps: [] as string[], fail: new Map<string, () => void>() }))
@@ -212,6 +215,8 @@ describe('one that cannot come back is not touched', () => {
     for (const c of made.get('p9m-b')!) c.state = 'exited'
     expect(await setMounts('p9m-b', 'exited', [b])).toEqual([b])
     expect(readMounts(text('p9m-b'))).toEqual([b]); expect(made.has('p9m-b')).toBe(false)
+    // It has no old containers any more to go on with
+    expect((await listSandboxes('p9m-b'))[0]).toMatchObject({ status: 'deep_sleep', not_moved: expect.stringMatching(/disk1.*It cannot start until then/) })
     expect(await setMounts('p9m-b', 'deep_sleep', [])).toEqual([])
     expect(isNew('p9m-b')).toBe(true); expect(a).not.toEqual(b)
   })

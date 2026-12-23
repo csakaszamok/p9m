@@ -591,8 +591,8 @@ async function changeMount(form, target) {
     renderedJSON = null
     if (selected === name) await showPanel(name)
     // A dialog: the panel's own line would go with its next refresh
-    const also = P9mPanel.alsoUnmounted(done?.also_removed)
-    if (also) await confirmDialog(also, 'OK', true)
+    const said = [P9mPanel.alsoUnmounted(done?.also_removed), P9mPanel.nowInDeepSleep(done)].filter(Boolean).join(' ')
+    if (said) await confirmDialog(said, 'OK', true)
   } catch (e) {
     // The form keeps what was typed, to correct it (Docker's own words for a host folder it cannot mount)
     for (const el of controls) el.disabled = false

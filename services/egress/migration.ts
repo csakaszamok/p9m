@@ -20,6 +20,7 @@ import { serial } from '../executor/egress'
 import { applyMode, writeState } from '../executor/egressFiles'
 import { copyMounts } from '../hostMounts'
 import { assertMadeAgain, skipNotMoved } from '../executor/notMadeAgain'
+import { rememberLooks, type Look } from '../executor/hostFolders'
 import { assertMountsAllowed, stackOfFiles } from '../executor/ownFolders'
 import { assertFilesThere, withFilesVolume } from '../composeFiles'
 import { EgressError, NOT_FILTERED } from './rules'
@@ -192,12 +193,12 @@ function readNote(dir: string): Note | null {
 const writeNote = (dir: string, note: Note) => writeSandboxFileAtomic(dir, MOVE_FILE, JSON.stringify(note), 0o600)
 const removeNote = (dir: string) => fs.rmSync(path.join(dir, MOVE_FILE), { force: true })
 
-/** Before its containers are taken down: throws when they could not be made again from this file. */
-async function assertComesBack(name: string, composePath: string): Promise<void> {
+/** Before its containers are taken down: throws when they could not be made again from this file. look: the round's, which remembers */
+async function assertComesBack(name: string, composePath: string, look?: Look): Promise<void> {
   assertMadeAgain(name)
   assertEnvoyFile(composePath)
   assertFilesThere(composePath)
-  await assertMountsAllowed(name, fs.readFileSync(composePath, 'utf8'))
+  await assertMountsAllowed(name, fs.readFileSync(composePath, 'utf8'), { look })
 }
 
 /** Every container of it gone, the file's and those the file no longer names (the gateway on the way back). */
@@ -237,14 +238,14 @@ function putBack(dir: string, file: string, text: string | null, mode: number): 
 }
 
 /** Its files as the note has them, its containers from them as they were; true when that worked (the note goes). */
-async function undo(name: string, dir: string, note: Note): Promise<boolean> {
+async function undo(name: string, dir: string, note: Note, look?: Look): Promise<boolean> {
   const composePath = path.join(dir, COMPOSE)
   try {
     writeCompose(dir, note.compose)
     forgetGateways()
     putBack(dir, DAEMON, note.daemon, 0o644)
     putBack(dir, EGRESS_FILE, note.egress, WEB_READS)
-    if (note.was !== 'none') { assertEnvoyFile(composePath); assertFilesThere(composePath); await assertMountsAllowed(name, note.compose) }
+    if (note.was !== 'none') { assertEnvoyFile(composePath); assertFilesThere(composePath); await assertMountsAllowed(name, note.compose, { look }) }
     await takeDown(name, composePath, note.was)
     await bringUp(name, composePath, note.was)
     removeNote(dir)
@@ -260,7 +261,7 @@ async function undo(name: string, dir: string, note: Note): Promise<boolean> {
  * file. Throws when it could not, after putting it back as it was; when Docker could not be asked what it runs,
  * before anything is written.
  */
-function move(name: string, dir: string, plan: Exclude<Plan, { kind: 'none' | 'skip' }>, wanted?: EgressState): Promise<void> {
+function move(name: string, dir: string, plan: Exclude<Plan, { kind: 'none' | 'skip' }>, { wanted, look }: { wanted?: EgressState; look?: Look } = {}): Promise<void> {
   return claimed(name, dir, async () => {
     const composePath = path.join(dir, COMPOSE)
     const prior = readNote(dir)
@@ -273,7 +274,7 @@ function move(name: string, dir: string, plan: Exclude<Plan, { kind: 'none' | 's
     const gateway = plan.kind === 'image' ? list?.find(c => c.service === GATEWAY_SERVICE) : undefined
     if (was !== 'none') {
       // Also for the gateway alone: undo takes every container down. Envoy's file the move itself writes
-      try { assertMadeAgain(name); assertFilesThere(composePath, ENVOY_FILE); await assertMountsAllowed(name, fs.readFileSync(composePath, 'utf8')) } catch (e) { throw new EgressError(409, messageOf(e)) }
+      try { assertMadeAgain(name); assertFilesThere(composePath, ENVOY_FILE); await assertMountsAllowed(name, fs.readFileSync(composePath, 'utf8'), { look }) } catch (e) { throw new EgressError(409, messageOf(e)) }
     }
     let noted = false
     try {
@@ -300,7 +301,7 @@ function move(name: string, dir: string, plan: Exclude<Plan, { kind: 'none' | 's
       }
     } catch (err) {
       if (!noted || err instanceof GoneMeanwhile) throw err
-      const back = await undo(name, dir, note)
+      const back = await undo(name, dir, note, look)
       throw new Error(`${messageOf(err)}. ${back ? 'It is as it was' : "It could not be put back as it was: Purgatorium tries again at its next start"}`)
     }
     removeNote(dir)
@@ -308,20 +309,20 @@ function move(name: string, dir: string, plan: Exclude<Plan, { kind: 'none' | 's
 }
 
 /** Containers made from another file than its own (outOfStep): made anew from it, with a note until that is done. */
-function heal(name: string, dir: string, text: string, list: ProjectContainer[]): Promise<void> {
+function heal(name: string, dir: string, text: string, list: ProjectContainer[], look?: Look): Promise<void> {
   return claimed(name, dir, async () => {
     // Not taken down when it could not be brought up again
-    await assertComesBack(name, path.join(dir, COMPOSE))
+    await assertComesBack(name, path.join(dir, COMPOSE), look)
     const note: Note = { was: wasOf(list), compose: text, daemon: readSandboxFileIfAny(dir, DAEMON), egress: readSandboxFileIfAny(dir, EGRESS_FILE) }
     writeNote(dir, note)
-    await finish(name, dir, note)
+    await finish(name, dir, note, look)
   })
 }
 
 /** A move a stopped Purgatorium left half done, whose file is already right: its containers as they were. */
-async function finish(name: string, dir: string, note: Note): Promise<void> {
+async function finish(name: string, dir: string, note: Note, look?: Look): Promise<void> {
   const composePath = path.join(dir, COMPOSE)
-  if (note.was !== 'none') await assertComesBack(name, composePath)
+  if (note.was !== 'none') await assertComesBack(name, composePath, look)
   await takeDown(name, composePath, note.was)
   await bringUp(name, composePath, note.was)
   removeNote(dir)
@@ -346,7 +347,7 @@ function imagesOnce(): (text: string) => Promise<Record<string, string>> {
  * One sandbox at the start (or once unlocked): moved, finished, healed, or left for later. true: it was moved. Never
  * throws: whatever goes wrong with one sandbox is logged, it is left as it is, and the next start tries again.
  */
-async function migrateOne(name: string, dir: string, env: Env, images: (text: string) => Promise<Record<string, string>>): Promise<boolean> {
+async function migrateOne(name: string, dir: string, env: Env, images: (text: string) => Promise<Record<string, string>>, look?: Look): Promise<boolean> {
   try {
     if (skipHeld('egress', name, dir) || skipNotMoved('egress', name)) return false
     if (lockIn(dir)) { console.log(`[egress] ${name}: locked, left for when it is unlocked`); return false }
@@ -355,13 +356,13 @@ async function migrateOne(name: string, dir: string, env: Env, images: (text: st
     const text = fs.readFileSync(path.join(dir, COMPOSE), 'utf8')
     const plan = planOf(text, stateOf(name), env, await images(text))
     if (plan.kind !== 'none' && plan.kind !== 'skip') {
-      await move(name, dir, plan)
+      await move(name, dir, plan, { look })
       console.log(`[egress] ${name}: ${DONE[plan.kind]}`)
       return true
     }
     if (plan.kind === 'skip') console.log(`[egress] ${name}: no gateway, ${plan.why}`)
     if (note) {
-      await claimed(name, dir, () => finish(name, dir, note))
+      await claimed(name, dir, () => finish(name, dir, note, look))
       console.log(`[egress] ${name}: what an earlier start left half done is finished`)
       return false
     }
@@ -374,7 +375,7 @@ async function migrateOne(name: string, dir: string, env: Env, images: (text: st
     if (gated) await applyMode(name).catch(err => console.error(`[egress] ${name}: its gateway's configuration could not be written (${messageOf(err)})`))
     const list = await projectContainers(name)
     if (outOfStep(list, gated)) {
-      await heal(name, dir, text, list)
+      await heal(name, dir, text, list, look)
       console.log(`[egress] ${name}: its containers were not made from its file (${gated ? 'no gateway among them' : 'a gateway it no longer has'}): made anew from it`)
     }
     return false
@@ -396,10 +397,10 @@ export async function migrateEgress(): Promise<string[]> {
       ? `[egress] ${egressPendingWhy()}: no sandbox is moved onto or off its gateway`
       : "[egress] Purgatorium is not on egress-net: no sandbox is moved behind a gateway (see check-host.sh)")
   }
-  const images = imagesOnce()
+  const images = imagesOnce(), look = rememberLooks()
   const moved: string[] = []
   for (const { name, dir } of listSandboxDirs()) {
-    if (await serial(name, () => migrateOne(name, dir, env, images))) moved.push(name)
+    if (await serial(name, () => migrateOne(name, dir, env, images, look))) moved.push(name)
   }
   return moved
 }
@@ -437,7 +438,7 @@ export function setGateway(name: string, on: boolean): Promise<void> {
       if (state.gateway !== on) writeState(name, wanted)
       return
     }
-    await move(name, dir, plan, wanted)
+    await move(name, dir, plan, { wanted })
     console.log(`[egress] ${name}: ${on ? 'put behind its gateway' : 'taken off its gateway'} by an admin`)
   })
 }

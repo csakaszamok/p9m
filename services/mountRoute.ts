@@ -4,7 +4,7 @@ import { MountError, type HostMount } from './hostMounts'
 import type { Principal } from './principal'
 
 /** Adding or removing a host mount (routes/sandboxes/[name]/mounts): the admin only, on a sandbox that exists. */
-export async function mountRoute(req: Request, p: Principal, change: (name: string, status: string) => Promise<{ mounts: HostMount[]; also_removed?: HostMount[] }>): Promise<Response> {
+export async function mountRoute(req: Request, p: Principal, change: (name: string, status: string) => Promise<{ mounts: HostMount[]; also_removed?: HostMount[]; deep_sleep?: true; not_moved?: string }>): Promise<Response> {
   // A mount hands a host folder to the sandbox's owner: never their own call
   if (p.role !== 'admin') return Response.json({ error: 'only the administrator can mount host folders' }, { status: 403 })
   const name = new URL(req.url).pathname.split('/')[2]

@@ -174,6 +174,8 @@ async function withTheMove(name: string, file: string, status: string, mounts: H
     fs.writeFileSync(file, edit(fs.readFileSync(file, 'utf8')))
     await composeDown(file, { orphans: true })
     console.log(`[mounts] ${name}: put into deep sleep without the mount, since it cannot be made anew yet: ${err.message}`)
+    // What the list says of it: not that it goes on with its old containers, they are gone
+    await moveSandbox(name).catch(() => {})
     return true
   }
   if (did === 'held') throw new MountError(`nothing was changed: ${name} is being started, or held for a backup. Try again when that is done`, 409)

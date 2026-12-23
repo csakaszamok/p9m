@@ -42,15 +42,21 @@ export function rememberLooks(ask: Look = lookAtFolder, now: () => number = Date
     const look = ask(host, root, stack)
     looks.set(key, { at: now(), look })
     try { return await look } catch (err) {
-      if (!aboutFolder(dockerWords(err), hostRootVolume(stack, root))) failed = { at: now(), err }
+      if (!aboutFolder(err, hostRootVolume(stack, root))) failed = { at: now(), err }
       throw err
     }
   }
 }
 
-/** Whether Docker or docker-filter says it of the folder. A missing image or socket "does not exist" too: only with the volume's name */
-const aboutFolder = (words: string, volume: string): boolean =>
-  /\(rule: /.test(words) || words.includes(volume) || folderWords(words, { host: '', root: '' })?.missing === false
+/**
+ * Whether Docker or docker-filter says it of the folder. A missing image or socket "does not exist" too: only with the
+ * volume's name. Not one that ran into the time limit: Node's words for it hold the whole command, that name with it.
+ */
+function aboutFolder(err: unknown, volume: string): boolean {
+  if ((err as { killed?: unknown })?.killed === true) return false
+  const words = dockerWords(err)
+  return /\(rule: /.test(words) || words.includes(volume) || folderWords(words, { host: '', root: '' })?.missing === false
+}
 
 /** From /proc/self/mountinfo of a container with the folder at /m and its root at /r; sub: the folder's way below the root */
 export function lookOf(mountinfo: string, root: string, sub: string): FolderLook {
@@ -76,7 +82,7 @@ export async function lookAtFolder(host: string, root: string, stack: string): P
   const run = async (mounts: string[], cmd: string[]) => (await execFileAsync('docker', ['run', '--rm', '--label', 'p9m.helper=mount-options', '--network', 'none', ...mounts, HELPER_IMAGE, ...cmd], { timeout: 60_000 })).stdout
   try { return lookOf(await run(mounts, helperCommand('mount-options').cmd), root, sub) } catch (err) {
     const words = dockerWords(err)
-    if (!sub || !aboutFolder(words, hostRootVolume(stack, root)) || !folderWords(words, { host, root })?.missing) throw err
+    if (!sub || !aboutFolder(err, hostRootVolume(stack, root)) || !folderWords(words, { host, root })?.missing) throw err
     // A relative link that leads out Docker looks up beside its own folder of the volume, and finds nothing: told apart
     const ways = waysTo(sub), links = await run(mounts.slice(2), linksCommand(ways)).catch(() => '')
     throw leadsOut(ways, links.split('\n')) ? new Error(`${hostRootVolume(stack, root)}: path escapes the base directory`) : err
@@ -130,7 +136,7 @@ export async function brokenMounts(text: string, o: MountsOn, only: (m: HostMoun
       const { below } = await (o.look ?? lookAtFolder)(mount.host, root, o.stack)
       if (below.length) problem = `${below.join(', ')} ${below.length > 1 ? 'are disks' : 'is a disk'} mounted below the host folder ${mount.host}, which the sandbox would not see: name ${mount.host} itself in HOST_MOUNT_ROOTS too, it is then mounted whole`
     } catch (err) {
-      const words = dockerWords(err), said = aboutFolder(words, hostRootVolume(o.stack, root)) ? folderWords(words, { host: mount.host, root }) : null
+      const words = dockerWords(err), said = aboutFolder(err, hostRootVolume(o.stack, root)) ? folderWords(words, { host: mount.host, root }) : null
       problem = said?.text ?? (/\(rule: /.test(words) ? `docker-filter refuses the host folder ${mount.host}: ${words}` : null)
       if (!said && !problem) console.warn(`[mounts] ${mount.host} could not be looked at before it is mounted: ${words}`)
     }
