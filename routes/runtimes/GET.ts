@@ -11,7 +11,7 @@ export const openapi = {
   security: [{ bearerAuth: [] }],
   responses: {
     200: {
-      description: 'The runtimes; default is the one used when a create request names none; missing says why a runtime cannot run on this host (a create with it is refused), null when it can; docker is false for a runtime that runs no Docker (VM: only the empty template, apps from declared ports); instant is true for the default one while the server keeps sandboxes ready (SANDBOX_POOL): a create without a name, with the empty template and no settings of its own is given one of them',
+      description: 'The runtimes; default is the one used when a create request names none; missing says why a runtime cannot run on this host (a create with it is refused), null when it can; docker is false for a runtime that runs no Docker (VM: only the empty template, apps from declared ports); instant is true for the default one while the server keeps sandboxes ready (SANDBOX_POOL) that the caller can be given: a create without a name, with the empty template and no settings of its own is given one of them',
       content: {
         'application/json': {
           schema: {

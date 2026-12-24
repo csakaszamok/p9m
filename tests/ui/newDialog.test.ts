@@ -46,6 +46,20 @@ describe('one without a name in the list, until its name is known', () => {
     expect(P.pendingRows([{ name: 'p9m-shop', status: 'creating' }], pending)).toEqual(['p9m-(new)'])
     expect(P.pendingRows([{ name: 'p9m-k3x9q2', status: 'creating' }, { name: 'p9m-old', status: 'running' }], pending)).toEqual(['p9m-shop'])
   })
+  it('its answer is here: its page is never "not in this list", whichever comes first, its page or its details', () => {
+    const answered = () => { const pending = new Map([['p9m-(new)', at]]); P.nowNamed(pending, 'p9m-(new)', 'p9m-k3x9q2'); return pending }
+    const listed = [{ name: 'p9m-k3x9q2', status: 'running' }]
+    // Its page first: neither the list nor its details have it yet
+    const first = answered()
+    expect([...first]).toEqual([['p9m-k3x9q2', at]])
+    expect([P.vanished('p9m-k3x9q2', [], first), P.pendingRows([], first)]).toEqual([false, ['p9m-k3x9q2']])
+    // Its details first: it is in the list, and pending no more
+    const second = answered()
+    second.delete('p9m-k3x9q2')
+    expect([P.vanished('p9m-k3x9q2', listed, second), P.pendingRows(listed, second)]).toEqual([false, []])
+    // Neither brought it: then it is said
+    expect(P.vanished('p9m-k3x9q2', [], second)).toBe(true)
+  })
   it('each has a key of its own', () => {
     const pending = new Map<string, number>()
     const a = P.unnamedKey('p9m', pending); pending.set(a, at)
