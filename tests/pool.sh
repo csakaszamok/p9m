@@ -397,6 +397,17 @@ fi
 delete "$G"
 gone "$G" || fail "something of $G is left: $(dir "$G") $(left_of "$G" | paste -sd ' ')"
 pass "Deleted, with nothing of it left"
+# The commands themselves, with its names in them
+A=$(ls -d "opt/archive/$ANN/$G"-* | tail -1)
+awk '/^```/ { if (on && b ~ /\nA=opt\/archive\//) { printf "%s", b; exit } on = !on; b = ""; next } on { b = b $0 "\n" }' docs/archive.md |
+  sed "s#^A=.*#A=$A#; s#alice@example\.com#$ANN#g; s#p9m-alice#$G#g" > "$work/by-hand"
+grep -q 'up -d' "$work/by-hand" || fail "docs/archive.md has no commands to restore by hand"
+t=$(now); bash "$work/by-hand" > "$work/up" 2>&1 </dev/null || { cat "$work/up"; fail "the commands of docs/archive.md"; }
+api_up; [ "$(dir "$G")" = "$POOL/$G" ] || fail "it was put into $(dir "$G")"
+wait_for 240 "the app of the one put back by hand does not answer" says "pool-$ID"; whole "$G" "$ANN"
+wait_for 60 "no login after it was put back by hand" login "$work/$ANN" "$G"
+pass "Put back by hand from its archive, as docs/archive.md says, in $(since "$t") s"
+delete "$G"; gone "$G" || fail "something of $G is left: $(dir "$G") $(left_of "$G" | paste -sd ' ')"
 
 # ---- 7. Restarts
 

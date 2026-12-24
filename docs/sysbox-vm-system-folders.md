@@ -25,6 +25,7 @@ In Docker volumes, which only short-lived helpers with fixed commands write. `<s
     <dir>/work                                      the kernel's work folder
 <sandbox>_system_<dir>                              the overlay of the two, mounted at /<dir>
 opt/sandboxes/<owner>/<sandbox>/system-base         the sandbox's pin: the image reference, then the base's key
+                                                    (Pool/<sandbox>/ for one given as a ready sandbox)
 ```
 
 The compose file of the sandbox names both folders in each overlay volume's options, by where Docker keeps the two volumes on the host. The pin says which base it is: a recreated container, a wake from deep sleep, a restore in place and a restart of Purgatorium all use the same one. If Docker's data folder was moved, the sandbox's next start through Purgatorium makes the overlay volumes and its containers again with the new paths. Nothing is lost: the files are in the other two volumes. A visit to an app of a sleeping sandbox does not do this: its containers still name the old paths and do not start, so start the sandbox in the console once.
@@ -122,7 +123,7 @@ An easier alternative, also explicit: run `apt full-upgrade` inside the machine,
     - `<sandbox>_system` itself is gone: the changes are lost. **To delete the sandbox all the same**, put an empty file `system-lost` into its folder, in Purgatorium's folder on the host, and delete it again. Its archive then has everything but the system folders, and its `manifest.json` says `"system_folders_lost": true`. The file does nothing while the volume is there, and goes at the sandbox's next start.
 
     ```bash
-    sudo touch opt/sandboxes/<owner>/<sandbox>/system-lost
+    sudo sh -c 'touch opt/sandboxes/*/<sandbox>/system-lost'   # * is its owner, or Pool
     ```
 
 - The upper folder and the work folder must be on the same file system, which they are: both are in the sandbox's own volume.

@@ -327,6 +327,14 @@ describe('the round', () => {
     await restart()
     expect([inPool(), keep.poolState().stuck, d.volumes.size]).toEqual([[], [], 0])
   })
+  it('the disk is full, so no marker can be written: it is taken away all the same, and the log says so', async () => {
+    const name = await ready('older'), rename = fs.renameSync
+    vi.stubEnv('SANDBOX_POOL', '0')
+    vi.spyOn(fs, 'renameSync').mockImplementation((a, b) => { if (String(b).endsWith('/pool.json')) throw new Error('ENOSPC'); rename(a, b) })
+    await restart()
+    expect([inPool(), d.containers.has(name), d.volumes.size]).toEqual([[], false, 0])
+    expect(vi.mocked(console.error).mock.calls.map(c => c.join(' '))).toContainEqual(expect.stringMatching(new RegExp(`${name}.*ENOSPC`)))
+  })
   it('a stuck one counts as a ready one, and stops no create', async () => {
     const name = await ready('older')
     d.stuck = 'a volume'

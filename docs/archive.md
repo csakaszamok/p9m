@@ -4,8 +4,8 @@
 
 1. stops the sandbox;
 2. writes every Docker volume of the sandbox's compose project to `opt/archive/<owner>/<name>-<timestamp>/volumes/<volume>.tar.gz` (the DinD data volume holds all inner images, containers and volumes, except `claude_secrets`, the secrets a project brought with `/p9m:teleport`: they never go into an archive, a `qemu` sandbox's neither, which keeps them beside its disk image, and a restored sandbox is teleported into again to get them);
-3. copies the regular files of `opt/sandboxes/<owner>/<name>/` (compose files, certs, credentials; no links, device nodes or other special files) to `.../config/`, and of its `ssh-host-keys` folder only the key files (`ssh_host_{ed25519,ecdsa,rsa}_key` and `.pub`, regular files only) to `.../config/ssh-host-keys/`: a sandbox put back by hand keeps its SSH host keys, so the SSH clients that knew it (the Claude desktop app's included) connect without a changed-key warning and writes `manifest.json` (with the owner, and `secrets_excluded: true`). The archive directory is `0700`;
-4. only then removes the containers, the volumes and `opt/sandboxes/<owner>/<name>/` (and the owner's directory once it is empty). If any archive step fails (a full disk, say) nothing of the sandbox is removed, the unfinished archive is, and the call returns 500. If a volume cannot be removed after that, the call returns 500 too, and the archive is whole. Delete the sandbox again: what is left of it gets a second archive, and is removed. Keep both, the first one has what was gone by then.
+3. copies the regular files of the sandbox's folder, `opt/sandboxes/<owner>/<name>/` (of one that was given as a [ready sandbox](resources.md#ready-sandboxes) `opt/sandboxes/Pool/<name>/`, for all its life) (compose files, certs, credentials; no links, device nodes or other special files) to `.../config/`, and of its `ssh-host-keys` folder only the key files (`ssh_host_{ed25519,ecdsa,rsa}_key` and `.pub`, regular files only) to `.../config/ssh-host-keys/`: a sandbox put back by hand keeps its SSH host keys, so the SSH clients that knew it (the Claude desktop app's included) connect without a changed-key warning and writes `manifest.json` (with the owner, and `secrets_excluded: true`). The archive directory is `0700`;
+4. only then removes the containers, the volumes and the sandbox's folder (and the owner's directory once it is empty). If any archive step fails (a full disk, say) nothing of the sandbox is removed, the unfinished archive is, and the call returns 500. If a volume cannot be removed after that, the call returns 500 too, and the archive is whole. Delete the sandbox again: what is left of it gets a second archive, and is removed. Keep both, the first one has what was gone by then.
 
 An archive whose manifest says `"system_folders_lost": true` has no system folders: they were lost already, and an admin had the `sysbox-vm` sandbox [deleted all the same](sysbox-vm-system-folders.md#limits).
 
@@ -28,9 +28,12 @@ Restoring by hand, an archive of any release, as root (only root can read the ar
 ```bash
 (set -e   # in a shell of its own, which stops at the first error
 A=opt/archive/alice@example.com/p9m-alice-2026-09-26T21-47-01-401Z
-mkdir -p opt/sandboxes/alice@example.com
-cp -r $A/config opt/sandboxes/alice@example.com/p9m-alice
-chmod 700 opt/sandboxes/alice@example.com/p9m-alice
+D=opt/sandboxes/alice@example.com/p9m-alice
+# One that was a ready sandbox goes back into the folder Pool: its compose file says so, and nothing else would start
+! grep -qE "subpath: [\"']?Pool/" $A/config/docker-compose.yml || D=opt/sandboxes/Pool/p9m-alice
+mkdir -p $(dirname $D)
+cp -r $A/config $D
+chmod 700 $D
 SYSBOX_ID=$(sed -n 's/^sysbox:\([0-9]*\):.*/\1/p' /etc/subuid || true)
 for f in $A/volumes/*.tar.gz; do
   v=$(basename $f .tar.gz) shift=
@@ -49,7 +52,7 @@ for f in $A/volumes/*.tar.gz; do
       fallocate --dig-holes /data/p9m-docker.img || echo "warning: p9m-docker.img takes its whole size on the disk" >&2
     fi' _ $v
 done
-docker compose exec p9m-executor docker compose -f /opt/sandboxes/alice@example.com/p9m-alice/docker-compose.yml up -d
+docker compose exec p9m-executor docker compose -f /$D/docker-compose.yml up -d
 docker compose restart p9m-executor   # at its start it lets the web service read the copied folder
 )
 ```
@@ -57,7 +60,7 @@ docker compose restart p9m-executor   # at its start it lets the web service rea
 **An archive made before 0.26.0, of an owner with a `$` in their address:** its `config/authorized_keys` may hold another user's SSH keys ([why](upgrading.md#owners-with-a-in-their-address)), and what took them out of the sandboxes at the upgrade does not run again. Add this line to the block, after its `chmod`; the owner's own keys come back when they add or delete one on their SSH keys page:
 
 ```bash
-(cd opt/sandboxes/alice@example.com/p9m-alice && cat ssh-extra-keys ssh-key.pub > authorized_keys 2> /dev/null || true)
+(cd $D && cat ssh-extra-keys ssh-key.pub > authorized_keys 2> /dev/null || true)
 ```
 
 A `qemu` sandbox's `docker_data` keeps the inner Docker in one file, `p9m-docker.img`, as large as the disk limit and mostly empty. From 0.26.0 on its archive leaves the empty parts out, which makes the delete much faster, and **needs GNU tar or bsdtar to unpack**: BusyBox's tar, the one in `alpine`, stops with `unknown typeflag: 0x53` and leaves the file out. Hence `debian` above. Every other volume's archive, and all from before 0.26.0, unpack with any tar.

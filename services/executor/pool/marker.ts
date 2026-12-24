@@ -175,7 +175,11 @@ export async function dropPoolSandbox(name: string): Promise<void> {
     if (dir && (!isNobodys(name) || wasGiven(name, dir))) throw new Error(`${name} is somebody's: the pool does not remove it`)
     if (dir) {
       const m: Marker = { key: '', madeAt: new Date().toISOString(), ...readMarker(dir), state: 'dropping' }
-      writeMarker(dir, m)
+      try { writeMarker(dir, m) } catch (err) {
+        // On a full disk too, where its removal makes room. The marker that is there keeps it nobody's until its folder goes
+        if (!readMarker(dir)) throw err
+        console.error(`[pool] ${name}: its marker could not be changed, it is removed all the same:`, messageOf(err))
+      }
       try {
         await takeApart(name)
         fs.rmSync(gone, { recursive: true, force: true })
