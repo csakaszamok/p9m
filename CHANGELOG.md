@@ -68,6 +68,7 @@ Upgrading from 0.25: read [Upgrading](docs/upgrading.md#to-0260-the-login-servic
 
 - **An open sandbox page no longer fills the audit log.** Each read of a sandbox's details wrote an `executor.claudeLogin.refresh`, and the look at each running sandbox's companion containers an `executor.timers.restartCompanions` every minute. The first is now recorded only when refused, the second only when it started something or failed.
 - **Small things in the web UI:** text areas look like the other fields; the New sandbox dialog says the name is optional, until you type one; the Files buttons stand on one line; the CPU and memory bars of the Overview keep their width beside a long text; the Registry tab's `docker push` line has the sandbox's own name; and on a phone the sandbox's buttons fit on one row.
+- **The New sandbox dialog checks the name before it is sent.** Browsers ignored the field's rule, since they could not read it.
 - **Every `sysbox-vm` sandbox had the same machine-id, the image's.** Each now has its own, a copy and a backup restored as a new sandbox too; an existing one gets it at its next start.
 - **A few failed SSH sign-ins no longer lock everybody out of a sandbox.** All connections come to it from one address, so a stranger's failures counted against its owner.
 - **A long paste no longer closes the terminal.** The page sent it in one message, and more than 64 KiB of one is not taken. It now goes in pieces; past 2 MiB that what runs in the terminal has not read yet the rest waits in the browser, and the terminal says so.
