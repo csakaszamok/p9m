@@ -27,12 +27,11 @@ Purgatorium abstracts away infrastructure complexity and operational overhead, p
 
 ### The same from a script or an agent
 
-All real runs, in real time; press one to watch it. The agent's is from an earlier release, when a new sandbox came with the hello app by itself, drawn again with today's names.
+All real runs, in real time; press one to watch it.
 
 <table><tr>
-<td width="33%"><a href="docs/media/api-curl.gif"><img src="docs/media/api-curl-thumb.webp" alt="Creating a sandbox with curl and calling its app, in real time: about 2 seconds" width="100%"></a></td>
-<td width="33%"><a href="docs/media/mcp-agent.gif"><img src="docs/media/mcp-agent-thumb.webp" alt="Claude Code creates a sandbox through the MCP server and checks its app (an earlier run, drawn again with today's names)" width="100%"></a></td>
-<td width="33%"><a href="docs/media/mcp-rpc.gif"><img src="docs/media/mcp-rpc-thumb.webp" alt="The MCP server called with curl: tools/list, then create_sandbox, in real time" width="100%"></a></td>
+<td width="50%"><a href="docs/media/api-curl.gif"><img src="docs/media/api-curl-thumb.webp" alt="Creating a sandbox with curl and calling its app, in real time: about 2 seconds" width="100%"></a></td>
+<td width="50%"><a href="docs/media/mcp-rpc.gif"><img src="docs/media/mcp-rpc-thumb.webp" alt="The MCP server called with curl: tools/list, then create_sandbox, in real time" width="100%"></a></td>
 </tr></table>
 
 With curl through the [API](https://csakaszamok.github.io/p9m/latest/api/), by an agent over the [MCP server](https://csakaszamok.github.io/p9m/latest/mcp/), and the MCP server by hand (JSON-RPC over HTTP, so even curl can call its tools).

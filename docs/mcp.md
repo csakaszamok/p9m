@@ -1,7 +1,5 @@
 # MCP
 
-<video controls preload="none" playsinline poster="../media/mcp-agent-poster.webp" src="../media/mcp-agent.mp4" aria-label="Claude Code creates a sandbox through the MCP server and checks its app (an earlier run, drawn again with today's names)" style="width:100%;max-width:960px;border-radius:8px"></video>
-
 The same API is an MCP server at `/mcp` (Streamable HTTP): each endpoint is a tool, such as `list_sandboxes`, `create_sandbox`, `wake_sandbox`, `sleep_sandbox`, `get_sandbox` (with its app links), `set_sleep_settings`, and for the sandbox's files `list_sandbox_files`, `read_sandbox_file`, `write_sandbox_file`, `create_sandbox_folder`, `delete_sandbox_file` and `list_sandbox_volumes` (the apps' volumes, whose paths the other file tools take), and for a VM sandbox (no Docker) `get_ports` and `set_ports`, the ports that get addresses. `get_sandbox_egress` and `request_sandbox_egress` show what a sandbox's outgoing traffic refused and ask for an address (see below). A tool call runs the endpoint with the caller's token, so it can do exactly what that token can do on the REST API; a token limited to one sandbox stays limited to it, and is offered only the tools it may call (no `create_sandbox`, no token or SSH key management). Only tokens are accepted (not a browser session).
 
 For Claude Code, add it by hand (the [p9m plugin](claude-plugin.md) is a deploy skill and does not add it):
