@@ -13,7 +13,7 @@
 # Env vars (all optional): RUNTIME (made the default one; else the server's), ROUNDS (creates measured, 10), KILLS (10),
 # P9M_API (http://localhost:8081), HOST_DOMAIN (lvh.me), UI_HOST
 
-set -euo pipefail
+set -Eeuo pipefail
 P9M_API="${P9M_API:-http://localhost:8081}"
 HOST_DOMAIN="${HOST_DOMAIN:-lvh.me}"
 UI_HOST="${UI_HOST:-p9m.$HOST_DOMAIN}"
@@ -28,6 +28,8 @@ export LC_ALL=C
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; RESET='\033[0m'
 pass() { echo -e "${GREEN}PASS${RESET}: $*"; }
 info() { echo -e "${YELLOW}----${RESET} $*"; }
+# A command that ends the script without a fail says where
+trap '[ "$BASH_SUBSHELL" != 0 ] || echo -e "${RED}FAIL${RESET}: line $LINENO ended the test: $BASH_COMMAND" >&2' ERR
 # To stderr: many are called inside $(...)
 fail() {
   exec >&2
@@ -84,7 +86,8 @@ ready() { local d; for d in "$POOL"/*/; do [ -d "$d" ] || continue; [ "$(state "
 is_ready() { ready >/dev/null; }
 # Its executor has just started: it is in its folder at once, and in the executor's list a moment later
 listed() { wait_for 90 "no ready sandbox after 90 s" is_ready; sleep "${1:-0}"; ready; }
-owner_in_file() { sed -n '/^x-p9m:/,/^[^ ]/s/^  owner: "\(.*\)"$/\1/p' "$1/docker-compose.yml" 2>/dev/null | head -1; }
+# Nothing when it has no such file: one just being made
+owner_in_file() { { sed -n '/^x-p9m:/,/^[^ ]/s/^  owner: "\(.*\)"$/\1/p' "$1/docker-compose.yml" 2>/dev/null || true; } | head -1; }
 all_run() { local s; s=$(docker ps -a --filter "label=com.docker.compose.project=$1" --format '{{.State}}'); [ -n "$s" ] && ! grep -qv running <<<"$s" && docker inspect -f '{{.State.Health.Status}}' "$1-socat" 2>/dev/null | grep -qx healthy; }
 
 # left_of SANDBOX: its containers, volumes and networks; it fails when Docker does not answer
@@ -137,6 +140,7 @@ whole() {
 
 cleanup() {
   local r=$?
+  trap - ERR
   set +e
   info "Cleanup"
   cat "$work/env" > .env
@@ -452,6 +456,8 @@ each_is_one_owners() {
     [ -d "$d" ] || continue
     n=$(basename "$d"); o=$(owner_in_file "$d")
     [ ! -f "$d/pool.json" ] || { [ "$(state "$n")" != claimed ] || fail "$n still says claimed"; continue; }
+    # Removed since the loop looked
+    [ -n "$o" ] || [ -d "$d" ] || continue
     [ -n "$o" ] || fail "$n has neither a marker nor an owner"
     [ -s "$d/incarnation" ] && [ -s "$d/registry.hash" ] && [ -s "$d/ssh-key" ] || fail "$n is $o's, but not whole"
     whole "$n" "$o"
