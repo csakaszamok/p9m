@@ -2364,6 +2364,10 @@ docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> 
 <td>Start it in a running sandbox, and take desktop SSH keys out of it; never add one. Take a sandbox off the Claude desktop tokens that reach it</td>
 </tr>
 <tr>
+<td>SSH keys</td>
+<td>Take a key that its owner has removed out of a sandbox's <code>authorized_keys</code>; never add one</td>
+</tr>
+<tr>
 <td>Outgoing traffic</td>
 <td>The gateways ask the web about each connection, so it can let any through or none. It can also set the server's ranges (<code>egress.setRanges</code>: the never list, the host's addresses, the mode of new sandboxes) and the addresses ping may go to</td>
 </tr>
