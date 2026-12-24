@@ -24,7 +24,7 @@ docker compose exec -T p9m-executor sh -c 'cat /app/data/executor/audit/*.jsonl'
 cd out
 v() { ffmpeg -v error -y -f concat -safe 0 -i $1/list.txt -vf 'fps=30,scale=960:570:flags=lanczos,format=yuv420p' -c:v libx264 -preset veryslow -crf 23 -movflags +faststart -an $1.mp4
   ffmpeg -v error -y -f concat -safe 0 -i $1/list.txt -vf 'fps=12,scale=960:570:flags=lanczos,split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle' $1.gif
-  ffmpeg -v error -y -i $1.mp4 -vf 'fps=0.4,tile=2x5' -frames:v 1 $1-sheet.png; rm -rf $1; }
+  ffmpeg -v error -y -i $1.mp4 -vf 'fps=0.4,tile=2x5' -frames:v 1 $1-sheet.png; sudo rm -rf $1; }
 for n in api-curl mcp-rpc mcp-agent; do v $n; done
 ffmpeg -v error -y -f concat -safe 0 -i frames/list.txt -vf 'fps=30,scale=960:570:flags=lanczos,format=yuv420p' -c:v libx264 -preset veryslow -crf 23 -movflags +faststart -an demo.mp4
 ffmpeg -v error -y -f concat -safe 0 -i frames/list.txt -vf 'fps=12,scale=960:570:flags=lanczos,split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle' demo.gif
