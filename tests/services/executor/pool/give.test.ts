@@ -224,11 +224,31 @@ describe('an error on the way', () => {
     for (let i = 0; i < 200 && fs.existsSync(dirOf(name)); i++) await run(new Promise(r => setTimeout(r, 1)))
     expect([fs.existsSync(dirOf(name)), d.containers.has(name)]).toEqual([false, false])
   })
-  it('after the commit nothing takes it back: the folder\'s sync fails, and it is given all the same', async () => {
-    const [name] = await ready(1), dir = dirOf(name), ino = fs.statSync(dir).ino
-    failing('fsyncSync', fd => fs.fstatSync(fd as number).ino === ino && !fs.existsSync(`${dir}/pool.json`))
-    expect((await create()).name).toBe(name)
+  /** The marker is gone, but its folder's sync fails: after a power cut it could be back */
+  const commitNotOnDisk = (dir: string) => { const ino = fs.statSync(dir).ino; failing('fsyncSync', fd => fs.fstatSync(fd as number).ino === ino && !fs.existsSync(`${dir}/pool.json`)) }
+  it("the commit is not on the disk for sure: it is not given, its marker is back before anything else is done, and it is dropped", async () => {
+    const [name] = await ready(1), dir = dirOf(name), seen: unknown[] = []
+    commitNotOnDisk(dir)
+    d.onList = async n => { if (n === name) seen.push(readMarker(dir)?.state) }
+    const got = await create()
+    expect(got.name).not.toBe(name)
+    expect(isNobodys(name) || !fs.existsSync(dir)).toBe(true)
+    await settled()
+    expect([seen.includes(undefined), fs.existsSync(dir), d.containers.has(name)]).toEqual([false, false, false])
+    expect(() => names.refuseOthersName(name.slice(4), 'bob@x.test')).not.toThrow()
+    expect((await announcedForTests(null)).some(e => e.name === name)).toBe(false)
+  })
+  it('... and the marker cannot be put back either: nobody is told of it, but it stays whole, and the name its owner\'s', async () => {
+    const [name] = await ready(1), dir = dirOf(name), rename = fs.renameSync
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    commitNotOnDisk(dir)
+    vi.spyOn(fs, 'renameSync').mockImplementation((a, b) => { if (b === `${dir}/pool.json` && !fs.existsSync(b)) throw new Error('ENOSPC'); rename(a, b) })
+    expect((await create()).name).not.toBe(name)
+    await run(new Promise(r => setTimeout(r, 50)))
     whole(dir)
+    expect([ownerOfSandbox(name), d.containers.has(name)]).toEqual([ANN, true])
+    expect(() => names.refuseOthersName(name.slice(4), 'bob@x.test')).toThrow()
+    expect(said.mock.calls.map(c => String(c[0]))).toContainEqual(expect.stringMatching(new RegExp(`${name} .*its owner's`)))
   })
   it('the answer is lost after the commit: it is in its owner\'s list, whole, and the next create gives another one', async () => {
     const [one, two] = await ready(2)
@@ -285,6 +305,8 @@ describe('power lost', () => {
     disk(dir, (what, forms) => { forms.forEach((f, i) => cuts.push([`${what}, form ${i}`, f])) })
     expect((await create()).name).toBe(name)
     vi.restoreAllMocks()
+    // Once its user is told, no power cut brings the marker back: the last one, with nothing but what was synced
+    expect(cuts.slice(-3).map(([, files]) => files.has('pool.json'))).toEqual([false, false, false])
     expect(cuts.length).toBeGreaterThan(60)
     const ends = new Set<string>()
     for (const [what, files] of cuts) {
@@ -327,7 +349,24 @@ describe('who asks', () => {
     expect((await ask()).status).toBe(409)
     expect([readMarker(dirOf(name))!.state, give.readyNow()]).toEqual(['ready', [name]])
     quota.full = false
+    // What the web refuses takes none either, though a ready one of that very runtime waits
+    const asks = (b: object) => run(post(new Request('http://localhost/sandboxes', { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(b) })))
+    vi.stubEnv('ALLOWED_RUNTIMES', 'kata')
+    expect((await asks({ runtime: 'sysbox' })).status).toBe(400)
+    vi.stubEnv('ALLOWED_RUNTIMES', 'all')
+    expect((await asks({ template: 'no-such' })).status).toBe(400)
+    expect([readMarker(dirOf(name))!.state, give.readyNow()]).toEqual(['ready', [name]])
+    const { createAuditWriter } = await import('../../../../services/audit/writer')
+    const { setAuditWriterForTests } = await import('../../../../services/audit/index')
+    const auditDir = fs.mkdtempSync(`${root}/audit-`)
+    vi.stubEnv('AUDIT_DIR', auditDir)
+    const writer = createAuditWriter({ dir: auditDir })
+    setAuditWriterForTests(writer)
     const res = await ask()
+    await run(writer.idle())
+    setAuditWriterForTests(null)
+    const lines = fs.readdirSync(auditDir).filter(f => f.endsWith('.jsonl')).flatMap(f => text(auditDir, f).trim().split('\n').map(l => JSON.parse(l)))
+    expect(lines).toEqual([expect.objectContaining({ action: 'sandbox.create', target: expect.objectContaining({ kind: 'sandbox', name, owner: 'ann@x.test' }) })])
     expect([res.status, (await res.json() as { name: string }).name]).toEqual([201, name])
     expect(JSON.stringify(listTokens('ann@x.test').find(t => t.id === info.id))).toContain(name)
     expect(allSandboxDirs().find(s => s.name === name)!.nobodys).toBe(false)

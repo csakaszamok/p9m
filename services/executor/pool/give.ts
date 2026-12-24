@@ -17,7 +17,7 @@ import { claimName } from '../nameOwners'
 import type { CreateArgs } from '../ops'
 import { makeItTheirs } from '../sandboxOps'
 import type { CreatedSandbox } from '../types'
-import { claimed, dropPoolSandbox, handing, readMarker, writeMarker } from './marker'
+import { claimed, dropPoolSandbox, handing, readMarker, writeMarker, type Marker } from './marker'
 import { poolSpec, type PoolSpec } from './spec'
 
 export type { PoolSpec } from './spec'
@@ -25,7 +25,8 @@ export type { PoolSpec } from './spec'
 /**
  * A ready sandbox is given to whoever creates one without a name. Its marker says `claimed`, on the disk, before
  * anything of an owner's is written into it, and goes once all of that is on the disk: a crash in between leaves one
- * that is nobody's still, and is removed at the next start.
+ * that is nobody's still, and is removed at the next start. Its user is told once the marker's removal is on the disk
+ * too: a power cut cannot bring the marker back on one that somebody was given.
  */
 
 /** What the pool's upkeep (keep.ts) tells: the key a ready one has to have. It asks for a refill itself, once no create is under way */
@@ -117,6 +118,16 @@ async function whyNotGood({ name, dir, key }: Taken, p: Pool): Promise<string | 
 const textIfAny = (file: string): string => { try { return fs.readFileSync(file, 'utf8') } catch (err) { if ((err as NodeJS.ErrnoException).code === 'ENOENT') return ''; throw err } }
 const WRITTEN = ['ssh-extra-keys', 'ssh-key', 'ssh-key.pub', 'authorized_keys', 'registry.hash', 'incarnation', 'extras.json', 'docker-compose.yml']
 
+/** The marker's removal may not be on the disk: it is put back, so that this one can be dropped and another one given */
+function takeBack(t: Taken, marker: Marker, owner: string): void {
+  // Its own sync may fail as well: what counts is that the marker is there
+  try { writeMarker(t.dir, marker) } catch (err) { console.error(`[pool] ${t.name}: its marker was not put back whole:`, messageOf(err)) }
+  if (readMarker(t.dir)) return
+  // Without one it is not the pool's to remove, and its name stays its owner's
+  t.undoClaim = () => {}
+  console.error(`[pool] ${t.name} is its owner's (${owner}), who was given another one and not told of it: the disk of opt/sandboxes takes no writes`)
+}
+
 async function giveThis(t: Taken, a: Omit<CreateArgs, 'ownerKeys'>, ownerKeys: string[], p: Pool): Promise<CreatedSandbox> {
   const { name, raw, dir } = t, timer = createStepTimer(), compose = `${dir}/docker-compose.yml`
   const why = await whyNotGood(t, p)
@@ -136,11 +147,12 @@ async function giveThis(t: Taken, a: Omit<CreateArgs, 'ownerKeys'>, ownerKeys: s
   for (const f of WRITTEN) if (fs.existsSync(`${dir}/${f}`)) syncFile(`${dir}/${f}`)
   syncFolder(dir)
   // Still this one's: nothing else may have changed the marker meanwhile
-  if (readMarker(dir)?.state !== 'claimed') throw new Error('its marker does not say claimed any more')
-  // The commit. From here on it is somebody's, whole, and nothing takes it back
+  const marker = readMarker(dir)
+  if (marker?.state !== 'claimed') throw new Error('its marker does not say claimed any more')
+  // The commit, on the disk before anybody is told. From here on it is somebody's, whole, and nothing takes it back
   fs.unlinkSync(`${dir}/${POOL_MARKER}`)
+  try { syncFolder(dir) } catch (err) { takeBack(t, marker, a.owner); throw err }
   handing.delete(name)
-  try { syncFolder(dir) } catch (err) { console.error(`[create] ${name}: given, but its folder may not be on the disk yet: after a power cut now it would be removed:`, messageOf(err)) }
   forgetSandboxDir(name)
   timer.lap('disk')
   console.log(`[create] ${name} given in ${timer.summary()}`)

@@ -18,7 +18,7 @@ import { createsUnderWay, whenNoCreate } from '../busy'
 import { foldersGone, foldersMissing } from '../refusedStarts'
 import { addReady, connectPool, readyNow, takeOut } from './give'
 import { keyOf, keyParts, poolKey } from './key'
-import { claimed, clearLeftFolders, dropPoolSandbox, handing, makeReady, notReadyWhy, readMarker, removeStrays, untilReady, wasGiven, writeMarker, type Marker } from './marker'
+import { claimed, clearLeftFolders, dropPoolSandbox, handing, makeReady, markerUnclear, notReadyWhy, readMarker, removeStrays, untilReady, wasGiven, writeMarker, type Marker } from './marker'
 import { POOL_RUNTIMES } from './runtimes'
 import { poolSpec } from './spec'
 
@@ -103,10 +103,12 @@ function createEnded(): void {
 }
 
 const toldGiven = new Set<string>()
-/** Somebody's, though its file does not say whose: left alone, and said once */
+/** Somebody's, though its file does not say whose, or its marker cannot be read: left alone, and said once */
 function leftAlone(name: string, dir: string): boolean {
   if (!wasGiven(name, dir)) return false
-  if (!toldGiven.has(name)) console.warn(`[pool] ${name} was given to somebody, but its docker-compose.yml does not say to whom: it stays as it is. Its first lines have to be x-p9m:, and under it owner: and created_at:, each on a line of its own`)
+  if (!toldGiven.has(name)) console.warn(markerUnclear(name, dir)
+    ? `[pool] ${name}: its pool.json cannot be read, but its docker-compose.yml names an owner: it stays as it is, and nobody sees it. If it is that owner's, remove ${dir}/pool.json; if not, remove the owner's lines (x-p9m) from the docker-compose.yml, and the pool removes it`
+    : `[pool] ${name} was given to somebody, but its docker-compose.yml does not say to whom: it stays as it is. Its first lines have to be x-p9m:, and under it owner: and created_at:, each on a line of its own`)
   toldGiven.add(name)
   return true
 }

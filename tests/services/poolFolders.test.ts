@@ -233,6 +233,20 @@ describe('the executor', () => {
     expect(names(sandboxesFor(admin))).toEqual([GIVEN, HERS])
     expect(() => sandboxFor(admin, READY, 'see')).toThrow('no such sandbox')
   })
+  it('Back up now: the route answers 404 to the admin, as for a name that is not there', async () => {
+    vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
+    vi.stubEnv('BACKUP_REPOSITORY', 's3:https://s3.example.test/bucket')
+    vi.stubEnv('BACKUP_PASSWORD', 'a-long-enough-password')
+    const { default: post } = await import('../../routes/sandboxes/[name]/backups/POST')
+    const ask = async (name: string) => {
+      const res = await post(new Request(`http://localhost/sandboxes/${name}/backups`, { method: 'POST', headers: { authorization: 'Bearer admin-secret' } }))
+      return [res.status, JSON.stringify(await res.json()).replaceAll(name, 'NAME')]
+    }
+    const none = await ask('p9m-nosuch')
+    expect(none[0]).toBe(404)
+    expect(none[1]).not.toContain('Not found"') // that would be: backups are off
+    expect(await ask(READY)).toEqual(none)
+  })
   it('its registry password opens nothing, also were there one', async () => {
     fs.writeFileSync(path.join(root, POOL_DIR, READY, 'registry.hash'), await hashPassword('secret'))
     fs.writeFileSync(path.join(root, POOL_DIR, GIVEN, 'registry.hash'), await hashPassword('secret'))

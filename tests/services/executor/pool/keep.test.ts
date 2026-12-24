@@ -23,7 +23,7 @@ vi.mock('../../../../services/version', async orig => ({ ...(await orig<object>(
 vi.setConfig({ testTimeout: 60_000 })
 
 const keep = await import('../../../../services/executor/pool/keep')
-const { makeReady, readMarker } = await import('../../../../services/executor/pool/marker')
+const { dropPoolSandbox, makeReady, readMarker } = await import('../../../../services/executor/pool/marker')
 const { readyNow } = await import('../../../../services/executor/pool/give')
 const { sandboxOps } = await import('../../../../services/executor/sandboxOps')
 const names = await import('../../../../services/executor/nameOwners')
@@ -249,6 +249,28 @@ describe('no marker, and its file names nobody', () => {
     await minute()
     expect([fs.existsSync(`${dir}/docker-compose.yml`), d.containers.has(name), d.volumes.has(`${name}_docker_data`)]).toEqual([true, true, true])
     expect(console.warn).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`${name}.*x-p9m`)))
+  })
+})
+
+describe('its marker cannot be read', () => {
+  it.each(['', '{"state":', '{"state":"none we know"}'])('%j, and its file names an owner: it stays, is not given, and the log says so once', async broken => {
+    await restart()
+    const { name } = await run(sandboxOps.createSandbox(ARGS)), dir = `${POOL}/${name}`
+    fs.writeFileSync(`${dir}/pool.json`, broken)
+    await restart()
+    await minute(); await minute()
+    expect([text(dir, 'pool.json'), d.containers.has(name), d.volumes.has(`${name}_docker_data`), readyNow().includes(name), ownerOfSandbox(name)]).toEqual([broken, true, true, false, null])
+    await expect(dropPoolSandbox(name)).rejects.toThrow(/somebody's/)
+    expect(vi.mocked(console.warn).mock.calls.filter(c => new RegExp(`${name}.*pool\\.json`).test(String(c[0])))).toHaveLength(1)
+    // Another one is made ready meanwhile
+    expect(readyNow()).toHaveLength(1)
+  })
+  it('and its file names nobody: it goes, as one that is not whole', async () => {
+    await restart()
+    const [name] = readyNow()
+    fs.writeFileSync(`${POOL}/${name}/pool.json`, '{"state":')
+    await restart()
+    expect([fs.existsSync(`${POOL}/${name}`), d.containers.has(name)]).toEqual([false, false])
   })
 })
 
