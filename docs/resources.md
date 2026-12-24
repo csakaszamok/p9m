@@ -22,9 +22,22 @@ Medians of 10 creates each on a GitHub runner (4 CPUs, nothing else running, 202
 | ... with a name of your own | 1.04 | 1.39 | 1.58 |
 | ... none is ready, right after a hand-out | 1.12 | 1.46 | 1.67 |
 
-What one costs, all the time, until it is given: its containers use about 80 MB of memory and 4% of a CPU core on `sysbox` (measured on the same kind of machine). Users' sandboxes come first: none is made while `SANDBOX_MAX_TOTAL` leaves no place, while less than 2 GB of the host's memory would be left if it used all of its limit, or while the disk has no room for one more; and a ready one is removed when the users' sandboxes need its place or its memory.
+The other runtimes, the same way (2026-12-24):
 
-**One is enough on most servers;** 2 if sandboxes are often made within half a minute of each other. The pool is for `sysbox` only: with another default runtime none is kept, and the log of `p9m-executor` says so.
+| Empty template | The answer | SSH lets you in | Its Docker answers |
+|---|---|---|---|
+| `sysbox-vm`, `SANDBOX_POOL=0` | 1.47 | 3.76 | no Docker |
+| `sysbox-vm`, a ready one is given | 0.11 | 0.42 | no Docker |
+| `kata`, `SANDBOX_POOL=0` | 1.87 | 3.33 | 3.82 |
+| `kata`, a ready one is given | 0.12 | 0.45 | 0.30 |
+| `qemu`, `SANDBOX_POOL=0` | 0.83 | 3.23 | 3.46 |
+| `qemu`, a ready one is given | 0.28 | 0.61 | 0.43 |
+
+With `kata` and `qemu` the answer waits until the VM itself sees its owner's keys, which can take up to a second. A create that finds none ready was 0.1 to 0.3 s slower than one without the pool.
+
+What one costs, all the time, until it is given: its containers use about 80 MB of memory and 4% of a CPU core on `sysbox` (measured on the same kind of machine). Of the host's memory one takes about 65 MB on `sysbox-vm`, 420 MB on `kata` and 340 MB on `qemu`, which run a whole VM each (an earlier measurement had about 500 MB for both). Users' sandboxes come first: none is made while `SANDBOX_MAX_TOTAL` leaves no place, while less than 2 GB of the host's memory would be left if it used all of its limit, or while the disk has no room for one more; and a ready one is removed when the users' sandboxes need its place or its memory.
+
+**One is enough on most servers** with `sysbox` or `sysbox-vm`; 2 if sandboxes are often made within half a minute of each other. With `kata` and `qemu` leave it at 0, or 1 where 500 MB of memory can be spared. The ready ones are of the default runtime; with one that is not among these four none is kept, and the log of `p9m-executor` says so.
 
 The admin's **Overview** shows them under *Host resources*: how many of them are ready, what they use, and while one is missing, why. They are in no list, not the admin's either. After an update, or a change of the settings they are made with, all of them are made anew.
 
