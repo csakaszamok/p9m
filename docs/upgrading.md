@@ -155,6 +155,7 @@ Begin once every sandbox is made anew (`docker compose logs p9m-executor | grep 
 Every sandbox moves to foxglove 0.16.0 in the step in which it is [made anew](#every-sandbox-is-made-anew-once), without a restart of its own. The containers in it come back only if they have a [restart policy](https://docs.docker.com/engine/containers/start-containers-automatically/); start the others again yourself. Its files, volumes and SSH host keys stay, so nobody's `known_hosts` has to change. What is different:
 
 - SSH works while the sandbox's Docker is still starting.
+- `supervisorctl` is gone from the `sysbox`, `kata` and `qemu` sandboxes: their own services (`dockerd`, `frpc`, `sshd`) run under [s6](https://skarnet.org/software/s6/) now. A script of yours that called it needs `s6-svstat /run/foxglove/services/dockerd` for the state, and `s6-svc -r /run/foxglove/services/dockerd` for a restart.
 - A `sysbox-vm` sandbox gets a machine-id of its own; until now all of them had the image's. Software in it that is licensed or registered by the machine-id takes it for a new machine, once.
 - Loading a large image in a `qemu` sandbox no longer gets its VM killed for memory.
 
