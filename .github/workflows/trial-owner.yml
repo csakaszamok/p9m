@@ -1,0 +1,114 @@
+name: Trial owner
+# ONLY ON BRANCH test/instant-runtimes, never merged
+on:
+  push:
+    branches: [test/instant-runtimes]
+concurrency:
+  group: trial-owner
+  cancel-in-progress: true
+env:
+  HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_TOKEN != '' }}
+  SYSBOX_VERSION: 0.7.2
+  SYSBOX_SHA256: 50cde0e1124c2f028792ca66ab6b3949730ec38768dca1ef93d669802275ddd9
+  P9M_TOKEN: abc123
+
+permissions:
+  contents: read
+
+jobs:
+  sysbox:
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 140
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [one, two]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/docker-mirror
+      - name: Log in to Docker Hub
+        if: env.HAS_DOCKERHUB == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Install sysbox
+        run: |
+          # From GitHub: downloads.nestybox.com redirects there now, where the file has no "-0" in its name
+          deb="sysbox-ce_${SYSBOX_VERSION}.linux_amd64.deb"
+          wget -q "https://github.com/nestybox/sysbox/releases/download/v${SYSBOX_VERSION}/$deb"
+          echo "$SYSBOX_SHA256  $deb" | sha256sum -c -
+          # The installer restarts dockerd and refuses to while containers run
+          docker rm -f $(docker ps -aq) 2>/dev/null || true
+          sudo apt-get update -q
+          # Docker has failed to start after the install on a runner now and then: once more, after its logs. A second
+          # failure fails the step
+          if ! sudo apt-get install -y -q jq "./$deb"; then
+            sudo journalctl -u docker -u containerd --no-pager | tail -50 || true
+            sudo systemctl reset-failed docker containerd || true
+            sleep 10
+            sudo systemctl start containerd docker || true
+            sudo dpkg --configure -a
+          fi
+          # sysbox-fs has hung in its start on a runner now and then: systemd ends it after 10 s, the package installs
+          # all the same, and the first sandbox fails. Started again, at most twice; then the step fails
+          # (one unit at a time: is-active of two is true when either runs)
+          up() { systemctl is-active -q sysbox-fs && systemctl is-active -q sysbox-mgr; }
+          for _ in 1 2; do
+            up && break
+            echo "::warning::sysbox did not start with its install: started again"
+            sudo journalctl -u sysbox-fs -u sysbox-mgr --no-pager | tail -40 || true
+            sudo systemctl reset-failed sysbox-fs sysbox-mgr sysbox || true
+            sudo systemctl restart sysbox-fs sysbox-mgr || true
+            sudo systemctl start sysbox || true
+          done
+          up || { echo "::error::sysbox-fs or sysbox-mgr does not run"; exit 1; }
+          docker info --format '{{json .Runtimes}}' | jq -e 'has("sysbox-runc")'
+
+      - name: Build the egress gateway's image
+        run: |
+          image=$(sed -n "s/^export const EGRESS_IMAGE = '\(.*\)'$/\1/p" services/egress/image.ts)
+          [ -n "$image" ]
+          docker build -q -t "$image" images/egress
+
+      - name: .env
+        run: |
+          cat > .env <<EOF
+          ADMIN_TOKEN=$P9M_TOKEN
+          DEFAULT_RUNTIME=sysbox
+          # partial-session.sh waits for the session watch, every 15 s here instead of the default
+          DEEP_SLEEP_CHECK_INTERVAL=15s
+          HOST_ADDRESS=localhost
+          SESSION_SECRET=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+          ADMIN_PASSWORD=$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')
+          # The scripts open the hello app without signing in (the default is owner since 0.12.12: a sign-in redirect)
+          APPS_ACCESS_DEFAULT=public
+          ADMIN_LOGIN=on
+          # The image from this checkout (p9m and p9m-init), not the released one: the release compose file has no build.
+          # Its hostname not its ID, as a server had: Purgatorium must find its own container anyway
+          # Traefik's 443 on 127.0.0.1 only: a proxy on 127.0.0.2:443 on some runners keeps 0.0.0.0:443 from being bound
+          COMPOSE_FILE=docker-compose.yml:docker-compose.dev.yml:tests/compose/hostname-not-id.yml:tests/compose/loopback-443.yml
+          EOF
+      - name: Start the stack
+        id: up
+        if: matrix.part != 'upgrade'
+        run: |
+          docker compose build
+          # Once more when it fails, after what holds the ports (a runner's own trouble, a port in use), which has
+          # failed it now and then. A second failure fails the step
+          if ! docker compose up -d --wait; then
+            sudo ss -ltnp '( sport = :80 or sport = :443 )' || true
+            docker compose ps -a || true
+            docker compose down || true
+            sleep 10
+            docker compose up -d --wait
+          fi
+      - name: pool
+        if: ${{ !cancelled() && steps.up.outcome != 'failure' }}
+        timeout-minutes: 75
+        run: sudo -E env RUNTIME=sysbox ROUNDS=1 PAIRS=20 SHOW=1 bash trial/ci.sh 'owner ${{ matrix.part }}' bash trial/owner.sh
+      - name: The Docker filter refused nothing
+        if: ${{ !cancelled() }}
+        run: bash trial/ci.sh "docker-filter ${{ matrix.part }}" sh -c '! docker compose logs --no-color --no-log-prefix docker-filter | grep " refused "'
