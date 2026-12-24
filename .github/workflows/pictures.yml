@@ -1,0 +1,85 @@
+name: Pictures
+on:
+  push:
+    branches: [test/pictures]
+permissions:
+  contents: write
+env:
+  SYSBOX_VERSION: 0.7.2
+  SYSBOX_SHA256: 50cde0e1124c2f028792ca66ab6b3949730ec38768dca1ef93d669802275ddd9
+  P9M_TOKEN: abc123
+jobs:
+  pictures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/docker-mirror
+      - name: Install sysbox
+        run: |
+          if [ -n "$FROM" ]; then
+            [[ "$FROM" =~ ^[0-9]+\.[0-9]+\.[0-9]+\ [0-9a-f]{64}$ ]] || { echo "::error::sysbox_from is not a version and a SHA-256"; exit 1; }
+            read -r SYSBOX_VERSION SYSBOX_SHA256 <<<"$FROM"
+          fi
+          # From GitHub: downloads.nestybox.com redirects there now, where the file has no "-0" in its name
+          deb="sysbox-ce_${SYSBOX_VERSION}.linux_amd64.deb"
+          wget -q "https://github.com/nestybox/sysbox/releases/download/v${SYSBOX_VERSION}/$deb"
+          echo "$SYSBOX_SHA256  $deb" | sha256sum -c -
+          # The installer restarts dockerd and refuses to while containers run
+          docker rm -f $(docker ps -aq) 2>/dev/null || true
+          sudo apt-get update -q
+          # Docker has failed to start after the install on a runner now and then: once more, after its logs. A second
+          # failure fails the step
+          if ! sudo apt-get install -y -q jq "./$deb"; then
+            sudo journalctl -u docker -u containerd --no-pager | tail -50 || true
+            sudo systemctl reset-failed docker containerd || true
+            sleep 10
+            sudo systemctl start containerd docker || true
+            sudo dpkg --configure -a
+          fi
+          # sysbox-fs has hung in its start on a runner now and then: systemd ends it after 10 s, the package installs
+          # all the same, and the first sandbox fails. Started again, at most twice; then the step fails
+          # (one unit at a time: is-active of two is true when either runs)
+          up() { systemctl is-active -q sysbox-fs && systemctl is-active -q sysbox-mgr; }
+          for _ in 1 2; do
+            up && break
+            echo "::warning::sysbox did not start with its install: started again"
+            sudo journalctl -u sysbox-fs -u sysbox-mgr --no-pager | tail -40 || true
+            sudo systemctl reset-failed sysbox-fs sysbox-mgr sysbox || true
+            sudo systemctl restart sysbox-fs sysbox-mgr || true
+            sudo systemctl start sysbox || true
+          done
+          up || { echo "::error::sysbox-fs or sysbox-mgr does not run"; exit 1; }
+          docker info --format '{{json .Runtimes}}' | jq -e 'has("sysbox-runc")'
+
+      - name: Build the egress gateway's image
+        run: |
+          image=$(sed -n "s/^export const EGRESS_IMAGE = '\(.*\)'$/\1/p" services/egress/image.ts)
+          docker build -q -t "$image" images/egress
+      - name: Start the stack
+        run: |
+          cat > .env <<EOF
+          ADMIN_TOKEN=$P9M_TOKEN
+          DEFAULT_RUNTIME=sysbox
+          SESSION_SECRET=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+          ADMIN_PASSWORD=$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')
+          APPS_ACCESS_DEFAULT=public
+          ADMIN_LOGIN=on
+          USER_CONSOLE=advanced
+          SANDBOX_QUOTA=3
+          GITHUB_STATS=off
+          COMPOSE_FILE=docker-compose.yml:docker-compose.dev.yml:tests/compose/loopback-443.yml
+          EOF
+          docker compose build
+          docker compose up -d --wait || { docker compose ps -a; docker compose down; sleep 10; docker compose up -d --wait; }
+      - name: Record
+        run: bash pictures/run.sh
+      - name: Give the files back
+        if: always()
+        run: |
+          mkdir -p out && docker compose logs --tail 200 p9m > out/p9m.log 2>&1 || true
+          sudo chown -R "$(id -u)" out && cd out && git init -q -b out && git add -A
+          git -c user.name=pictures -c user.email=pictures@example.com commit -qm "Pictures of run $GITHUB_RUN_NUMBER"
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$T" | base64 -w0)" push -qf "https://github.com/$GITHUB_REPOSITORY" out:test/pictures-out
+        env:
+          T: ${{ github.token }}
