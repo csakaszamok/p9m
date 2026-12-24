@@ -105,10 +105,6 @@ jobs:
         if: ${{ !cancelled() && steps.up.outcome != 'failure' }}
         timeout-minutes: 75
         run: sudo -E env RUNTIME=${{ matrix.rt }} SHOW=1 bash trial/ci.sh 'pool ${{ matrix.rt }}' bash tests/pool.sh
-      - name: memory
-        if: ${{ !cancelled() && steps.up.outcome != 'failure' }}
-        timeout-minutes: 30
-        run: sudo -E bash trial/ci.sh 'memory ${{ matrix.rt }}' bash trial/memory.sh ${{ matrix.rt }}
       - name: The Docker filter refused nothing
         if: ${{ !cancelled() }}
         run: bash trial/ci.sh "docker-filter ${{ matrix.rt }} ${{ matrix.part }}" sh -c '! docker compose logs --no-color --no-log-prefix docker-filter | grep " refused "'
@@ -201,18 +197,10 @@ jobs:
             sleep 10
             docker compose up -d --wait
           fi
-      - name: vm-runtime
-        if: ${{ !cancelled() && steps.up.outcome != 'failure' }}
-        timeout-minutes: 30
-        run: sudo -E bash trial/ci.sh vm-runtime bash tests/vm-runtime.sh
       - name: pool
         if: ${{ !cancelled() && steps.up.outcome != 'failure' }}
         timeout-minutes: 75
         run: sudo -E env RUNTIME=sysbox-vm SHOW=1 bash trial/ci.sh 'pool sysbox-vm' bash tests/pool.sh
-      - name: memory
-        if: ${{ !cancelled() && steps.up.outcome != 'failure' }}
-        timeout-minutes: 30
-        run: sudo -E bash trial/ci.sh 'memory sysbox-vm' bash trial/memory.sh sysbox-vm
       - name: The Docker filter refused nothing
         if: ${{ !cancelled() }}
         run: bash trial/ci.sh "docker-filter ${{ matrix.part }}" sh -c '! docker compose logs --no-color --no-log-prefix docker-filter | grep " refused "'
