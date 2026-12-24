@@ -681,8 +681,8 @@
   }
 
   /** The Registry tab: the sandbox's images, their scan results, and whether they can be pulled without a login. */
-  function registryTable(d) {
-    if (!d.repos.length) return `<p class="muted">No images yet — push one: <code>docker push ${esc(d.registry)}/&lt;sandbox&gt;/&lt;app&gt;:1</code></p>`
+  function registryTable(d, sandbox) {
+    if (!d.repos.length) return `<p class="muted">No images yet — push one: <code>docker push ${esc(d.registry)}/${esc(sandbox)}/&lt;app&gt;:1</code></p>`
     const state = v => v.state === 'clean' ? '<span class="ok">clean</span>'
       : v.state === 'flagged' ? '<span class="warn">flagged</span>'
       : v.state === 'error' ? `<span class="warn" title="${esc(v.error || '')}">scan failed</span>`
@@ -1047,7 +1047,7 @@
   function newNameHint(data, begins, runtimes) {
     const { idle_timeout, deep_sleep_after, cpus, memory, runtime, template } = newSandboxBody({ ...data, name: '' }, false, begins)
     const instant = runtimes.find(r => r.name === runtime)?.instant && template === 'empty' && !idle_timeout && !deep_sleep_after && !cpus && !memory
-    return `leave it empty${instant ? ': it is there at once' : ''}`
+    return (data.name || '').trim() ? '' : `optional${instant ? ': without one it is there at once' : ''}`
   }
   /** What stands in the list for one whose name is not known yet: no real name has a bracket */
   function unnamedKey(prefix, pending) {

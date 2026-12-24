@@ -5,6 +5,7 @@ import type { Duplex } from 'node:stream'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { runAuditCall } from '../audit/context'
+import { didNothing } from './audit'
 import { sandboxName } from '../naming'
 import { CONTAINER_NAME, DIR, UUID, type TerminalResume } from '../terminalResume'
 import { WEB_GID } from '../webUser'
@@ -25,7 +26,7 @@ import { bool, int, name as nameCheck, object, str, type Check } from './schema'
  */
 
 /** caller: null when it was refused before anybody knew who it is */
-export interface CallRecord { op: string; caller: Caller | null; requestId: string | null; status: number; ms: number; target?: string; container?: string; rule?: string }
+export interface CallRecord { op: string; caller: Caller | null; requestId: string | null; status: number; ms: number; target?: string; container?: string; rule?: string; didNothing?: true }
 
 export interface ServerOptions { path: string; exec: Executor; proofs: ProofCheck; onCall?: (e: CallRecord) => void; maxUpload: number; maxShells?: number }
 
@@ -241,6 +242,7 @@ export async function startExecutorServer(o: ServerOptions): Promise<{ close(): 
           }
           const detail = Object.keys(scratch.detail).length ? { 'x-p9m-audit-detail': JSON.stringify(scratch.detail) } : {}
           res.writeHead(200, { 'content-type': 'application/json', ...detail }).end(JSON.stringify(answer ?? null))
+          return record({ op, caller, requestId, status: 200, target, ...(didNothing(op, answer) ? { didNothing: true } : {}) }, start)
         }
       }
       record({ op, caller, requestId, status: 200, target }, start)

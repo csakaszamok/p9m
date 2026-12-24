@@ -22,7 +22,7 @@ await page.click('[data-new]')
 await page.waitForFunction(() => document.querySelector('[data-runtimes] option') && document.querySelector('[data-templates] option'))
 // It opens without a name; this one is given one, and a stack, so that its create can be watched
 const opened = { value: await page.inputValue('[data-new-form] input[name=name]'), placeholder: await page.getAttribute('[data-new-form] input[name=name]', 'placeholder'), hint: await page.locator('[data-name-empty]').innerText() }
-if (opened.value || opened.placeholder !== 'p9m picks a name' || !opened.hint.startsWith('leave it empty')) fail(`the name field opened with ${JSON.stringify(opened)}`)
+if (opened.value || opened.placeholder !== 'p9m picks a name' || !opened.hint.startsWith('optional')) fail(`the name field opened with ${JSON.stringify(opened)}`)
 pass(`the name may stay empty: ${opened.hint}`)
 await page.selectOption('[data-templates]', 'starter')
 const name = `web${Math.random().toString(36).slice(2, 8)}`

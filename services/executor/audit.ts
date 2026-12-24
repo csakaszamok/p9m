@@ -22,9 +22,15 @@ export const READ_OPS: ReadonlySet<string> = new Set([
   'inner.apps', 'inner.containers', 'inner.volumes', 'inner.logs', 'events.drain', 'sandbox.removalPending', 'audit.drain', 'sandbox.shellResize', 'sandbox.shellExit', 'names.removed',
   // Not a read, but only what the web saw a running sandbox show, kept for while it sleeps: as often as its apps change
   'sandbox.remember',
+  // Asked with every read of a sandbox's details, by nobody's wish: it looks at most once a minute and keeps what it saw
+  'claudeLogin.refresh',
   // recordTokens says which of them are worth an event
   'registry.token',
 ])
+
+/** What looks at every running sandbox once a minute, and seldom has anything to do: that a call of it did nothing */
+export const didNothing = (op: string, answer: unknown): boolean =>
+  op === 'timers.restartCompanions' && (answer as { stopped: string[] }).stopped.length === 0
 
 /** Answered by a sandbox's own Docker */
 const INNER_LISTS: ReadonlySet<string> = new Set(['inner.apps', 'inner.containers', 'inner.volumes'])
@@ -32,9 +38,9 @@ const INNER_LISTS: ReadonlySet<string> = new Set(['inner.apps', 'inner.container
 const VIAS: readonly Via[] = ['session', 'token', 'admin-token', 'user-session', 'one-time', 'registry-password']
 const cut = (s: string) => s.length > 512 ? `${s.slice(0, 511)}…` : s
 
-/** The event of one call, or null for a read that was answered */
+/** The event of one call, or null for one that only read, or found nothing to do */
 export function auditOfCall(r: CallRecord): EventInput | null {
-  if (READ_OPS.has(r.op) && r.status < 400) return null
+  if ((READ_OPS.has(r.op) || r.didNothing) && r.status < 400) return null
   // Nor when a sandbox's Docker does not answer: nobody was refused, and it is asked again every 10 s, by an open tab every 2 s
   if (INNER_LISTS.has(r.op) && r.status >= 500) return null
   return eventOf(r)
