@@ -397,6 +397,17 @@ fi
 delete "$G"
 gone "$G" || fail "something of $G is left: $(dir "$G") $(left_of "$G" | paste -sd ' ')"
 pass "Deleted, with nothing of it left"
+# The commands themselves, with its names in them
+A=$(ls -d "opt/archive/$ANN/$G"-* | tail -1)
+awk '/^```/ { if (on && b ~ /\nA=opt\/archive\//) { printf "%s", b; exit } on = !on; b = ""; next } on { b = b $0 "\n" }' docs/archive.md |
+  sed "s#^A=.*#A=$A#; s#alice@example\.com#$ANN#g; s#p9m-alice#$G#g" > "$work/by-hand"
+grep -q 'up -d' "$work/by-hand" || fail "docs/archive.md has no commands to restore by hand"
+t=$(now); bash "$work/by-hand" > "$work/up" 2>&1 </dev/null || { cat "$work/up"; fail "the commands of docs/archive.md"; }
+api_up; [ "$(dir "$G")" = "$POOL/$G" ] || fail "it was put into $(dir "$G")"
+wait_for 240 "the app of the one put back by hand does not answer" says "pool-$ID"; whole "$G" "$ANN"
+wait_for 60 "no login after it was put back by hand" login "$work/$ANN" "$G"
+pass "Put back by hand from its archive, as docs/archive.md says, in $(since "$t") s"
+delete "$G"; gone "$G" || fail "something of $G is left: $(dir "$G") $(left_of "$G" | paste -sd ' ')"
 
 # ---- 7. Restarts
 
@@ -447,7 +458,7 @@ each_is_one_owners() {
   done
 }
 info "8. p9m-executor killed during $KILLS creates"
-GAVE=0 UNANSWERED=0
+GAVE=0 UNANSWERED=0 CLAIMED=0
 # Up to the answer, which in a VM waits until it sees the keys
 LATEST=140; case "$RUNTIME" in kata|qemu) LATEST=1100 ;; esac
 for i in $(seq 1 "$KILLS"); do
@@ -460,12 +471,14 @@ for i in $(seq 1 "$KILLS"); do
   revive; sleep 5
   if [ -f "$POOL/$W/docker-compose.yml" ] && [ ! -f "$POOL/$W/pool.json" ]; then o=given; GAVE=$((GAVE + 1)); [ "$(owner_in_file "$POOL/$W")" = "$u" ] || fail "$W is not $u's"; else o="not given"; fi
   echo "  killed $when: its marker says ${SAID:-nothing, it is gone}, the answer $(cat "$f.code"), $W $o"
-  if [ "$(cat "$f.code")" = 201 ]; then n=$(jq -r .name "$f"); [ -n "$(dir "$n")" ] || fail "$n was answered, and is gone"; else UNANSWERED=$((UNANSWERED + 1)); fi
+  if [ "$(cat "$f.code")" = 201 ]; then n=$(jq -r .name "$f"); [ -n "$(dir "$n")" ] || fail "$n was answered, and is gone"; [ "$n" != "$W" ] || [ "$o" = given ] || fail "$n was answered, but is not given"; else UNANSWERED=$((UNANSWERED + 1)); fi
+  [ "$SAID" != claimed ] || CLAIMED=$((CLAIMED + 1))
   [ "$SAID" != claimed ] || [ "$o" = given ] || wait_for 60 "$W, which was claimed, is not gone" gone "$W"
   each_is_one_owners
 done
 [ "$UNANSWERED" -gt 0 ] || fail "every create was answered before the kill: these say nothing about a hand-out cut short"
-pass "Killed at $KILLS moments ($UNANSWERED creates not answered, $GAVE given): none with two owners' keys, none without a marker and an owner"
+[ "$CLAIMED" -gt 0 ] || fail "none was killed while the marker said claimed: these say nothing about a hand-out cut short"
+pass "Killed at $KILLS moments ($CLAIMED while claimed, $UNANSWERED creates not answered, $GAVE given): none with two owners' keys, none without a marker and an owner"
 info "...right after a hand-out, and in the middle of the refill"
 filling() { { grep -l '"filling"' "$POOL"/*/pool.json 2>/dev/null || true; } | xargs -r -n1 dirname | xargs -r -n1 basename; }
 refills() { [ -n "$(filling)" ]; }

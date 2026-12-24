@@ -749,7 +749,7 @@ function showDetails(name) {
   let drawn
   // Opened by its address: the list is on its way (initSandboxes shows it then)
   if (!firstList) drawPanel(P9mPanel.loadingPanel({ name, status: '' }, { shortName }))
-  else if (listLoaded && !pending.has(name) && !sandboxes.some(s => s.name === name)) showGone(name, `${shortName(name)} is not in this list: it may be archived.`)
+  else if (listLoaded && P9mPanel.vanished(name, sandboxes, pending)) showGone(name, `${shortName(name)} is not in this list: it may be archived.`)
   else if (view === 'mine' && isAdmin && !pending.has(name) && sandboxes.some(s => s.name === name && s.owner !== me)) {
     // Another user's, by a link: its page is under All sandboxes
     drawPanel(P9mPanel.loadingPanel({ name, status: '' }, { shortName }))
@@ -1253,7 +1253,7 @@ async function submitNew(ev) {
   }
   if (!body.name) {
     const shown = selected === full
-    pending.delete(full)
+    P9mPanel.nowNamed(pending, full, made.name)
     full = made.name
     // Moved on to another sandbox meanwhile: its page stays
     if (shown) { await details.leave(true); void openDetails(full) }
@@ -1268,6 +1268,8 @@ async function submitNew(ev) {
     if (selected === full) showPanel(full)
   } catch { /* the list below brings it */ }
   await loadList()
+  // Made, whatever the two reads said: its page asks for it again, and says what is wrong
+  if (pending.delete(full)) renderRows()
   if (selected === full) showPanel(full)
 }
 

@@ -295,6 +295,22 @@ describe('its marker cannot be read', () => {
   })
 })
 
+it("instant: for whom a ready one can be: not the admin where users' sleep times are cut, as theirs are not", async () => {
+  const { inProcessOps } = await import('../../../../services/executor/inProcess')
+  const instant = async (sub: string, role: string) => (await inProcessOps['host.info']({ sub, role, via: 'session' } as never, { want: ['instant'] } as never) as { instant: boolean }).instant
+  const both = async () => [await instant('admin', 'admin'), await instant('ann@x.test', 'user')]
+  expect(await both()).toEqual([false, false]) // no pool yet
+  await restart()
+  expect(await both()).toEqual([true, true])
+  for (const [k, low, high] of [['SANDBOX_MAX_IDLE_TIMEOUT', '10m', '2h'], ['SANDBOX_MAX_DEEP_SLEEP_AFTER', '1d', '30d']]) {
+    vi.stubEnv(k, low)
+    expect(await both(), k).toEqual([false, true])
+    vi.stubEnv(k, high)
+    expect(await both(), k).toEqual([true, true])
+    vi.stubEnv(k, '')
+  }
+})
+
 describe('the round', () => {
   it('a volume cannot be removed: tried again after 1, 2 and 4 minutes, in stuck meanwhile; then it is gone, also with SANDBOX_POOL=0', async () => {
     const name = await ready('older')
@@ -310,6 +326,14 @@ describe('the round', () => {
     d.stuck = ''
     await restart()
     expect([inPool(), keep.poolState().stuck, d.volumes.size]).toEqual([[], [], 0])
+  })
+  it('the disk is full, so no marker can be written: it is taken away all the same, and the log says so', async () => {
+    const name = await ready('older'), rename = fs.renameSync
+    vi.stubEnv('SANDBOX_POOL', '0')
+    vi.spyOn(fs, 'renameSync').mockImplementation((a, b) => { if (String(b).endsWith('/pool.json')) throw new Error('ENOSPC'); rename(a, b) })
+    await restart()
+    expect([inPool(), d.containers.has(name), d.volumes.size]).toEqual([[], false, 0])
+    expect(vi.mocked(console.error).mock.calls.map(c => c.join(' '))).toContainEqual(expect.stringMatching(new RegExp(`${name}.*ENOSPC`)))
   })
   it('a stuck one counts as a ready one, and stops no create', async () => {
     const name = await ready('older')

@@ -89,6 +89,7 @@ const picked = (await answer.json()).name
 console.log(`created ${picked.replace(/^[^-]+-/, '')}`)
 await page.waitForFunction(n => new URLSearchParams(location.search).get('open') === n && !document.querySelector('tr[data-name$=")"]'), picked, { timeout: 30000 })
   .catch(async () => fail(`the page of ${picked} did not open: ${page.url()} [${await panel()}]`))
+await page.waitForSelector('[data-tab=settings]', { timeout: 30000 }).catch(async () => fail(`the panel of ${picked} did not open: [${await panel()}]`))
 if (errors.length) fail(`script errors: ${errors.join('; ')}`)
 pass(`without a name: ${picked} was made, and its page opened`)
 await browser.close()

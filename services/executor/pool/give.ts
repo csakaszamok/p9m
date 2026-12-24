@@ -106,8 +106,8 @@ function take(owner: string): Taken | null {
 }
 
 /** Null when it can be given: made as one would be made now, and every container its file names runs */
-async function whyNotGood({ name, dir, key }: Taken, p: Pool): Promise<string | null> {
-  const [now, list] = await Promise.all([p.key(), dockerode().listContainers({ all: true, filters: { label: [`com.docker.compose.project=${name}`] } })])
+async function whyNotGood({ name, dir, key }: Taken, now: string): Promise<string | null> {
+  const list = await dockerode().listContainers({ all: true, filters: { label: [`com.docker.compose.project=${name}`] } })
   if (now !== key) return 'another one would be made now'
   const file = yaml.load(fs.readFileSync(`${dir}/docker-compose.yml`, 'utf8')) as { services: Record<string, unknown> }
   const running = new Set(list.filter(c => c.State === 'running').map(c => c.Labels['com.docker.compose.service']))
@@ -153,9 +153,9 @@ export function keysSeen(name: string, runtime: string, text: string): Promise<v
   })()
 }
 
-async function giveThis(t: Taken, a: Omit<CreateArgs, 'ownerKeys'>, ownerKeys: string[], p: Pool, runtime: string): Promise<CreatedSandbox> {
+async function giveThis(t: Taken, a: Omit<CreateArgs, 'ownerKeys'>, ownerKeys: string[], now: string, runtime: string): Promise<CreatedSandbox> {
   const { name, raw, dir } = t, timer = createStepTimer(), compose = `${dir}/docker-compose.yml`
-  const why = await whyNotGood(t, p)
+  const why = await whyNotGood(t, now)
   if (why) throw new Error(why)
   timer.lap('look')
   const theirs = await makeItTheirs(dir, { name, ownerKeys, sshKeys: a.sshKeys })
@@ -190,14 +190,17 @@ async function giveThis(t: Taken, a: Omit<CreateArgs, 'ownerKeys'>, ownerKeys: s
 export async function tryReady(a: Omit<CreateArgs, 'ownerKeys'>, ownerKeys: string[]): Promise<{ given: CreatedSandbox } | { why: string | null }> {
   const p = pool
   if (!p) return { why: null }
-  let runtime: string
+  let runtime: string, now: string
   try {
     const spec = await poolSpec(), why = whyNotReady(a, spec)
     if (why) return { why }
     runtime = spec.runtime
+    if (!ready.length) return { why: 'none is ready' }
+    // Before one is taken: what goes wrong here is no fault of a ready one
+    now = await p.key()
   } catch (err) { return { why: messageOf(err) } }
   for (let t: Taken | null; (t = take(a.owner));) {
-    try { return { given: await giveThis(t, a, ownerKeys, p, runtime) } } catch (err) {
+    try { return { given: await giveThis(t, a, ownerKeys, now, runtime) } } catch (err) {
       console.warn(`[pool] ${t.name} is not given but removed: ${messageOf(err)}`)
       drop(t)
     }

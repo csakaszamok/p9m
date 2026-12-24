@@ -255,6 +255,16 @@ describe('an error on the way', () => {
     expect(() => names.refuseOthersName(name.replace('p9m-', ''), 'bob@x.test')).not.toThrow()
     expect((await announcedForTests(null)).some(e => e.name === name)).toBe(false)
   })
+  it('the key cannot be worked out: every ready one stays, and an ordinary create follows', async () => {
+    const two = await ready(2)
+    const said = vi.spyOn(console, 'log')
+    give.connectPool({ key: async () => { throw new Error('the template cannot be read') } })
+    expect(two).not.toContain((await create()).name)
+    expect([give.readyNow(), two.map(n => readMarker(dirOf(n))!.state)]).toEqual([two, ['ready', 'ready']])
+    expect(said.mock.calls.join('\n')).toContain('the template cannot be read')
+    give.connectPool({ key: async () => 'k' })
+    expect((await create()).name).toBe(two[0])
+  })
   it('its name cannot be claimed: the ready one stays, and an ordinary create follows', async () => {
     const [name] = await ready(1)
     failing('renameSync', (_a, b) => String(b).endsWith('/data/sandbox-names.json') || /names?[^/]*\.json$/.test(String(b)))
