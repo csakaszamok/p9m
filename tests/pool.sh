@@ -63,7 +63,7 @@ median() { sort -n "$1" | awk '{ v[NR] = $1 } END { if (!NR) print "-"; else pri
 with() { curl -s -m 600 -o "$work/body" -w '%{http_code}' -X "$2" -H "Authorization: Bearer $1" -H 'Content-Type: application/json' ${4:+-d "$4"} "$P9M_API$3" || echo 000; }
 said() { head -c 400 "$work/body"; }
 admin() { with "$P9M_TOKEN" "$@"; }
-detail() { [ "$(admin GET "/sandboxes/$1")" = 200 ] && jq -r ".$2 // \"\"" "$work/body"; }
+detail() { admin GET "/sandboxes/$1" > "$work/code"; [ "$(cat "$work/code")" = 200 ] && jq -r ".$2 // \"\"" "$work/body"; }
 api_up() { local i; for i in $(seq 1 100); do [ "$(admin GET /sandboxes/summary)" = 200 ] && return 0; sleep 2; done; return 1; }
 wait_for() { local end=$(($(date +%s) + $1)) what=$2; shift 2; until "$@"; do [ "$(date +%s)" -lt "$end" ] || fail "$what"; sleep 1; done; }
 # settings KEY=VALUE...: .env as it was, with these, and the stack brought up with it
@@ -130,7 +130,7 @@ sample() { local w; for w in time ssh docker; do grep -vx -- - "$2.$w" >> "$work
 whole() {
   local d own other; d=$(dir "$1")
   own=$ANN other=$BOB; [ "$2" = "$ANN" ] || { own=$BOB other=$ANN; }
-  [ "$(detail "$1" owner)" = "$2" ] || fail "$1: Purgatorium says it is '$(jq -r .owner "$work/body" 2>/dev/null)', not $2's"
+  [ "$(detail "$1" owner)" = "$2" ] || fail "$1: Purgatorium answered $(cat "$work/code") $(said), not that it is $2's"
   grep -qF "$(cut -d' ' -f2 "$work/$own.pub")" "$d/authorized_keys" || fail "$1: the key of $own is not in it"
   ! grep -qF "$(cut -d' ' -f2 "$work/$other.pub")" "$d/authorized_keys" || fail "$1: the key of $other is in it"
 }
