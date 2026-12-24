@@ -1,8 +1,7 @@
 name: Trial instant runtimes
 # ONLY ON BRANCH test/instant-runtimes, never merged
 on:
-  push:
-    branches: [test/instant-runtimes]
+  workflow_dispatch:
 concurrency:
   group: trial-instant
   cancel-in-progress: true

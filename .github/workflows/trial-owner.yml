@@ -1,8 +1,7 @@
 name: Trial owner
 # ONLY ON BRANCH test/instant-runtimes, never merged
 on:
-  push:
-    branches: [test/instant-runtimes]
+  workflow_dispatch:
 concurrency:
   group: trial-owner
   cancel-in-progress: true
