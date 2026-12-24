@@ -14,7 +14,7 @@ import { RawAnswer } from './innerLink'
 import type { Executor, OpName } from './ops'
 import type { ProofCheck } from './proof'
 import type { Caller, ShellHandle } from './types'
-import { decodeSystem, OP_SCHEMAS, toWireError, type WireError } from './wire'
+import { decodeSystem, keepsBack, OP_SCHEMAS, toWireError, type WireError } from './wire'
 import { bool, int, name as nameCheck, object, str, type Check } from './schema'
 
 /**
@@ -249,6 +249,7 @@ export async function startExecutorServer(o: ServerOptions): Promise<{ close(): 
       record({ op, caller, requestId, status: 200, target }, start)
     } catch (err) {
       const w = answerError(res, err)
+      if (w.status >= 500 && keepsBack(err)) console.error('[executor] %s failed:', op, err)
       if (w.status === 413) req.destroy()
       record({ op, caller, requestId, status: w.status, target, ...(w.name === 'ExecutorError' ? { rule: w.message } : {}) }, start)
     }
@@ -360,6 +361,7 @@ export async function startExecutorServer(o: ServerOptions): Promise<{ close(): 
       if (handle.stream.destroyed) over(true)
     } catch (err) {
       const w = toWireError(err)
+      if (w.status >= 500 && keepsBack(err)) console.error('[executor] %s failed:', op, err)
       refuse(w.status, JSON.stringify(w))
       record({ op, caller, requestId, status: w.status, target, container, ...(w.name === 'ExecutorError' ? { rule: w.message } : {}) }, start)
     }

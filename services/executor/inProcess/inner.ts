@@ -42,7 +42,7 @@ const apps: Handler<'inner.apps'> = async (_caller, { name }) => {
     const theirs = err instanceof InnerError || err instanceof ReaderSaid || (err as Error | null)?.message === NO_DOCKER
     if (!theirs && Date.now() - (said.get(name) ?? -Infinity) >= SAID_EVERY_MS) {
       said.set(name, Date.now())
-      console.error(`[apps] ${name}: its containers could not be asked for:`, err)
+      console.error('[apps] %s: its containers could not be asked for:', name, err)
     }
     throw err
   }

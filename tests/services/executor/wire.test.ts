@@ -1,4 +1,9 @@
-import { describe, it, expect } from 'vitest'
+import { execFile } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { promisify } from 'node:util'
+import { describe, it, expect, vi } from 'vitest'
 import { RefusedError } from '../../../services/backup/access'
 import { BusyError, TooLateError } from '../../../services/backup/errors'
 import { QuietTimeoutError } from '../../../services/backup/quiet'
@@ -9,7 +14,7 @@ import { InnerError } from '../../../services/inner/carry'
 import type { OpName } from '../../../services/executor/ops'
 import { CleaningUpError } from '../../../services/executor/removals'
 import type { Caller } from '../../../services/executor/types'
-import { decodeSystem, encodeCaller, ERROR_CLASSES, fromWireError, OP_SCHEMAS, principalCheck, toWireError, type WireError } from '../../../services/executor/wire'
+import { decodeSystem, encodeCaller, ERROR_CLASSES, fromWireError, keepsBack, OP_SCHEMAS, principalCheck, toWireError, type WireError } from '../../../services/executor/wire'
 import { HeldError } from '../../../services/hold'
 import { MountError } from '../../../services/hostMounts'
 import { LockedError } from '../../../services/lock'
@@ -77,6 +82,48 @@ describe('errors across the wire', () => {
     const w = toWireError(Object.assign(new Error('x'), { cause: new Error('inner'), fn: () => 1, big: 'y'.repeat(20_000) }))
     expect(w.fields).toBeUndefined()
     expect(toWireError('just a string')).toEqual({ name: 'Error', message: 'just a string', status: 500 })
+  })
+})
+
+describe('an error of none of our classes tells the web no path of the host, no command line and no stack', () => {
+  const text = (err: unknown) => JSON.stringify(toWireError(err))
+  it('a real command that fails: what it said, not how it was called, nor the rest of what it wrote', async () => {
+    const err = await promisify(execFile)(process.execPath, ['-e', 'console.log("OUT"); console.error("no space left on device"); process.exit(3)', '--', '--password=s3cret']).catch((e: unknown) => e)
+    expect((err as { cmd: string }).cmd).toContain('s3cret')
+    expect(toWireError(err)).toEqual({ name: 'Error', message: 'no space left on device', status: 500 })
+    expect(keepsBack(err)).toBe(true)
+  })
+  it('one that said nothing, and one of several lines without its cmd', () => {
+    expect(toWireError(Object.assign(new Error('Command failed: docker run -e A=s3cret'), { cmd: 'docker run -e A=s3cret', stderr: '' })).message).toBe("a command failed without a word: see p9m-executor's log")
+    expect(toWireError(new Error('Command failed: docker compose -f /srv/x up\nno such image')).message).toBe('no such image')
+  })
+  it('a real file that is not there: its name and its code, not its folder', () => {
+    const file = path.join(os.tmpdir(), 'p9m-none', 'egress.json')
+    let err: unknown
+    try { fs.readFileSync(file) } catch (e) { err = e }
+    expect(toWireError(err)).toEqual({ name: 'Error', message: "ENOENT: no such file or directory, open 'egress.json'", status: 500, code: 'ENOENT' })
+  })
+  it("Docker's own words stay, without the host's folders; its status too", () => {
+    vi.stubEnv('HOST_SANDBOXES_DIR', '/data/boxes/')
+    const said = 'mount /data/boxes/ann/p9m-a:/var/lib/docker/volumes/p9m-a_docker_data/_data/x: no such file, see /home/ann/p9m/opt/sandboxes/ann'
+    const err = Object.assign(new Error(`(HTTP code 500) server error - ${said} `), { statusCode: 500, reason: 'server error', json: { message: said } })
+    expect(toWireError(err)).toEqual({ name: 'Error', statusCode: 500, status: 500, message: '(HTTP code 500) server error - mount opt/sandboxes/ann/p9m-a:volume p9m-a_docker_data/x: no such file, see opt/sandboxes/ann ' })
+    vi.unstubAllEnvs()
+  })
+  it('a message of a megabyte takes no time', () => {
+    const start = performance.now()
+    toWireError(new Error('/'.repeat(1_000_000)))
+    toWireError(new Error('/volumes/x'.repeat(100_000)))
+    expect(performance.now() - start).toBeLessThan(2000)
+  })
+  it('no stack, no cause, and the words kept for the log stay behind', () => {
+    const err = Object.assign(new Error('other sandboxes', { cause: new Error('/srv/inner') }), { log: 'p9m-of-somebody-else' })
+    expect(text(err)).toBe('{"name":"Error","message":"other sandboxes","status":500}')
+  })
+  it('a message of ours is as it was, a path in a sandbox too', () => {
+    for (const m of ['No such folder: /root/project', 'Only /root/a and /opt/sandboxes-x can be used', 'over your limit']) {
+      expect([toWireError(new Error(m)).message, keepsBack(new Error(m))]).toEqual([m, false])
+    }
   })
 })
 

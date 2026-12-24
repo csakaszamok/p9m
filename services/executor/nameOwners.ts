@@ -196,7 +196,7 @@ export function claimName(raw: string, owner: string): () => void {
   refuseOthersName(raw, owner)
   const before = known().names.get(raw) ?? null
   commit(withName(known(), raw, { owner }))
-  return () => { try { commit(withName(known(), raw, before)) } catch (err) { console.error(`[names] ${raw}: stays ${owner}'s:`, textOf(err)) } }
+  return () => { try { commit(withName(known(), raw, before)) } catch (err) { console.error("[names] %s: stays %s's:", raw, owner, textOf(err)) } }
 }
 
 /**
@@ -213,7 +213,7 @@ export function nameRemoved(raw: string, owner: string | null): void {
   } catch (err) {
     // Not on the disk: remembered here, so that clearName waits for the last push all the same
     if (next) state = next
-    console.error(`[names] ${raw}: when it was removed is not written down:`, textOf(err))
+    console.error('[names] %s: when it was removed is not written down:', raw, textOf(err))
   }
 }
 

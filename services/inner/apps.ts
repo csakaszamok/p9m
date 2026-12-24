@@ -105,7 +105,7 @@ export async function appsOf(asked: Asked): Promise<InnerContainer[]> {
   try { return await read(asked) } catch (err) {
     // The sandbox's fault is no news, and is asked for again every 10 s. Our own would be seen nowhere else: the audit log leaves both out
     const theirs = err instanceof InnerError || err instanceof Refused || err instanceof Odd
-    if (!theirs && toSay('error', name)) console.error(`[apps] ${name}: its containers could not be read:`, err)
+    if (!theirs && toSay('error', name)) console.error('[apps] %s: its containers could not be read:', name, err)
     throw err
   }
 }
