@@ -16,7 +16,7 @@ export const SAMPLE: Record<OpName, unknown> = {
   'timers.enforceLock': { name: 'p9m-a' }, 'timers.restartCompanions': { name: 'p9m-a' }, 'timers.keepPrune': { name: 'p9m-a' },
   'sandbox.setLimits': { name: 'p9m-a', limits: { cpus: 1 } }, 'sandbox.setSleep': { name: 'p9m-a', changes: { idle_timeout: '1h' } },
   'sandbox.setDiskLimit': { name: 'p9m-a', bytes: 2 ** 30 }, 'sandbox.setMounts': { name: 'p9m-a', mounts: [{ host: '/srv/data', target: '/data', readonly: true }] },
-  'sandbox.setAuthorizedKeys': { name: 'p9m-a', ownerKeys: SIGNED }, 'sandbox.addExtraKey': { name: 'p9m-a', key: KEY, ownerKeys: SIGNED },
+  'sandbox.setAuthorizedKeys': { name: 'p9m-a', ownerKeys: SIGNED, onlyRemove: true }, 'sandbox.addExtraKey': { name: 'p9m-a', key: KEY, ownerKeys: SIGNED },
   'sandbox.createGeneratedKey': { name: 'p9m-a' }, 'sandbox.generatedKey': { name: 'p9m-a' }, 'claudeCode.keys': { name: 'p9m-a', liveTokens: [] }, 'dockerKeys.rotate': { name: 'p9m-a', restart: false },
   'copyConsent.set': { name: 'p9m-a', grant: true }, 'copyConsent.take': { name: 'p9m-a' },
   'claudeLogin.forget': { name: 'p9m-a' }, 'claudeLogin.refresh': { name: 'p9m-a' },

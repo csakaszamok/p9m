@@ -50,6 +50,7 @@ const USES: Record<string, SystemTask[]> = {
   'services/restoreAsNew.ts': ['follow-up'],
   'services/sandbox.ts': ['follow-up'],
   'services/sandboxCreate.ts': ['summary'],
+  'services/sandboxKeys.ts': ['ssh-keys'],
   'services/sessionWatch.ts': ['session-watch'],
   'services/sleepTimes.ts': ['access'],
   'services/summary.ts': ['summary'],

@@ -69,12 +69,15 @@ export const SYSTEM_OPS: Record<SystemTask, readonly OpName[]> = {
   'follow-up': ['sandbox.created', 'backup.restoreJob', 'backup.restoreCreated', 'backup.restoreCommit', 'backup.restoreAbandon', 'sandbox.create'],
   // A pull, for the scans and for public images; more only with a sandbox's password: registryToken.ts
   registry: ['registry.token'],
+  // A key its owner removed, out of a sandbox it is still in: sandboxKeys.ts
+  'ssh-keys': ['sandbox.setAuthorizedKeys'],
 }
 
 /** Rules on what a system task may give; the text is the rule it breaks */
 export const SYSTEM_ARGS: Partial<Record<SystemTask, Partial<Record<OpName, (args: never) => string | null>>>> = {
   // Whose tokens ended only: a key added would be a way in
   wake: { 'claudeCode.keys': (a: OpIn<'claudeCode.keys'>) => a.add || a.move ? 'it may only take keys away' : null },
+  'ssh-keys': { 'sandbox.setAuthorizedKeys': (a: OpIn<'sandbox.setAuthorizedKeys'>) => a.onlyRemove === true ? null : 'it may only take keys away' },
   'deep-sleep': { 'sandbox.deepSleep': (a: OpIn<'sandbox.deepSleep'>) => a.ifDue === true ? null : 'only when it is due (ifDue)' },
   egress: { 'egress.change': (a: OpIn<'egress.change'>) => 'expire' in a.change ? null : 'only expire' },
   // The handler gives no more than that either: refused here, it is seen in the audit log
