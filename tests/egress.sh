@@ -682,7 +682,7 @@ import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(('$s
   [ -n "$addr" ] && expect "$rt Purgatorium stopped: the same at its address" 000 "$(get "$full" --resolve "example.com:443:$addr" https://example.com/)"
   since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   docker compose start p9m >/dev/null 2>&1
-  for _ in $(seq 90); do docker compose logs --since "$since" p9m 2>/dev/null | grep -q '\[egress\] answering the gateways' && break; sleep 1; done
+  for _ in $(seq 90); do docker compose logs --since "$since" p9m 2>/dev/null | grep '\[egress\] answering the gateways' >/dev/null && break; sleep 1; done
   [ -n "$cdn" ] && expect "$rt Purgatorium started: an allowed CDN site answers at the first try, at the address looked up before" answered "$(answered "$(get "$full" --resolve "cdn.jsdelivr.net:443:$cdn" https://cdn.jsdelivr.net/npm/)")"
 
   delete_later "$full" "$full2"

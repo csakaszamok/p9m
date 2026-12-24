@@ -31,6 +31,7 @@
 # Env vars (optional): P9M_API (http://localhost:8081), HOST_DOMAIN (lvh.me), TRAEFIK_URL (http://localhost)
 
 set -euo pipefail
+. "$(dirname "$0")/sandbox-exec.sh"
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; RESET='\033[0m'
 pass() { echo -e "${GREEN}PASS${RESET}: $*"; }
@@ -200,7 +201,7 @@ made "$FULL"; made "$ASLEEP"
 code=$(api POST "/sandboxes/$ASLEEP/stop"); [ "$code" = 200 ] || fail "putting $ASLEEP to sleep: $code $(head -c 300 "$work/body")"
 make "$AWAKE" "$USER_MAIL" empty; made "$AWAKE"
 wait_app 180 || fail "the app of $FULL never answered"
-echo break-in | docker exec -i "$FULL" sh -c 'cat > /root/break-in.txt' || fail "no file could be put into $FULL"
+echo break-in | sbx -i "$FULL" sh -c 'cat > /root/break-in.txt' || fail "no file could be put into $FULL"
 pass "created $FULL (the admin's), $ASLEEP and $AWAKE (a user's, who may run one)"
 # A proof as a request of the admin's brings it into the web: whoever is in there can keep it
 prove() { docker compose exec -T p9m node -e '
@@ -364,8 +365,8 @@ INNER_SHELL_ARGS=$(on "$FULL" '{"container":"marks","cols":80,"rows":24}')
 LOGS_ARGS=$(on "$FULL" '{"container":"marks","tail":10,"follow":false}')
 # A container with something in its log, its environment and its labels: only the title is for the web's own rounds
 TITLE="title$(hex 8)"; MARK_ENV="env$(hex 8)"; MARK_LABEL="label$(hex 8)"; MARK_LOG="log$(hex 8)"
-docker exec "$FULL" docker run -d --name marks -e "MARK=$MARK_ENV" -l "p9m.title=$TITLE" -l "org.example.mark=$MARK_LABEL" ghcr.io/csakaszamok/alpine:3.22 sh -c "echo $MARK_LOG; exec sleep 86400" >/dev/null || fail "no container could be started in $FULL"
-out=$(docker exec "$FULL" docker inspect marks)
+sbx "$FULL" docker run -d --name marks -e "MARK=$MARK_ENV" -l "p9m.title=$TITLE" -l "org.example.mark=$MARK_LABEL" ghcr.io/csakaszamok/alpine:3.22 sh -c "echo $MARK_LOG; exec sleep 86400" >/dev/null || fail "no container could be started in $FULL"
+out=$(sbx "$FULL" docker inspect marks)
 has "$out" "$MARK_ENV" && has "$out" "$MARK_LABEL" || fail "the container has no marks: that they are not found would show nothing"
 READ_ARGS=$(on "$FULL" '{"path":"/root/break-in.txt"}')
 KEY_ARGS=$(jq -nc --arg n "$FULL" --arg k "$key" --arg o "$owner_keys" '{name: $n, key: $k, ownerKeys: $o}')

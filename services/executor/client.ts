@@ -45,6 +45,13 @@ const AT_ONCE = 64
 const PASSWORDS_AT_ONCE = 100
 const PASSWORDS_IN_LINE = 1000
 
+/**
+ * An unused connection goes after this long: before the executor closes it (KEEP_ALIVE_MS, server.ts), so no call is sent
+ * into one that is closing. It would fail: whether it was done is not known then, so it is not sent again. A call under
+ * way is not ended by this, however long nothing comes.
+ */
+const UNUSED_MS = 4_000
+
 /** What a sandbox's own Docker is asked for the tabs of its details */
 const TAB_LISTS: ReadonlySet<OpName> = new Set<OpName>(['inner.containers', 'inner.volumes'])
 /** A shared question's own end: past the 30 s the executor gives a sandbox's Docker */
@@ -109,7 +116,7 @@ const START = crypto.randomUUID()
 
 export function createSocketExecutor(o: SocketExecutorOptions): Executor {
   // Without a limit: a call waits for its turn before its proof is asked for, never after, with a proof that gets old
-  const agent = new http.Agent({ keepAlive: true, maxFreeSockets: AT_ONCE })
+  const agent = new http.Agent({ keepAlive: true, maxFreeSockets: AT_ONCE, timeout: UNUSED_MS })
   const users = concurrency(AT_ONCE), system = concurrency(AT_ONCE), downloads = concurrency(AT_ONCE)
   // A sandbox's Docker that does not answer keeps its question for seconds: many of them hold up no wake
   const rounds = concurrency(AT_ONCE)

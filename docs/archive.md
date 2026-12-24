@@ -31,6 +31,8 @@ A=opt/archive/alice@example.com/p9m-alice-2026-09-26T21-47-01-401Z
 D=opt/sandboxes/alice@example.com/p9m-alice
 # One that was a ready sandbox goes back into the folder Pool: its compose file says so, and nothing else would start
 ! grep -qE "subpath: [\"']?Pool/" $A/config/docker-compose.yml || D=opt/sandboxes/Pool/p9m-alice
+# A sandbox of that name that is still there is not touched
+[ ! -e $D ] || { echo "$D is there already: nothing was restored" >&2; exit 1; }
 mkdir -p $(dirname $D)
 cp -r $A/config $D
 chmod 700 $D
