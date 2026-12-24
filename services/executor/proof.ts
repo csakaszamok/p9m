@@ -2,7 +2,7 @@ import { createPublicKey, type KeyObject } from 'node:crypto'
 import fs from 'node:fs'
 import { verifyKeys, verifyProof } from '../login/seal'
 import type { Principal } from '../principal'
-import { ExecutorError } from './errors'
+import { ExecutorError, NO_LOGIN_YET } from './errors'
 import { KEYS, principalCheck } from './shapes'
 
 /**
@@ -70,7 +70,7 @@ export function proofCheck(o: ProofCheckOptions): ProofCheck {
     // seal.ts takes no key for a signature that does not fit
     let r = verify(key as KeyObject)
     if ('refused' in r && r.refused === 'signature' && load()) r = verify(key as KeyObject)
-    if ('refused' in r && r.refused === 'signature' && !key) throw new ExecutorError(503, 'the login service has not started yet')
+    if ('refused' in r && r.refused === 'signature' && !key) throw new ExecutorError(503, NO_LOGIN_YET)
     return r
   }
 

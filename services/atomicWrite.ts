@@ -55,6 +55,21 @@ export function writeFileDurable(file: string, data: string | Buffer, mode = 0o6
 /** A list kept in one file, and how it is written: the web's as ever, the login service's with a sync */
 export interface ListFile { file: string; write: (file: string, data: string) => void }
 
+/** A file's content on the disk, however it was written. Never through a link: that is not followed */
+export function syncFile(file: string): void {
+  const fd = fs.openSync(file, (process.platform === 'win32' ? fs.constants.O_RDWR : fs.constants.O_RDONLY) | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0))
+  try { fs.fsyncSync(fd) } finally { fs.closeSync(fd) }
+}
+
+/** All of a folder, its own files and folders only, without giving way in between */
+export function syncTreeNow(dir: string): void {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (e.isDirectory()) syncTreeNow(path.join(dir, e.name))
+    else if (e.isFile()) syncFile(path.join(dir, e.name))
+  }
+  syncFolder(dir)
+}
+
 /** A folder's entries on the disk (a rename in it). Windows cannot open a folder for this: nothing to do there. */
 export function syncFolder(dir: string): void {
   if (process.platform === 'win32') return

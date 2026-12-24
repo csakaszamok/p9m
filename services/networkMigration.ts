@@ -8,6 +8,7 @@ import { heldMeanwhile, skipHeld } from './hold'
 import { skipNotMadeAgain } from './executor/notMadeAgain'
 import { uiHost } from './uiHost'
 import { listRuntimes, readRuntime } from './runtimeLoader'
+import { rewriteSandboxFile } from './sandboxFs'
 
 /** Each runtime's sandbox image by its kind (the tag's suffix): { dind: 'ghcr.io/…:0.11.0-dind', sysbox: … } */
 export function runtimeImages(): Record<string, string> {
@@ -111,7 +112,7 @@ export async function migrateIsolatedNetwork(flatDir?: string, env?: { registryH
     if (skipHeld('network', name, dir) || skipNotMadeAgain('network', name)) continue
     try {
       fs.writeFileSync(tomlPath, withFrpsPorts(toml))
-      fs.writeFileSync(composePath, next)
+      rewriteSandboxFile(composePath, next)
       const state = await getSandboxState(name)
       if (state) {
         if (state.status === 'running' || state.error) await composeUp(composePath)
@@ -120,7 +121,7 @@ export async function migrateIsolatedNetwork(flatDir?: string, env?: { registryH
       migrated.push(name)
       console.log(`[network] ${name}: on its own network, reached through frps`)
     } catch (err) {
-      fs.writeFileSync(composePath, original) // retried on the next start
+      rewriteSandboxFile(composePath, original) // retried on the next start
       fs.writeFileSync(tomlPath, toml)
       if (!heldMeanwhile('network', name, err)) console.error(`[network] ${name} failed:`, err instanceof Error ? err.message : err)
     }

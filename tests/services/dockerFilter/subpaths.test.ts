@@ -355,3 +355,20 @@ describe("whose folder it is: the project's working directory, letter for letter
     expect(subpathProblem(m(OWN), { own: OWN, service: 'constructor', volume: 'v' })).toBe(SUBPATH_RULE)
   })
 })
+
+describe('a sandbox of the pool', () => {
+  const inPool = (b: CreateBody, name = NAME) => JSON.parse(JSON.stringify(b).replaceAll(OWN, `Pool/${name}`)) as CreateBody
+  it.each(RUNTIME_NAMES)('%s: its bodies pass as an owner\'s do; one that mounts another\'s files there does not', async rt => {
+    const bodies = RECORDED.filter(r => r.runtime === rt)
+    expect(bodies.length).toBeGreaterThan(5)
+    for (const { service, body } of bodies) {
+      expect(await refusal(inPool(body)), service).toBe('passed')
+      for (const at of mountsOf(body).flatMap((m, i) => m.Source === SANDBOXES_VOLUME ? [i] : [])) {
+        const bad = inPool(body)
+        const m = mountsOf(bad)[at]
+        m.VolumeOptions!.Subpath = String(m.VolumeOptions!.Subpath).replace(NAME, 'p9m-y')
+        expect(await refusal(bad), `${service} ${at}`).toBe(`${SUBPATH_RULE}: HostConfig.Mounts[${at}]`)
+      }
+    }
+  })
+})

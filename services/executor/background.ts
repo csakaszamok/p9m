@@ -30,6 +30,7 @@ import { noRoundBeside } from './otherInstall'
 import { ownFolders } from './ownFolders'
 import { noFolders, startRefused } from './refusedStarts'
 import { removeLeftHolders } from './holders'
+import { startPool } from './pool/keep'
 import { cleanHalfMade, cleanUnusedBases, dropOldSystems, ensureHolders } from './systemBase'
 
 /** The migrations, in this order: each one's failure is logged, and the next goes on. Then the version is recorded, and
@@ -70,6 +71,8 @@ async function migrate(backups: () => void): Promise<unknown> {
       else console.log(`[version] this version is recorded as run here, also if a line above says that a sandbox's migration failed. ${rest}`)
     }).catch(err => console.error('[version] data/executor/version.json could not be written, so the next upgrade may be refused:', err))
     .then(() => startRefused()).catch(err => console.error('[start] the sandboxes Docker refused to start could not be looked for:', err))
+    // Not waited for: a sandbox made for it takes a while, and backups wait for this
+    .then(() => { void startPool().catch(err => console.error('[pool] could not be started:', err)) })
 }
 
 /** Says once which runtime new sandboxes get, and why not qemu where it could be. */

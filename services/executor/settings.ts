@@ -19,6 +19,7 @@ import { brokenMounts, dockerWords, lookAtFolder, noRootWords, type FolderLook, 
 import { fileTurn, notMovedWhy } from './moveState'
 import { assertMadeAgain, nameNotMadeAgain } from './notMadeAgain'
 import { sandboxOps } from './sandboxOps'
+import { rewriteSandboxFile } from '../sandboxFs'
 
 /** A sandbox's settings: written into its compose file, and into its containers where they have them. */
 
@@ -55,7 +56,7 @@ async function limitsNow(
   }
   // The container first: if Docker refuses, the compose file still says what the container has
   if (status !== 'deep_sleep') await deps.update(name, next)
-  fs.writeFileSync(file, withLimits(text, next))
+  rewriteSandboxFile(file, withLimits(text, next))
   return next
 }
 
@@ -77,7 +78,7 @@ async function sleepNow(
   const idleChanged = readSleepSettings(before, name).idle_timeout !== readSleepSettings(after, name).idle_timeout
   if (idleChanged && status === 'running') assertNotHeld(composePath) // before anything is changed
   if (idleChanged && status !== 'deep_sleep') assertMadeAgain(name) // the old socat goes before the new one is made
-  fs.writeFileSync(composePath, after)
+  rewriteSandboxFile(composePath, after)
   if (idleChanged && status !== 'deep_sleep') {
     await composeUpService(composePath, 'socat', status === 'running')
     await nudgeTraefik()
@@ -86,7 +87,7 @@ async function sleepNow(
 }
 
 export async function setDiskLimit(name: string, bytes: number, composePath = composePathOf(name)): Promise<void> {
-  await fileTurn(name, async () => fs.writeFileSync(composePath, withDiskLimit(fs.readFileSync(composePath, 'utf8'), bytes)))
+  await fileTurn(name, async () => rewriteSandboxFile(composePath, withDiskLimit(fs.readFileSync(composePath, 'utf8'), bytes)))
 }
 
 export interface MountDeps {
@@ -182,7 +183,7 @@ async function withTheMove(name: string, file: string, status: string, mounts: H
     if (other) throw new MountError(`nothing was changed: ${other}`, 400)
     await fileTurn(name, async () => {
       refuseIfRemoving(name)
-      fs.writeFileSync(file, edit(fs.readFileSync(file, 'utf8')))
+      rewriteSandboxFile(file, edit(fs.readFileSync(file, 'utf8')))
       await composeDown(file, { orphans: true })
     })
     console.log(`[mounts] ${name}: put into deep sleep without the mount, since it cannot be made anew yet: ${err.message}`)
@@ -244,13 +245,13 @@ export async function setMounts(name: string, status: string, asked: HostMount[]
     refuseIfRemoving(name) // its containers may be gone by now: made again, a visit would start them
     // Read again: that check can take a minute, and the file may have changed since
     const before = fs.readFileSync(file, 'utf8')
-    fs.writeFileSync(file, withMounts(before, mounts, to))
+    rewriteSandboxFile(file, withMounts(before, mounts, to))
     if (status === 'deep_sleep') return
     const start = status === 'running'
     try {
       await recreate(file, start)
     } catch (err) {
-      fs.writeFileSync(file, before)
+      rewriteSandboxFile(file, before)
       try { await recreate(file, start) } catch (again) {
         const now = await (deps.statusOf ?? statusOf)(name).catch(() => '')
         throw new MountError(`Docker refused it: ${dockerWords(err)}. The mounts are as they were, but the sandbox's container could not be brought back: ${dockerWords(again)}.${now === 'deep_sleep' ? ' The sandbox is now in deep sleep: its data is there, start it once that is solved' : ''}`, 409)

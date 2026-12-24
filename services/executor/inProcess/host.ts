@@ -1,9 +1,12 @@
 import { isAdmin } from '../../canAccess'
 import type { Handler } from '../ops'
-import type { HostInfo } from '../types'
+import type { Caller, HostInfo } from '../types'
+
+/** Refused by name to anyone but the admin (checks.ts), and left out where all of them are asked for */
+export const ADMINS_FACTS: ReadonlyArray<keyof HostInfo> = ['load', 'pool']
 
 /** How each fact of the host is found. Only what is asked for: some of them take a throw-away container. */
-const FACTS: { [K in keyof HostInfo]: (runtime?: string) => Promise<HostInfo[K]> } = {
+const FACTS: { [K in keyof HostInfo]: (runtime: string | undefined, caller: Caller) => Promise<HostInfo[K]> } = {
   resources: async () => (await import('../../docker')).hostResources(),
   runtimes: async () => (await import('../../docker')).dockerRuntimes(),
   defaultRuntime: async () => (await import('../../defaultRuntime')).defaultRuntime(),
@@ -20,12 +23,18 @@ const FACTS: { [K in keyof HostInfo]: (runtime?: string) => Promise<HostInfo[K]>
   desktopWindows: async () => (await import('../../qemuHost')).onDockerDesktopWindows(),
   kvm: async () => (await import('../../qemuHost')).kvmProblem(),
   load: async () => (await import('../../hostLoad')).hostLoad(),
+  instant: async (_runtime, caller) => (await import('../pool/keep')).poolState().wanted > 0 && (await import('../pool/spec')).sleepFits(caller.sub),
+  pool: async () => {
+    const [{ poolState }, { readyNow }, { usageOf }] = await Promise.all([import('../pool/keep'), import('../pool/give'), import('../../usageSampler')])
+    const used = readyNow().flatMap(n => usageOf(n)?.memory ?? [])
+    return { ...poolState(), memory: used.length ? used.reduce((a, b) => a + b, 0) : null }
+  },
 }
 
 const info: Handler<'host.info'> = async (caller, { want, runtime }) => {
-  // All of them: but load, unless it is the admin who asks (asked for by name it is refused: checks.ts)
-  const keys = want ?? (Object.keys(FACTS) as Array<keyof HostInfo>).filter(k => k !== 'load' || isAdmin(caller))
-  return Object.fromEntries(await Promise.all(keys.map(async k => [k, await FACTS[k](runtime)]))) as Partial<HostInfo>
+  // All of them: but the admin's only, unless it is the admin who asks
+  const keys = want ?? (Object.keys(FACTS) as Array<keyof HostInfo>).filter(k => !ADMINS_FACTS.includes(k) || isAdmin(caller))
+  return Object.fromEntries(await Promise.all(keys.map(async k => [k, await FACTS[k](runtime, caller)]))) as Partial<HostInfo>
 }
 
 /** The web's service in docker-compose.yml */

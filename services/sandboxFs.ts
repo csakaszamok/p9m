@@ -120,6 +120,19 @@ export function writeSandboxFileAtomic(base: string, rel: string, data: string, 
 }
 
 /**
+ * A sandbox's compose file with a new text, whole or as it was, with its owner and mode: written in place, whoever read
+ * it meanwhile (whose sandbox is it?) could see half of it.
+ */
+export function rewriteSandboxFile(file: string, data: string): void {
+  const dir = path.dirname(file), was = fs.statSync(file), tmp = `${path.basename(file)}.tmp`
+  writeSandboxFile(dir, tmp, data, was.mode & 0o777, true)
+  const now = fs.statSync(path.join(dir, tmp))
+  if (now.uid !== was.uid || now.gid !== was.gid) fs.chownSync(path.join(dir, tmp), was.uid, was.gid)
+  fs.renameSync(path.join(dir, tmp), file)
+  syncFolder(dir)
+}
+
+/**
  * Copies a sandbox's directory for Purgatorium's own keeping (the archive): real folders, made 0700, and regular files
  * only, made 0600 (0644 if the source was readable by others: nothing secret). Root in a sandbox (under Kata, host
  * root) may have planted setuid files, device nodes, FIFOs or symlinks there; none is copied or re-armed. `skip` names

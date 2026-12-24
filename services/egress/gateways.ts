@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import { listSandboxDirs, sandboxDir } from '../sandboxPaths'
+import { allSandboxDirs, sandboxDir } from '../sandboxPaths'
 import { readSandboxFileIfAny } from '../sandboxFs'
 import { isAddress } from './addresses'
 import { gatewayIpIn, sandboxAddressesIn } from './compose'
@@ -143,7 +143,7 @@ function composeOf(dir: string): Parsed | null {
 /** Gateway address → the sandboxes whose compose file names it */
 function scan(): Map<string, string[]> {
   const byIp = new Map<string, string[]>()
-  const dirs = listSandboxDirs()
+  const dirs = allSandboxDirs()
   const live = new Set(dirs.map(e => e.dir))
   for (const d of parsed.keys()) if (!live.has(d)) parsed.delete(d)
   for (const e of dirs) {
@@ -195,16 +195,16 @@ export function gatewayOf(name: string): string | null {
   return dir ? composeOf(dir)?.egress ?? null : null
 }
 
-/** Every sandbox that has a gateway, and its address on egress-net, from the compose files */
+/** Every sandbox that has a gateway (those of the pool too), and its address on egress-net, from the compose files */
 export function gatewayAddresses(): Array<{ name: string; ip: string }> {
-  return listSandboxDirs().flatMap(e => { const ip = composeOf(e.dir)?.egress; return ip ? [{ name: e.name, ip }] : [] })
+  return allSandboxDirs().flatMap(e => { const ip = composeOf(e.dir)?.egress; return ip ? [{ name: e.name, ip }] : [] })
 }
 
 /** The first address from <EGRESS_NET>.1.0 up that no compose file holds; the caller holds sandbox.ts's subnetLock. */
 export function freeEgressIp(): string {
   const n = egressNet()
   if (n.warnings.length) throw new Error(n.warnings[0])
-  const used = new Set(listSandboxDirs().map(e => composeOf(e.dir)?.egress).filter(Boolean))
+  const used = new Set(allSandboxDirs().map(e => composeOf(e.dir)?.egress).filter(Boolean))
   const two = n.via.split('.').slice(0, 2).join('.')
   for (let c = 1; c <= 255; c++) {
     for (let d = 0; d <= 255; d++) {

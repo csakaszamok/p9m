@@ -51,8 +51,8 @@ jobs:
         # Four jobs, each on its own runner with its own stack, the scripts spread by how long each took there (no job
         # holds two of the long ones; egress.sh is in two, a part in each); one job when inputs.only names a script.
         # backup.sh stays last in its job (it turns backups on and changes .env)
-        # egress.sh alone: two jobs, sysbox in one and sysbox-vm in the other
-        shard: ${{ inputs.only == 'egress.sh' && fromJSON('[1, 2]') || inputs.only && fromJSON('[1]') || fromJSON('[1, 2, 3, 4]') }}
+        # egress.sh or pool.sh alone: two jobs, sysbox in one and sysbox-vm in the other
+        shard: ${{ (inputs.only == 'egress.sh' || inputs.only == 'pool.sh') && fromJSON('[1, 2]') || inputs.only && fromJSON('[1]') || fromJSON('[1, 2, 3, 4]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # A script named by hand must be one this workflow runs (and a plain file name): else no job would run anything
@@ -297,6 +297,17 @@ jobs:
         # The archive under opt/ is written by root (Purgatorium runs in a container)
         timeout-minutes: 30
         run: sudo -E bash tests/vm-runtime.sh
+
+      # It sets SANDBOX_POOL and turns backups on in .env, kills the executor many times, and puts .env back at the end
+      - name: tests/pool.sh (ready sandboxes given to whoever creates one without a name; the times it takes)
+        if: (inputs.only == '' && (matrix.shard == 1 || matrix.shard == 2)) || inputs.only == 'pool.sh'
+        # In the full round fewer creates and kills on sysbox-vm: its shard has other long ones
+        env:
+          RUNTIME: ${{ matrix.shard == 1 && 'sysbox' || 'sysbox-vm' }}
+          ROUNDS: ${{ inputs.only == '' && matrix.shard == 2 && '3' || '10' }}
+          KILLS: ${{ inputs.only == '' && matrix.shard == 2 && '4' || '10' }}
+        timeout-minutes: 60
+        run: sudo -E bash tests/pool.sh
 
       - name: tests/claude-code-container.sh (Claude desktop sessions over SSH in the claude-code container)
         if: (inputs.only == '' && matrix.shard == 2) || inputs.only == 'claude-code-container.sh'

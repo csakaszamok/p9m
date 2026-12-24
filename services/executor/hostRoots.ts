@@ -3,6 +3,7 @@ import { readMounts, withMounts } from '../hostMounts'
 import { entriesIn, listSandboxDirs } from '../sandboxPaths'
 import { rootRefusal } from '../dockerFilter/ownFolders'
 import { mountRootsNow, stackOfFiles } from './ownFolders'
+import { rewriteSandboxFile } from '../sandboxFs'
 
 /** At the start: which folders of HOST_MOUNT_ROOTS are not taken, and why */
 export async function sayRefusedRoots(): Promise<void> {
@@ -30,7 +31,7 @@ export async function migrateHostRoots(flatDir?: string): Promise<string[]> {
       // Written as it is read, to see a change of the mounts only, never of the file's layout
       const next = withMounts(text, mounts, { stack: stack ??= await stackOfFiles(), roots })
       if (next === withMounts(text, mounts, { stack, roots: [] })) continue
-      fs.writeFileSync(file, next)
+      rewriteSandboxFile(file, next)
       changed.push(name)
       console.log(`[mounts] ${name}: its host folders are mounted from the folders HOST_MOUNT_ROOTS has now`)
     } catch (err) { console.error(`[mounts] ${name} failed:`, err instanceof Error ? err.message : err) }

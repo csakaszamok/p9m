@@ -68,9 +68,9 @@ describe('what the web reads in a sandbox folder', () => {
     // What gives its place, and what reads it, is the executor's (services/executor/boundary.ts)
     expect(MIXED_READS['services/sandboxSsh.ts']).not.toContain('keyFile')
     expect(await import('../../services/sandboxSsh')).not.toHaveProperty('readGeneratedKey')
-    // Nobody else names the file; a route's path, the audit log's kind and a rule's name are not it
+    // Nobody else names the file (give.ts, the executor's, gets it on the disk); a route's path, the audit log's kind and a rule's name are not it
     const files = appFiles().filter(f => /['"`/]ssh-key['"`]/.test(fs.readFileSync(path.join(ROOT, f), 'utf8').replaceAll('sandboxes/[name]/ssh-key', '').replaceAll("kind: 'ssh-key'", '')))
-    expect(files.sort()).toEqual(['services/sandboxSsh.ts', 'services/secretRules.ts', 'services/webUser.ts'])
+    expect(files.sort()).toEqual(['services/executor/pool/give.ts', 'services/sandboxSsh.ts', 'services/secretRules.ts', 'services/webUser.ts'])
   })
 })
 

@@ -334,6 +334,20 @@ describe('overview', () => {
   it('a user: the server limit can stop them under their own quota', () => {
     expect(P.overviewHtml({ quota: 3, archived: 0, server_full: true }, [], { isAdmin: false })).toContain('the server is full')
   })
+  it('the admin: the ready sandboxes under the host resources, and what could not be removed', () => {
+    const M = 1024 ** 2
+    const box = (pool: unknown, isAdmin = true) => P.overviewHtml({ quota: 3, archived: 0, by_owner: [], resources: { cpu: { used: 0, reserved: 0, host: 4 }, memory: { used: 0, reserved: 0, host: G }, disk: { used: 0, over: 0 }, pool } }, [], { isAdmin }).replace(/<[^>]+>/g, '\n')
+    expect(box({ wanted: 1, ready: 1, filling: false, memory: 100 * M, stuck: [] })).toContain('Ready sandboxes: 1 of 1 · 100 MB\n')
+    // Not measured yet
+    expect(box({ wanted: 2, ready: 1, filling: false, memory: null, stuck: [] })).toContain('Ready sandboxes: 1 of 2\n')
+    expect(box({ wanted: 1, ready: 0, filling: false, memory: null, why: 'a sandbox was made <just> now', stuck: [] })).toContain('Ready sandboxes: 0 of 1 · waiting: a sandbox was made &lt;just&gt; now\n')
+    expect(box({ wanted: 1, ready: 0, filling: true, memory: null, stuck: [] })).toContain('Ready sandboxes: 0 of 1 · one is being made\n')
+    const stuck = { wanted: 0, ready: 0, filling: false, memory: null, stuck: [{ name: 'p9m-k3x9q2', failures: 3, error: 'Docker says <no>' }] }
+    expect(box(stuck)).toContain('p9m-k3x9q2 could not be removed (tried 3 times): Docker says &lt;no&gt;\n')
+    expect(box(stuck)).not.toContain('Ready sandboxes')
+    // Off, not told, or not the admin's page
+    for (const [p, admin] of [[{ ...stuck, stuck: [] }, true], [undefined, true], [null, true], [stuck, false]] as const) expect(box(p, admin)).not.toMatch(/Ready sandboxes|could not be removed/)
+  })
   it("the admin: users' sandboxes against the server limit, resources, disk, owners linking to the filtered list", () => {
     const sum = { archived: 9, server_limit: 30, server_used: 2, by_owner: [{ owner: 'u@x', quota: 3, total: 2, archived: 1 }, { owner: 'admin', quota: null, total: 1, archived: 8 }],
       resources: { cpu: { used: 0.5, reserved: 2, host: 20 }, memory: { used: G, reserved: 4 * G, host: 16 * G }, disk: { used: 31 * G, over: 1 } } }

@@ -53,7 +53,7 @@ import { resourceDefaults } from "./services/resources";
 import { subnetPool } from "./services/subnetPool";
 import { startScriptSocket } from "./services/scriptSocket";
 import { certsUnreadable, unusable } from "./services/webData";
-import { sandboxDir, sandboxesDir } from "./services/sandboxPaths";
+import { ownerOfSandbox, sandboxesDir } from "./services/sandboxPaths";
 import { initExecutor, executor } from "./services/executor/index";
 import { startExecutorDrain } from "./services/executor/drain";
 import { CARRY_SOCKET, startInnerCarrier } from "./services/innerCarrier";
@@ -62,7 +62,7 @@ import { CARRY_SOCKET, startInnerCarrier } from "./services/innerCarrier";
 // No answer for two minutes: exit, the container restarts.
 const executorFound = initExecutor().catch(err => { console.error("[executor]", err instanceof Error ? err.message : err); process.exit(1); });
 // p9m-inner's connections to the sandboxes' Docker, carried for it (it has no network): it waits for the socket itself
-const innerCarrier = startInnerCarrier({ socketPath: CARRY_SOCKET(), known: name => sandboxDir(name) !== null });
+const innerCarrier = startInnerCarrier({ socketPath: CARRY_SOCKET(), known: name => ownerOfSandbox(name) !== null });
 // The login service: the p9m-login container's. Not waited for, and no reason to stop
 void initLogin();
 

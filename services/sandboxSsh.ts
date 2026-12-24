@@ -3,10 +3,14 @@ import path from 'path'
 import yaml from 'js-yaml'
 import { readLabel } from './naming'
 import { parsePublicKey } from './sshKeyFormat'
-import { sandboxParent } from './sandboxPaths'
+import { identityOf, writtenIdentity } from './sandboxIdentity'
+import { isNobodys, sandboxParent } from './sandboxPaths'
 
-// A label not quoted in the file is what YAML makes of it: a time is a Date, and two reads are two objects
-const textOf = (v: unknown): string | null => v == null ? null : v instanceof Date ? v.toISOString() : String(v)
+/** Its compose file's text; '' when there is none, and for one that is nobody's: it has no owner whose keys could open it */
+function composeOf(name: string, usersDir: string): string {
+  if (isNobodys(name)) return ''
+  try { return fs.readFileSync(path.join(usersDir, name, 'docker-compose.yml'), 'utf8') } catch { return '' }
+}
 
 function labelsOf(name: string, usersDir: string): Record<string, string> {
   try {
@@ -20,18 +24,20 @@ export function sandboxHasSsh(name: string, usersDir = sandboxParent(name)): boo
   return String(readLabel(labelsOf(name, usersDir), 'ssh')) === 'true'
 }
 
-/** As in Docker's label: a $ of it is $$ in the file */
+/** null: its compose file does not say, or it is nobody's */
 export function sandboxOwner(name: string, usersDir = sandboxParent(name)): string | null {
-  return textOf(readLabel(labelsOf(name, usersDir), 'owner'))?.replaceAll('$$', '$') ?? null
+  const text = composeOf(name, usersDir)
+  return writtenIdentity(text).owner === null ? null : identityOf(text).owner
 }
 
-/** Which sandbox of a name it is: a name can be another one's later, also another user's. Both as its compose file has them (a $ in the owner is $$ there): only for comparing */
+/** Which sandbox of a name it is: a name can be another one's later, also another user's. */
 export interface WhichSandbox { owner: string; created: string | null }
 /** From its compose file, which it cannot write; null: there is none of this name (or it cannot be told) */
 export function whichSandbox(name: string, usersDir = sandboxParent(name)): WhichSandbox | null {
-  const labels = labelsOf(name, usersDir)
-  if (!Object.keys(labels).length) return null
-  return { owner: textOf(readLabel(labels, 'owner')) ?? 'admin', created: textOf(readLabel(labels, 'created_at')) }
+  const text = composeOf(name, usersDir)
+  if (!text || !Object.keys(labelsOf(name, usersDir)).length) return null
+  const { owner, createdAt } = identityOf(text)
+  return { owner, created: createdAt || null }
 }
 
 export function sshKeyCount(name: string, usersDir = sandboxParent(name)): number {

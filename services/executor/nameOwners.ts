@@ -5,7 +5,8 @@ import { writeFileDurable } from '../atomicWrite'
 import { deletedSandboxes } from '../backup/state'
 import { rawNameOf, sandboxName } from '../naming'
 import { isRemoving } from '../removing'
-import { archiveDir, listSandboxDirs, ownerOfCompose, sandboxDir, unsureOwner } from '../sandboxPaths'
+import { identityOf } from '../sandboxIdentity'
+import { archiveDir, isNobodys, listSandboxDirs, sandboxDir, unsureOwner } from '../sandboxPaths'
 import { creatingDone, isCreating, markCreating } from './busy'
 import { executorFile } from './data'
 import { ExecutorError } from './errors'
@@ -54,7 +55,7 @@ function live(): Map<string, string | null> {
     const raw = rawNameOf(name)
     if (!raw) continue
     let owner: string | null = null
-    try { owner = ownerOfCompose(fs.readFileSync(`${dir}/docker-compose.yml`, 'utf8')) } catch { /* not known */ }
+    try { owner = identityOf(fs.readFileSync(`${dir}/docker-compose.yml`, 'utf8')).owner } catch { /* not known */ }
     out.set(raw, owner)
   }
   return out
@@ -187,6 +188,9 @@ export function refuseOthersName(raw: string, owner: string): void {
   throw Object.assign(new ExecutorError(409, "this name belongs to another user's removed sandbox: choose another, or ask the admin to free it"), { code: 'NAME_OWNED' })
 }
 
+/** No sandbox of this name was ever anybody's. Throws while that is not known */
+export const wasNobodys = (raw: string): boolean => !known().names.has(raw) && !pushedTo(raw)
+
 /** The name is this user's from now on, on the disk before anything of the sandbox is made. The answer undoes it */
 export function claimName(raw: string, owner: string): () => void {
   refuseOthersName(raw, owner)
@@ -227,6 +231,8 @@ const refused = (why: string) => new ExecutorError(409, why)
 
 function assertGone(raw: string): void {
   const s = known(), e = s.names.get(raw), name = sandboxName(raw)
+  // A ready one of the pool: nobody is told of it
+  if (isNobodys(name)) throw new ExecutorError(404, 'no removed sandbox had this name')
   if (sandboxDir(name) !== null || isRemoving(name) || pendingRemoval(name)) throw refused('there is a sandbox of this name: delete it first')
   if (!e && !hasNamespace(raw)) throw new ExecutorError(404, 'no removed sandbox had this name')
   // One from before the list: as if removed when the list was made, or at this start
@@ -238,7 +244,7 @@ function assertGone(raw: string): void {
 type Leftovers = (name: string) => Promise<boolean>
 const inDocker: Leftovers = async name => {
   const [{ listManagedContainers }, { listProjectVolumes }] = await Promise.all([import('../docker'), import('../project')])
-  return (await listManagedContainers({ fresh: true })).some(c => c.name === name) || (await listProjectVolumes(name)).length > 0
+  return (await listManagedContainers({ fresh: true, nobodys: true })).some(c => c.name === name) || (await listProjectVolumes(name)).length > 0
 }
 
 /**

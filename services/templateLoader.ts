@@ -19,7 +19,8 @@ export interface SandboxTemplate {
   inner_project_name?: string
 }
 
-const defaultDir = () => process.env.TEMPLATES_DIR ?? '/app/templates'
+export const templatesDir = () => process.env.TEMPLATES_DIR ?? '/app/templates'
+const defaultDir = templatesDir
 
 export function loadTemplate(name: string, dir = defaultDir()): SandboxTemplate {
   const composeFile = path.join(dir, name, 'compose.yaml')

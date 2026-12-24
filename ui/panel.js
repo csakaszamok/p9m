@@ -850,6 +850,13 @@
    * ctx.isAdmin: the server view (users' sandboxes against SANDBOX_MAX_TOTAL, host resources, disk, owners).
    */
   /** The suggested SANDBOX_MAX_TOTAL for the host (services/capacity.ts), against the one set. */
+  /** The ready sandboxes (SANDBOX_POOL), and those that could not be removed */
+  function readyLines(pool) {
+    if (!pool) return ''
+    const how = pool.ready >= pool.wanted ? '' : pool.filling ? 'one is being made' : pool.why ? `waiting: ${pool.why}` : ''
+    const line = pool.wanted ? `<p>${esc([`Ready sandboxes: ${pool.ready} of ${pool.wanted}`, pool.memory === null ? '' : fmtBytes(pool.memory), how].filter(Boolean).join(' · '))}</p>` : ''
+    return line + pool.stuck.map(s => `<p class="warn">${esc(`${s.name} could not be removed (tried ${s.failures} time${s.failures === 1 ? '' : 's'}): ${s.error}`)}</p>`).join('')
+  }
   function suggestion(cap, lim) {
     if (!cap) return ''
     const by = { cpu: 'CPU', memory: 'memory', disk: 'disk' }[cap.by]
@@ -930,7 +937,7 @@
       const top = list.filter(s => s.disk && s.disk.used !== null).sort((a, b) => b.disk.used - a.disk.used).slice(0, 4)
       const disk = r ? `<div class="ov-big">${fmtBytes(r.disk.used)}</div><div class="muted">used by ${list.length} sandbox${list.length === 1 ? '' : 'es'}${r.disk.over ? ` · <span class="warn">⚠ ${r.disk.over} over its limit</span>` : ''}</div>` : ''
       const topList = `<ul class="ov-top3">${top.map(s => `<li class="${s.disk.over ? 'over' : ''}"><span>${s.disk.over ? '⚠ ' : ''}${name(s.name)}</span><span class="bar"><span style="width:${Math.min(100, s.disk.used / s.disk.limit * 100).toFixed(1)}%"></span></span><span class="v">${fmtBytes(s.disk.used)}</span></li>`).join('')}</ul>`
-      out += `<div class="ov-grid2"><section class="ov-box"><h2>Host resources</h2>${res}<p class="ov-note">Solid: what running sandboxes use now${r && typeof r.cpu.server === 'number' ? '; lighter: the rest of the server (Purgatorium, Traefik, Docker, the system)' : ''}. Striped: what their limits reserve. Asleep sandboxes use nothing.</p>${suggestion(r && r.capacity, sum.server_limit)}</section>
+      out += `<div class="ov-grid2"><section class="ov-box"><h2>Host resources</h2>${res}<p class="ov-note">Solid: what running sandboxes use now${r && typeof r.cpu.server === 'number' ? '; lighter: the rest of the server (Purgatorium, Traefik, Docker, the system)' : ''}. Striped: what their limits reserve. Asleep sandboxes use nothing.</p>${readyLines(r && r.pool)}${suggestion(r && r.capacity, sum.server_limit)}</section>
         <section class="ov-box"><h2>Disk</h2>${disk}${topList}</section></div>`
       const owners = (sum.by_owner || []).map(o => ({ ...o, ...countsOf(list.filter(s => (s.owner || 'admin') === o.owner), o.quota, o.archived) }))
       const ownerCols = [
@@ -1024,9 +1031,39 @@
   const panelKey = s => JSON.stringify({ ...s, stops_in: undefined, deep_sleep_in: undefined,
     stops_at: s.stops_at != null || s.stops_in != null, deep_sleep_at: s.deep_sleep_at != null || s.deep_sleep_in != null,
     usage: undefined, claude_login: s.claude_login?.stored })
+  // ---------- the New dialog ----------
+  /** What the New dialog asks for: data is its form's; begins: the sleep times it opened with (untouched ones are the server's) */
+  function newSandboxBody(data, innerStack, begins) {
+    const body = { create_inner_stack: innerStack }
+    // Without a name Purgatorium picks one, and may give a ready sandbox
+    if ((data.name || '').trim()) body.name = data.name.trim()
+    for (const k of ['template', 'runtime', 'cpus', 'memory']) if (data[k]) body[k] = data[k]
+    const keys = (data.ssh_keys || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean)
+    if (keys.length) body.ssh_keys = keys
+    for (const k of ['idle_timeout', 'deep_sleep_after']) if (data[k] && data[k] !== begins[k]) body[k] = data[k]
+    return body
+  }
+  /** Beside the name; runtimes: GET /runtimes. At once only where a ready one could be given (executor/pool/give.ts whyNotReady) */
+  function newNameHint(data, begins, runtimes) {
+    const { idle_timeout, deep_sleep_after, cpus, memory, runtime, template } = newSandboxBody({ ...data, name: '' }, false, begins)
+    const instant = runtimes.find(r => r.name === runtime)?.instant && template === 'empty' && !idle_timeout && !deep_sleep_after && !cpus && !memory
+    return `leave it empty${instant ? ': it is there at once' : ''}`
+  }
+  /** What stands in the list for one whose name is not known yet: no real name has a bracket */
+  function unnamedKey(prefix, pending) {
+    for (let n = 1; ; n++) { const key = `${prefix}-(new${n > 1 ? ` ${n}` : ''})`; if (!pending.has(key)) return key }
+  }
+  /** Its name is known: it goes on under that one, until the list or its details bring it. Its page may be drawn before either */
+  function nowNamed(pending, key, name) { const began = pending.get(key) ?? Date.now(); pending.delete(key); pending.set(name, began) }
+  /** Those being created from this page that the list does not have: one without a name goes once the server lists one being created */
+  function pendingRows(list, pending) {
+    let listed = list.filter(s => s.status === 'creating' && !pending.has(s.name)).length
+    return [...pending.keys()].filter(name => name.endsWith(')') ? listed-- <= 0 : !list.some(s => s.name === name))
+  }
+
   const vanished = (selected, list, pending) => !!selected && !pending.has(selected) && !list.some(s => s.name === selected)
 
-  const api = { alsoUnmounted, nowInDeepSleep, gonePanel, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, portsUnchanged, TCP_WARNING, backupsSection, backupsOverview, backupMark, movedMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, removedNamesBox, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, diskBreakdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS, wakingHtml }
+  const api = { newSandboxBody, newNameHint, unnamedKey, nowNamed, pendingRows, alsoUnmounted, nowInDeepSleep, gonePanel, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, portsUnchanged, TCP_WARNING, backupsSection, backupsOverview, backupMark, movedMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, removedNamesBox, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, diskBreakdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS, wakingHtml }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mPanel = api
 })(typeof window !== 'undefined' ? window : globalThis)

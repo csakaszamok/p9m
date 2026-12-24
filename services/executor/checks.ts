@@ -6,6 +6,7 @@ import { SANDBOX_NAME } from '../sandboxPaths'
 import { ExecutorError } from './errors'
 import { followUpCaller, limitsOfJob, openCreate } from './followUp'
 import type { Executor, OpIn, OpName } from './ops'
+import { ADMINS_FACTS } from './inProcess/host'
 import type { Caller, SystemCaller, SystemTask } from './types'
 import { OP_SCHEMAS } from './wire'
 
@@ -15,9 +16,14 @@ import { OP_SCHEMAS } from './wire'
  * was broken into, which may send anything it likes but cannot make the executor do what these refuse.
  */
 
+/** A fact of the host asked for by name that is the admin's only */
+const adminsFact = (op: OpName, args: unknown) => op === 'host.info' ? ADMINS_FACTS.find(f => (args as OpIn<'host.info'>).want?.includes(f)) : undefined
+
 export interface CheckDeps {
   /** Whose sandbox it is (its own folder's compose file); null: no such sandbox */
   ownerOf(name: string): string | null
+  /** It is there, and nobody's: a ready one of the pool */
+  nobodys(name: string): boolean
   /** The runtimes a new sandbox may have: ALLOWED_RUNTIMES that the image has */
   allowedRuntimes(): string[]
   /** The templates a new sandbox may come from */
@@ -219,12 +225,13 @@ const notFound = (name: string) => new Error(`Sandbox not found: ${name}`)
 const refused = (rule: string) => new ExecutorError(403, rule)
 
 async function defaults(inner: Executor): Promise<CheckDeps> {
-  const [{ ownerOfSandbox }, { allowedRuntimes }, { listRuntimes }, { listTemplates }, { resourceDefaults }, { hostMountRoots, mountsOf }] = await Promise.all([
+  const [{ isNobodys, ownerOfSandbox }, { allowedRuntimes }, { listRuntimes }, { listTemplates }, { resourceDefaults }, { hostMountRoots, mountsOf }] = await Promise.all([
     import('../sandboxPaths'), import('../allowedRuntimes'), import('../runtimeLoader'), import('../templateLoader'), import('../resources'), import('../hostMounts'),
   ])
   const summary: SystemCaller = { sub: 'system', role: 'system', via: 'system', task: 'summary' }
   return {
     ownerOf: ownerOfSandbox,
+    nobodys: isNobodys,
     allowedRuntimes: () => {
       const image = listRuntimes().map(r => r.name)
       const allowed = allowedRuntimes()
@@ -248,6 +255,15 @@ export function checked(inner: Executor, given: Partial<CheckDeps> = {}): Execut
   async function reach(p: Principal, name: string): Promise<void> {
     const owner = (await d()).ownerOf(name)
     if (owner === null || !canAccess(p, owner, name)) throw notFound(name)
+  }
+
+  /** The pool's own sandboxes are not there for the web's tasks either: what they need the executor does by itself. A list just leaves them out */
+  async function notNobodys(op: OpName, a: Record<string, unknown>): Promise<void> {
+    if (ACCESS[op] === 'list') return
+    const names = typeof a.name === 'string' ? [a.name] : Array.isArray(a.names) ? a.names as string[] : []
+    if (!names.length) return
+    const { nobodys } = await d()
+    for (const n of names) if (nobodys(n)) throw notFound(n)
   }
 
   async function withinLimits(p: Principal, limits: Partial<Limits>): Promise<void> {
@@ -303,12 +319,17 @@ export function checked(inner: Executor, given: Partial<CheckDeps> = {}): Execut
       if (!SYSTEM_OPS[caller.task]?.includes(op)) throw refused(`system: ${caller.task} may not ${op}`)
       const rule = systemRule(caller.task, op, args)
       if (rule) throw refused(`system: ${caller.task} may not ${op}: ${rule}`)
-      if (op === 'host.info' && (args as OpIn<'host.info'>).want?.includes('load')) throw refused(`system: ${caller.task} may not host.info: load is the admin's only`)
-      if (caller.task !== 'follow-up') return caller
+      const secret = adminsFact(op, args)
+      if (secret) throw refused(`system: ${caller.task} may not host.info: ${secret} is the admin's only`)
+      if (caller.task !== 'follow-up') {
+        await notNobodys(op, args as Record<string, unknown>)
+        return caller
+      }
     }
     const p = isSystem(caller) ? followUpCaller(op, args) : caller
-    // What the whole server does now is the admin's to see: no other user's, no system task's
-    if (op === 'host.info' && (args as OpIn<'host.info'>).want?.includes('load') && !isAdmin(p)) throw refused("the admin's only: host.info load")
+    // What the whole server does now, and its ready sandboxes, are the admin's to see: no other user's, no system task's
+    const secret = adminsFact(op, args)
+    if (secret && !isAdmin(p)) throw refused(`the admin's only: host.info ${secret}`)
     if (isSystem(caller) && op === 'sandbox.create') await checkJobLimits(args as OpIn<'sandbox.create'>)
     const a = args as Record<string, unknown>
     switch (ACCESS[op]) {

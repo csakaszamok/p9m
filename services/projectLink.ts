@@ -30,13 +30,10 @@ export function takeProjectLink(token: string, now = Date.now()): Link | null {
   return l.expires > now ? { sandbox: l.sandbox, of: l.of, keys: l.keys, grant: l.grant } : null
 }
 
-/**
- * Which sandbox of this name the owner's is; null: it is another user's by now, or gone. The owner as the listing has it;
- * the compose file has a $ of it as $$. Never tried both ways: a$$b is one user's address, and another one's in the file.
- */
+/** Which sandbox of this name the owner's is; null: it is another user's by now, or gone. The owner as the listing has it */
 export function sandboxOfOwner(sandbox: string, owner: string): WhichSandbox | null {
   const is = whichSandbox(sandbox)
-  return is?.owner === owner.replaceAll('$', '$$$$') ? is : null
+  return is?.owner === owner ? is : null
 }
 
 /** The sandbox of this name is still the one the link or the approval was made for */

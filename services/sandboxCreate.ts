@@ -39,7 +39,7 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
   // It could not reach one more, so none is made
   if (p.creator && p.creator.length >= CREATOR_MAX) return Response.json({ error: `this token's list of sandboxes is full (${CREATOR_MAX}): delete one first` }, { status: 409 })
 
-  // No name (omitted or null): one is generated right before the create
+  // No name (omitted or null): the executor picks one
   const given = name === undefined || name === null ? undefined : name
   if (given !== undefined && (typeof given !== 'string' || !given.trim())) {
     return Response.json({ error: 'name must be a non-empty string, or omitted for a generated one' }, { status: 400 })
@@ -134,27 +134,17 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
   }
 
   try {
-    // A generated name another create took meanwhile: another one, up to three times
-    for (let attempt = 1; ; attempt++) {
-      const chosen = trimmed ?? await sandboxService.suggestName()
-      if (!chosen) return Response.json({ error: 'No free sandbox name was found: give one' }, { status: 503 })
-      try {
-        const result = await sandboxService.createSandbox(p, { rawName: chosen, innerStack, idleTimeout: idle, deepSleepAfter: deep, owner, template: templateName, runtime: runtimeName, sshKeys, limits, ...(restoreJob ? { restoreJob } : {}) })
-        recordSandboxCreated(owner)
-        return Response.json(result, { status: 201 })
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : ''
-        if (trimmed === undefined && attempt < 3 && (msg.includes('already exists') || msg.includes('conflicts with an existing sandbox') || ['CLEANING_UP', 'NAME_OWNED'].includes((err as { code?: string }).code ?? ''))) continue
-        throw err
-      }
-    }
+    // Without a name the executor picks one
+    const result = await sandboxService.createSandbox(p, { ...(trimmed === undefined ? {} : { rawName: trimmed }), innerStack, idleTimeout: idle, deepSleepAfter: deep, owner, template: templateName, runtime: runtimeName, sshKeys, limits, ...(restoreJob ? { restoreJob } : {}) })
+    recordSandboxCreated(owner)
+    return Response.json(result, { status: 201 })
   } catch (err) {
     // Before anything was made: a 503 or a 401 (webAnswer.ts)
     throwSignIn(err)
     const msg = err instanceof Error ? err.message : 'Unknown error'
     console.error('[POST /sandboxes] error:', err instanceof Error ? err.stack : err)
     if (msg.includes('already exists') || msg.includes('conflicts with an existing sandbox') || msg.includes("would take Purgatorium's own address") || ['CLEANING_UP', 'NAME_OWNED'].includes((err as { code?: string } | null)?.code ?? '')) return Response.json({ error: msg }, { status: 409 })
-    if (msg.includes('No free ports') || msg.includes('No free subnet')) return Response.json({ error: msg }, { status: 503 })
+    if ((err as { status?: unknown } | null)?.status === 503 || msg.includes('No free ports') || msg.includes('No free subnet') || msg.includes('No free sandbox name')) return Response.json({ error: msg }, { status: 503 })
     // The egress firewall wanted but not ready (gateways.ts egressPendingWhy): never made without its gateway
     if (msg.startsWith("Purgatorium's egress firewall is ")) return Response.json({ error: msg }, { status: 503 })
     if (msg.includes('fully subnetted')) return Response.json({ error: 'No free Docker networks available — run docker network prune' }, { status: 503 })

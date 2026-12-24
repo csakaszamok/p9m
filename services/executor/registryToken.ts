@@ -155,7 +155,7 @@ export interface TokenDeps {
 }
 
 export function createRegistryToken(given: Partial<TokenDeps> = {}): Handler<'registry.token'> {
-  const d: TokenDeps = { ownerOf: ownerOfSandbox, hashOf: registryHashOf, verify: verifyPassword, now: () => performance.now(), key: registryKey, ...given }
+  const d: TokenDeps = { ownerOf: ownerOfSandbox, hashOf: user => ownerOfSandbox(sandboxName(user)) === null ? null : registryHashOf(user), verify: verifyPassword, now: () => performance.now(), key: registryKey, ...given }
   const check = passwords(d)
   return async (caller, asked) => {
     const token = (who: Who, subject: string, as: 'admin' | 'owner' | 'sandbox' | 'system') => {

@@ -2,7 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
-import { sandboxesDir, sandboxDir, forgetSandboxDir, listSandboxDirs } from '../sandboxPaths'
+import { allSandboxDirs, isNobodys, sandboxesDir, sandboxDir, forgetSandboxDir, listSandboxDirs } from '../sandboxPaths'
 import { HELPER_IMAGE } from '../helperImage'
 import { baseCheckCommand, baseStreamCommand, baseUnpackCommand, helperCommand, SYS_ADMIN_PROFILE, systemFoldersCommand, systemMoveCommand } from '../helperCommands'
 import { CLONE_IMAGE } from '../dockerFilter/images'
@@ -15,7 +15,7 @@ import { selfContainerId } from '../selfContainer'
 import { listProjectVolumes } from '../project'
 import { isRemoving } from '../removing'
 import { writeFileAtomic, writeFileDurable } from '../atomicWrite'
-import { writeSandboxFileAtomic } from '../sandboxFs'
+import { rewriteSandboxFile, writeSandboxFileAtomic } from '../sandboxFs'
 import { isCreating } from './busy'
 import { ownStack, stackOfFiles } from './ownFolders'
 
@@ -412,7 +412,7 @@ export const wasArchived = (name: string): boolean => archived.names().includes(
 /** At the executor's start: what is left of creates that never came to a container, with their folder */
 export async function cleanHalfMade(run: Docker = docker): Promise<void> {
   for (const name of creates.names()) {
-    if (isCreating(name)) continue
+    if (isCreating(name) || isNobodys(name)) continue // the pool removes its own (pool/marker.ts)
     try {
       const dir = sandboxDir(name), containers = (await run(['ps', '-aq', '--filter', `label=com.docker.compose.project=${name}`])).stdout.trim()
       // With its file and no container it is a sandbox in deep sleep: started or deleted as any
@@ -838,7 +838,7 @@ export const ensureHolder = (name: string, run: Docker = docker): Promise<void> 
 /** At the executor's start: `docker container prune` takes a container that never ran, those in deep sleep are open then */
 export async function ensureHolders(run: Docker = docker): Promise<void> {
   const renamed = new Map<string | null, string[]>()
-  for (const { name } of listSandboxDirs()) {
+  for (const { name } of allSandboxDirs()) {
     if (isCreating(name) || isRemoving(name)) continue
     try { await ensureHolder(name, run) } catch (err) {
       if (err instanceof RenamedError) { renamed.set(err.old, [...renamed.get(err.old) ?? [], name]); continue }
@@ -875,7 +875,7 @@ export async function toNamedSystemVolumes(name: string, run: Docker = docker): 
   const own = usesSystemVolume(dir)
   if (own) delete doc.volumes?.system
   for (const volume of (await overlayVolumes(name, run)).keys()) await run(['volume', 'rm', volume])
-  fs.writeFileSync(composePath, yaml.dump(doc, { lineWidth: -1 }))
+  rewriteSandboxFile(composePath, yaml.dump(doc, { lineWidth: -1 }))
   if (own) await removeSystemVolume(name, run)
   fs.rmSync(`${dir}/${SYSTEM_FOLDER}`, { recursive: true, force: true })
   fs.rmSync(`${dir}/${BASE_FILE}`, { force: true })

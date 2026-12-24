@@ -8,7 +8,6 @@ vi.mock('../../../services/quota', () => ({ reserveSandboxSlot: vi.fn(async () =
 vi.mock('../../../services/sandbox', () => ({
   sandboxService: {
     createSandbox: vi.fn(async (_caller: unknown, { rawName: name }: { rawName: string }) => ({ name, docker_host: '', ca_cert: '', client_cert: '', client_key: '' })),
-    suggestName: vi.fn(async () => 'k3x9q2'),
   }
 }))
 vi.mock('../../../services/tokens', () => ({ resolveToken: vi.fn(() => null), addCreatedSandbox: vi.fn() }))

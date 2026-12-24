@@ -1,5 +1,5 @@
 import fs from 'node:fs'
-import { listSandboxDirs } from './sandboxPaths'
+import { allSandboxDirs } from './sandboxPaths'
 
 /** Which sandboxes were made with another SANDBOX_PREFIX. The executor asks at its start, and docker-filter for its log:
  * only the file system, nothing that needs a package. */
@@ -14,7 +14,7 @@ function givenName(dir: string): string | null {
 
 /** Their names in one text, or null. A sandbox team-x of the prefix p9m is not one named x of p9m-team. A folder whose name
  * does not end in the one it was given (p9m-shop-old, copied by hand from p9m-shop) is of no other prefix */
-export function otherPrefix(prefix: string, dirs: { name: string; dir: string }[] = listSandboxDirs()): string | null {
+export function otherPrefix(prefix: string, dirs: { name: string; dir: string }[] = allSandboxDirs()): string | null {
   const others = dirs.filter(({ name, dir }) => {
     if (!fs.existsSync(`${dir}/docker-compose.yml`)) return false
     const given = givenName(dir)

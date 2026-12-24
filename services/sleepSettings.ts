@@ -70,6 +70,14 @@ export function cappedSleepDefault(kind: SleepKind, value: string, owner: string
   return kind === 'idle_timeout' ? normalizeIdleTimeout(lim.text) ?? value : lim.text
 }
 
+/** The sleep times as a create writes them: what was asked for, else the template's defaults, cut to the server's limits for a user's sandbox */
+export function writtenSleep(t: { idle_timeout?: string; deep_sleep_after?: string }, owner: string, asked: { idleTimeout?: string; deepSleepAfter?: string } = {}): { idleTimeout: string; deepSleepAfter: string } {
+  return {
+    idleTimeout: sessionDurationOf(asked.idleTimeout ?? cappedSleepDefault('idle_timeout', t.idle_timeout ?? '30m', owner)),
+    deepSleepAfter: asked.deepSleepAfter ?? cappedSleepDefault('deep_sleep_after', t.deep_sleep_after ?? '7d', owner),
+  }
+}
+
 /** The Sablier sessionDuration label value for an idle_timeout. */
 export const sessionDurationOf = (idle: string) => idle === 'off' ? NEVER_SESSION : idle
 const DEEP_SLEEP_LABEL = 'p9m.deep_sleep_after'

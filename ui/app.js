@@ -112,7 +112,7 @@ function drawRows() {
   // Being created from this page: on top of a sorted list
   const rows = sort ? [...sorted.filter(s => pending.has(s.name)), ...sorted.filter(s => !pending.has(s.name))] : [...sorted]
   const filtering = !!($('[data-filter-text]')?.value.trim() || $('[data-filter-status]')?.value)
-  for (const name of pending.keys()) if (!rows.some(s => s.name === name)) rows.unshift({ name, status: 'creating', runtime: '', template: '', created_at: '' })
+  for (const name of P9mPanel.pendingRows(rows, pending)) rows.unshift({ name, status: 'creating', runtime: '', template: '', created_at: '' })
   $('[data-rows]').innerHTML = rows.length ? rows.map(s => `
     <tr data-name="${esc(s.name)}">
       <td><a href="${esc(P9mDetails.address(location.pathname, s.name))}" data-open="${esc(s.name)}"><strong>${esc(shortName(s.name))}</strong></a></td>
@@ -749,7 +749,7 @@ function showDetails(name) {
   let drawn
   // Opened by its address: the list is on its way (initSandboxes shows it then)
   if (!firstList) drawPanel(P9mPanel.loadingPanel({ name, status: '' }, { shortName }))
-  else if (listLoaded && !pending.has(name) && !sandboxes.some(s => s.name === name)) showGone(name, `${shortName(name)} is not in this list: it may be archived.`)
+  else if (listLoaded && P9mPanel.vanished(name, sandboxes, pending)) showGone(name, `${shortName(name)} is not in this list: it may be archived.`)
   else if (view === 'mine' && isAdmin && !pending.has(name) && sandboxes.some(s => s.name === name && s.owner !== me)) {
     // Another user's, by a link: its page is under All sandboxes
     drawPanel(P9mPanel.loadingPanel({ name, status: '' }, { shortName }))
@@ -1162,6 +1162,7 @@ function applyRuntime() {
   form.create_inner_stack.disabled = vm
   if (vm) form.create_inner_stack.checked = false
   $('[data-vm-hint]').hidden = !vm
+  showNameHint()
 }
 
 // Fills a select from GET /runtimes or /templates once, with the server's default selected. A runtime that cannot run
@@ -1192,30 +1193,26 @@ async function showTemplateStack(name) {
   }
 }
 
-// Opens at once; the name (GET /sandbox-name, a directory listing on the server) does not wait for the runtimes,
-// templates and the template's stack, which fill in beside it
+// Opens at once: the runtimes, templates and the template's stack fill in
 async function openNewDialog() {
   const dlg = $('[data-new-dialog]')
   $('[data-new-error]').hidden = true
   dlg.showModal()
-  // An empty name (not one kept from a failed create) gets a generated one, selected: typing replaces it
-  const named = $('[data-new-form]').elements.name.value ? null : suggestName()
+  showNameHint()
   await Promise.all([fillCatalog($('[data-runtimes]'), '/runtimes'), fillCatalog($('[data-templates]'), '/templates')])
   applyRuntime()
   const tpl = $('[data-templates]').value
   if (shownTemplate !== tpl) await showTemplateStack(tpl)
-  await named
 }
 
-async function suggestName() {
-  const input = $('[data-new-form]').elements.name
-  try { input.value = (await api('/sandbox-name')).name } catch { return }
-  showNameHint()
-  input.focus(); input.select()
-}
+/** The sleep times the form opens with */
+const sleepBegins = form => ({ idle_timeout: form.idle_timeout.defaultValue, deep_sleep_after: form.deep_sleep_after.defaultValue })
+/** Its fields; a disabled one (a VM's empty template) is not in FormData */
+const newFormData = form => ({ template: form.template.value, ...Object.fromEntries(new FormData(form)) })
 
 function showNameHint() {
-  const v = $('[data-new-form]').elements.name.value
+  const form = $('[data-new-form]'), v = form.elements.name.value
+  $('[data-name-empty]').textContent = P9mPanel.newNameHint(newFormData(form), sleepBegins(form), catalogs.get('/runtimes') || [])
   $('[data-name-hint]').textContent = `lowercase letters, digits, - and _ · URLs look like ${v || 'name'}-….${location.hostname.replace(/^p9m\./, '')}`
 }
 
@@ -1223,20 +1220,10 @@ async function submitNew(ev) {
   if (ev.submitter?.value !== 'create') return
   ev.preventDefault()
   const form = ev.target
-  const data = Object.fromEntries(new FormData(form))
-  const body = { name: data.name, create_inner_stack: form.create_inner_stack.checked }
-  // Disabled (a VM's empty template) is not in the form's data
-  if (form.template.disabled) body.template = form.template.value
-  else if (data.template) body.template = data.template
-  if (data.runtime) body.runtime = data.runtime
-  if (data.cpus) body.cpus = data.cpus
-  if (data.memory) body.memory = data.memory
-  const sshKeys = (data.ssh_keys || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean)
-  if (sshKeys.length) body.ssh_keys = sshKeys
-  // Only when changed from the form's default: otherwise the server's default, cut to its limit for users
-  if (data.idle_timeout && data.idle_timeout !== form.idle_timeout.defaultValue) body.idle_timeout = data.idle_timeout
-  if (data.deep_sleep_after && data.deep_sleep_after !== form.deep_sleep_after.defaultValue) body.deep_sleep_after = data.deep_sleep_after
-  const full = `${prefix}-${data.name}`
+  const data = newFormData(form)
+  const body = P9mPanel.newSandboxBody(data, form.create_inner_stack.checked, sleepBegins(form))
+  // Without a name: under a word of its own until the answer says which
+  let full = body.name ? `${prefix}-${body.name}` : P9mPanel.unnamedKey(prefix, pending)
   // Reset now, not when the create finishes (that can take a minute): a dialog opened meanwhile
   // must not lose what is being typed. A failed create puts the submitted values back.
   const draft = { values: data, inner: form.create_inner_stack.checked }
@@ -1245,8 +1232,9 @@ async function submitNew(ev) {
   $('[data-new-dialog]').close()
   renderRows()
   void openDetails(full)
+  let made
   try {
-    await api('/sandboxes', { method: 'POST', body: JSON.stringify(body) })
+    made = await api('/sandboxes', { method: 'POST', body: JSON.stringify(body) })
   } catch (e) {
     pending.delete(full)
     renderRows()
@@ -1255,13 +1243,20 @@ async function submitNew(ev) {
     const dlg = $('[data-new-dialog]')
     const err = $('[data-new-error]')
     // Opened again meanwhile for another sandbox: say what failed, leave what is being typed alone
-    if (dlg.open) { err.textContent = `${data.name}: ${e.message}`; err.hidden = false; return }
+    if (dlg.open) { err.textContent = `${body.name || 'the one without a name'}: ${e.message}`; err.hidden = false; return }
     for (const [k, v] of Object.entries(draft.values)) { const el = form.elements[k]; if (el && el.type !== 'checkbox') el.value = v }
     form.create_inner_stack.checked = draft.inner
     applyRuntime()
     err.textContent = e.message; err.hidden = false
     dlg.showModal()
     return
+  }
+  if (!body.name) {
+    const shown = selected === full
+    P9mPanel.nowNamed(pending, full, made.name)
+    full = made.name
+    // Moved on to another sandbox meanwhile: its page stays
+    if (shown) { await details.leave(true); void openDetails(full) }
   }
   // Its apps answer by now (the create waits for its router): its own details first, then the whole list, which can
   // take a few seconds on a server with many sandboxes
@@ -1273,6 +1268,8 @@ async function submitNew(ev) {
     if (selected === full) showPanel(full)
   } catch { /* the list below brings it */ }
   await loadList()
+  // Made, whatever the two reads said: its page asks for it again, and says what is wrong
+  if (pending.delete(full)) renderRows()
   if (selected === full) showPanel(full)
 }
 
@@ -1392,8 +1389,8 @@ function initSandboxes() {
   initTokenDialog()
   initExportDialog()
   initComposeDialog()
-  $('[data-new-form] input[name=name]').addEventListener('input', showNameHint)
-  $('[data-new-name]').addEventListener('click', suggestName)
+  // Any field: some of them decide whether a ready one can be given
+  $('[data-new-form]').addEventListener('input', showNameHint)
   initSwapDialog()
   details.start()
   loadList().then(() => {

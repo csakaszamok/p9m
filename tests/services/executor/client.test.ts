@@ -102,6 +102,12 @@ describe('a proof the executor does not take', () => {
     await expect(signedIn(() => exec.call(ANN, 'sandbox.stop', { name: 'p9m-a' }))).rejects.toBeInstanceOf(LoginDownError)
     expect(await exec.call(systemCaller('wake'), 'sandbox.wake', { name: 'p9m-a' })).toEqual({ ok: 1 })
   })
+  it("another 503 is the operation's own, with its words: it says nothing of the login service", async () => {
+    const { exec } = await setup({ call: vi.fn(async () => { throw new ExecutorError(503, 'No free sandbox name was found: give one') }) as never })
+    const err = await signedIn(() => exec.call(ANN, 'sandbox.stop', { name: 'p9m-a' })).catch((e: unknown) => e)
+    expect(err).not.toBeInstanceOf(LoginDownError)
+    expect(err).toMatchObject({ status: 503, message: 'No free sandbox name was found: give one' })
+  })
   it("another 401 or 403 is the operation's own: not asked again", async () => {
     const { exec, calls } = await setup({ call: vi.fn(async () => { throw new ExecutorError(403, 'ownerKeys: expired') }) as never })
     await expect(signedIn(() => exec.call(ANN, 'sandbox.stop', { name: 'p9m-a' }))).rejects.toMatchObject({ status: 403 })

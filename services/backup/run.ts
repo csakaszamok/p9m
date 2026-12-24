@@ -13,7 +13,8 @@ import { sandboxStates } from '../executor/list'
 import { sandboxOps } from '../executor/sandboxOps'
 import { QUIET_WAIT_MS, QuietTimeoutError, waitQuiet } from './quiet'
 import { writeSandboxFileAtomic } from '../sandboxFs'
-import { listSandboxDirs, ownerOfCompose, sandboxDir } from '../sandboxPaths'
+import { identityOf } from '../sandboxIdentity'
+import { listSandboxDirs, sandboxDir } from '../sandboxPaths'
 import { sleepSettingsOf } from '../sleepSettings'
 import { p9mVersion } from '../version'
 import { backupConfig, type BackupConfig } from './config'
@@ -152,6 +153,9 @@ export function stillUsing<T>(job: Job, p: Promise<T>): Promise<T> {
 
 /** What is being done with a sandbox now. Held for a restore and none under way: that failed, also if its hold does not say so. */
 export const jobOf = (name: string): Job['kind'] | null => jobs.get(name)?.kind ?? null
+
+/** Whether any sandbox is being backed up or restored now */
+export const anyJob = (): boolean => jobs.size > 0
 
 /** Ends a job, and its upload, and waits until it has let go of the sandbox. */
 export async function cancel(job: Job, why: string): Promise<void> {
@@ -524,5 +528,5 @@ async function cleanUp(r: Pick<Restic, 'cleanUp'>): Promise<void> {
 }
 
 function ownerOf(name: string): string {
-  try { return ownerOfCompose(fs.readFileSync(`${sandboxDir(name)}/docker-compose.yml`, 'utf8')) } catch { return 'admin' }
+  try { return identityOf(fs.readFileSync(`${sandboxDir(name)}/docker-compose.yml`, 'utf8')).owner } catch { return 'admin' }
 }

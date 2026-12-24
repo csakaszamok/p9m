@@ -15,5 +15,5 @@ export async function flatSandboxPaths(orig: () => Promise<unknown>): Promise<ty
   const sandboxDir = vi.fn((n: string) => real.SANDBOX_NAME.test(n) && fs.existsSync(`/opt/sandboxes/admin/${n}`) ? `/opt/sandboxes/admin/${n}` : null)
   // The real one, watched: a test can see that a sandbox's directory was forgotten
   const forgetSandboxDir = vi.fn(real.forgetSandboxDir)
-  return { ...real, listSandboxDirs, entriesIn: (d?: string) => d === undefined ? listSandboxDirs() : real.entriesIn(d), sandboxDir, sandboxParent: () => '/opt/sandboxes/admin', forgetSandboxDir }
+  return { ...real, listSandboxDirs, allSandboxDirs: () => listSandboxDirs().map(({ name, dir }) => ({ name, dir, nobodys: false })), isNobodys: () => false, entriesIn: (d?: string) => d === undefined ? listSandboxDirs() : real.entriesIn(d), sandboxDir, sandboxParent: () => '/opt/sandboxes/admin', forgetSandboxDir }
 }

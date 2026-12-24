@@ -59,7 +59,8 @@ export interface SandboxRuntime {
   daemon_json?: Record<string, unknown>
 }
 
-const defaultDir = () => process.env.RUNTIMES_DIR ?? '/app/runtimes'
+export const runtimesDir = () => process.env.RUNTIMES_DIR ?? '/app/runtimes'
+const defaultDir = runtimesDir
 
 class OldRuntimeError extends Error {}
 /** What a runtime file filled in with a path of the host before 0.26: the filter would refuse every sandbox made from it */

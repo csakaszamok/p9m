@@ -1,5 +1,5 @@
 import { allGrants, nameTakenByGrant } from '../appNames'
-import { conflictingRawName, existingRawNames } from '../sandboxNames'
+import { conflictingRawName, existingRawNames, freeRawName } from '../sandboxNames'
 import { deepSleepMeta } from '../deepSleeping'
 import type { CreateArgs } from './ops'
 import type { CreatedSandbox, Removed, StartAnswer, WakeAnswer } from './types'
@@ -17,27 +17,30 @@ import bcrypt from 'bcryptjs'
 import { generateCertBundle } from '../tls'
 import { rsaKeys } from './rsaStock'
 import { boostStart } from './startBoost'
-import { loadTemplate } from '../templateLoader'
-import { loadRuntime } from '../runtimeLoader'
+import { loadTemplate, type SandboxTemplate } from '../templateLoader'
+import { loadRuntime, type SandboxRuntime } from '../runtimeLoader'
 import { stampCapabilities } from '../capabilities'
 import { writePorts } from '../declaredPorts'
 import { appHostsFromCompose } from '../appUrls'
-import { creatingDone, isCreating, markCreating, markWoken, wokenAtOf } from './busy'
+import { asCreate, creatingDone, isCreating, markCreating, markWoken, wokenAtOf } from './busy'
 import { announceStarted, announceStopped } from './events'
+import { ExecutorError } from './errors'
 import { dropInner } from './innerLink'
 import { claimName, nameRemoved, refuseOthersName } from './nameOwners'
 import { CleaningUpError, beginRemoval, pendingRemoval, removalFailed, removalGone } from './removals'
 import { incarnationOf, newIncarnation } from './runs'
 import { writeAuthorizedKeys, createGeneratedKey } from './sshKeys'
-import { resourceDefaults, memoryForCompose } from '../resources'
+import { resourceDefaults, memoryForCompose, type Limits } from '../resources'
 import { rawNameOf, sandboxName } from '../naming'
-import { sessionDurationOf, cappedSleepDefault } from '../sleepSettings'
+import { writtenSleep } from '../sleepSettings'
 import { listManagedContainers, resolveHostSandboxesDir, execRun, type SandboxMeta } from '../docker'
-import { sandboxDir, sandboxParent, newSandboxDir, archiveRoot, ownerDirName, ownerOfCompose, sandboxesDir, forgetSandboxDir, sandboxesMounted, SANDBOX_NAME } from '../sandboxPaths'
+import { identityOf, NOBODY } from '../sandboxIdentity'
+import { isNobodys, sandboxDir, sandboxParent, newSandboxDir, archiveRoot, ownerDirName, sandboxesDir, forgetSandboxDir, sandboxesMounted, SANDBOX_NAME } from '../sandboxPaths'
 import { keepLastPrune, recreateIfSleepPruneChanged } from '../sleepPrune'
 import { composeUp, composeStop, composeStart, composeDown, composeUpInner, startUnderWay } from '../compose'
 import { concurrency } from '../concurrency'
 import { isRemoving, removeOnce, refuseIfRemoving } from '../removing'
+import { sandboxHasSsh } from '../sandboxSsh'
 import { diskDefault } from '../diskUsage'
 import { measurementDone } from '../diskSampler'
 import { copySandboxDir, copySandboxFiles } from '../sandboxFs'
@@ -59,10 +62,10 @@ import { markSleptByHand } from '../sleptByHand'
 import { LOCK_FILE, LockedError, lockOf } from '../lock'
 import { markAsleepNow } from '../lockWrite'
 import { egressNet, egressPendingWhy, egressStatusSettled, forgetGateways, freeEgressIp } from '../egress/gateways'
-import { withGateway } from '../egress/compose'
+import { withGateway, type GatewayPlace } from '../egress/compose'
 import { MOVE_FILE } from '../egress/state'
 import { KeysOpenError, letWebRead } from '../webUser'
-import { rangesStore } from '../egress/ranges'
+import { newState } from '../egress/ranges'
 import { applyMode, writeState } from './egressFiles'
 import { envoyBeforeStart } from '../egress/beforeStart'
 import { isStackName } from '../dockerFilter/sandboxLabels'
@@ -199,8 +202,104 @@ async function restartWithClaim(name: string, own: StartClaim | null): Promise<S
 /** The start a visit began (wakeSandbox), per sandbox: how it ended */
 const wakes = new Map<string, Promise<{ ok: boolean; ms?: number }>>()
 
+/** What a sandbox is made with; owner NOBODY: for the pool, whose folder is there already (pool/marker.ts) */
+export interface MakeArgs { rawName: string; dir: string; owner: string; template: string; runtime: string; limits: Limits; idleTimeout?: string; deepSleepAfter?: string; innerStack: boolean }
+
+/** What the rest of a create needs to know of it */
+export interface Made { certs: ReturnType<typeof generateCertBundle> | null; extras: Record<string, string>; template: SandboxTemplate; innerText?: string; appDomain: string; registryUrl: string; hasFrps: boolean; timer: ReturnType<typeof createStepTimer> }
+
+/** Its name is another sandbox's: a create without a name draws another one */
+const nameTaken = (why: string) => Object.assign(new Error(why), { code: 'NAME_TAKEN' })
+const DRAW_AGAIN = ['NAME_TAKEN', 'CLEANING_UP', 'NAME_OWNED']
+
+// ---- The files a create writes that hold neither certificates nor what is its owner's. The pool's key is made of the
+// same (pool/key.ts), so all that goes into one of them has to come through here
+
+type Services = Record<string, unknown>
+const servicesOf = (runtime: SandboxRuntime): Services => (runtime.docker_compose.services ?? {}) as Services
+
+/** Beside the compose file, by name */
+export function configFiles(runtime: SandboxRuntime, gated: boolean, tokens: { frpToken: string; frpsApiPassword: string }): Record<string, string> {
+  const services = servicesOf(runtime)
+  return {
+    ...(runtime.capabilities?.docker !== false ? { 'daemon.json': daemonJson(process.env.HOST_DOMAIN ?? 'lvh.me', runtime.daemon_json) } : {}),
+    ...('frps' in services ? { 'frps.toml': frpsToml(tokens.frpToken, tokens.frpsApiPassword) } : {}),
+    ...('dns' in services ? { Corefile: gated ? GATEWAY_COREFILE : COREFILE } : {}),
+  }
+}
+
+export interface VarsOf {
+  name: string; rawName: string; runtime: string; template: string; createdAt: string; stack: string; own: string; owner: string
+  frpToken: string; frpsApiPassword: string; limits: Limits; sleep: { idleTimeout: string; deepSleepAfter: string }
+  system: { system_base: string; system_dir: string } | null
+}
+/** The ${variables} of its compose file */
+export const composeVars = (o: VarsOf): Record<string, string> => ({
+  name: o.name,
+  raw_name: o.rawName,
+  runtime_name: o.runtime,
+  template_name: o.template,
+  // p9m.compose label: "edited" on sandboxes made from a changed compose text before it was removed
+  compose_source: 'template',
+  created_at: o.createdAt,
+  // Its files are subpaths of the volume of opt/sandboxes (services/composeFiles.ts)
+  files_volume: sandboxesVolume(o.stack),
+  sandbox_path: o.own,
+  host_domain: appsDomain(),
+  frp_token: o.frpToken,
+  frps_api_auth: `p9m:${o.frpsApiPassword}`,
+  // Names the sandbox reaches through its socat (Traefik): the registry, the UI and the users' address (the UI's when off)
+  registry_host: `registry.${process.env.HOST_DOMAIN ?? 'lvh.me'}`,
+  ui_host: uiHost(),
+  user_host: userHost() ?? uiHost(),
+  idle_timeout: o.sleep.idleTimeout,
+  deep_sleep_after: o.sleep.deepSleepAfter,
+  owner: JSON.stringify(o.owner),
+  cpus: String(o.limits.cpus),
+  memory: memoryForCompose(o.limits.memory),
+  // The inner Docker's disk in MiB: only the qemu runtime uses it (VM_DOCKER_DISK_MB)
+  disk_mb: String(Math.round(diskDefault().bytes / 1024 ** 2)),
+  // SLEEP_PRUNE=off: the inner Docker keeps its dangling images and build cache when the sandbox stops
+  sleep_prune: process.env.SLEEP_PRUNE === 'off' ? 'off' : 'on',
+  // Where the overlays' lower folders are (the base this sandbox is pinned to), and its own upper ones
+  ...o.system,
+})
+
+/** The runtime's compose file for a new sandbox, its ${variables} and its gateway not in it yet */
+export async function newComposeDoc(runtime: SandboxRuntime, system: boolean, stack: string): Promise<Record<string, unknown>> {
+  // start_interval (a router sooner) needs Docker Engine 25: taken out below it, or compose refuses the file
+  // Every container's log rotated on the host (withLogLimits)
+  const doc = withLogLimits((await startIntervalSupported()) ? runtime.docker_compose : withoutStartInterval(runtime.docker_compose))
+  // What the runtime provides goes with the sandbox (capabilitiesOf reads it from here)
+  stampCapabilities(doc, runtime.capabilities)
+  if (system) withSystemVolume(doc, stack)
+  return doc
+}
+
+/** A copy of it with its egress gateway */
+export function gatedDoc(doc: Record<string, unknown>, name: string, place: GatewayPlace, stack: string): Record<string, unknown> {
+  const gated = structuredClone(doc)
+  withGateway(gated, name, place)
+  withFilesVolume(gated, stack) // there already, but in a runtime of one's own that mounts none of the files
+  return gated
+}
+
+/**
+ * What of a sandbox is its owner's: their keys, its own key pair, its registry password, and which sandbox of its name
+ * it is (the web never takes an event of an earlier one for it).
+ */
+export async function makeItTheirs(dir: string, { name, ownerKeys, sshKeys }: { name: string; ownerKeys: string[]; sshKeys?: string[] }): Promise<{ incarnation: string; registryPassword: string; sshPrivateKey?: string }> {
+  if (sshKeys?.length) fs.writeFileSync(`${dir}/ssh-extra-keys`, sshKeys.map(k => `${k}\n`).join(''))
+  const sshPrivateKey = sandboxHasSsh(name) ? createGeneratedKey(name) : undefined
+  // Last, and whole: a VM may show a file it has just read as it was for a second
+  writeAuthorizedKeys(name, ownerKeys)
+  const registryPassword = crypto.randomBytes(16).toString('hex')
+  fs.writeFileSync(`${dir}/registry.hash`, await hashPassword(registryPassword), { mode: 0o600 })
+  return { incarnation: newIncarnation(dir), registryPassword, ...(sshPrivateKey ? { sshPrivateKey } : {}) }
+}
+
 /** The owner's keys as lines: their statement was checked by then (inProcess/lifecycle.ts) */
-type Creating = Omit<CreateArgs, 'ownerKeys'> & { ownerKeys: string[] }
+type Creating = Omit<CreateArgs, 'ownerKeys'> & { ownerKeys: string[]; notFromPool?: string | null }
 
 /**
  * What is done to a sandbox's containers and folder. What needs the network around it (its Sablier session, its
@@ -215,19 +314,40 @@ export const sandboxOps = {
   },
 
   /** Creates a sandbox; while it does, a request to its address waits instead of starting it (wake.ts). */
-  async createSandbox(args: Creating): Promise<CreatedSandbox> {
+  createSandbox(asked: Creating): Promise<CreatedSandbox> { return asCreate(() => this.createAny(asked)) },
+
+  async createAny(asked: Creating): Promise<CreatedSandbox> {
+    // Without a name it may be one that already runs
+    const r = await (await import('./pool/give')).tryReady(asked, asked.ownerKeys)
+    if ('given' in r) return r.given
+    const args = { ...asked, notFromPool: r.why }
+    const { rawName } = args
+    if (rawName !== undefined) return this.createNamed({ ...args, rawName })
+    // Drawn from the folders; its create looks at Docker's list too. Another create may take it meanwhile: another one then
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const drawn = freeRawName()
+      if (!drawn) break
+      try { return await this.createNamed({ ...args, rawName: drawn }) } catch (err) {
+        if (!DRAW_AGAIN.includes((err as { code?: string }).code ?? '')) throw err
+      }
+    }
+    throw new ExecutorError(503, 'No free sandbox name was found: give one')
+  },
+
+  async createNamed(args: Creating & { rawName: string }): Promise<CreatedSandbox> {
     const name = sandboxName(args.rawName)
     // One at a time per name: a second create of the same name (another user at the same moment) passed the
     // "does it exist" check before the first made its directory, and both worked on one sandbox
-    if (!markCreating(name)) throw new Error(`Sandbox already exists: ${name}`)
+    if (!markCreating(name)) throw nameTaken(`Sandbox already exists: ${name}`)
     try { return await this.createSandboxUnmarked(args) } finally { creatingDone(name) }
   },
 
-  async createSandboxUnmarked({ rawName, innerStack, idleTimeout, deepSleepAfter, owner, template: templateName, runtime: runtimeName, sshKeys, ownerKeys, limits, restoreJob }: Creating): Promise<CreatedSandbox> {
+  /**
+   * The part of a create that is about no owner: from the checks to its containers' start. beforeUp puts in whose it is
+   * (makeItTheirs), before anything of it runs; authorized_keys has to be there by then, or its container does not start.
+   */
+  async makeSandbox({ rawName, dir, owner, template: templateName, runtime: runtimeName, limits, idleTimeout, deepSleepAfter, innerStack }: MakeArgs, beforeUp: () => Promise<void>): Promise<Made> {
     let createInnerStack = innerStack
-    // || : an empty variable (DEFAULT_TEMPLATE= in .env) means unset, as in POST /sandboxes
-    const resolvedTemplateName = templateName ?? defaultTemplateName()
-    const resolvedRuntimeName = runtimeName ?? await (await import('../defaultRuntime')).defaultRuntime()
     const hostAddress = process.env.HOST_ADDRESS ?? '127.0.0.1'
     const hostDomain = process.env.HOST_DOMAIN ?? 'lvh.me'
     const registryUrl = `registry.${hostDomain}`
@@ -237,25 +357,26 @@ export const sandboxOps = {
     // One line at the end says where the time went
     const timer = createStepTimer()
 
-    if (sandboxDir(name) !== null) throw new Error(`Sandbox already exists: ${name}`)
+    // One for the pool has its folder already, with the marker in it (pool/marker.ts): nothing of it is there without
+    const pool = owner === NOBODY
+    const there = sandboxDir(name)
+    if (pool ? there !== dir : there !== null) throw nameTaken(`Sandbox already exists: ${name}`)
     assertFoldersThere('No sandbox is made')
     // It was another user's: whoever asks, their images may still be there
     refuseOthersName(rawName, owner)
-    // A restore job's: checked here, whoever asks (a prepared job of this owner, for this name)
-    const job = restoreJob === undefined ? null : jobToCreate(restoreJob, owner, name)
     // Removed, and the web not done forgetting it: a new one would meet what it knew of the old one
     if (pendingRemoval(name)) throw new CleaningUpError(name)
     if (!sandboxesMounted()) throw new Error('opt/sandboxes is not mounted from the host (see docker-compose.yml): a sandbox created now would be lost')
     forgetMove(name) // of one whose folder was taken away by hand
-    const dir = newSandboxDir(owner, name)
-    const existing = await listManagedContainers({ fresh: true })
+    const existing = await listManagedContainers({ fresh: true, nobodys: true })
     const rawNames = existingRawNames(existing)
+    if (pool && !existing.some(c => c.name === name)) rawNames.delete(rawName)
     // Same raw name under another prefix (SANDBOX_PREFIX changed) would share every URL.
-    if (rawNames.has(rawName)) throw new Error(`Sandbox already exists: ${rawName}`)
+    if (rawNames.has(rawName)) throw nameTaken(`Sandbox already exists: ${rawName}`)
 
     const conflict = conflictingRawName(rawName, rawNames)
     if (conflict) {
-      throw new Error(`Sandbox name "${rawName}" conflicts with an existing sandbox: ${conflict}`)
+      throw nameTaken(`Sandbox name "${rawName}" conflicts with an existing sandbox: ${conflict}`)
     }
     // An app name granted to another sandbox (app-names.json) would answer for this one's addresses
     const held = nameTakenByGrant(rawName, allGrants().map(g => g.grant))
@@ -267,8 +388,8 @@ export const sandboxOps = {
     if (isStackName(name)) throw new Error(`Sandbox name "${rawName}" is not possible: ${name} is one of Purgatorium's own services`)
 
     // Both before anything is written: an unknown name must not leave a half-made sandbox dir behind
-    const runtime = loadRuntime(resolvedRuntimeName)
-    const template = loadTemplate(resolvedTemplateName)
+    const runtime = loadRuntime(runtimeName)
+    const template = loadTemplate(templateName)
     // Where opt/sandboxes is on the host: docker-filter needs it for the volume that sandboxes mount their files from. /opt/sandboxes without HOST_SANDBOXES_DIR is resolveHostSandboxesDir's "cannot
     // tell": a sandbox mounted under a guess restarts for ever, so none is made
     const hostSandboxesDir = await resolveHostSandboxesDir()
@@ -277,7 +398,7 @@ export const sandboxOps = {
     }
     const stack = await stackOfFiles()
 
-    const services = (runtime.docker_compose.services ?? {}) as Record<string, unknown>
+    const services = servicesOf(runtime)
     const hasFrps = 'frps' in services
     // Out through an egress gateway: the firewall is on (Purgatorium is on egress-net) and the runtime says on what
     // network. Otherwise the sandbox is made as it was before the firewall. Wanted but not ready (Purgatorium's start
@@ -317,11 +438,14 @@ export const sandboxOps = {
     // 0750 with the web's group (letWebRead), closed to others: under Kata the guest writes the bound ssh-host-keys dir
     // as host root and can chmod it, but not this parent, so a setuid file it plants there stays out of reach of
     // unprivileged host users
-    const undoClaim = claimName(rawName, owner)
-    try {
-      fs.mkdirSync(path.dirname(dir), { recursive: true })
-      fs.mkdirSync(dir, { mode: 0o700 })
-    } catch (err) { undoClaim(); throw err }
+    // A name of the pool is claimed for the one it is given to
+    const undoClaim = pool ? () => {} : claimName(rawName, owner)
+    if (!pool) {
+      try {
+        fs.mkdirSync(path.dirname(dir), { recursive: true })
+        fs.mkdirSync(dir, { mode: 0o700 })
+      } catch (err) { undoClaim(); throw err }
+    }
     if (certs) {
       const serverCertsDir = `${dir}/certs/server`
       const clientCertsDir = `${dir}/certs/client`
@@ -341,6 +465,7 @@ export const sandboxOps = {
     // directory goes, or it would hold the name
     let system: { system_base: string; system_dir: string } | null = null
     const dropHalfMade = async (err: unknown): Promise<never> => {
+      if (pool) throw err // whole, by dropPoolSandbox
       if (system) await removeSystemVolume(name).catch(e => console.error(`[create] ${name}: the volume of its system folders stays:`, e instanceof Error ? e.message : e))
       fs.rmSync(dir, { recursive: true, force: true })
       forgetSandboxDir(name)
@@ -356,56 +481,23 @@ export const sandboxOps = {
     }
     // Apps from declared ports: none yet, and frpc's include file for them (the machine mounts ports/)
     if (runtime.capabilities?.apps === 'declared') writePorts(name, [], { dir, instance: rawName, domain: appDomain })
-    if (runsDocker) {
-      fs.mkdirSync(`${dir}/inner`, { recursive: true })
-      fs.writeFileSync(`${dir}/daemon.json`, daemonJson(hostDomain, runtime.daemon_json))
-    }
+    if (runsDocker) fs.mkdirSync(`${dir}/inner`, { recursive: true })
 
-    const frpToken = crypto.randomBytes(16).toString('hex')
-    const frpsApiPassword = newFrpsApiPassword()
-    if (hasFrps) fs.writeFileSync(`${dir}/frps.toml`, frpsToml(frpToken, frpsApiPassword))
-    if ('dns' in services) fs.writeFileSync(`${dir}/Corefile`, egress ? GATEWAY_COREFILE : COREFILE)
+    const tokens = { frpToken: crypto.randomBytes(16).toString('hex'), frpsApiPassword: newFrpsApiPassword() }
+    for (const [file, text] of Object.entries(configFiles(runtime, egress !== null, tokens))) fs.writeFileSync(`${dir}/${file}`, text)
     if (egress) {
       // Its rules, then Envoy's file from them: both there before the gateway's container is made
       try {
-        writeState(name, { mode: rangesStore.get().newMode, baseList: true, gateway: true, entries: [] })
+        writeState(name, newState())
         await applyMode(name)
       } catch (err) { await dropHalfMade(err) }
     }
 
-    const vars: Record<string, string> = {
-      name,
-      raw_name: rawName,
-      runtime_name: runtime.name,
-      template_name: template.name,
-      // p9m.compose label: "edited" on sandboxes made from a changed compose text before it was removed
-      compose_source: 'template',
-      created_at: createdAt,
-      // Its files are subpaths of the volume of opt/sandboxes (services/composeFiles.ts)
-      files_volume: sandboxesVolume(stack),
-      sandbox_path: `${ownerDirName(owner)}/${name}`,
-      host_domain: appDomain,
-      frp_token: frpToken,
-      frps_api_auth: `p9m:${frpsApiPassword}`,
-      // Names the sandbox reaches through its socat (Traefik): the registry, the UI and the users' address (the UI's when off)
-      registry_host: registryUrl,
-      ui_host: uiHost(),
-      user_host: userHost() ?? uiHost(),
-      // A template's default, cut to the server's limit for a user's sandbox
-      idle_timeout: sessionDurationOf(idleTimeout ?? cappedSleepDefault('idle_timeout', template.idle_timeout ?? '30m', owner)),
-      deep_sleep_after: deepSleepAfter ?? cappedSleepDefault('deep_sleep_after', template.deep_sleep_after ?? '7d', owner),
-      owner: JSON.stringify(owner),
-      cpus: String((limits ?? resourceDefaults().limits).cpus),
-      memory: memoryForCompose((limits ?? resourceDefaults().limits).memory),
-      // The inner Docker's disk in MiB: only the qemu runtime uses it (VM_DOCKER_DISK_MB)
-      disk_mb: String(Math.round(diskDefault().bytes / 1024 ** 2)),
-      // SLEEP_PRUNE=off: the inner Docker keeps its dangling images and build cache when the sandbox stops
-      sleep_prune: process.env.SLEEP_PRUNE === 'off' ? 'off' : 'on',
-      // Where the overlays' lower folders are (the base this sandbox is pinned to), and its own upper ones
-      ...system,
-    }
-    const registryPassword = crypto.randomBytes(16).toString('hex')
-    fs.writeFileSync(`${dir}/registry.hash`, await hashPassword(registryPassword), { mode: 0o600 })
+    const sleep = writtenSleep(template, owner, { idleTimeout, deepSleepAfter })
+    const vars = composeVars({
+      name, rawName, runtime: runtime.name, template: template.name, createdAt, stack, own: `${path.basename(path.dirname(dir))}/${name}`,
+      owner, ...tokens, limits, sleep, system,
+    })
     timer.lap('files')
 
     let extras: Record<string, string> = {}
@@ -414,12 +506,7 @@ export const sandboxOps = {
       Object.assign(vars, extras)
     }
 
-    // start_interval (a router sooner) needs Docker Engine 25: taken out below it, or compose refuses the file
-    // Every container's log rotated on the host (withLogLimits)
-    const runtimeCompose = withLogLimits((await startIntervalSupported()) ? runtime.docker_compose : withoutStartInterval(runtime.docker_compose))
-    // What the runtime provides goes with the sandbox (capabilitiesOf reads it from here)
-    stampCapabilities(runtimeCompose, runtime.capabilities)
-    if (system) withSystemVolume(runtimeCompose, stack)
+    const runtimeCompose = await newComposeDoc(runtime, system !== null, stack)
     const writeCompose = (compose = runtimeCompose) => fs.writeFileSync(`${dir}/docker-compose.yml`, applyVars(compose, vars))
     if (needsSubnet) {
       await subnetLock(async () => {
@@ -427,10 +514,7 @@ export const sandboxOps = {
         Object.assign(vars, block)
         if (!egress) { writeCompose(); return }
         // Its address on egress-net too: the first that no compose file names, taken before this one names it
-        const gated = structuredClone(runtimeCompose)
-        withGateway(gated, name, { network: egress.network, block, egressIp: freeEgressIp(), via: egressNet().via, own: vars.sandbox_path })
-        withFilesVolume(gated, stack) // there already, but in a runtime of one's own that mounts none of the files
-        writeCompose(gated)
+        writeCompose(gatedDoc(runtimeCompose, name, { network: egress.network, block, egressIp: freeEgressIp(), via: egressNet().via, own: vars.sandbox_path }, stack))
         forgetGateways()
       }).catch(err => egress ? dropHalfMade(err) : Promise.reject(err))
     } else writeCompose()
@@ -444,19 +528,30 @@ export const sandboxOps = {
     // SSH (foxglove sshd reads these): host keys survive re-creation; authorized_keys must exist
     // before compose up, or its container does not start
     fs.mkdirSync(`${dir}/ssh-host-keys`, { recursive: true })
-    if (sshKeys?.length) fs.writeFileSync(`${dir}/ssh-extra-keys`, sshKeys.map(k => `${k}\n`).join(''))
-    writeAuthorizedKeys(name, ownerKeys)
-    // Which sandbox of this name it is: the web never takes an event of an earlier one for it
-    const incarnation = newIncarnation(dir)
-    const runtimeLabels = ((runtime.docker_compose.services as Record<string, { labels?: Record<string, string> }> | undefined)?.sandbox?.labels) ?? {}
-    const sshPrivateKey = String(runtimeLabels['p9m.ssh']) === 'true' ? createGeneratedKey(name) : undefined
+    await beforeUp()
 
     timer.lap('prepare')
     if (system) noteHalfMade(name, false)
-    await composeUp(`${dir}/docker-compose.yml`, 'missing', undefined, ids => boostStart(name, `${dir}/docker-compose.yml`, ids.get('sandbox')?.[0]))
+    // Not one for the pool: a user's create goes before it
+    await composeUp(`${dir}/docker-compose.yml`, 'missing', undefined, owner === NOBODY ? undefined : ids => boostStart(name, `${dir}/docker-compose.yml`, ids.get('sandbox')?.[0]))
     timer.lap('compose up')
+    return { certs, extras, template, innerText, appDomain, registryUrl, hasFrps, timer }
+  },
 
-    if (createInnerStack) {
+  async createSandboxUnmarked({ rawName, innerStack, idleTimeout, deepSleepAfter, owner, template: templateName, runtime: runtimeName, sshKeys, ownerKeys, limits, restoreJob, notFromPool }: Creating & { rawName: string }): Promise<CreatedSandbox> {
+    const name = sandboxName(rawName), dir = newSandboxDir(owner, name)
+    // A restore job's: checked here, whoever asks (a prepared job of this owner, for this name)
+    const job = restoreJob === undefined ? null : jobToCreate(restoreJob, owner, name)
+    let theirs!: Awaited<ReturnType<typeof makeItTheirs>>
+    const { certs, extras, template, innerText, appDomain, registryUrl, hasFrps, timer } = await this.makeSandbox({
+      rawName, dir, owner, innerStack, idleTimeout, deepSleepAfter,
+      // || : an empty variable (DEFAULT_TEMPLATE= in .env) means unset, as in POST /sandboxes
+      template: templateName ?? defaultTemplateName(), runtime: runtimeName ?? await (await import('../defaultRuntime')).defaultRuntime(),
+      limits: limits ?? resourceDefaults().limits,
+    }, async () => { theirs = await makeItTheirs(dir, { name, ownerKeys, sshKeys }) })
+    const { incarnation, registryPassword, sshPrivateKey } = theirs
+
+    if (innerText !== undefined) {
       const project = template.inner_project_name ?? 'inner'
       // docker compose runs in the sandbox (see composeUpInner)
       const tries = await composeUpInner(name, project, { exec: execRun })
@@ -464,7 +559,7 @@ export const sandboxOps = {
     }
 
     // The apps the inner compose publishes: none without a starter stack
-    const expected = !createInnerStack || innerText === undefined ? [] : appHostsFromCompose(innerText, { instance: rawName, project: template.inner_project_name ?? 'inner', domain: appDomain })
+    const expected = innerText === undefined ? [] : appHostsFromCompose(innerText, { instance: rawName, project: template.inner_project_name ?? 'inner', domain: appDomain })
     fs.writeFileSync(`${dir}/extras.json`, JSON.stringify(extras))
     // For a restore as new: held for its job before the create answers or its start is announced, under the name's
     // create (no other start or delete of it meanwhile), until its data is loaded. Only once it is made: a hold refuses
@@ -476,7 +571,7 @@ export const sandboxOps = {
       // Given up while it was made (too late, the web gave up): it stays held and failed for its owner to delete
       if (job.phase === 'failed') failHold(name, job.message ?? 'Its restore failed')
     }
-    console.log(`[create] ${name} made in ${timer.summary()}`)
+    console.log(`[create] ${name} made in ${timer.summary()}${notFromPool ? `, not from the pool: ${notFromPool}` : ''}`)
     const run = announceStarted(name, dir) ?? { incarnation, revision: '' }
 
     return {
@@ -492,9 +587,9 @@ export const sandboxOps = {
       extras,
       ...(sshPrivateKey ? { ssh_private_key: sshPrivateKey } : {}),
       // Nothing was deployed on its Docker, so nobody has waited for it
-      ...(certs && !createInnerStack ? { docker_starting: true as const } : {}),
+      ...(certs && innerText === undefined ? { docker_starting: true as const } : {}),
       expected,
-      tunnel: hasFrps && createInnerStack,
+      tunnel: hasFrps && innerText !== undefined,
     }
   },
 
@@ -579,7 +674,7 @@ export const sandboxOps = {
    * Asleep (its router exists only while it runs) or in deep sleep (no containers): started, within the limits.
    */
   async wakeSandbox(name: string): Promise<WakeAnswer> {
-    if (isRemoving(name)) return { result: 'not_found' }
+    if (isRemoving(name) || isNobodys(name)) return { result: 'not_found' }
     // Locked and asleep: before a hold, so that the visit has no one wake it after the backup. One that runs, or ran
     // until its backup, is as any other
     const lock = lockOf(name)
@@ -604,7 +699,7 @@ export const sandboxOps = {
       const composePath = `${dirOf(name)}/docker-compose.yml`
       // Locked, and it does not run: it stays so. A settings change takes its container away for a moment: wait for that
       if (lockOf(name)) return { result: startUnderWay(composePath) ? 'in_progress' : 'locked' }
-      const owner = live?.owner ?? ownerOfCompose(fs.readFileSync(composePath, 'utf8'))
+      const owner = live?.owner ?? identityOf(fs.readFileSync(composePath, 'utf8')).owner
       const { reserveWake } = await import('../quota')
       const reserved = await reserveWake(owner, name, live ? live.status : 'deep_sleep')
       if (!reserved.ok) return { result: 'limit', refusal: reserved.refusal }
@@ -693,6 +788,9 @@ export const sandboxOps = {
   },
 }
 
+/** For the pool too (pool/marker.ts) */
+export const makeSandbox = (a: MakeArgs, beforeUp: () => Promise<void>): Promise<Made> => sandboxOps.makeSandbox(a, beforeUp)
+
 /** A removal, recorded before it begins and announced once it is done (removals.ts); one that failed with its folder
  * still there did not happen. */
 async function inPhases(name: string, remove: () => Promise<string>): Promise<string> {
@@ -700,7 +798,7 @@ async function inPhases(name: string, remove: () => Promise<string>): Promise<st
   let result: string
   // Read before its folder goes; not ownerOfSandbox, which says admin when it cannot read it
   let owner: string | null = null
-  try { owner = ownerOfCompose(fs.readFileSync(`${sandboxDir(name)}/docker-compose.yml`, 'utf8')) } catch { /* not known */ }
+  try { owner = identityOf(fs.readFileSync(`${sandboxDir(name)}/docker-compose.yml`, 'utf8')).owner } catch { /* not known */ }
   // Its folder is gone: no token to push is given for it from now on. The name stays its owner's
   const gone = () => { const raw = rawNameOf(name); if (raw) nameRemoved(raw, owner); removalGone(id) }
   try { result = await remove() } catch (err) {
@@ -740,7 +838,7 @@ async function archive(name: string): Promise<string> {
 
   const archivedAt = new Date()
   let owner = meta?.owner
-  if (!owner) { try { owner = ownerOfCompose(fs.readFileSync(composePath, 'utf8')) } catch { owner = 'admin' } }
+  if (!owner) { try { owner = identityOf(fs.readFileSync(composePath, 'utf8')).owner } catch { owner = 'admin' } }
   const dest = `${archiveRoot(owner)}/${name}-${archivedAt.toISOString().replace(/[:.]/g, '-')}`
   const { volumes, lost } = await volumesToArchive(name)
   await assertSystemShown(name, volumes)
