@@ -180,6 +180,12 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
     expect(runs('tests/archive.sh')).toEqual(['sysbox.yml archive.sh', 'sysbox.yml egress.sh'])
     for (const f of ['tests/egress-load.sh', 'tests/sysbox-upgrade.sh']) expect(runs(f), f).toEqual(['sysbox.yml egress.sh'])
   })
+  it('the demo templates with images of other projects: a sandbox made from each', () => {
+    for (const f of ['templates/portainer/compose.yaml', 'templates/tcp-demo/compose.yaml', 'tests/templates.sh']) {
+      expect(fs.existsSync(path.join(root, f)), f).toBe(true)
+      expect(runs(f), f).toEqual(['sysbox.yml egress.sh', 'sysbox.yml templates.sh'])
+    }
+  })
   it('the ready sandboxes: made, given, and taken away', () => {
     for (const f of ['services/executor/pool/keep.ts', 'services/executor/pool/runtimes.ts', 'services/poolSetting.ts', 'tests/pool.sh']) {
       expect(fs.existsSync(path.join(root, f)), f).toBe(true)

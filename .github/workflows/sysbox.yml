@@ -179,6 +179,11 @@ jobs:
         if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'new-sandbox.sh'
         run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/new-sandbox.sh
 
+      - name: tests/templates.sh (the portainer and tcp-demo templates start, and what they show works)
+        if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'templates.sh'
+        timeout-minutes: 20
+        run: bash tests/templates.sh
+
       - name: tests/browser.sh (the New sandbox dialog and the Audit log page in a real browser)
         if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'browser.sh'
         run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/browser.sh
