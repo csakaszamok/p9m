@@ -137,11 +137,16 @@ for (const [n, o] of [['list', {}], ['list-light', { colorScheme: 'light' }], ['
 await still({}, async (p, s) => {
   await p.goto(`${url}/?open=p9m-shop`); await p.waitForSelector('[data-tab]')
   for (const t of await p.$$eval('[data-tab]', b => b.map(x => x.dataset.tab))) { await p.click(`[data-tab="${t}"]`); await p.waitForTimeout(1500); await s(`tab-${t}`, { fullPage: true }) }
+
   for (const [n, u] of [['overview', '/overview'], ['tokens', '/settings/tokens'], ['keys', '/settings/ssh-keys']]) { await p.goto(url + u); await p.waitForTimeout(3000); await s(n, { fullPage: true }) }
 })
 await still({ colorScheme: 'light' }, async (p, s) => { await p.goto(`${url}/overview`); await p.waitForTimeout(3000); await s('overview-light', { fullPage: true }); await p.goto(`${url}/?open=p9m-shop`); await p.waitForTimeout(3000); await s('details-light') })
 await still({ viewport: { width: 390, height: 844 } }, async (p, s) => {
-  for (const [n, u] of [['phone-list', '/'], ['phone-details', '/?open=p9m-shop'], ['phone-overview', '/overview']]) { await p.goto(url + u); await p.waitForTimeout(3000); await s(n) }
+  for (const [n, u] of [['phone-list', '/'], ['phone-details', '/?open=p9m-shop'], ['phone-overview', '/overview']]) {
+    await p.goto(url + u); await p.waitForTimeout(3000); await s(n)
+    note(n, JSON.stringify(await p.evaluate(() => { const l = document.querySelector('[data-list]'), d = document.documentElement; if (l) l.scrollLeft = 9999; return { list: [l?.clientWidth, l?.scrollWidth, l?.scrollLeft], page: [d.clientWidth, d.scrollWidth], buttons: [...document.querySelectorAll('.head-actions button')].map(b => Math.round(b.getBoundingClientRect().top)) } })))
+    if (n === 'phone-list') await s('phone-list-scrolled')
+  }
 })
 await still({ admin: true }, async (p, s) => {
   const links = [...new Set(await p.$$eval('nav a[href^="/"]', a => a.map(x => x.getAttribute('href'))))]
