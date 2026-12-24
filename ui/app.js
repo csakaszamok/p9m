@@ -346,7 +346,7 @@ async function loadRegistry(name) {
   if (!box) return
   try {
     const data = await api(`/sandboxes/${encodeURIComponent(name)}/registry`)
-    if (selected === name && box.isConnected) box.innerHTML = P9mPanel.registryTable(data)
+    if (selected === name && box.isConnected) box.innerHTML = P9mPanel.registryTable(data, shortName(name))
   } catch (e) { if (box.isConnected) box.innerHTML = `<p class="error">${esc(e.message)}</p>` }
 }
 async function deleteVersion(b) {

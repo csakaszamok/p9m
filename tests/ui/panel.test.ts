@@ -245,7 +245,9 @@ describe('agent access in the panel', () => {
     expect(html).toContain('private — not pullable without a token')
     expect(html).toContain('data-delete-app="todo" data-delete-digest="sha256:bbbbbbbbbbbbbbbb"')
     expect(P.registryTable({ registry: 'r', public_pull: true, repos: [{ repo: 'shop/ok', versions: [{ digest: 'sha256:c', state: 'clean', tags: ['1'], pushed_at: 'x', findings: [] }] }] })).toContain('public — anyone can pull')
-    expect(P.registryTable({ registry: 'r', public_pull: true, repos: [] })).toContain('No images yet')
+    const none = P.registryTable({ registry: 'r', public_pull: true, repos: [] }, 'shop')
+    expect(none).toContain('No images yet')
+    expect(none).toContain('docker push r/shop/&lt;app&gt;:1')
   })
 
   it('escapes registry data', () => {
