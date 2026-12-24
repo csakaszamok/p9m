@@ -9,8 +9,10 @@ import { verifyAudit } from '../../../services/audit/verify'
 import type { AuditWriter } from '../../../services/audit/writer'
 import { auditOfCall, recordCall, startExecutorAudit } from '../../../services/executor/audit'
 import { createSocketExecutor } from '../../../services/executor/client'
+import { systemCaller } from '../../../services/executor'
 import { drainOnce } from '../../../services/executor/drain'
-import { createInProcessExecutor } from '../../../services/executor/inProcess'
+import { createInProcessExecutor, KEEPS_LIST } from '../../../services/executor/inProcess'
+import { readOps } from '../../../services/executor/inProcess/reads'
 import { startExecutorServer, type CallRecord } from '../../../services/executor/server'
 import type { Caller } from '../../../services/executor/types'
 import { testProofs } from '../../helpers/proofs'
@@ -55,6 +57,27 @@ describe("an executor call's event", () => {
     expect(auditOfCall(call('files.readText', 403, { rule: 'system: tcp may not files.readText', caller: { sub: 'system', role: 'system', via: 'system', task: 'tcp' } }))).toMatchObject({
       outcome: 'denied', channel: 'system', actor: { sub: 'system' }, detail: { rule: 'system: tcp may not files.readText', task: 'tcp' },
     })
+  })
+
+  it('the look at the companions of every running sandbox, once a minute: one only when it started some, or failed', async () => {
+    const events = webLog()
+    let stopped: string[] = []
+    const path_ = testSocket()
+    const server = await startExecutorServer({ path: path_, exec: createInProcessExecutor({ 'timers.restartCompanions': async () => ({ stopped }) }), maxUpload: 1, proofs, onCall: recordCall })
+    closers.push(() => server.close())
+    const exec = createSocketExecutor({ path: path_, proofFor })
+    const look = () => exec.call(systemCaller('session-watch'), 'timers.restartCompanions', { name: 'p9m-a' })
+    for (let i = 0; i < 10; i++) await look()
+    expect(events).toEqual([])
+    stopped = ['p9m-a-socat']
+    await look()
+    expect(events).toEqual([expect.objectContaining({ action: 'executor.timers.restartCompanions', outcome: 'ok' })])
+    expect(auditOfCall(call('timers.restartCompanions', 500))).toMatchObject({ outcome: 'failed' })
+  })
+
+  it('what keeps the container list and is written all the same: only what gives out a secret key or sets something', () => {
+    const written = [...KEEPS_LIST, ...Object.keys(readOps)].filter(op => auditOfCall(call(op, 200)))
+    expect(written.sort()).toEqual(['egress.ping', 'inner.keys', 'sandbox.generatedKey'])
   })
 
   it("a sandbox's Docker that does not answer is no event: it is asked every 10 s, and by an open tab every 2 s; a refusal is one", () => {

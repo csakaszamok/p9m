@@ -32,7 +32,7 @@ export const inProcessOps: { [K in Exclude<OpName, typeof BETWEEN_PROCESSES[numb
  * everything again each time. One that is in neither forgets the list, so a new
  * operation is safe before anybody thinks of it here.
  */
-const KEEPS_LIST: ReadonlySet<OpName> = new Set<OpName>([
+export const KEEPS_LIST: ReadonlySet<OpName> = new Set<OpName>([
   'host.info', 'host.webNetworks',
   'backup.config', 'backup.view', 'backup.brief', 'backup.overview', 'backup.page',
   'egress.dropped', 'egress.gatewayStarted', 'egress.ping',
