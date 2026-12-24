@@ -38,7 +38,7 @@ write_files:
       # The sysbox our tests run on (.github/workflows/sysbox.yml)
       SYSBOX_VERSION=0.7.2
       SYSBOX_SHA256=50cde0e1124c2f028792ca66ab6b3949730ec38768dca1ef93d669802275ddd9
-      P9M_FILES=https://github.com/csakaszamok/p9m/releases/download/v0.25.1/
+      P9M_FILES=https://github.com/csakaszamok/p9m/releases/download/v0.26.0/
       P9M_DIR=/home/ubuntu/p9m
 
       [ "$(. /etc/os-release && echo "$VERSION_CODENAME")" = noble ] || fail "this is for Ubuntu 24.04"

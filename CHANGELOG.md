@@ -4,6 +4,8 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-24
+
 Upgrading from 0.25: read [Upgrading](docs/upgrading.md#to-0260-the-login-service) first. **You need this release's `docker-compose.yml`, and a `WEB_USER=0:0` line must go from `.env`; with either left as it was nothing starts.** Look at `SANDBOX_PREFIX` and `SANDBOX_QUOTA_MAX` in `.env` too, which count from now on; with a prefix that is not your sandboxes' nothing starts either. There is no way back to an older version: take a snapshot or a backup of the server first. From 0.24 or older go to 0.25.1 first: 0.26 does not start on older data.
 
 ### Security

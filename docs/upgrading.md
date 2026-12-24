@@ -4,11 +4,11 @@
 
 **There is no way back to an older version.** Take a snapshot or a backup of the whole server before an upgrade: that is what you return to if the new version does not do for you. From 0.26 on Purgatorium refuses to start on data that a newer version wrote, a patch version newer too, and changes nothing then.
 
-**From 0.25: do [the steps below](#to-0260-the-login-service) instead**, of which these commands are one. To this version, in the install directory (for another, change `v0.25.1`; the newest is on the [releases page](https://github.com/csakaszamok/p9m/releases)):
+**From 0.25: do [the steps below](#to-0260-the-login-service) instead**, of which these commands are one. To this version, in the install directory (for another, change `v0.26.0`; the newest is on the [releases page](https://github.com/csakaszamok/p9m/releases)):
 
 ```bash
 cp -n docker-compose.yml docker-compose.yml.before   # if the new version refuses to start here; delete an earlier upgrade's .before first
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.25.1/docker-compose.yml
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.26.0/docker-compose.yml
 docker compose pull && docker compose up -d
 ```
 
@@ -53,7 +53,7 @@ Who is signed in is decided by a new service, `p9m-login`. It alone holds the ad
 5. Run this release's `check-host.sh`, which knows what 0.26 does not start with. New is Docker's version: **Docker Engine 26.0 and Docker Compose 2.26.0, or newer**. Update Docker first if it says so. Before the upgrade it also names `docker-compose.yml` as insecure: step 7 mends that.
 
     ```bash
-    curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.25.1/check-host.sh
+    curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.26.0/check-host.sh
     sudo bash check-host.sh   # without root it cannot see which version the data is from
     ```
 
