@@ -1,9 +1,9 @@
 import fs from 'fs'
 import path from 'path'
 import { writeFileAtomic } from '../atomicWrite'
-import { SANDBOX_NAME, sandboxDir } from '../sandboxPaths'
+import { isNobodys, SANDBOX_NAME, sandboxDir } from '../sandboxPaths'
 import { PRIVATE_RANGES, inRanges, isAddress, normalName, parseTarget, type Target } from './addresses'
-import { decideName, onNeverList, privateTarget, targetAllowed, type Known, type Policy, type Reason } from './decide'
+import { decideName, onNeverList, overlaps, privateTarget, targetAllowed, type Known, type Policy, type Reason } from './decide'
 import { forgetBlocked, noteBlocked } from './audit'
 import { policyOf } from './settings'
 
@@ -15,6 +15,8 @@ import { policyOf } from './settings'
 /** A line that was an entry: taken away with Remove, or its hour is over */
 export type WasAllowed = 'removed' | 'expired'
 export interface Waiting { host: string; port?: number; count: number; first: string; last: string; needs: 'owner' | 'admin'; asked?: { reason: string; by: 'inside' | 'api'; at: string }; folded?: number; was?: WasAllowed }
+/** Refused by hand (the Refuse button): when, and how often and when it was tried since. folded: as in Waiting */
+export interface Refused { host: string; port?: number; at: string; count: number; last?: string; needs: 'owner' | 'admin'; folded?: number }
 export interface Destination { host: string; port: number; first: string; last: string; connections: number; sent: number; received: number }
 
 const WAITING = 200
@@ -42,8 +44,8 @@ const MAX_FILE = 1024 * 1024
 interface Seen {
   /** host|port → line, the least recently seen first */
   waiting: Map<string, Waiting>
-  /** Refused with the Refuse button: host|port → when */
-  hidden: Map<string, string>
+  /** Refused with the Refuse button: host|port → line, the first refused first */
+  hidden: Map<string, Refused>
   /** host|port → destination, the least recently seen first */
   destinations: Map<string, Destination>
   /** 'ip id' → when it was last given, the oldest first. Names go by a number: keys of up to 253 characters, made
@@ -138,7 +140,11 @@ function trimWaiting(r: Seen): void {
 }
 
 function trimHidden(r: Seen): void {
-  while (r.hidden.size > HIDDEN) r.hidden.delete(r.hidden.keys().next().value!)
+  const over = r.hidden.size - HIDDEN
+  if (over <= 0) return
+  // The one neither refused nor tried for the longest goes first: it is the least missed, and waits again if it is tried
+  const seenAt = (h: Refused) => Math.max(Date.parse(h.at), h.last === undefined ? 0 : Date.parse(h.last))
+  for (const [k] of [...r.hidden].sort(([, a], [, b]) => seenAt(a) - seenAt(b)).slice(0, over)) r.hidden.delete(k)
 }
 
 function trimDestinations(r: Seen, now: number): void {
@@ -207,6 +213,19 @@ function waitingFrom(x: Partial<Waiting>, now: number): Waiting | null {
   }
 }
 
+/** A refused line from the file, or null when it is not one. A file from before the count holds only its
+ * target and when: a pattern in it may be a folded line, so it is taken for one (Remove only, no Allow). */
+function refusedFrom(x: Partial<Refused>, now: number): Refused | null {
+  const t = target(x)
+  if (!t || !validTime(x.at)) return null
+  return {
+    host: t.host, ...(t.port !== undefined ? { port: t.port } : {}), at: notLater(x.at, now), count: byteCount(x.count),
+    ...(validTime(x.last) ? { last: notLater(x.last, now) } : {}),
+    needs: x.needs === 'admin' || overlaps(t, PRIVATE_RANGES) ? 'admin' : 'owner',
+    ...(Number.isInteger(x.folded) && x.folded! >= 0 ? { folded: x.folded } : x.count === undefined && t.host.startsWith('*.') ? { folded: 0 } : {}),
+  }
+}
+
 function destinationFrom(x: Partial<Destination>, now: number): Destination | null {
   if (typeof x.host !== 'string' || !(validIp(x.host) || normalName(x.host) === x.host) || !validPort(x.port)) return null
   if (!validTime(x.first) || !validTime(x.last)) return null
@@ -233,8 +252,8 @@ function load(name: string): Seen {
       if (w) putLine(r, keyOf(w), w)
     })
     each(data.hidden, x => {
-      const t = target(x)
-      if (t && validTime(x.at)) touch(r.hidden, keyOf(t), notLater(x.at, now))
+      const h = refusedFrom(x as Partial<Refused>, now)
+      if (h) touch(r.hidden, keyOf(h), h)
     })
     each(data.destinations, x => {
       const d = destinationFrom(x, now)
@@ -268,6 +287,13 @@ function recordOf(name: string): Seen | null {
   return r
 }
 
+/** One more try of a refused line: counted, and it stays where it is. */
+function countRefused(h: Refused, needs: Refused['needs'], at: string): void {
+  h.count = Math.min(h.count + 1, Number.MAX_SAFE_INTEGER)
+  h.last = at
+  if (needs === 'admin') h.needs = 'admin'
+}
+
 function note(r: Seen, t: Target, needs: Waiting['needs'], now: number): void {
   const key = keyOf(t)
   const at = iso(now)
@@ -279,11 +305,13 @@ function note(r: Seen, t: Target, needs: Waiting['needs'], now: number): void {
     putLine(r, key, line)
     return
   }
-  if (r.hidden.has(key)) return
+  const refused = r.hidden.get(key)
+  if (refused) return countRefused(refused, needs, at)
   const domain = lastTwo(t.host)
   if (domain) {
     const foldKey = keyOf({ host: `*.${domain}` })
-    if (r.hidden.has(foldKey)) return
+    const refusedFold = r.hidden.get(foldKey)
+    if (refusedFold) return countRefused(refusedFold, needs, at)
     const fold = r.waiting.get(foldKey)
     if (fold?.folded !== undefined) {
       fold.count++
@@ -311,11 +339,14 @@ function note(r: Seen, t: Target, needs: Waiting['needs'], now: number): void {
   trimWaiting(r)
 }
 
-/** A refusal, for the audit log and the waiting list. One on the never list is not waiting: nobody can allow it. */
+/**
+ * A refusal, for the audit log and the waiting list. One on the never list is not waiting: nobody can allow it. Of one
+ * that is nobody's yet nothing is noted: its later owner would find it in their lists.
+ */
 export function noteRefused(name: string, t: Target, reason: Reason): void {
   const r = recordOf(name)
   const tt = target(t)
-  if (!r || !tt) return
+  if (!r || !tt || isNobodys(name)) return
   noteBlocked(name, tt, reason)
   if (reason !== 'not-allowed' && reason !== 'private') return
   note(r, tt, reason === 'private' ? 'admin' : 'owner', Date.now())
@@ -328,7 +359,7 @@ export function noteRefused(name: string, t: Target, reason: Reason): void {
  */
 export function noteConnection(name: string, t: { host: string; port: number; sent: number; received: number; opened?: boolean }): void {
   const r = recordOf(name)
-  if (!r || !t || !validPort(t.port)) return
+  if (!r || !t || !validPort(t.port) || isNobodys(name)) return
   const host = validIp(t.host) ? t.host : normalName(t.host)
   if (host === null) return
   const now = Date.now(), at = iso(now)
@@ -363,7 +394,7 @@ function addressesOfName(r: Seen, host: string, now: number): string[] {
 
 /** What decide knows of t in this sandbox: its remembered addresses, and whether its line was refused as private. */
 function knownOf(r: Seen, t: Target, now: number): Known {
-  return { addresses: isAddress(t.host) ? [] : addressesOfName(r, t.host, now), private: r.waiting.get(keyOf(t))?.needs === 'admin' }
+  return { addresses: isAddress(t.host) ? [] : addressesOfName(r, t.host, now), private: (r.waiting.get(keyOf(t)) ?? r.hidden.get(keyOf(t)))?.needs === 'admin' }
 }
 
 /**
@@ -412,16 +443,29 @@ export function ask(name: string, t: Target, reason: string, by: 'inside' | 'api
   return again ? 'again' : 'asked'
 }
 
-/** The Refuse button: off the list, and kept off until it is asked for again. */
+/** The Refuse button: off the waiting list, and kept among the refused until it is asked for again, allowed or unhidden. */
 export function hide(name: string, t: Target): void {
   const r = recordOf(name)
   const tt = target(t)
   if (!r || !tt) return
   const key = keyOf(tt)
+  const line = r.waiting.get(key)
+  // Refused already (a second click, another window): its count stays
+  if (!line && r.hidden.has(key)) return
+  const needs = line?.needs ?? (needsAdminIn(name, tt, policyOf(name)) ? 'admin' : 'owner')
   dropLine(r, key)
-  touch(r.hidden, key, iso(Date.now()))
+  touch(r.hidden, key, { host: tt.host, ...(tt.port !== undefined ? { port: tt.port } : {}), at: iso(Date.now()), count: 0, needs, ...(line?.folded !== undefined ? { folded: line.folded } : {}) })
   trimHidden(r)
   dirty.add(name)
+}
+
+/** Remove on a refused line: the refusal is forgotten, and the next try waits as a new line. false: it was not refused. */
+export function unhide(name: string, t: Target): boolean {
+  const r = recordOf(name)
+  const tt = target(t)
+  if (!r || !tt || !r.hidden.delete(keyOf(tt))) return false
+  dirty.add(name)
+  return true
 }
 
 /**
@@ -464,6 +508,7 @@ function lookupAllowed(t: Target, policy: Policy, now: number): boolean {
 /**
  * After a change of the rules: the lines they now allow leave the list (a folded line, only when its pattern is
  * allowed). hosts: what was just allowed; a line that was an entry without a port goes when its host is allowed on any.
+ * A refused line goes only when an entry or the base list allows it: monitor mode, which allows all, forgets no refusal.
  */
 export function dropAllowed(name: string, hosts: string[] = []): void {
   const r = recordOf(name)
@@ -475,6 +520,11 @@ export function dropAllowed(name: string, hosts: string[] = []): void {
     const t: Target = { host: w.host, ...(w.port !== undefined ? { port: w.port } : {}) }
     const named = w.was ? w.port === undefined && hosts.includes(w.host) : lookupAllowed(t, policy, now)
     if (named || targetAllowed(t, policy, new Date(now), knownOf(r, t, now))) { dropLine(r, k); dropped = true }
+  }
+  const listed: Policy = { ...policy, mode: 'block' }
+  for (const [k, h] of [...r.hidden]) {
+    const t: Target = { host: h.host, ...(h.port !== undefined ? { port: h.port } : {}) }
+    if (lookupAllowed(t, listed, now) || targetAllowed(t, listed, new Date(now), knownOf(r, t, now))) { r.hidden.delete(k); dropped = true }
   }
   if (dropped) dirty.add(name)
 }
@@ -490,6 +540,12 @@ export function waitingCount(name: string): number {
 export function waitingOf(name: string): Waiting[] {
   const r = recordOf(name)
   return r ? [...r.waiting.values()].reverse().map(w => structuredClone(w)) : []
+}
+
+/** What was refused by hand, the newest refusal first. */
+export function refusedOf(name: string): Refused[] {
+  const r = recordOf(name)
+  return r ? [...r.hidden.values()].reverse().map(h => ({ ...h })) : []
 }
 
 /** The last 30 days, the newest first. */
@@ -554,7 +610,7 @@ export function flushSeen(): void {
     prunePairs(r, now)
     const data = {
       waiting: [...r.waiting.values()],
-      hidden: [...r.hidden].map(([k, at]) => { const [host, port] = k.split('|'); return { host, ...(port ? { port: Number(port) } : {}), at } }),
+      hidden: [...r.hidden.values()],
       destinations: [...r.destinations.values()],
       names: [...r.pairs].map(([k, at]) => { const [ip, id] = k.split(' '); return [ip, r.names.get(Number(id))!.host, at] }),
     }

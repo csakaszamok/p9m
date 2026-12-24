@@ -3,15 +3,18 @@ import yaml from 'js-yaml'
 import { composeCreate, composeUp } from './compose'
 import { getSandboxState } from './docker'
 import { FRPS_PORTS } from './frpsApi'
-import { entriesIn, listSandboxDirs } from './sandboxPaths'
-import { skipHeld } from './hold'
+import { roundEntries } from './migrationRound'
+import { heldMeanwhile, skipHeld } from './hold'
+import { skipNotMadeAgain } from './executor/notMadeAgain'
 import { uiHost } from './uiHost'
-import { listRuntimes } from './runtimeLoader'
+import { listRuntimes, readRuntime } from './runtimeLoader'
+import { rewriteSandboxFile } from './sandboxFs'
 
 /** Each runtime's sandbox image by its kind (the tag's suffix): { dind: 'ghcr.io/…:0.11.0-dind', sysbox: … } */
 export function runtimeImages(): Record<string, string> {
   const images: Record<string, string> = {}
-  for (const r of listRuntimes()) {
+  // Also a file written for an earlier release: without it, its sandboxes would be moved to a shipped runtime's image
+  for (const r of listRuntimes(undefined, readRuntime)) {
     const image = (r.docker_compose.services as Record<string, { image?: string }> | undefined)?.sandbox?.image
     if (image) images[r.name] = image
   }
@@ -33,6 +36,11 @@ export function runtimeLabelOf(sandbox: { labels?: unknown } | undefined): strin
 /** A sandbox made with the removed dind runtime (by its label, or its image tag): no migration touches it */
 export const isDindSandbox = (sandbox: { image?: unknown; labels?: unknown } | undefined): boolean =>
   runtimeLabelOf(sandbox) === 'dind' || imageKind(sandbox?.image) === 'dind'
+
+/** The same of a compose file's text */
+export function isDindText(text: string): boolean {
+  try { return isDindSandbox((yaml.load(text) as { services?: { sandbox?: { image?: unknown; labels?: unknown } } } | null)?.services?.sandbox) } catch { return false }
+}
 
 /** The image a sandbox moves to: its runtime's (p9m.runtime), or, without that label or that runtime, the one its tag's suffix names */
 export function wantedImage(sandbox: { image?: unknown; labels?: unknown } | undefined, images: Record<string, string>): string | undefined {
@@ -92,7 +100,7 @@ export function withFrpsPorts(toml: string): string {
  */
 export async function migrateIsolatedNetwork(flatDir?: string, env?: { registryHost: string; uiHost: string; images: Record<string, string> }): Promise<string[]> {
   env ??= { registryHost: `registry.${process.env.HOST_DOMAIN ?? 'lvh.me'}`, uiHost: uiHost(), images: runtimeImages() }
-  const entries = flatDir === undefined ? listSandboxDirs() : entriesIn(flatDir)
+  const entries = roundEntries(flatDir)
   const migrated: string[] = []
   for (const { name, dir } of entries) {
     const composePath = `${dir}/docker-compose.yml`, tomlPath = `${dir}/frps.toml`
@@ -101,10 +109,10 @@ export async function migrateIsolatedNetwork(flatDir?: string, env?: { registryH
     let next: string | null
     try { next = withIsolatedNetwork(original, name, env) } catch { continue }
     if (next === null) continue
-    if (skipHeld('network', name, dir)) continue
+    if (skipHeld('network', name, dir) || skipNotMadeAgain('network', name)) continue
     try {
       fs.writeFileSync(tomlPath, withFrpsPorts(toml))
-      fs.writeFileSync(composePath, next)
+      rewriteSandboxFile(composePath, next)
       const state = await getSandboxState(name)
       if (state) {
         if (state.status === 'running' || state.error) await composeUp(composePath)
@@ -113,9 +121,9 @@ export async function migrateIsolatedNetwork(flatDir?: string, env?: { registryH
       migrated.push(name)
       console.log(`[network] ${name}: on its own network, reached through frps`)
     } catch (err) {
-      fs.writeFileSync(composePath, original) // retried on the next start
+      rewriteSandboxFile(composePath, original) // retried on the next start
       fs.writeFileSync(tomlPath, toml)
-      console.error(`[network] ${name} failed:`, err instanceof Error ? err.message : err)
+      if (!heldMeanwhile('network', name, err)) console.error(`[network] ${name} failed:`, err instanceof Error ? err.message : err)
     }
   }
   return migrated

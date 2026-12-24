@@ -1,4 +1,5 @@
 import { requirePrincipal } from '../../../../services/principal'
+import { throwSignIn } from '../../../../services/login/asCaller'
 import { getOwnedSandbox } from '../../../../services/access'
 import { starterStack } from '../../../../services/composeView'
 import { audited } from '../../../../services/audit/audited'
@@ -24,6 +25,7 @@ export default audited('GET sandboxes/[name]/compose', async (req: Request): Pro
     await getOwnedSandbox(p, name)
     return Response.json({ starter: starterStack(name) })
   } catch (err) {
+    throwSignIn(err)
     const msg = err instanceof Error ? err.message : 'error'
     if (msg.includes('not found')) return Response.json({ error: msg }, { status: 404 })
     return Response.json({ error: msg }, { status: 500 })

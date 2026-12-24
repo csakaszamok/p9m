@@ -6,62 +6,48 @@ import { EgressError } from '../egress/rules'
 import { HeldError } from '../hold'
 import { MountError } from '../hostMounts'
 import { LockedError } from '../lock'
+import { NO_DOCKER } from '../noDocker'
 import { SANDBOX_NAME } from '../sandboxPaths'
+import { PASSWORD_MAX, REPO_MAX, REPO_NAME, REPOS_MAX } from '../naming'
 import { ExecutorError } from './errors'
+import { InnerError } from '../inner/carry'
 import type { OpIn, OpName } from './ops'
 import { CleaningUpError } from './removals'
 import { PathOutsideError } from '../sandboxFiles'
 import { arrayOf, bool, int, jsonData, jsonObject, name, nullable, num, object, oneKeyOf, oneOf, record, str, tagged, type Check } from './schema'
-import type { Caller, SystemTask } from './types'
+import { KEY, principalCheck, SUB } from './shapes'
+import type { Caller, SystemCaller, SystemTask } from './types'
 
 /**
- * What crosses the executor's socket: the caller (X-P9m-Principal), what each operation takes (a schema per operation:
+ * What crosses the executor's socket: a system task's name (X-P9m-Principal; a user is who their proof says, proof.ts), what each operation takes (a schema per operation:
  * anything else is refused before it is carried out), and errors that keep their class, code and fields.
  */
 
 // ---- The caller
 
 /** Every system task: a header naming another is refused */
-export const SYSTEM_TASKS = ['deep-sleep', 'session-watch', 'lock-watch', 'wake', 'tcp', 'egress', 'access', 'audit', 'backup', 'disk', 'hub', 'quota', 'summary', 'web-start', 'events', 'last-seen'] as const satisfies readonly SystemTask[]
+export const SYSTEM_TASKS = ['deep-sleep', 'session-watch', 'lock-watch', 'wake', 'tcp', 'egress', 'access', 'audit', 'backup', 'disk', 'hub', 'quota', 'summary', 'web-start', 'events', 'last-seen', 'follow-up', 'registry', 'ssh-keys'] as const satisfies readonly SystemTask[]
 // Each SystemTask is in the list (a task added to types.ts and not here fails to compile)
 const allTasks: Record<SystemTask, true> = Object.fromEntries(SYSTEM_TASKS.map(t => [t, true])) as Record<(typeof SYSTEM_TASKS)[number], true>
 void allTasks
 
-/** A creator token's sandboxes: 3000 full names (at most 74 bytes each in JSON) stay under the server's header limit, 256 KiB */
-const CREATOR_MAX = 3000
-/** An email address, at most (RFC 5321), or the admin */
-const SUB = str(/^[^\u0000-\u001f\u007f]+$/, 320)
-
-const principal = object<{ sub: string; role: 'user' | 'admin'; via: 'admin-token' | 'token' | 'session'; sandbox?: string; tokenId?: string; creator?: string[] }>({
-  sub: SUB,
-  role: oneOf('user', 'admin'),
-  via: oneOf('admin-token', 'token', 'session'),
-  sandbox: name,
-  tokenId: str(/^[A-Za-z0-9_-]+$/, 64),
-  creator: arrayOf(name, CREATOR_MAX),
-}, { optional: ['sandbox', 'tokenId', 'creator'] })
+export { principalCheck }
 
 const systemCallerCheck = object<{ sub: 'system'; role: 'system'; via: 'system'; task: SystemTask }>({
   sub: oneOf('system'), role: oneOf('system'), via: oneOf('system'), task: oneOf(...SYSTEM_TASKS),
 })
 
-/** As a header carries it: JSON with every character past ASCII escaped (\uXXXX), which a header cannot hold raw */
+/** A caller as text, and a system task's header: JSON with every character past ASCII escaped (\uXXXX), which a header cannot hold raw */
 export function encodeCaller(c: Caller): string {
   return JSON.stringify(c).replace(/[\u007f-\uffff]/g, ch => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`)
 }
 
-/** The header as the server reads it: a caller of a known shape, or the rule it breaks (never its value) */
-export function decodeCaller(h: string | undefined): Caller | { rule: string } {
-  if (h === undefined || h === '') return { rule: 'principal: missing' }
+/** The header as the server reads it: a system task, null for anybody else (they need a proof), or the rule it breaks (never its value) */
+export function decodeSystem(h: string): SystemCaller | null | { rule: string } {
   let v: unknown
   try { v = JSON.parse(h) } catch { return { rule: 'principal: not JSON' } }
-  const role = (v as { role?: unknown } | null)?.role
-  if (role === 'system') {
-    const r = systemCallerCheck(v, 'principal')
-    return r.ok ? r.value : { rule: r.rule }
-  }
-  if (role !== 'user' && role !== 'admin') return { rule: 'principal.role' }
-  const r = principal(v, 'principal')
+  if ((v as { role?: unknown } | null)?.role !== 'system') return null
+  const r = systemCallerCheck(v, 'principal')
   return r.ok ? r.value : { rule: r.rule }
 }
 
@@ -70,7 +56,7 @@ export function decodeCaller(h: string | undefined): Caller | { rule: string } {
 /** What the routes tell apart by class (instanceof): each crosses the wire as itself */
 export const ERROR_CLASSES = {
   HeldError, LockedError, RefusedError, TooLateError, EgressError, MountError, BusyError, ExecutorError,
-  CleaningUpError, QuietTimeoutError, ResticError,
+  CleaningUpError, QuietTimeoutError, ResticError, InnerError,
 } as const
 type ErrorClassName = keyof typeof ERROR_CLASSES
 
@@ -118,19 +104,55 @@ const classOf = (err: unknown): ErrorClassName | null => {
 function statusOf(err: unknown, cls: ErrorClassName | null): number {
   if (err instanceof ExecutorError) return err.status
   if (err instanceof PathOutsideError) return 400
+  if (err instanceof InnerError) return err.why === 'no web' || err.why === 'no reader' ? 503 : 502
   if (cls === 'HeldError' || cls === 'LockedError' || cls === 'BusyError' || cls === 'CleaningUpError') return 409
   if (err instanceof Error && err.message.startsWith('Sandbox not found:')) return 404
+  if (err instanceof Error && err.message === NO_DOCKER) return 409
   return 500
 }
+
+/** What Node and dockerode put on an error of a command, a file or Docker, and `log` (subpathMigration.ts): for the executor's log only */
+const KEPT_BACK = ['cmd', 'stdout', 'stderr', 'killed', 'signal', 'spawnargs', 'path', 'dest', 'address', 'syscall', 'errno', 'json', 'reason', 'log'] as const
+
+/**
+ * The message of an error that is of none of our classes. Ours are written for who reads them; Node's name the command
+ * line and whole paths, Docker's the host's folders. What Docker said stays: a user has to read why a start failed.
+ */
+function toldMessage(err: Error): string {
+  const e = err as Error & Partial<Record<(typeof KEPT_BACK)[number], unknown>>
+  let m = err.message
+  if (m.startsWith('Command failed')) {
+    // A command line can have more than one line: Node gives it in cmd
+    const line = typeof e.cmd === 'string' && m.startsWith(`Command failed: ${e.cmd}`) ? `Command failed: ${e.cmd}` : m.split('\n')[0]
+    m = (typeof e.stderr === 'string' && e.stderr.trim()) || m.slice(line.length).trim() || "a command failed without a word: see p9m-executor's log"
+  }
+  if (typeof e.syscall === 'string') for (const p of [e.path, e.dest, e.address]) if (typeof p === 'string' && p.includes('/')) m = m.split(p).join(p.split('/').filter(Boolean).pop() ?? '')
+  const own = process.env.HOST_SANDBOXES_DIR?.replace(/\/+$/, '')
+  if (own) m = m.split(own).join('opt/sandboxes')
+  return m.replace(/[^\s"'`:,=()]+/g, withoutHostFolder)
+}
+
+/** /<Docker's folder>/volumes/<volume>/_data/x as "volume <volume>/x", /<install folder>/opt/sandboxes/x as opt/sandboxes/x; any other word as it is */
+function withoutHostFolder(word: string): string {
+  if (!word.startsWith('/')) return word
+  const parts = word.split('/'), data = parts.indexOf('_data')
+  if (data > 2 && parts[data - 2] === 'volumes') return `volume ${[parts[data - 1], ...parts.slice(data + 1)].join('/')}`
+  const opt = parts.findIndex((p, i) => i > 1 && p === 'opt' && parts[i + 1] === 'sandboxes')
+  return opt > 0 ? parts.slice(opt).join('/') : word
+}
+
+/** Whether something of it does not cross (toWireError): then the executor's own log has to have it */
+export const keepsBack = (err: unknown): boolean =>
+  err instanceof Error && classOf(err) === null && (KEPT_BACK.some(k => Object.hasOwn(err, k)) || toldMessage(err) !== err.message)
 
 export function toWireError(err: unknown): WireError {
   if (!(err instanceof Error)) return { name: 'Error', message: String(err), status: 500 }
   const cls = classOf(err)
   const { code, statusCode } = err as { code?: unknown; statusCode?: unknown }
-  const fields = plainFields(err)
+  const fields = plainFields(cls ? err : Object.fromEntries(Object.entries(err).filter(([k]) => !(KEPT_BACK as readonly string[]).includes(k))))
   return {
     name: cls ?? 'Error',
-    message: err.message,
+    message: cls ? err.message : toldMessage(err),
     status: statusOf(err, cls),
     ...(typeof code === 'string' ? { code } : {}),
     ...(typeof statusCode === 'number' ? { statusCode } : {}),
@@ -163,16 +185,16 @@ const ID = str(/^[A-Za-z0-9._:-]+$/, 100)
 const UUIDISH = str(/^[A-Za-z0-9-]+$/, 64)
 const TEXT = (max: number) => str(/^[^\u0000]*$/, max)
 const LINE = (max: number) => str(undefined, max)
-/** An SSH public key line */
-const KEY = str(/^[^\u0000\r\n]+$/, 16 * 1024)
-const KEYS = arrayOf(KEY, 1000)
+/** An owner's keys as the login service signed them (proof.ts reads them) */
+const SIGNED_KEYS = str(/^[\x20-\x7e]+$/, 1024 * 1024)
 /** A key someone pasted: its handler checks it and says what is wrong with it (a second line, a private key) */
 const PASTED_KEY = TEXT(16 * 1024)
 const NAMES = arrayOf(name, 10_000)
+const REPO = str(REPO_NAME, REPO_MAX)
 const RAW_NAME = str(/^[a-z0-9][a-z0-9_-]{0,62}$/, 63)
 const SNAPSHOT_ID = str(/^[0-9a-f]{64}$/, 64)
 const SLEEP_VALUE = str(/^[0-9a-z]+$/, 20)
-const page = oneOf(true)
+const own = oneOf(true)
 
 const limits = object<{ cpus: number; memory: number }>({ cpus: num(0.01, 4096), memory: int(1, 2 ** 52) })
 const someLimits = object<{ cpus?: number; memory?: number }>({ cpus: num(0.01, 4096), memory: int(1, 2 ** 52) }, { optional: ['cpus', 'memory'] })
@@ -206,7 +228,7 @@ type Schemas = { [K in OpName]: Check<OpIn<K>> }
 const s = (c: Check<unknown>) => c as Check<never>
 
 export const OP_SCHEMAS: Schemas = {
-  'host.info': s(object({ want: arrayOf(oneOf('resources', 'runtimes', 'defaultRuntime', 'runtimeMissing', 'os', 'apiVersion', 'diskFree', 'desktopWindows', 'kvm'), 20), runtime: LINE(63) }, { optional: ['want', 'runtime'] })),
+  'host.info': s(object({ want: arrayOf(oneOf('resources', 'runtimes', 'defaultRuntime', 'runtimeMissing', 'os', 'apiVersion', 'diskFree', 'desktopWindows', 'kvm', 'load', 'instant', 'pool'), 20), runtime: LINE(63) }, { optional: ['want', 'runtime'] })),
   'host.webNetworks': s(none),
 
   'sandboxes.list': s(object({ name }, { optional: ['name'] })),
@@ -227,9 +249,9 @@ export const OP_SCHEMAS: Schemas = {
   'sandbox.deepSleep': s(withName({ ifDue: bool }, ['ifDue'])),
   'sandbox.create': s(object({
     rawName: RAW_NAME, innerStack: bool, idleTimeout: SLEEP_VALUE, deepSleepAfter: SLEEP_VALUE, owner: SUB, template: LINE(100), runtime: LINE(63),
-    sshKeys: arrayOf(KEY, 100), ownerKeys: KEYS, limits, restoreJob: UUIDISH,
-  }, { optional: ['idleTimeout', 'deepSleepAfter', 'template', 'runtime', 'sshKeys', 'limits', 'restoreJob'] })),
-  'sandbox.created': s(withName({ ms: num(0, 31 * 24 * 3_600_000) })),
+    sshKeys: arrayOf(KEY, 100), ownerKeys: SIGNED_KEYS, limits, restoreJob: UUIDISH,
+  }, { optional: ['rawName', 'idleTimeout', 'deepSleepAfter', 'template', 'runtime', 'sshKeys', 'limits', 'restoreJob'] })),
+  'sandbox.created': s(withName({ ms: num(0, 31 * 24 * 3_600_000), incarnation: UUIDISH })),
   'sandbox.remove': s(withName({ archive: bool })),
 
   'timers.enforceLock': s(named),
@@ -241,33 +263,36 @@ export const OP_SCHEMAS: Schemas = {
   'sandbox.setDiskLimit': s(withName({ bytes: int(0, Number.MAX_SAFE_INTEGER) })),
   'sandbox.setMounts': s(withName({ mounts: arrayOf(mount, 50) })),
 
-  'sandbox.setAuthorizedKeys': s(withName({ ownerKeys: KEYS })),
-  'sandbox.addExtraKey': s(withName({ key: PASTED_KEY, ownerKeys: KEYS })),
+  'sandbox.setAuthorizedKeys': s(withName({ ownerKeys: SIGNED_KEYS, onlyRemove: bool }, ['onlyRemove'])),
+  'sandbox.addExtraKey': s(withName({ key: PASTED_KEY, ownerKeys: SIGNED_KEYS })),
   'sandbox.createGeneratedKey': s(named),
+  'sandbox.generatedKey': s(named),
   'claudeCode.keys': s(withName({
     add: object({ tokenId: str(/^[A-Za-z0-9_-]+$/, 64), key: PASTED_KEY }),
     move: object({ from: str(/^[A-Za-z0-9_-]+$/, 64), to: str(/^[A-Za-z0-9_-]+$/, 64) }),
     liveTokens: arrayOf(str(/^[A-Za-z0-9_-]+$/, 64), 10_000),
   }, ['add', 'move'])),
   'dockerKeys.rotate': s(withName({ restart: bool })),
-  'copyConsent.set': s(withName({ grant: nullable(object({ by: SUB })) })),
-  'copyConsent.take': s(withName({
-    record: object({ at: LINE(40), by: SUB, via: oneOf('consent', 'own', 'no_consent'), reason: LINE(1000), what: LINE(1000) }, { optional: ['reason', 'what'] }),
-    mustConsent: bool,
-  })),
+  'copyConsent.set': s(withName({ grant: bool })),
+  'copyConsent.take': s(withName({ reason: str(/^(?=.*\S)[^\u0000-\u001f\u007f]*$/, 1000), what: LINE(1000) }, ['reason', 'what'])),
   'claudeLogin.forget': s(named),
   'claudeLogin.refresh': s(named),
 
   'sandbox.setAppNames': s(withName({ grants: arrayOf(LINE(320), 1000) })),
   'sandbox.setPorts': s(withName({ ports: arrayOf(declaredPort, 200), reload: bool }, ['ports'])),
-  'sandbox.lock': s(withName({ by: SUB, role: oneOf('user', 'admin') })),
-  'sandbox.unlock': s(withName({ role: oneOf('user', 'admin') })),
+  'sandbox.lock': s(named),
+  'sandbox.unlock': s(named),
 
   'files.list': s(withName({ path: PATH })),
   'files.readText': s(withName({ path: PATH })),
   'files.mkdir': s(withName({ path: PATH })),
   'files.remove': s(withName({ path: PATH })),
   'claudeCode.up': s(named),
+
+  'inner.apps': s(named),
+  'inner.containers': s(named),
+  'inner.volumes': s(named),
+  'inner.keys': s(named),
 
   'egress.change': s(withName({ change: oneKeyOf({ allow: RULE_BODY, remove: RULE_BODY, mode: RULE_BODY, gateway: RULE_BODY, expire: oneOf(true) }) })),
   'egress.dropped': s(named),
@@ -284,8 +309,8 @@ export const OP_SCHEMAS: Schemas = {
   'backup.brief': s(named),
   'backup.overview': s(none),
   'backup.page': s(none),
-  'backup.setSchedule': s(withName({ schedule: nullable(object({ cron: LINE(100), timeZone: LINE(64) })), page }, ['page'])),
-  'backup.run': s(withName({ page }, ['page'])),
+  'backup.setSchedule': s(withName({ schedule: nullable(object({ cron: LINE(100), timeZone: LINE(64) })), own }, ['own'])),
+  'backup.run': s(withName({ own }, ['own'])),
   'backup.restore': s(object({
     of: oneKeyOf({ sandbox: name, backupId: UUIDISH }),
     entryId: SNAPSHOT_ID,
@@ -293,12 +318,21 @@ export const OP_SCHEMAS: Schemas = {
       restore_in_place: object({ how: oneOf('restore_in_place'), typed: nullable(LINE(200)) }),
       restore_as_new: object({ how: oneOf('restore_as_new'), name: LINE(200) }),
     }),
-    page,
-  }, { optional: ['page'] })),
+    own,
+  }, { optional: ['own'] })),
   'backup.restoreJob': s(object({ jobId: UUIDISH })),
   'backup.restoreCreated': s(object({ jobId: UUIDISH, name, incarnation: UUIDISH }, { optional: ['incarnation'] })),
   'backup.restoreCommit': s(object({ jobId: UUIDISH })),
   'backup.restoreAbandon': s(object({ jobId: UUIDISH, message: TEXT(2000) })),
+
+  'registry.token': s(object({
+    want: arrayOf(object({ repo: REPO, actions: arrayOf(oneOf('pull', 'push', 'delete'), 3) }), REPOS_MAX), catalog: oneOf(true),
+    password: object({ user: RAW_NAME, password: LINE(PASSWORD_MAX) }), public: arrayOf(REPO, REPOS_MAX),
+  }, { optional: ['catalog', 'password', 'public'] })),
+
+  'names.removed': s(object({})),
+  'names.clear': s(object({ raw: RAW_NAME })),
+  'names.forget': s(object({ raw: RAW_NAME })),
 
   'events.drain': s(object({ after: nullable(cursor), max: int(1, 500) }, { optional: ['max'] })),
   'sandbox.removalDone': s(object({ deletionId: ID })),

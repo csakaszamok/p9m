@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { writeFileAtomic } from './atomicWrite'
-import { listSandboxDirs, sandboxDir } from './sandboxPaths'
+import { allSandboxDirs, listSandboxDirs, sandboxDir } from './sandboxPaths'
 import { appsDomain } from './domains'
 import { ownHosts } from './uiHost'
 import { rawNameOf } from './naming'
@@ -153,15 +153,19 @@ export function grantContextFor(sandbox: string, sandboxes: string[], grants: Ar
   return { rawNames: sandboxes.map(n => rawNameOf(n)).filter((r): r is string => !!r), others: grants.filter(g => g.sandbox !== sandbox).map(g => g.grant), env }
 }
 
+/** The same as things are now. The sandboxes of the pool count too: their names are taken */
+export const grantContextOf = (sandbox: string, env: NodeJS.ProcessEnv = process.env): GrantContext =>
+  grantContextFor(sandbox, allSandboxDirs().map(e => e.name), allGrants(), env)
+
 /** The sandbox's grants that may not be routed now, and why (a later clash: a new sandbox, a host setting, a hand edit) */
 export function inactiveGrants(name: string, env: NodeJS.ProcessEnv = process.env): Array<{ name: string; reason: string }> {
-  const c = grantContextFor(name, listSandboxDirs().map(e => e.name), allGrants(), env)
+  const c = grantContextOf(name, env)
   return readGrants(name).flatMap(g => { const reason = grantProblem(g, c); return reason ? [{ name: g, reason }] : [] })
 }
 
 /** Every sandbox's grants that may be used now (the others are shown as not active, and resolve nothing) */
 export function allActiveGrants(env: NodeJS.ProcessEnv = process.env): Array<{ sandbox: string; grant: string }> {
-  const names = listSandboxDirs().map(e => e.name)
+  const names = allSandboxDirs().map(e => e.name)
   const all = allGrants()
   return all.filter(g => grantProblem(g.grant, grantContextFor(g.sandbox, names, all, env)) === null)
 }

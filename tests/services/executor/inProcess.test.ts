@@ -72,6 +72,7 @@ const ALL_OPS = [
   'sandbox.setAuthorizedKeys',
   'sandbox.addExtraKey',
   'sandbox.createGeneratedKey',
+  'sandbox.generatedKey',
   'claudeCode.keys',
   'dockerKeys.rotate',
   'copyConsent.set',
@@ -87,6 +88,10 @@ const ALL_OPS = [
   'files.mkdir',
   'files.remove',
   'claudeCode.up',
+  'inner.apps',
+  'inner.containers',
+  'inner.volumes',
+  'inner.keys',
   'egress.change',
   'egress.dropped',
   'egress.ping',
@@ -109,6 +114,8 @@ const ALL_OPS = [
   'backup.restoreCreated',
   'backup.restoreCommit',
   'backup.restoreAbandon',
+  'registry.token',
+  'names.removed', 'names.clear', 'names.forget',
   'audit.drain', 'audit.event',
 ] as const satisfies readonly OpName[]
 type Missing = Exclude<OpName, typeof ALL_OPS[number]>

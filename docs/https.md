@@ -6,7 +6,9 @@ Purgatorium serves HTTPS with a certificate you copy in (no automatic issuing):
 2. Set `PUBLIC_URL=https://p9m.<HOST_DOMAIN>` and strong `ADMIN_TOKEN`, `SESSION_SECRET` and `ADMIN_PASSWORD` in `.env`.
 3. `docker compose up -d p9m traefik`. At startup Purgatorium writes `dynamic/tls.yml` (the certificate + an HTTP→HTTPS redirect for every host); Traefik serves the UI, API, registry and every sandbox app on port 443.
 
-To renew, overwrite the two files and run `docker compose restart traefik`. Remove them and restart Purgatorium (`docker compose up -d p9m`) to go back to plain HTTP.
+To renew, overwrite the two files and run `docker compose restart traefik p9m` (`p9m` serves the certificate on the sandboxes' TCP and SSH addresses, and reads it when it starts). When only root can read the files, run `docker compose up -d` before that: it copies them for the web service, which [runs without root](security.md#the-web-service) and uses the older copy until then. To go back to plain HTTP, remove them, then `docker compose up -d` and `docker compose restart p9m`. When the web service may not look into `certs/`, it keeps HTTPS on then, and its log says so: delete `dynamic/tls.yml` too, before the restart.
+
+The two files must belong together, the server's own certificate first in `tls.crt`, and the key must have no passphrase. Otherwise the sandboxes' TCP and SSH addresses use a self-signed certificate (`docker compose logs p9m` says why).
 
 ## Trying it locally with HTTPS (e.g. on Windows)
 
@@ -27,4 +29,4 @@ Then close the browser completely and open `https://p9m.lvh.me` again. On macOS 
 
 The direct plain-HTTP API port 8081 is reachable only on the host (`P9M_API_BIND=127.0.0.1`, the default since 0.14.0): keep it so in a public deployment — with `PUBLIC_URL` set, docker clients get registry tokens from `$PUBLIC_URL/v2/auth`, i.e. over HTTPS.
 
-With an `https://` `PUBLIC_URL`, Purgatorium **refuses to start** while `ADMIN_TOKEN` or `SESSION_SECRET` is a default or `.env.example` value (or `SESSION_SECRET` is unset), or `ADMIN_PASSWORD` is while `ADMIN_LOGIN=on`. A running sandbox whose address no router matches shows "This address does not reach the sandbox" instead of an endless waiting page.
+With an `https://` `PUBLIC_URL`, the login service (`p9m-login`) **refuses to start**, and the web UI and the API answer `503`, while `ADMIN_TOKEN` or `SESSION_SECRET` is a default or `.env.example` value (or `SESSION_SECRET` is unset), or `ADMIN_PASSWORD` is while `ADMIN_LOGIN=on`; `docker compose logs p9m-login` says which. A running sandbox whose address no router matches shows "This address does not reach the sandbox" instead of an endless waiting page.

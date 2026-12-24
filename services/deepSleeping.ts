@@ -3,19 +3,22 @@ import { metaCapabilities } from './capabilities'
 import { parseComposeText } from './composeCache'
 import type { SandboxMeta } from './executor/types'
 import { readLabel } from './naming'
-import { listSandboxDirs, SANDBOX_NAME, sandboxDir, sandboxParent } from './sandboxPaths'
+import { identityOf } from './sandboxIdentity'
+import { isNobodys, listSandboxDirs, SANDBOX_NAME, sandboxDir, sandboxParent } from './sandboxPaths'
 
 /** Sandbox dir with a compose file but no containers = deep sleep. Template info comes from the compose labels. */
 export function deepSleepMeta(name: string): SandboxMeta | null {
-  if (!SANDBOX_NAME.test(name)) return null
+  if (!SANDBOX_NAME.test(name) || isNobodys(name)) return null
   const composePath = `${sandboxDir(name) ?? `${sandboxParent(name)}/${name}`}/docker-compose.yml`
   if (!fs.existsSync(composePath)) return null
-  let labels: Record<string, string> = {}
+  let labels: Record<string, string> = {}, text = ''
   try {
-    const compose = parseComposeText(fs.readFileSync(composePath, 'utf8')) as { services?: { sandbox?: { labels?: Record<string, string> } } } | null
+    text = fs.readFileSync(composePath, 'utf8')
+    const compose = parseComposeText(text) as { services?: { sandbox?: { labels?: Record<string, string> } } } | null
     labels = compose?.services?.sandbox?.labels ?? {}
   } catch { /* unreadable compose: report without template info */ }
-  return { name, template: readLabel(labels, 'template') ?? '', runtime: readLabel(labels, 'runtime') ?? '', compose: readLabel(labels, 'compose') === 'edited' ? 'edited' : 'template', ssh: readLabel(labels, 'ssh') === 'true', owner: readLabel(labels, 'owner') ?? 'admin', status: 'deep_sleep', container_id: '', created_at: readLabel(labels, 'created_at') ?? '', ...metaCapabilities(labels) }
+  const { owner, createdAt } = identityOf(text)
+  return { name, template: readLabel(labels, 'template') ?? '', runtime: readLabel(labels, 'runtime') ?? '', compose: readLabel(labels, 'compose') === 'edited' ? 'edited' : 'template', ssh: readLabel(labels, 'ssh') === 'true', owner, status: 'deep_sleep', container_id: '', created_at: createdAt, ...metaCapabilities(labels) }
 }
 
 /** Every sandbox in deep sleep: its directory is there, and none of these containers is its */

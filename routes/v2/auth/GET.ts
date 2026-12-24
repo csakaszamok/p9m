@@ -1,12 +1,10 @@
-import { systemCaller } from '../../../services/executor'
-import { issueToken, verifyPassword } from '../../../services/registryAuth'
-import { grantFor, publicPullOn, type Who } from '../../../services/registryAccess'
-import { registryHashOf } from '../../../services/registryPasswords'
-import { resolveToken } from '../../../services/tokens'
+import { executor, systemCaller } from '../../../services/executor'
+import type { OpIn, OpOut } from '../../../services/executor/ops'
+import { publicPullOn } from '../../../services/registryAccess'
+import { proveAlso, type Proved } from '../../../services/login/context'
 import { publicPullAllowed } from '../../../services/registryScans'
-import { sandboxService } from '../../../services/sandbox'
-import { rawNameOf, sandboxName } from '../../../services/naming'
-import { isAdminToken } from '../../../services/principal'
+import type { Principal } from '../../../services/principal'
+import { PASSWORD_MAX, RAW_NAME, REPO_MAX, REPO_NAME, REPOS_MAX, sandboxName } from '../../../services/naming'
 import { audited } from '../../../services/audit/audited'
 import { recordEvent, recordUnauthenticated } from '../../../services/audit/index'
 import { auditContext, auditIp } from '../../../services/audit/context'
@@ -19,30 +17,75 @@ const unauthorized = () => Response.json(
   { status: 401, headers: { 'WWW-Authenticate': 'Basic realm="p9m"' } },
 )
 
+const tooMany = () => Response.json(
+  { errors: [{ code: 'TOOMANYREQUESTS', message: 'too many wrong passwords for this sandbox: try again in a minute' }] },
+  { status: 429, headers: { 'Retry-After': '60' } },
+)
+
+type Want = OpIn<'registry.token'>['want']
+type Asked = Pick<OpIn<'registry.token'>, 'want' | 'catalog' | 'public'>
+type Token = Exclude<OpOut<'registry.token'>, { refused: string }>
+
+/** What a Docker client asks for: "repository:shop/todo:pull,push registry:catalog:*". Never a delete: that is the console's */
+function parseScope(scope: string): { want: Want; catalog: boolean } {
+  const want = new Map<string, Set<'pull' | 'push'>>()
+  let catalog = false
+  for (const s of scope.split(' ').filter(Boolean)) {
+    const [type, name, ...rest] = s.split(':')
+    if (type === 'registry' && name === 'catalog' && rest.length) catalog = true
+    if (type !== 'repository' || !name || name.length > REPO_MAX || !REPO_NAME.test(name)) continue
+    const actions = rest.join(':').split(',').filter(a => a === 'pull' || a === 'push')
+    if (actions.length) want.set(name, new Set([...want.get(name) ?? [], ...actions]))
+  }
+  return { want: [...want].map(([repo, actions]) => ({ repo, actions: [...actions] })), catalog }
+}
+
+/** Refused: the user name only when it is a sandbox's, else anonymous (a client may put a token in the user field) */
+const refusedActor = (user: string, via: 'token' | 'registry-password') => (): Actor =>
+  RAW_NAME.test(user) && sandboxOwner(sandboxName(user)) !== undefined ? { sub: user, via } : ANONYMOUS
+
+type Found = { token: Token; actor: () => Actor } | { refused: 'password' | 'too many'; actor: () => Actor }
+
 /**
- * Who the Basic credentials are: the admin token, a p9m token (any user name), or a sandbox's registry password; and,
- * made only when an event is recorded, the actor for the audit log. Refused: the user name only when it is a registry
- * user, else anonymous (a client may put a token in the user field).
+ * A token for Basic credentials: the admin token or a p9m token (any user name), whose proof the executor checks, or a
+ * sandbox's registry password, which only the executor can; and, made only when an event is recorded, the actor for the
+ * audit log. The login service down or broken: a registry password still works; anything else could be a good one, so
+ * its error goes on and it is no refusal. The signal: a client that goes away frees its place at the executor.
  */
-async function whoIs(authHeader: string): Promise<{ who: Who | null; actor: () => Actor }> {
+async function tokenFor(authHeader: string, asked: Asked, signal: AbortSignal): Promise<Found> {
   const decoded = Buffer.from(authHeader.slice(6), 'base64').toString('utf8')
   const i = decoded.indexOf(':')
-  if (i === -1) return { who: null, actor: () => ANONYMOUS }
+  if (i === -1) return { refused: 'password', actor: () => ANONYMOUS }
   const user = decoded.slice(0, i), password = decoded.slice(i + 1)
-  const admin = process.env.ADMIN_TOKEN
-  if (admin && isAdminToken(password, admin)) return { who: { kind: 'admin' }, actor: () => ({ sub: 'admin', role: 'admin', via: 'admin-token' }) }
-  const refused = (via: 'token' | 'registry-password') => (): Actor => registryHashOf(user) ? { sub: user, via } : ANONYMOUS
-  if (password.startsWith('p9m_')) {
-    const t = resolveToken(password)
-    if (!t || t.creator) return { who: null, actor: refused('token') } // a creator token is no registry credential
-    const actor = (): Actor => ({ sub: t.owner, role: 'user', via: 'token', ...(t.id ? { token_id: t.id } : {}), ...(t.sandbox ? { scope: t.sandbox } : {}) })
-    return { who: t.sandbox ? { kind: 'sandbox', raw: rawNameOf(t.sandbox) ?? t.sandbox } : { kind: 'owner', owner: t.owner }, actor }
+  const isToken = password.startsWith('p9m_')
+  let proved: Proved | null = null
+  let failed: { err: unknown } | null = null
+  try { proved = await proveAlso({ authorization: `Bearer ${password}` }) } catch (err) {
+    if (isToken) throw err
+    failed = { err }
   }
-  const hash = registryHashOf(user)
-  if (!(hash && await verifyPassword(password, hash))) return { who: null, actor: refused('registry-password') }
+  const p = proved?.principal
+  if (p && !p.creator) {
+    const out = await executor().call(p, 'registry.token', asked, { signal })
+    if ('refused' in out) return { refused: out.refused, actor: () => actorOf(p) }
+    return { token: out, actor: () => actorOf(p) }
+  }
+  if (isToken) return { refused: 'password', actor: refusedActor(user, 'token') } // a creator token is no registry credential
+  const actor = refusedActor(user, 'registry-password')
+  // Not of a password's form: not asked, as the executor would refuse the call
+  const out = RAW_NAME.test(user) && password.length <= PASSWORD_MAX && !/[\u0000-\u001f\u007f]/.test(password)
+    ? await executor().call(systemCaller('registry'), 'registry.token', { ...asked, password: { user, password } }, { signal })
+    : { refused: 'password' as const }
+  if ('refused' in out) {
+    if (out.refused === 'password' && failed) throw failed.err
+    return { refused: out.refused, actor }
+  }
   const sandbox = sandboxName(user)
-  return { who: { kind: 'sandbox', raw: user }, actor: () => ({ sub: sandboxOwner(sandbox) ?? user, via: 'registry-password', scope: sandbox }) }
+  return { token: out, actor: () => ({ sub: sandboxOwner(sandbox) ?? user, via: 'registry-password', scope: sandbox }) }
 }
+
+const actorOf = (p: Principal): Actor => p.via === 'admin-token' ? { sub: 'admin', role: 'admin', via: 'admin-token' }
+  : { sub: p.sub, role: 'user', via: 'token', ...(p.tokenId ? { token_id: p.tokenId } : {}), ...(p.sandbox ? { scope: p.sandbox } : {}) }
 
 /** The audit log: never awaited. */
 function record(req: Request, action: string, outcome: Outcome, status: number, actor: () => Actor, repository?: string): void {
@@ -50,46 +93,46 @@ function record(req: Request, action: string, outcome: Outcome, status: number, 
     const ctx = auditContext()
     const ip = auditIp(req)
     const event = {
-      action, outcome, status, channel: ctx?.channel ?? 'api', actor: actor(),
+      action, outcome, status, channel: ctx?.channel ?? 'api',
       ...(ip ? { ip: ip.slice(0, 100) } : {}),
       ...(repository ? { detail: { repository: repository.slice(0, 512) } } : {}),
     }
-    // A refused login can come from anyone: limited per address
-    if (outcome === 'ok') void recordEvent(event)
-    else recordUnauthenticated(event)
+    // A refused login can come from anyone: limited per address, and who it is looked up only for one that is written
+    if (outcome === 'ok') void recordEvent({ ...event, actor: actor() })
+    else recordUnauthenticated({ ...event, actor: ANONYMOUS }, () => ({ actor: actor() }))
   } catch { /* never mind */ }
 }
 
-/** The registry's token endpoint: tokens, registry passwords, or nobody (anonymous pull of scanned images, when on). */
+/**
+ * The registry's token endpoint: tokens, registry passwords, or nobody (anonymous pull of scanned images, when on).
+ * The executor signs, and decides what the token may do: this only passes on what is asked for.
+ */
 export default audited('GET v2/auth', async (req: Request): Promise<Response> => {
   const url = new URL(req.url)
-  const service = url.searchParams.get('service') ?? ''
-  const scope = url.searchParams.getAll('scope').join(' ')
+  const { want, catalog } = parseScope(url.searchParams.getAll('scope').join(' '))
+  if (want.length > REPOS_MAX) return Response.json({ errors: [{ code: 'DENIED', message: `more than ${REPOS_MAX} repositories in one sign-in` }] }, { status: 400 })
   const auth = req.headers.get('Authorization') ?? ''
-  let who: Who
-  let actor = (): Actor => ANONYMOUS
-  if (!auth) who = { kind: 'anonymous' }
-  else if (!auth.startsWith('Basic ')) { record(req, 'registry.login', 'denied', 401, actor); return unauthorized() }
-  else {
-    // A wrong password is an error, never a silent anonymous pull
-    const found = await whoIs(auth)
-    if (!found.who) { record(req, 'registry.login', 'denied', 401, found.actor); return unauthorized() }
-    who = found.who
-    actor = found.actor
-  }
-  const sandboxes = who.kind === 'owner' ? await sandboxService.listSandboxStates(systemCaller('access')) : []
-  const publicPull = publicPullOn()
+  if (auth && !auth.startsWith('Basic ')) { record(req, 'registry.login', 'denied', 401, () => ANONYMOUS); return unauthorized() }
   // Anonymous pull per repo: every version scanned and clean, and nothing in the registry p9m has not scanned
-  const repos = [...new Set(scope.split(' ').filter(s => s.startsWith('repository:')).map(s => s.split(':')[1]))]
-  const clean = new Map(publicPull ? await Promise.all(repos.map(async r => [r, await publicPullAllowed(r)] as const)) : [])
-  const access = grantFor(who, scope, {
-    publicPull,
-    repoIsClean: r => clean.get(r) === true,
-    ownedRaw: owner => sandboxes.filter(s => s.owner === owner).map(s => rawNameOf(s.name) ?? s.name),
-  })
-  const subject = who.kind === 'sandbox' ? who.raw : who.kind === 'owner' ? who.owner : who.kind
-  const token = issueToken(subject, service, access)
+  const pulled = publicPullOn() ? want.filter(w => w.actions.includes('pull')).map(w => w.repo) : []
+  const clean = await Promise.all(pulled.map(r => publicPullAllowed(r)))
+  const isPublic = pulled.filter((_, i) => clean[i])
+  if (!auth) {
+    // The executor lets the web pull anything, for its scans: what nobody signed in for is these only
+    const out = await executor().call(systemCaller('registry'), 'registry.token', { want: isPublic.map(repo => ({ repo, actions: ['pull'] })) }, { signal: req.signal })
+    return 'refused' in out ? unauthorized() : answer(out)
+  }
+  // A wrong password is an error, never a silent anonymous pull
+  const found = await tokenFor(auth, { want, public: isPublic, ...(catalog ? { catalog: true } : {}) }, req.signal)
+  if ('refused' in found) {
+    const many = found.refused === 'too many'
+    record(req, 'registry.login', 'denied', many ? 429 : 401, found.actor)
+    return many ? tooMany() : unauthorized()
+  }
+  const { token, actor } = found
   // Pull-only tokens are not recorded: several per pull, and a pull changes nothing
-  for (const a of access) if (a.type === 'repository' && a.actions.includes('push')) record(req, 'registry.push_token', 'ok', 200, actor, a.name)
-  return Response.json({ token, access_token: token })
+  for (const a of token.access) if (a.type === 'repository' && a.actions.includes('push')) record(req, 'registry.push_token', 'ok', 200, actor, a.name)
+  return answer(token)
 })
+
+const answer = ({ token }: Token): Response => Response.json({ token, access_token: token })

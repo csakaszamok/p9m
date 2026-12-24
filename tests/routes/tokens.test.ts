@@ -23,7 +23,8 @@ vi.mock('../../services/sandbox', () => ({
 }))
 
 const { createSession } = await import('../../services/session')
-const { createToken, createCreatorToken, addCreatedSandbox, forgetSandbox, resolveToken } = await import('../../services/tokens')
+const { createToken, addCreatedSandbox, forgetSandbox, resolveToken } = await import('../../services/tokens')
+const { createCreatorToken } = await import('../helpers/creatorToken')
 const { getPrincipal } = await import('../../services/principal')
 const { canAccess } = await import('../../services/access')
 const deleteSelf = (await import('../../routes/tokens/self/DELETE')).default
@@ -32,7 +33,7 @@ const listT = (await import('../../routes/tokens/GET')).default
 const createT = (await import('../../routes/tokens/POST')).default
 const deleteT = (await import('../../routes/tokens/[id]/DELETE')).default
 const { addClaudeCodeKey } = await import('../../services/sandboxKeys')
-const { systemCaller } = await import('../../services/executor')
+const { setExecutorForTests, systemCaller } = await import('../../services/executor')
 
 // The admin with its sign-in; a user with a token named cli (a user's sign-in reaches no API)
 const cli = new Map<string, string>()
@@ -149,6 +150,19 @@ describe('token API', () => {
     // Another user's revoke of it: refused, its key stays
     expect((await deleteT(r(`/tokens/${one.info.id}`, 'DELETE', as('bob@example.com')))).status).toBe(404)
     expect(keys()).toEqual([key(1)])
+  })
+
+  it('a sandbox whose claude-code container still has the revoked key is named in the answer, by id and by itself', async () => {
+    fs.mkdirSync(path.join(SANDBOXES, 'alice@example.com', 'p9m-shop', 'inner', 'claude-code'), { recursive: true })
+    const one = createCreatorToken('alice@example.com', new Date(), ['p9m-shop']), two = createCreatorToken('alice@example.com', new Date(), ['p9m-shop'])
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    setExecutorForTests({ call: async () => { throw new Error('the executor is away') } } as never)
+    try {
+      const byId = await deleteT(r(`/tokens/${one.info.id}`, 'DELETE', as('alice@example.com')))
+      expect([byId.status, await byId.json()]).toEqual([200, { revoked: one.info.id, not_updated: ['p9m-shop'] }])
+      const self = await deleteSelf(r('/tokens/self', 'DELETE', { authorization: `Bearer ${two.token}`, host: 'p9m.lvh.me' }))
+      expect([self.status, await self.json()]).toEqual([200, { revoked: two.info.id, not_updated: ['p9m-shop'] }])
+    } finally { setExecutorForTests(null); errors.mockRestore() }
   })
 
   it('a forgotten sandbox is not reached again by a new one of the same name', () => {

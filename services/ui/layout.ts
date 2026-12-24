@@ -1,23 +1,21 @@
-import { readSession, getCookie, publicUrl, SESSION_COOKIE, type Session } from '../session'
+import type { Session } from '../session'
+import { provedOf } from '../login/context'
+import { publicUrl } from '../publicUrl'
 import { userConsoleMode, userUrl } from '../userHost'
-import { subAllowed, sessionRole } from '../allowlist'
 import { sandboxPrefix } from '../naming'
 import { repoInfo, type RepoInfo } from '../repoInfo'
 import { viewOf, canSwitchView, themeOf } from '../userPrefs'
 import { recordSeen } from '../userStats'
-import { serverWarnings } from '../executor/index'
 import { brandTitle, faviconTag, githubLinkEnabled, logoImg, titleSuffix } from './brand'
 
 export function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!))
 }
 
-export function pageSession(req: Request): Session | null {
-  const session = readSession(getCookie(req, SESSION_COOKIE))
-  if (!session) return null
-  // Taken off OIDC_ADMIN_EMAILS: a user again at once; off OIDC_ALLOWED_DOMAINS / OIDC_ALLOWED_EMAILS: signed out
-  const role = sessionRole(session.sub, session.role)
-  return subAllowed(session.sub, role) ? { ...session, role } : null
+/** The browser session of a page's request, as the login service knows it (login/context.ts); at: when it was asked (ms). Throws LoginDownError */
+export function pageSession(req: Request): (Session & { at: number }) | null {
+  const p = provedOf(req)
+  return p?.session ? { sub: p.principal.sub, role: p.principal.role, exp: p.session.exp, at: p.at } : null
 }
 
 export function redirect(location: string): Response {
@@ -179,11 +177,12 @@ ${faviconTag()}
 <div class="shell">
 ${railNav(view, session.role)}
 <div class="rail-backdrop" data-rail-backdrop></div>
-<main>${session.role === 'admin' ? serverWarningsHtml(serverWarnings()) : ''}${breadcrumb(view)}${body}</main>
+<main>${breadcrumb(view)}${body}</main>
 </div>
 <script src="/assets/panel.js" defer></script>
 <script src="/assets/audit.js" defer></script>
 <script src="/assets/egress.js" defer></script>
+<script src="/assets/details.js" defer></script>
 <script src="/assets/shell.js" defer></script>
 <script src="/assets/app.js" defer></script>
 <script src="/assets/idle.js" defer></script>
@@ -303,23 +302,23 @@ export const OVERVIEW_BODY = `
 </div>${CONFIRM_DIALOG}`
 
 export const SANDBOX_VIEW_BODY = `
-<section class="split">
-  <div class="list">
-    <div class="list-head"><h1 data-title></h1><span class="muted quota" data-quota></span></div>
+<section>
+  <div class="list" data-list>
+    <div class="list-head"><h1 data-title tabindex="-1"></h1><span class="muted quota" data-quota></span></div>
     <div class="list-toolbar">
       <button class="primary" data-new>+ New sandbox</button>
       <span class="filters" data-filters hidden><select data-filter-status aria-label="Status"><option value="">All statuses</option><option value="running">running</option><option value="exited">asleep</option><option value="deep_sleep">deep sleep</option></select></span>
     </div>
     <table class="grid"><thead data-head></thead><tbody data-rows><tr><td class="muted">Loading…</td></tr></tbody></table>
   </div>
-  <aside class="drawer" data-drawer hidden aria-label="Sandbox details"><button type="button" class="drawer-close" data-drawer-close aria-label="Close details">✕</button><div class="panel" data-panel></div></aside>
+  <div class="details" data-details hidden><button type="button" class="details-back" data-details-back>← Back</button><div class="panel" data-panel></div></div>
 </section>
 <div class="egress-notice" data-egress-notice role="status" aria-live="polite" hidden></div>
 <dialog data-new-dialog class="wide">
   <form method="dialog" data-new-form>
     <h2>New sandbox</h2>
-    <label>Name <small class="muted">a generated one, or type your own</small><input name="name" required pattern="[a-z0-9][a-z0-9_-]{0,62}" placeholder="shop-demo" autocomplete="off"></label>
-    <small class="muted"><span data-name-hint>lowercase letters, digits, - and _</span> · <button type="button" class="link" data-new-name>another name</button></small>
+    <label>Name <small class="muted" data-name-empty>optional</small><input name="name" pattern="[a-z0-9][a-z0-9_\\-]{0,62}" placeholder="p9m picks a name" autocomplete="off"></label>
+    <small class="muted"><span data-name-hint>lowercase letters, digits, - and _</span></small>
     <label class="adv">Runtime<select name="runtime" data-runtimes></select></label>
     <label>Template<select name="template" data-templates></select></label>
     <small class="muted" data-vm-hint hidden>VM sandboxes start empty: no Docker stack.</small>
@@ -449,8 +448,3 @@ export const EGRESS_VIEW_BODY = `
   <p class="muted">What every sandbox may reach outside, and what only an admin can allow. A sandbox's own rules are on the Outgoing tab of its panel.</p>
   <div data-egress-settings><p class="muted">Loading…</p></div>
 </section>${EGRESS_DIALOG}${CONFIRM_DIALOG}`
-
-/** The admin's warnings about the server itself (an old docker-compose.yml), on every page, until fixed; also in GET /me */
-export function serverWarningsHtml(warnings: string[]): string {
-  return warnings.map(w => `<div class="server-warning" role="alert">${escapeHtml(w.replace(/^\[security\] /, ''))}</div>`).join('')
-}

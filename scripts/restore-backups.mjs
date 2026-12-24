@@ -3,6 +3,7 @@
 // settings. In the p9m-executor container, as the admin (docs: backups.md):
 //   docker compose exec p9m-executor node /app/scripts/restore-backups.mjs list
 //   docker compose exec p9m-executor node /app/scripts/restore-backups.mjs restore <sandbox>... | --all [--old-server-is-gone]
+//   docker compose exec p9m-executor node /app/scripts/restore-backups.mjs restore <sandbox> --owner='<address>' [--old-server-is-gone]
 //   docker compose exec p9m-executor node /app/scripts/restore-backups.mjs old-server-is-gone <sandbox>... | --all
 // Each comes back under its former name and owner, left stopped. Unless --old-server-is-gone says that the old server
 // will never write to the repository again, this server makes and forgets none of their backups, until old-server-is-gone
@@ -16,7 +17,7 @@ import { web } from './web-call.mjs'
 const SELF = fileURLToPath(import.meta.url)
 // Purgatorium's code is TypeScript: run through tsx, as the server is (ecosystem.config.cjs)
 const TSX = path.join(path.dirname(SELF), '..', 'node_modules', '.bin', 'tsx')
-const usage = 'usage: restore-backups list | restore <sandbox>... [--old-server-is-gone] | restore --all [--old-server-is-gone] | old-server-is-gone <sandbox>... | old-server-is-gone --all'
+const usage = 'usage: restore-backups list | restore <sandbox>... [--old-server-is-gone] | restore <sandbox> --owner=<address> [--old-server-is-gone] | restore --all [--old-server-is-gone] | old-server-is-gone <sandbox>... | old-server-is-gone --all'
 
 /** What is printed comes from the repository too: no control character, and no line of its own, reaches the terminal. */
 export const printable = text => String(text).replace(/[\x00-\x1f\x7f-\x9f]/g, '?')
@@ -46,10 +47,13 @@ export async function postAuditEvent(event, timeoutMs = 5000) {
 export function parse(argv) {
   const [command, ...rest] = argv
   const flags = rest.filter(a => a.startsWith('--')), names = rest.filter(a => !a.startsWith('--'))
-  if (flags.some(f => f !== '--all' && f !== '--old-server-is-gone')) return null
+  // Whose it is, where the backup leaves it open: of one sandbox only
+  const owners = flags.filter(f => f.startsWith('--owner=')).map(f => f.slice('--owner='.length))
+  if (flags.some(f => f !== '--all' && f !== '--old-server-is-gone' && !f.startsWith('--owner='))) return null
+  if (owners.length && (owners.length > 1 || !owners[0] || command !== 'restore' || names.length !== 1)) return null
   const all = flags.includes('--all'), oldServerIsGone = flags.includes('--old-server-is-gone')
   if (command === 'list' && !rest.length) return { command, names, all, oldServerIsGone }
-  if (command === 'restore' && (all ? !names.length : names.length > 0)) return { command, names, all, oldServerIsGone }
+  if (command === 'restore' && (all ? !names.length : names.length > 0)) return { command, names, all, oldServerIsGone, ...(owners.length ? { owner: owners[0] } : {}) }
   if (command === 'old-server-is-gone' && !oldServerIsGone && (all ? !names.length : names.length > 0)) return { command, names, all, oldServerIsGone }
   return null
 }
@@ -84,10 +88,10 @@ async function main(opts) {
       stop.abort(new Error('Stopped by the administrator'))
     })
   }
-  await postAuditEvent({ action: 'server.restore.started', outcome: 'ok', detail: { sandboxes: opts.all ? 'all' : opts.names.join(' '), old_server_is_gone: opts.oldServerIsGone } })
+  await postAuditEvent({ action: 'server.restore.started', outcome: 'ok', detail: { sandboxes: opts.all ? 'all' : opts.names.join(' '), old_server_is_gone: opts.oldServerIsGone, owner: opts.owner } })
   let outcomes
   try {
-    outcomes = await restoreServerBackups(opts.all ? { all: true } : { names: opts.names }, { oldServerIsGone: opts.oldServerIsGone, signal: stop.signal, say }, {})
+    outcomes = await restoreServerBackups(opts.all ? { all: true } : { names: opts.names }, { oldServerIsGone: opts.oldServerIsGone, owner: opts.owner, signal: stop.signal, say }, {})
   } catch (err) {
     await postAuditEvent({ action: 'server.restore.finished', outcome: 'failed', detail: { message: err instanceof Error ? err.message : String(err) } })
     throw err

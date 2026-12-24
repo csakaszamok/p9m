@@ -1,14 +1,17 @@
 import fs from 'fs'
 import { isAdminOwner } from './allowlist'
 import { quotaLimit, serverLimit, runningLimit } from './quota'
-import { archiveDir, ownerOfCompose } from './sandboxPaths'
+import { identityOf } from './sandboxIdentity'
+import { archiveDir } from './sandboxPaths'
 import type { Capacity } from './capacity'
+import type { Principal } from './principal'
+import type { HostInfo } from './executor/types'
 
 export interface Counts { max_running?: number | null; quota: number | null; total: number; free: number | null; running: number; asleep: number; deep_sleep: number; archived: number }
 /** The host's CPU (cores) and memory (bytes): what running sandboxes use now, what their limits reserve, and what the
  *  whole server uses now (`server`: the sandboxes and everything else on the host; absent where it cannot be read); disk
  *  as measured. */
-export interface Resources { cpu: { used: number; reserved: number; host: number; server?: number }; memory: { used: number; reserved: number; host: number; server?: number }; disk: { used: number; over: number }; capacity?: Capacity | null }
+export interface Resources { cpu: { used: number; reserved: number; host: number; server?: number }; memory: { used: number; reserved: number; host: number; server?: number }; disk: { used: number; over: number }; capacity?: Capacity | null; pool?: HostInfo['pool'] }
 export type Summary = Counts & {
   by_owner?: Array<Counts & { owner: string }>
   /** The admin: SANDBOX_MAX_TOTAL and the users' sandboxes counted against it */
@@ -28,7 +31,8 @@ interface Deps {
   server: () => number | null
   /** The running limit per user (SANDBOX_QUOTA) */
   running: () => number | null
-  resources: (live: Live) => Promise<Resources | null>
+  /** by: the admin, who alone may see the whole server's use */
+  resources: (live: Live, by: Principal) => Promise<Resources | null>
 }
 
 const defaultDeps: Deps = {
@@ -37,9 +41,9 @@ const defaultDeps: Deps = {
   quota: () => quotaLimit(),
   running: () => runningLimit(),
   server: () => serverLimit(),
-  resources: async live => {
+  resources: async (live, by) => {
     try {
-      const [{ hostInfo }, { capacity, vmOverhead }, { resourceDefaults }, { executor, systemCaller }, { hostLoad }] = await Promise.all([import('./hostInfo'), import('./capacity'), import('./resources'), import('./executor'), import('./hostLoad')])
+      const [{ hostInfo }, { capacity, vmOverhead }, { resourceDefaults }, { executor, systemCaller }] = await Promise.all([import('./hostInfo'), import('./capacity'), import('./resources'), import('./executor')])
       // Apart: the boundary test sees by name what is read of these two (services/executor/boundary.ts)
       const { limitsOf } = await import('./resourceSettings')
       const { diskDefault } = await import('./diskUsage')
@@ -55,14 +59,22 @@ const defaultDeps: Deps = {
       }
       for (const d of Object.values(await executor().call(ask, 'sandbox.disk', { names: live.flatMap(s => s.name ? [s.name] : []) }))) { r.disk.used += d.used ?? 0; if (d.over) r.disk.over++ }
       r.cpu.used = Math.round(r.cpu.used * 100) / 100
-      const load = hostLoad()
-      if (load) withServer(r, load)
+      // As the admin, with their proof: no system task gets it (executor/checks.ts). Without it the rest still shows
+      const { load } = await hostInfo(by, ['load']).catch(() => ({ load: null }))
+      if (isLoad(load)) withServer(r, load)
+      const { pool } = await hostInfo(by, ['pool']).catch(() => ({ pool: undefined }))
+      if (pool) r.pool = pool
       // The disk for sandboxes: what is free, and what theirs already take
       const free = (await hostInfo(ask, ['diskFree'])).diskFree
       r.capacity = capacity({ ...host, disk: free === null ? null : free + r.disk.used }, { ...resourceDefaults().limits, disk: diskDefault().bytes }, vmOverhead((await hostInfo(ask, ['defaultRuntime'])).defaultRuntime))
       return r
     } catch { return null }
   },
+}
+
+const isLoad = (l: unknown): l is { cpu: number; memory: number } => {
+  const { cpu, memory } = (l ?? {}) as { cpu?: unknown; memory?: unknown }
+  return [cpu, memory].every(n => typeof n === 'number' && Number.isFinite(n) && n >= 0)
 }
 
 /** The whole server's use: never below what the sandboxes alone use (the two are read a moment apart), never above the host. */
@@ -82,7 +94,7 @@ function counts(live: Array<{ status: string }>, archived: number, quota: number
 }
 
 /** A user: their own sandboxes against their quota. The admin: the whole server, and per owner. */
-export async function summaryFor(p: { sub: string; role: 'user' | 'admin' }, deps: Deps = defaultDeps): Promise<Summary> {
+export async function summaryFor(p: Principal, deps: Deps = defaultDeps): Promise<Summary> {
   const [live, archived] = await Promise.all([deps.list(), deps.archived()])
   // The admin has no quota (as at create)
   const quotaOf = (owner: string) => (isAdminOwner(owner) ? null : deps.quota())
@@ -98,7 +110,7 @@ export async function summaryFor(p: { sub: string; role: 'user' | 'admin' }, dep
     by_owner: owners.map(owner => ({ owner, ...counts(live.filter(s => s.owner === owner), archived.filter(o => o === owner).length, quotaOf(owner)), max_running: isAdminOwner(owner) ? null : deps.running() })),
     server_limit: server,
     server_used: used,
-    resources: await deps.resources(live),
+    resources: await deps.resources(live, p),
   }
 }
 
@@ -120,7 +132,7 @@ export async function archivedOwners(dir = archiveDir()): Promise<string[]> {
       const m = JSON.parse(fs.readFileSync(`${entry}/manifest.json`, 'utf8')) as { owner?: unknown }
       if (typeof m.owner === 'string' && m.owner) return m.owner
     } catch { /* unreadable manifest: the label */ }
-    try { return ownerOfCompose(fs.readFileSync(`${entry}/config/docker-compose.yml`, 'utf8')) } catch { return 'admin' }
+    try { return identityOf(fs.readFileSync(`${entry}/config/docker-compose.yml`, 'utf8')).owner } catch { return 'admin' }
   }
   for (const n of names) {
     const flat = ownerOf(`${dir}/${n}`)

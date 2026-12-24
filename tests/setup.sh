@@ -23,6 +23,9 @@ before=$(md5sum .env)
 bash "$repo/setup.sh" >/dev/null
 [ "$(md5sum .env)" = "$before" ] && pass "second run changes nothing" || fail "second run changed .env"
 
+# What the web service runs as is left to docker-compose.yml's default, which a later release changes
+if grep -q '^WEB_USER=' .env; then fail "setup pins WEB_USER in .env"; fi
+pass "setup leaves WEB_USER out"
 # Piped from a release: no script directory; env.example from the release (a file:// stand-in here)
 mkdir -p "$tmp/rel/v9.9.9" && cp "$repo/.env.example" "$tmp/rel/v9.9.9/env.example"
 # curl on Windows (Git Bash) needs a Windows path in a file:// URL
@@ -30,6 +33,18 @@ rel="file://$tmp/rel"; command -v cygpath >/dev/null && rel="file:///$(cygpath -
 mkdir "$tmp/b" && cd "$tmp/b"
 sed 's/^P9M_RELEASE=.*/P9M_RELEASE=v9.9.9/' "$repo/setup.sh" | P9M_RELEASE_BASE="$rel" bash >/dev/null
 [ -f .env ] && grep -q '^SESSION_SECRET=' .env && pass "piped: .env from the release's env.example" || fail "piped setup"
+
+# Downloaded with its env.example beside it (checked by the user, docs/verify.md): that one is used, nothing is fetched
+mkdir "$tmp/v" && cd "$tmp/v"
+sed 's/^P9M_RELEASE=.*/P9M_RELEASE=v0.0.0/' "$repo/setup.sh" > setup.sh
+{ cat "$repo/.env.example"; echo CHECKED=yes; } > env.example
+P9M_RELEASE_BASE="$rel" bash setup.sh >/dev/null
+grep -qx CHECKED=yes .env && pass "downloaded: the env.example beside it" || fail "the env.example beside setup.sh was not used"
+# Piped, one that happens to lie there is not
+mkdir "$tmp/w" && cd "$tmp/w" && echo CHECKED=old > env.example
+sed 's/^P9M_RELEASE=.*/P9M_RELEASE=v9.9.9/' "$repo/setup.sh" | P9M_RELEASE_BASE="$rel" bash >/dev/null
+if grep -q CHECKED .env; then fail "piped: took an env.example that lay there"; fi
+pass "piped: not an env.example that lies there"
 
 # A release whose env.example cannot be fetched: a clear failure, no half .env
 mkdir "$tmp/c" && cd "$tmp/c"

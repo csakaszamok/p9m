@@ -2,9 +2,11 @@ import fs from 'fs'
 import yaml from 'js-yaml'
 import { composeCreate, composeUp } from './compose'
 import { getSandboxState } from './docker'
-import { entriesIn, listSandboxDirs } from './sandboxPaths'
-import { skipHeld } from './hold'
+import { roundEntries } from './migrationRound'
+import { heldMeanwhile, skipHeld } from './hold'
+import { skipNotMadeAgain } from './executor/notMadeAgain'
 import { COMPOSE_LOGGING, LOG_ROTATION } from './logRotation'
+import { rewriteSandboxFile } from './sandboxFs'
 
 export { COMPOSE_LOGGING, LOG_ROTATION }
 
@@ -40,7 +42,7 @@ export function withLogLimitsText(text: string): string | null {
  * rewritten. Returns the migrated sandbox names.
  */
 export async function migrateLogLimits(flatDir?: string): Promise<string[]> {
-  const entries = flatDir === undefined ? listSandboxDirs() : entriesIn(flatDir)
+  const entries = roundEntries(flatDir)
   const migrated: string[] = []
   for (const { name, dir } of entries) {
     const composePath = `${dir}/docker-compose.yml`
@@ -49,9 +51,9 @@ export async function migrateLogLimits(flatDir?: string): Promise<string[]> {
     let next: string | null
     try { next = withLogLimitsText(original) } catch { continue }
     if (next === null) continue
-    if (skipHeld('logs', name, dir)) continue
+    if (skipHeld('logs', name, dir) || skipNotMadeAgain('logs', name)) continue
     try {
-      fs.writeFileSync(composePath, next)
+      rewriteSandboxFile(composePath, next)
       const state = await getSandboxState(name)
       if (state) {
         if (state.status === 'running' || state.error) await composeUp(composePath)
@@ -60,8 +62,8 @@ export async function migrateLogLimits(flatDir?: string): Promise<string[]> {
       migrated.push(name)
       console.log(`[logs] ${name}: its containers' logs rotated`)
     } catch (err) {
-      fs.writeFileSync(composePath, original) // retried on the next start
-      console.error(`[logs] ${name} failed:`, err instanceof Error ? err.message : err)
+      rewriteSandboxFile(composePath, original) // retried on the next start
+      if (!heldMeanwhile('logs', name, err)) console.error(`[logs] ${name} failed:`, err instanceof Error ? err.message : err)
     }
   }
   return migrated

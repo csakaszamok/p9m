@@ -3,16 +3,18 @@ import { issueProjectLink, takeProjectLink, projectDirFiles } from '../../servic
 import { generateCertBundle } from '../../services/tls'
 
 const T = 1_000_000
+const OF = { owner: 'alice@example.com', created: '2026-12-22T10:00:00.000Z' }
 const good = generateCertBundle('127.0.0.1', 'p9m-shop', 1024, ['shop-docker.example.com'])
 const other = generateCertBundle('127.0.0.1', 'p9m-x', 1024)
 
 describe('the project folder link', () => {
   it('works once, for 5 minutes from when it was made', () => {
-    const a = issueProjectLink('p9m-shop', T)
+    const a = issueProjectLink('p9m-shop', OF, 'k', T)
     expect(a).toMatch(/^[A-Za-z0-9_-]{40,}$/)
-    expect(takeProjectLink(a, T + 299_000)).toEqual({ sandbox: 'p9m-shop', withToken: null })
+    expect(takeProjectLink(a, T + 299_000)).toEqual({ sandbox: 'p9m-shop', of: OF, keys: 'k', grant: null })
+    expect(takeProjectLink(issueProjectLink('p9m-shop', OF, 'k', T, 'code'), T)).toEqual({ sandbox: 'p9m-shop', of: OF, keys: 'k', grant: 'code' })
     expect(takeProjectLink(a, T + 299_500)).toBeNull() // used
-    const b = issueProjectLink('p9m-shop', T)
+    const b = issueProjectLink('p9m-shop', OF, 'k', T)
     expect(takeProjectLink(b, T + 300_001)).toBeNull() // expired
     expect(takeProjectLink('nope', T)).toBeNull()
   })

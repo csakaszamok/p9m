@@ -63,6 +63,7 @@ nav:
   - Home: index.md
   - Getting started:
       - Install: install.md
+      - Windows without KVM: windows-vm.md
       - First sandbox: first-sandbox.md
       - Configuration: configuration.md
       - HTTPS: https.md
@@ -78,6 +79,7 @@ nav:
       - VM system folders: sysbox-vm-system-folders.md
       - Sleep and wake: sleep-wake.md
       - CPU, memory and disk: resources.md
+      - When a create is slow: slow-create.md
       - Deep sleep: deep-sleep.md
       - Delete = archive: archive.md
       - Backups: backups.md
@@ -98,6 +100,7 @@ nav:
   - Reference:
       - API: api.md
       - Security: security.md
+      - Check what you install: verify.md
       - Audit log: audit-log.md
       - Upgrading: upgrading.md
       - Comparison: comparison.md
@@ -117,6 +120,7 @@ plugins:
       sections:
         Getting started:
           - install.md
+          - windows-vm.md
           - first-sandbox.md
           - configuration.md
           - https.md
@@ -132,6 +136,7 @@ plugins:
           - sysbox-vm-system-folders.md
           - sleep-wake.md
           - resources.md
+          - slow-create.md
           - deep-sleep.md
           - archive.md
           - backups.md
@@ -150,6 +155,7 @@ plugins:
         Reference:
           - api.md
           - security.md
+          - verify.md
           - audit-log.md
           - upgrading.md
           - comparison.md

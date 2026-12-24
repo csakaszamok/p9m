@@ -77,7 +77,7 @@ describe('runtimeMissing: qemu', () => {
     desktop = true
     expect(await runtimeMissing('qemu', {})).toBeNull()
     kvm = 'no /dev/kvm'
-    expect(await runtimeMissing('qemu', {})).toBe('KVM is not available in Docker Desktop on this machine: the qemu runtime needs it (WSL 2 and nested virtualization; see Install)')
+    expect(await runtimeMissing('qemu', {})).toBe('KVM is not available in Docker Desktop on this machine: the qemu runtime needs it (WSL 2 and nested virtualization; see Install). Without it, run Purgatorium in a Linux VM: https://csakaszamok.github.io/p9m/latest/windows-vm/')
   })
   it('a probe that could not run is not called a missing KVM', async () => {
     desktop = true; kvm = 'cannot check KVM right now: the probe took longer than 60 s'

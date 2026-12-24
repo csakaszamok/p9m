@@ -1,6 +1,7 @@
 import { html, escapeHtml, htmlTag } from '../../../../services/ui/layout'
 import { guiSession } from '../../../../services/ui/headlessPage'
 import { getOwnedSandbox } from '../../../../services/access'
+import { throwSignIn } from '../../../../services/login/asCaller'
 import { rawNameOf } from '../../../../services/naming'
 import { faviconTag, logoImg, titleSuffix } from '../../../../services/ui/brand'
 import { audited } from '../../../../services/audit/audited'
@@ -11,7 +12,7 @@ export default audited('GET sandboxes/[name]/logs', async (req: Request): Promis
   if (session instanceof Response) return session
   let name: string
   try { name = decodeURIComponent(new URL(req.url).pathname.split('/')[2]) } catch { return html('<p>Sandbox not found.</p>', 404) }
-  try { await getOwnedSandbox({ sub: session.sub, role: session.role, via: 'session' }, name) } catch { return html('<p>Sandbox not found.</p>', 404) }
+  try { await getOwnedSandbox({ sub: session.sub, role: session.role, via: 'session' }, name) } catch (err) { throwSignIn(err); return html('<p>Sandbox not found.</p>', 404) }
   const short = escapeHtml(rawNameOf(name) ?? name)
   return html(`<!DOCTYPE html>
 ${htmlTag(session.sub)}<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">

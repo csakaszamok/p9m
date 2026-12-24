@@ -6,7 +6,7 @@ import path from 'node:path'
 vi.mock('../../services/docker', () => ({ containerLogLines: vi.fn(), containerEnv: vi.fn() }))
 vi.mock('../../services/compose', () => ({ composeCreate: vi.fn().mockResolvedValue(undefined) }))
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-prune-'))
-vi.mock('../../services/sandboxPaths', () => ({ sandboxParent: () => root }))
+vi.mock('../../services/sandboxPaths', () => ({ sandboxParent: () => root, sandboxDir: () => null }))
 
 import { parsePruneLine, freedBytes, lastPruneOf, pruneOf, keepLastPrune, sleepPruneOf, recreateIfSleepPruneChanged } from '../../services/sleepPrune'
 import { containerLogLines, containerEnv } from '../../services/docker'

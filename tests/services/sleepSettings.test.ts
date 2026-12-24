@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -9,6 +9,8 @@ vi.mock('../../services/project', () => ({ nudgeTraefik: vi.fn().mockResolvedVal
 
 import { readSleepSettings, withSleepSettings, validateSleepSettings, composeDeepSleepAfter, sleepSettingsOf, normalizeIdleTimeout, normalizeDeepSleepAfter, sessionDurationOf } from '../../services/sleepSettings'
 import { updateSleepSettings } from '../../services/executor/settings'
+import { fileTurn } from '../../services/executor/moveState'
+import { removeOnce } from '../../services/removing'
 import { composeUpService } from '../../services/compose'
 import { nudgeTraefik } from '../../services/project'
 
@@ -64,7 +66,33 @@ describe('validateSleepSettings', () => {
 })
 
 describe('updateSleepSettings', () => {
+  it('whose delete began while it waited for its turn: nothing is changed or started', async () => {
+    const file = tempCompose(), before = fs.readFileSync(file, 'utf8')
+    let done = () => {}, go = () => {}
+    const wait = new Promise<void>(r => { go = r }), turn = fileTurn(NAME, () => wait), change = updateSleepSettings(NAME, 'running', { idle_timeout: '1h' }, file)
+    const gone = removeOnce(NAME, () => new Promise<string>(r => { done = () => r('') }))
+    go(); await turn
+    await expect(change).rejects.toThrow('is being deleted')
+    done(); await gone
+    expect(fs.readFileSync(file, 'utf8')).toBe(before); expect(composeUpService).not.toHaveBeenCalled()
+  })
   beforeEach(() => { vi.clearAllMocks() })
+  afterEach(() => { vi.unstubAllEnvs() })
+
+  // socat is removed before the new one is made: refused by docker-filter then, the sandbox has none any more
+  it('a sandbox whose socat could not be made again: neither its file nor a container changes', async () => {
+    vi.stubEnv('HOST_DOMAIN', 'example.com'); vi.stubEnv('APPS_DOMAIN', ''); vi.stubEnv('UI_HOST', 'a1-x.example.com')
+    for (const status of ['running', 'exited']) {
+      const file = tempCompose()
+      await expect(updateSleepSettings(NAME, status, { idle_timeout: '1h' }, file), status).rejects.toThrow(/could not be made again.*a1-x\.example\.com/)
+      expect(fs.readFileSync(file, 'utf8')).toBe(compose())
+    }
+    expect(composeUpService).not.toHaveBeenCalled()
+    expect(nudgeTraefik).not.toHaveBeenCalled()
+    // Nothing is removed for these
+    expect((await updateSleepSettings(NAME, 'running', { deep_sleep_after: '1d' }, tempCompose())).settings.deep_sleep_after).toBe('1d')
+    expect((await updateSleepSettings(NAME, 'deep_sleep', { idle_timeout: '1h' }, tempCompose())).settings.idle_timeout).toBe('1h')
+  })
 
   it('a running sandbox: recreates and starts only socat when the sleep time changes', async () => {
     const file = tempCompose()

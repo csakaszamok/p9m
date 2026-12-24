@@ -3,7 +3,7 @@
 # Changes nothing on the host; the sysbox check runs one `docker run --rm ghcr.io/csakaszamok/alpine:3.22` (pulls it), the Kata check another,
 # and the egress firewall's check makes a test macvlan network and removes it.
 #
-#   curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.24.0/check-host.sh | bash -s -- [domain]
+#   curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.26.0/check-host.sh | bash -s -- [domain]
 #   ./check-host.sh [domain]     # domain: the HOST_DOMAIN you plan to use, e.g. dev.example.com (UI: p9m.dev.example.com)
 #
 # Exit code 1 if any check failed (✘), 0 otherwise (warnings ⚠ allowed). What is not secure (!) is listed again at the end.
@@ -24,6 +24,18 @@ section() { printf '\n\033[1m%s\033[0m\n' "$1"; }
 insecure() { printf '  \033[1;31m!\033[0m %s\n' "$1"; [ -n "${2:-}" ] && printf '      → %s\n' "$2"; risks+=("$1"$'\t'"${2:-}"); }
 # A setting of .env (none before setup.sh)
 env_get() { [ -f .env ] && sed -n "s/^$1=//p" .env | tail -1; }
+# The same as docker compose reads it: without a comment after it, spaces around it and one pair of quotes
+env_bare() {
+  local v
+  v=$(env_get "$1"); v=${v%$'\r'}
+  v=${v#"${v%%[![:space:]]*}"}
+  case "$v" in
+    \"*\"*) v=${v#\"}; v=${v%%\"*} ;;
+    \'*\'*) v=${v#\'}; v=${v%%\'*} ;;
+    *) v=${v%% #*}; v=${v%"${v##*[![:space:]]}"} ;;
+  esac
+  printf '%s\n' "$v"
+}
 has() { command -v "$1" >/dev/null 2>&1; }
 # docker ...: at most 30 s, so a daemon that does not answer is reported instead of hanging the check
 dk() { if has timeout; then timeout 30 docker "$@"; else docker "$@"; fi; }
@@ -83,7 +95,7 @@ sysbox_allowed=false kata_allowed=false kata_wanted=false
 
 section "System"
 if [ "$(uname -s)" != Linux ]; then
-  fail "Not Linux ($(uname -s))" "Purgatorium runs on a Linux host (Docker Desktop on Windows with KVM works for trying it, not for a server)"
+  fail "Not Linux ($(uname -s))" "Purgatorium runs on a Linux host (Docker Desktop on Windows with KVM works for trying it, not for a server; Windows without KVM: a Linux VM, https://csakaszamok.github.io/p9m/latest/windows-vm/)"
 else
   # shellcheck disable=SC1091
   os=$( (. /etc/os-release 2>/dev/null && echo "$PRETTY_NAME") || echo Linux)
@@ -116,15 +128,21 @@ elif [ "$docker_rc" != 0 ]; then
   fail "the Docker daemon is not reachable" "is it running? Run this as root or as a member of the docker group"
 else
   docker_ok=true
-  engine=$(dk version --format '{{.Server.Version}}' 2>/dev/null)
-  if version_ge "$engine" 24; then ok "Docker Engine $engine"
-  else warn "Docker Engine $engine" "Purgatorium is tested on Docker 24 or newer"; fi
+  engine=$(dk version --format '{{.Server.Version}}' 2>/dev/null); api=$(dk version --format '{{.Server.APIVersion}}' 2>/dev/null)
+  # As services/executor/engine.ts: the API version decides (some builds have a version of their own), then the engine's
+  needs='Purgatorium 0.26.0 or later needs Docker Engine 26.0 (API 1.45) or newer and does not start without it'
+  engine_old=unknown
+  if [[ "$api" =~ ^[0-9]+\.[0-9]+$ ]]; then version_ge "$api" 1.45 && engine_old=no || engine_old=yes
+  elif [[ "$engine" =~ ^v?([1-9][0-9]*)([.+~-]|$) ]]; then [ "${BASH_REMATCH[1]}" -ge 26 ] && engine_old=no || engine_old=yes; fi
+  if [ $engine_old = yes ]; then fail "Docker Engine ${engine:-?} (API ${api:-?}): $needs" "update Docker Engine: https://docs.docker.com/engine/install/"
+  elif [ $engine_old = unknown ]; then warn "Docker Engine ${engine:-?} (API ${api:-?}): its version cannot be read" "$needs"
+  elif [[ "$engine" =~ ^v?26\.0\.[01]([^0-9]|$) ]]; then warn "Docker Engine $engine: when it refuses to restart a container, a docker exec open in it hangs" "update to 26.0.2 or newer"
+  else ok "Docker Engine ${engine:-(API $api)}"; fi
   if compose=$(dk compose version --short 2>/dev/null); then
     compose=${compose#v}
-    if version_ge "$compose" 2.20; then ok "Docker Compose $compose"
-    # p9m-init: depends_on with restart: true needs 2.17
-    elif version_ge "$compose" 2.17; then warn "Docker Compose $compose" "Purgatorium is tested on Compose 2.20 or newer"
-    else fail "Docker Compose $compose" "Purgatorium needs Compose 2.17 or newer: update docker-compose-plugin"; fi
+    if ! [[ "$compose" =~ ^[1-9][0-9]*\.[0-9] ]]; then warn "Docker Compose ${compose:-?}: its version cannot be read" "Purgatorium needs Compose 2.26.0 or newer"
+    elif version_ge "$compose" 2.26; then ok "Docker Compose $compose"
+    else fail "Docker Compose $compose" "Purgatorium needs Compose 2.26.0 or newer: update docker-compose-plugin"; fi
   else
     fail "the docker compose plugin is not installed" "install docker-compose-plugin (Compose v2)"
   fi
@@ -132,6 +150,10 @@ fi
 
 if $docker_ok; then
   section "Sandbox runtime"
+  # p9m-inner has "cpus" in docker-compose.yml: without CFS quotas in the kernel Docker refuses to make the container
+  if [ "$(docker info --format '{{.CPUCfsQuota}}' 2>/dev/null)" = false ]; then
+    fail "the kernel has no CPU quotas (CONFIG_CFS_BANDWIDTH)" "p9m-inner has a CPU limit and cannot start without them: use a kernel that has them, or take the line cpus: 1 of p9m-inner out of docker-compose.yml"
+  fi
   runtimes=$(docker info --format '{{range $k, $v := .Runtimes}}{{$k}} {{end}}' 2>/dev/null)
   # ALLOWED_RUNTIMES=all allows Kata wherever Docker has it: then its host checks apply too
   [[ ",$allowed," == *",all,"* && " $runtimes " == *" kata "* ]] && kata_wanted=true
@@ -150,7 +172,7 @@ if $docker_ok; then
            "install sysbox (https://github.com/nestybox/sysbox), or take sysbox out of ALLOWED_RUNTIMES (e.g. ALLOWED_RUNTIMES=kata)"
     else
       fail "sysbox is not installed: new sandboxes cannot be created (only sysbox is allowed)" \
-           "install sysbox: https://github.com/nestybox/sysbox (on a laptop: run Purgatorium in a Linux VM with Docker and sysbox)"
+           "install sysbox: https://github.com/nestybox/sysbox (on a laptop: run Purgatorium in a Linux VM with Docker and sysbox; on Windows: https://csakaszamok.github.io/p9m/latest/windows-vm/)"
     fi
   else
     inactive=""
@@ -165,6 +187,9 @@ if $docker_ok; then
       fail "sysbox $sysbox_version is too old: new sandboxes cannot be created" "upgrade sysbox to 0.7.0 or newer: https://github.com/nestybox/sysbox/releases"
     elif out=$(timeout 120 docker run --rm --runtime=sysbox-runc ghcr.io/csakaszamok/alpine:3.22 true 2>&1); then
       ok "sysbox works (new sandboxes use it: no privileged containers)"
+      if [ -n "$sysbox_version" ] && ! version_ge "$sysbox_version" 0.7.2; then
+        warn "sysbox $sysbox_version has known security holes, closed in 0.7.2 (writing to read-only mounts, host files through links)" "update sysbox: https://csakaszamok.github.io/p9m/latest/install/#update-sysbox"
+      fi
     else
       fail "sysbox is installed, but a test container did not start" "$(echo "$out" | tail -1)"
     fi
@@ -275,7 +300,7 @@ if $docker_ok; then
       if mount_hardened "$abs"; then ok "$abs is mounted nosuid,nodev"
       else
         case "$d" in
-          opt/*) warn "$abs is not mounted nosuid,nodev: sandbox files kept there keep their setuid bits (new sandbox and archive directories are 0700, so only root reaches them)" "a self-bind in /etc/fstab: $abs $abs none bind,nosuid,nodev 0 0" ;;
+          opt/*) warn "$abs is not mounted nosuid,nodev: sandbox files kept there keep their setuid bits (sandbox directories are 0750, archive directories 0700, so no ordinary user reaches them)" "a self-bind in /etc/fstab: $abs $abs none bind,nosuid,nodev 0 0" ;;
           *) warn "HOST_MOUNT_ROOTS $abs is not mounted nosuid,nodev: Kata sandboxes get its folders read-only only" "for read-write, a self-bind in /etc/fstab: $abs $abs none bind,nosuid,nodev 0 0" ;;
         esac
       fi
@@ -329,6 +354,44 @@ if $docker_ok; then
   else ok "$free_gb GB free for Docker ($root)"; fi
 fi
 
+# The version the data in this folder is from, as services/versionStep.ts: data/executor/version.json, which 0.26 and
+# later write; without it 0.25 is told by two folders it makes, or by its folder's mode and group
+if [ -e data/registry-auth.crt ] || [ -e data/registry-notify.secret ]; then
+  # This script's own release, from its install link (scripts/check-release-version.sh keeps it right)
+  this=https://github.com/csakaszamok/p9m/releases/download/v0.26.0/; this=${this%/}; this=${this##*/v}
+  # Where p9m-executor has it, when it was made: an override file may mount another folder. Only if that is a folder here:
+  # Docker Desktop and a remote Docker name one of their own
+  ex=''
+  $docker_ok && ex=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/app/data/executor"}}{{.Source}}{{end}}{{end}}' "$(docker ps -aq --filter label=com.docker.compose.service=p9m-executor 2>/dev/null | head -1)" 2>/dev/null)
+  hidden=false
+  if [ -z "$ex" ] || [ ! -e "$ex" ]; then
+    # Not there at all is what a version before 0.24 leaves; not if a container has one, or a link leads somewhere
+    [ -e data/executor ] || { [ -z "$ex" ] && [ ! -L data/executor ]; } || hidden=true
+    ex=data/executor
+  fi
+  from='' full='' first='' way='install' rule='an upgrade goes one minor version at a time (https://csakaszamok.github.io/p9m/latest/upgrading/)'
+  if $hidden || [ -e "$ex" ] && ! { [ -r "$ex" ] && [ -x "$ex" ]; } || { [ -e "$ex/version.json" ] && [ ! -r "$ex/version.json" ]; }; then
+    warn "$ex cannot be read: not checked whether $this may follow the version this data is from" "run it as root: sudo bash check-host.sh"
+  elif [ -e "$ex/version.json" ]; then
+    full=$(sed -n 's/.*"version":"\([0-9]*\.[0-9]*\(\.[0-9]*\)\{0,1\}\)["+-].*/\1/p' "$ex/version.json")
+    from=$(cut -d. -f1,2 <<< "$full")
+  elif { [ -e "$ex/copies" ] && [ -e "$ex/exports" ]; } || [ "$(stat -Lc '%a %g' "$ex" 2>/dev/null)" = '750 10001' ]; then from=0.25
+  else from=old first=0.25; [ -e "$ex/audit" ] || way='go through each minor version, up to'; fi
+  if [[ "$from" =~ ^[0-9]+\.[0-9]+$ ]]; then
+    IFS=. read -r f_major f_minor <<< "$from"; IFS=. read -r t_major t_minor _ <<< "$this"
+    if [ "$f_major" = "$t_major" ]; then [ $((t_minor - f_minor)) -le 1 ] || first=$f_major.$((f_minor + 1))
+    elif [ "$f_major" -lt "$t_major" ]; then [ "$t_major.$t_minor" = "$((f_major + 1)).0" ] || first=$((f_major + 1)).0; fi
+  fi
+  if [ -n "$full" ] && ! version_ge "$this" "$full"; then
+    section "Upgrade"
+    fail "data/ is from Purgatorium $full: $this does not start with it, there is no way back to an older version (https://csakaszamok.github.io/p9m/latest/upgrading/)" "install $full or a newer one"
+  elif [ -n "$first" ]; then
+    section "Upgrade"
+    [ "$from" = old ] && from='a Purgatorium before 0.25.0' || from="Purgatorium $from"
+    fail "data/ is from $from: $this does not start with it, $rule" "$way the newest $first first (https://github.com/csakaszamok/p9m/releases?q=$first), let it start, then go on to the next"
+  fi
+fi
+
 section "Egress firewall"
 egress_net="$(env_get EGRESS_NET)"; egress_net=${egress_net:-10.214}
 egress_range="$egress_net.0.0/16"
@@ -336,14 +399,6 @@ egress_range="$egress_net.0.0/16"
 if [ -f docker-compose.yml ]; then
   if grep -q 'egress-net' docker-compose.yml; then ok "docker-compose.yml has egress-net (the sandboxes' gateways)"
   else warn "docker-compose.yml has no egress-net: the egress firewall is off, every sandbox reaches every address" "download the docker-compose.yml of this release, then docker compose up -d"; fi
-fi
-if $docker_ok; then
-  # The gateways need Docker to give a container all its networks at create (API 1.44): Compose connects the
-  # second one afterwards on an older engine, and docker-filter refuses that
-  api=$(dk version --format '{{.Server.APIVersion}}' 2>/dev/null)
-  if [ -n "$api" ] && ! version_ge "$api" 1.44; then
-    warn "Docker Engine ${engine:-?} (API $api): the egress gateways need Docker Engine 25.0 (API 1.44) or newer" "update Docker Engine: until then a sandbox behind a gateway cannot start"
-  fi
 fi
 if has ip; then
   # egress-net's range must not be one the host already reaches some other way (a VPN, a LAN): its own route is fine
@@ -597,12 +652,26 @@ if [ -f .env ]; then
     if ! $direct && [ -n "$(docker ps -q --filter label=com.docker.compose.service=docker-filter 2>/dev/null)" ]; then
       ok "Traefik, Sablier and Purgatorium reach Docker through docker-filter, not the socket"
     fi
-    # 0.24.0: the executor is a container of its own; the web service holds no Docker access
-    if [ -n "$(docker ps -q --filter label=com.docker.compose.service=p9m 2>/dev/null)" ]; then
-      if [ -z "$(docker ps -q --filter label=com.docker.compose.service=p9m-executor 2>/dev/null)" ]; then
-        insecure "docker-compose.yml without p9m-executor: the web service holds Docker access" "download this release's docker-compose.yml, then docker compose up -d"
+    # 0.24.0: the executor is a container of its own; the web service holds no Docker access. Not only of what runs: with
+    # an older file nothing of this release starts, and the containers are only made
+    if [ -n "$(docker ps -aq --filter label=com.docker.compose.service=p9m 2>/dev/null)" ]; then
+      if [ -z "$(docker ps -aq --filter label=com.docker.compose.service=p9m-executor 2>/dev/null)" ]; then
+        insecure "docker-compose.yml without p9m-executor: the web service holds Docker access, and Purgatorium 0.25.0 or later does not start with it" "download this release's docker-compose.yml, then docker compose up -d"
       else
         ok "the web service holds no Docker socket; only p9m-executor reaches docker-filter"
+      fi
+      # 0.26.0: so is the login service, with the secrets that make a sign-in. Asked of the web's container, which the
+      # file made: one of p9m-login may be left over from another file
+      if ! docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' $(docker ps -aq --filter label=com.docker.compose.service=p9m 2>/dev/null) 2>/dev/null | grep -c '^P9M_LOGIN_SOCKET=.' >/dev/null; then
+        insecure "docker-compose.yml without p9m-login: the web service holds the sign-in secrets, and Purgatorium 0.26.0 or later does not start with it" "download this release's docker-compose.yml, then docker compose up -d"
+      else
+        ok "the web service holds no sign-in secret; only p9m-login has them"
+        # Of the same release: what reads the sandboxes' own Docker
+        if ! docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' $(docker ps -aq --filter label=com.docker.compose.service=p9m 2>/dev/null) 2>/dev/null | grep -c '^P9M_INNER_CARRY=.' >/dev/null; then
+          insecure "docker-compose.yml without p9m-inner: what a sandbox's Docker says is to be read apart from everything else, and Purgatorium 0.26.0 or later does not start without it" "download this release's docker-compose.yml, then docker compose up -d"
+        else
+          ok "what the sandboxes' Docker says is read by p9m-inner, which has no rights on the host"
+        fi
       fi
     fi
     case "$(env_get DOCKER_RULES)" in
@@ -610,6 +679,163 @@ if [ -f .env ]; then
       off) insecure "DOCKER_RULES=off: docker-filter checks nothing Purgatorium asks Docker" "DOCKER_RULES=enforce (or remove the line) in .env, then docker compose up -d" ;;
     esac
   fi
+  # Whatever docker-compose.yml is here: best known before the upgrade
+  web_user=$(env_bare WEB_USER)
+  case "$web_user" in
+    ""|10001:10001) ;;
+    *) fail "WEB_USER=$web_user: Purgatorium 0.26.0 or later does not start with it, its web service always runs without root" "remove the WEB_USER line from .env, then docker compose up -d" ;;
+  esac
+  # A runtime file for a release before 0.26 (services/runtimeLoader.ts), in the folder the docs give and any other that a
+  # compose file here mounts in its place. Comments do not count
+  while read -r dir; do
+    for f in "$dir"/*.yaml; do
+      old=$(grep -v '^[[:space:]]*#' "$f" 2>/dev/null | grep -oE '[$][{](sandbox_dir|host_users_dir)[}]' | head -1)
+      [ -n "$old" ] || continue
+      case "${f##*/}" in
+        sysbox.yaml|sysbox-vm.yaml|kata.yaml|qemu.yaml) how="take this release's file from its image: docs/runtimes-templates.md, Adding a runtime" ;;
+        *) how="change its mounts for the upgrade: docs/upgrading.md, A runtime of your own" ;;
+      esac
+      warn "$f has $old, from before 0.26: Purgatorium 0.26.0 or later makes no new sandbox with this runtime (those there run on)" "$how"
+    done
+  done < <({ echo runtimes; sed -n 's|^[^#]*[^A-Za-z0-9_./~-]\([A-Za-z0-9_./~-]*\):/app/runtimes.*|\1|p' docker-compose*.yml 2>/dev/null; } | sed 's|^[.]/||; s|/$||' | sort -u)
+  # HOST_MOUNT_ROOTS as 0.26 takes it: no / and nothing that is, holds or is in Purgatorium's or Docker's own folders, since
+  # a link put into such a folder could lead to them (services/dockerFilter/ownFolders.ts). P9M_MOUNTINFO: for the tests
+  disk_points=$(printf '%b' "$(awk '{print $5}' "${P9M_MOUNTINFO:-/proc/self/mountinfo}" 2>/dev/null || true)") # a space is \040 there
+  disks_below() { # disks_below FOLDER: what is mounted below it, one a line
+    local at
+    while IFS= read -r at; do
+      case "$at" in "$1"/*) printf '%s\n' "$at" ;; esac
+    done <<< "$disk_points"
+  }
+  own_dirs=("$PWD" "$(pwd -P)" /var/lib/containerd /run/containerd)
+  [ ! -d opt/sandboxes ] || own_dirs+=("$(cd opt/sandboxes && pwd -P)")
+  docker_dir=''; ! $docker_ok || docker_dir=$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || true)
+  own_dirs+=("${docker_dir:-/var/lib/docker}")
+  # A local BACKUP_REPOSITORY, and what an override file mounts from elsewhere
+  own_backup=$(env_bare BACKUP_REPOSITORY); own_backup=${own_backup#local:}
+  case "$own_backup" in /*) own_dirs+=("${own_backup%/}") ;; esac
+  while IFS= read -r d; do
+    case "$d" in *'$'*|'') continue ;; esac
+    own_dirs+=("$(cd "$d" 2>/dev/null && pwd -P || printf '%s' "$d")")
+  done < <(sed -nE 's#^[^\#]*-[[:space:]]*["'"'"']?([./][^:"'"'"']*):/(opt/sandboxes|opt/archive|app/backup|app/data|app/data/executor|app/certs|app/traefik-dynamic)(:[a-z,]+)?["'"'"']?[[:space:]]*$#\1#p' docker-compose*.yml 2>/dev/null | sort -u)
+  mounted_folders() { # mounted_folders COMPOSE_FILE: the host folders its sandbox mounts, one a line. YAML doubles an apostrophe
+    grep '^ *p9m\.mounts:' "$1" 2>/dev/null | sed "s/''/'/g" | grep -o '"host":"[^"]*"' | sed 's/^"host":"//; s/"$//' || true
+  }
+  IFS=, read -ra named_roots <<< "$(env_bare HOST_MOUNT_ROOTS)"
+  mount_roots=(); wide_roots=()
+  for r in "${named_roots[@]}"; do
+    r=${r#"${r%%[![:space:]]*}"}; r=${r%"${r##*[![:space:]]}"}
+    [ -n "$r" ] || continue
+    r=${r%/}
+    if [ -z "$r" ]; then
+      warn "HOST_MOUNT_ROOTS has / (the whole host): Purgatorium 0.26.0 or later does not take it" "name the folders themselves there, for example /srv/shared"
+      continue
+    fi
+    mount_roots+=("$r"); hit=''
+    for own in "${own_dirs[@]}"; do
+      case "$own/" in "$r"/*) hit="holds $own" ;; esac
+      case "$r/" in "$own"/*) hit="is in $own" ;; esac
+      [ -z "$hit" ] || break
+    done
+    [ -z "$hit" ] || wide_roots+=("$r|$hit")
+  done
+  for w in "${wide_roots[@]}"; do
+    r=${w%%|*}; those=''
+    for f in opt/sandboxes/*/*/docker-compose.yml; do
+      while IFS= read -r folder; do
+        case "$folder/" in "$r"/*) ;; *) continue ;; esac
+        for other in "${mount_roots[@]}"; do
+          # A narrower one that is taken has it already
+          case " ${wide_roots[*]}" in *" $other|"*) continue ;; esac
+          case "$folder/" in "$other"/*) continue 2 ;; esac
+        done
+        those="$those${those:+, }$folder"
+      done < <(mounted_folders "$f")
+    done
+    warn "HOST_MOUNT_ROOTS $r ${w#*|}, with Purgatorium's or Docker's own files: Purgatorium 0.26.0 or later does not take it" "name the folders themselves there, for example ${those:-/srv/shared}"
+  done
+  # Containers and backups see no disk that is mounted in opt/sandboxes (services/diskInFolder.ts)
+  if [ -d opt/sandboxes ]; then
+    while IFS= read -r at; do
+      case "$at" in ''|*/system/*) continue ;; esac
+      warn "a disk is mounted at $at: Purgatorium 0.26.0 or later makes and backs up no sandbox whose folder has to do with it" "mount the disk at opt/sandboxes itself, or put its files into the folder"
+    done < <(disks_below "$(cd opt/sandboxes && pwd -P)")
+  fi
+  # A host folder behind a link that leads out of its folder in HOST_MOUNT_ROOTS: Docker followed it until 0.26, which
+  # mounts it by its way below that folder. Docker takes no absolute link there either, wherever it leads
+  unseen=false
+  for d in opt/sandboxes/*/ opt/sandboxes/*/*/; do if [ -d "$d" ] && { [ ! -x "$d" ] || [ ! -r "$d" ]; }; then unseen=true; fi; done
+  for f in opt/sandboxes/*/*/docker-compose.yml; do
+    name=${f%/docker-compose.yml}; name=${name##*/}
+    while IFS= read -r folder; do
+      root=''
+      for r in "${mount_roots[@]}"; do
+        case "$folder/" in "$r"/*) [ "${#r}" -le "${#root}" ] || root=$r ;; esac
+      done
+      [ -n "$root" ] || continue
+      todo=${folder#"$root"}; todo=${todo#/}; at=''; links=0; leaves=false
+      while [ -n "$todo" ]; do
+        part=${todo%%/*}
+        case "$todo" in */*) todo=${todo#*/} ;; *) todo='' ;; esac
+        case "$part" in
+          ''|.) continue ;;
+          ..) if [ -z "$at" ]; then leaves=true; break; fi; at=${at%/*}; continue ;;
+        esac
+        if [ -d "$root$at" ] && [ ! -x "$root$at" ]; then unseen=true; break; fi
+        if [ ! -L "$root$at/$part" ]; then at="$at/$part"; continue; fi
+        to=$(readlink "$root$at/$part"); links=$((links + 1))
+        case "$to" in /*) leaves=true; break ;; esac
+        if [ "$links" -gt 40 ]; then leaves=true; break; fi
+        todo="$to${todo:+/$todo}"
+      done
+      if $leaves; then warn "$name mounts the host folder $folder, which is behind a link that is an absolute path or leads out of $root: Purgatorium 0.26.0 or later refuses that" "unmount it on the sandbox's Resources tab and mount the folder the link leads to, at or under a folder of HOST_MOUNT_ROOTS"; fi
+      # Below a root Docker mounts the folder alone, without the disks in it; a root itself whole
+      if ! $leaves && [ "$folder" != "$root" ]; then
+        real=$(readlink -f "$folder" 2>/dev/null || true)
+        disks=$(disks_below "${real:-$folder}" | sort -u | paste -sd ' ' -)
+        [ -z "$disks" ] || warn "$name mounts the host folder $folder, and a disk is mounted below it ($disks): Purgatorium 0.26.0 or later refuses that, since the sandbox would not see the disk" "name $folder itself in HOST_MOUNT_ROOTS too: it is then mounted whole"
+      fi
+    done < <(mounted_folders "$f")
+  done
+  if $unseen; then warn "some folders cannot be looked into: a sandbox's host folder behind a link, or with a disk below it, may be missing from this list" "run this script as root"; fi
+  # As services/otherPrefix.ts: by the name given at the create, else (or where only root may look) by the folder's
+  prefix=$(env_bare SANDBOX_PREFIX); prefix=${prefix:-p9m}
+  if [[ "$prefix" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
+    others=''
+    gateway_of() { grep -A1 '^ *egress-net:' "${1}docker-compose.yml" 2>/dev/null | sed -n 's/^ *ipv4_address: *\([0-9.]*\).*/\1/p' | head -1; }
+    backups_of() { sed -n 's/.*"backupId": *"\([^"]*\)".*/\1/p' "${1}backup.json" 2>/dev/null | head -1; }
+    for d in opt/sandboxes/*/*/; do
+      name=${d%/}; name=${name##*/}; given=''
+      [[ "$name" =~ ^[a-z0-9][a-z0-9_-]{0,70}$ ]] || continue
+      if [ -x "$d" ]; then
+        [ -e "${d}docker-compose.yml" ] || continue
+        [ ! -r "${d}instance-name" ] || read -r given < "${d}instance-name" || true
+      fi
+      # As services/executor/copiedFolders.ts: with the original's given name, and its gateway address or its backups
+      if [ -n "$given" ] && [ "$name" != "$prefix-$given" ]; then
+        for of in opt/sandboxes/*/"$prefix-$given"/; do
+          ip=$(gateway_of "$d"); id=$(backups_of "$d"); stops=''
+          if [ -n "$ip" ] && [ "$ip" = "$(gateway_of "$of")" ]; then stops="all outgoing traffic of $prefix-$given is refused, and "
+          elif [ -z "$id" ] || [ "$id" != "$(backups_of "$of")" ]; then continue; fi
+          warn "${d%/} is a copy of ${of%/}, made by hand: as long as it is there, ${stops}the short app names of $prefix-$given do not work" "move ${d%/} out of opt/sandboxes"
+        done
+      fi
+      # A name that does not end in the given one is a folder copied by hand, of no other prefix
+      if [ -n "$given" ]; then case "$name" in "$prefix-$given") ;; *"-$given") others="$others $name" ;; esac
+      else case "$name" in "$prefix"-*) ;; *) others="$others $name" ;; esac; fi
+    done
+    [ -z "$others" ] || fail "SANDBOX_PREFIX is $prefix, but these sandboxes were made with another one:$others: Purgatorium 0.26.0 or later does not start with them" "in .env set SANDBOX_PREFIX to what their names begin with (no such line for p9m-...), then docker compose up -d; a folder copied by hand is no sandbox: move it out of opt/sandboxes; with sandboxes of two prefixes, delete those of one before you upgrade"
+  else fail "SANDBOX_PREFIX=$prefix cannot begin a sandbox's name: Purgatorium 0.26.0 or later does not start with it" "lower-case letters, digits, _ and - only, a letter or digit first; remove the line from .env if the sandboxes' names begin with p9m-"
+  fi
+  web_name=$(getent passwd 10001 2>/dev/null | cut -d: -f1 || true)
+  [ -z "$web_name" ] || warn "user 10001 on this host is $web_name: it can read and change the web service's files in data/ (its keys)" "give $web_name another id (usermod -u), then docker compose up -d"
+  login_name=$(getent passwd 10002 2>/dev/null | cut -d: -f1 || true)
+  [ -z "$login_name" ] || warn "user 10002 on this host is $login_name: it can read and change the login service's files in data/login (the access tokens' list, the users' SSH keys)" "give $login_name another id (usermod -u), then docker compose up -d"
+  inner_name=$(getent passwd 10003 2>/dev/null | cut -d: -f1 || true)
+  [ -z "$inner_name" ] || warn "user 10003 on this host is $inner_name: the service that holds the sandboxes' Docker keys while it uses them (p9m-inner) runs with the same id" "give $inner_name another id (usermod -u), then docker compose up -d"
+  # The sandboxes' folders are open to this group, for the web service: nobody on the host should be in it
+  members=$( { getent group 10001 | cut -d: -f1,4 | grep -v ':$'; getent passwd | awk -F: '$4 == 10001 { print $1 }'; } 2>/dev/null | tr '\n' ' ' || true)
+  [ -z "$members" ] || warn "group 10001 has users on this host ($members): they can read what the web service reads in the sandboxes' folders (settings, owners, who may open what)" "give that group another id (groupmod -g), or take its users out"
   case "$(env_get ADMIN_LOGIN | tr 'A-Z' 'a-z' | tr -d ' ')" in
     on|true|1|yes) insecure "ADMIN_LOGIN is on: the admin can sign in with a password" "it is for emergencies: ADMIN_LOGIN=off once you are done, then docker compose up -d" ;;
     *) ok "the admin's password sign-in is off (ADMIN_LOGIN)" ;;

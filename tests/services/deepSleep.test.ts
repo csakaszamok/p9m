@@ -12,6 +12,7 @@ vi.mock('../../services/project', () => ({
   nudgeTraefik: vi.fn().mockResolvedValue(undefined)
 }))
 vi.mock('../../services/sleepPrune', () => ({ keepLastPrune: vi.fn().mockResolvedValue(undefined), recreateIfSleepPruneChanged: vi.fn().mockResolvedValue(undefined) }))
+vi.mock('../../services/executor/innerLink', () => ({ dropInner: vi.fn() }))
 vi.mock('../../services/lastRunning', () => ({ rememberLastRunning: vi.fn() }))
 vi.mock('../../services/sandboxPaths', async orig => (await import('../helpers/flatSandboxPaths')).flatSandboxPaths(orig))
 
@@ -21,13 +22,16 @@ vi.mock('fs', async (orig) => {
   return { ...mocked, default: mocked }
 })
 
+const folders = vi.hoisted(() => ({ gone: false }))
+vi.mock('../../services/executor/refusedStarts', () => ({ foldersGone: () => folders.gone, assertFoldersThere: () => { if (folders.gone) throw new Error('is its disk mounted?') } }))
 import { runDeepSleepOnce, deepSleepIntervalMs } from '../../services/deepSleep'
 import { isDeepSleepDue } from '../../services/deepSleepDue'
-import { deepSleepNow } from '../../services/executor/takeDown'
+import { deepSleepNow, takeDownNow } from '../../services/executor/takeDown'
 import type { SandboxState } from '../../services/executor/types'
 import { listManagedContainers, getSandboxState } from '../../services/docker'
 import { composeDown, composeStop } from '../../services/compose'
 import { nudgeTraefik, removeProjectContainers } from '../../services/project'
+import { dropInner } from '../../services/executor/innerLink'
 import { sandboxMeta } from '../helpers/sandboxMeta'
 import { rememberLastRunning } from '../../services/lastRunning'
 import { keepLastPrune } from '../../services/sleepPrune'
@@ -99,6 +103,24 @@ describe('runDeepSleepOnce', () => {
     expect(composeDown).not.toHaveBeenCalled()
   })
 
+  it('opt/sandboxes was empty at the start, or it has no folder: its containers stay, they are what is started once the disk is back', async () => {
+    vi.mocked(removeProjectContainers).mockClear()
+    vi.mocked(listManagedContainers).mockResolvedValue([meta('p9m-a')])
+    vi.mocked(getSandboxState).mockResolvedValue(state())
+    folders.gone = true
+    await runDeepSleepOnce(NOW)
+    await expect(takeDownNow('p9m-a')).rejects.toThrow('is its disk mounted?')
+    await expect(deepSleepNow('p9m-a')).rejects.toThrow('is its disk mounted?')
+    folders.gone = false
+    const { sandboxDir } = await import('../../services/sandboxPaths')
+    const real = vi.mocked(sandboxDir).getMockImplementation()!
+    vi.mocked(sandboxDir).mockImplementation(() => null)
+    await runDeepSleepOnce(NOW)
+    await expect(takeDownNow('p9m-a')).rejects.toThrow('Sandbox not found')
+    vi.mocked(sandboxDir).mockImplementation(real)
+    expect(removeProjectContainers).not.toHaveBeenCalled()
+  })
+
   it('keeps going when one sandbox fails', async () => {
     vi.mocked(listManagedContainers).mockResolvedValue([meta('p9m-a'), meta('p9m-b')])
     vi.mocked(getSandboxState).mockImplementation(async name => state({ name }))
@@ -115,6 +137,18 @@ describe('deepSleepIntervalMs', () => {
     expect(deepSleepIntervalMs('5m')).toBe(300_000)
     expect(deepSleepIntervalMs('7d')).toBe(60_000)
     expect(deepSleepIntervalMs('soon')).toBe(60_000)
+  })
+})
+
+describe('a sandbox docker-filter would not let be made again', () => {
+  beforeEach(() => { vi.clearAllMocks() })
+  it('is not taken down: not when its time has come, nor on request, which says why and how to move it', async () => {
+    vi.mocked(listManagedContainers).mockResolvedValue([meta('p9m-registry-cache')])
+    vi.mocked(getSandboxState).mockResolvedValue(state({ name: 'p9m-registry-cache' }))
+    await runDeepSleepOnce(NOW)
+    await expect(deepSleepNow('p9m-registry-cache')).rejects.toThrow(/clone-sandbox\.mjs pack p9m-registry-cache/)
+    await expect(takeDownNow('p9m-registry-cache')).rejects.toThrow('could not be made again')
+    for (const f of [composeDown, composeStop, removeProjectContainers]) expect(f).not.toHaveBeenCalled()
   })
 })
 
@@ -141,6 +175,15 @@ describe('deepSleepNow', () => {
     vi.mocked(composeStop).mockRejectedValueOnce(new Error('stuck'))
     await deepSleepNow('p9m-shop')
     expect(composeDown).toHaveBeenCalled()
+  })
+  it("the kept connections to its Docker end once it stopped, also when the stop failed", async () => {
+    vi.mocked(getSandboxState).mockResolvedValue(state({ status: 'running' }))
+    await deepSleepNow('p9m-shop')
+    expect(dropInner).toHaveBeenCalledExactlyOnceWith('p9m-shop')
+    expect(vi.mocked(composeStop).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(dropInner).mock.invocationCallOrder[0])
+    vi.mocked(composeStop).mockRejectedValueOnce(new Error('stuck'))
+    await deepSleepNow('p9m-shop')
+    expect(dropInner).toHaveBeenCalledTimes(2)
   })
   it('goes down even when its state cannot be read', async () => {
     vi.mocked(getSandboxState).mockRejectedValue(new Error('docker down'))

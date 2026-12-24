@@ -2,9 +2,12 @@ import { requirePrincipal } from '../../../../services/principal'
 import { getOwnedSandbox } from '../../../../services/access'
 import { hasDocker } from '../../../../services/capabilities'
 import { noDockerResponse } from '../../../../services/noDocker'
-import { createToken, type TokenExpiry } from '../../../../services/tokens'
+import { asCaller, throwSignIn } from '../../../../services/login/asCaller'
+import { login } from '../../../../services/login/index'
+import type { TokenExpiry } from '../../../../services/tokens'
 import { dockerAccessState } from '../../../../services/dockerAccess'
 import { prepareExport } from '../../../../services/agentExport'
+import { executor } from '../../../../services/executor'
 import { zip } from '../../../../services/zip'
 import { rawNameOf } from '../../../../services/naming'
 import { portainerAccess } from '../../../../services/portainerToken'
@@ -31,7 +34,7 @@ export default audited('POST sandboxes/[name]/export', async (req: Request): Pro
   if (p instanceof Response) return p
   const name = new URL(req.url).pathname.split('/')[2]
   let sandbox
-  try { sandbox = await getOwnedSandbox(p, name) } catch { return Response.json({ error: `Sandbox not found: ${name}` }, { status: 404 }) }
+  try { sandbox = await getOwnedSandbox(p, name) } catch (err) { throwSignIn(err); return Response.json({ error: `Sandbox not found: ${name}` }, { status: 404 }) }
   if (!hasDocker(name)) return noDockerResponse()
   // A token limited to a sandbox could otherwise mint itself new tokens and keys
   if (p.sandbox) return Response.json({ error: 'not with a token limited to one sandbox' }, { status: 403 })
@@ -45,11 +48,15 @@ export default audited('POST sandboxes/[name]/export', async (req: Request): Pro
   const tokenName = typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 80) : `export ${new Date().toISOString().slice(0, 10)}`
   addAuditDetail({ kind: asEnv ? 'env' : 'zip', docker, name: tokenName, expires })
   let build
-  try { build = prepareExport(name, { docker }) } catch (err) {
+  try { build = prepareExport(name, { docker, keys: docker && !asEnv ? await executor().call(p, 'inner.keys', { name }) : null }) } catch (err) {
+    throwSignIn(err)
     return Response.json({ error: `cannot read the sandbox's Docker certificates: ${err instanceof Error ? err.message : err}` }, { status: 500 })
   }
   // Only now: a token nobody receives is never made
-  const { token, info } = createToken(sandbox.owner, tokenName, expires, new Date(), name)
+  // The owner's, also when the admin exports a user's sandbox
+  const made = await asCaller(p, proof => login().call('tokens.create', { proof, name: tokenName, expiresIn: expires, sandbox: name, ...(p.role === 'admin' ? { owner: sandbox.owner } : {}) }), 'tokens')
+  if (made instanceof Response) return made
+  const { token, info } = made
   addAuditDetail({ token_id: info.id })
   const raw = rawNameOf(name) ?? name
   // A Portainer API token instead of its admin password (wakes the sandbox); without one the export goes on

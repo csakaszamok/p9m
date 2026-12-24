@@ -1,13 +1,16 @@
 import { appLinks, frpsDomains } from './appLinks'
 import { addAuditDetail } from './audit/context'
 import { forgetGateways } from './egress/gateways'
-import { executor } from './executor'
+import { executor, systemCaller } from './executor'
 import type { CreateArgs, OpIn } from './executor/ops'
 import type { Caller, CreateSandboxResult, StartAnswer } from './executor/types'
 import { whileFinishing } from './finishingCreates'
 import { forgetClock, knowIncarnation, waitForgotten } from './executorEvents'
-import { ownerKeysOf, refreshSshKeys } from './sandboxKeys'
-import { getSandbox, listSandboxes, listSandboxStates, suggestName, type SandboxInfo } from './sandboxView'
+import { LoginDownError } from './login/client'
+import { proofFor, staleProofs } from './login/context'
+import { login } from './login/index'
+import { ownerKeysOf, lookAtKeysAgain, refreshSshKeys, withOwnerKeys, type OwnerKeys } from './sandboxKeys'
+import { getSandbox, listSandboxes, listSandboxStates, sandboxMeta, suggestName, type SandboxInfo } from './sandboxView'
 import { openSleepSession, primeRun, withoutProbes } from './sleepSession'
 import { createStepTimer } from './stepTimer'
 import { waitForTunnels } from './tunnelWait'
@@ -25,28 +28,62 @@ function started(name: string, a: StartAnswer): StartAnswer['result'] {
  * that a new one of its name can be made right after it; not in the way for long. */
 const forgotten = (name: string, since: number) => waitForgotten(name, since, 5000)
 
+/** p9m-login may be starting again just then: it is back within seconds */
+const LIST_AGAIN_MS = [1000, 2000, 4000]
+
+/** A creator token reaches what it made: that list is all it reaches. The sandbox is there either way, so a failure is only logged */
+async function onCreatorsList(caller: Caller, name: string): Promise<void> {
+  if (!('creator' in caller) || !caller.creator || !caller.tokenId) return
+  try {
+    try {
+      for (let again = 0; ; again++) {
+        // The proof held is from before the create, which takes a while: p9m-login started again since takes none of its old ones
+        staleProofs()
+        try {
+          if (!await login().call('tokens.addSandbox', { proof: await proofFor(caller), tokenId: caller.tokenId, sandbox: name })) throw new Error('the login service did not add it')
+          break
+        } catch (err) {
+          if (!(err instanceof LoginDownError) || again >= LIST_AGAIN_MS.length) throw err
+        }
+        await new Promise(r => setTimeout(r, LIST_AGAIN_MS[again]))
+      }
+      // Also after a lost answer: it may be on the list
+    } finally { staleProofs() }
+  } catch (err) { console.error(`[create] ${name}: not on its token's list:`, err instanceof Error ? err.message : err) }
+  // From now on in this request too
+  if (!caller.creator.includes(name)) caller.creator.push(name)
+}
+
 /** The sandboxes, as the web uses them: the executor's operations, with what needs the network around them. */
 export const sandboxService = {
   // What the web shows of the sandboxes: sandboxView.ts
-  suggestName, listSandboxes, listSandboxStates, getSandbox,
+  suggestName, listSandboxes, listSandboxStates, getSandbox, sandboxMeta,
 
   /** Creates a sandbox, and answers once its addresses do; a request to them meanwhile waits (wake.ts). */
   async createSandbox(caller: Caller, args: Omit<CreateArgs, 'ownerKeys'>): Promise<CreateSandboxResult> {
     const timer = createStepTimer()
     // An unreadable key store stops it before anything is made
-    let ownerKeys: string[]
-    try { ownerKeys = ownerKeysOf(args.owner) } catch (err) {
-      throw new Error(`SSH key store unreadable (data/ssh-keys.json): ${err instanceof Error ? err.message : err}`)
+    let keys: OwnerKeys
+    try { keys = await ownerKeysOf(args.owner) } catch (err) {
+      if (err instanceof LoginDownError) throw err
+      throw new Error(`SSH key store unreadable: ${err instanceof Error ? err.message : err}`)
     }
-    const { expected, tunnel, run, ...made } = await executor().call(caller, 'sandbox.create', { ...args, ownerKeys })
+    const { expected, tunnel, run, ...made } = await withOwnerKeys(keys, args.owner, sent => {
+      // Those it is made with: what is compared below
+      keys = sent
+      // A restore's: as whoever asked for it, which its job knows; they may have signed out since
+      return executor().call(args.restoreJob === undefined ? caller : systemCaller('follow-up'), 'sandbox.create', { ...args, ownerKeys: sent.signed })
+    })
     const { name } = made
     knowIncarnation(name, run.incarnation)
-    // A creator token reaches what it made: from now on in this request too (the executor checks its list)
-    if ('creator' in caller && caller.creator && !caller.creator.includes(name)) caller.creator.push(name)
+    await onCreatorsList(caller, name)
     // A key added or taken away while it was being made
     try {
-      if (ownerKeysOf(args.owner).join() !== ownerKeys.join()) await refreshSshKeys(caller, name, args.owner)
-    } catch (err) { console.error(`[ssh-keys] ${name}: could not update authorized_keys:`, err instanceof Error ? err.message : err) }
+      if ((await ownerKeysOf(args.owner)).lines.join() !== keys.lines.join()) await refreshSshKeys(caller, name, args.owner)
+    } catch (err) {
+      lookAtKeysAgain(name)
+      console.error(`[ssh-keys] ${name}: its owner's keys may have changed while it was made, and could not be written into it (a removed one is taken out within minutes; for one added, add or remove a key once more):`, err instanceof Error ? err.message : err)
+    }
     return whileFinishing(name, async () => {
       timer.lap('made')
       forgetGateways() // its gateway's address is a new one
@@ -66,8 +103,8 @@ export const sandboxService = {
       if (expected.length) await Promise.race([primeRun(name, run), new Promise(resolve => setTimeout(resolve, 12_000).unref())])
       timer.lap('router')
       console.log(`[create] ${name} ready in ${timer.summary()}`)
-      // Only a detail of it: never in the way of the answer
-      await executor().call(caller, 'sandbox.created', { name, ms: timer.totalMs() }).catch(err => console.error(`[create] ${name}: how long it took was not kept:`, err instanceof Error ? err.message : err))
+      // Only a detail of it: never in the way of the answer. As its follow-up: a long create outlives its caller's proof
+      await executor().call(systemCaller('follow-up'), 'sandbox.created', { name, ms: timer.totalMs(), incarnation: run.incarnation }).catch(err => console.error(`[create] ${name}: how long it took was not kept:`, err instanceof Error ? err.message : err))
       return { ...made, tunnel_urls: tunnelUrls }
     })
   },

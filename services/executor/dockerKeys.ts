@@ -7,6 +7,8 @@ import { assertNotSealed } from '../lock'
 import { writeSandboxFile } from '../sandboxFs'
 import { sandboxParent } from '../sandboxPaths'
 import { generateCertBundle } from '../tls'
+import { letWebRead } from '../webUser'
+import { dropInner } from './innerLink'
 import { sandboxOps } from './sandboxOps'
 import type { StartAnswer } from './types'
 
@@ -37,6 +39,9 @@ export async function rotateDockerKeys(name: string, restart: boolean, usersDir 
   }
   write('server', { 'ca.pem': b.caCert, 'cert.pem': b.serverCert, 'key.pem': b.serverKey })
   write('client', { 'ca.pem': b.caCert, 'cert.pem': b.clientCert, 'key.pem': b.clientKey })
+  // A certs/client this made just now is closed to the web too
+  try { letWebRead(dir) } catch (err) { console.warn(`[docker-keys] ${name}: ${err instanceof Error ? err.message : err}`) }
+  await dropInner(name) // made with the old keys
   fs.writeFileSync(path.join(dir, 'daemon.json'), withOwnRegistry(path.join(dir, 'daemon.json')))
   return restart ? sandboxOps.restartSandbox(name) : null
 }

@@ -20,7 +20,7 @@ const files = {
 }
 vi.mock('../../../services/executor/files', () => ({ sandboxFiles: files }))
 const vols = [{ name: 'shop_db', path: '/var/lib/docker/volumes/shop_db/_data', project: 'shop', containers: [{ name: 'shop-db-1', service: 'db', running: true, mount: '/var/lib/postgresql/data' }] }]
-const sandboxVolumes = vi.fn(async () => vols)
+const sandboxVolumes = vi.fn(async () => ({ rows: vols }))
 vi.mock('../../../services/sandboxVolumes', () => ({ sandboxVolumes }))
 
 const list = (await import('../../../routes/sandboxes/[name]/files/GET')).default
@@ -52,6 +52,11 @@ describe('GET /sandboxes/:name/files', () => {
     const res = await list(req('/sandboxes/p9m-sleepy/files'))
     expect(res.status).toBe(409)
     expect(await res.json()).toMatchObject({ reason: 'not_running' })
+  })
+  it('what the executor refuses for a sandbox without Docker is 409, as the routes say it themselves', async () => {
+    sandboxVolumes.mockRejectedValueOnce(new Error('this sandbox runs no Docker'))
+    const res = await volumes(req('/sandboxes/p9m-mine/volumes'))
+    expect([res.status, await res.json()]).toEqual([409, { error: 'this sandbox runs no Docker' }])
   })
   it('a missing folder is 404', async () => {
     files.list.mockRejectedValueOnce(new Error('No such folder: /root/x'))
@@ -106,19 +111,27 @@ describe('GET /sandboxes/:name/volumes', () => {
     const res = await volumes(req('/sandboxes/p9m-mine/volumes'))
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ volumes: vols })
-    expect(sandboxVolumes).toHaveBeenCalledWith('p9m-mine')
+    expect(sandboxVolumes).toHaveBeenCalledWith(expect.objectContaining({ sub: 'u@example.com' }), 'p9m-mine')
   })
   it('another owner (404), a sandbox that is not running (409)', async () => {
     expect((await volumes(req('/sandboxes/p9m-other/volumes'))).status).toBe(404)
     expect((await volumes(req('/sandboxes/p9m-sleepy/volumes'))).status).toBe(409)
   })
   it("just woken, its own Docker not answering yet: 409 with reason docker_starting, not the socket's error", async () => {
-    sandboxVolumes.mockRejectedValueOnce(Object.assign(new Error('connect ECONNREFUSED 10.10.0.38:2376'), { code: 'ECONNREFUSED' }))
+    sandboxVolumes.mockRejectedValueOnce(Object.assign(new Error('Docker in p9m-mine cannot be reached'), { code: 'docker_starting' }))
     const res = await volumes(req('/sandboxes/p9m-mine/volumes'))
     expect(res.status).toBe(409)
     const body = await res.json()
     expect(body).toMatchObject({ reason: 'docker_starting' })
-    expect(body.error).not.toMatch(/ECONNREFUSED|10\.10/)
+    expect(body.error).not.toMatch(/cannot be reached/)
+  })
+  it.each<[string, number]>([['too long', 502], ['full', 503], ['no reader', 503], ['no web', 503], ['refused', 503], ['tls', 503], ['timeout', 503], ['too slow', 503]])('its Docker "%s": %i, and not a line in the log for each look', async (why, status) => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    sandboxVolumes.mockRejectedValueOnce(Object.assign(new Error(`p9m-mine: ${why}`), { why }))
+    const res = await volumes(req('/sandboxes/p9m-mine/volumes'))
+    expect([res.status, await res.json()]).toEqual([status, { error: `p9m-mine: ${why}` }])
+    expect(said).not.toHaveBeenCalled()
+    said.mockRestore()
   })
   it("a volume's files go through the Files routes", async () => {
     const res = await list(req('/sandboxes/p9m-mine/files?path=/var/lib/docker/volumes/shop_db/_data'))

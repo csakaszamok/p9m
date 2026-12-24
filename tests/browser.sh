@@ -14,8 +14,9 @@ traefik=$(docker ps -q --filter label=com.docker.compose.service=traefik | head 
 ip=$(docker inspect -f '{{with index .NetworkSettings.Networks "traefik-net"}}{{.IPAddress}}{{end}}' "$traefik")
 out=$(mktemp)
 cleanup() {
-  name=$(sed -n 's/^created //p' "$out" | head -n 1)
-  [ -n "$name" ] && curl -sf -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$API/sandboxes/p9m-$name" >/dev/null 2>&1 || true
+  for name in $(sed -n 's/^created //p' "$out"); do
+    curl -sf -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$API/sandboxes/p9m-$name" >/dev/null 2>&1 || true
+  done
   rm -f "$out"
 }
 trap cleanup EXIT

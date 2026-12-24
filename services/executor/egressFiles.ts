@@ -2,7 +2,8 @@ import fs from 'fs'
 import path from 'path'
 import { readSandboxFileIfAny, writeSandboxFileAtomic } from '../sandboxFs'
 import { sandboxDir } from '../sandboxPaths'
-import { carefulRanges } from '../egress/decide'
+import { WEB_READS } from '../webUser'
+import { carefulRanges, type Policy } from '../egress/decide'
 import { envoyConfig } from '../egress/envoyConfig'
 import { clearEnvoyPlace, ENVOY_FILE, GATEWAY_SERVICE } from '../egress/envoyFile'
 import { egressNet } from '../egress/gateways'
@@ -16,8 +17,16 @@ export function writeState(name: string, s: EgressState, now = Date.now()): void
   if (!dir) throw new Error(`Sandbox not found: ${name}`)
   const state = checked(s)
   state.entries = state.entries.filter(e => e.until === undefined || Date.parse(e.until) > now)
-  writeSandboxFileAtomic(dir, EGRESS_FILE, JSON.stringify(state, null, 2), 0o600)
+  writeSandboxFileAtomic(dir, EGRESS_FILE, JSON.stringify(state, null, 2), WEB_READS)
   forgetState(name)
+}
+
+/** The gateway's Envoy file by these rules */
+export function envoyText(p: Policy): string {
+  const n = egressNet()
+  if (n.warnings.length) throw new Error(n.warnings[0])
+  // In monitor mode what decide may still refuse by its address waits for the decision (carefulRanges, beside decide)
+  return envoyConfig({ mode: p.mode, privateOpen: p.privateOpen, careful: carefulRanges(p) }, n.purgatorium)
 }
 
 /** Beside envoy.yaml while its gateway may not have it yet: written before the file, gone once the gateway is told */
@@ -31,11 +40,7 @@ export const ENVOY_PENDING = 'envoy.yaml.pending'
 export async function applyMode(name: string, ranges: ServerRanges = rangesStore.get()): Promise<void> {
   const dir = sandboxDir(name)
   if (!dir) throw new Error(`Sandbox not found: ${name}`)
-  const n = egressNet()
-  if (n.warnings.length) throw new Error(n.warnings[0])
-  const p = policyBy(name, ranges)
-  // In monitor mode what decide may still refuse by its address waits for the decision (carefulRanges, beside decide)
-  const text = envoyConfig({ mode: p.mode, privateOpen: p.privateOpen, careful: carefulRanges(p) }, n.purgatorium)
+  const text = envoyText(policyBy(name, ranges))
   const pending = path.join(dir, ENVOY_PENDING)
   if (readSandboxFileIfAny(dir, ENVOY_FILE) !== text) {
     // First the mark: a Purgatorium stopped between the two still knows the gateway has not got it

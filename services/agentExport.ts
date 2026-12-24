@@ -1,29 +1,28 @@
-import { readSandboxFile } from './sandboxFs'
 import { publicPullOn } from './registryAccess'
 import { hostDomain } from './domains'
 import { rawNameOf } from './naming'
 import { dockerHostName } from './dockerAccess'
-import { sandboxParent } from './sandboxPaths'
 import { userUrl } from './userHost'
+
+/** As inner.keys gives them */
+export interface DockerKeys { ca_cert: string; client_cert: string; client_key: string }
 
 /**
  * The files of an export, in a .p9m folder for the project's folder: p9m.env, the sandbox's Docker client
  * certificates, a README with the commands, and a .gitignore of * so that git leaves the folder out on its own.
- * The certificates are read first: the returned function only fills in the token, so a token is made
- * only for an export that can be built. `docker: false`: no Docker access (p9m.env and README only).
+ * keys: its Docker keys (inner.keys), all three or it throws: the returned function only fills in the token, so a token
+ * is made only for an export that can be built. null: none in it. docker: whether p9m.env says where its Docker is
  */
 export function prepareExport(
   sandbox: string,
-  opts: { usersDir?: string; readCert?: (file: string) => string; docker?: boolean } = {},
+  { keys, docker: withDocker }: { keys: DockerKeys | null; docker: boolean },
 ): (token: string, portainer?: { url: string; token: string } | { skipped: string }) => Array<{ path: string; data: string; mode?: number }> {
-  const withDocker = opts.docker !== false
   const raw = rawNameOf(sandbox) ?? sandbox
   const url = userUrl()
   const docker = dockerHostName(sandbox)
   const registry = `registry.${hostDomain()}`
   const dir = '.p9m'
-  const read = opts.readCert ?? ((f: string) => readSandboxFile(`${opts.usersDir ?? sandboxParent(sandbox)}/${sandbox}`, `certs/client/${f}`, 64 * 1024))
-  const certs = withDocker ? { ca: read('ca.pem'), cert: read('cert.pem'), key: read('key.pem') } : null
+  if (keys && !(keys.ca_cert && keys.client_cert && keys.client_key)) throw new Error('a file of them is missing')
   return (token, portainer) => {
   const pt = portainer && 'token' in portainer ? portainer : null
   const env = [
@@ -99,10 +98,10 @@ Access tokens → revoke the token of this export.${pt ? ' In Portainer: My acco
   return [
     { path: `${dir}/.gitignore`, data: '*\n' },
     { path: `${dir}/p9m.env`, data: env, mode: 0o600 },
-    ...(certs ? [
-      { path: `${dir}/docker/ca.pem`, data: certs.ca },
-      { path: `${dir}/docker/cert.pem`, data: certs.cert },
-      { path: `${dir}/docker/key.pem`, data: certs.key, mode: 0o600 },
+    ...(keys ? [
+      { path: `${dir}/docker/ca.pem`, data: keys.ca_cert },
+      { path: `${dir}/docker/cert.pem`, data: keys.client_cert },
+      { path: `${dir}/docker/key.pem`, data: keys.client_key, mode: 0o600 },
     ] : []),
     { path: `${dir}/README.md`, data: readme },
   ]

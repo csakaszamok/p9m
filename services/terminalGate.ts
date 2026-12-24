@@ -1,7 +1,8 @@
 import { pageSession } from './ui/layout'
-import { getOwnedSandbox } from './access'
-import { CONTAINER_NAME } from './sandboxContainers'
-import { terminalResume, type TerminalResume } from './terminalResume'
+import { getOwnedMeta } from './access'
+import { signedOut, throwSignIn } from './login/asCaller'
+import type { Principal } from './principal'
+import { CONTAINER_NAME, terminalResume, type TerminalResume } from './terminalResume'
 
 export const MAX_TERMINALS_PER_USER = 5
 const open = new Map<string, number>()
@@ -11,11 +12,12 @@ export function terminalClosed(sub: string): void {
   if (n > 0) open.set(sub, n); else open.delete(sub)
 }
 
-export type GateResult = { ok: true; name: string; container?: string; resume?: TerminalResume; sub: string; release: () => void } | { ok: false; status: 401 | 403 | 404 | 429; reason: string }
+export type GateResult = { ok: true; name: string; container?: string; resume?: TerminalResume; sub: string; by: Principal; release: () => void } | { ok: false; status: 401 | 403 | 404 | 429 | 503; reason: string }
 
 /** Whether this websocket upgrade may open a shell: a browser session (no tokens), same origin, own sandbox.
  * `?container=` opens it in that container of the sandbox's own Docker instead; with `&resume=&dir=` it continues a
- * teleported conversation there (terminalResume.ts). Users and the admin alike: each only their own sandboxes. */
+ * teleported conversation there (terminalResume.ts). Users and the admin alike: each only their own sandboxes.
+ * Throws LoginDownError when nobody can say whose session it is. */
 export async function checkTerminalUpgrade(url: string, headers: Record<string, string | string[] | undefined>): Promise<GateResult> {
   const m = /^\/sandboxes\/([^/]+)\/terminal$/.exec(url.split('?')[0])
   if (!m) return { ok: false, status: 404, reason: 'Not found' }
@@ -40,11 +42,16 @@ export async function checkTerminalUpgrade(url: string, headers: Record<string, 
   const session = pageSession(new Request(`http://localhost${url}`, { headers: { cookie } }))
   if (!session) return { ok: false, status: 401, reason: 'Sign in first' }
   const p = { sub: session.sub, role: session.role, via: 'session' as const }
-  try { await getOwnedSandbox(p, name) } catch { return { ok: false, status: 404, reason: `Sandbox not found: ${name}` } }
+  try { await getOwnedMeta(p, name) } catch (err) {
+    // Signed out since the page was opened
+    if (signedOut(err)) return { ok: false, status: 401, reason: 'Sign in first' }
+    throwSignIn(err)
+    return { ok: false, status: 404, reason: `Sandbox not found: ${name}` }
+  }
   // Check and take the slot in one step (no await between): parallel upgrades cannot all slip under the limit
   if ((open.get(p.sub) ?? 0) >= MAX_TERMINALS_PER_USER) return { ok: false, status: 429, reason: `At most ${MAX_TERMINALS_PER_USER} terminals at once` }
   terminalOpened(p.sub)
   let released = false
   const sub = p.sub
-  return { ok: true, name, ...(container ? { container } : {}), ...(resume ? { resume } : {}), sub, release: () => { if (!released) { released = true; terminalClosed(sub) } } }
+  return { ok: true, name, ...(container ? { container } : {}), ...(resume ? { resume } : {}), sub, by: p, release: () => { if (!released) { released = true; terminalClosed(sub) } } }
 }

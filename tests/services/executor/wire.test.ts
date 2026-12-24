@@ -1,17 +1,24 @@
-import { describe, it, expect } from 'vitest'
+import { execFile } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { promisify } from 'node:util'
+import { describe, it, expect, vi } from 'vitest'
 import { RefusedError } from '../../../services/backup/access'
 import { BusyError, TooLateError } from '../../../services/backup/errors'
 import { QuietTimeoutError } from '../../../services/backup/quiet'
 import { ResticError } from '../../../services/backup/restic'
 import { EgressError } from '../../../services/egress/rules'
 import { ExecutorError } from '../../../services/executor/errors'
+import { InnerError } from '../../../services/inner/carry'
 import type { OpName } from '../../../services/executor/ops'
 import { CleaningUpError } from '../../../services/executor/removals'
 import type { Caller } from '../../../services/executor/types'
-import { decodeCaller, encodeCaller, ERROR_CLASSES, fromWireError, OP_SCHEMAS, toWireError, type WireError } from '../../../services/executor/wire'
+import { decodeSystem, encodeCaller, ERROR_CLASSES, fromWireError, keepsBack, OP_SCHEMAS, principalCheck, toWireError, type WireError } from '../../../services/executor/wire'
 import { HeldError } from '../../../services/hold'
 import { MountError } from '../../../services/hostMounts'
 import { LockedError } from '../../../services/lock'
+import { NO_DOCKER } from '../../../services/noDocker'
 
 /** What the server sends, as the client reads it back */
 const across = (err: unknown) => fromWireError(JSON.parse(JSON.stringify(toWireError(err))) as WireError)
@@ -29,6 +36,7 @@ describe('errors across the wire', () => {
     ['CleaningUpError', new CleaningUpError('p9m-a')],
     ['QuietTimeoutError', new QuietTimeoutError('p9m-a')],
     ['ResticError', new ResticError('locked', 'repository is locked')],
+    ['InnerError', new InnerError('timeout', 'p9m-a')],
   ]
 
   it('every registered error class survives the wire', () => {
@@ -48,10 +56,12 @@ describe('errors across the wire', () => {
     const status = (e: unknown) => toWireError(e).status
     expect(status(cases[0][1])).toBe(409)
     expect(status(cases[1][1])).toBe(409)
+    expect([status(new InnerError('no web', 'p9m-a')), status(new InnerError('refused', 'p9m-a')), status(new InnerError('full', 'p9m-a'))]).toEqual([503, 502, 502])
     expect(status(new BusyError('x'))).toBe(409)
     expect(status(new CleaningUpError('p9m-a'))).toBe(409)
     expect(status(new ExecutorError(403, 'x'))).toBe(403)
     expect(status(new Error('Sandbox not found: p9m-x'))).toBe(404)
+    expect(status(new Error(NO_DOCKER))).toBe(409)
     expect(status(new Error('boom'))).toBe(500)
   })
 
@@ -75,27 +85,76 @@ describe('errors across the wire', () => {
   })
 })
 
-describe('the caller header', () => {
-  it('a creator token with 1000 names round-trips', () => {
-    const c: Caller = { sub: 'a@x.test', role: 'user', via: 'token', tokenId: 'tok_1', creator: Array.from({ length: 1000 }, (_, i) => `p9m-${'a'.repeat(60)}-${i}`) }
-    expect(decodeCaller(encodeCaller(c))).toEqual(c)
+describe('an error of none of our classes tells the web no path of the host, no command line and no stack', () => {
+  const text = (err: unknown) => JSON.stringify(toWireError(err))
+  it('a real command that fails: what it said, not how it was called, nor the rest of what it wrote', async () => {
+    const err = await promisify(execFile)(process.execPath, ['-e', 'console.log("OUT"); console.error("no space left on device"); process.exit(3)', '--', '--password=s3cret']).catch((e: unknown) => e)
+    expect((err as { cmd: string }).cmd).toContain('s3cret')
+    expect(toWireError(err)).toEqual({ name: 'Error', message: 'no space left on device', status: 500 })
+    expect(keepsBack(err)).toBe(true)
   })
-
-  it('the system and an admin round-trip', () => {
-    const sys: Caller = { sub: 'system', role: 'system', via: 'system', task: 'wake' }
-    expect(decodeCaller(encodeCaller(sys))).toEqual(sys)
-    const admin: Caller = { sub: 'admin', role: 'admin', via: 'admin-token' }
-    expect(decodeCaller(encodeCaller(admin))).toEqual(admin)
+  it('one that said nothing, and one of several lines without its cmd', () => {
+    expect(toWireError(Object.assign(new Error('Command failed: docker run -e A=s3cret'), { cmd: 'docker run -e A=s3cret', stderr: '' })).message).toBe("a command failed without a word: see p9m-executor's log")
+    expect(toWireError(new Error('Command failed: docker compose -f /srv/x up\nno such image')).message).toBe('no such image')
   })
+  it('a real file that is not there: its name and its code, not its folder', () => {
+    const file = path.join(os.tmpdir(), 'p9m-none', 'egress.json')
+    let err: unknown
+    try { fs.readFileSync(file) } catch (e) { err = e }
+    expect(toWireError(err)).toEqual({ name: 'Error', message: "ENOENT: no such file or directory, open 'egress.json'", status: 500, code: 'ENOENT' })
+  })
+  it("Docker's own words stay, without the host's folders; its status too", () => {
+    vi.stubEnv('HOST_SANDBOXES_DIR', '/data/boxes/')
+    const said = 'mount /data/boxes/ann/p9m-a:/var/lib/docker/volumes/p9m-a_docker_data/_data/x: no such file, see /home/ann/p9m/opt/sandboxes/ann'
+    const err = Object.assign(new Error(`(HTTP code 500) server error - ${said} `), { statusCode: 500, reason: 'server error', json: { message: said } })
+    expect(toWireError(err)).toEqual({ name: 'Error', statusCode: 500, status: 500, message: '(HTTP code 500) server error - mount opt/sandboxes/ann/p9m-a:volume p9m-a_docker_data/x: no such file, see opt/sandboxes/ann ' })
+    vi.unstubAllEnvs()
+  })
+  it('a message of a megabyte takes no time', () => {
+    const start = performance.now()
+    toWireError(new Error('/'.repeat(1_000_000)))
+    toWireError(new Error('/volumes/x'.repeat(100_000)))
+    expect(performance.now() - start).toBeLessThan(2000)
+  })
+  it('no stack, no cause, and the words kept for the log stay behind', () => {
+    const err = Object.assign(new Error('other sandboxes', { cause: new Error('/srv/inner') }), { log: 'p9m-of-somebody-else' })
+    expect(text(err)).toBe('{"name":"Error","message":"other sandboxes","status":500}')
+  })
+  it('a message of ours is as it was, a path in a sandbox too', () => {
+    for (const m of ['No such folder: /root/project', 'Only /root/a and /opt/sandboxes-x can be used', 'over your limit']) {
+      expect([toWireError(new Error(m)).message, keepsBack(new Error(m))]).toEqual([m, false])
+    }
+  })
+})
 
-  it('refuses what is not a caller, naming the rule only', () => {
-    expect(decodeCaller('{"sub":"a","role":"root"}')).toEqual({ rule: 'principal.role' })
-    expect(decodeCaller(undefined)).toEqual({ rule: 'principal: missing' })
-    expect(decodeCaller('not json')).toEqual({ rule: 'principal: not JSON' })
-    expect(decodeCaller('{"sub":"system","role":"system","via":"system","task":"root"}')).toEqual({ rule: 'principal.task: not one of what it may be' })
-    expect(decodeCaller('{"sub":"a","role":"user","via":"token","extra":1}')).toEqual({ rule: 'principal: an unknown key' })
-    expect(decodeCaller('{"sub":"a","role":"user","via":"token","sandbox":"../x"}')).toEqual({ rule: 'principal.sandbox: not of its form' })
-    expect(decodeCaller('{"sub":"a\\n","role":"user","via":"session"}')).toEqual({ rule: 'principal.sub: not of its form' })
+describe("a system task's header", () => {
+  const sys: Caller = { sub: 'system', role: 'system', via: 'system', task: 'wake' }
+  it('round-trips', () => {
+    expect(decodeSystem(encodeCaller(sys))).toEqual(sys)
+  })
+  it('names nobody else: whoever has another role needs a proof', () => {
+    for (const c of [{ sub: 'admin', role: 'admin', via: 'admin-token' }, { sub: 'a@x.test', role: 'user', via: 'session' }, { ...sys, role: 'System' }, { ...sys, role: undefined }, null, [], 'system']) expect(decodeSystem(JSON.stringify(c))).toBeNull()
+  })
+  it('refuses what only looks like one, naming the rule only', () => {
+    expect(decodeSystem('not json')).toEqual({ rule: 'principal: not JSON' })
+    expect(decodeSystem(JSON.stringify({ ...sys, task: 'root' }))).toEqual({ rule: 'principal.task: not one of what it may be' })
+    expect(decodeSystem(JSON.stringify({ ...sys, sub: 'admin' }))).toEqual({ rule: 'principal.sub: not one of what it may be' })
+    expect(decodeSystem(JSON.stringify({ ...sys, creator: [] }))).toEqual({ rule: 'principal: an unknown key' })
+  })
+})
+
+describe('what a proof must say', () => {
+  const check = (v: unknown) => { const r = principalCheck(v, 'principal'); return r.ok || r.rule }
+  it('a creator token with 1000 names, and the admin', () => {
+    expect(check({ sub: 'a@x.test', role: 'user', via: 'token', tokenId: 'tok_1', creator: Array.from({ length: 1000 }, (_, i) => `p9m-${'a'.repeat(60)}-${i}`) })).toBe(true)
+    expect(check({ sub: 'admin', role: 'admin', via: 'admin-token' })).toBe(true)
+  })
+  it('refuses what is no user or admin, naming the rule only', () => {
+    expect(check({ sub: 'a', role: 'root', via: 'token' })).toBe('principal.role: not one of what it may be')
+    expect(check({ sub: 'system', role: 'system', via: 'system', task: 'wake' })).toBe('principal: an unknown key')
+    expect(check({ sub: 'a', role: 'user', via: 'token', extra: 1 })).toBe('principal: an unknown key')
+    expect(check({ sub: 'a', role: 'user', via: 'token', sandbox: '../x' })).toBe('principal.sandbox: not of its form')
+    expect(check({ sub: 'a\n', role: 'user', via: 'session' })).toBe('principal.sub: not of its form')
   })
 })
 
@@ -132,18 +191,28 @@ describe('what each operation takes', () => {
     expect(check('backup.restore', { of: { sandbox: 'p9m-a' }, entryId: 'a'.repeat(64), way: { how: 'other' } })).toEqual({ ok: false, rule: 'args.way.how: not one of what it may be' })
   })
 
+  it('who it is, or whose keys, is not said in the arguments', () => {
+    expect(check('sandbox.lock', { name: 'p9m-a', by: 'a@x.test', role: 'admin' }).ok).toBe(false)
+    expect(check('copyConsent.set', { name: 'p9m-a', grant: { by: 'a@x.test' } }).ok).toBe(false)
+    expect(check('sandbox.setAuthorizedKeys', { name: 'p9m-a', ownerKeys: ['ssh-ed25519 AAAA a'] }).ok).toBe(false)
+    for (const more of [{ by: 'a@x.test' }, { via: 'own' }, { mustConsent: false }, { record: { at: '1', by: 'admin', via: 'own' } }]) expect(check('copyConsent.take', { name: 'p9m-a', ...more }), JSON.stringify(more)).toEqual({ ok: false, rule: 'args: an unknown key' })
+    // A copy without the owner's permission says why
+    for (const reason of ['', '  ', 'a\nb', true]) expect(check('copyConsent.take', { name: 'p9m-a', reason }).ok, JSON.stringify(reason)).toBe(false)
+  })
+
   it('takes what the web sends today', () => {
     const good: Partial<Record<OpName, unknown>> = {
       'host.info': { want: ['resources', 'runtimes'] },
-      'sandbox.create': { rawName: 'a', innerStack: false, owner: 'a@x.test', ownerKeys: ['ssh-ed25519 AAAA a'], limits: { cpus: 1.5, memory: 2 ** 30 }, restoreJob: crypto.randomUUID() },
+      'sandbox.create': { rawName: 'a', innerStack: false, owner: 'a@x.test', ownerKeys: '{"owner":"a@x.test","lines":[]}.sig', limits: { cpus: 1.5, memory: 2 ** 30 }, restoreJob: crypto.randomUUID() },
       'sandbox.setLimits': { name: 'p9m-a', limits: { cpus: 2 } },
       'sandbox.setMounts': { name: 'p9m-a', mounts: [{ host: '/srv/data', target: '/data', readonly: true }] },
       'sandbox.setPorts': { name: 'p9m-a', ports: [{ port: 8080, name: 'web', type: 'http', access: 'public' }], reload: true },
       'claudeCode.keys': { name: 'p9m-a', move: { from: 'a', to: 'b' }, liveTokens: ['b'] },
       // A pasted key with a second line: its handler says what is wrong with it
-      'sandbox.addExtraKey': { name: 'p9m-a', key: 'ssh-ed25519 AAAA a\nssh-ed25519 AAAA b', ownerKeys: [] },
-      'copyConsent.set': { name: 'p9m-a', grant: null },
-      'backup.setSchedule': { name: 'p9m-a', schedule: { cron: '0 3 * * *', timeZone: 'Europe/Budapest' }, page: true },
+      'sandbox.addExtraKey': { name: 'p9m-a', key: 'ssh-ed25519 AAAA a\nssh-ed25519 AAAA b', ownerKeys: '{}.sig' },
+      'copyConsent.set': { name: 'p9m-a', grant: false },
+      'copyConsent.take': { name: 'p9m-a', reason: 'left the company', what: 'an export' },
+      'backup.setSchedule': { name: 'p9m-a', schedule: { cron: '0 3 * * *', timeZone: 'Europe/Budapest' }, own: true },
       'events.drain': { after: null, max: 100 },
       'audit.event': { event: { action: 'sandbox.start', outcome: 'ok', channel: 'api', actor: { sub: 'a@x.test', role: 'user', via: 'session' }, target: { kind: 'sandbox', name: 'p9m-a' }, detail: { ms: 3 } } },
     }
@@ -183,7 +252,7 @@ describe('review #2234: the caller header', () => {
       const h = encodeCaller(c)
       expect(h, sub).toMatch(/^[\x20-\x7e]*$/)
       expect(() => validateHeaderValue('x-p9m-principal', h)).not.toThrow()
-      expect(decodeCaller(h)).toEqual(c)
+      expect(JSON.parse(h)).toEqual(c)
     }
   })
 })

@@ -1,6 +1,7 @@
 import { requirePrincipal } from '../../../../services/principal'
+import { throwSignIn } from '../../../../services/login/asCaller'
 import { getOwnedSandbox } from '../../../../services/access'
-import { mountsOf, hostMountRoots } from '../../../../services/hostMounts'
+import { mountsOf, parseHostMountRoots } from '../../../../services/hostMounts'
 import { audited } from '../../../../services/audit/audited'
 
 export const openapi = {
@@ -23,9 +24,11 @@ export default audited('GET sandboxes/[name]/mounts', async (req: Request): Prom
   try {
     await getOwnedSandbox(p, name)
   } catch (err) {
+    throwSignIn(err)
     const msg = err instanceof Error ? err.message : 'error'
     return Response.json({ error: msg }, { status: msg.includes('not found') ? 404 : 500 })
   }
-  const roots = hostMountRoots()
-  return Response.json({ name, enabled: roots.length > 0, ...(p.role === 'admin' ? { roots } : {}), mounts: mountsOf(name) })
+  // / is not taken, but the feature is not off either: adding one says what to name
+  const { roots, whole } = parseHostMountRoots(process.env.HOST_MOUNT_ROOTS)
+  return Response.json({ name, enabled: roots.length > 0 || whole, ...(p.role === 'admin' ? { roots } : {}), mounts: mountsOf(name) })
 })

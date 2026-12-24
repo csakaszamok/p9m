@@ -15,6 +15,7 @@ const scheduler = vi.hoisted(() => {
     asked,
     backUpNow: vi.fn((name: string) => { if (asked.has(name)) return 'already'; asked.set(name, 'backup'); return 'queued' }),
     queueRestore: vi.fn((name: string) => { if (asked.has(name)) return 'already'; asked.set(name, 'restore'); return 'queued' }),
+    backupsLeftOff: () => false,
     askedOf: vi.fn((name: string) => asked.get(name) ?? null),
   }
 })
@@ -86,23 +87,27 @@ describe('who asks is the caller', () => {
   it('Purgatorium itself asks for nothing; the Backups page is for a browser session', async () => {
     await expect(ex.call(system, 'backup.run', { name: 'p9m-shop' })).rejects.toMatchObject({ code: 'NOT_ALLOWED' })
     await expect(ex.call(annToken, 'backup.page', {})).rejects.toMatchObject({ code: 'NOT_ALLOWED' })
-    await expect(ex.call(annToken, 'backup.run', { name: 'p9m-shop', page: true })).rejects.toMatchObject({ code: 'NOT_ALLOWED' })
+    await expect(ex.call(annToken, 'backup.run', { name: 'p9m-shop', own: true })).rejects.toMatchObject({ code: 'NOT_ALLOWED' })
   })
   it('on the page the admin has only its own; through the API it turns off anyone\'s', async () => {
-    await expect(ex.call(admin, 'backup.setSchedule', { name: 'p9m-shop', schedule: null, page: true })).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    await expect(ex.call(admin, 'backup.setSchedule', { name: 'p9m-shop', schedule: null, own: true })).rejects.toMatchObject({ code: 'NOT_FOUND' })
     expect(await ex.call(admin, 'backup.setSchedule', { name: 'p9m-shop', schedule: null })).toEqual({ cron: '0 3 * * *', timeZone: 'UTC' })
     expect((await ex.call(admin, 'backup.page', {})).sandboxes.map(s => s.name)).toEqual(['p9m-boss'])
   })
   it('the owner on the page: on, back up now, restore; each answers what was done', async () => {
-    expect(await ex.call(annSession, 'backup.setSchedule', { name: 'p9m-shop', schedule: { cron: '30  4 * * 1', timeZone: 'Europe/Budapest' }, page: true }))
+    expect(await ex.call(annSession, 'backup.setSchedule', { name: 'p9m-shop', schedule: { cron: '30  4 * * 1', timeZone: 'Europe/Budapest' }, own: true }))
       .toEqual({ cron: '30 4 * * 1', timeZone: 'Europe/Budapest' })
-    await ex.call(annSession, 'backup.run', { name: 'p9m-shop', page: true })
+    await ex.call(annSession, 'backup.run', { name: 'p9m-shop', own: true })
     expect(scheduler.asked.get('p9m-shop')).toBe('backup')
-    await expect(ex.call(annSession, 'backup.restore', { of: { sandbox: 'p9m-shop' }, entryId: entry(8).id, way: { how: 'restore_in_place', typed: 'shop' }, page: true }))
+    await expect(ex.call(annSession, 'backup.restore', { of: { sandbox: 'p9m-shop' }, entryId: entry(8).id, way: { how: 'restore_in_place', typed: 'shop' }, own: true }))
       .rejects.toMatchObject({ code: 'BUSY' })
   })
   it('the overview is the admin\'s only', async () => {
     await expect(ex.call(annSession, 'backup.overview', {})).rejects.toMatchObject({ code: 'NOT_ALLOWED' })
+    // Nor for an admin's token of one sandbox, or of what it made
+    for (const limited of [{ sandbox: 'p9m-a' }, { creator: ['p9m-a'] }]) {
+      await expect(ex.call({ sub: 'boss@x.test', role: 'admin', via: 'token', tokenId: 't9', ...limited }, 'backup.overview', {})).rejects.toMatchObject({ code: 'NOT_ALLOWED' })
+    }
     expect(await ex.call(admin, 'backup.overview', {})).toMatchObject({ deleted: [], problem: null })
   })
 })
@@ -112,9 +117,13 @@ describe('where the storage is stays the admin\'s', () => {
   beforeEach(() => updateBackupState('p9m-shop', s => ({ ...s, last: { at: '2026-12-09T03:00:00.000Z', result: 'failed', message: failed } })))
   it('the brief: the admin reads restic as it is, the owner without the address', async () => {
     expect((await ex.call(admin, 'backup.brief', { name: 'p9m-shop' })).problem).toContain('store.example.net')
-    const own = (await ex.call(annSession, 'backup.brief', { name: 'p9m-shop' })).problem!
-    expect(own).toContain('connection refused')
-    expect(own).not.toMatch(/store\.example|10\.1\.2\.3|s3cret/)
+    // An admin's token that reaches it (their desktop app opened it) reads it as its owner does
+    const limited = { sub: 'boss@x.test', role: 'admin' as const, via: 'token' as const, tokenId: 't9', creator: ['p9m-shop'] }
+    for (const who of [annSession, limited]) {
+      const own = (await ex.call(who, 'backup.brief', { name: 'p9m-shop' })).problem!
+      expect(own).toContain('connection refused')
+      expect(own).not.toMatch(/store\.example|10\.1\.2\.3|s3cret/)
+    }
   })
   it('the page: without it for everyone, also in a failed restore and a deleted one\'s', async () => {
     holdSandbox('p9m-shop', 'restore', false)

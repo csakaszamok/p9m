@@ -12,16 +12,15 @@ vi.mock('../../../services/tokens', () => ({
   createToken: vi.fn(() => ({ token: 'p9m_newtokenvalue', info: { id: 'x' } })),
 }))
 vi.mock('../../../services/dockerAccess', () => ({ dockerAccessState: vi.fn((n: string) => (n === 'p9m-old' ? 'needs-certs' : 'ready')), dockerHostName: vi.fn(() => 'shop-docker.lvh.me') }))
-vi.mock('../../../services/agentExport', async orig => {
-  const real = await orig<typeof import('../../../services/agentExport')>()
-  // the client certificates come from the sandbox dir: stand-ins here
-  return { prepareExport: (s: string, o: { docker?: boolean } = {}) => { if (s === 'p9m-nocerts') throw new Error('ENOENT: key.pem'); return real.prepareExport(s, { ...o, readCert: (f: string) => `PEM ${f}` }) } }
-})
 vi.mock('../../../services/portainerToken', () => ({
   portainerAccess: vi.fn(async (s: { name: string }) => s.name === 'p9m-shop' ? { url: 'https://shop-portainer.lvh.me', token: 'ptr_agent' } : { skipped: 'Portainer is private to the sandbox' }),
 }))
 const { portainerAccess } = await import('../../../services/portainerToken')
 const { createToken } = await import('../../../services/tokens')
+const { setExecutorForTests } = await import('../../../services/executor')
+/** What the executor gives out, and for whom */
+const call = vi.fn(async (_c: unknown, _op: string, { name }: { name: string }) => ({ ca_cert: 'PEM ca.pem', client_cert: 'PEM cert.pem', client_key: name === 'p9m-nocerts' ? '' : 'PEM key.pem' }))
+setExecutorForTests({ call } as never)
 const { default: post } = await import('../../../routes/sandboxes/[name]/export/POST')
 const req = (n: string, t: string) => new Request(`http://localhost/sandboxes/${n}/export`, { method: 'POST', headers: { Authorization: `Bearer ${t}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'laptop agent', expires_in: '30d' }) })
 
@@ -31,7 +30,7 @@ describe('POST /sandboxes/:name/export', () => {
     expect(res.status).toBe(200)
     expect(res.headers.get('content-type')).toBe('application/zip')
     expect(res.headers.get('content-disposition')).toBe('attachment; filename="p9m-shop.zip"')
-    expect(createToken).toHaveBeenCalledWith('u@example.com', 'laptop agent', '30d', expect.any(Date), 'p9m-shop')
+    expect(createToken).toHaveBeenCalledWith('u@example.com', 'laptop agent', '30d', expect.any(Date), 'p9m-shop', expect.anything())
     const text = Buffer.from(await res.arrayBuffer()).toString('latin1')
     // A .p9m folder for the project's folder, kept out of git by its own .gitignore
     for (const f of ['.p9m/.gitignore', '.p9m/p9m.env', '.p9m/docker/ca.pem', '.p9m/docker/cert.pem', '.p9m/docker/key.pem', '.p9m/README.md']) expect(text).toContain(f)
@@ -43,6 +42,7 @@ describe('POST /sandboxes/:name/export', () => {
     expect(text).toContain('ca=$PWD/.p9m/docker/ca.pem')
     expect(text).toContain('Add `.p9m` to your `.dockerignore`')
     expect(text).toContain('PEM key.pem')
+    expect(call.mock.calls).toEqual([[expect.objectContaining({ sub: 'u@example.com' }), 'inner.keys', { name: 'p9m-shop' }]])
   })
   it('not with a token limited to the sandbox (403); 409 before Docker access is enabled', async () => {
     expect((await post(req('p9m-shop', 'p9m_scoped'))).status).toBe(403)
@@ -109,9 +109,15 @@ describe('POST /sandboxes/:name/export, Portainer token', () => {
 describe('the .p9m folder', () => {
   it('ignores itself in git: its .gitignore is a single *', async () => {
     const { prepareExport } = await import('../../../services/agentExport')
-    const files = prepareExport('p9m-shop')('p9m_tok')
+    const files = prepareExport('p9m-shop', { docker: true, keys: { ca_cert: 'a', client_cert: 'b', client_key: 'c' } })('p9m_tok')
     expect(files.find(f => f.path === '.p9m/.gitignore')?.data).toBe('*\n')
     expect(files.every(f => f.path.startsWith('.p9m/'))).toBe(true)
+  })
+  it('as text there is no key in it, and none is asked for; the Docker address is', async () => {
+    call.mockClear()
+    const res = await post(new Request('http://localhost/sandboxes/p9m-shop/export', { method: 'POST', headers: { Authorization: 'Bearer p9m_u', 'Content-Type': 'application/json' }, body: '{"format":"env"}' }))
+    expect(await res.text()).toContain('P9M_DOCKER_HOST=tcp://shop-docker.lvh.me:443')
+    expect(call).not.toHaveBeenCalled()
   })
 })
 

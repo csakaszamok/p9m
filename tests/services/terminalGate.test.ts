@@ -5,7 +5,9 @@ vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
 const owners: Record<string, string> = { 'p9m-a1': 'alice@example.com', 'p9m-b1': 'bob@example.com' }
 vi.mock('../../services/sandbox', () => ({
   sandboxService: {
-    getSandbox: vi.fn(async (_caller: unknown, name: string) => {
+    // With its app links, which a Docker that does not answer keeps for a minute
+    getSandbox: vi.fn(() => new Promise(() => {})),
+    sandboxMeta: vi.fn(async (_caller: unknown, name: string) => {
       if (!owners[name]) throw new Error(`Sandbox not found: ${name}`)
       return { name, owner: owners[name] }
     }),
@@ -27,7 +29,7 @@ describe('checkTerminalUpgrade', () => {
     expect(r).toMatchObject({ ok: true, name: 'p9m-a1', sub: 'admin' })
     if (r.ok) r.release()
     const own = await checkTerminalUpgrade('/sandboxes/p9m-a1/terminal?container=claude', h({ cookie: cookie('alice@example.com') }))
-    expect(own).toMatchObject({ ok: true, name: 'p9m-a1', container: 'claude', sub: 'alice@example.com' })
+    expect(own).toMatchObject({ ok: true, name: 'p9m-a1', container: 'claude', sub: 'alice@example.com', by: { sub: 'alice@example.com', role: 'user', via: 'session' } })
     if (own.ok) own.release()
     expect(await checkTerminalUpgrade('/sandboxes/p9m-b1/terminal', h({ cookie: cookie('alice@example.com') }))).toMatchObject({ ok: false, status: 404 })
     expect(await checkTerminalUpgrade('/sandboxes/p9m-zz/terminal', h({ cookie: admin }))).toMatchObject({ ok: false, status: 404 })

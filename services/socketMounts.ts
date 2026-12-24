@@ -1,7 +1,8 @@
 /**
  * Does Traefik, Sablier or Purgatorium itself still mount the Docker socket? With this release's docker-compose.yml
- * they reach Docker through docker-filter (services/dockerFilter/rules.ts, p9mRules.ts). A server that kept an older
- * file works as before, with the socket (root on the host) in those containers: said in the log at each start.
+ * they reach Docker through docker-filter (services/dockerFilter/rules.ts, p9mRules.ts). One edited by hand, with the
+ * new services beside an older file's mounts, works too, with the socket (root on the host) in those containers: said in
+ * the log at each start.
  */
 
 export type ProjectContainer = { service: string; mounts: string[] }

@@ -11,3 +11,7 @@ export const WEB_BASELINE: string[] = [
 /** The web-only modules the executor's code still reaches. Every operation is wired: this one may only get shorter too */
 export const EXECUTOR_BASELINE: string[] = [
 ]
+
+/** What still goes past services/login/index.ts: gone when every module asks the login service instead */
+export const LOGIN_BASELINE: string[] = [
+]

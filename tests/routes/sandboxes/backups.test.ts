@@ -20,6 +20,7 @@ const scheduler = vi.hoisted(() => {
     asked,
     backUpNow: vi.fn((name: string) => { if (asked.has(name)) return 'already'; asked.set(name, 'backup'); return 'queued' }),
     queueRestore: vi.fn((name: string, _job: () => Promise<unknown>) => { if (asked.has(name)) return 'already'; asked.set(name, 'restore'); return 'queued' }),
+    backupsLeftOff: () => false,
     askedOf: vi.fn((name: string) => asked.get(name) ?? null),
   }
 })
@@ -40,7 +41,8 @@ vi.mock('../../../services/sandbox', () => ({
 }))
 vi.mock('../../../services/summary', () => ({ summaryFor: vi.fn(async () => ({ total: 0 })) }))
 
-const { createSession, SESSION_COOKIE } = await import('../../../services/session')
+const { createSession } = await import('../../../services/session')
+const { SESSION_COOKIE } = await import('../../../services/cookies')
 const { backupState, newBackupState, STATE_FILE } = await import('../../../services/backup/state')
 const { recordDeleted } = await import('../../../services/backup/stateWrite')
 const { updateBackupState, writeBackupState } = await import('../../../services/backup/stateWrite')

@@ -4,7 +4,7 @@ version: 2
 updates:
   - package-ecosystem: npm
     directory: /
-    target-branch: release/0.24
+    target-branch: release/0.26
     schedule: { interval: weekly }
     groups:
       # One PR for the minor and patch updates; majors one by one
@@ -19,17 +19,36 @@ updates:
       - dependency-name: '@types/node'
         update-types: [version-update:semver-major]
   - package-ecosystem: github-actions
-    directory: /
-    target-branch: release/0.24
+    # / is the workflows; the actions of our own are not in it
+    directories: [/, '/.github/actions/*']
+    target-branch: release/0.26
     schedule: { interval: weekly }
     groups:
       actions:
         patterns: ['*']
   - package-ecosystem: docker
     directory: /
-    target-branch: release/0.24
+    target-branch: release/0.26
     schedule: { interval: weekly }
+  # The templates' images, each pinned by its digest (tests/templates.test.ts). Without templates/empty: its file is empty
+  - package-ecosystem: docker-compose
+    directories:
+      - /templates/claude-code
+      - /templates/claude-code-ecc
+      - /templates/claude-code-minimal
+      - /templates/portainer
+      - /templates/starter
+      - /templates/tcp-demo
+    target-branch: release/0.26
+    schedule: { interval: weekly }
+    groups:
+      templates:
+        patterns: ['*']
+    ignore:
+      # 18 keeps its data in another folder: the volume in tcp-demo moves with it, by hand
+      - dependency-name: postgres
+        update-types: [version-update:semver-major]
   - package-ecosystem: pip
     directory: /docs
-    target-branch: release/0.24
+    target-branch: release/0.26
     schedule: { interval: monthly }

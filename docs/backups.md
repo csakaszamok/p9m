@@ -75,7 +75,7 @@ One storage for the whole server, in `.env`, then `docker compose up -d`:
 | `BACKUP_KEEP_DELETED` | `30d` | How long a deleted sandbox's backups are kept |
 | `BACKUP_MAX_STOP` | `30m` | The longest a backup may keep a sandbox stopped |
 
-The storage's own credentials go in `backup/storage.env`, next to `docker-compose.yml`, as `KEY=value` lines. They are given to restic's container as its environment, and to nothing else. For SFTP, put the private key and a `known_hosts` file in `backup/ssh/` (mounted as restic's `~/.ssh`).
+The storage's own credentials go in `backup/storage.env`, next to `docker-compose.yml`, as `KEY=value` lines. They are given to restic's container as its environment, and to nothing else. A name that could choose a program to run is refused, and with it every backup and restore, until you remove it (`docker compose logs p9m-executor` names it): `PATH`, `HOME`, `ENV`, `BASH_ENV`, `LD_*`, `RESTIC_PASSWORD_COMMAND`, `RESTIC_FROM_PASSWORD_COMMAND`, `RESTIC_REPOSITORY_FILE`, `RCLONE_*`, `AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE`, `GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES`, `SSH_ASKPASS*`, `SSH_SK_HELPER`, `SSH_PKCS11_HELPER`, `OPENSSL_*`. For SFTP, put the private key and a `known_hosts` file in `backup/ssh/` (mounted as restic's `~/.ssh`).
 
 An S3 example:
 
@@ -90,6 +90,8 @@ BACKUP_PASSWORD=<a long random string>
 AWS_ACCESS_KEY_ID=<access key>
 AWS_SECRET_ACCESS_KEY=<secret key>
 ```
+
+**The host's Docker needs seccomp** (Docker's own packages have it): without it no backup, restore or copy is made, and the error says so ([Security](security.md)).
 
 **Make the bucket first**: restic waits for a bucket that does not exist, and Purgatorium gives up on the storage after five minutes. In an existing bucket Purgatorium makes the repository itself, with the first backup.
 
@@ -112,7 +114,7 @@ Not in it:
 - The sandbox's SSH host keys: a sandbox made from a backup gets new ones.
 - Host folders the admin mounted into it (Mounts): the page says *Not backed up: the server's folders mounted into it*.
 - What was only in memory.
-- **Purgatorium's own folders**: `data/` (the [audit log](audit-log.md#backups) too), `.env`, `certs/`, `backup/`, `dynamic/`, `opt/archive/` and the registry's images (the `registry_data` volume). Save them by other means, if you need more than the sandboxes after losing the server: the [restore below](#after-losing-the-server) needs only the backups and the settings.
+- **Purgatorium's own folders**: `data/` (the [audit log](audit-log.md#backups) too), `.env`, `certs/`, `backup/`, `dynamic/`, `opt/archive/` and the registry's images (the `registry_data` volume). A saved `data/` that is put back is held to [the rule for upgrades](upgrading.md) too: keep `data/executor` with it. Save them by other means, if you need more than the sandboxes after losing the server: the [restore below](#after-losing-the-server) needs only the backups and the settings. The key the registry's tokens are signed with (the volumes `p9m_registry_key` and `p9m_registry_cert`) needs no backup: without it a new one is made at the start, and `docker login`s, passwords and images go on.
 
 ### When they run
 
@@ -157,9 +159,11 @@ docker compose exec p9m-executor node /app/scripts/restore-backups.mjs restore p
 docker compose exec p9m-executor node /app/scripts/restore-backups.mjs restore --all
 ```
 
-restores the newest backup of each one named (by name, name without the prefix, or backup id), or of all of them. Each comes back under its former name and owner, without the owner's permission (it is the same sandbox in its own place), and is left stopped; the owner's sandbox quota is not applied. It refuses a name that exists here. An owner who cannot sign in to this server is refused: add them to `OIDC_ALLOWED_*` first. A name that several sandboxes had (one deleted, then the name used again) needs the backup id from `list`. The exit code is 0 when all were restored, 1 when any was not, 2 for a wrong command line.
+restores the newest backup of each one named (by name, name without the prefix, or backup id), or of all of them. Each comes back under its former name and owner, without the owner's permission (it is the same sandbox in its own place), and is left stopped; the owner's sandbox quota is not applied. It refuses a name that exists here. An owner who cannot sign in to this server is refused: add them to `OIDC_ALLOWED_*` first. A name that several sandboxes had (one deleted, then the name used again) needs the backup id from `list`. One whose owner is recorded with `$$` needs `--owner='<address>'` ([why](upgrading.md#to-0260-the-login-service)). The exit code is 0 when all were restored, 1 when any was not, 2 for a wrong command line.
 
-What comes back: the data, the backup id and schedule, the app names it was granted (one that clashes here is listed, not active), the SSH keys it was made with, the passwords its template generated, and its template's stack. What is new: its certificates, SSH host keys, generated SSH key (download it again), tokens and registry password. A project tied to it with `/p9m:init` needs `/p9m:init` again. The owner's own SSH keys come back only with the old `data/ssh-keys.json`. Host folders it had mounted are only listed: add them again under Mounts, since this server's folders may differ.
+**A backup is restored whatever version of Purgatorium made it**: [one minor version at a time](upgrading.md) is for `data/`, not for backups, since a sandbox is made new around its data. If the backup is more than one minor version older, from a newer version, or from before 0.26.0 (those do not name theirs), the script says so among its notes. If something in an old one does not work, restore it on a new install of the version the note names, then upgrade that.
+
+What comes back: the data, the backup id and schedule, the app names it was granted (one that clashes here is listed, not active), the SSH keys it was made with, the passwords its template generated, and its template's stack. What is new: its certificates, SSH host keys, generated SSH key (download it again), tokens and registry password. A project tied to it with `/p9m:init` needs `/p9m:init` again. The owner's own SSH keys come back only with the old server's `data/login/ssh-keys.json` (before 0.26.0 `data/ssh-keys.json`): put it into `data/` as `ssh-keys.json`, then [`take-lists`](upgrading.md#going-back-to-025). Host folders it had mounted are only listed: add them again under Mounts, since this server's folders may differ.
 
 **`--all` also brings back sandboxes deleted on the old server** whose backups were still kept: the repository does not know of a deletion. Delete them again. `list` shows them like the others, usually with an older newest backup.
 

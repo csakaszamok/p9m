@@ -9,7 +9,7 @@ vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
 vi.stubEnv('PUBLIC_URL', 'http://console.p9m.dev')
 vi.stubEnv('UI_HOST', 'console.p9m.dev')
 vi.stubEnv('USER_HOST', 'sbx.p9m.dev')
-vi.stubEnv('USER_PREFS_FILE', path.join(process.env.REGISTRY_AUTH_DIR ?? '.', 'user-prefs.json'))
+vi.stubEnv('USER_PREFS_FILE', path.join(path.dirname(process.env.REGISTRY_SCANS_FILE!), 'user-prefs.json'))
 // On, so its admin check is reached
 vi.stubEnv('HUB_ENABLED', 'true')
 
@@ -29,7 +29,7 @@ vi.mock('../../services/sandbox', async orig => ({
 }))
 vi.mock('../../services/tokens', async orig => {
   const real = await orig<typeof import('../../services/tokens')>()
-  return { ...real, resolveToken: (t: string) => t === 'p9m_bob' ? { id: 'tb', owner: 'bob@example.com', sandbox: null } : real.resolveToken(t) }
+  return { ...real, tokenIsLive: (id: string, ...a: []) => id === 'tb' || real.tokenIsLive(id, ...a), resolveToken: (t: string) => t === 'p9m_bob' ? { id: 'tb', owner: 'bob@example.com', sandbox: null } : real.resolveToken(t) }
 })
 // No Docker at all, on a machine that has one too: every call to it fails, the same for the token and the session
 const noDocker = vi.hoisted(() => {
@@ -127,6 +127,7 @@ const api = (name?: string) => apiRoutes(name).filter(r => handlers.get(r.key)!.
 const SESSION_ONLY = [
   // Outgoing traffic and the lock: only someone signed in, never an agent's token
   'DELETE sandboxes/[name]/egress/entries', 'PATCH sandboxes/[name]/egress', 'POST sandboxes/[name]/egress/entries', 'POST sandboxes/[name]/egress/refuse',
+  'DELETE sandboxes/[name]/egress/refuse',
   'DELETE sandboxes/[name]/lock', 'POST sandboxes/[name]/lock',
   // The browser's idle timer
   'GET me/active', 'POST me/active',

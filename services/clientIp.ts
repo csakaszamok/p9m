@@ -11,7 +11,7 @@ export function clientIp(req: Request): string | null {
 export const CLIENT_IP_HEADER = 'x-p9m-client-ip'
 
 /**
- * The client's address as server.ts worked it out (clientAddress in loginGuard.ts, from the connection): never an
+ * The client's address as server.ts worked it out (clientAddress.ts, from the connection): never an
  * X-Real-Ip or X-Forwarded-For a client sent on the published port. Null when it is not known.
  */
 export function requestAddress(req: Request): string | null {

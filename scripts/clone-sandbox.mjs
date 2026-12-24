@@ -6,11 +6,13 @@
 // A new sandbox is made for the copy and only its volumes are replaced, so its addresses, certificates, keys and paths
 // are its own, for its own name and server.
 import { spawn, execFile } from 'node:child_process'
+import { saveOutput } from './save-output.mjs'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
+import yaml from 'js-yaml'
 import { web } from './web-call.mjs'
 
 const COPIES = process.env.P9M_COPIES_DIR ?? '/app/data/executor/copies'
@@ -20,8 +22,13 @@ const RUNTIMES = process.env.P9M_RUNTIMES_DIR ?? '/app/runtimes'
 // it (and CAP_SYS_ADMIN) can carry; without them an image's deleted files can come back
 const TAR_IMAGE = 'debian:13-slim'
 const TAR_FLAGS = ['--xattrs', "--xattrs-include=*", '--numeric-owner']
-// p9m.helper=clone: docker-filter lets a helper of this kind, on this image, have SYS_ADMIN (services/dockerFilter/p9mRules.ts)
-const TAR_RUN = ['run', '--rm', '--label', 'p9m.helper=clone', '-i', '--network', 'none', '--cap-add', 'SYS_ADMIN']
+// p9m.helper=clone: docker-filter lets a helper of this kind, on this image, have SYS_ADMIN, and only with this seccomp
+// profile, which takes mount and namespaces from it (services/dockerFilter/p9mRules.ts; SYS_ADMIN_PROFILE in
+// services/helperCommands.ts, which this script cannot load)
+// No log: Docker would write the whole copy into it. No --init: it sets the terminal's process group, which that profile
+// refuses. So a tar whose copy could not be written goes on to its end, unseen; it only reads
+const TAR_RUN = ['run', '--rm', '--log-driver', 'none', '--label', 'p9m.helper=clone', '-i', '--network', 'none', '--cap-add', 'SYS_ADMIN',
+  '--security-opt', 'seccomp=/app/seccomp/sys-admin-helpers.json']
 /**
  * A project teleported into the sandbox keeps its secrets here (in docker_data): never copied, as they are never
  * archived. In the inner Docker's volumes folder, or beside a qemu sandbox's Docker image file: both, whatever the runtime
@@ -46,6 +53,8 @@ const run = promisify(execFile)
 const die = (message, code = 1) => { console.error(`clone-sandbox: ${message}`); process.exit(code) }
 // No control character from a server's answer reaches the terminal
 const printable = text => String(text).replace(/[\x00-\x1f\x7f-\x9f]/g, '?')
+
+const failed = err => die(printable(err instanceof Error ? err.message : String(err)))
 
 const api = (method, url, body) => web(method, url, body)
 
@@ -82,6 +91,25 @@ async function apiOk(method, url, body) {
 const imageIn = text => /^\s*image:\s*["']?(\S*foxglove\S*?)["']?\s*$/m.exec(text)?.[1] ?? null
 const sandbox = name => `/sandboxes/${encodeURIComponent(name)}`
 
+/** A sandbox's volumes. Not the one behind a VM's system folders (services/executor/systemBase.ts): their overlays have the same, whole */
+export const volumeList = name => ['volume', 'ls', '--format', '{{.Name}} {{.Label "p9m.system"}}', '--filter', `label=com.docker.compose.project=${name}`]
+export const volumesIn = stdout => stdout.split('\n').map(v => v.trim()).filter(v => v && !v.includes(' '))
+
+/** The overlays its file names that Docker does not have (a VM just moved to 0.26, in deep sleep): the copy would lack its system folders */
+export const missingOverlays = (name, text, volumes) => Object.entries(yaml.load(text)?.volumes ?? {})
+  .filter(([, v]) => v?.driver_opts?.type === 'overlay').map(([key]) => `${name}_${key}`).filter(v => !volumes.includes(v))
+
+/** Throws, not die: a sandbox stopped for the copy is started again */
+async function volumesToCopy(name) {
+  const volumes = volumesIn((await run('docker', volumeList(name))).stdout)
+  if (!volumes.length) throw new Error(`${name} has no volumes`)
+  const text = sourceFile(name, 'docker-compose.yml')
+  if (!text) throw new Error(`${name}: its docker-compose.yml cannot be read`)
+  const missing = missingOverlays(name, text, volumes)
+  if (missing.length) throw new Error(`${name} has no volume ${missing.join(', ')}, so its system folders would not be in the copy. Start it once, then run this again`)
+  return volumes
+}
+
 /** When the sandbox container last started ('' when it has none): it must not change while its volumes are read or written. */
 async function startedAt(name) {
   return run('docker', ['inspect', '-f', '{{.State.StartedAt}}', name]).then(r => r.stdout.trim()).catch(() => '')
@@ -97,36 +125,40 @@ export function packArgs(volume, exclude) {
   return [...TAR_RUN, '-v', `${volume}:/data:ro`, TAR_IMAGE, 'tar', ...TAR_FLAGS, '--sparse', '-czf', '-', ...exclude.map(e => `--exclude=${e}`), '-C', '/data', '.']
 }
 
-function packVolume(volume, file, exclude) {
-  return new Promise((resolve, reject) => {
-    const hash = createHash('sha256')
-    const out = fs.createWriteStream(file, { mode: 0o600 })
-    const proc = spawn('docker', packArgs(volume, exclude), { stdio: ['ignore', 'pipe', 'pipe'] })
-    let stderr = ''
-    proc.stderr.on('data', d => { stderr += d })
-    proc.stdout.on('data', d => hash.update(d))
-    proc.stdout.pipe(out)
-    proc.on('error', reject)
-    proc.on('close', code => out.close(() => code === 0 ? resolve(hash.digest('hex')) : reject(new Error(`volume ${volume}: ${stderr.trim()}`))))
-  })
+async function packVolume(volume, file, exclude) {
+  const hash = createHash('sha256')
+  const proc = spawn('docker', packArgs(volume, exclude), { stdio: ['ignore', 'pipe', 'pipe'] })
+  proc.stdout.on('data', d => hash.update(d))
+  try { await saveOutput(proc, file) } catch (err) { throw new Error(`volume ${volume}: ${err.message}`) }
+  return hash.digest('hex')
+}
+
+/** newMachineIdScript in services/helperCommands.ts, which says why; docker-filter lets this one run only as it is there */
+function newMachineId(suffix) {
+  if (/^(system|sandbox)_etc$/.test(suffix)) return '; f=/data/machine-id; [ -L $f ] || [ ! -f $f ] || [ ! -s $f ] || tr -d - < /proc/sys/kernel/random/uuid > $f'
+  if (/^(system|sandbox)_var$/.test(suffix)) return '; f=/data/lib/dbus/machine-id; [ -L $f ] || [ ! -f $f ] || { o=$(stat -c %u:%g $f); ln -sf /etc/machine-id $f; chown -h $o $f; }'
+  return ''
 }
 
 /**
  * The script that loads a copied volume: the copy is the source sandbox's, so untrusted. After the extract, character
  * and block devices are dropped except 0:0, the overlay whiteout a Docker's data needs (a real device would reach the
  * host's disks wherever the volume is opened as host root, as under Kata). A failed extract still fails the script.
+ * A VM's /etc and /var: the copy also gets a machine-id of its own.
  */
-export function unpackScript() {
+export function unpackScript(suffix) {
   return `set -e; find /data -mindepth 1 -delete; tar ${TAR_FLAGS.map(f => `'${f}'`).join(' ')} -xzf - -C /data; ` +
-    `find /data \\( -type b -o -type c \\) -exec sh -c 'for f; do [ "$(stat -c %t:%T "$f")" = 0:0 ] || rm -f "$f"; done' _ {} +`
+    `find /data \\( -type b -o -type c \\) -exec sh -c 'for f; do [ "$(stat -c %t:%T "$f")" = 0:0 ] || rm -f "$f"; done' _ {} +${newMachineId(suffix)}`
 }
 
-function unpackVolume(volume, file) {
+function unpackVolume(volume, suffix, file) {
   return new Promise((resolve, reject) => {
-    const proc = spawn('docker', [...TAR_RUN, '-v', `${volume}:/data`, TAR_IMAGE, 'sh', '-c', unpackScript()], { stdio: ['pipe', 'ignore', 'pipe'] })
+    const proc = spawn('docker', [...TAR_RUN, '-v', `${volume}:/data`, TAR_IMAGE, 'sh', '-c', unpackScript(suffix)], { stdio: ['pipe', 'ignore', 'pipe'] })
     let stderr = ''
     proc.stderr.on('data', d => { stderr += d })
-    fs.createReadStream(file).pipe(proc.stdin)
+    // Its end closes what tar reads: a file that cannot be read fails the tar. A tar that ended first says why itself
+    fs.createReadStream(file).on('error', err => { stderr += err.message; proc.stdin.destroy() }).pipe(proc.stdin)
+    proc.stdin.on('error', () => {})
     proc.on('error', reject)
     proc.on('close', code => code === 0 ? resolve() : reject(new Error(`volume ${volume}: ${stderr.trim()}`)))
   })
@@ -213,16 +245,38 @@ export function portsOfCopy(manifest) {
   return Array.isArray(manifest.ports) && manifest.ports.length ? manifest.ports : null
 }
 
+/** Why a copy cannot be made with what `docker info` says of Docker's security (SecurityOptions, as JSON), or null */
+export function seccompProblem(text) {
+  let options
+  try { options = JSON.parse(text) } catch { /* it did not say */ }
+  if (options !== null && !Array.isArray(options)) return 'Docker did not say whether it has seccomp'
+  return (options ?? []).some(o => /^name=seccomp(,|$)/.test(String(o))) ? null
+    : "This host's Docker has no seccomp: a copy would run with rights Purgatorium does not give it (docs: Security)"
+}
+
+/** Before a sandbox is stopped or made: without seccomp Docker refuses the tar's container */
+async function needSeccomp() {
+  const text = await run('docker', ['info', '--format', '{{json .SecurityOptions}}'], { timeout: 30_000, killSignal: 'SIGKILL' }).then(r => r.stdout).catch(() => '')
+  const problem = seccompProblem(text)
+  if (problem) die(problem)
+}
+
+/** Starts the source again. Never throws: what the copy did, its error too, is said after this */
+export async function startAgain(name, call = api) {
+  console.log(`Starting ${name} again...`)
+  const { status, json } = await call('POST', `${sandbox(name)}/start`).catch(err => ({ status: 599, json: { error: printable(err instanceof Error ? err.message : String(err)) } }))
+  if (status >= 300) console.error(`clone-sandbox: ${name} did not start again: ${json.error ?? status}`)
+}
+
 async function pack(name, opts) {
+  await needSeccomp()
   const info = await apiOk('GET', sandbox(name))
   const locked = lockProblem(info) // before the owner's permission is used up
   if (locked) die(locked)
   // A VM sandbox's apps are its declared ports, kept in its folder, not in its volumes
   const ports = info.app_source === 'declared' ? (await apiOk('GET', `${sandbox(name)}/ports`)).ports : null
   const egress = egressForPack(sourceFile(name, 'egress.json'))
-  const { stdout } = await run('docker', ['volume', 'ls', '-q', '--filter', `label=com.docker.compose.project=${name}`])
-  const volumes = stdout.split('\n').map(v => v.trim()).filter(Boolean)
-  if (!volumes.length) die(`${name} has no volumes`)
+  await volumesToCopy(name) // before the owner's permission is used up
 
   const claim = await api('POST', `${sandbox(name)}/copy-claim`, opts.noConsent ? { no_consent: true, reason: opts.reason } : {})
   if (claim.json.error === 'consent_required') {
@@ -239,7 +293,10 @@ async function pack(name, opts) {
   const wasRunning = info.status === 'running'
   if (wasRunning) { console.log(`Stopping ${name} for the copy...`); await apiOk('POST', `${sandbox(name)}/stop`) }
   if (!await isStopped(name)) die(`${name} is still running`)
+  let volumes = []
   try {
+    // Once more, now that it stands still: it may have been moved, or made anew, since
+    volumes = await volumesToCopy(name)
     const before = await startedAt(name)
     const files = []
     await reportFailure({ action: 'sandbox.copy.pack', target: { kind: 'sandbox', name, owner: info.owner }, detail: { copy: id } }, async () => {
@@ -264,11 +321,7 @@ async function pack(name, opts) {
       copied_at: new Date().toISOString(), via: claim.json.via, secrets_excluded: true, files, ...(ports ? { ports } : {}), ...(egress ? { egress } : {}),
     }, null, 2), { mode: 0o600 })
   } finally {
-    if (wasRunning) {
-      console.log(`Starting ${name} again...`)
-      const { status, json } = await api('POST', `${sandbox(name)}/start`)
-      if (status >= 300) console.error(`clone-sandbox: ${name} did not start again: ${json.error ?? status}`)
-    }
+    if (wasRunning) await startAgain(name)
   }
   await postAuditEvent({ action: 'sandbox.copy.pack', outcome: 'ok', target: { kind: 'sandbox', name, owner: info.owner }, detail: { copy: id, via: String(claim.json.via ?? ''), volumes: volumes.length } })
   console.log(`\nCopy made: ${id}\nOn the host: data/executor/copies/${id} (it holds the sandbox's data and passwords: keep it safe, delete it when done)`)
@@ -286,6 +339,7 @@ async function unpack(id, newName, opts) {
     console.log(`Checking ${f.file}...`)
     if (await sha256(path.join(dir, f.file)) !== f.sha256) die(`${f.file} is damaged: copy it over again`)
   }
+  await needSeccomp()
 
   // A Docker's data is not portable between the images of a runtime
   const runtimeFile = path.join(RUNTIMES, `${path.basename(manifest.runtime)}.yaml`)
@@ -311,7 +365,7 @@ async function unpack(id, newName, opts) {
   await reportFailure({ action: 'sandbox.copy.unpack', target: { kind: 'sandbox', name: target }, detail: { copy: id, source: String(manifest.source) } }, async () => {
     for (const f of manifest.files) {
       console.log(`Loading ${f.suffix}...`)
-      await unpackVolume(`${target}_${f.suffix}`, path.join(dir, f.file))
+      await unpackVolume(`${target}_${f.suffix}`, f.suffix, path.join(dir, f.file))
     }
   })
   if (!await isStopped(target) || await startedAt(target) !== before) {
@@ -331,7 +385,9 @@ async function unpack(id, newName, opts) {
   const targetDir = dirOf(target)
   if (egress && targetDir) {
     const file = path.join(targetDir, 'egress.json'), tmp = `${file}.${process.pid}.tmp`
-    fs.writeFileSync(tmp, JSON.stringify(egress, null, 2), { mode: 0o600 })
+    fs.writeFileSync(tmp, JSON.stringify(egress, null, 2), { mode: 0o640 })
+    // The web reads it, as the group it runs with (services/webUser.ts); refused on a file system without owners
+    try { fs.chownSync(tmp, fs.statSync(tmp).uid, 10001) } catch { /* the web runs as root there, or sees every file */ }
     fs.renameSync(tmp, file)
     console.log(`Its outgoing rules: ${egress.mode}, ${egress.entries.length} allowed entr${egress.entries.length === 1 ? 'y' : 'ies'} (an admin's are not copied)`)
   }
@@ -358,8 +414,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process
   const { args: [command, ...rest], opts } = parse(process.argv.slice(2))
   if (command === 'pack' && rest.length === 1) {
     if (opts.noConsent && !opts.reason.trim()) die('--no-consent needs --reason "..."')
-    await pack(rest[0], opts)
+    await pack(rest[0], opts).catch(failed)
   } else if (command === 'unpack' && rest.length === 2) {
-    await unpack(rest[0], rest[1], opts)
+    await unpack(rest[0], rest[1], opts).catch(failed)
   } else die(usage, 2)
 }

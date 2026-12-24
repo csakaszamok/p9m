@@ -5,6 +5,7 @@ import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vites
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-backup-requests-'))
 vi.stubEnv('SANDBOXES_DIR', path.join(root, 'sandboxes'))
+vi.stubEnv('EXECUTOR_DATA_DIR', path.join(root, 'executor'))
 vi.stubEnv('BACKUPS_DELETED_FILE', path.join(root, 'backups-deleted.json'))
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 
@@ -12,6 +13,7 @@ const scheduler = vi.hoisted(() => ({
   backUpNow: vi.fn(() => 'queued'),
   queueRestore: vi.fn<(name: string, job: () => Promise<unknown>) => string>(),
   askedOf: vi.fn<(name: string) => string | null>(),
+  backupsLeftOff: vi.fn(() => false),
 }))
 vi.mock('../../../services/backup/scheduler', () => scheduler)
 const run = vi.hoisted(() => ({ jobOf: vi.fn<(name: string) => string | null>() }))
@@ -28,6 +30,7 @@ import { copyConsent } from '../../../services/copyConsent'
 import { grantCopyConsent } from '../../../services/executor/copies'
 import { forgetSandboxDir } from '../../../services/sandboxPaths'
 import { resetJobsForTests } from '../../../services/backup/restoreJobs'
+import { claimName, nameRemoved } from '../../../services/executor/nameOwners'
 import { holdSandbox } from '../../../services/holdWrite'
 
 // The rest is in tests/routes/backups.test.ts: here what the page never asks for
@@ -62,6 +65,14 @@ beforeEach(() => {
   run.jobOf.mockReset().mockReturnValue(null)
 })
 afterEach(() => { vi.restoreAllMocks() })
+
+it('backups were left off at this start (a copy of an install that runs): refused, not queued for ever', () => {
+  scheduler.backUpNow.mockClear(); scheduler.backupsLeftOff.mockReturnValue(true)
+  expect(codeOf(() => askBackup(ann, 'p9m-shop'))).toBe('NOT_ALLOWED')
+  expect(asNew(ann)).toBe('NOT_ALLOWED')
+  scheduler.backupsLeftOff.mockReturnValue(false)
+  expect(scheduler.backUpNow).not.toHaveBeenCalled(); expect(scheduler.queueRestore).not.toHaveBeenCalled()
+})
 
 describe("one brought back from another server's backups", () => {
   beforeEach(() => {
@@ -114,6 +125,17 @@ describe('a qemu sandbox', () => {
 it('off on the server: nothing', () => {
   vi.stubEnv('BACKUP_REPOSITORY', '')
   expect([...settings(ann), asNew(ann), inPlace(ann)]).toEqual(Array(5).fill('OFF'))
+})
+
+it("as new under a name that was another user's: refused before the backup is looked at", () => {
+  claimName('bobs', 'bob@x')
+  nameRemoved('bobs', 'bob@x')
+  expect(codeOf(() => askRestore(ann, { sandbox: 'p9m-shop' }, ID, { how: 'restore_as_new', name: 'bobs' }))).toBe('INVALID')
+  expect(() => askRestore(ann, { sandbox: 'p9m-shop' }, ID, { how: 'restore_as_new', name: 'bobs' })).toThrow("this name belongs to another user's removed sandbox: choose another, or ask the admin to free it")
+  expect(scheduler.queueRestore).not.toHaveBeenCalled()
+  expect(asNew(ann, 'copy2')).toBe('done')
+  claimName('mine', 'ann@x'); nameRemoved('mine', 'ann@x')
+  expect(asNew(ann, 'mine')).toBe('done')
 })
 
 describe("the admin with another's", () => {

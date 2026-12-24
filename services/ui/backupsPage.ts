@@ -1,6 +1,7 @@
 // The page where the owners of sandboxes manage their backups (GET and POST /backups)
 import type { Session } from '../session'
-import { cookieHeader, getCookie, signValue, verifyValue } from '../session'
+import { cookieHeader, getCookie } from '../cookies'
+import { readNote, signNote } from '../noteCookie'
 import { signNext } from '../appAccess/sign'
 import { NEXT_COOKIE } from '../appAccess/start'
 import { DAYS, describe, simple, type Schedule } from '../backup/schedule'
@@ -29,11 +30,11 @@ const NOTE_SECONDS = 60
 export interface Note { text: string; refused: boolean }
 
 export function noteCookie(sub: string, { text, refused }: Note): string {
-  return cookieHeader(NOTE_COOKIE, signValue({ note: text.slice(0, 500), refused, for: sub, until: Date.now() + NOTE_SECONDS * 1000 }), NOTE_SECONDS)
+  return cookieHeader(NOTE_COOKIE, signNote({ note: text.slice(0, 500), refused, for: sub, until: Date.now() + NOTE_SECONDS * 1000 }), NOTE_SECONDS)
 }
 
 function noteIn(req: Request, sub: string): Note | null {
-  const v = verifyValue<{ note?: unknown; refused?: unknown; for?: unknown; until?: unknown }>(getCookie(req, NOTE_COOKIE))
+  const v = readNote<{ note?: unknown; refused?: unknown; for?: unknown; until?: unknown }>(getCookie(req, NOTE_COOKIE))
   if (!v || typeof v.note !== 'string' || v.for !== sub || typeof v.until !== 'number' || v.until < Date.now()) return null
   return { text: v.note, refused: v.refused === true }
 }

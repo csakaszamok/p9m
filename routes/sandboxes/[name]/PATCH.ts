@@ -1,4 +1,5 @@
 import { requirePrincipal } from '../../../services/principal'
+import { throwSignIn } from '../../../services/login/asCaller'
 import { getOwnedSandbox } from '../../../services/access'
 import { validateSleepSettings, sleepSettingsOf, sleepLimitError } from '../../../services/sleepSettings'
 import { checkLimits, resourceDefaults } from '../../../services/resources'
@@ -82,6 +83,7 @@ export default audited('PATCH sandboxes/[name]', async (req: Request): Promise<R
     }
     return Response.json({ name, ...settings, limits, ...(disk !== null ? { disk: (await executor().call(p, 'sandbox.disk', { names: [name] }))[name] } : {}), ...(notes.length ? { note: notes.join('. ') } : {}) })
   } catch (err) {
+    throwSignIn(err)
     const msg = err instanceof Error ? err.message : 'error'
     if ((err as { code?: string }).code === 'QEMU_MEMORY') return Response.json({ error: msg }, { status: 400 })
     if ((err as { code?: string }).code === 'LOCKED') return Response.json({ error: msg, reason: 'locked' }, { status: 423 })

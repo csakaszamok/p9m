@@ -46,7 +46,7 @@ docker run --rm --entrypoint sh -v "$work/project:/project" -v "$work/outside:/o
   -c 'chown -hR 0:0 /project /outside && chown -R 999:999 /project/pgdata && chmod 700 /project/pgdata'
 cid=$(docker run -d -v "$work/p9m:/p9m:ro" -v "$work/project:/home/agent/project" -v "$work/project/ro:/home/agent/project/ro:ro" \
   -v "$work/outside:/outside" -v /var/run/docker.sock:/var/run/docker.sock -p 127.0.0.1::22 "$image")
-port=$(docker port "$cid" 22/tcp | head -n1 | sed 's/.*://')
+port=$(docker port "$cid" 22/tcp | sed -n '1s/.*://p')
 echo "$(printf '[127.0.0.1]:%s' "$port") $(cut -d' ' -f1,2 "$work/p9m/ssh_host_ed25519_key.pub")" > "$work/known_hosts"
 
 sshopts=(-o "UserKnownHostsFile=$work/known_hosts" -o StrictHostKeyChecking=yes -o BatchMode=yes -o IdentitiesOnly=yes -p "$port")
@@ -86,7 +86,7 @@ ok "a symlink pointing out of the project is not followed"
 ok "a folder of uid 999 keeps its owner"
 # The read-only folder: chown failed there, and sshd came up all the same (the logins above)
 [ "$(agent "$work/client" 'stat -c %u ~/project/ro/file.txt')" = 0 ] || fail "the file on the read-only mount changed owner"
-if docker logs "$cid" 2>&1 | grep -q 'p9m: some project files kept their owner'; then
+if docker logs "$cid" 2>&1 | grep 'p9m: some project files kept their owner' >/dev/null; then
   ok "a file chown cannot change does not stop the start (said in the log)"
 else
   # The read-only bind is another file system here (-xdev did not go in): chown was not tried
@@ -111,5 +111,20 @@ cat "$work/client2.pub" >> "$work/p9m/authorized_keys"
 agent "$work/client2" true || fail "key added after start does not log in"
 agent "$work/client" true || fail "first key stopped working"
 ok "key added after start works without a restart"
+
+# An RSA key under 2048 bits, also when it is in the file
+ssh-keygen -q -t rsa -b 1024 -N '' -f "$work/short"
+ssh-keygen -q -t rsa -b 2048 -N '' -f "$work/rsa"
+cat "$work/short.pub" "$work/rsa.pub" >> "$work/p9m/authorized_keys"
+agent "$work/rsa" true || fail "a 2048 bit RSA key does not log in"
+# The client's own minimum is lowered, so that it offers the key and it is sshd that refuses it, for its length
+if agent "$work/short" -v -o RequiredRSASize=1024 true 2>"$work/ssh.log"; then fail "a 1024 bit RSA key logged in"; fi
+grep -q "Offering public key: $work/short " "$work/ssh.log" || { cat "$work/ssh.log" >&2; fail "ssh did not offer the 1024 bit key"; }
+# Into a file first: grep -q ends at the first match, and what still writes into the pipe then fails (pipefail)
+docker logs "$cid" > "$work/sshd.log" 2>&1
+grep -q 'refusing RSA key: Invalid key length' "$work/sshd.log" || { cat "$work/sshd.log" >&2; fail "sshd did not refuse the 1024 bit key for its length"; }
+docker exec "$cid" /usr/sbin/sshd -T > "$work/sshd.conf"
+grep -qix 'requiredrsasize 2048' "$work/sshd.conf" || fail "sshd takes RSA keys under 2048 bits"
+ok "RSA from 2048 bits only"
 
 echo "claude-code-ssh image: all checks passed"

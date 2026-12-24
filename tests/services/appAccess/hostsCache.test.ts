@@ -13,8 +13,8 @@ vi.mock('../../../services/appLinks', () => ({
 describe('accessOfHost: cached for a few seconds (every request of a non-public app asks)', () => {
   beforeEach(() => { for (const k of Object.keys(count) as (keyof typeof count)[]) count[k] = 0 })
   it('100 requests to the same app within 3 s: one look, not 100', async () => {
-    const { accessOfHost, _resetHostCache } = await import('../../../services/appAccess/hosts')
-    _resetHostCache()
+    const { accessOfHost, forgetHosts } = await import('../../../services/appAccess/hosts')
+    forgetHosts()
     const t = { now: 1_000_000 }
     for (let i = 0; i < 100; i++) expect((await accessOfHost('shop-own.example.com', { now: () => t.now }))!.access).toBe('owner')
     expect(count.access).toBe(1)
@@ -24,8 +24,8 @@ describe('accessOfHost: cached for a few seconds (every request of a non-public 
     expect(count.access).toBe(2)
   })
   it('an unknown address of a running sandbox reads its labels afresh, at most every 2 s', async () => {
-    const { accessOfHost, _resetHostCache } = await import('../../../services/appAccess/hosts')
-    _resetHostCache()
+    const { accessOfHost, forgetHosts } = await import('../../../services/appAccess/hosts')
+    forgetHosts()
     const t = { now: 2_000_000 }
     for (const h of ['shop-a.example.com', 'shop-b.example.com', 'shop-c.example.com']) expect((await accessOfHost(h, { now: () => t.now }))!.access).toBe('owner')
     expect(count.fresh).toBe(1)

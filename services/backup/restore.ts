@@ -1,6 +1,7 @@
 import { isCreating } from '../executor/busy'
 import { isAdminOwner } from '../allowlist'
 import { parseComposeText } from '../composeCache'
+import { assertMadeAgain } from '../executor/notMadeAgain'
 import { takeDownNow } from '../executor/takeDown'
 import { measurementDone } from '../diskSampler'
 import { hostResources } from '../docker'
@@ -13,7 +14,7 @@ import { portsOfText, writePorts } from '../declaredPorts'
 import { appsDomain } from '../domains'
 import { isRemoving, refuseIfRemoving } from '../removing'
 import { resourceDefaults, type Limits } from '../resources'
-import { listRuntimes } from '../runtimeLoader'
+import { listRuntimes, oldRuntime } from '../runtimeLoader'
 import { readSandboxFile, readSandboxFileIfAny } from '../sandboxFs'
 import { newSandboxDir, sandboxDir } from '../sandboxPaths'
 import { incarnationOf } from '../executor/runs'
@@ -32,7 +33,7 @@ import { backupState, MANIFEST_FILE, type RestoreResult } from './state'
 import { changeDeleted } from './stateWrite'
 import { changeBackupState } from './stateWrite'
 import { BASE_FILE, pinOf, repinBase, toNamedSystemVolumes } from '../executor/systemBase'
-import { resolveHostSandboxesDir } from '../docker'
+import { oldOverlays } from '../subpathForm'
 
 /**
  * Restoring a backup, in place or as a new sandbox. Nothing is emptied before what it held is saved, and the backup was
@@ -118,6 +119,9 @@ export function readManifest(text: string | null): Manifest {
 /** A backup in the storage. volumes: by their suffix */
 interface Backup { manifest: Manifest; volumes: string[] }
 
+/** Manifests made in deep sleep before 0.26.0 have the owner as the compose file has it: each $ as $$. Never the other way round */
+const isOwner = (written: string, owner: string) => written === owner || written.replaceAll('$$', '$') === owner
+
 /** Everything about the backup that can be wrong, before anything is done. */
 async function look({ backupId, owner, entry }: FoundBackup, d: RestoreDeps, signal: AbortSignal): Promise<Backup> {
   await orAbort(d.restic.ready(), signal, 0)
@@ -125,7 +129,7 @@ async function look({ backupId, owner, entry }: FoundBackup, d: RestoreDeps, sig
   const there = snapshots.some(s => s.id === entry.id && s.host === backupId && (s.tags.includes('p9m:backup') || s.tags.includes('p9m:safety')))
   if (!there) throw new Error('This backup is no longer in the storage')
   const manifest = readManifest(await orAbort(d.restic.readConfig(entry.id, MANIFEST_FILE, signal), signal, 0))
-  if (manifest.backupId !== backupId || manifest.owner !== owner) throw new Error('This backup is of another sandbox')
+  if (manifest.backupId !== backupId || !isOwner(manifest.owner, owner)) throw new Error('This backup is of another sandbox')
   return { manifest, volumes: await orAbort(d.restic.volumesIn(entry.id, signal), signal, 0) }
 }
 
@@ -178,7 +182,7 @@ export async function matchSystemFolders(name: string, snapshot: string, backupV
     const pin = pinOf(await orAbort(d.restic.readConfig(snapshot, BASE_FILE, signal), signal, 0))
     if (!pin) throw new Error(`This backup does not say which base its system folders are on (${BASE_FILE})`)
     await orAbort(d.down(name), signal, 0)
-    if (await repinBase(name, pin, await resolveHostSandboxesDir())) console.log(`[backup] ${name}: on the base of its backup, ${pin.ref}`)
+    if (await repinBase(name, pin)) console.log(`[backup] ${name}: on the base of its backup, ${pin.ref}`)
   } else if (backupVolumes.some(s => NAMED_SYSTEM_SUFFIX.test(s))) {
     await orAbort(d.down(name), signal, 0)
     const dirs = await toNamedSystemVolumes(name)
@@ -186,8 +190,8 @@ export async function matchSystemFolders(name: string, snapshot: string, backupV
   }
 }
 
-/** Into a held sandbox, whose containers are removed: nothing can start it. emptying: from now on its data is not whole. */
-export async function load(name: string, snapshot: string, volumes: Volume[], job: Job, d: Pick<RestoreDeps, 'down' | 'restic'>, emptying = () => {}): Promise<void> {
+/** Into a held sandbox, whose containers are removed: nothing can start it. emptying: from now on its data is not whole. another: the backup is of another sandbox (Restic.restoreVolume). */
+export async function load(name: string, snapshot: string, volumes: Volume[], job: Job, d: Pick<RestoreDeps, 'down' | 'restic'>, { emptying = () => {}, another = false }: { emptying?: () => void; another?: boolean } = {}): Promise<void> {
   const signal = job.abort.signal
   await orAbort(measurementDone(name), signal, 0) // its container has a volume open
   await orAbort(stillUsing(job, d.down(name)), signal, GRACE_MS)
@@ -195,7 +199,7 @@ export async function load(name: string, snapshot: string, volumes: Volume[], jo
     signal.throwIfAborted()
     refuseIfRemoving(name)
     emptying()
-    await orAbort(stillUsing(job, d.restic.restoreVolume({ snapshot, suffix, volume, signal })), signal, GRACE_MS)
+    await orAbort(stillUsing(job, d.restic.restoreVolume({ snapshot, suffix, volume, ...(another ? { another } : {}), signal })), signal, GRACE_MS)
   }
 }
 
@@ -233,11 +237,20 @@ export async function restoreInPlace(name: string, backupId: string, entryId: st
   }
 }
 
+/** Before 0.26 its system folders were in its own directory, where nothing is loaded: found out half way it would be left with half its data */
+function assertMoved(name: string): void {
+  const dir = sandboxDir(name), text = dir && readSandboxFileIfAny(dir, 'docker-compose.yml')
+  if (text && oldOverlays(text).length) throw new Error(`${name} still has its system folders as before 0.26, so no backup can be loaded into it. Restart it, or see in the log of p9m-executor why it was not moved; or restore this backup as a new sandbox`)
+}
+
 /** What still went wrong, or ''. */
 async function inPlace(found: FoundBackup, job: Job, d: RestoreDeps): Promise<string> {
   const { name, owner, backupId, entry } = found, signal = job.abort.signal
   // No other job has it: held for a restore, that one failed
   const failed = holdOf(name)
+  // It is loaded without its containers: one that could not be made again would stay so
+  assertMadeAgain(name)
+  assertMoved(name)
   if (failed && failed.reason !== 'restore') throw new HeldError(name, failed)
   // restore-backups was stopped before it could say that there was nothing in it to keep
   if (failed && !failed.safety && failed.remade) throw new Error(`${name} was being brought back from its backups by restore-backups when that was stopped: delete it, then run restore-backups again`)
@@ -269,10 +282,11 @@ async function inPlace(found: FoundBackup, job: Job, d: RestoreDeps): Promise<st
   try {
     signal.throwIfAborted()
     refuseIfRemoving(name)
+    assertMoved(name)
     changeHold(name, 'restore', safety)
     // Its data will not be that of its newest backup. Now, since afterwards that might not be noted
     changeBackupState(name, backupId, s => ({ ...s, ranSinceBackup: true }))
-    await load(name, entry.id, volumes.load, job, d, () => { emptied = true })
+    await load(name, entry.id, volumes.load, job, d, { emptying: () => { emptied = true } })
   } catch (err) {
     if (emptied) {
       fail(name, err)
@@ -433,7 +447,7 @@ async function asNew(found: FoundBackup, rj: RestoreJob, job: Job, d: RestoreDep
     await matchSystemFolders(name, found.entry.id, backup.volumes, d, signal)
     const volumes = volumesToLoad(name, await orAbort(d.volumes(name), signal, 0), backup)
     if (volumes.lacks.length) throw new Error(`This backup has volumes that a new sandbox does not have: ${volumes.lacks.join(', ')}`)
-    await load(name, found.entry.id, volumes.load, job, d)
+    await load(name, found.entry.id, volumes.load, job, d, { another: true })
     // Let go only if it is still the job's sandbox (and on each try)
     const stuck = await tries(async () => {
       if (!ours()) throw new Error(`${name} is no longer held for this restore`)
@@ -472,7 +486,7 @@ function settingsFor(m: Manifest, owner: string, host: Limits): Record<string, u
 /** Throws when this server cannot make a sandbox the backup's data can be loaded into: its runtime, image and template. */
 export function assertMakeable(m: Pick<Manifest, 'runtime' | 'image' | 'template'>): void {
   const runtime = listRuntimes().find(r => r.name === m.runtime)
-  if (!runtime) throw new Error(`This backup is of a sandbox with the runtime ${JSON.stringify(m.runtime)}, which this server does not have`)
+  if (!runtime) throw new Error(oldRuntime(m.runtime) ?? `This backup is of a sandbox with the runtime ${JSON.stringify(m.runtime)}, which this server does not have`)
   const refusal = imageRefusal(m.image, imageIn(runtime.docker_compose))
   if (refusal) throw new Error(refusal)
   if (!listTemplates().some(t => t.name === m.template)) throw new Error(`This backup is of a sandbox made from the template ${JSON.stringify(m.template)}, which this server no longer has: the administrator has to put it back`)

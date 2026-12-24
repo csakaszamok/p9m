@@ -1,6 +1,4 @@
-import { parseHostMountRoots } from './hostMounts'
-import { adminLoginEnabled } from './loginGuard'
-import { openSignInWarning } from './allowlist'
+import { parseHostMountRoots, WHOLE_ROOT } from './hostMounts'
 import { publicPullOn } from './registryAccess'
 import { backupWarnings } from './backup/config'
 import { parseKeep } from './audit/retention'
@@ -11,26 +9,9 @@ import { settingsProblem } from './egress/settings'
 
 export { dockerRulesWarning, leftoverDindWarning } from './dockerWarnings'
 
-/**
- * Local-dev defaults that must not survive into a publicly reachable
- * deployment. The dev stack (docker-compose.yml) and the e2e scripts rely on
- * these defaults, so they stay as defaults — but Purgatorium logs a clear
- * warning at startup whenever one is still in effect.
- */
+/** Settings that open more than most servers want, or count for nothing any more. The sign-in's: login/config.ts, in p9m-login. */
 export function insecureConfigWarnings(env: NodeJS.ProcessEnv = process.env): string[] {
   const warnings: string[] = []
-  if (env.ADMIN_TOKEN === 'abc123' || env.ADMIN_TOKEN === 'change-me-to-a-strong-secret') {
-    warnings.push('WARNING: ADMIN_TOKEN is set to a default/example value. Set a strong ADMIN_TOKEN before exposing Purgatorium publicly.')
-  }
-  if (env.SESSION_SECRET === 'change-me-to-a-long-random-string') {
-    warnings.push('WARNING: SESSION_SECRET is set to the default placeholder. Set a long random SESSION_SECRET before exposing Purgatorium publicly.')
-  }
-  if (env.ADMIN_PASSWORD === 'change-me') {
-    warnings.push('WARNING: ADMIN_PASSWORD is set to the default "change-me". Set a strong ADMIN_PASSWORD before exposing Purgatorium publicly.')
-  }
-  if (adminLoginEnabled(env)) {
-    warnings.push('WARNING: ADMIN_LOGIN is on: the admin can sign in with a password. Turn it off (ADMIN_LOGIN=off) once you no longer need it.')
-  }
   if (publicPullOn(env)) {
     // Older env.example files had it on, so it may be nobody's choice
     warnings.push('WARNING: REGISTRY_PUBLIC_PULL is on: anyone who reaches the registry can pull the sandboxes\' images without a login. Set it to false unless that is what you want.')
@@ -57,35 +38,13 @@ export function auditWarnings(env: NodeJS.ProcessEnv = process.env): string[] {
   return warnings
 }
 
-/** HOST_MOUNT_ROOTS entries that are ignored, and a root of / (any host folder could be mounted). */
+/** HOST_MOUNT_ROOTS entries that are ignored, and /, which is not taken. Those that hold Purgatorium's own folder the executor and docker-filter name: they can ask Docker. */
 export function hostMountWarnings(env: NodeJS.ProcessEnv = process.env): string[] {
-  const { roots, invalid } = parseHostMountRoots(env.HOST_MOUNT_ROOTS)
+  const { invalid, whole } = parseHostMountRoots(env.HOST_MOUNT_ROOTS)
   const warnings: string[] = []
   if (invalid.length) warnings.push(`WARNING: HOST_MOUNT_ROOTS: ignored (not absolute, or with ..): ${invalid.join(', ')}`)
-  if (roots.includes('/')) warnings.push('WARNING: HOST_MOUNT_ROOTS includes /: the admin can mount any folder of the whole host into a sandbox.')
+  if (whole) warnings.push(`WARNING: ${WHOLE_ROOT}`)
   return warnings
-}
-
-/**
- * Settings Purgatorium refuses to start with: OIDC open to anyone without OIDC_ALLOW_ANYONE=true; and with an https
- * PUBLIC_URL (Purgatorium is public) default or example secrets.
- */
-export function insecureConfigErrors(env: NodeJS.ProcessEnv = process.env): string[] {
-  const errors: string[] = []
-  if (openSignInWarning(env) && env.OIDC_ALLOW_ANYONE !== 'true') {
-    errors.push(`OIDC sign-in is open to anyone with an account at ${env.OIDC_ISSUER}, who could create sandboxes: set OIDC_ALLOWED_DOMAINS or OIDC_ALLOWED_EMAILS, or OIDC_ALLOW_ANYONE=true if that is what you want.`)
-  }
-  if (!(env.PUBLIC_URL ?? '').startsWith('https://')) return errors
-  if (env.ADMIN_TOKEN === 'abc123' || env.ADMIN_TOKEN === 'change-me-to-a-strong-secret') {
-    errors.push('ADMIN_TOKEN is a default/example value; set a strong random ADMIN_TOKEN.')
-  }
-  if (!env.SESSION_SECRET || env.SESSION_SECRET === 'change-me-to-a-long-random-string') {
-    errors.push('SESSION_SECRET is missing or the example value; set a long random SESSION_SECRET (a generated one would sign everyone out on every restart).')
-  }
-  if (env.ADMIN_PASSWORD === 'change-me' && adminLoginEnabled(env)) {
-    errors.push('ADMIN_PASSWORD is the example value; set a strong ADMIN_PASSWORD (or ADMIN_LOGIN=off to turn the admin sign-in off).')
-  }
-  return errors
 }
 
 /**
@@ -113,21 +72,6 @@ export function hostAddressesWarning(env: NodeJS.ProcessEnv = process.env): stri
     return !!t && t.port === undefined && isAddress(t.host)
   })
   return good ? null : "WARNING: HOST_ADDRESSES is empty: the host's own public addresses are not known, and are treated as ordinary addresses outside (an owner can allow them, and monitor mode lets a sandbox reach them); only its private ones are kept for the admin. This is a best effort: run setup.sh again, or set HOST_ADDRESSES in .env to the host's addresses (comma-separated), then docker compose up -d."
-}
-
-/** Docker Engine 25.0 (API 1.44): compose then gives a container all its networks at its create, which the gateway needs */
-const ENGINE_API = [1, 44]
-
-/**
- * The engine's API version below 1.44: the firewall is off for this run (startEgressServer), and this says so. A version
- * that cannot be read (no answer from Docker) is not an old engine: null.
- */
-export function egressEngineWarning(apiVersion: string): string | null {
-  const m = /^(\d+)\.(\d+)$/.exec(apiVersion.trim())
-  if (!m) return null
-  const [major, minor] = [Number(m[1]), Number(m[2])]
-  if (major > ENGINE_API[0] || (major === ENGINE_API[0] && minor >= ENGINE_API[1])) return null
-  return `WARNING: Docker's API ${apiVersion.trim()} is older than Docker Engine 25.0 (API 1.44), which the egress gateways need: the egress firewall is off for this run, no sandbox gets a gateway, nothing the sandboxes send out is filtered (those that have a gateway are left as they are, and cannot start). Update Docker Engine, then docker compose up -d.`
 }
 
 /**

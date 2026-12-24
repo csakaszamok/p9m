@@ -35,7 +35,8 @@ type SampleDeps = {
   hostMemory?: () => number
 }
 
-export async function sampleOnce(deps: SampleDeps = { list: listManagedContainers, stats: containerStats, cgroup: id => readCgroup(id) }): Promise<void> {
+/** The ready sandboxes too (nobody's): the admin's Overview says what they use */
+export async function sampleOnce(deps: SampleDeps = { list: () => listManagedContainers({ nobodys: true }), stats: containerStats, cgroup: id => readCgroup(id) }): Promise<void> {
   const timeoutMs = deps.timeoutMs ?? 4000
   const now = deps.now ?? Date.now
   const hostMemory = deps.hostMemory ?? totalmem

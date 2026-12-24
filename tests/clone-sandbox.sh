@@ -37,7 +37,8 @@ wait_app() { for _ in $(seq 1 40); do [ "$(fetch "$1")" = "$2" ] && return 0; sl
 SRC=""; DST=""; OTHER=""; COPY=""
 cleanup() {
   info "Cleanup"
-  del "$SRC"; del "$OTHER"; del "$DST"
+  # Side by side: each is archived first
+  del "$SRC" & del "$OTHER" & del "$DST" & wait
   [ -n "$COPY" ] && docker compose exec -T p9m-executor rm -rf "/app/data/executor/copies/$COPY" || true
 }
 trap cleanup EXIT
@@ -107,6 +108,29 @@ XATTR=$(docker run --rm --cap-add SYS_ADMIN -v "${DST}_sandbox_srv:/d" ghcr.io/c
 [ "$XATTR" = y ] && pass "trusted.* attributes came too" || fail "trusted.overlay.opaque: '$XATTR'"
 sbx "$DST" sh -c 'test ! -e /var/lib/docker/volumes/claude_secrets/_data/key' && pass "The teleported secrets did not come" || fail "claude_secrets was copied"
 sbx "$DST" cat /etc/instance/name | grep -qx "$DST_RAW" && pass "The copy has its own identity" || fail "instance name: $(sbx "$DST" cat /etc/instance/name)"
+
+# A VM sandbox, where sysbox-vm can run: the copy is a machine of its own to systemd and D-Bus, the source stays the one it was
+if curl -sf -H "$A" "$P9M_API/runtimes" | jq -e '.[] | select(.name == "sysbox-vm" and .missing == null)' >/dev/null; then
+  info "A VM sandbox..."
+  del "$DST"; DST=""; del "$SRC"; SRC=""
+  docker compose exec -T p9m-executor rm -rf "/app/data/executor/copies/$COPY"; COPY=""
+  vm_up() { for _ in $(seq 1 60); do [[ "$(sbx "$1" systemctl is-system-running 2>/dev/null || true)" =~ ^(running|degraded)$ ]] && return; sleep 3; done; fail "$1: its systemd did not start"; }
+  SRC=$(create "{\"name\":\"${SRC_RAW}v\",\"runtime\":\"sysbox-vm\",\"template\":\"empty\"}"); [ -n "$SRC" ] || fail "create a VM"
+  vm_up "$SRC"
+  sbx "$SRC" sh -c "echo $MARKER > /etc/p9m-test"
+  ID_SRC=$(sbx "$SRC" cat /etc/machine-id); [[ "$ID_SRC" =~ ^[0-9a-f]{32}$ ]] || fail "the VM's machine-id: '$ID_SRC'"
+  OUT=$(clone pack "$SRC" 2>&1) || fail "pack a VM: $OUT"
+  COPY=$(echo "$OUT" | sed -n 's/^Copy made: //p'); [ -n "$COPY" ] || fail "no copy's name in: $OUT"
+  OUT=$(clone unpack "$COPY" "${DST_RAW}v" 2>&1) || fail "unpack a VM: $OUT"
+  DST=$(echo "$OUT" | sed -n 's/^Made \([^.]*\)\. .*/\1/p'); [ -n "$DST" ] || fail "no name in: $OUT"
+  curl -sf -X POST -H "$A" "$P9M_API/sandboxes/$DST/start" >/dev/null || fail "start the VM's copy"
+  vm_up "$DST"; vm_up "$SRC"
+  [ "$(sbx "$DST" cat /etc/p9m-test)" = "$MARKER" ] && pass "A VM's /etc came with the copy" || fail "/etc/p9m-test in the VM's copy"
+  ID_DST=$(sbx "$DST" cat /etc/machine-id)
+  [[ "$ID_DST" =~ ^[0-9a-f]{32}$ ]] && [ "$ID_DST" != "$ID_SRC" ] && [ "$(sbx "$DST" cat /var/lib/dbus/machine-id)" = "$ID_DST" ] \
+    && pass "...with a machine-id of its own, D-Bus's too" || fail "the machine-id of the VM's copy: '$ID_DST', D-Bus '$(sbx "$DST" cat /var/lib/dbus/machine-id 2>&1)', the source's $ID_SRC"
+  [ "$(sbx "$SRC" cat /etc/machine-id)" = "$ID_SRC" ] && pass "...and the source keeps its own" || fail "the source's machine-id changed"
+fi
 
 echo ""
 echo "=== All checks passed ==="

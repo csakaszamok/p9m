@@ -7,13 +7,21 @@
 import { startFilter } from './proxy'
 import { listeners, UPSTREAM } from './listeners'
 import { modeOf } from './p9mProxy'
+import { dockerHost } from './p9mHost'
+import { SYS_ADMIN_PROFILE } from '../helperCommands'
+import { filterPrefixWarning } from '../otherPrefix'
 
-const LISTENERS = listeners()
+const HOST = dockerHost({ upstream: UPSTREAM, env: process.env })
+const LISTENERS = listeners(process.env, HOST)
 
 async function main(): Promise<void> {
   const log = (line: string) => console.log(`[docker-filter] ${line}`)
-  const filter = await startFilter({ upstream: UPSTREAM, listeners: LISTENERS, log })
-  log(`listening for ${filter.clients.join(', ')}${filter.clients.some(c => c === 'executor' || c === 'p9m') ? `; rules for Purgatorium: ${modeOf(process.env.DOCKER_RULES)}` : ''}`)
+  const filter = await startFilter({ upstream: UPSTREAM, listeners: LISTENERS, log, before: () => HOST.makeOwnVolumes(log) })
+  log(`listening for ${filter.clients.join(', ')}${filter.clients.includes('executor') ? `; rules for Purgatorium: ${modeOf(process.env.DOCKER_RULES)}` : ''}`)
+  // Every new sandbox would be refused, and the refusal does not say why
+  if (LISTENERS.some(l => l.client === 'executor' && l.mode === 'enforce' && !l.host.runtimeImages.length)) log('WARNING: no image found in /app/runtimes: sandboxes cannot be created')
+  if (LISTENERS.some(l => l.client === 'executor' && l.mode === 'enforce' && l.host.sysAdminProfile === null)) log(`WARNING: ${SYS_ADMIN_PROFILE} cannot be read: backups and copies are refused`)
+  { const prefix = filterPrefixWarning(); if (prefix) log(prefix) }
   // PID 1 gets no default signal handling: without these a stop waits for Docker's kill
   for (const signal of ['SIGTERM', 'SIGINT'] as const) {
     process.on(signal, () => { void filter.close().then(() => process.exit(0)) })

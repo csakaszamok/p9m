@@ -11,10 +11,16 @@ import type { Run } from './runs'
  */
 
 /** What Purgatorium does by itself, not for a signed-in user */
-export type SystemTask = 'deep-sleep' | 'session-watch' | 'lock-watch' | 'wake' | 'tcp' | 'egress' | 'access' | 'audit' | 'backup' | 'disk' | 'hub' | 'quota' | 'summary' | 'web-start' | 'events' | 'last-seen'
+export type SystemTask = 'deep-sleep' | 'session-watch' | 'lock-watch' | 'wake' | 'tcp' | 'egress' | 'access' | 'audit' | 'backup' | 'disk' | 'hub' | 'quota' | 'summary' | 'web-start' | 'events' | 'last-seen' | 'follow-up' | 'registry' | 'ssh-keys'
 export interface SystemCaller { sub: 'system'; role: 'system'; via: 'system'; task: SystemTask }
 /** Who an operation is done for */
 export type Caller = Principal | SystemCaller
+
+/** What a registry token lets do, as the registry reads it */
+export type RegistryAccess = Array<{ type: 'repository' | 'registry'; name: string; actions: string[] }>
+
+/** A name that is somebody's and no sandbox has now, without the prefix. owner null: not known whose. images: something was pushed to it */
+export interface RemovedName { name: string; owner: string | null; removed_at?: string; images: boolean }
 
 /** What is being done with a sandbox just now */
 export interface Busy {
@@ -34,7 +40,7 @@ export type StartAnswer = { result: 'started'; from: 'asleep' | 'deep_sleep'; ms
 
 /** What a visit to a sandbox's address found, or began */
 export interface WakeAnswer {
-  result: 'not_found' | 'started' | 'in_progress' | 'running' | 'limit' | 'held' | 'locked'
+  result: 'not_found' | 'started' | 'in_progress' | 'running' | 'limit' | 'held' | 'locked' | 'refused'
   from?: 'asleep' | 'deep_sleep'
   refusal?: WakeRefusal
   reason?: Hold['reason']
@@ -50,6 +56,8 @@ export interface CreateSandboxResult {
   client_cert: string
   client_key: string
   tunnel_urls: string[]
+  /** Its Docker was not waited for: it takes connections within seconds. Absent once it runs, or for a VM without Docker */
+  docker_starting?: true
   registry_url: string
   registry_username: string
   registry_password: string
@@ -74,10 +82,16 @@ export interface HostInfo {
   diskFree: number | null
   desktopWindows: boolean
   kvm: string | null
+  /** The admin's only. What the whole server uses now, from the executor's last two samples; null: not two yet, or /proc cannot be read */
+  load: { cpu: number; memory: number } | null
+  /** Whether this caller's create without a name may be given a ready sandbox (SANDBOX_POOL): of the default runtime, without settings of its own */
+  instant: boolean
+  /** The admin's only: the ready sandboxes (pool/keep.ts). memory: what they use, as last sampled; null: not sampled yet */
+  pool: { wanted: number; ready: number; filling: boolean; why?: string; memory: number | null; stuck: Array<{ name: string; failures: number; error: string }> }
 }
 
 /** A container of a compose project: its service, its state (running, exited, created...) and why its start failed. */
-export interface ProjectContainer { service: string; state: string; error: string }
+export interface ProjectContainer { service: string; state: string; error: string; mounts?: { Type?: string; Name?: string; Source?: string; Destination: string }[]; /** Docker's text; not in a list of all projects */ finishedAt?: string }
 
 export interface SandboxMeta {
   name: string
@@ -94,6 +108,8 @@ export interface SandboxMeta {
   created_at: string
   /** Set when the container is not running because its last start failed (Docker's State.Error) */
   start_error?: string
+  /** Set when it could not be made anew for this version: why, and what to do. Its old containers may run on */
+  not_moved?: string
   /** From the p9m.docker / p9m.apps stamp: whether it runs an inner Docker, and where its apps come from */
   docker?: boolean
   app_source?: 'labels' | 'declared'

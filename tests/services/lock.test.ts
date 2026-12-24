@@ -16,16 +16,19 @@ afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 const docker = vi.hoisted(() => ({ commands: [] as string[], gate: undefined as Promise<void> | undefined }))
 vi.mock('node:child_process', async orig => ({
   ...(await orig<typeof import('node:child_process')>()),
-  exec: (cmd: string, done: (err: null, out: { stdout: string; stderr: string }) => void) => {
+  exec: (cmd: string, _o: object, done: (err: null, out: { stdout: string; stderr: string }) => void) => {
     docker.commands.push(cmd)
     void Promise.resolve(docker.gate).then(() => done(null, { stdout: '', stderr: '' }))
   },
 }))
+// It lists no container, so composeUp has compose start them all (up -d)
+vi.mock('../../services/dockerClient', async orig => ({ ...(await orig<object>()), dockerode: () => ({ listContainers: async () => [] }) }))
 let live: SandboxMeta[] = []
 vi.mock('../../services/docker', async orig => ({
   ...(await orig<typeof import('../../services/docker')>()),
   listManagedContainers: vi.fn(async () => live), getSandboxState: vi.fn(async () => null), listedSandboxState: vi.fn(async () => null), restartIfRunning: vi.fn(async () => {}),
 }))
+vi.mock('../../services/executor/systemBase', async orig => ({ ...(await orig<object>()), removeHolder: vi.fn(async () => {}), removeSystemVolume: vi.fn(async () => {}), hasSystemVolume: vi.fn(async () => false), cleanUnusedBases: vi.fn(async () => []) }))
 vi.mock('../../services/project', async orig => ({
   ...(await orig<typeof import('../../services/project')>()), removeProjectContainers: vi.fn(async () => {}), nudgeTraefik: vi.fn(async () => {}),
   stopProjectContainers: vi.fn(async () => { throw new Error('docker down') }), listProjectVolumes: vi.fn(),
@@ -64,7 +67,7 @@ const OLD_COMPOSE = (name: string) => yaml.dump({
     sandbox: {
       // qemu: a kind the image migration moves on any host (sysbox and kata need the host's version)
       image: 'ghcr.io/csakaszamok/foxglove:0.1.0-qemu', environment: { FRP_SERVER_PORT: '7000', BASE_DOMAIN: 'old.example' }, networks: ['default', 'traefik-net'],
-      labels: { 'p9m.owner': 'u@x', 'p9m.deep_sleep_after': '7d' }, volumes: [`/old/${name}/certs:/certs`, `/old/${name}/inner:/inner`],
+      labels: { 'p9m.owner': 'u@x', 'p9m.deep_sleep_after': '7d' }, volumes: ['docker_data:/var/lib/docker'],
     },
     frps: { networks: ['default'] },
     socat: {
@@ -111,9 +114,9 @@ describe('a lock', () => {
     expect(lockOf('p9m-b')).toBeNull()
     expect(lockedNames()).toEqual(['p9m-a'])
   })
-  it.skipIf(process.platform === 'win32')('is for Purgatorium only to read', () => {
+  it.skipIf(process.platform === 'win32')('is for Purgatorium only to read: the web through its group', () => {
     setLock('p9m-a', 'u@x', 'user')
-    expect(fs.statSync(lockFile('p9m-a')).mode & 0o777).toBe(0o600)
+    expect(fs.statSync(lockFile('p9m-a')).mode & 0o777).toBe(0o640)
   })
   it('remembers that the sandbox was seen asleep, and keeps the rest', () => {
     const lock = setLock('p9m-a', 'u@x', 'user')

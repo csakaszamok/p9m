@@ -2,7 +2,7 @@
 // USER_CONSOLE=true also in the web UI on UI_HOST: the sandbox list, in the Simple view (advanced: the Advanced one
 // too). The admin keeps every page.
 import type { Session } from '../session'
-import { publicUrl } from '../session'
+import { publicUrl } from '../publicUrl'
 import { isUserHost, onAdminHost, onAdvancedConsole, onUserConsole, userUrl } from '../userHost'
 import { escapeHtml, html, pageSession, redirect } from './layout'
 import { brandTitle, faviconTag, logoImg } from './brand'

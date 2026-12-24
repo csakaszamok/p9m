@@ -18,6 +18,7 @@ export interface Lock {
   asleep?: true
 }
 
+/** services/helperCommands.ts has this name too, in what a backup leaves out */
 export const LOCK_FILE = 'lock.json'
 
 export class LockedError extends Error {

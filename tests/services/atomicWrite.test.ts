@@ -2,7 +2,26 @@ import { describe, it, expect, vi } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { writeFileAtomic } from '../../services/atomicWrite'
+import { syncTree, writeFileAtomic } from '../../services/atomicWrite'
+
+describe('syncTree', () => {
+  it('every file and folder, the two folders above it too; no link is followed, and a failure is thrown', async () => {
+    const up = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-st-')), dir = path.join(up, 'admin', 'x'), at = (...p: string[]) => path.join(dir, ...p)
+    fs.mkdirSync(at('volumes'), { recursive: true }); fs.writeFileSync(at('manifest.json'), '{}'); fs.writeFileSync(at('volumes', 'a.tar.gz'), 'a'); fs.symlinkSync('/etc/hostname', at('link'))
+    const real = fs.promises.open, open = vi.spyOn(fs.promises, 'open'), synced: string[] = []
+    let bad = ''
+    open.mockImplementation(async (p, ...rest) => {
+      const f = await real(p, ...rest), sync = f.sync.bind(f)
+      f.sync = async () => { if (p === bad) throw new Error('EIO'); await sync(); synced.push(String(p)) }
+      return f
+    })
+    try {
+      await syncTree(dir)
+      expect(synced.sort()).toEqual([up, path.join(up, 'admin'), dir, at('manifest.json'), at('volumes'), at('volumes', 'a.tar.gz')].sort())
+      bad = at('volumes', 'a.tar.gz'); await expect(syncTree(dir)).rejects.toThrow('EIO')
+    } finally { open.mockRestore() }
+  })
+})
 
 describe('writeFileAtomic', () => {
   it('writes through a temp file and a rename', () => {

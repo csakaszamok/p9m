@@ -15,6 +15,23 @@ const creating = new Set<string>()
 export function markCreating(name: string): boolean { if (creating.has(name)) return false; creating.add(name); return true }
 export function creatingDone(name: string): void { creating.delete(name) }
 export function isCreating(name: string): boolean { return creating.has(name) }
+/** Whether any is: what can wait keeps off the CPU meanwhile */
+export const creatingAny = (): boolean => creating.size > 0
+
+/** Creates from their request to their answer: also while they draw a name or are given one of the pool's */
+let creates = 0
+let onceAnswered: (() => void) | null = null
+export const createsUnderWay = (): number => creates
+/** What is done each time the last one of them is over (the pool's upkeep); null: nothing */
+export function whenNoCreate(f: (() => void) | null): void { onceAnswered = f }
+export async function asCreate<T>(work: () => Promise<T>): Promise<T> {
+  creates++
+  try { return await work() } finally {
+    creates--
+    // After its answer is on its way
+    if (!creates && onceAnswered) setTimeout(() => onceAnswered?.(), 0)
+  }
+}
 
 /** When its last start began, or its containers ran, per sandbox */
 const wokenAt = new Map<string, number>()

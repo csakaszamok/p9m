@@ -1,25 +1,20 @@
 import { beingCreated } from './finishingCreates'
 import fs from 'node:fs'
 import { appLinksForView, rememberedApps } from './appLinks'
-import { allGrants, nameTakenByGrant } from './appNames'
 import { appEntriesOffline } from './appUrls'
 import { appsDomain } from './domains'
 import { executor } from './executor'
 import type { Caller, SandboxMeta, SandboxState } from './executor/types'
-import { conflictingRawName, existingRawNames, generateSandboxName } from './sandboxNames'
+import { freeRawName } from './sandboxNames'
 import { sandboxDir, sandboxParent } from './sandboxPaths'
 import { loadTemplate } from './templateLoader'
-import { ownHostTaken } from './uiHost'
 
 /**
  * The sandboxes as the web shows them: what the executor says of each (its containers, its state) with what the web
- * itself knows: its apps' links (frps), and its certificates and extras, read from its directory.
+ * itself knows: its apps' links (frps), and its extras, read from its directory. Never its Docker keys (inner.keys).
  */
 
 export interface SandboxInfo extends SandboxMeta {
-  ca_cert: string
-  client_cert: string
-  client_key: string
   /** host → compose service, for a sandbox that is not running (not sent by the API) */
   app_services?: Record<string, string>
   tunnel_urls: string[]
@@ -41,12 +36,6 @@ function createdInMs(dir: string): number | undefined {
   try { text = fs.readFileSync(`${dir}/created-in`, 'utf8') } catch { return undefined }
   const ms = Number(String(text).trim())
   return Number.isSafeInteger(ms) && ms >= 0 ? ms : undefined
-}
-
-/** Empty for a sandbox whose directory is gone (a leftover): its panel still opens, so it can be deleted. */
-function readClientCerts(name: string): { ca_cert: string; client_cert: string; client_key: string } {
-  const read = (f: string) => { try { return fs.readFileSync(`${dirOf(name)}/certs/${f}`, 'utf8') } catch { return '' } }
-  return { ca_cert: read('server/ca.pem'), client_cert: read('client/cert.pem'), client_key: read('client/key.pem') }
 }
 
 /**
@@ -81,15 +70,8 @@ export function markStarted(name: string, startedAt: string): void {
   upSince.set(name, startedAt)
 }
 
-/** A free name for a new sandbox nobody named (sandboxNames.ts): no sandbox has it or conflicts with it, and it
- *  would not take one of Purgatorium's own addresses. Null when none was found. From the sandbox directories only
- *  (a directory listing): asking Docker about every container took 10-20 s on a busy server; the create checks the
- *  containers again, and a create without a name draws another one on a clash. */
-export async function suggestName(): Promise<string | null> {
-  const rawNames = existingRawNames([])
-  const grants = allGrants().map(g => g.grant)
-  return generateSandboxName(raw => !rawNames.has(raw) && !conflictingRawName(raw, rawNames) && !ownHostTaken(raw) && !nameTakenByGrant(raw, grants))
-}
+/** A free name to begin with (GET /sandbox-name). Null when none was found. */
+export const suggestName = async (): Promise<string | null> => freeRawName()
 
 /** The sandboxes `only` lets through (all without it), each with its app links: the running ones are asked, so
  * filter here, not afterwards (a user's list asks their own sandboxes, not every one on the server). */
@@ -113,11 +95,16 @@ export async function listSandboxStates(caller: Caller): Promise<SandboxMeta[]> 
   return (await executor().call(caller, 'sandboxes.list', {})).map(({ busy, ...s }) => beingCreated(s.name, busy) ? { ...s, status: 'creating' } : s)
 }
 
-export async function getSandbox(caller: Caller, name: string): Promise<SandboxInfo> {
+/** One sandbox without its apps: its Docker is not asked, so nobody waits for one that does not answer */
+export async function sandboxMeta(caller: Caller, name: string): Promise<SandboxMeta> {
   const [found] = await executor().call(caller, 'sandboxes.list', { name })
   if (!found) throw new Error(`Sandbox not found: ${name}`)
   const { busy: _busy, ...meta } = found
-  const certs = readClientCerts(name)
+  return meta
+}
+
+export async function getSandbox(caller: Caller, name: string): Promise<SandboxInfo> {
+  const meta = await sandboxMeta(caller, name)
   const hasFrps = fs.existsSync(`${dirOf(name)}/frps.toml`)
   const offline = hasFrps && meta.status !== 'running' ? offlineApps(meta) : []
   const view = hasFrps && meta.status === 'running' ? await appLinksForView(name) : null
@@ -129,5 +116,5 @@ export async function getSandbox(caller: Caller, name: string): Promise<SandboxI
     ? JSON.parse(fs.readFileSync(`${dirOf(name)}/extras.json`, 'utf8')) as Record<string, string>
     : {}
   const createdIn = createdInMs(dirOf(name))
-  return { ...meta, ...certs, tunnel_urls, ...(view?.stale ? { apps_stale: true as const } : {}), ...(starting ? { starting: true as const } : {}), extras, ...(createdIn !== undefined ? { created_in_ms: createdIn } : {}), ...(offline.length ? { app_services: Object.fromEntries(offline.map(e => [e.host, e.service])) } : {}) }
+  return { ...meta, tunnel_urls, ...(view?.stale ? { apps_stale: true as const } : {}), ...(starting ? { starting: true as const } : {}), extras, ...(createdIn !== undefined ? { created_in_ms: createdIn } : {}), ...(offline.length ? { app_services: Object.fromEntries(offline.map(e => [e.host, e.service])) } : {}) }
 }

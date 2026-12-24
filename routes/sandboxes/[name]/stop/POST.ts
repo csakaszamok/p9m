@@ -1,4 +1,5 @@
 import { requirePrincipal } from '../../../../services/principal'
+import { throwSignIn } from '../../../../services/login/asCaller'
 import { getOwnedSandbox } from '../../../../services/access'
 import { sandboxService } from '../../../../services/sandbox'
 import { audited } from '../../../../services/audit/audited'
@@ -25,6 +26,7 @@ export default audited('POST sandboxes/[name]/stop', async (req: Request): Promi
     await sandboxService.stopSandbox(p, name)
     return Response.json({ status: 'stopped', name })
   } catch (err) {
+    throwSignIn(err)
     const msg = err instanceof Error ? err.message : 'error'
     if (msg.includes('not found')) return Response.json({ error: msg }, { status: 404 })
     return Response.json({ error: msg }, { status: 500 })

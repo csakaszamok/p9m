@@ -13,7 +13,7 @@ A sandbox is a **runtime** (how it runs) plus a **template** (what runs inside),
 |----------|------------------|
 | `starter` | a hello app; deploy yours with `docker`, SSH or an agent |
 | `portainer` | the same with Portainer, a web UI for the sandbox's Docker (its address and password in the API and the panel; it runs with `-H unix:///var/run/docker.sock`, so its environment exists from the start) |
-| `claude-code` | Claude Code in Docker Sandboxes' (`sbx`) image, `docker/sandbox-templates:claude-code`, next to the sandbox's own Docker, and a hello app: open the sandbox's terminal in the `claude` container and run `claude`; it builds and runs with `docker compose`, and what it publishes gets an address. Its home directory is a volume (the sign-in and `~/workspace` survive sleep). The image is large: about 5 GB of disk per sandbox |
+| `claude-code` | Claude Code in Docker Sandboxes' (`sbx`) image, `docker/sandbox-templates` (its `claude-code` one), next to the sandbox's own Docker, and a hello app: open the sandbox's terminal in the `claude` container and run `claude`; it builds and runs with `docker compose`, and what it publishes gets an address. Its home directory is a volume (the sign-in and `~/workspace` survive sleep). The image is large: about 5 GB of disk per sandbox |
 | `claude-code-minimal` | the same, slim: `ghcr.io/csakaszamok/p9m-claude-code-minimal` (built from `images/claude-code-minimal`, refreshed weekly when a new Claude Code is out, or by hand from the repository's Actions tab; `:cc-<Claude Code version>` pins one build) has Claude Code, the Docker CLI with compose and buildx, git and little else, about 1.5 GB of disk per sandbox. The agent builds and runs the apps in containers, so it needs no toolchains of its own |
 | `claude-code-ecc` | the slim one with [ECC](https://github.com/affaan-m/ECC) installed into Claude Code as the `ecc@ecc` plugin (pinned to a release): agents, skills and hooks for a plan → test → review workflow, Node.js and Python for its hooks. For trying ECC out: it adds about 31k tokens of context to every session, and its gate asks Claude to state the request before the first shell command of a session. `ghcr.io/csakaszamok/p9m-claude-code-ecc`, built from `images/claude-code-ecc` on the slim one, refreshed with it; about 2 GB of disk per sandbox |
 | `tcp-demo` | a demo of [TLS TCP addresses](networking.md#tls-tcp-addresses): Postgres, Redis, SSH and pgweb |
@@ -21,7 +21,7 @@ A sandbox is a **runtime** (how it runs) plus a **template** (what runs inside),
 
 All runtimes have the same wiring (FRP tunnel, Traefik route, Sablier sleep/wake, `docker_data` volume, archive on delete). The sysbox image runs plain `dockerd`, so its TLS listener is configured through the runtime's `daemon_json` field, which Purgatorium merges into the generated `daemon.json`; the kata image runs Docker's dind entrypoint, which sets up TLS and the 2376 listener from `/certs` itself. Only `sysbox` and `kata` belong on a server. Unless `ALLOWED_RUNTIMES` says otherwise, `sysbox` and `qemu` are allowed, and `qemu` only on the host it is for, Docker Desktop on Windows (see [Security](security.md)).
 
-**The `kata` runtime** (`runtimes/kata.yaml`) runs the sandbox in a microVM: Kata 4.3.1 or newer (runtime-rs) with Cloud Hypervisor, and the image `ghcr.io/csakaszamok/foxglove:0.15.0-kata`. Things that differ from `sysbox`:
+**The `kata` runtime** (`runtimes/kata.yaml`) runs the sandbox in a microVM: Kata 4.3.1 or newer (runtime-rs) with Cloud Hypervisor, and the image `ghcr.io/csakaszamok/foxglove:0.16.0-kata`. Things that differ from `sysbox`:
 
 - The sandbox container is not `privileged`, but inside the guest it has all capabilities and unconfined seccomp, AppArmor and systempaths (so the inner Docker works): the VM is the boundary, not the container's own restrictions.
 - Docker's embedded DNS cannot be reached from inside a Kata guest, so each Kata sandbox gets a small CoreDNS sidecar (`<name>-dns`, `coredns/coredns:1.11.3`) at a fixed address on the sandbox's own network. That network is a `/28` taken from `SANDBOX_SUBNET_POOL` ([Configuration](configuration.md)); when the pool is used up, creating a Kata sandbox fails with a 503.
@@ -31,9 +31,9 @@ All runtimes have the same wiring (FRP tunnel, Traefik route, Sablier sleep/wake
 
 ## The `sysbox-vm` runtime (VM (no Docker))
 
-A `sysbox-vm` sandbox (`runtimes/sysbox-vm.yaml`, the image `ghcr.io/csakaszamok/foxglove:0.15.0-sysbox-vm`) is not a Docker host: it is a Debian machine with systemd, isolated by Sysbox as a `sysbox` sandbox is. Use it like a small VM: log in as root over SSH (`<sandbox>-shell-tcp`, [Shell and logs](shell-and-logs.md)), `apt install` what you need, run your apps as systemd services.
+A `sysbox-vm` sandbox (`runtimes/sysbox-vm.yaml`, the image `ghcr.io/csakaszamok/foxglove:0.16.0-sysbox-vm`) is not a Docker host: it is a Debian machine with systemd, isolated by Sysbox as a `sysbox` sandbox is. Use it like a small VM: log in as root over SSH (`<sandbox>-shell-tcp`, [Shell and logs](shell-and-logs.md)), `apt install` what you need, run your apps as systemd services.
 
-- **These folders are kept:** `/etc`, `/usr`, `/var`, `/opt`, `/root`, `/home` and `/srv`. The four system folders are overlays: the image's folders, copied once per image into a shared, read-only base, with the sandbox's own changes on top. A create copies nothing ([System folders](sysbox-vm-system-folders.md); sandboxes made before this release keep volumes filled from the image once). `/root`, `/home` and `/srv` are volumes. What you install survives sleep, deep sleep and a Purgatorium upgrade. **Anything outside them is not kept:** a folder made at the root (`/data`, `/app`) is gone when the machine is made anew (a deep sleep, an image upgrade, a mount added), and is in no backup. Put data under `/srv`, `/opt`, `/var/lib` or a home folder. (The root cannot simply be made read-only: under Sysbox that stops systemd.) Under `/var`, the folders Sysbox keeps for a Docker or Kubernetes inside a container (`/var/lib/docker`, `/var/lib/containerd`, `/var/lib/kubelet`, `/var/lib/buildkit` and the like) are Sysbox's own, not the volume: what is written there is not kept either. For Docker, use the `sysbox` runtime. Its operating system's updates (`apt upgrade`) are then yours, as on any VM; an upgrade of Purgatorium updates only Purgatorium's own parts (the tunnel, the SSH setup, under `/p9m` in the machine).
+- **These folders are kept:** `/etc`, `/usr`, `/var`, `/opt`, `/root`, `/home` and `/srv`. The four system folders are overlays: the image's folders, copied once per image into a shared, read-only base, with the sandbox's own changes on top. A create copies nothing ([System folders](sysbox-vm-system-folders.md); sandboxes made before 0.23.7 keep volumes filled from the image once). Leave the container `<sandbox>-holder` alone: it never runs, and keeps those folders' volumes from Docker's clean-up. Never run `docker volume prune -a` on a server with sandboxes. `/root`, `/home` and `/srv` are volumes. What you install survives sleep, deep sleep and a Purgatorium upgrade. **Anything outside them is not kept:** a folder made at the root (`/data`, `/app`) is gone when the machine is made anew (a deep sleep, an image upgrade, a mount added), and is in no backup. Put data under `/srv`, `/opt`, `/var/lib` or a home folder. (The root cannot simply be made read-only: under Sysbox that stops systemd.) Under `/var`, the folders Sysbox keeps for a Docker or Kubernetes inside a container (`/var/lib/docker`, `/var/lib/containerd`, `/var/lib/kubelet`, `/var/lib/buildkit` and the like) are Sysbox's own, not the volume: what is written there is not kept either. For Docker, use the `sysbox` runtime. Its operating system's updates (`apt upgrade`) are then yours, as on any VM; an upgrade of Purgatorium updates only Purgatorium's own parts (the tunnel, the SSH setup, under `/p9m` in the machine).
 - **Apps get addresses from the ports you declare**, not from container labels: the **Ports** editor on the **App ports** tab, `PUT /sandboxes/<name>/ports` or the MCP tool `set_ports` ([Declared ports](networking.md#declared-ports-vm-sandboxes)). Raw TCP stays off unless you ask for it, as in other sandboxes.
 - **Only the `empty` template:** there is no Docker to run a stack in. The Docker parts of the console and API (Containers, Docker keys, the docker export, `/p9m:init`, the Claude desktop app's sessions) are not offered for it.
 - **Files** shows `/root`, `/home`, `/srv`, `/opt` and `/etc`. Backups, archives and copies take these folders, without the contents of the apt cache, `/var/tmp` and the journal, and with its declared ports.
@@ -42,7 +42,7 @@ A `sysbox-vm` sandbox (`runtimes/sysbox-vm.yaml`, the image `ghcr.io/csakaszamok
 
 ## The `qemu` runtime
 
-**For Docker Desktop on Windows only.** There `sysbox` cannot run and `kata` cannot be installed, and a privileged container would be root in Docker Desktop's VM, next to every other container's data and the Windows drives Docker Desktop shares. The `qemu` runtime (`runtimes/qemu.yaml`, the image `ghcr.io/csakaszamok/foxglove:0.15.0-qemu`) boots each sandbox as a VM instead, with QEMU and KVM inside an ordinary container that gets `/dev/kvm` and nothing else: not privileged, no added capability, Docker's default seccomp and AppArmor. Nothing is installed on Windows or in WSL. Inside, a `qemu` sandbox is what a `kata` one is: the same image contents, its own Docker, SSH, apps, the web shell, the Files tab, sleep and deep sleep, archive, copy and export.
+**For Docker Desktop on Windows only.** There `sysbox` cannot run and `kata` cannot be installed, and a privileged container would be root in Docker Desktop's VM, next to every other container's data and the Windows drives Docker Desktop shares. The `qemu` runtime (`runtimes/qemu.yaml`, the image `ghcr.io/csakaszamok/foxglove:0.16.0-qemu`) boots each sandbox as a VM instead, with QEMU and KVM inside an ordinary container that gets `/dev/kvm` and nothing else: not privileged, no added capability, Docker's default seccomp and AppArmor. Nothing is installed on Windows or in WSL. Inside, a `qemu` sandbox is what a `kata` one is: the same image contents, its own Docker, SSH, apps, the web shell, the Files tab, sleep and deep sleep, archive, copy and export.
 
 It needs KVM in Docker Desktop ([Install](install.md#windows-docker-desktop-and-the-qemu-runtime) says how to check). With `DEFAULT_RUNTIME=auto`, new sandboxes get `qemu` there when KVM works and `qemu` is allowed; at start the server log says which runtime `auto` picked and why. On a Linux host, or Docker Desktop for Mac or Linux, a `qemu` sandbox is refused ("on Linux use kata") unless `ALLOWED_RUNTIMES` names `qemu` itself (the default list and `all` do not count), as the end-to-end tests do on GitHub's KVM runners.
 
@@ -56,7 +56,50 @@ What differs from `kata`:
 - A copy keeps its runtime: a `qemu` sandbox is copied into a `qemu` sandbox. The inner Docker's data does not move between runtimes.
 - **Backups of `qemu` sandboxes are not available yet** ([Backups](backups.md)).
 
+## Adding a runtime
+
 **Runtimes** are `runtimes/<name>.yaml`: a `description`, the sandbox's own `docker_compose` (the DinD container, frps, socat, and their Traefik and Sablier labels) and an optional `daemon_json`.
+
+**A runtime of your own** goes beside the shipped ones, in a folder that `p9m`, `p9m-executor` and `docker-filter` all have at `/app/runtimes`. The folder replaces the image's, so it must hold the shipped files too. In the folder of `docker-compose.yml`, with the version you run:
+
+```bash
+mkdir -p runtimes
+docker run --rm --entrypoint tar ghcr.io/csakaszamok/p9m:0.26.0 -C /app/runtimes -cf - . | tar -C runtimes -xf -
+cp my-runtime.yaml runtimes/ && chmod -R a+rX runtimes
+```
+
+```yaml
+# docker-compose.override.yml (docker compose reads it by itself, unless .env sets COMPOSE_FILE: then name it there)
+services:
+  p9m:
+    volumes: ["./runtimes:/app/runtimes:ro"]
+  p9m-executor:
+    volumes: ["./runtimes:/app/runtimes:ro"]
+  docker-filter:
+    volumes: ["./runtimes:/app/runtimes:ro"]
+```
+
+Name it in `.env` (`ALLOWED_RUNTIMES=sysbox,sysbox-vm,my-runtime`), then `docker compose up -d`.
+
+- **After every change of a file there:** `docker compose restart docker-filter`, which reads the images once, at its start.
+- **At every upgrade** run the `docker run` line again with the new version, before `docker compose up -d`: else new sandboxes are made from the old release's files.
+
+**What `docker-filter` allows it.** With `DOCKER_RULES=enforce` (the default) Purgatorium may only ask Docker for what the runtimes in that folder and their shape need ([Security](security.md)):
+
+- **Images:** those the files in `docker-filter`'s folder name in their `image:` lines, by repository, whatever the tag. An image from another repository is refused while `docker-filter` does not have the file.
+- **Names:** `container_name` is `${name}` for the `sandbox` service and `${name}-<service>` for the others, or left out.
+- **Services:** `sandbox`, `frps`, `socat` and `dns`, no other.
+- **Commands:** `sandbox` has no `command`, `entrypoint`, `user`, `working_dir` or `healthcheck` (put them into its image); the others have exactly those of the shipped files.
+- **Labels and names:** every `traefik.*` and `sablier.*` label exactly as in the shipped files, those of the router all of them and on `socat` only; labels of your own under other names are free. Only `frps` and `socat` are on `traefik-net`, with no alias but `${name}` for `frps`. No `hostname`.
+- **OCI runtime:** the `runtime:` beside the image in the file (`runc` without one). `frps`, `socat` and `dns` have none. A sandbox made with an earlier version of the image runs on it too; when the files of one repository name several OCI runtimes, end the tag as the shipped ones do (`1.2.0-sysbox`, `-sysbox-vm`, `-kata`, `-qemu`).
+- **Variables:** `frps` and `dns` have none, `socat` only `FRPS_API_AUTH` as in the shipped files. A `sandbox` service without a `runtime:` has none that names a program (`PATH`, `LD_*`, ...), and values without quotes, `$` and other signs of a shell.
+- **Commands in a sandbox on `runc`** (Purgatorium's terminal, Files tab and starter stack): only through `p9m-vm-exec`, so the file has the label `p9m.exec: p9m-vm-exec` and the image that program.
+- **Mounts on `runc`:** a `sandbox` service without a `runtime:` mounts only below `/vm/rootfs/`; `frps` and `dns` mount only their settings file, `socat` nothing.
+- **Volumes and networks** (but `p9m_files`, below)**:** without a `name:` of their own (Docker Compose then calls them `<sandbox>_<name>`), or with one that begins with `${name}_`. No volume is called `system` or ends with `_system`: those are the ones behind a `sysbox-vm` sandbox's system folders. One that is there already under another name can still be used.
+- **The sandbox's own files** (`source: p9m_files`, each by its `subpath: "${sandbox_path}/..."` with `nocopy: true`): those the shipped runtimes mount, and writable only where they do. `p9m_files` is the volume of all sandboxes' files, `{ external: true, name: "${files_volume}" }`; without a `subpath` it is refused. Purgatorium fills in both variables, `<owner>/<name>` and the volume's name. A file with `${sandbox_dir}`, a path of the host, is from before 0.26: no new sandbox can be made with it ([what to change](upgrading.md#a-runtime-of-your-own)).
+- **Not allowed, whatever the file says:** a capability (but under `kata`), a device other than `/dev/kvm`, a host folder outside `HOST_MOUNT_ROOTS`, an OCI runtime other than `runc`, `sysbox-runc` and `kata`. For these set `DOCKER_RULES=report` or `off` ([Configuration](configuration.md)), which takes the protection away for everything Purgatorium asks Docker.
+
+What is refused cannot be created, nor made again after a deep sleep; `docker compose logs docker-filter` names the rule.
 
 **Capabilities.** A runtime file may say what the runtime provides, in an optional `capabilities` block:
 
@@ -71,9 +114,11 @@ capabilities:
 - A sandbox keeps the capabilities it was created with (`p9m.docker` and `p9m.apps` on its sandbox container). Editing or removing the runtime file later does not change an existing sandbox; a sandbox made before capabilities existed is a Docker sandbox.
 - On a runtime with `docker: false`, a sandbox can only be made from a template without services (`empty`), and the routes that need its Docker (Docker keys, export, project link, containers, volumes, the log stream, Claude Code) answer 409 `this sandbox runs no Docker`. No runtime shipped with Purgatorium has `docker: false` yet.
 
+## Adding a template
+
 **Templates** are directories, `templates/<name>/`:
 
-- `compose.yaml` (required): the stack deployed into the sandbox's own Docker on creation, a plain compose file.
+- `compose.yaml` (required): the stack deployed into the sandbox's own Docker on creation, a plain compose file. The shipped ones name each image by its version and digest (`postgres:16.16-alpine@sha256:…`), so a tag moved by somebody else changes nothing in new sandboxes; only [our own Claude Code images](verify.md#an-image) follow `:latest`. Do the same in yours.
 - `template.yaml` (optional, every field optional): `description` (default: the directory name), `before_script` (JavaScript run on create; what it returns becomes `${variables}` for both compose files and the sandbox's `extras`, e.g. a generated password), `idle_timeout` (Go duration, default `30m`: how long a sandbox may go without HTTP traffic before it sleeps; a create request can override it), `deep_sleep_after` (default `7d`), `inner_project_name` (default `inner`).
 
 A new template is a new directory; it shows up in `GET /templates` and the form without a restart. In both files Purgatorium fills in `${name}`, `${raw_name}`, `${host_domain}` (the domain of the sandbox's addresses: `APPS_DOMAIN`, or `HOST_DOMAIN` without it), `${template_name}`, `${runtime_name}` and whatever `before_script` returned; any other `${…}` is left for docker compose (write `$$` for a literal `$`). Publish a port on all interfaces (`"5432:5432"`) to give it a link, and add `p9m.tcp: "true"` for a [TLS TCP address](networking.md#tls-tcp-addresses) (a public app has one anyway); a port on `127.0.0.1` stays private to the sandbox; a `p9m.connect.user` label puts its login into the **Connect…** commands. Pass passwords through variables whose name contains `PASSWORD` (or `TOKEN`, `SECRET`, `KEY`): **Starter stack…** masks those.

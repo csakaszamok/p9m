@@ -28,6 +28,7 @@ export interface Hold {
   remade?: true
 }
 
+/** services/helperCommands.ts has this name too, in what a backup leaves out */
 export const HOLD_FILE = 'hold.json'
 export const NOTHING_HELD = 'nothing'
 
@@ -69,11 +70,27 @@ export function assertNotHeld(composePath: string): void {
   if (hold) throw new HeldError(path.basename(dir), hold)
 }
 
-/** For a migration at Purgatorium's start: whether to leave this sandbox for the next start, since it is held. */
+/** Those a migration at the start left since they were held: looked at once more at its end (migrationRound.ts) */
+const left = new Set<string>()
+export function takeLeft(): Set<string> {
+  const names = new Set(left)
+  left.clear()
+  return names
+}
+
+/** For a migration at Purgatorium's start: whether to leave this sandbox for later, since it is held. */
 export function skipHeld(migration: string, name: string, dir: string): boolean {
   const hold = holdIn(dir)
-  if (hold) console.log(`[${migration}] ${name}: held for a ${hold.reason}, left for Purgatorium's next start`)
+  if (hold) { left.add(name); console.log(`[${migration}] ${name}: held for a ${hold.reason}, left for later`) }
   return hold !== null
+}
+
+/** The same for a hold that came while it was at work: true when that is why its start or create did not go through */
+export function heldMeanwhile(migration: string, name: string, err: unknown): boolean {
+  if (!(err instanceof HeldError)) return false
+  left.add(name)
+  console.log(`[${migration}] ${name}: held meanwhile (${err.message}), left for later`)
+  return true
 }
 
 /** The hold that was released and after which the sandbox is still to be started again, or null. */

@@ -1,3 +1,6 @@
+// First, before any other module runs: an old docker-compose.yml stops the web here
+import "./services/executor/required";
+import "./services/login/required";
 import { appsDomain } from "./services/domains";
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
 import { startAudit } from "./services/audit";
@@ -8,12 +11,13 @@ import { startAccessRefresher } from "./services/appAccess/traefik";
 import { internalOnly, internalListenAddress, INTERNAL_NETWORK, INTERNAL_PORT } from "./services/appAccess/internal";
 import { errorPage, ERROR_PAGE_PATH } from "./services/errorPage";
 import { startSessionWatch } from "./services/sessionWatch";
+import { startKeyWatch } from "./services/sandboxKeys";
 import { startLockWatch } from "./services/lockWatch";
 import { startExecutorEvents } from "./services/executorEvents";
 import { startTrafficKeepAlive } from "./services/trafficKeepAlive";
-import { openSignInWarning } from "./services/allowlist";
 import { requestPath } from "./services/requestPath";
-import { insecureConfigWarnings, insecureConfigErrors, hostMountWarnings, auditWarnings, egressWarnings, egressSettingsWarnings, egressNetMovedWarnings } from "./services/configWarnings";
+import { listRuntimes } from "./services/runtimeLoader";
+import { insecureConfigWarnings, hostMountWarnings, auditWarnings, egressWarnings, egressSettingsWarnings, egressNetMovedWarnings } from "./services/configWarnings";
 import { egressActive, gatewayAddresses } from "./services/egress/gateways";
 import { expireEntries } from "./services/egress/actions";
 import { pingSyncAll } from "./services/egress/ping";
@@ -25,35 +29,43 @@ import { startTcpGateway } from "./services/tcpGateway";
 import { resolveTcpHost, sshSandboxOf, resolveDockerHost } from "./services/tcpRoutes";
 import { findSandboxDirByHost, primeSablierSession } from "./services/wake";
 import { tcpTlsCredentials } from "./services/tcpCert";
-import { ensureKeyPair } from "./services/registryAuth";
 import { stat, readdir } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import { writeWebResponse, readBody } from "./services/http";
+import { readBody } from "./services/http";
 import { bodyLimit } from "./services/bodyLimit";
 import { attachTerminals } from "./services/terminalServer";
-import { CLIENT_IP_HEADER, clientAddress, startTraefikWatch } from "./services/loginGuard";
-import { getCookie, SESSION_COOKIE, setsSessionCookie, touchedSessionCookie } from "./services/session";
+import { clientAddress, startTraefikWatch } from "./services/clientAddress";
+import { askedWith, takeProof, withLogin } from "./services/login/context";
+import { initLogin } from "./services/login/index";
+import { answerWith, goneSignal } from "./services/webAnswer";
 import { repoInfo, p9mVersion } from "./services/repoInfo";
 import { isHubHost } from "./services/hub/config";
 import { handleHub } from "./services/hub/router";
+import { swaggerPage } from "./services/ui/swaggerPage";
 import { mcpCaller, mcpToolsFor } from "./services/mcp";
 import { runWithAuditContext } from "./services/audit/context";
-import { requestAddress } from "./services/clientIp";
+import { CLIENT_IP_HEADER, requestAddress } from "./services/clientIp";
 // From the base image (ghcr.io/csakaszamok/rododentron): the API routes as MCP tools
 import { createMcpHandler } from "./mcp-core";
-import { startExecutorBackground } from "./services/executor/background";
 import { resumeScans } from "./services/registryScans";
 import { notifySecret } from "./services/notifySecret";
 import { resourceDefaults } from "./services/resources";
 import { subnetPool } from "./services/subnetPool";
 import { startScriptSocket } from "./services/scriptSocket";
-import { initExecutor, executor, serverWarnings } from "./services/executor/index";
+import { certsUnreadable, unusable } from "./services/webData";
+import { ownerOfSandbox, sandboxesDir } from "./services/sandboxPaths";
+import { initExecutor, executor } from "./services/executor/index";
 import { startExecutorDrain } from "./services/executor/drain";
+import { CARRY_SOCKET, startInnerCarrier } from "./services/innerCarrier";
 
-// Which executor: the p9m-executor container's socket, or with an old docker-compose.yml this process (loudly).
-// Settled before anything else: a call made meanwhile waits for it. No executor at all: exit, the container restarts.
-const executorKind = initExecutor().catch(err => { console.error("[executor]", err instanceof Error ? err.message : err); process.exit(1); });
+// The executor: the p9m-executor container's socket. Asked before anything else: a call made meanwhile waits for it.
+// No answer for two minutes: exit, the container restarts.
+const executorFound = initExecutor().catch(err => { console.error("[executor]", err instanceof Error ? err.message : err); process.exit(1); });
+// p9m-inner's connections to the sandboxes' Docker, carried for it (it has no network): it waits for the socket itself
+const innerCarrier = startInnerCarrier({ socketPath: CARRY_SOCKET(), known: name => ownerOfSandbox(name) !== null });
+// The login service: the p9m-login container's. Not waited for, and no reason to stop
+void initLogin();
 
 // Supports both old-style handler.ts (handle(req,res)) and
 // new-style METHOD.ts (default(req: Request): Promise<Response>)
@@ -136,7 +148,6 @@ async function scanRoutes(dir: string, base = ""): Promise<Array<{ path: string;
 async function buildSpec(): Promise<object> {
   const routes = await scanRoutes(join(process.cwd(), "routes"));
   const paths: Record<string, Record<string, unknown>> = {};
-  const hasAuth = !!TOKEN;
 
   for (const { path, method } of routes) {
     const mod = await loadHandler(path.replace(/^\//, "") || "/", method);
@@ -158,7 +169,7 @@ async function buildSpec(): Promise<object> {
       ...(meta.requestBody ? { requestBody: meta.requestBody } : {}),
       responses: meta.responses ?? { 200: { description: "OK" } },
       tags: (meta.tags as string[] | undefined) ?? [path.split("/").filter(Boolean)[0] ?? "default"],
-      ...(meta.security ? { security: meta.security } : hasAuth ? { security: [{ bearerAuth: [] }] } : {}),
+      ...(meta.security ? { security: meta.security } : {}),
     };
   }
 
@@ -167,34 +178,16 @@ async function buildSpec(): Promise<object> {
     openapi: "3.0.0",
     info: { title: apiTitle, version: p9mVersion() ?? "0.0.0" },
     components: { securitySchemes: { bearerAuth: { type: "http", scheme: "bearer" } } },
-    ...(hasAuth ? { security: [{ bearerAuth: [] }] } : {}),
     paths,
   };
 }
 
-const SWAGGER_UI = `<!DOCTYPE html>
-<html><head><title>Rododentron API</title><meta charset="utf-8">
-<link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist/swagger-ui.css"></head>
-<body style="margin:0"><div id="ui"></div>
-<script src="https://unpkg.com/swagger-ui-dist/swagger-ui-bundle.js"></script>
-<script>SwaggerUIBundle({url:"/swagger.json",dom_id:"#ui",deepLinking:true,layout:"BaseLayout",persistAuthorization:true})</script>
-</body></html>`;
-
 // --- HTTP szerver ---
-
-const TOKEN = process.env.TOKEN;
-
-function authorized(req: IncomingMessage): boolean {
-  if (!TOKEN) return true;
-  const header = req.headers.authorization;
-  if (header === `Bearer ${TOKEN}`) return true;
-  const qs = new URL(req.url ?? "/", "http://localhost").searchParams;
-  return qs.get("token") === TOKEN;
-}
 
 // Convert IncomingMessage to Web API Request
 // Read into memory, so capped (services/bodyLimit): 2 MB, the largest Files upload for a signed-in one
-async function toWebRequest(req: IncomingMessage): Promise<Request> {
+// signal: aborts what only a client that is still there needs
+async function toWebRequest(req: IncomingMessage, signal?: AbortSignal): Promise<Request> {
   const url = new URL(req.url ?? "/", `http://localhost`);
   const headers = new Headers();
   for (const [k, v] of Object.entries(req.headers)) {
@@ -208,36 +201,28 @@ async function toWebRequest(req: IncomingMessage): Promise<Request> {
     method: req.method ?? "GET",
     headers,
     body: body.length > 0 ? new Uint8Array(body) : undefined,
+    signal,
   });
 }
 
-/** A body over the cap (readBody): 413, and the connection closed so the rest is not read. */
-function tooLarge(err: unknown, res: ServerResponse): boolean {
-  if ((err as { status?: number }).status !== 413 || res.headersSent) return false;
-  res.writeHead(413, { "Content-Type": "application/json", Connection: "close" }).end(JSON.stringify({ error: `Request body too large` }));
-  return true;
-}
-
-const configErrors = insecureConfigErrors(process.env);
-if (configErrors.length) {
-  for (const e of configErrors) console.error(`FATAL: ${e}`);
-  console.error("FATAL: refusing to start — fix the settings above in .env, then docker compose up -d.");
+// What it writes and reads, tried before anything needs it: without root, one closed folder stops it
+const closed = [...unusable({ write: ["/app/data", process.env.TRAEFIK_DYNAMIC_DIR ?? "/app/traefik-dynamic"], read: [sandboxesDir()] }), ...certsUnreadable()];
+if (closed.length) {
+  for (const c of closed) console.error(`FATAL: ${c}`);
   process.exit(1);
 }
 console.log(`[tls] HTTPS ${syncTlsConfig()} (certs/tls.crt + certs/tls.key)`);
-// The registry mounts the certificate and the healthcheck waits for it, so on a
-// fresh install it has to exist before the first sandbox is created.
-ensureKeyPair();
 // The registry reads its notification secret from the data dir when it starts
 notifySecret();
 
-async function handle(req: IncomingMessage, res: ServerResponse, internal: boolean): Promise<void> {
+async function handle(req: IncomingMessage, res: ServerResponse, internal: boolean, scriptProof?: string): Promise<void> {
+  // A proof counts only from the script socket, which has taken it off already and gives it here
+  takeProof(req);
   const asked = requestPath(req.url ?? "/");
   if (asked === null) { res.writeHead(400).end("Bad Request"); return; }
-  let path = asked;
+  const path = asked;
   // The forwardAuth and the HTTP provider only on the internal port; nothing else there
   if (internalOnly(path) !== internal) { res.writeHead(404).end("Not Found"); return; }
-  const method = req.method ?? "GET";
 
   if (path.includes("..")) { res.writeHead(400).end("Bad Request"); return; }
 
@@ -252,37 +237,35 @@ async function handle(req: IncomingMessage, res: ServerResponse, internal: boole
     return;
   }
 
+  // Who is asking, asked once, before anything needs it (the body limit is the first)
+  await withLogin(askedWith(path, req, scriptProof), () => answer(req, res, path));
+}
+
+/** The rest of handle, with who is asking known (services/login/context.ts) */
+async function answer(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
+  const method = req.method ?? "GET";
+
   // The Hub host: only the Hub's own routes; Purgatorium's API, /mcp and /swagger never answer here
   if (isHubHost(req.headers.host)) {
-    try {
-      await writeWebResponse(await handleHub(await toWebRequest(req)), res);
-    } catch (err) {
-      if (tooLarge(err, res)) return;
-      console.error("[hub]", err);
-      if (!res.headersSent) res.writeHead(500).end("Internal Server Error");
-    }
+    await answerWith(req, res, { log: ["[hub]"], body: () => "Internal Server Error" }, async () => ({ response: await handleHub(await toWebRequest(req)) }));
     return;
   }
 
   if (path === "/swagger") {
-    res.writeHead(200, { "Content-Type": "text/html" }).end(SWAGGER_UI);
+    const page = swaggerPage();
+    res.writeHead(200, page.headers).end(page.body);
     return;
   }
   if (path === "/mcp") {
-    try {
+    await answerWith(req, res, { log: ["[mcp]"], body: String }, async () => {
       const webReq = await toWebRequest(req);
       const caller = mcpCaller(webReq);
-      const out = caller instanceof Response ? caller
-        // Per request: the tools listed depend on the caller's token
-        // In the audit context: the tool calls' events get the client's address and channel mcp
-        : await runWithAuditContext({ ip: requestAddress(webReq), channel: "mcp" },
-          () => createMcpHandler({ name: "p9m", version: repoInfo().version ?? undefined, include: mcpToolsFor(caller) })(webReq));
-      await writeWebResponse(out, res);
-    } catch (err) {
-      if (tooLarge(err, res)) return;
-      console.error("[mcp]", err);
-      if (!res.headersSent) res.writeHead(500).end(String(err));
-    }
+      if (caller instanceof Response) return { response: caller };
+      // Per request: the tools listed depend on the caller's token
+      // In the audit context: the tool calls' events get the client's address and channel mcp
+      return { response: await runWithAuditContext({ ip: requestAddress(webReq), channel: "mcp" },
+        () => createMcpHandler({ name: "p9m", version: repoInfo().version ?? undefined, include: mcpToolsFor(caller) })(webReq)) };
+    });
     return;
   }
   if (path === "/swagger.json") {
@@ -291,8 +274,6 @@ async function handle(req: IncomingMessage, res: ServerResponse, internal: boole
     return;
   }
 
-  if (!authorized(req)) { res.writeHead(401, { "WWW-Authenticate": "Bearer" }).end("Unauthorized"); return; }
-
   if (path === "/") path = "/index";
 
   // Replace [name] dynamic segments: /sandboxes/foo -> /sandboxes/[name]
@@ -300,33 +281,22 @@ async function handle(req: IncomingMessage, res: ServerResponse, internal: boole
   const routePath = await resolveRoutePath(path);
   if (routePath === null) { res.writeHead(404).end("Not Found"); return; }
 
-  try {
+  await answerWith(req, res, { log: ["Handler hiba [%s]:", path], body: String }, async () => {
     const handler = await loadHandler(routePath, method);
-    if (!handler) { res.writeHead(404).end("Not Found"); return; }
+    if (!handler) { res.writeHead(404).end("Not Found"); return null; }
 
     if ("handle" in handler) {
       // Old-style Node.js handler
       await (handler as OldHandlerModule).handle(req, res);
-    } else if ("default" in handler) {
-      // New-style Web API handler
-      const webReq = await toWebRequest(req);
-      const webRes = await runWithAuditContext({ ip: requestAddress(webReq), channel: "api" }, () => (handler as NewHandlerModule).default(webReq));
-      // Opening a page is doing something: the session's idle time starts again (background polls are not pages)
-      if (method === "GET" && req.headers["sec-fetch-mode"] === "navigate" && !setsSessionCookie(webRes.headers.getSetCookie())) {
-        const touched = touchedSessionCookie(getCookie(webReq, SESSION_COOKIE));
-        // A Response.redirect() has immutable headers: that page is not opened, nothing to renew
-        if (touched) try { webRes.headers.append("set-cookie", touched); } catch { /* immutable */ }
-      }
-      await writeWebResponse(webRes, res);
-    } else {
-      res.writeHead(500).end("Invalid handler module");
+      return null;
     }
-  } catch (err) {
-    if (tooLarge(err, res)) return;
-    // The path as an argument, not in the format string: a % in the URL is not a format directive
-    console.error("Handler hiba [%s]:", path, err);
-    if (!res.headersSent) res.writeHead(500).end(String(err));
-  }
+    if (!("default" in handler)) { res.writeHead(500).end("Invalid handler module"); return null; }
+    // New-style Web API handler
+    // Reads only: a change that was asked for is made, whoever waits for it
+    const webReq = await toWebRequest(req, method === "GET" ? goneSignal(res) : undefined);
+    const response = await runWithAuditContext({ ip: requestAddress(webReq), channel: "api" }, () => (handler as NewHandlerModule).default(webReq));
+    return { response, renewFor: webReq };
+  });
 }
 // Traefik's addresses: only Traefik's X-Forwarded-For is believed (clientAddress)
 startTraefikWatch();
@@ -377,13 +347,13 @@ startAccessRefresher();
 startSessionWatch();
 // A locked sandbox that fell asleep: its containers go, so that nothing starts it
 startLockWatch();
+// An SSH key its owner removed that is still in a sandbox: taken out
+void executorFound.then(startKeyWatch);
 
 // What the web does after the executor's work: sessions, routes (services/executorEvents.ts)
 startExecutorEvents();
 // The topbar's GitHub star and fork counts: fetched now, so the first page has them
 repoInfo();
-// OIDC with no OIDC_ALLOWED_DOMAINS / OIDC_ALLOWED_EMAILS (only with OIDC_ALLOW_ANYONE=true): anyone with an account at the provider gets in
-{ const open = openSignInWarning(); if (open) console.warn(open); }
 // Scans interrupted by a restart run again (their repos stay private meanwhile)
 void resumeScans().catch(err => console.error("[registry] resuming scans:", err));
 raiseConnectTimeout();
@@ -400,23 +370,13 @@ let pingRound: Promise<void> | null = null;
 setInterval(() => { if (egressActive() && !pingRound) pingRound = pingSyncAll().finally(() => { pingRound = null; }); }, 20_000).unref();
 // Entries allowed for an hour, when it is over: their addresses wait again
 setInterval(() => { if (egressActive()) void expireEntries(); }, 20_000).unref();
-for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, () => { try { flushSeen(); } finally { process.exit(0); } });
-void executorKind.then(kind => {
-  if (kind === "socket") {
-    // Its events, in this log too (the Audit page, AUDIT_SYSLOG); its background work is its own. Each new start of it
-    // (an executor restarted alone) is told the ranges and the firewall's status again: its background work waits for them
-    startExecutorDrain(executor(), { onBoot: async () => { await egressReady; await announceToExecutor(); } });
-    return;
-  }
-  // An old docker-compose.yml: the executor's own work here, as before: samplers, the registry's clean-up, the
-  // migrations (once the firewall has its answer) and backups
-  const say = () => { for (const w of serverWarnings()) console.warn(w); };
-  say();
-  setInterval(say, 3_600_000).unref();
-  startExecutorBackground({ egressReady });
-});
+for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, () => { try { innerCarrier.stop(); flushSeen(); } finally { process.exit(0); } });
+// The executor's events, in this log too (the Audit page, AUDIT_SYSLOG); its background work is its own. Each new start of
+// it (an executor restarted alone) is told the ranges and the firewall's status again: its background work waits for them
+void executorFound.then(() => startExecutorDrain(executor(), { onBoot: async () => { await egressReady; await announceToExecutor(); } }));
 // The audit log opens at once: it needs nothing the migrations touch
 startAudit();
+listRuntimes() // names a runtime file that cannot be used, once
 for (const warning of [...insecureConfigWarnings(process.env), ...hostMountWarnings(process.env), ...auditWarnings(process.env)]) console.warn(warning);
 
 

@@ -10,11 +10,19 @@ services:
     # The released image: it carries the templates, runtimes and the files p9m-init installs.
     # To work on the code, add docker-compose.dev.yml (COMPOSE_FILE=docker-compose.yml:docker-compose.dev.yml,
     # and COMPOSE_PATH_SEPARATOR=: on Windows, in .env).
-    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.24.0}
+    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.26.0}
     ports:
       # Direct plain-HTTP API port (scripts, local dev): on this machine only. P9M_API_BIND=0.0.0.0 opens it
       # to every network, without TLS; everyone else goes through Traefik (PUBLIC_URL)
       - "${P9M_API_BIND:-127.0.0.1}:8081:3000"
+    # Without root, always, and without a capability (services/webUser.ts): nothing but its mounts can be written, no
+    # program gives it more rights
+    user: "10001:10001"
+    read_only: true
+    # pm2's and tsx's own files; and nothing where the login service keeps its lists (./data below has them)
+    tmpfs: [/tmp, /app/data/login]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     # No Docker access, and the sandbox folders read-only: Docker and every change to a sandbox go through
     # p9m-executor (its socket below; docs/security.md)
     volumes:
@@ -27,11 +35,21 @@ services:
       - p9m_executor:/run/p9m-executor:ro
       # The admin scripts' way in, from p9m-executor: a socket only their routes pass (services/scriptSocket.ts)
       - p9m_web:/run/p9m-web
+      # The certificate in certs/, which the web may not be able to read: p9m-web-data copies it, nobody else mounts it
+      - p9m_certs:/run/p9m-certs:ro
+      # Who is asking, and all that makes a sign-in: asked of p9m-login on its socket (services/login/client.ts)
+      - p9m_login:/run/p9m-login:ro
+      # Where it brings p9m-inner the connections to the sandboxes' own Docker
+      - p9m_inner_carry:/run/p9m-inner-carry:ro
     environment:
-      # NOTE: Do NOT set TOKEN here — the base image's global TOKEN gate would block the UI and sign-in.
-      # Per-route auth is handled by ADMIN_TOKEN in services/auth.ts instead.
-      # No default: setup.sh writes a random one into .env
-      ADMIN_TOKEN: ${ADMIN_TOKEN:?ADMIN_TOKEN is not set in .env - run ./setup.sh, it fills in a random one}
+      # Who may call a route is asked of p9m-login (services/login/context.ts)
+      P9M_LOGIN_SOCKET: /run/p9m-login/login.sock
+      P9M_INNER_CARRY: /run/p9m-inner-carry/carry.sock
+      # Only to refuse one that is still in .env: the web service always runs as the user above
+      WEB_USER: ${WEB_USER:-}
+      # /tmp is the only place of its own it can write
+      HOME: /tmp
+      PM2_HOME: /tmp/.pm2
       DEFAULT_RUNTIME: ${DEFAULT_RUNTIME:-auto}
       # Runtimes new sandboxes may use (comma list, or all); empty: sysbox,qemu (qemu only on Docker Desktop for Windows). kata (a VM per sandbox) once the host is set
       # up for it (ALLOWED_RUNTIMES=sysbox,kata).
@@ -62,6 +80,8 @@ services:
       SANDBOX_DISK: ${SANDBOX_DISK:-20g}
       # off: a sandbox's inner Docker does not clean dangling images and build cache when it stops
       SLEEP_PRUNE: ${SLEEP_PRUNE:-on}
+      # What every sandbox's name begins with (<prefix>-<name>). Not to be changed once there are sandboxes
+      SANDBOX_PREFIX: ${SANDBOX_PREFIX:-p9m}
       # Where Kata sandboxes get their own /28 (empty: 10.213.0.0/16); must not overlap the host's other networks
       SANDBOX_SUBNET_POOL: ${SANDBOX_SUBNET_POOL:-}
       # Host folders the admin may mount into a sandbox (comma list, e.g. /srv/shared); empty: no mounts
@@ -85,27 +105,19 @@ services:
       DEEP_SLEEP_CHECK_INTERVAL: ${DEEP_SLEEP_CHECK_INTERVAL:-1m}
       # Max sandboxes per signed-in user (0 = unlimited); the admin is not limited
       SANDBOX_QUOTA: ${SANDBOX_QUOTA:-3}
-      # UI sign-in. Admin: local account. Everyone else: OIDC (Google or any OpenID Connect provider).
+      # Up to this many while the server has room (0 = no maximum); empty: none above SANDBOX_QUOTA
+      SANDBOX_QUOTA_MAX: ${SANDBOX_QUOTA_MAX:-}
+      # The largest file the Files tab takes. A body is read into memory first
+      FILES_MAX_UPLOAD: ${FILES_MAX_UPLOAD:-100m}
       PUBLIC_URL: ${PUBLIC_URL:-http://${UI_HOST:-p9m.${HOST_DOMAIN:-lvh.me}}}
       UI_HOST: ${UI_HOST:-}
       # The users' own address: sign-in, /activate, /p9m:init; UI_HOST is then the admin's (and theirs with USER_CONSOLE). Empty: sbx.<HOST_DOMAIN>; off: "off"
       USER_HOST: ${USER_HOST:-sbx.${HOST_DOMAIN:-lvh.me}}
-      SESSION_SECRET: ${SESSION_SECRET:-}
-      # Signed out after this long without doing anything in the web UI (e.g. 30m, 2h; off: never)
-      SESSION_IDLE_TIMEOUT: ${SESSION_IDLE_TIMEOUT:-30m}
+      # The sign-in's settings and secrets are p9m-login's (below). Here only who is who: the admin's user name (a refused
+      # sign-in with it is the admin's in the audit log), and the lists (apps, pages and quotas go by them too)
       ADMIN_USER: ${ADMIN_USER:-admin}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
-      # on: the admin can sign in with ADMIN_USER / ADMIN_PASSWORD (for emergencies; off: the form is not shown)
-      ADMIN_LOGIN: ${ADMIN_LOGIN:-off}
-      OIDC_ISSUER: ${OIDC_ISSUER:-}
-      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
-      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
-      OIDC_PROVIDER_NAME: ${OIDC_PROVIDER_NAME:-Google}
-      # Who may sign in with OIDC (comma lists). With OIDC on, one of them is needed, or OIDC_ALLOW_ANYONE=true
-      # (anyone with an account at the provider): otherwise Purgatorium refuses to start
       OIDC_ALLOWED_DOMAINS: ${OIDC_ALLOWED_DOMAINS:-}
       OIDC_ALLOWED_EMAILS: ${OIDC_ALLOWED_EMAILS:-}
-      OIDC_ALLOW_ANYONE: ${OIDC_ALLOW_ANYONE:-false}
       OIDC_ADMIN_EMAILS: ${OIDC_ADMIN_EMAILS:-}
       # App access (docs: app-access.md): who opens an app without p9m.access; the key of its cookies and tickets;
       # how long an app's cookie lasts (hours, 1-168; 8 when empty)
@@ -145,6 +157,18 @@ services:
     depends_on:
       p9m-executor:
         condition: service_healthy
+      # Its files belong to who it runs as
+      p9m-web-data:
+        condition: service_completed_successfully
+      # The lists are out of data/ before it runs (a WEB_USER in .env stops the start here)
+      p9m-login-data:
+        condition: service_completed_successfully
+      # Started, not healthy: with the login service ill the web still wakes sandboxes for their visitors
+      p9m-login:
+        condition: service_started
+      # Likewise: without it no containers and no logs are shown, and all else goes on
+      p9m-inner:
+        condition: service_started
     labels:
       traefik.enable: "true"
       # The UI, and the users' address (USER_HOST, sbx.<HOST_DOMAIN> when empty)
@@ -175,27 +199,189 @@ services:
     restart: unless-stopped
     logging: *logging
     healthcheck:
-      test: ["CMD-SHELL", "test -f /app/data/registry-auth.crt && test -f /app/data/registry-notify.secret"]
-      interval: 2s
+      test: ["CMD-SHELL", "test -f /app/data/registry-notify.secret"]
+      # Each check is a docker exec: every 10 s is enough once it is up. In the start_period Docker 25 and newer checks every
+      # 5 s by itself; a start_interval here would make an older compose refuse the whole file
+      interval: 10s
       timeout: 2s
-      retries: 30
-      start_period: 5s
+      retries: 6
+      start_period: 60s
+
+  # One-shot, on every up, before p9m-login-data moves anything and before p9m-executor: is Docker new enough (Engine 26.0)?
+  # If not it says so and nothing of Purgatorium starts (services/executor/engine.ts): running sandboxes run on, but their
+  # apps do not answer, as Traefik asks the web who may open them. It has docker-filter's socket and nothing else
+  p9m-engine:
+    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.26.0}
+    entrypoint: ["node_modules/.bin/tsx", "services/executor/askEngine.ts"]
+    volumes:
+      - docker_filter_executor:/run/docker-filter:ro
+    environment:
+      DOCKER_HOST: unix:///run/docker-filter/docker.sock
+    network_mode: none
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      docker-filter:
+        condition: service_healthy
+    restart: "no"
+    logging: *logging
+
+  # Who is asking: the secrets that make a sign-in, the access tokens' and the users' SSH keys' lists, behind a socket for
+  # the web and one for the admin scripts. No Docker, no port, and nobody else on its network, which is there for the
+  # OIDC provider (services/login/main.ts).
+  # One-shot, on every up, before p9m-login, p9m-web-data and p9m: moves the two lists from data/ into data/login at the
+  # first start of 0.26.0, never again (the web writes data/), and gives that folder and the three volumes to p9m-login
+  # (services/login/data.ts)
+  p9m-login-data:
+    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.26.0}
+    entrypoint: ["node_modules/.bin/tsx", "services/login/moveData.ts"]
+    volumes:
+      - ./data:/app/data
+      # All three, where p9m-login has them
+      - p9m_login:/run/p9m-login
+      - p9m_login_scripts:/run/p9m-login-scripts
+      - p9m_login_key:/run/p9m-login-key
+    environment:
+      # The release this file is from: a one-shot that does not get it refuses to start (services/login/select.ts)
+      P9M_COMPOSE: "0.26"
+      # Only to refuse one that is still in .env
+      WEB_USER: ${WEB_USER:-}
+    network_mode: none
+    # They say whether this version may start on the data here (services/executor/requiredVersion.ts), and on this Docker:
+    # nothing moves before
+    depends_on:
+      p9m-executor-data:
+        condition: service_completed_successfully
+      p9m-engine:
+        condition: service_completed_successfully
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    # SETUID, SETGID: where the owner does not say who may use a folder it tries as 10002 (Docker Desktop, NFS)
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+    logging: *logging
+
+  p9m-login:
+    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.26.0}
+    entrypoint: ["node_modules/.bin/tsx", "services/login/run.ts"]
+    user: "10002:10002"
+    volumes:
+      - ./data/login:/app/data/login
+      # Its socket for the web
+      - p9m_login:/run/p9m-login
+      # Its socket for the admin scripts, which gives out the admin's proof: only p9m-executor mounts it
+      - p9m_login_scripts:/run/p9m-login-scripts
+      # Its public key, new at each start: what the executor checks a proof with. The private one is never written
+      - p9m_login_key:/run/p9m-login-key
+    environment:
+      # tsx's own files
+      HOME: /tmp
+      # No default: setup.sh writes a random one into .env
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?ADMIN_TOKEN is not set in .env - run ./setup.sh, it fills in a random one}
+      SESSION_SECRET: ${SESSION_SECRET:-}
+      # Signed out after this long without doing anything in the web UI (e.g. 30m, 2h; off: never)
+      SESSION_IDLE_TIMEOUT: ${SESSION_IDLE_TIMEOUT:-30m}
+      ADMIN_USER: ${ADMIN_USER:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      # on: the admin can sign in with ADMIN_USER / ADMIN_PASSWORD (for emergencies; off: the form is not shown)
+      ADMIN_LOGIN: ${ADMIN_LOGIN:-off}
+      # Everyone else: OIDC (Google or any OpenID Connect provider)
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_PROVIDER_NAME: ${OIDC_PROVIDER_NAME:-Google}
+      # Who may sign in with OIDC (comma lists). With OIDC on, one of them is needed, or OIDC_ALLOW_ANYONE=true
+      # (anyone with an account at the provider): otherwise p9m-login refuses to start
+      OIDC_ALLOWED_DOMAINS: ${OIDC_ALLOWED_DOMAINS:-}
+      OIDC_ALLOWED_EMAILS: ${OIDC_ALLOWED_EMAILS:-}
+      OIDC_ALLOW_ANYONE: ${OIDC_ALLOW_ANYONE:-false}
+      OIDC_ADMIN_EMAILS: ${OIDC_ADMIN_EMAILS:-}
+      HUB_ALLOWED_DOMAINS: ${HUB_ALLOWED_DOMAINS:-}
+      HUB_ALLOWED_EMAILS: ${HUB_ALLOWED_EMAILS:-}
+      # The same values as the web's (above): the addresses the provider sends a browser back to
+      HUB_ENABLED: ${HUB_ENABLED:-false}
+      HUB_HOST: ${HUB_HOST:-}
+      HOST_DOMAIN: ${HOST_DOMAIN:-lvh.me}
+      PUBLIC_URL: ${PUBLIC_URL:-http://${UI_HOST:-p9m.${HOST_DOMAIN:-lvh.me}}}
+      UI_HOST: ${UI_HOST:-}
+      USER_HOST: ${USER_HOST:-sbx.${HOST_DOMAIN:-lvh.me}}
+    networks: [login-net]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      # Plain node: its socket for the web takes a connection
+      test: ["CMD", "node", "services/dockerFilter/check.cjs", "/run/p9m-login/login.sock"]
+      # As p9m's
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+    depends_on:
+      p9m-login-data:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    logging: *logging
+
+  # One-shot, on every up, before p9m: data/ (without data/executor and data/login), dynamic/ and the scripts' socket
+  # folder belong to the web's user, only what is not so yet (root's files from before 0.26.0), and p9m-inner's two
+  # folders to p9m-inner's. The web may not be able to read certs/: it gets a copy of the certificate, certs/ stays as
+  # the admin made it (services/webData.ts)
+  p9m-web-data:
+    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.26.0}
+    entrypoint: ["node_modules/.bin/tsx", "services/webDataRun.ts"]
+    volumes:
+      - ./data:/app/data
+      # Never the executor's files, whatever the web puts in data/
+      - ./data/executor:/app/data/executor:ro
+      - ./dynamic:/app/traefik-dynamic
+      - p9m_web:/run/p9m-web
+      - ./certs:/app/certs:ro
+      - p9m_certs:/run/p9m-certs
+      # p9m-inner's two folders: a new volume is root's
+      - p9m_inner_ops:/run/p9m-inner-ops
+      - p9m_inner_carry:/run/p9m-inner-carry
+    environment:
+      P9M_COMPOSE: "0.26"
+      WEB_USER: ${WEB_USER:-}
+    network_mode: none
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt: ["no-new-privileges:true"]
+    # Only what p9m-login-data leaves in data/ is the web's
+    depends_on:
+      p9m-login-data:
+        condition: service_completed_successfully
+    restart: "no"
+    logging: *logging
 
   # Docker, compose and the sandbox folders: what Purgatorium does to the host, behind one Unix socket only the web
   # service mounts. Every call is checked again here (who may do what, which runtime, template, limits and folders),
   # and written to its own audit log (data/executor/audit), which the web reads into its own. No network, no secret
   # of the web's (services/executor/main.ts; docs/security.md: The executor).
   # One-shot, before p9m-executor: copies the executor's five files from data/ (read-only here) into data/executor at
-  # the first start of 0.24.0, and again when an older version wrote them after a rollback (services/executor/data.ts).
+  # the first start of 0.24.0 or later (services/executor/data.ts).
   # The executor never mounts data/, which holds the web's secrets
   p9m-executor-data:
-    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.24.0}
+    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.26.0}
     entrypoint: ["node_modules/.bin/tsx", "services/executor/moveData.ts"]
     volumes:
       - ./data:/app/legacy-data:ro
       - ./data/executor:/app/data/executor
+      # Only looked at: sandboxes of another SANDBOX_PREFIX stop the start before anything is moved
+      - ./opt/sandboxes:/opt/sandboxes:ro
     environment:
       LEGACY_DATA_DIR: /app/legacy-data
+      P9M_COMPOSE: "0.26"
+      SANDBOX_PREFIX: ${SANDBOX_PREFIX:-p9m}
+      WEB_USER: ${WEB_USER:-}
     network_mode: none
     read_only: true
     tmpfs: [/tmp]
@@ -206,14 +392,27 @@ services:
     logging: *logging
 
   p9m-executor:
-    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.24.0}
+    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.26.0}
     entrypoint: ["node_modules/.bin/tsx", "services/executor/run.ts"]
+    # Before the sandboxes while the CPUs are busy: a create, a wake and a stop wait for it. A weight, no limit
+    cpu_shares: 8192
     volumes:
       # Docker through docker-filter, which checks every call (services/dockerFilter/p9mRules.ts)
       - docker_filter_executor:/run/docker-filter:ro
       - p9m_executor:/run/p9m-executor
       # The admin scripts run here and reach the web on its socket (scripts/web-call.mjs)
       - p9m_web:/run/p9m-web:ro
+      # The admin's proof for those scripts, and the key every proof is checked with: both p9m-login's, not the web's
+      - p9m_login_scripts:/run/p9m-login-scripts:ro
+      - p9m_login_key:/run/p9m-login-key:ro
+      # Where it asks p9m-inner about a sandbox's own Docker
+      - p9m_inner_ops:/run/p9m-inner-ops:ro
+      # The key the registry's tokens are signed with, nobody else's; and its certificate, for the registry
+      # (services/executor/registryKey.ts)
+      - p9m_registry_key:/run/p9m-registry-key
+      - p9m_registry_cert:/run/p9m-registry-cert
+      # The registry's storage: whose images there are, and a freed name's taken away (services/executor/registryStorage.ts)
+      - registry_data:/registry-data
       - ./opt/sandboxes:/opt/sandboxes
       - ./opt/archive:/opt/archive
       - ./data/executor:/app/data/executor
@@ -224,6 +423,10 @@ services:
       - /sys/fs/cgroup:/host/sys/fs/cgroup:ro
     environment:
       DOCKER_HOST: unix:///run/docker-filter/docker.sock
+      # Without it (a docker-compose.yml from before 0.26.0) it does not start
+      P9M_LOGIN_KEY: /run/p9m-login-key/public.pem
+      # Nor without this one
+      P9M_INNER_SOCKET: /run/p9m-inner-ops/inner.sock
       # Its own audit log; the web forwards its events (AUDIT_SYSLOG is the web's: this container has no network)
       AUDIT_DIR: /app/data/executor/audit
       AUDIT_LOG: ${AUDIT_LOG:-on}
@@ -242,10 +445,16 @@ services:
       SANDBOX_MAX_DEEP_SLEEP_AFTER: ${SANDBOX_MAX_DEEP_SLEEP_AFTER:-}
       SANDBOX_DISK: ${SANDBOX_DISK:-20g}
       SLEEP_PRUNE: ${SLEEP_PRUNE:-on}
+      # What every sandbox's name begins with (<prefix>-<name>). Not to be changed once there are sandboxes
+      SANDBOX_PREFIX: ${SANDBOX_PREFIX:-p9m}
       SANDBOX_SUBNET_POOL: ${SANDBOX_SUBNET_POOL:-}
       HOST_MOUNT_ROOTS: ${HOST_MOUNT_ROOTS:-}
       SANDBOX_MAX_TOTAL: ${SANDBOX_MAX_TOTAL:-200}
       SANDBOX_QUOTA: ${SANDBOX_QUOTA:-3}
+      SANDBOX_QUOTA_MAX: ${SANDBOX_QUOTA_MAX:-}
+      # Sandboxes kept ready for creates without a name: 0 (off) to 3
+      SANDBOX_POOL: ${SANDBOX_POOL:-0}
+      FILES_MAX_UPLOAD: ${FILES_MAX_UPLOAD:-100m}
       HOST_ADDRESS: ${HOST_ADDRESS:-localhost}
       HOST_DOMAIN: ${HOST_DOMAIN:-lvh.me}
       APPS_DOMAIN: ${APPS_DOMAIN:-}
@@ -275,21 +484,68 @@ services:
     # tsx keeps its compile cache there
     tmpfs: [/tmp]
     cap_drop: [ALL]
-    # Root in its container, but only for files: owning and reaching the sandbox folders' files whatever their owner
+    # Root in its container, but only for files: owning and reaching the sandbox folders' files whatever their owner.
+    # DAC_OVERRIDE also for the admin scripts: p9m-login's socket for them is its user's alone (0600, 10002)
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
     security_opt: ["no-new-privileges:true"]
     healthcheck:
       # Plain node: its socket takes a connection
       test: ["CMD", "node", "services/dockerFilter/check.cjs", "/run/p9m-executor/executor.sock"]
-      interval: 2s
+      # As p9m's
+      interval: 10s
       timeout: 2s
-      retries: 60
-      start_period: 5s
+      retries: 12
+      start_period: 120s
     depends_on:
       docker-filter:
         condition: service_healthy
       # Its files from data/ first (a file there that cannot be read stops the start: no backup state left behind)
       p9m-executor-data:
+        condition: service_completed_successfully
+      p9m-engine:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    logging: *logging
+
+  # The reader: it asks the sandboxes' own Docker and reads what they say, for p9m-executor. That Docker is in its user's
+  # hands, so nothing here has a right to anything: no Docker socket, no sandbox's folder, no network (the web carries its
+  # connections as bytes it cannot read). It may be ended at any time and starts again (services/inner; docs/security.md)
+  p9m-inner:
+    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.26.0}
+    entrypoint: ["node_modules/.bin/tsx", "services/inner/run.ts"]
+    # The web's group: its socket for the web is that group's
+    user: "10003:10001"
+    volumes:
+      # Its socket for the executor, which nobody else mounts, and which sandbox it had to end for
+      - p9m_inner_ops:/run/p9m-inner-ops
+      # Its socket for the web
+      - p9m_inner_carry:/run/p9m-inner-carry
+    environment:
+      # tsx's own files
+      HOME: /tmp
+      # With much less Node would end by itself before the watchdog does, which says whose doing it was (services/inner/watchdog.mjs)
+      NODE_OPTIONS: --max-old-space-size=400
+    network_mode: none
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # Not process 1: its watchdog could not end it
+    init: true
+    mem_limit: 512m
+    cpus: 1
+    pids_limit: 100
+    healthcheck:
+      # Plain node: its sockets take a connection
+      test: ["CMD", "node", "services/dockerFilter/check.cjs", "/run/p9m-inner-ops/inner.sock", "/run/p9m-inner-carry/carry.sock"]
+      # As p9m's
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+    depends_on:
+      # Gives it its two folders
+      p9m-web-data:
         condition: service_completed_successfully
     restart: unless-stopped
     logging: *logging
@@ -297,7 +553,7 @@ services:
   # One-shot, on every up: copies this release's Sablier themes and Traefik plugin, registry config and
   # dynamic/errors.yml from the image, so they always match it (no files from a checkout).
   p9m-init:
-    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.24.0}
+    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.26.0}
     entrypoint: ["sh", "/app/assets/install-assets.sh"]
     volumes:
       - sablier_themes:/out/sablier-themes
@@ -306,6 +562,10 @@ services:
       - ./dynamic:/out/dynamic
     network_mode: none
     restart: "no"
+    # A start that p9m-executor-data refuses (data from too old a version) changes nothing here either
+    depends_on:
+      p9m-executor-data:
+        condition: service_completed_successfully
 
   registry:
     image: ghcr.io/csakaszamok/registry:2.8.3
@@ -315,14 +575,18 @@ services:
       REGISTRY_AUTH_TOKEN_REALM: "${PUBLIC_URL:-http://${HOST_ADDRESS:-localhost}:8081}/v2/auth"
       REGISTRY_AUTH_TOKEN_SERVICE: "registry.${HOST_DOMAIN:-lvh.me}"
       REGISTRY_AUTH_TOKEN_ISSUER: p9m
-      REGISTRY_AUTH_TOKEN_ROOTCERTBUNDLE: /auth/registry-auth.crt
-      REGISTRY_HTTP_SECRET: "${REGISTRY_HTTP_SECRET:-changeme}"
-    # config.yml (from the image, via p9m-init) adds push notifications (to Purgatorium, for secret scanning) and deletes
-    entrypoint: ["/bin/sh", "-c", "sed \"s|__NOTIFY_SECRET__|$$(cat /auth/registry-notify.secret)|\" /etc/p9m/config.yml > /etc/docker/registry/config.yml && exec registry serve /etc/docker/registry/config.yml"]
+      # The executor's: it signs the tokens. Read only at the start
+      REGISTRY_AUTH_TOKEN_ROOTCERTBUNDLE: /registry-cert/registry-auth.crt
+    # config.yml (from the image, via p9m-init) adds push notifications (to Purgatorium, for secret scanning) and deletes.
+    # The secret is the web's file: nothing of it but its hex digits gets into the registry's config
+    entrypoint: ["/bin/sh", "-c", "sed \"s|__NOTIFY_SECRET__|$$(tr -cd 0-9a-f < /auth/registry-notify.secret | head -c 64)|\" /etc/p9m/config.yml > /etc/docker/registry/config.yml && exec registry serve /etc/docker/registry/config.yml"]
     volumes:
       - registry_data:/var/lib/registry
       - registry_conf:/etc/p9m:ro
+      - p9m_registry_cert:/registry-cert:ro
       - ./data:/auth:ro
+    # Nothing where the login service keeps its lists
+    tmpfs: [/auth/login]
     networks:
       - traefik-net
     labels:
@@ -334,6 +598,10 @@ services:
     restart: unless-stopped
     logging: *logging
     depends_on:
+      # The certificate
+      p9m-executor:
+        condition: service_healthy
+      # The notifications' secret
       p9m:
         condition: service_healthy
       p9m-init:
@@ -345,8 +613,10 @@ services:
   # (services/dockerFilter/rules.ts); what Purgatorium asks Docker to create is read first: no privileged container, no
   # host folder but the listed ones, nothing done to containers that are not its own (p9mRules.ts; docs/security.md).
   docker-filter:
-    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.24.0}
+    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.26.0}
     entrypoint: ["node_modules/.bin/tsx", "services/dockerFilter/main.ts"]
+    # As p9m-executor: every call to Docker waits for it
+    cpu_shares: 8192
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - docker_filter_traefik:/run/docker-filter/traefik
@@ -356,11 +626,18 @@ services:
       - ./opt/sandboxes:/opt/sandboxes:ro
     environment:
       DOCKER_RULES: ${DOCKER_RULES:-enforce}
-      # As p9m-executor gets them: the host folders a container of its may mount, and where Kata sandboxes get a subnet
+      # As p9m-executor gets them: what tells a sandbox's compose project, the host folders a container of its may mount,
+      # and where Kata sandboxes get a subnet
+      SANDBOX_PREFIX: ${SANDBOX_PREFIX:-p9m}
       HOST_MOUNT_ROOTS: ${HOST_MOUNT_ROOTS:-}
       BACKUP_REPOSITORY: ${BACKUP_REPOSITORY:-}
       SANDBOX_SUBNET_POOL: ${SANDBOX_SUBNET_POOL:-}
       HOST_SANDBOXES_DIR: ${HOST_SANDBOXES_DIR:-}
+      # As p9m gets them: Purgatorium's own addresses, which no sandbox's router may take
+      HOST_DOMAIN: ${HOST_DOMAIN:-lvh.me}
+      UI_HOST: ${UI_HOST:-}
+      USER_HOST: ${USER_HOST:-sbx.${HOST_DOMAIN:-lvh.me}}
+      HUB_HOST: ${HUB_HOST:-}
     network_mode: none
     read_only: true
     # tsx keeps its compile cache there
@@ -378,7 +655,7 @@ services:
     logging: *logging
 
   traefik:
-    image: ghcr.io/traefik/traefik:v3.6.25
+    image: ghcr.io/traefik/traefik:v3.7.23
     command:
       # From this image (sablier-plugin/, via p9m-init): v1.3.0, changed so that streamed responses are not held back
       - --experimental.localPlugins.sablier.moduleName=github.com/sablierapp/sablier-traefik-plugin
@@ -431,7 +708,7 @@ services:
         condition: service_healthy
 
   sablier:
-    image: ghcr.io/sablierapp/sablier:1.18.0
+    image: ghcr.io/sablierapp/sablier:1.19.1
     command:
       - start
       - --provider.name=docker
@@ -505,6 +782,14 @@ volumes:
   docker_filter_executor:
   p9m_executor:
   p9m_web:
+  p9m_certs:
+  p9m_login:
+  p9m_login_scripts:
+  p9m_login_key:
+  p9m_inner_ops:
+  p9m_inner_carry:
+  p9m_registry_key:
+  p9m_registry_cert:
 
 networks:
   traefik-net:
@@ -512,6 +797,9 @@ networks:
   sablier-net:
     name: sablier-net
     internal: true
+  # p9m-login's way to the OIDC provider, nobody else's
+  login-net:
+    name: login-net
   egress-net:
     name: egress-net
     ipam:

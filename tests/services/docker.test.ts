@@ -133,16 +133,17 @@ describe('docker service', () => {
     expect(vm).not.toHaveProperty('apps')
   })
 
-  it("projectContainers: every container of the project by compose's label, the sandbox's failed start; Docker's error thrown, never []", async () => {
+  it("projectContainers: every container of the project by compose's label, the failed start of each; Docker's error thrown, never []", async () => {
     const d = (globalThis as { __docker?: any }).__docker
     const inspect = d.getContainer().inspect
     d.listContainers.mockClear()
     d.listContainers.mockResolvedValueOnce([
       { Id: 's', Labels: { 'com.docker.compose.service': 'sandbox' }, State: 'exited' },
       { Id: 'g', Labels: { 'com.docker.compose.service': 'egress' }, State: 'running' },
+      { Id: 'f', Labels: { 'com.docker.compose.service': 'frps' }, State: 'exited' },
     ])
-    inspect.mockResolvedValueOnce({ State: { Status: 'exited', Error: 'no route' } })
-    expect(await projectContainers('p9m-a')).toEqual([{ service: 'sandbox', state: 'exited', error: 'no route' }, { service: 'egress', state: 'running', error: '' }])
+    inspect.mockResolvedValueOnce({ State: { Status: 'exited', Error: 'no route' } }).mockResolvedValueOnce({ State: { Status: 'exited', Error: 'no file' } })
+    expect(await projectContainers('p9m-a')).toEqual([{ service: 'sandbox', state: 'exited', error: 'no route' }, { service: 'egress', state: 'running', error: '' }, { service: 'frps', state: 'exited', error: 'no file' }])
     expect(d.listContainers).toHaveBeenCalledWith({ all: true, filters: { label: ['com.docker.compose.project=p9m-a'] } })
     d.listContainers.mockRejectedValueOnce(new Error('connect ENOENT'))
     await expect(projectContainers('p9m-a')).rejects.toThrow('connect ENOENT')
@@ -321,7 +322,7 @@ describe('execs into a sandbox with a p9m.exec label', () => {
     await shell.kill()
     expect(sent()).toHaveLength(1)
     expect(sent()[0].slice(0, 2)).toEqual(['p9m-vm-exec', '--'])
-    expect(sent()[0].join(' ')).toContain('kill -HUP')
+    expect(sent()[0].join(' ')).toContain('kill -s HUP -- -$p')
   })
 
   it('passes the shell its env and directory as arguments of the prefix', async () => {

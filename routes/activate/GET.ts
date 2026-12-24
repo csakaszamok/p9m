@@ -1,10 +1,11 @@
 import { escapeHtml, pageSession } from '../../services/ui/layout'
 import { activatePage, displayCode, expiredPage, fullSandboxName, messagePage, newSandboxTemplate, statusPage } from '../../services/ui/activatePage'
-import { cookieHeader } from '../../services/session'
+import { cookieHeader } from '../../services/cookies'
 import { NEXT_COOKIE } from '../../services/appAccess/start'
 import { signNext } from '../../services/appAccess/sign'
 import { deviceByUserCode } from '../../services/deviceAuth'
 import { getOwnedSandbox } from '../../services/access'
+import { throwSignIn } from '../../services/login/asCaller'
 import { dockerAccessState } from '../../services/dockerAccess'
 import { rawNameOf } from '../../services/naming'
 import { clientIp } from '../../services/clientIp'
@@ -35,7 +36,8 @@ export default audited('GET activate', async (req: Request): Promise<Response> =
   const who = device.desktop ? 'the Claude desktop setup' : '/p9m:init'
   if (device.desktop && device.sandbox) {
     let fixed: { name: string }
-    try { fixed = await getOwnedSandbox({ sub: session.sub, role: session.role, via: 'session' }, fullSandboxName(device.sandbox)) } catch {
+    try { fixed = await getOwnedSandbox({ sub: session.sub, role: session.role, via: 'session' }, fullSandboxName(device.sandbox)) } catch (err) {
+      throwSignIn(err)
       return messagePage(`You have no sandbox named ${rawNameOf(fullSandboxName(device.sandbox)) ?? device.sandbox}.`, 403, 'error')
     }
     what = `The Claude desktop app on your computer asks to open <b>${escapeHtml(rawNameOf(fixed.name) ?? fixed.name)}</b>: its token will reach this sandbox too, and its SSH key gets into it.`
@@ -44,7 +46,8 @@ export default audited('GET activate', async (req: Request): Promise<Response> =
   } else if (device.sandbox) {
     // The admin may tie a user's sandbox; never saying whether someone else's exists
     let fixed: { name: string; status: string }
-    try { fixed = await getOwnedSandbox({ sub: session.sub, role: session.role, via: 'session' }, fullSandboxName(device.sandbox)) } catch {
+    try { fixed = await getOwnedSandbox({ sub: session.sub, role: session.role, via: 'session' }, fullSandboxName(device.sandbox)) } catch (err) {
+      throwSignIn(err)
       return messagePage(`You have no sandbox named ${rawNameOf(fullSandboxName(device.sandbox)) ?? device.sandbox}: run /p9m:init without a name for a new one.`, 403, 'error')
     }
     what = `Claude Code asks for access to <b>${escapeHtml(rawNameOf(fixed.name) ?? fixed.name)}</b>: a token for this sandbox only and its Docker keys, written into the project's <code>.p9m</code> folder.`

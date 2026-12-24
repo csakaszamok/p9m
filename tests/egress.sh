@@ -25,6 +25,9 @@
 # Env vars (all optional):
 #   RUNTIMES    - the runtimes to test, space separated; default the host's default runtime (GET /runtimes)
 #   TEMPLATES   - the templates to bring up in block mode; default every one in templates/ ("none": skip)
+#   EGRESS_PART - one part alone, so that CI can run them on separate runners: gateway (everything about one sandbox and
+#                 its gateway, and the way there and back) or templates (each template in block mode); default all of
+#                 them. The controls at the start and the counts at the end belong to every part
 #   P9M_API     - default http://localhost:8081
 #   P9M_TOKEN   - default abc123
 #   HOST_DOMAIN - default lvh.me
@@ -40,6 +43,11 @@ P9M_API="${P9M_API:-http://localhost:8081}"
 P9M_TOKEN="${P9M_TOKEN:-abc123}"
 HOST_DOMAIN="${HOST_DOMAIN:-lvh.me}"
 TRAEFIK_URL="${TRAEFIK_URL:-http://localhost}"
+
+# The parts; each step at the end of this file names its own (tests/e2eWorkflows.test.ts holds the workflows to them)
+PARTS='gateway templates'
+EGRESS_PART="${EGRESS_PART:-}"
+if [ -n "$EGRESS_PART" ] && [[ " $PARTS " != *" $EGRESS_PART "* ]]; then echo "EGRESS_PART=$EGRESS_PART: not one of: $PARTS" >&2; exit 2; fi
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; RESET='\033[0m'
 FAILED=0
@@ -78,6 +86,7 @@ HOSTPORT=7023
 cleanup() {
   echo ""
   info "Cleanup"
+  deletes_done
   for n in "${CREATED[@]}"; do curl -s -m 600 -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$n" >/dev/null 2>&1 || true; done
   [ -z "$TCPDUMP" ] || sudo kill "$TCPDUMP" 2>/dev/null || true
   docker rm -f "$LISTENER" "$HOSTSERVER" >/dev/null 2>&1 || true
@@ -95,6 +104,21 @@ sablier_hold() { SABLIER_HELD=yes; docker compose pause sablier >/dev/null 2>&1;
 sablier_back() { docker compose unpause sablier >/dev/null 2>&1; SABLIER_HELD=; }
 
 api() { curl -s -m "${API_TIMEOUT:-30}" -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' "$@"; }
+
+# A delete stops and archives the sandbox first, and nothing here looks at the archive: the test goes on
+# meanwhile. delete_later SANDBOX...: waits for the deletes before it, so the disk never holds more than the last ones
+DELETING=()
+delete_later() {
+  local n
+  deletes_done
+  for n in "$@"; do
+    [ -n "$n" ] || continue
+    API_TIMEOUT=600 api -X DELETE "$P9M_API/sandboxes/$n" >/dev/null &
+    DELETING+=($!)
+  done
+}
+# By their numbers: a bare wait would wait for tcpdump too
+deletes_done() { [ "${#DELETING[@]}" = 0 ] || wait "${DELETING[@]}"; DELETING=(); }
 
 # Purgatorium's own code, in its container
 # In p9m-executor (the sandboxes' files, Docker), with the ranges its process goes by (services/executor/main.ts)
@@ -250,6 +274,8 @@ up() { for _ in $(seq 60); do [ "$(T=10 b "$1" 'echo up')" = up ] && return 0; s
 
 run_runtime() {
   local rt=$1 tpl=starter raw raw2 full full2 rt2
+  # It stops Purgatorium further down
+  deletes_done
   docker_runtime "$rt" || tpl=empty
   echo ""
   info "=== $rt ==="
@@ -296,6 +322,9 @@ run_runtime() {
     docker logs --tail 30 "$full-egress" 2>&1 | sed 's/^/    gateway: /'
   fi
   expect "$rt block: an unlisted name" 000 "$(get "$full" https://www.iana.org/)"
+  # The list of what was refused by hand: in the view, empty; only a browser session changes it
+  expect "$rt block: nothing is refused by hand" '[]' "$(api "$P9M_API/sandboxes/$full/egress" | jq -c .refused)"
+  expect "$rt block: no token takes a refusal back" 403 "$(api -o /dev/null -w '%{http_code}' -X DELETE "$P9M_API/sandboxes/$full/egress/refuse" -d '{"host":"www.iana.org"}')"
   expect "$rt block: the inside page lists the sandbox's own refusal" yes "$(b "$full" 'curl -s -m 10 http://egress.p9m/' | grep -q '"host":"www.iana.org"' && echo yes || echo no)"
   if [ -n "$full2" ]; then
     local page2
@@ -653,12 +682,10 @@ import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(('$s
   [ -n "$addr" ] && expect "$rt Purgatorium stopped: the same at its address" 000 "$(get "$full" --resolve "example.com:443:$addr" https://example.com/)"
   since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   docker compose start p9m >/dev/null 2>&1
-  for _ in $(seq 90); do docker compose logs --since "$since" p9m 2>/dev/null | grep -q '\[egress\] answering the gateways' && break; sleep 1; done
+  for _ in $(seq 90); do docker compose logs --since "$since" p9m 2>/dev/null | grep '\[egress\] answering the gateways' >/dev/null && break; sleep 1; done
   [ -n "$cdn" ] && expect "$rt Purgatorium started: an allowed CDN site answers at the first try, at the address looked up before" answered "$(answered "$(get "$full" --resolve "cdn.jsdelivr.net:443:$cdn" https://cdn.jsdelivr.net/npm/)")"
 
-  for n in "$full" "$full2"; do [ -n "$n" ] && API_TIMEOUT=600 api -X DELETE "$P9M_API/sandboxes/$n" >/dev/null; done
-
-  templates "$rt"
+  delete_later "$full" "$full2"
 }
 
 # control_forwarding RUNTIME SANDBOX SOURCE: frps and socat made again with their forwarding on, the same probes get
@@ -737,17 +764,15 @@ templates() {
           expect "$rt template $t: and none restarted" "$counts" "$counts2"
         fi
       fi
-      API_TIMEOUT=600 api -X DELETE "$P9M_API/sandboxes/$full" >/dev/null
+      delete_later "$full"
     else
       known_or_bad "egress.$rt-template-$t" "$rt template $t: did not come up in block mode with only the base list (expected a sandbox, got the error above)"
       docker compose logs --since "$START" p9m 2>/dev/null | grep -E "\[egress\]|refused" | tail -10 | sed 's/^/    /'
-      # Tried again with the firewall off (run_way_back): whether the firewall is the cause
+      # Tried again with the firewall off (templates_without_firewall): whether the firewall is the cause
       FAILED_TEMPLATES+=("$rt:$t")
     fi
   done
 }
-
-for rt in $RUNTIMES; do run_runtime "$rt"; done
 
 # ---- The way there and back (services/egress/migration.ts): a sandbox made with EGRESS_FIREWALL=off, then the stack
 # switched on: it is put behind a gateway at Purgatorium's start, in monitor mode with private addresses open, its app
@@ -798,6 +823,19 @@ templates_without_firewall() {
       note "$trt template $t: fails also with the firewall off (the error above): not the firewall's doing"
     fi
   done
+  FAILED_TEMPLATES=()
+}
+
+# The same when the way there and back, which has the firewall off already, is another part's
+failed_templates() {
+  [ "${#FAILED_TEMPLATES[@]}" = 0 ] && return
+  echo ""
+  info "=== The templates that did not come up, with EGRESS_FIREWALL=off ==="
+  deletes_done
+  trap 'firewall_back; cleanup' EXIT
+  firewall off && templates_without_firewall
+  firewall_back
+  trap cleanup EXIT
 }
 
 run_way_back() {
@@ -806,6 +844,7 @@ run_way_back() {
   echo ""
   info "=== $rt: EGRESS_FIREWALL=off, then on, then off ==="
   # The earlier rounds' sandboxes would be moved at every switch too
+  deletes_done
   for n in "${CREATED[@]}"; do API_TIMEOUT=600 api -X DELETE "$P9M_API/sandboxes/$n" >/dev/null 2>&1 || true; done
   CREATED=()
   trap 'firewall_back; cleanup' EXIT
@@ -852,8 +891,23 @@ run_way_back() {
   [ "${FIREWALL_FOUND:-on}" = on ] || firewall_back
   trap cleanup EXIT
 }
-run_way_back
 
+# ---- The steps. step PART COMMAND...: runs it when its part was asked for, or all of them. Every step goes through it
+# and names one of PARTS: a check outside a step runs in every part
+step() {
+  local part=$1; shift
+  if [[ " $PARTS " != *" $part "* ]]; then bad "step $*: '$part' is not one of the parts ($PARTS)"; return; fi
+  if [ -z "$EGRESS_PART" ] || [ "$EGRESS_PART" = "$part" ]; then "$@"; fi
+}
+info "Part: ${EGRESS_PART:-all of them ($PARTS)}"
+for rt in $RUNTIMES; do
+  step gateway run_runtime "$rt"
+  step templates templates "$rt"
+done
+step gateway run_way_back
+step templates failed_templates
+
+deletes_done
 echo ""
 log=$(docker compose logs --no-color --no-log-prefix --since "$START" docker-filter 2>/dev/null)
 refused=$(grep ' refused ' <<<"$log" | head -20)
@@ -880,7 +934,7 @@ expect "nothing reached the uplink but the controls" 0 "$others"
 
 # A listed failure (tests/kata-known-issues.txt) of a runtime and template tested here that did not occur: said, so the
 # list does not rot
-if [ "${TEMPLATES:-}" != none ]; then
+if [ "${TEMPLATES:-}" != none ] && [ "${EGRESS_PART:-templates}" = templates ]; then
   node tests/kata/report.mjs unseen egress | grep -E "egress\.($(tr ' ' '|' <<<"$RUNTIMES"))-template-($(tr ' ' '|' <<<"${TEMPLATES:-$(ls templates | paste -sd' ')}"))( |$)" || true
 fi
 

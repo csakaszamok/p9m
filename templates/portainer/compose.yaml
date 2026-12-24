@@ -1,6 +1,6 @@
 services:
   portainer:
-    image: portainer/portainer-ce:2.21.5
+    image: portainer/portainer-ce:2.45.6@sha256:5f54937b7cd8db38d917f529153ad77bdd79752fc6beef9b34b45c6ef305ab9f
     container_name: portainer
     command:
       - --admin-password
@@ -17,7 +17,7 @@ services:
       p9m.subdomain: portainer
 
   http-echo:
-    image: hashicorp/http-echo:latest
+    image: hashicorp/http-echo:1.0.0@sha256:fcb75f691c8b0414d670ae570240cbf95502cc18a9ba57e982ecac589760a186
     container_name: http-echo
     command:
       - "-text=hello ${name}"

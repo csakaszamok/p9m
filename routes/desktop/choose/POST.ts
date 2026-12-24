@@ -5,7 +5,11 @@ import { sameOrigin, type Principal } from '../../../services/principal'
 import { approveSession, claimSession, markFailed, markReady, releaseSession, sessionById } from '../../../services/desktopSessions'
 import { getOwnedSandbox } from '../../../services/access'
 import { createSandboxRequest } from '../../../services/sandboxCreate'
-import { addCreatedSandbox, tokenIsLive } from '../../../services/tokens'
+import { signedOut, toSignIn, throwSignIn } from '../../../services/login/asCaller'
+import { proofFor, staleProofs } from '../../../services/login/context'
+import { login } from '../../../services/login/index'
+import { CREATOR_MAX } from '../../../services/login/seal'
+import type { TokenInfo } from '../../../services/tokens'
 import { addClaudeCodeKey } from '../../../services/sandboxKeys'
 import { claudeCodeUp, errorTail } from '../../../services/claudeCodeUp'
 import { rawNameOf } from '../../../services/naming'
@@ -14,9 +18,17 @@ import { NO_DOCKER } from '../../../services/noDocker'
 import { audited } from '../../../services/audit/audited'
 import { addAuditDetail, setAuditActor, setAuditTarget } from '../../../services/audit/context'
 
+/** The menu item's token as it is now; null: revoked or expired */
+async function tokenOf(p: Principal, id: string): Promise<TokenInfo | null> {
+  const t = (await login().call('tokens.list', { proof: await proofFor(p) })).find(t => t.id === id)
+  return t?.kind === 'creator' && !(t.expires_at && Date.parse(t.expires_at) <= Date.now()) ? t : null
+}
+
+const FULL = `The Claude desktop app's token already reaches ${CREATOR_MAX} sandboxes: delete one first.`
+
 export default audited('POST desktop/choose', async (req: Request): Promise<Response> => {
   const session = pageSession(req)
-  if (!session) return new Response(null, { status: 303, headers: { location: '/login' } })
+  if (!session) return toSignIn()
   setAuditActor({ sub: session.sub, role: session.role, via: 'user-session' })
   // A page on another site must not pick a sandbox for the signed-in user
   if (!sameOrigin(req)) return chooseMessage('Cross-site request rejected.', 403, 'error')
@@ -28,12 +40,23 @@ export default audited('POST desktop/choose', async (req: Request): Promise<Resp
   // Only the owner of the token that asked; the admin's click counts for no one else's request
   if (s.owner !== session.sub) return chooseNotYours(session.sub, id)
   if (s.status !== 'pending') return chooseDone(s.status, s.error)
+  const p: Principal = { sub: session.sub, role: session.role, via: 'session' }
+  let token: TokenInfo | null
+  try { token = await tokenOf(p, s.tokenId) } catch (err) {
+    // The form may have taken long: nothing is made for someone signed out meanwhile
+    if (signedOut(err)) return toSignIn()
+    throw err
+  }
   // The menu item's token revoked or expired since it asked: its poll can never get the answer
-  if (!tokenIsLive(s.tokenId)) return chooseExpired()
+  if (!token) return chooseExpired()
+  const reaches = token.sandboxes ?? []
   const wantNew = form.get('new') === '1'
   addAuditDetail({ new: wantNew })
   const picked = String(form.get('sandbox') ?? '')
   if (!wantNew && !picked) return chooseMessage('Pick a sandbox, or New sandbox.', 400, 'error')
+
+  // It could not reach one more, so none is made
+  if (wantNew && reaches.length >= CREATOR_MAX) return chooseMessage(FULL, 409, 'error')
 
   // A second click while the first one still works finds it taken
   if (!claimSession(id)) return chooseMessage('This session is being started in another tab: wait for that one.', 409)
@@ -42,7 +65,6 @@ export default audited('POST desktop/choose', async (req: Request): Promise<Resp
   try {
     if (wantNew) {
       // The same create as POST /sandboxes, as the owner: their limits and the server's room apply
-      const p: Principal = { sub: session.sub, role: session.role, via: 'session' }
       const res = await createSandboxRequest(p, {})
       const body = await res.json().catch(() => ({})) as { name?: string; error?: string }
       if (res.status !== 201 || !body.name) {
@@ -55,7 +77,8 @@ export default audited('POST desktop/choose', async (req: Request): Promise<Resp
       // Checked here, not only on the page: a crafted value for someone else's sandbox is refused. As a user, also for
       // the admin: only their own sandboxes go on their token
       let sandbox
-      try { sandbox = await getOwnedSandbox({ sub: session.sub, role: 'user', via: 'session' }, fullSandboxName(picked)) } catch {
+      try { sandbox = await getOwnedSandbox({ sub: session.sub, role: 'user', via: 'session' }, fullSandboxName(picked)) } catch (err) {
+        throwSignIn(err)
         releaseSession(id)
         return chooseMessage('You cannot open a Claude session in this sandbox.', 403, 'error')
       }
@@ -63,6 +86,10 @@ export default audited('POST desktop/choose', async (req: Request): Promise<Resp
       if (!hasDocker(sandbox.name)) {
         releaseSession(id)
         return chooseMessage(`A Claude session cannot run in this sandbox: ${NO_DOCKER}.`, 409, 'error')
+      }
+      if (reaches.length >= CREATOR_MAX && !reaches.includes(sandbox.name)) {
+        releaseSession(id)
+        return chooseMessage(FULL, 409, 'error')
       }
       name = sandbox.name
       asleep = sandbox.status !== 'running'
@@ -76,13 +103,17 @@ export default audited('POST desktop/choose', async (req: Request): Promise<Resp
   setAuditTarget({ kind: 'sandbox', name })
   if (!approveSession(id, name)) return chooseExpired()
   try {
-    addCreatedSandbox(s.tokenId, name)
-    const added = await addClaudeCodeKey({ sub: session.sub, role: session.role, via: 'session' }, name, s.tokenId, s.key)
+    // Making one takes a while: p9m-login started again since takes no proof from before
+    staleProofs()
+    if (!await login().call('tokens.addSandbox', { proof: await proofFor(p), tokenId: s.tokenId, sandbox: name })) throw new Error("the app's token does not take it any more")
+    const added = await addClaudeCodeKey(p, name, s.tokenId, s.key)
     if ('error' in added) throw new Error(added.error)
   } catch (err) {
     const msg = `The session could not be started: ${errorTail(err, 1)}`
     console.error(`[desktop] ${name}: the app's key did not go in: ${errorTail(err, 1)}`)
     markFailed(id, msg)
+    if (signedOut(err)) return toSignIn()
+    throwSignIn(err)
     return chooseMessage(msg, 500, 'error')
   }
 

@@ -1,6 +1,6 @@
 # <img src="ui/logo.svg" alt="" width="40" align="top"> Purgatorium (p9m)
 
-[![Docs](https://img.shields.io/badge/docs-csakaszamok.github.io%2Fp9m-ea580c)](https://csakaszamok.github.io/p9m/latest/) [![CI](https://github.com/csakaszamok/p9m/actions/workflows/ci.yml/badge.svg)](https://github.com/csakaszamok/p9m/actions/workflows/ci.yml) [![License](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
+[![Docs](https://img.shields.io/badge/docs-csakaszamok.github.io%2Fp9m-ea580c)](https://csakaszamok.github.io/p9m/latest/) [![CI](https://github.com/csakaszamok/p9m/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/csakaszamok/p9m/actions/workflows/ci.yml) [![License](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE) [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18574/badge)](https://www.bestpractices.dev/projects/18574)
 
 > [!NOTE]
 > **Early, before 1.0.** It works and is tested (CI on every change, releases with a changelog), but expect rough edges, and breaking changes between minor versions.
@@ -9,9 +9,9 @@
 
 Think of it as a self-hosted Vercel for the apps your team and its agents spin up. You deploy with `docker compose`, or your agent does.
 
-**About 10 seconds** from *New sandbox* to your own Docker and a public URL for your app; a sleeping sandbox is back in under 10. (Measured with the images already pulled: the first sandbox on a new server also downloads them.)
+**About 5 seconds** from *New sandbox* to your own Docker and a first app answering at its own public URL; a sleeping sandbox is back in under 10. (Measured with the `starter` template and the images already pulled: the first sandbox on a new server also downloads them.)
 
-<a href="docs/media/demo.gif"><img src="docs/media/demo-thumb.webp" alt="Creating a sandbox and opening its app, in real time: about 10 seconds" width="100%"></a>
+<a href="docs/media/demo.gif"><img src="docs/media/demo-thumb.webp" alt="Creating a sandbox and opening its app, in real time: about 4 seconds" width="100%"></a>
 
 - **Its own Docker daemon** for every sandbox (with a Portainer UI if you want one)
 - **A public URL for every app**, and TLS addresses for Postgres, Redis and SSH
@@ -30,25 +30,25 @@ Purgatorium abstracts away infrastructure complexity and operational overhead, p
 All real runs, in real time; press one to watch it.
 
 <table><tr>
-<td width="33%"><a href="docs/media/api-curl.gif"><img src="docs/media/api-curl-thumb.webp" alt="Creating a sandbox with curl and calling its app, in real time: about 7 seconds" width="100%"></a></td>
-<td width="33%"><a href="docs/media/mcp-agent.gif"><img src="docs/media/mcp-agent-thumb.webp" alt="Claude Code creates a sandbox through the MCP server and checks its app, in real time" width="100%"></a></td>
-<td width="33%"><a href="docs/media/mcp-rpc.gif"><img src="docs/media/mcp-rpc-thumb.webp" alt="The MCP server called with curl: tools/list, then create_sandbox, in real time" width="100%"></a></td>
+<td width="50%"><a href="docs/media/api-curl.gif"><img src="docs/media/api-curl-thumb.webp" alt="Creating a sandbox with curl and calling its app, in real time: about 2 seconds" width="100%"></a></td>
+<td width="50%"><a href="docs/media/mcp-rpc.gif"><img src="docs/media/mcp-rpc-thumb.webp" alt="The MCP server called with curl: tools/list, then create_sandbox, in real time" width="100%"></a></td>
 </tr></table>
 
 With curl through the [API](https://csakaszamok.github.io/p9m/latest/api/), by an agent over the [MCP server](https://csakaszamok.github.io/p9m/latest/mcp/), and the MCP server by hand (JSON-RPC over HTTP, so even curl can call its tools).
 
 ## Try it on your laptop
 
-With Docker Desktop on Windows where KVM works (WSL 2 with nested virtualization), or on Linux with Docker Engine, the compose plugin and [sysbox](https://github.com/nestybox/sysbox); ports 80 and 443 free (on Windows, in Git Bash or WSL). On a Mac, or on Windows without KVM, Purgatorium starts but no sandbox can be created: use a Linux virtual machine with Docker and sysbox.
+With Docker Desktop on Windows where KVM works (WSL 2 with nested virtualization), or on Linux with Docker Engine, the compose plugin and [sysbox](https://github.com/nestybox/sysbox); ports 80 and 443 free (on Windows, in Git Bash or WSL). On a Mac, or on Windows without KVM, Purgatorium starts but no sandbox can be created: use a Linux virtual machine with Docker and sysbox ([on Windows, step by step](https://csakaszamok.github.io/p9m/latest/windows-vm/)).
 
 ```bash
 mkdir p9m && cd p9m
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.24.0/docker-compose.yml
-curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.24.0/setup.sh | bash   # prints the admin password
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.26.0/docker-compose.yml
+curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.26.0/setup.sh | bash   # prints the admin password
+sed -i 's/^ADMIN_LOGIN=.*/ADMIN_LOGIN=on/' .env   # its sign-in is off by default, for servers
 docker compose up -d
 ```
 
-Open **http://p9m.lvh.me** (`lvh.me` and all its subdomains point to `127.0.0.1`, so no DNS to set up), sign in as administrator with the password `setup.sh` printed, and press **New sandbox**. The first one takes a minute or two while the images are pulled; after that about 10 seconds. Its app opens at its own `http://<name>-….lvh.me` address.
+Open **http://p9m.lvh.me** (`lvh.me` and all its subdomains point to `127.0.0.1`, so no DNS to set up), sign in as administrator with the password `setup.sh` printed, and press **New sandbox**. The first one takes a minute or two while the images are pulled; after that a few seconds. Its app opens at its own `http://<name>-….lvh.me` address.
 
 > **An app takes seconds to open the first time?** In Chrome, *Settings → Privacy and security → Security → Use secure DNS*: with "your current service provider" each new `*.lvh.me` name can wait for a slow or filtering resolver. Turn it off, or pick a provider such as Cloudflare (1.1.1.1).
 
@@ -59,17 +59,17 @@ To remove it: delete the sandboxes in the UI first (each is a compose project of
 On a Linux host with Docker Engine, the compose plugin and [sysbox](https://github.com/nestybox/sysbox), no clone needed. First check the host; it changes nothing:
 
 ```bash
-curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.24.0/check-host.sh | bash -s -- dev.example.com
+curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.26.0/check-host.sh | bash -s -- dev.example.com
 ```
 
 Then:
 
 ```bash
 mkdir p9m && cd p9m
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.24.0/docker-compose.yml
-curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.24.0/setup.sh | bash -s -- dev.example.com   # .env with your domain and random secrets
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.26.0/docker-compose.yml
+curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.26.0/setup.sh | bash -s -- dev.example.com   # .env with your domain and random secrets
 docker compose up -d
-curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.24.0/check-host.sh | bash   # again, in p9m: what is not secure yet
+curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.26.0/check-host.sh | bash   # again, in p9m: what is not secure yet
 ```
 
 Then sign in at `http://p9m.<HOST_DOMAIN>` (by default `http://p9m.lvh.me`). Rather read the scripts before running them? Download them instead of piping them into `bash`: see [Install](https://csakaszamok.github.io/p9m/latest/install/).
@@ -95,7 +95,9 @@ More in [how it compares](https://csakaszamok.github.io/p9m/latest/comparison/).
 
 **[csakaszamok.github.io/p9m](https://csakaszamok.github.io/p9m/latest/)**: [tutorials](https://csakaszamok.github.io/p9m/latest/tutorials/), [install](https://csakaszamok.github.io/p9m/latest/install/), [configuration](https://csakaszamok.github.io/p9m/latest/configuration/), [let your agent deploy](https://csakaszamok.github.io/p9m/latest/agents/), [MCP](https://csakaszamok.github.io/p9m/latest/mcp/), [API](https://csakaszamok.github.io/p9m/latest/api/), and [`llms-full.txt`](https://csakaszamok.github.io/p9m/latest/llms-full.txt) for agents.
 
-> **Security:** sandboxes run under [sysbox](https://github.com/nestybox/sysbox), without a privileged container; install it on the server. For code you do not trust, the opt-in `kata` runtime runs each sandbox in its own VM (needs a host with KVM). On Docker Desktop for Windows with KVM, sandboxes run under `qemu`, each in its own VM, in a container that is not privileged. No runtime runs a sandbox privileged. Web apps in a sandbox open only for its owner unless labelled otherwise. What a sandbox sends out goes through a gateway beside it: new sandboxes reach only the addresses allowed, and the owner allows more in the web UI ([details](https://csakaszamok.github.io/p9m/latest/security/)).
+> **Security:** sandboxes run under [sysbox](https://github.com/nestybox/sysbox), without a privileged container; install it on the server. For code you do not trust, the opt-in `kata` runtime runs each sandbox in its own VM (needs a host with KVM). On Docker Desktop for Windows with KVM, sandboxes run under `qemu`, each in its own VM, in a container that is not privileged. No runtime it comes with runs a sandbox privileged; one left from the removed `dind` runtime still runs so. Web apps in a sandbox open only for its owner unless labelled otherwise. What a sandbox sends out goes through a gateway beside it: by default a new sandbox reaches only the addresses allowed, and its owner allows more in the web UI. The admin can turn that off, for one sandbox or for all; one left from `dind`, or on a runtime of your own without a gateway, is not filtered ([details](https://csakaszamok.github.io/p9m/latest/security/)).
+
+> **Signed releases:** from 0.26.0 on, a release's files and the images built for it are signed, and each of these images comes with the list of its packages (SBOM) and how it was built (provenance). [Check what you install](https://csakaszamok.github.io/p9m/latest/verify/).
 
 [Contributing](CONTRIBUTING.md) · [Security issues](SECURITY.md) · [AGPL-3.0](LICENSE)
 

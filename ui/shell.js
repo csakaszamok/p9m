@@ -9,7 +9,7 @@
     return `/?q=${encodeURIComponent(q)}`
   }
 
-  /** Keys typed into a field are the field's: Esc there must not close the drawer (and lose what was typed). */
+  /** Keys typed into a field are the field's: Esc there must not close the details (and lose what was typed). */
   function typing(el) {
     if (!el) return false
     if (el.isContentEditable) return true
@@ -47,7 +47,7 @@
   doc.addEventListener('click', e => { if (menu && !menu.hidden && !e.target.closest('.account')) setMenu(false) })
   doc.addEventListener('keydown', e => {
     if (e.key !== 'Escape') return
-    // Handled here: preventDefault tells app.js (the drawer) that this Esc is used
+    // Handled here: preventDefault tells app.js (the details) that this Esc is used
     if (menu && !menu.hidden) { e.preventDefault(); setMenu(false); accountBtn.focus() } else if (body.classList.contains('rail-open')) { e.preventDefault(); closeRail() }
   })
 

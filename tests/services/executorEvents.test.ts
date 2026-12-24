@@ -1,4 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { createdCompose } from '../helpers/createdCompose'
 
 vi.mock('../../services/sleepSession', () => ({ primeRun: vi.fn(async () => true), removeDynamicConfig: vi.fn(), forgetRunPrime: vi.fn() }))
 vi.mock('../../services/egress/seen', () => ({ forget: vi.fn() }))
@@ -13,6 +17,12 @@ const { primeRun, removeDynamicConfig } = await import('../../services/sleepSess
 const { lockWatch } = await import('../../services/lockWatch')
 const { forget: forgetSeen } = await import('../../services/egress/seen')
 const { forgetSandbox } = await import('../../services/tokens')
+const { forgetSandboxDir, listSandboxDirs, ownerDirName, ownerOfSandbox } = await import('../../services/sandboxPaths')
+const { accessOfHost } = await import('../../services/appAccess/hosts')
+const { rebuildAccessIndex } = await import('../../services/appAccess/traefik')
+const { lastSeen, rememberLastSeen, _resetLastSeen } = await import('../../services/lastSeen')
+const { setExecutorForTests } = await import('../../services/executor')
+const { readOps } = await import('../../services/executor/inProcess/reads')
 const { createInProcessExecutor } = await import('../../services/executor/inProcess')
 const { quietForHold, holdQuietEnded, quietHolds } = await import('../../services/wake')
 import type { DrainAnswer, Envelope } from '../../services/executor/events'
@@ -77,7 +87,7 @@ describe('a removed sandbox', () => {
     await applyEvent(e, exec)
     expect(removeDynamicConfig).toHaveBeenCalledWith('p9m-x1')
     expect(forgetSeen).toHaveBeenCalledWith('p9m-x1')
-    expect(forgetSandbox).toHaveBeenCalledWith('p9m-x1')
+    expect(forgetSandbox).toHaveBeenCalledWith('p9m-x1', expect.anything())
     expect(done).toHaveBeenCalledWith(expect.objectContaining({ task: 'events' }), { deletionId: 'd1' }, undefined)
     await applyEvent(e, exec)
     expect(forgetSeen).toHaveBeenCalledTimes(1)
@@ -98,7 +108,7 @@ describe('a removed sandbox', () => {
     knowIncarnation('p9m-x3', 'new')
     await applyEvent(ev('sandbox.removed', 'p9m-x3', 'old', { deletionId: 'd3' }), exec)
     expect(forgetSeen).toHaveBeenCalledWith('p9m-x3')
-    expect(forgetSandbox).toHaveBeenCalledWith('p9m-x3')
+    expect(forgetSandbox).toHaveBeenCalledWith('p9m-x3', expect.anything())
     expect(holdQuietEnded).toHaveBeenCalledWith('p9m-x3')
     expect(done).toHaveBeenCalledTimes(1)
   })
@@ -127,6 +137,85 @@ describe('a removed sandbox', () => {
     const t0 = Date.now()
     await waitForgotten('p9m-x4', Date.now() + 1000, 30)
     expect(Date.now() - t0).toBeGreaterThanOrEqual(25)
+  })
+})
+
+describe('whose sandbox it is, after a removal', () => {
+  it("a new one of its name in the same folder (ann+x@ and ann_x@ share one) is its new owner's, also when the folders were listed in between", async () => {
+    const boxes = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-events-'))
+    vi.stubEnv('SANDBOXES_DIR', boxes)
+    vi.stubEnv('APPS_DOMAIN', 'apps.test')
+    try {
+      const make = (owner: string) => {
+        const dir = path.join(boxes, ownerDirName(owner), 'p9m-o1')
+        fs.mkdirSync(dir, { recursive: true })
+        fs.writeFileSync(path.join(dir, 'docker-compose.yml'), createdCompose('p9m-o1', owner, '2026-12-22T10:00:00.000Z'))
+        return dir
+      }
+      const dir = make('ann+x@x.test')
+      // Its private app was just opened: known from the last round, and another address of it from a look at its files
+      fs.writeFileSync(path.join(dir, 'access.json'), JSON.stringify({ 'o1-web': 'owner' }))
+      rebuildAccessIndex()
+      const ownersOf = async () => [(await accessOfHost('o1-web.apps.test'))?.owner, (await accessOfHost('o1-api.apps.test'))?.owner]
+      expect(await ownersOf()).toEqual(['ann+x@x.test', 'ann+x@x.test'])
+      expect(ownerOfSandbox('p9m-o1')).toBe('ann+x@x.test')
+      fs.rmSync(dir, { recursive: true })
+      expect(listSandboxDirs()).toEqual([])
+      await applyEvent(ev('sandbox.removed', 'p9m-o1', 'i', { deletionId: 'o1' }), createInProcessExecutor({ 'sandbox.removalDone': (async () => ({})) as never, 'sandbox.removalPending': (async () => ({ pending: true })) as never }))
+      expect(make('ann_x@x.test')).toBe(dir)
+      expect(ownerOfSandbox('p9m-o1')).toBe('ann_x@x.test')
+      expect(await ownersOf()).toEqual(['ann_x@x.test', 'ann_x@x.test'])
+    } finally { vi.unstubAllEnvs(); fs.rmSync(boxes, { recursive: true, force: true }) }
+  })
+})
+
+describe('the levels of its apps, after a removal', () => {
+  let boxes = '', pending = true
+  const dir = () => path.join(boxes, ownerDirName('ann@x.test'), 'p9m-l1')
+  const make = () => {
+    fs.mkdirSync(dir(), { recursive: true })
+    fs.writeFileSync(path.join(dir(), 'docker-compose.yml'), createdCompose('p9m-l1', 'ann@x.test', '2026-12-22T10:00:00.000Z'))
+    forgetSandboxDir('p9m-l1')
+  }
+  const written = () => { try { return JSON.parse(fs.readFileSync(path.join(dir(), 'access.json'), 'utf8')) as unknown } catch { return null } }
+  const level = async () => (await accessOfHost('l1-web.apps.test'))?.access
+  const exec = createInProcessExecutor({ 'sandbox.removalDone': (async () => ({})) as never, 'sandbox.removalPending': (async () => ({ pending })) as never, 'sandbox.state': (async () => null) as never, 'sandbox.remember': readOps['sandbox.remember'] })
+  const PUBLIC = { 'l1-web': 'public' }
+  beforeEach(async () => {
+    boxes = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-events-'))
+    pending = true
+    vi.stubEnv('SANDBOXES_DIR', boxes)
+    vi.stubEnv('APPS_DOMAIN', 'apps.test')
+    _resetLastSeen()
+    setExecutorForTests(exec)
+    make()
+    rememberLastSeen(dir(), 'access', PUBLIC)
+    rememberLastSeen(dir(), 'allow', { 'l1-api': ['bob@x.test'] })
+    await vi.waitFor(() => expect(written()).toEqual(PUBLIC))
+    rebuildAccessIndex()
+    expect(await level()).toBe('public')
+  })
+  afterEach(() => { setExecutorForTests(null); _resetLastSeen(); vi.unstubAllEnvs(); fs.rmSync(boxes, { recursive: true, force: true }); forgetSandboxDir() })
+
+  it('a new one of its name in the same folder is closed until its own labels are read, and what they say is written, also when it is the same', async () => {
+    fs.rmSync(dir(), { recursive: true })
+    await applyEvent(ev('sandbox.removed', 'p9m-l1', 'l-old', { deletionId: 'l1' }), exec)
+    make()
+    rebuildAccessIndex()
+    expect(await level()).toBe('owner')
+    expect(lastSeen(dir(), 'allow')).toBeNull()
+    rememberLastSeen(dir(), 'access', PUBLIC)
+    await vi.waitFor(() => expect(written()).toEqual(PUBLIC))
+    rebuildAccessIndex()
+    expect(await level()).toBe('public')
+  })
+  it('a removal that comes again when the new one is there leaves what is known of the new one', async () => {
+    pending = false
+    knowIncarnation('p9m-l1', 'l-new')
+    await applyEvent(ev('sandbox.removed', 'p9m-l1', 'l-old', { deletionId: 'l2' }), exec)
+    fs.rmSync(path.join(dir(), 'access.json')) // from memory, not from the file
+    rebuildAccessIndex()
+    expect(await level()).toBe('public')
   })
 })
 
@@ -169,6 +258,17 @@ describe('the worker', () => {
     await vi.waitFor(() => expect(order.filter(n => n === 'p9m-bad')).toHaveLength(4))
     expect(order.indexOf('p9m-ok')).toBeLessThan(order.lastIndexOf('p9m-bad'))
     expect(order.slice(-1)).toEqual(['p9m-bad'])
+  })
+  it('the login service does not forget a removed one yet: its name stays held until it does, another sandbox goes on', async () => {
+    const order: string[] = []
+    vi.mocked(forgetSandbox).mockReset().mockImplementationOnce(() => { order.push('failed'); throw new Error('down') }).mockImplementation(name => { order.push(`forgot ${name}`) })
+    vi.mocked(removeDynamicConfig).mockImplementation((name: string) => { if (name === 'p9m-other') order.push('other') })
+    const done = vi.fn(async () => { order.push('done'); return { done: true } })
+    const { exec } = fakeExecutor([{ boot: 'b', seq: 2, events: [ev('sandbox.removed', 'p9m-gone', 'i', { deletionId: 'dg' }), ev('sandbox.stopped', 'p9m-other', 'i')] }], { 'sandbox.removalDone': done, 'sandbox.removalPending': async () => ({ pending: true }) })
+    const w = startExecutorEvents(exec, { retryMs: 20 }); stop = w.stop
+    await vi.waitFor(() => expect(done).toHaveBeenCalled())
+    expect(order.filter(o => o !== 'other')).toEqual(['failed', 'forgot p9m-gone', 'done'])
+    expect(order.indexOf('other')).toBeLessThan(order.indexOf('forgot p9m-gone'))
   })
   it('the removals of a snapshot are forgotten as their events are', async () => {
     const done = vi.fn(async () => ({ done: true }))

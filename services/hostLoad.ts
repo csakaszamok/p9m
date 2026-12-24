@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs'
 /**
  * The whole server's CPU and memory use now, not only the sandboxes': Purgatorium itself, Traefik, Sablier, the
  * host's dockerd and containerd, the kernel and anything else running there. /proc/stat and /proc/meminfo are not
- * namespaced: in the Purgatorium container they are the host's (on Docker Desktop, its VM's).
+ * namespaced: in the executor's container they are the host's (on Docker Desktop, its VM's). Sampled and kept in the
+ * executor's process: the web asks for it (host.info: load).
  */
 export interface HostLoad { cpu: number; memory: number }
 
@@ -27,6 +28,11 @@ export function parseMeminfo(text: string): number | null {
   const kb = (key: string) => { const m = new RegExp(`^${key}:\\s+(\\d+) kB$`, 'm').exec(text); return m ? Number(m[1]) : null }
   const total = kb('MemTotal'), avail = kb('MemAvailable')
   return total === null || avail === null ? null : Math.max(0, total - avail) * 1024
+}
+
+/** MemAvailable, in bytes: what a new sandbox could take; null where it cannot be read */
+export function memoryAvailable(read: (path: string) => string = p => readFileSync(p, 'utf8')): number | null {
+  try { const m = /^MemAvailable:\s+(\d+) kB$/m.exec(read('/proc/meminfo')); return m ? Number(m[1]) * 1024 : null } catch { return null }
 }
 
 /** Cores busy between two readings. */

@@ -19,7 +19,7 @@ An agent with MCP can make the Purgatorium API calls as tools instead: see [MCP]
 
 The user may instead give these in a `p9m.env` file in the project (UI → the new token → **Download p9m.env**; it may also be renamed `.env` or copied into one): `P9M_URL`, `P9M_TOKEN`, `P9M_SANDBOX` (only for a token limited to one sandbox; otherwise ask which sandbox, or list them with `GET /sandboxes`) and `P9M_AGENT_GUIDE` (this guide). Read them from there; do not print the token or commit the file.
 
-The token may be limited to one sandbox. Then `GET /sandboxes` lists only that one, `GET /me` returns it as `sandbox`, and creating or deleting sandboxes answers 403. Everything in this guide works with such a token.
+The token may be limited to one sandbox. Then `GET /sandboxes` lists only that one, `GET /me` returns it as `sandbox`, and creating or deleting sandboxes answers 403. Everything in this guide works with such a token, the sandbox's Docker keys included. The keys do not end with the token: if a token leaked, tell the user to revoke it and to rotate the Docker keys of its sandboxes too.
 
 Every Purgatorium API call sends `Authorization: Bearer p9m_…`. The token acts as the user: it sees and changes only the user's own sandboxes.
 
@@ -44,6 +44,10 @@ GET  /sandboxes/p9m-shop        → repeat until "status": "running"
 ```
 
 Waking from `exited` takes a few seconds; from `deep_sleep` about 30 seconds. Connecting to the Docker daemon does **not** wake it: while the sandbox sleeps, `docker` fails to connect (connection reset or EOF), so wake it first.
+
+To make a sandbox, leave out `name` unless the user asked for one, and set nothing the user did not ask for: the server may then give one that [is ready already](resources.md#ready-sandboxes). Its name is in the answer.
+
+A sandbox just made without a starter stack answers `"docker_starting": true` to its `POST /sandboxes`: its Docker takes connections a few seconds later (a shell works already), so try `docker` again until then.
 
 A request to an app address while the sandbox is not ready returns an HTML **waiting page** ("Sandbox is waking up") with status 200, instead of the real answer: treat it as "not ready yet" and retry after a few seconds.
 
@@ -236,7 +240,7 @@ When that happens:
 - Look at `http://egress.p9m` (it works only inside a sandbox): what was refused lately, and how to ask. Outside a sandbox, use the MCP tool `get_sandbox_egress` (`GET /sandboxes/:name/egress`).
 - Ask once for what you need, with host, port and a reason: `POST http://egress.p9m/requests` with `{"host": "registry.npmjs.org", "port": 443, "reason": "npm install"}`, or the MCP tool `request_sandbox_egress` (`POST /sandboxes/:name/egress/requests`).
 - Tell the user what you asked for and why. The request waits for them in Purgatorium → the sandbox → **Outgoing**. Go on with other work.
-- Do not retry a refused connection in a loop: it fails until the user allows it. Asking is limited too: 20 requests can wait at a time.
+- Do not retry a refused connection in a loop: it fails until the user allows it. Asking is limited too: 20 requests can wait at a time. What `get_sandbox_egress` lists under `refused` was refused by hand: ask for it again only with a new reason.
 - Some addresses only an admin can allow (private ones, the host's own) and some nobody can (the admin's never list). `get_sandbox_egress` shows it as `needs: "admin"` on a waiting line; otherwise the user will tell you. Then do not ask again: tell the user an admin must allow it.
 - Never look for a way round: no other DNS server, tunnel or proxy, do not connect to an IP address to get round a refused name. Do not ask the user to turn the firewall off.
 - Ping passes only to the names and addresses an admin allowed ping to, UDP other than DNS never: do not rely on either; ask for a TCP address instead.

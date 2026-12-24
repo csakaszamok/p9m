@@ -1,9 +1,11 @@
+import { moveProblem } from './moveState'
 import type { Busy, SandboxMeta } from './types'
 
 async function withBusy<T extends { name: string }>(s: T): Promise<T & { busy?: Busy }> {
   const { busyOf } = await import('./busy')
   const busy = await busyOf(s.name)
-  return busy ? { ...s, busy } : s
+  const problem = moveProblem(s.name)
+  return { ...s, ...(problem ? { not_moved: problem } : {}), ...(busy ? { busy } : {}) }
 }
 
 /** The sandboxes (those in deep sleep too), with what is being done to each; name: only that one */

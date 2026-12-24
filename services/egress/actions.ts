@@ -7,7 +7,7 @@ import type { Principal } from '../principal'
 import { listSandboxDirs } from '../sandboxPaths'
 import { parseTarget } from './addresses'
 import { egressOffWhy, egressStatus, type EgressStatus } from './gateways'
-import { ask, cleanReason, dropAllowed, hide, needsAdminIn, onlyWas, waitAgain, waitingOf, type Waiting } from './seen'
+import { ask, cleanReason, dropAllowed, hide, needsAdminIn, onlyWas, refusedOf, unhide, waitAgain, waitingOf, type Refused, type Waiting } from './seen'
 import { requestAllowance } from './audit'
 import { pingChanged, pingSettingsChanged } from './ping'
 import { serverRanges } from './ranges'
@@ -103,23 +103,31 @@ export async function allow(name: string, who: Principal, body: Record<string, u
 
 /**
  * DELETE entries: {host, port?} or {host, ping: true}. The owner removes their own entry; an admin's only an admin.
- * Its address then waits again (waitAgain), unless something else allows it.
+ * Its address then waits again (waitAgain), unless something else allows it. false: there is no such entry (removed
+ * already, in another window): done, with no event. Not a 404, whose text Traefik's not-found page would replace.
  */
-export async function remove(name: string, who: Principal, body: Record<string, unknown>): Promise<void> {
+export async function remove(name: string, who: Principal, body: Record<string, unknown>): Promise<boolean> {
   const t = wantOf(body)
-  await inTurn(name, async () => {
+  const removed = await inTurn(name, async () => {
     settingsReadable(who.role === 'admin')
     await dropExpired(name)
-    await change(name, who, { remove: body })
+    try { await change(name, who, { remove: body }) } catch (err) {
+      if (!(err instanceof EgressError) || err.status !== 404) throw err
+      skipAuditEvent()
+      return false
+    }
     if (!t.ping) waitAgain(name, t, 'removed')
     addAuditDetail({ host: text(t) })
+    return true
   })
-  if (t.ping) void pingChanged(name)
+  if (removed && t.ping) void pingChanged(name)
+  return removed
 }
 
 /**
- * POST refuse: {host, port?}: off the waiting list until it is asked for again. The owner may also refuse a line only
- * an admin could open: it is their sandbox, and they may not want it; it then leaves the admin's list too.
+ * POST refuse: {host, port?}: off the waiting list, among the refused, until it is asked for again, allowed or
+ * unrefused. The owner may also refuse a line only an admin could open: it is their sandbox, and they may not want it;
+ * it then leaves the admin's waiting list too.
  */
 export async function refuse(name: string, body: Record<string, unknown>, who?: Principal): Promise<void> {
   const t = targetOf(body)
@@ -128,6 +136,21 @@ export async function refuse(name: string, body: Record<string, unknown>, who?: 
     filteredState(name)
     hide(name, t)
     addAuditDetail({ host: text(t) })
+  })
+}
+
+/**
+ * DELETE refuse: {host, port?}: the refusal is forgotten, nothing is opened: the next try waits again. Whoever may
+ * refuse may do it, for a line only an admin could open too (it then waits in the admin's list again).
+ * One that is not refused (forgotten already, in another window) is done too, with no event.
+ */
+export async function unrefuse(name: string, body: Record<string, unknown>, who?: Principal): Promise<void> {
+  const t = targetOf(body)
+  await inTurn(name, async () => {
+    settingsReadable(who?.role === 'admin')
+    filteredState(name)
+    if (unhide(name, t)) addAuditDetail({ host: text(t) })
+    else skipAuditEvent()
   })
 }
 
@@ -228,10 +251,19 @@ export async function saveSettings(body: Record<string, unknown>): Promise<Array
 
 const WAITING_SHOWN = 1000
 
-/** What only an admin can open, from every sandbox: the newest 1000; more: there are others. */
-export function waitingForAdmin(): { waiting: Array<Waiting & { sandbox: string; owner: string }>; more: boolean } {
-  const all = listSandboxDirs()
+type Of<T> = T & { sandbox: string; owner: string }
+
+/**
+ * What only an admin can open, from every sandbox: the newest 1000 that wait, and the newest 1000 refused by hand;
+ * more, refused_more: there are others.
+ */
+export function waitingForAdmin(): { waiting: Of<Waiting>[]; more: boolean; refused: Of<Refused>[]; refused_more: boolean } {
+  const dirs = listSandboxDirs()
+  const refused = dirs
+    .flatMap(e => refusedOf(e.name).filter(x => x.needs === 'admin').map(x => ({ sandbox: e.name, owner: e.owner, ...x })))
+    .sort((a, b) => b.at.localeCompare(a.at))
+  const all = dirs
     .flatMap(e => waitingOf(e.name).filter(w => w.needs === 'admin' && !onlyWas(w)).map(w => ({ sandbox: e.name, owner: e.owner, ...w })))
     .sort((a, b) => b.last.localeCompare(a.last))
-  return { waiting: all.slice(0, WAITING_SHOWN), more: all.length > WAITING_SHOWN }
+  return { waiting: all.slice(0, WAITING_SHOWN), more: all.length > WAITING_SHOWN, refused: refused.slice(0, WAITING_SHOWN), refused_more: refused.length > WAITING_SHOWN }
 }

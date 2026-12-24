@@ -1,4 +1,5 @@
 import { requirePrincipal } from '../../../../services/principal'
+import { throwSignIn } from '../../../../services/login/asCaller'
 import { getOwnedSandbox } from '../../../../services/access'
 import { sandboxService } from '../../../../services/sandbox'
 import { audited } from '../../../../services/audit/audited'
@@ -27,6 +28,7 @@ export default audited('POST sandboxes/[name]/restart', async (req: Request): Pr
     await sandboxService.restartSandbox(p, name)
     return Response.json({ status: 'restarted', name })
   } catch (err) {
+    throwSignIn(err)
     const msg = err instanceof Error ? err.message : 'error'
     if ((err as { code?: string }).code === 'LOCKED') return Response.json({ error: msg, reason: 'locked' }, { status: 423 })
     if ((err as { code?: string }).code === 'HELD') return Response.json({ error: msg }, { status: 409 })

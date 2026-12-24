@@ -4,7 +4,7 @@ import type { WakeRefusal } from '../../services/quota'
 import type { Hold } from '../../services/hold'
 import { decide } from '../../services/appAccess/decide'
 import { userConsole, userUrl } from '../../services/userHost'
-import { publicUrl } from '../../services/session'
+import { publicUrl } from '../../services/publicUrl'
 import { audited } from '../../services/audit/audited'
 import { auditIp } from '../../services/audit/context'
 import { recordRefusedWake, recordWake } from '../../services/audit/wakeEvent'
@@ -35,6 +35,7 @@ export default audited('GET wake', async (req: Request): Promise<Response> => {
     recordRefusedWake(name, cause)
     return messageResponse(423, name, 'This sandbox is locked', 'It stays asleep until it is unlocked in Purgatorium.')
   }
+  if (result === 'refused') return refusedPage(name)
   if (result === 'outdated') return messageResponse(409, name, 'This sandbox needs to be re-created',
     `It was created before HTTPS was enabled, so its address only works over plain HTTP, which now redirects to HTTPS.
   Delete it in Purgatorium (its data is archived) and create it again to get an HTTPS address.`)
@@ -80,6 +81,13 @@ function heldPage(name: string, reason: Hold['reason'], readyUrl: string): strin
     body: `<div class="status" data-status><span class="dot starting"></span>${what}</div>
   <div class="hint">This page opens it as soon as that is done.</div>`,
   })
+}
+
+/** Docker refused its last start, since something it mounts is not there. A public page: it does not say what. */
+function refusedPage(name: string): Response {
+  const base = userConsole() ? publicUrl() : publicBase()
+  return messageResponse(409, name, 'This sandbox could not be started',
+    `A file or folder it needs is not there. Its data was not touched.</p><p><a href="${escapeHtml(`${base}/`)}">Open Purgatorium to see why, and to start it (owner)</a>`)
 }
 
 /** At the owner's limit: says which limit and what runs, where the owner chooses, and tries again every 30 s. */

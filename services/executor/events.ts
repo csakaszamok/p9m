@@ -1,8 +1,10 @@
 import { randomUUID } from 'crypto'
 import { forgetContainerList } from '../containerList'
+import { forgetRefusal } from '../mountRefusal'
 import { executorFile } from './data'
 import { createJournal, type Cursor, type Journal } from './journal'
 import type { Removal } from './removals'
+import { isNobodys } from '../sandboxPaths'
 import { newRun, runOf, type Run } from './runs'
 
 /**
@@ -59,8 +61,11 @@ export function announce(e: Omit<Envelope, 'v' | 'eventId' | 'boot' | 'seq' | 'a
   return theJournal().append({ v: 1, eventId: randomUUID(), at: new Date().toISOString(), ...e })
 }
 
-/** A start that worked: a new run, and its event. Never in the way of the start (nothing for a sandbox that is gone) */
+/** A start that worked: a new run, and its event. Never in the way of the start (nothing for a sandbox that is gone, or
+ * is nobody's yet: the web learns of that one when it is given) */
 export function announceStarted(name: string, dir: string): Run | null {
+  forgetRefusal(name)
+  if (isNobodys(name)) return null
   try {
     const run = newRun(name, dir)
     if (run) announce({ kind: 'sandbox.started', name, ...run })
@@ -69,6 +74,7 @@ export function announceStarted(name: string, dir: string): Run | null {
 }
 
 export function announceStopped(name: string, dir: string): void {
+  if (isNobodys(name)) return
   try {
     const run = runOf(name, dir)
     if (run) announce({ kind: 'sandbox.stopped', name, incarnation: run.incarnation })

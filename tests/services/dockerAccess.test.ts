@@ -62,6 +62,10 @@ describe('docker access certificates', () => {
     expect(daemon['insecure-registries']).toEqual(['registry-cache:5000', 'registry.lvh.me'])
     expect(daemon.tlsverify).toBe(true) // a sysbox runtime's TLS settings stay
     expect(restartSandbox).toHaveBeenCalledExactlyOnceWith('p9m-shop')
+    // The new key is the executor's alone, and its folder too
+    if (process.platform === 'linux') {
+      for (const [f, m] of [['certs/client/key.pem', 0o600], ['certs/server/key.pem', 0o600], ['certs/client', 0o700]] as const) expect([f, fs.statSync(path.join(users, 'p9m-shop', f)).mode & 0o777]).toEqual([f, m])
+    }
     // In deep sleep: new ones, and no restart
     expect(await rotateDockerKeys('p9m-shop', false, users)).toBeNull()
     expect(restartSandbox).toHaveBeenCalledTimes(1)

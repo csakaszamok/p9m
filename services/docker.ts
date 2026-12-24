@@ -11,6 +11,9 @@ import { ttyShell } from './ttyShell'
 import { lineSplitter } from './logLines'
 import type { DockerStats, ProjectContainer, SandboxMeta, SandboxState, ShellHandle } from './executor/types'
 import { keptContainerList } from './containerList'
+import { ownFileWords } from './mountRefusal'
+import { identityOfLabels, NOBODY } from './sandboxIdentity'
+import { whoseAre } from './sandboxPaths'
 
 export type { DockerStats, ProjectContainer, SandboxMeta, SandboxState }
 
@@ -71,10 +74,20 @@ export async function projectContainers(name: string): Promise<ProjectContainer[
   const list = await docker.listContainers({ all: true, filters: { label: [`com.docker.compose.project=${name}`] } })
   return Promise.all(list.map(async c => {
     const service = c.Labels?.['com.docker.compose.service'] ?? ''
-    // A failed start leaves the sandbox exited with State.Error: the list does not have it
-    const error = service === 'sandbox' && c.State !== 'running' ? (await docker.getContainer(c.Id).inspect()).State.Error ?? '' : ''
-    return { service, state: c.State, error }
+    // A failed start leaves a container exited with State.Error, its gateway or frps too: the list does not have it
+    const state = c.State !== 'running' ? (await docker.getContainer(c.Id).inspect()).State : null
+    return { service, state: c.State, error: state?.Error ?? '', mounts: c.Mounts, ...(state ? { finishedAt: state.FinishedAt } : {}) }
   }))
+}
+
+/** The containers of every compose project on the host, by project, in one question; without their start errors. */
+export async function containersByProject(): Promise<Map<string, ProjectContainer[]>> {
+  const by = new Map<string, ProjectContainer[]>()
+  for (const c of await docker.listContainers({ all: true, filters: { label: ['com.docker.compose.project'] } })) {
+    const project = c.Labels['com.docker.compose.project']
+    by.set(project, [...by.get(project) ?? [], { service: c.Labels['com.docker.compose.service'] ?? '', state: c.State, error: '', mounts: c.Mounts }])
+  }
+  return by
 }
 
 /** A container's environment (KEY=value) and whether it runs; null when there is no such container. */
@@ -123,11 +136,23 @@ function cachedStartError(c: { Id: string; Status: string }): Promise<string | u
  * with ~160), and nearly every request, the usage sampler and Traefik's refresh asked for one: the list is shared for
  * LIST_KEEP_MS (services/containerList.ts), by the calls made meanwhile too. Every executor operation that changes something forgets it before
  * and after (services/executor/inProcess.ts); `fresh` asks Docker anyway. Each caller gets its own copy.
+ * Whose each is and since when is in its folder: Docker's label of one made for the pool names nobody, for life.
+ * Those that are nobody's (the pool's) are left out but with `nobodys`, for a caller that asks which names are taken.
  */
 
-export async function listManagedContainers(opts: { fresh?: boolean } = {}): Promise<SandboxMeta[]> {
+export async function listManagedContainers(opts: { fresh?: boolean; nobodys?: boolean } = {}): Promise<SandboxMeta[]> {
   if (opts.fresh) keptContainerList.forget()
-  return (await keptContainerList()).map(m => ({ ...m }))
+  const list = await keptContainerList()
+  // Asked now, not when the list was made: one may have been given since
+  const whose = whoseAre(list.map(m => m.name))
+  return list.flatMap(m => {
+    const w = whose.get(m.name)
+    // One made for the pool whose folder is gone is nobody's too
+    if (w ? w.owner === null : m.owner === NOBODY) return opts.nobodys ? [{ ...m, owner: NOBODY }] : []
+    // A given one whose file cannot be read is the admin's, as everywhere
+    const owner = w?.said?.owner ?? (m.owner === NOBODY ? w?.owner ?? 'admin' : m.owner)
+    return [{ ...m, owner, created_at: w?.said?.createdAt || m.created_at }]
+  })
 }
 
 /** Asks Docker: use listManagedContainers. */
@@ -144,22 +169,23 @@ export async function listManagedContainersAfresh(): Promise<SandboxMeta[]> {
   const stopped = new Set(containers.filter(c => c.State !== 'running').map(c => c.Id))
   for (const id of startErrors.keys()) if (!stopped.has(id)) startErrors.delete(id)
   return Promise.all(containers.map(async c => {
+    const id = identityOfLabels(c.Labels)
     const meta: SandboxMeta = {
       name: readLabel(c.Labels, 'name') ?? c.Names[0].replace(/^\//, ''),
       template: readLabel(c.Labels, 'template') ?? '',
       runtime: readLabel(c.Labels, 'runtime') ?? '',
       compose: readLabel(c.Labels, 'compose') === 'edited' ? 'edited' : 'template',
       ssh: readLabel(c.Labels, 'ssh') === 'true',
-      owner: readLabel(c.Labels, 'owner') ?? 'admin',
+      owner: id.owner,
       status: c.State,
       container_id: c.Id,
-      created_at: readLabel(c.Labels, 'created_at') ?? '',
+      created_at: id.createdAt,
       ...metaCapabilities(c.Labels),
     }
     // An asleep sandbox and one that cannot start look the same in the list: tell them apart
     if (c.State !== 'running') {
       const error = await cachedStartError(c)
-      if (error) meta.start_error = error
+      if (error) meta.start_error = ownFileWords(error) ?? error
     }
     return meta
   }))

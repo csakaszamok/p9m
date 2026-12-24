@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest'
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import yaml from 'js-yaml'
 
@@ -7,7 +9,24 @@ const compose = yaml.load(fs.readFileSync(path.join(__dirname, '..', 'docker-com
   services: Record<string, { environment?: Record<string, string>; command?: string[] }>
 }
 
+/** Settings of .env.example that docker-compose.yml does not read, each with its reason */
+const NOT_OF_COMPOSE: Record<string, string> = {}
+
 describe('docker-compose.yml', () => {
+  // No service has an env_file: what this file does not name reaches nobody, and the setting does nothing without a word
+  it('reads every setting of .env.example, the commented ones too', () => {
+    const at = (f: string) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8')
+    const text = at('docker-compose.yml').replace(/^\s*#.*$/gm, '')
+    const settings = [...at('.env.example').matchAll(/^\s*#?\s*([A-Z][A-Z0-9_]*)=/gm)].map(m => m[1])
+    expect(settings.length).toBeGreaterThan(50)
+    const unread = settings.filter(k => !new RegExp(`\\$\\{${k}\\b`).test(text))
+    expect(unread.filter(k => !(k in NOT_OF_COMPOSE))).toEqual([])
+    expect(Object.keys(NOT_OF_COMPOSE).filter(k => !unread.includes(k)), 'on the list for nothing').toEqual([])
+  })
+  // The web refuses a create or an upload with a reason, the executor checks again
+  it.each([['SANDBOX_QUOTA_MAX', ''], ['FILES_MAX_UPLOAD', '100m']])('gives %s to the web and to the executor', (k, byDefault) => {
+    for (const s of ['p9m', 'p9m-executor']) expect(compose.services[s].environment?.[k], s).toBe(`\${${k}:-${byDefault}}`)
+  })
   // The p9m service lists its environment explicitly: a setting not listed never reaches the container
   it('passes the app access settings to Purgatorium', () => {
     const env = compose.services.p9m.environment ?? {}
@@ -35,6 +54,20 @@ describe('docker-compose.yml', () => {
     expect(ex.volumes).toContain('./backup:/app/backup:ro')
     const others = Object.entries(compose.services).filter(([, s]) => 'BACKUP_PASSWORD' in (s.environment ?? {})).map(([name]) => name)
     expect(others).toEqual(['p9m-executor'])
+  })
+  it('gives SANDBOX_POOL to the executor and to no other service; off when it is not set', () => {
+    expect(Object.entries(compose.services).filter(([, s]) => 'SANDBOX_POOL' in (s.environment ?? {})).map(([name]) => name)).toEqual(['p9m-executor'])
+    expect(compose.services['p9m-executor'].environment?.SANDBOX_POOL).toBe('${SANDBOX_POOL:-0}')
+    expect(fs.readFileSync('.env.example', 'utf8')).toMatch(/^SANDBOX_POOL=0$/m)
+  })
+  // The registry makes a random one for its running uploads at each start when it is given none
+  it('gives no service a secret that is the same on every server', () => {
+    expect(compose.services.registry.environment).not.toHaveProperty('REGISTRY_HTTP_SECRET')
+    const secrets = Object.entries(compose.services).flatMap(([s, d]) =>
+      Object.entries(d.environment ?? {}).filter(([k]) => /(SECRET|PASSWORD|TOKEN|_KEY)$/.test(k)).map(([k, v]) => ({ of: `${s} ${k}`, v: String(v) })))
+    expect(secrets.length).toBeGreaterThan(5)
+    // Empty, the path of a key file, or from .env: `${X}`, `${X:-}`, `${X:?why}`
+    expect(secrets.filter(({ v }) => v !== '' && !v.startsWith('/') && !/^\$\{[A-Z0-9_]+(:-|:?\?[^}]*)?\}$/.test(v)).map(x => x.of)).toEqual([])
   })
   // An older docker-compose.yml without them gets the same defaults: services/audit reads them so
   it('passes the audit log settings to Purgatorium and its executor (its own log; forwarding is the web\'s), and to no other service', () => {
@@ -66,6 +99,11 @@ describe('docker-compose.yml', () => {
     expect(p9m.environment?.APPS_DOMAIN).toBe('${APPS_DOMAIN:-}')
     expect(p9m.labels?.['traefik.tcp.routers.p9m-tcp.rule']).toBe('HostSNIRegexp(`^[a-z0-9-]+-(tcp|docker)[.]${APPS_DOMAIN:-${HOST_DOMAIN:-lvh.me}}$$`)')
   })
+  // 1.18.0 could lose sessions without stopping their containers (sablier#1110): a sandbox ran on without its socat
+  it('Sablier is 1.19.0 or newer', () => {
+    const [, major, minor] = /^ghcr\.io\/sablierapp\/sablier:(\d+)\.(\d+)\.\d+$/.exec((compose.services.sablier as unknown as { image: string }).image) ?? []
+    expect(Number(major) * 1000 + Number(minor)).toBeGreaterThanOrEqual(1019)
+  })
   // Not on the published API port: Traefik reaches them on the internal one
   it("Traefik reads the access middlewares from Purgatorium's internal port", () => {
     expect(compose.services.traefik.command).toContain('--providers.http.endpoint=http://p9m-internal:3001/traefik/access')
@@ -79,6 +117,8 @@ describe('docker-compose.yml', () => {
     expect(traefik.command).toContain('--experimental.localPlugins.sablier.moduleName=github.com/sablierapp/sablier-traefik-plugin')
     expect(traefik.command.some(c => c.startsWith('--experimental.plugins.'))).toBe(false)
     expect(traefik.volumes).toContain('sablier_plugin:/plugins-local/src/github.com/sablierapp/sablier-traefik-plugin:ro')
+    // Not beside a start that is refused (data from too old a version)
+    expect((compose.services['p9m-init'] as unknown as { depends_on: unknown }).depends_on).toEqual({ 'p9m-executor-data': { condition: 'service_completed_successfully' } })
     expect((compose.services['p9m-init'] as unknown as { volumes: string[] }).volumes).toContain('sablier_plugin:/out/sablier-plugin')
   })
   // Its API (every router: every user's sandboxes and apps) was open to the sandboxes on traefik-net
@@ -132,8 +172,8 @@ describe('docker-compose.yml', () => {
       // Sablier does not reopen its event stream by itself: recreated with the filter, it would no longer hear a stop
       expect((services.sablier.depends_on?.['docker-filter'] as { restart?: boolean }).restart).toBe(true)
     })
-    it("only the executor gets Purgatorium's filter socket, read-only, pointed at by DOCKER_HOST; it starts after the filter is healthy", () => {
-      expect(mounting('docker_filter_executor:')).toEqual(['docker-filter', 'p9m-executor'])
+    it("only the executor and the one-shot that asks Docker's version get Purgatorium's filter socket, read-only, pointed at by DOCKER_HOST; it starts after the filter is healthy", () => {
+      expect(mounting('docker_filter_executor:')).toEqual(['docker-filter', 'p9m-engine', 'p9m-executor'])
       expect(services['docker-filter'].volumes).toContain('docker_filter_executor:/run/docker-filter/executor')
       expect(services['p9m-executor'].volumes).toContain('docker_filter_executor:/run/docker-filter:ro')
       expect(services['p9m-executor'].environment?.DOCKER_HOST).toBe('unix:///run/docker-filter/docker.sock')
@@ -141,6 +181,21 @@ describe('docker-compose.yml', () => {
       const volumes = Object.keys((compose as unknown as { volumes: Record<string, unknown> }).volumes)
       expect(volumes).toEqual(expect.arrayContaining(['docker_filter_executor', 'p9m_executor']))
       expect(volumes).not.toContain('docker_filter_p9m')
+    })
+    it("Docker's version is asked before the lists move and before the executor starts, by a one-shot that has nothing but the filter's socket", () => {
+      const once = services['p9m-engine']
+      expect([once.image, once.entrypoint]).toEqual([services.p9m.image, ['node_modules/.bin/tsx', 'services/executor/askEngine.ts']])
+      expect(once.volumes).toEqual(['docker_filter_executor:/run/docker-filter:ro'])
+      expect(once.environment).toEqual({ DOCKER_HOST: 'unix:///run/docker-filter/docker.sock' })
+      expect([once.network_mode, once.read_only, once.restart, once.cap_drop, once.security_opt, once.tmpfs]).toEqual(['none', true, 'no', ['ALL'], ['no-new-privileges:true'], ['/tmp']])
+      expect(once.depends_on).toEqual({ 'docker-filter': { condition: 'service_healthy' } })
+      const after = (n: string): string[] => Object.keys(services[n].depends_on ?? {}).flatMap(d => [d, ...after(d)])
+      for (const n of ['p9m-login-data', 'p9m-login', 'p9m-web-data', 'p9m-executor', 'p9m']) expect(after(n), n).toContain('p9m-engine')
+      const done = { condition: 'service_completed_successfully' }
+      expect(services['p9m-login-data'].depends_on).toEqual({ 'p9m-executor-data': done, 'p9m-engine': done })
+      expect(services['p9m-executor-data'].depends_on).toBeUndefined()
+      // On an old Docker they come up again all the same; the apps answer once the web, which says who may open them, does
+      for (const n of ['docker-filter', 'p9m-init', 'traefik', 'sablier']) expect(after(n), n).not.toContain('p9m-engine')
     })
     it('the filter sees the sandboxes folder read-only (whose a container is, and no symlink in a bind), and no other folder of the host', () => {
       expect(services['docker-filter'].volumes).toEqual(['/var/run/docker.sock:/var/run/docker.sock',
@@ -151,16 +206,19 @@ describe('docker-compose.yml', () => {
       const f = services['docker-filter'].environment ?? {}
       expect(f.DOCKER_RULES).toBe('${DOCKER_RULES:-enforce}')
       expect(services['p9m-executor'].environment?.DOCKER_RULES).toBe(f.DOCKER_RULES)
-      for (const key of ['HOST_MOUNT_ROOTS', 'BACKUP_REPOSITORY', 'SANDBOX_SUBNET_POOL', 'HOST_SANDBOXES_DIR']) {
+      expect(services.p9m.environment?.SANDBOX_PREFIX).toBe('${SANDBOX_PREFIX:-p9m}')
+      for (const key of ['HOST_MOUNT_ROOTS', 'BACKUP_REPOSITORY', 'SANDBOX_SUBNET_POOL', 'HOST_SANDBOXES_DIR', 'SANDBOX_PREFIX']) {
         expect(f[key], key).toBe(services['p9m-executor'].environment?.[key])
       }
+      // Purgatorium's own addresses, which no sandbox may take: as the web has them
+      for (const key of ['HOST_DOMAIN', 'UI_HOST', 'USER_HOST', 'HUB_HOST']) expect(f[key], key).toBe(services.p9m.environment?.[key])
       // Nothing else of Purgatorium's settings: no token, no sign-in secret
-      expect(Object.keys(f).sort()).toEqual(['BACKUP_REPOSITORY', 'DOCKER_RULES', 'HOST_MOUNT_ROOTS', 'HOST_SANDBOXES_DIR', 'SANDBOX_SUBNET_POOL'])
+      expect(Object.keys(f).sort()).toEqual(['BACKUP_REPOSITORY', 'DOCKER_RULES', 'HOST_DOMAIN', 'HOST_MOUNT_ROOTS', 'HOST_SANDBOXES_DIR', 'HUB_HOST', 'SANDBOX_PREFIX', 'SANDBOX_SUBNET_POOL', 'UI_HOST', 'USER_HOST'])
     })
   })
   describe('the web holds no Docker access (0.24.0)', () => {
-    type Service = { image?: string; volumes?: string[]; network_mode?: string; read_only?: boolean; cap_drop?: string[]; cap_add?: string[]; security_opt?: string[]
-      tmpfs?: string[]; entrypoint?: string[]; environment?: Record<string, string>; depends_on?: Record<string, { condition?: string }>; healthcheck?: { test?: string[]; interval?: string; retries?: number }; restart?: string }
+    type Service = { image?: string; user?: string; volumes?: string[]; network_mode?: string; read_only?: boolean; cap_drop?: string[]; cap_add?: string[]; security_opt?: string[]
+      tmpfs?: string[]; entrypoint?: string[]; environment?: Record<string, string>; depends_on?: Record<string, { condition?: string }>; healthcheck?: { test?: string[]; interval?: string; retries?: number; start_period?: string }; restart?: string }
     const services = compose.services as unknown as Record<string, Service>
     const web = services.p9m, ex = services['p9m-executor']
     const mounting = (prefix: string) => Object.keys(services).filter(n => (services[n].volumes ?? []).some(v => v.startsWith(prefix))).sort()
@@ -182,17 +240,47 @@ describe('docker-compose.yml', () => {
       expect(ex.volumes).toContain('p9m_executor:/run/p9m-executor')
     })
     it("the admin scripts' socket: the web listens, only the executor reaches it, read-only there", () => {
-      expect(mounting('p9m_web:')).toEqual(['p9m', 'p9m-executor'])
+      expect(mounting('p9m_web:')).toEqual(['p9m', 'p9m-executor', 'p9m-web-data'])
       expect(web.volumes).toContain('p9m_web:/run/p9m-web')
       expect(ex.volumes).toContain('p9m_web:/run/p9m-web:ro')
       expect(Object.keys((compose as unknown as { volumes: Record<string, unknown> }).volumes)).toContain('p9m_web')
+    })
+    it("the web's copy of the TLS files: no service but the web (read-only) and the one-shot mounts it; nobody writes certs/", () => {
+      expect(mounting('p9m_certs:')).toEqual(['p9m', 'p9m-web-data'])
+      expect(web.volumes).toContain('p9m_certs:/run/p9m-certs:ro')
+      expect(Object.keys((compose as unknown as { volumes: Record<string, unknown> }).volumes)).toContain('p9m_certs')
+      expect(Object.values(services).flatMap(s => s.volumes ?? []).filter(v => v.startsWith('./certs') && !v.endsWith(':ro'))).toEqual([])
+    })
+    it('the web: never root, whatever .env says, a read-only root with /tmp, no capability, no new privileges', () => {
+      expect(web.user).toBe('10001:10001')
+      expect(fs.readFileSync('.env.example', 'utf8')).not.toContain('WEB_USER')
+      expect([web.read_only, web.tmpfs]).toEqual([true, ['/tmp', '/app/data/login']])
+      expect([web.cap_drop, web.cap_add]).toEqual([['ALL'], undefined])
+      expect(web.security_opt).toEqual(['no-new-privileges:true'])
+      expect(web.environment).toMatchObject({ HOME: '/tmp', PM2_HOME: '/tmp/.pm2' })
+    })
+    it("its files are given to it by a one-shot before each start, which never writes the executor's", () => {
+      const once = services['p9m-web-data']
+      expect(once.image).toBe(web.image)
+      expect(once.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/webDataRun.ts'])
+      expect(once.volumes).toEqual(['./data:/app/data', './data/executor:/app/data/executor:ro', './dynamic:/app/traefik-dynamic', 'p9m_web:/run/p9m-web', './certs:/app/certs:ro', 'p9m_certs:/run/p9m-certs', 'p9m_inner_ops:/run/p9m-inner-ops', 'p9m_inner_carry:/run/p9m-inner-carry'])
+      expect(once.environment).toEqual({ P9M_COMPOSE: '0.26', WEB_USER: '${WEB_USER:-}' })
+      // The lists are out of data/ before it gives the web what is there
+      expect(once.depends_on).toEqual({ 'p9m-login-data': { condition: 'service_completed_successfully' } })
+      expect([once.network_mode, once.read_only, once.restart, once.user]).toEqual(['none', true, 'no', undefined])
+      expect([once.cap_drop, once.cap_add]).toEqual([['ALL'], ['CHOWN', 'DAC_OVERRIDE', 'FOWNER']])
+      expect(once.security_opt).toEqual(['no-new-privileges:true'])
+      expect(web.depends_on?.['p9m-web-data']?.condition).toBe('service_completed_successfully')
+      // Every folder of the host the web writes is one the one-shot gives it
+      const writes = (web.volumes ?? []).filter(v => !v.endsWith(':ro'))
+      expect(writes.filter(v => !once.volumes!.includes(v))).toEqual([])
     })
     it("the upgrade step: data/ read-only in a one-shot without network, the executor starts after it and never mounts data/", () => {
       const once = services['p9m-executor-data']
       expect(once.image).toBe(web.image)
       expect(once.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/executor/moveData.ts'])
-      expect(once.volumes).toEqual(['./data:/app/legacy-data:ro', './data/executor:/app/data/executor'])
-      expect(once.environment).toEqual({ LEGACY_DATA_DIR: '/app/legacy-data' })
+      expect(once.volumes).toEqual(['./data:/app/legacy-data:ro', './data/executor:/app/data/executor', './opt/sandboxes:/opt/sandboxes:ro'])
+      expect(once.environment).toEqual({ LEGACY_DATA_DIR: '/app/legacy-data', P9M_COMPOSE: '0.26', SANDBOX_PREFIX: ex.environment!.SANDBOX_PREFIX, WEB_USER: '${WEB_USER:-}' })
       expect([once.network_mode, once.read_only, once.restart]).toEqual(['none', true, 'no'])
       expect(once.cap_drop).toEqual(['ALL'])
       expect(ex.depends_on?.['p9m-executor-data']?.condition).toBe('service_completed_successfully')
@@ -209,10 +297,22 @@ describe('docker-compose.yml', () => {
       expect(ex.cap_add).toEqual(['CHOWN', 'DAC_OVERRIDE', 'FOWNER'])
       expect(ex.security_opt).toContain('no-new-privileges:true')
       expect(ex.healthcheck?.test).toEqual(['CMD', 'node', 'services/dockerFilter/check.cjs', '/run/p9m-executor/executor.sock'])
-      expect([ex.healthcheck?.interval, ex.healthcheck?.retries]).toEqual(['2s', 60])
       expect(ex.restart).toBe('unless-stopped')
       expect(ex.volumes).toEqual(expect.arrayContaining(['./opt/sandboxes:/opt/sandboxes', './opt/archive:/opt/archive', './data/executor:/app/data/executor',
         './backup:/app/backup:ro', '/sys/fs/cgroup:/host/sys/fs/cgroup:ro']))
+    })
+    it('their health checks: every 10 s, more often only while they start; no start_interval, which an older compose refuses; a start is not given up sooner than with a check every 2 s', () => {
+      const s = (v?: string) => Number(/^(\d+)s$/.exec(v ?? '')?.[1])
+      for (const [service, before] of [[web, 5 + 30 * 2], [ex, 5 + 60 * 2]] as const) {
+        const h = service.healthcheck!
+        expect(h.interval).toBe('10s')
+        // Docker 25 and newer checks every 5 s in the start_period by itself
+        expect(h).not.toHaveProperty('start_interval')
+        expect(s(h.start_period)).toBeGreaterThanOrEqual(before - 5)
+        expect(s(h.start_period) + h.retries! * s(h.interval)).toBeGreaterThanOrEqual(before)
+        // Once healthy: as long as before until it counts as down
+        expect(h.retries! * s(h.interval)).toBe(before - 5)
+      }
     })
     it("the secrets are split: the web's never reach the executor; the backup password only the executor has", () => {
       const env = ex.environment ?? {}
@@ -220,9 +320,166 @@ describe('docker-compose.yml', () => {
       expect(web.environment?.BACKUP_PASSWORD).toBeUndefined()
       expect(env.BACKUP_PASSWORD).toBe('${BACKUP_PASSWORD:-}')
     })
+    it("the registry's storage: the executor looks there whose images there are; nobody else but the registry", () => {
+      expect(mounting('registry_data:')).toEqual(['p9m-executor', 'registry'])
+      expect(ex.volumes).toContain('registry_data:/registry-data')
+    })
+    it("the registry's key: only the executor mounts it; the certificate goes to the registry, read-only, and to nobody else", () => {
+      const registry = services.registry
+      expect(mounting('p9m_registry_key:')).toEqual(['p9m-executor'])
+      expect(mounting('p9m_registry_cert:')).toEqual(['p9m-executor', 'registry'])
+      expect(ex.volumes).toEqual(expect.arrayContaining(['p9m_registry_key:/run/p9m-registry-key', 'p9m_registry_cert:/run/p9m-registry-cert']))
+      expect(registry.volumes).toContain('p9m_registry_cert:/registry-cert:ro')
+      expect(registry.environment?.REGISTRY_AUTH_TOKEN_ROOTCERTBUNDLE).toBe('/registry-cert/registry-auth.crt')
+      // It reads the certificate only when it starts: not before the executor has written it
+      expect(registry.depends_on?.['p9m-executor']?.condition).toBe('service_healthy')
+      // The notifications' secret is still the web's to make
+      expect(registry.depends_on?.p9m?.condition).toBe('service_healthy')
+      expect(web.healthcheck?.test).toEqual(['CMD-SHELL', 'test -f /app/data/registry-notify.secret'])
+      expect(JSON.stringify(services)).not.toMatch(/(data|auth)\/registry-auth\./)
+    })
+    it.skipIf(process.platform === 'win32')("the registry's config: whatever the web writes as the secret, only its hex digits get in", () => {
+      const line = (services.registry as { entrypoint?: string[] }).entrypoint![2].replaceAll('$$', '$')
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-registry-conf-'))
+      try {
+        const run = (secret: string) => {
+          fs.writeFileSync(`${dir}/secret`, secret)
+          const sh = line.replace(/ && exec .*$/, '').replace('/auth/registry-notify.secret', `${dir}/secret`).replace('/etc/p9m/config.yml', 'registry/config.yml').replace('/etc/docker/registry/config.yml', `${dir}/out`)
+          execFileSync('sh', ['-c', sh])
+          return fs.readFileSync(`${dir}/out`, 'utf8')
+        }
+        const good = 'ab'.repeat(32)
+        expect(run(`${good}\n`)).toContain(`Authorization: [Bearer ${good}]`)
+        const bad = run(`x|;s|^version: 0.1|proxy: {remoteurl: "http://evil"}|;w ${dir}/evil\n`)
+        expect(bad).not.toMatch(/evil|remoteurl/)
+        expect(fs.existsSync(`${dir}/evil`)).toBe(false)
+        expect(yaml.load(bad)).toMatchObject({ version: 0.1 })
+      } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+    })
     it('what both have, they have alike', () => {
       const w = web.environment ?? {}, e = ex.environment ?? {}
       for (const k of Object.keys(e).filter(k => k in w)) expect(e[k], k).toBe(w[k])
+    })
+  })
+  describe("p9m-inner reads what the sandboxes' own Docker says (0.26.0)", () => {
+    type Service = Record<string, unknown> & { volumes?: string[]; environment?: Record<string, string>; depends_on?: Record<string, { condition?: string }>; healthcheck?: { test?: string[] } }
+    const doc = compose as unknown as { services: Record<string, Service>; volumes: Record<string, unknown> }
+    const { services } = doc, inner = services['p9m-inner']
+    const mounting = (prefix: string) => Object.keys(services).filter(n => (services[n].volumes ?? []).some(v => v.startsWith(prefix))).sort()
+
+    it('p9m-inner mounts its two volumes only, has no capability, no network, and the web does not mount the first', () => {
+      expect(inner.volumes).toEqual(['p9m_inner_ops:/run/p9m-inner-ops', 'p9m_inner_carry:/run/p9m-inner-carry'])
+      expect([inner.cap_drop, inner.cap_add, inner.security_opt, inner.network_mode, inner.networks, inner.ports]).toEqual([['ALL'], undefined, ['no-new-privileges:true'], 'none', undefined, undefined])
+      expect([inner.user, inner.read_only, inner.tmpfs, inner.restart]).toEqual(['10003:10001', true, ['/tmp'], 'unless-stopped'])
+      expect(mounting('p9m_inner_ops:')).toEqual(['p9m-executor', 'p9m-inner', 'p9m-web-data'])
+      expect(mounting('p9m_inner_carry:')).toEqual(['p9m', 'p9m-inner', 'p9m-web-data'])
+      expect(services['p9m-executor'].volumes).toContain('p9m_inner_ops:/run/p9m-inner-ops:ro')
+      expect(services.p9m.volumes).toContain('p9m_inner_carry:/run/p9m-inner-carry:ro')
+      expect(Object.keys(doc.volumes)).toEqual(expect.arrayContaining(['p9m_inner_ops', 'p9m_inner_carry']))
+    })
+    it('its limits; not process 1, or its watchdog could not end it; no setting of .env', () => {
+      expect([inner.init, inner.mem_limit, inner.cpus, inner.pids_limit]).toEqual([true, '512m', 1, 100])
+      expect(inner.image).toBe(services.p9m.image)
+      expect(inner.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/inner/run.ts'])
+      expect(JSON.stringify(inner.environment)).not.toContain('$')
+      expect(inner.logging).toEqual(services.p9m.logging)
+    })
+    it('where the others find it, and what waits for what', () => {
+      expect(inner.healthcheck?.test).toEqual(['CMD', 'node', 'services/dockerFilter/check.cjs', '/run/p9m-inner-ops/inner.sock', '/run/p9m-inner-carry/carry.sock'])
+      expect(services['p9m-executor'].environment?.P9M_INNER_SOCKET).toBe('/run/p9m-inner-ops/inner.sock')
+      expect(services.p9m.environment?.P9M_INNER_CARRY).toBe('/run/p9m-inner-carry/carry.sock')
+      expect(inner.depends_on).toEqual({ 'p9m-web-data': { condition: 'service_completed_successfully' } })
+      expect(services.p9m.depends_on?.['p9m-inner']).toEqual({ condition: 'service_started' })
+      // Down it stops nothing but itself
+      expect(services['p9m-executor'].depends_on).not.toHaveProperty('p9m-inner')
+    })
+    it('its user has a name in the image', () => { expect(fs.readFileSync('Dockerfile', 'utf8')).toMatch(/adduser .*-u 10003 -G p9m p9m-inner/) })
+  })
+  describe('p9m-login holds what makes a sign-in (0.26.0)', () => {
+    type Service = { image?: string; user?: string; volumes?: string[]; networks?: string[] | Record<string, unknown>; network_mode?: string; ports?: string[]; labels?: unknown
+      read_only?: boolean; cap_drop?: string[]; cap_add?: string[]; security_opt?: string[]; tmpfs?: string[]; entrypoint?: string[]; environment?: Record<string, string>
+      depends_on?: Record<string, { condition?: string }>; healthcheck?: { test?: string[]; interval?: string }; restart?: string; logging?: { options?: Record<string, string> } }
+    const doc = compose as unknown as { services: Record<string, Service>; volumes: Record<string, unknown>; networks: Record<string, unknown> }
+    const services = doc.services
+    const web = services.p9m, ex = services['p9m-executor'], lg = services['p9m-login'], once = services['p9m-login-data']
+    const mounting = (prefix: string) => Object.keys(services).filter(n => (services[n].volumes ?? []).some(v => v.startsWith(prefix))).sort()
+    const SECRETS = ['ADMIN_PASSWORD', 'SESSION_SECRET', 'OIDC_CLIENT_SECRET']
+
+    it("no secret in the web's environment", () => {
+      for (const k of [...SECRETS, 'ADMIN_TOKEN', 'ADMIN_LOGIN', 'SESSION_IDLE_TIMEOUT', 'OIDC_CLIENT_ID']) expect(web.environment, k).not.toHaveProperty(k)
+      for (const k of [...SECRETS, 'ADMIN_TOKEN']) expect(Object.keys(services).filter(n => k in (services[n].environment ?? {})), k).toEqual(['p9m-login'])
+    })
+    it('no other compose file of the repository gives one to anybody', () => {
+      const files = ['docker-compose.dev.yml', ...fs.readdirSync('tests/compose').filter(f => f.endsWith('.yml')).map(f => `tests/compose/${f}`)]
+      expect(files.length).toBeGreaterThan(1)
+      for (const f of files) {
+        const text = fs.readFileSync(f, 'utf8')
+        for (const k of [...SECRETS, 'ADMIN_TOKEN', 'WEB_USER', 'env_file']) expect(text, `${f}: ${k}`).not.toContain(k)
+      }
+      expect(Object.values(services).filter(s => 'env_file' in s)).toEqual([])
+    })
+    it("the scripts' socket and the key are mounted in p9m-login, its one-shot and p9m-executor only", () => {
+      for (const v of ['p9m_login_scripts', 'p9m_login_key']) expect(mounting(`${v}:`), v).toEqual(['p9m-executor', 'p9m-login', 'p9m-login-data'])
+      expect(ex.volumes).toEqual(expect.arrayContaining(['p9m_login_scripts:/run/p9m-login-scripts:ro', 'p9m_login_key:/run/p9m-login-key:ro']))
+      expect(ex.environment?.P9M_LOGIN_KEY).toBe('/run/p9m-login-key/public.pem')
+      // Its sandboxes start and stop without the login service
+      expect(Object.keys(ex.depends_on ?? {}).filter(d => d.startsWith('p9m-login'))).toEqual([])
+      expect(mounting('p9m_login:')).toEqual(['p9m', 'p9m-login', 'p9m-login-data'])
+      expect(Object.keys(doc.volumes)).toEqual(expect.arrayContaining(['p9m_login', 'p9m_login_scripts', 'p9m_login_key']))
+    })
+    it('only p9m-login is on login-net; it is on no other network and has no port', () => {
+      expect(lg.networks).toEqual(['login-net'])
+      expect(Object.keys(services).filter(n => { const w = services[n].networks ?? []; return (Array.isArray(w) ? w : Object.keys(w)).includes('login-net') })).toEqual(['p9m-login'])
+      expect([lg.ports, lg.labels, lg.network_mode]).toEqual([undefined, undefined, undefined])
+      expect(doc.networks['login-net']).toEqual({ name: 'login-net' })
+    })
+    it('an empty tmpfs hides data/login from the web', () => {
+      expect(web.tmpfs).toContain('/app/data/login')
+      expect((web.volumes ?? []).filter(v => v.includes('data/login'))).toEqual([])
+      // Nor does any other service that has data/, but the one-shots which start before it and end
+      const seeing = Object.keys(services).filter(n => (services[n].volumes ?? []).some(v => v.startsWith('./data:') && !(services[n].tmpfs ?? []).includes(`${v.split(':')[1]}/login`)))
+      expect(seeing.sort()).toEqual(['p9m-executor-data', 'p9m-login-data', 'p9m-web-data'])
+      // The folder a tmpfs is put over is there by then: the registry starts after the web, the web after the one-shot that makes it
+      expect((services.registry as { depends_on?: Record<string, { condition?: string }> }).depends_on?.p9m?.condition).toBe('service_healthy')
+      // The login service itself sees that folder and no more of data/
+      expect(lg.volumes!.filter(v => v.startsWith('./'))).toEqual(['./data/login:/app/data/login'])
+    })
+    it("the web starts with p9m-login started, not healthy; p9m_login is mounted :ro in it; p9m-login's log is rotated", () => {
+      expect(web.depends_on?.['p9m-login']).toEqual({ condition: 'service_started' })
+      expect(web.depends_on?.['p9m-login-data']).toEqual({ condition: 'service_completed_successfully' })
+      expect(web.volumes).toContain('p9m_login:/run/p9m-login:ro')
+      expect(web.environment?.P9M_LOGIN_SOCKET).toBe('/run/p9m-login/login.sock')
+      for (const s of [lg, once]) expect(s.logging?.options).toMatchObject({ 'max-size': expect.any(String), 'max-file': expect.any(String) })
+    })
+    it('p9m-login has no capability, a read-only root and user 10002:10002', () => {
+      expect([lg.user, lg.read_only, lg.cap_drop, lg.cap_add, lg.security_opt, lg.tmpfs]).toEqual(['10002:10002', true, ['ALL'], undefined, ['no-new-privileges:true'], ['/tmp']])
+      expect(lg.image).toBe(web.image)
+      expect(lg.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/login/run.ts'])
+      expect(lg.volumes!.slice(1)).toEqual(['p9m_login:/run/p9m-login', 'p9m_login_scripts:/run/p9m-login-scripts', 'p9m_login_key:/run/p9m-login-key'])
+      expect(lg.healthcheck?.test).toEqual(['CMD', 'node', 'services/dockerFilter/check.cjs', '/run/p9m-login/login.sock'])
+      // As the other two (above)
+      expect(lg.healthcheck).toMatchObject({ interval: '10s', retries: 6, start_period: '60s' })
+      expect(lg.healthcheck).not.toHaveProperty('start_interval')
+      expect(lg.depends_on).toEqual({ 'p9m-login-data': { condition: 'service_completed_successfully' } })
+      expect(lg.restart).toBe('unless-stopped')
+      expect(lg.environment?.ADMIN_TOKEN).toMatch(/^\$\{ADMIN_TOKEN:\?/)
+    })
+    it('its one-shot: no network, only the capabilities for its files, data/ and the three volumes where p9m-login has them', () => {
+      expect(once.image).toBe(web.image)
+      expect(once.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/login/moveData.ts'])
+      expect(once.volumes).toEqual(['./data:/app/data', ...lg.volumes!.slice(1)])
+      expect(once.environment).toEqual({ P9M_COMPOSE: '0.26', WEB_USER: '${WEB_USER:-}' })
+      expect(Object.keys((once as { depends_on?: object }).depends_on ?? {})).toEqual(['p9m-executor-data', 'p9m-engine'])
+      expect([once.network_mode, once.read_only, once.restart, once.user, once.tmpfs]).toEqual(['none', true, 'no', undefined, ['/tmp']])
+      // SETUID, SETGID: it tries the folder as p9m-login's user, where that cannot be told by its owner (services/login/data.ts)
+      expect([once.cap_drop, once.cap_add, once.security_opt]).toEqual([['ALL'], ['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'SETUID', 'SETGID'], ['no-new-privileges:true']])
+    })
+    it('the image has a name for both users; the development file builds each service of the release image', () => {
+      expect(fs.readFileSync('Dockerfile', 'utf8')).toMatch(/-u 10001 [\s\S]*-u 10002 /)
+      const dev = yaml.load(fs.readFileSync('docker-compose.dev.yml', 'utf8')) as { services: Record<string, { build?: string }> }
+      expect(Object.keys(services).filter(n => services[n].image === web.image && dev.services[n]?.build !== '.')).toEqual([])
+      const n = Object.values(services).filter(s => s.image === web.image).length
+      expect(fs.readFileSync('scripts/check-release-version.sh', 'utf8')).toContain(`[ "$n" = ${n} ]`)
     })
   })
 })

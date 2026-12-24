@@ -1,5 +1,5 @@
 import { turns } from '../inTurn'
-import { listSandboxDirs, sandboxDir } from '../sandboxPaths'
+import { allSandboxDirs, isNobodys, sandboxDir } from '../sandboxPaths'
 import { isAddress, type Target } from '../egress/addresses'
 import { onNeverList, pingAddressOk, pingUntil, privateTarget, type Entry } from '../egress/decide'
 import { GATEWAY_SERVICE } from '../egress/envoyFile'
@@ -140,9 +140,12 @@ export async function changeRules(name: string, caller: Caller, change: EgressCh
   throw new EgressError(400, 'No such change')
 }
 
-/** Every sandbox with a gateway, a few at a time; one that fails does not stop the rest, and is in the list returned. */
+/**
+ * Every sandbox with a gateway, a few at a time; one that fails does not stop the rest, and is in the list returned.
+ * Those of the pool too, or the next one given would let out what the new list refuses; the list does not name them.
+ */
 export async function applyAll(): Promise<Array<{ sandbox: string; error: string }>> {
-  const names = listSandboxDirs().map(e => e.name).filter(n => gatewayOf(n) !== null)
+  const names = allSandboxDirs().map(e => e.name).filter(n => gatewayOf(n) !== null)
   const failed: Array<{ sandbox: string; error: string }> = []
   let next = 0
   const worker = async () => {
@@ -150,7 +153,7 @@ export async function applyAll(): Promise<Array<{ sandbox: string; error: string
       const n = names[next++]
       try { await serial(n, () => tellGateway(n)) } catch (err) {
         console.error(`[egress] ${n}: the gateway could not be told of the new never list (${messageOf(err)})`)
-        failed.push({ sandbox: n, error: messageOf(err) })
+        if (!isNobodys(n)) failed.push({ sandbox: n, error: messageOf(err) })
       }
     }
   }

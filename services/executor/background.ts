@@ -1,41 +1,78 @@
 import { recoverBackups } from '../backup/run'
-import { moveExecutorData } from './data'
-import { startBackupScheduler } from '../backup/scheduler'
+import { leaveBackupsOff, startBackupScheduler } from '../backup/scheduler'
 import { KVM_UNCHECKED, runtimeAllowed } from '../allowedRuntimes'
-import { dockerRulesWarning, leftoverDindWarning } from '../dockerWarnings'
-import { startDiskSampler } from '../diskSampler'
+import { dockerRulesWarning, leftoverDindWarning, refusedMountWarnings } from '../dockerWarnings'
+import { dropLeftMeasurements, startDiskSampler } from '../diskSampler'
 import { migrateEgress } from '../egress/migration'
+import { holdOf } from '../hold'
 import { hostInfo } from '../hostInfo'
+import { mountsOf } from '../hostMounts'
 import { migrateSandboxImage, reconcileSleepPrune } from '../imageMigration'
 import { leftoverDindSandboxes } from '../leftoverDind'
 import { migrateLogLimits } from '../logMigration'
-import { migrateReadOnlyMounts } from '../mountMigration'
+import { secondPass } from '../migrationRound'
 import { migrateIsolatedNetwork } from '../networkMigration'
-import { migrateHostPaths } from '../pathMigration'
+import { leaveOldFolder, migrateSubpaths, roundAhead } from '../subpathMigration'
 import { migrateAppsDomain } from '../appsDomainMigration'
 import { startRegistryGc } from '../registryGc'
+import { startRsaStock } from './rsaStock'
+import { dropLeftBoosts } from './startBoost'
 import { directSocketWarning, ownSocketWarning, projectContainers } from '../socketMounts'
 import { migrateVhostTimeout } from '../uploadTimeoutMigration'
 import { startUsageSampler } from '../usageSampler'
+import { recordVersion } from '../versionStep'
+import { listSandboxDirs } from '../sandboxPaths'
 import { systemCaller } from './index'
-import { cleanUnusedBases } from './systemBase'
+import { migrateHostRoots, sayRefusedRoots } from './hostRoots'
+import { copiedFolderWarnings } from './copiedFolders'
+import { notMadeAgainWarnings } from './notMadeAgain'
+import { noRoundBeside } from './otherInstall'
+import { ownFolders } from './ownFolders'
+import { noFolders, startRefused } from './refusedStarts'
+import { removeLeftHolders } from './holders'
+import { startPool } from './pool/keep'
+import { cleanHalfMade, cleanUnusedBases, dropOldSystems, ensureHolders } from './systemBase'
 
-/** The migrations, in this order: each one's failure is logged, and the next goes on. */
-function migrate(): Promise<unknown> {
-  // Sandboxes whose install directory was moved or renamed: point their mounts at the current directory; then those
-  // made under another apps domain (APPS_DOMAIN set or changed): their apps under the current one
-  return migrateHostPaths().catch(err => console.error('[paths] migration failed:', err))
-    .then(() => migrateAppsDomain()).catch(err => console.error('[apps-domain] migration failed:', err))
-    .then(() => migrateReadOnlyMounts()).catch(err => console.error('[mounts] migration failed:', err))
-    .then(() => migrateIsolatedNetwork()).catch(err => console.error('[network] migration failed:', err))
+/** The migrations, in this order: each one's failure is logged, and the next goes on. Then the version is recorded, and
+ * what Docker had refused to start is started */
+async function migrate(backups: () => void): Promise<unknown> {
+  const failed: string[] = []
+  const failure = (what: string, work = 'migration') => (err: unknown) => { failed.push(what); console.error(`[${what}] ${work} failed:`, err) }
+  const later = () => migrateAppsDomain().catch(failure('apps-domain'))
+    .then(() => migrateIsolatedNetwork()).catch(failure('network'))
     // Behind their egress gateway (or off it: EGRESS_FIREWALL=off), their image moved with it where the gateway needs a
     // newer one: on the networks the migrations before give them, before the image migration
-    .then(() => migrateEgress()).catch(err => console.error('[egress] migration failed:', err))
-    .then(() => migrateSandboxImage()).catch(err => console.error('[image] migration failed:', err))
+    .then(() => migrateEgress()).catch(failure('egress'))
+    .then(() => migrateSandboxImage()).catch(failure('image'))
     // SLEEP_PRUNE changed in .env since: the sandboxes the image migration did not just move get it
-    .then(() => reconcileSleepPrune()).catch(err => console.error('[sleep-prune] reconcile failed:', err))
-    .then(() => migrateLogLimits()).catch(err => console.error('[logs] migration failed:', err))
-    .then(() => migrateVhostTimeout()).catch(err => console.error('[timeout] migration failed:', err))
+    .then(() => reconcileSleepPrune()).catch(failure('sleep-prune', 'reconcile'))
+    .then(() => migrateLogLimits()).catch(failure('logs'))
+    .then(() => migrateVhostTimeout()).catch(failure('timeout'))
+  // The roots of their host folders first: whoever makes a container anew looks whether each is there. Then an install
+  // folder that was moved, and every sandbox from before 0.26 made anew: docker-filter takes no path of the host, so what
+  // follows could make no container of one that is not. Then the rest, those made under another
+  // apps domain (APPS_DOMAIN) first
+  return sayRefusedRoots().catch(failure('host-roots', 'the look at HOST_MOUNT_ROOTS'))
+    .then(() => migrateHostRoots()).catch(failure('host-roots'))
+    .then(() => leaveOldFolder()).catch(failure('paths'))
+    // It may take an hour with many sandboxes, and no backup waits for that: a held one is come back to at its end. The
+    // containers that hold the volume of a moved install folder are gone by now, so a backup's cannot keep it
+    .then(() => migrateSubpaths(backups)).catch(failure('subpaths'))
+    .then(later)
+    // Backups run beside them by now
+    .then(() => secondPass(later))
+    // Last: until then this start is not through, and the next minor version is not to follow it yet
+    .then(() => {
+      recordVersion()
+      // It counts as run all the same: one sandbox that never migrates would else keep the server from every upgrade.
+      // Always said: most migrations name a sandbox they could not move in the log, and go on
+      const rest = 'What failed is tried again at the next start: see that it goes through before you upgrade to the next minor version'
+      if (failed.length) console.error(`[version] WARNING: this version is recorded as run here, although not every migration went through (${[...new Set(failed)].join(', ')}, above). ${rest}`)
+      else console.log(`[version] this version is recorded as run here, also if a line above says that a sandbox's migration failed. ${rest}`)
+    }).catch(err => console.error('[version] data/executor/version.json could not be written, so the next upgrade may be refused:', err))
+    .then(() => startRefused()).catch(err => console.error('[start] the sandboxes Docker refused to start could not be looked for:', err))
+    // Not waited for: a sandbox made for it takes a while, and backups wait for this
+    .then(() => { void startPool().catch(err => console.error('[pool] could not be started:', err)) })
 }
 
 /** Says once which runtime new sandboxes get, and why not qemu where it could be. */
@@ -66,24 +103,46 @@ function sayRuntime(): void {
  * them sandboxes an earlier Purgatorium had stopped for a backup are let go, and started again once migrated; only then
  * new backups, since until then one could be taken for such a one.
  */
-export function startExecutorBackground(o: { egressReady: Promise<unknown>; copyData?: boolean }): void {
-  // Its files from before it had a folder of its own, copied there before anything reads them: here only with an old
-  // docker-compose.yml (in the web's process); p9m-executor has them from the one-shot p9m-executor-data
-  if (o.copyData !== false) {
-    try { moveExecutorData() } catch (err) { console.error(`[executor] ${err instanceof Error ? err.message : err}: the backup state may be missing until it is fixed`) }
-  }
+export function startExecutorBackground(o: { egressReady: Promise<unknown> }): void {
+  roundAhead()
   startUsageSampler(10_000)
   startDiskSampler()
+  startRsaStock()
+  void dropLeftBoosts()
   // A docker-compose.yml from before docker-filter: Traefik (on the internet) and Sablier, or Purgatorium itself, still
   // hold the Docker socket
   void projectContainers().then(containers => { for (const warning of [directSocketWarning(containers), ownSocketWarning(containers)]) if (warning) console.warn(warning) })
   // The filter is told to let everything through
   { const rules = dockerRulesWarning(process.env); if (rules) console.warn(rules) }
+  // Sandboxes with a host folder from before it was refused
+  const mounted = listSandboxDirs().map(({ name, dir }) => ({ name, mounts: mountsOf(name, `${dir}/docker-compose.yml`) })).filter(s => s.mounts.length)
+  if (mounted.length) void ownFolders().then(own => { for (const w of refusedMountWarnings(mounted, own)) console.warn(w) }).catch(err => console.error('[mounts] the host folders could not be checked:', err instanceof Error ? err.message : err))
   // Sandboxes made with the removed dind runtime keep running, privileged: name them
   { const left = leftoverDindWarning(leftoverDindSandboxes()); if (left) console.warn(left) }
+  // Those whose name or address is refused now
+  for (const w of notMadeAgainWarnings(listSandboxDirs().map(s => s.name))) console.warn(w)
+  for (const w of copiedFolderWarnings()) console.warn(w)
   sayRuntime()
   startRegistryGc()
-  // Bases of sysbox-vm system folders that no sandbox uses since an earlier Purgatorium (each removal cleans up too)
-  try { cleanUnusedBases() } catch (err) { console.error('[base] clean-up failed:', err instanceof Error ? err.message : err) }
-  recoverBackups(() => o.egressReady.then(migrate)).catch(err => console.error('[backup] recovery failed:', err)).then(() => startBackupScheduler())
+  void noFolders().then(async why => {
+    // Before the backups too, and the recovery of those cut short: both stop and start containers by a sandbox's name,
+    // which are the original's when this is a copy of an install that runs. Nor is the version recorded: this start is
+    // not through
+    const stop = why ?? await noRoundBeside()
+    if (stop) {
+      // Their recovery is part of what is not done
+      const held = listSandboxDirs().filter(s => holdOf(s.name)?.reason === 'backup').map(s => s.name)
+      console.error(`[start] ${stop}${held.length ? `. These stay stopped meanwhile, as a backup that was cut short left them: ${held.join(', ')}` : ''}`)
+      leaveBackupsOff()
+      return
+    }
+    // Before the migrations, which remove volumes too
+    await dropLeftMeasurements(listSandboxDirs().map(s => s.name)).catch(err => console.error('[disk] measurements left behind were not looked for:', err instanceof Error ? err.message : err))
+    // Bases of sysbox-vm system folders that no sandbox uses since an earlier Purgatorium (each removal cleans up too)
+    // A holder left behind keeps its base, so those go first. Then those in use are made where they are missing
+    void cleanHalfMade().then(() => removeLeftHolders()).then(() => cleanUnusedBases()).catch(err => console.error('[base] clean-up failed:', err instanceof Error ? err.message : err)).then(() => ensureHolders()).then(() => dropOldSystems())
+    // recoverBackups has let go of what an earlier Purgatorium held before it migrates
+    await recoverBackups(() => o.egressReady.then(() => migrate(startBackupScheduler))).catch(err => console.error('[backup] recovery failed:', err))
+    startBackupScheduler()
+  })
 }

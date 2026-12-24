@@ -1,4 +1,5 @@
 import { requirePrincipal } from '../../../../services/principal'
+import { throwSignIn } from '../../../../services/login/asCaller'
 import { getOwnedSandbox } from '../../../../services/access'
 import { capabilitiesOf } from '../../../../services/capabilities'
 import { LABELS_SANDBOX, readPorts } from '../../../../services/declaredPorts'
@@ -23,6 +24,7 @@ export default audited('GET sandboxes/[name]/ports', async (req: Request): Promi
   if (p instanceof Response) return p
   const name = new URL(req.url).pathname.split('/')[2]
   try { await getOwnedSandbox(p, name) } catch (err) {
+    throwSignIn(err)
     const msg = err instanceof Error ? err.message : 'error'
     return Response.json({ error: msg }, { status: msg.includes('not found') ? 404 : msg.includes('Invalid sandbox name') ? 400 : 500 })
   }

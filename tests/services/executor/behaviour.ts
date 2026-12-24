@@ -79,7 +79,7 @@ export function fakeHost() {
         ownerOf: n => boxes.get(n)?.owner ?? null,
         allowedRuntimes: () => ['sysbox'], templates: () => ['starter'],
         hostLimits: async () => ({ cpus: 8, memory: 2 ** 34 }), userMax: () => ({ cpus: 4, memory: 2 ** 33 }),
-        mountRoots: () => [], realpath: p => p,
+        mountRoots: () => [],
       })
     },
   }
@@ -101,7 +101,7 @@ export function runBehaviourSuite(label: string, make: Maker): void {
       return { host, exec }
     }
     const create = (exec: Executor, rawName: string, owner = ANN.sub) =>
-      exec.call(ANN.sub === owner ? ANN : { sub: owner, role: 'user', via: 'session' }, 'sandbox.create', { rawName, innerStack: false, owner, ownerKeys: [] })
+      exec.call(ANN.sub === owner ? ANN : { sub: owner, role: 'user', via: 'session' }, 'sandbox.create', { rawName, innerStack: false, owner, ownerKeys: '(signed)' })
 
     it('create, start, state, stop, remove', async () => {
       const { host, exec } = await setup()

@@ -1,5 +1,5 @@
 // The New sandbox dialog in a real browser: Create, then the row and the panel show a ticking stopwatch, no script
-// error, the sandbox runs, and its Details say how long the create took. Run by tests/browser.sh (P9M_UI, P9M_PASSWORD;
+// error, the sandbox runs, and its Details say how long the create took; Back gives the list again. Run by tests/browser.sh (P9M_UI, P9M_PASSWORD;
 // TARGET_IP: where *.lvh.me goes). Prints `created <name>` for the cleanup.
 import { chromium } from 'playwright'
 
@@ -19,9 +19,14 @@ await page.fill('input[name=password]', process.env.P9M_PASSWORD ?? '')
 await page.click('button.primary.wide')
 await page.waitForSelector('[data-new]')
 await page.click('[data-new]')
-await page.waitForFunction(() => document.querySelector('[data-new-form] input[name=name]')?.value && document.querySelector('[data-templates] option'))
+await page.waitForFunction(() => document.querySelector('[data-runtimes] option') && document.querySelector('[data-templates] option'))
+// It opens without a name; this one is given one, and a stack, so that its create can be watched
+const opened = { value: await page.inputValue('[data-new-form] input[name=name]'), placeholder: await page.getAttribute('[data-new-form] input[name=name]', 'placeholder'), hint: await page.locator('[data-name-empty]').innerText() }
+if (opened.value || opened.placeholder !== 'p9m picks a name' || !opened.hint.startsWith('optional')) fail(`the name field opened with ${JSON.stringify(opened)}`)
+pass(`the name may stay empty: ${opened.hint}`)
 await page.selectOption('[data-templates]', 'starter')
-const name = await page.inputValue('[data-new-form] input[name=name]')
+const name = `web${Math.random().toString(36).slice(2, 8)}`
+await page.fill('[data-new-form] input[name=name]', name)
 console.log(`created ${name}`)
 await page.click('[data-new-form] button[value=create]')
 
@@ -47,4 +52,44 @@ await page.click('[data-tab=settings]')
 const details = (await page.locator('[data-tabpanel=settings]').innerText()).replace(/\s+/g, ' ')
 const took = /Created in (\d+ s|\d+ min( \d+ s)?)/.exec(details)
 took ? pass(`its Details: Created in ${took[1]}`) : fail(`no Created in in its Details: [${details.slice(0, 200)}]`)
+// Its page has an address of its own; Back at the top gives the list, with the focus on its row
+if (!new URL(page.url()).searchParams.get('open')?.endsWith(`-${name}`)) fail(`its page's address: ${page.url()}`)
+// Unsaved text: Esc, and Enter in the search, ask, and the key that asked does not answer
+const asked = async (what, press) => {
+  await page.fill('[data-app-names-form] input[name=names]', 'typed')
+  await press()
+  await page.waitForTimeout(300)
+  if (!await page.locator('[data-confirm-dialog][open]').count()) fail(`${what} with unsaved text: no question stays open (${page.url()})`)
+  // Answered once its close event is out, which a busy browser sends late
+  await page.evaluate(() => new Promise(done => {
+    const dlg = document.querySelector('[data-confirm-dialog]')
+    dlg.addEventListener('close', done, { once: true })
+    dlg.querySelector('[value=cancel]').click()
+  }))
+  if (await page.locator('[data-details]').isHidden()) fail(`${what}, then Cancel: the page is gone`)
+  pass(`${what} with unsaved text asks; Cancel stays`)
+}
+await asked('Esc', async () => { await page.focus('[data-tab=settings]'); await page.keyboard.press('Escape') })
+await asked('Enter in the search', async () => { await page.focus('[data-filter-text]'); await page.keyboard.press('Enter') })
+await page.fill('[data-app-names-form] input[name=names]', '')
+await page.focus('[data-tab=settings]')
+await page.click('[data-details-back]')
+await page.waitForFunction(n => !location.search && !document.querySelector('[data-list]').hidden && document.activeElement?.dataset.open?.endsWith(`-${n}`), name, { timeout: 10000 })
+  .catch(() => fail(`Back did not give the list: ${page.url()}`))
+if (errors.length) fail(`script errors: ${errors.join('; ')}`)
+pass('Back gives the list again')
+// One without a name: its page opens once the answer says which it is
+await page.click('[data-new]')
+const answered = page.waitForResponse(r => r.url().endsWith('/sandboxes') && r.request().method() === 'POST', { timeout: 300000 })
+await page.click('[data-new-form] button[value=create]')
+const answer = await answered, sent = answer.request().postDataJSON()
+if ('name' in sent) fail(`a name was sent: ${sent.name}`)
+if (answer.status() !== 201) fail(`a create without a name: ${answer.status()}`)
+const picked = (await answer.json()).name
+console.log(`created ${picked.replace(/^[^-]+-/, '')}`)
+await page.waitForFunction(n => new URLSearchParams(location.search).get('open') === n && !document.querySelector('tr[data-name$=")"]'), picked, { timeout: 30000 })
+  .catch(async () => fail(`the page of ${picked} did not open: ${page.url()} [${await panel()}]`))
+await page.waitForSelector('[data-tab=settings]', { timeout: 30000 }).catch(async () => fail(`the panel of ${picked} did not open: [${await panel()}]`))
+if (errors.length) fail(`script errors: ${errors.join('; ')}`)
+pass(`without a name: ${picked} was made, and its page opened`)
 await browser.close()

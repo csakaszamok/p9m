@@ -10,10 +10,15 @@ export const openapi = {
   tags: ['files'],
   security: [{ bearerAuth: [] }],
   responses: {
-    200: { description: '{ volumes: [{ name, path, project, containers: [{ name, service, running, mount }] }] }; path is e.g. /var/lib/docker/volumes/shop_db/_data' },
+    200: { description: '{ volumes: [{ name, path, project, containers: [{ name, service, running, mount }] }] }; path is e.g. /var/lib/docker/volumes/shop_db/_data; more: true when there are more than are listed (1000), or not all containers that use them are' },
     404: { description: 'Sandbox not found' },
+    503: { description: 'Its Docker cannot be reached just now: try again' },
     409: { description: 'The sandbox is not running (reason: not_running), or just woken and its Docker not answering yet (reason: docker_starting): try again in a few seconds' },
   },
 }
 
-export default audited('GET sandboxes/[name]/volumes', (req: Request): Promise<Response> => filesRoute(req, async c => hasDocker(c.name) ? Response.json({ volumes: await sandboxVolumes(c.name) }) : noDockerResponse()))
+export default audited('GET sandboxes/[name]/volumes', (req: Request): Promise<Response> => filesRoute(req, async c => {
+  if (!hasDocker(c.name)) return noDockerResponse()
+  const { rows, more } = await sandboxVolumes(c.caller, c.name)
+  return Response.json({ volumes: rows, ...(more ? { more } : {}) })
+}))

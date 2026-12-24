@@ -105,7 +105,7 @@ export const ACTIONS: Record<string, ActionEntry> = {
   'POST sandboxes/[name]/claude-code': { action: 'sandbox.claude_code.start', target: sandbox, detail: ['woke'] },
   'DELETE sandboxes/[name]/claude-login': { action: 'sandbox.claude_login.remove', target: sandbox },
   'POST sandboxes/[name]/mounts': { action: 'sandbox.mount.add', target: sandbox, detail: ['host', 'target', 'mode'] },
-  'DELETE sandboxes/[name]/mounts': { action: 'sandbox.mount.remove', target: sandbox, detail: ['target'] },
+  'DELETE sandboxes/[name]/mounts': { action: 'sandbox.mount.remove', target: sandbox, detail: ['target', 'also'] },
   'DELETE sandboxes/[name]/registry/[app]/[digest]': { action: 'sandbox.registry.delete', target: sandbox, detail: ['repository', 'digest'] },
   'GET sandboxes/[name]/compose': { action: 'sandbox.compose.read', target: sandbox },
   'GET sandboxes/[name]/logs': { action: 'sandbox.logs.open', target: sandbox },
@@ -132,11 +132,15 @@ export const ACTIONS: Record<string, ActionEntry> = {
   // Tokens, SSH keys, users
   'GET tokens': { action: 'token.list' },
   'POST tokens': { action: 'token.create', detail: ['name', 'expires', 'scope'] },
-  'DELETE tokens/[id]': { action: 'token.revoke', target: { kind: 'token', param: 'id' } },
-  'DELETE tokens/self': { action: 'token.revoke' },
+  'DELETE tokens/[id]': { action: 'token.revoke', target: { kind: 'token', param: 'id' }, detail: ['not_updated'] },
+  'DELETE tokens/self': { action: 'token.revoke', detail: ['not_updated'] },
   'POST ssh-keys': { action: 'ssh_key.add', detail: ['name', 'type', 'fingerprint'] },
-  'DELETE ssh-keys/[id]': { action: 'ssh_key.remove', target: { kind: 'ssh-key', param: 'id' } },
+  'DELETE ssh-keys/[id]': { action: 'ssh_key.remove', target: { kind: 'ssh-key', param: 'id' }, detail: ['not_updated'] },
   'GET users': { action: 'user.list' },
+  'GET names': { action: 'name.list' },
+  // Its images are deleted, and anybody may take it
+  'DELETE names/[name]': { action: 'name.free' },
+  'POST users/sign-out-all': { action: 'session.end_all' },
   'DELETE users/[sub]': { action: 'user.remove', target: { kind: 'user', param: 'sub' } },
 
   // Approvals: a device code (/p9m:init, the desktop app) and a desktop session
@@ -160,6 +164,7 @@ export const ACTIONS: Record<string, ActionEntry> = {
   'POST sandboxes/[name]/egress/entries': { action: 'egress.allow', target: sandbox, detail: ['entries', 'for'] },
   'DELETE sandboxes/[name]/egress/entries': { action: 'egress.remove', target: sandbox, detail: ['host'] },
   'POST sandboxes/[name]/egress/refuse': { action: 'egress.refuse', target: sandbox, detail: ['host'] },
+  'DELETE sandboxes/[name]/egress/refuse': { action: 'egress.unrefuse', target: sandbox, detail: ['host'] },
   // Its {gateway} body (No gateway, set by an admin) is an act of its own: egress.gateway (OTHER_ACTIONS)
   'PATCH sandboxes/[name]/egress': { action: 'egress.mode', target: sandbox, detail: ['mode', 'base_list', 'private_open', 'gateway'] },
   // Only a new request (the handler skips the rest), at most 50 a day for a sandbox; reason: as the waiting list keeps
@@ -174,6 +179,7 @@ export const ACTIONS: Record<string, ActionEntry> = {
   'POST sandboxes/[name]/egress-page/allow': { action: 'egress.allow', target: sandbox, detail: ['entries', 'for'], actor: 'handler' },
   'POST sandboxes/[name]/egress-page/remove': { action: 'egress.remove', target: sandbox, detail: ['host'], actor: 'handler' },
   'POST sandboxes/[name]/egress-page/refuse': { action: 'egress.refuse', target: sandbox, detail: ['host'], actor: 'handler' },
+  'POST sandboxes/[name]/egress-page/unrefuse': { action: 'egress.unrefuse', target: sandbox, detail: ['host'], actor: 'handler' },
   'POST sandboxes/[name]/egress-page/mode': { action: 'egress.mode', target: sandbox, detail: ['mode', 'base_list'], actor: 'handler' },
 
   // The Hub

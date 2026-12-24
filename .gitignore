@@ -9,6 +9,9 @@ data/tcp-tls.key
 data/tcp-tls.crt
 data/access-tokens.json
 data/ssh-keys.json
+data/*.moved
+data/login/
+data/sessions.json
 data/*.tmp
 dynamic/sandbox-*.yml
 
@@ -57,5 +60,7 @@ data/app-access.key
 # Claude Code's scratch folder
 .claudecode-temp/
 
-# tests/old-compose.sh: the previous release's compose file, while it runs
+# tests/old-compose.sh, tests/subpath-upgrade.sh: an older release's compose file, while they run
 .old-compose.yml
+.upgrade-compose.yml
+.upgrade-login

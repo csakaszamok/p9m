@@ -12,9 +12,14 @@ vi.mock('../../../services/docker', () => ({
   ownMountSource: async (destination: string) => destination === '/app/backup' ? '/srv/p9m/backup' : null,
 }))
 
+const disk = vi.hoisted(() => ({ at: '' }))
+vi.mock('../../../services/diskInFolder', () => ({ assertNoDiskIn: (dir: string) => { if (disk.at && dir.endsWith(disk.at)) throw new Error('a disk') } }))
+vi.mock('../../../services/executor/ownFolders', () => ({ stackOfFiles: async () => 'p9m' }))
+
 import { restic, ResticError, RESTIC_IMAGE, type Exec, type ExecResult } from '../../../services/backup/restic'
 import { forgetSandboxDir, sandboxesDir } from '../../../services/sandboxPaths'
 import type { BackupConfig } from '../../../services/backup/config'
+import { DROP_DEVICES, isHelperCommand, isHelperEnv, isHelperTarget, newMachineIdScript, SYS_ADMIN_PROFILE } from '../../../services/helperCommands'
 // @ts-expect-error a plain script, without types
 import { unpackScript } from '../../../scripts/clone-sandbox.mjs'
 
@@ -31,18 +36,33 @@ const SUMMARY = JSON.stringify({ message_type: 'summary', data_added: 9000, data
 type Answer = Partial<ExecResult> | undefined | void
 type Call = { args: string[]; env?: Record<string, string> }
 
-/** A docker that records every call; what `answer` leaves out is a success that prints nothing. */
-function fake(answer: (args: string[]) => Answer | Promise<Answer> = () => undefined) {
-  const calls: Call[] = []
+/** What docker-filter would refuse of all these tests run: nothing (looked at after each test, since restic.ts may catch) */
+let refused: string[][] = []
+const targets = (args: string[]) => [...values(args, '-v').map(v => v.split(':')[1]), ...values(args, '--mount').map(m => /(?:^|,)dst=([^,]*)/.exec(m)![1])]
+const passesFilter = (args: string[], env: Record<string, string> = {}) =>
+  isHelperCommand('restic', { entrypoint: isShell(args) ? values(args, '--entrypoint') : null, cmd: command(args) }) &&
+  isHelperEnv('restic', isShell(args), values(args, '-e').map(n => `${n}=${env[n]}`)) && targets(args).every(t => isHelperTarget('restic', t))
+
+/** What `docker info` says of a Docker's security */
+const SECCOMP = { stdout: '["name=apparmor","name=seccomp,profile=builtin","name=cgroupns"]\n' }
+
+/**
+ * A docker that records every call; what `answer` leaves out is a success that prints nothing. `docker info`, which
+ * `ready` asks first, has its own answer and record.
+ */
+function fake(answer: (args: string[]) => Answer | Promise<Answer> = () => undefined, info: Answer = SECCOMP) {
+  const calls: Call[] = [], infos: string[][] = []
   const exec: Exec = async (args, env) => {
+    if (args[0] === 'info') { infos.push(args); return { code: 0, stdout: '', stderr: '', ...info } }
     calls.push({ args, env })
+    if (args[0] === 'run' && !passesFilter(args, env)) refused.push([...command(args), ...values(args, '-e'), ...targets(args)])
     // Docker's answer for plain volumes, unless the test gives its own
     const plain = args[0] === 'volume' && args[1] === 'inspect' ? JSON.stringify(args.slice(2).map(Name => ({ Name, Options: null }))) : ''
     return { code: 0, stdout: plain, stderr: '', ...await answer(args) }
   }
   /** What follows the image in each `docker run`: restic's command, or the shell's */
   const commands = () => calls.filter(c => c.args[0] === 'run').map(c => command(c.args))
-  return { exec, calls, commands }
+  return { exec, calls, infos, commands }
 }
 const command = (args: string[]) => args.slice(args.indexOf(RESTIC_IMAGE) + 1)
 const isShell = (args: string[]) => args.includes('--entrypoint')
@@ -57,6 +77,7 @@ const backupOf = (over: object = {}) => ({ sandbox: 'p9m-shop', backupId: 'id1',
 const backedUp = (args: string[]): Answer => isRestic(args, 'backup') ? { stdout: SUMMARY } : undefined
 
 beforeEach(() => {
+  refused = []
   fs.mkdirSync(path.join(sandboxesDir(), 'a@b.c', 'p9m-shop'), { recursive: true })
 })
 afterEach(() => {
@@ -64,6 +85,7 @@ afterEach(() => {
   fs.rmSync(sandboxesDir(), { recursive: true, force: true })
   forgetSandboxDir()
   fs.rmSync(REMEMBERED, { recursive: true, force: true })
+  expect(refused).toEqual([])
 })
 
 describe('every call', () => {
@@ -116,7 +138,13 @@ describe('every call', () => {
     const capable = calls.filter(c => c.args.includes('--cap-add'))
     expect(capable.map(c => command(c.args)[0])).toEqual(['backup', 'restore'])
     for (const { args } of capable) expect(values(args, '--cap-add')).toEqual(['SYS_ADMIN'])
-    for (const { args } of calls) expect(args.join(' ')).not.toMatch(/--privileged|--security-opt/)
+    for (const { args } of calls) expect(args.join(' ')).not.toMatch(/--privileged/)
+  })
+
+  it('gives those two the profile that takes mount and namespaces from SYS_ADMIN, and no other security option to any', async () => {
+    for (const { args } of await all(cfg())) {
+      expect(values(args, '--security-opt'), command(args)[0]).toEqual(args.includes('--cap-add') ? [`seccomp=${SYS_ADMIN_PROFILE}`] : [])
+    }
   })
 
   it('gives a shell in a restored volume neither the credentials nor a network', async () => {
@@ -171,10 +199,59 @@ describe('the repository', () => {
 })
 
 describe('ready', () => {
+  // The profile is all that keeps a helper with SYS_ADMIN from the host
+  it.each([
+    ['["name=apparmor","name=cgroupns"]\n'], ['[]\n'], ['null\n'], ['["name=noseccomp","name=seccompx"]\n'],
+  ])('a Docker without seccomp (%s): no container is started, and it says why', async stdout => {
+    const f = fake(undefined, { stdout })
+    const err = await caught(restic(cfg(), f.exec).ready())
+    expect(err).toBeInstanceOf(ResticError)
+    expect(err.kind).toBe('other')
+    expect(err.message).toBe("This host's Docker has no seccomp: a backup would run with rights Purgatorium does not give it. Backups stay off (docs: Security)")
+    expect(f.calls).toEqual([])
+  })
+
+  it.each([
+    ['rootless Docker', '["name=seccomp,profile=builtin","name=rootless","name=cgroupns"]'],
+    // The daemon's own default is off there; a container's own profile is used all the same
+    ['Docker Desktop', '["name=seccomp,profile=unconfined","name=cgroupns"]'],
+    ['Podman', '["name=apparmor","name=seccomp,profile=default","name=rootless"]'],
+  ])('%s has it', async (_, stdout) => {
+    const f = fake(undefined, { stdout })
+    await restic(cfg(), f.exec).ready()
+    expect(f.infos).toEqual([['info', '--format', '{{json .SecurityOptions}}']])
+    expect(f.commands().map(c => c[0])).toEqual(['cat'])
+  })
+
+  it.each([[{ code: 1, stderr: 'Cannot connect to the Docker daemon' }], [{ stdout: 'what?' }]])('a Docker that does not say (%j): no container is started', async info => {
+    const f = fake(undefined, info)
+    const err = await caught(restic(cfg(), f.exec).ready())
+    expect(err).toBeInstanceOf(ResticError)
+    expect(err.message).toContain('Docker did not say whether it has seccomp')
+    expect(f.calls).toEqual([])
+  })
+
   it('is there: nothing else runs', async () => {
     const f = fake()
     await restic(cfg(), f.exec).ready()
     expect(f.commands().map(c => c[0])).toEqual(['cat'])
+  })
+
+  it('a Docker that never answers: given up after 30 s, and the next backup asks again', async () => {
+    vi.useFakeTimers()
+    try {
+      let hangs = true
+      const f = fake()
+      const r = restic(cfg(), (args, env, timeout) => (args[0] === 'info' && hangs ? new Promise(() => {}) : f.exec(args, env, timeout)))
+      const failed = caught(r.ready())
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect((await failed).message).toBe('Docker did not say whether it has seccomp: it did not answer in 30 s')
+      expect(f.calls).toEqual([])
+      expect(vi.getTimerCount()).toBe(0)
+      hangs = false
+      await r.ready()
+      expect(f.commands().map(c => c[0])).toEqual(['cat'])
+    } finally { vi.useRealTimers() }
   })
 
   it('no repository (10): makes it', async () => {
@@ -380,6 +457,19 @@ describe('the docker command', () => {
   }
   const list = (p: ReturnType<typeof proc>) => { const r = restic(cfg()).snapshots(); return { r, p } }
 
+  it('ends a `docker info` that takes too long, and no other command', async () => {
+    const p = proc()
+    const r = caught(restic(cfg()).ready())
+    await close(p, 1)
+    await r
+    expect(spawn.mock.lastCall![1][0]).toBe('info')
+    expect(spawn.mock.lastCall![2]).toMatchObject({ timeout: 30_000, killSignal: 'SIGKILL' })
+    const l = list(proc())
+    await close(l.p, 1)
+    await caught(l.r)
+    expect(spawn.mock.lastCall![2]).not.toHaveProperty('timeout')
+  })
+
   it('gives what it prints', async () => {
     const { r, p } = list(proc())
     p.stdout.write('[{"id":"x","time":"t",')
@@ -425,13 +515,41 @@ describe('errors', () => {
   })
 })
 
+/** The sandbox's folder: a subpath of the volume docker-filter makes of opt/sandboxes */
+const CONFIG = 'type=volume,src=p9m_sandboxes,dst=/data/_config,readonly,volume-nocopy,volume-subpath=a@b.c/p9m-shop'
+
 describe('backup', () => {
+  // What a snapshot of 0.25 has of the folder, by restic ls: the same files now, or nothing of it would be known again
+  it("a path in a backup of 0.25 is the same file, and is read from it as before", async () => {
+    const of025 = ['app-names.json', 'authorized_keys', 'backup-manifest.json', 'backup.json', 'certs/ca.pem', 'certs/client/key.pem', 'certs/server/cert.pem', 'daemon.json',
+      'docker-compose.yml', 'egress.json', 'envoy.yaml', 'frps.toml', 'inner/docker-compose.yml', 'instance-name', 'system-base'].map(f => `/data/_config/${f}`)
+    const f = fake(args => backedUp(args) ?? (isRestic(args, 'ls') ? { stdout: node(command(args).at(-1)!, { type: 'file', size: 2 }) } : isRestic(args, 'dump') ? { stdout: 'ok' } : undefined))
+    const r = restic(cfg(), f.exec)
+    await r.backup(backupOf())
+    const parts = new Map(values(runOf(f.calls, 'backup').args, '--mount')[0].split(',').map(p => [p.split('=')[0], p.split('=')[1]]))
+    const file = (p: string) => p.replace(parts.get('dst')!, `/srv/p9m/opt/sandboxes/${parts.get('volume-subpath')}`)
+    expect(of025.map(file)).toEqual(of025.map(p => p.replace('/data/_config', '/srv/p9m/opt/sandboxes/a@b.c/p9m-shop')))
+    for (const p of of025) expect(await r.readConfig(ID, p.slice('/data/_config/'.length)), p).toBe('ok')
+  })
+  it('a disk mounted in the folder would be left out without a word: no backup, and it is named', async () => {
+    disk.at = 'p9m-shop'
+    const f = fake(backedUp)
+    try { await expect(restic(cfg(), f.exec).backup(backupOf())).rejects.toThrow(/a disk/) } finally { disk.at = '' }
+    expect(f.calls.filter(c => isRestic(c.args, 'backup'))).toEqual([])
+  })
+  it('a restore, also of a backup of 0.25, mounts nothing of the folder: only the volume it writes', async () => {
+    const f = fake(args => isRestic(args, 'ls') ? { stdout: node('/data/sandbox_srv') } : undefined)
+    await restic(cfg(), f.exec).restoreVolume({ snapshot: ID, suffix: 'sandbox_srv', volume: 'p9m-shop_sandbox_srv' })
+    expect(f.calls.flatMap(c => values(c.args, '--mount'))).toEqual([])
+    expect(new Set(f.calls.flatMap(c => values(c.args, '-v')))).toEqual(new Set(['p9m-restic-cache:/cache', 'p9m-shop_sandbox_srv:/data/sandbox_srv']))
+  })
+
   it('reads the volumes and the sandbox directory, read-only, under the backup id', async () => {
     const f = fake(backedUp)
     expect(await restic(cfg(), f.exec).backup(backupOf())).toEqual({ id: ID, added: 1234 })
     const { args } = runOf(f.calls, 'backup')
     expect(values(args, '-v').filter(v => v.includes(':/data/'))).toEqual(['p9m-shop_docker_data:/data/docker_data:ro', 'p9m-shop_sandbox_srv:/data/sandbox_srv:ro'])
-    expect(values(args, '--mount')).toEqual(['type=bind,src=/srv/p9m/opt/sandboxes/a@b.c/p9m-shop,dst=/data/_config,readonly'])
+    expect(values(args, '--mount')).toEqual([CONFIG])
     const cmd = command(args)
     expect(values(cmd, '--host')).toEqual(['id1'])
     expect(values(cmd, '--tag')).toEqual(['p9m:backup', 'name:p9m-shop', 'owner:a@b.c'])
@@ -445,29 +563,39 @@ describe('backup', () => {
   describe('an overlay volume', () => {
     const OVERLAY = (args: string[]): Answer => args[0] === 'volume' && args[1] === 'inspect'
       ? { stdout: JSON.stringify(args.slice(2).map(Name => ({ Name, Options: Name.includes('_system_') ? { type: 'overlay', device: 'overlay', o: 'lowerdir=/elsewhere' } : null }))) } : undefined
-    const UPPER = '/srv/p9m/opt/sandboxes/a@b.c/p9m-shop/system/usr/upper'
+    const OLD = 'type=volume,src=p9m_sandboxes,dst=/data/system_usr,readonly,volume-nocopy,volume-subpath=a@b.c/p9m-shop/system/usr/upper'
 
     it('is backed up as its upper folder, from where the sandbox\'s directory is (not its options), read-only', async () => {
       const f = fake(args => OVERLAY(args) ?? backedUp(args))
       await restic(cfg(), f.exec).backup(backupOf({ volumes: ['p9m-shop_system_usr', 'p9m-shop_sandbox_srv'] }))
       const { args } = runOf(f.calls, 'backup')
       expect(values(args, '-v').filter(v => v.includes(':/data/'))).toEqual(['p9m-shop_sandbox_srv:/data/sandbox_srv:ro'])
-      expect(values(args, '--mount')).toEqual([`type=bind,src=${UPPER},dst=/data/system_usr,readonly`, 'type=bind,src=/srv/p9m/opt/sandboxes/a@b.c/p9m-shop,dst=/data/_config,readonly'])
+      expect(values(args, '--mount')).toEqual([OLD, CONFIG])
       // Its whiteouts are devices and its opaque folders trusted.* attributes: SYS_ADMIN reads them
       expect(values(args, '--cap-add')).toEqual(['SYS_ADMIN'])
     })
 
-    it('is restored into its upper folder: emptied, loaded with its attributes, devices other than whiteouts dropped', async () => {
+    it('a sandbox that still has them as before 0.26 is not restored into: said, and nothing is emptied', async () => {
       const f = fake(args => OVERLAY(args) ?? (isRestic(args, 'ls') ? { stdout: node('/data/system_usr') } : undefined))
-      await restic(cfg(), f.exec).restoreVolume({ snapshot: ID, suffix: 'system_usr', volume: 'p9m-shop_system_usr' })
-      const runs = f.calls.filter(c => c.args[0] === 'run' && !isRestic(c.args, 'ls'))
-      expect(runs).toHaveLength(3)
-      for (const { args } of runs) {
-        expect(values(args, '--mount').filter(m => m.includes('/data/'))).toEqual([`type=bind,src=${UPPER},dst=/data/system_usr`])
-        expect(values(args, '-v').filter(v => v.includes('/data/'))).toEqual([])
-      }
-      expect(command(runs[1].args).slice(0, 3)).toEqual(['restore', ID, '--target'])
-      expect(values(runs[1].args, '--cap-add')).toEqual(['SYS_ADMIN'])
+      expect((await caught(restic(cfg(), f.exec).restoreVolume({ snapshot: ID, suffix: 'system_usr', volume: 'p9m-shop_system_usr' }))).message).toMatch(/still has its system folders as before 0\.26/)
+      expect(f.calls.filter(c => c.args[0] === 'run' && !isRestic(c.args, 'ls'))).toEqual([])
+    })
+
+    it("of a sandbox made since 0.26: the upper folder in the sandbox's own volume, by its subpath, for both", async () => {
+      const file = path.join(sandboxesDir(), 'a@b.c', 'p9m-shop', 'docker-compose.yml')
+      fs.writeFileSync(file, 'volumes: { system: { labels: { p9m.system: p9m } } }\n')
+      try {
+        const f = fake(args => OVERLAY(args) ?? (isRestic(args, 'ls') ? { stdout: node('/data/system_usr') } : backedUp(args)))
+        const r = restic(cfg(), f.exec), own = 'type=volume,src=p9m-shop_system,dst=/data/system_usr'
+        await r.backup(backupOf({ volumes: ['p9m-shop_system_usr'] }))
+        expect(values(runOf(f.calls, 'backup').args, '--mount')).toEqual([`${own},readonly,volume-nocopy,volume-subpath=usr/upper`, CONFIG])
+        f.calls.length = 0
+        await r.restoreVolume({ snapshot: ID, suffix: 'system_usr', volume: 'p9m-shop_system_usr' })
+        const runs = f.calls.filter(c => c.args[0] === 'run' && !isRestic(c.args, 'ls'))
+        expect(runs).toHaveLength(3)
+        expect(command(runs[1].args).slice(0, 3)).toEqual(['restore', ID, '--target']); expect(values(runs[1].args, '--cap-add')).toEqual(['SYS_ADMIN'])
+        for (const { args } of runs) expect(values(args, '--mount').filter(m => m.includes('/data/'))).toEqual([`${own},volume-nocopy,volume-subpath=usr/upper`])
+      } finally { fs.rmSync(file) }
     })
 
     it("goes no further when Docker's answer does not tell what each volume is", async () => {
@@ -703,6 +831,20 @@ describe('restoreVolume', () => {
     const f = fake(answer)
     expect(await caught(restic(cfg(), f.exec).restoreVolume(o))).toBeInstanceOf(ResticError)
     expect(f.calls.filter(c => isShell(c.args))).toEqual([])
+  })
+
+  // Only the copy: the backup's own sandbox stays the machine it was
+  it("a machine's /etc and /var for another sandbox: a machine-id of its own, last; not for its own sandbox, nor in another volume", async () => {
+    const lastOf = async (suffix: string, another?: boolean) => {
+      const f = fake(args => isRestic(args, 'ls') ? { stdout: node(`/data/${suffix}`) } : undefined)
+      await restic(cfg(), f.exec).restoreVolume({ snapshot: ID, suffix, volume: `p9m-new_${suffix}`, another })
+      return f.commands().at(-1)!.at(-1)
+    }
+    for (const s of ['sandbox_etc', 'sandbox_var']) {
+      expect(await lastOf(s, true), s).toBe(newMachineIdScript(s, `/data/${s}`))
+      expect(await lastOf(s), s).toBe(DROP_DEVICES)
+    }
+    expect(await lastOf('sandbox_srv', true)).toBe(DROP_DEVICES)
   })
 
   it('not emptied: nothing is loaded', async () => {

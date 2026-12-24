@@ -1,5 +1,7 @@
 import fs from 'fs'
 import path from 'path'
+import { syncFolder } from './atomicWrite'
+import { toWebGroup, WEB_READS } from './webUser'
 
 /**
  * Files in a sandbox's directory that the sandbox can write, or once could (its /inner and /certs were mounted read-write
@@ -31,14 +33,55 @@ function checkedParent(base: string, rel: string, create: boolean): string {
 export function readSandboxFile(base: string, rel: string, max = 1024 * 1024): string {
   const file = checkedParent(base, rel, false)
   const fd = fs.openSync(file, fs.constants.O_RDONLY | NOFOLLOW | NONBLOCK)
+  try { return textOf(fd, file, max) } finally { fs.closeSync(fd) }
+}
+
+function textOf(fd: number, file: string, max: number): string {
+  const st = fs.fstatSync(fd)
+  if (!st.isFile()) throw new Error(`Not a file: ${file}`)
+  if (st.size > max) throw new Error(`Larger than ${max} bytes: ${file}`)
+  return fs.readFileSync(fd, 'utf8')
+}
+
+/**
+ * Makes such a file shorter in place, for one a running sandbox has mounted (the mount follows the file, not its name).
+ * `edit` gives the new text, or null to leave it. Written over the old one, then cut: a full disk loses nothing, where
+ * emptying it first would. Throws when it is not there, or is no plain file of at most `max` bytes.
+ */
+export function shortenSandboxFile(base: string, rel: string, edit: (text: string) => string | null, max = 1024 * 1024): void {
+  const file = checkedParent(base, rel, false)
+  const fd = fs.openSync(file, fs.constants.O_RDWR | NOFOLLOW | NONBLOCK)
   try {
-    const st = fs.fstatSync(fd)
-    if (!st.isFile()) throw new Error(`Not a file: ${file}`)
-    if (st.size > max) throw new Error(`Larger than ${max} bytes: ${file}`)
-    return fs.readFileSync(fd, 'utf8')
-  } finally {
-    fs.closeSync(fd)
-  }
+    const was = textOf(fd, file, max), text = edit(was)
+    if (text === null) return
+    const data = Buffer.from(text)
+    if (data.length > Buffer.byteLength(was)) throw new Error(`Not shorter: ${file}`)
+    writeOver(fd, data)
+  } finally { fs.closeSync(fd) }
+}
+
+function writeOver(fd: number, data: Buffer): void {
+  for (let at = 0; at < data.length;) at += fs.writeSync(fd, data, at, data.length - at, at)
+  fs.ftruncateSync(fd, data.length)
+}
+
+/** Such a mounted file with a new text of any length, made when it is not there. If the write fails, its old
+ * lines stay, but for those the new text does not have: a key that is being removed does not come back. */
+export function overwriteSandboxFile(base: string, rel: string, text: string): void {
+  const file = checkedParent(base, rel, false)
+  const fd = fs.openSync(file, fs.constants.O_RDWR | fs.constants.O_CREAT | NOFOLLOW | NONBLOCK, 0o644)
+  try {
+    if (!fs.fstatSync(fd).isFile()) throw new Error(`Not a file: ${file}`)
+    const was = fs.readFileSync(fd, 'utf8')
+    try { writeOver(fd, Buffer.from(text)) } catch (err) {
+      const lines = new Set(text.split('\n'))
+      // Not longer than it was: its room on the disk is still there
+      try { writeOver(fd, Buffer.from(was.split('\n').filter(l => l && lines.has(l)).map(l => `${l}\n`).join(''))) } catch (again) {
+        console.error(`[ssh-keys] ${file} could not be written, nor put back (${again instanceof Error ? again.message : again}): a removed key may still open the sandbox, and one that should may not`)
+      }
+      throw err
+    }
+  } finally { fs.closeSync(fd) }
 }
 
 /** The same, or null when it is not there (or not a plain file). */
@@ -46,8 +89,11 @@ export function readSandboxFileIfAny(base: string, rel: string, max?: number): s
   try { return readSandboxFile(base, rel, max) } catch { return null }
 }
 
-/** Writes a new plain file below `base`: whatever was at its place (a symlink too) is removed first, never followed. */
-export function writeSandboxFile(base: string, rel: string, data: string, mode = 0o644): void {
+/**
+ * Writes a new plain file below `base`: whatever was at its place (a symlink too) is removed first, never followed.
+ * WEB_READS as its mode: not for everyone, but the web, which may run without root, reads it as its group.
+ */
+export function writeSandboxFile(base: string, rel: string, data: string, mode = 0o644, sync = false): void {
   const file = checkedParent(base, rel, true)
   try {
     const st = fs.lstatSync(file)
@@ -57,14 +103,33 @@ export function writeSandboxFile(base: string, rel: string, data: string, mode =
   const fd = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | NOFOLLOW, mode)
   try {
     fs.writeFileSync(fd, data)
+    if (mode === WEB_READS) toWebGroup(fd)
     fs.fchmodSync(fd, mode) // the umask may have taken bits off; on the open file, not its name
+    if (sync) fs.fsyncSync(fd)
   } finally { fs.closeSync(fd) }
 }
 
-/** The same, whole or not at all (a temp file, then a rename, which replaces a symlink rather than following it). */
+/**
+ * The same, whole or not at all (a temp file, then a rename, which replaces a symlink rather than following it), and on
+ * the disk before it answers: containers are taken down on the strength of it, and a power cut may follow.
+ */
 export function writeSandboxFileAtomic(base: string, rel: string, data: string, mode?: number): void {
-  writeSandboxFile(base, `${rel}.tmp`, data, mode)
+  writeSandboxFile(base, `${rel}.tmp`, data, mode, true)
   fs.renameSync(path.join(base, `${rel}.tmp`), path.join(base, rel))
+  syncFolder(path.dirname(path.join(base, rel)))
+}
+
+/**
+ * A sandbox's compose file with a new text, whole or as it was, with its owner and mode: written in place, whoever read
+ * it meanwhile (whose sandbox is it?) could see half of it.
+ */
+export function rewriteSandboxFile(file: string, data: string): void {
+  const dir = path.dirname(file), was = fs.statSync(file), tmp = `${path.basename(file)}.tmp`
+  writeSandboxFile(dir, tmp, data, was.mode & 0o777, true)
+  const now = fs.statSync(path.join(dir, tmp))
+  if (now.uid !== was.uid || now.gid !== was.gid) fs.chownSync(path.join(dir, tmp), was.uid, was.gid)
+  fs.renameSync(path.join(dir, tmp), file)
+  syncFolder(dir)
 }
 
 /**

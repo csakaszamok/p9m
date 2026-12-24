@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -6,7 +6,8 @@ import path from 'path'
 const FILE = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ldr-tokens-')), 'access-tokens.json')
 process.env.ACCESS_TOKENS_FILE = FILE
 
-import { createToken, createCreatorToken, addCreatedSandbox, forgetSandbox, listTokens, revokeToken, resolveToken } from '../../services/tokens'
+import { createToken, addCreatedSandbox, forgetSandbox, listTokens, takeToken, resolveToken } from '../../services/tokens'
+import { createCreatorToken } from '../helpers/creatorToken'
 
 describe('token store', () => {
   beforeEach(() => { fs.rmSync(FILE, { force: true }) })
@@ -35,8 +36,8 @@ describe('token store', () => {
     const b = createToken('alice@example.com', 'forever', 'never', now)
     expect(resolveToken(a.token, new Date('2026-10-27T10:00:00Z'))).toBeNull()
     expect(resolveToken(b.token, new Date('2036-01-01T00:00:00Z'))).toEqual({ id: b.info.id, owner: 'alice@example.com', sandbox: null, creator: null })
-    expect(revokeToken(b.info.id, 'bob@example.com')).toBe(false) // not bob's
-    expect(revokeToken(b.info.id, 'alice@example.com')).toBe(true)
+    expect(takeToken(b.info.id, 'bob@example.com')).toBeNull() // not bob's
+    expect(takeToken(b.info.id, 'alice@example.com')).toMatchObject({ id: b.info.id })
     expect(resolveToken(b.token, now)).toBeNull()
   })
 
@@ -52,6 +53,14 @@ describe('token store', () => {
     expect(listTokens('alice@example.com')[0].last_used_at).toBe('2026-09-27T10:00:10.000Z')
     resolveToken(a.token, new Date('2026-09-27T10:01:20Z'))
     expect(listTokens('alice@example.com')[0].last_used_at).toBe('2026-09-27T10:01:20.000Z')
+    // A full disk: the token counts all the same, and the log is not filled with it
+    const full = { file: FILE, write: () => { throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }) } }
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      for (const s of [0, 10, 59]) expect(resolveToken(a.token, new Date(Date.parse('2026-09-27T10:05:00Z') + s * 1000), full)).toMatchObject({ owner: 'alice@example.com' })
+      expect(errors.mock.calls.flat().join(' ')).toMatch(/last used.*ENOSPC/)
+      expect(errors).toHaveBeenCalledTimes(1)
+    } finally { errors.mockRestore() }
   })
 
   it('binds a token to one sandbox and resolves the binding', () => {

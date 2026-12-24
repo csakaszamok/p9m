@@ -3,8 +3,10 @@ import { composeCreate, composeUp } from './compose'
 import { getSandboxState } from './docker'
 import { appsDomain } from './domains'
 import { rawNameOf } from './naming'
-import { entriesIn, listSandboxDirs } from './sandboxPaths'
-import { skipHeld } from './hold'
+import { roundEntries } from './migrationRound'
+import { heldMeanwhile, skipHeld } from './hold'
+import { skipNotMadeAgain } from './executor/notMadeAgain'
+import { rewriteSandboxFile } from './sandboxFs'
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
@@ -42,7 +44,7 @@ const REMEMBERED = ['apps', 'tcp', 'hub']
  * migrated sandbox names.
  */
 export async function migrateAppsDomain(flatDir?: string, to = appsDomain()): Promise<string[]> {
-  const entries = flatDir === undefined ? listSandboxDirs() : entriesIn(flatDir)
+  const entries = roundEntries(flatDir)
   const migrated: string[] = []
   for (const { name, dir } of entries) {
     const raw = rawNameOf(name)
@@ -52,9 +54,9 @@ export async function migrateAppsDomain(flatDir?: string, to = appsDomain()): Pr
     try { original = fs.readFileSync(composePath, 'utf8') } catch { continue }
     const from = routedDomain(original, raw)
     if (!from || from === to) continue
-    if (skipHeld('apps-domain', name, dir)) continue
+    if (skipHeld('apps-domain', name, dir) || skipNotMadeAgain('apps-domain', name)) continue
     try {
-      fs.writeFileSync(composePath, withAppsDomain(original, raw, from, to))
+      rewriteSandboxFile(composePath, withAppsDomain(original, raw, from, to))
       for (const what of REMEMBERED) {
         const file = `${dir}/${what}.json`
         try { fs.writeFileSync(file, withRememberedHosts(fs.readFileSync(file, 'utf8'), raw, from, to)) } catch { /* not remembered */ }
@@ -67,8 +69,8 @@ export async function migrateAppsDomain(flatDir?: string, to = appsDomain()): Pr
       migrated.push(name)
       console.log(`[apps-domain] ${name}: apps moved from ${from} to ${to}`)
     } catch (err) {
-      fs.writeFileSync(composePath, original) // retried on the next start
-      console.error(`[apps-domain] ${name} failed:`, err instanceof Error ? err.message : err)
+      rewriteSandboxFile(composePath, original) // retried on the next start
+      if (!heldMeanwhile('apps-domain', name, err)) console.error(`[apps-domain] ${name} failed:`, err instanceof Error ? err.message : err)
     }
   }
   return migrated

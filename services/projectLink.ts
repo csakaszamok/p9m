@@ -1,10 +1,8 @@
 // A single-use link to a project's .p9m folder (its Docker keys among them), as a tar. The agent unpacks it with
 // curl | tar: the keys go from Purgatorium to the disk and never pass through the model (copied by hand they get
 // garbled, and in an answer they end up in its context and transcript).
-import { readSandboxFile } from './sandboxFs'
 import crypto from 'node:crypto'
-import path from 'node:path'
-import { sandboxParent } from './sandboxPaths'
+import { whichSandbox, type WhichSandbox } from './sandboxSsh'
 import { dockerHostName } from './dockerAccess'
 import { userUrl } from './userHost'
 import { rawNameOf } from './naming'
@@ -12,22 +10,36 @@ import { rawNameOf } from './naming'
 /** How long a link works, from when it was made */
 export const PROJECT_LINK_TTL_MS = 5 * 60_000
 
-const links = new Map<string, { sandbox: string; withToken: { owner: string } | null; expires: number }>()
+/** of: the sandbox it is for, no later one of the name. keys, grant: the login service's codes, for the sandbox's keys, and for the token the download also gets when that was agreed to in the browser */
+interface Link { sandbox: string; of: WhichSandbox; keys: string; grant: string | null }
+const links = new Map<string, Link & { expires: number }>()
 
-/** A new link's token for the sandbox's folder; withToken: the download also makes a sandbox token for the owner */
-export function issueProjectLink(sandbox: string, now = Date.now(), withToken?: { owner: string }): string {
+/** A new link's token for the sandbox's folder. It holds no key: whoever opens it has no sign-in, so its maker leaves a grant for them */
+export function issueProjectLink(sandbox: string, of: WhichSandbox, keys: string, now = Date.now(), grant?: string): string {
   for (const [t, l] of links) if (l.expires <= now) links.delete(t)
   const token = crypto.randomBytes(32).toString('base64url')
-  links.set(token, { sandbox, withToken: withToken ?? null, expires: now + PROJECT_LINK_TTL_MS })
+  links.set(token, { sandbox, of, keys, grant: grant ?? null, expires: now + PROJECT_LINK_TTL_MS })
   return token
 }
 
-/** The link's sandbox (and whom its token is for), once; null when unknown, used or expired */
-export function takeProjectLink(token: string, now = Date.now()): { sandbox: string; withToken: { owner: string } | null } | null {
+/** What the link is for, once; null when unknown, used or expired */
+export function takeProjectLink(token: string, now = Date.now()): Link | null {
   const l = links.get(token)
   if (!l) return null
   links.delete(token)
-  return l.expires > now ? { sandbox: l.sandbox, withToken: l.withToken } : null
+  return l.expires > now ? { sandbox: l.sandbox, of: l.of, keys: l.keys, grant: l.grant } : null
+}
+
+/** Which sandbox of this name the owner's is; null: it is another user's by now, or gone. The owner as the listing has it */
+export function sandboxOfOwner(sandbox: string, owner: string): WhichSandbox | null {
+  const is = whichSandbox(sandbox)
+  return is?.owner === owner ? is : null
+}
+
+/** The sandbox of this name is still the one the link or the approval was made for */
+export function stillTheOne(sandbox: string, of: WhichSandbox): boolean {
+  const is = whichSandbox(sandbox)
+  return !!is && is.owner === of.owner && is.created === of.created
 }
 
 /** The key, the certificate and the CA belong together; throws why not */
@@ -69,10 +81,4 @@ export function projectLinkAnswer(sandbox: string, linkToken: string): { url: st
       `docker context create ${ctx} --docker "host=tcp://${dockerHostName(sandbox)}:443,ca=${dir}/ca.pem,cert=${dir}/cert.pem,key=${dir}/key.pem"`,
     ],
   }
-}
-
-/** The sandbox's Docker client keys, as its export reads them */
-export function readDockerKeys(sandbox: string, usersDir = sandboxParent(sandbox)): { ca_cert: string; client_cert: string; client_key: string } {
-  const read = (f: string) => readSandboxFile(path.join(usersDir, sandbox), `certs/client/${f}`, 64 * 1024)
-  return { ca_cert: read('ca.pem'), client_cert: read('cert.pem'), client_key: read('key.pem') }
 }

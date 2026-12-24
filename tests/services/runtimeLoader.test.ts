@@ -1,34 +1,38 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { loadRuntime, listRuntimes, parseCapabilities, DOCKER_CAPABILITIES } from '../../services/runtimeLoader'
+import { loadRuntime, listRuntimes, oldRuntime, readRuntime, parseCapabilities, DOCKER_CAPABILITIES } from '../../services/runtimeLoader'
 import { STOP_GRACE } from '../../services/imageMigration'
+import { volumeTarget } from '../../services/dataVolumes'
+import { runtimeImages } from '../../services/networkMigration'
 
 const DIR = path.join(process.cwd(), 'runtimes')
 type Service = { privileged?: boolean; runtime?: string; labels?: Record<string, string> }
 const servicesOf = (name: string) => loadRuntime(name, DIR).docker_compose.services as Record<string, Service>
 
+/** A file of the sandbox, as the runtime files mount it */
+const mount = (file: string, target: string, ro = true) => ({ type: 'volume', source: 'p9m_files', target, ...(ro ? { read_only: true } : {}), volume: { subpath: `\${sandbox_path}/${file}`, nocopy: true } })
+
 function expectSshMounts(name: string) {
-  const sb = (loadRuntime(name, DIR).docker_compose.services as Record<string, { image: string; volumes: string[] }>).sandbox
+  const sb = (loadRuntime(name, DIR).docker_compose.services as Record<string, { image: string; volumes: unknown[] }>).sandbox
   // The guest's root is /vm/rootfs in a qemu sandbox container
   const root = name === 'qemu' ? '/vm/rootfs' : ''
   expect(sb.image).toMatch(new RegExp(`^ghcr\\.io/csakaszamok/foxglove:\\d+\\.\\d+\\.\\d+-${name}$`))
-  expect(sb.volumes).toEqual(expect.arrayContaining([`\${sandbox_dir}/authorized_keys:${root}/etc/instance/authorized_keys:ro`, `\${sandbox_dir}/ssh-host-keys:${root}/etc/ssh/host-keys`]))
+  expect(sb.volumes).toEqual(expect.arrayContaining([mount('authorized_keys', `${root}/etc/instance/authorized_keys`), mount('ssh-host-keys', `${root}/etc/ssh/host-keys`, false)]))
   expect(sb).toMatchObject({ cpus: '${cpus}', mem_limit: '${memory}', memswap_limit: '${memory}' })
 }
 
 // The inner Docker cleans itself when the sandbox stops (prune-on-stop): time to do it, and the setting
 describe('the runtimes give the inner Docker time to clean itself when the sandbox stops', () => {
   const grace = { kata: '3m', qemu: '4m', sysbox: '3m', 'sysbox-vm': '2m' }
-  // 0.15.0: the default route from EGRESS_GATEWAY (the egress gateway), sysbox-vm too
-  const foxglove: Record<string, string> = { kata: '0.15.0', qemu: '0.15.0', sysbox: '0.15.0', 'sysbox-vm': '0.15.0' }
+  const foxglove = '0.16.0'
   for (const [name, want] of Object.entries(grace)) {
     it(name, () => {
       const sb = loadRuntime(name, DIR).docker_compose.services as Record<string, { stop_grace_period?: string; environment?: Record<string, string>; image?: string }>
       expect(sb.sandbox.stop_grace_period).toBe(want)
       expect(sb.sandbox.environment?.SLEEP_PRUNE).toBe('${sleep_prune}')
-      expect(sb.sandbox.image).toBe(`ghcr.io/csakaszamok/foxglove:${foxglove[name]}-${name}`)
+      expect(sb.sandbox.image).toBe(`ghcr.io/csakaszamok/foxglove:${foxglove}-${name}`)
       // The image migration gives an existing sandbox the same time: its table must not drift from the runtime files
       expect(STOP_GRACE[name]).toBe(want)
     })
@@ -76,12 +80,12 @@ describe('the sysbox-vm runtime', () => {
   it('keeps the whole disk (its system folders overlays over the base, nocopy), mounts the declared ports, and has no Docker mounts', () => {
     const dirs = ['etc', 'usr', 'var', 'opt']
     expect(sb().volumes).toEqual(expect.arrayContaining([...dirs.map(d => ({ type: 'volume', source: `system_${d}`, target: `/${d}`, volume: { nocopy: true } })),
-      'sandbox_root:/root', 'sandbox_home:/home', 'sandbox_srv:/srv', '${sandbox_dir}/ports:/etc/p9m/ports:ro']))
+      'sandbox_root:/root', 'sandbox_home:/home', 'sandbox_srv:/srv', mount('ports', '/etc/p9m/ports')]))
     expect(JSON.stringify(sb().volumes)).not.toMatch(/docker_data|certs|\/inner|daemon\.json/)
     const volumes = r().docker_compose.volumes as Record<string, { driver_opts?: Record<string, string> } | null>
-    expect(Object.keys(volumes).sort()).toEqual(['sandbox_home', 'sandbox_root', 'sandbox_srv', 'system_etc', 'system_opt', 'system_usr', 'system_var'])
+    expect(Object.keys(volumes).sort()).toEqual(['p9m_files', 'sandbox_home', 'sandbox_root', 'sandbox_srv', 'system_etc', 'system_opt', 'system_usr', 'system_var'])
     for (const d of dirs) {
-      expect(volumes[`system_${d}`]!.driver_opts).toEqual({ type: 'overlay', device: 'overlay', o: `lowerdir=\${system_base}/${d},upperdir=\${sandbox_dir}/system/${d}/upper,workdir=\${sandbox_dir}/system/${d}/work` })
+      expect(volumes[`system_${d}`]!.driver_opts).toEqual({ type: 'overlay', device: 'overlay', o: `lowerdir=\${system_base}/${d},upperdir=\${system_dir}/${d}/upper,workdir=\${system_dir}/${d}/work` })
     }
   })
   it('stops systemd with its own signal, on tmpfs /run', () => {
@@ -90,6 +94,36 @@ describe('the sysbox-vm runtime', () => {
     // libraries), and /run is systemd's 0755
     expect(sb().tmpfs).toEqual(['/run:mode=755,exec', '/run/lock', '/tmp:mode=1777,exec'])
     expect(sb().labels['p9m.ssh']).toBe('true')
+  })
+})
+
+describe('a runtime of one\'s own written for a release before 0.26', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-old-runtime-'))
+  const put = (name: string, volume: string) => fs.writeFileSync(path.join(dir, `${name}.yaml`), `egress: { network: macvlan }\n# \${sandbox_dir} in a comment is nothing\ndocker_compose:\n  services:\n    sandbox:\n      image: example.test/foxglove:0.15.0-sysbox\n      volumes: ["${volume}"]\n`)
+  put('mine', '${sandbox_dir}/inner:/inner:ro'); put('older', '${host_users_dir}/${name}/inner:/inner:ro'); put('right', 'docker_data:/var/lib/docker')
+
+  it('is refused by its name, with what to do', () => {
+    expect(() => loadRuntime('mine', dir)).toThrow(/runtime mine .*\$\{sandbox_dir\}.*docs\/upgrading\.md/)
+    expect(() => loadRuntime('older', dir)).toThrow(/runtime older .*\$\{host_users_dir\}/)
+    expect(oldRuntime('mine', dir)).toMatch(/runtimes\/mine\.yaml/)
+    expect(oldRuntime('right', dir)).toBeUndefined()
+    expect(oldRuntime('none', dir)).toBeUndefined()
+  })
+  it('stops no other one, and is logged once, not at every list', () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.stubEnv('RUNTIMES_DIR', dir)
+    try {
+      // The migrations read it between, as it is: that is no reason to say it again
+      for (let i = 0; i < 3; i++) { expect(listRuntimes(dir).map(r => r.name)).toEqual(['right']); expect(runtimeImages()).toHaveProperty('mine') }
+      expect(err.mock.calls.map(c => String(c[0]).slice(0, 30))).toEqual(['[catalog] runtime mine skipped', '[catalog] runtime older skippe'])
+    } finally { err.mockRestore(); vi.unstubAllEnvs() }
+  })
+  it('is still read for the sandboxes made from it: they stay on its image, and are no unknown runtime', () => {
+    expect(readRuntime('mine', dir).egress).toEqual({ network: 'macvlan' })
+    vi.stubEnv('RUNTIMES_DIR', dir)
+    try {
+      expect(runtimeImages()).toMatchObject({ mine: 'example.test/foxglove:0.15.0-sysbox', older: 'example.test/foxglove:0.15.0-sysbox' })
+    } finally { vi.unstubAllEnvs() }
   })
 })
 
@@ -129,7 +163,7 @@ describe('loadRuntime', () => {
     expect(s.sandbox.labels?.['p9m.runtime']).toBe('${runtime_name}')
     expect(s.sandbox.labels?.['p9m.ssh']).toBe('true')
     expect(s.dns.image).toBe('coredns/coredns:1.11.3')
-    expect(s.dns.volumes).toEqual(['${sandbox_dir}/Corefile:/etc/coredns/Corefile:ro'])
+    expect(s.dns.volumes).toEqual([mount('Corefile', '/etc/coredns/Corefile')])
     expect(s.dns.labels).toEqual({ 'sablier.enable': 'true', 'sablier.group': '${name}' })
     expect((r.docker_compose as { networks: Record<string, unknown> }).networks).toEqual({
       default: { ipam: { config: [{ subnet: '${subnet}', ip_range: '${ip_range}' }] } },
@@ -150,7 +184,7 @@ describe('loadRuntime', () => {
     expect(s.sandbox.environment?.DNS_SERVER).toBeUndefined()
     expect(s.sandbox.environment?.VM_DOCKER_DISK_MB).toBe('${disk_mb}')
     expect(s.sandbox.labels).toMatchObject({ 'p9m.exec': 'p9m-vm-exec', 'p9m.guest-root': '/vm/rootfs', 'p9m.runtime': '${runtime_name}', 'p9m.ssh': 'true' })
-    for (const v of s.sandbox.volumes ?? []) expect(v.split(':')[1], v).toMatch(/^\/vm\/rootfs\//)
+    for (const v of s.sandbox.volumes ?? []) expect(volumeTarget(v), JSON.stringify(v)).toMatch(/^\/vm\/rootfs\//)
     expect(JSON.stringify(r.docker_compose)).not.toContain('${subnet}')
     expect((r.docker_compose as { networks: Record<string, unknown> }).networks).toEqual({ 'traefik-net': { external: true } })
     expect(r.daemon_json).toBeUndefined()

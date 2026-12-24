@@ -14,7 +14,15 @@ const deepSleep: Handler<'sandbox.deepSleep'> = async (_caller, { name, ifDue })
 const wake: Handler<'sandbox.wake'> = async (_caller, { name }) => (await ops()).wakeSandbox(name)
 const wakeEnded: Handler<'sandbox.wakeEnded'> = async (_caller, { name }) => (await ops()).wakeEnded(name)
 
-const create: Handler<'sandbox.create'> = async (_caller, args) => (await ops()).createSandbox(args)
+/** The owner's keys are looked at before anything is made: their statement would be too old by the end of a long create */
+const create: Handler<'sandbox.create'> = async (_caller, args) => {
+  const ownerKeys = (await import('../proof')).proofs().keys(args.ownerKeys, args.owner)
+  const made = await (await ops()).createSandbox({ ...args, ownerKeys })
+  if (args.restoreJob === undefined) return made
+  // A restore's is asked for without a proof (followUp.ts), and nobody is shown its answer: its owner gets these as after any create
+  const { ssh_private_key: _key, ...rest } = made
+  return { ...rest, client_key: '', registry_password: '' }
+}
 const created: Handler<'sandbox.created'> = async (_caller, { name, ms }) => (await ops()).noteCreatedIn(name, ms)
 const remove: Handler<'sandbox.remove'> = async (_caller, { name, archive }) => {
   if (archive) return (await ops()).archiveSandbox(name)

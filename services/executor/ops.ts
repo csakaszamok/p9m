@@ -11,14 +11,17 @@ import type { DroppedLine } from '../egress/dropped'
 import type { EgressStatus } from '../egress/gateways'
 import type { HostMount } from '../hostMounts'
 import type { Lock } from '../lock'
+import type { ContainerRow, LogEvent, Shown, VolumeRow } from '../innerTypes'
 import type { Limits } from '../resources'
 import type { FileEntry } from '../sandboxFiles'
 import type { Prune } from '../sleepPrune'
 import type { SleepSettings } from '../sleepSettings'
+import type { InnerContainer } from '../tcpNames'
 import type { Usage } from '../usageSampler'
 import type { DrainAnswer } from './events'
 import type { Cursor } from './journal'
-import type { Busy, Caller, CreatedSandbox, DockerStats, Download, HostInfo, Removed, SandboxMeta, SandboxState, ShellHandle, StartAnswer, WakeAnswer } from './types'
+import type { TerminalResume } from '../terminalResume'
+import type { Busy, Caller, CreatedSandbox, DockerStats, Download, HostInfo, RegistryAccess, Removed, RemovedName, SandboxMeta, SandboxState, ShellHandle, StartAnswer, WakeAnswer } from './types'
 
 type None = Record<string, never>
 export type RestoreJobPhase = 'preparing' | 'prepared' | 'created' | 'committed' | 'done' | 'failed'
@@ -27,7 +30,8 @@ export interface RestoreJobView { phase: RestoreJobPhase; name: string; settings
 type Named = { name: string }
 
 export interface CreateArgs {
-  rawName: string
+  /** None: the executor picks one, as for a sandbox nobody named */
+  rawName?: string
   innerStack: boolean
   idleTimeout?: string
   deepSleepAfter?: string
@@ -36,8 +40,8 @@ export interface CreateArgs {
   runtime?: string
   /** Keys for this sandbox only */
   sshKeys?: string[]
-  /** The owner's own, a line each */
-  ownerKeys: string[]
+  /** The owner's own, as the login service signed them for this owner (sshKeys.signed): the web cannot put in another */
+  ownerKeys: string
   limits?: Limits
   /** A restore as new's job: the sandbox is held for it from its first moment, before any route exists */
   restoreJob?: string
@@ -101,8 +105,8 @@ export interface ExecutorOps {
   /** ifDue: the scheduler's, nothing unless its time has come (or its network is gone) */
   'sandbox.deepSleep': { in: Named & { ifDue?: boolean }; out: void }
   'sandbox.create': { in: CreateArgs; out: CreatedSandbox }
-  /** Its create is over: how long it took until its addresses answered (ms) */
-  'sandbox.created': { in: Named & { ms: number }; out: void }
+  /** Its create is over. ms: how long it took until its addresses answered; incarnation: of the one that create made (its answer's run) */
+  'sandbox.created': { in: Named & { ms: number; incarnation: string }; out: void }
   /** archive: its data and config are saved first; false only for one made a moment ago for a restore that failed */
   'sandbox.remove': { in: Named & { archive: boolean }; out: Removed }
 
@@ -123,20 +127,24 @@ export interface ExecutorOps {
   /** Exactly these from now on */
   'sandbox.setMounts': { in: Named & { mounts: HostMount[] }; out: HostMount[] }
 
-  // Keys and access files
-  'sandbox.setAuthorizedKeys': { in: Named & { ownerKeys: string[] }; out: { count: number } }
-  'sandbox.addExtraKey': { in: Named & { key: string; ownerKeys: string[] }; out: { added: boolean } | { error: string } }
+  // Keys and access files. ownerKeys: the sandbox's owner's, signed (as in CreateArgs)
+  /** onlyRemove: what is no key of theirs goes, none is added. removed: how many went */
+  'sandbox.setAuthorizedKeys': { in: Named & { ownerKeys: string; onlyRemove?: boolean }; out: { count: number; removed?: number } }
+  'sandbox.addExtraKey': { in: Named & { key: string; ownerKeys: string }; out: { added: boolean } | { error: string } }
   'sandbox.createGeneratedKey': { in: Named; out: { privateKey: string } }
-  /** liveTokens: those that reach it now; the key of any other goes */
+  /** null: it has none. The web cannot read the file */
+  'sandbox.generatedKey': { in: Named; out: { privateKey: string } | null }
+  /** liveTokens: those that reach it now; the key of any other goes. removed: how many went, without add and move */
   'claudeCode.keys': {
     in: Named & { add?: { tokenId: string; key: string }; move?: { from: string; to: string }; liveTokens: string[] }
-    out: { added?: boolean; count: number } | { error: string }
+    out: { added?: boolean; count: number; removed?: number } | { error: string }
   }
   /** restart: what it answers; without it they load at its next start */
   'dockerKeys.rotate': { in: Named & { restart: boolean }; out: StartAnswer | null }
-  'copyConsent.set': { in: Named & { grant: { by: string } | null }; out: CopyConsent | null }
-  /** taken: false when it must have the owner's permission and has none: nothing is recorded then */
-  'copyConsent.take': { in: Named & { record: CopyRecord; mustConsent: boolean }; out: { taken: boolean } }
+  /** grant: false takes it back; only from a browser session, whose sub is who gave it */
+  'copyConsent.set': { in: Named & { grant: boolean }; out: CopyConsent | null }
+  /** reason: why it is copied without the owner's permission. via: what allows it; null when it needs the permission and has none: nothing is recorded then */
+  'copyConsent.take': { in: Named & { reason?: string; what?: string }; out: { via: CopyRecord['via'] | null } }
   'claudeLogin.forget': { in: Named; out: ClaudeLogin | null }
   'claudeLogin.refresh': { in: Named; out: void }
 
@@ -144,16 +152,26 @@ export interface ExecutorOps {
   'sandbox.setAppNames': { in: Named & { grants: string[] }; out: void }
   /** ports: none to leave them as they are saved; reload: the running machine reads them again, and whether it did */
   'sandbox.setPorts': { in: Named & { ports?: DeclaredPort[]; reload: boolean }; out: { applied: boolean } }
-  'sandbox.lock': { in: Named & { by: string; role: Lock['role'] }; out: Lock }
-  'sandbox.unlock': { in: Named & { role: Lock['role'] }; out: void }
+  /** Both only from a browser session: by whom, and as what, is the caller */
+  'sandbox.lock': { in: Named; out: Lock }
+  'sandbox.unlock': { in: Named; out: void }
 
   // Inside the sandbox
   'files.list': { in: Named & { path: string }; out: FileEntry[] }
   'files.readText': { in: Named & { path: string }; out: { text: string } }
   'files.mkdir': { in: Named & { path: string }; out: void }
   'files.remove': { in: Named & { path: string }; out: void }
-  /** It runs already; its keys are claudeCode.keys' */
-  'claudeCode.up': { in: Named; out: void }
+  /** It runs already; its keys are claudeCode.keys'. note: its image could not be pulled, and the container goes on with the one it has */
+  'claudeCode.up': { in: Named; out: { note?: string } }
+
+  // The sandbox's own Docker
+  /** Its running containers, as its apps are read from them: names, state, ports, p9m's labels and compose's names, nothing else (inner/apps.ts) */
+  'inner.apps': { in: Named; out: InnerContainer[] }
+  /** For its Containers and Files tabs, a user's only: rows, never Docker's own answer (inner/lists.ts) */
+  'inner.containers': { in: Named; out: Shown<ContainerRow> }
+  'inner.volumes': { in: Named; out: Shown<VolumeRow> }
+  /** What its Docker lets in: its CA, and the client certificate with its private key (PEM); '' for one that is not there. Only as the answer to a user's own request */
+  'inner.keys': { in: Named; out: { ca_cert: string; client_cert: string; client_key: string } }
 
   // Outgoing traffic
   /** expired: whose time was over, now gone too (ping entries left out); until: the new entries'; privateClosed: private open ended with it */
@@ -167,7 +185,7 @@ export interface ExecutorOps {
   'egress.applyAll': { in: None; out: Array<{ sandbox: string; error: string }> }
 
   // Backups
-  // Who asks is the caller alone. page: on the owners' Backups page (a browser session), where each has only their own,
+  // Who asks is the caller alone. own: on the owners' Backups page (a browser session), where each has only their own,
   // the admin too; else as the API allows it. A refusal is a RefusedError (services/backup/access.ts)
   /** null: backups are off on the server */
   'backup.config': { in: None; out: PublicBackupConfig | null }
@@ -178,10 +196,10 @@ export interface ExecutorOps {
   /** The owners' Backups page: what it shows of the caller's sandboxes, restic's messages without where the storage is */
   'backup.page': { in: None; out: BackupPage }
   /** schedule: on, from now on; null: off. The schedule it has then */
-  'backup.setSchedule': { in: Named & { schedule: Schedule | null; page?: true }; out: Schedule | null }
-  'backup.run': { in: Named & { page?: true }; out: void }
+  'backup.setSchedule': { in: Named & { schedule: Schedule | null; own?: true }; out: Schedule | null }
+  'backup.run': { in: Named & { own?: true }; out: void }
   /** jobId: of a restore as new, which the web goes on with: it makes the sandbox (sandbox.create with restoreJob), then restoreCreated and restoreCommit */
-  'backup.restore': { in: { of: { sandbox: string } | { backupId: string }; entryId: string; way: RestoreWay; page?: true }; out: { name: string; jobId?: string } }
+  'backup.restore': { in: { of: { sandbox: string } | { backupId: string }; entryId: string; way: RestoreWay; own?: true }; out: { name: string; jobId?: string } }
   /** Where a restore as new is: settings once prepared (for its create); only its owner's */
   'backup.restoreJob': { in: { jobId: string }; out: RestoreJobView }
   /** The web made the restore's sandbox: it must be the one held for that job */
@@ -201,9 +219,27 @@ export interface ExecutorOps {
   /** The web has stopped the session probes of a held sandbox (its sandbox.holding). counted: false when it was not the hold waited for, or too late */
   'sandbox.quiet': { in: { name: string; holdId: string }; out: { counted: boolean } }
 
+  // The registry
+  /**
+   * A token for the registry, signed: what of `want` the caller may do. The admin's catalog. password: a sandbox's (its
+   * raw name), system task registry only. public: the web's word that these passed their scan, good for a pull
+   */
+  'registry.token': {
+    in: { want: Array<{ repo: string; actions: Array<'pull' | 'push' | 'delete'> }>; catalog?: true; password?: { user: string; password: string }; public?: string[] }
+    out: { token: string; access: RegistryAccess; who: 'admin' | 'owner' | 'sandbox' | 'system' } | { refused: 'password' | 'too many' }
+  }
+
+  // The names of removed sandboxes (raw, without the prefix), which stay their owners'
+  'names.removed': { in: Record<string, never>; out: RemovedName[] }
+  /** The admin frees one. clear: its images go from the registry; forget: it is anybody's. The web forgets its scan records between them */
+  'names.clear': { in: { raw: string }; out: void }
+  'names.forget': { in: { raw: string }; out: void }
+
   // The audit log
-  /** The executor's audit events after the cursor, as written in its log; gap: some were missed (another start, or older than kept) */
-  /** seqs: each event's place in the executor's journal (a cursor), not the event's own seq in its log */
+  /**
+   * The executor's audit events after the cursor, as written in its log. gap: some were missed (another start, or older
+   * than kept); seqs: each event's place in the executor's journal (a cursor), not the event's own seq in its log
+   */
   'audit.drain': { in: { after: AuditCursor }; out: AuditCursor & { events: AuditEvent[]; seqs: number[]; gap?: true } }
   'audit.event': { in: { event: EventInput }; out: void }
 }
@@ -217,6 +253,13 @@ export type Handler<K extends OpName> = (caller: Caller, args: OpIn<K>, opts?: {
 export interface Executor {
   call<K extends OpName>(caller: Caller, op: K, args: OpIn<K>, opts?: { requestId?: string; signal?: AbortSignal }): Promise<OpOut<K>>
   shell(caller: Caller, name: string, size: { cols: number; rows: number }): Promise<ShellHandle>
+  /** In one of the containers in its Docker (inner/shell.ts) */
+  innerShell(caller: Caller, name: string, o: { container: string; cols: number; rows: number; resume?: TerminalResume }): Promise<ShellHandle>
   download(caller: Caller, name: string, path: string): Promise<Download>
   upload(caller: Caller, name: string, path: string, data: Buffer): Promise<void>
+  /**
+   * What the containers in its Docker write (inner/logs.ts): the last tail lines of each, or of the one named; with
+   * follow then new ones, until signal. Checked when it begins: it may go on for longer than the caller's proof
+   */
+  logs(caller: Caller, name: string, o: { container?: string; tail: number; follow: boolean }, signal: AbortSignal): Promise<AsyncIterable<LogEvent>>
 }

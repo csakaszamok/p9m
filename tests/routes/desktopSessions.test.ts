@@ -34,13 +34,15 @@ let docker = true
 const noDocker = new Set<string>()
 vi.mock('../../services/capabilities', () => ({ hasDocker: vi.fn((n: string) => docker && !noDocker.has(n)) }))
 vi.mock('../../services/sandboxKeys', () => ({ addClaudeCodeKey: vi.fn(async () => ({ added: true, count: 1 })), refreshClaudeCodeKeys: vi.fn(async () => {}) }))
-vi.mock('../../services/executor/claudeCode', () => ({ ensureClaudeCode: vi.fn(async () => {}) }))
+vi.mock('../../services/executor/claudeCode', () => ({ ensureClaudeCode: vi.fn(async () => ({})) }))
 vi.mock('../../services/claudeCode', () => ({
   claudeCodeInfo: vi.fn((n: string) => ({ address: `${n.replace(/^p9m-/, '')}-claude-code-tcp.lvh.me:443`, user: 'agent', host_keys: ['ssh-ed25519 HOSTKEY'] })),
 }))
 
 const { createSession } = await import('../../services/session')
-const { createToken, createCreatorToken, resolveToken, revokeToken } = await import('../../services/tokens')
+const { createToken, resolveToken, takeToken } = await import('../../services/tokens')
+const { createCreatorToken } = await import('../helpers/creatorToken')
+const { CREATOR_MAX } = await import('../../services/login/seal')
 const { sessionById, _resetSessions } = await import('../../services/desktopSessions')
 const { nextAfterSignIn } = await import('../../services/appAccess/start')
 const { sandboxService } = await import('../../services/sandbox')
@@ -82,7 +84,7 @@ beforeEach(() => {
   fs.rmSync(TOKENS, { force: true })
   vi.mocked(createSandboxRequest).mockClear()
   vi.mocked(addClaudeCodeKey).mockClear()
-  vi.mocked(ensureClaudeCode).mockReset().mockResolvedValue(undefined)
+  vi.mocked(ensureClaudeCode).mockReset().mockResolvedValue({})
   vi.mocked(sandboxService.startSandbox).mockReset().mockResolvedValue('started')
 })
 
@@ -270,7 +272,7 @@ describe('POST /desktop/choose', () => {
 
   it('the menu item\'s token revoked or expired since it asked: 410 before anything is claimed or made', async () => {
     const s = await started()
-    revokeToken(s.tokenId)
+    takeToken(s.tokenId)
     for (const fields of [{ id: s.id, sandbox: 'p9m-shop' }, { id: s.id, new: '1' }] as Array<Record<string, string>>) {
       expect((await choose(fields)).status).toBe(410)
     }
@@ -284,6 +286,21 @@ describe('POST /desktop/choose', () => {
     fs.writeFileSync(TOKENS, JSON.stringify(list))
     expect((await choose({ id: t2.id, sandbox: 'p9m-shop' })).status).toBe(410)
     expect(addClaudeCodeKey).not.toHaveBeenCalled()
+  })
+
+  it("the token's list is full: 409, the request goes on waiting; one that is on it already opens", async () => {
+    const s = await started()
+    const list = JSON.parse(fs.readFileSync(TOKENS, 'utf8')) as Array<{ id: string; sandboxes: string[] }>
+    list.find(t => t.id === s.tokenId)!.sandboxes = Array.from({ length: CREATOR_MAX }, (_, i) => i ? `p9m-s${i}` : 'p9m-shop')
+    fs.writeFileSync(TOKENS, JSON.stringify(list))
+    vi.mocked(createSandboxRequest).mockClear()
+    for (const pick of [{ new: '1' }, { sandbox: 'p9m-off' }] as Array<Record<string, string>>) {
+      const res = await choose({ id: s.id, ...pick })
+      expect([res.status, sessionById(s.id)?.status]).toEqual([409, 'pending'])
+      expect(await res.text()).toContain('delete one first')
+    }
+    expect(createSandboxRequest).not.toHaveBeenCalled()
+    expect((await choose({ id: s.id, sandbox: 'p9m-shop' })).status).toBe(200)
   })
 
   it('approved before the key goes in and the token gains the sandbox', async () => {
@@ -309,7 +326,7 @@ describe('POST /desktop/choose', () => {
 
   it('picking one of mine: the token gains it, the key goes in, the page answers at once; poll: preparing, then ready with claude_code', async () => {
     let finish!: () => void
-    vi.mocked(ensureClaudeCode).mockImplementation(() => new Promise<void>(r => { finish = r }))
+    vi.mocked(ensureClaudeCode).mockImplementation(() => new Promise(r => { finish = () => r({}) }))
     const s = await started()
     const res = await choose({ id: s.id, sandbox: 'p9m-shop' })
     expect(res.status).toBe(200)
@@ -357,7 +374,7 @@ describe('POST /desktop/choose', () => {
     expect(logged).not.toContain(KEY.split(' ')[1])
     errors.mockRestore()
     // The sandbox is on the token's list: a later ensure retries it
-    vi.mocked(ensureClaudeCode).mockReset().mockResolvedValue(undefined)
+    vi.mocked(ensureClaudeCode).mockReset().mockResolvedValue({})
     const res = await ensure(s.token, 'p9m-shop')
     expect(res.status).toBe(200)
   })
@@ -374,6 +391,20 @@ describe('POST /desktop/choose', () => {
     expect(sandboxService.startSandbox).not.toHaveBeenCalled()
   })
 
+  it('New sandbox, and p9m-login started again while it was made: the token gains it with a proof of now', async () => {
+    const { login, proverForTests, setLoginForTests } = await import('../../services/login/index')
+    const { createLoginCore } = await import('../../services/login/core')
+    const usual = { ...login(), proveNow: proverForTests()! }
+    // The key that signs is new at each start
+    let running = createLoginCore()
+    setLoginForTests({ proveNow: a => running.proveNow(a), call: (o, a) => running.call(o, a) })
+    vi.mocked(createSandboxRequest).mockImplementationOnce(async () => { running = createLoginCore(); return Response.json({ name: 'p9m-k3x9q2' }, { status: 201 }) })
+    try {
+      const { token, id } = await started()
+      expect((await choose({ id, new: '1' })).status).toBe(200)
+      expect(resolveToken(token)!.creator).toEqual(['p9m-k3x9q2'])
+    } finally { setLoginForTests(usual) }
+  })
   it('New sandbox at the limit: the page shows Purgatorium\'s message, poll says failed with it', async () => {
     vi.mocked(createSandboxRequest).mockResolvedValueOnce(Response.json({ error: 'You already have 2 running sandboxes (your limit)' }, { status: 409 }))
     const s = await started()
@@ -405,6 +436,13 @@ describe('POST /sandboxes/:name/claude-code', () => {
     expect(await res.json()).toEqual({ claude_code: { address: 'off-claude-code-tcp.lvh.me:443', user: 'agent', host_keys: ['ssh-ed25519 HOSTKEY'] } })
     expect(sandboxService.startSandbox).toHaveBeenCalledWith(expect.anything(), 'p9m-off')
     expect(ensureClaudeCode).toHaveBeenCalledWith('p9m-off', expect.objectContaining({ exec: expect.any(Function) }))
+  })
+
+  it('its new image could not be pulled, the older container runs: 200 with the note', async () => {
+    vi.mocked(ensureClaudeCode).mockResolvedValueOnce({ note: 'allow ghcr.io' })
+    const res = await ensure(createToken('alice@example.com', 'n', '30d').token, 'p9m-shop')
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ claude_code: expect.objectContaining({ user: 'agent' }), note: 'allow ghcr.io' })
   })
 
   it('the owner\'s plain token: its running sandbox, not woken', async () => {

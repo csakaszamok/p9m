@@ -43,8 +43,8 @@ jobs:
         # clh is the supported hypervisor; qemu is the fallback install-kata.sh offers
         hypervisor: [clh, qemu]
         # Four jobs, each on its own runner with its own stack, the scripts spread by how long each took there (no job
-        # holds two of the long ones); one job when inputs.only names a script. backup.sh stays last in its job (it
-        # turns backups on and changes .env)
+        # holds two of the long ones; egress.sh is in two, a part in each); one job when inputs.only names a script.
+        # backup.sh stays last in its job (it turns backups on and changes .env)
         shard: ${{ inputs.only && fromJSON('[1]') || fromJSON('[1, 2, 3, 4]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -146,12 +146,13 @@ jobs:
           docker exec "$full" mknod /tmp/x b 8 0
           docker exec "$full" ls -l /tmp/x
           echo "mknod /tmp/x (guest tmpfs): made, as expected"
-          # ssh-host-keys is bound read-write from opt/sandboxes, outside the nosuid data root: guest root can leave a
-          # host-root setuid file there and chmod the folder, but the sandbox directory (0700) keeps other host users out
-          keys=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/etc/ssh/host-keys"}}{{.Source}}{{end}}{{end}}' "$full")
-          [ -n "$keys" ] || { echo "no /etc/ssh/host-keys bind on $full"; exit 1; }
+          # ssh-host-keys is mounted read-write from opt/sandboxes, outside the nosuid data root: guest root can leave a
+          # host-root setuid file there and chmod the folder, but the sandbox directory (0750, group 10001: the
+          # web service's) keeps other host users out
+          keys=$(sudo find "$PWD/opt/sandboxes" -mindepth 3 -maxdepth 3 -path "*/$full/ssh-host-keys")
+          [ -n "$keys" ] || { echo "no ssh-host-keys folder of $full"; exit 1; }
           sudo stat -c '%a %U %n' "$(dirname "$keys")" "$keys"
-          [ "$(sudo stat -c %a "$(dirname "$keys")")" = 700 ] || { echo "the sandbox directory is not 0700"; exit 1; }
+          [ "$(sudo stat -c '%a %g' "$(dirname "$keys")")" = "750 10001" ] || { echo "the sandbox directory is not 0750 with group 10001"; exit 1; }
           # The guest's binaries are musl: a host binary, copied in on the host and made setuid by the guest
           sudo cp /usr/bin/id "$keys/suidid"
           docker exec "$full" sh -c 'chmod 755 /etc/ssh/host-keys && chmod 4755 /etc/ssh/host-keys/suidid'
@@ -159,18 +160,20 @@ jobs:
           r=$(sudo setpriv --reuid=65534 --regid=65534 --clear-groups stat "$keys/suidid" 2>&1 || true)
           echo "an unprivileged host user: $r"
           echo "$r" | grep -q 'Permission denied' || { echo "an unprivileged host user reached the guest's setuid file"; exit 1; }
-          # Purgatorium's own check for a read-write host folder (services/hostMounts.ts) sees both flags. Its helper binds
-          # the folder, which docker-filter allows only for a folder the operator named: one on the data root, named in
-          # HOST_MOUNT_ROOTS (the executor, the web and the filter are recreated with it)
-          sudo mkdir -p /var/lib/docker/p9m-test-mounts
-          printf '\nHOST_MOUNT_ROOTS=/var/lib/docker/p9m-test-mounts\n' >> .env
+          # Purgatorium's own check for a read-write host folder (services/hostMounts.ts) sees both flags. Its helper mounts
+          # the folder, which docker-filter allows only for a folder the operator named in HOST_MOUNT_ROOTS (the executor, the
+          # web and the filter are recreated with it), and never one of Docker's: a self-bind, as docs/web-ui.md has it
+          sudo mkdir -p /srv/p9m-test-mounts
+          sudo mount --bind /srv/p9m-test-mounts /srv/p9m-test-mounts
+          sudo mount -o remount,bind,nosuid,nodev /srv/p9m-test-mounts
+          printf '\nHOST_MOUNT_ROOTS=/srv/p9m-test-mounts\n' >> .env
           docker compose up -d --wait docker-filter p9m-executor p9m
           for i in $(seq 1 60); do curl -sf -o /dev/null -H "Authorization: Bearer $P9M_TOKEN" http://localhost:8081/sandboxes && break; sleep 2; done
-          docker compose exec -T p9m-executor node_modules/.bin/tsx -e "import('./services/executor/settings').then(async m => { const o = await m.hostMountOptions('/var/lib/docker/p9m-test-mounts'); console.log('hostMountOptions', o); process.exit(o.includes('nosuid') && o.includes('nodev') ? 0 : 1) })"
+          docker compose exec -T p9m-executor node_modules/.bin/tsx -e "import('./services/executor/hostFolders').then(async m => { const { stackOfFiles } = await import('./services/executor/ownFolders'); const { options: o } = await m.lookAtFolder('/srv/p9m-test-mounts', '/srv/p9m-test-mounts', await stackOfFiles()); console.log('its mount options', o); process.exit(o.includes('nosuid') && o.includes('nodev') ? 0 : 1) })"
 
       - name: tests/new-sandbox.sh (made as the UI makes it; running in the list and its details, not restarting)
         if: (inputs.only == '' && matrix.shard == 2) || inputs.only == 'new-sandbox.sh'
-        run: bash tests/new-sandbox.sh
+        run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/new-sandbox.sh
 
       - name: tests/browser.sh (the New sandbox dialog in a real browser)
         if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'browser.sh'
@@ -193,15 +196,9 @@ jobs:
       - name: tests/image-migration.sh (a running sandbox moves to the runtime's image)
         if: (inputs.only == '' && matrix.shard == 2) || inputs.only == 'image-migration.sh'
         env:
-          # The older -kata tag the sandbox is put back on. 0.13.0-kata is the first -kata image, so there is none
-          # yet: set it to 0.13.0 once runtimes/kata.yaml moves to a newer foxglove
-          KATA_OLD_TAG: ''
-        run: |
-          if [ -z "$KATA_OLD_TAG" ]; then
-            echo "::notice::skipped: no -kata image older than the runtime's to migrate from"
-            exit 0
-          fi
-          OLD_TAG=$KATA_OLD_TAG bash tests/image-migration.sh
+          # The older -kata tag the sandbox is put back on: the first -kata image
+          OLD_TAG: 0.13.0
+        run: bash tests/image-migration.sh
 
       - name: tests/app-streaming.sh (Server-Sent Events and chunked streams reach the client as they are written)
         if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'app-streaming.sh'
@@ -225,11 +222,13 @@ jobs:
         run: bash tests/sleep-prune.sh
 
       # Its sandboxes go out only through their gateways; it stops and starts Purgatorium
+      # In two of the jobs, a part of it in each; whole when it runs alone
       - name: tests/egress.sh (a new sandbox goes out only through its egress gateway)
-        if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'egress.sh'
+        if: (inputs.only == '' && (matrix.shard == 2 || matrix.shard == 3)) || inputs.only == 'egress.sh'
         # Alone (while a change is worked on): the empty template is enough; every one in the full round
         env:
           TEMPLATES: ${{ inputs.only == 'egress.sh' && 'empty' || '' }}
+          EGRESS_PART: ${{ inputs.only == '' && (matrix.shard == 2 && 'gateway' || 'templates') || '' }}
         timeout-minutes: 60
         run: bash tests/egress.sh
 
@@ -242,11 +241,26 @@ jobs:
         timeout-minutes: 15
         run: bash tests/break-in.sh
 
+      # It sets SANDBOX_POOL and turns backups on in .env, kills the executor many times, and puts .env back at the end
+      - name: tests/pool.sh (ready sandboxes given to whoever creates one without a name; the times it takes)
+        if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'pool.sh'
+        # Fewer creates and kills in the full round
+        env:
+          ROUNDS: ${{ inputs.only == '' && '3' || '10' }}
+          KILLS: ${{ inputs.only == '' && '4' || '10' }}
+        timeout-minutes: 60
+        run: sudo -E bash tests/pool.sh
+
       # It sets P9M_CLAUDE_CODE_IMAGE in .env (the image it builds), and puts .env back at the end
       - name: tests/claude-code-container.sh (Claude desktop sessions over SSH in the claude-code container)
         if: (inputs.only == '' && matrix.shard == 2) || inputs.only == 'claude-code-container.sh'
         timeout-minutes: 30
         run: bash tests/claude-code-container.sh
+      # It restarts Docker, and changes .env and puts it back. Before backup.sh, which stays last
+      - name: tests/executor-host.sh (a broken executor cannot reach the host through a sandbox's files)
+        if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'executor-host.sh'
+        run: bash tests/executor-host.sh
+
 
       # Last: it turns backups on for the stack (a local S3 server), and puts .env back at the end
       - name: tests/backup.sh (backed up, restored in place and as new, Purgatorium killed meanwhile, a lost server restored)

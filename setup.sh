@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Prepares the current directory for a first start: creates .env (from the release's env.example) if there
-# is none, replaces the example secrets with random ones and creates the data directories. Safe to run
+# Prepares the current directory for a first start: creates .env (from the release's env.example, the one beside
+# this script if there is one) if there is none, replaces the example secrets with random ones and creates the data directories. Safe to run
 # again: values you already set are kept.
 #
-#   curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.24.0/setup.sh | bash -s -- dev.example.com
+#   curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.26.0/setup.sh | bash -s -- dev.example.com
 #
 # The domain (optional) becomes HOST_DOMAIN: every address is under it (the UI is p9m.<domain>, or UI_HOST).
 set -euo pipefail
@@ -16,7 +16,12 @@ command -v docker >/dev/null || { echo "docker is not installed" >&2; exit 1; }
 docker compose version >/dev/null 2>&1 || { echo "the docker compose plugin is not installed" >&2; exit 1; }
 
 if [ ! -f .env ]; then
-  if [ -n "$P9M_RELEASE" ]; then
+  script=${BASH_SOURCE[0]:-}   # empty when piped into bash
+  if [ -n "$P9M_RELEASE" ] && [ -f "$script" ] && [ -f "$(dirname "$script")/env.example" ]; then
+    # Downloaded beside it, and maybe checked (docs/verify.md): that one, not a new download
+    cp "$(dirname "$script")/env.example" .env
+    echo "Using the env.example beside setup.sh"
+  elif [ -n "$P9M_RELEASE" ]; then
     curl -fsSL "$P9M_RELEASE_BASE/$P9M_RELEASE/env.example" -o .env.tmp       || { rm -f .env.tmp; echo "could not download env.example of $P9M_RELEASE" >&2; exit 1; }
     mv .env.tmp .env
   else

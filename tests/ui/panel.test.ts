@@ -103,7 +103,8 @@ describe('renderPanel', () => {
     expect(apps).not.toContain('is not answering')
     expect(apps).toContain('✓')
     const stale = panelOf(P.renderPanel({ ...running, starting: true, apps_stale: true }, ctx), 'apps')
-    expect(stale).toContain('⏳ Starting: its apps show up in a moment: these are the apps it had last time.')
+    expect(stale).toContain('⏳ Docker is starting in the sandbox: its apps show up in a moment: these are the apps it had last time.')
+    expect(panelOf(P.renderPanel({ ...running, starting: true, apps_stale: true }, { ...ctx, docker: false }), 'apps')).toContain('⏳ Starting: its apps show up in a moment')
     expect(stale).not.toContain('Could not see its apps')
   })
 
@@ -151,6 +152,11 @@ describe('renderPanel', () => {
     expect(panelOf(deep, 'settings')).not.toContain('data-act="deep-sleep"')
     const failed = P.renderPanel({ ...running, status: 'exited', start_error: 'boom <x>' }, ctx)
     expect(failed).toContain('class="error panel-error">boom &lt;x&gt;</p>')
+    // It runs on, and says why it could not be made anew: on its page and in the list
+    const kept = { ...running, not_moved: 'a disk <x>' }
+    expect(P.renderPanel(kept, ctx)).toContain('class="error panel-error">a disk &lt;x&gt;</p>')
+    expect(P.movedMark(kept)).toContain('title="a disk &lt;x&gt;"')
+    expect(P.movedMark(running)).toBe('')
     expect(P.renderPanel({ ...running, idle_timeout: 'off' }, ctx)).toContain('Never sleeps')
   })
 
@@ -239,7 +245,9 @@ describe('agent access in the panel', () => {
     expect(html).toContain('private — not pullable without a token')
     expect(html).toContain('data-delete-app="todo" data-delete-digest="sha256:bbbbbbbbbbbbbbbb"')
     expect(P.registryTable({ registry: 'r', public_pull: true, repos: [{ repo: 'shop/ok', versions: [{ digest: 'sha256:c', state: 'clean', tags: ['1'], pushed_at: 'x', findings: [] }] }] })).toContain('public — anyone can pull')
-    expect(P.registryTable({ registry: 'r', public_pull: true, repos: [] })).toContain('No images yet')
+    const none = P.registryTable({ registry: 'r', public_pull: true, repos: [] }, 'shop')
+    expect(none).toContain('No images yet')
+    expect(none).toContain('docker push r/shop/&lt;app&gt;:1')
   })
 
   it('escapes registry data', () => {
@@ -327,6 +335,20 @@ describe('overview', () => {
   })
   it('a user: the server limit can stop them under their own quota', () => {
     expect(P.overviewHtml({ quota: 3, archived: 0, server_full: true }, [], { isAdmin: false })).toContain('the server is full')
+  })
+  it('the admin: the ready sandboxes under the host resources, and what could not be removed', () => {
+    const M = 1024 ** 2
+    const box = (pool: unknown, isAdmin = true) => P.overviewHtml({ quota: 3, archived: 0, by_owner: [], resources: { cpu: { used: 0, reserved: 0, host: 4 }, memory: { used: 0, reserved: 0, host: G }, disk: { used: 0, over: 0 }, pool } }, [], { isAdmin }).replace(/<[^>]+>/g, '\n')
+    expect(box({ wanted: 1, ready: 1, filling: false, memory: 100 * M, stuck: [] })).toContain('Ready sandboxes: 1 of 1 · 100 MB\n')
+    // Not measured yet
+    expect(box({ wanted: 2, ready: 1, filling: false, memory: null, stuck: [] })).toContain('Ready sandboxes: 1 of 2\n')
+    expect(box({ wanted: 1, ready: 0, filling: false, memory: null, why: 'a sandbox was made <just> now', stuck: [] })).toContain('Ready sandboxes: 0 of 1 · waiting: a sandbox was made &lt;just&gt; now\n')
+    expect(box({ wanted: 1, ready: 0, filling: true, memory: null, stuck: [] })).toContain('Ready sandboxes: 0 of 1 · one is being made\n')
+    const stuck = { wanted: 0, ready: 0, filling: false, memory: null, stuck: [{ name: 'p9m-k3x9q2', failures: 3, error: 'Docker says <no>' }] }
+    expect(box(stuck)).toContain('p9m-k3x9q2 could not be removed (tried 3 times): Docker says &lt;no&gt;\n')
+    expect(box(stuck)).not.toContain('Ready sandboxes')
+    // Off, not told, or not the admin's page
+    for (const [p, admin] of [[{ ...stuck, stuck: [] }, true], [undefined, true], [null, true], [stuck, false]] as const) expect(box(p, admin)).not.toMatch(/Ready sandboxes|could not be removed/)
   })
   it("the admin: users' sandboxes against the server limit, resources, disk, owners linking to the filtered list", () => {
     const sum = { archived: 9, server_limit: 30, server_used: 2, by_owner: [{ owner: 'u@x', quota: 3, total: 2, archived: 1 }, { owner: 'admin', quota: null, total: 1, archived: 8 }],
@@ -501,6 +523,8 @@ describe('the Containers tab', () => {
     expect(html).toContain('old&lt;b&gt;')
     expect(html.match(/data-container-terminal/g)).toHaveLength(1)
     expect(P.containersTable({ containers: [] })).toContain('No containers')
+    expect(html).not.toContain('not shown')
+    expect(P.containersTable({ containers, more: true })).toContain('There are more, not shown here')
   })
 })
 
@@ -561,6 +585,8 @@ describe('the Files tab', () => {
     expect(html).toContain('3f9a &lt;x&gt;')
     expect(html).toMatch(/files-root on[^>]*data-files-volumes/)
     expect(P.volumesView({ volumes: [] }, { ...ctx, name: 'p9m-shop' })).toContain('No volumes')
+    expect(html).not.toContain('not shown')
+    expect(P.volumesView({ volumes: [vol], more: true }, { ...ctx, name: 'p9m-shop' })).toContain('There are more, not shown here')
   })
 })
 
@@ -637,6 +663,41 @@ describe('header: going to sleep', () => {
     const html = P.renderPanel({ ...running, stops_at: null, going_to_sleep: true }, ctx)
     expect(html).toContain('Going to sleep…')
     expect(html).not.toContain('The idle countdown has not started yet')
+  })
+})
+
+describe('beside the open tab: what is always in view', () => {
+  const side = (s: object, c: object = ctx) => /<aside class="details-side"[\s\S]*<\/aside>/.exec(P.renderPanel(s, c))![0]
+  const shown = (html: string) => [...html.matchAll(/data-side="(\w+)">(?:<div class="warnings">)?<h[23]>(\w+)/g)].map(m => m[2])
+  const warned = { ...running, hub: { published: [], unlinked: ['worker'] }, backup: { enabled: true, last_success: '2026-10-04T03:00:00Z', problem: null } }
+
+  it('use, sleep times, warnings and the last backup', () => {
+    const html = side(warned)
+    expect(shown(html)).toEqual(['Resources', 'Sleep', 'Warnings', 'Backups'])
+    expect(html).toContain('sleeps after 30m')
+    expect(html).toContain('deep sleep after 7d')
+    expect(html).toContain('12 h ago')
+    expect(shown(side(running))).toEqual(['Resources', 'Sleep'])
+    expect(side({ ...running, idle_timeout: 'off', deep_sleep_after: 'off' })).toMatch(/never sleeps[\s\S]*no deep sleep/)
+  })
+  it('not what the open tab shows itself', () => {
+    expect(shown(side(warned, { ...ctx, tab: 'resources' }))).toEqual(['Sleep', 'Warnings', 'Backups'])
+    expect(shown(side(warned, { ...ctx, tab: 'settings' }))).toEqual(['Resources'])
+  })
+  it('Simple: no resources; nothing left beside Details: no column', () => {
+    expect(shown(side(warned, { ...ctx, simple: true }))).toEqual(['Sleep', 'Warnings', 'Backups'])
+    expect(side(warned, { ...ctx, simple: true, tab: 'settings' })).toContain('aria-label="At a glance" hidden>')
+  })
+  it('no button there: changing is on the tabs', () => {
+    expect(side(warned)).not.toContain('<button')
+  })
+})
+
+describe('gonePanel: a name with nothing to show', () => {
+  it('a heading for the focus, the reason read out, both escaped', () => {
+    const html = P.gonePanel('p9m-<b>', 'x & y', ctx)
+    expect(html).toContain('<h1 id="details-title" tabindex="-1">&lt;b&gt;</h1>')
+    expect(html).toContain('<p class="muted" role="status">x &amp; y</p>')
   })
 })
 
@@ -771,7 +832,7 @@ describe('App names (granted by the admin)', () => {
 describe('loadingPanel', () => {
   it("right after a click: the new sandbox's name and status at once, its details loading (no tabs yet)", () => {
     const html = P.loadingPanel({ name: 'p9m-shop', status: 'exited' }, ctx)
-    expect(html).toContain('<h2>shop</h2>')
+    expect(html).toContain('<h1 id="details-title" tabindex="-1">shop</h1>')
     expect(html).toContain('asleep')
     expect(html).toContain('Loading')
     expect(html).not.toContain('role="tab"')
@@ -832,8 +893,47 @@ describe('usersTable (Overview, admin)', () => {
     expect(html).toContain('&lt;b&gt;x&lt;/b&gt;@example.com')
     expect(html).toMatch(/<button[^>]*data-user-delete="anna@example\.com"/)
   })
+  it('Sign everyone out: a dangerous action under the title', () => {
+    expect(html).toMatch(/<h2>Users<\/h2><p><button type="button" class="danger" data-sign-out-all>Sign everyone out<\/button>/)
+  })
   it('nothing to show: no table', () => {
     expect(P.usersTable([], now)).toBe('')
+  })
+})
+
+describe('nowInDeepSleep: what is said after an unmount that left no containers', () => {
+  it('says so, and why it cannot start yet when that is known', () => {
+    expect(P.nowInDeepSleep({ deep_sleep: true })).toBe('The sandbox is in deep sleep now: its containers are gone, its data is there.')
+    expect(P.nowInDeepSleep({ deep_sleep: true, not_moved: 'A disk is in the way.' })).toBe('The sandbox is in deep sleep now: its containers are gone, its data is there. A disk is in the way.')
+    for (const none of [undefined, null, {}, { mounts: [] }]) expect(P.nowInDeepSleep(none)).toBe('')
+  })
+})
+
+describe('removedNamesBox (Overview, admin): the names of removed sandboxes', () => {
+  it('whose each was, whether there are images, and a button to free it; an unknown owner is said', () => {
+    const html = P.removedNamesBox([{ name: 'shop', owner: '<b>a</b>@x.test', removed_at: '2026-10-20T11:00:00Z', images: true }, { name: 'base', owner: null, images: false }], Date.parse('2026-10-20T12:00:00Z'))
+    const [shop, base] = html.split('<tbody>')[1].split('</tr>')
+    expect(shop).toContain('&lt;b&gt;a&lt;/b&gt;@x.test')
+    expect(shop).toContain('1 h ago')
+    expect(shop).toContain('<td>yes</td>')
+    expect(shop).toMatch(/<button[^>]*data-name-free="shop"/)
+    expect(base).toContain('not known')
+    expect(base).toContain('<td>no</td>')
+  })
+  it('how many an owner has, once it is more than one', () => {
+    const of = (name: string, owner: string | null) => ({ name, owner, images: false })
+    const rows = P.removedNamesBox([of('a', 'x@x.test'), of('b', 'x@x.test'), of('c', 'y@x.test'), of('d', null), of('e', null)]).split('<tbody>')[1].split('</tr>')
+    expect(rows.slice(0, 5).map((r: string) => /\d+ names/.exec(r)?.[0] ?? '')).toEqual(['2 names', '2 names', '', '', ''])
+  })
+  it('none: no box', () => { expect(P.removedNamesBox([])).toBe('') })
+})
+
+describe('alsoUnmounted: what is said after an unmount that took others with it', () => {
+  it('names them; nothing when there are none', () => {
+    const m = (host: string, target: string) => ({ host, target, readonly: true })
+    expect(P.alsoUnmounted([m('/srv', '/mnt/all'), m('/srv/p9m/data', '/mnt/d')])).toBe("Unmounted too, since they are no longer allowed (Purgatorium's or Docker's own files are in them): /srv on /mnt/all, /srv/p9m/data on /mnt/d.")
+    expect(P.alsoUnmounted([m('/srv', '/mnt/all')])).toBe("Unmounted too, since it is no longer allowed (Purgatorium's or Docker's own files are in it): /srv on /mnt/all.")
+    for (const none of [undefined, []]) expect(P.alsoUnmounted(none)).toBe('')
   })
 })
 
@@ -945,7 +1045,7 @@ describe('while it wakes', () => {
   })
 })
 
-describe('vanished: the sandbox shown in the drawer is gone from the list (archived elsewhere)', () => {
+describe('vanished: the sandbox whose details are shown is gone from the list (archived elsewhere)', () => {
   const list = [{ name: 'p9m-a' }]
   it('gone: not in the list, not being created', () => {
     expect(P.vanished('p9m-x', list, new Map())).toBe(true)
@@ -1247,6 +1347,22 @@ describe('VM sandboxes in the console', () => {
   })
   it('escapes what it shows', () => {
     expect(P.portsEditor([{ port: 1, name: '"><x', type: 'http' }], {})).not.toContain('"><x')
+  })
+})
+
+describe('portsUnchanged: whether leaving would lose something of the Ports editor', () => {
+  const loaded = [{ port: 8080, name: 'web', type: 'http' }, { port: 81, name: 'adm', type: 'http', access: 'invited', allow: ['a@x.test', '@y.test'] }]
+  const rows = [{ port: '8080', name: 'web', type: 'http', access: '', allow: '' }, { port: '81', name: 'adm', type: 'http', access: 'invited', allow: 'a@x.test, @y.test' }]
+  it('as loaded, also with an empty row added or a change undone', () => {
+    expect(P.portsUnchanged(rows, loaded)).toBe(true)
+    expect(P.portsUnchanged([...rows, { port: '', name: '', type: 'http', access: '', allow: '' }], loaded)).toBe(true)
+    expect(P.portsUnchanged([{ port: '', name: '', type: 'http', access: '', allow: '' }], [])).toBe(true)
+  })
+  it('a row added, changed or removed', () => {
+    expect(P.portsUnchanged([...rows, { port: '', name: 'x', type: 'http', access: '', allow: '' }], loaded)).toBe(false)
+    expect(P.portsUnchanged([{ ...rows[0], type: 'tcp' }, rows[1]], loaded)).toBe(false)
+    expect(P.portsUnchanged([rows[0], { ...rows[1], allow: 'a@x.test' }], loaded)).toBe(false)
+    expect(P.portsUnchanged([rows[0]], loaded)).toBe(false)
   })
 })
 

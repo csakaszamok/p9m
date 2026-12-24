@@ -1,5 +1,7 @@
 // Start-up warnings about Docker, which the executor logs (background.ts): nothing of the web's in here
 import { modeOf } from './dockerFilter/p9mProxy'
+import { ownFolderProblem, type OwnFolder } from './dockerFilter/ownFolders'
+import type { HostMount } from './hostMounts'
 
 /** DOCKER_RULES=report or off: docker-filter lets through everything Purgatorium asks Docker. Null: enforced. */
 export function dockerRulesWarning(env: NodeJS.ProcessEnv = process.env): string | null {
@@ -7,6 +9,14 @@ export function dockerRulesWarning(env: NodeJS.ProcessEnv = process.env): string
   if (mode === 'enforce') return null
   const what = mode === 'report' ? 'refuses nothing Purgatorium asks Docker, it only logs what it would refuse' : 'checks nothing Purgatorium asks Docker'
   return `[security] WARNING: DOCKER_RULES=${mode}: docker-filter ${what} (a break-in into Purgatorium gives the host). Set DOCKER_RULES=enforce (or remove the line) once you no longer need it.`
+}
+
+/** Sandboxes with a host folder that is refused now: they run on with it until their container is to be made anew. */
+export function refusedMountWarnings(sandboxes: { name: string; mounts: HostMount[] }[], own: OwnFolder[]): string[] {
+  return sandboxes.flatMap(({ name, mounts }) => mounts.flatMap(m => {
+    const problem = ownFolderProblem(m.host, own)
+    return problem ? [`[security] WARNING: ${name} has a host folder on ${m.target} that is no longer allowed: ${problem}. It keeps it while its container stays; with DOCKER_RULES=enforce (the default) docker-filter refuses to make the container anew (a wake from deep sleep, a newer image). Unmount it on the sandbox's Resources tab; its data stays.`] : []
+  }))
 }
 
 /** Sandboxes made with the removed dind runtime: they keep running from their own compose file, privileged. Null: none. */

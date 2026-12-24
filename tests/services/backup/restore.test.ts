@@ -443,6 +443,37 @@ describe('in place', () => {
     })
   })
 
+  // The create writes a $ as $$ in the compose file, from which a live sandbox's owner is read
+  describe("of an owner with a $ in their address", () => {
+    beforeEach(() => {
+      fs.writeFileSync(path.join(dirOf(NAME), 'docker-compose.yml'), compose(NAME, 'a$$b@x'))
+      forgetSandboxDir()
+    })
+    it.each([
+      ['made awake, or in deep sleep since 0.26.0', 'a$b@x'],
+      ['made in deep sleep before', 'a$$b@x'],
+    ])('a backup %s is restored', async (_, owner) => {
+      manifest.owner = owner
+      await inPlace()
+      expect(last()).toMatchObject({ result: 'ok' })
+      expect(d.restic.restoreVolume).toHaveBeenCalledTimes(2)
+    })
+    it.each<[string, () => void]>([
+      ["another sandbox's of the same owner", () => { manifest.owner = 'a$b@x'; manifest.backupId = 'another' }],
+      ["another owner's", () => { manifest.owner = 'ab@x' }],
+      ["one's whose address has the $$ (its file $$$$), and the manifest one $", () => {
+        fs.writeFileSync(path.join(dirOf(NAME), 'docker-compose.yml'), compose(NAME, 'a$$$$b@x'))
+        forgetSandboxDir()
+        manifest.owner = 'a$b@x'
+      }],
+    ])('%s is refused', async (_, set) => {
+      set()
+      expect((await caught(inPlace())).message).toMatch(/another sandbox/)
+      expect(d.stop).not.toHaveBeenCalled()
+      expect(loaded()).toEqual([])
+    })
+  })
+
   describe('refused before it is stopped', () => {
     it.each<[string, () => unknown, RegExp]>([
       ['the storage does not answer', () => d.restic.ready.mockRejectedValue(new Error('reason X')), /reason X/],
@@ -560,6 +591,19 @@ describe('in place', () => {
       expect((await caught(inPlace())).message).toBe('reason X')
       asBefore()
       expect(last()!.message).toBe('reason X')
+    })
+    // A sysbox-vm sandbox that could not be moved: its system folders are not volumes yet
+    const unmoved = () => fs.appendFileSync(path.join(dirOf(NAME), 'docker-compose.yml'), '\nvolumes:\n  system_etc:\n    driver_opts: {type: overlay, device: overlay, o: "lowerdir=/opt/p9m/sandboxes/.Bases/sha256-aa/etc,upperdir=/opt/p9m/sandboxes/x/system/etc/upper,workdir=/opt/p9m/sandboxes/x/system/etc/work"}\n')
+    it('its system folders as before 0.26: refused before anything of it is saved or stopped', async () => {
+      unmoved()
+      expect((await caught(inPlace())).message).toMatch(/before 0\.26.*as a new sandbox/)
+      expect(loaded()).toEqual([]); expect(tags()).toEqual([]); expect(log).not.toContain('stop'); expect(log).not.toContain('down')
+      expect(holdOf(NAME)).toBeNull(); expect(box!.status).toBe('running')
+    })
+    it('the same found out only once it is saved: nothing is emptied, it runs again', async () => {
+      whenSaved(async () => { unmoved(); return { id: snap('a1'), files: 1, bytes: 1 } as never })
+      expect((await caught(inPlace())).message).toMatch(/before 0\.26/)
+      asBefore()
     })
     it('backup.json, where it would be noted that its data is another now', async () => {
       const rename = fs.renameSync
@@ -804,7 +848,7 @@ describe('as a new sandbox', () => {
     expect(log).toEqual(['ready', 'create', 'hold restore', 'down', ...VOLUMES.map(v => `load ${NEW}_${v}`), 'release'])
     expect(d.create).toHaveBeenCalledWith({ sub: OWNER, role: 'user', via: 'session' },
       { name: 'new', create_inner_stack: false, runtime: 'sysbox', template: 'starter', cpus: 2, memory: '4096m', idle_timeout: '45m', deep_sleep_after: '3d' })
-    expect(d.restic.restoreVolume.mock.calls[0][0]).toMatchObject({ snapshot: snap(1), suffix: 'docker_data', volume: `${NEW}_docker_data` })
+    expect(d.restic.restoreVolume.mock.calls[0][0]).toMatchObject({ snapshot: snap(1), suffix: 'docker_data', volume: `${NEW}_docker_data`, another: true })
     expect(holdOf(NEW)).toBeNull()
     expect(resumingOf(NEW)).toBeNull()
     expect(backupState(NEW)).toBeNull()

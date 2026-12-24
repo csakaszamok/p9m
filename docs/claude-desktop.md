@@ -32,6 +32,8 @@ What it changes: an `sshHostCommands` entry in `~/.claude/settings.json` (the fi
 
 Uninstalling revokes the item's token in Purgatorium itself, when the item signed in through the browser (a token given as `P9M_TOKEN` stays; delete it in Purgatorium). If revoking fails (Purgatorium is not running), it says so; ask your Purgatorium's admin to delete the token, or it expires by itself after 90 days. The sandboxes stay; the item's key goes out of their claude-code containers with the token. The sessions the app saved stay too: an `Include` of `~/.ssh/p9m-desktop-removed` on top of `~/.ssh/config` makes them fail with *p9m was removed from this computer: delete this saved session in the Claude app* instead of reaching anything else. Installing the item again takes it out.
 
+If the install line stops with an error right after you approved it in the browser, run it again: an approval counts once, and its answer may have been lost on the way.
+
 The install line from `main` needs a Purgatorium of the same release or newer. Against an older one it stops after the sign-in, changes nothing in the app (the item you have keeps working, with the new sign-in, which `-Action uninstall` revokes or which expires after 90 days), and prints the install line of that server's own release, with its version in the address (`…/csakaszamok/p9m/v<version>/scripts/p9m-desktop.ps1`); the version is also on the server's About page.
 
 ### A VPN on the same computer
@@ -78,6 +80,8 @@ Files in `~/project` that are root's (made as root in the sandbox, before the co
 
 The container's image follows Purgatorium's minor release (`ghcr.io/csakaszamok/p9m-claude-code-ssh:<major>.<minor>`). After Purgatorium is upgraded to a new minor release, the next connection to a sandbox makes its container again from the new image; a session running in it then ends (reconnect it). The home volume and `~/project` stay.
 
+The sandbox's own Docker pulls that image, through the sandbox's [outgoing firewall](egress.md). In block mode with the base list turned off, allow `ghcr.io` and `pkg-containers.githubusercontent.com` (port 443) under the sandbox's **Outgoing**. Until the image can be pulled, a container that runs goes on with the one it has: only the first connection waits for the failed pull (about 20 seconds), and Purgatorium tries again after an hour, at the next connection. The log of `p9m-executor` says once which image it was and why (a full disk, for example, is no matter of the firewall). When no container runs, there is nothing to connect to: the session does not start, and the error says which hosts to allow.
+
 The container is not among the sandbox's apps in the console. Removing it (`docker rm -f p9m-claude-code` in the sandbox) does no harm: the next connection brings it back.
 
 ### A Claude login in a sandbox
@@ -104,7 +108,7 @@ The app connects to `agent@<sandbox>-claude-code-tcp.<domain>`, the container's 
 
 Before each connection the SSH proxy asks Purgatorium (with the item's sign-in, over Purgatorium's own HTTPS) to wake the sandbox if it sleeps and to start the container if it is not running, and takes the container's SSH host key into the item's `known_hosts`. So there is no host key to confirm, and no changed-key error for a sandbox put back from an archive. A sleeping sandbox connects this way within two minutes.
 
-The container takes keys only: those of the items that opened the sandbox and whose token still works. A second computer's item adds its own, and neither replaces the other. When an item's token is revoked (uninstall, **Revoke** under Access tokens in the console), its key leaves every container at once; when it expires, at the next connection. An item that signs in again keeps its key in its sandboxes. Root cannot log in. Do not add a sandbox in the app by hand (**Add SSH connection**): open it from the menu item.
+The container takes keys only: those of the items that opened the sandbox and whose token still works. A second computer's item adds its own, and neither replaces the other. When an item's token is revoked (uninstall, **Revoke** under Access tokens in the console), its key leaves every container at once (one that cannot be updated just then is named, and tried again every minute); when it expires, at the next connection. An item that signs in again keeps its key in its sandboxes. Root cannot log in. Do not add a sandbox in the app by hand (**Add SSH connection**): open it from the menu item.
 
 Sessions started by an older install go on as long as the item's SSH config has their entry: `agent@<sandbox>-claude.<domain>.invalid` (0.21.21, moved to the new address by the install), and `root@<sandbox>-claude-code.<domain>.invalid` or, before 0.21.19, `root@<sandbox>-claude-code.<domain>` (in the sandbox itself). One without its entry fails with *p9m: this saved session is from an older p9m install, or its sandbox is gone*: archive it in the app and start a new one from the menu item. Sessions of 0.21.10-0.21.12 (`root@<sandbox>-shell-tcp.<domain>`) are left alone, since you may have SSH entries of your own for those names; archive them in the app.
 

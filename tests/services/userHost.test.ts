@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { userHost, isUserHost, userUrl, requestUrl, onAdminHost } from '../../services/userHost'
+import { userHost, isUserHost, userUrl, onAdminHost } from '../../services/userHost'
 import { ownHostTaken } from '../../services/uiHost'
 
 const on = { HOST_DOMAIN: 'p9m.dev', UI_HOST: 'console.p9m.dev', PUBLIC_URL: 'https://console.p9m.dev', USER_HOST: ' SBX.p9m.dev ' } as NodeJS.ProcessEnv
@@ -17,7 +17,6 @@ describe('USER_HOST', () => {
     for (const env of [off, { ...off, USER_HOST: 'OFF' }, { ...off, USER_HOST: 'Console.p9m.dev' }, { ...off, USER_HOST: undefined, UI_HOST: 'sbx.p9m.dev' }]) {
       expect(userHost(env)).toBeNull()
       expect(userUrl(env)).toBe('https://console.p9m.dev')
-      expect(requestUrl(req('console.p9m.dev'), env)).toBe('https://console.p9m.dev')
       expect(onAdminHost(req('console.p9m.dev'), env)).toBe(false)
     }
   })
@@ -29,9 +28,7 @@ describe('USER_HOST', () => {
     expect(isUserHost('console.p9m.dev', on)).toBe(false)
     expect(isUserHost(null, on)).toBe(false)
   })
-  it('requestUrl: the address the request came to; onAdminHost: anything but USER_HOST', () => {
-    expect(requestUrl(req('sbx.p9m.dev'), on)).toBe('https://sbx.p9m.dev')
-    expect(requestUrl(req('console.p9m.dev'), on)).toBe('https://console.p9m.dev')
+  it('onAdminHost: anything but USER_HOST', () => {
     expect(onAdminHost(req('console.p9m.dev'), on)).toBe(true)
     expect(onAdminHost(req('sbx.p9m.dev'), on)).toBe(false)
   })

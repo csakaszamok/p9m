@@ -1,0 +1,21 @@
+# Test override (tests/login.sh, which adds it to COMPOSE_FILE and takes it away at the end): an OpenID Connect provider
+# for one client, where p9m-login reaches it. The test's curl is the browser: it reaches the same server through a port
+# on 127.0.0.1 that Docker picks.
+services:
+  oidc-provider:
+    # The stack's own image, which is there already: only its Node is used
+    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.26.0}
+    pull_policy: never
+    entrypoint: ["node", "/provider.mjs"]
+    environment:
+      ISSUER: ${OIDC_ISSUER:-}
+      CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      CLIENT_SECRET: ${TEST_PROVIDER_SECRET:-}
+    volumes:
+      - ./tests/compose/oidc-provider.mjs:/provider.mjs:ro
+    ports: ["127.0.0.1::8080"]
+    networks: [login-net]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/jwks').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 2s
+      retries: 15

@@ -13,15 +13,15 @@ const live = [
 ]
 const resources = { cpu: { used: 0.5, reserved: 4, host: 20 }, memory: { used: 2e9, reserved: 8e9, host: 16e9 }, disk: { used: 30e9, over: 1 } }
 const deps = { list: async () => live, archived: async () => ['alice@x', 'alice@x', 'carol@x'], quota: () => 3 as number | null, server: () => null as number | null, running: () => 1 as number | null, resources: async () => resources }
-const alice = { sub: 'alice@x', role: 'user' as const }
-const admin = { sub: 'admin', role: 'admin' as const }
+const alice = { sub: 'alice@x', role: 'user' as const, via: 'session' as const }
+const admin = { sub: 'admin', role: 'admin' as const, via: 'session' as const }
 
 describe('summaryFor', () => {
   it("a user: their own sandboxes by state, against their quota", async () => {
     expect(await summaryFor(alice, deps)).toEqual({ quota: 3, total: 3, free: 2, running: 1, asleep: 1, deep_sleep: 1, archived: 2, max_running: 1, server_full: false })
   })
   it('unlimited quota: free is null', async () => {
-    expect(await summaryFor({ sub: 'bob@x', role: 'user' }, { ...deps, quota: () => null })).toEqual({ quota: null, total: 1, free: null, running: 0, asleep: 1, deep_sleep: 0, archived: 0, max_running: 1, server_full: false })
+    expect(await summaryFor({ sub: 'bob@x', role: 'user', via: 'session' }, { ...deps, quota: () => null })).toEqual({ quota: null, total: 1, free: null, running: 0, asleep: 1, deep_sleep: 0, archived: 0, max_running: 1, server_full: false })
   })
   it('the admin: the whole server, and per owner (also owners with only archived sandboxes)', async () => {
     const s = await summaryFor(admin, deps)

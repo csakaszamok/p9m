@@ -1,7 +1,9 @@
 import crypto from 'node:crypto'
+import { allGrants, nameTakenByGrant } from './appNames'
 import type { SandboxMeta } from './executor/types'
 import { rawNameOf } from './naming'
-import { listSandboxDirs } from './sandboxPaths'
+import { allSandboxDirs } from './sandboxPaths'
+import { ownHostTaken } from './uiHost'
 
 /**
  * Names for new sandboxes nobody named: six lower-case letters and digits, a letter first (k3x9q2). Lower case
@@ -28,14 +30,14 @@ export function generateSandboxName(isFree: (name: string) => boolean, randomInt
 
 /**
  * Raw (unprefixed) names of every sandbox that currently exists, live or
- * deep-sleeping (URLs are built from the raw name), so createSandbox can check
+ * deep-sleeping, those of the pool too (URLs are built from the raw name), so createSandbox can check
  * a new raw name against them.
  */
 export function existingRawNames(containers: SandboxMeta[]): Set<string> {
   const names = new Set<string>()
   const add = (n: string) => { const raw = rawNameOf(n); if (raw) names.add(raw) }
   for (const c of containers) add(c.name)
-  for (const e of listSandboxDirs()) add(e.name)
+  for (const e of allSandboxDirs()) add(e.name)
   return names
 }
 
@@ -52,4 +54,15 @@ export function conflictingRawName(rawName: string, existingNames: Set<string>):
     if (rawName.startsWith(`${e}-`) || e.startsWith(`${rawName}-`)) return e
   }
   return null
+}
+
+/**
+ * A free name for a new sandbox nobody named: no sandbox has it or conflicts with it, and it would not take one of
+ * Purgatorium's own addresses. Null when none was found. From the sandbox directories only (a directory listing), unless
+ * more is given: asking Docker about every container took 10-20 s on a busy server; the create checks the containers
+ * again, and one without a name draws another on a clash.
+ */
+export function freeRawName(taken: Set<string> = existingRawNames([])): string | null {
+  const grants = allGrants().map(g => g.grant)
+  return generateSandboxName(raw => !taken.has(raw) && !conflictingRawName(raw, taken) && !ownHostTaken(raw) && !nameTakenByGrant(raw, grants))
 }

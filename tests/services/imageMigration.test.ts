@@ -24,7 +24,7 @@ import { composeUp, composeCreate } from '../../services/compose'
 import { announceStarted } from '../../services/executor/events'
 import { getSandboxState } from '../../services/docker'
 import { DOCKER_LOGS } from '../../services/executor/sandboxOps'
-import { withIsolatedNetwork } from '../../services/networkMigration'
+import { runtimeImages, withIsolatedNetwork } from '../../services/networkMigration'
 
 const images = { kata: 'ghcr.io/csakaszamok/foxglove:0.12.0-kata', sysbox: 'ghcr.io/csakaszamok/foxglove:0.12.0-sysbox', dind: 'ghcr.io/csakaszamok/foxglove:0.12.0-dind' }
 const compose = (image: string) => yaml.dump({ services: { sandbox: { image, container_name: 'x', labels: { 'p9m.managed': 'true' } }, frps: { image: 'fatedier/frps:v0.62.1' } } }, { lineWidth: -1 })
@@ -50,7 +50,7 @@ describe('withCurrentImage', () => {
 describe('a rendered runtimes/kata.yaml through the startup migrations', () => {
   const vars: Record<string, string> = {
     name: 'p9m-k1', raw_name: 'k1', runtime_name: 'kata', template_name: 'starter', compose_source: 'template',
-    created_at: '2026-11-14T00:00:00.000Z', sandbox_dir: '/opt/p9m/opt/sandboxes/admin/p9m-k1', host_domain: 'lvh.me',
+    created_at: '2026-11-14T00:00:00.000Z', sandbox_path: 'admin/p9m-k1', files_volume: 'p9m_sandboxes', host_domain: 'lvh.me',
     frp_token: 'tok', frps_api_auth: 'p9m:pw', registry_host: 'registry.lvh.me', ui_host: 'console.lvh.me',
     user_host: 'console.lvh.me', idle_timeout: '30m', deep_sleep_after: '7d', owner: '"admin"', cpus: '2', memory: '4g',
     subnet: '10.213.0.0/28', ip_range: '10.213.0.8/29', dns_ip: '10.213.0.2', sleep_prune: 'on',
@@ -189,6 +189,24 @@ describe('migrateSandboxImage', () => {
     expect(await migrateSandboxImage(dir, images)).toEqual(['p9m-k'])
     expect(imageOf(fs.readFileSync(`${dir}/p9m-k/docker-compose.yml`, 'utf8'))).toBe(images.kata)
   })
+  it('the shipped runtimes: a sandbox on an older image moves to 0.16.0, once, whatever its runtime; a held one waits', async () => {
+    vi.mocked(getSandboxState).mockResolvedValue(state('running'))
+    vi.stubEnv('RUNTIMES_DIR', 'runtimes')
+    const shipped = runtimeImages()
+    vi.unstubAllEnvs()
+    const at = (kind: string, version = '0.15.0') => `ghcr.io/csakaszamok/foxglove:${version}-${kind}`
+    const dir = usersDir(['p9m-held'], at('qemu', '0.15.1'))
+    const kinds = ['sysbox', 'sysbox-vm', 'kata', 'qemu']
+    for (const [name, image] of [['p9m-older', at('qemu', '0.14.2')], ['p9m-qemu1', at('qemu', '0.15.1')], ...kinds.map(k => [`p9m-${k}`, at(k)])]) {
+      fs.mkdirSync(`${dir}/${name}`); fs.writeFileSync(`${dir}/${name}/docker-compose.yml`, compose(image))
+    }
+    fs.writeFileSync(`${dir}/p9m-held/hold.json`, JSON.stringify({ reason: 'backup', since: '2026-12-22T10:00:00.000Z', wasRunning: true }))
+    const imageNow = (n: string) => imageOf(fs.readFileSync(`${dir}/${n}/docker-compose.yml`, 'utf8'))
+    expect((await migrateSandboxImage(dir, shipped)).sort()).toEqual(['p9m-older', 'p9m-qemu1', ...kinds.map(k => `p9m-${k}`)].sort())
+    expect(['p9m-older', 'p9m-qemu1', 'p9m-held'].map(imageNow)).toEqual([at('qemu', '0.16.0'), at('qemu', '0.16.0'), at('qemu', '0.15.1')])
+    for (const k of kinds) expect(imageNow(`p9m-${k}`)).toBe(at(k, '0.16.0'))
+    expect(await migrateSandboxImage(dir, shipped)).toEqual([])
+  })
   it('an old sysbox does not hold back -dind sandboxes', async () => {
     sysbox = [0, 6, 7]
     vi.mocked(getSandboxState).mockResolvedValue(state('running'))
@@ -216,11 +234,11 @@ describe('migrateSandboxImage', () => {
   it('a 0.13.0 sandbox gets the image, the grace period and SLEEP_PRUNE in one write; a stopped one is recreated, not started', async () => {
     const dir = usersDir(['p9m-s'], 'ghcr.io/csakaszamok/foxglove:0.13.0-sysbox')
     vi.mocked(getSandboxState).mockResolvedValue(state('exited'))
-    const spy = vi.spyOn(fs, 'writeFileSync')
+    const spy = vi.spyOn(fs, 'renameSync')
     spy.mockClear()
     try {
       expect(await migrateSandboxImage(dir, { ...images, sysbox: 'ghcr.io/csakaszamok/foxglove:0.13.2-sysbox' })).toEqual(['p9m-s'])
-      const composeWrites = spy.mock.calls.filter(c => String(c[0]).endsWith('docker-compose.yml'))
+      const composeWrites = spy.mock.calls.filter(c => String(c[1]).endsWith('docker-compose.yml'))
       expect(composeWrites).toHaveLength(1)
     } finally { spy.mockRestore() }
     const sb = sandboxOf(fs.readFileSync(`${dir}/p9m-s/docker-compose.yml`, 'utf8'))

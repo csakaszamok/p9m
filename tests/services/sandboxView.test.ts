@@ -31,17 +31,17 @@ afterEach(() => setExecutorForTests(null))
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 
 describe('getSandbox', () => {
-  it('a running one: its containers as the executor says, its apps, certificates, extras and how long its create took', async () => {
+  it('a running one: its containers as the executor says, its apps, extras and how long its create took', async () => {
     const meta = sandboxMeta({ name: 'p9m-a', status: 'running' })
     metas = [meta]; states = { 'p9m-a': { startedAt: ago(STARTING_MS + 1000) } }
-    put('p9m-a', { 'frps.toml': '', 'extras.json': '{"password":"x"}', 'created-in': '4200\n', 'certs/server/ca.pem': 'CA', 'certs/client/cert.pem': 'CERT', 'certs/client/key.pem': 'KEY' })
-    expect(await getSandbox(admin, 'p9m-a')).toEqual({ ...meta, ca_cert: 'CA', client_cert: 'CERT', client_key: 'KEY', tunnel_urls: ['p9m-a-web.lvh.me'], extras: { password: 'x' }, created_in_ms: 4200 })
+    put('p9m-a', { 'frps.toml': '', 'extras.json': '{"password":"x"}', 'created-in': '4200\n', 'certs/client/key.pem': 'KEY' })
+    expect(await getSandbox(admin, 'p9m-a')).toEqual({ ...meta, tunnel_urls: ['p9m-a-web.lvh.me'], extras: { password: 'x' }, created_in_ms: 4200 })
     expect(asked).toHaveBeenCalledWith(admin)
   })
   it('one that does not run: the apps it last had; its missing files are empty', async () => {
     metas = [sandboxMeta({ name: 'p9m-s', status: 'exited' })]
     put('p9m-s', { 'frps.toml': '' })
-    expect(await getSandbox(admin, 'p9m-s')).toMatchObject({ status: 'exited', tunnel_urls: ['old-web.lvh.me'], app_services: { 'old-web.lvh.me': 'web' }, ca_cert: '', extras: {} })
+    expect(await getSandbox(admin, 'p9m-s')).toMatchObject({ status: 'exited', tunnel_urls: ['old-web.lvh.me'], app_services: { 'old-web.lvh.me': 'web' }, extras: {} })
   })
   it('an unknown one is not found', async () => { await expect(getSandbox(admin, 'p9m-no')).rejects.toThrow('Sandbox not found: p9m-no') })
 })

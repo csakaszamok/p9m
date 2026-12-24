@@ -1,7 +1,7 @@
 import { qemuNamed, REMOVED_RUNTIME, runtimeAllowed } from './allowedRuntimes'
 import { dockerRuntimes } from './docker'
 import { kataNewEnough, kataVersion, MIN_KATA } from './kataVersion'
-import { loadRuntime } from './runtimeLoader'
+import { readRuntime } from './runtimeLoader'
 import { KVM_UNCHECKED, kvmProblem, onDockerDesktopWindows } from './qemuHost'
 import { MIN_SYSBOX, sysboxNewEnough, sysboxVersion, versionText } from './sysboxVersion'
 
@@ -30,7 +30,7 @@ export async function defaultRuntime(env: NodeJS.ProcessEnv = process.env): Prom
 /** The OCI runtime a runtime's sandbox service asks Docker for (sysbox-runc, kata), or null: none (qemu) or an unknown runtime. */
 export function ociRuntimeOf(name: string): string | null {
   try {
-    const services = loadRuntime(name).docker_compose.services as Record<string, { runtime?: unknown }> | undefined
+    const services = readRuntime(name).docker_compose.services as Record<string, { runtime?: unknown }> | undefined
     const runtime = services?.sandbox?.runtime
     return typeof runtime === 'string' ? runtime : null
   } catch { return null }
@@ -50,7 +50,7 @@ export async function runtimeMissing(name: string, env: NodeJS.ProcessEnv = proc
     if (kvm === null) return null
     // The probe could not run (Docker busy starting, a timeout): no verdict on KVM, the next request asks again
     if (kvm.startsWith(KVM_UNCHECKED)) return `${kvm}: the qemu runtime needs KVM, try again in a moment`
-    return 'KVM is not available in Docker Desktop on this machine: the qemu runtime needs it (WSL 2 and nested virtualization; see Install)'
+    return 'KVM is not available in Docker Desktop on this machine: the qemu runtime needs it (WSL 2 and nested virtualization; see Install). Without it, run Purgatorium in a Linux VM: https://csakaszamok.github.io/p9m/latest/windows-vm/'
   }
   const oci = ociRuntimeOf(name)
   if (!oci) return null

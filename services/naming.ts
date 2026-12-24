@@ -3,8 +3,9 @@
  */
 const LABEL_NS = 'p9m'
 
+/** Empty is not set, as compose passes it on */
 export function sandboxPrefix(): string {
-  return process.env.SANDBOX_PREFIX ?? 'p9m'
+  return process.env.SANDBOX_PREFIX || 'p9m'
 }
 
 export function sandboxName(raw: string): string {
@@ -13,6 +14,14 @@ export function sandboxName(raw: string): string {
 
 /** A raw name a new sandbox may have. */
 export const RAW_NAME = /^[a-z0-9][a-z0-9_-]{0,62}$/
+
+/** A repository's name as the registry takes it (at most 255 characters); no `..` and no empty part, which a URL would resolve to another's */
+export const REPO_NAME = /^(?!.*(?:\.\.|\/\/))[a-z0-9]+(?:[._/-]+[a-z0-9]+)*$/
+export const REPO_MAX = 255
+/** Repositories in one ask for a token (registry.token) */
+export const REPOS_MAX = 20
+/** A sandbox's registry password, as long as it may be typed */
+export const PASSWORD_MAX = 200
 
 /** The raw name (what URLs are built from) of a sandbox name, or null if it has no known prefix. */
 export function rawNameOf(name: string): string | null {

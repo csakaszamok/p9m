@@ -15,6 +15,10 @@ on:
         description: 'One script in tests/ to run alone, e.g. backup.sh (empty: all of them, in four jobs)'
         type: string
         default: ''
+      sysbox_from:
+        description: 'sysbox-upgrade.sh only: the sysbox it updates from, its version and the SHA-256 of its amd64 .deb'
+        type: string
+        default: '0.7.1 9d6d5484f980d0a17f86c492c1262015c2afb66280bdb97215b79fde6a0261c5'
   pull_request:
     types: [opened, synchronize, reopened, labeled]
 
@@ -27,7 +31,8 @@ concurrency:
 
 env:
   HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_TOKEN != '' }}
-  SYSBOX_VERSION: 0.7.1
+  SYSBOX_VERSION: 0.7.2
+  SYSBOX_SHA256: 50cde0e1124c2f028792ca66ab6b3949730ec38768dca1ef93d669802275ddd9
   P9M_TOKEN: abc123
 
 # Read-only GITHUB_TOKEN: these jobs only check out and test
@@ -44,10 +49,10 @@ jobs:
       fail-fast: false
       matrix:
         # Four jobs, each on its own runner with its own stack, the scripts spread by how long each took there (no job
-        # holds two of the long ones); one job when inputs.only names a script. backup.sh stays last in its job (it
-        # turns backups on and changes .env)
-        # egress.sh alone: two jobs, sysbox in one and sysbox-vm in the other
-        shard: ${{ inputs.only == 'egress.sh' && fromJSON('[1, 2]') || inputs.only && fromJSON('[1]') || fromJSON('[1, 2, 3, 4]') }}
+        # holds two of the long ones; egress.sh is in two, a part in each); one job when inputs.only names a script.
+        # backup.sh stays last in its job (it turns backups on and changes .env)
+        # egress.sh or pool.sh alone: two jobs, sysbox in one and sysbox-vm in the other
+        shard: ${{ (inputs.only == 'egress.sh' || inputs.only == 'pool.sh') && fromJSON('[1, 2]') || inputs.only && fromJSON('[1]') || fromJSON('[1, 2, 3, 4]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # A script named by hand must be one this workflow runs (and a plain file name): else no job would run anything
@@ -70,10 +75,18 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Install sysbox
+        env:
+          # sysbox-upgrade.sh starts from an older one
+          FROM: ${{ inputs.only == 'sysbox-upgrade.sh' && inputs.sysbox_from || '' }}
         run: |
+          if [ -n "$FROM" ]; then
+            [[ "$FROM" =~ ^[0-9]+\.[0-9]+\.[0-9]+\ [0-9a-f]{64}$ ]] || { echo "::error::sysbox_from is not a version and a SHA-256"; exit 1; }
+            read -r SYSBOX_VERSION SYSBOX_SHA256 <<<"$FROM"
+          fi
           # From GitHub: downloads.nestybox.com redirects there now, where the file has no "-0" in its name
           deb="sysbox-ce_${SYSBOX_VERSION}.linux_amd64.deb"
           wget -q "https://github.com/nestybox/sysbox/releases/download/v${SYSBOX_VERSION}/$deb"
+          echo "$SYSBOX_SHA256  $deb" | sha256sum -c -
           # The installer restarts dockerd and refuses to while containers run
           docker rm -f $(docker ps -aq) 2>/dev/null || true
           sudo apt-get update -q
@@ -103,12 +116,15 @@ jobs:
 
       # The egress gateway's image, from this checkout, under the name Purgatorium gives its gateways (EGRESS_IMAGE)
       - name: Build the egress gateway's image
+        if: inputs.only != 'sysbox-bench.sh'
         run: |
           image=$(sed -n "s/^export const EGRESS_IMAGE = '\(.*\)'$/\1/p" services/egress/image.ts)
           [ -n "$image" ]
           docker build -q -t "$image" images/egress
 
+      # Not for sysbox-bench.sh: it measures sysbox without Purgatorium
       - name: Start the stack (DEFAULT_RUNTIME=sysbox)
+        if: inputs.only != 'sysbox-bench.sh'
         run: |
           cat > .env <<EOF
           ADMIN_TOKEN=$P9M_TOKEN
@@ -161,7 +177,12 @@ jobs:
 
       - name: tests/new-sandbox.sh (made as the UI makes it; running in the list and its details, not restarting)
         if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'new-sandbox.sh'
-        run: bash tests/new-sandbox.sh
+        run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/new-sandbox.sh
+
+      - name: tests/templates.sh (the portainer and tcp-demo templates start, and what they show works)
+        if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'templates.sh'
+        timeout-minutes: 20
+        run: bash tests/templates.sh
 
       - name: tests/browser.sh (the New sandbox dialog and the Audit log page in a real browser)
         if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'browser.sh'
@@ -198,31 +219,39 @@ jobs:
         timeout-minutes: 20
         run: bash tests/audit.sh
 
-      - name: tests/break-in.sh (a break-in into the web service is not root on the host)
+      # It sets its own secrets and a quota in .env, stops the stack once, and puts .env back at the end
+      - name: tests/break-in.sh (a break-in into the web service is not root on the host, and nobody else)
         if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'break-in.sh'
-        timeout-minutes: 15
+        timeout-minutes: 25
         run: bash tests/break-in.sh
 
-      # This release with the previous release's docker-compose.yml: in one process, with its warning; the stack is put
+      # This release with 0.25.1's docker-compose.yml: refused, with what to do in the log; the stack is put
       # back with this checkout's compose files at the end
-      - name: tests/old-compose.sh (with the previous docker-compose.yml it runs in-process and warns)
+      - name: tests/old-compose.sh (a docker-compose.yml from before the login service is refused, sandboxes keep running)
         if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'old-compose.sh'
-        timeout-minutes: 20
+        timeout-minutes: 30
         run: bash tests/old-compose.sh
 
       # After its job's other scripts: it reads what the filter refused while they ran, then recreates the filter and
       # runs a sleep and a wake again
       - name: tests/docker-filter.sh (Traefik, Sablier and Purgatorium reach Docker only through the filter)
         if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'docker-filter.sh'
-        timeout-minutes: 15
+        timeout-minutes: 20
         run: bash tests/docker-filter.sh
 
       - name: tests/image-migration.sh (a running sandbox moves to the runtime's image)
         if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'image-migration.sh'
         run: bash tests/image-migration.sh
 
+      # It brings the stack up with 0.25.1's docker-compose.yml and released image, then with this checkout's, and puts
+      # .env back at the end
+      - name: tests/subpath-upgrade.sh (from 0.25.1 with sandboxes of every state; three with system folders of their own; Purgatorium killed inside three of them)
+        if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'subpath-upgrade.sh'
+        timeout-minutes: 60
+        run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/subpath-upgrade.sh
+
       - name: tests/sleep-prune.sh (a sandbox cleans its inner Docker when it falls asleep, and keeps its data)
-        if: (inputs.only == '' && matrix.shard == 2) || inputs.only == 'sleep-prune.sh'
+        if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'sleep-prune.sh'
         timeout-minutes: 30
         run: bash tests/sleep-prune.sh
 
@@ -238,12 +267,20 @@ jobs:
         if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'export-app.sh'
         run: bash tests/export-app.sh
 
+      # It sets REGISTRY_PUBLIC_PULL in .env, recreates Purgatorium, and puts .env back at the end
+      - name: tests/registry.sh (docker login, push, pull, delete and public images with a real Docker client)
+        if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'registry.sh'
+        timeout-minutes: 20
+        run: bash tests/registry.sh
+
       # Its sandboxes go out only through their gateways; it stops and starts Purgatorium
+      # In two of the jobs, a part of it in each; whole when it runs alone
       - name: tests/egress.sh (a new sandbox goes out only through its egress gateway)
-        if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'egress.sh'
+        if: (inputs.only == '' && (matrix.shard == 2 || matrix.shard == 3)) || inputs.only == 'egress.sh'
         # Alone (while a change is worked on): the empty template is enough; every one in the full round
         env:
           TEMPLATES: ${{ inputs.only == 'egress.sh' && 'empty' || '' }}
+          EGRESS_PART: ${{ inputs.only == '' && (matrix.shard == 2 && 'gateway' || 'templates') || '' }}
           RUNTIMES: ${{ inputs.only != 'egress.sh' && 'sysbox sysbox-vm' || matrix.shard == 1 && 'sysbox' || 'sysbox-vm' }}
         timeout-minutes: 60
         run: bash tests/egress.sh
@@ -266,10 +303,61 @@ jobs:
         timeout-minutes: 30
         run: sudo -E bash tests/vm-runtime.sh
 
+      # It sets SANDBOX_POOL and turns backups on in .env, kills the executor many times, and puts .env back at the end
+      - name: tests/pool.sh (ready sandboxes given to whoever creates one without a name; the times it takes)
+        if: (inputs.only == '' && (matrix.shard == 1 || matrix.shard == 2)) || inputs.only == 'pool.sh'
+        # In the full round fewer creates and kills on sysbox-vm: its shard has other long ones
+        env:
+          RUNTIME: ${{ matrix.shard == 1 && 'sysbox' || 'sysbox-vm' }}
+          ROUNDS: ${{ inputs.only == '' && matrix.shard == 2 && '3' || '10' }}
+          KILLS: ${{ inputs.only == '' && matrix.shard == 2 && '4' || '10' }}
+        timeout-minutes: 60
+        run: sudo -E bash tests/pool.sh
+
       - name: tests/claude-code-container.sh (Claude desktop sessions over SSH in the claude-code container)
         if: (inputs.only == '' && matrix.shard == 2) || inputs.only == 'claude-code-container.sh'
         timeout-minutes: 30
         run: bash tests/claude-code-container.sh
+
+      - name: tests/inner-reader.sh (terminals and logs of containers, a sandbox's Docker without end, p9m-inner paused and killed)
+        if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'inner-reader.sh'
+        timeout-minutes: 15
+        run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/inner-reader.sh
+
+      # It adds an OIDC provider of its own to the stack (tests/compose/oidc-provider.yml, .env), and puts .env back at the end
+      - name: tests/login.sh (every way in, signing out, the login service stopped and started again)
+        if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'login.sh'
+        timeout-minutes: 25
+        run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/login.sh
+
+      # It puts a refused setting into .env, and puts .env back at the end
+      - name: tests/web-user.sh (the web service without root over an older release's files, a closed certs/, root refused)
+        if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'web-user.sh'
+        timeout-minutes: 20
+        run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/web-user.sh
+
+      - name: tests/seccomp.sh (a backup's container can keep a sandbox's Docker layers whole, and cannot mount)
+        if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'seccomp.sh'
+        timeout-minutes: 15
+        run: bash tests/seccomp.sh
+
+      # Only by hand (inputs.only), never in the shards: a rehearsal of docs/install.md's "Update sysbox" on a runner that
+      # starts with an older sysbox (inputs.sysbox_from)
+      - name: tests/sysbox-upgrade.sh (the documented update of sysbox, with sandboxes and other containers on the host)
+        if: inputs.only == 'sysbox-upgrade.sh'
+        timeout-minutes: 40
+        run: bash tests/sysbox-upgrade.sh
+
+      # Only by hand (inputs.only), never in the shards: a measurement, without Purgatorium
+      - name: tests/sysbox-bench.sh (scripts/sysbox-bench.sh measures, and removes what it made and nothing else)
+        if: inputs.only == 'sysbox-bench.sh'
+        timeout-minutes: 30
+        run: bash tests/sysbox-bench.sh
+      # It restarts Docker, and changes .env and puts it back. Before backup.sh, which stays last
+      - name: tests/executor-host.sh (a broken executor cannot reach the host through a sandbox's files)
+        if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'executor-host.sh'
+        run: bash tests/executor-host.sh
+
 
       # Last: it turns backups on for the stack (a local S3 server), and puts .env back at the end
       - name: tests/backup.sh (backed up, restored in place and as new, Purgatorium killed meanwhile, a lost server restored)
@@ -291,7 +379,7 @@ jobs:
       - name: Logs
         if: failure()
         run: |
-          docker compose logs --no-color --tail=200
+          docker compose logs --no-color --tail=200 || true
           for c in $(docker ps -a --filter label=p9m.managed=true --format '{{.Names}}'); do
             echo "=== $c"; docker logs --tail=100 "$c" 2>&1
           done

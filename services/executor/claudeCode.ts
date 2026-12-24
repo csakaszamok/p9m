@@ -3,13 +3,13 @@ import path from 'path'
 import yaml from 'js-yaml'
 import { CLAUDE_CODE_DIR } from '../claudeCode'
 import { CLAUDE_CODE_SUBDOMAIN } from '../claudeCodeName'
-import { composeUpInner, type SandboxExec } from '../compose'
+import { composeUpInner, innerDockerCmd, runInner, type SandboxExec } from '../compose'
 import { appsDomain } from '../domains'
 import { rawNameOf } from '../naming'
-import { readSandboxFile, writeSandboxFile, writeSandboxFileAtomic } from '../sandboxFs'
+import { readSandboxFile, readSandboxFileIfAny, writeSandboxFile, writeSandboxFileAtomic } from '../sandboxFs'
 import { sandboxParent } from '../sandboxPaths'
 import { generateSshKeyPair } from '../sshKeygen'
-import { parsePublicKey } from '../sshKeys'
+import { parsePublicKey } from '../sshKeyFormat'
 import { p9mVersion } from '../version'
 
 /**
@@ -18,6 +18,7 @@ import { p9mVersion } from '../version'
  */
 
 const PROJECT = 'p9m-claude'
+const CONTAINER = 'p9m-claude-code'
 const COMPOSE_IN_SANDBOX = '/inner/claude-code/compose.yml'
 
 const folder = (name: string, usersDir: string) => path.join(usersDir, name, 'inner', 'claude-code')
@@ -34,7 +35,7 @@ function composeText(): string {
     services: {
       'p9m-claude-code': {
         image: image(),
-        container_name: 'p9m-claude-code',
+        container_name: CONTAINER,
         // sshd is PID 1 and does not reap children
         init: true,
         restart: 'unless-stopped',
@@ -70,7 +71,7 @@ When that happens:
 - Look at \`http://egress.p9m\` (it works only inside a sandbox): what was refused lately, and how to ask. Outside a sandbox, use the MCP tool \`get_sandbox_egress\` (\`GET /sandboxes/:name/egress\`).
 - Ask once for what you need, with host, port and a reason: \`POST http://egress.p9m/requests\` with \`{"host": "registry.npmjs.org", "port": 443, "reason": "npm install"}\`, or the MCP tool \`request_sandbox_egress\` (\`POST /sandboxes/:name/egress/requests\`).
 - Tell the user what you asked for and why. The request waits for them in Purgatorium → the sandbox → **Outgoing**. Go on with other work.
-- Do not retry a refused connection in a loop: it fails until the user allows it. Asking is limited too: 20 requests can wait at a time.
+- Do not retry a refused connection in a loop: it fails until the user allows it. Asking is limited too: 20 requests can wait at a time. What \`get_sandbox_egress\` lists under \`refused\` was refused by hand: ask for it again only with a new reason.
 - Some addresses only an admin can allow (private ones, the host's own) and some nobody can (the admin's never list). \`get_sandbox_egress\` shows it as \`needs: "admin"\` on a waiting line; otherwise the user will tell you. Then do not ask again: tell the user an admin must allow it.
 - Never look for a way round: no other DNS server, tunnel or proxy, do not connect to an IP address to get round a refused name. Do not ask the user to turn the firewall off.
 - Ping passes only to the names and addresses an admin allowed ping to, UDP other than DNS never: do not rely on either; ask for a TCP address instead.
@@ -127,11 +128,12 @@ function readKeys(root: string): Record<string, string> {
  * The keys of its container, whole or not at all. add: a menu item's key (one per token) into the record; added: false
  * if that token had that key already. move: the key of a token that another one replaced goes over to it. Then
  * authorized_keys again: the keys of liveTokens, the tokens that reach the sandbox now, each once; those of any other
- * token go from the record too. count: how many it has.
+ * token go from the record too. count: how many it has; removed, when it only takes away: how many it had before and
+ * has no more, by the file its sshd reads.
  */
 export function updateClaudeCodeKeys(
   name: string, { add, move, liveTokens }: { add?: { tokenId: string; key: string }; move?: { from: string; to: string }; liveTokens: string[] }, usersDir = sandboxParent(name),
-): { added?: boolean; count: number } | { error: string } {
+): { added?: boolean; count: number; removed?: number } | { error: string } {
   const parsed = add && parsePublicKey(add.key)
   if (parsed && 'error' in parsed) return parsed
   const root = base(name, usersDir)
@@ -159,12 +161,60 @@ export function updateClaudeCodeKeys(
     if (!lines.has(id)) lines.set(id, `${k.line}${k.comment ? ` ${k.comment}` : ''}`)
   }
   if (changed) writeSandboxFileAtomic(root, KEYS_RECORD, JSON.stringify(Object.fromEntries(record), null, 2), 0o600)
-  writeSandboxFileAtomic(root, `${REL}/authorized_keys`, [...lines.values()].map(l => `${l}\n`).join(''), 0o644)
-  return { ...(add ? { added } : {}), count: lines.size }
+  const file = `${REL}/authorized_keys`, now = new Set(lines.values())
+  const removed = (readSandboxFileIfAny(root, file) ?? '').split('\n').filter(l => l && !now.has(l)).length
+  writeSandboxFileAtomic(root, file, [...now].map(l => `${l}\n`).join(''), 0o644)
+  return { ...(add ? { added } : {}), count: lines.size, ...(add || move ? {} : { removed }) }
 }
 
-/** The files, then the container up on the sandbox's Docker (brings it back after `docker rm -f`). */
-export async function ensureClaudeCode(name: string, opts: { exec: SandboxExec }): Promise<void> {
+/** How long a container goes on with the image it has before the pull of the new one is tried again */
+const PULL_AGAIN_MS = 60 * 60_000
+/** The image each sandbox's Docker could not pull, when that was last tried and what was said. In memory: a restart tries again. */
+const notPulled = new Map<string, { image: string; at: number; note: string }>()
+
+const RUNNING = innerDockerCmd(['ps', '-q', '--filter', `label=com.docker.compose.project=${PROJECT}`, '--filter', `name=^/?${CONTAINER}$`, '--filter', 'status=running'])
+const runs = (r: { code: number; stdout: string }) => r.code === 0 && !!r.stdout.trim()
+
+/** An error's last line, for a log line and a note: the sandbox's words, so no control characters and not too long. */
+function lastLine(err: unknown): string {
+  const text = (err instanceof Error ? err.message : String(err)).replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '')
+  const line = text.split(/[\r\n]+/).map(l => l.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, '').trim()).filter(Boolean).at(-1) ?? ''
+  return line.slice(0, 300).replace(/[.\s]+$/, '')
+}
+
+/** What was not pulled and why (the sandbox's own words, so quoted), and what to allow if it was the firewall: ghcr.io's
+ * layers come from another host of GitHub's. */
+function pullNote(ref: string, why = ''): string {
+  const registry = ref.split('/')[0]
+  const hosts = registry === 'ghcr.io' ? 'ghcr.io and pkg-containers.githubusercontent.com'
+    : ref.includes('/') && /[.:]/.test(registry) ? registry : "the image's registry"
+  return `The image ${ref} could not be pulled in the sandbox.${why && ` Docker said: "${why.replaceAll('"', "'")}".`} Often that is its outgoing firewall: then allow ${hosts} under Outgoing on the sandbox's page in Purgatorium.`
+}
+
+/**
+ * The files, then the container up on the sandbox's Docker (brings it back after `docker rm -f`). After an upgrade its
+ * image is a new one, which the sandbox may not be able to pull (its firewall): a container that runs then goes on as it
+ * is, and note says why and what to allow. Compose pulls before it touches a container, so it is still there after a failed pull.
+ */
+export async function ensureClaudeCode(name: string, opts: { exec: SandboxExec; now?: () => number }): Promise<{ note?: string }> {
   prepareClaudeCode(name)
-  await composeUpInner(name, PROJECT, opts, COMPOSE_IN_SANDBOX)
+  const now = opts.now ?? Date.now
+  const ref = image()
+  const last = notPulled.get(name)
+  const known = last?.image === ref
+  // Every new connection asks: not each of them waits for a pull that fails
+  if (known && now() - last.at < PULL_AGAIN_MS && runs(await runInner(name, RUNNING, opts))) return { note: last.note }
+  try { await composeUpInner(name, PROJECT, opts, COMPOSE_IN_SANDBOX) } catch (err) {
+    // By what the sandbox's Docker has, not by the error's words: a pull fails in many ways. Asked once, without waiting
+    const ask = (cmd: string[]) => opts.exec(name, cmd).catch(() => ({ code: -1, stdout: '', stderr: '' }))
+    const there = await ask(innerDockerCmd(['image', 'inspect', '--format', '{{.Id}}', ref]))
+    if (there.code === 0 || !/no such image/i.test(there.stderr)) throw err
+    if (!runs(await ask(RUNNING))) throw new Error(`${err instanceof Error ? err.message : err}\n${pullNote(ref)}`)
+    const note = pullNote(ref, lastLine(err))
+    if (!known) console.warn(`[claude-code] ${name}: its container goes on with the image it has. ${note}`)
+    notPulled.set(name, { image: ref, at: now(), note })
+    return { note }
+  }
+  notPulled.delete(name)
+  return {}
 }

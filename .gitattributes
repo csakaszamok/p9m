@@ -1,4 +1,9 @@
 *.sh text eol=lf
 .env.example text eol=lf
+scripts/windows-vm/cloud-init.yaml text eol=lf
 images/claude-code-ssh/p9m-keys text eol=lf
 images/egress/forward.pl text eol=lf
+images/codex/* text eol=lf
+# Another project's files, byte for byte (tests/ui/swagger.test.ts knows their checksums)
+ui/swagger-ui.css -text
+ui/swagger-ui-bundle.js -text

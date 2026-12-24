@@ -4,7 +4,8 @@ import { EGRESS_IMAGE } from './image'
 import { COMPOSE_LOGGING } from '../logRotation'
 import type { SubnetBlock } from '../subnetPool'
 
-import { GATEWAY_SERVICE } from './envoyFile'
+import { ENVOY_FILE, GATEWAY_SERVICE } from './envoyFile'
+import { fileMount, withoutFilesVolume } from '../composeFiles'
 export { GATEWAY_SERVICE }
 const EGRESS_NET = 'egress-net'
 
@@ -45,10 +46,10 @@ export function sandboxAddressesIn(text: string): { gateway: string; socat: stri
 export type ComposeDoc = Record<string, unknown>
 
 /**
- * Where the gateway goes. sandboxDir: the sandbox's directory as the host sees it (the host's Docker resolves the bind
- * of its envoy.yaml).
+ * Where the gateway goes. own: the sandbox's folder below opt/sandboxes, <owner>/<name>, for its envoy.yaml; the caller
+ * puts the volume it is mounted from into the file (withFilesVolume), as the runtimes have it.
  */
-export interface GatewayPlace { network: 'macvlan' | 'bridge'; block: SubnetBlock; egressIp: string; via: string; sandboxDir: string }
+export interface GatewayPlace { network: 'macvlan' | 'bridge'; block: SubnetBlock; egressIp: string; via: string; own: string }
 
 /** The gateway's MAC on the sandbox's network, the same at every start: the sandbox's ARP entry for .1 stays right. */
 export const GATEWAY_MAC = '02:70:39:6d:00:03'
@@ -147,8 +148,7 @@ export function withGateway(doc: ComposeDoc, name: string, place: GatewayPlace):
     security_opt: ['no-new-privileges:true'],
     sysctls: { [FORWARD]: '0', 'net.ipv6.conf.all.disable_ipv6': '1' },
     environment: { SB_IP: block.gateway_ip, VIP: block.vip, OUT_IP: egressIp, OUT_VIA: via },
-    // A $ in the path is compose's: written as $$
-    volumes: [`${place.sandboxDir.replace(/\$/g, '$$$$')}/envoy.yaml:${ENVOY_TARGET}:ro`],
+    volumes: [fileMount(place.own, ENVOY_FILE, ENVOY_TARGET, 'ro')],
     networks: { [SANDBOX_NET]: { ipv4_address: block.gateway_ip, mac_address: GATEWAY_MAC }, [EGRESS_NET]: { ipv4_address: egressIp } },
     restart: 'unless-stopped',
     labels: { 'sablier.enable': 'true', 'sablier.group': name },
@@ -164,11 +164,13 @@ export function withGateway(doc: ComposeDoc, name: string, place: GatewayPlace):
   networks[EGRESS_NET] = { external: true }
 }
 
-/** Takes the gateway out again, in place: the exact inverse of withGateway, but the sandbox keeps its /28. */
+/** Takes the gateway out again, in place: the exact inverse of withGateway, but the sandbox keeps its /28. The files'
+ * volume goes too when only the gateway mounted it (a sandbox made before 0.26). */
 export function withoutGateway(doc: ComposeDoc, name: string): void {
   if (!hasGateway(doc)) return
   const services = servicesOf(doc)
   delete (doc.services as Obj)[GATEWAY_SERVICE]
+  withoutFilesVolume(doc)
   for (const key of ['sandbox', 'dns']) {
     const s = services[key]
     if (!s) continue

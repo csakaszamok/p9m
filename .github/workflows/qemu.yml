@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'One script in tests/ to run alone, e.g. backup.sh (empty: all of them, in four jobs)'
+        description: 'One script in tests/ to run alone, e.g. backup.sh (empty: all of them, in six jobs)'
         type: string
         default: ''
   pull_request:
@@ -42,10 +42,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Four jobs, each on its own runner with its own stack, the scripts spread by how long each took there (no job
-        # holds two of the long ones); one job when inputs.only names a script. backup.sh stays last in its job (it
-        # turns backups on and changes .env)
-        shard: ${{ inputs.only && fromJSON('[1]') || fromJSON('[1, 2, 3, 4]') }}
+        # Six jobs, each on its own runner with its own stack, the scripts spread by how long each took there (no job
+        # holds two of the long ones); one job when inputs.only names a script. A delete took about 3 minutes here (the
+        # archive of the VM's disk, its empty parts included until 0.26.0), so the number of sandboxes a script makes counts most. backup.sh stays last in its
+        # job (it turns backups on and changes .env). GitHub runs at most 20 jobs at once for this account, and the full
+        # round has 18 with Sysbox's and Kata's
+        shard: ${{ inputs.only && fromJSON('[1]') || fromJSON('[1, 2, 3, 4, 5, 6]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # A script named by hand must be one this workflow runs (and a plain file name): else no job would run anything
@@ -135,14 +137,14 @@ jobs:
 
       - name: tests/new-sandbox.sh (made as the UI makes it; running in the list and its details, not restarting)
         if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'new-sandbox.sh'
-        run: bash tests/new-sandbox.sh
+        run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/new-sandbox.sh
 
       - name: tests/browser.sh (the New sandbox dialog in a real browser)
         if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'browser.sh'
         run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/browser.sh
 
       - name: tests/sablier-wake.sh
-        if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'sablier-wake.sh'
+        if: (inputs.only == '' && matrix.shard == 5) || inputs.only == 'sablier-wake.sh'
         run: bash tests/sablier-wake.sh
 
       - name: tests/lock.sh (a locked sandbox stays asleep whatever asks)
@@ -164,7 +166,7 @@ jobs:
         run: bash tests/clone-sandbox.sh
 
       - name: tests/export-app.sh (a sandbox's app restored on a plain Docker)
-        if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'export-app.sh'
+        if: (inputs.only == '' && matrix.shard == 5) || inputs.only == 'export-app.sh'
         run: bash tests/export-app.sh
 
       - name: tests/deep-sleep.sh (idle, asleep, deep sleep, woken by one request)
@@ -177,11 +179,13 @@ jobs:
         run: bash tests/sleep-prune.sh
 
       # Its sandboxes go out only through their gateways; it stops and starts Purgatorium
+      # In two of the jobs, a part of it in each; whole when it runs alone
       - name: tests/egress.sh (a new sandbox goes out only through its egress gateway)
-        if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'egress.sh'
+        if: (inputs.only == '' && (matrix.shard == 5 || matrix.shard == 6)) || inputs.only == 'egress.sh'
         # Alone (while a change is worked on): the empty template is enough; every one in the full round
         env:
           TEMPLATES: ${{ inputs.only == 'egress.sh' && 'empty' || '' }}
+          EGRESS_PART: ${{ inputs.only == '' && (matrix.shard == 5 && 'gateway' || 'templates') || '' }}
         timeout-minutes: 60
         run: bash tests/egress.sh
 
@@ -194,11 +198,26 @@ jobs:
         timeout-minutes: 15
         run: bash tests/break-in.sh
 
+      # It sets SANDBOX_POOL in .env, kills the executor many times, and puts .env back at the end
+      - name: tests/pool.sh (ready sandboxes given to whoever creates one without a name; the times it takes)
+        if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'pool.sh'
+        # Fewer creates and kills in the full round
+        env:
+          ROUNDS: ${{ inputs.only == '' && '3' || '10' }}
+          KILLS: ${{ inputs.only == '' && '4' || '10' }}
+        timeout-minutes: 60
+        run: sudo -E bash tests/pool.sh
+
       # Last in its job: it sets P9M_CLAUDE_CODE_IMAGE in .env (the image it builds), and puts .env back at the end
       - name: tests/claude-code-container.sh (Claude desktop sessions over SSH in the claude-code container)
         if: (inputs.only == '' && matrix.shard == 2) || inputs.only == 'claude-code-container.sh'
         timeout-minutes: 30
         run: bash tests/claude-code-container.sh
+      # It restarts Docker, and changes .env and puts it back. Before backup.sh, which stays last
+      - name: tests/executor-host.sh (a broken executor cannot reach the host through a sandbox's files)
+        if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'executor-host.sh'
+        run: bash tests/executor-host.sh
+
 
       # Last: it turns backups on for the stack (a local S3 server), and puts .env back at the end
       - name: tests/backup.sh (refused for a qemu sandbox)

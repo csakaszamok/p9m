@@ -1,0 +1,103 @@
+import type { Principal } from '../principal'
+import type { Role } from '../session'
+import type { SshKeyInfo } from '../sshKeys'
+import type { TokenExpiry, TokenInfo } from '../tokens'
+import type { SealRefusal } from './seal'
+
+/**
+ * What the web may ask of the login service: name → what is given and what comes back. A refusal is an answer, never an
+ * exception; only a bad proof throws (ProofRefused), a call that makes no sense (CallRefused), and what is broken: an
+ * unreadable file, no answer from the provider. A cookie here is its value, never a Set-Cookie header: the web makes
+ * those (services/cookies.ts).
+ */
+
+export type Site = 'admin' | 'user' | 'hub'
+
+export interface LoginOps {
+  info: { in: {}; out: { oidc: boolean; provider: string; adminLogin: boolean; idleTimeout: number | null } }
+  /** authorization: the header as it came; with a Bearer in it the session is not looked at. exp in seconds */
+  prove: {
+    in: { authorization?: string; session?: string; renew?: boolean }
+    out: { signedIn: false } | { signedIn: true; proof: string; principal: Principal; session?: { value?: string; exp: number; idleLeft: number | null } }
+  }
+  /** For the Hub's pages; never a proof. iat in ms */
+  'hub.session': { in: { cookie: string }; out: { sub: string; name: string | null; iat: number } | null }
+  adminSignIn: {
+    in: { user: string; password: string; address: string; site: 'admin' | 'hub' }
+    out: { ok: true; cookie: string } | { ok: false; why: 'off' | 'throttled' | 'bad password' | 'unknown user'; waitMs?: number }
+  }
+  'oidc.begin': { in: { site: Site }; out: { url: string; flow: string } }
+  /** query: the callback's, as the provider made it */
+  'oidc.finish': {
+    in: { site: Site; query: string; flow?: string }
+    out: { ok: true; cookie: string; email: string; name: string | null; role: Role } | { ok: false; message: string }
+  }
+  /** sub: who was signed in; null when nobody was (any more) */
+  signOut: { in: { session?: string; hub?: string }; out: { sub: string | null } }
+  signOutAll: { in: { proof: string }; out: { at: number } | null }
+  'tokens.list': { in: { proof: string }; out: TokenInfo[] }
+  /** owner: another's token, for one sandbox; only with an admin's proof (the export the admin makes of a user's sandbox) */
+  'tokens.create': { in: { proof: string; name: string; expiresIn: TokenExpiry; sandbox: string | null; owner?: string }; out: { token: string; info: TokenInfo } }
+  /** The sandboxes a creator token reached; null when there is no such token for them */
+  'tokens.revoke': { in: { proof: string; id: string }; out: { sandboxes: string[] } | null }
+  'tokens.reach': { in: { sandbox: string }; out: string[] }
+  'tokens.forget': { in: { sandbox: string }; out: null }
+  /** false: no such creator token of theirs (any more), no sandbox name, or its list is full (CREATOR_MAX) */
+  'tokens.addSandbox': { in: { proof: string; tokenId: string; sandbox: string }; out: boolean }
+  'sshKeys.list': { in: { proof: string }; out: SshKeyInfo[] }
+  'sshKeys.add': { in: { proof: string; key: string; name?: string }; out: { info: SshKeyInfo } | { error: string; status: 400 | 409 } }
+  'sshKeys.remove': { in: { proof: string; id: string }; out: boolean }
+  'sshKeys.signed': { in: { owner: string }; out: string }
+  /** Only with a browser session's proof: someone agrees, a token never does. For the keys also a token's, of a sandbox it reaches. owner: another's; only an admin's proof */
+  'grant.make': {
+    in: { proof: string; for: GrantFor; owner?: string }
+    out: { code: string } | null
+  }
+  'grant.use': {
+    in: { code: string; replaces?: string; tokenName?: string }
+    out: { ok: true; token: string; info: TokenInfo; replaced: { id: string; sandboxes: string[] } | null; proof: string; principal: Principal } | { ok: false }
+  }
+  /** Of a grant for the keys: a proof for that one sandbox, and no token */
+  'grant.keys': { in: { code: string }; out: { ok: true; proof: string; principal: Principal } | { ok: false } }
+}
+
+/**
+ * What someone agreed to: a token for a sandbox, a creator token (with a sandbox: it reaches that one from the start),
+ * or that whoever has the code reads that sandbox's Docker keys once (a project link)
+ */
+export type GrantFor = { kind: 'sandbox'; sandbox: string } | { kind: 'creator'; sandbox: string | null } | { kind: 'keys'; sandbox: string }
+
+export interface LoginApi {
+  call<K extends keyof LoginOps>(op: K, args: LoginOps[K]['in']): Promise<LoginOps[K]['out']>
+}
+
+/** The calls that carry a proof (the compiler keeps the list whole) */
+type ProofOp = { [K in keyof LoginOps]: LoginOps[K]['in'] extends { proof: string } ? K : never }[keyof LoginOps]
+const WITH_PROOF: Record<ProofOp, true> = {
+  signOutAll: true, 'tokens.list': true, 'tokens.create': true, 'tokens.revoke': true, 'tokens.addSandbox': true,
+  'sshKeys.list': true, 'sshKeys.add': true, 'sshKeys.remove': true, 'grant.make': true,
+}
+
+/** A call's body at most, in bytes; and a proof's length: as long as the executor takes one (its header limit) */
+export const MAX_BODY = 64 * 1024
+export const MAX_PROOF = 256 * 1024
+/** With a proof, room for that too: a creator token's names all its sandboxes */
+export const bodyLimit = (op: string): number => MAX_BODY + (Object.hasOwn(WITH_PROOF, op) ? MAX_PROOF : 0)
+
+/** The proof does not hold any more, or is not enough for the call. A 401 on the wire; never says what was given */
+export class ProofRefused extends Error {
+  readonly status = 401
+  constructor(readonly why: SealRefusal | 'limited token' | 'signed out' | 'revoked token' | 'not an admin') {
+    super(`the proof is refused: ${why}`)
+    this.name = 'ProofRefused'
+  }
+}
+
+/** What is asked for cannot be: names the field, never its value. A 400 on the wire */
+export class CallRefused extends Error {
+  readonly status = 400
+  constructor(rule: string) {
+    super(rule)
+    this.name = 'CallRefused'
+  }
+}

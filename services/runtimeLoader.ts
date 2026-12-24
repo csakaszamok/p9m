@@ -59,9 +59,28 @@ export interface SandboxRuntime {
   daemon_json?: Record<string, unknown>
 }
 
-const defaultDir = () => process.env.RUNTIMES_DIR ?? '/app/runtimes'
+export const runtimesDir = () => process.env.RUNTIMES_DIR ?? '/app/runtimes'
+const defaultDir = runtimesDir
 
+class OldRuntimeError extends Error {}
+/** What a runtime file filled in with a path of the host before 0.26: the filter would refuse every sandbox made from it */
+const OLD_VARIABLE = /\$\{(?:sandbox_dir|host_users_dir)\}/
+
+/** A runtime to make new sandboxes from; throws for one that is not there, not valid, or written for a release before 0.26. */
 export function loadRuntime(name: string, dir = defaultDir()): SandboxRuntime {
+  const runtime = readRuntime(name, dir)
+  const old = OLD_VARIABLE.exec(JSON.stringify(runtime.docker_compose))
+  if (old) throw new OldRuntimeError(`The runtime ${name} is written for a Purgatorium before 0.26 (${old[0]} in runtimes/${name}.yaml): no new sandbox can be made with it until the administrator changes the file, see "A runtime of your own" in docs/upgrading.md`)
+  return runtime
+}
+
+/** Such a runtime file, or undefined for one that is right or not there: to tell who asks for it why it is not listed */
+export function oldRuntime(name: string, dir = defaultDir()): string | undefined {
+  try { loadRuntime(name, dir) } catch (err) { if (err instanceof OldRuntimeError) return err.message }
+  return undefined
+}
+/** A runtime file as it is, also one written for an earlier release: what is asked for the sandboxes that exist. */
+export function readRuntime(name: string, dir = defaultDir()): SandboxRuntime {
   const file = path.join(dir, `${name}.yaml`)
   if (!CATALOG_NAME.test(name) || !fs.existsSync(file)) throw new Error(`Runtime not found: ${name}`)
   const r = (yaml.load(fs.readFileSync(file, 'utf8')) ?? {}) as Partial<Omit<SandboxRuntime, 'capabilities' | 'egress'>> & { capabilities?: unknown; egress?: unknown }
@@ -76,18 +95,26 @@ export function loadRuntime(name: string, dir = defaultDir()): SandboxRuntime {
   }
 }
 
-/** Loads each entry; one that does not parse is logged and left out, so it cannot hide the rest. */
-export function loadAll<T>(kind: string, names: string[], load: (name: string) => T): T[] {
+const told = new Map<string, string>()
+
+/** Loads each entry; one that does not parse is logged and left out, so it cannot hide the rest. reader: another one
+ * than the usual, that takes what the usual one refuses: what it reads says nothing about that one's refusal. */
+export function loadAll<T>(kind: string, names: string[], load: (name: string) => T, reader = ''): T[] {
   return names.flatMap(name => {
-    try { return [load(name)] } catch (err) {
-      console.error(`[catalog] ${kind} ${name} skipped: ${err instanceof Error ? err.message : err}`)
+    const key = `${kind} ${name}${reader && ` (${reader})`}`
+    try { const one = load(name); told.delete(key); return [one] } catch (err) {
+      const why = err instanceof Error ? err.message : String(err)
+      // Once: the lists are read at every request
+      if (told.get(key) !== why) console.error(`[catalog] ${kind} ${name} skipped: ${why}`)
+      told.set(key, why)
       return []
     }
   })
 }
 
-export function listRuntimes(dir = defaultDir()): SandboxRuntime[] {
+/** Those new sandboxes can be made with. load: readRuntime, also those written for an earlier release */
+export function listRuntimes(dir = defaultDir(), load: typeof loadRuntime = loadRuntime): SandboxRuntime[] {
   if (!fs.existsSync(dir)) return []
   const names = fs.readdirSync(dir).filter(f => f.endsWith('.yaml')).map(f => path.basename(f, '.yaml')).filter(n => CATALOG_NAME.test(n))
-  return loadAll('runtime', names, n => loadRuntime(n, dir)).sort((a, b) => a.name.localeCompare(b.name))
+  return loadAll('runtime', names, n => load(n, dir), load === loadRuntime ? '' : 'as it is').sort((a, b) => a.name.localeCompare(b.name))
 }

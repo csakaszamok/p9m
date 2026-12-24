@@ -1,16 +1,18 @@
 import { dockerode } from './dockerClient'
 import { selfContainerId } from './selfContainer'
+import { helperCommand } from './helperCommands'
 
 let free: { bytes: number; at: number } | null = null
 
-/** Free space where Docker keeps its volumes (the sandboxes' data): `df` of a throwaway volume, every 10 minutes. */
-export async function dockerDiskFree(): Promise<number | null> {
-  if (free && Date.now() - free.at < 10 * 60_000) return free.bytes
+/** Free space where Docker keeps its volumes (the sandboxes' data): `df` of a throwaway volume, every 10 minutes, or now. */
+export async function dockerDiskFree(now = false): Promise<number | null> {
+  if (!now && free && Date.now() - free.at < 10 * 60_000) return free.bytes
   try {
     const docker = dockerode()
     const self = await docker.getContainer(selfContainerId()).inspect()
+    const { entrypoint, cmd } = helperCommand('disk-free')
     const c = await docker.createContainer({
-      Image: self.Image, Entrypoint: ['sh', '-c', 'df -Pk /d | tail -1'], Cmd: [], NetworkDisabled: true,
+      Image: self.Image, Entrypoint: entrypoint!, Cmd: cmd, NetworkDisabled: true,
       Volumes: { '/d': {} }, Labels: { 'p9m.helper': 'disk-free' },
     })
     try {

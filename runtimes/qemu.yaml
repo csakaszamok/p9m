@@ -13,7 +13,7 @@ egress: { network: bridge }
 docker_compose:
   services:
     sandbox:
-      image: ghcr.io/csakaszamok/foxglove:0.15.0-qemu
+      image: ghcr.io/csakaszamok/foxglove:0.16.0-qemu
       container_name: ${name}
       # Not privileged, and no capabilities, security options or device rules added: the VM, not the container, is
       # what the guest's root runs in. KVM is the only device it gets
@@ -33,12 +33,12 @@ docker_compose:
       volumes:
         # Read-only, and of /certs only its dockerd's own certificate: what Purgatorium reads and writes (its client
         # keys, the inner compose file) cannot be swapped for a symlink to one of Purgatorium's files
-        - "${sandbox_dir}/certs/server:/vm/rootfs/certs/server:ro"
-        - "${sandbox_dir}/instance-name:/vm/rootfs/etc/instance/name:ro"
-        - "${sandbox_dir}/authorized_keys:/vm/rootfs/etc/instance/authorized_keys:ro"
-        - "${sandbox_dir}/ssh-host-keys:/vm/rootfs/etc/ssh/host-keys"
-        - "${sandbox_dir}/inner:/vm/rootfs/inner:ro"
-        - "${sandbox_dir}/daemon.json:/vm/rootfs/etc/docker/daemon.json:ro"
+        - { type: volume, source: p9m_files, target: /vm/rootfs/certs/server, read_only: true, volume: { subpath: "${sandbox_path}/certs/server", nocopy: true } }
+        - { type: volume, source: p9m_files, target: /vm/rootfs/etc/instance/name, read_only: true, volume: { subpath: "${sandbox_path}/instance-name", nocopy: true } }
+        - { type: volume, source: p9m_files, target: /vm/rootfs/etc/instance/authorized_keys, read_only: true, volume: { subpath: "${sandbox_path}/authorized_keys", nocopy: true } }
+        - { type: volume, source: p9m_files, target: /vm/rootfs/etc/ssh/host-keys, volume: { subpath: "${sandbox_path}/ssh-host-keys", nocopy: true } }
+        - { type: volume, source: p9m_files, target: /vm/rootfs/inner, read_only: true, volume: { subpath: "${sandbox_path}/inner", nocopy: true } }
+        - { type: volume, source: p9m_files, target: /vm/rootfs/etc/docker/daemon.json, read_only: true, volume: { subpath: "${sandbox_path}/daemon.json", nocopy: true } }
         - docker_data:/vm/rootfs/var/lib/docker
         # The sandbox's own files survive a deep sleep or a recreated container
         - sandbox_opt:/vm/rootfs/opt
@@ -80,7 +80,7 @@ docker_compose:
         - -c
         - /etc/frp/frps.toml
       volumes:
-        - "${sandbox_dir}/frps.toml:/etc/frp/frps.toml:ro"
+        - { type: volume, source: p9m_files, target: /etc/frp/frps.toml, read_only: true, volume: { subpath: "${sandbox_path}/frps.toml", nocopy: true } }
       networks:
         default:
         # Under the sandbox's name: Purgatorium's <name>:22, :2376 and :<port> (the TLS certificates name it) land on
@@ -146,6 +146,8 @@ docker_compose:
         traefik.docker.network: traefik-net
 
   volumes:
+    # The volume of opt/sandboxes, which docker-filter makes: a sandbox mounts its own files of it, each by its name
+    p9m_files: { external: true, name: "${files_volume}" }
     docker_data:
     sandbox_opt:
     sandbox_root:

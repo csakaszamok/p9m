@@ -9,6 +9,7 @@ vi.mock('../../../services/wake', () => ({
   sablierStopDone: vi.fn((n: string) => { calls.push(`done ${n}`) }),
   primeSablierSession: vi.fn(async (n: string) => { calls.push(`session ${n}`); return true }),
   quietForHold: vi.fn(async () => {}), holdQuietEnded: vi.fn(), quietHolds: vi.fn(() => []),
+  findSandboxDirByHost: vi.fn(() => null),
 }))
 vi.mock('../../../services/lockWatch', () => ({ lockWatch: { look: vi.fn(async (n: string) => { calls.push(`look ${n}`) }) } }))
 vi.mock('../../../services/wakeTimes', () => ({ recordWake: vi.fn((n: string, k: string, ms: number) => { calls.push(`time ${n} ${k} ${ms}`) }) }))

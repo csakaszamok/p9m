@@ -24,13 +24,16 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 | `login.admin` | Someone signs in with `ADMIN_USER` / `ADMIN_PASSWORD`, as `admin` like everything the admin does then, or is refused (`detail.why`: `bad password`, `unknown user`, `throttled`, `off`). What was typed is never kept: a refused sign-in with `ADMIN_USER` is `admin` without a `role`, with any other name `anonymous` |
 | `login.oidc` | Someone signs in with OIDC (the portal or the Hub), or a sign-in fails (`detail.why`) |
 | `logout` | Someone signs out of the web UI or the Hub |
+| `session.end_all` | The admin signs everyone out (`POST /users/sign-out-all`) |
 | `token.create` | A personal access token is made (its `name`, `expires`, `scope`), never the token itself. Tokens are also made by `sandbox.export`, `sandbox.project_dir.download` and `device.token.redeem`, each naming the new token's id (`token_id`, or the `target`) |
-| `token.revoke` | A token is revoked, by its id or by itself (`DELETE /tokens/self`); the `target` names whose it was |
+| `token.revoke` | A token is revoked, by its id or by itself (`DELETE /tokens/self`); the `target` names whose it was (`not_updated`: the sandboxes whose claude-code container its SSH key could not be taken out of yet) |
 | `token.list` | Someone lists their tokens (or the admin, everyone's) |
 | `ssh_key.add` | An SSH public key is added (`name`, `type`, `fingerprint`) |
-| `ssh_key.remove` | An SSH key is removed |
+| `ssh_key.remove` | An SSH key is removed (`not_updated`: the sandboxes it could not be taken out of yet) |
 | `user.list` | The admin lists the accounts |
 | `user.remove` | The admin forgets an account's stats row (`DELETE /users/:account`) |
+| `name.list` | The admin lists the names of deleted sandboxes, with their owners |
+| `name.free` | The admin frees a deleted sandbox's name (`DELETE /names/:name`; `target`: the sandbox that was): its images are deleted, and anybody may use it |
 | `device.code.create` | A device approval starts (`/p9m:init`, the Claude desktop app's installer); nobody is identified yet |
 | `device.approve` | A signed-in user approves or denies a device code (`decision`; `new` when the approval created the sandbox) |
 | `device.token.redeem` | The code from the approval page is handed in, and the token or the `.p9m` folder goes out (`token_id` of a token it made for a sandbox) |
@@ -48,7 +51,8 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 | `sandbox.lock.enforced` | A locked, sleeping sandbox was started by something other than Purgatorium, and was taken down again (recorded as `system`) |
 | `egress.allow` | Outgoing addresses are allowed for a sandbox, in the web UI (`entries`: how many, then the list, cut at 512 characters; `for`: `1h` for an hour). An admin's egress events, and their `sandbox.lock` and `sandbox.unlock`, show the sandbox's owner only that an admin did it (`actor` `{ role: admin }`, no address) |
 | `egress.remove` | An allowed address is removed (`host`) |
-| `egress.refuse` | A waiting address is refused (`host`). The owner may refuse a line only an admin could open: it then leaves the admin's list too |
+| `egress.refuse` | A waiting address is refused (`host`). The owner may refuse a line only an admin could open: it then leaves the admin's waiting list too |
+| `egress.unrefuse` | A refusal is taken back with **Remove** (`host`): nothing is opened, the address waits again when it is next tried |
 | `egress.mode` | Its outgoing mode, base list or private open is changed (`mode`, `base_list`, `private_open`) |
 | `egress.gateway` | An admin takes a sandbox off its gateway (**Firewall off**) or puts it back behind one (`gateway`: `false` or `true`); its containers are made anew. Every refused one is recorded under it too: an owner's, and a token's (only an admin's browser session may) |
 | `egress.request` | An address is asked for, over the API or MCP (`by`: `api`) or from inside the sandbox (`by`: `inside`, recorded as `system`): only a new request, not one asked again before anyone acted on it, at most 50 a day per sandbox (`host`, `reason`: as the waiting list keeps it, at most 200 characters) |
@@ -68,7 +72,7 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 | `sandbox.claude_login.remove` | The long-lived Claude login stored in it is removed |
 | `sandbox.wake` | A sleeping sandbox is woken by something other than the calls above: a web request to one of its addresses (`by` `web`; the signed-in visitor when its app is not public, else `anonymous`; `address` the host asked for, `from` `asleep` or `deep_sleep`, `user_agent` cut to 200 characters), an SSH or TCP connection (`by` `ssh` or `tcp`, `address` the name asked for), or Purgatorium starting a never-sleeping sandbox that something else stopped (`by` `session watch`, as `system`). Once per wake that starts, written when the start has ended, and only by whoever started it first: a wake under way by any path (a request, a connection, **Wake** in the panel, the session watch, a backup's resume), a waiting page's reloads, a running sandbox, a limit or a backup's hold write nothing. A start that keeps failing is `failed` at most once per sandbox every 10 minutes; the next one, failed or ok, says how many failed attempts were left out (`attempts`). Never the path, the query or a cookie. See [What keeps waking my sandbox?](sleep-wake.md#what-keeps-waking-my-sandbox). A wake a [lock](sleep-wake.md#locking-a-sandbox) refused is `denied`, at most one per sandbox in 10 minutes (`attempts`: how many were left out) |
 | `sandbox.mount.add` | The admin mounts a host folder into it (`host`, `target`, `mode`) |
-| `sandbox.mount.remove` | The admin unmounts one (`target`) |
+| `sandbox.mount.remove` | The admin unmounts one (`target`; `also`: the targets of the others that went with it, no longer allowed) |
 | `sandbox.registry.delete` | A version of one of its images is deleted from the registry (`repository`, `digest`) |
 | `sandbox.compose.read` | Its starter stack (compose text, secrets masked) is read |
 | `sandbox.logs.open` | Its logs page is opened |
@@ -97,7 +101,7 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 | `backup.pruned` | Older backups of it were removed (`removed`) |
 | `server.restore.started` | `restore-backups.mjs` starts restoring sandboxes after a lost server |
 | `server.restore.finished` | It is done (`restored`, `failed`) |
-| `registry.login` | A login to the registry is refused |
+| `registry.login` | A login to the registry is refused (status `429`: too many wrong passwords for that sandbox) |
 | `registry.push_token` | The registry gives out a token that may push (`repository`). Tokens for pulls are not recorded |
 | `registry.push` | The registry reports a pushed image (`repository`, `digest`), with who pushed it when the registry names them |
 | `registry.gc` | The registry's weekly garbage collection ran |
@@ -143,7 +147,7 @@ One JSON object per line:
 | `prev` | The `hash` of the line before (64 zeros for the first line ever) |
 | `hash` | SHA-256 of `prev`, a newline, and the line's JSON without `hash` (so with `prev` in it), its keys sorted at every level, no spaces |
 
-The files are `data/audit/YYYY-MM.jsonl`, one per UTC month (`/app/data/audit` in the container), readable and writable by root only (`0600`). The first line of a month continues the chain of the month before.
+The files are `data/audit/YYYY-MM.jsonl`, one per UTC month (`/app/data/audit` in the container), readable and writable only by the user the web service runs as (`0600`; [`10001`](security.md#the-web-service)) and by root. The first line of a month continues the chain of the month before.
 
 ## Reading and exporting
 
@@ -211,7 +215,7 @@ The time in `at` is the server's clock: keep it synchronized (NTP). A file is ne
 
 ## The executor's own log
 
-The executor (the container that does Purgatorium's Docker and host work, `p9m-executor`) keeps a log of its own, in the same format and with its own hash chain: `data/executor/audit` (`/app/data/executor/audit` in its container). It records each call the web made that changed something or was refused (`executor.<operation>`, e.g. `executor.sandbox.stop`; a call that only read is recorded only when it was refused, with the rule it broke in `detail.rule`), and its own work (backups, pruning, registry cleanup). Check it as the web's:
+The executor (the container that does Purgatorium's Docker and host work, `p9m-executor`) keeps a log of its own, in the same format and with its own hash chain: `data/executor/audit` (`/app/data/executor/audit` in its container). It records each call the web made that changed something or was refused (`executor.<operation>`, e.g. `executor.sandbox.stop`; a call that only read is recorded only when it was refused, with the rule it broke in `detail.rule`; `executor.registry.token` for each token that may push or delete, with `repository` and `actions`, and for each refused registry password), and its own work (backups, pruning, registry cleanup). Check it as the web's:
 
 ```bash
 docker compose exec p9m-executor node /app/scripts/verify-audit.mjs /app/data/executor/audit

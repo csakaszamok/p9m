@@ -4,6 +4,7 @@ import { egressOps } from './inProcess/egress'
 import { fileOps, streams } from './inProcess/exec'
 import { folderOps } from './inProcess/folder'
 import { hostOps } from './inProcess/host'
+import { innerOps } from './inProcess/inner'
 import { keyOps } from './inProcess/keys'
 import { lifecycle } from './inProcess/lifecycle'
 import { readOps } from './inProcess/reads'
@@ -12,6 +13,7 @@ import { timers } from './inProcess/timers'
 import { ExecutorError } from './errors'
 import type { Executor, Handler, OpName } from './ops'
 import { eventOps } from './inProcess/events'
+import { registryOps } from './inProcess/registry'
 
 export { ExecutorError }
 
@@ -22,7 +24,7 @@ export const BETWEEN_PROCESSES = ['audit.drain', 'audit.event'] as const satisfi
 
 /** What each operation does: every one, but those between processes. Every handler imports what it needs when it is
  * called (await import). */
-export const inProcessOps: { [K in Exclude<OpName, typeof BETWEEN_PROCESSES[number]>]: Handler<K> } = { ...hostOps, ...readOps, ...lifecycle, ...timers, ...settingsOps, ...keyOps, ...folderOps, ...fileOps, ...egressOps, ...backupOps, ...eventOps }
+export const inProcessOps: { [K in Exclude<OpName, typeof BETWEEN_PROCESSES[number]>]: Handler<K> } = { ...hostOps, ...readOps, ...lifecycle, ...timers, ...settingsOps, ...keyOps, ...folderOps, ...fileOps, ...innerOps, ...egressOps, ...backupOps, ...eventOps, ...registryOps }
 
 /**
  * Not in readOps, and yet they change no container: the console asks most of them with every page and every refresh, the
@@ -30,17 +32,17 @@ export const inProcessOps: { [K in Exclude<OpName, typeof BETWEEN_PROCESSES[numb
  * everything again each time. One that is in neither forgets the list, so a new
  * operation is safe before anybody thinks of it here.
  */
-const KEEPS_LIST: ReadonlySet<OpName> = new Set<OpName>([
+export const KEEPS_LIST: ReadonlySet<OpName> = new Set<OpName>([
   'host.info', 'host.webNetworks',
   'backup.config', 'backup.view', 'backup.brief', 'backup.overview', 'backup.page',
   'egress.dropped', 'egress.gatewayStarted', 'egress.ping',
-  'claudeLogin.refresh', 'files.list', 'files.readText',
-  'audit.drain', 'events.drain', 'sandbox.removalPending',
+  'inner.apps', 'inner.containers', 'inner.volumes', 'inner.keys', 'claudeLogin.refresh', 'files.list', 'files.readText', 'sandbox.generatedKey',
+  'audit.drain', 'events.drain', 'sandbox.removalPending', 'registry.token', 'names.removed',
 ])
 
 const notWired = (what: string) => new ExecutorError(501, `not wired: ${what}`)
 
-/** The executor inside this process: an operation is a call of its handler. */
+/** The executor inside this process (p9m-executor's own, and the tests'): an operation is a call of its handler. */
 export function createInProcessExecutor(ops: Handlers = inProcessOps): Executor {
   return {
     async call(caller, op, args, opts) {

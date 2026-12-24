@@ -2,8 +2,15 @@ import fs from 'fs'
 import path from 'path'
 import yaml from 'js-yaml'
 import { readLabel } from './naming'
-import { parsePublicKey } from './sshKeys'
-import { sandboxParent } from './sandboxPaths'
+import { parsePublicKey } from './sshKeyFormat'
+import { identityOf, writtenIdentity } from './sandboxIdentity'
+import { isNobodys, sandboxParent } from './sandboxPaths'
+
+/** Its compose file's text; '' when there is none, and for one that is nobody's: it has no owner whose keys could open it */
+function composeOf(name: string, usersDir: string): string {
+  if (isNobodys(name)) return ''
+  try { return fs.readFileSync(path.join(usersDir, name, 'docker-compose.yml'), 'utf8') } catch { return '' }
+}
 
 function labelsOf(name: string, usersDir: string): Record<string, string> {
   try {
@@ -17,8 +24,20 @@ export function sandboxHasSsh(name: string, usersDir = sandboxParent(name)): boo
   return String(readLabel(labelsOf(name, usersDir), 'ssh')) === 'true'
 }
 
+/** null: its compose file does not say, or it is nobody's */
 export function sandboxOwner(name: string, usersDir = sandboxParent(name)): string | null {
-  return readLabel(labelsOf(name, usersDir), 'owner') ?? null
+  const text = composeOf(name, usersDir)
+  return writtenIdentity(text).owner === null ? null : identityOf(text).owner
+}
+
+/** Which sandbox of a name it is: a name can be another one's later, also another user's. */
+export interface WhichSandbox { owner: string; created: string | null }
+/** From its compose file, which it cannot write; null: there is none of this name (or it cannot be told) */
+export function whichSandbox(name: string, usersDir = sandboxParent(name)): WhichSandbox | null {
+  const text = composeOf(name, usersDir)
+  if (!text || !Object.keys(labelsOf(name, usersDir)).length) return null
+  const { owner, createdAt } = identityOf(text)
+  return { owner, created: createdAt || null }
 }
 
 export function sshKeyCount(name: string, usersDir = sandboxParent(name)): number {
@@ -45,10 +64,7 @@ export function sshHostKeys(name: string, usersDir = sandboxParent(name)): strin
 
 export const keyFile = (name: string, usersDir: string) => path.join(usersDir, name, 'ssh-key')
 
+/** Only whether it is there: what is in it is the executor's to give out (executor/sshKeys.ts). A link is no key */
 export function hasGeneratedKey(name: string, usersDir = sandboxParent(name)): boolean {
-  return fs.existsSync(keyFile(name, usersDir))
-}
-
-export function readGeneratedKey(name: string, usersDir = sandboxParent(name)): string | null {
-  try { return fs.readFileSync(keyFile(name, usersDir), 'utf8') } catch { return null }
+  try { return fs.lstatSync(keyFile(name, usersDir)).isFile() } catch { return false }
 }

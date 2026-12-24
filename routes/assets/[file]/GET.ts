@@ -12,6 +12,7 @@ const ASSETS: Record<string, string> = {
   'backups.js': 'text/javascript; charset=utf-8',
   'audit.js': 'text/javascript; charset=utf-8',
   'egress.js': 'text/javascript; charset=utf-8',
+  'details.js': 'text/javascript; charset=utf-8',
   'style.css': 'text/css; charset=utf-8',
   'logo.svg': 'image/svg+xml',
   'terminal.js': 'text/javascript; charset=utf-8',
@@ -21,6 +22,9 @@ const ASSETS: Record<string, string> = {
   'xterm.js': 'text/javascript; charset=utf-8',
   'addon-fit.js': 'text/javascript; charset=utf-8',
   'xterm.css': 'text/css; charset=utf-8',
+  'swagger-ui.css': 'text/css; charset=utf-8',
+  'swagger-ui-bundle.js': 'text/javascript; charset=utf-8',
+  'swagger.js': 'text/javascript; charset=utf-8',
   'p9m-ssh.ps1': 'text/plain; charset=utf-8',
 }
 

@@ -3,7 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { execFileSync } from 'child_process'
-import { copySandboxDir, copySandboxFiles, readSandboxFile, readSandboxFileIfAny, writeSandboxFile } from '../../services/sandboxFs'
+import { copySandboxDir, copySandboxFiles, readSandboxFile, readSandboxFileIfAny, rewriteSandboxFile, writeSandboxFile } from '../../services/sandboxFs'
 
 // Root in a sandbox could write its /inner and /certs (before 0.12.22): a symlink there must never lead Purgatorium,
 // which reads and writes them as root, to one of its own files
@@ -113,6 +113,29 @@ describe('copySandboxFiles', () => {
     copySandboxFiles(`${parent}/missing`, `${parent}/out2`, ['ssh_host_ed25519_key'])
     expect(fs.existsSync(`${parent}/out`)).toBe(false)
     expect(fs.existsSync(`${parent}/out2`)).toBe(false)
+  })
+})
+
+describe('rewriteSandboxFile', () => {
+  it('another file in the place of the old one, with its mode; whoever has the old one open reads that whole', () => {
+    const file = `${tmp()}/docker-compose.yml`
+    fs.writeFileSync(file, 'old text\n'); fs.chmodSync(file, 0o640)
+    const open = fs.openSync(file, 'r'), was = fs.statSync(file)
+    rewriteSandboxFile(file, 'new\n')
+    expect([fs.readFileSync(open, 'utf8'), fs.readFileSync(file, 'utf8')]).toEqual(['old text\n', 'new\n'])
+    fs.closeSync(open)
+    const now = fs.statSync(file)
+    if (symlinks) expect([now.mode & 0o777, now.uid, now.ino === was.ino]).toEqual([0o640, was.uid, false])
+    expect(fs.readdirSync(path.dirname(file))).toEqual(['docker-compose.yml'])
+  })
+  it('one that is gone is not made', () => {
+    const d = tmp()
+    expect(() => rewriteSandboxFile(`${d}/docker-compose.yml`, 'x')).toThrow('ENOENT')
+    expect(fs.readdirSync(d)).toEqual([])
+  })
+  it('no compose file of a sandbox is written over in place', () => {
+    const inPlace = (fs.readdirSync('services', { recursive: true }) as string[]).filter(f => f.endsWith('.ts') && /writeFileSync\((composePath|file), (with(?!RememberedHosts)|next|original|after|before|edit)/.test(fs.readFileSync(`services/${f}`, 'utf8')))
+    expect(inPlace).toEqual([])
   })
 })
 

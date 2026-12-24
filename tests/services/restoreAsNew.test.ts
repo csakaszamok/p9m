@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { abandonMessage, askRestore, driveRestore } from '../../services/restoreAsNew'
+import { systemCaller } from '../../services/executor'
 import { OP_SCHEMAS } from '../../services/executor/wire'
 import type { Executor, RestoreJobView } from '../../services/executor/ops'
 import type { Principal } from '../../services/principal'
@@ -98,6 +99,33 @@ describe('a restore as new, driven by the web', () => {
     const asNew = fakeExecutor({ 'backup.restore': [{ name: 'p9m-new', jobId: 'j1' }], 'backup.restoreJob': [view('failed')] })
     expect(await askRestore(ANN, { of: { sandbox: 'p9m-shop' }, entryId: 'e', way: { how: 'restore_as_new', name: 'new' } }, asNew.exec)).toEqual({ name: 'p9m-new' })
     await vi.waitFor(() => expect(asNew.ops()).toEqual(['backup.restore', 'backup.restoreJob']))
+  })
+})
+
+describe('a restore as new whose person signed out', () => {
+  it('only the request itself is made as them; every step after it is the follow-up the executor opened', async () => {
+    const { exec } = fakeExecutor({ 'backup.restore': [{ name: 'p9m-new', jobId: 'j1' }], 'backup.restoreJob': [view('prepared', { settings: SETTINGS })], 'backup.restoreCreated': [undefined], 'backup.restoreCommit': [{ phase: 'committed' }] })
+    await driveRestore(ANN, 'j1', 'p9m-new', exec, { ...quick, create: created() })
+    const { exec: refused } = fakeExecutor({ 'backup.restoreJob': [view('prepared', { settings: SETTINGS })], 'backup.restoreAbandon': [undefined] })
+    await driveRestore(ANN, 'j1', 'p9m-new', refused, { ...quick, create: vi.fn(async () => Response.json({ error: 'x' }, { status: 409 })) })
+    const callers = [exec, refused].flatMap(e => vi.mocked(e.call).mock.calls.map(c => c[0]))
+    expect(callers).toHaveLength(5)
+    expect(callers.every(c => JSON.stringify(c) === JSON.stringify(systemCaller('follow-up')))).toBe(true)
+    await askRestore(ANN, { of: { sandbox: 'p9m-shop' }, entryId: 'e', way: { how: 'restore_as_new', name: 'new' } }, fakeExecutor({ 'backup.restore': [{ name: 'p9m-new' }] }).exec)
+  })
+  it('a step refused because the job is over (its answer was lost, or it failed there): nothing more, and no error', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const closed = Object.assign(new Error('follow-up: this restore is over'), { status: 403 })
+      const done = fakeExecutor({ 'backup.restoreJob': [view('prepared', { settings: SETTINGS }), view('done')], 'backup.restoreCreated': [undefined], 'backup.restoreCommit': [new Error('socket hang up'), closed] })
+      await driveRestore(ANN, 'j1', 'p9m-new', done.exec, { ...quick, create: created() })
+      expect(done.ops()).toEqual(['backup.restoreJob', 'backup.restoreCreated', 'backup.restoreCommit', 'backup.restoreCommit', 'backup.restoreJob'])
+      expect(errors).not.toHaveBeenCalled()
+      // The executor started again: it knows no such job, which is said
+      const gone = fakeExecutor({ 'backup.restoreJob': [view('prepared', { settings: SETTINGS }), closed], 'backup.restoreCreated': [closed], 'backup.restoreAbandon': [closed] })
+      await driveRestore(ANN, 'j1', 'p9m-new', gone.exec, { ...quick, create: created() })
+      expect(errors.mock.calls.length).toBeGreaterThan(0)
+    } finally { errors.mockRestore() }
   })
 })
 

@@ -5,7 +5,7 @@ import path from 'path'
 
 vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
 process.env.SSH_KEYS_FILE = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-sshroutes-')), 'k.json')
-vi.mock('../../services/sandboxKeys', () => ({ refreshOwnerSandboxes: vi.fn(async () => {}) }))
+vi.mock('../../services/sandboxKeys', () => ({ refreshOwnerSandboxes: vi.fn(async () => [] as string[]) }))
 vi.mock('../../services/tokens', () => ({
   resolveToken: vi.fn((t: string) => t === 'p9m_scoped' ? { owner: 'alice@example.com', sandbox: 'p9m-shop' } : t === 'p9m_alice' ? { owner: 'alice@example.com', sandbox: null } : null),
 }))
@@ -35,6 +35,13 @@ describe('/ssh-keys', () => {
     const d = await del(req('DELETE', `/ssh-keys/${created.id}`, 'p9m_alice'))
     expect(await d.json()).toEqual({ deleted: created.id })
     expect(refreshOwnerSandboxes).toHaveBeenCalledTimes(2)
+  })
+
+  it('a sandbox that still has the deleted key is named in the answer', async () => {
+    const { id } = await (await add(req('POST', '/ssh-keys', 'p9m_alice', { key: KEY }))).json()
+    vi.mocked(refreshOwnerSandboxes).mockResolvedValueOnce(['p9m-shop'])
+    const d = await del(req('DELETE', `/ssh-keys/${id}`, 'p9m_alice'))
+    expect([d.status, await d.json()]).toEqual([200, { deleted: id, not_updated: ['p9m-shop'] }])
   })
 
   it('answers 400 / 409 with the reason', async () => {

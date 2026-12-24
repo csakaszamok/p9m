@@ -1,7 +1,7 @@
 import fs from 'fs'
 import { concurrency } from './concurrency'
 import { dockerSubnets } from './docker'
-import { listSandboxDirs } from './sandboxPaths'
+import { allSandboxDirs } from './sandboxPaths'
 import { allocateSubnet, subnetsInCompose, subnetPool, type SubnetBlock } from './subnetPool'
 
 /**
@@ -13,7 +13,7 @@ export const subnetLock = concurrency(1)
 
 /** The first free /28 of SANDBOX_SUBNET_POOL: in no sandbox's compose file and overlapping no Docker network. */
 export async function freeSubnet(): Promise<SubnetBlock> {
-  const used = listSandboxDirs().flatMap(e => {
+  const used = allSandboxDirs().flatMap(e => {
     try { return subnetsInCompose(fs.readFileSync(`${e.dir}/docker-compose.yml`, 'utf8')) } catch { return [] }
   })
   used.push(...await dockerSubnets())

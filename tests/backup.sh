@@ -154,7 +154,16 @@ lose() {
     docker rm -f $left >/dev/null 2>&1 || sleep 5
   done
   [ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$name")" ] || fail "$name's containers could not be removed: $(docker ps -a --filter "label=com.docker.compose.project=$name" --format '{{.Names}} {{.Status}}' | paste -sd ' ')"
-  docker volume rm $(docker volume ls -q --filter "label=com.docker.compose.project=$name") >/dev/null
+  # The executor goes on running, and may just be measuring this sandbox's disk use: that container holds the volumes
+  # for a moment. One that keeps them longer is a fault, and is named
+  local volumes
+  for _ in $(seq 1 30); do
+    volumes=$(docker volume ls -q --filter "label=com.docker.compose.project=$name")
+    [ -n "$volumes" ] || break
+    docker volume rm $volumes >/dev/null 2>&1 && break
+    sleep 2
+  done
+  [ -z "$(docker volume ls -q --filter "label=com.docker.compose.project=$name")" ] || fail "$name's volumes could not be removed, held by: $(for v in $volumes; do docker ps -a --filter "volume=$v" --format '{{.Names}} {{.Image}} {{.Command}} {{.Status}}'; done | sort -u | paste -sd ';' -)"
   docker network rm $(docker network ls -q --filter "label=com.docker.compose.project=$name") >/dev/null 2>&1 || true
   docker run --rm -v "$PWD/opt/sandboxes:/s" ghcr.io/csakaszamok/alpine:3.22 rm -rf "/s/$owner_dir/$name"
   docker compose start p9m >/dev/null 2>&1
@@ -251,6 +260,13 @@ pass "Backed up: $(bk "$SB" | jq -r .last.text)"
 restic_ ls --json "$FIRST" > "$TMP/ls" || fail "restic ls"
 grep -q '"path":"/data/docker_data/volumes/appdata/_data/index.html"' "$TMP/ls" && pass "The repository has the app's volume" || fail "no appdata in the backup"
 grep -q '"path":"/data/_config/backup-manifest.json"' "$TMP/ls" && pass "...and the sandbox's folder, with its manifest" || fail "no manifest in the backup"
+# Until 0.26 the folder was mounted by its path. What restic goes by to leave an unchanged file unread has to be the same
+STACK=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$(docker compose ps -q p9m-executor)")
+BOXES=$(docker volume inspect -f '{{.Options.device}}' "${STACK}_sandboxes"); OWN=$(dir "$SB"); OWN=${OWN#/opt/sandboxes/}
+seen() { docker run --rm --mount "$1" ghcr.io/csakaszamok/alpine:3.22 sh -c 'cd /c && find . -type f ! -name "hold.json" ! -name "lock.json" ! -name "backup*.json" ! -path "./system/*" -exec stat -c "%n %i %s %Y %Z" {} + | sort'; }
+BY_PATH=$(seen "type=bind,src=$BOXES/$OWN,dst=/c,readonly"); BY_SUBPATH=$(seen "type=volume,src=${STACK}_sandboxes,dst=/c,readonly,volume-nocopy,volume-subpath=$OWN")
+[ -n "$BY_PATH" ] && [ "$BY_PATH" = "$BY_SUBPATH" ] && pass "...whose files have the inode, size and times they had by their path: an upgrade reads none anew" \
+  || fail "files differ by path and by subpath: $(diff <(echo "$BY_PATH") <(echo "$BY_SUBPATH") | head -5)"
 # Paths only: the snapshot's own record lists what was excluded
 ! grep -q '"path":"[^"]*claude_secrets' "$TMP/ls" && grep -q '"excludes":\[[^]]*/data/docker_data/volumes/claude_secrets' "$TMP/ls" && pass "No claude_secrets in the repository" || fail "claude_secrets is in the backup, or not excluded: $(grep -o '"path":"[^"]*claude_secrets[^"]*"' "$TMP/ls" | head -5 | paste -sd ' ')"
 ! grep -q '"path":"/data/_config/ssh-host-keys/' "$TMP/ls" && ! grep -q '"path":"/data/_config/hold.json"' "$TMP/ls" && pass "...nor its SSH host keys or hold" || fail "host keys or hold in the backup"
@@ -333,7 +349,7 @@ done
 [ -n "$HIT" ] || fail "never caught it held for a backup"
 # The executor (0.24.0) finds the backup under way, once the web told it the firewall's status
 found=''
-for _ in $(seq 1 60); do docker compose logs p9m-executor 2>/dev/null | grep -q "$SB: Purgatorium was stopped during its backup" && { found=yes; break; }; sleep 2; done
+for _ in $(seq 1 60); do docker compose logs p9m-executor 2>/dev/null | grep "$SB: Purgatorium was stopped during its backup" >/dev/null && { found=yes; break; }; sleep 2; done
 [ -n "$found" ] && pass "Killed while it was held for a backup" || fail "the restarted Purgatorium found no backup under way"
 wait_for 300 "it did not run again after the restart" sh -c "[ \"\$(curl -sf -H '$A' '$P9M_API/sandboxes/$SB' | jq -r .status)\" = running ]"
 wait_app "$(app "$SB_RAW")" "$MARKER" && pass "After the restart the sandbox runs, and its app answers" || fail "the app after the restart"
@@ -460,6 +476,7 @@ pulls "$SB" "Brought back with --old-server-is-gone"
 if curl -sf -H "$A" "$P9M_API/runtimes" | jq -e '.[] | select(.name == "sysbox-vm" and .missing == null)' >/dev/null; then
   info "7. A VM sandbox (sysbox-vm)..."
   VM_RAW="bv$ID"
+  VM_NEW=""
   VM=$(create "{\"name\":\"$VM_RAW\",\"runtime\":\"sysbox-vm\",\"template\":\"empty\"}"); [ -n "$VM" ] && [ "$VM" != null ] || fail "create a VM sandbox"
   # is-system-running exits 1 for degraded: read its answer first (with pipefail the pipe would fail on that exit code)
   vm_up() { local state; state=$(docker exec "$VM" systemctl is-system-running 2>/dev/null) || true; [[ $state =~ ^(running|degraded)$ ]]; }
@@ -468,6 +485,7 @@ if curl -sf -H "$A" "$P9M_API/runtimes" | jq -e '.[] | select(.name == "sysbox-v
   marked() { [ "$(docker exec "$VM" sh -c 'cat /etc/p9m-test /usr/local/share/p9m/test /var/lib/p9m/test /root/p9m-test' 2>/dev/null | sort -u)" = "$1" ]; }
   wait_for 180 "the VM sandbox's systemd did not start" vm_up
   mark first
+  VM_ID=$(docker exec "$VM" cat /etc/machine-id)
   # A file of the image deleted: a whiteout in /usr's upper folder, which the backup keeps
   docker exec "$VM" rm /usr/bin/which
   docker exec "$VM" sh -c 'mkdir -p /var/cache/apt/archives /var/log/journal && head -c 1048576 /dev/zero > /var/cache/apt/archives/p9m-test.deb'
@@ -494,6 +512,15 @@ if curl -sf -H "$A" "$P9M_API/runtimes" | jq -e '.[] | select(.name == "sysbox-v
   docker exec "$VM" test ! -e /usr/bin/which && pass "...and /usr/bin/which is deleted again" || fail "/usr/bin/which is back after the restore"
   [ "$(docker exec "$VM" stat -c %u:%g /etc/shadow /usr/bin/passwd | paste -sd ' ')" = "0:42 0:0" ] && [ "$(docker exec "$VM" stat -c %a /usr/bin/passwd)" = 4755 ] && pass "...owned by root inside (/etc/shadow of the group shadow), setuid kept" || fail "owners after the restore: $(docker exec "$VM" stat -c '%u:%g %a %n' /etc/shadow /usr/bin/passwd | paste -sd ' ')"
   [ "$(docker exec "$VM" cat /proc/1/comm)" = systemd ] && pass "...and systemd runs it" || fail "PID 1 after the restore: $(docker exec "$VM" cat /proc/1/comm)"
+  [ "$(docker exec "$VM" cat /etc/machine-id)" = "$VM_ID" ] && pass "...with the machine-id it had" || fail "the machine-id after the restore: $(docker exec "$VM" cat /etc/machine-id), it was $VM_ID"
+  RESULT=$(restore "$VM" "{\"as\":\"bw$ID\"}" "$VM_FIRST"); [ "$RESULT" = ok ] || fail "VM restore as new: $(bk "$VM" | jq -c .last_restore)"
+  VM_NEW=$(bk "$VM" | jq -r .last_restore.as)
+  start "$VM_NEW"
+  VM_OLD=$VM VM=$VM_NEW
+  wait_for 180 "the VM restored as a new sandbox did not start" vm_up
+  marked first && NEW_ID=$(docker exec "$VM" cat /etc/machine-id) && [[ "$NEW_ID" =~ ^[0-9a-f]{32}$ ]] && [ "$NEW_ID" != "$VM_ID" ] \
+    && pass "Restored as a new sandbox: the same disk, a machine-id of its own" || fail "the VM restored as new: machine-id '$NEW_ID', the source's $VM_ID"
+  VM=$VM_OLD; del "$VM_NEW"
   del "$VM"
 fi
 

@@ -1,3 +1,4 @@
+import type { LogEvent } from '../../innerTypes'
 import type { Executor, Handler } from '../ops'
 
 const files = async () => (await import('../files')).sandboxFiles
@@ -14,9 +15,15 @@ const remove: Handler<'files.remove'> = async (_caller, { name, path }) => (awai
 
 export const fileOps = { 'files.list': list, 'files.readText': readText, 'files.mkdir': mkdir, 'files.remove': remove }
 
-/** What is no single answer: a shell, a download, an upload */
-export const streams: Pick<Executor, 'shell' | 'download' | 'upload'> = {
+/** What is no single answer: a shell, a download, an upload, logs */
+export const streams: Pick<Executor, 'shell' | 'innerShell' | 'download' | 'upload' | 'logs'> = {
   shell: async (_caller, name, { cols, rows }) => (await import('../../docker')).openShell(name, cols, rows),
+  innerShell: async (_caller, name, o) => (await import('../innerLink')).shellHandle(name, o),
   download: async (_caller, name, path) => (await files()).download(name, await checked(name, path)),
   upload: async (_caller, name, path, data) => (await files()).write(name, await checked(name, path), data),
+  logs: async (_caller, name, o, signal) => {
+    const { askInner, wholeAnswer } = await import('../innerLink')
+    // A line of JSON for each event already: nobody here looks into it
+    return wholeAnswer(name, await askInner('logs', { name, ...o }, { signal }), Infinity) as unknown as AsyncIterable<LogEvent>
+  },
 }
