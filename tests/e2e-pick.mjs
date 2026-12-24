@@ -28,6 +28,7 @@ const OWN = [
   [/^services\/lock\w*\.ts$/, 'lock.sh'],
   [/^services\/imageMigration\.ts$/, 'image-migration.sh'],
   [/^(images|templates)\/claude-code/, 'claude-code-container.sh'],
+  [/^templates\/(portainer|tcp-demo)\//, 'templates.sh'],
   // An old docker-compose.yml (no p9m-executor, or no p9m-login) is refused, and so is another version's data
   [/^services\/versionStep\.ts$|^services\/executor\/(select|index|required|requiredVersion)\.ts$|^services\/login\/(select|required\w*)\.ts$|^services\/dockerFilter\/(listeners\.ts|check\.cjs)$|^check-host\.sh$/, 'old-compose.sh'],
   // The web without root: its files' owners, and the certificate it serves
