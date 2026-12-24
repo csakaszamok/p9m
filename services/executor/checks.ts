@@ -6,6 +6,7 @@ import { SANDBOX_NAME } from '../sandboxPaths'
 import { ExecutorError } from './errors'
 import { followUpCaller, limitsOfJob, openCreate } from './followUp'
 import type { Executor, OpIn, OpName } from './ops'
+import { ADMINS_FACTS } from './inProcess/host'
 import type { Caller, SystemCaller, SystemTask } from './types'
 import { OP_SCHEMAS } from './wire'
 
@@ -14,6 +15,9 @@ import { OP_SCHEMAS } from './wire'
  * whose sandbox it is, and what may never be done to the host. The web checks all of this too: these are for a web that
  * was broken into, which may send anything it likes but cannot make the executor do what these refuse.
  */
+
+/** A fact of the host asked for by name that is the admin's only */
+const adminsFact = (op: OpName, args: unknown) => op === 'host.info' ? ADMINS_FACTS.find(f => (args as OpIn<'host.info'>).want?.includes(f)) : undefined
 
 export interface CheckDeps {
   /** Whose sandbox it is (its own folder's compose file); null: no such sandbox */
@@ -315,15 +319,17 @@ export function checked(inner: Executor, given: Partial<CheckDeps> = {}): Execut
       if (!SYSTEM_OPS[caller.task]?.includes(op)) throw refused(`system: ${caller.task} may not ${op}`)
       const rule = systemRule(caller.task, op, args)
       if (rule) throw refused(`system: ${caller.task} may not ${op}: ${rule}`)
-      if (op === 'host.info' && (args as OpIn<'host.info'>).want?.includes('load')) throw refused(`system: ${caller.task} may not host.info: load is the admin's only`)
+      const secret = adminsFact(op, args)
+      if (secret) throw refused(`system: ${caller.task} may not host.info: ${secret} is the admin's only`)
       if (caller.task !== 'follow-up') {
         await notNobodys(op, args as Record<string, unknown>)
         return caller
       }
     }
     const p = isSystem(caller) ? followUpCaller(op, args) : caller
-    // What the whole server does now is the admin's to see: no other user's, no system task's
-    if (op === 'host.info' && (args as OpIn<'host.info'>).want?.includes('load') && !isAdmin(p)) throw refused("the admin's only: host.info load")
+    // What the whole server does now, and its ready sandboxes, are the admin's to see: no other user's, no system task's
+    const secret = adminsFact(op, args)
+    if (secret && !isAdmin(p)) throw refused(`the admin's only: host.info ${secret}`)
     if (isSystem(caller) && op === 'sandbox.create') await checkJobLimits(args as OpIn<'sandbox.create'>)
     const a = args as Record<string, unknown>
     switch (ACCESS[op]) {

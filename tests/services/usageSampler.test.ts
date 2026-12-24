@@ -2,12 +2,21 @@ import { describe, it, expect, vi } from 'vitest'
 
 vi.mock('../../services/docker', () => ({ listManagedContainers: vi.fn(), containerStats: vi.fn() }))
 const { usageFromStats, usageOf, sampleOnce } = await import('../../services/usageSampler')
+const docker = await import('../../services/docker')
 
 const stats = (total: number, preTotal: number, sys: number, preSys: number, extra: Record<string, unknown> = {}) => ({
   cpu_stats: { cpu_usage: { total_usage: total }, system_cpu_usage: sys, online_cpus: 20 },
   precpu_stats: { cpu_usage: { total_usage: preTotal }, system_cpu_usage: preSys },
   memory_stats: { usage: 600, limit: 4000, stats: { inactive_file: 100 } },
   ...extra,
+})
+
+describe('what is sampled', () => {
+  it("the ready sandboxes too, which are nobody's", async () => {
+    vi.mocked(docker.listManagedContainers).mockResolvedValue([])
+    await sampleOnce()
+    expect(docker.listManagedContainers).toHaveBeenCalledWith({ nobodys: true })
+  })
 })
 
 describe('usageFromStats', () => {

@@ -34,14 +34,15 @@ describe('host.info', () => {
   it('everything, when nothing is named', async () => {
     expect(await executor().call(admin, 'host.info', {})).toEqual({
       resources: { cpus: 8, memory: 16e9 }, runtimes: ['runc', 'sysbox-runc'], defaultRuntime: 'sysbox', runtimeMissing: null,
-      os: { OperatingSystem: 'Ubuntu 24.04', KernelVersion: '6.8.0' }, apiVersion: '1.48', diskFree: 5e9, desktopWindows: false, kvm: 'no /dev/kvm', load: null,
+      os: { OperatingSystem: 'Ubuntu 24.04', KernelVersion: '6.8.0' }, apiVersion: '1.48', diskFree: 5e9, desktopWindows: false, kvm: 'no /dev/kvm', load: null, instant: false, pool: { wanted: 0, ready: 0, filling: false, memory: null, stuck: [] },
     })
   })
   it("everything, for anyone but the admin: without the whole server's use", async () => {
     for (const c of [{ sub: 'ann@x.test', role: 'user', via: 'session' }, { sub: 'boss@x.test', role: 'admin', via: 'token', tokenId: 't9', sandbox: 'p9m-a' }, { sub: 'system', role: 'system', via: 'system', task: 'web-start' }] as const) {
       const all = await executor().call(c, 'host.info', {})
       expect(all).toHaveProperty('kvm')
-      expect(all).not.toHaveProperty('load')
+      expect(all).toMatchObject({ instant: false })
+      for (const k of ['load', 'pool']) expect(all).not.toHaveProperty(k)
     }
   })
   it('only what is asked for: no probe container for the size of the host', async () => {

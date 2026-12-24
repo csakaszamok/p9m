@@ -55,6 +55,11 @@ describe('docker-compose.yml', () => {
     const others = Object.entries(compose.services).filter(([, s]) => 'BACKUP_PASSWORD' in (s.environment ?? {})).map(([name]) => name)
     expect(others).toEqual(['p9m-executor'])
   })
+  it('gives SANDBOX_POOL to the executor and to no other service; off when it is not set', () => {
+    expect(Object.entries(compose.services).filter(([, s]) => 'SANDBOX_POOL' in (s.environment ?? {})).map(([name]) => name)).toEqual(['p9m-executor'])
+    expect(compose.services['p9m-executor'].environment?.SANDBOX_POOL).toBe('${SANDBOX_POOL:-0}')
+    expect(fs.readFileSync('.env.example', 'utf8')).toMatch(/^SANDBOX_POOL=0$/m)
+  })
   // The registry makes a random one for its running uploads at each start when it is given none
   it('gives no service a secret that is the same on every server', () => {
     expect(compose.services.registry.environment).not.toHaveProperty('REGISTRY_HTTP_SECRET')
