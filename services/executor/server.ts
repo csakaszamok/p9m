@@ -55,6 +55,9 @@ const logsArgs = object<{ name: string; container?: string; tail: number; follow
 const UPGRADES = { 'sandbox.shell': 'p9m-shell', 'inner.shell': 'p9m-shell' } as const
 const isUpgrade = (op: string): op is keyof typeof UPGRADES => Object.hasOwn(UPGRADES, op)
 
+/** The web drops an unused connection before this (UNUSED_MS, client.ts) */
+const KEEP_ALIVE_MS = 5_000
+
 type ByIdAlone = 'sandbox.shellResize' | 'sandbox.shellExit' | 'sandbox.shellKill'
 /** Everything else must say who it is for, also one that nobody gave a class */
 const byIdAlone = (op: OpName | StreamOp): op is ByIdAlone => callerClass(op) === 'none'
@@ -365,7 +368,7 @@ export async function startExecutorServer(o: ServerOptions): Promise<{ close(): 
   const server = http.createServer({ maxHeaderSize: 262_144 }, (req, res) => { void handle(req, res) })
   server.requestTimeout = 0
   server.headersTimeout = 60_000
-  server.keepAliveTimeout = 5_000
+  server.keepAliveTimeout = KEEP_ALIVE_MS
   server.on('upgrade', (req, socket, head) => { void upgrade(req, socket, head) })
   server.on('connection', s => { sockets.add(s); s.once('close', () => sockets.delete(s)) })
   server.on('clientError', (_err, socket) => { try { socket.end('HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n') } catch { socket.destroy() } })

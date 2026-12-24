@@ -71,6 +71,40 @@ describe('what a call carries', () => {
   })
 })
 
+describe('its connections', () => {
+  it('a call after a pause never meets one the executor is just closing (5 s)', { timeout: 20_000 }, async () => {
+    const { path } = await setup()
+    const failed: string[] = []
+    // Pauses around the 5 s, many calls beside each other after each; all together fewer than wait at a socket (511)
+    await Promise.all(Array.from({ length: 10 }, async (_, i) => {
+      const exec = createSocketExecutor({ path })
+      const many = () => Promise.all(Array.from({ length: 40 }, () => exec.call(systemCaller('wake'), 'sandbox.wake', { name: 'p9m-a' }).catch((err: Error) => { failed.push(err.message) })))
+      await many()
+      await new Promise(r => setTimeout(r, 4_900 + i * 130))
+      await many()
+    }))
+    expect(failed).toEqual([])
+  })
+  it('an unused one is gone before the executor would close it, one in use is not', { timeout: 20_000 }, async () => {
+    const open = new Set<unknown>()
+    const path = testSocket()
+    const server = http.createServer((req, res) => { req.resume(); if (req.url === '/v1/sandbox.stop') setTimeout(() => res.end('"late"'), 6_000); else res.end('null') })
+    server.keepAliveTimeout = 60_000
+    server.on('connection', s => { open.add(s); s.on('close', () => open.delete(s)) })
+    await new Promise<void>(r => server.listen(path, r))
+    closers.push(() => new Promise(r => { server.close(() => r()); server.closeAllConnections() }))
+    const exec = createSocketExecutor({ path })
+    // On a connection used before, and nothing comes for longer than an unused one is kept
+    await exec.call(systemCaller('wake'), 'sandbox.wake', { name: 'p9m-a' })
+    const long = exec.call(systemCaller('wake'), 'sandbox.stop', { name: 'p9m-a' })
+    await Promise.all([1, 2, 3].map(() => exec.call(systemCaller('wake'), 'sandbox.wake', { name: 'p9m-a' })))
+    expect(open.size).toBe(4)
+    await new Promise(r => setTimeout(r, 4_700))
+    expect(open.size).toBe(1)
+    expect(await long).toBe('late')
+  })
+})
+
 describe('a proof the executor does not take', () => {
   it('is asked for anew, once: a login service that started again meanwhile is no error of the user', async () => {
     const { exec, calls } = await setup()
