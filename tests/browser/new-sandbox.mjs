@@ -19,9 +19,14 @@ await page.fill('input[name=password]', process.env.P9M_PASSWORD ?? '')
 await page.click('button.primary.wide')
 await page.waitForSelector('[data-new]')
 await page.click('[data-new]')
-await page.waitForFunction(() => document.querySelector('[data-new-form] input[name=name]')?.value && document.querySelector('[data-templates] option'))
+await page.waitForFunction(() => document.querySelector('[data-runtimes] option') && document.querySelector('[data-templates] option'))
+// It opens without a name; this one is given one, and a stack, so that its create can be watched
+const opened = { value: await page.inputValue('[data-new-form] input[name=name]'), placeholder: await page.getAttribute('[data-new-form] input[name=name]', 'placeholder'), hint: await page.locator('[data-name-empty]').innerText() }
+if (opened.value || opened.placeholder !== 'p9m picks a name' || !opened.hint.startsWith('leave it empty')) fail(`the name field opened with ${JSON.stringify(opened)}`)
+pass(`the name may stay empty: ${opened.hint}`)
 await page.selectOption('[data-templates]', 'starter')
-const name = await page.inputValue('[data-new-form] input[name=name]')
+const name = `web${Math.random().toString(36).slice(2, 8)}`
+await page.fill('[data-new-form] input[name=name]', name)
 console.log(`created ${name}`)
 await page.click('[data-new-form] button[value=create]')
 
@@ -73,4 +78,17 @@ await page.waitForFunction(n => !location.search && !document.querySelector('[da
   .catch(() => fail(`Back did not give the list: ${page.url()}`))
 if (errors.length) fail(`script errors: ${errors.join('; ')}`)
 pass('Back gives the list again')
+// One without a name: its page opens once the answer says which it is
+await page.click('[data-new]')
+const answered = page.waitForResponse(r => r.url().endsWith('/sandboxes') && r.request().method() === 'POST', { timeout: 300000 })
+await page.click('[data-new-form] button[value=create]')
+const answer = await answered, sent = answer.request().postDataJSON()
+if ('name' in sent) fail(`a name was sent: ${sent.name}`)
+if (answer.status() !== 201) fail(`a create without a name: ${answer.status()}`)
+const picked = (await answer.json()).name
+console.log(`created ${picked.replace(/^[^-]+-/, '')}`)
+await page.waitForFunction(n => new URLSearchParams(location.search).get('open') === n && !document.querySelector('tr[data-name$=")"]'), picked, { timeout: 30000 })
+  .catch(async () => fail(`the page of ${picked} did not open: ${page.url()} [${await panel()}]`))
+if (errors.length) fail(`script errors: ${errors.join('; ')}`)
+pass(`without a name: ${picked} was made, and its page opened`)
 await browser.close()
