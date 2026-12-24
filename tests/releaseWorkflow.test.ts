@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 import yaml from 'js-yaml'
 
@@ -81,6 +82,18 @@ describe('the release workflows', () => {
     expect(runs(codex.jobs.push.steps)).toContain("echo 'FROM tested' >")
     expect(codex.jobs.push.steps.find(s => s.id === 'push')!.with!['build-contexts']).toContain('@${{ steps.tested.outputs.digest }}')
     expect(runs(codex.jobs.build.steps)).toContain('tests/codex-image.sh')
+  })
+
+  it("end each release's text with how to check it, for that version", () => {
+    const text = execFileSync('bash', ['scripts/release-notes.sh', 'v0.26.0'], { cwd: root, encoding: 'utf8' })
+    const [changes, check] = text.split('### Check what you install')
+    expect(changes).toContain('Signed releases.')
+    expect(changes).not.toMatch(/^## /m) // neither its own heading nor the version before
+    expect(check).toContain('https://github.com/csakaszamok/p9m/blob/v0.26.0/docs/verify.md')
+    expect(check).toContain('cosign verify ghcr.io/csakaszamok/p9m:0.26.0 ')
+    expect(check).toContain(`release.yml@refs/tags/v0.26.0 `)
+    expect(check).toContain('.spdx.json')
+    for (const j of ['release', 'dry-run']) expect(runs(release.jobs[j].steps), j).toContain('scripts/release-notes.sh "$TAG"')
   })
 
   // "Re-run failed jobs" keeps what the check job found out the first time
