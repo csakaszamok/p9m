@@ -214,7 +214,7 @@ function ofHostFolders(make: string, hosts: string[], roots = '$D/root', disks: 
   fs.writeFileSync(path.join(dir, 'p9m/.env'), inDir(`HOST_MOUNT_ROOTS=${roots}\n${env2}`))
   const label = JSON.stringify(hosts.map((h, i) => ({ host: inDir(h), target: `/mnt/${i}`, readonly: true })))
   fs.writeFileSync(path.join(dir, 'p9m/opt/sandboxes/admin/p9m-a/docker-compose.yml'), `services:\n  sandbox:\n    labels:\n      p9m.mounts: '${label.replace(/'/g, "''")}'\n`)
-  fs.writeFileSync(path.join(dir, 'mountinfo'), disks.map(d => `1 1 8:1 / ${inDir(d).replace(/ /g, '\\040')} rw - ext4 /dev/x rw\n`).join(''))
+  fs.writeFileSync(path.join(dir, 'mountinfo'), disks.map(d => `1 1 8:1 / ${inDir(d).replace(/\\/g, '\\134').replace(/ /g, '\\040')} rw - ext4 /dev/x rw\n`).join(''))
   try { return execFileSync('bash', ['-c', `set -euo pipefail\nwarn() { echo "WARN $1 -> $2"; }\n${env}\ndocker_ok=false\nP9M_MOUNTINFO=${dir}/mountinfo\nD=${dir}\nmkdir -p "$D/root/real/sub" "$D/out/x"\n${make}\n${part}`], { cwd: path.join(dir, 'p9m'), encoding: 'utf8' }).split(dir).join('$D') } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 }
 

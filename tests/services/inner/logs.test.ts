@@ -236,7 +236,7 @@ describe('followLogs', () => {
     const f = fake([WEB])
     const { h, texts } = run(f)
     await h.ready
-    f.streams.get('web')!.write(at(1, 'hello').replace('\n', '\r\n'))
+    f.streams.get('web')!.write(at(1, 'hello').replace(/\n$/, '\r\n'))
     await vi.waitFor(() => expect(texts()).toContain('web:out:hello'))
   })
 

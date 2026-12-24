@@ -12,7 +12,7 @@ describe('the API page (/swagger)', () => {
   it('loads files from our own address only, and has no script or style of its own in the page', async () => {
     const loaded = [...body.matchAll(/(?:src|href)="([^"]*)"/g)].map(m => m[1])
     expect(loaded).toEqual(['/assets/swagger-ui.css', '/assets/swagger-ui-bundle.js', '/assets/swagger.js'])
-    expect(body).not.toMatch(/<script>|<style|style=|https?:\/\//)
+    expect(body).not.toMatch(/<script(?![^>]*\ssrc=)|<style|style=|https?:\/\//i)
     for (const f of loaded) {
       const res = await asset(new Request(`http://p9m.lvh.me${f}`))
       expect([f, res.status, res.headers.get('content-type')]).toEqual([f, 200, f.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8'])

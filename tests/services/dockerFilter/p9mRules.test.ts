@@ -329,7 +329,7 @@ describe('p9m rules: SYS_ADMIN only with the seccomp profile without mount and n
 
   // Two readers may not agree on which of the two counts: never sent on as it came
   it('a key given twice does not reach Docker', async () => {
-    const twice = PROFILE.replace('{', '{"defaultAction":"SCMP_ACT_ALLOW",')
+    const twice = `{"defaultAction":"SCMP_ACT_ALLOW",${PROFILE.replace(/^\s*\{/, '')}`
     const kept = await checkCreate(restic({ SecurityOpt: [`seccomp=${twice}`] }), host)
     expect((kept.HostConfig as { SecurityOpt: string[] }).SecurityOpt).toEqual(WITH_PROFILE)
   })

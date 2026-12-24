@@ -40,9 +40,9 @@ const plain = (html: string) => html.replace(/<wbr>/g, '')
 const tab = (v: Record<string, unknown>, ctx: Record<string, unknown> = {}) => plain(E.egressTab(v, { ...owner, ...ctx }))
 /** The waiting line of one host, as HTML */
 const lineOf = (html: string, host: string) => {
-  const m = new RegExp(`<tr[^>]*data-egress-line[^>]*>(?:(?!</tr>)[\\s\\S])*?${host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\s\\S]*?</tr>`).exec(html)
-  if (!m) throw new Error(`no line for ${host}`)
-  return m[0]
+  const line = (html.match(/<tr[^>]*data-egress-line[^>]*>[\s\S]*?<\/tr>/g) ?? []).find(l => l.slice(l.indexOf('>')).includes(host))
+  if (!line) throw new Error(`no line for ${host}`)
+  return line
 }
 const acts = (html: string) => [...html.matchAll(/data-egress-act="([a-z-]+)"/g)].map(m => m[1])
 
@@ -535,7 +535,7 @@ describe('no color-only marks', () => {
   })
   it('every mark in the tab carries words: the warn and ok spans hold text', () => {
     const html = tab(view({ may: ADMIN, mode: 'monitor', private_open: true }))
-    for (const m of html.matchAll(/<span class="(?:warn|ok)[^"]*"[^>]*>([\s\S]*?)<\/span>/g)) expect(m[1].replace(/<[^>]+>|[⚠✓]/g, '').trim()).not.toBe('')
+    for (const m of html.matchAll(/<span class="(?:warn|ok)[^"]*"[^>]*>([\s\S]*?)<\/span>/g)) expect(m[1]).toMatch(/(?:^|>)[^<>]*[^<>\s⚠✓]/)
   })
 })
 

@@ -54,7 +54,7 @@ if (o.role === 'web') {
       const url = req.url!
       if (url.includes('/logs')) {
         res.flushHeaders()
-        if (what === 'honest') return honest(res, Number(/tail=(\d+)/.exec(url)?.[1] ?? 0))
+        if (what === 'honest') return honest(res, Math.min(1000, Number(/tail=(\d+)/.exec(url)?.[1] ?? 0)))
         if (what === 'names') return
         // Quiet after that; with all else, some that write without end
         return what !== 'all' || Number.parseInt(url.split('/')[2].slice(-4), 16) < 90 ? void res.write(NO_END) : flood(res)
