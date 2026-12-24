@@ -23,13 +23,17 @@ describe('its hint about the name', () => {
   const RUNTIMES = [{ name: 'sysbox', instant: true }, { name: 'kata' }]
   const hint = (more = {}, runtimes = RUNTIMES) => P.newNameHint({ ...OPENED, ...more }, BEGINS, runtimes)
   it('says that it is there at once only where a ready one could be given', () => {
-    expect(hint()).toBe('leave it empty: it is there at once')
+    expect(hint()).toBe('optional: without one it is there at once')
     // Extra keys are no reason to make one
-    expect(hint({ ssh_keys: 'ssh-ed25519 A' })).toBe('leave it empty: it is there at once')
-    expect(hint({}, [{ name: 'sysbox', instant: false }])).toBe('leave it empty')
+    expect(hint({ ssh_keys: 'ssh-ed25519 A' })).toBe('optional: without one it is there at once')
+    expect(hint({}, [{ name: 'sysbox', instant: false }])).toBe('optional')
     // The list is not there yet
-    expect(hint({}, [])).toBe('leave it empty')
-    for (const other of [{ runtime: 'kata' }, { template: 'starter' }, { cpus: '1' }, { memory: '1g' }, { idle_timeout: '1h' }, { deep_sleep_after: '1d' }]) expect(hint(other), JSON.stringify(other)).toBe('leave it empty')
+    expect(hint({}, [])).toBe('optional')
+    for (const other of [{ runtime: 'kata' }, { template: 'starter' }, { cpus: '1' }, { memory: '1g' }, { idle_timeout: '1h' }, { deep_sleep_after: '1d' }]) expect(hint(other), JSON.stringify(other)).toBe('optional')
+  })
+  it('goes once a name is typed', () => {
+    expect(hint({ name: 'shop' })).toBe('')
+    expect(hint({ name: '  ' })).toBe('optional: without one it is there at once')
   })
   it('the field is empty and may stay so', () => {
     const input = /<input name="name"[^>]*>/.exec(SANDBOX_VIEW_BODY)![0]
