@@ -9,9 +9,9 @@
 
 Think of it as a self-hosted Vercel for the apps your team and its agents spin up. You deploy with `docker compose`, or your agent does.
 
-**About 10 seconds** from *New sandbox* to your own Docker and a public URL for your app; a sleeping sandbox is back in under 10. (Measured with the images already pulled: the first sandbox on a new server also downloads them.)
+**About 5 seconds** from *New sandbox* to your own Docker and a first app answering at its own public URL; a sleeping sandbox is back in under 10. (Measured with the `starter` template and the images already pulled: the first sandbox on a new server also downloads them.)
 
-<a href="docs/media/demo.gif"><img src="docs/media/demo-thumb.webp" alt="Creating a sandbox and opening its app, in real time: about 5 seconds" width="100%"></a>
+<a href="docs/media/demo.gif"><img src="docs/media/demo-thumb.webp" alt="Creating a sandbox and opening its app, in real time: about 4 seconds" width="100%"></a>
 
 - **Its own Docker daemon** for every sandbox (with a Portainer UI if you want one)
 - **A public URL for every app**, and TLS addresses for Postgres, Redis and SSH
@@ -27,11 +27,11 @@ Purgatorium abstracts away infrastructure complexity and operational overhead, p
 
 ### The same from a script or an agent
 
-All real runs, in real time; press one to watch it.
+All real runs, in real time; press one to watch it. The agent's is from an earlier release, when a new sandbox came with the hello app by itself, drawn again with today's names.
 
 <table><tr>
-<td width="33%"><a href="docs/media/api-curl.gif"><img src="docs/media/api-curl-thumb.webp" alt="Creating a sandbox with curl and calling its app, in real time: about 7 seconds" width="100%"></a></td>
-<td width="33%"><a href="docs/media/mcp-agent.gif"><img src="docs/media/mcp-agent-thumb.webp" alt="Claude Code creates a sandbox through the MCP server and checks its app, in real time" width="100%"></a></td>
+<td width="33%"><a href="docs/media/api-curl.gif"><img src="docs/media/api-curl-thumb.webp" alt="Creating a sandbox with curl and calling its app, in real time: about 2 seconds" width="100%"></a></td>
+<td width="33%"><a href="docs/media/mcp-agent.gif"><img src="docs/media/mcp-agent-thumb.webp" alt="Claude Code creates a sandbox through the MCP server and checks its app (an earlier run, drawn again with today's names)" width="100%"></a></td>
 <td width="33%"><a href="docs/media/mcp-rpc.gif"><img src="docs/media/mcp-rpc-thumb.webp" alt="The MCP server called with curl: tools/list, then create_sandbox, in real time" width="100%"></a></td>
 </tr></table>
 
@@ -49,7 +49,7 @@ sed -i 's/^ADMIN_LOGIN=.*/ADMIN_LOGIN=on/' .env   # its sign-in is off by defaul
 docker compose up -d
 ```
 
-Open **http://p9m.lvh.me** (`lvh.me` and all its subdomains point to `127.0.0.1`, so no DNS to set up), sign in as administrator with the password `setup.sh` printed, and press **New sandbox**. The first one takes a minute or two while the images are pulled; after that about 10 seconds. Its app opens at its own `http://<name>-….lvh.me` address.
+Open **http://p9m.lvh.me** (`lvh.me` and all its subdomains point to `127.0.0.1`, so no DNS to set up), sign in as administrator with the password `setup.sh` printed, and press **New sandbox**. The first one takes a minute or two while the images are pulled; after that a few seconds. Its app opens at its own `http://<name>-….lvh.me` address.
 
 > **An app takes seconds to open the first time?** In Chrome, *Settings → Privacy and security → Security → Use secure DNS*: with "your current service provider" each new `*.lvh.me` name can wait for a slow or filtering resolver. Turn it off, or pick a provider such as Cloudflare (1.1.1.1).
 
