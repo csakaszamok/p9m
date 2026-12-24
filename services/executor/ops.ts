@@ -134,10 +134,10 @@ export interface ExecutorOps {
   'sandbox.createGeneratedKey': { in: Named; out: { privateKey: string } }
   /** null: it has none. The web cannot read the file */
   'sandbox.generatedKey': { in: Named; out: { privateKey: string } | null }
-  /** liveTokens: those that reach it now; the key of any other goes */
+  /** liveTokens: those that reach it now; the key of any other goes. removed: how many went, without add and move */
   'claudeCode.keys': {
     in: Named & { add?: { tokenId: string; key: string }; move?: { from: string; to: string }; liveTokens: string[] }
-    out: { added?: boolean; count: number } | { error: string }
+    out: { added?: boolean; count: number; removed?: number } | { error: string }
   }
   /** restart: what it answers; without it they load at its next start */
   'dockerKeys.rotate': { in: Named & { restart: boolean }; out: StartAnswer | null }

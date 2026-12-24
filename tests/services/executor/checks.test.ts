@@ -142,6 +142,7 @@ describe('what a system task may give', () => {
   it.each<[SystemTask, OpName | 'shell', Record<string, unknown>?]>([
     ['tcp', 'shell'], ['wake', 'claudeCode.keys', { add: { tokenId: 't', key: KEY } }], ['wake', 'claudeCode.keys', { move: { from: 'a', to: 'b' } }],
     ['ssh-keys', 'sandbox.setAuthorizedKeys', { onlyRemove: undefined }], ['ssh-keys', 'sandbox.setAuthorizedKeys', { onlyRemove: false }], ['ssh-keys', 'sandbox.addExtraKey'],
+    ['ssh-keys', 'claudeCode.keys', { add: { tokenId: 't', key: KEY } }], ['ssh-keys', 'claudeCode.keys', { move: { from: 'a', to: 'b' } }],
     ['wake', 'egress.change'], ['access', 'sandbox.setAuthorizedKeys'], ['access', 'claudeCode.keys'], ['deep-sleep', 'sandbox.deepSleep', { ifDue: undefined }], ['deep-sleep', 'sandbox.deepSleep', { ifDue: false }],
     ['backup', 'backup.run'], ['backup', 'sandbox.resume'], ['wake', 'sandbox.start', { sleep: 'p9m-other' }], ['tcp', 'sandbox.start', { sleep: 'p9m-other' }], ['session-watch', 'sandbox.start', { sleep: 'p9m-other' }],
     ['egress', 'egress.change', { change: { mode: {} } }], ['egress', 'egress.change', { change: { gateway: {} } }], ['audit', 'audit.event'],
@@ -157,9 +158,9 @@ describe('what a system task may give', () => {
     expect(inner.shell).not.toHaveBeenCalled()
   })
 
-  it('wake still takes keys away: claudeCode.keys with liveTokens only', async () => {
+  it.each<SystemTask>(['wake', 'ssh-keys'])('%s takes keys away: claudeCode.keys with liveTokens only', async task => {
     const { inner, calls } = fakeInner()
-    await checked(inner, deps()).call(sys('wake'), 'claudeCode.keys', { name: 'p9m-a', liveTokens: ['t1'] })
+    await checked(inner, deps()).call(sys(task), 'claudeCode.keys', { name: 'p9m-a', liveTokens: ['t1'] })
     expect(calls).toEqual(['claudeCode.keys'])
   })
 
@@ -184,7 +185,7 @@ describe('what a system task may give', () => {
       'last-seen': ['sandbox.remember'],
       'follow-up': ['sandbox.created', 'backup.restoreJob', 'backup.restoreCreated', 'backup.restoreCommit', 'backup.restoreAbandon', 'sandbox.create'],
       registry: ['registry.token'],
-      'ssh-keys': ['sandbox.setAuthorizedKeys'],
+      'ssh-keys': ['sandbox.setAuthorizedKeys', 'claudeCode.keys'],
     })
   })
 })

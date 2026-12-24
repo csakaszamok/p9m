@@ -76,6 +76,7 @@ const HELPERS: Record<string, OpName[]> = {
   'services/hub/list.ts: hub listSandboxStates': LISTS,
   'services/portainerToken.ts: wake startSandbox': START,
   'services/sandboxCreate.ts: summary hostInfo': ['host.info'],
+  'services/sandboxKeys.ts: ssh-keys claudeCodeKeys': ['claudeCode.keys'],
   'services/sessionWatch.ts: session-watch startSandbox': START,
   'services/summary.ts: summary hostInfo': ['host.info'],
   'services/summary.ts: summary listSandboxStates': LISTS,
