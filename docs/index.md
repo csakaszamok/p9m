@@ -12,7 +12,7 @@ hide:
 
 **About 10 seconds** from *New sandbox* to your own Docker and a public URL for your app; a sleeping sandbox is back in under 10. (Measured with the images already pulled: the first sandbox on a new server also downloads them.)
 
-<video controls preload="none" playsinline poster="media/demo-poster.webp" src="media/demo.mp4" aria-label="Creating a sandbox and opening its app, in real time: about 10 seconds" style="width:100%;max-width:960px;border-radius:8px"></video>
+<video controls preload="none" playsinline poster="media/demo-poster.webp" src="media/demo.mp4" aria-label="Creating a sandbox and opening its app, in real time: about 5 seconds" style="width:100%;max-width:960px;border-radius:8px"></video>
 
 The same from a script or an agent, all real runs:
 
