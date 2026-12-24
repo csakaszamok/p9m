@@ -12,8 +12,9 @@ async function ownersKeys(name: string, signed: string): Promise<string[]> {
   return (await import('../proof')).proofs().keys(signed, owner)
 }
 
-const setAuthorizedKeys: Handler<'sandbox.setAuthorizedKeys'> = async (_caller, { name, ownerKeys }) => {
+const setAuthorizedKeys: Handler<'sandbox.setAuthorizedKeys'> = async (_caller, { name, ownerKeys, onlyRemove }) => {
   const lines = await ownersKeys(name, ownerKeys)
+  if (onlyRemove) return (await ssh()).takeOutRemovedKeys(name, lines)
   return { count: (await ssh()).writeAuthorizedKeys(name, lines) }
 }
 const addExtraKey: Handler<'sandbox.addExtraKey'> = async (_caller, { name, key, ownerKeys }) => {

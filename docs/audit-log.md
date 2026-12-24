@@ -29,7 +29,7 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 | `token.revoke` | A token is revoked, by its id or by itself (`DELETE /tokens/self`); the `target` names whose it was |
 | `token.list` | Someone lists their tokens (or the admin, everyone's) |
 | `ssh_key.add` | An SSH public key is added (`name`, `type`, `fingerprint`) |
-| `ssh_key.remove` | An SSH key is removed |
+| `ssh_key.remove` | An SSH key is removed (`not_updated`: the sandboxes it could not be taken out of yet) |
 | `user.list` | The admin lists the accounts |
 | `user.remove` | The admin forgets an account's stats row (`DELETE /users/:account`) |
 | `name.list` | The admin lists the names of deleted sandboxes, with their owners |

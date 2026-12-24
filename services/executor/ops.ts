@@ -128,7 +128,8 @@ export interface ExecutorOps {
   'sandbox.setMounts': { in: Named & { mounts: HostMount[] }; out: HostMount[] }
 
   // Keys and access files. ownerKeys: the sandbox's owner's, signed (as in CreateArgs)
-  'sandbox.setAuthorizedKeys': { in: Named & { ownerKeys: string }; out: { count: number } }
+  /** onlyRemove: what is no key of theirs goes, none is added. removed: how many went */
+  'sandbox.setAuthorizedKeys': { in: Named & { ownerKeys: string; onlyRemove?: boolean }; out: { count: number; removed?: number } }
   'sandbox.addExtraKey': { in: Named & { key: string; ownerKeys: string }; out: { added: boolean } | { error: string } }
   'sandbox.createGeneratedKey': { in: Named; out: { privateKey: string } }
   /** null: it has none. The web cannot read the file */

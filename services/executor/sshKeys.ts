@@ -30,6 +30,33 @@ export function addSandboxKey(name: string, key: string, ownerKeys: string[], us
 
 /** authorized_keys = the owner's keys (a line each, named) + the keys given when the sandbox was created. sshd reads it on every login. */
 export function writeAuthorizedKeys(name: string, ownerKeys: string[], usersDir = sandboxParent(name)): number {
+  const lines = keysOf(name, ownerKeys, usersDir)
+  // In place, not tmp + rename: the sandbox has this one file bind-mounted, and such a mount follows
+  // the file, not the path — after a rename a running sandbox (Linux engine) would keep the old keys.
+  // sshd reads it on every login, so the worst case is one login during the write.
+  overwriteSandboxFile(path.join(usersDir, name), 'authorized_keys', lines.map(l => `${l}\n`).join(''))
+  return lines.length
+}
+
+/** The lines of authorized_keys that are none of those above go, and none is added; without any the file stays as it is */
+export function takeOutRemovedKeys(name: string, ownerKeys: string[], usersDir = sandboxParent(name)): { count: number; removed: number } {
+  // The key alone: its name may have been written otherwise
+  const keyOf = (line: string) => line.trim().split(/\s+/, 2).join(' ')
+  const good = new Set(keysOf(name, ownerKeys, usersDir).map(keyOf))
+  let count = 0, removed = 0
+  // Without the file no key opens it
+  if (!fs.existsSync(path.join(usersDir, name, 'authorized_keys'))) return { count, removed }
+  shortenSandboxFile(path.join(usersDir, name), 'authorized_keys', text => {
+    const all = text.split('\n').filter(l => l.trim()), kept = all.filter(l => good.has(keyOf(l)))
+    count = kept.length
+    removed = all.length - kept.length
+    return removed ? kept.map(l => `${l}\n`).join('') : null
+  })
+  return { count, removed }
+}
+
+/** The keys that open it: its owner's, those it was made with, and the generated one */
+function keysOf(name: string, ownerKeys: string[], usersDir: string): string[] {
   const dir = path.join(usersDir, name)
   const extraFile = path.join(dir, 'ssh-extra-keys')
   const extra = fs.existsSync(extraFile) ? fs.readFileSync(extraFile, 'utf8').split('\n').map(l => l.trim()).filter(Boolean) : []
@@ -37,11 +64,7 @@ export function writeAuthorizedKeys(name: string, ownerKeys: string[], usersDir 
   const generated = fs.existsSync(genPub) ? [fs.readFileSync(genPub, 'utf8').trim()].filter(Boolean) : []
   const all = [...ownerKeys, ...extra, ...generated], lines = all.filter(l => !isShortRsa(l)), short = all.filter(isShortRsa)
   if (short.length) console.warn(`[ssh-keys] ${name}: RSA keys under 2048 bits left out: ${short.map(keyForLog).join(', ')}`)
-  // In place, not tmp + rename: the sandbox has this one file bind-mounted, and such a mount follows
-  // the file, not the path — after a rename a running sandbox (Linux engine) would keep the old keys.
-  // sshd reads it on every login, so the worst case is one login during the write.
-  overwriteSandboxFile(dir, 'authorized_keys', lines.map(l => `${l}\n`).join(''))
-  return lines.length
+  return lines
 }
 
 /**

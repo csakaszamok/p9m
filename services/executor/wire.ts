@@ -26,7 +26,7 @@ import type { Caller, SystemCaller, SystemTask } from './types'
 // ---- The caller
 
 /** Every system task: a header naming another is refused */
-export const SYSTEM_TASKS = ['deep-sleep', 'session-watch', 'lock-watch', 'wake', 'tcp', 'egress', 'access', 'audit', 'backup', 'disk', 'hub', 'quota', 'summary', 'web-start', 'events', 'last-seen', 'follow-up', 'registry'] as const satisfies readonly SystemTask[]
+export const SYSTEM_TASKS = ['deep-sleep', 'session-watch', 'lock-watch', 'wake', 'tcp', 'egress', 'access', 'audit', 'backup', 'disk', 'hub', 'quota', 'summary', 'web-start', 'events', 'last-seen', 'follow-up', 'registry', 'ssh-keys'] as const satisfies readonly SystemTask[]
 // Each SystemTask is in the list (a task added to types.ts and not here fails to compile)
 const allTasks: Record<SystemTask, true> = Object.fromEntries(SYSTEM_TASKS.map(t => [t, true])) as Record<(typeof SYSTEM_TASKS)[number], true>
 void allTasks
@@ -263,7 +263,7 @@ export const OP_SCHEMAS: Schemas = {
   'sandbox.setDiskLimit': s(withName({ bytes: int(0, Number.MAX_SAFE_INTEGER) })),
   'sandbox.setMounts': s(withName({ mounts: arrayOf(mount, 50) })),
 
-  'sandbox.setAuthorizedKeys': s(withName({ ownerKeys: SIGNED_KEYS })),
+  'sandbox.setAuthorizedKeys': s(withName({ ownerKeys: SIGNED_KEYS, onlyRemove: bool }, ['onlyRemove'])),
   'sandbox.addExtraKey': s(withName({ key: PASTED_KEY, ownerKeys: SIGNED_KEYS })),
   'sandbox.createGeneratedKey': s(named),
   'sandbox.generatedKey': s(named),

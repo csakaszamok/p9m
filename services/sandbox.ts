@@ -9,7 +9,7 @@ import { forgetClock, knowIncarnation, waitForgotten } from './executorEvents'
 import { LoginDownError } from './login/client'
 import { proofFor, staleProofs } from './login/context'
 import { login } from './login/index'
-import { ownerKeysOf, refreshSshKeys, withOwnerKeys, type OwnerKeys } from './sandboxKeys'
+import { ownerKeysOf, lookAtKeysAgain, refreshSshKeys, withOwnerKeys, type OwnerKeys } from './sandboxKeys'
 import { getSandbox, listSandboxes, listSandboxStates, sandboxMeta, suggestName, type SandboxInfo } from './sandboxView'
 import { openSleepSession, primeRun, withoutProbes } from './sleepSession'
 import { createStepTimer } from './stepTimer'
@@ -80,7 +80,10 @@ export const sandboxService = {
     // A key added or taken away while it was being made
     try {
       if ((await ownerKeysOf(args.owner)).lines.join() !== keys.lines.join()) await refreshSshKeys(caller, name, args.owner)
-    } catch (err) { console.error(`[ssh-keys] ${name}: its owner's keys changed while it was made, and could not be written into it (add or remove a key once more, which writes them again):`, err instanceof Error ? err.message : err) }
+    } catch (err) {
+      lookAtKeysAgain(name)
+      console.error(`[ssh-keys] ${name}: its owner's keys may have changed while it was made, and could not be written into it (a removed one is taken out within minutes; for one added, add or remove a key once more):`, err instanceof Error ? err.message : err)
+    }
     return whileFinishing(name, async () => {
       timer.lap('made')
       forgetGateways() // its gateway's address is a new one

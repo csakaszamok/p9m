@@ -28,9 +28,10 @@ export const READ_OPS: ReadonlySet<string> = new Set([
   'registry.token',
 ])
 
-/** What looks at every running sandbox once a minute, and seldom has anything to do: that a call of it did nothing */
+/** What looks at every sandbox, once a minute or at each start, and seldom has anything to do: that a call of it did nothing */
 export const didNothing = (op: string, answer: unknown): boolean =>
-  op === 'timers.restartCompanions' && (answer as { stopped: string[] }).stopped.length === 0
+  (op === 'timers.restartCompanions' && (answer as { stopped: string[] }).stopped.length === 0) ||
+  (op === 'sandbox.setAuthorizedKeys' && (answer as { removed?: number }).removed === 0)
 
 /** Answered by a sandbox's own Docker */
 const INNER_LISTS: ReadonlySet<string> = new Set(['inner.apps', 'inner.containers', 'inner.volumes'])

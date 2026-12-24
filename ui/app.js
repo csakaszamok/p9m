@@ -995,7 +995,11 @@ function initSshKeys() {
   $('[data-ssh-key-rows]').addEventListener('click', async e => {
     const b = e.target.closest('button[data-delete-key]'); if (!b) return
     if (!await confirmDialog(`Delete the key ${b.dataset.keyName}? It stops letting you into your sandboxes at once.`, 'Delete')) return
-    try { await api(`/ssh-keys/${encodeURIComponent(b.dataset.deleteKey)}`, { method: 'DELETE' }); loadSshKeys() } catch (err) { alert(err.message) }
+    try {
+      const { not_updated: behind = [] } = await api(`/ssh-keys/${encodeURIComponent(b.dataset.deleteKey)}`, { method: 'DELETE' })
+      loadSshKeys()
+      if (behind.length) alert(`The key is deleted, but it could not be taken out of these sandboxes yet, and still opens them: ${behind.join(', ')}. Purgatorium tries again every minute.`)
+    } catch (err) { alert(err.message) }
   })
   loadSshKeys()
 }

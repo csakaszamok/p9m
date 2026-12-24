@@ -64,7 +64,7 @@
 | `GET` | `/sandboxes/:name/terminal` | The browser terminal (page; the same path as a websocket: the shell; `?container=<name>`: in that container of the sandbox's own Docker) |
 | `GET` | `/sandboxes/:name/logs` | The logs page (signed-in browsers) |
 | `GET` | `/sandboxes/:name/logs/stream` | The sandbox's app logs as Server-Sent Events: the last 100 lines of every container, then live (token too); 503 when its Docker cannot be reached just now: try again |
-| `DELETE` | `/ssh-keys/:id` | Delete one of your keys (it stops working at once) |
+| `DELETE` | `/ssh-keys/:id` | Delete one of your keys (it stops working at once). `not_updated` in the answer names the sandboxes it could not be taken out of: it still opens those until that works, which is tried again every minute |
 | `GET` | `/templates/:name` | A template's `compose.yaml` as written (`compose`), to show before a create |
 | `GET` | `/me` | Who you are signed in as, Purgatorium's own address (`url`), your running sandboxes and limit, and `server_places`: the sandbox places on the server, `used` and `limit` (`null` without a server limit) |
 | `PUT` | `/me/view` | The web UI's view for this account: `{"view": "simple"}` or `"advanced"` (`GET /me` returns it as `view`, and whether the account may switch as `view_switch`); only the admin switches: a user gets 403 |

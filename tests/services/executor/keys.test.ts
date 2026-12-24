@@ -12,7 +12,7 @@ const { createInProcessExecutor } = await import('../../../services/executor/inP
 const { executor, setExecutorForTests } = await import('../../../services/executor')
 const { forgetSandboxDir } = await import('../../../services/sandboxPaths')
 const { copyConsent, copyHistory } = await import('../../../services/copyConsent')
-const { addClaudeCodeKey, ownerKeysOf, refreshClaudeCodeKeys, refreshOwnerSandboxes, revokeTokenAndKeys } = await import('../../../services/sandboxKeys')
+const { addClaudeCodeKey, ownerKeysOf, refreshClaudeCodeKeys, refreshOwnerSandboxes, revokeTokenAndKeys, createKeyWatch } = await import('../../../services/sandboxKeys')
 const { withLogin } = await import('../../../services/login/context')
 const { addSshKey, listSshKeys, removeSshKey } = await import('../../../services/sshKeys')
 const { createCreatorToken } = await import('../../helpers/creatorToken')
@@ -215,5 +215,83 @@ describe('the web: a list read before a key was taken away is never written afte
     addSshKey('alice', KEY, 'laptop')
     await refreshOwnerSandboxes(admin, 'alice')
     expect(keys()).toBe(`${KEY} laptop\n`)
+  })
+})
+
+describe('a removed SSH key that is still in a sandbox', () => {
+  const quiet = () => vi.spyOn(console, 'error').mockImplementation(() => {})
+  /** The executor answers nothing until it is let: a restart of it, a full disk */
+  function awayUntil(): () => void {
+    const real = createInProcessExecutor()
+    let away = true
+    setExecutorForTests({ ...real, call: async (...a: Parameters<typeof real.call>) => { if (away) throw new Error('the executor is away'); return real.call(...a) } } as typeof real)
+    return () => { away = false }
+  }
+  /** Both keys in the sandbox, then the first is off the owner's list and nothing else has happened */
+  async function removedFromTheListOnly(): Promise<void> {
+    addSshKey('alice', KEY, 'laptop')
+    addSshKey('alice', KEY2, 'desk')
+    await refreshOwnerSandboxes(admin, 'alice')
+    removeSshKey(listSshKeys('alice').find(k => k.name === 'laptop')!.id, 'alice')
+  }
+  const both = `${KEY} laptop\n${KEY2} desk\n`
+
+  it('the executor is away as it is removed: the sandbox is named, and the next round takes the key out', async () => {
+    const errors = quiet(), watch = createKeyWatch()
+    await watch.runOnce()
+    await removedFromTheListOnly()
+    const back = awayUntil()
+    try {
+      expect(await refreshOwnerSandboxes(admin, 'alice')).toEqual([A])
+      expect(keys()).toBe(both)
+      await watch.runOnce()
+      expect(keys()).toBe(both)
+      back()
+      await watch.runOnce()
+      expect(keys()).toBe(`${KEY2} desk\n`)
+    } finally { errors.mockRestore() }
+  })
+  it('the web ended between the list and the sandboxes: its next start takes the key out', async () => {
+    await removedFromTheListOnly()
+    expect(keys()).toBe(both)
+    await createKeyWatch().runOnce()
+    expect(keys()).toBe(`${KEY2} desk\n`)
+  })
+  it("the round keeps the sandbox's own keys, and adds none that is missing", async () => {
+    fs.writeFileSync(path.join(dir, 'ssh-extra-keys'), `${KEY2} extra\n`)
+    fs.writeFileSync(path.join(dir, 'authorized_keys'), `${KEY2} named otherwise\n`)
+    addSshKey('alice', KEY, 'laptop')
+    await createKeyWatch().runOnce()
+    expect(keys()).toBe(`${KEY2} named otherwise\n`)
+  })
+  it('nothing to take out: the file is not written, and the answer says so', async () => {
+    addSshKey('alice', KEY, 'laptop')
+    await refreshOwnerSandboxes(admin, 'alice')
+    const write = vi.spyOn(fs, 'ftruncateSync'), writes = vi.spyOn(fs, 'writeSync')
+    try {
+      expect(await executor().call(admin, 'sandbox.setAuthorizedKeys', { name: A, ownerKeys: await signedKeys(), onlyRemove: true })).toEqual({ count: 1, removed: 0 })
+      expect([write.mock.calls.length, writes.mock.calls.length]).toEqual([0, 0])
+    } finally { write.mockRestore(); writes.mockRestore() }
+  })
+  it('no authorized_keys: no key opens it, so nothing is made and nothing said', async () => {
+    const errors = quiet()
+    try {
+      await createKeyWatch().runOnce()
+      expect(errors).not.toHaveBeenCalled()
+    } finally { errors.mockRestore() }
+    expect(fs.existsSync(path.join(dir, 'authorized_keys'))).toBe(false)
+  })
+  it('it goes on failing: said once, tried each round; a sandbox deleted meanwhile is let go', async () => {
+    const errors = quiet(), watch = createKeyWatch()
+    await removedFromTheListOnly()
+    awayUntil()
+    try {
+      for (let i = 0; i < 3; i++) await watch.runOnce()
+      expect(errors.mock.calls.filter(c => String(c[0]).includes(A))).toHaveLength(1)
+      fs.rmSync(dir, { recursive: true, force: true })
+      forgetSandboxDir()
+      await watch.runOnce()
+      expect(errors.mock.calls.filter(c => String(c[0]).includes(A))).toHaveLength(1)
+    } finally { errors.mockRestore() }
   })
 })
