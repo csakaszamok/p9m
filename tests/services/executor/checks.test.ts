@@ -187,11 +187,11 @@ describe('what a system task may give', () => {
   })
 })
 
-describe("the whole server's use (host.info: load)", () => {
+describe("the whole server's use and the ready sandboxes (host.info: load, pool)", () => {
   it('for the admin only: no other user, no system task gets it, asked for by name', async () => {
     const { inner, calls } = fakeInner()
     const exec = checked(inner, deps())
-    for (const want of [['load'], ['resources', 'load']]) {
+    for (const want of [['load'], ['resources', 'load'], ['pool'], ['resources', 'pool']]) {
       for (const who of Object.keys(CALLERS) as Who[]) expect([who, await outcome(exec, CALLERS[who], 'host.info', { want })]).toEqual([who, CALLERS[who].role === 'admin' ? 'ok' : 403])
       calls.length = 0
       for (const t of TASKS) expect([t, await outcome(exec, sys(t), 'host.info', { want })]).toEqual([t, 403])
@@ -222,8 +222,8 @@ describe("an admin's limited token is not the admin", () => {
   it.each(LIMITED)("%s: none of the admin's operations", async (_, c) => {
     for (const op of (Object.keys(ACCESS) as OpName[]).filter(o => ACCESS[o] === 'admin')) await expect(run(c, op, SAMPLE[op]), op).rejects.toMatchObject({ status: 403, message: `the admin's only: ${op}` })
   })
-  it.each(LIMITED)("%s: not the whole server's use", async (_, c) => {
-    await expect(run(c, 'host.info', { want: ['load'] })).rejects.toMatchObject({ status: 403, message: "the admin's only: host.info load" })
+  it.each(LIMITED)("%s: neither the whole server's use nor its ready sandboxes", async (_, c) => {
+    for (const what of ['load', 'pool']) await expect(run(c, 'host.info', { want: [what] })).rejects.toMatchObject({ status: 403, message: `the admin's only: host.info ${what}` })
   })
   it.each(LIMITED)('%s: no sandbox for someone else', async (_, c) => {
     await expect(run(c, 'sandbox.create', SAMPLE['sandbox.create'])).rejects.toMatchObject({ status: 403 })

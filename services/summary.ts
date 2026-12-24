@@ -5,12 +5,13 @@ import { identityOf } from './sandboxIdentity'
 import { archiveDir } from './sandboxPaths'
 import type { Capacity } from './capacity'
 import type { Principal } from './principal'
+import type { HostInfo } from './executor/types'
 
 export interface Counts { max_running?: number | null; quota: number | null; total: number; free: number | null; running: number; asleep: number; deep_sleep: number; archived: number }
 /** The host's CPU (cores) and memory (bytes): what running sandboxes use now, what their limits reserve, and what the
  *  whole server uses now (`server`: the sandboxes and everything else on the host; absent where it cannot be read); disk
  *  as measured. */
-export interface Resources { cpu: { used: number; reserved: number; host: number; server?: number }; memory: { used: number; reserved: number; host: number; server?: number }; disk: { used: number; over: number }; capacity?: Capacity | null }
+export interface Resources { cpu: { used: number; reserved: number; host: number; server?: number }; memory: { used: number; reserved: number; host: number; server?: number }; disk: { used: number; over: number }; capacity?: Capacity | null; pool?: HostInfo['pool'] }
 export type Summary = Counts & {
   by_owner?: Array<Counts & { owner: string }>
   /** The admin: SANDBOX_MAX_TOTAL and the users' sandboxes counted against it */
@@ -61,6 +62,8 @@ const defaultDeps: Deps = {
       // As the admin, with their proof: no system task gets it (executor/checks.ts). Without it the rest still shows
       const { load } = await hostInfo(by, ['load']).catch(() => ({ load: null }))
       if (isLoad(load)) withServer(r, load)
+      const { pool } = await hostInfo(by, ['pool']).catch(() => ({ pool: undefined }))
+      if (pool) r.pool = pool
       // The disk for sandboxes: what is free, and what theirs already take
       const free = (await hostInfo(ask, ['diskFree'])).diskFree
       r.capacity = capacity({ ...host, disk: free === null ? null : free + r.disk.used }, { ...resourceDefaults().limits, disk: diskDefault().bytes }, vmOverhead((await hostInfo(ask, ['defaultRuntime'])).defaultRuntime))

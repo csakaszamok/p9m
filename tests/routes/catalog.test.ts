@@ -31,14 +31,24 @@ const req = (path: string, auth: string | null = 'Bearer admin-secret') =>
 describe('GET /runtimes and GET /templates', () => {
   it('list name, description and which one is the default (nothing else)', async () => {
     expect(await (await runtimes(req('/runtimes'))).json()).toEqual([
-      { name: 'sysbox', description: 'Sysbox', default: true, missing: null, docker: true },
-      { name: 'vm', description: 'VM (no Docker)', default: false, missing: null, docker: false },
+      { name: 'sysbox', description: 'Sysbox', default: true, missing: null, docker: true, instant: false },
+      { name: 'vm', description: 'VM (no Docker)', default: false, missing: null, docker: false, instant: false },
     ])
     expect(await (await templates(req('/templates'))).json()).toEqual([
       { name: 'starter', description: 'Portainer', default: false },
       { name: 'tcp-demo', description: 'TCP demo', default: false },
       { name: 'empty', description: 'Empty', default: true },
     ])
+  })
+
+  it('say instant for the default runtime only, and only while sandboxes of it are kept ready', async () => {
+    const { executor } = await import('../../services/executor')
+    const real = executor().call.bind(executor())
+    const spy = vi.spyOn(executor(), 'call').mockImplementation((async (caller: never, op: never, args: { want?: string[] }) =>
+      args.want?.includes('instant') ? { ...await real(caller, op, args as never) as object, instant: true } : real(caller, op, args as never)) as never)
+    try {
+      expect((await (await runtimes(req('/runtimes'))).json()).map((r: { name: string; instant: boolean }) => [r.name, r.instant])).toEqual([['sysbox', true], ['vm', false]])
+    } finally { spy.mockRestore() }
   })
 
   it('follow DEFAULT_RUNTIME / DEFAULT_TEMPLATE', async () => {

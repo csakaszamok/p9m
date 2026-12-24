@@ -13,7 +13,7 @@ import { listProjectVolumes, removeProjectContainers, removeVolume } from '../..
 import { isRemoving, removeOnce } from '../../removing'
 import { MADE_FOR_NOBODY, NOBODY } from '../../sandboxIdentity'
 import { existingRawNames, freeRawName } from '../../sandboxNames'
-import { allSandboxDirs, forgetSandboxDir, isNobodys, POOL_DIR, POOL_MARKER, sandboxDir, sandboxesDir, sandboxesMounted } from '../../sandboxPaths'
+import { allSandboxDirs, forgetSandboxDir, isNobodys, POOL_DIR, POOL_MARKER, sandboxDir, sandboxesDir, sandboxesMounted, whoseAre } from '../../sandboxPaths'
 import { creatingDone, isCreating, markCreating } from '../busy'
 import { removeLeftHolders } from '../holders'
 import { refuseOthersName, wasNobodys } from '../nameOwners'
@@ -25,11 +25,13 @@ import { writeAuthorizedKeys } from '../sshKeys'
 import { cleanUnusedBases, hasSystemVolume, removeHolder, removeSystemVolume } from '../systemBase'
 import { poolSpec } from './spec'
 
+const STATES = ['filling', 'ready', 'claimed', 'dropping'] as const
+
 /**
  * One ready sandbox of the pool: made for nobody, and taken away whole. While its marker is there it is nobody's
  * (services/sandboxPaths.ts), so the marker is in its folder before that has its name, and goes last.
  */
-export interface Marker { state: 'filling' | 'ready' | 'claimed' | 'dropping'; key: string; madeAt: string; failures?: number; error?: string }
+export interface Marker { state: typeof STATES[number]; key: string; madeAt: string; failures?: number; error?: string }
 
 /** Taken by a hand-out (give.ts), for as long as this process lives: none is ever given twice */
 export const claimed = new Set<string>()
@@ -44,16 +46,23 @@ const messageOf = (err: unknown): string => err instanceof Error ? err.message :
 export function readMarker(dir: string): Marker | null {
   try {
     const m = JSON.parse(fs.readFileSync(`${dir}/${POOL_MARKER}`, 'utf8')) as Marker | null
-    return m && typeof m.state === 'string' ? m : null
+    return m && STATES.includes(m.state) ? m : null
   } catch { return null }
 }
 
+/** A marker is there but says nothing (a damaged file, a disk's error), and its file names an owner: it may be theirs */
+export function markerUnclear(name: string, dir: string): boolean {
+  if (!fs.existsSync(`${dir}/${POOL_MARKER}`) || readMarker(dir)) return false
+  const owner = whoseAre([name]).get(name)?.said?.owner
+  return owner !== undefined && owner !== NOBODY
+}
+
 /**
- * Without its marker, but it was given: only its file does not say to whom (changed by hand). Not known counts as given.
- * Such a one is never the pool's to remove.
+ * Without its marker, but it was given: only its file does not say to whom (changed by hand). Not known counts as given,
+ * and so does a marker that cannot be read beside an owner's name. Such a one is never the pool's to remove.
  */
 export function wasGiven(name: string, dir: string): boolean {
-  if (fs.existsSync(`${dir}/${POOL_MARKER}`)) return false
+  if (fs.existsSync(`${dir}/${POOL_MARKER}`)) return markerUnclear(name, dir)
   if (fs.existsSync(`${dir}/incarnation`)) return true
   try { return !wasNobodys(rawNameOf(name) ?? name) } catch { return true }
 }
