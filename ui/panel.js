@@ -1043,11 +1043,22 @@
     for (const k of ['idle_timeout', 'deep_sleep_after']) if (data[k] && data[k] !== begins[k]) body[k] = data[k]
     return body
   }
-  /** Beside the name; runtimes: GET /runtimes. At once only where a ready one could be given (executor/pool/give.ts whyNotReady) */
-  function newNameHint(data, begins, runtimes) {
+  /** Whether a ready sandbox could be given if no name is sent (executor/pool/give.ts whyNotReady); runtimes: GET /runtimes */
+  function mayBeReady(data, begins, runtimes) {
     const { idle_timeout, deep_sleep_after, cpus, memory, runtime, template } = newSandboxBody({ ...data, name: '' }, false, begins)
-    const instant = runtimes.find(r => r.name === runtime)?.instant && template === 'empty' && !idle_timeout && !deep_sleep_after && !cpus && !memory
-    return (data.name || '').trim() ? '' : `optional${instant ? ': without one it is there at once' : ''}`
+    return !!runtimes.find(r => r.name === runtime)?.instant && template === 'empty' && !idle_timeout && !deep_sleep_after && !cpus && !memory
+  }
+  /** The name to send: suggested is the one the form filled in. Left as it is, it gives way to a ready sandbox, which has its own */
+  function nameToSend(data, begins, runtimes, suggested) {
+    const name = (data.name || '').trim()
+    return name === suggested && mayBeReady(data, begins, runtimes) ? '' : name
+  }
+  /** Beside the name */
+  function newNameHint(data, begins, runtimes, suggested) {
+    const name = (data.name || '').trim(), ready = mayBeReady(data, begins, runtimes)
+    if (!name) return `optional${ready ? ': without one it is there at once' : ''}`
+    if (name !== suggested) return ''
+    return ready ? 'leave it as it is for a sandbox that is ready at once, under another name' : 'a generated one, or type your own'
   }
   /** What stands in the list for one whose name is not known yet: no real name has a bracket */
   function unnamedKey(prefix, pending) {
@@ -1063,7 +1074,7 @@
 
   const vanished = (selected, list, pending) => !!selected && !pending.has(selected) && !list.some(s => s.name === selected)
 
-  const api = { newSandboxBody, newNameHint, unnamedKey, nowNamed, pendingRows, alsoUnmounted, nowInDeepSleep, gonePanel, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, portsUnchanged, TCP_WARNING, backupsSection, backupsOverview, backupMark, movedMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, removedNamesBox, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, diskBreakdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS, wakingHtml }
+  const api = { newSandboxBody, nameToSend, newNameHint, unnamedKey, nowNamed, pendingRows, alsoUnmounted, nowInDeepSleep, gonePanel, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, portsUnchanged, TCP_WARNING, backupsSection, backupsOverview, backupMark, movedMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, removedNamesBox, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, diskBreakdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS, wakingHtml }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mPanel = api
 })(typeof window !== 'undefined' ? window : globalThis)
