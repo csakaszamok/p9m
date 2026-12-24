@@ -448,12 +448,14 @@ each_is_one_owners() {
 }
 info "8. p9m-executor killed during $KILLS creates"
 GAVE=0 UNANSWERED=0
+# Up to the answer, which in a VM waits until it sees the keys
+LATEST=140; case "$RUNTIME" in kata|qemu) LATEST=1100 ;; esac
 for i in $(seq 1 "$KILLS"); do
   listed 5 >/dev/null; u=$ANN; [ $((i % 2)) = 1 ] || u=$BOB
   W=$(ready); f="$work/kill$i"; aim
   create "${TOKEN[$u]}" '{}' "$f" &
   if [ $((i % 2)) = 1 ]; then when="as it said claimed"; until_says claimed "$POOL/$W/pool.json" 5 || when="too late: it was not seen to say claimed"
-  else ms=$((RANDOM % 100)); when="after $ms ms"; sleep "$(printf '0.%03d' "$ms")"; fi
+  else ms=$((20 + RANDOM % LATEST)); when="after $ms ms"; sleep "$(printf '0.%03d' "$ms")"; fi
   kill_it; SAID=$(state "$W"); wait
   revive; sleep 5
   if [ -f "$POOL/$W/docker-compose.yml" ] && [ ! -f "$POOL/$W/pool.json" ]; then o=given; GAVE=$((GAVE + 1)); [ "$(owner_in_file "$POOL/$W")" = "$u" ] || fail "$W is not $u's"; else o="not given"; fi
@@ -465,7 +467,7 @@ done
 [ "$UNANSWERED" -gt 0 ] || fail "every create was answered before the kill: these say nothing about a hand-out cut short"
 pass "Killed at $KILLS moments ($UNANSWERED creates not answered, $GAVE given): none with two owners' keys, none without a marker and an owner"
 info "...right after a hand-out, and in the middle of the refill"
-filling() { grep -l '"filling"' "$POOL"/*/pool.json 2>/dev/null | xargs -r -n1 dirname | xargs -r -n1 basename; }
+filling() { { grep -l '"filling"' "$POOL"/*/pool.json 2>/dev/null || true; } | xargs -r -n1 dirname | xargs -r -n1 basename; }
 refills() { [ -n "$(filling)" ]; }
 for i in 1 2 3; do
   W=$(listed 5); f="$work/right$i"; aim; create "${TOKEN[$ANN]}" '{}' "$f"
