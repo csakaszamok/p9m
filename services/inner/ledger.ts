@@ -211,7 +211,7 @@ export class Held {
   }
   goes(): void {
     this.close()
-    try { this.end() } catch (err) { console.error(`[inner] ${this.who.name}: it could not be ended:`, err) }
+    try { this.end() } catch (err) { console.error('[inner] %s: it could not be ended:', this.who.name, err) }
   }
 }
 

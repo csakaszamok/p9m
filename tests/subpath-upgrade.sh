@@ -146,10 +146,14 @@ has_data() {
   local got; got=$(docker exec "$FULL$1" sh -c 'cat /home/p9m-kept /var/lib/docker/volumes/kept/_data/file' 2>&1 | tr '\n' ' ' || true)
   [ "$got" = "home-$1 inner-$1 " ] || fail "$FULL$1 does not have its data: '$got'"
 }
+# created_at as the moment it is: 0.25 answered as Docker's label has it (2026-12-24 11:01:38.392 +0000 UTC), now it is
+# the text of its file (2026-12-24T11:01:38.392Z). The label has no zeros at the end of the fraction (.22 for .220).
 # What must be the same after: its settings and Docker keys as the API says them, its SSH host key
 facts() {
   api 200 GET "/sandboxes/$FULL$1?include_keys=true"
-  jq -S '{name, owner, runtime, template, compose, ssh, idle_timeout, deep_sleep_after, created_at, ca_cert, client_cert, client_key}' "$work/body" > "$2"
+  jq -S '{name, owner, runtime, template, compose, ssh, idle_timeout, deep_sleep_after, created_at, ca_cert, client_cert, client_key}
+    | .created_at |= sub("^(?<d>[-0-9]+) (?<t>[0-9:.]+) \\+0000 UTC$"; "\(.d)T\(.t)Z")
+    | .created_at |= (sub("(?<f>\\.[0-9]*?)0*Z$"; "\(.f)Z") | sub("\\.Z$"; "Z"))' "$work/body" > "$2"
   jq -e '.client_key and .runtime and .idle_timeout and .created_at' "$2" >/dev/null || fail "$FULL$1: the API does not say what is compared here: $(jq 'keys' -c "$work/body")"
   sudo sh -c "cat opt/sandboxes/*/$FULL$1/ssh-host-keys/ssh_host_ed25519_key" | sha256sum >> "$2" || fail "$FULL$1 has no SSH host key"
   api 200 GET "/sandboxes/$FULL$1/mounts"; jq -S .mounts "$work/body" >> "$2"

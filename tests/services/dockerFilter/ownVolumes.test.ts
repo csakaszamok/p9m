@@ -223,7 +223,7 @@ describe('nobody else makes, removes or mounts one', () => {
     const there = new Set<string>(), looked: string[] = [], logged: string[] = []
     const docker = http.createServer((q, res) => {
       const name = decodeURIComponent(q.url!.split('/').pop()!)
-      res.statusCode = there.has(name) ? 200 : 404
+      res.writeHead(there.has(name) ? 200 : 404, { 'content-type': 'application/json' })
       res.end(JSON.stringify(there.has(name) ? { Name: name, Labels: null } : { message: `get ${name}: no such volume` }))
     })
     await new Promise<void>(r => docker.listen(at, () => r())); cleanups.push(() => { docker.closeAllConnections(); docker.close() })

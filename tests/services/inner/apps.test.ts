@@ -153,7 +153,7 @@ describe('inner.apps', { timeout: 20_000 }, () => {
     expect(error).not.toHaveBeenCalled()
     vi.spyOn(capabilities, 'hasDocker').mockImplementation(() => { throw new TypeError('x is not a function') })
     for (let i = 0; i < 2; i++) await expect(ask(exec, ANN)).rejects.toThrow('x is not a function')
-    expect(error.mock.calls).toEqual([[expect.stringContaining('p9m-shop'), expect.any(TypeError)]])
+    expect(error.mock.calls).toEqual([[expect.stringContaining('[apps] %s: '), 'p9m-shop', expect.any(TypeError)]])
   })
 
   it('a refusal of its Docker: only the status, not the words, which are the sandbox\'s own; no list: an error', async () => {

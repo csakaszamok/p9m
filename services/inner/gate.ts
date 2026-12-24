@@ -85,7 +85,7 @@ function turn(): void {
   tell(name)
   const soon = line.soon.length > 0 && (!line.work.length || line.ahead < SOON_FIRST)
   line.ahead = soon && line.work.length ? line.ahead + 1 : 0
-  try { (soon ? line.soon : line.work).shift()!() } catch (err) { console.error(`[inner] ${name}: a piece of its answer could not be read:`, err) }
+  try { (soon ? line.soon : line.work).shift()!() } catch (err) { console.error('[inner] %s: a piece of its answer could not be read:', name, err) }
 }
 
 function paid(): void {

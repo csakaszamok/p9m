@@ -891,7 +891,7 @@ async function archive(name: string): Promise<string> {
  */
 async function wholeOrGone(dest: string, write: () => Promise<void>): Promise<void> {
   try { await write(); await syncTree(dest) } catch (err) {
-    try { fs.rmSync(dest, { recursive: true, force: true }) } catch (e) { console.error(`[archive] ${dest} is incomplete and cannot be removed:`, e instanceof Error ? e.message : e) }
+    try { fs.rmSync(dest, { recursive: true, force: true }) } catch (e) { console.error('[archive] %s is incomplete and cannot be removed:', dest, e instanceof Error ? e.message : e) }
     throw err
   }
 }

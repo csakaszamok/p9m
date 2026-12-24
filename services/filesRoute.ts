@@ -53,7 +53,7 @@ export async function filesRoute(req: Request, run: (c: FilesCall) => Promise<Re
     if (away) return Response.json({ error: (err as Error).message }, { status: away })
     const msg = err instanceof Error ? err.message : String(err)
     const status = STATUS.find(([re]) => re.test(msg))?.[1] ?? 500
-    if (status === 500) console.error(`[files] ${name}:`, err)
+    if (status === 500) console.error('[files] %s:', name, err)
     return Response.json({ error: msg }, { status })
   }
 }

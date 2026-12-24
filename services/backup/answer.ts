@@ -8,7 +8,7 @@ const STATUS: Record<RefusedError['code'], number> = { OFF: 404, NOT_FOUND: 404,
 export function refusedAnswer(err: unknown, route: string): Response {
   throwSignIn(err)
   if (!(err instanceof RefusedError)) {
-    console.error(`[backup] ${route}:`, err instanceof Error ? err.message : err)
+    console.error('[backup] %s:', route, err instanceof Error ? err.message : err)
     return Response.json({ error: 'That did not work: try again, or see the server log' }, { status: 500 })
   }
   // As copy-claim: the page the owner has to open

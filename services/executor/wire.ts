@@ -111,14 +111,48 @@ function statusOf(err: unknown, cls: ErrorClassName | null): number {
   return 500
 }
 
+/** What Node and dockerode put on an error of a command, a file or Docker, and `log` (subpathMigration.ts): for the executor's log only */
+const KEPT_BACK = ['cmd', 'stdout', 'stderr', 'killed', 'signal', 'spawnargs', 'path', 'dest', 'address', 'syscall', 'errno', 'json', 'reason', 'log'] as const
+
+/**
+ * The message of an error that is of none of our classes. Ours are written for who reads them; Node's name the command
+ * line and whole paths, Docker's the host's folders. What Docker said stays: a user has to read why a start failed.
+ */
+function toldMessage(err: Error): string {
+  const e = err as Error & Partial<Record<(typeof KEPT_BACK)[number], unknown>>
+  let m = err.message
+  if (m.startsWith('Command failed')) {
+    // A command line can have more than one line: Node gives it in cmd
+    const line = typeof e.cmd === 'string' && m.startsWith(`Command failed: ${e.cmd}`) ? `Command failed: ${e.cmd}` : m.split('\n')[0]
+    m = (typeof e.stderr === 'string' && e.stderr.trim()) || m.slice(line.length).trim() || "a command failed without a word: see p9m-executor's log"
+  }
+  if (typeof e.syscall === 'string') for (const p of [e.path, e.dest, e.address]) if (typeof p === 'string' && p.includes('/')) m = m.split(p).join(p.split('/').filter(Boolean).pop() ?? '')
+  const own = process.env.HOST_SANDBOXES_DIR?.replace(/\/+$/, '')
+  if (own) m = m.split(own).join('opt/sandboxes')
+  return m.replace(/[^\s"'`:,=()]+/g, withoutHostFolder)
+}
+
+/** /<Docker's folder>/volumes/<volume>/_data/x as "volume <volume>/x", /<install folder>/opt/sandboxes/x as opt/sandboxes/x; any other word as it is */
+function withoutHostFolder(word: string): string {
+  if (!word.startsWith('/')) return word
+  const parts = word.split('/'), data = parts.indexOf('_data')
+  if (data > 2 && parts[data - 2] === 'volumes') return `volume ${[parts[data - 1], ...parts.slice(data + 1)].join('/')}`
+  const opt = parts.findIndex((p, i) => i > 1 && p === 'opt' && parts[i + 1] === 'sandboxes')
+  return opt > 0 ? parts.slice(opt).join('/') : word
+}
+
+/** Whether something of it does not cross (toWireError): then the executor's own log has to have it */
+export const keepsBack = (err: unknown): boolean =>
+  err instanceof Error && classOf(err) === null && (KEPT_BACK.some(k => Object.hasOwn(err, k)) || toldMessage(err) !== err.message)
+
 export function toWireError(err: unknown): WireError {
   if (!(err instanceof Error)) return { name: 'Error', message: String(err), status: 500 }
   const cls = classOf(err)
   const { code, statusCode } = err as { code?: unknown; statusCode?: unknown }
-  const fields = plainFields(err)
+  const fields = plainFields(cls ? err : Object.fromEntries(Object.entries(err).filter(([k]) => !(KEPT_BACK as readonly string[]).includes(k))))
   return {
     name: cls ?? 'Error',
-    message: err.message,
+    message: cls ? err.message : toldMessage(err),
     status: statusOf(err, cls),
     ...(typeof code === 'string' ? { code } : {}),
     ...(typeof statusCode === 'number' ? { statusCode } : {}),

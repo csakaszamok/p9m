@@ -400,6 +400,7 @@ async function served(run: (get: (path: string, headers?: Record<string, string>
     'GET /wake': () => import('../../../routes/wake/GET'), 'GET /me/active': () => import('../../../routes/me/active/GET'),
     'POST /me/active': () => import('../../../routes/me/active/POST'),
   }
+  const routeOf = (key: string) => { if (!Object.hasOwn(routes, key)) throw new Error('not one of the routes of this test'); return routes[key] }
   const server = http.createServer((req, res) => {
     const path = (req.url ?? '/').split('?')[0]
     void withLogin(askedFor(path, req), async () => {
@@ -410,7 +411,7 @@ async function served(run: (get: (path: string, headers?: Record<string, string>
         const caller = mcpCaller(webReq)
         return { response: caller instanceof Response ? caller : Response.json({ sub: caller.sub }) }
       })
-      return answerWith(req, res, { log: ['[%s]', path], body: String }, async () => ({ response: about && path === '/about' ? await about() : await (await routes[`${req.method} ${path}`]()).default(webReq), renewFor: webReq }))
+      return answerWith(req, res, { log: ['[%s]', path], body: String }, async () => ({ response: about && path === '/about' ? await about() : await (await routeOf(`${req.method} ${path}`)()).default(webReq), renewFor: webReq }))
     })
   })
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r))

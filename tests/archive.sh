@@ -44,7 +44,7 @@ restore() {
   owner=$(basename "$(dirname "$1")") archive=$(basename "$1")
   block=$(tr -d '\r' < "$(dirname "$0")/../docs/archive.md" | sed -n '/^(set -e/,/^```$/p' | sed '$d' \
     | sed -e "s#p9m-alice-2026-09-26T21-47-01-401Z#$archive#g" -e "s#p9m-alice#$2#g" -e "s#alice@example\.com#$owner#g")
-  grep -qxF "A=$1" <<<"$block" && grep -q "$2/docker-compose.yml up -d" <<<"$block" && ! grep -q alice <<<"$block" \
+  grep -qxF "A=$1" <<<"$block" && grep -qxF "D=opt/sandboxes/$owner/$2" <<<"$block" && grep -qF -- '-f /$D/docker-compose.yml up -d' <<<"$block" && ! grep -q alice <<<"$block" \
     || fail "the commands could not be taken out of docs/archive.md: $block"
   # From a file, not from stdin, which docker compose exec would read
   echo "$block" > "$TMP/restore.sh"
@@ -229,6 +229,11 @@ api "$P9M_API/sandboxes" | jq -e --arg n "$FULL_NAME" '.[] | select(.name == $n 
 api "$P9M_API/sandboxes/$FULL_NAME?include_keys=true" | jq -e '(.ca_cert // "") != "" and (.client_key // "") != ""' >/dev/null \
   || fail "the web cannot read the restored sandbox's folder: $(ls -ld "$SBDIR")"
 pass "It is in the list with its app's address, and the web reads its folder"
+# The same commands once more, over the sandbox that is there
+if bash -e "$TMP/restore.sh" </dev/null 2> "$TMP/again"; then fail "docs/archive.md restores over a sandbox that is there"; fi
+grep -q 'is there already: nothing was restored' "$TMP/again" && [ ! -e "$SBDIR/config" ] || fail "restored over a sandbox that is there: $(cat "$TMP/again")"
+status_is "$FULL_NAME" running || fail "$FULL_NAME does not run after a second restore was refused"
+pass "Restored a second time: refused, and nothing is touched"
 
 stop_start "$FULL_NAME"
 wait_for 180 "the restored app answers after a stop and a start" hello

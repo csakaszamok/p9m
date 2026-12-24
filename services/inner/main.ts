@@ -38,7 +38,7 @@ export async function startReader(): Promise<{ close(): Promise<void> }> {
     forgive: name => {
       if (!Object.hasOwn(blamed, name)) return
       delete blamed[name]
-      try { forgive(file, name) } catch (err) { console.error(`[inner] ${name}: what it was blamed for could not be taken back:`, err) }
+      try { forgive(file, name) } catch (err) { console.error('[inner] %s: what it was blamed for could not be taken back:', name, err) }
     },
   })
   return { close: async () => { await server.close(); await dog.stop() } }
