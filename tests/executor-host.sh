@@ -128,6 +128,26 @@ sessions_since() {
   done
   fail "Purgatorium opened no session of 2h for all of $FULL$1 after it started it: it would not go to sleep (the first ends at ${first:-?}, started after $2)"
 }
+# latest_end <id>: when the last session of its containers ends, in seconds; 0 for none
+latest_end() {
+  docker compose exec -T p9m node -e 'fetch("http://sablier:10000/metrics").then(r=>r.text()).then(t=>console.log(Math.floor(Math.max(0,...t.split("\n").filter(l=>l.startsWith("sablier_session_expires_at")&&l.includes(`group="${process.argv[1]}"`)).map(l=>Number(l.split(" ").pop()))))))' "$FULL$1" 2>/dev/null || echo 0
+}
+# short_session <id>: a session of 15 s in place of Purgatorium's of 2h, until its container is down. Purgatorium asks for
+# its own until the sandbox answers, on a slow machine (kata) still after the first one is there: that makes ours 2h again.
+# Ours is asked for again then, three times at most: whatever renews it for longer keeps sandboxes awake
+short_session() {
+  local t again=0; t=$(date +%s)
+  sablier "$1" 15s 10 >/dev/null
+  while running "$FULL$1"; do
+    if [ "$(latest_end "$1")" -gt $(( $(date +%s) + 60 )) ]; then
+      again=$((again + 1)); [ "$again" -le 3 ] || fail "the session of $FULL$1 is made longer again and again"
+      info "the session of $FULL$1 was 2h again $(( $(date +%s) - t )) s after ours: asked for 15 s once more"
+      sablier "$1" 15s 10 >/dev/null
+    fi
+    [ $(( $(date +%s) - t )) -lt 150 ] || fail "its session was to end: $FULL$1 still runs after 150 s"
+    sleep 2
+  done
+}
 # Its own Docker is asked through p9m-inner, which may be up a moment later than the web. A sysbox-vm sandbox has none
 asked_inside() {
   local code
@@ -381,8 +401,7 @@ part_5_sablier_wake() {
   again=$(date +%s)
   for id in $IDS; do api 200 POST "/sandboxes/$FULL$id/restart"; done
   for id in $IDS; do sessions_since "$id" "$again"; done
-  for id in $IDS; do sablier "$id" 15s 10 >/dev/null; done
-  for id in $IDS; do wait_down "$FULL$id" 150 "its session was to end"; done
+  for id in $IDS; do short_session "$id"; done
   sleep 5 # its other containers go to sleep too
   for id in $IDS; do part=$(part_of "$id"); if [ "$part" = instance-name ]; then swap "$id" "$part" "$out/instance-name"; else swap "$id" "$part" "$out"; fi; done
   for id in $IDS; do info "Sablier, for $FULL$id: $(sablier "$id" 2h 10)"; kept_out "a wake by Sablier" "$FULL$id" "$(part_of "$id")"; done
