@@ -6,7 +6,7 @@ import { CLAUDE_CODE_SUBDOMAIN } from '../claudeCodeName'
 import { composeUpInner, innerDockerCmd, runInner, type SandboxExec } from '../compose'
 import { appsDomain } from '../domains'
 import { rawNameOf } from '../naming'
-import { readSandboxFile, writeSandboxFile, writeSandboxFileAtomic } from '../sandboxFs'
+import { readSandboxFile, readSandboxFileIfAny, writeSandboxFile, writeSandboxFileAtomic } from '../sandboxFs'
 import { sandboxParent } from '../sandboxPaths'
 import { generateSshKeyPair } from '../sshKeygen'
 import { parsePublicKey } from '../sshKeyFormat'
@@ -128,11 +128,12 @@ function readKeys(root: string): Record<string, string> {
  * The keys of its container, whole or not at all. add: a menu item's key (one per token) into the record; added: false
  * if that token had that key already. move: the key of a token that another one replaced goes over to it. Then
  * authorized_keys again: the keys of liveTokens, the tokens that reach the sandbox now, each once; those of any other
- * token go from the record too. count: how many it has.
+ * token go from the record too. count: how many it has; removed, when it only takes away: how many it had before and
+ * has no more, by the file its sshd reads.
  */
 export function updateClaudeCodeKeys(
   name: string, { add, move, liveTokens }: { add?: { tokenId: string; key: string }; move?: { from: string; to: string }; liveTokens: string[] }, usersDir = sandboxParent(name),
-): { added?: boolean; count: number } | { error: string } {
+): { added?: boolean; count: number; removed?: number } | { error: string } {
   const parsed = add && parsePublicKey(add.key)
   if (parsed && 'error' in parsed) return parsed
   const root = base(name, usersDir)
@@ -160,8 +161,10 @@ export function updateClaudeCodeKeys(
     if (!lines.has(id)) lines.set(id, `${k.line}${k.comment ? ` ${k.comment}` : ''}`)
   }
   if (changed) writeSandboxFileAtomic(root, KEYS_RECORD, JSON.stringify(Object.fromEntries(record), null, 2), 0o600)
-  writeSandboxFileAtomic(root, `${REL}/authorized_keys`, [...lines.values()].map(l => `${l}\n`).join(''), 0o644)
-  return { ...(add ? { added } : {}), count: lines.size }
+  const file = `${REL}/authorized_keys`, now = new Set(lines.values())
+  const removed = (readSandboxFileIfAny(root, file) ?? '').split('\n').filter(l => l && !now.has(l)).length
+  writeSandboxFileAtomic(root, file, [...now].map(l => `${l}\n`).join(''), 0o644)
+  return { ...(add ? { added } : {}), count: lines.size, ...(add || move ? {} : { removed }) }
 }
 
 /** How long a container goes on with the image it has before the pull of the new one is tried again */

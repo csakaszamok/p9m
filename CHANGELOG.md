@@ -7,6 +7,7 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 ### Security
 
 - **A deleted SSH key no longer stays in a sandbox that could not be updated.** When `p9m-executor` was away, the disk was full or `p9m` stopped at that moment, the key was off the list and the answer said *deleted*, but it still opened that sandbox until the next change of its owner's keys. Now the page and the API (`not_updated`) name such sandboxes, and Purgatorium tries again every minute. Each start of `p9m` looks through all sandboxes, so keys left behind earlier go too.
+- **The same for a revoked token's SSH key in the Claude desktop (`claude-code`) containers.** A container that could not be updated as the token was revoked kept its key until it was next started. Now the page and the API (`not_updated`) name such sandboxes, and `p9m` takes the key out every minute and at each start, as above.
 
 ## [0.26.0] - 2026-12-24
 

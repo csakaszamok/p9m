@@ -196,9 +196,9 @@ describe('a creator token', () => {
   })
   it('revoked: its keys go from the sandboxes it had; one of another user is not found', async () => {
     const { info } = createCreatorToken(ANN, new Date(), ['p9m-a', 'p9m-b'])
-    expect(await as(createToken('bob@example.com', 'laptop', '30d').token, p => revokeTokenAndKeys(p, info.id))).toBe(false)
+    expect(await as(createToken('bob@example.com', 'laptop', '30d').token, p => revokeTokenAndKeys(p, info.id))).toBeNull()
     expect(calls).toEqual([])
-    expect(await as(createToken(ANN, 'laptop', '30d').token, p => revokeTokenAndKeys(p, info.id))).toBe(true)
+    expect(await as(createToken(ANN, 'laptop', '30d').token, p => revokeTokenAndKeys(p, info.id))).toEqual([])
     expect(calls.map(c => c[1])).toEqual([{ name: 'p9m-a', liveTokens: [] }, { name: 'p9m-b', liveTokens: [] }])
   })
 })
