@@ -79,8 +79,11 @@ await page.waitForFunction(n => !location.search && !document.querySelector('[da
   .catch(() => fail(`Back did not give the list: ${page.url()}`))
 if (errors.length) fail(`script errors: ${errors.join('; ')}`)
 pass('Back gives the list again')
-// One without a name: its page opens once the answer says which it is
+// One without a name (the generated one emptied): its page opens once the answer says which it is
 await page.click('[data-new]')
+await page.waitForFunction(() => document.querySelector('[data-new-form]').elements.name.value, null, { timeout: 10000 })
+  .catch(() => fail('the second time it opened without a generated name'))
+await page.fill('[data-new-form] input[name=name]', '')
 const answered = page.waitForResponse(r => r.url().endsWith('/sandboxes') && r.request().method() === 'POST', { timeout: 300000 })
 await page.click('[data-new-form] button[value=create]')
 const answer = await answered, sent = answer.request().postDataJSON()
