@@ -14,22 +14,20 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      matrix: { n: [1, 2] }
+      matrix: { n: [1] }
     steps:
       - uses: actions/checkout@v5
       - name: Install Kata (Cloud Hypervisor), then gVisor
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
-          sudo bash scripts/install-kata.sh --hypervisor clh --yes
           curl -fsSL https://gvisor.dev/archive.key | sudo gpg --dearmor -o /usr/share/keyrings/gvisor-archive-keyring.gpg
           echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/gvisor-archive-keyring.gpg] https://storage.googleapis.com/gvisor/releases release main" | sudo tee /etc/apt/sources.list.d/gvisor.list
           sudo apt-get update -q && sudo apt-get install -y -q runsc
           sudo runsc install --runtime=gvisor -- --net-raw --allow-packet-socket-write
           sudo systemctl restart docker
           docker info --format '{{json .Runtimes}}'; lscpu | grep -E "Model name|^CPU\(s\)"
-          grep -nE '^(default_vcpus|virtio_fs_cache|virtio_fs_queue_size|block_device)' /opt/kata/share/defaults/kata-containers/runtime-rs/configuration-clh-runtime-rs.toml || true
-      - run: bash spike/db.sh
+      - run: bash spike/forks.sh
       - name: Logs
         if: always()
         run: sudo journalctl -u docker -u containerd --no-pager | grep -iE "error|fail" | tail -30 || true
