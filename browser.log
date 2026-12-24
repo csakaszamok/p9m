@@ -1,0 +1,17 @@
+PASS: the name may stay empty: optional
+created webvgmi9z
+PASS: a stopwatch in its row and its panel: [creating… 0:00] → [running]
+PASS: it runs
+PASS: its Details: Created in 2 s
+PASS: Esc with unsaved text asks; Cancel stays
+PASS: Enter in the search with unsaved text asks; Cancel stays
+PASS: Back gives the list again
+created exaf47
+PASS: without a name: p9m-exaf47 was made, and its page opened
+PASS: Settings → Outgoing traffic: the base list, and "Waiting for an admin (0)"
+PASS: the Outgoing tab: [Block Monitor Block: only what is allowed gets out (the list below and the base list); the rest is refused and waits her…]
+PASS: + Add opens the Allow dialog: port 443, 80, both or another, 443 picked
+PASS: the Audit log page shows 51 rows, this sign-in among them
+PASS: the page says: chain whole up to #56 ✓
+PASS: the JSONL export downloads: audit-all.jsonl, 52 events
+PASS: the CSV export downloads: audit-all.csv, a header and 53 records

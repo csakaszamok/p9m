@@ -1,0 +1,84 @@
+Unable to find image 'mcr.microsoft.com/playwright:v1.64.1-noble' locally
+v1.64.1-noble: Pulling from playwright
+7a48b8f0e5c7: Pulling fs layer
+7f09f8b6ee13: Pulling fs layer
+1838e4eb65d9: Pulling fs layer
+6a04ac251623: Pulling fs layer
+cc4939249994: Pulling fs layer
+ec6213bdc8d0: Pulling fs layer
+81918556fc04: Pulling fs layer
+cc4939249994: Waiting
+ec6213bdc8d0: Waiting
+81918556fc04: Waiting
+6a04ac251623: Waiting
+1838e4eb65d9: Verifying Checksum
+1838e4eb65d9: Download complete
+7a48b8f0e5c7: Verifying Checksum
+7a48b8f0e5c7: Download complete
+7f09f8b6ee13: Verifying Checksum
+7f09f8b6ee13: Download complete
+7a48b8f0e5c7: Pull complete
+6a04ac251623: Download complete
+81918556fc04: Verifying Checksum
+81918556fc04: Download complete
+7f09f8b6ee13: Pull complete
+cc4939249994: Verifying Checksum
+cc4939249994: Download complete
+1838e4eb65d9: Pull complete
+ec6213bdc8d0: Verifying Checksum
+ec6213bdc8d0: Download complete
+6a04ac251623: Pull complete
+cc4939249994: Pull complete
+ec6213bdc8d0: Pull complete
+81918556fc04: Pull complete
+Digest: sha256:2f05f8a734509a7b3f26a912639488ee08f58a7b292d14d62271bcff9038768f
+Status: Downloaded newer image for mcr.microsoft.com/playwright:v1.64.1-noble
+debconf: delaying package configuration, since apt-utils is not installed
+debconf: delaying package configuration, since apt-utils is not installed
+view 200
+link after 2.8
+href /auth/app/start?rd=http%3A%2F%2Fshop-inner-http-echo-port5678.lvh.me%2F
+answers after 2.8
+app after 3.6 hello p9m-shop
+
+3.6 s
+frames 226 12.2 s
+script errors ["Pattern attribute value [a-z0-9][a-z0-9_-]{0,62} is not a valid regular expression: Uncaught SyntaxError: Invalid regular expression: /[a-z0-9][a-z0-9_-]{0,62}/v: Invalid character in character class"]
+blog 201
+api 201
+stop 200
+phone-list {"list":[366,605,239],"page":[390,390],"buttons":[]}
+phone-details {"list":[0,0,0],"page":[390,390],"buttons":[123,123,123,123]}
+phone-overview {"list":[null,null,null],"page":[390,390],"buttons":[]}
+links /overview / /admin /settings/tokens /settings/ssh-keys /settings/audit /settings/egress
+token 201
+delete shop 200
+time curl -s -X POST http://p9m.lvh.me/sandboxes -H "Authori -> 2.143 "tunnel_urls":["shop-inner-http-echo-port5678.lvh.me"]
+
+real	0m2.141s
+user	0m0.002s
+sys	0m0.005s
+
+curl -s http://shop-inner-http-echo-port5678.lvh.me/ -> 0.008 hello p9m-shop
+
+api-curl frames 280 13.8 s
+delete shop 200
+mcp() { curl -s http://p9m.lvh.me/mcp -H "Authorization: Bea -> 0 
+mcp '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | grep  -> 0.363 "name":"create_sandbox"
+"name":"archive_sandbox"
+"name":"get_sandbox"
+"name":"deep_sleep_sandbox"
+"name":"restart_sandbox"
+"name":"wake_sandbox"
+"name":"sleep_sandbox"
+
+time mcp '{"jsonrpc":"2.0","id":2,"method":"tools/call","par -> 2.39 "tunnel_urls":["shop-inner-http-echo-port5678.lvh.me"]
+
+real	0m2.389s
+user	0m0.005s
+sys	0m0.004s
+
+curl -s http://shop-inner-http-echo-port5678.lvh.me/ -> 0.012 hello p9m-shop
+
+mcp-rpc frames 516 19.7 s
+mcp-agent frames 287 24.2 s

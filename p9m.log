@@ -1,0 +1,24 @@
+p9m-1  | 2026-12-24T11:06:16: PM2 log: Launching in no daemon mode
+p9m-1  | 2026-12-24T11:06:16: PM2 log: App [api:0] starting in -fork mode-
+p9m-1  | 2026-12-24T11:06:16: PM2 log: App [api:0] online
+p9m-1  | [tls] HTTPS disabled (certs/tls.crt + certs/tls.key)
+p9m-1  | [deep-sleep] checking every 60s
+p9m-1  | [audit] head: empty
+p9m-1  | Listening on :3000
+p9m-1  | [scripts] listening for the admin scripts on /run/p9m-web/web.sock
+p9m-1  | [tcp] gateway on :4443 (certificate: generated)
+p9m-1  | Listening on 172.25.3.4:3001 (internal: app access)
+p9m-1  | [egress] WARNING: HOST_ADDRESSES is empty: the host's own public addresses are not known, and are treated as ordinary addresses outside (an owner can allow them, and monitor mode lets a sandbox reach them); only its private ones are kept for the admin. This is a best effort: run setup.sh again, or set HOST_ADDRESSES in .env to the host's addresses (comma-separated), then docker compose up -d.
+p9m-1  | [egress] answering the gateways on 10.214.0.2
+p9m-1  | [create] p9m-warmup ready in 11.6 s: made 10.5 s, tunnel 0.5 s, router 0.5 s
+p9m-1  | [create] p9m-shop ready in 2.2 s: made 1.6 s, tunnel 0.5 s, router 0.0 s
+p9m-1  | [create] p9m-blog ready in 2.3 s: made 1.5 s, tunnel 0.5 s, router 0.3 s
+p9m-1  | [create] p9m-api ready in 2.3 s: made 1.6 s, tunnel 0.5 s, router 0.3 s
+p9m-1  | [login] 172.25.2.7: admin signed in
+p9m-1  | [create] p9m-shop ready in 2.1 s: made 1.6 s, tunnel 0.5 s, router 0.0 s
+p9m-1  | [create] p9m-shop ready in 2.4 s: made 1.6 s, tunnel 0.5 s, router 0.3 s
+p9m-1  | [login] 172.25.2.7: admin signed in
+p9m-1  | [create] p9m-webvgmi9z ready in 2.4 s: made 1.6 s, tunnel 0.5 s, router 0.3 s
+p9m-1  | [create] p9m-exaf47 ready in 0.7 s: made 0.7 s, router 0.0 s
+p9m-1  | [login] 172.25.2.7: admin signed in
+p9m-1  | [login] 172.25.2.7: admin signed in
