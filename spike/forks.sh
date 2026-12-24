@@ -15,10 +15,10 @@ D='exec dockerd-entrypoint.sh dockerd --host=unix:///var/run/docker.sock --ip6ta
 one() {
   up $1 "$2"; g=/sys/fs/cgroup/pids
   echo "- $1 limit in place: root group $(docker exec $1 cat $g/pids.max), box $(docker exec $1 cat $g/box/pids.max 2>&1 | tail -1)"
-  echo "- $1 bomb container starts: $(docker exec $1 docker run -d --name b mirror.gcr.io/library/alpine:3.22 sh -c 'n=0; while [ $n -lt 6 ]; do sh -c "i=0; while [ \$i -lt 1000 ]; do sleep 50 & i=\$((i+1)); done; sleep 50" & n=$((n+1)); done; sleep 55' 2>&1 | tail -1 | cut -c1-200)"
+  echo "- $1 bomb container starts: $(docker exec $1 docker run -d --name bomb mirror.gcr.io/library/alpine:3.22 sh -c 'n=0; while [ $n -lt 6 ]; do sh -c "i=0; while [ \$i -lt 1000 ]; do sleep 50 & i=\$((i+1)); done; sleep 50" & n=$((n+1)); done; sleep 55' 2>&1 | tail -1 | cut -c1-200)"
   sleep 35; echo "- $1 counted by the limit: $(timeout 20 docker exec $1 sh -c "cat $g/pids.current $g/box/pids.current" 2>&1 | tr '\n' ' ' | cut -c1-200); inner state $(timeout 20 docker exec $1 docker ps -a --format '{{.Status}}' 2>&1 | tail -1)"
   state $1 "bomb in an inner container"
-  timeout 40 docker exec $1 docker rm -f b >/dev/null 2>&1; state $1 "inner container removed"
+  timeout 40 docker exec $1 docker rm -f bomb >/dev/null 2>&1; state $1 "inner container removed"
 }
 one root-limit "echo 3500 > /sys/fs/cgroup/pids/pids.max; $D" > a.log 2>&1 &
 one parent-limit "mkdir -p /sys/fs/cgroup/pids/box && echo 3500 > /sys/fs/cgroup/pids/box/pids.max; $D --cgroup-parent=/box" > b.log 2>&1 &
