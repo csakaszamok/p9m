@@ -2320,12 +2320,12 @@
 <tr>
 <td><code>DELETE</code></td>
 <td><code>/tokens/:id</code></td>
-<td>Revoke a personal access token (a Claude desktop item's: its SSH key leaves its sandboxes' claude-code containers at once)</td>
+<td>Revoke a personal access token (a Claude desktop item's: its SSH key leaves its sandboxes' claude-code containers at once). <code>not_updated</code> in the answer names the sandboxes whose container it could not be taken out of: it still opens those until that works, which is tried again every minute</td>
 </tr>
 <tr>
 <td><code>DELETE</code></td>
 <td><code>/tokens/self</code></td>
-<td>Revoke the access token that makes the call (the desktop app signing out, its SSH key out of the claude-code containers); 400 for a session or the admin token</td>
+<td>Revoke the access token that makes the call (the desktop app signing out, its SSH key out of the claude-code containers; <code>not_updated</code> as above); 400 for a session or the admin token</td>
 </tr>
 <tr>
 <td><code>GET</code></td>
