@@ -11,7 +11,7 @@ The admin's **Overview** has the whole host under *Host resources*: a CPU and a 
 
 With `SANDBOX_POOL=1` (up to `3`; `0`, the default, is off) Purgatorium keeps that many sandboxes running that belong to nobody yet. Who creates a sandbox and leaves its name empty gets one of them: only its owner, the keys and the registry password are still written, so nothing has to start. Another is made afterwards, 10 seconds after the last create, or after a minute at the latest where creates keep coming, and never while a sandbox is being made or started.
 
-One is given only when the create asks for nothing of its own: no name, the default runtime, the `empty` template, and the server's default CPUs, memory and sleep times. Extra SSH keys may be there. Any other create, and one that finds none ready, makes a sandbox as always.
+One is given only when the create asks for nothing of its own: no name, the default runtime, the `empty` template, and the server's default CPUs, memory and sleep times. Extra SSH keys may be there. A ready one has a user's sleep times: where `SANDBOX_MAX_IDLE_TIMEOUT` or `SANDBOX_MAX_DEEP_SLEEP_AFTER` is below the `empty` template's default, the admin, whom these do not limit, is never given one. Any other create, and one that finds none ready, makes a sandbox as always.
 
 Medians of 10 creates each on a GitHub runner (4 CPUs, nothing else running, 2026-12-23, `tests/pool.sh`), in seconds since the request. Another server is faster or slower, and a busy one slower:
 

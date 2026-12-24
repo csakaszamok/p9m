@@ -295,6 +295,22 @@ describe('its marker cannot be read', () => {
   })
 })
 
+it("instant: for whom a ready one can be: not the admin where users' sleep times are cut, as theirs are not", async () => {
+  const { inProcessOps } = await import('../../../../services/executor/inProcess')
+  const instant = async (sub: string, role: string) => (await inProcessOps['host.info']({ sub, role, via: 'session' } as never, { want: ['instant'] } as never) as { instant: boolean }).instant
+  const both = async () => [await instant('admin', 'admin'), await instant('ann@x.test', 'user')]
+  expect(await both()).toEqual([false, false]) // no pool yet
+  await restart()
+  expect(await both()).toEqual([true, true])
+  for (const [k, low, high] of [['SANDBOX_MAX_IDLE_TIMEOUT', '10m', '2h'], ['SANDBOX_MAX_DEEP_SLEEP_AFTER', '1d', '30d']]) {
+    vi.stubEnv(k, low)
+    expect(await both(), k).toEqual([false, true])
+    vi.stubEnv(k, high)
+    expect(await both(), k).toEqual([true, true])
+    vi.stubEnv(k, '')
+  }
+})
+
 describe('the round', () => {
   it('a volume cannot be removed: tried again after 1, 2 and 4 minutes, in stuck meanwhile; then it is gone, also with SANDBOX_POOL=0', async () => {
     const name = await ready('older')
