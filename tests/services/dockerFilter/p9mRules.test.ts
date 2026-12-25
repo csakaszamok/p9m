@@ -363,9 +363,8 @@ describe('p9m rules: SYS_ADMIN only with the seccomp profile without mount and n
     } finally { parse.mockRestore() }
   })
 
-  it('under Kata\'s runtime too, where a sandbox may have seccomp off', async () => {
-    expect(await refusal(checkCreate(restic({ Runtime: 'kata', SecurityOpt: ['seccomp=unconfined'] }), host))).toBe(SECURITY)
-    expect(await refusal(checkCreate(restic({ Runtime: 'kata' }), host))).toBe(SECURITY)
+  it('not under Kata\'s runtime either, where a sandbox may have seccomp off: a helper has none but runc', async () => {
+    for (const SecurityOpt of [['seccomp=unconfined'], null, WITH_PROFILE]) expect(await refusal(checkCreate(restic({ Runtime: 'kata', SecurityOpt }), host))).toBe('value: HostConfig.Runtime')
   })
 
   it('the profile is for them only: not without SYS_ADMIN, not on a sandbox\'s container or another helper', async () => {
@@ -514,6 +513,23 @@ describe('p9m rules: no container of a sandbox binds a path of the host', () => 
   it('a folder at or under a host root: the same; any other path of the host: refused', async () => {
     for (const p of ['/mnt/disk', '/mnt/disk/shared']) expect(await both(p, '/x', true), p).toBe(OLD_BIND_RULE)
     for (const p of [S, '/', '/etc', '/mnt', '/usr/bin/sysbox-runc', '/srv/backups', '/srv/p9m/backup/ssh', '/etc/subuid']) expect(await both(p, '/x', true), p).toBe('bind')
+  })
+})
+
+describe('p9m rules: a helper runs in the plain runtime', () => {
+  const host = fakeHost()
+  const HELPERS: Array<[string, Record<string, unknown>]> = [
+    ...(['disk-free', 'disk-usage', 'mount-options', 'subid', 'kata-version', 'sysbox-version', 'nudge', 'kvm-probe', 'export', 'export-sparse'] as const).map((k): [string, Record<string, unknown>] => [k, runs(helperCommand(k))]),
+    ['system-base', runs(baseStreamCommand(165536, 165536, ['etc']))], ['clone', { ...CLONE_PACK, Image: 'debian:13-slim' }], ['restic', { ...SNAPSHOTS, Image: RESTIC_IMAGE }],
+  ]
+  it.each(HELPERS)('%s: runc, or none named; none of the sandboxes\' runtimes', async (kind, more) => {
+    const body = (hc: Record<string, unknown>) => helper(kind, { ...(kind === 'system-base' ? { NetworkMode: 'none' } : {}), ...hc }, more)
+    for (const Runtime of ['runc', '', null]) await checkCreate(body({ Runtime }), host)
+    // sysbox and sysbox-vm; kata; one Docker knows and Purgatorium does not
+    for (const Runtime of ['sysbox-runc', 'kata', 'io.containerd.kata.v2']) expect(await refusal(checkCreate(body({ Runtime }), host)), Runtime).toBe('value: HostConfig.Runtime')
+  })
+  it('a sandbox\'s own container has each of them as before', async () => {
+    for (const Runtime of ['sysbox-runc', 'kata', '']) await checkCreate(sandbox({ Runtime }), host)
   })
 })
 

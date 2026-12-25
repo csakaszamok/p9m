@@ -733,7 +733,8 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
     ConsoleSize: plain, Tmpfs: texts, BlkioWeight: plain,
     OomScoreAdj: (v, at) => { if (typeof v !== 'number' || v < 0) throw new Refused('value', at); return v },
     IpcMode: oneOf('private'), CgroupnsMode: oneOf('private'),
-    Runtime: oneOf('runc', 'sysbox-runc', 'kata'),
+    // The sandboxes' runtimes are for their own containers: a helper has no need of one
+    Runtime: helper !== null ? oneOf('runc') : oneOf('runc', 'sysbox-runc', 'kata'),
     NetworkMode: async (v, at) => { await allowedNetwork(v, host, at, false, labels, false); return v },
     LogConfig: object({ Type: oneOf('json-file', 'local', 'none'), Config: texts }),
     Sysctls: sysctls(SYSCTLS),
