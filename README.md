@@ -1,6 +1,6 @@
 # <img src="ui/logo.svg" alt="" width="40" align="top"> Purgatorium (p9m)
 
-[![Docs](https://img.shields.io/badge/docs-csakaszamok.github.io%2Fp9m-ea580c)](https://csakaszamok.github.io/p9m/latest/) [![CI](https://github.com/csakaszamok/p9m/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/csakaszamok/p9m/actions/workflows/ci.yml) [![License](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE) [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18574/badge)](https://www.bestpractices.dev/projects/18574)
+[![Docs](https://img.shields.io/badge/docs-csakaszamok.github.io%2Fp9m-ea580c)](https://csakaszamok.github.io/p9m/latest/) [![CI](https://github.com/csakaszamok/p9m/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/csakaszamok/p9m/actions/workflows/ci.yml) [![CodeQL](https://github.com/csakaszamok/p9m/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/csakaszamok/p9m/actions/workflows/codeql.yml) [![License](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE) [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18574/badge)](https://www.bestpractices.dev/projects/18574)
 
 > [!NOTE]
 > **Early, before 1.0.** It works and is tested (CI on every change, releases with a changelog), but expect rough edges, and breaking changes between minor versions.
