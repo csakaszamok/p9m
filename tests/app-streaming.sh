@@ -25,8 +25,6 @@ pass() { echo -e "${GREEN}PASS${RESET}: $*"; }
 fail() { echo -e "${RED}FAIL${RESET}: $*"; exit 1; }
 info() { echo -e "${YELLOW}----${RESET} $*"; }
 
-NAME="st$(printf '%x' $((RANDOM * RANDOM)) | tail -c 6)"
-APP_HOST="$NAME-stream-port8090.$HOST_DOMAIN"
 
 read -r -d '' APP <<'PY' || true
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -57,11 +55,11 @@ lines_in_5s() {
   curl_app -N --max-time 5 "$@" 2>/dev/null | grep -c -E '^(data:|token) ' || true
 }
 
-info "Creating sandbox $NAME..."
+info "Creating sandbox..."
 RESPONSE=$(curl -sf -X POST -H "Content-Type: application/json" -H "Authorization: Bearer $P9M_TOKEN" \
-  -d "{\"name\":\"$NAME\"}" "$P9M_API/sandboxes") || fail "POST /sandboxes failed"
-FULL_NAME=$(echo "$RESPONSE" | grep -o '"name":"[^"]*"' | head -1 | cut -d'"' -f4)
-[ -n "$FULL_NAME" ] || fail "Could not parse sandbox name from response"
+  -d '{}' "$P9M_API/sandboxes") || { unnamed "create"; fail "POST /sandboxes failed"; }
+FULL_NAME=$(name_of "$RESPONSE") || { unnamed "create"; fail "Could not parse sandbox name from response"; }
+APP_HOST="${FULL_NAME#p9m-}-stream-port8090.$HOST_DOMAIN"
 cleanup() {
   info "Cleanup: deleting $FULL_NAME"
   curl -sf -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$FULL_NAME" >/dev/null 2>&1 || true

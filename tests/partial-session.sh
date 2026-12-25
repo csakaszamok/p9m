@@ -12,6 +12,7 @@
 #                    which comes to 390 s at least: later than this, so it cannot pass for what is tested here
 
 set -euo pipefail
+. "$(dirname "$0")/sandbox-exec.sh"   # name_of, unnamed
 
 P9M_API="${P9M_API:-http://localhost:8081}"
 P9M_TOKEN="${P9M_TOKEN:-abc123}"
@@ -57,9 +58,8 @@ wait_log() { # <since> <pattern> <seconds>
 
 echo "=== A Sablier session for only a part of a sandbox ==="
 docker pull -q "$IMAGE" >/dev/null
-NAME="ps$(printf '%x' $((RANDOM * RANDOM)) | tail -c 6)"
-FULL=$(api -X POST -d "{\"name\":\"$NAME\",\"template\":\"starter\",\"idle_timeout\":\"90s\"}" "$P9M_API/sandboxes" | grep -o '"name":"[^"]*"' | head -1 | cut -d'"' -f4)
-[ -n "$FULL" ] || fail "POST /sandboxes failed"
+CREATED=$(api -X POST -d '{"template":"starter","idle_timeout":"90s"}' "$P9M_API/sandboxes") || { unnamed "create"; fail "POST /sandboxes failed"; }
+FULL=$(name_of "$CREATED") || { unnamed "create"; fail "POST /sandboxes: no name in the answer"; }
 trap 'api -X DELETE "$P9M_API/sandboxes/$FULL" >/dev/null 2>&1 || true' EXIT
 pass "Created: $FULL"
 wait_asleep 300 || fail "the new sandbox did not fall asleep"

@@ -10,8 +10,9 @@
 #   - a version deleted through the API is gone for every client, the others stay; the garbage collection frees it, asked
 #     for as p9m-executor asks (through docker-filter);
 #   - a layer of another's image cannot be taken over into one's own repository (a cross-repository blob mount);
-#   - a removed sandbox's name stays its owner's: nobody else gets it, the owner finds the images again, and after the
-#     admin freed it (DELETE /names/:name) it is anybody's, without them;
+#   - no create takes a name, so nobody gets a removed sandbox's (its owner only by a restore under its old name, which
+#     tests/backup.sh has); the name stays its owner's with the images, until the admin frees it (DELETE /names/:name),
+#     which deletes them;
 #   - with REGISTRY_PUBLIC_PULL=true a clean image is pulled without a login, a flagged one is not, and nothing is pushed.
 # Not here: a token after its five minutes (docker gets a new one for each push and pull; the wait would be the test).
 # It sets REGISTRY_PUBLIC_PULL in .env, and puts .env back at the end.
@@ -22,6 +23,7 @@
 # Env vars (optional): P9M_API (http://localhost:8081), HOST_DOMAIN (lvh.me)
 
 set -euo pipefail
+. "$(dirname "$0")/sandbox-exec.sh"   # name_of, unnamed
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; RESET='\033[0m'
 pass() { echo -e "${GREEN}PASS${RESET}: $*"; }
@@ -45,8 +47,8 @@ REG="registry.$HOST_DOMAIN"
 
 hex() { head -c "$1" /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 id=$(hex 3)
-# The admin's, and another user's
-ONE="rga$id"; OTHER="rgb$id"
+# The admin's, and another user's: their names without the prefix, set once the server has named them
+ONE= OTHER=
 work=$(mktemp -d)
 cp .env "$work/env"
 scoped=''
@@ -57,18 +59,20 @@ said() { head -c 300 "$work/body"; }
 # with <token> <METHOD> <path> [curl args]: the status; the body is in $work/body
 with() { curl -s -m 600 -o "$work/body" -w '%{http_code}' -X "$2" -H "Authorization: Bearer $1" -H 'Content-Type: application/json' "$P9M_API$3" "${@:4}" || true; }
 cleanup() {
-  local r=$? n v
+  local r=$? n v mine
   set +e
+  # The sandboxes this run made, as the answers named them
+  mine=$(cat "$work"/names 2>/dev/null)
   info "cleanup: .env put back"
   cp "$work/env" .env
   docker compose up -d --wait >/dev/null 2>&1 || docker compose up -d --wait || r=1
   api_up || r=1
-  for n in "$ONE" "$OTHER"; do
-    with "$P9M_TOKEN" GET "/sandboxes/p9m-$n/registry" >/dev/null
-    for v in $(jq -r '.repos[]? | (.repo | split("/")[1]) as $app | .versions[] | $app + "/" + .digest' "$work/body" 2>/dev/null); do with "$P9M_TOKEN" DELETE "/sandboxes/p9m-$n/registry/$v" >/dev/null; done
+  for n in $mine; do
+    with "$P9M_TOKEN" GET "/sandboxes/$n/registry" >/dev/null
+    for v in $(jq -r '.repos[]? | (.repo | split("/")[1]) as $app | .versions[] | $app + "/" + .digest' "$work/body" 2>/dev/null); do with "$P9M_TOKEN" DELETE "/sandboxes/$n/registry/$v" >/dev/null; done
   done
   [ -z "$scoped" ] || curl -s -m 30 -o /dev/null -X DELETE -H "Authorization: Bearer $scoped" "$P9M_API/tokens/self"
-  for n in "$ONE" "$OTHER"; do curl -s -m 600 -o /dev/null -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/p9m-$n"; done
+  for n in $mine; do curl -s -m 600 -o /dev/null -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$n"; done
   [ "${#images[@]}" = 0 ] || docker rmi -f "${images[@]}" >/dev/null 2>&1
   rm -rf "${work:?}"
   exit "$r"
@@ -133,16 +137,24 @@ public_pull() {
 }
 public_pull false
 
-make() { # make <raw name> <owner>: its answer, with the registry password, is in $work/<raw name>.made
+make() { # make <whose> <owner>: its answer, with the registry password, is in $work/<whose>.made; its name in $work/names
   curl -s -m 600 -o "$work/$1.made" -w '%{http_code}' -X POST -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' \
-    -d "{\"name\":\"$1\",\"template\":\"empty\",\"owner\":\"$2\",\"idle_timeout\":\"2h\"}" "$P9M_API/sandboxes" > "$work/$1.code" || true
+    -d "{\"template\":\"empty\",\"owner\":\"$2\",\"idle_timeout\":\"2h\"}" "$P9M_API/sandboxes" > "$work/$1.code" || true
+  case "$(cat "$work/$1.code")" in
+    201) name_of "$(cat "$work/$1.made")" >> "$work/names" || unnamed "the $1 sandbox";;
+    4*) ;;
+    *) unnamed "the $1 sandbox ($(cat "$work/$1.code"))";;
+  esac
 }
-make "$ONE" admin & make "$OTHER" "registry-$id@example.com" & wait
+# raw_of <whose>: the name of the sandbox in $work/<whose>.made, without the prefix
+raw_of() { local n; n=$(name_of "$(cat "$work/$1.made")") && echo "${n#p9m-}"; }
+make one admin & make other "registry-$id@example.com" & wait
 # Only a refusal is shown: the answer holds keys
-for n in "$ONE" "$OTHER"; do [ "$(cat "$work/$n.code")" = 201 ] || fail "POST /sandboxes ($n): $(cat "$work/$n.code") $(head -c 300 "$work/$n.made")"; done
-password=$(jq -r .registry_password "$work/$ONE.made"); other_password=$(jq -r .registry_password "$work/$OTHER.made")
+for n in one other; do [ "$(cat "$work/$n.code")" = 201 ] || fail "POST /sandboxes ($n): $(cat "$work/$n.code") $(head -c 300 "$work/$n.made")"; done
+ONE=$(raw_of one) && OTHER=$(raw_of other) || fail "a create gives no name"
+password=$(jq -r .registry_password "$work/one.made"); other_password=$(jq -r .registry_password "$work/other.made")
 [ "${#password}" -ge 20 ] && [ "${#other_password}" -ge 20 ] || fail "a create gives no registry password"
-[ "$(jq -r .registry_username "$work/$ONE.made")" = "$ONE" ] || fail "the registry's user name is not $ONE but $(jq -r .registry_username "$work/$ONE.made")"
+[ "$(jq -r .registry_username "$work/one.made")" = "$ONE" ] || fail "the registry's user name is not $ONE but $(jq -r .registry_username "$work/one.made")"
 code=$(with "$P9M_TOKEN" POST /tokens -d "{\"name\":\"registry-$id\",\"expires_in\":\"30d\",\"sandbox\":\"p9m-$ONE\"}"); [ "$code" = 201 ] || fail "POST /tokens: $code $(said)"
 scoped=$(jq -r .token "$work/body")
 pass "two sandboxes, $ONE the admin's and $OTHER another user's"
@@ -284,19 +296,20 @@ pass "a layer is mounted from one's own image, not from another user's"
 # ── A removed sandbox's name ─────────────────────────────────────────────────
 remove_other() { code=$(with "$P9M_TOKEN" DELETE "/sandboxes/p9m-$OTHER"); [ "$code" = 200 ] || [ "$code" = 204 ] || fail "DELETE /sandboxes/p9m-$OTHER: $code $(said)"; }
 remove_other
-for who in "registry2-$id@example.com" admin; do
-  make "$OTHER" "$who"
-  [ "$(cat "$work/$OTHER.code")" = 409 ] || fail "a sandbox for $who under another's old name: $(cat "$work/$OTHER.code")"
-  grep -q "belongs to another user's removed sandbox" "$work/$OTHER.made" || fail "refused for another reason: $(jq -r .error "$work/$OTHER.made")"
-done
-make "$OTHER" "registry-$id@example.com"
-[ "$(cat "$work/$OTHER.code")" = 201 ] || fail "its owner does not get the name back: $(cat "$work/$OTHER.code") $(jq -r .error "$work/$OTHER.made")"
-other_password=$(jq -r .registry_password "$work/$OTHER.made")
-signin other "$OTHER" "$other_password" || fail "docker login with the new sandbox's password: $(out)"
-pull other "$OTHER/app:1" "$others" "the same owner, in a new sandbox of the name"
-pass "a removed sandbox's name is refused to another user and to the admin; its owner gets it back, with the images"
+# No create takes a name: not another user's under a removed one, not the admin's, not the old owner's
+no_name_for() {
+  local code
+  code=$(with "$P9M_TOKEN" POST /sandboxes -d "{\"name\":\"$OTHER\",\"template\":\"empty\",\"owner\":\"$1\"}")
+  [ "$code" != 201 ] || { echo "p9m-$OTHER" >> "$work/names"; fail "a sandbox is made for $1 under the name $OTHER"; }   # keys: not printed
+  [ "$code" = 400 ] && jq -r .error "$work/body" | grep -q 'name is not taken' || fail "a create with a name, for $1: $code $(said)"
+  code=$(with "$P9M_TOKEN" GET "/sandboxes/p9m-$OTHER"); [ "$code" = 404 ] || fail "after the refused create for $1 there is p9m-$OTHER: $code"
+}
+for who in "registry2-$id@example.com" admin "registry-$id@example.com"; do no_name_for "$who"; done
+pass "a create with a removed sandbox's name is refused (400) for another user, the admin and its owner, and nothing is made"
 
-remove_other
+# The registry's folder of a name: its manifests, tags and links to layers
+images_of() { docker compose exec -T registry test -e "/var/lib/registry/docker/registry/v2/repositories/$1"; }
+images_of "$OTHER" || fail "the removed sandbox's images are not in the registry's storage: this shows nothing about freeing the name"
 code=$(with "$P9M_TOKEN" DELETE "/names/$OTHER"); [ "$code" = 409 ] || fail "freeing a name right after the removal: $code $(said)"
 code=$(with "$scoped" DELETE "/names/$OTHER"); [ "$code" = 403 ] || fail "freeing a name with a token for one sandbox: $code $(said)"
 # As if it had been removed long ago
@@ -308,21 +321,21 @@ docker compose up -d --wait > "$work/up" 2>&1 || { cat "$work/up"; fail "p9m-exe
 api_up || fail "the API does not answer after p9m-executor's restart"
 code=$(with "$P9M_TOKEN" GET /names); [ "$code" = 200 ] && [ "$(jq -c --arg n "$OTHER" '[.names[] | select(.name == $n) | [.owner, .images]]' "$work/body")" = "[[\"registry-$id@example.com\",true]]" ] || fail "GET /names: $code $(said)"
 code=$(with "$P9M_TOKEN" DELETE "/names/$OTHER"); [ "$code" = 200 ] || fail "freeing the name: $code $(said)"
-make "$OTHER" "registry2-$id@example.com"
-[ "$(cat "$work/$OTHER.code")" = 201 ] || fail "a freed name is refused: $(cat "$work/$OTHER.code") $(jq -r .error "$work/$OTHER.made")"
-other_password=$(jq -r .registry_password "$work/$OTHER.made")
-signin other "$OTHER" "$other_password" || fail "docker login with the new user's password: $(out)"
-# The registry itself is asked, as above
-new=$(bearer "$OTHER:$other_password" "repository:$OTHER/app:pull")
-for r in "manifests/1" "manifests/$others" "blobs/$theirs"; do
-  code=$(curl -sk -m 30 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $new" -H 'Accept: application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.manifest.v1+json' "https://$REG/v2/$OTHER/app/$r" || true)
-  [ "$code" = 404 ] || fail "the new user of a freed name gets the earlier one's $r: $code"
-done
-with "$P9M_TOKEN" GET "/sandboxes/p9m-$OTHER/registry" >/dev/null
-[ "$(jq '.repos | length' "$work/body")" = 0 ] || fail "the earlier user's images are still listed: $(said)"
-image "$OTHER/app:1"; push other "$OTHER/app:1" "the new user"
+code=$(with "$P9M_TOKEN" GET /names); [ "$code" = 200 ] && [ "$(jq --arg n "$OTHER" '[.names[] | select(.name == $n)] | length' "$work/body")" = 0 ] || fail "GET /names still lists the freed name: $code $(said)"
+# Asked so that a docker compose exec that fails does not pass
+docker compose exec -T registry test ! -e "/var/lib/registry/docker/registry/v2/repositories/$OTHER" || fail "the freed name's images are still in the registry's storage"
+no_name_for "registry2-$id@example.com"
+# Another user's sandbox again, for what follows: it has a name of its own, and none of the removed one's images
+make second "registry2-$id@example.com"
+[ "$(cat "$work/second.code")" = 201 ] || fail "another sandbox after the name was freed: $(cat "$work/second.code") $(jq -r .error "$work/second.made")"
+SECOND=$(raw_of second) || fail "a create gives no name"
+[ "$SECOND" != "$OTHER" ] && [ "$SECOND" != "$ONE" ] || fail "the new sandbox has a name that was had before: $SECOND"
+signin other "$SECOND" "$(jq -r .registry_password "$work/second.made")" || fail "docker login with the new user's password: $(out)"
+with "$P9M_TOKEN" GET "/sandboxes/p9m-$SECOND/registry" >/dev/null
+[ "$(jq '.repos | length' "$work/body")" = 0 ] || fail "a new sandbox has images already: $(said)"
+image "$SECOND/app:1"; push other "$SECOND/app:1" "the new user"
 pull token "$ONE/app:1" "$first" "the token, after another name was freed"
-pass "the admin frees the name once no push can come: its images are gone, and another user gets it"
+pass "the admin frees the name once no push can come: its images are gone, and it is listed no more"
 
 # ── Images for everybody ─────────────────────────────────────────────────────
 for d in "$third" "$fourth"; do wait_state "$ONE" "$ONE/app" "$d" clean; done

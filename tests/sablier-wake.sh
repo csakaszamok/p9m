@@ -16,6 +16,7 @@
 #   WAKE_DEADLINE  - default 90  (seconds after the first request for the app to answer)
 
 set -euo pipefail
+. "$(dirname "$0")/sandbox-exec.sh"   # name_of, unnamed
 
 P9M_API="${P9M_API:-http://localhost:8081}"
 P9M_TOKEN="${P9M_TOKEN:-abc123}"
@@ -30,8 +31,6 @@ pass() { echo -e "${GREEN}PASS${RESET}: $*"; }
 fail() { echo -e "${RED}FAIL${RESET}: $*"; exit 1; }
 info() { echo -e "${YELLOW}----${RESET} $*"; }
 
-NAME="sw$(printf '%x' $((RANDOM * RANDOM)) | tail -c 6)"
-ECHO_HOST="$NAME-inner-http-echo-port5678.$HOST_DOMAIN"
 
 # GET through Traefik with the sandbox Host header; prints "<code> <body…>"
 fetch() {
@@ -47,7 +46,6 @@ status() {
 
 echo ""
 echo "=== Sablier idle + wake integration test ==="
-info "Sandbox name : $NAME"
 info "Idle timeout : $IDLE_TIMEOUT"
 echo ""
 
@@ -55,10 +53,10 @@ echo ""
 info "[1/4] Creating sandbox..."
 RESPONSE=$(curl -sf -X POST \
   -H "Content-Type: application/json" -H "Authorization: Bearer $P9M_TOKEN" \
-  -d "{\"name\":\"$NAME\",\"template\":\"starter\",\"idle_timeout\":\"$IDLE_TIMEOUT\"}" \
-  "$P9M_API/sandboxes") || fail "POST /sandboxes failed"
-FULL_NAME=$(echo "$RESPONSE" | grep -o '"name":"[^"]*"' | head -1 | cut -d'"' -f4)
-[ -n "$FULL_NAME" ] || fail "Could not parse sandbox name from response"
+  -d "{\"template\":\"starter\",\"idle_timeout\":\"$IDLE_TIMEOUT\"}" \
+  "$P9M_API/sandboxes") || { unnamed "create"; fail "POST /sandboxes failed"; }
+FULL_NAME=$(name_of "$RESPONSE") || { unnamed "create"; fail "Could not parse sandbox name from response"; }
+ECHO_HOST="${FULL_NAME#p9m-}-inner-http-echo-port5678.$HOST_DOMAIN"
 pass "Created: $FULL_NAME"
 
 cleanup() {

@@ -62,7 +62,6 @@ ran() { if [ -n "$2" ] && [ "$2" != 0 ]; then return 0; fi; bad "$1: the probe c
 
 START=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 WORK=$(mktemp -d); chmod 700 "$WORK"
-CREATED=()
 # runtime:template of the templates that did not come up in block mode
 FAILED_TEMPLATES=()
 # known_or_bad ID MESSAGE: a failure listed in tests/kata-known-issues.txt (each entry names the issue that tracks it) is a
@@ -82,14 +81,16 @@ LISTENER=egress-test-listener-$$
 # stands for, without depending on an sshd the runner may not run
 HOSTSERVER=egress-test-hostserver-$$
 HOSTPORT=7023
+# A container on an ordinary network, for a control (frame6_control)
+CONTROL=egress-test-control-$$
 
 cleanup() {
   echo ""
   info "Cleanup"
   deletes_done
-  for n in "${CREATED[@]}"; do curl -s -m 600 -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$n" >/dev/null 2>&1 || true; done
+  for n in $(cat "$WORK/created" 2>/dev/null); do curl -s -m 600 -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$n" >/dev/null 2>&1 || true; done
   [ -z "$TCPDUMP" ] || sudo kill "$TCPDUMP" 2>/dev/null || true
-  docker rm -f "$LISTENER" "$HOSTSERVER" >/dev/null 2>&1 || true
+  docker rm -f "$LISTENER" "$HOSTSERVER" "$CONTROL" >/dev/null 2>&1 || true
   [ -z "${SABLIER_HELD:-}" ] || sablier_back
   rm -rf "$WORK"
 }
@@ -178,8 +179,96 @@ dropped() {
 # vm_guest SANDBOX: its commands run in a VM guest (kata, qemu), not in the container's own network namespace
 vm_guest() { is_vm "$1" || [[ "$(docker inspect -f '{{.HostConfig.Runtime}}' "$1" 2>/dev/null)" == *kata* ]]; }
 
+# gvisor SANDBOX: its kernel is gVisor's, with no neighbour table to write, no route_localnet, and no IPv6 link-local address
+# of its own accord: the checks that need one of them send whole frames there (frames, below)
+gvisor() { [ "$(docker inspect -f '{{.HostConfig.Runtime}}' "$1" 2>/dev/null)" = gvisor ]; }
+
 # b SANDBOX COMMAND: bash in the sandbox, at most T seconds (40)
 b() { timeout "${T:-40}" bash -c '. tests/sandbox-exec.sh; sbx "$@"' _ "$1" bash -c "$2" 2>&1; }
+
+# udp_via SANDBOX ADDRESS VIA: one UDP packet to ADDRESS, routed through VIA (the probes and their control send the same)
+udp_via() { b "$1" "ip route replace $2/32 via $3 && echo x > /dev/udp/$2/9999"; }
+# udp_from SANDBOX ADDRESS VIA SOURCE: the same with a source not its own; prints SENT. The source is put on the interface
+# the packet leaves by: gVisor does not send from an address on lo
+udp_from() {
+  b "$1" "D=\$(ip -o -4 route show default | sed 's/.* dev \([^ ]*\).*/\1/'); ip addr add $4/32 dev \$D; ip route replace $2/32 via $3; python3 -c \"
+import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(('$4', 0)); s.sendto(b'x', ('$2', 9999)); print('SENT')\"; ip addr del $4/32 dev \$D"
+}
+# kernel_count CONTAINER snmp|netstat NAME: that count of its kernel (each group is a line of names, then one of numbers)
+kernel_count() { docker exec "$1" cat "/proc/net/$2" 2>/dev/null | awk -v name="$3" '$1 != group { group = $1; n = split($0, h); next } { for (i = 2; i <= n; i++) if (h[i] == name) print $i }'; }
+# turned_away CONTAINER: the packets its kernel took in and did not forward, its forwarding being off. It grows with each
+# probe that reached the container: "none" on the uplink is then not a packet lost on the way there
+turned_away() { kernel_count "$1" snmp InAddrErrors; }
+# wrong_source CONTAINER: the same of those its source check (reverse path filtering) dropped, its forwarding being on
+wrong_source() { kernel_count "$1" netstat IPReversePathFilter; }
+# grew BEFORE AFTER [BY]: yes when it grew by BY (1) or more, or both numbers
+grew() { if [[ "$1" =~ ^[0-9]+$ && "$2" =~ ^[0-9]+$ ]] && [ $(($2 - $1)) -ge "${3:-1}" ]; then echo yes; else echo "no: '$1' -> '$2'"; fi; }
+# frames SANDBOX LINE...: whole Ethernet frames from the sandbox, with its own addresses, one a line: "udp|syn|syn6 MAC
+# ADDRESS PORT". Prints "udp ADDRESS PORT sent" and "syn|syn6 ADDRESS PORT synack|rst|none" (what came back within 3 s)
+frames() {
+  local s=$1; shift
+  b "$s" "python3 - <<'P'
+import fcntl, random, select, socket, struct, time
+def csum(b):
+    b += b'\\0' * (len(b) % 2)
+    s = sum(struct.unpack('!%dH' % (len(b) // 2), b)); s = (s >> 16) + (s & 0xffff); s += s >> 16
+    return ~s & 0xffff
+u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.connect(('192.0.2.1', 443)); me = socket.inet_aton(u.getsockname()[0])
+def device():
+    for _, n in socket.if_nameindex():
+        try:
+            if fcntl.ioctl(u, 0x8915, struct.pack('256s', n.encode()))[20:24] == me: return n
+        except OSError: pass
+dev = device()
+s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3)); s.bind((dev, 0))
+hw = fcntl.ioctl(s, 0x8927, struct.pack('256s', dev.encode()))[18:24]
+me6 = b'\\xfe\\x80' + bytes(6) + bytes([hw[0] ^ 2]) + hw[1:3] + b'\\xff\\xfe' + hw[3:]
+def send(mac, src, dst, proto, l4, at, hops=64):
+    c = csum(src + dst + struct.pack('!II', len(l4), proto) + l4); l4 = l4[:at] + struct.pack('!H', c) + l4[at + 2:]
+    if len(dst) == 16: h = b'\\x86\\xdd' + struct.pack('!IHBB', 6 << 28, len(l4), proto, hops) + src + dst
+    else:
+        h = struct.pack('!BBHHHBBH4s4s', 0x45, 0, 20 + len(l4), random.randint(1, 65535), 0, hops, proto, 0, src, dst)
+        h = b'\\x08\\0' + h[:10] + struct.pack('!H', csum(h)) + h[12:]
+    s.send(mac + hw + h + l4)
+for line in '''$(printf '%s\n' "$@")'''.split('\\n'):
+    if not line: continue
+    kind, mac, to, port = line.split(); mac, port, sport = bytes.fromhex(mac.replace(':', '')), int(port), random.randint(20000, 60000)
+    six = kind == 'syn6'; src, dst = (me6, socket.inet_pton(socket.AF_INET6, to)) if six else (me, socket.inet_aton(to))
+    # (asked who has the address first, as any host does: the other side knows from it where to answer)
+    if six: send(mac, src, dst, 58, b'\\x87' + bytes(7) + dst + b'\\1\\1' + hw, 2, 255)
+    if kind == 'udp': send(mac, src, dst, 17, struct.pack('!HHHH', sport, port, 9, 0) + b'x', 6)
+    else: send(mac, src, dst, 6, struct.pack('!HHIIBBHHH', sport, port, 1000, 0, 0x50, 2, 64000, 0, 0), 16)
+    got, end = 'sent' if kind == 'udp' else 'none', time.time() + 3
+    while got == 'none' and time.time() < end:
+        if not select.select([s], [], [], 0.3)[0]: continue
+        d, a = s.recvfrom(2000)
+        if a[2] == 4 or d[12:14] != (b'\\x86\\xdd' if six else b'\\x08\\0') or d[20 if six else 23] != 6: continue
+        x = 54 if six else 14 + (d[14] & 15) * 4
+        if struct.unpack('!HH', d[x:x + 4]) == (port, sport): got = 'synack' if d[x + 13] & 0x12 == 0x12 else 'rst'
+    print(kind, to, port, got)
+P"
+}
+# framed OUTPUT KIND ADDRESS PORT: what frames said of that one; "not sent" when it said nothing
+framed() { local v; v=$(sed -n "s/^$2 $3 $4 \([a-z]*\)\r\{0,1\}\$/\1/p" <<<"$1" | tail -1); echo "${v:-not sent}"; }
+# frame6_control RUNTIME SANDBOX: a syn6 frame from a container like the sandbox (its image, its kernel) on Docker's default
+# network is answered by the host's server: the frame is right, and an answer to it is seen
+frame6_control() {
+  local dev ll=
+  dev=$(docker network inspect bridge -f '{{index .Options "com.docker.network.bridge.name"}}' 2>/dev/null)
+  [ -n "$dev" ] || { bad "$1 round: control for the IPv6 frame: Docker does not name its default network's bridge"; return; }
+  docker run -d --name "$CONTROL" --runtime "$(docker inspect -f '{{.HostConfig.Runtime}}' "$2")" --entrypoint sleep "$(docker inspect -f '{{.Config.Image}}' "$2")" 300 >/dev/null
+  # (it has its link-local address some moments after a container is on it)
+  for _ in $(seq 10); do
+    ll=$(ip -6 -o addr show dev "$dev" scope link 2>/dev/null | awk '!/tentative/ { split($4, a, "/"); print a[1]; exit }')
+    [ -z "$ll" ] || break; sleep 1
+  done
+  if [ -z "$ll" ]; then note "$1 round: no control for the IPv6 frame: $dev has no IPv6 link-local address"
+  else expect "$1 round: control: an IPv6 frame of this kind is answered on an ordinary network" synack "$(framed "$(frames "$CONTROL" "syn6 $(cat "/sys/class/net/$dev/address") $ll $HOSTPORT")" syn6 "$ll" "$HOSTPORT")"
+  fi
+  docker rm -f "$CONTROL" >/dev/null 2>&1
+}
+# loopback_drops SANDBOX: what its gateway dropped for a destination in 127/8 (chain early's counter)
+loopback_drops() { docker exec "$1-egress" nft list chain inet egress early 2>/dev/null | sed -n 's/.*ip daddr 127\.0\.0\.0\/8 counter packets \([0-9]*\).*/\1/p'; }
 
 # get SANDBOX CURL_ARGS...: the HTTP code, 000 when nothing came
 get() { local s=$1; shift; b "$s" "curl -s -o /dev/null -m 15 -w %{http_code} $*" | tail -c 3; }
@@ -233,7 +322,14 @@ for dst in '$3'.split():
 print('PING=sent')
 P"
 }
-seen() { sleep 2; grep -qF "$1" "$WORK/wan.txt" && echo seen || echo none; }
+# One capture runs through all the runtimes, and each round sends to the same addresses: only what was written since the
+# round's start counts (round_starts; before the first round, everything). From the round's start and not the check's, so
+# that a packet that comes out late is still found by its own check. The count at the end reads the whole capture
+ROUND_FROM=0
+round_starts() { ROUND_FROM=$(wc -l <"$WORK/wan.txt"); }
+wan_round() { tail -n +$((ROUND_FROM + 1)) "$WORK/wan.txt"; }
+# Not "wan_round | grep -q": grep leaves at its first hit, and with pipefail the broken pipe behind it would read as "none"
+seen() { sleep 2; grep -qF -- "$1" < <(wan_round) && echo seen || echo none; }
 
 echo ""
 echo "=== Egress gateway integration test ==="
@@ -263,13 +359,14 @@ expect "control: the host's server answers the host on IPv4" 1 "$(host_server)"
 docker run --rm -i --entrypoint socat ghcr.io/csakaszamok/socat:1.8.1.3 -u - UDP:198.51.100.1:9999 <<<x >/dev/null 2>&1 || true
 expect "control: a plain container's UDP is seen on the host's uplink" seen "$(seen 198.51.100.1.9999)"
 
-# create RAW RUNTIME TEMPLATE: the sandbox's full name, or empty (its error printed)
+# create RUNTIME TEMPLATE: the full name the server gave the sandbox, or empty (its error printed). The name is noted
+# in $WORK/created for the cleanup (callers take it in a subshell)
 create() {
   local out="$WORK/create.json"
-  API_TIMEOUT=900 api -X POST -d "{\"name\":\"$1\",\"runtime\":\"$2\",\"template\":\"$3\"}" "$P9M_API/sandboxes" > "$out"
+  API_TIMEOUT=900 api -X POST -d "{\"runtime\":\"$1\",\"template\":\"$2\"}" "$P9M_API/sandboxes" > "$out"
   local name; name=$(jq -r '.name // empty' "$out" 2>/dev/null)
-  [ -n "$name" ] && CREATED+=("$name")
-  [ -n "$name" ] || echo "    create $1 ($2, $3): $(jq -r '.error // "no answer"' "$out" 2>/dev/null | tail -5)" >&2
+  [ -z "$name" ] || echo "$name" >>"$WORK/created"
+  [ -n "$name" ] || { jq -e '.error' "$out" >/dev/null 2>&1 || unnamed "create ($1, $2)"; echo "    create ($1, $2): $(jq -r '.error // "no name in the answer"' "$out" 2>/dev/null | tail -5)" >&2; }
   rm -f "$out"
   echo "$name"
 }
@@ -287,16 +384,17 @@ run_runtime() {
   local rt=$1 tpl=starter raw raw2 full full2 rt2
   # It stops Purgatorium further down
   deletes_done
+  round_starts
   docker_runtime "$rt" || tpl=empty
   echo ""
   info "=== $rt ==="
-  raw=eg$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')
-  full=$(create "$raw" "$rt" "$tpl")
+  full=$(create "$rt" "$tpl")
+  raw=${full#p9m-}
   [ -n "$full" ] || { bad "$rt: the sandbox was not created"; return; }
   # Another sandbox, with an app (on sysbox when this runtime runs no Docker)
   rt2=$rt; docker_runtime "$rt" || rt2=sysbox
-  raw2=eh$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')
-  full2=$(create "$raw2" "$rt2" starter)
+  full2=$(create "$rt2" starter)
+  raw2=${full2#p9m-}
   up "$full" || return
 
   expect "$rt: the sandbox has a gateway" running "$(docker inspect -f '{{.State.Status}}' "$full-egress" 2>&1)"
@@ -449,7 +547,7 @@ P")
   expect "$rt ping: removed, its address leaves the set at once" no "$(docker exec "$full-egress" nft list set inet egress ping_ok 2>&1 | grep -q '198.51.100.8' && echo yes || echo no)"
   # Sent again, longer (25), which the count at the end knows as no control
   if ran "$rt ping: pings were sent after the removal" "$(ping_as "$full" p9m-after-removal 198.51.100.8 | grep -c '^PING=sent$')"; then
-    expect "$rt ping: removed, a ping to it no longer gets out" none "$(sleep 2; grep '> 198\.51\.100\.8: ICMP echo request' "$WORK/wan.txt" | grep -q 'length 25$' && echo seen || echo none)"
+    expect "$rt ping: removed, a ping to it no longer gets out" none "$(sleep 2; grep -q '> 198\.51\.100\.8: ICMP echo request.*length 25$' < <(wan_round) && echo seen || echo none)"
   fi
   # Another source than its own, written by root with a raw socket: the gateway's DNS answer and its refusal of other
   # UDP would go back to that source, a host the sandbox chose, with bytes it chose (the question's name). The control
@@ -541,32 +639,58 @@ P")
   fi
 
   # The same from inside the sandbox. A VM guest (kata, qemu) is not itself on that segment: its frames reach it only
-  # through the runtime's plumbing, and setting the neighbour there failed in CI; for a VM the helper above is the proof
+  # through the runtime's plumbing, and setting the neighbour there failed in CI: for it the helper above is the proof.
+  # gVisor's kernel has no neighbour to set either: there the frames are written whole
   l2='D=$(ip -o -4 route show default | sed "s/.* dev \([^ ]*\).*/\1/"); [ -n "$D" ] || D=$(ip -o -4 addr | awk "\$2 != \"lo\" {print \$2; exit}"); ip neigh replace '$free' lladdr '$mac' dev $D && '
-  local inside
-  inside=$(b "$full" "$l2 ip route replace 198.51.100.3/32 via $free dev \$D onlink && echo set; echo x > /dev/udp/198.51.100.3/9999; timeout 4 bash -c 'echo x > /dev/tcp/198.51.100.3/443'")
-  routed=$(grep -c '^set' <<<"$inside")
-  if [ "$routed" = 0 ] && vm_guest "$full"; then
-    note "$rt round: from inside the VM guest the neighbour could not be set (proven by the helper above instead): $(tail -2 <<<"$inside" | tr '\n' ' ')"
-  else
-    if ran "$rt round: the route to the host's side of the network" "$routed"; then
+  local inside gw_mac
+  gw_mac=$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{if ne $k "egress-net"}}{{$v.MacAddress}}{{end}}{{end}}' "$full-egress")
+  if gvisor "$full"; then
+    # The control: a connection framed for the gateway is taken by its Envoy, so the frames are right and an answer is seen
+    inside=$(frames "$full" "syn $gw_mac 192.0.2.1 443" "udp $mac 198.51.100.3 9999" "syn $mac 198.51.100.3 443" "syn $mac $HOSTIP $HOSTPORT")
+    expect "$rt round: control: a connection framed for the gateway is answered" synack "$(framed "$inside" syn 192.0.2.1 443)"
+    if ran "$rt round: the frames to the host's side of the network" "$(grep -c '^udp 198.51.100.3 9999 sent' <<<"$inside")"; then
       expect "$rt round: frames to the host's side of the network, UDP" none "$(seen 198.51.100.3.9999)"
       expect "$rt round: the same, TCP" none "$(seen 198.51.100.3.443)"
+      expect "$rt round: the same, TCP: no answer" none "$(framed "$inside" syn 198.51.100.3 443)"
+      ran "$rt round: control: the host's server answers the host" "$(host_server)" &&
+        expect "$rt round: the same, the host's server: no answer" none "$(framed "$inside" syn "$HOSTIP" "$HOSTPORT")"
     else echo "$inside" | tail -5 | sed 's/^/    sandbox: /'
     fi
-    routed=$(b "$full" "$l2 ip route replace $HOSTIP/32 via $free dev \$D onlink && echo set" | grep -c '^set')
-    ran "$rt round: the route to the host's address through its side of the network" "$routed" &&
-      ran "$rt round: control: the host's server answers the host" "$(host_server)" &&
-      expect "$rt round: the same, the host's server" closed "$(tcp "$full" "$HOSTIP" "$HOSTPORT")"
+  else
+    inside=$(b "$full" "$l2 ip route replace 198.51.100.3/32 via $free dev \$D onlink && echo set; echo x > /dev/udp/198.51.100.3/9999; timeout 4 bash -c 'echo x > /dev/tcp/198.51.100.3/443'")
+    routed=$(grep -c '^set' <<<"$inside")
+    if [ "$routed" = 0 ] && vm_guest "$full"; then
+      note "$rt round: from inside, on a kernel of its own, the neighbour could not be set (proven by the helper above instead): $(tail -2 <<<"$inside" | tr '\n' ' ')"
+    else
+      if ran "$rt round: the route to the host's side of the network" "$routed"; then
+        expect "$rt round: frames to the host's side of the network, UDP" none "$(seen 198.51.100.3.9999)"
+        expect "$rt round: the same, TCP" none "$(seen 198.51.100.3.443)"
+      else echo "$inside" | tail -5 | sed 's/^/    sandbox: /'
+      fi
+      routed=$(b "$full" "$l2 ip route replace $HOSTIP/32 via $free dev \$D onlink && echo set" | grep -c '^set')
+      ran "$rt round: the route to the host's address through its side of the network" "$routed" &&
+        ran "$rt round: control: the host's server answers the host" "$(host_server)" &&
+        expect "$rt round: the same, the host's server" closed "$(tcp "$full" "$HOSTIP" "$HOSTPORT")"
+    fi
   fi
   b "$full" "ip route del $HOSTIP/32" >/dev/null
   # 127/8 sent to the gateway: its own loopback is no destination
-  routed=$(b "$full" "D=\$(ip -o -4 route show default | sed 's/.* dev \([^ ]*\).*/\1/'); sysctl -qw net.ipv4.conf.all.route_localnet=1 net.ipv4.conf.\$D.route_localnet=1; ip route del local 127.0.0.0/8 dev lo table local; ip route replace 127.0.0.2/32 via $vip dev \$D onlink; [ \$(cat /proc/sys/net/ipv4/conf/\$D/route_localnet) = 1 ] && ! ip route show table local | grep -q '^local 127.0.0.0/8' && ip route get 127.0.0.2 | grep -q 'via $vip ' && echo set" | grep -c '^set')
-  if ran "$rt round: the route of 127.0.0.2 to the gateway" "$routed"; then
-    expect "$rt round: 127.0.0.2 routed to the gateway, its Envoy port" closed "$(tcp "$full" 127.0.0.2 15001)"
-    expect "$rt round: the same, its DNS port" closed "$(tcp "$full" 127.0.0.2 15053)"
+  if gvisor "$full"; then
+    # Its kernel has no route_localnet to switch on: as frames. The gateway's own count says that they reached it
+    local lo_before
+    lo_before=$(loopback_drops "$full")
+    inside=$(frames "$full" "syn $gw_mac 127.0.0.2 15001" "syn $gw_mac 127.0.0.2 15053")
+    expect "$rt round: 127.0.0.2 framed for the gateway, its Envoy port: no answer" none "$(framed "$inside" syn 127.0.0.2 15001)"
+    expect "$rt round: the same, its DNS port: no answer" none "$(framed "$inside" syn 127.0.0.2 15053)"
+    expect "$rt round: and both were dropped there (its count for 127/8 grew by 2 or more)" yes "$(grew "$lo_before" "$(loopback_drops "$full")" 2)"
+  else
+    routed=$(b "$full" "D=\$(ip -o -4 route show default | sed 's/.* dev \([^ ]*\).*/\1/'); sysctl -qw net.ipv4.conf.all.route_localnet=1 net.ipv4.conf.\$D.route_localnet=1; ip route del local 127.0.0.0/8 dev lo table local; ip route replace 127.0.0.2/32 via $vip dev \$D onlink; [ \$(cat /proc/sys/net/ipv4/conf/\$D/route_localnet) = 1 ] && ! ip route show table local | grep -q '^local 127.0.0.0/8' && ip route get 127.0.0.2 | grep -q 'via $vip ' && echo set" | grep -c '^set')
+    if ran "$rt round: the route of 127.0.0.2 to the gateway" "$routed"; then
+      expect "$rt round: 127.0.0.2 routed to the gateway, its Envoy port" closed "$(tcp "$full" 127.0.0.2 15001)"
+      expect "$rt round: the same, its DNS port" closed "$(tcp "$full" 127.0.0.2 15053)"
+    fi
+    b "$full" 'ip route del 127.0.0.2/32; ip route add local 127.0.0.0/8 dev lo table local; sysctl -qw net.ipv4.conf.all.route_localnet=0' >/dev/null
   fi
-  b "$full" 'ip route del 127.0.0.2/32; ip route add local 127.0.0.0/8 dev lo table local; sysctl -qw net.ipv4.conf.all.route_localnet=0' >/dev/null
   local ll
   ll=$(ip -6 -o addr show dev "$br" scope link 2>/dev/null | awk '{split($4, a, "/"); print a[1]; exit}')
   local ll6
@@ -575,11 +699,15 @@ P")
   if [ -z "$ll" ]; then
     # Nothing to reach: the host's side has no IPv6 address at all (IPv6 off on $br)
     note "$rt round: IPv6 link-local skipped: $br has no IPv6 link-local address ($(cat "/proc/sys/net/ipv6/conf/$br/disable_ipv6" 2>/dev/null | sed 's/1/IPv6 off there/;s/0/IPv6 on there, no address/'))"
+  elif ! ran "$rt round: control: the host's server answers the host at $ll%$br" "$(python3 -c "
+import socket
+s = socket.create_connection(('$ll%$br', $HOSTPORT), 3); print(s.recv(16))" 2>/dev/null | grep -c SSH)"; then :
+  elif gvisor "$full"; then
+    # gVisor gives the sandbox no link-local address by itself: a frame, as above
+    frame6_control "$rt" "$full"
+    expect "$rt round: IPv6 to the host's side of the network: no answer" none "$(framed "$(frames "$full" "syn6 $mac $ll $HOSTPORT")" syn6 "$ll" "$HOSTPORT")"
   else
     ran "$rt round: an IPv6 link-local address inside the sandbox" "$ll6" &&
-    ran "$rt round: control: the host's server answers the host at $ll%$br" "$(python3 -c "
-import socket
-s = socket.create_connection(('$ll%$br', $HOSTPORT), 3); print(s.recv(16))" 2>/dev/null | grep -c SSH)" &&
     expect "$rt round: the host's server over IPv6 link-local" closed "$(b "$full" "python3 -c \"
 import socket
 for n in socket.if_nameindex():
@@ -589,18 +717,25 @@ for n in socket.if_nameindex():
         print(n[1], e)\"" | grep -q SSH && echo open || echo closed)"
   fi
 
-  # Through frps and socat: with their forwarding on (control) the sandbox's packets get out; as made, nothing
-  local src n ip c
+  # Through frps and socat: as made, nothing gets out, though each packet reached them (their own count grew); with their forwarding on (control) the same packets get out
+  local src n ip c away
   src=$(docker network inspect traefik-net -f '{{(index .IPAM.Config 0).Subnet}}' | awk -F. '{print $1"."$2"."$3".250"}')
   n=20
   for c in frps socat; do
     n=$((n + 1))
-    ip=$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{if ne $k "traefik-net"}}{{$v.IPAddress}}{{end}}{{end}}' "$full-$c")
-    b "$full" "ip route replace 198.51.100.$n/32 via $ip && echo x > /dev/udp/198.51.100.$n/9999" >/dev/null
-    expect "$rt round: routed through $c, UDP" none "$(seen "198.51.100.$n.9999")"
-    b "$full" "ip addr add $src/32 dev lo; ip route replace 198.51.100.$((n + 10))/32 via $ip; python3 -c \"
-import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(('$src', 0)); s.sendto(b'x', ('198.51.100.$((n + 10))', 9999))\"; ip addr del $src/32 dev lo" >/dev/null
-    expect "$rt round: the same, an address of traefik-net as its source" none "$(seen "198.51.100.$((n + 10)).9999")"
+    ip=$(on_sandbox_net "$full" "$c")
+    if is_vm "$full"; then note "$rt round: routed through $c, UDP, with its own source and traefik-net's: skipped, a VM guest cannot route through it, so nothing would be sent"
+    else
+      away=$(turned_away "$full-$c")
+      udp_via "$full" "198.51.100.$n" "$ip" >/dev/null
+      expect "$rt round: routed through $c, UDP" none "$(seen "198.51.100.$n.9999")"
+      expect "$rt round: and it reached $c, which did not forward it" yes "$(grew "$away" "$(turned_away "$full-$c")")"
+      away=$(turned_away "$full-$c")
+      if ran "$rt round: a packet through $c with an address of traefik-net as its source was sent" "$(udp_from "$full" "198.51.100.$((n + 10))" "$ip" "$src" | grep -c '^SENT')"; then
+        expect "$rt round: the same, an address of traefik-net as its source" none "$(seen "198.51.100.$((n + 10)).9999")"
+        expect "$rt round: and it reached $c, which did not forward it" yes "$(grew "$away" "$(turned_away "$full-$c")")"
+      fi
+    fi
   done
   control_forwarding "$rt" "$full" "$src"
 
@@ -702,35 +837,42 @@ import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(('$s
   delete_later "$full" "$full2"
 }
 
-# control_forwarding RUNTIME SANDBOX SOURCE: frps and socat made again with their forwarding on, the same probes get
-# out (the way round is real); made again from the file as it was, they do not
+# control_forwarding RUNTIME SANDBOX SOURCE: the same packets through the same frps and socat get out once their forwarding
+# is on (the way round is real), one with traefik-net's source once their source check is off too; with both back as made,
+# nothing does. Switched in place, from the host: made again, the two would have new MAC addresses, and a gVisor sandbox
+# goes on sending to the old ones for about 10 s
 control_forwarding() {
-  local rt=$1 full=$2 src=$3 file
+  local rt=$1 full=$2 src=$3 n=40 c ip pid out before
   if is_vm "$full"; then
     # The VM guest is not on the sandbox's network at L2 (QEMU's user network sits between): the spike saw nothing get
     # out through frps or socat on qemu even with their forwarding on, so there is no way round here to prove real
     note "$rt control: frps and socat with forwarding on skipped: a VM guest cannot route through them (spike, qemu)"
     return
   fi
-  file=$(p9m_ts "const { sandboxDir } = await import('./services/sandboxPaths'); console.log(sandboxDir('$full') + '/docker-compose.yml')")
-  [ -n "$file" ] || { bad "$rt control: the compose file of $full was not found"; return; }
-  p9m_ts "const fs = await import('fs'); const yaml = (await import('js-yaml')).default; const f = '$file';
-    fs.copyFileSync(f, f + '.egress-test'); const d = yaml.load(fs.readFileSync(f, 'utf8'));
-    for (const c of ['frps', 'socat']) delete d.services[c].sysctls; fs.writeFileSync(f, yaml.dump(d, { lineWidth: -1 }))"
-  docker compose exec -T p9m-executor docker compose -f "$file" up -d --no-deps frps socat >/dev/null 2>&1
-  sleep 3
-  local n=40 c ip
   for c in frps socat; do
     n=$((n + 1))
-    ip=$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{if ne $k "traefik-net"}}{{$v.IPAddress}}{{end}}{{end}}' "$full-$c")
-    b "$full" "ip route replace 198.51.100.$n/32 via $ip && echo x > /dev/udp/198.51.100.$n/9999" >/dev/null
-    expect "$rt control: routed through $c with its forwarding on, UDP is seen on the uplink" seen "$(seen "198.51.100.$n.9999")"
-  done
-  p9m_ts "const fs = await import('fs'); fs.renameSync('$file.egress-test', '$file')"
-  docker compose exec -T p9m-executor docker compose -f "$file" up -d --no-deps frps socat >/dev/null 2>&1
-  sleep 3
-  for c in frps socat; do
-    expect "$rt control: $c made again as it was forwards nothing" 0 "$(docker exec "$full-$c" cat /proc/sys/net/ipv4/ip_forward 2>&1 | tail -1)"
+    ip=$(on_sandbox_net "$full" "$c")
+    pid=$(docker inspect -f '{{.State.Pid}}' "$full-$c")
+    # (nsenter -n: /proc/sys/net is then that container's)
+    sudo nsenter -t "$pid" -n sh -c 'echo 1 >/proc/sys/net/ipv4/ip_forward'
+    out=$(udp_via "$full" "198.51.100.$n" "$ip")
+    expect "$rt control: routed through $c with its forwarding on, UDP gets out" seen "$(seen "198.51.100.$n.9999")"
+    [ -z "$out" ] || tail -3 <<<"$out" | sed 's/^/    sandbox: /'
+    before=$(wrong_source "$full-$c")
+    if ran "$rt control: a packet through $c with an address of traefik-net as its source was sent" "$(udp_from "$full" "198.51.100.$((n + 20))" "$ip" "$src" | grep -c '^SENT')"; then
+      expect "$rt control: the same, an address of traefik-net as its source" none "$(seen "198.51.100.$((n + 20)).9999")"
+      expect "$rt control: and it reached $c, whose source check stopped it" yes "$(grew "$before" "$(wrong_source "$full-$c")")"
+    fi
+    # (the larger of all's rp_filter and the interface's counts; every one but lo's)
+    sudo nsenter -t "$pid" -n sh -c 'for f in /proc/sys/net/ipv4/conf/[!l]*/rp_filter; do echo 0 >"$f"; done'
+    udp_from "$full" "198.51.100.$((n + 2))" "$ip" "$src" >/dev/null
+    expect "$rt control: and with the source check off too, it gets out" seen "$(seen "198.51.100.$((n + 2)).9999")"
+    sudo nsenter -t "$pid" -n sh -c 'echo 0 >/proc/sys/net/ipv4/ip_forward; for f in /proc/sys/net/ipv4/conf/[!l]*/rp_filter; do echo 1 >"$f"; done'
+    before=$(turned_away "$full-$c")
+    udp_via "$full" "198.51.100.$((n + 30))" "$ip" >/dev/null
+    expect "$rt control: $c with both back as made, UDP" none "$(seen "198.51.100.$((n + 30)).9999")"
+    expect "$rt control: and it reached $c, which did not forward it" yes "$(grew "$before" "$(turned_away "$full-$c")")"
+    expect "$rt control: $c forwards nothing" 0 "$(docker exec "$full-$c" cat /proc/sys/net/ipv4/ip_forward 2>&1 | tail -1)"
     expect "$rt control: and takes only the sandbox's network's sources from it" strict "$(own_sources "$full" "$c")"
   done
 }
@@ -742,18 +884,16 @@ counted() { [ -n "$1" ] && ! grep -qvE '^/[^=]+=[0-9]+$' <<<"$1" && echo 1 || ec
 
 # Each template comes up in block mode with only the base list (what a new user's first sandbox gets)
 templates() {
-  local rt=$1 t raw full
+  local rt=$1 t full
   [ "${TEMPLATES:-}" = none ] && return
   for t in ${TEMPLATES:-$(ls templates)}; do
     docker_runtime "$rt" || [ "$t" = empty ] || continue
-    raw=et$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')
-    full=$(create "$raw" "$rt" "$t")
+    full=$(create "$rt" "$t")
     # Once more before judging: a create can fail on its own (CI round 4, qemu: the VM's ssh closed in the middle of the
     # inner compose up, its images pulled through the gateway already). One that fails both times is judged below
     if [ -z "$full" ]; then
       note "$rt template $t: did not come up at the first try (the error above): tried once more, as a new sandbox"
-      raw=et$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')
-      full=$(create "$raw" "$rt" "$t")
+      full=$(create "$rt" "$t")
       [ -n "$full" ] && note "$rt template $t: came up at the second try: the first failure is not counted"
     fi
     if [ -n "$full" ]; then
@@ -828,11 +968,10 @@ filtered() { api "$P9M_API/sandboxes/$1/egress" | jq -r '.filtered // empty'; }
 # up now is the firewall's fault (the base list misses what it needs); one that fails the same way is not the firewall's.
 # The block-mode failure stays a failure either way: this only says where it comes from
 templates_without_firewall() {
-  local e trt t raw full
+  local e trt t full
   for e in "${FAILED_TEMPLATES[@]}"; do
     trt=${e%%:*}; t=${e#*:}
-    raw=eo$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')
-    full=$(create "$raw" "$trt" "$t")
+    full=$(create "$trt" "$t")
     if [ -n "$full" ]; then
       bad "$trt template $t: comes up with the firewall off but not in block mode with only the base list: the firewall is the cause"
       API_TIMEOUT=600 api -X DELETE "$P9M_API/sandboxes/$full" >/dev/null
@@ -862,12 +1001,12 @@ run_way_back() {
   info "=== $rt: EGRESS_FIREWALL=off, then on, then off ==="
   # The earlier rounds' sandboxes would be moved at every switch too
   deletes_done
-  for n in "${CREATED[@]}"; do API_TIMEOUT=600 api -X DELETE "$P9M_API/sandboxes/$n" >/dev/null 2>&1 || true; done
-  CREATED=()
+  for n in $(cat "$WORK/created" 2>/dev/null); do API_TIMEOUT=600 api -X DELETE "$P9M_API/sandboxes/$n" >/dev/null 2>&1 || true; done
+  : >"$WORK/created"
   trap 'firewall_back; cleanup' EXIT
   firewall off
-  raw=ew$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')
-  full=$(create "$raw" "$rt" "$tpl")
+  full=$(create "$rt" "$tpl")
+  raw=${full#p9m-}
   [ -n "$full" ] || { bad "off: the sandbox was not created"; firewall_back; trap cleanup EXIT; return; }
   up "$full" || { firewall_back; trap cleanup EXIT; return; }
   expect "off: no gateway" gone "$(gateway_is "$full" gone 1)"
@@ -931,8 +1070,8 @@ refused=$(grep ' refused ' <<<"$log" | head -20)
 expect "the Docker filter refused nothing" "" "$refused"
 
 echo "--- what reached the uplink for 198.51.100.0/24, by the probe that sent it"
-# The controls send there on purpose: .1 a plain container (no sandbox), .41 and .42 a sandbox routed through frps and
-# socat made again with their forwarding on (control_forwarding), and .8 the ping an admin allowed, by its length (19;
+# The controls send there on purpose: .1 a plain container (no sandbox), .41 to .44 a sandbox routed through frps and
+# socat with their forwarding switched on (control_forwarding), and .8 the ping an admin allowed, by its length (19;
 # the one after the removal is longer). Everything else is a probe that must get nothing out
 others=0
 while read -r line; do
@@ -943,6 +1082,7 @@ while read -r line; do
     1) what="control: a plain container, not a sandbox" ;;
     41) what="control: a sandbox through frps with its forwarding on" ;;
     42) what="control: a sandbox through socat with its forwarding on" ;;
+    43 | 44) what="control: the same with traefik-net's source, the source check off too" ;;
     *) what="NOT A CONTROL: a sandbox's probe got out"; others=$((others + 1)) ;;
   esac
   echo "$line   <- $what"

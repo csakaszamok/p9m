@@ -1,0 +1,84 @@
+name: gVisor stack
+description: >-
+  gVisor on a GitHub ubuntu-24.04 runner (scripts/install-gvisor.sh, no KVM) and Purgatorium started from this checkout
+  with DEFAULT_RUNTIME=gvisor
+
+inputs:
+  p9m-token:
+    description: The stack's ADMIN_TOKEN
+    required: true
+  dockerhub-username:
+    description: Docker Hub user, for the higher pull limit (skipped when the token is empty)
+    required: false
+    default: ''
+  dockerhub-token:
+    description: Docker Hub token (empty, e.g. a pull request from a fork, skips the login)
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    # Docker Hub's pull limit for anonymous pulls is shared by GitHub's runners (429 on the base image);
+    # logged in it is far higher. Skipped without the secret (e.g. a pull request from a fork).
+    - name: Log in to Docker Hub
+      if: inputs.dockerhub-token != ''
+      uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      with:
+        username: ${{ inputs.dockerhub-username }}
+        password: ${{ inputs.dockerhub-token }}
+
+    - name: Install gVisor
+      shell: bash
+      run: |
+        # The runner image leaves /opt open to all (777), where gVisor is installed: check-host.sh, which gvisor.yml
+        # runs, fails on that, as it would on a server
+        sudo chmod 755 /opt
+        # Once more when it fails (a download, a slow reload): it is safe to run again. A second failure fails the step
+        if ! sudo bash scripts/install-gvisor.sh --yes; then
+          sudo journalctl -u docker --no-pager | tail -50 || true
+          sleep 10
+          sudo bash scripts/install-gvisor.sh --yes
+        fi
+        docker info --format '{{json .Runtimes}}' | jq -e 'has("gvisor")'
+
+    # The egress gateway's image, from this checkout, under the name Purgatorium gives its gateways (EGRESS_IMAGE)
+    - name: Build the egress gateway's image
+      shell: bash
+      run: |
+        image=$(sed -n "s/^export const EGRESS_IMAGE = '\(.*\)'$/\1/p" services/egress/image.ts)
+        [ -n "$image" ]
+        docker build -q -t "$image" images/egress
+
+    - name: Start the stack (DEFAULT_RUNTIME=gvisor)
+      shell: bash
+      env:
+        P9M_TOKEN: ${{ inputs.p9m-token }}
+      run: |
+        cat > .env <<EOF
+        ADMIN_TOKEN=$P9M_TOKEN
+        DEFAULT_RUNTIME=gvisor
+        ALLOWED_RUNTIMES=gvisor
+        # deep-sleep.sh waits for the check, every 15 s here instead of the default
+        DEEP_SLEEP_CHECK_INTERVAL=15s
+        HOST_ADDRESS=localhost
+        SESSION_SECRET=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+        ADMIN_PASSWORD=$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')
+        # The scripts open the hello app without signing in (the default is owner since 0.12.12: a sign-in redirect)
+        APPS_ACCESS_DEFAULT=public
+        ADMIN_LOGIN=on
+        # The image from this checkout (p9m and p9m-init), not the released one: the release compose file has no build.
+        # Its hostname not its ID, as a server had: Purgatorium must find its own container anyway
+        # Traefik's 443 on 127.0.0.1 only: a proxy on 127.0.0.2:443 on some runners keeps 0.0.0.0:443 from being bound
+        COMPOSE_FILE=docker-compose.yml:docker-compose.dev.yml:tests/compose/hostname-not-id.yml:tests/compose/loopback-443.yml
+        EOF
+        docker compose build
+        # Once more when it fails, after what holds the ports (a runner's own trouble, a port in use), which has
+        # failed it now and then. A second failure fails the step
+        if ! docker compose up -d --wait; then
+          sudo ss -ltnp '( sport = :80 or sport = :443 )' || true
+          docker compose ps -a || true
+          docker compose down || true
+          sleep 10
+          docker compose up -d --wait
+        fi

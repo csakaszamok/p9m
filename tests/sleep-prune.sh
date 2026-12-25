@@ -24,9 +24,7 @@ pass() { echo -e "${GREEN}PASS${RESET}: $*"; }
 fail() { echo -e "${RED}FAIL${RESET}: $*"; exit 1; }
 info() { echo -e "${YELLOW}----${RESET} $*"; }
 
-NAME="sp$(printf '%x' $((RANDOM * RANDOM)) | tail -c 6)"
-FULL="p9m-$NAME"
-ECHO_HOST="$NAME-inner-http-echo-port5678.$HOST_DOMAIN"
+FULL= ECHO_HOST=   # from the create's answer
 AUTH=(-H "Authorization: Bearer $P9M_TOKEN")
 
 api() { curl -s -m 20 "${AUTH[@]}" "$P9M_API/sandboxes/$FULL$1"; }
@@ -86,6 +84,7 @@ check_kept() { # $1 label
 
 cleanup() {
   echo ""
+  [ -n "$FULL" ] || return 0
   info "Cleanup: archiving $FULL"
   curl -s -m 600 -X DELETE "${AUTH[@]}" "$P9M_API/sandboxes/$FULL" >/dev/null 2>&1 || true
 }
@@ -93,16 +92,18 @@ trap cleanup EXIT
 
 echo ""
 echo "=== Sleep prune integration test ==="
-info "[1/9] Creating $FULL (idle_timeout 2m)..."
-curl -sf -X POST -H "Content-Type: application/json" "${AUTH[@]}" \
-  -d "{\"name\":\"$NAME\",\"template\":\"starter\",\"idle_timeout\":\"2m\"}" \
-  "$P9M_API/sandboxes" >/dev/null || fail "POST /sandboxes failed"
+info "[1/9] Creating a sandbox (idle_timeout 2m)..."
+CREATED=$(curl -sf -X POST -H "Content-Type: application/json" "${AUTH[@]}" \
+  -d "{\"template\":\"starter\",\"idle_timeout\":\"2m\"}" \
+  "$P9M_API/sandboxes") || { unnamed "create"; fail "POST /sandboxes failed"; }
+FULL=$(name_of "$CREATED") || { unnamed "create"; fail "POST /sandboxes: no name in the answer"; }
+ECHO_HOST="${FULL#p9m-}-inner-http-echo-port5678.$HOST_DOMAIN"
 for i in $(seq 1 40); do [ "$(body | head -c 5)" = "hello" ] && break; sleep 3; done
 [ "$(body | head -c 5)" = "hello" ] || fail "app never answered"
 WANT_GRACE=180; is_vm "$FULL" && WANT_GRACE=240
 GRACE=$(docker inspect -f '{{.Config.StopTimeout}}' "$FULL")
 [ "$GRACE" = "$WANT_GRACE" ] || fail "the sandbox container's StopTimeout is $GRACE, expected $WANT_GRACE"
-pass "Created and serving; its stop timeout is ${GRACE}s"
+pass "Created $FULL, serving; its stop timeout is ${GRACE}s"
 
 # Every request to the app restarts the 2m idle timer: one before each slow step, so Sablier does not stop it mid-test
 info "[2/9] Filling its inner Docker..."

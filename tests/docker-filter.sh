@@ -36,6 +36,7 @@ fail() { echo -e "${RED}FAIL${RESET}: $*"; exit 1; }
 info() { echo -e "${YELLOW}----${RESET} $*"; }
 
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/sandbox-exec.sh"   # name_of, unnamed
 p9m_id=$(docker compose ps -q p9m)
 [ -n "$p9m_id" ] || fail "no p9m container: run this where docker compose finds the stack"
 image=$(docker inspect --format '{{.Config.Image}}' "$p9m_id")
@@ -357,6 +358,26 @@ out=$(as_p9m POST /networks/traefik-net/connect "{\"Container\":\"$probe_sandbox
 [ "$(status_of "$out")" = 200 ] || fail "Purgatorium: a sandbox's frps cannot join traefik-net under its own names: ${out:0:300}"
 pass "Purgatorium: a sandbox's frps joins traefik-net under its own names"
 p9m_refused "disconnecting a sandbox from a network" "(rule: call)" POST /networks/traefik-net/disconnect "{\"Container\":\"$probe_sandbox\"}"
+# gVisor: a sandbox's image may have every capability there, its kernel being its own. No other image, and not on runc.
+# The frps stand-in, still there, makes the stand-ins' image one the project has
+if has "$(docker info --format '{{json .Runtimes}}')" '"gvisor"'; then
+  docker rm -f "$probe_sandbox" >/dev/null
+  gvisor_image=$(sed -n 's/^ *image: *\([^ ]*foxglove:[^ ]*-gvisor\) *$/\1/p' "$here/../runtimes/gvisor.yaml" | head -1)
+  [ -n "$gvisor_image" ] || fail "runtimes/gvisor.yaml names no foxglove image"
+  own_kernel() { # own_kernel <image> <OCI runtime>: the create body of a sandbox with what only a kernel of its own makes safe
+    printf '{"Image":"%s","Labels":{"com.docker.compose.project":"%s","com.docker.compose.service":"sandbox","com.docker.compose.project.working_dir":"/opt/sandboxes/admin/%s"},"HostConfig":{"Runtime":"%s","NetworkMode":"none","CapAdd":["ALL"],"SecurityOpt":["seccomp=unconfined","apparmor=unconfined","systempaths=unconfined"],"MaskedPaths":[],"ReadonlyPaths":[]}}' \
+      "$1" "$probe_sandbox" "$probe_sandbox" "$2"
+  }
+  out=$(as_p9m POST "/containers/create?name=$probe_sandbox" "$(own_kernel "$gvisor_image" gvisor)")
+  # 404: it passed the rules, and this host has not pulled the image
+  [ "$(status_of "$out")" = 201 ] || { [ "$(status_of "$out")" = 404 ] && has "$out" 'No such image'; } || fail "Purgatorium: a gVisor sandbox did not pass the rules: ${out:0:300}"
+  docker rm -f "$probe_sandbox" >/dev/null 2>&1 || true
+  pass "Purgatorium: a gVisor sandbox with every capability passes the rules"
+  p9m_refused "another image on gVisor" "HostConfig.Runtime (rule: an image runs only on the OCI runtime" POST "/containers/create?name=$probe_sandbox" "$(own_kernel "$HELPER_IMAGE" gvisor)"
+  p9m_refused "the same sandbox on runc" "HostConfig.CapAdd (rule: capability)" POST "/containers/create?name=$probe_sandbox" "$(own_kernel "$gvisor_image" runc)"
+else
+  info "no gvisor runtime in Docker: its rules are not tried here"
+fi
 drop_stand_ins
 trap - EXIT
 
@@ -449,12 +470,12 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
   info "a runtime of one's own, as the docs add it"
   own_work=$(mktemp -d)
   cp .env "$own_work/env"
-  own_sandbox="own$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+  own_sandbox=''   # its name without the prefix, from the create's answer
   own_image=example.test/my-foxglove:0.15.0-sysbox
   own_api() { curl -s -m 600 -H "Authorization: Bearer ${P9M_TOKEN:-abc123}" -H 'Content-Type: application/json' "$@" || true; }
   own_back() {
     local r=$?
-    own_api -o /dev/null -X DELETE "${P9M_API:-http://localhost:8081}/sandboxes/p9m-$own_sandbox"
+    [ -z "$own_sandbox" ] || own_api -o /dev/null -X DELETE "${P9M_API:-http://localhost:8081}/sandboxes/p9m-$own_sandbox"
     cp "$own_work/env" .env
     docker compose up -d --wait docker-filter p9m-executor p9m >/dev/null 2>&1 \
       || { docker compose logs --no-color --tail=50 docker-filter p9m-executor p9m; echo "the stack did not come back healthy without the override"; r=1; }
@@ -493,7 +514,12 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
   { grep -v '^COMPOSE_FILE=\|^ALLOWED_RUNTIMES=\|^HOST_MOUNT_ROOTS=' "$own_work/env"; echo "COMPOSE_FILE=${files:-docker-compose.yml}:$own_work/override.yml"; echo 'ALLOWED_RUNTIMES=sysbox,sysbox-vm,my-runtime,old-runtime'; echo "HOST_MOUNT_ROOTS=$above,$beside_dir"; } > .env
   docker compose up -d --wait docker-filter p9m-executor p9m > "$own_work/up" 2>&1 \
     || { cat "$own_work/up"; docker compose logs --no-color --tail=50 docker-filter p9m-executor p9m; fail "the stack does not come up with the docs' docker-compose.override.yml"; }
-  code=$(own_api -o "$own_work/body" -w '%{http_code}' -X POST "${P9M_API:-http://localhost:8081}/sandboxes" -d "{\"name\":\"$own_sandbox\",\"runtime\":\"my-runtime\",\"template\":\"empty\"}")
+  code=$(own_api -o "$own_work/body" -w '%{http_code}' -X POST "${P9M_API:-http://localhost:8081}/sandboxes" -d '{"runtime":"my-runtime","template":"empty"}')
+  case "$code" in 201|4*) ;; *) unnamed "the create on my-runtime ($code)";; esac
+  if [ "$code" = 201 ]; then
+    own_sandbox=$(name_of "$(cat "$own_work/body")") || { unnamed "the create on my-runtime"; fail "its answer has no name"; }
+    own_sandbox=${own_sandbox#p9m-}
+  fi
   above_volume="${project}_host_$(printf %s "$above" | sha256sum | cut -c1-12)"
   if docker volume inspect "$above_volume" >/dev/null 2>&1; then fail "docker-filter made a volume of $above, which holds Purgatorium's own folder"; fi
   has "$(docker compose logs --no-color docker-filter)" "$above in HOST_MOUNT_ROOTS is not taken" || fail "docker-filter's log does not say that $above is not taken"
@@ -505,7 +531,9 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
   made=$(docker inspect --format '{{.Config.Image}} {{.State.Running}}' "p9m-$own_sandbox")
   [ "$made" = "$own_image true" ] || fail "the sandbox from a runtime of one's own is: $made"
 
-  code=$(own_api -o "$own_work/body" -w '%{http_code}' -X POST "${P9M_API:-http://localhost:8081}/sandboxes" -d "{\"name\":\"$own_sandbox-old\",\"runtime\":\"old-runtime\",\"template\":\"empty\"}")
+  code=$(own_api -o "$own_work/body" -w '%{http_code}' -X POST "${P9M_API:-http://localhost:8081}/sandboxes" -d '{"runtime":"old-runtime","template":"empty"}')
+  # Refused; were it made after all, it is removed
+  [ "$code" != 201 ] || own_api -o /dev/null -X DELETE "${P9M_API:-http://localhost:8081}/sandboxes/$(name_of "$(cat "$own_work/body")")"
   [ "$code" = 400 ] && has "$(cat "$own_work/body")" 'runtime old-runtime is written for a Purgatorium before 0.26' || fail "a runtime file from before 0.26: $code $(head -c 300 "$own_work/body")"
   pass "a runtime file from before 0.26 is refused by its name; the others go on"
 

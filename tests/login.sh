@@ -16,6 +16,7 @@
 # Env vars (optional): P9M_API (http://localhost:8081), HOST_DOMAIN (lvh.me), TRAEFIK_URL (http://localhost)
 
 set -euo pipefail
+. "$(dirname "$0")/sandbox-exec.sh"   # name_of, unnamed
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; RESET='\033[0m'
 pass() { echo -e "${GREEN}PASS${RESET}: $*"; }
@@ -41,7 +42,8 @@ USER_HOST="sbx.$HOST_DOMAIN"
 hex() { head -c "$1" /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 id=$(hex 3)
 # The user's, which runs all along; the admin's, which sleeps, wakes and falls asleep
-RUNS="lgr$id"; SLEEPS="lgs$id"
+# Their names without the prefix, set once the server has named them
+RUNS= SLEEPS=
 USER_MAIL="user-$id@example.com"
 work=$(mktemp -d)
 cp .env "$work/env"
@@ -56,7 +58,7 @@ cleanup() {
   docker compose up -d --wait --remove-orphans >/dev/null 2>&1 || docker compose up -d --wait --remove-orphans || r=1
   api_up || r=1
   for t in "${tokens[@]}"; do curl -s -m 30 -o /dev/null -X DELETE -H "Authorization: Bearer $t" "$P9M_API/tokens/self"; done
-  for n in "$RUNS" "$SLEEPS"; do curl -s -m 600 -o /dev/null -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/p9m-$n"; done
+  for n in $(cat "$work"/*.name 2>/dev/null); do curl -s -m 600 -o /dev/null -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$n"; done
   rm -rf "${work:?}"
   exit "$r"
 }
@@ -141,15 +143,22 @@ api_up || fail "the API does not answer"
 provider=$(docker compose port oidc-provider 8080)
 [ -n "$provider" ] || fail "the test's provider has no port"
 
-# make <raw name> <owner> <idle timeout>: its answer holds keys, so only a refusal's is kept
+# make <whose> <owner> <idle timeout>: its answer holds keys, so only a refusal's is kept; the name the server gives
+# goes to $work/<whose>.name
 make() {
   local code
   code=$(curl -s -m 600 -o "$work/$1.made" -w '%{http_code}' -X POST -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' \
-    -d "{\"name\":\"$1\",\"template\":\"starter\",\"owner\":\"$2\",\"idle_timeout\":\"$3\"}" "$P9M_API/sandboxes" || true)
-  if [ "$code" = 201 ]; then echo 201 > "$work/$1.made"; else echo " ($code)" >> "$work/$1.made"; fi
+    -d "{\"template\":\"starter\",\"owner\":\"$2\",\"idle_timeout\":\"$3\"}" "$P9M_API/sandboxes" || true)
+  if [ "$code" = 201 ] && name_of "$(cat "$work/$1.made")" > "$work/$1.name"; then echo 201 > "$work/$1.made"
+  else
+    [ "$code" != 201 ] || : > "$work/$1.made"   # it holds keys: never printed
+    echo " ($code)" >> "$work/$1.made"
+    case "$code" in 4*) ;; *) unnamed "the $1 sandbox ($code)";; esac
+  fi
 }
-make "$RUNS" "$USER_MAIL" 2h & make "$SLEEPS" admin 1m & wait
-for n in "$RUNS" "$SLEEPS"; do [ "$(cat "$work/$n.made")" = 201 ] || fail "POST /sandboxes ($n): $(head -c 400 "$work/$n.made")"; done
+make runs "$USER_MAIL" 2h & make sleeps admin 1m & wait
+for n in runs sleeps; do [ "$(cat "$work/$n.made")" = 201 ] || fail "POST /sandboxes ($n): $(head -c 400 "$work/$n.made")"; done
+RUNS=$(sed 's/^p9m-//' "$work/runs.name") SLEEPS=$(sed 's/^p9m-//' "$work/sleeps.name")
 wait_app "$RUNS" 180 || fail "the app of $RUNS never answered"
 pass "two sandboxes run, a user's and the admin's"
 

@@ -4,6 +4,7 @@
 #   SANDBOX_QUOTA=1 ADMIN_TOKEN=abc123 OIDC_ALLOW_ANYONE=true OIDC_ISSUER=http://host.docker.internal:8090/default OIDC_CLIENT_ID=p9m #   OIDC_CLIENT_SECRET=secret ADMIN_PASSWORD=pw SESSION_SECRET=e2e PUBLIC_URL=http://localhost:8081 #   docker compose up -d p9m
 # Usage: bash tests/quota.sh   (from the repo root)
 set -euo pipefail
+. "$(dirname "$0")/sandbox-exec.sh"   # name_of, unnamed
 
 API="${P9M_API:-http://localhost:8081}"
 ADMIN_TOKEN="${P9M_TOKEN:-abc123}"
@@ -18,9 +19,10 @@ info() { echo -e "${YELLOW}----${RESET} $*"; }
 eval "$(sed -n '/^sign_in() {/,/^}/p' tests/self-service.sh)"
 eval "$(sed -n '/^as_user() {/p' tests/self-service.sh)"
 
-A="qa$(printf '%x' $RANDOM)"; B="qb$(printf '%x' $RANDOM)"; C="qc$(printf '%x' $RANDOM)"
+# The sandboxes this run made, by the names the server gave them
+MINE=()
 cleanup() {
-  for n in "$A" "$B" "$C"; do curl -s -m 600 -X DELETE -H "Authorization: Bearer $ADMIN_TOKEN" "$API/sandboxes/p9m-$n" >/dev/null 2>&1 || true; done
+  for n in "${MINE[@]:-}"; do [ -z "$n" ] || curl -s -m 600 -X DELETE -H "Authorization: Bearer $ADMIN_TOKEN" "$API/sandboxes/$n" >/dev/null 2>&1 || true; done
   docker rm -f p9m-mock-oidc >/dev/null 2>&1 || true
   rm -rf "$TMP"
 }
@@ -33,20 +35,26 @@ for i in $(seq 1 30); do curl -sf "http://localhost:$MOCK_PORT/default/.well-kno
 U=$(sign_in quota-user@example.com)
 pass "signed in"
 
-create() { as_user "$U" -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d "{\"name\":\"$1\",\"create_inner_stack\":false}" "$API/sandboxes"; }
+# create: the status; the answer in $TMP/body
+create() { as_user "$U" -o "$TMP/body" -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{"create_inner_stack":false}' "$API/sandboxes" || true; }
+# made: FULL is the name in the last answer, noted for the cleanup
+made() { FULL=$(name_of "$(cat "$TMP/body")") || { unnamed "create"; fail "no name in the answer: $(cat "$TMP/body")"; }; MINE+=("$FULL"); }
 
 info "[2/4] First sandbox fits the quota of 1"
-[ "$(create "$A")" = 201 ] || fail "first create was not 201"
+CODE=$(create); [ "$CODE" = 201 ] || fail "first create was not 201: $CODE"
+made; A=$FULL
 as_user "$U" "$API/me" | grep -q '"quota":1,"sandbox_count":1' || fail "/me: $(as_user "$U" "$API/me")"
 pass "created $A; /me shows 1 of 1"
 
 info "[3/4] Second sandbox is refused"
-BODY=$(as_user "$U" -w ' %{http_code}' -X POST -H 'Content-Type: application/json' -d "{\"name\":\"$B\",\"create_inner_stack\":false}" "$API/sandboxes")
-case "$BODY" in *"Sandbox limit reached (1). Delete one to create a new one."*" 409") pass "409 limit reached";; *) fail "expected 409 limit, got: $BODY";; esac
+CODE=$(create); BODY="$(cat "$TMP/body") $CODE"
+[ "$CODE" != 201 ] || made   # it must not be, but then it is removed
+case "$BODY" in *"1 running sandbox allowed: put one to sleep first"*" 409") pass "409 limit reached";; *) fail "expected 409 limit, got: $BODY";; esac
 
 info "[4/4] After deleting one, creating works again"
-as_user "$U" -X DELETE "$API/sandboxes/p9m-$A" >/dev/null
-[ "$(create "$C")" = 201 ] || fail "create after delete was not 201"
-pass "created $C after archiving $A"
+as_user "$U" -X DELETE "$API/sandboxes/$A" >/dev/null
+CODE=$(create); [ "$CODE" = 201 ] || fail "create after delete was not 201: $CODE"
+made
+pass "created $FULL after archiving $A"
 
 echo ""; echo "=== All checks passed ==="

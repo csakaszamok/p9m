@@ -56,7 +56,8 @@ SESSION_SECRET=$(sed -n 's/^SESSION_SECRET=//p' .env | tail -1)
 [ -n "$SESSION_SECRET" ] || fail "no SESSION_SECRET in .env: the test signs its browser sessions with it"
 
 ID=$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')
-RAW="cc$ID"
+# The sandbox and its name without the prefix, from the create's answer
+RAW=""
 SB="" NEW="" NEW_RAW="" BUILT="" ENV_CHANGED=""
 TMP=$(mktemp -d)
 chmod 700 "$TMP"
@@ -239,8 +240,10 @@ if [ "$(server_image)" != "$IMAGE" ]; then
 fi
 
 info "A sandbox, with the image in its Docker..."
-SB=$(curl -sf -m 600 -X POST -H "$A" -H 'Content-Type: application/json' -d "{\"name\":\"$RAW\",\"create_inner_stack\":false}" "$API/sandboxes" | jq -r .name)
-[ -n "$SB" ] && [ "$SB" != null ] || { SB=""; fail "create $RAW"; }
+created=$(curl -sf -m 600 -X POST -H "$A" -H 'Content-Type: application/json' -d '{"create_inner_stack":false}' "$API/sandboxes") \
+  || { unnamed "the create"; fail "the create"; }
+SB=$(name_of "$created") || { SB=""; unnamed "the create"; fail "the create: no name in the answer"; }
+RAW=${SB#p9m-}
 load_image "$SB"
 pass "$SB made, $IMAGE loaded into its Docker"
 

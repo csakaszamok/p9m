@@ -19,6 +19,8 @@ on:
       - scripts/release-state.sh
       - scripts/check-release-branch.sh
       - tests/sign-release.sh
+      # p9m-gvisor's arm64 half is built nowhere else
+      - images/gvisor/**
 
 permissions: {}
 
@@ -104,6 +106,14 @@ jobs:
       TAG: ${{ needs.check.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # A new package on ghcr.io starts private: an install could not pull it, so nothing is signed or announced yet
+      - name: p9m-gvisor is pullable without signing in
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          image=ghcr.io/$OWNER/p9m-gvisor:$(cat images/gvisor/VERSION)
+          docker logout ghcr.io
+          docker buildx imagetools inspect "$image" >/dev/null || { echo "::error::$image is not public: its package's settings, Change visibility, Public; then run the job again"; exit 1; }
       - uses: ./.github/actions/release-files
         with:
           tag: ${{ needs.check.outputs.tag }}

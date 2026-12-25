@@ -34,6 +34,7 @@ info() { echo -e "${YELLOW}----${RESET} $*"; }
 API=${P9M_API:-http://localhost:8081} APP=${APP_BASE:-http://localhost} DOMAIN=${HOST_DOMAIN:-lvh.me}
 UI_HOST=${P9M_UI_HOST:-p9m.$DOMAIN}
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/sandbox-exec.sh"   # unnamed
 command -v node >/dev/null || fail "no node on this host: the log's copy is checked with scripts/verify-audit.mjs, as an auditor would"
 # The checks that read JSON, CSV and the log (tests/audit/check.mjs): each prints what it found, or why not
 check() { node "$here/audit/check.mjs" "$@"; }
@@ -121,16 +122,14 @@ pass "a personal token is made over the API (id $token_id)"
 
 # Over MCP, through Traefik like any agent: the event's ip is the client's, as Traefik passes it on. The starter
 # template: its app (http-echo) is the address a web request wakes it by below
-raw="audit$(hex 3)"
-made="p9m-$raw"
 rm -f "$work/body"
 code=$(curl -s -m 600 --noproxy '*' -o "$work/body" -w '%{http_code}' -H "Host: $UI_HOST" -H "Authorization: Bearer $token" \
   -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
-  -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"create_sandbox\",\"arguments\":{\"name\":\"$raw\",\"template\":\"starter\"}}}" \
+  -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"create_sandbox\",\"arguments\":{\"template\":\"starter\"}}}" \
   "$APP/mcp") || true
-[ "$code" = 200 ] || fail "POST /mcp (through Traefik, Host $UI_HOST) answered $code: $(err)"
+[ "$code" = 200 ] || { unnamed "create_sandbox over MCP"; fail "POST /mcp (through Traefik, Host $UI_HOST) answered $code: $(err)"; }
 # The answer holds the sandbox's keys: only its name is taken
-full=$(check mcp-name "$work/body") || fail "create_sandbox over MCP: $full"
+full=$(check mcp-name "$work/body") || { unnamed "create_sandbox over MCP"; fail "create_sandbox over MCP: $full"; }
 rm -f "$work/body"
 made=$full
 pass "a sandbox is created with it over MCP: $full"
@@ -175,7 +174,7 @@ pass "it is stopped over REST"
 # A visitor's request to its app wakes it (APPS_ACCESS_DEFAULT=public on CI; otherwise a sign-in page answers and
 # nothing wakes). The query holds a secret-looking value that must not reach the log; the polls while it wakes (the
 # waiting page) must not add a wake each
-wake_host="$raw-inner-http-echo-port5678.$DOMAIN"
+wake_host="${full#p9m-}-inner-http-echo-port5678.$DOMAIN"
 wake_ua="p9m-audit-e2e/$$"
 wake_secret="wake-secret-$(hex 12)"
 wake() { curl -s -m 10 --noproxy '*' -A "$wake_ua" -H "Host: $wake_host" "$APP/?access_token=$wake_secret" || true; }

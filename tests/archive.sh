@@ -78,12 +78,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
-NAME="ar$(printf '%x' $((RANDOM * RANDOM)) | tail -c 6)"
-ECHO_HOST="$NAME-inner-http-echo-port5678.$HOST_DOMAIN"
 MARKER="archive-test-$RANDOM"
 ALPINE=ghcr.io/csakaszamok/alpine:3.22
 DEBIAN=debian:13-slim   # as docs/archive.md
-OLD_NAME="$NAME-old"
 
 # drop PROJECT: the volumes restored here
 drop() { docker volume ls -q --filter "label=com.docker.compose.project=$1" | xargs -r docker volume rm >/dev/null; }
@@ -101,14 +98,16 @@ is_sparse() { in_volume "$1" stat -c '%s %b %B' "/d/$2" | awk '{ print "size " $
 
 echo ""
 echo "=== Archive-on-delete integration test ==="
-info "Sandbox name : $NAME"
 
 # ── 1. Create and wait until it serves ────────────────────────────────────────
 info "[1/6] Creating sandbox..."
 RESPONSE=$(curl -s --fail-with-body -X POST -H "Content-Type: application/json" -H "Authorization: Bearer $P9M_TOKEN" \
-  -d "{\"name\":\"$NAME\",\"template\":\"starter\",\"idle_timeout\":\"1m\"}" "$P9M_API/sandboxes") || fail "POST /sandboxes failed: $RESPONSE"
-FULL_NAME=$(echo "$RESPONSE" | grep -o '"name":"[^"]*"' | head -1 | cut -d'"' -f4)
-[ -n "$FULL_NAME" ] || fail "Could not parse sandbox name"
+  -d '{"template":"starter","idle_timeout":"1m"}' "$P9M_API/sandboxes") || { unnamed "create"; fail "POST /sandboxes failed: $RESPONSE"; }
+FULL_NAME=$(name_of "$RESPONSE") || { unnamed "create"; fail "Could not parse sandbox name"; }
+NAME=${FULL_NAME#p9m-}
+ECHO_HOST="$NAME-inner-http-echo-port5678.$HOST_DOMAIN"
+OLD_NAME="$NAME-old"   # a volume project of this script's own, not a sandbox
+info "Sandbox name : $NAME"
 for i in $(seq 1 40); do
   [ "$(curl -s -m 5 -H "Host: $ECHO_HOST" "$TRAEFIK_URL/" | head -c 5)" = "hello" ] && break; sleep 3
 done
@@ -242,8 +241,9 @@ pass "Purgatorium stops and starts it, and its app answers again"
 # A sysbox-vm sandbox: its system folders come back as plain volumes, where its compose file has overlays
 if grep -q '^DEFAULT_RUNTIME=sysbox$' .env 2>/dev/null; then
   api "$P9M_API/runtimes" | jq -e '.[] | select(.name == "sysbox-vm" and .missing == null)' >/dev/null || fail "sysbox-vm cannot run here"
-  VM_NAME=$(api -X POST -H "Content-Type: application/json" -d "{\"name\":\"vm$NAME\",\"runtime\":\"sysbox-vm\",\"template\":\"empty\",\"idle_timeout\":\"90s\"}" \
-    "$P9M_API/sandboxes" | jq -r .name) || fail "create of a sysbox-vm sandbox"
+  VM_CREATED=$(api -X POST -H "Content-Type: application/json" -d '{"runtime":"sysbox-vm","template":"empty","idle_timeout":"90s"}' \
+    "$P9M_API/sandboxes") || { unnamed "create of a sysbox-vm sandbox"; fail "create of a sysbox-vm sandbox"; }
+  VM_NAME=$(name_of "$VM_CREATED") || { unnamed "create of a sysbox-vm sandbox"; fail "create of a sysbox-vm sandbox: no name"; }
   wait_for 80 "systemd started in $VM_NAME" booted "$VM_NAME"
   sbx "$VM_NAME" sh -c "echo $MARKER > /etc/p9m-marker && echo $MARKER > /home/p9m-marker && chown 1:42 /etc/p9m-marker"
   VM_ARCHIVE=$(api -X DELETE "$P9M_API/sandboxes/$VM_NAME" | jq -r .archive) || fail "delete of $VM_NAME"

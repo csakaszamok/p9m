@@ -118,3 +118,84 @@ subs=$(kata_submounts /var/lib/docker <<< "$mounts")
 [ "$subs" = /var/lib/docker/volumes ] && pass "containerd store: running containers' rootfs left out, volumes listed" || fail "containerd store: $subs"
 subs=$(kata_submounts /var/lib/docker <<< '/var/lib/docker/rootfs/overlayfs/x ext4')
 [ "$subs" = /var/lib/docker/rootfs/overlayfs/x ] && pass "a non-overlay mount under rootfs counts" || fail "rootfs non-overlay: $subs"
+
+# The release is checked before anything of it is unpacked
+pinned=KATA_SHA256_${KATA_VERSION//./_}_amd64
+[[ "$(kata_sum amd64)" =~ ^[0-9a-f]{64}$ ]] && [ "$(kata_sum amd64)" = "${!pinned}" ] && [ "$(kata_sum arm64)" != "$(kata_sum amd64)" ] \
+  && pass "the pinned release has its own SHA-256 for amd64 and arm64" || fail "the pinned sums"
+other=$(printf 'a%.0s' {1..64})
+rc=0; KATA_SHA256=$other kata_sum amd64 >/dev/null || rc=$?
+[ $rc = 2 ] && [ "$(KATA_SHA256=${!pinned} kata_sum amd64)" = "${!pinned}" ] && pass "KATA_SHA256 that is not the pinned release's sum: refused" || fail "another sum for the pinned release: $rc"
+(KATA_VERSION=9.9.9; ! kata_sum amd64 >/dev/null) && pass "another version without KATA_SHA256: no sum" || fail "another version without a sum"
+[ "$(KATA_VERSION=9.9.9 KATA_SHA256=$other kata_sum amd64)" = "$other" ] && pass "another version: its sum from KATA_SHA256" || fail "KATA_SHA256 not taken"
+for bad in "" skip abc "${other}0"; do (KATA_VERSION=9.9.9 KATA_SHA256=$bad; ! kata_sum amd64 >/dev/null) || fail "KATA_SHA256='$bad' was taken"; done
+pass "KATA_SHA256 that is no SHA-256 is not taken"
+
+# "installed" is this very version
+shim=$tmp/shim
+says() { printf '#!/bin/sh\necho "%s"\n' "$1" > "$shim"; chmod +x "$shim"; }
+for line in 'containerd shim: version: 4.3.1, commit: abc' 'version 4.3.1' 'kata 4.3.1.'; do says "$line"; kata_is_version "$shim" 4.3.1 || fail "not taken as 4.3.1: $line"; done
+for line in 'version 14.3.1' 'version 4.3.10' 'version 4.3.1-rc0' 'version 4.3.1.1' 'version 4x3x1'; do says "$line"; ! kata_is_version "$shim" 4.3.1 || fail "taken as 4.3.1: $line"; done
+says 'version 4.3.1'; ! kata_is_version "$shim" 4.3 || fail "4.3 is not 4.3.1"
+! kata_is_version "" 4.3.1 || fail "no shim is no version"
+pass "installed only with exactly the version"
+
+curl() { echo "$4" >> "$tmp/urls"; printf 'release' > "$3"; }
+# the archive's ./opt/kata, unpacked where it is told to; broken: it stops half way
+broken=false
+tar() { echo "$*" >> "$tmp/tar.log"; local to=${!#}; mkdir -p "$to/opt/kata/bin"; echo new > "$to/opt/kata/bin/shim"; ! $broken; }
+good=$(printf 'release' | sha256sum | cut -d' ' -f1)
+root=$tmp/root; mkdir -p "$root/opt/kata"; echo old > "$root/opt/kata/old"
+if out=$(kata_release amd64 "$other" "$root" 2>&1); then fail "a download with another sum must be refused"; fi
+grep -qF "the download's SHA-256 is not that of Kata $KATA_VERSION: refused" <<< "$out" && [ ! -e "$tmp/tar.log" ] && [ -e "$root/opt/kata/old" ] \
+  && pass "another sum: refused, nothing unpacked" || fail "another sum: $out"
+broken=true
+if kata_release amd64 "$good" "$root" >/dev/null 2>&1; then fail "an unpack that broke off must fail"; fi
+[ -e "$root/opt/kata/old" ] && [ ! -e "$root/opt/kata/bin" ] && [ ! -e "$root/opt/kata.new" ] \
+  && pass "an unpack that broke off leaves /opt/kata as it was" || fail "a broken unpack: $(find "$root")"
+broken=false
+kata_release amd64 "$good" "$root" >/dev/null && [ "$(cat "$root/opt/kata/bin/shim")" = new ] && [ ! -e "$root/opt/kata/old" ] && [ "$(ls "$root/opt")" = kata ] \
+  && pass "the right sum: unpacked beside, then renamed to /opt/kata" || fail "the right sum: $(find "$root")"
+kata_release amd64 "$good" "$tmp/fresh" >/dev/null && [ -e "$tmp/fresh/opt/kata/bin/shim" ] && pass "also on a host without Kata" || fail "fresh host"
+grep -q -- '--no-same-owner' "$tmp/tar.log" && pass "without the archive's owners" || fail "tar: $(cat "$tmp/tar.log")"
+grep -qx "https://github.com/kata-containers/kata-containers/releases/download/$KATA_VERSION/kata-static-$KATA_VERSION-amd64.tar.zst" "$tmp/urls" \
+  && pass "from the release page" || fail "url: $(cat "$tmp/urls")"
+curl() { return 22; }
+rm -f "$tmp/tar.log"
+if kata_release amd64 "$good" "$root" >/dev/null 2>&1 || [ -e "$tmp/tar.log" ]; then fail "a failed download must unpack nothing"; fi
+pass "a failed download unpacks nothing"
+unset -f curl tar
+# As root, tar would give the files the archive's owner (run as root, this shows it)
+mkdir -p "$tmp/made/opt/kata"; echo x > "$tmp/made/opt/kata/shim"
+tar --owner=1234 --group=1234 --zstd -cf "$tmp/kata.tar.zst" -C "$tmp/made" .
+curl() { cp "$tmp/kata.tar.zst" "$3"; }
+good=$(sha256sum "$tmp/kata.tar.zst" | cut -d' ' -f1)
+kata_release amd64 "$good" "$tmp/owned" >/dev/null && [ "$(stat -c %u "$tmp/owned/opt/kata" "$tmp/owned/opt/kata/shim" | sort -u)" = "$(id -u)" ] \
+  && pass "the files are the installer's, not the archive's owner's" || fail "owner: $(ls -lnR "$tmp/owned")"
+unset -f curl
+
+# main's own refusals: nothing downloaded, nothing changed
+log=$tmp/main.log
+pkg=$tmp/no-package.toml
+refused() { # refused ARCH ARGS...: main's output; anything it ran that changes or downloads is in $log
+  local machine=$1; shift;rm -f "$log"
+  (
+    KATA_KVM=$tmp
+    KATA_PACKAGE_CONFIG=$pkg
+    id() { echo 0; }; uname() { echo "$machine"; }; kata_find_shim() { :; }
+    for c in docker systemctl curl apt-get tar mount modprobe; do eval "$c() { echo $c >> \"$log\"; return 1; }"; done
+    main "$@"
+  ) 2>&1
+}
+if out=$(refused aarch64); then fail "clh on aarch64 must be refused"; fi
+grep -q -- '--hypervisor qemu' <<< "$out" && [ ! -e "$log" ] && pass "aarch64 with clh: refused before any download, naming --hypervisor qemu" || fail "aarch64: $out $(cat "$log" 2>/dev/null)"
+if out=$(KATA_VERSION=9.9.9 refused x86_64); then fail "another version without a sum must be refused"; fi
+grep -q 'no SHA-256 for Kata 9.9.9' <<< "$out" && [ ! -e "$log" ] && pass "no sum: refused, nothing downloaded or changed" || fail "no sum: $out"
+if out=$(KATA_SHA256=$other refused x86_64); then fail "another sum for the pinned release must be refused"; fi
+grep -q 'KATA_SHA256 is not the SHA-256' <<< "$out" && [ ! -e "$log" ] && pass "another sum for the pinned release: refused, nothing changed" || fail "other sum: $out"
+
+# A config of a package's own is read instead of the installed one: refused, and left where it is
+pkg=$tmp/usr-share-configuration.toml; echo theirs > "$pkg"
+if out=$(refused x86_64); then fail "a package's Kata config must be refused"; fi
+grep -qF "$pkg" <<< "$out" && grep -q 'package' <<< "$out" && [ ! -e "$log" ] && [ "$(cat "$pkg")" = theirs ] \
+  && pass "a package's Kata config: refused by its name, nothing changed, the file kept" || fail "package config: $out"

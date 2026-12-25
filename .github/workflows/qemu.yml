@@ -119,9 +119,10 @@ jobs:
       - name: A sandbox runs as a VM in an unprivileged container, with /dev/kvm and no added capability
         if: inputs.only == '' && matrix.shard == 4
         run: |
-          name="sb$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
           full=$(curl -sf -X POST -H "Content-Type: application/json" -H "Authorization: Bearer $P9M_TOKEN" \
-            -d "{\"name\":\"$name\",\"template\":\"starter\"}" http://localhost:8081/sandboxes | jq -r .name)
+            -d '{"template":"starter"}' http://localhost:8081/sandboxes | jq -er .name)
+          # The server names a new sandbox; its addresses have the name without the prefix
+          name=${full#p9m-}
           trap 'curl -sf -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "http://localhost:8081/sandboxes/$full" >/dev/null || true' EXIT
           docker inspect -f 'runtime={{.HostConfig.Runtime}} privileged={{.HostConfig.Privileged}} devices={{json .HostConfig.Devices}} cap_add={{json .HostConfig.CapAdd}} security_opt={{json .HostConfig.SecurityOpt}}' "$full"
           [ "$(docker inspect -f '{{index .Config.Labels "p9m.runtime"}}' "$full")" = qemu ]
@@ -173,6 +174,17 @@ jobs:
         if: (inputs.only == '' && matrix.shard == 2) || inputs.only == 'deep-sleep.sh'
         run: bash tests/deep-sleep.sh
 
+      - name: tests/image-migration.sh (a running sandbox moves to the runtime's image, with its files and its inner Docker's data)
+        if: (inputs.only == '' && matrix.shard == 2) || inputs.only == 'image-migration.sh'
+        env:
+          # The image of the release before, and the sandbox as that release made it: the move of an upgrade
+          OLD_TAG: 0.16.0
+          KEEP_FORM: 1
+          # The older VM may take its whole stop grace period (4 minutes) before the new one starts
+          DEADLINE: 300
+        timeout-minutes: 30
+        run: bash tests/image-migration.sh
+
       - name: tests/sleep-prune.sh (a sandbox cleans its inner Docker when it falls asleep, and keeps its data)
         if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'sleep-prune.sh'
         timeout-minutes: 30
@@ -199,7 +211,7 @@ jobs:
         run: bash tests/break-in.sh
 
       # It sets SANDBOX_POOL in .env, kills the executor many times, and puts .env back at the end
-      - name: tests/pool.sh (ready sandboxes given to whoever creates one without a name; the times it takes)
+      - name: tests/pool.sh (ready sandboxes given to whoever creates one and asks for nothing of its own; the times it takes)
         if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'pool.sh'
         # Fewer creates and kills in the full round
         env:

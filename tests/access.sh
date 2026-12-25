@@ -5,18 +5,19 @@
 # app cookie, and that a client-sent X-P9m-User is removed. Archives the sandbox at the end.
 # Usage: P9M_TOKEN=<ADMIN_TOKEN> ADMIN_USER=admin ADMIN_PASSWORD=… bash tests/access.sh
 set -euo pipefail
+. "$(dirname "$0")/sandbox-exec.sh"   # name_of, unnamed
 P9M_API="${P9M_API:-http://localhost:8081}"
 P9M_TOKEN="${P9M_TOKEN:?set P9M_TOKEN}"
 DOMAIN="${DOMAIN:-lvh.me}"
 UI="https://p9m.$DOMAIN"
-NAME="acc$RANDOM"
+NAME= FULL=   # from the create's answer
 JAR="$(mktemp)"
 PY="${PYTHON:-python3}"   # PYTHON=python where python3 is not the interpreter (Windows)
 pass() { printf '\033[0;32mPASS\033[0m: %s\n' "$1"; }
 fail() { printf '\033[0;31mFAIL\033[0m: %s\n' "$1"; exit 1; }
 api() { curl -sf -H "Authorization: Bearer $P9M_TOKEN" "$@"; }
 web() { curl -sk -b "$JAR" -c "$JAR" "$@"; }
-cleanup() { api -X DELETE "$P9M_API/sandboxes/p9m-$NAME" >/dev/null 2>&1 || true; rm -f "$JAR"; }
+cleanup() { [ -z "$FULL" ] || api -X DELETE "$P9M_API/sandboxes/$FULL" >/dev/null 2>&1 || true; rm -f "$JAR"; }
 trap cleanup EXIT
 
 svc() { printf '  %s:\n    image: ghcr.io/traefik/whoami:latest\n    ports: ["%s:80"]\n    labels:\n      p9m.subdomain: %s\n      p9m.access: %s\n    restart: unless-stopped\n' "$1" "$2" "$1" "$3"; }
@@ -24,14 +25,18 @@ compose="services:
 $(svc pub 8081 public)
 $(svc dom 8082 domain)
 $(svc own 8083 owner)"
-body=$("$PY" -c 'import json,sys;print(json.dumps({"name":sys.argv[1],"template":"empty","compose":sys.argv[2],"idle_timeout":"off"}))' "$NAME" "$compose")
-api -X POST -H 'Content-Type: application/json' -d "$body" "$P9M_API/sandboxes" >/dev/null || fail "create p9m-$NAME"
-pass "created p9m-$NAME"
+created=$(api -X POST -H 'Content-Type: application/json' -d '{"template":"empty","idle_timeout":"off"}' "$P9M_API/sandboxes") || { unnamed "create"; fail "create a sandbox"; }
+FULL=$(name_of "$created") || { unnamed "create"; fail "create a sandbox: no name in the answer"; }
+NAME=${FULL#p9m-}
+pass "created $FULL"
+# Its apps, deployed in its own Docker as a user does it: a create takes no compose
+for _ in $(seq 1 60); do sbx "$FULL" docker info >/dev/null 2>&1 && break; sleep 2; done
+printf '%s\n' "$compose" | sbx -i "$FULL" sh -c 'mkdir -p /root/apps && cd /root/apps && cat > docker-compose.yml && docker compose up -d' >/dev/null || fail "the apps do not start in $FULL"
 PUB="https://$NAME-pub.$DOMAIN"; DOM="https://$NAME-dom.$DOMAIN"; OWN="https://$NAME-own.$DOMAIN"
 
 # Purgatorium learns the levels from the labels (every 10 s), Traefik reads the middlewares (every 2 s)
 for i in $(seq 1 40); do
-  levels=$(api "$P9M_API/sandboxes/p9m-$NAME" | "$PY" -c 'import json,sys;print(" ".join(sorted(a.get("access","?") for a in json.load(sys.stdin)["apps"])))' 2>/dev/null || true)
+  levels=$(api "$P9M_API/sandboxes/$FULL" | "$PY" -c 'import json,sys;print(" ".join(sorted(a.get("access","?") for a in json.load(sys.stdin)["apps"])))' 2>/dev/null || true)
   [ "$levels" = "domain owner public" ] && break; sleep 2
 done
 [ "$levels" = "domain owner public" ] || fail "the apps' access levels: '$levels'"
@@ -75,14 +80,14 @@ pass "a client-sent X-P9m-User is removed"
 pass "the forwardAuth and the HTTP provider are not on the published port"
 
 # Asleep: an anonymous visitor does not wake it; the signed-in owner gets through the hop (the ticket survives /wake)
-api -X POST "$P9M_API/sandboxes/p9m-$NAME/stop" >/dev/null || fail "stop"
+api -X POST "$P9M_API/sandboxes/$FULL/stop" >/dev/null || fail "stop"
 for i in $(seq 1 30); do
-  [ "$(api "$P9M_API/sandboxes/p9m-$NAME" | "$PY" -c 'import json,sys;print(json.load(sys.stdin)["status"])')" != running ] && break; sleep 2
+  [ "$(api "$P9M_API/sandboxes/$FULL" | "$PY" -c 'import json,sys;print(json.load(sys.stdin)["status"])')" != running ] && break; sleep 2
 done
 grep -v "__p9m_app" "$JAR" > "$JAR.2" && mv "$JAR.2" "$JAR"   # keep the Purgatorium session, drop the app cookie
 loc=$(curl -sk -o /dev/null -w '%{redirect_url}' "$OWN/x?y=1")
 case "$loc" in "$UI/auth/app/start?rd="*) ;; *) fail "asleep, anonymous: not sent to sign-in ($loc)";; esac
-[ "$(api "$P9M_API/sandboxes/p9m-$NAME" | "$PY" -c 'import json,sys;print(json.load(sys.stdin)["status"])')" != running ] || fail "an anonymous visitor woke it"
+[ "$(api "$P9M_API/sandboxes/$FULL" | "$PY" -c 'import json,sys;print(json.load(sys.stdin)["status"])')" != running ] || fail "an anonymous visitor woke it"
 pass "asleep: an anonymous visitor is sent to sign in, and nothing wakes"
 start=$(web -o /dev/null -w '%{redirect_url}' "$OWN/x?y=1")
 landing=$(web -o /dev/null -w '%{redirect_url}' "$start")

@@ -10,6 +10,7 @@
 #   WAKE_DEADLINE (240: the wake after unlocking makes its containers anew)
 
 set -euo pipefail
+. "$(dirname "$0")/sandbox-exec.sh"   # name_of, unnamed
 
 P9M_API="${P9M_API:-http://localhost:8081}"
 HOST_DOMAIN="${HOST_DOMAIN:-lvh.me}"
@@ -23,17 +24,17 @@ pass() { echo -e "${GREEN}PASS${RESET}: $*"; }
 fail() { echo -e "${RED}FAIL${RESET}: $*"; exit 1; }
 info() { echo -e "${YELLOW}----${RESET} $*"; }
 
-NAME="lock$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-FULL="p9m-$NAME"
-APP_HOST="$NAME-inner-http-echo-port5678.$HOST_DOMAIN"
+FULL='' APP_HOST=''   # from the create's answer
 work=$(mktemp -d)
 cookie='' visits=''
 
 cleanup() {
   set +e
   [ -z "$visits" ] || kill "$visits" 2>/dev/null
-  info "Cleanup: deleting $FULL"
-  curl -s -m 600 -o /dev/null -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$FULL"
+  if [ -n "$FULL" ]; then
+    info "Cleanup: deleting $FULL"
+    curl -s -m 600 -o /dev/null -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$FULL"
+  fi
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -61,8 +62,10 @@ answers() {
 echo ""
 echo "=== Locked sandbox integration test ==="
 
-code=$(token POST /sandboxes -d "{\"name\":\"$NAME\",\"template\":\"starter\",\"idle_timeout\":\"30m\"}")
-case "$code" in 2*) ;; *) fail "POST /sandboxes answered $code: $(error)";; esac
+code=$(token POST /sandboxes -d '{"template":"starter","idle_timeout":"30m"}')
+case "$code" in 2*) ;; 4*) fail "POST /sandboxes answered $code: $(error)";; *) unnamed "create ($code)"; fail "POST /sandboxes answered $code: $(error)";; esac
+FULL=$(name_of "$(cat "$work/body")") || { FULL=''; unnamed "create"; fail "POST /sandboxes: no name in the answer"; }
+APP_HOST="${FULL#p9m-}-inner-http-echo-port5678.$HOST_DOMAIN"
 answers 180 "after the create"
 pass "created $FULL, its app answers"
 

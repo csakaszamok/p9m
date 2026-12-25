@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Integration test: scheduled backups with restic, against a local S3 server. A sandbox is backed up and answers again;
 # restored in place and as a new sandbox; visited while it is backed up; Purgatorium killed during a backup and during a
-# restore; deleted and made again under its name; and brought back by restore-backups.mjs after its volumes and its folder
+# restore; deleted, its name refused to a create and given back by a restore under its old name; and brought back by restore-backups.mjs after its volumes and its folder
 # in opt/sandboxes are gone. No claude_secrets in the repository. A restored sandbox's Docker still pulls and runs images. Where sysbox-vm can
 # run, a VM sandbox's whole disk is backed up (without its apt cache) and restored in place.
 #
@@ -19,6 +19,7 @@
 # TRAEFIK_URL (http://localhost)
 
 set -euo pipefail
+. "$(dirname "$0")/sandbox-exec.sh"   # name_of, unnamed
 P9M_API="${P9M_API:-http://localhost:8081}"
 P9M_TOKEN="${P9M_TOKEN:-abc123}"
 HOST_DOMAIN="${HOST_DOMAIN:-lvh.me}"
@@ -35,21 +36,22 @@ fail() {
   echo "Purgatorium's log until then:"
   docker compose logs --no-color --no-log-prefix --timestamps --tail=80 p9m-executor p9m 2>&1 || true
   docker compose logs --no-color --no-log-prefix --timestamps docker-filter 2>/dev/null | grep ' refused ' | tail -20 || true
+  local mine; mine=$(sort -u "${TMP:-/nonexistent}/made" 2>/dev/null | paste -sd '|' - || true); mine="(${mine:-none-was-made})"
   echo "The sandboxes' containers:"
-  docker ps -a --filter name=p9m-b --format '{{.Names}} {{.Status}}' 2>/dev/null || true
-  for c in $(docker ps -a --filter name=p9m-b --format '{{.Names}}' 2>/dev/null | grep -- '-egress$'); do
+  docker ps -a --format '{{.Names}} {{.Status}}' 2>/dev/null | grep -E "^$mine" || true
+  for c in $(docker ps -a --format '{{.Names}}' 2>/dev/null | grep -E "^$mine.*-egress$"); do
     echo "=== $c: $(docker inspect --format '{{.State.Status}} health={{if .State.Health}}{{.State.Health.Status}}{{end}}' "$c" 2>&1)"
     docker inspect --format '{{range .State.Health.Log}}{{.Output}}{{end}}' "$c" 2>/dev/null | tail -5 || true
     docker logs --tail=30 "$c" 2>&1 || true
   done
   echo "What Docker did to the sandboxes' containers in the last 10 minutes:"
-  timeout 20 docker events --since 10m --until "$(date +%s)" --filter type=container --format '{{.Time}} {{.Action}} {{.Actor.Attributes.name}}' 2>&1 | grep -- ' p9m-b' | grep -vE ' (exec_|health_status|top|attach|resize)' | tail -80 || true
-  for c in $(docker ps -a --filter label=p9m.managed=true --format '{{.Names}}' 2>/dev/null | grep -- '^p9m-b'); do
+  timeout 20 docker events --since 10m --until "$(date +%s)" --filter type=container --format '{{.Time}} {{.Action}} {{.Actor.Attributes.name}}' 2>&1 | grep -E " $mine" | grep -vE ' (exec_|health_status|top|attach|resize)' | tail -80 || true
+  for c in $(docker ps -a --filter label=p9m.managed=true --format '{{.Names}}' 2>/dev/null | grep -E "^$mine"); do
     echo "=== $c: $(docker inspect --format 'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} started={{.State.StartedAt}} finished={{.State.FinishedAt}} error={{.State.Error}}' "$c" 2>&1)"
     docker logs --tail=25 "$c" 2>&1 | tail -25 || true
   done
   echo "The docker-filter's lines for the sandboxes:"
-  docker compose logs --no-color --no-log-prefix --timestamps docker-filter 2>/dev/null | grep -- 'p9m-b' | tail -20 || true
+  docker compose logs --no-color --no-log-prefix --timestamps docker-filter 2>/dev/null | grep -E "$mine" | tail -20 || true
   echo "The executor's processes:"
   docker compose exec -T p9m-executor sh -c 'ps -ef 2>/dev/null | grep -v " ps " | tail -15' 2>&1 || true
   exit 1
@@ -63,12 +65,15 @@ command -v jq >/dev/null || fail "jq is needed"
 [ ! -e backup/storage.env ] || fail "backup/storage.env exists: run the test on a test stack"
 
 ID=$(printf '%x' $((RANDOM * RANDOM)) | tail -c 6)
-SB_RAW="bs$ID"; NEW_RAW="bn$ID"; GRANT="bg$ID"
-SB="" NEW=""
+GRANT="bg$ID"
+# The server names the sandboxes: the full names and the ones without the prefix, set once a create or restore answered.
+# Every one made is also a line in $TMP/made (the cleanup removes those, and nothing else)
+SB="" NEW="" SB_RAW="" NEW_RAW=""
 S3="p9m-test-s3-$ID"; BUCKET="p9m-test-$ID"
 MARKER="backed-up-$RANDOM"; LATER="changed-$RANDOM"; FINAL="final-$RANDOM"
 A="Authorization: Bearer $P9M_TOKEN"
 TMP=$(mktemp -d)
+: > "$TMP/made"
 ENV_SAVE="$TMP/env"
 cp .env "$ENV_SAVE"
 # Secrets: in the environment and files only, never on a command line or in the output
@@ -81,7 +86,13 @@ export RESTIC_REPOSITORY
 # call METHOD PATH [BODY]: the status; the answer in $TMP/body
 call() { curl -s -m 60 -o "$TMP/body" -w '%{http_code}' -X "$1" -H "$A" -H 'Content-Type: application/json' ${3:+-d "$3"} "$P9M_API$2" || echo 000; }
 body() { cat "$TMP/body"; }
-create() { curl -sf -X POST -H "Content-Type: application/json" -H "$A" -d "$1" "$P9M_API/sandboxes" | jq -r .name; }
+# create BODY: makes a sandbox; prints the name the answer has, and notes it for the cleanup
+create() {
+  local answer name
+  answer=$(curl -sf -X POST -H "Content-Type: application/json" -H "$A" -d "$1" "$P9M_API/sandboxes") && name=$(name_of "$answer") || { unnamed "create"; return 1; }
+  echo "$name" >> "$TMP/made"
+  echo "$name"
+}
 status() { curl -sf -H "$A" "$P9M_API/sandboxes/$1" | jq -r .status; }
 # del NAME: goes on when it fails (the caller looks whether it is gone), but says what the answer was
 del() {
@@ -124,6 +135,8 @@ back_up() {
 restore() {
   local before entry=$3; before=$(bk "$1" | jq -r '.last_restore.at // ""')
   [ "$(call POST "/sandboxes/$1/backups/$entry/restore" "$2")" = 202 ] || fail "restore of $1: $(body)"
+  # A restore as new: the answer names the sandbox it makes
+  case "$2" in *'"as_new"'*) jq -r .name "$TMP/body" >> "$TMP/made";; esac
   wait_for 1200 "the restore of $1 did not end" ended "$1" .last_restore.at "$before"
   bk "$1" | jq -r .last_restore.result
 }
@@ -171,14 +184,22 @@ lose() {
   [ -z "$(dir "$name")" ] && [ -z "$(docker volume ls -q --filter "label=com.docker.compose.project=$name")" ] || fail "$name is not gone"
 }
 
+# Revokes the token registry_login made (section 5)
+token_gone() { curl -s -m 30 -o /dev/null -X DELETE -H @"$TMP/token.h" "$P9M_API/tokens/self" || true; rm -f "$TMP/token.h"; }
+
 cleanup() {
   set +e
   info "Cleanup"
   docker compose up -d --wait p9m-executor p9m >/dev/null 2>&1
-  for s in "$SB" "$NEW" "$(curl -sf -H "$A" "$P9M_API/sandboxes" | jq -r ".[].name | select(endswith(\"$ID\"))" 2>/dev/null)"; do
-    for n in $s; do del "$n"; done
+  # Section 5 stopped half way: its token and its image, here and in the registry
+  [ ! -s "$TMP/token.h" ] || token_gone
+  [ -z "${KEPT:-}" ] || docker rmi -f "$KEPT" >/dev/null 2>&1
+  [ -z "${KEPT_DIGEST:-}" ] || call DELETE "/sandboxes/$NEW/registry/kept/$KEPT_DIGEST" >/dev/null
+  local n
+  for n in $(grep -E '^p9m-[a-z0-9]+$' "$TMP/made" 2>/dev/null | sort -u); do
+    del "$n"
+    p9m sh -c "rm -rf /opt/archive/*/$n-20*" >/dev/null 2>&1
   done
-  p9m sh -c "rm -rf /opt/archive/*/*$ID-*" >/dev/null 2>&1
   cp "$ENV_SAVE" .env
   docker run --rm -v "$PWD/backup:/b" ghcr.io/csakaszamok/alpine:3.22 rm -f /b/storage.env >/dev/null 2>&1
   docker compose up -d --wait p9m-executor p9m >/dev/null 2>&1
@@ -209,7 +230,8 @@ if [ "$(curl -sf -H "$A" "$P9M_API/runtimes" | jq -r '[.[] | select(.default)][0
   QEMU_NO='Backups of qemu sandboxes are not available yet'
   refused() { [ "$1" = 403 ] && [ "$(jq -r .error "$TMP/body")" = "$QEMU_NO" ]; }
   info "qemu is the default runtime: only the refusal is checked..."
-  SB=$(create "{\"name\":\"$SB_RAW\",\"create_inner_stack\":false}"); [ -n "$SB" ] && [ "$SB" != null ] || fail "create"
+  SB=$(create '{"create_inner_stack":false}') || fail "create"
+  SB_RAW=${SB#p9m-}
   [ "$(docker inspect -f '{{index .Config.Labels "p9m.runtime"}}' "$SB")" = qemu ] || fail "$SB does not run under qemu"
   refused "$(call PUT "/sandboxes/$SB/backups" '{"enabled":true,"cron":"0 3 * * *","time_zone":"UTC"}')" && pass "Turning its backups on: 403, $QEMU_NO" || fail "turning backups on: $(body)"
   [ -z "$(in_dir "$SB" backup.json)" ] || fail "turning them on was refused, but it has a backup.json"
@@ -228,7 +250,8 @@ fi
 
 info "A sandbox with an app, a volume, an image built in layers, teleported secrets and an SSH key..."
 ssh-keygen -q -t ed25519 -N '' -C "backup-test" -f "$TMP/key"
-SB=$(create "{\"name\":\"$SB_RAW\",\"create_inner_stack\":false,\"ssh_keys\":[$(jq -Rs 'rtrimstr("\n")' "$TMP/key.pub")]}"); [ -n "$SB" ] && [ "$SB" != null ] || fail "create"
+SB=$(create "{\"create_inner_stack\":false,\"ssh_keys\":[$(jq -Rs 'rtrimstr("\n")' "$TMP/key.pub")]}") || fail "create"
+SB_RAW=${SB#p9m-}
 wait_docker "$SB"
 docker exec "$SB" docker volume create appdata >/dev/null
 docker exec "$SB" docker run --rm -v appdata:/d ghcr.io/csakaszamok/alpine:3.22 sh -c "echo $MARKER > /d/index.html" >/dev/null 2>&1
@@ -293,9 +316,13 @@ pulls "$SB" "Restored in place"
 [ "$(in_dir "$SB" egress.json | jq -S -c .)" = "$RULES_BEFORE" ] && pass "Its outgoing rules are as they were" || fail "egress.json after the restore in place: $(in_dir "$SB" egress.json)"
 
 info "2. Restoring as a new sandbox..."
-RESULT=$(restore "$SB" "{\"as\":\"$NEW_RAW\"}" "$FIRST"); [ "$RESULT" = ok ] || fail "restore as new: $(bk "$SB" | jq -c .last_restore)"
+[ "$(call POST "/sandboxes/$SB/backups/$FIRST/restore" "{\"as_new\":true,\"as\":\"given$ID\"}")" = 400 ] && grep -q "no name can be given" "$TMP/body" \
+  && [ "$(call GET "/sandboxes/p9m-given$ID")" = 404 ] \
+  && pass "A restore as new with a name is refused (400), and nothing is made" || fail "restore as new with a name: $(body)"
+RESULT=$(restore "$SB" '{"as_new":true}' "$FIRST"); [ "$RESULT" = ok ] || fail "restore as new: $(bk "$SB" | jq -c .last_restore)"
 NEW=$(bk "$SB" | jq -r .last_restore.as)
-[ -n "$NEW" ] && [ "$NEW" != null ] && pass "Restored as $NEW" || fail "no new sandbox named in $(bk "$SB" | jq -c .last_restore)"
+[[ "$NEW" =~ ^p9m-[a-z0-9]+$ ]] && [ "$NEW" != "$SB" ] && pass "Restored as $NEW" || fail "no new sandbox named in $(bk "$SB" | jq -c .last_restore)"
+NEW_RAW=${NEW#p9m-}
 [ "$(status "$NEW")" != running ] && pass "The new sandbox is left stopped" || fail "the new one runs"
 RULES=$(in_dir "$NEW" egress.json | jq -c '{mode, privateOpen, baseList, gateway, hosts: [.entries[].host]}')
 [ "$RULES" = '{"mode":"monitor","privateOpen":null,"baseList":false,"gateway":true,"hosts":["example.org"]}' ] \
@@ -381,17 +408,75 @@ RESULT=$(restore "$SB" "{\"in_place\":true,\"confirm\":\"$SB_RAW\"}" "$(newest "
 wait_docker "$SB"
 wait_app "$(app "$SB_RAW")" "$MARKER" && pass "Restored again, and its app answers" || fail "the app after restoring again"
 
-# ---- 5. A new sandbox with a deleted one's name
+# ---- 5. A deleted sandbox's name: no create gets it; a restore under its old name does
 
-info "5. Deleting a sandbox with backups, and making one with its name..."
+info "5. Deleting a sandbox with backups, then asking for its name..."
 [ "$(call PUT "/sandboxes/$NEW/backups" '{"enabled":true,"cron":"0 4 * * *","time_zone":"Europe/Budapest"}')" = 200 ] || fail "turning on: $(body)"
 RESULT=$(back_up "$NEW"); [ "$RESULT" = ok ] || fail "backup of $NEW: $(bk "$NEW" | jq -c .last)"
 NEW_ID=$(in_dir "$NEW" backup.json | jq -r .backupId)
+NEW_SNAP=$(newest "$NEW")
+# The restore under its old name needs the page's sign-in
+ADMIN_PW=${P9M_PASSWORD:-$(sed -n 's/^ADMIN_PASSWORD=//p' .env | tail -1)}
+OLD_WAY=; if grep -q '^ADMIN_LOGIN=on' .env && [ -n "$ADMIN_PW" ]; then OLD_WAY=1; fi
+# Its images stay the owner's: one is pushed now, and looked for under the name after the restore (sysbox only)
+REG="registry.$HOST_DOMAIN" KEPT=
+# registry_login SANDBOX: the host's docker signs in with a token for that sandbox
+registry_login() {
+  [ "$(call POST /tokens "{\"name\":\"backup-$ID-$RANDOM\",\"expires_in\":\"30d\",\"sandbox\":\"$1\"}")" = 201 ] || fail "a token for $1"
+  body | jq -r '"Authorization: Bearer " + .token' > "$TMP/token.h"
+  body | jq -r .token | DOCKER_CONFIG="$TMP/docker" timeout 60 docker login --username p9m --password-stdin "$REG" > "$TMP/login" 2>&1 || fail "docker login: $(tail -3 "$TMP/login")"
+}
+if [ -n "$OLD_WAY" ] && [ "$(docker inspect -f '{{index .Config.Labels "p9m.runtime"}}' "$NEW")" = sysbox ]; then
+  KEPT="$REG/$NEW_RAW/kept:1"
+  mkdir "$TMP/layer"; echo "$MARKER" > "$TMP/layer/marker"
+  tar -C "$TMP/layer" -cf - . | docker import - "$KEPT" >/dev/null || fail "docker import"
+  registry_login "$NEW"
+  DOCKER_CONFIG="$TMP/docker" timeout 120 docker push "$KEPT" > "$TMP/push" 2>&1 || fail "docker push: $(tail -3 "$TMP/push")"
+  KEPT_DIGEST=$(sed -n 's/.*digest: \(sha256:[0-9a-f]\{64\}\).*/\1/p' "$TMP/push" | tail -1)
+  [ -n "$KEPT_DIGEST" ] || fail "docker push names no digest: $(tail -3 "$TMP/push")"
+  docker rmi -f "$KEPT" >/dev/null || fail "$KEPT is still on this host"
+  token_gone
+fi
 del "$NEW"
 [ -z "$(dir "$NEW")" ] || fail "$NEW was not deleted"
 curl -sf -H "$A" "$P9M_API/sandboxes/summary" | jq -e --arg n "$NEW" '.backups.deleted | any(.name == $n and .backups >= 1)' >/dev/null && pass "Deleted: its backups are kept, listed as a deleted sandbox's" || fail "summary: $(curl -sf -H "$A" "$P9M_API/sandboxes/summary" | jq -c .backups)"
-[ "$(create "{\"name\":\"$NEW_RAW\",\"create_inner_stack\":false}")" = "$NEW" ] || fail "create again"
-bk "$NEW" | jq -e '.enabled == false and (.backups | length) == 0 and .schedule == null' >/dev/null && pass "A new sandbox with its name sees none of its backups" || fail "the new one sees: $(bk "$NEW" | jq -c .)"
+[ "$(call POST /sandboxes "{\"name\":\"$NEW_RAW\",\"create_inner_stack\":false}")" = 400 ] && grep -q "name is not taken" "$TMP/body" && [ "$(call GET "/sandboxes/$NEW")" = 404 ] \
+  && pass "A create with its name is refused (400), and nothing is made" || { jq -r '.name // empty' "$TMP/body" >> "$TMP/made"; fail "create with the deleted one's name: $(body)"; }
+# Its own name back only by the box "Under its old name" on the /backups page, which is the owner's browser's alone
+if [ -n "$OLD_WAY" ]; then
+  COOKIE=$(curl -s -m 30 -D - -o /dev/null -H "Origin: $P9M_API" --data-urlencode "username=admin" --data-urlencode "password=$ADMIN_PW" "$P9M_API/login" \
+    | tr -d '\r' | sed -n 's/^[Ss]et-[Cc]ookie: \([^;]*p9m_session=[^;]*\).*/\1/p' | head -1)
+  [ -n "$COOKIE" ] || fail "no session from POST /login"
+  CODE=$(curl -s -m 60 -D "$TMP/posted" -o /dev/null -w '%{http_code}' -b "$COOKIE" -H "Origin: $P9M_API" --data-urlencode "deleted=$NEW_ID" --data-urlencode "entry=$NEW_SNAP" \
+    --data-urlencode "do=restore" --data-urlencode "how=new" --data-urlencode "old=1" --data-urlencode "name=" "$P9M_API/backups")
+  [ "$CODE" = 303 ] || fail "POST /backups answered $CODE"
+  echo "$NEW" >> "$TMP/made"
+  # 303 also when it refuses: what it did is the note on the page it sends to
+  NOTE=$(tr -d '\r' < "$TMP/posted" | sed -n 's/^[Ss]et-[Cc]ookie: \([^;]*\).*/\1/p' | paste -sd ';' -)
+  curl -s -m 60 -o "$TMP/page" -b "$COOKIE; $NOTE" "$P9M_API/backups" || fail "GET /backups"
+  grep -q "will be made from the backup" "$TMP/page" || fail "POST /backups did not take it: $(grep -o '<p class="bk-note[^>]*>[^<]*' "$TMP/page" | head -3)"
+  back_under() { [ "$(call GET "/sandboxes/$NEW")" = 200 ] && [ -z "$(hold "$NEW")" ] && [ "$(status "$NEW")" != running ] && [ "$(bk "$NEW" | jq -r '.doing // ""')" = "" ]; }
+  wait_for 1200 "no sandbox came back under the old name $NEW_RAW" back_under
+  pass "Restored under its old name: $NEW_RAW is there again, left stopped"
+  bk "$NEW" | jq -e '.enabled == false and (.backups | length) == 0 and .schedule == null' >/dev/null && pass "The new sandbox with that name sees none of the old one's backups" || fail "the new one sees: $(bk "$NEW" | jq -c .)"
+  start "$NEW"; wait_docker "$NEW"
+  [ "$(docker exec "$NEW" cat /root/marker)" = "$MARKER" ] && pass "...and it has the old one's files" || fail "/root/marker under the old name"
+  if [ -n "$KEPT" ]; then
+    [ "$(call GET "/sandboxes/$NEW/registry")" = 200 ] && body | jq -e --arg r "$NEW_RAW/kept" --arg d "$KEPT_DIGEST" 'any(.repos[] | select(.repo == $r) | .versions[]; .digest == $d)' >/dev/null \
+      || fail "the image pushed before the delete is not listed: $(body)"
+    registry_login "$NEW"
+    DOCKER_CONFIG="$TMP/docker" timeout 120 docker pull "$KEPT" > "$TMP/push" 2>&1 || fail "docker pull: $(tail -3 "$TMP/push")"
+    pass "Its owner finds the images again under the name: listed, and pulled"
+    docker rmi -f "$KEPT" >/dev/null 2>&1 || true
+    [ "$(call DELETE "/sandboxes/$NEW/registry/kept/$KEPT_DIGEST")" = 200 ] || fail "deleting the image again: $(body)"
+    KEPT_DIGEST=
+    token_gone
+  fi
+  del "$NEW"
+  [ -z "$(dir "$NEW")" ] || fail "$NEW was not deleted"
+else
+  info "NOT CHECKED: a restore under the old name needs ADMIN_LOGIN=on and ADMIN_PASSWORD in .env (the page's sign-in)"
+fi
 
 # ---- 6. A lost server: restore-backups.mjs
 
@@ -475,9 +560,9 @@ pulls "$SB" "Brought back with --old-server-is-gone"
 
 if curl -sf -H "$A" "$P9M_API/runtimes" | jq -e '.[] | select(.name == "sysbox-vm" and .missing == null)' >/dev/null; then
   info "7. A VM sandbox (sysbox-vm)..."
-  VM_RAW="bv$ID"
   VM_NEW=""
-  VM=$(create "{\"name\":\"$VM_RAW\",\"runtime\":\"sysbox-vm\",\"template\":\"empty\"}"); [ -n "$VM" ] && [ "$VM" != null ] || fail "create a VM sandbox"
+  VM=$(create '{"runtime":"sysbox-vm","template":"empty"}') || fail "create a VM sandbox"
+  VM_RAW=${VM#p9m-}
   # is-system-running exits 1 for degraded: read its answer first (with pipefail the pipe would fail on that exit code)
   vm_up() { local state; state=$(docker exec "$VM" systemctl is-system-running 2>/dev/null) || true; [[ $state =~ ^(running|degraded)$ ]]; }
   # A marker in each part of the disk; a file in the apt cache, which is left out
@@ -513,7 +598,7 @@ if curl -sf -H "$A" "$P9M_API/runtimes" | jq -e '.[] | select(.name == "sysbox-v
   [ "$(docker exec "$VM" stat -c %u:%g /etc/shadow /usr/bin/passwd | paste -sd ' ')" = "0:42 0:0" ] && [ "$(docker exec "$VM" stat -c %a /usr/bin/passwd)" = 4755 ] && pass "...owned by root inside (/etc/shadow of the group shadow), setuid kept" || fail "owners after the restore: $(docker exec "$VM" stat -c '%u:%g %a %n' /etc/shadow /usr/bin/passwd | paste -sd ' ')"
   [ "$(docker exec "$VM" cat /proc/1/comm)" = systemd ] && pass "...and systemd runs it" || fail "PID 1 after the restore: $(docker exec "$VM" cat /proc/1/comm)"
   [ "$(docker exec "$VM" cat /etc/machine-id)" = "$VM_ID" ] && pass "...with the machine-id it had" || fail "the machine-id after the restore: $(docker exec "$VM" cat /etc/machine-id), it was $VM_ID"
-  RESULT=$(restore "$VM" "{\"as\":\"bw$ID\"}" "$VM_FIRST"); [ "$RESULT" = ok ] || fail "VM restore as new: $(bk "$VM" | jq -c .last_restore)"
+  RESULT=$(restore "$VM" '{"as_new":true}' "$VM_FIRST"); [ "$RESULT" = ok ] || fail "VM restore as new: $(bk "$VM" | jq -c .last_restore)"
   VM_NEW=$(bk "$VM" | jq -r .last_restore.as)
   start "$VM_NEW"
   VM_OLD=$VM VM=$VM_NEW

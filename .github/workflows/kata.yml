@@ -92,9 +92,10 @@ jobs:
       - name: A sandbox runs on kata, not privileged, its DNS forwarder at its address
         if: inputs.only == '' && matrix.shard == 1
         run: |
-          name="sb$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
           full=$(curl -sf -X POST -H "Content-Type: application/json" -H "Authorization: Bearer $P9M_TOKEN" \
-            -d "{\"name\":\"$name\",\"template\":\"starter\"}" http://localhost:8081/sandboxes | jq -r .name)
+            -d '{"template":"starter"}' http://localhost:8081/sandboxes | jq -er .name)
+          # The server names a new sandbox; its addresses have the name without the prefix
+          name=${full#p9m-}
           trap 'curl -sf -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "http://localhost:8081/sandboxes/$full" >/dev/null || true' EXIT
           docker inspect -f 'runtime={{.HostConfig.Runtime}} privileged={{.HostConfig.Privileged}}' "$full"
           [ "$(docker inspect -f '{{.HostConfig.Runtime}}' "$full")" = kata ]
@@ -119,9 +120,8 @@ jobs:
           echo "/var/lib/docker: $opts"
           echo "$opts" | tr , '\n' | grep -qx nosuid
           echo "$opts" | tr , '\n' | grep -qx nodev
-          name="hd$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
           full=$(curl -sf -X POST -H "Content-Type: application/json" -H "Authorization: Bearer $P9M_TOKEN" \
-            -d "{\"name\":\"$name\",\"create_inner_stack\":false}" http://localhost:8081/sandboxes | jq -r .name)
+            -d '{"create_inner_stack":false}' http://localhost:8081/sandboxes | jq -er .name)
           trap 'curl -sf -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "http://localhost:8081/sandboxes/$full" >/dev/null || true' EXIT
           # Until the inner dockerd's entrypoint has mounted its tmpfs on /tmp: a sandbox with no stack is handed back before
           # its inner Docker is up, and the positive control below needs that tmpfs
@@ -242,7 +242,7 @@ jobs:
         run: bash tests/break-in.sh
 
       # It sets SANDBOX_POOL and turns backups on in .env, kills the executor many times, and puts .env back at the end
-      - name: tests/pool.sh (ready sandboxes given to whoever creates one without a name; the times it takes)
+      - name: tests/pool.sh (ready sandboxes given to whoever creates one and asks for nothing of its own; the times it takes)
         if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'pool.sh'
         # Fewer creates and kills in the full round
         env:

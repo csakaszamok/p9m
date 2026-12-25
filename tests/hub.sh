@@ -5,24 +5,29 @@
 # API is not reachable on the Hub host.
 # Usage: P9M_TOKEN=<ADMIN_TOKEN> ADMIN_USER=admin ADMIN_PASSWORD=… bash tests/hub.sh
 set -euo pipefail
+. "$(dirname "$0")/sandbox-exec.sh"   # name_of, unnamed
 P9M_API="${P9M_API:-http://localhost:8081}"
 P9M_TOKEN="${P9M_TOKEN:?set P9M_TOKEN}"
 TRAEFIK_URL="${TRAEFIK_URL:-http://localhost}"
 HUB="${HUB_HOST:-hub.lvh.me}"
-NAME="hub$RANDOM"
+NAME= FULL=   # from the create's answer
 JAR="$(mktemp)"
 PY="${PYTHON:-python3}"   # PYTHON=python where python3 is not the interpreter (Windows)
 pass() { printf '\033[0;32mPASS\033[0m: %s\n' "$1"; }
 fail() { printf '\033[0;31mFAIL\033[0m: %s\n' "$1"; exit 1; }
 api() { curl -sf -H "Authorization: Bearer $P9M_TOKEN" "$@"; }
 hub() { curl -s -H "Host: $HUB" -b "$JAR" -c "$JAR" "$@"; }
-cleanup() { api -X DELETE "$P9M_API/sandboxes/p9m-$NAME" >/dev/null 2>&1 || true; rm -f "$JAR"; }
+cleanup() { [ -z "$FULL" ] || api -X DELETE "$P9M_API/sandboxes/$FULL" >/dev/null 2>&1 || true; rm -f "$JAR"; }
 trap cleanup EXIT
 
 compose=$'services:\n  web:\n    image: hashicorp/http-echo:latest\n    command: ["-text=hub test"]\n    ports: ["5678:5678"]\n    labels:\n      p9m.publish: "true"\n      p9m.title: "Hub test"\n    restart: unless-stopped\n  other:\n    image: hashicorp/http-echo:latest\n    command: ["-text=other", "-listen=:5679"]\n    ports: ["5679:5679"]\n    restart: unless-stopped\n'
-body=$("$PY" -c 'import json,sys;print(json.dumps({"name":sys.argv[1],"template":"empty","compose":sys.argv[2],"idle_timeout":"off"}))' "$NAME" "$compose")
-api -X POST -H 'Content-Type: application/json' -d "$body" "$P9M_API/sandboxes" >/dev/null || fail "create p9m-$NAME"
-pass "created p9m-$NAME"
+created=$(api -X POST -H 'Content-Type: application/json' -d '{"template":"empty","idle_timeout":"off"}' "$P9M_API/sandboxes") || { unnamed "create"; fail "create a sandbox"; }
+FULL=$(name_of "$created") || { unnamed "create"; fail "create a sandbox: no name in the answer"; }
+NAME=${FULL#p9m-}
+pass "created $FULL"
+# Its apps, deployed in its own Docker as a user does it: a create takes no compose
+for _ in $(seq 1 60); do sbx "$FULL" docker info >/dev/null 2>&1 && break; sleep 2; done
+printf '%s\n' "$compose" | sbx -i "$FULL" sh -c 'mkdir -p /root/apps && cd /root/apps && cat > docker-compose.yml && docker compose up -d' >/dev/null || fail "the apps do not start in $FULL"
 
 hub -o /dev/null -H "Origin: http://$HUB" -d "username=${ADMIN_USER:?}&password=${ADMIN_PASSWORD:?}" "$TRAEFIK_URL/login"
 for i in $(seq 1 30); do

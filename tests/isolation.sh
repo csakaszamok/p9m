@@ -34,14 +34,13 @@ pass() { echo -e "${GREEN}PASS${RESET}: $*"; }
 fail() { echo -e "${RED}FAIL${RESET}: $*"; exit 1; }
 info() { echo -e "${YELLOW}----${RESET} $*"; }
 
-A="isa$(printf '%x' $((RANDOM * RANDOM)) | tail -c 6)"
-B="isb$(printf '%x' $((RANDOM * RANDOM)) | tail -c 6)"
-FA="p9m-$A"; FB="p9m-$B"
+# The two sandboxes, as their creates' answers name them
+FA="" FB=""
 
 cleanup() {
   echo ""
-  info "Cleanup: archiving $FA and $FB"
-  for n in "$FA" "$FB"; do
+  info "Cleanup: archiving $FA $FB"
+  for n in $FA $FB; do
     curl -sf -m 600 -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$n" >/dev/null 2>&1 || true
   done
 }
@@ -49,14 +48,16 @@ trap cleanup EXIT
 
 echo ""
 echo "=== Sandbox isolation integration test ==="
-info "[1/3] Creating $FA (no inner stack) and $FB (with inner stack)..."
-curl -sf -X POST -H "Content-Type: application/json" -H "Authorization: Bearer $P9M_TOKEN" -d "{\"name\":\"$A\",\"create_inner_stack\":false}" \
-  "$P9M_API/sandboxes" >/dev/null || fail "create $FA failed"
+info "[1/3] Creating A (no inner stack) and B (with inner stack)..."
+CREATED=$(curl -sf -X POST -H "Content-Type: application/json" -H "Authorization: Bearer $P9M_TOKEN" -d '{"create_inner_stack":false}' \
+  "$P9M_API/sandboxes") || { unnamed "create of A"; fail "create A failed"; }
+FA=$(name_of "$CREATED") || { unnamed "create of A"; fail "create A: no name in the answer"; }
 # The starter's app (http-echo on 5678; a create takes no compose text any more). The checks open it without signing
 # in: run the stack with APPS_ACCESS_DEFAULT=public (an app's default level is owner since 0.12.12)
-curl -sf -X POST -H "Content-Type: application/json" -H "Authorization: Bearer $P9M_TOKEN" -d "{\"name\":\"$B\",\"template\":\"starter\"}" \
-  "$P9M_API/sandboxes" >/dev/null || fail "create $FB failed"
-ECHO_HOST="$B-inner-http-echo-port5678.$HOST_DOMAIN"
+CREATED=$(curl -sf -X POST -H "Content-Type: application/json" -H "Authorization: Bearer $P9M_TOKEN" -d '{"template":"starter"}' \
+  "$P9M_API/sandboxes") || { unnamed "create of B"; fail "create B failed"; }
+FB=$(name_of "$CREATED") || { unnamed "create of B"; fail "create B: no name in the answer"; }
+ECHO_HOST="${FB#p9m-}-inner-http-echo-port5678.$HOST_DOMAIN"
 for i in $(seq 1 40); do
   [ "$(curl -sk -m 5 -H "Host: $ECHO_HOST" "$TRAEFIK_URL/" | head -c 5)" = "hello" ] && break; sleep 3
 done

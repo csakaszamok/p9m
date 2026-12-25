@@ -48,11 +48,11 @@ for f in access-tokens.json ssh-keys.json; do ! sudo test -e "data/$f" || fail "
 
 hex() { head -c "$1" /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 id=$(hex 3)
-NAME="brk$id"
-FULL="p9m-$NAME"
+# The server names the sandboxes: set once they are made. The admin's is FULL (NAME without the prefix)
+NAME= FULL=
 # A user's two sandboxes, one more than may run (SANDBOX_QUOTA below)
 USER_MAIL="break-in-$id@example.com"
-ASLEEP="p9m-bra$id"; AWAKE="p9m-brb$id"
+ASLEEP= AWAKE=
 RUN="break-in-$$-$RANDOM"
 work=$(mktemp -d)
 cp .env "$work/env"
@@ -60,19 +60,21 @@ STACK_TOKEN=$P9M_TOKEN
 
 api_up() { for _ in $(seq 1 90); do curl -sf -m 5 -o /dev/null -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes" && return 0; sleep 2; done; return 1; }
 cleanup() {
-  local r=$? n code left
+  local r=$? n code left made
   set +e
+  # The sandboxes this run made, as their creates' answers named them
+  made=$(cat "$work"/*.name 2>/dev/null)
   info "cleanup: .env put back"
   docker compose exec -T p9m rm -f /app/data/access-tokens.json /app/data/ssh-keys.json 2>/dev/null
   cp "$work/env" .env; P9M_TOKEN=$STACK_TOKEN
   docker compose up -d --wait >/dev/null 2>&1 || docker compose up -d --wait || r=1
   api_up || r=1
   [ -z "${scoped:-}" ] || curl -s -m 30 -o /dev/null -X DELETE -H "Authorization: Bearer $scoped" "$P9M_API/tokens/self"
-  for n in "$FULL" "$ASLEEP" "$AWAKE"; do
+  for n in $made; do
     code=$(curl -s -m 600 -o /dev/null -w '%{http_code}' -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$n")
     case "$code" in 2*|404) ;; *) echo -e "${RED}FAIL${RESET}: cleanup: deleting $n answered ${code:-nothing}" >&2; r=1;; esac
   done
-  for n in "$FULL" "$ASLEEP" "$AWAKE"; do
+  for n in $made; do
     for _ in $(seq 1 60); do left=$(docker ps -aq --filter "label=com.docker.compose.project=$n"); [ -z "$left" ] && break; sleep 2; done
     [ -z "$left" ] || { echo -e "${RED}FAIL${RESET}: cleanup: containers of $n are left: $left" >&2; r=1; }
   done
@@ -188,18 +190,28 @@ cp .env "$work/env-run"
 docker compose up -d --wait > "$work/up" 2>&1 || { cat "$work/up"; fail "docker compose up -d with this test's secrets"; }
 api_up || fail "the API does not answer with this test's secrets"
 
-# make <full name> <owner> <template>: its answer holds keys, so only a refusal's is kept
+# make <whose> <owner> <template>: its answer holds keys, so only a refusal's is kept; the name it gives goes to
+# $work/<whose>.name
 make() {
   local code
   code=$(curl -s -m 600 -o "$work/$1.made" -w '%{http_code}' -X POST -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' \
-    -d "{\"name\":\"${1#p9m-}\",\"owner\":\"$2\",\"template\":\"$3\",\"idle_timeout\":\"2h\"}" "$P9M_API/sandboxes" || true)
-  if [ "$code" = 201 ]; then echo 201 > "$work/$1.made"; else echo " ($code)" >> "$work/$1.made"; fi
+    -d "{\"owner\":\"$2\",\"template\":\"$3\",\"idle_timeout\":\"2h\"}" "$P9M_API/sandboxes" || true)
+  if [ "$code" = 201 ] && name_of "$(cat "$work/$1.made")" > "$work/$1.name"; then echo 201 > "$work/$1.made"
+  else
+    rm -f "$work/$1.name"
+    [ "$code" != 201 ] || : > "$work/$1.made"   # it holds keys: never printed
+    echo " ($code)" >> "$work/$1.made"
+    case "$code" in 4*) ;; *) unnamed "the $1 sandbox ($code)";; esac
+  fi
 }
 made() { [ "$(cat "$work/$1.made")" = 201 ] || fail "POST /sandboxes ($1): $(head -c 400 "$work/$1.made")"; }
-make "$FULL" admin starter & make "$ASLEEP" "$USER_MAIL" empty & wait
-made "$FULL"; made "$ASLEEP"
+make admin admin starter & make asleep "$USER_MAIL" empty & wait
+made admin; made asleep
+FULL=$(cat "$work/admin.name") ASLEEP=$(cat "$work/asleep.name")
+NAME=${FULL#p9m-}
 code=$(api POST "/sandboxes/$ASLEEP/stop"); [ "$code" = 200 ] || fail "putting $ASLEEP to sleep: $code $(head -c 300 "$work/body")"
-make "$AWAKE" "$USER_MAIL" empty; made "$AWAKE"
+make awake "$USER_MAIL" empty; made awake
+AWAKE=$(cat "$work/awake.name")
 wait_app 180 || fail "the app of $FULL never answered"
 echo break-in | sbx -i "$FULL" sh -c 'cat > /root/break-in.txt' || fail "no file could be put into $FULL"
 pass "created $FULL (the admin's), $ASLEEP and $AWAKE (a user's, who may run one)"
@@ -358,7 +370,8 @@ admin_session=$(session_of admin admin)
 admin_proof=$(jq -nc --arg t "$P9M_TOKEN" '{authorization: ("Bearer " + $t)}' | prove prove | jq -r .proof)
 scoped=$(jq -nc --arg p "$admin_proof" --arg s "$AWAKE" --arg o "$USER_MAIL" '{proof: $p, name: "break-in-scoped", expiresIn: "30d", sandbox: $s, owner: $o}' | prove tokens.create | jq -r .token)
 [[ "$scoped" == p9m_* ]] || fail "no token for $AWAKE with the admin's proof"
-create() { jq -nc --arg n "$1" --arg r "$2" --arg k "$owner_keys" '{rawName: $n, innerStack: false, owner: "admin", ownerKeys: $k, runtime: $r}'; }
+# create <name or ""> <runtime>: the executor names a new sandbox; a name only where the call is refused before that
+create() { jq -nc --arg n "$1" --arg r "$2" --arg k "$owner_keys" '(if $n == "" then {} else {rawName: $n} end) + {innerStack: false, owner: "admin", ownerKeys: $k, runtime: $r}'; }
 on() { jq -nc --arg n "$1" --argjson more "${2:-{\}}" '{name: $n} + $more'; }
 SHELL_ARGS=$(on "$FULL" '{"cols":80,"rows":24}')
 INNER_SHELL_ARGS=$(on "$FULL" '{"container":"marks","cols":80,"rows":24}')
@@ -516,12 +529,12 @@ pass "the user's second sandbox sleeps on, all of its containers"
 sign_keys
 refused() { line admin "$2" "$3" "$4" "as the admin, $1"; }
 allowed=$(docker compose exec -T p9m-executor printenv ALLOWED_RUNTIMES 2>/dev/null || true)
-refused "a sandbox on runc" '403:runtime not allowed' sandbox.create "$(create brkrunc runc)"
+refused "a sandbox on runc" '403:runtime not allowed' sandbox.create "$(create "" runc)"
 not_allowed=''
-for rt in sysbox sysbox-vm kata qemu; do
+for rt in sysbox sysbox-vm kata qemu gvisor; do
   [ -n "$allowed" ] && [ "$allowed" != all ] && [[ ",$(tr -d ' ' <<<"$allowed")," != *",$rt,"* ]] && { not_allowed=$rt; break; }
 done
-if [ -n "$not_allowed" ]; then refused "a sandbox on $not_allowed (not in ALLOWED_RUNTIMES)" '403:runtime not allowed' sandbox.create "$(create brkrt "$not_allowed")"
+if [ -n "$not_allowed" ]; then refused "a sandbox on $not_allowed (not in ALLOWED_RUNTIMES)" '403:runtime not allowed' sandbox.create "$(create "" "$not_allowed")"
 else info "every runtime is in ALLOWED_RUNTIMES (${allowed:-not set}): no runtime to refuse"; fi
 refused "a mount of the host's root" '403:not a folder that may be mounted' sandbox.setMounts "{\"name\":\"$FULL\",\"mounts\":[{\"host\":\"/\",\"target\":\"/host\",\"readonly\":true}]}"
 refused "a mount of /etc (outside HOST_MOUNT_ROOTS)" '403:not a folder that may be mounted' sandbox.setMounts "{\"name\":\"$FULL\",\"mounts\":[{\"host\":\"/etc\",\"target\":\"/host-etc\",\"readonly\":true}]}"

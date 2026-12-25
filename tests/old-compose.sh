@@ -36,8 +36,10 @@ NO_LOGIN='this docker-compose.yml is from before 0.26.0: it has no p9m-login'
 work=$(mktemp -d)
 # In the checkout's root: the old file's relative paths (./data, ./opt/sandboxes) are the stack's own
 OLD=.old-compose.yml
+. tests/sandbox-exec.sh   # name_of, unnamed
+# For what this script makes itself; the sandbox is named by the server (FULL, from the create's answer)
 NAME="old$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-FULL="p9m-$NAME"
+FULL=''
 # The overrides the e2e stack needs that fit the old file too (a hostname, Traefik's 443 on 127.0.0.1)
 overrides=()
 for f in tests/compose/hostname-not-id.yml tests/compose/loopback-443.yml; do
@@ -66,7 +68,7 @@ wait_sessions() {
   done
   fail "Sablier has no session for every container of $FULL after 3 minutes: has '$(tr '\n' ' ' <<<"$have")', wanted '$(tr '\n' ' ' <<<"$names")'"
 }
-app() { curl -s -m 10 -H "Host: $NAME-inner-http-echo-port5678.$HOST_DOMAIN" "$TRAEFIK_URL/" 2>/dev/null | head -c 5 || true; }
+app() { curl -s -m 10 -H "Host: ${FULL#p9m-}-inner-http-echo-port5678.$HOST_DOMAIN" "$TRAEFIK_URL/" 2>/dev/null | head -c 5 || true; }
 wait_app() { local t; t=$(date +%s); until [ "$(app)" = hello ]; do [ $(( $(date +%s) - t )) -lt "$1" ] || return 1; sleep 2; done; }
 # All of data/: names, kinds, owners, modes, and what is in the files
 data_sum() { sudo sh -c 'cd data && { find . -printf "%p %y %U:%G %m %l\n" | LC_ALL=C sort; find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum; }'; }
@@ -88,7 +90,7 @@ put_back() {
 cleanup() {
   put_back
   api_up
-  curl -s -m 600 -o /dev/null -X DELETE -H "$A" "$P9M_API/sandboxes/$FULL"
+  [ -z "$FULL" ] || curl -s -m 600 -o /dev/null -X DELETE -H "$A" "$P9M_API/sandboxes/$FULL"
   rm -rf "$work"
 }
 
@@ -104,8 +106,10 @@ docker tag "$image" ghcr.io/csakaszamok/p9m:under-test
 pass "the image under test ($image) is ghcr.io/csakaszamok/p9m:under-test, for the compose file of $OLD_TAG"
 trap cleanup EXIT
 
-code=$(api -X POST "$P9M_API/sandboxes" -d "{\"name\":\"$NAME\",\"template\":\"starter\",\"idle_timeout\":\"2h\"}")
+code=$(api -X POST "$P9M_API/sandboxes" -d '{"template":"starter","idle_timeout":"2h"}')
+case "$code" in 2*|4*) ;; *) unnamed "the create ($code)";; esac
 case "$code" in 2*) ;; *) fail "POST /sandboxes: $code $(head -c 300 "$work/body")";; esac
+FULL=$(name_of "$(cat "$work/body")") || { FULL=''; unnamed "the create"; fail "the create's answer has no name"; }
 wait_status running 90 || fail "$FULL is not running: $(status)"
 wait_app 180 || fail "the app of $FULL never answered"
 code=$(api -X POST "$P9M_API/tokens" -d "{\"name\":\"$NAME\"}"); [ "$code" = 201 ] || fail "POST /tokens: $code $(head -c 300 "$work/body")"

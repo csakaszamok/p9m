@@ -27,12 +27,13 @@ trap 'remove; rm -rf "$TMP"' EXIT
 # create TEMPLATE: a sandbox with its starter stack; sets RAW and FULL, the answer in $TMP/made
 create() {
   local code
-  RAW="tp$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-  FULL=p9m-$RAW
+  FULL='' RAW=''
   code=$(curl -s -m 600 -o "$TMP/made" -w '%{http_code}' -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' \
-    -d "{\"name\":\"$RAW\",\"template\":\"$1\"}" "$API/sandboxes" || true)
+    -d "{\"template\":\"$1\"}" "$API/sandboxes" || true)
+  case "$code" in 201|4*) ;; *) unnamed "$1: create ($code)";; esac
   [ "$code" = 201 ] || fail "$1: create answered $code: $(head -c 1000 "$TMP/made")"
-  FULL=$(jq -r .name "$TMP/made")
+  FULL=$(name_of "$(cat "$TMP/made")") || { unnamed "$1: create"; fail "$1: create gave no name"; }
+  RAW=${FULL#p9m-}
   pass "$1: created $FULL"
 }
 # app LABEL PATH [curl args]: an app of the sandbox, through Traefik

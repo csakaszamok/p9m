@@ -5,6 +5,7 @@
 # login cookie and a sandbox app over HTTPS, then removes the certificate and
 # restores plain HTTP.   Usage: bash tests/https.sh   (from the repo root)
 set -euo pipefail
+. "$(dirname "$0")/sandbox-exec.sh"   # name_of, unnamed
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; RESET='\033[0m'
 pass() { echo -e "${GREEN}PASS${RESET}: $*"; }
@@ -12,12 +13,11 @@ fail() { echo -e "${RED}FAIL${RESET}: $*"; exit 1; }
 info() { echo -e "${YELLOW}----${RESET} $*"; }
 
 TOKEN="e2e-$(openssl rand -hex 16)"; SECRET=$(openssl rand -hex 32); PW="pw-$(openssl rand -hex 6)"
-NAME="hs$(printf '%x' $RANDOM)"; FULL="p9m-$NAME"; TMP=$(mktemp -d)
-H="$NAME-inner-http-echo-port5678.lvh.me"
+FULL=""; H=""; TMP=$(mktemp -d)   # FULL, H: from the create's answer
 
 restore() {
-  echo ""; info "Restore: archive $FULL, remove certificate, restart on HTTP"
-  curl -sk -m 600 -X DELETE -H "Authorization: Bearer $TOKEN" "https://localhost/sandboxes/$FULL" -H "Host: p9m.lvh.me" >/dev/null 2>&1 || true
+  echo ""; info "Restore: archive ${FULL:-no sandbox}, remove certificate, restart on HTTP"
+  [ -z "$FULL" ] || curl -sk -m 600 -X DELETE -H "Authorization: Bearer $TOKEN" "https://localhost/sandboxes/$FULL" -H "Host: p9m.lvh.me" >/dev/null 2>&1 || true
   rm -f certs/tls.crt certs/tls.key
   docker compose up -d p9m >/dev/null 2>&1 || true
   rm -rf "$TMP"
@@ -47,8 +47,10 @@ grep -i '^set-cookie: __Host-p9m_session=' "$TMP/h" | grep -qi 'secure' || fail 
 pass "__Host-p9m_session is Secure"
 
 info "[5/5] A new sandbox's app answers over HTTPS"
-curl -sk -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -H 'Host: p9m.lvh.me' \
-  -d "{\"name\":\"$NAME\",\"template\":\"starter\"}" https://localhost/sandboxes >/dev/null
+CREATED=$(curl -sk -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -H 'Host: p9m.lvh.me' \
+  -d '{"template":"starter"}' https://localhost/sandboxes || true)
+FULL=$(name_of "$CREATED") || { FULL=""; unnamed "create"; fail "create: no name in the answer"; }
+H="${FULL#p9m-}-inner-http-echo-port5678.lvh.me"
 for i in $(seq 1 60); do [ "$(curl -sk -m 5 -H "Host: $H" https://localhost/ | head -c 5)" = hello ] && break; sleep 3; done
 [ "$(curl -sk -m 5 -H "Host: $H" https://localhost/ | head -c 5)" = hello ] || fail "sandbox app not reachable over https"
 pass "https://$H → hello"

@@ -4,7 +4,7 @@ name: Kata soak
 # hundreds of times and samples the host for leaks, hangs (Kata runtime-rs #8583) and slowdown;
 # tests/kata-durability.sh kills a sandbox's Kata shim during synced writes and checks it comes back with every
 # committed file. Each test on its own runner per hypervisor, so one's failure neither skips nor pollutes the other.
-# Findings listed in tests/kata-known-issues.txt are warnings. Weekly, and by hand with larger or smaller numbers.
+# Findings listed in tests/kata-known-issues.txt are warnings. Kata is beta: by hand only, with larger or smaller numbers.
 on:
   workflow_dispatch:
     inputs:
@@ -22,8 +22,6 @@ on:
       kills:
         description: Durability shim kills (empty = the script's default)
         default: ''
-  schedule:
-    - cron: '0 2 * * 0'
 
 env:
   P9M_TOKEN: abc123

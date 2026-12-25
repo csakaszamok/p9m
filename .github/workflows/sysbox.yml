@@ -162,9 +162,10 @@ jobs:
       - name: A sandbox runs on sysbox-runc, not privileged
         if: inputs.only == '' && matrix.shard == 1
         run: |
-          name="sb$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
           full=$(curl -sf -X POST -H "Content-Type: application/json" -H "Authorization: Bearer $P9M_TOKEN" \
-            -d "{\"name\":\"$name\",\"template\":\"starter\"}" http://localhost:8081/sandboxes | jq -r .name)
+            -d '{"template":"starter"}' http://localhost:8081/sandboxes | jq -er .name)
+          # The server names a new sandbox; its addresses have the name without the prefix
+          name=${full#p9m-}
           trap 'curl -sf -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "http://localhost:8081/sandboxes/$full" >/dev/null || true' EXIT
           docker inspect -f 'runtime={{.HostConfig.Runtime}} privileged={{.HostConfig.Privileged}}' "$full"
           [ "$(docker inspect -f '{{.HostConfig.Runtime}}' "$full")" = sysbox-runc ]
@@ -304,7 +305,7 @@ jobs:
         run: sudo -E bash tests/vm-runtime.sh
 
       # It sets SANDBOX_POOL and turns backups on in .env, kills the executor many times, and puts .env back at the end
-      - name: tests/pool.sh (ready sandboxes given to whoever creates one without a name; the times it takes)
+      - name: tests/pool.sh (ready sandboxes given to whoever creates one and asks for nothing of its own; the times it takes)
         if: (inputs.only == '' && (matrix.shard == 1 || matrix.shard == 2)) || inputs.only == 'pool.sh'
         # In the full round fewer creates and kills on sysbox-vm: its shard has other long ones
         env:

@@ -1,6 +1,6 @@
 name: Full e2e
 
-# The full end-to-end round (Sysbox, Kata, QEMU: every script, every template) on the newest release/* branch. Only by
+# The full end-to-end round (Sysbox, Kata, QEMU, gVisor: every script, every template) on the newest release/* branch. Only by
 # hand, before a new minor version (0.24.0); a pull request gets what its files need, on sysbox (PR e2e). A workflow
 # that already passed on the branch's head, or on a commit after which only documentation changed, is not run again.
 on:
@@ -27,7 +27,7 @@ jobs:
           echo "$branch is at $head"
           # The paths that do not start an e2e run (as the pull_request trigger's paths-ignore had them for pushes)
           docs_only() { grep -Evq '^(docs/|mkdocs\.yml$|\.github/workflows/docs\.yml$|\.github/dependabot\.yml$)|\.md$' && return 1 || return 0; }
-          for wf in sysbox.yml kata.yml qemu.yml; do
+          for wf in sysbox.yml kata.yml qemu.yml gvisor.yml; do
             # A run of one script alone (its name is in the title, run-name) is not a full one
             last=$(gh api "repos/$REPO/actions/workflows/$wf/runs?branch=$branch&status=success&per_page=50" --jq '[.workflow_runs[] | select(.display_title | test("\\.sh$") | not)][0].head_sha // ""')
             if [ "$last" = "$head" ]; then echo "$wf: already passed on $head"; continue; fi

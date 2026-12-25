@@ -63,7 +63,6 @@ die() { echo -e "${RED}CANNOT MEASURE${RESET}: $*"; exit 2; }
 NOTES=(); MISSING=()
 
 WORK=$(mktemp -d); chmod 700 "$WORK"
-PREFIX=ld$(head -c 2 /dev/urandom | od -An -tx1 | tr -d ' \n')
 SERVER_PID=''; SAMPLER_PID=''; COOKIE=''
 
 api() { curl -s -m "${API_TIMEOUT:-30}" -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' "$@"; }
@@ -79,9 +78,14 @@ cleanup() {
   info "Cleanup"
   [ -z "$SAMPLER_PID" ] || { pkill -P "$SAMPLER_PID" 2>/dev/null; kill "$SAMPLER_PID" 2>/dev/null; }
   [ -z "$SERVER_PID" ] || kill "$SERVER_PID" 2>/dev/null
-  # Every sandbox of this run, also one whose create did not answer in time
-  local names
-  names=$(api "$P9M_API/sandboxes" | jq -r --arg p "$PREFIX" '.[]?.name | select(contains($p))' 2>/dev/null)
+  # The sandboxes of this run, as their creates' answers named them; a create with no answer can only be told of
+  local names f i
+  names=$(cat "$WORK"/created.* 2>/dev/null | awk '{ print $2 }')
+  for f in "$WORK"/started.*; do
+    [ -f "$f" ] || continue
+    i=${f##*.}
+    [ -f "$WORK/created.$i" ] || [ -f "$WORK/refused.$i" ] || unnamed "create $i"
+  done
   # shellcheck disable=SC2086
   [ -z "$names" ] || par delete_one $names
   rm -rf "$WORK"
@@ -190,12 +194,16 @@ CLIENT
 # ---------------------------------------------------------------------------------------------------------------------
 info "Creating $LOAD_N sandboxes ($LOAD_RUNTIME, $LOAD_TEMPLATE), $LOAD_PARALLEL at a time"
 create_one() {
-  local i=$1 raw out
-  raw=$PREFIX$(printf '%02d' "$i")
-  out=$(API_TIMEOUT=900 api -X POST -d "{\"name\":\"$raw\",\"runtime\":\"$LOAD_RUNTIME\",\"template\":\"$LOAD_TEMPLATE\",\"idle_timeout\":\"3h\"}" "$P9M_API/sandboxes")
+  local i=$1 out
+  : >"$WORK/started.$i"
+  # idle_timeout of its own: never a ready one from a pool (SANDBOX_POOL), whose create would not be a load
+  out=$(API_TIMEOUT=900 api -X POST -d "{\"runtime\":\"$LOAD_RUNTIME\",\"template\":\"$LOAD_TEMPLATE\",\"idle_timeout\":\"3h\"}" "$P9M_API/sandboxes")
   local full; full=$(jq -r '.name // empty' <<<"$out" 2>/dev/null)
-  if [ -n "$full" ]; then echo "$raw $full" >"$WORK/created.$i"
-  else echo "    create $raw: $( (jq -r '.error // empty' <<<"$out" 2>/dev/null || true) | tail -3 | grep . || echo "${out:-no answer}" | head -c 300)" >"$WORK/failed.$i"; fi
+  if [ -n "$full" ]; then echo "${full#p9m-} $full" >"$WORK/created.$i"
+  else
+    ! jq -e '.error' <<<"$out" >/dev/null 2>&1 || : >"$WORK/refused.$i"
+    echo "    create $i: $( (jq -r '.error // empty' <<<"$out" 2>/dev/null || true) | tail -3 | grep . || echo "${out:-no answer}" | head -c 300)" >"$WORK/failed.$i"
+  fi
 }
 T0=$(now_ms)
 par create_one $(seq 1 "$LOAD_N")

@@ -28,7 +28,7 @@ refused() {
 
 # build <build options...> → the digest
 build() {
-  docker buildx build -q --platform linux/amd64 "$@" --metadata-file "$tmp/meta.json" \
+  docker buildx build -q --platform "${platforms:-linux/amd64}" "$@" --metadata-file "$tmp/meta.json" \
     --output "type=image,name=$name,push-by-digest=true,name-canonical=true,push=true" "$tmp/ctx" >/dev/null
   jq -r '."containerimage.digest"' "$tmp/meta.json"
 }
@@ -47,6 +47,21 @@ bare=$(build --sbom=false --provenance="$provenance")
 refused "an image without an SBOM" "has no SBOM" one image "$name" "$bare"
 refused "an image nobody signed" "no signatures found" one check-image "$name" "$bare"
 refused "an image without provenance" "has no provenance" one image "$name" "$(build --sbom="$sbom" --provenance=false)"
+
+# An image for two platforms (p9m-gvisor): an SBOM of each, amd64's under the name asked for
+printf 'FROM ghcr.io/csakaszamok/alpine:3.22\nCOPY Dockerfile /made-%s\n' "$RANDOM" > "$tmp/ctx/Dockerfile"
+both=$(platforms=linux/amd64,linux/arm64 build --sbom="$sbom" --provenance="$provenance")
+one image "$name" "$both" "$tmp/both.spdx.json" >/dev/null 2>&1 || fail "a good image for two platforms was not signed"
+[ -s "$tmp/both.spdx.json" ] && [ -s "$tmp/both-arm64.spdx.json" ] || fail "two platforms: not an SBOM of each: $(ls "$tmp")"
+pass "an image for two platforms is signed, with an SBOM of each"
+refused "an image for two platforms without provenance" "has no provenance" \
+  one image "$name" "$(platforms=linux/amd64,linux/arm64 build --sbom="$sbom" --provenance=false)"
+# One index of two builds: amd64's with an SBOM, arm64's without
+amd=$(platforms=linux/amd64 build --sbom="$sbom" --provenance="$provenance")
+arm=$(platforms=linux/arm64 build --sbom=false --provenance="$provenance")
+docker buildx imagetools create --tag "$name:half" "$name@$amd" "$name@$arm" >/dev/null 2>&1 || fail "no index of the two"
+half=$(docker buildx imagetools inspect "$name:half" --format '{{json .Manifest.Digest}}' | jq -r .)
+refused "an image for two platforms with an SBOM on one only" "has no SBOM" one image "$name" "$half"
 
 mkdir "$tmp/files" && echo a > "$tmp/files/a.sh" && echo b > "$tmp/files/b.yml"
 one files "$tmp/files" >/dev/null 2>&1 || fail "the files were not signed"

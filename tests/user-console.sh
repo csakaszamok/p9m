@@ -9,6 +9,7 @@
 # Env vars (optional): P9M_API (http://localhost:8081), HOST_DOMAIN (lvh.me), UI_HOST, USER_HOST
 
 set -euo pipefail
+. "$(dirname "$0")/sandbox-exec.sh"   # name_of, unnamed
 
 P9M_API="${P9M_API:-http://localhost:8081}"
 HOST_DOMAIN="${HOST_DOMAIN:-lvh.me}"
@@ -23,8 +24,7 @@ pass() { echo -e "${GREEN}PASS${RESET}: $*"; }
 fail() { echo -e "${RED}FAIL${RESET}: $*"; exit 1; }
 info() { echo -e "${YELLOW}----${RESET} $*"; }
 
-NAME="console$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-FULL="p9m-$NAME"
+NAME='' FULL=''   # from the create's answer
 work=$(mktemp -d)
 env_save=''
 
@@ -42,7 +42,7 @@ cleanup() {
   info "Cleanup"
   # Purgatorium first: it may be down or starting when the script failed, and the delete would be lost
   if [ -n "$env_save" ]; then cp "$env_save" .env; up || echo "the stack did not come back with .env put back"; fi
-  curl -s -m 600 -o /dev/null -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$FULL"
+  [ -z "$FULL" ] || curl -s -m 600 -o /dev/null -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$FULL"
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -94,7 +94,11 @@ grep -q '/p9m:init' "$work/body" || fail "the users' address is not the page tha
 expect 401 "the API on the users' address" "$ANN" "$USER_HOST" GET /sandboxes
 pass "the console is the Simple view; the users' address is as before, with no API"
 
-expect 201 "creating a sandbox" "$ANN" "$UI_HOST" POST /sandboxes -d "{\"name\":\"$NAME\",\"template\":\"starter\"}"
+code=$(as "$ANN" "$UI_HOST" POST /sandboxes -d '{"template":"starter"}' || true)
+case "$code" in 201|4*) ;; *) unnamed "create ($code)";; esac
+[ "$code" = 201 ] || fail "creating a sandbox: $code instead of 201: $(head -c 300 "$work/body")"
+FULL=$(name_of "$(cat "$work/body")") || { FULL=''; unnamed "create"; fail "creating a sandbox: no name in the answer"; }
+NAME=${FULL#p9m-}
 expect 200 "the list" "$ANN" "$UI_HOST" GET /sandboxes
 grep -q "\"$FULL\"" "$work/body" || fail "the new sandbox is not in its owner's list"
 becomes running

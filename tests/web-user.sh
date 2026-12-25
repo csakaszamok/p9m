@@ -13,6 +13,7 @@
 # Env vars (optional): P9M_API (http://localhost:8081)
 
 set -euo pipefail
+. "$(dirname "$0")/sandbox-exec.sh"   # name_of, unnamed
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; RESET='\033[0m'
 pass() { echo -e "${GREEN}PASS${RESET}: $*"; }
@@ -22,8 +23,8 @@ info() { echo -e "${YELLOW}----${RESET} $*"; }
 P9M_API="${P9M_API:-http://localhost:8081}"
 : "${P9M_TOKEN:?set P9M_TOKEN to the ADMIN_TOKEN of the stack}"
 : "${P9M_PASSWORD:?set P9M_PASSWORD to the ADMIN_PASSWORD of the stack}"
-NAME="web$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-FULL="p9m-$NAME"
+TAG="web$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"   # this run's tokens
+FULL=''   # from the create's answer
 work=$(mktemp -d)
 cp .env "$work/env"
 mkdir -p certs
@@ -69,7 +70,7 @@ cleanup() {
   oncerts "rm -rf /c/* && chown ${certs_were% *} /c && chmod ${certs_were#* } /c" || r=1
   docker compose up -d --wait >/dev/null 2>&1 || docker compose up -d --wait || r=1
   wait_api || r=1
-  curl -s -m 600 -o /dev/null -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$FULL" || true
+  [ -z "$FULL" ] || curl -s -m 600 -o /dev/null -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$FULL" || true
   rm -rf "$work"
   exit "$r"
 }
@@ -96,8 +97,8 @@ works() {
   browser DELETE "/sandboxes/$FULL/lock"
   api 200 GET /tokens
   for t in $TOKENS; do grep -q "\"$t\"" "$work/body" || fail "as $uid the token $t is not in the list"; done
-  api 201 POST /tokens -d "{\"name\":\"$NAME-$((++made))\"}"
-  TOKENS="$TOKENS $NAME-$made"
+  api 201 POST /tokens -d "{\"name\":\"$TAG-$((++made))\"}"
+  TOKENS="$TOKENS $TAG-$made"
   api 200 GET /audit/verify
   out=$(docker compose exec -T p9m sh -c 'touch /app/traefik-dynamic/.t && rm /app/traefik-dynamic/.t && touch /app/data/.t && rm /app/data/.t' 2>&1) || fail "as $uid the web cannot write: $out"
   [ -z "$(docker compose logs --no-color p9m 2>&1 | grep -E 'EACCES|EPERM|FATAL' || true)" ] || { docker compose logs --no-color p9m | grep -E 'EACCES|EPERM|FATAL'; fail "the web was refused a file as $uid"; }
@@ -107,7 +108,10 @@ TOKENS='' made=0 cookie=''
 echo ""
 echo "=== The web service without root ==="
 up
-api 201 POST /sandboxes -d "{\"name\":\"$NAME\",\"create_inner_stack\":false}"
+code=$(curl -s -m 600 -o "$work/body" -w '%{http_code}' -X POST -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' -d '{"create_inner_stack":false}' "$P9M_API/sandboxes" || true)
+case "$code" in 201|4*) ;; *) unnamed "create ($code)";; esac
+[ "$code" = 201 ] || fail "POST /sandboxes: $code instead of 201: $(head -c 300 "$work/body")"
+FULL=$(name_of "$(cat "$work/body")") || { FULL=''; unnamed "create"; fail "POST /sandboxes: no name in the answer"; }
 works
 server_key() { inexec "stat -c '%a' /opt/sandboxes/*/$FULL/certs/server/key.pem" | tr -d '[:space:]'; }
 [ "$(server_key)" = 600 ] || fail "a new sandbox's server key is $(server_key), not 600"

@@ -16,6 +16,7 @@
 #   WAKE_DEADLINE  - default 90  (seconds after the first request for the app to answer)
 
 set -euo pipefail
+. "$(dirname "$0")/sandbox-exec.sh"   # name_of, unnamed
 
 P9M_API="${P9M_API:-http://localhost:8081}"
 P9M_TOKEN="${P9M_TOKEN:-abc123}"
@@ -29,8 +30,6 @@ pass() { echo -e "${GREEN}PASS${RESET}: $*"; }
 fail() { echo -e "${RED}FAIL${RESET}: $*"; exit 1; }
 info() { echo -e "${YELLOW}----${RESET} $*"; }
 
-NAME="ss$(printf '%x' $((RANDOM * RANDOM)) | tail -c 6)"
-ECHO_HOST="$NAME-inner-http-echo-port5678.$HOST_DOMAIN"
 
 fetch() {
   local out
@@ -55,17 +54,16 @@ wait_app() {
 
 echo ""
 echo "=== Sleep settings integration test ==="
-info "Sandbox name : $NAME"
 echo ""
 
 # ── 1. Create with a long idle timeout ─────────────────────────────────────────
 info "[1/5] Creating sandbox (idle_timeout 10m)..."
 RESPONSE=$(curl -sf -X POST \
   -H "Content-Type: application/json" -H "Authorization: Bearer $P9M_TOKEN" \
-  -d "{\"name\":\"$NAME\",\"template\":\"starter\",\"idle_timeout\":\"10m\"}" \
-  "$P9M_API/sandboxes") || fail "POST /sandboxes failed"
-FULL_NAME=$(echo "$RESPONSE" | grep -o '"name":"[^"]*"' | head -1 | cut -d'"' -f4)
-[ -n "$FULL_NAME" ] || fail "Could not parse sandbox name from response"
+  -d "{\"template\":\"starter\",\"idle_timeout\":\"10m\"}" \
+  "$P9M_API/sandboxes") || { unnamed "create"; fail "POST /sandboxes failed"; }
+FULL_NAME=$(name_of "$RESPONSE") || { unnamed "create"; fail "Could not parse sandbox name from response"; }
+ECHO_HOST="${FULL_NAME#p9m-}-inner-http-echo-port5678.$HOST_DOMAIN"
 cleanup() {
   echo ""
   info "Cleanup: deleting $FULL_NAME"

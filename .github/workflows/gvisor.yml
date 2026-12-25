@@ -1,0 +1,218 @@
+name: gVisor
+# A script run alone is named in the title: Full e2e does not take it for a full round
+run-name: "${{ inputs.only && format('gVisor: {0}', inputs.only) || '' }}"
+
+# The gvisor runtime end to end on a Linux host: installs gVisor with scripts/install-gvisor.sh, starts the stack with
+# DEFAULT_RUNTIME=gvisor and runs a new sandbox and the end-to-end scripts against it. No KVM is used.
+on:
+  # Full e2e starts it on the newest release/* branch before a new minor version (and it can be run by hand); a pull
+  # request runs it whole only with the e2e label. The fast checks (CI) run on every push and pull request.
+  workflow_dispatch:
+    inputs:
+      only:
+        description: 'One script in tests/ to run alone, e.g. backup.sh (empty: all of them, in four jobs)'
+        type: string
+        default: ''
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+
+# A new push to a pull request cancels the run still going for its older commit. A run that adding some other label
+# started (its job is skipped) has a group of its own, so it cancels nothing. A script run alone has a group of its own
+# too: started again on the same branch, the older run is cancelled
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ (github.event.action == 'labeled' && github.event.label.name != 'e2e') && github.run_id || inputs.only || 'e2e' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || inputs.only != '' }}
+
+env:
+  P9M_TOKEN: abc123
+
+# Read-only GITHUB_TOKEN: these jobs only check out and test
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    if: github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'e2e') && (github.event.action != 'labeled' || github.event.label.name == 'e2e'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 105
+    strategy:
+      fail-fast: false
+      matrix:
+        # Four jobs, each on its own runner with its own stack, the scripts spread by how long each took there (15 to 25
+        # minutes a job; egress.sh is in two, a part in each); one job when inputs.only names a script.
+        # backup.sh stays last in its job (it turns backups on and changes .env)
+        shard: ${{ inputs.only && fromJSON('[1]') || fromJSON('[1, 2, 3, 4]') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # A script named by hand must be one this workflow runs (and a plain file name): else no job would run anything
+      - name: Check the only input
+        if: inputs.only != ''
+        env:
+          ONLY: ${{ inputs.only }}
+        run: |
+          if ! [[ "$ONLY" =~ ^[a-z0-9-]+\.sh$ ]] || ! grep -qF "bash tests/$ONLY" .github/workflows/gvisor.yml; then
+            echo "::error::no step runs tests/$ONLY in this workflow"; exit 1
+          fi
+      - uses: ./.github/actions/docker-mirror
+      # Docker Hub login (when the secret is there), scripts/install-gvisor.sh, and the stack from this checkout
+      - name: gVisor and the stack
+        uses: ./.github/actions/gvisor-stack
+        with:
+          p9m-token: ${{ env.P9M_TOKEN }}
+          dockerhub-username: ${{ secrets.DOCKERHUB_USERNAME }}
+          dockerhub-token: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # Without the version -gvisor sandboxes would silently stay on their old image, and new ones could not be made
+      - name: Purgatorium reads the host's gVisor version
+        if: inputs.only == '' && matrix.shard == 1
+        run: |
+          docker info --format '{{json .Runtimes}}'
+          # The raw output the parser (services/gvisorVersion.ts) reads
+          "$(docker info --format '{{json .Runtimes}}' | jq -er .gvisor.path)" --version
+          docker compose exec -T p9m-executor node_modules/.bin/tsx -e "import('./services/gvisorVersion').then(async m => { const v = await m.gvisorVersion(); console.log('gvisor', v && m.gvisorText(v)); process.exit(v && m.gvisorNewEnough(v) ? 0 : 1) })"
+
+      - name: check-host.sh's gVisor section passes, its programs the released ones
+        if: inputs.only == '' && matrix.shard == 1
+        run: |
+          out=$(bash check-host.sh localhost 2>&1 || true)
+          echo "$out"
+          # Only the gVisor section must be clean: the runner is no server (ports, DNS, disk) for the other sections
+          gvisor=$(echo "$out" | sed 's/\x1b\[[0-9;]*m//g' | awk '/^gVisor$/ { on = 1; next } on && /^[^ ]/ { on = 0 } on')
+          [ -n "$gvisor" ] || { echo "no gVisor section in check-host.sh's output"; exit 1; }
+          if echo "$gvisor" | grep -q '✘'; then echo "check-host.sh's gVisor section has failures"; exit 1; fi
+          echo "$gvisor" | grep -q 'the gVisor programs are the released ones' || { echo "gVisor's programs were not found to be the released ones"; exit 1; }
+
+      - name: A sandbox runs on gvisor, not privileged, its DNS forwarder at its address
+        if: inputs.only == '' && matrix.shard == 1
+        run: |
+          full=$(curl -sf -X POST -H "Content-Type: application/json" -H "Authorization: Bearer $P9M_TOKEN" \
+            -d '{"template":"starter"}' http://localhost:8081/sandboxes | jq -er .name)
+          # The server names a new sandbox; its addresses have the name without the prefix
+          name=${full#p9m-}
+          trap 'curl -sf -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "http://localhost:8081/sandboxes/$full" >/dev/null || true' EXIT
+          docker inspect -f 'runtime={{.HostConfig.Runtime}} privileged={{.HostConfig.Privileged}}' "$full"
+          [ "$(docker inspect -f '{{.HostConfig.Runtime}}' "$full")" = gvisor ]
+          [ "$(docker inspect -f '{{.HostConfig.Privileged}}' "$full")" = false ]
+          # The address the compose file gave the dns service, as the sandbox was told it (DNS_SERVER)
+          dns_ip=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$full" | sed -n 's/^DNS_SERVER=//p')
+          dns_at=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$full-dns")
+          echo "dns_ip=$dns_ip $full-dns: $(docker inspect -f '{{.State.Status}}' "$full-dns") at $dns_at"
+          [ -n "$dns_ip" ] && [ "$dns_at" = "$dns_ip" ]
+          [ "$(docker inspect -f '{{.State.Running}}' "$full-dns")" = true ]
+          for i in $(seq 1 60); do
+            curl -s -m 5 -H "Host: $name-inner-http-echo-port5678.lvh.me" http://localhost/ | grep -q hello && exit 0
+            sleep 3
+          done
+          echo "the app inside the sandbox never answered"; exit 1
+
+      - name: tests/new-sandbox.sh (made as the UI makes it; running in the list and its details, not restarting)
+        if: (inputs.only == '' && matrix.shard == 2) || inputs.only == 'new-sandbox.sh'
+        run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/new-sandbox.sh
+
+      - name: tests/browser.sh (the New sandbox dialog in a real browser)
+        if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'browser.sh'
+        run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/browser.sh
+
+      - name: tests/sablier-wake.sh
+        if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'sablier-wake.sh'
+        run: bash tests/sablier-wake.sh
+
+      - name: tests/lock.sh (a locked sandbox stays asleep whatever asks)
+        if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'lock.sh'
+        timeout-minutes: 20
+        run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/lock.sh
+
+      - name: tests/archive.sh
+        if: (inputs.only == '' && matrix.shard == 2) || inputs.only == 'archive.sh'
+        # The archive under opt/ is written by root (Purgatorium runs in a container)
+        run: sudo -E bash tests/archive.sh
+
+      - name: tests/image-migration.sh (a running sandbox moves to the runtime's image)
+        if: (inputs.only == '' && matrix.shard == 2) || inputs.only == 'image-migration.sh'
+        env:
+          # Older than the first -gvisor image (0.17.0): the script gives that image this tag
+          OLD_TAG: 0.16.0
+        run: bash tests/image-migration.sh
+
+      - name: tests/app-streaming.sh (Server-Sent Events and chunked streams reach the client as they are written)
+        if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'app-streaming.sh'
+        run: bash tests/app-streaming.sh
+
+      - name: tests/clone-sandbox.sh (a sandbox copied to a new one, its inner Docker's data included)
+        if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'clone-sandbox.sh'
+        run: bash tests/clone-sandbox.sh
+
+      - name: tests/export-app.sh (a sandbox's app restored on a plain Docker)
+        if: (inputs.only == '' && matrix.shard == 2) || inputs.only == 'export-app.sh'
+        run: bash tests/export-app.sh
+
+      - name: tests/deep-sleep.sh (idle, asleep, deep sleep, woken by one request)
+        if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'deep-sleep.sh'
+        run: bash tests/deep-sleep.sh
+
+      - name: tests/sleep-prune.sh (a sandbox cleans its inner Docker when it falls asleep, and keeps its data)
+        if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'sleep-prune.sh'
+        timeout-minutes: 30
+        run: bash tests/sleep-prune.sh
+
+      # Its sandboxes go out only through their gateways; it stops and starts Purgatorium
+      # In two of the jobs, a part of it in each; whole when it runs alone
+      - name: tests/egress.sh (a new sandbox goes out only through its egress gateway)
+        if: (inputs.only == '' && (matrix.shard == 2 || matrix.shard == 3)) || inputs.only == 'egress.sh'
+        # Alone (while a change is worked on): the empty template is enough; every one in the full round
+        env:
+          TEMPLATES: ${{ inputs.only == 'egress.sh' && 'empty' || '' }}
+          EGRESS_PART: ${{ inputs.only == '' && (matrix.shard == 2 && 'gateway' || 'templates') || '' }}
+        timeout-minutes: 60
+        run: bash tests/egress.sh
+
+      - name: tests/isolation.sh (one sandbox's apps cannot reach another's)
+        if: (inputs.only == '' && matrix.shard == 2) || inputs.only == 'isolation.sh'
+        run: bash tests/isolation.sh
+
+      - name: tests/break-in.sh (a break-in into the web service is not root on the host)
+        if: (inputs.only == '' && matrix.shard == 2) || inputs.only == 'break-in.sh'
+        timeout-minutes: 15
+        run: bash tests/break-in.sh
+
+      # It sets SANDBOX_POOL and turns backups on in .env, kills the executor many times, and puts .env back at the end
+      - name: tests/pool.sh (ready sandboxes given to whoever creates one and asks for nothing of its own; the times it takes)
+        if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'pool.sh'
+        # Fewer creates and kills in the full round
+        env:
+          ROUNDS: ${{ inputs.only == '' && '3' || '10' }}
+          KILLS: ${{ inputs.only == '' && '4' || '10' }}
+        timeout-minutes: 60
+        run: sudo -E bash tests/pool.sh
+
+      # It restarts Docker, and changes .env and puts it back. Before backup.sh, which stays last
+      - name: tests/executor-host.sh (a broken executor cannot reach the host through a sandbox's files)
+        if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'executor-host.sh'
+        run: bash tests/executor-host.sh
+
+      # Last: it turns backups on for the stack (a local S3 server), and puts .env back at the end
+      - name: tests/backup.sh (backed up, restored in place and as new, Purgatorium killed meanwhile, a lost server restored)
+        if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'backup.sh'
+        timeout-minutes: 45
+        run: bash tests/backup.sh
+
+      # In every job: what its scripts did (create, sleep, wake, deep sleep, backup...) needed no Docker call that the
+      # filter refuses, from Traefik, Sablier or Purgatorium. The calls they made are printed for the record
+      - name: The Docker filter refused nothing in this job
+        if: inputs.only == ''
+        run: |
+          log=$(docker compose logs --no-color --no-log-prefix docker-filter)
+          grep ' first ' <<<"$log" || true
+          if grep ' refused ' <<<"$log"; then
+            echo "::error::docker-filter refused calls: a rule is missing in services/dockerFilter/rules.ts (Traefik, Sablier) or p9mRules.ts (Purgatorium)"; exit 1
+          fi
+
+      - name: Logs
+        if: failure()
+        run: |
+          docker compose logs --no-color --tail=200
+          for c in $(docker ps -a --filter label=p9m.managed=true --format '{{.Names}}'); do
+            echo "=== $c"; docker logs --tail=100 "$c" 2>&1
+          done
+          docker ps -a
+          sudo journalctl -u containerd -u docker --no-pager | tail -300

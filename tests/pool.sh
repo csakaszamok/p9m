@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Integration test: ready sandboxes (SANDBOX_POOL). One that already runs, without an owner, is given to whoever creates
-# a sandbox without a name. In this order: nobody sees a ready one, the admin neither; it is given, and is its owner's
+# a sandbox with the default settings (nobody names one: the server does). In this order: nobody sees a ready one, the admin neither; it is given, and is its owner's
 # alone; no two share an identity, and no log had one's secrets; creates at once; a given one lives like any other (app,
 # sleep, deep sleep, backup, restore as new, delete); restarts; Purgatorium killed in a hand-out, right after one and in
 # a refill; SANDBOX_POOL=0. The times of creates with and without the pool are printed (docs/resources.md has them).
@@ -252,7 +252,7 @@ MACHINE=$(sbx "$FIRST" cat /etc/machine-id 2>/dev/null | tr -d '\r' || true)
 
 # ---- 3. Given
 
-info "3. A create without a name"
+info "3. A create with the default settings"
 f="$work/first"; create "${TOKEN[$ANN]}" '{}' "$f"; G=$(made "$f"); [ "$G" = "$FIRST" ] || fail "got $G, not the ready $FIRST"
 answers "$f" "$work/$ANN"; whole "$G" "$ANN"
 echo "  the answer $(cat "$f.time") s, SSH $(cat "$f.ssh") s, its Docker $(cat "$f.docker") s"
@@ -312,12 +312,13 @@ pass "Two from the pool and an ordinary one have nothing of these in common"
 
 # ---- 5. Several at once
 
-info "5. Three creates at once, one of them with a name, and one is ready"
+info "5. Three creates at once, one of them with an idle time of its own, and one is ready"
 listed >/dev/null
-create "${TOKEN[$ANN]}" '{}' "$work/at1" & create "${TOKEN[$BOB]}" '{}' "$work/at2" & create "${TOKEN[$ANN]}" "{\"name\":\"named$ID\"}" "$work/at3" &
+# The third is never a ready one: its idle time is not the pool's
+create "${TOKEN[$ANN]}" '{}' "$work/at1" & create "${TOKEN[$BOB]}" '{}' "$work/at2" & create "${TOKEN[$ANN]}" '{"idle_timeout":"7h"}' "$work/at3" &
 wait %1 %2 %3 2>/dev/null || wait
 A1=$(made "$work/at1") A2=$(made "$work/at2") A3=$(made "$work/at3")
-[ "$A1" != "$A2" ] && [ "$A3" = "p9m-named$ID" ] || fail "they got $A1, $A2 and $A3"
+[ "$A1" != "$A2" ] && [ "$A3" != "$A1" ] && [ "$A3" != "$A2" ] && [ ! -d "$POOL/$A3" ] || fail "they got $A1, $A2 and $A3"
 [ "$(ls -d "$POOL/$A1" "$POOL/$A2" 2>/dev/null | wc -l)" = 1 ] || fail "not exactly one of $A1 and $A2 is from the pool"
 answers "$work/at1" "$work/$ANN"; answers "$work/at2" "$work/$BOB"
 whole "$A1" "$ANN"; whole "$A2" "$BOB"; whole "$A3" "$ANN"
@@ -332,6 +333,13 @@ answers "$work/at4" "$work/$ANN"; answers "$work/at5" "$work/$BOB"; whole "$B1" 
 pass "Each got a sandbox of its own: $A1, $A2, $A3, then $B1 and $B2 from the pool"
 settings "${COMMON[@]}" SANDBOX_POOL=1
 for n in "$A1" "$A2" "$A3" "$B1" "$B2" "$SECOND" "$PLAIN"; do delete "$n"; done
+info "...and a create with a name is refused, and takes none"
+R=$(listed)
+code=$(with "${TOKEN[$ANN]}" POST /sandboxes "{\"name\":\"named$ID\"}")
+[ "$code" = 400 ] && grep -q 'name is not taken' "$work/body" || fail "a create with a name: $code $(said)"
+[ "$(with "${TOKEN[$ANN]}" GET "/sandboxes/p9m-named$ID")" = 404 ] && [ "$(listed)" = "$R" ] && [ -z "$(dir "p9m-named$ID")" ] \
+  || fail "the refused create made something, or took $R"
+pass "A create with a name: 400, nothing made, $R still ready"
 
 # ---- 6. A given one lives like any other
 
@@ -388,12 +396,13 @@ B4=$(backups '.last.at // ""'); [ "$(signed_in "$ANN" POST "/sandboxes/$G/backup
 wait_for 600 "the backup does not end" ended .last.at "$B4"
 [ "$(backups .last.result)" = ok ] || fail "the backup: $(said)"
 SNAP=$(backups '[.backups[] | select(.safety_until == null)][0].id')
-B4=$(backups '.last_restore.at // ""'); [ "$(signed_in "$ANN" POST "/sandboxes/$G/backups/$SNAP/restore" "{\"as\":\"back$ID\"}")" = 202 ] || fail "restore: $(said)"
+B4=$(backups '.last_restore.at // ""'); [ "$(signed_in "$ANN" POST "/sandboxes/$G/backups/$SNAP/restore" "{\"as_new\":true}")" = 202 ] || fail "restore: $(said)"
 wait_for 900 "the restore does not end" ended .last_restore.at "$B4"
 [ "$(backups .last_restore.result)" = ok ] || fail "the restore: $(said)"
-NEW="p9m-back$ID"; [[ "$(admin POST "/sandboxes/$NEW/start")" == 2* ]] || fail "starting $NEW: $(said)"
+NEW=$(backups '.last_restore.as // ""'); [[ "$NEW" == p9m-?* ]] && [ "$NEW" != "$G" ] || fail "the restore as a new one does not say its name: $(said)"
+[[ "$(admin POST "/sandboxes/$NEW/start")" == 2* ]] || fail "starting $NEW: $(said)"
 case "$(dir "$NEW")" in */Pool/*) fail "a restore took a ready sandbox" ;; esac
-wait_for 240 "the restored one's app does not answer" says "pool-$ID" "back$ID$APP_HOST"
+wait_for 240 "the restored one's app does not answer" says "pool-$ID" "$(raw "$NEW")$APP_HOST"
 whole "$NEW" "$ANN"; whole "$G" "$ANN"
 pass "Backed up, and restored as a new one of the same owner"
 delete "$NEW"
@@ -465,8 +474,8 @@ each_is_one_owners() {
 }
 info "8. p9m-executor killed during $KILLS creates"
 GAVE=0 UNANSWERED=0 CLAIMED=0
-# Up to the answer, which in a VM waits until it sees the keys
-LATEST=140; case "$RUNTIME" in kata|qemu) LATEST=1100 ;; esac
+# Up to the answer, which on a kernel of its own (OWN_KERNEL, services/executor/pool/give.ts) waits until it sees the keys
+LATEST=140; case "$RUNTIME" in kata|qemu|gvisor) LATEST=1100 ;; esac
 for i in $(seq 1 "$KILLS"); do
   listed 5 >/dev/null; u=$ANN; [ $((i % 2)) = 1 ] || u=$BOB
   W=$(ready); f="$work/kill$i"; aim
@@ -506,13 +515,13 @@ admin GET /sandboxes >/dev/null; for n in $(jq -r --arg a "$ANN" --arg b "$BOB" 
 
 # ---- The times
 
-info "Times of $ROUNDS creates each: a ready one; one with a name; and one that finds none, a moment after a hand-out"
+info "Times of $ROUNDS creates each: a ready one; one that is none, for its own idle time; and one that finds none, a moment after a hand-out"
 for i in $(seq 1 "$ROUNDS"); do
   R=$(listed); f="$work/pool$i" e="$work/empty$i" m="$work/named$i"
   create "${TOKEN[$ANN]}" '{}' "$f"; [ "$(made "$f")" = "$R" ] || fail "got $(made "$f"), not $R"; answers "$f" "$work/$ANN"; sample pool "$f"
   # It takes none of the pool's: what the pool itself costs a create
-  R=$(listed 5); create "${TOKEN[$ANN]}" "{\"name\":\"times$i$ID\"}" "$m"; answers "$m" "$work/$ANN"; sample named "$m"
-  [ "$(listed)" = "$R" ] || fail "a create with a name took $R"
+  R=$(listed 5); create "${TOKEN[$ANN]}" '{"idle_timeout":"7h"}' "$m"; answers "$m" "$work/$ANN"; sample named "$m"
+  [ "$(listed)" = "$R" ] && [ ! -d "$POOL/$(made "$m")" ] || fail "a create with its own idle time took $R"
   # Used up first: the one measured finds none, and the refill still waits
   create "${TOKEN[$BOB]}" '{}' "$f.2"; create "${TOKEN[$ANN]}" '{}' "$e"; answers "$e" "$work/$ANN"; sample empty "$e"
   [ ! -d "$POOL/$(made "$e")" ] || fail "$(made "$e") is from the pool, which was empty"
@@ -541,6 +550,6 @@ echo
 echo "Seconds from the request, median ($RUNTIME)"
 {
   echo '| | the answer | SSH login | its Docker answers |'; echo '|---|---|---|---|'
-  for g in plain:"SANDBOX_POOL=0" pool:"a ready one" named:"with a name" empty:"none is ready"; do echo "| ${g#*:} | $(median "$work/${g%%:*}.time") | $(median "$work/${g%%:*}.ssh") | $(median "$work/${g%%:*}.docker") |"; done
+  for g in plain:"SANDBOX_POOL=0" pool:"a ready one" named:"not from it (own idle time)" empty:"none is ready"; do echo "| ${g#*:} | $(median "$work/${g%%:*}.time") | $(median "$work/${g%%:*}.ssh") | $(median "$work/${g%%:*}.docker") |"; done
 } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 echo; pass "The pool"

@@ -8,6 +8,7 @@
 # Usage: bash tests/self-service.sh   (from the repo root)
 
 set -euo pipefail
+. "$(dirname "$0")/sandbox-exec.sh"   # name_of, unnamed
 
 API="${P9M_API:-http://localhost:8081}"
 ADMIN_TOKEN="${P9M_TOKEN:-abc123}"
@@ -63,9 +64,10 @@ BOB=$(sign_in bob@example.com)
 pass "alice and bob have sessions"
 
 info "[3/6] Each creates a sandbox; neither sees the other's..."
-A="ssa$(printf '%x' $RANDOM)"; B="ssb$(printf '%x' $RANDOM)"
-as_user "$ALICE" -X POST -H 'Content-Type: application/json' -d "{\"name\":\"$A\",\"create_inner_stack\":false}" "$API/sandboxes" >/dev/null; CREATED+=("p9m-$A")
-as_user "$BOB"   -X POST -H 'Content-Type: application/json' -d "{\"name\":\"$B\",\"create_inner_stack\":false}" "$API/sandboxes" >/dev/null; CREATED+=("p9m-$B")
+# made WHOSE ANSWER: notes the sandbox for the cleanup; FULL is its name
+made() { FULL=$(name_of "$2") || { unnamed "$1's create"; fail "$1's create: $2"; }; CREATED+=("$FULL"); }
+made alice "$(as_user "$ALICE" -X POST -H 'Content-Type: application/json' -d '{"create_inner_stack":false}' "$API/sandboxes" || true)"; A=${FULL#p9m-}
+made bob "$(as_user "$BOB" -X POST -H 'Content-Type: application/json' -d '{"create_inner_stack":false}' "$API/sandboxes" || true)"; B=${FULL#p9m-}
 as_user "$ALICE" "$API/sandboxes" | grep -q "p9m-$A" || fail "alice does not see her sandbox"
 as_user "$ALICE" "$API/sandboxes" | grep -q "p9m-$B" && fail "alice sees bob's sandbox"
 [ "$(as_user "$ALICE" -o /dev/null -w '%{http_code}' "$API/sandboxes/p9m-$B")" = 404 ] || fail "alice can open bob's sandbox"
@@ -74,8 +76,7 @@ pass "ownership enforced"
 info "[4/6] Alice mints a personal token; her agent creates a sandbox with it..."
 TOKEN=$(as_user "$ALICE" -X POST -H 'Content-Type: application/json' -d '{"name":"e2e agent","expires_in":"30d"}' "$API/tokens" | grep -o '"token":"[^"]*"' | cut -d'"' -f4)
 [ -n "$TOKEN" ] || fail "no token returned"
-C="ssc$(printf '%x' $RANDOM)"
-curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d "{\"name\":\"$C\",\"create_inner_stack\":false}" "$API/sandboxes" >/dev/null; CREATED+=("p9m-$C")
+made "alice's agent" "$(curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"create_inner_stack":false}' "$API/sandboxes" || true)"; C=${FULL#p9m-}
 as_user "$ALICE" "$API/sandboxes" | grep -q "p9m-$C" || fail "token-created sandbox is not alice's"
 pass "agent acts as alice"
 
@@ -90,7 +91,7 @@ ADMIN_JAR="$TMP/admin.jar"
 curl -s -c "$ADMIN_JAR" -o /dev/null -H "Origin: $API" --data-urlencode username=admin --data-urlencode "password=${ADMIN_PASSWORD:-pw}" "$API/login"
 LIST=$(curl -s -b "$ADMIN_JAR" "$API/sandboxes")
 echo "$LIST" | grep -q "p9m-$A" && echo "$LIST" | grep -q "p9m-$B" || fail "admin does not see all sandboxes"
-[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{"name":"anon"}' "$API/sandboxes")" = 401 ] || fail "anonymous create allowed"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "$API/sandboxes")" = 401 ] || fail "anonymous create allowed"
 pass "admin sees all; anonymous create → 401"
 
 echo ""

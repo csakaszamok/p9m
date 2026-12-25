@@ -16,6 +16,7 @@
 # Env vars (optional): P9M_API (http://localhost:8081), HOST_DOMAIN (lvh.me), TRAEFIK_URL (http://localhost)
 
 set -euo pipefail
+. "$(dirname "$0")/sandbox-exec.sh"   # name_of, unnamed
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; RESET='\033[0m'
 pass() { echo -e "${GREEN}PASS${RESET}: $*"; }
@@ -34,8 +35,8 @@ TRAEFIK_URL="${TRAEFIK_URL:-http://localhost}"
 : "${P9M_PASSWORD:?set P9M_PASSWORD to the ADMIN_PASSWORD of the stack}"
 ALPINE=ghcr.io/csakaszamok/alpine:3.22
 
-id=$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')
-GOOD="irg$id"; BAD="irb$id"; LATER="irl$id"
+# The sandboxes' names without the prefix, set once the server has named them
+GOOD= BAD= LATER=
 work=$(mktemp -d)
 began=$(date +%s)
 failed=()
@@ -43,7 +44,7 @@ cleanup() {
   local r=$?
   set +e
   docker unpause "$inner" >/dev/null 2>&1
-  for n in "$GOOD" "$BAD" "$LATER"; do curl -s -m 600 -o /dev/null -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/p9m-$n" & done
+  for n in $(cat "$work"/*.name 2>/dev/null); do curl -s -m 600 -o /dev/null -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$n" & done
   wait
   rm -rf "${work:?}"
   exit "$r"
@@ -73,14 +74,21 @@ api() { curl -s -m 600 -o "$work/body" -w '%{http_code}' -X "$1" -H "Authorizati
 containers() { api GET "/sandboxes/p9m-$1/containers" -m "${2:-20}"; }
 app() { curl -s -m 5 -H "Host: $GOOD-$1.$HOST_DOMAIN" "$TRAEFIK_URL/" 2>/dev/null | head -c 5 || true; }
 wait_app() { local t; t=$(date +%s); until [ "$(app "$1")" = hello ]; do [ $(( $(date +%s) - t )) -lt "$2" ] || return 1; sleep 1; done; }
+# make <whose> <template>: the name the server gives it goes to $work/<whose>.name
 make() {
   local code
   code=$(curl -s -m 600 -o "$work/$1.made" -w '%{http_code}' -X POST -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' \
-    -d "{\"name\":\"$1\",\"template\":\"$2\",\"idle_timeout\":\"2h\"}" "$P9M_API/sandboxes" || true)
+    -d "{\"template\":\"$2\",\"idle_timeout\":\"2h\"}" "$P9M_API/sandboxes" || true)
   # Its answer holds keys: only a refusal's is kept
-  if [ "$code" = 201 ]; then echo 201 > "$work/$1.made"; else echo " ($code)" >> "$work/$1.made"; fi
+  if [ "$code" = 201 ] && name_of "$(cat "$work/$1.made")" > "$work/$1.name"; then echo 201 > "$work/$1.made"
+  else
+    [ "$code" != 201 ] || : > "$work/$1.made"   # it holds keys: never printed
+    echo " ($code)" >> "$work/$1.made"
+    case "$code" in 4*) ;; *) unnamed "the $1 sandbox ($code)";; esac
+  fi
 }
 made() { [ "$(cat "$work/$1.made")" = 201 ] || fail "POST /sandboxes ($1): $(head -c 400 "$work/$1.made")"; }
+raw_of() { sed 's/^p9m-//' "$work/$1.name"; }
 state() { docker inspect -f '{{.State.Status}}' "p9m-$1" 2>/dev/null || true; }
 inside() { docker exec "p9m-$1" "${@:2}"; }
 # first_line: ms until the first line of a container's log is there
@@ -131,8 +139,9 @@ echo "=== The reader of the sandboxes' Docker ==="
 
 figure "memory at rest" "$(docker stats --no-stream --format '{{.MemUsage}}' "$inner")"
 
-make "$GOOD" starter & make "$BAD" empty & wait
-made "$GOOD"; made "$BAD"
+make good starter & make bad empty & wait
+made good; made bad
+GOOD=$(raw_of good) BAD=$(raw_of bad)
 wait_app inner-http-echo-port5678 180 || fail "the app of $GOOD never answered"
 inside "$GOOD" docker run -d --name deb debian:13-slim sh -c 'while :; do echo tick; sleep 1; done' >/dev/null || fail "no Debian container in $GOOD"
 inside "$GOOD" docker run -d --name alp "$ALPINE" sleep 86400 >/dev/null || fail "no Alpine container in $GOOD"
@@ -223,7 +232,7 @@ endless() {
 paused() {
   docker pause "$inner" >/dev/null
   code=$(containers "$GOOD" 5); [ "$code" != 200 ] || fail "the containers of $GOOD are listed with the reader paused: this shows nothing"
-  make "$LATER" empty; made "$LATER"
+  make later empty; made later; LATER=$(raw_of later)
   [ "$(docker inspect -f '{{.State.Paused}}' "$inner")" = true ] || fail "the reader is not paused any more"
   pass "a sandbox is made while the reader stands still"
   code=$(api POST "/sandboxes/p9m-$LATER/stop"); [ "$code" = 200 ] || fail "putting $LATER to sleep with the reader paused: $code $(head -c 300 "$work/body")"

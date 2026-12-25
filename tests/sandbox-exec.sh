@@ -21,3 +21,14 @@ sbx() {
   if [ -n "$via" ]; then docker exec "${i[@]}" "$1" "$via" "${i[@]}" -- "${@:2}"
   else docker exec "${i[@]}" "$@"; fi
 }
+
+# A new sandbox is named by Purgatorium: a create sends no name, and a script takes it from the answer and derives the
+# rest from it. What a script removes is only what it gathered this way, never what a pattern matches.
+# name_of ANSWER: the full name (p9m-...) in a create's answer; nothing, and status 1, when it has none
+name_of() {
+  local n
+  n=$(grep -o '"name":"p9m-[a-z0-9-]*"' <<<"$1" | head -1 | cut -d'"' -f4 || true)
+  [ -n "$n" ] && echo "$n"
+}
+# unnamed WHAT: a create whose answer did not come, or has no name
+unnamed() { echo "WARNING: $1: no name in the create's answer, so a sandbox may be left on this server" >&2; }

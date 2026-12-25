@@ -1,7 +1,7 @@
 name: Trivy
 
 # The repository (package-lock.json, Dockerfile, compose and runtime files) on every push and PR;
-# the published image weekly, since a new CVE can appear in an image that did not change.
+# the published images weekly, since a new CVE can appear in an image that did not change.
 # Findings go to the Security tab (code scanning).
 on:
   push:
@@ -62,3 +62,34 @@ jobs:
         with:
           sarif_file: trivy-image.sarif
           category: trivy-image
+
+  # p9m-gvisor, which runs as root in Docker Desktop's VM: the version this branch names, on both its architectures
+  gvisor-image:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: version
+        run: echo "version=$(cat images/gvisor/VERSION)" >> "$GITHUB_OUTPUT"
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: linux/${{ matrix.arch }}
+        with:
+          image-ref: ghcr.io/${{ github.repository_owner }}/p9m-gvisor:${{ steps.version.outputs.version }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          limit-severities-for-sarif: true
+          format: sarif
+          output: trivy-gvisor.sarif
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        if: always()
+        with:
+          sarif_file: trivy-gvisor.sarif
+          category: trivy-gvisor-${{ matrix.arch }}

@@ -38,6 +38,9 @@ runs:
         echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
         sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
         ls -l /dev/kvm
+        # The runner image leaves /opt open to all (777), where Kata is installed: check-host.sh, which kata.yml runs,
+        # fails on that, as it would on a server
+        sudo chmod 755 /opt
         # --yes: the runner's containers (none that matter) may be stopped while Docker restarts
         # Docker has failed to start after the install on a runner now and then: once more, after its logs (the
         # script is safe to run again). A second failure fails the step

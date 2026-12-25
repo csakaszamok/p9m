@@ -28,7 +28,7 @@ runs:
       run: |
         # The install files of this release: the compose file, the scripts, and env.example (no leading dot in an asset name)
         mkdir dist
-        cp docker-compose.yml check-host.sh scripts/install-kata.sh dist/
+        cp docker-compose.yml docker-compose.desktop.yml check-host.sh scripts/install-kata.sh scripts/install-gvisor.sh dist/
         cp .env.example dist/env.example
         cp scripts/windows-vm/cloud-init.yaml dist/windows-vm-cloud-init.yaml
         sed "s/^P9M_RELEASE=.*/P9M_RELEASE=$TAG/" setup.sh > dist/setup.sh

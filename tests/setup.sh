@@ -9,6 +9,20 @@ fail() { echo -e "${RED}FAIL${RESET}: $*"; exit 1; }
 repo=$PWD
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 
+# A stand-in docker for every case, so none depends on the host: FAKE_OS is what `docker info` says it runs on
+# (default a Linux server; "-": Docker does not answer)
+mkdir "$tmp/docker" && cat > "$tmp/docker/docker" <<'DOCKER'
+#!/usr/bin/env bash
+case "$*" in
+  "compose version") ;;
+  "info --format {{.OperatingSystem}}") [ "${FAKE_OS:-}" != - ] || { echo "permission denied while trying to connect to the Docker daemon socket" >&2; exit 1; }; echo "${FAKE_OS:-Ubuntu 24.04}" ;;
+  "info --format {{.DockerRootDir}}") [ "${FAKE_OS:-}" != - ] || exit 1; echo /var/lib/docker ;;
+  *) exit 1 ;;
+esac
+DOCKER
+chmod +x "$tmp/docker/docker"
+export PATH="$tmp/docker:$PATH"
+
 # From a checkout: the script's own .env.example, into the current directory
 repo_env=$(md5sum "$repo/.env" 2>/dev/null || true)
 mkdir "$tmp/a" && cd "$tmp/a"
@@ -119,3 +133,116 @@ if [ "$(uname -s)" = Linux ]; then
   chmod 644 .env && bash "$repo/setup.sh" >/dev/null
   [ "$(stat -c %a .env)" = 600 ] && pass "an existing .env is made private too" || fail ".env mode $(stat -c %a .env)"
 fi
+
+# Docker Desktop, a new .env: gVisor from the start, through the second compose file
+export FAKE_OS='Docker Desktop'
+desktop_lines() { grep -E '^COMPOSE_(FILE|PATH_SEPARATOR)=' .env || true; }
+with_gvisor=$'COMPOSE_PATH_SEPARATOR=:\nCOMPOSE_FILE=docker-compose.yml:docker-compose.desktop.yml'
+# none <what>: nothing of it in .env, no file, nothing said
+none() { [ -z "$(desktop_lines)" ] && [ ! -e docker-compose.desktop.yml ] && ! grep -q p9m-gvisor <<<"$out" && pass "$1" || fail "$1: $(desktop_lines) $(ls) $out"; }
+
+mkdir "$tmp/m" && cd "$tmp/m"
+out=$(bash "$repo/setup.sh")
+[ "$(desktop_lines)" = "$with_gvisor" ] && pass "Docker Desktop: COMPOSE_FILE with the second file" || fail "$(desktop_lines)"
+cmp -s docker-compose.desktop.yml "$repo/docker-compose.desktop.yml" && pass "Docker Desktop: the file is there" || fail "no docker-compose.desktop.yml"
+for said in p9m-gvisor "root in Docker Desktop's VM" "folders shared into it" --no-gvisor; do
+  grep -qF -- "$said" <<<"$out" || fail "Docker Desktop: the output does not say '$said': $out"
+done
+pass "Docker Desktop: what p9m-gvisor may do, and how to leave it out"
+before=$(md5sum .env)
+out=$(bash "$repo/setup.sh")
+[ "$(md5sum .env)" = "$before" ] && ! grep -q p9m-gvisor <<<"$out" && pass "Docker Desktop: the second run changes nothing and says nothing of it" || fail "second run: $out"
+
+for args in "--no-gvisor dev.example.com" "dev.example.com --no-gvisor"; do
+  mkdir "$tmp/n-${args%% *}" && cd "$tmp/n-${args%% *}"
+  out=$(bash "$repo/setup.sh" $args)
+  grep -qx HOST_DOMAIN=dev.example.com .env || fail "$args: $(grep HOST_DOMAIN .env)"
+  none "$args: no gVisor"
+done
+mkdir "$tmp/o" && cd "$tmp/o"
+out=$(FAKE_OS='Ubuntu 24.04' bash "$repo/setup.sh")
+none "a Linux server: none of it"
+
+# An .env that was there before, with a COMPOSE_FILE of the user's own or none: left as it is
+for own in "" COMPOSE_FILE=docker-compose.yml:mine.yml; do
+  mkdir "$tmp/p$own" && cd "$tmp/p$own" && cp "$repo/.env.example" .env && echo "$own" >> .env
+  out=$(bash "$repo/setup.sh")
+  [ "$(desktop_lines)" = "$own" ] && [ ! -e docker-compose.desktop.yml ] && ! grep -q p9m-gvisor <<<"$out" \
+    && pass "an .env that was there before${own:+, with its own COMPOSE_FILE}: none of it" || fail "$(desktop_lines) $out"
+done
+
+# docker compose reads an override file by itself only without COMPOSE_FILE: the one it reads here stays in use, the
+# first there is of these (compose-go, DefaultOverrideFileNames), and only that
+names=(compose.override.yml compose.override.yaml docker-compose.override.yml docker-compose.override.yaml)
+for i in 0 1 2 3; do
+  mkdir "$tmp/q$i" && cd "$tmp/q$i"
+  for f in "${names[@]:i}"; do echo 'services: {}' > "$f"; done
+  bash "$repo/setup.sh" >/dev/null
+  grep -qx "COMPOSE_FILE=docker-compose.yml:docker-compose.desktop.yml:${names[i]}" .env \
+    && pass "${names[i]} stays in use, those after it not" || fail "$(desktop_lines)"
+done
+
+# One made later is not read by itself any more: said, on the screen and in .env
+mkdir "$tmp/q" && cd "$tmp/q"
+out=$(bash "$repo/setup.sh")
+grep -qF 'add its name to COMPOSE_FILE' <<<"$out" && grep -q '^#.*add its name to COMPOSE_FILE' .env \
+  && pass "an override file made later: said how it takes effect" || fail "$out"
+
+# A run stopped after .env is there has said what p9m-gvisor may do: the next run says nothing of it
+mkdir "$tmp/q-stopped" && cd "$tmp/q-stopped" && touch data
+if out=$(bash "$repo/setup.sh" 2>&1); then fail "the stand-in failure did not stop setup.sh"; fi
+[ -f .env ] && grep -qF "root in Docker Desktop's VM" <<<"$out" && pass "stopped after .env: it was said" || fail "$out"
+
+# Piped from a release: the file of that release
+cp "$repo/docker-compose.desktop.yml" "$tmp/rel/v9.9.9/" && echo '# of v9.9.9' >> "$tmp/rel/v9.9.9/docker-compose.desktop.yml"
+piped() { sed "s/^P9M_RELEASE=.*/P9M_RELEASE=$1/" "$repo/setup.sh" | P9M_RELEASE_BASE="$rel" bash; }
+mkdir "$tmp/r" && cd "$tmp/r"
+piped v9.9.9 >/dev/null
+[ "$(desktop_lines)" = "$with_gvisor" ] && grep -q '^# of v9.9.9' docker-compose.desktop.yml && pass "piped: the release's docker-compose.desktop.yml" || fail "$(ls)"
+
+# Downloaded with the files beside it (checked by the user): those are used, in their own folder and from another
+mkdir "$tmp/s" && cd "$tmp/s"
+sed 's/^P9M_RELEASE=.*/P9M_RELEASE=v0.0.0/' "$repo/setup.sh" > setup.sh
+cp "$repo/.env.example" env.example
+{ cat "$repo/docker-compose.desktop.yml"; echo '# checked'; } > docker-compose.desktop.yml
+P9M_RELEASE_BASE="$rel" bash setup.sh >/dev/null
+[ "$(desktop_lines)" = "$with_gvisor" ] && grep -qx '# checked' docker-compose.desktop.yml && pass "downloaded: the file beside it" || fail "$(desktop_lines)"
+mkdir "$tmp/t" && cd "$tmp/t"
+P9M_RELEASE_BASE="$rel" bash "$tmp/s/setup.sh" >/dev/null
+grep -qx '# checked' docker-compose.desktop.yml && pass "downloaded, run from another folder: that file" || fail "$(ls)"
+
+# Checked files beside it, but not the second compose file: it is downloaded, and said not to be checked
+mkdir "$tmp/s2" && cd "$tmp/s2"
+sed 's/^P9M_RELEASE=.*/P9M_RELEASE=v9.9.9/' "$repo/setup.sh" > setup.sh
+cp "$repo/.env.example" env.example
+out=$(P9M_RELEASE_BASE="$rel" bash setup.sh)
+grep -q '^# of v9.9.9' docker-compose.desktop.yml && grep -qF 'docker-compose.desktop.yml was not beside setup.sh: downloaded, not checked' <<<"$out" \
+  && pass "downloaded beside checked files: said not to be checked" || fail "$out"
+mkdir "$tmp/s3" && cd "$tmp/s3"
+out=$(piped v9.9.9)
+! grep -q 'not checked' <<<"$out" && pass "piped: nothing was checked, so nothing said of it" || fail "$out"
+
+# The file cannot be downloaded: a clear failure, and no .env that the next run would take for done
+mkdir "$tmp/rel/v8.8.8" && cp "$repo/.env.example" "$tmp/rel/v8.8.8/env.example"
+mkdir "$tmp/u" && cd "$tmp/u"
+if out=$(piped v8.8.8 2>&1); then fail "a missing docker-compose.desktop.yml must fail"; fi
+grep -qF 'could not download docker-compose.desktop.yml of v8.8.8' <<<"$out" && pass "missing file: says so" || fail "$out"
+[ ! -e .env ] && [ ! -e docker-compose.desktop.yml ] && pass "missing file: no .env, so COMPOSE_FILE is not set" || fail "$(ls -a) $(desktop_lines)"
+piped v9.9.9 >/dev/null
+[ "$(desktop_lines)" = "$with_gvisor" ] && pass "and the next run sets it up" || fail "$(desktop_lines)"
+
+# Docker does not answer: it may be a Docker Desktop that is just starting, so nothing is written on a guess
+export FAKE_OS=-
+mkdir "$tmp/x" && cd "$tmp/x"
+if out=$(bash "$repo/setup.sh" 2>&1); then fail "no answer from Docker must fail for a new .env"; fi
+grep -qF 'permission denied while trying to connect' <<<"$out" && grep -qF 'docker group' <<<"$out" \
+  && pass "Docker does not answer: its own error, and the socket's access named" || fail "$out"
+grep -qF 'Docker does not answer' <<<"$out" && grep -qF -- --no-gvisor <<<"$out" && [ ! -e .env ] && pass "Docker does not answer: says so, no .env" || fail "$out"
+out=$(bash "$repo/setup.sh" --no-gvisor)
+none "Docker does not answer, --no-gvisor: goes on"
+bash "$repo/setup.sh" >/dev/null && pass "an .env that is there: Docker is not asked" || fail "second run without Docker's answer"
+export FAKE_OS='Ubuntu 24.04'
+
+mkdir "$tmp/y" && cd "$tmp/y"
+if bash "$repo/setup.sh" --no-gvisr >/dev/null 2>&1; then fail "an unknown option was taken for the domain"; fi
+[ ! -e .env ] && pass "an unknown option is refused" || fail ".env written"

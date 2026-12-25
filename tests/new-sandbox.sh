@@ -2,11 +2,12 @@
 # A new sandbox, made as the UI makes it, must come up: running in the list and in its details (not deep_sleep), its
 # container not restarting, its files mounted as subpaths of one volume and by no path of the host, its app answering, and
 # its containers listed, their logs shown and a terminal opened in one (through p9m-inner: on every runtime once, the rest
-# is inner-reader.sh's).
+# is inner-reader.sh's). A fork bomb in it stops at a limit; on gvisor also one in an inner container, and a package
+# installed in the sandbox is there after a sleep.
 # Against a running stack (sysbox.yml starts one; locally: docker compose up -d), as root or with docker access.
 # Usage: P9M_TOKEN=… P9M_PASSWORD=… (ADMIN_LOGIN=on) [P9M_API=http://localhost:8081] [APP_BASE=http://localhost] bash tests/new-sandbox.sh
 set -euo pipefail
-# sbx: a command in a sandbox, also in one that is a VM (qemu)
+# sbx, name_of, unnamed. sbx: a command in a sandbox, also in one that is a VM (qemu)
 . "$(dirname "$0")/sandbox-exec.sh"
 RED='\033[0;31m'; GREEN='\033[0;32m'; RESET='\033[0m'
 pass() { echo -e "${GREEN}PASS${RESET}: $*"; }
@@ -16,15 +17,17 @@ fail() { echo -e "${RED}FAIL${RESET}: $*"; exit 1; }
 API=${P9M_API:-http://localhost:8081} APP=${APP_BASE:-http://localhost} DOMAIN=${HOST_DOMAIN:-lvh.me}
 api() { curl -sf -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' "$@"; }
 
-raw="ns$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+# The sandboxes this run made, by the names the server gave them
+mine=''
+cleanup() { local s; for s in $mine; do api -X DELETE "$API/sandboxes/$s" >/dev/null 2>&1 || true; done; }
+trap cleanup EXIT
 resp=$(curl -s -m 600 -w '\n%{http_code}' -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' \
-  -d "{\"name\":\"$raw\",\"template\":\"starter\",\"create_inner_stack\":true}" "$API/sandboxes")
+  -d '{"template":"starter","create_inner_stack":true}' "$API/sandboxes") || true
 code=${resp##*$'\n'} body=${resp%$'\n'*}
-full=p9m-$raw
-trap 'api -X DELETE "$API/sandboxes/$full" >/dev/null 2>&1 || true' EXIT
+case "$code" in 201|4*) ;; *) unnamed "create ($code)";; esac
 [ "$code" = 201 ] || fail "create answered $code: $body"
-full=$(jq -r .name <<<"$body")
-[ -n "$full" ] && [ "$full" != null ] || fail "create gave no name"
+full=$(name_of "$body") || { unnamed "create"; fail "create gave no name"; }
+mine=$full raw=${full#p9m-}
 pass "created $full"
 
 # While it starts it goes before the others (cpu_shares 4096); then it weighs as much as one that was never given any
@@ -84,36 +87,85 @@ out=$(docker compose exec -T p9m node -e "$(cat "$(dirname "$0")/terminal-client
 grep -q '^READY$' <<<"$out" && pass "a terminal opens in its container (a key's echo: $(sed -n 's/^ECHO //p' <<<"$out") ms)" || fail "a terminal in its container: $out"
 
 # A fork bomb stays in its sandbox: the process limit holds, the sandbox and its app live on
+# gVisor's kernel dies at the container's limit, so there that one is higher, and the image sets lower ones inside:
+# 3000 for the sandbox's own processes, and 3000 for each inner container
+runtime=$(docker inspect -f '{{.HostConfig.Runtime}}' "$full")
+want=4096; [ "$runtime" != gvisor ] || want=16384
 limit=$(docker inspect -f '{{.HostConfig.PidsLimit}}' "$full")
-[ "$limit" = 4096 ] && pass "its process limit is 4096" || fail "its process limit is [$limit]"
-# (the inner shell dies when it cannot fork: it counts into a file)
-started=$(sbx "$full" sh -c 'rm -f /tmp/forks; sh -c "i=0; while [ \$i -lt 6000 ]; do sleep 60 & echo >> /tmp/forks; i=\$((i+1)); done" 2>/dev/null; wc -l < /tmp/forks; pkill -x sleep; rm -f /tmp/forks' 2>/dev/null | head -n 1 || true)
-if is_vm "$full"; then
-  # A VM (qemu): the container's limit counts QEMU's own processes, not the guest's. The guest has a kernel of its own,
-  # so the bomb uses up only the VM's: what matters is that the sandbox and its app live on (below)
-  [ -n "$started" ] && pass "a fork bomb ran in its VM, not on the host ($started processes)" || fail "the fork bomb in its VM gave no count"
+[ "$limit" = "$want" ] && pass "its process limit is $want" || fail "its process limit is [$limit], not $want"
+if [ "$runtime" = gvisor ]; then
+  began=$(docker inspect -f '{{.State.StartedAt}}' "$full")
+  app_answers() { # app_answers <tries>, 3 s apart
+    local i
+    for i in $(seq "$1"); do
+      curl -sk -L --noproxy "*" -m 10 -H "Host: $raw-inner-http-echo-port5678.$DOMAIN" "$APP/" | grep -q hello && return 0
+      sleep 3
+    done
+    return 1
+  }
+  # Stopped by the 3000 (the sandbox's own processes count in it), not by something else long before
+  held() { # held <count> <where>
+    [[ "$1" =~ ^[0-9]+$ ]] && [ "$1" -gt 2000 ] && [ "$1" -lt 3100 ] && pass "a fork bomb $2 stops at its limit ($1 processes)" || fail "a fork bomb $2: [$1] processes, not about 3000"
+    # Docker starts a sandbox that died again, and then its app answers too
+    [ "$(docker inspect -f '{{.State.Running}} {{.State.StartedAt}}' "$full")" = "true $began" ] || fail "the sandbox died of a fork bomb $2: $(docker inspect -f '{{.State.Status}}, started {{.State.StartedAt}}, not' "$full") $began"
+    app_answers 20 && pass "its app still answers" || fail "its app stopped answering after a fork bomb $2"
+  }
+  # The inner shell dies when it cannot fork, which leaves room for the wc
+  bomb='sh -c "i=0; while [ \$i -lt 6000 ]; do sleep 300 & echo >> /tmp/forks; i=\$((i+1)); done" 2>/dev/null; wc -l < /tmp/forks'
+  held "$(timeout 300 docker exec "$full" sh -c "rm -f /tmp/forks; $bomb; pkill -x sleep; rm -f /tmp/forks" 2>/dev/null | head -n 1 | tr -d ' ' || true)" "from an exec"
+  # Its processes end with the container
+  held "$(timeout 300 docker exec "$full" docker run --rm ghcr.io/csakaszamok/alpine:3.22 sh -c "$bomb" 2>/dev/null | head -n 1 | tr -d ' ' || true)" "in an inner container without a limit"
+
+  # What is installed in the sandbox itself is there after a sleep
+  out=$(timeout 120 docker exec "$full" apk add tree 2>&1) || fail "apk add in the sandbox: $(tail -4 <<<"$out")"
+  api -m 300 -o /dev/null -X POST "$API/sandboxes/$full/stop" || fail "putting it to sleep failed"
+  for _ in $(seq 1 60); do [ "$(docker inspect -f '{{.State.Status}}' "$full")" != exited ] || break; sleep 3; done
+  [ "$(docker inspect -f '{{.State.Status}}' "$full")" = exited ] || fail "it did not fall asleep"
+  app_answers 80 || fail "a visit did not wake it"
+  docker exec "$full" tree --version >/dev/null 2>&1 && pass "a package installed in it is there after a sleep" || fail "a package installed in it is gone after a sleep"
 else
-  [ -n "$started" ] && [ "$started" -lt 6000 ] && pass "a fork bomb stops at the limit ($started processes)" || fail "6000 processes started in the sandbox [$started]"
+  # (the inner shell dies when it cannot fork: it counts into a file)
+  started=$(sbx "$full" sh -c 'rm -f /tmp/forks; sh -c "i=0; while [ \$i -lt 6000 ]; do sleep 60 & echo >> /tmp/forks; i=\$((i+1)); done" 2>/dev/null; wc -l < /tmp/forks; pkill -x sleep; rm -f /tmp/forks' 2>/dev/null | head -n 1 || true)
+  if is_vm "$full"; then
+    # A VM (qemu): the container's limit counts QEMU's own processes, not the guest's. The guest has a kernel of its own,
+    # so the bomb uses up only the VM's: what matters is that the sandbox and its app live on (below)
+    [ -n "$started" ] && pass "a fork bomb ran in its VM, not on the host ($started processes)" || fail "the fork bomb in its VM gave no count"
+  else
+    [ -n "$started" ] && [ "$started" -lt 6000 ] && pass "a fork bomb stops at the limit ($started processes)" || fail "6000 processes started in the sandbox [$started]"
+  fi
+  curl -sk -L --noproxy "*" -m 10 -H "Host: $raw-inner-http-echo-port5678.$DOMAIN" "$APP/" | grep -q hello && pass "its app still answers" || fail "its app stopped answering after the fork bomb"
 fi
-curl -sk -L --noproxy "*" -m 10 -H "Host: $raw-inner-http-echo-port5678.$DOMAIN" "$APP/" | grep -q hello && pass "its app still answers" || fail "its app stopped answering after the fork bomb"
 
 # Deleted in the moment it was made (sysbox): its first process hears the stop from the start (init: true). Before, the
 # signal was lost and the stop waited its whole grace period, 3 minutes
-if [ "$(docker inspect -f '{{.HostConfig.Runtime}}' "$full")" = sysbox-runc ]; then
-  early="p9m-es$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-  trap 'api -X DELETE "$API/sandboxes/$full" >/dev/null 2>&1 || true; api -X DELETE "$API/sandboxes/$early" >/dev/null 2>&1 || true' EXIT
-  api -m 600 -o /dev/null -d "{\"name\":\"${early#p9m-}\",\"template\":\"starter\",\"create_inner_stack\":false}" "$API/sandboxes" || fail "creating $early failed"
+if [ "$runtime" = sysbox-runc ]; then
+  # idle_timeout of its own: never a ready one from a pool (SANDBOX_POOL), whose first process has long started
+  made=$(api -m 600 -d '{"template":"starter","create_inner_stack":false,"idle_timeout":"7h"}' "$API/sandboxes") || { unnamed "the create of a sandbox to delete at once"; fail "creating a sandbox to delete at once failed"; }
+  early=$(name_of "$made") || { unnamed "the create of a sandbox to delete at once"; fail "its create gave no name"; }
+  mine="$mine $early"
   t0=$(date +%s)
   api -m 600 -o /dev/null -X DELETE "$API/sandboxes/$early" || fail "deleting $early failed"
   took=$(($(date +%s) - t0))
   [ "$took" -lt 60 ] && pass "a sandbox deleted right after its create is gone in $took s" || fail "a sandbox deleted right after its create took $took s: its stop waited for the kill"
 
   # p9m-executor killed while a new sandbox has its extra CPU weight: the next one takes it back
-  s='' killed="p9m-ek$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-  trap 'docker compose up -d --wait p9m-executor >/dev/null 2>&1 || true; for s in "$full" "$early" "$killed"; do api -X DELETE "$API/sandboxes/$s" >/dev/null 2>&1 || true; done' EXIT
-  api -m 600 -o /dev/null -d "{\"name\":\"${killed#p9m-}\",\"template\":\"empty\"}" "$API/sandboxes" >/dev/null 2>&1 & creating=$!
-  for _ in $(seq 1 300); do [ "$(shares "$killed")" != 4096 ] || break; sleep 0.1; done
+  # Its name is in no answer while it is being made (and that answer is lost with the executor): it is the sandbox
+  # container that appears during this create. This script's steps have the server to themselves (they kill it)
+  sandboxes() { docker ps -a --filter label=p9m.managed=true --filter label=p9m.owner=admin --format '{{.Names}}' | sort; }
+  before=$(sandboxes) killed=''
+  trap 'docker compose up -d --wait p9m-executor >/dev/null 2>&1 || true; cleanup' EXIT
+  api -m 600 -o /dev/null -d '{"template":"empty","idle_timeout":"7h"}' "$API/sandboxes" >/dev/null 2>&1 & creating=$!
+  for _ in $(seq 1 300); do
+    if [ -z "$killed" ]; then
+      new=$(comm -13 <(echo "$before") <(sandboxes))
+      # Only one new one is taken for ours, never one of several
+      if [ "$(wc -w <<<"$new")" = 1 ]; then killed=$new; mine="$mine $killed"; fi
+    fi
+    [ -z "$killed" ] || [ "$(shares "$killed")" != 4096 ] || break
+    sleep 0.1
+  done
   docker compose kill p9m-executor >/dev/null 2>&1
+  [ -n "$killed" ] || { unnamed "the create the executor was killed under"; fail "no new sandbox container appeared during that create"; }
   [ "$(shares "$killed")" = 4096 ] || fail "the executor was not killed in time: $killed has $(shares "$killed") CPU shares"
   wait "$creating" || true
   docker compose up -d --wait p9m-executor >/dev/null 2>&1 || fail "p9m-executor did not start again"

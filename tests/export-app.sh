@@ -14,7 +14,7 @@ pass() { echo -e "${GREEN}PASS${RESET}: $*"; }
 fail() { echo -e "${RED}FAIL${RESET}: $*"; exit 1; }
 info() { echo -e "${YELLOW}----${RESET} $*"; }
 
-ID=$(printf '%x' $((RANDOM * RANDOM)) | tail -c 6); RAW="ex$ID"; TARGET="p9m-export-target-$ID"; MARKER="exported-$RANDOM"
+ID=$(printf '%x' $((RANDOM * RANDOM)) | tail -c 6); TARGET="p9m-export-target-$ID"; MARKER="exported-$RANDOM"
 A="Authorization: Bearer $P9M_TOKEN"
 exportapp() { docker compose exec -T p9m-executor node /app/scripts/export-app.mjs "$@"; }
 SB=""; EXPORT=""
@@ -27,8 +27,8 @@ cleanup() {
 trap cleanup EXIT
 
 info "A sandbox with a compose project..."
-SB=$(curl -sf -X POST -H "Content-Type: application/json" -H "$A" -d "{\"name\":\"$RAW\",\"create_inner_stack\":false}" "$P9M_API/sandboxes" | grep -o '"name":"[^"]*"' | head -1 | cut -d'"' -f4)
-[ -n "$SB" ] || fail "create"
+CREATED=$(curl -sf -X POST -H "Content-Type: application/json" -H "$A" -d '{"create_inner_stack":false}' "$P9M_API/sandboxes") || { unnamed "create"; fail "create"; }
+SB=$(name_of "$CREATED") || { unnamed "create"; fail "create: no name in the answer"; }
 for _ in $(seq 1 40); do sbx "$SB" docker info >/dev/null 2>&1 && break; sleep 3; done
 sbx -i "$SB" sh -c 'mkdir -p /root/app/site && cat > /root/app/compose.yaml' <<'YAML'
 services:

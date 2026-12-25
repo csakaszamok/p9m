@@ -22,12 +22,16 @@ pass() { echo -e "${GREEN}PASS${RESET}: $*"; }
 fail() { echo -e "${RED}FAIL${RESET}: $*"; exit 1; }
 info() { echo -e "${YELLOW}----${RESET} $*"; }
 
-ID=$(printf '%x' $((RANDOM * RANDOM)) | tail -c 6)
-SRC_RAW="cs$ID"; DST_RAW="cd$ID"; OTHER_RAW="co$ID"
 MARKER="copied-$RANDOM"
 A="Authorization: Bearer $P9M_TOKEN"
 clone() { docker compose exec -T p9m-executor node /app/scripts/clone-sandbox.mjs "$@"; }
-create() { curl -sf -X POST -H "Content-Type: application/json" -H "$A" -d "$1" "$P9M_API/sandboxes" | grep -o '"name":"[^"]*"' | head -1 | cut -d'"' -f4; }
+# create BODY: makes a sandbox; prints the name the server gave it
+create() {
+  local answer
+  answer=$(curl -sf -X POST -H "Content-Type: application/json" -H "$A" -d "$1" "$P9M_API/sandboxes") && name_of "$answer" || { unnamed "create"; return 1; }
+}
+# made_by OUTPUT: the sandbox an unpack says it made; empty when it made none
+made_by() { echo "$1" | sed -n 's/^Made \([^.]*\)\. .*/\1/p' | head -1; }
 status() { curl -sf -H "$A" "$P9M_API/sandboxes/$1" | grep -o '"status":"[^"]*"' | head -1 | cut -d'"' -f4; }
 del() { [ -n "${1:-}" ] && curl -sf -X DELETE -H "$A" "$P9M_API/sandboxes/$1" >/dev/null 2>&1 || true; }
 fetch() { curl -s -m 10 -H "Host: $1" "$TRAEFIK_URL/" 2>/dev/null || true; }
@@ -44,7 +48,8 @@ cleanup() {
 trap cleanup EXIT
 
 info "A sandbox with an app, a volume and an image whose later layer replaces a folder..."
-SRC=$(create "{\"name\":\"$SRC_RAW\",\"create_inner_stack\":false}"); [ -n "$SRC" ] || fail "create"
+SRC=$(create '{"create_inner_stack":false}') || fail "create"
+SRC_RAW=${SRC#p9m-}
 wait_docker "$SRC"
 sbx "$SRC" docker volume create appdata >/dev/null
 sbx "$SRC" docker run --rm -v appdata:/d ghcr.io/csakaszamok/alpine:3.22 sh -c "echo $MARKER > /d/index.html" >/dev/null 2>&1
@@ -66,7 +71,7 @@ docker compose exec -T p9m-executor node_modules/.bin/tsx -e "(async () => {
 pass "Source ready"
 
 info "Copying someone else's sandbox..."
-OTHER=$(create "{\"name\":\"$OTHER_RAW\",\"create_inner_stack\":false,\"owner\":\"alice@example.com\"}"); [ -n "$OTHER" ] || fail "create for another owner"
+OTHER=$(create '{"create_inner_stack":false,"owner":"alice@example.com"}') || fail "create for another owner"
 set +e; OUT=$(clone pack "$OTHER" 2>&1); CODE=$?; set -e
 [ "$CODE" = 3 ] && echo "$OUT" | grep -q "/sandboxes/$OTHER/copy-consent" && pass "Refused without the owner's permission, with the link" || fail "got $CODE: $OUT"
 set +e; OUT=$(clone pack "$OTHER" --no-consent 2>&1); CODE=$?; set -e
@@ -81,21 +86,27 @@ wait_app "$SRC_RAW-web-port8080.$HOST_DOMAIN" "$MARKER" && pass "The source's ap
 
 info "A damaged copy..."
 docker compose exec -T p9m-executor sh -c "cd /app/data/executor/copies/$COPY && cp sandbox_srv.tar.gz /tmp/keep && echo x >> sandbox_srv.tar.gz"
-set +e; OUT=$(clone unpack "$COPY" "$DST_RAW" 2>&1); CODE=$?; set -e
+set +e; OUT=$(clone unpack "$COPY" 2>&1); CODE=$?; set -e
+DST=$(made_by "$OUT")   # nothing, unless it wrongly made one: then the cleanup removes it
 docker compose exec -T p9m-executor sh -c "cd /app/data/executor/copies/$COPY && mv /tmp/keep sandbox_srv.tar.gz"
-[ "$CODE" != 0 ] && echo "$OUT" | grep -q damaged && pass "A damaged copy is refused" || fail "got $CODE: $OUT"
+[ "$CODE" != 0 ] && [ -z "$DST" ] && echo "$OUT" | grep -q damaged && pass "A damaged copy is refused" || fail "got $CODE: $OUT"
 
-info "Unpacking under another name..."
-OUT=$(clone unpack "$COPY" "$DST_RAW" 2>&1) || fail "unpack: $OUT"
-DST=$(echo "$OUT" | sed -n 's/^Made \([^.]*\)\. .*/\1/p'); [ -n "$DST" ] || fail "no name in: $OUT"
+info "Unpacking as a new sandbox, which the server names..."
+set +e; OUT=$(clone unpack "$COPY" 2>&1); CODE=$?; set -e
+DST=$(made_by "$OUT")   # also of one that failed half way, for the cleanup
+[ "$CODE" = 0 ] || fail "unpack: $OUT"
+[ -n "$DST" ] && [ "$DST" != "$SRC" ] || { unnamed "unpack"; fail "no name in: $OUT"; }
+DST_RAW=${DST#p9m-}
 [ "$(status "$DST")" != running ] && pass "The copy is left stopped" || fail "the copy runs"
 NODES=$(docker run --rm -v "${DST}_sandbox_srv:/d" ghcr.io/csakaszamok/alpine:3.22 sh -c 'test -e /d/blk && echo blk; test -c /d/wh && echo wh; stat -c %a /d/suid' | tr '\n' ' ')
 [ "$NODES" = "wh 4755 " ] && pass "The block device was dropped; the whiteout and the setuid file's mode came" || fail "srv after unpack: $NODES"
 RULES=$(docker compose exec -T p9m-executor sh -c "cat \$(ls -d /opt/sandboxes/*/$DST)/egress.json" | jq -c '{mode, privateOpen, baseList, gateway, hosts: [.entries[].host]}')
 [ "$RULES" = '{"mode":"monitor","privateOpen":null,"baseList":false,"gateway":true,"hosts":["example.org"]}' ] \
   && pass "Its outgoing rules came without the admin's entry and private open" || fail "the copy's egress.json: $RULES"
+# No name can be given, so none that exists can be unpacked over
 set +e; OUT=$(clone unpack "$COPY" "$DST_RAW" 2>&1); CODE=$?; set -e
-[ "$CODE" != 0 ] && pass "A name that exists is not overwritten" || fail "unpacked over an existing sandbox"
+EXTRA=$(made_by "$OUT"); [ -z "$EXTRA" ] || del "$EXTRA"
+[ "$CODE" = 2 ] && [ -z "$EXTRA" ] && pass "An unpack with a name is refused (exit 2), and nothing is made" || fail "unpack with a name: exit $CODE: $OUT"
 
 curl -sf -X POST -H "$A" "$P9M_API/sandboxes/$DST/start" >/dev/null || fail "start"
 wait_docker "$DST"
@@ -115,14 +126,16 @@ if curl -sf -H "$A" "$P9M_API/runtimes" | jq -e '.[] | select(.name == "sysbox-v
   del "$DST"; DST=""; del "$SRC"; SRC=""
   docker compose exec -T p9m-executor rm -rf "/app/data/executor/copies/$COPY"; COPY=""
   vm_up() { for _ in $(seq 1 60); do [[ "$(sbx "$1" systemctl is-system-running 2>/dev/null || true)" =~ ^(running|degraded)$ ]] && return; sleep 3; done; fail "$1: its systemd did not start"; }
-  SRC=$(create "{\"name\":\"${SRC_RAW}v\",\"runtime\":\"sysbox-vm\",\"template\":\"empty\"}"); [ -n "$SRC" ] || fail "create a VM"
+  SRC=$(create '{"runtime":"sysbox-vm","template":"empty"}') || fail "create a VM"
   vm_up "$SRC"
   sbx "$SRC" sh -c "echo $MARKER > /etc/p9m-test"
   ID_SRC=$(sbx "$SRC" cat /etc/machine-id); [[ "$ID_SRC" =~ ^[0-9a-f]{32}$ ]] || fail "the VM's machine-id: '$ID_SRC'"
   OUT=$(clone pack "$SRC" 2>&1) || fail "pack a VM: $OUT"
   COPY=$(echo "$OUT" | sed -n 's/^Copy made: //p'); [ -n "$COPY" ] || fail "no copy's name in: $OUT"
-  OUT=$(clone unpack "$COPY" "${DST_RAW}v" 2>&1) || fail "unpack a VM: $OUT"
-  DST=$(echo "$OUT" | sed -n 's/^Made \([^.]*\)\. .*/\1/p'); [ -n "$DST" ] || fail "no name in: $OUT"
+  set +e; OUT=$(clone unpack "$COPY" 2>&1); CODE=$?; set -e
+  DST=$(made_by "$OUT")
+  [ "$CODE" = 0 ] || fail "unpack a VM: $OUT"
+  [ -n "$DST" ] || { unnamed "unpack a VM"; fail "no name in: $OUT"; }
   curl -sf -X POST -H "$A" "$P9M_API/sandboxes/$DST/start" >/dev/null || fail "start the VM's copy"
   vm_up "$DST"; vm_up "$SRC"
   [ "$(sbx "$DST" cat /etc/p9m-test)" = "$MARKER" ] && pass "A VM's /etc came with the copy" || fail "/etc/p9m-test in the VM's copy"
