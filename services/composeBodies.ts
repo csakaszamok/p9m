@@ -141,10 +141,10 @@ export function asked(config: unknown, project: string, dir: string): Asked {
         Labels: { ...asTexts(s.labels), ...own, 'com.docker.compose.project.working_dir': dir, [SERVICE]: service, 'com.docker.compose.oneoff': 'False' },
         HostConfig: { ConsoleSize: [0, 0], ...host, Binds, Mounts, NetworkMode: mode ?? nameIn(networks, nets[0][0]) },
         NetworkingConfig: { EndpointsConfig: Object.fromEntries(nets.map(([key, e]) => {
-          const { ipv4_address, ipv6_address, aliases, mac_address, priority: _p, gw_priority, ...more } = mapOf(e)
+          const { ipv4_address, ipv6_address, aliases, mac_address, driver_opts, priority: _p, gw_priority, ...more } = mapOf(e)
           known(more, `${at}.networks.${key}`)
           const IPAMConfig = { ...(ipv4_address ? { IPv4Address: ipv4_address } : {}), ...(ipv6_address ? { IPv6Address: ipv6_address } : {}) }
-          return [nameIn(networks, key), { IPAMConfig, ...(ipv4_address ? { IPAddress: ipv4_address } : {}), Aliases: [name, service, ...listOf(aliases).map(String)], ...(mac_address ? { MacAddress: mac_address } : {}), ...(gw_priority ? { GwPriority: gw_priority } : {}) }]
+          return [nameIn(networks, key), { IPAMConfig, ...(ipv4_address ? { IPAddress: ipv4_address } : {}), Aliases: [name, service, ...listOf(aliases).map(String)], ...(mac_address ? { MacAddress: mac_address } : {}), ...(driver_opts ? { DriverOpts: asTexts(driver_opts) } : {}), ...(gw_priority ? { GwPriority: gw_priority } : {}) }]
         })) },
       } as unknown as CreateBody }
     }),

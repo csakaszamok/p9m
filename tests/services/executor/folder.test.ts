@@ -71,6 +71,24 @@ it('sandbox.setAppNames writes the names', async () => {
   expect(readGrants('p9m-vm')).toEqual(['shop', 'shop-*'])
 })
 
+it('sandbox.setAppNames checks them itself: what may not be granted is refused with the reason, and nothing is written', async () => {
+  const other = path.join(root, 'bob', 'p9m-other')
+  fs.mkdirSync(other, { recursive: true })
+  fs.writeFileSync(path.join(other, 'docker-compose.yml'), 'services: {}\n')
+  forgetSandboxDir()
+  try {
+    await executor().call(admin, 'sandbox.setAppNames', { name: 'p9m-other', grants: ['blog'] })
+    await executor().call(admin, 'sandbox.setAppNames', { name: 'p9m-vm', grants: ['shop'] })
+    for (const [grants, why] of [[['other-web'], /other-web: it overlaps the addresses of sandbox other/], [['blog'], /granted to another sandbox/], [['ok', 'x-docker'], /TCP address/], [['p9m'], /Purgatorium's own name/], [['a b'], /not a name/]] as const) {
+      await expect(executor().call(admin, 'sandbox.setAppNames', { name: 'p9m-vm', grants: [...grants] })).rejects.toMatchObject({ status: 400, message: expect.stringMatching(why) })
+      expect(readGrants('p9m-vm')).toEqual(['shop'])
+    }
+    // As the web writes them: once each, in small letters
+    await executor().call(admin, 'sandbox.setAppNames', { name: 'p9m-vm', grants: ['Shop', 'shop', ' news-* '] })
+    expect(readGrants('p9m-vm')).toEqual(['shop', 'news-*'])
+  } finally { fs.rmSync(path.join(root, 'bob'), { recursive: true }); forgetSandboxDir() }
+})
+
 describe('the lock', () => {
   it('is set and taken away, and what waited for that is done', async () => {
     expect(await executor().call(alice, 'sandbox.lock', { name: 'p9m-vm' })).toMatchObject({ by: 'alice', role: 'user' })

@@ -66,7 +66,7 @@ const KIND: Record<OpName, Record<Who, Outcome>> = {
   'sandbox.setLimits': NAMED, 'sandbox.setSleep': NAMED, 'sandbox.setDiskLimit': NAMED, 'sandbox.setMounts': ADMIN,
   'sandbox.setAuthorizedKeys': NAMED, 'sandbox.addExtraKey': NAMED, 'sandbox.createGeneratedKey': NAMED, 'sandbox.generatedKey': NAMED, 'claudeCode.keys': NAMED, 'dockerKeys.rotate': NAMED,
   'copyConsent.set': SESSION, 'copyConsent.take': ADMIN, 'claudeLogin.forget': NAMED, 'claudeLogin.refresh': NAMED,
-  'sandbox.setAppNames': NAMED, 'sandbox.setPorts': NAMED, 'sandbox.lock': SESSION, 'sandbox.unlock': SESSION,
+  'sandbox.setAppNames': ADMIN, 'sandbox.setPorts': NAMED, 'sandbox.lock': SESSION, 'sandbox.unlock': SESSION,
   'files.list': NAMED, 'files.readText': NAMED, 'files.mkdir': NAMED, 'files.remove': NAMED, 'claudeCode.up': NAMED, 'inner.apps': NAMED, 'inner.containers': NAMED, 'inner.volumes': NAMED, 'inner.keys': NAMED,
   'egress.change': NAMED, 'egress.dropped': NAMED, 'egress.ping': SYSTEM, 'egress.gatewayStarted': SYSTEM, 'egress.ready': SYSTEM, 'egress.setRanges': ADMIN, 'egress.applyAll': ADMIN,
   'backup.config': OPEN, 'backup.view': OPEN, 'backup.brief': NAMED, 'backup.overview': OPEN, 'backup.page': OPEN, 'backup.setSchedule': OPEN, 'backup.run': OPEN,

@@ -70,8 +70,9 @@ export function assertNotHeld(composePath: string): void {
   if (hold) throw new HeldError(path.basename(dir), hold)
 }
 
-/** Those a migration at the start left since they were held: looked at once more at its end (migrationRound.ts) */
+/** Those a migration at the start left since they were held, or did not finish: looked at once more at its end (migrationRound.ts) */
 const left = new Set<string>()
+export const lookAgain = (name: string): void => { left.add(name) }
 export function takeLeft(): Set<string> {
   const names = new Set(left)
   left.clear()

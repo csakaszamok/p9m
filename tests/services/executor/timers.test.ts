@@ -12,6 +12,8 @@ vi.mock('../../../services/docker', () => ({ getSandboxState: vi.fn(), container
 vi.mock('../../../services/compose', () => ({ startUnderWay: vi.fn(() => composing), composeStart: vi.fn(async () => {}), composeStop: vi.fn(async () => {}) }))
 vi.mock('../../../services/executor/takeDown', () => ({ takeDownNow: vi.fn(async () => {}), deepSleepNow: vi.fn(async () => {}), deepSleepIfDue: vi.fn(async () => {}) }))
 vi.mock('../../../services/egress/beforeStart', () => ({ envoyBeforeStart: vi.fn(async () => {}) }))
+let note: { renew?: string[] } | null = null
+vi.mock('../../../services/egress/moveNote', async orig => ({ ...(await orig<typeof import('../../../services/egress/moveNote')>()), readNote: () => note }))
 vi.mock('../../../services/sleepPrune', () => ({ keepLastPrune: vi.fn(async () => {}) }))
 vi.mock('../../../services/sandboxPaths', async orig => ({ ...(await orig<typeof import('../../../services/sandboxPaths')>()), sandboxDir: vi.fn(() => '/opt/sandboxes/u/p9m-a'), sandboxParent: () => '/opt/sandboxes/u' }))
 
@@ -32,7 +34,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   vi.spyOn(console, 'log').mockImplementation(() => {})
   lock = { by: 'u@x', role: 'user', at: 'x' }
-  held = resuming = null
+  held = resuming = note = null
   composing = false
   is('exited')
 })
@@ -127,6 +129,46 @@ describe('timers.restartCompanions', () => {
     vi.mocked(envoyBeforeStart).mockImplementationOnce(async () => { held = { reason: 'backup' } })
     expect(await restart()).toEqual({ stopped: [] })
     expect(composeStart).not.toHaveBeenCalled()
+  })
+  it('it runs, but was made anew only in part: a missing container is none that stopped, so what is left of it is made; not beside a start of it', async () => {
+    vi.mocked(containerRunState).mockImplementation(async n => n === A ? { running: true, startedAt: '', finishedAt: '' } : null)
+    expect(await restart()).toEqual({ stopped: [] })
+    note = {} // of another move: the next start of Purgatorium
+    expect(await restart()).toEqual({ stopped: [] })
+    note = { renew: ['socat', 'egress'] }
+    const start = claimStart(A)!
+    expect(await restart()).toEqual({ stopped: [] })
+    start.release()
+    expect(envoyBeforeStart).not.toHaveBeenCalled()
+    let claimed: unknown
+    vi.mocked(envoyBeforeStart).mockImplementationOnce(async () => { claimed = claimStart(A) })
+    expect(await restart()).toEqual({ stopped: [] })
+    expect(envoyBeforeStart).toHaveBeenCalledExactlyOnceWith(A)
+    expect(claimed).toBeNull()
+    expect(composeStart).not.toHaveBeenCalled()
+    vi.mocked(envoyBeforeStart).mockRejectedValueOnce(new Error('no space left'))
+    await expect(restart()).rejects.toThrow('no space left')
+    claimStart(A)!.release() // let go of
+  })
+  it("what is left of it cannot be made: said in p9m-executor's log and answered as an error once per reason, then tried in silence", async () => {
+    vi.mocked(containerRunState).mockImplementation(async n => n === A ? { running: true, startedAt: '', finishedAt: '' } : null)
+    note = { renew: ['socat', 'egress'] }
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const fails = (id: string) => vi.mocked(envoyBeforeStart).mockRejectedValueOnce(new Error(`its socat could not be made anew: Conflict. The name is in use by container "${id}"`))
+    fails('8976db45aa01')
+    await expect(restart()).rejects.toThrow('Conflict')
+    // The same, only with the id of the next container
+    fails('11112222ffff')
+    expect(await restart()).toEqual({ stopped: [] })
+    expect(errors.mock.calls.map(c => c[0])).toEqual([expect.stringMatching(/^\[egress\] p9m-a: its socat could not be made anew.*[Tt]ried again every minute/)])
+    vi.mocked(envoyBeforeStart).mockRejectedValueOnce(new Error('no space left'))
+    await expect(restart()).rejects.toThrow('no space left')
+    expect(errors).toHaveBeenCalledTimes(2)
+    // It went through: the next failure is a new one
+    expect(await restart()).toEqual({ stopped: [] })
+    vi.mocked(envoyBeforeStart).mockRejectedValueOnce(new Error('no space left'))
+    await expect(restart()).rejects.toThrow('no space left')
+    errors.mockRestore()
   })
   it('a stop just now (one under way), or a held sandbox: nothing', async () => {
     socatStopped(new Date().toISOString())

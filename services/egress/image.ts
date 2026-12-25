@@ -2,7 +2,7 @@
  * The gateway's image (images/egress), pushed by release.yml when its VERSION is new. No imports: the Docker filter
  * reads it, and it uses only Node's standard library.
  */
-export const EGRESS_IMAGE = 'ghcr.io/csakaszamok/p9m-egress:0.3.0'
+export const EGRESS_IMAGE = 'ghcr.io/csakaszamok/p9m-egress:0.3.1'
 
 /**
  * The commands Purgatorium runs in a gateway, word for word; the Docker filter lets nothing else run in it

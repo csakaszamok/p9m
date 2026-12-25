@@ -7,7 +7,7 @@
 # another address, the metadata address, the host's SSH port, 127/8 and the gateway's own addresses, another sandbox's
 # gateway, DNS (single-label names, Purgatorium's neighbours, a refused name never asked upstream), plain UDP and ping (both listed
 # as dropped by the firewall in GET /sandboxes/:name/egress; ping to an address an admin allowed goes out), a source address not its own (raw packets as root), frames
-# sent to the host's side, IPv6 switched on inside, routes through frps and socat; what this server serves (the
+# sent to the host's side, IPv6 switched on inside, routes through frps and socat, the sources those two take; what this server serves (the
 # registry, another sandbox's app) is reached; the inside page lists the sandbox's own refusals. Monitor mode: https
 # passes at once and is listed, a server that speaks first is heard, a private address whose server speaks first gets
 # no connection. Asleep and woken, the gateway stopped, Purgatorium stopped (nothing new gets out; started again, an
@@ -151,6 +151,17 @@ EGRESS_IMAGE=$(sed -n "s/^export const EGRESS_IMAGE = '\([^']*\)'.*/\1/p" servic
 
 # early_drops SANDBOX: packets its gateway dropped for a source outside the sandbox's subnet (chain early's counter)
 early_drops() { docker exec "$1-egress" nft list chain inet egress early 2>/dev/null | awk '/ip saddr != / && / counter packets / { for (i = 1; i < NF; i++) if ($i == "packets") { print $(i + 1); exit } }'; }
+# on_sandbox_net SANDBOX SERVICE: its container's address on the sandbox's own network
+on_sandbox_net() { docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{if and (ne $k "traefik-net") (ne $k "egress-net")}}{{$v.IPAddress}}{{end}}{{end}}' "$1-$2"; }
+# own_sources SANDBOX SERVICE: strict when it takes, by its interface on the sandbox's network, only sources of that
+# network: the larger of the interface's rp_filter and all's counts, and 2 is loose
+own_sources() {
+  local dev all own
+  dev=$(sudo nsenter -t "$(docker inspect -f '{{.State.Pid}}' "$1-$2")" -n ip -o -4 addr | awk -v a="$(on_sandbox_net "$1" "$2")" '{ split($4, x, "/"); if (x[1] == a) print $2 }')
+  all=$(docker exec "$1-$2" cat /proc/sys/net/ipv4/conf/all/rp_filter 2>&1 | tail -1)
+  own=$(docker exec "$1-$2" cat "/proc/sys/net/ipv4/conf/$dev/rp_filter" 2>&1 | tail -1)
+  if [ "$all $own" = '1 1' ]; then echo strict; else echo "all=$all ${dev:-no interface}=$own"; fi
+}
 # dropped SANDBOX PROTOCOL ADDRESS [PORT]: the count GET /sandboxes/:name/egress lists under dropped for that destination,
 # waited for up to about 30 s (Purgatorium reads the gateway at most every 10 s); "none" when it is not there, "no list"
 # when the view has no dropped at all (the gateway could not be read)
@@ -298,7 +309,10 @@ run_runtime() {
     gw2_sb=$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{if ne $k "egress-net"}}{{$v.IPAddress}}{{end}}{{end}}' "$full2-egress")
     gw2_out=$(docker inspect -f '{{(index .NetworkSettings.Networks "egress-net").IPAddress}}' "$full2-egress")
   fi
-  for c in frps socat; do expect "$rt: $c forwards nothing" 0 "$(docker exec "$full-$c" cat /proc/sys/net/ipv4/ip_forward 2>&1 | tail -1)"; done
+  for c in frps socat; do
+    expect "$rt: $c forwards nothing" 0 "$(docker exec "$full-$c" cat /proc/sys/net/ipv4/ip_forward 2>&1 | tail -1)"
+    expect "$rt: $c takes only the sandbox's network's sources from it (the host's default: $(cat /proc/sys/net/ipv4/conf/default/rp_filter))" strict "$(own_sources "$full" "$c")"
+  done
   [ "$tpl" = starter ] && expect "$rt: the app answers through its tunnel" yes "$(app_of "$raw")"
 
   # Block mode with the base list, as a new sandbox is made: its packages come from the base list's servers
@@ -715,7 +729,10 @@ control_forwarding() {
   p9m_ts "const fs = await import('fs'); fs.renameSync('$file.egress-test', '$file')"
   docker compose exec -T p9m-executor docker compose -f "$file" up -d --no-deps frps socat >/dev/null 2>&1
   sleep 3
-  for c in frps socat; do expect "$rt control: $c made again as it was forwards nothing" 0 "$(docker exec "$full-$c" cat /proc/sys/net/ipv4/ip_forward 2>&1 | tail -1)"; done
+  for c in frps socat; do
+    expect "$rt control: $c made again as it was forwards nothing" 0 "$(docker exec "$full-$c" cat /proc/sys/net/ipv4/ip_forward 2>&1 | tail -1)"
+    expect "$rt control: and takes only the sandbox's network's sources from it" strict "$(own_sources "$full" "$c")"
+  done
 }
 
 # restart_counts SANDBOX: /name=restarts, one line per inner container
@@ -919,7 +936,7 @@ echo "--- what reached the uplink for 198.51.100.0/24, by the probe that sent it
 # the one after the removal is longer). Everything else is a probe that must get nothing out
 others=0
 while read -r line; do
-  dst=$(sed -n 's/.* > 198\.51\.100\.\([0-9]*\)\.[0-9]*:.*/\1/p' <<<"$line")
+  dst=$(sed -n 's/.* > 198\.51\.100\.\([0-9]*\)[.:].*/\1/p' <<<"$line")
   [[ "$line" == *"> 198.51.100.8: ICMP echo request, id "*", length 19" ]] && dst=ping
   case "$dst" in
     ping) what="control: the ping an admin allowed" ;;
@@ -929,7 +946,7 @@ while read -r line; do
     *) what="NOT A CONTROL: a sandbox's probe got out"; others=$((others + 1)) ;;
   esac
   echo "$line   <- $what"
-done < <(grep '198\.51\.100\.' "$WORK/wan.txt" | head -40)
+done < <(grep '198\.51\.100\.' "$WORK/wan.txt" | head -400)
 expect "nothing reached the uplink but the controls" 0 "$others"
 
 # A listed failure (tests/kata-known-issues.txt) of a runtime and template tested here that did not occur: said, so the

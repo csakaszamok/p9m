@@ -5,7 +5,7 @@ import fs from 'fs'
 describe('the gateway image', () => {
   it('is the version in images/egress/VERSION', () => {
     expect(EGRESS_IMAGE).toBe(`ghcr.io/csakaszamok/p9m-egress:${fs.readFileSync('images/egress/VERSION', 'utf8').trim()}`)
-    expect(EGRESS_IMAGE).toBe('ghcr.io/csakaszamok/p9m-egress:0.3.0')
+    expect(EGRESS_IMAGE).toBe('ghcr.io/csakaszamok/p9m-egress:0.3.1')
   })
 })
 

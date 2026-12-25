@@ -198,6 +198,14 @@ describe('a sysbox-vm sandbox made before 0.26', () => {
       w.fail.clear(); expect(await start()).toMatchObject({ moved: [NAME] }); moved(was, 'first', was)
     }
   })
+  it('a copy that ended without a word: how it ended is said', async () => {
+    before('exited')
+    const d = docker(), was = d.run
+    Object.assign(d, { run: async (a: string[], ms?: number) => { if (word(a) === 'copy') throw Object.assign(new Error('Command failed: docker run a long script'), { code: 141, stderr: '' }); return was(a, ms) } })
+    expect(await start()).toMatchObject({ moved: [], failed: [NAME] })
+    expect(errors()).toMatch(/could not be copied: it ended with 141 and said nothing/); expect(errors()).not.toContain('a long script')
+    Object.assign(d, { run: was })
+  })
   it('started while it is copied (a visit, past Purgatorium): what it writes is not lost', async () => {
     before('running'); w.during = () => { w.during = null; Object.assign(box()!, { state: 'running', started: ++docker().made }); write('later') }
     expect(await start()).toMatchObject({ failed: [NAME] })

@@ -16,9 +16,11 @@ SB=$(iface "$SB_IP"); OUT=$(iface "$OUT_IP")
 [ -n "$OUT" ] || { echo "p9m-egress: no interface has $OUT_IP" >&2; exit 1; }
 OUT_NET=$(ip -o -4 route show dev "$OUT" scope link proto kernel | awk '{ print $1; exit }')
 [ -n "$OUT_NET" ] || { echo "p9m-egress: no subnet on $OUT" >&2; exit 1; }
-# The sandbox's own subnet (its /28: the sandbox, Kata's dns service, socat, the gateway): the only sources it takes
+# The sandbox's own subnet (its /28: the sandbox, Kata's dns service, socat, frps, the gateway): the only sources it takes
 SB_NET=$(ip -o -4 route show dev "$SB" scope link proto kernel | awk '{ print $1; exit }')
 [ -n "$SB_NET" ] || { echo "p9m-egress: no subnet on $SB" >&2; exit 1; }
+# In it, after the gateway: socat and frps (services/subnetPool.ts). They ask nothing here
+COMPANIONS="${SB_IP%.*}.$((${SB_IP##*.} + 1)), ${SB_IP%.*}.$((${SB_IP##*.} + 2))"
 
 # Where ping never goes, whatever the set ping_ok holds (services/egress/addresses.ts PRIVATE_RANGES; Purgatorium puts
 # none of them there either), and the gateway's own two networks
@@ -64,6 +66,8 @@ table inet egress {
     meta nfproto != ipv4 counter drop
     ip saddr != $SB_NET counter drop
     ip saddr { $SB_IP, $VIP } counter drop
+    # Nor as socat or frps, which send the gateway nothing
+    ip saddr { $COMPANIONS } counter drop
     # The gateway's own addresses (egress-net's, loopback) are no destination, whatever Purgatorium says: Envoy
     # would connect to itself
     ip daddr 127.0.0.0/8 counter drop

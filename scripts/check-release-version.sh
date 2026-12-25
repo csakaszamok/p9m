@@ -13,6 +13,8 @@ lock=$(sed -n -e 's/^  "version": "\([^"]*\)".*/\1/p' -e '/^    "": {/,/^    }/s
 [ "$lock" = "$v"$'\n'"$v" ] || { echo "package-lock.json is not version $v at both its places, but: ${lock//$'\n'/, } (npm install --package-lock-only)" >&2; exit 1; }
 grep -q "^  \"version\": \"$v\"," server.json || { echo "server.json (MCP Registry) is not version $v" >&2; exit 1; }
 grep -q "^  \"version\": \"$v\"," plugins/p9m/.claude-plugin/plugin.json || { echo "plugins/p9m/.claude-plugin/plugin.json (Claude Code plugin) is not version $v" >&2; exit 1; }
+# The sign-in test's provider runs from the same image
+grep -qF "ghcr.io/csakaszamok/p9m:\${P9M_VERSION:-$v}" tests/compose/oidc-provider.yml || { echo "tests/compose/oidc-provider.yml: its image default does not name $v" >&2; exit 1; }
 # The install commands download the files of this release, never of whatever is newest
 for f in README.md docs/install.md docs/upgrading.md docs/windows-vm.md setup.sh check-host.sh scripts/windows-vm/cloud-init.yaml; do
   links=$(grep -oE 'github\.com/csakaszamok/p9m/releases/(latest/download|download/[^/]+)/' "$f" | sort -u || true)

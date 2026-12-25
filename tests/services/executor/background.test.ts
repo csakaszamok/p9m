@@ -13,7 +13,9 @@ const step = (name: string) => vi.fn(async () => { order.push(name) })
 vi.mock('../../../services/subpathMigration', () => ({ leaveOldFolder: step('paths'), migrateSubpaths: vi.fn(async (begun: () => void) => { order.push('subpaths'); if (work.found) begun(); order.push('subpaths end') }), roundAhead: vi.fn() }))
 vi.mock('../../../services/appsDomainMigration', () => ({ migrateAppsDomain: step('apps-domain') }))
 vi.mock('../../../services/networkMigration', () => ({ migrateIsolatedNetwork: vi.fn(async () => { order.push('network'); throw new Error('no network') }) }))
-vi.mock('../../../services/egress/migration', () => ({ migrateEgress: step('egress') }))
+const unseen = vi.hoisted(() => ({ why: [] as string[] }))
+vi.mock('../../../services/egress/migration', () => ({ migrateEgress: step('egress'), sayStillOld: vi.fn(() => { order.push('still old') }), sayNotLookedAt: (why: string) => { unseen.why.push(why) } }))
+vi.mock('../../../services/executor/engine', () => ({ sayLooseSources: step('loose sources'), looseSources: async () => 'loose here' }))
 vi.mock('../../../services/imageMigration', () => ({ migrateSandboxImage: step('image'), reconcileSleepPrune: step('sleep-prune') }))
 const late = vi.hoisted(() => ({ held: [] as string[] }))
 vi.mock('../../../services/logMigration', async () => {
@@ -56,10 +58,10 @@ describe('startExecutorBackground', () => {
     const egressReady = new Promise<void>(r => { answer = r })
     startExecutorBackground({ egressReady })
     await new Promise(r => setTimeout(r, 20))
-    expect(order).toEqual(['usage sampler 10000', 'disk sampler', 'registry gc', 'recover begins'])
+    expect(order).toEqual(['usage sampler 10000', 'disk sampler', 'loose sources', 'registry gc', 'recover begins'])
     answer()
     await vi.waitFor(() => expect(order).toContain('backup scheduler'))
-    expect(order.slice(4)).toEqual(['paths', 'subpaths', 'subpaths end', 'apps-domain', 'network', 'egress', 'image', 'sleep-prune', 'logs', 'timeout', 'version', 'refused starts', 'pool', 'recover ends', 'backup scheduler'])
+    expect(order.slice(5)).toEqual(['paths', 'subpaths', 'subpaths end', 'apps-domain', 'network', 'egress', 'image', 'sleep-prune', 'logs', 'timeout', 'still old', 'version', 'refused starts', 'pool', 'recover ends', 'backup scheduler'])
     expect(console.error).toHaveBeenCalledWith('[network] migration failed:', expect.any(Error))
     expect(warn.mock.calls.filter(c => c[0] === 'WARNING: a copy')).toHaveLength(1)
     // It counts as run all the same, and that is said
@@ -73,7 +75,8 @@ describe('startExecutorBackground', () => {
     await vi.waitFor(() => expect(off.said).toHaveLength(1))
     await new Promise(r => setTimeout(r, 20))
     beside.why = null
-    expect(order).toEqual(['usage sampler 10000', 'disk sampler', 'registry gc'])
+    expect(unseen.why.splice(0)).toEqual(['another Purgatorium runs here'])
+    expect(order).toEqual(['usage sampler 10000', 'disk sampler', 'loose sources', 'registry gc'])
     fs.rmSync(own, { recursive: true })
     expect(console.error).toHaveBeenCalledWith(expect.stringMatching(/^\[start\] another Purgatorium runs here\. .*stay stopped.*: p9m-held$/))
   })
@@ -86,7 +89,7 @@ describe('startExecutorBackground', () => {
     await vi.waitFor(() => expect(order).toContain('backup scheduler'))
     fs.rmSync(path.join(sandboxes, 'admin'), { recursive: true })
     expect(order.slice(order.indexOf('apps-domain'), order.indexOf('version'))).toEqual([
-      'apps-domain', 'network', 'egress', 'image', 'sleep-prune', 'logs p9m-a p9m-b', 'timeout', 'apps-domain', 'network', 'egress', 'image', 'sleep-prune', 'logs p9m-a', 'timeout'])
+      'apps-domain', 'network', 'egress', 'image', 'sleep-prune', 'logs p9m-a p9m-b', 'timeout', 'apps-domain', 'network', 'egress', 'image', 'sleep-prune', 'logs p9m-a', 'timeout', 'still old'])
   })
   it('Docker has sandboxes and the folder is empty: no migration, no backup, no base removed, a line in the log', async () => {
     expect(holders.looks).toBeGreaterThan(0) // by the starts above
@@ -96,9 +99,32 @@ describe('startExecutorBackground', () => {
     await vi.waitFor(() => expect(off.said).toHaveLength(1))
     await new Promise(r => setTimeout(r, 20))
     folders.gone = null
-    expect(order).toEqual(['usage sampler 10000', 'disk sampler', 'registry gc'])
+    expect(unseen.why.splice(0)).toEqual(['opt/sandboxes is empty'])
+    expect(order).toEqual(['usage sampler 10000', 'disk sampler', 'loose sources', 'registry gc'])
     expect(bases.clean).not.toHaveBeenCalled(); expect(bases.hold).not.toHaveBeenCalled(); expect(holders.looks).toBe(0)
     expect(console.error).toHaveBeenCalledWith('[start] opt/sandboxes is empty')
+  })
+  it('no word of the gateways without a look at them: the recovery of backups failed before the migrations, or the look itself', async () => {
+    const { recoverBackups } = await import('../../../services/backup/run'), { sayStillOld } = await import('../../../services/egress/migration')
+    expect(unseen.why).toEqual([]) // by the starts that went through
+    order.length = 0
+    vi.mocked(recoverBackups).mockRejectedValueOnce(new Error('EIO'))
+    startExecutorBackground({ egressReady: Promise.resolve() })
+    await vi.waitFor(() => expect(order).toContain('backup scheduler'))
+    expect(order).not.toContain('still old')
+    expect(unseen.why.splice(0)).toEqual([expect.stringMatching(/recovery of backups/)])
+    // After them: they were looked at
+    vi.mocked(recoverBackups).mockImplementationOnce(async around => { await around(); throw new Error('EIO') })
+    order.length = 0
+    startExecutorBackground({ egressReady: Promise.resolve() })
+    await vi.waitFor(() => expect(order).toContain('backup scheduler'))
+    expect([order.includes('still old'), unseen.why]).toEqual([true, []])
+    expect(sayStillOld).toHaveBeenLastCalledWith('loose here')
+    vi.mocked(sayStillOld).mockImplementationOnce(() => { throw new Error('EIO') })
+    order.length = 0
+    startExecutorBackground({ egressReady: Promise.resolve() })
+    await vi.waitFor(() => expect(order).toContain('backup scheduler'))
+    expect(unseen.why.splice(0)).toHaveLength(1)
   })
   it('sandboxes are to be made anew, which may take an hour: backups do not wait for its end', async () => {
     order.length = 0; work.found = true

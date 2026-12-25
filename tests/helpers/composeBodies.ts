@@ -94,7 +94,7 @@ export function createBodies(compose: string, project: string, dir = `/opt/sandb
         const at = mapOf(e)
         return [netName(n), {
           IPAMConfig: at.ipv4_address ? { IPv4Address: at.ipv4_address } : null, Links: null, Aliases: [container, service, ...(Array.isArray(at.aliases) ? at.aliases.map(String) : [])],
-          MacAddress: String(at.mac_address ?? ''), DriverOpts: null, GwPriority: 0, NetworkID: '', IPAddress: '', DNSNames: null,
+          MacAddress: String(at.mac_address ?? ''), DriverOpts: at.driver_opts ?? null, GwPriority: 0, NetworkID: '', IPAddress: '', DNSNames: null,
         }]
       })) },
     } as CreateBody]
