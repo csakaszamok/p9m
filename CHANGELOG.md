@@ -9,6 +9,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 - **A deleted SSH key no longer stays in a sandbox that could not be updated.** When `p9m-executor` was away, the disk was full or `p9m` stopped at that moment, the key was off the list and the answer said *deleted*, but it still opened that sandbox until the next change of its owner's keys. Now the page and the API (`not_updated`) name such sandboxes, and Purgatorium tries again every minute. Each start of `p9m` looks through all sandboxes, so keys left behind earlier go too.
 - **The same for a revoked token's SSH key in the Claude desktop (`claude-code`) containers.** A container that could not be updated as the token was revoked kept its key until it was next started. Now the page and the API (`not_updated`) name such sandboxes, and `p9m` takes the key out every minute and at each start, as above.
 
+### Fixed
+
+- **A `sysbox-vm` sandbox made before 0.26 that was *NOT made anew* at the upgrade is moved now.** On a busy host the check of the copied system folders could stop without a word, and the sandbox kept its old containers; nothing was lost. The next start of `p9m-executor` moves such a sandbox by itself. When a copy does fail, the log says how it ended.
+
 ## [0.26.0] - 2026-12-24
 
 Upgrading from 0.25: read [Upgrading](docs/upgrading.md#to-0260-the-login-service) first. **You need this release's `docker-compose.yml`, and a `WEB_USER=0:0` line must go from `.env`; with either left as it was nothing starts.** Look at `SANDBOX_PREFIX` and `SANDBOX_QUOTA_MAX` in `.env` too, which count from now on; with a prefix that is not your sandboxes' nothing starts either. There is no way back to an older version: take a snapshot or a backup of the server first. From 0.24 or older go to 0.25.1 first: 0.26 does not start on older data.

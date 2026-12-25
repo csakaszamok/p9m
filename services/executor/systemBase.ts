@@ -558,8 +558,12 @@ export async function baseOfPin(dir: string, dirs: string[], run: Docker = docke
   return base
 }
 
-/** Of a command that failed, not the command, which may hold a whole script */
-const lastWords = (err: unknown): string => (err as { stderr?: string }).stderr?.trim().split('\n').pop() || messageOf(err).split('\n')[0]
+/** Of a command that failed, not the command, which may hold a whole script; of one that said nothing, how it ended */
+const lastWords = (err: unknown): string => {
+  const { stderr, code, signal } = err as { stderr?: string; code?: unknown; signal?: string | null }
+  const how = typeof code === 'number' ? code : signal
+  return stderr?.trim().split('\n').pop() || (how ? `it ended with ${how} and said nothing` : messageOf(err).split('\n')[0])
+}
 
 /** Bytes on the disk of its older system folders */
 export async function oldSystemBytes(dir: string): Promise<number> {

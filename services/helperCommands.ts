@@ -100,7 +100,8 @@ export const SYSTEM_FOLDERS_SCRIPT = [
 
 /**
  * A tar stream with each file's attributes in one order: a file system gives them in the order they were set, or its
- * own. Of the headers only the size is read, also that of a file of 8 GB or more.
+ * own. Of the headers only the size is read, also that of a file of 8 GB or more. What tar writes behind the end is
+ * read too: with nobody left to read it, a busy host's tar dies of it without a word (141).
  */
 const SORT_ATTRIBUTES = [
   'binmode STDIN; binmode STDOUT; my ($end, $size) = (0, undef);',
@@ -119,6 +120,7 @@ const SORT_ATTRIBUTES = [
   '    for (my $left = $n + $pad; $left > 0;) { my $part = $left < 65536 ? $left : 65536; print take($part); $left -= $part }',
   '  }',
   '}',
+  '1 while read(STDIN, my $rest, 65536);',
 ].join('\n')
 
 /**
