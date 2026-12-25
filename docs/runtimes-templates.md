@@ -5,8 +5,9 @@ A sandbox is a **runtime** (how it runs) plus a **template** (what runs inside),
 | Runtime | Isolation | Use |
 |---------|-----------|-----|
 | `sysbox` | `runtime: sysbox-runc`, no privileged mode | every server (allowed by default); requires [sysbox](https://github.com/nestybox/sysbox) on a Linux host |
-| `kata` | a lightweight VM per sandbox (Kata Containers 4.3.1 or newer, Cloud Hypervisor), with its own kernel; no privileged mode on the host | untrusted code, on a host with KVM (bare metal or nested virtualization, not a plain VPS). Opt-in: needs `kata` in `ALLOWED_RUNTIMES` (`DEFAULT_RUNTIME=kata` on top of that only makes it the default) and `sudo scripts/install-kata.sh` on the host ([Install](install.md#kata-containers-the-microvm-runtime)) |
-| `qemu` | a VM per sandbox (QEMU with KVM) with its own kernel, in an ordinary container that gets only `/dev/kvm`: not privileged, no added capability | **Docker Desktop on Windows** with KVM (WSL 2): allowed by default, and what `auto` picks there. Refused on any other host, Linux included (use `kata` there), unless `ALLOWED_RUNTIMES` names it ([below](#the-qemu-runtime)) |
+| `gvisor` (beta) | gVisor: each sandbox on a kernel of its own in user space; no privileged mode, no KVM | **Docker Desktop**, where it is the default ([Install](install.md#windows-docker-desktop)), and Linux servers that want more separation than `sysbox` and have no KVM (opt-in: [`install-gvisor.sh`](install.md#gvisor-on-a-linux-server)). Databases are [slower](#gvisor-known-limits) |
+| `kata` (beta) | a lightweight VM per sandbox (Kata Containers 4.3.1 or newer, Cloud Hypervisor), with its own kernel; no privileged mode on the host | untrusted code, on a host with KVM (bare metal or nested virtualization, not a plain VPS). Opt-in: needs `kata` in `ALLOWED_RUNTIMES` (`DEFAULT_RUNTIME=kata` on top of that only makes it the default) and `sudo scripts/install-kata.sh` on the host ([Install](install.md#kata-containers-the-microvm-runtime)) |
+| `qemu` (beta) | a VM per sandbox (QEMU with KVM) with its own kernel, in an ordinary container that gets only `/dev/kvm`: not privileged, no added capability | **Docker Desktop on Windows** with KVM (WSL 2): allowed by default, and what `auto` picks there when `p9m-gvisor` is not in use. Refused on any other host, Linux included (use `kata` there), unless `ALLOWED_RUNTIMES` names it ([below](#the-qemu-runtime)) |
 | `sysbox-vm` | as `sysbox`; **no Docker**: a Debian machine with systemd | **VM (no Docker)** on the New sandbox form: a small machine you work in over SSH, with `apt` and systemd services, its system and home folders kept. Allowed by default wherever sysbox runs ([below](#the-sysbox-vm-runtime-vm-no-docker)) |
 
 | Template | What runs inside |
@@ -19,15 +20,48 @@ A sandbox is a **runtime** (how it runs) plus a **template** (what runs inside),
 | `tcp-demo` | a demo of [TLS TCP addresses](networking.md#tls-tcp-addresses): Postgres, Redis, SSH and pgweb |
 | `empty` (default) | nothing: no starter stack; deploy your apps afterwards. The quickest to create: it does not wait for the sandbox's inner Docker, which starts meanwhile |
 
-All runtimes have the same wiring (FRP tunnel, Traefik route, Sablier sleep/wake, `docker_data` volume, archive on delete). The sysbox image runs plain `dockerd`, so its TLS listener is configured through the runtime's `daemon_json` field, which Purgatorium merges into the generated `daemon.json`; the kata image runs Docker's dind entrypoint, which sets up TLS and the 2376 listener from `/certs` itself. Only `sysbox` and `kata` belong on a server. Unless `ALLOWED_RUNTIMES` says otherwise, `sysbox` and `qemu` are allowed, and `qemu` only on the host it is for, Docker Desktop on Windows (see [Security](security.md)).
+All runtimes have the same wiring (FRP tunnel, Traefik route, Sablier sleep/wake, `docker_data` volume, archive on delete). The sysbox image runs plain `dockerd`, so its TLS listener is configured through the runtime's `daemon_json` field, which Purgatorium merges into the generated `daemon.json`; the `gvisor` and `kata` images run Docker's dind entrypoint, which sets up TLS and the 2376 listener from `/certs` itself. Of the Docker runtimes, only `sysbox`, `gvisor` and `kata` belong on a server. Unless `ALLOWED_RUNTIMES` says otherwise, `sysbox`, `sysbox-vm`, `gvisor` and `qemu` are allowed; `qemu` only on the host it is for, Docker Desktop on Windows, and `gvisor` only runs where it is set up (on a Linux server without it the list and the form leave it out) (see [Security](security.md)).
 
-**The `kata` runtime** (`runtimes/kata.yaml`) runs the sandbox in a microVM: Kata 4.3.1 or newer (runtime-rs) with Cloud Hypervisor, and the image `ghcr.io/csakaszamok/foxglove:0.16.0-kata`. Things that differ from `sysbox`:
+**The `kata` runtime** (beta, `runtimes/kata.yaml`) runs the sandbox in a microVM: Kata 4.3.1 or newer (runtime-rs) with Cloud Hypervisor, and the image `ghcr.io/csakaszamok/foxglove:0.16.0-kata`. Things that differ from `sysbox`:
 
 - The sandbox container is not `privileged`, but inside the guest it has all capabilities and unconfined seccomp, AppArmor and systempaths (so the inner Docker works): the VM is the boundary, not the container's own restrictions.
 - Docker's embedded DNS cannot be reached from inside a Kata guest, so each Kata sandbox gets a small CoreDNS sidecar (`<name>-dns`, `coredns/coredns:1.11.3`) at a fixed address on the sandbox's own network. That network is a `/28` taken from `SANDBOX_SUBNET_POOL` ([Configuration](configuration.md)); when the pool is used up, creating a Kata sandbox fails with a 503.
 - Each awake Kata sandbox costs about 160 to 200 MiB for the VM monitor on top of its memory limit. With `DEFAULT_RUNTIME=kata`, the suggested `SANDBOX_MAX_TOTAL` counts 200 MiB per sandbox for it. A Kata sandbox's memory use, as Purgatorium shows it, is the guest's: it leaves out the VM monitor's memory.
 - Resources change live: `docker update` grows CPU and memory at once. Lowering memory takes effect in the guest's cgroup straight away, but the host gets the RAM back at the next sleep and wake.
 - A create on a host without Kata gets a 400 that names `scripts/install-kata.sh`; Kata older than 4.3.1 is refused. The inner Docker and the persistence of `docker_data` work as with `sysbox`.
+
+## Beta runtimes
+
+`gvisor`, `kata` and `qemu` are **beta**: the **New sandbox** form says so, and so does `beta` in `GET /runtimes`. A pull request runs the end-to-end tests of `sysbox` that its files call for (none for documentation or the web UI alone). Those of the beta runtimes run in full only before a new minor version, and by hand in between, so a problem of theirs can get into a release between two minor versions unseen.
+
+## The `gvisor` runtime
+
+A `gvisor` sandbox (`runtimes/gvisor.yaml`, the image `ghcr.io/csakaszamok/foxglove:0.17.0-gvisor`) runs on [gVisor](https://gvisor.dev): a kernel of its own in user space, so it needs no KVM. It has what a `sysbox` sandbox with Docker has: its own Docker, SSH, apps, sleep and deep sleep, backups, copies, the egress firewall and [ready sandboxes](resources.md#ready-sandboxes). How it is set up: on [Docker Desktop](install.md#windows-docker-desktop), on a [Linux server](install.md#gvisor-on-a-linux-server). What it protects: [Security](security.md#the-gvisor-runtime-a-kernel-of-its-own-in-user-space). Things that differ from `sysbox`:
+
+- The sandbox container is not `privileged`, but it has all capabilities and unconfined seccomp, AppArmor and systempaths, so that the inner Docker works inside gVisor's kernel.
+- Docker's embedded DNS cannot be reached from gVisor, so each sandbox gets a small CoreDNS container (`<name>-dns`) on its own network, a `/28` of `SANDBOX_SUBNET_POOL`, as a `kata` sandbox does.
+- On Docker Desktop the sandbox is on the same closed network behind the [egress gateway](egress.md#the-gateway) as on Linux: the host has no address or interface on it. An older Docker Desktop that cannot make that network (`macvlan`) starts no such sandbox, and Purgatorium says to update it.
+- The inner Docker uses the legacy iptables, its own image store (not containerd's) and no IPv6 rules.
+- What you install or change in the sandbox outside its volumes is kept over a sleep, as on `sysbox`, and goes when the container is made anew, as on `sysbox`.
+
+### gVisor: processes and memory
+
+gVisor spends about two of the host's tasks on each process in a sandbox, and when a sandbox reaches its limit (16384, `pids_limit`), gVisor's kernel dies and the sandbox with it. gVisor counts each process group by itself, so one limit for the whole sandbox is not possible. Hence:
+
+- **3000 processes and threads for each inner container** that has no limit of its own (also the steps of `docker build`; `--pids-limit -1` becomes 3000 too);
+- **3000 for the sandbox's own processes** (SSH, `exec`, `dockerd`).
+
+**These are a safety net, not a security boundary.** Given enough memory, one fork bomb in a container does not take the sandbox down. Three at once, or root in the sandbox lifting the limits, take down that sandbox (not the host, which `pids_limit` protects). Many processes also take memory (6000 idle ones took 2.8 GB), so a small sandbox runs out of memory first.
+
+**Memory.** When a sandbox reaches its memory limit, Linux chooses what to kill. In our trials, a program that ate all the memory while running straight in the sandbox was killed alone, as on `sysbox`. In an inner container, the **whole sandbox** was killed, and then started again; a limit on that container (`-m 1g` in a sandbox of 2 GB) did not prevent it. The sandbox's page cannot say afterwards that this was the reason.
+
+### gVisor: known limits
+
+- **Databases are slower:** writes 3 to 4 times slower than plain Docker, reads about 5 times (measured with Postgres and 4 clients on a GitHub runner, in December 2026, before gVisor ran with `--overlay2=none`). For a database server, use `sysbox`.
+- **3000 processes and threads per container** in the sandbox. Containers started by another `runc` than the image's (a `docker buildx create` builder, Docker-in-Docker, kind or k3s in an inner container) have no limit of ours.
+- **A program that eats all the memory in an inner container restarts the whole sandbox.**
+- **A program that needs a system call gVisor does not have fails.** gVisor's list: [supported system calls](https://gvisor.dev/docs/user_guide/compatibility/linux/amd64/).
+- **The `claude-code` templates have not been tried on gVisor yet.**
 
 ## The `sysbox-vm` runtime (VM (no Docker))
 
@@ -42,9 +76,9 @@ A `sysbox-vm` sandbox (`runtimes/sysbox-vm.yaml`, the image `ghcr.io/csakaszamok
 
 ## The `qemu` runtime
 
-**For Docker Desktop on Windows only.** There `sysbox` cannot run and `kata` cannot be installed, and a privileged container would be root in Docker Desktop's VM, next to every other container's data and the Windows drives Docker Desktop shares. The `qemu` runtime (`runtimes/qemu.yaml`, the image `ghcr.io/csakaszamok/foxglove:0.16.0-qemu`) boots each sandbox as a VM instead, with QEMU and KVM inside an ordinary container that gets `/dev/kvm` and nothing else: not privileged, no added capability, Docker's default seccomp and AppArmor. Nothing is installed on Windows or in WSL. Inside, a `qemu` sandbox is what a `kata` one is: the same image contents, its own Docker, SSH, apps, the web shell, the Files tab, sleep and deep sleep, archive, copy and export.
+**Beta. For Docker Desktop on Windows only.** There `sysbox` cannot run and `kata` cannot be installed, and a privileged container would be root in Docker Desktop's VM, next to every other container's data and the Windows drives Docker Desktop shares. The `qemu` runtime (`runtimes/qemu.yaml`, the image `ghcr.io/csakaszamok/foxglove:0.17.0-qemu`) boots each sandbox as a VM instead, with QEMU and KVM inside an ordinary container that gets `/dev/kvm` and nothing else: not privileged, no added capability, Docker's default seccomp and AppArmor. Nothing is installed on Windows or in WSL. Inside, a `qemu` sandbox is what a `kata` one is: the same image contents, its own Docker, SSH, apps, the web shell, the Files tab, sleep and deep sleep, archive, copy and export.
 
-It needs KVM in Docker Desktop ([Install](install.md#windows-docker-desktop-and-the-qemu-runtime) says how to check). With `DEFAULT_RUNTIME=auto`, new sandboxes get `qemu` there when KVM works and `qemu` is allowed; at start the server log says which runtime `auto` picked and why. On a Linux host, or Docker Desktop for Mac or Linux, a `qemu` sandbox is refused ("on Linux use kata") unless `ALLOWED_RUNTIMES` names `qemu` itself (the default list and `all` do not count), as the end-to-end tests do on GitHub's KVM runners.
+It needs KVM in Docker Desktop ([Install](install.md#the-qemu-runtime-needs-kvm) says how to check). With `DEFAULT_RUNTIME=auto`, new sandboxes get `qemu` there when KVM works, `qemu` is allowed and [`p9m-gvisor`](install.md#windows-docker-desktop) is not in use (else they are `gvisor` ones); at start the server log says which runtime `auto` picked and why. On a Linux host, or Docker Desktop for Mac or Linux, a `qemu` sandbox is refused ("on Linux use kata") unless `ALLOWED_RUNTIMES` names `qemu` itself (the default list and `all` do not count), as the end-to-end tests do on GitHub's KVM runners.
 
 What differs from `kata`:
 
@@ -91,13 +125,13 @@ Name it in `.env` (`ALLOWED_RUNTIMES=sysbox,sysbox-vm,my-runtime`), then `docker
 - **Services:** `sandbox`, `frps`, `socat` and `dns`, no other.
 - **Commands:** `sandbox` has no `command`, `entrypoint`, `user`, `working_dir` or `healthcheck` (put them into its image); the others have exactly those of the shipped files.
 - **Labels and names:** every `traefik.*` and `sablier.*` label exactly as in the shipped files, those of the router all of them and on `socat` only; labels of your own under other names are free. Only `frps` and `socat` are on `traefik-net`, with no alias but `${name}` for `frps`. No `hostname`.
-- **OCI runtime:** the `runtime:` beside the image in the file (`runc` without one). `frps`, `socat` and `dns` have none. A sandbox made with an earlier version of the image runs on it too; when the files of one repository name several OCI runtimes, end the tag as the shipped ones do (`1.2.0-sysbox`, `-sysbox-vm`, `-kata`, `-qemu`).
+- **OCI runtime:** the `runtime:` beside the image in the file (`runc` without one). `frps`, `socat` and `dns` have none. A sandbox made with an earlier version of the image runs on it too; when the files of one repository name several OCI runtimes, end the tag as the shipped ones do (`1.2.0-sysbox`, `-sysbox-vm`, `-gvisor`, `-kata`, `-qemu`).
 - **Variables:** `frps` and `dns` have none, `socat` only `FRPS_API_AUTH` as in the shipped files. A `sandbox` service without a `runtime:` has none that names a program (`PATH`, `LD_*`, ...), and values without quotes, `$` and other signs of a shell.
 - **Commands in a sandbox on `runc`** (Purgatorium's terminal, Files tab and starter stack): only through `p9m-vm-exec`, so the file has the label `p9m.exec: p9m-vm-exec` and the image that program.
 - **Mounts on `runc`:** a `sandbox` service without a `runtime:` mounts only below `/vm/rootfs/`; `frps` and `dns` mount only their settings file, `socat` nothing.
 - **Volumes and networks** (but `p9m_files`, below)**:** without a `name:` of their own (Docker Compose then calls them `<sandbox>_<name>`), or with one that begins with `${name}_`. No volume is called `system` or ends with `_system`: those are the ones behind a `sysbox-vm` sandbox's system folders. One that is there already under another name can still be used.
 - **The sandbox's own files** (`source: p9m_files`, each by its `subpath: "${sandbox_path}/..."` with `nocopy: true`): those the shipped runtimes mount, and writable only where they do. `p9m_files` is the volume of all sandboxes' files, `{ external: true, name: "${files_volume}" }`; without a `subpath` it is refused. Purgatorium fills in both variables, `<owner>/<name>` and the volume's name. A file with `${sandbox_dir}`, a path of the host, is from before 0.26: no new sandbox can be made with it ([what to change](upgrading.md#a-runtime-of-your-own)).
-- **Not allowed, whatever the file says:** a capability (but under `kata`), a device other than `/dev/kvm`, a host folder outside `HOST_MOUNT_ROOTS`, an OCI runtime other than `runc`, `sysbox-runc` and `kata`. For these set `DOCKER_RULES=report` or `off` ([Configuration](configuration.md)), which takes the protection away for everything Purgatorium asks Docker.
+- **Not allowed, whatever the file says:** a capability (but under `gvisor` and `kata`), a device other than `/dev/kvm`, a host folder outside `HOST_MOUNT_ROOTS`, an OCI runtime other than `runc`, `sysbox-runc`, `gvisor` and `kata`. For these set `DOCKER_RULES=report` or `off` ([Configuration](configuration.md)), which takes the protection away for everything Purgatorium asks Docker.
 
 What is refused cannot be created, nor made again after a deep sleep; `docker compose logs docker-filter` names the rule.
 

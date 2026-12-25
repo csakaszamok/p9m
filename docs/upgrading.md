@@ -9,10 +9,60 @@
 ```bash
 cp -n docker-compose.yml docker-compose.yml.before   # if the new version refuses to start here; delete an earlier upgrade's .before first
 curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.26.1/docker-compose.yml
+[ ! -f docker-compose.desktop.yml ] || curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.26.1/docker-compose.desktop.yml   # Docker Desktop with gVisor
 docker compose pull && docker compose up -d
 ```
 
 If `.env` sets `P9M_VERSION`, change or remove it. Each release's notes are in the [changelog](https://github.com/csakaszamok/p9m/blob/main/CHANGELOG.md).
+
+## To 0.27.0: gVisor
+
+**On a Linux server you get gVisor only if you install it** ([how](install.md#gvisor-on-a-linux-server)): `sysbox` stays the default, and sandboxes keep their runtime. `kata` and `qemu` are now marked [beta](runtimes-templates.md#beta-runtimes). The commands at the top of this page are all there is to do, unless one of the following fits you.
+
+**Before the upgrade, run this release's `check-host.sh`** in the install directory, which names what of this host is in the way: `curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.26.1/check-host.sh && sudo bash check-host.sh`. On Windows run it in WSL, or without `sudo` in Git Bash, where its `Not Linux` is to be expected.
+
+**If `docker version` says Engine 26.0.0 or 26.0.1:** update Docker first, to 26.0.2 or newer, best 27.0 or newer. Purgatorium does not start with those two any more: when Docker refuses to restart a container there, a `docker exec` open in it hangs.
+
+**If you have `qemu` sandboxes:** at its first start Purgatorium moves each of them to foxglove 0.17.0 and so makes it anew once, one after another. A running one is away for about as long as a restart, a sleeping one stays asleep, and one in deep sleep gets the image at its next wake. Files, volumes and SSH host keys stay, but packages installed in the sandbox and changes in `/etc`, `/usr` and `/var` are lost: tell your users, or put them into a script in `/root` before. Containers in it come back only if they have a [restart policy](https://docs.docker.com/engine/containers/start-containers-automatically/). Sandboxes of the other runtimes are not made anew.
+
+- Before the upgrade, get the image, so that the first start does not wait for it: `docker pull ghcr.io/csakaszamok/foxglove:0.17.0-qemu`.
+- Before the upgrade, unpack the copies of `qemu` sandboxes that you packed with `clone-sandbox.mjs`: after it they are refused, since a copy needs the image it was made on.
+- Afterwards, see that it went well: `docker compose logs p9m-executor | grep '\[image\]'` has a line `on ghcr.io/csakaszamok/foxglove:0.17.0-qemu` for each of them. One that says `failed`, or that was held for a backup, keeps its old image and is tried again at the next start of `p9m-executor` (`docker compose restart p9m-executor`; a locked one: unlock it first).
+
+**If you ever saved Settings → Outgoing traffic:** open it, and if `cdn.alpinelinux.org` is not in the **Base list**, add it on a line of its own and press **Save**. Alpine 3.25 gets its packages there; without it `apk add` fails in block mode. The upgrade does not change a list you saved. If you never saved that page, there is nothing to do.
+
+**If scripts or agents of yours create or restore sandboxes:** nobody chooses a new sandbox's name any more, the server does.
+
+- `POST /sandboxes` and the MCP tool `create_sandbox` refuse a request with `name` (`400`), and nothing is made. Leave `name` out and take the name from the answer.
+- `POST /sandboxes/:name/backups/:id/restore` takes `{"as_new": true}` in place of `{"as": "<name>"}`, which is refused too (`400`); the answer has the new sandbox's name. `{"in_place": true}` is as it was.
+- `GET /sandbox-name` is gone.
+- `clone-sandbox.mjs unpack <copy>` takes no new name, and prints the one the copy got.
+
+**If you use Kata:** `install-kata.sh` installs another release than its own (`KATA_VERSION`) only with that tarball's SHA-256 in `KATA_SHA256`. And if `check-host.sh` now says that `/opt/kata`, `/opt` or `/` is writable by others than root, an older `install-kata.sh` may have left the release's own owner there: run the `chown` it names.
+
+**On Docker Desktop** an upgrade by itself changes nothing else either. To add [gVisor](install.md#windows-docker-desktop), which needs no KVM, do this after you replaced `docker-compose.yml`. It adds the service [`p9m-gvisor`](security.md#p9m-gvisor-on-docker-desktop), which is **root in Docker Desktop's VM** and can so reach the folders of your PC shared into it.
+
+First look at your `.env`. If it already has a `COMPOSE_FILE` line, add `docker-compose.desktop.yml` to it yourself, with the separator it uses (`;` on Windows unless `COMPOSE_PATH_SEPARATOR` sets another, `:` in WSL). And with `COMPOSE_FILE` set, Docker Compose no longer reads an override file by itself, so its name has to be in that line.
+
+Then, in Git Bash or WSL, in the install directory. It leaves a `COMPOSE_FILE` line that is there as it is. Otherwise it writes one, with your override file in it: the first there is of `compose.override.yml`, `compose.override.yaml`, `docker-compose.override.yml` and `docker-compose.override.yaml`:
+
+```bash
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.26.1/docker-compose.desktop.yml &&
+{ grep -q '^COMPOSE_FILE=' .env || {
+  files=docker-compose.yml:docker-compose.desktop.yml
+  for f in compose.override.yml compose.override.yaml docker-compose.override.yml docker-compose.override.yaml; do
+    if [ -f "$f" ]; then files=$files:$f; break; fi
+  done
+  printf '\n%s\n%s\n' 'COMPOSE_PATH_SEPARATOR=:' "COMPOSE_FILE=$files" >> .env
+}; } &&
+docker compose pull && docker compose up -d
+```
+
+What is different then:
+
+- With `DEFAULT_RUNTIME=auto`, **new sandboxes are `gvisor` ones, also where KVM works** (they were `qemu` ones there). Existing sandboxes keep their runtime. `DEFAULT_RUNTIME=qemu` keeps `qemu`.
+- An `.env` with its own `ALLOWED_RUNTIMES` keeps it: add `gvisor`.
+- From now on an upgrade also replaces `docker-compose.desktop.yml`, as the commands at the top do.
 
 ## To 0.26.1: every gateway made anew
 
@@ -199,6 +249,8 @@ docker compose exec p9m-executor node /app/scripts/clone-sandbox.mjs pack p9m-in
 docker compose exec p9m-executor node /app/scripts/clone-sandbox.mjs unpack <copy> <new name>
 ```
 
+From 0.27 on `unpack` takes only `<copy>`: the server names the new sandbox.
+
 The same goes for a sandbox whose app addresses match `UI_HOST`, `USER_HOST` or `HUB_HOST`, which only happens when you changed one of these after the sandbox was made: change it back, or copy the sandbox.
 
 #### A runtime of your own
@@ -244,6 +296,8 @@ Only in a [runtime of your own](#a-runtime-of-your-own). Do this while 0.25 runs
 2. Once all of them are copied, rename the volume in your runtime file, where it is mounted and under `volumes:`, then `docker compose restart docker-filter p9m p9m-executor`. Running sandboxes may fall asleep with that; a visit wakes them.
 3. As root, in `data/executor/copies/<copy>/manifest.json` change `"suffix": "system"` to `"suffix": "tools"`. Leave the name of its `file`.
 4. `docker compose exec p9m-executor node /app/scripts/clone-sandbox.mjs unpack <copy> shop2` makes a new sandbox with all the data, at addresses of its new name, and leaves it stopped. Check its apps' settings, start it, look whether everything is there, then delete the old one and the copy.
+
+From 0.27 on `unpack` takes only `<copy>`: the server names the new sandbox.
 
 [Copy a sandbox](copy-sandbox.md) says what does not come along, and when its owner has to agree.
 

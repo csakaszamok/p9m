@@ -34,8 +34,16 @@ The other images:
 |---|---|
 | `p9m-claude-code-ssh:X.Y.Z` | the same `$signer` |
 | `p9m-egress:<its own version>` | the release that first had that version: `--certificate-identity-regexp '^https://github\.com/csakaszamok/p9m/\.github/workflows/release\.yml@refs/tags/v[0-9.]+$'` instead of `--certificate-identity`. A version from before the first signed release is not signed |
+| `p9m-gvisor:<its own version>` (Docker Desktop, from 0.27.0; `docker-compose.desktop.yml` names it) | the release that first had that version, checked as `p9m-egress` |
 | `p9m-claude-code-minimal`, `p9m-claude-code-ecc` | the weekly workflow: `--certificate-identity https://github.com/csakaszamok/p9m/.github/workflows/claude-code-images.yml@refs/heads/main` |
 | `p9m-codex` | its own weekly workflow: `--certificate-identity https://github.com/csakaszamok/p9m/.github/workflows/codex-image.yml@refs/heads/main`. Its provenance describes the last step only, which signs the image that the same run built and tested before |
+
+With gVisor on Docker Desktop, `docker compose pull` also brings `p9m-gvisor`, which runs privileged: check it too, after the `pull` and before the `up`, with the version `docker-compose.desktop.yml` names.
+
+```bash
+g=$(sed -n 's|.*image: \(ghcr.io/csakaszamok/p9m-gvisor:[^ ]*\).*|\1|p' docker-compose.desktop.yml)
+cosign verify "$(docker image inspect --format '{{index .RepoDigests 0}}' "$g")" --certificate-identity-regexp '^https://github\.com/csakaszamok/p9m/\.github/workflows/release\.yml@refs/tags/v[0-9.]+$' --certificate-oidc-issuer "$issuer"
+```
 
 **The Claude Code templates take the newest build.** `claude-code-minimal` and `claude-code-ecc` start `:latest` of our images, on purpose: they are built weekly, and a fresh Claude Code is their point. So a new sandbox may run a newer build than the last one did. To stay with one, copy the template's folder under a new name ([Adding a template](runtimes-templates.md#adding-a-template)) and put a build's digest into its `compose.yaml`, after checking it as above: `image: ghcr.io/csakaszamok/p9m-claude-code-minimal:cc-<Claude Code version>@sha256:<digest>`. `docker buildx imagetools inspect <image>:cc-<version>` prints the digest. Every other image in the shipped templates is named by its digest already, and gets newer with a release of Purgatorium.
 
@@ -51,6 +59,8 @@ curl --fail-early -fsSL --remote-name-all "$base"/{SHA256SUMS,SHA256SUMS.sigstor
 cosign verify-blob --bundle SHA256SUMS.sigstore.json --certificate-identity "$signer" --certificate-oidc-issuer "$issuer" SHA256SUMS &&
 sha256sum --check --ignore-missing SHA256SUMS
 ```
+
+From 0.27.0 the release also has `docker-compose.desktop.yml` (Docker Desktop) and `install-gvisor.sh` (gVisor on a Linux server): add the one you use to the names between `{` and `}`. Without the first beside it, `setup.sh` on Docker Desktop downloads it unchecked, and says so.
 
 All is well only when the last lines name each file you downloaded with `OK`: a failed download or signature stops before them. Then run the `setup.sh` you checked, in that folder (`bash setup.sh dev.example.com`), not a new download of it: it makes `.env` from the `env.example` beside it. This checks the files only; the images they name are checked [on their own](#an-image).
 

@@ -9,9 +9,9 @@ The admin's **Overview** has the whole host under *Host resources*: a CPU and a 
 
 ## Ready sandboxes
 
-With `SANDBOX_POOL=1` (up to `3`; `0`, the default, is off) Purgatorium keeps that many sandboxes running that belong to nobody yet. Who creates a sandbox and leaves its name empty gets one of them: only its owner, the keys and the registry password are still written, so nothing has to start. Another is made afterwards, 10 seconds after the last create, or after a minute at the latest where creates keep coming, and never while a sandbox is being made or started.
+With `SANDBOX_POOL=1` (up to `3`; `0`, the default, is off) Purgatorium keeps that many sandboxes running that belong to nobody yet. Who creates a sandbox with the default runtime, the `empty` template and the default sizes and sleep times gets one of them: only its owner, the keys and the registry password are still written, so nothing has to start. Another is made afterwards, 10 seconds after the last create, or after a minute at the latest where creates keep coming, and never while a sandbox is being made or started.
 
-One is given only when the create asks for nothing of its own: no name, the default runtime, the `empty` template, and the server's default CPUs, memory and sleep times. Extra SSH keys may be there. A ready one has a user's sleep times: where `SANDBOX_MAX_IDLE_TIMEOUT` or `SANDBOX_MAX_DEEP_SLEEP_AFTER` is below the `empty` template's default, the admin, whom these do not limit, is never given one. Any other create, and one that finds none ready, makes a sandbox as always.
+One is given only when the create asks for nothing of its own: the default runtime, the `empty` template, and the server's default CPUs, memory and sleep times. Extra SSH keys may be there. A ready one has a user's sleep times: where `SANDBOX_MAX_IDLE_TIMEOUT` or `SANDBOX_MAX_DEEP_SLEEP_AFTER` is below the `empty` template's default, the admin, whom these do not limit, is never given one. Any other create, and one that finds none ready, makes a sandbox as always.
 
 Medians of 10 creates each on a GitHub runner (4 CPUs, nothing else running, 2026-12-23, `tests/pool.sh`), in seconds since the request. Another server is faster or slower, and a busy one slower:
 
@@ -19,7 +19,6 @@ Medians of 10 creates each on a GitHub runner (4 CPUs, nothing else running, 202
 |---|---|---|---|
 | `SANDBOX_POOL=0` | 1.02 | 1.36 | 1.42 |
 | `SANDBOX_POOL=1`, a ready one is given | 0.08 | 0.37 | 0.23 |
-| ... with a name of your own | 1.04 | 1.39 | 1.58 |
 | ... none is ready, right after a hand-out | 1.12 | 1.46 | 1.67 |
 
 The other runtimes, the same way (2026-12-24):
@@ -33,11 +32,11 @@ The other runtimes, the same way (2026-12-24):
 | `qemu`, `SANDBOX_POOL=0` | 0.83 | 3.23 | 3.46 |
 | `qemu`, a ready one is given | 0.28 | 0.61 | 0.43 |
 
-With `kata` and `qemu` the answer waits until the VM itself sees its owner's keys, which can take up to a second. A create that finds none ready was 0.1 to 0.3 s slower than one without the pool.
+With `kata` and `qemu` the answer waits until the VM itself sees its owner's keys, which can take up to a second; `gvisor` is treated the same way. A create that finds none ready was 0.1 to 0.3 s slower than one without the pool.
 
 What one costs, all the time, until it is given: its containers use about 80 MB of memory and 4% of a CPU core on `sysbox` (measured on the same kind of machine). Of the host's memory one takes about 65 MB on `sysbox-vm`, 420 MB on `kata` and 340 MB on `qemu`, which run a whole VM each (an earlier measurement had about 500 MB for both). Users' sandboxes come first: none is made while `SANDBOX_MAX_TOTAL` leaves no place, while less than 2 GB of the host's memory would be left if it used all of its limit, or while the disk has no room for one more; and a ready one is removed when the users' sandboxes need its place or its memory.
 
-**One is enough on most servers** with `sysbox` or `sysbox-vm`; 2 if sandboxes are often made within half a minute of each other. With `kata` and `qemu` leave it at 0, or 1 where 500 MB of memory can be spared. The ready ones are of the default runtime; with one that is not among these four none is kept, and the log of `p9m-executor` says so.
+**One is enough on most servers** with `sysbox` or `sysbox-vm`; 2 if sandboxes are often made within half a minute of each other. With `kata` and `qemu` leave it at 0, or 1 where 500 MB of memory can be spared. The ready ones are of the default runtime; with one that is not `sysbox`, `sysbox-vm`, `gvisor`, `kata` or `qemu` none is kept, and the log of `p9m-executor` says so.
 
 The admin's **Overview** shows them under *Host resources*: how many of them are ready, what they use, and while one is missing, why. They are in no list, not the admin's either. After an update, or a change of the settings they are made with, all of them are made anew.
 

@@ -2,9 +2,9 @@
 
 !!! warning "Not yet tried on a real Windows machine: tell us in an [issue](https://github.com/csakaszamok/p9m/issues) how it went."
 
-For a Windows PC where Docker Desktop has no KVM, so that no sandbox can be created there: Windows 10, or a Windows 11 where nested virtualization does not work ([how to check](install.md#windows-docker-desktop-and-the-qemu-runtime)). Purgatorium then runs in an Ubuntu VM on that PC, with sandboxes on [sysbox](https://github.com/nestybox/sysbox), which needs no KVM. [Multipass](https://canonical.com/multipass), Canonical's free program, makes the VM; a cloud-init file from the release puts Docker, sysbox and Purgatorium's files in it.
+Purgatorium runs on [Docker Desktop](install.md#windows-docker-desktop) without KVM too, on gVisor: start there. This page is the other way, for when you do not want a [privileged service](security.md#p9m-gvisor-on-docker-desktop) in Docker Desktop, or gVisor's [limits](runtimes-templates.md#gvisor-known-limits) are in your way. Purgatorium then runs in an Ubuntu VM on your PC, with sandboxes on [sysbox](https://github.com/nestybox/sysbox), which needs no KVM. [Multipass](https://canonical.com/multipass), Canonical's free program, makes the VM; a cloud-init file from the release puts Docker, sysbox and Purgatorium's files in it.
 
-It is for one person's own work on their own PC. Where Docker Desktop has KVM, use that instead: each sandbox is then a VM of its own. If you have a Linux server, install Purgatorium [there](install.md): nothing then has to run on the PC.
+It is for one person's own work on their own PC. Where Docker Desktop has KVM, its [`qemu` runtime](runtimes-templates.md#the-qemu-runtime) gives each sandbox a VM of its own, which this does not. If you have a Linux server, install Purgatorium [there](install.md): nothing then has to run on the PC.
 
 ## What you need
 

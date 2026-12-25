@@ -39,7 +39,7 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 | `device.token.redeem` | The code from the approval page is handed in, and the token or the `.p9m` folder goes out (`token_id` of a token it made for a sandbox) |
 | `desktop.session.request` | The Claude desktop app asks for a session |
 | `desktop.session.approve` | Its owner picks the sandbox for it in the browser (`new`: a new sandbox) |
-| `sandbox.create` | A sandbox is created (`name` asked for, when it has a valid shape; `template`, `runtime`). A sandbox is also created by `device.approve` and `desktop.session.approve` (with `new`) and by `backup.restore` as a new sandbox (with `as`) |
+| `sandbox.create` | A sandbox is created (`template`, `runtime`; the target is the name it got). A sandbox is also created by `device.approve` and `desktop.session.approve` (with `new`) and by `backup.restore` as a new sandbox (with `as`) |
 | `sandbox.delete` | A sandbox is archived and removed (`archived`) |
 | `sandbox.update` | Its sleep times or limits are changed (the new values) |
 | `sandbox.start` | It is woken through the API or the UI (`sleep`: the sandbox put to sleep first) |

@@ -4,6 +4,33 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- **`check-host.sh` says whether the installed runtime programs are the released ones** (sysbox, gVisor, Kata): the same version with another content fails, and so does a program, or a folder above it, that others than root can write (such a program is not run). What it cannot tell it says is not compared. It is no protection against who is root on the host ([What you trust](docs/security.md#what-you-trust)).
+- **`scripts/install-kata.sh` checks the SHA-256 of what it downloads** and unpacks nothing else. Another release by `KATA_VERSION` now needs its sum too, in `KATA_SHA256`. `/opt/kata` is there whole or not at all, all of it root's, and on aarch64 the script asks for `--hypervisor qemu` before it downloads anything.
+- **A `gvisor` runtime (beta): sandboxes without KVM.** Each sandbox runs on gVisor's kernel in user space, with its own Docker and what a `sysbox` sandbox has: stronger separation than a shared kernel, weaker than a VM. Databases are slower on it, and it has [other limits](docs/runtimes-templates.md#gvisor-known-limits).
+- **Docker Desktop needs nothing else.** `setup.sh` adds `docker-compose.desktop.yml` to a new `.env`, whose service `p9m-gvisor` registers gVisor after each start of Docker Desktop (`--no-gvisor` leaves it out). That service is **root in Docker Desktop's VM**, and so can reach the folders shared into it ([Security](docs/security.md#p9m-gvisor-on-docker-desktop)). An upgrade does not add it by itself: [Upgrading](docs/upgrading.md#to-0270-gvisor).
+- **On a Linux server, `scripts/install-gvisor.sh`** installs it, without a restart of Docker ([Install](docs/install.md#gvisor-on-a-linux-server)). Nothing changes on a server unless you run it.
+
+### Changed
+
+- **On Docker Desktop with `p9m-gvisor`, new sandboxes are `gvisor` ones**, also where KVM works (`DEFAULT_RUNTIME=auto`). Existing sandboxes keep their runtime.
+- **`gvisor` is in the default `ALLOWED_RUNTIMES`**; an `.env` with its own list has to add it.
+- **`cdn.alpinelinux.org` is on the egress firewall's base list**, beside `dl-cdn.alpinelinux.org`. Alpine 3.25 gets its packages there, so without it `apk add` fails in block mode, in such containers and in a `gvisor` sandbox itself. **If you ever saved Settings → Outgoing traffic, add it to the Base list there yourself:** the saved list is yours, and an upgrade does not change it ([Upgrading](docs/upgrading.md#to-0270-gvisor)).
+- **Docker Engine 26.0.2 or newer is needed.** Purgatorium does not start with 26.0.0 and 26.0.1 any more, and `check-host.sh` fails on them: a `docker exec` open in a container that Docker refuses to restart hangs there. Nothing changes for 26.0.2 and newer ([Upgrading](docs/upgrading.md#to-0270-gvisor)).
+- **`qemu` sandboxes move to foxglove 0.17.0**, each made anew once at the first start; the other runtimes' stay as they are ([Upgrading](docs/upgrading.md#to-0270-gvisor)).
+- **`kata` and `qemu` are marked beta**, as `gvisor` is: in the New sandbox dialog, in `GET /runtimes` (`beta`) and in the documentation. They are tested in full only before a minor version.
+- **Breaking for scripts (0.27.0): a new sandbox is named by the server only.** `POST /sandboxes` and MCP's `create_sandbox` take no `name`: a request with one is refused (`400`), not ignored, and nothing is made. Leave it out and take the name from the answer. `clone-sandbox.mjs unpack <copy>` takes no new name either, and prints the one the copy got. The restore of a lost server (`restore-backups.mjs`) still brings each sandbox back under its own name.
+- **Breaking for scripts (0.27.0): restoring a backup lets nobody choose a name.** A new sandbox made from a backup is named by the server too: the API takes `{"as_new": true}` instead of `{"as": "<name>"}` (refused, `400`), and the forms have no name field. A deleted sandbox's backup can still be restored under its old name, as a choice on the Backups page.
+- **The New sandbox dialog asks for no name.** Purgatorium names the sandbox when it makes it; the list and its page show the name, which is part of its address. So with `SANDBOX_POOL` on, a create with the `empty` template and nothing else changed gets a ready sandbox.
+- **`GET /sandbox-name` is gone.** It suggested a name before a create, for the dialog, which has not used it since 0.26.0. A client that called it leaves `name` out of `POST /sandboxes`: the answer says which name it got.
+- **The Outgoing tab shows clearly which mode a sandbox is in.** The mode that is on, Block or Monitor, is coloured and has a tick, and the pointer over it no longer looks as if it could be clicked. The Simple | Advanced switch of the account menu too, without the tick.
+- **Long lists show 20 rows and a More button.** More (57) says how many are hidden, and each click shows 20 more. So do the sandbox lists, access tokens, SSH keys, the Overview's tables, the Outgoing tab and Settings → Outgoing traffic, a sandbox's backups, images and containers, and the Hub; the Backups page and the owner's Outgoing traffic page show the rest behind one More, which opens all of it. Up to 25 rows are all shown. Sorting, the filter, the counts and Make these the allow list take the whole list; a sandbox being made or marked with a warning, and a key, token or allowed address just added, is shown wherever it stands.
+
+### Fixed
+
+- **A sandbox started just after a restart of `p9m-executor` is no longer put to sleep early.** The web service had missed that start, and Sablier went on counting from the run before.
+
 ## [0.26.1] - 2026-12-25
 
 Recommended for every server where people you do not fully trust have a sandbox. Upgrading from 0.26.0: read [Upgrading](docs/upgrading.md#to-0261-every-gateway-made-anew) first. **At the first start each running sandbox behind the egress firewall is out of reach for about 12 to 16 seconds,** longer on a busy host, one after another, and its open connections are cut: choose a quiet hour, and get the new gateway image before.
