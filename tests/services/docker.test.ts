@@ -163,6 +163,10 @@ describe('docker service', () => {
     d.listContainers.mockResolvedValueOnce([again])
     inspect.mockResolvedValueOnce({ State: { Status: 'exited', Error: '' } })
     expect((await listManagedContainers({ fresh: true }))[0].start_error).toBeUndefined()
+
+    d.listContainers.mockResolvedValueOnce([{ ...exited, Status: 'Exited (128) 1 second ago' }])
+    inspect.mockResolvedValueOnce({ State: { Status: 'exited', Error: 'unknown or invalid runtime name: gvisor' } })
+    expect((await listManagedContainers({ fresh: true }))[0].start_error).toMatch(/^gVisor is not registered with Docker/)
   })
 
   it('listedSandboxState inspects a listed container again only when its status text changed', async () => {

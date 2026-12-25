@@ -1,4 +1,4 @@
-/** SANDBOX_POOL: how many sandboxes are kept ready for creates without a name, 0 (off) to 3. */
+/** SANDBOX_POOL: how many sandboxes are kept ready for new ones that ask for nothing of their own, 0 (off) to 3. */
 export function poolSetting(env: NodeJS.ProcessEnv = process.env): { size: number; warning: string | null } {
   const raw = (env.SANDBOX_POOL ?? '').trim()
   if (/^[0-3]?$/.test(raw)) return { size: Number(raw), warning: null }

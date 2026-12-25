@@ -6,10 +6,11 @@ import { firewallOn } from '../egress/gateways'
 import { REPO } from '../version'
 
 /**
- * The sandboxes' folders are mounted as subpaths of a volume: Docker Engine 26.0 (API 1.45) and Compose 2.26.0. An older
- * Compose leaves the subpath out without a word and mounts everybody's folders, so the versions are asked, not tried out:
- * by the one-shot p9m-engine before the upgrade moves anything (askEngine.ts), and by the executor at each of its starts,
- * which after a reboot come without the one-shot. check-host.sh has the same rule.
+ * The sandboxes' folders are mounted as subpaths of a volume, which needs Docker Engine 26.0 (API 1.45) and Compose
+ * 2.26.0; 26.0.0 and 26.0.1 are refused too (FAULTY). An older Compose leaves the subpath out without a word and mounts
+ * everybody's folders, so the versions are asked, not tried out: by the one-shot p9m-engine before the upgrade moves
+ * anything (askEngine.ts), and by the executor at each of its starts, which after a reboot come without the one-shot.
+ * check-host.sh has the same rule.
  */
 
 export interface EngineVersions { engine: string; api: string; compose: string }
@@ -32,13 +33,25 @@ function engineOld(v: EngineVersions): boolean | null {
   return engine && older(engine, [26, 0])
 }
 
-const NEEDED = 'Purgatorium needs Docker Engine 26.0 (API 1.45) and Docker Compose 2.26.0, or newer'
+/** When these refuse to restart a container, a docker exec open in it hangs. Their API is 1.45 too, so the engine's own version tells */
+const FAULTY = /^v?26\.0\.[01](?!\d)/
+
+/** It may be one of them, and its version does not say: the API is that of 26.0 and 26.1, or unknown */
+function maybeFaulty(v: EngineVersions): boolean {
+  const api = numbers(v.api), engine = numbers(v.engine)
+  if (api && !(api[0] === 1 && api[1] === 45)) return false
+  return engine ? engine[0] === 26 && engine[1] === 0 && !/^v?26\.0\.\d/.test(v.engine.trim()) : api !== null
+}
+
+const NEEDED = 'Purgatorium needs Docker Engine 26.0.2 (API 1.45) and Docker Compose 2.26.0, or newer'
 
 /** Why Purgatorium does not start with these; null: it does. A version that cannot be read is not an old one */
 export function engineProblem(v: EngineVersions): string | null {
-  const compose = numbers(v.compose)
-  if (engineOld(v) !== true && !(compose && older(compose, [2, 26]))) return null
-  return `this is Docker Engine ${v.engine || '?'} (API ${v.api || '?'}) with Docker Compose ${v.compose.replace(/^v/, '') || '?'} in Purgatorium's image. ${NEEDED}: nothing was changed; update Docker, or go back to the newest 0.25 (https://github.com/${REPO}/releases?q=0.25), then docker compose up -d`
+  const compose = numbers(v.compose), faulty = FAULTY.test(v.engine.trim())
+  if (!faulty && engineOld(v) !== true && !(compose && older(compose, [2, 26]))) return null
+  const back = faulty ? '0.26' : '0.25' // the newest that starts with it
+  const why = faulty ? ' (with 26.0.0 and 26.0.1 an open docker exec can hang when Docker refuses to restart its container)' : ''
+  return `this is Docker Engine ${v.engine || '?'} (API ${v.api || '?'}) with Docker Compose ${v.compose.replace(/^v/, '') || '?'} in Purgatorium's image. ${NEEDED}${why}: nothing was changed; update Docker, or go back to the newest ${back} (https://github.com/${REPO}/releases?q=${back}), then docker compose up -d`
 }
 
 const ownCompose = async () => (await promisify(execFile)('docker', ['compose', 'version', '--short'], { timeout: 30_000 })).stdout
@@ -58,7 +71,7 @@ export async function askEngine(o: { docker?: () => Promise<{ Version?: string; 
 }
 
 /**
- * Docker Engine 26.0.1 to 26.1 puts a container's interfaces in before it writes its settings, and knows none for one
+ * Docker Engine 26.0.2 to 26.1 puts a container's interfaces in before it writes its settings, and knows none for one
  * interface: frps and socat keep there what a new container starts with, and 2 is loose (services/egress/compose.ts).
  * check-host.sh has the same rule.
  */
@@ -79,7 +92,7 @@ export async function looseSources(o: LooseOptions = {}): Promise<string | null>
   try { value = (o.read ?? (() => fs.readFileSync('/proc/sys/net/ipv4/conf/default/rp_filter', 'utf8')))() } catch { return null } // not Linux
   if (value.trim() !== '2') return null
   try { return looseSourcesWarning((await (o.ask ?? askEngine)()).engine, value)?.slice(WARNING.length) ?? null } catch (err) {
-    return `Docker did not say its version (${err instanceof Error ? err.message : err}), and with 26.0.1 to 26.1 this host's loose reverse path filtering would matter: run check-host.sh`
+    return `Docker did not say its version (${err instanceof Error ? err.message : err}), and with 26.0.2 to 26.1 this host's loose reverse path filtering would matter: run check-host.sh`
   }
 }
 
@@ -112,6 +125,7 @@ export async function requireEngine(ask: () => Promise<EngineVersions> = askEngi
     const problem = engineProblem(v)
     if (problem) throw new EngineTooOld(problem)
     if (engineOld(v) === null) log(`[executor] WARNING: Docker's version cannot be read (${JSON.stringify(v.engine)}, API ${JSON.stringify(v.api)}): going on. ${NEEDED}`)
+    else if (maybeFaulty(v)) log(`[executor] WARNING: Docker Engine 26.0.0 and 26.0.1 are not supported, and this one (${JSON.stringify(v.engine)}, API ${JSON.stringify(v.api)}) does not say which it is: going on. ${NEEDED}`)
     if (!numbers(v.compose)) log(`[executor] WARNING: the version of Purgatorium's own Docker Compose cannot be read (${JSON.stringify(v.compose)}): going on. ${NEEDED}`)
     return
   }

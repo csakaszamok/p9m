@@ -316,7 +316,7 @@ export const OP_SCHEMAS: Schemas = {
     entryId: SNAPSHOT_ID,
     way: tagged('how', {
       restore_in_place: object({ how: oneOf('restore_in_place'), typed: nullable(LINE(200)) }),
-      restore_as_new: object({ how: oneOf('restore_as_new'), name: LINE(200) }),
+      restore_as_new: object({ how: oneOf('restore_as_new'), underOldName: oneOf(true) }, { optional: ['underOldName'] }),
     }),
     own,
   }, { optional: ['own'] })),

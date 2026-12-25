@@ -18,7 +18,7 @@ import { generateCertBundle } from '../tls'
 import { rsaKeys } from './rsaStock'
 import { boostStart } from './startBoost'
 import { loadTemplate, type SandboxTemplate } from '../templateLoader'
-import { loadRuntime, type SandboxRuntime } from '../runtimeLoader'
+import { loadRuntime, type RuntimeEgress, type SandboxRuntime } from '../runtimeLoader'
 import { stampCapabilities } from '../capabilities'
 import { writePorts } from '../declaredPorts'
 import { appHostsFromCompose } from '../appUrls'
@@ -218,7 +218,7 @@ export interface MakeArgs { rawName: string; dir: string; owner: string; templat
 /** What the rest of a create needs to know of it */
 export interface Made { certs: ReturnType<typeof generateCertBundle> | null; extras: Record<string, string>; template: SandboxTemplate; innerText?: string; appDomain: string; registryUrl: string; hasFrps: boolean; timer: ReturnType<typeof createStepTimer> }
 
-/** Its name is another sandbox's: a create without a name draws another one */
+/** Its name is another sandbox's: a create that drew it draws another one */
 const nameTaken = (why: string) => Object.assign(new Error(why), { code: 'NAME_TAKEN' })
 const DRAW_AGAIN = ['NAME_TAKEN', 'CLEANING_UP', 'NAME_OWNED']
 
@@ -327,7 +327,7 @@ export const sandboxOps = {
   createSandbox(asked: Creating): Promise<CreatedSandbox> { return asCreate(() => this.createAny(asked)) },
 
   async createAny(asked: Creating): Promise<CreatedSandbox> {
-    // Without a name it may be one that already runs
+    // One that asks for nothing of its own may be one that already runs
     const r = await (await import('./pool/give')).tryReady(asked, asked.ownerKeys)
     if ('given' in r) return r.given
     const args = { ...asked, notFromPool: r.why }
@@ -341,7 +341,7 @@ export const sandboxOps = {
         if (!DRAW_AGAIN.includes((err as { code?: string }).code ?? '')) throw err
       }
     }
-    throw new ExecutorError(503, 'No free sandbox name was found: give one')
+    throw new ExecutorError(503, 'No free sandbox name was found')
   },
 
   async createNamed(args: Creating & { rawName: string }): Promise<CreatedSandbox> {
@@ -413,18 +413,18 @@ export const sandboxOps = {
     // Out through an egress gateway: the firewall is on (Purgatorium is on egress-net) and the runtime says on what
     // network. Otherwise the sandbox is made as it was before the firewall. Wanted but not ready (Purgatorium's start
     // has no answer yet, or got none): waited for a while, then refused; never made without its gateway
-    let egress: typeof runtime.egress | null = null
+    let network: RuntimeEgress['network'] | null = null
     if (runtime.egress) {
       const status = await egressStatusSettled()
       if (status === 'pending') throw new Error(egressPendingWhy())
-      if (status === 'active') egress = runtime.egress
+      if (status === 'active') network = runtime.egress.network
     }
     // Its own subnet (Kata: the dns service's fixed address; the gateway's /28). Asked here too, before anything is
     // written, so a full pool leaves no half-made sandbox directory; the block itself is taken under the lock below
-    const needsSubnet = egress !== null || JSON.stringify(runtime.docker_compose).includes('${subnet}')
+    const needsSubnet = network !== null || JSON.stringify(runtime.docker_compose).includes('${subnet}')
     const likely = needsSubnet ? await freeSubnet() : null
     // A full egress-net, or a runtime file the gateway cannot make safe (withGateway refuses it): refused here too
-    if (egress) withGateway(structuredClone(runtime.docker_compose), name, { network: egress.network, block: likely!, egressIp: freeEgressIp(), via: egressNet().via, own: '' })
+    if (network) withGateway(structuredClone(runtime.docker_compose), name, { network, block: likely!, egressIp: freeEgressIp(), via: egressNet().via, own: '' })
 
     // <raw>-docker.<domain>: where a Docker CLI reaches this dockerd through the gateway (TLS passed through)
     timer.lap('checks')
@@ -494,8 +494,8 @@ export const sandboxOps = {
     if (runsDocker) fs.mkdirSync(`${dir}/inner`, { recursive: true })
 
     const tokens = { frpToken: crypto.randomBytes(16).toString('hex'), frpsApiPassword: newFrpsApiPassword() }
-    for (const [file, text] of Object.entries(configFiles(runtime, egress !== null, tokens))) fs.writeFileSync(`${dir}/${file}`, text)
-    if (egress) {
+    for (const [file, text] of Object.entries(configFiles(runtime, network !== null, tokens))) fs.writeFileSync(`${dir}/${file}`, text)
+    if (network) {
       // Its rules, then Envoy's file from them: both there before the gateway's container is made
       try {
         writeState(name, newState())
@@ -522,11 +522,11 @@ export const sandboxOps = {
       await subnetLock(async () => {
         const block = await freeSubnet()
         Object.assign(vars, block)
-        if (!egress) { writeCompose(); return }
+        if (!network) { writeCompose(); return }
         // Its address on egress-net too: the first that no compose file names, taken before this one names it
-        writeCompose(gatedDoc(runtimeCompose, name, { network: egress.network, block, egressIp: freeEgressIp(), via: egressNet().via, own: vars.sandbox_path }, stack))
+        writeCompose(gatedDoc(runtimeCompose, name, { network, block, egressIp: freeEgressIp(), via: egressNet().via, own: vars.sandbox_path }, stack))
         forgetGateways()
-      }).catch(err => egress ? dropHalfMade(err) : Promise.reject(err))
+      }).catch(err => network ? dropHalfMade(err) : Promise.reject(err))
     } else writeCompose()
     let innerText: string | undefined
     if (createInnerStack) {

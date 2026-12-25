@@ -9,8 +9,10 @@ import { WEB_ONLY } from '../services/executor/boundary'
  * The p9m-executor service lists its environment explicitly: a variable its code reads that is not listed never
  * reaches it, and it would go by the default without anyone noticing.
  */
-const compose = yaml.load(fs.readFileSync(path.join(ROOT, 'docker-compose.yml'), 'utf8')) as { services: Record<string, { environment?: Record<string, string> }> }
-const executorEnv = compose.services['p9m-executor'].environment ?? {}
+const environmentIn = (file: string) => (yaml.load(fs.readFileSync(path.join(ROOT, file), 'utf8')) as { services: Record<string, { environment?: Record<string, string> }> }).services['p9m-executor'].environment ?? {}
+// The second file is added on Docker Desktop alone: only what a Linux executor does without may be set there
+const desktopEnv = environmentIn('docker-compose.desktop.yml')
+const executorEnv = { ...environmentIn('docker-compose.yml'), ...('P9M_GVISOR_SERVICE' in desktopEnv && { P9M_GVISOR_SERVICE: desktopEnv.P9M_GVISOR_SERVICE }) }
 
 /** Read, never set in the compose file: their default is right in the container (each with it) */
 const INTERNAL_ENV: Record<string, string> = {

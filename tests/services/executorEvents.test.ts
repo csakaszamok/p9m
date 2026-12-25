@@ -317,6 +317,22 @@ describe('the worker', () => {
     await new Promise(r => setTimeout(r, 450))
     expect(removeDynamicConfig).toHaveBeenCalledTimes(1) // not again after the resync
   })
+  it('a resync after a restart of the executor: the sessions of those it has started since are opened, as on the events missed', async () => {
+    const running = [{ name: 'p9m-again', incarnation: 'i', revision: 'r9', startedHere: true as const }, { name: 'p9m-ran-on', incarnation: 'j', revision: 'r8' }]
+    const { exec, calls } = fakeExecutor([
+      { boot: 'b', seq: 4, resync: { running: [], pendingRemovals: [], activeHolds: [], holds: [] } },
+      { boot: 'c', seq: 1, resync: { running, pendingRemovals: [], activeHolds: [], holds: [] } },
+    ])
+    const w = startExecutorEvents(exec, { retryMs: 1 }); stop = w.stop
+    await vi.waitFor(() => expect(calls).toHaveLength(3))
+    expect(vi.mocked(primeRun).mock.calls).toEqual([['p9m-again', { incarnation: 'i', revision: 'r9' }]])
+  })
+  it("the snapshot of the web's own start opens none: the session watch does, for those without one", async () => {
+    const { exec, calls } = fakeExecutor([{ boot: 'b', seq: 4, resync: { running: [{ name: 'p9m-long', incarnation: 'i', revision: 'r', startedHere: true }], pendingRemovals: [], activeHolds: [], holds: [] } }])
+    const w = startExecutorEvents(exec, { retryMs: 1 }); stop = w.stop
+    await vi.waitFor(() => expect(calls).toHaveLength(2))
+    expect(primeRun).not.toHaveBeenCalled()
+  })
   it('a failed drain is asked again (from the same place)', async () => {
     const { exec, calls } = fakeExecutor([new Error('executor away'), { boot: 'b', seq: 1, resync: { running: [], pendingRemovals: [], activeHolds: [], holds: [] } }])
     const w = startExecutorEvents(exec, { retryMs: 1 }); stop = w.stop

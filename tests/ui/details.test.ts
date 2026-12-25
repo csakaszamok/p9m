@@ -102,6 +102,19 @@ describe('details as a page', () => {
     loaded()
     expect(await opening).toBe(false)
   })
+  it('a reload during a create, at its unnamed address: the list, not a page that is not there', () => {
+    const { log, win } = setup('/?open=p9m-%28new%29')
+    expect(log).toEqual([])
+    expect(win.location.search).toBe('')
+  })
+  it('Back from the unnamed page, then Forward after the create ended: the list again', async () => {
+    const t = setup()
+    await t.page.open('p9m-(new)')
+    await t.go(-1)
+    await t.go(1)
+    expect(t.log).toEqual(['show p9m-(new)', 'hide p9m-(new)'])
+    expect([t.page.shown(), t.win.location.search]).toEqual([null, ''])
+  })
   it('opened by a link or a reload: shown at once; Back stays on p9m, with the list', async () => {
     const t = setup('/admin?open=p9m-a')
     expect(t.log).toEqual(['show p9m-a'])

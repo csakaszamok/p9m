@@ -93,7 +93,7 @@ const USER_SESSION_ALLOWED: Array<[string, RegExp]> = [
   ['GET', /^\/me$/],
   ['PUT', /^\/me\/theme$/],
   // The New sandbox form
-  ['GET', /^\/(templates|runtimes|sandbox-name)$/],
+  ['GET', /^\/(templates|runtimes)$/],
   ['GET', /^\/templates\/[^/]+$/],
   ['GET', /^\/sandboxes$/],
   ['POST', /^\/sandboxes$/],

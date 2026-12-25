@@ -131,6 +131,7 @@ describe('composeUp', () => {
     const said = vi.spyOn(console, 'error').mockImplementation(() => {})
     await expect(failing('Error response from daemon: path concatenation escapes the base directory, base: /var/lib/docker/volumes/p9m_sandboxes/_data, subpath: admin/p9m-a/ssh-host-keys')).rejects.toMatchObject({ message: 'a file of the sandbox was replaced by a link: ssh-host-keys' })
     expect(said).toHaveBeenCalledWith(expect.stringContaining('escapes the base directory'))
+    await expect(failing('Error response from daemon: unknown or invalid runtime name: gvisor')).rejects.toMatchObject({ message: expect.stringContaining('gVisor is not registered with Docker') })
     await expect(failing('no space left on device')).rejects.toThrow('Command failed')
     fs.rmSync(dir, { recursive: true })
   })

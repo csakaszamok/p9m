@@ -13,7 +13,9 @@ import { withMounts } from '../../services/hostMounts'
 import { withLimits } from '../../services/resources'
 import { withBinds } from './composeBodies'
 
-export const RUNTIME_NAMES = ['kata', 'qemu', 'sysbox', 'sysbox-vm'] as const
+export const RUNTIME_NAMES = ['gvisor', 'kata', 'qemu', 'sysbox', 'sysbox-vm'] as const
+/** Those 0.25.0 had: what was recorded or saved of it */
+export const OLD_RUNTIME_NAMES = ['kata', 'qemu', 'sysbox', 'sysbox-vm'] as const
 export const HOST_SANDBOXES = '/srv/p9m/opt/sandboxes'
 export const VM_BASE = `sha256.${'a'.repeat(64)}.165536.165536`
 const BLOCK = allocateSubnet('10.213.0.0/16', ['10.213.0.0/28'])!

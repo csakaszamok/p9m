@@ -57,7 +57,7 @@ const DAEMON = 'daemon.json'
 
 export const OFF_HERE = 'Outgoing traffic is not filtered on this server (EGRESS_FIREWALL=off, or Purgatorium is not on egress-net): no sandbox has a gateway to take off or put back'
 
-/** What the firewall is on this start: on (EGRESS_FIREWALL), and working (Purgatorium on egress-net). */
+/** What the firewall is on this start: on (EGRESS_FIREWALL), and working (Purgatorium on egress-net) */
 export interface Env { firewall: boolean; active: boolean }
 
 export type Plan =
@@ -104,11 +104,12 @@ export function planOf(text: string, state: EgressState | null, env: Env, images
   if (!egress) return { kind: 'skip', why: 'its runtime has no gateway (a custom runtime)' }
   const have = foxgloveVersion(sandbox.image)
   if (!have) return { kind: 'skip', why: `its image ${String(sandbox.image)} is not one that takes the gateway's route` }
-  if (older(have, MIN_GATEWAY_IMAGE) >= 0) return { kind: 'add', network: egress.network, text }
+  const network = egress.network
+  if (older(have, MIN_GATEWAY_IMAGE) >= 0) return { kind: 'add', network, text }
   const moved = movedImage(text, images)
   const now = moved === null ? null : foxgloveVersion(load(moved).services?.sandbox?.image)
   if (!moved || !now || older(now, MIN_GATEWAY_IMAGE) < 0) return { kind: 'skip', why: `its image cannot move to foxglove ${MIN_GATEWAY_IMAGE.join('.')} on this host yet` }
-  return { kind: 'add', network: egress.network, text: moved }
+  return { kind: 'add', network, text: moved }
 }
 
 /**

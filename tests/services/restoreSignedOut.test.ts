@@ -68,7 +68,7 @@ it('goes on to its end, as them, and asks nobody who they are any more', async (
   close = () => server.close()
   setExecutorForTests(createSocketExecutor({ path }))
 
-  await withLogin({ session: 's' }, () => askRestore(ANN, { of: { sandbox: 'p9m-shop' }, entryId: '0123456789abcdef'.repeat(4), way: { how: 'restore_as_new', name: 'new' } }))
+  await withLogin({ session: 's' }, () => askRestore(ANN, { of: { sandbox: 'p9m-shop' }, entryId: '0123456789abcdef'.repeat(4), way: { how: 'restore_as_new' } }))
   signedIn = false
   await vi.waitFor(() => expect(ran.map(r => r[0])).toContain('backup.restoreCommit'), { timeout: 10_000 })
 

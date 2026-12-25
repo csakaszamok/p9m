@@ -4,7 +4,7 @@
 // agent (hosts, reasons, counts): every value goes through esc, in text and in attributes alike.
 ;(function (root) {
   const P = typeof module !== 'undefined' && module.exports ? require('./panel.js') : root.P9mPanel
-  const { esc } = P
+  const { esc, moreList } = P
 
   /** What is and is not in force when the sandbox is not filtered: one sentence each */
   const FILTERED = {
@@ -108,7 +108,7 @@
   function waitingSection(v, ctx) {
     const rows = v.waiting.map(w => `<tr data-egress-line>${lineText(w, ctx.now)}<td class="egress-acts">${lineActions(w, v.may)}</td></tr>`)
     return `<h3>Waiting (${v.waiting.length})</h3>${rows.length
-      ? `<table class="panel-table egress-table"><tbody>${rows.join('')}</tbody></table>`
+      ? `<table class="panel-table egress-table"><tbody${moreList('panel waiting', 'waiting addresses')}>${rows.join('')}</tbody></table>`
       : '<p class="muted">Nothing waits: nothing was refused lately.</p>'}`
   }
 
@@ -116,7 +116,7 @@
   function refusedSection(v, ctx) {
     if (!Array.isArray(v.refused) || !v.refused.length) return ''
     const rows = v.refused.map(x => `<tr data-egress-line>${refusedText(x, ctx.now)}<td class="egress-acts">${lineActions(x, v.may, null, true)}</td></tr>`)
-    return `<h3>Refused (${v.refused.length})</h3><p class="muted">${REFUSED_TEXT[v.mode] ?? ''}</p><table class="panel-table egress-table"><tbody>${rows.join('')}</tbody></table>`
+    return `<h3>Refused (${v.refused.length})</h3><p class="muted">${REFUSED_TEXT[v.mode] ?? ''}</p><table class="panel-table egress-table"><tbody${moreList('panel refused', 'refused addresses')}>${rows.join('')}</tbody></table>`
   }
 
   function entriesSection(v, ctx) {
@@ -124,22 +124,22 @@
       const min = Math.max(1, Math.ceil((Date.parse(until) - (ctx.now ?? Date.now())) / 60000))
       return min >= 60 ? `${Math.floor(min / 60)} h ${min % 60} min left` : `${plural(min, 'minute')} left`
     }
-    const rows = v.entries.map(e => `<tr><td class="egress-host"><code>${hostHtml(target(e))}</code>${e.port === undefined && !e.ping ? ' <span class="muted">ports 80 and 443</span>' : ''}</td>
+    const rows = v.entries.map(e => `<tr${ctx.fresh?.has(keyOf(e)) ? ' data-keep' : ''}><td class="egress-host"><code>${hostHtml(target(e))}</code>${e.port === undefined && !e.ping ? ' <span class="muted">ports 80 and 443</span>' : ''}</td>
       <td class="muted">${e.until ? live(`e|${keyOf(e)}|${e.by_admin ? 'admin' : 'own'}|left`, left(e.until)) : 'until removed'}${e.by_admin ? ' · by an admin' : ''}</td>
       <td class="egress-acts">${v.may.change && (!e.by_admin || v.may.admin) ? button('remove', e, 'Remove', 'link danger-link', null, ` aria-label="${esc(`Remove ${target(e)} from allowed`)}"`) : ''}</td></tr>`)
     const base = v.base_list
-    const baseRow = `<tr><td><details class="egress-base" data-egress-keep="base"><summary>Base list (${base.entries.length})</summary><p class="muted">Allowed for every sandbox in block mode, set by the admin.</p><ul>${base.entries.map(b => `<li><code>${esc(b)}</code></li>`).join('')}</ul></details></td>
+    const baseRow = `<tr data-more-skip><td><details class="egress-base" data-egress-keep="base"><summary>Base list (${base.entries.length})</summary><p class="muted">Allowed for every sandbox in block mode, set by the admin.</p><ul>${base.entries.map(b => `<li><code>${esc(b)}</code></li>`).join('')}</ul></details></td>
       <td>${base.on ? '<span class="ok">✓ on</span>' : '<span class="muted">off</span>'}</td>
       <td class="egress-acts">${v.may.change ? `<button type="button" class="link" data-egress-act="base" data-on="${base.on ? 'false' : 'true'}">${base.on ? 'Turn off' : 'Turn on'}</button>` : ''}</td></tr>`
     const add = v.may.change ? ` ${button('add', null, '+ Add')}` : ''
-    return `<div class="egress-subhead"><h3>Allowed here</h3>${add}</div>${v.entries.length ? '' : '<p class="muted">Nothing allowed here yet.</p>'}<table class="panel-table egress-table"><tbody>${rows.join('')}${baseRow}</tbody></table>`
+    return `<div class="egress-subhead"><h3>Allowed here</h3>${add}</div>${v.entries.length ? '' : '<p class="muted">Nothing allowed here yet.</p>'}<table class="panel-table egress-table"><tbody${moreList('panel allowed', 'allowed addresses')}>${rows.join('')}${baseRow}</tbody></table>`
   }
 
   function destinationsSection(v) {
     const rows = v.destinations.map(d => `<tr><td class="egress-host"><code>${hostHtml(target(d))}</code></td><td class="num">${live(`d|${keyOf(d)}|connections`, plural(Number(d.connections), 'connection'))}</td><td class="num">${live(`d|${keyOf(d)}|size`, size(Number(d.sent) + Number(d.received)))}</td></tr>`)
     const make = v.mode === 'monitor' && v.may.change && v.destinations.length
       ? `<div class="actions">${button('make-list', null, 'Make these the allow list', '')}</div><p class="muted">Allows each of these on its port and switches to block mode: from then on only they get out.</p>` : ''
-    return `<h3>Where it talked to, 30 days</h3>${rows.length ? `<table class="panel-table egress-table"><tbody>${rows.join('')}</tbody></table>` : '<p class="muted">Nothing yet.</p>'}${make}`
+    return `<h3>Where it talked to, 30 days</h3>${rows.length ? `<table class="panel-table egress-table"><tbody${moreList('panel destinations', 'destinations')}>${rows.join('')}</tbody></table>` : '<p class="muted">Nothing yet.</p>'}${make}`
   }
 
   /** A dropped line's key (shapeOf, the cells a poll changes) */
@@ -166,13 +166,13 @@
     const off = v.may.admin
       ? `<p class="muted">Allow ping on a ping line allows ping to its names (or its address). Needs UDP? ${button('to-firewall', null, 'Firewall off', 'link')}, below: then nothing it sends out is filtered.</p>`
       : '<p class="muted">Only an admin can allow ping, or turn the firewall off for a sandbox that needs UDP.</p>'
-    return `<h3>Dropped by the firewall (24 hours)</h3><p class="muted">Ping passes the firewall only to what an admin allowed ping to; UDP (other than DNS) and other protocols never pass, in either mode. These were dropped.</p>${off}<table class="panel-table egress-table"><tbody>${rows.join('')}</tbody></table>`
+    return `<h3>Dropped by the firewall (24 hours)</h3><p class="muted">Ping passes the firewall only to what an admin allowed ping to; UDP (other than DNS) and other protocols never pass, in either mode. These were dropped.</p>${off}<table class="panel-table egress-table"><tbody${moreList('panel dropped', 'dropped lines')}>${rows.join('')}</tbody></table>`
   }
 
   function modeSection(v) {
     const on = m => v.mode === m
     const switcher = v.may.change
-      ? `<span class="mode-switch egress-mode" role="group" aria-label="Mode">${['block', 'monitor'].map(m => `<button type="button" aria-pressed="${on(m)}" data-egress-act="mode" data-mode="${m}"${m === 'monitor' && !v.may.monitor && !on(m) ? ' disabled' : ''}>${m === 'block' ? 'Block' : 'Monitor'}</button>`).join('')}</span>`
+      ? `<span class="muted">Mode:</span> <span class="mode-switch egress-mode" role="group" aria-label="Mode">${['block', 'monitor'].map(m => `<button type="button" aria-pressed="${on(m)}" data-egress-act="mode" data-mode="${m}"${m === 'monitor' && !v.may.monitor && !on(m) ? ' disabled' : ''}>${m === 'block' ? 'Block' : 'Monitor'}</button>`).join('')}</span>`
       : `<span class="muted">Mode: ${v.mode === 'block' ? 'Block' : 'Monitor'}</span>`
     const no = v.may.change && !v.may.monitor && v.mode === 'block' ? '<p class="muted">Only an admin can switch it to monitor mode.</p>' : ''
     const open = v.mode !== 'monitor' ? ''
@@ -212,7 +212,7 @@
     // Kept over the polls until the next action, or until it is dismissed
     const said = lines ? `<div class="egress-said">${lines}<button type="button" class="link" data-egress-act="dismiss" aria-label="Dismiss the message">Dismiss</button></div>` : ''
     if (v.filtered !== 'yes') {
-      const kept = v.entries.length ? `<h3>Saved, not in force now</h3><ul class="egress-kept">${v.entries.map(e => `<li><code>${hostHtml(target(e))}</code></li>`).join('')}</ul>` : ''
+      const kept = v.entries.length ? `<h3>Saved, not in force now</h3><ul class="egress-kept"${moreList('panel kept', 'saved entries')}>${v.entries.map(e => `<li><code>${hostHtml(target(e))}</code></li>`).join('')}</ul>` : ''
       // Why it is off: given to an admin only (off_why), an owner keeps the plain sentence
       const why = v.filtered === 'off' && v.off_why ? ` ${esc(v.off_why)}` : ''
       return `<div class="egress">${said}<p class="egress-off">${esc(FILTERED[v.filtered] ?? FILTERED.off)}${why}</p>${kept}${gatewaySection(v, ctx)}</div>`
@@ -230,6 +230,8 @@
       v.entries.map(e => [keyOf(e), e.until ?? null, e.by_admin]), v.waiting.map(line), (v.refused ?? []).map(line), v.destinations.map(keyOf),
       (v.dropped ?? []).map(x => [droppedKey(x), x.names ?? []])])
   }
+  /** Each entry's key, to tell one just added (ctx.fresh of egressTab) */
+  const entryKeys = v => v.entries.map(keyOf)
   /** A control of the tab, the same over a redraw: its act and what it acts on (a dataset) */
   const controlKey = d => [d.egressAct, d.sandbox, d.host, d.port, d.mode, d.ping, d.names].map(x => x ?? '').join('|')
 
@@ -438,14 +440,14 @@
       const acts = SANDBOX.test(x.sandbox) ? lineActions(x, may, x.sandbox, refused) : ''
       return `<tr data-egress-line><td>${short(x.sandbox)} <span class="muted">${esc((x.owner || 'admin') === 'admin' ? 'admin API' : x.owner)}</span></td>${text(x, ctx.now)}<td class="egress-acts">${acts}</td></tr>`
     }
-    const table = rows => `<table class="grid egress-table"><thead><tr><th>Sandbox</th><th>Address</th><th>Times</th><th>Last</th><th></th></tr></thead><tbody>${rows.join('')}</tbody></table>`
+    const table = (rows, key, what) => `<table class="grid egress-table"><thead><tr><th>Sandbox</th><th>Address</th><th>Times</th><th>Last</th><th></th></tr></thead><tbody${moreList(key, what)}>${rows.join('')}</tbody></table>`
     const rows = w.waiting.map(x => row(x, lineText, false))
     const refused = (w.refused ?? []).map(x => row(x, refusedText, true))
     return `<h2>Waiting for an admin (${w.waiting.length})</h2>
       <p class="muted">Private addresses, the host's own, and what is on the never list: refused in every sandbox until an admin allows them there.</p>
-      ${rows.length ? table(rows) : '<p class="muted">Nothing waits for an admin.</p>'}
+      ${rows.length ? table(rows, 'egress admin waiting', 'waiting addresses') : '<p class="muted">Nothing waits for an admin.</p>'}
       ${w.more ? '<p class="muted">Only the newest 1000 are shown: allow or refuse some to see the rest.</p>' : ''}
-      ${refused.length ? `<h3>Refused (${refused.length})</h3><p class="muted">Refused by hand, by an admin or the sandbox's owner: they do not wait here. Remove forgets the refusal: the next time the sandbox tries it, it waits again.</p>${table(refused)}` : ''}
+      ${refused.length ? `<h3>Refused (${refused.length})</h3><p class="muted">Refused by hand, by an admin or the sandbox's owner: they do not wait here. Remove forgets the refusal: the next time the sandbox tries it, it waits again.</p>${table(refused, 'egress admin refused', 'refused addresses')}` : ''}
       ${w.refused_more ? '<p class="muted">Only the newest 1000 are shown.</p>' : ''}`
   }
   const OFF_TEXT = 'Outgoing traffic is not filtered on this server: nothing below is in force, nothing is caught or counted.'
@@ -479,7 +481,7 @@
   const settingsBody = f => ({ base: listOf(f.base), never: listOf(f.never), new_mode: f.new_mode === 'monitor' ? 'monitor' : 'block', owners_may_monitor: f.owners_may_monitor === 'on' || f.owners_may_monitor === true })
   const savedNote = failed => failed.length ? `Saved. These gateways could not be told yet: ${failed.map(f => `${f.sandbox} (${f.error})`).join(', ')}` : 'Saved.'
 
-  const api = { FILTERED, MODE_TEXT, gatewayConfirm, PRIVATE_RANGES, REFUSED_TEXT, shapeOf, controlKey, listPlan, saveList, listSaved, listNote, noticePlan, ASK_TEXT, WAS, SANDBOX, isPrivate, target, egressTab, allowDialog, allowBody, pingDialog, pingBody, pingHosts, listDialog, waitingMark, counts, grown, noticeKeeper, noticeHtml, adminWaiting, firewallNote, settingsForm, settingsBody, savedNote }
+  const api = { entryKeys, FILTERED, MODE_TEXT, gatewayConfirm, PRIVATE_RANGES, REFUSED_TEXT, shapeOf, controlKey, listPlan, saveList, listSaved, listNote, noticePlan, ASK_TEXT, WAS, SANDBOX, isPrivate, target, egressTab, allowDialog, allowBody, pingDialog, pingBody, pingHosts, listDialog, waitingMark, counts, grown, noticeKeeper, noticeHtml, adminWaiting, firewallNote, settingsForm, settingsBody, savedNote }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mEgress = api
 })(typeof window !== 'undefined' ? window : globalThis)

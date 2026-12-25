@@ -31,17 +31,17 @@ const post = (body: unknown) => handler(new Request('http://localhost/sandboxes'
 describe('POST /sandboxes on a runtime that runs no Docker', () => {
   it('a template with services: 400, the sandbox is not made', async () => {
     vi.mocked(sandboxService.createSandbox).mockClear()
-    const res = await post({ name: 'vm1', runtime: 'vm', template: 'starter' })
+    const res = await post({ runtime: 'vm', template: 'starter' })
     expect(res.status).toBe(400)
     expect((await res.json()).error).toBe('this runtime runs no Docker: only the empty template')
     expect(sandboxService.createSandbox).not.toHaveBeenCalled()
   })
   it('the empty template: made', async () => {
-    const res = await post({ name: 'vm2', runtime: 'vm', template: 'empty' })
+    const res = await post({ runtime: 'vm', template: 'empty' })
     expect(res.status).toBe(201)
   })
   it('a Docker runtime still takes a template with services', async () => {
-    const res = await post({ name: 'sb1', runtime: 'sysbox', template: 'starter' })
+    const res = await post({ runtime: 'sysbox', template: 'starter' })
     expect(res.status).toBe(201)
   })
 })

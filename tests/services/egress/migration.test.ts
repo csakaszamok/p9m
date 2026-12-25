@@ -80,6 +80,7 @@ vi.mock('../../../services/docker', () => ({
   }),
   resolveHostSandboxesDir: vi.fn(async () => '/opt/p9m/opt/sandboxes'),
   restartIfRunning: vi.fn(async (n: string) => { restarted.push(n) }),
+  dockerHostInfo: vi.fn(async () => ({ OperatingSystem: 'Ubuntu 24.04' })),
   getSandboxState: vi.fn(async (n: string) => ({ status: lives.get(n)?.find(c => c.service === 'sandbox')?.state ?? 'exited' })),
   dockerSubnets: vi.fn(async () => []),
 }))
@@ -102,6 +103,7 @@ vi.mock('../../../services/executor/ownFolders', async orig => {
 let sysbox: number[] | null = [0, 7, 1]
 vi.mock('../../../services/sysboxVersion', async orig => ({ ...await orig<typeof import('../../../services/sysboxVersion')>(), sysboxVersion: vi.fn(async () => sysbox) }))
 vi.mock('../../../services/kataVersion', async orig => ({ ...await orig<typeof import('../../../services/kataVersion')>(), kataVersion: vi.fn(async () => [4, 3, 1]) }))
+vi.mock('../../../services/gvisorVersion', async orig => ({ ...(await orig<typeof import('../../../services/gvisorVersion')>()), gvisorVersion: async () => null }))
 
 const m = await import('../../../services/egress/migration')
 const { setEgressAddress, forgetGateways } = await import('../../../services/egress/gateways')
@@ -123,7 +125,8 @@ const { composeUp, composeCreate, composeDown, composeUpService } = await import
 const { projectContainers } = await import('../../../services/docker')
 const { claimStart, startInProgress } = await import('../../../services/startClaim')
 const { setLock } = await import('../../../services/lockWrite')
-const { dockerSubnets } = await import('../../../services/docker')
+const { dockerSubnets, dockerHostInfo } = await import('../../../services/docker')
+const { _resetQemuHost } = await import('../../../services/qemuHost')
 const { markWoken, isCreating } = await import('../../../services/executor/busy')
 const { announceStarted } = await import('../../../services/executor/events')
 const { removeOnce } = await import('../../../services/removing')
@@ -206,6 +209,16 @@ describe('planOf', () => {
     const gatedText = fileOf(composeOf('p9m-a'))
     expect(m.planOf(gatedText, stateOf('p9m-a'), { firewall: false, active: true })).toMatchObject({ kind: 'remove' })
     expect(m.planOf(rendered('sysbox', 'p9m-b', NEW), null, { firewall: false, active: true })).toEqual({ kind: 'none' })
+  })
+  it('gvisor: an internal macvlan network on every host, which Docker is not asked about', async () => {
+    const text = rendered('gvisor', 'p9m-a', 'ghcr.io/csakaszamok/foxglove:0.17.0-gvisor')
+    expect(m.planOf(text, null, ON)).toMatchObject({ kind: 'add', network: 'macvlan' })
+    _resetQemuHost()
+    vi.mocked(dockerHostInfo).mockClear()
+    put('p9m-a', text)
+    expect(await m.migrateEgress()).toEqual(['p9m-a'])
+    expect(docOf('p9m-a').networks.default).toMatchObject({ driver: 'macvlan', internal: true })
+    expect(dockerHostInfo).not.toHaveBeenCalled()
   })
   it('on, but Purgatorium not on egress-net: nothing', () => {
     expect(m.planOf(rendered('sysbox', 'p9m-a', NEW), null, { firewall: true, active: false })).toEqual({ kind: 'none' })

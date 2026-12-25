@@ -2,7 +2,7 @@ import { throwSignIn } from '../login/asCaller'
 import { RefusedError } from './access'
 
 /** The HTTP status of each refusal */
-const STATUS: Record<RefusedError['code'], number> = { OFF: 404, NOT_FOUND: 404, NO_BACKUP: 404, NOT_ALLOWED: 403, CONSENT_REQUIRED: 403, INVALID: 400, BUSY: 409 }
+const STATUS: Record<RefusedError['code'], number> = { OFF: 404, NOT_FOUND: 404, NO_BACKUP: 404, NOT_ALLOWED: 403, CONSENT_REQUIRED: 403, INVALID: 400, BUSY: 409, UNAVAILABLE: 503 }
 
 /** The API's answer to a refusal; a sign-in that is over is thrown on, anything else is logged (its message only) and a 500. */
 export function refusedAnswer(err: unknown, route: string): Response {

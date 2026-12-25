@@ -6,13 +6,18 @@ let sysbox: number[] | null = [0, 7, 1]
 vi.mock('../../services/sysboxVersion', async importActual => ({ ...await importActual<typeof import('../../services/sysboxVersion')>(), sysboxVersion: vi.fn(async () => sysbox) }))
 let kata: number[] | null = [4, 3, 1]
 vi.mock('../../services/kataVersion', async importActual => ({ ...await importActual<typeof import('../../services/kataVersion')>(), kataVersion: vi.fn(async () => kata) }))
-let desktop = false
+let gvisor: number[] | null = [20261224, 0]
+vi.mock('../../services/gvisorVersion', async importActual => ({ ...await importActual<typeof import('../../services/gvisorVersion')>(), gvisorVersion: vi.fn(async () => gvisor) }))
+let desktop: boolean | Error = false
 let kvm: string | null = null
-vi.mock('../../services/qemuHost', () => ({ KVM_UNCHECKED: 'cannot check KVM right now', onDockerDesktopWindows: vi.fn(async () => desktop), kvmProblem: vi.fn(async () => kvm) }))
+vi.mock('../../services/qemuHost', () => ({ KVM_UNCHECKED: 'cannot check KVM right now', onDockerDesktopWindows: vi.fn(async () => desktop === true), onDockerDesktop: vi.fn(async () => { if (desktop instanceof Error) throw desktop; return desktop }), kvmProblem: vi.fn(async () => kvm) }))
 vi.stubEnv('RUNTIMES_DIR', './runtimes')
-const { defaultRuntime, runtimeMissing, qemuWrongHost, runtimeAllowed, allowedRuntimes, _resetDefaultRuntime } = await import('../../services/defaultRuntime')
+const { defaultRuntime, runtimeMissing, qemuWrongHost, runtimeAllowed, allowedRuntimes, gvisorServiceOn, hostHasGvisor, _resetDefaultRuntime } = await import('../../services/defaultRuntime')
 
-beforeEach(() => { _resetDefaultRuntime(); installed = ['runc']; kata = [4, 3, 1]; desktop = false; kvm = null })
+beforeEach(() => { _resetDefaultRuntime(); installed = ['runc']; kata = [4, 3, 1]; gvisor = [20261224, 0]; desktop = false; kvm = null })
+
+/** What docker-compose.desktop.yml gives the executor */
+const SERVICE = { P9M_GVISOR_SERVICE: 'on' }
 
 describe('defaultRuntime', () => {
   it('auto (the default): sysbox, with or without sysbox-runc on the host (a create then says sysbox is missing)', async () => {
@@ -50,6 +55,35 @@ describe('defaultRuntime', () => {
     expect(await defaultRuntime({ DEFAULT_RUNTIME: 'dind' })).toBe('qemu')
     desktop = false
     expect(await defaultRuntime({ DEFAULT_RUNTIME: 'sysbox' })).toBe('sysbox')
+  })
+  it('auto: gvisor on Docker Desktop with its service, with or without KVM, also while it is not registered yet', async () => {
+    desktop = true
+    for (const k of [null, 'no /dev/kvm']) { kvm = k; expect(await defaultRuntime(SERVICE)).toBe('gvisor') }
+  })
+  it('auto: not where ALLOWED_RUNTIMES leaves it out, nor on a Linux server whatever the variable says', async () => {
+    desktop = true
+    expect(await defaultRuntime({ ...SERVICE, ALLOWED_RUNTIMES: 'sysbox,qemu' })).toBe('qemu')
+    desktop = false; installed = ['runc', 'gvisor']
+    expect(await defaultRuntime(SERVICE)).toBe('sysbox')
+  })
+  it('auto: a Docker that does not say what host it is gets no guess; without the service it is not asked', async () => {
+    desktop = new Error('Docker did not say what host this is')
+    await expect(defaultRuntime(SERVICE)).rejects.toBe(desktop)
+    expect(await defaultRuntime({})).toBe('sysbox')
+    expect(await defaultRuntime({ ...SERVICE, DEFAULT_RUNTIME: 'kata' })).toBe('kata')
+  })
+})
+
+describe('gVisor on this host', () => {
+  it("its service is in use where docker-compose.desktop.yml says on", () => {
+    expect(gvisorServiceOn(SERVICE)).toBe(true)
+    expect(gvisorServiceOn({})).toBe(false)
+    expect(gvisorServiceOn({ P9M_GVISOR_SERVICE: '' })).toBe(false)
+  })
+  it('whether Docker lists it is asked each time', async () => {
+    expect(await hostHasGvisor()).toBe(false)
+    installed = ['runc', 'gvisor']
+    expect(await hostHasGvisor()).toBe(true)
   })
 })
 
@@ -103,6 +137,49 @@ describe('runtimeMissing: qemu on a Linux host with KVM and the default list', (
   })
 })
 
+describe('runtimeMissing: gvisor', () => {
+  it('gvisor missing: what to do on each host', async () => {
+    expect(await runtimeMissing('gvisor')).toMatch(/run scripts\/install-gvisor\.sh/)
+    expect(await runtimeMissing('gvisor', SERVICE)).toMatch(/run scripts\/install-gvisor\.sh/)
+    desktop = true
+    expect(await runtimeMissing('gvisor')).toMatch(/docker-compose\.desktop\.yml/)
+    expect(await runtimeMissing('gvisor', SERVICE)).toMatch(/not registered with Docker yet.*try again in a moment/)
+  })
+  it('gvisor missing and Docker does not say what host it is: no guess', async () => {
+    desktop = new Error('Docker did not say what host this is')
+    await expect(runtimeMissing('gvisor', SERVICE)).rejects.toBe(desktop)
+  })
+  it('a list of runtimes without gvisor is asked for again after 10 s, one with it is kept', async () => {
+    vi.useFakeTimers()
+    try {
+      await runtimeMissing('gvisor'); installed = ['runc', 'gvisor']
+      expect(await runtimeMissing('gvisor')).not.toBeNull()
+      vi.advanceTimersByTime(10_001)
+      expect(await runtimeMissing('gvisor')).toBeNull()
+      installed = ['runc']
+      vi.advanceTimersByTime(10_001)
+      expect(await runtimeMissing('gvisor')).toBeNull()
+    } finally { vi.useRealTimers() }
+  })
+  it('a gVisor that is too old names both versions and how to upgrade; an unknown version does not refuse', async () => {
+    installed = ['runc', 'gvisor']; gvisor = [20261201, 0]
+    const old = /gVisor release-20261201\.0 on this host is too old.*release-20261224\.0 or newer/
+    expect(await runtimeMissing('gvisor')).toMatch(old)
+    expect(await runtimeMissing('gvisor')).toMatch(/scripts\/install-gvisor\.sh/)
+    desktop = true
+    expect(await runtimeMissing('gvisor')).toMatch(old)
+    expect(await runtimeMissing('gvisor')).toMatch(/add docker-compose\.desktop\.yml to COMPOSE_FILE/)
+    expect(await runtimeMissing('gvisor')).not.toMatch(/install-gvisor|docker compose pull/)
+    expect(await runtimeMissing('gvisor', SERVICE)).toMatch(old)
+    expect(await runtimeMissing('gvisor', SERVICE)).toMatch(/docker compose pull && docker compose up -d/)
+    expect(await runtimeMissing('gvisor', SERVICE)).not.toMatch(/install-gvisor/)
+    gvisor = null
+    expect(await runtimeMissing('gvisor', SERVICE)).toBeNull()
+    gvisor = [20261224, 0]
+    expect(await runtimeMissing('gvisor')).toBeNull()
+  })
+})
+
 describe('runtimeMissing: kata and others', () => {
   it('kata without a kata runtime in Docker says how to install it', async () => {
     expect(await runtimeMissing('kata')).toMatch(/Kata is not installed.*scripts\/install-kata\.sh/)
@@ -123,10 +200,10 @@ describe('runtimeMissing: kata and others', () => {
 })
 
 describe('ALLOWED_RUNTIMES', () => {
-  it('empty or unset: sysbox, qemu and sysbox-vm; all: every runtime', () => {
-    expect(allowedRuntimes({})).toEqual(['sysbox', 'qemu', 'sysbox-vm'])
-    expect(allowedRuntimes({ ALLOWED_RUNTIMES: '' })).toEqual(['sysbox', 'qemu', 'sysbox-vm'])
-    expect(allowedRuntimes({ ALLOWED_RUNTIMES: ' , ' })).toEqual(['sysbox', 'qemu', 'sysbox-vm'])
+  it('empty or unset: sysbox, qemu, sysbox-vm and gvisor; all: every runtime', () => {
+    expect(allowedRuntimes({})).toEqual(['sysbox', 'qemu', 'sysbox-vm', 'gvisor'])
+    expect(allowedRuntimes({ ALLOWED_RUNTIMES: '' })).toEqual(['sysbox', 'qemu', 'sysbox-vm', 'gvisor'])
+    expect(allowedRuntimes({ ALLOWED_RUNTIMES: ' , ' })).toEqual(['sysbox', 'qemu', 'sysbox-vm', 'gvisor'])
     expect(runtimeAllowed('kata', {})).toBe(false)
     expect(runtimeAllowed('sysbox', {})).toBe(true)
     expect(runtimeAllowed('sysbox-vm', {})).toBe(true)
@@ -134,7 +211,7 @@ describe('ALLOWED_RUNTIMES', () => {
     expect(runtimeAllowed('kata', { ALLOWED_RUNTIMES: 'all' })).toBe(true)
   })
   it('the removed dind in the list counts for nothing: alone it is the default list', () => {
-    expect(allowedRuntimes({ ALLOWED_RUNTIMES: 'dind' })).toEqual(['sysbox', 'qemu', 'sysbox-vm'])
+    expect(allowedRuntimes({ ALLOWED_RUNTIMES: 'dind' })).toEqual(['sysbox', 'qemu', 'sysbox-vm', 'gvisor'])
     expect(allowedRuntimes({ ALLOWED_RUNTIMES: 'sysbox, DIND' })).toEqual(['sysbox'])
     expect(runtimeAllowed('dind', { ALLOWED_RUNTIMES: 'sysbox,dind' })).toBe(false)
     expect(runtimeAllowed('dind', { ALLOWED_RUNTIMES: 'all' })).toBe(false)

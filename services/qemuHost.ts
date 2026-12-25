@@ -1,19 +1,36 @@
 import { dockerHostInfo } from './docker'
+import { ExecutorError } from './executor/errors'
 import { KVM_UNCHECKED } from './allowedRuntimes'
 import { selfContainerId } from './selfContainer'
 import { helperCommand } from './helperCommands'
 
 let desktop: Promise<boolean> | null = null
+let anyDesktop: boolean | null = null
 let kvm: Promise<string | null> | null = null
 
 /** Tests: ask Docker, and probe KVM, again. */
-export function _resetQemuHost(): void { desktop = null; kvm = null }
+export function _resetQemuHost(): void { desktop = null; anyDesktop = null; kvm = null }
 
 /** Whether Docker here is Docker Desktop on Windows (its engine runs in WSL 2). The qemu runtime is for that host; Linux uses kata. */
 export function onDockerDesktopWindows(): Promise<boolean> {
   return desktop ??= (async () => dockerHostInfo())()
     .then(i => i.OperatingSystem === 'Docker Desktop' && /WSL2/i.test(i.KernelVersion ?? ''))
     .catch(() => false)
+}
+
+const HOST_UNKNOWN = 'Docker did not say what host this is: try again in a minute'
+
+/** Whether Docker here is Docker Desktop, on any system. Rejects (503) when Docker cannot be asked or names no system (it
+ * is just starting): that is no answer, is not kept, and must not count as a Linux server. */
+export async function onDockerDesktop(): Promise<boolean> {
+  if (anyDesktop !== null) return anyDesktop
+  let why = 'its answer names no operating system'
+  const os = await dockerHostInfo().then(i => i.OperatingSystem, err => { why = err instanceof Error ? err.message : String(err) })
+  if (!os) {
+    console.warn(`[host] ${HOST_UNKNOWN} (${why})`)
+    throw new ExecutorError(503, HOST_UNKNOWN)
+  }
+  return anyDesktop = os === 'Docker Desktop'
 }
 
 export { KVM_UNCHECKED }

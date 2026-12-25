@@ -21,7 +21,7 @@ export function nameNotMadeAgain(name: string): string | null {
 }
 
 const SCRIPT = 'docker compose exec p9m-executor node /app/scripts/clone-sandbox.mjs'
-const wayOut = (name: string) => `Copy it to a new sandbox under another name: ${SCRIPT} pack ${name}, then ${SCRIPT} unpack <copy> <new name> (docs: Copy a sandbox). Then delete it`
+const wayOut = (name: string) => `Copy it to a new sandbox under another name: ${SCRIPT} pack ${name}, then ${SCRIPT} unpack <copy> (docs: Copy a sandbox). Then delete it`
 
 /** Before its containers are taken down to be made anew, or for good */
 export function assertMadeAgain(name: string): void {

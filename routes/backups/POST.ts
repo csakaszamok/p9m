@@ -10,7 +10,7 @@ import { askRestore } from '../../services/restoreAsNew'
 import { addAuditDetail, setAuditActor, setAuditTarget } from '../../services/audit/context'
 
 /** The fields, with the most characters of each */
-const FIELDS = { sandbox: 100, deleted: 100, do: 10, when: 10, time: 10, day: 10, cron: 100, tz: 100, entry: 100, how: 10, name: 200 }
+const FIELDS = { sandbox: 100, deleted: 100, do: 10, when: 10, time: 10, day: 10, cron: 100, tz: 100, entry: 100, how: 10, name: 200, old: 1 }
 type Fields = Record<keyof typeof FIELDS, string>
 
 const badForm = () => new RefusedError('INVALID', 'Something in the form was missing or wrong: try again')
@@ -41,9 +41,12 @@ async function act(caller: Principal, f: Fields): Promise<string> {
   if ((f.sandbox === '') === (f.deleted === '')) throw badForm()
   if (f.do === 'restore') {
     if (f.how !== 'new' && f.how !== 'in_place') throw badForm()
+    // The server names a new one; old: the choice of a removed sandbox's own name, never a name typed
+    if (f.how === 'new' && f.name !== '') throw new RefusedError('INVALID', 'No name can be given: the server names the new sandbox')
+    if (f.old !== '' && !(f.old === '1' && f.how === 'new')) throw badForm()
     const { name } = await askRestore(caller, {
       of: f.sandbox ? { sandbox: f.sandbox } : { backupId: f.deleted }, entryId: f.entry, own: true,
-      way: f.how === 'new' ? { how: 'restore_as_new', name: f.name } : { how: 'restore_in_place', typed: f.name },
+      way: f.how === 'new' ? { how: 'restore_as_new', ...(f.old ? { underOldName: true as const } : {}) } : { how: 'restore_in_place', typed: f.name },
     })
     return f.how === 'new' ? `The new sandbox ${shortName(name)} will be made from the backup.` : `${shortName(name)} will be restored.`
   }

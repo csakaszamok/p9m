@@ -36,7 +36,8 @@ export interface Envelope {
 
 /** What the web rebuilds from when it has missed events (its start, a gap): what is true now */
 export interface Snapshot {
-  running: Array<{ name: string } & Run>
+  /** startedHere: a run this executor started and announced. A web whose cursor is of an earlier one has missed that event */
+  running: Array<{ name: string; startedHere?: true } & Run>
   /** Removed, and the web not done with them yet: it forgets each as on its sandbox.removed */
   pendingRemovals: Removal[]
   /** Holds waiting for the web's quiet (services/backup/quiet.ts): a web that resyncs goes quiet for them too */
@@ -62,6 +63,9 @@ export function announce(e: Omit<Envelope, 'v' | 'eventId' | 'boot' | 'seq' | 'a
   return theJournal().append({ v: 1, eventId: randomUUID(), at: new Date().toISOString(), ...e })
 }
 
+/** Sandbox → the revision of its latest announced start */
+const startedHere = new Map<string, string>()
+
 /** A start that worked: a new run, and its event. Never in the way of the start (nothing for a sandbox that is gone, or
  * is nobody's yet: the web learns of that one when it is given) */
 export function announceStarted(name: string, dir: string): Run | null {
@@ -69,7 +73,10 @@ export function announceStarted(name: string, dir: string): Run | null {
   if (isNobodys(name)) return null
   try {
     const run = newRun(name, dir)
-    if (run) announce({ kind: 'sandbox.started', name, ...run })
+    if (run) {
+      startedHere.set(name, run.revision)
+      announce({ kind: 'sandbox.started', name, ...run })
+    }
     return run
   } catch (err) { console.error(`[events] ${name}: its start not announced:`, err instanceof Error ? err.message : err); return null }
 }
@@ -92,7 +99,7 @@ const parts: Array<(s: Snapshot) => Promise<void>> = [async s => {
     if (hold) s.holds.push({ name: c.name, holdId: hold.since })
     if (c.status !== 'running') continue
     const run = runOf(c.name)
-    if (run) s.running.push({ name: c.name, ...run })
+    if (run) s.running.push({ name: c.name, ...run, ...(startedHere.get(c.name) === run.revision ? { startedHere: true as const } : {}) })
   }
 }]
 
@@ -141,6 +148,7 @@ export async function announcedForTests(after: Cursor | null): Promise<Envelope[
 export async function resetEventsForTests(): Promise<void> {
   await journal?.close()
   journal = null
+  startedHere.clear()
   draining = false
   lastDrain = 0
 }

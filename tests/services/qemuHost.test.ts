@@ -14,7 +14,8 @@ vi.mock('dockerode', () => ({
     }
   },
 }))
-const { kvmProblem, probeKvm, onDockerDesktopWindows, _resetQemuHost, KVM_UNCHECKED } = await import('../../services/qemuHost')
+const { kvmProblem, probeKvm, onDockerDesktop, onDockerDesktopWindows, _resetQemuHost, KVM_UNCHECKED } = await import('../../services/qemuHost')
+const { dockerHostInfo } = await import('../../services/docker')
 
 beforeEach(() => { _resetQemuHost(); docker.start.mockReset(); docker.start.mockResolvedValue(undefined); docker.status = 0; docker.removed = 0 })
 
@@ -75,5 +76,28 @@ describe('onDockerDesktopWindows', () => {
     expect(await onDockerDesktopWindows()).toBe(false)
     _resetQemuHost(); info = { OperatingSystem: 'Ubuntu 24.04', KernelVersion: '6.8.0' }
     expect(await onDockerDesktopWindows()).toBe(false)
+  })
+})
+
+describe('onDockerDesktop', () => {
+  it('Docker Desktop on any kernel; the answer is kept', async () => {
+    info = { OperatingSystem: 'Docker Desktop', KernelVersion: '6.10.14-linuxkit' }
+    expect(await onDockerDesktop()).toBe(true)
+    info = { OperatingSystem: 'Ubuntu 24.04' }
+    expect(await onDockerDesktop()).toBe(true)
+    _resetQemuHost()
+    expect(await onDockerDesktop()).toBe(false)
+  })
+  it('a Docker that does not answer is not a Linux server: asked again', async () => {
+    vi.mocked(dockerHostInfo).mockRejectedValueOnce(new Error('starting')).mockResolvedValueOnce({ OperatingSystem: 'Docker Desktop' })
+    await expect(onDockerDesktop()).rejects.toMatchObject({ status: 503, message: 'Docker did not say what host this is: try again in a minute' })
+    expect(await onDockerDesktop()).toBe(true)
+  })
+  it.each([{}, { OperatingSystem: '' }])('an answer without an operating system is none: refused and not kept (%j)', async answer => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    info = answer
+    await expect(onDockerDesktop()).rejects.toMatchObject({ status: 503, message: 'Docker did not say what host this is: try again in a minute' })
+    info = { OperatingSystem: 'Docker Desktop' }
+    expect(await onDockerDesktop()).toBe(true)
   })
 })

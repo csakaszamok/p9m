@@ -20,13 +20,15 @@ const G = 2 ** 30
 
 let owners: Record<string, string>
 let ran: Array<[string, Caller]>
+/** The name the next create draws: a person gives none */
+let drawn: string
 /** The executor with its checks; its create makes the sandbox */
 function setup(more: Partial<CheckDeps> = {}) {
   const inner = {
     call: vi.fn(async (c: Caller, op: OpName, args: { rawName?: string; owner?: string }) => {
       ran.push([op, c])
       if (op !== 'sandbox.create') return null
-      const name = `p9m-${args.rawName}`
+      const name = `p9m-${args.rawName ?? drawn}`
       owners[name] = args.owner!
       there.set(name, `made-${there.size + 1}`)
       return { name }
@@ -38,11 +40,11 @@ function setup(more: Partial<CheckDeps> = {}) {
     userMax: () => ({ cpus: 4, memory: 8 * G }), defaultLimits: () => ({ cpus: 2, memory: 4 * G }), mountRoots: () => [], mountsNow: () => [], ...more,
   })
 }
-const create = { rawName: 'new', innerStack: false, owner: ANN.sub, ownerKeys: SIGNED }
+const create = { innerStack: false, owner: ANN.sub, ownerKeys: SIGNED }
 const created = (exec: Executor, name = 'p9m-new', incarnation = there.get(name) ?? 'gone') => exec.call(FOLLOW, 'sandbox.created', { name, ms: 5, incarnation })
 const no = (p: Promise<unknown>, rule: RegExp = /^follow-up: /) => expect(p).rejects.toMatchObject({ status: 403, message: expect.stringMatching(rule) })
 
-beforeEach(() => { owners = {}; ran = []; there.clear(); resetFollowUpsForTests(); resetJobsForTests() })
+beforeEach(() => { owners = {}; ran = []; drawn = 'new'; there.clear(); resetFollowUpsForTests(); resetJobsForTests() })
 afterEach(() => { vi.useRealTimers() })
 
 describe('follow-up: how long a create took', () => {
@@ -62,7 +64,8 @@ describe('follow-up: how long a create took', () => {
     await exec.call(ADMIN, 'sandbox.create', create)
     await created(exec)
     const token: Principal = { sub: ANN.sub, role: 'user', via: 'token', tokenId: 't', creator: ['p9m-a'] }
-    await exec.call(token, 'sandbox.create', { ...create, rawName: 'two' })
+    drawn = 'two'
+    await exec.call(token, 'sandbox.create', create)
     await created(exec, 'p9m-two')
     expect(ran.at(-1)![1]).toMatchObject({ sub: ANN.sub, tokenId: 't', creator: ['p9m-a', 'p9m-two'] })
     expect(token.creator).toEqual(['p9m-a'])
@@ -80,7 +83,8 @@ describe('follow-up: how long a create took', () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     const exec = setup()
     await exec.call(ANN, 'sandbox.create', create)
-    await exec.call(ANN, 'sandbox.create', { ...create, rawName: 'two' })
+    drawn = 'two'
+    await exec.call(ANN, 'sandbox.create', create)
     vi.setSystemTime(Date.now() + CREATED_WITHIN_MS - 1)
     await created(exec)
     vi.setSystemTime(Date.now() + 2)

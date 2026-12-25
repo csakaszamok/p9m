@@ -280,12 +280,15 @@ export function checked(inner: Executor, given: Partial<CheckDeps> = {}): Execut
     if (limits.memory !== undefined && limits.memory > max.memory) throw new ExecutorError(400, `limits.memory: over ${admin ? "the host's" : 'what a user may set'}`)
   }
 
-  async function checkCreate(p: Principal, args: OpIn<'sandbox.create'>): Promise<void> {
+  async function checkCreate(p: Principal, args: OpIn<'sandbox.create'>, followUp: boolean): Promise<void> {
     if (p.sandbox !== undefined) throw refused('a token for one sandbox makes none')
     if (!isAdmin(p) && args.owner !== p.sub) throw refused('owner: only the admin makes a sandbox for someone else')
     const deps = await d()
     if (args.runtime !== undefined && !deps.allowedRuntimes().includes(args.runtime)) throw refused('runtime not allowed')
     if (args.template !== undefined && !deps.templates().includes(args.template)) throw refused('template not known')
+    // The server names a new sandbox. Only restore-backups.mjs, with the admin token, gives the name a backup has; a
+    // restore as new's create is its follow-up, whose name followUp.ts pins to the job's
+    if (args.rawName !== undefined && !followUp && !(isAdmin(p) && p.via === 'admin-token')) throw refused('rawName: the server names a new sandbox')
     if (args.limits) await withinLimits(p, args.limits)
   }
 
@@ -346,7 +349,7 @@ export function checked(inner: Executor, given: Partial<CheckDeps> = {}): Execut
       case 'named': await reach(p, a.name as string); break
       case 'names': for (const n of a.names as string[]) await reach(p, n); break
       case 'list': break
-      case 'create': await checkCreate(p, args as OpIn<'sandbox.create'>); break
+      case 'create': await checkCreate(p, args as OpIn<'sandbox.create'>, isSystem(caller)); break
       case 'open': break
     }
     if (SESSION_ONLY.has(op) && p.via !== 'session') throw refused(`only from a browser session: ${op}`)

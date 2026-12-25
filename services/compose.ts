@@ -10,7 +10,7 @@ import { dockerode } from './dockerClient'
 import { NO_DOCKER } from './noDocker'
 import { assertEnvoyFile } from './egress/envoyFile'
 import { hostFolderWords } from './hostMounts'
-import { ownFileWords } from './mountRefusal'
+import { startWords } from './mountRefusal'
 import { assertFilesThere, usesSystemVolume } from './composeFiles'
 import { notMadeAgain, assertMadeAgain } from './executor/notMadeAgain'
 import { refuseIfRemoving } from './removing'
@@ -52,9 +52,10 @@ async function startUnlessHeld(composePath: string, start: () => Promise<void>):
   const p = usesSystemVolume(path.dirname(composePath)) ? import('./executor/systemBase').then(m => m.systemReady(path.basename(path.dirname(composePath)))).then(start) : start()
   underWay.add(p)
   try { await p } catch (err) {
-    // A file or host folder it mounts is gone, or behind a link that leads out: Docker names only its own path of the volume
+    // A file or host folder it mounts is gone, or behind a link that leads out (Docker names only its own path of the
+    // volume), or gVisor is not registered with Docker, or the kernel has no macvlan
     const { stderr, message } = err as { stderr?: unknown; message?: unknown }
-    let said = ownFileWords(`${stderr}\n${message}`)
+    let said = startWords(`${stderr}\n${message}`)
     if (said) console.error(`[start] ${path.basename(path.dirname(composePath))}: ${said} (Docker: ${String(stderr || message).trim()})`)
     else try { said = hostFolderWords(`${message} ${stderr}`, fs.readFileSync(composePath, 'utf8')) } catch { /* no file to look in */ }
     throw said ? Object.assign(new Error(said, { cause: err }), { stderr: said }) : err

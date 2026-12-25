@@ -26,8 +26,18 @@ describe('accessOfHost: cached for a few seconds (every request of a non-public 
   it('an unknown address of a running sandbox reads its labels afresh, at most every 2 s', async () => {
     const { accessOfHost, forgetHosts } = await import('../../../services/appAccess/hosts')
     forgetHosts()
+    // Date.now itself: the time between two fresh reads goes by it, not by the `now` passed in
     const t = { now: 2_000_000 }
-    for (const h of ['shop-a.example.com', 'shop-b.example.com', 'shop-c.example.com']) expect((await accessOfHost(h, { now: () => t.now }))!.access).toBe('owner')
-    expect(count.fresh).toBe(1)
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => t.now)
+    try {
+      for (const h of ['shop-a.example.com', 'shop-b.example.com', 'shop-c.example.com']) expect((await accessOfHost(h))!.access).toBe('owner')
+      expect(count.fresh).toBe(1)
+      t.now += 1_999
+      await accessOfHost('shop-d.example.com')
+      expect(count.fresh).toBe(1)
+      t.now += 1
+      await accessOfHost('shop-e.example.com')
+      expect(count.fresh).toBe(2)
+    } finally { clock.mockRestore() }
   })
 })

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks whether this machine is ready for Purgatorium, before the first `docker compose up`.
-# Changes nothing on the host; the sysbox check runs one `docker run --rm ghcr.io/csakaszamok/alpine:3.22` (pulls it), the Kata check another,
-# and the egress firewall's check makes a test macvlan network and removes it.
+# Changes nothing on the host; the sysbox check runs one `docker run --rm ghcr.io/csakaszamok/alpine:3.22` (pulls it), the Kata and gVisor checks
+# one each, and the egress firewall's check makes a test macvlan network and removes it.
 #
 #   curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.26.1/check-host.sh | bash -s -- [domain]
 #   ./check-host.sh [domain]     # domain: the HOST_DOMAIN you plan to use, e.g. dev.example.com (UI: p9m.dev.example.com)
@@ -35,6 +35,25 @@ env_bare() {
     *) v=${v%% #*}; v=${v%"${v##*[![:space:]]}"} ;;
   esac
   printf '%s\n' "$v"
+}
+# unescaped TEXT: mountinfo's \ooo as the characters. %b reads \0ooo: without the 0 a digit after it would count in
+unescaped() { local bs=$'\134'; printf '%b' "${1//"$bs"/"${bs}0"}"; }
+# Purgatorium's and Docker's own folders, one a line: it takes no HOST_MOUNT_ROOTS entry that is, holds or is in one
+own_folders() {
+  local d docker_dir='' backup
+  printf '%s\n' "$PWD" "$(pwd -P)" /var/lib/containerd /run/containerd
+  [ ! -d opt/sandboxes ] || (cd opt/sandboxes 2>/dev/null && pwd -P)
+  ! $docker_ok || docker_dir=$(dk info --format '{{.DockerRootDir}}' 2>/dev/null || true)
+  # As it is named, and where it leads: it may be a link
+  printf '%s\n' "${docker_dir:-/var/lib/docker}"
+  readlink -f "${docker_dir:-/var/lib/docker}" 2>/dev/null || true
+  # A local BACKUP_REPOSITORY, and what an override file mounts from elsewhere
+  backup=$(env_bare BACKUP_REPOSITORY); backup=${backup#local:}
+  case "$backup" in /*) printf '%s\n' "${backup%/}" ;; esac
+  while IFS= read -r d; do
+    case "$d" in *'$'*|'') continue ;; esac
+    (cd "$d" 2>/dev/null && pwd -P) || printf '%s\n' "$d"
+  done < <(sed -nE 's#^[^\#]*-[[:space:]]*["'"'"']?([./][^:"'"'"']*):/(opt/sandboxes|opt/archive|app/backup|app/data|app/data/executor|app/certs|app/traefik-dynamic)(:[a-z,]+)?["'"'"']?[[:space:]]*$#\1#p' docker-compose*.yml 2>/dev/null | sort -u)
 }
 has() { command -v "$1" >/dev/null 2>&1; }
 # docker ...: at most 30 s, so a daemon that does not answer is reported instead of hanging the check
@@ -83,19 +102,296 @@ mount_hardened() {
   grep -qx nosuid <<< "$opts" && grep -qx nodev <<< "$opts"
 }
 
-# The runtimes .env allows (empty: sysbox only; all: every one; the removed dind counts for nothing). The Kata checks run only where Kata is meant to be used.
+# The programs that run as root on the host, of the releases we recommend (docs/install.md, the installers), as
+# released. A line each: runtime, version, `uname -m`, which program, its SHA-256. `download` is the release file they
+# were read from, with the sum its project publishes (SHA-512 for gVisor). To renew: fetch that file, check it against
+# the published sum, unpack it (run nothing) and sha256sum the programs. tests/runtimeSums.test.ts holds these lines
+# against the installers
+RELEASED='
+gvisor 20261224.0 x86_64 download 844c787f2a6a2aaf1df37a6d079e2316b82d519cfc3ae57b551f15d51f631b401e4b2f12f28ee3ded0388e41bfe386bc279453f57f67a88a62c3af9e211dd3f9
+gvisor 20261224.0 x86_64 gvisor-bin/checkpointgofer 813a0112553887acc8d6b0fcc45035d912a3dcab0f1f919afd12eea19b729465
+gvisor 20261224.0 x86_64 gvisor-bin/gvisor-proc-umounter 62e0e37cdcebba6e991218e262fa08c0681ac71e4b479c45796769305c52f8aa
+gvisor 20261224.0 x86_64 gvisor-bin/gvisor-sentry-prewarmer e93a0d2c15c1a9803d0b30ecc9445aca549a9fb4f01343f81031ccdee2cf9f18
+gvisor 20261224.0 x86_64 gvisor-bin/gvisor_sentry 92812e80cc7b0f6f117251f2f3acd8752b606b35f64dbf3887ba13475c285045
+gvisor 20261224.0 x86_64 gvisor-bin/runsc-fd-parking 731dec557c22cada6664ad617ad22c597627d1b69511aab52c4ee249552cb56a
+gvisor 20261224.0 x86_64 gvisor-bin/runsc-metric-server 0d80b49f6926b4333dc71e509fae82b8397b24d524bee637e97e14061bed5476
+gvisor 20261224.0 x86_64 gvisor-bin/runsc-netgofer 181b161ad345c2c0cf05fbe1c7e3e584e0ed995bf148668e62780ea93e933c41
+gvisor 20261224.0 x86_64 runsc 3e8ef96229c99a5a4588669c9c06083e00f706c7c8439986a99c88a5d6498122
+gvisor 20261224.0 aarch64 download 97a2d3a63f0b5edbc8bce586fde05b835771ec62c298e388ab6963a5510c11b4f56303c73baedbf2cdedb77070a18c1de981f45147a74586d34c9ef5dc2c0e34
+gvisor 20261224.0 aarch64 gvisor-bin/checkpointgofer 3ac4dc6020438c91629e0c2900f07179f6b1228304af6f8ee049512fc5dc8fb8
+gvisor 20261224.0 aarch64 gvisor-bin/gvisor-proc-umounter c58adb3e05f2d8116a28b4588a17bdb07975b00bdc5a617d14ce08037ab5da36
+gvisor 20261224.0 aarch64 gvisor-bin/gvisor-sentry-prewarmer a6ce2cb44c06071543c1236ee13dbab56905ae2db29c4ebb3ea04bdc14e4335e
+gvisor 20261224.0 aarch64 gvisor-bin/gvisor_sentry 741c3a2cc865219c0703c7d93cee56bb30e0eb4ef231e77dd6e7cdfcb6a8b394
+gvisor 20261224.0 aarch64 gvisor-bin/runsc-fd-parking ffdcac4bc1ccee8254e06e3c45bb807b2052d766837f5c52a21049f9795d3f5b
+gvisor 20261224.0 aarch64 gvisor-bin/runsc-metric-server d5b8eee674a206df6e17c83497be4aa339e6ff3fc5edfd464cdca9112ee0cfe0
+gvisor 20261224.0 aarch64 gvisor-bin/runsc-netgofer 3fb01921dba04779233e32a42f55475ed04f4706c6d0819a881b4237276709a6
+gvisor 20261224.0 aarch64 runsc 53e58ff275c40a44c95f98f1b4a188286c29450642e5191a4e11c1bce7cc6948
+sysbox 0.7.2 x86_64 download 50cde0e1124c2f028792ca66ab6b3949730ec38768dca1ef93d669802275ddd9
+sysbox 0.7.2 x86_64 sysbox-runc fc974e035e8b6f9543cf0f391ebc5dd3a56ae2f05e0fa8ff78b9b23f6f75c681
+sysbox 0.7.2 x86_64 sysbox-mgr 0418e6fc58262ef0249b0c66f49d61d153fcb6fc812d465555afe3bb41439d9b
+sysbox 0.7.2 x86_64 sysbox-fs 4878cffe08ec480e0970bc055586a61f5abed97c5c2bed398fb4d8647500a442
+sysbox 0.7.2 aarch64 download b565c1ae4fbd4df4892e771edf121e4308db5b4699402b45768d00cda52ea2e9
+sysbox 0.7.2 aarch64 sysbox-runc 7c3a363ce9cd5b53d84b894984a3cdb5bb9de8aecc1841d50de7f35f4464f359
+sysbox 0.7.2 aarch64 sysbox-mgr f49a3715c8dffb4d3c7620ff7f47cb6257622ce3beab87defb3aa19a7032ec5b
+sysbox 0.7.2 aarch64 sysbox-fs 07057b5a42a802282b5f3aede4b57c5307f5a97cd104ef8bb10116f42b235bd1
+kata 4.3.1 x86_64 download 1463a2b86845f4d3d8e87f2f764ec59856fc0fee3520967a79ade32762be2e97
+kata 4.3.1 x86_64 shim c9a43977c61ff649c8233efd9ce6cf28e0bf777523071e838b8ebc3362f57016
+kata 4.3.1 x86_64 cloud-hypervisor aad0ebc0075a5b0c29e0629b9afba0048074a57ae3a8c1356b618c3d9232c5d8
+kata 4.3.1 x86_64 qemu 6c0dab34e6b191ccf933c57c3a97f166b50250b616319a706fc492b78c20b3d6
+kata 4.3.1 x86_64 virtiofsd 15b2e72a78cc08a9bd8a6943e89fb69c88cb3cbeb63069efceade835342ac7d4
+kata 4.3.1 x86_64 kernel f87d8359035cb7557b16a319e6431ea09b183e62268aef436bf8dc6530d786b6
+kata 4.3.1 x86_64 kernel 3432f6a4fe359ce7984181ef95b74afbce5fd69d9c5db2ac526a81d5ed3dc387
+kata 4.3.1 x86_64 image 6770db2cca5710593f27c9ac5e1d9d7aab836422695a5e5c4807496a92a0f24d
+kata 4.3.1 aarch64 download 2c5bf7cde334ad5307d482f45cceda496f91c9b6b96f5278c47f4f4eac1bbae6
+kata 4.3.1 aarch64 shim ffcf82b475f75d6ecf6f2b72a87f9c8a93b47496a48642ffb593bbb2f7fb7b72
+kata 4.3.1 aarch64 cloud-hypervisor e8a6d9786ea678e739f1a386682846e93742dcb9c7b6e3e0c62e3bda6cff0ef3
+kata 4.3.1 aarch64 qemu 503297f34e8b6e42e3a61585d1cf4366b664723cfbf7b41f4067b13cef673e96
+kata 4.3.1 aarch64 virtiofsd 4b43f4f6de6500203b01214a790314eea4182f5f110594ddb28ae2805622f06f
+kata 4.3.1 aarch64 kernel dece388830720fe8bddb41552fff5f486240aeece5acc0aebc1812761e3e3f66
+kata 4.3.1 aarch64 kernel ab73f7a921cfe3d39f09139fa9cd1a6353075fd94e05e54b63359c59b5aa310b
+kata 4.3.1 aarch64 image 69f9a76e5a2563b7c74d1f271f3a904240f50ef405465f832021525894519f97
+'
+# released_version RUNTIME: the version the sums are of
+released_version() { awk -v r="$1" '$1 == r { print $2; exit }' <<< "$RELEASED"; }
+# others_write PATH: others than root can write to this one itself, by its owner, mode or ACL
+others_write() {
+  local owner group mode
+  read -r owner group mode < <(stat -L -c '%u %g %a' "$1" 2>/dev/null) || return 1
+  if [ "$owner" != 0 ] || (( 8#$mode & 2 )) || { [ "$group" != 0 ] && (( 8#$mode & 16 )); }; then return 0; fi
+  has getfacl || return 1
+  # A user or group named in an ACL; with a mask what is left of it follows as "#effective:"
+  getfacl -cp -- "$1" 2>/dev/null | grep -E '^(user|group):[^:]+:' | grep -v '^user:root:' | sed 's/.*#effective://; s/^[a-z]*:[^:]*://' | grep -q '^.w'
+}
+# path_steps PATH: every folder and file the kernel goes through to reach PATH, the links followed one at a time.
+# Fails when they lead round
+path_steps() {
+  local rest=$1 at='' part next target hops=0
+  [[ "$rest" == /* ]] || rest=$PWD/$rest
+  printf '/\n'
+  while rest=${rest#"${rest%%[!/]*}"}; [ -n "$rest" ]; do
+    part=${rest%%/*}; rest=${rest#"$part"}
+    case "$part" in .) continue ;; ..) at=${at%/*}; continue ;; esac
+    next=$at/$part
+    if [ -L "$next" ]; then
+      hops=$((hops + 1))
+      [ $hops -le 40 ] && target=$(readlink "$next") || return 1
+      [[ "$target" != /* ]] || at=''
+      rest=$target/$rest
+      continue
+    fi
+    at=$next
+    printf '%s\n' "$at"
+  done
+}
+# writable PATH: the first step to PATH that others than root can write to; fails with 1 when none, 2 when the way
+# cannot be followed
+writable() {
+  local step steps
+  steps=$(path_steps "$1") || return 2
+  while IFS= read -r step; do
+    if others_write "$step"; then printf '%s\n' "$step"; return 0; fi
+  done <<< "$steps"
+  return 1
+}
+# folder_fix FOLDER: what to do about a folder others than root can write to, on the way to a runtime's program
+folder_fix() {
+  local owner
+  owner=$(stat -L -c %u "$1" 2>/dev/null) || owner=0
+  case "$owner:$1" in
+    0:*) ;;
+    # Another owner there can be the Kata release's own: install-kata.sh of 0.26 and before unpacked it into / as it was
+    *:/opt/kata|*:/opt/kata/*) echo "chown -R root:root /opt/kata"; return ;;
+    *:/|*:/opt) echo "chown root:root $1 (this folder only, not what is in it)"; return ;;
+  esac
+  echo "move the program to a folder only root can write"
+}
+# locked NAME WHICH PATH [WHICH PATH...]: nobody but root can put another program in these places. Says where one can
+# (each place once), and fails: what it names is then not to be run
+locked() {
+  local name=$1 path open rc bad=0
+  shift
+  while [ $# -gt 1 ]; do
+    path=$2
+    shift 2
+    rc=0
+    open=$(writable "$path") || rc=$?
+    if [ $rc = 2 ]; then
+      bad=1
+      [[ "$seen" == *" $path "* ]] || warn "$path: its links cannot be followed, not checked and $name not compared"
+      seen+="$path "
+    elif [ $rc = 0 ]; then
+      bad=1
+      [[ "$seen" != *" $open "* ]] || continue
+      seen+="$open "
+      if [ -d "$open" ]; then fail "$open is writable by others than root: whoever can write there can have the host run a program of their own as root ($path)" "$(folder_fix "$open")"
+      else fail "$open is writable by others than root: whoever can write there can have the host run a program of their own as root ($path)" "chown root:root $(printf %q "$open") && chmod go-w $(printf %q "$open")"; fi
+    fi
+  done
+  return $bad
+}
+# programs RUNTIME NAME VERSION FIX WHICH PATH [WHICH PATH...]: each installed program against its released sum, VERSION
+# being what the program itself reports. It says "released" only when every one of them was compared and is (partial=1:
+# the caller could not name them all). Not who is root on the host's work: that one can change this script too
+programs() {
+  local runtime=$1 name=$2 version=$3 fix=$4 released arch which path real sums sum wrong=0 other=0 good=() odd=() skipped=() unread=''
+  shift 4
+  released=$(released_version "$runtime")
+  arch=$(uname -m)
+  [ -z "$version" ] || [ "$version" = "$released" ] || other=1
+  locked "$name" "$@" || wrong=1
+  while [ $# -gt 1 ]; do
+    which=$1 path=$2
+    shift 2
+    real=$(readlink -f "$path" 2>/dev/null) || real=$path
+    sums=$(awk -v r="$runtime" -v v="$released" -v a="$arch" -v w="$which" '$1 == r && $2 == v && $3 == a && $4 == w { print $5 }' <<< "$RELEASED")
+    [ -n "$sums" ] || continue
+    if [ ! -e "$real" ] && [ -x "$(dirname "$real")" ]; then
+      # Another version may be laid out otherwise: nothing of it is compared anyway
+      if [ $other = 1 ]; then skipped+=("$path"); else warn "$path is not there: not compared with the released $name $released" "$fix"; wrong=1; fi
+    elif [ ! -f "$real" ] || ! sum=$(sha256sum 2>/dev/null < "$real"); then
+      if [ $other = 1 ]; then skipped+=("$path"); else warn "$path cannot be read: not compared with the released $name $released" "run this script as root"; wrong=1; fi
+    elif [[ $'\n'$sums$'\n' == *$'\n'"${sum%% *}"$'\n'* ]]; then good+=("$path")
+    elif [ "$version" = "$released" ]; then fail "$path is not the released one ($name $released)" "$fix. A distribution's own build of this version has other sums too"; wrong=1
+    elif [ -z "$version" ]; then warn "$path was not compared: the version of $name cannot be told" "$fix"; wrong=1
+    else odd+=("$path")
+    fi
+  done
+  [ ${#skipped[@]} = 0 ] || unread="; not there or not readable: ${skipped[*]}"
+  if [ -z "$(awk -v r="$runtime" -v a="$arch" '$1 == r && $3 == a' <<< "$RELEASED")" ]; then
+    hint "$name: its programs were not compared, there are no sums for $arch"
+  elif [ $other = 1 ] && [ ${#good[@]} -gt 0 ] && [ ${#odd[@]} -gt 0 ]; then
+    warn "$name says it is $version, but some of its programs are the released $released ones and these are not: ${odd[*]}$unread" "the version is what the program itself says: if you did not install $version, $fix"
+  elif [ $other = 1 ] && [ $((${#odd[@]} + ${#skipped[@]})) -gt 0 ]; then
+    hint "$name $version: its programs were not compared, the sums here are of $released$unread"
+  elif [ "$wrong" = 0 ] && [ "$partial" = 0 ] && [ ${#good[@]} -gt 0 ]; then
+    ok "the $name programs are the released ones ($released): ${good[*]}"
+  fi
+}
+# system_path NAME: where the services of the system (dockerd, containerd) find it, not this shell's PATH
+system_path() {
+  local d
+  local IFS=:
+  for d in ${P9M_SYSTEM_PATH:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}; do
+    [ ! -f "$d/$1" ] || { printf '%s\n' "$d/$1"; return 0; }
+  done
+  return 1
+}
+# The lists of each runtime's programs, "which path" pairs in LIST. partial=1: not every one could be told
+# gvisor_list RUNSC: runsc as Docker has it, and the programs it runs from beside it
+gvisor_list() {
+  local runsc=$1 folder which
+  LIST=() partial=0
+  [[ -z "$runsc" || "$runsc" == /* ]] || runsc=$(system_path "$runsc") || runsc=''
+  if [ -z "$runsc" ]; then warn "cannot tell which program Docker starts for gvisor: not compared"; partial=1; return 0; fi
+  folder=$(dirname "$(readlink -f "$runsc" 2>/dev/null || echo "$runsc")")
+  LIST=(runsc "$runsc")
+  while IFS= read -r which; do
+    LIST+=("$which" "$folder/$which")
+  done < <(awk -v v="$(released_version gvisor)" -v a="$(uname -m)" '$1 == "gvisor" && $2 == v && $3 == a && $4 != "download" && $4 != "runsc" { print $4 }' <<< "$RELEASED")
+}
+# sysbox_list: sysbox-runc as Docker has it (also in sysbox_runc), sysbox-mgr and sysbox-fs as systemd starts them
+sysbox_list() {
+  local which path
+  LIST=() partial=0
+  sysbox_runc=$(docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -o '"sysbox-runc":{[^}]*}' | grep -oE '"path":"[^"]*"' | head -1 | cut -d'"' -f4)
+  [[ -z "$sysbox_runc" || "$sysbox_runc" == /* ]] || sysbox_runc=$(system_path "$sysbox_runc") || sysbox_runc=''
+  if [ -n "$sysbox_runc" ]; then LIST=(sysbox-runc "$sysbox_runc")
+  else warn "cannot tell which sysbox-runc Docker starts: not compared"; partial=1; fi
+  for which in sysbox-mgr sysbox-fs; do
+    path=''
+    ! has systemctl || path=$(systemctl show -p ExecStart --value "$which" 2>/dev/null | sed -n 's/^{ path=\([^ ;]*\).*/\1/p' | head -1)
+    if [ -n "$path" ]; then LIST+=("$which" "$path")
+    else warn "cannot tell which program systemd starts as $which: not compared"; partial=1; fi
+  done
+}
+# kata_registered: kata_shim, the shim Docker starts for its runtime kata, or else kata_why, why that cannot be told.
+# `docker info` does not say a runtimeType: daemon.json has it, read by jq, which as Docker takes the last of two keys
+kata_registered() {
+  local file=${P9M_DAEMON_JSON:-/etc/docker/daemon.json} said
+  kata_shim='' kata_why=''
+  case "$(ps -C dockerd -o args= 2>/dev/null)" in
+    *--config-file[=\ ]/etc/docker/daemon.json*) ;;
+    *--config-file*) kata_why="dockerd is started with --config-file, another file than $file"; return 0 ;;
+  esac
+  has jq || { kata_why="jq is not installed (it reads $file)"; return 0; }
+  if ! said=$(jq -r 'if ([keys[] | select(ascii_downcase == "runtimes")] - ["runtimes"]) != [] then "?runtimes"
+      else (.runtimes.kata // null) as $k
+        | if $k == null then "?none"
+          elif (($k | keys) - ["options", "path", "runtimeArgs", "runtimeType"]) != [] then "?keys"
+          elif ([($k.options // {}) | keys[] | ascii_downcase] | index("configpath")) != null then "?configpath"
+          else $k.runtimeType // "" end
+      end' "$file" 2>/dev/null); then kata_why="$file cannot be read"; return 0; fi
+  said=${said%$'\r'}
+  case "$said" in
+    /*) kata_shim=$said ;;
+    io.containerd.kata.v2) kata_shim=$(system_path containerd-shim-kata-v2) || kata_why="no containerd-shim-kata-v2 where containerd looks for it" ;;
+    '?none') kata_why="$file has no runtime kata, so Docker has it from elsewhere" ;;
+    '?configpath') kata_why="$file gives the shim a config of its own (options.ConfigPath)" ;;
+    '?'*) kata_why="$file has keys that are not known here" ;;
+    *) kata_why="its runtimeType in $file is ${said:-not there}" ;;
+  esac
+}
+# toml_get FILE SECTION KEY: KEY = "value" (an absolute path or a word) of [SECTION]. Nothing for any other way of
+# writing it, nor for a file with strings over several lines, where a line may not be what it looks like
+toml_get() {
+  ! grep -qE "\"\"\"|'''" "$1" 2>/dev/null || return 0
+  awk -v section="[$2]" -v key="$3" '
+    { sub(/\r$/, "") }
+    /^[ \t]*\[/ { line = $0; sub(/^[ \t]*/, "", line); sub(/[ \t]*(#.*)?$/, "", line); inside = line == section; next }
+    inside && $0 ~ "^[ \t]*" key "[ \t]*=[ \t]*\"[^\"\\\\]*\"[ \t]*(#.*)?$" { split($0, part, "\""); print part[2]; exit }
+  ' "$1" 2>/dev/null
+}
+# kata_list SHIM CONFIG: the shim, and of the hypervisor the config picks its monitor, file server, kernel and image
+kata_list() {
+  local name which key value
+  LIST=(shim "$1") partial=0
+  name=$(toml_get "$2" runtime hypervisor_name)
+  case "$name" in
+    clh) which=cloud-hypervisor ;;
+    qemu) which=qemu ;;
+    '') warn "cannot read hypervisor_name of [runtime] in $2: the VM's monitor, virtiofsd, kernel and image are not compared"; partial=1; return 0 ;;
+    *) hint "the VM's monitor in $2 is $name: its programs are not compared with released ones"; partial=1; return 0 ;;
+  esac
+  for key in path virtio_fs_daemon kernel image; do
+    value=$(toml_get "$2" "hypervisor.$name" "$key")
+    if [[ "$value" != /* ]]; then warn "cannot read $key of [hypervisor.$name] in $2: not compared"; partial=1; continue; fi
+    case "$key" in path) LIST+=("$which" "$value") ;; virtio_fs_daemon) LIST+=(virtiofsd "$value") ;; *) LIST+=("$key" "$value") ;; esac
+  done
+}
+# kata_overrides CONFIG: the folder of drop-ins beside it when it holds anything: Kata reads every file there, whatever
+# its name, and each changes the config. Fails with 2 when the folder cannot be read
+kata_overrides() {
+  local folder entries
+  folder=$(dirname "$1")/config.d
+  [ -d "$folder" ] || return 0
+  entries=$(ls -A "$folder" 2>/dev/null) || return 2
+  [ -z "$entries" ] || printf '%s\n' "$folder"
+}
+# gvisor_programs VERSION FIX, sysbox_programs VERSION, kata_programs VERSION: LIST against the released sums
+gvisor_programs() { [ ${#LIST[@]} = 0 ] || programs gvisor gVisor "$1" "$2" "${LIST[@]}"; }
+sysbox_programs() {
+  [ ${#LIST[@]} = 0 ] || programs sysbox sysbox "$1" "reinstall sysbox $(released_version sysbox) from its release, checking the package's SHA-256 (https://csakaszamok.github.io/p9m/latest/install/#update-sysbox), and find out who changed it" "${LIST[@]}"
+}
+kata_programs() { programs kata Kata "$1" "move /opt/kata away and run scripts/install-kata.sh again (it downloads and checks the release anew), and find out who changed it" "${LIST[@]}"; }
+# Places others than root can write to that were named already; the lists' own
+seen=' ' partial=0 LIST=() sysbox_runc=''
+
+# The runtimes .env allows (empty: the default list, as services/allowedRuntimes.ts has it; all: every one; the removed dind counts for nothing). The Kata and gVisor checks run only where that one is meant to be used.
 allowed_raw=$(env_get ALLOWED_RUNTIMES | tr 'A-Z' 'a-z' | tr -d ' ')
 allowed=$(tr , '\n' <<< "$allowed_raw" | grep -vx -e dind -e '' | paste -sd, - || true)
 default_runtime=$(env_get DEFAULT_RUNTIME | tr 'A-Z' 'a-z' | tr -d ' ')
-sysbox_allowed=false kata_allowed=false kata_wanted=false
+allowed_says=${allowed:-(empty: sysbox, qemu, sysbox-vm and gvisor)}
+sysbox_allowed=false kata_allowed=false kata_wanted=false gvisor_allowed=false gvisor_wanted=false
 [[ -z "$allowed" || ",$allowed," == *",sysbox,"* || ",$allowed," == *",all,"* ]] && sysbox_allowed=true
 [[ ",$allowed," == *",kata,"* || ",$allowed," == *",all,"* ]] && kata_allowed=true
 # DEFAULT_RUNTIME=kata alone does not allow it (every create is refused then), but it says Kata is meant to be used
 [[ ",$allowed," == *",kata,"* || "$default_runtime" == kata ]] && kata_wanted=true
+[[ -z "$allowed" || ",$allowed," == *",gvisor,"* || ",$allowed," == *",all,"* ]] && gvisor_allowed=true
+[[ ",$allowed," == *",gvisor,"* || "$default_runtime" == gvisor ]] && gvisor_wanted=true
 
 section "System"
 if [ "$(uname -s)" != Linux ]; then
-  fail "Not Linux ($(uname -s))" "Purgatorium runs on a Linux host (Docker Desktop on Windows with KVM works for trying it, not for a server; Windows without KVM: a Linux VM, https://csakaszamok.github.io/p9m/latest/windows-vm/)"
+  fail "Not Linux ($(uname -s))" "Purgatorium runs on a Linux host (Docker Desktop on Windows works for trying it, not for a server: https://csakaszamok.github.io/p9m/latest/install/#windows-docker-desktop)"
 else
   # shellcheck disable=SC1091
   os=$( (. /etc/os-release 2>/dev/null && echo "$PRETTY_NAME") || echo Linux)
@@ -130,13 +426,16 @@ else
   docker_ok=true
   engine=$(dk version --format '{{.Server.Version}}' 2>/dev/null); api=$(dk version --format '{{.Server.APIVersion}}' 2>/dev/null)
   # As services/executor/engine.ts: the API version decides (some builds have a version of their own), then the engine's
-  needs='Purgatorium 0.26.0 or later needs Docker Engine 26.0 (API 1.45) or newer and does not start without it'
+  needs='Purgatorium 0.27.0 or later needs Docker Engine 26.0.2 (API 1.45) or newer and does not start without it'
   engine_old=unknown
   if [[ "$api" =~ ^[0-9]+\.[0-9]+$ ]]; then version_ge "$api" 1.45 && engine_old=no || engine_old=yes
   elif [[ "$engine" =~ ^v?([1-9][0-9]*)([.+~-]|$) ]]; then [ "${BASH_REMATCH[1]}" -ge 26 ] && engine_old=no || engine_old=yes; fi
   if [ $engine_old = yes ]; then fail "Docker Engine ${engine:-?} (API ${api:-?}): $needs" "update Docker Engine: https://docs.docker.com/engine/install/"
   elif [ $engine_old = unknown ]; then warn "Docker Engine ${engine:-?} (API ${api:-?}): its version cannot be read" "$needs"
-  elif [[ "$engine" =~ ^v?26\.0\.[01]([^0-9]|$) ]]; then warn "Docker Engine $engine: when it refuses to restart a container, a docker exec open in it hangs" "update to 26.0.2 or newer"
+  elif [[ "$engine" =~ ^v?26\.0\.[01]([^0-9]|$) ]]; then fail "Docker Engine $engine: $needs. When 26.0.0 or 26.0.1 refuses to restart a container, a docker exec open in it hangs" "update Docker Engine: https://docs.docker.com/engine/install/"
+  # The API of 26.0 and 26.1 (or none), and no version of the engine that tells them apart
+  elif [[ ( "$api" = 1.45 || ! "$api" =~ ^[0-9]+\.[0-9]+$ ) && ( ! "$engine" =~ ^v?[1-9][0-9]*([.+~-]|$) || "$engine" =~ ^v?26(\.0)?([+~-]|$) ) ]]; then
+    warn "Docker Engine ${engine:-?} (API ${api:-?}): 26.0.0 and 26.0.1 are not supported, and this one does not say which it is" "$needs"
   else ok "Docker Engine ${engine:-(API $api)}"; fi
   if compose=$(dk compose version --short 2>/dev/null); then
     compose=${compose#v}
@@ -155,8 +454,9 @@ if $docker_ok; then
     fail "the kernel has no CPU quotas (CONFIG_CFS_BANDWIDTH)" "p9m-inner has a CPU limit and cannot start without them: use a kernel that has them, or take the line cpus: 1 of p9m-inner out of docker-compose.yml"
   fi
   runtimes=$(docker info --format '{{range $k, $v := .Runtimes}}{{$k}} {{end}}' 2>/dev/null)
-  # ALLOWED_RUNTIMES=all allows Kata wherever Docker has it: then its host checks apply too
+  # ALLOWED_RUNTIMES=all allows Kata and gVisor wherever Docker has them: then their host checks apply too
   [[ ",$allowed," == *",all,"* && " $runtimes " == *" kata "* ]] && kata_wanted=true
+  [[ ",$allowed," == *",all,"* && " $runtimes " == *" gvisor "* ]] && gvisor_wanted=true
   # The privileged dind runtime was removed: a name left in .env does nothing
   if [[ ",$allowed_raw," == *",dind,"* ]]; then
     warn "ALLOWED_RUNTIMES=$allowed_raw names dind, a runtime that was removed (its sandboxes ran privileged)" "take dind out of ALLOWED_RUNTIMES in .env"
@@ -167,24 +467,35 @@ if $docker_ok; then
   if [[ " $runtimes " != *" sysbox-runc "* ]]; then
     if ! $sysbox_allowed; then
       ok "sysbox is not installed (not needed: ALLOWED_RUNTIMES=$allowed)"
-    elif $kata_wanted; then
-      fail "sysbox is not installed, but ALLOWED_RUNTIMES=$allowed allows it: new sysbox sandboxes cannot be created" \
-           "install sysbox (https://github.com/nestybox/sysbox), or take sysbox out of ALLOWED_RUNTIMES (e.g. ALLOWED_RUNTIMES=kata)"
+    elif $kata_wanted || $gvisor_wanted; then
+      fail "sysbox is not installed, but ALLOWED_RUNTIMES=$allowed_says allows it: new sysbox sandboxes cannot be created" \
+           "install sysbox (https://github.com/nestybox/sysbox), or allow only runtimes that do not need it (e.g. ALLOWED_RUNTIMES=$($kata_wanted && echo kata || echo gvisor))"
     else
-      fail "sysbox is not installed: new sandboxes cannot be created (only sysbox is allowed)" \
-           "install sysbox: https://github.com/nestybox/sysbox (on a laptop: run Purgatorium in a Linux VM with Docker and sysbox; on Windows: https://csakaszamok.github.io/p9m/latest/windows-vm/)"
+      only="unless they are made with another runtime this host has"
+      [ "$allowed" != sysbox ] || only="only sysbox is allowed"
+      fail "sysbox is not installed: new sandboxes cannot be created ($only)" \
+           "install sysbox: https://github.com/nestybox/sysbox (on a laptop: run Purgatorium in a Linux VM with Docker and sysbox; on Windows, Docker Desktop needs neither: https://csakaszamok.github.io/p9m/latest/install/#windows-docker-desktop)"
     fi
   else
     inactive=""
     if has systemctl; then
       for s in sysbox-mgr sysbox-fs; do systemctl is-active --quiet "$s" || inactive="$inactive $s"; done
     fi
+    sysbox_list
+    sysbox_safe=true
+    [ ${#LIST[@]} = 0 ] || locked sysbox "${LIST[@]}" || sysbox_safe=false
     # The sandbox image's runc starts no container inside a sandbox on an older sysbox
-    sysbox_version=$(sysbox-runc --version 2>/dev/null | awk '/version:/ {print $2; exit}')
+    sysbox_version=''
+    # Only the program Docker starts is run, never one this shell's PATH happens to have
+    if ! $sysbox_safe; then :
+    elif [ -n "$sysbox_runc" ]; then sysbox_version=$("$sysbox_runc" --version 2>/dev/null | awk '/version:/ {print $2; exit}')
+    else warn "the sysbox version is not known: which sysbox-runc Docker starts cannot be told"; fi
     if [ -n "$inactive" ]; then
       fail "sysbox is registered with Docker, but not running:$inactive" "systemctl start sysbox (and check: systemctl status sysbox)"
     elif [ -n "$sysbox_version" ] && [ "$(printf '%s\n0.7.0\n' "$sysbox_version" | sort -V | head -1)" != 0.7.0 ]; then
       fail "sysbox $sysbox_version is too old: new sandboxes cannot be created" "upgrade sysbox to 0.7.0 or newer: https://github.com/nestybox/sysbox/releases"
+    elif ! $sysbox_safe; then
+      warn "sysbox was not run (see above): its version and a test container were not checked"
     elif out=$(timeout 120 docker run --rm --runtime=sysbox-runc ghcr.io/csakaszamok/alpine:3.22 true 2>&1); then
       ok "sysbox works (new sandboxes use it: no privileged containers)"
       if [ -n "$sysbox_version" ] && ! version_ge "$sysbox_version" 0.7.2; then
@@ -193,6 +504,7 @@ if $docker_ok; then
     else
       fail "sysbox is installed, but a test container did not start" "$(echo "$out" | tail -1)"
     fi
+    sysbox_programs "$sysbox_version"
   fi
 
   if $kata_wanted; then
@@ -200,31 +512,41 @@ if $docker_ok; then
     root=$(docker info --format '{{.DockerRootDir}}' 2>/dev/null)
     root=${root:-/var/lib/docker}
     if [ "$default_runtime" = kata ] && ! $kata_allowed; then
-      warn "DEFAULT_RUNTIME=kata, but ALLOWED_RUNTIMES=${allowed:-(empty: sysbox only)} does not allow kata: every create without a runtime is refused" \
-           "add kata to ALLOWED_RUNTIMES (e.g. ALLOWED_RUNTIMES=kata); DEFAULT_RUNTIME only picks the default among the allowed ones"
+      warn "DEFAULT_RUNTIME=kata, but ALLOWED_RUNTIMES=$allowed_says does not allow kata: every create without a runtime is refused" \
+           "add kata to it (ALLOWED_RUNTIMES=${allowed:-sysbox,qemu,sysbox-vm,gvisor},kata); DEFAULT_RUNTIME only picks the default among the allowed ones"
     fi
     if [ -e /dev/kvm ]; then ok "/dev/kvm is present"
     else fail "no /dev/kvm: Kata runs each sandbox in a VM and needs KVM" "use a dedicated server, or a VM whose provider enables nested virtualization"; fi
 
-    kata_ok=false
+    kata_ok=false kata_shim='' kata_version='' kata_safe=true
     if [[ " $runtimes " != *" kata "* ]]; then
       fail "Kata is not registered with Docker (no kata runtime): new Kata sandboxes cannot be created" "run scripts/install-kata.sh as root (needs KVM)"
     else
       kata_ok=true
-      kata_shim=$(docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -o '"kata":{[^}]*}' | grep -oE '"(runtimeType|path)":"[^"]*"' | head -1 | cut -d'"' -f4)
-      # Docker does not report a runtimeType: then the shim containerd finds by name (install-kata.sh links it there)
-      [ -n "$kata_shim" ] || kata_shim=$(command -v containerd-shim-kata-v2 || echo /usr/local/bin/containerd-shim-kata-v2)
-      kata_version=$("$kata_shim" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
-      if [ -z "$kata_version" ]; then warn "could not tell the Kata version (shim: ${kata_shim:-?})" "Purgatorium's Kata sandboxes need Kata 4.3.1 or newer"
-      elif version_ge "$kata_version" 4.3.1; then ok "Kata $kata_version is registered with Docker"
-      else fail "Kata $kata_version is too old: new Kata sandboxes cannot be created" "upgrade to 4.3.1 or newer: KATA_VERSION=4.3.1 scripts/install-kata.sh"; fi
+      kata_registered
+      [ -z "$kata_shim" ] || locked Kata shim "$kata_shim" || kata_safe=false
+      if [ -z "$kata_shim" ]; then warn "cannot tell which shim Docker uses ($kata_why): Kata's programs are not compared, and its version is not checked"
+      elif ! $kata_safe; then warn "Kata was not run (see above): its version was not checked"
+      else
+        kata_version=$("$kata_shim" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+        if [ -z "$kata_version" ]; then warn "could not tell the Kata version (shim: $kata_shim)" "Purgatorium's Kata sandboxes need Kata 4.3.1 or newer"
+        elif version_ge "$kata_version" 4.3.1; then ok "Kata $kata_version is registered with Docker"
+        else fail "Kata $kata_version is too old: new Kata sandboxes cannot be created" "upgrade to 4.3.1 or newer: KATA_VERSION=4.3.1 scripts/install-kata.sh"; fi
+      fi
     fi
 
     # The shipped config is edited in place (Kata 4.3 accepts no other); an /etc copy would be read instead of it
     kata_cfg=/opt/kata/share/defaults/kata-containers/runtime-rs/configuration.toml
-    kata_clh=false
-    for f in /etc/kata-containers/configuration.toml /etc/kata-containers/runtime-rs/configuration.toml; do
-      [ -e "$f" ] && fail "$f shadows the hardened Kata config" "remove it, then run scripts/install-kata.sh again"
+    kata_clh=false kata_shadow=''
+    for f in /etc/kata-containers/configuration.toml /etc/kata-containers/runtime-rs/configuration.toml /usr/share/defaults/kata-containers/runtime-rs/configuration.toml; do
+      [ -e "$f" ] || continue
+      # The first one there is, in Kata's own order, is the one it reads
+      kata_shadow=${kata_shadow:-$f}
+      case "$f" in
+        */usr/share/*) advice="it is a package's: remove the package it belongs to, then run scripts/install-kata.sh again" ;;
+        *) advice="remove it, then run scripts/install-kata.sh again" ;;
+      esac
+      fail "$f shadows the hardened Kata config" "$advice"
     done
     if [ ! -f "$kata_cfg" ]; then
       fail "no Kata config at $kata_cfg" "run scripts/install-kata.sh as root"
@@ -246,6 +568,18 @@ if $docker_ok; then
       grep -E '^\s*enable_annotations\s*=' "$kata_real" | grep -qE '"virtio_fs_(extra_args|daemon)"' && bad="$bad, enable_annotations without virtio_fs_extra_args and virtio_fs_daemon"
       if [ -n "$bad" ]; then fail "the Kata config $kata_real lacks: ${bad#, }" "run scripts/install-kata.sh again"
       else ok "the Kata config is hardened ($kata_real)"; fi
+      if $kata_ok && [ -n "$kata_shim" ]; then
+        dropins_rc=0
+        dropins=$(kata_overrides "$kata_real") || dropins_rc=$?
+        if [ -n "$kata_shadow" ]; then warn "Docker's Kata reads $kata_shadow, not $kata_real: Kata's programs are not compared"
+        elif [ $dropins_rc != 0 ]; then warn "$(dirname "$kata_real")/config.d cannot be read: Kata's programs are not compared" "run this script as root"
+        elif [ -n "$dropins" ]; then warn "$dropins changes $kata_real: Kata's programs are not compared" "remove the drop-ins, unless they are yours"
+        else
+          kata_list "$kata_shim" "$kata_real"
+          locked Kata config "$kata_cfg" "${LIST[@]}" || kata_safe=false
+          kata_programs "$kata_version"
+        fi
+      fi
     fi
 
     # virtiofsd writes as host root: setuid files and device nodes a sandbox leaves on Docker's data root must be inert
@@ -266,7 +600,9 @@ if $docker_ok; then
       esac
     done
 
-    if $kata_ok; then
+    if $kata_ok && ! $kata_safe; then
+      warn "Kata was not run (see above): no test container"
+    elif $kata_ok; then
       if out=$(timeout 120 docker run --rm --runtime kata ghcr.io/csakaszamok/alpine:3.22 true 2>&1); then ok "a Kata test container started"
       else fail "Kata is installed, but a test container did not start" "$(echo "$out" | tail -1)"; fi
       if [ -d /run/kata-containers ]; then
@@ -315,6 +651,65 @@ if $docker_ok; then
       fi
     elif [ -e "$root/volumes" ]; then
       warn "could not read $root/volumes: device nodes in existing volumes not checked" "run this as root"
+    fi
+  fi
+
+  if $gvisor_wanted; then
+    section "gVisor"
+    if [ "$default_runtime" = gvisor ] && ! $gvisor_allowed; then
+      warn "DEFAULT_RUNTIME=gvisor, but ALLOWED_RUNTIMES=$allowed does not allow gvisor: every create without a runtime is refused" \
+           "add gvisor to it (ALLOWED_RUNTIMES=$allowed,gvisor); DEFAULT_RUNTIME only picks the default among the allowed ones"
+    fi
+    # As images/gvisor/register.sh and scripts/install-gvisor.sh write them
+    GVISOR_ARGS='["--net-raw","--allow-packet-socket-write","--overlay2=none"]'
+    # On Docker Desktop p9m-gvisor registers it, and runsc is in Docker Desktop's VM, not to be run from here
+    gvisor_desktop=false
+    gvisor_fix="run scripts/install-gvisor.sh as root"
+    if [ "$(docker info --format '{{.OperatingSystem}}' 2>/dev/null)" = 'Docker Desktop' ]; then
+      gvisor_desktop=true
+      gvisor_fix="p9m-gvisor does it on Docker Desktop: add docker-compose.desktop.yml to COMPOSE_FILE in .env, then docker compose pull && docker compose up -d"
+    fi
+    gvisor_entry=$(docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -o '"gvisor":{[^}]*}')
+    if [ -z "$gvisor_entry" ]; then
+      fail "gVisor is not registered with Docker (no gvisor runtime): new gVisor sandboxes cannot be created" "$gvisor_fix"
+    else
+      if [[ "$gvisor_entry" == *"\"runtimeArgs\":$GVISOR_ARGS"* ]]; then ok "gVisor is registered with Docker with its flags"
+      else fail "Docker's runtime gvisor does not have the flags Purgatorium needs ($GVISOR_ARGS)" "$gvisor_fix"; fi
+      runsc=$(grep -oE '"path":"[^"]*"' <<< "$gvisor_entry" | head -1 | cut -d'"' -f4)
+      gvisor_safe=true LIST=()
+      if ! $gvisor_desktop; then
+        gvisor_list "$runsc"
+        [ ${#LIST[@]} = 0 ] || locked gVisor "${LIST[@]}" || gvisor_safe=false
+      fi
+      gvisor_version=''
+      # Only the program Docker starts is run: none when it cannot be told, or is in Docker Desktop's VM
+      if $gvisor_safe && [ ${#LIST[@]} -gt 0 ]; then gvisor_version=$("${LIST[1]}" --version 2>/dev/null | grep -oE 'release-[0-9]{8}\.[0-9]+' | head -1); fi
+      gvisor_version=${gvisor_version#release-}
+      if ! $gvisor_safe; then warn "gVisor was not run (see above): its version and a test container were not checked"
+      elif [ -z "$gvisor_version" ] && $gvisor_desktop; then :
+      elif [ -z "$gvisor_version" ]; then warn "could not tell the gVisor version (runsc: ${runsc:-?})" "Purgatorium's gVisor sandboxes need release-20261224.0 or newer"
+      elif version_ge "$gvisor_version" 20261224.0; then ok "gVisor release-$gvisor_version"
+      else fail "gVisor release-$gvisor_version is too old: new gVisor sandboxes cannot be created" "$gvisor_fix"; fi
+      if $gvisor_desktop; then hint "gVisor's programs are in Docker Desktop's VM: not compared with the released ones here"
+      else
+        gvisor_programs "$gvisor_version" "move the folder of $runsc away and run scripts/install-gvisor.sh again (it downloads and checks the release anew), and find out who changed it"
+      fi
+      if ! $gvisor_safe; then :
+      elif out=$(timeout 120 docker run --rm --runtime gvisor ghcr.io/csakaszamok/alpine:3.22 true 2>&1); then ok "a gVisor test container started"
+      else fail "gVisor is registered, but a test container did not start" "$(echo "$out" | tail -1)"; fi
+    fi
+    # Each sandbox may have 16384 processes and threads of the host (runtimes/gvisor.yaml, pids_limit); SANDBOX_MAX_TOTAL
+    # as services/quota.ts: 200 when not set or no number, 0 is no limit
+    max_total=$(env_bare SANDBOX_MAX_TOTAL)
+    [[ "$max_total" =~ ^[0-9]+$ ]] || max_total=200
+    threads=$(cat /proc/sys/kernel/threads-max 2>/dev/null)
+    need=$((16384 * 10#$max_total))
+    if [ -n "$threads" ] && [ "$need" = 0 ]; then
+      warn "SANDBOX_MAX_TOTAL=0 (no limit): kernel.threads-max is $threads, and each running gVisor sandbox may take 16384 of it" \
+           "set SANDBOX_MAX_TOTAL in .env to the sandboxes this host is to run at once"
+    elif [ -n "$threads" ] && [ "$threads" -lt "$need" ]; then
+      warn "kernel.threads-max is $threads: $max_total gVisor sandboxes (SANDBOX_MAX_TOTAL) may take $need" \
+           "sandboxes that use all their processes can fill the host's table: sysctl -w kernel.threads-max=$need (and in /etc/sysctl.d/ to keep it), or lower SANDBOX_MAX_TOTAL"
     fi
   fi
 
@@ -463,6 +858,10 @@ fi
 if [[ "${engine:-}" =~ ^v?26\.(0\.[1-9]|1\.) ]] && [ "$(cat /proc/sys/net/ipv4/conf/default/rp_filter 2>/dev/null)" = 2 ] && [ "${inherit:-}" != 2 ]; then
   warn "Docker Engine $engine with net.ipv4.conf.default.rp_filter=2: root in a sandbox can have packets sent around its egress gateway (docs/security.md)" "update Docker Engine to 27.0 or newer"
 fi
+# With ipv6.disable=1 the kernel has none of IPv6's settings, and a container that asks for one is not made
+if [ -d /proc/sys/net/ipv4 ] && ! [ -d /proc/sys/net/ipv6 ]; then
+  warn "this kernel has IPv6 switched off as a whole (ipv6.disable=1, or its module is not loaded): sandboxes behind a gateway, and qemu ones, cannot start" "take it out of the kernel's command line (on WSL: kernelCommandLine in .wslconfig), and set the sysctl net.ipv6.conf.all.disable_ipv6=1 instead; or load the module: modprobe ipv6"
+fi
 if $docker_ok; then
   # The sandboxes' own networks are internal macvlan networks without a parent: one made and removed, on a /28
   # that no route of the host and no Docker network has (nothing in 192.168). Docker adds a dummy link to the host for
@@ -483,7 +882,7 @@ if $docker_ok; then
     docker network rm "$macvlan_test" >/dev/null 2>&1
     ok "a sandbox's network can be made (an internal macvlan network, tried on $test_range and removed)"
   else
-    warn "a test macvlan network could not be made ($(echo "$out" | tail -1)): sandboxes behind a gateway cannot start" "Docker needs the macvlan driver (the kernel's macvlan module: modprobe macvlan)"
+    warn "a test macvlan network could not be made ($(echo "$out" | tail -1)): sandboxes behind a gateway cannot start" "on Docker Desktop, update it; on a Linux server load the kernel modules Docker needs for it (modprobe -a macvlan dummy; not found: install the kernel's extra modules, or restart the server if its kernel was updated)"
   fi
 fi
 
@@ -705,24 +1104,15 @@ if [ -f .env ]; then
   done < <({ echo runtimes; sed -n 's|^[^#]*[^A-Za-z0-9_./~-]\([A-Za-z0-9_./~-]*\):/app/runtimes.*|\1|p' docker-compose*.yml 2>/dev/null; } | sed 's|^[.]/||; s|/$||' | sort -u)
   # HOST_MOUNT_ROOTS as 0.26 takes it: no / and nothing that is, holds or is in Purgatorium's or Docker's own folders, since
   # a link put into such a folder could lead to them (services/dockerFilter/ownFolders.ts). P9M_MOUNTINFO: for the tests
-  disk_points=$(printf '%b' "$(awk '{print $5}' "${P9M_MOUNTINFO:-/proc/self/mountinfo}" 2>/dev/null || true)") # a space is \040 there
+  disk_points=$(unescaped "$(awk '{print $5}' "${P9M_MOUNTINFO:-/proc/self/mountinfo}" 2>/dev/null || true)") # a space is \040 there
   disks_below() { # disks_below FOLDER: what is mounted below it, one a line
     local at
     while IFS= read -r at; do
       case "$at" in "$1"/*) printf '%s\n' "$at" ;; esac
     done <<< "$disk_points"
   }
-  own_dirs=("$PWD" "$(pwd -P)" /var/lib/containerd /run/containerd)
-  [ ! -d opt/sandboxes ] || own_dirs+=("$(cd opt/sandboxes && pwd -P)")
-  docker_dir=''; ! $docker_ok || docker_dir=$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || true)
-  own_dirs+=("${docker_dir:-/var/lib/docker}")
-  # A local BACKUP_REPOSITORY, and what an override file mounts from elsewhere
-  own_backup=$(env_bare BACKUP_REPOSITORY); own_backup=${own_backup#local:}
-  case "$own_backup" in /*) own_dirs+=("${own_backup%/}") ;; esac
-  while IFS= read -r d; do
-    case "$d" in *'$'*|'') continue ;; esac
-    own_dirs+=("$(cd "$d" 2>/dev/null && pwd -P || printf '%s' "$d")")
-  done < <(sed -nE 's#^[^\#]*-[[:space:]]*["'"'"']?([./][^:"'"'"']*):/(opt/sandboxes|opt/archive|app/backup|app/data|app/data/executor|app/certs|app/traefik-dynamic)(:[a-z,]+)?["'"'"']?[[:space:]]*$#\1#p' docker-compose*.yml 2>/dev/null | sort -u)
+  own_dirs=()
+  while IFS= read -r d; do own_dirs+=("$d"); done < <(own_folders)
   mounted_folders() { # mounted_folders COMPOSE_FILE: the host folders its sandbox mounts, one a line. YAML doubles an apostrophe
     grep '^ *p9m\.mounts:' "$1" 2>/dev/null | sed "s/''/'/g" | grep -o '"host":"[^"]*"' | sed 's/^"host":"//; s/"$//' || true
   }

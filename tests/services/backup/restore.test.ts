@@ -993,7 +993,7 @@ describe('as a new sandbox', () => {
     it.each<[string, () => unknown, RegExp]>([
       ['a template this server does not have', () => { manifest.template = 'gone' }, /template "gone".*no longer/],
       ['a template outside the folder', () => { manifest.template = '../runtimes' }, /template/],
-      ['a runtime this server does not have', () => { manifest.runtime = 'gvisor' }, /runtime "gvisor"/],
+      ['a runtime this server does not have', () => { manifest.runtime = 'gone' }, /runtime "gone"/],
       ['a runtime outside the folder', () => { manifest.runtime = '../templates/x' }, /runtime/],
       ['an image of another kind', () => { manifest.image = IMAGE.replace('sysbox', 'kata') }, /image/],
       ['a newer image', () => { manifest.image = NEWER }, /99\./],

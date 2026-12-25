@@ -24,8 +24,18 @@
   let shown = boxes.innerHTML // as the server sent it
   localize(document)
 
-  // An open form is left alone
-  const inUse = () => document.hidden || boxes.querySelector('details[open]') !== null
+  // An open form is left alone; an open More (its rows' rest) is no form
+  const inUse = () => document.hidden || boxes.querySelector('details[open]:not(.more-rest)') !== null
+
+  /** Each More of the boxes, named by the box it is in (none: around boxes) and its place there */
+  function rests() {
+    const seen = {}
+    return [...boxes.querySelectorAll('.more-rest')].map(d => {
+      const box = d.closest('[data-box]')?.dataset.box ?? ''
+      seen[box] = (seen[box] ?? 0) + 1
+      return [`${box} ${seen[box]}`, d]
+    })
+  }
 
   async function look() {
     let busy = true
@@ -37,7 +47,9 @@
         if (next && !inUse()) {
           busy = next.hasAttribute('data-busy')
           if (next.innerHTML !== shown) {
+            const open = new Set(rests().filter(([, d]) => d.open).map(([key]) => key))
             shown = boxes.innerHTML = next.innerHTML
+            for (const [key, d] of rests()) if (open.has(key)) d.open = true
             localize(boxes)
           }
         }

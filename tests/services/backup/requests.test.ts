@@ -20,6 +20,9 @@ const run = vi.hoisted(() => ({ jobOf: vi.fn<(name: string) => string | null>() 
 vi.mock('../../../services/backup/run', () => run)
 const restore = vi.hoisted(() => ({ restoreInPlace: vi.fn(async () => {}), runRestoreAsNew: vi.fn(async () => {}) }))
 vi.mock('../../../services/backup/restore', () => restore)
+// The name the server draws for a restore as new
+const drawn = vi.hoisted(() => ({ name: vi.fn<() => string | null>() }))
+vi.mock('../../../services/sandboxNames', async importActual => ({ ...await importActual<typeof import('../../../services/sandboxNames')>(), freeRawName: () => drawn.name() }))
 
 import type { Actor } from '../../../services/backup/access'
 import { askBackup, askRestore, beingMade, turnOff, turnOn } from '../../../services/backup/requests'
@@ -30,7 +33,7 @@ import { copyConsent } from '../../../services/copyConsent'
 import { grantCopyConsent } from '../../../services/executor/copies'
 import { forgetSandboxDir } from '../../../services/sandboxPaths'
 import { resetJobsForTests } from '../../../services/backup/restoreJobs'
-import { claimName, nameRemoved } from '../../../services/executor/nameOwners'
+import { claimName, nameRemoved, startNameOwners } from '../../../services/executor/nameOwners'
 import { holdSandbox } from '../../../services/holdWrite'
 
 // The rest is in tests/routes/backups.test.ts: here what the page never asks for
@@ -49,7 +52,7 @@ function make(name: string, owner: string): void {
   writeBackupState(name, { ...newBackupState(DAILY), backups: [{ id: ID, at: '2026-12-08T03:00:00Z', stoppedMs: 1 }] })
 }
 const codeOf = (f: () => unknown) => { try { f(); return 'done' } catch (err) { return (err as { code?: string }).code } }
-const asNew = (actor: Actor, name = 'copy') => codeOf(() => askRestore(actor, { sandbox: 'p9m-shop' }, ID, { how: 'restore_as_new', name }))
+const asNew = (actor: Actor, name = 'copy') => { drawn.name.mockReturnValue(name); return codeOf(() => askRestore(actor, { sandbox: 'p9m-shop' }, ID, { how: 'restore_as_new' })) }
 const inPlace = (actor: Actor, typed: string | null = null) => codeOf(() => askRestore(actor, { sandbox: 'p9m-shop' }, ID, { how: 'restore_in_place', typed }))
 const settings = (actor: Actor) => [() => turnOn(actor, 'p9m-shop', DAILY), () => turnOff(actor, 'p9m-shop'), () => askBackup(actor, 'p9m-shop')].map(codeOf)
 
@@ -63,6 +66,7 @@ beforeEach(() => {
   scheduler.queueRestore.mockReset().mockReturnValue('queued')
   scheduler.askedOf.mockReset().mockReturnValue(null)
   run.jobOf.mockReset().mockReturnValue(null)
+  drawn.name.mockReset().mockReturnValue('copy')
 })
 afterEach(() => { vi.restoreAllMocks() })
 
@@ -127,15 +131,75 @@ it('off on the server: nothing', () => {
   expect([...settings(ann), asNew(ann), inPlace(ann)]).toEqual(Array(5).fill('OFF'))
 })
 
-it("as new under a name that was another user's: refused before the backup is looked at", () => {
-  claimName('bobs', 'bob@x')
-  nameRemoved('bobs', 'bob@x')
-  expect(codeOf(() => askRestore(ann, { sandbox: 'p9m-shop' }, ID, { how: 'restore_as_new', name: 'bobs' }))).toBe('INVALID')
-  expect(() => askRestore(ann, { sandbox: 'p9m-shop' }, ID, { how: 'restore_as_new', name: 'bobs' })).toThrow("this name belongs to another user's removed sandbox: choose another, or ask the admin to free it")
-  expect(scheduler.queueRestore).not.toHaveBeenCalled()
-  expect(asNew(ann, 'copy2')).toBe('done')
-  claimName('mine', 'ann@x'); nameRemoved('mine', 'ann@x')
-  expect(asNew(ann, 'mine')).toBe('done')
+describe('as new: nobody chooses the name', () => {
+  const ask = (actor: Actor, way: object, of: { sandbox: string } | { backupId: string } = { sandbox: 'p9m-shop' }) => askRestore(actor, of, ID, way as never)
+  const oldName = { how: 'restore_as_new', underOldName: true }
+  const removed = (name: string, owner = 'ann@x', backupId = 'old') => recordDeleted({ backupId, name, owner, runtime: '', deletedAt: '2026-12-01T00:00:00Z', backups: [{ id: ID, at: '2026-12-01T00:00:00Z', stoppedMs: 1 }] })
+  const job = async () => { await scheduler.queueRestore.mock.calls[0][1](); return (restore.runRestoreAsNew.mock.calls.at(-1) as unknown[])[0] }
+  beforeEach(() => restore.runRestoreAsNew.mockClear())
+
+  it('the server makes it, and a name sent with the request does not count', async () => {
+    drawn.name.mockReturnValue('k3x9q2')
+    expect(ask(ann, { how: 'restore_as_new', name: 'misleading' })).toMatchObject({ name: 'p9m-k3x9q2' })
+    expect(await job()).toMatchObject({ raw: 'k3x9q2', name: 'p9m-k3x9q2' })
+  })
+  it("one that is taken, or was another user's, is drawn again; none free: try again", () => {
+    claimName('bobs', 'bob@x')
+    nameRemoved('bobs', 'bob@x')
+    claimName('mine', 'ann@x'); nameRemoved('mine', 'ann@x')
+    drawn.name.mockReturnValueOnce('shop').mockReturnValueOnce('bobs').mockReturnValueOnce('k3x9q2')
+    expect(ask(ann, { how: 'restore_as_new' })).toMatchObject({ name: 'p9m-k3x9q2' })
+    scheduler.queueRestore.mockClear()
+    for (const name of ['mine', null]) {
+      drawn.name.mockReturnValue(name)
+      expect(codeOf(() => ask(ann, { how: 'restore_as_new' }))).toBe('BUSY')
+    }
+    expect(scheduler.queueRestore).not.toHaveBeenCalled()
+  })
+  it("a removed one's under its old name: the name comes from the backup's record", async () => {
+    removed('p9m-gone')
+    expect(ask(ann, { ...oldName, name: 'misleading' }, { backupId: 'old' })).toMatchObject({ name: 'p9m-gone' })
+    expect(await job()).toMatchObject({ raw: 'gone', name: 'p9m-gone' })
+    expect(drawn.name).not.toHaveBeenCalled()
+  })
+  it("a removed one's without that choice: a new name", () => {
+    removed('p9m-gone')
+    expect(ask(ann, { how: 'restore_as_new' }, { backupId: 'old' })).toMatchObject({ name: 'p9m-copy' })
+  })
+  it("under its old name: not of one that is there, not when the name is taken again, not another's to take", () => {
+    expect(() => ask(ann, oldName)).toThrow('There is a sandbox named shop already')
+    removed('p9m-shop', 'ann@x', 'earlier')
+    expect(() => ask(ann, oldName, { backupId: 'earlier' })).toThrow('There is a sandbox named shop already')
+    removed('p9m-gone')
+    claimName('gone', 'bob@x')
+    nameRemoved('gone', 'bob@x')
+    // Nobody can choose another here: not said so
+    expect(() => ask(ann, oldName, { backupId: 'old' })).toThrow("gone belongs to another user's removed sandbox: restore it under a new name, or ask the admin to free it")
+    expect(scheduler.queueRestore).not.toHaveBeenCalled()
+  })
+  it('whose the names are cannot be read: unavailable, for a new name and for the old one', () => {
+    removed('p9m-gone')
+    const file = path.join(root, 'executor', 'name-owners.json')
+    fs.rmSync(file, { force: true })
+    fs.mkdirSync(file, { recursive: true })
+    startNameOwners()
+    try {
+      for (const way of [oldName, { how: 'restore_as_new' }]) expect(codeOf(() => ask(ann, way, { backupId: 'old' }))).toBe('UNAVAILABLE')
+    } finally { fs.rmSync(file, { recursive: true }); startNameOwners() }
+  })
+  it('a name in the record that is none: refused', () => {
+    for (const [i, name] of ['p9m-Not A Name', 'p9m-../x', 'other-gone', 'p9m-'].entries()) {
+      removed(name, 'ann@x', `bad${i}`)
+      expect(codeOf(() => ask(ann, oldName, { backupId: `bad${i}` })), name).toBe('INVALID')
+    }
+    expect(scheduler.queueRestore).not.toHaveBeenCalled()
+  })
+  it("only who may restore that backup: another's removed one is not there", () => {
+    removed('p9m-theirs', 'bob@x')
+    expect(codeOf(() => ask(ann, oldName, { backupId: 'old' }))).toBe('NOT_FOUND')
+    expect(codeOf(() => ask(admin, oldName, { backupId: 'old' }))).toBe('NOT_ALLOWED')
+    expect(scheduler.queueRestore).not.toHaveBeenCalled()
+  })
 })
 
 describe("the admin with another's", () => {
@@ -154,15 +218,14 @@ describe("the admin with another's", () => {
   it('as new: the permission is used for a restore, not for one that is refused', async () => {
     expect(asNew(admin)).toBe('CONSENT_REQUIRED')
     grantCopyConsent('p9m-shop', 'ann@x')
-    expect(asNew(admin, 'Bad Name')).toBe('INVALID')
-    expect(asNew(admin, 'shop')).toBe('INVALID')
+    expect(asNew(admin, 'shop')).toBe('BUSY')
     run.jobOf.mockReturnValue('stopped')
     expect(asNew(admin)).toBe('BUSY')
     run.jobOf.mockReturnValue(null)
     scheduler.askedOf.mockImplementation(n => n === 'p9m-copy' ? 'restore' : null)
-    expect(asNew(admin)).toBe('INVALID')
+    expect(asNew(admin)).toBe('BUSY')
     scheduler.askedOf.mockReturnValue(null)
-    expect(codeOf(() => askRestore(admin, { sandbox: 'p9m-shop' }, 'x', { how: 'restore_as_new', name: 'copy' }))).toBe('NO_BACKUP')
+    expect(codeOf(() => askRestore(admin, { sandbox: 'p9m-shop' }, 'x', { how: 'restore_as_new' }))).toBe('NO_BACKUP')
     expect(copyConsent('p9m-shop')).not.toBeNull()
     expect(asNew(admin)).toBe('done')
     expect(copyConsent('p9m-shop')).toBeNull()
@@ -190,5 +253,5 @@ it("by a sandbox's backup id: as by its name", () => {
   expect(restoring()).toBe('done')
   // The name's owner is not a deleted one's
   recordDeleted({ backupId: 'old', name: 'p9m-shop', owner: 'bob@x', runtime: '', deletedAt: '2026-12-01T00:00:00Z', backups: [{ id: ID, at: '2026-12-01T00:00:00Z', stoppedMs: 1 }] })
-  expect(codeOf(() => askRestore(ann, { backupId: 'old' }, ID, { how: 'restore_as_new', name: 'x' }))).toBe('NOT_FOUND')
+  expect(codeOf(() => askRestore(ann, { backupId: 'old' }, ID, { how: 'restore_as_new' }))).toBe('NOT_FOUND')
 })

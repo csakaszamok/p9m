@@ -8,21 +8,24 @@ vi.mock('../../services/compose', () => ({
   composeUp: vi.fn().mockResolvedValue(undefined),
   composeCreate: vi.fn().mockResolvedValue(undefined),
 }))
-vi.mock('../../services/docker', () => ({ getSandboxState: vi.fn() }))
+vi.mock('../../services/docker', () => ({ getSandboxState: vi.fn(), dockerRuntimes: vi.fn(async () => ['runc']) }))
 vi.mock('../../services/executor/events', () => ({ announceStarted: vi.fn() }))
 vi.mock('../../services/executor/busy', async orig => ({ ...await orig<typeof import('../../services/executor/busy')>(), markWoken: vi.fn() }))
 vi.mock('../../services/sleepPrune', async importActual => ({ ...await importActual<typeof import('../../services/sleepPrune')>(), keepLastPrune: vi.fn().mockResolvedValue(undefined) }))
 let sysbox: number[] | null = [0, 7, 1]
 vi.mock('../../services/sysboxVersion', async importActual => ({ ...await importActual<typeof import('../../services/sysboxVersion')>(), sysboxVersion: vi.fn(async () => sysbox) }))
 
+let gvisor: number[] | null = [20261224, 0]
+vi.mock('../../services/gvisorVersion', async importActual => ({ ...await importActual<typeof import('../../services/gvisorVersion')>(), gvisorVersion: vi.fn(async () => gvisor) }))
+
 let kata: number[] | null = [4, 3, 1]
 vi.mock('../../services/kataVersion', async importActual => ({ ...await importActual<typeof import('../../services/kataVersion')>(), kataVersion: vi.fn(async () => kata) }))
 
-import { withCurrentImage, withSleepPrune, durationSeconds, withLogRotation, migrateSandboxImage, reconcileSleepPrune } from '../../services/imageMigration'
+import { movedImage, withCurrentImage, withSleepPrune, durationSeconds, withLogRotation, migrateSandboxImage, reconcileSleepPrune, imagesThisHostRuns, STOP_GRACE } from '../../services/imageMigration'
 import { keepLastPrune } from '../../services/sleepPrune'
 import { composeUp, composeCreate } from '../../services/compose'
 import { announceStarted } from '../../services/executor/events'
-import { getSandboxState } from '../../services/docker'
+import { dockerRuntimes, getSandboxState } from '../../services/docker'
 import { DOCKER_LOGS } from '../../services/executor/sandboxOps'
 import { runtimeImages, withIsolatedNetwork } from '../../services/networkMigration'
 
@@ -153,6 +156,47 @@ describe('withLogRotation', () => {
   })
 })
 
+describe('imagesThisHostRuns: gVisor', () => {
+  const all = { ...images, gvisor: 'ghcr.io/csakaszamok/foxglove:0.17.0-gvisor' }
+  beforeEach(() => { sysbox = [0, 7, 1]; kata = [4, 3, 1] })
+  it.each([[null], [[20261223, 0]]])('gVisor %j: its image is left out, the others stay', async version => {
+    gvisor = version
+    expect(await imagesThisHostRuns(all)).toEqual(images)
+  })
+  it.each([[[20261224, 0]], [[20261224, 1]]])('gVisor %j: its image is in', async version => {
+    gvisor = version
+    expect(await imagesThisHostRuns(all)).toEqual(all)
+  })
+  describe('its version cannot be told', () => {
+    const lines = async (runtimes: string[] | Error, sandbox: string) => {
+      gvisor = null
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-gv-'))
+      fs.mkdirSync(`${dir}/p9m-a`)
+      fs.writeFileSync(`${dir}/p9m-a/docker-compose.yml`, sandbox)
+      if (runtimes instanceof Error) vi.mocked(dockerRuntimes).mockRejectedValueOnce(runtimes)
+      else vi.mocked(dockerRuntimes).mockResolvedValueOnce(runtimes)
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+      try {
+        expect(await imagesThisHostRuns(all, dir)).toEqual(images)
+        return log.mock.calls.map(c => String(c[0])).filter(l => l.includes('gvisor'))
+      } finally { log.mockRestore(); fs.rmSync(dir, { recursive: true, force: true }) }
+    }
+    const said = [expect.stringContaining('[image] gvisor version unknown: -gvisor sandboxes stay on their image')]
+    it('a host without gVisor and without a sandbox on it: not a word', async () => {
+      expect(await lines(['runc', 'sysbox-runc'], compose(images.sysbox))).toEqual([])
+    })
+    it.each([
+      ['Docker has the runtime', ['runc', 'gvisor'], compose(images.sysbox)],
+      ['a sandbox is on it, its runtime gone from Docker', ['runc'], compose(all.gvisor)],
+      ['a sandbox whose file cannot be read', ['runc'], '{'],
+      ['Docker does not answer', new Error('no Docker'), compose(images.sysbox)],
+    ] as [string, string[] | Error, string][])('%s: said', async (_is, runtimes, sandbox) => {
+      expect(await lines(runtimes, sandbox)).toEqual(said)
+    })
+  })
+  it('a stop takes its inner Docker 3 minutes', () => { expect(STOP_GRACE.gvisor).toBe('3m') })
+})
+
 describe('migrateSandboxImage', () => {
   beforeEach(() => { vi.mocked(composeUp).mockClear(); vi.mocked(composeCreate).mockClear(); vi.mocked(announceStarted).mockClear(); sysbox = [0, 7, 1]; kata = [4, 3, 1] })
   const usersDir = (names: string[], image = 'ghcr.io/csakaszamok/foxglove:0.11.0-sysbox') => {
@@ -189,23 +233,41 @@ describe('migrateSandboxImage', () => {
     expect(await migrateSandboxImage(dir, images)).toEqual(['p9m-k'])
     expect(imageOf(fs.readFileSync(`${dir}/p9m-k/docker-compose.yml`, 'utf8'))).toBe(images.kata)
   })
-  it('the shipped runtimes: a sandbox on an older image moves to 0.16.0, once, whatever its runtime; a held one waits', async () => {
+  it('the shipped runtimes: a sandbox on an older image moves to the one of its runtime, once, whatever its runtime; a held one waits', async () => {
     vi.mocked(getSandboxState).mockResolvedValue(state('running'))
     vi.stubEnv('RUNTIMES_DIR', 'runtimes')
     const shipped = runtimeImages()
     vi.unstubAllEnvs()
     const at = (kind: string, version = '0.15.0') => `ghcr.io/csakaszamok/foxglove:${version}-${kind}`
     const dir = usersDir(['p9m-held'], at('qemu', '0.15.1'))
-    const kinds = ['sysbox', 'sysbox-vm', 'kata', 'qemu']
+    const kinds = ['sysbox', 'sysbox-vm', 'kata', 'qemu'], now = (kind: string) => at(kind, kind === 'qemu' ? '0.17.0' : '0.16.0')
+    // As 0.26 made them: only the qemu one is made anew
+    const last = usersDir([])
+    for (const k of kinds) { fs.mkdirSync(`${last}/p9m-${k}`); fs.writeFileSync(`${last}/p9m-${k}/docker-compose.yml`, compose(at(k, '0.16.0'))) }
+    expect(await migrateSandboxImage(last, shipped)).toEqual(['p9m-qemu'])
     for (const [name, image] of [['p9m-older', at('qemu', '0.14.2')], ['p9m-qemu1', at('qemu', '0.15.1')], ...kinds.map(k => [`p9m-${k}`, at(k)])]) {
       fs.mkdirSync(`${dir}/${name}`); fs.writeFileSync(`${dir}/${name}/docker-compose.yml`, compose(image))
     }
     fs.writeFileSync(`${dir}/p9m-held/hold.json`, JSON.stringify({ reason: 'backup', since: '2026-12-22T10:00:00.000Z', wasRunning: true }))
     const imageNow = (n: string) => imageOf(fs.readFileSync(`${dir}/${n}/docker-compose.yml`, 'utf8'))
     expect((await migrateSandboxImage(dir, shipped)).sort()).toEqual(['p9m-older', 'p9m-qemu1', ...kinds.map(k => `p9m-${k}`)].sort())
-    expect(['p9m-older', 'p9m-qemu1', 'p9m-held'].map(imageNow)).toEqual([at('qemu', '0.16.0'), at('qemu', '0.16.0'), at('qemu', '0.15.1')])
-    for (const k of kinds) expect(imageNow(`p9m-${k}`)).toBe(at(k, '0.16.0'))
+    expect(['p9m-older', 'p9m-qemu1', 'p9m-held'].map(imageNow)).toEqual([now('qemu'), now('qemu'), at('qemu', '0.15.1')])
+    for (const k of kinds) expect(imageNow(`p9m-${k}`)).toBe(now(k))
     expect(await migrateSandboxImage(dir, shipped)).toEqual([])
+  })
+  it("the kernel settings of its runtime's new sandboxes come with the image; its own others stay, and an image that stays gets none", () => {
+    vi.stubEnv('RUNTIMES_DIR', 'runtimes')
+    try {
+      const shipped = runtimeImages(), off = { 'net.ipv6.conf.all.disable_ipv6': '1' }
+      const made = (kind: string, sandbox: Record<string, unknown> = {}) => yaml.dump({ services: { sandbox: { image: `ghcr.io/csakaszamok/foxglove:0.13.0-${kind}`, ...sandbox } } })
+      const after = (text: string) => (sandboxOf(movedImage(text, shipped)!) as { sysctls?: unknown }).sysctls
+      expect(after(made('qemu'))).toEqual(off)
+      // Of the runtime its label names, whatever its image is called
+      expect(after(made('qemu', { labels: { 'p9m.runtime': 'qemu' }, sysctls: { 'net.ipv4.ip_forward': '0' } }))).toEqual({ 'net.ipv4.ip_forward': '0', ...off })
+      expect(after(made('qemu', { sysctls: ['net.ipv4.ip_forward=0', 'net.ipv6.conf.all.disable_ipv6=0'] }))).toEqual({ 'net.ipv4.ip_forward': '0', ...off })
+      for (const kind of ['sysbox', 'sysbox-vm', 'kata']) expect(after(made(kind)), kind).toBeUndefined()
+      expect(movedImage(made('qemu', { image: shipped.qemu }), shipped)).toBeNull()
+    } finally { vi.unstubAllEnvs() }
   })
   it('an old sysbox does not hold back -dind sandboxes', async () => {
     sysbox = [0, 6, 7]

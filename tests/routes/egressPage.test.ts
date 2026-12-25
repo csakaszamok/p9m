@@ -331,3 +331,18 @@ describe("the admin's page, Settings → Outgoing traffic", () => {
   })
 })
 
+describe('long lists on the owner\'s page, without script', () => {
+  it('20 lines, the rest behind More; the headings keep the whole count', () => {
+    const many = Array.from({ length: 30 }, (_, i) => ({ host: `h${i}.test`, port: 443, count: 1, first: '2026-01-01T00:00:00Z', last: '2026-01-01T00:00:00Z', connections: 1, sent: 1, received: 1, at: '2026-01-01T00:00:00Z', needs: 'owner' as const, by_admin: false }))
+    const v = { filtered: 'yes' as const, mode: 'block' as const, private_open: false, base_list: { on: false, entries: [] },
+      waiting: many, refused: many, entries: many, destinations: many, may: { change: true, monitor: true, admin: false } }
+    const html = egressPageBody('p9m-a', v)
+    expect(html).toContain('<h2>Waiting (30)</h2>')
+    for (const what of ['waiting addresses', 'refused addresses', 'allowed addresses', 'destinations']) expect(html).toContain(`<span class="when-closed">More (10)<span class="sr-only">: show 10 more ${what}</span></span>`)
+    expect(html).not.toContain('<script')
+    // one just allowed is not behind More
+    const added = egressPageBody('p9m-a', v, { note: 'Allowed: h29.test:443, for 1 hour.' })
+    expect(added.split('<h2>Allowed here</h2>')[1].split('<details')[0]).toContain('h29.test:443')
+    expect(egressPageBody('p9m-a', { ...v, waiting: many.slice(0, 25), refused: [], entries: [], destinations: [] })).not.toContain('<details')
+  })
+})

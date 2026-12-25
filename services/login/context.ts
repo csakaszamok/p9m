@@ -91,6 +91,12 @@ export function askedWith(path: string, req: IncomingMessage, scriptProof: strin
   return scriptProof === undefined ? askedFor(path, req) : { scriptProof }
 }
 
+/** Whether this request came from an admin script, on its own socket, with the admin's proof */
+export function byAdminScript(): boolean {
+  const c = contexts.getStore()
+  return !!c?.script && !!c.proved
+}
+
 /** The credential as text, to tell whether two are the same; null: none */
 function keyOf(a: Asked): string | null {
   if (isBearer(a.authorization)) return `token ${a.authorization.slice(7).trim()}`

@@ -43,7 +43,7 @@ import { repoInfo, p9mVersion } from "./services/repoInfo";
 import { isHubHost } from "./services/hub/config";
 import { handleHub } from "./services/hub/router";
 import { swaggerPage } from "./services/ui/swaggerPage";
-import { mcpCaller, mcpToolsFor } from "./services/mcp";
+import { mcpCaller, refusingNames, mcpToolsFor } from "./services/mcp";
 import { runWithAuditContext } from "./services/audit/context";
 import { CLIENT_IP_HEADER, requestAddress } from "./services/clientIp";
 // From the base image (ghcr.io/csakaszamok/rododentron): the API routes as MCP tools
@@ -264,7 +264,7 @@ async function answer(req: IncomingMessage, res: ServerResponse, path: string): 
       // Per request: the tools listed depend on the caller's token
       // In the audit context: the tool calls' events get the client's address and channel mcp
       return { response: await runWithAuditContext({ ip: requestAddress(webReq), channel: "mcp" },
-        () => createMcpHandler({ name: "p9m", version: repoInfo().version ?? undefined, include: mcpToolsFor(caller) })(webReq)) };
+        () => refusingNames(createMcpHandler({ name: "p9m", version: repoInfo().version ?? undefined, include: mcpToolsFor(caller) }))(webReq)) };
     });
     return;
   }

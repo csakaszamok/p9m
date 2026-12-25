@@ -320,7 +320,8 @@ async function read(value: unknown, spec: Spec, at: string): Promise<Obj> {
 const KVM: Spec = { PathOnHost: oneOf('/dev/kvm'), PathInContainer: oneOf('/dev/kvm'), CgroupPermissions: oneOf('rwm', 'rw', 'r') }
 const capName = (c: unknown) => String(c).toUpperCase().replace(/^CAP_/, '')
 const secName = (s: unknown) => String(s).trim().replace(/^no-new-privileges([:=]true)?$/, 'no-new-privileges')
-const KATA_SECURITY = ['seccomp=unconfined', 'apparmor=unconfined', 'systempaths=unconfined']
+/** Safe only on a runtime with a kernel of its own (kata, gvisor) */
+const OWN_KERNEL_SECURITY = ['seccomp=unconfined', 'apparmor=unconfined', 'systempaths=unconfined']
 const BUILT_IN_NETWORKS = ['default', 'bridge', 'none']
 /** The gateway's: exactly these */
 const GATEWAY_SYSCTLS: Record<string, string> = { 'net.ipv4.ip_forward': '0', 'net.ipv6.conf.all.disable_ipv6': '1' }
@@ -618,7 +619,7 @@ async function helperMayBind(helper: string, p: string, readOnly: boolean, targe
       if (target === SSH_TARGET) return readOnly && p === await host.backupSshDir()
       return false
     // It is the program: only an installed runtime
-    case 'kata-version': case 'sysbox-version': return readOnly && (await host.runtimeBinaries()).includes(p)
+    case 'kata-version': case 'sysbox-version': case 'gvisor-version': return readOnly && (await host.runtimeBinaries()).includes(p)
     case 'subid': return readOnly && typeof target === 'string' && has(SUBID_FILES, target) && SUBID_FILES[target] === p
     default: return false
   }
@@ -714,6 +715,7 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
   }
   const runtime = typeof hostConfig.Runtime === 'string' ? hostConfig.Runtime : ''
   const kata = runtime === 'kata'
+  const ownKernel = kata || runtime === 'gvisor'
   const image = body.Image
   if (isGateway(labels, image)) {
     checkRoutingLabels(labels, host.sandboxPrefix, host.ownHosts)
@@ -734,7 +736,7 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
     OomScoreAdj: (v, at) => { if (typeof v !== 'number' || v < 0) throw new Refused('value', at); return v },
     IpcMode: oneOf('private'), CgroupnsMode: oneOf('private'),
     // The sandboxes' runtimes are for their own containers: a helper has no need of one
-    Runtime: helper !== null ? oneOf('runc') : oneOf('runc', 'sysbox-runc', 'kata'),
+    Runtime: helper !== null ? oneOf('runc') : oneOf('runc', 'sysbox-runc', 'kata', 'gvisor'),
     NetworkMode: async (v, at) => { await allowedNetwork(v, host, at, false, labels, false); return v },
     LogConfig: object({ Type: oneOf('json-file', 'local', 'none'), Config: texts }),
     Sysctls: sysctls(SYSCTLS),
@@ -742,7 +744,7 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
     CapAdd: (v, at) => {
       if (isEmpty(v)) return undefined
       if (!Array.isArray(v) || v.some(c => typeof c !== 'string')) throw new Refused('shape', at)
-      if (kata) return v
+      if (ownKernel) return v
       if (!sysAdminHelper || v.some(c => capName(c) !== 'SYS_ADMIN')) throw new Refused('capability', at)
       return v
     },
@@ -753,13 +755,13 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
         // Once, and as the filter's own writing of it: Docker's reading of the text that came may differ from this one
         if (sysAdmin && !profiled && isProfile(opt, host.sysAdminProfile)) { profiled = true; return `seccomp=${host.sysAdminProfile}` }
         const name = secName(opt)
-        if (name !== 'no-new-privileges' && !(kata && !sysAdmin && KATA_SECURITY.includes(name))) throw new Refused('security option', at)
+        if (name !== 'no-new-privileges' && !(ownKernel && !sysAdmin && OWN_KERNEL_SECURITY.includes(name))) throw new Refused('security option', at)
         return opt
       })
     },
-    // An empty list is not "nothing": it unmasks /proc and /sys. Only in a Kata sandbox, whose kernel is its own
-    MaskedPaths: (v, at) => { if (v === null || v === undefined) return undefined; if (!kata) throw new Refused('system paths', at); return plain(v, at) },
-    ReadonlyPaths: (v, at) => { if (v === null || v === undefined) return undefined; if (!kata) throw new Refused('system paths', at); return plain(v, at) },
+    // An empty list is not "nothing": it unmasks /proc and /sys. Only in a sandbox whose kernel is its own
+    MaskedPaths: (v, at) => { if (v === null || v === undefined) return undefined; if (!ownKernel) throw new Refused('system paths', at); return plain(v, at) },
+    ReadonlyPaths: (v, at) => { if (v === null || v === undefined) return undefined; if (!ownKernel) throw new Refused('system paths', at); return plain(v, at) },
     DeviceCgroupRules: (v, at) => {
       if (isEmpty(v)) return undefined
       if (!kata || !Array.isArray(v) || v.some(rule => rule !== 'a *:* rwm')) throw new Refused('device', at)

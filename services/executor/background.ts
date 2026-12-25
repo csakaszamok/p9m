@@ -1,6 +1,6 @@
 import { recoverBackups } from '../backup/run'
 import { leaveBackupsOff, startBackupScheduler } from '../backup/scheduler'
-import { KVM_UNCHECKED, runtimeAllowed } from '../allowedRuntimes'
+import { gvisorServiceOn, KVM_UNCHECKED, runtimeAllowed } from '../allowedRuntimes'
 import { dockerRulesWarning, leftoverDindWarning, refusedMountWarnings } from '../dockerWarnings'
 import { dropLeftMeasurements, startDiskSampler } from '../diskSampler'
 import { migrateEgress, sayNotLookedAt, sayStillOld } from '../egress/migration'
@@ -30,6 +30,7 @@ import { notMadeAgainWarnings } from './notMadeAgain'
 import { noRoundBeside } from './otherInstall'
 import { ownFolders } from './ownFolders'
 import { noFolders, startRefused } from './refusedStarts'
+import { waitForGvisor } from './gvisorReady'
 import { removeLeftHolders } from './holders'
 import { startPool } from './pool/keep'
 import { cleanHalfMade, cleanUnusedBases, dropOldSystems, ensureHolders } from './systemBase'
@@ -77,14 +78,21 @@ async function migrate(backups: () => void): Promise<unknown> {
     .then(() => { void startPool().catch(err => console.error('[pool] could not be started:', err)) })
 }
 
-/** Says once which runtime new sandboxes get, and why not qemu where it could be. */
+/** Says once which runtime new sandboxes get, why not qemu where it could be, and on Docker Desktop how to get gVisor. */
 function sayRuntime(): void {
   const atStart = systemCaller('web-start')
   const desktopWindows = async () => (await hostInfo(atStart, ['desktopWindows'])).desktopWindows
   const kvmProblem = async () => (await hostInfo(atStart, ['kvm'])).kvm
   void hostInfo(atStart, ['defaultRuntime']).then(async ({ defaultRuntime: rt }) => {
     const auto = !process.env.DEFAULT_RUNTIME || process.env.DEFAULT_RUNTIME === 'auto'
-    if (auto && rt === 'qemu') console.log('[runtime] new sandboxes run on qemu (auto): Docker Desktop for Windows with KVM')
+    if (auto && rt !== 'gvisor' && await desktopWindows()) {
+      // There gVisor is the default, where p9m-gvisor is in use and ALLOWED_RUNTIMES lets it be
+      const allowed = runtimeAllowed('gvisor')
+      if (!gvisorServiceOn()) console.log(`[runtime] gVisor (needs no KVM) is not set up in this Docker Desktop: add docker-compose.desktop.yml to COMPOSE_FILE in .env${allowed ? '' : ', and gvisor to ALLOWED_RUNTIMES'} (see Install)`)
+      else if (!allowed) console.warn('[runtime] p9m-gvisor is in use here, but ALLOWED_RUNTIMES leaves gvisor out: add gvisor to ALLOWED_RUNTIMES (the default on Docker Desktop, it needs no KVM)')
+    }
+    if (auto && rt === 'gvisor') console.log('[runtime] new sandboxes run on gvisor (auto): Docker Desktop')
+    else if (auto && rt === 'qemu') console.log('[runtime] new sandboxes run on qemu (auto): Docker Desktop for Windows with KVM')
     else if (auto && await desktopWindows() && runtimeAllowed('qemu') && await kvmProblem()) {
       const kvm = (await kvmProblem()) ?? ''
       console.warn(kvm.startsWith(KVM_UNCHECKED)
@@ -94,16 +102,18 @@ function sayRuntime(): void {
     // Docker Desktop for Windows with working KVM, but an ALLOWED_RUNTIMES (e.g. an upgraded .env) without qemu: sysbox and Kata do not run here
     else if (auto && await desktopWindows() && !runtimeAllowed('qemu') && !(await kvmProblem())) { console.warn(`[runtime] KVM works here: add qemu to ALLOWED_RUNTIMES (a VM per sandbox); new sandboxes run on ${rt}`); return }
     else console.log(`[runtime] new sandboxes run on ${rt}${auto ? ' (auto)' : ''}`)
-    void hostInfo(atStart, ['runtimeMissing'], rt).then(({ runtimeMissing: missing }) => { if (missing) console.warn(`[runtime] new sandboxes cannot be created: ${missing}`) })
     if (!runtimeAllowed(rt)) console.warn(`[runtime] the default runtime ${rt} is not in ALLOWED_RUNTIMES: a create without a runtime is refused; set DEFAULT_RUNTIME to an allowed one`)
-  })
+    const { runtimeMissing: missing } = await hostInfo(atStart, ['runtimeMissing'], rt)
+    if (missing) console.warn(`[runtime] new sandboxes cannot be created: ${missing}`)
+    // Docker may not say yet what host it is: a line in the log must not end the executor
+  }).catch(err => console.warn(`[runtime] the runtime of new sandboxes could not be checked yet: ${err instanceof Error ? err.message : err}`))
 }
 
 /**
  * What the executor does by itself from its start on, once: the samplers, the registry's clean-up, the start-up lines
- * about Docker, and the migrations, which wait for the egress firewall (egressReady: the web's answer about it). Around
- * them sandboxes an earlier Purgatorium had stopped for a backup are let go, and started again once migrated; only then
- * new backups, since until then one could be taken for such a one.
+ * about Docker, and the migrations, which wait for the egress firewall (egressReady: the web's answer about it) and, on
+ * Docker Desktop, for gVisor. Around them sandboxes an earlier Purgatorium had stopped for a backup are let go, and
+ * started again once migrated; only then new backups, since until then one could be taken for such a one.
  */
 export function startExecutorBackground(o: { egressReady: Promise<unknown> }): void {
   roundAhead()
@@ -124,7 +134,10 @@ export function startExecutorBackground(o: { egressReady: Promise<unknown> }): v
   // Those whose name or address is refused now
   for (const w of notMadeAgainWarnings(listSandboxDirs().map(s => s.name))) console.warn(w)
   for (const w of copiedFolderWarnings()) console.warn(w)
-  sayRuntime()
+  // On Docker Desktop p9m-gvisor registers gVisor a little later: what is said of it waits for that, as the migrations
+  // do. At once on any other host
+  const gvisor = waitForGvisor()
+  void gvisor.then(() => sayRuntime())
   void sayLooseSources()
   startRegistryGc()
   void noFolders().then(async why => {
@@ -147,7 +160,7 @@ export function startExecutorBackground(o: { egressReady: Promise<unknown> }): v
     void cleanHalfMade().then(() => removeLeftHolders()).then(() => cleanUnusedBases()).catch(err => console.error('[base] clean-up failed:', err instanceof Error ? err.message : err)).then(() => ensureHolders()).then(() => dropOldSystems())
     // recoverBackups has let go of what an earlier Purgatorium held before it migrates
     let begun = false
-    await recoverBackups(() => o.egressReady.then(() => { begun = true; return migrate(startBackupScheduler) })).catch(err => {
+    await recoverBackups(() => o.egressReady.then(() => gvisor).then(() => { begun = true; return migrate(startBackupScheduler) })).catch(err => {
       console.error('[backup] recovery failed:', err)
       if (!begun) sayNotLookedAt('no migration ran: the recovery of backups before them failed, see the line above')
     })

@@ -3,11 +3,11 @@ import { createSandboxRequest } from '../../services/sandboxCreate'
 import { audited } from '../../services/audit/audited'
 import { addAuditDetail, setAuditTarget } from '../../services/audit/context'
 import { fullSandboxName } from '../../services/ui/activatePage'
-import { RAW_NAME } from '../../services/naming'
 
 export const openapi = {
   mcp: { name: 'create_sandbox' },
   summary: 'Create sandbox',
+  description: 'The server names the new sandbox: the answer has its name (six letters and digits, k3x9q2, behind the prefix). No name can be given; a request with one is refused.',
   tags: ['sandboxes'],
   requestBody: {
     required: false,
@@ -16,8 +16,7 @@ export const openapi = {
         schema: {
           type: 'object',
           properties: {
-            name: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,62}$', example: 'user1', description: 'Omit for a generated one (six letters and digits, k3x9q2): the name in the answer says which. Without a name, a runtime, a template or limits of its own it may be one that is ready already (GET /runtimes: instant).' },
-            runtime: { type: 'string', example: 'sysbox', description: 'How the sandbox runs (GET /runtimes). Omit for DEFAULT_RUNTIME (auto: qemu on Docker Desktop for Windows with KVM, else sysbox); kata where allowed (opt-in).' },
+            runtime: { type: 'string', example: 'sysbox', description: 'How the sandbox runs (GET /runtimes). Omit for DEFAULT_RUNTIME (auto: gvisor on Docker Desktop with p9m-gvisor, else qemu on Docker Desktop for Windows with KVM, else sysbox); kata where allowed (opt-in).' },
             template: { type: 'string', example: 'starter', description: 'What runs inside (GET /templates). Omit for DEFAULT_TEMPLATE (empty: no starter stack).' },
             cpus: { type: 'number', example: 2, description: 'CPU limit (cores). Default SANDBOX_CPUS; users up to SANDBOX_MAX_CPUS, the admin up to the host.' },
             memory: { type: 'string', example: '4g', description: 'Memory limit (512m, 4g). Default SANDBOX_MEMORY; users up to SANDBOX_MAX_MEMORY, the admin up to the host.' },
@@ -39,7 +38,7 @@ export const openapi = {
           schema: {
             type: 'object',
             properties: {
-              name: { type: 'string' },
+              name: { type: 'string', example: 'p9m-k3x9q2', description: 'The name the server gave it. Without a runtime, a template or limits of its own it may be one that was ready already (GET /runtimes: instant).' },
               docker_host: { type: 'string', example: '' },
               ca_cert: { type: 'string' },
               client_cert: { type: 'string' },
@@ -55,9 +54,9 @@ export const openapi = {
         }
       }
     },
-    400: { description: 'Invalid name' },
+    400: { description: 'Invalid body (a name in it among others)' },
     401: { description: 'Unauthorized' },
-    409: { description: 'Name taken/conflicting, or sandbox limit reached' },
+    409: { description: 'Sandbox limit reached' },
     503: { description: 'No free sandbox name, ports, subnet (SANDBOX_SUBNET_POOL) or Docker network' }
   },
   security: [{ bearerAuth: [] }],
@@ -68,10 +67,9 @@ export default audited('POST sandboxes', async (req: Request): Promise<Response>
   if (p instanceof Response) return p
   const body = await req.json().catch(() => ({}))
   const fields = body && typeof body === 'object' && !Array.isArray(body) ? body : {}
-  const asked = typeof fields.name === 'string' && RAW_NAME.test(fields.name.trim()) ? fields.name.trim() : undefined
-  addAuditDetail({ name: asked, template: fields.template, runtime: fields.runtime })
+  addAuditDetail({ template: fields.template, runtime: fields.runtime })
   const res = await createSandboxRequest(p, fields)
-  // The full name it made: only the answer has it (a generated name)
+  // The full name it made: only the answer has it
   if (res.status === 201) {
     const made = await res.clone().json().catch(() => null) as { name?: unknown } | null
     if (typeof made?.name === 'string') setAuditTarget({ kind: 'sandbox', name: fullSandboxName(made.name) })

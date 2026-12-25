@@ -11,7 +11,7 @@ import { ttyShell } from './ttyShell'
 import { lineSplitter } from './logLines'
 import type { DockerStats, ProjectContainer, SandboxMeta, SandboxState, ShellHandle } from './executor/types'
 import { keptContainerList } from './containerList'
-import { ownFileWords } from './mountRefusal'
+import { startWords } from './mountRefusal'
 import { identityOfLabels, NOBODY } from './sandboxIdentity'
 import { whoseAre } from './sandboxPaths'
 
@@ -185,7 +185,7 @@ export async function listManagedContainersAfresh(): Promise<SandboxMeta[]> {
     // An asleep sandbox and one that cannot start look the same in the list: tell them apart
     if (c.State !== 'running') {
       const error = await cachedStartError(c)
-      if (error) meta.start_error = ownFileWords(error) ?? error
+      if (error) meta.start_error = startWords(error) ?? error
     }
     return meta
   }))

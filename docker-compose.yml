@@ -51,8 +51,9 @@ services:
       HOME: /tmp
       PM2_HOME: /tmp/.pm2
       DEFAULT_RUNTIME: ${DEFAULT_RUNTIME:-auto}
-      # Runtimes new sandboxes may use (comma list, or all); empty: sysbox,qemu (qemu only on Docker Desktop for Windows). kata (a VM per sandbox) once the host is set
-      # up for it (ALLOWED_RUNTIMES=sysbox,kata).
+      # Runtimes new sandboxes may use (comma list, or all); empty: sysbox,qemu,sysbox-vm,gvisor (qemu only on Docker
+      # Desktop for Windows; gvisor on Docker Desktop with docker-compose.desktop.yml, or after scripts/install-gvisor.sh).
+      # kata (a VM per sandbox) once the host is set up for it (ALLOWED_RUNTIMES=sysbox,kata).
       ALLOWED_RUNTIMES: ${ALLOWED_RUNTIMES:-}
       DEFAULT_TEMPLATE: ${DEFAULT_TEMPLATE:-empty}
       # The image of a sandbox's claude-code container (the Claude desktop app's sessions); empty: this release's
@@ -207,7 +208,7 @@ services:
       retries: 6
       start_period: 60s
 
-  # One-shot, on every up, before p9m-login-data moves anything and before p9m-executor: is Docker new enough (Engine 26.0)?
+  # One-shot, on every up, before p9m-login-data moves anything and before p9m-executor: is Docker new enough (Engine 26.0.2)?
   # If not it says so and nothing of Purgatorium starts (services/executor/engine.ts): running sandboxes run on, but their
   # apps do not answer, as Traefik asks the web who may open them. It has docker-filter's socket and nothing else
   p9m-engine:
@@ -452,7 +453,7 @@ services:
       SANDBOX_MAX_TOTAL: ${SANDBOX_MAX_TOTAL:-200}
       SANDBOX_QUOTA: ${SANDBOX_QUOTA:-3}
       SANDBOX_QUOTA_MAX: ${SANDBOX_QUOTA_MAX:-}
-      # Sandboxes kept ready for creates without a name: 0 (off) to 3
+      # Sandboxes kept ready for new ones that ask for nothing of their own: 0 (off) to 3
       SANDBOX_POOL: ${SANDBOX_POOL:-0}
       FILES_MAX_UPLOAD: ${FILES_MAX_UPLOAD:-100m}
       HOST_ADDRESS: ${HOST_ADDRESS:-localhost}

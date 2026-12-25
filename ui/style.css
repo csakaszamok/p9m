@@ -71,6 +71,12 @@ button.primary:hover, a.primary:hover { background: #c2410c; border-color: #c241
 button.primary:disabled { background: var(--accent-disabled); border-color: var(--accent-disabled); color: var(--muted-warm); cursor: not-allowed }
 button.danger { border-color: var(--err-line); color: var(--err-text) }
 button.link { background: none; border: none; color: var(--link); padding: 0 }
+/* under a long list (ui/more.js), and the same on the pages made on the server, which have a <details> */
+button.more { margin: 4px 0 12px }
+.more-rest > summary { width: max-content; margin: 8px 0; padding: 4px 12px; border: 1px solid var(--border); border-radius: 4px; color: var(--accent-text); font-weight: 500; cursor: pointer; list-style: none }
+.more-rest > summary::-webkit-details-marker { display: none }
+.more-rest:not([open]) > summary .when-open, .more-rest[open] > summary .when-closed { display: none }
+.more-rest > summary:hover, .more-rest[open] > summary { background: var(--accent-soft) }
 .wide { width: 100% }
 input, select, textarea { font: inherit; color: var(--fg); background: var(--input); border: 1px solid var(--border); border-radius: 4px; padding: 6px 8px; width: 100% }
 input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; border-color: var(--accent) }
@@ -140,7 +146,11 @@ body:not([data-mode="simple"]) .simple-only { display: none !important }
 }
 .mode-switch { display: inline-flex; border: 1px solid var(--pill); border-radius: 999px; overflow: hidden; flex: none }
 .mode-switch button { background: none; border: 0; border-radius: 0; color: var(--dim); padding: 3px 10px; font-size: 12px; cursor: pointer }
-.mode-switch button[aria-pressed="true"] { background: var(--pressed); color: var(--strong) }
+.mode-switch button:not([aria-pressed="true"]):not(:disabled):hover { background: var(--hover); color: var(--strong) }
+/* the one that is on: a click does nothing, so no hand over it */
+.mode-switch button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; cursor: default }
+.egress-mode button[aria-pressed="true"]::before { content: "✓ "; content: "✓ " / "" }
+.egress-mode button:disabled { cursor: not-allowed }
 /* My sandboxes: the running line beside New sandbox, on one line (the details on hover) */
 .quota { white-space: nowrap }
 /* the Files tab: the four folders, the path, the tools, the list; a dashed outline while files are dragged over */

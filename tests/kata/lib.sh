@@ -8,6 +8,8 @@
 
 KATA_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 APP_BASE=${APP_BASE:-http://localhost} HOST_DOMAIN=${HOST_DOMAIN:-lvh.me}
+# shellcheck source=tests/sandbox-exec.sh
+. "$KATA_DIR/../sandbox-exec.sh"   # name_of, unnamed
 
 api() { curl -sf -m "$STEP_TIMEOUT" -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' "$@"; }
 
@@ -16,15 +18,16 @@ now_ms() { date +%s%3N; }
 # report <id> <message...>: 0 when the finding is on tests/kata-known-issues.txt (a warning), 1 when it fails the run
 report() { node "$KATA_DIR/report.mjs" fail "$@"; }
 
-# make_sandbox <raw name>: prints the full name. Small, never asleep, the starter template's app inside
+# make_sandbox: prints the full name the server gave it. Small, never asleep, the starter template's app inside
 make_sandbox() {
-  local raw=$1 resp code body
+  local resp code body
   resp=$(curl -s -m 600 -w '\n%{http_code}' -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' \
-    -d "{\"name\":\"$raw\",\"template\":\"starter\",\"create_inner_stack\":true,\"idle_timeout\":\"off\",\"deep_sleep_after\":\"off\",\"cpus\":${CPUS:-0.5},\"memory\":\"${MEMORY:-512m}\"}" \
+    -d "{\"template\":\"starter\",\"create_inner_stack\":true,\"idle_timeout\":\"off\",\"deep_sleep_after\":\"off\",\"cpus\":${CPUS:-0.5},\"memory\":\"${MEMORY:-512m}\"}" \
     "$API/sandboxes") || true
   code=${resp##*$'\n'} body=${resp%$'\n'*}
-  [ "$code" = 201 ] || { echo "create $raw answered [$code]: $body" >&2; return 1; }
-  jq -r .name <<<"$body"
+  case "$code" in 201|4*) ;; *) unnamed "create ($code)";; esac
+  [ "$code" = 201 ] || { echo "create answered [$code]: $body" >&2; return 1; }
+  name_of "$body" || { unnamed create; return 1; }
 }
 
 # remove_sandbox <name>: through the API, then whatever Docker still has of it

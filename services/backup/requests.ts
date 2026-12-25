@@ -1,9 +1,10 @@
 import { isAdminOwner } from '../allowlist'
-import { refuseOthersName } from '../executor/nameOwners'
+import { refuseOthersName, wasNobodys } from '../executor/nameOwners'
 import { holdOf } from '../hold'
 import { RAW_NAME, rawNameOf, sandboxName } from '../naming'
 import type { Principal } from '../principal'
 import { isRemoving } from '../removing'
+import { freeRawName } from '../sandboxNames'
 import { sandboxDir } from '../sandboxPaths'
 import { isQemu, RefusedError, sandboxFor, sourceFor, sourceOf, type Actor, type BackupAction, type BackupSource } from './access'
 import { claimRestore } from './claim'
@@ -104,11 +105,49 @@ export function askBackup(actor: Actor, name: string): void {
 
 // ---- Restoring
 
-/** typed: its name, as the owner typed it; null where nobody is asked for that. name: the new one's, without the prefix */
-export type RestoreWay = { how: 'restore_in_place'; typed: string | null } | { how: 'restore_as_new'; name: string }
+/** typed: its name, as the owner typed it, to confirm; null where nobody is asked for that. Nobody gives the new one a
+ * name: the server makes it, or, underOldName, it is the removed sandbox's own, from the backup's record */
+export type RestoreWay = { how: 'restore_in_place'; typed: string | null } | { how: 'restore_as_new'; underOldName?: true }
 
 /** The new sandboxes being made for this owner from the backups with this id. */
 export const beingMade = makingFrom
+
+/** A sandbox is there under this name, or one is being made, restored or removed */
+const taken = (name: string): boolean => !!(sandboxDir(name) || isRemoving(name) || jobOf(name) || askedOf(name) || jobFor(name))
+
+/** Whether a restore under this name would meet a sandbox */
+export const nameInUse = (name: string): boolean => taken(name)
+
+/** Whose the names are may not be readable just now: said so (503), not as a fault of what was asked */
+function unreadable(err: unknown): never {
+  if ((err as { status?: unknown } | null)?.status === 503) throw new RefusedError('UNAVAILABLE', (err as Error).message)
+  throw err
+}
+
+/** A new sandbox's name, as a create draws one, and never a removed one's */
+function drawnName(): string {
+  for (let i = 0; i < 3; i++) {
+    const raw = freeRawName()
+    if (!raw) break
+    try { if (!taken(sandboxName(raw)) && wasNobodys(raw)) return raw } catch (err) { unreadable(err) }
+  }
+  throw new RefusedError('BUSY', 'No free sandbox name was found: try again')
+}
+
+/** The removed sandbox's own name, for who restores it under that */
+function oldName(source: BackupSource, owner: string): string {
+  if (source.live) throw new RefusedError('INVALID', `There is a sandbox named ${rawNameOf(source.name) ?? source.name} already`)
+  const raw = rawNameOf(source.name) ?? ''
+  // The record comes from a file: the same check as of any name
+  if (!RAW_NAME.test(raw)) throw new RefusedError('INVALID', 'Its old name cannot be used on this server: restore it as a new sandbox under a new name')
+  if (taken(sandboxName(raw))) throw new RefusedError('INVALID', `There is a sandbox named ${raw} already`)
+  try { refuseOthersName(raw, owner) } catch (err) {
+    // Its own words say "choose another", which nobody can here
+    if ((err as { code?: unknown } | null)?.code === 'NAME_OWNED') throw new RefusedError('INVALID', `${raw} belongs to another user's removed sandbox: restore it under a new name, or ask the admin to free it`)
+    unreadable(err)
+  }
+  return raw
+}
 
 const gone = () => new RefusedError('NO_BACKUP', 'This backup is no longer there')
 
@@ -136,13 +175,11 @@ export function askRestore(actor: Actor, of: { sandbox: string } | { backupId: s
   }
   const inPlace = way.how === 'restore_in_place'
   if (inPlace && source.live) notQemu(source.name)
+  const owner = actor.kind === 'session' ? actor.sub : actor.p.sub
   let name = source.name, raw = ''
   if (way.how === 'restore_as_new') {
-    raw = way.name.trim()
-    if (!RAW_NAME.test(raw)) throw new RefusedError('INVALID', 'A name is 1 to 63 lower-case letters, digits, - and _, and begins with a letter or a digit')
+    raw = way.underOldName ? oldName(source, owner) : drawnName()
     name = sandboxName(raw)
-    if (sandboxDir(name) || isRemoving(name) || jobOf(name) || askedOf(name) || jobFor(name)) throw new RefusedError('INVALID', `There is a sandbox named ${raw} already`)
-    try { refuseOthersName(raw, actor.kind === 'session' ? actor.sub : actor.p.sub) } catch (err) { throw new RefusedError('INVALID', err instanceof Error ? err.message : String(err)) }
   } else if (source.live && backupState(name)?.foreign && !restoreFailed(name)) {
     // It begins with a backup of what the sandbox holds; after a failed one there is none
     throw new RefusedError('NOT_ALLOWED', FOREIGN_TEXT)
@@ -151,7 +188,6 @@ export function askRestore(actor: Actor, of: { sandbox: string } | { backupId: s
     const short = rawNameOf(name) ?? name
     if (![name, short].includes(way.typed.trim())) throw new RefusedError('INVALID', `Type its name, ${short}, to restore it in place`)
   }
-  const owner = actor.kind === 'session' ? actor.sub : actor.p.sub
   // Before the claim: a full list of jobs refuses without using up the permission
   const rj = inPlace ? null : newJob({ owner, backupId: source.backupId, entryId, raw, name, by })
   let backupId: string

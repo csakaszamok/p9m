@@ -5,7 +5,7 @@ import { mountsOf } from '../hostMounts'
 import { isRemoving } from '../removing'
 import { deletedFor, isQemu, mayBackup, sandboxesFor, sandboxFor, type Actor } from './access'
 import { hideRepository, type BackupConfig } from './config'
-import { beingMade, restoreFailed, underWay } from './requests'
+import { beingMade, nameInUse, restoreFailed, underWay } from './requests'
 import { jobOf } from './run'
 import { askedOf } from './scheduler'
 import { describe } from './schedule'
@@ -159,7 +159,7 @@ export type PageSandbox = { name: string; owner: string } & (
   })
 
 /** A deleted sandbox with backups left, which no sandbox here has taken over */
-export interface PageDeleted { backupId: string; name: string; owner: string; deletedAt: string; backups: BackupEntry[]; lastRestore?: RestoreResult; beingMade: string[] }
+export interface PageDeleted { backupId: string; name: string; owner: string; deletedAt: string; backups: BackupEntry[]; lastRestore?: RestoreResult; beingMade: string[]; nameFree: boolean }
 
 /** deleted: null when they cannot be told */
 export interface BackupPage { sandboxes: PageSandbox[]; deleted: PageDeleted[] | null }
@@ -201,7 +201,7 @@ export function backupPage(actor: Actor & { kind: 'session' }, config: Pick<Back
   try {
     deleted = deletedFor(actor).filter(d => !ids.has(d.backupId)).map(d => ({
       backupId: d.backupId, name: d.name, owner: d.owner, deletedAt: d.deletedAt, backups: d.backups,
-      ...(d.lastRestore ? { lastRestore: hidden(d.lastRestore, said) } : {}), beingMade: beingMade(d.backupId, d.owner),
+      ...(d.lastRestore ? { lastRestore: hidden(d.lastRestore, said) } : {}), beingMade: beingMade(d.backupId, d.owner), nameFree: !nameInUse(d.name),
     }))
   } catch (err) {
     console.error('[backup] the Backups page:', err instanceof Error ? err.message : err)

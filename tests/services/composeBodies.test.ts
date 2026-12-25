@@ -7,7 +7,7 @@ import { isEmpty, isObj, type Obj } from '../../services/dockerFilter/refused'
 import { withSubpaths } from '../../services/subpathForm'
 import { configOf } from '../helpers/composeBodies'
 import { fakeHost } from '../helpers/filterHost'
-import { changedCompose, compose025, oldCompose, RUNTIME_NAMES } from '../helpers/sandboxCompose'
+import { changedCompose, compose025, oldCompose, OLD_RUNTIME_NAMES } from '../helpers/sandboxCompose'
 
 const NAME = 'p9m-x', DIR = `/opt/sandboxes/admin/${NAME}`
 const fixture = (f: string) => fs.readFileSync(path.join(__dirname, 'dockerFilter/fixtures', f), 'utf8')
@@ -54,7 +54,7 @@ function guarded(service: string, body: CreateBody): CreateBody {
 const of = (config: Obj) => Object.fromEntries(asked(config, NAME, DIR).containers.map(c => [c.service, c.body]))
 
 describe.each(['2.26.0', '5.8.1'])('the bodies Compose %s was recorded sending', compose => {
-  it.each(RUNTIME_NAMES)('%s, a file of 0.25.0: the same in every field', runtime => {
+  it.each(OLD_RUNTIME_NAMES)('%s, a file of 0.25.0: the same in every field', runtime => {
     const bodies = of(CONFIGS[`v0.25.0-${runtime}-gateway`]), recorded = RECORDED.filter(r => r.compose === compose && r.runtime === runtime)
     expect(Object.keys(bodies).sort()).toEqual(recorded.map(r => r.service).sort())
     // The recorded qemu file was of this release, whose image is a newer one

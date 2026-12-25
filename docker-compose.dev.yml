@@ -7,7 +7,7 @@ services:
   p9m:
     build: .
     environment:
-      # Development: every runtime the host can run (a server keeps the default: sysbox, sysbox-vm and qemu)
+      # Development: every runtime the host can run (a server keeps the default: sysbox, qemu, sysbox-vm and gvisor)
       ALLOWED_RUNTIMES: ${ALLOWED_RUNTIMES:-all}
     volumes:
       - ./server.ts:/app/server.ts

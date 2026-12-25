@@ -40,6 +40,7 @@ vi.mock('../../services/executor/ownFolders', () => ({ ownFolders: async () => [
 vi.mock('../../services/executor/hostFolders', async orig => ({ ...(await orig<object>()), lookAtFolder: async () => ({ options: [], below: ['/srv/x/disk'] }) }))
 vi.mock('../../services/sysboxVersion', async orig => ({ ...(await orig<typeof import('../../services/sysboxVersion')>()), sysboxVersion: async () => null }))
 vi.mock('../../services/kataVersion', async orig => ({ ...(await orig<typeof import('../../services/kataVersion')>()), kataVersion: async () => null }))
+vi.mock('../../services/gvisorVersion', async orig => ({ ...(await orig<typeof import('../../services/gvisorVersion')>()), gvisorVersion: async () => null }))
 // Requests through Traefik (the Sablier session probes): frps answers, so the first one is enough
 const probes = vi.hoisted(() => [] as string[])
 vi.mock('node:http', async () => {

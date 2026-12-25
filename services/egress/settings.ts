@@ -20,7 +20,7 @@ export interface EgressSettings { base: string[]; never: string[]; newMode: 'blo
  */
 export const BASE_LIST: string[] = [
   'registry.npmjs.org', 'pypi.org', 'files.pythonhosted.org',
-  'deb.debian.org', 'security.debian.org', 'archive.ubuntu.com', 'security.ubuntu.com', 'dl-cdn.alpinelinux.org',
+  'deb.debian.org', 'security.debian.org', 'archive.ubuntu.com', 'security.ubuntu.com', 'dl-cdn.alpinelinux.org', 'cdn.alpinelinux.org',
   'github.com', 'github.com:22', 'api.github.com', 'codeload.github.com', '*.githubusercontent.com', 'ghcr.io', 'lscr.io',
   'api.anthropic.com', 'claude.ai', 'claude.com', 'platform.claude.com', 'mcp-proxy.anthropic.com', 'downloads.claude.ai', 'code.claude.com',
 ]

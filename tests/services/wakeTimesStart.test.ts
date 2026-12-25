@@ -35,6 +35,7 @@ vi.mock('../../services/project', async orig => ({
 }))
 vi.mock('../../services/sysboxVersion', async orig => ({ ...(await orig<typeof import('../../services/sysboxVersion')>()), sysboxVersion: async () => null }))
 vi.mock('../../services/kataVersion', async orig => ({ ...(await orig<typeof import('../../services/kataVersion')>()), kataVersion: async () => null }))
+vi.mock('../../services/gvisorVersion', async orig => ({ ...(await orig<typeof import('../../services/gvisorVersion')>()), gvisorVersion: async () => null }))
 // The Sablier session probes after a visit's wake: frps answers at once
 vi.mock('node:http', async () => {
   const { EventEmitter } = await import('node:events')

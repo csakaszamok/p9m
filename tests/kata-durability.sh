@@ -29,8 +29,7 @@ finding() { # finding <id> <round> <message>: diagnostics, then a warning if kno
   report "$id" "$*" || exit 1
 }
 
-raw="kd$(head -c 2 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-n=$(make_sandbox "$raw") || { n=; report durability.create-failed "the sandbox could not be made"; exit 1; }
+n=$(make_sandbox) || { n=; report durability.create-failed "the sandbox could not be made"; exit 1; }
 wait_ready "$n" 600 || finding durability.inner-docker-down 0 "$n is not running with its inner Docker after it was made"
 for f in writer.sh verify.sh; do
   timeout 30 docker exec -i "$n" sh -c "mkdir -p /srv/kata && cat > /srv/kata/$f" <"$KATA_DIR/$f"

@@ -20,10 +20,11 @@ wait_for() { local secs=$1 what=$2; local end=$((SECONDS + secs)); shift 2; unti
 TMP=$(mktemp -d)
 id=$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')
 POLLERS=()
+declare -A SB=()   # role (run, asleep, ...) -> the name the server gave its sandbox
 cleanup() {
   set +e
   [ ${#POLLERS[@]} = 0 ] || kill "${POLLERS[@]}" 2>/dev/null
-  for n in run vm asleep never new; do api -X DELETE "$API/sandboxes/p9m-$n$id" >/dev/null 2>&1; done
+  for n in "${SB[@]}"; do api -X DELETE "$API/sandboxes/$n" >/dev/null 2>&1; done
   docker rm -f "other-up$id" "other-down$id" >/dev/null 2>&1
   rm -rf "$TMP"
 }
@@ -41,20 +42,23 @@ OLD=$(sysbox_now)
 info "sysbox $OLD → $NEW"
 
 # --- Before -----------------------------------------------------------------
-create() { # NAME JSON-REST
-  api -X POST "$API/sandboxes" -d "{\"name\":\"$1$id\",$2}" >/dev/null || fail "create $1$id"
+create() { # ROLE JSON-REST
+  local out
+  out=$(api -X POST "$API/sandboxes" -d "{$2}") || { unnamed "create $1"; fail "create $1"; }
+  SB[$1]=$(name_of "$out") || { unset "SB[$1]"; unnamed "create $1"; fail "create $1: no name in the answer"; }
 }
+host_of() { echo "${SB[$1]#p9m-}"; }   # ROLE: the name in its addresses
 create run '"runtime":"sysbox","template":"starter"'
 create asleep '"runtime":"sysbox","template":"starter"'
 create never '"runtime":"sysbox","template":"starter","idle_timeout":"off"'
 create vm '"runtime":"sysbox-vm","template":"empty"'
-hello() { curl -s -m 5 -H "Host: $1$id-inner-http-echo-port5678.$DOMAIN" "$APP/" | grep -q hello; }
-page() { curl -s -m 5 -H "Host: vm$id-web.$DOMAIN" "$APP/" | grep -q vm-ok; }
+hello() { curl -s -m 5 -H "Host: $(host_of "$1")-inner-http-echo-port5678.$DOMAIN" "$APP/" | grep -q hello; }
+page() { curl -s -m 5 -H "Host: $(host_of vm)-web.$DOMAIN" "$APP/" | grep -q vm-ok; }
 for n in run asleep never; do wait_for 240 "$n: its app answers" hello "$n"; done
-booted() { local s; s=$(sbx "p9m-vm$id" systemctl is-system-running 2>/dev/null) || true; [[ $s =~ ^(running|degraded)$ ]]; }
+booted() { local s; s=$(sbx "${SB[vm]}" systemctl is-system-running 2>/dev/null) || true; [[ $s =~ ^(running|degraded)$ ]]; }
 wait_for 180 "the VM sandbox started" booted
-sbx "p9m-vm$id" sh -c 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-minimal >/dev/null' || fail "apt-get install in the VM sandbox"
-sbx -i "p9m-vm$id" sh -s <<'IN' || fail "web.service in the VM sandbox"
+sbx "${SB[vm]}" sh -c 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-minimal >/dev/null' || fail "apt-get install in the VM sandbox"
+sbx -i "${SB[vm]}" sh -s <<'IN' || fail "web.service in the VM sandbox"
 set -e
 mkdir -p /srv/www
 echo vm-ok > /srv/www/index.html
@@ -62,30 +66,31 @@ printf '%s\n' '[Service]' 'WorkingDirectory=/srv/www' 'ExecStart=/usr/bin/python
 systemctl daemon-reload
 systemctl enable --now web.service
 IN
-api -X PUT "$API/sandboxes/p9m-vm$id/ports" -d '{"ports":[{"port":8080,"name":"web","type":"http","access":"public"}]}' >/dev/null || fail "PUT ports"
+api -X PUT "$API/sandboxes/${SB[vm]}/ports" -d '{"ports":[{"port":8080,"name":"web","type":"http","access":"public"}]}' >/dev/null || fail "PUT ports"
 wait_for 60 "the VM sandbox's page answers" page
 # Data: a file of the sandbox's own; in its inner Docker a volume; in the VM a file in an overlay system folder too
 for n in run asleep never; do
-  sbx "p9m-$n$id" sh -c "echo mark-$n > /root/mark && docker volume create mark >/dev/null && echo inner-$n > /var/lib/docker/volumes/mark/_data/mark && sync" || fail "marks in $n"
+  sbx "${SB[$n]}" sh -c "echo mark-$n > /root/mark && docker volume create mark >/dev/null && echo inner-$n > /var/lib/docker/volumes/mark/_data/mark && sync" || fail "marks in $n"
 done
-sbx "p9m-vm$id" sh -c 'echo mark-vm > /root/mark && echo inner-vm > /etc/mark && sync' || fail "marks in the VM sandbox"
+sbx "${SB[vm]}" sh -c 'echo mark-vm > /root/mark && echo inner-vm > /etc/mark && sync' || fail "marks in the VM sandbox"
 marks() { # NAME
   local inner=/var/lib/docker/volumes/mark/_data/mark
   [ "$1" != vm ] || inner=/etc/mark
-  [ "$(sbx "p9m-$1$id" cat /root/mark "$inner" 2>/dev/null | paste -sd ' ')" = "mark-$1 inner-$1" ]
+  [ "$(sbx "${SB[$1]}" cat /root/mark "$inner" 2>/dev/null | paste -sd ' ')" = "mark-$1 inner-$1" ]
 }
 for n in run asleep never vm; do marks "$n" || fail "the marks of $n cannot be read"; done
-state() { docker inspect -f '{{.State.Status}}' "p9m-$1$id" 2>/dev/null; }
+state() { docker inspect -f '{{.State.Status}}' "${SB[$1]}" 2>/dev/null; }
 is() { [ "$(state "$1")" = "$2" ]; }
-api -X POST "$API/sandboxes/p9m-asleep$id/stop" >/dev/null || fail "stop p9m-asleep$id"
+api -X POST "$API/sandboxes/${SB[asleep]}/stop" >/dev/null || fail "stop ${SB[asleep]}"
 wait_for 240 "asleep: it sleeps" is asleep exited
 # Two containers of somebody else, one of them stopped: the installer's own check counts that one too
 docker run -d --name "other-up$id" --restart always ghcr.io/csakaszamok/alpine:3.22 tail -f /dev/null >/dev/null
 docker run --name "other-down$id" ghcr.io/csakaszamok/alpine:3.22 true
 others() { docker inspect -f '{{.Id}} {{.State.Status}} {{.State.StartedAt}} {{.RestartCount}}' "other-up$id" "other-down$id"; }
-ids() { docker ps -a --filter label=com.docker.compose.project --format '{{.Label "com.docker.compose.project"}} {{.Names}} {{.ID}}' | grep "$id " | sort; }
+ours=$(IFS='|'; echo "${SB[*]}")
+ids() { docker ps -a --filter label=com.docker.compose.project --format '{{.Label "com.docker.compose.project"}} {{.Names}} {{.ID}}' | grep -E "^($ours) " | sort; }
 others > "$TMP/others"; ids > "$TMP/ids"
-grep -q "p9m-vm$id" "$TMP/ids" || fail "the sandboxes' containers are not in the list: $(cat "$TMP/ids")"
+grep -q "${SB[vm]}" "$TMP/ids" || fail "the sandboxes' containers are not in the list: $(cat "$TMP/ids")"
 dockerd=$(systemctl show -p MainPID --value docker)  # not pidof: it finds the sandboxes' own dockerds too
 # The worst daemon.json there is on a real server: on one line, as docs/install.md once gave it, and without bip. The
 # installer takes neither for set, and would refuse to install beside other containers
@@ -124,7 +129,7 @@ down_from=$SECONDS
 step 2 || true
 left=$(docker ps -q | xargs -r docker inspect -f '{{.HostConfig.Runtime}} {{.Name}}' | grep sysbox-runc || true)
 [ -z "$left" ] && pass "Step 2: no container runs on sysbox" || fail "step 2: still on sysbox: $left"
-[ "$(docker inspect -f '{{.State.ExitCode}}' "p9m-run$id" "p9m-never$id" "p9m-vm$id" | grep -c '^137$' || true)" = 0 ] \
+[ "$(docker inspect -f '{{.State.ExitCode}}' "${SB[run]}" "${SB[never]}" "${SB[vm]}" | grep -c '^137$' || true)" = 0 ] \
   && pass "The sandboxes stopped by themselves, none was killed" || fail "a sandbox was killed at its stop (137)"
 
 step 3 || true

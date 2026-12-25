@@ -40,7 +40,7 @@ export interface RuntimeEgress {
 export function parseEgress(raw: unknown, runtimeName: string): RuntimeEgress | undefined {
   if (raw === undefined || raw === null) return undefined
   if (typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`Runtime ${runtimeName}: egress must be a map`)
-  const network = (raw as { network?: unknown }).network
+  const { network } = raw as { network?: unknown }
   if (network !== 'macvlan' && network !== 'bridge') throw new Error(`Runtime ${runtimeName}: egress network must be macvlan or bridge`)
   return { network }
 }

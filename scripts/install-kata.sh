@@ -3,16 +3,25 @@
 # the hardened configuration Purgatorium's Kata sandboxes rely on. Run as root.
 #
 #   sudo scripts/install-kata.sh [--hypervisor clh|qemu] [--yes]   # default clh (Cloud Hypervisor)
-#   KATA_VERSION=4.3.1 sudo scripts/install-kata.sh                # another Kata release
+#   sudo KATA_VERSION=x.y.z KATA_SHA256=<sum> scripts/install-kata.sh    # another Kata release, with its tarball's SHA-256
 #
 # Needs KVM (/dev/kvm): a dedicated server, or a VM whose provider offers nested virtualization.
 # Safe to run again: when everything is already in place it changes nothing and leaves Docker running. Otherwise
 # Docker is stopped for a moment (its data root gets a nosuid,nodev self-bind, kept in /etc/fstab), which stops
 # every running container and sandbox: with containers running it asks for --yes first.
+# A download is unpacked only when its SHA-256 is the expected one.
 set -euo pipefail
 
 KATA_VERSION=${KATA_VERSION:-4.3.1}
+# The SHA-256 of kata-static-<version>-<arch>.tar.zst, as the release publishes it (the version is in the name).
+# A new version needs its two lines here, and its programs' sums in check-host.sh (tests/runtimeSums.test.ts)
+KATA_SHA256_4_3_1_amd64=1463a2b86845f4d3d8e87f2f764ec59856fc0fee3520967a79ade32762be2e97
+KATA_SHA256_4_3_1_arm64=2c5bf7cde334ad5307d482f45cceda496f91c9b6b96f5278c47f4f4eac1bbae6
 KATA_DEFAULTS=/opt/kata/share/defaults/kata-containers
+# tests/install-kata.sh sets its own
+KATA_KVM=/dev/kvm
+# A packaged Kata's config: Kata reads it instead of the one hardened here
+KATA_PACKAGE_CONFIG=/usr/share/defaults/kata-containers/runtime-rs/configuration.toml
 
 # The three virtiofsd arguments, in this order:
 # - --xattr with the map: every guest xattr (trusted.overlay.* and security.capability too) is stored on the host as
@@ -85,6 +94,40 @@ kata_find_shim() {
   find "$root" -path '*runtime-rs*' -name containerd-shim-kata-v2 \( -type f -o -type l \) 2>/dev/null | head -1 || true
 }
 
+# kata_sum ARCH (amd64 or arm64): the SHA-256 the tarball of KATA_VERSION must have: the pinned one, for another
+# version KATA_SHA256. Fails with 1 when there is none, with 2 when KATA_SHA256 is not the pinned release's
+kata_sum() {
+  local pinned=KATA_SHA256_${KATA_VERSION//[^0-9A-Za-z]/_}_$1 sum
+  [ -z "${!pinned:-}" ] || [ -z "${KATA_SHA256:-}" ] || [ "$KATA_SHA256" = "${!pinned}" ] || return 2
+  sum=${!pinned:-${KATA_SHA256:-}}
+  [[ "$sum" =~ ^[0-9a-f]{64}$ ]] && printf '%s\n' "$sum"
+}
+
+# kata_is_version SHIM VERSION: SHIM says it is exactly VERSION
+kata_is_version() {
+  [ -n "$1" ] && "$1" --version 2>/dev/null | grep -qE "(^|[^0-9.])${2//./\\.}(\\.?[^0-9A-Za-z.+-]|\\.?$)"
+}
+
+# kata_release ARCH SUM ROOT: the release downloaded and checked, unpacked beside ROOT/opt/kata and then renamed to
+# it, so that it is there whole or not at all, all of it root's whoever the archive names. A subshell: what it made
+# goes away however it ends
+kata_release() (
+  to=${3%/}/opt/kata new=${3%/}/opt/kata.new old=${3%/}/opt/kata.old
+  dl=$(mktemp -d) || exit 1
+  trap 'rm -rf "$dl" "$new"' EXIT
+  curl -fsSL -o "$dl/kata.tar.zst" \
+    "https://github.com/kata-containers/kata-containers/releases/download/$KATA_VERSION/kata-static-$KATA_VERSION-$1.tar.zst" || exit 1
+  if ! echo "$2  $dl/kata.tar.zst" | sha256sum -c - >/dev/null 2>&1; then
+    echo "install-kata: the download's SHA-256 is not that of Kata $KATA_VERSION: refused" >&2
+    exit 1
+  fi
+  umask 022
+  rm -rf "$new" "$old" && mkdir -p "$new" && tar --zstd --no-same-owner -xf "$dl/kata.tar.zst" -C "$new" && [ -d "$new/opt/kata" ] && sync || exit 1
+  [ ! -e "$to" ] || mv "$to" "$old" || exit 1
+  mv "$new/opt/kata" "$to" || { [ ! -e "$old" ] || mv "$old" "$to"; exit 1; }
+  rm -rf "$old"
+)
+
 # kata_private_run_dir [CONF] [DIR]: DIR (default /run/kata-containers, the running VMs' shared files) closed to
 # other users, now and after a reboot: /run starts empty, and systemd-tmpfiles makes DIR with this mode before Kata
 # would make it 0755
@@ -119,12 +162,11 @@ kata_submounts() {
 }
 
 # State for the EXIT trap: what this run changed, the step it is on, whether it stopped Docker
-_ki_dl="" _ki_stopped=false _ki_step=""
+_ki_stopped=false _ki_step=""
 _ki_done=()
 
 _ki_on_exit() {
   local rc=$?
-  [ -z "$_ki_dl" ] || rm -rf "$_ki_dl"
   [ "$rc" = 0 ] && return 0
   echo "install-kata: failed (exit $rc) at: ${_ki_step:-start}" >&2
   if [ "${#_ki_done[@]}" -gt 0 ]; then
@@ -144,7 +186,7 @@ main() {
       --hypervisor) hypervisor=${2:-}; shift 2 || { echo "--hypervisor needs a value: clh or qemu" >&2; exit 2; } ;;
       --hypervisor=*) hypervisor=${1#*=}; shift ;;
       -y|--yes) yes=true; shift ;;
-      -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
+      -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
       *) echo "unknown argument: $1 (usage: install-kata.sh [--hypervisor clh|qemu] [--yes])" >&2; exit 2 ;;
     esac
   done
@@ -154,7 +196,7 @@ main() {
   esac
 
   [ "$(id -u)" = 0 ] || { echo "install-kata: run as root (sudo $0)" >&2; exit 1; }
-  if [ ! -e /dev/kvm ]; then
+  if [ ! -e "$KATA_KVM" ]; then
     echo "install-kata: no /dev/kvm on this host. Kata runs each sandbox in a VM and needs KVM: use a dedicated" >&2
     echo "(bare-metal) server, or a VM whose provider enables nested virtualization (KVM inside the VM)." >&2
     exit 1
@@ -168,6 +210,34 @@ main() {
     aarch64) arch=arm64 ;;
     *) echo "install-kata: no Kata static release for $(uname -m)" >&2; exit 1 ;;
   esac
+
+  # Kata 4.3.1 builds no Cloud Hypervisor configuration for arm64
+  if [ "$arch" = arm64 ] && [ "$hypervisor" = clh ]; then
+    echo "install-kata: the Kata release has no Cloud Hypervisor configuration for aarch64: run it with --hypervisor qemu" >&2
+    exit 1
+  fi
+
+  # It is not this script's to delete: refused before anything changes
+  if [ -e "$KATA_PACKAGE_CONFIG" ]; then
+    echo "install-kata: Kata would read $KATA_PACKAGE_CONFIG instead of the configuration this script hardens." >&2
+    echo "It is a package's: remove that package, then run this again. Nothing was changed." >&2
+    exit 1
+  fi
+
+  # What is to be downloaded has to be known by its sum, before anything changes
+  local shim installed=false sum="" rc=0
+  shim=$(kata_find_shim)
+  if kata_is_version "$shim" "$KATA_VERSION"; then installed=true; fi
+  sum=$(kata_sum "$arch") || rc=$?
+  if [ $rc = 2 ]; then
+    echo "install-kata: KATA_SHA256 is not the SHA-256 of Kata $KATA_VERSION this script has: take it out" >&2
+    exit 1
+  fi
+  if ! $installed && [ $rc != 0 ]; then
+    echo "install-kata: no SHA-256 for Kata $KATA_VERSION ($arch): give the one its release publishes for kata-static-$KATA_VERSION-$arch.tar.zst:" >&2
+    echo "  sudo KATA_VERSION=$KATA_VERSION KATA_SHA256=<sum> $0" >&2
+    exit 1
+  fi
 
   trap _ki_on_exit EXIT
   _ki_step="installing curl, jq, zstd"
@@ -225,9 +295,6 @@ main() {
 
   # What needs Docker restarted, worked out before anything changes
   _ki_step="checking what is already in place"
-  local shim installed=false
-  shim=$(kata_find_shim)
-  if [ -n "$shim" ] && "$shim" --version 2>/dev/null | grep -qF "$KATA_VERSION"; then installed=true; fi
   local restart=()
   if ! $installed; then
     restart+=("install Kata $KATA_VERSION")
@@ -269,13 +336,9 @@ main() {
   if $installed; then
     echo "== Kata $KATA_VERSION is already installed"
   else
-    _ki_step="downloading Kata $KATA_VERSION"
+    _ki_step="downloading Kata $KATA_VERSION into /opt/kata"
     echo "== downloading Kata $KATA_VERSION ($arch)"
-    _ki_dl=$(mktemp -d)
-    curl -fsSL -o "$_ki_dl/kata.tar.zst" \
-      "https://github.com/kata-containers/kata-containers/releases/download/$KATA_VERSION/kata-static-$KATA_VERSION-$arch.tar.zst"
-    _ki_step="extracting Kata $KATA_VERSION into /opt/kata"
-    tar --zstd -xf "$_ki_dl/kata.tar.zst" -C /
+    kata_release "$arch" "$sum" /
     _ki_done+=("extracted Kata $KATA_VERSION into /opt/kata")
     shim=$(kata_find_shim)
   fi

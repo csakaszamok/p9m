@@ -1,0 +1,25 @@
+# Docker Desktop only, beside docker-compose.yml: in .env, COMPOSE_FILE=docker-compose.yml:docker-compose.desktop.yml
+# (and on Windows COMPOSE_PATH_SEPARATOR=:). Never on a Linux server, where scripts/install-gvisor.sh registers gVisor.
+#
+# p9m-gvisor registers the runtime gvisor in Docker Desktop again after each of its starts (images/gvisor). For that
+# it is privileged in the VM's process namespace: root in Docker Desktop's VM, and so able to reach the Windows or
+# macOS folders shared into it. It has no network, no port and nothing of Purgatorium's. No Docker socket is mounted:
+# as root in the VM it asks dockerd itself, on dockerd's own socket, two read-only questions (/_ping, /info).
+services:
+  p9m-gvisor:
+    image: ghcr.io/csakaszamok/p9m-gvisor:0.1.0
+    privileged: true
+    pid: host
+    network_mode: none
+    restart: unless-stopped
+    volumes:
+      - p9m_gvisor:/gvisor
+    logging: { driver: json-file, options: { max-size: 10m, max-file: "3" } }
+  p9m-executor:
+    environment:
+      P9M_GVISOR_SERVICE: "on"
+
+volumes:
+  # Named as it is, without the project's name before it: dockerd finds runsc under its path (register.sh)
+  p9m_gvisor:
+    name: p9m_gvisor

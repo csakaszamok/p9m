@@ -292,7 +292,7 @@ describe('long work', () => {
     setExecutorForTests(exec)
     await signedIn(async () => {
       const { signed, lines } = await ownerKeysOf(ANN.sub)
-      await exec.call(ANN, 'sandbox.create', { rawName: 'a', innerStack: false, owner: ANN.sub, ownerKeys: signed })
+      await exec.call(ANN, 'sandbox.create', { innerStack: false, owner: ANN.sub, ownerKeys: signed })
       sshKeys = ['ssh-ed25519 AAAA new']
       expect((await ownerKeysOf(ANN.sub)).lines).not.toEqual(lines)
       await refreshSshKeys(ANN, 'p9m-a', ANN.sub)

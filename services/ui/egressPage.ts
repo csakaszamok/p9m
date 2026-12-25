@@ -5,6 +5,7 @@ import path from 'node:path'
 import { createRequire } from 'node:module'
 import { escapeHtml, pageSession } from './layout'
 import { activatePage } from './activatePage'
+import { moreDetails } from './more'
 import { crossSite, ownedBy } from './copyConsentPage'
 import { rawNameOf } from '../naming'
 import { sameOrigin, type Principal } from '../principal'
@@ -65,6 +66,9 @@ function refusedLine(x: Refused, v: EgressView, f: ReturnType<typeof forms>): st
   return `<li><code>${escapeHtml(text(x))}</code> refused ${ago(x.at)} · ${tried}${open}${f.unrefuse(x)}</li>`
 }
 
+/** A list of the page: a long one's rest behind More */
+const listOf = (items: string[], what: string, keep?: (item: string, i: number) => boolean) => moreDetails(items, what, rows => `<ul class="egress-list">${rows}</ul>`, keep)
+
 /** The page: the rules of a sandbox its owner (the session) sees; a note (what was done) or an error above them. */
 export function egressPage(name: string, runtime: string, who: Principal, said: { note?: string; error?: string } = {}, status = 200): Response {
   return activatePage(egressPageBody(name, egressView(name, runtime, who), said), status, HEADING)
@@ -79,16 +83,18 @@ export function egressPageBody(name: string, v: EgressView, said: { note?: strin
   const mode = v.mode === 'block'
     ? `<p>${short} is in <strong>block</strong> mode: only what is allowed gets out (the list below and the base list); the rest is refused and waits here.</p>${v.may.monitor ? f.mode('mode', 'monitor', 'Switch to monitor mode') : '<p class="muted">Only an admin can switch it to monitor mode.</p>'}`
     : `<p>${short} is in <strong>monitor</strong> mode: everything gets out but private addresses, and is listed here.${v.private_open ? ' Private addresses are open too (set by an admin).' : ''}</p>${f.mode('mode', 'block', 'Switch to block mode')}`
-  const waiting = v.waiting.length ? `<ul class="egress-list">${v.waiting.map(w => waitingLine(w, v, f)).join('')}</ul>` : '<p class="muted">Nothing waits: nothing was refused lately.</p>'
+  const waiting = v.waiting.length ? listOf(v.waiting.map(w => waitingLine(w, v, f)), 'waiting addresses') : '<p class="muted">Nothing waits: nothing was refused lately.</p>'
   const refused = v.refused.length ? `
-  <h2>Refused (${v.refused.length})</h2><p class="muted">${escapeHtml(REFUSED_TEXT[v.mode])}</p><ul class="egress-list">${v.refused.map(x => refusedLine(x, v, f)).join('')}</ul>` : ''
+  <h2>Refused (${v.refused.length})</h2><p class="muted">${escapeHtml(REFUSED_TEXT[v.mode])}</p>${listOf(v.refused.map(x => refusedLine(x, v, f)), 'refused addresses')}` : ''
   const left = (until: string) => `${Math.max(1, Math.ceil((Date.parse(until) - Date.now()) / 60000))} minutes left`
   const entries = v.entries.map(e => `<li><code>${escapeHtml(text(e))}</code> <span class="muted">${e.until ? left(e.until) : 'until removed'}${e.by_admin ? ' · by an admin' : ''}</span>${!e.by_admin || v.may.admin ? f.remove(e) : ''}</li>`)
   const base = `<p>Base list (${v.base_list.entries.length}): ${v.base_list.on ? 'on' : 'off'} <span class="muted">(allowed for every sandbox in block mode, set by the admin)</span></p>${f.mode('base_list', v.base_list.on ? 'off' : 'on', v.base_list.on ? 'Turn the base list off' : 'Turn the base list on')}`
-  const where = v.destinations.length ? `<ul class="egress-list">${v.destinations.map(d => `<li><code>${escapeHtml(text(d))}</code> <span class="muted">${escapeHtml(String(Number(d.connections)))} connections</span></li>`).join('')}</ul>` : '<p class="muted">Nothing yet.</p>'
+  /** The one the note above says was just allowed: not behind More */
+  const added = (e: Target) => [`allowed: ${text(e)}.`, `allowed: ${text(e)},`].some(s => !!said.note?.toLowerCase().startsWith(s.toLowerCase()))
+  const where = v.destinations.length ? listOf(v.destinations.map(d => `<li><code>${escapeHtml(text(d))}</code> <span class="muted">${escapeHtml(String(Number(d.connections)))} connections</span></li>`), 'destinations') : '<p class="muted">Nothing yet.</p>'
   return `${top}${mode}
   <h2>Waiting (${v.waiting.length})</h2>${waiting}${refused}
-  <h2>Allowed here</h2>${entries.length ? `<ul class="egress-list">${entries.join('')}</ul>` : '<p class="muted">Nothing allowed here yet.</p>'}${base}
+  <h2>Allowed here</h2>${entries.length ? listOf(entries, 'allowed addresses', (_, i) => added(v.entries[i])) : '<p class="muted">Nothing allowed here yet.</p>'}${base}
   <h2>Allow an address</h2><p class="muted">A name, *.name, an address or range; the port is 443 unless you change it; empty: 80 and 443.</p>${f.add()}
   <h2>Where it talked to, 30 days</h2>${where}`
 }

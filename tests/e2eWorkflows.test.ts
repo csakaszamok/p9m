@@ -6,7 +6,7 @@ import { pick, scriptsIn } from './e2e-pick.mjs'
 
 // The e2e workflows' shape: their shards, older pull request runs cancelled, one script by hand (inputs.only)
 const root = path.join(__dirname, '..')
-const COUNT: Record<string, number> = { 'sysbox.yml': 4, 'kata.yml': 4, 'qemu.yml': 6 }
+const COUNT: Record<string, number> = { 'sysbox.yml': 4, 'kata.yml': 4, 'qemu.yml': 6, 'gvisor.yml': 4 }
 const numbers = (n: number) => Array.from({ length: n }, (_, i) => i + 1)
 const egress = fs.readFileSync(path.join(root, 'tests', 'egress.sh'), 'utf8')
 const PARTS = /^PARTS='([a-z -]+)'$/m.exec(egress)![1].split(' ')
@@ -21,7 +21,7 @@ type Workflow = {
 const load = (file: string) => yaml.load(fs.readFileSync(path.join(root, '.github', 'workflows', file), 'utf8')) as Workflow
 const scriptOf = (step: Step) => step.run?.match(/\bbash tests\/([a-z0-9-]+\.sh)\s*$/m)?.[1]
 
-describe.each(['sysbox.yml', 'kata.yml', 'qemu.yml'])('%s', file => {
+describe.each(Object.keys(COUNT))('%s', file => {
   const wf = load(file)
   const steps = wf.jobs.e2e.steps
 
@@ -94,9 +94,11 @@ describe.each(['sysbox.yml', 'kata.yml', 'qemu.yml'])('%s', file => {
       shards.add(Number(m![1]))
     }
     expect([...shards].sort()).toEqual(numbers(COUNT[file]))
-    expect(seen.get('claude-code-container.sh')).not.toBe(seen.get('backup.sh'))
     // The scripts that change .env for the stack (and put it back) run last in their shard
-    for (const last of ['backup.sh', 'claude-code-container.sh']) {
+    // gvisor.yml: claude-code-container.sh was not tried there yet
+    const lasts = file === 'gvisor.yml' ? ['backup.sh'] : ['backup.sh', 'claude-code-container.sh']
+    expect(new Set(lasts.map(s => seen.get(s))).size).toBe(lasts.length)
+    for (const last of lasts) {
       const shard = seen.get(last)!
       const inShard = [...seen].filter(([, n]) => n === shard).map(([s]) => s)
       expect(inShard.at(-1), `${last} in shard ${shard}: ${inShard.join(', ')}`).toBe(last)
@@ -113,10 +115,39 @@ describe.each(['sysbox.yml', 'kata.yml', 'qemu.yml'])('%s', file => {
   })
 })
 
-it('the full round is at most 20 jobs, as many as GitHub runs at once here', () => {
+it('the full round is at most 22 jobs', () => {
+  // GitHub runs 20 at once here: two wait for a free runner
   // kata.yml: each shard on both hypervisors
   const jobs = Object.entries(COUNT).map(([file, n]) => n * (load(file).jobs.e2e.strategy.matrix.hypervisor?.length ?? 1))
-  expect(jobs.reduce((a, b) => a + b)).toBeLessThanOrEqual(20)
+  expect(jobs.reduce((a, b) => a + b)).toBeLessThanOrEqual(22)
+})
+
+it('the full round starts every one of them', () => {
+  const started = /^ *for wf in ([a-z. ]+); do$/m.exec(fs.readFileSync(path.join(root, '.github/workflows/full-e2e.yml'), 'utf8'))?.[1].split(' ')
+  expect(started?.sort()).toEqual(Object.keys(COUNT).sort())
+})
+
+it('gvisor.yml runs the scripts gVisor was tried with, on a host gVisor is installed on as on a server', () => {
+  const steps = load('gvisor.yml').jobs.e2e.steps
+  expect(steps.map(scriptOf).filter(s => s !== undefined).sort()).toEqual(['app-streaming', 'archive', 'backup', 'break-in', 'browser', 'clone-sandbox', 'deep-sleep',
+    'egress', 'executor-host', 'export-app', 'image-migration', 'isolation', 'lock', 'new-sandbox', 'pool', 'sablier-wake', 'sleep-prune'].map(s => `${s}.sh`))
+  expect(steps.some(s => s.uses === './.github/actions/gvisor-stack')).toBe(true)
+  const stack = yaml.load(fs.readFileSync(path.join(root, '.github/actions/gvisor-stack/action.yml'), 'utf8')) as { runs: { steps: Step[] } }
+  const runs = stack.runs.steps.map(s => s.run ?? '').join('\n')
+  expect(runs).toContain('scripts/install-gvisor.sh --yes')
+  expect(runs).toMatch(/^DEFAULT_RUNTIME=gvisor$/m)
+  expect(runs).toMatch(/^ALLOWED_RUNTIMES=gvisor$/m)
+})
+
+it('qemu.yml moves a sandbox from the image of the release before, made as that one made it', () => {
+  // The -qemu image is the one that this release changes. With the next change of it, OLD_TAG goes along
+  const step = load('qemu.yml').jobs.e2e.steps.find(s => scriptOf(s) === 'image-migration.sh')
+  expect(step?.env).toEqual({ OLD_TAG: '0.16.0', KEEP_FORM: 1, DEADLINE: 300 })
+  const image = /foxglove:([\d.]+)-qemu$/m.exec(fs.readFileSync(path.join(root, 'runtimes/qemu.yaml'), 'utf8').replace(/\r\n/g, '\n'))?.[1]
+  expect(image).toBe('0.17.0')
+  // Every variable the script documents is one it reads
+  const script = fs.readFileSync(path.join(root, 'tests/image-migration.sh'), 'utf8')
+  for (const name of Object.keys(step!.env!)) expect(script, name).toMatch(new RegExp(`^${name}="\\$\\{${name}:-`, 'm'))
 })
 
 describe('the parts of tests/egress.sh', () => {
@@ -155,7 +186,7 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
   })
   it("nothing for the releases' signing, which has its dry run; another action of ours does", () => {
     expect(runs('.github/actions/release-images/action.yml', 'scripts/sign-release.sh', 'scripts/release-state.sh', 'tests/sign-release.sh')).toEqual([])
-    expect(runs('.github/actions/kata-stack/action.yml')).toEqual(['sysbox.yml egress.sh'])
+    for (const a of ['kata-stack', 'gvisor-stack']) expect(runs(`.github/actions/${a}/action.yml`), a).toEqual(['sysbox.yml egress.sh'])
   })
   it('nothing for the measurement of sysbox alone, which runs by hand and without the stack', () => {
     expect(runs('scripts/sysbox-bench.sh', 'tests/sysbox-bench.sh')).toEqual([])
@@ -167,7 +198,7 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
     for (const f of ['services/quota.ts', 'routes/logout/POST.ts', 'server.ts', 'package-lock.json', 'something-new.ts']) expect(runs(f, 'ui/app.js'), f).toEqual(['sysbox.yml egress.sh'])
   })
   it('sysbox only, also for the gateway, the runtimes, the Docker filter and the other workflows', () => {
-    for (const f of ['images/egress/entry.sh', 'services/egress/ping.ts', 'runtimes/kata.yaml', 'services/qemuHost.ts', 'scripts/install-kata.sh', 'tests/egress.sh', '.github/workflows/kata.yml', '.github/workflows/qemu.yml']) expect(runs(f), f).toEqual(['sysbox.yml egress.sh'])
+    for (const f of ['images/egress/entry.sh', 'services/egress/ping.ts', 'runtimes/kata.yaml', 'runtimes/gvisor.yaml', 'services/qemuHost.ts', 'scripts/install-kata.sh', 'scripts/install-gvisor.sh', 'tests/egress.sh', '.github/workflows/kata.yml', '.github/workflows/qemu.yml', '.github/workflows/gvisor.yml']) expect(runs(f), f).toEqual(['sysbox.yml egress.sh'])
     expect(runs('services/dockerFilter/p9mRules.ts')).toEqual(['sysbox.yml docker-filter.sh', 'sysbox.yml egress.sh', 'sysbox.yml executor-host.sh'])
   })
   it('the full round starts only by hand', () => {
@@ -219,7 +250,7 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
       expect(fs.existsSync(path.join(root, f)), f).toBe(true)
       expect(runs(f), f).toContain('sysbox.yml executor-host.sh')
     }
-    for (const w of ['sysbox.yml', 'kata.yml', 'qemu.yml']) expect(scriptsIn(text(w)).has('executor-host.sh'), w).toBe(true)
+    for (const w of Object.keys(COUNT)) expect(scriptsIn(text(w)).has('executor-host.sh'), w).toBe(true)
   })
   it('login.sh runs in the first shard, with the admin password', () => {
     const step = load('sysbox.yml').jobs.e2e.steps.find(s => scriptOf(s) === 'login.sh')
@@ -234,8 +265,8 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
     expect(runs('tests/terminal-client.cjs')).toEqual(['sysbox.yml egress.sh', 'sysbox.yml inner-reader.sh'])
   })
   it('a terminal needs a browser session: its scripts have the admin password, on every runtime', () => {
-    const steps = ['sysbox.yml', 'kata.yml', 'qemu.yml'].flatMap(f => load(f).jobs.e2e.steps).filter(s => ['new-sandbox.sh', 'inner-reader.sh'].includes(scriptOf(s) ?? ''))
-    expect(steps).toHaveLength(4)
+    const steps = Object.keys(COUNT).flatMap(f => load(f).jobs.e2e.steps).filter(s => ['new-sandbox.sh', 'inner-reader.sh'].includes(scriptOf(s) ?? ''))
+    expect(steps).toHaveLength(5)
     for (const s of steps) expect(s.run).toContain('P9M_PASSWORD=')
   })
   it('the registry: who may push and pull, the scan, the deletes', () => {
@@ -252,7 +283,7 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
     for (const [w, s] of pick([...files, ...own], on)) expect(scriptsIn(text(w)).has(s), `${w} ${s}`).toBe(true)
   })
   it('the web runs without root only: no workflow sets who it runs as; its own checks run when that changes', () => {
-    for (const f of ['sysbox.yml', 'kata.yml', 'qemu.yml', 'full-e2e.yml']) expect(text(f), f).not.toMatch(/WEB_USER|web_user/)
+    for (const f of [...Object.keys(COUNT), 'full-e2e.yml']) expect(text(f), f).not.toMatch(/WEB_USER|web_user/)
     for (const f of ['services/webUser.ts', 'services/webData.ts']) expect(runs(f), f).toEqual(['sysbox.yml break-in.sh', 'sysbox.yml egress.sh', 'sysbox.yml web-user.sh'])
     // The login service's secrets, folder and sockets are the compose file's too
     expect(runs('docker-compose.yml')).toEqual(['break-in.sh', 'egress.sh', 'login.sh', 'registry.sh', 'web-user.sh'].map(s => `sysbox.yml ${s}`))

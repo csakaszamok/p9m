@@ -10,6 +10,7 @@ let installed = ['runc']
 vi.mock('../../services/docker', () => ({ dockerRuntimes: vi.fn(async () => installed), getSandboxState: vi.fn() }))
 let sysbox: number[] | null = [0, 7, 1]
 vi.mock('../../services/sysboxVersion', async importActual => ({ ...await importActual<typeof import('../../services/sysboxVersion')>(), sysboxVersion: vi.fn(async () => sysbox) }))
+vi.mock('../../services/gvisorVersion', async importActual => ({ ...await importActual<typeof import('../../services/gvisorVersion')>(), gvisorVersion: vi.fn(async () => null) }))
 vi.mock('../../services/kataVersion', async importActual => ({ ...await importActual<typeof import('../../services/kataVersion')>(), kataVersion: vi.fn(async () => null) }))
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-rk-'))

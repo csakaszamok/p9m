@@ -12,7 +12,7 @@ const whole = (p: string) => new RegExp(`^(?:${p})$`, 'v')
 
 describe("every input's pattern", () => {
   it('is found, and each compiles as the browser does it', () => {
-    expect(patterns.length).toBeGreaterThanOrEqual(7)
+    expect(patterns.length).toBeGreaterThanOrEqual(4)
     for (const { f, p } of patterns) expect(() => new RegExp(p, 'v'), `${f}: ${p}`).not.toThrow()
   })
   it('takes a good value and refuses a bad one', () => {
@@ -21,10 +21,5 @@ describe("every input's pattern", () => {
       for (const v of good) expect(whole(p).test(v), `${f}: ${v}`).toBe(true)
       for (const v of bad) expect(whole(p).test(v), `${f}: ${v}`).toBe(false)
     }
-  })
-  it("the New dialog's name, as it is on the page", () => {
-    const p = /<input name="name"[^>]*pattern="([^"]+)"/.exec(SANDBOX_VIEW_BODY)![1]
-    expect(whole(p).test('my-shop')).toBe(true)
-    expect(whole(p).test('My shop')).toBe(false)
   })
 })

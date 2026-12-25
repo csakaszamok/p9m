@@ -59,7 +59,6 @@ export const ACTIONS: Record<string, ActionEntry> = {
   'GET runtimes': off('the list of runtimes: no secret'),
   'GET templates': off('the list of templates: no secret'),
   'GET templates/[name]': off("a template's description: no sandbox data, no secret"),
-  'GET sandbox-name': off('a suggested free sandbox name: no secret'),
   'GET sandboxes': off("the caller's sandboxes and their states: no secret"),
   'GET sandboxes/summary': off('a poll: counts and states of sandboxes, no secret'),
   // A poll of a sandbox's state (its panel asks it often): recorded only when it asks for the Docker client keys,
@@ -78,8 +77,8 @@ export const ACTIONS: Record<string, ActionEntry> = {
   'POST sandboxes/[name]/keep-awake': off('keeps a running sandbox from its idle sleep a while: neither access nor data'),
 
   // Sandboxes
-  // name: the name asked for, when it has a valid shape (the target names the sandbox made)
-  'POST sandboxes': { action: 'sandbox.create', detail: ['name', 'template', 'runtime'] },
+  // The target names the sandbox made
+  'POST sandboxes': { action: 'sandbox.create', detail: ['template', 'runtime'] },
   'DELETE sandboxes/[name]': { action: 'sandbox.delete', target: sandbox, detail: ['archived'] },
   'PATCH sandboxes/[name]': { action: 'sandbox.update', target: sandbox, detail: ['idle_timeout', 'deep_sleep_after', 'cpus', 'memory', 'disk'] },
   'POST sandboxes/[name]/start': { action: 'sandbox.start', target: sandbox, detail: ['sleep'] },

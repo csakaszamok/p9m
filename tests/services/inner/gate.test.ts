@@ -54,8 +54,9 @@ describe('a sandbox\'s bytes', () => {
   })
   it('one pays for what it cost with three times as long; another does not wait', async () => {
     const at: Array<[string, number]> = []
-    // By the processor's time, as it is paid for: on a busy machine the clock's is more
-    const work = (n: string, ms: number) => () => { at.push([n, performance.now()]); const from = process.cpuUsage(), used = () => { const c = process.cpuUsage(from); return (c.user + c.system) / 1000 }; while (used() < ms); }
+    // As long by the processor's time as by the clock's, as the lesser of them is paid for: on a busy machine the clock's is
+    // more, and while the process's other threads work (its garbage, its compiler) the processor's is
+    const work = (n: string, ms: number) => () => { const t = performance.now(); at.push([n, t]); const from = process.cpuUsage(), used = () => { const c = process.cpuUsage(from); return (c.user + c.system) / 1000 }; while (used() < ms || performance.now() - t < ms); }
     const done = new Promise<void>(r => { inTurn(of('dear'), work('dear', 200)); inTurn(of('dear'), () => { at.push(['dear', performance.now()]); r() }) })
     await wait(20)
     inTurn(of('cheap'), work('cheap', 0))

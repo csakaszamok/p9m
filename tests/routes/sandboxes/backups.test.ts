@@ -39,6 +39,9 @@ vi.mock('../../../services/sandbox', () => ({
       rows.names.map(s => ({ ...s, status: 'exited', template: 't', container_id: 'c', created_at: '', tunnel_urls: [] })).filter(only)),
   },
 }))
+// The name the server draws for a restore as new
+const drawn = vi.hoisted(() => ({ name: vi.fn<() => string | null>() }))
+vi.mock('../../../services/sandboxNames', async importActual => ({ ...await importActual<typeof import('../../../services/sandboxNames')>(), freeRawName: () => drawn.name() }))
 vi.mock('../../../services/summary', () => ({ summaryFor: vi.fn(async () => ({ total: 0 })) }))
 
 const { createSession } = await import('../../../services/session')
@@ -277,28 +280,40 @@ describe('POST /sandboxes/:name/backups/:id/restore', () => {
 
   it('as a new sandbox: the admin\'s own at once; a user\'s only with the owner\'s permission, as a copy', async () => {
     make('p9m-mine', 'admin', { backups: [entry(5)] })
-    expect(await answer(await restoreOf('p9m-mine', snap(5), { as: 'mine2' }))).toEqual([202, { name: 'p9m-mine2' }])
-    const [status, body] = await answer(await restoreOf('p9m-shop', snap(7), { as: 'shop2' }))
+    drawn.name.mockReturnValue('mine2')
+    expect(await answer(await restoreOf('p9m-mine', snap(5), { as_new: true }))).toEqual([202, { name: 'p9m-mine2' }])
+    drawn.name.mockReturnValue('shop2')
+    const [status, body] = await answer(await restoreOf('p9m-shop', snap(7), { as_new: true }))
     expect(status).toBe(403)
     expect(body).toMatchObject({ error: 'consent_required', url: 'http://p9m.lvh.me/sandboxes/p9m-shop/copy-consent' })
     expect(scheduler.queueRestore).toHaveBeenCalledTimes(1)
     grantCopyConsent('p9m-shop', ANN)
-    expect((await restoreOf('p9m-shop', snap(7), { as: 'shop2' })).status).toBe(202)
+    expect((await restoreOf('p9m-shop', snap(7), { as_new: true })).status).toBe(202)
   })
 
-  it('the audit log: a restore as a new sandbox names it, also when it is refused', async () => {
+  it('a name for the new one is refused with a sentence that says so, and nothing is made', async () => {
+    for (const body of [{ as: 'shop2' }, { as: '' }, { as: null }, { as_new: true, as: 'x' }, { as_new: true, name: 'x' }, { in_place: true, as: 'x' }]) {
+      const [status, said] = await answer(await restoreOf('p9m-shop', snap(7), body))
+      expect([status, said.error], JSON.stringify(body)).toEqual([400, 'no name can be given: the server names the new sandbox, so send { "as_new": true }; the answer has its name'])
+    }
+    expect(scheduler.queueRestore).not.toHaveBeenCalled()
+  })
+
+  it('the audit log: a restore as a new sandbox names the one made', async () => {
     const { tempAuditLog } = await import('../../helpers/auditLog')
     const log = tempAuditLog()
     try {
       make('p9m-mine', 'admin', { backups: [entry(5)] })
-      await restoreOf('p9m-mine', snap(5), { as: 'mine2' })
+      drawn.name.mockReturnValue('mine2')
+      await restoreOf('p9m-mine', snap(5), { as_new: true })
+      drawn.name.mockReturnValue('shop2')
+      await restoreOf('p9m-shop', snap(7), { as_new: true })
       await restoreOf('p9m-shop', snap(7), { as: 'shop2' })
-      await restoreOf('p9m-shop', snap(7), { as: 'Not A Name' })
       const evs = await log.events()
       expect(evs.map(e => [e.action, e.outcome, e.detail])).toEqual([
         ['backup.restore', 'ok', { backup_id: snap(5), how: 'restore_as_new', as: 'p9m-mine2' }],
-        ['backup.restore', 'denied', { backup_id: snap(7), how: 'restore_as_new', as: 'p9m-shop2' }],
-        ['backup.restore', 'failed', { backup_id: snap(7), how: 'restore_as_new' }],
+        ['backup.restore', 'denied', { backup_id: snap(7), how: 'restore_as_new' }],
+        ['backup.restore', 'failed', { backup_id: snap(7) }],
       ])
     } finally { log.close() }
   })
@@ -306,15 +321,15 @@ describe('POST /sandboxes/:name/backups/:id/restore', () => {
   it('a token: 403 on its own, 404 on another\'s', async () => {
     for (const h of [SHOP_TOKEN, ANN_TOKEN]) {
       expect((await restoreOf('p9m-shop', snap(7), { in_place: true }, h)).status).toBe(403)
-      expect((await restoreOf('p9m-shop', snap(7), { as: 'x' }, h)).status).toBe(403)
+      expect((await restoreOf('p9m-shop', snap(7), { as_new: true }, h)).status).toBe(403)
     }
-    expect((await restoreOf('p9m-bobs', snap(7), { as: 'x' }, ANN_TOKEN)).status).toBe(404)
+    expect((await restoreOf('p9m-bobs', snap(7), { as_new: true }, ANN_TOKEN)).status).toBe(404)
     expect(scheduler.queueRestore).not.toHaveBeenCalled()
   })
 
   it('a backup it does not have: 404; a body that says neither how: 400', async () => {
     expect((await restoreOf('p9m-shop', snap(3), { in_place: true })).status).toBe(404)
-    for (const body of [{}, { as: 'a', in_place: true }, { as: 3 }, { in_place: 'yes' }, 'x']) expect((await restoreOf('p9m-shop', snap(7), body)).status, JSON.stringify(body)).toBe(400)
+    for (const body of [{}, { as_new: true, in_place: true }, { as_new: 'yes' }, { as_new: false }, { in_place: 'yes' }, 'x']) expect((await restoreOf('p9m-shop', snap(7), body)).status, JSON.stringify(body)).toBe(400)
     expect(scheduler.queueRestore).not.toHaveBeenCalled()
   })
 })

@@ -1,3 +1,5 @@
+import { GVISOR_NOT_YET, gvisorServiceOn } from './allowedRuntimes'
+
 /** Docker's words for a mount it could not make at a start, on p9m's volumes. It tries once: then the container is `exited`, with these words in State.Error. */
 export interface MountRefusal {
   /** outside: behind a link that leads out of the volume (or in a circle) */
@@ -35,6 +37,23 @@ export function ownFileWords(error: string): string | null {
   if (!below) return 'opt/sandboxes is not there: is its disk mounted?'
   const file = below.split('/').slice(2).join('/') || 'its folder'
   return r.kind === 'outside' ? `a file of the sandbox was replaced by a link: ${file}` : `a file of the sandbox is not there: ${file}`
+}
+
+/** The runtime Docker's text says it does not know, else null: at a start by itself, before p9m-gvisor has registered gVisor */
+export const runtimeRefusal = (error: string): string | null => /unknown or invalid runtime name: ([\w.-]+)/.exec(error)?.[1] ?? null
+
+/** The kernel has no macvlan (or no dummy interface to put it on): when the sandbox's network is made, or a container is put on it. Only the bare error: a bridge network's says what of it failed */
+const NO_MACVLAN = /failed to create (?:network \S+: (?:Error response from daemon: )?|the macvlan port: )operation not supported/
+
+/** A kernel started with ipv6.disable=1 has none of IPv6's settings, and a container that asks for one is not made: the gateway, a qemu sandbox */
+const NO_IPV6 = /net[./]ipv6[./]conf[./](?:all|default)[./][^\n]*no such file or directory/
+
+/** What a user reads instead of Docker's words about a start: of a sandbox's own files, its network, the kernel, or gVisor not being there; else null */
+export function startWords(error: string, env: NodeJS.ProcessEnv = process.env): string | null {
+  if (NO_MACVLAN.test(error)) return "Docker cannot make the sandbox's own network (macvlan) here: update Docker Desktop, or on a Linux server load the kernel modules it needs (modprobe -a macvlan dummy; not found: install the kernel's extra modules, or restart the server if its kernel was updated)"
+  if (NO_IPV6.test(error)) return "This server's kernel has IPv6 switched off as a whole (ipv6.disable=1, or its module is not loaded), and a sandbox's containers cannot be made so: take that out of the kernel's command line (on WSL: kernelCommandLine in .wslconfig), and set the sysctl net.ipv6.conf.all.disable_ipv6=1 instead; or load the module: modprobe ipv6"
+  if (runtimeRefusal(error) !== 'gvisor') return ownFileWords(error)
+  return gvisorServiceOn(env) ? GVISOR_NOT_YET : 'gVisor is not registered with Docker here: on Docker Desktop add docker-compose.desktop.yml to COMPOSE_FILE in .env, on a Linux server run scripts/install-gvisor.sh'
 }
 
 /** Sandboxes whose last start Docker refused so: a visit does not try again (each would fail as fast as the page asks) */

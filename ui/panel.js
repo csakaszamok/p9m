@@ -242,7 +242,10 @@
 
   const copyButton = text => `<button class="link copy-btn" data-copy-text="${esc(text)}" title="Copy">copy</button>`
   const secret = value => `<span class="muted" data-secret-mask>••••••••</span><code data-secret hidden>${esc(value)}</code> <button class="link" data-show>show</button> ${copyButton(value)}`
-  const table = (head, rows, cls = '') => `<table class="panel-table ${cls}">${head ? `<thead><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead>` : ''}<tbody>${rows.join('')}</tbody></table>`
+  const table = (head, rows, cls = '', attrs = '') => `<table class="panel-table ${cls}">${head ? `<thead><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead>` : ''}<tbody${attrs}>${rows.join('')}</tbody></table>`
+  /** A list that shows its first rows and More (ui/more.js): on the element whose children are the rows */
+  const moreList = (key, what) => ` data-more="${esc(key)}" data-more-what="${esc(what)}"`
+  const keepRow = keep => keep ? ' data-keep' : ''
   const kv = (k, v) => `<tr><td class="k">${k}</td><td>${v}</td></tr>`
 
   // "3 weeks ago" from an ISO time, by the page's clock
@@ -600,7 +603,6 @@
   function backupRestoreForms(b, d, ctx) {
     const short = esc(ctx.shortName(ctx.name)), id = esc(b.id)
     const asNew = d.can.restore_as_new ? `<h3>As a new sandbox</h3><form data-backup-restore="${id}" data-how="new">
-      <label>Its name<input name="name" required maxlength="63" pattern="[a-z0-9][a-z0-9_\\-]{0,62}" placeholder="${short}-restored" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
       <p class="muted">${BACKUP_TEXT.asNew}</p>
       <button class="primary">Restore as a new sandbox</button></form>` : ''
     const inPlace = d.can.restore_in_place ? `<details><summary>In place</summary><form data-backup-restore="${id}" data-how="in_place">
@@ -632,7 +634,7 @@
     if (d.schedule) {
       lines.push(bkRow('Last', d.last ? worded(d.last.text) : 'None yet', can.back_up_now ? '<button data-backup-now>Back up now</button>' : ''))
       const entries = (d.backups || []).map(b => `<li class="bk-entry"><span>${when(b.at)}${bkSize(b)}${b.note ? ` <span class="muted">${localTimes(b.note)}</span>` : ''}</span>${backupRestoreForms(b, d, ctx)}</li>`)
-      if (entries.length) lines.push(bkRow('Backups', `<ul>${entries.join('')}</ul>`))
+      if (entries.length) lines.push(bkRow('Backups', `<ul${moreList('panel backups', 'backups')}>${entries.join('')}</ul>`))
       if (d.last_restore) lines.push(bkRow('Restore', worded(d.last_restore.text)))
     }
     return `<h3>Backups</h3><div class="bk-box">${head}${lines.join('')}<p data-backup-note role="status" hidden></p></div>`
@@ -670,13 +672,13 @@
     ]
     const rows = sortRows(list, cols, sorts['ov-backups']).map(s => {
       const k = s.backup || {}
-      return `<tr><td>${name(s.name)}</td><td>${owner(s.owner)}</td>${k.enabled ? '<td>On</td>' : '<td class="muted">Off</td>'}<td${k.last_success ? '' : ' class="muted"'}>${k.last_success ? when(k.last_success) : '—'}</td><td${k.problem ? ' class="warn"' : k.note ? ' class="muted"' : ''}>${k.problem ? `⚠ ${localTimes(k.problem)}` : k.note ? esc(k.note) : ''}</td></tr>`
+      return `<tr${keepRow(k.problem)}><td>${name(s.name)}</td><td>${owner(s.owner)}</td>${k.enabled ? '<td>On</td>' : '<td class="muted">Off</td>'}<td${k.last_success ? '' : ' class="muted"'}>${k.last_success ? when(k.last_success) : '—'}</td><td${k.problem ? ' class="warn"' : k.note ? ' class="muted"' : ''}>${k.problem ? `⚠ ${localTimes(k.problem)}` : k.note ? esc(k.note) : ''}</td></tr>`
     }).join('')
     // The admin's own are restored on the Backups page (/backups), which the admin's session reaches too; another's by its owner
     const deleted = sortRows(b.deleted || [], deletedCols, sorts['ov-deleted']).map(d => `<tr><td>${name(d.name)}</td><td>${owner(d.owner)}</td><td>${when(d.deleted_at)}</td><td>${when(d.kept_until)}</td><td>${Number(d.backups)}</td><td>${(d.owner || 'admin') === 'admin' ? '<a href="/backups">Restore…</a>' : ''}</td></tr>`).join('')
     return `<section class="ov-box ov-backups" id="ov-backups"><h2>Backups</h2>${storage}${upkeep}${b.problem ? `<p class="bk-warn">⚠ ${esc(b.problem)}</p>` : ''}
-      <div class="ov-tablewrap"><table class="ov-table"><thead>${headRow('ov-backups', cols, sorts['ov-backups'])}</thead><tbody>${rows}</tbody></table></div>
-      ${deleted ? `<h2 class="ov-gap">Deleted, backups kept</h2><div class="ov-tablewrap"><table class="ov-table"><thead>${headRow('ov-deleted', deletedCols, sorts['ov-deleted'])}</thead><tbody>${deleted}</tbody></table></div>` : ''}
+      <div class="ov-tablewrap"><table class="ov-table"><thead>${headRow('ov-backups', cols, sorts['ov-backups'])}</thead><tbody${moreList('ov-backups', 'sandboxes')}>${rows}</tbody></table></div>
+      ${deleted ? `<h2 class="ov-gap">Deleted, backups kept</h2><div class="ov-tablewrap"><table class="ov-table"><thead>${headRow('ov-deleted', deletedCols, sorts['ov-deleted'])}</thead><tbody${moreList('ov-deleted', 'deleted sandboxes')}>${deleted}</tbody></table></div>` : ''}
       <p class="ov-note">Deleted sandboxes are restored on their owners' Backups page; the admin's own on <a href="/backups">yours</a>.</p></section>`
   }
 
@@ -691,12 +693,12 @@
       const app = r.repo.split('/').slice(1).join('/')
       const clean = r.versions.length > 0 && r.versions.every(v => v.state === 'clean')
       const access = !d.public_pull ? 'private — a login is needed to pull' : clean ? 'public — anyone can pull' : 'private — not pullable without a token'
-      const rows = r.versions.map(v => `<tr>
+      const rows = r.versions.map(v => `<tr${keepRow(v.state === 'flagged' || v.state === 'error')}>
         <td class="tcp">${esc(d.registry)}/${esc(r.repo)}:${esc(v.tags[0] || v.digest.slice(7, 19))}</td>
         <td>${state(v)}${v.findings.length ? `<ul class="findings">${v.findings.map(f => `<li>${esc(f.file)} — ${esc(f.rule)}${f.sample ? ` <code>${esc(f.sample)}</code>` : ''}</li>`).join('')}</ul>` : ''}</td>
         <td><button class="link danger-link" data-delete-app="${esc(app)}" data-delete-digest="${esc(v.digest)}">Delete</button></td>
       </tr>`)
-      return `<h3 class="repo">${esc(r.repo)} <span class="muted">· ${access}</span></h3>` + table(['Image', 'Scan', ''], rows)
+      return `<h3 class="repo">${esc(r.repo)} <span class="muted">· ${access}</span></h3>` + table(['Image', 'Scan', ''], rows, '', moreList(`panel registry ${r.repo}`, 'images'))
     }).join('')
   }
 
@@ -707,12 +709,15 @@
     if (!d.containers.length) return `<p class="muted">No containers in this sandbox's Docker yet.</p>`
     const rows = d.containers.map(c => {
       const running = c.state === 'running'
+      // It ended with an error; 137 and 143 a normal stop gives too
+      const code = /^Exited \((\d+)\)/.exec(c.status || '')?.[1]
+      const trouble = c.state === 'restarting' || c.state === 'dead' || /unhealthy/.test(c.status || '') || (!!code && !['0', '137', '143'].includes(code))
       const service = c.project ? `${esc(c.project)}${c.service ? ` / ${esc(c.service)}` : ''}` : '<span class="muted">—</span>'
-      return `<tr><td>${esc(c.name)}</td><td>${service}</td><td class="tcp">${esc(c.image)}</td>
+      return `<tr${keepRow(trouble)}><td>${esc(c.name)}</td><td>${service}</td><td class="tcp">${esc(c.image)}</td>
         <td${running ? '' : ' class="muted"'}>${esc(c.status || c.state)}</td>
         <td>${running ? `<button data-container-terminal="${esc(c.name)}">Terminal</button>` : ''}</td></tr>`
     })
-    return table(['Container', 'Project / service', 'Image', 'State', ''], rows) + moreNote(d)
+    return table(['Container', 'Project / service', 'Image', 'State', ''], rows, '', moreList('panel containers', 'containers')) + moreNote(d)
       + `<p class="muted">Terminal opens a shell in the container in a new tab, as the container's own user, in its working directory. Closing the tab ends the shell.</p>`
   }
 
@@ -950,7 +955,7 @@
         return `<tr><td><a href="/admin?owner=${encodeURIComponent(o.owner)}">${esc(o.owner === 'admin' ? 'admin API' : o.owner)}</a></td><td>${o.total}</td><td>${qb}${dot('running small')}${o.running} / ${o.quota === null ? '∞' : o.quota}${o.quota !== null && o.max_running !== undefined && o.max_running !== o.quota ? ` (+${o.max_running === null ? '∞' : o.max_running - o.quota})` : ''}</td><td>${dot('asleep small')}${o.asleep}</td><td class="ov-hide">${dot('deep small')}${o.deep_sleep}</td><td class="ov-hide">${o.archived}</td></tr>`
       }).join('')
       if (sum.backups) out += backupsOverview(sum.backups, list, ctx)
-      out += `<section class="ov-box"><h2>Per owner</h2><div class="ov-tablewrap"><table class="ov-table"><thead>${headRow('ov-owners', ownerCols, sorts['ov-owners'])}</thead><tbody>${ownerRows}</tbody></table></div><p class="ov-note">An owner opens All sandboxes, filtered to them.</p></section>`
+      out += `<section class="ov-box"><h2>Per owner</h2><div class="ov-tablewrap"><table class="ov-table"><thead>${headRow('ov-owners', ownerCols, sorts['ov-owners'])}</thead><tbody${moreList('ov-owners', 'owners')}>${ownerRows}</tbody></table></div><p class="ov-note">An owner opens All sandboxes, filtered to them.</p></section>`
     } else if (list.length) {
       const label = { running: 'running', exited: 'asleep', deep_sleep: 'deep sleep' }
       const cls = { running: 'running', deep_sleep: 'deep' }
@@ -958,7 +963,7 @@
         { label: 'Name', value: s => ctx.shortName ? ctx.shortName(s.name) : s.name }, { label: 'Status', value: statusValue },
         { label: 'Disk', desc: true, value: diskValue },
       ]
-      out += `<section class="ov-box"><h2>Your sandboxes</h2><div class="ov-tablewrap"><table class="ov-table"><thead>${headRow('ov-mine', cols, sorts['ov-mine'])}</thead><tbody>${sortRows(list, cols, sorts['ov-mine']).map(s => `<tr><td><strong>${name(s.name)}</strong></td><td>${dot(`${cls[s.status] || 'asleep'} small`)}${label[s.status] || esc(s.status)}</td><td>${s.disk && s.disk.used !== null ? `${s.disk.over ? '⚠ ' : ''}${fmtBytes(s.disk.used)} <span class="muted">/ ${fmtBytes(s.disk.limit)}</span>` : '<span class="muted">—</span>'}</td></tr>`).join('')}</tbody></table></div></section>`
+      out += `<section class="ov-box"><h2>Your sandboxes</h2><div class="ov-tablewrap"><table class="ov-table"><thead>${headRow('ov-mine', cols, sorts['ov-mine'])}</thead><tbody${moreList('ov-mine', 'sandboxes')}>${sortRows(list, cols, sorts['ov-mine']).map(s => `<tr${keepRow(s.disk && s.disk.over)}><td><strong>${name(s.name)}</strong></td><td>${dot(`${cls[s.status] || 'asleep'} small`)}${label[s.status] || esc(s.status)}</td><td>${s.disk && s.disk.used !== null ? `${s.disk.over ? '⚠ ' : ''}${fmtBytes(s.disk.used)} <span class="muted">/ ${fmtBytes(s.disk.limit)}</span>` : '<span class="muted">—</span>'}</td></tr>`).join('')}</tbody></table></div></section>`
     }
     return out
   }
@@ -974,7 +979,7 @@
     for (const n of names) count.set(n.owner, (count.get(n.owner) || 0) + 1)
     const many = n => count.get(n.owner) > 1 ? ` <span class="muted">(${count.get(n.owner)} names)</span>` : ''
     const rows = sortRows(names, cols, sort).map(n => `<tr><td>${esc(n.name)}</td><td>${n.owner ? esc(n.owner === 'admin' ? 'admin API' : n.owner) + many(n) : '<span class="muted">not known</span>'}</td><td>${n.removed_at ? `<span title="${esc(n.removed_at)}">${esc(relativeAge(new Date(n.removed_at), now))}</span>` : '<span class="muted">—</span>'}</td><td>${n.images ? 'yes' : 'no'}</td><td><button type="button" class="link" data-name-free="${esc(n.name)}" title="Delete its images, then anybody may use the name">Free…</button></td></tr>`).join('')
-    return `<section class="ov-box"><h2>Names of removed sandboxes</h2><div class="ov-tablewrap"><table class="ov-table"><thead>${headRow('ov-names', cols, sort)}</thead><tbody>${rows}</tbody></table></div><p class="ov-note">Only its owner can make a sandbox of such a name again, and finds the images there. Freeing one deletes its images from the registry; then anybody may use it.</p></section>`
+    return `<section class="ov-box"><h2>Names of removed sandboxes</h2><div class="ov-tablewrap"><table class="ov-table"><thead>${headRow('ov-names', cols, sort)}</thead><tbody${moreList('ov-names', 'names')}>${rows}</tbody></table></div><p class="ov-note">Only its owner can make a sandbox of such a name again, and finds the images there. Freeing one deletes its images from the registry; then anybody may use it.</p></section>`
   }
 
   /**
@@ -995,7 +1000,7 @@
       const never = u.first_seen && !u.sandboxes_created && !u.sandboxes_now
       return `<tr data-user="${esc(u.sub)}"><td>${esc(u.sub)}${never ? ' <span class="tag muted">no sandbox yet</span>' : ''}</td><td>${ago(u.last_seen)}</td><td class="ov-hide">${ago(u.last_sign_in)}</td><td>${u.sign_ins}</td><td>${u.sandboxes_now} / ${u.sandboxes_created}</td><td class="ov-hide">${ago(u.last_api_use)}</td><td class="ov-hide">${ago(u.first_seen)}</td><td>${u.first_seen ? `<button type="button" class="link" data-user-delete="${esc(u.sub)}" title="Forget this row (the account and its sandboxes stay)">Delete</button>` : ''}</td></tr>`
     }).join('')
-    return `<section class="ov-box"><h2>Users</h2><p><button type="button" class="danger" data-sign-out-all>Sign everyone out</button></p><div class="ov-tablewrap"><table class="ov-table"><thead>${headRow('ov-users', cols, sort)}</thead><tbody>${rows}</tbody></table></div><p class="ov-note">Sandboxes: owned now / created. Kept until deleted here; an owner without dates has had sandboxes since before the stats were kept.</p></section>`
+    return `<section class="ov-box"><h2>Users</h2><p><button type="button" class="danger" data-sign-out-all>Sign everyone out</button></p><div class="ov-tablewrap"><table class="ov-table"><thead>${headRow('ov-users', cols, sort)}</thead><tbody${moreList('ov-users', 'users')}>${rows}</tbody></table></div><p class="ov-note">Sandboxes: owned now / created. Kept until deleted here; an owner without dates has had sandboxes since before the stats were kept.</p></section>`
   }
 
   /**
@@ -1035,35 +1040,46 @@
   /** What the New dialog asks for: data is its form's; begins: the sleep times it opened with (untouched ones are the server's) */
   function newSandboxBody(data, innerStack, begins) {
     const body = { create_inner_stack: innerStack }
-    // Without a name Purgatorium picks one, and may give a ready sandbox
-    if ((data.name || '').trim()) body.name = data.name.trim()
     for (const k of ['template', 'runtime', 'cpus', 'memory']) if (data[k]) body[k] = data[k]
     const keys = (data.ssh_keys || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean)
     if (keys.length) body.ssh_keys = keys
     for (const k of ['idle_timeout', 'deep_sleep_after']) if (data[k] && data[k] !== begins[k]) body[k] = data[k]
     return body
   }
-  /** Beside the name; runtimes: GET /runtimes. At once only where a ready one could be given (executor/pool/give.ts whyNotReady) */
-  function newNameHint(data, begins, runtimes) {
-    const { idle_timeout, deep_sleep_after, cpus, memory, runtime, template } = newSandboxBody({ ...data, name: '' }, false, begins)
-    const instant = runtimes.find(r => r.name === runtime)?.instant && template === 'empty' && !idle_timeout && !deep_sleep_after && !cpus && !memory
-    return (data.name || '').trim() ? '' : `optional${instant ? ': without one it is there at once' : ''}`
-  }
+  /** A runtime's (or template's) line in the New dialog's picker: plain text, the caller escapes it */
+  const runtimeOption = r => `${r.name}${r.beta ? ' (beta)' : ''} — ${r.description}${r.missing ? ` (cannot run here: ${r.missing})` : ''}`
   /** What stands in the list for one whose name is not known yet: no real name has a bracket */
   function unnamedKey(prefix, pending) {
     for (let n = 1; ; n++) { const key = `${prefix}-(new${n > 1 ? ` ${n}` : ''})`; if (!pending.has(key)) return key }
   }
   /** Its name is known: it goes on under that one, until the list or its details bring it. Its page may be drawn before either */
-  function nowNamed(pending, key, name) { const began = pending.get(key) ?? Date.now(); pending.delete(key); pending.set(name, began) }
-  /** Those being created from this page that the list does not have: one without a name goes once the server lists one being created */
-  function pendingRows(list, pending) {
-    let listed = list.filter(s => s.status === 'creating' && !pending.has(s.name)).length
-    return [...pending.keys()].filter(name => name.endsWith(')') ? listed-- <= 0 : !list.some(s => s.name === name))
+  function nowNamed(pending, key, name, before) {
+    const began = pending.get(key) ?? Date.now(); pending.delete(key); pending.set(name, began)
+    before?.delete(key)
+    // It is nobody else's row
+    for (const names of before?.values() ?? []) names.add(name)
   }
+  /** Those being created from this page that the list does not have, so that each sandbox is one row. A still unnamed one
+   * goes once the list has a sandbox of one's own (me) that was not there when it was asked for (before: key → the names
+   * then); asked for before the list was here: only one still being created */
+  function pendingRows(list, pending, before, me) {
+    const unnamed = [...pending.keys()].filter(name => name.endsWith(')')), taken = new Set(), listed = new Set()
+    // The newest first: it can be the fewest
+    for (const key of [...unnamed].reverse()) {
+      const then = before?.get(key)
+      const row = list.find(s => !taken.has(s.name) && !pending.has(s.name) && (s.owner === undefined || s.owner === me) && (then ? !then.has(s.name) : s.status === 'creating'))
+      if (row) { taken.add(row.name); listed.add(key) }
+    }
+    return [...pending.keys()].filter(name => name.endsWith(')') ? !listed.has(name) : !list.some(s => s.name === name))
+  }
+
+  /** A sandbox of the list that is shown however far down it is: being made, or marked with a warning */
+  const mustShow = s => !!(s.status === 'creating' || s.start_error || (s.apps_stale && !s.starting) || s.not_moved
+    || s.backup?.problem || s.disk?.over || Number(s.egress?.waiting) > 0)
 
   const vanished = (selected, list, pending) => !!selected && !pending.has(selected) && !list.some(s => s.name === selected)
 
-  const api = { newSandboxBody, newNameHint, unnamedKey, nowNamed, pendingRows, alsoUnmounted, nowInDeepSleep, gonePanel, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, portsUnchanged, TCP_WARNING, backupsSection, backupsOverview, backupMark, movedMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, removedNamesBox, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, diskBreakdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS, wakingHtml }
+  const api = { mustShow, moreList, newSandboxBody, runtimeOption, unnamedKey, nowNamed, pendingRows, alsoUnmounted, nowInDeepSleep, gonePanel, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, portsUnchanged, TCP_WARNING, backupsSection, backupsOverview, backupMark, movedMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, removedNamesBox, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, diskBreakdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS, wakingHtml }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mPanel = api
 })(typeof window !== 'undefined' ? window : globalThis)

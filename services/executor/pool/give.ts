@@ -24,10 +24,10 @@ import { poolSpec, type PoolSpec } from './spec'
 export type { PoolSpec } from './spec'
 
 /**
- * A ready sandbox is given to whoever creates one without a name. Its marker says `claimed`, on the disk, before
- * anything of an owner's is written into it, and goes once all of that is on the disk: a crash in between leaves one
- * that is nobody's still, and is removed at the next start. Its user is told once the marker's removal is on the disk
- * too: a power cut cannot bring the marker back on one that somebody was given.
+ * A ready sandbox is given to whoever creates one and asks for nothing of its own. Its marker says `claimed`, on the
+ * disk, before anything of an owner's is written into it, and goes once all of that is on the disk: a crash in between
+ * leaves one that is nobody's still, and is removed at the next start. Its user is told once the marker's removal is on
+ * the disk too: a power cut cannot bring the marker back on one that somebody was given.
  */
 
 /** What the pool's upkeep (keep.ts) tells: the key a ready one has to have. It asks for a refill itself, once no create is under way */
@@ -129,8 +129,11 @@ function takeBack(t: Taken, marker: Marker, owner: string): void {
   console.error(`[pool] ${t.name} is its owner's (${owner}), who was given another one and not told of it: the disk of opt/sandboxes takes no writes`)
 }
 
-/** Each in a VM with a kernel of its own, which keeps what it read of a file for up to a second */
-const IN_A_VM: readonly string[] = ['kata', 'qemu']
+/**
+ * Each on a kernel of its own, which keeps what it read of a file: a VM's for up to a second. gVisor's is not measured
+ * yet and counts as one, which is only slower
+ */
+const OWN_KERNEL: readonly string[] = ['kata', 'qemu', 'gvisor']
 const KEYS_IN_IT = '/etc/instance/authorized_keys'
 const LOOK_EVERY = 200, SEEN_WITHIN = 3000
 /**
@@ -138,7 +141,7 @@ const LOOK_EVERY = 200, SEEN_WITHIN = 3000
  * everybody out for a while. Null where a file is the host's own (sysbox, sysbox-vm).
  */
 export function keysSeen(name: string, runtime: string, text: string): Promise<void> | null {
-  if (!IN_A_VM.includes(runtime)) return null
+  if (!OWN_KERNEL.includes(runtime)) return null
   return (async () => {
     for (const end = Date.now() + SEEN_WITHIN; ;) {
       let why = 'it still shows the keys of before'
@@ -147,7 +150,7 @@ export function keysSeen(name: string, runtime: string, text: string): Promise<v
         if (r.code === 0 && r.stdout === text) return
         if (r.code !== 0) why = r.stderr.trim().slice(0, 200) || `cat ended with ${r.code}`
       } catch (err) { why = messageOf(err) }
-      if (Date.now() + LOOK_EVERY >= end) throw new Error(`its VM does not have the owner's keys after ${SEEN_WITHIN / 1000} s: ${why}`)
+      if (Date.now() + LOOK_EVERY >= end) throw new Error(`the sandbox does not have the owner's keys after ${SEEN_WITHIN / 1000} s: ${why}`)
       await new Promise(resolve => setTimeout(resolve, LOOK_EVERY))
     }
   })()
@@ -170,7 +173,7 @@ async function giveThis(t: Taken, a: Omit<CreateArgs, 'ownerKeys'>, ownerKeys: s
   }
   timer.lap('its owner')
   const seen = keysSeen(name, runtime, textIfAny(`${dir}/authorized_keys`))
-  if (seen) { await seen; timer.lap('its VM sees the keys') }
+  if (seen) { await seen; timer.lap('it sees the keys') }
   for (const f of WRITTEN) if (fs.existsSync(`${dir}/${f}`)) syncFile(`${dir}/${f}`)
   syncFolder(dir)
   // Still this one's: nothing else may have changed the marker meanwhile

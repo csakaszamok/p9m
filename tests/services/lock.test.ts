@@ -35,6 +35,7 @@ vi.mock('../../services/project', async orig => ({
 }))
 vi.mock('../../services/sysboxVersion', async orig => ({ ...(await orig<typeof import('../../services/sysboxVersion')>()), sysboxVersion: async () => null }))
 vi.mock('../../services/kataVersion', async orig => ({ ...(await orig<typeof import('../../services/kataVersion')>()), kataVersion: async () => null }))
+vi.mock('../../services/gvisorVersion', async orig => ({ ...(await orig<typeof import('../../services/gvisorVersion')>()), gvisorVersion: async () => null }))
 // Requests through Traefik (the Sablier session probes): frps answers, so the first one is enough
 const probes = vi.hoisted(() => [] as string[])
 vi.mock('node:http', async () => {

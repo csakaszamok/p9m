@@ -29,7 +29,6 @@ node "$KATA_DIR/report.mjs" validate
 echo "$METRICS_HEADER" >"$METRICS"; echo 'cycle,sandbox,op,ms' >"$DURATIONS"; : >"$KATA_SEEN"
 work=$(mktemp -d)
 
-run=$(head -c 2 /dev/urandom | od -An -tx1 | tr -d ' \n')
 names=() raws=()
 cleanup() { for n in "${names[@]}"; do remove_sandbox "$n"; done; rm -rf "$work"; }
 trap cleanup EXIT
@@ -54,7 +53,7 @@ drop() {
 }
 
 # Images and caches in place before the baseline: one sandbox made and deleted
-warm=$(make_sandbox "ksw$run") || { finding soak.create-failed - create "the warm-up sandbox could not be made"; }
+warm=$(make_sandbox) || { finding soak.create-failed - create "the warm-up sandbox could not be made"; }
 [ -z "${warm:-}" ] || { wait_ready "$warm" 600 || true; remove_sandbox "$warm"; }
 settle_stopped "$STEP_TIMEOUT" >/dev/null || true # the warm-up's VM gone before the baseline
 sleep 10
@@ -62,9 +61,8 @@ host_sample 0 baseline 0
 disk_snapshot base
 
 for i in $(seq 1 "$SANDBOXES"); do
-  raw="ks$run$i"
-  n=$(make_sandbox "$raw") || { finding soak.create-failed - create "sandbox $raw could not be made"; continue; }
-  names+=("$n") raws+=("$raw")
+  n=$(make_sandbox) || { finding soak.create-failed - create "sandbox $i could not be made"; continue; }
+  names+=("$n") raws+=("${n#p9m-}")
 done
 [ "${#names[@]}" -gt 0 ] || { echo "::error::no sandbox could be made"; exit 1; }
 for n in "${names[@]}"; do

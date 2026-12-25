@@ -23,7 +23,7 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 const textOf = (err: unknown) => err instanceof Error ? err.message : String(err)
 
 /** The executor's own answers that refuse (a rule, not a lost answer). A socket's error code (ECONNRESET) is none */
-const REFUSALS = new Set(['OFF', 'NOT_FOUND', 'NO_BACKUP', 'NOT_ALLOWED', 'CONSENT_REQUIRED', 'INVALID', 'BUSY'])
+const REFUSALS = new Set(['OFF', 'NOT_FOUND', 'NO_BACKUP', 'NOT_ALLOWED', 'CONSENT_REQUIRED', 'INVALID', 'BUSY', 'UNAVAILABLE'])
 export function isRefusal(err: unknown): boolean {
   if (err instanceof RefusedError) return true
   // The executor's own refusals (ExecutorError) carry their HTTP status

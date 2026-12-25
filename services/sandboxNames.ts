@@ -57,10 +57,10 @@ export function conflictingRawName(rawName: string, existingNames: Set<string>):
 }
 
 /**
- * A free name for a new sandbox nobody named: no sandbox has it or conflicts with it, and it would not take one of
+ * A free name for a new sandbox: no sandbox has it or conflicts with it, and it would not take one of
  * Purgatorium's own addresses. Null when none was found. From the sandbox directories only (a directory listing), unless
  * more is given: asking Docker about every container took 10-20 s on a busy server; the create checks the containers
- * again, and one without a name draws another on a clash.
+ * again, and draws another name on a clash.
  */
 export function freeRawName(taken: Set<string> = existingRawNames([])): string | null {
   const grants = allGrants().map(g => g.grant)

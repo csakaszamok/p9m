@@ -30,5 +30,7 @@ it('vmOverhead: what a sandbox of that runtime costs on top of its limit', () =>
   expect(vmOverhead('qemu')).toBe(QEMU_VM_OVERHEAD)
   expect(vmOverhead('kata')).toBe(KATA_VMM_OVERHEAD)
   expect(vmOverhead('sysbox')).toBe(0)
+  // gVisor's kernel is inside the container's limit
+  expect(vmOverhead('gvisor')).toBe(0)
   expect(vmOverhead('dind')).toBe(0)
 })

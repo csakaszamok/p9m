@@ -15,7 +15,7 @@ describe('sandboxes docker-filter would not let be made again', () => {
   it('the warning names each with why and the two commands that move it; nothing for the others', () => {
     const w = notMadeAgainWarnings(['p9m-shop', 'p9m-internal'])
     expect(w).toHaveLength(1)
-    expect(w[0]).toMatch(/^WARNING: p9m-internal .*docker compose exec p9m-executor node \/app\/scripts\/clone-sandbox\.mjs pack p9m-internal, then .*clone-sandbox\.mjs unpack <copy> <new name>/)
+    expect(w[0]).toMatch(/^WARNING: p9m-internal .*docker compose exec p9m-executor node \/app\/scripts\/clone-sandbox\.mjs pack p9m-internal, then .*clone-sandbox\.mjs unpack <copy> \(docs/)
   })
   it('nothing takes it down that would have to make it again', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})

@@ -2,19 +2,21 @@ import fs from 'fs'
 import path from 'path'
 import yaml from 'js-yaml'
 import { composeCreate, composeUp } from './compose'
-import { getSandboxState } from './docker'
+import { dockerRuntimes, getSandboxState } from './docker'
 import { roundEntries } from './migrationRound'
 import { heldMeanwhile, skipHeld } from './hold'
 import { skipNotMoved } from './executor/notMadeAgain'
 import { runtimeImages, imageKind, runtimeLabelOf, wantedImage } from './networkMigration'
 import { DOCKER_LOGS } from './executor/sandboxOps'
 import { kataNewEnough, kataVersion, MIN_KATA } from './kataVersion'
+import { gvisorNewEnough, gvisorText, gvisorVersion, MIN_GVISOR } from './gvisorVersion'
 import { keepLastPrune, sleepPruneOf } from './sleepPrune'
 import { MIN_SYSBOX, sysboxNewEnough, sysboxVersion, versionText } from './sysboxVersion'
 import { ociRuntimeOf } from './defaultRuntime'
+import { listRuntimes, readRuntime } from './runtimeLoader'
 import { rewriteSandboxFile } from './sandboxFs'
 
-type Compose = { services?: Record<string, { image?: unknown; labels?: unknown; stop_grace_period?: unknown; environment?: unknown } | undefined> }
+type Compose = { services?: Record<string, { image?: unknown; labels?: unknown; stop_grace_period?: unknown; environment?: unknown; sysctls?: unknown } | undefined> }
 
 /** foxglove's version from an image tag (`…/foxglove:0.11.0-sysbox` → [0, 11, 0]); null for any other image. */
 export function foxgloveVersion(image: unknown): number[] | null {
@@ -40,7 +42,7 @@ export function withCurrentImage(text: string, images: Record<string, string>): 
 }
 
 /** The stop grace period each runtime's compose gives the sandbox container (runtimes/*.yaml): time for the inner Docker to clean itself (up to 95 s), then to stop its containers (up to 60 s). */
-export const STOP_GRACE: Record<string, string> = { sysbox: '3m', kata: '3m', dind: '2m', qemu: '4m', 'sysbox-vm': '2m' }
+export const STOP_GRACE: Record<string, string> = { sysbox: '3m', kata: '3m', dind: '2m', qemu: '4m', 'sysbox-vm': '2m', gvisor: '3m' }
 
 /** Seconds in a compose duration (`40s`, `2m`, `1m30s`, `1h`); null when it is none (a number, `1.5m`, empty, ...). */
 export function durationSeconds(value: unknown): number | null {
@@ -80,6 +82,27 @@ export function withSleepPrune(text: string, setting: 'on' | 'off'): string {
   return changed ? yaml.dump(doc, { lineWidth: -1 }) : text
 }
 
+/** A service's sysctls, a map or a KEY=value list */
+const sysctlsOf = (v: unknown): Record<string, unknown> => Array.isArray(v)
+  ? Object.fromEntries(v.map(e => { const [key, ...value] = String(e).split('='); return [key, value.join('=')] }))
+  : v && typeof v === 'object' ? v as Record<string, unknown> : {}
+
+/**
+ * A sandbox's compose file with the kernel settings (sysctls) that its runtime's file gives a new sandbox, its own others
+ * kept; the text unchanged when it has them. The runtime: as wantedImage finds it.
+ */
+function withRuntimeSysctls(text: string): string {
+  const doc = yaml.load(text) as Compose | null
+  const sandbox = doc?.services?.sandbox
+  if (!sandbox) return text
+  const runtimes = listRuntimes(undefined, readRuntime), named = (name: string | undefined) => runtimes.find(r => r.name === name)
+  const runtime = named(runtimeLabelOf(sandbox)) ?? named(imageKind(sandbox.image))
+  const wanted = sysctlsOf((runtime?.docker_compose as Compose | undefined)?.services?.sandbox?.sysctls), have = sysctlsOf(sandbox.sysctls)
+  if (Object.entries(wanted).every(([key, value]) => have[key] === value)) return text
+  sandbox.sysctls = { ...have, ...wanted }
+  return yaml.dump(doc, { lineWidth: -1 })
+}
+
 /** daemon.json with log rotation for the sandbox's containers, when it has no log settings of its own; null otherwise. */
 export function withLogRotation(text: string): string | null {
   let cfg: Record<string, unknown>
@@ -94,12 +117,23 @@ const runsOn = (runtime: string, image: string, oci: string, kind: string): bool
   return have !== null ? have === oci : imageKind(image) === kind
 }
 
+/** No sandbox is on gVisor and Docker does not have it: nobody waits for its version. In doubt false */
+async function gvisorUnused(flatDir?: string): Promise<boolean> {
+  try {
+    if ((await dockerRuntimes()).includes('gvisor')) return false
+    return roundEntries(flatDir).every(({ dir }) => {
+      const sandbox = (yaml.load(fs.readFileSync(`${dir}/docker-compose.yml`, 'utf8')) as Compose | null)?.services?.sandbox
+      return !runsOn(runtimeLabelOf(sandbox) ?? '', String(sandbox?.image), 'gvisor', 'gvisor')
+    })
+  } catch { return false }
+}
+
 /**
  * The images to move to: without those of the runtimes on sysbox-runc (sysbox, sysbox-vm) where the host's sysbox cannot
- * run them, or its version is unknown; likewise kata. By the runtime file's OCI runtime, not the tag's suffix.
+ * run them, or its version is unknown; likewise kata and gvisor. By the runtime file's OCI runtime, not the tag's suffix.
  */
-export async function imagesThisHostRuns(images: Record<string, string>): Promise<Record<string, string>> {
-  const [sysbox, kata] = [await sysboxVersion(), await kataVersion()]
+export async function imagesThisHostRuns(images: Record<string, string>, flatDir?: string): Promise<Record<string, string>> {
+  const [sysbox, kata, gvisor] = [await sysboxVersion(), await kataVersion(), await gvisorVersion()]
   const others = { ...images }
   if (!(sysbox && sysboxNewEnough(sysbox))) {
     const log = sysbox ? console.warn : console.log // no version: most often a host without sysbox, nothing to warn of
@@ -110,6 +144,11 @@ export async function imagesThisHostRuns(images: Record<string, string>): Promis
     const log = kata ? console.warn : console.log
     log(`[image] kata ${kata ? versionText(kata) : 'version unknown'}: -kata sandboxes stay on their image, the new one needs kata ${versionText(MIN_KATA)} or newer`)
     for (const [runtime, image] of Object.entries(others)) if (runsOn(runtime, image, 'kata', 'kata')) delete others[runtime]
+  }
+  if (!(gvisor && gvisorNewEnough(gvisor))) {
+    const log = gvisor ? console.warn : await gvisorUnused(flatDir) ? () => {} : console.log
+    log(`[image] gvisor ${gvisor ? gvisorText(gvisor) : 'version unknown'}: -gvisor sandboxes stay on their image, the new one needs gvisor ${gvisorText(MIN_GVISOR)} or newer`)
+    for (const [runtime, image] of Object.entries(others)) if (runsOn(runtime, image, 'gvisor', 'gvisor')) delete others[runtime]
   }
   return others
 }
@@ -124,7 +163,7 @@ export async function imagesThisHostRuns(images: Record<string, string>): Promis
  */
 export async function migrateSandboxImage(flatDir?: string, allImages: Record<string, string> = runtimeImages()): Promise<string[]> {
   const entries = roundEntries(flatDir)
-  const images = await imagesThisHostRuns(allImages)
+  const images = await imagesThisHostRuns(allImages, flatDir)
   const migrated: string[] = []
   for (const { name, dir } of entries) {
     const composePath = `${dir}/docker-compose.yml`, daemonPath = `${dir}/daemon.json`
@@ -169,12 +208,12 @@ export async function migrateSandboxImage(flatDir?: string, allImages: Record<st
 }
 
 /**
- * withCurrentImage, and in the same write what its runtime's sandboxes now have for stopping (withSleepPrune): the
- * recreate that follows applies the image, the grace period and the setting together. Null: no newer image to move to.
+ * withCurrentImage, and in the same write what its runtime's sandboxes now have for stopping (withSleepPrune) and as
+ * kernel settings: the recreate that follows applies them all together. Null: no newer image to move to.
  */
 export function movedImage(text: string, images: Record<string, string>): string | null {
   const next = withCurrentImage(text, images)
-  return next === null ? null : withSleepPrune(next, sleepPruneSetting())
+  return next === null ? null : withRuntimeSysctls(withSleepPrune(next, sleepPruneSetting()))
 }
 
 /** Purgatorium's SLEEP_PRUNE as written into compose files. */

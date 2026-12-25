@@ -6,28 +6,90 @@
 #   curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.26.1/setup.sh | bash -s -- dev.example.com
 #
 # The domain (optional) becomes HOST_DOMAIN: every address is under it (the UI is p9m.<domain>, or UI_HOST).
+# On Docker Desktop a new .env also gets gVisor (docker-compose.desktop.yml); --no-gvisor leaves it out.
 set -euo pipefail
 
 # Set in the release asset (e.g. v0.5.0); empty in a checkout, which uses its own .env.example
 P9M_RELEASE=
 P9M_RELEASE_BASE=${P9M_RELEASE_BASE:-https://github.com/csakaszamok/p9m/releases/download}
 
+domain= no_gvisor=
+for arg in "$@"; do
+  case "$arg" in
+    --no-gvisor) no_gvisor=yes ;;
+    -*) echo "unknown option: $arg (usage: setup.sh [--no-gvisor] [<domain>])" >&2; exit 2 ;;
+    *) domain=$arg ;;
+  esac
+done
+
 command -v docker >/dev/null || { echo "docker is not installed" >&2; exit 1; }
 docker compose version >/dev/null 2>&1 || { echo "the docker compose plugin is not installed" >&2; exit 1; }
 
+# beside FILE: FILE lies beside this script, to be used with it (in a checkout; in a release, downloaded with it and
+# maybe checked, docs/verify.md). script is empty when piped into bash
+script=${BASH_SOURCE[0]:-}
+beside() { [ -f "$script" ] && [ -f "$(dirname "$script")/$1" ]; }
+
+# release_file NAME TO: the release's file NAME, downloaded as TO, whole or not at all
+release_file() {
+  curl -fsSL "$P9M_RELEASE_BASE/$P9M_RELEASE/$1" -o "$2.tmp" \
+    || { rm -f "$2.tmp"; echo "could not download $1 of $P9M_RELEASE" >&2; exit 1; }
+  mv "$2.tmp" "$2"
+}
+
+gvisor=
 if [ ! -f .env ]; then
-  script=${BASH_SOURCE[0]:-}   # empty when piped into bash
-  if [ -n "$P9M_RELEASE" ] && [ -f "$script" ] && [ -f "$(dirname "$script")/env.example" ]; then
-    # Downloaded beside it, and maybe checked (docs/verify.md): that one, not a new download
-    cp "$(dirname "$script")/env.example" .env
+  # Docker Desktop gets gVisor with a new .env. Asked before anything is written; no answer is no guess: it may be a
+  # Docker Desktop that is just starting, and a later run does not look at an .env that is there
+  if [ -z "$no_gvisor" ]; then
+    os=$(docker info --format '{{.OperatingSystem}}') && [ -n "$os" ] || {
+      echo "Docker does not answer (docker info, its error above). If it does not run, start it; if this user has no access to its socket, run setup.sh with sudo, or add the user to the docker group. Then run it again. --no-gvisor goes on without asking what host this is" >&2
+      exit 1; }
+    if [ "$os" = "Docker Desktop" ]; then gvisor=yes; fi
+  fi
+
+  # .env.new becomes .env only once it is whole: a run that stops before is begun again by the next
+  if [ -n "$P9M_RELEASE" ] && beside env.example; then
+    cp "$(dirname "$script")/env.example" .env.new
     echo "Using the env.example beside setup.sh"
   elif [ -n "$P9M_RELEASE" ]; then
-    curl -fsSL "$P9M_RELEASE_BASE/$P9M_RELEASE/env.example" -o .env.tmp       || { rm -f .env.tmp; echo "could not download env.example of $P9M_RELEASE" >&2; exit 1; }
-    mv .env.tmp .env
+    release_file env.example .env.new
   else
-    cp "$(dirname "$0")/.env.example" .env
+    cp "$(dirname "$0")/.env.example" .env.new
   fi
+
+  if [ -n "$gvisor" ]; then
+    file=docker-compose.desktop.yml
+    if [ -z "$P9M_RELEASE" ] || beside "$file"; then
+      from="$(dirname "$script")/$file"
+      [ "$from" -ef "$file" ] || cp "$from" "$file"
+    else
+      release_file "$file" "$file"
+      if beside env.example; then echo "$file was not beside setup.sh: downloaded, not checked with the files that were (docs/verify.md)"; fi
+    fi
+    files=docker-compose.yml:$file
+    # With COMPOSE_FILE set, docker compose no longer reads an override file by itself. Without it, it reads the first
+    # there is of these, and only that one
+    for override in compose.override.yml compose.override.yaml docker-compose.override.yml docker-compose.override.yaml; do
+      if [ -f "$override" ]; then files=$files:$override; break; fi
+    done
+    printf '\n# Docker Desktop: gVisor (%s). An override file made later: add its name to COMPOSE_FILE\nCOMPOSE_PATH_SEPARATOR=:\nCOMPOSE_FILE=%s\n' "$file" "$files" >> .env.new
+  fi
+
+  mv .env.new .env
   echo "Created .env"
+  # Said at once: a later run finds .env there and says nothing of it
+  if [ -n "$gvisor" ]; then
+    cat <<'EOF'
+
+Docker Desktop: new sandboxes run on gVisor. For that COMPOSE_FILE in .env adds docker-compose.desktop.yml, whose
+service p9m-gvisor registers gVisor in Docker Desktop after each of its starts. It runs privileged: it is
+root in Docker Desktop's VM, and so can also reach the folders shared into it. To leave it out, take
+docker-compose.desktop.yml out of COMPOSE_FILE in .env before `docker compose up -d` (or --no-gvisor for a new .env).
+With COMPOSE_FILE set, a docker-compose.override.yml made later is not read by itself: add its name to COMPOSE_FILE.
+
+EOF
+  fi
 fi
 
 # It holds the secrets: readable by its owner only
@@ -123,7 +185,6 @@ if [ ${#generated[@]} -gt 0 ]; then
   echo "Generated in .env: ${generated[*]}"
 fi
 
-domain=${1:-}
 if [ -n "$domain" ]; then
   previous=$(get HOST_DOMAIN)
   set_value HOST_DOMAIN "$domain"

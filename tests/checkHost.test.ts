@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { allowedRuntimes, DEFAULT_ALLOWED_RUNTIMES } from '../services/allowedRuntimes'
+import { MIN_GVISOR } from '../services/gvisorVersion'
 
 /** check-host.sh's own reading of .env, run in bash. The rest of the script looks at a real host: tests/old-compose.sh */
 const script = fs.readFileSync(path.join(__dirname, '..', 'check-host.sh'), 'utf8').replace(/\r\n/g, '\n')
@@ -80,11 +83,14 @@ describe('check-host.sh: Docker 26 and Compose 2.26', () => {
   it.each([['25.0.5', '1.44'], ['24.0.7', '1.43'], ['dev', '1.44'], ['25.0.5', '']])('Docker Engine %j, API %j: fails', (engine, api) => {
     expect(ofDocker(engine, api)).toMatch(/^fail Docker Engine/m)
   })
-  it.each([['26.0.2', '1.45'], ['26.1.4-ce', '1.45'], ['27.0.0-rc.1', '1.46'], ['29.1.0', '1.52'], ['dev', '1.45'], ['', '1.48'], ['0.0.0-20251201', '1.52'], ['26.1.4-ce', '']])('Docker Engine %j, API %j: fine', (engine, api) => {
+  it.each([['26.0.2', '1.45'], ['26.0.10', '1.45'], ['26.1.0', '1.45'], ['26.1.4-ce', '1.45'], ['27.0.0-rc.1', '1.46'], ['29.1.0', '1.52'], ['26.1', '1.45'], ['25.0.13', '1.45'], ['dev', '1.46'], ['', '1.48'], ['0.0.0-20251201', '1.52'], ['26.0', '1.46'], ['26.1.4-ce', '']])('Docker Engine %j, API %j: fine', (engine, api) => {
     expect(ofDocker(engine, api)).toMatch(/^ok Docker Engine[^]*^ok Docker Compose/m)
   })
-  it.each(['26.0.0', '26.0.1', '26.0.0-ce'])('Docker Engine %s: a warning, an open docker exec can hang there', engine => {
-    expect(ofDocker(engine, '1.45')).toMatch(/^warn Docker Engine/m)
+  it.each(['26.0.0', '26.0.1', 'v26.0.1', '26.0.0-ce'])('Docker Engine %s: fails, an open docker exec can hang there', engine => {
+    for (const api of ['1.45', '']) expect(ofDocker(engine, api)).toMatch(/^fail Docker Engine .*needs Docker Engine 26\.0\.2 .*a docker exec open in it hangs/m)
+  })
+  it.each([['dev', '1.45'], ['', '1.45'], ['0.0.0-20251201', '1.45'], ['26.0', '1.45'], ['26', '1.45'], ['v26.0-ce', '1.45'], ['26.0', '']])('Docker Engine %j, API %j: may be 26.0.0 or 26.0.1, a warning', (engine, api) => {
+    expect(ofDocker(engine, api)).toMatch(/^warn Docker Engine .*26\.0\.0 and 26\.0\.1 are not supported.*does not say which it is/m)
   })
   it.each([['dev', ''], ['', ''], ['0.0.0-dev', '']])('Docker Engine %j, API %j: cannot be told, a warning', (engine, api) => {
     expect(ofDocker(engine, api)).toMatch(/^warn Docker Engine/m)
@@ -111,6 +117,17 @@ describe('the image: its docker CLI', () => {
     expect(step).not.toBe('')
     expect(builds(says)).toBe(goesOn)
   })
+})
+
+describe('check-host.sh: a kernel with IPv6 switched off whole (ipv6.disable=1)', () => {
+  const says = (folders: string[]) => {
+    const part = /^# With ipv6\.disable=1[^]*?^fi\n/m.exec(script)![0]
+    const net = fs.mkdtempSync(path.join(os.tmpdir(), 'check-host-net-'))
+    for (const f of folders) fs.mkdirSync(path.join(net, f))
+    try { return execFileSync('bash', ['-c', `set -uo pipefail\nwarn() { echo "warn $1 / $2"; }\n${part.replaceAll('/proc/sys/net', net)}`], { encoding: 'utf8' }) } finally { fs.rmSync(net, { recursive: true, force: true }) }
+  }
+  it('named, with the setting that does the same', () => { expect(says(['ipv4'])).toMatch(/^warn .*\(ipv6\.disable=1, or its module is not loaded\).*net\.ipv6\.conf\.all\.disable_ipv6=1.*modprobe ipv6/) })
+  it('a kernel that has it, on or off: not a word', () => { expect(says(['ipv4', 'ipv6'])).toBe('') })
 })
 
 describe('check-host.sh: a kernel without CPU quotas', () => {
@@ -284,6 +301,8 @@ describe('check-host.sh: what 0.26 does not take of HOST_MOUNT_ROOTS, and disks 
     expect(ofHostFolders(':', ['$D/root/real'], '$D/root', ['$D/root/real/my disk'])).toMatch(/WARN p9m-a mounts the host folder \$D\/root\/real, .*\$D\/root\/real\/my disk.* -> .*\$D\/root\/real.*HOST_MOUNT_ROOTS/)
     expect(ofHostFolders(':', ['$D/root/real'], '$D/root', ['$D/root/real', '$D/root/real2/d'])).toBe('')
     expect(ofHostFolders(':', ['$D/root'], '$D/root', ['$D/root/real/d'])).toBe('')
+    // A digit after a space in a name
+    expect(ofHostFolders('mkdir -p "$D/root/Data 2"', ['$D/root/Data 2'], '$D/root', ['$D/root/Data 2/d'])).toContain('$D/root/Data 2/d')
     expect(ofHostFolders('ln -s real "$D/root/l"', ['$D/root/l'], '$D/root', ['$D/root/real/d'])).toContain('WARN')
   })
   it("a disk mounted in opt/sandboxes: named", () => {
@@ -351,4 +370,451 @@ describe('check-host.sh: SANDBOX_PREFIX, as services/otherPrefix.ts', () => {
     })
   })
   it.each(['SANDBOX_PREFIX=Team', 'SANDBOX_PREFIX=-x', 'SANDBOX_PREFIX=a.b'])('%s cannot begin a name', line => { expect(ofPrefix(line, {})).toMatch(/^FAIL SANDBOX_PREFIX=\S+ cannot begin a sandbox's name/) })
+})
+
+const GVISOR_FLAGS = '["--net-raw","--allow-packet-socket-write","--overlay2=none"]'
+/** What it says of gVisor. entry: Docker's runtime list entry (null: none); says: what `runsc --version` prints */
+function ofGvisor(o: { env?: string; entry?: string | null; says?: string; starts?: boolean; threads?: number; desktop?: boolean; locked?: boolean; list?: string; path?: string } = {}): string {
+  const reads = /^env_get\(\).*\n[^]*?(?=^has\(\))/m.exec(script)![0]
+  const ge = /^version_ge\(\).*\n/m.exec(script)![0]
+  const wanted = /^allowed_raw=[^]*?(?=^section "System")/m.exec(script)![0]
+  const all = /^ {2}# ALLOWED_RUNTIMES=all allows [^]*?(?=^ {2}# The privileged dind)/m.exec(script)![0]
+  const part = /^ {2}if \$gvisor_wanted; then\n[^]*?^ {2}fi\n/m.exec(script)![0]
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'check-host-'))
+  fs.writeFileSync(path.join(dir, '.env'), `${o.env ?? 'ALLOWED_RUNTIMES=gvisor'}\n`)
+  fs.writeFileSync(path.join(dir, 'runsc'), `#!/bin/sh\necho '${o.says ?? 'runsc version release-20261224.0'}'\necho 'spec: 1.2.0'\n`, { mode: 0o755 })
+  const entry = o.entry === undefined ? `{"path":"${dir}/runsc","runtimeArgs":${GVISOR_FLAGS}}` : o.entry
+  const list = `{"runc":{"path":"runc"}${entry === null ? '' : `,"gvisor":${entry}`}}`
+  const stubs = [
+    ...['ok', 'warn', 'fail'].map(f => `${f}() { echo "${f} $1 -> \${2:-}"; }`),
+    'section() { echo "== $1"; }',
+    'hint() { echo "hint $1"; }',
+    'gvisor_programs() { echo "programs ${LIST[1]:-none} $1"; }',
+    `seen=' ' partial=0 LIST=()`, `gvisor_list() { ${o.list ?? 'LIST=(runsc "$1")'}; }`, o.path ?? '', `locked() { ${o.locked ? 'return 1' : 'return 0'}; }`,
+    `docker() { case "$*" in *OperatingSystem*) echo '${o.desktop ? 'Docker Desktop' : 'Ubuntu 24.04'}';; *"json .Runtimes"*) echo '${list}';; run*) ${o.starts === false ? 'echo boom; return 1' : 'true'};; esac; }`,
+    'timeout() { shift; "$@"; }',
+    `cat() { case "$1" in /proc/sys/kernel/threads-max) echo ${o.threads ?? 4000000};; *) command cat "$@";; esac; }`,
+    `runtimes='runc ${entry === null ? '' : 'gvisor '}'`,
+  ]
+  try { return execFileSync('bash', ['-s'], { input: `set -uo pipefail\n${reads}${ge}${stubs.join('\n')}\n${wanted}${all}${part}`, cwd: dir, encoding: 'utf8' }) } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+}
+
+describe('check-host.sh: gVisor', () => {
+  // A runsc in this shell's PATH, which is not what Docker starts
+  const inPath = `printf '#!/bin/sh\\necho runsc version release-20200101.0\\n' > other; mkdir -p bin; mv other bin/runsc; chmod +x bin/runsc; PATH="$PWD/bin:$PATH"`
+  it("a program Docker names without a path and that cannot be found: nothing of this shell's PATH is run", () => {
+    const out = ofGvisor({ entry: `{"path":"runsc","runtimeArgs":${GVISOR_FLAGS}}`, list: 'LIST=()', path: inPath })
+    expect(out).toContain('warn could not tell the gVisor version')
+    expect(out).not.toContain('20200101')
+  })
+  it('a name that was found: the program found is run, not the one in PATH', () => {
+    const out = ofGvisor({ entry: `{"path":"runsc","runtimeArgs":${GVISOR_FLAGS}}`, list: 'LIST=(runsc "$PWD/runsc")', path: inPath })
+    expect(out).toContain('ok gVisor release-20261224.0')
+  })
+  it('registered with its flags, new enough, and a container starts: nothing to mend', () => {
+    const out = ofGvisor()
+    expect(out).toContain('== gVisor')
+    expect(out).toContain('ok gVisor is registered with Docker with its flags')
+    expect(out).toContain('ok gVisor release-20261224.0')
+    expect(out).toMatch(/^programs .*\/runsc 20261224\.0$/m)
+    expect(out).toContain('ok a gVisor test container started')
+    expect(out).not.toMatch(/^(warn|fail)/m)
+  })
+  it.each([
+    ['ALLOWED_RUNTIMES=sysbox,gvisor', true], ['DEFAULT_RUNTIME=gvisor', true], ['ALLOWED_RUNTIMES=all', true],
+    ['', false], ['ALLOWED_RUNTIMES=sysbox,kata', false],
+  ])('%j with gvisor in Docker: checked: %s', (env, checked) => {
+    expect(ofGvisor({ env }).includes('== gVisor')).toBe(checked)
+  })
+  it('all, and Docker without it: not checked', () => { expect(ofGvisor({ env: 'ALLOWED_RUNTIMES=all', entry: null })).toBe('') })
+  it('DEFAULT_RUNTIME=gvisor that ALLOWED_RUNTIMES leaves out: warned, and what is allowed stays in the advice', () => {
+    expect(ofGvisor({ env: 'ALLOWED_RUNTIMES=sysbox,sysbox-vm\nDEFAULT_RUNTIME=gvisor' })).toMatch(/^warn DEFAULT_RUNTIME=gvisor, but ALLOWED_RUNTIMES=sysbox,sysbox-vm does not allow gvisor.* -> .*ALLOWED_RUNTIMES=sysbox,sysbox-vm,gvisor\b/m)
+  })
+  it.each(['', 'ALLOWED_RUNTIMES=', 'ALLOWED_RUNTIMES=dind', 'ALLOWED_RUNTIMES=all'])('DEFAULT_RUNTIME=gvisor with %j, which allows it: not warned', line => {
+    expect(allowedRuntimes({ ALLOWED_RUNTIMES: line.split('=')[1] }) ?? ['gvisor']).toContain('gvisor')
+    const out = ofGvisor({ env: `${line}\nDEFAULT_RUNTIME=gvisor` })
+    expect(out).toContain('ok a gVisor test container started')
+    expect(out).not.toMatch(/^warn/m)
+  })
+  it('allowed and not registered: fails, naming the script', () => {
+    expect(ofGvisor({ entry: null })).toMatch(/^fail gVisor is not registered with Docker.*install-gvisor\.sh/m)
+  })
+  it.each([
+    ['{"path":"/x/runsc"}'],
+    ['{"path":"/x/runsc","runtimeArgs":["--net-raw"]}'],
+    [`{"path":"/x/runsc","runtimeArgs":${GVISOR_FLAGS.replace(']', ',"--debug"]')}}`],
+  ])('an entry of another kind, %s: fails', entry => {
+    expect(ofGvisor({ entry })).toMatch(/^fail Docker's runtime gvisor does not have the flags.*install-gvisor\.sh/m)
+  })
+  it.each([['release-20261223.0', 'fail'], ['release-20250101.5', 'fail'], ['release-20261224.1', 'ok'], ['release-20270101.0', 'ok']])('%s: %s', (says, is) => {
+    expect(ofGvisor({ says: `runsc version ${says}` })).toMatch(new RegExp(`^${is} gVisor ${says.replace('.', '\\.')}`, 'm'))
+  })
+  it('a runsc that does not say its version: a warning', () => {
+    expect(ofGvisor({ says: 'nothing' })).toMatch(/^warn could not tell the gVisor version/m)
+  })
+  it('a test container that does not start: fails, with what Docker said', () => {
+    expect(ofGvisor({ starts: false })).toMatch(/^fail gVisor is registered, but a test container did not start -> boom/m)
+  })
+  it.each([
+    ['', 200 * 16384 - 1, true], ['', 200 * 16384, false],
+    ['SANDBOX_MAX_TOTAL=10', 163839, true], ['SANDBOX_MAX_TOTAL=10', 163840, false],
+    ['SANDBOX_MAX_TOTAL=x', 163840, true],
+  ])('%j with kernel.threads-max %i: warned: %s', (line, threads, warned) => {
+    expect(/^warn kernel\.threads-max/m.test(ofGvisor({ env: `ALLOWED_RUNTIMES=gvisor\n${line}`, threads }))).toBe(warned)
+  })
+  it('the warning gives the value to set', () => {
+    expect(ofGvisor({ threads: 1000 })).toContain('sysctl -w kernel.threads-max=3276800')
+    expect(ofGvisor({ env: 'ALLOWED_RUNTIMES=gvisor\nSANDBOX_MAX_TOTAL=10', threads: 1000 })).toContain('sysctl -w kernel.threads-max=163840')
+  })
+  it('SANDBOX_MAX_TOTAL=0, no limit: said, whatever the table holds', () => {
+    expect(ofGvisor({ env: 'ALLOWED_RUNTIMES=gvisor\nSANDBOX_MAX_TOTAL=0' })).toMatch(/^warn SANDBOX_MAX_TOTAL=0 \(no limit\).*kernel\.threads-max is 4000000.*16384/m)
+  })
+  describe('on Docker Desktop', () => {
+    const inItsVm = `{"path":"/var/lib/docker/volumes/p9m_gvisor/_data/20261224.0/runsc","runtimeArgs":${GVISOR_FLAGS}}`
+    it('runsc is in its VM: no warning that its version cannot be read', () => {
+      const out = ofGvisor({ desktop: true, entry: inItsVm })
+      expect(out).toContain("hint gVisor's programs are in Docker Desktop's VM")
+      expect(out).not.toMatch(/^programs/m)
+      expect(out).toContain('ok gVisor is registered with Docker with its flags')
+      expect(out).toContain('ok a gVisor test container started')
+      expect(out).not.toMatch(/^(warn|fail)/m)
+    })
+    it.each([[null], ['{"path":"/x/runsc"}']])('entry %s: names docker-compose.desktop.yml, not the install script', entry => {
+      const out = ofGvisor({ desktop: true, entry })
+      expect(out).toMatch(/^fail .* -> .*docker-compose\.desktop\.yml/m)
+      expect(out).not.toContain('install-gvisor')
+    })
+  })
+  it('the version it asks for is the one Purgatorium asks for', () => {
+    expect(script).toContain(`version_ge "$gvisor_version" ${MIN_GVISOR.join('.')};`)
+  })
+})
+
+const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
+const fn = (names: string[]) => names.map(f => new RegExp(`^${f}\\(\\) (\\{.*\\}\\n|\\(.*\\)\\n|\\{.*\\n[^]*?^\\}\\n)`, 'm').exec(script)![0]).join('')
+const functions = () => fn(['others_write', 'path_steps', 'writable', 'folder_fix', 'locked', 'released_version', 'programs'])
+const SAYS = ['ok', 'warn', 'fail', 'hint'].map(f => `${f}() { echo "${f} $1 -> \${2:-}"; }`).join('\n')
+
+/**
+ * What it says of a runtime's programs. files: name → what is in it (null: not there). The released ones are "one" and
+ * "two", version 1.0. stats: path → "owner group mode" where it is not root's 755. make: links and the like, in $D.
+ * acl: what getfacl says of one of them (without it there is no getfacl)
+ */
+function ofPrograms(files: Record<string, string | null>, o: { version?: string; arch?: string; stats?: Record<string, string>; make?: string; names?: Record<string, string>; acl?: Record<string, string>; partial?: boolean; before?: string } = {}): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'check-host-'))
+  for (const [name, text] of Object.entries(files)) if (text !== null) fs.writeFileSync(path.join(dir, name), text)
+  const released = ['one', 'two'].map(n => `rt 1.0 x86_64 ${n} ${sha256(n)}`).join('\n')
+  const stats = Object.entries(o.stats ?? {}).map(([p, is]) => `"$D${p}") echo '${is}';;`).join(' ')
+  const acls = Object.entries(o.acl ?? {}).map(([p, is]) => `"$D${p}") printf '${is}\\n';;`).join(' ')
+  const run = [
+    'set -uo pipefail', SAYS, `RELEASED='\n${released}\n'`, `uname() { echo ${o.arch ?? 'x86_64'}; }`, 'D=$(pwd -P)', `seen=' ' partial=${o.partial ? 1 : 0}`,
+    `has() { [ "$1" = getfacl ] && ${o.acl ? 'true' : 'false'}; }`, `getfacl() { case "\${!#}" in ${acls} *) printf 'user::rwx\\ngroup::r-x\\nother::r-x\\n';; esac; }`,
+    `stat() { case "\${!#}" in ${stats} *) echo '0 0 755';; esac; }`, functions(), o.make ?? '', o.before ?? '',
+    `programs rt Runtime '${o.version ?? '1.0'}' 'put it back' ${Object.keys(files).map(n => `${n} "$D/${o.names?.[n] ?? n}"`).join(' ')}`, 'echo "at $D"',
+  ].join('\n')
+  try {
+    const lines = execFileSync('bash', ['-s'], { input: run, cwd: dir, encoding: 'utf8' }).trim().split('\n')
+    const at = lines.pop()!.slice(3)
+    return lines.join('\n').split(at).join('$D')
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+}
+
+describe('check-host.sh: the installed programs and the released ones', () => {
+  it('all as released: one line', () => {
+    expect(ofPrograms({ one: 'one', two: 'two' })).toBe('ok the Runtime programs are the released ones (1.0): $D/one $D/two -> ')
+  })
+  it('not all of them could be told: no such line', () => {
+    expect(ofPrograms({ one: 'one', two: 'two' }, { partial: true })).toBe('')
+  })
+  it('the same version, another sum: fails, with what to do, a build of a distribution too', () => {
+    const out = ofPrograms({ one: 'one', two: 'changed' })
+    expect(out).toMatch(/^fail \$D\/two is not the released one \(Runtime 1\.0\) -> put it back.*distribution/m)
+    expect(out).not.toMatch(/^(warn|ok)/m)
+  })
+  it('another version: said, never a failure', () => {
+    expect(ofPrograms({ one: 'newer', two: 'newer' }, { version: '1.1' })).toMatch(/^hint Runtime 1\.1: its programs were not compared, the sums here are of 1\.0 -> $/)
+  })
+  it('another version by its own word, while others beside it are the released ones: a warning that names the rest', () => {
+    const out = ofPrograms({ one: 'wrapper', two: 'two' }, { version: '1.1' })
+    expect(out).toMatch(/^warn Runtime says it is 1\.1, but some of its programs are the released 1\.0 ones and these are not: \$D\/one -> /)
+    expect(out).not.toMatch(/^(ok|fail|hint)/m)
+  })
+  it('a version that cannot be told, another sum: a warning', () => {
+    expect(ofPrograms({ one: 'changed' }, { version: '' })).toMatch(/^warn \$D\/one was not compared: the version of Runtime cannot be told -> /)
+  })
+  it('a file that is not there, and one that cannot be read: each said; with another version not a word', () => {
+    expect(ofPrograms({ one: 'one', two: null })).toMatch(/^warn \$D\/two is not there: not compared with the released Runtime 1\.0 -> /m)
+    expect(ofPrograms({ one: 'one' }, { before: 'sha256sum() { return 1; }' })).toMatch(/^warn \$D\/one cannot be read: not compared with the released Runtime 1\.0 -> run this script as root$/m)
+    expect(ofPrograms({ one: 'newer', two: null }, { version: '1.1' })).not.toMatch(/^warn/m)
+  })
+  it.each([
+    ['one of them, the others released', { one: 'one', two: null }, '', /\$D\/two/],
+    ['one of them, the others not', { one: 'newer', two: null }, '', /\$D\/two/],
+    ['all of them', { one: 'one', two: 'two' }, 'sha256sum() { return 1; }', /\$D\/one \$D\/two/],
+  ] as [string, Record<string, string | null>, string, RegExp][])('another version, not read: %s: said not compared, naming them, and no "released" line', (_is, files, before, named) => {
+    const out = ofPrograms(files, { version: '1.1', before })
+    expect(out).toMatch(/^hint Runtime 1\.1: its programs were not compared, the sums here are of 1\.0/)
+    expect(out).toMatch(named)
+    expect(out).not.toMatch(/^(ok|warn|fail)/m)
+  })
+  it('no sums for this architecture: said', () => {
+    expect(ofPrograms({ one: 'one' }, { arch: 'riscv64' })).toMatch(/^hint Runtime: its programs were not compared, there are no sums for riscv64 -> $/)
+  })
+  it.each([
+    ['the file is writable by all', { '/one': '0 0 757' }, '$D/one', 'chmod go-w'],
+    ['the file is writable by a group', { '/one': '0 100 775' }, '$D/one', 'chmod go-w'],
+    ["the file is another user's", { '/one': '1000 0 755' }, '$D/one', 'chown root:root'],
+    ['a folder above it is writable by all', { '': '0 0 777' }, '$D', 'move the program to a folder only root can write'],
+  ] as [string, Record<string, string>, string, string][])('%s: fails, though the sum is right', (_is, stats, named, advice) => {
+    const out = ofPrograms({ one: 'one' }, { stats })
+    expect(out).toContain(`fail ${named} is writable by others than root: `)
+    expect(out).toContain(advice)
+    expect(out).not.toMatch(/^ok/m)
+  })
+  it.each([
+    ['/opt/kata', '1001', 'chown -R root:root /opt/kata'],
+    ['/opt/kata/bin', '1001', 'chown -R root:root /opt/kata'],
+    // install-kata.sh of 0.26 and before unpacked into /
+    ['/opt', '1001', 'chown root:root /opt (this folder only, not what is in it)'],
+    ['/', '1001', 'chown root:root / (this folder only, not what is in it)'],
+    ['/home/bob', '1001', 'move the program to a folder only root can write'],
+    ['/opt/katana', '1001', 'move the program to a folder only root can write'],
+    ['/opt/kata', '0', 'move the program to a folder only root can write'],
+  ])('the folder %s of user %s: %s', (folder, owner, fix) => {
+    expect(execFileSync('bash', ['-s'], { input: `set -uo pipefail\nstat() { echo ${owner}; }\n${fn(['folder_fix'])}\nfolder_fix ${folder}`, encoding: 'utf8' }).trim()).toBe(fix)
+  })
+  it("a folder of another user's: fails", () => {
+    expect(ofPrograms({ one: 'one' }, { stats: { '': '1001 0 755' } })).toMatch(/^fail \$D is writable by others than root: .* -> move the program to a folder only root can write$/m)
+  })
+  it("root's own group may write: nothing", () => {
+    expect(ofPrograms({ one: 'one' }, { stats: { '/one': '0 0 775' } })).not.toMatch(/^fail/m)
+  })
+  it('a link in the middle of a chain, in a folder others can write: fails, naming that folder', () => {
+    const make = 'mkdir a w r; mv one r/shim; ln -s ../r/shim w/m; ln -s ../w/m a/shim'
+    const out = ofPrograms({ one: 'one' }, { make, names: { one: 'a/shim' }, stats: { '/w': '0 0 777' } })
+    expect(out).toContain('fail $D/w is writable by others than root: ')
+    expect(out).not.toMatch(/^ok/m)
+    expect(ofPrograms({ one: 'one' }, { make, names: { one: 'a/shim' } })).toMatch(/^ok the Runtime programs/)
+  })
+  it('links that lead round: not compared, no "released" line', () => {
+    const out = ofPrograms({ one: null }, { make: 'ln -s one one', version: '1.0' })
+    expect(out).toMatch(/^warn /m)
+    expect(out).not.toMatch(/^ok/m)
+  })
+  it.each([
+    ['an ACL lets another user write', 'user::rwx\\nuser:bob:rwx\\ngroup::r-x\\nmask::rwx\\nother::r-x', true],
+    ['an ACL lets another group write', 'user::rwx\\ngroup:dev:rw-\\nother::r-x', true],
+    ['the mask takes it away', 'user::rwx\\nuser:bob:rwx\\t#effective:r-x\\nother::r-x', false],
+    ['an ACL that only reads, and root by name', 'user::rwx\\nuser:root:rwx\\nuser:bob:r-x\\nother::r-x', false],
+  ])('%s: %s', (_is, acl, fails) => {
+    const out = ofPrograms({ one: 'one' }, { acl: { '/one': acl } })
+    expect(out).toMatch(fails ? /^fail \$D\/one is writable by others than root/m : /^ok /)
+  })
+})
+
+/** What a list of a runtime's programs comes to: runtime|version and what=path, or what is said instead */
+function ofPaths(call: string, stubs: string, files: Record<string, string> = {}): string[] {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'check-host-'))
+  for (const [name, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true }); fs.writeFileSync(path.join(dir, name), text) }
+  const table = /^RELEASED='\n[^']*^'\n/m.exec(script)![0]
+  const run = [
+    'set -uo pipefail', SAYS, table, 'uname() { echo x86_64; }', `seen=' ' partial=0 LIST=() sysbox_runc=''`,
+    fn(['released_version', 'system_path', 'toml_get', 'gvisor_list', 'sysbox_list', 'kata_list', 'kata_overrides', 'kata_registered']),
+    'programs() { echo "$1|$3"; shift 4; while [ $# -gt 1 ]; do echo "$1=$2"; shift 2; done; }', 'readlink() { echo "${!#}"; }', 'ps() { :; }', stubs,
+    call, 'echo "partial=$partial"',
+  ].join('\n')
+  try { return execFileSync('bash', ['-s'], { input: run, cwd: dir, encoding: 'utf8' }).trim().split('\n') } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+}
+const SHOW = `set -- "\${LIST[@]}"; while [ $# -gt 1 ]; do echo "$1=$2"; shift 2; done`
+
+describe('check-host.sh: the programs it compares, from what Docker has registered', () => {
+  it('gVisor: runsc and what it runs from beside it', () => {
+    const out = ofPaths(`gvisor_list /srv/gv/runsc; ${SHOW}`, '')
+    expect(out).toContain('runsc=/srv/gv/runsc')
+    expect(out).toContain('gvisor-bin/gvisor_sentry=/srv/gv/gvisor-bin/gvisor_sentry')
+    expect(out).toHaveLength(9)
+    expect(out.at(-1)).toBe('partial=0')
+  })
+  it('gVisor: Docker names no program: said, nothing guessed', () => {
+    const out = ofPaths(`gvisor_list ''; ${SHOW}`, '')
+    expect(out).toEqual([expect.stringMatching(/^warn cannot tell which program Docker starts for gvisor: not compared/), 'partial=1'])
+  })
+  const docker = (runc: string) => `docker() { echo '{"runc":{"path":"runc"},"sysbox-runc":{${runc}}}'; }\nhas() { true; }`
+  it("sysbox: sysbox-runc as Docker has it, the two services' programs as systemd starts them", () => {
+    const stubs = `${docker('"path":"/opt/sb/sysbox-runc"')}\nsystemctl() { echo "{ path=/opt/other/\${!#} ; argv[]=x ; }"; }`
+    expect(ofPaths(`sysbox_list; ${SHOW}`, stubs)).toEqual(['sysbox-runc=/opt/sb/sysbox-runc', 'sysbox-mgr=/opt/other/sysbox-mgr', 'sysbox-fs=/opt/other/sysbox-fs', 'partial=0'])
+  })
+  it('sysbox: what cannot be told is said, not guessed', () => {
+    const out = ofPaths(`sysbox_list; ${SHOW}`, `${docker('"runtimeType":"x"')}\nsystemctl() { [ "\${!#}" != sysbox-mgr ] || echo '{ path=/usr/bin/sysbox-mgr ; }'; }`)
+    expect(out.join('\n')).toMatch(/^warn .*sysbox-runc.*not compared/m)
+    expect(out.join('\n')).toMatch(/^warn .*sysbox-fs.*not compared/m)
+    expect(out.filter(l => /^sysbox-/.test(l))).toEqual(['sysbox-mgr=/usr/bin/sysbox-mgr'])
+    expect(out.at(-1)).toBe('partial=1')
+  })
+
+  const config = (name = 'clh', more = '') => [`[hypervisor.other]`, 'path = "/decoy"', 'kernel = "/decoy"', `[hypervisor.${name}] # the one`,
+    `path = "/k/bin/${name === 'qemu' ? 'qemu-system-x86_64' : 'cloud-hypervisor'}"`, 'kernel = "/k/vmlinux.container" # comment', 'image = "/k/kata-containers.img"',
+    'virtio_fs_daemon = "/k/libexec/virtiofsd"', '[agent.kata]', 'path = "/elsewhere"', '[runtime]', `hypervisor_name = "${name}"`, more].join('\n')
+  const kata = (text: string) => ofPaths(`kata_list /k/shim cfg.toml; ${SHOW}`, '', { 'cfg.toml': text })
+  it('Kata: the shim, and what the section of its hypervisor names', () => {
+    expect(kata(config())).toEqual(['shim=/k/shim', 'cloud-hypervisor=/k/bin/cloud-hypervisor', 'virtiofsd=/k/libexec/virtiofsd', 'kernel=/k/vmlinux.container', 'image=/k/kata-containers.img', 'partial=0'])
+    expect(kata(config('qemu'))).toContain('qemu=/k/bin/qemu-system-x86_64')
+  })
+  it.each([
+    ['single quotes', config().replace('kernel = "/k/vmlinux.container" # comment', "kernel = '/k/other'"), 'kernel'],
+    ['a key that is not there', config().replace('image = "/k/kata-containers.img"', ''), 'image'],
+    ['a relative path', config().replace('"/k/libexec/virtiofsd"', '"virtiofsd"'), 'virtio_fs_daemon'],
+    ['the monitor only in another section', config().replace('path = "/k/bin/cloud-hypervisor"', ''), 'path'],
+  ])('Kata, %s: warned of, and not all is told', (_is, text, key) => {
+    const out = kata(text)
+    expect(out.filter(l => l.startsWith('warn'))).toEqual([expect.stringContaining(`cannot read ${key} of [hypervisor.clh]`)])
+    expect(out.join('\n')).not.toContain('/decoy')
+    expect(out.at(-1)).toBe('partial=1')
+  })
+  it('Kata: a config that cannot be read for sure (a string over lines, no hypervisor_name): the shim only', () => {
+    for (const text of [config('clh', "x = '''"), config().replace('hypervisor_name = "clh"', '')]) {
+      const out = kata(text)
+      expect(out.filter(l => !l.startsWith('warn'))).toEqual(['shim=/k/shim', 'partial=1'])
+    }
+  })
+  it('Kata: another monitor than clh or qemu: not compared, no failure', () => {
+    const out = kata(config('dragonball'))
+    expect(out.join('\n')).toMatch(/^hint .*dragonball.*not compared/m)
+    expect(out.join('\n')).not.toMatch(/^(fail|warn)/m)
+    expect(out.at(-1)).toBe('partial=1')
+  })
+  it.each(['10-base', '.hidden', '20-override.bak'])('Kata: any entry in config.d counts, as Kata reads every file there: %s', name => {
+    expect(ofPaths('kata_overrides d/cfg.toml', '', { 'd/cfg.toml': '', [`d/config.d/${name}`]: '' })).toEqual(['d/config.d', 'partial=0'])
+  })
+  it('Kata: a config.d that cannot be read: told apart, and warned of where it matters', () => {
+    const files = { 'd/cfg.toml': '', 'd/config.d/10-base': '' }
+    expect(ofPaths('kata_overrides d/cfg.toml; echo "rc=$?"', 'ls() { return 2; }', files)).toEqual(['rc=2', 'partial=0'])
+    const block = /^ {6}if \$kata_ok && \[ -n "\$kata_shim" \]; then\n[^]*?^ {6}fi\n/m.exec(script)![0]
+    const run = ['set -uo pipefail', SAYS, `kata_ok=true kata_shim=/s kata_shadow='' kata_real=/c/cfg.toml kata_cfg=/c/cfg.toml kata_version=4.3.1 kata_safe=true LIST=()`,
+      'kata_overrides() { return 2; }', 'kata_list() { echo listed; }', 'locked() { :; }', 'kata_programs() { echo compared; }', block].join('\n')
+    const out = execFileSync('bash', ['-s'], { input: run, encoding: 'utf8' })
+    expect(out).toMatch(/^warn \/c\/config\.d cannot be read: Kata's programs are not compared/)
+    expect(out).not.toMatch(/listed|compared$/m)
+  })
+  // 2
+  it.each([
+    ['usr/share/defaults/kata-containers/runtime-rs/configuration.toml', 'remove the package'],
+    ['etc/kata-containers/runtime-rs/configuration.toml', 'remove it'],
+  ])('Kata: /%s is read instead of the installed config', (file, advice) => {
+    const loop = /^ {4}for f in \/etc\/kata-containers[^]*?^ {4}done\n/m.exec(script)![0].replace(/(?<=[ ])\/(etc|usr\/share)\//g, '"$D"/$1/')
+    const out = ofPaths(`D=$PWD kata_shadow=''\n${loop}\necho "\${kata_shadow#$PWD/}"`, '', { [file]: '' })
+    expect(out[0]).toMatch(new RegExp(`^fail .*${file} shadows the hardened Kata config -> .*${advice}`))
+    expect(out[1]).toBe(file)
+  })
+  it('Kata: a drop-in beside the config, which changes it', () => {
+    expect(ofPaths('kata_overrides d/cfg.toml', '', { 'd/cfg.toml': '' })).toEqual(['partial=0'])
+    expect(ofPaths('kata_overrides d/cfg.toml', '', { 'd/cfg.toml': '', 'd/config.d/x.toml': '' })).toEqual(['d/config.d', 'partial=0'])
+  })
+
+  const hasJq = (() => { try { execFileSync('bash', ['-c', 'command -v jq']); return true } catch { return false } })()
+  const registered = (json: string, stubs = 'has() { true; }') => ofPaths('P9M_DAEMON_JSON=daemon.json P9M_SYSTEM_PATH="$PWD/sbin:$PWD/bin" kata_registered; echo "${kata_shim#$PWD/}|$kata_why"', stubs, { 'daemon.json': json, 'bin/containerd-shim-kata-v2': '' })[0]
+  const entry = (kata: string) => `{"runtimes":{"kata":${kata}}}`
+  it.runIf(hasJq).each([
+    ['options before runtimeType', entry('{"options":{"a":{"b":1}},"runtimeType":"/opt/kata/shim"}'), '/opt/kata/shim|'],
+    ['two kata keys: the last, as Docker reads it', '{"runtimes":{"kata":{"runtimeType":"/first"},"kata":{"runtimeType":"/last"}}}', '/last|'],
+    ['the name containerd finds by itself', entry('{"runtimeType":"io.containerd.kata.v2"}'), 'bin/containerd-shim-kata-v2|'],
+  ])('the shim, %s', (_is, json, is) => { expect(registered(json)).toBe(is) })
+  it.runIf(hasJq).each([
+    ['another type name', entry('{"runtimeType":"io.containerd.kata-clh.v2"}')],
+    ['a config of its own', entry('{"runtimeType":"/opt/kata/shim","options":{"ConfigPath":"/etc/other.toml"}}')],
+    ['a key that is not known', entry('{"RuntimeType":"/other","runtimeType":"/opt/kata/shim"}')],
+    ['a path instead', entry('{"path":"/usr/bin/kata-runtime"}')],
+    ['no entry in the file', '{}'],
+    ['a second "Runtimes"', '{"runtimes":{"kata":{"runtimeType":"/a"}},"Runtimes":{}}'],
+    ['not JSON', '{'],
+  ])('the shim, %s: cannot be told, and why', (_is, json) => { expect(registered(json)).toMatch(/^\|.+/) })
+  it('the shim without jq, or with another config file of dockerd: cannot be told', () => {
+    expect(registered(entry('{"runtimeType":"/s"}'), 'has() { false; }')).toMatch(/^\|jq is not installed/)
+    expect(registered(entry('{"runtimeType":"/s"}'), "has() { true; }\nps() { echo '/usr/bin/dockerd --config-file /etc/other.json'; }")).toMatch(/^\|.*--config-file/)
+  })
+})
+
+/** The sysbox or the Kata section, with programs that others can write to (locked) or not: what runs, what is said */
+function ofSection(part: RegExp, locked: boolean, stubs: string[]): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'check-host-'))
+  const run = [
+    'set -uo pipefail', SAYS, 'section() { :; }', fn(['version_ge']), `seen=' ' partial=0 LIST=()`, `locked() { ${locked ? 'return 1' : 'return 0'}; }`,
+    'D=$(pwd)', 'timeout() { shift; "$@"; }', 'has() { false; }', `docker() { echo "ran docker $1" >> "$D/ran"; }`,
+    `printf '#!/bin/sh\\necho ran "$0" >> "%s/ran"\\necho "version: 0.7.2"\\necho 4.3.1\\n' "$D" > prog; chmod +x prog`,
+    ...stubs, part.exec(script)![0], 'cat "$D/ran" 2>/dev/null || true',
+  ].join('\n')
+  try { return execFileSync('bash', ['-s'], { input: run, cwd: dir, encoding: 'utf8' }) } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+}
+
+/** The runtimes of this .env as check-host.sh takes them, and what it says of kata as the default, or of a missing sysbox */
+function ofAllowed(env: string, part: RegExp, runtimes = 'runc'): string {
+  const reads = /^env_get\(\).*\n[^]*?(?=^has\(\))/m.exec(script)![0]
+  const wanted = /^allowed_raw=[^]*?(?=^section "System")/m.exec(script)![0]
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'check-host-'))
+  fs.writeFileSync(path.join(dir, '.env'), `${env}\n`)
+  const run = ['set -uo pipefail', SAYS, 'systemctl() { :; }', `runtimes='${runtimes} '`, reads, wanted, part.exec(script)![0]].join('\n')
+  try { return execFileSync('bash', ['-s'], { input: run, cwd: dir, encoding: 'utf8' }) } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+}
+
+describe('check-host.sh: an empty ALLOWED_RUNTIMES is the default list of services/allowedRuntimes.ts', () => {
+  const list = `${DEFAULT_ALLOWED_RUNTIMES.slice(0, -1).join(', ')} and ${DEFAULT_ALLOWED_RUNTIMES.at(-1)}`
+  const kata = /^ {4}if \[ "\$default_runtime" = kata \][^]*?^ {4}fi\n/m
+  it('kata as the default: warned with that list, which stays in the advice', () => {
+    const out = ofAllowed('DEFAULT_RUNTIME=kata', kata)
+    expect(out).toContain(`warn DEFAULT_RUNTIME=kata, but ALLOWED_RUNTIMES=(empty: ${list}) does not allow kata`)
+    expect(out).toContain(`ALLOWED_RUNTIMES=${DEFAULT_ALLOWED_RUNTIMES.join(',')},kata`)
+  })
+  it('a list of its own without kata: added to it', () => {
+    expect(ofAllowed('ALLOWED_RUNTIMES=sysbox\nDEFAULT_RUNTIME=kata', kata)).toContain('ALLOWED_RUNTIMES=sysbox,kata')
+    expect(ofAllowed('ALLOWED_RUNTIMES=kata\nDEFAULT_RUNTIME=kata', kata)).toBe('')
+  })
+  const sysbox = /^ {2}if \[\[ " \$runtimes " != \*" sysbox-runc "\* \]\]; then\n[^]*?(?=^ {2}else\n)/m
+  const missing = (env: string) => ofAllowed(env, { exec: (s: string) => [`${sysbox.exec(s)![0]}  fi\n`] } as unknown as RegExp)
+  it('no sysbox: "only sysbox" is said of a list that says so, not of an empty one', () => {
+    expect(missing('ALLOWED_RUNTIMES=sysbox')).toMatch(/^fail sysbox is not installed: new sandboxes cannot be created \(only sysbox is allowed\)/)
+    const out = missing('')
+    expect(out).toMatch(/^fail sysbox is not installed: /)
+    expect(out).not.toContain('only sysbox')
+    expect(out).toMatch(/unless.* another runtime/)
+  })
+  it('no sysbox, and gvisor the default of an empty list: the list without sysbox is the advice', () => {
+    const out = missing('DEFAULT_RUNTIME=gvisor')
+    expect(out).toContain(`ALLOWED_RUNTIMES=(empty: ${list}) allows it`)
+    expect(out).toContain('(e.g. ALLOWED_RUNTIMES=gvisor)')
+  })
+})
+
+describe('check-host.sh: nothing that others than root can write to is run', () => {
+  const sysbox = (locked: boolean) => ofSection(/^ {2}if \[\[ " \$runtimes " != \*" sysbox-runc "\* \]\]; then\n[^]*?^ {2}fi\n/m, locked,
+    ["runtimes='runc sysbox-runc'", 'sysbox_allowed=true kata_wanted=false gvisor_wanted=false', 'sysbox_list() { sysbox_runc="$D/prog"; LIST=(sysbox-runc "$D/prog"); }', 'sysbox_programs() { echo "compared $1"; }'])
+  it('sysbox: neither sysbox-runc nor a test container', () => {
+    expect(sysbox(false)).toMatch(/ran .*prog[^]*ran docker run/)
+    const out = sysbox(true)
+    expect(out).not.toMatch(/^ran /m)
+    expect(out).toMatch(/^warn sysbox was not run/m)
+    expect(out).toMatch(/^compared $/m)
+  })
+  it("sysbox: without the path Docker starts, nothing of this shell's PATH is run, and the version is said not to be known", () => {
+    const out = ofSection(/^ {2}if \[\[ " \$runtimes " != \*" sysbox-runc "\* \]\]; then\n[^]*?^ {2}fi\n/m, false,
+      ["runtimes='runc sysbox-runc'", 'sysbox_allowed=true kata_wanted=false gvisor_wanted=false', `sysbox_list() { sysbox_runc=''; LIST=(); }`, 'sysbox_programs() { echo "compared $1"; }',
+        'sysbox-runc() { echo "ran sysbox-runc" >> "$D/ran"; echo "version: 0.7.2"; }'])
+    expect(out).not.toContain('ran sysbox-runc')
+    expect(out).toMatch(/^warn the sysbox version is not known/m)
+    expect(out).toMatch(/^compared $/m)
+  })
+  const kata = (locked: boolean) => ofSection(/^ {2}if \$kata_wanted; then\n[^]*?^ {2}fi\n/m, locked,
+    ["runtimes='runc kata'", "kata_wanted=true kata_allowed=true sysbox_allowed=false default_runtime=''", 'kata_registered() { kata_shim="$D/prog" kata_why=; }',
+      'kata_list() { LIST=(shim "$1"); }', 'kata_overrides() { :; }', 'kata_programs() { echo compared; }', 'mount_hardened() { true; }', 'pgrep() { :; }'])
+  it('Kata: neither the shim nor a test container', () => {
+    expect(kata(false)).toMatch(/ran .*prog[^]*ran docker run/)
+    const out = kata(true)
+    expect(out).not.toMatch(/^ran .*(prog|docker run)/m)
+    expect(out).toMatch(/^warn Kata was not run/m)
+  })
+  it('gVisor: neither runsc nor a test container', () => {
+    const out = ofGvisor({ locked: true })
+    expect(out).toContain('warn gVisor was not run')
+    expect(out).not.toContain('gVisor release-')
+    expect(out).not.toContain('test container started')
+  })
 })

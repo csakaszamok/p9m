@@ -224,6 +224,21 @@ describe('a VM shows the keys it has just read as they were for a while', () => 
     expect((await create({ runtime: 'kata' })).name).toBe(name)
     expect([...states]).toEqual(['claimed'])
   })
+  it('gvisor has a kernel of its own too: its keys are looked for in it', async () => {
+    d.guest = () => 'keys'
+    const seen = give.keysSeen('p9m-a', 'gvisor', 'keys')
+    expect(seen).not.toBeNull()
+    await seen
+    expect(d.execs).toEqual(['p9m-a cat /etc/instance/authorized_keys'])
+  })
+  it('keys that do not come: the error is the sandbox\'s, whatever its kernel is', async () => {
+    vi.useRealTimers() // no create goes on here that would move the clock
+    d.guest = () => 'old keys'
+    await expect(give.keysSeen('p9m-a', 'gvisor', 'keys')).rejects.toThrow(/^the sandbox does not have the owner's keys after 3 s/)
+  })
+  it('the pool is made for gvisor', async () => {
+    expect((await import('../../../../services/executor/pool/runtimes')).POOL_RUNTIMES).toContain('gvisor')
+  })
   it.each(['sysbox', 'sysbox-vm'])('%s is no VM of its own: nothing is asked in it', runtime => {
     expect(give.keysSeen('p9m-x', runtime, 'keys')).toBeNull()
     expect(d.execs).toEqual([])

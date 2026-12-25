@@ -226,7 +226,7 @@ describe('the environment', () => {
 describe('where something may be mounted', () => {
   const OK: Record<string, string[]> = {
     'disk-free': ['/d'], 'disk-usage': ['/d/p9m-a_docker_data', `/d/${'a'.repeat(64)}`], 'mount-options': ['/m', '/r'], subid: ['/subuid', '/subgid'], 'system-base': [], 'system-move': ['/s', '/from'], 'system-folders': ['/s'], 'base-unpack': ['/b'], holder: ['/system', '/base'],
-    'kata-version': ['/kata-shim'], 'sysbox-version': ['/sysbox-runc'], export: ['/data'], 'export-sparse': ['/data'], clone: ['/data'], nudge: [], 'kvm-probe': [],
+    'kata-version': ['/kata-shim'], 'sysbox-version': ['/sysbox-runc'], 'gvisor-version': ['/runsc'], export: ['/data'], 'export-sparse': ['/data'], clone: ['/data'], nudge: [], 'kvm-probe': [],
     restic: ['/cache', '/repo', SSH_TARGET, '/data/docker_data', '/data/system_etc', '/data/My.data-1', '/data/_config'],
   }
   it('each kind its own, and no other\'s', () => {

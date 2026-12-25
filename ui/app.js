@@ -68,16 +68,21 @@ let redraw = () => {}
 /** A table drawn again gets a new head and new rows: the focus goes back to the sort button or the sandbox that had it. */
 function keepingSortFocus(draw) {
   const { sort, sortKey, open } = document.activeElement?.dataset ?? {}
-  draw()
-  if (open) rowLink(open)?.focus({ preventScroll: true })
-  if (sort) [...document.querySelectorAll('[data-sort]')].find(b => b.dataset.sort === sort && b.dataset.sortKey === sortKey)?.focus({ preventScroll: true })
+  P9mMore.draw(document, () => {
+    draw()
+    if (open) rowLink(open)?.focus({ preventScroll: true })
+    if (sort) [...document.querySelectorAll('[data-sort]')].find(b => b.dataset.sort === sort && b.dataset.sortKey === sortKey)?.focus({ preventScroll: true })
+  })
 }
+/** A long list's rows (ui/more.js): this element holds them */
+function moreOf(el, key, what) { Object.assign(el.dataset, { more: key, moreWhat: what }) }
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-sort]'); if (!b) return
   const { sort: table, sortKey } = b.dataset
   const next = P9mPanel.nextSort(sorts[table], sortKey, b.hasAttribute('data-sort-desc'))
   if (next) sorts[table] = next
   else delete sorts[table]
+  P9mMore.reset(table)
   try { localStorage.setItem(SORT_KEY, JSON.stringify(sorts)) } catch { /* no storage: remembered for this page only */ }
   redraw()
 })
@@ -85,8 +90,12 @@ document.addEventListener('click', e => {
 // ---------- sandboxes ----------
 let sandboxes = [], listLoaded = false
 let selected = null
+// The sandbox whose page was open last: its row is shown after Back
+let openedLast = null
 // Being created from this page: name → when it was asked for (ms), for its stopwatch
 const pending = new Map()
+// The names the list had when each still unnamed one was asked for: its row is one of those that came since
+const before = new Map()
 let renderedName = null, renderedJSON = null, renderedTimes = {}
 
 function filtered() {
@@ -112,9 +121,10 @@ function drawRows() {
   // Being created from this page: on top of a sorted list
   const rows = sort ? [...sorted.filter(s => pending.has(s.name)), ...sorted.filter(s => !pending.has(s.name))] : [...sorted]
   const filtering = !!($('[data-filter-text]')?.value.trim() || $('[data-filter-status]')?.value)
-  for (const name of P9mPanel.pendingRows(rows, pending)) rows.unshift({ name, status: 'creating', runtime: '', template: '', created_at: '' })
+  for (const name of P9mPanel.pendingRows(sandboxes, pending, before, me)) rows.unshift({ name, status: 'creating', runtime: '', template: '', created_at: '' })
+  moreOf($('[data-rows]'), view, 'sandboxes')
   $('[data-rows]').innerHTML = rows.length ? rows.map(s => `
-    <tr data-name="${esc(s.name)}">
+    <tr data-name="${esc(s.name)}"${pending.has(s.name) || busy.has(s.name) || s.name === openedLast || P9mPanel.mustShow(s) ? ' data-keep' : ''}>
       <td><a href="${esc(P9mDetails.address(location.pathname, s.name))}" data-open="${esc(s.name)}"><strong>${esc(shortName(s.name))}</strong></a></td>
       ${view === 'all' ? `<td>${esc(s.owner === 'admin' ? 'admin API' : s.owner)}</td>` : ''}
       <td>${busy.has(s.name)
@@ -288,7 +298,7 @@ async function loadContainers(name) {
   if (!box) return
   try {
     const data = await api(`/sandboxes/${encodeURIComponent(name)}/containers`)
-    if (selected === name && box.isConnected) box.innerHTML = P9mPanel.containersTable(data)
+    if (selected === name && box.isConnected) P9mMore.draw(document, () => { box.innerHTML = P9mPanel.containersTable(data) })
   } catch (e) {
     if (!box.isConnected || whenDockerStarts(e, box, () => loadContainers(name))) return
     box.innerHTML = `<p class="error">${esc(e.message)}</p>`
@@ -346,7 +356,7 @@ async function loadRegistry(name) {
   if (!box) return
   try {
     const data = await api(`/sandboxes/${encodeURIComponent(name)}/registry`)
-    if (selected === name && box.isConnected) box.innerHTML = P9mPanel.registryTable(data, shortName(name))
+    if (selected === name && box.isConnected) P9mMore.draw(document, () => { box.innerHTML = P9mPanel.registryTable(data, shortName(name)) })
   } catch (e) { if (box.isConnected) box.innerHTML = `<p class="error">${esc(e.message)}</p>` }
 }
 async function deleteVersion(b) {
@@ -365,7 +375,7 @@ let backupsAsked = 0, backupsRendered = 0
 async function loadBackups(name, note) {
   const box = $('[data-panel] [data-backups]')
   if (!box) return
-  if (!box.querySelector('.bk-box') && backupsShown.has(name)) box.innerHTML = backupsShown.get(name)
+  if (!box.querySelector('.bk-box') && backupsShown.has(name)) P9mMore.draw(document, () => { box.innerHTML = backupsShown.get(name) })
   const inUse = () => !note && box.querySelector('details[open]')
   if (inUse()) return
   // An answer older than the one last shown (a refresh asked for before a change) would undo it, and its note
@@ -375,7 +385,7 @@ async function loadBackups(name, note) {
     if (selected !== name || !box.isConnected || inUse() || asked < backupsRendered) return
     backupsRendered = asked
     const html = P9mPanel.backupsSection(d, { isAdmin, shortName, name, zone })
-    if (note || html !== backupsShown.get(name) || !box.querySelector('.bk-box')) box.innerHTML = html
+    if (note || html !== backupsShown.get(name) || !box.querySelector('.bk-box')) P9mMore.draw(document, () => { box.innerHTML = html })
     backupsShown.set(name, html)
     if (note) backupNote(note, false)
   } catch (e) { if (e.message !== 'signed out' && box.isConnected) box.innerHTML = `<h3>Backups</h3><p class="error">${esc(e.message)}</p>` }
@@ -412,7 +422,7 @@ function submitBackups(form) {
     return changeBackups('', 'PUT', { enabled: true, cron, time_zone: zone }, () => 'Backups are on.')
   }
   const path = `/${encodeURIComponent(form.dataset.backupRestore)}/restore`
-  if (form.dataset.how === 'new') return changeBackups(path, 'POST', { as: field('name') }, res => `The new sandbox ${shortName(res.name)} will be made from the backup.`)
+  if (form.dataset.how === 'new') return changeBackups(path, 'POST', { as_new: true }, res => `The new sandbox ${shortName(res.name)} will be made from the backup.`)
   return changeBackups(path, 'POST', { in_place: true, confirm: field('confirm') }, () => `${short} will be restored.`)
 }
 
@@ -725,8 +735,10 @@ const listTitle = document.title
 function drawPanel(html) {
   const panel = $('[data-panel]')
   const id = panel.contains(document.activeElement) ? document.activeElement.id : ''
-  panel.innerHTML = html
-  if (id) document.getElementById(id)?.focus({ preventScroll: true })
+  P9mMore.draw(document, () => {
+    panel.innerHTML = html
+    if (id) document.getElementById(id)?.focus({ preventScroll: true })
+  })
 }
 function forgetPanel() {
   selected = null
@@ -742,6 +754,9 @@ function showGone(name, text) {
 /** The page of a sandbox. One not in the list: said so, the same for a name that does not exist and another user's. */
 function showDetails(name) {
   forgetPanel()
+  openedLast = name
+  // Another page: its lists start from the top
+  P9mMore.forget(key => key.startsWith('panel '))
   $('[data-list]').hidden = true
   $('[data-details]').hidden = false
   setCrumb(name)
@@ -972,7 +987,10 @@ async function loadSshKeys() {
 const renderSshKeys = () => keepingSortFocus(() => {
   const cols = P9mPanel.SSH_KEY_COLUMNS
   $('[data-ssh-key-head]').innerHTML = P9mPanel.headRow('ssh-keys', cols, sorts['ssh-keys'])
-  $('[data-ssh-key-rows]').innerHTML = sshKeys.length ? P9mPanel.sortRows(sshKeys, cols, sorts['ssh-keys']).map(k => `<tr>
+  moreOf($('[data-ssh-key-rows]'), 'ssh-keys', 'keys')
+  // One added since the page was opened is not behind More (oldest first: it is the last)
+  const fresh = P9mMore.newcomers('ssh-keys', sshKeys.map(k => k.id))
+  $('[data-ssh-key-rows]').innerHTML = sshKeys.length ? P9mPanel.sortRows(sshKeys, cols, sorts['ssh-keys']).map(k => `<tr${k.problem || fresh.has(k.id) ? ' data-keep' : ''}>
       <td>${esc(k.name)}${k.problem ? ` <span class="warn">${esc(k.problem)}</span>` : ''}</td><td>${esc(k.type)}</td><td><code>${esc(k.fingerprint)}</code></td><td>${esc(new Date(k.created_at).toLocaleDateString())}</td>
       <td><button class="danger" data-delete-key="${esc(k.id)}" data-key-name="${esc(k.name)}">Delete</button></td></tr>`).join('')
       : '<tr><td class="muted" colspan="5">No keys yet: add one below to SSH into your sandboxes.</td></tr>'
@@ -1166,7 +1184,6 @@ function applyRuntime() {
   form.create_inner_stack.disabled = vm
   if (vm) form.create_inner_stack.checked = false
   $('[data-vm-hint]').hidden = !vm
-  showNameHint()
 }
 
 // Fills a select from GET /runtimes or /templates once, with the server's default selected. A runtime that cannot run
@@ -1178,7 +1195,7 @@ async function fillCatalog(sel, path) {
     const ok = t => !t.missing
     const chosen = items.find(t => t.default && ok(t)) ?? items.find(ok)
     catalogs.set(path, items)
-    sel.innerHTML = items.map(t => `<option value="${esc(t.name)}"${t === chosen ? ' selected' : ''}>${esc(t.name)} — ${esc(t.description)}${t.missing ? ` (cannot run here: ${esc(t.missing)})` : ''}</option>`).join('')
+    sel.innerHTML = items.map(t => `<option value="${esc(t.name)}"${t === chosen ? ' selected' : ''}>${esc(P9mPanel.runtimeOption(t))}</option>`).join('')
   } catch { sel.innerHTML = '<option value="">default</option>' }
 }
 
@@ -1202,7 +1219,6 @@ async function openNewDialog() {
   const dlg = $('[data-new-dialog]')
   $('[data-new-error]').hidden = true
   dlg.showModal()
-  showNameHint()
   await Promise.all([fillCatalog($('[data-runtimes]'), '/runtimes'), fillCatalog($('[data-templates]'), '/templates')])
   applyRuntime()
   const tpl = $('[data-templates]').value
@@ -1214,25 +1230,21 @@ const sleepBegins = form => ({ idle_timeout: form.idle_timeout.defaultValue, dee
 /** Its fields; a disabled one (a VM's empty template) is not in FormData */
 const newFormData = form => ({ template: form.template.value, ...Object.fromEntries(new FormData(form)) })
 
-function showNameHint() {
-  const form = $('[data-new-form]'), v = form.elements.name.value
-  $('[data-name-empty]').textContent = P9mPanel.newNameHint(newFormData(form), sleepBegins(form), catalogs.get('/runtimes') || [])
-  $('[data-name-hint]').textContent = `lowercase letters, digits, - and _ · URLs look like ${v || 'name'}-….${location.hostname.replace(/^p9m\./, '')}`
-}
-
 async function submitNew(ev) {
   if (ev.submitter?.value !== 'create') return
   ev.preventDefault()
   const form = ev.target
   const data = newFormData(form)
   const body = P9mPanel.newSandboxBody(data, form.create_inner_stack.checked, sleepBegins(form))
-  // Without a name: under a word of its own until the answer says which
-  let full = body.name ? `${prefix}-${body.name}` : P9mPanel.unnamedKey(prefix, pending)
+  // The server names it: under a word of its own until the answer says which
+  let full = P9mPanel.unnamedKey(prefix, pending)
   // Reset now, not when the create finishes (that can take a minute): a dialog opened meanwhile
   // must not lose what is being typed. A failed create puts the submitted values back.
   const draft = { values: data, inner: form.create_inner_stack.checked }
   form.reset()
   pending.set(full, Date.now())
+  if (listLoaded) before.set(full, new Set([...sandboxes.map(s => s.name), ...pending.keys()]))
+  else before.delete(full)
   $('[data-new-dialog]').close()
   renderRows()
   void openDetails(full)
@@ -1241,13 +1253,16 @@ async function submitNew(ev) {
     made = await api('/sandboxes', { method: 'POST', body: JSON.stringify(body) })
   } catch (e) {
     pending.delete(full)
+    before.delete(full)
     renderRows()
+    // The list may have shown it under its name while it was being made: read again
+    void loadList()
     // Moved on to another sandbox meanwhile: its page stays
     if (selected === full) await details.leave(true)
     const dlg = $('[data-new-dialog]')
     const err = $('[data-new-error]')
     // Opened again meanwhile for another sandbox: say what failed, leave what is being typed alone
-    if (dlg.open) { err.textContent = `${body.name || 'the one without a name'}: ${e.message}`; err.hidden = false; return }
+    if (dlg.open) { err.textContent = `An earlier create failed: ${e.message}`; err.hidden = false; return }
     for (const [k, v] of Object.entries(draft.values)) { const el = form.elements[k]; if (el && el.type !== 'checkbox') el.value = v }
     form.create_inner_stack.checked = draft.inner
     applyRuntime()
@@ -1255,13 +1270,11 @@ async function submitNew(ev) {
     dlg.showModal()
     return
   }
-  if (!body.name) {
-    const shown = selected === full
-    P9mPanel.nowNamed(pending, full, made.name)
-    full = made.name
-    // Moved on to another sandbox meanwhile: its page stays
-    if (shown) { await details.leave(true); void openDetails(full) }
-  }
+  const shown = selected === full
+  P9mPanel.nowNamed(pending, full, made.name, before)
+  full = made.name
+  // Moved on to another sandbox meanwhile: its page stays
+  if (shown) { await details.leave(true); void openDetails(full) }
   // Its apps answer by now (the create waits for its router): its own details first, then the whole list, which can
   // take a few seconds on a server with many sandboxes
   try {
@@ -1288,8 +1301,9 @@ function initSandboxes() {
   // The filter, in both lists: free text (name, status, template, apps; the owner too in All sandboxes) and status
   $('[data-filters]').hidden = false
   $('[data-filter-text]').placeholder = view === 'all' ? 'Filter by name, owner, app…' : 'Filter by name, status, app…'
-  $('[data-filter-text]').addEventListener('input', renderRows)
-  $('[data-filter-status]').addEventListener('change', renderRows)
+  const filterChanged = () => { P9mMore.reset(view); renderRows() }
+  $('[data-filter-text]').addEventListener('input', filterChanged)
+  $('[data-filter-status]').addEventListener('change', filterChanged)
   // From the app bar search on another page: ?q=…; from the Overview: /admin?status=running, /admin?owner=…
   const q = new URLSearchParams(location.search)
   if (q.get('q')) $('[data-filter-text]').value = q.get('q')
@@ -1393,8 +1407,6 @@ function initSandboxes() {
   initTokenDialog()
   initExportDialog()
   initComposeDialog()
-  // Any field: some of them decide whether a ready one can be given
-  $('[data-new-form]').addEventListener('input', showNameHint)
   initSwapDialog()
   details.start()
   loadList().then(() => {
@@ -1522,8 +1534,10 @@ const renderTokens = () => keepingSortFocus(() => {
   const cols = P9mPanel.tokenColumns(isAdmin, shortName)
   $('[data-token-head]').innerHTML = P9mPanel.headRow('tokens', cols, sorts.tokens)
   const d = iso => iso ? new Date(iso).toLocaleDateString() : '—'
+  moreOf($('[data-token-rows]'), 'tokens', 'tokens')
+  const fresh = P9mMore.newcomers('tokens', list.map(t => t.id))
   $('[data-token-rows]').innerHTML = list.length ? P9mPanel.sortRows(list, cols, sorts.tokens).map(t => `
-    <tr>
+    <tr${fresh.has(t.id) ? ' data-keep' : ''}>
       <td>${esc(t.name)}</td>
       <td>${t.hint ? `<code>${esc(t.hint)}</code>` : '<span class="muted">—</span>'}</td>
       ${isAdmin ? `<td>${esc(t.owner)}</td>` : ''}
@@ -1587,7 +1601,9 @@ async function loadEgress(name, said) {
     if (said !== undefined) egressSaid = said
     egressSeen.see(name, v.waiting)
     const shape = P9mEgress.shapeOf(v)
-    const html = P9mEgress.egressTab(v, { now: Date.now(), busy: busy.get(name), ...egressSaid })
+    // One added meanwhile is not behind More
+    const fresh = P9mMore.newcomers('panel allowed', P9mEgress.entryKeys(v))
+    const html = P9mEgress.egressTab(v, { now: Date.now(), busy: busy.get(name), fresh, ...egressSaid })
     const drawn = egressShown.name === name && box.dataset.drawn
     egressShown = { ...egressShown, name, view: v }
     if (drawn && said === undefined) {
@@ -1595,7 +1611,7 @@ async function loadEgress(name, said) {
       // A new line or entry waits while a dialog is open: the next poll draws it
       if (egressDialogOpen()) return
     }
-    drawEgress(box, html)
+    P9mMore.draw(document, () => drawEgress(box, html))
     egressShown.shape = shape
     box.dataset.drawn = '1'
   } catch (e) { if (selected === name && box.isConnected) box.innerHTML = `<p class="error">${esc(e.message)}</p>` }
@@ -1761,7 +1777,10 @@ async function loadAdminWaiting(w) {
     w ??= await api('/egress/waiting')
     const n = w.waiting.length
     mark.hidden = n === 0
-    mark.textContent = `${n}${w.more ? '+' : ''} waiting`
+    // The number alone is seen: the words with it do not fit beside the item's name
+    const count = `${n}${w.more ? '+' : ''}`
+    mark.innerHTML = `${esc(count)}<span class="sr-only"> waiting</span>`
+    mark.title = `${count} waiting for an admin`
     // Shown in Simple too while something waits (style.css)
     mark.closest('.rail-item')?.classList.toggle('has-mark', n > 0)
   } catch { /* the next poll */ }
@@ -1785,9 +1804,11 @@ async function loadEgressSettings(said) {
     const fw = box.querySelector('[data-egress-firewall]'), fwKey = JSON.stringify(s.firewall ?? null)
     if (part && fw && fw.dataset.key !== fwKey) { fw.innerHTML = P9mEgress.firewallNote(s.firewall); fw.dataset.key = fwKey }
     const json = JSON.stringify([w, adminSaid])
-    if (!part) { box.innerHTML = P9mEgress.settingsForm(s, w, ctx); box.querySelector('[data-egress-firewall]').dataset.key = fwKey }
-    else if (json === egressWaitingJSON) return
-    else part.innerHTML = P9mEgress.adminWaiting(w, ctx)
+    if (part && json === egressWaitingJSON) return
+    P9mMore.draw(document, () => {
+      if (!part) { box.innerHTML = P9mEgress.settingsForm(s, w, ctx); box.querySelector('[data-egress-firewall]').dataset.key = fwKey }
+      else part.innerHTML = P9mEgress.adminWaiting(w, ctx)
+    })
     egressWaitingJSON = json
     if (note) box.querySelector('[data-egress-waiting]').insertAdjacentHTML('afterbegin', note)
   } catch (e) { box.innerHTML = `<p class="error">${esc(e.message)}</p>` }
@@ -1804,7 +1825,8 @@ function initEgressSettings() {
     const f = Object.fromEntries(new FormData(form))
     try {
       const r = await api('/egress/settings', { method: 'PUT', body: JSON.stringify(P9mEgress.settingsBody(f)) })
-      box.innerHTML = P9mEgress.settingsForm(r, await api('/egress/waiting'), { shortName, now: Date.now() })
+      const html = P9mEgress.settingsForm(r, await api('/egress/waiting'), { shortName, now: Date.now() })
+      P9mMore.draw(document, () => { box.innerHTML = html })
       box.querySelector('[data-egress-firewall]').dataset.key = JSON.stringify(r.firewall ?? null)
       const said = box.querySelector('[data-egress-settings-status]')
       said.textContent = P9mEgress.savedNote(r.failed || []); said.hidden = false

@@ -10,7 +10,7 @@ import { hostRootVolume } from '../../../services/dockerFilter/volumeNames'
 import { OWN_FOLDER_RULE, RESTIC_IMAGE, ROOT_RULE } from '../../../services/dockerFilter/p9mRules'
 import { helperCommand } from '../../../services/helperCommands'
 import { createBodies, SANDBOXES_VOLUME, type CreateBody } from '../../helpers/composeBodies'
-import { newCompose, RUNTIME_NAMES } from '../../helpers/sandboxCompose'
+import { newCompose, OLD_RUNTIME_NAMES, RUNTIME_NAMES } from '../../helpers/sandboxCompose'
 
 const NAME = 'p9m-x', OWN = `admin/${NAME}`
 const labels = { 'com.docker.compose.project': NAME }
@@ -43,11 +43,12 @@ const beside = { frps: { ro: ['frps.toml'], rw: [] }, egress: { ro: ['envoy.yaml
 const TABLE: Record<string, Record<string, { ro: string[]; rw: string[] }>> = {
   sysbox: { sandbox: DOCKER, ...beside }, qemu: { sandbox: DOCKER, ...beside },
   kata: { sandbox: DOCKER, ...beside, dns: { ro: ['Corefile'], rw: [] } },
+  gvisor: { sandbox: DOCKER, ...beside, dns: { ro: ['Corefile'], rw: [] } },
   'sysbox-vm': { sandbox: { ro: ['instance-name', 'authorized_keys', 'ports'], rw: ['ssh-host-keys'] }, ...beside },
 }
 
 describe.each(['2.26.0', '5.8.1'])('what Compose %s sends for the subpaths', compose => {
-  it.each(RUNTIME_NAMES)('%s: every row of the table passes, and goes to Docker as it came', async rt => {
+  it.each(OLD_RUNTIME_NAMES)('%s: every row of the table passes, and goes to Docker as it came', async rt => {
     const bodies = RECORDED.filter(r => r.compose === compose && r.runtime === rt)
     expect(bodies.map(b => b.service).sort()).toEqual(Object.keys(TABLE[rt]).sort())
     for (const { service, body } of bodies) {
@@ -60,11 +61,24 @@ describe.each(['2.26.0', '5.8.1'])('what Compose %s sends for the subpaths', com
   })
   it("a new sandbox's compose file asks for the same mounts", () => {
     const sorted = (l: Mount[]) => [...l].sort((a, b) => (a.Target < b.Target ? -1 : 1))
-    for (const rt of RUNTIME_NAMES) {
+    for (const rt of OLD_RUNTIME_NAMES) {
       const made = createBodies(newCompose(rt, NAME, { gateway: true }), NAME)
       for (const r of RECORDED.filter(x => x.compose === compose && x.runtime === rt)) expect(sorted(ofSandboxes(made[r.service])), `${rt} ${r.service}`).toEqual(sorted(ofSandboxes(r.body)))
     }
   })
+})
+
+// No release before gVisor's recorded any: what a new sandbox's compose file asks for
+it('gvisor: every row of the table passes, and goes to Docker as it came', async () => {
+  const made = createBodies(newCompose('gvisor', NAME, { gateway: true }), NAME)
+  expect(Object.keys(made).sort()).toEqual(Object.keys(TABLE.gvisor).sort())
+  for (const [service, body] of Object.entries(made)) {
+    const rows = (ro: boolean) => ofSandboxes(body).filter(m => (m.ReadOnly === true) === ro).map(m => String(m.VolumeOptions?.Subpath)).sort()
+    const { ro, rw } = TABLE.gvisor[service]
+    expect([rows(true), rows(false)], service).toEqual([ro, rw].map(l => l.map(n => `${OWN}/${n}`).sort()))
+    const kept = await checkCreate(body, host()) as CreateBody
+    expect(ofSandboxes(kept), service).toEqual(ofSandboxes(body))
+  }
 })
 
 it('the table has these places and no other', () => {
@@ -359,8 +373,9 @@ describe("whose folder it is: the project's working directory, letter for letter
 describe('a sandbox of the pool', () => {
   const inPool = (b: CreateBody, name = NAME) => JSON.parse(JSON.stringify(b).replaceAll(OWN, `Pool/${name}`)) as CreateBody
   it.each(RUNTIME_NAMES)('%s: its bodies pass as an owner\'s do; one that mounts another\'s files there does not', async rt => {
-    const bodies = RECORDED.filter(r => r.runtime === rt)
-    expect(bodies.length).toBeGreaterThan(5)
+    // gvisor has nothing recorded: what a new one's compose file asks for
+    const bodies = rt === 'gvisor' ? Object.entries(createBodies(newCompose(rt, NAME, { gateway: true }), NAME)).map(([service, body]) => ({ service, body })) : RECORDED.filter(r => r.runtime === rt)
+    expect(bodies.length).toBeGreaterThanOrEqual(5)
     for (const { service, body } of bodies) {
       expect(await refusal(inPool(body)), service).toBe('passed')
       for (const at of mountsOf(body).flatMap((m, i) => m.Source === SANDBOXES_VOLUME ? [i] : [])) {

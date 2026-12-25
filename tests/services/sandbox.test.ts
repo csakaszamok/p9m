@@ -21,7 +21,8 @@ vi.mock('../../services/docker', () => ({
   engineApiVersion: vi.fn().mockResolvedValue('1.48'),
   execRun: vi.fn(),
   listedSandboxState: vi.fn(async () => null),
-  dockerSubnets: vi.fn(async () => [])
+  dockerSubnets: vi.fn(async () => []),
+  dockerHostInfo: vi.fn(async () => ({ OperatingSystem: 'Ubuntu 24.04' }))
 }))
 
 vi.mock('../../services/compose', () => ({
@@ -139,6 +140,7 @@ import { cancelBackup } from '../../services/backup/run'
 import { backupState } from '../../services/backup/state'
 import { recordDeleted } from '../../services/backup/stateWrite'
 import { sandboxService } from '../../services/sandbox'
+import { freeRawName } from '../../services/sandboxNames'
 import { sandboxOps, daemonJson, COREFILE, GATEWAY_COREFILE } from '../../services/executor/sandboxOps'
 import { diskDefault } from '../../services/diskUsage'
 import { fileMount, fileOf } from '../../services/composeFiles'
@@ -146,7 +148,8 @@ import { volumeTarget } from '../../services/dataVolumes'
 import { measureOnce } from '../../services/diskSampler'
 import { isRemoving } from '../../services/removing'
 const realFs = await vi.importActual<typeof import('fs')>('fs')
-import { listManagedContainers, dockerSubnets } from '../../services/docker'
+import { listManagedContainers, dockerSubnets, dockerHostInfo } from '../../services/docker'
+import { _resetQemuHost } from '../../services/qemuHost'
 import { primeSablierSession, cancelSablierPrime, sablierStopDone } from '../../services/wake'
 import { ownerOfSandbox } from '../../services/sandboxPaths'
 import { writeAuthorizedKeys } from '../../services/executor/sshKeys'
@@ -341,10 +344,10 @@ describe('sandbox service', () => {
     await expect(createSandbox('aaa-x')).rejects.toThrow('aaa-*')
   }, 60000)
 
-  it('never suggests a name a grant holds', async () => {
+  it('never draws a name a grant holds', async () => {
     vi.mocked(allGrants).mockReturnValue([{ sandbox: 'p9m-other', grant: 'aaa-*' }])
     const { nameTakenByGrant } = await import('../../services/appNames')
-    for (let i = 0; i < 20; i++) { const n = await sandboxService.suggestName(); if (n) expect(nameTakenByGrant(n, ['aaa-*'])).toBeNull() }
+    for (let i = 0; i < 20; i++) { const n = freeRawName(); if (n) expect(nameTakenByGrant(n, ['aaa-*'])).toBeNull() }
     vi.mocked(allGrants).mockReturnValue([])
   }, 60000)
 
@@ -780,7 +783,7 @@ describe('sandbox service', () => {
       expect(writeState).not.toHaveBeenCalled()
       expect(applyMode).not.toHaveBeenCalled()
       expect(freeEgressIp).not.toHaveBeenCalled()
-      expect(written(`p9m-eg-${rt}`, 'docker-compose.yml')).not.toMatch(/egress|EGRESS_GATEWAY|sysctls|mac_address/)
+      expect(written(`p9m-eg-${rt}`, 'docker-compose.yml')).not.toMatch(/egress|EGRESS_GATEWAY|ip_forward|mac_address/)
       expect(without.services.sandbox).not.toHaveProperty('dns')
 
       vi.mocked(egressActive).mockReturnValue(true)
@@ -833,6 +836,19 @@ describe('sandbox service', () => {
       const doc = yaml.load(written('p9m-egq1', 'docker-compose.yml')!) as Doc
       expect(doc.networks.default).toMatchObject({ driver_opts: { 'com.docker.network.bridge.inhibit_ipv4': 'true' } })
       expect(doc.services.sandbox.environment!.EGRESS_GATEWAY).toBeUndefined()
+    }, 60000)
+
+    it('gvisor: an internal macvlan network, its route from EGRESS_GATEWAY, on Docker Desktop too', async () => {
+      _resetQemuHost()
+      vi.mocked(dockerHostInfo).mockResolvedValueOnce({ OperatingSystem: 'Docker Desktop' })
+      vi.mocked(egressActive).mockReturnValue(true)
+      vi.mocked(fs.writeFileSync).mockClear()
+      await createSandbox('egvd', false, undefined, undefined, 'admin', 'starter', 'gvisor')
+      const doc = yaml.load(written('p9m-egvd', 'docker-compose.yml')!) as Doc
+      expect(doc.networks.default).toMatchObject({ driver: 'macvlan', internal: true })
+      expect(doc.services.sandbox.environment!.EGRESS_GATEWAY).toBe('10.213.0.1')
+      vi.mocked(dockerHostInfo).mockReset().mockResolvedValue({ OperatingSystem: 'Ubuntu 24.04' })
+      _resetQemuHost()
     }, 60000)
 
     it('kata with the firewall: its DNS forwarder caches no refusal (a name allowed a moment later resolves at once)', async () => {
@@ -1957,12 +1973,12 @@ describe('final review fixes: restart, wake timing, swap order', () => {
   })
 })
 
-// GET /sandbox-name and a create without a name: answered from the sandbox directories (a directory listing), not by
-// asking Docker about every container (10-20 s on a busy server, with the New sandbox dialog waiting on it)
-describe('suggestName', () => {
-  it('does not ask Docker, and suggests a generated name', async () => {
+// A create without a name draws one from the sandbox directories (a directory listing), not by asking Docker about
+// every container (10-20 s on a busy server)
+describe('freeRawName', () => {
+  it('does not ask Docker, and draws a generated name', () => {
     vi.mocked(listManagedContainers).mockClear()
-    const name = await sandboxService.suggestName()
+    const name = freeRawName()
     expect(name).toMatch(/^[a-z][a-z0-9]{5}$/)
     expect(listManagedContainers).not.toHaveBeenCalled()
   })

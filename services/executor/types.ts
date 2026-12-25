@@ -84,7 +84,7 @@ export interface HostInfo {
   kvm: string | null
   /** The admin's only. What the whole server uses now, from the executor's last two samples; null: not two yet, or /proc cannot be read */
   load: { cpu: number; memory: number } | null
-  /** Whether this caller's create without a name may be given a ready sandbox (SANDBOX_POOL): of the default runtime, without settings of its own */
+  /** Whether a create of this caller's may be given a ready sandbox (SANDBOX_POOL): of the default runtime, without settings of its own */
   instant: boolean
   /** The admin's only: the ready sandboxes (pool/keep.ts). memory: what they use, as last sampled; null: not sampled yet */
   pool: { wanted: number; ready: number; filling: boolean; why?: string; memory: number | null; stuck: Array<{ name: string; failures: number; error: string }> }

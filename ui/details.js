@@ -54,12 +54,20 @@
       }
       return true
     }
+    /** The address's sandbox. p9m-(new) is a create's placeholder, which only the page that asked for it knew, and only
+     * until its answer: such an address is turned into the list's */
+    function wanted() {
+      const name = nameIn(location.search)
+      if (!name?.endsWith(')')) return name
+      history.replaceState(null, '', location.pathname)
+      return null
+    }
     async function moved() {
       goingBack = null
       arrived()
       if (asking || nameIn(location.search) === shown) return
       if (shown && !await may()) return
-      const name = nameIn(location.search)
+      const name = wanted()
       if (name) await enter(name)
       else if (shown) exit()
     }
@@ -67,7 +75,7 @@
       // The list is scrolled here, once it is drawn again
       history.scrollRestoration = 'manual'
       win.addEventListener('popstate', moved)
-      const name = nameIn(location.search)
+      const name = wanted()
       if (name) void enter(name)
     }
     return { open, leave, start, shown: () => shown }

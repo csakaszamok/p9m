@@ -101,7 +101,8 @@ export function runBehaviourSuite(label: string, make: Maker): void {
       return { host, exec }
     }
     const create = (exec: Executor, rawName: string, owner = ANN.sub) =>
-      exec.call(ANN.sub === owner ? ANN : { sub: owner, role: 'user', via: 'session' }, 'sandbox.create', { rawName, innerStack: false, owner, ownerKeys: '(signed)' })
+      // Only the admin token names one (restore-backups.mjs): these tests need to know the name
+      exec.call({ sub: 'admin', role: 'admin', via: 'admin-token' }, 'sandbox.create', { rawName, innerStack: false, owner, ownerKeys: '(signed)' })
 
     it('create, start, state, stop, remove', async () => {
       const { host, exec } = await setup()

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { abandonMessage, askRestore, driveRestore } from '../../services/restoreAsNew'
+import { abandonMessage, askRestore, driveRestore, isRefusal } from '../../services/restoreAsNew'
 import { systemCaller } from '../../services/executor'
 import { OP_SCHEMAS } from '../../services/executor/wire'
 import type { Executor, RestoreJobView } from '../../services/executor/ops'
@@ -97,7 +97,7 @@ describe('a restore as new, driven by the web', () => {
     expect(await askRestore(ANN, { of: { sandbox: 'p9m-shop' }, entryId: 'e', way: { how: 'restore_in_place', typed: null } }, inPlace.exec)).toEqual({ name: 'p9m-shop' })
     expect(inPlace.ops()).toEqual(['backup.restore'])
     const asNew = fakeExecutor({ 'backup.restore': [{ name: 'p9m-new', jobId: 'j1' }], 'backup.restoreJob': [view('failed')] })
-    expect(await askRestore(ANN, { of: { sandbox: 'p9m-shop' }, entryId: 'e', way: { how: 'restore_as_new', name: 'new' } }, asNew.exec)).toEqual({ name: 'p9m-new' })
+    expect(await askRestore(ANN, { of: { sandbox: 'p9m-shop' }, entryId: 'e', way: { how: 'restore_as_new' } }, asNew.exec)).toEqual({ name: 'p9m-new' })
     await vi.waitFor(() => expect(asNew.ops()).toEqual(['backup.restore', 'backup.restoreJob']))
   })
 })
@@ -111,7 +111,7 @@ describe('a restore as new whose person signed out', () => {
     const callers = [exec, refused].flatMap(e => vi.mocked(e.call).mock.calls.map(c => c[0]))
     expect(callers).toHaveLength(5)
     expect(callers.every(c => JSON.stringify(c) === JSON.stringify(systemCaller('follow-up')))).toBe(true)
-    await askRestore(ANN, { of: { sandbox: 'p9m-shop' }, entryId: 'e', way: { how: 'restore_as_new', name: 'new' } }, fakeExecutor({ 'backup.restore': [{ name: 'p9m-new' }] }).exec)
+    await askRestore(ANN, { of: { sandbox: 'p9m-shop' }, entryId: 'e', way: { how: 'restore_as_new' } }, fakeExecutor({ 'backup.restore': [{ name: 'p9m-new' }] }).exec)
   })
   it('a step refused because the job is over (its answer was lost, or it failed there): nothing more, and no error', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -137,4 +137,9 @@ describe("a restore's reason to give up", () => {
     expect(takes('a'.repeat(2001))).toBe(false)
     for (const raw of ['a'.repeat(2001), 'x\u0000y', '', 'b'.repeat(50_000)]) expect(takes(abandonMessage(raw)), raw.slice(0, 10)).toBe(true)
   })
+})
+
+it("the executor's codes that refuse, as they come over the wire", () => {
+  for (const code of ['OFF', 'NOT_FOUND', 'NO_BACKUP', 'NOT_ALLOWED', 'CONSENT_REQUIRED', 'INVALID', 'BUSY', 'UNAVAILABLE']) expect(isRefusal({ code }), code).toBe(true)
+  expect(isRefusal({ code: 'ECONNRESET' })).toBe(false)
 })

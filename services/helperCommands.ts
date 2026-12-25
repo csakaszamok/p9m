@@ -6,7 +6,7 @@
  */
 
 export type HelperKind = 'disk-free' | 'disk-usage' | 'mount-options' | 'subid' | 'system-base' | 'kata-version'
-  | 'sysbox-version' | 'export' | 'export-sparse' | 'nudge' | 'kvm-probe' | 'restic' | 'clone' | 'system-folders' | 'system-move' | 'base-unpack' | 'holder'
+  | 'sysbox-version' | 'export' | 'export-sparse' | 'nudge' | 'kvm-probe' | 'restic' | 'clone' | 'system-folders' | 'system-move' | 'base-unpack' | 'holder' | 'gvisor-version'
 /** entrypoint null: the image's own */
 export interface HelperCommand { entrypoint: string[] | null; cmd: string[] }
 
@@ -23,6 +23,7 @@ const FIXED: ReadonlyMap<string, HelperCommand> = new Map(Object.entries({
   subid: { entrypoint: null, cmd: ['sh', '-c', 'cat /subuid; echo ---; cat /subgid'] },
   'kata-version': { entrypoint: ['/kata-shim'], cmd: ['--version'] },
   'sysbox-version': { entrypoint: ['/sysbox-runc'], cmd: ['--version'] },
+  'gvisor-version': { entrypoint: ['/runsc'], cmd: ['--version'] },
   nudge: { entrypoint: null, cmd: ['true'] },
   'kvm-probe': { entrypoint: ['test', '-w', '/dev/kvm'], cmd: [] },
   // Made and never started (dockerFilter/systemVolumes.ts)
@@ -389,7 +390,7 @@ export function isHelperEnv(kind: string, shell: boolean, env: string[]): boolea
 export const SYS_ADMIN_PROFILE = '/app/seccomp/sys-admin-helpers.json'
 
 /** Where a version helper has the host's runtime, which is its program: only an installed runtime goes there */
-export const RUNTIME_TARGETS = ['/kata-shim', '/sysbox-runc'] as const
+export const RUNTIME_TARGETS = ['/kata-shim', '/sysbox-runc', '/runsc'] as const
 
 /** Where a kind's container has something mounted: whole paths */
 const TARGETS: ReadonlyMap<string, (t: string) => boolean> = new Map(Object.entries({
@@ -403,6 +404,7 @@ const TARGETS: ReadonlyMap<string, (t: string) => boolean> = new Map(Object.entr
   holder: t => t === '/system' || t === '/base',
   'kata-version': t => t === RUNTIME_TARGETS[0],
   'sysbox-version': t => t === RUNTIME_TARGETS[1],
+  'gvisor-version': t => t === RUNTIME_TARGETS[2],
   export: t => t === '/data',
   'export-sparse': t => t === '/data',
   clone: t => t === '/data',

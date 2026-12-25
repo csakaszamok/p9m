@@ -99,7 +99,7 @@ describe('a create without a name', () => {
     expect(new Set(drawn).size).toBe(3)
     vi.restoreAllMocks()
     spied(9, code)
-    await expect(sandboxOps.createSandbox(ARGS)).rejects.toMatchObject({ status: 503, message: 'No free sandbox name was found: give one' })
+    await expect(sandboxOps.createSandbox(ARGS)).rejects.toMatchObject({ status: 503, message: 'No free sandbox name was found' })
     expect(drawn).toHaveLength(3)
   }, 60_000)
   it('another failure is not tried again, and a given name is never replaced', async () => {

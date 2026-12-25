@@ -80,7 +80,7 @@ export function findBackup(backupId: string, entryId: string): FoundBackup | nul
  * of theirs. url: where the owner gives the permission that is missing
  */
 export class RefusedError extends Error {
-  constructor(readonly code: 'OFF' | 'NOT_FOUND' | 'NO_BACKUP' | 'NOT_ALLOWED' | 'CONSENT_REQUIRED' | 'INVALID' | 'BUSY', message: string, readonly url?: string) { super(message) }
+  constructor(readonly code: 'OFF' | 'NOT_FOUND' | 'NO_BACKUP' | 'NOT_ALLOWED' | 'CONSENT_REQUIRED' | 'INVALID' | 'BUSY' | 'UNAVAILABLE', message: string, readonly url?: string) { super(message) }
 }
 
 /** The sandboxes whose backups someone may see. Without its compose file nothing says whose one is. */

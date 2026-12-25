@@ -79,16 +79,15 @@ describe('audited routes', () => {
     expect(ev.target.owner).toBeUndefined()
   })
 
-  it('POST sandboxes refused: the name asked for when it has a valid shape, never anything else', async () => {
+  it('POST sandboxes refused: no name is in the detail, whatever was sent', async () => {
     const post = (body: unknown) => postSandbox(new Request('http://p9m.test/sandboxes', { method: 'POST', headers: admin, body: JSON.stringify(body) }))
-    expect((await post({ name: 'shop', compose: 'x' })).status).toBe(400)
-    expect((await post({ name: 'Not A Name!', compose: 'x' })).status).toBe(400)
+    expect((await post({ name: 'shop' })).status).toBe(400)
     expect((await post({ name: { secret: 1 }, compose: 'x' })).status).toBe(400)
     const evs = await events()
     expect(evs.map(e => [e.action, e.outcome, e.detail?.name])).toEqual([
-      ['sandbox.create', 'failed', 'shop'],
       ['sandbox.create', 'failed', undefined],
       ['sandbox.create', 'failed', undefined],
     ])
+    expect(await text()).not.toContain('shop')
   })
 })

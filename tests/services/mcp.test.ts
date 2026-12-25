@@ -1,7 +1,10 @@
 import { describe, it, expect, vi, beforeAll } from 'vitest'
 import fs from 'fs'
 import path from 'path'
-import { mcpCaller, mcpInclude, mcpToolsFor } from '../../services/mcp'
+import { mcpCaller, mcpInclude, mcpToolsFor, namedCreateRefusal, refusingNames } from '../../services/mcp'
+
+// Before the imports: the tests' sign-in reads it
+vi.hoisted(() => { process.env.ADMIN_TOKEN = 'admin-secret' })
 
 vi.mock('../../services/tokens', () => ({ resolveToken: (t: string) => t === 'p9m_creator' ? { id: 't1', owner: 'alice@example.com', sandbox: null, creator: ['p9m-mine'] } : null }))
 
@@ -83,5 +86,53 @@ describe('mcpCaller', () => {
     expect((mcpCaller(req({})) as Response).status).toBe(401)
     expect((mcpCaller(req({ authorization: 'Bearer nope' })) as Response).status).toBe(401)
     expect((mcpCaller(req({ cookie: 'p9m_session=good' })) as Response).status).toBe(401)
+  })
+})
+
+// mcp-core sends a route only what its schema names, so a name would be dropped without a word
+describe('create_sandbox takes no name', () => {
+  const call = (body: unknown) => namedCreateRefusal(new Request('http://localhost/mcp', { method: 'POST', headers: { authorization: 'Bearer admin-secret' }, body: typeof body === 'string' ? body : JSON.stringify(body) }))
+  const create = (args: object, id = 7, name = 'create_sandbox') => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } })
+
+  it('its schema has none, and its description says where the name is', async () => {
+    const { openapi } = await import('../../routes/sandboxes/POST')
+    expect(Object.keys(openapi.requestBody.content['application/json'].schema.properties)).not.toContain('name')
+    expect(openapi.description).toMatch(/the answer has its name/)
+  })
+  it('one sent anyway is refused as a tool error', async () => {
+    const res = (await call(create({ name: 'shop', template: 'empty' })))!
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ jsonrpc: '2.0', id: 7, result: { isError: true, content: [{ type: 'text', text: 'HTTP 400: {"error":"name is not taken any more: the server names a new sandbox, so leave name out; the answer has it"}' }] } })
+  })
+  it('in a batch, nothing of it runs', async () => {
+    const res = (await call([create({}, 1), create({ name: 'shop' }, 2)]))!
+    expect(await res.json()).toMatchObject({ jsonrpc: '2.0', id: null, error: { code: -32602 } })
+  })
+  it('everything else goes on, its body still unread', async () => {
+    for (const body of [create({ template: 'empty' }), create({ name: 'p9m-shop' }, 1, 'get_sandbox'), { jsonrpc: '2.0', id: 1, method: 'tools/list' }, 'not json', 'null']) {
+      expect(await call(body), JSON.stringify(body)).toBeNull()
+    }
+    const req = new Request('http://localhost/mcp', { method: 'POST', body: '{}' })
+    await namedCreateRefusal(req)
+    expect(await req.text()).toBe('{}')
+    expect(await namedCreateRefusal(new Request('http://localhost/mcp'))).toBeNull()
+  })
+  it('a refused one is in the audit log, as over REST', async () => {
+    const { tempAuditLog } = await import('../helpers/auditLog')
+    const log = tempAuditLog()
+    try {
+      await call(create({ name: 'shop' }))
+      await call([create({ name: 'a' }, 1), create({ name: 'b' }, 2)])
+      expect((await log.events()).map(e => [e.action, e.outcome])).toEqual(Array(3).fill(['sandbox.create', 'failed']))
+    } finally { log.close() }
+  })
+  it('mcp-core gets everything else, and none with a name', async () => {
+    const core = vi.fn(async (_req: Request) => new Response('core'))
+    const serve = refusingNames(core)
+    const post = (body: unknown) => serve(new Request('http://localhost/mcp', { method: 'POST', headers: { authorization: 'Bearer admin-secret' }, body: JSON.stringify(body) }))
+    expect(await (await post(create({ name: 'shop' }))).text()).toContain('name is not taken')
+    expect(core).not.toHaveBeenCalled()
+    expect(await (await post(create({ template: 'empty' }))).text()).toBe('core')
+    expect(fs.readFileSync(path.join(__dirname, '..', '..', 'server.ts'), 'utf8')).toMatch(/refusingNames\(createMcpHandler\(/)
   })
 })

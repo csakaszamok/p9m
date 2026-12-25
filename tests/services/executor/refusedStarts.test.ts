@@ -12,24 +12,30 @@ interface C { service: string; state: string; error: string; finishedAt?: string
 const made = vi.hoisted(() => new Map<string, { service: string; state: string; error: string }[]>())
 const docker = vi.hoisted(() => ({ down: false, fails: 0 }))
 const holders = vi.hoisted(() => ({ of: [] as string[] }))
+const runtimes = vi.hoisted(() => ({ listed: [] as string[], asked: 0, down: false }))
 vi.mock('../../../services/executor/ownFolders', () => ({ ownStack: async () => 'p9m' }))
 vi.mock('../../../services/executor/holderList', () => ({ holdersOf: async (stack: string) => (stack === 'p9m' ? holders.of.map(project => ({ id: project, project, volumes: [], createdMs: 0 })) : []) }))
 vi.mock('../../../services/docker', () => ({
   projectContainers: async (name: string) => structuredClone(made.get(name) ?? []),
+  dockerRuntimes: async () => { runtimes.asked++; if (runtimes.down) throw new Error('connect ENOENT'); return runtimes.listed },
   // As Docker's list: without why a start failed
   containersByProject: async () => { if (docker.down || docker.fails-- > 0) throw new Error('connect ENOENT'); return new Map([...made].map(([n, l]) => [n, l.map(c => ({ ...c, error: '' }))])) },
 }))
-const started = vi.hoisted(() => ({ names: [] as string[], fail: new Set<string>(), full: new Set<string>() }))
+const started = vi.hoisted(() => ({ names: [] as string[], opts: [] as unknown[], fail: new Set<string>(), full: new Set<string>(), running: new Set<string>(), meanwhile: null as null | ((name: string) => void) }))
 // The start with the owner's limit, not the one that goes past it (resumeSandbox)
-vi.mock('../../../services/executor/sandboxOps', () => ({ sandboxOps: { startSandbox: async (name: string) => {
-  started.names.push(name)
+vi.mock('../../../services/executor/sandboxOps', () => ({ sandboxOps: { startSandbox: async (name: string, opts: { unlessUnderWay?: boolean } = {}) => {
+  // As the real one: a start nobody asked for by hand is not tried again after a refusal
+  const { startWasRefused } = await import('../../../services/mountRefusal')
+  if (opts.unlessUnderWay && startWasRefused(name)) throw new Error('Docker refused its last start')
+  started.names.push(name); started.opts.push(opts); started.meanwhile?.(name)
+  if (started.running.has(name)) return { result: 'running' }
   if (started.fail.has(name)) throw new Error('no space left on device')
   if (started.full.has(name)) throw Object.assign(new Error('At most 1 of your sandboxes can run'), { code: 'LIMIT' })
   return { result: 'started' }
 } } }))
 
 import { assertFoldersThere, foldersGone, foldersMissing, mountRefusal, noFolders, startRefused } from '../../../services/executor/refusedStarts'
-import { ownFileWords } from '../../../services/mountRefusal'
+import { noteFailedStart, ownFileWords } from '../../../services/mountRefusal'
 
 const DATA = '/var/lib/docker/volumes/p9m_sandboxes/_data', MEDIA = '/var/lib/docker/volumes/p9m_host_0123456789ab/_data'
 const missing = (file: string) => `cannot access path ${DATA}/admin/${file}: lstat ${DATA}/admin/${file.split('/')[0]}: no such file or directory`
@@ -46,7 +52,7 @@ function sandbox(name: string, error = '', over: Partial<C>[] = []): string {
 let said: string[] = []
 beforeEach(() => {
   fs.rmSync(sandboxes, { recursive: true, force: true }); fs.mkdirSync(sandboxes, { recursive: true })
-  made.clear(); holders.of = []; docker.fails = 0; started.names = []; started.fail.clear(); started.full.clear(); docker.down = false; said = []
+  made.clear(); holders.of = []; runtimes.listed = ['runc', 'gvisor']; runtimes.asked = 0; runtimes.down = false; started.opts = []; started.running.clear(); started.meanwhile = null; docker.fails = 0; started.names = []; started.fail.clear(); started.full.clear(); docker.down = false; said = []
   for (const kind of ['log', 'warn', 'error'] as const) vi.spyOn(console, kind).mockImplementation((...a: unknown[]) => { said.push(a.map(String).join(' ')) })
 })
 
@@ -127,6 +133,87 @@ describe('sandboxes Docker refused to start', () => {
     fs.unlinkSync(keys); fs.mkdirSync(keys)
     expect(await startRefused()).toEqual(['p9m-a'])
   })
+})
+
+// Docker starts what ran before as soon as it is up: on Docker Desktop before p9m-gvisor has registered gVisor
+describe('sandboxes Docker refused to start for their runtime', () => {
+  const UNKNOWN = 'unknown or invalid runtime name: gvisor'
+
+  it('started when Docker lists the runtime now; not one that sleeps by hand, is held or is locked', async () => {
+    sandbox('p9m-a', UNKNOWN)
+    fs.writeFileSync(path.join(sandbox('p9m-held', UNKNOWN), 'hold.json'), JSON.stringify({ reason: 'backup', since: new Date().toISOString(), wasRunning: true }))
+    fs.writeFileSync(path.join(sandbox('p9m-locked', UNKNOWN), 'lock.json'), JSON.stringify({ at: new Date().toISOString(), by: 'admin', asleep: true }))
+    fs.writeFileSync(path.join(sandbox('p9m-hand', UNKNOWN), 'slept-by-hand.json'), '{}')
+    sandbox('p9m-other', 'OCI runtime create failed: runsc: no space left')
+    expect(await startRefused()).toEqual(['p9m-a'])
+    expect(started.names).toEqual(['p9m-a'])
+    expect(said.filter(l => /p9m-a.*gvisor.*started again/.test(l))).toHaveLength(1)
+  })
+
+  it('past its owner\'s limit: left asleep', async () => {
+    sandbox('p9m-a', UNKNOWN)
+    started.full.add('p9m-a')
+    expect(await startRefused()).toEqual([])
+    expect(said.filter(l => /p9m-a.*left asleep.*At most 1/.test(l))).toHaveLength(1)
+  })
+
+  it('still not listed: left stopped with one line, and no start tried', async () => {
+    runtimes.listed = ['runc']
+    sandbox('p9m-a', UNKNOWN)
+    expect(await startRefused()).toEqual([])
+    expect(started.names).toEqual([])
+    expect(said).toHaveLength(1)
+    expect(said[0]).toMatch(/p9m-a.*left stopped.*gVisor is not registered with Docker here/)
+  })
+
+  it('another runtime that is still not there: in Docker\'s words', async () => {
+    sandbox('p9m-a', 'unknown or invalid runtime name: kata')
+    expect(await startRefused()).toEqual([])
+    expect(said).toEqual(['[start] p9m-a: left stopped: unknown or invalid runtime name: kata'])
+  })
+})
+
+// Each start takes some seconds, and the list of the refused ones is as old as the first
+describe('what happens to one while an earlier one starts', () => {
+  const UNKNOWN = 'unknown or invalid runtime name: gvisor'
+  const meanwhile = (what: () => void) => { started.meanwhile = name => { if (name === 'p9m-a') what() } }
+  beforeEach(() => { sandbox('p9m-a', UNKNOWN); sandbox('p9m-b', UNKNOWN) })
+
+  it.each([
+    ['put to sleep by hand', () => fs.writeFileSync(path.join(dirOf('p9m-b'), 'slept-by-hand.json'), '{}')],
+    ['locked', () => fs.writeFileSync(path.join(dirOf('p9m-b'), 'lock.json'), JSON.stringify({ at: new Date().toISOString(), by: 'admin', asleep: true }))],
+    ['held', () => fs.writeFileSync(path.join(dirOf('p9m-b'), 'hold.json'), JSON.stringify({ reason: 'backup', since: new Date().toISOString(), wasRunning: true }))],
+    ['started by a visit', () => { Object.assign(made.get('p9m-b')![0], { state: 'running', error: '' }) }],
+    ['put into deep sleep, its container gone', () => { made.set('p9m-b', []) }],
+  ])('%s: not started', async (_what, happens) => {
+    meanwhile(happens)
+    expect(await startRefused()).toEqual(['p9m-a'])
+    expect(started.names).toEqual(['p9m-a'])
+  })
+
+  it('one that runs by the time of its start is not said to be started again', async () => {
+    started.running.add('p9m-b')
+    expect(await startRefused()).toEqual(['p9m-a'])
+    expect(said.filter(l => /p9m-b.*started again/.test(l))).toEqual([])
+  })
+
+  it('Docker is asked for its runtimes once, and a start under way is left to whoever began it', async () => {
+    expect(await startRefused()).toEqual(['p9m-a', 'p9m-b'])
+    expect(runtimes.asked).toBe(1)
+    expect(started.opts).toEqual([{ unlessUnderWay: true }, { unlessUnderWay: true }])
+  })
+
+  it('Docker does not say which runtimes it has: the start is tried, and tells', async () => {
+    runtimes.down = true
+    expect(await startRefused()).toEqual(['p9m-a', 'p9m-b'])
+  })
+})
+
+// A user's own try in the meantime is remembered against starts nobody asked for by hand
+it('one whose start failed for a missing file since the executor began is tried again all the same', async () => {
+  sandbox('p9m-tried', missing('p9m-tried/inner'))
+  noteFailedStart('p9m-tried', { stderr: missing('p9m-tried/inner') })
+  expect(await startRefused()).toEqual(['p9m-tried'])
 })
 
 describe('an empty opt/sandboxes', () => {

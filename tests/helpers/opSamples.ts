@@ -11,7 +11,7 @@ export const SAMPLE: Record<OpName, unknown> = {
   'sandbox.usage': { names: ['p9m-a'] }, 'sandbox.disk': { names: ['p9m-a'] }, 'sandbox.lastPrune': { name: 'p9m-a' }, 'sandbox.remember': { name: 'p9m-a', what: 'apps', value: [] },
   'sandbox.start': { name: 'p9m-a' }, 'sandbox.wake': { name: 'p9m-a' }, 'sandbox.wakeEnded': { name: 'p9m-a' }, 'sandbox.stop': { name: 'p9m-a' },
   'sandbox.restart': { name: 'p9m-a' }, 'sandbox.resume': { name: 'p9m-a' }, 'sandbox.deepSleep': { name: 'p9m-a', ifDue: true },
-  'sandbox.create': { rawName: 'n', innerStack: false, owner: 'ann@x.test', ownerKeys: SIGNED },
+  'sandbox.create': { innerStack: false, owner: 'ann@x.test', ownerKeys: SIGNED },
   'sandbox.created': { name: 'p9m-a', ms: 10, incarnation: 'i1' }, 'sandbox.remove': { name: 'p9m-a', archive: true },
   'timers.enforceLock': { name: 'p9m-a' }, 'timers.restartCompanions': { name: 'p9m-a' }, 'timers.keepPrune': { name: 'p9m-a' },
   'sandbox.setLimits': { name: 'p9m-a', limits: { cpus: 1 } }, 'sandbox.setSleep': { name: 'p9m-a', changes: { idle_timeout: '1h' } },

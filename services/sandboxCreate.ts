@@ -1,4 +1,5 @@
 import { runtimeAllowed } from './allowedRuntimes'
+import { byAdminScript } from './login/context'
 import { RAW_NAME } from './naming'
 import { sandboxService } from './sandbox'
 import { reserveSandboxSlot } from './quota'
@@ -17,8 +18,12 @@ import { defaultTemplateName } from './defaultTemplate'
 import { throwSignIn } from './login/asCaller'
 import { CREATOR_MAX } from './login/seal'
 
+/** A new sandbox is named by the server: refused, not ignored, so that no script goes on with a name it did not get */
+export const NAME_REFUSED = 'name is not taken any more: the server names a new sandbox, so leave name out; the answer has it'
+
 /** POST /sandboxes for this principal and body; /activate creates a new sandbox for Claude Code through it too.
- * restoreJob: a restore as new's (services/restoreAsNew.ts), never from a request's body */
+ * A name comes only with restoreJob, a restore as new's (services/restoreAsNew.ts; never from a request's body), and from
+ * restore-backups.mjs after a lost server, which makes each sandbox under the name its backup has */
 export async function createSandboxRequest(p: Principal, body: Record<string, unknown>, { restoreJob }: { restoreJob?: string } = {}): Promise<Response> {
   // A restore goes on when whoever asked for it signed out: only facts of the host are asked for here
   const asks = restoreJob === undefined ? p : systemCaller('summary')
@@ -33,22 +38,13 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
   }
   const owner = typeof requestedOwner === 'string' ? requestedOwner.trim() : p.sub
 
-  // The desktop app's token makes sandboxes with generated names only
-  if (p.creator && name !== undefined && name !== null) return Response.json({ error: 'this token makes sandboxes with generated names: leave out name' }, { status: 400 })
+  const fromBackup = restoreJob === undefined && 'name' in body && byAdminScript()
+  if (restoreJob === undefined && 'name' in body && !fromBackup) return Response.json({ error: NAME_REFUSED }, { status: 400 })
+  // It comes from the repository, which somebody else may have written
+  if (fromBackup && (typeof name !== 'string' || !RAW_NAME.test(name))) return Response.json({ error: 'name must be 1-63 lowercase alphanumeric/underscore/hyphen characters' }, { status: 400 })
 
   // It could not reach one more, so none is made
   if (p.creator && p.creator.length >= CREATOR_MAX) return Response.json({ error: `this token's list of sandboxes is full (${CREATOR_MAX}): delete one first` }, { status: 409 })
-
-  // No name (omitted or null): the executor picks one
-  const given = name === undefined || name === null ? undefined : name
-  if (given !== undefined && (typeof given !== 'string' || !given.trim())) {
-    return Response.json({ error: 'name must be a non-empty string, or omitted for a generated one' }, { status: 400 })
-  }
-
-  const trimmed = given?.trim()
-  if (trimmed !== undefined && !RAW_NAME.test(trimmed)) {
-    return Response.json({ error: 'name must be 1-63 lowercase alphanumeric/underscore/hyphen characters' }, { status: 400 })
-  }
 
   // A sandbox starts from its template as it is: the starter stack cannot be replaced or edited, at the create or later.
   // Apps go in afterwards, through the sandbox's Docker (docker, SSH or an agent), like anything else
@@ -134,8 +130,8 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
   }
 
   try {
-    // Without a name the executor picks one
-    const result = await sandboxService.createSandbox(p, { ...(trimmed === undefined ? {} : { rawName: trimmed }), innerStack, idleTimeout: idle, deepSleepAfter: deep, owner, template: templateName, runtime: runtimeName, sshKeys, limits, ...(restoreJob ? { restoreJob } : {}) })
+    // The executor picks the name; a restore has its own
+    const result = await sandboxService.createSandbox(p, { ...(restoreJob !== undefined || fromBackup ? { rawName: name } : {}), innerStack, idleTimeout: idle, deepSleepAfter: deep, owner, template: templateName, runtime: runtimeName, sshKeys, limits, ...(restoreJob ? { restoreJob } : {}) })
     recordSandboxCreated(owner)
     return Response.json(result, { status: 201 })
   } catch (err) {

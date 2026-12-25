@@ -41,7 +41,7 @@ describe('a sandbox made with the removed dind runtime', () => {
   })
 
   it('no runtime in the catalog is dind', () => {
-    expect(Object.keys(runtimeImages()).sort()).toEqual(['kata', 'qemu', 'sysbox', 'sysbox-vm'])
+    expect(Object.keys(runtimeImages()).sort()).toEqual(['gvisor', 'kata', 'qemu', 'sysbox', 'sysbox-vm'])
   })
 
   // The owner's rule: an upgrade never recreates or rewrites it

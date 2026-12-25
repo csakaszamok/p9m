@@ -151,11 +151,16 @@ export async function applyEvent(e: Envelope, exec: Executor = executor()): Prom
 }
 
 /**
- * What is true now: the web takes it as it is, whatever it missed. Sessions of running sandboxes the session watch
- * opens (sessionWatch.ts); pauses for holds that are over end, those for holds there are begin.
+ * What is true now: the web takes it as it is, whatever it missed. Pauses for holds that are over end, those for holds
+ * there are begin. missed: the web drained before (the executor restarted, or the journal has a gap), so a start since
+ * may have had no event: the sessions of those runs are opened as on it. Sablier may still have the session of the run
+ * before, whose end is no longer this one's: whole, so the session watch, which opens the missing ones, leaves it
  */
-export async function applySnapshot(s: Snapshot): Promise<void> {
-  for (const r of s.running) current.set(r.name, r.incarnation)
+export async function applySnapshot(s: Snapshot, missed = false): Promise<void> {
+  for (const r of s.running) {
+    current.set(r.name, r.incarnation)
+    if (missed && r.startedHere) void primeRun(r.name, { incarnation: r.incarnation, revision: r.revision })
+  }
   const holds = new Map((s.holds ?? []).map(h => [h.name, h.holdId]))
   for (const [name, holdId] of quietHolds()) if (holds.get(name) !== holdId) holdQuietEnded(name, holdId)
   for (const [name, holdId] of holds) void quietForHold(name, holdId)
@@ -224,7 +229,7 @@ export function startExecutorEvents(exec: Executor = executor(), o: { retryMs?: 
         const answer: DrainAnswer = await exec.call(CALLER, 'events.drain', { after: cursor }, { signal: ac.signal })
         if ('resync' in answer) {
           epoch++
-          await applySnapshot(answer.resync)
+          await applySnapshot(answer.resync, cursor !== null)
           for (const r of answer.resync.pendingRemovals) enqueue(removalEvent(r, answer))
           for (const h of answer.resync.activeHolds ?? []) enqueue(holdingEvent(h, answer))
         }

@@ -46,6 +46,22 @@ const lineOf = (html: string, host: string) => {
 }
 const acts = (html: string) => [...html.matchAll(/data-egress-act="([a-z-]+)"/g)].map(m => m[1])
 
+describe('the mode switch', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../../ui/style.css'), 'utf8')
+  it('says that it is the mode, and marks the one the sandbox is in', () => {
+    for (const mode of ['block', 'monitor']) {
+      const html = tab(view({ mode }))
+      expect(html).toMatch(/Mode:<\/span> <span class="mode-switch egress-mode"/)
+      expect([...html.matchAll(/aria-pressed="(true|false)" data-egress-act="mode" data-mode="([a-z]+)"/g)].map(m => [m[2], m[1]]))
+        .toEqual([['block', String(mode === 'block')], ['monitor', String(mode === 'monitor')]])
+    }
+  })
+  it('does not offer the one that is on for a click: no hand over it, and a mark that is not only a colour', () => {
+    expect(css).toMatch(/\.mode-switch button\[aria-pressed="true"\] \{[^}]*cursor: default/)
+    expect(css).toMatch(/\.egress-mode button\[aria-pressed="true"\]::before \{ content: "✓ "/)
+  })
+})
+
 describe('the Outgoing tab, as the spec sketches it', () => {
   it('a waiting line: its count, when, Allow, 1 hour and Refuse, and the reason with where it was asked', () => {
     const html = tab(view())

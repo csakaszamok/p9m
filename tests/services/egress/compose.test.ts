@@ -75,10 +75,11 @@ type Doc = { services: Record<string, Service>; networks: Record<string, Record<
 
 const runtimes = listRuntimes(DIR)
 const networkOf = (rt: string) => loadRuntime(rt, DIR).egress?.network ?? null
+const kinds = runtimes.map(r => [r.name, r.egress!.network] as const)
 const place = (rt: string, more: Partial<GatewayPlace> = {}): GatewayPlace =>
   ({ network: networkOf(rt)!, block: BLOCK, egressIp: EGRESS_IP, via: VIA, own: OWN, ...more })
 const fresh = (rt: string) => structuredClone(loadRuntime(rt, DIR).docker_compose) as unknown as Doc
-const gatewayed = (rt: string) => { const d = fresh(rt); withGateway(d as unknown as ComposeDoc, NAME, place(rt)); return d }
+const gatewayed = (rt: string, network = networkOf(rt)!) => { const d = fresh(rt); withGateway(d as unknown as ComposeDoc, NAME, place(rt, { network })); return d }
 /** The same as 0.26.0 made it: an older gateway, frps's address from Docker's pool, no reverse path filtering */
 function as0260(d: Doc): Doc {
   d.services.egress.image = 'ghcr.io/csakaszamok/p9m-egress:0.3.0'
@@ -93,15 +94,15 @@ const netNames = (s: Service): string[] => s.networks === undefined ? ['default'
 
 describe('the runtimes that get a gateway', () => {
   it('every shipped runtime has one: a macvlan network, qemu a bridge', () => {
-    expect(Object.fromEntries(runtimes.map(r => [r.name, r.egress?.network]))).toEqual({ kata: 'macvlan', qemu: 'bridge', sysbox: 'macvlan', 'sysbox-vm': 'macvlan' })
+    expect(Object.fromEntries(runtimes.map(r => [r.name, r.egress?.network]))).toEqual({ gvisor: 'macvlan', kata: 'macvlan', qemu: 'bridge', sysbox: 'macvlan', 'sysbox-vm': 'macvlan' })
   })
 })
 
-describe.each(runtimes.map(r => r.name))('withGateway: %s', rt => {
-  const bridge = networkOf(rt) === 'bridge'
+describe.each(kinds)('withGateway: %s on a %s network', (rt, network) => {
+  const bridge = network === 'bridge'
 
   it('adds the gateway: its image, rights, addresses, envoy.yaml, fixed MAC, restart, Sablier labels, log limits', () => {
-    const doc = gatewayed(rt)
+    const doc = gatewayed(rt, network)
     expect(doc.services.egress).toEqual({
       image: EGRESS_IMAGE,
       container_name: `${NAME}-egress`,
@@ -121,7 +122,7 @@ describe.each(runtimes.map(r => r.name))('withGateway: %s', rt => {
   })
 
   it('the sandbox (and its dns service) look names up at the gateway and start after it; the route through .1 unless Docker gives it', () => {
-    const doc = gatewayed(rt)
+    const doc = gatewayed(rt, network)
     const before = fresh(rt)
     for (const name of ['sandbox', 'dns'].filter(n => n in before.services)) {
       const s = doc.services[name]
@@ -134,7 +135,7 @@ describe.each(runtimes.map(r => r.name))('withGateway: %s', rt => {
 
   it.each([['socat', '10.213.0.20'], ['frps', '10.213.0.21']])('%s at its own address (%s), which the gateway takes as no source; its aliases kept', (service, address) => {
     const nets = (doc: Doc) => doc.services[service].networks as Record<string, Record<string, unknown> | null>
-    const now = nets(gatewayed(rt)), before = nets(fresh(rt))
+    const now = nets(gatewayed(rt, network)), before = nets(fresh(rt))
     expect(now).toEqual({ ...before, default: { ...before.default, driver_opts: STRICT, ipv4_address: address } })
   })
 
@@ -142,16 +143,16 @@ describe.each(runtimes.map(r => r.name))('withGateway: %s', rt => {
   // interface's counts, and an interface takes default's when Docker puts it in; Engine 26.0.1 to 27.5 puts it in before
   // it writes the two, so from 27.0 on the interface's own is set too
   it("every container on the sandbox's network and another one forwards nothing, and takes no source that is not that network's (frps and socat here)", () => {
-    const doc = gatewayed(rt)
+    const doc = gatewayed(rt, network)
     const both = Object.entries(doc.services).filter(([, s]) => netNames(s).includes('default') && netNames(s).length > 1).map(([n]) => n)
     expect(both.sort()).toEqual(['egress', 'frps', 'socat'])
     for (const n of both) expect(doc.services[n].sysctls, n).toEqual(n === 'egress' ? { 'net.ipv4.ip_forward': '0', 'net.ipv6.conf.all.disable_ipv6': '1' } : BRIDGING)
     for (const n of both) expect((doc.services[n].networks as Record<string, Record<string, unknown>>).default.driver_opts, n).toEqual(n === 'egress' ? undefined : STRICT)
-    for (const [n, s] of Object.entries(doc.services)) if (!both.includes(n)) expect(s.sysctls, n).toBeUndefined()
+    for (const [n, s] of Object.entries(doc.services)) if (!both.includes(n)) expect(s.sysctls, n).toEqual(fresh(rt).services[n].sysctls)
   })
 
   it("the sandbox's own /28 as the Global Constraints say, egress-net external", () => {
-    const doc = gatewayed(rt)
+    const doc = gatewayed(rt, network)
     const ipam = { config: [{ subnet: BLOCK.subnet, ip_range: BLOCK.ip_range, gateway: '10.213.0.17' }] }
     expect(doc.networks.default).toEqual(bridge
       ? { driver_opts: { 'com.docker.network.bridge.inhibit_ipv4': 'true' }, enable_ipv6: false, ipam }
@@ -161,21 +162,21 @@ describe.each(runtimes.map(r => r.name))('withGateway: %s', rt => {
   })
 
   it('what Task 6 reads from the file: the gateway address on egress-net, the gateway and socat in the /28', () => {
-    const text = yaml.dump(gatewayed(rt), { lineWidth: -1 })
+    const text = yaml.dump(gatewayed(rt, network), { lineWidth: -1 })
     expect(gatewayIpIn(text)).toBe(EGRESS_IP)
     expect(sandboxAddressesIn(text)).toEqual({ gateway: '10.213.0.19', socat: '10.213.0.20' })
   })
 
   it('renewGateway: nothing to do on a file of this release; one of 0.26.0 becomes the same as a new one', () => {
-    const doc = gatewayed(rt)
+    const doc = gatewayed(rt, network)
     expect(renewGateway(doc as unknown as ComposeDoc)).toEqual([])
-    expect(doc).toEqual(gatewayed(rt))
-    const old = as0260(gatewayed(rt))
+    expect(doc).toEqual(gatewayed(rt, network))
+    const old = as0260(gatewayed(rt, network))
     // The gateway last, wherever it stands in the file
     const order = renewGateway(old as unknown as ComposeDoc)
     expect(order.at(-1)).toBe('egress')
     expect(order.slice(0, -1).sort()).toEqual(['frps', 'socat'])
-    expect(old).toEqual(gatewayed(rt))
+    expect(old).toEqual(gatewayed(rt, network))
     // Without a gateway: left as it is
     const none = fresh(rt)
     expect(renewGateway(none as unknown as ComposeDoc)).toEqual([])
@@ -184,7 +185,7 @@ describe.each(runtimes.map(r => r.name))('withGateway: %s', rt => {
 
   // By what the runtime's file says, not by names: a container added to a runtime later is held to it too
   it('every service of the runtime on two networks: any of the settings lost is noticed, and put back', () => {
-    const doc = gatewayed(rt)
+    const doc = gatewayed(rt, network)
     const both = Object.keys(doc.services).filter(n => n !== 'egress' && netNames(doc.services[n]).length > 1)
     expect(both.length).toBeGreaterThan(0)
     for (const n of both) {
@@ -193,7 +194,7 @@ describe.each(runtimes.map(r => r.name))('withGateway: %s', rt => {
       const losses: Array<(d: Doc) => void> = [d => { delete d.services[n].sysctls }, d => { delete net(d).driver_opts },
         ...Object.keys(BRIDGING).map(k => (d: Doc) => { const { [k]: _, ...rest } = BRIDGING as Record<string, string>; d.services[n].sysctls = rest })]
       for (const lose of losses) {
-        const lost = gatewayed(rt)
+        const lost = gatewayed(rt, network)
         lose(lost)
         expect(renewGateway(lost as unknown as ComposeDoc), n).toEqual([n])
         expect(lost).toEqual(doc)
@@ -202,7 +203,7 @@ describe.each(runtimes.map(r => r.name))('withGateway: %s', rt => {
   })
 
   it('withoutGateway is the exact inverse, but the subnet stays', () => {
-    const doc = gatewayed(rt)
+    const doc = gatewayed(rt, network)
     withoutGateway(doc as unknown as ComposeDoc, NAME)
     const want = fresh(rt)
     want.networks.default = { ipam: { config: [{ subnet: BLOCK.subnet, ip_range: BLOCK.ip_range }] } }
@@ -212,9 +213,9 @@ describe.each(runtimes.map(r => r.name))('withGateway: %s', rt => {
 
   it('hasGateway; a second withGateway is refused', () => {
     expect(hasGateway(fresh(rt) as unknown as ComposeDoc)).toBe(false)
-    const doc = gatewayed(rt)
+    const doc = gatewayed(rt, network)
     expect(hasGateway(doc as unknown as ComposeDoc)).toBe(true)
-    expect(() => withGateway(doc as unknown as ComposeDoc, NAME, place(rt))).toThrow(/already/)
+    expect(() => withGateway(doc as unknown as ComposeDoc, NAME, place(rt, { network }))).toThrow(/already/)
   })
 })
 
@@ -309,8 +310,8 @@ function networkBody(n: Record<string, unknown>): Record<string, unknown> {
   }
 }
 
-describe.each(runtimes.map(r => r.name))("what compose makes of it passes the Docker filter: %s", rt => {
-  const doc = concrete(gatewayed(rt))
+describe.each(kinds)("what compose makes of it passes the Docker filter: %s on a %s network", (rt, network) => {
+  const doc = concrete(gatewayed(rt, network))
 
   it("the sandbox's network", async () => {
     await expect(checkNetworkCreate(networkBody(doc.networks.default!), host())).resolves.toBeTruthy()

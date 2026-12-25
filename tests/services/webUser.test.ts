@@ -241,5 +241,5 @@ describe.skipIf(!root || process.platform !== 'linux')('letWebRead', () => {
     const t = Date.now()
     letWebReadAll(top)
     expect(Date.now() - t).toBeLessThan(2000)
-  })
+  }, 20_000) // making 500 of them takes the most of it, on a slow disk seconds
 })

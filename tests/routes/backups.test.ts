@@ -25,6 +25,9 @@ const run = vi.hoisted(() => ({ jobOf: vi.fn<(name: string) => 'ahead' | 'stoppe
 vi.mock('../../services/backup/run', () => run)
 const restore = vi.hoisted(() => ({ restoreInPlace: vi.fn<(...args: unknown[]) => Promise<void>>(), runRestoreAsNew: vi.fn<(rj: RestoreJob) => Promise<void>>() }))
 vi.mock('../../services/backup/restore', () => restore)
+// The name the server draws for a restore as new
+const drawn = vi.hoisted(() => ({ name: vi.fn<() => string | null>() }))
+vi.mock('../../services/sandboxNames', async importActual => ({ ...await importActual<typeof import('../../services/sandboxNames')>(), freeRawName: () => drawn.name() }))
 
 const { createSession } = await import('../../services/session')
 const { nextAfterSignIn } = await import('../../services/appAccess/start')
@@ -90,13 +93,14 @@ const boxes = (html: string) => [...html.matchAll(/data-box="([^"]+)"/g)].map(m 
 const ON = { sandbox: 'p9m-shop', do: 'on', when: 'daily', time: '04:30', tz: 'Europe/Budapest' }
 const OFF = { sandbox: 'p9m-shop', do: 'off' }
 const NOW = { sandbox: 'p9m-shop', do: 'now' }
-const NEW = { sandbox: 'p9m-shop', do: 'restore', entry: snap(7), how: 'new', name: 'shop2' }
+const NEW = { sandbox: 'p9m-shop', do: 'restore', entry: snap(7), how: 'new' }
 const IN_PLACE = { sandbox: 'p9m-shop', do: 'restore', entry: snap(7), how: 'in_place', name: 'shop' }
 const ALL: Record<string, string>[] = [ON, OFF, NOW, NEW, IN_PLACE]
 /** How often a backup and a restore were begun */
 const begun = () => [scheduler.backUpNow.mock.calls.length, scheduler.queueRestore.mock.calls.length]
 
 beforeEach(() => {
+  drawn.name.mockReset().mockReturnValue('shop2')
   vi.stubEnv('BACKUP_REPOSITORY', 's3:https://s3.storage.io/corp-bucket')
   vi.stubEnv('BACKUP_PASSWORD', 'hunter2')
   for (const f of ['log', 'warn', 'error'] as const) vi.spyOn(console, f).mockImplementation(() => {})
@@ -211,7 +215,7 @@ describe("nobody sees another's", () => {
     }
     for (const c of [cookie(ANN), cookie('admin', 'admin')]) {
       for (const f of [...ALL, { ...IN_PLACE, name: 'secret' }]) await same(await send({ ...f, sandbox: 'p9m-secret' }, c), await send({ ...f, sandbox: 'p9m-none' }, c))
-      const restoring = (id: string) => send({ deleted: id, do: 'restore', entry: snap(4), how: 'new', name: 'x' }, c)
+      const restoring = (id: string) => send({ deleted: id, do: 'restore', entry: snap(4), how: 'new' }, c)
       for (const id of ['bobs', before.backupId]) await same(await restoring(id), await restoring('none'))
     }
     expect(backupState('p9m-secret')).toEqual(before)
@@ -456,6 +460,39 @@ describe('what the page shows', () => {
   })
 })
 
+describe('long lists, without script', () => {
+  const many = (n: number) => Array.from({ length: n }, (_, i) => entry((i % 9) + 1))
+  it('20 backups of a sandbox, the rest behind More', async () => {
+    make('p9m-shop', ANN, { backups: many(30) })
+    const html = part(await text(), 'p9m-shop')
+    const [shown, rest] = html.split('<details class="more-rest">')
+    expect(shown.match(/<li class="bk-entry">/g)).toHaveLength(20)
+    expect(rest).toContain('<span class="when-closed">More (10)<span class="sr-only">: show 10 more backups</span></span>')
+    expect(rest).toContain('</summary><ul><li class="bk-entry">')
+    expect(rest.match(/<li class="bk-entry">/g)).toHaveLength(10)
+  })
+  it('20 sandboxes, the rest behind More; one with a failed restore stays outside', async () => {
+    for (let i = 10; i < 40; i++) make(`p9m-s${i}`, ANN, null)
+    make('p9m-zz', ANN)
+    failRestore('p9m-zz')
+    const [shown, rest] = (await text()).split('<details class="more-rest">')
+    expect(boxes(shown)).toHaveLength(21)
+    expect(boxes(shown)).toContain('p9m-zz')
+    expect(boxes(rest)).toHaveLength(10)
+  })
+  it('a sandbox and a deleted one whose last restore failed stay outside', async () => {
+    for (let i = 10; i < 40; i++) make(`p9m-s${i}`, ANN, null)
+    const lastRestore = { at: '2026-12-08T00:00:00Z', result: 'failed' as const, message: 'no room' }
+    make('p9m-zz', ANN, { lastRestore })
+    for (let i = 10; i < 40; i++) deleted({ backupId: `d${i}`, name: `p9m-d${i}` })
+    deleted({ backupId: 'dz', name: 'p9m-dz', lastRestore })
+    const html = await text()
+    const outside = html.replace(/<details class="more-rest">.*?(?=<h2 class="bk-deleted">|<\/div>\s*<\/main>)/gs, '')
+    expect(boxes(outside)).toContain('p9m-zz')
+    expect(boxes(outside)).toContain('p9m-dz')
+  })
+})
+
 describe('turning on and off', () => {
   it('on: from now on, not for a time that has passed', async () => {
     make('p9m-shop', ANN, null)
@@ -621,23 +658,48 @@ describe('Restore', () => {
     await scheduler.queueRestore.mock.calls[0][1]()
     expect(restore.runRestoreAsNew.mock.calls).toEqual([[expect.objectContaining({ backupId: backupState('p9m-shop')!.backupId, entryId: snap(7), raw: 'shop2', name: 'p9m-shop2', owner: ANN })]])
   })
-  it.each([
-    ['', 'letters'], ['Shop', 'letters'], ['a b', 'letters'], ['-a', 'letters'], ['../x', 'letters'], ['x'.repeat(64), 'letters'], ['shop', 'already'], ['taken', 'already'],
-  ])('as new, with the name %j: refused', async (name, why) => {
-    make('p9m-taken', BOB)
-    expect(await told({ ...NEW, name })).toContain(why)
+  it('of a deleted one whose name is in use: the old name is not offered', async () => {
+    deleted()
+    make('p9m-gone', BOB)
+    const html = part(await text(), 'p9m-gone')
+    expect(html).toContain('name="how" value="new"')
+    expect(html).not.toContain('name="old"')
+  })
+  it.each(['shop2', 'Shop', 'shop', '../x'])('as new, with a name sent all the same (%j): refused, nothing made', async name => {
+    expect(await told({ ...NEW, name })).toContain('the server names the new sandbox')
     expect(begun()).toEqual([0, 0])
+  })
+  it('as new: the form asks for no name; of a deleted one it offers the old name as a choice', async () => {
+    deleted()
+    const html = await text()
+    const forms = (box: string) => [...part(html, box).matchAll(/<form [^>]*>.*?<\/form>/gs)].map(m => m[0]).filter(f => f.includes('name="how" value="new"'))
+    expect(forms('p9m-shop').length).toBeGreaterThan(0)
+    for (const f of forms('p9m-shop')) { expect(f).not.toContain('name="name"'); expect(f).not.toContain('name="old"') }
+    expect(forms('p9m-gone').length).toBeGreaterThan(0)
+    for (const f of forms('p9m-gone')) {
+      expect(f).not.toContain('name="name"')
+      expect(f).toContain('<input type="checkbox" name="old" value="1">')
+      expect(f).toContain('Under its old name, <b>gone</b>')
+    }
   })
   it('of a deleted one: as new only', async () => {
     deleted()
-    const form = { deleted: 'old-id', do: 'restore', entry: snap(4), how: 'new', name: 'again' }
+    const form = { deleted: 'old-id', do: 'restore', entry: snap(4), how: 'new' }
+    drawn.name.mockReturnValue('again')
     expect(await told(form)).toContain('again')
     await scheduler.queueRestore.mock.calls[0][1]()
     expect(restore.runRestoreAsNew.mock.calls).toEqual([[expect.objectContaining({ backupId: 'old-id', entryId: snap(4), raw: 'again', owner: ANN })]])
     for (const name of ['gone', '']) expect(await told({ ...form, how: 'in_place', name })).toContain('was deleted')
+    expect(await told({ ...form, old: 'gone' })).toContain('form')
     expect(await told({ ...form, entry: snap(8) })).toContain('no longer there')
     expect(await told({ ...form, how: 'other' })).toContain('form')
     expect(begun()).toEqual([0, 1])
+  })
+  it('of a deleted one, under its old name when chosen', async () => {
+    deleted()
+    expect(await told({ deleted: 'old-id', do: 'restore', entry: snap(4), how: 'new', old: '1' })).toContain('gone')
+    await scheduler.queueRestore.mock.calls[0][1]()
+    expect(restore.runRestoreAsNew.mock.calls).toEqual([[expect.objectContaining({ raw: 'gone', name: 'p9m-gone', owner: ANN })]])
   })
   it('while it is held, or something is done with it: nothing changes', async () => {
     const refused = async (why: string) => { for (const f of [NEW, IN_PLACE]) expect(await told(f)).toContain(why) }
@@ -669,7 +731,7 @@ describe('Restore', () => {
   })
   it('as new, with a name that another restore waits for: refused', async () => {
     scheduler.askedOf.mockImplementation(name => name === 'p9m-shop2' ? 'restore' : null)
-    expect(await told(NEW)).toContain('already')
+    expect(await told(NEW)).toContain('No free sandbox name')
     expect(begun()).toEqual([0, 0])
     scheduler.askedOf.mockReturnValue(null)
     scheduler.queueRestore.mockReturnValue('already')

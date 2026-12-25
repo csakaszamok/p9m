@@ -87,6 +87,7 @@ describe('the executor boundary', { timeout: 60_000 }, () => {
     const web = (to: string | null, names = ['x'], from = 'routes/a/GET.ts') => webCrossings([{ from, to, names }])
     expect(web('services/docker.ts')).toEqual(['routes/a/GET.ts -> services/docker.ts'])
     expect(web('services/imageMigration.ts')).toEqual(['routes/a/GET.ts -> services/imageMigration.ts'])
+    expect(web('services/gvisorVersion.ts')).toEqual(['routes/a/GET.ts -> services/gvisorVersion.ts'])
     expect(web('services/lock.ts', ['lockOf', 'setLock', '*'])).toEqual(['routes/a/GET.ts -> services/lock.ts#*', 'routes/a/GET.ts -> services/lock.ts#setLock'])
     expect(web('services/executor/inProcess.ts')).toEqual(['routes/a/GET.ts -> services/executor/inProcess.ts'])
     expect(web('services/executor/background.ts')).toEqual(['routes/a/GET.ts -> services/executor/background.ts'])

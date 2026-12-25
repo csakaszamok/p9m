@@ -53,6 +53,13 @@ describe('events.drain', () => {
     expect(answer).toHaveProperty('resync')
     expect(answer.boot).not.toBe(first.boot)
   })
+  it('a snapshot says which runs this executor started itself: a web that drained before a restart has missed those starts', async () => {
+    sandbox('p9m-mine'); sandbox('p9m-before')
+    vi.mocked(listManagedContainers).mockResolvedValue([{ name: 'p9m-mine', status: 'running' }, { name: 'p9m-before', status: 'running' }] as never)
+    const run = events.announceStarted('p9m-mine', dirOf('p9m-mine'))!
+    const answer = await drain(worker, { after: { boot: 'an-earlier-one', seq: 7 } }) as unknown as { resync: { running: Array<{ name: string }> } }
+    expect(answer.resync.running).toEqual([{ name: 'p9m-mine', ...run, startedHere: true }, { name: 'p9m-before', incarnation: expect.any(String), revision: expect.any(String) }])
+  })
   it('waits for an event, and answers as soon as there is one', async () => {
     sandbox('p9m-wait')
     const first = await drain(worker, { after: null })

@@ -23,9 +23,11 @@ import { baseStreamCommand, helperCommand, emptyScript, DROP_DEVICES, RESTIC_COM
 import { packArgs } from '../../../scripts/clone-sandbox.mjs'
 
 const WITH_PROFILE = [`seccomp=${PROFILE}`]
+/** The path Docker Desktop reports for gVisor: in the volume of p9m-gvisor */
+const DESKTOP_RUNSC = '/var/lib/docker/volumes/p9m_gvisor/_data/20261224.0/runsc'
 
 /** The image goes with the OCI runtime (sandboxShape.ts) */
-const KIND: Record<string, string> = { kata: 'kata', '': 'qemu' }
+const KIND: Record<string, string> = { kata: 'kata', gvisor: 'gvisor', runc: 'qemu', '': 'qemu' }
 const sandbox = (hostConfig: Record<string, unknown> = {}, more: Record<string, unknown> = {}) =>
   ({ Image: `ghcr.io/csakaszamok/foxglove:0.13.3-${KIND[String(hostConfig.Runtime ?? 'sysbox-runc')] ?? 'sysbox'}`, Labels: SANDBOX_LABELS, HostConfig: { Runtime: 'sysbox-runc', ...hostConfig }, ...more })
 /** The containers beside a sandbox as compose asks for them, without their networks and mounts */
@@ -390,7 +392,7 @@ describe('p9m rules: a helper runs its own command and no other', () => {
   const restic = (more: Record<string, unknown>) => ({ ...helper('restic', {}, { ...SNAPSHOTS, ...more }), Image: RESTIC_IMAGE })
 
   it('its own passes', async () => {
-    for (const kind of ['disk-free', 'disk-usage', 'mount-options', 'subid', 'kata-version', 'sysbox-version', 'nudge', 'kvm-probe', 'export', 'export-sparse'] as const) await checkCreate(helper(kind, {}, runs(helperCommand(kind))), host)
+    for (const kind of ['disk-free', 'disk-usage', 'mount-options', 'subid', 'kata-version', 'sysbox-version', 'gvisor-version', 'nudge', 'kvm-probe', 'export', 'export-sparse'] as const) await checkCreate(helper(kind, {}, runs(helperCommand(kind))), host)
     await checkCreate(helper('system-base', { NetworkMode: 'none' }, runs(baseStreamCommand(165536, 165536, ['etc']))), host)
     await checkCreate(restic({ Entrypoint: ['sh'], Cmd: ['-ec', emptyScript('docker_data')] }), host)
   })
@@ -453,8 +455,9 @@ describe('p9m rules: a helper runs its own command and no other', () => {
     expect(await refusal(checkCreate(restic({ HostConfig: bind('/srv/p9m/backup/ssh', false) }), rooted))).toBe('bind: HostConfig.Mounts[0].Source')
   })
   it('the runtime whose version is asked is the program itself: only an installed one, read-only', async () => {
-    const roots = fakeHost({ mountRoots: ['/srv/shared', '/usr'] })
-    for (const [kind, T, own] of [['kata-version', '/kata-shim', '/usr/local/bin/containerd-shim-kata-v2'], ['sysbox-version', '/sysbox-runc', '/usr/bin/sysbox-runc']] as const) {
+    const roots = fakeHost({ mountRoots: ['/srv/shared', '/usr'], runtimeBinaries: async () => [...await fakeHost().runtimeBinaries(), '/usr/local/lib/p9m-gvisor/20261224.0/runsc', DESKTOP_RUNSC] })
+    for (const [kind, T, own] of [['kata-version', '/kata-shim', '/usr/local/bin/containerd-shim-kata-v2'], ['sysbox-version', '/sysbox-runc', '/usr/bin/sysbox-runc'],
+      ['gvisor-version', '/runsc', '/usr/local/lib/p9m-gvisor/20261224.0/runsc'], ['gvisor-version', '/runsc', DESKTOP_RUNSC]] as const) {
       const run = (hc: Record<string, unknown>, more = {}) => refusal(checkCreate(helper(kind, hc, { ...runs(helperCommand(kind)), ...more }), roots))
       expect(await run({ Binds: [`${own}:${T}:ro`] })).toBe('passed')
       expect(await run({ Mounts: [{ Type: 'bind', Source: own, Target: T, ReadOnly: true }] })).toBe('passed')
@@ -468,6 +471,14 @@ describe('p9m rules: a helper runs its own command and no other', () => {
       expect(await run({ Mounts: [{ Type: 'tmpfs', Target: T, ReadOnly: true }] })).toBe('helper: HostConfig.Mounts[0].Target')
       expect(await run({ Tmpfs: { [T]: '' } })).toBe('helper: HostConfig.Tmpfs')
       expect(await run({}, { Volumes: { [T]: {} } })).toBe('helper: Volumes')
+    }
+  })
+  it('on Docker Desktop the volume that has runsc gives no other file of it', async () => {
+    const host = fakeHost({ runtimeBinaries: async () => [DESKTOP_RUNSC] })
+    const volume = '/var/lib/docker/volumes/p9m_gvisor/_data'
+    for (const source of [volume, `${volume}/runsc`, `${volume}/20261224.0`, `${volume}/20261224.0/gvisor`, `${volume}/20261224.0/runsc/..`, `${volume}/20261224.0/runsc2`, `${volume}//20261224.0/runsc`, `${volume}/20261225.0/runsc`]) {
+      const version = helper('gvisor-version', { Mounts: [{ Type: 'bind', Source: source, Target: '/runsc', ReadOnly: true }] }, runs(helperCommand('gvisor-version')))
+      expect(await refusal(checkCreate(version, host)), source).toBe('bind: HostConfig.Mounts[0].Source')
     }
   })
   it('a version helper is not held up by a list of containers that fails: backup/ssh is asked after the runtimes', async () => {
@@ -539,7 +550,7 @@ describe('p9m rules: a helper mounts the host folders of its kind', () => {
   const TMP = `${S}/.Bases/.tmp-0123456789ab`, BASE = `${S}/.Bases/sha256.${'a'.repeat(64)}.165536.165536`
   const host = fakeHost()
   const COMMANDS: Record<string, Record<string, unknown>> = {
-    ...Object.fromEntries((['disk-free', 'disk-usage', 'mount-options', 'subid', 'kata-version', 'sysbox-version', 'nudge', 'kvm-probe', 'export', 'export-sparse'] as const).map(k => [k, runs(helperCommand(k))])),
+    ...Object.fromEntries((['disk-free', 'disk-usage', 'mount-options', 'subid', 'kata-version', 'sysbox-version', 'gvisor-version', 'nudge', 'kvm-probe', 'export', 'export-sparse'] as const).map(k => [k, runs(helperCommand(k))])),
     'system-base': runs(baseStreamCommand(165536, 165536, ['etc'])), restic: { ...SNAPSHOTS, Image: RESTIC_IMAGE }, clone: CLONE_PACK,
   }
   const alone = (kind: string) => (kind === 'system-base' ? { NetworkMode: 'none' } : {})
@@ -629,6 +640,29 @@ describe('p9m rules: what a sandbox and a helper do get', () => {
   it('Kata\'s own options, with the Kata runtime', async () => {
     const kept = await checkCreate(sandbox({ Runtime: 'kata', CapAdd: ['ALL'], SecurityOpt: ['seccomp=unconfined', 'apparmor=unconfined'], MaskedPaths: [], ReadonlyPaths: [], DeviceCgroupRules: ['a *:* rwm'] }), host)
     expect(kept.HostConfig).toEqual({ Runtime: 'kata', CapAdd: ['ALL'], SecurityOpt: ['seccomp=unconfined', 'apparmor=unconfined'], MaskedPaths: [], ReadonlyPaths: [], DeviceCgroupRules: ['a *:* rwm'] })
+  })
+
+  const OWN_KERNEL = { CapAdd: ['ALL'], SecurityOpt: ['seccomp=unconfined', 'apparmor=unconfined', 'systempaths=unconfined'], MaskedPaths: [], ReadonlyPaths: [] }
+  it('gvisor may have what only a kernel of its own makes safe, but no device rule', async () => {
+    expect((await checkCreate(sandbox({ Runtime: 'gvisor', ...OWN_KERNEL }), host)).HostConfig).toMatchObject(OWN_KERNEL)
+    await expect(checkCreate(sandbox({ Runtime: 'gvisor', DeviceCgroupRules: ['a *:* rwm'] }), host)).rejects.toThrow('device')
+  })
+  const RULES = { CapAdd: 'capability: HostConfig.CapAdd', SecurityOpt: 'security option: HostConfig.SecurityOpt', MaskedPaths: 'system paths: HostConfig.MaskedPaths', ReadonlyPaths: 'system paths: HostConfig.ReadonlyPaths' }
+  // runsc is no name Purgatorium gives a runtime: refused as that, whatever goes with it
+  const NO_RUNTIME = Object.fromEntries(Object.keys(OWN_KERNEL).map(k => [k, 'value: HostConfig.Runtime']))
+  it.each([['runc', RULES], ['sysbox-runc', RULES], ['', RULES], ['runsc', NO_RUNTIME]])('refused on %j, each by its own rule', async (Runtime, rules) => {
+    const got: Record<string, string> = {}
+    for (const [k, v] of Object.entries(OWN_KERNEL)) got[k] = await refusal(checkCreate(sandbox({ Runtime, [k]: v }), host))
+    expect(got).toEqual(rules)
+  })
+  it('no helper runs on gVisor, whatever it asks for', async () => {
+    const helpers = [
+      { ...helper('restic', { CapAdd: ['SYS_ADMIN'], SecurityOpt: WITH_PROFILE, Runtime: 'gvisor' }, SNAPSHOTS), Image: RESTIC_IMAGE },
+      { ...helper('clone', { Runtime: 'gvisor', CapAdd: ['ALL'] }, CLONE_PACK), Image: 'debian:13-slim' },
+      helper('nudge', { Runtime: 'gvisor' }, runs(helperCommand('nudge'))),
+      helper('gvisor-version', { Runtime: 'gvisor' }, runs(helperCommand('gvisor-version'))),
+    ]
+    for (const body of helpers) expect(await refusal(checkCreate(body, host))).toBe('value: HostConfig.Runtime')
   })
 
   it('/dev/kvm', async () => {
@@ -918,6 +952,7 @@ describe('p9m rules: the egress gateway', () => {
     ['a log driver that writes elsewhere', gateway({ LogConfig: { Type: 'syslog', Config: null } }), 'value: HostConfig.LogConfig.Type'],
     ['in Sysbox', gateway({ Runtime: 'sysbox-runc' }), 'value: HostConfig.Runtime'],
     ['in Kata', gateway({ Runtime: 'kata' }), 'value: HostConfig.Runtime'],
+    ['on gVisor', gateway({ Runtime: 'gvisor' }), 'value: HostConfig.Runtime'],
     // Its networks: exactly its sandbox's and egress-net
     ['on traefik-net', onNets(gateway(), [`${SANDBOX}_default`, EGRESS_NETWORK, 'traefik-net']), 'network: NetworkingConfig.EndpointsConfig.traefik-net'],
     ['on Docker\'s bridge (a way out)', gateway({ NetworkMode: 'bridge' }), 'network: HostConfig.NetworkMode'],

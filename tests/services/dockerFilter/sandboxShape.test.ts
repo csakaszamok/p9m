@@ -6,7 +6,7 @@ import { servicesIn } from '../../../services/dockerFilter/images'
 import { AUTH_RULE, COMMAND_RULE, ENV_RULE, IMAGE_RULE, MOUNT_RULE, RUNTIME_RULE, runtimesOf, SERVICE_RULE } from '../../../services/dockerFilter/sandboxShape'
 import { fakeHost, SANDBOX } from '../../helpers/filterHost'
 import { createBodies, type CreateBody, withOldMounts } from '../../helpers/composeBodies'
-import { compose025, newCompose, oldCompose, RUNTIME_NAMES, VM_BASE } from '../../helpers/sandboxCompose'
+import { compose025, newCompose, oldCompose, OLD_RUNTIME_NAMES, RUNTIME_NAMES, VM_BASE } from '../../helpers/sandboxCompose'
 import { withSubpaths } from '../../../services/subpathForm'
 import { withMounts } from '../../../services/hostMounts'
 import { withLimits } from '../../../services/resources'
@@ -43,7 +43,7 @@ describe.each(RUNTIME_NAMES)('a sandbox made with runtimes/%s.yaml passes, whate
     await passes(newCompose(rt, SANDBOX, { gateway: true }))
     await passes(newCompose(rt, SANDBOX, { gateway: true, oldEngine: true }))
   })
-  it('as 0.25.0 made it: every service with a file of its own is refused, and what the migration makes of it passes', async () => {
+  it.runIf((OLD_RUNTIME_NAMES as readonly string[]).includes(rt))('as 0.25.0 made it: every service with a file of its own is refused, and what the migration makes of it passes', async () => {
     const old = compose025(rt, SANDBOX, { gateway: true }), said = await verdicts(old)
     for (const service of ['sandbox', 'frps', ...(rt === 'kata' ? ['dns'] : [])]) expect(said[service], service).toBe(`${OLD_BIND_RULE}: HostConfig.Binds[0]`)
     expect(said.egress).toBe('not allowed: HostConfig.Binds')
@@ -103,6 +103,13 @@ describe('what is not the shape of a runtime is refused', () => {
     ['a sysbox image on Kata', 'sysbox', 'sandbox', b => { b.HostConfig.Runtime = 'kata' }, `${RUNTIME_RULE}: HostConfig.Runtime`],
     ['a Kata image on sysbox', 'sysbox', 'sandbox', b => { b.Image = 'ghcr.io/csakaszamok/foxglove:0.15.0-kata' }, `${RUNTIME_RULE}: HostConfig.Runtime`],
     ['an image by its digest on runc: which one it is, the name does not say', 'qemu', 'sandbox', b => { b.Image = `ghcr.io/csakaszamok/foxglove:0.15.0-qemu@sha256:${'a'.repeat(64)}` }, `${RUNTIME_RULE}: HostConfig.Runtime`],
+    ['a gVisor image on runc, without what only gVisor may have', 'gvisor', 'sandbox', b => { b.HostConfig.Runtime = ''; for (const k of ['CapAdd', 'SecurityOpt', 'MaskedPaths', 'ReadonlyPaths']) delete b.HostConfig[k] }, `${RUNTIME_RULE}: HostConfig.Runtime`],
+    ['a gVisor image on Kata', 'gvisor', 'sandbox', b => { b.HostConfig.Runtime = 'kata' }, `${RUNTIME_RULE}: HostConfig.Runtime`],
+    ['a Kata image on gVisor', 'gvisor', 'sandbox', b => { b.Image = 'ghcr.io/csakaszamok/foxglove:0.15.0-kata' }, `${RUNTIME_RULE}: HostConfig.Runtime`],
+    ['a sysbox image on gVisor', 'gvisor', 'sandbox', b => { b.Image = 'ghcr.io/csakaszamok/foxglove:0.15.0-sysbox' }, `${RUNTIME_RULE}: HostConfig.Runtime`],
+    ['frps on gVisor', 'gvisor', 'frps', b => { b.HostConfig.Runtime = 'gvisor' }, `${RUNTIME_RULE}: HostConfig.Runtime`],
+    ['socat on gVisor', 'gvisor', 'socat', b => { b.HostConfig.Runtime = 'gvisor' }, `${RUNTIME_RULE}: HostConfig.Runtime`],
+    ['dns on gVisor', 'gvisor', 'dns', b => { b.HostConfig.Runtime = 'gvisor' }, `${RUNTIME_RULE}: HostConfig.Runtime`],
     ['frps on sysbox', 'sysbox', 'frps', b => { b.HostConfig.Runtime = 'sysbox-runc' }, `${RUNTIME_RULE}: HostConfig.Runtime`],
     ['a sandbox image as frps', 'qemu', 'frps', b => { b.Image = 'ghcr.io/csakaszamok/foxglove:0.15.0-qemu' }, `${IMAGE_RULE}: Image`],
     ["socat's image as the sandbox", 'sysbox', 'sandbox', b => { b.Image = 'ghcr.io/csakaszamok/socat:1.8.1.3' }, `${IMAGE_RULE}: Image`],
@@ -192,6 +199,7 @@ describe("an image's OCI runtime", () => {
   it("by the tag's ending when no file names it; never runc for one that says nothing", () => {
     expect(runtimesOf('csakaszamok/foxglove:0.11.0-sysbox', [])).toEqual(['sysbox-runc'])
     expect(runtimesOf('ghcr.io/csakaszamok/foxglove:0.12.0-qemu', [])).toEqual(['runc'])
+    expect(runtimesOf('ghcr.io/csakaszamok/foxglove:0.17.0-gvisor', [])).toEqual(['gvisor'])
     for (const image of ['csakaszamok/foxglove:0.9.1', 'box:1.0-toString', `ghcr.io/csakaszamok/foxglove@sha256:${'a'.repeat(64)}`]) expect(runtimesOf(image, []), image).toEqual(['sysbox-runc', 'kata'])
   })
 })

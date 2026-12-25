@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # What the release workflows (release.yml, claude-code-images.yml, codex-image.yml) sign, and how: Cosign, with the workflow's own
 # identity from GitHub (no key is kept anywhere), each signature checked right after. docs/verify.md is the other end.
-#   scripts/sign-release.sh image <name> <sha256:digest> [<file>]  sign an image; its SBOM into the file
+#   scripts/sign-release.sh image <name> <sha256:digest> [<file>]  sign an image; its SBOM into the file (of one for
+#     more platforms than amd64, an SBOM each: <x>.spdx.json amd64's, <x>-arm64.spdx.json)
 #   scripts/sign-release.sh tag   <name> <sha256:digest> <tag>...  give the signed image its tags (name:tag)
 #   scripts/sign-release.sh files <dir>                           SHA256SUMS of a folder's files, its signature, provenance
 #   scripts/sign-release.sh sbom  <name:tag> <file>               the SBOM of an image that is out, if it has one
@@ -41,21 +42,45 @@ else
     --certificate-github-workflow-sha "$GITHUB_SHA")
 fi
 
+# The platforms of an image with more than one, each on its line; else one empty line. buildx keeps the SBOMs and
+# provenance of such an image by platform. (The "unknown" entries of the index are the attestations themselves)
+image_platforms() {
+  docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -r '
+    [.manifests // [] | .[].platform | select(.os != "unknown")
+      # As buildx names them: with the variant, save for the v8 of arm64
+      | "\(.os)/\(.architecture)" + (if .variant and .architecture != "arm64" then "/\(.variant)" else "" end)]
+    | if length < 2 then "" else .[] end'
+}
+
+# part <SBOM|Provenance> <platform or empty>: where buildx's template has it
+part() { if [ -n "$2" ]; then echo "(index .$1 \"$2\")"; else echo ".$1"; fi; }
+
 image_sbom() {
-  docker buildx imagetools inspect "$1" --format '{{json .SBOM.SPDX}}' > "$2" \
-    && jq -e '((.spdxVersion // "") | startswith("SPDX-")) and (.packages | length > 0)' "$2" >/dev/null && return
-  rm -f "$2"
-  return 1
+  local platforms platform file
+  platforms=$(image_platforms "$1") || return 1
+  # docker reads none of the loop's own input, the list of platforms
+  while read -r platform; do
+    case $platform in
+      ""|linux/amd64) file=$2 ;;
+      *) file=${platform#*/}; file=${2%.spdx.json}-${file//\//-}.spdx.json ;;
+    esac
+    docker buildx imagetools inspect "$1" --format "{{json $(part SBOM "$platform").SPDX}}" </dev/null > "$file" \
+      && jq -e '((.spdxVersion // "") | startswith("SPDX-")) and (.packages | length > 0)' "$file" >/dev/null \
+      || { rm -f "$file"; return 1; }
+  done <<<"$platforms"
 }
 
 check_image() { cosign verify "${check[@]}" "$1@$2" >/dev/null; }
 
 sign_image() {
-  local name=$1 digest=$2 sbom=${3:-$work/sbom.json}
+  local name=$1 digest=$2 sbom=${3:-$work/sbom.json} platforms platform
   # Both are in the image's index, so the signature on its digest covers them
   image_sbom "$name@$digest" "$sbom" || { echo "$name@$digest has no SBOM" >&2; exit 1; }
-  docker buildx imagetools inspect "$name@$digest" --format '{{json .Provenance.SLSA}}' \
-    | jq -e '.buildDefinition and .runDetails' >/dev/null || { echo "$name@$digest has no provenance" >&2; exit 1; }
+  platforms=$(image_platforms "$name@$digest")
+  while read -r platform; do
+    docker buildx imagetools inspect "$name@$digest" --format "{{json $(part Provenance "$platform").SLSA}}" </dev/null \
+      | jq -e '.buildDefinition and .runDetails' >/dev/null || { echo "$name@$digest has no provenance" >&2; exit 1; }
+  done <<<"$platforms"
   cosign sign "${sign[@]}" "$name@$digest"
   check_image "$name" "$digest"
   echo "signed: $name@$digest"
@@ -114,5 +139,5 @@ case "$cmd" in
   sbom) image_sbom "$@" ;;
   check-image) check_image "$@" ;;
   check-files) check_files "$@" ;;
-  *) sed -n '2,10p' "$0" >&2; exit 2 ;;
+  *) sed -n '2,11p' "$0" >&2; exit 2 ;;
 esac

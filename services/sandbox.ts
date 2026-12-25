@@ -10,7 +10,7 @@ import { LoginDownError } from './login/client'
 import { proofFor, staleProofs } from './login/context'
 import { login } from './login/index'
 import { ownerKeysOf, lookAtKeysAgain, refreshSshKeys, withOwnerKeys, type OwnerKeys } from './sandboxKeys'
-import { getSandbox, listSandboxes, listSandboxStates, sandboxMeta, suggestName, type SandboxInfo } from './sandboxView'
+import { getSandbox, listSandboxes, listSandboxStates, sandboxMeta, type SandboxInfo } from './sandboxView'
 import { openSleepSession, primeRun, withoutProbes } from './sleepSession'
 import { createStepTimer } from './stepTimer'
 import { waitForTunnels } from './tunnelWait'
@@ -57,7 +57,7 @@ async function onCreatorsList(caller: Caller, name: string): Promise<void> {
 /** The sandboxes, as the web uses them: the executor's operations, with what needs the network around them. */
 export const sandboxService = {
   // What the web shows of the sandboxes: sandboxView.ts
-  suggestName, listSandboxes, listSandboxStates, getSandbox, sandboxMeta,
+  listSandboxes, listSandboxStates, getSandbox, sandboxMeta,
 
   /** Creates a sandbox, and answers once its addresses do; a request to them meanwhile waits (wake.ts). */
   async createSandbox(caller: Caller, args: Omit<CreateArgs, 'ownerKeys'>): Promise<CreateSandboxResult> {

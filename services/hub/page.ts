@@ -17,10 +17,10 @@ export function hubPage(opts: { title: string; viewer: HubSession }): string {
 <div class="tools"><input id="q" type="search" placeholder="Search apps…" aria-label="Search apps">
 <div class="seg" id="sort"><button data-v="popular" class="on">Popular</button><button data-v="new">New</button></div>
 <div class="seg" id="filter"><button data-v="all" class="on">All</button><button data-v="running">Running</button><button data-v="asleep">Asleep</button></div></div>
-<ul id="apps" class="apps" aria-live="polite"></ul>
+<ul id="apps" class="apps" aria-live="polite" data-more="apps" data-more-what="apps"></ul>
 <div id="empty" class="empty" hidden><p>No apps here yet.</p><p>To publish one, add <code>p9m.publish: "true"</code> to its container's labels.
 <a href="https://csakaszamok.github.io/p9m/latest/hub/" target="_blank" rel="noopener">How to publish</a></p></div>
-</main>${aboutFoot('footer')}<script src="/assets/hub.js"></script></body></html>`
+</main>${aboutFoot('footer')}<script src="/assets/more.js"></script><script src="/assets/hub.js"></script></body></html>`
 }
 
 export function hubLoginPage(opts: { title: string; error: string | null; sso: string | null; admin?: boolean }): string {

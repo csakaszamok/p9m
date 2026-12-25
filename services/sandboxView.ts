@@ -5,7 +5,6 @@ import { appEntriesOffline } from './appUrls'
 import { appsDomain } from './domains'
 import { executor } from './executor'
 import type { Caller, SandboxMeta, SandboxState } from './executor/types'
-import { freeRawName } from './sandboxNames'
 import { sandboxDir, sandboxParent } from './sandboxPaths'
 import { loadTemplate } from './templateLoader'
 
@@ -69,9 +68,6 @@ export function justStarted(state: SandboxState | null | undefined, now = Date.n
 export function markStarted(name: string, startedAt: string): void {
   upSince.set(name, startedAt)
 }
-
-/** A free name to begin with (GET /sandbox-name). Null when none was found. */
-export const suggestName = async (): Promise<string | null> => freeRawName()
 
 /** The sandboxes `only` lets through (all without it), each with its app links: the running ones are asked, so
  * filter here, not afterwards (a user's list asks their own sandboxes, not every one on the server). */

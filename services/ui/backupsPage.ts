@@ -11,6 +11,7 @@ import { executor } from '../executor'
 import { AS_NEW_TEXT, beingMadeText, DAMAGED, entryNote, failedText, FOREIGN_TEXT, KEPT_TEXT, lastText, NOT_BACKED_UP, QEMU_NO_BACKUPS, restoreText, shortName, sizeText, storedText, TURN_ON_TEXT, type Words } from '../backup/words'
 import { aboutFoot } from './aboutFoot'
 import { activatePage } from './activatePage'
+import { moreDetails } from './more'
 import { brandTitle, faviconTag, logoImg, titleSuffix } from './brand'
 import { escapeHtml, html, htmlTag } from './layout'
 
@@ -76,13 +77,14 @@ function whenForm(name: string, state: BackupState | null): string {
       <button class="primary">${on ? 'Save' : 'Turn on'}</button>`)
 }
 
-/** of: whose backup it is. inPlace: the sandbox's name, if it can be restored in place; failed: its last restore did */
-function restoreForms(of: Record<string, string>, entry: BackupEntry, inPlace: string | null, failed = false): string {
+/** of: whose backup it is. inPlace: the sandbox's name, if it can be restored in place; failed: its last restore did.
+ * removed: the name of a removed sandbox, whose own name may be chosen; the server names a new one otherwise */
+function restoreForms(of: Record<string, string>, entry: BackupEntry, inPlace: string | null, failed = false, removed?: string): string {
   const fields = { ...of, do: 'restore', entry: entry.id }
   const short = inPlace === null ? '' : escapeHtml(shortName(inPlace))
   return `<details class="bk-more"><summary>Restore…</summary><div class="bk-form">
       <h3>As a new sandbox</h3>
-      ${form({ ...fields, how: 'new' }, `<label>Its name<input name="name" required maxlength="63" pattern="[a-z0-9][a-z0-9_\\-]{0,62}" placeholder="${escapeHtml(inPlace === null ? 'shop-restored' : `${shortName(inPlace)}-restored`)}" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+      ${form({ ...fields, how: 'new' }, `${removed === undefined ? '' : `<label class="check"><input type="checkbox" name="old" value="1"> Under its old name, <b>${escapeHtml(shortName(removed))}</b></label>`}
       <p class="muted">${AS_NEW_TEXT}</p>
       <button class="primary">Restore as a new sandbox</button>`)}
       ${inPlace === null ? '' : `<details><summary>In place</summary>
@@ -104,6 +106,17 @@ function storedLine(backups: BackupEntry[]): string {
   return stored === null ? '' : `<span class="muted">${storedText(stored)}</span>`
 }
 
+
+const entryList = (rows: string[]) => moreDetails(rows, 'backups', list => `<ul>${list}</ul>`)
+
+/** One with work under way or with a problem is shown however far down the page it is */
+function mustShow(part: PageSandbox): boolean {
+  if ('removing' in part || 'damaged' in part) return true
+  if ('qemu' in part) return false
+  const { state, hold, failed, doing, beingMade } = part
+  const last = state?.last?.result
+  return !!(hold || failed || doing || beingMade.length || last === 'failed' || last === 'missed' || state?.lastRestore?.result === 'failed')
+}
 
 const doingLine = (what: string) => `<p><span class="status starting" data-doing>${what}</span></p>`
 const makingLines = (names: string[], w: Words) => names.map(n => doingLine(beingMadeText(n, w))).join('')
@@ -147,7 +160,7 @@ function sandboxPart(part: PageSandbox, w: Words): string {
     const inPlace = state.foreign && !failed ? null : name
     const entries = state.backups.map(b => entryRow(b, free ? restoreForms({ sandbox: name }, b, inPlace, failed) : '', failed ? hold?.safety : undefined))
     lines.push(makingLines(part.beingMade, w), row('Last', lastText(state, w), now))
-    if (entries.length) lines.push(row('Backups', `<ul>${entries.join('')}</ul>`))
+    if (entries.length) lines.push(row('Backups', entryList(entries)))
     if (state.lastRestore) lines.push(row('Restore', restoreText(state.lastRestore, w)))
   }
   return section(name, stateHead(name, state), lines.join('\n  '))
@@ -155,10 +168,10 @@ function sandboxPart(part: PageSandbox, w: Words): string {
 
 function deletedPart(d: PageDeleted, keepDeletedMs: number, w: Words): string {
   const until = Date.parse(d.deletedAt) + keepDeletedMs
-  const entries = d.backups.map(b => entryRow(b, restoreForms({ deleted: d.backupId }, b, null)))
+  const entries = d.backups.map(b => entryRow(b, restoreForms({ deleted: d.backupId }, b, null, false, d.nameFree ? d.name : undefined)))
   return section(d.name, `<span class="muted">Deleted ${time(d.deletedAt)}${isNaN(until) ? '' : `, its backups are kept until ${time(until)}`}</span>${storedLine(d.backups)}`, [
     makingLines(d.beingMade, w),
-    row('Backups', `<ul>${entries.join('')}</ul>`),
+    row('Backups', entryList(entries)),
     d.lastRestore ? row('Restore', restoreText(d.lastRestore, w)) : '',
   ].join('\n  '))
 }
@@ -177,8 +190,9 @@ export async function backupsPage(req: Request, session: Session, keepDeletedMs:
   const w = htmlWords(s => escapeHtml(String(s)))
   const page = await executor().call({ sub: session.sub, role: session.role, via: 'session' }, 'backup.page', {})
   const deleted = page.deleted === null ? warning('The backups of deleted sandboxes cannot be told. Ask the administrator.')
-    : page.deleted.map(d => partOrProblem(d.name, () => deletedPart(d, keepDeletedMs, w))).join('\n')
-  const list = `${page.sandboxes.map(e => partOrProblem(e.name, () => sandboxPart(e, w))).join('\n') || '<p class="muted">You have no sandboxes.</p>'}
+    : moreDetails(page.deleted.map(d => partOrProblem(d.name, () => deletedPart(d, keepDeletedMs, w))), 'deleted sandboxes', rows => rows, (_, i) => page.deleted![i].beingMade.length > 0 || page.deleted![i].lastRestore?.result === 'failed')
+  const sandboxes = moreDetails(page.sandboxes.map(e => partOrProblem(e.name, () => sandboxPart(e, w))), 'sandboxes', rows => rows, (_, i) => mustShow(page.sandboxes[i]))
+  const list = `${sandboxes || '<p class="muted">You have no sandboxes.</p>'}
 ${deleted && `<h2 class="bk-deleted">Deleted sandboxes</h2>\n${deleted}`}`
   const note = noteIn(req, session.sub)
   const name = brandTitle()

@@ -5,7 +5,7 @@ import { runtimeImages } from '../../services/networkMigration'
 import { readMounts } from '../../services/hostMounts'
 import { hostRootVolume } from '../../services/dockerFilter/volumeNames'
 import { withOldMounts } from '../helpers/composeBodies'
-import { compose025, newCompose, RUNTIME_NAMES, VM_BASE } from '../helpers/sandboxCompose'
+import { compose025, newCompose, OLD_RUNTIME_NAMES, VM_BASE } from '../helpers/sandboxCompose'
 
 process.env.RUNTIMES_DIR = './runtimes'
 const NAME = 'p9m-X', OWN = `admin/${NAME}`
@@ -13,7 +13,7 @@ const form = (over: Partial<Form> = {}): Form => ({ own: OWN, stack: 'p9m', root
 // Writable is what a mount is that does not say
 const load = (t: string | null) => yaml.load(t!.replace(/^ *read_only: false\n/gm, ''), { schema: yaml.CORE_SCHEMA }) as { services: Record<string, { image: string; volumes?: unknown[]; labels: Record<string, string> }>; volumes: Record<string, { name?: string; driver_opts?: { o: string } }> }
 
-describe.each(RUNTIME_NAMES)('the 0.25.0 file of %s', rt => {
+describe.each(OLD_RUNTIME_NAMES)('the 0.25.0 file of %s', rt => {
   const images = runtimeImages()
   it('becomes the file a new sandbox gets, behind its gateway or not; and nothing more is to be done', () => {
     for (const gateway of [true, false]) {

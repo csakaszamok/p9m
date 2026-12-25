@@ -84,3 +84,46 @@ describe('ui/backups.js', () => {
     expect(location.reload).toHaveBeenCalled()
   })
 })
+
+describe('ui/backups.js and the long lists', () => {
+  /** A page whose boxes hold two More: one in a sandbox's box, one around the boxes further down */
+  function lists() {
+    const state = { openForm: false, rests: [] as { open: boolean, box: string }[], html: 'A' }
+    const fresh = () => ['p9m-a', ''].map(box => ({ open: false, box }))
+    state.rests = fresh()
+    const rest = (r: { open: boolean, box: string }) => ({ get open() { return r.open }, set open(v: boolean) { r.open = v }, closest: () => r.box ? { dataset: { box: r.box } } : null })
+    const boxes = {
+      get innerHTML() { return state.html },
+      set innerHTML(v: string) { state.html = v; state.rests = fresh() },
+      hasAttribute: () => true,
+      // as the browser answers the selector: an open More is a details[open] too
+      querySelector: (s: string) => state.openForm || (!s.includes(':not(.more-rest)') && state.rests.some(r => r.open)) ? {} : null,
+      querySelectorAll: (s: string) => s === '.more-rest' ? state.rests.map(rest) : [],
+    }
+    let next: (() => Promise<void>) | null = null
+    let answer = 'A'
+    class DOMParser { parseFromString() { return { querySelector: () => ({ innerHTML: answer, hasAttribute: () => true }) } } }
+    vm.runInNewContext(source, {
+      document: { querySelector: () => boxes, querySelectorAll: () => [], hidden: false },
+      Intl: { DateTimeFormat: () => ({ resolvedOptions: () => ({ timeZone: 'UTC' }) }) },
+      Date, DOMParser, fetch: async () => ({ ok: true, text: async () => '' }), location: {}, setTimeout: (f: () => Promise<void>) => { next = f },
+    })
+    const look = async (html: string) => { answer = html; const f = next!; next = null; await f() }
+    return { state, look }
+  }
+  it('an open More does not stop the page from following what is being done, and stays open', async () => {
+    const p = lists()
+    p.state.rests[0].open = true
+    await p.look('B')
+    expect([p.state.html, p.state.rests.map(r => r.open)]).toEqual(['B', [true, false]])
+    p.state.rests[1].open = true
+    await p.look('C')
+    expect([p.state.html, p.state.rests.map(r => r.open)]).toEqual(['C', [true, true]])
+  })
+  it('an open form is still left alone', async () => {
+    const p = lists()
+    p.state.openForm = true
+    await p.look('B')
+    expect(p.state.html).toBe('A')
+  })
+})

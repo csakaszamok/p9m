@@ -262,6 +262,14 @@ describe('what may never be done to the host', () => {
     expect(await outcome(exec, CALLERS.admin, 'sandbox.create', { ...SAMPLE['sandbox.create'] as object, runtime: 'qemu', template: 'starter' })).toBe('ok')
   })
 
+  it('a name for a new sandbox is taken from nobody but the admin token (restore-backups.mjs)', async () => {
+    const { inner } = fakeInner()
+    const exec = checked(inner, deps())
+    const named = { ...SAMPLE['sandbox.create'] as object, rawName: 'n' }
+    for (const [who, c] of Object.entries(CALLERS)) expect(await outcome(exec, c, 'sandbox.create', named), who).toBe(who === 'admin' ? 'ok' : 403)
+    for (const c of [CALLERS.owner, CALLERS.adminSession]) await expect(exec.call(c, 'sandbox.create', { ...named, owner: c.sub } as never)).rejects.toMatchObject({ status: 403, message: 'rawName: the server names a new sandbox' })
+  })
+
   it("limits: a user up to SANDBOX_MAX_*, the admin up to the host's", async () => {
     const { inner } = fakeInner()
     const exec = checked(inner, deps())

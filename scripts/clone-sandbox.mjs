@@ -2,9 +2,9 @@
 // Copies a sandbox: its apps, their data and its files, to a new sandbox on this server or on another one.
 // In the p9m-executor container, as the admin (docs: copy-sandbox.md):
 //   docker compose exec p9m-executor node /app/scripts/clone-sandbox.mjs pack <sandbox> [--no-consent --reason "..."]
-//   docker compose exec p9m-executor node /app/scripts/clone-sandbox.mjs unpack <copy> <new name> [--owner <e-mail>]
-// A new sandbox is made for the copy and only its volumes are replaced, so its addresses, certificates, keys and paths
-// are its own, for its own name and server.
+//   docker compose exec p9m-executor node /app/scripts/clone-sandbox.mjs unpack <copy> [--owner <e-mail>]
+// A new sandbox is made for the copy and only its volumes are replaced, so its name (Purgatorium gives it), addresses,
+// certificates, keys and paths are its own, for this server.
 import { spawn, execFile } from 'node:child_process'
 import { saveOutput } from './save-output.mjs'
 import { createHash } from 'node:crypto'
@@ -327,7 +327,7 @@ async function pack(name, opts) {
   console.log(`\nCopy made: ${id}\nOn the host: data/executor/copies/${id} (it holds the sandbox's data and passwords: keep it safe, delete it when done)`)
 }
 
-async function unpack(id, newName, opts) {
+async function unpack(id, opts) {
   if (!/^[a-z0-9][a-z0-9_.:-]*$/i.test(id)) die(`not a copy's name: ${id}`)
   const dir = path.join(COPIES, id)
   const manifestFile = path.join(dir, 'manifest.json')
@@ -352,7 +352,7 @@ async function unpack(id, newName, opts) {
 
   const m = manifest.limits?.memory
   const created = await apiOk('POST', '/sandboxes', {
-    name: newName, owner: opts.owner ?? manifest.owner, runtime: manifest.runtime, template: manifest.template, create_inner_stack: false,
+    owner: opts.owner ?? manifest.owner, runtime: manifest.runtime, template: manifest.template, create_inner_stack: false,
     ...(manifest.limits ? { cpus: manifest.limits.cpus, memory: `${Math.round(m / 1048576)}m` } : {}),
     ...(manifest.idle_timeout ? { idle_timeout: manifest.idle_timeout } : {}),
     ...(manifest.deep_sleep_after ? { deep_sleep_after: manifest.deep_sleep_after } : {}),
@@ -407,7 +407,7 @@ function parse(argv) {
   return { args, opts }
 }
 
-const usage = 'usage: clone-sandbox pack <sandbox> [--no-consent --reason "..."] | unpack <copy> <new name> [--owner <e-mail>]'
+const usage = 'usage: clone-sandbox pack <sandbox> [--no-consent --reason "..."] | unpack <copy> [--owner <e-mail>]'
 
 // Run as a command, not when a test imports it
 if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {
@@ -415,7 +415,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process
   if (command === 'pack' && rest.length === 1) {
     if (opts.noConsent && !opts.reason.trim()) die('--no-consent needs --reason "..."')
     await pack(rest[0], opts).catch(failed)
-  } else if (command === 'unpack' && rest.length === 2) {
-    await unpack(rest[0], rest[1], opts).catch(failed)
+  } else if (command === 'unpack' && rest.length === 1) {
+    await unpack(rest[0], opts).catch(failed)
   } else die(usage, 2)
 }

@@ -26,18 +26,28 @@ command -v jq >/dev/null || fail "jq is needed"
 api "$API/runtimes" | jq -e '.[] | select(.name == "sysbox-vm" and .missing == null and .docker == false)' >/dev/null \
   || fail "GET /runtimes has no sysbox-vm that can run here with docker: false: $(api "$API/runtimes" | jq -c '[.[] | {name, missing, docker}]')"
 
-raw="vm$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-full=p9m-$raw
-other=
+# The sandboxes' names, as the server gives them (raw: without the prefix)
+full= raw= other=
 cleanup() { set +e; for n in $full $other; do api -X DELETE "$API/sandboxes/$n" >/dev/null 2>&1; done; docker image rm "$OLD_IMAGE" >/dev/null 2>&1; rm -rf "$TMP"; }
 OLD_IMAGE=
 trap cleanup EXIT
+# new_vm WHAT BODY: a create that must succeed; its name is in $made
+new_vm() {
+  local code
+  code=$(call POST /sandboxes "$2")
+  case "$code" in 201|4*) ;; *) unnamed "$1 ($code)";; esac
+  [ "$code" = 201 ] || fail "$1: $(body)"
+  made=$(name_of "$(body)") || { unnamed "$1"; fail "$1: no name in the answer"; }
+}
 
 # 1. Only the empty template
-[ "$(call POST /sandboxes "{\"name\":\"${raw}x\",\"runtime\":\"sysbox-vm\",\"template\":\"starter\"}")" = 400 ] \
-  && pass "A VM with the starter template: 400 ($(jq -r .error "$TMP/body"))" || fail "starter template: $(body)"
-[ "$(call POST /sandboxes "{\"name\":\"$raw\",\"runtime\":\"sysbox-vm\",\"template\":\"empty\"}")" = 201 ] || fail "create: $(body)"
-full=$(jq -r .name "$TMP/body")
+# Refused for the template, not for anything else of the request
+code=$(call POST /sandboxes '{"runtime":"sysbox-vm","template":"starter"}')
+[ "$code" != 201 ] || other=$(name_of "$(body)") || unnamed "the VM with the starter template"
+[ "$code" = 400 ] && ! jq -r .error "$TMP/body" | grep -q 'name is not taken' \
+  && pass "A VM with the starter template: 400 ($(jq -r .error "$TMP/body"))" || fail "starter template: $code $(body)"
+new_vm "create" '{"runtime":"sysbox-vm","template":"empty"}'
+full=$made raw=${made#p9m-}
 # Its generated SSH key comes with the create answer (once)
 jq -r '.ssh_private_key // empty' "$TMP/body" > "$TMP/key"
 [ -s "$TMP/key" ] || fail "the create answer has no ssh_private_key"
@@ -72,8 +82,8 @@ pass "root logs in over SSH through $host"
 # 2b. A machine-id of its own (the image has none), the same after each start below
 machine_id() { sbx "$1" cat /etc/machine-id 2>/dev/null | tr -d '\r' || true; }
 MACHINE=$(machine_id "$full")
-[ "$(call POST /sandboxes "{\"name\":\"${raw}o\",\"runtime\":\"sysbox-vm\",\"template\":\"empty\"}")" = 201 ] || fail "a second one: $(body)"
-other=$(jq -r .name "$TMP/body")
+new_vm "a second one" '{"runtime":"sysbox-vm","template":"empty"}'
+other=$made
 has_id() { [[ "$(machine_id "$1")" =~ ^[0-9a-f]{32}$ ]]; }
 wait_for 60 "the second VM has a machine-id" has_id "$other"
 has_id "$full" && [ "$(machine_id "$other")" != "$MACHINE" ] && [ "$(sbx "$full" cat /var/lib/dbus/machine-id | tr -d '\r')" = "$MACHINE" ] \

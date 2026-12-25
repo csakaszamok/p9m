@@ -45,6 +45,9 @@ describe('BASE_LIST', () => {
     for (const h of ['registry.npmjs.org', 'pypi.org', 'github.com:22', '*.githubusercontent.com', 'api.anthropic.com']) expect(BASE_LIST).toContain(h)
     for (const h of BASE_LIST) expect(parseTarget(h), h).not.toBeNull()
   })
+  it('holds both names of Alpine\'s package server: the older images use dl-cdn, 3.25 uses cdn', () => {
+    for (const h of ['dl-cdn.alpinelinux.org', 'cdn.alpinelinux.org']) expect(BASE_LIST).toContain(h)
+  })
 })
 
 describe('settings', () => {

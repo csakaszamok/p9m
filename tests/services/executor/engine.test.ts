@@ -12,9 +12,14 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs() })
 
 describe('engineProblem', () => {
   it.each([['25.0.5', '1.44'], ['24', '1.43'], ['20.10.24+dfsg1', '1.41'], ['dev', '1.44'], ['', '1.44'], ['25.0.5', ''], ['24', '']])('Docker Engine %j, API %j: too old', (engine, api) => {
-    expect(engineProblem(v(engine, api))).toMatch(/needs Docker Engine 26\.0 \(API 1\.45\) and Docker Compose 2\.26\.0/)
+    expect(engineProblem(v(engine, api))).toMatch(/needs Docker Engine 26\.0\.2 \(API 1\.45\) and Docker Compose 2\.26\.0/)
   })
-  it.each([['26.0.0', '1.45'], ['26.1.4-ce', '1.45'], ['27.0.0-rc.1', '1.46'], ['29.1', '1.52'], ['26.1.5+dfsg1', '1.45'], ['28.2.2-0ubuntu1~24.04.1', '1.50'],
+  it.each([['26.0.0', '1.45'], ['26.0.1', '1.45'], ['v26.0.1-ce', '1.45'], ['26.0.0+dfsg1', ''], ['26.0.0-rc.3', '1.45']])('Docker Engine %j, API %j: refused, with why and both ways on', (engine, api) => {
+    const said = engineProblem(v(engine, api))!
+    for (const part of [engine, 'needs Docker Engine 26.0.2', 'an open docker exec can hang', 'nothing was changed; update Docker, or go back to the newest 0.26', 'then docker compose up -d']) expect(said).toContain(part)
+    expect(said).not.toContain('\n')
+  })
+  it.each([['26.0.2', '1.45'], ['26.0.10', '1.45'], ['26.1.0', '1.45'], ['26.1.1', '1.45'], ['26.1.4-ce', '1.45'], ['27.0.0-rc.1', '1.46'], ['29.1', '1.52'], ['26.1.5+dfsg1', '1.45'], ['28.2.2-0ubuntu1~24.04.1', '1.50'],
     // The API is the engine's own word on what it can do, whatever its version is called
     ['dev', '1.45'], ['', '1.48'], ['0.0.0-20251201', '1.52'], ['5f3e2a1', '1.47'], ['library-import', '1.51'], ['25.0.13', '1.45'], ['x', '2.0'],
     // No API version: then the engine's
@@ -25,6 +30,17 @@ describe('engineProblem', () => {
   })
   it.each(['v2.25.0', '2.25.0', '2.9.0', '1.29.2'])('Compose %s: too old', compose => { expect(engineProblem(v('29.1.0', '1.52', compose))).toContain(compose.replace('v', '')) })
   it.each(['2.26.0', 'v2.26.0', '5.8.1', '2.29.1-desktop.1', '2.33.1+ds1-0ubuntu1', 'dev', ''])('Compose %j: goes on', compose => { expect(engineProblem(v('29.1.0', '1.52', compose))).toBeNull() })
+  it.each([['dev', '1.45'], ['', '1.45'], ['0.0.0-20251201', '1.45'], ['26.0', '1.45'], ['26', '1.45'], ['v26.0-ce', '1.45'], ['26.0', '']])('Docker Engine %j, API %j may be 26.0.0 or 26.0.1: goes on, and says so', async (engine, api) => {
+    const log = vi.fn((_s: string) => {})
+    await requireEngine(async () => v(engine, api), { log })
+    expect(log).toHaveBeenCalledTimes(1)
+    expect(log.mock.calls[0][0]).toMatch(/^\[executor\] WARNING: .*26\.0\.0 and 26\.0\.1 are not supported.*does not say which it is.*going on.*26\.0\.2/)
+  })
+  it.each([['26.0.2', '1.45'], ['26.1', '1.45'], ['26.1.4-ce', ''], ['25.0.13', '1.45'], ['dev', '1.46'], ['', '1.52'], ['26.0', '1.46'], ['27', '']])('Docker Engine %j, API %j is neither: not a word', async (engine, api) => {
+    const log = vi.fn((_s: string) => {})
+    await requireEngine(async () => v(engine, api), { log })
+    expect(log).not.toHaveBeenCalled()
+  })
   it('names both versions, what is needed, and both ways on, in one line', () => {
     const said = engineProblem(v('25.0.5', '1.44', 'v2.39.1'))!
     for (const part of ['25.0.5', '1.44', '2.39.1', 'nothing was changed; update Docker, or go back to the newest 0.25', 'then docker compose up -d']) expect(said).toContain(part)
@@ -59,7 +75,7 @@ describe('looseSources', () => {
   it('for the line at the end of the migrations: the same, and also that Docker did not say its version on a host that filters loosely', async () => {
     const ask = async () => v('26.1.4', '1.45'), silent = async () => { throw new Error('no answer') }
     expect(await looseSources({ ask, read: () => '2\n' })).toMatch(/^with Docker Engine 26\.1\.4 .*Update Docker to 27\.0/)
-    expect(await looseSources({ ask: silent, read: () => '2' })).toMatch(/no answer.*26\.0\.1 to 26\.1/)
+    expect(await looseSources({ ask: silent, read: () => '2' })).toMatch(/no answer.*26\.0\.2 to 26\.1/)
     expect(await looseSources({ ask: async () => v('29.1.0', '1.52'), read: () => '2' })).toBeNull()
     expect(await looseSources({ ask: silent, read: () => '1' })).toBeNull()
     expect(await looseSources({ ask, read: () => { throw new Error('ENOENT') } })).toBeNull()
@@ -70,7 +86,8 @@ describe('requireEngine', () => {
   const quiet = () => ({ sleep: vi.fn(async (_ms: number) => {}), log: vi.fn((_s: string) => {}) })
   it('an old engine: EngineTooOld; a new one: goes on', async () => {
     await expect(requireEngine(async () => v('25.0.5', '1.44'), quiet())).rejects.toBeInstanceOf(EngineTooOld)
-    await requireEngine(async () => v('26.0.0', '1.45'), quiet())
+    await expect(requireEngine(async () => v('26.0.1', '1.45'), quiet())).rejects.toBeInstanceOf(EngineTooOld)
+    await requireEngine(async () => v('26.0.2', '1.45'), quiet())
   })
   it('Docker does not answer: waited for, said once in a while, not taken for old', async () => {
     let n = 0

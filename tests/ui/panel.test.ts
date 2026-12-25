@@ -2,6 +2,17 @@ import { describe, it, expect } from 'vitest'
 import { createRequire } from 'module'
 const P = createRequire(import.meta.url)('../../ui/panel.js')
 
+describe('a runtime in the New dialog\'s picker', () => {
+  it('says that it is beta, and why it cannot run here', () => {
+    expect(P.runtimeOption({ name: 'sysbox', beta: false, description: 'd', missing: null })).toBe('sysbox — d')
+    expect(P.runtimeOption({ name: 'kata', beta: true, description: 'd' })).toBe('kata (beta) — d')
+    expect(P.runtimeOption({ name: 'kata', beta: true, description: 'd', missing: 'x' })).toBe('kata (beta) — d (cannot run here: x)')
+  })
+  it('is plain text: the dialog escapes it', () => {
+    expect(P.runtimeOption({ name: '<a>', description: '&' })).toBe('<a> — &')
+  })
+})
+
 const ctx = { isAdmin: true, me: 'admin', shortName: (n: string) => n.replace(/^p9m-/, ''), tab: 'apps', protocol: 'https:', now: Date.parse('2026-10-04T15:00:00Z') }
 const running = {
   name: 'p9m-shop', owner: 'admin', status: 'running', runtime: 'dind', template: 'starter', created_at: '2026-10-04 13:02:34.871 +0000 UTC',
@@ -912,7 +923,7 @@ describe('nowInDeepSleep: what is said after an unmount that left no containers'
 describe('removedNamesBox (Overview, admin): the names of removed sandboxes', () => {
   it('whose each was, whether there are images, and a button to free it; an unknown owner is said', () => {
     const html = P.removedNamesBox([{ name: 'shop', owner: '<b>a</b>@x.test', removed_at: '2026-10-20T11:00:00Z', images: true }, { name: 'base', owner: null, images: false }], Date.parse('2026-10-20T12:00:00Z'))
-    const [shop, base] = html.split('<tbody>')[1].split('</tr>')
+    const [shop, base] = html.split(/<tbody[^>]*>/)[1].split('</tr>')
     expect(shop).toContain('&lt;b&gt;a&lt;/b&gt;@x.test')
     expect(shop).toContain('1 h ago')
     expect(shop).toContain('<td>yes</td>')
@@ -922,7 +933,7 @@ describe('removedNamesBox (Overview, admin): the names of removed sandboxes', ()
   })
   it('how many an owner has, once it is more than one', () => {
     const of = (name: string, owner: string | null) => ({ name, owner, images: false })
-    const rows = P.removedNamesBox([of('a', 'x@x.test'), of('b', 'x@x.test'), of('c', 'y@x.test'), of('d', null), of('e', null)]).split('<tbody>')[1].split('</tr>')
+    const rows = P.removedNamesBox([of('a', 'x@x.test'), of('b', 'x@x.test'), of('c', 'y@x.test'), of('d', null), of('e', null)]).split(/<tbody[^>]*>/)[1].split('</tr>')
     expect(rows.slice(0, 5).map((r: string) => /\d+ names/.exec(r)?.[0] ?? '')).toEqual(['2 names', '2 names', '', '', ''])
   })
   it('none: no box', () => { expect(P.removedNamesBox([])).toBe('') })
@@ -1118,6 +1129,9 @@ describe('Details: backups (GET /sandboxes/:name/backups)', () => {
     expect(P.backupsSection(view, bctx)).not.toContain(page.TURN_ON_TEXT)
     const restoring = P.backupsSection(view, bctx)
     for (const words of [page.AS_NEW_TEXT, page.KEPT_TEXT]) expect(restoring).toContain(words)
+    // The server names the new one: the form asks for nothing
+    const asNew = /<form data-backup-restore="[^"]*" data-how="new">.*?<\/form>/s.exec(restoring)![0]
+    expect(asNew).not.toMatch(/<input|Its name/)
     expect(restoring).toContain('What it holds now is backed up first, and that is kept for seven days.')
   }, 60_000) // the module brings the backup services with it
 
@@ -1155,10 +1169,6 @@ describe('Details: backups (GET /sandboxes/:name/backups)', () => {
   it('a failed backup\'s problem is said once, on its Last line', () => {
     const html = P.backupsSection({ ...view, problem: `Failed, ${at}: x`, last: { at, result: 'failed', message: 'x', text: `⚠ Failed, ${at}: x` } }, bctx)
     expect(html.match(/Failed, /g)).toHaveLength(1)
-  })
-
-  it('the new name\'s pattern is the page\'s, valid under the v flag', () => {
-    expect(P.backupsSection(view, bctx)).toContain('pattern="[a-z0-9][a-z0-9_\\-]{0,62}"')
   })
 
   it('the form\'s schedule as a cron', () => {

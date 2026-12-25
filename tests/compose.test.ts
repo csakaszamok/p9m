@@ -483,3 +483,16 @@ describe('docker-compose.yml', () => {
     })
   })
 })
+
+describe('docker-compose.desktop.yml', () => {
+  it('adds one service, which nothing can talk to, and tells the executor', () => {
+    const d = yaml.load(fs.readFileSync('docker-compose.desktop.yml', 'utf8')) as any, s = d.services['p9m-gvisor']
+    expect(Object.keys(d.services).sort()).toEqual(['p9m-executor', 'p9m-gvisor'])
+    expect(d.services['p9m-executor']).toEqual({ environment: { P9M_GVISOR_SERVICE: 'on' } })
+    expect(s).toMatchObject({ privileged: true, pid: 'host', network_mode: 'none', restart: 'unless-stopped', volumes: ['p9m_gvisor:/gvisor'] })
+    expect(s.ports ?? s.environment ?? s.env_file).toBeUndefined()
+    expect(s.image).toBe(`ghcr.io/csakaszamok/p9m-gvisor:${fs.readFileSync('images/gvisor/VERSION', 'utf8').trim()}`)
+    expect(d.volumes).toEqual({ p9m_gvisor: { name: 'p9m_gvisor' } })
+  })
+  it('the main compose file has nothing of it', () => expect(fs.readFileSync('docker-compose.yml', 'utf8')).not.toMatch(/p9m-gvisor|P9M_GVISOR/))
+})

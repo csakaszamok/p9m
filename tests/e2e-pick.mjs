@@ -1,11 +1,11 @@
 // Which end-to-end runs a change needs (.github/workflows/pr-e2e.yml): the changed files, one a line on stdin; on
-// stdout one "sysbox.yml <script>" a line, nothing for a change that needs none. Sysbox only, whatever changed: kata
-// and qemu run in the full round (Full e2e), by hand before a new minor version, and with the e2e label.
+// stdout one "sysbox.yml <script>" a line, nothing for a change that needs none. Sysbox only, whatever changed: kata,
+// qemu and gvisor run in the full round (Full e2e), by hand before a new minor version, and with the e2e label.
 import { pathToFileURL } from 'node:url'
 
 /** Cannot change how a sandbox runs: documentation, the web UI's pages, unit tests, what only the repository uses */
 const NONE = [/^docs\//, /\.md$/, /^mkdocs\.yml$/, /^ui\//, /^services\/ui\//, /^tests\/.*\.test\.ts$/, /^plugins\//, /^sablier-themes\//,
-  /^error-pages\//, /^\.github\/(?!workflows\/(sysbox|kata|qemu)\.yml$|actions\/(?!release-))/, /^\.(git|docker)ignore$/, /^\.gitattributes$/, /^(LICENSE|NOTICE|glama\.json|server\.json|vitest\.config\.ts|tsconfig\.json)$/,
+  /^error-pages\//, /^\.github\/(?!workflows\/(sysbox|kata|qemu|gvisor)\.yml$|actions\/(?!release-))/, /^\.(git|docker)ignore$/, /^\.gitattributes$/, /^(LICENSE|NOTICE|glama\.json|server\.json|vitest\.config\.ts|tsconfig\.json)$/,
   /^tests\/e2e-pick\.mjs$/,
   // The releases' own: tried by release.yml's dry run
   /^(scripts|tests)\/sign-release\.sh$/, /^scripts\/release-state\.sh$/,

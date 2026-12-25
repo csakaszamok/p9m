@@ -27,6 +27,7 @@ import { recordSignOut } from '../appAccess/signouts'
 
 const ASSETS: Record<string, [string, string]> = {
   '/assets/hub.js': ['hub.js', 'text/javascript; charset=utf-8'],
+  '/assets/more.js': ['more.js', 'text/javascript; charset=utf-8'],
   '/assets/hub.css': ['hub.css', 'text/css; charset=utf-8'],
   '/assets/logo.svg': ['logo.svg', 'image/svg+xml'],
   // The About page's (license notices)

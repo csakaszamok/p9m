@@ -179,6 +179,7 @@ ${railNav(view, session.role)}
 <div class="rail-backdrop" data-rail-backdrop></div>
 <main>${breadcrumb(view)}${body}</main>
 </div>
+<script src="/assets/more.js" defer></script>
 <script src="/assets/panel.js" defer></script>
 <script src="/assets/audit.js" defer></script>
 <script src="/assets/egress.js" defer></script>
@@ -317,8 +318,6 @@ export const SANDBOX_VIEW_BODY = `
 <dialog data-new-dialog class="wide">
   <form method="dialog" data-new-form>
     <h2>New sandbox</h2>
-    <label>Name <small class="muted" data-name-empty>optional</small><input name="name" pattern="[a-z0-9][a-z0-9_\\-]{0,62}" placeholder="p9m picks a name" autocomplete="off"></label>
-    <small class="muted"><span data-name-hint>lowercase letters, digits, - and _</span></small>
     <label class="adv">Runtime<select name="runtime" data-runtimes></select></label>
     <label>Template<select name="template" data-templates></select></label>
     <small class="muted" data-vm-hint hidden>VM sandboxes start empty: no Docker stack.</small>

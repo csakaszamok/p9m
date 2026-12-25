@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import yaml from 'js-yaml'
 import { loadRuntime, listRuntimes, oldRuntime, readRuntime, parseCapabilities, DOCKER_CAPABILITIES } from '../../services/runtimeLoader'
 import { STOP_GRACE } from '../../services/imageMigration'
 import { volumeTarget } from '../../services/dataVolumes'
@@ -25,14 +26,15 @@ function expectSshMounts(name: string) {
 
 // The inner Docker cleans itself when the sandbox stops (prune-on-stop): time to do it, and the setting
 describe('the runtimes give the inner Docker time to clean itself when the sandbox stops', () => {
-  const grace = { kata: '3m', qemu: '4m', sysbox: '3m', 'sysbox-vm': '2m' }
-  const foxglove = '0.16.0'
+  const grace = { gvisor: '3m', kata: '3m', qemu: '4m', sysbox: '3m', 'sysbox-vm': '2m' }
+  // The others stay on 0.16.0: a newer image makes every sandbox of its runtime anew at the upgrade
+  const foxglove: Record<string, string> = { gvisor: '0.17.0', qemu: '0.17.0' }
   for (const [name, want] of Object.entries(grace)) {
     it(name, () => {
       const sb = loadRuntime(name, DIR).docker_compose.services as Record<string, { stop_grace_period?: string; environment?: Record<string, string>; image?: string }>
       expect(sb.sandbox.stop_grace_period).toBe(want)
       expect(sb.sandbox.environment?.SLEEP_PRUNE).toBe('${sleep_prune}')
-      expect(sb.sandbox.image).toBe(`ghcr.io/csakaszamok/foxglove:${foxglove}-${name}`)
+      expect(sb.sandbox.image).toBe(`ghcr.io/csakaszamok/foxglove:${foxglove[name] ?? '0.16.0'}-${name}`)
       // The image migration gives an existing sandbox the same time: its table must not drift from the runtime files
       expect(STOP_GRACE[name]).toBe(want)
     })
@@ -50,12 +52,12 @@ it('sysbox starts under an init, so that a stop in its first second is heard', (
 
 // On traefik-net a sandbox reached every other sandbox's ports: it is on its own network, frps there under its name
 describe('the runtimes keep a sandbox off the network the sandboxes share', () => {
-  for (const name of ['kata', 'qemu', 'sysbox', 'sysbox-vm']) {
+  for (const name of ['gvisor', 'kata', 'qemu', 'sysbox', 'sysbox-vm']) {
     it(name, () => {
       const s = loadRuntime(name, DIR).docker_compose.services as Record<string, { networks?: unknown; environment?: Record<string, string>; command?: string }>
       expect(s.sandbox.networks).toEqual(['default'])
       // Kata's DNS forwarder: on the sandbox's own network only, at its fixed address
-      if (name === 'kata') expect(s.dns.networks).toEqual({ default: { ipv4_address: '${dns_ip}' } })
+      if (name === 'kata' || name === 'gvisor') expect(s.dns.networks).toEqual({ default: { ipv4_address: '${dns_ip}' } })
       expect(s.sandbox.environment?.FRP_SERVER_PORT).toBe('65000')
       expect(s.frps.networks).toEqual({ default: null, 'traefik-net': { aliases: ['${name}'] } })
       expect(s.socat.networks).toEqual({ default: { aliases: ['registry-cache', '${registry_host}', '${ui_host}', '${user_host}'] }, 'traefik-net': null })
@@ -176,10 +178,11 @@ describe('loadRuntime', () => {
   it('loads qemu: an unprivileged container with /dev/kvm, no own subnet or DNS forwarder, the guest root under /vm/rootfs', () => {
     const r = loadRuntime('qemu', DIR)
     expect(r.description).toMatch(/QEMU/)
-    const s = servicesOf('qemu') as Record<string, Service & { devices?: string[]; cap_add?: unknown; security_opt?: unknown; device_cgroup_rules?: unknown; environment?: Record<string, string>; stop_grace_period?: string; volumes?: string[]; depends_on?: unknown }>
+    const s = servicesOf('qemu') as Record<string, Service & { devices?: string[]; sysctls?: unknown; cap_add?: unknown; security_opt?: unknown; device_cgroup_rules?: unknown; environment?: Record<string, string>; stop_grace_period?: string; volumes?: string[]; depends_on?: unknown }>
     expect(Object.keys(s)).toEqual(['sandbox', 'frps', 'socat'])
     for (const key of ['privileged', 'runtime', 'cap_add', 'security_opt', 'device_cgroup_rules', 'depends_on'] as const) expect(s.sandbox[key], key).toBeUndefined()
     expect(s.sandbox.devices).toEqual(['/dev/kvm'])
+    expect(s.sandbox.sysctls).toEqual({ 'net.ipv6.conf.all.disable_ipv6': '1' })
     expect(s.sandbox.stop_grace_period).toBe('4m')
     expect(s.sandbox.environment?.DNS_SERVER).toBeUndefined()
     expect(s.sandbox.environment?.VM_DOCKER_DISK_MB).toBe('${disk_mb}')
@@ -199,9 +202,9 @@ describe('loadRuntime', () => {
 })
 
 describe('listRuntimes', () => {
-  it('lists kata, qemu, sysbox and sysbox-vm, sorted, each with a description', () => {
+  it('lists gvisor, kata, qemu, sysbox and sysbox-vm, sorted, each with a description', () => {
     const list = listRuntimes(DIR)
-    expect(list.map(r => r.name)).toEqual(['kata', 'qemu', 'sysbox', 'sysbox-vm'])
+    expect(list.map(r => r.name)).toEqual(['gvisor', 'kata', 'qemu', 'sysbox', 'sysbox-vm'])
     for (const r of list) expect(r.description).toBeTruthy()
   })
 
@@ -222,7 +225,7 @@ describe('listRuntimes', () => {
 describe('the sandbox router reaches socat by name', () => {
   // Not by the container's address: after a wake Traefik learns that only ~1.5 s after Sablier lets the
   // request through, and meanwhile sent it to the stopped container's empty address (500 Internal Server Error)
-  it.each(['kata', 'qemu', 'sysbox', 'sysbox-vm'])('%s', name => {
+  it.each(['gvisor', 'kata', 'qemu', 'sysbox', 'sysbox-vm'])('%s', name => {
     const labels = servicesOf(name).socat.labels ?? {}
     expect(labels['traefik.http.services.frps-${name}.loadbalancer.server.url']).toBe('http://${name}-socat:8080')
     expect(labels['traefik.http.services.frps-${name}.loadbalancer.server.port']).toBeUndefined()
@@ -231,14 +234,14 @@ describe('the sandbox router reaches socat by name', () => {
 
 describe('the sandbox router exists only while the sandbox runs', () => {
   // Asleep, its requests fall to p9m's catch-all, which wakes it within the owner's limits
-  it.each(['kata', 'qemu', 'sysbox', 'sysbox-vm'])('%s', name => {
+  it.each(['gvisor', 'kata', 'qemu', 'sysbox', 'sysbox-vm'])('%s', name => {
     expect(servicesOf(name).socat.labels?.['traefik.docker.allownonrunning']).toBeUndefined()
   })
 })
 
 describe('the sandbox keeps /opt, /root, /home and /srv in named volumes', () => {
   // Without them, a deep sleep (compose down) or a removed container lost what was written there
-  it.each(['kata', 'qemu', 'sysbox'])('%s', name => {
+  it.each(['gvisor', 'kata', 'qemu', 'sysbox'])('%s', name => {
     const r = loadRuntime(name, DIR)
     const sb = (r.docker_compose.services as Record<string, { volumes: string[] }>).sandbox
     const root = name === 'qemu' ? '/vm/rootfs' : ''
@@ -248,7 +251,7 @@ describe('the sandbox keeps /opt, /root, /home and /srv in named volumes', () =>
 })
 
 describe('capabilities', () => {
-  for (const name of ['sysbox', 'kata', 'qemu']) {
+  for (const name of ['sysbox', 'gvisor', 'kata', 'qemu']) {
     it(`${name} is a Docker runtime`, () => {
       expect(loadRuntime(name, DIR).capabilities).toEqual({ docker: true, apps: 'labels' })
     })
@@ -283,9 +286,9 @@ describe('capabilities', () => {
 })
 
 describe('egress: the network a runtime puts its sandboxes on behind the gateway', () => {
-  it('the shipped runtimes: an internal macvlan network, qemu a bridge without the host address (Docker Desktop)', () => {
+  it('the shipped runtimes: an internal macvlan network, qemu a bridge without the host address', () => {
     expect(Object.fromEntries(listRuntimes(DIR).map(r => [r.name, r.egress]))).toEqual({
-      kata: { network: 'macvlan' }, qemu: { network: 'bridge' }, sysbox: { network: 'macvlan' }, 'sysbox-vm': { network: 'macvlan' },
+      gvisor: { network: 'macvlan' }, kata: { network: 'macvlan' }, qemu: { network: 'bridge' }, sysbox: { network: 'macvlan' }, 'sysbox-vm': { network: 'macvlan' },
     })
   })
   it("not in the sandbox's compose file", () => {
@@ -300,5 +303,36 @@ describe('egress: the network a runtime puts its sandboxes on behind the gateway
     expect(() => loadRuntime('bad', tmp)).toThrow(/bad: egress network must be macvlan or bridge/)
     expect(() => loadRuntime('list', tmp)).toThrow(/list: egress must be a map/)
     expect(listRuntimes(tmp).map(r => r.name)).toEqual(['plain'])
+  })
+})
+
+// A change to one of them that forgets the other fails here
+describe('the gvisor runtime is the kata one, but for what gVisor needs', () => {
+  type File = { description?: string; egress?: unknown; daemon_json?: unknown; docker_compose: { services: { sandbox: Record<string, unknown> & { environment: Record<string, string> } } } }
+  const read = (name: string) => yaml.load(fs.readFileSync(path.join(DIR, `${name}.yaml`), 'utf8')) as File
+
+  it('its own settings', () => {
+    const { description, egress, daemon_json, docker_compose } = read('gvisor')
+    expect(description).toBe('gVisor: each sandbox on a kernel of its own in user space; needs no KVM, slower databases')
+    expect(egress).toEqual({ network: 'macvlan' })
+    expect(daemon_json).toEqual({ features: { 'containerd-snapshotter': false }, ip6tables: false })
+    const sb = docker_compose.services.sandbox
+    expect(sb).toMatchObject({ image: 'ghcr.io/csakaszamok/foxglove:0.17.0-gvisor', runtime: 'gvisor', pids_limit: 16384 })
+    expect(sb.environment.DOCKER_IPTABLES_LEGACY).toBe('1')
+    expect(sb).not.toHaveProperty('device_cgroup_rules')
+  })
+
+  it('everything else as kata', () => {
+    const rest = (name: string) => {
+      const file = read(name)
+      delete file.description
+      delete file.egress
+      delete file.daemon_json
+      const sb = file.docker_compose.services.sandbox
+      for (const key of ['image', 'runtime', 'pids_limit', 'device_cgroup_rules']) delete sb[key]
+      delete sb.environment.DOCKER_IPTABLES_LEGACY
+      return file
+    }
+    expect(rest('gvisor')).toEqual(rest('kata'))
   })
 })

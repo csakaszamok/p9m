@@ -18,7 +18,7 @@ export const ENV_RULE = "a container that runs on the host directly has only the
 export const AUTH_RULE = "socat has one variable, the password Purgatorium made for frps, or its health check would run what is in it"
 
 /** The OCI runtime by the tag's ending, for a tag no runtime file names: an older release's, or a removed file's */
-const BY_KIND: Record<string, string> = { sysbox: 'sysbox-runc', 'sysbox-vm': 'sysbox-runc', kata: 'kata', qemu: 'runc' }
+const BY_KIND: Record<string, string> = { sysbox: 'sysbox-runc', 'sysbox-vm': 'sysbox-runc', kata: 'kata', gvisor: 'gvisor', qemu: 'runc' }
 const kindOf = (tag: string): string | undefined => /^\d+(?:\.\d+)*-([a-z][a-z0-9-]*)$/.exec(tag)?.[1]
 
 /** The OCI runtimes a sandbox's image may run on; Docker's default is runc */
@@ -115,7 +115,7 @@ export function checkSandboxShape(body: Obj, labels: Labels, files: RuntimeServi
     if (!shape?.checks.some(check => same(test, check))) throw new Refused(COMMAND_RULE, 'Healthcheck')
   }
 
-  // In sysbox and Kata the container is the sandbox: its owner is root in it anyway
+  // In sysbox, Kata and gVisor the container is the sandbox: its owner is root in it anyway
   if (runtime !== 'runc') return
   for (const { target, at } of targetsOf(body, bindTarget)) if (shape ? target !== shape.file : !inGuest(target)) throw new Refused(MOUNT_RULE, at)
   const env = isEmpty(body.Env) ? [] : body.Env

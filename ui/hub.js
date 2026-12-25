@@ -37,7 +37,9 @@ function visible() {
     .sort((a, b) => state.sort === 'popular' ? (b.votes - a.votes) || b.updated_at.localeCompare(a.updated_at) : b.updated_at.localeCompare(a.updated_at))
 }
 
-function render() {
+// Drawn anew with its first cards only (ui/more.js)
+const render = () => P9mMore.draw(document, drawApps)
+function drawApps() {
   const list = $('#apps')
   list.replaceChildren()
   const apps = visible()
@@ -90,12 +92,12 @@ async function load() {
   render()
 }
 
-$('#q').oninput = e => { state.q = e.target.value; render() }
+$('#q').oninput = e => { state.q = e.target.value; P9mMore.reset('apps'); render() }
 for (const id of ['sort', 'filter']) {
   $(`#${id}`).onclick = e => {
     const b = e.target.closest('button'); if (!b) return
     for (const x of $(`#${id}`).children) x.classList.toggle('on', x === b)
-    state[id] = b.dataset.v; render()
+    state[id] = b.dataset.v; P9mMore.reset('apps'); render()
   }
 }
 load()

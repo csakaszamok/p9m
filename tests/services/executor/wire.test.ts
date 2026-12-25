@@ -168,7 +168,9 @@ describe('what each operation takes', () => {
   it('refuses a backup entry that could be an option', () => {
     const r = check('backup.restore', { of: { sandbox: 'p9m-a' }, entryId: '--option=x', way: { how: 'restore_in_place', typed: null } })
     expect(r).toEqual({ ok: false, rule: 'args.entryId: not of its form' })
-    expect(check('backup.restore', { of: { sandbox: 'p9m-a' }, entryId: 'a'.repeat(64), way: { how: 'restore_as_new', name: 'b' } }).ok).toBe(true)
+    expect(check('backup.restore', { of: { sandbox: 'p9m-a' }, entryId: 'a'.repeat(64), way: { how: 'restore_as_new' } }).ok).toBe(true)
+    expect(check('backup.restore', { of: { backupId: '11111111-1111-4111-8111-111111111111' }, entryId: 'a'.repeat(64), way: { how: 'restore_as_new', underOldName: true } }).ok).toBe(true)
+    for (const way of [{ how: 'restore_as_new', name: 'b' }, { how: 'restore_as_new', underOldName: 'b' }, { how: 'restore_as_new', underOldName: false }]) expect(check('backup.restore', { of: { sandbox: 'p9m-a' }, entryId: 'a'.repeat(64), way }).ok, JSON.stringify(way)).toBe(false)
   })
 
   it('refuses a path longer than 4096', () => {
