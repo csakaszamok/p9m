@@ -132,10 +132,10 @@ export const ACTIONS: Record<string, ActionEntry> = {
   // Tokens, SSH keys, users
   'GET tokens': { action: 'token.list' },
   'POST tokens': { action: 'token.create', detail: ['name', 'expires', 'scope'] },
-  'DELETE tokens/[id]': { action: 'token.revoke', target: { kind: 'token', param: 'id' } },
-  'DELETE tokens/self': { action: 'token.revoke' },
+  'DELETE tokens/[id]': { action: 'token.revoke', target: { kind: 'token', param: 'id' }, detail: ['not_updated'] },
+  'DELETE tokens/self': { action: 'token.revoke', detail: ['not_updated'] },
   'POST ssh-keys': { action: 'ssh_key.add', detail: ['name', 'type', 'fingerprint'] },
-  'DELETE ssh-keys/[id]': { action: 'ssh_key.remove', target: { kind: 'ssh-key', param: 'id' } },
+  'DELETE ssh-keys/[id]': { action: 'ssh_key.remove', target: { kind: 'ssh-key', param: 'id' }, detail: ['not_updated'] },
   'GET users': { action: 'user.list' },
   'GET names': { action: 'name.list' },
   // Its images are deleted, and anybody may take it

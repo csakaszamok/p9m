@@ -33,7 +33,7 @@ import { writeAuthorizedKeys, createGeneratedKey } from './sshKeys'
 import { resourceDefaults, memoryForCompose, type Limits } from '../resources'
 import { rawNameOf, sandboxName } from '../naming'
 import { writtenSleep } from '../sleepSettings'
-import { listManagedContainers, resolveHostSandboxesDir, execRun, type SandboxMeta } from '../docker'
+import { containerRunState, listManagedContainers, resolveHostSandboxesDir, execRun, type SandboxMeta } from '../docker'
 import { identityOf, NOBODY } from '../sandboxIdentity'
 import { isNobodys, sandboxDir, sandboxParent, newSandboxDir, archiveRoot, ownerDirName, sandboxesDir, forgetSandboxDir, sandboxesMounted, SANDBOX_NAME } from '../sandboxPaths'
 import { keepLastPrune, recreateIfSleepPruneChanged } from '../sleepPrune'
@@ -67,7 +67,8 @@ import { MOVE_FILE } from '../egress/state'
 import { KeysOpenError, letWebRead } from '../webUser'
 import { newState } from '../egress/ranges'
 import { applyMode, writeState } from './egressFiles'
-import { envoyBeforeStart } from '../egress/beforeStart'
+import { envoyBeforeStart, imageBeforeStop } from '../egress/beforeStart'
+import { NoGatewayImage, noteNoImage, stillNoImage } from '../egress/noImage'
 import { isStackName } from '../dockerFilter/sandboxLabels'
 import { sandboxesVolume, systemVolume } from '../dockerFilter/volumeNames'
 import { usesSystemVolume, withFilesVolume } from '../composeFiles'
@@ -140,7 +141,11 @@ async function madeAnew(name: string, hasContainers: boolean): Promise<boolean> 
 
 /** Starts a sandbox that does not run (`status`). */
 async function startContainers(name: string, status: string): Promise<void> {
-  try { await startThem(name, status) } catch (err) { noteFailedStart(name, err); throw err }
+  try { await startThem(name, status) } catch (err) {
+    noteFailedStart(name, err)
+    if (err instanceof NoGatewayImage) { noteNoImage(name, err); console.error(`[egress] ${err.message}`) }
+    throw err
+  }
 }
 
 async function startThem(name: string, status: string): Promise<void> {
@@ -176,7 +181,12 @@ export function daemonJson(hostDomain: string, runtimeDaemonJson: Record<string,
 /** restartSandbox, within its start claim (own: null when another start holds it). */
 async function restartWithClaim(name: string, own: StartClaim | null): Promise<StartAnswer> {
   refuseIfRemoving(name)
-  const sandbox = await sandboxOps.getSandbox(name)
+  let sandbox = await sandboxOps.getSandbox(name), noImage: Error | null = null
+  if (sandbox.status === 'running') {
+    noImage = await imageBeforeStop(name) // a pull may take minutes: it runs on meanwhile, or falls asleep
+    refuseIfRemoving(name)
+    sandbox = await sandboxOps.getSandbox(name)
+  }
   // Restarting a stopped sandbox wakes it: within the owner's limits, like any wake
   if (sandbox.status !== 'running') return sandboxOps.startSandbox(name, own ? { claim: own } : {})
   assertNotHeld(`${dirOf(name)}/docker-compose.yml`) // before it is stopped
@@ -187,7 +197,7 @@ async function restartWithClaim(name: string, own: StartClaim | null): Promise<S
   await dropInner(name)
   await keepLastPrune(name)
   await recreateIfSleepPruneChanged(name, `${dirOf(name)}/docker-compose.yml`)
-  await envoyBeforeStart(name)
+  await envoyBeforeStart(name, noImage)
   try { await composeStart(`${dirOf(name)}/docker-compose.yml`) } catch (err) {
     if (err instanceof HeldError) wakeAfterHold(name) // held since the stop: started afterwards
     throw err
@@ -606,7 +616,11 @@ export const sandboxOps = {
     await fileTurn(name, async () => {
       await this.getSandbox(name)
       if (heldSince === undefined) movingStopped(name)
-      await composeStop(`${dirOf(name)}/docker-compose.yml`, heldSince)
+      await composeStop(`${dirOf(name)}/docker-compose.yml`, heldSince).catch(async err => {
+        // One beside it was being made anew (egress/renew.ts, which stops what it made since): the sandbox sleeps all the same
+        if (heldSince !== undefined || (await containerRunState(name))?.running !== false) throw err
+        console.warn(`[sleep] ${name}: put to sleep, although its stop ended with an error: ${err instanceof Error ? err.message : err}`)
+      })
       await dropInner(name)
     })
     announceStopped(name, dirOf(name))
@@ -632,6 +646,8 @@ export const sandboxOps = {
     // Nobody asked for it by hand: as at a visit (wakeSandbox), it would only fail again
     if (opts.unlessUnderWay && startWasRefused(name)) { own?.release(); throw new Error('Docker refused its last start, since a file or folder it mounts was not there: start it by hand once that is put right') }
     try {
+      const noImage = opts.unlessUnderWay ? await stillNoImage(name) : null
+      if (noImage) throw noImage
       refuseIfRemoving(name)
       const composePath = `${dirOf(name)}/docker-compose.yml`
       // Asked before its status is: a start that ends in between would leave it not running, and nothing under way
@@ -694,6 +710,7 @@ export const sandboxOps = {
       if (live?.status === 'running') return { result: 'running', wokenAt: wokenAtOf(name) }
       // It would fail again, at every request of the waiting page: its owner starts it, or Purgatorium's next start
       if (startWasRefused(name)) return { result: 'refused' }
+      if (await stillNoImage(name)) return { result: 'no_image' }
       const from = live ? 'asleep' as const : 'deep_sleep' as const
       claim.setFrom(from)
       const composePath = `${dirOf(name)}/docker-compose.yml`
@@ -716,7 +733,10 @@ export const sandboxOps = {
           markWoken(name)
           console.log(`[wake] ${name} woken from ${from === 'asleep' ? 'sleep' : 'deep sleep'} by a request`)
           return { ok: true, ms }
-        }, err => { console.error(`[wake] starting ${name} failed:`, err instanceof Error ? err.message : err); return { ok: false } })
+        }, err => {
+          if (!(err instanceof NoGatewayImage)) console.error(`[wake] starting ${name} failed:`, err instanceof Error ? err.message : err) // that one is said already
+          return { ok: false }
+        })
         // Its containers run now and count as running: the reservation is not needed while the session opens
         .finally(() => { claim.release(); reserved.release() }))
       return { result: 'started', from }

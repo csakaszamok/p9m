@@ -6,7 +6,13 @@ import type { Caller } from '../types'
 /** frpc in the machine reads its include files again (foxglove -sysbox-vm: /run/p9m/frpc.toml, admin API on 127.0.0.1). */
 const RELOAD = ['/p9m/bin/frpc', 'reload', '-c', '/run/p9m/frpc.toml']
 
-const setAppNames: Handler<'sandbox.setAppNames'> = async (_caller, { name, grants }) => (await import('../../appNames')).writeGrants(name, grants)
+/** Checked and written with nothing awaited in between: two at once each see what the other wrote */
+const setAppNames: Handler<'sandbox.setAppNames'> = async (_caller, { name, grants }) => {
+  const { grantContextOf, validateGrants, writeGrants } = await import('../../appNames')
+  const v = validateGrants(grants, grantContextOf(name))
+  if ('error' in v) throw new ExecutorError(400, v.error)
+  writeGrants(name, v.ok)
+}
 
 const setPorts: Handler<'sandbox.setPorts'> = async (_caller, { name, ports, reload }) => {
   if (ports) (await import('../../declaredPorts')).writePorts(name, ports)

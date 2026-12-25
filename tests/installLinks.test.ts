@@ -8,7 +8,7 @@ import path from 'node:path'
 const root = path.join(__dirname, '..')
 const FILES = ['README.md', 'docs/install.md', 'docs/upgrading.md', 'docs/windows-vm.md', 'setup.sh', 'check-host.sh', 'scripts/windows-vm/cloud-init.yaml']
 const version = (JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')) as { version: string }).version
-const CHECKED = [...FILES, 'docker-compose.yml', 'package.json', 'package-lock.json', 'server.json', 'plugins/p9m/.claude-plugin/plugin.json', 'scripts/check-release-version.sh']
+const CHECKED = [...FILES, 'docker-compose.yml', 'package.json', 'package-lock.json', 'server.json', 'plugins/p9m/.claude-plugin/plugin.json', 'scripts/check-release-version.sh', 'tests/compose/oidc-provider.yml']
 
 describe('the install links', () => {
   it.each(FILES)("%s: this version's files, not the latest", file => {
@@ -34,6 +34,11 @@ describe('the install links', () => {
         expect(check(), bad).toContain('docs/install.md')
       }
       fs.writeFileSync(install, good)
+      // The sign-in test's provider runs from the release's image too: with an older version there CI finds no image
+      const provider = path.join(dir, 'tests/compose/oidc-provider.yml'), image = fs.readFileSync(provider, 'utf8')
+      fs.writeFileSync(provider, image.replace(version, '0.1.0'))
+      expect(check()).toContain('oidc-provider.yml')
+      fs.writeFileSync(provider, image)
       // The lockfile names it twice: at its top, and in the entry of the package itself
       const lock = path.join(dir, 'package-lock.json'), text = fs.readFileSync(lock, 'utf8')
       const [first, second] = [...text.matchAll(/"version": "([^"]+)"/g)]

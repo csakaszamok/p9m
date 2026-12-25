@@ -11,7 +11,7 @@ import type { Run } from './runs'
  */
 
 /** What Purgatorium does by itself, not for a signed-in user */
-export type SystemTask = 'deep-sleep' | 'session-watch' | 'lock-watch' | 'wake' | 'tcp' | 'egress' | 'access' | 'audit' | 'backup' | 'disk' | 'hub' | 'quota' | 'summary' | 'web-start' | 'events' | 'last-seen' | 'follow-up' | 'registry'
+export type SystemTask = 'deep-sleep' | 'session-watch' | 'lock-watch' | 'wake' | 'tcp' | 'egress' | 'access' | 'audit' | 'backup' | 'disk' | 'hub' | 'quota' | 'summary' | 'web-start' | 'events' | 'last-seen' | 'follow-up' | 'registry' | 'ssh-keys'
 export interface SystemCaller { sub: 'system'; role: 'system'; via: 'system'; task: SystemTask }
 /** Who an operation is done for */
 export type Caller = Principal | SystemCaller
@@ -40,7 +40,7 @@ export type StartAnswer = { result: 'started'; from: 'asleep' | 'deep_sleep'; ms
 
 /** What a visit to a sandbox's address found, or began */
 export interface WakeAnswer {
-  result: 'not_found' | 'started' | 'in_progress' | 'running' | 'limit' | 'held' | 'locked' | 'refused'
+  result: 'not_found' | 'started' | 'in_progress' | 'running' | 'limit' | 'held' | 'locked' | 'refused' | 'no_image'
   from?: 'asleep' | 'deep_sleep'
   refusal?: WakeRefusal
   reason?: Hold['reason']

@@ -4,6 +4,25 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.26.1] - 2026-12-25
+
+Recommended for every server where people you do not fully trust have a sandbox. Upgrading from 0.26.0: read [Upgrading](docs/upgrading.md#to-0261-every-gateway-made-anew) first. **At the first start each running sandbox behind the egress firewall is out of reach for about 12 to 16 seconds,** longer on a busy host, one after another, and its open connections are cut: choose a quiet hour, and get the new gateway image before.
+
+### Security
+
+- **The egress firewall could be got round, one way.** Root in a sandbox could get packets with some bytes of its choice past its egress gateway, also in block mode; no answer came back. Existing sandboxes need a new gateway, `frps` and `socat`, which the first start makes, those of locked sandboxes too: the sandbox itself runs on, but its SSH, Docker and web addresses are away meanwhile. Without the new image (`p9m-egress:0.3.1`) none is touched, and one in deep sleep does not start until it is there. `docker compose logs p9m-executor | grep 'gateway check'` says when all are done, or which are not and why ([Upgrading](docs/upgrading.md#to-0261-every-gateway-made-anew)). **On Docker Engine 26.0.1 to 26.1 with a loose host setting this stays open until you update Docker** and stop and start each sandbox: `check-host.sh` and that log say whether it concerns you ([Security](docs/security.md#outgoing-traffic-what-it-does-not-protect-from)).
+- **`docker-filter` lets Purgatorium's helper containers run on `runc` only.** Until now one could also name the sandboxes' runtimes. Nothing changes for you: no helper uses another.
+- **`p9m-executor` checks app names without a sandbox's prefix itself.** Only an admin grants them, and until now only the web service checked that, and whether a name may be granted. Whoever breaks into the web service can no longer do it in the name of a user who is no admin. Nothing changes for admins.
+- **A deleted SSH key no longer stays in a sandbox that could not be updated.** When `p9m-executor` was away, the disk was full or `p9m` stopped at that moment, the key was off the list and the answer said *deleted*, but it still opened that sandbox until the next change of its owner's keys. Now the page and the API (`not_updated`) name such sandboxes, and Purgatorium tries again every minute. Each start of `p9m` looks through all sandboxes, so keys left behind earlier go too.
+- **The same for a revoked token's SSH key in the Claude desktop (`claude-code`) containers.** A container that could not be updated as the token was revoked kept its key until it was next started. Now the page and the API (`not_updated`) name such sandboxes, and `p9m` takes the key out every minute and at each start, as above.
+
+### Fixed
+
+- **A sandbox that cannot start because its gateway's image is not to be had says so.** Its Start answers `503` (`no_image`) with the image's name and what to do, and a visitor sees that it cannot start yet. Purgatorium tries again while visits come, and the sandbox starts by itself at a visit once the image is there. A restart that could not start again is refused before the sandbox is stopped.
+- **Sleep pressed while a sandbox's gateway is being made anew no longer answers with an error** although the sandbox was put to sleep; it counts as put to sleep by hand.
+- **The log no longer says at every start that a locked sandbox is *left for when it is unlocked*** when there is nothing to be done for it.
+- **A `sysbox-vm` sandbox made before 0.26 that was *NOT made anew* at the upgrade is moved now.** On a busy host the check of the copied system folders could stop without a word, and the sandbox kept its old containers; nothing was lost. The next start of `p9m-executor` moves such a sandbox by itself. When a copy does fail, the log says how it ended.
+
 ## [0.26.0] - 2026-12-24
 
 Upgrading from 0.25: read [Upgrading](docs/upgrading.md#to-0260-the-login-service) first. **You need this release's `docker-compose.yml`, and a `WEB_USER=0:0` line must go from `.env`; with either left as it was nothing starts.** Look at `SANDBOX_PREFIX` and `SANDBOX_QUOTA_MAX` in `.env` too, which count from now on; with a prefix that is not your sandboxes' nothing starts either. There is no way back to an older version: take a snapshot or a backup of the server first. From 0.24 or older go to 0.25.1 first: 0.26 does not start on older data.

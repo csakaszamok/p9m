@@ -11,6 +11,7 @@ import { startAccessRefresher } from "./services/appAccess/traefik";
 import { internalOnly, internalListenAddress, INTERNAL_NETWORK, INTERNAL_PORT } from "./services/appAccess/internal";
 import { errorPage, ERROR_PAGE_PATH } from "./services/errorPage";
 import { startSessionWatch } from "./services/sessionWatch";
+import { startKeyWatch } from "./services/sandboxKeys";
 import { startLockWatch } from "./services/lockWatch";
 import { startExecutorEvents } from "./services/executorEvents";
 import { startTrafficKeepAlive } from "./services/trafficKeepAlive";
@@ -346,6 +347,8 @@ startAccessRefresher();
 startSessionWatch();
 // A locked sandbox that fell asleep: its containers go, so that nothing starts it
 startLockWatch();
+// An SSH key its owner removed that is still in a sandbox: taken out
+void executorFound.then(startKeyWatch);
 
 // What the web does after the executor's work: sessions, routes (services/executorEvents.ts)
 startExecutorEvents();

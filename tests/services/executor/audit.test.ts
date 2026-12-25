@@ -7,7 +7,7 @@ import { auditContext, runWithAuditContext } from '../../../services/audit/conte
 import type { AuditEvent, EventInput } from '../../../services/audit/event'
 import { verifyAudit } from '../../../services/audit/verify'
 import type { AuditWriter } from '../../../services/audit/writer'
-import { auditOfCall, recordCall, startExecutorAudit } from '../../../services/executor/audit'
+import { auditOfCall, didNothing, recordCall, startExecutorAudit } from '../../../services/executor/audit'
 import { createSocketExecutor } from '../../../services/executor/client'
 import { systemCaller } from '../../../services/executor'
 import { drainOnce } from '../../../services/executor/drain'
@@ -49,6 +49,12 @@ describe("an executor call's event", () => {
   it('a shell in a container: which one, opened and refused', () => {
     expect(auditOfCall(call('inner.shell', 101, { container: 'web' }))).toMatchObject({ action: 'executor.inner.shell', outcome: 'ok', target: { kind: 'sandbox', name: 'p9m-a' }, detail: { container: 'web' } })
     expect(auditOfCall(call('inner.shell', 403, { container: 'web', rule: 'only from a browser session: open a shell' }))).toMatchObject({ outcome: 'denied', detail: { container: 'web', rule: 'only from a browser session: open a shell' } })
+  })
+
+  it('keys looked at and none taken out: nothing done; one taken out or added is', () => {
+    expect(didNothing('claudeCode.keys', { count: 1, removed: 0 })).toBe(true)
+    expect(didNothing('claudeCode.keys', { count: 1, removed: 1 })).toBe(false)
+    expect(didNothing('claudeCode.keys', { count: 1, added: true })).toBe(false)
   })
 
   it('a read is recorded only when refused, with the rule it broke', () => {

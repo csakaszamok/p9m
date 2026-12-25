@@ -12,9 +12,10 @@ const { createInProcessExecutor } = await import('../../../services/executor/inP
 const { executor, setExecutorForTests } = await import('../../../services/executor')
 const { forgetSandboxDir } = await import('../../../services/sandboxPaths')
 const { copyConsent, copyHistory } = await import('../../../services/copyConsent')
-const { addClaudeCodeKey, ownerKeysOf, refreshClaudeCodeKeys, refreshOwnerSandboxes, revokeTokenAndKeys } = await import('../../../services/sandboxKeys')
+const { addClaudeCodeKey, ownerKeysOf, refreshClaudeCodeKeys, refreshOwnerSandboxes, revokeTokenAndKeys, createKeyWatch } = await import('../../../services/sandboxKeys')
 const { withLogin } = await import('../../../services/login/context')
 const { addSshKey, listSshKeys, removeSshKey } = await import('../../../services/sshKeys')
+const { takeToken } = await import('../../../services/tokens')
 const { createCreatorToken } = await import('../../helpers/creatorToken')
 
 const admin = { sub: 'admin', role: 'admin', via: 'admin-token' } as const
@@ -145,9 +146,16 @@ describe('the operations', () => {
   it('claudeCode.keys: the key of a token that is not among the live ones goes, from the record too', async () => {
     await executor().call(admin, 'claudeCode.keys', { name: A, add: { tokenId: 't1', key: KEY }, liveTokens: ['t1', 't2'] })
     expect(await executor().call(admin, 'claudeCode.keys', { name: A, add: { tokenId: 't2', key: KEY2 }, liveTokens: ['t1', 't2'] })).toEqual({ added: true, count: 2 })
-    expect(await executor().call(admin, 'claudeCode.keys', { name: A, liveTokens: ['t1'] })).toEqual({ count: 1 })
+    expect(await executor().call(admin, 'claudeCode.keys', { name: A, liveTokens: ['t1'] })).toEqual({ count: 1, removed: 1 })
     expect(record()).toEqual({ t1: KEY })
     expect(containerKeys()).toBe(`${KEY}\n`)
+    expect(await executor().call(admin, 'claudeCode.keys', { name: A, liveTokens: ['t1'] })).toEqual({ count: 1, removed: 0 })
+  })
+  it('claudeCode.keys: a key only the container still has (the write ended after the record) goes, and counts as removed', async () => {
+    await executor().call(admin, 'claudeCode.keys', { name: A, add: { tokenId: 't1', key: KEY }, liveTokens: ['t1'] })
+    fs.writeFileSync(path.join(dir, 'claude-code-keys.json'), '{}')
+    expect(await executor().call(admin, 'claudeCode.keys', { name: A, liveTokens: [] })).toEqual({ count: 0, removed: 1 })
+    expect(containerKeys()).toBe('')
   })
   it('copyConsent.take: without the permission it needs, nothing is taken or recorded; with it, once', async () => {
     const boss = { sub: 'boss@x.test', role: 'admin', via: 'session' } as const
@@ -203,7 +211,7 @@ describe('the web: a list read before a key was taken away is never written afte
     await new Promise(r => setTimeout(r, 5))
     const revoking = withLogin({ authorization: 'Bearer admin-secret' }, () => revokeTokenAndKeys(admin, info.id))
     go()
-    expect(await Promise.all([adding, revoking])).toEqual([{ added: true, count: 1 }, true])
+    expect(await Promise.all([adding, revoking])).toEqual([{ added: true, count: 1 }, []])
     expect(containerKeys()).toBe('')
     expect(record()).toEqual({})
   })
@@ -215,5 +223,132 @@ describe('the web: a list read before a key was taken away is never written afte
     addSshKey('alice', KEY, 'laptop')
     await refreshOwnerSandboxes(admin, 'alice')
     expect(keys()).toBe(`${KEY} laptop\n`)
+  })
+})
+
+const quiet = () => vi.spyOn(console, 'error').mockImplementation(() => {})
+/** The executor answers nothing until it is let: a restart of it, a full disk */
+function awayUntil(): () => void {
+  const real = createInProcessExecutor()
+  let away = true
+  setExecutorForTests({ ...real, call: async (...a: Parameters<typeof real.call>) => { if (away) throw new Error('the executor is away'); return real.call(...a) } } as typeof real)
+  return () => { away = false }
+}
+
+describe('a removed SSH key that is still in a sandbox', () => {
+  /** Both keys in the sandbox, then the first is off the owner's list and nothing else has happened */
+  async function removedFromTheListOnly(): Promise<void> {
+    addSshKey('alice', KEY, 'laptop')
+    addSshKey('alice', KEY2, 'desk')
+    await refreshOwnerSandboxes(admin, 'alice')
+    removeSshKey(listSshKeys('alice').find(k => k.name === 'laptop')!.id, 'alice')
+  }
+  const both = `${KEY} laptop\n${KEY2} desk\n`
+
+  it('the executor is away as it is removed: the sandbox is named, and the next round takes the key out', async () => {
+    const errors = quiet(), watch = createKeyWatch()
+    await watch.runOnce()
+    await removedFromTheListOnly()
+    const back = awayUntil()
+    try {
+      expect(await refreshOwnerSandboxes(admin, 'alice')).toEqual([A])
+      expect(keys()).toBe(both)
+      await watch.runOnce()
+      expect(keys()).toBe(both)
+      back()
+      await watch.runOnce()
+      expect(keys()).toBe(`${KEY2} desk\n`)
+    } finally { errors.mockRestore() }
+  })
+  it('the web ended between the list and the sandboxes: its next start takes the key out', async () => {
+    await removedFromTheListOnly()
+    expect(keys()).toBe(both)
+    await createKeyWatch().runOnce()
+    expect(keys()).toBe(`${KEY2} desk\n`)
+  })
+  it("the round keeps the sandbox's own keys, and adds none that is missing", async () => {
+    fs.writeFileSync(path.join(dir, 'ssh-extra-keys'), `${KEY2} extra\n`)
+    fs.writeFileSync(path.join(dir, 'authorized_keys'), `${KEY2} named otherwise\n`)
+    addSshKey('alice', KEY, 'laptop')
+    await createKeyWatch().runOnce()
+    expect(keys()).toBe(`${KEY2} named otherwise\n`)
+  })
+  it('nothing to take out: the file is not written, and the answer says so', async () => {
+    addSshKey('alice', KEY, 'laptop')
+    await refreshOwnerSandboxes(admin, 'alice')
+    const write = vi.spyOn(fs, 'ftruncateSync'), writes = vi.spyOn(fs, 'writeSync')
+    try {
+      expect(await executor().call(admin, 'sandbox.setAuthorizedKeys', { name: A, ownerKeys: await signedKeys(), onlyRemove: true })).toEqual({ count: 1, removed: 0 })
+      expect([write.mock.calls.length, writes.mock.calls.length]).toEqual([0, 0])
+    } finally { write.mockRestore(); writes.mockRestore() }
+  })
+  it('no authorized_keys: no key opens it, so nothing is made and nothing said', async () => {
+    const errors = quiet()
+    try {
+      await createKeyWatch().runOnce()
+      expect(errors).not.toHaveBeenCalled()
+    } finally { errors.mockRestore() }
+    expect(fs.existsSync(path.join(dir, 'authorized_keys'))).toBe(false)
+  })
+  it('it goes on failing: said once, tried each round; a sandbox deleted meanwhile is let go', async () => {
+    const errors = quiet(), watch = createKeyWatch()
+    await removedFromTheListOnly()
+    awayUntil()
+    try {
+      for (let i = 0; i < 3; i++) await watch.runOnce()
+      expect(errors.mock.calls.filter(c => String(c[0]).includes(A))).toHaveLength(1)
+      fs.rmSync(dir, { recursive: true, force: true })
+      forgetSandboxDir()
+      await watch.runOnce()
+      expect(errors.mock.calls.filter(c => String(c[0]).includes(A))).toHaveLength(1)
+    } finally { errors.mockRestore() }
+  })
+})
+
+describe("a revoked token's key that is still in a claude-code container", () => {
+  const revoke = (id: string) => withLogin({ authorization: 'Bearer admin-secret' }, () => revokeTokenAndKeys(admin, id))
+  /** Two computers' keys in the container */
+  async function two() {
+    const gone = createCreatorToken('alice', new Date(), [A]).info.id, stays = createCreatorToken('alice', new Date(), [A]).info.id
+    await addClaudeCodeKey(admin, A, gone, KEY)
+    await addClaudeCodeKey(admin, A, stays, KEY2)
+    return { gone, stays }
+  }
+  const both = `${KEY}\n${KEY2}\n`
+
+  it('the executor is away as it is revoked: the sandbox is named, and the next round takes the key out', async () => {
+    const errors = quiet(), watch = createKeyWatch()
+    await watch.runOnce()
+    const { gone, stays } = await two(), back = awayUntil()
+    try {
+      expect(await revoke(gone)).toEqual([A])
+      await watch.runOnce()
+      expect(containerKeys()).toBe(both)
+      expect(errors.mock.calls.filter(c => String(c[0]).includes(A))).toHaveLength(1)
+      back()
+      await watch.runOnce()
+      expect(containerKeys()).toBe(`${KEY2}\n`)
+      expect(record()).toEqual({ [stays]: KEY2 })
+    } finally { errors.mockRestore() }
+  })
+  it('the web ended between the token and the containers: its next start takes the key out', async () => {
+    const { gone } = await two()
+    takeToken(gone)
+    expect(containerKeys()).toBe(both)
+    await createKeyWatch().runOnce()
+    expect(containerKeys()).toBe(`${KEY2}\n`)
+  })
+  it('a sandbox deleted meanwhile is let go; one without a claude-code folder is not asked', async () => {
+    const errors = quiet(), watch = createKeyWatch()
+    const { gone } = await two()
+    awayUntil()
+    try {
+      await revoke(gone)
+      fs.rmSync(dir, { recursive: true, force: true })
+      forgetSandboxDir()
+      errors.mockClear()
+      await watch.runOnce()
+      expect(errors).not.toHaveBeenCalled()
+    } finally { errors.mockRestore() }
   })
 })

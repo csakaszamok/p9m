@@ -7,7 +7,7 @@ import path from 'node:path'
 vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
 vi.mock('../../services/claudeCode', async orig => ({ ...(await orig<object>()), claudeCodePrepared: () => true }))
 
-const { addSandboxKey, ownerKeysOf, refreshClaudeCodeKeys, refreshSshKeys, revokeTokenAndKeys } = await import('../../services/sandboxKeys')
+const { addSandboxKey, ownerKeysOf, refreshClaudeCodeKeys, refreshSshKeys, revokeTokenAndKeys, createKeyWatch } = await import('../../services/sandboxKeys')
 const { sandboxService } = await import('../../services/sandbox')
 const { setExecutorForTests, systemCaller } = await import('../../services/executor')
 const { withLogin, proofFor, provedOf } = await import('../../services/login/context')
@@ -117,6 +117,21 @@ it('a create sent again, and its key taken away meanwhile: the sandbox gets the 
   expect(given).toEqual(['sandbox.create 0', 'sandbox.create 1', 'sandbox.setAuthorizedKeys 0'])
 })
 
+it("a create whose owner's keys cannot be asked for again after it: the key watch looks at it", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sandbox-keys-late-')), dir = path.join(root, ANN, 'p9m-late')
+  vi.stubEnv('SANDBOXES_DIR', root)
+  const watch = createKeyWatch()
+  await watch.runOnce() // its look at every sandbox is over
+  let asked = 0
+  setLoginForTests({ ...usual!, call: (async (o: string, a: never) => { if (o === 'sshKeys.signed' && ++asked === 2) throw new Error('away'); return usual!.call(o as never, a) }) as never })
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(dir, 'docker-compose.yml'), `services:\n  sandbox:\n    labels:\n      p9m.ssh: "true"\n      p9m.owner: "${ANN}"\n`)
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+  try { await sandboxService.createSandbox(ADMIN, { rawName: 'late', owner: ANN, innerStack: false }) } finally { errors.mockRestore() }
+  await watch.runOnce()
+  expect(calls.filter(c => c[0] === 'sandbox.setAuthorizedKeys').map(c => [c[1].name, c[1].onlyRemove])).toEqual([['p9m-late', true]])
+})
+
 describe('a creator token', () => {
   const create = (p: Principal) => sandboxService.createSandbox(p, { rawName: 'new', owner: ANN, innerStack: false })
 
@@ -181,9 +196,9 @@ describe('a creator token', () => {
   })
   it('revoked: its keys go from the sandboxes it had; one of another user is not found', async () => {
     const { info } = createCreatorToken(ANN, new Date(), ['p9m-a', 'p9m-b'])
-    expect(await as(createToken('bob@example.com', 'laptop', '30d').token, p => revokeTokenAndKeys(p, info.id))).toBe(false)
+    expect(await as(createToken('bob@example.com', 'laptop', '30d').token, p => revokeTokenAndKeys(p, info.id))).toBeNull()
     expect(calls).toEqual([])
-    expect(await as(createToken(ANN, 'laptop', '30d').token, p => revokeTokenAndKeys(p, info.id))).toBe(true)
+    expect(await as(createToken(ANN, 'laptop', '30d').token, p => revokeTokenAndKeys(p, info.id))).toEqual([])
     expect(calls.map(c => c[1])).toEqual([{ name: 'p9m-a', liveTokens: [] }, { name: 'p9m-b', liveTokens: [] }])
   })
 })

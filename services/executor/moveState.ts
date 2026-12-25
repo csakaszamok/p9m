@@ -6,6 +6,7 @@ import { sandboxDir } from '../sandboxPaths'
 import { turns } from '../inTurn'
 import { isDindText } from '../networkMigration'
 import { hostPathsIn } from '../composeFiles'
+import { forgetNoImage } from '../egress/noImage'
 import { forgetRefusal } from '../mountRefusal'
 
 /** What is known of the sandboxes that are made anew for 0.26 (services/subpathMigration.ts) */
@@ -54,7 +55,7 @@ export const setProblem = (name: string, p: Problem): void => { problems.set(nam
 export const clearProblem = (name: string): void => { problems.delete(name) }
 
 /** Deleted, or one of its name is made: nothing of the old one is said of the new */
-export function forgetMove(name: string): void { forgetRefusal(name); problems.delete(name); settled.delete(name); movingDone(name) }
+export function forgetMove(name: string): void { forgetRefusal(name); forgetNoImage(name); problems.delete(name); settled.delete(name); movingDone(name) }
 
 /** Its old containers are there and could not be made again */
 export const isKept = (name: string): boolean => problems.get(name)?.state === 'kept'

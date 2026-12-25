@@ -995,7 +995,11 @@ function initSshKeys() {
   $('[data-ssh-key-rows]').addEventListener('click', async e => {
     const b = e.target.closest('button[data-delete-key]'); if (!b) return
     if (!await confirmDialog(`Delete the key ${b.dataset.keyName}? It stops letting you into your sandboxes at once.`, 'Delete')) return
-    try { await api(`/ssh-keys/${encodeURIComponent(b.dataset.deleteKey)}`, { method: 'DELETE' }); loadSshKeys() } catch (err) { alert(err.message) }
+    try {
+      const { not_updated: behind = [] } = await api(`/ssh-keys/${encodeURIComponent(b.dataset.deleteKey)}`, { method: 'DELETE' })
+      loadSshKeys()
+      if (behind.length) alert(`The key is deleted, but it could not be taken out of these sandboxes yet, and still opens them: ${behind.join(', ')}. Purgatorium tries again every minute.`)
+    } catch (err) { alert(err.message) }
   })
   loadSshKeys()
 }
@@ -1536,7 +1540,11 @@ function initTokens() {
   $('[data-token-rows]').addEventListener('click', async e => {
     const id = e.target.closest('button')?.dataset.revoke
     if (!id || !await confirmDialog('Revoke this token? Agents using it stop working.', 'Revoke')) return
-    try { await api(`/tokens/${encodeURIComponent(id)}`, { method: 'DELETE' }); loadTokens() } catch (err) { alert(err.message) }
+    try {
+      const { not_updated: behind = [] } = await api(`/tokens/${encodeURIComponent(id)}`, { method: 'DELETE' })
+      loadTokens()
+      if (behind.length) alert(`The token is revoked, but its SSH key could not be taken out of the Claude desktop container of these sandboxes yet, and still opens it: ${behind.join(', ')}. Purgatorium tries again every minute.`)
+    } catch (err) { alert(err.message) }
   })
   loadTokens()
 }

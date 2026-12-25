@@ -90,6 +90,8 @@ vi.mock('../../services/executor/hostFolders', async orig => {
 })
 vi.mock('../../services/imageMigration', async orig => ({ ...(await orig<object>()), imagesThisHostRuns: async (i: unknown) => i }))
 vi.mock('../../services/egress/gateways', async orig => ({ ...(await orig<object>()), egressStatus: () => 'active' }))
+// The gateway's image is on this host: no test asks the PC's own Docker, or the registry, for it
+vi.mock('../../services/egress/gatewayImage', async orig => ({ ...(await orig<object>()), gatewayImageHere: async () => true, ensureGatewayImage: async () => {} }))
 vi.mock('../../services/executor/egressFiles', async orig => ({ ...(await orig<object>()), applyMode: vi.fn(async (name: string) => { fs.writeFileSync(path.join(sandboxes, 'admin', name, 'envoy.yaml'), '{}') }) }))
 vi.mock('../../services/executor/systemBase', async orig => ({ ...(await orig<object>()), assertOwnHolder: vi.fn(async () => {}), ensureHolder: vi.fn(async () => {}), removeHolder: vi.fn(async () => {}), removeSystemVolume: vi.fn(async () => {}), hasSystemVolume: vi.fn(async () => false), cleanUnusedBases: vi.fn(async () => []) }))
 const dropInner = vi.hoisted(() => vi.fn(async (_name: string) => {}))

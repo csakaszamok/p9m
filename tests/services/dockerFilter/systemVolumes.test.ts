@@ -389,6 +389,10 @@ describe.skipIf(process.platform !== 'linux')('the commands\' scripts', () => {
       const r = move(from, dir(), s => s.replace('  before=', `  f="/s/.new/$d/upper/mine"; if [ "$d" = etc ]; then python3 -c "import os,sys;f=sys.argv[1];v=os.getxattr(f,'user.b');os.removexattr(f,'user.b');os.setxattr(f,'user.b',v);os.utime(f,(1,1))" "$f"; fi\n  before=`))
       expect(r).toMatchObject({ status: 0, err: '' })
     })
+    it('the end of tar\'s stream is read to its last byte: on a busy host tar was cut off there, and the move failed without a word', () => {
+      // Records of 1 MB: far more behind the end than a pipe holds
+      expect(move(old(), dir(), s => s.replace('--sort=name', '--sort=name --blocking-factor=2048'))).toMatchObject({ status: 0, err: '' })
+    })
     it('a reading or a writing that fails, a folder missing or behind a link, a device: none', () => {
       expect(move(old(), dir(), s => s.replace('--acls upper | tar --extract', '--acls upper nothing | tar --extract')).status).not.toBe(0)
       expect(move(old(), dir(), s => s.replace('--acls upper | perl', '--acls upper nothing | perl')).status).not.toBe(0)

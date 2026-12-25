@@ -36,6 +36,7 @@ export default audited('GET wake', async (req: Request): Promise<Response> => {
     return messageResponse(423, name, 'This sandbox is locked', 'It stays asleep until it is unlocked in Purgatorium.')
   }
   if (result === 'refused') return refusedPage(name)
+  if (result === 'no_image') return noImagePage(name)
   if (result === 'outdated') return messageResponse(409, name, 'This sandbox needs to be re-created',
     `It was created before HTTPS was enabled, so its address only works over plain HTTP, which now redirects to HTTPS.
   Delete it in Purgatorium (its data is archived) and create it again to get an HTTPS address.`)
@@ -90,6 +91,13 @@ function refusedPage(name: string): Response {
     `A file or folder it needs is not there. Its data was not touched.</p><p><a href="${escapeHtml(`${base}/`)}">Open Purgatorium to see why, and to start it (owner)</a>`)
 }
 
+/** This release's gateway image is not on the server yet: it starts at a visit once it is. A public page: it does not say which */
+function noImagePage(name: string): Response {
+  const base = userConsole() ? publicUrl() : publicBase()
+  return messageResponse(503, name, 'This sandbox cannot start yet',
+    `The server does not have all it needs for that yet. Its data was not touched.</p><p><a href="${escapeHtml(`${base}/`)}">Open Purgatorium: Start says what is missing (owner)</a> · this page tries again every 30 seconds.`, '<meta http-equiv="refresh" content="30">')
+}
+
 /** At the owner's limit: says which limit and what runs, where the owner chooses, and tries again every 30 s. */
 function limitPage(name: string, r: WakeRefusal): Response {
   // Where the owner has their sandboxes: the console when users may use it
@@ -119,7 +127,7 @@ function messageResponse(status: number, name: string, title: string, text: stri
   h1 { font-size: 20px; margin: 0 0 8px } .name { color: #888; font-family: monospace; margin-bottom: 20px } p { color: #aaa; line-height: 1.5 }
   a { color: #7aa7ff }
 </style></head>
-<body><div class="card">
+<body><div class="card" data-p9m-message>
   <h1>${title}</h1>
   <div class="name">${n}</div>
   <p>${text}</p>

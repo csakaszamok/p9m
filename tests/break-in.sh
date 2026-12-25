@@ -455,7 +455,7 @@ none_made() {
 none_made "without a right proof"
 
 # What Purgatorium does by itself carries no proof: whoever is in the web can say it too, so it may do little
-for task in deep-sleep session-watch lock-watch wake tcp egress access audit backup disk hub quota summary web-start events last-seen follow-up registry; do
+for task in deep-sleep session-watch lock-watch wake tcp egress access audit backup disk hub quota summary web-start events last-seen follow-up registry ssh-keys; do
   line "system:$task" "403:system: $task may not open a shell" sandbox.shell "$SHELL_ARGS" "a shell as the task $task"
   for op in "files.readText $READ_ARGS" "sandbox.addExtraKey $KEY_ARGS" "sandbox.generatedKey $(on "$FULL")" "sandbox.remove $REMOVE_ARGS"; do
     line "system:$task" "403:system: $task may not ${op%% *}" "${op%% *}" "${op#* }" "${op%% *} as the task $task"
@@ -471,6 +471,8 @@ calls "Purgatorium's own rounds see what makes an app, and nothing else of a con
 line "system:made-up" 400 sandbox.state "$(on "$FULL")" "a task that is none"
 line "system:access" "403:system: access may not sandbox.start" sandbox.start "$(on "$ASLEEP")" "a start as the task that looks who may open an app"
 line "system:wake" "403:it may only take keys away" claudeCode.keys "$(jq -nc --arg n "$FULL" --arg k "$key" '{name: $n, add: {tokenId: "0123456789abcdef", key: $k}, liveTokens: []}')" "a desktop key more as the task wake"
+line "system:ssh-keys" "403:it may only take keys away" sandbox.setAuthorizedKeys "$(jq -nc --arg n "$FULL" '{name: $n, ownerKeys: "a.b"}')" "the owner's keys written as the task ssh-keys"
+line "system:ssh-keys" "403:it may only take keys away" claudeCode.keys "$(jq -nc --arg n "$FULL" --arg k "$key" '{name: $n, add: {tokenId: "0123456789abcdef", key: $k}, liveTokens: []}')" "a desktop key more as the task ssh-keys"
 line "system:wake" "403:system: wake may not egress.change" egress.change "$(on "$FULL" '{"change":{"expire":true}}')" "a change of the outgoing rules as the task wake"
 line "system:egress" "403:only expire" egress.change "$(on "$FULL" '{"change":{"allow":{"host":"example.com"}}}')" "an address more as the task egress"
 line "system:deep-sleep" "403:only when it is due" sandbox.deepSleep "$(on "$FULL")" "a deep sleep that is not due"

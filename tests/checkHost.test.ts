@@ -58,6 +58,24 @@ function ofDocker(engine: string, api: string, compose = '2.39.1'): string {
   return execFileSync('bash', ['-c', `set -uo pipefail\n${say}\n${ge}${dk}\n${part}`], { encoding: 'utf8' })
 }
 
+/** What it says of the host's reverse path filtering (net.ipv4.conf.default.rp_filter) with this engine */
+function ofFiltering(engine: string, rpFilter: string, inherit = '0'): string {
+  const part = /^if \[\[ "\$\{engine:-\}" =~ [^]*?^fi\n/m.exec(script)![0]
+  return execFileSync('bash', ['-c', `set -uo pipefail\nwarn() { echo "warn $1"; }\ncat() { echo '${rpFilter}'; }\nengine='${engine}' inherit='${inherit}'\n${part}`], { encoding: 'utf8' })
+}
+
+describe('check-host.sh: frps and socat keep a loose reverse path filtering on some engines', () => {
+  it.each(['26.0.1', '26.0.2', '26.1.4-ce', 'v26.1.0'])('Docker Engine %s: a warning where the host is loose, and only there', engine => {
+    expect(ofFiltering(engine, '2')).toMatch(/^warn Docker Engine .*rp_filter=2/)
+    for (const other of ['0', '1', '']) expect(ofFiltering(engine, other), other).toBe('')
+    // New namespaces have the kernel's defaults, not the host's
+    expect(ofFiltering(engine, '2', '2')).toBe('')
+  })
+  it.each(['26.0.0', '27.0.1', '28.5.1', '29.1.0', 'dev', ''])('Docker Engine %j: nothing', engine => {
+    expect(ofFiltering(engine, '2')).toBe('')
+  })
+})
+
 describe('check-host.sh: Docker 26 and Compose 2.26', () => {
   it.each([['25.0.5', '1.44'], ['24.0.7', '1.43'], ['dev', '1.44'], ['25.0.5', '']])('Docker Engine %j, API %j: fails', (engine, api) => {
     expect(ofDocker(engine, api)).toMatch(/^fail Docker Engine/m)

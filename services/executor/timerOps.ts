@@ -1,11 +1,13 @@
 import { composeStart, composeStop, startUnderWay } from '../compose'
 import { containerRunState, getSandboxState } from '../docker'
 import { envoyBeforeStart } from '../egress/beforeStart'
+import { readNote } from '../egress/moveNote'
 import { startedAgain } from './moveState'
 import { holdOf, resumingOf } from '../hold'
 import { lockOf } from '../lock'
 import { markAsleep } from '../lockWrite'
 import { isRemoving } from '../removing'
+import { claimStart } from '../startClaim'
 import { sandboxDir, sandboxParent } from '../sandboxPaths'
 import { changing, markWoken } from './busy'
 import { notMadeAgain } from './notMadeAgain'
@@ -56,9 +58,29 @@ export function longStopped(states: { name: string; state: { running: boolean; f
 /** The containers beside the sandbox that sleep and wake with it; one it does not have is missing, and not counted. */
 export const companionsOf = (name: string): string[] => [`${name}-frps`, `${name}-socat`, `${name}-egress`]
 
+/** Its last failed try to make the rest of it, by name: the watch comes back every minute, and each would be a line and an audit event */
+const triedInVain = new Map<string, string>()
+
+/** What a renew cut short left to be made. A failure is said and thrown once per reason */
+async function makeTheRest(name: string): Promise<void> {
+  try { await envoyBeforeStart(name); triedInVain.delete(name) } catch (err) {
+    const why = err instanceof Error ? err.message : String(err)
+    const reason = why.replace(/[0-9a-f]{12,}/g, '') // Docker's ids differ each time
+    if (triedInVain.get(name) === reason) return
+    triedInVain.set(name, reason)
+    console.error(`[egress] ${name}: ${why}. Tried again every minute or so while it runs; said again only when the reason changes`)
+    throw err
+  }
+}
+
+function halfRenewed(dir: string): boolean {
+  try { return !!readNote(dir)?.renew?.length } catch { return false }
+}
+
 /**
  * Starts the sandbox's stopped containers when some beside it have been stopped for long; which they were. Only of one
  * that runs: this start starts the whole project, and one that sleeps wakes within its owner's limits (sandbox.start).
+ * One made anew only in part (egress/renew.ts) lacks a container, and none has stopped: the rest is made here.
  */
 export async function restartCompanionsOnce(name: string): Promise<{ stopped: string[] }> {
   const dir = sandboxDir(name)
@@ -67,7 +89,12 @@ export async function restartCompanionsOnce(name: string): Promise<{ stopped: st
   const runs = async () => (await containerRunState(name))?.running === true
   if (!dir || onPurpose() || !await runs()) return { stopped: [] }
   const stopped = longStopped(await Promise.all(companionsOf(name).map(async n => ({ name: n, state: await containerRunState(n) }))), Date.now())
-  if (!stopped.length || onPurpose()) return { stopped: [] }
+  if (onPurpose()) return { stopped: [] }
+  if (!stopped.length) {
+    const own = halfRenewed(dir) ? claimStart(name) : null // null too: it is being started or made anew now
+    try { if (own) await makeTheRest(name) } finally { own?.release() }
+    return { stopped: [] }
+  }
   // A stopped gateway among them starts with its Envoy file as the rules say now
   await envoyBeforeStart(name)
   // Asked again, last: it may have been put to sleep meanwhile

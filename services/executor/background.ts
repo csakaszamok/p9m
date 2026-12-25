@@ -3,7 +3,7 @@ import { leaveBackupsOff, startBackupScheduler } from '../backup/scheduler'
 import { KVM_UNCHECKED, runtimeAllowed } from '../allowedRuntimes'
 import { dockerRulesWarning, leftoverDindWarning, refusedMountWarnings } from '../dockerWarnings'
 import { dropLeftMeasurements, startDiskSampler } from '../diskSampler'
-import { migrateEgress } from '../egress/migration'
+import { migrateEgress, sayNotLookedAt, sayStillOld } from '../egress/migration'
 import { holdOf } from '../hold'
 import { hostInfo } from '../hostInfo'
 import { mountsOf } from '../hostMounts'
@@ -17,6 +17,7 @@ import { migrateAppsDomain } from '../appsDomainMigration'
 import { startRegistryGc } from '../registryGc'
 import { startRsaStock } from './rsaStock'
 import { dropLeftBoosts } from './startBoost'
+import { looseSources, sayLooseSources } from './engine'
 import { directSocketWarning, ownSocketWarning, projectContainers } from '../socketMounts'
 import { migrateVhostTimeout } from '../uploadTimeoutMigration'
 import { startUsageSampler } from '../usageSampler'
@@ -61,6 +62,7 @@ async function migrate(backups: () => void): Promise<unknown> {
     .then(later)
     // Backups run beside them by now
     .then(() => secondPass(later))
+    .then(async () => sayStillOld(await looseSources())).catch(err => { failure('egress', 'the look for older gateways')(err); sayNotLookedAt('it failed, see the line above') })
     // Last: until then this start is not through, and the next minor version is not to follow it yet
     .then(() => {
       recordVersion()
@@ -123,6 +125,7 @@ export function startExecutorBackground(o: { egressReady: Promise<unknown> }): v
   for (const w of notMadeAgainWarnings(listSandboxDirs().map(s => s.name))) console.warn(w)
   for (const w of copiedFolderWarnings()) console.warn(w)
   sayRuntime()
+  void sayLooseSources()
   startRegistryGc()
   void noFolders().then(async why => {
     // Before the backups too, and the recovery of those cut short: both stop and start containers by a sandbox's name,
@@ -134,6 +137,7 @@ export function startExecutorBackground(o: { egressReady: Promise<unknown> }): v
       const held = listSandboxDirs().filter(s => holdOf(s.name)?.reason === 'backup').map(s => s.name)
       console.error(`[start] ${stop}${held.length ? `. These stay stopped meanwhile, as a backup that was cut short left them: ${held.join(', ')}` : ''}`)
       leaveBackupsOff()
+      sayNotLookedAt(stop)
       return
     }
     // Before the migrations, which remove volumes too
@@ -142,7 +146,11 @@ export function startExecutorBackground(o: { egressReady: Promise<unknown> }): v
     // A holder left behind keeps its base, so those go first. Then those in use are made where they are missing
     void cleanHalfMade().then(() => removeLeftHolders()).then(() => cleanUnusedBases()).catch(err => console.error('[base] clean-up failed:', err instanceof Error ? err.message : err)).then(() => ensureHolders()).then(() => dropOldSystems())
     // recoverBackups has let go of what an earlier Purgatorium held before it migrates
-    await recoverBackups(() => o.egressReady.then(() => migrate(startBackupScheduler))).catch(err => console.error('[backup] recovery failed:', err))
+    let begun = false
+    await recoverBackups(() => o.egressReady.then(() => { begun = true; return migrate(startBackupScheduler) })).catch(err => {
+      console.error('[backup] recovery failed:', err)
+      if (!begun) sayNotLookedAt('no migration ran: the recovery of backups before them failed, see the line above')
+    })
     startBackupScheduler()
   })
 }

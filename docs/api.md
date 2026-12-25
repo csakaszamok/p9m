@@ -64,15 +64,15 @@
 | `GET` | `/sandboxes/:name/terminal` | The browser terminal (page; the same path as a websocket: the shell; `?container=<name>`: in that container of the sandbox's own Docker) |
 | `GET` | `/sandboxes/:name/logs` | The logs page (signed-in browsers) |
 | `GET` | `/sandboxes/:name/logs/stream` | The sandbox's app logs as Server-Sent Events: the last 100 lines of every container, then live (token too); 503 when its Docker cannot be reached just now: try again |
-| `DELETE` | `/ssh-keys/:id` | Delete one of your keys (it stops working at once) |
+| `DELETE` | `/ssh-keys/:id` | Delete one of your keys (it stops working at once). `not_updated` in the answer names the sandboxes it could not be taken out of: it still opens those until that works, which is tried again every minute |
 | `GET` | `/templates/:name` | A template's `compose.yaml` as written (`compose`), to show before a create |
 | `GET` | `/me` | Who you are signed in as, Purgatorium's own address (`url`), your running sandboxes and limit, and `server_places`: the sandbox places on the server, `used` and `limit` (`null` without a server limit) |
 | `PUT` | `/me/view` | The web UI's view for this account: `{"view": "simple"}` or `"advanced"` (`GET /me` returns it as `view`, and whether the account may switch as `view_switch`); only the admin switches: a user gets 403 |
 | `PUT` | `/me/theme` | The web UI's theme for this account: `{"theme": "light"}`, `"dark"`, or `"system"` to follow the device again (`GET /me` returns it as `theme`, `null` when the device decides); any account may set it |
 | `GET` | `/tokens` | List your personal access tokens (`hint`: the token's start and end, e.g. `p9m_aB3x…9fQz`; null for tokens made before hints) |
 | `POST` | `/tokens` | Mint a personal access token (`name`, optional `expires_in` like `30d`/`90d`/`never`) |
-| `DELETE` | `/tokens/:id` | Revoke a personal access token (a Claude desktop item's: its SSH key leaves its sandboxes' claude-code containers at once) |
-| `DELETE` | `/tokens/self` | Revoke the access token that makes the call (the desktop app signing out, its SSH key out of the claude-code containers); 400 for a session or the admin token |
+| `DELETE` | `/tokens/:id` | Revoke a personal access token (a Claude desktop item's: its SSH key leaves its sandboxes' claude-code containers at once). `not_updated` in the answer names the sandboxes whose container it could not be taken out of: it still opens those until that works, which is tried again every minute |
+| `DELETE` | `/tokens/self` | Revoke the access token that makes the call (the desktop app signing out, its SSH key out of the claude-code containers; `not_updated` as above); 400 for a session or the admin token |
 | `GET` | `/names` | The names of deleted sandboxes, which stay their owners' (admin): `{ names }`, each with `name`, `owner` (`null`: not known), `removed_at` and `images` (whether the registry has something under it) |
 | `DELETE` | `/names/:name` | Free such a name (admin): its images are deleted from the registry, for good, then anybody may use it ([Security](security.md#a-removed-sandboxs-name-and-images)). `409` while there is a sandbox of that name and for 6 minutes after its delete, `404` for one nobody had |
 | `GET` | `/users` | Accounts (admin): first and last seen, last sign-in, sign-ins, sandboxes now and created, last API use |
