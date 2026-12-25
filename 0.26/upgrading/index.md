@@ -4,15 +4,42 @@
 
 **There is no way back to an older version.** Take a snapshot or a backup of the whole server before an upgrade: that is what you return to if the new version does not do for you. From 0.26 on Purgatorium refuses to start on data that a newer version wrote, a patch version newer too, and changes nothing then.
 
-**From 0.25: do [the steps below](#to-0260-the-login-service) instead**, of which these commands are one. To this version, in the install directory (for another, change `v0.26.0`; the newest is on the [releases page](https://github.com/csakaszamok/p9m/releases)):
+**From 0.25: do [the steps below](#to-0260-the-login-service) instead**, of which these commands are one. To this version, in the install directory (for another, change `v0.26.1`; the newest is on the [releases page](https://github.com/csakaszamok/p9m/releases)):
 
 ```
 cp -n docker-compose.yml docker-compose.yml.before   # if the new version refuses to start here; delete an earlier upgrade's .before first
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.26.0/docker-compose.yml
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.26.1/docker-compose.yml
 docker compose pull && docker compose up -d
 ```
 
 If `.env` sets `P9M_VERSION`, change or remove it. Each release's notes are in the [changelog](https://github.com/csakaszamok/p9m/blob/main/CHANGELOG.md).
+
+## To 0.26.1: every gateway made anew
+
+From 0.26.0 there is nothing to change in `.env`. The egress firewall got stricter, and an existing sandbox gets that only with a new gateway, `frps` and `socat`: Purgatorium makes them anew at its first start, on the new gateway image `ghcr.io/csakaszamok/p9m-egress:0.3.1` ([The gateway](https://csakaszamok.github.io/p9m/0.26/egress/#the-gateway)). With `EGRESS_FIREWALL=off` none of this applies.
+
+**What your users notice.** The sandbox's own container is neither stopped nor made anew: its programs and its inner Docker run on.
+
+- Each running sandbox is out of reach once for about 12 to 16 seconds: SSH, Docker and its web addresses. They go one after another, so with many sandboxes the last one's turn comes late. On a busy host it takes longer (23 to 39 seconds were measured).
+- Its open connections are cut, those going out too: a long download or a database connection has to be made again.
+- All web addresses are away while Purgatorium itself restarts, as at every upgrade: 1 to 2 minutes.
+- A sleeping sandbox stays asleep, and a locked one stays locked.
+
+So choose a quiet hour, and tell those who run long jobs.
+
+**Before**, get the image, so that the upgrade does not depend on the network: `docker pull ghcr.io/csakaszamok/p9m-egress:0.3.1`. Without it no sandbox is touched: those that run, or sleep with their containers kept, go on with the older gateway. One in deep sleep does not start until the image is there: a visitor is told that it cannot start yet, and its Start answers with an error that names the image. Once it is there it starts at the next visit; for the others run `docker compose restart p9m-executor`.
+
+**After**, look for the line that says how it went:
+
+```
+docker compose logs p9m-executor | grep 'gateway check'
+```
+
+- `done`: every sandbox behind a gateway has the new one.
+- `WARNING`: it names the sandboxes that do not yet, and why; keep one that you do not trust stopped until then. Its own line is above it in the same log. One whose step failed is tried again every minute or so while it runs. One held for a backup gets the new gateway at its next start.
+- No line yet: it still runs.
+
+The line is written once in each start of `p9m-executor`, at the end. When you have put something right, `docker compose restart p9m-executor` looks again and writes a new one: the last line counts.
 
 ## To 0.26.0: the login service
 
@@ -33,7 +60,7 @@ Who is signed in is decided by a new service, `p9m-login`. It alone holds the ad
    ```
 
    - `WEB_USER`: remove it. With `WEB_USER=0:0` nothing starts any more.
-   - `P9M_VERSION`: remove it, or set it to `0.26.0`.
+   - `P9M_VERSION`: remove it, or set it to `0.26.1`.
    - `SANDBOX_PREFIX`: **it did nothing until now, and counts from 0.26 on.** If your sandboxes' names begin with `p9m-`, remove it: with any other value Purgatorium does not start ([more](#sandbox_prefix)).
    - `SANDBOX_QUOTA_MAX`: **it did nothing until now, and counts from 0.26 on.** Users may run up to that many sandboxes while the server has room, and `0` means no maximum. Empty, or no line: nobody gets more than `SANDBOX_QUOTA`, as before.
    - `FILES_MAX_UPLOAD`: it did nothing either (the limit was `100m`), and counts now.
@@ -54,7 +81,7 @@ Who is signed in is decided by a new service, `p9m-login`. It alone holds the ad
    - Run this release's `check-host.sh`, which knows what 0.26 does not start with. New is Docker's version: **Docker Engine 26.0 and Docker Compose 2.26.0, or newer**. Update Docker first if it says so. Before the upgrade it also names `docker-compose.yml` as insecure: step 7 mends that.
 
    ```
-   curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.26.0/check-host.sh
+   curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.26.1/check-host.sh
    sudo bash check-host.sh   # without root it cannot see which version the data is from
    ```
 

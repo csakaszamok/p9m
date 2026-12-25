@@ -1784,6 +1784,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#to-0261-every-gateway-made-anew" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        To 0.26.1: every gateway made anew
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#to-0260-the-login-service" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2263,6 +2274,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#to-0261-every-gateway-made-anew" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        To 0.26.1: every gateway made anew
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#to-0260-the-login-service" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2635,12 +2657,32 @@
 <h1 id="upgrading">Upgrading<a class="headerlink" href="#upgrading" title="Permanent link">&para;</a></h1>
 <p><strong>One minor version at a time.</strong> From 0.25.x to 0.26.y, then to 0.27.z; within 0.26 to any later 0.26.y; to 1.0 from any 0.x, but not past 1.0. Take the newest patch of each version on the way (<a href="https://github.com/csakaszamok/p9m/releases">releases</a>), read its section below, and let it start before you go on: <code>sudo cat data/executor/version.json</code> names the version once its start is through. From 0.26 on Purgatorium refuses data that is older than that before it changes anything: <code>docker compose logs | grep FATAL</code> says which version to install first, and the version you had can simply be started again.</p>
 <p><strong>There is no way back to an older version.</strong> Take a snapshot or a backup of the whole server before an upgrade: that is what you return to if the new version does not do for you. From 0.26 on Purgatorium refuses to start on data that a newer version wrote, a patch version newer too, and changes nothing then.</p>
-<p><strong>From 0.25: do <a href="#to-0260-the-login-service">the steps below</a> instead</strong>, of which these commands are one. To this version, in the install directory (for another, change <code>v0.26.0</code>; the newest is on the <a href="https://github.com/csakaszamok/p9m/releases">releases page</a>):</p>
+<p><strong>From 0.25: do <a href="#to-0260-the-login-service">the steps below</a> instead</strong>, of which these commands are one. To this version, in the install directory (for another, change <code>v0.26.1</code>; the newest is on the <a href="https://github.com/csakaszamok/p9m/releases">releases page</a>):</p>
 <div class="highlight"><pre><span></span><code>cp<span class="w"> </span>-n<span class="w"> </span>docker-compose.yml<span class="w"> </span>docker-compose.yml.before<span class="w">   </span><span class="c1"># if the new version refuses to start here; delete an earlier upgrade's .before first</span>
-curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.26.0/docker-compose.yml
+curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.26.1/docker-compose.yml
 docker<span class="w"> </span>compose<span class="w"> </span>pull<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d
 </code></pre></div>
 <p>If <code>.env</code> sets <code>P9M_VERSION</code>, change or remove it. Each release's notes are in the <a href="https://github.com/csakaszamok/p9m/blob/main/CHANGELOG.md">changelog</a>.</p>
+<h2 id="to-0261-every-gateway-made-anew">To 0.26.1: every gateway made anew<a class="headerlink" href="#to-0261-every-gateway-made-anew" title="Permanent link">&para;</a></h2>
+<p>From 0.26.0 there is nothing to change in <code>.env</code>. The egress firewall got stricter, and an existing sandbox gets that only with a new gateway, <code>frps</code> and <code>socat</code>: Purgatorium makes them anew at its first start, on the new gateway image <code>ghcr.io/csakaszamok/p9m-egress:0.3.1</code> (<a href="../egress/#the-gateway">The gateway</a>). With <code>EGRESS_FIREWALL=off</code> none of this applies.</p>
+<p><strong>What your users notice.</strong> The sandbox's own container is neither stopped nor made anew: its programs and its inner Docker run on.</p>
+<ul>
+<li>Each running sandbox is out of reach once for about 12 to 16 seconds: SSH, Docker and its web addresses. They go one after another, so with many sandboxes the last one's turn comes late. On a busy host it takes longer (23 to 39 seconds were measured).</li>
+<li>Its open connections are cut, those going out too: a long download or a database connection has to be made again.</li>
+<li>All web addresses are away while Purgatorium itself restarts, as at every upgrade: 1 to 2 minutes.</li>
+<li>A sleeping sandbox stays asleep, and a locked one stays locked.</li>
+</ul>
+<p>So choose a quiet hour, and tell those who run long jobs.</p>
+<p><strong>Before</strong>, get the image, so that the upgrade does not depend on the network: <code>docker pull ghcr.io/csakaszamok/p9m-egress:0.3.1</code>. Without it no sandbox is touched: those that run, or sleep with their containers kept, go on with the older gateway. One in deep sleep does not start until the image is there: a visitor is told that it cannot start yet, and its Start answers with an error that names the image. Once it is there it starts at the next visit; for the others run <code>docker compose restart p9m-executor</code>.</p>
+<p><strong>After</strong>, look for the line that says how it went:</p>
+<div class="highlight"><pre><span></span><code>docker<span class="w"> </span>compose<span class="w"> </span>logs<span class="w"> </span>p9m-executor<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span><span class="s1">'gateway check'</span>
+</code></pre></div>
+<ul>
+<li><code>done</code>: every sandbox behind a gateway has the new one.</li>
+<li><code>WARNING</code>: it names the sandboxes that do not yet, and why; keep one that you do not trust stopped until then. Its own line is above it in the same log. One whose step failed is tried again every minute or so while it runs. One held for a backup gets the new gateway at its next start.</li>
+<li>No line yet: it still runs.</li>
+</ul>
+<p>The line is written once in each start of <code>p9m-executor</code>, at the end. When you have put something right, <code>docker compose restart p9m-executor</code> looks again and writes a new one: the last line counts.</p>
 <h2 id="to-0260-the-login-service">To 0.26.0: the login service<a class="headerlink" href="#to-0260-the-login-service" title="Permanent link">&para;</a></h2>
 <p>Who is signed in is decided by a new service, <code>p9m-login</code>. It alone holds the admin's token and password, the sign-in secrets and the lists of access tokens and SSH keys; the web service, which faces the internet, has none of them any more and always runs without root (<a href="../security/#the-login-service">Security</a>). Users notice nothing: their tokens, SSH keys and, with a <code>SESSION_SECRET</code> in <code>.env</code>, their sign-ins go on.</p>
 <p><strong>0.26 is reached from 0.25.x only.</strong> From 0.24 go to 0.25.1 first, by <a href="#to-0250-the-web-service-with-fewer-rights">its own section</a>, let it start, then come back here; from an older one <a href="#upgrading">one minor version at a time</a>. 0.25 and older recorded no version, so 0.26 knows them by what 0.25 leaves in <code>data/executor</code> at each start: the folders <code>copies</code> and <code>exports</code>, or the folder's own mode and group. A 0.24 where both folders were made by hand or by the admin scripts is not recognised: do not skip 0.25 there either.</p>
@@ -2656,7 +2698,7 @@ docker<span class="w"> </span>compose<span class="w"> </span>pull<span class="w"
 </code></pre></div>
 <ul>
 <li><code>WEB_USER</code>: remove it. With <code>WEB_USER=0:0</code> nothing starts any more.</li>
-<li><code>P9M_VERSION</code>: remove it, or set it to <code>0.26.0</code>.</li>
+<li><code>P9M_VERSION</code>: remove it, or set it to <code>0.26.1</code>.</li>
 <li><code>SANDBOX_PREFIX</code>: <strong>it did nothing until now, and counts from 0.26 on.</strong> If your sandboxes' names begin with <code>p9m-</code>, remove it: with any other value Purgatorium does not start (<a href="#sandbox_prefix">more</a>).</li>
 <li><code>SANDBOX_QUOTA_MAX</code>: <strong>it did nothing until now, and counts from 0.26 on.</strong> Users may run up to that many sandboxes while the server has room, and <code>0</code> means no maximum. Empty, or no line: nobody gets more than <code>SANDBOX_QUOTA</code>, as before.</li>
 <li><code>FILES_MAX_UPLOAD</code>: it did nothing either (the limit was <code>100m</code>), and counts now.</li>
@@ -2676,7 +2718,7 @@ docker<span class="w"> </span>compose<span class="w"> </span>pull<span class="w"
 <li>a sandbox's folder you copied by hand inside <code>opt/sandboxes</code>: move the copy out. Purgatorium takes it for a sandbox, refuses all outgoing traffic of the original and closes its short app names. <code>check-host.sh</code> names it.</li>
 <li>Run this release's <code>check-host.sh</code>, which knows what 0.26 does not start with. New is Docker's version: <strong>Docker Engine 26.0 and Docker Compose 2.26.0, or newer</strong>. Update Docker first if it says so. Before the upgrade it also names <code>docker-compose.yml</code> as insecure: step 7 mends that.</li>
 </ul>
-<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.26.0/check-host.sh
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.26.1/check-host.sh
 sudo<span class="w"> </span>bash<span class="w"> </span>check-host.sh<span class="w">   </span><span class="c1"># without root it cannot see which version the data is from</span>
 </code></pre></div>
 </li>

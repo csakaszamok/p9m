@@ -64,7 +64,7 @@ What differs from `kata`:
 
 ```
 mkdir -p runtimes
-docker run --rm --entrypoint tar ghcr.io/csakaszamok/p9m:0.26.0 -C /app/runtimes -cf - . | tar -C runtimes -xf -
+docker run --rm --entrypoint tar ghcr.io/csakaszamok/p9m:0.26.1 -C /app/runtimes -cf - . | tar -C runtimes -xf -
 cp my-runtime.yaml runtimes/ && chmod -R a+rX runtimes
 ```
 

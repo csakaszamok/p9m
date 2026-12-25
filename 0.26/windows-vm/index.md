@@ -39,7 +39,7 @@ multipass version
 Download the cloud-init file, and read it if you like:
 
 ```
-curl.exe -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.26.0/windows-vm-cloud-init.yaml
+curl.exe -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.26.1/windows-vm-cloud-init.yaml
 notepad windows-vm-cloud-init.yaml
 ```
 

@@ -1996,18 +1996,18 @@
 <p>No git clone is needed: every file comes from a GitHub release, and the image carries the rest.</p>
 <p>Put it on a server (or VM) of its own, and keep to the release you installed until you choose to upgrade: part of its stack is still root on the host, and it is before 1.0 (<a href="../security/#where-to-run-it">Where to run it</a>).</p>
 <p>First check the machine; it changes nothing (give it the <code>HOST_DOMAIN</code> you plan to use):</p>
-<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSL<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.26.0/check-host.sh<span class="w"> </span><span class="p">|</span><span class="w"> </span>bash<span class="w"> </span>-s<span class="w"> </span>--<span class="w"> </span>dev.example.com
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSL<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.26.1/check-host.sh<span class="w"> </span><span class="p">|</span><span class="w"> </span>bash<span class="w"> </span>-s<span class="w"> </span>--<span class="w"> </span>dev.example.com
 </code></pre></div>
 <p>Or download it, read it, then run it:</p>
-<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.26.0/check-host.sh
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.26.1/check-host.sh
 less<span class="w"> </span>check-host.sh
 bash<span class="w"> </span>check-host.sh<span class="w"> </span>dev.example.com
 </code></pre></div>
 <p>On Windows, read <a href="#windows-docker-desktop-and-the-qemu-runtime">Docker Desktop</a>, or <a href="../windows-vm/">Windows without KVM</a>, first.</p>
 <p>Then, on a Linux host with Docker Engine 26.0 or newer, the compose plugin (Compose 2.26.0 or newer) and <a href="https://github.com/nestybox/sysbox">sysbox</a> 0.7.0 or newer, better 0.7.2 (<a href="#update-sysbox">why, and how to update</a>; without sysbox no sandbox can be created, unless you use the <a href="#kata-containers-the-microvm-runtime">Kata runtime</a> instead):</p>
 <div class="highlight"><pre><span></span><code>mkdir<span class="w"> </span>p9m<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="nb">cd</span><span class="w"> </span>p9m
-curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.26.0/docker-compose.yml
-curl<span class="w"> </span>-fsSL<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.26.0/setup.sh<span class="w"> </span><span class="p">|</span><span class="w"> </span>bash<span class="w"> </span>-s<span class="w"> </span>--<span class="w"> </span>dev.example.com<span class="w">   </span><span class="c1"># .env with your domain and random secrets</span>
+curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.26.1/docker-compose.yml
+curl<span class="w"> </span>-fsSL<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.26.1/setup.sh<span class="w"> </span><span class="p">|</span><span class="w"> </span>bash<span class="w"> </span>-s<span class="w"> </span>--<span class="w"> </span>dev.example.com<span class="w">   </span><span class="c1"># .env with your domain and random secrets</span>
 docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d
 </code></pre></div>
 <p>The directory must be called <code>p9m</code>: the compose project name comes from it. The commands name one release on purpose: what you run stays the same until you choose another, so a later release, or one somebody else managed to publish, does not reach your server by itself. The newest one is on the <a href="https://github.com/csakaszamok/p9m/releases">releases page</a>; change <code>v0.24.2</code> in each command to install another.</p>
@@ -2086,7 +2086,7 @@ docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> 
 <li><strong>A host with KVM</strong> (<code>/dev/kvm</code>), x86_64, kernel 5.8 or newer: a bare-metal server, or a cloud VM with nested virtualization. A plain VPS such as Hetzner Cloud has no KVM and cannot run it; there, use sysbox.</li>
 <li><strong>Kata 4.3.1</strong> with Cloud Hypervisor (or QEMU), set up for Purgatorium. Do not install Kata by hand: run the script from the release (from a clone, <code>sudo scripts/install-kata.sh</code> is the same); it changes the host:</li>
 </ul>
-<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.26.0/install-kata.sh
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.26.1/install-kata.sh
 less<span class="w"> </span>install-kata.sh
 sudo<span class="w"> </span>bash<span class="w"> </span>install-kata.sh<span class="w">            </span><span class="c1"># --hypervisor clh|qemu (default clh), --yes to allow stopping running containers</span>
 </code></pre></div>
