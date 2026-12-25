@@ -322,8 +322,12 @@ const capName = (c: unknown) => String(c).toUpperCase().replace(/^CAP_/, '')
 const secName = (s: unknown) => String(s).trim().replace(/^no-new-privileges([:=]true)?$/, 'no-new-privileges')
 const KATA_SECURITY = ['seccomp=unconfined', 'apparmor=unconfined', 'systempaths=unconfined']
 const BUILT_IN_NETWORKS = ['default', 'bridge', 'none']
-/** Both take a right away; any other setting is refused. */
-const SYSCTLS: Record<string, string> = { 'net.ipv4.ip_forward': '0', 'net.ipv6.conf.all.disable_ipv6': '1' }
+/** The gateway's: exactly these */
+const GATEWAY_SYSCTLS: Record<string, string> = { 'net.ipv4.ip_forward': '0', 'net.ipv6.conf.all.disable_ipv6': '1' }
+/** Each takes a right away (the last two: sources of another network, services/egress/compose.ts); any other setting is refused. */
+const SYSCTLS: Record<string, string> = { ...GATEWAY_SYSCTLS, 'net.ipv4.conf.all.rp_filter': '1', 'net.ipv4.conf.default.rp_filter': '1' }
+/** The same on the container's own interface: the one option its place on its sandbox's network may have */
+const STRICT_ENDPOINT: [string, string] = ['com.docker.network.endpoint.sysctls', 'net.ipv4.conf.IFNAME.rp_filter=1']
 const GATEWAY_CAPS = ['NET_ADMIN', 'SETGID', 'SETUID']
 const GATEWAY_ENV = ['OUT_IP', 'OUT_VIA', 'SB_IP', 'VIP']
 const GATEWAY_FILE = '/etc/p9m/envoy.yaml'
@@ -331,11 +335,11 @@ const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/
 
 // The gateway's too: forwarding off. It turns forwarding on itself, for its two devices only, once its rules are in
 // (images/egress/entry.sh, p9m-forward), so that nothing is forwarded while they are not
-const sysctls: Field = (v, at) => {
+const sysctls = (allowed: Record<string, string>): Field => (v, at) => {
   if (isEmpty(v)) return undefined
   if (!isObj(v)) throw new Refused('shape', at)
   for (const [key, value] of Object.entries(v)) {
-    if (!Object.prototype.hasOwnProperty.call(SYSCTLS, key) || SYSCTLS[key] !== value) throw new Refused('sysctl', `${at}.${key}`)
+    if (!Object.prototype.hasOwnProperty.call(allowed, key) || allowed[key] !== value) throw new Refused('sysctl', `${at}.${key}`)
   }
   return v
 }
@@ -385,6 +389,13 @@ async function allowedNetwork(name: unknown, host: Host, at: string, traefik: bo
   if (!egress && (network.labels[PROJECT] !== labels[PROJECT] || !await networkIsOurs(network.labels, host))) throw new Refused('network', at)
 }
 
+const endpointOptions: Field = (v, at) => {
+  if (isEmpty(v)) return undefined
+  const [option, ...more] = isObj(v) ? Object.entries(v) : []
+  if (!option || more.length || option[0] !== STRICT_ENDPOINT[0] || option[1] !== STRICT_ENDPOINT[1]) throw new Refused('not allowed', at)
+  return v
+}
+
 /** A container's networks (NetworkingConfig.EndpointsConfig), each where it may be, by its labels. */
 const endpoints = (host: Host, labels: Labels, gateway: boolean): Field => async (v, at) => {
   if (isEmpty(v)) return undefined
@@ -393,7 +404,9 @@ const endpoints = (host: Host, labels: Labels, gateway: boolean): Field => async
   for (const [name, endpoint] of Object.entries(v)) {
     await allowedNetwork(name, host, `${at}.${name}`, true, labels, gateway)
     if (name === TRAEFIK_NET) { out[name] = checkTraefikEndpoint(endpoint, labels, await host.ownProject(), `${at}.${name}`); continue }
-    out[name] = isEmpty(endpoint) ? {} : await read(endpoint, ENDPOINT, `${at}.${name}`)
+    // The option is for a sandbox's container on its sandbox's own network (allowedNetwork: no other of its project's is left here)
+    const own = !gateway && !BUILT_IN_NETWORKS.includes(name) && typeof labels[PROJECT] === 'string'
+    out[name] = isEmpty(endpoint) ? {} : await read(endpoint, own ? { ...ENDPOINT, DriverOpts: endpointOptions } : ENDPOINT, `${at}.${name}`)
   }
   return out
 }
@@ -438,8 +451,8 @@ async function checkGatewayCreate(body: Obj, labels: Labels, host: Host, look: O
       ReadonlyRootfs: oneOf(true),
       Sysctls: (v, at) => {
         if (isEmpty(v)) return undefined
-        if (!isObj(v) || Object.keys(v).length !== Object.keys(SYSCTLS).length) throw new Refused('gateway', at)
-        return sysctls(v, at)
+        if (!isObj(v) || Object.keys(v).length !== Object.keys(GATEWAY_SYSCTLS).length) throw new Refused('gateway', at)
+        return sysctls(GATEWAY_SYSCTLS)(v, at)
       },
       // Its capabilities are the host's own, not a VM's or a user namespace's
       Runtime: oneOf('runc'),
@@ -723,7 +736,7 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
     Runtime: oneOf('runc', 'sysbox-runc', 'kata'),
     NetworkMode: async (v, at) => { await allowedNetwork(v, host, at, false, labels, false); return v },
     LogConfig: object({ Type: oneOf('json-file', 'local', 'none'), Config: texts }),
-    Sysctls: sysctls,
+    Sysctls: sysctls(SYSCTLS),
     CapDrop: plain,
     CapAdd: (v, at) => {
       if (isEmpty(v)) return undefined

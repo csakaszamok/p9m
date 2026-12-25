@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { askEngine, engineProblem, EngineTooOld, requireEngine } from '../../../services/executor/engine'
+import { askEngine, engineProblem, EngineTooOld, looseSources, looseSourcesWarning, requireEngine, sayLooseSources } from '../../../services/executor/engine'
 import { startExecutor } from '../../../services/executor/main'
 import { testProofs } from '../../helpers/proofs'
 import { testSocket } from '../../helpers/testSocket'
@@ -29,6 +29,40 @@ describe('engineProblem', () => {
     const said = engineProblem(v('25.0.5', '1.44', 'v2.39.1'))!
     for (const part of ['25.0.5', '1.44', '2.39.1', 'nothing was changed; update Docker, or go back to the newest 0.25', 'then docker compose up -d']) expect(said).toContain(part)
     expect(said).not.toContain('\n')
+  })
+})
+
+describe('looseSourcesWarning', () => {
+  it.each(['26.0.1', '26.0.2', '26.1.0', '26.1.5+dfsg1', 'v26.1.4-ce', '26.1'])('Docker Engine %s, new containers with loose filtering: said', engine => {
+    const said = looseSourcesWarning(engine, '2\n')!
+    for (const part of [engine, 'WARNING', 'around their gateway', 'Update Docker to 27.0', 'net.core.devconf_inherit_init_net=2', 'stop and start']) expect(said).toContain(part)
+    expect(said).not.toContain('\n')
+  })
+  it.each([['26.0.0', '2'], ['27.0.1', '2'], ['29.10.2', '2'], ['', '2'], ['dev', '2'], ['126.1.0', '2'], ['26.1.4', '1'], ['26.1.4', '0'], ['26.1.4', '']])('Docker Engine %j, %j: nothing', (engine, value) => {
+    expect(looseSourcesWarning(engine, value)).toBeNull()
+  })
+  it("the executor's own value, as any new container has it; what cannot be read, and a server that filters nothing, says nothing", async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const ask = vi.fn(async () => v('26.1.4', '1.45'))
+    await sayLooseSources({ ask, read: () => '2\n' })
+    expect(warn).toHaveBeenCalledTimes(1)
+    await sayLooseSources({ ask, read: () => { throw new Error('ENOENT') } })
+    await sayLooseSources({ ask: async () => { throw new Error('no answer') }, read: () => '2' })
+    vi.stubEnv('EGRESS_FIREWALL', 'off')
+    await sayLooseSources({ ask, read: () => '2' })
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(ask).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('looseSources', () => {
+  it('for the line at the end of the migrations: the same, and also that Docker did not say its version on a host that filters loosely', async () => {
+    const ask = async () => v('26.1.4', '1.45'), silent = async () => { throw new Error('no answer') }
+    expect(await looseSources({ ask, read: () => '2\n' })).toMatch(/^with Docker Engine 26\.1\.4 .*Update Docker to 27\.0/)
+    expect(await looseSources({ ask: silent, read: () => '2' })).toMatch(/no answer.*26\.0\.1 to 26\.1/)
+    expect(await looseSources({ ask: async () => v('29.1.0', '1.52'), read: () => '2' })).toBeNull()
+    expect(await looseSources({ ask: silent, read: () => '1' })).toBeNull()
+    expect(await looseSources({ ask, read: () => { throw new Error('ENOENT') } })).toBeNull()
   })
 })
 

@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import yaml from 'js-yaml'
 import {
-  checkCreate, checkExec, checkRegistryExec, checkGatewayExec, checkUpdate, checkVolumeCreate, checkNetworkCreate, checkNetworkJoin, routeOf, mayExec, mayAttach, mayRename, mayCreateAs, mayConnect, takesGatewayCommands,
+  checkCreate, TRAEFIK_NET, checkExec, checkRegistryExec, checkGatewayExec, checkUpdate, checkVolumeCreate, checkNetworkCreate, checkNetworkJoin, routeOf, mayExec, mayAttach, mayRename, mayCreateAs, mayConnect, takesGatewayCommands,
   containerIsOurs, volumeIsOurs, networkIsOurs, inOwnStack, hostPath, parseBind, inPool, Refused, RESTIC_IMAGE, REGISTRY_GC, EGRESS_NETWORK, STACK_NAMES, OWN_FOLDER_RULE, OLD_BIND_RULE, type Host, type Labels, ROOT_RULE,
 } from '../../../services/dockerFilter/p9mRules'
 import { MODE_RULE } from '../../../services/dockerFilter/subpaths'
@@ -777,6 +777,8 @@ describe('p9m rules: the other bodies', () => {
 // ---------------------------------------------------------------------------------------------------------------------
 
 const SYSCTLS = { 'net.ipv4.ip_forward': '0', 'net.ipv6.conf.all.disable_ipv6': '1' }
+/** Beside forwarding off, what frps and socat have (services/egress/compose.ts) */
+const RP_FILTER = { 'net.ipv4.conf.all.rp_filter': '1', 'net.ipv4.conf.default.rp_filter': '1' }
 const GATEWAY_FILE = { Type: 'volume', Source: 'p9m_sandboxes', Target: '/etc/p9m/envoy.yaml', ReadOnly: true, VolumeOptions: { NoCopy: true, Subpath: `admin/${SANDBOX}/envoy.yaml` } }
 const envoyOf = (Subpath: string) => ({ ...GATEWAY_FILE, VolumeOptions: { NoCopy: true, Subpath } })
 const endpoint = (ip: string, mac: string) => ({
@@ -885,6 +887,9 @@ describe('p9m rules: the egress gateway', () => {
     ['IP forwarding on', gateway({ Sysctls: { ...SYSCTLS, 'net.ipv4.ip_forward': '1' } }), 'sysctl: HostConfig.Sysctls.net.ipv4.ip_forward'],
     ['IP forwarding as a number', gateway({ Sysctls: { ...SYSCTLS, 'net.ipv4.ip_forward': 0 } }), 'sysctl: HostConfig.Sysctls.net.ipv4.ip_forward'],
     ['a sysctl in place of one', gateway({ Sysctls: { 'net.ipv4.ip_forward': '0', 'net.ipv4.conf.all.forwarding': '0' } }), 'sysctl: HostConfig.Sysctls.net.ipv4.conf.all.forwarding'],
+    // Its own rules see to the sources it takes; its shape stays the two
+    ['reverse path filtering beside them', gateway({ Sysctls: { ...SYSCTLS, ...RP_FILTER } }), 'gateway: HostConfig.Sysctls'],
+    ['reverse path filtering in place of them', gateway({ Sysctls: RP_FILTER }), 'sysctl: HostConfig.Sysctls.net.ipv4.conf.all.rp_filter'],
     ['no sysctls', gateway({ Sysctls: null }), 'gateway: HostConfig.Sysctls'],
     ['another restart policy', gateway({ RestartPolicy: { Name: 'always' } }), 'gateway: HostConfig.RestartPolicy'],
     ['retries counted', gateway({ RestartPolicy: { Name: 'unless-stopped', MaximumRetryCount: 3 } }), 'gateway: HostConfig.RestartPolicy'],
@@ -929,16 +934,45 @@ describe('p9m rules: the egress gateway', () => {
     expect(await refusal(checkCreate(gateway(), foreign))).toBe(`network: NetworkingConfig.EndpointsConfig.${EGRESS_NETWORK}`)
   })
 
-  it('sysctls: IP forwarding off and IPv6 off, on any container; nothing else', async () => {
+  it('sysctls: IP forwarding off, IPv6 off and strict reverse path filtering, on any container; nothing else', async () => {
     expect((await checkCreate(sandbox({ Sysctls: SYSCTLS }), host)).HostConfig).toMatchObject({ Sysctls: SYSCTLS })
     await checkCreate(helper('nudge', { Sysctls: { 'net.ipv4.ip_forward': '0' } }, runs(helperCommand('nudge'))), host)
     await checkCreate(sandbox({ Sysctls: { 'net.ipv6.conf.all.disable_ipv6': '1' } }), host)
+    const guarded = { 'net.ipv4.ip_forward': '0', ...RP_FILTER }
+    for (const service of ['frps', 'socat'] as const) expect((await checkCreate(beside(service, { Sysctls: guarded }), host)).HostConfig, service).toMatchObject({ Sysctls: guarded })
+    // Off, loose, as a number, for one interface, or a neighbour of theirs: nothing but the two as they are
+    for (const [key, value] of [['all', '0'], ['all', '2'], ['default', '0'], ['default', '2'], ['all', 1], ['all', '1 '], ['eth0', '1']] as const) {
+      expect(await refusal(checkCreate(sandbox({ Sysctls: { [`net.ipv4.conf.${key}.rp_filter`]: value } }), host)), `${key}=${value}`).toBe(`sysctl: HostConfig.Sysctls.net.ipv4.conf.${key}.rp_filter`)
+    }
+    expect(await refusal(checkCreate(sandbox({ Sysctls: { 'net.ipv4.conf.all.accept_local': '1' } }), host))).toBe('sysctl: HostConfig.Sysctls.net.ipv4.conf.all.accept_local')
     expect(await refusal(checkCreate(sandbox({ Sysctls: { 'net.ipv4.ip_forward': '1' } }), host))).toBe('sysctl: HostConfig.Sysctls.net.ipv4.ip_forward')
     expect(await refusal(checkCreate(sandbox({ Sysctls: { 'net.ipv6.conf.all.disable_ipv6': '0' } }), host))).toBe('sysctl: HostConfig.Sysctls.net.ipv6.conf.all.disable_ipv6')
     expect(await refusal(checkCreate(sandbox({ Sysctls: { 'net.ipv4.ip_forward': 0 } }), host))).toBe('sysctl: HostConfig.Sysctls.net.ipv4.ip_forward')
     expect(await refusal(checkCreate(sandbox({ Sysctls: { ...SYSCTLS, 'net.ipv4.conf.all.route_localnet': '1' } }), host))).toBe('sysctl: HostConfig.Sysctls.net.ipv4.conf.all.route_localnet')
     expect(await refusal(checkCreate(sandbox({ Sysctls: { toString: '0' } }), host))).toBe('sysctl: HostConfig.Sysctls.toString')
     expect(await refusal(checkCreate(sandbox({ Sysctls: ['net.ipv4.ip_forward=0'] }), host))).toBe('shape: HostConfig.Sysctls')
+  })
+
+  it("a container's place on its own sandbox's network: strict reverse path filtering there, and no other option; the gateway's and traefik-net take none", async () => {
+    const own = `${SANDBOX}_default`, strict = { 'com.docker.network.endpoint.sysctls': 'net.ipv4.conf.IFNAME.rp_filter=1' }
+    const on = (net: string, DriverOpts: unknown) => beside('socat', {}, { NetworkingConfig: { EndpointsConfig: { [own]: {}, [net]: { DriverOpts } } } })
+    expect((await checkCreate(on(own, strict), host)).NetworkingConfig).toEqual({ EndpointsConfig: { [own]: { DriverOpts: strict } } })
+    for (const nothing of [null, {}]) expect((await checkCreate(on(own, nothing), host)).NetworkingConfig).toEqual({ EndpointsConfig: { [own]: {} } })
+    const key = 'com.docker.network.endpoint.sysctls', at = `NetworkingConfig.EndpointsConfig.${own}.DriverOpts`
+    for (const value of ['net.ipv4.conf.IFNAME.rp_filter=2', 'net.ipv4.conf.IFNAME.rp_filter=1,net.ipv4.conf.IFNAME.forwarding=1', 'net.ipv4.conf.eth0.rp_filter=1', '', 1]) {
+      expect(await refusal(checkCreate(on(own, { [key]: value }), host)), String(value)).toBe(`not allowed: ${at}`)
+    }
+    expect(await refusal(checkCreate(on(own, { ...strict, 'com.docker.network.endpoint.ifname': 'eth9' }), host))).toBe(`not allowed: ${at}`)
+    expect(await refusal(checkCreate(on(own, [strict]), host))).toBe(`not allowed: ${at}`)
+    expect(await refusal(checkCreate(on(TRAEFIK_NET, strict), host))).toBe(`not allowed: NetworkingConfig.EndpointsConfig.${TRAEFIK_NET}.DriverOpts`)
+    // Nor Docker's own networks, nor a helper anywhere
+    for (const net of ['bridge', 'default']) {
+      expect(await refusal(checkCreate(on(net, strict), host)), net).toBe(`not allowed: NetworkingConfig.EndpointsConfig.${net}.DriverOpts`)
+      expect(await refusal(checkCreate(helper('volumes', {}, { NetworkingConfig: { EndpointsConfig: { [net]: { DriverOpts: strict } } } }), host)), net).toMatch(/DriverOpts$/)
+    }
+    const guarded = gateway() as unknown as { NetworkingConfig: { EndpointsConfig: Record<string, Record<string, unknown>> } }
+    guarded.NetworkingConfig.EndpointsConfig[own].DriverOpts = strict
+    expect(await refusal(checkCreate(guarded, host))).toBe(`not allowed: ${at}`)
   })
 
   it('networks: an internal macvlan without a parent; a bridge whose one option is inhibit_ipv4', async () => {

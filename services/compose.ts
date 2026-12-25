@@ -263,11 +263,20 @@ export function composeCreate(composePath: string, exec: (cmd: string) => Promis
   return startUnlessHeld(composePath, () => exec(`docker compose -f "${composePath}" up --no-start`))
 }
 
+/** One of its containers was removed since compose listed them, to be made anew (composeUpService): the others may run on */
+const GONE_MEANWHILE = /No such container|is marked for removal|removal of container .* is already in progress/i
+
 /** heldSince: for the hold of that time, which may be over once the starts under way have ended: then not at all. */
-export async function composeStop(composePath: string, heldSince?: string): Promise<void> {
+export async function composeStop(composePath: string, heldSince?: string, exec: (cmd: string) => Promise<void> = run): Promise<void> {
   await startsBeforeHold(composePath)
   if (heldSince !== undefined && holdIn(path.dirname(composePath))?.since !== heldSince) throw new Error('Not stopped: it is no longer held')
-  return run(`docker compose -f "${composePath}" stop`)
+  const stop = () => exec(`docker compose -f "${composePath}" stop`)
+  for (let again = 2; ; again--) {
+    try { return await stop() } catch (err) {
+      const { stderr, message } = err as { stderr?: unknown; message?: unknown }
+      if (!again || !GONE_MEANWHILE.test(`${message}\n${stderr}`)) throw err
+    }
+  }
 }
 
 /**

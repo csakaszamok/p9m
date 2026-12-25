@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { composeUpService } from '../../services/compose'
+import { composeStop, composeUpService } from '../../services/compose'
 
 describe('composeUpService', () => {
   // compose's own recreate makes the new container under a temporary name (<id>_<name>) and renames it at the end:
@@ -18,5 +18,24 @@ describe('composeUpService', () => {
       'docker compose -f "/s/p9m-a/docker-compose.yml" rm -s -f "sandbox"',
       'docker compose -f "/s/p9m-a/docker-compose.yml" up --no-start --no-deps "sandbox"',
     ])
+  })
+})
+
+// A renew of its gateway removes a container compose has just listed: the stop ends with an error, and leaves the others running
+describe('composeStop beside a container being made anew', () => {
+  const gone = () => Object.assign(new Error('Command failed: docker compose stop\n Container p9m-a-egress  Stopping\nError response from daemon: No such container: 8976db45'), { stderr: 'Error response from daemon: No such container: 8976db45' })
+  const stop = (exec: (cmd: string) => Promise<void>) => composeStop('/s/p9m-a/docker-compose.yml', undefined, exec)
+  it('stops again, with the containers there are by then', async () => {
+    const exec = vi.fn(async (_: string) => {}).mockRejectedValueOnce(gone()).mockRejectedValueOnce(gone())
+    await stop(exec)
+    expect(exec.mock.calls.map(c => c[0])).toEqual(Array(3).fill('docker compose -f "/s/p9m-a/docker-compose.yml" stop'))
+  })
+  it('any other failure, or one that does not end: thrown', async () => {
+    const other = vi.fn(async (_: string) => { throw new Error('Cannot connect to the Docker daemon') })
+    await expect(stop(other)).rejects.toThrow('Cannot connect')
+    expect(other).toHaveBeenCalledTimes(1)
+    const always = vi.fn(async (_: string) => { throw gone() })
+    await expect(stop(always)).rejects.toThrow('No such container')
+    expect(always).toHaveBeenCalledTimes(3)
   })
 })

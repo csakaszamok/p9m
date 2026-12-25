@@ -41,6 +41,16 @@ function oneForm(body: CreateBody): Obj {
   const whole = (Mounts ?? []).filter(m => m.Type === 'volume' && isEmpty(m.VolumeOptions)), others = (Mounts ?? []).filter(m => !whole.includes(m))
   return kept({ ...body, HostConfig: { ...rest, Mounts: others, Binds: [...(Binds ?? []), ...whole.map(m => `${String(m.Source)}:${String(m.Target)}:${m.ReadOnly ? 'ro' : 'rw'}`)] } }) as Obj
 }
+/** A body recorded before frps had an address of its own and both took their networks' sources only (0.26.1), with that */
+function guarded(service: string, body: CreateBody): CreateBody {
+  if (service !== 'frps' && service !== 'socat') return body
+  const b = structuredClone(body) as { HostConfig: Obj; NetworkingConfig: { EndpointsConfig: Record<string, Obj> } }
+  b.HostConfig.Sysctls = { ...(b.HostConfig.Sysctls as Obj), 'net.ipv4.conf.all.rp_filter': '1', 'net.ipv4.conf.default.rp_filter': '1' }
+  b.NetworkingConfig.EndpointsConfig[`${NAME}_default`].DriverOpts = { 'com.docker.network.endpoint.sysctls': 'net.ipv4.conf.IFNAME.rp_filter=1' }
+  // As both versions send socat's
+  if (service === 'frps') Object.assign(b.NetworkingConfig.EndpointsConfig[`${NAME}_default`], { IPAMConfig: { IPv4Address: '10.213.0.21' }, IPAddress: '10.213.0.21' })
+  return b as unknown as CreateBody
+}
 const of = (config: Obj) => Object.fromEntries(asked(config, NAME, DIR).containers.map(c => [c.service, c.body]))
 
 describe.each(['2.26.0', '5.8.1'])('the bodies Compose %s was recorded sending', compose => {
@@ -48,7 +58,7 @@ describe.each(['2.26.0', '5.8.1'])('the bodies Compose %s was recorded sending',
     const bodies = of(CONFIGS[`v0.25.0-${runtime}-gateway`]), recorded = RECORDED.filter(r => r.compose === compose && r.runtime === runtime)
     expect(Object.keys(bodies).sort()).toEqual(recorded.map(r => r.service).sort())
     // The recorded qemu file was of this release, whose image is a newer one
-    for (const r of recorded) expect(oneForm(bodies[r.service]), r.service).toEqual(oneForm({ ...r.body, Image: r.body.Image.replace('foxglove:0.15.1-qemu', 'foxglove:0.15.0-qemu') }))
+    for (const r of recorded) expect(oneForm(bodies[r.service]), r.service).toEqual(oneForm({ ...guarded(r.service, r.body), Image: r.body.Image.replace('foxglove:0.15.1-qemu', 'foxglove:0.15.0-qemu') }))
   })
 })
 
@@ -76,10 +86,14 @@ describe('what is not known of a sandbox', () => {
   const changed = (change: (s: Obj, all: Obj) => void) => { const c = structuredClone(CONFIGS['v0.25.0-sysbox']), all = c.services as Record<string, Obj>; change(all.sandbox, c); return () => asked(c, NAME, DIR) }
   it.each<[string, (s: Obj, all: Obj) => void]>([
     ['sandbox.gpus', s => { s.gpus = [{ count: -1 }] }], ['sandbox.build', s => { s.build = { context: '.' } }], ['sandbox.secrets', s => { s.secrets = [{ source: 'a' }] }],
-    ['sandbox.networks.default.driver_opts', s => { s.networks = { default: { driver_opts: { a: 'b' } } } }], ['the file.secrets', (_s, all) => { all.secrets = { a: { file: '/etc/shadow' } } }],
+    ['sandbox.networks.default.link_local_ips', s => { s.networks = { default: { link_local_ips: ['169.254.1.1'] } } }], ['the file.secrets', (_s, all) => { all.secrets = { a: { file: '/etc/shadow' } } }],
     ['sandbox.volumes[0].image', s => { (s.volumes as Obj[])[0].image = { subpath: 'x' } }], ['networks.default.ipam.aux_addresses', (_s, all) => { (all.networks as Record<string, Obj>).default.ipam = { config: [{ subnet: '10.213.0.16/28', aux_addresses: { a: '1.2.3.4' } }] } }],
   ])('%s: named, never passed over', (at, change) => {
     expect(changed(change)).toThrow(UnknownSetting); expect(changed(change)).toThrow(at)
+  })
+  it("a network's options for one container are said as they are, for the filter to judge", async () => {
+    const body = changed(s => { s.networks = { default: { driver_opts: { a: 'b' } } } })().containers.find(c => c.service === 'sandbox')!.body
+    expect(body.NetworkingConfig.EndpointsConfig[`${NAME}_default`].DriverOpts).toEqual({ a: 'b' })
   })
   it('an empty one, and one for compose itself, says nothing', () => {
     expect(changed(s => { s.secrets = []; s['x-mine'] = { a: 1 }; s.pull_policy = 'always' })).not.toThrow()

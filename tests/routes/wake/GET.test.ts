@@ -13,6 +13,7 @@ vi.mock('../../../services/wake', () => ({
       : host.startsWith('rf-') ? { result: 'held', name: 'p9m-rf', reason: 'restore', failed: true }
       : host.startsWith('lk-') || host.startsWith('own-lk') ? { result: 'locked', name: 'p9m-lk' }
       : host.startsWith('no-') ? { result: 'refused', name: 'p9m-no' }
+      : host.startsWith('im-') ? { result: 'no_image', name: 'p9m-im' }
       : host.startsWith('nr-') ? { result: 'no_route', name: 'p9m-nr' }
       : { result: 'not_found' }),
   movedAppHost: vi.fn((host: string) => host.startsWith('mv-') ? host.replace(/\.p9m\.dev$/, '.p9m.app') : null),
@@ -76,6 +77,23 @@ describe('GET /wake', () => {
     expect(html).toContain('href="https://p9m.lvh.me/"')
     expect(html).not.toContain('data-p9m-waiting')
     expect(html).not.toContain('http-equiv="refresh"')
+  })
+
+  it("one whose gateway's image is not to be had: says it cannot start yet, tries again every 30 s, and does not say which image", async () => {
+    const res = await handler(req('im-web.lvh.me'))
+    expect(res.status).toBe(503)
+    const html = await res.text()
+    expect(html).toContain('<meta http-equiv="refresh" content="30">')
+    expect(html).toContain('cannot start yet')
+    expect(html).not.toContain('data-p9m-waiting')
+    expect(html).not.toMatch(/ghcr|egress|docker/i)
+  })
+
+  it('a page that says why it does not come up: the waiting page before it opens it at once', async () => {
+    const script = (await import('fs')).readFileSync('ui/waiting.js', 'utf8')
+    for (const host of ['im-', 'no-', 'lim-', 'lk-']) expect(await (await handler(req(`${host}web.lvh.me`))).text(), host).toContain('data-p9m-message')
+    expect(script.indexOf('[data-p9m-message]')).toBeGreaterThan(0)
+    expect(script.indexOf('[data-p9m-message]')).toBeLessThan(script.indexOf('await appStarting()'))
   })
 
   it('a locked sandbox: says so, and does not try again by itself', async () => {

@@ -458,6 +458,11 @@ if [ -r /proc/sys/net/core/devconf_inherit_init_net ]; then
     hint "net.core.devconf_inherit_init_net=$inherit: a gateway forwards for a few milliseconds at its start, before its rules (docs/security.md)" "optional: sysctl -w net.core.devconf_inherit_init_net=2 (and in /etc/sysctl.d/ to keep it); check afterwards that sandboxes with an inner Docker still reach the internet"
   fi
 fi
+# These versions put a container's interfaces in before they write its settings, so frps and socat keep the host's
+# reverse path filtering there, and know no setting for one interface (services/egress/compose.ts); 2 is loose
+if [[ "${engine:-}" =~ ^v?26\.(0\.[1-9]|1\.) ]] && [ "$(cat /proc/sys/net/ipv4/conf/default/rp_filter 2>/dev/null)" = 2 ] && [ "${inherit:-}" != 2 ]; then
+  warn "Docker Engine $engine with net.ipv4.conf.default.rp_filter=2: root in a sandbox can have packets sent around its egress gateway (docs/security.md)" "update Docker Engine to 27.0 or newer"
+fi
 if $docker_ok; then
   # The sandboxes' own networks are internal macvlan networks without a parent: one made and removed, on a /28
   # that no route of the host and no Docker network has (nothing in 192.168). Docker adds a dummy link to the host for

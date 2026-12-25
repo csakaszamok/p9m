@@ -4,8 +4,7 @@ import { bindOf, fileMount, fileOf, hostPathsIn, withFilesVolume } from './compo
 import { BASES_DIR } from './dockerFilter/p9mRules'
 import { SANDBOX_SUBPATHS } from './dockerFilter/subpaths'
 import { hostRootVolume, overlayOf } from './dockerFilter/volumeNames'
-import { GATEWAY_SERVICE, hasGateway, withoutGateway, type ComposeDoc } from './egress/compose'
-import { EGRESS_IMAGE } from './egress/image'
+import { hasGateway, renewGateway, withoutGateway, type ComposeDoc } from './egress/compose'
 import { withSystemVolume } from './executor/systemBase'
 import { guestRootOf, hostMountOf, mountForms, withMounts } from './hostMounts'
 import { movedImage } from './imageMigration'
@@ -90,10 +89,10 @@ export function withSubpaths(text: string, o: Form): string | null {
   if (old.length && o.system && o.system !== 'whole') withSystemVolume(doc, o.stack)
   if (!o.always && !old.length && JSON.stringify(doc) === before) return null
 
-  // In the same write, so that it restarts once: docker-filter makes a gateway on this release's image only
+  // In the same write, so that it restarts once: docker-filter makes a gateway of this release only
   if (hasGateway(doc)) {
     if (o.noGateway) withoutGateway(doc, name)
-    else (doc.services as Record<string, Obj>)[GATEWAY_SERVICE].image = EGRESS_IMAGE
+    else renewGateway(doc)
   }
   const next = yaml.dump(doc, { lineWidth: -1 })
   return movedImage(next, o.images) ?? next

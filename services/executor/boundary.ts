@@ -8,7 +8,7 @@ export const EXECUTOR_ONLY = [
   'services/docker.ts', 'services/dockerClient.ts', 'services/ttyShell.ts', 'services/diskFree.ts', 'services/defaultRuntime.ts', 'services/qemuHost.ts', 'services/compose.ts', 'services/project.ts', 'services/cgroupUsage.ts', 'services/usageSampler.ts', 'services/hostLoad.ts',
   'services/registryGc.ts', 'services/kataVersion.ts', 'services/sysboxVersion.ts', 'services/healthcheckCompat.ts',
   'services/sandboxSubnet.ts', 'services/removing.ts', 'services/sleepPrune.ts', 'services/startClaim.ts', 'services/socketMounts.ts', 'services/*Migration.ts',
-  'services/egress/migration.ts', 'services/egress/beforeStart.ts', 'services/egress/dropped.ts',
+  'services/egress/migration.ts', 'services/egress/beforeStart.ts', 'services/egress/renew.ts', 'services/egress/moveNote.ts', 'services/egress/gatewayImage.ts', 'services/egress/noImage.ts', 'services/egress/dropped.ts',
   'services/backup/restic.ts', 'services/backup/run.ts', 'services/backup/restore.ts', 'services/backup/serverRestore.ts',
   'services/backup/scheduler.ts', 'services/backup/upkeep.ts', 'services/backup/requests.ts', 'services/backup/claim.ts',
   'services/holdWrite.ts', 'services/lockWrite.ts', 'services/backup/stateWrite.ts', 'services/diskSampler.ts',

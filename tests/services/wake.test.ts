@@ -7,6 +7,7 @@ vi.mock('../../services/appNames', async orig => ({ ...(await orig<typeof import
 vi.mock('../../services/sleepPrune', () => ({ keepLastPrune: vi.fn().mockResolvedValue(undefined), recreateIfSleepPruneChanged: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('../../services/compose', () => ({ startUnderWay: vi.fn(() => false), composeUp: vi.fn(), composeStart: vi.fn() }))
 vi.mock('../../services/egress/beforeStart', () => ({ envoyBeforeStart: vi.fn(async () => {}) }))
+vi.mock('../../services/egress/gatewayImage', () => ({ PULL_FOR_START_MS: 1, gatewayImageHere: vi.fn(async () => false), ensureGatewayImage: vi.fn(async () => { throw new Error('ghcr.io: 503') }) }))
 let refusal: unknown = null
 vi.mock('../../services/quota', () => ({ reserveWake: vi.fn(async () => (refusal ? { ok: false, refusal } : { ok: true, release: () => {} })) }))
 
@@ -339,6 +340,38 @@ describe('wakeByHost: every wake through p9m', () => {
     vi.mocked(composeStart).mockReturnValue(new Promise(() => {}))
     expect((await wakeByHost('gone-web.lvh.me')).result).toBe('started')
     errors.mockRestore()
+  })
+
+  it("the gateway's image is not to be had: tried once, then the visit is told; it wakes by itself once the image is there", async () => {
+    const { envoyBeforeStart } = await import('../../services/egress/beforeStart')
+    const { gatewayImageHere, ensureGatewayImage } = await import('../../services/egress/gatewayImage')
+    const { NoGatewayImage } = await import('../../services/egress/noImage')
+    const { sandboxOps } = await import('../../services/executor/sandboxOps')
+    dirs = ['p9m-img']
+    vi.mocked(listManagedContainers).mockResolvedValue([])
+    vi.mocked(envoyBeforeStart).mockClear().mockRejectedValueOnce(new NoGatewayImage('p9m-img', 'ghcr.io: 503'))
+    vi.mocked(composeUp).mockClear()
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect((await wakeByHost('img-web.lvh.me')).result).toBe('started')
+    await vi.waitFor(async () => expect(await wakeByHost('img-web.lvh.me')).toEqual({ result: 'no_image', name: 'p9m-img' }))
+    for (let i = 0; i < 5; i++) expect((await wakeByHost('img-web.lvh.me')).result).toBe('no_image')
+    expect(envoyBeforeStart).toHaveBeenCalledTimes(1)
+    expect(composeUp).not.toHaveBeenCalled()
+    expect(startInProgress('p9m-img')).toBe(false)
+    // One line, with the reason and what to do; a TCP connection is told the same
+    expect(errors.mock.calls.map(c => c.join(' ')).filter(l => l.includes('p9m-img'))).toEqual([expect.stringMatching(/its egress gateway needs the image .*503.*docker pull/)])
+    await expect(sandboxOps.startSandbox('p9m-img', { unlessUnderWay: true })).rejects.toBeInstanceOf(NoGatewayImage)
+    expect(startInProgress('p9m-img')).toBe(false)
+    // Nobody waits for the pull while visits come: a slow line has the time a start of Purgatorium gives it, not a start's
+    const now = Date.now(), clock = vi.spyOn(Date, 'now').mockReturnValue(now + 60_000)
+    expect((await wakeByHost('img-web.lvh.me')).result).toBe('no_image')
+    expect(vi.mocked(ensureGatewayImage).mock.calls).toEqual([[]])
+    vi.mocked(ensureGatewayImage).mockClear()
+    clock.mockReturnValue(now + 120_000)
+    vi.mocked(gatewayImageHere).mockResolvedValue(true)
+    await vi.waitFor(async () => expect((await wakeByHost('img-web.lvh.me')).result).toBe('started'), { timeout: 4000, interval: 200 })
+    expect(ensureGatewayImage).not.toHaveBeenCalled()
+    clock.mockRestore(); errors.mockRestore()
   })
 
   it('a sandbox started from the panel a moment ago: waits for its router (in_progress), not no_route', async () => {

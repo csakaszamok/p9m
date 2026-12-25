@@ -5,7 +5,8 @@
 # other UDP is refused at once, and it and ping are noted in the set Purgatorium reads (at most 100 destinations); ping
 # passes only to an address in the set ping_ok, never to a private one, out as the gateway, until its timeout, at most
 # 1500 bytes, forwarded only by the two devices the gateway turned forwarding on for (the sysctl stays 0); a
-# source outside the sandbox's subnet gets no answer to anywhere; the metadata address is dropped on the way out
+# source outside the sandbox's subnet gets no answer to anywhere, one of socat's or frps's no answer at all; the metadata
+# address is dropped on the way out
 # whatever the stand-in says; nothing on egress-net reaches the gateway's ports. Monitor mode, the stand-in allowing everything: https and a server that
 # speaks first work; the gateway's own addresses, egress-net's bridge and other containers on egress-net stay out of
 # reach; a careful range waits for the decision, so a refused server never sees the connection.
@@ -25,7 +26,7 @@ VIP=$SB.1 SB_IP=$SB.3 CLIENT=$SB.8
 PURG=$OUT.2 ROUTER=$OUT.4 LAN=$OUT.5 OUT_IP=$OUT.10 WEB=$OUT.130 ROUTER_FAR=$OUT.132
 # Sources a sandbox's root could write: another address of its own subnet, and two outside every network here (the
 # router counts what the gateway sends there; a source inside another Docker network of the host is dropped by the host)
-OTHER=$SB.9 SPOOF_DNS=198.51.100.200 SPOOF_UDP=198.51.100.201
+OTHER=$SB.9 SOCAT=$SB.4 FRPS=$SB.5 SPOOF_DNS=198.51.100.200 SPOOF_UDP=198.51.100.201
 OUT_VIA=$ROUTER
 # Public addresses the router passes on to the web server (only ICMP), as the internet would answer a ping
 PING_OK=203.0.113.10 PING_NOT=203.0.113.11 PING_SHORT=203.0.113.12
@@ -100,7 +101,7 @@ if (process.argv[2] === 'web') {
 EOF
 cat > "$work/probe.js" <<'EOF'
 // probe.js tcp|listen|connect|udp|https HOST PORT [SECONDS] [FROM]: the first line that came back, or connected, closed,
-// refused, timeout. tcp writes a line first; listen only waits for the server; udp sends from FROM when given.
+// refused, timeout. tcp writes a line first; listen only waits for the server; udp and tcp send from FROM when given.
 const [kind, host, port, secs = '5', from] = process.argv.slice(2)
 const done = s => { console.log(s); process.exit(0) }
 setTimeout(() => done('timeout'), secs * 1000)
@@ -116,7 +117,7 @@ if (kind === 'udp') {
   }).on('error', fails)
 } else {
   let got = ''
-  const c = require('net').connect(+port, host, () => kind === 'connect' ? done('connected') : kind === 'tcp' && c.write('hi\n'))
+  const c = require('net').connect({ port: +port, host, localAddress: from }, () => kind === 'connect' ? done('connected') : kind === 'tcp' && c.write('hi\n'))
   c.on('data', d => { got += d; if (got.includes('\n')) done(got.split('\n')[0]) }).on('error', fails).on('close', () => done('closed'))
 }
 EOF
@@ -300,11 +301,12 @@ ok "the set stops at 100; what comes after is refused all the same"
 # network namespace). From its own subnet the gateway answers (the control: the probe can send from such an address);
 # from outside it nothing is answered, so nothing the sandbox chose goes to a host it chose
 docker run --rm --network "container:$n-client" --cap-add NET_ADMIN --entrypoint sh "$image" -c \
-  "ip addr add $OTHER/32 dev eth0 && ip addr add $SPOOF_DNS/32 dev eth0 && ip addr add $SPOOF_UDP/32 dev eth0" \
+  "for a in $OTHER $SOCAT $FRPS; do ip addr add \$a/32 dev eth0 || exit 1; done; ip addr add $SPOOF_DNS/32 dev eth0 && ip addr add $SPOOF_UDP/32 dev eth0" \
   || fail "the client could not take the addresses to send from"
 [ "$(probe udp 192.0.2.53 53 3 "$OTHER")" = "dns udp" ] || fail "a DNS question from another address of the sandbox's subnet was not answered"
 [ "$(probe udp 192.0.2.1 443 3 "$OTHER")" = refused ] || fail "UDP 443 from another address of the sandbox's subnet was not refused"
-ok "control: from another address of the sandbox's own subnet DNS is answered and other UDP refused"
+[ "$(probe tcp "$WEB" 7000 3 "$OTHER")" = "hello 7000" ] || fail "an allowed connection from another address of the sandbox's subnet did not pass"
+ok "control: from another address of the sandbox's own subnet DNS is answered, other UDP refused and a connection passes"
 probe udp 192.0.2.53 53 3 "$SPOOF_DNS" >/dev/null
 probe udp 192.0.2.1 443 3 "$SPOOF_UDP" >/dev/null
 sleep 1
@@ -313,9 +315,17 @@ grep -Eq "$SPOOF_DNS counter packets 0 " <<<"$fwd" || fail "the answer to a DNS 
 grep -Eq "$SPOOF_UDP counter packets 0 " <<<"$fwd" || fail "the refusal of UDP with a source outside the sandbox's subnet left the gateway: $(grep "$SPOOF_UDP" <<<"$fwd")"
 grep -Eq "saddr != $SB.0/28 counter packets [1-9]" <<<"$(docker exec "$n-gw" nft list chain inet egress early)" \
   || fail "the gateway's source rule dropped nothing: the probes from outside the subnet did not reach it"
+# As socat or frps, which are in that subnet too and ask the gateway nothing
+for from in "$SOCAT" "$FRPS"; do
+  r="$(probe udp 192.0.2.53 53 3 "$from") $(probe udp 192.0.2.1 443 3 "$from") $(probe tcp "$WEB" 7000 3 "$from")"
+  [ "$r" = "timeout timeout timeout" ] || fail "DNS, other UDP and TCP with the source $from were answered: $r"
+done
+grep -Eq "saddr \{ $SOCAT, $FRPS \} counter packets [1-9]" <<<"$(docker exec "$n-gw" nft list chain inet egress early)" \
+  || fail "the gateway's rule for socat and frps dropped nothing: the probes did not reach it"
 docker run --rm --network "container:$n-client" --cap-add NET_ADMIN --entrypoint sh "$image" -c \
-  "ip addr del $OTHER/32 dev eth0; ip addr del $SPOOF_DNS/32 dev eth0; ip addr del $SPOOF_UDP/32 dev eth0" || true
+  "for a in $OTHER $SOCAT $FRPS; do ip addr del \$a/32 dev eth0; done; ip addr del $SPOOF_DNS/32 dev eth0; ip addr del $SPOOF_UDP/32 dev eth0" || true
 ok "a source outside the sandbox's subnet: dropped, nothing answered on the out side"
+ok "the source of socat or frps: nothing answered"
 
 r=$(probe tcp 169.254.169.254 80 15)
 asked "check 169.254.169.254:80 sni= allow" || fail "the stand-in was not asked about the metadata address"

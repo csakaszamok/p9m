@@ -3,10 +3,10 @@ import { allocateSubnet, cidrOverlaps, subnetPool, subnetsInCompose } from '../.
 
 describe('allocateSubnet', () => {
   it('takes the first block of an empty pool', () => {
-    expect(allocateSubnet('10.213.0.0/16', [])).toEqual({ subnet: '10.213.0.0/28', ip_range: '10.213.0.8/29', vip: '10.213.0.1', dns_ip: '10.213.0.2', gateway_ip: '10.213.0.3', socat_ip: '10.213.0.4' })
+    expect(allocateSubnet('10.213.0.0/16', [])).toEqual({ subnet: '10.213.0.0/28', ip_range: '10.213.0.8/29', vip: '10.213.0.1', dns_ip: '10.213.0.2', gateway_ip: '10.213.0.3', socat_ip: '10.213.0.4', frps_ip: '10.213.0.5' })
   })
   it('skips a used block', () => {
-    expect(allocateSubnet('10.213.0.0/16', ['10.213.0.0/28'])).toEqual({ subnet: '10.213.0.16/28', ip_range: '10.213.0.24/29', vip: '10.213.0.17', dns_ip: '10.213.0.18', gateway_ip: '10.213.0.19', socat_ip: '10.213.0.20' })
+    expect(allocateSubnet('10.213.0.0/16', ['10.213.0.0/28'])).toEqual({ subnet: '10.213.0.16/28', ip_range: '10.213.0.24/29', vip: '10.213.0.17', dns_ip: '10.213.0.18', gateway_ip: '10.213.0.19', socat_ip: '10.213.0.20', frps_ip: '10.213.0.21' })
   })
   it('skips every block a wider network overlaps', () => {
     expect(allocateSubnet('10.213.0.0/16', ['10.213.0.0/24'])?.subnet).toBe('10.213.1.0/28')

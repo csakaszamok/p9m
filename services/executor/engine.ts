@@ -1,6 +1,8 @@
 import { execFile } from 'node:child_process'
+import fs from 'node:fs'
 import { promisify } from 'node:util'
 import { dockerode } from '../dockerClient'
+import { firewallOn } from '../egress/gateways'
 import { REPO } from '../version'
 
 /**
@@ -53,6 +55,41 @@ export async function askEngine(o: { docker?: () => Promise<{ Version?: string; 
   const said = await inTime((o.docker ?? (() => dockerode().version()))(), timeoutMs)
   const compose = await (o.compose ?? ownCompose)().catch(() => '')
   return { engine: said.Version ?? '', api: said.ApiVersion ?? '', compose: compose.trim().replace(/^v/, '') }
+}
+
+/**
+ * Docker Engine 26.0.1 to 26.1 puts a container's interfaces in before it writes its settings, and knows none for one
+ * interface: frps and socat keep there what a new container starts with, and 2 is loose (services/egress/compose.ts).
+ * check-host.sh has the same rule.
+ */
+export function looseSourcesWarning(engine: string, rpFilter: string): string | null {
+  if (!/^v?26\.(0\.[1-9]|1(?!\d))/.test(engine.trim()) || rpFilter.trim() !== '2') return null
+  return `${WARNING}with Docker Engine ${engine.trim()} and this host's loose reverse path filtering (net.ipv4.conf.default.rp_filter=2) root in a sandbox can have packets sent around their gateway. Update Docker to 27.0 or newer, or set net.core.devconf_inherit_init_net=2 on the host (docs/security.md), then stop and start the sandboxes`
+}
+
+type LooseOptions = { ask?: () => Promise<EngineVersions>; read?: () => string }
+const WARNING = '[egress] WARNING: '
+
+/**
+ * looseSourcesWarning of this host, without its beginning; also when it filters loosely and Docker does not say its
+ * version. Its own setting is what Docker gave its container from the host, as it gives any new one.
+ */
+export async function looseSources(o: LooseOptions = {}): Promise<string | null> {
+  let value: string
+  try { value = (o.read ?? (() => fs.readFileSync('/proc/sys/net/ipv4/conf/default/rp_filter', 'utf8')))() } catch { return null } // not Linux
+  if (value.trim() !== '2') return null
+  try { return looseSourcesWarning((await (o.ask ?? askEngine)()).engine, value)?.slice(WARNING.length) ?? null } catch (err) {
+    return `Docker did not say its version (${err instanceof Error ? err.message : err}), and with 26.0.1 to 26.1 this host's loose reverse path filtering would matter: run check-host.sh`
+  }
+}
+
+/** At the executor's start; Docker that does not answer yet is asked again at the end of the migrations (sayStillOld) */
+export async function sayLooseSources(o: LooseOptions = {}): Promise<void> {
+  if (!firewallOn()) return
+  let answered = true
+  const ask = async () => { try { return await (o.ask ?? askEngine)() } catch (err) { answered = false; throw err } }
+  const said = await looseSources({ ...o, ask })
+  if (said && answered) console.warn(WARNING + said)
 }
 
 export const RETRY_MS = 2_000

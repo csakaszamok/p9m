@@ -26,7 +26,7 @@ vi.mock('../../../services/compose', () => ({
 }))
 vi.mock('../../../services/quota', () => ({ reserveWake: f.reserve }))
 vi.mock('../../../services/sleepPrune', () => ({ keepLastPrune: vi.fn(), recreateIfSleepPruneChanged: vi.fn() }))
-vi.mock('../../../services/egress/beforeStart', () => ({ envoyBeforeStart: vi.fn() }))
+vi.mock('../../../services/egress/beforeStart', () => ({ envoyBeforeStart: vi.fn(), imageBeforeStop: vi.fn(async () => null) }))
 
 const name = 'p9m-recovery'
 let root: string

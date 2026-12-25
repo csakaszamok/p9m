@@ -17,6 +17,7 @@ vi.mock('../../services/docker', () => ({
   resolveHostSandboxesDir: vi.fn().mockResolvedValue('/host/opt/sandboxes'),
   getContainerIdByName: vi.fn().mockResolvedValue('cnt-abc'),
   getContainerStatus: vi.fn().mockResolvedValue('running'),
+  containerRunState: vi.fn(async () => null),
   engineApiVersion: vi.fn().mockResolvedValue('1.48'),
   execRun: vi.fn(),
   listedSandboxState: vi.fn(async () => null),
@@ -126,7 +127,7 @@ vi.mock('../../services/executor/egressFiles', () => ({ writeState: vi.fn(), app
 vi.mock('../../services/egress/settings', async orig => ({ ...(await orig<typeof import('../../services/egress/settings')>()), settings: vi.fn(() => ({ base: [], never: [], newMode: 'block', ownersMayMonitor: true })) }))
 vi.mock('../../services/egress/seen', () => ({ forget: vi.fn() }))
 vi.mock('../../services/executor/innerLink', async orig => ({ ...(await orig<typeof import('../../services/executor/innerLink')>()), dropInner: vi.fn() }))
-vi.mock('../../services/egress/beforeStart', () => ({ envoyBeforeStart: vi.fn(async () => {}) }))
+vi.mock('../../services/egress/beforeStart', () => ({ envoyBeforeStart: vi.fn(async () => {}), imageBeforeStop: vi.fn(async () => null) }))
 
 vi.mock('../../services/sleptByHand', () => ({ markSleptByHand: vi.fn() }))
 // Its backups: whether one runs, and what there is (tests/services/backup)
@@ -1821,6 +1822,58 @@ describe('startSandbox and the limits', () => {
       expect(vi.mocked(composeStop).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(dropInner).mock.invocationCallOrder[0])
     }
     spy.mockRestore()
+  })
+
+  it("a restart asks for its gateway's image before it is stopped, and its start is told when that is not to be had", async () => {
+    const { envoyBeforeStart, imageBeforeStop } = await import('../../services/egress/beforeStart')
+    const spy = vi.spyOn(sandboxOps, 'getSandbox')
+    spy.mockResolvedValue({ name: 'p9m-x', owner: 'u@x', status: 'running' } as never)
+    vi.mocked(composeStop).mockClear(); vi.mocked(envoyBeforeStart).mockClear()
+    const no = new Error('ghcr.io: 503')
+    vi.mocked(imageBeforeStop).mockClear().mockResolvedValueOnce(no as never)
+    await sandboxService.restartSandbox(ADMIN, 'p9m-x')
+    expect(imageBeforeStop).toHaveBeenCalledExactlyOnceWith('p9m-x')
+    expect(vi.mocked(imageBeforeStop).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(composeStop).mock.invocationCallOrder[0])
+    expect(envoyBeforeStart).toHaveBeenCalledExactlyOnceWith('p9m-x', no)
+    spy.mockRestore()
+  })
+
+  it('a restart that could not start again is refused before the stop, and one of a stopped sandbox does not ask for the image twice', async () => {
+    const { imageBeforeStop } = await import('../../services/egress/beforeStart')
+    const spy = vi.spyOn(sandboxOps, 'getSandbox')
+    spy.mockResolvedValue({ name: 'p9m-x', owner: 'u@x', status: 'running' } as never)
+    vi.mocked(composeStop).mockClear(); vi.mocked(imageBeforeStop).mockClear()
+    vi.mocked(imageBeforeStop).mockRejectedValueOnce(Object.assign(new Error('no image'), { code: 'NO_IMAGE' }))
+    await expect(sandboxService.restartSandbox(ADMIN, 'p9m-x')).rejects.toMatchObject({ code: 'NO_IMAGE' })
+    expect(composeStop).not.toHaveBeenCalled()
+    spy.mockResolvedValue({ name: 'p9m-x', owner: 'u@x', status: 'exited' } as never)
+    const start = vi.spyOn(sandboxOps, 'startSandbox').mockResolvedValue({} as never)
+    await sandboxService.restartSandbox(ADMIN, 'p9m-x')
+    expect(start).toHaveBeenCalledTimes(1)
+    expect(imageBeforeStop).toHaveBeenCalledTimes(1)
+    start.mockRestore(); spy.mockRestore()
+  })
+
+  it("a Sleep whose stop met a container its gateway's renew had just removed: it sleeps, so it counts as put to sleep by hand (one that never sleeps would be started again); not while it runs on", async () => {
+    const { containerRunState } = await import('../../services/docker')
+    const { markSleptByHand } = await import('../../services/sleptByHand')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const spy = vi.spyOn(sandboxOps, 'getSandbox')
+    spy.mockResolvedValue({ name: 'p9m-x', owner: 'u@x', status: 'running' } as never)
+    vi.mocked(markSleptByHand).mockClear()
+    const gone = new Error('Error response from daemon: No such container: 8976db45')
+    vi.mocked(composeStop).mockRejectedValueOnce(gone)
+    vi.mocked(containerRunState).mockResolvedValueOnce({ running: false, startedAt: '', finishedAt: '' } as never)
+    await sandboxService.stopSandbox(ADMIN, 'p9m-x')
+    expect(markSleptByHand).toHaveBeenCalledExactlyOnceWith('p9m-x')
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/p9m-x: .*No such container/))
+    for (const state of [{ running: true, startedAt: '', finishedAt: '' }, null]) {
+      vi.mocked(composeStop).mockRejectedValueOnce(gone)
+      vi.mocked(containerRunState).mockResolvedValueOnce(state as never)
+      await expect(sandboxService.stopSandbox(ADMIN, 'p9m-x')).rejects.toThrow('No such container')
+    }
+    expect(markSleptByHand).toHaveBeenCalledTimes(1)
+    spy.mockRestore(); warn.mockRestore()
   })
 
   it('a stop lets session probes run again once its containers are stopped, or the stop failed', async () => {

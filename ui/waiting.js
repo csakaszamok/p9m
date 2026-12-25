@@ -47,6 +47,8 @@
       const text = await res.text()
       const doc = new DOMParser().parseFromString(text, 'text/html')
       const next = doc.querySelector('[data-p9m-waiting]')
+      // Purgatorium says why it does not come up: shown at once, no app is waited for
+      if (doc.querySelector('[data-p9m-message]')) return void location.reload()
       // The app answers: everything is ready. Let the ember become a flame for a moment, then open it
       if (!next) {
         if (await appStarting()) return void setTimeout(poll, every)

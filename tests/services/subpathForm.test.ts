@@ -80,6 +80,11 @@ describe('withSubpaths', () => {
     const next = load(withSubpaths(old, form({ images })))
     expect(next.services.sandbox.image).toBe(images.sysbox)
     expect(next.services.egress.image).not.toContain(':0.0.1')
+    // And what is beside the gateway, which no release before 0.26.1 had
+    const older = load(old) as unknown as { services: Record<string, { sysctls?: unknown; networks: Record<string, unknown> }> }
+    for (const s of ['frps', 'socat']) older.services[s].sysctls = { 'net.ipv4.ip_forward': '0' }
+    older.services.frps.networks.default = null
+    expect(load(withSubpaths(yaml.dump(older), form({ images })))).toEqual(next)
     expect(withSubpaths(newCompose('sysbox', NAME), form({ images }))).toBeNull()
     expect(Object.keys(load(withSubpaths(old, form({ noGateway: true }))).services)).not.toContain('egress')
     expect(withSubpaths(newCompose('sysbox', NAME), form({ images, always: true }))).toContain(images.sysbox)
