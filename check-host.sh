@@ -3,7 +3,7 @@
 # Changes nothing on the host; the sysbox check runs one `docker run --rm ghcr.io/csakaszamok/alpine:3.22` (pulls it), the Kata check another,
 # and the egress firewall's check makes a test macvlan network and removes it.
 #
-#   curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.26.0/check-host.sh | bash -s -- [domain]
+#   curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.26.1/check-host.sh | bash -s -- [domain]
 #   ./check-host.sh [domain]     # domain: the HOST_DOMAIN you plan to use, e.g. dev.example.com (UI: p9m.dev.example.com)
 #
 # Exit code 1 if any check failed (✘), 0 otherwise (warnings ⚠ allowed). What is not secure (!) is listed again at the end.
@@ -358,7 +358,7 @@ fi
 # later write; without it 0.25 is told by two folders it makes, or by its folder's mode and group
 if [ -e data/registry-auth.crt ] || [ -e data/registry-notify.secret ]; then
   # This script's own release, from its install link (scripts/check-release-version.sh keeps it right)
-  this=https://github.com/csakaszamok/p9m/releases/download/v0.26.0/; this=${this%/}; this=${this##*/v}
+  this=https://github.com/csakaszamok/p9m/releases/download/v0.26.1/; this=${this%/}; this=${this##*/v}
   # Where p9m-executor has it, when it was made: an override file may mount another folder. Only if that is a folder here:
   # Docker Desktop and a remote Docker name one of their own
   ex=''

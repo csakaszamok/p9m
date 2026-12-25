@@ -4,7 +4,9 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
-Upgrading from 0.26.0: read [Upgrading](docs/upgrading.md#to-0261-every-gateway-made-anew) first. **At the first start each running sandbox behind the egress firewall is out of reach for about 12 to 16 seconds,** longer on a busy host, one after another, and its open connections are cut: choose a quiet hour, and get the new gateway image before.
+## [0.26.1] - 2026-12-25
+
+Recommended for every server where people you do not fully trust have a sandbox. Upgrading from 0.26.0: read [Upgrading](docs/upgrading.md#to-0261-every-gateway-made-anew) first. **At the first start each running sandbox behind the egress firewall is out of reach for about 12 to 16 seconds,** longer on a busy host, one after another, and its open connections are cut: choose a quiet hour, and get the new gateway image before.
 
 ### Security
 
