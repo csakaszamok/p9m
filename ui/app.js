@@ -1197,16 +1197,33 @@ async function showTemplateStack(name) {
   }
 }
 
-// Opens at once: the runtimes, templates and the template's stack fill in
+// Opens at once: the name, the runtimes, templates and the template's stack fill in
 async function openNewDialog() {
   const dlg = $('[data-new-dialog]')
   $('[data-new-error]').hidden = true
   dlg.showModal()
   showNameHint()
+  void suggestName()
   await Promise.all([fillCatalog($('[data-runtimes]'), '/runtimes'), fillCatalog($('[data-templates]'), '/templates')])
   applyRuntime()
   const tpl = $('[data-templates]').value
   if (shownTemplate !== tpl) await showTemplateStack(tpl)
+}
+
+/** The generated name the form was last filled with */
+let suggestedName = ''
+/** Fills in a free name, selected: typing replaces it. A typed one stays, also one typed before the answer; without an answer the field stays as it is */
+async function suggestName() {
+  const input = $('[data-new-form]').elements.name, was = input.value
+  if (was && was !== suggestedName) return
+  let name
+  try { ({ name } = await api('/sandbox-name')) } catch { return }
+  if (input.value !== was) return
+  input.value = suggestedName = name
+  showNameHint()
+  // Only while nothing else in the form is being filled in
+  const at = document.activeElement
+  if (at === input || !at?.closest('[data-new-form]') || at.matches('button')) { input.focus(); input.select() }
 }
 
 /** The sleep times the form opens with */
@@ -1216,7 +1233,7 @@ const newFormData = form => ({ template: form.template.value, ...Object.fromEntr
 
 function showNameHint() {
   const form = $('[data-new-form]'), v = form.elements.name.value
-  $('[data-name-empty]').textContent = P9mPanel.newNameHint(newFormData(form), sleepBegins(form), catalogs.get('/runtimes') || [])
+  $('[data-name-empty]').textContent = P9mPanel.newNameHint(newFormData(form), sleepBegins(form), catalogs.get('/runtimes') || [], suggestedName)
   $('[data-name-hint]').textContent = `lowercase letters, digits, - and _ · URLs look like ${v || 'name'}-….${location.hostname.replace(/^p9m\./, '')}`
 }
 
@@ -1225,7 +1242,8 @@ async function submitNew(ev) {
   ev.preventDefault()
   const form = ev.target
   const data = newFormData(form)
-  const body = P9mPanel.newSandboxBody(data, form.create_inner_stack.checked, sleepBegins(form))
+  const name = P9mPanel.nameToSend(data, sleepBegins(form), catalogs.get('/runtimes') || [], suggestedName)
+  const body = P9mPanel.newSandboxBody({ ...data, name }, form.create_inner_stack.checked, sleepBegins(form))
   // Without a name: under a word of its own until the answer says which
   let full = body.name ? `${prefix}-${body.name}` : P9mPanel.unnamedKey(prefix, pending)
   // Reset now, not when the create finishes (that can take a minute): a dialog opened meanwhile

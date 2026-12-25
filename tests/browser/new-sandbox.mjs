@@ -20,10 +20,11 @@ await page.click('button.primary.wide')
 await page.waitForSelector('[data-new]')
 await page.click('[data-new]')
 await page.waitForFunction(() => document.querySelector('[data-runtimes] option') && document.querySelector('[data-templates] option'))
-// It opens without a name; this one is given one, and a stack, so that its create can be watched
-const opened = { value: await page.inputValue('[data-new-form] input[name=name]'), placeholder: await page.getAttribute('[data-new-form] input[name=name]', 'placeholder'), hint: await page.locator('[data-name-empty]').innerText() }
-if (opened.value || opened.placeholder !== 'p9m picks a name' || !opened.hint.startsWith('optional')) fail(`the name field opened with ${JSON.stringify(opened)}`)
-pass(`the name may stay empty: ${opened.hint}`)
+// It opens with a generated name; this one is given its own, and a stack, so that its create can be watched
+await page.waitForFunction(() => document.querySelector('[data-new-form] input[name=name]').value, null, { timeout: 10000 }).catch(() => fail('the name field got no generated name'))
+const opened = { value: await page.inputValue('[data-new-form] input[name=name]'), hint: await page.locator('[data-name-empty]').innerText() }
+if (!/^[a-z0-9]{6}$/.test(opened.value) || !/^(a generated one|leave it as it is)/.test(opened.hint)) fail(`the name field opened with ${JSON.stringify(opened)}`)
+pass(`it opens with a generated name: ${opened.value}, ${opened.hint}`)
 await page.selectOption('[data-templates]', 'starter')
 const name = `web${Math.random().toString(36).slice(2, 8)}`
 await page.fill('[data-new-form] input[name=name]', name)
@@ -78,8 +79,11 @@ await page.waitForFunction(n => !location.search && !document.querySelector('[da
   .catch(() => fail(`Back did not give the list: ${page.url()}`))
 if (errors.length) fail(`script errors: ${errors.join('; ')}`)
 pass('Back gives the list again')
-// One without a name: its page opens once the answer says which it is
+// One without a name (the generated one emptied): its page opens once the answer says which it is
 await page.click('[data-new]')
+await page.waitForFunction(() => document.querySelector('[data-new-form]').elements.name.value, null, { timeout: 10000 })
+  .catch(() => fail('the second time it opened without a generated name'))
+await page.fill('[data-new-form] input[name=name]', '')
 const answered = page.waitForResponse(r => r.url().endsWith('/sandboxes') && r.request().method() === 'POST', { timeout: 300000 })
 await page.click('[data-new-form] button[value=create]')
 const answer = await answered, sent = answer.request().postDataJSON()

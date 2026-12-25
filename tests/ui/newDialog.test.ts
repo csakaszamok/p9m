@@ -19,9 +19,27 @@ describe('what the New dialog asks for', () => {
   })
 })
 
+describe('the name that is sent', () => {
+  const RUNTIMES = [{ name: 'sysbox', instant: true }, { name: 'kata' }]
+  const sent = (more = {}, suggested = 'k3x9q2') => P.nameToSend({ ...OPENED, name: 'k3x9q2', ...more }, BEGINS, RUNTIMES, suggested)
+  it('a suggested one that was left as it is: none where a ready sandbox could be given', () => {
+    expect(sent()).toBe('')
+  })
+  it('a suggested one where a sandbox is made anyway: that name', () => {
+    for (const other of [{ runtime: 'kata' }, { template: 'starter' }, { cpus: '1' }, { idle_timeout: '1h' }]) expect(sent(other), JSON.stringify(other)).toBe('k3x9q2')
+  })
+  it('a typed one is always the name', () => {
+    expect(sent({ name: 'shop' })).toBe('shop')
+    expect(sent({}, '')).toBe('k3x9q2')
+  })
+  it('an emptied field stays empty', () => {
+    expect(sent({ name: ' ' })).toBe('')
+  })
+})
+
 describe('its hint about the name', () => {
   const RUNTIMES = [{ name: 'sysbox', instant: true }, { name: 'kata' }]
-  const hint = (more = {}, runtimes = RUNTIMES) => P.newNameHint({ ...OPENED, ...more }, BEGINS, runtimes)
+  const hint = (more = {}, runtimes = RUNTIMES, suggested = '') => P.newNameHint({ ...OPENED, ...more }, BEGINS, runtimes, suggested)
   it('says that it is there at once only where a ready one could be given', () => {
     expect(hint()).toBe('optional: without one it is there at once')
     // Extra keys are no reason to make one
@@ -35,7 +53,12 @@ describe('its hint about the name', () => {
     expect(hint({ name: 'shop' })).toBe('')
     expect(hint({ name: '  ' })).toBe('optional: without one it is there at once')
   })
-  it('the field is empty and may stay so', () => {
+  it('a suggested name, left as it is, gives way to a ready one; else it is the name', () => {
+    expect(hint({ name: 'k3x9q2' }, RUNTIMES, 'k3x9q2')).toBe('leave it as it is for a sandbox that is ready at once, under another name')
+    expect(hint({ name: 'k3x9q2', runtime: 'kata' }, RUNTIMES, 'k3x9q2')).toBe('a generated one, or type your own')
+    expect(hint({ name: 'shop' }, RUNTIMES, 'k3x9q2')).toBe('')
+  })
+  it('the field may be left empty', () => {
     const input = /<input name="name"[^>]*>/.exec(SANDBOX_VIEW_BODY)![0]
     expect(input).toContain('placeholder="p9m picks a name"')
     expect(input).not.toMatch(/required|value=/)
