@@ -6,7 +6,13 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [0.27.0] - 2026-12-26
 
-Sandboxes on a PC or server without KVM, by gVisor. Upgrading from 0.26: read [Upgrading](docs/upgrading.md#to-0270-gvisor) first; you need this release's `docker-compose.yml`. From 0.25 go to 0.26.1 first.
+Sandboxes on a PC or server without KVM, by gVisor, and three security fixes. Upgrading from 0.26: read [Upgrading](docs/upgrading.md#to-0270-gvisor) first; you need this release's `docker-compose.yml`. From 0.25 go to 0.26.1 first.
+
+### Security
+
+- **A sandbox with a read-write host folder could leave a program there that runs with root's rights on the host** (setuid), for whoever has an account on the host and starts it. It concerns you only if you set `HOST_MOUNT_ROOTS`, gave a sandbox such a folder read-write, and others than you use the host. A new one is taken only from a `nosuid,nodev` mount now. **Folders that sandboxes have already stay as they are: remount those yourself** ([Upgrading](docs/upgrading.md#to-0270-gvisor)); `check-host.sh` names them.
+- **`qemu` sandboxes on Docker Engine 26.0.0 and 26.0.1 could reach the host past the egress firewall,** over IPv6 on their own network ([CVE-2024-32473](https://nvd.nist.gov/vuln/detail/CVE-2024-32473) in Docker). Purgatorium does not start on those two any more. With 26.0.2 or newer, and on the other runtimes, there was no such way.
+- **`install-kata.sh` unpacks into a folder that only root can enter.** Where `/opt` has a default ACL that lets others write, another user of the host could change Kata's programs while they were being unpacked. Most hosts have no such ACL. If yours had when you installed Kata, run this release's `check-host.sh`: it compares the installed programs with the released ones.
 
 ### Added
 
@@ -23,7 +29,7 @@ Sandboxes on a PC or server without KVM, by gVisor. Upgrading from 0.26: read [U
 - **The containers beside a sandbox, `frps` and `socat`, run without root**, without any capability and with `no-new-privileges`, on every runtime: a hardening. Purgatorium makes the two of every existing sandbox anew once, at its first start; the sandbox itself runs on ([Upgrading](docs/upgrading.md#to-0270-gvisor), [Security](docs/security.md#which-services-are-root-in-their-container)).
 - **`gvisor` is in the default `ALLOWED_RUNTIMES`**; an `.env` with its own list has to add it.
 - **`cdn.alpinelinux.org` is on the egress firewall's base list**, beside `dl-cdn.alpinelinux.org`. Alpine 3.25 gets its packages there, so without it `apk add` fails in block mode, in such containers and in a `gvisor` sandbox itself. **If you ever saved Settings → Outgoing traffic, add it to the Base list there yourself:** the saved list is yours, and an upgrade does not change it ([Upgrading](docs/upgrading.md#to-0270-gvisor)).
-- **A new read-write host folder is taken only from a `nosuid,nodev` mount** (added to a sandbox, or mounted by its runtime file), on every runtime, as a precaution. Folders sandboxes have already run on; Docker Desktop is left out; `check-host.sh` names the folders that need it ([Host folders](docs/web-ui.md#host-folders), [Upgrading](docs/upgrading.md#to-0270-gvisor)).
+- **A new read-write host folder is taken only from a `nosuid,nodev` mount** (added to a sandbox, or mounted by its runtime file), on every runtime. Folders sandboxes have already run on; Docker Desktop is left out; `check-host.sh` names the folders that need it ([Host folders](docs/web-ui.md#host-folders), [Upgrading](docs/upgrading.md#to-0270-gvisor)).
 - **Docker Engine 26.0.2 or newer is needed.** Purgatorium does not start with 26.0.0 and 26.0.1 any more, and `check-host.sh` fails on them: a `docker exec` open in a container that Docker refuses to restart hangs there. Nothing changes for 26.0.2 and newer ([Upgrading](docs/upgrading.md#to-0270-gvisor)).
 - **`qemu` sandboxes move to foxglove 0.17.0**, each made anew once at the first start; the other runtimes' stay as they are ([Upgrading](docs/upgrading.md#to-0270-gvisor)).
 - **`kata` and `qemu` are marked beta**, as `gvisor` is: in the New sandbox dialog, in `GET /runtimes` (`beta`) and in the documentation. They are tested in full only before a minor version.
