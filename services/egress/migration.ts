@@ -562,7 +562,10 @@ export function setGateway(name: string, on: boolean): Promise<void> {
     if (hold) throw new EgressError(409, new HeldError(name, hold).message)
     if (lockIn(dir)) throw new EgressError(409, `${name} is locked: unlock it first`)
     if (await beingMadeOrRemoved(name)) throw new EgressError(409, `${name} is being created or deleted: try again when that is done`)
-    if (readNote(dir)) throw new EgressError(409, `${name} is still being moved: try again after Purgatorium's next start`)
+    const note = readNote(dir)
+    // A renewal is under way, or was cut short: then the next look at the sandbox ends it
+    if (note?.renew) throw new EgressError(409, `${name}: ${note.renew.join(', ')} beside it still to be made anew: try again in a moment, and if this comes again, stop and start the sandbox first`)
+    if (note) throw new EgressError(409, `${name} is still being moved: try again after Purgatorium's next start`)
     const wanted = { ...state, gateway: on }
     const text = fs.readFileSync(path.join(dir, COMPOSE), 'utf8')
     const plan = planOf(text, wanted, env, await imagesOnce()(text))

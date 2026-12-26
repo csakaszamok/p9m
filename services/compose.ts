@@ -194,7 +194,9 @@ const besideTurn = turns()
 function whileNoted(composePath: string, service: string, runs: boolean, make: () => Promise<void>): Promise<void> {
   if (!(service in BESIDE_USERS)) return make()
   return besideTurn(path.resolve(composePath), async () => {
-    const dir = path.dirname(composePath), prior = renewalNote(dir)
+    const dir = path.dirname(composePath)
+    refuseIfRemoving(path.basename(dir)) // it may have begun while this waited for its turn
+    const prior = renewalNote(dir)
     if (prior !== undefined && !prior?.renew?.includes(service)) {
       let compose: string | null = null
       try { compose = fs.readFileSync(composePath, 'utf8') } catch { /* compose says what is wrong with it */ }

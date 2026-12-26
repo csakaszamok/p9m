@@ -1643,6 +1643,15 @@ describe('setGateway (No gateway, by an admin)', () => {
     expect(fileOf(composeOf('p9m-a'))).toBe(before)
     expect(stateOf('p9m-a')).toEqual(BLOCK_STATE)
   })
+  it('its note says why not now: some containers beside it still to be made, or all of it still being moved', async () => {
+    const note = { was: 'running', compose: fileOf(composeOf('p9m-a')), daemon: null, egress: null }, before = fileOf(composeOf('p9m-a'))
+    const refused = async (more: object) => { fs.writeFileSync(path.join(dirOf('p9m-a'), MOVE_FILE), JSON.stringify({ ...note, ...more })); return m.setGateway('p9m-a', false).catch(x => x) }
+    expect(await refused({ renew: ['socat'] })).toMatchObject({ status: 409, message: 'p9m-a: socat beside it still to be made anew: try again in a moment, and if this comes again, stop and start the sandbox first' })
+    expect(await refused({ renew: ['frps', 'socat'] })).toMatchObject({ status: 409, message: expect.stringContaining('p9m-a: frps, socat beside it') })
+    expect(await refused({})).toMatchObject({ status: 409, message: "p9m-a is still being moved: try again after Purgatorium's next start" })
+    expect(fileOf(composeOf('p9m-a'))).toBe(before)
+    expect(steps).toEqual([])
+  })
   it('not now: 409 for a held, locked or unfiltered one, or with the firewall off here', async () => {
     const refused = async () => { const e = await m.setGateway('p9m-a', false).catch(x => x); expect(e).toBeInstanceOf(EgressError); expect(e.status).toBe(409); return e.message as string }
     fs.writeFileSync(path.join(dirOf('p9m-a'), 'lock.json'), JSON.stringify({ by: 'a', role: 'user', at: 'x' }))

@@ -6,6 +6,7 @@ import yaml from 'js-yaml'
 import { withBesideUsers } from '../../services/besideUsers'
 import { composeCreate, composeStart, composeUp, composeUpService, type ComposeShell } from '../../services/compose'
 import { readNote, writeNote, type Note } from '../../services/egress/moveNote'
+import { removeOnce } from '../../services/removing'
 import { BESIDE_NOW } from '../helpers/composeBodies'
 
 /** The project's containers, by service */
@@ -204,6 +205,18 @@ describe("compose.ts: an earlier release's file, before containers are made from
       await Promise.all([composeUpService(file, 'socat', true, slow('a')), composeUpService(file, 'socat', true, slow('b'))])
       expect(at).toEqual(['a rm', 'a up', 'b rm', 'b up'])
       expect(noteOf(file)).toBeNull()
+    })
+    it.each([true, false])('a delete that begins while one waits for its turn: nothing is made (start: %s)', async start => {
+      const file = putNow(), at: string[] = []
+      let deleted = (_: string) => {}, delete_: Promise<string> | undefined
+      const first = composeUpService(file, 'socat', true, async () => { delete_ ??= removeOnce('p9m-a', () => new Promise(r => { deleted = r })) })
+      const second = composeUpService(file, 'socat', start, async cmd => { at.push(cmd) })
+      try {
+        await expect(second).rejects.toThrow('p9m-a is being deleted')
+        await first
+        expect(at).toEqual([])
+        expect(noteOf(file)).toBeNull()
+      } finally { deleted(''); await delete_ }
     })
   })
 })
