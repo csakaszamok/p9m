@@ -89,11 +89,9 @@ export function withSubpaths(text: string, o: Form): string | null {
   if (old.length && o.system && o.system !== 'whole') withSystemVolume(doc, o.stack)
   if (!o.always && !old.length && JSON.stringify(doc) === before) return null
 
-  // In the same write, so that it restarts once: docker-filter makes a gateway of this release only
-  if (hasGateway(doc)) {
-    if (o.noGateway) withoutGateway(doc, name)
-    else renewGateway(doc)
-  }
+  // In the same write, so that it restarts once: docker-filter makes a gateway, frps and socat of this release only
+  if (hasGateway(doc) && o.noGateway) withoutGateway(doc, name)
+  renewGateway(doc)
   const next = yaml.dump(doc, { lineWidth: -1 })
   return movedImage(next, o.images) ?? next
 }

@@ -5,6 +5,7 @@ import { COMPOSE_LOGGING } from '../logRotation'
 import { allocateSubnet, type SubnetBlock } from '../subnetPool'
 
 import { ENVOY_FILE, GATEWAY_SERVICE } from './envoyFile'
+import { withBesideUsers } from '../besideUsers'
 import { fileMount, withoutFilesVolume } from '../composeFiles'
 export { GATEWAY_SERVICE }
 const EGRESS_NET = 'egress-net'
@@ -200,17 +201,19 @@ export function withGateway(doc: ComposeDoc, name: string, place: GatewayPlace):
 export const renewOrder = (services: string[]): string[] => [...services.filter(s => s !== GATEWAY_SERVICE), ...services.filter(s => s === GATEWAY_SERVICE)]
 
 /**
- * Brings the gateway of a file an earlier release made to this one's, in place: its image, and what is beside it as
- * withGateway makes it now. The services it changed, whose containers are to be made anew, in that order; none for a
- * file of this release or without a gateway.
+ * Brings what is beside the sandbox in a file an earlier release made to this one's, in place: frps and socat as the
+ * users the runtimes give them; with a gateway also its image, and those beside it as withGateway makes them now. The
+ * services it changed, whose containers are to be made anew, in that order; none for a file of this release.
  */
 export function renewGateway(doc: ComposeDoc): string[] {
-  if (!hasGateway(doc)) return []
   const services = servicesOf(doc)
   const before = Object.fromEntries(Object.entries(services).map(([key, s]) => [key, JSON.stringify(s)]))
-  services[GATEWAY_SERVICE].image = EGRESS_IMAGE
-  const subnet = subnetOf(doc)
-  guardBridging(services, subnet === null ? null : allocateSubnet(subnet, []))
+  withBesideUsers(services)
+  if (hasGateway(doc)) {
+    services[GATEWAY_SERVICE].image = EGRESS_IMAGE
+    const subnet = subnetOf(doc)
+    guardBridging(services, subnet === null ? null : allocateSubnet(subnet, []))
+  }
   return renewOrder(Object.keys(services).filter(key => JSON.stringify(services[key]) !== before[key]))
 }
 

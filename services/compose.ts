@@ -5,6 +5,7 @@ import path from 'node:path'
 import yaml from 'js-yaml'
 import { assertNotHeld, holdIn } from './hold'
 import { assertNotSealed } from './lock'
+import { withBesideUsers } from './besideUsers'
 import { hasDocker } from './capabilities'
 import { dockerode } from './dockerClient'
 import { NO_DOCKER } from './noDocker'
@@ -14,6 +15,7 @@ import { startWords } from './mountRefusal'
 import { assertFilesThere, usesSystemVolume } from './composeFiles'
 import { notMadeAgain, assertMadeAgain } from './executor/notMadeAgain'
 import { refuseIfRemoving } from './removing'
+import { rewriteSandboxFile } from './sandboxFs'
 
 const execAsync = promisify(exec)
 
@@ -137,6 +139,16 @@ export async function composeConfig(text: string, dir: string): Promise<unknown>
 }
 
 /**
+ * Before containers are made from it: the file of an earlier release says no user for frps and socat, and docker-filter
+ * refuses them so. only: the one service that is made; the other stays as its container is, for egress/renew.ts to see.
+ */
+function besideAsNow(composePath: string, only?: string): void {
+  let doc: unknown
+  try { doc = yaml.load(fs.readFileSync(composePath, 'utf8')) } catch { return } // compose says what is wrong with it
+  if (isObj(doc) && withBesideUsers(doc.services, only).length) rewriteSandboxFile(composePath, yaml.dump(doc, { lineWidth: -1 }))
+}
+
+/**
  * Creates the sandbox's containers, then starts each as soon as the services it depends on have started; the others
  * at the same time. `docker compose up -d` started them one after another, ~1 s each, also those that wait for
  * nothing (frps after the sandbox, socat after frps): ~2 s of every create. A dependency that asks for more than a
@@ -145,8 +157,10 @@ export async function composeConfig(text: string, dir: string): Promise<unknown>
  * compose is left to start them.
  */
 export function composeUp(composePath: string, pull: 'always' | 'missing' | 'never' = 'missing', sh: ComposeShell = shell, made?: Made): Promise<void> {
-  return startUnlessHeld(composePath, () => upInParallel(composePath, pull, sh, made)
-    .catch(err => afterLostMount(composePath, err, () => sh.run(allAnew(composePath)))))
+  return startUnlessHeld(composePath, async () => {
+    besideAsNow(composePath)
+    await upInParallel(composePath, pull, sh, made).catch(err => afterLostMount(composePath, err, () => sh.run(allAnew(composePath))))
+  })
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -252,6 +266,7 @@ async function upInParallel(composePath: string, pull: 'always' | 'missing' | 'n
  */
 export async function composeUpService(composePath: string, service: string, start: boolean, exec: (cmd: string) => Promise<void> = run): Promise<void> {
   const recreate = async () => {
+    besideAsNow(composePath, service)
     await exec(`docker compose -f "${composePath}" rm -s -f "${service}"`)
     await exec(`docker compose -f "${composePath}" up ${start ? '-d' : '--no-start'} --no-deps "${service}"`)
   }
@@ -261,7 +276,7 @@ export async function composeUpService(composePath: string, service: string, sta
 
 /** (Re)creates the services whose config changed without starting them. */
 export function composeCreate(composePath: string, exec: (cmd: string) => Promise<void> = run): Promise<void> {
-  return startUnlessHeld(composePath, () => exec(`docker compose -f "${composePath}" up --no-start`))
+  return startUnlessHeld(composePath, async () => { besideAsNow(composePath); await exec(`docker compose -f "${composePath}" up --no-start`) })
 }
 
 /** One of its containers was removed since compose listed them, to be made anew (composeUpService): the others may run on */
@@ -337,7 +352,7 @@ async function startOrRecreate(composePath: string, exec: (cmd: string) => Promi
     const name = path.basename(path.dirname(composePath))
     if (notMadeAgain(name)) console.warn(`[compose] ${composePath}: ${why}, and its containers could not be made again`)
     assertMadeAgain(name)
-    await madeAnewOnce(composePath, why, () => exec(allAnew(composePath)))
+    await madeAnewOnce(composePath, why, () => { besideAsNow(composePath); return exec(allAnew(composePath)) })
   }
 }
 

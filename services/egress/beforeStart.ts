@@ -25,15 +25,23 @@ const COMPOSE = 'docker-compose.yml'
  * start of the group, Docker's restart policy, a start by hand): Envoy then runs the file from the last time Purgatorium
  * wrote it; any change of the rules through Purgatorium writes it again and restarts the gateway.
  *
- * Also its gateway, frps and socat as this release makes them, where a migration left them (renewedBeforeStart).
+ * Also its gateway, frps and socat as this release makes them, where a migration left them (renewedBeforeStart); the
+ * two of them also without a gateway.
  * noImage: imageBeforeStop's answer, not asked for again.
  */
 export async function envoyBeforeStart(name: string, noImage: Error | null = null): Promise<void> {
-  if (!gatewayOf(name)) return
+  const gated = gatewayOf(name) !== null
+  if (!gated && !oldBeside(name)) return
   await serial(name, async () => {
-    if (egressActive()) await applyMode(name)
+    if (gated && egressActive()) await applyMode(name)
     await renewedBeforeStart(name, noImage)
   })
+}
+
+/** Whether something of it is an earlier release's, by its file and note; what cannot be read is left to the start */
+function oldBeside(name: string): boolean {
+  const dir = sandboxDir(name)
+  try { return dir !== null && toRenew(readSandboxFileIfAny(dir, COMPOSE) ?? '', readNote(dir)).length > 0 } catch { return false }
 }
 
 /**
@@ -68,20 +76,21 @@ async function renewedBeforeStart(name: string, noImage: Error | null): Promise<
   if (text === null) return
   let note: Note | null = null, readable = true
   try { note = readNote(dir!) } catch { readable = false }
-  const old = toRenew(text, note).length > 0
+  const old = toRenew(text, note).length > 0, gated = hasGateway(yaml.load(text) as ComposeDoc)
   const list = await projectContainers(name)
   const image = () => noImage ? Promise.reject(noImage) : ensureGatewayImage(PULL_FOR_START_MS)
   // Deep sleep: compose makes its gateway at this start, whatever its file named so far
-  if (!list.length) await image().catch(err => { throw new NoGatewayImage(name, messageOf(err)) })
+  if (gated && !list.length) await image().catch(err => { throw new NoGatewayImage(name, messageOf(err)) })
   if (!old) return
-  if (!readable || !renewsOneByOne(list, note)) {
-    if (!list.some(c => c.service === GATEWAY_SERVICE)) renewFile(name, dir!, text)
+  if (!readable || !renewsOneByOne(list, note, gated)) {
+    // Without a gateway: compose.ts writes it when it makes them
+    if (gated && !list.some(c => c.service === GATEWAY_SERVICE)) renewFile(name, dir!, text)
     return
   }
   // Its new gateway could not work yet: only one that is missing is made
   if (!egressActive() && list.some(c => c.service === GATEWAY_SERVICE)) return
-  const asItIs = (err: unknown) => console.error(`[egress] ${name}: starts with the gateway, frps and socat of an earlier release (${messageOf(err)})`)
-  if (list.length) {
+  const asItIs = (err: unknown) => console.error(`[egress] ${name}: starts with the ${gated ? 'gateway, ' : ''}frps and socat of an earlier release (${messageOf(err)})`)
+  if (gated && list.length) {
     try { await image() } catch (err) {
       if (note) throw new NoGatewayImage(name, messageOf(err)) // some of it is gone already
       return asItIs(err)
@@ -91,7 +100,8 @@ async function renewedBeforeStart(name: string, noImage: Error | null): Promise<
     if (err instanceof HeldError || err instanceof LockedError || !list.length || readNote(dir!)) throw err
     return asItIs(err)
   }
-  console.log(list.length ? `[egress] ${name}: its gateway on ${EGRESS_IMAGE}` : namedOnly(name))
+  if (gated) console.log(list.length ? `[egress] ${name}: its gateway on ${EGRESS_IMAGE}` : namedOnly(name))
+  else console.log(`[egress] ${name}: its frps and socat are this release's`)
 }
 
 const messageOf = (err: unknown) => err instanceof Error ? err.message : String(err)

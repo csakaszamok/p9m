@@ -92,23 +92,25 @@ export function needsNewImage(text: string): boolean {
 export function planOf(text: string, state: EgressState | null, env: Env, images: Record<string, string> = {}): Plan {
   const doc = load(text)
   const has = !!doc && hasGateway(doc)
-  if (!env.firewall) return has ? { kind: 'remove', text } : { kind: 'none' }
+  // frps and socat of an earlier release, also where there is no gateway to be
+  const beside = (none: Plan): Plan => toRenew(text, null).length ? { kind: 'renew', text } : none
+  if (!env.firewall) return has ? { kind: 'remove', text } : beside({ kind: 'none' })
   // Without egress-net no gateway can work, nor be taken off safely: as it is, until a start where it can
-  if (!env.active) return { kind: 'none' }
-  if (state?.gateway === false) return has ? { kind: 'remove', text } : { kind: 'none' }
-  if (has) return renewGateway(doc!).length ? { kind: 'renew', text } : { kind: 'none' }
+  if (!env.active) return has ? { kind: 'none' } : beside({ kind: 'none' })
+  if (state?.gateway === false) return has ? { kind: 'remove', text } : beside({ kind: 'none' })
+  if (has) return beside({ kind: 'none' })
   const sandbox = doc?.services?.sandbox
   if (!sandbox) return { kind: 'skip', why: 'it has no sandbox service' }
   if (isDindSandbox(sandbox)) return { kind: 'skip', why: 'it runs the removed dind runtime' }
   const egress = runtimeEgress(sandbox)
-  if (!egress) return { kind: 'skip', why: 'its runtime has no gateway (a custom runtime)' }
+  if (!egress) return beside({ kind: 'skip', why: 'its runtime has no gateway (a custom runtime)' })
   const have = foxgloveVersion(sandbox.image)
-  if (!have) return { kind: 'skip', why: `its image ${String(sandbox.image)} is not one that takes the gateway's route` }
+  if (!have) return beside({ kind: 'skip', why: `its image ${String(sandbox.image)} is not one that takes the gateway's route` })
   const network = egress.network
   if (older(have, MIN_GATEWAY_IMAGE) >= 0) return { kind: 'add', network, text }
   const moved = movedImage(text, images)
   const now = moved === null ? null : foxgloveVersion(load(moved).services?.sandbox?.image)
-  if (!moved || !now || older(now, MIN_GATEWAY_IMAGE) < 0) return { kind: 'skip', why: `its image cannot move to foxglove ${MIN_GATEWAY_IMAGE.join('.')} on this host yet` }
+  if (!moved || !now || older(now, MIN_GATEWAY_IMAGE) < 0) return beside({ kind: 'skip', why: `its image cannot move to foxglove ${MIN_GATEWAY_IMAGE.join('.')} on this host yet` })
   return { kind: 'add', network, text: moved }
 }
 
@@ -120,8 +122,7 @@ export function planOf(text: string, state: EgressState | null, env: Env, images
 async function build(plan: Exclude<Plan, { kind: 'none' | 'skip' }>, name: string, files: { own: string; stack: string } | null): Promise<string> {
   const doc = load(plan.text)
   if (plan.kind === 'remove') withoutGateway(doc, name)
-  else if (plan.kind === 'renew') renewGateway(doc)
-  else {
+  else if (plan.kind === 'add') {
     const own = sandboxAddressesIn(plan.text)
     const subnet = (doc as { networks?: { default?: { ipam?: { config?: Array<{ subnet?: string }> } } } }).networks?.default?.ipam?.config?.[0]?.subnet
     const block = own && subnet ? allocateSubnet(subnet, [])! : await freeSubnet()
@@ -129,6 +130,7 @@ async function build(plan: Exclude<Plan, { kind: 'none' | 'skip' }>, name: strin
     // Also for a sandbox whose other files are still binds: the gateway's one is in the new form
     withFilesVolume(doc, files!.stack)
   }
+  renewGateway(doc)
   return dump(doc)
 }
 
@@ -211,10 +213,10 @@ function putBack(dir: string, file: string, text: string | null, mode: number): 
   else writeSandboxFileAtomic(dir, file, text, mode)
 }
 
-/** A file as it was, but its gateway as this release makes it: the Docker filter lets no earlier one be made */
+/** A file as it was, but its gateway, frps and socat as this release makes them: the Docker filter lets no earlier ones be made */
 function restorable(compose: string): string {
   const doc = load(compose)
-  return doc && hasGateway(doc) && renewGateway(doc).length ? dump(doc) : compose
+  return doc && renewGateway(doc).length ? dump(doc) : compose
 }
 
 /** Its files as the note has them, its containers from them as they were; true when that worked (the note goes). */
@@ -262,7 +264,7 @@ function move(name: string, dir: string, plan: Exclude<Plan, { kind: 'none' | 's
         if (wanted) writeState(name, wanted)
         else if (plan.kind === 'add' && !stateOf(name)) writeState(name, MOVED_STATE)
         // Envoy's file before the gateway's container is made (it is not made without)
-        if (plan.kind !== 'remove') await applyMode(name)
+        if (hasGateway(load(next))) await applyMode(name)
         // dockerd reads it when the sandbox starts: with the new image, log rotation (as the image migration gives it)
         const rotated = plan.kind === 'add' && note.daemon !== null ? withLogRotation(note.daemon) : null
         if (rotated !== null) writeSandboxFileAtomic(dir, DAEMON, rotated, 0o644)
@@ -291,10 +293,10 @@ function move(name: string, dir: string, plan: Exclude<Plan, { kind: 'none' | 's
  */
 function renew(name: string, dir: string, look?: Look): Promise<boolean> {
   return claimed(name, dir, async () => {
-    const prior = readNote(dir), list = await projectContainers(name)
-    if (!renewsOneByOne(list, prior)) return false
+    const prior = readNote(dir), list = await projectContainers(name), gated = hasGateway(load(fs.readFileSync(path.join(dir, COMPOSE), 'utf8')))
+    if (!renewsOneByOne(list, prior, gated)) return false
     if (list.length && lockIn(dir)?.asleep) throw new LeftAlone(LOCKED_ASLEEP)
-    await renewContainers(name, dir, list, { before: () => applyMode(name), look })
+    await renewContainers(name, dir, list, { before: async () => { if (gated) await applyMode(name) }, look })
     return true
   }, { locked: true })
 }
@@ -382,20 +384,21 @@ async function migrateOne(name: string, dir: string, run: Run): Promise<'moved' 
     const locked = lockIn(dir) !== null
     const plan = planOf(text, stateOf(name), env, locked ? {} : await run.images(text))
     const renews = plan.kind === 'renew' || (plan.kind === 'none' && !!note?.renew)
-    if (renews && !(env.firewall && env.active)) return leave('the egress firewall is not ready')
+    const gated = hasGateway(load(text))
+    if (renews && gated && !(env.firewall && env.active)) return leave('the egress firewall is not ready')
     if (renews) {
       if (locked && lockIn(dir)?.asleep && (await projectContainers(name)).length) throw new LeftAlone(LOCKED_ASLEEP)
-      if (!run.imageAsked()) return 'image'
-      await run.gatewayImage()
+      if (gated && !run.imageAsked()) return 'image'
+      if (gated) await run.gatewayImage()
       if (await renew(name, dir, look)) {
-        console.log(`[egress] ${name}: ${DONE.renew}`)
+        console.log(`[egress] ${name}: ${gated ? DONE.renew : 'its frps and socat made anew'}`)
         return 'moved'
       }
     }
     if (locked) {
-      if (hasGateway(load(text)) && env.firewall && !env.active) return leave('the egress firewall is not ready')
+      if (gated && env.firewall && !env.active) return leave('the egress firewall is not ready')
       // Nothing to be done to it: not said at each start. Its image may be all that keeps it from a gateway
-      const due = note !== null || (plan.kind === 'skip' ? needsNewImage(text) : plan.kind !== 'none') || outOfStep(await projectContainers(name), hasGateway(load(text)))
+      const due = note !== null || (plan.kind === 'skip' ? needsNewImage(text) : plan.kind !== 'none') || outOfStep(await projectContainers(name), gated)
       if (!due) return 'left'
       console.log(`[egress] ${name}: locked, left for when it is unlocked`)
       return leave('locked, and it would have to be stopped for it: unlock it')
@@ -404,7 +407,7 @@ async function migrateOne(name: string, dir: string, run: Run): Promise<'moved' 
       if (plan.kind === 'add' && !run.imageAsked()) return 'image'
       if (plan.kind === 'add') await run.gatewayImage()
       await move(name, dir, plan, { look })
-      console.log(`[egress] ${name}: ${DONE[plan.kind]}`)
+      console.log(`[egress] ${name}: ${plan.kind === 'renew' && !gated ? 'its frps and socat made anew' : DONE[plan.kind]}`)
       return 'moved'
     }
     if (plan.kind === 'skip') console.log(`[egress] ${name}: no gateway, ${plan.why}`)
@@ -413,7 +416,6 @@ async function migrateOne(name: string, dir: string, run: Run): Promise<'moved' 
       console.log(`[egress] ${name}: what an earlier start left half done is finished`)
       return 'left'
     }
-    const gated = hasGateway(load(text))
     // Without egress-net a gateway cannot be made: its containers are left as they are until then
     if (gated && !(env.firewall && env.active)) return leave('the egress firewall is not ready')
     // Envoy's file as this release and the rules make it (a copy, a restore, a new never list while it was off). One
@@ -497,14 +499,15 @@ export async function migrateEgressOf(name: string): Promise<boolean> {
   return how === 'moved' || (how === 'starting' && (await onceStarted([{ name, dir }], run)).length > 0)
 }
 
-/** Whether its gateway, frps or socat is an earlier release's, by its file and note. Not of one an admin took off its gateway */
+/** Whether its gateway, frps or socat is an earlier release's, by its file and note. Not of one without a gateway: this is about the firewall */
 function stillOld(name: string, dir: string): boolean {
   if (stateOf(name)?.gateway === false) return false
   try {
     const note = readNote(dir), text = fs.readFileSync(path.join(dir, COMPOSE), 'utf8')
+    if (!hasGateway(load(text))) return false
     // A note of another move does not say which containers are made: they may be of the file it began with, or, when the
     // last look at it failed, of one in between
-    return toRenew(text, note).length > 0 || (note !== null && !note.renew && hasGateway(load(text)) && (why.has(name) || toRenew(note.compose, null).length > 0))
+    return toRenew(text, note).length > 0 || (note !== null && !note.renew && (why.has(name) || toRenew(note.compose, null).length > 0))
   } catch { return why.has(name) }
 }
 
@@ -530,13 +533,13 @@ export function sayStillOld(loose: string | null = null): void {
     else console.log(`${CHECK} done, ${DONE_ALL}`)
     return
   }
-  console.warn(`${CHECK} WARNING: not finished for ${old.map(({ name }) => `${name} (${shortWhy(name)})`).join(', ')}. Each still has containers of an earlier release, whose firewall lets more through, or none in their place: see its own line above, then stop and start it, or run: docker compose restart p9m-executor. Until then keep one that you do not trust stopped${loose ? `. Also, ${loose}` : ''}`)
+  console.warn(`${CHECK} WARNING: not finished for ${old.map(({ name }) => `${name} (${shortWhy(name)})`).join(', ')}. Each still has containers of an earlier release, whose firewall may let more through, or none in their place: see its own line above, then stop and start it, or run: docker compose restart p9m-executor. Until then keep one that you do not trust stopped${loose ? `. Also, ${loose}` : ''}`)
 }
 
 /** Instead of sayStillOld, when the migrations did not run in this start or could not be looked at */
 export function sayNotLookedAt(reason: string): void {
   if (!firewallOn()) return
-  console.warn(`${CHECK} WARNING: not done in this start (${reason.replace(/\s*\n\s*/g, ' ')}): sandboxes may still have the gateway, frps or socat of an earlier release, whose firewall lets more through. Put that right, then run: docker compose restart p9m-executor`)
+  console.warn(`${CHECK} WARNING: not done in this start (${reason.replace(/\s*\n\s*/g, ' ')}): sandboxes may still have the gateway, frps or socat of an earlier release, whose firewall may let more through. Put that right, then run: docker compose restart p9m-executor`)
 }
 
 /**

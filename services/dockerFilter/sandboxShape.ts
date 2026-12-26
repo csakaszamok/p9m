@@ -1,10 +1,11 @@
 /**
  * The containers of a sandbox as the runtimes make them (runtimes/*.yaml): which services, each on its own image, the
- * image's own OCI runtime, and no command, user or health check but the runtimes' own. A test makes the compose files
+ * image's own OCI runtime, and no command, user, rights or health check but the runtimes' own. A test makes the compose files
  * with the real code and holds the two together.
  *
  * Only Node's standard library: this runs in the docker-filter container, beside the Docker socket.
  */
+import { BESIDE_CAP_DROP, BESIDE_SECURITY, BESIDE_USERS } from '../besideUsers'
 import { OLD_IMAGES, repositoryOf, tagOf, type RuntimeService } from './images'
 import { isEmpty, isObj, PROJECT, Refused, SERVICE, type Labels, type Obj } from './refused'
 
@@ -13,6 +14,7 @@ export const SERVICE_RULE = 'a sandbox has only the containers sandbox, frps, so
 export const IMAGE_RULE = "this image belongs to another of a sandbox's containers"
 export const RUNTIME_RULE = 'an image runs only on the OCI runtime its runtime file gives it, or a sandbox could run with less isolation'
 export const COMMAND_RULE = "a sandbox's containers run only the command, user and health check of the runtimes Purgatorium ships"
+export const RIGHTS_RULE = 'frps and socat run as the user their runtime gives them, never as root, with no capability and no-new-privileges'
 export const MOUNT_RULE = 'nothing is mounted over the programs of a container that runs on the host directly'
 export const ENV_RULE = "a container that runs on the host directly has only the variables its runtime gives it, or one could name another program"
 export const AUTH_RULE = "socat has one variable, the password Purgatorium made for frps, or its health check would run what is in it"
@@ -68,7 +70,7 @@ const beside = (service: string, name: string): Shape | null => {
   }
 }
 
-const same = (v: unknown, words: string[]): boolean =>
+const same = (v: unknown, words: readonly string[]): boolean =>
   words.length === 0 ? isEmpty(v) : Array.isArray(v) && v.length === words.length && v.every((w, i) => w === words[i])
 
 /** Where a qemu sandbox's container has the VM's files; the rest is the program that starts the VM */
@@ -108,8 +110,14 @@ export function checkSandboxShape(body: Obj, labels: Labels, files: RuntimeServi
 
   if (!same(body.Entrypoint, shape?.entrypoint ?? [])) throw new Refused(COMMAND_RULE, 'Entrypoint')
   if (!(shape?.cmds ?? [[]]).some(cmd => same(body.Cmd, cmd))) throw new Refused(COMMAND_RULE, 'Cmd')
+  const user = Object.prototype.hasOwnProperty.call(BESIDE_USERS, service) ? BESIDE_USERS[service] : null
+  if (user === null) { if (!isEmpty(body.User)) throw new Refused(COMMAND_RULE, 'User') } else {
+    if (body.User !== user) throw new Refused(RIGHTS_RULE, 'User')
+    if (!same(hc.CapDrop, BESIDE_CAP_DROP)) throw new Refused(RIGHTS_RULE, 'HostConfig.CapDrop')
+    if (!same(hc.SecurityOpt, BESIDE_SECURITY)) throw new Refused(RIGHTS_RULE, 'HostConfig.SecurityOpt')
+  }
   // Docker runs a health check in the container too, with Shell when it is a text
-  for (const field of ['User', 'WorkingDir', 'Shell']) if (!isEmpty(body[field])) throw new Refused(COMMAND_RULE, field)
+  for (const field of ['WorkingDir', 'Shell']) if (!isEmpty(body[field])) throw new Refused(COMMAND_RULE, field)
   if (!isEmpty(body.Healthcheck)) {
     const test = isObj(body.Healthcheck) ? body.Healthcheck.Test : null
     if (!shape?.checks.some(check => same(test, check))) throw new Refused(COMMAND_RULE, 'Healthcheck')

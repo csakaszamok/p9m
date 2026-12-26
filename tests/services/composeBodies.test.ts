@@ -5,15 +5,16 @@ import { asked, UnknownSetting, type CreateBody } from '../../services/composeBo
 import { checkCreate, Refused } from '../../services/dockerFilter/p9mRules'
 import { isEmpty, isObj, type Obj } from '../../services/dockerFilter/refused'
 import { withSubpaths } from '../../services/subpathForm'
-import { configOf } from '../helpers/composeBodies'
+import { configOf, notRoot, notRootIn } from '../helpers/composeBodies'
 import { fakeHost } from '../helpers/filterHost'
 import { changedCompose, compose025, oldCompose, OLD_RUNTIME_NAMES } from '../helpers/sandboxCompose'
 
 const NAME = 'p9m-x', DIR = `/opt/sandboxes/admin/${NAME}`
 const fixture = (f: string) => fs.readFileSync(path.join(__dirname, 'dockerFilter/fixtures', f), 'utf8')
 const lines = (f: string) => fixture(f).split(/\r?\n/).filter(l => l && !l.startsWith('#'))
-const CONFIGS = Object.fromEntries(lines('compose-config.txt').map(l => [l.slice(0, l.indexOf(' ')), JSON.parse(l.slice(l.indexOf('{'))) as Obj]))
-const RECORDED = lines('subpath-bodies.txt').map(l => { const [compose, runtime, service] = l.split(' ', 3); return { compose, runtime, service, body: JSON.parse(l.slice(l.indexOf('{'))) as CreateBody } })
+// Recorded before 0.27, with the user that frps and socat have since
+const CONFIGS = Object.fromEntries(lines('compose-config.txt').map(l => [l.slice(0, l.indexOf(' ')), notRootIn(JSON.parse(l.slice(l.indexOf('{'))) as Obj)]))
+const RECORDED = lines('subpath-bodies.txt').map(l => { const [compose, runtime, service] = l.split(' ', 3); return { compose, runtime, service, body: notRoot(service, JSON.parse(l.slice(l.indexOf('{'))) as CreateBody) } })
 const FORM = { own: `admin/${NAME}`, stack: 'p9m', roots: [], images: {}, enforce: true }
 /** The files the configs were recorded of */
 const fileOf = (key: string): string => {

@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { checkCreate, OLD_BIND_RULE, Refused, type Host } from '../../../services/dockerFilter/p9mRules'
 import { servicesIn } from '../../../services/dockerFilter/images'
-import { AUTH_RULE, COMMAND_RULE, ENV_RULE, IMAGE_RULE, MOUNT_RULE, RUNTIME_RULE, runtimesOf, SERVICE_RULE } from '../../../services/dockerFilter/sandboxShape'
+import { AUTH_RULE, COMMAND_RULE, ENV_RULE, IMAGE_RULE, MOUNT_RULE, RIGHTS_RULE, RUNTIME_RULE, runtimesOf, SERVICE_RULE } from '../../../services/dockerFilter/sandboxShape'
 import { fakeHost, SANDBOX } from '../../helpers/filterHost'
 import { createBodies, type CreateBody, withOldMounts } from '../../helpers/composeBodies'
 import { compose025, newCompose, oldCompose, OLD_RUNTIME_NAMES, RUNTIME_NAMES, VM_BASE } from '../../helpers/sandboxCompose'
@@ -47,7 +47,7 @@ describe.each(RUNTIME_NAMES)('a sandbox made with runtimes/%s.yaml passes, whate
     const old = compose025(rt, SANDBOX, { gateway: true }), said = await verdicts(old)
     for (const service of ['sandbox', 'frps', ...(rt === 'kata' ? ['dns'] : [])]) expect(said[service], service).toBe(`${OLD_BIND_RULE}: HostConfig.Binds[0]`)
     expect(said.egress).toBe('not allowed: HostConfig.Binds')
-    expect(said.socat).toBe('passed')
+    expect(said.socat).toBe(`${RIGHTS_RULE}: User`)
     await passes(withSubpaths(old, { own: `admin/${SANDBOX}`, stack: 'p9m', roots: [], images: runtimeImages(), system: { system_base: `/var/lib/docker/volumes/p9m_base_${VM_BASE}/_data`, system_dir: `/var/lib/docker/volumes/${SANDBOX}_system/_data` }, enforce: true })!)
   })
   it('its resources, sleep settings and host folders changed', async () => {
@@ -120,6 +120,7 @@ describe('what is not the shape of a runtime is refused', () => {
     ['a command for the sandbox', 'sysbox', 'sandbox', b => { b.Cmd = ['sh'] }, `${COMMAND_RULE}: Cmd`],
     ['an entrypoint for the sandbox', 'qemu', 'sandbox', b => { b.Entrypoint = ['sh'] }, `${COMMAND_RULE}: Entrypoint`],
     ['a user', 'sysbox', 'sandbox', b => { b.User = '1000' }, `${COMMAND_RULE}: User`],
+    ['a user for dns, whose image names one', 'kata', 'dns', b => { b.User = '0' }, `${COMMAND_RULE}: User`],
     ['a health check for the sandbox', 'qemu', 'sandbox', b => { b.Healthcheck = { Test: ['CMD-SHELL', 'id'] } }, `${COMMAND_RULE}: Healthcheck`],
     ['another shell for a health check', 'sysbox', 'socat', b => { b.Shell = ['/x'] }, `${COMMAND_RULE}: Shell`],
     ['a working directory', 'sysbox', 'frps', b => { b.WorkingDir = '/tmp' }, `${COMMAND_RULE}: WorkingDir`],
@@ -170,6 +171,24 @@ describe('what is not the shape of a runtime is refused', () => {
     expect(await refusal(of('sysbox', 'sandbox', b => { b.HostConfig.Mounts = [{ Type: 'tmpfs', Target: '/x', TmpfsOptions: { SizeBytes: 1, Mode: 1, Options: [['exec']] } }] }))).toBe('not allowed: HostConfig.Mounts[0].TmpfsOptions.Options')
   })
   it.each(cases)('%s', async (_, rt, service, change, expected) => { expect(await refusal(of(rt, service, change))).toBe(expected) })
+
+  describe.each(RUNTIME_NAMES)('frps and socat of %s run as their own user, with no capability', rt => {
+    const services = [['frps', '10004:10001', '10005:10005'], ['socat', '10005:10005', '10004:10001']] as const
+    it.each(services)('%s as %s: another user, and root, is refused', async (service, own, others) => {
+      expect(of(rt, service, () => {}).User).toBe(own)
+      const [uid, gid] = own.split(':')
+      for (const user of [undefined, null, '', '0', '0:0', 'root', 'root:root', `0:${gid}`, `${uid}:0`, uid, `${uid}:1`, others, '1000:1000', ` ${own}`, [own]]) {
+        expect(await refusal(of(rt, service, b => { if (user === undefined) delete b.User; else b.User = user })), String(user)).toMatch(/^(shape|frps and socat run as .*): User$/)
+      }
+    })
+    it.each(services)('%s with a capability, or a way to one: refused', async service => {
+      for (const drop of [undefined, null, [], ['NET_RAW'], ['ALL', 'NET_RAW']]) expect(await refusal(of(rt, service, b => { b.HostConfig.CapDrop = drop })), String(drop)).toBe(`${RIGHTS_RULE}: HostConfig.CapDrop`)
+      for (const opt of [undefined, null, [], ['no-new-privileges:false'], ['no-new-privileges:true', 'seccomp=unconfined']]) {
+        expect(await refusal(of(rt, service, b => { b.HostConfig.SecurityOpt = opt })), String(opt)).toMatch(/: HostConfig\.SecurityOpt(\[\d\])?$/)
+      }
+      for (const change of [{ CapAdd: ['NET_ADMIN'] }, { CapAdd: ['NET_BIND_SERVICE'] }, { Privileged: true }]) expect(await refusal(of(rt, service, b => { Object.assign(b.HostConfig, change) })), JSON.stringify(change)).not.toBe('passed')
+    })
+  })
 
   it('an empty command list is none', async () => {
     expect(await refusal(of('sysbox', 'sandbox', b => { b.Cmd = []; b.Entrypoint = [] }))).toBe('passed')

@@ -414,7 +414,7 @@ describe('docker filter: its code', () => {
     expect(files.sort()).toEqual(['check.cjs', 'images.ts', 'listeners.ts', 'main.ts', 'ownFolders.ts', 'ownVolumes.ts', 'p9mHost.ts', 'p9mProxy.ts', 'p9mRules.ts', 'proxy.ts', 'refused.ts', 'rules.ts', 'sandboxLabels.ts', 'sandboxShape.ts', 'subpaths.ts', 'systemVolumes.ts', 'volumeNames.ts'])
     for (const file of files) {
       const imports = [...fs.readFileSync(path.join(dir, file), 'utf8').matchAll(/from '([^']+)'|import\('([^']+)'\)|require\('([^']+)'\)/g)].map(m => m[1] ?? m[2] ?? m[3])
-      for (const from of imports) expect(from, `${file} imports ${from}`).toMatch(/^(node:[a-z/_]+|\.\/(rules|proxy|p9mRules|p9mProxy|p9mHost|listeners|images|ownFolders|ownVolumes|volumeNames|systemVolumes|refused|sandboxLabels|sandboxShape|subpaths)|\.\.\/egress\/image|\.\.\/helperImage|\.\.\/uiHost|\.\.\/otherPrefix|\.\.\/helperCommands|\.\.\/lock)$/)
+      for (const from of imports) expect(from, `${file} imports ${from}`).toMatch(/^(node:[a-z/_]+|\.\/(rules|proxy|p9mRules|p9mProxy|p9mHost|listeners|images|ownFolders|ownVolumes|volumeNames|systemVolumes|refused|sandboxLabels|sandboxShape|subpaths)|\.\.\/egress\/image|\.\.\/helperImage|\.\.\/uiHost|\.\.\/otherPrefix|\.\.\/helperCommands|\.\.\/besideUsers|\.\.\/lock)$/)
     }
     // Which sandboxes there are: by the file system only
     for (const file of ['otherPrefix.ts', 'sandboxPaths.ts', 'sandboxIdentity.ts']) for (const m of fs.readFileSync(path.join(dir, '..', file), 'utf8').matchAll(/from '([^']+)'/g)) expect(m[1], file).toMatch(/^(node:)?(fs|path)$|^\.\/(sandboxPaths|sandboxIdentity)$/)
@@ -425,7 +425,7 @@ describe('docker filter: its code', () => {
     expect(image).not.toMatch(/\bimport\b|\brequire\(/)
     // The helpers' image name, read by the rules (the one helper given the host's id ranges): it imports nothing either
     expect(fs.readFileSync(path.join(dir, '..', 'helperImage.ts'), 'utf8')).not.toMatch(/\bimport\b|\brequire\(/)
-    // Their commands: nor does it
-    expect(fs.readFileSync(path.join(dir, '..', 'helperCommands.ts'), 'utf8')).not.toMatch(/\bimport\b|\brequire\(/)
+    // Their commands, and whom frps and socat run as: nor do these
+    for (const file of ['helperCommands.ts', 'besideUsers.ts']) expect(fs.readFileSync(path.join(dir, '..', file), 'utf8'), file).not.toMatch(/\bimport\b|\brequire\(/)
   })
 })

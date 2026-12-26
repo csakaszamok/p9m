@@ -80,6 +80,25 @@ describe('envoyBeforeStart', () => {
     await envoyBeforeStart('p9m-a')
     expect(fs.existsSync(path.join(dir, 'envoy.yaml'))).toBe(false)
   })
+  it('no gateway, frps and socat of an earlier release: made anew as the sandbox is, no gateway image asked for; one that cannot be made ends the start, the next one makes it', async () => {
+    const text = 'services:\n  sandbox: { image: x }\n  frps: { image: f }\n  socat: { image: s }\n'
+    const users = () => { const { services } = yaml.load(fs.readFileSync(path.join(dir, 'docker-compose.yml'), 'utf8')) as { services: Record<string, { user?: string }> }; return [services.sandbox.user, services.frps.user, services.socat.user] }
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    for (const off of ['', 'off']) {
+      vi.stubEnv('EGRESS_FIREWALL', off)
+      put(text); made.length = 0; imageThere = false
+      containers = ['sandbox', 'frps', 'socat'].map(service => ({ service, state: 'exited', error: '' }))
+      failAt = 'socat'
+      await expect(envoyBeforeStart('p9m-a')).rejects.toThrow(/its socat could not be made anew/)
+      failAt = ''
+      await envoyBeforeStart('p9m-a')
+      expect([made, users(), asked]).toEqual([['frps:false', 'socat:false', 'socat:false'], [undefined, '10004:10001', '10005:10005'], 0])
+      await envoyBeforeStart('p9m-a')
+      expect(made).toHaveLength(3)
+    }
+    expect(fs.existsSync(path.join(dir, 'envoy.yaml'))).toBe(false)
+    log.mockRestore()
+  })
   it('it cannot be written: the start is refused (it would run more open than its rules)', async () => {
     put(GATED)
     fs.writeFileSync(path.join(dir, 'egress.json'), JSON.stringify({ mode: 'block', baseList: true, gateway: true, entries: [] }))

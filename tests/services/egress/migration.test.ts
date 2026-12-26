@@ -1467,6 +1467,92 @@ describe('a move is the sandbox\'s start', () => {
   })
 })
 
+describe('frps and socat of an earlier release (no user, so root), without a gateway', () => {
+  const RT = ['sysbox', 'sysbox-vm', 'kata', 'qemu', 'gvisor']
+  /** Its file as an earlier release made it */
+  const asRoot = (text: string): string => {
+    const doc = yaml.load(text) as { services: Record<string, Record<string, unknown>> }
+    for (const s of ['frps', 'socat']) for (const key of ['user', 'cap_drop', 'security_opt']) delete doc.services[s][key]
+    return yaml.dump(doc, { lineWidth: -1 })
+  }
+  const PINS: Record<string, string> = Object.fromEntries(RT.map(rt => [rt, (yaml.load(rendered(rt, 'p9m-a')) as { services: { sandbox: { image: string } } }).services.sandbox.image]))
+  const old = (rt = 'sysbox', name = 'p9m-a') => asRoot(rendered(rt, name, PINS[rt]))
+  const now = (rt = 'sysbox', name = 'p9m-a') => yaml.load(rendered(rt, name, PINS[rt]))
+  const OFF = { firewall: false, active: false }
+  const live = (state: string, name = 'p9m-a') => lives.set(name, ['sandbox', 'frps', 'socat'].map(service => ({ service, state, error: '', spec: JSON.stringify(servicesIn(composeOf(name))[service]) })))
+
+  it.each(RT)('%s: made anew with the firewall off, not ready, or taken off its gateway; nothing on a file of this release', rt => {
+    for (const [st, env] of [[null, OFF], [null, { firewall: true, active: false }], [{ ...BLOCK_STATE, gateway: false }, ON]] as const) {
+      expect(m.planOf(old(rt), st, env)).toEqual({ kind: 'renew', text: old(rt) })
+      expect(m.planOf(rendered(rt, 'p9m-a', PINS[rt]), st, env)).toEqual({ kind: 'none' })
+    }
+  })
+  it('a custom runtime, and an image that takes no gateway: those two all the same; dind is left', () => {
+    expect(m.planOf(old().replace('p9m.runtime: sysbox', 'p9m.runtime: mine'), null, ON)).toMatchObject({ kind: 'renew' })
+    expect(m.planOf(asRoot(rendered('sysbox', 'p9m-a', 'example.com/mine:1.0')), null, ON)).toMatchObject({ kind: 'renew' })
+    const dind = asRoot(rendered('sysbox', 'p9m-a', 'ghcr.io/csakaszamok/foxglove:0.11.0-dind')).replace('p9m.runtime: sysbox', 'p9m.runtime: dind')
+    expect(m.planOf(dind, null, ON)).toMatchObject({ kind: 'skip' })
+    expect(m.planOf(dind, null, OFF)).toEqual({ kind: 'none' })
+  })
+  it('one that gets its gateway now has them too', async () => {
+    put('p9m-a', old())
+    await m.migrateEgress()
+    expect(has('p9m-a')).toBe(true)
+    expect(docOf('p9m-a').services.frps).toMatchObject({ user: '10004:10001', cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'] })
+    expect(docOf('p9m-a').services.socat).toMatchObject({ user: '10005:10005', cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'] })
+  })
+
+  describe('EGRESS_FIREWALL=off', () => {
+    beforeEach(() => { vi.stubEnv('EGRESS_FIREWALL', 'off'); steps.length = 0 })
+    it.each([['running', 'start'], ['exited', 'no-start']])('%s: only those two made anew, no gateway image asked for, no rules written; once', async (state, how) => {
+      put('p9m-a', old()); live(state)
+      const sandbox = structuredClone(lives.get('p9m-a')![0])
+      expect(await m.migrateEgress()).toEqual(['p9m-a'])
+      expect(steps).toEqual([`up-service:p9m-a:frps:${how}`, `up-service:p9m-a:socat:${how}`])
+      expect(docOf('p9m-a')).toEqual(now())
+      expect(lives.get('p9m-a')!.find(c => c.service === 'sandbox')).toEqual(sandbox)
+      expect(lives.get('p9m-a')!.map(c => c.state)).toEqual(state === 'running' ? ['running', 'running', 'running'] : ['exited', 'created', 'created'])
+      expect(ensureGatewayImage).not.toHaveBeenCalled()
+      expect([there('p9m-a', 'envoy.yaml'), there('p9m-a', EGRESS_FILE), there('p9m-a', MOVE_FILE)]).toEqual([false, false, false])
+      steps.length = 0
+      expect(await m.migrateEgress()).toEqual([])
+      expect(steps).toEqual([])
+    })
+    it('in deep sleep: only the file', async () => {
+      put('p9m-a', old())
+      expect(await m.migrateEgress()).toEqual(['p9m-a'])
+      expect([steps, docOf('p9m-a')]).toEqual([[], now()])
+    })
+    it('locked and asleep: left, and it has them before its next start', async () => {
+      put('p9m-a', old(), { 'lock.json': JSON.stringify({ by: 'alice@example.com', role: 'user', at: '2026-12-17T00:00:00Z', asleep: true }) }); live('exited')
+      expect(await m.migrateEgress()).toEqual([])
+      expect([steps, fileOf(composeOf('p9m-a'))]).toEqual([[], old()])
+      fs.rmSync(path.join(dirOf('p9m-a'), 'lock.json'))
+      await envoyBeforeStart('p9m-a')
+      expect(steps).toEqual(['up-service:p9m-a:frps:no-start', 'up-service:p9m-a:socat:no-start'])
+      expect(docOf('p9m-a')).toEqual(now())
+    })
+    it('one of them cannot be made: noted, the rest at the next start of Purgatorium', async () => {
+      put('p9m-a', old()); live('running'); cannotMake = 'socat'
+      await m.migrateEgress()
+      expect(JSON.parse(fileOf(path.join(dirOf('p9m-a'), MOVE_FILE))).renew).toEqual(['socat'])
+      cannotMake = ''; steps.length = 0
+      await m.migrateEgress()
+      expect(steps).toEqual(['up-service:p9m-a:socat:start'])
+      expect([docOf('p9m-a'), there('p9m-a', MOVE_FILE)]).toEqual([now(), false])
+    })
+    it('one with its gateway still: that taken out, and those two in the same step', async () => {
+      vi.stubEnv('EGRESS_FIREWALL', '')
+      put('p9m-a', old()); await m.migrateEgress()
+      put('p9m-a', asRoot(fileOf(composeOf('p9m-a')))); live('running')
+      vi.stubEnv('EGRESS_FIREWALL', 'off'); steps.length = 0
+      expect(await m.migrateEgress()).toEqual(['p9m-a'])
+      expect(steps).toEqual(['down:p9m-a:orphans', 'up:p9m-a:plain'])
+      expect(docOf('p9m-a').services.frps).toMatchObject({ user: '10004:10001' })
+    })
+  })
+})
+
 describe('setGateway (No gateway, by an admin)', () => {
   const view = () => egressView('p9m-a', 'sysbox', ADMIN)
   beforeEach(async () => {

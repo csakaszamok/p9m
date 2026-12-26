@@ -51,6 +51,22 @@ export function withBinds(compose: string, dir: string): string {
   return yaml.dump(doc, { lineWidth: -1 })
 }
 
+/** What frps and socat have since 0.27, in the words of a runtime's file: written out here, so that a change of it is seen */
+export const BESIDE_NOW: Record<string, { user: string; cap_drop: string[]; security_opt: string[] }> = {
+  frps: { user: '10004:10001', cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'] },
+  socat: { user: '10005:10005', cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'] },
+}
+/** A body of an earlier release, with that as compose sends it (as it was recorded sending the gateway's) */
+export function notRoot<T extends Obj>(service: string | undefined, body: T): T {
+  const now = service ? BESIDE_NOW[service] : undefined
+  return now ? { ...body, User: now.user, HostConfig: { ...mapOf(body.HostConfig), CapDrop: now.cap_drop, SecurityOpt: now.security_opt } } : body
+}
+/** The same in a file or in what `docker compose config` says of it */
+export function notRootIn<T extends Obj>(config: T): T {
+  const services = Object.fromEntries(Object.entries(mapOf(config.services)).map(([k, s]) => [k, { ...mapOf(s), ...BESIDE_NOW[k] }]))
+  return { ...config, services }
+}
+
 export interface CreateBody extends Obj { Image: string; Labels: Record<string, string>; HostConfig: Obj; NetworkingConfig: { EndpointsConfig: Record<string, Obj & { Aliases: string[] }> } }
 
 /** By service. dir: the working directory, as the executor sees the sandbox's folder */

@@ -8,10 +8,11 @@ import {
   containerIsOurs, volumeIsOurs, networkIsOurs, inOwnStack, hostPath, parseBind, inPool, Refused, RESTIC_IMAGE, REGISTRY_GC, EGRESS_NETWORK, STACK_NAMES, OWN_FOLDER_RULE, OLD_BIND_RULE, type Host, type Labels, ROOT_RULE,
 } from '../../../services/dockerFilter/p9mRules'
 import { MODE_RULE } from '../../../services/dockerFilter/subpaths'
-import { createBodies } from '../../helpers/composeBodies'
+import { createBodies, notRoot } from '../../helpers/composeBodies'
 import { fileOf } from '../../../services/composeFiles'
 import { newCompose } from '../../helpers/sandboxCompose'
 import { SUBPATH_RULE } from '../../../services/dockerFilter/subpaths'
+import { RIGHTS_RULE } from '../../../services/dockerFilter/sandboxShape'
 import { fakeHost, OWN_IMAGE, PROFILE, SANDBOX, SANDBOX_LABELS } from '../../helpers/filterHost'
 import { sysAdminProfile } from '../../../services/dockerFilter/p9mHost'
 import { EGRESS_IMAGE } from '../../../services/egress/image'
@@ -34,7 +35,7 @@ const sandbox = (hostConfig: Record<string, unknown> = {}, more: Record<string, 
 const made = createBodies(newCompose('kata', SANDBOX), SANDBOX)
 const beside = (service: 'frps' | 'socat' | 'dns', hostConfig: Record<string, unknown> = {}, more: Record<string, unknown> = {}) => {
   const { Image, Labels, Cmd, Entrypoint, Healthcheck, Env } = made[service]
-  return { Image, Labels, Cmd, Entrypoint, Env, ...(Healthcheck ? { Healthcheck } : {}), HostConfig: hostConfig, ...more }
+  return { ...notRoot(service, { Image, Labels, Cmd, Entrypoint, Env, ...(Healthcheck ? { Healthcheck } : {}), HostConfig: hostConfig }), ...more }
 }
 const helper = (kind: string, hostConfig: Record<string, unknown> = {}, more: Record<string, unknown> = {}) =>
   ({ Image: ['disk-free', 'disk-usage', 'kvm-probe', 'export-sparse'].includes(kind) ? OWN_IMAGE : kind === 'system-base' ? `ghcr.io/csakaszamok/foxglove@sha256:${'a'.repeat(64)}` : 'ghcr.io/csakaszamok/alpine:3.22',
@@ -160,9 +161,12 @@ describe('p9m rules: what CI recorded passes', () => {
   it('every recorded container passes, and loses nothing that was set; one of a sandbox with its files as subpaths, not as binds', async () => {
     // Recorded with a root in Docker's folder, which is refused since (ownFolders.test.ts)
     const host = fakeHost({ mountRoots: ['/var/lib/docker', '/mnt/disk'] })
-    let older = 0
+    let older = 0, rootBefore = 0
     for (const r of all.filter(x => x.kind === 'body' && x.path === '/containers/create')) {
-      const recorded = restored(r.body!), now = withSubpathMounts(recorded), body = now ?? recorded
+      const asRecorded = restored(r.body!), service = (asRecorded.Labels as Labels | undefined)?.['com.docker.compose.service']
+      // frps and socat had no user before 0.27
+      const recorded = notRoot(service, asRecorded), now = withSubpathMounts(recorded), body = now ?? recorded
+      if (recorded !== asRecorded) { rootBefore++; expect(await refusal(checkCreate(withSubpathMounts(asRecorded) ?? asRecorded, host))).toBe(`${RIGHTS_RULE}: User`) }
       if (now) expect(await refusal(checkCreate(recorded, host))).toMatch(/^(a path of the host instead of a subpath.*|not allowed): HostConfig\.Binds/)
       // System folders in opt/sandboxes, as before 0.26
       if (/\/\.Bases\/|\/system\/[a-z]+\/upper/.test(JSON.stringify(body))) { older++; expect(await refusal(checkCreate(body, host))).toMatch(/^bind: /); continue }
@@ -186,6 +190,7 @@ describe('p9m rules: what CI recorded passes', () => {
       expect(keptNets).toEqual(sentNets)
     }
     expect(older).toBeGreaterThan(0)
+    expect(rootBefore).toBeGreaterThan(0)
   })
 
   it('every recorded volume, network and exec passes', async () => {

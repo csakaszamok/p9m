@@ -88,6 +88,11 @@ function as0260(d: Doc): Doc {
   for (const s of ['frps', 'socat']) delete (d.services[s].networks as typeof nets).default!.driver_opts
   if (!Object.keys(nets.default!).length) nets.default = null
   for (const s of ['frps', 'socat']) d.services[s].sysctls = { 'net.ipv4.ip_forward': '0' }
+  return asRoot(d)
+}
+/** frps and socat as before 0.27: no user, so the image's, root */
+function asRoot(d: Doc): Doc {
+  for (const s of ['frps', 'socat']) for (const key of ['user', 'cap_drop', 'security_opt']) delete d.services[s][key]
   return d
 }
 const netNames = (s: Service): string[] => s.networks === undefined ? ['default'] : Array.isArray(s.networks) ? s.networks : Object.keys(s.networks)
@@ -181,6 +186,11 @@ describe.each(kinds)('withGateway: %s on a %s network', (rt, network) => {
     const none = fresh(rt)
     expect(renewGateway(none as unknown as ComposeDoc)).toEqual([])
     expect(none).toEqual(fresh(rt))
+    // But its frps and socat of an earlier release, which had no user: those two
+    const root = asRoot(fresh(rt))
+    expect(root).not.toEqual(fresh(rt))
+    expect(renewGateway(root as unknown as ComposeDoc).sort()).toEqual(['frps', 'socat'])
+    expect(root).toEqual(fresh(rt))
   })
 
   // By what the runtime's file says, not by names: a container added to a runtime later is held to it too

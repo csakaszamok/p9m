@@ -11,7 +11,8 @@ import { readSandboxFileIfAny, writeSandboxFileAtomic } from '../sandboxFs'
 import type { Look } from '../executor/hostFolders'
 import { assertMadeAgain } from '../executor/notMadeAgain'
 import { assertMountsAllowed } from '../executor/ownFolders'
-import { GATEWAY_SERVICE, hasGateway, renewGateway, renewOrder, type ComposeDoc } from './compose'
+import { isDindText } from '../networkMigration'
+import { GATEWAY_SERVICE, renewGateway, renewOrder, type ComposeDoc } from './compose'
 import { ENVOY_FILE } from './envoyFile'
 import { forgetGateways } from './gateways'
 import { readNote, removeNote, RUNNING, wasOf, writeNote, type Note } from './moveNote'
@@ -19,8 +20,8 @@ import { EgressError } from './rules'
 import { EGRESS_FILE } from './state'
 
 /**
- * The gateway of a sandbox, and frps and socat beside it, as this release makes them, one after another; the sandbox's
- * own container is never touched. Nothing is put back when one of them fails: the Docker filter lets no gateway of an
+ * The gateway of a sandbox, and frps and socat, as this release makes them, one after another (the two of them also in one
+ * without a gateway); the sandbox's own container is never touched. Nothing is put back when one of them fails: the Docker filter lets no gateway of an
  * earlier release be made, so that way the sandbox would be lost. Its file stays the new one and the note says what is
  * still to be made: the next pass, or the sandbox's next start, goes on from there.
  */
@@ -31,7 +32,7 @@ const messageOf = (err: unknown) => err instanceof Error ? err.message : String(
 /** Its services whose containers are of an earlier release, by its file and the note of a renew cut short; in the order they are made */
 export function toRenew(text: string, note: Note | null): string[] {
   const doc = yaml.load(text) as ComposeDoc | null
-  if (!doc || typeof doc !== 'object' || !hasGateway(doc)) return []
+  if (!doc || typeof doc !== 'object' || !doc.services || isDindText(text)) return [] // dind's cannot be made any more: they start as they are
   const still = (note?.renew ?? []).filter(s => s in (doc.services as object))
   return renewOrder([...new Set([...still, ...renewGateway(doc)])])
 }
@@ -44,10 +45,12 @@ export function sandboxRuns(list: ProjectContainer[]): boolean {
 
 /**
  * Whether they can be made anew one by one: nothing of it is there (only its file changes), its gateway's container is,
- * or it went in such a pass. note: null, or one another kind of move left (then not).
+ * or it went in such a pass. note: null, or one another kind of move left (then not). gated: its file has a gateway;
+ * one without must have no container of it left.
  */
-export function renewsOneByOne(list: ProjectContainer[], note: Note | null): boolean {
+export function renewsOneByOne(list: ProjectContainer[], note: Note | null, gated: boolean): boolean {
   if (note && !note.renew) return false
+  if (!gated) return !list.some(c => c.service === GATEWAY_SERVICE)
   return !list.length || list.some(c => c.service === GATEWAY_SERVICE) || !!note?.renew?.includes(GATEWAY_SERVICE)
 }
 

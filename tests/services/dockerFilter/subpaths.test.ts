@@ -9,7 +9,7 @@ import { fakeHost } from '../../helpers/filterHost'
 import { hostRootVolume } from '../../../services/dockerFilter/volumeNames'
 import { OWN_FOLDER_RULE, RESTIC_IMAGE, ROOT_RULE } from '../../../services/dockerFilter/p9mRules'
 import { helperCommand } from '../../../services/helperCommands'
-import { createBodies, SANDBOXES_VOLUME, type CreateBody } from '../../helpers/composeBodies'
+import { createBodies, notRoot, SANDBOXES_VOLUME, type CreateBody } from '../../helpers/composeBodies'
 import { newCompose, OLD_RUNTIME_NAMES, RUNTIME_NAMES } from '../../helpers/sandboxCompose'
 
 const NAME = 'p9m-x', OWN = `admin/${NAME}`
@@ -33,7 +33,7 @@ const ofSandboxes = (b: { HostConfig: Record<string, unknown> }) => mountsOf(b).
 
 const RECORDED = fs.readFileSync(path.join(__dirname, 'fixtures', 'subpath-bodies.txt'), 'utf8').split(/\r?\n/).filter(l => l && !l.startsWith('#')).map(l => {
   const [compose, runtime, service] = l.split(' ', 3)
-  return { compose, runtime, service, body: JSON.parse(l.slice(l.indexOf('{'))) as CreateBody }
+  return { compose, runtime, service, body: notRoot(service, JSON.parse(l.slice(l.indexOf('{'))) as CreateBody) }
 })
 const recorded = (runtime: string, service: string): CreateBody => structuredClone(RECORDED.find(r => r.compose === '2.26.0' && r.runtime === runtime && r.service === service)!.body)
 
