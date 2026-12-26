@@ -32,6 +32,7 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 ### Fixed
 
 - **On Docker Desktop for Windows a sandbox can be made again.** Since 0.26.0 every create there failed with `opt/sandboxes is not there: is its disk mounted?`. Linux servers were not concerned.
+- **A new sleep time cut short:** when Purgatorium stopped while it changed a sandbox's sleep time, the sandbox could be left without its `socat` container, and so out of reach. The next look at the sandbox makes it now.
 - **A sandbox started just after a restart of `p9m-executor` is no longer put to sleep early.** The web service had missed that start, and Sablier went on counting from the run before.
 
 ## [0.26.1] - 2026-12-25
