@@ -31,6 +31,7 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ### Fixed
 
+- **On Docker Desktop for Windows a sandbox can be made again.** Since 0.26.0 every create there failed with `opt/sandboxes is not there: is its disk mounted?`. Linux servers were not concerned.
 - **A sandbox started just after a restart of `p9m-executor` is no longer put to sleep early.** The web service had missed that start, and Sablier went on counting from the run before.
 
 ## [0.26.1] - 2026-12-25
