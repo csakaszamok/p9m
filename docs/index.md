@@ -14,7 +14,9 @@ hide:
 
 <video controls preload="none" playsinline poster="media/demo-poster.webp" src="media/demo.mp4" aria-label="Creating a sandbox and opening its app, in real time: about 4 seconds" style="width:100%;max-width:960px;border-radius:8px"></video>
 
-The same from a script or an agent, all real runs:
+Recorded with 0.26. Since 0.27 the server names the sandbox, so the name field is gone.
+
+The same from a script or an agent, all real runs (with 0.26; since 0.27 leave `name` out, a request with one is refused):
 
 | With curl, through the [API](api.md) | Through the [MCP server](mcp.md), as an agent does, here by hand (JSON-RPC) |
 |---|---|

@@ -20,6 +20,8 @@ Under the hood it is JSON-RPC over HTTP: one `POST /mcp` per call, no session to
 
 <video controls preload="none" playsinline poster="../media/mcp-rpc-poster.webp" src="../media/mcp-rpc.mp4" aria-label="The MCP server called with curl: tools/list, then create_sandbox, in real time" style="width:100%;max-width:960px;border-radius:8px"></video>
 
+Recorded with 0.26. Since 0.27 the server names the sandbox: leave `name` out, a request with one is refused.
+
 ## When an outgoing connection fails
 
 A sandbox's outgoing connections are filtered: in block mode (the default) only what is allowed gets out, in monitor mode most of it does and is recorded. A refused connection fails at once, with "could not resolve host" or a closed connection; nothing is held open.

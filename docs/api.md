@@ -2,6 +2,8 @@
 
 <video controls preload="none" playsinline poster="../media/api-curl-poster.webp" src="../media/api-curl.mp4" aria-label="Creating a sandbox with curl and calling its app, in real time: about 2 seconds" style="width:100%;max-width:960px;border-radius:8px"></video>
 
+Recorded with 0.26. Since 0.27 the server names the sandbox: leave `name` out, a request with one is refused.
+
 | Method | Path | Description |
 |--------|------|-------------|
 | `POST` | `/sandboxes` | Create a sandbox. The server names it (`name` in the answer, like `p9m-k3x9q2`; a request with a `name` is `400`), and it may be a [ready one](resources.md#ready-sandboxes). Optional: `runtime` like `sysbox`, `template` like `starter` (its starter stack as it is: a `compose` text is refused), `idle_timeout` like `30m`, `deep_sleep_after` like `7d` or `off`, `ssh_keys` (extra SSH public keys for this sandbox only), `cpus` like `2`, `memory` like `4g`, `create_inner_stack: false` for no template stack. The answer has `docker_starting: true` while the Docker of one without a starter stack is still starting |

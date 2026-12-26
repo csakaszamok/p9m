@@ -13,6 +13,8 @@ Think of it as a self-hosted Vercel for the apps your team and its agents spin u
 
 <a href="docs/media/demo.gif"><img src="docs/media/demo-thumb.webp" alt="Creating a sandbox and opening its app, in real time: about 4 seconds" width="100%"></a>
 
+Recorded with 0.26. Since 0.27 the server names the sandbox, so the name field is gone.
+
 - **Its own Docker daemon** for every sandbox (with a Portainer UI if you want one)
 - **A public URL for every app**, and TLS addresses for Postgres, Redis and SSH
 - **Sleeps when idle, wakes on the next request**; a delete archives, nothing is lost
@@ -27,7 +29,7 @@ Purgatorium abstracts away infrastructure complexity and operational overhead, p
 
 ### The same from a script or an agent
 
-All real runs, in real time; press one to watch it.
+All real runs, in real time; press one to watch it. Recorded with 0.26. Since 0.27 the server names the sandbox: leave `name` out, a request with one is refused.
 
 <table><tr>
 <td width="50%"><a href="docs/media/api-curl.gif"><img src="docs/media/api-curl-thumb.webp" alt="Creating a sandbox with curl and calling its app, in real time: about 2 seconds" width="100%"></a></td>
