@@ -178,12 +178,26 @@ describe('sameDevice', () => {
   })
   it('one under another name is left alone on Docker Desktop, made anew on Linux', async () => {
     for (const [os, made] of [['Docker Desktop', 0], ['Ubuntu 24.04.1 LTS', 2]] as const) {
-      const d = fakeDocker({ os, volumes: [bind('p9m_sandboxes', '/run/desktop/mnt/host/c/p9m/opt/sandboxes')] })
+      const d = fakeDocker({ os, volumes: [bind('p9m_sandboxes', '/mnt/host/c/p9m/opt/sandboxes')] })
       expect((await ensureOwnVolumes(want({ sandboxes: 'c:/p9m/opt/sandboxes', roots: [] }), d.call)).get('p9m_sandboxes')).toBeNull()
       expect(d.calls, os).toHaveLength(made)
     }
   })
-  it('a drive is given to Docker by its upper-case letter', () => { expect(want({ sandboxes: 'c:/p9m/opt/sandboxes' })[0].options.device).toBe('C:/p9m/opt/sandboxes') })
+  // Docker Desktop puts its VM's path in place of C:/ only where o is just "bind": with ours the mount would find no such folder
+  it("a folder on a Windows drive is given to Docker by the VM's path, a root too; its name stays that of the root as it is set", () => {
+    const [boxes, root] = want({ sandboxes: 'C:\\P9M\\opt\\sandboxes', roots: ['d:/Media'] })
+    expect([boxes.options.device, root.options.device]).toEqual(['/run/desktop/mnt/host/c/P9M/opt/sandboxes', '/run/desktop/mnt/host/d/Media'])
+    expect(root.name).toBe(hostRootVolume('p9m', 'd:/Media'))
+  })
+  it('one made with C:/ in it cannot be mounted: made anew, or named while a container has it', async () => {
+    const old = bind('p9m_sandboxes', 'C:/p9m/opt/sandboxes'), boxes = want({ sandboxes: 'C:/p9m/opt/sandboxes', roots: [] })
+    const d = fakeDocker({ os: 'Docker Desktop', volumes: [old] })
+    expect((await ensureOwnVolumes(boxes, d.call)).get('p9m_sandboxes')).toBeNull()
+    expect(d.calls).toEqual(['remove p9m_sandboxes', 'make p9m_sandboxes bind,slave /run/desktop/mnt/host/c/p9m/opt/sandboxes'])
+    const used = fakeDocker({ os: 'Docker Desktop', volumes: [old], containers: [uses('p9m_sandboxes', 'created')] })
+    expect((await ensureOwnVolumes(boxes, used.call)).get('p9m_sandboxes')).toMatch(/points elsewhere: p9m_sandboxes is C:.*containers use it/)
+    expect(used.calls).toEqual([])
+  })
 })
 
 describe('nobody else makes, removes or mounts one', () => {

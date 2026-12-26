@@ -21,8 +21,13 @@ export interface OwnVolume { name: string; options: { type: 'none'; o: 'bind,sla
 
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err))
 
-/** A Windows drive by its upper-case letter, the form Docker Desktop was tried with */
-const deviceOf = (p: string) => p.replace(/^[a-z](?=:\/)/, d => d.toUpperCase())
+const DRIVE = /^([a-z]):[\\/]/i
+
+/**
+ * A folder on a Windows drive as Docker Desktop's VM has it: Docker Desktop puts that path in the place of C:/ by itself
+ * only where o is just "bind", and with any other the mount finds no such folder.
+ */
+const deviceOf = (p: string) => (DRIVE.test(p) ? p.replace(/\\/g, '/').replace(DRIVE, (_, d: string) => `/run/desktop/mnt/host/${d.toLowerCase()}/`) : p)
 
 /**
  * sandboxes: the host's opt/sandboxes; null: it cannot be told, no volume. A root with rbind: with bind a disk mounted
@@ -35,7 +40,7 @@ export function ownVolumesOf(o: { stack: string; sandboxes: string | null; roots
   for (const raw of o.roots) {
     const root = hostPath(raw)
     const name = root && hostRootVolume(o.stack, root)
-    if (root && name && !out.some(v => v.name === name)) out.push({ name, options: { type: 'none', o: 'rbind,rslave', device: root } })
+    if (root && name && !out.some(v => v.name === name)) out.push({ name, options: { type: 'none', o: 'rbind,rslave', device: deviceOf(root) } })
   }
   return out
 }
@@ -61,6 +66,8 @@ function isBind(v: Found): boolean {
 async function isRight(v: Found, want: OwnVolume, call: DockerCall): Promise<boolean> {
   const { type, o, device, ...more } = v.options
   if (v.driver !== 'local' || type !== want.options.type || o !== want.options.o || Object.keys(more).length || typeof device !== 'string') return false
+  // Made by 0.26: it cannot be mounted (deviceOf)
+  if (DRIVE.test(device)) return false
   if (sameDevice(device, want.options.device, false)) return true
   if (!sameDevice(device, want.options.device, true)) return false
   const info = await call('GET', '/info')
