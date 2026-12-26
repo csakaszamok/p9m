@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-26
+
+Sandboxes on a PC or server without KVM, by gVisor. Upgrading from 0.26: read [Upgrading](docs/upgrading.md#to-0270-gvisor) first; you need this release's `docker-compose.yml`. From 0.25 go to 0.26.1 first.
+
 ### Added
 
 - **`check-host.sh` says whether the installed runtime programs are the released ones** (sysbox, gVisor, Kata): the same version with another content fails, and so does a program, or a folder above it, that others than root can write (such a program is not run). What it cannot tell it says is not compared. It is no protection against who is root on the host ([What you trust](docs/security.md#what-you-trust)).

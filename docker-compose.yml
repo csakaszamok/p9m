@@ -10,7 +10,7 @@ services:
     # The released image: it carries the templates, runtimes and the files p9m-init installs.
     # To work on the code, add docker-compose.dev.yml (COMPOSE_FILE=docker-compose.yml:docker-compose.dev.yml,
     # and COMPOSE_PATH_SEPARATOR=: on Windows, in .env).
-    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.26.1}
+    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.27.0}
     ports:
       # Direct plain-HTTP API port (scripts, local dev): on this machine only. P9M_API_BIND=0.0.0.0 opens it
       # to every network, without TLS; everyone else goes through Traefik (PUBLIC_URL)
@@ -212,7 +212,7 @@ services:
   # If not it says so and nothing of Purgatorium starts (services/executor/engine.ts): running sandboxes run on, but their
   # apps do not answer, as Traefik asks the web who may open them. It has docker-filter's socket and nothing else
   p9m-engine:
-    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.26.1}
+    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.27.0}
     entrypoint: ["node_modules/.bin/tsx", "services/executor/askEngine.ts"]
     # The filter's socket is open to whoever has its volume, and it writes nothing
     user: "10001:10001"
@@ -238,7 +238,7 @@ services:
   # first start of 0.26.0, never again (the web writes data/), and gives that folder and the three volumes to p9m-login
   # (services/login/data.ts)
   p9m-login-data:
-    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.26.1}
+    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.27.0}
     entrypoint: ["node_modules/.bin/tsx", "services/login/moveData.ts"]
     # Root, for files only: the lists may be root's or the web's, and it gives p9m-login its folders
     user: "0:0"
@@ -271,7 +271,7 @@ services:
     logging: *logging
 
   p9m-login:
-    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.26.1}
+    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.27.0}
     entrypoint: ["node_modules/.bin/tsx", "services/login/run.ts"]
     user: "10002:10002"
     volumes:
@@ -338,7 +338,7 @@ services:
   # folders to p9m-inner's. The web may not be able to read certs/: it gets a copy of the certificate, certs/ stays as
   # the admin made it (services/webData.ts)
   p9m-web-data:
-    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.26.1}
+    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.27.0}
     entrypoint: ["node_modules/.bin/tsx", "services/webDataRun.ts"]
     # Root, for files only: it gives root's files and new volumes to the web and to p9m-inner
     user: "0:0"
@@ -377,7 +377,7 @@ services:
   # the first start of 0.24.0 or later (services/executor/data.ts).
   # The executor never mounts data/, which holds the web's secrets
   p9m-executor-data:
-    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.26.1}
+    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.27.0}
     entrypoint: ["node_modules/.bin/tsx", "services/executor/moveData.ts"]
     # Root, for files only: data/ may be root's or the web's, and the executor's folder is root's
     user: "0:0"
@@ -401,7 +401,7 @@ services:
     logging: *logging
 
   p9m-executor:
-    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.26.1}
+    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.27.0}
     entrypoint: ["node_modules/.bin/tsx", "services/executor/run.ts"]
     # Root, for files only (cap_add below)
     user: "0:0"
@@ -522,7 +522,7 @@ services:
   # hands, so nothing here has a right to anything: no Docker socket, no sandbox's folder, no network (the web carries its
   # connections as bytes it cannot read). It may be ended at any time and starts again (services/inner; docs/security.md)
   p9m-inner:
-    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.26.1}
+    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.27.0}
     entrypoint: ["node_modules/.bin/tsx", "services/inner/run.ts"]
     # The web's group: its socket for the web is that group's
     user: "10003:10001"
@@ -564,7 +564,7 @@ services:
   # One-shot, on every up: copies this release's Sablier themes and Traefik plugin, registry config and
   # dynamic/errors.yml from the image, so they always match it (no files from a checkout).
   p9m-init:
-    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.26.1}
+    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.27.0}
     entrypoint: ["sh", "/app/assets/install-assets.sh"]
     # Root: the three volumes are root's, new ones and those of an older install, and dynamic/ is the web's
     user: "0:0"
@@ -630,7 +630,7 @@ services:
   # (services/dockerFilter/rules.ts); what Purgatorium asks Docker to create is read first: no privileged container, no
   # host folder but the listed ones, nothing done to containers that are not its own (p9mRules.ts; docs/security.md).
   docker-filter:
-    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.26.1}
+    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.27.0}
     entrypoint: ["node_modules/.bin/tsx", "services/dockerFilter/main.ts"]
     # Root, without a capability: the host's Docker socket is root's, and so are the volumes it makes its own sockets in
     user: "0:0"

@@ -4,12 +4,14 @@
 
 **There is no way back to an older version.** Take a snapshot or a backup of the whole server before an upgrade: that is what you return to if the new version does not do for you. From 0.26 on Purgatorium refuses to start on data that a newer version wrote, a patch version newer too, and changes nothing then.
 
-**From 0.25: do [the steps below](#to-0260-the-login-service) instead**, of which these commands are one. To this version, in the install directory (for another, change `v0.26.1`; the newest is on the [releases page](https://github.com/csakaszamok/p9m/releases)):
+**From 0.25: not with these commands.** Go to 0.26.1 first, by [0.26's own page](https://csakaszamok.github.io/p9m/0.26/upgrading/#to-0260-the-login-service), let it start, then come back here.
+
+From 0.26 to this version, in the install directory (for another, change `v0.27.0`; the newest is on the [releases page](https://github.com/csakaszamok/p9m/releases)):
 
 ```bash
 cp -n docker-compose.yml docker-compose.yml.before   # if the new version refuses to start here; delete an earlier upgrade's .before first
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.26.1/docker-compose.yml
-[ ! -f docker-compose.desktop.yml ] || curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.26.1/docker-compose.desktop.yml   # Docker Desktop with gVisor
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.27.0/docker-compose.yml
+[ ! -f docker-compose.desktop.yml ] || curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.27.0/docker-compose.desktop.yml   # Docker Desktop with gVisor
 docker compose pull && docker compose up -d
 ```
 
@@ -19,7 +21,7 @@ If `.env` sets `P9M_VERSION`, change or remove it. Each release's notes are in t
 
 **On a Linux server you get gVisor only if you install it** ([how](install.md#gvisor-on-a-linux-server)): `sysbox` stays the default, and sandboxes keep their runtime. `kata` and `qemu` are now marked [beta](runtimes-templates.md#beta-runtimes). The commands at the top of this page are all there is to do, unless one of the following fits you.
 
-**Before the upgrade, run this release's `check-host.sh`** in the install directory, which names what of this host is in the way: `curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.26.1/check-host.sh && sudo bash check-host.sh`. On Windows run it in WSL, or without `sudo` in Git Bash, where its `Not Linux` is to be expected.
+**Before the upgrade, run this release's `check-host.sh`** in the install directory, which names what of this host is in the way: `curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.27.0/check-host.sh && sudo bash check-host.sh`. On Windows run it in WSL, or without `sudo` in Git Bash, where its `Not Linux` is to be expected.
 
 **If you have your own copy of `docker-compose.yml`, or services of your own on the `p9m` image:** that image is not root by itself any more. The services that have to be root say so with a `user:` line. With 0.26's `docker-compose.yml` Purgatorium does not start (the log says so, and nothing in `data/` is changed), so put your changes into this release's file, and keep its `user:` lines: when one of the three that prepare `data/` has lost it, the start stops as well, and the log names the line. A service of yours on the image, in an override file, gets `user: "0:0"` if it needs root. An override file that only changes Purgatorium's own services needs nothing.
 
@@ -53,7 +55,7 @@ First look at your `.env`. If it already has a `COMPOSE_FILE` line, add `docker-
 Then, in Git Bash or WSL, in the install directory. It leaves a `COMPOSE_FILE` line that is there as it is. Otherwise it writes one, with your override file in it: the first there is of `compose.override.yml`, `compose.override.yaml`, `docker-compose.override.yml` and `docker-compose.override.yaml`:
 
 ```bash
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.26.1/docker-compose.desktop.yml &&
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.27.0/docker-compose.desktop.yml &&
 { grep -q '^COMPOSE_FILE=' .env || {
   files=docker-compose.yml:docker-compose.desktop.yml
   for f in compose.override.yml compose.override.yaml docker-compose.override.yml docker-compose.override.yaml; do
@@ -99,6 +101,8 @@ The line is written once in each start of `p9m-executor`, at the end. When you h
 
 ## To 0.26.0: the login service
 
+**To do these steps, use [0.26's own page](https://csakaszamok.github.io/p9m/0.26/upgrading/#to-0260-the-login-service):** the commands at the top of this one go to 0.27, which refuses the data of 0.25 and changes nothing.
+
 Who is signed in is decided by a new service, `p9m-login`. It alone holds the admin's token and password, the sign-in secrets and the lists of access tokens and SSH keys; the web service, which faces the internet, has none of them any more and always runs without root ([Security](security.md#the-login-service)). Users notice nothing: their tokens, SSH keys and, with a `SESSION_SECRET` in `.env`, their sign-ins go on.
 
 **0.26 is reached from 0.25.x only.** From 0.24 go to 0.25.1 first, by [its own section](#to-0250-the-web-service-with-fewer-rights), let it start, then come back here; from an older one [one minor version at a time](#upgrading). 0.25 and older recorded no version, so 0.26 knows them by what 0.25 leaves in `data/executor` at each start: the folders `copies` and `exports`, or the folder's own mode and group. A 0.24 where both folders were made by hand or by the admin scripts is not recognised: do not skip 0.25 there either.
@@ -136,7 +140,7 @@ Who is signed in is decided by a new service, `p9m-login`. It alone holds the ad
 5. Run this release's `check-host.sh`, which knows what 0.26 does not start with. New is Docker's version: **Docker Engine 26.0 and Docker Compose 2.26.0, or newer**. Update Docker first if it says so. Before the upgrade it also names `docker-compose.yml` as insecure: step 7 mends that.
 
     ```bash
-    curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.26.1/check-host.sh
+    # check-host.sh of 0.26.1, by the command on 0.26's own page
     sudo bash check-host.sh   # without root it cannot see which version the data is from
     ```
 

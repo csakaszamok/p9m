@@ -3,7 +3,7 @@
 # this script if there is one) if there is none, replaces the example secrets with random ones and creates the data directories. Safe to run
 # again: values you already set are kept.
 #
-#   curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.26.1/setup.sh | bash -s -- dev.example.com
+#   curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.27.0/setup.sh | bash -s -- dev.example.com
 #
 # The domain (optional) becomes HOST_DOMAIN: every address is under it (the UI is p9m.<domain>, or UI_HOST).
 # On Docker Desktop a new .env also gets gVisor (docker-compose.desktop.yml); --no-gvisor leaves it out.

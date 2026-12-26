@@ -4,7 +4,7 @@
 services:
   oidc-provider:
     # The stack's own image, which is there already: only its Node is used
-    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.26.1}
+    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.27.0}
     pull_policy: never
     entrypoint: ["node", "/provider.mjs"]
     environment:
