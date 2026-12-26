@@ -74,6 +74,14 @@ mkdir -p "$GVISOR_ROOT/$V.new"; touch "$GVISOR_ROOT/$V.new/half"
 # As root, tar would give the files the archive's owner (run as root, this shows it)
 [ "$(stat -c %u "$GVISOR_ROOT/$V/runsc")" = "$(command id -u)" ] && pass "the files are the installer's, not the archive's owner's" || fail "owner: $(stat -c %u:%g "$GVISOR_ROOT/$V/runsc")"
 [ -z "$(ls "$TMPDIR")" ] && pass "no download is left" || fail "download left: $(ls -R "$TMPDIR")"
+# A default ACL on the folder above (as GitHub's runners have on /opt) counts instead of the umask
+mkdir "$tmp/open"
+if command -v setfacl >/dev/null && setfacl -d -m u::rwx,g::rwx,o::rwx "$tmp/open" 2>/dev/null; then
+  mkdir "$tmp/open/control"; [ "$(stat -c %a "$tmp/open/control")" = 777 ] || fail "the control: a new folder there is $(stat -c %a "$tmp/open/control"), not 777"
+  (GVISOR_ROOT=$tmp/open/gvisor; umask 022; tar() { stat -c %a "$GVISOR_ROOT" "$GVISOR_ROOT/$V.new" | paste -sd ' ' > "$tmp/unpacking"; command tar "$@"; }; gvisor_fetch x86_64); [ $? = 0 ] && [ -x "$tmp/open/gvisor/$V/runsc" ] && [ -z "$(find "$tmp/open/gvisor" ! -type l -perm /022)" ] \
+    && pass "nobody else can write there, below a folder open to all" || fail "open to others: $(find "$tmp/open/gvisor" -perm /022 -exec stat -c '%a %n' {} +)"
+  [ "$(cat "$tmp/unpacking") $(stat -c %a "$tmp/open/gvisor/$V")" = "755 700 755" ] && pass "while it is unpacked the new folder is the installer's alone" || fail "modes while unpacking, and after: $(cat "$tmp/unpacking") $(stat -c %a "$tmp/open/gvisor/$V")"
+else echo "skipped: no default ACL can be set here"; fi
 
 # Docker is made up: it lists what $tmp/listed says
 docker() { case "$1" in info) [ -z "${NO_INFO:-}" ] || return 1; cat "$tmp/listed" 2>/dev/null || echo '{}' ;; run) echo "$*" >> "$tmp/runs" ;; esac; }

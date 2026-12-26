@@ -57,8 +57,10 @@ gvisor_fetch() (
     echo "install-gvisor: the download's SHA-512 is not that of gVisor $GVISOR_VERSION: refused" >&2
     exit 1
   fi
-  # Unpacked beside, on disk before it has its name: a folder of that name is taken as whole
-  rm -rf "$to.new" && mkdir -p "$to.new" && zstd -dc "$dl/gvisor.tar.zstd" | tar --no-same-owner -xf - -C "$to.new" &&
+  # Unpacked beside, on disk before it has its name: a folder of that name is taken as whole. Nobody but root writes
+  # there, also below a folder whose default ACL says otherwise: that one counts instead of the umask
+  mkdir -p -m 755 "$GVISOR_ROOT" && chmod go-w "$GVISOR_ROOT" && rm -rf "$to.new" && mkdir -m 700 "$to.new" &&
+    zstd -dc "$dl/gvisor.tar.zstd" | tar --no-same-owner -xf - -C "$to.new" && chmod -R go-w "$to.new" && chmod 755 "$to.new" &&
     [ -x "$to.new/runsc" ] && sync && mv "$to.new" "$to" || { rm -rf "$to.new"; exit 1; }
 )
 
