@@ -70,10 +70,12 @@ old() { P9M_VERSION="${KEEP_OLD##*:}" docker compose -f "$OLD" "${overrides[@]}"
 
 wait_api() { for _ in $(seq 1 90); do curl -sf -m 5 -o /dev/null -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes" && return 0; sleep 2; done; return 1; }
 watchers=()
+up_pid='' up_code='' # of a docker compose up that is not waited for, and its exit code once it has ended
 cleanup() {
   local r=$? n
   set +e
   [ "${#watchers[@]}" = 0 ] || kill "${watchers[@]}" 2>/dev/null
+  [ -z "$up_pid" ] || { kill "$up_pid"; wait "$up_pid"; } 2>/dev/null
   info "putting the stack back with this checkout's compose files, and archiving the sandboxes"
   if docker image inspect "$KEEP_NEW" >/dev/null 2>&1; then docker tag "$KEEP_NEW" "$image" || r=1; fi
   cp "$work/env" .env
@@ -139,11 +141,22 @@ wait_sessions() {
   fail "Sablier has no session for every container of $FULL$1 after 3 minutes: '$(tr '\n' ' ' <<<"$have")'"
 }
 since=''
-kill_executor() { docker kill "$(docker compose ps -aq p9m-executor)" >/dev/null || fail "p9m-executor could not be killed"; }
-# until_true <seconds> <what> <command...>: looked at as often as it goes: the moment to hit is short
+# The one that runs. Not from docker compose, which takes long to say it
+executor_id() { docker ps -q --no-trunc --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.service=p9m-executor; }
+new_executor() { EXECUTOR=$(executor_id); [ -n "$EXECUTOR" ] && [ "$EXECUTOR" != "$OLD_EXECUTOR" ]; }
+up_failed() {
+  [ -n "$up_code" ] || { ! kill -0 "$up_pid" 2>/dev/null || return 1; up_code=0; wait "$up_pid" || up_code=$?; }
+  [ "$up_code" != 0 ]
+}
+# until_true <seconds> <what> <command...>: while docker compose up goes on, or has gone well. Looked at as often as it
+# goes: the moment to hit is short
 until_true() {
   local t what=$2 most=$1; t=$(date +%s); shift 2
-  until "$@"; do [ $(( $(date +%s) - t )) -lt "$most" ] || fail "$what: not within $most s"; sleep 0.05; done
+  until "$@"; do
+    if up_failed; then cat "$work/up"; fail "$what: docker compose up -d ended before it, with $up_code"; fi
+    [ $(( $(date +%s) - t )) -lt "$most" ] || { cat "$work/up"; fail "$what: not within $most s"; }
+    sleep 0.05
+  done
 }
 container_id() { docker inspect --type container --format '{{.Id}}' "$1" 2>/dev/null || echo none; }
 gone() { ! docker inspect --type container "$1" >/dev/null 2>&1; }
@@ -224,12 +237,17 @@ docker events --filter type=container --filter event=die --format '{{.TimeNano}}
 # The time a request begins: one that began before the end of frps says nothing of the time after
 for n in $RUNNING; do (while :; do t=$(date +%s.%N); a=$(app "$n"); echo "$t ${a:-none}"; sleep 0.5; done > "$work/probe$n") & watchers+=($!); done
 sleep 2
+project=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$(docker compose ps -q p9m)")
+OLD_EXECUTOR=$(executor_id); [ -n "$project" ] && [ -n "$OLD_EXECUTOR" ] || fail "no p9m-executor of $OLD_TAG runs (project '$project')"
 since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 # Not waited for: p9m-executor's migrations begin meanwhile
 docker compose up -d --remove-orphans > "$work/up" 2>&1 & up_pid=$!
+until_true 420 "p9m-executor of this checkout runs" new_executor
 until_true 420 "the old frps of $FULL$OWN goes" gone "$OLD_FRPS"
-kill_executor
-wait "$up_pid" || info "docker compose up -d ended with an error, since p9m-executor was killed"
+docker kill "$EXECUTOR" >/dev/null || fail "p9m-executor could not be killed"
+[ -n "$up_code" ] || { up_code=0; wait "$up_pid" || up_code=$?; }
+up_pid=''
+[ "$up_code" = 0 ] || info "docker compose up -d ended with an error, since p9m-executor was killed"
 note=$(sudo sh -c "cat opt/sandboxes/*/$FULL$OWN/egress-move.json" 2>/dev/null || true)
 jq -e '(.renew // []) | length > 0' >/dev/null 2>&1 <<<"$note" || fail "p9m-executor was killed while it made frps of $FULL$OWN anew, but nothing says what is still to be made: '$(head -c 300 <<<"$note")'"
 [ "$(machine "$OWN")" = "${MACHINE[$OWN]}" ] || fail "the container of $FULL$OWN was '${MACHINE[$OWN]}' and is '$(machine "$OWN")' after p9m-executor was killed"
