@@ -241,15 +241,13 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
     for (const f of ['select', 'required', 'requiredExecutor', 'requiredOnce']) expect(runs(`services/login/${f}.ts`), f).toContain('sysbox.yml old-compose.sh')
     expect(runs('services/login/core.ts')).not.toContain('sysbox.yml old-compose.sh')
   })
-  it('what makes every sandbox anew: the upgrade from the release before', () => {
-    for (const f of ['services/subpathForm.ts', 'services/subpathMigration.ts', 'services/composeFiles.ts', 'services/hostMounts.ts', 'services/executor/moveState.ts', 'services/executor/hostFolders.ts', 'tests/subpath-upgrade.sh']) expect(runs(f), f).toEqual(expect.arrayContaining(['sysbox.yml egress.sh', 'sysbox.yml subpath-upgrade.sh']))
-    expect(runs('services/executor/sandboxOps.ts')).not.toContain('sysbox.yml subpath-upgrade.sh')
-  })
   it('what makes only frps, socat and the gateway anew: the upgrade from 0.26.1', () => {
-    for (const f of ['services/besideUsers.ts', 'services/egress/renew.ts', 'services/egress/migration.ts', 'services/egress/moveNote.ts', 'services/egress/beforeStart.ts', 'tests/beside-upgrade.sh']) {
+    for (const f of ['services/besideUsers.ts', 'services/egress/renew.ts', 'services/egress/migration.ts', 'services/egress/moveNote.ts', 'services/egress/beforeStart.ts', 'services/compose.ts', 'tests/beside-upgrade.sh']) {
       expect(fs.existsSync(path.join(root, f)), f).toBe(true)
       expect(runs(f), f).toEqual(['sysbox.yml beside-upgrade.sh', 'sysbox.yml egress.sh'])
     }
+    expect(fs.existsSync(path.join(root, 'services/dockerFilter/sandboxShape.ts'))).toBe(true)
+    expect(runs('services/dockerFilter/sandboxShape.ts')).toEqual(['sysbox.yml beside-upgrade.sh', 'sysbox.yml docker-filter.sh', 'sysbox.yml egress.sh'])
   })
   it("what keeps a broken executor from the host: tried as one, on every runtime", () => {
     for (const f of ['services/mountRefusal.ts', 'services/dockerFilter/subpaths.ts', 'services/dockerFilter/ownVolumes.ts', 'services/executor/refusedStarts.ts', 'runtimes/sysbox-vm.yaml', 'tests/executor-host.sh']) {
@@ -282,6 +280,9 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
       expect(fs.existsSync(path.join(root, f)), f).toBe(true)
       expect(runs(f), f).toEqual(['sysbox.yml egress.sh', 'sysbox.yml registry.sh'])
     }
+  })
+  it('every script it names is there', () => {
+    for (const w of Object.keys(COUNT)) for (const s of scriptsIn(text(w))) expect(fs.existsSync(path.join(root, 'tests', s)), `${w} ${s}`).toBe(true)
   })
   it('names only scripts the workflow can run alone', () => {
     const files = fs.readdirSync(path.join(root, 'tests')).map(f => `tests/${f}`)

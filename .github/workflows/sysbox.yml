@@ -244,15 +244,9 @@ jobs:
         if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'image-migration.sh'
         run: bash tests/image-migration.sh
 
-      # It brings the stack up with 0.25.1's docker-compose.yml and released image, then with this checkout's, and puts
+      # It brings the stack up with 0.26.1's docker-compose.yml and released image, then with this checkout's, and puts
       # .env back at the end
-      - name: tests/subpath-upgrade.sh (from 0.25.1 with sandboxes of every state; three with system folders of their own; Purgatorium killed inside three of them)
-        if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'subpath-upgrade.sh'
-        timeout-minutes: 60
-        run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/subpath-upgrade.sh
-
-      # Likewise from 0.26.1, whose sandboxes keep their own container
-      - name: tests/beside-upgrade.sh (from 0.26.1 - frps and socat made anew without root, the sandbox itself stays)
+      - name: tests/beside-upgrade.sh (from 0.26.1 - frps and socat made anew without root, Purgatorium killed in between, the sandbox itself stays)
         if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'beside-upgrade.sh'
         timeout-minutes: 25
         run: bash tests/beside-upgrade.sh

@@ -162,7 +162,14 @@ data_sum > "$work/data-before"
 since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 if old up -d --remove-orphans > "$work/up" 2>&1; then cat "$work/up"; fail "docker compose up -d goes through with the compose file of $USERS_TAG"; fi
 # The only one-shot that waits for no other
-for _ in $(seq 1 30); do is=$(docker inspect --format '{{.State.Status}}' "$(old ps -aq p9m-executor-data)" 2>/dev/null || true); [ "$is" = running ] || break; sleep 1; done
+ended() { for _ in $(seq 1 30); do is=$(docker inspect --format '{{.State.Status}}' "$(old ps -aq p9m-executor-data)" 2>/dev/null || true); [ "$is" = running ] || break; sleep 1; done; }
+ended
+# Compose ends at the first that fails, which may be docker-filter: then it is started by itself, since no other can say it
+if [ "$is" = created ]; then
+  info "p9m-executor-data was not started any more: now by itself"
+  old up -d --no-deps p9m-executor-data >> "$work/up" 2>&1 || true
+  ended
+fi
 log=$(old logs --no-color --no-log-prefix --since "$since" p9m-executor-data 2>/dev/null)
 grep -qF "$NO_USERS" <<<"$log" || { cat "$work/up"; old ps -a; fail "p9m-executor-data ($is) does not say what to do: $(tail -5 <<<"$log")"; }
 for s in p9m p9m-executor p9m-login p9m-inner; do
