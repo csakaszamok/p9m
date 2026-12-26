@@ -6,6 +6,9 @@ import { hostRootVolume } from '../../services/dockerFilter/volumeNames'
 import { withMounts } from '../../services/hostMounts'
 import { apiShell, composeUp, startDependencies, type ComposeShell } from '../../services/compose'
 
+// Asked only for a file that says no user for frps and socat (besideUsers.test.ts): none there
+vi.mock('../../services/docker', () => ({ projectContainers: async () => [] }))
+
 const FILE = '/s/p9m-a/docker-compose.yml'
 const F = `docker compose -f "${FILE}"`
 const ID: Record<string, string> = { egress: 'aaaaaaaaaaaa', sandbox: 'bbbbbbbbbbbb', frps: 'cccccccccccc', socat: 'dddddddddddd' }

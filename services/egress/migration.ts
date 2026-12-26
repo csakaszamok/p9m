@@ -313,7 +313,7 @@ function heal(name: string, dir: string, text: string, list: ProjectContainer[],
   })
 }
 
-/** A move a stopped Purgatorium left half done, whose file is already right: its containers as they were. */
+/** A move a stopped Purgatorium left half done, whose file is already right: all its containers anew, as they were. */
 async function finish(name: string, dir: string, note: Note, look?: Look): Promise<void> {
   const composePath = path.join(dir, COMPOSE)
   const was = await wasOrRuns(name, note)
@@ -383,7 +383,9 @@ async function migrateOne(name: string, dir: string, run: Run): Promise<'moved' 
     // A locked one is not moved, so the runtimes' images are not asked for
     const locked = lockIn(dir) !== null
     const plan = planOf(text, stateOf(name), env, locked ? {} : await run.images(text))
-    const renews = plan.kind === 'renew' || (plan.kind === 'none' && !!note?.renew)
+    // What a renewal left is made whatever keeps a gateway from it (skip): finish() below, for the note of a move, would
+    // make the sandbox's own container anew too. Of a renewal it gets only containers that are out of step (renew: false)
+    const renews = plan.kind === 'renew' || (!!note?.renew && (plan.kind === 'none' || plan.kind === 'skip'))
     const gated = hasGateway(load(text))
     if (renews && gated && !(env.firewall && env.active)) return leave('the egress firewall is not ready')
     if (renews) {

@@ -1502,6 +1502,31 @@ describe('frps and socat of an earlier release (no user, so root), without a gat
     expect(docOf('p9m-a').services.socat).toMatchObject({ user: '10005:10005', cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'] })
   })
 
+  // With the firewall on there is no gateway for these: whatever keeps them from one, their own container stays
+  it.each([
+    ['a custom runtime', () => old().replace('p9m.runtime: sysbox', 'p9m.runtime: mine')],
+    ['an image that is not foxglove', () => asRoot(rendered('sysbox', 'p9m-a', 'example.com/mine:1.0'))],
+    ["an image that cannot move here (the host's sysbox is too old for it)", () => { sysbox = [0, 6, 0]; return asRoot(rendered('sysbox', 'p9m-a', OLD)) }],
+  ])('%s, one of them cannot be made: only that one is made at the next look, the sandbox itself is not touched', async (_, text) => {
+    put('p9m-a', text()); live('running'); cannotMake = 'socat'
+    const sandbox = structuredClone(lives.get('p9m-a')![0])
+    await m.migrateEgress()
+    expect(JSON.parse(fileOf(path.join(dirOf('p9m-a'), MOVE_FILE))).renew).toEqual(['socat'])
+    expect(m.planOf(fileOf(composeOf('p9m-a')), null, ON)).toMatchObject({ kind: 'skip' })
+    steps.length = 0
+    await m.migrateEgress() // still not
+    expect(steps).toEqual(['up-service:p9m-a:socat:start'])
+    cannotMake = ''; steps.length = 0
+    expect(await m.migrateEgress()).toEqual(['p9m-a'])
+    expect(steps).toEqual(['up-service:p9m-a:socat:start'])
+    expect(lives.get('p9m-a')!.find(c => c.service === 'sandbox')).toEqual(sandbox)
+    expect(docOf('p9m-a').services.socat).toMatchObject({ user: '10005:10005' })
+    expect(there('p9m-a', MOVE_FILE)).toBe(false)
+    steps.length = 0
+    await m.migrateEgress()
+    expect(steps).toEqual([])
+  })
+
   describe('EGRESS_FIREWALL=off', () => {
     beforeEach(() => { vi.stubEnv('EGRESS_FIREWALL', 'off'); steps.length = 0 })
     it.each([['running', 'start'], ['exited', 'no-start']])('%s: only those two made anew, no gateway image asked for, no rules written; once', async (state, how) => {

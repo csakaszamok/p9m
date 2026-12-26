@@ -1,11 +1,17 @@
-import { describe, it, expect, vi } from 'vitest'
+import { beforeEach, describe, it, expect, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import yaml from 'js-yaml'
 import { withBesideUsers } from '../../services/besideUsers'
 import { composeCreate, composeStart, composeUp, composeUpService, type ComposeShell } from '../../services/compose'
+import { readNote, writeNote, type Note } from '../../services/egress/moveNote'
 import { BESIDE_NOW } from '../helpers/composeBodies'
+
+/** The project's containers, by service */
+let there: string[] = []
+vi.mock('../../services/docker', () => ({ projectContainers: vi.fn(async () => there.map(service => ({ service, state: 'exited', error: '' }))) }))
+beforeEach(() => { there = [] })
 
 const FRPS = { image: 'frps', container_name: 'p9m-a-frps' }, SOCAT = { image: 'socat', depends_on: ['frps'] }
 const old = () => ({ services: { sandbox: { image: 'x', user: '5' }, frps: { ...FRPS }, socat: { ...SOCAT } } })
@@ -72,5 +78,70 @@ describe("compose.ts: an earlier release's file, before containers are made from
     const file = put(), before = fs.readFileSync(file, 'utf8')
     await composeStart(file, seen(file).exec)
     expect(fs.readFileSync(file, 'utf8')).toBe(before)
+  })
+  it('a start Docker refuses, whose containers are all made anew: they have it by then', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const file = put(), at: Array<[string, unknown]> = []
+    there = ['sandbox', 'frps', 'socat']
+    await composeStart(file, async cmd => {
+      at.push([cmd.split('" ')[1], read(file)])
+      if (cmd.endsWith(' start')) throw new Error('failed to pre-register container with sysbox-fs: Container 2bdf already pre-registered: unknown')
+    })
+    expect(at).toEqual([['start', old()], ['up -d --force-recreate --pull never', now]])
+    expect(readNote(path.dirname(file))).toBeNull()
+    warn.mockRestore()
+  })
+
+  // Nothing else tells what a container was made from: the file is never newer than they are, unless a note says so
+  describe('cut short', () => {
+    const noteOf = (file: string) => readNote(path.dirname(file))
+    const failing = async () => { throw new Error('docker says no') }
+    const whole: Array<[string, (file: string, exec: () => Promise<void>) => Promise<void>]> = [
+      ['up', (file, run) => composeUp(file, 'missing', { run, start: async () => {}, containers: async () => new Map(), out: failing })],
+      ['up --no-start', (file, run) => composeCreate(file, run)],
+      ['all made anew', (file, run) => composeStart(file, async cmd => { if (cmd.endsWith(' start')) throw new Error('already pre-registered'); await run() })],
+    ]
+    beforeEach(() => { vi.spyOn(console, 'warn').mockImplementation(() => {}); return () => { vi.restoreAllMocks() } })
+
+    it.each(whole)('%s: the old ones are noted before the file changes, and until it is done', async (_, make) => {
+      const file = put(); there = ['sandbox', 'frps', 'socat']
+      await expect(make(file, failing)).rejects.toThrow('docker says no')
+      expect(read(file)).toEqual(now)
+      expect(noteOf(file)).toEqual({ was: 'stopped', compose: yaml.dump(old()), daemon: null, egress: null, renew: ['frps', 'socat'] })
+      // Its file made old again (a migration that put it back): then it works
+      fs.writeFileSync(file, yaml.dump(old()))
+      await composeCreate(file, async () => {})
+      expect([read(file), noteOf(file)]).toEqual([now, null])
+    })
+    it.each(whole)('%s: no old container there, nothing to note', async (_, make) => {
+      const file = put(); there = ['sandbox']
+      await expect(make(file, failing)).rejects.toThrow('docker says no')
+      expect([read(file), noteOf(file)]).toEqual([now, null])
+    })
+    it('what a renewal still had to make stays noted beside them', async () => {
+      const file = put(); there = ['sandbox', 'frps', 'socat']
+      const note: Note = { was: 'running', compose: yaml.dump(old()), daemon: null, egress: null, renew: ['egress', 'socat'] }
+      writeNote(path.dirname(file), note)
+      await expect(composeCreate(file, failing)).rejects.toThrow('docker says no')
+      expect(noteOf(file)).toEqual({ ...note, renew: ['egress', 'socat', 'frps'] })
+    })
+    it('the note of a move, and one that cannot be read, are left as they are', async () => {
+      const file = put(), dir = path.dirname(file); there = ['sandbox', 'frps', 'socat']
+      const { renew: _, ...move }: Note = { was: 'running', compose: yaml.dump(old()), daemon: null, egress: null, renew: [] }
+      writeNote(dir, move)
+      await composeCreate(file, async () => {})
+      expect([read(file), noteOf(file)]).toEqual([now, move])
+      fs.writeFileSync(file, yaml.dump(old())); fs.writeFileSync(path.join(dir, 'egress-move.json'), '{')
+      await composeCreate(file, async () => {})
+      expect([read(file), fs.readFileSync(path.join(dir, 'egress-move.json'), 'utf8')]).toEqual([now, '{'])
+    })
+    it('one service: its file changes once the old container is gone', async () => {
+      const file = put(), at: Array<[string, unknown]> = []
+      await composeUpService(file, 'socat', true, async cmd => { at.push([cmd.split('" ')[1].split(' ')[0], read(file)]) })
+      expect(at).toEqual([['rm', old()], ['up', { services: { ...old().services, socat: now.services.socat } }]])
+      const other = put()
+      await expect(composeUpService(other, 'socat', true, failing)).rejects.toThrow('docker says no')
+      expect(read(other)).toEqual(old())
+    })
   })
 })
