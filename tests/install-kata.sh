@@ -172,6 +172,17 @@ curl() { cp "$tmp/kata.tar.zst" "$3"; }
 good=$(sha256sum "$tmp/kata.tar.zst" | cut -d' ' -f1)
 kata_release amd64 "$good" "$tmp/owned" >/dev/null && [ "$(stat -c %u "$tmp/owned/opt/kata" "$tmp/owned/opt/kata/shim" | sort -u)" = "$(id -u)" ] \
   && pass "the files are the installer's, not the archive's owner's" || fail "owner: $(ls -lnR "$tmp/owned")"
+# A default ACL on /opt (as GitHub's runners have) counts instead of the umask
+mkdir -p "$tmp/open/opt"
+if command -v setfacl >/dev/null && setfacl -d -m u::rwx,g::rwx,o::rwx "$tmp/open/opt" 2>/dev/null; then
+  mkdir "$tmp/open/opt/control"; [ "$(stat -c %a "$tmp/open/opt/control")" = 777 ] || fail "the control: a new folder there is $(stat -c %a "$tmp/open/opt/control"), not 777"
+  # An archive that does not name its folders: tar makes them, with the mode of a new folder there
+  tar --zstd -cf "$tmp/kata.tar.zst" -C "$tmp/made" opt/kata/shim
+  good=$(sha256sum "$tmp/kata.tar.zst" | cut -d' ' -f1)
+  (tar() { stat -c %a "$tmp/open/opt/kata.new" > "$tmp/unpacking"; command tar "$@"; }; kata_release amd64 "$good" "$tmp/open") >/dev/null && [ -d "$tmp/open/opt/kata" ] && [ -z "$(find "$tmp/open/opt/kata" ! -type l -perm /022)" ] \
+    && pass "nobody else can write there, below an /opt open to all" || fail "open to others: $(find "$tmp/open/opt/kata" -perm /022 -exec stat -c '%a %n' {} +)"
+  [ "$(cat "$tmp/unpacking")" = 700 ] && pass "while it is unpacked the new folder is the installer's alone" || fail "its mode while unpacking: $(cat "$tmp/unpacking")"
+else echo "skipped: no default ACL can be set here"; fi
 unset -f curl
 
 # main's own refusals: nothing downloaded, nothing changed

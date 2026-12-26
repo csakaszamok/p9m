@@ -122,7 +122,7 @@ kata_release() (
     exit 1
   fi
   umask 022
-  rm -rf "$new" "$old" && mkdir -p "$new" && tar --zstd --no-same-owner -xf "$dl/kata.tar.zst" -C "$new" && [ -d "$new/opt/kata" ] && sync || exit 1
+  rm -rf "$new" "$old" && mkdir -p "${new%/*}" && mkdir -m 700 "$new" && tar --zstd --no-same-owner -xf "$dl/kata.tar.zst" -C "$new" && [ -d "$new/opt/kata" ] && sync || exit 1
   [ ! -e "$to" ] || mv "$to" "$old" || exit 1
   mv "$new/opt/kata" "$to" || { [ ! -e "$old" ] || mv "$old" "$to"; exit 1; }
   rm -rf "$old"
