@@ -95,7 +95,7 @@ An `.env` that sets `ALLOWED_RUNTIMES` itself keeps it: add `gvisor`, or `qemu`,
 
 After a start of Docker Desktop, gVisor is registered a moment later. Purgatorium waits for it, then starts the sandboxes that were running; those that were asleep stay asleep. A new sandbox, or a wake, before that says that gVisor is not registered yet: try again. `docker compose ps` shows whether `p9m-gvisor` is healthy.
 
-**`404 page not found` at every address, though `docker compose ps` shows all services up:** another program on your PC may have port 80 or 443 on `127.0.0.1`, a web server inside WSL for example. Windows lets both have the port, and nothing reports it. `netstat -ano | findstr :80` in a command prompt lists who listens there: stop that program, or move it to another port.
+**`404 page not found` at every address, though `docker compose ps` shows all services up:** something else on your PC may answer on `127.0.0.1`, most often a Kubernetes (k3s) or a web server inside a WSL distribution. Windows reports no clash. To tell, open `http://127.0.0.2`, which is your own PC too: when Purgatorium answers there and not at `http://127.0.0.1`, stop the other program (k3s: `sudo systemctl disable --now k3s`, then `sudo k3s-killall.sh`).
 
 ### Leave `p9m-gvisor` out
 
