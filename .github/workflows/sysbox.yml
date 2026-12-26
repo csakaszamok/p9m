@@ -316,7 +316,7 @@ jobs:
         run: sudo -E bash tests/pool.sh
 
       - name: tests/claude-code-container.sh (Claude desktop sessions over SSH in the claude-code container)
-        if: (inputs.only == '' && matrix.shard == 2) || inputs.only == 'claude-code-container.sh'
+        if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'claude-code-container.sh'
         timeout-minutes: 30
         run: bash tests/claude-code-container.sh
 
@@ -362,7 +362,7 @@ jobs:
 
       # Last: it turns backups on for the stack (a local S3 server), and puts .env back at the end
       - name: tests/backup.sh (backed up, restored in place and as new, Purgatorium killed meanwhile, a lost server restored)
-        if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'backup.sh'
+        if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'backup.sh'
         timeout-minutes: 45
         run: bash tests/backup.sh
 
