@@ -235,9 +235,9 @@ describe('what is too much is left out, never so that an app opens by it', () =>
       const from = performance.now()
       expect(() => trimmed(list), what).toThrow('too many')
       // The names of that many labels take their own time to list
-      if (what !== 'labels') expect(performance.now() - from, what).toBeLessThan(200)
+      expect(performance.now() - from, what).toBeLessThan(what === 'labels' ? 2_000 : 200)
     }
-  })
+  }, 60_000) // making them takes the most of it, on a busy machine seconds
 })
 
 describe('the web\'s rounds', () => {

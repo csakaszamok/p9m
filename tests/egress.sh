@@ -190,9 +190,11 @@ b() { timeout "${T:-40}" bash -c '. tests/sandbox-exec.sh; sbx "$@"' _ "$1" bash
 udp_via() { b "$1" "ip route replace $2/32 via $3 && echo x > /dev/udp/$2/9999"; }
 # udp_from SANDBOX ADDRESS VIA SOURCE: the same with a source not its own; prints SENT. The source is put on the interface
 # the packet leaves by: gVisor does not send from an address on lo
+# (The sandbox's own Docker would give the packet the sandbox's address when that source is in one of its networks: an
+# address of traefik-net is, whenever the two Dockers took the same range. Its rule is passed by for this packet)
 udp_from() {
-  b "$1" "D=\$(ip -o -4 route show default | sed 's/.* dev \([^ ]*\).*/\1/'); ip addr add $4/32 dev \$D; ip route replace $2/32 via $3; python3 -c \"
-import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(('$4', 0)); s.sendto(b'x', ('$2', 9999)); print('SENT')\"; ip addr del $4/32 dev \$D"
+  b "$1" "D=\$(ip -o -4 route show default | sed 's/.* dev \([^ ]*\).*/\1/'); ip addr add $4/32 dev \$D; ip route replace $2/32 via $3; iptables -t nat -I POSTROUTING -s $4 -d $2 -j ACCEPT 2>/dev/null; python3 -c \"
+import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(('$4', 0)); s.sendto(b'x', ('$2', 9999)); print('SENT')\"; iptables -t nat -D POSTROUTING -s $4 -d $2 -j ACCEPT 2>/dev/null; ip addr del $4/32 dev \$D"
 }
 # kernel_count CONTAINER snmp|netstat NAME: that count of its kernel (each group is a line of names, then one of numbers)
 kernel_count() { docker exec "$1" cat "/proc/net/$2" 2>/dev/null | awk -v name="$3" '$1 != group { group = $1; n = split($0, h); next } { for (i = 2; i <= n; i++) if (h[i] == name) print $i }'; }

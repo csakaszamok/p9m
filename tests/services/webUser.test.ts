@@ -237,9 +237,11 @@ describe.skipIf(!root || process.platform !== 'linux')('letWebRead', () => {
 
   it('hundreds of sandboxes are quick', () => {
     for (let i = 0; i < 500; i++) put(`${top}/admin/p9m-${i}/lock.json`, 0o600)
+    const first = Date.now()
     letWebReadAll(top)
     const t = Date.now()
+    expect(t - first).toBeLessThan(5000)
     letWebReadAll(top)
     expect(Date.now() - t).toBeLessThan(2000)
-  }, 20_000) // making 500 of them takes the most of it, on a slow disk seconds
+  }, 20_000) // making 500 of them takes its own time, on a slow disk seconds
 })

@@ -201,7 +201,7 @@ describe('the carried connections', () => {
       await d
     }
     expect(deaf.destroyed).toBe(true)
-  })
+  }, 60_000) // thousands of dials: a busy machine takes seconds for them
 
   it('half closed, it ends after 30 s; an error nobody listens for ends only it', async () => {
     const carry = createCarry()

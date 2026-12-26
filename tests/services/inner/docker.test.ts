@@ -107,6 +107,31 @@ async function allFree(name: string): Promise<void> {
   await expect.poll(() => carrier.raw.size).toBe(0)
 }
 
+let goesOn: ReturnType<typeof setInterval> | undefined
+/** setTimeout is the test's to move on. Not for the gate (gate.ts): a sandbox that is behind there, as on a busy machine
+ * its handshake alone can put it, waits by a clock that is real, and is woken by setTimeout. Any piece of work has the gate look again */
+const testClock = () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  goesOn ??= setInterval(lookAgain, 10)
+}
+/** Not expect.poll nor vi.waitFor: with a faked clock each look of theirs moves it on by 50 ms */
+const until = (what: string, so: () => boolean) => new Promise<void>((r, no) => {
+  const from = performance.now(), t = setInterval(() => {
+    const late = performance.now() - from > 15_000
+    if (!so() && !late) return
+    clearInterval(t)
+    if (so()) r(); else no(new Error(`not within 15 s: ${what}`))
+  }, 5)
+})
+const lookAgain = () => inTurn({ name: 'nobody', owner: 'nobody' }, () => {})
+const realClock = () => {
+  if (!goesOn) return
+  clearInterval(goesOn)
+  goesOn = undefined
+  vi.useRealTimers()
+  lookAgain()
+}
+
 const unhandled: unknown[] = []
 const note = (e: unknown) => { unhandled.push(e) }
 beforeAll(() => {
@@ -126,6 +151,7 @@ beforeEach(() => {
   carrier = fakeCarrier(carry, at)
 })
 afterEach(() => {
+  realClock() // a test that ran out of time leaves its own
   for (const n of names) { dropPool(n); forgetSandboxDir(n) }
   for (const d of opened.splice(0)) d.close()
   names.clear(); at.clear()
@@ -256,19 +282,19 @@ describe("the reader's client of a sandbox's Docker", { timeout: 20_000 }, () =>
 
   it('answers a byte a second: "too slow" at 30 s', async () => {
     const d = await docker('p9m-a')
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    testClock()
     try {
       const asked = why(innerDocker('p9m-a').info())
       let end: unknown = null
       void asked.then(w => { end = w })
-      while (!d.requests.length) await new Promise(r => setImmediate(r))
+      await until('it is asked', () => d.requests.length > 0)
       // The bytes come in real time, some for each second of the test's clock
       const second = async () => { await vi.advanceTimersByTimeAsync(1_000); await new Promise(r => { const t = setInterval(() => { clearInterval(t); r(null) }, 30) }) }
       for (let i = 0; i < 29; i++) await second()
       expect(end).toBeNull()
       await second()
       expect(await asked).toBe('too slow')
-    } finally { vi.useRealTimers() }
+    } finally { realClock() }
     await expect.poll(() => d.open.size).toBe(0)
   })
 
@@ -435,19 +461,19 @@ describe("the reader's client of a sandbox's Docker", { timeout: 20_000 }, () =>
   })
 
   it('a stream or a shell that does not begin: "too slow" at 30 s', async () => {
-    let asked = 0
-    const open = await raw('p9m-a', () => { asked++ })
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const asked = new Set<tls.TLSSocket>()
+    const open = await raw('p9m-a', s => { asked.add(s) })
+    testClock()
     try {
       const ends: unknown[] = []
       const s = innerStream('p9m-a')
       for (const ask of [() => s.getContainer('x').logs({ follow: true, stdout: true }), () => s.getExec('x').start({ hijack: true, stdin: true })]) void why(ask()).then(w => ends.push(w))
-      while (asked < 2) await new Promise(r => setImmediate(r))
+      await until('both are asked', () => asked.size === 2)
       await vi.advanceTimersByTimeAsync(29_000)
       expect(ends).toEqual([])
       await vi.advanceTimersByTimeAsync(1_000)
       expect(ends).toEqual(['too slow', 'too slow'])
-    } finally { vi.useRealTimers() }
+    } finally { realClock() }
     await expect.poll(() => open.size).toBe(0)
   })
 
@@ -463,17 +489,17 @@ describe("the reader's client of a sandbox's Docker", { timeout: 20_000 }, () =>
 
   it('a kept connection goes 30 s after its question, by a clock nothing it does can set back', async () => {
     const open = await raw('p9m-a', s => { s.write('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n[]') })
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    testClock()
     try {
       expect(await innerDocker('p9m-a').listContainers()).toEqual([])
       const pause = () => new Promise(r => { const t = setInterval(() => { clearInterval(t); r(null) }, 200) })
       await pause()
       await vi.advanceTimersByTimeAsync(29_000)
+      await pause()
       expect(open.size).toBe(1)
       await vi.advanceTimersByTimeAsync(1_000)
-      await pause()
-      expect(open.size).toBe(0)
-    } finally { vi.useRealTimers() }
+      await until('it is gone', () => !open.size)
+    } finally { realClock() }
   })
 
   it('a connection used many times gathers no listeners', async () => {

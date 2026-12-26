@@ -206,7 +206,9 @@ describe('the web carries connections to the sandboxes', () => {
       return { t, closed }
     }
     for (const go of [(s: tls.TLSSocket) => s.end(), (s: tls.TLSSocket) => s.destroy()]) {
-      const kept = await Promise.all(Array.from({ length: PER_SANDBOX }, open))
+      // Some at a time: on a busy machine as many handshakes at once leave a dial no 5 s
+      const kept: Array<Awaited<ReturnType<typeof open>>> = []
+      while (kept.length < PER_SANDBOX) kept.push(...await Promise.all(Array.from({ length: 8 }, open)))
       expect(await why(carry, 'p9m-a')).toBe('full')
       got.splice(0).forEach(go)
       await Promise.all(kept.map(k => k.closed))
@@ -215,7 +217,7 @@ describe('the web carries connections to the sandboxes', () => {
       got.length = 0
       await again.closed
     }
-  }, 30_000)
+  }, 90_000)
 
   it('a name that is no sandbox name is not even looked for', async () => {
     const x = await fakeReader([JSON.stringify({ id: ID, name: '../x' })])

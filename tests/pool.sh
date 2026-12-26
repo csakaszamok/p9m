@@ -149,7 +149,9 @@ cleanup() {
   api_up || r=1
   admin GET /sandboxes >/dev/null
   for n in $(jq -r --arg a "$ANN" --arg b "$BOB" '.[] | select(.owner == $a or .owner == $b) | .name' "$work/body"); do admin DELETE "/sandboxes/$n" >/dev/null; done
-  [ -z "${STRAY:-}" ] || { docker volume rm $(docker volume ls -q --filter "label=com.docker.compose.project=$STRAY"); docker network rm $(docker network ls -q --filter "label=com.docker.compose.project=$STRAY"); } >/dev/null 2>&1
+  # (sysbox-vm: its holder too, which keeps the volume of its system folders, and by which the next start would take
+  # opt/sandboxes for a missing disk)
+  [ -z "${STRAY:-}" ] || { docker rm -f "$STRAY-holder"; docker volume rm $(docker volume ls -q --filter "label=com.docker.compose.project=$STRAY"); docker network rm $(docker network ls -q --filter "label=com.docker.compose.project=$STRAY"); } >/dev/null 2>&1
   docker rm -fv "$S3" >/dev/null 2>&1
   rm -rf "${work:?}"
   exit "$r"
