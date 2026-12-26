@@ -8,6 +8,7 @@
 #   - data of a version more than one minor older is refused by this release's own files the same way: by its record, and
 #     without one (from before 0.25.0), with nothing changed, and so is a newer version's; with data/executor as a link to elsewhere it is not;
 #   - on a Docker that says it is 25.0.5 (a stub before docker-filter) this release's own files are refused the same way;
+#   - 0.26.1's docker-compose.yml, which does not say that some services are root, is refused the same way;
 #   - with this checkout's compose files again all is back: the sandbox, its app, the access tokens.
 # The stack is put back with this checkout's compose files at the end, also when a check fails.
 #
@@ -33,6 +34,9 @@ TRAEFIK_URL="${TRAEFIK_URL:-http://localhost}"
 
 A="Authorization: Bearer $P9M_TOKEN"
 NO_LOGIN='this docker-compose.yml is from before 0.26.0: it has no p9m-login'
+# Its one-shots would run as the image's own user, and could not do their work
+USERS_TAG=v0.26.1
+NO_USERS='FATAL: this docker-compose.yml is from before 0.27.0: it does not say which of its services are root'
 work=$(mktemp -d)
 # In the checkout's root: the old file's relative paths (./data, ./opt/sandboxes) are the stack's own
 OLD=.old-compose.yml
@@ -149,6 +153,25 @@ pass "the sandbox runs on, its containers untouched; its app does not answer"
 out=$(sudo -E bash check-host.sh 2>&1 || true)
 grep -q 'docker-compose.yml without p9m-login: .*does not start with it' <<<"$out" \
   && pass "check-host.sh names it as insecure" || { tail -40 <<<"$out"; fail "check-host.sh does not name the compose file without p9m-login"; }
+
+# ── The file of 0.26.1 ───────────────────────────────────────────────────────
+git fetch -q --depth=1 origin tag "$USERS_TAG" 2>/dev/null || true
+git show "$USERS_TAG:docker-compose.yml" > "$OLD" || fail "no docker-compose.yml at $USERS_TAG"
+grep -q 'P9M_COMPOSE: "0.26"' "$OLD" && ! grep -q 'user: "0:0"' "$OLD" || fail "the compose file of $USERS_TAG is not one that says 0.26 and names no root service"
+data_sum > "$work/data-before"
+since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+if old up -d --remove-orphans > "$work/up" 2>&1; then cat "$work/up"; fail "docker compose up -d goes through with the compose file of $USERS_TAG"; fi
+# The only one-shot that waits for no other
+for _ in $(seq 1 30); do is=$(docker inspect --format '{{.State.Status}}' "$(old ps -aq p9m-executor-data)" 2>/dev/null || true); [ "$is" = running ] || break; sleep 1; done
+log=$(old logs --no-color --no-log-prefix --since "$since" p9m-executor-data 2>/dev/null)
+grep -qF "$NO_USERS" <<<"$log" || { cat "$work/up"; old ps -a; fail "p9m-executor-data ($is) does not say what to do: $(tail -5 <<<"$log")"; }
+for s in p9m p9m-executor p9m-login p9m-inner; do
+  [ -z "$(docker ps -q --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=$s")" ] || fail "$s runs with the compose file of $USERS_TAG"
+done
+data_sum > "$work/data-after"
+cmp -s "$work/data-before" "$work/data-after" || fail "data/ changed although the compose file of $USERS_TAG was refused: $(diff "$work/data-before" "$work/data-after" | head -20)"
+[ "$(containers)" = "$before" ] || fail "the running sandbox's containers changed with the compose file of $USERS_TAG"
+pass "the docker-compose.yml of $USERS_TAG is refused: the log says what to do, nothing in data/ and no sandbox changed"
 
 # ── Data of a version too old, or newer ────────────────────────────────────────────────
 # Its record, as the executor writes it, and what 0.25 makes at each start and 0.24 did not

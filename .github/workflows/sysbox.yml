@@ -226,9 +226,9 @@ jobs:
         timeout-minutes: 25
         run: bash tests/break-in.sh
 
-      # This release with 0.25.1's docker-compose.yml: refused, with what to do in the log; the stack is put
+      # This release with 0.25.1's docker-compose.yml, and with 0.26.1's: refused, with what to do in the log; the stack is put
       # back with this checkout's compose files at the end
-      - name: tests/old-compose.sh (a docker-compose.yml from before the login service is refused, sandboxes keep running)
+      - name: tests/old-compose.sh (a docker-compose.yml of an earlier release is refused, sandboxes keep running)
         if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'old-compose.sh'
         timeout-minutes: 30
         run: bash tests/old-compose.sh
@@ -250,6 +250,12 @@ jobs:
         if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'subpath-upgrade.sh'
         timeout-minutes: 60
         run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/subpath-upgrade.sh
+
+      # Likewise from 0.26.1, whose sandboxes keep their own container
+      - name: tests/beside-upgrade.sh (from 0.26.1 - frps and socat made anew without root, the sandbox itself stays)
+        if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'beside-upgrade.sh'
+        timeout-minutes: 25
+        run: bash tests/beside-upgrade.sh
 
       - name: tests/sleep-prune.sh (a sandbox cleans its inner Docker when it falls asleep, and keeps its data)
         if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'sleep-prune.sh'

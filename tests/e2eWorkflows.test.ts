@@ -245,6 +245,12 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
     for (const f of ['services/subpathForm.ts', 'services/subpathMigration.ts', 'services/composeFiles.ts', 'services/hostMounts.ts', 'services/executor/moveState.ts', 'services/executor/hostFolders.ts', 'tests/subpath-upgrade.sh']) expect(runs(f), f).toEqual(expect.arrayContaining(['sysbox.yml egress.sh', 'sysbox.yml subpath-upgrade.sh']))
     expect(runs('services/executor/sandboxOps.ts')).not.toContain('sysbox.yml subpath-upgrade.sh')
   })
+  it('what makes only frps, socat and the gateway anew: the upgrade from 0.26.1', () => {
+    for (const f of ['services/besideUsers.ts', 'services/egress/renew.ts', 'services/egress/migration.ts', 'services/egress/moveNote.ts', 'services/egress/beforeStart.ts', 'tests/beside-upgrade.sh']) {
+      expect(fs.existsSync(path.join(root, f)), f).toBe(true)
+      expect(runs(f), f).toEqual(['sysbox.yml beside-upgrade.sh', 'sysbox.yml egress.sh'])
+    }
+  })
   it("what keeps a broken executor from the host: tried as one, on every runtime", () => {
     for (const f of ['services/mountRefusal.ts', 'services/dockerFilter/subpaths.ts', 'services/dockerFilter/ownVolumes.ts', 'services/executor/refusedStarts.ts', 'runtimes/sysbox-vm.yaml', 'tests/executor-host.sh']) {
       expect(fs.existsSync(path.join(root, f)), f).toBe(true)
