@@ -181,11 +181,13 @@ describe('the one-shots, refused', () => {
   })
 
   const NOW = { P9M_COMPOSE: '0.27', WEB_USER: '' }
+  /** Data of the version itself: nothing is wrong with it */
+  const OWN = (JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')) as { version: string }).version
   const CASES: [Part, string, Record<string, string>, string | null, number?][] = [
     ...ONE_SHOTS.flatMap((p): typeof CASES => [[p, 'an old compose file', {}, null], [p, "0.26's compose file", { ...NOW, P9M_COMPOSE: '0.26' }, null], [p, 'WEB_USER=0:0', { ...NOW, WEB_USER: '0:0' }, null], [p, 'its user line missing', NOW, null, 10001]]),
     ['p9m-executor-data', 'data from before 0.25', NOW, null], ['p9m-executor-data', 'data of a version too old', NOW, '0.1.0'],
-    ['p9m-executor-data', 'sandboxes of another SANDBOX_PREFIX', { ...NOW, SANDBOX_PREFIX: 'box' }, '0.25.0'],
-    ['p9m-executor-data', 'a SANDBOX_PREFIX no name can begin with', { ...NOW, SANDBOX_PREFIX: 'P9M' }, '0.25.0'],
+    ['p9m-executor-data', 'sandboxes of another SANDBOX_PREFIX', { ...NOW, SANDBOX_PREFIX: 'box' }, OWN],
+    ['p9m-executor-data', 'a SANDBOX_PREFIX no name can begin with', { ...NOW, SANDBOX_PREFIX: 'P9M' }, OWN],
     // What it says first: which version to go through, not the prefix
     ['p9m-executor-data', 'both', { ...NOW, SANDBOX_PREFIX: 'box' }, '0.1.0'],
   ]
