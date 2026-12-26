@@ -572,7 +572,7 @@ async function checkHolderCreate(body: Obj, labels: Labels, host: Host): Promise
   for (const m of mounts) { const found = await systemMounted(m.Source, host); volumes.push(found?.folder ? found.volume : null) }
   const problem = holderMountsProblem(mounts, volumes, project)
   if (problem) throw new Refused(problem, 'HostConfig.Mounts')
-  checkHelper(HOLDER, kept)
+  checkHelper(HOLDER, kept, false)
   await allowedImage(kept.Image, HOLDER, labels, host)
   return kept
 }
@@ -643,15 +643,16 @@ function wordsOf(v: unknown, at: string): string[] {
 
 /**
  * A helper runs its kind's command and nothing else, whatever its environment and mounts (services/helperCommands.ts).
- * body: read already, so each mount is of a known shape and its source is allowed.
+ * body: read already, so each mount is of a known shape and its source is allowed. olderExecutor: olderExecutors() of it.
  */
-function checkHelper(helper: string, body: Obj): void {
+function checkHelper(helper: string, body: Obj, olderExecutor: boolean): void {
   const entrypoint = wordsOf(body.Entrypoint, 'Cmd')
   if (!isHelperCommand(helper, { entrypoint, cmd: wordsOf(body.Cmd, 'Cmd') })) throw new Refused('helper', 'Cmd')
   // Docker runs a health check in the container too
   if (!isEmpty(body.Healthcheck)) throw new Refused('helper', 'Healthcheck')
   if (!isHelperEnv(helper, entrypoint.length > 0, wordsOf(body.Env, 'Env'))) throw new Refused('helper', 'Env')
-  if ((isEmpty(body.User) ? '' : body.User) !== helperUser(helper)) throw new Refused('helper', 'User')
+  const user = isEmpty(body.User) ? '' : body.User
+  if (user !== helperUser(helper) && !(olderExecutor && user === '')) throw new Refused('helper', 'User')
 
   const hc = isObj(body.HostConfig) ? body.HostConfig : {}
   if (NO_NETWORK.includes(helper)) {
@@ -682,6 +683,14 @@ function checkHelper(helper: string, body: Obj): void {
   for (const [i, mount] of (Array.isArray(hc.Mounts) ? hc.Mounts as Obj[] : []).entries()) {
     target(mount.Target, mount.Type === 'bind', `HostConfig.Mounts[${i}].Target`)
   }
+}
+
+/**
+ * Whether a helper is on the executor's image and that is not the filter's own: until both are made anew at an upgrade.
+ * 0.26's executor names no user, as its image is root by itself. One that names none on a later image is not root.
+ */
+async function olderExecutors(helper: string, image: unknown, host: Host): Promise<boolean> {
+  return OWN_IMAGE_KINDS.includes(helper) && typeof image === 'string' && image !== '' && image !== await host.ownImageId() && image === await host.executorImageId()
 }
 
 /** Only the images Purgatorium runs (images.ts). A sandbox's container may also have the image one of its project has */
@@ -824,7 +833,7 @@ export async function checkCreate(body: unknown, host: Host): Promise<Obj> {
   }, '')
   // Without it SYS_ADMIN is a way to mount the host's disks
   if (sysAdmin && !profiled) throw new Refused('security option', 'HostConfig.SecurityOpt')
-  if (helper !== null) checkHelper(helper, kept)
+  if (helper !== null) checkHelper(helper, kept, await olderExecutors(helper, image, host))
   // An empty list is not "none": Docker would run the command's first word instead of the image's entrypoint
   if (isEmpty(kept.Entrypoint)) delete kept.Entrypoint
   await allowedImage(image, helper, labels, host)

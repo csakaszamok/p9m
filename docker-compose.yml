@@ -574,6 +574,10 @@ services:
       - registry_conf:/out/registry
       - ./dynamic:/out/dynamic
     network_mode: none
+    cap_drop: [ALL]
+    # Into dynamic/, which is the web's
+    cap_add: [DAC_OVERRIDE]
+    security_opt: ["no-new-privileges:true"]
     restart: "no"
     # A start that p9m-executor-data refuses (data from too old a version) changes nothing here either
     depends_on:

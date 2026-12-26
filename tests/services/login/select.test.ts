@@ -7,7 +7,7 @@ import { DOORS, LOGIN_ONLY } from '../../../services/executor/boundary'
 import { REFUSED_HOLD_MS, RETRIES, type SelectDeps } from '../../../services/executor/select'
 import { createLoginCore } from '../../../services/login/core'
 import { initLogin, login, setLoginForTests } from '../../../services/login/index'
-import { NO_LOGIN, NO_USERS, refuseWebUser, refuseWithoutLogin, WEB_USER_ONLY } from '../../../services/login/select'
+import { NO_LOGIN, NO_USERS, notRoot, refuseWebUser, refuseWithoutLogin, WEB_USER_ONLY } from '../../../services/login/select'
 import { startLoginServer } from '../../../services/login/server'
 import { WEB_GID, WEB_UID } from '../../../services/webUser'
 import { importGraph, parseImports, ROOT } from '../../helpers/importGraph'
@@ -28,19 +28,22 @@ const compose = yaml.load(fs.readFileSync(path.join(ROOT, 'docker-compose.yml'),
 
 class Exit extends Error { constructor(readonly code: unknown) { super(`exit ${code}`) } }
 
-/** Loads a file as its process does, with these variables; what it said, how long it waited, and its exit code (null: it goes on) */
-async function load(file: string, env: Record<string, string | undefined>): Promise<{ said: string; held: number[]; code: unknown }> {
+/** Loads a file as its process does, with these variables and as this user; what it said, how long it waited, and its exit code (null: it goes on) */
+async function load(file: string, env: Record<string, string | undefined>, uid = 0): Promise<{ said: string; held: number[]; code: unknown }> {
   vi.resetModules()
   for (const k of ['P9M_LOGIN_SOCKET', 'P9M_LOGIN_KEY', 'P9M_COMPOSE', 'WEB_USER', 'SANDBOX_PREFIX', 'TOKEN']) vi.stubEnv(k, env[k])
   const said = vi.spyOn(console, 'error').mockImplementation(() => {})
   const held: number[] = []
   vi.spyOn(Atomics, 'wait').mockImplementation(((_a: unknown, _i: number, _v: number, ms: number) => { held.push(ms); return 'timed-out' }) as never)
   vi.spyOn(process, 'exit').mockImplementation(((code: unknown) => { throw new Exit(code) }) as never)
+  // Windows has none
+  const getuid = process.getuid
+  process.getuid = () => uid
   let code: unknown = null
   try { await import(path.join(ROOT, file)) } catch (err) {
     if (!(err instanceof Exit)) throw err
     code = err.code
-  }
+  } finally { process.getuid = getuid }
   const text = said.mock.calls.flat().join('\n')
   vi.restoreAllMocks()
   return { said: text, held, code }
@@ -105,6 +108,27 @@ describe("0.26's docker-compose.yml, whose services do not say which of them are
   })
 })
 
+describe("this release's docker-compose.yml that lost a one-shot's user line (merged by hand)", () => {
+  it.each(ONE_SHOTS)('%s refuses to run as another user than root, names the line, and exits 1', async part => {
+    const r = await load(PARTS[part].required, { P9M_COMPOSE: '0.27' }, 10001)
+    expect(r).toEqual({ said: `FATAL: ${notRoot(10001)}`, held: [], code: 1 })
+    expect(await load(PARTS[part].required, { P9M_COMPOSE: '0.27' }, 0)).toEqual({ said: '', held: [], code: null })
+  })
+  it('an older file is said first; the services that always run without root are not asked', async () => {
+    expect((await load(PARTS['p9m-web-data'].required, { P9M_COMPOSE: '0.26' }, 10001)).said).toBe(`FATAL: ${NO_USERS}`)
+    expect(await load(PARTS.web.required, { [PARTS.web.setting]: 'x' }, 10001)).toEqual({ said: '', held: [], code: null })
+  })
+  it('says it in one line: who it runs as, which line is missing and in which services, and that it changed nothing', () => {
+    const said = notRoot(10001)
+    expect(said).not.toContain('\n')
+    for (const part of ['10001', 'user: "0:0"', 'docker-compose.yml', 'docker compose up -d', 'This service changed nothing']) expect(said).toContain(part)
+    // Every service of the shipped file that has the line
+    const root = Object.entries(compose.services as Record<string, { user?: string }>).filter(([, s]) => s.user === '0:0').map(([n]) => n)
+    expect(root).toEqual(expect.arrayContaining(ONE_SHOTS))
+    for (const service of root) expect(said).toContain(service)
+  })
+})
+
 describe('WEB_USER: the web service always runs without root', () => {
   it.each([['0:0', false], ['1000:1000', false], ['', true], [undefined, true], ['10001:10001', true]])('WEB_USER=%s: starts %s; refused before any file is touched, naming the line to remove', async (v, starts) => {
     for (const part of REFUSE_WEB_USER) {
@@ -157,8 +181,8 @@ describe('the one-shots, refused', () => {
   })
 
   const NOW = { P9M_COMPOSE: '0.27', WEB_USER: '' }
-  const CASES: [Part, string, Record<string, string>, string | null][] = [
-    ...ONE_SHOTS.flatMap((p): typeof CASES => [[p, 'an old compose file', {}, null], [p, "0.26's compose file", { ...NOW, P9M_COMPOSE: '0.26' }, null], [p, 'WEB_USER=0:0', { ...NOW, WEB_USER: '0:0' }, null]]),
+  const CASES: [Part, string, Record<string, string>, string | null, number?][] = [
+    ...ONE_SHOTS.flatMap((p): typeof CASES => [[p, 'an old compose file', {}, null], [p, "0.26's compose file", { ...NOW, P9M_COMPOSE: '0.26' }, null], [p, 'WEB_USER=0:0', { ...NOW, WEB_USER: '0:0' }, null], [p, 'its user line missing', NOW, null, 10001]]),
     ['p9m-executor-data', 'data from before 0.25', NOW, null], ['p9m-executor-data', 'data of a version too old', NOW, '0.1.0'],
     ['p9m-executor-data', 'sandboxes of another SANDBOX_PREFIX', { ...NOW, SANDBOX_PREFIX: 'box' }, '0.25.0'],
     ['p9m-executor-data', 'a SANDBOX_PREFIX no name can begin with', { ...NOW, SANDBOX_PREFIX: 'P9M' }, '0.25.0'],
@@ -166,7 +190,7 @@ describe('the one-shots, refused', () => {
     ['p9m-executor-data', 'both', { ...NOW, SANDBOX_PREFIX: 'box' }, '0.1.0'],
   ]
   it.each(CASES)(
-    '%s, %s: names, contents, modes and owners in data/ are as before', async (part, _, env, recorded) => {
+    '%s, %s: names, contents, modes and owners in data/ are as before', async (part, _, env, recorded, uid) => {
       const data = path.join(top, 'data')
       fs.mkdirSync(path.join(data, 'executor'), { recursive: true }); fs.mkdirSync(path.join(data, 'egress'))
       for (const f of ['access-tokens.json', 'ssh-keys.json', 'backup-repositories.json', 'disk-usage.json']) fs.writeFileSync(path.join(data, f), '[]', { mode: 0o600 })
@@ -181,9 +205,10 @@ describe('the one-shots, refused', () => {
       const give = vi.fn(), copy = vi.fn()
       vi.doMock('../../../services/webData', () => ({ giveWebItsFiles: give, copyCerts: copy }))
       const before = state()
-      const r = await load(PARTS[part].entry, env)
+      const r = await load(PARTS[part].entry, env, uid)
       expect([r.code, r.held]).toEqual([1, []])
       expect(r.said).toMatch(/^FATAL: [^\n]+$/)
+      if (uid) expect(r.said).toBe(`FATAL: ${notRoot(uid)}`)
       if (env.SANDBOX_PREFIX) expect(r.said).toMatch(recorded === '0.1.0' ? /^FATAL: data\/ is from / : /^FATAL: SANDBOX_PREFIX/)
       expect(state()).toEqual(before)
       expect([give.mock.calls, copy.mock.calls]).toEqual([[], []])

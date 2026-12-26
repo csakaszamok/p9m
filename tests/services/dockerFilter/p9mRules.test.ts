@@ -645,6 +645,29 @@ describe('p9m rules: only the images Purgatorium runs', () => {
       expect(await refusal(checkCreate(helper(kind, {}, { ...runs(helperCommand(kind)), Image: other }), fakeHost()))).toBe('image: Image')
     }
   })
+  it("0.26's executor names no user for a helper that has to be root: taken while the executor is on another image than the filter, for that image and those kinds only", async () => {
+    const other = `sha256:${'e'.repeat(64)}`, third = `sha256:${'f'.repeat(64)}`, USER = 'helper: User'
+    const older = fakeHost({ executorImageId: async () => other }), same = fakeHost({ executorImageId: async () => OWN_IMAGE })
+    const ask = (kind: 'disk-free' | 'disk-usage' | 'kvm-probe' | 'export-sparse' | 'system-base', more: Record<string, unknown>, on: Host) =>
+      refusal(checkCreate(helper(kind, kind === 'system-base' ? { NetworkMode: 'none' } : {}, { ...(kind === 'system-base' ? runs(baseStreamCommand(1, 1, ['etc'])) : runs(helperCommand(kind))), ...more }), on))
+    for (const kind of ['disk-usage', 'kvm-probe', 'export-sparse'] as const) {
+      for (const User of ['', undefined, null]) {
+        expect(await ask(kind, { Image: other, User }, older), kind).toBe('passed')
+        // On the filter's own image, whoever runs on it; on an image of neither
+        for (const on of [older, same, fakeHost()]) expect(await ask(kind, { Image: OWN_IMAGE, User }, on), kind).toBe(USER)
+        expect(await ask(kind, { Image: third, User }, older), kind).not.toBe('passed')
+        expect(await ask(kind, { Image: other, User }, fakeHost()), kind).not.toBe('passed')
+      }
+      for (const User of ['0', 'root', '10001:10001', '0:10001']) for (const Image of [other, OWN_IMAGE]) expect(await ask(kind, { Image, User }, older), `${kind} ${User}`).toBe(USER)
+      expect(await ask(kind, { Image: other, User: '0:0' }, older), kind).toBe('passed')
+    }
+    // The others are as they were
+    for (const User of ['0:0', '0']) expect(await ask('disk-free', { Image: other, User }, older)).toBe(USER)
+    expect(await ask('system-base', { User: '' }, older)).toBe(USER)
+    // And its command, mounts and rights are looked at all the same
+    expect(await ask('disk-usage', { Image: other, User: '', Cmd: ['id'] }, older)).toBe('helper: Cmd')
+    expect(await refusal(checkCreate(helper('disk-usage', { CapAdd: ['SYS_ADMIN'] }, { ...runs(helperCommand('disk-usage')), Image: other, User: '' }), older))).toBe('capability: HostConfig.CapAdd')
+  })
   it('a helper runs on its kind\'s image', async () => {
     for (const [body, Image] of [
       [helper('nudge', {}, { Cmd: ['true'] }), 'alpine'], [helper('disk-free', {}, runs(helperCommand('disk-free'))), 'ghcr.io/csakaszamok/alpine:3.22'],

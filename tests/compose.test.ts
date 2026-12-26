@@ -507,6 +507,10 @@ describe('nobody is root by leaving it out', () => {
     expect(own.filter(([, s]) => /^0:|:0$/.test(s.user!)).map(([n]) => n).sort()).toEqual(['docker-filter', 'p9m-executor', 'p9m-executor-data', 'p9m-init', 'p9m-login-data', 'p9m-web-data'])
     // Without root there is nothing a capability could be for
     expect(own.filter(([, s]) => !/^0:/.test(s.user!) && s.cap_add).map(([n]) => n)).toEqual([])
+    // None has the capabilities Docker gives by itself, nor a way to more
+    for (const [n, s] of own as [string, { cap_drop?: unknown; security_opt?: unknown; privileged?: unknown }][]) expect([s.cap_drop, s.security_opt, s.privileged], n).toEqual([['ALL'], ['no-new-privileges:true'], undefined])
+    // Into dynamic/, which is the web's
+    expect(all['p9m-init'].cap_add).toEqual(['DAC_OVERRIDE'])
   })
   it('a compose file beside it that brings a service on one of our images: root only by name', () => {
     const more = ['docker-compose.desktop.yml', 'docker-compose.dev.yml', ...fs.readdirSync('tests/compose').filter(f => f.endsWith('.yml')).map(f => `tests/compose/${f}`)]

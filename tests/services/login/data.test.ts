@@ -18,7 +18,7 @@ const NOW = new Date('2026-12-22T10:00:00Z')
 let top: string, from: string, to: string
 const said: string[] = []
 // Only root can give files away: run by another user (a CI runner), each start says so, and that is not what is tested
-const notGiven = (s: string) => process.getuid?.() !== 0 && / could not be given to 10002:/.test(s)
+const notGiven = (s: string) => !root && / could not be given to 10002:/.test(s)
 const log = (s: string) => { if (!notGiven(s)) said.push(s) }
 beforeEach(() => {
   said.length = 0
@@ -478,6 +478,8 @@ describe.skipIf(process.platform !== 'linux')('the one-shot p9m-login-data', { t
     for (const [k, v] of Object.entries(all)) vi.stubEnv(k, v)
     const out: string[] = []
     const spies = [vi.spyOn(console, 'log'), vi.spyOn(console, 'error')].map(s => s.mockImplementation((...a: unknown[]) => { if (!notGiven(a.join(' '))) out.push(a.join(' ')) }))
+    // The one-shot is root, or it refuses (select.test.ts)
+    if (!root) spies.push(vi.spyOn(process, 'getuid').mockReturnValue(0) as never)
     vi.resetModules()
     try {
       const code = await new Promise<number>((resolve, reject) => {
@@ -513,6 +515,7 @@ it("p9m-web-data leaves the login service's folder alone", async () => {
   vi.stubEnv('P9M_COMPOSE', '0.27')
   vi.doMock('../../../services/webData', () => ({ giveWebItsFiles: give, copyCerts: () => {} }))
   vi.spyOn(process, 'exit').mockImplementation((() => {}) as never)
+  if (process.getuid) vi.spyOn(process, 'getuid').mockReturnValue(0)
   try {
     await import('../../../services/webDataRun')
     expect(give.mock.calls[0][0].skip).toEqual(expect.arrayContaining(['/app/data/login', '/app/data/executor']))

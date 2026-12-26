@@ -30,6 +30,13 @@ export function refuseWithoutUsers(setting: string | undefined, holdMs: number, 
   if (setting === '0.26') refuse(NO_USERS, holdMs, o)
 }
 
+export const notRoot = (uid: number): string => `this service runs as ${uid}, not as root, as its line user: "0:0" is missing in docker-compose.yml. Put it back into every service that has it in this release's file (p9m-login-data, p9m-web-data, p9m-executor-data, p9m-executor, p9m-init, docker-filter), or download that file, then docker compose up -d. This service changed nothing`
+
+/** (One before it may have done its work: their lines can be lost one by one.) A one-shot of a compose file merged by hand, without that line: the image's own user could not do its work, and not every one would say so. uid: undefined where there is none (Windows) */
+export function refuseNotRoot(uid: number | undefined, holdMs: number, o: RefuseDeps = realRefuseDeps): void {
+  if (uid) refuse(notRoot(uid), holdMs, o)
+}
+
 /** WEB_USER of .env: 0.25 took 0:0 too. Not ignored: who set it wants something this release does not do */
 export function refuseWebUser(setting: string | undefined, holdMs: number, o: RefuseDeps = realRefuseDeps): void {
   if (!setting || setting === WEB_USER_ONLY) return

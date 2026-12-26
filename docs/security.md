@@ -98,7 +98,7 @@ The images `p9m` and `p9m-gvisor` are not root by themselves: a container for wh
 - **Without root:** `p9m` (`10001`), `p9m-login` (`10002`), `p9m-inner` (`10003`) and the one-shot `p9m-engine` (`10001`), all without any capability.
 - **Root, for files only** (no network, and the few capabilities that takes): `p9m-executor`, and the one-shots `p9m-login-data`, `p9m-web-data` and `p9m-executor-data`, which take files of root's and give each service its own.
 - **Root, without a capability:** `docker-filter`, since the host's Docker socket is root's.
-- **Root, with the capabilities Docker gives any container:** the one-shot `p9m-init`, which copies files of the release into volumes that are root's. It has no network.
+- **Root, with one capability** (`DAC_OVERRIDE`): the one-shot `p9m-init`, which copies files of the release into volumes that are root's and into `dynamic/`, which is the web's. It has no network.
 - **Root in Docker Desktop's VM:** `p9m-gvisor` ([below](#p9m-gvisor-on-docker-desktop)).
 
 The helper containers that `p9m-executor` starts from the `p9m` image are not root either, but for the three that read what is root's: the size of a sandbox's volumes, the export of a VM's disk and the look at `/dev/kvm`. `docker-filter` lets each kind run as its own user only. The egress gateway's image, `p9m-egress`, starts as root: it sets its addresses and firewall rules, then goes on without root.
