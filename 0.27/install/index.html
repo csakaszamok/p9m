@@ -1,0 +1,2349 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Self-hosted sandboxes for your team and their AI agents">
+      
+      
+      
+        <link rel="canonical" href="https://csakaszamok.github.io/p9m/0.27/install/">
+      
+      
+        <link rel="prev" href="..">
+      
+      
+        <link rel="next" href="../windows-vm/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../media/logo.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Install - Purgatorium (p9m)</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../media/extra.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="black" data-md-color-accent="deep-orange">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#install" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="Purgatorium (p9m)" class="md-header__button md-logo" aria-label="Purgatorium (p9m)" data-md-component="logo">
+      
+  <img src="../media/logo.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Purgatorium (p9m)
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Install
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="black" data-md-color-accent="deep-orange"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="black" data-md-color-accent="deep-orange"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/csakaszamok/p9m" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    csakaszamok/p9m
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href=".." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="./" class="md-tabs__link">
+          
+  
+  
+  Getting started
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../tutorials/" class="md-tabs__link">
+          
+  
+  
+  Tutorials
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../web-ui/" class="md-tabs__link">
+          
+  
+  
+  Using Purgatorium
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../agents/" class="md-tabs__link">
+          
+  
+  
+  Agents
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../api/" class="md-tabs__link">
+          
+  
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Purgatorium (p9m)" class="md-nav__button md-logo" aria-label="Purgatorium (p9m)" data-md-component="logo">
+      
+  <img src="../media/logo.svg" alt="logo">
+
+    </a>
+    Purgatorium (p9m)
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/csakaszamok/p9m" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    csakaszamok/p9m
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#windows-docker-desktop" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Windows: Docker Desktop
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Windows: Docker Desktop">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#leave-p9m-gvisor-out" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Leave p9m-gvisor out
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-qemu-runtime-needs-kvm" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The qemu runtime needs KVM
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#without-docker-desktops-gvisor" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Without Docker Desktop's gVisor
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#update-sysbox" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Update sysbox
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#gvisor-on-a-linux-server" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        gVisor on a Linux server
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#kata-containers-the-microvm-runtime" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Kata Containers, the microVM runtime
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../windows-vm/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Windows without KVM
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../first-sandbox/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    First sandbox
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../https/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HTTPS
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tutorials
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Tutorials
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tutorials
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/claude-code/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    With Claude Code
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/claude-code-cheatsheet/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Claude Code on one page
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/other-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    With any agent
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/hub/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Share on the Hub
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Using Purgatorium
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Using Purgatorium
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../web-ui/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Web UI and sign-in
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../runtimes-templates/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Runtimes and templates
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sysbox-vm-system-folders/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    VM system folders
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sleep-wake/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sleep and wake
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../resources/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CPU, memory and disk
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../slow-create/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    When a create is slow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../deep-sleep/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deep sleep
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../archive/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Delete = archive
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backups/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Backups
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../copy-sandbox/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Copy a sandbox
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../export-app/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Export an app
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../networking/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Isolation and TCP addresses
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../egress/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Outgoing traffic
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../shell-and-logs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SSH, terminal and logs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../files/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hub/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hub
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../app-access/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    App access
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agents
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Agents
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Let your agent deploy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../claude-plugin/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Claude Code plugin
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../claude-desktop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Claude desktop app
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-guide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Security
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../verify/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Check what you install
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../audit-log/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Audit log
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../upgrading/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrading
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../comparison/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Comparison
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Roadmap
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#windows-docker-desktop" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Windows: Docker Desktop
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Windows: Docker Desktop">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#leave-p9m-gvisor-out" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Leave p9m-gvisor out
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-qemu-runtime-needs-kvm" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The qemu runtime needs KVM
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#without-docker-desktops-gvisor" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Without Docker Desktop's gVisor
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#update-sysbox" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Update sysbox
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#gvisor-on-a-linux-server" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        gVisor on a Linux server
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#kata-containers-the-microvm-runtime" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Kata Containers, the microVM runtime
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+
+<h1 id="install">Install<a class="headerlink" href="#install" title="Permanent link">&para;</a></h1>
+<p>No git clone is needed: every file comes from a GitHub release, and the image carries the rest.</p>
+<p>Put it on a server (or VM) of its own, and keep to the release you installed until you choose to upgrade: part of its stack is still root on the host, and it is before 1.0 (<a href="../security/#where-to-run-it">Where to run it</a>).</p>
+<p>First check the machine; it changes nothing (give it the <code>HOST_DOMAIN</code> you plan to use):</p>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSL<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.27.0/check-host.sh<span class="w"> </span><span class="p">|</span><span class="w"> </span>bash<span class="w"> </span>-s<span class="w"> </span>--<span class="w"> </span>dev.example.com
+</code></pre></div>
+<p>Or download it, read it, then run it:</p>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.27.0/check-host.sh
+less<span class="w"> </span>check-host.sh
+bash<span class="w"> </span>check-host.sh<span class="w"> </span>dev.example.com
+</code></pre></div>
+<p>On Windows with Docker Desktop, read <a href="#windows-docker-desktop">Windows: Docker Desktop</a> first.</p>
+<p>Then, on a Linux host with Docker Engine 26.0.2 or newer, the compose plugin (Compose 2.26.0 or newer) and <a href="https://github.com/nestybox/sysbox">sysbox</a> 0.7.0 or newer, better 0.7.2 (<a href="#update-sysbox">why, and how to update</a>; without sysbox no sandbox can be created, unless you use <a href="#gvisor-on-a-linux-server">gVisor</a> or the <a href="#kata-containers-the-microvm-runtime">Kata runtime</a> instead):</p>
+<div class="highlight"><pre><span></span><code>mkdir<span class="w"> </span>p9m<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="nb">cd</span><span class="w"> </span>p9m
+curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.27.0/docker-compose.yml
+curl<span class="w"> </span>-fsSL<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.27.0/setup.sh<span class="w"> </span><span class="p">|</span><span class="w"> </span>bash<span class="w"> </span>-s<span class="w"> </span>--<span class="w"> </span>dev.example.com<span class="w">   </span><span class="c1"># .env with your domain and random secrets</span>
+docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d
+</code></pre></div>
+<p>The directory must be called <code>p9m</code>: the compose project name comes from it. The commands name one release on purpose: what you run stays the same until you choose another, so a later release, or one somebody else managed to publish, does not reach your server by itself. The newest one is on the <a href="https://github.com/csakaszamok/p9m/releases">releases page</a>; change <code>v0.24.2</code> in each command to install another.</p>
+<p><code>check-host.sh</code> checks Docker and Docker Compose, sysbox (and, if you use them, gVisor and Kata), the address pools (and that <code>SANDBOX_SUBNET_POOL</code> is outside them), that the installed runtime programs are the released ones (<a href="../security/#what-you-trust">What you trust</a>), ports, disk, registry access and what the <a href="../egress/">egress firewall</a> needs (a free range for <code>egress-net</code>, a test <code>macvlan</code> network, <code>HOST_ADDRESSES</code>), and changes nothing (its sysbox check runs one throw-away <code>alpine</code> container); with the <code>HOST_DOMAIN</code> you plan to use it also checks the DNS records and, if <code>certs/</code> has one, the certificate. Lines marked ✘ must be fixed first, ⚠ are worth reading. Run it again in the <code>p9m</code> folder once Purgatorium is set up: it then also checks the security of its <code>.env</code> and of the host (the API port, the admin's password sign-in, default secrets, an open OIDC sign-in, HTTPS, other open ports, the firewall, automatic updates, SSH passwords), marks each problem with <strong>!</strong>, and lists them all again at the end under <em>NOT SECURE</em>.</p>
+<p><code>setup.sh</code> works in the current directory: it creates <code>.env</code> from its release's <code>env.example</code> (the one beside <code>setup.sh</code>, if you downloaded both), sets <code>HOST_DOMAIN</code> to the domain you give it and <code>PUBLIC_URL</code> to <code>p9m.&lt;domain&gt;</code> (<code>https://</code> if <code>certs/</code> already holds a certificate, else <code>http://</code>: run it again with the domain after adding one; a <code>PUBLIC_URL</code> you set yourself is kept), fills in random secrets and the host's own addresses (<code>HOST_ADDRESSES</code>, for the <a href="../egress/">egress firewall</a>), on <a href="#windows-docker-desktop">Docker Desktop</a> also adds gVisor to a new <code>.env</code>, creates <code>data/</code>, <code>opt/</code>, <code>certs/</code> and <code>dynamic/</code>, and prints the admin password and token. It keeps values you already set, so it is safe to run again. Without it: download <code>env.example</code> of the release as <code>.env</code> and set <code>HOST_DOMAIN</code>, <code>PUBLIC_URL</code> and the three secrets by hand.</p>
+<p><code>docker compose up -d</code> pulls the released image <code>ghcr.io/csakaszamok/p9m</code>. It carries the sandbox templates and runtimes, and the files the other services read: on every <code>up</code> the one-shot <code>p9m-init</code> service copies the Sablier themes, the error pages, the registry config and <code>dynamic/errors.yml</code> from it, so they always match the running version. Every image the server pulls for itself comes from ghcr.io, none from Docker Hub (whose pull limit a shared address runs out of; the one exception is the small DNS container beside each <code>gvisor</code> and <code>kata</code> sandbox, <code>coredns/coredns</code>): Traefik, Sablier and frps from their projects' own ghcr.io images, the registry, restic, socat and Alpine from copies under <code>ghcr.io/csakaszamok</code>, made with the digest of the original and renewed weekly (<a href="https://github.com/csakaszamok/p9m/blob/main/.github/mirror-images.txt"><code>.github/mirror-images.txt</code></a>). The apps in a sandbox still pull from wherever their compose file says, Docker Hub through the server's cache. To work on the code, see <a href="https://github.com/csakaszamok/p9m/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a>.</p>
+<p>The stack runs Traefik v3.6 with the Sablier plugin, Sablier, a registry and Purgatorium itself: the web UI and API (<code>p9m</code>), the sign-in (<code>p9m-login</code>), what works on the host (<code>p9m-executor</code>, behind <code>docker-filter</code>) and what reads the sandboxes' own Docker (<code>p9m-inner</code>). The UI is at <code>http://p9m.&lt;HOST_DOMAIN&gt;</code> (by default <code>http://p9m.lvh.me</code>, which resolves to <code>127.0.0.1</code>), the API also on port <code>8081</code> of the host.</p>
+<div class="admonition tip">
+<p class="admonition-title">An app takes seconds to open the first time?</p>
+<p>In Chrome, <em>Settings → Privacy and security → Security → Use secure DNS</em>: with "your current service provider" each new <code>*.lvh.me</code> name can wait for a slow or filtering resolver. Turn it off, or pick a provider such as Cloudflare (1.1.1.1).</p>
+</div>
+<p>Each sandbox's files (compose file, certificates, tunnel config) live in <code>opt/sandboxes/&lt;owner&gt;/&lt;name&gt;/</code> (one that was given as a <a href="../resources/#ready-sandboxes">ready sandbox</a> stays in <code>opt/sandboxes/Pool/&lt;name&gt;/</code>), its archives in <code>opt/archive/&lt;owner&gt;/</code>; <code>&lt;owner&gt;</code> is <code>admin</code> or the user's sign-in e-mail.</p>
+<blockquote>
+<p><strong>Give the Docker daemon a larger address pool.</strong> Every sandbox — sleeping ones included — keeps its own compose network until it is archived. Docker's default pools only allow about 30 networks; beyond that sandbox creation fails with <code>fully subnetted</code>. Set smaller subnets in the daemon config (<code>/etc/docker/daemon.json</code>, or Docker Desktop → Settings → Docker Engine) and restart Docker:</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="w"> </span><span class="nt">"default-address-pools"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"base"</span><span class="p">:</span><span class="w"> </span><span class="s2">"10.64.0.0/12"</span><span class="p">,</span><span class="w"> </span><span class="nt">"size"</span><span class="p">:</span><span class="w"> </span><span class="mi">28</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">]</span><span class="w"> </span><span class="p">}</span>
+</code></pre></div>
+<p>A sandbox network needs only a handful of addresses, so <code>/28</code> subnets are enough: <code>10.64.0.0/12</code> holds 65536 of them (<code>10.10.0.0/16</code> would hold 4096). Pick a range your server's own networks do not use (see <code>ip route</code>). Changing the pools later leaves the networks made before as they are: list the old pool too, after the new one, so Docker never hands out its addresses twice.</p>
+<p><strong>traefik-net</strong> is the exception: every running sandbox takes two addresses on it (its frps and socat), so on a <code>/28</code> only 4 sandboxes can run at once, and the next one starts without its tunnel (<code>no available IPv4 addresses on this network's address pools: traefik-net</code>). Give it its own subnet, outside the pools above, in a <code>docker-compose.override.yml</code> next to <code>docker-compose.yml</code>. It stays when you replace <code>docker-compose.yml</code> on an upgrade. Docker Compose reads it on its own, <strong>unless <code>.env</code> sets <code>COMPOSE_FILE</code></strong> (on Docker Desktop with <a href="#windows-docker-desktop">gVisor</a> it does): then add its name there, e.g. <code>COMPOSE_FILE=docker-compose.yml:docker-compose.desktop.yml:docker-compose.override.yml</code>.</p>
+<div class="highlight"><pre><span></span><code><span class="nt">networks</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">traefik-net</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">ipam</span><span class="p">:</span>
+<span class="w">      </span><span class="nt">config</span><span class="p">:</span>
+<span class="w">        </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">subnet</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">10.11.0.0/20</span>
+</code></pre></div>
+<p>On a server already running, the network must be made again: take Purgatorium and the sandboxes' containers down (their data stays: they wake as from a deep sleep), remove the network, and start Purgatorium again (<code>p9m-</code> in the second line is what the sandboxes' names begin with: your <code>SANDBOX_PREFIX</code>, if you set one):</p>
+<div class="highlight"><pre><span></span><code>docker<span class="w"> </span>compose<span class="w"> </span>down
+<span class="k">for</span><span class="w"> </span>p<span class="w"> </span><span class="k">in</span><span class="w"> </span><span class="k">$(</span>docker<span class="w"> </span>ps<span class="w"> </span>-a<span class="w"> </span>--format<span class="w"> </span><span class="s1">'{{.Label "com.docker.compose.project"}}'</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>sort<span class="w"> </span>-u<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span><span class="s1">'^p9m-'</span><span class="k">)</span><span class="p">;</span><span class="w"> </span><span class="k">do</span><span class="w"> </span>docker<span class="w"> </span>compose<span class="w"> </span>-p<span class="w"> </span><span class="s2">"</span><span class="nv">$p</span><span class="s2">"</span><span class="w"> </span>down<span class="p">;</span><span class="w"> </span><span class="k">done</span>
+docker<span class="w"> </span>network<span class="w"> </span>rm<span class="w"> </span>traefik-net
+docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d
+</code></pre></div>
+<p><code>check-host.sh</code> tells how many sandboxes <code>traefik-net</code> has room for.</p>
+</blockquote>
+<h2 id="windows-docker-desktop">Windows: Docker Desktop<a class="headerlink" href="#windows-docker-desktop" title="Permanent link">&para;</a></h2>
+<p>On Windows, Purgatorium runs on Docker Desktop (to try it, or for yourself). Docker Desktop is all it needs: its sandboxes run on <a href="../runtimes-templates/#the-gvisor-runtime">gVisor</a> (beta), which needs no KVM. The commands are in the README's <a href="https://github.com/csakaszamok/p9m#try-it-on-your-laptop"><em>Try it on your laptop</em></a>; run them in Git Bash or WSL.</p>
+<p><strong>What <code>setup.sh</code> adds there.</strong> Into a new <code>.env</code> it writes <code>COMPOSE_FILE</code>, so that Docker Compose also reads <code>docker-compose.desktop.yml</code>, a file of the release that it downloads. That file has one service, <code>p9m-gvisor</code>, which registers gVisor in Docker Desktop after each of its starts.</p>
+<div class="admonition warning">
+<p class="admonition-title"><code>p9m-gvisor</code> is root in Docker Desktop's VM</p>
+<p>It runs as root among the VM's own processes, so it can also reach the folders of your PC that are shared into that VM. <a href="../security/#p9m-gvisor-on-docker-desktop">What it does and what it does not have</a>.</p>
+</div>
+<p>A <code>setup.sh</code> run on an <code>.env</code> that is there does not add it: see <a href="../upgrading/#to-0270-gvisor">Upgrading</a>. Without <code>setup.sh</code>, download <code>docker-compose.desktop.yml</code> of the release beside <code>docker-compose.yml</code>, and put these two lines into <code>.env</code>:</p>
+<div class="highlight"><pre><span></span><code><span class="nv">COMPOSE_PATH_SEPARATOR</span><span class="o">=</span>:
+<span class="nv">COMPOSE_FILE</span><span class="o">=</span>docker-compose.yml:docker-compose.desktop.yml
+</code></pre></div>
+<p>With <code>COMPOSE_FILE</code> set, Docker Compose no longer reads an override file (<code>compose.override.yml</code>, <code>docker-compose.override.yml</code> or one ending in <code>.yaml</code>) by itself: add its name to the line.</p>
+<p>An <code>.env</code> that sets <code>ALLOWED_RUNTIMES</code> itself keeps it: add <code>gvisor</code>, or <code>qemu</code>, to it (<code>ALLOWED_RUNTIMES=sysbox,gvisor</code>) and run <code>docker compose up -d</code>. <code>sysbox,dind</code> on an earlier Windows install: replace <code>dind</code>. A sandbox made with <code>dind</code> earlier keeps running as it is, privileged, and gets no more updates (Purgatorium names it in its log at start): its inner Docker's data does not move to another runtime. To move its work to a new sandbox, <a href="../export-app/">export its app</a> or archive it: a backup or a copy of a <code>dind</code> sandbox can only be restored into itself, not as a new sandbox.</p>
+<p>After a start of Docker Desktop, gVisor is registered a moment later. Purgatorium waits for it, then starts the sandboxes that were running; those that were asleep stay asleep. A new sandbox, or a wake, before that says that gVisor is not registered yet: try again. <code>docker compose ps</code> shows whether <code>p9m-gvisor</code> is healthy.</p>
+<p><strong><code>404 page not found</code> at every address, though <code>docker compose ps</code> shows all services up:</strong> something else on your PC may answer on <code>127.0.0.1</code>, most often a Kubernetes (k3s) or a web server inside a WSL distribution. Windows reports no clash. To tell, open <code>http://127.0.0.2</code>, which is your own PC too: when Purgatorium answers there and not at <code>http://127.0.0.1</code>, stop the other program (k3s: <code>sudo systemctl disable --now k3s</code>, then <code>sudo k3s-killall.sh</code>).</p>
+<h3 id="leave-p9m-gvisor-out">Leave <code>p9m-gvisor</code> out<a class="headerlink" href="#leave-p9m-gvisor-out" title="Permanent link">&para;</a></h3>
+<p>For a new install, before <code>setup.sh</code> has made <code>.env</code> (it reads <code>--no-gvisor</code> only then):</p>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSL<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.27.0/setup.sh<span class="w"> </span><span class="p">|</span><span class="w"> </span>bash<span class="w"> </span>-s<span class="w"> </span>--<span class="w"> </span>--no-gvisor
+</code></pre></div>
+<p>With an <code>.env</code> there already, <code>setup.sh</code> leaves it as it is, so take the service out by hand, also where it has not started yet. If you have <code>gvisor</code> sandboxes, first move their work elsewhere, since they do not start without it. Then, in Git Bash or WSL, in the <code>p9m</code> folder:</p>
+<div class="highlight"><pre><span></span><code>docker<span class="w"> </span>compose<span class="w"> </span>rm<span class="w"> </span>-sf<span class="w"> </span>p9m-gvisor
+sed<span class="w"> </span>-i<span class="w"> </span><span class="s1">'s/[:;]docker-compose\.desktop\.yml//'</span><span class="w"> </span>.env
+docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d
+</code></pre></div>
+<p>The line in <code>.env</code> then reads <code>COMPOSE_FILE=docker-compose.yml</code>, followed by your override file if you have one.</p>
+<p>Restart Docker Desktop: the registration is gone then. With <code>DEFAULT_RUNTIME=auto</code>, new sandboxes are <a href="#the-qemu-runtime-needs-kvm"><code>qemu</code></a> ones where KVM works; without KVM no sandbox can be created. Change a <code>DEFAULT_RUNTIME=gvisor</code> of your own.</p>
+<h3 id="the-qemu-runtime-needs-kvm">The <code>qemu</code> runtime needs KVM<a class="headerlink" href="#the-qemu-runtime-needs-kvm" title="Permanent link">&para;</a></h3>
+<p>With KVM in Docker Desktop, the <a href="../runtimes-templates/#the-qemu-runtime"><code>qemu</code> runtime</a> (beta) can be used too: each sandbox is a VM, in a container that is not privileged. It is the default only where <code>p9m-gvisor</code> is not in use; beside gVisor, pick it for a sandbox. Check for KVM, in PowerShell, Git Bash or WSL:</p>
+<div class="highlight"><pre><span></span><code>docker<span class="w"> </span>run<span class="w"> </span>--rm<span class="w"> </span>--device<span class="w"> </span>/dev/kvm<span class="w"> </span>alpine<span class="w"> </span>ls<span class="w"> </span>-l<span class="w"> </span>/dev/kvm
+</code></pre></div>
+<p>A line for <code>/dev/kvm</code> means it works. An error (no such device) means KVM is not available. What it takes:</p>
+<ul>
+<li>Docker Desktop on the WSL 2 engine (<em>Settings → General → Use the WSL 2 based engine</em>), which is the default;</li>
+<li>virtualization turned on in the machine's firmware (BIOS or UEFI: Intel VT-x or AMD-V);</li>
+<li>nested virtualization in WSL 2, on by default on Windows 11 (<code>nestedVirtualization=true</code> under <code>[wsl2]</code> in <code>%UserProfile%\.wslconfig</code>; Windows 10 does not have it). After changing it, run <code>wsl --shutdown</code> and start Docker Desktop again.</li>
+</ul>
+<h3 id="without-docker-desktops-gvisor">Without Docker Desktop's gVisor<a class="headerlink" href="#without-docker-desktops-gvisor" title="Permanent link">&para;</a></h3>
+<p>You can also run Purgatorium in a Linux virtual machine, with sysbox: <a href="../windows-vm/">Windows without KVM</a> makes one with Multipass and a ready file, step by step. In a VM of your own (VirtualBox, VMware, Hyper-V), install Docker Engine and sysbox and follow the Linux steps above. Sysbox needs no KVM.</p>
+<h2 id="update-sysbox">Update sysbox<a class="headerlink" href="#update-sysbox" title="Permanent link">&para;</a></h2>
+<p>Purgatorium needs sysbox 0.7.0 or newer; <strong>use 0.7.2</strong>, the version its tests run on. It closes ways for root in a sandbox to write to what is mounted read-only into it (<a href="https://github.com/nestybox/sysbox/security/advisories/GHSA-2m3j-rq9r-wgjr">GHSA-2m3j-rq9r-wgjr</a>, <a href="https://github.com/nestybox/sysbox/security/advisories/GHSA-j5mr-7rj2-7p5x">GHSA-j5mr-7rj2-7p5x</a>) and to get at files of the host through symbolic links (<a href="https://github.com/nestybox/sysbox/security/advisories/GHSA-x9jv-fw95-9w3q">GHSA-x9jv-fw95-9w3q</a>). <code>sysbox-runc --version</code> says what a server has, and <code>check-host.sh</code> warns below 0.7.2.</p>
+<p>On a running server (x86_64, Ubuntu or Debian), in the <code>p9m</code> folder, and not while a backup runs. sysbox can be replaced only while no container uses it, so <strong>every sandbox and Purgatorium itself are down between steps 2 and 3</strong>. Plan half an hour (an estimate for a server with many sandboxes), and tell your users.</p>
+<p><strong>1. Get ready.</strong> Everything still runs. This downloads the package, checks it, and writes into Docker's settings the address its bridge has now (<code>bip</code>), if it is not there; Docker is not restarted, and nothing changes for it:</p>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/nestybox/sysbox/releases/download/v0.7.2/sysbox-ce_0.7.2.linux_amd64.deb
+<span class="nb">echo</span><span class="w"> </span><span class="s2">"50cde0e1124c2f028792ca66ab6b3949730ec38768dca1ef93d669802275ddd9  sysbox-ce_0.7.2.linux_amd64.deb"</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>sha256sum<span class="w"> </span>-c<span class="w"> </span>-
+sudo<span class="w"> </span>cp<span class="w"> </span>/etc/docker/daemon.json<span class="w"> </span>/etc/docker/daemon.json.before-sysbox
+sudo<span class="w"> </span>jq<span class="w"> </span>--indent<span class="w"> </span><span class="m">4</span><span class="w"> </span>--arg<span class="w"> </span>bip<span class="w"> </span><span class="s2">"</span><span class="k">$(</span>ip<span class="w"> </span>-4<span class="w"> </span>-o<span class="w"> </span>addr<span class="w"> </span>show<span class="w"> </span>docker0<span class="w"> </span><span class="p">|</span><span class="w"> </span>awk<span class="w"> </span><span class="s1">'{print $4; exit}'</span><span class="k">)</span><span class="s2">"</span><span class="w"> </span><span class="s1">'{bip: $bip} + .'</span><span class="w"> </span>/etc/docker/daemon.json<span class="w"> </span>&gt;<span class="w"> </span>daemon.json.new<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>sudo<span class="w"> </span>cp<span class="w"> </span>daemon.json.new<span class="w"> </span>/etc/docker/daemon.json
+grep<span class="w"> </span>-E<span class="w"> </span><span class="s1">'^ +"(bip": "[0-9]|default-address-pools")'</span><span class="w"> </span>/etc/docker/daemon.json
+</code></pre></div>
+<p>Go on only if the second line said <code>OK</code> and the last one shows <strong>two</strong> lines, <code>bip</code> and <code>default-address-pools</code>. With one of them missing, sysbox's installer wants to restart Docker, and refuses to install while there is any container at all, stopped ones too.</p>
+<p><strong>2. Stop</strong> Purgatorium, then the sandboxes. Nothing is removed. A sandbox may take up to 3 minutes to stop, all of them at about the same time. In the second line <code>p9m-</code> is what their names begin with: put your <code>SANDBOX_PREFIX</code> there if you set one.</p>
+<div class="highlight"><pre><span></span><code>docker<span class="w"> </span>compose<span class="w"> </span>stop
+docker<span class="w"> </span>ps<span class="w"> </span>--format<span class="w"> </span><span class="s1">'{{.ID}} {{.Label "com.docker.compose.project"}}'</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>awk<span class="w"> </span><span class="s1">'$2 ~ /^p9m-/ {print $1}'</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>xargs<span class="w"> </span>-r<span class="w"> </span>docker<span class="w"> </span>stop
+docker<span class="w"> </span>ps<span class="w"> </span>-q<span class="w"> </span><span class="p">|</span><span class="w"> </span>xargs<span class="w"> </span>-r<span class="w"> </span>docker<span class="w"> </span>inspect<span class="w"> </span>-f<span class="w"> </span><span class="s1">'{{.HostConfig.Runtime}} {{.Name}}'</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>sysbox-runc
+</code></pre></div>
+<p>The last line must show nothing: a container it names still runs on sysbox, so stop it too (<code>docker stop &lt;name&gt;</code>).</p>
+<p><strong>3. Replace sysbox</strong> and start Purgatorium:</p>
+<div class="highlight"><pre><span></span><code>sudo<span class="w"> </span><span class="nv">NEEDRESTART_MODE</span><span class="o">=</span>l<span class="w"> </span>apt-get<span class="w"> </span>remove<span class="w"> </span>-y<span class="w"> </span>sysbox-ce
+sudo<span class="w"> </span><span class="nv">NEEDRESTART_MODE</span><span class="o">=</span>l<span class="w"> </span>apt-get<span class="w"> </span>install<span class="w"> </span>-y<span class="w"> </span>./sysbox-ce_0.7.2.linux_amd64.deb
+sysbox-runc<span class="w"> </span>--version
+systemctl<span class="w"> </span>is-active<span class="w"> </span>sysbox-mgr<span class="w"> </span>sysbox-fs
+docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d
+</code></pre></div>
+<p>It must say version 0.7.2 and <code>active</code> twice. If one is not active: <code>sudo systemctl restart sysbox</code>, and look again.</p>
+<p><strong>What has to be stopped, and what not.</strong> Only containers that run on sysbox must be stopped, and Purgatorium, which would wake the sandboxes meanwhile. No container has to be removed: the <code>docker rm</code> in sysbox's own instructions, and in its installer's message, is for a Docker that has to be restarted, which step 1 avoids. Your other containers run on. Use <code>remove</code>, not <code>purge</code>, which takes sysbox out of Docker's settings, and do not delete the user <code>sysbox</code>.</p>
+<p><strong>What comes back.</strong> Purgatorium, by the last command. A sandbox that never sleeps is started by Purgatorium by itself within some minutes. Every other one is asleep, and wakes as always: at a visit to one of its addresses, by SSH or with <strong>Start</strong>. The containers in a sandbox start again only if they have a <a href="../sleep-wake/">restart policy</a>. Another container of yours on sysbox that you stopped is yours to start.</p>
+<p>If it does not work with the new version, step 3 with the older version's package goes back.</p>
+<h2 id="gvisor-on-a-linux-server">gVisor on a Linux server<a class="headerlink" href="#gvisor-on-a-linux-server" title="Permanent link">&para;</a></h2>
+<p>On a server, <code>sysbox</code> stays the default. <a href="../runtimes-templates/#the-gvisor-runtime">gVisor</a> (beta) is one more choice: more separation than sysbox, and no KVM needed. It is optional and off until you install it. What it needs:</p>
+<ul>
+<li><strong>x86_64</strong> (the script knows arm64 too, but Purgatorium's own images are x86_64 only) with systemd, and a running Docker.</li>
+<li><strong>gVisor, set up for Purgatorium.</strong> Run the script of the release (from a clone, <code>sudo scripts/install-gvisor.sh</code> is the same); it changes the host:</li>
+</ul>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.27.0/install-gvisor.sh
+less<span class="w"> </span>install-gvisor.sh
+sudo<span class="w"> </span>bash<span class="w"> </span>install-gvisor.sh
+</code></pre></div>
+<p>The script downloads one gVisor release (<code>release-20261224.0</code>), checks its SHA-512 and unpacks it into <code>/opt/gvisor</code>. It adds the runtime <code>gvisor</code>, with the flags Purgatorium needs, to <code>/etc/docker/daemon.json</code>, keeps the rest of that file, and reloads Docker: <strong>Docker is not restarted, and running containers go on.</strong> It installs <code>curl</code>, <code>jq</code> and <code>zstd</code> with apt if they are missing. It refuses, and changes nothing, if Docker has runtimes that <code>daemon.json</code> does not name (a reload would drop them). It is safe to run again, and a newer release's script upgrades gVisor this way.</p>
+<p>Then, in the <code>p9m</code> folder: an empty <code>ALLOWED_RUNTIMES</code> already allows <code>gvisor</code>. Name it anyway, so that <code>check-host.sh</code> checks it: <code>ALLOWED_RUNTIMES=sysbox,sysbox-vm,gvisor</code> in <code>.env</code>, and <code>DEFAULT_RUNTIME=gvisor</code> too if new sandboxes should use it by default. A list of your own needs <code>gvisor</code> added. Then:</p>
+<div class="highlight"><pre><span></span><code>docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d
+curl<span class="w"> </span>-fsSL<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.27.0/check-host.sh<span class="w"> </span><span class="p">|</span><span class="w"> </span>bash
+</code></pre></div>
+<p><code>gvisor</code> sandboxes take their own addresses from <code>SANDBOX_SUBNET_POOL</code> (<a href="../configuration/">Configuration</a>), as every sandbox behind an <a href="../egress/">egress gateway</a> does. <code>check-host.sh</code> also warns when the host's <code>kernel.threads-max</code> is small for <a href="../runtimes-templates/#gvisor-processes-and-memory">the process limit</a> of the sandboxes that may run.</p>
+<h2 id="kata-containers-the-microvm-runtime">Kata Containers, the microVM runtime<a class="headerlink" href="#kata-containers-the-microvm-runtime" title="Permanent link">&para;</a></h2>
+<p>The <code>kata</code> runtime is <a href="../runtimes-templates/#beta-runtimes">beta</a>. For code you do not trust, the <code>kata</code> runtime puts each sandbox in its own VM (<a href="../security/#the-kata-runtime-a-vm-per-sandbox">Security</a>). It is optional and off by default. What it needs:</p>
+<ul>
+<li><strong>A host with KVM</strong> (<code>/dev/kvm</code>), x86_64, kernel 5.8 or newer: a bare-metal server, or a cloud VM with nested virtualization. A plain VPS such as Hetzner Cloud has no KVM and cannot run it; there, use sysbox.</li>
+<li><strong>Kata 4.3.1</strong> with Cloud Hypervisor (or QEMU), set up for Purgatorium. Do not install Kata by hand: run the script from the release (from a clone, <code>sudo scripts/install-kata.sh</code> is the same); it changes the host:</li>
+</ul>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.27.0/install-kata.sh
+less<span class="w"> </span>install-kata.sh
+sudo<span class="w"> </span>bash<span class="w"> </span>install-kata.sh<span class="w">            </span><span class="c1"># --hypervisor clh|qemu (default clh), --yes to allow stopping running containers</span>
+</code></pre></div>
+<p>The script downloads Kata 4.3.1, checks its SHA-256 before it unpacks anything (another release, <code>KATA_VERSION</code>, needs its tarball's sum in <code>KATA_SHA256</code>; on aarch64 give <code>--hypervisor qemu</code>, as the release has no Cloud Hypervisor configuration there), adjusts its hypervisor configuration (VM sizing, the virtiofsd options that drop the capabilities to create device nodes and file capabilities, locked-down annotations), registers the <code>kata</code> runtime in <code>/etc/docker/daemon.json</code>, mounts Docker's data root and <code>/var/lib/containerd</code> <code>nosuid,nodev</code> (an <code>/etc/fstab</code> self-bind mount, so a setuid file or device node a sandbox writes is inert on the host), and sets <code>/run/kata-containers</code> to <code>0750</code>. It is safe to run again. Docker is restarted only when something changed, and with containers running only if you pass <code>--yes</code> (the script stops without it): they stop for the restart.</p>
+<p>Then allow the runtime in <code>.env</code> and recreate Purgatorium: <code>ALLOWED_RUNTIMES=sysbox,kata</code>, and <code>DEFAULT_RUNTIME=kata</code> on top of that if new sandboxes should use it by default (<code>DEFAULT_RUNTIME=kata</code> alone does not allow it: every create without a runtime would be refused). Kata sandboxes also take their own address range, <code>SANDBOX_SUBNET_POOL</code> (default <code>10.213.0.0/16</code>, one <code>/28</code> per sandbox), which must not overlap the host's Docker address pools (<a href="../configuration/">Configuration</a>). <code>check-host.sh</code> has a Kata section that checks all of this, including a test run.</p>
+<p><strong>Docker's volumes on a separate disk.</strong> A filesystem mounted under the data root or <code>/var/lib/containerd</code> (<code>/var/lib/docker/volumes</code> on a disk of its own, say) keeps its own mount options, so the data root's self-bind does not harden it. The script carries such a mount along when it is <code>nosuid,nodev</code> itself, and refuses before it changes anything when it is not: add <code>nosuid,nodev</code> to that mount's own options in <code>/etc/fstab</code>, remount it (<code>sudo mount -o remount,nosuid,nodev /var/lib/docker/volumes</code>) and run the script again. Do not put <code>nosuid</code> on the root filesystem <code>/</code>: it breaks <code>sudo</code> and <code>su</code>. If the mounts it lists belong to running containers, stop those and run it again. When the data root is itself a filesystem of its own already mounted <code>nosuid,nodev</code>, no self-bind is added for it. <code>check-host.sh</code> checks the data root, <code>volumes</code> and <code>overlay2</code> separately for the same reason.</p>
+<p><strong>On a host that also runs sysbox sandboxes</strong>, the <code>nosuid,nodev</code> data root also disables setuid programs in their <code>/opt</code>, <code>/home</code>, <code>/root</code> and <code>/srv</code> volumes. <code>check-host.sh</code> says so as information; if you need setuid there, give the Kata sandboxes their own host.</p>
+<blockquote>
+<p><strong>Before exposing Purgatorium publicly</strong>, set <code>ADMIN_TOKEN</code>, <code>SESSION_SECRET</code> and <code>ADMIN_PASSWORD</code> to real secrets (<code>setup.sh</code> does). <code>docker compose</code> does not start without an <code>ADMIN_TOKEN</code>; the <code>.env.example</code> placeholders are only meant for local dev and the e2e scripts: the login service (<code>p9m-login</code>) logs a startup warning while one is in effect, and refuses to start with an <code>https://</code> <code>PUBLIC_URL</code>. The direct API port <code>8081</code> listens on the host only (<code>P9M_API_BIND</code>), and OIDC needs <code>OIDC_ALLOWED_DOMAINS</code> or <code>OIDC_ALLOWED_EMAILS</code> (see <a href="../configuration/">Configuration</a>).</p>
+</blockquote>
+<p>All settings: <a href="../configuration/">Configuration</a>. For HTTPS: <a href="../https/">HTTPS</a>.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href=".." class="md-footer__link md-footer__link--prev" aria-label="Previous: Home">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Home
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../windows-vm/" class="md-footer__link md-footer__link--next" aria-label="Next: Windows without KVM">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Windows without KVM
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      AGPL-3.0 · Based on Purgatorium (p9m)
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.sections", "navigation.top", "navigation.footer", "search.suggest", "search.highlight", "content.code.copy", "toc.follow"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

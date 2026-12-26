@@ -1,0 +1,48 @@
+# CPU, memory and disk
+
+## CPU and memory
+
+Every sandbox runs with a CPU and memory limit: the sandbox and everything inside it share it (the inner containers live in the sandbox container's cgroup). New sandboxes get `SANDBOX_CPUS` / `SANDBOX_MEMORY` (default 2 CPUs, 4 GB); on create (**Advanced**) or later (**Resources…** in the panel, `PATCH /sandboxes/:name` with `cpus`, `memory`) a user can raise their sandbox's limits up to `SANDBOX_MAX_CPUS` / `SANDBOX_MAX_MEMORY` (default 4 and 8 GB), the admin up to the host's size. A change applies at once without a restart (`docker update`) and is kept in the sandbox's compose file. Memory below what a running sandbox uses now is refused (stop it first). There is no swap beyond the memory limit.
+
+The panel shows the sandbox's current CPU and memory against its limits (sampled every 10 s), and the list a short *CPU · Mem* column for running sandboxes. Both are read from the sandbox's own cgroup on the host, so they count everything in it, its inner containers too; `docker-compose.yml` mounts the host's `/sys/fs/cgroup` read-only for that. Without that mount (an older `docker-compose.yml`, or a cgroup v1 host) they come from Docker's stats, which for a `sysbox` sandbox count only its own processes (its inner Docker, the tunnel) and not the apps it runs: the server log says so at start. The API gives `limits` (`cpus`, `memory` in bytes) and, for a running sandbox, `usage` (`cpu` in cores, `memory`, `memory_limit`).
+
+The admin's **Overview** has the whole host under *Host resources*: a CPU and a memory bar each. The solid part is what the running sandboxes use now; the lighter solid part after it is the rest of the server (Purgatorium itself, Traefik, Sablier, the host's Docker, the system), so the two together are what the host uses, as `htop` shows it; the striped part is what the sandboxes' limits reserve. The whole-server number is read from the host's `/proc/stat` (busy time, iowait counted as idle) and `/proc/meminfo` (`MemTotal` − `MemAvailable`); on Docker Desktop these are its VM's. In `GET /sandboxes/summary` it is `resources.cpu.server` and `resources.memory.server`, missing where it cannot be read (then only the sandboxes' part is shown).
+
+## Ready sandboxes
+
+With `SANDBOX_POOL=1` (up to `3`; `0`, the default, is off) Purgatorium keeps that many sandboxes running that belong to nobody yet. Who creates a sandbox with the default runtime, the `empty` template and the default sizes and sleep times gets one of them: only its owner, the keys and the registry password are still written, so nothing has to start. Another is made afterwards, 10 seconds after the last create, or after a minute at the latest where creates keep coming, and never while a sandbox is being made or started.
+
+One is given only when the create asks for nothing of its own: the default runtime, the `empty` template, and the server's default CPUs, memory and sleep times. Extra SSH keys may be there. A ready one has a user's sleep times: where `SANDBOX_MAX_IDLE_TIMEOUT` or `SANDBOX_MAX_DEEP_SLEEP_AFTER` is below the `empty` template's default, the admin, whom these do not limit, is never given one. Any other create, and one that finds none ready, makes a sandbox as always.
+
+Medians of 10 creates each on a GitHub runner (4 CPUs, nothing else running, 2026-12-23, `tests/pool.sh`), in seconds since the request. Another server is faster or slower, and a busy one slower:
+
+| `sysbox`, empty template                  | The answer | SSH lets you in | Its Docker answers |
+| ----------------------------------------- | ---------- | --------------- | ------------------ |
+| `SANDBOX_POOL=0`                          | 1.02       | 1.36            | 1.42               |
+| `SANDBOX_POOL=1`, a ready one is given    | 0.08       | 0.37            | 0.23               |
+| ... none is ready, right after a hand-out | 1.12       | 1.46            | 1.67               |
+
+The other runtimes, the same way (2026-12-24):
+
+| Empty template                    | The answer | SSH lets you in | Its Docker answers |
+| --------------------------------- | ---------- | --------------- | ------------------ |
+| `sysbox-vm`, `SANDBOX_POOL=0`     | 1.47       | 3.76            | no Docker          |
+| `sysbox-vm`, a ready one is given | 0.11       | 0.42            | no Docker          |
+| `kata`, `SANDBOX_POOL=0`          | 1.87       | 3.33            | 3.82               |
+| `kata`, a ready one is given      | 0.12       | 0.45            | 0.30               |
+| `qemu`, `SANDBOX_POOL=0`          | 0.83       | 3.23            | 3.46               |
+| `qemu`, a ready one is given      | 0.28       | 0.61            | 0.43               |
+
+With `kata` and `qemu` the answer waits until the VM itself sees its owner's keys, which can take up to a second; `gvisor` is treated the same way. A create that finds none ready was 0.1 to 0.3 s slower than one without the pool.
+
+What one costs, all the time, until it is given: its containers use about 80 MB of memory and 4% of a CPU core on `sysbox` (measured on the same kind of machine). Of the host's memory one takes about 65 MB on `sysbox-vm`, 420 MB on `kata` and 340 MB on `qemu`, which run a whole VM each (an earlier measurement had about 500 MB for both). Users' sandboxes come first: none is made while `SANDBOX_MAX_TOTAL` leaves no place, while less than 2 GB of the host's memory would be left if it used all of its limit, or while the disk has no room for one more; and a ready one is removed when the users' sandboxes need its place or its memory.
+
+**One is enough on most servers** with `sysbox` or `sysbox-vm`; 2 if sandboxes are often made within half a minute of each other. With `kata` and `qemu` leave it at 0, or 1 where 500 MB of memory can be spared. The ready ones are of the default runtime; with one that is not `sysbox`, `sysbox-vm`, `gvisor`, `kata` or `qemu` none is kept, and the log of `p9m-executor` says so.
+
+The admin's **Overview** shows them under *Host resources*: how many of them are ready, what they use, and while one is missing, why. They are in no list, not the admin's either. After an update, or a change of the settings they are made with, all of them are made anew.
+
+## Disk
+
+Disk use is everything a sandbox keeps on the host: every volume of its compose project and the writable layers of its containers. The volumes are `docker_data` (the inner Docker's images, containers and volumes; for a `qemu` sandbox one disk image file, counted by the blocks it takes, not its size) and the sandbox's own folders `/opt`, `/root`, `/home` and `/srv` (a `sysbox-vm` sandbox: `/etc`, `/usr`, `/var`, `/opt`, `/root`, `/home`, `/srv`, and no `docker_data`; its system folders by their upper folders, its own changes, since the base its image's sandboxes share is not counted); the writable layers are what its containers (the sandbox container and the helpers next to it, such as frps) wrote outside those volumes, `/tmp` or installed packages say. The base images its containers start from are shared by all sandboxes and not counted. Purgatorium measures the volumes from outside with `du`, all of them in one short-lived container, and reads the writable layers from Docker (one container list with sizes for all sandboxes in a round): a running sandbox every 15 minutes, an asleep one once after it stopped (its size does not change while it sleeps); the results are kept in `data/executor/disk-usage.json`. The **Resources** tab shows the total against the sandbox's disk limit, `SANDBOX_DISK` (20 GB by default); the admin can set another one per sandbox (**Change limits…**, or `PATCH /sandboxes/:name` with `disk`). The limit applies to the total. In the API `disk.used` is the total and `disk.parts` what it is made of (each volume under its name in the compose file, and `containers`), `disk.paths` where the sandbox sees each volume.
+
+The sandbox list has a **Disk** column with the last measurement (hover: the limit, how long ago it was measured and the parts, e.g. *1.2 GB: inner Docker 143 MB, /root 900 MB, /home 150 MB, containers 10 MB*; the Resources tab's Disk row says the same); the list never waits for `du`, and a new sandbox says *measuring…* until its first one. Above the limit the panel and the sandbox list show ⚠ and suggest cleaning up (`docker system prune` in the sandbox, or what is kept in its folders). It is **only a warning**: nothing is stopped or refused, and a sandbox can use more until the host's disk is full. A hard limit (a fixed-size disk per sandbox) is on the [roadmap](https://csakaszamok.github.io/p9m/0.27/roadmap/index.md). For a qemu sandbox the disk limit is a hard one: it sizes the VM's inner Docker disk, and a raised limit applies when the container is next created anew (a wake from deep sleep), not on a plain wake or restart.
