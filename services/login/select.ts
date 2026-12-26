@@ -23,6 +23,13 @@ export function refuseWithoutLogin(setting: string | undefined, holdMs: number, 
   if (!setting) refuse(NO_LOGIN, holdMs, o)
 }
 
+export const NO_USERS = "this docker-compose.yml is from before 0.27.0: it does not say which of its services are root, and this release's image is not root by itself. Download this release's docker-compose.yml, then docker compose up -d. Nothing in data/ was changed"
+
+/** What 0.26's docker-compose.yml, the only older one that says a release, gives its one-shots: they would run without root, and could not do their work */
+export function refuseWithoutUsers(setting: string | undefined, holdMs: number, o: RefuseDeps = realRefuseDeps): void {
+  if (setting === '0.26') refuse(NO_USERS, holdMs, o)
+}
+
 /** WEB_USER of .env: 0.25 took 0:0 too. Not ignored: who set it wants something this release does not do */
 export function refuseWebUser(setting: string | undefined, holdMs: number, o: RefuseDeps = realRefuseDeps): void {
   if (!setting || setting === WEB_USER_ONLY) return

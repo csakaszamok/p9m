@@ -189,6 +189,8 @@ describe('docker-compose.yml', () => {
       expect(once.environment).toEqual({ DOCKER_HOST: 'unix:///run/docker-filter/docker.sock' })
       expect([once.network_mode, once.read_only, once.restart, once.cap_drop, once.security_opt, once.tmpfs]).toEqual(['none', true, 'no', ['ALL'], ['no-new-privileges:true'], ['/tmp']])
       expect(once.depends_on).toEqual({ 'docker-filter': { condition: 'service_healthy' } })
+      // The filter's socket there is open to all: it needs no root
+      expect((once as { user?: string }).user).toBe('10001:10001')
       const after = (n: string): string[] => Object.keys(services[n].depends_on ?? {}).flatMap(d => [d, ...after(d)])
       for (const n of ['p9m-login-data', 'p9m-login', 'p9m-web-data', 'p9m-executor', 'p9m']) expect(after(n), n).toContain('p9m-engine')
       const done = { condition: 'service_completed_successfully' }
@@ -264,10 +266,10 @@ describe('docker-compose.yml', () => {
       expect(once.image).toBe(web.image)
       expect(once.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/webDataRun.ts'])
       expect(once.volumes).toEqual(['./data:/app/data', './data/executor:/app/data/executor:ro', './dynamic:/app/traefik-dynamic', 'p9m_web:/run/p9m-web', './certs:/app/certs:ro', 'p9m_certs:/run/p9m-certs', 'p9m_inner_ops:/run/p9m-inner-ops', 'p9m_inner_carry:/run/p9m-inner-carry'])
-      expect(once.environment).toEqual({ P9M_COMPOSE: '0.26', WEB_USER: '${WEB_USER:-}' })
+      expect(once.environment).toEqual({ P9M_COMPOSE: '0.27', WEB_USER: '${WEB_USER:-}' })
       // The lists are out of data/ before it gives the web what is there
       expect(once.depends_on).toEqual({ 'p9m-login-data': { condition: 'service_completed_successfully' } })
-      expect([once.network_mode, once.read_only, once.restart, once.user]).toEqual(['none', true, 'no', undefined])
+      expect([once.network_mode, once.read_only, once.restart, once.user]).toEqual(['none', true, 'no', '0:0'])
       expect([once.cap_drop, once.cap_add]).toEqual([['ALL'], ['CHOWN', 'DAC_OVERRIDE', 'FOWNER']])
       expect(once.security_opt).toEqual(['no-new-privileges:true'])
       expect(web.depends_on?.['p9m-web-data']?.condition).toBe('service_completed_successfully')
@@ -280,7 +282,7 @@ describe('docker-compose.yml', () => {
       expect(once.image).toBe(web.image)
       expect(once.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/executor/moveData.ts'])
       expect(once.volumes).toEqual(['./data:/app/legacy-data:ro', './data/executor:/app/data/executor', './opt/sandboxes:/opt/sandboxes:ro'])
-      expect(once.environment).toEqual({ LEGACY_DATA_DIR: '/app/legacy-data', P9M_COMPOSE: '0.26', SANDBOX_PREFIX: ex.environment!.SANDBOX_PREFIX, WEB_USER: '${WEB_USER:-}' })
+      expect(once.environment).toEqual({ LEGACY_DATA_DIR: '/app/legacy-data', P9M_COMPOSE: '0.27', SANDBOX_PREFIX: ex.environment!.SANDBOX_PREFIX, WEB_USER: '${WEB_USER:-}' })
       expect([once.network_mode, once.read_only, once.restart]).toEqual(['none', true, 'no'])
       expect(once.cap_drop).toEqual(['ALL'])
       expect(ex.depends_on?.['p9m-executor-data']?.condition).toBe('service_completed_successfully')
@@ -468,9 +470,9 @@ describe('docker-compose.yml', () => {
       expect(once.image).toBe(web.image)
       expect(once.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/login/moveData.ts'])
       expect(once.volumes).toEqual(['./data:/app/data', ...lg.volumes!.slice(1)])
-      expect(once.environment).toEqual({ P9M_COMPOSE: '0.26', WEB_USER: '${WEB_USER:-}' })
+      expect(once.environment).toEqual({ P9M_COMPOSE: '0.27', WEB_USER: '${WEB_USER:-}' })
       expect(Object.keys((once as { depends_on?: object }).depends_on ?? {})).toEqual(['p9m-executor-data', 'p9m-engine'])
-      expect([once.network_mode, once.read_only, once.restart, once.user, once.tmpfs]).toEqual(['none', true, 'no', undefined, ['/tmp']])
+      expect([once.network_mode, once.read_only, once.restart, once.user, once.tmpfs]).toEqual(['none', true, 'no', '0:0', ['/tmp']])
       // SETUID, SETGID: it tries the folder as p9m-login's user, where that cannot be told by its owner (services/login/data.ts)
       expect([once.cap_drop, once.cap_add, once.security_opt]).toEqual([['ALL'], ['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'SETUID', 'SETGID'], ['no-new-privileges:true']])
     })
@@ -484,12 +486,43 @@ describe('docker-compose.yml', () => {
   })
 })
 
+describe('nobody is root by leaving it out', () => {
+  type Users = { services: Record<string, { image?: string; user?: string; cap_drop?: string[]; cap_add?: string[]; privileged?: boolean }> }
+  const read = (f: string) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8')
+  const users = (f: string) => (yaml.load(read(f).replace(/!(override|reset)\b/g, '')) as Users).services
+  /** Who a container of the image is when nobody says it: the last USER of its last stage; none is root */
+  const defaultUser = (dockerfile: string) => {
+    const last = read(dockerfile).split(/^FROM /im).at(-1)!
+    return [...last.matchAll(/^USER\s+(\S+)/gim)].at(-1)?.[1] ?? '0:0'
+  }
+  // By number: Kubernetes, scanners and a reader of `docker inspect` cannot look a name up in the image
+  it.each(['Dockerfile', 'images/gvisor/Dockerfile'])('%s ends with a user that is not root', f => {
+    expect(defaultUser(f)).toMatch(/^[1-9]\d*:[1-9]\d*$/)
+  })
+  it("the main image's is the web's", () => expect(defaultUser('Dockerfile')).toBe(users('docker-compose.yml').p9m.user))
+  it('each service on the main image names its user; those that are root are these, and a new one is a decision', () => {
+    const all = users('docker-compose.yml'), own = Object.entries(all).filter(([, s]) => s.image === all.p9m.image)
+    expect(own.length).toBeGreaterThan(9)
+    expect(own.filter(([, s]) => !/^\d+:\d+$/.test(s.user ?? '')).map(([n]) => n)).toEqual([])
+    expect(own.filter(([, s]) => /^0:|:0$/.test(s.user!)).map(([n]) => n).sort()).toEqual(['docker-filter', 'p9m-executor', 'p9m-executor-data', 'p9m-init', 'p9m-login-data', 'p9m-web-data'])
+    // Without root there is nothing a capability could be for
+    expect(own.filter(([, s]) => !/^0:/.test(s.user!) && s.cap_add).map(([n]) => n)).toEqual([])
+  })
+  it('a compose file beside it that brings a service on one of our images: root only by name', () => {
+    const more = ['docker-compose.desktop.yml', 'docker-compose.dev.yml', ...fs.readdirSync('tests/compose').filter(f => f.endsWith('.yml')).map(f => `tests/compose/${f}`)]
+    const root = more.flatMap(f => Object.entries(users(f) ?? {}).filter(([, s]) => /csakaszamok\/p9m(-gvisor)?:/.test(s.image ?? '') && /^0(:|$)/.test(s.user ?? '')).map(([n]) => `${f} ${n}`))
+    expect(root).toEqual(['docker-compose.desktop.yml p9m-gvisor'])
+  })
+})
+
 describe('docker-compose.desktop.yml', () => {
   it('adds one service, which nothing can talk to, and tells the executor', () => {
     const d = yaml.load(fs.readFileSync('docker-compose.desktop.yml', 'utf8')) as any, s = d.services['p9m-gvisor']
     expect(Object.keys(d.services).sort()).toEqual(['p9m-executor', 'p9m-gvisor'])
     expect(d.services['p9m-executor']).toEqual({ environment: { P9M_GVISOR_SERVICE: 'on' } })
-    expect(s).toMatchObject({ privileged: true, pid: 'host', network_mode: 'none', restart: 'unless-stopped', volumes: ['p9m_gvisor:/gvisor'] })
+    expect(s).toMatchObject({ user: '0:0', pid: 'host', network_mode: 'none', restart: 'unless-stopped', volumes: ['p9m_gvisor:/gvisor'] })
+    // Root, but not privileged: one capability, to reach dockerd's files under /proc/<pid>/root
+    expect([s.privileged, s.cap_drop, s.cap_add, s.security_opt, s.read_only, s.tmpfs]).toEqual([undefined, ['ALL'], ['SYS_PTRACE'], ['no-new-privileges:true'], true, ['/run']])
     expect(s.ports ?? s.environment ?? s.env_file).toBeUndefined()
     expect(s.image).toBe(`ghcr.io/csakaszamok/p9m-gvisor:${fs.readFileSync('images/gvisor/VERSION', 'utf8').trim()}`)
     expect(d.volumes).toEqual({ p9m_gvisor: { name: 'p9m_gvisor' } })

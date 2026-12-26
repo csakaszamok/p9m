@@ -4,7 +4,7 @@ import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { allSandboxDirs, isNobodys, sandboxesDir, sandboxDir, forgetSandboxDir, listSandboxDirs } from '../sandboxPaths'
 import { HELPER_IMAGE } from '../helperImage'
-import { baseCheckCommand, baseStreamCommand, baseUnpackCommand, helperCommand, SYS_ADMIN_PROFILE, systemFoldersCommand, systemMoveCommand } from '../helperCommands'
+import { baseCheckCommand, baseStreamCommand, baseUnpackCommand, helperCommand, helperUser, SYS_ADMIN_PROFILE, systemFoldersCommand, systemMoveCommand } from '../helperCommands'
 import { CLONE_IMAGE } from '../dockerFilter/images'
 import { BASES_DIR } from '../dockerFilter/p9mRules'
 import { HOLDER, HOLDS, holderName } from '../dockerFilter/systemVolumes'
@@ -250,7 +250,7 @@ async function wholeBase(o: { ref: string; shift: Shift; volume: string; stack: 
   try {
     // The image's own programs read it, as root, and never see the volume; ours write it
     const out = baseStreamCommand(shift.uid, shift.gid, dirs), into = baseUnpackCommand(shift.uid, shift.gid, ref, dirs)
-    await run.pipe!(['run', '--rm', '--init', '--label', 'p9m.helper=system-base', '--network', 'none', '--user', '0:0', '--entrypoint', ...out.entrypoint!, ref, ...out.cmd],
+    await run.pipe!(['run', '--rm', '--init', '--label', 'p9m.helper=system-base', '--network', 'none', '--user', helperUser('system-base'), '--entrypoint', ...out.entrypoint!, ref, ...out.cmd],
       ['run', '--rm', '--init', '-i', '--label', 'p9m.helper=base-unpack', ...baseMount(volume), CLONE_IMAGE, ...into.cmd])
   } catch (err) {
     // Left there, it is made again by the next create all the same

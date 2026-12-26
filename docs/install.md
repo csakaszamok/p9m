@@ -80,7 +80,7 @@ On Windows, Purgatorium runs on Docker Desktop (to try it, or for yourself). Doc
 **What `setup.sh` adds there.** Into a new `.env` it writes `COMPOSE_FILE`, so that Docker Compose also reads `docker-compose.desktop.yml`, a file of the release that it downloads. That file has one service, `p9m-gvisor`, which registers gVisor in Docker Desktop after each of its starts.
 
 !!! warning "`p9m-gvisor` is root in Docker Desktop's VM"
-    It runs privileged, so it can also reach the folders of your PC that are shared into that VM. [What it does and what it does not have](security.md#p9m-gvisor-on-docker-desktop).
+    It runs as root among the VM's own processes, so it can also reach the folders of your PC that are shared into that VM. [What it does and what it does not have](security.md#p9m-gvisor-on-docker-desktop).
 
 A `setup.sh` run on an `.env` that is there does not add it: see [Upgrading](upgrading.md#to-0270-gvisor). Without `setup.sh`, download `docker-compose.desktop.yml` of the release beside `docker-compose.yml`, and put these two lines into `.env`:
 

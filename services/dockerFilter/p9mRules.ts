@@ -21,7 +21,7 @@ import {
   systemVolumeOf, type SystemVolume, type Volume,
 } from './systemVolumes'
 import { BASE_LABEL, baseKeyOf, hostRootVolume, isBaseName, isOwnVolume, sandboxesVolume, SYSTEM_LABEL, systemVolume } from './volumeNames'
-import { isHelperCommand, isHelperEnv, isHelperTarget, REPOSITORY_FOLDER, RUNTIME_TARGETS, SSH_TARGET } from '../helperCommands'
+import { helperUser, isHelperCommand, isHelperEnv, isHelperTarget, REPOSITORY_FOLDER, RUNTIME_TARGETS, SSH_TARGET } from '../helperCommands'
 
 export { CLONE_IMAGE, DROPPED_READ, gatewayCommand, hostPath, Refused, RESTIC_IMAGE, type Labels }
 
@@ -651,6 +651,7 @@ function checkHelper(helper: string, body: Obj): void {
   // Docker runs a health check in the container too
   if (!isEmpty(body.Healthcheck)) throw new Refused('helper', 'Healthcheck')
   if (!isHelperEnv(helper, entrypoint.length > 0, wordsOf(body.Env, 'Env'))) throw new Refused('helper', 'Env')
+  if ((isEmpty(body.User) ? '' : body.User) !== helperUser(helper)) throw new Refused('helper', 'User')
 
   const hc = isObj(body.HostConfig) ? body.HostConfig : {}
   if (NO_NETWORK.includes(helper)) {

@@ -18,7 +18,7 @@ import { EGRESS_IMAGE } from '../../../services/egress/image'
 import { GATEWAY_SERVICE } from '../../../services/egress/envoyFile'
 import { loadRuntime } from '../../../services/runtimeLoader'
 import { RESTIC_IMAGE as RESTIC_IMAGE_USED, restic } from '../../../services/backup/restic'
-import { baseStreamCommand, helperCommand, emptyScript, DROP_DEVICES, RESTIC_COMMANDS, RESTIC_ENV_REFUSED, SYS_ADMIN_PROFILE } from '../../../services/helperCommands'
+import { baseStreamCommand, helperCommand, helperUser, emptyScript, DROP_DEVICES, RESTIC_COMMANDS, RESTIC_ENV_REFUSED, SYS_ADMIN_PROFILE } from '../../../services/helperCommands'
 // @ts-expect-error a plain .mjs script
 import { packArgs } from '../../../scripts/clone-sandbox.mjs'
 
@@ -38,7 +38,7 @@ const beside = (service: 'frps' | 'socat' | 'dns', hostConfig: Record<string, un
 }
 const helper = (kind: string, hostConfig: Record<string, unknown> = {}, more: Record<string, unknown> = {}) =>
   ({ Image: ['disk-free', 'disk-usage', 'kvm-probe', 'export-sparse'].includes(kind) ? OWN_IMAGE : kind === 'system-base' ? `ghcr.io/csakaszamok/foxglove@sha256:${'a'.repeat(64)}` : 'ghcr.io/csakaszamok/alpine:3.22',
-    Labels: { 'p9m.helper': kind }, HostConfig: hostConfig, ...more })
+    Labels: { 'p9m.helper': kind }, User: helperUser(kind), HostConfig: hostConfig, ...more })
 /** A command as the create body has it */
 const runs = ({ entrypoint, cmd }: { entrypoint: string[] | null; cmd: string[] }) => ({ Entrypoint: entrypoint, Cmd: cmd })
 const SNAPSHOTS = { Entrypoint: null, Cmd: ['snapshots', '--json'] }
@@ -70,7 +70,7 @@ function recorded(): Recorded[] {
  * The recording holds environment variables as names only, and a sandbox's commands as their number of words: values are
  * put in, and for a masked folder name. It was made before the helpers with SYS_ADMIN had a seccomp profile, which the
  * executor sends since: put in too. And before the sandbox's folder and a host folder were subpaths of volumes: the
- * helpers' mounts of those are as they are made now. Everything else, a helper's command above all, is as it was recorded.
+ * helpers' mounts of those are as they are made now. And before a helper that needs root said so. Everything else, a helper's command above all, is as it was recorded.
  */
 function restored(recorded: Record<string, unknown>): Record<string, unknown> {
   // A base being made: the recording masks its random name
@@ -103,7 +103,7 @@ function restored(recorded: Record<string, unknown>): Record<string, unknown> {
   if (labelled?.['p9m.helper'] === 'mount-options') body.Cmd = helperCommand('mount-options').cmd
   const sysAdmin = ['restic', 'clone'].includes((body.Labels as Labels | undefined)?.['p9m.helper'] ?? '') && !!hc?.CapAdd?.length
   return {
-    ...body, ...(sysAdmin ? { HostConfig: { ...hc, SecurityOpt: WITH_PROFILE } } : {}), ...(body.Env === undefined ? {} : { Env: env }), ...(body.Cmd === undefined ? {} : { Cmd: words(body.Cmd, 'Cmd') }),
+    ...body, ...(helperUser(labelled?.['p9m.helper'] ?? '') ? { User: '0:0' } : {}), ...(sysAdmin ? { HostConfig: { ...hc, SecurityOpt: WITH_PROFILE } } : {}), ...(body.Env === undefined ? {} : { Env: env }), ...(body.Cmd === undefined ? {} : { Cmd: words(body.Cmd, 'Cmd') }),
     ...(body.Entrypoint === undefined ? {} : { Entrypoint: words(body.Entrypoint, 'Entrypoint') }), ...(check ? { Healthcheck: { ...check, Test: words(check.Test, 'Test') } } : {}),
   }
 }
@@ -402,6 +402,20 @@ describe('p9m rules: a helper runs its own command and no other', () => {
       helper('nudge', {}, { Entrypoint: ['sh'], Cmd: ['true'] }), helper('nudge', {}, { Entrypoint: 'sh', Cmd: ['true'] }), helper('probe', {}, { Cmd: ['true'] }), helper('disk-usage', {}, runs(helperCommand('disk-free'))),
       restic({ Cmd: ['mount', '/x'] }), restic({ Cmd: ['snapshots', '--json', '-o', 'sftp.command=sh'] }), restic({ Entrypoint: ['sh'], Cmd: ['-ec', 'id'] }),
     ]) expect(await refusal(checkCreate(body, host)), JSON.stringify(body)).toBe('helper: Cmd')
+  })
+  it('as the user of its kind and no other: 0:0 where it needs root, none named where it does not', async () => {
+    const users = ['0:0', '0', 'root', '0:10001', '10001:10001', 'p9m', '', null, undefined, 0, ['0:0'], { u: 1 }]
+    const passing = async (kind: string, more: Record<string, unknown>, hc = {}) => {
+      const said = await Promise.all(users.map(User => refusal(checkCreate(helper(kind, hc, { ...more, User }), host))))
+      expect(said.filter(s => s !== 'passed' && !s.endsWith(': User')), kind).toEqual([])
+      return users.filter((_, i) => said[i] === 'passed')
+    }
+    const NONE = ['', null, undefined, 0]
+    for (const kind of ['disk-usage', 'kvm-probe', 'export-sparse'] as const) expect(await passing(kind, runs(helperCommand(kind))), kind).toEqual(['0:0'])
+    expect(await passing('system-base', runs(baseStreamCommand(165536, 165536, ['etc'])), { NetworkMode: 'none' })).toEqual(['0:0'])
+    for (const kind of ['disk-free', 'mount-options', 'subid', 'kata-version', 'sysbox-version', 'gvisor-version', 'nudge', 'export'] as const) expect(await passing(kind, runs(helperCommand(kind))), kind).toEqual(NONE)
+    expect(await passing('restic', { ...SNAPSHOTS, Image: RESTIC_IMAGE })).toEqual(NONE)
+    expect(await passing('clone', { ...CLONE_PACK, Image: 'debian:13-slim' })).toEqual(NONE)
   })
   it('nor by a health check, which Docker runs in it too', async () => {
     expect(await refusal(checkCreate(helper('nudge', {}, { Cmd: ['true'], Healthcheck: { Test: ['CMD-SHELL', 'id'] } }), host))).toBe('helper: Healthcheck')

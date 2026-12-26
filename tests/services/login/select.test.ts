@@ -7,7 +7,7 @@ import { DOORS, LOGIN_ONLY } from '../../../services/executor/boundary'
 import { REFUSED_HOLD_MS, RETRIES, type SelectDeps } from '../../../services/executor/select'
 import { createLoginCore } from '../../../services/login/core'
 import { initLogin, login, setLoginForTests } from '../../../services/login/index'
-import { NO_LOGIN, refuseWebUser, refuseWithoutLogin, WEB_USER_ONLY } from '../../../services/login/select'
+import { NO_LOGIN, NO_USERS, refuseWebUser, refuseWithoutLogin, WEB_USER_ONLY } from '../../../services/login/select'
 import { startLoginServer } from '../../../services/login/server'
 import { WEB_GID, WEB_UID } from '../../../services/webUser'
 import { importGraph, parseImports, ROOT } from '../../helpers/importGraph'
@@ -95,6 +95,16 @@ describe('a docker-compose.yml from before 0.26.0', () => {
   })
 })
 
+describe("0.26's docker-compose.yml, whose services do not say which of them are root", () => {
+  it.each(ONE_SHOTS)('%s refuses it, before WEB_USER, and exits 1', async part => {
+    expect(await load(PARTS[part].required, { P9M_COMPOSE: '0.26', WEB_USER: '0:0' })).toEqual({ said: `FATAL: ${NO_USERS}`, held: [], code: 1 })
+  })
+  it('says it in one line: what is missing, what to do, and that nothing was changed', () => {
+    expect(NO_USERS).not.toContain('\n')
+    for (const part of ['0.27.0', 'docker-compose.yml', 'docker compose up -d', 'Nothing in data/ was changed']) expect(NO_USERS).toContain(part)
+  })
+})
+
 describe('WEB_USER: the web service always runs without root', () => {
   it.each([['0:0', false], ['1000:1000', false], ['', true], [undefined, true], ['10001:10001', true]])('WEB_USER=%s: starts %s; refused before any file is touched, naming the line to remove', async (v, starts) => {
     for (const part of REFUSE_WEB_USER) {
@@ -146,9 +156,9 @@ describe('the one-shots, refused', () => {
     return `${f} ${s.uid}:${s.gid} ${s.mode.toString(8)} ${s.ino} ${s.mtimeMs} ${s.ctimeMs} ${s.isFile() ? fs.readFileSync(p, 'utf8') : ''}`
   })
 
-  const NOW = { P9M_COMPOSE: '0.26', WEB_USER: '' }
+  const NOW = { P9M_COMPOSE: '0.27', WEB_USER: '' }
   const CASES: [Part, string, Record<string, string>, string | null][] = [
-    ...ONE_SHOTS.flatMap((p): typeof CASES => [[p, 'an old compose file', {}, null], [p, 'WEB_USER=0:0', { ...NOW, WEB_USER: '0:0' }, null]]),
+    ...ONE_SHOTS.flatMap((p): typeof CASES => [[p, 'an old compose file', {}, null], [p, "0.26's compose file", { ...NOW, P9M_COMPOSE: '0.26' }, null], [p, 'WEB_USER=0:0', { ...NOW, WEB_USER: '0:0' }, null]]),
     ['p9m-executor-data', 'data from before 0.25', NOW, null], ['p9m-executor-data', 'data of a version too old', NOW, '0.1.0'],
     ['p9m-executor-data', 'sandboxes of another SANDBOX_PREFIX', { ...NOW, SANDBOX_PREFIX: 'box' }, '0.25.0'],
     ['p9m-executor-data', 'a SANDBOX_PREFIX no name can begin with', { ...NOW, SANDBOX_PREFIX: 'P9M' }, '0.25.0'],

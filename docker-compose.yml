@@ -214,6 +214,8 @@ services:
   p9m-engine:
     image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.26.1}
     entrypoint: ["node_modules/.bin/tsx", "services/executor/askEngine.ts"]
+    # The filter's socket is open to whoever has its volume, and it writes nothing
+    user: "10001:10001"
     volumes:
       - docker_filter_executor:/run/docker-filter:ro
     environment:
@@ -238,6 +240,8 @@ services:
   p9m-login-data:
     image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.26.1}
     entrypoint: ["node_modules/.bin/tsx", "services/login/moveData.ts"]
+    # Root, for files only: the lists may be root's or the web's, and it gives p9m-login its folders
+    user: "0:0"
     volumes:
       - ./data:/app/data
       # All three, where p9m-login has them
@@ -246,7 +250,7 @@ services:
       - p9m_login_key:/run/p9m-login-key
     environment:
       # The release this file is from: a one-shot that does not get it refuses to start (services/login/select.ts)
-      P9M_COMPOSE: "0.26"
+      P9M_COMPOSE: "0.27"
       # Only to refuse one that is still in .env
       WEB_USER: ${WEB_USER:-}
     network_mode: none
@@ -336,6 +340,8 @@ services:
   p9m-web-data:
     image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.26.1}
     entrypoint: ["node_modules/.bin/tsx", "services/webDataRun.ts"]
+    # Root, for files only: it gives root's files and new volumes to the web and to p9m-inner
+    user: "0:0"
     volumes:
       - ./data:/app/data
       # Never the executor's files, whatever the web puts in data/
@@ -348,7 +354,7 @@ services:
       - p9m_inner_ops:/run/p9m-inner-ops
       - p9m_inner_carry:/run/p9m-inner-carry
     environment:
-      P9M_COMPOSE: "0.26"
+      P9M_COMPOSE: "0.27"
       WEB_USER: ${WEB_USER:-}
     network_mode: none
     read_only: true
@@ -373,6 +379,8 @@ services:
   p9m-executor-data:
     image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.26.1}
     entrypoint: ["node_modules/.bin/tsx", "services/executor/moveData.ts"]
+    # Root, for files only: data/ may be root's or the web's, and the executor's folder is root's
+    user: "0:0"
     volumes:
       - ./data:/app/legacy-data:ro
       - ./data/executor:/app/data/executor
@@ -380,7 +388,7 @@ services:
       - ./opt/sandboxes:/opt/sandboxes:ro
     environment:
       LEGACY_DATA_DIR: /app/legacy-data
-      P9M_COMPOSE: "0.26"
+      P9M_COMPOSE: "0.27"
       SANDBOX_PREFIX: ${SANDBOX_PREFIX:-p9m}
       WEB_USER: ${WEB_USER:-}
     network_mode: none
@@ -395,6 +403,8 @@ services:
   p9m-executor:
     image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.26.1}
     entrypoint: ["node_modules/.bin/tsx", "services/executor/run.ts"]
+    # Root, for files only (cap_add below)
+    user: "0:0"
     # Before the sandboxes while the CPUs are busy: a create, a wake and a stop wait for it. A weight, no limit
     cpu_shares: 8192
     volumes:
@@ -556,6 +566,8 @@ services:
   p9m-init:
     image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.26.1}
     entrypoint: ["sh", "/app/assets/install-assets.sh"]
+    # Root: the three volumes are root's, new ones and those of an older install, and dynamic/ is the web's
+    user: "0:0"
     volumes:
       - sablier_themes:/out/sablier-themes
       - sablier_plugin:/out/sablier-plugin
@@ -616,6 +628,8 @@ services:
   docker-filter:
     image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.26.1}
     entrypoint: ["node_modules/.bin/tsx", "services/dockerFilter/main.ts"]
+    # Root, without a capability: the host's Docker socket is root's, and so are the volumes it makes its own sockets in
+    user: "0:0"
     # As p9m-executor: every call to Docker waits for it
     cpu_shares: 8192
     volumes:

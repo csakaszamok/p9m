@@ -1,15 +1,25 @@
 # Docker Desktop only, beside docker-compose.yml: in .env, COMPOSE_FILE=docker-compose.yml:docker-compose.desktop.yml
 # (and on Windows COMPOSE_PATH_SEPARATOR=:). Never on a Linux server, where scripts/install-gvisor.sh registers gVisor.
 #
-# p9m-gvisor registers the runtime gvisor in Docker Desktop again after each of its starts (images/gvisor). For that
-# it is privileged in the VM's process namespace: root in Docker Desktop's VM, and so able to reach the Windows or
-# macOS folders shared into it. It has no network, no port and nothing of Purgatorium's. No Docker socket is mounted:
-# as root in the VM it asks dockerd itself, on dockerd's own socket, two read-only questions (/_ping, /info).
+# p9m-gvisor registers the runtime gvisor in Docker Desktop again after each of its starts (images/gvisor): Docker
+# Desktop ignores "runtimes" in its own daemon.json, so dockerd's file in the VM is changed. For that it has to be root
+# in Docker Desktop's VM: it is in the VM's process namespace, and so able to reach the Windows or macOS folders shared
+# into it. Not privileged, but its one capability still makes it root there: what the list below takes away are rights
+# it has no use for. It has no network, no port and nothing of Purgatorium's. No Docker socket is mounted: as root in
+# the VM it asks dockerd itself, on dockerd's own socket, two read-only questions (/_ping, /info).
 services:
   p9m-gvisor:
     image: ghcr.io/csakaszamok/p9m-gvisor:0.1.0
-    privileged: true
+    # Root in Docker Desktop's VM (above): dockerd and its files are root's
+    user: "0:0"
     pid: host
+    cap_drop: [ALL]
+    # The way to dockerd's files, /proc/<pid>/root. The signal to dockerd needs none: both are root
+    cap_add: [SYS_PTRACE]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    # Which dockerd it has registered the runtime with
+    tmpfs: [/run]
     network_mode: none
     restart: unless-stopped
     volumes:

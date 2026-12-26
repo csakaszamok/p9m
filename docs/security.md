@@ -91,6 +91,18 @@ The last line of defence is a machine of its own for Purgatorium, with nothing e
 
 So: a host (or VM) that runs nothing else you care about, its other services and data not on it, its Docker not shared with anything else, and the admin's own access to it kept apart from the sandboxes' users.
 
+### Which services are root in their container
+
+The images `p9m` and `p9m-gvisor` are not root by themselves: a container for which nobody names a user runs as `10001` (`p9m`) or `65534` (`p9m-gvisor`). The compose files name the user of each service on them (`tests/compose.test.ts`):
+
+- **Without root:** `p9m` (`10001`), `p9m-login` (`10002`), `p9m-inner` (`10003`) and the one-shot `p9m-engine` (`10001`), all without any capability.
+- **Root, for files only** (no network, and the few capabilities that takes): `p9m-executor`, and the one-shots `p9m-login-data`, `p9m-web-data` and `p9m-executor-data`, which take files of root's and give each service its own.
+- **Root, without a capability:** `docker-filter`, since the host's Docker socket is root's.
+- **Root, with the capabilities Docker gives any container:** the one-shot `p9m-init`, which copies files of the release into volumes that are root's. It has no network.
+- **Root in Docker Desktop's VM:** `p9m-gvisor` ([below](#p9m-gvisor-on-docker-desktop)).
+
+The helper containers that `p9m-executor` starts from the `p9m` image are not root either, but for the three that read what is root's: the size of a sandbox's volumes, the export of a VM's disk and the look at `/dev/kvm`. `docker-filter` lets each kind run as its own user only. The egress gateway's image, `p9m-egress`, starts as root: it sets its addresses and firewall rules, then goes on without root.
+
 ## The web service
 
 The internet-facing web service (`p9m`) runs without root (as `10001:10001`) and without any capability, always. It can write only its own files: `data/` (without `data/executor` and `data/login`), `dynamic/`, `/tmp` and the volume with its own socket for the admin scripts (`/run/p9m-web`). The rest of its container is read-only, and no program in it can gain rights (`no-new-privileges`). A `WEB_USER` line in `.env` with another user, `0:0` among them, is refused: nothing starts until it is removed ([Upgrading](upgrading.md#to-0260-the-login-service)).
@@ -252,7 +264,8 @@ A sandbox an admin turned the firewall off for (**Firewall off**), one on a cust
 
 Docker Desktop forgets the `gvisor` runtime at each start, so the service `p9m-gvisor` (`docker-compose.desktop.yml`, on Docker Desktop only, never on a Linux server) registers it again.
 
-- **It is root in Docker Desktop's VM.** It runs privileged and in the VM's process namespace, to change dockerd's settings and to tell dockerd to read them. So it can also reach the folders of your PC that Docker Desktop shares into the VM. No user's code runs in it.
+- **It is root in Docker Desktop's VM.** It has to be: Docker Desktop ignores `runtimes` in its own settings, so this service changes dockerd's file in the VM and tells dockerd to read it. It runs as root in the VM's process namespace, and so can also reach the folders of your PC that Docker Desktop shares into the VM. No user's code runs in it.
+- It is not privileged. It has one capability, `SYS_PTRACE`, which is its way to dockerd's files, a read-only root and `no-new-privileges`. That takes away what it does not need, but does not make it less than root in the VM: with that capability it can read and write what any process there can.
 - It has no network, no port and no data of Purgatorium's, and mounts no Docker socket. As root in the VM it asks dockerd itself, on dockerd's own socket, two read-only questions. It takes no input but its image, and nothing of Purgatorium's can talk to it.
 - To leave it out: take `docker-compose.desktop.yml` out of `COMPOSE_FILE` ([the steps](install.md#leave-p9m-gvisor-out)). With KVM, `qemu` is then the default again.
 

@@ -474,7 +474,7 @@ describe.skipIf(process.platform !== 'linux')("a folder that cannot be given to 
 describe.skipIf(process.platform !== 'linux')('the one-shot p9m-login-data', { timeout: 60_000 }, () => {
   /** The entry itself, in this process: its exit code and what it said */
   const run = async (env: Record<string, string> = {}) => {
-    const all = { P9M_COMPOSE: '0.26', LOGIN_DATA_DIR: to, P9M_LOGIN_SOCKET: `${top}/none.sock`, P9M_LOGIN_SCRIPTS_SOCKET: `${top}/none2.sock`, P9M_LOGIN_KEY_OUT: `${top}/key/public.pem`, ...env }
+    const all = { P9M_COMPOSE: '0.27', LOGIN_DATA_DIR: to, P9M_LOGIN_SOCKET: `${top}/none.sock`, P9M_LOGIN_SCRIPTS_SOCKET: `${top}/none2.sock`, P9M_LOGIN_KEY_OUT: `${top}/key/public.pem`, ...env }
     for (const [k, v] of Object.entries(all)) vi.stubEnv(k, v)
     const out: string[] = []
     const spies = [vi.spyOn(console, 'log'), vi.spyOn(console, 'error')].map(s => s.mockImplementation((...a: unknown[]) => { if (!notGiven(a.join(' '))) out.push(a.join(' ')) }))
@@ -510,7 +510,7 @@ describe.skipIf(process.platform !== 'linux')('the one-shot p9m-login-data', { t
 
 it("p9m-web-data leaves the login service's folder alone", async () => {
   const give = vi.fn()
-  vi.stubEnv('P9M_COMPOSE', '0.26')
+  vi.stubEnv('P9M_COMPOSE', '0.27')
   vi.doMock('../../../services/webData', () => ({ giveWebItsFiles: give, copyCerts: () => {} }))
   vi.spyOn(process, 'exit').mockImplementation((() => {}) as never)
   try {

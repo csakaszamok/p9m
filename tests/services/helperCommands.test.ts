@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import {
-  baseCheckCommand, baseStreamCommand, BASE_STREAM_SCRIPT, BASE_UNPACK_SCRIPT, baseUnpackCommand, SYSTEM_FOLDERS_SCRIPT, systemFoldersCommand, systemMoveCommand, helperCommand, isHelperCommand, isHelperEnv, isHelperTarget, isRepository, resticEnvRefused, SSH_TARGET, emptyScript, newMachineIdScript, DROP_DEVICES, BACKUP_EXCLUDES, RESTIC_COMMANDS, RESTIC_ENV_REFUSED, type HelperCommand,
+  baseCheckCommand, baseStreamCommand, BASE_STREAM_SCRIPT, BASE_UNPACK_SCRIPT, baseUnpackCommand, SYSTEM_FOLDERS_SCRIPT, systemFoldersCommand, systemMoveCommand, helperCommand, helperUser, isHelperCommand, isHelperEnv, isHelperTarget, isRepository, resticEnvRefused, SSH_TARGET, emptyScript, newMachineIdScript, DROP_DEVICES, BACKUP_EXCLUDES, RESTIC_COMMANDS, RESTIC_ENV_REFUSED, type HelperCommand,
 } from '../../services/helperCommands'
 import { HOLD_FILE } from '../../services/hold'
 import { LOCK_FILE } from '../../services/lock'
@@ -37,6 +37,12 @@ describe('the helpers with one command', () => {
     expect(isHelperCommand('disk-free', helperCommand('disk-free'))).toBe(true)
     expect(isHelperCommand('nudge', helperCommand('nudge'))).toBe(true)
   })
+})
+
+it('the kinds that name a user: those that read what is root\'s in an image that is not root by itself', () => {
+  const kinds = [...FIXED, 'gvisor-version', 'export', 'export-sparse', 'system-base', 'system-folders', 'system-move', 'base-unpack', 'clone', 'restic']
+  expect(kinds.filter(k => helperUser(k) === '0:0').sort()).toEqual(['disk-usage', 'export-sparse', 'kvm-probe', 'system-base'])
+  for (const kind of ['probe', '', 'constructor', '__proto__', 'toString']) expect(helperUser(kind), kind).toBe('')
 })
 
 it('an unknown helper kind is refused', () => {

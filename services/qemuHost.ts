@@ -2,7 +2,7 @@ import { dockerHostInfo } from './docker'
 import { ExecutorError } from './executor/errors'
 import { KVM_UNCHECKED } from './allowedRuntimes'
 import { selfContainerId } from './selfContainer'
-import { helperCommand } from './helperCommands'
+import { helperCommand, helperUser } from './helperCommands'
 
 let desktop: Promise<boolean> | null = null
 let anyDesktop: boolean | null = null
@@ -47,7 +47,7 @@ export async function probeKvm(timeoutMs = 60_000): Promise<KvmProbe> {
     const self = await docker.getContainer(selfContainerId()).inspect()
     const { entrypoint, cmd } = helperCommand('kvm-probe')
     container = await docker.createContainer({
-      Image: self.Image, Entrypoint: entrypoint!, Cmd: cmd, NetworkDisabled: true,
+      Image: self.Image, Entrypoint: entrypoint!, Cmd: cmd, User: helperUser('kvm-probe'), NetworkDisabled: true,
       HostConfig: { NetworkMode: 'none', Devices: [{ PathOnHost: '/dev/kvm', PathInContainer: '/dev/kvm', CgroupPermissions: 'rwm' }] },
       Labels: { 'p9m.helper': 'kvm-probe' },
     })

@@ -1,8 +1,8 @@
 /**
  * The commands of Purgatorium's short-lived helper containers (label p9m.helper=<kind>). The code that starts a helper
  * takes its command from here, and docker-filter lets a helper run nothing else (isHelperCommand), nor lets its
- * environment (isHelperEnv) or a mount (isHelperTarget) put another program in its place: it runs as root with folders
- * of the host. Only Node's standard library here: the filter loads this beside the Docker socket.
+ * environment (isHelperEnv) or a mount (isHelperTarget) put another program in its place: it may run as root (helperUser)
+ * with folders of the host. Only Node's standard library here: the filter loads this beside the Docker socket.
  */
 
 export type HelperKind = 'disk-free' | 'disk-usage' | 'mount-options' | 'subid' | 'system-base' | 'kata-version'
@@ -388,6 +388,14 @@ export function isHelperEnv(kind: string, shell: boolean, env: string[]): boolea
  * and sends what is in it, docker-filter compares that with its own copy. scripts/clone-sandbox.mjs has the path too.
  */
 export const SYS_ADMIN_PROFILE = '/app/seccomp/sys-admin-helpers.json'
+
+/**
+ * The user a kind of helper has to name, and docker-filter takes no other. Purgatorium's own image is not root by itself,
+ * and a sandbox's image may not be: these read what root owns, in a volume, in an image or in /dev. '' (any other kind):
+ * it names none and is who its image says, root in the small images, nobody in Purgatorium's own
+ */
+const ROOT_KINDS: readonly string[] = ['disk-usage', 'export-sparse', 'kvm-probe', 'system-base'] satisfies HelperKind[]
+export const helperUser = (kind: string): '0:0' | '' => ROOT_KINDS.includes(kind) ? '0:0' : ''
 
 /** Where a version helper has the host's runtime, which is its program: only an installed runtime goes there */
 export const RUNTIME_TARGETS = ['/kata-shim', '/sysbox-runc', '/runsc'] as const

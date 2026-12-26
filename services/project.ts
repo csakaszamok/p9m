@@ -1,7 +1,7 @@
 import { spawn, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { HELPER_IMAGE } from './helperImage'
-import { helperCommand } from './helperCommands'
+import { helperCommand, helperUser } from './helperCommands'
 import { SYSTEM_LABEL } from './dockerFilter/volumeNames'
 import { selfContainerId } from './selfContainer'
 import { saveOutput } from '../scripts/save-output.mjs'
@@ -53,7 +53,7 @@ async function sparseExport(volume: string, exclude: string[]): Promise<string[]
   const { dockerode } = await import('./dockerClient')
   const self = await dockerode().getContainer(selfContainerId()).inspect()
   const { entrypoint, cmd } = helperCommand('export-sparse', exclude)
-  return [...EXPORT_RUN, '--pull', 'never', '--label', 'p9m.helper=export-sparse', '--network', 'none', '-v', `${volume}:/data:ro`, '--entrypoint', ...entrypoint!, self.Image, ...cmd]
+  return [...EXPORT_RUN, '--pull', 'never', '--label', 'p9m.helper=export-sparse', '--user', helperUser('export-sparse'), '--network', 'none', '-v', `${volume}:/data:ro`, '--entrypoint', ...entrypoint!, self.Image, ...cmd]
 }
 
 /** A volume as a .tar.gz, by a throwaway container; `exclude`: paths in it (./…) left out; `sparse`: see holdsDiskFile */

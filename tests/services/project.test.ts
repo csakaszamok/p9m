@@ -103,7 +103,7 @@ describe('project helpers', () => {
   it("exports a VM's disk file with GNU tar, without its holes, on Purgatorium's own image: nothing to pull", async () => {
     const dest = path.join(os.tmpdir(), `p9m-export-sparse-${process.pid}.tgz`)
     await exportVolume('p9m-a_docker_data', dest, ['./claude_secrets'], true)
-    expect(calls).toEqual([['docker', 'run', '--rm', '--init', '--log-driver', 'none', '--pull', 'never', '--label', 'p9m.helper=export-sparse', '--network', 'none', '-v', 'p9m-a_docker_data:/data:ro',
+    expect(calls).toEqual([['docker', 'run', '--rm', '--init', '--log-driver', 'none', '--pull', 'never', '--label', 'p9m.helper=export-sparse', '--user', '0:0', '--network', 'none', '-v', 'p9m-a_docker_data:/data:ro',
       '--entrypoint', 'tar', 'sha256:image-of-me', '--sparse', '-czf', '-', '--exclude=./claude_secrets', '-C', '/data', '.']])
   })
 

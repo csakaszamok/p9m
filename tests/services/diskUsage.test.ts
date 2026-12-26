@@ -217,7 +217,9 @@ describe('measureVolumes', () => {
     fake.logs = '140000\t/d/p9m-a_docker_data\n900\t/d/p9m-a_sandbox_root\n4\t/d/p9m-a_odd\n'
     expect(await measureVolumes('p9m-a')).toEqual({ docker_data: 140000 * 1024, sandbox_root: 900 * 1024, odd: 4 * 1024 })
     expect(fake.created).toHaveLength(1)
-    const opts = fake.created[0] as { Image: string; NetworkDisabled: boolean; HostConfig: { Binds: string[] } }
+    const opts = fake.created[0] as { Image: string; User: string; NetworkDisabled: boolean; HostConfig: { Binds: string[] } }
+    // The volumes are root's inside
+    expect(opts.User).toBe('0:0')
     expect(opts.Image).toBe('sha256:self')
     expect(opts.NetworkDisabled).toBe(true)
     expect(opts.HostConfig.Binds).toEqual(['p9m-a_docker_data:/d/p9m-a_docker_data:ro', 'p9m-a_sandbox_root:/d/p9m-a_sandbox_root:ro', 'p9m-a_odd:/d/p9m-a_odd:ro'])

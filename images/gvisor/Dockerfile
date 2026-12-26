@@ -22,4 +22,7 @@ RUN apk add --no-cache curl jq
 COPY --from=gvisor /opt/gvisor /opt/gvisor
 COPY --chmod=755 register.sh /usr/local/bin/p9m-gvisor
 HEALTHCHECK --interval=10s --timeout=10s --start-period=120s --start-interval=1s CMD ["/usr/local/bin/p9m-gvisor", "healthy"]
+# Whoever says no user is not root, and this then only finds no dockerd. docker-compose.desktop.yml makes it root in
+# Docker Desktop's VM, which it has to be for its work
+USER 65534:65534
 ENTRYPOINT ["/usr/local/bin/p9m-gvisor"]

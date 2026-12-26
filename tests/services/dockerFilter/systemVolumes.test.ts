@@ -8,7 +8,7 @@ import { BASE_USED_RULE, DATA_FOLDER_RULE, HOLDER_RULE, SYSTEM_NAME_RULE, SYSTEM
 import { baseVolume, overlayOf, systemVolume } from '../../../services/dockerFilter/volumeNames'
 import { CLONE_IMAGE } from '../../../services/dockerFilter/images'
 import {
-  baseCheckCommand, baseStreamCommand, BASE_STREAM_SCRIPT, BASE_UNPACK_SCRIPT, baseUnpackCommand, DROP_DEVICES, emptyScript, helperCommand, SYSTEM_FOLDERS_SCRIPT, SYSTEM_MOVE_SCRIPT, systemFoldersCommand, systemMoveCommand, type HelperCommand,
+  baseCheckCommand, baseStreamCommand, BASE_STREAM_SCRIPT, BASE_UNPACK_SCRIPT, baseUnpackCommand, DROP_DEVICES, emptyScript, helperCommand, helperUser, SYSTEM_FOLDERS_SCRIPT, SYSTEM_MOVE_SCRIPT, systemFoldersCommand, systemMoveCommand, type HelperCommand,
 } from '../../../services/helperCommands'
 import { fakeHost, OWN_IMAGE, PROFILE, SANDBOX, SANDBOX_LABELS } from '../../helpers/filterHost'
 
@@ -159,7 +159,7 @@ describe('who mounts them', () => {
     'disk-usage': { image: OWN_IMAGE, c: helperCommand('disk-usage') }, export: { image: HELPER, c: helperCommand('export') },
   }
   const run = (kind: string, hc: Record<string, unknown>, on = host) =>
-    refusal(checkCreate({ Image: COMMANDS[kind].image, Labels: { 'p9m.helper': kind }, Entrypoint: COMMANDS[kind].c.entrypoint, Cmd: COMMANDS[kind].c.cmd, HostConfig: { NetworkMode: 'none', ...hc } }, on))
+    refusal(checkCreate({ Image: COMMANDS[kind].image, Labels: { 'p9m.helper': kind }, Entrypoint: COMMANDS[kind].c.entrypoint, Cmd: COMMANDS[kind].c.cmd, User: helperUser(kind), HostConfig: { NetworkMode: 'none', ...hc } }, on))
   const NO = `${SYSTEM_RULE}: HostConfig.Mounts[0]`
 
   it('each helper its own, at its place', async () => {

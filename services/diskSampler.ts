@@ -5,7 +5,7 @@ import { lineSplitter } from './logLines'
 import { diskDefault, layersByProject, save, store } from './diskUsage'
 import { BASES_DIR } from './dockerFilter/p9mRules'
 import { SYSTEM_LABEL } from './dockerFilter/volumeNames'
-import { helperCommand } from './helperCommands'
+import { helperCommand, helperUser } from './helperCommands'
 
 export { DU_COMMAND } from './helperCommands'
 
@@ -107,6 +107,7 @@ export async function measureVolumes(name: string): Promise<Record<string, numbe
     Image: self.Image,
     Entrypoint: entrypoint!,
     Cmd: cmd,
+    User: helperUser('disk-usage'),
     NetworkDisabled: true,
     HostConfig: { Binds: measureBinds(volumes.filter(v => !mounts.some(m => m.Target === `/d/${v}`))), ...(mounts.length ? { Mounts: mounts as never } : {}), AutoRemove: false },
     Labels: { 'p9m.helper': 'disk-usage' },

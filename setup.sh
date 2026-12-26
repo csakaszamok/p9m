@@ -83,7 +83,7 @@ if [ ! -f .env ]; then
     cat <<'EOF'
 
 Docker Desktop: new sandboxes run on gVisor. For that COMPOSE_FILE in .env adds docker-compose.desktop.yml, whose
-service p9m-gvisor registers gVisor in Docker Desktop after each of its starts. It runs privileged: it is
+service p9m-gvisor registers gVisor in Docker Desktop after each of its starts. For that it is
 root in Docker Desktop's VM, and so can also reach the folders shared into it. To leave it out, take
 docker-compose.desktop.yml out of COMPOSE_FILE in .env before `docker compose up -d` (or --no-gvisor for a new .env).
 With COMPOSE_FILE set, a docker-compose.override.yml made later is not read by itself: add its name to COMPOSE_FILE.

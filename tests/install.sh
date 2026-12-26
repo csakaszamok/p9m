@@ -37,7 +37,7 @@ base=$(mktemp -d); dir=$base/p9m; mkdir "$dir"
 cleanup() {
   local rc=$?
   (cd "$dir" && docker compose down -v --remove-orphans >/dev/null 2>&1) || true
-  docker run --rm -v "$base:/b" --entrypoint sh "ghcr.io/csakaszamok/p9m:$TAG" -c 'rm -rf /b/*' >/dev/null 2>&1 || true
+  docker run --rm --user 0:0 -v "$base:/b" --entrypoint sh "ghcr.io/csakaszamok/p9m:$TAG" -c 'rm -rf /b/*' >/dev/null 2>&1 || true
   rm -rf "$base" 2>/dev/null || true
   exit $rc
 }

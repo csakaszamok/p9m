@@ -1,8 +1,9 @@
 #!/bin/sh
 # p9m-gvisor (docker-compose.desktop.yml): puts gVisor into a volume of its own and keeps Docker Desktop's dockerd
 # told of it. Docker Desktop loses the entry at every start, so this keeps looking: every 10 seconds, and every
-# second while Docker does not list the runtime, for up to 2 minutes. It runs privileged, in the VM's process
-# namespace; it takes no input but its image, and does nothing but this.
+# second while Docker does not list the runtime, for up to 2 minutes. It runs as root in the VM's process
+# namespace, with SYS_PTRACE for dockerd's files (/proc/<pid>/root) and no other capability; it takes no input but its
+# image, and does nothing but this.
 # Sourced (tests/gvisor-service.sh), it only defines its functions.
 
 GVISOR_VERSION=${GVISOR_VERSION:-20261224.0}

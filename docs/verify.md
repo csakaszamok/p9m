@@ -38,7 +38,7 @@ The other images:
 | `p9m-claude-code-minimal`, `p9m-claude-code-ecc` | the weekly workflow: `--certificate-identity https://github.com/csakaszamok/p9m/.github/workflows/claude-code-images.yml@refs/heads/main` |
 | `p9m-codex` | its own weekly workflow: `--certificate-identity https://github.com/csakaszamok/p9m/.github/workflows/codex-image.yml@refs/heads/main`. Its provenance describes the last step only, which signs the image that the same run built and tested before |
 
-With gVisor on Docker Desktop, `docker compose pull` also brings `p9m-gvisor`, which runs privileged: check it too, after the `pull` and before the `up`, with the version `docker-compose.desktop.yml` names.
+With gVisor on Docker Desktop, `docker compose pull` also brings `p9m-gvisor`, which is root in Docker Desktop's VM: check it too, after the `pull` and before the `up`, with the version `docker-compose.desktop.yml` names.
 
 ```bash
 g=$(sed -n 's|.*image: \(ghcr.io/csakaszamok/p9m-gvisor:[^ ]*\).*|\1|p' docker-compose.desktop.yml)

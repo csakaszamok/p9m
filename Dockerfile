@@ -63,3 +63,7 @@ COPY LICENSE NOTICE ./p9m/
 LABEL org.opencontainers.image.source="https://github.com/csakaszamok/p9m" \
       org.opencontainers.image.description="Purgatorium: self-hosted sandboxes, each with its own Docker daemon" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
+
+# p9m, by number: whoever says no user is not root. A service or a helper container that has to be root says so itself
+# (docker-compose.yml, services/helperCommands.ts)
+USER 10001:10001

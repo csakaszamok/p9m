@@ -23,7 +23,7 @@ describe('probeKvm', () => {
   it("runs `test -w /dev/kvm` in Purgatorium's own image, given the device and no network; removes the container", async () => {
     expect(await probeKvm()).toEqual({ problem: null, definite: true })
     expect(docker.createOpts).toMatchObject({
-      Image: 'sha256:own', Entrypoint: ['test', '-w', '/dev/kvm'], NetworkDisabled: true,
+      Image: 'sha256:own', Entrypoint: ['test', '-w', '/dev/kvm'], User: '0:0', NetworkDisabled: true,
       HostConfig: { NetworkMode: 'none', Devices: [expect.objectContaining({ PathOnHost: '/dev/kvm' })] },
     })
     expect(docker.removed).toBe(1)
