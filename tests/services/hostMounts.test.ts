@@ -11,9 +11,17 @@ import { removeOnce } from '../../services/removing'
 import { setMounts as setMountsWith, type MountDeps } from '../../services/executor/settings'
 // Where docker-compose.yml would have Purgatorium
 vi.mock('../../services/executor/ownFolders', () => ({ ownFolders: async () => [{ path: '/opt/p9m', what: 'its own' }], stackOfFiles: async () => 'p9m' }))
+// What Docker says the host is (services/qemuHost.ts); an Error: it did not say
+const host = vi.hoisted(() => ({ desktop: false as boolean | Error }))
+vi.mock('../../services/qemuHost', async orig => ({ ...(await orig<object>()), onDockerDesktop: async () => { if (host.desktop instanceof Error) throw host.desktop; return host.desktop } }))
 import { hostRootVolume } from '../../services/dockerFilter/volumeNames'
 import { diskPaths } from '../../services/diskUsage'
 import { withBinds, withOldMounts } from '../helpers/composeBodies'
+// What compose makes of a file
+vi.mock('../../services/compose', async orig => {
+  const { configOf } = await import('../helpers/composeBodies')
+  return { ...(await orig<object>()), composeConfig: async (text: string, dir: string) => configOf(text, path.basename(dir)) }
+})
 
 // The sandbox's compose file as created from runtimes/sysbox.yaml (its mounts are what the targets must keep clear of)
 const RUNTIME = yaml.load(fs.readFileSync(path.join(__dirname, '..', '..', 'runtimes', 'sysbox.yaml'), 'utf8')) as { docker_compose: unknown }
@@ -22,7 +30,7 @@ const HOST = '/data/p9m/opt/sandboxes/admin'
 const asBinds = (text: string, dir = `${HOST}/p9m-shop`) => withBinds(text.split('${sandbox_path}').join('admin/p9m-shop'), dir)
 const ROOTS = ['/srv/shared', '/data/projects', '/srv']
 /** What the look at a folder finds (executor/hostFolders.ts): it can be mounted, with these options of its mount */
-const RW = { options: ['rw'], below: [] as string[] }
+const RW = { options: ['rw', 'nosuid', 'nodev'], below: [] as string[] }
 const setMounts = (name: string, status: string, mounts: HostMount[], deps: MountDeps) => setMountsWith(name, status, mounts, { look: async () => RW, ...deps })
 beforeEach(() => { vi.stubEnv('HOST_MOUNT_ROOTS', '/srv/shared,/data/projects') })
 afterEach(() => { vi.unstubAllEnvs() })
@@ -497,24 +505,34 @@ describe('qemu sandboxes: host mounts under the guest root', () => {
     expect(validateMount({ host: '/srv/shared/a', target: '/root/x' }, { roots: ['/srv/shared'], existing: [], own })).toMatch("overlaps the sandbox's own mount /root")
     expect(validateMount({ host: '/srv/shared/a', target: '/data' }, { roots: ['/srv/shared'], existing: [], own })).toEqual({ host: '/srv/shared/a', target: '/data', readonly: false })
   })
-  it('read-write is added whatever the host mount flags are: the Kata nosuid check does not apply', async () => {
+  it('read-write on a nosuid,nodev host mount: at its guest path', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-qemu-mounts-'))
     const f = `${dir}/docker-compose.yml`
     fs.writeFileSync(f, qemuCompose())
-    const look = vi.fn(async () => RW)
     const recreate = vi.fn(async () => {})
-    const result = await addMount('p9m-shop', 'running', { host: '/srv/shared/a', target: '/data' }, { env: { HOST_MOUNT_ROOTS: '/srv/shared' }, composePath: () => f, recreate, look })
+    const result = await addMount('p9m-shop', 'running', { host: '/srv/shared/a', target: '/data' }, { env: { HOST_MOUNT_ROOTS: '/srv/shared' }, composePath: () => f, recreate })
     expect(result).toEqual([{ host: '/srv/shared/a', target: '/data', readonly: false }])
     expect(binds(fs.readFileSync(f, 'utf8'))[0].target).toBe('/vm/rootfs/data')
   })
 })
 
-describe('addMount: Kata sandboxes', () => {
-  // Guest root reaches a read-write host folder through virtiofsd as host root: only a nosuid,nodev host mount defuses setuid files left there
-  const KATA = yaml.load(fs.readFileSync(path.join(__dirname, '..', '..', 'runtimes', 'kata.yaml'), 'utf8')) as { docker_compose: unknown }
-  const kataCompose = () => asBinds(yaml.dump(KATA.docker_compose, { lineWidth: -1 }).split('${runtime_name}').join('kata')).split('${name}').join('p9m-shop')
+describe('addMount: a read-write host folder, whatever the runtime', () => {
+  // Programs in the sandbox could get rights on the host through it: only a nosuid,nodev host mount is taken
+  const runtimeText = (file: string, label: string) => {
+    const r = yaml.load(fs.readFileSync(path.join(__dirname, '..', '..', 'runtimes', `${file}.yaml`), 'utf8')) as { docker_compose: unknown }
+    return asBinds(yaml.dump(r.docker_compose, { lineWidth: -1 }).split('${runtime_name}').join(label)).split('${name}').join('p9m-shop')
+  }
+  /** The shipped ones, one an operator wrote, a label nobody knows, an empty one and none */
+  const RUNTIMES: [string, () => string][] = [
+    ...['sysbox', 'sysbox-vm', 'kata', 'qemu', 'gvisor'].map((r): [string, () => string] => [r, () => runtimeText(r, r)]),
+    ["an operator's own", () => runtimeText('sysbox', 'my-runtime')],
+    ['unknown', () => runtimeText('sysbox', 'no-such-runtime')],
+    ['an empty label', () => runtimeText('sysbox', '')],
+    ['no label', () => { const doc = yaml.load(compose()) as { services: { sandbox: { labels: Record<string, string> } } }; delete doc.services.sandbox.labels['p9m.runtime']; return yaml.dump(doc) }],
+  ]
+  const kataCompose = () => runtimeText('kata', 'kata')
   const file = (text: string) => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-kata-mounts-'))
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-rw-mounts-'))
     fs.writeFileSync(`${dir}/docker-compose.yml`, text)
     return `${dir}/docker-compose.yml`
   }
@@ -524,33 +542,43 @@ describe('addMount: Kata sandboxes', () => {
     const f = file(text)
     const look = vi.fn(async () => ({ options, below: [] }))
     const recreate = vi.fn(async () => {})
-    return { look, recreate, result: addMount('p9m-shop', 'running', input, { env, composePath: () => f, recreate, look }) }
+    return { f, look, recreate, result: addMount('p9m-shop', 'running', input, { env, composePath: () => f, recreate, look }) }
   }
+  const REFUSED = 'A sandbox gets a read-write host folder only where the host mounts it nosuid,nodev; mount it read-only, or mount it so on the host'
+  beforeEach(() => { host.desktop = false })
+  afterEach(() => { host.desktop = false })
 
-  it('read-write on a host mount without nosuid and nodev: refused', async () => {
-    const { result, recreate, look } = run(kataCompose(), rw, ['rw', 'relatime'])
-    await expect(result).rejects.toThrow('A Kata sandbox gets a read-write host folder only where the host mounts it nosuid,nodev; mount it read-only')
-    await expect(result).rejects.toBeInstanceOf(MountError)
-    expect(look).toHaveBeenCalledWith('/srv/shared/a', '/srv/shared', 'p9m')
-    expect(recreate).not.toHaveBeenCalled()
+  describe.each(RUNTIMES)('%s', (_runtime, text) => {
+    it('on a host mount without nosuid and nodev: refused, nothing written', async () => {
+      const { result, recreate, look, f } = run(text(), rw, ['rw', 'relatime'])
+      await expect(result).rejects.toThrow(REFUSED)
+      await expect(result).rejects.toMatchObject({ status: 400 })
+      await expect(result).rejects.toBeInstanceOf(MountError)
+      expect(look).toHaveBeenCalledWith('/srv/shared/a', '/srv/shared', 'p9m')
+      expect(recreate).not.toHaveBeenCalled()
+      expect(mountsOf('p9m-shop', f)).toEqual([])
+    })
+    it('on a nosuid,nodev host mount: added; read-only: added anywhere', async () => {
+      expect(await run(text(), rw, ['rw', 'nosuid', 'nodev']).result).toEqual([{ ...rw, readonly: false }])
+      expect(await run(text(), { ...rw, readonly: true }, ['rw']).result).toEqual([{ ...rw, readonly: true }])
+    })
+    it('on Docker Desktop: added whatever the host mount flags are; where Docker cannot say: refused', async () => {
+      host.desktop = true
+      expect(await run(text(), rw, ['rw']).result).toEqual([{ ...rw, readonly: false }])
+      host.desktop = new Error('Docker did not say what host this is')
+      await expect(run(text(), rw, ['rw']).result).rejects.toThrow(REFUSED)
+    })
   })
-  it('read-write needs both flags: nosuid alone is refused', async () => {
-    await expect(run(kataCompose(), rw, ['rw', 'nosuid']).result).rejects.toThrow(/nosuid,nodev/)
+
+  it.each(['nosuid', 'nodev'])('both flags are needed: %s alone is refused', async flag => {
+    await expect(run(compose(), rw, ['rw', flag]).result).rejects.toThrow(REFUSED)
   })
-  it('read-write on a nosuid,nodev host mount: added', async () => {
-    expect(await run(kataCompose(), rw, ['rw', 'nosuid', 'nodev']).result).toEqual([{ ...rw, readonly: false }])
-  })
-  it('read-only: added whatever the host mount flags are', async () => {
-    const { result } = run(kataCompose(), { ...rw, readonly: true }, ['rw'])
-    expect(await result).toEqual([{ ...rw, readonly: true }])
-  })
-  it('the flags of the read-write mounts it has already do not count again, also when one is taken away', async () => {
-    const f = file(withMounts(kataCompose(), [{ ...rw, readonly: false }, { host: '/srv/shared/b', target: '/mnt/b', readonly: false }]))
-    const look = vi.fn(async () => RW)
-    expect(await setMounts('p9m-shop', 'running', [{ ...rw, readonly: false }], { composePath: () => f, recreate: async () => {}, look })).toHaveLength(1)
-    // A read-only one made read-write is a new one
-    fs.writeFileSync(f, withMounts(kataCompose(), [{ ...rw, readonly: true }]))
-    await expect(setMounts('p9m-shop', 'running', [{ ...rw, readonly: false }], { composePath: () => f, recreate: async () => {}, look })).rejects.toThrow(/nosuid,nodev/)
+  it('the read-write mounts it has already do not count again, also when one is taken away; a read-only one made read-write does', async () => {
+    const f = file(withMounts(compose(), [{ ...rw, readonly: false }, { host: '/srv/shared/b', target: '/mnt/b', readonly: false }]))
+    const deps = { composePath: () => f, recreate: async () => {}, look: async () => ({ options: ['rw'], below: [] }) }
+    expect(await setMounts('p9m-shop', 'running', [{ ...rw, readonly: false }], deps)).toHaveLength(1)
+    fs.writeFileSync(f, withMounts(compose(), [{ ...rw, readonly: true }]))
+    await expect(setMounts('p9m-shop', 'running', [{ ...rw, readonly: false }], deps)).rejects.toThrow(REFUSED)
   })
   it('what is written into its compose file while the host is asked stays', async () => {
     const f = file(kataCompose())
@@ -558,10 +586,6 @@ describe('addMount: Kata sandboxes', () => {
     await setMounts('p9m-shop', 'running', [{ ...rw, readonly: false }], { composePath: () => f, recreate: async () => {}, look })
     expect(yaml.load(fs.readFileSync(f, 'utf8'))).toMatchObject({ 'x-since': 'kept' })
     expect(mountsOf('p9m-shop', f)).toHaveLength(1)
-  })
-  it('a sysbox sandbox: read-write added, whatever the host mount flags are', async () => {
-    const { result } = run(compose(), rw, ['rw'])
-    expect(await result).toEqual([{ ...rw, readonly: false }])
   })
   it('fails closed: if the host mount options cannot be read, nothing is added or recreated', async () => {
     const f = file(kataCompose())
@@ -579,5 +603,19 @@ describe('addMount: Kata sandboxes', () => {
     expect(err.message).toContain('/srv/shared/a does not exist')
     expect(err.message).not.toContain('Command failed')
     expect(recreate).not.toHaveBeenCalled()
+  })
+  it('a whole root with a disk below that lacks the options: refused, the disk named', async () => {
+    const f = file(compose())
+    const look = async () => ({ options: ['rw', 'nosuid', 'nodev'], below: [], bare: ['/srv/shared/disk'] })
+    await expect(setMounts('p9m-shop', 'running', [{ ...rw, host: '/srv/shared', readonly: false }], { composePath: () => f, recreate: async () => {}, look })).rejects.toThrow(`${REFUSED} (/srv/shared/disk is not; a change counts once no running sandbox has a folder of /srv/shared)`)
+  })
+  it("a runtime file's own mount of a root, there before, does not count when another is added", async () => {
+    const doc = yaml.load(compose()) as { services: Record<string, { volumes?: unknown[] }>; volumes?: Record<string, unknown> }
+    doc.services.frps.volumes = [...(doc.services.frps.volumes ?? []), { type: 'volume', source: 'own', target: '/mnt/own', volume: { nocopy: true } }]
+    doc.volumes = { ...doc.volumes, own: { external: true, name: hostRootVolume('p9m', '/srv/shared') } }
+    const f = file(yaml.dump(doc, { lineWidth: -1 }))
+    const look = vi.fn(async () => ({ options: ['rw', 'nosuid', 'nodev'], below: [] }))
+    expect(await setMounts('p9m-shop', 'running', [{ ...rw, readonly: false }], { composePath: () => f, recreate: async () => {}, look })).toHaveLength(1)
+    expect(look).not.toHaveBeenCalledWith('/srv/shared', '/srv/shared', 'p9m')
   })
 })

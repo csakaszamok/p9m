@@ -627,20 +627,6 @@ if $docker_ok; then
     if $sysbox_allowed; then
       ok "setuid programs in sysbox sandboxes' /opt, /home, /root and /srv volumes do not run (nosuid data root)"
     fi
-    # Archives and copies of sandbox files, and the host folders Kata sandboxes may write to
-    IFS=, read -ra host_roots <<< "$(env_get HOST_MOUNT_ROOTS)"
-    for d in opt/sandboxes opt/archive "${host_roots[@]}"; do
-      d=$(echo "$d" | tr -d ' ')
-      [ -n "$d" ] && [ -d "$d" ] || continue
-      abs=$(cd "$d" && pwd -P)
-      if mount_hardened "$abs"; then ok "$abs is mounted nosuid,nodev"
-      else
-        case "$d" in
-          opt/*) warn "$abs is not mounted nosuid,nodev: sandbox files kept there keep their setuid bits (sandbox directories are 0750, archive directories 0700, so no ordinary user reaches them)" "a self-bind in /etc/fstab: $abs $abs none bind,nosuid,nodev 0 0" ;;
-          *) warn "HOST_MOUNT_ROOTS $abs is not mounted nosuid,nodev: Kata sandboxes get its folders read-only only" "for read-write, a self-bind in /etc/fstab: $abs $abs none bind,nosuid,nodev 0 0" ;;
-        esac
-      fi
-    done
     # A host switching to Kata: device nodes in existing volumes (other than the 0:0 whiteouts) become reachable
     if [ -r "$root/volumes" ] && [ -x "$root/volumes" ]; then
       nodes=$(find "$root/volumes" -xdev \( -type b -o -type c \) -exec stat -c '%t:%T %n' {} + 2>/dev/null | grep -v '^0:0 ')
@@ -747,6 +733,78 @@ if $docker_ok; then
   elif [ "$free_gb" -lt 10 ]; then fail "$free_gb GB free for Docker ($root)" "sandbox images and volumes need at least 10 GB, more with every sandbox"
   elif [ "$free_gb" -lt 50 ]; then warn "$free_gb GB free for Docker ($root)" "enough to start; sandboxes are flagged above 20 GB each (SANDBOX_DISK)"
   else ok "$free_gb GB free for Docker ($root)"; fi
+fi
+
+# Where sandboxes may write, and copies of their files, whatever the runtime: programs in a sandbox could get rights on
+# the host through such a folder, unless it is mounted nosuid,nodev. Not on Docker Desktop: its VM has no other users
+if ! { $docker_ok && [ "$(dk info --format '{{.OperatingSystem}}' 2>/dev/null)" = 'Docker Desktop' ]; }; then
+  section "Folders sandboxes write to"
+  IFS=, read -ra host_roots <<< "$(env_bare HOST_MOUNT_ROOTS)"
+  # "options mount-point" of every mount, a space as \040 in the mount point
+  points=$(awk '{print $6, $5}' "${P9M_MOUNTINFO:-/proc/self/mountinfo}" 2>/dev/null || true)
+  own_dirs=()
+  while IFS= read -r d; do own_dirs+=("$d"); done < <(own_folders)
+  folders=(opt/sandboxes)
+  $kata_wanted && folders+=(opt/archive)
+  for d in "${folders[@]}" "${host_roots[@]}"; do
+    d=${d#"${d%%[![:space:]]*}"}; d=${d%"${d##*[![:space:]]}"}
+    [ -n "$d" ] || continue
+    if [ ! -d "$d" ]; then
+      case "$d" in opt/*) ;; *) warn "HOST_MOUNT_ROOTS $d is no folder here: not checked" "correct the entry in .env, or make the folder" ;; esac
+      continue
+    fi
+    # Empty would take every mount as below it
+    if ! abs=$(cd "$d" 2>/dev/null && pwd -P); then
+      case "$d" in opt/*) warn "$d cannot be read: not checked" "run this script as root" ;; *) warn "HOST_MOUNT_ROOTS $d cannot be read: not checked" "run this script as root" ;; esac
+      continue
+    fi
+    # No advice for an entry that is not taken: nosuid on / would stop sudo on the host
+    case "$d" in
+      opt/*) ;;
+      *) taken=true
+         for own in "${own_dirs[@]}"; do
+           case "$own/" in "${abs%/}"/*) taken=false ;; esac
+           case "$abs/" in "$own"/*) taken=false ;; esac
+         done
+         if [ "$abs" = / ] || ! $taken; then
+           warn "HOST_MOUNT_ROOTS $d is not taken by Purgatorium (/, or a folder that is, holds or is in its own or Docker's): not checked" "name the folders themselves there, for example /srv/shared"
+           continue
+         fi ;;
+    esac
+    [ "$abs" != / ] || continue
+    # The mounts below it, each with the options of the one on top
+    declare -A below=()
+    own_mount=false
+    while read -r options at; do
+      [ -n "$at" ] || continue
+      at=$(unescaped "$at")
+      [ "$at" != "$abs" ] || own_mount=true
+      case "$at" in "$abs"/*) below["$at"]=$options ;; esac
+    done <<< "$points"
+    bare=()
+    case "$d" in
+      opt/*) ;;
+      *) while IFS= read -r at; do
+           [ -n "$at" ] || continue
+           case ",${below[$at]}," in *,nosuid,*) case ",${below[$at]}," in *,nodev,*) continue ;; esac ;; esac
+           bare+=("$at")
+         done <<< "$([ ${#below[@]} = 0 ] || printf '%s\n' "${!below[@]}" | sort)" ;;
+    esac
+    if mount_hardened "$abs"; then [ ${#bare[@]} -gt 0 ] || ok "$abs is mounted nosuid,nodev"
+    else
+      space='\040'; at=${abs// /"$space"} # as fstab has it
+      bind=bind; [ ${#below[@]} = 0 ] || bind=rbind # bind would leave the disks below out of the host's own view
+      fix="a self-bind in /etc/fstab: $at $at none $bind,nosuid,nodev 0 0"
+      ! $own_mount || fix="add nosuid,nodev to its line in /etc/fstab, then: mount -o remount $(printf %q "$abs")"
+      case "$d" in
+        opt/*) warn "$abs is not mounted nosuid,nodev: sandboxes' files are kept there, and should have no rights on the host (no ordinary user reaches them as it is: sandbox directories are 0750, archive directories 0700)" "$fix" ;;
+        *) warn "HOST_MOUNT_ROOTS $abs is not mounted nosuid,nodev: new ones of its folders are taken read-only only, those sandboxes have now stay writable" "for read-write, $fix" ;;
+      esac
+    fi
+    for at in "${bare[@]}"; do
+      warn "HOST_MOUNT_ROOTS $abs: $at, mounted below it, is not nosuid,nodev: a new read-write mount of a folder it is in is refused" "add nosuid,nodev to the disk's own line in /etc/fstab, then: mount -o remount $(printf %q "$at")"
+    done
+  done
 fi
 
 # The version the data in this folder is from, as services/versionStep.ts: data/executor/version.json, which 0.26 and

@@ -28,15 +28,21 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-mounts-route-'))
 const recreate = vi.fn(async (_f: string, _start: boolean) => {})
 vi.mock('../../../services/sandboxPaths', async orig => ({ ...(await orig<typeof import('../../../services/sandboxPaths')>()), sandboxParent: () => dir, sandboxDir: (n: string) => `${dir}/${n}` }))
 vi.mock('../../../services/docker', async orig => ({ ...(await orig<typeof import('../../../services/docker')>()), listManagedContainers: vi.fn(async () => sandboxes.filter(s => s.status !== 'deep_sleep')) }))
-vi.mock('../../../services/compose', async orig => ({ ...(await orig<typeof import('../../../services/compose')>()), composeUpService: vi.fn((f: string, _service: string, start: boolean) => recreate(f, start)) }))
 const openSleepSession = vi.fn()
 /** Where Purgatorium is */
 const own = vi.hoisted(() => ({ path: '/h/p9m' }))
 vi.mock('../../../services/executor/ownFolders', () => ({ ownFolders: async () => [{ path: own.path, what: "Purgatorium's own folder" }, { path: '/h/sandboxes', what: "the sandboxes' own files and keys" }], stackOfFiles: async () => 'p9m' }))
+// What compose makes of a file
+vi.mock('../../../services/compose', async orig => {
+  const { configOf } = await import('../../helpers/composeBodies')
+  return { ...(await orig<typeof import('../../../services/compose')>()), composeConfig: async (text: string, dir: string) => configOf(text, path.basename(dir)), composeUpService: vi.fn((f: string, _service: string, start: boolean) => recreate(f, start)) }
+})
+// What host this is: Docker is not asked
+vi.mock('../../../services/qemuHost', async orig => ({ ...(await orig<typeof import('../../../services/qemuHost')>()), onDockerDesktop: async () => false }))
 // The look at a new folder, for a sandbox that sleeps
 vi.mock('../../../services/executor/settings', async orig => {
   const real = await orig<typeof import('../../../services/executor/settings')>()
-  return { ...real, setMounts: (n: string, s: string, m: Parameters<typeof real.setMounts>[2]) => real.setMounts(n, s, m, { look: async () => ({ options: ['rw'], below: [] }) }) }
+  return { ...real, setMounts: (n: string, s: string, m: Parameters<typeof real.setMounts>[2]) => real.setMounts(n, s, m, { look: async () => ({ options: ['rw', 'nosuid', 'nodev'], below: [] }) }) }
 })
 vi.mock('../../../services/sleepSession', async orig => ({ ...(await orig<typeof import('../../../services/sleepSession')>()), openSleepSession: (n: string) => openSleepSession(n) }))
 const { withMounts } = await import('../../../services/hostMounts')

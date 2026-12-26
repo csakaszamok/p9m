@@ -64,6 +64,8 @@ export async function keyParts(): Promise<KeyParts> {
     runtime: sha(fs.readFileSync(path.join(runtimesDir(), `${spec.runtime}.yaml`))),
     // In its certificates
     host: process.env.HOST_ADDRESS ?? '127.0.0.1',
+    // A create checks what its file mounts from these (hostFolders.ts): with others it is checked, and made, anew
+    roots: process.env.HOST_MOUNT_ROOTS ?? '',
     version: p9mVersion(),
   })
   return { rest: sha(rest), images }

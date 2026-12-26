@@ -166,10 +166,23 @@ jobs:
           sudo mkdir -p /srv/p9m-test-mounts
           sudo mount --bind /srv/p9m-test-mounts /srv/p9m-test-mounts
           sudo mount -o remount,bind,nosuid,nodev /srv/p9m-test-mounts
+          # A folder below it, and a disk below it without the flags: what the look says of each
+          sudo mkdir -p /srv/p9m-test-mounts/sub /srv/p9m-test-mounts/disk
+          sudo mount -t tmpfs p9m-test-disk /srv/p9m-test-mounts/disk
           printf '\nHOST_MOUNT_ROOTS=/srv/p9m-test-mounts\n' >> .env
           docker compose up -d --wait docker-filter p9m-executor p9m
           for i in $(seq 1 60); do curl -sf -o /dev/null -H "Authorization: Bearer $P9M_TOKEN" http://localhost:8081/sandboxes && break; sleep 2; done
-          docker compose exec -T p9m-executor node_modules/.bin/tsx -e "import('./services/executor/hostFolders').then(async m => { const { stackOfFiles } = await import('./services/executor/ownFolders'); const { options: o } = await m.lookAtFolder('/srv/p9m-test-mounts', '/srv/p9m-test-mounts', await stackOfFiles()); console.log('its mount options', o); process.exit(o.includes('nosuid') && o.includes('nodev') ? 0 : 1) })"
+          docker compose exec -T p9m-executor node_modules/.bin/tsx -e "import('./services/executor/hostFolders').then(async m => {
+            const { stackOfFiles } = await import('./services/executor/ownFolders')
+            const stack = await stackOfFiles(), root = '/srv/p9m-test-mounts'
+            const look = folder => m.lookAtFolder(folder, root, stack)
+            const hardened = o => o.includes('nosuid') && o.includes('nodev')
+            const whole = await look(root), sub = await look(root + '/sub'), disk = await look(root + '/disk')
+            console.log('looks', { whole, sub, disk })
+            // The root and the folder below it have both flags; the disk is named for the whole root, and refused by itself
+            process.exit(hardened(whole.options) && String(whole.bare) === root + '/disk' && hardened(sub.options) && !hardened(disk.options) ? 0 : 1)
+          })"
+          sudo umount /srv/p9m-test-mounts/disk
 
       - name: tests/new-sandbox.sh (made as the UI makes it; running in the list and its details, not restarting)
         if: (inputs.only == '' && matrix.shard == 2) || inputs.only == 'new-sandbox.sh'

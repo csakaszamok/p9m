@@ -149,3 +149,18 @@ describe('brokenMounts: what a container made from this file would not have', ()
     expect(await broken(bind('/etc'), ['/srv/media'], undefined, false)).toEqual([])
   })
 })
+
+describe('lookOf: a root mounted whole, with the disks below it', () => {
+  const at = (path: string, options: string, id = 701) => `${id} 700 8:1 / ${path} ${options} - ext4 /dev/sda1 rw`
+  const root = at('/m', 'ro,nosuid,nodev')
+  it('names those mounted without nosuid or nodev, by their host path', () => {
+    const info = [root, at('/m/a\\040b', 'ro,relatime'), at('/m/nodev', 'ro,nodev'), at('/m/nosuid', 'ro,nosuid'), at('/m/fine', 'ro,nosuid,nodev'), at('/m/fine/deeper', 'ro')].join('\n')
+    expect(lookOf(info, '/srv/shared', '').bare).toEqual(['/srv/shared/a b', '/srv/shared/nodev', '/srv/shared/nosuid', '/srv/shared/fine/deeper'])
+  })
+  it('of two mounted at one place the upper one counts; all as they should be: none', () => {
+    expect(lookOf([root, at('/m/d', 'ro'), at('/m/d', 'ro,nosuid,nodev')].join('\n'), '/srv/shared', '')).toEqual({ options: ['ro', 'nosuid', 'nodev'], below: [] })
+  })
+  it('a folder below a root is a plain bind: only its own mount counts', () => {
+    expect(lookOf([root, at('/m/disk1', 'ro')].join('\n'), '/srv/shared', 'team').bare).toBeUndefined()
+  })
+})

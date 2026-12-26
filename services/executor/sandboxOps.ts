@@ -19,6 +19,8 @@ import { rsaKeys } from './rsaStock'
 import { boostStart } from './startBoost'
 import { loadTemplate, type SandboxTemplate } from '../templateLoader'
 import { loadRuntime, type RuntimeEgress, type SandboxRuntime } from '../runtimeLoader'
+import { assertHardened } from './hostFolders'
+import { hostMountRoots } from '../hostMounts'
 import { stampCapabilities } from '../capabilities'
 import { writePorts } from '../declaredPorts'
 import { appHostsFromCompose } from '../appUrls'
@@ -528,6 +530,8 @@ export const sandboxOps = {
         forgetGateways()
       }).catch(err => network ? dropHalfMade(err) : Promise.reject(err))
     } else writeCompose()
+    // The finished file, whatever its runtime put there, before anything is made from it (also for the pool)
+    if (hostMountRoots().length) await assertHardened(null, fs.readFileSync(`${dir}/docker-compose.yml`, 'utf8'), { dir, stack }).catch(dropHalfMade)
     let innerText: string | undefined
     if (createInnerStack) {
       const inner = applyVars(template.compose, vars)

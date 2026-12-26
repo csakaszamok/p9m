@@ -3,6 +3,7 @@ import { byAdminScript } from './login/context'
 import { RAW_NAME } from './naming'
 import { sandboxService } from './sandbox'
 import { reserveSandboxSlot } from './quota'
+import { MountError } from './hostMounts'
 import { normalizeIdleTimeout, normalizeDeepSleepAfter, sleepLimitError } from './sleepSettings'
 import type { Principal } from './principal'
 import { listTemplates, loadTemplate } from './templateLoader'
@@ -139,6 +140,8 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
     throwSignIn(err)
     const msg = err instanceof Error ? err.message : 'Unknown error'
     console.error('[POST /sandboxes] error:', err instanceof Error ? err.stack : err)
+    // A host folder its runtime file mounts that may not be mounted so (executor/hostFolders.ts)
+    if (err instanceof MountError) return Response.json({ error: msg }, { status: err.status })
     if (msg.includes('already exists') || msg.includes('conflicts with an existing sandbox') || msg.includes("would take Purgatorium's own address") || ['CLEANING_UP', 'NAME_OWNED'].includes((err as { code?: string } | null)?.code ?? '')) return Response.json({ error: msg }, { status: 409 })
     if ((err as { status?: unknown } | null)?.status === 503 || msg.includes('No free ports') || msg.includes('No free subnet') || msg.includes('No free sandbox name')) return Response.json({ error: msg }, { status: 503 })
     // The egress firewall wanted but not ready (gateways.ts egressPendingWhy): never made without its gateway

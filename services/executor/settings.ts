@@ -1,5 +1,5 @@
 import fs from 'fs'
-import yaml from 'js-yaml'
+import path from 'path'
 import { memoryTooSmall } from '../capacity'
 import { composeDown, composeUpService } from '../compose'
 import { withDiskLimit } from '../diskUsage'
@@ -15,7 +15,7 @@ import { runtimeOf } from '../resourceSettings'
 import { composePathOf, readSleepSettings, withSleepSettings, type SleepSettings } from '../sleepSettings'
 import { usageFromStats } from '../usageSampler'
 import { markWoken } from './busy'
-import { brokenMounts, dockerWords, lookAtFolder, noRootWords, type FolderLook, type Look, type MountsOn } from './hostFolders'
+import { assertHardened, brokenMounts, dockerWords, lookAtFolder, noRootWords, type FolderLook, type Look, type MountsOn } from './hostFolders'
 import { fileTurn, notMovedWhy } from './moveState'
 import { assertMadeAgain, nameNotMadeAgain } from './notMadeAgain'
 import { sandboxOps } from './sandboxOps'
@@ -102,26 +102,6 @@ export interface MountDeps {
   ownFolders?: () => Promise<OwnFolder[]>
   /** What the sandbox does now */
   statusOf?: (name: string) => Promise<string>
-}
-
-/** Whether the sandbox's compose file says it runs under Kata (an old sandbox's empty runtime label is not). */
-function isKata(text: string): boolean {
-  try { return (yaml.load(text) as { services?: { sandbox?: { labels?: Record<string, unknown> } } } | null)?.services?.sandbox?.labels?.['p9m.runtime'] === 'kata' } catch { return false }
-}
-
-/** Guest root of a Kata VM reaches a read-write folder through virtiofsd as host root and could leave setuid-root files there: only nosuid,nodev on the host defuses that. The mounts it has already do not count again */
-async function checkKataMounts(text: string, mounts: HostMount[], options: (m: HostMount) => Promise<string[]>): Promise<void> {
-  const has = readMounts(text)
-  for (const m of mounts) {
-    if (m.readonly || has.some(h => h.host === m.host && h.target === m.target && !h.readonly)) continue
-    let flags: string[]
-    try { flags = await options(m) } catch (err) {
-      throw new MountError(`could not read the mount options of ${m.host} on the host (does the folder exist?): ${dockerWords(err)}`, 400)
-    }
-    if (!flags.includes('nosuid') || !flags.includes('nodev')) {
-      throw new MountError('A Kata sandbox gets a read-write host folder only where the host mounts it nosuid,nodev; mount it read-only', 400)
-    }
-  }
 }
 
 /**
@@ -236,7 +216,7 @@ export async function setMounts(name: string, status: string, asked: HostMount[]
       throw new MountError(isNew(broken.mount) ? broken.problem
         : `nothing was changed, since the sandbox would not start again with its mount on ${broken.mount.target}: ${broken.problem}. Put that right or unmount it first; if several are like that, stop the sandbox and unmount them one by one`, 400)
     }
-    if (isKata(text)) await checkKataMounts(text, mounts, async m => (await look(m.host, hostMountOf(m, to)!.root, to.stack)).options)
+    if (mounts.some(m => isNew(m) && !m.readonly)) await assertHardened(text, next, { dir: path.dirname(file), stack: to.stack, look })
   }
   if (status === 'running') assertNotHeld(file) // before anything is changed
   if (status !== 'deep_sleep' && !nameNotMadeAgain(name) && notMovedWhy(name) && await withTheMove(name, file, status, mounts, to, mounts.some(isNew))) return mounts

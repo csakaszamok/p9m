@@ -490,6 +490,105 @@ describe('check-host.sh: gVisor', () => {
   })
 })
 
+/**
+ * What it says of the folders sandboxes write to. hardened: those on a mount with nosuid,nodev; mounts: mount points of
+ * their own, with their options; os null: Docker does not answer; closed: a folder that cannot be entered. The install is
+ * $D/p9m, with opt/sandboxes and opt/archive; beside it srv/a, srv/b, "srv/my data" and "srv/Data 2"
+ */
+function ofWritable(o: { env?: string; roots?: string; os?: string | null; hardened?: string[]; mounts?: [string, string][]; closed?: string; dataRoot?: string }): string[] {
+  const reads = /^env_get\(\).*\n[^]*?(?=^has\(\))/m.exec(script)![0]
+  const hardened = /^mount_hardened\(\) \{\n[^]*?^\}\n/m.exec(script)![0]
+  const wanted = /^allowed_raw=[^]*?(?=^section "System")/m.exec(script)![0]
+  const part = /^# Where sandboxes may write[^]*?^fi\n/m.exec(script)![0]
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'check-host-')))
+  for (const d of ['p9m/opt/sandboxes', 'p9m/opt/archive', 'srv/a', 'srv/b', 'srv/my data', 'srv/Data 2']) fs.mkdirSync(path.join(dir, d), { recursive: true })
+  const stubs = [
+    ...['ok', 'warn', 'fail'].map(f => `${f}() { echo "${f} $1 -> \${2:-}"; }`),
+    'section() { :; }',
+    o.os === null ? 'docker_ok=false' : `docker_ok=true; dk() { case "$*" in *DockerRootDir*) echo "${o.dataRoot ?? ''}";; *) echo '${o.os ?? 'Ubuntu 24.04'}';; esac; }`,
+    // Docker's data root behind a link
+    ...(o.dataRoot ? ['ln -s "$D/srv/a" "$D/docker-link"'] : []),
+    `findmnt() { case " ${(o.hardened ?? []).map(d => `$D/${d}`).join(' ')} " in *" \${!#} "*) echo rw,nosuid,nodev;; *) echo rw,relatime;; esac; }`,
+    ...(o.closed ? [`cd() { case "$1" in */${o.closed}) return 1;; esac; builtin cd "$@"; }`] : []),
+  ]
+  // As /proc/self/mountinfo has them, a space as \040
+  const mounts = (o.mounts ?? []).map(([at, options]) => `printf '1 1 8:1 / %s${at.replace(/ /g, '\\134040')} ${options} - ext4 /dev/x rw\\n' "$D/" >> mountinfo`)
+  try {
+    const run = [
+      'set -uo pipefail', `${reads}${hardened}D=$(cd .. && pwd -P)`, 'echo "$D"',
+      `printf '%s\\n' "${o.env ?? ''}" "HOST_MOUNT_ROOTS=${(o.roots ?? '$D/srv/a,$D/srv/b').replace(/"/g, '\\"')}" > .env`,
+      ': > mountinfo', ...mounts, 'P9M_MOUNTINFO=mountinfo', ...stubs, `${wanted}${part}`,
+    ].join('\n')
+    const [at, ...lines] = execFileSync('bash', ['-c', run], { cwd: path.join(dir, 'p9m'), encoding: 'utf8' }).split('\n').filter(Boolean)
+    return lines.map(l => l.split(at).join('$D')) // the folder as the shell names it
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+}
+const ofRoots = (o: Parameters<typeof ofWritable>[0]) => ofWritable(o).filter(l => !l.includes('/p9m/opt/'))
+
+describe('check-host.sh: the folders sandboxes write to', () => {
+  it.each(['', 'ALLOWED_RUNTIMES=sysbox', 'ALLOWED_RUNTIMES=gvisor', 'ALLOWED_RUNTIMES=my-runtime'])('%j, not nosuid,nodev: a warning for opt/sandboxes and each folder of HOST_MOUNT_ROOTS, with the fstab line', env => {
+    const lines = ofWritable({ env })
+    expect(lines).toHaveLength(3)
+    expect(lines[0]).toMatch(/^warn \$D\/p9m\/opt\/sandboxes is not mounted nosuid,nodev: .* -> a self-bind in \/etc\/fstab: \$D\/p9m\/opt\/sandboxes \$D\/p9m\/opt\/sandboxes none bind,nosuid,nodev 0 0$/)
+    for (const [i, root] of ['a', 'b'].entries()) {
+      expect(lines[i + 1]).toBe(`warn HOST_MOUNT_ROOTS $D/srv/${root} is not mounted nosuid,nodev: new ones of its folders are taken read-only only, those sandboxes have now stay writable -> for read-write, a self-bind in /etc/fstab: $D/srv/${root} $D/srv/${root} none bind,nosuid,nodev 0 0`)
+    }
+  })
+  it('those that are: not a warning', () => {
+    const lines = ofWritable({ hardened: ['p9m/opt/sandboxes', 'srv/a'] })
+    expect(lines.filter(l => l.startsWith('warn'))).toEqual([expect.stringMatching(/srv\/b/)])
+    expect(lines.filter(l => l.startsWith('ok'))).toHaveLength(2)
+  })
+  it.each([
+    ['in double quotes', '"$D/srv/a,$D/srv/b"'], ['in single quotes', "'$D/srv/a, $D/srv/b'"], ['with a comment', '$D/srv/a,$D/srv/b # shared'],
+  ])('entries %s are looked at', (_is, roots) => {
+    expect(ofRoots({ roots }).map(l => /HOST_MOUNT_ROOTS (\S+)/.exec(l)?.[1])).toEqual(['$D/srv/a', '$D/srv/b'])
+  })
+  it('a space in an entry: looked at, and written \\040 in the fstab line', () => {
+    expect(ofRoots({ roots: ' $D/srv/my data ' })).toEqual([expect.stringMatching(/^warn HOST_MOUNT_ROOTS \$D\/srv\/my data is not .* \$D\/srv\/my\\040data \$D\/srv\/my\\040data none bind,/)])
+  })
+  it('an entry that is no folder: said', () => {
+    expect(ofRoots({ roots: '$D/gone' })).toEqual([expect.stringMatching(/^warn HOST_MOUNT_ROOTS \$D\/gone is no folder here: not checked/)])
+  })
+  it('a disk below a folder that lacks the options: named, though the folder has them; one that has them is not', () => {
+    const mounts: [string, string][] = [['srv/a/my disk', 'rw,relatime'], ['srv/a/fine', 'rw,nosuid,nodev'], ['srv/a/half', 'rw,nosuid'], ['srv/a2', 'rw']]
+    const lines = ofRoots({ roots: '$D/srv/a', hardened: ['srv/a'], mounts })
+    expect(lines).toEqual(['half', 'my disk'].map(disk => expect.stringMatching(new RegExp(`^warn HOST_MOUNT_ROOTS \\$D/srv/a: \\$D/srv/a/${disk}, mounted below it, is not nosuid,nodev: .* -> add nosuid,nodev to the disk's own line in /etc/fstab, then: mount -o remount \\$D/srv/a/${disk.replace(' ', '\\\\ ')}$`))))
+  })
+  it('a plain folder with disks below: the self-bind keeps them (rbind)', () => {
+    const lines = ofRoots({ roots: '$D/srv/a', mounts: [['srv/a/disk', 'rw,nosuid,nodev']] })
+    expect(lines).toEqual([expect.stringContaining('$D/srv/a $D/srv/a none rbind,nosuid,nodev 0 0')])
+  })
+  it('a folder that is a mount of its own: the options go on its line', () => {
+    const lines = ofRoots({ roots: '$D/srv/a', mounts: [['srv/a', 'rw,relatime']] })
+    expect(lines).toEqual([expect.stringMatching(/-> for read-write, add nosuid,nodev to its line in \/etc\/fstab, then: mount -o remount \$D\/srv\/a$/)])
+  })
+  it('an entry that cannot be entered: said, no mount advice from it, the next one looked at', () => {
+    const lines = ofRoots({ closed: 'srv/a', mounts: [['srv/b/disk', 'rw']] })
+    expect(lines[0]).toBe('warn HOST_MOUNT_ROOTS $D/srv/a cannot be read: not checked -> run this script as root')
+    expect(lines.slice(1)).toEqual([expect.stringMatching(/^warn HOST_MOUNT_ROOTS \$D\/srv\/b is not /), expect.stringMatching(/^warn HOST_MOUNT_ROOTS \$D\/srv\/b: /)])
+  })
+  it.each([['/ (the whole host)', '/'], ['a folder that holds Purgatorium', '$D'], ['a folder in its own', '$D/p9m/opt']])('%s is not taken: said, and no mount advice', (_what, roots) => {
+    const lines = ofRoots({ roots, mounts: [['srv/a', 'rw']] })
+    expect(lines).toEqual([`warn HOST_MOUNT_ROOTS ${roots} is not taken by Purgatorium (/, or a folder that is, holds or is in its own or Docker's): not checked -> name the folders themselves there, for example /srv/shared`])
+  })
+  it("Docker's data root behind a link: the folder it leads to is Docker's too", () => {
+    const lines = ofRoots({ roots: '$D/srv/a', dataRoot: '$D/docker-link' })
+    expect(lines).toEqual([expect.stringMatching(/^warn HOST_MOUNT_ROOTS \$D\/srv\/a is not taken by Purgatorium/)])
+  })
+  it('a digit after a space: the folder and the disk below it are read as they are named', () => {
+    const lines = ofRoots({ roots: '$D/srv/Data 2', hardened: ['srv/Data 2'], mounts: [['srv/Data 2', 'rw,nosuid,nodev'], ['srv/Data 2/d', 'rw']] })
+    expect(lines).toEqual([expect.stringMatching(/^warn HOST_MOUNT_ROOTS \$D\/srv\/Data 2: \$D\/srv\/Data 2\/d, mounted below it, /)])
+  })
+  it('Kata wanted: opt/archive too', () => {
+    const lines = ofWritable({ env: 'ALLOWED_RUNTIMES=kata' })
+    expect(lines).toHaveLength(4)
+    expect(lines.filter(l => l.includes('/opt/archive '))).toHaveLength(1)
+  })
+  it('on Docker Desktop: nothing', () => { expect(ofWritable({ os: 'Docker Desktop' })).toEqual([]) })
+  it('where Docker does not answer: looked at', () => { expect(ofWritable({ os: null })).toHaveLength(3) })
+})
+
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 const fn = (names: string[]) => names.map(f => new RegExp(`^${f}\\(\\) (\\{.*\\}\\n|\\(.*\\)\\n|\\{.*\\n[^]*?^\\}\\n)`, 'm').exec(script)![0]).join('')
 const functions = () => fn(['others_write', 'path_steps', 'writable', 'folder_fix', 'locked', 'released_version', 'programs'])
