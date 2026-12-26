@@ -288,8 +288,9 @@ function move(name: string, dir: string, plan: Exclude<Plan, { kind: 'none' | 's
 
 /**
  * Its gateway, frps and socat made anew one by one, or what an earlier pass left of them (renewContainers); false when
- * that is not the way: its gateway's container is gone, and not by such a pass, so nothing says what the others were made
- * from. Also of a locked one: its own container goes on running, or stays stopped.
+ * that is not the way: its gateway's container is gone, and not by such a pass (its note does not name it), so nothing
+ * says what the others were made from: then all of it is made anew, also with frps and socat still to be made. Also of a
+ * locked one: its own container goes on running, or stays stopped.
  */
 function renew(name: string, dir: string, look?: Look): Promise<boolean> {
   return claimed(name, dir, async () => {

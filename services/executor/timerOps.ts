@@ -91,7 +91,8 @@ export async function restartCompanionsOnce(name: string): Promise<{ stopped: st
   const stopped = longStopped(await Promise.all(companionsOf(name).map(async n => ({ name: n, state: await containerRunState(n) }))), Date.now())
   if (onPurpose()) return { stopped: [] }
   if (!stopped.length) {
-    const own = halfRenewed(dir) ? claimStart(name) : null // null too: it is being started or made anew now
+    // Not while it is being started or made anew: the note may be of that, and goes at its end
+    const own = halfRenewed(dir) && !underWay(name) ? claimStart(name) : null
     try { if (own) await makeTheRest(name) } finally { own?.release() }
     return { stopped: [] }
   }

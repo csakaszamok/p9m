@@ -908,6 +908,19 @@ describe('migrateEgress', () => {
           expect(containers()).toEqual(Object.fromEntries(ALL.map(s => [s, 'running'])))
           expect(there('p9m-a', MOVE_FILE)).toBe(false)
         })
+        it('frps and socat still to be made, and its gateway container taken away since: all of it made anew, as nothing says what the sandbox was made from', async () => {
+          await live('p9m-a')
+          cannotMake = 'frps'
+          await m.migrateEgress()
+          expect(noteOf().renew).toEqual(['frps', 'socat', 'egress'])
+          // As a pass that made the gateway leaves it
+          fs.writeFileSync(path.join(dirOf('p9m-a'), MOVE_FILE), JSON.stringify({ ...noteOf(), renew: ['frps', 'socat'] }))
+          drop(composeOf('p9m-a'), 'egress'); cannotMake = ''; steps.length = 0
+          await m.migrateEgress()
+          expect(steps).toEqual(['down:p9m-a:orphans', 'up:p9m-a:gateway'])
+          expect(containers()).toEqual(Object.fromEntries(ALL.map(s => [s, 'running'])))
+          expect(there('p9m-a', MOVE_FILE)).toBe(false)
+        })
         it('taken off its gateway, and that fails: put back behind this release\'s, as the old one could not be made', async () => {
           await live('p9m-a')
           vi.mocked(composeUp).mockRejectedValueOnce(new Error('docker says no'))

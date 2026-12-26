@@ -139,6 +139,9 @@ describe('timers.restartCompanions', () => {
     const start = claimStart(A)!
     expect(await restart()).toEqual({ stopped: [] })
     start.release()
+    composing = true // its containers are being made just now, and the note is that one's
+    expect(await restart()).toEqual({ stopped: [] })
+    composing = false
     expect(envoyBeforeStart).not.toHaveBeenCalled()
     let claimed: unknown
     vi.mocked(envoyBeforeStart).mockImplementationOnce(async () => { claimed = claimStart(A) })

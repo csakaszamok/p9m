@@ -5,7 +5,7 @@ import path from 'node:path'
 import yaml from 'js-yaml'
 import { assertNotHeld, holdIn } from './hold'
 import { assertNotSealed } from './lock'
-import { withBesideUsers } from './besideUsers'
+import { BESIDE_USERS, withBesideUsers } from './besideUsers'
 import { hasDocker } from './capabilities'
 import { dockerode } from './dockerClient'
 import { NO_DOCKER } from './noDocker'
@@ -13,6 +13,7 @@ import { assertEnvoyFile } from './egress/envoyFile'
 import { readNote, removeNote, wasOf, writeNote, type Note } from './egress/moveNote'
 import { EGRESS_FILE } from './egress/state'
 import { hostFolderWords } from './hostMounts'
+import { turns } from './inTurn'
 import { startWords } from './mountRefusal'
 import { assertFilesThere, usesSystemVolume } from './composeFiles'
 import { notMadeAgain, assertMadeAgain } from './executor/notMadeAgain'
@@ -157,10 +158,12 @@ function besideAsNow(composePath: string, only?: string): { services: string[]; 
  * which the next start makes. The note of a move stays: all its containers are made anew after it.
  */
 async function withBesideAsNow(composePath: string, make: () => Promise<void>): Promise<void> {
-  const now = besideAsNow(composePath)
-  if (!now) return make()
+  if (!besideAsNow(composePath)) return make()
   const dir = path.dirname(composePath)
   const list = await (await import('./docker')).projectContainers(path.basename(dir))
+  // Read again, and no await from here to the write: a setting may have been saved meanwhile
+  const now = besideAsNow(composePath)
+  if (!now) return make()
   let noted = false
   if (list.some(c => now.services.includes(c.service))) {
     let prior: Note | null | undefined
@@ -174,6 +177,34 @@ async function withBesideAsNow(composePath: string, make: () => Promise<void>): 
   rewriteSandboxFile(composePath, now.after)
   await make()
   if (noted) removeNote(dir)
+}
+
+/** The note, or undefined where it is not a renewal's to write: a move's, one that cannot be read */
+function renewalNote(dir: string): Note | null | undefined {
+  try { const note = readNote(dir); return note && !note.renew ? undefined : note } catch { return undefined }
+}
+
+const besideTurn = turns()
+
+/**
+ * Makes frps or socat anew (make), noted from before the old one goes until the new one is there: its file may be right
+ * already, and then nothing else would tell that one is missing. The next look at the sandbox makes what is noted
+ * (egress/renew.ts); one that reads the note while this is under way waits here for its turn.
+ */
+function whileNoted(composePath: string, service: string, runs: boolean, make: () => Promise<void>): Promise<void> {
+  if (!(service in BESIDE_USERS)) return make()
+  return besideTurn(path.resolve(composePath), async () => {
+    const dir = path.dirname(composePath), prior = renewalNote(dir)
+    if (prior !== undefined && !prior?.renew?.includes(service)) {
+      let compose: string | null = null
+      try { compose = fs.readFileSync(composePath, 'utf8') } catch { /* compose says what is wrong with it */ }
+      if (compose !== null) writeNote(dir, { ...prior ?? { was: runs ? 'running' : 'stopped', compose, daemon: readSandboxFileIfAny(dir, 'daemon.json'), egress: readSandboxFileIfAny(dir, EGRESS_FILE) }, renew: [...prior?.renew ?? [], service] })
+    }
+    await make()
+    const note = renewalNote(dir), renew = note?.renew?.filter(s => s !== service)
+    if (note && renew?.length) writeNote(dir, { ...note, renew })
+    else if (note) removeNote(dir)
+  })
 }
 
 /**
@@ -291,13 +322,13 @@ async function upInParallel(composePath: string, pull: 'always' | 'missing' | 'n
  * puts into the sandbox's group, and a wake then fails ("No such container") until Sablier reconciles a minute later.
  */
 export async function composeUpService(composePath: string, service: string, start: boolean, exec: (cmd: string) => Promise<void> = run): Promise<void> {
-  const recreate = async () => {
+  const recreate = () => whileNoted(composePath, service, start, async () => {
     await exec(`docker compose -f "${composePath}" rm -s -f "${service}"`)
     // Once the old one is gone, and only this one: the file is not newer than a container that is there
     const now = besideAsNow(composePath, service)
     if (now) rewriteSandboxFile(composePath, now.after)
     await exec(`docker compose -f "${composePath}" up ${start ? '-d' : '--no-start'} --no-deps "${service}"`)
-  }
+  })
   if (!start) { assertEnvoyFile(composePath); assertFilesThere(composePath) }
   await (start ? startUnlessHeld(composePath, () => recreate().catch(err => afterLostMount(composePath, err, recreate))) : recreate())
 }

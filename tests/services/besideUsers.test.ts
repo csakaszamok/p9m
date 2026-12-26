@@ -10,8 +10,10 @@ import { BESIDE_NOW } from '../helpers/composeBodies'
 
 /** The project's containers, by service */
 let there: string[] = []
-vi.mock('../../services/docker', () => ({ projectContainers: vi.fn(async () => there.map(service => ({ service, state: 'exited', error: '' }))) }))
-beforeEach(() => { there = [] })
+/** What happens while Docker is asked for them */
+let meanwhile = () => {}
+vi.mock('../../services/docker', () => ({ projectContainers: vi.fn(async () => { meanwhile(); return there.map(service => ({ service, state: 'exited', error: '' })) }) }))
+beforeEach(() => { there = []; meanwhile = () => {} })
 
 const FRPS = { image: 'frps', container_name: 'p9m-a-frps' }, SOCAT = { image: 'socat', depends_on: ['frps'] }
 const old = () => ({ services: { sandbox: { image: 'x', user: '5' }, frps: { ...FRPS }, socat: { ...SOCAT } } })
@@ -142,6 +144,66 @@ describe("compose.ts: an earlier release's file, before containers are made from
       const other = put()
       await expect(composeUpService(other, 'socat', true, failing)).rejects.toThrow('docker says no')
       expect(read(other)).toEqual(old())
+    })
+    it('a setting saved while Docker is asked is kept, and noted with the rest of the file', async () => {
+      const file = put(); there = ['sandbox', 'frps', 'socat']
+      const labels = ['idle=5m'], saved = { services: { ...old().services, socat: { ...SOCAT, labels } } }
+      meanwhile = () => fs.writeFileSync(file, yaml.dump(saved))
+      await expect(composeCreate(file, failing)).rejects.toThrow('docker says no')
+      expect(read(file)).toEqual({ services: { ...now.services, socat: { ...now.services.socat, labels } } })
+      expect(noteOf(file)!.compose).toBe(yaml.dump(saved))
+    })
+  })
+
+  // A changed sleep time makes socat anew: with its file right already, a missing container would be nothing to anybody
+  describe('one of the two made anew by itself', () => {
+    const noteOf = (file: string) => readNote(path.dirname(file))
+    const putNow = () => { const file = put(); fs.writeFileSync(file, yaml.dump(now)); return file }
+    /** What the note says is still to be made, at each command; the one that begins with fail does */
+    const noting = (file: string, fail = '-') => {
+      const at: Array<[string, Note | null]> = []
+      return { at, exec: async (cmd: string) => { const what = cmd.split('" ')[1].split(' ')[0]; at.push([what, noteOf(file)]); if (what === fail) throw new Error('docker says no') } }
+    }
+    it.each([[true, 'running'], [false, 'stopped']] as const)('it is noted before the old one goes, until the new one is there (start: %s)', async (start, was) => {
+      const file = putNow(), s = noting(file), note = { was, compose: yaml.dump(now), daemon: null, egress: null, renew: ['socat'] }
+      await composeUpService(file, 'socat', start, s.exec)
+      expect(s.at).toEqual([['rm', note], ['up', note]])
+      expect(noteOf(file)).toBeNull()
+    })
+    it.each(['rm', 'up'])('%s fails: it stays noted, and the next one that works ends it', async what => {
+      const file = putNow()
+      await expect(composeUpService(file, 'socat', true, noting(file, what).exec)).rejects.toThrow('docker says no')
+      expect(noteOf(file)!.renew).toEqual(['socat'])
+      await composeUpService(file, 'socat', true, noting(file).exec)
+      expect(noteOf(file)).toBeNull()
+    })
+    it('beside what a renewal still has to make: that stays noted', async () => {
+      const file = putNow(), s = noting(file), note: Note = { was: 'stopped', compose: yaml.dump(old()), daemon: '{}', egress: null, renew: ['egress'] }
+      writeNote(path.dirname(file), note)
+      const kept = noteOf(file)!
+      await composeUpService(file, 'socat', true, s.exec)
+      expect(s.at.map(([, n]) => n)).toEqual([{ ...kept, renew: ['egress', 'socat'] }, { ...kept, renew: ['egress', 'socat'] }])
+      expect(noteOf(file)).toEqual({ ...kept, renew: ['egress'] })
+    })
+    it('the note of a move, and one that cannot be read, stay; the sandbox itself is never noted', async () => {
+      const file = putNow(), dir = path.dirname(file), s = noting(file)
+      const move: Note = { was: 'running', compose: yaml.dump(old()), daemon: null, egress: null }
+      writeNote(dir, move)
+      await composeUpService(file, 'socat', true, s.exec)
+      expect([...s.at.map(([, n]) => n), noteOf(file)]).toEqual([move, move, move])
+      fs.writeFileSync(path.join(dir, 'egress-move.json'), '{')
+      await composeUpService(file, 'socat', true, async () => {})
+      expect(fs.readFileSync(path.join(dir, 'egress-move.json'), 'utf8')).toBe('{')
+      const other = putNow(), sandbox = noting(other)
+      await composeUpService(other, 'sandbox', true, sandbox.exec)
+      expect(sandbox.at).toEqual([['rm', null], ['up', null]])
+    })
+    it('two at once, a renewal that read the note beside the change that wrote it: one after the other', async () => {
+      const file = putNow(), at: string[] = []
+      const slow = (who: string) => async (cmd: string) => { at.push(`${who} ${cmd.split('" ')[1].split(' ')[0]}`); await new Promise(r => setTimeout(r, 5)) }
+      await Promise.all([composeUpService(file, 'socat', true, slow('a')), composeUpService(file, 'socat', true, slow('b'))])
+      expect(at).toEqual(['a rm', 'a up', 'b rm', 'b up'])
+      expect(noteOf(file)).toBeNull()
     })
   })
 })
