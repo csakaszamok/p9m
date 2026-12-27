@@ -17,7 +17,8 @@ info() { echo "---- $*"; }
 
 [ -z "$(docker ps -aq --filter label=com.docker.compose.project=p9m)" ] || fail "this Docker already runs Purgatorium: only on a throw-away computer"
 
-version=$(jq -r .version package.json)
+# A preview has no launcher, which takes a final version only: its files are tried under the number alone
+version=$(jq -r .version package.json); version=${version%-preview}
 p9m=ghcr.io/csakaszamok/p9m:$version
 workspace=csakaszamok/p9m-workspace:$(cat images/workspace/VERSION)
 egress=$(sed -n "s/^export const EGRESS_IMAGE = '\(.*\)'$/\1/p" services/egress/image.ts)

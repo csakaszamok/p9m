@@ -21,6 +21,7 @@ on:
       - scripts/release-state.sh
       - scripts/release-kind.sh
       - scripts/release-notes.sh
+      - scripts/check-image-versions.sh
       - scripts/check-release-branch.sh
       - tests/sign-release.sh
       # The images' arm64 halves are built nowhere else
@@ -74,6 +75,8 @@ jobs:
       - env:
           TAG: ${{ steps.release.outputs.tag }}
         run: bash scripts/check-release-version.sh "$TAG"
+      # and the gateway, p9m-gvisor and p9m-workspace it takes must be those of its own files
+      - run: bash scripts/check-image-versions.sh
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: env.DRY_RUN == 'false' && steps.release.outputs.released == 'false'
         with:

@@ -15,7 +15,7 @@ beforeAll(() => {
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }))
 
 const NONE = { GH_FAILS: 'release not found' }
-const TAGS = 'v0.9.0 v0.10.0 v0.10.1 v0.10.2-rc1 v0.2.10 v0.2.9 v0.20.0 v0.28.0 v0.28.1 v0.29.0-preview v0.29.1-preview'
+const TAGS = 'v0.9.0 v0.10.0 v0.10.1 v0.10.2-rc1 v0.2.10 v0.2.9 v0.20.0 v0.28.0 v0.28.1 v0.29.0-preview v0.29.1-preview v0.29.7'
 function state(args: string[], env: Record<string, string>) {
   const r = spawnSync('bash', [script, ...args], { encoding: 'utf8', env: { ...process.env, DRY_RUN: '', TAGS, PATH: `${dir}:${process.env.PATH}`, ...env } })
   return r.status === 0 ? Object.fromEntries(r.stdout.trim().split('\n').map(l => l.split('='))) : r.stderr
@@ -23,7 +23,7 @@ function state(args: string[], env: Record<string, string>) {
 
 describe('release-state.sh', () => {
   it.each([
-    // The newest final one: the previews after it do not count
+    // The newest final one: the previews after it do not count, nor a tag without its suffix (v0.29.7)
     ['v0.28.1', '0.28.1 0.28 latest', 'true'],
     ['v0.28.0', '0.28.0', 'false'],
     ['v0.20.0', '0.20.0 0.20', 'false'],

@@ -28,7 +28,8 @@ fi
 docker volume ls -q | sort > /tmp/volumes-before
 docker network ls --format '{{.Name}}' | sort > /tmp/networks-before
 
-VERSION=$(sed -n 's/^  "version": "\([0-9.]*\)",$/\1/p' package.json)
+# A preview has no launcher, which takes a final version only: its files are tried under the number alone
+VERSION=$(sed -n 's/^  "version": "\([0-9.]*\)\(-preview\)\{0,1\}",$/\1/p' package.json)
 [ -n "$VERSION" ] || fail "no version in package.json"
 info "building the images of this checkout"
 docker build -q -t "ghcr.io/csakaszamok/p9m:$VERSION" . >/dev/null

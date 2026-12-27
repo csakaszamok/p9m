@@ -18,6 +18,8 @@ curl -fsSLO $repo/releases/download/$tag/docker-compose.yml
 docker compose pull && docker compose up -d
 \`\`\`
 
+If \`.env\` sets \`P9M_VERSION\`, change it to \`$version\` or remove it first.
+
 EOF
 fi
 awk -v v="$version" '

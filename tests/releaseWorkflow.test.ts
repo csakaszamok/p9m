@@ -354,6 +354,7 @@ describe('the release workflows', () => {
     expect(text).toMatch(/^\*\*A preview/)
     expect(text).toMatch(/gVisor only[\s\S]*no way back[\s\S]*backup/)
     expect(text).toContain('releases/download/v0.29.0-preview/docker-compose.yml')
+    expect(text).toContain('change it to `0.29.0-preview`')
     expect(notes('v0.28.0')).not.toMatch(/preview,/)
     expect(runs(release.jobs.release.steps)).toMatch(/kind=\$\(bash scripts\/release-kind\.sh "\$TAG"\)\n.*--prerelease="\$\(\[ "\$kind" = preview \]/)
   })

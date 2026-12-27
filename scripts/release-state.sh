@@ -30,11 +30,13 @@ if [ "$released" = true ] && [ "${2:-}" = --unreleased ]; then
 fi
 
 # From GitHub, not from this checkout, which is as old as the run
-versions=$(git ls-remote --tags --refs origin 'v*' | sed -n 's#^.*refs/tags/v\([0-9]*\.[0-9]*\.[0-9]*\(-preview\)\{0,1\}\)$#\1#p' | sort -V)
-grep -qxF "$version" <<<"$versions" || { echo "GitHub has no tag $tag" >&2; exit 1; }
+there=$(git ls-remote --tags --refs origin 'v*' | sed -n 's#^.*refs/tags/\(v.*\)$#\1#p')
+grep -qxF "$tag" <<<"$there" || { echo "GitHub has no tag $tag" >&2; exit 1; }
 tags=$version is_latest=false
-# A preview moves no other tag, and counts for none
-versions=$(grep -v -- '-preview$' <<<"$versions" || true)
+# Only the final ones count: a preview moves no other tag, and a tag that is none of a release (v0.29.0) stops nobody
+versions=$(while read -r t; do
+  if [ "$(bash "$(dirname "$0")/release-kind.sh" "$t" 2>/dev/null)" = final ]; then echo "${t#v}"; fi
+done <<<"$there" | sort -V)
 # A fix for an older series (v0.3.2 after v0.4.0) must not become latest, nor an older one of its series (v0.3.1 after v0.3.2) 0.3
 if [ "$(awk -v s="$series." 'index($0, s) == 1' <<<"$versions" | tail -1)" = "$version" ]; then tags="$tags $series"; fi
 if [ "$(tail -1 <<<"$versions")" = "$version" ]; then tags="$tags latest"; is_latest=true; fi
