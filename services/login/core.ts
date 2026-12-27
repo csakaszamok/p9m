@@ -14,6 +14,7 @@ import { addSshKey, listSshKeys, removeSshKey, sshKeysOf } from '../sshKeys'
 import { addCreatedSandbox, createToken, creatorTokensOf, forgetSandbox, isLiveCreator, listTokens, replaceCreatorToken, resolveToken, takeToken, tokenIsLive } from '../tokens'
 import { userUrl } from '../userHost'
 import { checkAdminLogin, isAdminToken } from './adminSecret'
+import { checkCertificates, listCertificates, makeCertificate, revokeCertificate } from './certificates'
 import * as files from './files'
 import { createGrants } from './grants'
 import { CallRefused, ProofRefused, type LoginApi, type LoginOps, type Site } from './ops'
@@ -51,6 +52,7 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
   const env = o.env ?? process.env
   const now = o.now ?? (() => Date.now())
   checkSessions(env)
+  checkCertificates(env)
   const { privateKey, publicPem } = newKeyPair()
   const publicKey = createPublicKey(publicPem)
   const grants = createGrants(now)
@@ -220,6 +222,28 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
     'sshKeys.add': ({ proof, key, name }) => addSshKey(whole(provedToWrite(proof)).sub, key, name, today(), keysFile()),
     'sshKeys.remove': ({ proof, id }) => removeSshKey(id, whole(provedToWrite(proof)).sub, keysFile()),
     'sshKeys.signed': ({ owner }) => signKeys(owner, sshKeysOf(owner, keysFile()).map(k => `${k.line} ${k.name}`), privateKey, now()),
+
+    'certificates.list': ({ proof }) => {
+      const p = whole(proved(proof))
+      return listCertificates(isAdmin(p) ? undefined : p.sub, env)
+    },
+    // One at a time: making keys takes a while, and the list must not change meanwhile
+    'certificates.make': ({ proof, name, owner }) => inTurn('certificates', async () => {
+      const p = whole(provedToWrite(proof))
+      // It lets a device in for a year: whoever has only a token must not get one out of it
+      if (p.via === 'token') throw new ProofRefused('a token')
+      if (owner !== undefined && !isAdmin(p)) throw new ProofRefused('not an admin')
+      const label = name.trim()
+      if (!label || label.length > 40 || /[\p{C}\p{Zl}\p{Zp}]/u.test(label)) return { error: 'name must be 1-40 characters, without line breaks or control characters', status: 400 }
+      // As the provider's answer is taken (oidc.ts): the owner is compared with it
+      const sub = owner === undefined ? p.sub : owner.trim().toLowerCase()
+      if (owner !== undefined && !(sub === 'admin' || (sub.includes('@') && subAllowed(sub, 'user', env)))) return { error: 'owner: nobody who may sign in here (admin, or an e-mail address that is allowed to)', status: 400 }
+      return makeCertificate(sub, label, today(), env)
+    }),
+    'certificates.revoke': ({ proof, id }) => {
+      const p = whole(provedToWrite(proof))
+      return revokeCertificate(id, isAdmin(p) ? undefined : p.sub, today(), env)
+    },
 
     'grant.make': ({ proof, for: what, owner }) => {
       const p = provedToWrite(proof)

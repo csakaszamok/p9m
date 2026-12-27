@@ -2,6 +2,7 @@ import type { Principal } from '../principal'
 import type { Role } from '../session'
 import type { SshKeyInfo } from '../sshKeys'
 import type { TokenExpiry, TokenInfo } from '../tokens'
+import type { CertificateInfo, MadeCertificate } from './certificates'
 import type { SealRefusal } from './seal'
 
 /**
@@ -48,6 +49,12 @@ export interface LoginOps {
   'sshKeys.add': { in: { proof: string; key: string; name?: string }; out: { info: SshKeyInfo } | { error: string; status: 400 | 409 } }
   'sshKeys.remove': { in: { proof: string; id: string }; out: boolean }
   'sshKeys.signed': { in: { owner: string }; out: string }
+  /** An admin: everyone's */
+  'certificates.list': { in: { proof: string }; out: CertificateInfo[] }
+  /** Not with a personal token's proof. owner: for another; only with an admin's proof */
+  'certificates.make': { in: { proof: string; name: string; owner?: string }; out: MadeCertificate | { error: string; status: 400 | 409 } }
+  /** What it was; null when there is no such certificate for them */
+  'certificates.revoke': { in: { proof: string; id: string }; out: CertificateInfo | null }
   /** Only with a browser session's proof: someone agrees, a token never does. For the keys also a token's, of a sandbox it reaches. owner: another's; only an admin's proof */
   'grant.make': {
     in: { proof: string; for: GrantFor; owner?: string }
@@ -76,6 +83,7 @@ type ProofOp = { [K in keyof LoginOps]: LoginOps[K]['in'] extends { proof: strin
 const WITH_PROOF: Record<ProofOp, true> = {
   signOutAll: true, 'tokens.list': true, 'tokens.create': true, 'tokens.revoke': true, 'tokens.addSandbox': true,
   'sshKeys.list': true, 'sshKeys.add': true, 'sshKeys.remove': true, 'grant.make': true,
+  'certificates.list': true, 'certificates.make': true, 'certificates.revoke': true,
 }
 
 /** A call's body at most, in bytes; and a proof's length: as long as the executor takes one (its header limit) */
@@ -87,7 +95,7 @@ export const bodyLimit = (op: string): number => MAX_BODY + (Object.hasOwn(WITH_
 /** The proof does not hold any more, or is not enough for the call. A 401 on the wire; never says what was given */
 export class ProofRefused extends Error {
   readonly status = 401
-  constructor(readonly why: SealRefusal | 'limited token' | 'signed out' | 'revoked token' | 'not an admin') {
+  constructor(readonly why: SealRefusal | 'limited token' | 'signed out' | 'revoked token' | 'not an admin' | 'a token') {
     super(`the proof is refused: ${why}`)
     this.name = 'ProofRefused'
   }

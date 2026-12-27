@@ -11,7 +11,7 @@ import { executor, systemCaller } from '../executor'
 
 // A user's pages in the console with USER_CONSOLE=advanced, besides the list: those whose API their token reaches (the
 // logs page checks the sandbox is theirs). All sandboxes, the Audit log and Outgoing traffic stay the admin's.
-const ADVANCED_PAGES = /^\/(overview|settings\/(tokens|ssh-keys)|sandboxes\/[^/]+\/logs)$/
+const ADVANCED_PAGES = /^\/(overview|settings\/(tokens|ssh-keys|certificates)|sandboxes\/[^/]+\/logs)$/
 
 /**
  * The session of a web UI page (the admin's); a user's sign-in gets the page that points to Claude Code, or, in the

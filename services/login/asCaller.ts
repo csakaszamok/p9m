@@ -6,7 +6,7 @@ import { CallRefused, ProofRefused } from './ops'
 
 /** What a route answers when the login service does not do what its caller asked. */
 
-const STORES = { tokens: 'Token store unreadable', 'ssh-keys': 'SSH key store unreadable' }
+const STORES = { tokens: 'Token store unreadable', 'ssh-keys': 'SSH key store unreadable', certificates: 'Certificate store unreadable' }
 
 /** The proof does not hold (any more): signed out, or the token was revoked, since the request came */
 export const signedOut = (err: unknown): boolean => err instanceof ProofRefused || (err instanceof ExecutorError && err.status === 401)
