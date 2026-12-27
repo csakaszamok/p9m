@@ -1,5 +1,6 @@
-import { GVISOR_NOT_YET, gvisorServiceOn, qemuNamed, REMOVED_RUNTIME, runtimeAllowed } from './allowedRuntimes'
+import { autoRuntime, GVISOR_NOT_YET, gvisorServiceOn, qemuNamed, runtimeAllowed } from './allowedRuntimes'
 import { dockerRuntimes } from './docker'
+import { ExecutorError } from './executor/errors'
 import { gvisorNewEnough, gvisorText, gvisorVersion, MIN_GVISOR } from './gvisorVersion'
 import { kataNewEnough, kataVersion, MIN_KATA } from './kataVersion'
 import { readRuntime } from './runtimeLoader'
@@ -15,13 +16,19 @@ const WITHOUT_GVISOR_MS = 10_000
 let installed: Promise<string[]> | null = null
 let askAgainAt = Infinity
 
-/** The runtimes Docker lists: kept, but a list without gvisor only for a moment */
+const RUNTIMES_UNKNOWN = 'Purgatorium cannot tell now which runtimes Docker has: try again in a minute'
+
+/** The runtimes Docker lists: kept, but a list without gvisor only for a moment, and a failure not at all */
 function hostRuntimes(): Promise<string[]> {
   if (!installed || Date.now() >= askAgainAt) {
     askAgainAt = Infinity
-    installed = dockerRuntimes().catch((): string[] => []).then(list => {
+    installed = dockerRuntimes().then(list => {
       if (!list.includes('gvisor')) askAgainAt = Date.now() + WITHOUT_GVISOR_MS
       return list
+    }, (err: unknown) => {
+      installed = null
+      console.warn(`[runtime] ${RUNTIMES_UNKNOWN} (${err instanceof Error ? err.message : err})`)
+      throw new ExecutorError(503, RUNTIMES_UNKNOWN)
     })
   }
   return installed
@@ -36,16 +43,16 @@ export function hostHasGvisor(): Promise<boolean> {
 }
 
 /**
- * The runtime for a sandbox when a request names none. DEFAULT_RUNTIME=auto (the default) picks sysbox (where the
- * host has no sysbox-runc, a create says sysbox is missing). On Docker Desktop with p9m-gvisor (and gvisor allowed) it
- * is gvisor, else on Docker Desktop for Windows with KVM (and qemu allowed) qemu. A named runtime is kept as it is.
- * Rejects (onDockerDesktop) where p9m-gvisor is in use and Docker does not say what host it is: no guess.
+ * The runtime for a sandbox when a request names none. DEFAULT_RUNTIME=auto (the default) picks gvisor (where allowed)
+ * wherever Docker has it, and on Docker Desktop with p9m-gvisor also before it is registered. Else qemu on Docker Desktop
+ * for Windows with KVM (where allowed), else sysbox: a server without gVisor goes on making sandboxes (where it has no
+ * sysbox-runc either, a create says sysbox is missing). A named runtime is kept as it is.
+ * Rejects where Docker does not list its runtimes, or (p9m-gvisor) does not say what host it is: no guess.
  */
 export async function defaultRuntime(env: NodeJS.ProcessEnv = process.env): Promise<string> {
-  const raw = env.DEFAULT_RUNTIME || 'auto'
   // The removed dind counts as auto (configWarnings says so at start)
-  if (raw !== 'auto' && raw.trim().toLowerCase() !== REMOVED_RUNTIME) return raw
-  if (runtimeAllowed('gvisor', env) && gvisorServiceOn(env) && await onDockerDesktop()) return 'gvisor'
+  if (!autoRuntime(env)) return env.DEFAULT_RUNTIME!
+  if (runtimeAllowed('gvisor', env) && (gvisorServiceOn(env) && await onDockerDesktop() || (await hostRuntimes()).includes('gvisor'))) return 'gvisor'
   if (runtimeAllowed('qemu', env) && await onDockerDesktopWindows() && !(await kvmProblem())) return 'qemu'
   return 'sysbox'
 }
@@ -93,8 +100,14 @@ export async function runtimeMissing(name: string, env: NodeJS.ProcessEnv = proc
   }
   const oci = ociRuntimeOf(name)
   if (!oci) return null
-  if (!(await hostRuntimes()).includes(oci)) {
+  const listed = await hostRuntimes().catch((): string[] => [])
+  if (!listed.includes(oci)) {
     if (oci === 'gvisor') return (await gvisorHow(env)).missing
+    // Where `auto` fell to sysbox for want of gVisor, that is what to install first. A host that cannot be asked what
+    // it is gets the line about sysbox alone
+    if (name === 'sysbox' && autoRuntime(env) && runtimeAllowed('gvisor', env) && !listed.includes('gvisor') && !await onDockerDesktop().catch(() => true)) {
+      return 'neither gVisor nor sysbox is installed on this host (no gvisor and no sysbox-runc runtime in Docker): run scripts/install-gvisor.sh (gVisor is the default), or install sysbox (see Install)'
+    }
     if (oci === 'sysbox-runc') return 'sysbox is not installed on this host (no sysbox-runc runtime in Docker): install sysbox (on a laptop: run Purgatorium in a Linux VM with Docker and sysbox; see Install)'
     if (name === 'kata') return 'Kata is not installed on this host (no kata runtime in Docker): run scripts/install-kata.sh (needs KVM)'
     return `${name} is not installed on this host (no ${oci} runtime in Docker)`

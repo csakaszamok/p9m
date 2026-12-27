@@ -28,7 +28,7 @@ const RUNTIME = yaml.load(fs.readFileSync(path.join(__dirname, '..', '..', 'runt
 const HOST = '/data/p9m/opt/sandboxes/admin'
 /** As 0.25 made it: its files as binds */
 const asBinds = (text: string, dir = `${HOST}/p9m-shop`) => withBinds(text.split('${sandbox_path}').join('admin/p9m-shop'), dir)
-const ROOTS = ['/srv/shared', '/data/projects', '/srv']
+const ROOTS = ['/srv/shared', '/data/projects']
 /** What the look at a folder finds (executor/hostFolders.ts): it can be mounted, with these options of its mount */
 const RW = { options: ['rw', 'nosuid', 'nodev'], below: [] as string[] }
 const setMounts = (name: string, status: string, mounts: HostMount[], deps: MountDeps) => setMountsWith(name, status, mounts, { look: async () => RW, ...deps })
@@ -176,12 +176,15 @@ describe('host folders as subpaths of their root', () => {
   const edit = (text: string, change: (d: Doc) => void) => { const d = load(text); change(d); return yaml.dump(d, { lineWidth: -1 }) }
   const theirs = (text: string) => load(text).services.sandbox.volumes.filter(v => typeof v === 'object')
 
-  it('hostMountOf: the longest root that holds the folder, and the rest; none: null', () => {
-    const roots = ['/srv', '/srv/shared', '/srv/shared/a b/ő']
+  it('hostMountOf: the widest root that holds the folder, and the rest; none: null', () => {
+    const roots = ['/srv/shared/a b/ő', '/srv/shared', '/data/a b/ő']
     expect(hostMountOf(at('/srv/shared/x/y'), { roots })).toEqual({ root: '/srv/shared', subpath: 'x/y' })
-    expect(hostMountOf(at('/srv/shared2'), { roots })).toEqual({ root: '/srv', subpath: 'shared2' })
+    expect(hostMountOf(at('/srv/shared2'), { roots })).toBeNull()
     expect(hostMountOf(at('/srv/shared'), { roots })).toEqual({ root: '/srv/shared', subpath: '' })
-    expect(hostMountOf(at('/srv/shared/a b/ő/ű c'), { roots })).toEqual({ root: '/srv/shared/a b/ő', subpath: 'ű c' })
+    expect(hostMountOf(at('/srv/shared/a b/ő/ű c'), { roots })).toEqual({ root: '/srv/shared', subpath: 'a b/ő/ű c' })
+    expect(hostMountOf(at('/data/a b/ő/ű c'), { roots })).toEqual({ root: '/data/a b/ő', subpath: 'ű c' })
+    // Another name of a Windows folder; the rest as it is written
+    for (const host of ['/c/Work/App/Src', '/host_mnt/c/work/App/Src']) expect(hostMountOf(at(host), { roots: ['/run/desktop/mnt/host/c/Work'] }), host).toEqual({ root: '/run/desktop/mnt/host/c/Work', subpath: 'App/Src' })
     expect(hostMountOf(at('/run/desktop/mnt/host/c/Work/x'), { roots: ['/run/desktop/mnt/host/c/Work'] })).toEqual({ root: '/run/desktop/mnt/host/c/Work', subpath: 'x' })
     for (const host of ['/etc', '/srvx', '/srv/../etc', '/srv//x', '/srv/shared/', 'srv']) expect(hostMountOf(at(host), { roots }), host).toBeNull()
     // A new one that no root holds is never written, as a bind neither
@@ -211,9 +214,16 @@ describe('host folders as subpaths of their root', () => {
     expect(theirs(withMounts(text, readMounts(text), ['/srv/shared/a']))).toEqual([entry('/srv/shared/a', 'b', '/mnt/x', true)])
     expect(withMounts(text, readMounts(text), ['/other'])).toBe(withMounts(text, readMounts(text), ['/srv/shared']))
   })
-  it('a longer root named since: the folder is mounted from that one, a disk below it with it', () => {
-    const text = withMounts(compose(), [at('/srv/shared/a')], ['/srv/shared'])
-    expect(theirs(withMounts(text, readMounts(text), ['/srv/shared', '/srv/shared/a']))).toEqual([entry('/srv/shared/a', '', '/mnt/x', true)])
+  it('a wider root named since: the folder is mounted from that one', () => {
+    const text = withMounts(compose(), [at('/srv/shared/a')], ['/srv/shared/a'])
+    for (const roots of [['/srv/shared', '/srv/shared/a'], ['/srv/shared/a', '/srv/shared']]) expect(theirs(withMounts(text, readMounts(text), roots))).toEqual([entry('/srv/shared', 'a', '/mnt/x', true)])
+  })
+  it('a wider root with another name of the Windows folder: the mount keeps the name it was added by', () => {
+    const wide = '/run/desktop/mnt/host/c/Work', m = at('/host_mnt/c/Work/App')
+    const text = withMounts(compose(), [m], [wide])
+    expect(theirs(text)).toEqual([entry(wide, 'App', '/mnt/x', true)])
+    expect(readMounts(text, [wide])).toEqual([m])
+    expect(withMounts(text, readMounts(text, [wide]), [wide])).toBe(text)
   })
   it('the mounts are shown, not what the label says of them', () => {
     const text = withMounts(compose(), [at('/srv/shared/a'), at('/srv/shared/b', '/mnt/b')])
@@ -372,7 +382,7 @@ describe('setMounts', () => {
 
   it('a new folder is looked at before anything is changed, whatever the sandbox does: missing, or with a disk below it that would be left out', async () => {
     for (const status of ['running', 'exited', 'deep_sleep']) for (const [look, words] of [
-      [lookWithout(x.host), /^the host folder \/srv\/shared\/x does not exist/], [async () => ({ options: [], below: ['/srv/shared/x/disk1'] }), /\/srv\/shared\/x\/disk1.*name \/srv\/shared\/x itself in HOST_MOUNT_ROOTS/],
+      [lookWithout(x.host), /^the host folder \/srv\/shared\/x does not exist/], [async () => ({ options: [], below: ['/srv/shared/x/disk1'] }), /\/srv\/shared\/x\/disk1.*name \/srv\/shared\/x in HOST_MOUNT_ROOTS instead of \/srv\/shared/],
     ] as const) {
       const f = file(), before = fs.readFileSync(f, 'utf8'), recreate = vi.fn(async () => {})
       await expect(setMounts('p9m-shop', status, [x], { composePath: () => f, recreate, ownFolders, look })).rejects.toMatchObject({ status: 400, message: expect.stringMatching(words) })
@@ -429,7 +439,7 @@ describe('setMounts', () => {
     const own1 = { host: '/srv', target: '/mnt/srv', readonly: true }, own2 = { host: '/srv/p9m/data', target: '/mnt/data', readonly: false }
     /** Docker as docker-filter lets it be: a container with one of those mounts is not made */
     const docker = () => vi.fn(async (f: string) => { if (mountsOf('p9m-shop', f).some(m => m.host !== m1.host)) throw new Error('docker-filter: refused') })
-    const having = (mounts: HostMount[]) => { const f = file(); fs.writeFileSync(f, withMounts(fs.readFileSync(f, 'utf8'), mounts)); return f }
+    const having = (mounts: HostMount[]) => { const f = file(); fs.writeFileSync(f, withMounts(fs.readFileSync(f, 'utf8'), mounts, ['/srv'])); return f }
 
     it('is not mounted: said before anything is done, whatever the sandbox does', async () => {
       for (const status of ['running', 'exited', 'deep_sleep']) for (const m of [own1, own2]) {

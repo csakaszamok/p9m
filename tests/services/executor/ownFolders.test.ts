@@ -30,7 +30,7 @@ describe('ownFolders: what the executor asks Docker', () => {
 })
 
 describe('assertMountsAllowed: before a sandbox\'s containers are taken down to be made anew', () => {
-  const text = (host: string) => withMounts('services:\n  sandbox:\n    image: x\n', [{ host, target: '/mnt/x', readonly: true }], { stack: 'p9m', roots: ['/srv', '/srv/media'] })
+  const text = (host: string) => withMounts('services:\n  sandbox:\n    image: x\n', [{ host, target: '/mnt/x', readonly: true }], { stack: 'p9m', roots: [host === '/srv' ? '/srv' : '/srv/media'] })
   const folders = vi.fn(async () => [{ path: '/srv/p9m', what: "Purgatorium's own folder" }])
   const own = { folders, stack: async () => 'p9m', look: async () => ({ options: [] as string[], below: [] as string[] }) }
   vi.stubEnv('HOST_MOUNT_ROOTS', '/srv/media')
@@ -49,9 +49,9 @@ describe('assertMountsAllowed: before a sandbox\'s containers are taken down to 
   })
   it('mountRootsNow: without those that hold an own folder; none named: Docker is not asked', async () => {
     vi.stubEnv('HOST_MOUNT_ROOTS', '/srv,/srv/media,/srv/p9m/x')
-    expect(await mountRootsNow(folders)).toEqual({ roots: ['/srv/media'], refused: [{ root: '/srv', problem: expect.stringContaining('/srv holds /srv/p9m') }, { root: '/srv/p9m/x', problem: expect.stringContaining('is in') }] })
+    expect(await mountRootsNow(folders)).toEqual({ roots: ['/srv/media'], inside: [], refused: [{ root: '/srv', problem: expect.stringContaining('/srv holds /srv/p9m') }, { root: '/srv/p9m/x', problem: expect.stringContaining('is in') }] })
     vi.stubEnv('HOST_MOUNT_ROOTS', ''); folders.mockClear()
-    expect(await mountRootsNow(folders)).toEqual({ roots: [], refused: [] })
+    expect(await mountRootsNow(folders)).toEqual({ roots: [], inside: [], refused: [] })
     expect(folders).not.toHaveBeenCalled()
     vi.stubEnv('HOST_MOUNT_ROOTS', '/srv/media')
   })

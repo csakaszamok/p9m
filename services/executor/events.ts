@@ -7,6 +7,7 @@ import { createJournal, type Cursor, type Journal } from './journal'
 import type { Removal } from './removals'
 import { isNobodys } from '../sandboxPaths'
 import { newRun, runOf, type Run } from './runs'
+import { startedAnyway } from './pausedList'
 
 /**
  * What the executor has done that the web must follow up (its Sablier session, its own route, what it knew of a
@@ -71,6 +72,8 @@ const startedHere = new Map<string, string>()
 export function announceStarted(name: string, dir: string): Run | null {
   forgetRefusal(name); forgetNoImage(name)
   if (isNobodys(name)) return null
+  // Whoever started it: the server's next start has nothing to wake here
+  try { startedAnyway(name) } catch (err) { console.error(`[pause] ${name}: still listed as put to sleep with the server:`, err instanceof Error ? err.message : err) }
   try {
     const run = newRun(name, dir)
     if (run) {

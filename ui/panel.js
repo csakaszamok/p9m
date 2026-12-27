@@ -100,7 +100,8 @@
   // Portainer's address only while it is one of the links: published on 127.0.0.1 it is private to the sandbox
   function portainerShown(s, extras) {
     if (!extras.portainer_url) return false
-    try { return (s.tunnel_urls || []).map(u => u.toLowerCase()).includes(new URL(extras.portainer_url).host.toLowerCase()) } catch { return false }
+    // By name: a port belongs to http or https, and the address keeps the one it was made with
+    try { return (s.tunnel_urls || []).map(u => u.toLowerCase().replace(/:\d+$/, '')).includes(new URL(extras.portainer_url).hostname) } catch { return false }
   }
 
   // Docker says "2026-10-04 13:02:34.871 +0000 UTC", which Date.parse does not read
@@ -128,7 +129,7 @@
   }
 
   // The list's Disk cell: the last background measurement (du of its volumes and its containers' writable layers,
-  // every 15 min while it runs), never waited for. Its limit only warns.
+  // at most every 15 min while it runs, a large one less often), never waited for. Its limit only warns.
   function diskCell(s, now = Date.now()) {
     const d = s.disk
     if (!d) return '<span class="muted">—</span>'
@@ -424,12 +425,13 @@
     // Docker from outside (TLS passed through to the sandbox's dockerd) and the export for coding agents
     const da = s.docker_access
     if (da) {
+      const daAt = `${da.host}:${da.port || 443}`
       const owner = (s.owner || 'admin') === ctx.me
       const state = da.state === 'ready'
         ? `ready${owner ? ' · <button class="link" data-act="rotate-docker-keys">Rotate Docker keys…</button>' : ''}`
         : `needs new certificates${owner || ctx.isAdmin ? ' · <button class="link" data-act="enable-docker">Enable</button> <span class="muted">(restarts the sandbox, ~30 s)</span>' : ''}`
       parts.push(table(['Docker & registry', ''], [
-        kv('Address', `<span class="tcp">${esc(da.host)}:443</span> ${copyButton(`${da.host}:443`)}`),
+        kv('Address', `<span class="tcp">${esc(daAt)}</span> ${copyButton(daAt)}`),
         kv('State', state),
         // Asleep: docker gets only EOF until the sandbox is woken
         ...(da.hint ? [kv('', `<span class="muted">${esc(da.hint)}</span>`)] : []),
@@ -495,10 +497,11 @@
     return `<div class="app-names"><h3>App names</h3>${ctx.isAdmin ? '' : list}${form}</div>`
   }
 
-  // Measured from outside every 15 minutes while running (once after it stops): a warning, never a stop
+  // Measured from outside now and then while running (once after it stops), a large one only every few hours, so its age
+  // stands beside it: a warning, never a stop
   function diskRow(d) {
     const now = d.used === null ? '<span class="muted">not measured yet</span>'
-      : `${meter(d.used, d.limit)}${d.over ? '⚠ ' : ''}${fmtBytes(d.used)}`
+      : `${meter(d.used, d.limit)}${d.over ? '⚠ ' : ''}${fmtBytes(d.used)}${d.measured_at ? ` <span class="muted">(measured ${relativeAge(new Date(d.measured_at))})</span>` : ''}`
     const title = [d.measured_at ? `measured ${new Date(d.measured_at).toLocaleString()}` : '', diskBreakdown(d)].filter(Boolean).join('\n')
     const when = title ? ` title="${esc(title)}"` : ''
     return `<tr><td>Disk</td><td${when}>${now}</td><td>${fmtBytes(d.limit)}</td></tr>`
@@ -923,6 +926,8 @@
     const stack = `<div class="ov-stack"><span class="r" style="width:${pct(c.running)}%"></span>${lim ? '' : `<span class="a" style="width:${pct(c.asleep)}%"></span><span class="d" style="width:${pct(c.deep_sleep)}%"></span>`}</div>
       <div class="ov-legend"><span>${dot('running small')}${c.running} running</span><span>${dot('asleep small')}${c.asleep} asleep</span><span>${dot('deep small')}${c.deep_sleep} deep sleep</span>${lim ? `<span>${Math.max(0, lim - c.running)} free of ${lim} places</span>` : ''}</div>`
     let out = `<div class="ov-cards">${cards.join('')}</div>${stack}`
+    // The admin: what to install for the default runtime (services/dockerWarnings.ts)
+    if (sum.runtime_hint) out += `<p class="ov-note ov-hint">⚠ ${esc(sum.runtime_hint)}</p>`
 
     if (ctx.isAdmin) {
       const r = sum.resources
@@ -1079,7 +1084,35 @@
 
   const vanished = (selected, list, pending) => !!selected && !pending.has(selected) && !list.some(s => s.name === selected)
 
-  const api = { mustShow, moreList, newSandboxBody, runtimeOption, unnamedKey, nowNamed, pendingRows, alsoUnmounted, nowInDeepSleep, gonePanel, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, portsUnchanged, TCP_WARNING, backupsSection, backupsOverview, backupMark, movedMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, removedNamesBox, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, diskBreakdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS, wakingHtml }
+  /**
+   * The Connect dialog's commands for a TCP address (host:port), by where they go (data-connect-<key>). The TLS name is
+   * the host alone. origin: this Purgatorium's, for the Windows script
+   */
+  function connectTexts(hostPort, { user, keyFile, origin } = {}) {
+    const [host, port = '443'] = hostPort.split(':')
+    // With the sandbox's generated key (Download key saves it as <name>.key)
+    const keyPath = keyFile ? `~/Downloads/${keyFile}` : ''
+    const alias = host.split('.')[0]
+    const login = `Host ${alias}
+  HostName ${host}
+  User ${user || '<user>'}${keyPath ? `\n  IdentityFile ${keyPath}` : ''}`
+    const tls = `openssl s_client -quiet -connect %h:${port} -servername %h`
+    return {
+      psql: `psql "host=${host} port=${port} sslmode=require user=${user || 'postgres'} dbname=postgres"`,
+      redis: `redis-cli -h ${host} -p ${port} --tls --sni ${host}${user ? ` --user ${user}` : ''} -a <password>`,
+      'ssh-cmd': `${keyPath ? `chmod 600 ${keyPath}\n` : ''}ssh ${keyPath ? `-i ${keyPath} ` : ''}-o ProxyCommand="${tls}" ${user || '<user>'}@${host}`,
+      ssh: `${login}\n  ProxyCommand ${tls}`,
+      // Windows: no openssl, and the one in Git hangs with Windows' own ssh (p9m-ssh.ps1 says why)
+      'ssh-win-get': `mkdir -Force "$HOME/.ssh" | Out-Null
+iwr -UseBasicParsing ${origin}/assets/p9m-ssh.ps1 -OutFile "$HOME/.ssh/p9m-ssh.ps1"`,
+      'ssh-win': `${login}
+  ProxyCommand powershell -NoProfile -InputFormat None -ExecutionPolicy Bypass -Command "& ~/.ssh/p9m-ssh.ps1 %h${port === '443' ? '' : ` -Port ${port}`}"`,
+      'ssh-win-cmd': `ssh ${alias}`,
+      openssl: `openssl s_client -quiet -connect ${host}:${port} -servername ${host}`,
+    }
+  }
+
+  const api = { connectTexts, mustShow, moreList, newSandboxBody, runtimeOption, unnamedKey, nowNamed, pendingRows, alsoUnmounted, nowInDeepSleep, gonePanel, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, portsUnchanged, TCP_WARNING, backupsSection, backupsOverview, backupMark, movedMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, removedNamesBox, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, diskBreakdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS, wakingHtml }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mPanel = api
 })(typeof window !== 'undefined' ? window : globalThis)

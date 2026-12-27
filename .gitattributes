@@ -4,6 +4,10 @@ scripts/windows-vm/cloud-init.yaml text eol=lf
 images/claude-code-ssh/p9m-keys text eol=lf
 images/egress/forward.pl text eol=lf
 images/codex/* text eol=lf
+tests/fake-docker/docker text eol=lf
+install.ps1 text eol=lf
+tests/launcher.ps1 text eol=lf
+tests/fake-docker/docker.cmd text eol=crlf
 # Another project's files, byte for byte (tests/ui/swagger.test.ts knows their checksums)
 ui/swagger-ui.css -text
 ui/swagger-ui-bundle.js -text

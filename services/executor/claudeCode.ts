@@ -6,6 +6,7 @@ import { CLAUDE_CODE_SUBDOMAIN } from '../claudeCodeName'
 import { composeUpInner, innerDockerCmd, runInner, type SandboxExec } from '../compose'
 import { appsDomain } from '../domains'
 import { rawNameOf } from '../naming'
+import { publicHost, publicScheme } from '../publicPorts'
 import { readSandboxFile, readSandboxFileIfAny, writeSandboxFile, writeSandboxFileAtomic } from '../sandboxFs'
 import { sandboxParent } from '../sandboxPaths'
 import { generateSshKeyPair } from '../sshKeygen'
@@ -50,8 +51,9 @@ function composeText(): string {
 
 function memoryText(name: string): string {
   const raw = rawNameOf(name) ?? name
-  const domain = appsDomain()
-  const scheme = (process.env.PUBLIC_URL ?? '').startsWith('https:') ? 'https' : 'http'
+  const scheme = publicScheme()
+  // With the port: these are the addresses it gives the user
+  const domain = publicHost(appsDomain(), scheme)
   return `# Purgatorium sandbox ${raw}
 
 You run inside a Purgatorium (p9m) sandbox, a machine of its own with its own Docker; the user is on another computer.

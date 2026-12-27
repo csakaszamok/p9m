@@ -185,6 +185,7 @@ describe('follow-up: a restore as new', () => {
       cpus: { ...good, limits: { cpus: 2, memory: 2 * G } }, memory: { ...good, limits: { cpus: 1, memory: 4 * G } }, 'no limits': noLimits,
       idle: { ...good, idleTimeout: '1h' }, 'no idle': noIdle, deep: { ...good, deepSleepAfter: '1d' },
       'an inner stack': { ...good, innerStack: true }, 'a key': { ...good, sshKeys: ['ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA a'] }, 'no keys': { ...good, sshKeys: [] },
+      'a host folder': { ...good, mounts: [{ host: '/srv/data', target: '/data', readonly: true }] }, 'no host folders': { ...good, mounts: [] },
     })) await expect(exec.call(FOLLOW, 'sandbox.create', args as never), what).rejects.toMatchObject({ status: 403 })
     expect(ran).toEqual([])
     await exec.call(FOLLOW, 'sandbox.create', good)

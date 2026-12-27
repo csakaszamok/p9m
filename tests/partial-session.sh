@@ -88,10 +88,12 @@ dropped " again"
 api -X POST "$P9M_API/sandboxes/$FULL/start" >/dev/null || fail "could not start the sandbox"
 woken=$(date +%s)
 for _ in $(seq 1 30); do s=$(sessions); [ -n "$s" ] && break; sleep 1; done
-# Its companions, the egress gateway among them when it has one (a member of its Sablier group, started with the
-# others): every one of them has a session, the sandbox container itself none
+# Its companions, with the egress gateway and the DNS forwarder (gVisor, Kata) when it has them (members of its Sablier
+# group, started with the others): every one of them has a session, the sandbox container itself none
 want="$FULL-frps $FULL-socat"
-docker inspect "$FULL-egress" >/dev/null 2>&1 && want=$(printf '%s\n' $want "$FULL-egress" | sort | paste -sd' ')
+for c in "$FULL-egress" "$FULL-dns"; do
+  if docker inspect "$c" >/dev/null 2>&1; then want=$(printf '%s\n' $want "$c" | sort | paste -sd' '); fi
+done
 [ "$s" = "$want" ] || fail "expected a session for $want only (not for $FULL), got: ${s:-none}"
 pass "The session covers its companions only ($want), not the sandbox"
 

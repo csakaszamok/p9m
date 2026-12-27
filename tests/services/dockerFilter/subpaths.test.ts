@@ -7,7 +7,7 @@ import { BACKUP_RULE, HOST_FOLDER_RULE, MODE_RULE, NOCOPY_RULE, SANDBOX_SUBPATHS
 import { MOUNT_RULE } from '../../../services/dockerFilter/sandboxShape'
 import { fakeHost } from '../../helpers/filterHost'
 import { hostRootVolume } from '../../../services/dockerFilter/volumeNames'
-import { OWN_FOLDER_RULE, RESTIC_IMAGE, ROOT_RULE } from '../../../services/dockerFilter/p9mRules'
+import { INSIDE_ROOT_RULE, OWN_FOLDER_RULE, RESTIC_IMAGE, ROOT_RULE } from '../../../services/dockerFilter/p9mRules'
 import { helperCommand } from '../../../services/helperCommands'
 import { createBodies, notRoot, SANDBOXES_VOLUME, type CreateBody } from '../../helpers/composeBodies'
 import { newCompose, OLD_RUNTIME_NAMES, RUNTIME_NAMES } from '../../helpers/sandboxCompose'
@@ -218,7 +218,7 @@ describe('a subpath of any other volume is refused', () => {
 })
 
 describe('a host folder, as a subpath of the volume of its root', () => {
-  const ROOTS = ['/mnt/disk', '/mnt/disk/in', '/srv', '/run/desktop/mnt/host/c/Work']
+  const ROOTS = ['/mnt/disk/in', '/mnt/disk', '/srv', '/run/desktop/mnt/host/c/Work']
   const on = host({ mountRoots: ROOTS })
   const vol = (root: string) => hostRootVolume('p9m', root)
   const body = (root: string, Subpath?: unknown, more: object = {}, service = 'sandbox', runtime = 'sysbox') => {
@@ -227,13 +227,19 @@ describe('a host folder, as a subpath of the volume of its root', () => {
     return b
   }
   it('a folder below a root, the root itself with no subpath; read-only or not; to Docker as it came', async () => {
-    for (const [root, sub] of [['/mnt/disk', 'a/b'], ['/mnt/disk/in', 'x'], ['/mnt/disk', undefined], ['/mnt/disk', 'közös mappa/a$b, c'], ['/run/desktop/mnt/host/c/Work', 'X']] as const) for (const more of [{}, { ReadOnly: true }]) {
+    for (const [root, sub] of [['/mnt/disk', 'a/b'], ['/mnt/disk', 'in/x'], ['/mnt/disk', undefined], ['/mnt/disk', 'közös mappa/a$b, c'], ['/run/desktop/mnt/host/c/Work', 'X']] as const) for (const more of [{}, { ReadOnly: true }]) {
       const b = body(root, sub, more)
       expect(((await checkCreate(b, on)) as CreateBody).HostConfig.Mounts, `${root} ${sub}`).toEqual(b.HostConfig.Mounts)
     }
   })
   it.each(['..', '.', '/', '', '/a', 'a/', 'a//b', './a', 'a/./b', 'a/../b', '../etc', 'a\\b', 'a\0', 'a\n', null, false, 1, ['a']])('the subpath %j is refused', async sub => {
     expect(await refusal(body('/mnt/disk', sub), on)).toBe(`${HOST_FOLDER_RULE}: HostConfig.Mounts[0]`)
+  })
+  it('the volume of a folder that is inside another one of the list: only the wider one\'s is taken', async () => {
+    for (const sub of [undefined, 'x']) for (const readOnly of [true, false]) expect(await refusal(body('/mnt/disk/in', sub, { ReadOnly: readOnly }), on)).toBe(`${INSIDE_ROOT_RULE}: HostConfig.Mounts[0]`)
+    expect(INSIDE_ROOT_RULE).toMatch(/inside another/)
+    // The wider one is not taken: the narrower one stays
+    expect(await refusal(body('/srv/media', 'x'), host({ mountRoots: ['/srv', '/srv/media'] }))).toBe('passed')
   })
   it('a volume of no root of now, or whose name is only like one', async () => {
     for (const Source of [vol('/etc'), vol('/'), `${vol('/mnt/disk')}0`, vol('/mnt/disk').toUpperCase(), vol('/mnt/disk').slice(0, -1), hostRootVolume('other', '/mnt/disk')]) for (const sub of [undefined, 'a']) {

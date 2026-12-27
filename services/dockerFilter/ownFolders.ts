@@ -6,6 +6,8 @@
  *
  * Only Node's standard library: this runs in the docker-filter container, beside the Docker socket.
  */
+import { hostRootVolume, isOwnVolume, sandboxesVolume } from './volumeNames'
+
 export interface OwnFolder {
   path: string
   /** What is in it, for the refusal */
@@ -88,6 +90,28 @@ export function desktopPath(p: string): string {
 const within = (p: string, dir: string) => dir === '/' || p === dir || p.startsWith(`${dir}/`)
 const isIn = (p: string, dir: string) => within(p, dir) || within(desktopPath(p), desktopPath(dir))
 
+/** /c/x too, which Docker Desktop takes for C:\x */
+export const drivePath = (p: string): string => desktopPath(p.replace(/^\/([a-z])(?=\/|$)/i, '$1:'))
+
+/** Whether p is dir or below it, under whatever names: a folder of the host, or one of Windows on Docker Desktop */
+function holds(dir: string, p: string): boolean {
+  // Of a Linux host /mnt and /d are two folders; on Docker Desktop no such root is taken, Purgatorium itself is on a drive
+  return isIn(p, dir) || (!/^\/mnt(\/host)?$/.test(dir) && within(drivePath(p), drivePath(dir)))
+}
+
+/** Which way a path names a drive, where a Linux host can have such folders of its own, in upper and in lower case */
+const driveName = (p: string): string | undefined => /^\/(mnt\/host\/|host_mnt\/|)[a-z](?:\/|$)/i.exec(p)?.[1]
+
+/** The way from dir to a folder in it, as the folder is written ('' for dir itself); null: it is not in it. */
+export function wayIn(folder: string, dir: string): string | null {
+  if (within(folder, dir)) return folder.slice(dir.length + 1)
+  const name = driveName(folder)
+  // Not mounted, rather than another folder in its place
+  if ((name !== undefined && name === driveName(dir)) || !holds(dir, folder)) return null
+  const way = drivePath(folder).slice(drivePath(dir).length + 1), written = way && folder.slice(-way.length)
+  return written.toLowerCase() === way ? written : way
+}
+
 /** The way from dir to a folder below it, as both are named on the host; null: it is not below it. */
 export function wayBelow(folder: string, dir: string): string | null {
   const p = hostPath(folder), d = hostPath(dir)
@@ -100,19 +124,62 @@ export function wayBelow(folder: string, dir: string): string | null {
 export function ownFolderHit(host: string, folders: OwnFolder[]): OwnFolder | null {
   const p = hostPath(host)
   if (!p) return null
-  return folders.find(f => isIn(p, f.path)) ?? folders.filter(f => isIn(f.path, p)).pop() ?? null
+  return folders.find(f => holds(f.path, p)) ?? folders.filter(f => holds(p, f.path)).pop() ?? null
 }
 
 export interface RefusedRoot { root: string; problem: string }
+/** by: the widest root there that holds it */
+export interface InsideRoot { root: string; by: string }
 
 /**
  * The folders of HOST_MOUNT_ROOTS that are taken: none that is, holds or is in an own folder. A sandbox can put a link
  * into a folder it may write, and Docker follows one that stays inside the root: no own folder may be in reach there.
+ * Of those that are left none is in another one: its folders are mounted from the wider one.
  */
-export function rootsBeside(roots: string[], folders: OwnFolder[]): { roots: string[]; refused: RefusedRoot[] } {
+export function rootsBeside(roots: string[], folders: OwnFolder[]): { roots: string[]; inside: InsideRoot[]; refused: RefusedRoot[] } {
   const refused = roots.flatMap(root => { const problem = ownFolderProblem(root, folders); return problem ? [{ root, problem }] : [] })
-  return { roots: roots.filter(r => !refused.some(x => x.root === r)), refused }
+  const rest = roots.filter(r => !refused.some(x => x.root === r))
+  // Of two names of one folder the first stays
+  const wider = (r: string) => rest.find((w, i) => w !== r && holds(w, r) && !(holds(r, w) && rest.indexOf(r) < i))
+  const inside = rest.flatMap(root => {
+    let by = wider(root)
+    for (let next = by; next !== undefined; next = wider(next)) by = next
+    return by === undefined ? [] : [{ root, by }]
+  })
+  return { roots: rest.filter(r => !inside.some(x => x.root === r)), inside, refused }
 }
+
+/** The entry a volume was made of, by its name: where it is bound from names a folder of a drive as Docker Desktop's VM does */
+function entryOf(device: string, isIt: (root: string) => boolean): string {
+  const [vm, drive] = /^\/run\/desktop\/mnt\/host\/([a-z])(?=\/|$)/.exec(device) ?? []
+  if (!vm) return device
+  const names = ['/', '/host_mnt/', '/mnt/host/', '/run/desktop/mnt/host/'].flatMap(at => [drive, drive.toUpperCase()].map(d => at + d + device.slice(vm.length)))
+  return names.find(isIt) ?? device
+}
+
+/**
+ * Of a container's volumes the one of a folder that is mounted from a wider root now, with its folder and that root: no
+ * container is started with it. By the folder it is bound from: its own entry may be gone from HOST_MOUNT_ROOTS, or never
+ * have been there beside the wider one. The same folder by another name, or in another case, is not a wider one. Null: none is. named: HOST_MOUNT_ROOTS. device: where a volume is bound from, null
+ * when there is none of that name. Docker is asked only for a container that has a root's volume.
+ */
+export async function narrowerRoot(volumes: unknown[], o: { stack: string; named: string[]; now: () => Promise<{ roots: string[]; inside: InsideRoot[] }>; device: (volume: string) => Promise<unknown> }): Promise<InsideRoot | null> {
+  const { stack, named } = o, isOf = (name: string) => (root: string) => hostRootVolume(stack, root) === name
+  const ofRoots = [...new Set(volumes)].filter((v): v is string => typeof v === 'string' && v !== sandboxesVolume(stack) && isOwnVolume(v, stack))
+  // Of the only entry there is: nothing is wider
+  if (!named.length || !ofRoots.length || (named.length === 1 && ofRoots.every(v => isOf(v)(named[0])))) return null
+  const { roots, inside } = await o.now()
+  for (const name of ofRoots) {
+    if (roots.some(isOf(name))) continue
+    const root = inside.find(r => isOf(name)(r.root))?.root ?? hostPath(await o.device(name))
+    const by = root === null ? undefined : roots.find(r => holds(r, root) && !holds(root, r))
+    if (root !== null && by !== undefined) return { root: entryOf(root, isOf(name)), by }
+  }
+  return null
+}
+
+/** For the log: it is no error */
+export const rootInside = (r: InsideRoot): string => `${r.root} in HOST_MOUNT_ROOTS is inside ${r.by} there: its folders are mounted from ${r.by}`
 
 export const rootRefusal = (r: RefusedRoot): string => `${r.root} in HOST_MOUNT_ROOTS is not taken, since ${r.problem}: name the folders themselves there, for example /srv/shared`
 
@@ -121,6 +188,7 @@ export function ownFolderProblem(host: string, folders: OwnFolder[]): string | n
   const own = ownFolderHit(host, folders)
   if (!own) return null
   const p = hostPath(host)!
-  if (isIn(p, own.path) && isIn(own.path, p)) return `${host} is ${own.what}`
-  return `${host} ${isIn(p, own.path) ? 'is in' : 'holds'} ${own.path} (${own.what})`
+  const inOwn = holds(own.path, p)
+  if (inOwn && holds(p, own.path)) return `${host} is ${own.what}`
+  return `${host} ${inOwn ? 'is in' : 'holds'} ${own.path} (${own.what})`
 }

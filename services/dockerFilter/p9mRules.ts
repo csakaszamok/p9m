@@ -11,7 +11,7 @@
  */
 import { DROPPED_READ, EGRESS_IMAGE, gatewayCommand } from '../egress/image'
 import { CLONE_IMAGE, helperImageAllowed, OWN_IMAGE_KINDS, pullAllowed, RESTIC_IMAGE, sandboxImageAllowed, type RuntimeService } from './images'
-import { hostPath, ownFolderHit, rootsBeside, wayBelow, type OwnFolder } from './ownFolders'
+import { hostPath, narrowerRoot, ownFolderHit, rootsBeside, wayBelow, type OwnFolder } from './ownFolders'
 import { isEmpty, isObj, PROJECT, Refused, SERVICE, type Labels, type Obj } from './refused'
 import { ALIAS_RULE, checkRoutingLabels, checkTraefikEndpoint, traefikAliases } from './sandboxLabels'
 import { checkSandboxShape } from './sandboxShape'
@@ -138,16 +138,17 @@ export async function containerIsOurs(labels: Labels, host: Places): Promise<boo
 }
 
 /** What the rule for Sablier's calls needs of the host */
-export interface SablierHost extends Places {
+export interface SablierHost extends Places, Pick<Host, 'mountRoots' | 'ownFolders' | 'volume'> {
   /** Whether the sandbox with this folder (its way below the sandboxes folder) is locked and was seen asleep: nothing starts it then. */
   sealed(folder: string): boolean
 }
 
-/** What Sablier may start, stop and wait for: a sandbox's container, by where compose says it lives. Throws Refused. */
-export async function checkSablierTarget(labels: Labels, start: boolean, host: SablierHost): Promise<void> {
+/** What Sablier may start, stop and wait for: a sandbox's container, by where compose says it lives. volumes: those it has. Throws Refused. */
+export async function checkSablierTarget(labels: Labels, volumes: unknown[], start: boolean, host: SablierHost): Promise<void> {
   if (labels[PROJECT] === undefined || labels[HELPER] !== undefined || !await containerIsOurs(labels, host)) throw new Refused('whose', 'container')
   const folder = start ? await folderOf(labels, host) : null
   if (folder !== null && host.sealed(folder)) throw new Refused('locked', 'container')
+  if (start) await checkStart(volumes, host)
 }
 
 export async function inOwnStack(labels: Labels, host: Host): Promise<boolean> {
@@ -506,8 +507,8 @@ async function allowedBackupFolder(mount: Obj, before: Obj[], host: Host, at: st
 /** A mount, read already, of the volume of a mount root: the admin's host folder */
 async function allowedHostFolder(mount: Obj, helper: string | null, host: Host, at: string, look: OwnVolumeLook): Promise<void> {
   const name = String(mount.Source), stack = await host.ownProject()
-  const taken = await rootsTaken(host)
-  if (host.mountRoots.some(r => hostRootVolume(stack, r) === name && !taken.includes(r))) throw new Refused(ROOT_RULE, at)
+  const { roots: taken, inside } = await rootsNow(host), named = host.mountRoots.find(r => hostRootVolume(stack, r) === name)
+  if (named !== undefined && !taken.includes(named)) throw new Refused(inside.some(r => r.root === named) ? INSIDE_ROOT_RULE : ROOT_RULE, at)
   // Of no root of now: what the look says of it tells the admin more
   const looked = await look(name)
   if (looked) throw new Refused(looked, at)
@@ -600,13 +601,24 @@ export const OWN_FOLDER_RULE = "a host folder with Purgatorium's or Docker's own
 export const OLD_BIND_RULE = 'a path of the host instead of a subpath, restart the sandbox in the console to have it made anew'
 
 export const ROOT_RULE = "a host folder whose entry in HOST_MOUNT_ROOTS also holds Purgatorium's or Docker's own files, name the folders themselves there, for example /srv/shared"
-const rootsTaken = async (host: Host): Promise<string[]> => (host.mountRoots.length ? rootsBeside(host.mountRoots, await host.ownFolders()).roots : [])
+export const INSIDE_ROOT_RULE = 'a host folder that was an entry of HOST_MOUNT_ROOTS by itself and is inside another one now, which its folders are mounted from, restart p9m-executor to have the sandbox made anew'
+const rootsNow = async (host: Pick<Host, 'mountRoots' | 'ownFolders'>): Promise<Pick<ReturnType<typeof rootsBeside>, 'roots' | 'inside'>> => (host.mountRoots.length ? rootsBeside(host.mountRoots, await host.ownFolders()) : { roots: [], inside: [] })
+
+/**
+ * A start of a container that is there, by the volumes it has: as at its create, none with the volume of a folder that
+ * is mounted from a wider entry of HOST_MOUNT_ROOTS now (narrowerRoot). Throws Refused.
+ */
+export async function checkStart(volumes: unknown[], host: Pick<Host, 'ownProject' | 'mountRoots' | 'ownFolders' | 'volume'>): Promise<void> {
+  if (!host.mountRoots.length || !volumes.length) return
+  const narrower = await narrowerRoot(volumes, { stack: await host.ownProject(), named: host.mountRoots, now: () => rootsNow(host), device: async name => (await host.volume(name))?.options?.device })
+  if (narrower) throw new Refused(INSIDE_ROOT_RULE, 'container')
+}
 
 /** The admin's host mounts (services/hostMounts.ts): at or under a root, but never Purgatorium's own folders */
 async function mayMountHost(p: string, host: Host, at: string): Promise<boolean> {
   if (!host.mountRoots.some(root => atOrInside(p, root)) || await host.hostSandboxesDir() === null) return false
   if (ownFolderHit(p, await host.ownFolders())) throw new Refused(OWN_FOLDER_RULE, at)
-  if (!(await rootsTaken(host)).some(root => atOrInside(p, root))) throw new Refused(ROOT_RULE, at)
+  if (!(await rootsNow(host)).roots.some(root => atOrInside(p, root))) throw new Refused(ROOT_RULE, at)
   return true
 }
 

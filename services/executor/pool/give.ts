@@ -57,6 +57,7 @@ export function whyNotReady(a: Omit<CreateArgs, 'ownerKeys'>, made: PoolSpec): s
   const template = a.template ?? defaultTemplateName()
   if (template !== made.template) return `the template ${template}`
   if (a.innerStack) return 'a starter stack'
+  if (a.mounts?.length) return 'a host folder'
   if (a.limits && a.limits.cpus !== made.limits.cpus) return `${a.limits.cpus} cpus`
   if (a.limits && memoryForCompose(a.limits.memory) !== memoryForCompose(made.limits.memory)) return `${memoryForCompose(a.limits.memory)} of memory`
   const times = writtenSleep(loadTemplate(template), a.owner, a)

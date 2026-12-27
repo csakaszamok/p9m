@@ -23,6 +23,11 @@ inputs:
     required: false
     default: ''
 
+outputs:
+  p9m-digest:
+    description: The digest of Purgatorium's own image, for the launchers (release-files)
+    value: ${{ steps.p9m.outputs.digest }}
+
 runs:
   using: composite
   steps:
@@ -44,7 +49,7 @@ runs:
       with:
         username: ${{ inputs.dockerhub-username }}
         password: ${{ inputs.dockerhub-token }}
-    # p9m-gvisor's arm64 half runs commands while it is built
+    # Each image is for amd64 and arm64, and the arm64 half runs its commands emulated while it is built
     - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       with:
         image: tonistiigi/binfmt:qemu-v10.2.1@sha256:d3b963f787999e6c0219a48dba02978769286ff61a5f4d26245cb6a6e5567ea3
@@ -69,6 +74,7 @@ runs:
       uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
       with:
         context: .
+        platforms: linux/amd64,linux/arm64
         # By its digest only: the tags come after the signature
         outputs: type=image,name=${{ inputs.registry }}/${{ github.repository }},push-by-digest=true,name-canonical=true,push=true
         sbom: ${{ env.SBOM }}
@@ -90,6 +96,7 @@ runs:
       uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
       with:
         context: images/claude-code-ssh
+        platforms: linux/amd64,linux/arm64
         # By its digest only: the tags come after the signature
         outputs: type=image,name=${{ inputs.registry }}/${{ github.repository_owner }}/p9m-claude-code-ssh,push-by-digest=true,name-canonical=true,push=true
         sbom: ${{ env.SBOM }}
@@ -117,13 +124,14 @@ runs:
       uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
       with:
         context: images/egress
+        platforms: linux/amd64,linux/arm64
         # By its digest only: the tags come after the signature
         outputs: type=image,name=${{ inputs.registry }}/${{ github.repository_owner }}/p9m-egress,push-by-digest=true,name-canonical=true,push=true
         sbom: ${{ env.SBOM }}
         provenance: ${{ env.PROVENANCE }}
 
     # p9m-gvisor, for Docker Desktop (docker-compose.desktop.yml names it by images/gvisor/VERSION): as the gateway's,
-    # by its own version and pushed once, so what runs as root there never changes under its tag. amd64 and arm64
+    # by its own version and pushed once, so what runs as root there never changes under its tag
     - id: gvisor
       env:
         IMAGE: ${{ inputs.registry }}/${{ github.repository_owner }}/p9m-gvisor
@@ -150,6 +158,34 @@ runs:
         sbom: ${{ env.SBOM }}
         provenance: ${{ env.PROVENANCE }}
 
+    # p9m-workspace, the terminal of `p9m sbx .` (templates/workspace names it by images/workspace/VERSION): by its own
+    # version and pushed once too, so what a person's folder is given to never changes under its tag
+    - id: workspace
+      env:
+        IMAGE: ${{ inputs.registry }}/${{ github.repository_owner }}/p9m-workspace
+      shell: bash
+      run: |
+        v=$(cat images/workspace/VERSION)
+        echo "tag=$IMAGE:$v" >> "$GITHUB_OUTPUT"
+        if out=$(docker buildx imagetools inspect "$IMAGE:$v" 2>&1); then
+          echo "push=false" >> "$GITHUB_OUTPUT"
+        # ghcr.io may say "denied" for a package that is not there yet; without the right to push, the push fails too
+        elif echo "$out" | grep -Eqi 'not found|unknown|denied|403'; then
+          echo "push=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "$out"; exit 1
+        fi
+    - id: workspace-build
+      if: steps.workspace.outputs.push == 'true'
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: images/workspace
+        platforms: linux/amd64,linux/arm64
+        # By its digest only: the tags come after the signature
+        outputs: type=image,name=${{ inputs.registry }}/${{ github.repository_owner }}/p9m-workspace,push-by-digest=true,name-canonical=true,push=true
+        sbom: ${{ env.SBOM }}
+        provenance: ${{ env.PROVENANCE }}
+
     # All of them signed before the first gets a tag
     - name: Sign the images, then tag them
       shell: bash
@@ -168,11 +204,15 @@ runs:
         # Empty when this version of it is out already
         GVISOR_DIGEST: ${{ steps.gvisor-build.outputs.digest }}
         GVISOR_TAG: ${{ steps.gvisor.outputs.tag }}
+        WORKSPACE: ${{ inputs.registry }}/${{ github.repository_owner }}/p9m-workspace
+        # Empty when this version of it is out already
+        WORKSPACE_DIGEST: ${{ steps.workspace-build.outputs.digest }}
+        WORKSPACE_TAG: ${{ steps.workspace.outputs.tag }}
       run: |
         mkdir sboms
         sign() { bash scripts/sign-release.sh "$@"; }
-        # A version of its own (egress, p9m-gvisor) is pushed once. Looked at again before its tag is set: the first
-        # look may have been refused ("denied") with the version out. Only "not found" or this very digest goes on
+        # A version of its own (egress, p9m-gvisor, p9m-workspace) is pushed once. Looked at again before its tag is set:
+        # the first look may have been refused ("denied") with the version out. Only "not found" or this very digest goes on
         unmoved() {
           local out
           if out=$(docker buildx imagetools inspect "$1" --format '{{json .Manifest.Digest}}' 2>&1); then
@@ -194,13 +234,20 @@ runs:
         else
           sign sbom "$GVISOR_TAG" sboms/p9m-gvisor.spdx.json
         fi
+        if [ -n "$WORKSPACE_DIGEST" ]; then
+          sign image "$WORKSPACE" "$WORKSPACE_DIGEST" sboms/p9m-workspace.spdx.json
+        else
+          sign sbom "$WORKSPACE_TAG" sboms/p9m-workspace.spdx.json
+        fi
         # Which tags they get, as things are now: a newer version may have come out since this run began
         state=$(bash scripts/release-state.sh "$TAG" --unreleased)
         read -ra names <<<"$(sed -n 's/^image_tags=//p' <<<"$state")"
         if [ -n "$EGRESS_DIGEST" ]; then unmoved "$EGRESS_TAG" "$EGRESS_DIGEST"; fi
         if [ -n "$GVISOR_DIGEST" ]; then unmoved "$GVISOR_TAG" "$GVISOR_DIGEST"; fi
+        if [ -n "$WORKSPACE_DIGEST" ]; then unmoved "$WORKSPACE_TAG" "$WORKSPACE_DIGEST"; fi
         if [ -n "$EGRESS_DIGEST" ]; then sign tag "$EGRESS" "$EGRESS_DIGEST" "$EGRESS_TAG"; fi
         if [ -n "$GVISOR_DIGEST" ]; then sign tag "$GVISOR" "$GVISOR_DIGEST" "$GVISOR_TAG"; fi
+        if [ -n "$WORKSPACE_DIGEST" ]; then sign tag "$WORKSPACE" "$WORKSPACE_DIGEST" "$WORKSPACE_TAG"; fi
         sign tag "$CLAUDE_SSH" "$CLAUDE_SSH_DIGEST" "${names[@]/#/$CLAUDE_SSH:}"
         sign tag "$P9M" "$P9M_DIGEST" "${names[@]/#/$P9M:}"
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

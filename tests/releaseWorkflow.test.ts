@@ -8,14 +8,17 @@ import yaml from 'js-yaml'
 // What signs the releases (docs/verify.md tells users which workflow to expect as the signer)
 const root = path.join(__dirname, '..')
 type Step = { name?: string; id?: string; if?: string; run?: string; uses?: string; with?: Record<string, string | number> }
-type Job = { if?: string; needs?: string | string[]; permissions?: Record<string, string>; env?: Record<string, string>; steps: Step[] }
+type Job = { if?: string; needs?: string | string[]; outputs?: Record<string, string>; permissions?: Record<string, string>; env?: Record<string, string>; steps: Step[] }
 type Workflow = { permissions: Record<string, string>; env?: Record<string, string>; jobs: Record<string, Job> }
 const load = <T>(f: string) => yaml.load(fs.readFileSync(path.join(root, '.github', f), 'utf8')) as T
 const release = load<Workflow>('workflows/release.yml'), weekly = load<Workflow>('workflows/claude-code-images.yml')
 const codex = load<Workflow>('workflows/codex-image.yml')
-const images = load<{ runs: { steps: Step[] } }>('actions/release-images/action.yml').runs.steps
-const files = load<{ runs: { steps: Step[] } }>('actions/release-files/action.yml').runs.steps
+type Action = { inputs: Record<string, { required?: boolean }>; outputs?: Record<string, { value: string }>; runs: { steps: Step[] } }
+const imagesAction = load<Action>('actions/release-images/action.yml'), filesAction = load<Action>('actions/release-files/action.yml')
+const images = imagesAction.runs.steps, files = filesAction.runs.steps
 const runs = (steps: Step[]) => steps.map(s => s.run ?? '').join('\n')
+const BOTH = 'linux/amd64,linux/arm64'
+const hasJq = (() => { try { execFileSync('bash', ['-c', 'command -v jq']); return true } catch { return false } })()
 
 describe('the release workflows', () => {
   it('give each job exactly these rights', () => {
@@ -62,7 +65,7 @@ describe('the release workflows', () => {
 
   it('push each image by its digest only, with its SBOM and provenance; the tags come with the signature', () => {
     const builds = [...images, ...weekly.jobs.images.steps, ...codex.jobs.push.steps].filter(s => s.uses?.startsWith('docker/build-push-action@'))
-    expect(builds).toHaveLength(7)
+    expect(builds).toHaveLength(8)
     for (const { with: w } of builds) {
       expect(w!.outputs).toContain('push-by-digest=true')
       expect(w!.sbom).toBe('${{ env.SBOM }}')
@@ -80,12 +83,107 @@ describe('the release workflows', () => {
 
   it('attach every file an install takes, Docker Desktop\'s and the gVisor installer among them', () => {
     const attached = runs(files).split('\n').filter(l => l.startsWith('cp ') && l.endsWith(' dist/')).flatMap(l => l.split(' ').slice(1, -1))
-    expect(attached).toEqual(expect.arrayContaining(['docker-compose.yml', 'docker-compose.desktop.yml', 'check-host.sh', 'scripts/install-kata.sh', 'scripts/install-gvisor.sh']))
+    expect(attached).toEqual(expect.arrayContaining(['docker-compose.yml', 'docker-compose.desktop.yml', 'docker-compose.local.yml', 'check-host.sh', 'scripts/install-kata.sh', 'scripts/install-gvisor.sh']))
   })
 
-  // The images with a version of their own: a sandbox's gateway, and what runs as root in Docker Desktop's VM, never
-  // change under anyone
-  it.each(['egress', 'gvisor'])('push p9m-%s once, under the tag of its VERSION file', image => {
+  // The launcher takes the image by this digest: it decides what runs on a person's computer
+  it('hand the digest of the p9m image from where it is built to where the files are made', () => {
+    expect(imagesAction.outputs?.['p9m-digest'].value).toBe('${{ steps.p9m.outputs.digest }}')
+    expect(filesAction.inputs['p9m-digest']?.required).toBe(true)
+    const built = '${{ steps.images.outputs.p9m-digest }}'
+    const step = (job: string, action: string) => release.jobs[job].steps.find(s => s.uses === `./.github/actions/${action}`)!
+    for (const j of ['images', 'dry-run']) expect(step(j, 'release-images').id, j).toBe('images')
+    expect(release.jobs.images.outputs).toEqual({ 'p9m-digest': built })
+    expect(step('release', 'release-files').with!['p9m-digest']).toBe('${{ needs.images.outputs.p9m-digest }}')
+    expect(step('dry-run', 'release-files').with!['p9m-digest']).toBe(built)
+  })
+
+  const digest = `sha256:${'ab'.repeat(32)}`
+  const read = (f: string) => fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n')
+  const lines = (text: string | null) => (text ?? '').split('\n')
+  const changed = (now: string | null, was: string) => lines(now).filter((l, i) => l !== lines(was)[i])
+
+  describe.skipIf(!hasJq)('the launcher of a release', () => {
+    const ps1 = read('install.ps1')
+    const used = ['docker-compose.yml', 'docker-compose.desktop.yml', 'docker-compose.local.yml', 'check-host.sh', '.env.example', 'setup.sh',
+      'scripts/install-kata.sh', 'scripts/install-gvisor.sh', 'scripts/sign-release.sh', 'scripts/windows-vm/cloud-init.yaml']
+    /** The step as GitHub runs it, but for Cosign and the download of the SBOMs. change: files other than the repository's; null: missing */
+    const made = (change: Record<string, string | null> = {}, p9mDigest = digest) => {
+      const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-files-'))
+      const put = (f: string, text: string) => {
+        fs.mkdirSync(path.dirname(path.join(cwd, f)), { recursive: true })
+        fs.writeFileSync(path.join(cwd, f), text, { mode: 0o755 })
+      }
+      const dist = (f: string) => { const at = path.join(cwd, 'dist', f); return fs.existsSync(at) ? fs.readFileSync(at, 'utf8') : null }
+      try {
+        for (const [f, text] of Object.entries({ ...Object.fromEntries(used.map(f => [f, read(f)])), 'install.ps1': ps1, ...change })) if (text !== null) put(f, text)
+        put('tmp/p9m-sign/cosign', '#!/bin/sh\n')
+        const env = { ...process.env, TAG: 'v1.2.3', P9M_DIGEST: p9mDigest, DRY_RUN: 'false', RUNNER_TEMP: path.join(cwd, 'tmp'), ACTIONS_ID_TOKEN_REQUEST_URL: 'x',
+          GITHUB_SERVER_URL: 'https://github.com', GITHUB_REPOSITORY: 'o/r', GITHUB_REF: 'refs/tags/v1.2.3', GITHUB_SHA: 's', GITHUB_WORKFLOW_REF: 'o/r/w@r', GITHUB_EVENT_NAME: 'push', GITHUB_RUN_ID: '1', GITHUB_RUN_ATTEMPT: '1' }
+        let ok = true, said = ''
+        try { execFileSync('bash', ['-eo', 'pipefail', '-c', `gh() { echo '{}' > dist/p9m.spdx.json; }\n${files.at(-1)!.run}`], { cwd, env, encoding: 'utf8', stdio: 'pipe' }) }
+        catch (err) { ok = false; said = String((err as { stdout: string }).stdout) + String((err as { stderr: string }).stderr) }
+        return { ok, said, ps1: dist('install.ps1'), setup: dist('setup.sh'), sums: dist('SHA256SUMS') }
+      } finally { fs.rmSync(cwd, { recursive: true, force: true }) }
+    }
+
+    it('has the tag and the image\'s digest in it, and is otherwise as it is here', () => {
+      const r = made()
+      expect(r.said).toBe('')
+      expect(lines(r.ps1)).toEqual(expect.arrayContaining(["$P9M_RELEASE = 'v1.2.3'", `$P9M_DIGEST = '${digest}'`]))
+      expect(changed(r.ps1, ps1)).toHaveLength(2)
+      expect(lines(r.setup)).toContain('P9M_RELEASE=v1.2.3')
+    })
+
+    it("is in the signed list of sums, and so is the compose file of a computer of one's own; Linux' launcher is not", () => {
+      const named = lines(made({ 'install.sh': read('install.sh') }).sums).filter(Boolean).map(l => /^[0-9a-f]{64} [ *](.+)$/.exec(l)![1])
+      expect(named).toEqual(expect.arrayContaining(['install.ps1', 'docker-compose.local.yml', 'p9m.spdx.json']))
+      expect(named).not.toContain('install.sh')
+    })
+
+    it.each<[string, Record<string, string | null>, string, RegExp]>([
+      ['no digest came from the images', {}, '', /no digest/],
+      ['what came is no digest', {}, 'sha256:12', /no digest/],
+      ['install.ps1 is missing', { 'install.ps1': null }, digest, /install\.ps1 is missing/],
+      ['install.ps1 has no empty line for the digest', { 'install.ps1': "$P9M_RELEASE = ''\n$P9M_DIGEST = $null\n" }, digest, /install\.ps1.*P9M_DIGEST/],
+      ['install.ps1 has no empty line for the tag', { 'install.ps1': "$P9M_DIGEST = ''\n" }, digest, /install\.ps1.*P9M_RELEASE/],
+    ])('is not signed when %s', (_what, change, p9mDigest, words) => {
+      const r = made(change, p9mDigest)
+      expect(r.ok).toBe(false)
+      expect(r.said).toMatch(words)
+      expect(r.sums).toBeNull()
+    })
+  })
+
+  it('install from their own files in the dry run, by the digest in the launcher', () => {
+    const { steps } = release.jobs['dry-run']
+    const at = (what: string) => steps.findIndex(s => s.uses === what || s.run?.includes(what))
+    // Only this store finds an image by its digest under another name than the one it was pulled by
+    expect(at('containerd-snapshotter')).toBeGreaterThan(-1)
+    expect(at('containerd-snapshotter')).toBeLessThan(at('./.github/actions/release-images'))
+    expect(at('bash tests/release-install.sh dist-linux localhost:5000')).toBeGreaterThan(at('mkdir dist-linux'))
+    expect(at('mkdir dist-linux')).toBeGreaterThan(at('./.github/actions/release-images'))
+    // Not where images are pushed and files are signed
+    for (const j of ['images', 'release']) expect(runs(release.jobs[j].steps), j).not.toMatch(/release-install\.sh|dist-linux|install\.sh/)
+  })
+
+  // Linux' launcher is not released: a runner has no Docker Desktop, so the dry run installs with it instead
+  it("fill in Linux' launcher for that alone, beside the release's files", () => {
+    const step = release.jobs['dry-run'].steps.find(s => s.run?.includes('mkdir dist-linux'))! as Step & { env: Record<string, string> }
+    expect(step.env).toEqual({ TAG: '${{ needs.check.outputs.tag }}', P9M_DIGEST: '${{ steps.images.outputs.p9m-digest }}' })
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-linux-'))
+    try {
+      fs.writeFileSync(path.join(cwd, 'install.sh'), read('install.sh'))
+      execFileSync('bash', ['-eo', 'pipefail', '-c', `${step.run}\ncd dist-linux && sha256sum --check --strict SHA256SUMS`], { cwd, env: { ...process.env, TAG: 'v1.2.3', P9M_DIGEST: digest }, stdio: 'pipe' })
+      expect(fs.readdirSync(cwd).sort()).toEqual(['dist-linux', 'install.sh'])
+      expect(fs.readdirSync(path.join(cwd, 'dist-linux')).sort()).toEqual(['SHA256SUMS', 'install.sh'])
+      expect(changed(fs.readFileSync(path.join(cwd, 'dist-linux/install.sh'), 'utf8'), read('install.sh'))).toEqual(['P9M_RELEASE=v1.2.3', `P9M_DIGEST=${digest}`])
+    } finally { fs.rmSync(cwd, { recursive: true, force: true }) }
+  })
+
+  // The images with a version of their own: a sandbox's gateway, what runs as root in Docker Desktop's VM, and the
+  // terminal that has a person's folder, never change under anyone
+  it.each(['egress', 'gvisor', 'workspace'])('push p9m-%s once, under the tag of its VERSION file', image => {
     const version = fs.readFileSync(path.join(root, `images/${image}/VERSION`), 'utf8').trim()
     const step = images.find(s => s.id === image)!.run!
     const answer = (docker: string) => execFileSync('bash', ['-c', `set -e; docker() { ${docker}; }; IMAGE=r/p9m-${image}; GITHUB_OUTPUT=$(mktemp); trap 'cat "$GITHUB_OUTPUT"; rm "$GITHUB_OUTPUT"' EXIT\n${step}`], { cwd: root, encoding: 'utf8', stdio: 'pipe' })
@@ -95,31 +193,58 @@ describe('the release workflows', () => {
     expect(images.find(s => s.id === `${image}-build`)).toMatchObject({ if: `steps.${image}.outputs.push == 'true'`, with: { context: `images/${image}` } })
   })
 
-  it('build p9m-gvisor for both architectures, and sign it before it gets its tag', () => {
-    const build = images.findIndex(s => s.id === 'gvisor-build')
-    expect(images[build].with!.platforms).toBe('linux/amd64,linux/arm64')
-    // Its arm64 half runs its commands: emulation first, pinned like all that runs where the release can push and sign
-    const qemu = images.findIndex(s => s.uses?.startsWith('docker/setup-qemu-action@'))
+  it.each([
+    ['release', images, { p9m: BOTH, 'claude-ssh': BOTH, 'egress-build': BOTH, 'gvisor-build': BOTH, 'workspace-build': BOTH }],
+    // The claude-code-ecc template says that its image is for amd64 only
+    ['weekly', weekly.jobs.images.steps, { minimal: BOTH, ecc: undefined }],
+  ])('build for amd64 and arm64 (the %s ones), with emulation set up before the first', (_name, steps, platforms) => {
+    const isBuild = (s: Step) => !!s.uses?.startsWith('docker/build-push-action@')
+    expect(Object.fromEntries(steps.filter(isBuild).map(s => [s.id, s.with!.platforms]))).toEqual(platforms)
+    // An arm64 half runs its commands while it is built: emulated, by an image pinned like all that runs where images are pushed and signed
+    const qemu = steps.findIndex(s => s.uses?.startsWith('docker/setup-qemu-action@'))
     expect(qemu).toBeGreaterThan(-1)
-    expect(qemu).toBeLessThan(build)
-    expect(images[qemu].uses).toMatch(/@[0-9a-f]{40}$/)
-    expect(images[qemu].with!.image).toMatch(/@sha256:[0-9a-f]{64}$/)
+    expect(qemu).toBeLessThan(steps.findIndex(isBuild))
+    expect(steps[qemu].uses).toMatch(/@[0-9a-f]{40}$/)
+    expect(steps[qemu].with).toEqual({ image: expect.stringMatching(/@sha256:[0-9a-f]{64}$/), platforms: 'arm64' })
+  })
+
+  it.skipIf(!hasJq)('build the weekly image for a new Claude Code, and when latest lacks one of the platforms', () => {
+    const image = (v: string) => ({ config: { Labels: { 'dev.p9m.claude-code.version': v } } })
+    const answer = (latest: object | null, force = false) => {
+      const script = `set -e; GITHUB_OUTPUT=$(mktemp) GITHUB_STEP_SUMMARY=/dev/null; cd "$(mktemp -d)"; curl() { echo 2.0.1; }
+        docker() { [ -n "$LATEST" ] && echo "$LATEST" || { echo not found >&2; return 1; }; }
+        ${weekly.jobs.images.steps.find(s => s.id === 'version')!.run}\ncat "$GITHUB_OUTPUT"`
+      const out = execFileSync('bash', ['-c', script], { env: { ...process.env, LATEST: latest ? JSON.stringify(latest) : '', FORCE: String(force), MINIMAL: 'r/minimal' }, encoding: 'utf8', stdio: 'pipe' })
+      return /^build=(.*)$/m.exec(out)![1]
+    }
+    const both = (v: string) => ({ 'linux/amd64': image(v), 'linux/arm64': image(v) })
+    expect(answer(both('2.0.1'))).toBe('false')
+    expect(answer(both('2.0.1'), true)).toBe('true')
+    expect(answer(both('2.0.0'))).toBe('true')
+    // From before there was an arm64 half: one image, with an index around it or not
+    expect(answer(image('2.0.1'))).toBe('true')
+    expect(answer({ 'linux/amd64': image('2.0.1') })).toBe('true')
+    expect(answer(null)).toBe('true')
+  }, 30_000)
+
+  it.each(['gvisor', 'workspace'])('sign p9m-%s before it gets its tag', image => {
     const sign = images.find(s => s.run?.includes('sign tag'))!
-    const run = sign.run!
-    expect(run).toContain('sign image "$GVISOR" "$GVISOR_DIGEST" sboms/p9m-gvisor.spdx.json')
-    expect(run).toContain('sign tag "$GVISOR" "$GVISOR_DIGEST" "$GVISOR_TAG"')
-    expect(run.indexOf('sign image "$GVISOR"')).toBeLessThan(run.indexOf('sign tag'))
+    const run = sign.run!, name = image.toUpperCase()
+    expect(run).toContain(`sign image "$${name}" "$${name}_DIGEST" sboms/p9m-${image}.spdx.json`)
+    expect(run).toContain(`sign sbom "$${name}_TAG" sboms/p9m-${image}.spdx.json`)
+    expect(run).toContain(`sign tag "$${name}" "$${name}_DIGEST" "$${name}_TAG"`)
+    expect(run.indexOf(`sign image "$${name}"`)).toBeLessThan(run.indexOf('sign tag'))
     expect((sign as Step & { env: Record<string, string> }).env).toMatchObject({
-      GVISOR: '${{ inputs.registry }}/${{ github.repository_owner }}/p9m-gvisor',
-      GVISOR_DIGEST: '${{ steps.gvisor-build.outputs.digest }}', GVISOR_TAG: '${{ steps.gvisor.outputs.tag }}',
+      [name]: '${{ inputs.registry }}/${{ github.repository_owner }}/p9m-' + image,
+      [`${name}_DIGEST`]: `\${{ steps.${image}-build.outputs.digest }}`, [`${name}_TAG`]: `\${{ steps.${image}.outputs.tag }}`,
     })
   })
 
   // Looked again just before the tag: the first look may have been refused ("denied") with the version out already
-  it.each(['egress', 'gvisor'])('never move the tag of a p9m-%s version that is out', image => {
+  it.each(['egress', 'gvisor', 'workspace'])('never move the tag of a p9m-%s version that is out', image => {
     const run = images.find(s => s.run?.includes('sign tag'))!.run!
-    const vars = ['P9M', 'P9M_DIGEST', 'CLAUDE_SSH', 'CLAUDE_SSH_DIGEST', 'EGRESS', 'EGRESS_DIGEST', 'EGRESS_TAG', 'GVISOR', 'GVISOR_DIGEST', 'GVISOR_TAG']
-    const set = vars.map(v => `${v}=${!/^(EGRESS|GVISOR)/.test(v) || v.startsWith(image.toUpperCase()) ? v.toLowerCase() : ''}`).join('; ')
+    const vars = ['P9M', 'P9M_DIGEST', 'CLAUDE_SSH', 'CLAUDE_SSH_DIGEST', 'EGRESS', 'EGRESS_DIGEST', 'EGRESS_TAG', 'GVISOR', 'GVISOR_DIGEST', 'GVISOR_TAG', 'WORKSPACE', 'WORKSPACE_DIGEST', 'WORKSPACE_TAG']
+    const set = vars.map(v => `${v}=${!/^(EGRESS|GVISOR|WORKSPACE)/.test(v) || v.startsWith(image.toUpperCase()) ? v.toLowerCase() : ''}`).join('; ')
     const name = image.toUpperCase(), tag = `sign-release.sh tag ${image} ${image}_digest ${image}_tag`
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-release-'))
     const tagged = (inspect: string) => {
@@ -141,25 +266,45 @@ describe('the release workflows', () => {
     } finally { fs.rmSync(cwd, { recursive: true, force: true }) }
   })
 
-  it('publish the release only once p9m-gvisor can be pulled without signing in', () => {
+  it('publish the release only once p9m-gvisor and p9m-workspace can be pulled without signing in', () => {
     const steps = release.jobs.release.steps
-    const at = steps.findIndex(s => s.run?.includes('p9m-gvisor'))
+    const at = steps.findIndex(s => s.run?.includes('docker logout ghcr.io'))
     expect(at).toBeGreaterThan(-1)
     expect(at).toBeLessThan(steps.findIndex(s => s.run?.includes('--draft=false')))
     // Nothing is signed for a release that cannot come out yet
     expect(at).toBeLessThan(steps.findIndex(s => s.uses === './.github/actions/release-files'))
-    const version = fs.readFileSync(path.join(root, 'images/gvisor/VERSION'), 'utf8').trim()
-    const ask = (inspect: string) => execFileSync('bash', ['-c', `set -e; OWNER=o; docker() { [ "$1" = logout ] && return; echo "$*" >&2; ${inspect}; }\n${steps[at].run}`], { cwd: root, encoding: 'utf8', stdio: 'pipe' })
-    expect(() => ask('return 0')).not.toThrow()
-    let said = ''
-    try { ask('return 1') } catch (err) { said = String((err as { stdout: string }).stdout) + String((err as { stderr: string }).stderr) }
-    expect(said).toContain(`imagetools inspect ghcr.io/o/p9m-gvisor:${version}`)
-    expect(said).toMatch(/::error::.*not public.*Change visibility.*run the job again/)
+    const [gvisor, workspace] = ['gvisor', 'workspace'].map(i => `ghcr.io/o/p9m-${i}:${fs.readFileSync(path.join(root, `images/${i}/VERSION`), 'utf8').trim()}`)
+    const ask = (inspect: string) => {
+      const script = `exec 2>&1; OWNER=o; docker() { [ "$1" = logout ] && return; echo "$*" >&2; ${inspect}; }\n${steps[at].run}`
+      try { return { ok: true, said: execFileSync('bash', ['-eo', 'pipefail', '-c', script], { cwd: root, encoding: 'utf8', stdio: 'pipe' }) } }
+      catch (err) { return { ok: false, said: String((err as { stdout: string }).stdout) } }
+    }
+    const open = ask('return 0')
+    expect(open.ok).toBe(true)
+    for (const image of [gvisor, workspace]) expect(open.said).toContain(`imagetools inspect ${image}`)
+    // Every private one is named, so that the job has to be run again only once
+    const named = (said: string) => [...said.matchAll(/^::error::(\S+) is not public.*Change visibility.*run the job again/gm)].map(m => m[1])
+    for (const image of [gvisor, workspace]) expect(ask(`[ "$4" != ${image} ]`)).toMatchObject({ ok: false })
+    expect(named(ask(`[ "$4" != ${gvisor} ]`).said)).toEqual([gvisor])
+    expect(named(ask(`[ "$4" != ${workspace} ]`).said)).toEqual([workspace])
+    expect(named(ask('return 1').said)).toEqual([gvisor, workspace])
   })
 
   it('try the release on a pull request that changes what only its two-platform build would show', () => {
     const on = (release as unknown as { on: { pull_request: { paths: string[] } } }).on
-    expect(on.pull_request.paths).toContain('images/gvisor/**')
+    expect(on.pull_request.paths).toEqual(expect.arrayContaining(['Dockerfile', 'images/claude-code-ssh/**', 'images/egress/**', 'images/gvisor/**', 'images/workspace/**', 'tests/release-install.sh']))
+  })
+
+  it('build p9m-workspace on every pull request, and look for its vulnerabilities on both architectures', () => {
+    const ci = load<Workflow>('workflows/ci.yml'), trivy = load<{ jobs: Record<string, Job & { strategy?: { matrix: object } }> }>('workflows/trivy.yml')
+    expect(ci.jobs.image.steps.map(s => s.with?.context)).toContain('images/workspace')
+    const { strategy, steps } = trivy.jobs['workspace-image']
+    expect(strategy!.matrix).toEqual({ arch: ['amd64', 'arm64'] })
+    expect(runs(steps)).toContain('cat images/workspace/VERSION')
+    expect(steps.find(s => s.uses?.startsWith('aquasecurity/trivy-action@'))).toMatchObject({
+      env: { TRIVY_PLATFORM: 'linux/${{ matrix.arch }}' }, with: { 'image-ref': 'ghcr.io/${{ github.repository_owner }}/p9m-workspace:${{ steps.version.outputs.version }}' },
+    })
+    expect(steps.at(-1)!.with!.category).toBe('trivy-workspace-${{ matrix.arch }}')
   })
 
   // docker in a loop that reads the platforms could take the rest of the list for its own input

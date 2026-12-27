@@ -1,27 +1,47 @@
 # Upgrading
 
-**One minor version at a time.** From 0.25.x to 0.26.y, then to 0.27.z; within 0.26 to any later 0.26.y; to 1.0 from any 0.x, but not past 1.0. Take the newest patch of each version on the way ([releases](https://github.com/csakaszamok/p9m/releases)), read its section below, and let it start before you go on: `sudo cat data/executor/version.json` names the version once its start is through. From 0.26 on Purgatorium refuses data that is older than that before it changes anything: `docker compose logs | grep FATAL` says which version to install first, and the version you had can simply be started again.
+**One minor version at a time.** From 0.26.x to 0.27.y, then to 0.28.z; within 0.27 to any later 0.27.y; to 1.0 from any 0.x, but not past 1.0. Take the newest patch of each version on the way ([releases](https://github.com/csakaszamok/p9m/releases)), read its section below, and let it start before you go on: `sudo cat data/executor/version.json` names the version once its start is through. From 0.26 on Purgatorium refuses data that is older than that before it changes anything: `docker compose logs | grep FATAL` says which version to install first, and the version you had can simply be started again.
 
 **There is no way back to an older version.** Take a snapshot or a backup of the whole server before an upgrade: that is what you return to if the new version does not do for you. From 0.26 on Purgatorium refuses to start on data that a newer version wrote, a patch version newer too, and changes nothing then.
 
-**From 0.25: not with these commands.** Go to 0.26.1 first, by [0.26's own page](https://csakaszamok.github.io/p9m/0.26/upgrading/#to-0260-the-login-service), let it start, then come back here.
+**From 0.26: not with these commands.** Go to the newest 0.27 first, by [0.27's own page](https://csakaszamok.github.io/p9m/0.27/upgrading/), let it start, then come back here.
 
-From 0.26 to this version, in the install directory (for another, change `v0.27.0`; the newest is on the [releases page](https://github.com/csakaszamok/p9m/releases)):
+**Installed with [the line for your own computer](install.md#on-your-own-computer)?** Then `p9m update` does all of it. The commands below are for a server.
+
+From 0.27 to this version, in the install directory (for another, change `v0.28.0`; the newest is on the [releases page](https://github.com/csakaszamok/p9m/releases)):
 
 ```bash
 cp -n docker-compose.yml docker-compose.yml.before   # if the new version refuses to start here; delete an earlier upgrade's .before first
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.27.0/docker-compose.yml
-[ ! -f docker-compose.desktop.yml ] || curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.27.0/docker-compose.desktop.yml   # Docker Desktop with gVisor
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.28.0/docker-compose.yml
+[ ! -f docker-compose.desktop.yml ] || curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.28.0/docker-compose.desktop.yml   # Docker Desktop with gVisor
 docker compose pull && docker compose up -d
 ```
 
 If `.env` sets `P9M_VERSION`, change or remove it. Each release's notes are in the [changelog](https://github.com/csakaszamok/p9m/blob/main/CHANGELOG.md).
 
+## To 0.28.0: gVisor is the default
+
+New sandboxes run on [gVisor](runtimes-templates.md#the-gvisor-runtime) wherever Docker has it, on a Linux server too, also beside sysbox. Existing sandboxes keep their runtime.
+
+- **A Linux server without gVisor** goes on making sandboxes with sysbox. Purgatorium says so in its log and on the admin's Overview until you [install gVisor](install.md#gvisor-on-a-linux-server).
+- **An `.env` with its own `ALLOWED_RUNTIMES` without `gvisor`** keeps gVisor out: add `gvisor` to it.
+- **An `.env` that names a `DEFAULT_RUNTIME`** keeps it.
+
+**What it costs**, where new sandboxes run on gVisor instead of sysbox: databases are 3 to 5 times slower, pulls and builds take about twice as long, and an idle sandbox takes about 400 MB of memory instead of 180. For a sandbox that needs the speed, pick `sysbox` when you create it; for all of them, set `DEFAULT_RUNTIME=sysbox` in `.env`.
+
+**If `HOST_MOUNT_ROOTS` names a folder inside another one of the list** (`/srv/media,/srv/media/films`): it is mounted from the wider one now. So is one that you replace by a wider one there. At the first start Purgatorium makes the sandboxes that have such a folder anew, with the same folders in the same places; the log of `p9m-executor` names the entry. A disk mounted below the narrower one is not seen from the wider one: such a sandbox cannot be made anew. **Then it does not start until the entry is changed:** one that runs is stopped at the first start, and the reason is on its page and in the log of `p9m-executor`. So it is with one that cannot be made anew for another reason, such as a link in the folder that leads out of the wider one, or a service added to its `docker-compose.yml` by hand. Name the folders one by one in place of the wider one, `HOST_MOUNT_ROOTS=/srv/media/films,/srv/media/music`, and run `docker compose up -d`: a sandbox that ran is started again by itself, unless you locked it meanwhile. It does not help to take out only the narrower one, since its folders are mounted from the wider one either way. All other sandboxes start as before.
+
+**Every sandbox behind the egress firewall gets a new gateway once**, at Purgatorium's first start: its image is `p9m-egress:0.3.2` now, for arm64 too. A running sandbox runs on, but connections through its address and to the outside are cut for some seconds, one sandbox after another, so choose a quiet hour. Get the image before, so that the upgrade does not depend on the network: `docker pull ghcr.io/csakaszamok/p9m-egress:0.3.2`. With `EGRESS_FIREWALL=off` this does not apply.
+
+**On arm64** Purgatorium's own images run without emulation from this version on. The `claude-code-ecc` template has no image for it, and a create with it is refused there.
+
 ## To 0.27.0: gVisor
 
-**On a Linux server you get gVisor only if you install it** ([how](install.md#gvisor-on-a-linux-server)): `sysbox` stays the default, and sandboxes keep their runtime. `kata` and `qemu` are now marked [beta](runtimes-templates.md#beta-runtimes). The commands at the top of this page are all there is to do, unless one of the following fits you.
+**To do these steps, use [0.27's own page](https://csakaszamok.github.io/p9m/0.27/upgrading/#to-0270-gvisor):** the commands at the top of this one go to 0.28, which refuses the data of 0.26 and changes nothing.
 
-**Before the upgrade, run this release's `check-host.sh`** in the install directory, which names what of this host is in the way: `curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.27.0/check-host.sh && sudo bash check-host.sh`. On Windows run it in WSL, or without `sudo` in Git Bash, where its `Not Linux` is to be expected.
+**On a Linux server you get gVisor only if you install it** ([how](install.md#gvisor-on-a-linux-server)): `sysbox` stays the default, and sandboxes keep their runtime. `kata` and `qemu` are now marked [beta](runtimes-templates.md#beta-runtimes). The commands on 0.27's own page are all there is to do, unless one of the following fits you.
+
+**Before the upgrade, run this release's `check-host.sh`** in the install directory, which names what of this host is in the way: download the one of 0.27 by the command on 0.27's own page, then `sudo bash check-host.sh`. On Windows run it in WSL, or without `sudo` in Git Bash, where its `Not Linux` is to be expected.
 
 **If you have your own copy of `docker-compose.yml`, or services of your own on the `p9m` image:** that image is not root by itself any more. The services that have to be root say so with a `user:` line. With 0.26's `docker-compose.yml` Purgatorium does not start (the log says so, and nothing in `data/` is changed), so put your changes into this release's file, and keep its `user:` lines: when one of the three that prepare `data/` has lost it, the start stops as well, and the log names the line. A service of yours on the image, in an override file, gets `user: "0:0"` if it needs root. An override file that only changes Purgatorium's own services needs nothing.
 
@@ -55,7 +75,7 @@ First look at your `.env`. If it already has a `COMPOSE_FILE` line, add `docker-
 Then, in Git Bash or WSL, in the install directory. It leaves a `COMPOSE_FILE` line that is there as it is. Otherwise it writes one, with your override file in it: the first there is of `compose.override.yml`, `compose.override.yaml`, `docker-compose.override.yml` and `docker-compose.override.yaml`:
 
 ```bash
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.27.0/docker-compose.desktop.yml &&
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.28.0/docker-compose.desktop.yml &&
 { grep -q '^COMPOSE_FILE=' .env || {
   files=docker-compose.yml:docker-compose.desktop.yml
   for f in compose.override.yml compose.override.yaml docker-compose.override.yml docker-compose.override.yaml; do
@@ -101,7 +121,7 @@ The line is written once in each start of `p9m-executor`, at the end. When you h
 
 ## To 0.26.0: the login service
 
-**To do these steps, use [0.26's own page](https://csakaszamok.github.io/p9m/0.26/upgrading/#to-0260-the-login-service):** the commands at the top of this one go to 0.27, which refuses the data of 0.25 and changes nothing.
+**To do these steps, use [0.26's own page](https://csakaszamok.github.io/p9m/0.26/upgrading/#to-0260-the-login-service):** the commands at the top of this one go to 0.28, which refuses the data of 0.25 and changes nothing.
 
 Who is signed in is decided by a new service, `p9m-login`. It alone holds the admin's token and password, the sign-in secrets and the lists of access tokens and SSH keys; the web service, which faces the internet, has none of them any more and always runs without root ([Security](security.md#the-login-service)). Users notice nothing: their tokens, SSH keys and, with a `SESSION_SECRET` in `.env`, their sign-ins go on.
 
@@ -343,7 +363,7 @@ If you **move the install folder** (or change `HOST_SANDBOXES_DIR`) from 0.26 on
 
 A host folder you mount into a sandbox is looked up inside the folder of `HOST_MOUNT_ROOTS` that holds it. A symbolic link on the way that leads out of that folder, or that is an absolute path, worked until now and is refused from 0.26 on; a relative link that stays inside still works. `check-host.sh` names the sandboxes that mount such a folder: unmount it on the sandbox's **Resources** tab and mount the folder the link leads to, at or under a folder of `HOST_MOUNT_ROOTS`.
 
-A folder with a disk mounted somewhere below it (`/srv/media`, with a disk at `/srv/media/disk1`) is refused too: Docker would mount it without the disk, and the sandbox would write to the empty folder under it. Name that folder itself in `HOST_MOUNT_ROOTS`, beside the wider entry: an entry is mounted whole, with its disks. `check-host.sh` names these as well. A disk you mount below such a folder later is not seen by the sandbox.
+A folder with a disk mounted somewhere below it (`/srv/media`, with a disk at `/srv/media/disk1`) is refused too: Docker would mount it without the disk, and the sandbox would write to the empty folder under it. Name that folder in `HOST_MOUNT_ROOTS` instead of the wider entry, and the other folders one by one: an entry is mounted whole, with its disks, and a folder of the list inside another one is mounted from the wider one. `check-host.sh` names these as well. A disk you mount below such a folder later is not seen by the sandbox.
 
 The folders of `HOST_MOUNT_ROOTS` are mounted once for all sandboxes that use them. If you rename one on the host and make a new folder of the old name, sandboxes see the new one only after the last of them that uses it has stopped.
 

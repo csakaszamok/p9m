@@ -55,6 +55,12 @@ describe('startWords', () => {
   })
 })
 
+it('one whose containers may not be started is remembered, but not when it was Docker that did not answer', () => {
+  noteFailedStart('p9m-c', Object.assign(new Error('a disk is below'), { barred: true }))
+  noteFailedStart('p9m-d', Object.assign(new Error('Docker does not answer'), { barred: true, unanswered: true }))
+  expect([startWasRefused('p9m-c'), startWasRefused('p9m-d')]).toEqual([true, false])
+})
+
 it('a start refused for its runtime is not remembered: the next visit tries again', () => {
   noteFailedStart('p9m-a', Object.assign(new Error('gVisor is not registered', { cause: { stderr: `Error response from daemon: ${unknown}` } }), { stderr: '' }))
   noteFailedStart('p9m-b', { stderr: unknown })

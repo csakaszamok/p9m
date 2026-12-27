@@ -4,7 +4,7 @@ import path from 'node:path'
 import { takeProof } from './login/context'
 
 /**
- * The admin scripts' way to the web (clone-sandbox.mjs, export-app.mjs, restore-backups.mjs): they run in p9m-executor,
+ * The admin scripts' way to the web (clone-sandbox.mjs, export-app.mjs, restore-backups.mjs, pause.mjs, sign-out-all.mjs, sbx.mjs): they run in p9m-executor,
  * which has no network and no secret of the sign-in, so the web listens for them on a Unix socket in a volume only
  * the two of them mount (read-only in the executor). What comes on it with the admin's proof is the admin's, but only
  * the routes the scripts use: anything else is refused before any route sees it. The scripts have the proof from
@@ -22,10 +22,16 @@ export const SCRIPT_ROUTES: ReadonlyArray<[string, RegExp]> = [
   ['GET', new RegExp(`^/sandboxes/${NAME}$`)],
   ['GET', new RegExp(`^/sandboxes/${NAME}/ports$`)],
   ['PUT', new RegExp(`^/sandboxes/${NAME}/ports$`)],
+  // Which sandbox has the folder (sbx.mjs)
+  ['GET', new RegExp(`^/sandboxes/${NAME}/mounts$`)],
   ['POST', new RegExp(`^/sandboxes/${NAME}/(copy-claim|start|stop|keep-awake)$`)],
   ['POST', /^\/audit\/events$/],
   // What a copy's owner may have (clone-sandbox.mjs copyOwner): the egress settings are the web's
   ['GET', /^\/egress\/settings$/],
+  // Stopping and starting the whole server (pause.mjs), and a new admin password (sign-out-all.mjs)
+  ['GET', /^\/sandboxes$/],
+  ['POST', /^\/(pause|resume)$/],
+  ['POST', /^\/users\/sign-out-all$/],
 ]
 
 export function scriptAllowed(method: string | undefined, url: string | undefined): boolean {

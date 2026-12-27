@@ -3,7 +3,7 @@
 # this script if there is one) if there is none, replaces the example secrets with random ones and creates the data directories. Safe to run
 # again: values you already set are kept.
 #
-#   curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.27.0/setup.sh | bash -s -- dev.example.com
+#   curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.28.0/setup.sh | bash -s -- dev.example.com
 #
 # The domain (optional) becomes HOST_DOMAIN: every address is under it (the UI is p9m.<domain>, or UI_HOST).
 # On Docker Desktop a new .env also gets gVisor (docker-compose.desktop.yml); --no-gvisor leaves it out.
@@ -103,6 +103,18 @@ random() { head -c "$1" /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 # get KEY: the value of KEY in .env (empty if missing)
 get() { sed -n "s/^$1=//p" .env | tail -1; }
 
+# port_suffix KEY USUAL: ":port" for an address when .env gives KEY another port than USUAL, else nothing
+port_suffix() {
+  local v
+  v=$(get "$1"); v=${v%%#*}; v=$(tr -d "\"' \t\r" <<<"$v")
+  [ -n "$v" ] || return 0
+  if ! [[ $v =~ ^[0-9]{1,5}$ ]] || ((10#$v < 1 || 10#$v > 65535)); then
+    echo "$1 in .env is not a port: $v (a number from 1 to 65535, or empty for $2)" >&2
+    return 1
+  fi
+  [ $((10#$v)) -eq "$2" ] || echo ":$((10#$v))"
+}
+
 # set KEY VALUE: replace KEY's line in .env, or append it
 set_value() {
   if grep -q "^$1=" .env; then
@@ -186,14 +198,20 @@ if [ ${#generated[@]} -gt 0 ]; then
 fi
 
 if [ -n "$domain" ]; then
+  http_suffix=$(port_suffix HTTP_PORT 80); https_suffix=$(port_suffix HTTPS_PORT 443)
   previous=$(get HOST_DOMAIN)
   set_value HOST_DOMAIN "$domain"
   # PUBLIC_URL follows while it is the example's or the one made from the previous domain; one of your own stays
   case "$(get PUBLIC_URL)" in
-    ""|http://p9m.lvh.me|https://p9m.lvh.me|"http://p9m.$previous"|"https://p9m.$previous")
-      if [ -f certs/tls.crt ] && [ -f certs/tls.key ]; then scheme=https; else scheme=http; fi
+    ""|http://p9m.lvh.me|https://p9m.lvh.me|"http://p9m.$previous"|"https://p9m.$previous"|"http://p9m.lvh.me$http_suffix"|"https://p9m.lvh.me$https_suffix"|"http://p9m.$previous$http_suffix"|"https://p9m.$previous$https_suffix")
+      if [ -f certs/tls.crt ] && [ -f certs/tls.key ]; then scheme=https suffix=$https_suffix; else scheme=http suffix=$http_suffix; fi
       ui=$(get UI_HOST)
-      set_value PUBLIC_URL "$scheme://${ui:-p9m.$domain}" ;;
+      set_value PUBLIC_URL "$scheme://${ui:-p9m.$domain}$suffix"
+      # The registry's sign-in address has no port: a sandbox reaches Purgatorium on 80 and 443 only
+      case "$(get REGISTRY_TOKEN_URL)" in
+        "") [ -z "$suffix" ] || set_value REGISTRY_TOKEN_URL "$scheme://${ui:-p9m.$domain}" ;;
+        http://p9m.lvh.me|https://p9m.lvh.me|"http://p9m.$previous"|"https://p9m.$previous") set_value REGISTRY_TOKEN_URL "$scheme://${ui:-p9m.$domain}" ;;
+      esac ;;
   esac
 fi
 
@@ -203,7 +221,7 @@ cat <<EOF
 Next:
   docker compose up -d
 
-Then sign in at ${public_url:-http://p9m.lvh.me}
+Then sign in at ${public_url:-http://p9m.lvh.me$(port_suffix HTTP_PORT 80)}
   user:     $(get ADMIN_USER)
   password: $(get ADMIN_PASSWORD)
   (only with ADMIN_LOGIN=on in .env: it is off by default, for an emergency;

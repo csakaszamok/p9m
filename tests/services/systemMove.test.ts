@@ -19,6 +19,8 @@ vi.setConfig({ testTimeout: 60_000 })
 type Docker = ReturnType<typeof import('../helpers/hostDocker').hostDocker>
 const NAME = 'p9m-vm', SYSTEM = `${NAME}_system`, DIRS = ['etc', 'usr', 'var', 'opt']
 const w = vi.hoisted(() => ({
+  /** A volume of a host folder it has, and Docker not telling of its own folders */
+  volume: '', deaf: false,
   d: null as unknown, steps: [] as string[], copied: new Map<string, string>(), free: 1e12 as number | null, room: null as null | (() => number), size: 40 * 1024 ** 3, during: null as null | (() => unknown), pruned: null as null | (() => void), saved: [] as string[], beside: false, held: null as null | (() => Promise<Error>), fail: new Map<string, string>(),
   /** Purgatorium is stopped before or after the call of that number */
   kill: null as null | { at: number; when: 'before' | 'after' }, dead: false, died: () => {},
@@ -79,7 +81,7 @@ vi.mock('../../services/compose', () => ({
   composeStop: async (f: string) => compose('stop', f, () => { if (box()?.state === 'running') box()!.state = 'exited' }),
   composeDown: async (f: string) => compose('down', f, () => { docker().boxes.delete(NAME); w.beside = false }),
 }))
-const listed = () => { const b = box(); return (b ? ['sandbox', 'frps', 'socat'] : w.beside ? ['frps', 'socat'] : []).map(service => ({ service, state: b?.state ?? 'exited', mounts: isOld(`${SYSTEM}_etc`) ? [{ Type: 'bind', Destination: '/etc/instance-name' }] : [] })) }
+const listed = () => { const b = box(); return (b ? ['sandbox', 'frps', 'socat'] : w.beside ? ['frps', 'socat'] : []).map(service => ({ service, state: b?.state ?? 'exited', mounts: [...(isOld(`${SYSTEM}_etc`) ? [{ Type: 'bind', Destination: '/etc/instance-name' }] : []), ...(w.volume ? [{ Type: 'volume', Name: w.volume, Destination: '/mnt/0' }] : [])] })) }
 vi.mock('../../services/docker', async orig => ({
   ...(await orig<object>()), projectContainers: async () => listed(), containersByProject: async () => new Map(box() ? [[NAME, listed()]] : []), resolveHostSandboxesDir: async () => '/srv/p9m/opt/sandboxes', containerEnv: async () => null,
   getSandboxState: async () => (box() ? { status: box()!.state, finishedAt: String(box()!.started) } : null), listManagedContainers: async () => (box() ? [{ name: NAME, owner: 'admin', status: box()!.state }] : []),
@@ -89,7 +91,8 @@ vi.mock('../../services/dockerClient', () => ({ dockerSocketPath: () => '', dock
   getImage: () => ({ inspect: async () => ({}) }), listVolumes: async () => ({ Volumes: [...docker().volumes.values()] }),
 }) }))
 vi.mock('../../services/executor/wouldBeRefused', () => ({ assertWouldBeMade: vi.fn(async () => {}), filterHost: () => ({}), refusedBy: () => null }))
-vi.mock('../../services/executor/ownFolders', async orig => ({ ...(await orig<object>()), stackOfFiles: async () => 'p9m', ownStack: async () => 'p9m', ownFolders: async () => [] }))
+vi.mock('../../services/executor/ownFolders', async orig => ({ ...(await orig<object>()), stackOfFiles: async () => 'p9m', ownStack: async () => 'p9m', ownFolders: async () => [],
+  mountRootsNow: async () => { if (w.deaf) throw new Error('Docker does not answer'); return { roots: ['/data', '/other'], inside: [], refused: [] } } }))
 vi.mock('../../services/selfContainer', () => ({ selfContainerId: () => 'self' }))
 vi.mock('../../services/diskFree', () => ({ dockerDiskFree: async () => w.room?.() ?? w.free }))
 vi.mock('../../services/imageMigration', async orig => ({ ...(await orig<object>()), imagesThisHostRuns: async (i: unknown) => i }))
@@ -197,6 +200,15 @@ describe('a sysbox-vm sandbox made before 0.26', () => {
       untouched(was); expect(errors()).toMatch(/NOT made anew.*could not be copied: the copy of \/usr is not the same/); expect(errors()).not.toContain('a long script')
       w.fail.clear(); expect(await start()).toMatchObject({ moved: [NAME] }); moved(was, 'first', was)
     }
+  })
+  it('the copy fails, and Docker does not tell whether its host folder is still mounted so: its old containers stay stopped, for the next round', async () => {
+    vi.stubEnv('HOST_MOUNT_ROOTS', '/data,/other')
+    try {
+      before('running'); w.volume = 'p9m_host_0123456789ab'; w.deaf = true; w.fail.set('copy', 'no room')
+      expect(await start()).toMatchObject({ failed: [NAME] })
+      expect(box()?.state).toBe('exited'); expect(w.steps.filter(s => s.startsWith('start '))).toEqual([]); expect(moving()).toContain('running')
+      w.deaf = false; w.fail.clear(); expect(await start()).toMatchObject({ moved: [NAME] }); expect(box()?.state).toBe('running')
+    } finally { vi.stubEnv('HOST_MOUNT_ROOTS', ''); Object.assign(w, { volume: '', deaf: false }) }
   })
   it('a copy that ended without a word: how it ended is said', async () => {
     before('exited')

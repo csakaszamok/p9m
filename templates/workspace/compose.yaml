@@ -1,0 +1,22 @@
+# What `p9m sbx .` opens: a terminal (ghcr.io/csakaszamok/p9m-workspace, images/workspace) with a folder of the host at
+# /mnt/workspace. The folder is a mount of the sandbox, given with its create (needs_mount in template.yaml). It is at the
+# same path in the terminal: docker there sends the sandbox's Docker the path of `./src:/app` as the terminal has it.
+# The home directory is a volume: settings and what is installed there survive a restart and sleep.
+services:
+  workspace:
+    image: ghcr.io/csakaszamok/p9m-workspace:0.1.0
+    container_name: workspace
+    hostname: ${raw_name}
+    volumes:
+      - type: bind
+        source: /mnt/workspace
+        target: /mnt/workspace
+        bind:
+          # Not there: no start, rather than a folder that is lost at the first deep sleep
+          create_host_path: false
+      - /var/run/docker.sock:/var/run/docker.sock
+      - home:/home/dev
+    restart: unless-stopped
+
+volumes:
+  home:

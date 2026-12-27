@@ -52,6 +52,7 @@ describe('a template directory without or with an empty template.yaml', () => {
       expect(t.description).toBe(name)
       expect(t.before_script).toBeUndefined()
       expect(t.idle_timeout).toBeUndefined()
+      expect(t.needs_mount).toBeUndefined()
     }
     expect(loadTemplate('plain', dir).compose).toEqual({ services: { web: { image: 'nginx' } } })
   })
@@ -77,7 +78,7 @@ describe('a template directory without or with an empty template.yaml', () => {
 
 describe('listTemplates', () => {
   it('returns the built-in templates', () => {
-    expect(listTemplates(TEMPLATES_DIR).map(t => t.name)).toEqual(['claude-code', 'claude-code-ecc', 'claude-code-minimal', 'empty', 'portainer', 'starter', 'tcp-demo'])
+    expect(listTemplates(TEMPLATES_DIR).map(t => t.name)).toEqual(['claude-code', 'claude-code-ecc', 'claude-code-minimal', 'empty', 'portainer', 'starter', 'tcp-demo', 'workspace'])
   })
 })
 

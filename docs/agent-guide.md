@@ -32,7 +32,7 @@ GET /sandboxes/p9m-shop
 The answer includes:
 
 - `status`: `running`, `exited` (asleep) or `deep_sleep`;
-- `docker_access`: `host`, the address of the sandbox's Docker daemon (for example `shop-docker.example.com`), and `state`: `ready`, or `needs-certs` when its certificates do not cover that address (the user enables it once: **Access → Enable**, which restarts the sandbox); and, while the sandbox is not running, `hint`: a Docker connection does not wake it, so start it first (`docker` would only get EOF);
+- `docker_access`: `host`, the address of the sandbox's Docker daemon (for example `shop-docker.example.com`), `port`, only on a server where it is [not 443](configuration.md#other-ports-than-80-and-443), and `state`: `ready`, or `needs-certs` when its certificates do not cover that address (the user enables it once: **Access → Enable**, which restarts the sandbox); and, while the sandbox is not running, `hint`: a Docker connection does not wake it, so start it first (`docker` would only get EOF);
 - with `?include_keys=true` only: `ca_cert`, `client_cert`, `client_key`, the Docker client certificates and private key (PEM). Write them to files with a program (below), never by copying them through a model: copied by hand a key gets garbled (and still looks like a key), and in an answer it goes into the model's context and transcript. A single-use link (below) puts them on disk without them passing through an answer;
 - `tunnel_urls`: the app addresses.
 
@@ -130,7 +130,7 @@ docker --context p9m-shop push registry.example.com/shop/web:3
 
 ## 5. Other ways in
 
-- **SSH:** `ssh root@<sandbox>-shell-tcp.<domain>` through port 443 ([SSH, terminal and logs](shell-and-logs.md)); inside, `docker` talks to the sandbox's Docker.
+- **SSH:** `ssh root@<sandbox>-shell-tcp.<domain>` through port 443, or the one in `ssh.address` ([SSH, terminal and logs](shell-and-logs.md)); inside, `docker` talks to the sandbox's Docker.
 - **Logs** of every app in the sandbox: `GET /sandboxes/<name>/logs/stream` (Server-Sent Events).
 - **Move the work itself into the sandbox:** with the Claude Code plugin, `/p9m:teleport` puts the project, its confirmed secrets and the conversation into a `claude` container next to the apps, to continue there ([Claude Code plugin](claude-plugin.md#continue-in-the-sandbox-p9mteleport)).
 

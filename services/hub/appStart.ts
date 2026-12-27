@@ -4,7 +4,8 @@ import { oidcAdmin } from '../allowlist'
 import { accessOfHost, type HostAccess } from '../appAccess/hosts'
 import { mayOpen } from '../appAccess/level'
 import { issueTicket, signNext, readNext, appCookieSeconds } from '../appAccess/sign'
-import { LANDING, startUrl } from '../appAccess/decide'
+import { LANDING, appAddress, startUrl } from '../appAccess/decide'
+import { publicHost } from '../publicPorts'
 import { hubEnabled, hubUrl } from './config'
 import { hubViewer, hubCookieHeader } from './session'
 
@@ -39,8 +40,8 @@ export async function hubStartResponse(req: Request, deps: Partial<HubStartDeps>
   if (target.protocol !== 'https:' && target.protocol !== 'http:') return notAnApp()
   const a = await d.access(target.host)
   if (!a) return notAnApp()
-  if (a.access === 'public') return go(target.toString())
-  if (a.access !== 'invited' || !hubEnabled(d.env)) return go(startUrl(target.toString(), d.env))
+  if (a.access === 'public') return go(appAddress(target, d.env))
+  if (a.access !== 'invited' || !hubEnabled(d.env)) return go(startUrl(appAddress(target, d.env), d.env))
   const viewer = await d.session(req)
   if (!viewer) {
     return new Response(null, { status: 303, headers: { location: '/login', 'set-cookie': hubCookieHeader(HUB_NEXT_COOKIE, signNext(`${START}${self.searchParams.toString()}`), 600), 'cache-control': 'no-store' } })
@@ -49,9 +50,10 @@ export async function hubStartResponse(req: Request, deps: Partial<HubStartDeps>
   if (!mayOpen('invited', who, a.owner, d.env, a.allow ?? [])) {
     return page(403, 'Not open to you', `<p>This app is open only to the people its owner invited. You are signed in as <b>${esc(viewer.sub)}</b>.</p><form method="post" action="/logout"><button class="link">Sign out</button> to use another account.</form>`)
   }
-  // Over the Hub's own scheme, never the one in rd; the host without a port, as /auth/app reads it
-  const scheme = hubUrl(d.env).startsWith('https://') ? 'https:' : target.protocol
-  const landing = new URL(`${scheme}//${target.hostname}${LANDING}`)
+  // Over the Hub's own scheme, never the one in rd, and on its port; the ticket is for the host without a port, as
+  // /auth/app reads it
+  const scheme = hubUrl(d.env).startsWith('https://') || target.protocol === 'https:' ? 'https' : 'http'
+  const landing = new URL(`${scheme}://${publicHost(target.hostname, scheme, d.env)}${LANDING}`)
   // The cookie lasts APP_COOKIE_HOURS, never past this Hub session's end; from when it was asked, as Purgatorium's
   landing.searchParams.set('ticket', issueTicket(target.hostname, who, viewer.at, appCookieSeconds(viewer.exp)))
   landing.searchParams.set('rd', `${target.pathname}${target.search}`)

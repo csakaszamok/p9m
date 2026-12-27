@@ -6,6 +6,7 @@ import { limitsOf } from '../../services/resourceSettings'
 import { executor } from '../../services/executor'
 import { lockView } from '../../services/lock'
 import { egressBrief } from '../../services/egress/view'
+import { withPublicPorts } from '../../services/publicPorts'
 import { audited } from '../../services/audit/audited'
 import { wakeTimesOf } from '../../services/wakeTimes'
 
@@ -32,5 +33,5 @@ export default audited('GET sandboxes', async (req: Request): Promise<Response> 
   const locked = (name: string) => { const lock = lockView(name, p); return lock ? { locked: lock } : {} }
   const egress = (name: string) => { const e = egressBrief(name); return e ? { egress: e } : {} }
   const wake = (name: string) => { const w = wakeTimesOf(name); return w ? { wake_s: w } : {} }
-  return Response.json(rows.map(s => ({ ...s, ...locked(s.name), ...egress(s.name), ...wake(s.name), ...times.get(s.name), idle_timeout: sleepSettingsOf(s.name).idle_timeout ?? null, limits: limitsOf(s.name), disk: disk[s.name], usage: s.status === 'running' ? usage[s.name] : null, ...(briefs ? { backup: briefs.get(s.name) } : {}) })))
+  return Response.json(rows.map(s => ({ ...withPublicPorts(s), ...locked(s.name), ...egress(s.name), ...wake(s.name), ...times.get(s.name), idle_timeout: sleepSettingsOf(s.name).idle_timeout ?? null, limits: limitsOf(s.name), disk: disk[s.name], usage: s.status === 'running' ? usage[s.name] : null, ...(briefs ? { backup: briefs.get(s.name) } : {}) })))
 })

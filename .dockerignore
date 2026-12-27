@@ -20,6 +20,11 @@ certs
 .vscode
 docker-compose*.yml
 .old-compose.yml
+# But for what a local install is made of (the Dockerfile copies them into assets/release)
+!docker-compose.yml
+!docker-compose.desktop.yml
+!docker-compose.local.yml
+!.env.example
 # Made by a build or a test run
 site
 test-results

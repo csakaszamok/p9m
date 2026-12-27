@@ -3,6 +3,7 @@ name: Trivy
 # The repository (package-lock.json, Dockerfile, compose and runtime files) on every push and PR;
 # the published images weekly, since a new CVE can appear in an image that did not change.
 # Findings go to the Security tab (code scanning).
+# Weekly too: whether an arm64 host can have every image it may need (scripts/check-arm64.mjs), a job of its own.
 on:
   push:
     branches: [main, 'release/**']
@@ -44,11 +45,20 @@ jobs:
   image:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Its category is from before there was an arm64 half: another name would open its findings anew
+          - { arch: amd64, category: trivy-image }
+          - { arch: arm64, category: trivy-image-arm64 }
     permissions:
       contents: read
       security-events: write
     steps:
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: linux/${{ matrix.arch }}
         with:
           image-ref: ghcr.io/${{ github.repository }}:latest
           severity: HIGH,CRITICAL
@@ -61,7 +71,7 @@ jobs:
         if: always()
         with:
           sarif_file: trivy-image.sarif
-          category: trivy-image
+          category: ${{ matrix.category }}
 
   # p9m-gvisor, which runs as root in Docker Desktop's VM: the version this branch names, on both its architectures
   gvisor-image:
@@ -93,3 +103,47 @@ jobs:
         with:
           sarif_file: trivy-gvisor.sarif
           category: trivy-gvisor-${{ matrix.arch }}
+
+  # p9m-workspace, which a person's folder is given to: the version this branch names, on both its architectures
+  workspace-image:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: version
+        run: echo "version=$(cat images/workspace/VERSION)" >> "$GITHUB_OUTPUT"
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: linux/${{ matrix.arch }}
+        with:
+          image-ref: ghcr.io/${{ github.repository_owner }}/p9m-workspace:${{ steps.version.outputs.version }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          limit-severities-for-sarif: true
+          format: sarif
+          output: trivy-workspace.sarif
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        if: always()
+        with:
+          sarif_file: trivy-workspace.sarif
+          category: trivy-workspace-${{ matrix.arch }}
+
+  # Not on a pull request: an image is published only after the change that names it. Red when an image has no arm64 half
+  arm64:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node scripts/check-arm64.mjs

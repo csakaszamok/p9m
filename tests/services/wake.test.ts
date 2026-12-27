@@ -64,7 +64,7 @@ vi.mock('node:https', async orig => {
   return { default: { get, request: get, Agent }, get, request: get }
 })
 
-import { findSandboxDirByHost, wakeByHost, movedAppHost, primeSablierSession, cancelSablierPrime, sablierStopDone } from '../../services/wake'
+import { findSandboxDirByHost, wakeByHost, movedAppHost, primeSablierSession, cancelSablierPrime, sablierStopDone, sablierStopping, withoutAnyProbe } from '../../services/wake'
 import { composeUp, composeStart } from '../../services/compose'
 import { keepLastPrune, recreateIfSleepPruneChanged } from '../../services/sleepPrune'
 import { removeOnce } from '../../services/removing'
@@ -548,6 +548,25 @@ describe('primeSablierSession and a stop', () => {
     expect(await primeSablierSession('p9m-st4', 3, 10)).toBe(false)
     expect(httpCalls).toHaveLength(0)
     sablierStopDone('p9m-st4')
+  })
+
+  it('a stop of the whole server: the probes of every sandbox end before it, and none begins until it is over', { timeout: 10000 }, async () => {
+    httpCalls.length = 0; httpAnswers = waiting(); httpAnswered = 0
+    const primed = primeSablierSession('p9m-st5', 30, 50)
+    await vi.waitFor(() => expect(httpCalls.length).toBeGreaterThanOrEqual(1))
+    let sent = 0
+    await expect(withoutAnyProbe(async () => {
+      sent = httpCalls.length
+      expect(httpAnswered).toBe(sent)
+      expect(sablierStopping('p9m-st6')).toBe(true)
+      expect(await primeSablierSession('p9m-st6', 3, 10)).toBe(false)
+      throw new Error('the pause failed')
+    })).rejects.toThrow('the pause failed')
+    expect(await primed).toBe(false)
+    expect(httpCalls).toHaveLength(sent)
+    expect(sablierStopping('p9m-st6')).toBe(false)
+    httpAnswers = []
+    expect(await primeSablierSession('p9m-st6', 3, 10)).toBe(true)
   })
 
   it('a start after the stop opens the session again', { timeout: 10000 }, async () => {

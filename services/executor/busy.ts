@@ -2,6 +2,7 @@ import { isRemoving } from '../removing'
 import { sandboxDir, sandboxParent } from '../sandboxPaths'
 import { clearSleptByHand } from '../sleptByHand'
 import { startFrom, startInProgress } from '../startClaim'
+import { isPaused } from './pausedList'
 import type { Busy } from './types'
 
 /**
@@ -15,6 +16,8 @@ const creating = new Set<string>()
 export function markCreating(name: string): boolean { if (creating.has(name)) return false; creating.add(name); return true }
 export function creatingDone(name: string): void { creating.delete(name) }
 export function isCreating(name: string): boolean { return creating.has(name) }
+/** Those being created now */
+export const creatingNow = (): string[] => [...creating]
 /** Whether any is: what can wait keeps off the CPU meanwhile */
 export const creatingAny = (): boolean => creating.size > 0
 
@@ -51,6 +54,7 @@ export async function busyOf(name: string): Promise<Busy | undefined> {
   if (startInProgress(name)) busy.starting = startFrom(name) ?? true
   if (isRemoving(name)) busy.removing = true
   if (startUnderWay(`${sandboxDir(name) ?? `${sandboxParent(name)}/${name}`}/docker-compose.yml`)) busy.startUnderWay = true
+  if (isPaused(name)) busy.paused = true
   const woken = wokenAtOf(name)
   if (woken !== undefined) busy.wokenAt = woken
   return Object.keys(busy).length ? busy : undefined

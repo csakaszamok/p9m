@@ -224,6 +224,16 @@ describe('claude-code container files', () => {
     expect(info.host_keys[0]).toMatch(/^ssh-ed25519 \S+$/)
   })
 
+  it('with other public ports: its address and the addresses in CLAUDE.md have them', async () => {
+    vi.stubEnv('HTTP_PORT', '8080'); vi.stubEnv('HTTPS_PORT', '8443')
+    try {
+      await prepare()
+      expect(claudeCodeInfo('p9m-shop', users)!.address).toBe('shop-claude-code-tcp.p9m.example.com:8443')
+      expect(read('CLAUDE.md')).toContain('`https://shop-<subdomain>.p9m.example.com:8443`')
+      expect(read('CLAUDE.md')).toContain('-port<host port>.p9m.example.com:8443`')
+    } finally { vi.unstubAllEnvs() }
+  })
+
   it('starts its compose project in the sandbox', async () => {
     const calls: Array<[string, string[]]> = []
     const prev = process.env.SANDBOXES_DIR

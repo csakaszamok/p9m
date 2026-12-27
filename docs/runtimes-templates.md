@@ -4,11 +4,13 @@ A sandbox is a **runtime** (how it runs) plus a **template** (what runs inside),
 
 | Runtime | Isolation | Use |
 |---------|-----------|-----|
-| `sysbox` | `runtime: sysbox-runc`, no privileged mode | every server (allowed by default); requires [sysbox](https://github.com/nestybox/sysbox) on a Linux host |
-| `gvisor` (beta) | gVisor: each sandbox on a kernel of its own in user space; no privileged mode, no KVM | **Docker Desktop**, where it is the default ([Install](install.md#windows-docker-desktop)), and Linux servers that want more separation than `sysbox` and have no KVM (opt-in: [`install-gvisor.sh`](install.md#gvisor-on-a-linux-server)). Databases are [slower](#gvisor-known-limits) |
+| `sysbox` | `runtime: sysbox-runc`, no privileged mode | allowed by default; optional on a Linux host, which needs [sysbox](https://github.com/nestybox/sysbox) for it: for sandboxes with a busy database ([Install](install.md#sysbox-for-sandboxes-with-a-busy-database)) |
+| `gvisor` | gVisor: each sandbox on a kernel of its own in user space; no privileged mode, no KVM | the default wherever Docker has it: **Docker Desktop** ([Install](install.md#windows-docker-desktop)) and Linux servers ([`install-gvisor.sh`](install.md#gvisor-on-a-linux-server)). Databases are [slower](#gvisor-known-limits) |
 | `kata` (beta) | a lightweight VM per sandbox (Kata Containers 4.3.1 or newer, Cloud Hypervisor), with its own kernel; no privileged mode on the host | untrusted code, on a host with KVM (bare metal or nested virtualization, not a plain VPS). Opt-in: needs `kata` in `ALLOWED_RUNTIMES` (`DEFAULT_RUNTIME=kata` on top of that only makes it the default) and `sudo scripts/install-kata.sh` on the host ([Install](install.md#kata-containers-the-microvm-runtime)) |
 | `qemu` (beta) | a VM per sandbox (QEMU with KVM) with its own kernel, in an ordinary container that gets only `/dev/kvm`: not privileged, no added capability | **Docker Desktop on Windows** with KVM (WSL 2): allowed by default, and what `auto` picks there when `p9m-gvisor` is not in use. Refused on any other host, Linux included (use `kata` there), unless `ALLOWED_RUNTIMES` names it ([below](#the-qemu-runtime)) |
 | `sysbox-vm` | as `sysbox`; **no Docker**: a Debian machine with systemd | **VM (no Docker)** on the New sandbox form: a small machine you work in over SSH, with `apt` and systemd services, its system and home folders kept. Allowed by default wherever sysbox runs ([below](#the-sysbox-vm-runtime-vm-no-docker)) |
+
+On an arm64 host (an ARM server) only `gvisor` sandboxes run: the images of `sysbox`, `sysbox-vm`, `kata` and `qemu` are for amd64 (x86_64) only.
 
 | Template | What runs inside |
 |----------|------------------|
@@ -32,7 +34,7 @@ All runtimes have the same wiring (FRP tunnel, Traefik route, Sablier sleep/wake
 
 ## Beta runtimes
 
-`gvisor`, `kata` and `qemu` are **beta**: the **New sandbox** form says so, and so does `beta` in `GET /runtimes`. A pull request runs the end-to-end tests of `sysbox` that its files call for (none for documentation or the web UI alone). Those of the beta runtimes run in full only before a new minor version, and by hand in between, so a problem of theirs can get into a release between two minor versions unseen.
+`kata` and `qemu` are **beta**: the **New sandbox** form says so, and so does `beta` in `GET /runtimes`. A pull request runs the end-to-end tests that its files call for on `gvisor`, the default runtime (none for documentation or the web UI alone). All of them run on `gvisor` before a new minor version. Those of the other runtimes run only by hand, and no release waits for them, so a problem of theirs can get into a release unseen. That holds for `sysbox` too, which is not beta.
 
 ## The `gvisor` runtime
 
@@ -98,7 +100,7 @@ What differs from `kata`:
 
 ```bash
 mkdir -p runtimes
-docker run --rm --entrypoint tar ghcr.io/csakaszamok/p9m:0.27.0 -C /app/runtimes -cf - . | tar -C runtimes -xf -
+docker run --rm --entrypoint tar ghcr.io/csakaszamok/p9m:0.28.0 -C /app/runtimes -cf - . | tar -C runtimes -xf -
 cp my-runtime.yaml runtimes/ && chmod -R a+rX runtimes
 ```
 
@@ -154,7 +156,7 @@ capabilities:
 **Templates** are directories, `templates/<name>/`:
 
 - `compose.yaml` (required): the stack deployed into the sandbox's own Docker on creation, a plain compose file. The shipped ones name each image by its version and digest (`postgres:16.16-alpine@sha256:…`), so a tag moved by somebody else changes nothing in new sandboxes; only [our own Claude Code images](verify.md#an-image) follow `:latest`. Do the same in yours.
-- `template.yaml` (optional, every field optional): `description` (default: the directory name), `before_script` (JavaScript run on create; what it returns becomes `${variables}` for both compose files and the sandbox's `extras`, e.g. a generated password), `idle_timeout` (Go duration, default `30m`: how long a sandbox may go without HTTP traffic before it sleeps; a create request can override it), `deep_sleep_after` (default `7d`), `inner_project_name` (default `inner`).
+- `template.yaml` (optional, every field optional): `description` (default: the directory name), `before_script` (JavaScript run on create; what it returns becomes `${variables}` for both compose files and the sandbox's `extras`, e.g. a generated password), `idle_timeout` (Go duration, default `30m`: how long a sandbox may go without HTTP traffic before it sleeps; a create request can override it), `deep_sleep_after` (default `7d`), `inner_project_name` (default `inner`), `arch` (a list of `amd64` and `arm64`: the processors its images are made for, when not for both; on another one a create with it is refused, and the form says so, instead of starting them emulated), `needs_mount` (a path in the sandbox, e.g. `/mnt/workspace`: its stack needs a [host folder](web-ui.md#host-folders) there, so only the admin's `POST /sandboxes` with that folder in `mounts` makes one, and it is not listed; a copy and a restored sandbox come without the folder, which the admin then mounts again).
 
 A new template is a new directory; it shows up in `GET /templates` and the form without a restart. In both files Purgatorium fills in `${name}`, `${raw_name}`, `${host_domain}` (the domain of the sandbox's addresses: `APPS_DOMAIN`, or `HOST_DOMAIN` without it), `${template_name}`, `${runtime_name}` and whatever `before_script` returned; any other `${…}` is left for docker compose (write `$$` for a literal `$`). Publish a port on all interfaces (`"5432:5432"`) to give it a link, and add `p9m.tcp: "true"` for a [TLS TCP address](networking.md#tls-tcp-addresses) (a public app has one anyway); a port on `127.0.0.1` stays private to the sandbox; a `p9m.connect.user` label puts its login into the **Connect…** commands. Pass passwords through variables whose name contains `PASSWORD` (or `TOKEN`, `SECRET`, `KEY`): **Starter stack…** masks those.
 

@@ -54,12 +54,14 @@ const NAMED: Record<Who, Outcome> = { admin: 'ok', adminSession: 'ok', owner: 'o
 const SESSION: Record<Who, Outcome> = { ...NAMED, admin: 403, adminSession: 'ok', creatorMadeIt: 403 }
 const OPEN: Record<Who, Outcome> = { admin: 'ok', adminSession: 'ok', owner: 'ok', other: 'ok', tokenForOther: 'ok', creatorMadeIt: 'ok', creatorDidNot: 'ok' }
 const ADMIN: Record<Who, Outcome> = { admin: 'ok', adminSession: 'ok', owner: 403, other: 403, tokenForOther: 403, creatorMadeIt: 403, creatorDidNot: 403 }
+// Only the admin's scripts beside the server (and ADMIN_TOKEN, whose routes refuse it): no browser
+const SCRIPT: Record<Who, Outcome> = { ...ADMIN, adminSession: 403 }
 const SYSTEM: Record<Who, Outcome> = { admin: 403, adminSession: 403, owner: 403, other: 403, tokenForOther: 403, creatorMadeIt: 403, creatorDidNot: 403 }
 // Ann's sandbox made by each: Bob may not make one for her, a token for one sandbox makes none
 const CREATE: Record<Who, Outcome> = { admin: 'ok', adminSession: 'ok', owner: 'ok', other: 403, tokenForOther: 403, creatorMadeIt: 'ok', creatorDidNot: 'ok' }
 const KIND: Record<OpName, Record<Who, Outcome>> = {
   'host.info': OPEN, 'host.webNetworks': ADMIN,
-  'sandboxes.list': OPEN, 'sandbox.state': NAMED, 'sandbox.busy': NAMED, 'sandbox.stats': NAMED, 'sandbox.usage': NAMED, 'sandbox.disk': NAMED, 'sandbox.lastPrune': NAMED, 'sandbox.remember': SYSTEM,
+  'sandboxes.list': OPEN, 'sandboxes.pause': SCRIPT, 'sandboxes.resume': SCRIPT, 'sandbox.state': NAMED, 'sandbox.busy': NAMED, 'sandbox.stats': NAMED, 'sandbox.usage': NAMED, 'sandbox.disk': NAMED, 'sandbox.lastPrune': NAMED, 'sandbox.remember': SYSTEM,
   'sandbox.start': NAMED, 'sandbox.wake': SYSTEM, 'sandbox.wakeEnded': SYSTEM, 'sandbox.stop': NAMED, 'sandbox.restart': NAMED, 'sandbox.resume': NAMED,
   'sandbox.deepSleep': NAMED, 'sandbox.create': CREATE, 'sandbox.created': NAMED, 'sandbox.remove': NAMED,
   'timers.enforceLock': SYSTEM, 'timers.restartCompanions': SYSTEM, 'timers.keepPrune': SYSTEM,
@@ -288,6 +290,17 @@ describe('what may never be done to the host', () => {
     await expect(mount('/srv/../etc')).rejects.toMatchObject({ status: 403 })
     // Docker says whether it is there: the executor has none of the host's folders
     await expect(mount('/srv/not-here')).resolves.toBeNull()
+  })
+
+  it("host folders with a create: the admin's only, and only at or under HOST_MOUNT_ROOTS", async () => {
+    const create = (c: Exclude<Caller, SystemTask>, mounts: unknown) => checked(fakeInner().inner, deps()).call(c, 'sandbox.create', { ...SAMPLE['sandbox.create'] as object, owner: (c as { sub: string }).sub, mounts } as never)
+    const one = (host: string, target = '/data') => [{ host, target, readonly: false }]
+    for (const c of [CALLERS.admin, CALLERS.adminSession]) await expect(create(c, one('/srv/data'))).resolves.toBeNull()
+    for (const c of [CALLERS.owner, CALLERS.creatorMadeIt, { ...CALLERS.adminSession, via: 'token' as const, tokenId: 't4', creator: [] as string[] }]) for (const mounts of [one('/srv/data'), []]) {
+      await expect(create(c, mounts), JSON.stringify(c)).rejects.toMatchObject({ status: 403, message: 'mounts: only the admin mounts a host folder' })
+    }
+    for (const host of ['/', '/etc', '/srv/../etc', '/srv2']) await expect(create(CALLERS.admin, [...one('/srv/ok', '/ok'), ...one(host)]), host).rejects.toMatchObject({ status: 403, message: 'mounts[1].host: not a folder that may be mounted' })
+    await expect(create(CALLERS.admin, one('/srv/a', '/a/../etc'))).rejects.toMatchObject({ status: 403, message: 'mounts[0].target: not a path that may be used' })
   })
 
   it('mounts: one it has already is not asked about again, so another can be taken away; changed, it is a new one', async () => {

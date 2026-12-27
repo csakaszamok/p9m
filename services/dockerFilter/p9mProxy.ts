@@ -14,7 +14,7 @@ import http from 'node:http'
 import net from 'node:net'
 import type { Duplex } from 'node:stream'
 import {
-  Refused, routeOf, checkCreate, checkPull, checkExec, checkVmExec, runsOnHost, VM_EXEC, VM_EXEC_RULE, checkRegistryExec, checkGatewayExec, sameWords, gatewayCommand, checkUpdate, checkVolumeCreate, checkNetworkCreate, checkNetworkJoin,
+  Refused, routeOf, checkCreate, checkPull, checkExec, checkVmExec, runsOnHost, VM_EXEC, VM_EXEC_RULE, checkRegistryExec, checkGatewayExec, sameWords, gatewayCommand, checkUpdate, checkVolumeCreate, checkNetworkCreate, checkNetworkJoin, checkStart,
   containerIsOurs, inOwnStack, volumeIsOurs, networkIsOurs, isEgressNet, takesGatewayCommands, mayExec, mayAttach, mayRename, mayCreateAs, mayConnect, checkTraefikJoin, RESTIC_CACHE, TRAEFIK_NET, REGISTRY_GC,
   type Host, type Labels, type Route,
 } from './p9mRules'
@@ -110,6 +110,7 @@ export async function decide(o: P9mOptions, method: string, url: string, rawBody
     // Attach is the container call that turns into a stream
     if (route.upgrade && !mayAttach(found.labels)) throw new Refused('attach', 'container')
     if (route.name === '/containers/{id}/kill' && !mayAttach(found.labels)) throw new Refused('kill', 'container')
+    if (['/containers/{id}/start', '/containers/{id}/restart'].includes(route.name)) await checkStart(found.volumes, o.host)
     if (route.name === '/containers/{id}/rename') {
       // Docker reads the first of two
       const names = query.getAll('name')

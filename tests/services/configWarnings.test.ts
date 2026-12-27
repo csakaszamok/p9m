@@ -4,7 +4,7 @@ import os from 'os'
 import path from 'path'
 import { refusedMountWarnings } from '../../services/dockerWarnings'
 import { loginConfigErrors, loginConfigWarnings } from '../../services/login/config'
-import { insecureConfigWarnings, hostMountWarnings, leftoverDindWarning, dockerRulesWarning, auditWarnings, egressWarnings, egressSettingsWarnings, egressNetMovedWarnings, hostAddressesWarning } from '../../services/configWarnings'
+import { insecureConfigWarnings, hostMountWarnings, leftoverDindWarning, dockerRulesWarning, auditWarnings, egressWarnings, egressSettingsWarnings, egressNetMovedWarnings, hostAddressesWarning, gvisorHint } from '../../services/configWarnings'
 
 describe('backups', () => {
   it('warns when a repository has no password', () => {
@@ -288,5 +288,37 @@ describe('hostAddressesWarning', () => {
   it('one address or range is enough', () => {
     expect(hostAddressesWarning({ HOST_ADDRESSES: '203.0.113.7' })).toBeNull()
     expect(hostAddressesWarning({ HOST_ADDRESSES: 'junk, 10.0.0.0/8' })).toBeNull()
+  })
+})
+
+describe('gVisor is the default, and new sandboxes do not run on it', () => {
+  const linux = { defaultRuntime: 'sysbox', desktop: false, runtimes: ['runc', 'sysbox-runc'] }
+  const bare = { ...linux, runtimes: ['runc'] }
+  it('a Linux server without it: install-gvisor.sh is named', () => {
+    for (const env of [{}, { DEFAULT_RUNTIME: 'auto' }, { DEFAULT_RUNTIME: 'dind' }, { ALLOWED_RUNTIMES: 'sysbox,gvisor' }]) {
+      const hint = gvisorHint(env, linux)
+      expect(hint, JSON.stringify(env)).toMatch(/run on sysbox, not on gVisor.*scripts\/install-gvisor\.sh/)
+      expect(hint).not.toContain('ALLOWED_RUNTIMES')
+    }
+  })
+  it('left out by ALLOWED_RUNTIMES: the word to add', () => {
+    expect(gvisorHint({ ALLOWED_RUNTIMES: 'sysbox' }, linux)).toMatch(/add gvisor to ALLOWED_RUNTIMES.*scripts\/install-gvisor\.sh/)
+  })
+  it('without sysbox either: no sandbox can be created, and gVisor is named first', () => {
+    const hint = gvisorHint({}, bare)!
+    expect(hint).toMatch(/^No new sandbox can be created with the default runtime: neither gVisor nor sysbox is installed.*scripts\/install-gvisor\.sh.*or sysbox/)
+    expect(hint).not.toContain('run on sysbox')
+    expect(gvisorHint({ ALLOWED_RUNTIMES: 'sysbox' }, bare)).toMatch(/^No new sandbox can be created.*add gvisor to ALLOWED_RUNTIMES/)
+  })
+  it('sysbox not allowed: nothing runs on it, so that is not said', () => {
+    expect(gvisorHint({ ALLOWED_RUNTIMES: 'kata' }, linux)).toBeNull()
+    const hint = gvisorHint({ ALLOWED_RUNTIMES: 'gvisor,kata' }, linux)!
+    expect(hint).toMatch(/does not allow sysbox: a create without a runtime is refused.*install-gvisor\.sh/)
+    expect(hint).not.toContain('run on sysbox')
+  })
+  it('nothing: on gVisor, with a DEFAULT_RUNTIME of the operator\'s own, or on Docker Desktop', () => {
+    expect(gvisorHint({}, { ...linux, defaultRuntime: 'gvisor' })).toBeNull()
+    expect(gvisorHint({ DEFAULT_RUNTIME: 'sysbox' }, linux)).toBeNull()
+    expect(gvisorHint({}, { ...bare, defaultRuntime: 'qemu', desktop: true })).toBeNull()
   })
 })

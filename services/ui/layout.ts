@@ -1,5 +1,6 @@
 import type { Session } from '../session'
 import { provedOf } from '../login/context'
+import { publicPorts, publicScheme, usualPorts } from '../publicPorts'
 import { publicUrl } from '../publicUrl'
 import { userConsoleMode, userUrl } from '../userHost'
 import { sandboxPrefix } from '../naming'
@@ -163,7 +164,7 @@ ${htmlTag(session.sub)}
 <link rel="stylesheet" href="/assets/style.css">
 ${faviconTag()}
 </head>
-<body data-view="${view}" data-mode="${mode}" data-role="${session.role}" data-sub="${escapeHtml(session.sub)}" data-prefix="${escapeHtml(sandboxPrefix())}" data-init-url="${escapeHtml(session.role === 'admin' ? publicUrl() : userUrl())}">
+<body data-view="${view}" data-mode="${mode}" data-role="${session.role}" data-sub="${escapeHtml(session.sub)}" data-prefix="${escapeHtml(sandboxPrefix())}" data-init-url="${escapeHtml(session.role === 'admin' ? publicUrl() : userUrl())}"${usualPorts() ? '' : ` data-app-protocol="${publicScheme()}:"`}>
 <header class="appbar">
   <button type="button" class="rail-toggle" data-rail-toggle aria-label="Menu" aria-expanded="true">${MENU_ICON}</button>
   ${brand}
@@ -302,6 +303,9 @@ export const OVERVIEW_BODY = `
     <button id="hub-feed-new">Create feed link</button> <code id="hub-feed-url"></code></section>
 </div>${CONFIRM_DIALOG}`
 
+/** The port of the sandboxes' TCP addresses */
+const TCP_PORT = publicPorts().https
+
 export const SANDBOX_VIEW_BODY = `
 <section>
   <div class="list" data-list>
@@ -363,7 +367,7 @@ export const SANDBOX_VIEW_BODY = `
 </dialog>
 <dialog data-connect-dialog class="wide">
   <h2>Connect to <code data-connect-host></code></h2>
-  <p class="muted small">TLS only, on port 443. The service's own login protects it (a Postgres password, Redis AUTH…). A sandbox without web traffic still falls asleep after its idle timeout, which drops open connections; the next connection wakes it.</p>
+  <p class="muted small">TLS only, on port ${TCP_PORT}. The service's own login protects it (a Postgres password, Redis AUTH…). A sandbox without web traffic still falls asleep after its idle timeout, which drops open connections; the next connection wakes it.</p>
   <p class="small" data-connect-login hidden></p>
   <div data-connect-kind="postgres" hidden><h3>Postgres</h3><pre class="code" data-connect-psql></pre></div>
   <div data-connect-kind="redis" hidden><h3>Redis</h3><pre class="code" data-connect-redis></pre>
@@ -389,7 +393,7 @@ export const SANDBOX_VIEW_BODY = `
 export const SSH_KEYS_VIEW_BODY = `
 <section class="tokens">
   <div class="list-head"><h1>SSH keys</h1></div>
-  <p class="muted">Your public keys let you into your sandboxes as root: <code>ssh root@&lt;sandbox&gt;-shell-tcp.&lt;domain&gt;</code> through port 443 (Connect… in a sandbox's panel). Adding or deleting a key takes effect at once.</p>
+  <p class="muted">Your public keys let you into your sandboxes as root: <code>ssh root@&lt;sandbox&gt;-shell-tcp.&lt;domain&gt;</code> through port ${TCP_PORT} (Connect… in a sandbox's panel). Adding or deleting a key takes effect at once.</p>
   <table class="grid"><thead data-ssh-key-head></thead><tbody data-ssh-key-rows><tr><td class="muted" colspan="5">Loading…</td></tr></tbody></table>
   <form data-ssh-key-form>
     <h2>Add a key</h2>

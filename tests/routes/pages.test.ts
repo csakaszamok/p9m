@@ -341,6 +341,17 @@ describe('pages', () => {
     expect(home).toContain('name="runtime"')
   })
 
+  it("tells the page the apps' protocol when the public ports are not the usual ones", async () => {
+    const home = async () => await (await index(r('/', ADMIN))).text()
+    const usual = await home()
+    expect(usual).not.toContain('data-app-protocol')
+    expect(usual).toContain('TLS only, on port 443.')
+    vi.stubEnv('HTTPS_PORT', '8443')
+    try {
+      expect(await home()).toMatch(/<body [^>]*data-app-protocol="http:"/)
+    } finally { vi.stubEnv('HTTPS_PORT', undefined) }
+  })
+
   it('serves only the known assets', async () => {
     const js = await asset(r('/assets/app.js'))
     expect(js.status).toBe(200)

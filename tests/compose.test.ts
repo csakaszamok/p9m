@@ -86,7 +86,8 @@ describe('docker-compose.yml', () => {
     const p9m = compose.services.p9m as { environment?: Record<string, string>; labels?: Record<string, string> }
     const ui = '${UI_HOST:-p9m.${HOST_DOMAIN:-lvh.me}}'
     expect(p9m.environment?.UI_HOST).toBe('${UI_HOST:-}')
-    expect(p9m.environment?.PUBLIC_URL).toBe(`\${PUBLIC_URL:-http://${ui}}`)
+    // With HTTP_PORT behind it when that is set ("the public ports" below)
+    expect(p9m.environment?.PUBLIC_URL).toBe(`\${PUBLIC_URL:-http://${ui}\${HTTP_PORT:+:\${HTTP_PORT}}}`)
     // USER_HOST (the users' address): sbx.<HOST_DOMAIN> when empty
     const user = '${USER_HOST:-sbx.${HOST_DOMAIN:-lvh.me}}'
     expect(p9m.environment?.USER_HOST).toBe(user)
@@ -98,6 +99,53 @@ describe('docker-compose.yml', () => {
     const p9m = compose.services.p9m as { environment?: Record<string, string>; labels?: Record<string, string> }
     expect(p9m.environment?.APPS_DOMAIN).toBe('${APPS_DOMAIN:-}')
     expect(p9m.labels?.['traefik.tcp.routers.p9m-tcp.rule']).toBe('HostSNIRegexp(`^[a-z0-9-]+-(tcp|docker)[.]${APPS_DOMAIN:-${HOST_DOMAIN:-lvh.me}}$$`)')
+  })
+  describe('the public ports', () => {
+    it('tests/compose/ports.yml gives Traefik the ports of docker-compose.yml, not some of its own', () => {
+      const ports = (file: string) => (/^ {2}traefik:\n[^]*?^ {4}ports:.*\n((?: {6}- .*\n)+)/m.exec(fs.readFileSync(path.join(__dirname, '..', file), 'utf8').replace(/\r\n/g, '\n'))![1])
+      expect(ports('tests/compose/ports.yml')).toBe(ports('docker-compose.yml'))
+    })
+    /** As docker compose fills in ${X}, ${X:-default} and ${X:+when set}, one inside another too */
+    const resolved = (text: string, env: Record<string, string> = {}): string => {
+      for (let was = ''; was !== text;) {
+        was = text
+        text = text.replace(/\$\{([A-Z0-9_]+)(?::([-+])([^${}]*))?\}/g, (_, k: string, op?: string, d = '') => op === '+' ? (env[k] ? d : '') : env[k] || d)
+      }
+      return text
+    }
+    const service = (name: string) => compose.services[name] as { environment?: Record<string, string>; ports?: string[] }
+    const realm = (env = {}) => resolved(service('registry').environment!.REGISTRY_AUTH_TOKEN_REALM, env)
+    it('without the settings everything is where it was', () => {
+      expect(service('traefik').ports!.map(p => resolved(p))).toEqual(['80:80', '443:443'])
+      expect(service('p9m').ports!.map(p => resolved(p))).toEqual(['127.0.0.1:8081:3000'])
+      expect(realm()).toBe('http://localhost:8081/v2/auth')
+      expect(realm({ HOST_ADDRESS: '10.0.0.5' })).toBe('http://10.0.0.5:8081/v2/auth')
+      expect(realm({ PUBLIC_URL: 'https://p9m.example.com' })).toBe('https://p9m.example.com/v2/auth')
+    })
+    it('with them the ports outside change, the ones inside do not', () => {
+      const env = { HTTP_PORT: '8080', HTTPS_PORT: '8443', P9M_API_PORT: '8181' }
+      expect(service('traefik').ports!.map(p => resolved(p, env))).toEqual(['8080:80', '8443:443'])
+      expect(service('p9m').ports!.map(p => resolved(p, env))).toEqual(['127.0.0.1:8181:3000'])
+      expect(realm(env)).toBe('http://localhost:8181/v2/auth')
+    })
+    it.each(['p9m', 'p9m-executor', 'p9m-login'])('%s: without a PUBLIC_URL its default has the port of HTTP_PORT', s => {
+      const url = (env = {}) => resolved(service(s).environment!.PUBLIC_URL, env)
+      expect(url()).toBe('http://p9m.lvh.me')
+      expect(url({ HOST_DOMAIN: 'example.com' })).toBe('http://p9m.example.com')
+      expect(url({ HTTP_PORT: '8080' })).toBe('http://p9m.lvh.me:8080')
+      expect(url({ HTTP_PORT: '8080', UI_HOST: 'console.example.com' })).toBe('http://console.example.com:8080')
+      // Written out it is in the address, which is the same one to a browser
+      expect(new URL(url({ HTTP_PORT: '80' })).origin).toBe('http://p9m.lvh.me')
+      expect(url({ HTTP_PORT: '8080', PUBLIC_URL: 'https://p9m.example.com' })).toBe('https://p9m.example.com')
+    })
+    // Inside a sandbox Purgatorium answers on 80 and 443, whatever the ports outside are
+    it("REGISTRY_TOKEN_URL is the registry's sign-in address when PUBLIC_URL has a port", () => {
+      expect(realm({ PUBLIC_URL: 'http://p9m.lvh.me:8080', REGISTRY_TOKEN_URL: 'http://p9m.lvh.me' })).toBe('http://p9m.lvh.me/v2/auth')
+    })
+    it.each(['HTTP_PORT', 'HTTPS_PORT', 'P9M_API_PORT'])('gives %s to the web, the login service and the executor', k => {
+      expect(Object.entries(compose.services).filter(([, s]) => k in (s.environment ?? {})).map(([name]) => name).sort()).toEqual(['p9m', 'p9m-executor', 'p9m-login'])
+      for (const s of ['p9m', 'p9m-executor', 'p9m-login']) expect(service(s).environment![k]).toBe(`\${${k}:-}`)
+    })
   })
   // 1.18.0 could lose sessions without stopping their containers (sablier#1110): a sandbox ran on without its socat
   it('Sablier is 1.19.0 or newer', () => {
@@ -532,4 +580,17 @@ describe('docker-compose.desktop.yml', () => {
     expect(d.volumes).toEqual({ p9m_gvisor: { name: 'p9m_gvisor' } })
   })
   it('the main compose file has nothing of it', () => expect(fs.readFileSync('docker-compose.yml', 'utf8')).not.toMatch(/p9m-gvisor|P9M_GVISOR/))
+})
+
+/** What a local install runs on Docker Desktop: the last file takes the ports to this computer only */
+describe('docker-compose.local.yml', () => {
+  const root = path.join(__dirname, '..')
+  const hasCompose = (() => { try { execFileSync('docker', ['compose', 'version'], { stdio: 'pipe' }); return true } catch { return false } })()
+  it.skipIf(!hasCompose)('Traefik publishes its two ports on 127.0.0.1 and nothing else', () => {
+    const files = ['docker-compose.yml', 'docker-compose.desktop.yml', 'docker-compose.local.yml']
+    // --env-file: no .env of a checkout in use
+    const config = JSON.parse(execFileSync('docker', ['compose', '--env-file', '.env.example', ...files.flatMap(f => ['-f', f]), 'config', '--format', 'json'],
+      { cwd: root, encoding: 'utf8', env: { ...process.env, HTTP_PORT: '8080', HTTPS_PORT: '8443' } })) as { services: { traefik: { ports: { host_ip?: string; published: string; target: number }[] } } }
+    expect(config.services.traefik.ports.map(p => `${p.host_ip}:${p.published}:${p.target}`)).toEqual(['127.0.0.1:8080:80', '127.0.0.1:8443:443'])
+  }, 30_000)
 })

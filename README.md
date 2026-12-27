@@ -40,38 +40,38 @@ With curl through the [API](https://csakaszamok.github.io/p9m/latest/api/), by a
 
 ## Try it on your laptop
 
-With Docker Desktop on Windows (no KVM needed), or on Linux with Docker Engine, the compose plugin and [sysbox](https://github.com/nestybox/sysbox); ports 80 and 443 free (on Windows, in Git Bash or WSL). On Docker Desktop the sandboxes run on [gVisor](https://csakaszamok.github.io/p9m/latest/install/#windows-docker-desktop) (beta): for that, `setup.sh` adds a service that is **root in Docker Desktop's VM** and can so reach the folders shared into it (`bash -s -- --no-gvisor` leaves it out). A Mac is not supported yet.
+On **Windows** with Docker Desktop, one line in PowerShell. Only this computer can reach what it installs:
 
-```bash
-mkdir p9m && cd p9m
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.27.0/docker-compose.yml
-curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.27.0/setup.sh | bash   # prints the admin password
-sed -i 's/^ADMIN_LOGIN=.*/ADMIN_LOGIN=on/' .env   # its sign-in is off by default, for servers
-docker compose up -d
+```powershell
+irm https://github.com/csakaszamok/p9m/releases/download/v0.28.0/install.ps1 | iex
 ```
 
-Open **http://p9m.lvh.me** (`lvh.me` and all its subdomains point to `127.0.0.1`, so no DNS to set up), sign in as administrator with the password `setup.sh` printed, and press **New sandbox**. The first one takes a minute or two while the images are pulled; after that a few seconds. Its app opens at its own `http://<name>-….lvh.me` address.
+On Linux, [install it as a server](#install-on-a-server).
+
+It asks before it sets up [gVisor](https://csakaszamok.github.io/p9m/latest/install/#on-your-own-computer), which keeps the sandboxes apart from your computer. That is a service that is **root in Docker Desktop's VM** and can so reach the folders shared into it. At the end it shows the address (**http://p9m.lvh.me**, on your own computer) and the password, and opens the sign-in page. Sign in as administrator and press **New sandbox**. The first one takes a minute or two while the images are pulled; after that a few seconds. Its app opens at its own `http://<name>-….lvh.me` address.
+
+It leaves a command, `p9m`: `p9m open`, `p9m stop`, `p9m update`, `p9m uninstall` ([all of them](https://csakaszamok.github.io/p9m/latest/install/#the-p9m-command)). In a project's folder, **`p9m sbx .`** opens [that folder in a sandbox](https://csakaszamok.github.io/p9m/latest/local-folder/), with a terminal.
 
 > **An app takes seconds to open the first time?** In Chrome, *Settings → Privacy and security → Security → Use secure DNS*: with "your current service provider" each new `*.lvh.me` name can wait for a slow or filtering resolver. Turn it off, or pick a provider such as Cloudflare (1.1.1.1).
 
-To remove it: delete the sandboxes in the UI first (each is a compose project of its own, so the next step would leave them running), then `docker compose down -v` in the `p9m` directory, and delete the directory.
+To remove it: `p9m uninstall`. It asks whether your sandboxes and their files go too.
 
-## Install
+## Install on a server
 
-On a Linux host with Docker Engine, the compose plugin and [sysbox](https://github.com/nestybox/sysbox), no clone needed. First check the host; it changes nothing:
+On a Linux host with Docker Engine and the compose plugin, no clone needed. Install [gVisor](https://csakaszamok.github.io/p9m/latest/install/#gvisor-on-a-linux-server) first. Then check the host; it changes nothing:
 
 ```bash
-curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.27.0/check-host.sh | bash -s -- dev.example.com
+curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.28.0/check-host.sh | bash -s -- dev.example.com
 ```
 
 Then:
 
 ```bash
 mkdir p9m && cd p9m
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.27.0/docker-compose.yml
-curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.27.0/setup.sh | bash -s -- dev.example.com   # .env with your domain and random secrets
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.28.0/docker-compose.yml
+curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.28.0/setup.sh | bash -s -- dev.example.com   # .env with your domain and random secrets
 docker compose up -d
-curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.27.0/check-host.sh | bash   # again, in p9m: what is not secure yet
+curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.28.0/check-host.sh | bash   # again, in p9m: what is not secure yet
 ```
 
 Then sign in at `http://p9m.<HOST_DOMAIN>` (by default `http://p9m.lvh.me`). Rather read the scripts before running them? Download them instead of piping them into `bash`: see [Install](https://csakaszamok.github.io/p9m/latest/install/).
@@ -97,7 +97,7 @@ More in [how it compares](https://csakaszamok.github.io/p9m/latest/comparison/).
 
 **[csakaszamok.github.io/p9m](https://csakaszamok.github.io/p9m/latest/)**: [tutorials](https://csakaszamok.github.io/p9m/latest/tutorials/), [install](https://csakaszamok.github.io/p9m/latest/install/), [configuration](https://csakaszamok.github.io/p9m/latest/configuration/), [let your agent deploy](https://csakaszamok.github.io/p9m/latest/agents/), [MCP](https://csakaszamok.github.io/p9m/latest/mcp/), [API](https://csakaszamok.github.io/p9m/latest/api/), and [`llms-full.txt`](https://csakaszamok.github.io/p9m/latest/llms-full.txt) for agents.
 
-> **Security:** on a server, sandboxes run under [sysbox](https://github.com/nestybox/sysbox), without a privileged container; install it there. [gVisor](https://csakaszamok.github.io/p9m/latest/security/) (beta) gives each sandbox a kernel of its own in user space, without KVM: it is the default on Docker Desktop and a choice on a server. For code you do not trust, the opt-in `kata` runtime (beta) runs each sandbox in its own VM (needs a host with KVM). No runtime it comes with runs a sandbox privileged; one left from the removed `dind` runtime still runs so. Web apps in a sandbox open only for its owner unless labelled otherwise. What a sandbox sends out goes through a gateway beside it: by default a new sandbox reaches only the addresses allowed, and its owner allows more in the web UI. The admin can turn that off, for one sandbox or for all; one left from `dind`, or on a runtime of your own without a gateway, is not filtered ([details](https://csakaszamok.github.io/p9m/latest/security/)).
+> **Security:** sandboxes run on [gVisor](https://csakaszamok.github.io/p9m/latest/security/), without a privileged container: it gives each one a kernel of its own in user space, without KVM; install it on a server. [sysbox](https://github.com/nestybox/sysbox), which shares the host's kernel, is optional, for sandboxes with a busy database. For code you do not trust, the opt-in `kata` runtime (beta) runs each sandbox in its own VM (needs a host with KVM). No runtime it comes with runs a sandbox privileged; one left from the removed `dind` runtime still runs so. Web apps in a sandbox open only for its owner unless labelled otherwise. What a sandbox sends out goes through a gateway beside it: by default a new sandbox reaches only the addresses allowed, and its owner allows more in the web UI. The admin can turn that off, for one sandbox or for all; one left from `dind`, or on a runtime of your own without a gateway, is not filtered ([details](https://csakaszamok.github.io/p9m/latest/security/)).
 
 > **Signed releases:** from 0.26.0 on, a release's files and the images built for it are signed, and each of these images comes with the list of its packages (SBOM) and how it was built (provenance). [Check what you install](https://csakaszamok.github.io/p9m/latest/verify/).
 

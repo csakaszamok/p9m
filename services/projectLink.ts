@@ -4,6 +4,7 @@
 import crypto from 'node:crypto'
 import { whichSandbox, type WhichSandbox } from './sandboxSsh'
 import { dockerHostName } from './dockerAccess'
+import { publicTcp } from './publicPorts'
 import { userUrl } from './userHost'
 import { rawNameOf } from './naming'
 
@@ -60,7 +61,7 @@ export function projectDirFiles(s: ProjectDirSandbox, url: string): Array<{ name
   checkDockerKeys(s.ca_cert, s.client_cert, s.client_key)
   return [
     { name: '.p9m/.gitignore', data: '*\n' },
-    { name: '.p9m/p9m.env', data: `P9M_URL=${url}\nP9M_SANDBOX=${s.name}\nP9M_DOCKER_HOST=tcp://${s.docker_host}:443\n` },
+    { name: '.p9m/p9m.env', data: `P9M_URL=${url}\nP9M_SANDBOX=${s.name}\nP9M_DOCKER_HOST=tcp://${publicTcp(s.docker_host)}\n` },
     { name: '.p9m/docker/ca.pem', data: s.ca_cert },
     { name: '.p9m/docker/cert.pem', data: s.client_cert },
     { name: '.p9m/docker/key.pem', data: s.client_key, mode: 0o600 },
@@ -78,7 +79,7 @@ export function projectLinkAnswer(sandbox: string, linkToken: string): { url: st
     command: `curl -sf "${url}" | tar -x -C "<project folder>"`,
     context_commands: [
       `docker context rm -f ${ctx}`,
-      `docker context create ${ctx} --docker "host=tcp://${dockerHostName(sandbox)}:443,ca=${dir}/ca.pem,cert=${dir}/cert.pem,key=${dir}/key.pem"`,
+      `docker context create ${ctx} --docker "host=tcp://${publicTcp(dockerHostName(sandbox))},ca=${dir}/ca.pem,cert=${dir}/cert.pem,key=${dir}/key.pem"`,
     ],
   }
 }

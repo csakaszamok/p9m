@@ -74,12 +74,12 @@ const raw = (socket: string, headers: http.OutgoingHttpHeaders | string[], url =
 
 describe("the admin scripts' socket", () => {
   it('takes only the routes the scripts use', () => {
-    for (const [m, u] of [['POST', '/sandboxes'], ['GET', '/sandboxes/p9m-a'], ['GET', '/sandboxes/p9m-a/ports'], ['PUT', '/sandboxes/p9m-a/ports'],
+    for (const [m, u] of [['POST', '/sandboxes'], ['GET', '/sandboxes/p9m-a'], ['GET', '/sandboxes/p9m-a/ports'], ['GET', '/sandboxes/p9m-a/mounts'], ['PUT', '/sandboxes/p9m-a/ports'],
       ['POST', '/sandboxes/p9m-a/copy-claim'], ['POST', '/sandboxes/p9m-a/start'], ['POST', '/sandboxes/p9m-a/stop'], ['POST', '/sandboxes/p9m-a/keep-awake'],
-      ['POST', '/audit/events'], ['GET', '/egress/settings'], ['GET', '/sandboxes/p9m-team_app'], ['GET', `/sandboxes/p9m-${'x'.repeat(63)}`],
+      ['POST', '/audit/events'], ['GET', '/egress/settings'], ['GET', '/sandboxes'], ['POST', '/pause'], ['POST', '/resume'], ['POST', '/users/sign-out-all'], ['GET', '/sandboxes/p9m-team_app'], ['GET', `/sandboxes/p9m-${'x'.repeat(63)}`],
       ['GET', `/sandboxes/myprefix-${'x'.repeat(63)}/ports`]]) expect(scriptAllowed(m, u), `${m} ${u}`).toBe(true)
     for (const [m, u] of [['DELETE', '/sandboxes/p9m-a'], ['PUT', '/egress/settings'], ['GET', '/admin'], ['POST', '/sandboxes/p9m-a/docker-keys'],
-      ['GET', '/sandboxes/p9m-a/../admin'], ['GET', '/sandboxes/P9M-A'], ['GET', '/sandboxes/p9m.a'], ['GET', `/sandboxes/${'x'.repeat(129)}`], ['POST', '/tokens'], ['GET', '/me'], [undefined, '/sandboxes']]) expect(scriptAllowed(m, u), `${m} ${u}`).toBe(false)
+      ['GET', '/sandboxes/p9m-a/../admin'], ['GET', '/sandboxes/P9M-A'], ['GET', '/sandboxes/p9m.a'], ['GET', `/sandboxes/${'x'.repeat(129)}`], ['POST', '/tokens'], ['GET', '/me'], ['GET', '/pause'], ['GET', '/users'], ['DELETE', '/users/ann'], [undefined, '/sandboxes']]) expect(scriptAllowed(m, u), `${m} ${u}`).toBe(false)
   })
 
   it("a call with the admin's proof reaches the route as the admin, and the executor gets that proof", async () => {
@@ -228,7 +228,7 @@ describe('web-call.mjs', () => {
     closers.push(() => fs.rmSync(bin, { recursive: true, force: true }))
     fs.writeFileSync(path.join(bin, 'docker'), `#!/bin/sh\necho '["name=seccomp,profile=builtin"]'\n`, { mode: 0o755 })
     const env = { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, P9M_LOGIN_SCRIPTS_SOCKET: path.join(os.tmpdir(), 'none.sock') }
-    for (const args of [['clone-sandbox.mjs', 'pack', 'p9m-a'], ['export-app.mjs', 'p9m-a', 'app']]) {
+    for (const args of [['clone-sandbox.mjs', 'pack', 'p9m-a'], ['export-app.mjs', 'p9m-a', 'app'], ['pause.mjs', 'stop'], ['pause.mjs', 'count'], ['sign-out-all.mjs']]) {
       const r = spawnSync(process.execPath, [path.join(ROOT, 'scripts', args[0]), ...args.slice(1)], { env, encoding: 'utf8' })
       expect([r.status, r.stdout], args[0]).toEqual([1, ''])
       expect(r.stderr, args[0]).toMatch(new RegExp(`^${args[0].replace('.mjs', '')}: p9m-login is not listening on .*\\n$`))

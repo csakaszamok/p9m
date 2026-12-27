@@ -30,7 +30,13 @@ function person(caller: Caller): Principal {
 /** LockedError: over an admin's lock. */
 const lock: Handler<'sandbox.lock'> = async (caller, { name }) => {
   const { sub, role } = person(caller)
-  return (await import('../../lockWrite')).setLock(name, sub, role)
+  const { lockOf } = await import('../../lock'), { setLock } = await import('../../lockWrite')
+  const { isBarred, movingStopped } = await import('../moveState'), { dropPaused } = await import('../pausedList')
+  const was = lockOf(name)?.at, lock = setLock(name, sub, role)
+  // Stopped until its containers may be started: locked since, it stays so. One that was locked before ran locked, and runs again
+  // Nor does the server's start wake it: the round may have put it on that list already (startBarred)
+  if (lock.at !== was && isBarred(name)) { movingStopped(name); dropPaused(name) }
+  return lock
 }
 
 /** Starts nothing of it. LockedError when it is an admin's lock and the caller is none. */

@@ -46,6 +46,8 @@ const ALL_OPS = [
   'host.info',
   'host.webNetworks',
   'sandboxes.list',
+  'sandboxes.pause',
+  'sandboxes.resume',
   'sandbox.state',
   'sandbox.busy',
   'sandbox.stats',

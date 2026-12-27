@@ -10,16 +10,21 @@ import { nudgeTraefik, removeProjectContainers } from '../project'
 import { sandboxDir, sandboxParent } from '../sandboxPaths'
 import { keepLastPrune } from '../sleepPrune'
 import { dropInner } from './innerLink'
-import { fileTurn } from './moveState'
+import { fileTurn, movingStopped } from './moveState'
 import { assertMadeAgain, notMadeAgain } from './notMadeAgain'
+import { dropPaused } from './pausedList'
 import { assertFoldersThere, foldersGone } from './refusedStarts'
 
 /** Deep sleep: a sandbox's containers go, its data stays. */
 
 const errMsg = (err: unknown): string => err instanceof Error ? err.message : String(err)
 
-/** Containers and network down, volumes and files kept; the next request (or Wake) rebuilds it. */
-const takeDown = (name: string): Promise<void> => fileTurn(name, async () => {
+/**
+ * Containers and network down, volumes and files kept; the next request (or Wake) rebuilds it. onPurpose: a person asked
+ * for it, so neither the round nor the server's start wakes it, although it ran before the server was stopped.
+ */
+const takeDown = (name: string, onPurpose = false): Promise<void> => fileTurn(name, async () => {
+  if (onPurpose) { movingStopped(name); dropPaused(name) }
   const composePath = `${sandboxParent(name)}/${name}/docker-compose.yml`
   const there = fs.existsSync(composePath)
   // Stopped first, with the service's own grace period: its prune line is written during the stop. Then the
@@ -30,6 +35,8 @@ const takeDown = (name: string): Promise<void> => fileTurn(name, async () => {
   if (there) await composeDown(composePath)
   await removeProjectContainers(name)
   await nudgeTraefik()
+  // Again: a stop of the server that saw it running may have put it on the list since
+  if (onPurpose) dropPaused(name)
 })
 
 /** Without its folder nothing could make its containers again: they are what is started once a missing disk is back */
@@ -43,19 +50,19 @@ export async function deepSleepNow(name: string): Promise<void> {
   assertFolder(name)
   assertMadeAgain(name)
   resumeDone(name)
-  await takeDownNow(name)
+  await takeDownNow(name, true)
   markAsleepNow(name) // a locked one: nothing starts it from here on
   console.log(`[deep-sleep] ${name} put into deep sleep on request`)
 }
 
 /** The same, also for a held sandbox: without its containers nothing can start it (a restore). */
-export async function takeDownNow(name: string): Promise<void> {
+export async function takeDownNow(name: string, onPurpose = false): Promise<void> {
   assertFolder(name)
   assertMadeAgain(name)
   // Its containers go: keep when it last ran (now, if it was running)
   const state = await getSandboxState(name).catch(() => null)
   if (state) rememberLastRunning(`${sandboxParent(name)}/${name}`, state.status === 'running' ? new Date().toISOString() : state.finishedAt)
-  await takeDown(name)
+  await takeDown(name, onPurpose)
 }
 
 /** The scheduler's: only when its time has come, looked at again here. */

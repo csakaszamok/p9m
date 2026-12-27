@@ -7,7 +7,7 @@ import { isAddress, parseTarget } from './egress/addresses'
 import { egressNet } from './egress/gateways'
 import { settingsProblem } from './egress/settings'
 
-export { dockerRulesWarning, leftoverDindWarning } from './dockerWarnings'
+export { dockerRulesWarning, gvisorHint, leftoverDindWarning } from './dockerWarnings'
 
 /** Settings that open more than most servers want, or count for nothing any more. The sign-in's: login/config.ts, in p9m-login. */
 export function insecureConfigWarnings(env: NodeJS.ProcessEnv = process.env): string[] {

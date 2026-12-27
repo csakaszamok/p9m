@@ -17,6 +17,13 @@ describe('hub config', () => {
     expect(hubUrl(env({ HOST_DOMAIN: 'example.com', PUBLIC_URL: 'https://p9m.example.com' }))).toBe('https://hub.example.com')
     expect(hubUrl(env({ HOST_DOMAIN: 'lvh.me' }))).toBe('http://hub.lvh.me')
   })
+  it('has the public port when it is not the usual one; its name has not', () => {
+    const e = env({ HOST_DOMAIN: 'example.com', HTTP_PORT: '8080', HTTPS_PORT: '8443', PUBLIC_URL: 'http://p9m.example.com:8080' })
+    expect(hubUrl(e)).toBe('http://hub.example.com:8080')
+    expect(hubUrl({ ...e, PUBLIC_URL: 'https://p9m.example.com:8443' })).toBe('https://hub.example.com:8443')
+    expect(hubHost(e)).toBe('hub.example.com')
+    expect(isHubHost('hub.example.com:8080', e)).toBe(true)
+  })
   it('titles the page Hub by default', () => {
     expect(hubTitle(env({}))).toBe('Hub')
     expect(hubTitle(env({ HUB_TITLE: 'Example Ltd' }))).toBe('Example Ltd')

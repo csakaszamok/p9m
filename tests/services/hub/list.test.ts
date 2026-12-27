@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { hubEntries, forgetHubList, type HubListDeps } from '../../../services/hub/list'
+import { hubEntries, forgetHubList, rememberedHub, type HubListDeps } from '../../../services/hub/list'
 import type { InnerContainer } from '../../../services/tcpNames'
 // These apps carry no p9m.access label: as public ones (the default is owner; see appAccess/level.test.ts)
 vi.stubEnv('APPS_ACCESS_DEFAULT', 'public')
@@ -114,5 +114,14 @@ describe('hubEntries: when an asleep app last ran', () => {
     const down = await hubEntries({ ...deps([meta('p9m-ran', 'exited')]), lastRan })
     expect(down[0]).toMatchObject({ status: 'asleep', last_ran_at: '2026-09-01T08:00:00.000Z', last_ran_estimated: false })
     expect(asked).toEqual(['p9m-ran:exited'])
+  })
+  it('with other public ports: Open has the port; the id and what is remembered have not', async () => {
+    vi.stubEnv('HTTP_PORT', '8080'); vi.stubEnv('HTTPS_PORT', '8443')
+    try {
+      containers = { 'p9m-ports': [web('web', { 'p9m.publish': 'true' })] }
+      const [e] = await hubEntries(deps([meta('p9m-ports', 'running')]))
+      expect(e).toMatchObject({ id: 'ports-inner-web-port8080.example.com', url: 'https://ports-inner-web-port8080.example.com:8443' })
+      expect(rememberedHub('p9m-ports', path.join(root, 'p9m-ports'))!.apps[0].url).toBe('https://ports-inner-web-port8080.example.com')
+    } finally { vi.stubEnv('HTTP_PORT', undefined); vi.stubEnv('HTTPS_PORT', undefined) }
   })
 })

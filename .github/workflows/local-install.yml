@@ -1,0 +1,101 @@
+name: Local install
+
+# The install line for a computer of one's own and the p9m command it leaves. Released for Windows only (install.ps1): it
+# is tried in both PowerShells of Windows, with a stand-in for Docker (a runner there has none for Linux containers).
+# What it starts is tried with a real Docker on Linux, by install.sh, which is not released.
+# On a pull request only when a file of it changes; Linux's shells are tried on every one (CI, tests/launcher.sh), and
+# PowerShell 7 there too (tests/launcher.ps1).
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - install.sh
+      - install.ps1
+      - Dockerfile
+      - .env.example
+      - docker-compose.yml
+      - docker-compose.local.yml
+      - docker-compose.desktop.yml
+      - scripts/export-compose.mjs
+      - scripts/install-gvisor.sh
+      - scripts/pause.mjs
+      - scripts/sbx.mjs
+      - scripts/sign-out-all.mjs
+      - scripts/web-call.mjs
+      - services/local/**
+      - services/publicPorts.ts
+      # p9m sbx . : what else its script imports, its template and its image
+      - services/compose.ts
+      - services/guestExec.ts
+      - services/hostMounts.ts
+      - services/templateLoader.ts
+      - templates/workspace/**
+      - images/workspace/**
+      - tests/launcher.sh
+      - tests/launcher.ps1
+      - tests/fake-docker/**
+      - tests/local-install.sh
+      - tests/local-sbx.sh
+      - tests/sbx.sh
+      - .github/workflows/local-install.yml
+
+# A new push to a pull request cancels the run still going for its older commit
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_TOKEN != '' }}
+
+# Read-only GITHUB_TOKEN: these jobs only check out and test
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/docker-mirror
+      # Docker Hub's pull limit for anonymous pulls is shared by GitHub's runners (429 on the base image);
+      # logged in it is far higher. Skipped without the secret (e.g. a pull request from a fork).
+      - name: Log in to Docker Hub
+        if: env.HAS_DOCKERHUB == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      # The runner leaves /opt open to all (777), where gVisor is installed; on nobody's computer it is
+      - run: sudo chmod 755 /opt
+      - run: bash tests/local-install.sh
+
+  # `p9m sbx .` on such an install: a folder of the computer in a sandbox, whose image is built here too. It changes
+  # /etc/fstab: only on a runner, which is thrown away
+  sbx:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/docker-mirror
+      - name: Log in to Docker Hub
+        if: env.HAS_DOCKERHUB == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      # For gVisor, as above
+      - run: sudo chmod 755 /opt
+      - run: bash tests/local-sbx.sh
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # Windows' own PowerShell 5.1, which most people have, and PowerShell 7
+        shell: [powershell, pwsh]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: ${{ matrix.shell }} -NoProfile -ExecutionPolicy Bypass -File tests/launcher.ps1

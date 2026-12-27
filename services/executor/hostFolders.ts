@@ -4,7 +4,7 @@ import { promisify } from 'node:util'
 import { unescaped } from '../diskInFolder'
 import { composeConfig } from '../compose'
 import { dockerode } from '../dockerClient'
-import { rootsBeside, rootRefusal, type OwnFolder } from '../dockerFilter/ownFolders'
+import { rootsBeside, rootRefusal, wayIn, type OwnFolder } from '../dockerFilter/ownFolders'
 import { hostRootVolume } from '../dockerFilter/volumeNames'
 import { helperCommand, linksCommand } from '../helperCommands'
 import { HELPER_IMAGE } from '../helperImage'
@@ -84,7 +84,7 @@ export function lookOf(mountinfo: string, root: string, sub: string): FolderLook
 
 /** Mounts it as the sandbox would, in a throw-away container, so it fails where the sandbox's start would. The timeout keeps a pull or a hung Docker from hanging the request. */
 export async function lookAtFolder(host: string, root: string, stack: string): Promise<FolderLook> {
-  const sub = host.slice(root.length + 1), volume = `type=volume,src=${hostRootVolume(stack, root)}`
+  const sub = wayIn(host, root) ?? host.slice(root.length + 1), volume = `type=volume,src=${hostRootVolume(stack, root)}`
   // With docker-filter's rules off `docker run` would make a missing one itself, empty: asked for, it is made as it should be
   await dockerode().getVolume(hostRootVolume(stack, root)).inspect().catch(() => {})
   const mounts = ['--mount', `${volume},dst=/m,readonly,volume-nocopy${sub && `,volume-subpath=${sub}`}`, ...(sub ? ['--mount', `${volume},dst=/r,readonly,volume-nocopy`] : [])]
@@ -122,7 +122,10 @@ export interface MountsOn {
 
 /** Why a folder no root holds is not mounted */
 export function noRootWords(host: string, o: Pick<MountsOn, 'roots' | 'own'>): string {
-  const wide = rootsBeside(o.roots, o.own).refused.find(r => within(host, r.root))
+  const { inside, refused } = rootsBeside(o.roots, o.own)
+  const narrow = inside.find(r => within(host, r.root))
+  if (narrow) return `the host folder ${host} is mounted from ${narrow.by} of HOST_MOUNT_ROOTS now, which holds ${narrow.root} there, and its compose file does not say so yet: restart p9m-executor`
+  const wide = refused.find(r => within(host, r.root))
   return wide ? `${host}: ${rootRefusal(wide)}` : `the host folder ${host} is not at or under a folder of HOST_MOUNT_ROOTS: name it there`
 }
 
@@ -143,7 +146,7 @@ export async function brokenMounts(text: string, o: MountsOn, only: (m: HostMoun
     let problem: string | null = null
     try {
       const { below } = await (o.look ?? lookAtFolder)(mount.host, root, o.stack)
-      if (below.length) problem = `${below.join(', ')} ${below.length > 1 ? 'are disks' : 'is a disk'} mounted below the host folder ${mount.host}, which the sandbox would not see: name ${mount.host} itself in HOST_MOUNT_ROOTS too, it is then mounted whole`
+      if (below.length) problem = `${below.join(', ')} ${below.length > 1 ? 'are disks' : 'is a disk'} mounted below the host folder ${mount.host}, which the sandbox would not see: name ${mount.host} in HOST_MOUNT_ROOTS instead of ${root}, and the other folders of ${root} one by one: it is then mounted whole`
     } catch (err) {
       const words = dockerWords(err), said = aboutFolder(err, hostRootVolume(o.stack, root)) ? folderWords(words, { host: mount.host, root }) : null
       problem = said?.text ?? (/\(rule: /.test(words) ? `docker-filter refuses the host folder ${mount.host}: ${words}` : null)
@@ -198,7 +201,7 @@ const REFUSED = `${REFUSED_PLACE}; mount it read-only, or mount it so on the hos
  * from, before the one it has (null: none), whose mounts do not count again. Not on Docker Desktop: its VM has no other
  * users, and Windows drives cannot be mounted so (when Docker cannot say, the rule holds).
  */
-export async function assertHardened(before: string | null, after: string, o: { dir: string; stack: string; look?: Look }): Promise<void> {
+export async function assertHardened(before: string | null, after: string, o: { dir: string; stack: string; look?: Look; own?: OwnFolder[] }): Promise<void> {
   const roots = hostMountRoots()
   if (!roots.length) return
   const at = { ...o, roots }
@@ -214,7 +217,10 @@ export async function assertHardened(before: string | null, after: string, o: { 
     }
   }
   if (!added.length || await onDockerDesktop().catch(() => false)) return
-  for (const { host, root, bind } of added) {
+  // By the names of all of them above, so that no such mount is missed; looked at from the one it is mounted from
+  const taken = rootsBeside(roots, o.own ?? await (await import('./ownFolders')).ownFolders()).roots
+  for (const { host, root: named, bind } of added) {
+    const root = hostMountOf({ host }, { roots: taken })?.root ?? named
     let look: FolderLook
     try { look = await (o.look ?? lookAtFolder)(host, root, o.stack) } catch (err) {
       throw new MountError(`could not read the mount options of ${host} on the host (does the folder exist?): ${dockerWords(err)}`, 400)
@@ -223,6 +229,6 @@ export async function assertHardened(before: string | null, after: string, o: { 
     // The root's volume stays mounted, with the options it had, while a running sandbox has a folder of it
     if (bare) throw new MountError(`${REFUSED} (${bare} is not; a change counts once no running sandbox has a folder of ${root})`, 400)
     // Their options are not looked at, only the root's own disks are (look.bare)
-    if (bind && look.below.length) throw new MountError(`${REFUSED_PLACE}; mount it read-only, or name ${host} itself in HOST_MOUNT_ROOTS (${look.below[0]} is a disk mounted below ${host}, which a bind brings along)`, 400)
+    if (bind && look.below.length) throw new MountError(`${REFUSED_PLACE}; mount it read-only, or name ${host} in HOST_MOUNT_ROOTS instead of ${root} (${look.below[0]} is a disk mounted below ${host}, which a bind brings along)`, 400)
   }
 }

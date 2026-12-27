@@ -20,4 +20,9 @@ for f in README.md docs/install.md docs/upgrading.md docs/windows-vm.md setup.sh
   links=$(grep -oE 'github\.com/csakaszamok/p9m/releases/(latest/download|download/[^/]+)/' "$f" | sort -u || true)
   [ "$links" = "github.com/csakaszamok/p9m/releases/download/v$v/" ] || { echo "$f: its install links do not all name v$v: ${links//$'\n'/ }" >&2; exit 1; }
 done
+# The line for a computer of one's own (Windows), whole: what is copied is run at once
+line="irm https://github.com/csakaszamok/p9m/releases/download/v$v/install.ps1 | iex"
+for f in README.md docs/install.md; do
+  grep -Fxq -- "$line" "$f" || { echo "$f has no line of its own: $line" >&2; exit 1; }
+done
 echo "version $v: docker-compose.yml, package.json, package-lock.json, server.json, the Claude Code plugin and the install links agree"

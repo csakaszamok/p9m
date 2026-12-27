@@ -36,10 +36,12 @@ vi.mock('../../../services/diskSampler', () => ({ dropLeftMeasurements: vi.fn(as
 vi.mock('../../../services/usageSampler', () => ({ startUsageSampler: vi.fn((ms: number) => { order.push(`usage sampler ${ms}`) }) }))
 vi.mock('../../../services/socketMounts', () => ({ projectContainers: vi.fn(async () => []), directSocketWarning: () => null, ownSocketWarning: () => null }))
 vi.mock('../../../services/leftoverDind', () => ({ leftoverDindSandboxes: () => [] }))
-vi.mock('../../../services/hostInfo', () => ({ hostInfo: vi.fn(async () => ({ defaultRuntime: 'sysbox-runc', runtimeMissing: null, desktopWindows: false, kvm: null })) }))
+vi.mock('../../../services/hostInfo', () => ({ hostInfo: vi.fn(async () => ({ defaultRuntime: 'sysbox-runc', runtimeMissing: null, desktopWindows: false, kvm: null, os: { OperatingSystem: 'Ubuntu 24.04' }, runtimes: ['runc', 'sysbox-runc'] })) }))
 
 const folders = vi.hoisted(() => ({ gone: null as string | null }))
 vi.mock('../../../services/executor/refusedStarts', () => ({ noFolders: async () => folders.gone, startRefused: step('refused starts'), assertFoldersThere: () => {} }))
+// The sandboxes a stop of the whole server put to sleep: waking them may take long, or never end
+vi.mock('../../../services/executor/pause', () => ({ resumeAfterStart: () => ({ settle: step('settle'), go: () => { order.push('resume') }, never: (why: string) => { order.push(`no resume: ${why}`) } }) }))
 vi.mock('../../../services/executor/pool/keep', () => ({ startPool: step('pool') }))
 const gvisor = vi.hoisted(() => ({ listed: true, wait: null as null | Promise<void> }))
 vi.mock('../../../services/executor/gvisorReady', () => ({ waitForGvisor: async () => { order.push('gvisor wait'); await gvisor.wait; return gvisor.listed } }))
@@ -61,10 +63,10 @@ describe('startExecutorBackground', () => {
     const egressReady = new Promise<void>(r => { answer = r })
     startExecutorBackground({ egressReady })
     await new Promise(r => setTimeout(r, 20))
-    expect(order).toEqual(['usage sampler 10000', 'disk sampler', 'gvisor wait', 'loose sources', 'registry gc', 'recover begins'])
+    expect(order).toEqual(['usage sampler 10000', 'disk sampler', 'gvisor wait', 'loose sources', 'registry gc', 'settle', 'recover begins'])
     answer()
     await vi.waitFor(() => expect(order).toContain('backup scheduler'))
-    expect(order.slice(6)).toEqual(['paths', 'subpaths', 'subpaths end', 'apps-domain', 'network', 'egress', 'image', 'sleep-prune', 'logs', 'timeout', 'still old', 'version', 'refused starts', 'pool', 'recover ends', 'backup scheduler'])
+    expect(order.slice(7)).toEqual(['paths', 'subpaths', 'subpaths end', 'apps-domain', 'network', 'egress', 'image', 'sleep-prune', 'logs', 'timeout', 'still old', 'version', 'refused starts', 'resume', 'pool', 'recover ends', 'backup scheduler'])
     expect(console.error).toHaveBeenCalledWith('[network] migration failed:', expect.any(Error))
     expect(warn.mock.calls.filter(c => c[0] === 'WARNING: a copy')).toHaveLength(1)
     // It counts as run all the same, and that is said
@@ -78,7 +80,7 @@ describe('startExecutorBackground', () => {
     log.mockClear()
     startExecutorBackground({ egressReady: Promise.resolve() })
     await new Promise(r => setTimeout(r, 20))
-    expect(order).toEqual(['usage sampler 10000', 'disk sampler', 'gvisor wait', 'loose sources', 'registry gc', 'recover begins'])
+    expect(order).toEqual(['usage sampler 10000', 'disk sampler', 'gvisor wait', 'loose sources', 'registry gc', 'settle', 'recover begins'])
     expect(log).not.toHaveBeenCalledWith(expect.stringMatching(/^\[runtime\]/))
     gvisor.wait = null; listed()
     await vi.waitFor(() => expect(order).toContain('backup scheduler'))
@@ -102,7 +104,7 @@ describe('startExecutorBackground', () => {
     await new Promise(r => setTimeout(r, 20))
     beside.why = null
     expect(unseen.why.splice(0)).toEqual(['another Purgatorium runs here'])
-    expect(order).toEqual(['usage sampler 10000', 'disk sampler', 'gvisor wait', 'loose sources', 'registry gc'])
+    expect(order).toEqual(['usage sampler 10000', 'disk sampler', 'gvisor wait', 'loose sources', 'registry gc', 'no resume: another Purgatorium runs here'])
     fs.rmSync(own, { recursive: true })
     expect(console.error).toHaveBeenCalledWith(expect.stringMatching(/^\[start\] another Purgatorium runs here\. .*stay stopped.*: p9m-held$/))
   })
@@ -126,7 +128,7 @@ describe('startExecutorBackground', () => {
     await new Promise(r => setTimeout(r, 20))
     folders.gone = null
     expect(unseen.why.splice(0)).toEqual(['opt/sandboxes is empty'])
-    expect(order).toEqual(['usage sampler 10000', 'disk sampler', 'gvisor wait', 'loose sources', 'registry gc'])
+    expect(order).toEqual(['usage sampler 10000', 'disk sampler', 'gvisor wait', 'loose sources', 'registry gc', 'no resume: opt/sandboxes is empty'])
     expect(bases.clean).not.toHaveBeenCalled(); expect(bases.hold).not.toHaveBeenCalled(); expect(holders.looks).toBe(0)
     expect(console.error).toHaveBeenCalledWith('[start] opt/sandboxes is empty')
   })
@@ -138,6 +140,7 @@ describe('startExecutorBackground', () => {
     startExecutorBackground({ egressReady: Promise.resolve() })
     await vi.waitFor(() => expect(order).toContain('backup scheduler'))
     expect(order).not.toContain('still old')
+    expect(order.filter(o => o === 'resume')).toHaveLength(1) // no migration comes any more
     expect(unseen.why.splice(0)).toEqual([expect.stringMatching(/recovery of backups/)])
     // After them: they were looked at
     vi.mocked(recoverBackups).mockImplementationOnce(async around => { await around(); throw new Error('EIO') })
@@ -145,6 +148,7 @@ describe('startExecutorBackground', () => {
     startExecutorBackground({ egressReady: Promise.resolve() })
     await vi.waitFor(() => expect(order).toContain('backup scheduler'))
     expect([order.includes('still old'), unseen.why]).toEqual([true, []])
+    expect(order.filter(o => o === 'resume')).toHaveLength(1)
     expect(sayStillOld).toHaveBeenLastCalledWith('loose here')
     vi.mocked(sayStillOld).mockImplementationOnce(() => { throw new Error('EIO') })
     order.length = 0
@@ -193,7 +197,8 @@ describe('the line about the runtime of new sandboxes', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     log.mockClear(); warn.mockClear()
     const info = vi.mocked(hostInfo), real = info.getMockImplementation()!
-    info.mockImplementation(async () => ({ runtimeMissing: null, kvm: null, ...host }) as never)
+    const os = { OperatingSystem: host.desktopWindows ? 'Docker Desktop' : 'Ubuntu 24.04' }
+    info.mockImplementation(async () => ({ runtimeMissing: null, kvm: null, os, runtimes: ['runc', 'sysbox-runc'], ...host }) as never)
     try {
       startExecutorBackground({ egressReady: Promise.resolve() })
       await vi.waitFor(() => expect(order).toContain('backup scheduler'))
@@ -227,9 +232,21 @@ describe('the line about the runtime of new sandboxes', () => {
     expect(file).toHaveLength(1)
     expect(file[0]).toContain('gvisor to ALLOWED_RUNTIMES')
   })
-  it('a Linux server: the line as before, nothing of gVisor', async () => {
-    expect(await said({ defaultRuntime: 'sysbox', desktopWindows: false }, { ALLOWED_RUNTIMES: 'sysbox' }))
-      .toEqual([['[runtime] new sandboxes run on sysbox (auto)'], []])
+  it('a Linux server on gVisor: one line, nothing of Docker Desktop', async () => {
+    expect(await said({ defaultRuntime: 'gvisor', desktopWindows: false })).toEqual([['[runtime] new sandboxes run on gvisor (auto)'], []])
+  })
+  it('a Linux server without gVisor: it goes on with sysbox, and is told what to install', async () => {
+    const [log, warn] = await said({ defaultRuntime: 'sysbox', desktopWindows: false })
+    expect(log).toEqual(['[runtime] new sandboxes run on sysbox (auto)'])
+    expect(warn).toEqual([expect.stringMatching(/^\[runtime\] .*scripts\/install-gvisor\.sh/)])
+  })
+  it('DEFAULT_RUNTIME=dind counts as auto here too', async () => {
+    const [, warn] = await said({ defaultRuntime: 'sysbox', desktopWindows: false }, { DEFAULT_RUNTIME: 'dind' })
+    expect(warn).toEqual([expect.stringContaining('scripts/install-gvisor.sh')])
+  })
+  it('a Linux server whose ALLOWED_RUNTIMES leaves gvisor out: the word to add', async () => {
+    const [, warn] = await said({ defaultRuntime: 'sysbox', desktopWindows: false }, { ALLOWED_RUNTIMES: 'sysbox' })
+    expect(warn).toEqual([expect.stringContaining('add gvisor to ALLOWED_RUNTIMES')])
   })
   it('a DEFAULT_RUNTIME of the operator\'s own: nothing of gVisor', async () => {
     const [log, warn] = await said({ defaultRuntime: 'sysbox', desktopWindows: true }, { DEFAULT_RUNTIME: 'sysbox' })

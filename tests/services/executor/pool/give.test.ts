@@ -12,6 +12,7 @@ vi.mock('../../../../services/executor/systemBase', orig => mocks.systemBase(ori
 vi.mock('../../../../services/egress/gateways', orig => mocks.gateways(orig))
 vi.mock('../../../../services/sysboxVersion', orig => mocks.sysboxVersion(orig))
 vi.mock('../../../../services/kataVersion', orig => mocks.kataVersion(orig))
+vi.mock('../../../../services/gvisorVersion', async orig => ({ ...(await orig<object>()), gvisorVersion: async () => null }))
 vi.mock('../../../../services/qemuHost', orig => mocks.qemuHost(orig))
 vi.mock('../../../../services/wake', async orig => ({ ...(await orig<object>()), primeSablierSession: async () => true }))
 // Real certificates, beside all the other suites
@@ -25,6 +26,8 @@ const { poolSpec } = await import('../../../../services/executor/pool/spec')
 const { sandboxOps } = await import('../../../../services/executor/sandboxOps')
 const { inProcessOps } = await import('../../../../services/executor/inProcess')
 const names = await import('../../../../services/executor/nameOwners')
+const { poolKey } = await import('../../../../services/executor/pool/key')
+const { _resetDefaultRuntime } = await import('../../../../services/defaultRuntime')
 const { announcedForTests } = await import('../../../../services/executor/events')
 const { identityOf } = await import('../../../../services/sandboxIdentity')
 const { allSandboxDirs, forgetSandboxDir, isNobodys, ownerOfSandbox } = await import('../../../../services/sandboxPaths')
@@ -127,9 +130,10 @@ describe('a create without a name', () => {
     ['a name', { rawName: 'mine' }, /a name/], ['another runtime', { runtime: 'kata' }, /runtime/], ['the starter template', { template: 'starter' }, /template/],
     ['other cpus', { limits: { cpus: 0.5, memory: 4 * 1024 ** 3 } }, /cpus/], ['other memory', { limits: { cpus: 1, memory: 2 ** 30 } }, /memory/],
     ['another idle_timeout', { idleTimeout: '15m' }, /idle_timeout/], ['another deep_sleep_after', { deepSleepAfter: 'off' }, /deep_sleep_after/], ['a starter stack', { innerStack: true }, /starter stack/],
+    ['a host folder', { mounts: [{ host: '/srv/a', target: '/mnt/a', readonly: true }] }, /a host folder/],
   ])('%s: an ordinary create, and the log says why', async (_w, more, why) => {
     const [name] = await ready(1)
-    if ('innerStack' in more) expect(give.whyNotReady({ ...ARGS, ...more } as never, await poolSpec())).toMatch(why)
+    if ('innerStack' in more || 'mounts' in more) expect(give.whyNotReady({ ...ARGS, ...more } as never, await poolSpec())).toMatch(why)
     else {
       const got = await create(more)
       expect(got.name).not.toBe(name)
@@ -181,6 +185,23 @@ describe('a create without a name', () => {
     const got = await create()
     expect(d.asked).toBe(0)
     expect(log.mock.calls.map(c => String(c[0])).find(l => l.includes(got.name))).not.toMatch(/pool/)
+  })
+})
+
+describe('gVisor was installed: it is the default now', () => {
+  afterEach(() => { vi.stubEnv('DEFAULT_RUNTIME', 'sysbox'); d.runtimes = ['runc', 'sysbox-runc', 'kata']; _resetDefaultRuntime() })
+  it('a ready one of the default before is not given out: an ordinary create follows', async () => {
+    vi.stubEnv('DEFAULT_RUNTIME', 'auto'); _resetDefaultRuntime()
+    give.connectPool({ key: poolKey })
+    const ready = async () => { const name = await run(makeReady(await run(poolKey()))); give.addReady(name); return name }
+    const same = await ready()
+    expect((await create({ runtime: undefined })).name).toBe(same)
+    const old = await ready()
+    d.runtimes = ['runc', 'sysbox-runc', 'kata', 'gvisor']; _resetDefaultRuntime()
+    const got = await create({ runtime: undefined })
+    expect(got.name).not.toBe(old)
+    expect(identityOf(text(`${root}/sb/a_b@x.test/${got.name}`)).owner).toBe(ANN)
+    expect(text(`${root}/sb/a_b@x.test/${got.name}`)).toContain('runtime: gvisor')
   })
 })
 

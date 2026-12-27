@@ -75,6 +75,7 @@ nav:
       - Share on the Hub: tutorials/hub.md
   - Using Purgatorium:
       - Web UI and sign-in: web-ui.md
+      - A folder of your computer: local-folder.md
       - Runtimes and templates: runtimes-templates.md
       - VM system folders: sysbox-vm-system-folders.md
       - Sleep and wake: sleep-wake.md
@@ -132,6 +133,7 @@ plugins:
           - tutorials/hub.md
         Using Purgatorium:
           - web-ui.md
+          - local-folder.md
           - runtimes-templates.md
           - sysbox-vm-system-folders.md
           - sleep-wake.md

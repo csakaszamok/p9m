@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest'
-import { issueProjectLink, takeProjectLink, projectDirFiles } from '../../services/projectLink'
+import { describe, it, expect, vi } from 'vitest'
+import { issueProjectLink, takeProjectLink, projectDirFiles, projectLinkAnswer } from '../../services/projectLink'
 import { generateCertBundle } from '../../services/tls'
 
 const T = 1_000_000
@@ -30,5 +30,17 @@ describe('the project folder link', () => {
     })
     expect(files.find(f => f.name === '.p9m/docker/key.pem')!.mode).toBe(0o600)
     expect(() => projectDirFiles({ name: 'p9m-shop', ca_cert: good.caCert, client_cert: good.clientCert, client_key: other.clientKey, docker_host: 'x' }, 'https://p9m.example.com')).toThrow(/does not match/)
+  })
+
+  it("says the sandbox's Docker address with the public https port", () => {
+    vi.stubEnv('HTTP_PORT', '8080'); vi.stubEnv('HTTPS_PORT', '8443'); vi.stubEnv('HOST_DOMAIN', 'example.com'); vi.stubEnv('PUBLIC_URL', 'https://p9m.example.com:8443')
+    try {
+      const files = projectDirFiles({ name: 'p9m-shop', ca_cert: good.caCert, client_cert: good.clientCert, client_key: good.clientKey, docker_host: 'shop-docker.example.com' }, 'https://p9m.example.com:8443')
+      expect(files.find(f => f.name === '.p9m/p9m.env')!.data).toContain('P9M_DOCKER_HOST=tcp://shop-docker.example.com:8443\n')
+      const answer = projectLinkAnswer('p9m-shop', 'tok')
+      expect(answer.url).toBe('https://p9m.example.com:8443/project-dir/tok')
+      expect(answer.command).toContain(`"${answer.url}"`)
+      expect(answer.context_commands.join('\n')).toMatch(/host=tcp:\/\/[a-z0-9.-]+:8443,/)
+    } finally { vi.unstubAllEnvs() }
   })
 })

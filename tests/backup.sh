@@ -418,7 +418,7 @@ NEW_SNAP=$(newest "$NEW")
 # The restore under its old name needs the page's sign-in
 ADMIN_PW=${P9M_PASSWORD:-$(sed -n 's/^ADMIN_PASSWORD=//p' .env | tail -1)}
 OLD_WAY=; if grep -q '^ADMIN_LOGIN=on' .env && [ -n "$ADMIN_PW" ]; then OLD_WAY=1; fi
-# Its images stay the owner's: one is pushed now, and looked for under the name after the restore (sysbox only)
+# Its images stay the owner's: one is pushed now, by the host's Docker, and looked for under the name after the restore
 REG="registry.$HOST_DOMAIN" KEPT=
 # registry_login SANDBOX: the host's docker signs in with a token for that sandbox
 registry_login() {
@@ -426,7 +426,7 @@ registry_login() {
   body | jq -r '"Authorization: Bearer " + .token' > "$TMP/token.h"
   body | jq -r .token | DOCKER_CONFIG="$TMP/docker" timeout 60 docker login --username p9m --password-stdin "$REG" > "$TMP/login" 2>&1 || fail "docker login: $(tail -3 "$TMP/login")"
 }
-if [ -n "$OLD_WAY" ] && [ "$(docker inspect -f '{{index .Config.Labels "p9m.runtime"}}' "$NEW")" = sysbox ]; then
+if [ -n "$OLD_WAY" ]; then
   KEPT="$REG/$NEW_RAW/kept:1"
   mkdir "$TMP/layer"; echo "$MARKER" > "$TMP/layer/marker"
   tar -C "$TMP/layer" -cf - . | docker import - "$KEPT" >/dev/null || fail "docker import"
@@ -475,7 +475,7 @@ if [ -n "$OLD_WAY" ]; then
   del "$NEW"
   [ -z "$(dir "$NEW")" ] || fail "$NEW was not deleted"
 else
-  info "NOT CHECKED: a restore under the old name needs ADMIN_LOGIN=on and ADMIN_PASSWORD in .env (the page's sign-in)"
+  info "NOT CHECKED: a restore under the old name, and its images there, need ADMIN_LOGIN=on and ADMIN_PASSWORD in .env (the page's sign-in)"
 fi
 
 # ---- 6. A lost server: restore-backups.mjs
@@ -607,6 +607,8 @@ if curl -sf -H "$A" "$P9M_API/runtimes" | jq -e '.[] | select(.name == "sysbox-v
     && pass "Restored as a new sandbox: the same disk, a machine-id of its own" || fail "the VM restored as new: machine-id '$NEW_ID', the source's $VM_ID"
   VM=$VM_OLD; del "$VM_NEW"
   del "$VM"
+else
+  info "NOT CHECKED here: the backup and restore of a VM sandbox (sysbox-vm cannot run on this host)"
 fi
 
 echo ""

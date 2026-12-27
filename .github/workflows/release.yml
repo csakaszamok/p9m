@@ -2,7 +2,8 @@
 # it is signed and the signature checked (scripts/sign-release.sh; how a user checks one: docs/verify.md).
 # A dry run does the same without publishing: the images go to a registry on the runner, the signatures are made with a
 # key of the moment and are in no public log, no release is made. It runs on a pull request that changes this
-# file, its actions or its scripts, and by hand: gh workflow run release.yml --ref <branch>.
+# file, its actions, its scripts or an image it builds (paths below), and by hand:
+# gh workflow run release.yml --ref <branch>.
 # A run that failed can be run again. Once the release is out its images are never built again: only what comes after
 # it (the MCP Registry) runs.
 name: Release
@@ -19,8 +20,14 @@ on:
       - scripts/release-state.sh
       - scripts/check-release-branch.sh
       - tests/sign-release.sh
-      # p9m-gvisor's arm64 half is built nowhere else
+      # The images' arm64 halves are built nowhere else
+      - Dockerfile
+      - images/claude-code-ssh/**
+      - images/egress/**
       - images/gvisor/**
+      - images/workspace/**
+      # The install from the files of the dry run
+      - tests/release-install.sh
 
 permissions: {}
 
@@ -82,9 +89,12 @@ jobs:
       packages: write
       # Who the signatures are from: this workflow's identity at GitHub
       id-token: write
+    outputs:
+      p9m-digest: ${{ steps.images.outputs.p9m-digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/release-images
+      - id: images
+        uses: ./.github/actions/release-images
         with:
           registry: ghcr.io
           tag: ${{ needs.check.outputs.tag }}
@@ -107,16 +117,21 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # A new package on ghcr.io starts private: an install could not pull it, so nothing is signed or announced yet
-      - name: p9m-gvisor is pullable without signing in
+      - name: p9m-gvisor and p9m-workspace are pullable without signing in
         env:
           OWNER: ${{ github.repository_owner }}
         run: |
-          image=ghcr.io/$OWNER/p9m-gvisor:$(cat images/gvisor/VERSION)
           docker logout ghcr.io
-          docker buildx imagetools inspect "$image" >/dev/null || { echo "::error::$image is not public: its package's settings, Change visibility, Public; then run the job again"; exit 1; }
+          private=
+          for name in gvisor workspace; do
+            image=ghcr.io/$OWNER/p9m-$name:$(cat "images/$name/VERSION")
+            docker buildx imagetools inspect "$image" >/dev/null || { echo "::error::$image is not public: its package's settings, Change visibility, Public; then run the job again"; private=1; }
+          done
+          [ -z "$private" ]
       - uses: ./.github/actions/release-files
         with:
           tag: ${{ needs.check.outputs.tag }}
+          p9m-digest: ${{ needs.images.outputs.p9m-digest }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
       # A draft first: it is seen by nobody until all its files are there
       - name: GitHub release from CHANGELOG.md
@@ -145,7 +160,19 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/release-images
+      # The launcher asks for ghcr.io/csakaszamok/p9m by a digest that only this runner's registry has. Docker's older
+      # image store knows a digest only under the name it was pulled by; this one finds it under any. First of all: it
+      # restarts Docker
+      - name: Docker's containerd image store, for the install at the end
+        run: |
+          f=/etc/docker/daemon.json
+          sudo test -s "$f" || echo '{}' | sudo tee "$f" >/dev/null
+          sudo jq '.features."containerd-snapshotter" = true' "$f" | sudo tee "$f.new" >/dev/null
+          sudo mv "$f.new" "$f"
+          sudo systemctl restart docker
+          docker info --format '{{json .DriverStatus}}' | grep -q io.containerd.snapshotter
+      - id: images
+        uses: ./.github/actions/release-images
         with:
           registry: localhost:5000
           tag: ${{ needs.check.outputs.tag }}
@@ -155,12 +182,26 @@ jobs:
       - uses: ./.github/actions/release-files
         with:
           tag: ${{ needs.check.outputs.tag }}
+          p9m-digest: ${{ steps.images.outputs.p9m-digest }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - env:
           TAG: ${{ needs.check.outputs.tag }}
         run: bash scripts/release-notes.sh "$TAG"
       # and what must be refused: a changed file, another key, an image without its SBOM or provenance
       - run: bash tests/sign-release.sh localhost:5000
+      # An install from this run's images. The released launcher is for Docker Desktop on Windows, which no runner has:
+      # Linux' one, filled in the same way, stands in for it. It is no file of the release, so it is not in dist/
+      - name: Linux' launcher, for the install below alone
+        env:
+          TAG: ${{ needs.check.outputs.tag }}
+          P9M_DIGEST: ${{ steps.images.outputs.p9m-digest }}
+        run: |
+          mkdir dist-linux
+          sed -e "s/^P9M_RELEASE=\$/P9M_RELEASE=$TAG/" -e "s/^P9M_DIGEST=\$/P9M_DIGEST=$P9M_DIGEST/" install.sh > dist-linux/install.sh
+          (cd dist-linux && sha256sum install.sh > SHA256SUMS)
+      # The runner leaves /opt open to all (777), where gVisor is installed; on nobody's computer it is
+      - run: sudo chmod 755 /opt
+      - run: bash tests/release-install.sh dist-linux localhost:5000
 
   # The newest version on the MCP Registry, as io.github.p9m-team/p9m: the name belongs to the p9m-team GitHub user,
   # which the repository's OIDC token cannot prove, so it signs in with that user's token (a classic PAT, no scopes),

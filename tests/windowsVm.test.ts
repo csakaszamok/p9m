@@ -51,9 +51,18 @@ describe('the cloud-init file', () => {
     const after = (start: string) => lines[lines.findIndex(l => l.startsWith(start)) + 1]
     expect(after('download https://download.docker.com/')).toBe('checked /etc/apt/keyrings/docker.asc "$DOCKER_KEY_SHA256"')
     expect(after('download "https://github.com/nestybox/')).toBe('checked "$deb" "$SYSBOX_SHA256"')
-    // The third is Purgatorium's own files, of its release; a new download has to be sorted in here
-    expect(lines.filter(l => /(^|do )download /.test(l))).toHaveLength(3)
+    // The other two are Purgatorium's own files, of its release; a new download has to be sorted in here
+    expect(lines.filter(l => /(^|do )download /.test(l))).toHaveLength(4)
     expect(read('.github/workflows/sysbox.yml')).toContain(`SYSBOX_SHA256: ${pinned('SYSBOX_SHA256')}\n`)
+  })
+
+  it("installs gVisor with this release's script, after sysbox, and tries a container on it", () => {
+    const at = (s: string) => { const i = script.indexOf(s); expect(i, s).toBeGreaterThan(-1); return i }
+    expect(at('download "${P9M_FILES}install-gvisor.sh"')).toBeGreaterThan(at('--runtime=sysbox-runc'))
+    expect(at('bash "$gvisor/install-gvisor.sh"')).toBeGreaterThan(at('download "${P9M_FILES}install-gvisor.sh"'))
+    expect(at('--runtime=gvisor')).toBeGreaterThan(at('bash "$gvisor/install-gvisor.sh"'))
+    expect(release).toContain('scripts/install-gvisor.sh')
+    expect(page).toContain('(`gvisor`)')
   })
 
   // YAML turns CRLF into LF by itself, but the #cloud-config line and Git's checkout are raw bytes
@@ -80,7 +89,8 @@ describe.skipIf(process.platform === 'win32')('the setup script, run', () => {
         'apt-get': '', 'apt-mark': '', usermod: '', chown: '', systemctl: '', docker: '', sleep: '', sha256sum: 'cat >/dev/null',
         dpkg: '[ "$1" != --print-architecture ] || echo amd64',
         install: 'for a; do :; done; mkdir -p "$a"',
-        curl: 'while [ $# -gt 0 ]; do [ "$1" != -o ] || echo file > "$2"; shift; done',
+        // install-gvisor.sh, which the VM runs, is a stub that says so
+        curl: 'while [ $# -gt 0 ]; do [ "$1" != -o ] || case "$2" in */install-gvisor.sh) echo "echo install-gvisor.sh >> DIR/calls" > "$2";; *) echo file > "$2";; esac; shift; done',
         ...stubs,
       }
       for (const [name, body] of Object.entries(all)) {
@@ -101,6 +111,7 @@ describe.skipIf(process.platform === 'win32')('the setup script, run', () => {
     expect(r.out.endsWith('p9m VM setup: done')).toBe(true)
     expect(r.calls).toContain('apt-mark hold docker-ce docker-ce-cli containerd.io docker-compose-plugin')
     expect(r.calls).toContain('--runtime=sysbox-runc')
+    expect(r.calls).toMatch(/^install-gvisor\.sh$[\s\S]*--runtime=gvisor/m)
   })
 
   it.each([
@@ -108,6 +119,7 @@ describe.skipIf(process.platform === 'win32')('the setup script, run', () => {
     ['a wrong checksum', { sha256sum: 'exit 1' }, 'checksum'],
     ['an install', { 'apt-get': '[[ "$*" != *docker-ce* ]]' }, 'apt-get -q install -y docker-ce='],
     ['the test container', { docker: '[ "$1" != run ]' }, 'test container'],
+    ['gVisor\'s test container', { docker: '[[ "$*" != *runtime=gvisor* ]]' }, 'a test container on gVisor'],
   ])('%s that fails: FAILED, why, and no done', (_what, stubs, why) => {
     const r = run(stubs)
     expect(r.status).not.toBe(0)

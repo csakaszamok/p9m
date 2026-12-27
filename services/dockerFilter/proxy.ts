@@ -115,7 +115,7 @@ async function sablierUrl(o: FilterOptions, l: { host: SablierHost; mode: Mode }
   try {
     const found = await container(o, act.id)
     if ('answer' in found) { sendJson(res, found.answer.status, JSON.stringify(found.answer.body ?? { message: 'not found' })); return null }
-    await checkSablierTarget(found.labels, act.start, l.host)
+    await checkSablierTarget(found.labels, found.volumes, act.start, l.host)
     return url.replace(`/containers/${act.id}/`, `/containers/${found.id}/`)
   } catch (err) {
     if (!(err instanceof Refused)) {

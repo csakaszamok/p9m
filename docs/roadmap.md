@@ -17,7 +17,7 @@ For a team that outgrows one server. It builds on [backups](backups.md): moving 
   - stage 3, the rest: the executor itself stops being root on the host in effect: the folders Docker mounts come from a place it cannot rename or replace, and `docker-filter` tells a sandbox's project by something the executor cannot write (today by its folder, so that the volumes of another compose project that is down can be taken);
   - stage 4, the rest: what decides on outgoing traffic moves out of the web service.
 
-- **macOS.** Not tried yet, and not supported. What is known to be missing: arm64 images (Apple silicon; only the `gvisor` sandbox image and `p9m-gvisor` have one), `setup.sh` without GNU `sed -i`, and a trial of the whole of Purgatorium on a Mac.
+- **Your own computer with Linux or macOS.** The [install line](install.md#on-your-own-computer) and `p9m sbx .` are for Windows with Docker Desktop today. A Linux desktop and macOS may come later. Known to be missing on macOS: nobody has run the whole of Purgatorium on a Mac yet, and `setup.sh`, for an install by hand, needs GNU `sed -i`.
 - **Kata follow-ups.** Left open by the first release of the `kata` runtime:
   - ARM hosts (the runtime is x86_64 only today);
   - the isolation shown as a badge next to a sandbox's name (`sysbox` container, `gvisor`, `kata` microVM);

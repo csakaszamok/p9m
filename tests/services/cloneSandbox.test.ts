@@ -3,7 +3,8 @@ import { describe, it, expect, vi } from 'vitest'
 import { CLONE_IMAGE } from '../../services/dockerFilter/p9mRules'
 import { isHelperCommand, isHelperEnv, isHelperTarget, newMachineIdScript, SYS_ADMIN_PROFILE } from '../../services/helperCommands'
 // @ts-expect-error a plain .mjs script
-import { unpackScript, packArgs, seccompProblem, SECRETS_IN_DOCKER_DATA, imageProblem, lockProblem, volumeExcludes, portsOfCopy, volumeList, volumesIn, missingOverlays, reportFailure, egressForCopy, egressForPack, copyOwner, startAgain } from '../../scripts/clone-sandbox.mjs'
+import { unpackScript, packArgs, seccompProblem, SECRETS_IN_DOCKER_DATA, imageProblem, lockProblem, volumeExcludes, portsOfCopy, volumeList, volumesIn, missingOverlays, reportFailure, egressForCopy, egressForPack, copyOwner, startAgain, mountsLeft } from '../../scripts/clone-sandbox.mjs'
+import { mountsLeft as restoreMountsLeft } from '../../services/backup/restore'
 import { forCopy, parseState } from '../../services/egress/state'
 
 // Running the script against a volume is covered by tests/clone-sandbox.sh (e2e)
@@ -182,6 +183,18 @@ describe('the source, started again after its copy', () => {
       await startAgain('p9m-a', async () => { throw new Error('p9m-login is not listening\x1b[2J') })
       expect(errors.mock.calls.map(c => c[0])).toEqual(['clone-sandbox: p9m-a did not start again: no room', 'clone-sandbox: p9m-a did not start again: p9m-login is not listening?[2J'])
     } finally { vi.restoreAllMocks() }
+  })
+})
+
+describe('the host folders that a copy comes without', () => {
+  it('are said as a restore says them (services/backup/restore.ts, which this script cannot load)', () => {
+    const mounts = [{ host: '/srv/a b', target: '/mnt/a', readonly: true }, { host: '/srv/c', target: '/mnt/c', readonly: false }]
+    expect(mountsLeft(mounts)).toBe("Its host mounts were not made, since this server's folders may differ (Mounts in its panel): /srv/a b at /mnt/a (read-only), /srv/c at /mnt/c")
+    expect(mountsLeft(mounts)).toBe(restoreMountsLeft(mounts))
+    expect([mountsLeft([]), restoreMountsLeft([])]).toEqual([null, null])
+  })
+  it('a copy made before it had them, or with something else there: nothing', () => {
+    for (const m of [undefined, null, 'x', [null, 5, { host: 1, target: '/x' }]]) expect(mountsLeft(m)).toBeNull()
   })
 })
 

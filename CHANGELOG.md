@@ -4,6 +4,30 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-27
+
+Purgatorium on your own computer with one line, and gVisor as the default runtime. Upgrading from 0.27: read [Upgrading](docs/upgrading.md#to-0280-gvisor-is-the-default) first; you need this release's `docker-compose.yml`. From 0.26 go to 0.27 first.
+
+### Added
+
+- **One line installs Purgatorium on your own computer,** on Windows with Docker Desktop. It is reachable from that computer only, and has an admin password as a server has. It finds free ports, and puts all its files into one folder, `p9m` in your home folder ([Install](docs/install.md#on-your-own-computer)). You can [check it before you run it](docs/verify.md#the-install-line).
+- **The `p9m` command** comes with it: open, start, stop, status, logs, a new password, other ports, update and uninstall ([the command](docs/install.md#the-p9m-command)).
+- **`p9m sbx .` opens the folder you are in in a sandbox,** with a terminal, git and Docker. It asks first: what runs in the sandbox can change and delete the files there, unless you choose read-only ([A folder of your computer](docs/local-folder.md)).
+- **Images for arm64** (ARM servers). On arm64 only `gvisor` sandboxes run, and the `claude-code-ecc` template is for amd64 only: a create with it is refused there. A template can say which processors it is for (`arch` in [`template.yaml`](docs/runtimes-templates.md#adding-a-template)).
+- **Other ports than 80, 443 and 8081:** `HTTP_PORT`, `HTTPS_PORT` and `P9M_API_PORT` in `.env`. The addresses that Purgatorium gives out have them ([Configuration](docs/configuration.md#other-ports-than-80-and-443), with what does not work then).
+- **A stop of the whole server that wakes the same sandboxes afterwards:** `docker compose exec p9m-executor node /app/scripts/pause.mjs stop` puts the running ones to sleep, and the next start wakes those and no others.
+- **Everyone signed out at once:** `docker compose exec p9m-executor node /app/scripts/sign-out-all.mjs`, or `POST /users/sign-out-all` as the admin in the browser. Access tokens keep working.
+- **A new sandbox can have host folders from its start:** `mounts` in `POST /sandboxes`, for the admin only and by the same rules as before ([API](docs/api.md)).
+
+### Changed
+
+- **gVisor is the default runtime wherever Docker has it,** on Linux servers too, also beside sysbox, and it is not marked beta any more. Existing sandboxes keep their runtime, and a server without gVisor goes on with sysbox. **What it costs** compared with sysbox: databases are 3 to 5 times slower, pulls and builds take about twice as long, and an idle sandbox takes about 400 MB of memory instead of 180. Pick `sysbox` for a sandbox that needs the speed, or set `DEFAULT_RUNTIME=sysbox` ([Upgrading](docs/upgrading.md#to-0280-gvisor-is-the-default)).
+- **Every sandbox behind the egress firewall gets a new gateway once** (`p9m-egress:0.3.2`), at the first start: its connections are cut for some seconds ([Upgrading](docs/upgrading.md#to-0280-gvisor-is-the-default)).
+- **Measuring the disk use costs the server less.** One measurement gets at most half a core, and a sandbox that takes long to measure is measured less often, but about every 6 hours at least ([Disk](docs/resources.md)).
+- **`check-host.sh` asks for gVisor;** sysbox is optional now, for sandboxes with a busy database. The line for `/etc/fstab` that it shows does not hold up the start of the computer any more when the folder is missing.
+- **The [Windows VM](docs/windows-vm.md) has gVisor too,** beside sysbox, and its new sandboxes run on it.
+- **Pull requests and releases are tested on `gvisor`,** the default. The tests of the other runtimes, `sysbox` too, run only by hand now, and no release waits for them ([Runtimes](docs/runtimes-templates.md#beta-runtimes)).
+
 ## [0.27.0] - 2026-12-26
 
 Sandboxes on a PC or server without KVM, by gVisor, and three security fixes. Upgrading from 0.26: read [Upgrading](docs/upgrading.md#to-0270-gvisor) first; you need this release's `docker-compose.yml`. From 0.25 go to 0.26.1 first.

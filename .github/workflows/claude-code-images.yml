@@ -1,6 +1,7 @@
 # The Claude Code templates' images, p9m-claude-code-minimal and p9m-claude-code-ecc (built on it): weekly, and only
-# when a new Claude Code is out. The version is read where Claude Code's installer reads it; the minimal image installs
-# exactly that one and carries it in its label dev.p9m.claude-code.version, which the next run compares with.
+# when a new Claude Code is out, or when the published minimal image lacks one of its two platforms. The version is read
+# where Claude Code's installer reads it; the minimal image installs exactly that one and carries it in its label
+# dev.p9m.claude-code.version, which the next run compares with.
 # Each is tagged latest and cc-<Claude Code version>, so a build can be pinned. By hand from the Actions tab, force
 # builds even when the version did not change (an ECC or Dockerfile change).
 # Both are signed before they get their tags, with their SBOM and provenance in the image (scripts/sign-release.sh).
@@ -50,6 +51,12 @@ jobs:
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
+      # The minimal image's arm64 half runs its commands while it is built. The ECC image is for amd64 only, and its
+      # template says so (templates/claude-code-ecc/template.yaml)
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          image: tonistiigi/binfmt:qemu-v10.2.1@sha256:d3b963f787999e6c0219a48dba02978769286ff61a5f4d26245cb6a6e5567ea3
+          platforms: arm64
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -58,29 +65,32 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       # The newest Claude Code, as install.sh reads it (the same as npm's @anthropic-ai/claude-code latest), and the
-      # one in the published minimal image's label (none: a first run, or an image from before the label)
+      # one in the published minimal image's label (none: a first run, or an image from before the label). An image
+      # without both platforms is built again whatever its version: it is from before there was an arm64 half
       - id: version
         env:
           FORCE: ${{ inputs.force || false }}
         run: |
           new=$(curl -fsSL https://downloads.claude.ai/claude-code-releases/latest)
           [[ "$new" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Not a version from downloads.claude.ai: $new"; exit 1; }
+          old= whole=
           if out=$(docker buildx imagetools inspect "$MINIMAL:latest" --format '{{json .Image}}' 2>err.txt); then
             # One image, or an index by platform (with the build's attestations)
             old=$(echo "$out" | jq -r 'if has("config") then . else .["linux/amd64"] end | .config.Labels["dev.p9m.claude-code.version"] // ""')
+            whole=$(echo "$out" | jq -r 'has("linux/amd64") and has("linux/arm64")')
           # ghcr.io may say "denied" for a package that is not there yet
           elif grep -Eqi 'not found|unknown|denied|403' err.txt; then
-            old=
+            :
           else
             cat err.txt; exit 1
           fi
           echo "new=$new" >> "$GITHUB_OUTPUT"
-          if [ "$new" = "$old" ] && [ "$FORCE" != true ]; then
+          if [ "$new" = "$old" ] && [ "$whole" = true ] && [ "$FORCE" != true ]; then
             echo "build=false" >> "$GITHUB_OUTPUT"
             echo "Claude Code $new is in $MINIMAL:latest already: nothing built" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "build=true" >> "$GITHUB_OUTPUT"
-            echo "Claude Code ${old:-(no label)} → $new$([ "$FORCE" = true ] && echo ' (forced)')" >> "$GITHUB_STEP_SUMMARY"
+            echo "Claude Code ${old:-(no label)} → $new$([ "$FORCE" = true ] && echo ' (forced)')$([ "$whole" = true ] || echo ' (latest lacks a platform)')" >> "$GITHUB_STEP_SUMMARY"
           fi
 
       # No build cache: the base packages are fresh too
@@ -89,6 +99,7 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: images/claude-code-minimal
+          platforms: linux/amd64,linux/arm64
           build-args: CLAUDE_CODE_VERSION=${{ steps.version.outputs.new }}
           outputs: type=image,name=${{ env.MINIMAL }},push-by-digest=true,name-canonical=true,push=true
           sbom: ${{ env.SBOM }}

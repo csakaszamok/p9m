@@ -840,7 +840,7 @@ async function showPanel(name) {
   renderedName = name
   renderedJSON = sJSON
   renderedTimes = times
-  drawPanel(P9mPanel.renderPanel(s, { isAdmin, me, shortName, tab: panelTab, protocol: location.protocol, simple: simpleView(), docker: s.docker !== false, apps: s.app_source }))
+  drawPanel(P9mPanel.renderPanel(s, { isAdmin, me, shortName, tab: panelTab, protocol: document.body.dataset.appProtocol || location.protocol, simple: simpleView(), docker: s.docker !== false, apps: s.app_source }))
   if (s.app_source === 'declared') void loadPorts(name)
   if (panelTab === 'registry') void loadRegistry(name)
   if (panelTab === 'containers') void loadContainers(name)
@@ -1026,7 +1026,6 @@ function initSshKeys() {
 // The container's own port says which service it is; anything else gets only the generic TLS recipe
 const CONNECT_KINDS = { 5432: 'postgres', 6379: 'redis', 22: 'ssh', 2222: 'ssh' }
 function openConnectDialog(hostPort, { port, user, demoPassword, keyFile } = {}) {
-  const host = hostPort.replace(/:443$/, '')
   const kind = CONNECT_KINDS[port]
   $('[data-connect-host]').textContent = hostPort
   for (const el of document.querySelectorAll('[data-connect-kind]')) el.hidden = el.dataset.connectKind !== kind
@@ -1035,24 +1034,7 @@ function openConnectDialog(hostPort, { port, user, demoPassword, keyFile } = {})
     demoPassword && `Password: <code data-secret hidden>${esc(demoPassword)}</code> <button class="link" data-show>show</button>`].filter(Boolean)
   login.innerHTML = parts.join(' · ')
   login.hidden = !parts.length
-  $('[data-connect-psql]').textContent = `psql "host=${host} port=443 sslmode=require user=${user || 'postgres'} dbname=postgres"`
-  $('[data-connect-redis]').textContent = `redis-cli -h ${host} -p 443 --tls --sni ${host}${user ? ` --user ${user}` : ''} -a <password>`
-  // With the sandbox's generated key (Download key saves it as <name>.key)
-  const keyPath = keyFile ? `~/Downloads/${keyFile}` : ''
-  $('[data-connect-ssh-cmd]').textContent = `${keyPath ? `chmod 600 ${keyPath}\n` : ''}ssh ${keyPath ? `-i ${keyPath} ` : ''}-o ProxyCommand="openssl s_client -quiet -connect %h:443 -servername %h" ${user || '<user>'}@${host}`
-  $('[data-connect-ssh]').textContent = `Host ${host.split('.')[0]}
-  HostName ${host}
-  User ${user || '<user>'}${keyPath ? `\n  IdentityFile ${keyPath}` : ''}
-  ProxyCommand openssl s_client -quiet -connect %h:443 -servername %h`
-  // Windows: no openssl, and the one in Git hangs with Windows' own ssh (p9m-ssh.ps1 says why)
-  $('[data-connect-ssh-win-get]').textContent = `mkdir -Force "$HOME/.ssh" | Out-Null
-iwr -UseBasicParsing ${location.origin}/assets/p9m-ssh.ps1 -OutFile "$HOME/.ssh/p9m-ssh.ps1"`
-  $('[data-connect-ssh-win]').textContent = `Host ${host.split('.')[0]}
-  HostName ${host}
-  User ${user || '<user>'}${keyPath ? `\n  IdentityFile ${keyPath}` : ''}
-  ProxyCommand powershell -NoProfile -InputFormat None -ExecutionPolicy Bypass -Command "& ~/.ssh/p9m-ssh.ps1 %h"`
-  $('[data-connect-ssh-win-cmd]').textContent = `ssh ${host.split('.')[0]}`
-  $('[data-connect-openssl]').textContent = `openssl s_client -quiet -connect ${host}:443 -servername ${host}`
+  for (const [key, text] of Object.entries(P9mPanel.connectTexts(hostPort, { user, keyFile, origin: location.origin }))) $(`[data-connect-${key}]`).textContent = text
   $('[data-connect-dialog]').showModal()
 }
 
@@ -1186,8 +1168,9 @@ function applyRuntime() {
   $('[data-vm-hint]').hidden = !vm
 }
 
-// Fills a select from GET /runtimes or /templates once, with the server's default selected. A runtime that cannot run
-// here (missing) says why in its option and is not preselected: the first one that can run is, if the default cannot
+// Fills a select from GET /runtimes or /templates once, with the server's default selected. A runtime or a
+// template that cannot run here (missing) says why in its option and is not preselected: the first one that can run is,
+// if the default cannot
 async function fillCatalog(sel, path) {
   if (sel.options.length) return
   try {

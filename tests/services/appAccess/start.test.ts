@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import os from 'node:os'; import path from 'node:path'; import fs from 'node:fs'
 import { startResponse, nextAfterSignIn } from '../../../services/appAccess/start'
 import { redeemTicket, signNext, _resetSign } from '../../../services/appAccess/sign'
@@ -117,5 +117,35 @@ describe('/auth/app/start: invited apps', () => {
     const no = await startResponse(at('https://shop-inv.example.com/'), ideps({ sub: 'ann@example.com', role: 'user' }, off))
     expect(no.status).toBe(403)
     expect(await no.text()).toContain('only to its owner')
+  })
+})
+
+describe('/auth/app/start with other public ports', () => {
+  const penv = { HOST_DOMAIN: 'example.com', PUBLIC_URL: 'http://p9m.example.com:8080', HTTP_PORT: '8080', HTTPS_PORT: '8443', HUB_ENABLED: 'true' } as NodeJS.ProcessEnv
+  const bob = { sub: 'bob@example.com', role: 'user' as const }
+  const all: Record<string, 'public' | 'owner' | 'invited'> = { 'shop-pub.example.com': 'public', 'shop-own.example.com': 'owner', 'shop-inv.example.com': 'invited' }
+  // As accessOfHost: by the name, whatever port came with it
+  const pdeps = { ...deps(bob), env: penv, access: async (h: string) => { const access = all[h.replace(/:\d+$/, '')]; return access ? { sandbox: 'p9m-shop', owner: 'bob@example.com', access, allow: [] } : null } }
+  const go = async (rd: string) => (await startResponse(at(rd), pdeps)).headers.get('location')!
+  beforeEach(() => { vi.stubEnv('PUBLIC_URL', penv.PUBLIC_URL); vi.stubEnv('APP_ACCESS_KEY_FILE', path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'st-')), 'k')); _resetSign() })
+  afterEach(() => { vi.unstubAllEnvs() })
+
+  it('back to the app on its port, with a ticket for its name', async () => {
+    const loc = new URL(await go('http://shop-own.example.com:8080/a?b=1'))
+    expect(`${loc.origin}${loc.pathname}`).toBe('http://shop-own.example.com:8080/__p9m/auth')
+    expect(loc.searchParams.get('rd')).toBe('/a?b=1')
+    expect(redeemTicket(loc.searchParams.get('ticket')!, 'shop-own.example.com')).toMatchObject({ sub: 'bob@example.com' })
+  })
+  it('over https on the https port', async () => {
+    vi.stubEnv('PUBLIC_URL', 'https://p9m.example.com:8443')
+    expect(new URL(await go('https://shop-own.example.com/')).origin).toBe('https://shop-own.example.com:8443')
+  })
+  it('a public and an invited app too', async () => {
+    expect(await go('http://shop-pub.example.com/a')).toBe('http://shop-pub.example.com:8080/a')
+    expect(await go('http://shop-inv.example.com/a')).toBe('http://hub.example.com:8080/auth/app/start?rd=' + encodeURIComponent('http://shop-inv.example.com:8080/a'))
+  })
+  it('no port makes another host an app', async () => {
+    for (const rd of ['http://evil.example:8080/', 'http://shop-own.example.com:8080@evil.example/', 'http://evil.example/?shop-own.example.com:8080'])
+      expect((await startResponse(at(rd), pdeps)).status, rd).toBe(400)
   })
 })

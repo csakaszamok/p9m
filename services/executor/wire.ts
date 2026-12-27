@@ -4,7 +4,7 @@ import { QuietTimeoutError } from '../backup/quiet'
 import { ResticError } from '../backup/restic'
 import { EgressError } from '../egress/rules'
 import { HeldError } from '../hold'
-import { MountError } from '../hostMounts'
+import { MountError, MOUNTS_MAX } from '../hostMounts'
 import { LockedError } from '../lock'
 import { NO_DOCKER } from '../noDocker'
 import { SANDBOX_NAME } from '../sandboxPaths'
@@ -232,6 +232,8 @@ export const OP_SCHEMAS: Schemas = {
   'host.webNetworks': s(none),
 
   'sandboxes.list': s(object({ name }, { optional: ['name'] })),
+  'sandboxes.pause': s(none),
+  'sandboxes.resume': s(none),
   'sandbox.state': s(withName({ listed: bool }, ['listed'])),
   'sandbox.busy': s(named),
   'sandbox.stats': s(named),
@@ -249,8 +251,8 @@ export const OP_SCHEMAS: Schemas = {
   'sandbox.deepSleep': s(withName({ ifDue: bool }, ['ifDue'])),
   'sandbox.create': s(object({
     rawName: RAW_NAME, innerStack: bool, idleTimeout: SLEEP_VALUE, deepSleepAfter: SLEEP_VALUE, owner: SUB, template: LINE(100), runtime: LINE(63),
-    sshKeys: arrayOf(KEY, 100), ownerKeys: SIGNED_KEYS, limits, restoreJob: UUIDISH,
-  }, { optional: ['rawName', 'idleTimeout', 'deepSleepAfter', 'template', 'runtime', 'sshKeys', 'limits', 'restoreJob'] })),
+    sshKeys: arrayOf(KEY, 100), ownerKeys: SIGNED_KEYS, limits, restoreJob: UUIDISH, mounts: arrayOf(mount, MOUNTS_MAX),
+  }, { optional: ['mounts', 'rawName', 'idleTimeout', 'deepSleepAfter', 'template', 'runtime', 'sshKeys', 'limits', 'restoreJob'] })),
   'sandbox.created': s(withName({ ms: num(0, 31 * 24 * 3_600_000), incarnation: UUIDISH })),
   'sandbox.remove': s(withName({ archive: bool })),
 

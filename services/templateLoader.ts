@@ -17,7 +17,14 @@ export interface SandboxTemplate {
   deep_sleep_after?: string
   /** Compose project name of the stack inside (default "inner"). */
   inner_project_name?: string
+  /** A place in the sandbox where its stack needs a host folder: only for a create with a mount there (the admin's), so it is not listed. */
+  needs_mount?: string
+  /** The processors its images are made for, when they are not made for both (templateArch.ts refuses the others) */
+  arch?: string[]
 }
+
+/** As image registries name them */
+const ARCHES = ['amd64', 'arm64']
 
 export const templatesDir = () => process.env.TEMPLATES_DIR ?? '/app/templates'
 const defaultDir = templatesDir
@@ -28,6 +35,9 @@ export function loadTemplate(name: string, dir = defaultDir()): SandboxTemplate 
   const metaFile = path.join(dir, name, 'template.yaml')
   const loaded = fs.existsSync(metaFile) ? yaml.load(fs.readFileSync(metaFile, 'utf8')) : null
   const meta = (loaded && typeof loaded === 'object' ? loaded : {}) as Partial<SandboxTemplate>
+  if (meta.arch !== undefined && !(Array.isArray(meta.arch) && meta.arch.length && meta.arch.every(a => ARCHES.includes(a)))) {
+    throw new Error(`templates/${name}/template.yaml: arch must be a list of ${ARCHES.join(' and ')}`)
+  }
   const compose = (yaml.load(fs.readFileSync(composeFile, 'utf8')) ?? {}) as Record<string, unknown>
   return {
     name,
@@ -37,6 +47,8 @@ export function loadTemplate(name: string, dir = defaultDir()): SandboxTemplate 
     ...(meta.idle_timeout ? { idle_timeout: meta.idle_timeout } : {}),
     ...(meta.deep_sleep_after ? { deep_sleep_after: meta.deep_sleep_after } : {}),
     ...(meta.inner_project_name ? { inner_project_name: meta.inner_project_name } : {}),
+    ...(meta.needs_mount ? { needs_mount: meta.needs_mount } : {}),
+    ...(meta.arch ? { arch: meta.arch } : {}),
   }
 }
 

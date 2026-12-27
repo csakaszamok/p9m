@@ -1,39 +1,92 @@
 # Install
 
-No git clone is needed: every file comes from a GitHub release, and the image carries the rest.
+No git clone is needed: every file comes from a GitHub release, and the image carries the rest. For yourself, or to try it: [on your own computer](#on-your-own-computer), with Windows. For a team, or on Linux: [on a server](#on-a-server).
+
+## On your own computer
+
+This is for **Windows with Docker Desktop**. One line installs it, starts it and opens the sign-in page. Only this computer can reach it. In PowerShell (not in PowerShell ISE):
+
+```powershell
+irm https://github.com/csakaszamok/p9m/releases/download/v0.28.0/install.ps1 | iex
+```
+
+Rather look at the file before you run it? [Download it, check it, then run it](verify.md#the-install-line).
+
+**What it needs:** Docker Desktop running, with Docker Engine 26.0.2 or newer and Compose 2.26.0 or newer. Podman and Rancher Desktop are refused.
+
+**What it does:**
+
+- **It asks before it sets up [gVisor](runtimes-templates.md#the-gvisor-runtime)**, which keeps the sandboxes apart from your computer. That is the service `p9m-gvisor`, which is [root in Docker Desktop's VM](#windows-docker-desktop). After a no nothing is made, but with [KVM](#the-qemu-runtime-needs-kvm) it then offers `qemu` sandboxes in place of gVisor.
+- **It makes the folder `p9m` in your home folder** (`%USERPROFILE%\p9m`), with `.env` and the compose files. For another place, name the folder it goes into, which has to exist: `$env:P9M_HOME = 'D:\data'; irm … | iex` makes `D:\data\p9m`.
+- **It takes free ports.** If 80 is taken, it tries 8080, 8180 and 8280; for 443 it tries 8443, 8543 and 8643; for the API's 8081 it tries 8181 and 8281. All of them listen on `127.0.0.1` only. It looks at what Docker really opened after each start, and stops the services if other computers could reach them.
+- **It shows the address, the user (`admin`) and the password.** The address is `http://p9m.lvh.me`, with the port if it is not 80. `lvh.me` and all its subdomains point to `127.0.0.1`, so there is no DNS to set up.
+
+If it was cut short, the same line goes on from there. To answer yes to its questions, use `& ([scriptblock]::Create((irm …/install.ps1))) --yes`. It does not take over a folder that `setup.sh` made, nor a computer where another Purgatorium runs.
+
+### The `p9m` command
+
+The install leaves the command `p9m`. It is in your `PATH`, which a new PowerShell window knows, not the one you installed in.
+
+| Command | What it does |
+|---|---|
+| `p9m open` | starts Purgatorium if it does not run, and opens the sign-in page |
+| `p9m sbx .` | opens the folder you are in, in a sandbox of its own, with a terminal: [A folder of your computer](local-folder.md) |
+| `p9m start` | starts it, and wakes the sandboxes that `p9m stop` put to sleep |
+| `p9m stop` | puts the running sandboxes to sleep, and stops it |
+| `p9m status` | whether it runs, its address, how many sandboxes run and sleep, and whether a newer version is out (it asks GitHub) |
+| `p9m password` | makes a new admin password, and signs everyone out |
+| `p9m ports <http> <https>` | takes other ports, as `p9m ports 8080 8443`. Fetch SSH settings and project links again afterwards: the old ones have the old ports |
+| `p9m logs` | the services' logs, for a bug report. They name your sandboxes |
+| `p9m update` | goes to the newest version, one minor version at a time, after a question (`--yes` answers it) |
+| `p9m uninstall` | removes Purgatorium |
+| `p9m help` | this list |
+
+**Updates** never come by themselves, and [there is no way back](upgrading.md) to an older version. `p9m update` checks the new launcher against the release's `SHA256SUMS`, but not the signature of that file; [you can](verify.md#the-files).
+
+**`p9m uninstall`** asks what becomes of your sandboxes. Enter keeps their files, in Docker's volumes and in the folder `p9m`, and a new install finds them. The word `delete` removes them too, and nobody can bring them back. Host folders you mounted stay in either case. Docker Desktop forgets gVisor at its next restart. A backup folder outside the folder `p9m` stays too, but the password that opens the backups is in `.env`: keep a copy.
+
+It is the same Purgatorium as on a server, with the same admin password and the same rules. Settings are in `.env` in the folder `p9m` ([Configuration](configuration.md)); after a change run `p9m start`.
+
+## On a server
 
 Put it on a server (or VM) of its own, and keep to the release you installed until you choose to upgrade: part of its stack is still root on the host, and it is before 1.0 ([Where to run it](security.md#where-to-run-it)).
 
 First check the machine; it changes nothing (give it the `HOST_DOMAIN` you plan to use):
 
 ```bash
-curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.27.0/check-host.sh | bash -s -- dev.example.com
+curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.28.0/check-host.sh | bash -s -- dev.example.com
 ```
 
 Or download it, read it, then run it:
 
 ```bash
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.27.0/check-host.sh
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.28.0/check-host.sh
 less check-host.sh
 bash check-host.sh dev.example.com
 ```
 
-On Windows with Docker Desktop, read [Windows: Docker Desktop](#windows-docker-desktop) first.
+Then, on a Linux host with Docker Engine 26.0.2 or newer and the compose plugin (Compose 2.26.0 or newer), install [gVisor](#gvisor-on-a-linux-server), the runtime the sandboxes run on:
 
-Then, on a Linux host with Docker Engine 26.0.2 or newer, the compose plugin (Compose 2.26.0 or newer) and [sysbox](https://github.com/nestybox/sysbox) 0.7.0 or newer, better 0.7.2 ([why, and how to update](#update-sysbox); without sysbox no sandbox can be created, unless you use [gVisor](#gvisor-on-a-linux-server) or the [Kata runtime](#kata-containers-the-microvm-runtime) instead):
+```bash
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.28.0/install-gvisor.sh
+less install-gvisor.sh
+sudo bash install-gvisor.sh
+```
+
+[sysbox](#sysbox-for-sandboxes-with-a-busy-database) is optional, for sandboxes with a busy database. Without gVisor and sysbox no sandbox can be created, unless you use the [Kata runtime](#kata-containers-the-microvm-runtime) instead. Then:
 
 ```bash
 mkdir p9m && cd p9m
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.27.0/docker-compose.yml
-curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.27.0/setup.sh | bash -s -- dev.example.com   # .env with your domain and random secrets
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.28.0/docker-compose.yml
+curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.28.0/setup.sh | bash -s -- dev.example.com   # .env with your domain and random secrets
 docker compose up -d
 ```
 
-The directory must be called `p9m`: the compose project name comes from it. The commands name one release on purpose: what you run stays the same until you choose another, so a later release, or one somebody else managed to publish, does not reach your server by itself. The newest one is on the [releases page](https://github.com/csakaszamok/p9m/releases); change `v0.24.2` in each command to install another.
+The directory must be called `p9m`: the compose project name comes from it. The commands name one release on purpose: what you run stays the same until you choose another, so a later release, or one somebody else managed to publish, does not reach your server by itself. The newest one is on the [releases page](https://github.com/csakaszamok/p9m/releases); change the version in each command to install another.
 
-`check-host.sh` checks Docker and Docker Compose, sysbox (and, if you use them, gVisor and Kata), the address pools (and that `SANDBOX_SUBNET_POOL` is outside them), that the installed runtime programs are the released ones ([What you trust](security.md#what-you-trust)), ports, disk, registry access and what the [egress firewall](egress.md) needs (a free range for `egress-net`, a test `macvlan` network, `HOST_ADDRESSES`), and changes nothing (its sysbox check runs one throw-away `alpine` container); with the `HOST_DOMAIN` you plan to use it also checks the DNS records and, if `certs/` has one, the certificate. Lines marked ✘ must be fixed first, ⚠ are worth reading. Run it again in the `p9m` folder once Purgatorium is set up: it then also checks the security of its `.env` and of the host (the API port, the admin's password sign-in, default secrets, an open OIDC sign-in, HTTPS, other open ports, the firewall, automatic updates, SSH passwords), marks each problem with **!**, and lists them all again at the end under *NOT SECURE*.
+`check-host.sh` checks Docker and Docker Compose, gVisor and sysbox (and Kata, if you use it), the address pools (and that `SANDBOX_SUBNET_POOL` is outside them), that the installed runtime programs are the released ones ([What you trust](security.md#what-you-trust)), ports, disk, registry access and what the [egress firewall](egress.md) needs (a free range for `egress-net`, a test `macvlan` network, `HOST_ADDRESSES`), and changes nothing (its gVisor and sysbox checks each run one throw-away `alpine` container); with the `HOST_DOMAIN` you plan to use it also checks the DNS records and, if `certs/` has one, the certificate. Lines marked ✘ must be fixed first, ⚠ are worth reading. Run it again in the `p9m` folder once Purgatorium is set up: it then also checks the security of its `.env` and of the host (the API port, the admin's password sign-in, default secrets, an open OIDC sign-in, HTTPS, other open ports, the firewall, automatic updates, SSH passwords), marks each problem with **!**, and lists them all again at the end under *NOT SECURE*.
 
-`setup.sh` works in the current directory: it creates `.env` from its release's `env.example` (the one beside `setup.sh`, if you downloaded both), sets `HOST_DOMAIN` to the domain you give it and `PUBLIC_URL` to `p9m.<domain>` (`https://` if `certs/` already holds a certificate, else `http://`: run it again with the domain after adding one; a `PUBLIC_URL` you set yourself is kept), fills in random secrets and the host's own addresses (`HOST_ADDRESSES`, for the [egress firewall](egress.md)), on [Docker Desktop](#windows-docker-desktop) also adds gVisor to a new `.env`, creates `data/`, `opt/`, `certs/` and `dynamic/`, and prints the admin password and token. It keeps values you already set, so it is safe to run again. Without it: download `env.example` of the release as `.env` and set `HOST_DOMAIN`, `PUBLIC_URL` and the three secrets by hand.
+`setup.sh` works in the current directory: it creates `.env` from its release's `env.example` (the one beside `setup.sh`, if you downloaded both), sets `HOST_DOMAIN` to the domain you give it and `PUBLIC_URL` to `p9m.<domain>`, with [other ports](configuration.md#other-ports-than-80-and-443) if `.env` has them (`https://` if `certs/` already holds a certificate, else `http://`: run it again with the domain after adding one; a `PUBLIC_URL` you set yourself is kept), fills in random secrets and the host's own addresses (`HOST_ADDRESSES`, for the [egress firewall](egress.md)), on [Docker Desktop](#windows-docker-desktop) also adds gVisor to a new `.env`, creates `data/`, `opt/`, `certs/` and `dynamic/`, and prints the admin password and token. It keeps values you already set, so it is safe to run again. Without it: download `env.example` of the release as `.env` and set `HOST_DOMAIN`, `PUBLIC_URL` and the three secrets by hand.
 
 `docker compose up -d` pulls the released image `ghcr.io/csakaszamok/p9m`. It carries the sandbox templates and runtimes, and the files the other services read: on every `up` the one-shot `p9m-init` service copies the Sablier themes, the error pages, the registry config and `dynamic/errors.yml` from it, so they always match the running version. Every image the server pulls for itself comes from ghcr.io, none from Docker Hub (whose pull limit a shared address runs out of; the one exception is the small DNS container beside each `gvisor` and `kata` sandbox, `coredns/coredns`): Traefik, Sablier and frps from their projects' own ghcr.io images, the registry, restic, socat and Alpine from copies under `ghcr.io/csakaszamok`, made with the digest of the original and renewed weekly ([`.github/mirror-images.txt`](https://github.com/csakaszamok/p9m/blob/main/.github/mirror-images.txt)). The apps in a sandbox still pull from wherever their compose file says, Docker Hub through the server's cache. To work on the code, see [CONTRIBUTING.md](https://github.com/csakaszamok/p9m/blob/main/CONTRIBUTING.md).
 
@@ -75,7 +128,19 @@ Each sandbox's files (compose file, certificates, tunnel config) live in `opt/sa
 
 ## Windows: Docker Desktop
 
-On Windows, Purgatorium runs on Docker Desktop (to try it, or for yourself). Docker Desktop is all it needs: its sandboxes run on [gVisor](runtimes-templates.md#the-gvisor-runtime) (beta), which needs no KVM. The commands are in the README's [*Try it on your laptop*](https://github.com/csakaszamok/p9m#try-it-on-your-laptop); run them in Git Bash or WSL.
+On Windows, Purgatorium runs on Docker Desktop (to try it, or for yourself). Docker Desktop is all it needs: its sandboxes run on [gVisor](runtimes-templates.md#the-gvisor-runtime), which needs no KVM. [One line](#on-your-own-computer) installs it.
+
+This section is about how gVisor gets into Docker Desktop, and about an install by hand, with `setup.sh`. By hand you run these in Git Bash or WSL, with ports 80 and 443 free:
+
+```bash
+mkdir p9m && cd p9m
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.28.0/docker-compose.yml
+curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.28.0/setup.sh | bash   # prints the admin password
+sed -i 's/^ADMIN_LOGIN=.*/ADMIN_LOGIN=on/' .env   # its sign-in is off by default, for servers
+docker compose up -d
+```
+
+There is no `p9m` command after that, and the ports are open to other computers too, as on a server. To remove it, delete the sandboxes in the console first (each is a compose project of its own), then run `docker compose down -v` and `docker volume rm p9m_sandboxes` in the folder, and delete the folder.
 
 **What `setup.sh` adds there.** Into a new `.env` it writes `COMPOSE_FILE`, so that Docker Compose also reads `docker-compose.desktop.yml`, a file of the release that it downloads. That file has one service, `p9m-gvisor`, which registers gVisor in Docker Desktop after each of its starts.
 
@@ -102,7 +167,7 @@ After a start of Docker Desktop, gVisor is registered a moment later. Purgatoriu
 For a new install, before `setup.sh` has made `.env` (it reads `--no-gvisor` only then):
 
 ```bash
-curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.27.0/setup.sh | bash -s -- --no-gvisor
+curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.28.0/setup.sh | bash -s -- --no-gvisor
 ```
 
 With an `.env` there already, `setup.sh` leaves it as it is, so take the service out by hand, also where it has not started yet. If you have `gvisor` sandboxes, first move their work elsewhere, since they do not start without it. Then, in Git Bash or WSL, in the `p9m` folder:
@@ -133,7 +198,11 @@ A line for `/dev/kvm` means it works. An error (no such device) means KVM is not
 
 ### Without Docker Desktop's gVisor
 
-You can also run Purgatorium in a Linux virtual machine, with sysbox: [Windows without KVM](windows-vm.md) makes one with Multipass and a ready file, step by step. In a VM of your own (VirtualBox, VMware, Hyper-V), install Docker Engine and sysbox and follow the Linux steps above. Sysbox needs no KVM.
+You can also run Purgatorium in a Linux virtual machine, with gVisor: [Windows without KVM](windows-vm.md) makes one with Multipass and a ready file, step by step. In a VM of your own (VirtualBox, VMware, Hyper-V), install Docker Engine and follow the Linux steps above. gVisor and sysbox need no KVM.
+
+## sysbox, for sandboxes with a busy database
+
+A database is 3 to 5 times slower on gVisor than on [sysbox](https://github.com/nestybox/sysbox), and pulls and builds take about twice as long. For sandboxes where that matters, install sysbox too, 0.7.0 or newer, better 0.7.2 ([why, and how to update](#update-sysbox)). New sandboxes still run on gVisor: pick `sysbox` for a sandbox when you create it, or set `DEFAULT_RUNTIME=sysbox` in `.env`. A server with sysbox alone works too: its new sandboxes run on sysbox, and Purgatorium says in its log and on the admin's Overview that gVisor is not installed.
 
 ## Update sysbox
 
@@ -183,24 +252,24 @@ If it does not work with the new version, step 3 with the older version's packag
 
 ## gVisor on a Linux server
 
-On a server, `sysbox` stays the default. [gVisor](runtimes-templates.md#the-gvisor-runtime) (beta) is one more choice: more separation than sysbox, and no KVM needed. It is optional and off until you install it. What it needs:
+[gVisor](runtimes-templates.md#the-gvisor-runtime) is the default runtime wherever Docker has it, beside sysbox too: more separation than sysbox, and no KVM needed. What it needs:
 
-- **x86_64** (the script knows arm64 too, but Purgatorium's own images are x86_64 only) with systemd, and a running Docker.
+- **x86_64 or arm64** (Purgatorium's own images are for arm64 from 0.28.0 on; a whole server on arm64 is not tried yet, and only `gvisor` sandboxes run there: the other runtimes' images are for x86_64) with systemd, and a running Docker.
 - **gVisor, set up for Purgatorium.** Run the script of the release (from a clone, `sudo scripts/install-gvisor.sh` is the same); it changes the host:
 
 ```bash
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.27.0/install-gvisor.sh
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.28.0/install-gvisor.sh
 less install-gvisor.sh
 sudo bash install-gvisor.sh
 ```
 
 The script downloads one gVisor release (`release-20261224.0`), checks its SHA-512 and unpacks it into `/opt/gvisor`. It adds the runtime `gvisor`, with the flags Purgatorium needs, to `/etc/docker/daemon.json`, keeps the rest of that file, and reloads Docker: **Docker is not restarted, and running containers go on.** It installs `curl`, `jq` and `zstd` with apt if they are missing. It refuses, and changes nothing, if Docker has runtimes that `daemon.json` does not name (a reload would drop them). It is safe to run again, and a newer release's script upgrades gVisor this way.
 
-Then, in the `p9m` folder: an empty `ALLOWED_RUNTIMES` already allows `gvisor`. Name it anyway, so that `check-host.sh` checks it: `ALLOWED_RUNTIMES=sysbox,sysbox-vm,gvisor` in `.env`, and `DEFAULT_RUNTIME=gvisor` too if new sandboxes should use it by default. A list of your own needs `gvisor` added. Then:
+That is all on a new server: an empty `ALLOWED_RUNTIMES` allows `gvisor`, and `DEFAULT_RUNTIME=auto` picks it. A list of your own needs `gvisor` added. On a running server, in the `p9m` folder:
 
 ```bash
 docker compose up -d
-curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.27.0/check-host.sh | bash
+curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.28.0/check-host.sh | bash
 ```
 
 `gvisor` sandboxes take their own addresses from `SANDBOX_SUBNET_POOL` ([Configuration](configuration.md)), as every sandbox behind an [egress gateway](egress.md) does. `check-host.sh` also warns when the host's `kernel.threads-max` is small for [the process limit](runtimes-templates.md#gvisor-processes-and-memory) of the sandboxes that may run.
@@ -213,7 +282,7 @@ The `kata` runtime is [beta](runtimes-templates.md#beta-runtimes). For code you 
 - **Kata 4.3.1** with Cloud Hypervisor (or QEMU), set up for Purgatorium. Do not install Kata by hand: run the script from the release (from a clone, `sudo scripts/install-kata.sh` is the same); it changes the host:
 
 ```bash
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.27.0/install-kata.sh
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.28.0/install-kata.sh
 less install-kata.sh
 sudo bash install-kata.sh            # --hypervisor clh|qemu (default clh), --yes to allow stopping running containers
 ```

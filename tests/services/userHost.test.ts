@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { userHost, isUserHost, userUrl, onAdminHost } from '../../services/userHost'
 import { ownHostTaken } from '../../services/uiHost'
+import { publicUrl } from '../../services/publicUrl'
 
 const on = { HOST_DOMAIN: 'p9m.dev', UI_HOST: 'console.p9m.dev', PUBLIC_URL: 'https://console.p9m.dev', USER_HOST: ' SBX.p9m.dev ' } as NodeJS.ProcessEnv
 const off = { HOST_DOMAIN: 'p9m.dev', UI_HOST: 'console.p9m.dev', PUBLIC_URL: 'https://console.p9m.dev', USER_HOST: 'off' } as NodeJS.ProcessEnv
@@ -35,5 +36,17 @@ describe('USER_HOST', () => {
   it('a sandbox may not take it: sbx-<x>.<domain> would not, but a USER_HOST of sbx-users.<domain> would', () => {
     expect(ownHostTaken('sbx', on)).toBeNull()
     expect(ownHostTaken('sbx', { ...on, USER_HOST: 'sbx-users.p9m.dev' })).toBe('sbx-users.p9m.dev')
+  })
+  it('with other public ports: the address has the port, the name that is compared has not', () => {
+    const ports = { ...on, HTTP_PORT: '8080', HTTPS_PORT: '8443' }
+    expect(userHost(ports)).toBe('sbx.p9m.dev')
+    expect(isUserHost('sbx.p9m.dev:8443', ports)).toBe(true)
+    expect(userUrl(ports)).toBe('https://sbx.p9m.dev:8443')
+    expect(userUrl({ ...ports, PUBLIC_URL: 'http://console.p9m.dev:8080' })).toBe('http://sbx.p9m.dev:8080')
+    // PUBLIC_URL is as its owner wrote it; one Purgatorium makes itself has the port
+    expect(userUrl({ ...ports, USER_HOST: 'off' })).toBe('https://console.p9m.dev')
+    expect(userUrl({ ...ports, USER_HOST: 'off', PUBLIC_URL: undefined })).toBe('http://console.p9m.dev:8080')
+    expect(publicUrl({ ...ports, PUBLIC_URL: 'http://console.p9m.dev:8080/' })).toBe('http://console.p9m.dev:8080')
+    expect(publicUrl({ ...ports, PUBLIC_URL: undefined })).toBe('http://console.p9m.dev:8080')
   })
 })

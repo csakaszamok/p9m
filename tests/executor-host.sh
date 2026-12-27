@@ -449,6 +449,8 @@ part_6_system_volumes() {
     start_by_api "$vm"
     [ "$(docker exec "${SB[$vm]}" cat /etc/p9m-kept)" = "$NAME" ] || fail "${SB[$vm]} lost what was written into its /etc"
     pass "Docker keeps them while it runs and in deep sleep; the container that holds them comes back"
+  else
+    info "NOT CHECKED here: [6/7] docker volume rm of the volumes of a sysbox-vm sandbox (sysbox-vm cannot run on this host)"
   fi
 }
 part part_6_system_volumes

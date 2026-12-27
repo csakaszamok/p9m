@@ -61,8 +61,14 @@ const refused = new Set<string>()
 export const startWasRefused = (name: string): boolean => refused.has(name)
 export const forgetRefusal = (name: string): void => { refused.delete(name) }
 
+/** barred: its containers may not be started as they are (subpathMigration.ts) */
+export const noteBarredStart = (name: string): void => { refused.add(name) }
+
 /** How a start failed: compose's words are in stderr, or in the cause of the error a user reads */
 export function noteFailedStart(name: string, err: unknown): void {
+  const { barred, unanswered } = (err ?? {}) as { barred?: unknown; unanswered?: unknown }
+  // Where Docker only did not answer, the next visit tries again
+  if (barred === true && unanswered !== true) return noteBarredStart(name)
   const e = err as { stderr?: unknown; message?: unknown; cause?: { stderr?: unknown; message?: unknown } } | null
   if ([e?.stderr, e?.message, e?.cause?.stderr, e?.cause?.message].some(t => typeof t === 'string' && mountRefusal(t))) refused.add(name)
 }

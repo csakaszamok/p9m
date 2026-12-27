@@ -45,6 +45,8 @@ export interface CreateArgs {
   limits?: Limits
   /** A restore as new's job: the sandbox is held for it from its first moment, before any route exists */
   restoreJob?: string
+  /** Host folders in it from its start, the admin's only */
+  mounts?: HostMount[]
 }
 
 /** One change of a sandbox's outgoing rules, a browser session's; each body is checked where it is carried out. expire: Purgatorium's own, what ran out goes */
@@ -109,6 +111,11 @@ export interface ExecutorOps {
   'sandbox.created': { in: Named & { ms: number; incarnation: string }; out: void }
   /** archive: its data and config are saved first; false only for one made a moment ago for a restore that failed */
   'sandbox.remove': { in: Named & { archive: boolean }; out: Removed }
+
+  /** Puts all that run to sleep, for a stop of the whole server; its next start wakes them. failed: those it could not */
+  'sandboxes.pause': { in: None; out: { paused: string[]; failed: string[] } }
+  /** Wakes them, once the executor's start is through; it does so itself then, and a sandbox that runs already is in neither list */
+  'sandboxes.resume': { in: None; out: { started: string[]; failed: string[] } }
 
   // What the web's timers ask for
   /** A locked one that sleeps: marked asleep, and its containers go, unless something is under way. enforced: it ran although it was marked */

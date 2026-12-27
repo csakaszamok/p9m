@@ -6,8 +6,9 @@ import type { Session } from '../session'
 import { accessOfHost, type HostAccess } from './hosts'
 import { mayOpen } from './level'
 import { issueTicket, signNext, readNext, appCookieSeconds } from './sign'
-import { LANDING, startUrl } from './decide'
+import { LANDING, appAddress, startUrl } from './decide'
 import { hubEnabled } from '../hub/config'
+import { publicHost } from '../publicPorts'
 
 /**
  * /auth/app/start, on Purgatorium's own host (its session cookie is here): sign the visitor in, then hand the app's
@@ -32,9 +33,9 @@ export async function startResponse(req: Request, deps: Partial<StartDeps> = {})
   const a = await d.access(target.host)
   if (!a) return notAnApp()
   // Public: nothing to hand over (the app itself would receive a ticket)
-  if (a.access === 'public') return new Response(null, { status: 302, headers: { location: target.toString(), 'cache-control': 'no-store' } })
+  if (a.access === 'public') return new Response(null, { status: 302, headers: { location: appAddress(target, d.env), 'cache-control': 'no-store' } })
   // Invited: its people sign in on the Hub, which hands out the ticket
-  if (a.access === 'invited' && hubEnabled(d.env)) return new Response(null, { status: 302, headers: { location: startUrl(target.toString(), d.env, 'invited'), 'cache-control': 'no-store' } })
+  if (a.access === 'invited' && hubEnabled(d.env)) return new Response(null, { status: 302, headers: { location: startUrl(appAddress(target, d.env), d.env, 'invited'), 'cache-control': 'no-store' } })
   const viewer = d.session(req)
   if (!viewer) {
     const back = `${START}${self.searchParams.toString()}`
@@ -45,10 +46,10 @@ export async function startResponse(req: Request, deps: Partial<StartDeps> = {})
     const who = a.access === 'owner' || a.access === 'invited' ? 'only to its owner' : 'only to people who can sign in to this Purgatorium'
     return page(403, 'Not open to you', `<p>This app is open ${who}. You are signed in as <b>${esc(viewer.sub)}</b>.</p><form method="post" action="/logout"><button class="link">Sign out</button> to use another account.</form>`)
   }
-  // Over Purgatorium's own scheme, never the one in rd (http would show the ticket on the way); the host without a port,
-  // as /auth/app reads it
-  const scheme = publicUrl().startsWith('https://') ? 'https:' : target.protocol
-  const landing = new URL(`${scheme}//${target.hostname}${LANDING}`)
+  // Over Purgatorium's own scheme, never the one in rd (http would show the ticket on the way), and on its port; the
+  // ticket is for the host without a port, as /auth/app reads it
+  const scheme = publicUrl().startsWith('https://') || target.protocol === 'https:' ? 'https' : 'http'
+  const landing = new URL(`${scheme}://${publicHost(target.hostname, scheme, d.env)}${LANDING}`)
   // The cookie lasts APP_COOKIE_HOURS, never past this session's end. From when the login service was asked, not now:
   // signed out while this request waited, its ticket is refused
   landing.searchParams.set('ticket', issueTicket(target.hostname, { sub: viewer.sub, role: viewer.role }, viewer.at, appCookieSeconds(viewer.exp)))

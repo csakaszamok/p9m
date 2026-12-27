@@ -471,7 +471,6 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
   own_work=$(mktemp -d)
   cp .env "$own_work/env"
   own_sandbox=''   # its name without the prefix, from the create's answer
-  own_image=example.test/my-foxglove:0.15.0-sysbox
   own_api() { curl -s -m 600 -H "Authorization: Bearer ${P9M_TOKEN:-abc123}" -H 'Content-Type: application/json' "$@" || true; }
   own_back() {
     local r=$?
@@ -479,7 +478,7 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
     cp "$own_work/env" .env
     docker compose up -d --wait docker-filter p9m-executor p9m >/dev/null 2>&1 \
       || { docker compose logs --no-color --tail=50 docker-filter p9m-executor p9m; echo "the stack did not come back healthy without the override"; r=1; }
-    docker rmi "$own_image" >/dev/null 2>&1 || true
+    [ -z "${own_image:-}" ] || docker rmi "$own_image" >/dev/null 2>&1 || true
     # What is still mounted there would be emptied with it
     ! mountpoint -q "${beside_dir:-/none}/media/disk1" || sudo umount -l "$beside_dir/media/disk1" || return 1
     [ -z "${beside_dir:-}" ] || rm -rf "$beside_dir"
@@ -487,6 +486,10 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
     return "$r"
   }
   trap 'own_back || exit 1' EXIT
+  # A copy of the stack's default runtime under another name: sysbox, gvisor
+  own_base=$(own_api "${P9M_API:-http://localhost:8081}/runtimes" | jq -r '.[] | select(.default) | .name' || true)
+  [ -n "$own_base" ] || fail "GET /runtimes names no default runtime"
+  own_image=example.test/my-foxglove:0.15.0-$own_base
   # A root for host folders that holds Purgatorium's own folder: not taken. And a folder beside that one, named itself. The executor was made anew
   # since the start of this script (DOCKER_RULES): its id is asked again
   install=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$(docker compose ps -q p9m-executor)")
@@ -499,19 +502,21 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
   # The docs' commands, with the image under test and a folder beside the checkout's own runtimes/
   mkdir "$own_work/runtimes"
   docker run --rm --entrypoint tar "$image" -C /app/runtimes -cf - . | tar -C "$own_work/runtimes" -xf - || fail "the image's runtimes cannot be taken out as the docs say"
-  shipped=$(sed -n 's/^ *image: *\([^ ]*foxglove:[^ ]*-sysbox\) *$/\1/p' "$own_work/runtimes/sysbox.yaml" | head -1)
-  [ -n "$shipped" ] || fail "runtimes/sysbox.yaml names no foxglove image"
+  shipped=$(sed -n 's/^ *image: *\([^ ]*foxglove:[^ ]*-'"$own_base"'\) *$/\1/p' "$own_work/runtimes/$own_base.yaml" | head -1)
+  [ -n "$shipped" ] || fail "runtimes/$own_base.yaml names no foxglove image"
+  own_oci=$(sed -n 's/^ *runtime: *\([a-z-]*\) *$/\1/p' "$own_work/runtimes/$own_base.yaml" | head -1)
+  [ -n "$own_oci" ] || fail "runtimes/$own_base.yaml names no OCI runtime"
   docker image inspect "$shipped" >/dev/null 2>&1 || docker pull -q "$shipped" >/dev/null || fail "cannot pull $shipped"
   docker tag "$shipped" "$own_image"
-  sed "s#$shipped#$own_image#" "$own_work/runtimes/sysbox.yaml" > "$own_work/runtimes/my-runtime.yaml"
+  sed "s#$shipped#$own_image#" "$own_work/runtimes/$own_base.yaml" > "$own_work/runtimes/my-runtime.yaml"
   # One written for a release before 0.26, beside it
   sed 's#^\( *\)- {.*target: /inner,.*#\1- "${sandbox_dir}/inner:/inner:ro"#' "$own_work/runtimes/my-runtime.yaml" > "$own_work/runtimes/old-runtime.yaml"
-  grep -q 'sandbox_dir' "$own_work/runtimes/old-runtime.yaml" || fail "runtimes/sysbox.yaml mounts no /inner to put back into its old form"
+  grep -q 'sandbox_dir' "$own_work/runtimes/old-runtime.yaml" || fail "runtimes/$own_base.yaml mounts no /inner to put back into its old form"
   chmod -R a+rX "$own_work/runtimes"
   tr -d '\r' < "$here/../docs/runtimes-templates.md" | sed -n '/^# docker-compose.override.yml/,/^```$/p' | sed '$d' | sed "s#\./runtimes:#$own_work/runtimes:#" > "$own_work/override.yml"
   [ "$(grep -c "$own_work/runtimes:/app/runtimes:ro" "$own_work/override.yml")" = 3 ] || { cat "$own_work/override.yml"; fail "the docs' docker-compose.override.yml does not mount the folder into three services"; }
   files=$(sed -n 's/^COMPOSE_FILE=//p' .env | tail -1)
-  { grep -v '^COMPOSE_FILE=\|^ALLOWED_RUNTIMES=\|^HOST_MOUNT_ROOTS=' "$own_work/env"; echo "COMPOSE_FILE=${files:-docker-compose.yml}:$own_work/override.yml"; echo 'ALLOWED_RUNTIMES=sysbox,sysbox-vm,my-runtime,old-runtime'; echo "HOST_MOUNT_ROOTS=$above,$beside_dir"; } > .env
+  { grep -v '^COMPOSE_FILE=\|^ALLOWED_RUNTIMES=\|^HOST_MOUNT_ROOTS=' "$own_work/env"; echo "COMPOSE_FILE=${files:-docker-compose.yml}:$own_work/override.yml"; echo "ALLOWED_RUNTIMES=$own_base,my-runtime,old-runtime"; echo "HOST_MOUNT_ROOTS=$above,$beside_dir"; } > .env
   docker compose up -d --wait docker-filter p9m-executor p9m > "$own_work/up" 2>&1 \
     || { cat "$own_work/up"; docker compose logs --no-color --tail=50 docker-filter p9m-executor p9m; fail "the stack does not come up with the docs' docker-compose.override.yml"; }
   code=$(own_api -o "$own_work/body" -w '%{http_code}' -X POST "${P9M_API:-http://localhost:8081}/sandboxes" -d '{"runtime":"my-runtime","template":"empty"}')
@@ -547,8 +552,8 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
 
   # Host folders. From inside the executor's container, as a container of that sandbox
   with_folder() { # with_folder <a mount as JSON>: the create body of a container of the sandbox that has it
-    printf '{"Image":"%s","Labels":{"com.docker.compose.project":"p9m-%s","com.docker.compose.service":"sandbox","com.docker.compose.project.working_dir":"/opt/sandboxes/admin/p9m-%s"},"HostConfig":{"Runtime":"sysbox-runc","NetworkMode":"none","Mounts":[%s]}}' \
-      "$own_image" "$own_sandbox" "$own_sandbox" "$1"
+    printf '{"Image":"%s","Labels":{"com.docker.compose.project":"p9m-%s","com.docker.compose.service":"sandbox","com.docker.compose.project.working_dir":"/opt/sandboxes/admin/p9m-%s"},"HostConfig":{"Runtime":"%s","NetworkMode":"none","Mounts":[%s]}}' \
+      "$own_image" "$own_sandbox" "$own_sandbox" "$own_oci" "$1"
   }
   by_its_path() { printf '{"Type":"bind","Source":"%s","Target":"/x","ReadOnly":true}' "$1"; }
   of_root() { printf '{"Type":"volume","Source":"%s_host_%s","Target":"/x","ReadOnly":true,"VolumeOptions":{"NoCopy":true}}' "$project" "$(printf %s "$1" | sha256sum | cut -c1-12)"; }
@@ -593,7 +598,7 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
   bare=$(docker run --rm --network none --mount "type=volume,src=$beside_volume,dst=/m,volume-subpath=media,volume-nocopy,readonly" "$HELPER_IMAGE" sh -c 'cat /m/disk1/file 2>/dev/null || echo unseen')
   [ "$bare" = unseen ] || info "this Docker shows a disk below a subpath: the check for it could go"
   code=$(add_mount "$beside_dir/media")
-  [ "$code" = 400 ] && has "$(cat "$own_work/body")" "$beside_dir/media/disk1" && has "$(cat "$own_work/body")" "name $beside_dir/media itself in HOST_MOUNT_ROOTS" \
+  [ "$code" = 400 ] && has "$(cat "$own_work/body")" "$beside_dir/media/disk1" && has "$(cat "$own_work/body")" "name $beside_dir/media in HOST_MOUNT_ROOTS instead of $beside_dir" \
     || fail "a folder with a disk below it: $code $(head -c 400 "$own_work/body")"
   # The disk itself, and the root whole, have it
   for folder in "$beside_dir/media/disk1:/mnt/x/file" "$beside_dir:/mnt/x/media/disk1/file"; do

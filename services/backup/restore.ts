@@ -3,10 +3,11 @@ import { isAdminOwner } from '../allowlist'
 import { parseComposeText } from '../composeCache'
 import { assertMadeAgain } from '../executor/notMadeAgain'
 import { takeDownNow } from '../executor/takeDown'
-import { measurementDone } from '../diskSampler'
+import { measurementDone, volumesReplaced } from '../diskSampler'
 import { hostResources } from '../docker'
 import { formatDuration } from '../duration'
 import { HeldError, holdOf } from '../hold'
+import { readMounts, type HostMount } from '../hostMounts'
 import { changeHold, failHold, holdSandbox, releaseHold } from '../holdWrite'
 import { foxgloveVersion, older } from '../imageMigration'
 import { imageKind } from '../networkMigration'
@@ -287,6 +288,7 @@ async function inPlace(found: FoundBackup, job: Job, d: RestoreDeps): Promise<st
     // Its data will not be that of its newest backup. Now, since afterwards that might not be noted
     changeBackupState(name, backupId, s => ({ ...s, ranSinceBackup: true }))
     await load(name, entry.id, volumes.load, job, d, { emptying: () => { emptied = true } })
+    volumesReplaced(name)
   } catch (err) {
     if (emptied) {
       fail(name, err)
@@ -304,6 +306,10 @@ async function inPlace(found: FoundBackup, job: Job, d: RestoreDeps): Promise<st
 
 // ---- As a new sandbox
 
+/** What is said of the host folders of the sandbox it was, which a new one does not get; null: it had none. clone-sandbox.mjs has the same */
+export const mountsLeft = (mounts: HostMount[]): string | null => mounts.length
+  ? `Its host mounts were not made, since this server's folders may differ (Mounts in its panel): ${mounts.map(m => `${m.host} at ${m.target}${m.readonly ? ' (read-only)' : ''}`).join(', ')}` : null
+
 /**
  * Makes a new sandbox from a backup, left stopped and without backups of its own, as the steps of its job
  * (restoreJobs.ts): looks at the backup (prepared: the settings for the web's create), waits for the web's create and
@@ -312,7 +318,7 @@ async function inPlace(found: FoundBackup, job: Job, d: RestoreDeps): Promise<st
  */
 export async function runRestoreAsNew(rj: RestoreJob, deps: Partial<RestoreDeps> = {}): Promise<void> {
   const { name, owner } = rj
-  let backupAt: string | undefined
+  let backupAt: string | undefined, left: string | null = null
   const note = (result: RestoreResult['result'], message?: string) => noting(name, () => {
     const source = sourceOf(rj.backupId)
     // Nothing with another owner's: every admin's sandbox is the admin's own
@@ -329,15 +335,15 @@ export async function runRestoreAsNew(rj: RestoreJob, deps: Partial<RestoreDeps>
     const d = depsOf(deps)
     if (!found || (found.owner !== owner && !isAdminOwner(owner))) throw new Error(NO_SUCH)
     if (sandboxDir(name)) throw new Error(`Sandbox already exists: ${name}`)
-    await asJob(name, 'restore', job => limited(job, () => asNew(found, rj, job, d)))
+    left = await asJob(name, 'restore', job => limited(job, () => asNew(found, rj, job, d)))
     finishJob(rj)
-    console.log(`[backup] ${name}: made from the backup of ${found.name} of ${backupAt}`)
+    console.log(`[backup] ${name}: made from the backup of ${found.name} of ${backupAt}${left ? `. ${left}` : ''}`)
   } catch (err) {
     failJob(rj, textOf(err))
     note('failed', textOf(err))
     throw err
   }
-  note('ok')
+  note('ok', left ?? undefined)
 }
 
 /** The web's create, done: the sandbox name must be the one held for this job, of its owner (and of that incarnation) */
@@ -392,7 +398,8 @@ export function restoreJobView(owner: string, jobId: string): { phase: JobPhase;
 /** How long the web has to commit once it made the sandbox */
 const COMMIT_WAIT_MS = 10 * 60_000
 
-async function asNew(found: FoundBackup, rj: RestoreJob, job: Job, d: RestoreDeps): Promise<void> {
+/** Returns what it comes without (mountsLeft) */
+async function asNew(found: FoundBackup, rj: RestoreJob, job: Job, d: RestoreDeps): Promise<string | null> {
   const signal = job.abort.signal
   const { name, owner, raw } = rj
   const backup = await look(found, d, signal)
@@ -408,6 +415,7 @@ async function asNew(found: FoundBackup, rj: RestoreJob, job: Job, d: RestoreDep
   try { rules = rulesText === null ? null : forCopy(parseState(rulesText), { mayMonitor: role === 'admin' || admin.ownersMayMonitor, newMode: admin.newMode }) } catch (err) {
     console.error(`[backup] ${name}: the outgoing rules in its backup cannot be read (${textOf(err)}): it has those of a new sandbox`)
   }
+  const left = mountsLeft(readMounts(await orAbort(d.restic.readConfig(found.entry.id, 'docker-compose.yml', signal), signal, 0) ?? ''))
   const settings = { name: raw, create_inner_stack: false, ...settingsFor(backup.manifest, owner, await orAbort(d.host(), signal, 0)) }
   signal.throwIfAborted()
   // Given up while its backup was looked at: never prepared after that
@@ -454,6 +462,7 @@ async function asNew(found: FoundBackup, rj: RestoreJob, job: Job, d: RestoreDep
       releaseHold(name)
     })
     if (stuck) throw new Error(stuck)
+    return left
   } catch (err) {
     const proven = ours()
     if (proven) fail(name, err)

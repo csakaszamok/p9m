@@ -1,7 +1,7 @@
 import { accessOfHost, type HostAccess } from './hosts'
 import { issueTicket, ROUTE_COOKIE_S } from './sign'
 import { LANDING } from './decide'
-import { publicUrl } from '../publicUrl'
+import { publicHost, publicScheme } from '../publicPorts'
 import { getOwnedSandbox } from '../access'
 import { throwSignIn } from '../login/asCaller'
 import type { Principal } from '../principal'
@@ -55,8 +55,8 @@ export async function appTicket(p: Principal, name: string, app: unknown, asked:
   if (a.access === 'public') return { status: 404, body: { error: 'a public app needs no ticket' } }
   const ticket = issueTicket(target.host, { sub: owner, role: p.role }, asked, ROUTE_COOKIE_S)
   // Over Purgatorium's own scheme, as /auth/app/start
-  const scheme = publicUrl().startsWith('https://') ? 'https:' : 'http:'
-  const url = new URL(`${scheme}//${target.host}${LANDING}`)
+  const scheme = publicScheme()
+  const url = new URL(`${scheme}://${publicHost(target.host, scheme)}${LANDING}`)
   url.searchParams.set('ticket', ticket)
   url.searchParams.set('rd', target.path || '/')
   d.log(`[app-ticket] ${p.sub} via ${p.via}${p.sandbox ? ` (limited to ${p.sandbox})` : ''}: ${name} ${target.host}`)

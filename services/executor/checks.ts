@@ -105,6 +105,8 @@ export const ACCESS: Record<OpName, Who> = {
   'host.webNetworks': 'admin',
 
   'sandboxes.list': 'list',
+  'sandboxes.pause': 'admin',
+  'sandboxes.resume': 'admin',
   'sandbox.state': 'named',
   'sandbox.busy': 'named',
   'sandbox.stats': 'named',
@@ -202,6 +204,11 @@ export const ACCESS: Record<OpName, Who> = {
 /** What only someone signed in in the browser may do: a token, which an agent has, lifts no lock and gives no permission */
 const SESSION_ONLY: ReadonlySet<OpName> = new Set<OpName>(['sandbox.lock', 'sandbox.unlock', 'copyConsent.set'])
 
+/** What only the admin's scripts beside the server do (scripts/pause.mjs): no browser stops everyone's sandboxes at once.
+ * Here only sessions and people's tokens are kept out: ADMIN_TOKEN comes with the same `via` as those scripts. The route
+ * tells the two apart and refuses it (byAdminScript, routes/pause.ts) */
+const SCRIPT_ONLY: ReadonlySet<OpName> = new Set<OpName>(['sandboxes.pause', 'sandboxes.resume'])
+
 /** What goes over the socket besides the operations (server.ts) */
 export const STREAM_OPS = ['sandbox.shell', 'sandbox.shellResize', 'sandbox.shellExit', 'sandbox.shellKill', 'files.download', 'files.upload', 'inner.logs', 'inner.shell'] as const
 export type StreamOp = typeof STREAM_OPS[number]
@@ -289,6 +296,10 @@ export function checked(inner: Executor, given: Partial<CheckDeps> = {}): Execut
     // The server names a new sandbox. Only restore-backups.mjs, with the admin token, gives the name a backup has; a
     // restore as new's create is its follow-up, whose name followUp.ts pins to the job's
     if (args.rawName !== undefined && !followUp && !(isAdmin(p) && p.via === 'admin-token')) throw refused('rawName: the server names a new sandbox')
+    if (args.mounts) {
+      if (!isAdmin(p)) throw refused('mounts: only the admin mounts a host folder')
+      await checkFolders(args.mounts, () => false)
+    }
     if (args.limits) await withinLimits(p, args.limits)
   }
 
@@ -306,13 +317,17 @@ export function checked(inner: Executor, given: Partial<CheckDeps> = {}): Execut
   }
 
   async function checkMounts(args: OpIn<'sandbox.setMounts'>): Promise<void> {
-    const { cleanPath, sameMount, underRoot } = await import('../hostMounts')
-    const deps = await d()
-    const roots = deps.mountRoots()
-    const has = deps.mountsNow(args.name)
-    for (const [i, m] of args.mounts.entries()) {
-      // One it has gives nothing new: another can be taken away beside it, also with other roots since
-      if (has.some(sameMount(m))) continue
+    const { sameMount } = await import('../hostMounts')
+    const has = (await d()).mountsNow(args.name)
+    // One it has gives nothing new: another can be taken away beside it, also with other roots since
+    await checkFolders(args.mounts, m => has.some(sameMount(m)))
+  }
+
+  async function checkFolders(mounts: HostMount[], known: (m: HostMount) => boolean): Promise<void> {
+    const { cleanPath, underRoot } = await import('../hostMounts')
+    const roots = (await d()).mountRoots()
+    for (const [i, m] of mounts.entries()) {
+      if (known(m)) continue
       // As text: the executor has none of the host's folders. Docker says whether it is there
       if (cleanPath(m.host) !== m.host || !underRoot(m.host, roots)) throw refused(`mounts[${i}].host: not a folder that may be mounted`)
       if (cleanPath(m.target) !== m.target) throw refused(`mounts[${i}].target: not a path that may be used`)
@@ -353,6 +368,7 @@ export function checked(inner: Executor, given: Partial<CheckDeps> = {}): Execut
       case 'open': break
     }
     if (SESSION_ONLY.has(op) && p.via !== 'session') throw refused(`only from a browser session: ${op}`)
+    if (SCRIPT_ONLY.has(op) && p.via !== 'admin-token') throw refused(`only for the admin's scripts: ${op}`)
     if (op === 'sandbox.setLimits') await withinLimits(p, (args as OpIn<'sandbox.setLimits'>).limits)
     if (op === 'sandbox.setMounts') await checkMounts(args as OpIn<'sandbox.setMounts'>)
     return p

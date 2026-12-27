@@ -1,6 +1,7 @@
 import { accessOfHost, type HostAccess } from './hosts'
 import { mayOpen, type Access } from './level'
 import { hubEnabled, hubUrl } from '../hub/config'
+import { publicHost } from '../publicPorts'
 import { userUrl } from '../userHost'
 import { APP_COOKIE, redeemTicket, readAppCookie, appCookieValue, appCookieHeader } from './sign'
 import { signedOutAt } from './signouts'
@@ -19,6 +20,15 @@ export const LANDING = '/__p9m/auth'
 // Signing in for an app is the users' (USER_HOST when on); for an invited app, the Hub's (its people sign in there)
 export const startUrl = (target: string, env: NodeJS.ProcessEnv = process.env, access?: Access) =>
   `${access === 'invited' && hubEnabled(env) ? hubUrl(env) : userUrl(env)}/auth/app/start?rd=${encodeURIComponent(target)}`
+
+/** An app's address as it goes to the browser: always on Purgatorium's own port for its scheme (none for 80 and 443) */
+export function appAddress(target: URL, env: NodeJS.ProcessEnv = process.env): string {
+  const url = new URL(target)
+  // First, as a host without a port leaves the port as it is
+  url.port = ''
+  url.host = publicHost(target.hostname, target.protocol === 'https:' ? 'https' : 'http', env)
+  return url.toString()
+}
 
 export function withoutAppCookie(cookie: string): string {
   return cookie.split(';').map(c => c.trim()).filter(c => c && !c.startsWith(`${APP_COOKIE}=`)).join('; ')
@@ -40,14 +50,16 @@ export async function decide(r: { host: string; proto: string; uri: string; cook
   const a = await d.access(host)
   if (!a) return { status: 404, headers: {} }
   if (a.access === 'public') return { status: 200, headers: { Cookie: r.cookie, 'X-P9m-User': '' } }
+  // The ticket and the cookie are for the name; the redirects need the port
+  const origin = `${proto}://${publicHost(host, proto, d.env)}`
   const url = new URL(r.uri || '/', `${proto}://${host}`)
   if (url.pathname === LANDING) {
     const redeemed = redeemTicket(url.searchParams.get('ticket') ?? '', host)
     const viewer = redeemed && asNow(redeemed, d.env)
     if (viewer && !signedOutSince(viewer) && mayOpen(a.access, viewer, a.owner, d.env, a.allow ?? [])) {
-      return { status: 302, headers: { Location: `${proto}://${host}${localPath(url.searchParams.get('rd'))}`, 'Set-Cookie': appCookieHeader(appCookieValue(host, { sub: viewer.sub, role: viewer.role }, Date.now(), viewer.cookieS, viewer.issuedAt), proto === 'https', viewer.cookieS), 'Cache-Control': 'no-store' } }
+      return { status: 302, headers: { Location: `${origin}${localPath(url.searchParams.get('rd'))}`, 'Set-Cookie': appCookieHeader(appCookieValue(host, { sub: viewer.sub, role: viewer.role }, Date.now(), viewer.cookieS, viewer.issuedAt), proto === 'https', viewer.cookieS), 'Cache-Control': 'no-store' } }
     }
-    return { status: 302, headers: { Location: startUrl(`${proto}://${host}/`, d.env, a.access), 'Cache-Control': 'no-store' } }
+    return { status: 302, headers: { Location: startUrl(`${origin}/`, d.env, a.access), 'Cache-Control': 'no-store' } }
   }
   const viewer = cookieValues(r.cookie).map(v => readAppCookie(v, host)).map(v => v && asNow(v, d.env)).find(v => v && !signedOutSince(v) && mayOpen(a.access, v, a.owner, d.env, a.allow ?? [])) ?? null
   if (viewer && mayOpen(a.access, viewer, a.owner, d.env, a.allow ?? [])) {
@@ -55,5 +67,5 @@ export async function decide(r: { host: string; proto: string; uri: string; cook
   }
   // No cookie, or one of a user who may not open it: to Purgatorium, which signs in, or shows the refusal page
   // and issues no ticket (so no redirect loop)
-  return { status: 302, headers: { Location: startUrl(`${proto}://${host}${url.pathname}${url.search}`, d.env, a.access), 'Cache-Control': 'no-store' } }
+  return { status: 302, headers: { Location: startUrl(`${origin}${url.pathname}${url.search}`, d.env, a.access), 'Cache-Control': 'no-store' } }
 }

@@ -216,7 +216,7 @@ export async function setMounts(name: string, status: string, asked: HostMount[]
       throw new MountError(isNew(broken.mount) ? broken.problem
         : `nothing was changed, since the sandbox would not start again with its mount on ${broken.mount.target}: ${broken.problem}. Put that right or unmount it first; if several are like that, stop the sandbox and unmount them one by one`, 400)
     }
-    if (mounts.some(m => isNew(m) && !m.readonly)) await assertHardened(text, next, { dir: path.dirname(file), stack: to.stack, look })
+    if (mounts.some(m => isNew(m) && !m.readonly)) await assertHardened(text, next, { dir: path.dirname(file), stack: to.stack, look, own: known.own })
   }
   if (status === 'running') assertNotHeld(file) // before anything is changed
   if (status !== 'deep_sleep' && !nameNotMadeAgain(name) && notMovedWhy(name) && await withTheMove(name, file, status, mounts, to, mounts.some(isNew))) return mounts

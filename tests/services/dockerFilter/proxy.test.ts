@@ -7,6 +7,8 @@ import crypto from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { startFilter } from '../../../services/dockerFilter/proxy'
 import { dockerHost } from '../../../services/dockerFilter/p9mHost'
+import { INSIDE_ROOT_RULE } from '../../../services/dockerFilter/p9mRules'
+import { hostRootVolume } from '../../../services/dockerFilter/volumeNames'
 import type { Mode } from '../../../services/dockerFilter/p9mProxy'
 
 const WIN = process.platform === 'win32'
@@ -46,12 +48,12 @@ const json = (body: unknown, status = 200): Handler => (_req, res) => {
 }
 
 /** mode: of the rule whose container Sablier starts and stops; off here, but in that rule's own tests */
-async function filter(upstream: string, mode: Mode = 'off', sandboxesMount = path.join(os.tmpdir(), 'p9m-no-sandboxes')) {
+async function filter(upstream: string, mode: Mode = 'off', sandboxesMount = path.join(os.tmpdir(), 'p9m-no-sandboxes'), env: Record<string, string> = {}) {
   const lines: string[] = []
   const traefik = sock('traefik'), sablier = sock('sablier')
   const f = await startFilter({
     upstream, log: l => lines.push(l),
-    listeners: [{ client: 'traefik', path: traefik }, { client: 'sablier', path: sablier, mode, host: dockerHost({ upstream, env: {}, sandboxesMount, self: () => 'self' }) }],
+    listeners: [{ client: 'traefik', path: traefik }, { client: 'sablier', path: sablier, mode, host: dockerHost({ upstream, env, sandboxesMount, self: () => 'self' }) }],
   })
   cleanups.push(() => f.close())
   return { traefik, sablier, lines }
@@ -383,6 +385,37 @@ describe("docker filter: whose container Sablier starts, stops and waits for", (
     expect((await call(g.sablier, 'POST', '/containers/nextcloud/start')).status).toBe(204)
     expect(e.seen).toHaveLength(1)
     for (const s of [f.sablier, g.sablier]) expect((await call(s, 'POST', '/containers/create')).status).toBe(403)
+  })
+
+  it("one that has the volume of a folder of HOST_MOUNT_ROOTS inside another one there is not started, only stopped", async () => {
+    let silent = false
+    const has = (root: string) => [{ Type: 'volume', Name: hostRootVolume('p9m', root) }]
+    const made: Record<string, unknown[]> = { 'p9m-in': has('/data/media'), 'p9m-wide': has('/data'), 'p9m-none': [] }
+    const docker = () => fakeDocker((req, res) => {
+      const [, id, act] = /^\/containers\/([^/?]+)\/(\w+)/.exec(req.url ?? '') ?? []
+      if (req.url === '/info') return json({ DockerRootDir: silent ? null : '/var/lib/docker' })(req, res)
+      if (req.url?.startsWith('/containers/json')) return json([])(req, res)
+      const volume = /^\/volumes\/([^/?]+)$/.exec(req.url ?? '')?.[1], device = volume && ['/data/media', '/data', '/srv/media'].find(r => hostRootVolume('p9m', r) === volume)
+      if (volume) return silent ? json([])(req, res) : json({ Name: volume, Driver: 'local', Labels: null, Mountpoint: '/v', Options: { type: 'none', o: 'rbind,rslave', device } })(req, res)
+      if (act === 'json') return json({ Id: id, Config: { Labels: id === 'self' ? CONTAINERS.self.labels : sandboxOf(id, 'sandbox') }, Mounts: made[id] ?? [{ Destination: '/opt/sandboxes', Source: '/srv/p9m/opt/sandboxes' }] })(req, res)
+      res.writeHead(204); res.end()
+    })
+    const at = async (HOST_MOUNT_ROOTS: string, mode: Mode = 'enforce') => {
+      const f = await filter((await docker()).path, mode, undefined, { HOST_MOUNT_ROOTS, HOST_SANDBOXES_DIR: '/srv/p9m/opt/sandboxes' })
+      return { f, status: async (name: string, act = 'start') => (await call(f.sablier, 'POST', `/containers/${name}/${act}`)).status }
+    }
+    const both = await at('/data/media,/data')
+    expect([await both.status('p9m-in'), await both.status('p9m-in', 'stop'), await both.status('p9m-wide'), await both.status('p9m-none')]).toEqual([403, 204, 204, 204])
+    expect(both.f.lines).toContain(`refused sablier POST /containers/p9m-in/start: ${INSIDE_ROOT_RULE}: container`)
+    // Taken out of the list, with the wider one there
+    for (const roots of ['/data', '/data,/other']) { const one = await at(roots); expect([await one.status('p9m-in'), await one.status('p9m-in', 'stop'), await one.status('p9m-wide')], roots).toEqual([403, 204, 204]) }
+    // By itself in the list, or beside a wider one that is not taken
+    for (const roots of ['/data/media', '/data/media,/other', '']) expect(await (await at(roots)).status('p9m-in'), roots).toBe(204)
+    made['p9m-in'] = has('/srv/media'); expect(await (await at('/srv/media,/srv')).status('p9m-in')).toBe(204)
+    made['p9m-in'] = has('/data/media'); expect(await (await at('/data/media,/data', 'report')).status('p9m-in')).toBe(204)
+    // It cannot be told: as any look at Docker that fails, and only for one that has such a volume
+    silent = true; const deaf = await at('/data/media,/data')
+    expect([await deaf.status('p9m-in'), await deaf.status('p9m-none')]).toEqual([502, 204])
   })
 
   it('a locked sandbox that sleeps is not started; one that still runs may be, and either is stopped', async () => {

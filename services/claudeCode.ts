@@ -2,6 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import { CLAUDE_CODE_SUBDOMAIN } from './claudeCodeName'
 import { appsDomain } from './domains'
+import { publicTcp } from './publicPorts'
 import { rawNameOf } from './naming'
 import { readSandboxFileIfAny } from './sandboxFs'
 import { sandboxParent } from './sandboxPaths'
@@ -25,5 +26,5 @@ export function claudeCodeInfo(name: string, usersDir = sandboxParent(name)): { 
   const parsed = parsePublicKey(pub)
   if ('error' in parsed) return null
   const raw = rawNameOf(name) ?? name
-  return { address: `${raw}-${CLAUDE_CODE_SUBDOMAIN}-tcp.${appsDomain()}:443`, user: SSH_USER, host_keys: [parsed.line] }
+  return { address: publicTcp(`${raw}-${CLAUDE_CODE_SUBDOMAIN}-tcp.${appsDomain()}`), user: SSH_USER, host_keys: [parsed.line] }
 }

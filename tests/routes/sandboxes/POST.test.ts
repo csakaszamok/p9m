@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest'
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 
 vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
 // Every runtime, as in development (the default, sysbox only, has its own test)
@@ -25,23 +25,25 @@ vi.mock('../../../services/templateLoader', () => {
     { name: 'starter', compose: { services: { portainer: {} } } },
     { name: 'tcp-demo', compose: { services: { db: {} } } },
     { name: 'empty', compose: {} },
+    { name: 'workspace', needs_mount: '/mnt/workspace', compose: { services: { workspace: {} } } },
   ]
   return { listTemplates: () => all, loadTemplate: (n: string) => all.find(t => t.name === n) }
 })
 // Docker Desktop for Windows with KVM only where a test says so (qemu otherwise is refused as the wrong host)
 let desktopWindows = false
-vi.mock('../../../services/qemuHost', () => ({ KVM_UNCHECKED: 'cannot check KVM right now', onDockerDesktopWindows: vi.fn(async () => desktopWindows), kvmProblem: vi.fn(async () => null) }))
+vi.mock('../../../services/qemuHost', () => ({ KVM_UNCHECKED: 'cannot check KVM right now', onDockerDesktop: vi.fn(async () => desktopWindows), onDockerDesktopWindows: vi.fn(async () => desktopWindows), kvmProblem: vi.fn(async () => null) }))
 vi.mock('../../../services/runtimeLoader', () => ({
   listRuntimes: () => [{ name: 'kata' }, { name: 'sysbox' }, { name: 'qemu' }],
   oldRuntime: (n: string) => n === 'mine' ? 'The runtime mine is written for a Purgatorium before 0.26' : undefined,
   readRuntime: (n: string) => {
     const runtime = n === 'sysbox' ? 'sysbox-runc' : n === 'kata' ? 'kata' : undefined
-    return { name: n, docker_compose: { services: { sandbox: runtime ? { runtime } : {} } } }
+    return { name: n, docker_compose: { services: { sandbox: { ...(runtime ? { runtime } : {}), volumes: ['docker_data:/var/lib/docker'] } } } }
   }
 }))
 
 const { default: handler } = await import('../../../routes/sandboxes/POST')
 const { sandboxService } = await import('../../../services/sandbox')
+const { reserveSandboxSlot } = await import('../../../services/quota')
 const { LoginDownError } = await import('../../../services/login/client')
 
 describe('POST /sandboxes', () => {
@@ -50,6 +52,15 @@ describe('POST /sandboxes', () => {
     if (auth) headers.Authorization = auth
     return new Request('http://localhost/sandboxes', { method: 'POST', headers, body: JSON.stringify(body) })
   }
+
+  it('with other public ports the new sandbox\'s addresses have them; the registry\'s name, used inside it, has not', async () => {
+    const made = { name: 'k3x9q2', docker_host: '', registry_url: 'registry.lvh.me', tunnel_urls: ['k3x9q2-portainer.lvh.me'], extras: { portainer_url: 'http://k3x9q2-portainer.lvh.me', portainer_password: 'pw' } }
+    vi.stubEnv('HTTP_PORT', '8080')
+    try {
+      vi.mocked(sandboxService.createSandbox).mockResolvedValueOnce(made as never)
+      expect(await (await handler(jsonReq({}))).json()).toEqual({ ...made, tunnel_urls: ['k3x9q2-portainer.lvh.me:8080'], extras: { portainer_url: 'http://k3x9q2-portainer.lvh.me:8080', portainer_password: 'pw' } })
+    } finally { vi.stubEnv('HTTP_PORT', undefined) }
+  })
 
   it('returns 201 with docker_host and the name the server gave', async () => {
     const res = await handler(jsonReq({}))
@@ -240,9 +251,21 @@ describe('POST /sandboxes', () => {
       expect((await kata.json()).error).toMatch(/kata is not allowed on this server/)
       const def = await handler(jsonReq({}))
       expect(def.status).toBe(400)
-      expect((await def.json()).error).toMatch(/sysbox is not installed on this host.*install sysbox/)
+      expect((await def.json()).error).toMatch(/neither gVisor nor sysbox is installed on this host.*install-gvisor\.sh.*or install sysbox/)
       expect(sandboxService.createSandbox).not.toHaveBeenCalled()
     } finally { vi.stubEnv('ALLOWED_RUNTIMES', 'all'); _resetDefaultRuntime(); hostRuntimes = WITH_SYSBOX }
+  })
+
+  it('a Docker that does not list its runtimes: a create without a runtime is a 503 to try again, nothing created', async () => {
+    const { _resetDefaultRuntime } = await import('../../../services/defaultRuntime')
+    const { dockerRuntimes } = await import('../../../services/docker')
+    _resetDefaultRuntime()
+    vi.mocked(sandboxService.createSandbox).mockClear()
+    vi.mocked(dockerRuntimes).mockRejectedValueOnce(new Error('connect ENOENT'))
+    // Thrown: services/webAnswer.ts makes the answer of it, as of a host Docker does not name yet
+    await expect(handler(jsonReq({}))).rejects.toMatchObject({ status: 503, message: expect.stringMatching(/try again in a minute/) })
+    expect(sandboxService.createSandbox).not.toHaveBeenCalled()
+    _resetDefaultRuntime()
   })
 
   it('a runtime not in ALLOWED_RUNTIMES: 400, nothing created (the default too, saying so)', async () => {
@@ -386,7 +409,7 @@ describe('POST /sandboxes', () => {
     vi.mocked(sandboxService.createSandbox).mockClear()
     const res = await handler(jsonReq({ runtime: 'sysbox' }))
     expect(res.status).toBe(400)
-    expect((await res.json()).error).toMatch(/sysbox is not installed on this host/)
+    expect((await res.json()).error).toMatch(/neither gVisor nor sysbox is installed on this host/)
     expect(sandboxService.createSandbox).not.toHaveBeenCalled()
     _resetDefaultRuntime(); hostRuntimes = WITH_SYSBOX
   })
@@ -409,5 +432,79 @@ describe('POST /sandboxes with an owner', () => {
   })
   it('a user cannot name another owner', async () => {
     expect((await handler(req({ owner: 'alice@example.com' }, 'Bearer p9m_user'))).status).toBe(403)
+  })
+})
+
+describe('POST /sandboxes with host folders', () => {
+  const FOLDER = { host: '/srv/shared/shop', target: '/mnt/workspace', readonly: false }
+  const post = async (body: unknown, auth = 'Bearer admin-secret') => {
+    const res = await handler(new Request('http://localhost/sandboxes', { method: 'POST', headers: { authorization: auth, 'content-type': 'application/json' }, body: JSON.stringify(body) }))
+    return { status: res.status, error: (await res.json()).error as string | undefined }
+  }
+  const mountsMade = () => vi.mocked(sandboxService.createSandbox).mock.lastCall?.[1].mounts
+  beforeEach(() => { vi.stubEnv('HOST_MOUNT_ROOTS', '/srv/shared,/data'); vi.mocked(sandboxService.createSandbox).mockClear(); vi.mocked(reserveSandboxSlot).mockClear() })
+  afterEach(() => { vi.stubEnv('HOST_MOUNT_ROOTS', undefined) })
+
+  it('the admin gives them with the create, each with its defaults', async () => {
+    expect((await post({ template: 'workspace', mounts: [FOLDER, { host: '/data/', readonly: true }] })).status).toBe(201)
+    expect(mountsMade()).toEqual([FOLDER, { host: '/data', target: '/mnt/data', readonly: true }])
+    expect((await post({})).status).toBe(201)
+    expect(vi.mocked(sandboxService.createSandbox).mock.lastCall?.[1]).not.toHaveProperty('mounts')
+  })
+  it('nobody else does, not with an empty list either', async () => {
+    for (const auth of ['Bearer p9m_user', 'Bearer p9m_creator']) for (const mounts of [[FOLDER], [], null, 'x']) {
+      expect(await post({ mounts }, auth), `${auth} ${JSON.stringify(mounts)}`).toEqual({ status: 403, error: 'only the administrator can mount host folders' })
+    }
+    expect(sandboxService.createSandbox).not.toHaveBeenCalled()
+  })
+  it('what a user sends there is refused before it is read, whatever it holds', async () => {
+    const no = { status: 403, error: 'only the administrator can mount host folders' }
+    expect(await post({ mounts: [{ host: { toString: 1 } }] }, 'Bearer p9m_user')).toEqual(no)
+    expect(await post({ mounts: [{ host: '/a', target: { toString: 1 } }] }, 'Bearer p9m_user')).toEqual(no)
+    expect(await post({ mounts: [{ host: { toString: 1 } }] })).toMatchObject({ status: 400 })
+  })
+  it.each([
+    ['no list', { host: '/srv/shared' }, /^mounts must be a list/],
+    ['no list', null, /^mounts must be a list/],
+    ['too many', Array.from({ length: 51 }, (_, i) => ({ host: '/data', target: `/mnt/${i}` })), /^at most 50 mounts/],
+    ['nothing in it', [null], /^mounts\[0\]: Body must be a JSON object/],
+    ['outside the roots', [FOLDER, { host: '/etc' }], /^mounts\[1\]: \/etc is not under HOST_MOUNT_ROOTS/],
+    ['beside a root', [{ host: '/srv/shared2' }], /is not under/],
+    ['.. in it', [{ host: '/srv/shared/../../etc' }], /absolute path/],
+    ['a variable', [{ host: '/srv/shared/$HOME' }], /absolute path/],
+    ['a system folder', [{ ...FOLDER, target: '/etc/cron.d' }], /system directory/],
+    ["over the sandbox's own data", [{ ...FOLDER, target: '/var/lib/docker/x' }], /own mount/],
+    ['two at one place', [FOLDER, { host: '/data', target: '/mnt/workspace/' }], /^mounts\[1\]: .*already mounted/],
+    ['read-only as a word', [{ ...FOLDER, readonly: 'yes' }], /true or false/],
+  ])('%s: 400, nothing made', async (_what, mounts, why) => {
+    const r = await post({ mounts })
+    expect(r).toEqual({ status: 400, error: expect.stringMatching(why) })
+    expect(sandboxService.createSandbox).not.toHaveBeenCalled()
+    expect(reserveSandboxSlot).not.toHaveBeenCalled()
+  })
+  it('off on this server, or / named there: 409 with what to do, as for a mount added later', async () => {
+    vi.stubEnv('HOST_MOUNT_ROOTS', '')
+    expect(await post({ mounts: [FOLDER] })).toEqual({ status: 409, error: expect.stringMatching(/^host mounts are off on this server/) })
+    vi.stubEnv('HOST_MOUNT_ROOTS', '/')
+    expect(await post({ mounts: [FOLDER] })).toEqual({ status: 409, error: expect.stringMatching(/the whole host/) })
+    expect(sandboxService.createSandbox).not.toHaveBeenCalled()
+  })
+  it("a template that needs one there: 400 without it, whoever asks", async () => {
+    for (const [body, auth] of [[{}, 'admin-secret'], [{}, 'p9m_user'], [{ mounts: [{ ...FOLDER, target: '/mnt/other' }] }, 'admin-secret']] as const) {
+      expect(await post({ template: 'workspace', ...body }, `Bearer ${auth}`)).toEqual({ status: 400, error: expect.stringMatching(/^the template workspace needs a host folder on \/mnt\/workspace/) })
+    }
+    expect(sandboxService.createSandbox).not.toHaveBeenCalled()
+  })
+  // Neither a copy (clone-sandbox.mjs) nor a backup has the host folder: they make no stack, and the admin mounts one again
+  it('but a copy and a restore, which make no stack, come without', async () => {
+    expect((await post({ template: 'workspace', create_inner_stack: false })).status).toBe(201)
+    const { createSandboxRequest } = await import('../../../services/sandboxCreate')
+    const res = await createSandboxRequest({ sub: 'u@example.com', role: 'user', via: 'session' } as never, { name: 'shop', template: 'workspace', runtime: 'sysbox', create_inner_stack: false }, { restoreJob: 'job' })
+    expect(res.status).toBe(201)
+  })
+  it('what the executor says of the folder is the answer', async () => {
+    const { MountError } = await import('../../../services/hostMounts')
+    vi.mocked(sandboxService.createSandbox).mockRejectedValueOnce(new MountError('the host folder /data/x does not exist', 400))
+    expect(await post({ mounts: [{ host: '/data/x' }] })).toEqual({ status: 400, error: 'the host folder /data/x does not exist' })
   })
 })

@@ -19,13 +19,15 @@ import { MOVE_FILE } from './egress/state'
 import { isCreating, markWoken } from './executor/busy'
 import { serial } from './executor/egress'
 import { applyMode } from './executor/egressFiles'
-import { announceStarted } from './executor/events'
+import { announceStarted, announceStopped } from './executor/events'
 import { lookAtFolder, noRootWords, rememberLooks, type Look } from './executor/hostFolders'
-import { clearProblem, fileTurn, isKept, movingDone, noteMoving, readMoving, setProblem, settled, type Ran } from './executor/moveState'
+import { barredBy, hostVolumesIn, insideRootOf, keepBarred, wasToRun } from './executor/hostRoots'
+import { asking, clearProblem, fileTurn, isBarred, isKept, isRoundAhead, isUnanswered, movingDone, noteBarred, noteMoving, readMoving, roundAhead, setProblem, settled, type Ran } from './executor/moveState'
 import { nameNotMadeAgain } from './executor/notMadeAgain'
 import { dropInner } from './executor/innerLink'
 import { heldElsewhere, OF_ANOTHER } from './executor/otherInstall'
 import { assertMountsAllowed, ownFolders, stackOfFiles } from './executor/ownFolders'
+import { addPaused, pausing, readPaused } from './executor/pausedList'
 import { assertOwnHolder, baseOfPin, beginMove, copiesInUse, copyInUse, copyOldSystem, dropOldSystem, ensureHolder, makeOverlays, oldSystemBytes, putBackWhole, RenamedError, undoMove } from './executor/systemBase'
 import { assertWouldBeMade, filterHost, refusedBy } from './executor/wouldBeRefused'
 import { assertNotHeld, HeldError, heldMeanwhile, holdIn, resumingIn, skipHeld } from './hold'
@@ -33,6 +35,7 @@ import { wakeAfterHold } from './holdWrite'
 import { hostMountRoots, readMounts } from './hostMounts'
 import { imagesThisHostRuns } from './imageMigration'
 import { lockIn } from './lock'
+import { forgetRefusal, noteBarredStart } from './mountRefusal'
 import { isDindText, runtimeImages } from './networkMigration'
 import { isRemoving } from './removing'
 import { readSandboxFileIfAny, writeSandboxFileAtomic } from './sandboxFs'
@@ -59,8 +62,8 @@ const docker = (args: string[], timeout = 0) => promisify(execFile)('docker', ar
 
 /** It was not touched: its old containers, if it has any, can be started as they are */
 export class NotMovedError extends Error {
-  /** renamed: nor can those be started (RenamedError) */
-  constructor(message: string, readonly log = message, readonly renamed = false) { super(message) }
+  /** renamed: nor can those be started (RenamedError); barred: nor may they be, for a volume they have (barredBy); unanswered: since Docker did not answer, to the move or to whether those may be started */
+  constructor(message: string, readonly log = message, readonly renamed = false, readonly barred = false, readonly unanswered = false) { super(message) }
 }
 
 /** What is asked of Docker once for a whole round */
@@ -69,7 +72,7 @@ class Round {
   constructor(readonly look: Look = lookAtFolder) {}
   private ask<T>(key: string, work: () => Promise<T>): Promise<T> {
     let p = this.once.get(key) as Promise<T> | undefined
-    if (!p) { p = work(); this.once.set(key, p); p.catch(() => this.once.delete(key)) }
+    if (!p) { p = asking(work()); this.once.set(key, p); p.catch(() => this.once.delete(key)) }
     return p
   }
   private pulls = new Map<string, Promise<unknown>>()
@@ -98,9 +101,7 @@ class Round {
   }
 }
 
-/** A round is still to come, or under way: until then also a new file may have old containers */
-let ahead = false
-export const roundAhead = (): void => { ahead = true }
+export { roundAhead }
 
 /** Purgatorium's own project, asked once: it is the same for as long as this runs. Null: Docker does not say now */
 let ownStack: string | undefined
@@ -117,9 +118,13 @@ async function ofAnotherStack(text: string): Promise<boolean> {
   return stack !== null && names.some(n => n !== sandboxesVolume(stack) && !n.startsWith(`${stack}_host_`))
 }
 
-/** Whether a start has to look closer, told from its file, and from what kept it back before: that may be put right by now */
+/** Its file was changed for the folders of HOST_MOUNT_ROOTS (executor/hostRoots.ts) and its containers not, or neither could be */
+const ofOtherRoots = async (name: string, text: string): Promise<boolean> =>
+  text.includes('_host_') && (madeBefore(text, await projectContainers(name)) || await insideRootOf(hostVolumesIn(text)) !== null)
+
+/** Whether a start has to look closer, told from its file, and from what kept it back before: that may be put right by now. Until the round is over also a new file may have old containers */
 const mayNeed = async (name: string, text: string, own: string): Promise<boolean> =>
-  isKept(name) || (settled.get(name) !== text && (ahead || oldOverlays(text).length > 0 || hostPathsIn(text).size > 0 || namesAnotherFolder(text, own) || readMoving()[name] !== undefined || await ofAnotherStack(text)))
+  isKept(name) || (settled.get(name) !== text && (isRoundAhead() || oldOverlays(text).length > 0 || hostPathsIn(text).size > 0 || namesAnotherFolder(text, own) || readMoving()[name] !== undefined || await ofAnotherStack(text) || await ofOtherRoots(name, text)))
 
 const under = new Map<string, Promise<unknown>>()
 
@@ -175,15 +180,24 @@ const shapeOf = (list: ProjectContainers): string => [wasOf(list), ...list.map(c
 
 const hasOwn = (list: ProjectContainers): boolean => list.some(c => c.service === 'sandbox')
 
+/** Whether its old containers may be started again after all: not when Docker does not tell */
+const mayRunAgain = (list: ProjectContainers): Promise<boolean> => barredBy(list).then(barred => barred === null, () => false)
+
 /** list: its containers now; null: not known */
-function kept(name: string, err: unknown, list: ProjectContainers | null): NotMovedError {
+async function kept(name: string, err: unknown, list: ProjectContainers | null): Promise<NotMovedError> {
   const why = messageOf(err)
+  let unanswered = isUnanswered(err)
+  const barred = list && await barredBy(list).catch(() => { unanswered = true; return null })
+  if (barred) {
+    const until = keepBarred(name, why, barred)
+    return new NotMovedError(`${why}. ${until}`, `${forLog(err)}. ${until}`, err instanceof RenamedError, true, unanswered)
+  }
   // An earlier try was cut short with it stopped, or it did not start again
   const down = list !== null && readMoving()[name] === 'running' && wasOf(list) !== 'running'
   const until = list && !hasOwn(list) ? 'It cannot start until then'
     : down ? 'It ran, and its old containers are stopped now: a visit to its address wakes them. Until then its settings cannot be changed' : 'Until then it goes on with its old containers, and its settings cannot be changed'
   setProblem(name, { why: `This sandbox was not made anew for this version of Purgatorium: ${why}. ${until}. Once that is put right, restart the sandbox`, state: 'kept' })
-  return new NotMovedError(why, forLog(err), err instanceof RenamedError)
+  return new NotMovedError(why, forLog(err), err instanceof RenamedError, false, unanswered)
 }
 
 async function move(name: string, dir: string, o: MoveOptions): Promise<'moved' | 'nothing' | 'held'> {
@@ -202,14 +216,14 @@ async function tryMove(name: string, dir: string, o: MoveOptions): Promise<'move
     if (before === null) return 'nothing'
     let list: ProjectContainers | null = null
     try {
-      list = await projectContainers(name)
+      list = await asking(projectContainers(name))
       const plan = await prepare(name, dir, before, list, o, round)
       if (typeof plan === 'string') return plan
       const did = await fileTurn(name, async () => {
         if (isRemoving(name) || textNow(file) === null) return 'held' as const
         if (o.start) assertNotHeld(file)
         else if (skipHeld('subpaths', name, dir)) return 'held' as const
-        if (textNow(file) !== before || shapeOf(await projectContainers(name)) !== shapeOf(plan.list)) return 'changed' as const
+        if (textNow(file) !== before || shapeOf(await asking(projectContainers(name))) !== shapeOf(plan.list)) return 'changed' as const
         return replace(name, dir, plan, round, o.start === true)
       })
       if (did !== 'changed') return did
@@ -219,7 +233,7 @@ async function tryMove(name: string, dir: string, o: MoveOptions): Promise<'move
       const now = textNow(file)
       if (now === null || isRemoving(name)) return 'held'
       if (now !== before && tries < 5) continue
-      throw kept(name, err, list)
+      throw await kept(name, err, list)
     }
     console.log(`[subpaths] ${name}: it was changed or stopped meanwhile, looked at again`)
   }
@@ -242,13 +256,17 @@ async function prepare(name: string, dir: string, before: string, list: ProjectC
   const hold = holdIn(dir) ?? resumingIn(dir)
   const want: Ran | 'none' = o.start ? 'running' : sealed && !list.length ? 'none' : noted ?? (hold?.wasRunning ? 'running' : wasOf(list))
   if (withSubpaths(text, form) === null && !madeBefore(text, list)) {
+    // Its containers are as the file says, and may not be started: nothing Purgatorium writes there
+    const byHand = await barredBy(list, round)
+    if (byHand) throw new Error(`its docker-compose.yml names the volume of ${byHand.root}, which Purgatorium does not mount any more`)
     const there = wasOf(list)
     // Sablier started it since, and it sleeps again: not "still to be started", whose containers never ran
-    const slept = there === 'stopped' && list.some(c => c.service === 'sandbox' && c.state === 'exited')
+    const barred = isBarred(name), slept = there === 'stopped' && list.some(c => c.service === 'sandbox' && c.state === 'exited')
     // A create that failed may have made some of them only
-    if (!noted || (allThere(text, list) && (o.start || there === noted || slept))) {
+    if (!noted || (allThere(text, list) && (o.start || there === noted || slept || barred))) {
       settled.set(name, before); clearProblem(name)
-      if (noted && !o.start) movingDone(name)
+      // Its containers may be started again: the round does (startBarred)
+      if (noted && !o.start && !(barred && there !== 'running')) movingDone(name)
       return 'nothing'
     }
     // Cut short after its containers were gone: they are made as they were
@@ -306,15 +324,15 @@ async function replace(name: string, dir: string, { before, next: planned, oldIm
   if (system) {
     // Its file is the last to change: cut short before that, all of this is done anew, with what it wrote since. So its old
     // containers are gone by then, else one that Sablier starts would write where nobody looks any more
-    const ran = noted === 'running' || wasOf(list) === 'running'
+    const ran = noted === 'running' || wasOf(list) === 'running', mayRun = await mayRunAgain(list)
     try { await copySystem(name, file, system, list.some(c => c.service === 'sandbox'), ran) } catch (err) {
-      const again = !ran || !list.length || await composeStart(file, shellWithin(STEP_MS).run).then(() => true, e => {
+      const again = !ran || !list.length || (mayRun && await composeStart(file, shellWithin(STEP_MS).run).then(() => true, e => {
         if (e instanceof HeldError) { wakeAfterHold(name); return true } // a backup's: it starts it when it is done
         console.error(`[subpaths] ${name}: its old containers did not start again: ${messageOf(e)}`); return false
-      })
+      }))
       if (again && list.length) movingDone(name)
       // The copy may have failed with its container gone already
-      throw kept(name, err, await projectContainers(name).catch(() => list))
+      throw await kept(name, err, await projectContainers(name).catch(() => list))
     }
     try {
       if (list.length) await composeDown(file, { orphans: true, limitMs: STEP_MS })
@@ -336,9 +354,11 @@ async function replace(name: string, dir: string, { before, next: planned, oldIm
       if (left.length === list.length) {
         // Nothing went: back to what it was, and what the take-down stopped is started
         write(before)
+        const why = `its containers could not be taken down: ${messageOf(err)}`
+        if (!await mayRunAgain(left)) throw await kept(name, new Error(why), left)
         if (want === 'running') await composeStart(file, shellWithin(STEP_MS).run).catch(e => console.error(`[subpaths] ${name}: its old containers did not start again: ${messageOf(e)}`))
         movingDone(name)
-        setProblem(name, { why: `This sandbox was not made anew for this version of Purgatorium, since its containers could not be taken down: ${messageOf(err)}. Restart it to try again`, state: 'kept' })
+        setProblem(name, { why: `This sandbox was not made anew for this version of Purgatorium, since ${why}. Restart it to try again`, state: 'kept' })
         throw new NotMovedError(messageOf(err))
       }
       throw failed(name, err)
@@ -507,6 +527,47 @@ async function noteInNewForm(name: string, dir: string, round: Round, { system }
   } catch (err) { console.warn(`[subpaths] ${name}: its ${MOVE_FILE} is left as it is (${messageOf(err)})`) }
 }
 
+/**
+ * One that was not made anew and may not be started as it is (barredBy) runs all the same when Docker started it by
+ * itself: it is stopped, and noted as one that ran, for the round after that is put right. Not when Docker or its file cannot be read.
+ */
+async function stopBarred(name: string, dir: string): Promise<void> {
+  const stopped = await fileTurn(name, async () => {
+    if (isRemoving(name) || holdIn(dir)) return false
+    const list = await projectContainers(name)
+    if (!await barredBy(list)) return false
+    yaml.load(fs.readFileSync(path.join(dir, COMPOSE), 'utf8'))
+    noteBarredStart(name)
+    const runs = wasOf(list) === 'running'
+    // Asleep because of a stop of the whole server, or of a backup: it was to run
+    if (runs || wasToRun(name)) noteBarred(name)
+    if (!runs) return false
+    await composeStop(path.join(dir, COMPOSE))
+    await dropInner(name)
+    return true
+  })
+  if (!stopped) return
+  announceStopped(name, dir)
+  console.error(`[subpaths] ${name}: it ran, and is stopped until that is put right. Then it is started again`)
+}
+
+/** One that stopBarred stopped, and that has the containers its file names after all: HOST_MOUNT_ROOTS was changed for it */
+async function startBarred(name: string): Promise<void> {
+  forgetRefusal(name)
+  // The whole server is being stopped (pause.ts), or was: on its list it wakes with the others, after those that ran
+  if (pausing() || readPaused()?.length) { addPaused([name]); return }
+  const { sandboxOps } = await import('./executor/sandboxOps')
+  // Within its owner's limit, as after a stop of the whole server. One that fails is tried again by the next round
+  try {
+    const { result } = await sandboxOps.startSandbox(name, { unlessUnderWay: true })
+    if (result !== 'under_way') console.log(`[subpaths] ${name}: started again, HOST_MOUNT_ROOTS fits its containers now`)
+    // The stop began just now. Not one that was locked since
+    else if (pausing() && isBarred(name)) addPaused([name])
+  } catch (err) {
+    console.error(`[subpaths] ${name}: not started again: ${messageOf(err)}`)
+  }
+}
+
 /** Every sandbox, one at a time: those that run, then the stopped ones, then those in deep sleep, which are only a file.
  * begun: once it is known that there is work, which may take an hour */
 export async function migrateSubpaths(begun: () => void = () => {}): Promise<{ moved: string[]; failed: string[]; held: string[] }> {
@@ -522,7 +583,7 @@ export async function migrateSubpaths(begun: () => void = () => {}): Promise<{ m
       try {
         const text = fs.readFileSync(path.join(dir, COMPOSE), 'utf8')
         if (isDindText(text)) { console.log(`[subpaths] ${name}: made with the removed dind runtime, left on the containers it has`); continue }
-        if (!noted[name] && !madeBefore(text, list) && withSubpaths(text, await round.form(text, dir)) === null) { settled.set(name, text); continue }
+        if (!noted[name] && !madeBefore(text, list) && withSubpaths(text, await round.form(text, dir)) === null && !await barredBy(list, round)) { settled.set(name, text); continue }
       } catch (err) { if ((err as { code?: string }).code === 'ENOENT') continue } // moveSandbox says what is wrong
       const was = noted[name] ?? ((holdIn(dir) ?? resumingIn(dir))?.wasRunning ? 'running' : wasOf(list))
       todo.push({ name, order: was === 'running' ? 0 : was === 'stopped' ? 1 : 2 })
@@ -534,23 +595,40 @@ export async function migrateSubpaths(begun: () => void = () => {}): Promise<{ m
       begun()
     }
     let count = 0
+    // A running one is stopped if it is barred, and it may be that Docker only failed to answer once: asked anew, all of
+    // it. Once more for either: one that is barred at the second try only is tried again before it is stopped
+    const moveOrBar = async (name: string) => {
+      const before = new Set<string>()
+      for (let asked = round; ; asked = new Round(rememberLooks())) {
+        try { return await moveSandbox(name, { round: asked }) } catch (err) {
+          const why = !(err instanceof NotMovedError) ? null : err.barred ? 'barred' : err.unanswered ? 'unanswered' : null
+          if (!why || before.has(why)) throw err
+          before.add(why)
+        }
+      }
+    }
     const one = async (name: string): Promise<void> => {
       try {
-        const did = await moveSandbox(name, { round })
+        const did = await moveOrBar(name)
         if (did === 'held') { out.held.push(name); return }
+        if (did === 'nothing' && isBarred(name)) await startBarred(name)
         if (did === 'moved') { out.moved.push(name); console.log(`[subpaths] ${name}: made anew (${++count} of ${todo.length})`); await dropOldSystem(name) }
       } catch (err) {
         out.failed.push(name)
-        if (err instanceof NotMovedError && err.renamed) return // said once for all of them (systemBase.ts)
-        console.error(err instanceof NotMovedError
-          ? `[subpaths] ${name}: NOT made anew, it keeps its old containers and file: ${err.log}. Put that right, then restart the sandbox`
-          : `[subpaths] ${name}: made anew, but it did not start: ${messageOf(err)}. Its data is there; it is tried again at its next start`)
+        const barred = err instanceof NotMovedError && err.barred
+        // renamed: said once for all of them (systemBase.ts)
+        if (barred) console.error(`[subpaths] ${name}: NOT made anew, and not started as it is: ${err.log}`)
+        else if (!(err instanceof NotMovedError)) console.error(`[subpaths] ${name}: made anew, but it did not start: ${messageOf(err)}. Its data is there; it is tried again at its next start`)
+        else if (!err.renamed) console.error(`[subpaths] ${name}: NOT made anew, it keeps its old containers: ${err.log}. Put that right, then restart the sandbox`)
+        const dir = barred ? sandboxDir(name) : null
+        const stop = async () => { if (dir) await stopBarred(name, dir) }
+        await stop().catch(e => { console.warn(`[subpaths] ${name}: not stopped (${messageOf(e)}): once more`); return stop() }).catch(e => console.error(`[subpaths] ${name}: if it runs, it runs on: it could not be stopped: ${messageOf(e)}`))
       }
     }
     for (const { name } of todo) await one(name)
     // Their backup, or their start, may be over by now. What is held still is made anew by its next start
     for (const name of out.held.splice(0)) await one(name)
     if (todo.length) console.log(`[subpaths] done: ${out.moved.length} made anew, ${out.failed.length} failed${out.failed.length ? ` (${out.failed.join(', ')})` : ''}, ${out.held.length} left for later`)
-  } finally { ahead = false }
+  } finally { roundAhead(false) }
   return out
 }

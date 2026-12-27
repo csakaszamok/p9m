@@ -357,6 +357,19 @@ describe('what starts a sandbox by itself', () => {
     expect(await stoppedNeverSleep()).toEqual([])
     vi.mocked(getSandboxState).mockResolvedValue(null)
   })
+  it('... and one that sleeps since the whole server is being stopped', async () => {
+    const { stoppedNeverSleep } = await import('../../services/sessionWatch')
+    const { addPaused, dropPaused } = await import('../../services/executor/pausedList')
+    fs.writeFileSync(composeOf('p9m-a'), fs.readFileSync(composeOf('p9m-a'), 'utf8').replace('sessionDuration: 30m', 'sessionDuration: 87600h'))
+    live = [container('p9m-a')]
+    const { getSandboxState } = await import('../../services/docker')
+    vi.mocked(getSandboxState).mockResolvedValue({ name: 'p9m-a', status: 'exited', finishedAt: 'x' } as never)
+    addPaused(['p9m-a'])
+    expect(await stoppedNeverSleep()).toEqual([])
+    dropPaused('p9m-a')
+    expect((await stoppedNeverSleep()).map(s => s.name)).toEqual(['p9m-a'])
+    vi.mocked(getSandboxState).mockResolvedValue(null)
+  })
   it('an export asks no Portainer token of one that sleeps', async () => {
     const { portainerAccess } = await import('../../services/portainerToken')
     seal('p9m-a')

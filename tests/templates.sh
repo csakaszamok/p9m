@@ -5,7 +5,7 @@
 #              Portainer sees the sandbox's containers
 #   tcp-demo:  Postgres, Redis and SSH answer at their TLS TCP addresses with the demo password; a row put in with psql
 #              shows up in pgweb
-# Against a running stack (sysbox.yml starts one; locally: docker compose up -d), with APPS_ACCESS_DEFAULT=public.
+# Against a running stack (gvisor.yml starts one; locally: docker compose up -d), with APPS_ACCESS_DEFAULT=public.
 # Usage: P9M_TOKEN=… [TEMPLATES="portainer tcp-demo"] [P9M_API=http://localhost:8081] [APP_BASE=http://localhost] bash tests/templates.sh
 set -euo pipefail
 # sbx: a command in a sandbox, also in one that is a VM (qemu)

@@ -20,7 +20,7 @@ const bind = (Name: string, device: string, o = 'bind,slave'): Vol => ({ Name, D
 const uses = (Name: string, State = 'running'): Box => ({ State, Mounts: [{ Type: 'volume', Name }] })
 
 /** A Docker with volumes and containers. `lost`: the volumes whose own files went with them: any but a bind of a folder */
-function fakeDocker(o: { volumes?: Vol[]; containers?: Box[]; os?: string; fail?: (method: string, url: string) => number | undefined } = {}) {
+function fakeDocker(o: { volumes?: Vol[]; containers?: Box[]; os?: string | false; kernel?: string; fail?: (method: string, url: string) => number | undefined } = {}) {
   const volumes = new Map((o.volumes ?? []).map(v => [v.Name, v]))
   const containers = o.containers ?? []
   const calls: string[] = [], lost: string[] = [], urls: string[] = []
@@ -30,7 +30,7 @@ function fakeDocker(o: { volumes?: Vol[]; containers?: Box[]; os?: string; fail?
     if (failed) return { status: failed, body: { message: 'broken' } }
     const [p, q] = url.split('?')
     const filters = JSON.parse(new URLSearchParams(q).get('filters') ?? '{}') as Record<string, string[]>
-    if (p === '/info') return { status: 200, body: { OperatingSystem: o.os ?? 'Ubuntu 24.04.1 LTS', DockerRootDir: '/var/lib/docker' } }
+    if (p === '/info') return { status: 200, body: { ...(o.os === false ? {} : { OperatingSystem: o.os ?? 'Ubuntu 24.04.1 LTS' }), KernelVersion: o.kernel ?? '6.8.0', DockerRootDir: '/var/lib/docker' } }
     // As Docker: a mount's path in the container counts as a hit too
     if (p === '/containers/json') return { status: 200, body: containers.filter(c => new URLSearchParams(q).get('all') && c.Mounts.some(m => m.Name === filters.volume?.[0] || m.Destination === filters.volume?.[0])) }
     if (p === '/volumes') return { status: 200, body: { Volumes: [...volumes.values()].filter(v => filters.name.some(n => v.Name.includes(n))) } }
@@ -344,6 +344,39 @@ describe('docker-filter itself', () => {
     expect(await call('DELETE', '/volumes/v')).toEqual({ status: 204, body: null })
   })
 
+  describe('/c/Work, and the other names of such a folder', () => {
+    const windows = { os: 'Docker Desktop', kernel: '6.6.87.2-microsoft-standard-WSL2' }, vm = '/run/desktop/mnt/host/c/Work'
+    const made = async (root: string, o: Parameters<typeof fakeDocker>[0]) => {
+      const d = fakeDocker(o), { host } = await filterHost(d, { HOST_MOUNT_ROOTS: root }), log: string[] = []
+      await host.makeOwnVolumes(l => log.push(l))
+      return { calls: d.calls.filter(c => !c.includes('p9m_sandboxes')), log, host }
+    }
+    it("on Docker Desktop for Windows Docker is given the VM's path, as with C:/", async () => {
+      for (const root of ['/c/Work', '/C/Work', '/host_mnt/c/Work', '/mnt/host/c/Work', vm]) expect((await made(root, windows)).calls, root).toEqual([`make ${hostRootVolume('p9m', root)} rbind,rslave ${vm}`])
+      expect((await made('/d', windows)).calls).toEqual([`make ${hostRootVolume('p9m', '/d')} rbind,rslave /run/desktop/mnt/host/d`])
+      // A folder of the VM that only looks a little like one
+      for (const root of ['/data/c', '/cc/Work', '/mnt/wsl/x']) expect((await made(root, windows)).calls, root).toEqual([`make ${hostRootVolume('p9m', root)} rbind,rslave ${root}`])
+    })
+    it('anywhere else they are folders like any other', async () => {
+      for (const o of [{}, { os: 'Docker Desktop', kernel: '6.10.14-linuxkit' }, { os: 'Ubuntu 24.04.1 LTS', kernel: windows.kernel }]) for (const root of ['/d/p9m2', '/mnt/host/d/x', '/host_mnt/c/x']) {
+        expect((await made(root, o)).calls, `${o.os} ${root}`).toEqual([`make ${hostRootVolume('p9m', root)} rbind,rslave ${root}`])
+      }
+    })
+    it('a volume with another device: made anew once nobody uses it, till then as it is', async () => {
+      const name = hostRootVolume('p9m', '/c/Work')
+      const free = await made('/c/Work', { ...windows, volumes: [bind(name, '/c/Work', 'rbind,rslave')] })
+      expect(free.calls).toEqual([`remove ${name}`, `make ${name} rbind,rslave ${vm}`])
+      const used = await made('/c/Work', { ...windows, volumes: [bind(name, '/c/Work', 'rbind,rslave')], containers: [uses(name)] })
+      expect([used.calls, used.log, await used.host.ownVolumeProblem(name)]).toEqual([[], [], null])
+    })
+    it('Docker does not say what it is: no guess, and no volume; the others do not ask', async () => {
+      const d = fakeDocker({ os: false }), { host } = await filterHost(d, { HOST_MOUNT_ROOTS: '/c/Work' })
+      await expect(host.makeOwnVolumes(() => {})).rejects.toThrow(/does not tell/); expect(d.calls).toEqual([])
+      expect((await made('/mnt/disk', { os: false })).calls).toEqual([`make ${ROOT} rbind,rslave /mnt/disk`])
+      // An answer without a name of what it runs on: some other Docker
+      expect((await made('/c/Work', { os: '' })).calls).toEqual([`make ${hostRootVolume('p9m', '/c/Work')} rbind,rslave /c/Work`])
+    })
+  })
   it('makes the sandboxes volume and one per root before it listens', async () => {
     const d = fakeDocker(), { host, at } = await filterHost(d, { HOST_MOUNT_ROOTS: '/mnt/disk,/mnt/disk/' })
     const sock = path.join(os.tmpdir(), `p9m-own-${randomBytes(6).toString('hex')}.sock`)
@@ -354,6 +387,17 @@ describe('docker-filter itself', () => {
     expect(there).toBe(false)
     expect(d.calls).toEqual([`make p9m_sandboxes bind,slave ${BOXES}`, `make ${ROOT} rbind,rslave /mnt/disk`])
     expect(log).toEqual([])
+  })
+  it("a folder inside another one of the list gets no volume of its own; one that is there goes when nothing uses it", async () => {
+    const narrow = `p9m_host_${sha12("/mnt/disk/in")}`
+    for (const roots of ["/mnt/disk,/mnt/disk/in", "/mnt/disk/in,/mnt/disk"]) {
+      const d = fakeDocker({ volumes: [bind(narrow, "/mnt/disk/in", "rbind,rslave")] }), { host } = await filterHost(d, { HOST_MOUNT_ROOTS: roots })
+      const log: string[] = []
+      await host.makeOwnVolumes(l => log.push(l))
+      expect(d.calls).toEqual([`make p9m_sandboxes bind,slave ${BOXES}`, `make ${ROOT} rbind,rslave /mnt/disk`, `remove ${narrow}`])
+      expect(log).toContainEqual(expect.stringMatching(/^HOST_MOUNT_ROOTS: \/mnt\/disk\/in .*is inside \/mnt\/disk/))
+      expect(log.join()).not.toMatch(/WARNING|is no longer in HOST_MOUNT_ROOTS \(/)
+    }
   })
   it("no volume of a root that holds Purgatorium's or Docker's own folder: the log names it, and one there is removed", async () => {
     const wide = `p9m_host_${sha12('/srv')}`

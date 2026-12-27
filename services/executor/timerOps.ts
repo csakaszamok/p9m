@@ -2,7 +2,8 @@ import { composeStart, composeStop, startUnderWay } from '../compose'
 import { containerRunState, getSandboxState } from '../docker'
 import { envoyBeforeStart } from '../egress/beforeStart'
 import { readNote } from '../egress/moveNote'
-import { startedAgain } from './moveState'
+import { assertMayStart } from './hostRoots'
+import { isBarred, startedAgain } from './moveState'
 import { holdOf, resumingOf } from '../hold'
 import { lockOf } from '../lock'
 import { markAsleep } from '../lockWrite'
@@ -11,15 +12,16 @@ import { claimStart } from '../startClaim'
 import { sandboxDir, sandboxParent } from '../sandboxPaths'
 import { changing, markWoken } from './busy'
 import { notMadeAgain } from './notMadeAgain'
+import { isPaused } from './pausedList'
 import { takeDownNow } from './takeDown'
 
 /** What the web's timers ask for, where the look and the act must be one. */
 
 const STOPPED = new Set(['exited', 'created', 'dead'])
 
-/** A create, a start, a delete or its container being made anew; or held for a backup or a restore, or still to be started after one */
+/** A create, a start, a delete or its container being made anew; or held for a backup or a restore, or still to be started after one, after a stop of the whole server, or once its containers may be started */
 const underWay = (name: string): boolean => changing(name) || startUnderWay(`${sandboxParent(name)}/${name}/docker-compose.yml`)
-  || holdOf(name) !== null || resumingOf(name) !== null
+  || holdOf(name) !== null || resumingOf(name) !== null || isPaused(name) || isBarred(name)
 
 /**
  * A locked sandbox that sleeps is marked so, and its containers go: Sablier has nothing left to start. enforced: it ran
@@ -84,8 +86,8 @@ function halfRenewed(dir: string): boolean {
  */
 export async function restartCompanionsOnce(name: string): Promise<{ stopped: string[] }> {
   const dir = sandboxDir(name)
-  // Held (a backup, a restore) or on its way out: stopped on purpose
-  const onPurpose = () => holdOf(name) !== null || isRemoving(name)
+  // Held (a backup, a restore), on its way out, or stopped with the whole server: stopped on purpose
+  const onPurpose = () => holdOf(name) !== null || isRemoving(name) || isPaused(name)
   const runs = async () => (await containerRunState(name))?.running === true
   if (!dir || onPurpose() || !await runs()) return { stopped: [] }
   const stopped = longStopped(await Promise.all(companionsOf(name).map(async n => ({ name: n, state: await containerRunState(n) }))), Date.now())
@@ -96,6 +98,7 @@ export async function restartCompanionsOnce(name: string): Promise<{ stopped: st
     try { if (own) await makeTheRest(name) } finally { own?.release() }
     return { stopped: [] }
   }
+  await assertMayStart(name)
   // A stopped gateway among them starts with its Envoy file as the rules say now
   await envoyBeforeStart(name)
   // Asked again, last: it may have been put to sleep meanwhile

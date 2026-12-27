@@ -2,7 +2,7 @@
 
 !!! warning "Not yet tried on a real Windows machine: tell us in an [issue](https://github.com/csakaszamok/p9m/issues) how it went."
 
-Purgatorium runs on [Docker Desktop](install.md#windows-docker-desktop) without KVM too, on gVisor: start there. This page is the other way, for when you do not want a [service that is root in Docker Desktop's VM](security.md#p9m-gvisor-on-docker-desktop), or gVisor's [limits](runtimes-templates.md#gvisor-known-limits) are in your way. Purgatorium then runs in an Ubuntu VM on your PC, with sandboxes on [sysbox](https://github.com/nestybox/sysbox), which needs no KVM. [Multipass](https://canonical.com/multipass), Canonical's free program, makes the VM; a cloud-init file from the release puts Docker, sysbox and Purgatorium's files in it.
+Purgatorium runs on [Docker Desktop](install.md#windows-docker-desktop) without KVM too, on gVisor: start there. This page is the other way, for when you do not want a [service that is root in Docker Desktop's VM](security.md#p9m-gvisor-on-docker-desktop), or gVisor's [limits](runtimes-templates.md#gvisor-known-limits) are in your way. Purgatorium then runs in an Ubuntu VM on your PC, with sandboxes on [gVisor](runtimes-templates.md#the-gvisor-runtime) (`gvisor`), and [sysbox](https://github.com/nestybox/sysbox) beside it for a sandbox with a busy database or one that meets those limits; neither needs KVM. [Multipass](https://canonical.com/multipass), Canonical's free program, makes the VM; a cloud-init file from the release puts Docker, gVisor, sysbox and Purgatorium's files in it.
 
 It is for one person's own work on their own PC. Where Docker Desktop has KVM, its [`qemu` runtime](runtimes-templates.md#the-qemu-runtime) gives each sandbox a VM of its own, which this does not. If you have a Linux server, install Purgatorium [there](install.md): nothing then has to run on the PC.
 
@@ -39,7 +39,7 @@ multipass version
 Download the cloud-init file, and read it if you like:
 
 ```powershell
-curl.exe -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.27.0/windows-vm-cloud-init.yaml
+curl.exe -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.28.0/windows-vm-cloud-init.yaml
 notepad windows-vm-cloud-init.yaml
 ```
 
@@ -125,7 +125,7 @@ Purgatorium: open a shell in the VM, then run in `~/p9m` the commands of [Upgrad
 multipass shell p9m
 ```
 
-Ubuntu, in the same shell now and then. It leaves Docker and sysbox as they are:
+Ubuntu, in the same shell now and then. It leaves Docker, gVisor and sysbox as they are:
 
 ```bash
 sudo apt-get update && sudo apt-get upgrade
@@ -137,6 +137,8 @@ Docker, when you choose to: its update stops every container, and the running sa
 sudo apt-get install --only-upgrade --allow-change-held-packages docker-ce docker-ce-cli containerd.io docker-compose-plugin
 sudo apt-mark hold docker-ce docker-ce-cli containerd.io docker-compose-plugin
 ```
+
+gVisor: a newer release's `install-gvisor.sh` upgrades it, run as on a [Linux server](install.md#gvisor-on-a-linux-server).
 
 sysbox, when a newer one is recommended in [Install](install.md#update-sysbox) (the version below is the one a new VM gets). In `~/p9m`; every sandbox is down meanwhile, and wakes at its next visit.
 
@@ -196,19 +198,19 @@ Then uninstall Multipass in Windows' *Settings → Apps*, if you use it for noth
 
 ## What it protects, and what it does not
 
-| | Docker Desktop with KVM (`qemu`) | This VM (`sysbox`) |
+| | Docker Desktop with KVM (`qemu`) | This VM (`gvisor`) |
 |---|---|---|
-| Between two sandboxes | each has a kernel of its own, in its own VM | **one kernel, the VM's, shared by all of them** |
-| From a sandbox to Windows | its VM, then Docker Desktop's | sysbox, then the VM |
+| Between two sandboxes | each has a kernel of its own, in its own VM | each has gVisor's kernel, in user space, on the VM's one kernel; `sysbox` sandboxes **share the VM's** |
+| From a sandbox to Windows | its VM, then Docker Desktop's | gVisor (or sysbox), then the VM |
 
-So a bug in the Linux kernel or in sysbox that lets code out of its sandbox gives it the whole VM: every other sandbox, and Purgatorium with its secrets. It is still in a VM, not in Windows: this page shares no Windows folder with it (Multipass has [folder mounts](https://canonical.com/multipass/docs/latest/explanation/platform/) off by default on Windows; leave them off), though it can reach the network as any program on your PC can. That is good enough for your own code and your own agents, not for code from strangers. More in [Security](security.md#where-to-run-it).
+So a bug in gVisor, or in the Linux kernel or sysbox under a `sysbox` sandbox, that lets code out of its sandbox gives it the whole VM: every other sandbox, and Purgatorium with its secrets. It is still in a VM, not in Windows: this page shares no Windows folder with it (Multipass has [folder mounts](https://canonical.com/multipass/docs/latest/explanation/platform/) off by default on Windows; leave them off), though it can reach the network as any program on your PC can. That is good enough for your own code and your own agents, not for code from strangers. More in [Security](security.md#where-to-run-it).
 
 The [egress firewall](egress.md) works as on a server: a sandbox reaches your PC or your home network only where you, as the admin, allow it.
 
 ## Virtualization is off
 
 - **Turn it on in the firmware:** restart the PC into its BIOS or UEFI settings (often F2, F10 or Del at the start) and turn on *Intel Virtualization Technology* (VT-x) or *SVM Mode* (AMD-V).
-- **You cannot** (a company PC, or a Windows that is itself a VM without nested virtualization): no local way is left, as Docker Desktop, WSL 2 and every VM program need it. Use a remote Linux server: any small VPS with sysbox does, no KVM needed. Follow [Install](install.md) there, and use it from this PC in the browser.
+- **You cannot** (a company PC, or a Windows that is itself a VM without nested virtualization): no local way is left, as Docker Desktop, WSL 2 and every VM program need it. Use a remote Linux server: any small VPS does, no KVM needed. Follow [Install](install.md) there, and use it from this PC in the browser.
 
 ## When something fails
 

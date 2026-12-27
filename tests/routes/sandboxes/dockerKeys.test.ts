@@ -25,6 +25,10 @@ describe('POST /sandboxes/:name/docker-keys', () => {
     }
     expect(rotate).toHaveBeenLastCalledWith(expect.objectContaining({ role: 'admin' }), 'p9m-a', true)
   })
+  it('with another public https port it says which', async () => {
+    vi.stubEnv('HTTPS_PORT', '8443')
+    try { expect((await (await post(req('p9m-a', 'p9m_u'))).json()).docker_access).toEqual({ host: 'a-docker.lvh.me', port: 8443, state: 'ready' }) } finally { vi.stubEnv('HTTPS_PORT', undefined) }
+  })
   it('a token scoped to the sandbox may not (403); no sign-in 401; someone else\'s 404', async () => {
     expect((await post(req('p9m-a', 'p9m_scoped'))).status).toBe(403)
     expect((await post(req('p9m-a'))).status).toBe(401)

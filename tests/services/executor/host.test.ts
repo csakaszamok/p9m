@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-const docker = { hostResources: vi.fn(async () => ({ cpus: 8, memory: 16e9 })), dockerRuntimes: vi.fn(async () => ['runc', 'sysbox-runc']), dockerHostInfo: vi.fn(async () => ({ OperatingSystem: 'Ubuntu 24.04', KernelVersion: '6.8.0', NCPU: 8 })), engineApiVersion: vi.fn(async () => '1.48') }
+const docker = { hostResources: vi.fn(async () => ({ cpus: 8, memory: 16e9 })), dockerRuntimes: vi.fn(async () => ['runc', 'sysbox-runc']), dockerHostInfo: vi.fn(async () => ({ OperatingSystem: 'Ubuntu 24.04', KernelVersion: '6.8.0', Architecture: 'x86_64', NCPU: 8 })), engineApiVersion: vi.fn(async () => '1.48') }
 vi.mock('../../../services/docker', () => docker)
 const defaults = { defaultRuntime: vi.fn(async () => 'sysbox'), runtimeMissing: vi.fn(async (name: string) => (name === 'kata' ? 'no kata' : null)) }
 vi.mock('../../../services/defaultRuntime', () => defaults)
@@ -34,7 +34,7 @@ describe('host.info', () => {
   it('everything, when nothing is named', async () => {
     expect(await executor().call(admin, 'host.info', {})).toEqual({
       resources: { cpus: 8, memory: 16e9 }, runtimes: ['runc', 'sysbox-runc'], defaultRuntime: 'sysbox', runtimeMissing: null,
-      os: { OperatingSystem: 'Ubuntu 24.04', KernelVersion: '6.8.0' }, apiVersion: '1.48', diskFree: 5e9, desktopWindows: false, kvm: 'no /dev/kvm', load: null, instant: false, pool: { wanted: 0, ready: 0, filling: false, memory: null, stuck: [] },
+      os: { OperatingSystem: 'Ubuntu 24.04', KernelVersion: '6.8.0', Architecture: 'x86_64' }, apiVersion: '1.48', diskFree: 5e9, desktopWindows: false, kvm: 'no /dev/kvm', load: null, instant: false, pool: { wanted: 0, ready: 0, filling: false, memory: null, stuck: [] },
     })
   })
   it("everything, for anyone but the admin: without the whole server's use", async () => {

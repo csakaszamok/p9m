@@ -52,6 +52,15 @@ describe('POST /sandboxes/:name/app-ticket', () => {
     expect(url.searchParams.get('rd')).toBe('/game?x=1')
   })
 
+  it('with other public ports: the landing URL has the port, the ticket is for the name', async () => {
+    vi.stubEnv('PUBLIC_URL', 'https://p9m.example.com:8443'); vi.stubEnv('HTTPS_PORT', '8443')
+    try {
+      const url = ((await appTicket(bob, 'p9m-shop', 'https://shop-web.example.com:8443/', Date.now(), deps)).body as { url: string }).url
+      expect(new URL(url).origin).toBe('https://shop-web.example.com:8443')
+      expect(redeemTicket(ticketOf(url), 'shop-web.example.com')).toMatchObject({ sub: 'bob@example.com' })
+    } finally { vi.stubEnv('HTTPS_PORT', undefined) }
+  })
+
   it("another sandbox's app: 404, no ticket", async () => {
     const r = await appTicket(bob, 'p9m-shop', 'other-web.example.com', Date.now(), deps)
     expect(r.status).toBe(404)

@@ -10,7 +10,19 @@ const FILES = ['README.md', 'docs/install.md', 'docs/upgrading.md', 'docs/window
 const version = (JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')) as { version: string }).version
 const CHECKED = [...FILES, 'docker-compose.yml', 'package.json', 'package-lock.json', 'server.json', 'plugins/p9m/.claude-plugin/plugin.json', 'scripts/check-release-version.sh', 'tests/compose/oidc-provider.yml']
 
+// The line for a computer of one's own, whole: what is copied is run at once
+const LINE = `irm https://github.com/csakaszamok/p9m/releases/download/v${version}/install.ps1 | iex`
+
 describe('the install links', () => {
+  it.each(['README.md', 'docs/install.md'])("%s has the install line of a computer of one's own", file => {
+    expect(fs.readFileSync(path.join(root, file), 'utf8').split(/\r?\n/)).toContain(LINE)
+  })
+
+  // Only Windows' launcher is a file of the release
+  it.each([...FILES, 'docs/verify.md', 'docs/local-folder.md'])("%s sends nobody to Linux' launcher", file => {
+    expect(fs.readFileSync(path.join(root, file), 'utf8')).not.toMatch(/(?<![\w-])install\.sh/)
+  })
+
   it.each(FILES)("%s: this version's files, not the latest", file => {
     const text = fs.readFileSync(path.join(root, file), 'utf8')
     expect(text).not.toContain('releases/latest/download')
@@ -34,6 +46,14 @@ describe('the install links', () => {
         expect(check(), bad).toContain('docs/install.md')
       }
       fs.writeFileSync(install, good)
+      for (const page of ['README.md', 'docs/install.md']) {
+        const file = path.join(dir, page), text = fs.readFileSync(file, 'utf8')
+        fs.writeFileSync(file, text.replaceAll(LINE, LINE.split(' | ')[0]))
+        const said = check()
+        expect(said).toContain(page)
+        expect(said, page).toContain(LINE)
+        fs.writeFileSync(file, text)
+      }
       // The sign-in test's provider runs from the release's image too: with an older version there CI finds no image
       const provider = path.join(dir, 'tests/compose/oidc-provider.yml'), image = fs.readFileSync(provider, 'utf8')
       fs.writeFileSync(provider, image.replace(version, '0.1.0'))

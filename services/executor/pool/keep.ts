@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs'
 import { runtimeAllowed } from '../../allowedRuntimes'
 import { anyJob } from '../../backup/run'
 import { vmOverhead } from '../../capacity'
-import { composeStart } from '../../compose'
+import { composeStart, composeStop } from '../../compose'
+import { concurrency } from '../../concurrency'
 import { defaultRuntime } from '../../defaultRuntime'
 import { dockerDiskFree } from '../../diskFree'
 import { diskDefault } from '../../diskUsage'
@@ -15,6 +16,7 @@ import { allSandboxDirs, isNobodys } from '../../sandboxPaths'
 import { NOBODY } from '../../sandboxIdentity'
 import { startsUnderWay } from '../../startClaim'
 import { createsUnderWay, whenNoCreate } from '../busy'
+import { pausing } from '../pausedList'
 import { foldersGone, foldersMissing } from '../refusedStarts'
 import { addReady, connectPool, readyNow, takeOut } from './give'
 import { keyOf, keyParts, poolKey } from './key'
@@ -213,6 +215,7 @@ async function fill(): Promise<boolean> {
 const strays = () => removeStrays().catch(err => console.error('[pool] sandboxes without a folder were not looked for:', messageOf(err)))
 
 async function once(): Promise<void> {
+  if (pausing()) { why = 'the whole server is being stopped'; return }
   // The disk of the sandboxes is not there: what looks left over may be somebody's
   if (foldersGone()) { why = 'opt/sandboxes was empty when Purgatorium started'; return }
   wanted = await sizeNow()
@@ -239,7 +242,7 @@ async function once(): Promise<void> {
   // The oldest are kept, as they are given first
   const good = ours().filter(s => s.marker?.state === 'ready' && !claimed.has(s.name)).sort((a, b) => a.marker!.madeAt < b.marker!.madeAt ? -1 : 1)
   for (const s of good.splice(wanted)) await drop(s.name, 'SANDBOX_POOL is smaller now')
-  for (const s of good) await check(s.name, s.dir)
+  for (const s of good) if (!pausing()) await check(s.name, s.dir)
   const have = () => ours().filter(s => s.marker?.state === 'ready' || isStuck(s.marker)).length
   // Users started theirs: they come first
   const limit = serverLimit()
@@ -257,7 +260,7 @@ async function once(): Promise<void> {
     return
   }
   if (have() >= wanted) { noWait(); why = undefined; return }
-  const no = whyNoRefill(await refillState(have()))
+  const no = whyNoRefill(await refillState(have())) ?? (pausing() ? 'the whole server is being stopped' : null)
   if (no) { why = no; return }
   why = undefined
   if (await fill() && have() < wanted) again = true
@@ -275,6 +278,23 @@ export function poolRound(): Promise<void> {
     } while (again)
     round = null
   })()
+}
+
+/**
+ * Before the whole server is stopped (pause.ts): the ready ones stop, or their memory stays taken. On no list: a round
+ * starts them again (check), at the server's next start, or once nobody stopped it after all. A round under way ends
+ * first, for as long as waitMs; one that is still being made then is let be, and the next start takes it as it finds it.
+ */
+export async function stopReady(waitMs = MINUTE): Promise<void> {
+  let late: ReturnType<typeof setTimeout> | undefined
+  await Promise.race([round, new Promise<void>(r => { late = setTimeout(r, waitMs) })])
+  clearTimeout(late)
+  const turn = concurrency(4)
+  const all = ours().filter(s => s.marker?.state === 'ready' && !claimed.has(s.name))
+  // At once: none of them is given from here on
+  for (const s of all) takeOut(s.name)
+  await Promise.all(all.map(s => turn(() => composeStop(`${s.dir}/docker-compose.yml`)
+    .catch(err => console.warn(`[pool] ${s.name} was not stopped with the server:`, messageOf(err))))))
 }
 
 let timer: ReturnType<typeof setInterval> | undefined

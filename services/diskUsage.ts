@@ -22,8 +22,10 @@ const FALLBACK = '20g'
 /** used: the total; parts: volume (its name in the compose file) or `containers` → bytes; paths: volume → where the
  * sandbox sees it */
 export interface DiskInfo { limit: number; used: number | null; parts: Record<string, number> | null; paths: Record<string, string>; measured_at: string | null; over: boolean }
-/** parts: missing in an entry kept before they were (only docker_data's total) */
-export interface Measured { used: number; parts?: Record<string, number>; at: string; running: boolean }
+/** used and at: null when it was never measured, only tried. parts: missing in an entry kept before they were (only
+ * docker_data's total). at: when it ended; took: how long it took (ms), missing in an entry kept before it was. failed:
+ * the last try since, which gave nothing */
+export interface Measured { used: number | null; parts?: Record<string, number>; at: string | null; took?: number; running: boolean; failed?: { at: string; took: number } }
 
 function file(): string {
   return process.env.DISK_USAGE_FILE ?? executorFile('disk-usage.json')
@@ -103,15 +105,5 @@ export function diskOf(name: string, composePath = composePathOf(name)): DiskInf
   let paths: Record<string, string> = {}
   try { paths = diskPaths(fs.readFileSync(composePath, 'utf8')) } catch { /* no compose file */ }
   const m = store().get(name)
-  return { limit, used: m?.used ?? null, parts: m?.parts ?? null, paths, measured_at: m?.at ?? null, over: m ? m.used > limit : false }
-}
-
-/** Container list entries (`GET /containers/json?all=1&size=1`) → compose project → the sum of their writable layers. */
-export function layersByProject(list: Array<{ Labels?: Record<string, string> | null; SizeRw?: number }>): Map<string, number> {
-  const out = new Map<string, number>()
-  for (const c of list) {
-    const project = c.Labels?.['com.docker.compose.project']
-    if (project) out.set(project, (out.get(project) ?? 0) + (c.SizeRw ?? 0))
-  }
-  return out
+  return { limit, used: m?.used ?? null, parts: m?.parts ?? null, paths, measured_at: m?.at ?? null, over: (m?.used ?? 0) > limit }
 }
