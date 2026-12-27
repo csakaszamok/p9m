@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.29.1-preview] - 2026-12-27
+
+One fix, for whoever has made a client certificate on 0.29.0-preview. You need this release's `docker-compose.yml`.
+
 ### Fixed
 
 - **The console, or an app, said *Misdirected Request* once there was a client certificate** (0.29.0-preview). A browser uses one connection for several addresses of the same server, and the console's had another HTTPS setting than the apps'. All addresses have the same one now. So a browser that has a certificate of this server may ask which one to use at the apps too, also while nothing needs one; a browser without one notices nothing. If you made `dynamic/console-fix.yml` against this, delete it after the upgrade.
