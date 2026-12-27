@@ -187,16 +187,20 @@ describe('check-host.sh: one minor version at a time, as services/versionStep.ts
   it.runIf(process.getuid?.() === 0)('files that cannot be read: says that it could not check, and how', () => {
     expect(ofData('0.26.0', from25, '', 'nobody')).toMatch(/^WARN .*sudo bash check-host\.sh/)
   })
-  it.each([['0.26.0', from25, ''], ['0.27.0', from25, '0.26'], ['0.27.0', record('0.26.1'), ''], ['0.28.0', record('0.26.1'), '0.27'], ['1.0.0', record('0.30.0'), ''], ['1.1.0', record('0.30.0'), '1.0'], ['0.28.0', record('dev'), '']] as const)(
+  it.each([['0.26.0', from25, ''], ['0.27.0', from25, '0.26'], ['0.27.0', record('0.26.1'), ''], ['0.28.0', record('0.26.1'), '0.27'],
+    // The odd ones from 0.29 on are previews, which may be passed over
+    ['0.30.0', record('0.28.0'), ''], ['0.29.0-preview', record('0.28.1'), ''], ['0.30.0', record('0.29.2-preview'), ''], ['1.2.0', record('1.0.0'), ''],
+    ['0.32.0', record('0.28.0'), '0.30'], ['0.31.0-preview', record('0.29.2-preview'), '0.30'], ['0.29.0-preview', record('0.27.0'), '0.28'],
+    ['1.0.0', record('0.30.0'), ''], ['1.1.0', record('0.30.0'), '1.0'], ['0.28.0', record('dev'), '']] as const)(
     "%s's, data %j: names %j", (release, files, first) => {
       const out = ofData(release, files as Record<string, string | null>)
       if (first) expect(out).toContain(`newest ${first} `)
       else expect(out).not.toContain('FAIL')
     })
-  it.each([['0.26.0', '0.28.0'], ['0.26.3', '0.26.4'], ['0.26.9', '0.26.10'], ['0.30.0', '1.0.0']])("%s's on data of %s: refused, there is no way back", (release, was) => {
+  it.each([['0.26.0', '0.28.0'], ['0.26.3', '0.26.4'], ['0.26.9', '0.26.10'], ['0.30.0', '1.0.0'], ['0.28.4', '0.29.0-preview'], ['0.29.0-preview', '0.29.1-preview']])("%s's on data of %s: refused, there is no way back", (release, was) => {
     expect(ofData(release, record(was))).toMatch(new RegExp(`^FAIL data/ is from Purgatorium ${was}: ${release} does not start with it, .*no way back`))
   })
-  it.each([['0.26.4', '0.26.4'], ['0.26.4', '0.26.3'], ['0.26.0', '0.26.0-rc.1']])("%s's on data of %s: not a word", (release, was) => { expect(ofData(release, record(was))).toBe('') })
+  it.each([['0.26.4', '0.26.4'], ['0.26.4', '0.26.3'], ['0.26.0', '0.26.0-rc.1'], ['0.29.1-preview', '0.29.0-preview'], ['0.29.1-preview', '0.29.1-preview']])("%s's on data of %s: not a word", (release, was) => { expect(ofData(release, record(was))).toBe('') })
 })
 
 describe('check-host.sh: WEB_USER as docker compose reads it', () => {

@@ -65,11 +65,10 @@ describe('claude-code container files', () => {
       expect(fs.statSync(dir).mode & 0o777).toBe(0o755)
     }
     const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8')) as { version: string }
-    const [maj, min] = pkg.version.split('.')
     const c = yaml.load(read('compose.yml')) as { services: Record<string, Record<string, unknown>> }
     expect(Object.keys(c.services)).toEqual(['p9m-claude-code'])
     const s = c.services['p9m-claude-code']
-    expect(s.image).toBe(`ghcr.io/csakaszamok/p9m-claude-code-ssh:${maj}.${min}`)
+    expect(s.image).toBe(`ghcr.io/csakaszamok/p9m-claude-code-ssh:${pkg.version.endsWith('-preview') ? pkg.version : pkg.version.replace(/\.\d+$/, '')}`)
     expect(s.container_name).toBe('p9m-claude-code')
     expect(s.init).toBe(true)
     expect(s.ports).toEqual(['22122:22'])

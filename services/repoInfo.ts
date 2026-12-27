@@ -11,7 +11,10 @@ export { p9mVersion, REPO }
 const TTL = 60 * 60_000
 const RETRY = 10 * 60_000
 
-/** Newer releases than the running one: the newest of its own series (a pull away) and the newest of a later series. */
+/**
+ * Newer releases than the running one: the newest of its own series (a pull away) and the newest of a later series.
+ * Previews (an odd minor version, 0.29.1-preview) only to a server that runs one of the same series.
+ */
 export interface Updates { patch: string | null; next: string | null }
 export interface RepoInfo { repo: string; url: string; version: string | null; stars: number | null; forks: number | null; updates: Updates }
 
@@ -27,24 +30,27 @@ export function statsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
 }
 
 const parse = (v: string): [number, number, number] | null => {
-  const m = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(v)
+  const m = /^v?(\d+)\.(\d+)\.(\d+)(?:-preview)?$/.exec(v)
   return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null
 }
+const isPreview = (v: string) => v.endsWith('-preview')
 const cmp = (a: number[], b: number[]) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]
 
-/** From GitHub's list of releases (drafts, pre-releases and other tags left out): what is newer than `current`. */
+/** From GitHub's list of releases (drafts, other pre-releases and other tags left out): what is newer than `current`. */
 export function newerReleases(current: string | null, list: unknown): Updates {
   const cur = current ? parse(current) : null
   if (!cur || !Array.isArray(list)) return NO_UPDATES
   let patch: number[] | null = null, next: number[] | null = null
   for (const r of list as { tag_name?: unknown; draft?: unknown; prerelease?: unknown }[]) {
-    if (r.draft || r.prerelease || typeof r.tag_name !== 'string') continue
+    if (r.draft || typeof r.tag_name !== 'string') continue
     const v = parse(r.tag_name)
     if (!v || cmp(v, cur) <= 0) continue
-    if (v[0] === cur[0] && v[1] === cur[1]) { if (!patch || cmp(v, patch) > 0) patch = v }
+    const same = v[0] === cur[0] && v[1] === cur[1]
+    if ((r.prerelease || isPreview(r.tag_name)) && !(same && isPreview(r.tag_name) && isPreview(current!))) continue
+    if (same) { if (!patch || cmp(v, patch) > 0) patch = v }
     else if (!next || cmp(v, next) > 0) next = v
   }
-  return { patch: patch?.join('.') ?? null, next: next?.join('.') ?? null }
+  return { patch: patch ? patch.join('.') + (isPreview(current!) ? '-preview' : '') : null, next: next?.join('.') ?? null }
 }
 
 async function github(path: string): Promise<unknown> {

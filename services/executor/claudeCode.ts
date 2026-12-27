@@ -27,8 +27,9 @@ const folder = (name: string, usersDir: string) => path.join(usersDir, name, 'in
 function image(): string {
   const set = process.env.P9M_CLAUDE_CODE_IMAGE?.trim()
   if (set) return set
-  const m = /^(\d+)\.(\d+)\./.exec(p9mVersion() ?? '')
-  return `ghcr.io/csakaszamok/p9m-claude-code-ssh:${m ? `${m[1]}.${m[2]}` : 'latest'}`
+  const m = /^(\d+)\.(\d+)\.\d+(-preview)?/.exec(p9mVersion() ?? '')
+  // A preview's image has its own version as its only tag
+  return `ghcr.io/csakaszamok/p9m-claude-code-ssh:${!m ? 'latest' : m[3] ? m[0] : `${m[1]}.${m[2]}`}`
 }
 
 function composeText(): string {

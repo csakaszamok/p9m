@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Changed
+
+- **Even versions are final, odd ones are previews.** New features come out first as previews (`0.29.0-preview`, `0.29.1-preview`), tested on a Linux server with gVisor only; the next even version (0.30) has them as final, tested with every runtime. A server on a final version is not told of previews, and an upgrade may pass over them: from 0.28 straight to 0.30 ([Upgrading](docs/upgrading.md#previews)).
+
 ## [0.28.0] - 2026-12-27
 
 Purgatorium on your own computer with one line, gVisor as the default runtime, and two security fixes. Upgrading from 0.27: read [Upgrading](docs/upgrading.md#to-0280-gvisor-is-the-default) first; you need this release's `docker-compose.yml`. From 0.26 go to 0.27 first.

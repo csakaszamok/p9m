@@ -49,6 +49,8 @@ jobs:
           newest=$(echo "$tags" | sort -V | tail -1 | sed 's/^v//' | cut -d. -f1,2)
           title="$series"
           echo "$tags" | grep -q "^v$series\." || title="$series (unreleased)"
+          # An odd one never has a final version: its docs are those of its previews, and never `latest`
+          [ -z "$(git tag --list "v$series.*-preview")" ] || title="$series (preview)"
           export LLMSTXT_BASE_URL="https://csakaszamok.github.io/p9m/$series/"
           if [ "$series" = "$newest" ]; then
             mike deploy --push --update-aliases --title "$title" "$series" latest

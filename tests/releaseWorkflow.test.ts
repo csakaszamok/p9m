@@ -106,9 +106,9 @@ describe('the release workflows', () => {
   describe.skipIf(!hasJq)('the launcher of a release', () => {
     const ps1 = read('install.ps1')
     const used = ['docker-compose.yml', 'docker-compose.desktop.yml', 'docker-compose.local.yml', 'check-host.sh', '.env.example', 'setup.sh',
-      'scripts/install-kata.sh', 'scripts/install-gvisor.sh', 'scripts/sign-release.sh', 'scripts/windows-vm/cloud-init.yaml']
+      'scripts/install-kata.sh', 'scripts/install-gvisor.sh', 'scripts/sign-release.sh', 'scripts/release-kind.sh', 'scripts/windows-vm/cloud-init.yaml']
     /** The step as GitHub runs it, but for Cosign and the download of the SBOMs. change: files other than the repository's; null: missing */
-    const made = (change: Record<string, string | null> = {}, p9mDigest = digest) => {
+    const made = (change: Record<string, string | null> = {}, p9mDigest = digest, tag = 'v1.2.3') => {
       const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-files-'))
       const put = (f: string, text: string) => {
         fs.mkdirSync(path.dirname(path.join(cwd, f)), { recursive: true })
@@ -118,7 +118,7 @@ describe('the release workflows', () => {
       try {
         for (const [f, text] of Object.entries({ ...Object.fromEntries(used.map(f => [f, read(f)])), 'install.ps1': ps1, ...change })) if (text !== null) put(f, text)
         put('tmp/p9m-sign/cosign', '#!/bin/sh\n')
-        const env = { ...process.env, TAG: 'v1.2.3', P9M_DIGEST: p9mDigest, DRY_RUN: 'false', RUNNER_TEMP: path.join(cwd, 'tmp'), ACTIONS_ID_TOKEN_REQUEST_URL: 'x',
+        const env = { ...process.env, TAG: tag, P9M_DIGEST: p9mDigest, DRY_RUN: 'false', RUNNER_TEMP: path.join(cwd, 'tmp'), ACTIONS_ID_TOKEN_REQUEST_URL: 'x',
           GITHUB_SERVER_URL: 'https://github.com', GITHUB_REPOSITORY: 'o/r', GITHUB_REF: 'refs/tags/v1.2.3', GITHUB_SHA: 's', GITHUB_WORKFLOW_REF: 'o/r/w@r', GITHUB_EVENT_NAME: 'push', GITHUB_RUN_ID: '1', GITHUB_RUN_ATTEMPT: '1' }
         let ok = true, said = ''
         try { execFileSync('bash', ['-eo', 'pipefail', '-c', `gh() { echo '{}' > dist/p9m.spdx.json; }\n${files.at(-1)!.run}`], { cwd, env, encoding: 'utf8', stdio: 'pipe' }) }
@@ -133,6 +133,14 @@ describe('the release workflows', () => {
       expect(lines(r.ps1)).toEqual(expect.arrayContaining(["$P9M_RELEASE = 'v1.2.3'", `$P9M_DIGEST = '${digest}'`]))
       expect(changed(r.ps1, ps1)).toHaveLength(2)
       expect(lines(r.setup)).toContain('P9M_RELEASE=v1.2.3')
+    })
+
+    it('is not there for a preview, which is for servers only; the other files are', () => {
+      const r = made({}, digest, 'v1.3.0-preview')
+      expect([r.said, r.ps1]).toEqual(['', null])
+      expect(lines(r.setup)).toContain('P9M_RELEASE=v1.3.0-preview')
+      expect(r.sums).toContain('docker-compose.yml')
+      expect(r.sums).not.toContain('install.ps1')
     })
 
     it("is in the signed list of sums, and so is the compose file of a computer of one's own; Linux' launcher is not", () => {
@@ -338,6 +346,16 @@ describe('the release workflows', () => {
     expect(check).toContain(`release.yml@refs/tags/v0.26.0 `)
     expect(check).toContain('.spdx.json')
     for (const j of ['release', 'dry-run']) expect(runs(release.jobs[j].steps), j).toContain('scripts/release-notes.sh "$TAG"')
+  })
+
+  it('say of a preview what it is, and how a server gets it', () => {
+    const notes = (tag: string) => execFileSync('bash', ['scripts/release-notes.sh', tag], { cwd: root, encoding: 'utf8' })
+    const text = notes('v0.29.0-preview')
+    expect(text).toMatch(/^\*\*A preview/)
+    expect(text).toMatch(/gVisor only[\s\S]*no way back[\s\S]*backup/)
+    expect(text).toContain('releases/download/v0.29.0-preview/docker-compose.yml')
+    expect(notes('v0.28.0')).not.toMatch(/preview,/)
+    expect(runs(release.jobs.release.steps)).toMatch(/kind=\$\(bash scripts\/release-kind\.sh "\$TAG"\)\n.*--prerelease="\$\(\[ "\$kind" = preview \]/)
   })
 
   // "Re-run failed jobs" keeps what the check job found out the first time

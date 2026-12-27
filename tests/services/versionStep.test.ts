@@ -9,6 +9,10 @@ describe('one minor version at a time', () => {
     // [from, to, what to install first; null: goes on]
     ['0.25.0', '0.26.0', null], ['0.25.9', '0.26.3', null], ['0.26.0', '0.26.4', null], ['0.26.4', '0.26.0', null],
     ['0.24.2', '0.26.0', '0.25'], ['0.25.1', '0.28.0', '0.26'], ['0.9.0', '0.11.0', '0.10'],
+    // From 0.28 on the odd ones are previews: they may be passed over, or gone through
+    ['0.28.0', '0.30.0', null], ['0.28.3', '0.29.0-preview', null], ['0.29.4-preview', '0.30.0', null], ['1.0.0', '1.2.0', null],
+    ['0.28.0', '0.31.0-preview', '0.30'], ['0.28.0', '0.32.0', '0.30'], ['0.29.4-preview', '0.31.0-preview', '0.30'], ['1.0.0', '1.3.0-preview', '1.2'],
+    ['0.27.0', '0.29.0-preview', '0.28'], ['0.26.0', '0.28.0', '0.27'],
     // An older one is another check's (newerThan)
     ['0.28.0', '0.26.0', null], ['1.0.0', '0.26.0', null],
     // The last minor of a major is not known: any of them to the next major's first

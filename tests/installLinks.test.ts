@@ -8,10 +8,13 @@ import path from 'node:path'
 const root = path.join(__dirname, '..')
 const FILES = ['README.md', 'docs/install.md', 'docs/upgrading.md', 'docs/windows-vm.md', 'setup.sh', 'check-host.sh', 'scripts/windows-vm/cloud-init.yaml']
 const version = (JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')) as { version: string }).version
-const CHECKED = [...FILES, 'docker-compose.yml', 'package.json', 'package-lock.json', 'server.json', 'plugins/p9m/.claude-plugin/plugin.json', 'scripts/check-release-version.sh', 'tests/compose/oidc-provider.yml']
+// Beside a preview the documentation stays at the last final version (scripts/set-version.sh)
+const IN_DOCS = FILES.filter(f => f.endsWith('.md')), CODE = FILES.filter(f => !IN_DOCS.includes(f))
+const docsVersion = version.endsWith('-preview') ? /releases\/download\/v([^/]+)\//.exec(fs.readFileSync(path.join(root, 'README.md'), 'utf8'))![1] : version
+const CHECKED = [...FILES, 'docs/runtimes-templates.md', 'scripts/release-kind.sh', 'scripts/set-version.sh', 'docker-compose.yml', 'package.json', 'package-lock.json', 'server.json', 'plugins/p9m/.claude-plugin/plugin.json', 'scripts/check-release-version.sh', 'tests/compose/oidc-provider.yml']
 
 // The line for a computer of one's own, whole: what is copied is run at once
-const LINE = `irm https://github.com/csakaszamok/p9m/releases/download/v${version}/install.ps1 | iex`
+const LINE = `irm https://github.com/csakaszamok/p9m/releases/download/v${docsVersion}/install.ps1 | iex`
 
 describe('the install links', () => {
   it.each(['README.md', 'docs/install.md'])("%s has the install line of a computer of one's own", file => {
@@ -28,7 +31,8 @@ describe('the install links', () => {
     expect(text).not.toContain('releases/latest/download')
     const named = [...text.matchAll(/csakaszamok\/p9m\/releases\/download\/v([^/]+)\//g)].map(m => m[1])
     expect(named.length).toBeGreaterThan(0)
-    expect(new Set(named)).toEqual(new Set([version]))
+    expect(new Set(named)).toEqual(new Set([CODE.includes(file) ? version : docsVersion]))
+    expect(docsVersion).not.toContain('preview')
   })
 
   it('the release check refuses a link to another version, or to the latest, and a lockfile of another version', () => {
@@ -42,7 +46,7 @@ describe('the install links', () => {
       expect(check()).toBe('ok')
       const install = path.join(dir, 'docs/install.md'), good = fs.readFileSync(install, 'utf8')
       for (const bad of ['releases/latest/download/', 'releases/download/v0.1.0/']) {
-        fs.writeFileSync(install, good.replace(`releases/download/v${version}/`, bad))
+        fs.writeFileSync(install, good.replace(`releases/download/v${docsVersion}/`, bad))
         expect(check(), bad).toContain('docs/install.md')
       }
       fs.writeFileSync(install, good)
@@ -69,6 +73,32 @@ describe('the install links', () => {
       }
       fs.writeFileSync(lock, text)
       expect(check()).toBe('ok')
+    } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+  }, 30_000)
+
+  it('set-version.sh writes a version everywhere; of a preview the documentation does not speak', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-set-'))
+    const text = (f: string) => fs.readFileSync(path.join(dir, f), 'utf8')
+    const set = (v: string) => execFileSync('bash', ['scripts/set-version.sh', v], { cwd: dir, encoding: 'utf8', stdio: 'pipe' })
+    try {
+      for (const f of CHECKED) {
+        fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true })
+        fs.writeFileSync(path.join(dir, f), fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n'))
+      }
+      // It checks what it wrote (scripts/check-release-version.sh)
+      expect(set('0.30.0')).toContain('version 0.30.0: ')
+      const final = Object.fromEntries(CHECKED.map(f => [f, text(f)]))
+      expect(final['docs/upgrading.md']).toContain('change `v0.30.0`')
+      expect(final['docs/runtimes-templates.md']).toContain('ghcr.io/csakaszamok/p9m:0.30.0 -C')
+      expect(set('v0.31.2-preview')).toContain('version 0.31.2-preview: ')
+      for (const f of [...IN_DOCS, 'docs/runtimes-templates.md']) expect(text(f), f).toBe(final[f])
+      for (const f of CODE) expect(text(f), f).toContain('releases/download/v0.31.2-preview/')
+      // And on from a preview: nothing of it stays
+      set('0.32.0')
+      for (const f of CHECKED.filter(f => !f.startsWith('scripts/release-') && !f.startsWith('scripts/set-'))) expect(text(f), f).not.toMatch(/0\.31\.2|0\.32\.0-preview/)
+      const before = text('package.json')
+      for (const bad of ['0.33.0', '0.32.0-preview', '0.32', '']) expect(() => set(bad), bad).toThrow()
+      expect(text('package.json')).toBe(before)
     } finally { fs.rmSync(dir, { recursive: true, force: true }) }
   }, 30_000)
 })

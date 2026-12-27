@@ -23,7 +23,7 @@ beforeAll(() => {
   fs.mkdirSync(origin)
   git(origin, 'init', '-q', '-b', 'main')
   commit('first'); commit('main')
-  for (const [branch, from] of [['release/0.25', 'first'], ['release/0.26', 'main'], ['release/0.2', 'first'], ['feat/x', 'main'], ['away', 'main']]) {
+  for (const [branch, from] of [['release/0.25', 'first'], ['release/0.26', 'main'], ['release/0.2', 'first'], ['release/0.29', 'main'], ['feat/x', 'main'], ['away', 'main']]) {
     git(origin, 'checkout', '-q', '-b', branch, at[from])
     commit(branch)
   }
@@ -35,7 +35,7 @@ afterAll(() => fs.rmSync(top, { recursive: true, force: true }))
 
 describe('check-release-branch.sh', () => {
   it.each([
-    ['main', 'v0.26.0'], ['first', 'v0.26.0'], ['release/0.26', 'v0.26.1'], ['release/0.25', 'v0.25.2'],
+    ['main', 'v0.26.0'], ['first', 'v0.26.0'], ['release/0.26', 'v0.26.1'], ['release/0.25', 'v0.25.2'], ['release/0.29', 'v0.29.0-preview'],
     // A series with no branch of its own yet
     ['main', 'v0.27.0'],
   ])('a commit of %s as %s: accepted', (name, tag) => { expect(check(name, tag)).toBe('ok') })
@@ -48,6 +48,9 @@ describe('check-release-branch.sh', () => {
   })
 
   it.each(['v0.26', 'v0.26.0-rc.1', '0.26.0', 'main', ''])('%j is no release tag: refused', tag => { expect(check('main', tag)).toContain('vX.Y.Z') })
+  it.each([['v0.29.0', 'v0.29.0-preview'], ['v0.30.0-preview', 'v0.30.0'], ['v1.1.0', 'v1.1.0-preview']])('%s: refused, it has to be %s', (tag, right) => {
+    expect(check('main', tag)).toMatch(new RegExp(`its tag is ${right.replaceAll('.', '\\.')}\\n`))
+  })
 
   it('the branch as it is now, not as it was at the clone', () => {
     git(origin, 'checkout', '-q', 'release/0.26'); commit('later')

@@ -12,7 +12,7 @@ describe('nextVersion', () => {
     expect(missingMinor(from, RELEASED)).toBeNull()
   })
   it('passes over pre-releases and tags that are no version; takes a v', () => {
-    expect(nextVersion('0.28.0', ['v0.28.1', '0.28.2-rc1', 'latest', '0.29', 'egress-0.29.0'])).toBe('0.28.1')
+    expect(nextVersion('0.28.0', ['v0.28.1', '0.28.2-rc1', '0.29.0-preview', 'latest', '0.29', 'egress-0.29.0'])).toBe('0.28.1')
   })
   it('orders by number: 0.9 before 0.10', () => {
     expect(nextVersion('0.8.0', ['0.10.0', '0.9.1', '0.9.10', '0.9.2'])).toBe('0.9.10')
@@ -21,9 +21,12 @@ describe('nextVersion', () => {
     expect(nextVersion('0.29.0', ['1.0.0', '1.0.1', '1.1.0'])).toBe('1.0.1')
     expect(nextVersion('0.29.0', ['1.1.0'])).toBeNull()
   })
+  it('goes from an even one to the next even one: the odd ones are previews', () => {
+    expect(nextVersion('0.28.1', ['0.28.1', '0.29.0-preview', '0.29.1-preview', '0.30.0', '0.30.1'])).toBe('0.30.1')
+  })
   it('stops at a missing minor, and says so', () => {
-    expect(nextVersion('0.28.0', ['0.28.0', '0.30.0'])).toBeNull()
-    expect(missingMinor('0.28.0', ['0.28.0', '0.30.0'])).toMatch(/0\.30\.0/)
+    expect(nextVersion('0.28.0', ['0.28.0', '0.32.0'])).toBeNull()
+    expect(missingMinor('0.28.0', ['0.28.0', '0.32.0'])).toMatch(/0\.32\.0/)
   })
 })
 
@@ -68,10 +71,10 @@ describe('the release list', () => {
     expect(await next(url, `0.29.0@sha256:${'a'.repeat(64)}`)).toMatchObject({ code: 0, out: [] })
   })
   it('a missing minor: a text, exit 2', async () => {
-    const url = await serve((_q, res) => res.end(JSON.stringify([{ tag_name: 'v0.30.0' }])))
+    const url = await serve((_q, res) => res.end(JSON.stringify([{ tag_name: 'v0.32.0' }])))
     const r = await next(url)
     expect(r).toMatchObject({ code: 2, out: [] })
-    expect(r.err).toContain('0.30.0')
+    expect(r.err).toContain('0.32.0')
   })
   it.each([
     ['an error', (_q: unknown, res: http.ServerResponse) => { res.statusCode = 403; res.end('{"message":"rate limit"}') }],

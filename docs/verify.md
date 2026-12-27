@@ -33,7 +33,7 @@ The other images:
 | Image | Signed by |
 |---|---|
 | `p9m-claude-code-ssh:X.Y.Z` | the same `$signer` |
-| `p9m-egress:<its own version>` | the release that first had that version: `--certificate-identity-regexp '^https://github\.com/csakaszamok/p9m/\.github/workflows/release\.yml@refs/tags/v[0-9.]+$'` instead of `--certificate-identity`. A version from before the first signed release is not signed |
+| `p9m-egress:<its own version>` | the release that first had that version: `--certificate-identity-regexp '^https://github\.com/csakaszamok/p9m/\.github/workflows/release\.yml@refs/tags/v[0-9.]+(-preview)?$'` instead of `--certificate-identity`. A version from before the first signed release is not signed |
 | `p9m-gvisor:<its own version>` (Docker Desktop, from 0.27.0; `docker-compose.desktop.yml` names it) | the release that first had that version, checked as `p9m-egress` |
 | `p9m-workspace:<its own version>` (the terminal of [`p9m sbx .`](local-folder.md), from 0.28.0) | the release that first had that version, checked as `p9m-egress` |
 | `p9m-claude-code-minimal`, `p9m-claude-code-ecc` | the weekly workflow: `--certificate-identity https://github.com/csakaszamok/p9m/.github/workflows/claude-code-images.yml@refs/heads/main` |
@@ -43,7 +43,7 @@ With gVisor on Docker Desktop, `docker compose pull` also brings `p9m-gvisor`, w
 
 ```bash
 g=$(sed -n 's|.*image: \(ghcr.io/csakaszamok/p9m-gvisor:[^ ]*\).*|\1|p' docker-compose.desktop.yml)
-cosign verify "$(docker image inspect --format '{{index .RepoDigests 0}}' "$g")" --certificate-identity-regexp '^https://github\.com/csakaszamok/p9m/\.github/workflows/release\.yml@refs/tags/v[0-9.]+$' --certificate-oidc-issuer "$issuer"
+cosign verify "$(docker image inspect --format '{{index .RepoDigests 0}}' "$g")" --certificate-identity-regexp '^https://github\.com/csakaszamok/p9m/\.github/workflows/release\.yml@refs/tags/v[0-9.]+(-preview)?$' --certificate-oidc-issuer "$issuer"
 ```
 
 **The Claude Code templates take the newest build.** `claude-code-minimal` and `claude-code-ecc` start `:latest` of our images, on purpose: they are built weekly, and a fresh Claude Code is their point. So a new sandbox may run a newer build than the last one did. To stay with one, copy the template's folder under a new name ([Adding a template](runtimes-templates.md#adding-a-template)) and put a build's digest into its `compose.yaml`, after checking it as above: `image: ghcr.io/csakaszamok/p9m-claude-code-minimal:cc-<Claude Code version>@sha256:<digest>`. `docker buildx imagetools inspect <image>:cc-<version>` prints the digest. Every other image in the shipped templates is named by its digest already, and gets newer with a release of Purgatorium.
