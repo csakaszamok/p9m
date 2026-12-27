@@ -43,7 +43,7 @@ answer.
 
 - **A server that asks for a client certificate:** when `.p9m/client.pem` is there, add `--cert ./.p9m/client.pem` to
   every curl that sends the token. A 401 whose text names a *client certificate* is no broken link: the user makes one
-  in Purgatorium (**Settings → Certificates → + New certificate → For a program**), or, without that page, asks the
+  in Purgatorium (**Settings → mTLS certificates → + New certificate → For a program**), or, without that page, asks the
   server's admin for an invitation link, whose page has **For a program** too, and saves the file as `.p9m/client.pem`
   in this project. Never open or print that file: it holds a private key.
   The codes and links of steps 2 to 4 need none, only the user's browser does.

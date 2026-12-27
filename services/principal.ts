@@ -92,6 +92,8 @@ const CREATOR_ALLOWED: Array<[string, RegExp]> = [
 const USER_SESSION_ALLOWED: Array<[string, RegExp]> = [
   ['GET', /^\/me$/],
   ['PUT', /^\/me\/theme$/],
+  // The mark beside the account button: only whether this browser came with a certificate of theirs, and which
+  ['GET', /^\/certificates\/required$/],
   // The New sandbox form
   ['GET', /^\/(templates|runtimes)$/],
   ['GET', /^\/templates\/[^/]+$/],

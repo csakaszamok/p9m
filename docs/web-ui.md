@@ -26,7 +26,7 @@ With such a token an agent can deploy and update apps in the user's sandbox: the
 
 ## Layout
 
-The signed-in pages look like a cloud console. The **app bar** on top has the menu button (☰), the name and logo, a search field, the server's places, the GitHub card (the repository, its stars and forks, the version; not on a phone), the light / dark switch and the account menu (Simple | Advanced, About, Sign out). The **left menu** lists Overview, Sandboxes, All sandboxes (admin) and, under *Settings*, Access tokens, SSH keys and Certificates; ☰ folds it to icons, remembered in that browser, and on a phone it slides in over the page. On a sandbox list the search filters the list as you type; on another page Enter opens *My sandboxes* filtered by what you typed (`/?q=…`). Clicking a sandbox (or Enter on its name) opens its details as a page of their own, in place of the list, its name in the breadcrumb: the tabs, and beside the open one its CPU, memory and disk use, its sleep times, warnings and last backup (below it, on a narrower screen). **← Back**, Esc, the breadcrumb's first part and the browser's own Back give the list again, filtered and scrolled as it was; when something you typed is not saved, it asks first. Going to another page of the console, reloading or closing the tab then makes the browser itself ask (a few phone browsers do not). The page has an address of its own, `/?open=<name>` with the full name (`/?open=p9m-shop`; `/admin?open=…` in *All sandboxes*), which can be reloaded, bookmarked and sent to someone who may see that sandbox. The terminal and log pages keep a bar of their own, without the menu.
+The signed-in pages look like a cloud console. The **app bar** on top has the menu button (☰), the name and logo, a search field, the server's places, the GitHub card (the repository, its stars and forks, the version; not on a phone), the light / dark switch and the account menu (Simple | Advanced, About, Sign out). The **left menu** lists Overview, Sandboxes, All sandboxes (admin) and, under *Settings*, Access tokens, SSH keys and mTLS certificates; ☰ folds it to icons, remembered in that browser, and on a phone it slides in over the page. On a sandbox list the search filters the list as you type; on another page Enter opens *My sandboxes* filtered by what you typed (`/?q=…`). Clicking a sandbox (or Enter on its name) opens its details as a page of their own, in place of the list, its name in the breadcrumb: the tabs, and beside the open one its CPU, memory and disk use, its sleep times, warnings and last backup (below it, on a narrower screen). **← Back**, Esc, the breadcrumb's first part and the browser's own Back give the list again, filtered and scrolled as it was; when something you typed is not saved, it asks first. Going to another page of the console, reloading or closing the tab then makes the browser itself ask (a few phone browsers do not). The page has an address of its own, `/?open=<name>` with the full name (`/?open=p9m-shop`; `/admin?open=…` in *All sandboxes*), which can be reloaded, bookmarked and sent to someone who may see that sandbox. The terminal and log pages keep a bar of their own, without the menu.
 
 Click a column's head to **sort** a table (the sandbox lists, the Overview's tables, access tokens, SSH keys, certificates): a second click turns the order round, a third gives the original one back. Sizes, counts and past dates start with the largest or newest, names with A, *Sleeps in* and *Expires* with the soonest; rows without a value come last, and *CPU · Mem* sorts by CPU. The choice is remembered for each table in that browser. The Audit log stays newest first.
 
@@ -57,12 +57,14 @@ The users' own address (`USER_HOST`) stays as it is, with its own sign-in. The O
 
 With client certificates a stolen password alone opens nothing: the console, the Hub and the sandboxes' apps then also need a certificate on the device. Nothing needs one until the admin turns it on. From the first certificate on, though, a browser that has one of this server may ask which one to use, at every address of it; a browser without one shows nothing.
 
-**Settings → Certificates** (`/settings/certificates`) lists yours, and for the admin everyone's. **+ New certificate** asks for the device's name, what it **Opens**, and the admin for the user too. *Everything* is for the user's own device. *The apps of* one sandbox is for a guest, such as a customer: it opens nothing else ([With a certificate](app-access.md#with-a-certificate)). There are two ways to get it onto the device:
+**Settings → mTLS certificates** (`/settings/certificates`) lists yours, and for the admin everyone's. **+ New certificate** asks for the device's name, what it **Opens**, and the admin for the user too. *Everything* is for the user's own device. *The apps of* one sandbox is for a guest, such as a customer: it opens nothing else ([With a certificate](app-access.md#with-a-certificate)). There are two ways to get it onto the device:
 
 - **Invitation link:** open the link on the device. It shows the steps for Windows, Mac, iPhone and Android, and gives the certificate with its password. It works once, within 24 hours, also while the server asks everyone for a certificate, and needs HTTPS (an `https://` `PUBLIC_URL`). A preview of the link in a chat program does not use it up. Whoever opens it first can take the certificate, so send it in a private message to that person only. If somebody says that their link was used already, and not by them, revoke the certificate it gave. **Open invitations** lists the links that nobody has used, with **Cancel** for each.
 - **Create a file:** it gives, once, a `.p12` file and its password. Open the file on the device, and type the password there.
 
 Purgatorium keeps neither the file nor the password. With users in the Simple view, the admin makes theirs.
+
+A **green shield** beside the account button says that this browser came with a valid certificate of yours, whether or not the server asks for one: click it for the certificate's name and its last day, on the line *Client certificate (mTLS)*. It turns yellow 30 days before that. No shield: the browser came without one (close it completely after installing one, so that it asks).
 
 On an iPhone only Safari can use a certificate, on Android Chrome can and Firefox cannot. Firefox on a computer has its own list of certificates, in its settings.
 
@@ -72,7 +74,7 @@ A certificate is for one device of one user, and is valid for a year. A user has
 
 1. Make a certificate for yourself, and put it on this device.
 2. Close the browser completely and open the console again over HTTPS. The browser asks which certificate to use: choose that one.
-3. On **Settings → Certificates** choose **Ask everyone for a certificate**
+3. On **Settings → mTLS certificates** choose **Ask everyone for a certificate**
 
 Give everyone who opens the console, the Hub or an app a certificate before that. For somebody without an account here, such as a guest of an `invited` app, the admin makes one with their e-mail address as the **User**. From then on, without a valid certificate every page says *This server asks for a certificate*:
 
@@ -91,7 +93,7 @@ So these stop working for a program that has no certificate: every access token 
 
 ### Programs
 
-Make a certificate on **Settings → Certificates → + New certificate → Create a file**, open **For a program** and download the `.pem` file (the page of an [invitation link](#certificates) has it too, for who has no Certificates page): the certificate and its key, without a password. Keep it as a secret, readable by its user only (`chmod 600`), one file for each program, so that one can be revoked alone.
+Make a certificate on **Settings → mTLS certificates → + New certificate → Create a file**, open **For a program** and download the `.pem` file (the page of an [invitation link](#certificates) has it too, for who has no such page): the certificate and its key, without a password. Keep it as a secret, readable by its user only (`chmod 600`), one file for each program, so that one can be revoked alone.
 
 | Program | How |
 |---|---|

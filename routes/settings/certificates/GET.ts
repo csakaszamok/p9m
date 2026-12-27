@@ -5,5 +5,5 @@ import { audited } from '../../../services/audit/audited'
 export default audited('GET settings/certificates', async (req: Request): Promise<Response> => {
   const session = await guiSession(req)
   if (session instanceof Response) return session
-  return html(renderPage({ title: 'Certificates', view: 'certificates', session, body: CERTIFICATES_VIEW_BODY }))
+  return html(renderPage({ title: 'mTLS certificates', view: 'certificates', session, body: CERTIFICATES_VIEW_BODY }))
 })

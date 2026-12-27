@@ -135,6 +135,7 @@ header="X-Forwarded-Tls-Client-Cert: $(openssl x509 -in "$work/admin.pem" -outfo
 shown() { local code; code=$(https "$1" GET /certificates/required -H "Cookie: $session" "${@:2}"); expect 200 "$code" "GET /certificates/required"; jq -r .shown "$work/body"; }
 t=$(date +%s)
 until [ "$(shown admin)" = true ]; do [ $(( $(date +%s) - t )) -lt 30 ] || fail "Traefik does not pass the browser's certificate on: $(docker compose exec -T p9m cat /app/traefik-dynamic/console.yml 2>&1 | head -40)"; sleep 1; done
+[ "$(jq -r .certificate.name "$work/body")" = test-admin ] || fail "the console does not say which certificate the browser came with"
 for c in - user other; do [ "$(shown "$c")" = false ] || fail "the certificate '$c' counts as the admin's"; done
 [ "$(shown - -H "$header")" = false ] || fail "a certificate in a header of the visitor's own counts"
 pass "Traefik asks for a certificate and passes on the browser's, never a visitor's header"

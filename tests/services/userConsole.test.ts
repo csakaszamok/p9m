@@ -79,6 +79,7 @@ describe("the routes a user's browser session may call", () => {
       'DELETE /sandboxes/some-name/egress/entries',
       'DELETE /sandboxes/some-name/egress/refuse',
       'DELETE /sandboxes/some-name/lock',
+      'GET /certificates/required',
       'GET /me',
       'GET /runtimes',
       'GET /sandboxes',

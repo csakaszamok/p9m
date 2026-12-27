@@ -98,7 +98,7 @@ describe('renderPage: Simple / Advanced', () => {
   it('breadcrumbs per page', () => {
     expect(breadcrumb('tokens')).toContain('<span>Settings</span> › <span>Access tokens</span>')
     expect(breadcrumb('ssh-keys')).toContain('<span>Settings</span> › <span>SSH keys</span>')
-    expect(breadcrumb('certificates')).toContain('<span>Settings</span> › <span>Certificates</span>')
+    expect(breadcrumb('certificates')).toContain('<span>Settings</span> › <span>mTLS certificates</span>')
     expect(breadcrumb('mine')).toMatch(/<a href="\/" data-crumb-root>Sandboxes<\/a>/)
     expect(breadcrumb('all')).toMatch(/<a href="\/admin" data-crumb-root>All sandboxes<\/a>/)
     expect(page(user)).toContain('data-crumbs')
@@ -115,6 +115,9 @@ describe('renderPage: Simple / Advanced', () => {
     expect(menu).toContain('href="/about"')
     expect(menu).toContain('action="/logout"')
     expect(menu).toContain('data-idle-left')
+    // Shown only once the server has said that this browser came with one
+    expect(menu).toMatch(/data-certificate-line hidden><\/div>/)
+    expect(page(user)).toMatch(/data-certificate-mark aria-haspopup="true" hidden>/)
     expect(page(user)).toMatch(/<button type="button" class="avatar" data-account-toggle aria-haspopup="true" aria-expanded="false" aria-label="Account">AN<\/button>/)
   })
   it('the GitHub card (repo, stars, version) is in the app bar, before light / dark, not in the account menu', () => {

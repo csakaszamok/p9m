@@ -103,7 +103,7 @@ export function railNav(view: View, role: 'admin' | 'user'): string {
     <div class="rail-sec adv">Settings</div>
     ${item('/settings/tokens', 'Access tokens', 'tokens', true)}
     ${item('/settings/ssh-keys', 'SSH keys', 'ssh-keys', true)}
-    ${item('/settings/certificates', 'Certificates', 'certificates', true)}
+    ${item('/settings/certificates', 'mTLS certificates', 'certificates', true)}
   </nav>`
   if (role !== 'admin') return `<nav class="rail" data-rail aria-label="Main">
     ${item('/', 'Sandboxes', 'mine')}
@@ -115,7 +115,7 @@ export function railNav(view: View, role: 'admin' | 'user'): string {
     <div class="rail-sec adv">Settings</div>
     ${item('/settings/tokens', 'Access tokens', 'tokens', true)}
     ${item('/settings/ssh-keys', 'SSH keys', 'ssh-keys', true)}
-    ${item('/settings/certificates', 'Certificates', 'certificates', true)}
+    ${item('/settings/certificates', 'mTLS certificates', 'certificates', true)}
     ${item('/settings/audit', 'Audit log', 'audit', true)}
     ${item('/settings/egress', 'Outgoing traffic', 'egress', true, ' <span class="rail-mark" data-egress-admin-mark hidden></span>')}
   </nav>`
@@ -129,21 +129,26 @@ export function breadcrumb(view: View): string {
     overview: '<span>Overview</span>',
     tokens: '<span>Settings</span> › <span>Access tokens</span>',
     'ssh-keys': '<span>Settings</span> › <span>SSH keys</span>',
-    certificates: '<span>Settings</span> › <span>Certificates</span>',
+    certificates: '<span>Settings</span> › <span>mTLS certificates</span>',
     audit: '<span>Settings</span> › <span>Audit log</span>',
     egress: '<span>Settings</span> › <span>Outgoing traffic</span>',
   }[view]
   return `<nav class="crumbs" data-crumbs aria-label="Breadcrumb">${parts}</nav>`
 }
 
-/** The account button and its menu: the account, the time left, Simple | Advanced, About, Sign out. */
+const SHIELD_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.5 13.5 3.5v4c0 3.4-2.3 5.9-5.5 7-3.2-1.1-5.5-3.6-5.5-7v-4Z"/><path d="m5.6 8 1.7 1.7 3.2-3.4"/></svg>'
+
+/** The account button and its menu: the account, the time left, Simple | Advanced, About, Sign out. The shield and its
+ *  line in the menu are there while the browser comes with a client certificate of the user's (ui/shell.js). */
 export function accountMenu(session: Session, mode: 'simple' | 'advanced'): string {
   const modeButton = (m: 'simple' | 'advanced', label: string) =>
     `<button type="button" data-mode-set="${m}" aria-pressed="${m === mode}">${label}</button>`
   return `<div class="account">
+    <button type="button" class="certificate-mark" data-certificate-mark aria-haspopup="true" hidden>${SHIELD_ICON}</button>
     <button type="button" class="avatar" data-account-toggle aria-haspopup="true" aria-expanded="false" aria-label="Account">${escapeHtml(initials(session.sub))}</button>
     <div class="account-menu" data-account-menu hidden>
       <div class="account-who"><span class="account-sub">${escapeHtml(session.sub)}</span><span class="idle-left" data-idle-left hidden title="Signed out after this long without doing anything"></span></div>
+      <div class="certificate-line" data-certificate-line hidden></div>
       ${canSwitchView(session.role) ? `<div class="account-row"><span class="muted">View</span><span class="mode-switch" role="group" aria-label="View">${modeButton('simple', 'Simple')}${modeButton('advanced', 'Advanced')}</span></div>` : ''}
       <a class="account-link" href="/about" title="License and source code">About</a>
       <form method="post" action="/logout" class="who"><button class="link">Sign out</button></form>
@@ -410,7 +415,7 @@ export const SSH_KEYS_VIEW_BODY = `
 
 export const CERTIFICATES_VIEW_BODY = `
 <section class="tokens">
-  <div class="list-head"><h1>Certificates</h1><button class="primary" data-new-certificate>+ New certificate</button></div>
+  <div class="list-head"><h1>mTLS certificates</h1><button class="primary" data-new-certificate>+ New certificate</button></div>
   <p class="muted">A client certificate is for one device of one user, and is valid for a year. It opens everything that user may open, or only the apps of one sandbox: then it can be given to a guest.</p>
   <div data-certificate-switch hidden><p data-certificate-state></p><p><button type="button" data-certificate-require></button></p></div>
   <table class="grid"><thead data-certificate-head></thead><tbody data-certificate-rows><tr><td class="muted">Loading…</td></tr></tbody></table>

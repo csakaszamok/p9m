@@ -16,6 +16,21 @@ describe('searchTarget: where the app bar search goes', () => {
   })
 })
 
+describe('certificateMark: the shield beside the account button', () => {
+  const now = Date.parse('2027-12-27T12:00:00Z'), day = 86400_000
+  const until = (days: number) => ({ name: 'Phone', expires_at: new Date(now + days * day).toISOString() })
+  it('green with the name and the end, yellow in the last 30 days', () => {
+    const m = S.certificateMark(until(200), now)
+    expect(m.soon).toBe(false)
+    expect(m.line).toContain('Client certificate (mTLS): Phone, valid until')
+    expect(S.certificateMark(until(30), now).soon).toBe(false)
+    expect(S.certificateMark(until(29), now)).toMatchObject({ soon: true, line: expect.stringContaining('get a new one') })
+  })
+  it('no shield without one, or with one that is over or not readable', () => {
+    for (const c of [null, undefined, until(0), until(-1), { name: 'x', expires_at: 'soon' }, { name: 'x' }]) expect(S.certificateMark(c, now)).toBeNull()
+  })
+})
+
 describe('shell.js', () => {
   it('is served', async () => {
     const asset = (await import('../../routes/assets/[file]/GET')).default

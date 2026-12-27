@@ -69,8 +69,8 @@ export interface LoginOps {
   'invitations.look': { in: { code: string }; out: { owner: string; name: string; sandbox: string | null; expires_at: string } | null }
   'invitations.use': { in: { code: string }; out: MadeCertificate | { error: string; status: 409 } | null }
   /** Whether the console asks for one, the CA's own (null: none was made), and whose the one given is when it counts;
-   * of one for a sandbox's apps alone the sandbox, and no owner */
-  'certificates.check': { in: { certificate?: string }; out: { required: boolean; ca: string | null; owner: string | null; sandbox: string | null } }
+   * of one for a sandbox's apps alone the sandbox, and no owner. name and expires_at: of the owner's */
+  'certificates.check': { in: { certificate?: string }; out: { required: boolean; ca: string | null; owner: string | null; sandbox: string | null; name: string | null; expires_at: string | null } }
   /** On: only with an admin's session, and that admin's own certificate, so that it is known to work. Off: an admin's proof */
   'certificates.require': { in: { proof: string; on: boolean; certificate?: string }; out: { ok: true } | { ok: false; why: 'http' | 'certificate' } }
   /** Only with a browser session's proof: someone agrees, a token never does. For the keys also a token's, of a sandbox it reaches. owner: another's; only an admin's proof */

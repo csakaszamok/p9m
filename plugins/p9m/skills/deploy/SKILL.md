@@ -72,7 +72,7 @@ curl -sf -H "Authorization: Bearer $P9M_TOKEN" "$P9M_URL/sandboxes/$P9M_SANDBOX"
   certificate revocation and fails when it cannot). In PowerShell call `curl.exe`, not `curl`.
 - **A server that asks for a client certificate:** when `.p9m/client.pem` is there, add `--cert ./.p9m/client.pem` to
   every curl that sends the token. A 401 whose text names a *client certificate* is no broken link: the user makes one
-  in Purgatorium (**Settings → Certificates → + New certificate → For a program**), or, without that page, asks the
+  in Purgatorium (**Settings → mTLS certificates → + New certificate → For a program**), or, without that page, asks the
   server's admin for an invitation link, whose page has **For a program** too, and saves the file as `.p9m/client.pem`
   in this project. Never open or print that file: it holds a private key.
 - `-f` hides Purgatorium's error message: when a call fails, run it again with `-sS` instead of `-sf` to read it.
@@ -153,7 +153,7 @@ services:
   sandbox, never `shell` (the sandbox's SSH). Changing it changes the address: the old one stops working.
 - Who may open it: `p9m.access: owner` (*only for me*; the server's default unless set otherwise), `domain` (*for my
   colleagues*: anyone who can sign in to their Purgatorium), `certificate` (*for one customer*, who has no account: the
-  user then makes a certificate for this sandbox under Settings → Certificates in the console) or `public` (anyone: a public site, a webhook receiver).
+  user then makes a certificate for this sandbox under Settings → mTLS certificates in the console) or `public` (anyone: a public site, a webhook receiver).
   Without a label only the user opens it: set `public` or `domain` before the first deploy when the user wants that. Your own `curl` to a non-public app gets a sign-in redirect: rely on `answers`.
 - A database or other non-HTTP service the user wants to reach from outside (psql, redis-cli): the label
   `p9m.tcp: "true"` gives it a TLS address (`tcp_urls`), which passes no sign-in, so it must have a password. Never

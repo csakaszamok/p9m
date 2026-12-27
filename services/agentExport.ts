@@ -78,7 +78,7 @@ Keep it in your project's folder, named \`.p9m\`. **It is a secret** (a token an
 \`.gitignore\` keeps it out of git; do not share it. Add \`.p9m\` to your \`.dockerignore\`, so that a build
 (\`COPY . .\`) never copies it into an image.
 
-If the server asks for a client certificate, programs need one too: in Purgatorium, Settings → Certificates →
+If the server asks for a client certificate, programs need one too: in Purgatorium, Settings → mTLS certificates →
 New certificate → For a program; or ask the server's admin for an invitation link. Save it here as \`client.pem\` and add \`--cert .p9m/client.pem\` to \`curl\`. The sandbox's
 Docker, and what runs in the sandbox, need none.
 

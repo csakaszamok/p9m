@@ -300,7 +300,8 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
 
     'certificates.check': ({ certificate }) => {
       const c = countingCertificate(certificate, today(), env)
-      return { ...certificateSettings(env), owner: c?.sandbox === null ? c.owner : null, sandbox: c?.sandbox ?? null }
+      const whole = c?.sandbox === null ? c : null
+      return { ...certificateSettings(env), owner: whole?.owner ?? null, sandbox: c?.sandbox ?? null, name: whole?.name ?? null, expires_at: whole?.expires_at ?? null }
     },
     'certificates.require': ({ proof, on, certificate }) => {
       const p = whole(provedToWrite(proof))

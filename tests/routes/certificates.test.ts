@@ -170,7 +170,9 @@ describe('/certificates/required', async () => {
     expect((await turn(root(), true)).status).toBe(409)
     const mine = await certificateFor(), anns = await certificateFor(ANN)
     const h = root()
-    expect(await (await seen(h, mine, () => get(req('GET', '/certificates/required', h)))).json()).toEqual({ required: false, shown: true })
+    expect(await (await seen(h, mine, () => get(req('GET', '/certificates/required', h)))).json()).toEqual({ required: false, shown: true, certificate: { name: 'pc', expires_at: expect.any(String) } })
+    // Another user's, or none: nothing about it
+    for (const c of [anns, undefined]) expect(await (await seen(h, c, () => get(req('GET', '/certificates/required', h)))).json()).toEqual({ required: false, shown: false, certificate: null })
     expect((await turn(root(), true, anns)).status).toBe(409)
     expect((await turn(root(), 'yes', mine)).status).toBe(400)
     expect((await turn(admin, true, mine)).status).toBe(403)
