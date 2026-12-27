@@ -22,7 +22,7 @@ describe('certificateMark: the shield beside the account button', () => {
   it('green with the name and the end, yellow in the last 30 days', () => {
     const m = S.certificateMark(until(200), now)
     expect(m.soon).toBe(false)
-    expect(m.line).toContain('Phone, valid until')
+    expect(m.line).toContain('Client certificate (mTLS): Phone, valid until')
     expect(S.certificateMark(until(30), now).soon).toBe(false)
     expect(S.certificateMark(until(29), now)).toMatchObject({ soon: true, line: expect.stringContaining('get a new one') })
   })

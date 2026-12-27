@@ -26,7 +26,7 @@
     const left = c ? Date.parse(c.expires_at) - now : NaN
     if (!(left > 0)) return null
     const soon = left < 30 * DAY_MS, until = new Date(c.expires_at).toLocaleDateString()
-    return { soon, title: soon ? 'Your client certificate ends soon' : 'Protected with a client certificate', line: `Certificate: ${c.name}, valid until ${until}${soon ? ': get a new one before that' : ''}` }
+    return { soon, title: soon ? 'Your client certificate ends soon' : 'Protected with a client certificate', line: `Client certificate (mTLS): ${c.name}, valid until ${until}${soon ? ': get a new one before that' : ''}` }
   }
 
   const api = { searchTarget, typing, certificateMark }

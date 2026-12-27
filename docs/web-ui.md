@@ -64,7 +64,7 @@ With client certificates a stolen password alone opens nothing: the console, the
 
 Purgatorium keeps neither the file nor the password. With users in the Simple view, the admin makes theirs.
 
-A **green shield** beside the account button says that this browser came with a valid certificate of yours, whether or not the server asks for one: click it for the certificate's name and its last day. It turns yellow 30 days before that. No shield: the browser came without one (close it completely after installing one, so that it asks).
+A **green shield** beside the account button says that this browser came with a valid certificate of yours, whether or not the server asks for one: click it for the certificate's name and its last day, on the line *Client certificate (mTLS)*. It turns yellow 30 days before that. No shield: the browser came without one (close it completely after installing one, so that it asks).
 
 On an iPhone only Safari can use a certificate, on Android Chrome can and Firefox cannot. Firefox on a computer has its own list of certificates, in its settings.
 
