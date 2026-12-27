@@ -53,7 +53,8 @@
   function failed(e) {
     if (e.status === 410) return over(`${e.message}.${OVER}`)
     const err = $('[data-invite-error]')
-    err.textContent = e.message
+    // It may have been made all the same, and the answer lost on the way
+    err.textContent = `${e.status ? e.message : 'The server does not answer.'} If the link says after this that it was used, ask the administrator for a new one.`
     err.hidden = false
     $('[data-invite]').hidden = false
   }

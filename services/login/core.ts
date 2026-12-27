@@ -288,8 +288,8 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
       const i = invited(code)
       return i && { owner: i.owner, name: i.name, expires_at: i.expires_at }
     },
-    // One at a time: of two that open the link at once, the second finds it used
-    'invitations.use': ({ code }) => inTurn('certificates', async () => {
+    // One at a time: of two that open the link at once, the second finds it used. A wrong code, which anybody can send, does not wait its turn
+    'invitations.use': ({ code }) => invited(code) && inTurn('certificates', async () => {
       const i = invited(code)
       return i && makeCertificate(i.owner, i.name, today(), env, i.id)
     }),

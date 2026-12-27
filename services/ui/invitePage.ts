@@ -6,24 +6,24 @@ import { faviconTag } from './brand'
 const DEVICES: { key: string; label: string; steps: string[]; note: string }[] = [
   { key: 'iphone', label: 'iPhone, iPad', steps: [
     'Open this page in <b>Safari</b>. No other browser on an iPhone can use a certificate.',
-    'Press <b>Download the file</b> here, and allow it.',
+    'Press <b>Get the certificate</b> below, then <b>Download the file</b>, and allow it.',
     'Open the file: the arrow in Safari’s address bar, <b>Downloads</b>, then the file. Your iPhone says <em>Profile Downloaded</em>.',
     'Open the <b>Settings</b> app, then <b>Profile Downloaded</b> at the top (or <b>General</b>, <b>VPN &amp; Device Management</b>), then <b>Install</b>.',
     'Type the code you unlock the phone with, then the password from this page.',
   ], note: 'It says that the profile is not signed. That is as it should be.' },
   { key: 'android', label: 'Android', steps: [
     'Open this page in <b>Chrome</b>. Firefox on Android cannot use the certificate.',
-    'Press <b>Download the file</b> here, then open the file.',
+    'Press <b>Get the certificate</b> below, then <b>Download the file</b>, and open the file.',
     'Type the password from this page.',
     'Where it asks what the certificate is for, choose <b>VPN &amp; app user certificate</b> (or <em>VPN and apps</em>). Keep the name.',
   ], note: 'If the file does not open: in the Settings app search for <em>certificate</em>, then <b>Install a certificate</b>, <b>VPN &amp; app user certificate</b>, and choose the file. A phone without a screen lock asks you to set one.' },
   { key: 'windows', label: 'Windows', steps: [
-    'Press <b>Download the file</b> here, then open the file.',
+    'Press <b>Get the certificate</b> below, then <b>Download the file</b>, and open the file.',
     'Choose <b>Current User</b>, then <b>Next</b>, and <b>Next</b> again.',
     'Type the password from this page, then <b>Next</b> until <b>Finish</b>.',
   ], note: 'That is for Edge and Chrome. In Firefox: Settings, search for <em>certificates</em>, <b>View Certificates</b>, <b>Your Certificates</b>, <b>Import</b>.' },
   { key: 'mac', label: 'Mac', steps: [
-    'Press <b>Download the file</b> here, then open the file. It opens in <b>Keychain Access</b>.',
+    'Press <b>Get the certificate</b> below, then <b>Download the file</b>, and open the file. It opens in <b>Keychain Access</b>.',
     'If it asks for a keychain, choose <b>login</b>. Then type the password from this page.',
     'The first time a browser uses the certificate, the Mac asks for your own password: type it and choose <b>Always Allow</b>.',
   ], note: 'That is for Safari and Chrome. In Firefox: Settings, search for <em>certificates</em>, <b>View Certificates</b>, <b>Your Certificates</b>, <b>Import</b>.' },

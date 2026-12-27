@@ -10,7 +10,7 @@ vi.mock('openid-client', () => ({ discovery: vi.fn(async () => ({ issuer: 'mock'
 
 import { discovery } from 'openid-client'
 import { principalCheck } from '../../../services/executor/wire'
-import { createSocketLogin, LoginDownError } from '../../../services/login/client'
+import { createSocketLogin, LoginDownError, timeoutOf } from '../../../services/login/client'
 import { createLoginCore } from '../../../services/login/core'
 import { login, proverForTests, setLoginForTests } from '../../../services/login/index'
 import { startLogin } from '../../../services/login/main'
@@ -391,6 +391,11 @@ describe("the web's client", () => {
     const err = await createSocketLogin({ path: at }).call('info', {}).catch(e => e)
     expect(err).not.toBeInstanceOf(LoginDownError)
     expect(err.message).toBe('p9m-login: info failed (500)')
+  })
+
+  it('a call that makes keys is waited for longer: given up, its certificate would be lost', () => {
+    for (const op of ['certificates.make', 'invitations.make', 'invitations.use']) expect(timeoutOf(op), op).toBe(30_000)
+    expect(timeoutOf('prove')).toBe(5_000)
   })
 
   it('a socket nobody answers on is LoginDownError, and so is one that says nothing for timeoutMs', async () => {

@@ -69,5 +69,12 @@ describe('ui/invite.js', () => {
     const down = open()
     await down.settle()
     expect(down.$('[data-invite-state]').textContent).toMatch(/does not answer/)
+    // The answer lost on the way: the certificate may have been made
+    const lost = open({ answers: LOOK })
+    await lost.settle()
+    lost.$('[data-invite-get]').click()
+    await lost.settle()
+    expect(lost.$('[data-invite-error]').textContent).toMatch(/does not answer.*a new one/)
+    expect(lost.$('[data-invite-after]').hidden).toBe(true)
   })
 })
