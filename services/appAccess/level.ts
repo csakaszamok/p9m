@@ -2,10 +2,10 @@ import { subAllowed, hubAllowed } from '../allowlist'
 import { hubEnabled } from '../hub/config'
 import { allowedBy } from './allow'
 
-/** Who opens an app's web address: anyone, anyone who can sign in to this Purgatorium, the people its p9m.allow
+/** Who opens an app's web address: anyone, whoever has a client certificate for its sandbox (decide.ts: no sign-in), anyone who can sign in to this Purgatorium, the people its p9m.allow
  * names (signed in on the Hub), or its sandbox's owner. */
-export type Access = 'public' | 'domain' | 'invited' | 'owner'
-const LEVELS: Access[] = ['public', 'domain', 'invited', 'owner']
+export type Access = 'public' | 'certificate' | 'domain' | 'invited' | 'owner'
+const LEVELS: Access[] = ['public', 'certificate', 'domain', 'invited', 'owner']
 const parse = (v: string | undefined): Access | null => {
   const t = (v ?? '').trim().toLowerCase()
   return (LEVELS as string[]).includes(t) ? t as Access : null
@@ -36,6 +36,8 @@ export interface Viewer { sub: string; role: 'user' | 'admin' }
  * lists allow them; without the Hub, invited is owner) */
 export function mayOpen(access: Access, viewer: Viewer | null, owner: string, env: NodeJS.ProcessEnv = process.env, allow: string[] = []): boolean {
   if (access === 'public') return true
+  // Nobody by signing in
+  if (access === 'certificate') return false
   if (access === 'invited' && !hubEnabled(env)) access = 'owner'
   if (access === 'invited') {
     if (!viewer) return false

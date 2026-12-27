@@ -1562,7 +1562,7 @@ const renderInvitations = () => keepingSortFocus(() => {
   const cols = P9mPanel.invitationColumns(isAdmin), t = iso => new Date(iso).toLocaleString()
   $('[data-invitation-head]').innerHTML = P9mPanel.headRow('invitations', cols, sorts.invitations)
   $('[data-invitation-rows]').innerHTML = P9mPanel.sortRows(invitations, cols, sorts.invitations).map(i => `<tr>
-      <td>${esc(i.name)}</td>${isAdmin ? `<td>${esc(i.owner)}</td>` : ''}<td>${esc(t(i.created_at))}</td><td>${esc(t(i.expires_at))}</td>
+      <td>${esc(i.name)}</td>${isAdmin ? `<td>${esc(i.owner)}</td>` : ''}<td>${esc(P9mPanel.certificateOpens(i))}</td><td>${esc(t(i.created_at))}</td><td>${esc(t(i.expires_at))}</td>
       <td><button class="danger" data-cancel-invitation="${esc(i.id)}" data-invitation-name="${esc(i.name)}">Cancel</button></td></tr>`).join('')
 })
 // The switch, for the admin: it goes on only from a browser that shows it has a certificate that works
@@ -1587,7 +1587,7 @@ const renderCertificates = () => keepingSortFocus(() => {
   $('[data-certificate-rows]').innerHTML = certificates.length ? P9mPanel.sortRows(certificates, cols, sorts.certificates).map(c => {
     const state = P9mPanel.certificateState(c)
     return `<tr${fresh.has(c.id) ? ' data-keep' : ''}>
-      <td>${esc(c.name)}</td>${isAdmin ? `<td>${esc(c.owner)}</td>` : ''}<td>${esc(d(c.created_at))}</td><td>${esc(d(c.expires_at))}</td>
+      <td>${esc(c.name)}</td>${isAdmin ? `<td>${esc(c.owner)}</td>` : ''}<td>${esc(P9mPanel.certificateOpens(c))}</td><td>${esc(d(c.created_at))}</td><td>${esc(d(c.expires_at))}</td>
       <td>${state === 'valid' ? 'valid' : `<span class="muted">${state}${c.revoked_at ? ` ${esc(d(c.revoked_at))}` : ''}</span>`}</td>
       <td>${state === 'valid' ? `<button class="danger" data-revoke-certificate="${esc(c.id)}" data-certificate-name="${esc(c.name)}">Revoke</button>` : ''}</td></tr>`
   }).join('') : `<tr><td class="muted" colspan="${cols.length}">No certificates yet.</td></tr>`
@@ -1596,12 +1596,30 @@ const renderCertificates = () => keepingSortFocus(() => {
 function initCertificates() {
   redraw = () => { renderCertificates(); renderInvitations() }
   const dlg = $('[data-certificate-dialog]'), form = $('[data-certificate-form]'), made = $('[data-certificate-created]'), invited = $('[data-invitation-created]'), err = $('[data-certificate-error]')
-  $('[data-certificate-owner]').hidden = !isAdmin
-  $('[data-new-certificate]').addEventListener('click', () => {
+  const list = form.elements.sandbox, everything = '<option value="">Everything</option>'
+  // One for a sandbox's apps is its owner's
+  const forWhom = () => {
+    $('[data-certificate-owner]').hidden = !isAdmin || !!list.value
+    $('[data-certificate-guest]').hidden = !list.value
+  }
+  list.addEventListener('change', forWhom)
+  let opened = 0
+  $('[data-new-certificate]').addEventListener('click', async () => {
     form.reset()
+    list.innerHTML = everything
+    forWhom()
     form.owner.placeholder = me
     err.hidden = true
     dlg.showModal()
+    // Only the answer to the last opening: a late one must not take away what is chosen, and so make one for everything
+    const turn = ++opened
+    let all
+    try { all = await api('/sandboxes') } catch (e) {
+      if (turn === opened) { err.textContent = `The sandboxes could not be listed: ${e.message}`; err.hidden = false }
+      return
+    }
+    if (turn !== opened) return
+    list.innerHTML = everything + all.map(s => `<option value="${esc(s.name)}">The apps of ${esc(s.name)}${isAdmin && (s.owner || 'admin') !== me ? ` (${esc(s.owner)})` : ''}</option>`).join('')
   })
   // On this page only until the dialog is closed: the server keeps neither
   let file = null
@@ -1609,15 +1627,15 @@ function initCertificates() {
     const how = ev.submitter?.value
     if (how !== 'create' && how !== 'invite') return
     ev.preventDefault()
-    const owner = isAdmin ? form.owner.value.trim() : ''
-    const body = JSON.stringify({ name: form.elements.name.value, ...(owner ? { owner } : {}) })
+    const sandbox = list.value, owner = isAdmin && !sandbox ? form.owner.value.trim() : ''
+    const body = JSON.stringify({ name: form.elements.name.value, ...(owner ? { owner } : {}), ...(sandbox ? { sandbox } : {}) })
     // Two clicks would make two
     ev.submitter.disabled = true
     try {
       if (how === 'invite') {
         const i = await api('/certificates/invitations', { method: 'POST', body })
         dlg.close()
-        $('[data-invitation-for]').textContent = `${i.name} (${i.owner})`
+        $('[data-invitation-for]').textContent = `${i.name} (${i.sandbox || i.owner})`
         $('[data-invitation-until]').textContent = new Date(i.expires_at).toLocaleString()
         $('[data-invitation-link]').textContent = i.url
         $('[data-invitation-copy]').textContent = 'Copy'
@@ -1628,7 +1646,7 @@ function initCertificates() {
       const c = await api('/certificates', { method: 'POST', body })
       dlg.close()
       file = { name: P9mPanel.certificateFile(c.name), bytes: Uint8Array.from(atob(c.file), ch => ch.charCodeAt(0)), pem: c.pem }
-      $('[data-certificate-for]').textContent = `${c.name} (${c.owner})`
+      $('[data-certificate-for]').textContent = `${c.name} (${c.sandbox || c.owner})`
       $('[data-certificate-password]').textContent = c.password
       $('[data-certificate-copy]').textContent = 'Copy'
       made.showModal()

@@ -14,7 +14,8 @@ export const openapi = {
   security: [{ bearerAuth: [] }],
   requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['name'], properties: {
     name: { type: 'string', maxLength: 40, example: 'phone', description: 'The device it is for' },
-    owner: { type: 'string', example: 'ann@example.com', description: 'For another user (admin only); yours without it' }
+    owner: { type: 'string', example: 'ann@example.com', description: 'For another user (admin only); yours without it' },
+    sandbox: { type: 'string', example: 'p9m-k3v9-shop', description: 'It opens the apps of this sandbox alone (yours; the admin: any), not the console. Without it: everything its owner may open' }
   } } } } }
 }
 
@@ -29,6 +30,6 @@ export default audited('POST certificates', async (req: Request): Promise<Respon
   // The first one made the CA: from now on Traefik asks for its certificates. Made is made, whatever comes of this
   await syncConsoleTls().catch(err => console.error('[tls] dynamic/console.yml:', err instanceof Error ? err.message : err))
   setAuditTarget({ kind: 'certificate', name: r.info.id, owner: r.info.owner })
-  addAuditDetail({ name: r.info.name, expires_at: r.info.expires_at })
+  addAuditDetail({ name: r.info.name, ...(r.info.sandbox ? { sandbox: r.info.sandbox } : {}), expires_at: r.info.expires_at })
   return secretJson({ ...r.info, file: r.file, password: r.password, pem: r.pem }, 201)
 })

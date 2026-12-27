@@ -9,8 +9,8 @@ import { recordSignOut, _resetSignOuts } from '../../../services/appAccess/signo
 
 const bob = { sub: 'bob@example.com', role: 'user' as const }
 const ann = { sub: 'ann@example.com', role: 'user' as const }
-const levels: Record<string, 'public' | 'domain' | 'owner'> = { 'shop-pub.example.com': 'public', 'shop-dom.example.com': 'domain', 'shop-own.example.com': 'owner' }
-const deps = { access: async (h: string) => levels[h] ? { sandbox: 'p9m-shop', owner: 'bob@example.com', access: levels[h] } : null, certificate: async () => ({ required: false, owner: null as string | null }), env: { HOST_DOMAIN: 'example.com', PUBLIC_URL: 'https://p9m.example.com', USER_HOST: 'off' } as NodeJS.ProcessEnv }
+const levels: Record<string, 'public' | 'certificate' | 'domain' | 'owner'> = { 'shop-pub.example.com': 'public', 'shop-cert.example.com': 'certificate', 'shop-dom.example.com': 'domain', 'shop-own.example.com': 'owner' }
+const deps = { access: async (h: string) => levels[h] ? { sandbox: 'p9m-shop', owner: 'bob@example.com', access: levels[h] } : null, certificate: async () => ({ required: false, owner: null as string | null, sandbox: null as string | null }), env: { HOST_DOMAIN: 'example.com', PUBLIC_URL: 'https://p9m.example.com', USER_HOST: 'off' } as NodeJS.ProcessEnv }
 const req = (host: string, uri = '/', cookie = '') => ({ host, proto: 'https', uri, cookie })
 
 describe('/auth/app', () => {
@@ -22,7 +22,7 @@ describe('/auth/app', () => {
     _resetSignOuts()
   })
   it('the server asks for a certificate: without one every address is refused alike, before it is looked up', async () => {
-    const access = vi.fn(deps.access), d = { ...deps, access, certificate: async () => ({ required: true, owner: null }) }
+    const access = vi.fn(deps.access), d = { ...deps, access, certificate: async () => ({ required: true, owner: null, sandbox: null }) }
     const cookie = `__p9m_app=${appCookieValue('shop-own.example.com', bob)}`
     const answers = [await decide(req('shop-pub.example.com'), d), await decide(req('shop-own.example.com', '/', cookie), d), await decide(req('nope.example.com'), d),
       await decide({ ...req('shop-pub.example.com'), own: ownRequest('shop-own.example.com') }, d)]
@@ -32,7 +32,7 @@ describe('/auth/app', () => {
     await expect(decide(req('shop-pub.example.com'), { ...deps, certificate: async () => { throw new Error('down') } })).rejects.toThrow('down')
   })
   it('with one: a public app opens; another only with its viewer\'s own', async () => {
-    const as = (owner: string) => ({ ...deps, certificate: async () => ({ required: true, owner }) })
+    const as = (owner: string) => ({ ...deps, certificate: async () => ({ required: true, owner, sandbox: null }) })
     const cookie = `__p9m_app=${appCookieValue('shop-own.example.com', bob)}`
     const landing = () => `/__p9m/auth?ticket=${encodeURIComponent(issueTicket('shop-own.example.com', bob))}&rd=%2F`
     expect((await decide(req('shop-pub.example.com'), as(ann.sub))).status).toBe(200)
@@ -45,9 +45,36 @@ describe('/auth/app', () => {
       expect(r.headers).not.toHaveProperty('Set-Cookie')
     }
   })
+  it('an app that asks for one: its sandbox\'s, its owner\'s or the admin\'s, whether the server asks everyone or not; no sign-in', async () => {
+    const app = req('shop-cert.example.com', '/', `theirs=1; __p9m_app=${appCookieValue('shop-cert.example.com', bob)}`)
+    for (const required of [false, true]) {
+      const asks = vi.fn(async (_needed?: boolean) => shown), d = { ...deps, certificate: asks }
+      let shown: { required: boolean; owner: string | null; sandbox: string | null }
+      const as = (owner: string | null, sandbox: string | null) => { shown = { required, owner, sandbox }; return decide(app, d) }
+      for (const [o, s] of [[null, 'p9m-shop'], [bob.sub, null], ['admin', null]]) expect(await as(o, s), `${required} ${o} ${s}`).toEqual({ status: 200, headers: { Cookie: 'theirs=1', 'X-P9m-User': '' } })
+      // Being signed in as its owner is not enough, nor another user's certificate, nor one for another sandbox
+      for (const [o, s] of [[null, null], [ann.sub, null], [null, 'p9m-other']]) {
+        const r = await as(o, s)
+        expect([r.status, r.body!.includes('asks for a certificate')], `${required} ${o} ${s}`).toEqual([403, true])
+        expect(r.headers).not.toHaveProperty('X-P9m-User')
+      }
+      expect(asks.mock.calls.some(([needed]) => needed === true)).toBe(!required)
+    }
+    // Purgatorium's own look at it (is it up yet?)
+    expect((await decide({ ...app, own: ownRequest('shop-cert.example.com') }, { ...deps, certificate: async () => { throw new Error('asked') } })).status).toBe(200)
+    await expect(decide(app, { ...deps, certificate: async needed => { if (needed) throw new Error('down'); return { required: false, owner: null, sandbox: null } } })).rejects.toThrow('down')
+  })
+  it('one for a sandbox, while the server asks everyone: its public apps too, and the same refusal everywhere else', async () => {
+    const at = (host: string, sandbox: string, cookie = '') => decide(req(host, '/', cookie), { ...deps, sandbox: async () => null, certificate: async () => ({ required: true, owner: null, sandbox }) })
+    expect((await at('shop-pub.example.com', 'p9m-shop')).status).toBe(200)
+    const none = await decide(req('shop-pub.example.com'), { ...deps, certificate: async () => ({ required: true, owner: null, sandbox: null }) })
+    const own = `__p9m_app=${appCookieValue('shop-own.example.com', bob)}`
+    for (const r of [await at('shop-pub.example.com', 'p9m-other'), await at('nope.example.com', 'p9m-shop'), await at('shop-own.example.com', 'p9m-shop', own), await at('shop-dom.example.com', 'p9m-shop')]) expect(r).toEqual(none)
+    expect((await at('registry.example.com', 'p9m-shop')).status).toBe(403)
+  })
   it("the registry: any valid certificate, or a sandbox's own Docker; the refusal is one that Docker reads", async () => {
     const at = (owner: string | null, sandbox: string | null, required = true) => decide({ ...req('registry.example.com', '/v2/'), ip: '172.18.0.9' },
-      { ...deps, access: async () => { throw new Error('no app') }, sandbox: async ip => ip === '172.18.0.9' ? sandbox : null, certificate: async () => ({ required, owner }) })
+      { ...deps, access: async () => { throw new Error('no app') }, sandbox: async ip => ip === '172.18.0.9' ? sandbox : null, certificate: async () => ({ required, owner, sandbox: null }) })
     const no = await at(null, null)
     expect(no.status).toBe(403)
     expect(JSON.parse(no.body!).errors[0]).toMatchObject({ code: 'DENIED', message: expect.stringContaining('client certificate') })
@@ -55,7 +82,7 @@ describe('/auth/app', () => {
     await expect(decide(req('registry.example.com'), { ...deps, certificate: async () => { throw new Error('down') } })).rejects.toThrow('down')
   })
   it("Purgatorium's own request goes without one, to its own host and for half a minute; it signs nobody in", async () => {
-    const d = { ...deps, certificate: async () => ({ required: true, owner: null }) }
+    const d = { ...deps, certificate: async () => ({ required: true, owner: null, sandbox: null }) }
     expect((await decide({ ...req('shop-pub.example.com'), own: ownRequest('shop-pub.example.com') }, d)).status).toBe(200)
     expect((await decide({ ...req('shop-own.example.com'), own: ownRequest('shop-own.example.com') }, d)).status).toBe(302)
     const own = ownRequest('A.example.com:8443', 1_000)

@@ -9,9 +9,10 @@ import type { Principal } from '../../services/principal'
 const bob: Principal = { sub: 'bob@example.com', role: 'user', via: 'token', sandbox: 'p9m-shop' }
 const admin: Principal = { sub: 'admin', role: 'admin', via: 'admin-token' }
 const owners: Record<string, string> = { 'p9m-shop': 'bob@example.com', 'p9m-shop2': 'bob@example.com', 'p9m-other': 'ann@example.com' }
-const hosts: Record<string, { sandbox: string; owner: string; access: 'public' | 'domain' | 'owner' }> = {
+const hosts: Record<string, { sandbox: string; owner: string; access: 'public' | 'certificate' | 'domain' | 'owner' }> = {
   'shop-web.example.com': { sandbox: 'p9m-shop', owner: 'bob@example.com', access: 'domain' },
   'shop-pub.example.com': { sandbox: 'p9m-shop', owner: 'bob@example.com', access: 'public' },
+  'shop-cert.example.com': { sandbox: 'p9m-shop', owner: 'bob@example.com', access: 'certificate' },
   'other-web.example.com': { sandbox: 'p9m-other', owner: 'ann@example.com', access: 'owner' },
   'shop2-web.example.com': { sandbox: 'p9m-shop2', owner: 'bob@example.com', access: 'owner' },
 }
@@ -88,6 +89,7 @@ describe('POST /sandboxes/:name/app-ticket', () => {
   it('a public app: 404, it needs no ticket', async () => {
     const r = await appTicket(bob, 'p9m-shop', 'shop-pub.example.com', Date.now(), deps)
     expect(r).toEqual({ status: 404, body: { error: 'a public app needs no ticket' } })
+    expect((await appTicket(bob, 'p9m-shop', 'shop-cert.example.com', Date.now(), deps)).body).toEqual({ error: 'this app opens with a client certificate, not with a ticket' })
   })
 
   it('no app, or garbage: 400', async () => {

@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import yaml from 'js-yaml'
 import { _resetTraefikAddresses, refreshTraefikAddresses, takeCertificate } from '../../services/clientAddress'
-import { _resetAsked, certificatesAsked, consoleYaml, syncConsoleTls, turnOn, watchConsoleTls } from '../../services/consoleTls'
+import { appsAsk, _resetAsked, certificatesAsked, consoleYaml, syncConsoleTls, turnOn, watchConsoleTls } from '../../services/consoleTls'
 import { setLoginForTests } from '../../services/login/index'
 import type { LoginApi } from '../../services/login/ops'
 
@@ -52,10 +52,18 @@ describe("the console's HTTPS router", () => {
     expect(c.http.routers['p9m-console']).toEqual(parsed(CA).http.routers['p9m-console'])
   })
 
+  it('with an app that asks by itself: every other host too, but not the registry', () => {
+    const c = yaml.load(consoleYaml(CA, false, env, true)) as any, on = parsed(CA, true)
+    expect(c.tls).toEqual(on.tls)
+    for (const r of ['p9m-hub', 'p9m-wake', 'p9m-console']) expect(c.http.routers[r]).toEqual(on.http.routers[r])
+    expect(c.http.routers).not.toHaveProperty('p9m-registry')
+    expect(yaml.load(consoleYaml(null, false, env, true))).toEqual(parsed(null))
+  })
+
   describe('its file', () => {
     let dir: string
     const file = () => path.join(dir, 'console.yml')
-    const loginSays = (ca: string | null | Error, required = false) => setLoginForTests({ call: async () => { if (ca instanceof Error) throw ca; return { required, ca, owner: null } } } as unknown as LoginApi)
+    const loginSays = (ca: string | null | Error, required = false) => setLoginForTests({ call: async () => { if (ca instanceof Error) throw ca; return { required, ca, owner: null, sandbox: null } } } as unknown as LoginApi)
     beforeEach(() => { _resetAsked(); dir = fs.mkdtempSync(path.join(os.tmpdir(), 'console-tls-')); vi.stubEnv('TRAEFIK_DYNAMIC_DIR', dir); vi.stubEnv('HOST_DOMAIN', 'x.test') })
     afterEach(() => { vi.unstubAllEnvs(); setLoginForTests(null); _resetAsked() })
 
@@ -96,7 +104,7 @@ describe("the console's HTTPS router", () => {
     })
     it('goes on: counts as on meanwhile, also after a crash half-way, and as p9m-login says afterwards', async () => {
       let on = false
-      setLoginForTests({ call: async () => ({ required: on, ca: CA, owner: null }) } as unknown as LoginApi)
+      setLoginForTests({ call: async () => ({ required: on, ca: CA, owner: null, sandbox: null }) } as unknown as LoginApi)
       await syncConsoleTls()
       expect(certificatesAsked()).toBe(false)
       let end = (_: boolean) => {}
@@ -114,6 +122,15 @@ describe("the console's HTTPS router", () => {
       await expect(turnOn(async () => { throw new Error('refused') })).rejects.toThrow('refused')
       expect(certificatesAsked()).toBe(false)
       expect(fs.readFileSync(file(), 'utf8')).toBe(consoleYaml(CA))
+    })
+    it('an app that asks by itself: written at once, kept over a restart until it was looked, and off with the last one', async () => {
+      loginSays(CA); await syncConsoleTls()
+      const has = (apps: boolean) => vi.waitFor(() => expect(fs.readFileSync(file(), 'utf8')).toBe(consoleYaml(CA, false, process.env, apps)))
+      appsAsk(true); await has(true)
+      expect(certificatesAsked()).toBe(false)
+      _resetAsked()
+      await syncConsoleTls(); await has(true)
+      appsAsk(false); await syncConsoleTls(); await has(false)
     })
     it('is asked for again and again', async () => {
       vi.useFakeTimers()

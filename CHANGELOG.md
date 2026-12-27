@@ -4,9 +4,14 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.29.0-preview] - 2026-12-27
+
+The first preview: Purgatorium can ask for a client certificate, so that a password alone opens nothing. Everything stays as it was until you turn it on. Upgrading from 0.28: you need this release's `docker-compose.yml`, and there is no way back ([Previews](docs/upgrading.md#previews)). The steps on a real phone are not tried yet: tell us how they went.
+
 ### Added
 
 - **Client certificates: a password alone no longer opens anything, if you turn it on.** **Settings → Certificates** makes a certificate for a device, lists them and revokes them; the admin does it for every user. An **invitation link** puts one on a device: it works once, within 24 hours, and shows the steps for Windows, Mac, iPhone and Android. The admin can then have the server ask for one: at every sign-in, page and terminal of the console, at the Hub, and at every app, the public ones too, and with every access token, `ADMIN_TOKEN`, MCP and the registry: a certificate can be downloaded as `.pem` [for a program](docs/web-ui.md#programs). What runs inside a sandbox goes on with that sandbox's own token. It is off at first, and goes on only from a browser whose certificate works. `scripts/certificates.mjs off` on the server is the way back in. SSH and the TCP addresses work without one; a claude.ai connector and the Claude desktop app's sandboxes stop while it is on ([Certificates](docs/web-ui.md#certificates)).
+- **A certificate for a guest: it opens the apps of one sandbox, and nothing else.** Choose the sandbox under **Opens** when you make the certificate, and send the invitation link. An app labelled `p9m.access: certificate` opens with it and without signing in, and to nobody who has none, also while the server does not ask everyone for a certificate ([With a certificate](docs/app-access.md#with-a-certificate)).
 
 ### Changed
 

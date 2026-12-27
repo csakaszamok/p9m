@@ -21,7 +21,7 @@ export const LABELS_SANDBOX = "this sandbox's apps come from its containers' lab
 const NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/
 /** The sandbox's own addresses: its SSH, its Docker, the wake page and the Claude Code container. */
 const RESERVED = ['shell', 'docker', 'p9m-wake', 'claude-code']
-const ACCESS: Access[] = ['public', 'domain', 'invited', 'owner']
+const ACCESS: Access[] = ['public', 'certificate', 'domain', 'invited', 'owner']
 const MAX_PORTS = 50
 /** frps listens on every declared port of the sandbox (its tcp proxies), on 22 (the machine's SSH) and on its own. */
 const FRPS_LOWEST = Math.min(FRPS_PORTS.bind, FRPS_PORTS.vhost, FRPS_PORTS.api)

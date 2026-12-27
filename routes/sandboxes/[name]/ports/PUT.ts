@@ -12,12 +12,12 @@ import { addAuditDetail } from '../../../../services/audit/context'
 export const openapi = {
   mcp: { name: 'set_ports' },
   summary: "Set a VM sandbox's declared ports: which ports get web (and TCP) addresses",
-  description: 'Owner or admin; replaces the whole list. Only for a sandbox whose runtime runs no Docker (VM (no Docker), runtime sysbox-vm). Each port: `{port, name, type: "http"|"tcp", access?: "public"|"domain"|"invited"|"owner", allow?: string[]}` (allow only with invited, emails and @domains). The address is `<raw>-<name>.<apps domain>`; a `-tcp` address (reachable without signing in) only for type tcp or access public. Refused (400, naming the entry): port 22 and 65000 up, a name not a DNS label, the names shell, docker, p9m-wake and claude-code, names ending in -tcp or -docker, a name or port twice, more than 50. A running machine picks the list up at once (applied: true); an asleep one at its next start (applied: false): saving does not wake it.',
+  description: 'Owner or admin; replaces the whole list. Only for a sandbox whose runtime runs no Docker (VM (no Docker), runtime sysbox-vm). Each port: `{port, name, type: "http"|"tcp", access?: "public"|"certificate"|"domain"|"invited"|"owner", allow?: string[]}` (allow only with invited, emails and @domains). The address is `<raw>-<name>.<apps domain>`; a `-tcp` address (reachable without signing in) only for type tcp or access public. Refused (400, naming the entry): port 22 and 65000 up, a name not a DNS label, the names shell, docker, p9m-wake and claude-code, names ending in -tcp or -docker, a name or port twice, more than 50. A running machine picks the list up at once (applied: true); an asleep one at its next start (applied: false): saving does not wake it.',
   tags: ['sandboxes'],
   security: [{ bearerAuth: [] }],
   requestBody: {
     required: true,
-    content: { 'application/json': { schema: { type: 'object', required: ['ports'], properties: { ports: { type: 'array', items: { type: 'object', required: ['port', 'name', 'type'], properties: { port: { type: 'integer', example: 8080 }, name: { type: 'string', example: 'web' }, type: { type: 'string', enum: ['http', 'tcp'] }, access: { type: 'string', enum: ['public', 'domain', 'invited', 'owner'] }, allow: { type: 'array', items: { type: 'string' } } } } } } } } },
+    content: { 'application/json': { schema: { type: 'object', required: ['ports'], properties: { ports: { type: 'array', items: { type: 'object', required: ['port', 'name', 'type'], properties: { port: { type: 'integer', example: 8080 }, name: { type: 'string', example: 'web' }, type: { type: 'string', enum: ['http', 'tcp'] }, access: { type: 'string', enum: ['public', 'certificate', 'domain', 'invited', 'owner'] }, allow: { type: 'array', items: { type: 'string' } } } } } } } } },
   },
   responses: {
     200: { description: '{ name, ports, applied }: applied is false when the machine is asleep or did not take the new list yet (it does at its next start)' },
@@ -31,7 +31,7 @@ export const openapi = {
 /** For the audit log: who may open each port, e.g. 'web:8080/http public, api:3000/http invited(3)'. */
 // Most open first: the detail is cut at 512 characters, and 50 ports with long names are more. The counts come first,
 // then the ports open to everyone, so what matters most is never what is cut off
-const LEVELS = ['public', 'domain', 'invited', 'owner'] as const
+const LEVELS = ['public', 'certificate', 'domain', 'invited', 'owner'] as const
 
 function portsText(ports: DeclaredPort[]): string {
   if (!ports.length) return 'none'

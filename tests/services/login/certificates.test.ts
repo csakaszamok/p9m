@@ -51,7 +51,7 @@ const ca = () => new X509Certificate(JSON.parse(fs.readFileSync(at(), 'utf8')).c
 describe('client certificates', () => {
   it("one's own: made by our CA for a year, with its key, and without the CA in the file", async () => {
     const m = await make(session(ANN), '  Ann’s phone ')
-    expect(m.info).toEqual({ id: expect.stringMatching(/^[4-7][0-9a-f]{31}$/), owner: ANN, name: 'Ann’s phone', created_at: new Date(T).toISOString(), expires_at: new Date(T + 365 * 86_400_000).toISOString(), revoked_at: null })
+    expect(m.info).toEqual({ id: expect.stringMatching(/^[4-7][0-9a-f]{31}$/), owner: ANN, name: 'Ann’s phone', sandbox: null, created_at: new Date(T).toISOString(), expires_at: new Date(T + 365 * 86_400_000).toISOString(), revoked_at: null })
     expect(m.password).toMatch(/^([a-z2-9]{4}-){3}[a-z2-9]{4}$/)
     const { certs, key } = opened(m)
     expect(certs).toHaveLength(1)
@@ -160,7 +160,7 @@ describe('client certificates', () => {
     const text = fs.readFileSync(at(), 'utf8')
     expect(text).not.toContain(m.password)
     expect(text.match(/PRIVATE KEY/g)).toHaveLength(2) // the CA's: its first line and its last
-    expect(Object.keys(JSON.parse(text).certificates[0]).sort()).toEqual(['created_at', 'expires_at', 'id', 'name', 'owner', 'revoked_at'])
+    expect(Object.keys(JSON.parse(text).certificates[0]).sort()).toEqual(['created_at', 'expires_at', 'id', 'name', 'owner', 'revoked_at', 'sandbox'])
   })
 
   it('a file that is there and unreadable stops the start, and is never written over; its text is not in the error', async () => {
@@ -195,11 +195,11 @@ describe('invitations', () => {
 
   it('gives one certificate, once, also after a restart; the file on the disk has no code in it', async () => {
     const { info, code } = await invite(admin(), ' Ann@X.test ', ' phone ')
-    expect(info).toEqual({ id: expect.stringMatching(/^[0-9a-f]{32}$/), owner: ANN, name: 'phone', created_at: new Date(T).toISOString(), expires_at: new Date(T + 24 * HOUR).toISOString() })
+    expect(info).toEqual({ id: expect.stringMatching(/^[0-9a-f]{32}$/), owner: ANN, name: 'phone', sandbox: null, created_at: new Date(T).toISOString(), expires_at: new Date(T + 24 * HOUR).toISOString() })
     expect(fs.readFileSync(at(), 'utf8')).not.toContain(code)
     core = start()
     now += 23 * HOUR
-    expect(await core.call('invitations.look', { code })).toEqual({ owner: ANN, name: 'phone', expires_at: info.expires_at })
+    expect(await core.call('invitations.look', { code })).toEqual({ owner: ANN, name: 'phone', sandbox: null, expires_at: info.expires_at })
     expect(await core.call('invitations.list', { proof: session(ANN) })).toEqual([info])
     const got = await Promise.all([use(code), use(code)])
     expect(got.filter(Boolean)).toHaveLength(1)
@@ -289,7 +289,7 @@ describe('the switch: the console asks for one', () => {
     expect(await core.call('certificates.check', {})).toMatchObject({ required: false, owner: null })
     expect(isIn(ANN)).toBe(true)
     await on()
-    expect(await core.call('certificates.check', { certificate: shown(ann) })).toEqual({ required: true, ca: JSON.parse(fs.readFileSync(at(), 'utf8')).ca.cert, owner: ANN })
+    expect(await core.call('certificates.check', { certificate: shown(ann) })).toEqual({ required: true, ca: JSON.parse(fs.readFileSync(at(), 'utf8')).ca.cert, owner: ANN, sandbox: null })
     // The way back in: the admin's proof alone (scripts/certificates.mjs)
     expect(await turn(core.scriptProof(), false)).toEqual({ ok: true })
     expect(isIn(ANN)).toBe(true)
@@ -312,6 +312,39 @@ describe('the switch: the console asks for one', () => {
     // Changed on the way: the signature no longer fits
     const raw = Buffer.from(shown(ann), 'base64'); raw[raw.length - 5] ^= 1
     expect(isIn(ANN, raw.toString('base64'))).toBe(false)
+  })
+
+  it("one for a sandbox's apps: says which, and stands for nobody, not its owner either", async () => {
+    const one = async (proof: string, sandbox: string) => { const r = await core.call('certificates.make', { proof, name: 'customer', sandbox }); if ('error' in r) throw new Error(r.error); return r }
+    const guest = await one(session(ANN), 'p9m-shop'), bosss = await one(session(BOSS, 'admin'), 'p9m-shop')
+    expect(guest.info).toMatchObject({ owner: ANN, sandbox: 'p9m-shop' })
+    expect(opened(guest).certs[0].subject).toContain('CN=p9m-shop')
+    await expect(one(session(ANN), '../x')).rejects.toThrow()
+    expect(await turn(session(BOSS, 'admin'), true, shown(bosss))).toEqual({ ok: false, why: 'certificate' })
+    const { token } = await core.call('tokens.create', { proof: session(BOSS, 'admin'), name: 't', expiresIn: '90d', sandbox: null })
+    await on()
+    core = start()
+    expect(await core.call('certificates.check', { certificate: shown(guest) })).toMatchObject({ required: true, owner: null, sandbox: 'p9m-shop' })
+    expect(isIn(ANN, shown(guest))).toBe(false)
+    for (const t of [token, 'admin-secret']) expect(core.proveNow({ authorization: `Bearer ${t}`, certificate: shown(bosss) }).signedIn).toBe(false)
+    expect(core.proveNow({ authorization: `Bearer ${token}`, certificate: shown(boss) }).signedIn).toBe(true)
+    // The link to one gives the same kind
+    const i = await core.call('invitations.make', { proof: core.scriptProof(), name: 'customer', owner: ANN, sandbox: 'p9m-shop' })
+    if ('error' in i) throw new Error(i.error)
+    expect(await core.call('invitations.look', { code: i.code })).toMatchObject({ sandbox: 'p9m-shop' })
+    expect(await core.call('invitations.use', { code: i.code })).toMatchObject({ info: { owner: ANN, sandbox: 'p9m-shop' } })
+    await core.call('certificates.revoke', { proof: core.scriptProof(), id: guest.info.id })
+    expect(await core.call('certificates.check', { certificate: shown(guest) })).toMatchObject({ owner: null, sandbox: null })
+  })
+  it('a list from before there were such ones: all of them are for everything', async () => {
+    const f = JSON.parse(fs.readFileSync(at(), 'utf8'))
+    for (const c of f.certificates) delete c.sandbox
+    fs.writeFileSync(at(), JSON.stringify(f))
+    core = start()
+    expect(await core.call('certificates.check', { certificate: shown(ann) })).toMatchObject({ owner: ANN, sandbox: null })
+    f.certificates[0].sandbox = 5
+    fs.writeFileSync(at(), JSON.stringify(f))
+    expect(start).toThrow()
   })
 
   it('of another CA with the same names and number: not ours', async () => {

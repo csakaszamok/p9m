@@ -40,7 +40,7 @@ export async function hubStartResponse(req: Request, deps: Partial<HubStartDeps>
   if (target.protocol !== 'https:' && target.protocol !== 'http:') return notAnApp()
   const a = await d.access(target.host)
   if (!a) return notAnApp()
-  if (a.access === 'public') return go(appAddress(target, d.env))
+  if (a.access === 'public' || a.access === 'certificate') return go(appAddress(target, d.env))
   if (a.access !== 'invited' || !hubEnabled(d.env)) return go(startUrl(appAddress(target, d.env), d.env))
   const viewer = await d.session(req)
   if (!viewer) {

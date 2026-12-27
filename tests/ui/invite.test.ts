@@ -61,6 +61,18 @@ describe('ui/invite.js', () => {
     expect([p.kept.size, again.$('[data-invite-password]').textContent]).toEqual([0, ''])
   })
 
+  it('one for the apps of a sandbox: says which, and that the app is what to open', async () => {
+    const of = { sandbox: 'p9m-shop' }
+    const p = open({ answers: { '/invite/look': [200, { ...LOOK['/invite/look'][1] as object, ...of }], '/invite': [201, { ...GIVEN, ...of }] } })
+    await p.settle()
+    expect(p.$('[data-invite-state]').textContent).toContain('it opens the apps of p9m-shop')
+    p.$('[data-invite-get]').click()
+    await p.settle()
+    expect([p.$('[data-invite-open]').hidden, p.$('[data-invite-open-app]').hidden]).toEqual([true, false])
+    p.$('[data-invite-done]').click()
+    expect(p.$('[data-invite-state]').textContent).toContain('the address of the app')
+  })
+
   it('says so when the link is used, is not whole, or the server is down', async () => {
     const used = open({ answers: { '/invite/look': [410, { error: 'This link does not work' }] } })
     await used.settle()

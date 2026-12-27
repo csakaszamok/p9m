@@ -97,7 +97,7 @@ export const ACTIONS: Record<string, ActionEntry> = {
   'POST sandboxes/[name]/lock-page': { action: 'sandbox.lock', target: sandbox, actor: 'handler' },
   'POST sandboxes/[name]/unlock-page': { action: 'sandbox.unlock', target: sandbox, actor: 'handler' },
   'PUT sandboxes/[name]/app-names': { action: 'sandbox.app_names.update', target: sandbox, detail: ['names'] },
-  // ports: each port as name:port/type and who may open it (public, domain, owner, invited(n))
+  // ports: each port as name:port/type and who may open it (public, certificate, domain, owner, invited(n))
   'PUT sandboxes/[name]/ports': { action: 'sandbox.ports.update', target: sandbox, detail: ['ports'] },
   'POST sandboxes/[name]/app-ticket': { action: 'sandbox.app_ticket.create', target: sandbox, detail: ['app'] },
   'POST sandboxes/[name]/project-link': { action: 'sandbox.project_link.create', target: sandbox },
@@ -143,12 +143,12 @@ export const ACTIONS: Record<string, ActionEntry> = {
   // The name of the device; the target names whose it is
   'GET certificates/required': off('whether the console asks for a client certificate'),
   'PUT certificates/required': { action: 'certificate.require', detail: ['required'] },
-  'POST certificates': { action: 'certificate.create', detail: ['name', 'expires_at'] },
+  'POST certificates': { action: 'certificate.create', detail: ['name', 'sandbox', 'expires_at'] },
   'GET certificates/invitations': off('a list of open invitations: whose, for which device, until when; never the link'),
-  'POST certificates/invitations': { action: 'certificate.invite', detail: ['name', 'expires_at'] },
+  'POST certificates/invitations': { action: 'certificate.invite', detail: ['name', 'sandbox', 'expires_at'] },
   'DELETE certificates/invitations/[id]': { action: 'certificate.invite_cancel', target: { kind: 'certificate-invitation', param: 'id' }, detail: ['name'] },
   // The link's code is its only sign-in: the target names whose certificate it gave. A code that is not open gave nothing
-  'POST invite': { action: 'certificate.create', actor: 'handler', detail: ['name', 'expires_at', 'invitation'] },
+  'POST invite': { action: 'certificate.create', actor: 'handler', detail: ['name', 'sandbox', 'expires_at', 'invitation'] },
   'POST invite/look': off('the page of an invitation link: whom it is for; the certificate is POST invite'),
   'DELETE certificates/[id]': { action: 'certificate.revoke', target: { kind: 'certificate', param: 'id' }, detail: ['name'] },
   'POST ssh-keys': { action: 'ssh_key.add', detail: ['name', 'type', 'fingerprint'] },

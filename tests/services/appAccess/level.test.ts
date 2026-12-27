@@ -15,12 +15,14 @@ describe('access levels', () => {
   it('a label: its level; none: the default; anything else: owner, marked invalid', () => {
     expect(accessOfLabel('public', env())).toEqual({ access: 'public', invalid: false })
     expect(accessOfLabel(' Domain ', env())).toEqual({ access: 'domain', invalid: false })
+    expect(accessOfLabel('certificate', env())).toEqual({ access: 'certificate', invalid: false })
     expect(accessOfLabel(undefined, env({ APPS_ACCESS_DEFAULT: 'domain' }))).toEqual({ access: 'domain', invalid: false })
     expect(accessOfLabel('', env())).toEqual({ access: 'owner', invalid: false })
     expect(accessOfLabel('privat', env())).toEqual({ access: 'owner', invalid: true })
   })
   it('the most restrictive of several; none: the default', () => {
     expect(mostRestrictive(['public', 'domain'], env())).toBe('domain')
+    expect(mostRestrictive(['certificate', 'public'], env())).toBe('certificate')
     expect(mostRestrictive(['domain', 'owner', 'public'], env())).toBe('owner')
     expect(mostRestrictive([], env({ APPS_ACCESS_DEFAULT: 'domain' }))).toBe('domain')
   })
@@ -28,6 +30,8 @@ describe('access levels', () => {
     const u = { sub: 'ann@example.com', role: 'user' as const }
     const admin = { sub: 'admin', role: 'admin' as const }
     expect(mayOpen('public', null, 'bob@example.com', env())).toBe(true)
+    // By its certificate alone (decide.ts)
+    expect(mayOpen('certificate', admin, 'bob@example.com', env())).toBe(false)
     expect(mayOpen('domain', null, 'bob@example.com', env())).toBe(false)
     expect(mayOpen('domain', u, 'bob@example.com', env())).toBe(true)
     expect(mayOpen('domain', u, 'bob@example.com', env({ OIDC_ALLOWED_DOMAINS: 'other.org' }))).toBe(false)

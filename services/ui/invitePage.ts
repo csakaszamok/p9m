@@ -56,7 +56,7 @@ ${faviconTag()}</head>
         <p class="muted">curl, Docker, MCP and scripts read this form. It has no password: whoever has the file has the certificate.</p>
         <p><button type="button" data-invite-pem>Download for a program (.pem)</button></p>
       </details>
-      <p>When the certificate is installed, close the browser with all its windows, and open <a href="/">this server</a>. The browser asks which certificate to use: choose this one.</p>
+      <p>When the certificate is installed, close the browser with all its windows, and open <span data-invite-open><a href="/">this server</a></span><span data-invite-open-app hidden>the address of the app you were given</span>. The browser asks which certificate to use: choose this one.</p>
       <p><button type="button" class="wide" data-invite-done>It is installed: forget the file and the password</button></p>
     </div>
   </div>

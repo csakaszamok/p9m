@@ -32,8 +32,8 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 | `token.list` | Someone lists their tokens (or the admin, everyone's) |
 | `ssh_key.add` | An SSH public key is added (`name`, `type`, `fingerprint`) |
 | `ssh_key.remove` | An SSH key is removed (`not_updated`: the sandboxes it could not be taken out of yet) |
-| `certificate.create` | A client certificate is made (the device's `name`, `expires_at`), never the certificate, its key or its password; the `target` names whose it is |
-| `certificate.invite` | An invitation link to a client certificate is made (the device's `name`, `expires_at`), never the link. Using it is a `certificate.create` with `invitation`, by its user `via` `one-time`; a link that gives nothing is a refused one, by `anonymous` |
+| `certificate.create` | A client certificate is made (the device's `name`, the `sandbox` when it opens only that one's apps, `expires_at`), never the certificate, its key or its password; the `target` names whose it is |
+| `certificate.invite` | An invitation link to a client certificate is made (`name`, `sandbox`, `expires_at`, as above), never the link. Using it is a `certificate.create` with `invitation`, by its user `via` `one-time`; a link that gives nothing is a refused one, by `anonymous` |
 | `certificate.invite_cancel` | An open invitation link is cancelled (`name`); the `target` names whose it was |
 | `certificate.revoke` | A client certificate is revoked (`name`); the `target` names whose it was |
 | `certificate.require` | The admin turned on or off that the console asks for a client certificate (`required`) |
@@ -66,7 +66,7 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 | `egress.settings` | The admin saves Settings → Outgoing traffic (`base`: how many; `never`: how many, then the list, cut at 512 characters; `new_mode`, `owners_may_monitor`) |
 | `egress.blocked` | A sandbox's gateway refused a destination (`host`, `port`, `reason`), recorded as `system`: the first refusal of a destination a day, at most 50 a day per sandbox |
 | `sandbox.app_names.update` | The admin grants or changes its app names (`names`) |
-| `sandbox.ports.update` | A VM sandbox's declared ports are replaced (`ports`: how many at each level, then each as `name:port/type` and who may open it, `public`, `domain`, `owner` or `invited(n)` with the number invited, the most open first, e.g. `1 public, 2 owner: web:8080/http public, …`; `none` for an empty list) |
+| `sandbox.ports.update` | A VM sandbox's declared ports are replaced (`ports`: how many at each level, then each as `name:port/type` and who may open it, `public`, `certificate`, `domain`, `owner` or `invited(n)` with the number invited, the most open first, e.g. `1 public, 2 owner: web:8080/http public, …`; `none` for an empty list) |
 | `sandbox.app_ticket.create` | A one-time link to one of its non-public apps is made (`app`) |
 | `sandbox.project_link.create` | A single-use link to the project's `.p9m` folder is made |
 | `sandbox.project_dir.download` | That link is used: the `.p9m` folder with the Docker keys and a new token goes out (`token_id`) |

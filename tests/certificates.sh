@@ -8,6 +8,8 @@
 #     not public takes only its own viewer's certificate, sees none, and is not woken without one. A sandbox still falls asleep;
 #   - so do ADMIN_TOKEN and access tokens, at the API and at /mcp, and the registry; only a sandbox's own programs need none for it and
 #     for the registry;
+#   - an app labelled p9m.access: certificate asks for one by itself, the switch on or off: one made for its sandbox opens
+#     it, asleep too, and no other address but the sandbox's public apps;
 #   - a restart changes nothing, and scripts/certificates.mjs is the way back in.
 # It makes one sandbox, and removes it. It starts p9m and p9m-login anew with an https:// PUBLIC_URL and a strong token; at the end they run as before, the
 # switch is off and the test's certificates are revoked.
@@ -79,10 +81,10 @@ sign_in() {
   https "$1" POST /login --data-urlencode username=admin --data-urlencode "password=$2" >/dev/null
   tr -d '\r' < "$work/headers" | sed -n 's/^[Ss]et-[Cc]ookie: \([a-zA-Z0-9_-]*p9m_session=[^;][^;]*\).*/\1/p' | head -1
 }
-# make <file> [owner]: a certificate and its key in $work/<file>.pem
+# make <file> [owner] [sandbox]: a certificate and its key in $work/<file>.pem
 make() {
   local code
-  code=$(api POST /certificates -d "{\"name\":\"test-$1\"${2:+,\"owner\":\"$2\"}}"); expect 201 "$code" "making the certificate $1"
+  code=$(api POST /certificates -d "{\"name\":\"test-$1\"${2:+,\"owner\":\"$2\"}${3:+,\"sandbox\":\"$3\"}}"); expect 201 "$code" "making the certificate $1"
   jq -r .id "$work/body" > "$work/$1.id"; made+=("$(cat "$work/$1.id")")
   jq -r .pem "$work/body" > "$work/$1.program.pem"
   jq -r .file "$work/body" | base64 -d > "$work/$1.p12"
@@ -113,12 +115,14 @@ if [ "${SANDBOX:-}" != off ]; then
   FULL=$(name_of "$(cat "$work/body")") || { unnamed "create"; fail "create a sandbox: $code $(said)"; }
   for _ in $(seq 60); do sbx "$FULL" docker info >/dev/null 2>&1 && break; sleep 2; done
   app() { printf '  %s:\n    image: ghcr.io/traefik/whoami:latest\n    ports: ["%s:80"]\n    labels: { p9m.subdomain: %s, p9m.access: %s }\n    restart: unless-stopped\n' "$1" "$2" "$1" "$3"; }
-  printf 'services:\n%s\n%s\n' "$(app pub 8081 public)" "$(app own 8082 owner)" |
+  printf 'services:\n%s\n%s\n%s\n' "$(app pub 8081 public)" "$(app own 8082 owner)" "$(app cust 8083 certificate)" |
     sbx -i "$FULL" sh -c 'mkdir -p /root/apps && cd /root/apps && cat > docker-compose.yml && docker compose up -d' > "$work/apps" 2>&1 || fail "the apps do not start: $(tail -5 "$work/apps")"
-  PUB="${FULL#p9m-}-pub.$HOST_DOMAIN"; OWN="${FULL#p9m-}-own.$HOST_DOMAIN"
+  PUB="${FULL#p9m-}-pub.$HOST_DOMAIN"; OWN="${FULL#p9m-}-own.$HOST_DOMAIN"; CUST="${FULL#p9m-}-cust.$HOST_DOMAIN"
   becomes 200 90 "the public app before the switch" at - "$PUB" /
   becomes 302 30 "the owner's app before the switch" at - "$OWN" /
-  pass "$FULL runs a public app and one for its owner"
+  becomes 403 30 "the app that asks for a certificate, without one" at - "$CUST" /
+  grep -q 'This app asks for a certificate' "$work/body" || fail "the refusal does not say what the app asks for: $(said)"
+  pass "$FULL runs a public app, one for its owner and one that asks for a certificate"
 fi
 session=$(sign_in - "$P9M_PASSWORD"); [ -n "$session" ] || fail "the admin's password does not sign in over HTTPS: $(said)"
 code=$(me -); expect 200 "$code" "the admin's session before the switch"
@@ -134,6 +138,23 @@ until [ "$(shown admin)" = true ]; do [ $(( $(date +%s) - t )) -lt 30 ] || fail 
 for c in - user other; do [ "$(shown "$c")" = false ] || fail "the certificate '$c' counts as the admin's"; done
 [ "$(shown - -H "$header")" = false ] || fail "a certificate in a header of the visitor's own counts"
 pass "Traefik asks for a certificate and passes on the browser's, never a visitor's header"
+
+if [ -n "$FULL" ]; then
+  # The server asks nobody yet, only this app does
+  make guest "" "$FULL"
+  guest="X-Forwarded-Tls-Client-Cert: $(openssl x509 -in "$work/guest.pem" -outform DER | base64 | tr -d '\n')"
+  becomes 200 30 "the app that asks, with a certificate for its sandbox" at guest "$CUST" /
+  grep -q '^Hostname:' "$work/body" || fail "that is not the app: $(said)"
+  ! grep -qi 'tls-client-cert' "$work/body" || fail "the app sees the certificate: $(cat "$work/body")"
+  code=$(at admin "$CUST" /); expect 200 "$code" "the same with its owner's"
+  for c in - user other; do code=$(at "$c" "$CUST" /); expect 403 "$code" "the same with the certificate '$c'"; done
+  code=$(at - "$CUST" / -H "$guest"); expect 403 "$code" "the same with one in a header"
+  code=$(at - "$CUST" / -H "Cookie: $session"); expect 403 "$code" "the same with a session alone"
+  code=$(at - "$PUB" /); expect 200 "$code" "the public app beside it"
+  code=$(at guest "$OWN" /); expect 302 "$code" "the owner's app with the sandbox's certificate"
+  [ "$(shown guest)" = false ] || fail "a certificate for a sandbox counts at the console"
+  pass "an app that asks for a certificate opens with its sandbox's, and nobody else is asked"
+fi
 
 if [[ "$(docker compose exec -T p9m printenv PUBLIC_URL)" = http://* ]]; then
   code=$(switch admin true); expect 409 "$code" "the switch on without an HTTPS address"
@@ -208,6 +229,13 @@ if [ -n "$FULL" ]; then
   code=$(at user "$OWN" / -H "Cookie: $seen"); expect 302 "$code" "the same cookie with another user's certificate"
   code=$(at - "$OWN" / -H "Cookie: $seen"); expect 403 "$code" "the same cookie without a certificate"
   pass "an app opens only with a certificate, one for its owner with the owner's"
+  for a in "$CUST" "$PUB"; do code=$(at guest "$a" /); expect 200 "$code" "$a with the sandbox's certificate"; done
+  for c in - user; do code=$(at "$c" "$CUST" /); expect 403 "$code" "the app that asks, with the certificate '$c'"; done
+  for a in "$OWN" "$nobody" "hub.$HOST_DOMAIN" "registry.$HOST_DOMAIN"; do code=$(at guest "$a" / -H "Cookie: $seen"); expect 403 "$code" "$a with the sandbox's certificate"; done
+  code=$(me guest); expect 401 "$code" "the session with the sandbox's certificate"
+  code=$(https guest GET /sandboxes -H "Authorization: Bearer $P9M_TOKEN"); expect 401 "$code" "ADMIN_TOKEN with the sandbox's certificate"
+  [ -z "$(sign_in guest "$P9M_PASSWORD")" ] || fail "the password signs in with the sandbox's certificate"
+  pass "a certificate for a sandbox opens its public app and the one that asks, and nothing else"
   code=$(api POST "/sandboxes/$FULL/stop"); expect 200 "$code" "putting the sandbox to sleep"
   for _ in $(seq 30); do [ "$(status)" != running ] && break; sleep 2; done
   becomes 403 20 "asleep, the public app without a certificate" at - "$PUB" /
@@ -308,7 +336,18 @@ back_in > "$work/out" 2>&1 || fail "scripts/certificates.mjs off: $(cat "$work/o
 code=$(me -); expect 200 "$code" "the session after the switch is off again"
 [ -n "$(sign_in - "$P9M_PASSWORD")" ] || fail "the password does not sign in after the switch is off again"
 becomes 404 20 "an address that nobody has, after the switch is off" at - "$nobody" /
-[ -z "$FULL" ] || becomes 200 20 "the public app, after the switch is off" at - "$PUB" /
+if [ -n "$FULL" ]; then
+  # It fell asleep above
+  becomes 403 20 "asleep, the app that asks, without a certificate" at - "$CUST" /
+  sleep 3; [ "$(status)" != running ] || fail "a visitor without a certificate woke the app that asks"
+  becomes 200 30 "asleep, the app that asks, with one" at guest "$CUST" /
+  t=$(date +%s)
+  until grep -q '^Hostname:' "$work/body"; do [ $(( $(date +%s) - t )) -lt 120 ] || fail "the app that asks does not wake: $(said)"; sleep 2; at guest "$CUST" / >/dev/null; done
+  code=$(api DELETE "/certificates/$(cat "$work/guest.id")"); expect 200 "$code" "revoking the sandbox's certificate"
+  code=$(at guest "$CUST" /); expect 403 "$code" "the app that asks, with the revoked certificate"
+  becomes 200 20 "the public app, after the switch is off" at - "$PUB" /
+  pass "asleep: the app that asks wakes only for its certificate, and a revoked one counts no more"
+fi
 pass "certificates.mjs off is the way back in"
 
 echo ""

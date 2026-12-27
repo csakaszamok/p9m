@@ -53,6 +53,7 @@ export async function appTicket(p: Principal, name: string, app: unknown, asked:
   const a = await d.access(target.host)
   if (!a || a.sandbox !== name) return { status: 404, body: { error: `not an app of ${name}: ${target.host}` } }
   if (a.access === 'public') return { status: 404, body: { error: 'a public app needs no ticket' } }
+  if (a.access === 'certificate') return { status: 404, body: { error: 'this app opens with a client certificate, not with a ticket' } }
   const ticket = issueTicket(target.host, { sub: owner, role: p.role }, asked, ROUTE_COOKIE_S)
   // Over Purgatorium's own scheme, as /auth/app/start
   const scheme = publicScheme()

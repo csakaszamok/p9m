@@ -36,14 +36,14 @@ export function hubAppsOf(instance: string, containers: InnerContainer[], domain
   const unlinked: string[] = []
   // Published with a p9m.image that is not a path inside the app (a URL, say): ignored, and said on the Apps tab
   const badImage: string[] = []
-  // Published but only its owner may open it (p9m.access: owner): not on the Hub, said on the Details tab
+  // Published but only its owner, or who has a certificate, may open it (p9m.access: owner, certificate): not on the Hub, said on the Details tab
   const ownerOnly: string[] = []
   const seen = new Set<string>()
   for (const ct of containers) {
     if (!publishes(ct.Labels['p9m.publish'])) continue
     const service = ct.Labels['com.docker.compose.service'] || (ct.Names[0] ?? '').replace(/^\//, '')
     const access = accessOfLabel(ct.Labels['p9m.access']).access
-    if (access === 'owner') { ownerOnly.push(service); continue }
+    if (access === 'owner' || access === 'certificate') { ownerOnly.push(service); continue }
     if (ct.Labels['p9m.image']?.trim() && !appImagePath(ct.Labels['p9m.image'])) badImage.push(service)
     const ports = [...new Set(ct.Ports.filter(p => p.Type === 'tcp' && p.PublicPort && ALL_INTERFACES.has(p.IP ?? '')).map(p => p.PublicPort!))].sort((a, b) => a - b)
     if (!ports.length) { unlinked.push(service); continue }

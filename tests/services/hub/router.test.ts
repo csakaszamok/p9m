@@ -59,9 +59,11 @@ describe('handleHub', () => {
   })
   it('while the server asks for a certificate: without one nothing but the files of its pages', async () => {
     fs.writeFileSync(path.join(dir, 'console.yml'), consoleYaml('x', true))
+    // One for a sandbox's apps alone is none here
     let owner: string | null = null
+    const sandbox = 'p9m-shop'
     const usual = { ...login(), proveNow: proverForTests()! }
-    const call = vi.fn(async (op: string) => op === 'certificates.check' ? { required: true, ca: 'x', owner } : null)
+    const call = vi.fn(async (op: string) => op === 'certificates.check' ? { required: true, ca: 'x', owner, sandbox } : null)
     setLoginForTests({ call } as unknown as LoginApi)
     try {
       for (const p of ['/', '/login', '/about', '/api/hub', `/feed.xml?key=${createFeedKey()}`]) {
