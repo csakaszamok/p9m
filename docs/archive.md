@@ -25,7 +25,7 @@ The volume tarballs are the volumes as they were, so whatever root in the sandbo
 
 ## Deleting an archive for good
 
-**Archived** in the web UI lists the archived sandboxes with their date, their size and what else is left of them: a user's own, for the admin everybody's. **Delete for good…** deletes one, once its name is typed in. Nobody can bring it back after that.
+**Archived** in the web UI lists the archived sandboxes with their date, their size and what else is left of them: a user's own, for the admin everybody's. **Delete…** deletes one for good, once its name is typed in. Nobody can bring it back after that.
 
 Two things are not part of the archive, so the dialog offers them as two boxes, both empty at first:
 

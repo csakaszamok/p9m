@@ -1612,7 +1612,7 @@ const renderArchives = () => keepingSortFocus(() => {
   $('[data-archive-rows]').innerHTML = archives.length ? P9mPanel.sortRows(archives, cols, sorts.archives).map(a => `<tr>
       <td>${esc(shortName(a.name))}${a.leftover ? ' <span class="muted" title="It was only half there when it was deleted: its data, without its settings">(data only)</span>' : ''}</td>${isAdmin ? `<td>${esc(a.owner)}</td>` : ''}
       <td>${esc(new Date(a.archived_at).toLocaleString())}</td><td>${esc(archiveSize(a))}</td><td>${esc(P9mPanel.archiveKept(a)) || '<span class="muted">—</span>'}</td>
-      <td><button class="danger" data-archive-delete="${esc(a.id)}">Delete for good…</button></td></tr>`).join('') : `<tr><td class="muted">No archived sandboxes.</td></tr>`
+      <td><button class="danger" data-archive-delete="${esc(a.id)}">Delete…</button></td></tr>`).join('') : `<tr><td class="muted">No archived sandboxes.</td></tr>`
 })
 
 function initArchived() {

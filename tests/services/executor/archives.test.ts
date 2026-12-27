@@ -152,9 +152,12 @@ describe('deleting an archive for good', () => {
     half.names = ['p9m-shop']
     expect(await go()).toMatch(/^409 not all of this sandbox/)
     half.names = []
-    beginRemoval('p9m-shop', 'i1')
-    expect(await go()).toMatch(/^409 this sandbox is still being removed/)
     expect(there(ANN, id)).toBe(true)
+    // A name of its own: the removals are kept for the whole file
+    const going = archive('going', ANN)
+    beginRemoval('p9m-going', 'i1')
+    expect(await said(deleteArchive(ann, { id: going, typed: 'going' }))).toMatch(/^409 this sandbox is still being removed/)
+    expect(there(ANN, going)).toBe(true)
   })
   it('with its images: they go, and the name stays its owner\'s', async () => {
     const id = archive('shop', ANN)
