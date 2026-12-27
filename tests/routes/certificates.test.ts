@@ -3,6 +3,8 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 
+// RSA keys are made here, slowly on a busy machine
+vi.setConfig({ testTimeout: 30_000 })
 vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
 vi.stubEnv('SESSION_SECRET', 'certificate-routes')
 vi.stubEnv('USER_CONSOLE', 'advanced')

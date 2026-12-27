@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { X509Certificate, createPrivateKey } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -8,6 +8,9 @@ import { createLoginCore } from '../../../services/login/core'
 import { MAX_CERTIFICATES, type CertificateInfo, type MadeCertificate } from '../../../services/login/certificates'
 import { ProofRefused } from '../../../services/login/ops'
 import { createSession } from '../../../services/session'
+
+// RSA keys are made here, slowly on a busy machine
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 })
 
 const T = 1_800_000_000_000
 const ANN = 'ann@x.test', BOB = 'bob@x.test', BOSS = 'boss@x.test'
