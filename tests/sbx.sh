@@ -49,7 +49,7 @@ cleanup() {
     kept=1
     echo "WARN: $FSTAB was not put back (above). As it was it is in $work/fstab. To put it back: sudo cp $work/fstab $FSTAB"
   fi
-  [ -z "$window" ] || kill "$window" 2>/dev/null
+  [ -z "$window" ] || kill -- "-$window" 2>/dev/null
   for n in "${MADE[@]}"; do
     info "Cleanup: deleting $n"
     curl -s -m 600 -o /dev/null -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$n"
@@ -239,13 +239,14 @@ command="$PWD/bin/p9m"
 mine="$SBX_ROOT/p9m's é #1" look="$SBX_ROOT/p9m to read"
 sudo mkdir -p "$mine" "$look"; sudo chown "$OWNER" "$mine" "$look"
 echo outside | sudo tee "$mine/from-outside" "$look/from-outside" >/dev/null
-# in_window FOLDER ANSWER TEXT [AFTER]: p9m sbx . there on a terminal: ANSWER to its question, TEXT once the sandbox's
-# prompt is there, or p9m has said that it opens none. AFTER: what the window's shell does when p9m ended. Its exit status is p9m's; what was shown: $work/window
+# in_window FOLDER ANSWER TEXT [AFTER [OPEN]]: p9m sbx . there on a terminal: ANSWER to its question, TEXT once the sandbox's
+# prompt is there, or p9m has said that it opens none. AFTER: what the window's shell does when p9m ended.
+# OPEN: seconds until the terminal's input ends, which ends its shell as Ctrl+D does. Its exit status is p9m's; what was shown: $work/window
 in_window() {
   : > "$work/window"
   { printf '%s' "$2"
     for ((i = 0; i < 600; i++)); do ! grep -q ':/mnt/workspace\|was not opened' "$work/window" || break; sleep 1; done
-    printf '%s\n' "$3"; sleep 2; } \
+    printf '%s\n' "$3"; sleep "${5:-2}"; } \
     | command script -qefc "cd $(printf %q "$1") && $(printf %q "$command") sbx .; code=\$?; ${4:-:}; exit \$code" "$work/window" >/dev/null
 }
 shown() { cat "$work/window"; fail "$*"; }
@@ -310,8 +311,8 @@ pass "p9m sbx ., read-only: refuses a write"
 
 code=$(token PATCH "/sandboxes/$box" -d '{"idle_timeout":"1m"}'); [ "$code" = 200 ] || fail "idle_timeout: $code $(head -c 300 "$work/body")"
 # The window stays when p9m is killed, as a person's does
-in_window "$mine" '' 'echo open' 'sleep 600' &
-window=$!
+# In a group of its own, so that all of it can be ended
+set -m; in_window "$mine" '' 'echo open' 'sleep 900' 900 & window=$!; set +m
 for ((i = 0; i < 300; i++)); do ! grep -q ':/mnt/workspace' "$work/window" || break; sleep 1; done
 sleep 180
 runs "$box" || shown "$box sleeps although its terminal is open"
