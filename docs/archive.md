@@ -43,8 +43,9 @@ The name stays its owner's, also without its archive. A personal access token ca
 Not by default. With `ARCHIVE_KEEP=90d` in `.env` (whole days; then `docker compose up -d`) the server deletes every archive for good 90 days after it was made, everybody's alike. Empty, `0`, `off` or `forever` keeps them all, and so does a value it does not understand, with a warning at start.
 
 - **Nothing goes in the first 7 days** after you set or change it. Until then the Archived page shows the day each one goes, under **Deleted on**, so there is time to save one or to take the setting back. The 7 days begin again when the server was off for a week or longer.
-- The server looks once an hour. An archive that **Delete…** would refuse stays until it no longer would.
+- The server looks once an hour. An archive that **Delete…** would refuse stays until it no longer would, and one **(in parts)** as long as its other part.
 - Only the archive goes. The images in the registry stay, and so does the name; the backups go after `BACKUP_KEEP_DELETED`.
+- An old archive that you copy back into `opt/archive` goes at the next look: set `ARCHIVE_KEEP` to empty first.
 - Who archives a sandbox is told how long it is kept. The [audit log](audit-log.md) has each one as `archive.delete` by `system`.
 
 ## Restoring by hand

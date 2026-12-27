@@ -10,7 +10,7 @@ import { isAdmin } from '../canAccess'
 import { rawNameOf } from '../naming'
 import type { Principal } from '../principal'
 import { isRemoving } from '../removing'
-import { archiveDir, sandboxDir, unsureOwner } from '../sandboxPaths'
+import { archiveDir, sandboxDir, sandboxesDir, unsureOwner } from '../sandboxPaths'
 import { archives, forgetArchivedOwners, type Archive } from './archived'
 import { deletedOn, look } from './archiveKeep'
 import { ExecutorError } from './errors'
@@ -39,6 +39,14 @@ function inParts(a: Archive, all: Archive[]): boolean {
   if (a.unfinished) return true
   const before = all.filter(x => x.name === a.name && x.owner === a.owner && x.at < a.at).sort((x, y) => x.at < y.at ? 1 : -1)[0]
   return before?.unfinished ?? false
+}
+
+/** Its time for ARCHIVE_KEEP: one of a delete that took more than one try is kept as long as the last of them, which lacks what is in it */
+function keptFrom(a: Archive, all: Archive[]): string {
+  const later = all.filter(x => x.name === a.name && x.owner === a.owner && x.at > a.at).sort((x, y) => x.at < y.at ? -1 : 1)
+  let last = a
+  for (const next of later) { if (!last.unfinished) break; last = next }
+  return last.at
 }
 
 /** None when backups are off: their storage is not reached then. Nor when the list cannot be read: the log says so */
@@ -80,7 +88,7 @@ export async function listArchives(p: Principal): Promise<ArchivedSandbox[]> {
     out.push({
       id: a.id, name: a.name, owner: a.owner, archived_at: a.at, size,
       ...(a.template ? { template: a.template } : {}), ...(a.runtime ? { runtime: a.runtime } : {}), ...(a.leftover ? { leftover: true as const } : {}), ...(inParts(a, all) ? { parts: true as const } : {}),
-      images: raw !== null && imagesLeft(raw, a.owner), backups: backupsOf(a, kept)?.backups.length ?? 0, ...(goes ? { deletes_at: new Date(goes(a.at)).toISOString() } : {}),
+      images: raw !== null && imagesLeft(raw, a.owner), backups: backupsOf(a, kept)?.backups.length ?? 0, ...(goes ? { deletes_at: new Date(goes(keptFrom(a, all))).toISOString() } : {}),
     })
   }
   return out.sort((a, b) => a.archived_at < b.archived_at ? 1 : -1)
@@ -136,8 +144,11 @@ export async function deleteOldArchives(now = Date.now()): Promise<void> {
   const goes = deletedOn(now)
   look(now)
   if (!goes) return
-  for (const a of archives()) {
-    if (!(goes(a.at) <= now) || deleting.has(a.dir) || !fs.existsSync(a.dir) || inTheWay(a)) continue
+  // Not to be read, it would look as if no sandbox were there: throws, and nothing goes
+  fs.readdirSync(sandboxesDir())
+  const all = archives()
+  for (const a of all) {
+    if (!(goes(keptFrom(a, all)) <= now) || deleting.has(a.dir) || !fs.existsSync(a.dir) || inTheWay(a)) continue
     deleting.add(a.dir)
     let outcome: 'ok' | 'failed' = 'ok'
     const size = await sizeOf(a.dir).catch(() => null)
