@@ -55,7 +55,7 @@ The users' own address (`USER_HOST`) stays as it is, with its own sign-in. The O
 
 ## Certificates
 
-With client certificates a stolen password alone opens nothing: the console then also needs a certificate on the device. Nothing asks for one until the admin turns it on.
+With client certificates a stolen password alone opens nothing: the console, the Hub and the sandboxes' apps then also need a certificate on the device. Nothing asks for one until the admin turns it on.
 
 **Settings → Certificates** (`/settings/certificates`) lists yours, and for the admin everyone's. **+ New certificate** asks for the device's name, and the admin for the user too. It then gives, once, a `.p12` file and its password: open the file on the device, and type the password there. Purgatorium keeps neither. With users in the Simple view, the admin makes theirs.
 
@@ -67,10 +67,17 @@ A certificate is for one device of one user, and is valid for a year. A user has
 2. Close the browser completely and open the console again over HTTPS. The browser asks which certificate to use: choose that one.
 3. On **Settings → Certificates** choose **Ask everyone for a certificate**
 
-Give every user of the console a certificate before that. From then on a sign-in, a page and a terminal on the console's two addresses (`UI_HOST` and `USER_HOST`) count only with a valid certificate of the same user. Without one the sign-in page says *This server asks for a certificate*.
+Give everyone who opens the console, the Hub or an app a certificate before that. For somebody without an account here, such as a guest of an `invited` app, the admin makes one with their e-mail address as the **User**. From then on, without a valid certificate every page says *This server asks for a certificate*:
+
+- **The console** (`UI_HOST` and `USER_HOST`) **and the [Hub](hub.md):** a sign-in, a page and a terminal count only with a certificate of the same user.
+- **An app that is not public** opens only with its viewer's own certificate, besides the sign-in.
+- **A public app** opens with any valid certificate of this server. It is not open to the world while this is on.
+- **A sleeping sandbox** is not woken by somebody without a certificate.
+
+So these stop working for a program that has no certificate: a webhook or an API call to an app, the Hub's feeds in a reader, and an [app ticket](app-access.md#from-an-agent-a-script-or-ci) opened with `curl`. `curl` and many programs can be given one (`curl --cert`). An app never sees the certificate.
 
 - **Port 8081 is no way round it.** A browser cannot sign in there while it is on, not on the server either.
-- **Not covered yet:** access tokens and `ADMIN_TOKEN` (the API, MCP, the Claude Code plugin, `docker login`), SSH, the [Hub](hub.md) and the sandboxes' apps work without a certificate. An app for `owner` or `domain` sends its visitor to the console's sign-in, which does ask for one.
+- **Not covered yet:** access tokens and `ADMIN_TOKEN` (the API, MCP, the Claude Code plugin, `docker login`), SSH, and the TCP addresses of sandbox ports (`…-tcp`) work without a certificate. A sandbox's Docker address (`…-docker`) has certificates of its own.
 
 **The way back in**, when no certificate of yours works any more: on the server, in the install directory,
 

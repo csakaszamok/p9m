@@ -21,9 +21,9 @@ docker compose pull && docker compose up -d
 
 If `.env` sets `P9M_VERSION`, change or remove it. Each release's notes are in the [changelog](https://github.com/csakaszamok/p9m/blob/main/CHANGELOG.md).
 
-## To 0.30.0: the console can ask for a client certificate
+## To 0.30.0: the server can ask for a client certificate
 
-**Take this version's `docker-compose.yml`**, as the commands above do. Purgatorium writes the console's HTTPS route itself now, into `dynamic/console.yml`. With an older `docker-compose.yml` Traefik has two routes for one address and asks no browser for a certificate, so [the switch](web-ui.md#certificates) cannot be turned on. If you changed the labels of the `p9m` service in an override file: its router `p9m` is for port 80 alone, and `websecure` in its `entrypoints` has the same effect.
+**Take this version's `docker-compose.yml`**, as the commands above do. Purgatorium writes the HTTPS routes of the console, the Hub and sleeping sandboxes itself now, into `dynamic/console.yml`. With an older `docker-compose.yml` Traefik has two routes for one address and asks no browser for a certificate, so [the switch](web-ui.md#certificates) cannot be turned on. If you changed the labels of the `p9m` service in an override file: its routers `p9m`, `p9m-hub` and `p9m-wake` are for port 80 alone, and `websecure` in their `entrypoints` has the same effect.
 
 ## To 0.28.0: gVisor is the default
 

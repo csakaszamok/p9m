@@ -6,11 +6,14 @@ import { rebuildIndex } from './index'
 import { readGrants, grantCovers, grantProblem, allGrants, grantContextFor, activeGrants } from '../appNames'
 import { appsDomain } from '../domains'
 import { rawNameOf } from '../naming'
+import { certificatesAsked } from '../consoleTls'
+import { OWN_HEADER } from './certificate'
 
 /**
  * What Traefik's HTTP provider reads every 2 s: access-<name> for every sandbox, used by its router before Sablier.
  * All its apps public: a no-op (it only removes a client-sent X-P9m-User), so the apps do not depend on Purgatorium;
  * otherwise a forwardAuth to /auth/app. Every known sandbox has one: a router referencing a missing one is disabled.
+ * While the server asks for a certificate, public ones have the forwardAuth too, with the browser's certificate.
  * A ready one of the pool has the forwardAuth (which answers 404), or its first app would wait for the next poll.
  */
 export interface TraefikDeps {
@@ -24,6 +27,8 @@ export interface TraefikDeps {
   grants: (name: string) => string[]
   /** Why a sandbox's grant may not be routed now (null: it may); checked on every build, not only when granted */
   problem: (sandbox: string, grant: string) => string | null
+  /** Whether every visitor needs a client certificate (services/consoleTls.ts) */
+  certificates: () => boolean
   env: NodeJS.ProcessEnv
 }
 let lastLive = new Map<string, AppLink[]>()
@@ -36,22 +41,30 @@ const defaults = (): TraefikDeps => {
   const all = allSandboxDirs(), names = all.map(e => e.name), nobodys = new Set(all.filter(e => e.nobodys).map(e => e.name))
   return {
     sandboxes: () => names, nobodys: name => nobodys.has(name), access: rememberedAccess, running: () => lastLive, grants: readGrants,
-    problem: problemNow(names, process.env), env: process.env,
+    problem: problemNow(names, process.env), certificates: certificatesAsked, env: process.env,
   }
 }
 const LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/
 
 const NOOP = { headers: { customRequestHeaders: { 'X-P9m-User': '' } } }
 const AUTH = { forwardAuth: { address: 'http://p9m-internal:3001/auth/app', trustForwardHeader: true, authResponseHeaders: ['X-P9m-User', 'Cookie'] } }
+/** With a certificate asked for: what the browser showed goes to /auth/app, and no further */
+const CERTIFICATE = {
+  'visitor-certificate': { passTLSClientCert: { pem: true } },
+  'visitor-auth': AUTH,
+  'visitor-done': { headers: { customRequestHeaders: { 'X-Forwarded-Tls-Client-Cert': '', [OWN_HEADER]: '' } } },
+}
+const WITH_CERTIFICATE = { chain: { middlewares: Object.keys(CERTIFICATE).map(m => `${m}@http`) } }
 
 type Section = Record<string, object>
 
 export function traefikAccessConfig(deps: Partial<TraefikDeps> = {}): { http: { middlewares?: Section; routers?: Section } } {
-  const d = { ...(deps.problem && deps.running && deps.grants && deps.env ? {} as TraefikDeps : defaults()), ...deps } as TraefikDeps
-  const middlewares: Record<string, object> = {}
+  const d = { ...(deps.problem && deps.running && deps.grants && deps.certificates && deps.env ? {} as TraefikDeps : defaults()), ...deps } as TraefikDeps
+  const certificates = d.certificates()
+  const middlewares: Record<string, object> = certificates ? { ...CERTIFICATE } : {}
   const routers: Record<string, object> = {}
   // From the labels of every app (not only those frps serves yet); none known (just created): forwardAuth, never open
-  for (const name of d.sandboxes()) middlewares[`access-${name}`] = !d.nobodys?.(name) && sandboxAccess(d.access(name)) === 'public' ? NOOP : AUTH
+  for (const name of d.sandboxes()) middlewares[`access-${name}`] = certificates ? WITH_CERTIFICATE : !d.nobodys?.(name) && sandboxAccess(d.access(name)) === 'public' ? NOOP : AUTH
   // App names the admin granted: a router per covered p9m.subdomain of a running sandbox, through the same access and
   // Sablier, then the Host its frps knows (the app's prefixed address). Asleep: no router, the catch-all wakes it
   const domain = appsDomain(d.env)

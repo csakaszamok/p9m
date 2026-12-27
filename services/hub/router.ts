@@ -24,6 +24,8 @@ import { getCookie, SESSION_MAX_AGE } from '../cookies'
 import { hubStartResponse, hubNextAfterSignIn, hubRole, HUB_NEXT_COOKIE } from './appStart'
 import { allowedBy } from '../appAccess/allow'
 import { recordSignOut } from '../appAccess/signouts'
+import { visitorsCertificate } from '../appAccess/certificate'
+import { CERTIFICATE_HEADERS, certificatePage } from '../ui/certificatePage'
 
 const ASSETS: Record<string, [string, string]> = {
   '/assets/hub.js': ['hub.js', 'text/javascript; charset=utf-8'],
@@ -50,6 +52,9 @@ export async function handleHub(req: Request, deps: Deps = {}): Promise<Response
     const [file, type] = ASSETS[p]
     return new Response(fs.readFileSync(path.join(process.cwd(), 'ui', file)), { headers: { 'Content-Type': type, 'Cache-Control': 'no-cache' } })
   }
+  // The rest, the feeds too, only with a certificate while the server asks for one
+  const certificate = await visitorsCertificate()
+  if (certificate.required && certificate.owner === null) return new Response(certificatePage(), { status: 403, headers: CERTIFICATE_HEADERS })
   if (req.method === 'GET' && p === '/about') return html(aboutPage())
   if (req.method === 'GET' && p === CUSTOM_LOGO) {
     const logo = customLogoFile()

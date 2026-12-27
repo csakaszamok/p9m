@@ -3,6 +3,7 @@ import { aboutFoot } from '../../services/ui/aboutFoot'
 import { shownNow } from '../../services/login/context'
 import { login } from '../../services/login/index'
 import { capacityHtml, loginCapacity } from '../../services/loginCapacity'
+import { CERTIFICATE_TEXT, CERTIFICATE_TITLE } from '../../services/ui/certificatePage'
 import { brandTitle, faviconTag, logoImg } from '../../services/ui/brand'
 import { isUserHost, userUrl } from '../../services/userHost'
 import { audited } from '../../services/audit/audited'
@@ -53,9 +54,8 @@ const needsCertificate = () => html(`<!DOCTYPE html>
 ${faviconTag()}</head>
 <body class="login">
 <div class="card">
-  <h1>This server asks for a certificate</h1>
-  <p>This browser gave none that counts: there is none on this device, it was not chosen, or it was revoked or has expired.</p>
-  <p>Ask the administrator of this server for a certificate for this device. Open the file on the device, type its password, then close the browser, all its windows, and open this page again.</p>
+  <h1>${CERTIFICATE_TITLE}</h1>
+  ${CERTIFICATE_TEXT}
   <p class="muted">Are you the administrator, and have none that works? The documentation says how to turn this off at the server (Web UI, Certificates).</p>
 </div>
 </body></html>`)

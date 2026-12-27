@@ -17,6 +17,8 @@ then `docker compose up -d`. HTTPS uses the same wildcard certificate as everyth
 
 **Single sign-on:** add `https://hub.<HOST_DOMAIN>/auth/callback` at your provider as a second allowed redirect URI (next to Purgatorium's `https://p9m.<HOST_DOMAIN>/auth/callback`). The administrator can also sign in to the Hub with the password, so it can be tried without single sign-on.
 
+While the server [asks for a certificate](web-ui.md#certificates), the Hub and its feeds open only with one too.
+
 ## Who sees it
 
 | Who | Settings | May |

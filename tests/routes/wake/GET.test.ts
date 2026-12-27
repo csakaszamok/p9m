@@ -24,6 +24,7 @@ vi.mock('../../../services/appAccess/decide', () => ({
   decide: vi.fn(async ({ host }: { host: string }) =>
     host.startsWith('own-') ? { status: 302, headers: { Location: 'https://p9m.lvh.me/auth/app/start?rd=x', 'Set-Cookie': '__p9m_app=v; Path=/' } }
       : host.startsWith('pub-') ? { status: 200, headers: { Cookie: '', 'X-P9m-User': '' } }
+      : host.startsWith('nc-') || host.startsWith('mv-nc') ? { status: 403, headers: { 'Cache-Control': 'no-store' }, body: 'a certificate' }
       : { status: 404, headers: {} })
 }))
 vi.stubEnv('PUBLIC_URL', 'https://p9m.lvh.me')
@@ -31,6 +32,16 @@ const { default: handler } = await import('../../../routes/wake/GET')
 const req = (host: string) => new Request('http://localhost/wake', { headers: { host } })
 
 describe('GET /wake', () => {
+  it('without the certificate the server asks for: refused, not moved, nothing woken', async () => {
+    const { wakeByHost } = await import('../../../services/wake')
+    vi.mocked(wakeByHost).mockClear()
+    for (const host of ['nc-web.lvh.me', 'mv-nc-web.p9m.dev']) {
+      const res = await handler(req(host))
+      expect([res.status, await res.text()]).toEqual([403, 'a certificate'])
+    }
+    expect(wakeByHost).not.toHaveBeenCalled()
+  })
+
   it("an app's address from before APPS_DOMAIN: 308 to the same path under the apps domain", async () => {
     const res = await handler(new Request('http://localhost/wake?q=1', { headers: { host: 'mv-web.p9m.dev', 'x-replaced-path': '/a/b', 'x-forwarded-proto': 'https' } }))
     expect(res.status).toBe(308)
@@ -234,7 +245,7 @@ describe('GET /wake: app access', () => {
     expect(res.headers.get('location')).toBe('https://p9m.lvh.me/auth/app/start?rd=x')
     expect(res.headers.get('set-cookie')).toBe('__p9m_app=v; Path=/')
     expect(wakeByHost).not.toHaveBeenCalled()
-    expect(decide).toHaveBeenCalledWith({ host: 'own-web.lvh.me', proto: 'https', uri: '/a', cookie: 'k=1' })
+    expect(decide).toHaveBeenCalledWith({ host: 'own-web.lvh.me', proto: 'https', uri: '/a', cookie: 'k=1', own: null })
   })
   it('allowed (200) or not a known app (404): wakes as before', async () => {
     const { wakeByHost } = await import('../../../services/wake')

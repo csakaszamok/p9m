@@ -22,7 +22,7 @@ export interface LoginOps {
     out: { signedIn: false } | { signedIn: true; proof: string; principal: Principal; session?: { value?: string; exp: number; idleLeft: number | null } }
   }
   /** For the Hub's pages; never a proof. iat in ms */
-  'hub.session': { in: { cookie: string }; out: { sub: string; name: string | null; iat: number } | null }
+  'hub.session': { in: { cookie: string; certificate?: string }; out: { sub: string; name: string | null; iat: number } | null }
   adminSignIn: {
     in: { user: string; password: string; address: string; site: 'admin' | 'hub'; certificate?: string }
     out: { ok: true; cookie: string } | { ok: false; why: 'off' | 'certificate' | 'throttled' | 'bad password' | 'unknown user'; waitMs?: number }

@@ -176,15 +176,15 @@ services:
         condition: service_started
     labels:
       traefik.enable: "true"
-      # The UI, and the users' address (USER_HOST, sbx.<HOST_DOMAIN> when empty). Port 80 alone: the web writes the HTTPS
-      # router itself, dynamic/console.yml, as it asks browsers for client certificates (services/consoleTls.ts)
+      # The UI, and the users' address (USER_HOST, sbx.<HOST_DOMAIN> when empty). Port 80 alone, as the Hub's and the catch-all: the web
+      # writes the HTTPS routers itself, dynamic/console.yml, as it asks browsers for client certificates (services/consoleTls.ts)
       traefik.http.routers.p9m.rule: "Host(`${UI_HOST:-p9m.${HOST_DOMAIN:-lvh.me}}`) || Host(`${USER_HOST:-sbx.${HOST_DOMAIN:-lvh.me}}`)"
       traefik.http.routers.p9m.entrypoints: web
       traefik.http.routers.p9m.service: p9m
       traefik.http.services.p9m.loadbalancer.server.port: "3000"
       # The Hub's own host (HUB_ENABLED=true), served by Purgatorium; 404 while the Hub is off
       traefik.http.routers.p9m-hub.rule: "Host(`${HUB_HOST:-hub.${HOST_DOMAIN:-lvh.me}}`)"
-      traefik.http.routers.p9m-hub.entrypoints: web,websecure
+      traefik.http.routers.p9m-hub.entrypoints: web
       traefik.http.routers.p9m-hub.service: p9m
       # TLS-only TCP addresses for sandbox ports (<http-name>-tcp.<apps domain>:443) and sandbox Docker APIs
       # (<raw>-docker.<apps domain>:443), passed through to the TCP gateway
@@ -198,7 +198,7 @@ services:
       # or unknown sandboxes — go to /wake, which rebuilds or 404s.
       traefik.http.routers.p9m-wake.rule: "HostRegexp(`.+`)"
       traefik.http.routers.p9m-wake.priority: "1"
-      traefik.http.routers.p9m-wake.entrypoints: web,websecure
+      traefik.http.routers.p9m-wake.entrypoints: web
       traefik.http.routers.p9m-wake.middlewares: "wake-path@docker"
       traefik.http.routers.p9m-wake.service: p9m
       traefik.http.middlewares.wake-path.replacepath.path: "/wake"

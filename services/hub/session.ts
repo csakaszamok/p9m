@@ -1,4 +1,5 @@
 import { getCookie, cookieName, HUB_COOKIE, SESSION_MAX_AGE } from '../cookies'
+import { shownNow } from '../login/context'
 import { login } from '../login/index'
 import { CallRefused, type LoginOps } from '../login/ops'
 import type { HubSession } from '../session'
@@ -24,7 +25,7 @@ export async function hubViewer(req: Request): Promise<(HubSession & { at: numbe
   if (!cookie) return null
   const at = Date.now()
   let s: LoginOps['hub.session']['out']
-  try { s = await login().call('hub.session', { cookie }) } catch (err) {
+  try { s = await login().call('hub.session', { cookie, ...shownNow() }) } catch (err) {
     // Too long to be one of ours
     if (err instanceof CallRefused) return null
     throw err

@@ -6,15 +6,17 @@ import { userUrl } from '../userHost'
 import { APP_COOKIE, redeemTicket, readAppCookie, appCookieValue, appCookieHeader } from './sign'
 import { signedOutAt } from './signouts'
 import { sessionRole } from '../allowlist'
+import { isOwnRequest, NOT_ASKED, visitorsCertificate, type VisitorsCertificate } from './certificate'
+import { CERTIFICATE_HEADERS, certificatePage } from '../ui/certificatePage'
 
 /**
  * May this request open this sandbox app (p9m.access)? Traefik's forwardAuth asks for every request to a sandbox
- * whose apps are not all public, and /wake asks before waking one. Every redirect is absolute: Traefik resolves a
+ * whose apps are not all public, or to any while the server asks for a certificate, and /wake asks before waking one. Every redirect is absolute: Traefik resolves a
  * relative Location against the auth server's address. Every 200 sends Cookie and X-P9m-User: Traefik removes from
  * the request a header of authResponseHeaders that the answer leaves out.
  */
-export interface DecideDeps { access: (host: string) => Promise<HostAccess | null>; env: NodeJS.ProcessEnv }
-const defaults: DecideDeps = { access: h => accessOfHost(h), env: process.env }
+export interface DecideDeps { access: (host: string) => Promise<HostAccess | null>; certificate: () => Promise<VisitorsCertificate>; env: NodeJS.ProcessEnv }
+const defaults: DecideDeps = { access: h => accessOfHost(h), certificate: visitorsCertificate, env: process.env }
 export const LANDING = '/__p9m/auth'
 
 // Signing in for an app is the users' (USER_HOST when on); for an invited app, the Hub's (its people sign in there)
@@ -42,11 +44,17 @@ const signedOutSince = (v: { sub: string; issuedAt: number }) => { const at = si
 /** A path on this host only: "/…", not "//…" or "/\…" (another host) */
 const localPath = (p: string | null) => p && p.startsWith('/') && !p.startsWith('//') && !p.startsWith('/\\') ? p : '/'
 
-export async function decide(r: { host: string; proto: string; uri: string; cookie: string }, deps: Partial<DecideDeps> = {}):
-  Promise<{ status: 200 | 302 | 404; headers: Record<string, string> }> {
+/** own: what the request says in OWN_HEADER */
+export async function decide(r: { host: string; proto: string; uri: string; cookie: string; own?: string | null }, deps: Partial<DecideDeps> = {}):
+  Promise<{ status: 200 | 302 | 403 | 404; headers: Record<string, string>; body?: string }> {
   const d = { ...defaults, ...deps }
   const host = r.host.replace(/:\d+$/, '').toLowerCase()
   const proto = r.proto === 'http' ? 'http' : 'https'
+  // First: without a certificate nobody learns which addresses there are
+  const certificate = isOwnRequest(host, r.own) ? NOT_ASKED : await d.certificate()
+  if (certificate.required && certificate.owner === null) return { status: 403, headers: { ...CERTIFICATE_HEADERS }, body: certificatePage() }
+  /** Whoever signed in has to be the one the certificate was made for */
+  const theirs = (v: { sub: string }) => !certificate.required || certificate.owner === v.sub
   const a = await d.access(host)
   if (!a) return { status: 404, headers: {} }
   if (a.access === 'public') return { status: 200, headers: { Cookie: r.cookie, 'X-P9m-User': '' } }
@@ -56,12 +64,12 @@ export async function decide(r: { host: string; proto: string; uri: string; cook
   if (url.pathname === LANDING) {
     const redeemed = redeemTicket(url.searchParams.get('ticket') ?? '', host)
     const viewer = redeemed && asNow(redeemed, d.env)
-    if (viewer && !signedOutSince(viewer) && mayOpen(a.access, viewer, a.owner, d.env, a.allow ?? [])) {
+    if (viewer && theirs(viewer) && !signedOutSince(viewer) && mayOpen(a.access, viewer, a.owner, d.env, a.allow ?? [])) {
       return { status: 302, headers: { Location: `${origin}${localPath(url.searchParams.get('rd'))}`, 'Set-Cookie': appCookieHeader(appCookieValue(host, { sub: viewer.sub, role: viewer.role }, Date.now(), viewer.cookieS, viewer.issuedAt), proto === 'https', viewer.cookieS), 'Cache-Control': 'no-store' } }
     }
     return { status: 302, headers: { Location: startUrl(`${origin}/`, d.env, a.access), 'Cache-Control': 'no-store' } }
   }
-  const viewer = cookieValues(r.cookie).map(v => readAppCookie(v, host)).map(v => v && asNow(v, d.env)).find(v => v && !signedOutSince(v) && mayOpen(a.access, v, a.owner, d.env, a.allow ?? [])) ?? null
+  const viewer = cookieValues(r.cookie).map(v => readAppCookie(v, host)).map(v => v && asNow(v, d.env)).find(v => v && theirs(v) && !signedOutSince(v) && mayOpen(a.access, v, a.owner, d.env, a.allow ?? [])) ?? null
   if (viewer && mayOpen(a.access, viewer, a.owner, d.env, a.allow ?? [])) {
     return { status: 200, headers: { Cookie: withoutAppCookie(r.cookie), 'X-P9m-User': viewer.sub } }
   }

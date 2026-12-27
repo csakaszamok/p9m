@@ -1,8 +1,31 @@
-import { describe, it, expect } from 'vitest'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterAll, beforeAll, describe, it, expect } from 'vitest'
+import { setLoginForTests } from '../../../services/login/index'
+import type { LoginApi } from '../../../services/login/ops'
+import { _resetAsked, syncConsoleTls } from '../../../services/consoleTls'
 import { traefikAccessConfig, refreshRunningLinks } from '../../../services/appAccess/traefik'
 
+// The switch is off, but where a test says so
+beforeAll(async () => {
+  process.env.TRAEFIK_DYNAMIC_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'access-dyn-'))
+  setLoginForTests({ call: async () => ({ required: false, ca: null, owner: null }) } as unknown as LoginApi)
+  await syncConsoleTls()
+})
+afterAll(() => { setLoginForTests(null); _resetAsked() })
 
 describe('the middlewares Traefik reads', () => {
+  it('while certificates are asked for: public or not, each visitor\'s goes to /auth/app and no further', () => {
+    const { middlewares } = traefikAccessConfig({ certificates: () => true, sandboxes: () => ['p9m-a', 'p9m-b'], access: (n: string): Record<string, 'public' | 'owner'> => n === 'p9m-a' ? { a: 'public' } : { b: 'owner' } }).http
+    const chain = { chain: { middlewares: ['visitor-certificate@http', 'visitor-auth@http', 'visitor-done@http'] } }
+    expect(middlewares).toEqual({
+      'visitor-certificate': { passTLSClientCert: { pem: true } },
+      'visitor-auth': { forwardAuth: { address: 'http://p9m-internal:3001/auth/app', trustForwardHeader: true, authResponseHeaders: ['X-P9m-User', 'Cookie'] } },
+      'visitor-done': { headers: { customRequestHeaders: { 'X-Forwarded-Tls-Client-Cert': '', 'x-p9m-own': '' } } },
+      'access-p9m-a': chain, 'access-p9m-b': chain,
+    })
+  })
   it('a middleware for every sandbox: a no-op when all its apps are public, forwardAuth otherwise', () => {
     const cfg = traefikAccessConfig({
       sandboxes: () => ['p9m-a', 'p9m-b', 'p9m-c'],

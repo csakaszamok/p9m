@@ -1632,7 +1632,7 @@ function initCertificates() {
   $('[data-certificate-require]').addEventListener('click', async e => {
     const required = !!e.target.dataset.on
     const ask = required
-      ? 'Ask everyone for a certificate? Whoever has none on their device is out of the console at once, also those signed in now. Access tokens, docker login, the apps and the Hub go on without one.'
+      ? 'Ask everyone for a certificate? Whoever has none on their device is out at once: of the console, the Hub and all the apps, the public ones too, also those signed in now. Programs that call an app have none either. Access tokens, docker login and SSH go on without one.'
       : 'Stop asking for a certificate? The password, or the provider, is then enough to sign in again.'
     if (!await confirmDialog(ask, required ? 'Ask everyone' : 'Stop asking')) return
     try { await api('/certificates/required', { method: 'PUT', body: JSON.stringify({ required }) }) } catch (err) { alert(err.message) }
