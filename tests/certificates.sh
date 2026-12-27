@@ -5,7 +5,7 @@
 #     revoked one, one of another CA, one in a header the visitor wrote, or over another address of the same server
 #     (port 80, the API's own port, another host's TLS name);
 #   - ADMIN_TOKEN goes on without one, a restart changes nothing, and scripts/certificates.mjs is the way back in.
-# It makes no sandbox. It starts p9m and p9m-login anew with an https:// PUBLIC_URL; at the end they run as before, the
+# It makes no sandbox. It starts p9m and p9m-login anew with an https:// PUBLIC_URL and a strong token; at the end they run as before, the
 # switch is off and the test's certificates are revoked.
 #
 # Run it from the root of the checkout the stack runs from.
@@ -35,8 +35,10 @@ for c in docker jq curl openssl; do command -v "$c" >/dev/null || { echo "$c is 
 work=$(mktemp -d)
 made=()
 api() { curl -s -m 60 -o "$work/body" -w '%{http_code}' -X "$1" -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' "$P9M_API$2" "${@:3}" || true; }
-# stack [PUBLIC_URL]: p9m and p9m-login with that address, or as .env has it
-stack() { ( [ -z "${1:-}" ] || export PUBLIC_URL="$1"; docker compose up -d --no-deps --wait p9m-login p9m ) > "$work/up" 2>&1; }
+# p9m is healthy a little before it listens, when its data is there already
+answers() { local t; t=$(date +%s); until curl -s -m 5 -o /dev/null "$P9M_API/login"; do [ $(( $(date +%s) - t )) -lt 60 ] || { echo "p9m does not answer" >> "$work/up"; return 1; }; sleep 1; done; }
+# stack [PUBLIC_URL ADMIN_TOKEN]: p9m and p9m-login with these, or as .env has it
+stack() { ( [ -z "${1:-}" ] || export PUBLIC_URL="$1" ADMIN_TOKEN="$2"; docker compose up -d --no-deps --wait p9m-login p9m ) > "$work/up" 2>&1 && answers; }
 back_in() { docker compose exec -T p9m-executor node /app/scripts/certificates.mjs off; }
 cleanup() {
   local r=$?
@@ -83,6 +85,7 @@ switch() { https "$1" PUT /certificates/required -H "Cookie: $session" -H 'Conte
 echo ""
 echo "=== The console asks for a client certificate ==="
 
+answers || fail "p9m does not answer"
 session=$(sign_in - "$P9M_PASSWORD"); [ -n "$session" ] || fail "the admin's password does not sign in over HTTPS: $(said)"
 code=$(me -); expect 200 "$code" "the admin's session before the switch"
 make admin; make second; make user "someone@example.com"
@@ -101,7 +104,10 @@ pass "Traefik asks for a certificate and passes on the browser's, never a visito
 if [[ "$(docker compose exec -T p9m printenv PUBLIC_URL)" = http://* ]]; then
   code=$(switch admin true); expect 409 "$code" "the switch on without an HTTPS address"
   grep -q PUBLIC_URL "$work/body" || fail "the refusal does not name PUBLIC_URL: $(said)"
-  stack "https://$UI_HOST" || fail "p9m with an https:// PUBLIC_URL: $(cat "$work/up")"
+  # With such an address p9m-login refuses to start with a weak token, which the workflows' stack has
+  strong=$(openssl rand -hex 24)
+  stack "https://$UI_HOST" "$strong" || fail "p9m with an https:// PUBLIC_URL: $(cat "$work/up")"
+  P9M_TOKEN=$strong
   t=$(date +%s)
   until session=$(sign_in - "$P9M_PASSWORD"); [ -n "$session" ] && [ "$(shown admin 2>/dev/null)" = true ]; do [ $(( $(date +%s) - t )) -lt 60 ] || fail "no sign-in at the https:// PUBLIC_URL: $(said)"; sleep 1; done
   pass "the switch does not go on without an HTTPS address"
