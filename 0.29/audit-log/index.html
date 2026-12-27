@@ -2311,6 +2311,14 @@
 <td>A client certificate is made (the device's <code>name</code>, <code>expires_at</code>), never the certificate, its key or its password; the <code>target</code> names whose it is</td>
 </tr>
 <tr>
+<td><code>certificate.invite</code></td>
+<td>An invitation link to a client certificate is made (the device's <code>name</code>, <code>expires_at</code>), never the link. Using it is a <code>certificate.create</code> with <code>invitation</code>, by its user <code>via</code> <code>one-time</code>; a link that gives nothing is a refused one, by <code>anonymous</code></td>
+</tr>
+<tr>
+<td><code>certificate.invite_cancel</code></td>
+<td>An open invitation link is cancelled (<code>name</code>); the <code>target</code> names whose it was</td>
+</tr>
+<tr>
 <td><code>certificate.revoke</code></td>
 <td>A client certificate is revoked (<code>name</code>); the <code>target</code> names whose it was</td>
 </tr>

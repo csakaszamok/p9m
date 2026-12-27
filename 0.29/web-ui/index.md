@@ -58,9 +58,16 @@ The users' own address (`USER_HOST`) stays as it is, with its own sign-in. The O
 
 With client certificates a stolen password alone opens nothing: the console, the Hub and the sandboxes' apps then also need a certificate on the device. Nothing asks for one until the admin turns it on.
 
-**Settings → Certificates** (`/settings/certificates`) lists yours, and for the admin everyone's. **+ New certificate** asks for the device's name, and the admin for the user too. It then gives, once, a `.p12` file and its password: open the file on the device, and type the password there. Purgatorium keeps neither. With users in the Simple view, the admin makes theirs.
+**Settings → Certificates** (`/settings/certificates`) lists yours, and for the admin everyone's. **+ New certificate** asks for the device's name, and the admin for the user too. There are two ways to get it onto the device:
 
-A certificate is for one device of one user, and is valid for a year. A user has at most 20 at a time. **Revoke** ends one for good, at once, for a lost device for example. A page that is open already, such as a terminal, stays open until it is closed. A personal access token can neither make nor revoke one.
+- **Invitation link:** open the link on the device. It shows the steps for Windows, Mac, iPhone and Android, and gives the certificate with its password. It works once, within 24 hours, also while the server asks everyone for a certificate, and needs HTTPS (an `https://` `PUBLIC_URL`). A preview of the link in a chat program does not use it up. Whoever opens it first can take the certificate, so send it in a private message to that person only. If somebody says that their link was used already, and not by them, revoke the certificate it gave. **Open invitations** lists the links that nobody has used, with **Cancel** for each.
+- **Create a file:** it gives, once, a `.p12` file and its password. Open the file on the device, and type the password there.
+
+Purgatorium keeps neither the file nor the password. With users in the Simple view, the admin makes theirs.
+
+On an iPhone only Safari can use a certificate, on Android Chrome can and Firefox cannot. Firefox on a computer has its own list of certificates, in its settings.
+
+A certificate is for one device of one user, and is valid for a year. A user has at most 20 at a time, open invitations included. **Revoke** ends one for good, at once, for a lost device for example. A page that is open already, such as a terminal, stays open until it is closed. A personal access token can neither make nor revoke one, nor an invitation.
 
 **Turning it on** needs [HTTPS](https://csakaszamok.github.io/p9m/0.29/https/index.md) with an `https://` `PUBLIC_URL`, and works only in a browser that has a certificate of the admin's own, so that you do not lock yourself out:
 
