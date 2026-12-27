@@ -1,10 +1,13 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { handleHub } from '../../../services/hub/router'
 import { createHubSession } from '../../../services/session'
+import { consoleYaml } from '../../../services/consoleTls'
 import { createFeedKey } from '../../../services/hub/feedKey'
+import { login, proverForTests, setLoginForTests } from '../../../services/login/index'
+import type { LoginApi } from '../../../services/login/ops'
 import type { HubEntry } from '../../../services/hub/list'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hubrouter-'))
@@ -13,7 +16,10 @@ beforeEach(() => {
     HUB_ENABLED: 'true', HOST_DOMAIN: 'example.com', PUBLIC_URL: 'https://p9m.example.com', SESSION_SECRET: 's',
     OIDC_ALLOWED_EMAILS: 'anna@example.com', HUB_ALLOWED_DOMAINS: 'example.com',
     HUB_VOTES_FILE: path.join(dir, 'votes.json'), HUB_FEED_KEY_FILE: path.join(dir, 'key'), HUB_NAMES_FILE: path.join(dir, 'names.json'),
+    TRAEFIK_DYNAMIC_DIR: dir,
   })
+  // Nobody is asked for a certificate, but where a test says so
+  fs.writeFileSync(path.join(dir, 'console.yml'), consoleYaml(null))
   fs.rmSync(path.join(dir, 'votes.json'), { force: true })
 })
 
@@ -50,6 +56,23 @@ describe('handleHub', () => {
     expect((await (await get('/api/hub', as('anna@example.com'))).json()).apps[0]).toMatchObject({ votes: 1, voted: true, mine: true })
     expect((await send('PUT', '/api/hub/apps/nope.example.com/vote', as('peter@example.com'))).status).toBe(404)
     expect((await send('PUT', '/api/hub/apps/shop-web.example.com/vote', { ...as('peter@example.com'), origin: 'https://evil.example' })).status).toBe(403)
+  })
+  it('while the server asks for a certificate: without one nothing but the files of its pages', async () => {
+    fs.writeFileSync(path.join(dir, 'console.yml'), consoleYaml('x', true))
+    let owner: string | null = null
+    const usual = { ...login(), proveNow: proverForTests()! }
+    const call = vi.fn(async (op: string) => op === 'certificates.check' ? { required: true, ca: 'x', owner } : null)
+    setLoginForTests({ call } as unknown as LoginApi)
+    try {
+      for (const p of ['/', '/login', '/about', '/api/hub', `/feed.xml?key=${createFeedKey()}`]) {
+        const res = await get(p, as('peter@example.com'))
+        expect([p, res.status, (await res.text()).includes('asks for a certificate')]).toEqual([p, 403, true])
+      }
+      expect(call.mock.calls.every(([op]) => op === 'certificates.check')).toBe(true)
+      expect((await get('/assets/hub.css')).status).toBe(200)
+      owner = 'peter@example.com'
+      expect((await get('/about')).status).toBe(200)
+    } finally { setLoginForTests(usual) }
   })
   it('serves the feed with the key only', async () => {
     const key = createFeedKey()

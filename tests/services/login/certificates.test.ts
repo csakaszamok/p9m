@@ -7,7 +7,7 @@ import forge from 'node-forge'
 import { createLoginCore } from '../../../services/login/core'
 import { MAX_CERTIFICATES, type CertificateInfo, type MadeCertificate } from '../../../services/login/certificates'
 import { ProofRefused } from '../../../services/login/ops'
-import { createSession } from '../../../services/session'
+import { createHubSession, createSession } from '../../../services/session'
 
 // RSA keys are made here, slowly on a busy machine
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 })
@@ -250,20 +250,31 @@ describe('the switch: the console asks for one', () => {
     expect(isIn(BOSS, shown(boss))).toBe(false)
   })
 
-  it("signing in: the admin's password needs the admin's, before it is looked at; the Hub and the tokens need none", async () => {
+  it("signing in: the admin's password needs the admin's, before it is looked at, at the Hub too; the tokens need none", async () => {
     env.ADMIN_LOGIN = 'on'; env.ADMIN_USER = 'admin'; env.ADMIN_PASSWORD = 'right'
     const root = await make(admin())
     const signIn = (password: string, site: 'admin' | 'hub', certificate?: string) => core.call('adminSignIn', { user: 'admin', password, address: '1.2.3.4', site, ...(certificate ? { certificate } : {}) })
     await on()
-    for (const c of [undefined, shown(boss)]) for (const password of ['right', 'wrong']) expect(await signIn(password, 'admin', c)).toEqual({ ok: false, why: 'certificate' })
+    for (const site of ['admin', 'hub'] as const) for (const c of [undefined, shown(boss)]) for (const password of ['right', 'wrong']) expect(await signIn(password, site, c)).toEqual({ ok: false, why: 'certificate' })
     expect(await signIn('right', 'admin', shown(root))).toMatchObject({ ok: true })
-    expect(await signIn('right', 'hub')).toMatchObject({ ok: true })
+    expect(await signIn('right', 'hub', shown(root))).toMatchObject({ ok: true })
+    const hub = () => createHubSession(ANN, null, now, env)
+    expect(await core.call('hub.session', { cookie: hub(), certificate: shown(ann) })).toMatchObject({ sub: ANN })
+    for (const c of [{}, { certificate: shown(boss) }]) expect(await core.call('hub.session', { cookie: hub(), ...c })).toBeNull()
     expect(core.proveNow({ authorization: 'Bearer admin-secret' }).signedIn).toBe(true)
     const { token } = await core.call('tokens.create', { proof: proofOf({ session: cookie(ANN), certificate: shown(ann) }), name: 't', expiresIn: '30d', sandbox: null })
     const own = core.proveNow({ authorization: `Bearer ${token}` })
     expect(own.signedIn).toBe(true)
     // It takes none away either
     if (own.signedIn) await expect(core.call('certificates.revoke', { proof: own.proof, id: ann.info.id })).rejects.toThrow(ProofRefused)
+  })
+
+  it("for somebody who may only use the Hub, while there is one", async () => {
+    env.HUB_ALLOWED_EMAILS = 'guest@customer.test'
+    await expect(make(admin(), 'phone', 'guest@customer.test')).rejects.toThrow('nobody who may sign in')
+    env.HUB_ENABLED = 'true'
+    expect((await make(admin(), 'phone', 'guest@customer.test')).info.owner).toBe('guest@customer.test')
+    await expect(make(admin(), 'phone', 'stranger@customer.test')).rejects.toThrow('nobody who may sign in')
   })
 
   it('a switch that is no yes or no: the file is refused, not read as off', async () => {

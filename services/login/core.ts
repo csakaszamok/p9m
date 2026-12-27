@@ -1,5 +1,6 @@
 import { createPublicKey } from 'node:crypto'
 import { adminLoginEnabled } from '../adminLogin'
+import { hubEnabled } from '../hub/config'
 import { hubAllowed, isAdminOwner, oidcAdmin, purgatoriumSignInRefusal, sessionRole, subAllowed } from '../allowlist'
 import type { Check } from '../executor/schema'
 import { hubUrl } from '../hub/config'
@@ -103,7 +104,7 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
     return t.creator ? { ...base, creator: t.creator } : base
   }
 
-  /** With the switch on, a session or a sign-in at the console counts only with a certificate of the same user. Tokens and the Hub have none */
+  /** With the switch on, a session or a sign-in, at the console or the Hub, counts only with a certificate of the same user. Tokens have none */
   const lacksCertificate = (sub: string, sent: string | undefined): boolean =>
     certificateSettings(env).required && shownCertificate(sent, today(), env)?.owner !== sub
 
@@ -132,9 +133,9 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
     info: () => ({ oidc: oidcEnabled(env), provider: providerName(env), adminLogin: adminLoginEnabled(env), idleTimeout: idleTimeout(env) }),
     prove: proveNow,
 
-    'hub.session': ({ cookie }) => {
+    'hub.session': ({ cookie, certificate }) => {
       const s = readHubSession(cookie, now(), env)
-      if (!s || hubSessionIsVoid(s, env) || !(s.sub === 'admin' || hubAllowed(s.sub, env))) return null
+      if (!s || hubSessionIsVoid(s, env) || !(s.sub === 'admin' || hubAllowed(s.sub, env)) || lacksCertificate(s.sub, certificate)) return null
       return { sub: s.sub, name: s.name, iat: s.iat }
     },
 
@@ -142,7 +143,7 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
     adminSignIn: ({ user, password, address, site, certificate }) => inTurn('admin', async () => {
       if (!adminLoginEnabled(env)) return { ok: false, why: 'off' }
       // Before the password: whether it is right is not said
-      if (site !== 'hub' && lacksCertificate('admin', certificate)) return { ok: false, why: 'certificate' }
+      if (lacksCertificate('admin', certificate)) return { ok: false, why: 'certificate' }
       const waitMs = Math.max(limiter.waitFor(address), limiter.adminWait())
       if (waitMs > 0) return { ok: false, why: 'throttled', waitMs }
       if (!(await checkAdminLogin(user, password, env))) {
@@ -165,7 +166,7 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
         : hubAllowed(email, env) ? null : 'Your account is not allowed to use the Hub.'
       try {
         const { email, name } = await finishLogin(site, url, flow, refusal, env, now())
-        if (site !== 'hub' && lacksCertificate(email, certificate)) return { ok: false, message: NEEDS_CERTIFICATE }
+        if (lacksCertificate(email, certificate)) return { ok: false, message: NEEDS_CERTIFICATE }
         const role = oidcAdmin(email, env) ? 'admin' : 'user'
         return { ok: true, email, name, role, cookie: site === 'hub' ? createHubSession(email, name, now(), env) : createSession(email, role, now(), env) }
       } catch (err) {
@@ -244,7 +245,8 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
       if (!label || label.length > 40 || /[\p{C}\p{Zl}\p{Zp}]/u.test(label)) return { error: 'name must be 1-40 characters, without line breaks or control characters', status: 400 }
       // As the provider's answer is taken (oidc.ts): the owner is compared with it
       const sub = owner === undefined ? p.sub : owner.trim().toLowerCase()
-      if (owner !== undefined && !(sub === 'admin' || (sub.includes('@') && subAllowed(sub, 'user', env)))) return { error: 'owner: nobody who may sign in here (admin, or an e-mail address that is allowed to)', status: 400 }
+      // Also who may only use the Hub, and the invited apps with it
+      if (owner !== undefined && !(sub === 'admin' || (sub.includes('@') && (subAllowed(sub, 'user', env) || (hubEnabled(env) && hubAllowed(sub, env)))))) return { error: 'owner: nobody who may sign in here (admin, or an e-mail address that is allowed to)', status: 400 }
       return makeCertificate(sub, label, today(), env)
     }),
     'certificates.revoke': ({ proof, id }) => {

@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import os from 'node:os'
 import path from 'node:path'
 import fs from 'node:fs'
+import { OWN_HEADER, isOwnRequest, ownRequest, readyKey } from '../../../services/appAccess/certificate'
 import { appAddress, decide, withoutAppCookie } from '../../../services/appAccess/decide'
 import { issueTicket, appCookieValue, readAppCookie, _resetSign } from '../../../services/appAccess/sign'
 import { recordSignOut, _resetSignOuts } from '../../../services/appAccess/signouts'
@@ -9,7 +10,7 @@ import { recordSignOut, _resetSignOuts } from '../../../services/appAccess/signo
 const bob = { sub: 'bob@example.com', role: 'user' as const }
 const ann = { sub: 'ann@example.com', role: 'user' as const }
 const levels: Record<string, 'public' | 'domain' | 'owner'> = { 'shop-pub.example.com': 'public', 'shop-dom.example.com': 'domain', 'shop-own.example.com': 'owner' }
-const deps = { access: async (h: string) => levels[h] ? { sandbox: 'p9m-shop', owner: 'bob@example.com', access: levels[h] } : null, env: { HOST_DOMAIN: 'example.com', PUBLIC_URL: 'https://p9m.example.com', USER_HOST: 'off' } as NodeJS.ProcessEnv }
+const deps = { access: async (h: string) => levels[h] ? { sandbox: 'p9m-shop', owner: 'bob@example.com', access: levels[h] } : null, certificate: async () => ({ required: false, owner: null as string | null }), env: { HOST_DOMAIN: 'example.com', PUBLIC_URL: 'https://p9m.example.com', USER_HOST: 'off' } as NodeJS.ProcessEnv }
 const req = (host: string, uri = '/', cookie = '') => ({ host, proto: 'https', uri, cookie })
 
 describe('/auth/app', () => {
@@ -19,6 +20,41 @@ describe('/auth/app', () => {
     vi.stubEnv('APP_SIGNOUTS_FILE', path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'so-')), 'app-signouts.json'))
     _resetSign()
     _resetSignOuts()
+  })
+  it('the server asks for a certificate: without one every address is refused alike, before it is looked up', async () => {
+    const access = vi.fn(deps.access), d = { ...deps, access, certificate: async () => ({ required: true, owner: null }) }
+    const cookie = `__p9m_app=${appCookieValue('shop-own.example.com', bob)}`
+    const answers = [await decide(req('shop-pub.example.com'), d), await decide(req('shop-own.example.com', '/', cookie), d), await decide(req('nope.example.com'), d),
+      await decide({ ...req('shop-pub.example.com'), own: ownRequest('shop-own.example.com') }, d)]
+    for (const r of answers) expect(r).toEqual(answers[0])
+    expect(answers[0]).toMatchObject({ status: 403, headers: { 'Cache-Control': 'no-store' }, body: expect.stringContaining('asks for a certificate') })
+    expect(access).not.toHaveBeenCalled()
+    await expect(decide(req('shop-pub.example.com'), { ...deps, certificate: async () => { throw new Error('down') } })).rejects.toThrow('down')
+  })
+  it('with one: a public app opens; another only with its viewer\'s own', async () => {
+    const as = (owner: string) => ({ ...deps, certificate: async () => ({ required: true, owner }) })
+    const cookie = `__p9m_app=${appCookieValue('shop-own.example.com', bob)}`
+    const landing = () => `/__p9m/auth?ticket=${encodeURIComponent(issueTicket('shop-own.example.com', bob))}&rd=%2F`
+    expect((await decide(req('shop-pub.example.com'), as(ann.sub))).status).toBe(200)
+    expect((await decide(req('nope.example.com'), as(ann.sub))).status).toBe(404)
+    expect((await decide(req('shop-own.example.com', '/', cookie), as(bob.sub))).headers['X-P9m-User']).toBe(bob.sub)
+    expect((await decide(req('shop-own.example.com', landing()), as(bob.sub))).headers['Set-Cookie']).toMatch(/^__p9m_app=/)
+    for (const [uri, c] of [['/', cookie], [landing(), '']]) {
+      const r = await decide(req('shop-own.example.com', uri, c), as(ann.sub))
+      expect(r.headers.Location).toContain('https://p9m.example.com/auth/app/start?rd=')
+      expect(r.headers).not.toHaveProperty('Set-Cookie')
+    }
+  })
+  it("Purgatorium's own request goes without one, to its own host and for half a minute; it signs nobody in", async () => {
+    const d = { ...deps, certificate: async () => ({ required: true, owner: null }) }
+    expect((await decide({ ...req('shop-pub.example.com'), own: ownRequest('shop-pub.example.com') }, d)).status).toBe(200)
+    expect((await decide({ ...req('shop-own.example.com'), own: ownRequest('shop-own.example.com') }, d)).status).toBe(302)
+    const own = ownRequest('A.example.com:8443', 1_000)
+    expect(isOwnRequest('a.example.com', own, 31_000)).toBe(true)
+    expect(isOwnRequest('a.example.com', own, 31_001)).toBe(false)
+    expect(isOwnRequest('b.example.com', own, 1_000)).toBe(false)
+    for (const bad of [null, '', 'x', readyKey('a.example.com', 1_000), own.replace(/^\d+/, '9999999999999'), `${own}.x`, own.slice(0, -1), '99999999999999.']) expect(isOwnRequest('a.example.com', bad, 1_000), String(bad)).toBe(false)
+    expect(OWN_HEADER).toBe(OWN_HEADER.toLowerCase())
   })
   it('public: 200, the request cookies echoed, X-P9m-User empty', async () => {
     const r = await decide(req('shop-pub.example.com', '/', 'theirs=1; other=2'), deps)
@@ -208,7 +244,7 @@ describe('/auth/app: an admin cookie of someone no longer an admin', () => {
 
 describe('/auth/app: a granted short host', () => {
   const short: Record<string, 'owner'> = { 'aaa.example.com': 'owner', 'shop-aaa.example.com': 'owner' }
-  const sdeps = { access: async (h: string) => short[h] ? { sandbox: 'p9m-shop', owner: 'bob@example.com', access: short[h] } : null, env: { HOST_DOMAIN: 'example.com', PUBLIC_URL: 'https://p9m.example.com', USER_HOST: 'off' } as NodeJS.ProcessEnv }
+  const sdeps = { access: async (h: string) => short[h] ? { sandbox: 'p9m-shop', owner: 'bob@example.com', access: short[h] } : null, certificate: deps.certificate, env: { HOST_DOMAIN: 'example.com', PUBLIC_URL: 'https://p9m.example.com', USER_HOST: 'off' } as NodeJS.ProcessEnv }
   beforeEach(() => {
     vi.stubEnv('APP_ACCESS_KEY_FILE', path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'acc-')), 'k'))
     vi.stubEnv('APP_SIGNOUTS_FILE', path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'so-')), 'app-signouts.json'))

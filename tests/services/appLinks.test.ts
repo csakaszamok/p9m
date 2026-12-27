@@ -31,7 +31,7 @@ describe('publicAppNames', () => {
     const access = (await freshAccess('p9m-hid', deps))!
     expect(Object.values(access).sort()).toEqual(['owner', 'public'])
     const { traefikAccessConfig } = await import('../../services/appAccess/traefik')
-    expect(traefikAccessConfig({ sandboxes: () => ['p9m-hid'], access: () => access }).http.middlewares!['access-p9m-hid']).toHaveProperty('forwardAuth')
+    expect(traefikAccessConfig({ sandboxes: () => ['p9m-hid'], access: () => access, certificates: () => false }).http.middlewares!['access-p9m-hid']).toHaveProperty('forwardAuth')
   })
 
   it('p9m.subdomain: the link carries it, lower-cased; none without it', () => {

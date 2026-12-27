@@ -268,7 +268,7 @@ describe('the web\'s rounds', () => {
     } as unknown as Executor)
     return s
   }
-  const guards = () => Object.fromEntries(Object.entries(traefikAccessConfig({ running: () => new Map(), grants: () => [], problem: () => null }).http.middlewares!).map(([k, v]) => [k, 'forwardAuth' in v ? 'asks' : 'open']))
+  const guards = () => Object.fromEntries(Object.entries(traefikAccessConfig({ running: () => new Map(), grants: () => [], problem: () => null, certificates: () => false }).http.middlewares!).map(([k, v]) => [k, 'forwardAuth' in v ? 'asks' : 'open']))
 
   it('the round over 40 sandboxes goes on when one does not answer, and keeps that one\'s last apps', async () => {
     const s = server()

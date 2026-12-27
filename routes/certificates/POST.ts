@@ -1,6 +1,6 @@
 import { requirePrincipal } from '../../services/principal'
 import { asCaller } from '../../services/login/asCaller'
-import { watchConsoleTls } from '../../services/consoleTls'
+import { syncConsoleTls } from '../../services/consoleTls'
 import { login } from '../../services/login/index'
 import { audited } from '../../services/audit/audited'
 import { addAuditDetail, setAuditTarget } from '../../services/audit/context'
@@ -29,7 +29,7 @@ export default audited('POST certificates', async (req: Request): Promise<Respon
   if (r instanceof Response) return r
   if ('error' in r) return Response.json({ error: r.error }, { status: r.status })
   // The first one made the CA: from now on Traefik asks for its certificates. Made is made, whatever comes of this
-  await watchConsoleTls()
+  await syncConsoleTls().catch(err => console.error('[tls] dynamic/console.yml:', err instanceof Error ? err.message : err))
   setAuditTarget({ kind: 'certificate', name: r.info.id, owner: r.info.owner })
   addAuditDetail({ name: r.info.name, expires_at: r.info.expires_at })
   return Response.json({ ...r.info, file: r.file, password: r.password }, { status: 201, headers: { 'cache-control': 'no-store' } })

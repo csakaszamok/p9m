@@ -24,13 +24,26 @@ vi.mock('../../../services/appAccess/decide', () => ({
   decide: vi.fn(async ({ host }: { host: string }) =>
     host.startsWith('own-') ? { status: 302, headers: { Location: 'https://p9m.lvh.me/auth/app/start?rd=x', 'Set-Cookie': '__p9m_app=v; Path=/' } }
       : host.startsWith('pub-') ? { status: 200, headers: { Cookie: '', 'X-P9m-User': '' } }
+      : host.startsWith('nc-') || host.startsWith('mv-nc') ? { status: 403, headers: { 'Cache-Control': 'no-store' }, body: 'a certificate' }
       : { status: 404, headers: {} })
 }))
+let asked = false
+vi.mock('../../../services/consoleTls', () => ({ certificatesAsked: () => asked }))
 vi.stubEnv('PUBLIC_URL', 'https://p9m.lvh.me')
 const { default: handler } = await import('../../../routes/wake/GET')
 const req = (host: string) => new Request('http://localhost/wake', { headers: { host } })
 
 describe('GET /wake', () => {
+  it('without the certificate the server asks for: refused, not moved, nothing woken', async () => {
+    const { wakeByHost } = await import('../../../services/wake')
+    vi.mocked(wakeByHost).mockClear()
+    for (const host of ['nc-web.lvh.me', 'mv-nc-web.p9m.dev']) {
+      const res = await handler(req(host))
+      expect([res.status, await res.text()]).toEqual([403, 'a certificate'])
+    }
+    expect(wakeByHost).not.toHaveBeenCalled()
+  })
+
   it("an app's address from before APPS_DOMAIN: 308 to the same path under the apps domain", async () => {
     const res = await handler(new Request('http://localhost/wake?q=1', { headers: { host: 'mv-web.p9m.dev', 'x-replaced-path': '/a/b', 'x-forwarded-proto': 'https' } }))
     expect(res.status).toBe(308)
@@ -54,6 +67,14 @@ describe('GET /wake', () => {
   it("the waiting page asks Purgatorium whether the address's app answers before opening it", async () => {
     const html = await (await handler(req('ds-web.lvh.me'))).text()
     expect(html).toContain('data-ready="https://p9m.lvh.me/wake/ready?host=ds-web.lvh.me"')
+    // While certificates are asked for: with the key that /wake/ready takes
+    asked = true
+    try {
+      const { mayAskReady } = await import('../../../services/appAccess/certificate')
+      const key = /data-ready="[^"]*\?host=ds-web\.lvh\.me&amp;key=([\w.-]+)"/.exec(await (await handler(req('ds-web.lvh.me'))).text())?.[1]
+      expect(mayAskReady('ds-web.lvh.me', key ?? null)).toBe(true)
+      expect(mayAskReady('as-web.lvh.me', key ?? null)).toBe(false)
+    } finally { asked = false }
   })
 
   it('serves an auto-refreshing waiting page for a deep-sleeping sandbox', async () => {
@@ -234,7 +255,7 @@ describe('GET /wake: app access', () => {
     expect(res.headers.get('location')).toBe('https://p9m.lvh.me/auth/app/start?rd=x')
     expect(res.headers.get('set-cookie')).toBe('__p9m_app=v; Path=/')
     expect(wakeByHost).not.toHaveBeenCalled()
-    expect(decide).toHaveBeenCalledWith({ host: 'own-web.lvh.me', proto: 'https', uri: '/a', cookie: 'k=1' })
+    expect(decide).toHaveBeenCalledWith({ host: 'own-web.lvh.me', proto: 'https', uri: '/a', cookie: 'k=1', own: null })
   })
   it('allowed (200) or not a known app (404): wakes as before', async () => {
     const { wakeByHost } = await import('../../../services/wake')

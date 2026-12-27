@@ -224,10 +224,10 @@
   const certificateState = (c, now = Date.now()) => c.revoked_at ? 'revoked' : Date.parse(c.expires_at) <= now ? 'expired' : 'valid'
   /** The switch as it stands, for the admin's Certificates page */
   const certificateSwitch = s => s.required
-    ? 'The console asks everyone for a certificate: without one a password is not enough.'
+    ? 'Everyone is asked for a certificate: without one the console, the Hub and the apps do not open.'
     : s.shown
-      ? 'The console asks nobody for a certificate yet. This browser has one of yours that works, so you can turn it on.'
-      : 'The console asks nobody for a certificate yet. To turn it on, make one for yourself, put it on this device, close the browser and open this page again over HTTPS: the browser then offers it.'
+      ? 'Nobody is asked for a certificate yet. This browser has one of yours that works, so you can turn it on.'
+      : 'Nobody is asked for a certificate yet. To turn it on, make one for yourself, put it on this device, close the browser and open this page again over HTTPS: the browser then offers it.'
   /** The downloaded file's name: the device's, in characters every system takes */
   const certificateFile = name => `p9m-${name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'certificate'}.p12`
 

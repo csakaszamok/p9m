@@ -144,7 +144,7 @@ describe('what a ready one has is taken', () => {
 
 describe("a ready one's addresses", () => {
   it('Traefik gets its access middleware with forwardAuth, also when its remembered access is public', () => {
-    const { middlewares } = traefikAccessConfig().http
+    const { middlewares } = traefikAccessConfig({ certificates: () => false }).http
     expect(middlewares![`access-${READY}`]).toHaveProperty('forwardAuth')
     expect(middlewares![`access-${LOST}`]).toHaveProperty('forwardAuth')
     expect(middlewares![`access-${HERS}`]).toHaveProperty('headers')

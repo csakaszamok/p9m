@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { sandboxMeta } from '../helpers/sandboxMeta'
 
+// Nobody is asked for a client certificate
+vi.mock('../../services/consoleTls', () => ({ certificatesAsked: () => false }))
 vi.mock('../../services/docker', () => ({ listManagedContainers: vi.fn().mockResolvedValue([]) }))
 let grants: Array<{ sandbox: string; grant: string }> = []
 vi.mock('../../services/appNames', async orig => ({ ...(await orig<typeof import('../../services/appNames')>()), allGrants: () => grants, allActiveGrants: () => grants }))

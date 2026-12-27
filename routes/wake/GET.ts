@@ -2,6 +2,8 @@ import { wakeByHost, movedAppHost } from '../../services/wake'
 import { waitingPage } from '../../services/ui/waitingPage'
 import type { WakeRefusal } from '../../services/quota'
 import type { Hold } from '../../services/hold'
+import { OWN_HEADER, readyKey } from '../../services/appAccess/certificate'
+import { certificatesAsked } from '../../services/consoleTls'
 import { decide } from '../../services/appAccess/decide'
 import { userConsole, userUrl } from '../../services/userHost'
 import { publicHost } from '../../services/publicPorts'
@@ -14,6 +16,9 @@ import { ANONYMOUS } from '../../services/audit/event'
 export default audited('GET wake', async (req: Request): Promise<Response> => {
   const host = req.headers.get('host') ?? ''
   const path = (req.headers.get('x-replaced-path') ?? '/') + new URL(req.url).search
+  // Who may open it (the original path is X-Replaced-Path). Without the certificate this server asks for: nothing more
+  const gate = await decide({ host, proto: req.headers.get('x-forwarded-proto') ?? 'https', uri: path, cookie: req.headers.get('cookie') ?? '', own: req.headers.get(OWN_HEADER) })
+  if (gate.status === 403) return new Response(gate.body, { status: 403, headers: gate.headers })
   // An app's address from before APPS_DOMAIN: the same app under it (a sandbox migrated at startup answers there)
   const moved = movedAppHost(host)
   if (moved) {
@@ -22,8 +27,7 @@ export default audited('GET wake', async (req: Request): Promise<Response> => {
     const at = publicHost(moved, /^(http|ws)$/.test(proto) ? 'http' : 'https')
     return new Response(null, { status: 308, headers: { Location: `${proto}://${at}${path}`, 'Cache-Control': 'no-store' } })
   }
-  // An app that is not public: only someone who may open it gets to wake it (the original path is X-Replaced-Path)
-  const gate = await decide({ host, proto: req.headers.get('x-forwarded-proto') ?? 'https', uri: path, cookie: req.headers.get('cookie') ?? '' })
+  // An app that is not public: only someone who may open it gets to wake it
   if (gate.status === 302) return new Response(null, { status: 302, headers: gate.headers })
   // The audit log (sandbox.wake), once the start this request began has ended: who, from where, with what client.
   // Never the path, the query, a cookie or another header.
@@ -49,7 +53,7 @@ export default audited('GET wake', async (req: Request): Promise<Response> => {
   if (result === 'no_route') return messageResponse(502, name, 'This address does not reach the sandbox',
     `The sandbox is running, but none of its routes matches this address. If you opened it over https://, try http://.`)
   if (result === 'held' && failed) return messageResponse(409, name, 'Sandbox is stopped', 'Its restore did not finish. Its owner can try again.')
-  const readyUrl = `${publicBase()}/wake/ready?host=${encodeURIComponent(host)}`
+  const readyUrl = `${publicBase()}/wake/ready?host=${encodeURIComponent(host)}${certificatesAsked() ? `&key=${readyKey(host)}` : ''}`
   return new Response(result === 'held' && reason ? heldPage(name, reason, readyUrl) : wakingPage(name, from, readyUrl), {
     headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }
   })

@@ -270,7 +270,7 @@ jobs:
         run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/login.sh
 
       # Traefik's 443 with its own certificate. The switch is off again at the end
-      - name: tests/certificates.sh (the console asks for a client certificate)
+      - name: tests/certificates.sh (the console, the apps and the Hub ask for a client certificate)
         if: (inputs.only == '' && matrix.shard == 8) || inputs.only == 'certificates.sh'
         timeout-minutes: 10
         run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) bash tests/certificates.sh
