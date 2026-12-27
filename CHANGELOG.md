@@ -6,7 +6,14 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [0.28.0] - 2026-12-27
 
-Purgatorium on your own computer with one line, and gVisor as the default runtime. Upgrading from 0.27: read [Upgrading](docs/upgrading.md#to-0280-gvisor-is-the-default) first; you need this release's `docker-compose.yml`. From 0.26 go to 0.27 first.
+Purgatorium on your own computer with one line, gVisor as the default runtime, and two security fixes. Upgrading from 0.27: read [Upgrading](docs/upgrading.md#to-0280-gvisor-is-the-default) first; you need this release's `docker-compose.yml`. From 0.26 go to 0.27 first.
+
+### Security
+
+Both concern you only if you set `HOST_MOUNT_ROOTS`, and are in 0.26 and 0.27.
+
+- **A sandbox could change where another host folder's mount leads,** when `HOST_MOUNT_ROOTS` named a folder and also one inside it (`/srv/media,/srv/media/films`), and the sandbox had the wider one read-write. A folder inside another one of the list is mounted from the wider one now, on every runtime. The sandboxes that have such a folder are made anew at the first start; one with a disk below that folder does not start until you change the entry ([Upgrading](docs/upgrading.md#to-0280-gvisor-is-the-default)).
+- **On Docker Desktop for Windows, a folder that holds your backups could be mounted into a sandbox,** when `BACKUP_REPOSITORY` was written as `/c/...`: Purgatorium did not see that it was its own folder. It knows this way of writing now, and does not take an entry of `HOST_MOUNT_ROOTS` that is, holds or is inside such a folder.
 
 ### Added
 
