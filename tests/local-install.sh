@@ -74,8 +74,8 @@ run() {
 }
 shown() { sed -n 's/^ *Password: *\([^ ]*\).*/\1/p' "$out" | head -1; }
 setting() { sed -n "s/^$1=//p" "$base/p9m/.env" | head -1; }
-# signs_in PASSWORD JAR: 303 to the first page, with a session in JAR. The password goes in on stdin
-signs_in() { [ "$(printf '%s' "$1" | curl -s -m 20 -o /dev/null -w '%{http_code}' -c "$2" -H "Origin: $URL" --data-urlencode username=admin --data-urlencode password@- "$URL/login")" = 303 ]; }
+# signs_in PASSWORD JAR: 303 to the first page (a refused one goes back to /login), with a session in JAR. The password goes in on stdin
+signs_in() { [ "$(printf '%s' "$1" | curl -s -m 20 -o /dev/null -w '%{http_code} %{redirect_url}' -c "$2" -H "Origin: $URL" --data-urlencode username=admin --data-urlencode password@- "$URL/login")" = "303 $URL/" ]; }
 # session JAR: what the list of sandboxes answers to it
 session() { curl -s -m 20 -o /dev/null -w '%{http_code}' -b "$1" "$URL/sandboxes"; }
 api() { curl -sf -H "Authorization: Bearer $(setting ADMIN_TOKEN)" -H 'Content-Type: application/json' "$@"; }

@@ -259,6 +259,7 @@ A sandbox an admin turned the firewall off for (**Firewall off**), one on a cust
 
 - The sandbox container is not privileged. Inside gVisor's kernel it has all capabilities and unconfined seccomp, AppArmor and systempaths: that kernel, not these, is the boundary. `docker-filter` lets a sandbox have them only on `gvisor` and `kata`, and lets no helper run on gVisor (`p9mRules.test.ts`, `tests/docker-filter.sh`).
 - gVisor runs with `--net-raw` and `--allow-packet-socket-write`, which let a sandbox write raw packets to its own network. That network holds only the sandbox, its own companion containers and its egress gateway.
+- It also runs with `--allow-suid`, so `sudo` and other setuid programs work in the containers of a sandbox, as on plain Docker. The rights they give are gVisor's own, inside the sandbox, whose user has root there anyway: nothing on the host changes. A container started with `no-new-privileges` still gets none.
 - The limits on processes inside a sandbox are [a safety net, not a security boundary](runtimes-templates.md#gvisor-processes-and-memory).
 - **The sandbox's root writes to its volumes and mounted folders as the host's root** (no user namespace). Device nodes cannot be made there. Only root on the host reaches Docker's data root and the sandboxes' folder, and a new [host folder](web-ui.md#host-folders) is taken read-write only from a `nosuid,nodev` mount.
 

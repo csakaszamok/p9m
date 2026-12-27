@@ -24,7 +24,7 @@
 #
 # Env vars (all optional):
 #   RUNTIMES    - the runtimes to test, space separated; default the host's default runtime (GET /runtimes)
-#   TEMPLATES   - the templates to bring up in block mode; default every one in templates/ ("none": skip)
+#   TEMPLATES   - the templates to bring up in block mode; default every one in templates/ that needs no host folder ("none": skip)
 #   EGRESS_PART - one part alone, so that CI can run them on separate runners: gateway (everything about one sandbox and
 #                 its gateway, and the way there and back) or templates (each template in block mode); default all of
 #                 them. The controls at the start and the counts at the end belong to every part
@@ -46,6 +46,8 @@ TRAEFIK_URL="${TRAEFIK_URL:-http://localhost}"
 
 # The parts; each step at the end of this file names its own (tests/e2eWorkflows.test.ts holds the workflows to them)
 PARTS='gateway templates'
+# Every template but those that need a host folder (workspace): a create without one is refused
+ALL_TEMPLATES=$(grep -L '^needs_mount:' templates/*/template.yaml | cut -d/ -f2 | paste -sd' ')
 EGRESS_PART="${EGRESS_PART:-}"
 if [ -n "$EGRESS_PART" ] && [[ " $PARTS " != *" $EGRESS_PART "* ]]; then echo "EGRESS_PART=$EGRESS_PART: not one of: $PARTS" >&2; exit 2; fi
 
@@ -888,7 +890,7 @@ counted() { [ -n "$1" ] && ! grep -qvE '^/[^=]+=[0-9]+$' <<<"$1" && echo 1 || ec
 templates() {
   local rt=$1 t full
   [ "${TEMPLATES:-}" = none ] && return
-  for t in ${TEMPLATES:-$(ls templates)}; do
+  for t in ${TEMPLATES:-$ALL_TEMPLATES}; do
     docker_runtime "$rt" || [ "$t" = empty ] || continue
     full=$(create "$rt" "$t")
     # Once more before judging: a create can fail on its own (CI round 4, qemu: the VM's ssh closed in the middle of the
@@ -1094,7 +1096,7 @@ expect "nothing reached the uplink but the controls" 0 "$others"
 # A listed failure (tests/kata-known-issues.txt) of a runtime and template tested here that did not occur: said, so the
 # list does not rot
 if [ "${TEMPLATES:-}" != none ] && [ "${EGRESS_PART:-templates}" = templates ]; then
-  node tests/kata/report.mjs unseen egress | grep -E "egress\.($(tr ' ' '|' <<<"$RUNTIMES"))-template-($(tr ' ' '|' <<<"${TEMPLATES:-$(ls templates | paste -sd' ')}"))( |$)" || true
+  node tests/kata/report.mjs unseen egress | grep -E "egress\.($(tr ' ' '|' <<<"$RUNTIMES"))-template-($(tr ' ' '|' <<<"${TEMPLATES:-$ALL_TEMPLATES}"))( |$)" || true
 fi
 
 echo ""

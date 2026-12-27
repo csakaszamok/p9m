@@ -73,6 +73,19 @@ describe("the script of a container's shell", () => {
         expect(fs.existsSync(file)).toBe(false)
       }
     })
+    it.each(SHELLS)('%s: what runs in the foreground of a closed terminal ends, in a group of its own and with a shell that passes nothing on', async shell => {
+      for (const [i, script] of [hupScript, hupOf].entries()) {
+        // The shell stays (it only notes the HUP), so the kernel sends none: as in gVisor, which never does
+        const file = at(`front${i}`), front = at(`sleep${i}`)
+        const inside = CONTAINER_SHELL(file, `trap : HUP; set -m; sh -c 'echo $$ > ${front}; exec sleep 60'; sleep 60`)
+        const c = spawn('script', ['-qec', 'exec sh -c "$INSIDE"', '/dev/null'], { env: { ...process.env, SHELL: '/bin/sh', INSIDE: inside }, stdio: ['pipe', 'ignore', 'ignore'] })
+        closers.push(() => { c.kill('SIGKILL'); for (const f of [file, front]) fs.rmSync(f, { force: true }) })
+        const pid = await vi.waitFor(() => { const n = Number(fs.readFileSync(front, 'utf8')); expect(n).toBeGreaterThan(1); return n }, 5000)
+        closers.push(() => { try { process.kill(pid, 'SIGKILL') } catch { /* gone */ } })
+        execFileSync(shell, [...(shell === 'busybox' ? ['sh'] : []), '-c', script(file)])
+        await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), 5000)
+      }
+    })
     it('a closed terminal: its shell alone is ended', async () => {
       const mine = await open(at('new2')), other = await open(at('new3'))
       run(hupScript(at('new2')))

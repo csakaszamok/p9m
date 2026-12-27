@@ -675,7 +675,7 @@ if $docker_ok; then
            "add gvisor to it (ALLOWED_RUNTIMES=$allowed,gvisor); DEFAULT_RUNTIME only picks the default among the allowed ones"
     fi
     # As images/gvisor/register.sh and scripts/install-gvisor.sh write them
-    GVISOR_ARGS='["--net-raw","--allow-packet-socket-write","--overlay2=none"]'
+    GVISOR_ARGS='["--net-raw","--allow-packet-socket-write","--allow-suid","--overlay2=none"]'
     # On Docker Desktop p9m-gvisor registers it, and runsc is in Docker Desktop's VM, not to be run from here
     gvisor_entry=$(docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -o '"gvisor":{[^}]*}')
     if [ -z "$gvisor_entry" ]; then

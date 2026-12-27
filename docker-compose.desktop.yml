@@ -9,7 +9,7 @@
 # the VM it asks dockerd itself, on dockerd's own socket, two read-only questions (/_ping, /info).
 services:
   p9m-gvisor:
-    image: ghcr.io/csakaszamok/p9m-gvisor:0.1.0
+    image: ghcr.io/csakaszamok/p9m-gvisor:0.1.1
     # Root in Docker Desktop's VM (above): dockerd and its files are root's
     user: "0:0"
     pid: host

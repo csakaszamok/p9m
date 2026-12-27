@@ -87,7 +87,7 @@ describe('docker-compose.yml', () => {
     const ui = '${UI_HOST:-p9m.${HOST_DOMAIN:-lvh.me}}'
     expect(p9m.environment?.UI_HOST).toBe('${UI_HOST:-}')
     // With HTTP_PORT behind it when that is set ("the public ports" below)
-    expect(p9m.environment?.PUBLIC_URL).toBe(`\${PUBLIC_URL:-http://${ui}\${HTTP_PORT:+:\${HTTP_PORT}}}`)
+    expect(p9m.environment?.PUBLIC_URL).toBe(`\${PUBLIC_URL:-http://${ui}\${HTTP_PORT:+:\${HTTP_PORT:-}}}`)
     // USER_HOST (the users' address): sbx.<HOST_DOMAIN> when empty
     const user = '${USER_HOST:-sbx.${HOST_DOMAIN:-lvh.me}}'
     expect(p9m.environment?.USER_HOST).toBe(user)

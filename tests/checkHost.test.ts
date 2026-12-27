@@ -375,7 +375,7 @@ describe('check-host.sh: SANDBOX_PREFIX, as services/otherPrefix.ts', () => {
   it.each(['SANDBOX_PREFIX=Team', 'SANDBOX_PREFIX=-x', 'SANDBOX_PREFIX=a.b'])('%s cannot begin a name', line => { expect(ofPrefix(line, {})).toMatch(/^FAIL SANDBOX_PREFIX=\S+ cannot begin a sandbox's name/) })
 })
 
-const GVISOR_FLAGS = '["--net-raw","--allow-packet-socket-write","--overlay2=none"]'
+const GVISOR_FLAGS = '["--net-raw","--allow-packet-socket-write","--allow-suid","--overlay2=none"]'
 /** What it says of gVisor. entry: Docker's runtime list entry (null: none); says: what `runsc --version` prints */
 function ofGvisor(o: { env?: string; entry?: string | null; says?: string; starts?: boolean; threads?: number; desktop?: boolean; locked?: boolean; list?: string; path?: string } = {}): string {
   const reads = /^env_get\(\).*\n[^]*?(?=^has\(\))/m.exec(script)![0]

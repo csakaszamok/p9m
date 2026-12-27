@@ -24,6 +24,7 @@ If `.env` sets `P9M_VERSION`, change or remove it. Each release's notes are in t
 New sandboxes run on [gVisor](runtimes-templates.md#the-gvisor-runtime) wherever Docker has it, on a Linux server too, also beside sysbox. Existing sandboxes keep their runtime.
 
 - **A Linux server without gVisor** goes on making sandboxes with sysbox. Purgatorium says so in its log and on the admin's Overview until you [install gVisor](install.md#gvisor-on-a-linux-server).
+- **A Linux server that has gVisor already** (from 0.27): run this release's [`install-gvisor.sh`](install.md#gvisor-on-a-linux-server) once more. It adds a setting without which `sudo` does not work in the containers of a `gvisor` sandbox; a running sandbox gets it at its next start. On Docker Desktop `p9m-gvisor` does it by itself.
 - **An `.env` with its own `ALLOWED_RUNTIMES` without `gvisor`** keeps gVisor out: add `gvisor` to it.
 - **An `.env` that names a `DEFAULT_RUNTIME`** keeps it.
 

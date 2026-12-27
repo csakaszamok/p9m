@@ -28,6 +28,11 @@ Purgatorium on your own computer with one line, and gVisor as the default runtim
 - **The [Windows VM](docs/windows-vm.md) has gVisor too,** beside sysbox, and its new sandboxes run on it.
 - **Pull requests and releases are tested on `gvisor`,** the default. The tests of the other runtimes, `sysbox` too, run only by hand now, and no release waits for them ([Runtimes](docs/runtimes-templates.md#beta-runtimes)).
 
+### Fixed
+
+- **`sudo` works in the containers of a `gvisor` sandbox,** as do other setuid programs. On a Linux server that has gVisor from 0.27, run `install-gvisor.sh` once more for it ([Upgrading](docs/upgrading.md#to-0280-gvisor-is-the-default)).
+- **A closed terminal ends the program that ran in it on `gvisor` too.** In a container without bash it ran on.
+
 ## [0.27.0] - 2026-12-26
 
 Sandboxes on a PC or server without KVM, by gVisor, and three security fixes. Upgrading from 0.26: read [Upgrading](docs/upgrading.md#to-0270-gvisor) first; you need this release's `docker-compose.yml`. From 0.25 go to 0.26.1 first.

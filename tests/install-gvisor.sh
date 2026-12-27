@@ -26,7 +26,7 @@ flags=$(for f in scripts/install-gvisor.sh images/gvisor/register.sh check-host.
 [ "$(wc -l <<< "$flags")" = 3 ] && [ "$(sort -u <<< "$flags" | wc -l)" = 1 ] && pass "the same flags in the script, register.sh and check-host.sh" || fail "flags: $flags"
 
 # gvisor_edit_daemon_json FILE FOLDER
-F='["--net-raw","--allow-packet-socket-write","--overlay2=none"]'
+F='["--net-raw","--allow-packet-socket-write","--allow-suid","--overlay2=none"]'
 entry() { jq -c '.runtimes.gvisor' "$1"; }
 mkdir "$tmp/etc"; cfg=$tmp/etc/daemon.json
 echo '{"debug":true,"runtimes":{"mine":{"path":"/x"}}}' > "$cfg"

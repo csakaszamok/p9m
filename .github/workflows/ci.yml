@@ -43,9 +43,12 @@ jobs:
       - run: shellcheck -s sh -S warning install.sh tests/launcher.sh tests/fake-docker/docker
       - run: sh tests/launcher.sh
       - run: LAUNCHER_SH="bash --posix" sh tests/launcher.sh
-      - name: busybox, where the runner has none
-        run: command -v busybox || { sudo apt-get update -qq && sudo apt-get install -y -qq busybox-static; }
-      - run: LAUNCHER_SH="busybox ash" sh tests/launcher.sh
+      # Debian's: the runner's (Ubuntu 26.04) runs its own ps, uname, ... and not the test's stand-ins
+      - name: The launcher in busybox ash
+        run: |
+          docker run --rm -v "$PWD:/src:ro" -w /src ghcr.io/csakaszamok/node:22-trixie-slim sh -euc '
+            apt-get update -qq && apt-get install -y -qq busybox perl procps >/dev/null
+            LAUNCHER_SH="busybox ash" sh tests/launcher.sh'
       # Windows' launcher, as far as PowerShell 7 can show it here (on Windows: local-install.yml)
       - run: pwsh -NoProfile -File tests/launcher.ps1
       - run: bash tests/install-assets.sh

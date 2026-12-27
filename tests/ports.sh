@@ -134,6 +134,7 @@ services:
     labels:
       p9m.subdomain: seen
       p9m.publish: "true"
+      p9m.access: domain   # with owner, the default here, it would not be on the Hub
       p9m.title: "Ports test"
     restart: unless-stopped
 APP

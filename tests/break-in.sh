@@ -149,9 +149,9 @@ line() { printf '%s\t%s\t%s\t%s\t%s\n' "$@" >> "$work/calls"; }
 calls() {
   local out ok rid rule what answer count
   count=$(wc -l < "$work/calls")
-  out=$({ printf '%s\n' "$P9M_TOKEN" "$caught" "$session" "$admin_session" "$scoped" "$owner_keys"; cat "$work/calls"; } | docker compose exec -T p9m node -e "$(cat "$work/calls.js")" "$RUN" "$n" 2>&1) || fail "the calls from the web's container: $out"
+  out=$({ printf '%s\n' "$P9M_TOKEN" "$caught" "$session" "$admin_session" "$scoped" "$owner_keys"; cat "$work/calls"; } | docker compose exec -T p9m node -e "$(cat "$work/calls.js")" "$RUN" "$n" 2>"$work/calls-err") || fail "the calls from the web's container: $out $(tail -5 "$work/calls-err")"
   n=$((n + count))
-  [ "$(grep -cE $'^(ok|BAD)\t' <<<"$out")" = "$count" ] || fail "$1: not every call was answered: $(tail -5 <<<"$out")"
+  [ "$(grep -cE $'^(ok|BAD)\t' <<<"$out")" = "$count" ] || fail "$1: not every call was answered: $(tail -5 <<<"$out") $(tail -5 "$work/calls-err")"
   while IFS=$'\t' read -r ok rid rule what answer; do
     [ "$ok" = ok ] || fail "$what: $answer"
     [ "$rid" = - ] || REFUSED_IDS+=("$rid")

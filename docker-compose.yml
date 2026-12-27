@@ -110,7 +110,7 @@ services:
       SANDBOX_QUOTA_MAX: ${SANDBOX_QUOTA_MAX:-}
       # The largest file the Files tab takes. A body is read into memory first
       FILES_MAX_UPLOAD: ${FILES_MAX_UPLOAD:-100m}
-      PUBLIC_URL: ${PUBLIC_URL:-http://${UI_HOST:-p9m.${HOST_DOMAIN:-lvh.me}}${HTTP_PORT:+:${HTTP_PORT}}}
+      PUBLIC_URL: ${PUBLIC_URL:-http://${UI_HOST:-p9m.${HOST_DOMAIN:-lvh.me}}${HTTP_PORT:+:${HTTP_PORT:-}}}
       # The ports outside (below: Traefik's, and this service's own); empty: 80, 443 and 8081. The addresses users get have them
       HTTP_PORT: ${HTTP_PORT:-}
       HTTPS_PORT: ${HTTPS_PORT:-}
@@ -315,7 +315,7 @@ services:
       HUB_ENABLED: ${HUB_ENABLED:-false}
       HUB_HOST: ${HUB_HOST:-}
       HOST_DOMAIN: ${HOST_DOMAIN:-lvh.me}
-      PUBLIC_URL: ${PUBLIC_URL:-http://${UI_HOST:-p9m.${HOST_DOMAIN:-lvh.me}}${HTTP_PORT:+:${HTTP_PORT}}}
+      PUBLIC_URL: ${PUBLIC_URL:-http://${UI_HOST:-p9m.${HOST_DOMAIN:-lvh.me}}${HTTP_PORT:+:${HTTP_PORT:-}}}
       HTTP_PORT: ${HTTP_PORT:-}
       HTTPS_PORT: ${HTTPS_PORT:-}
       P9M_API_PORT: ${P9M_API_PORT:-}
@@ -476,7 +476,7 @@ services:
       HOST_ADDRESS: ${HOST_ADDRESS:-localhost}
       HOST_DOMAIN: ${HOST_DOMAIN:-lvh.me}
       APPS_DOMAIN: ${APPS_DOMAIN:-}
-      PUBLIC_URL: ${PUBLIC_URL:-http://${UI_HOST:-p9m.${HOST_DOMAIN:-lvh.me}}${HTTP_PORT:+:${HTTP_PORT}}}
+      PUBLIC_URL: ${PUBLIC_URL:-http://${UI_HOST:-p9m.${HOST_DOMAIN:-lvh.me}}${HTTP_PORT:+:${HTTP_PORT:-}}}
       HTTP_PORT: ${HTTP_PORT:-}
       HTTPS_PORT: ${HTTPS_PORT:-}
       P9M_API_PORT: ${P9M_API_PORT:-}

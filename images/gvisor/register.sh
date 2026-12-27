@@ -21,7 +21,7 @@ GVISOR_WAIT=${GVISOR_WAIT:-10}
 GVISOR_SENT=
 # The folders of other versions that the last gvisor_clean found unused
 GVISOR_UNUSED=' '
-GVISOR_ARGS='["--net-raw","--allow-packet-socket-write","--overlay2=none"]'
+GVISOR_ARGS='["--net-raw","--allow-packet-socket-write","--allow-suid","--overlay2=none"]'
 
 # gvisor_merge FILE FOLDER: the runtime gvisor in this daemon.json is FOLDER's runsc; everything else is kept.
 # 0: changed, 3: was already right, 1: not readable as a JSON object (the file is as it was).
