@@ -1,5 +1,6 @@
 // Which end-to-end runs a change needs (.github/workflows/pr-e2e.yml): the changed files, one a line on stdin; on
-// stdout one "gvisor.yml <script>" a line, nothing for a change that needs none. On gVisor only, the default runtime.
+// stdout one "gvisor.yml <script>" a line, nothing for a change that needs none, and "gvisor.yml" alone for its whole round,
+// when a change needs many. On gVisor only, the default runtime.
 // The other runtimes' workflows (sysbox.yml, kata.yml, qemu.yml, and full-e2e.yml, which starts all four) run by hand
 // only, and with the e2e label.
 import { pathToFileURL } from 'node:url'
@@ -83,8 +84,14 @@ export function pick(files, scripts) {
   return [...out].sort()
 }
 
+/** So many scripts alone at most: each is a runner with a stack of its own, and GitHub runs 20 at once */
+export const MOST_ALONE = 8
+
+/** What is started for the scripts of pick: a line each, or one for the whole round, which has them all */
+export const starts = picked => (picked.length > MOST_ALONE ? ['gvisor.yml'] : picked.map(s => `gvisor.yml ${s}`))
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { readFileSync } = await import('node:fs')
   const scripts = scriptsIn(readFileSync('.github/workflows/gvisor.yml', 'utf8'))
-  for (const s of pick(readFileSync(0, 'utf8').split('\n'), scripts)) console.log(`gvisor.yml ${s}`)
+  for (const line of starts(pick(readFileSync(0, 'utf8').split('\n'), scripts))) console.log(line)
 }

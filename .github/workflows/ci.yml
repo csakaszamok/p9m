@@ -35,6 +35,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The pull request's merge and its first parent, the base: what differs is the pull request's change
+          fetch-depth: 2
+      # The launchers' tests take minutes: on a pull request only when it changes what they try. Always on main and release/*
+      - id: launcher
+        run: |
+          [ "$GITHUB_EVENT_NAME" = pull_request ] && git diff --quiet HEAD^1 HEAD -- \
+            install.sh install.ps1 tests/launcher.sh tests/launcher.ps1 tests/fake-docker .github/workflows/ci.yml || echo "run=yes" >> "$GITHUB_OUTPUT"
       # One by one: bash -n reads only the first file it is given
       - run: for f in setup.sh check-host.sh tests/web-user.sh tests/break-in.sh tests/beside-upgrade.sh scripts/install-assets.sh scripts/export-restore.sh tests/export-restore.sh scripts/install-kata.sh tests/install-kata.sh scripts/install-gvisor.sh tests/install-gvisor.sh scripts/sysbox-bench.sh tests/sysbox-bench.sh; do bash -n "$f"; done
       # The launcher for Linux (not released): POSIX sh, in the shells it would meet there
@@ -42,15 +50,19 @@ jobs:
       - run: for f in tests/local-install.sh tests/local-sbx.sh tests/release-install.sh tests/sbx.sh; do bash -n "$f"; done
       - run: shellcheck -s sh -S warning install.sh tests/launcher.sh tests/fake-docker/docker
       - run: sh tests/launcher.sh
+        if: steps.launcher.outputs.run
       - run: LAUNCHER_SH="bash --posix" sh tests/launcher.sh
+        if: steps.launcher.outputs.run
       # Debian's: the runner's (Ubuntu 26.04) runs its own ps, uname, ... and not the test's stand-ins
       - name: The launcher in busybox ash
+        if: steps.launcher.outputs.run
         run: |
           docker run --rm -v "$PWD:/src:ro" -w /src ghcr.io/csakaszamok/node:22-trixie-slim sh -euc '
             apt-get update -qq && apt-get install -y -qq busybox perl procps >/dev/null
             LAUNCHER_SH="busybox ash" sh tests/launcher.sh'
       # Windows' launcher, as far as PowerShell 7 can show it here (on Windows: local-install.yml)
       - run: pwsh -NoProfile -File tests/launcher.ps1
+        if: steps.launcher.outputs.run
       - run: bash tests/install-assets.sh
       - run: bash tests/export-restore.sh
       - run: bash tests/setup.sh
@@ -90,6 +102,12 @@ jobs:
       - id: minimal
         if: github.event_name == 'pull_request'
         run: git diff --quiet HEAD^1 HEAD -- images/claude-code-minimal || echo "platforms=linux/amd64,linux/arm64" >> "$GITHUB_OUTPUT"
+      # The egress gateway's test takes 4 minutes: on a pull request only when it changes what is tried there: the image,
+      # the code that writes Envoy's file, the packages of the test's server. Always on main and release/*
+      - id: egress
+        run: |
+          [ "$GITHUB_EVENT_NAME" = pull_request ] && git diff --quiet HEAD^1 HEAD -- \
+            images/egress services/egress tests/egress-image.sh package-lock.json .github/workflows/ci.yml || echo "run=yes" >> "$GITHUB_OUTPUT"
       # Docker Hub's pull limit for anonymous pulls is shared by GitHub's runners (429 on the base image);
       # logged in it is far higher. Skipped without the secret (e.g. a pull request from a fork).
       - name: Log in to Docker Hub
@@ -151,14 +169,18 @@ jobs:
           push: false
       # and the egress gateway's, loaded locally and tested; the test writes Envoy's file with the repository's code
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        if: steps.egress.outputs.run
         with:
           context: images/egress
           load: true
           push: false
           tags: p9m-egress:test
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.egress.outputs.run
         with:
           node-version: 22
           cache: npm
       - run: npm ci
+        if: steps.egress.outputs.run
       - run: SKIP_BUILD=1 bash tests/egress-image.sh
+        if: steps.egress.outputs.run
