@@ -122,7 +122,7 @@ pass "a folder that is not allowed: refused, no sandbox made"
 cat .env > "$work/env"; env_saved=1
 image=$(docker inspect -f '{{.Config.Image}}' "$(docker compose ps -q p9m)")
 for f in "$folder" "$other"; do
-  if out=$(docker run --rm --network none --user 0:0 -v "$PWD:/p9m" --entrypoint node_modules/.bin/tsx "$image" services/local/run.ts allow --source "$f" --p9m "$PWD" --docker "$(docker info -f '{{.DockerRootDir}}')" 2> "$work/err"); then
+  if out=$(docker run --rm --network none --user "$(stat -c %u:%g .env)" -v "$PWD:/p9m" --entrypoint node_modules/.bin/tsx "$image" services/local/run.ts allow --source "$f" --p9m "$PWD" --docker "$(docker info -f '{{.DockerRootDir}}')" 2> "$work/err"); then
     [ "$out" = ADDED=yes ] || fail "allow says: $out"
   else
     # A stack that no install made: allow leaves its .env alone
