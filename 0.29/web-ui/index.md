@@ -56,7 +56,7 @@ The users' own address (`USER_HOST`) stays as it is, with its own sign-in. The O
 
 ## Certificates
 
-With client certificates a stolen password alone opens nothing: the console, the Hub and the sandboxes' apps then also need a certificate on the device. Nothing asks for one until the admin turns it on.
+With client certificates a stolen password alone opens nothing: the console, the Hub and the sandboxes' apps then also need a certificate on the device. Nothing needs one until the admin turns it on. From the first certificate on, though, a browser that has one of this server may ask which one to use, at every address of it; a browser without one shows nothing.
 
 **Settings → Certificates** (`/settings/certificates`) lists yours, and for the admin everyone's. **+ New certificate** asks for the device's name, what it **Opens**, and the admin for the user too. *Everything* is for the user's own device. *The apps of* one sandbox is for a guest, such as a customer: it opens nothing else ([With a certificate](https://csakaszamok.github.io/p9m/0.29/app-access/#with-a-certificate)). There are two ways to get it onto the device:
 

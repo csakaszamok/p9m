@@ -2275,7 +2275,7 @@ rm<span class="w"> </span>-f<span class="w"> </span><span class="s2">"</span><sp
 <li><strong>Without one</strong> the address says <em>This app asks for a certificate</em>, and does not wake the sandbox. The sandbox's owner and the admin get in with a certificate of their own that opens everything; being signed in is not enough. The server need not ask everyone for one.</li>
 <li><strong>To end it,</strong> revoke the certificate: the next request is refused. It belongs to the sandbox's owner, counts among their 20, and is valid for a year.</li>
 <li>It needs <a href="../https/">HTTPS</a>. The app gets no <code>X-P9m-User</code>, and has no TCP address, like any app that is not public.</li>
-<li>While a sandbox on the server has such an app, a browser that has a certificate of this server may ask which one to use at the other apps too. They open without one as before.</li>
+<li>A browser that has a certificate of this server may ask which one to use at the other apps too. They open without one as before.</li>
 <li>A copy of a sandbox, or a new one made from a backup, has a name of its own, so it needs new certificates.</li>
 </ol>
 <h2 id="invited-people">Invited people<a class="headerlink" href="#invited-people" title="Permanent link">&para;</a></h2>

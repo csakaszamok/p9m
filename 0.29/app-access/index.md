@@ -76,7 +76,7 @@ To show one app to a customer who has no account here, give them a certificate f
 1. **Without one** the address says *This app asks for a certificate*, and does not wake the sandbox. The sandbox's owner and the admin get in with a certificate of their own that opens everything; being signed in is not enough. The server need not ask everyone for one.
 1. **To end it,** revoke the certificate: the next request is refused. It belongs to the sandbox's owner, counts among their 20, and is valid for a year.
 1. It needs [HTTPS](https://csakaszamok.github.io/p9m/0.29/https/index.md). The app gets no `X-P9m-User`, and has no TCP address, like any app that is not public.
-1. While a sandbox on the server has such an app, a browser that has a certificate of this server may ask which one to use at the other apps too. They open without one as before.
+1. A browser that has a certificate of this server may ask which one to use at the other apps too. They open without one as before.
 1. A copy of a sandbox, or a new one made from a backup, has a name of its own, so it needs new certificates.
 
 ## Invited people
