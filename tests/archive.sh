@@ -33,6 +33,8 @@ info() { echo -e "${YELLOW}----${RESET} $*"; }
 api() { curl -sf -m 300 -H "Authorization: Bearer $P9M_TOKEN" "$@"; }
 # wait_for SECONDS WHAT CMD...: CMD succeeds within SECONDS, or the test fails
 wait_for() { local secs=$1 what=$2; local end=$((SECONDS + secs)); shift 2; until "$@"; do [ "$SECONDS" -lt "$end" ] || fail "$what: not within ${secs}s"; sleep 3; done; }
+# The archived sandboxes, as the Overview shows them
+archived_count() { api "$P9M_API/sandboxes/summary" | jq -e .archived; }
 status_is() { [ "$(api "$P9M_API/sandboxes/$1" | jq -r .status)" = "$2" ]; }
 hello() { [ "$(curl -s -m 5 -H "Host: $ECHO_HOST" "$TRAEFIK_URL/" | head -c 5)" = hello ]; }
 # is-system-running exits 1 for degraded: its answer counts
@@ -136,6 +138,7 @@ if [ -n "$VM" ]; then
 fi
 info "[3/6] DELETE /sandboxes/$FULL_NAME..."
 START=$SECONDS
+HAD=$(archived_count)
 DEL=$(curl -s --fail-with-body -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$FULL_NAME") \
   || fail "DELETE failed: $DEL"
 ARCHIVE=$(echo "$DEL" | grep -o '"archive":"[^"]*"' | cut -d'"' -f4)
@@ -143,6 +146,9 @@ ARCHIVE=$(echo "$DEL" | grep -o '"archive":"[^"]*"' | cut -d'"' -f4)
 LOCAL="opt/archive/${ARCHIVE#/opt/archive/}"   # opt/archive/<owner>/<name>-<date>
 TOOK=$((SECONDS - START))
 pass "Archived to $ARCHIVE in $TOOK s"
+# The count is kept for 30 s
+counted() { [ "$(archived_count)" = $((HAD + 1)) ]; }
+wait_for 40 "the Overview counts the archived sandbox (it had $HAD)" counted
 # A guard only: that the disk's empty parts are left out is seen in the archive, below
 [ -z "$VM" ] || [ "$TOOK" -le "${QEMU_DELETE_MAX:-180}" ] || fail "the delete took $TOOK s, more than ${QEMU_DELETE_MAX:-180}"
 

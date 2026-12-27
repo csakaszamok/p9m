@@ -9,6 +9,7 @@ async function withBusy<T extends { name: string }>(s: T): Promise<T & { busy?: 
 }
 
 const list: Handler<'sandboxes.list'> = async (_caller, { name }) => (await import('../list')).listSandboxes(name)
+const archived: Handler<'archive.owners'> = async () => (await import('../archived')).archivedOwners()
 
 const state: Handler<'sandbox.state'> = async (_caller, { name, listed }) => {
   const docker = await import('../../docker')
@@ -42,6 +43,6 @@ const remember: Handler<'sandbox.remember'> = async (_caller, { name, what, valu
 const lastPrune: Handler<'sandbox.lastPrune'> = async (_caller, { name }) => (await import('../../sleepPrune')).pruneOf(name)
 
 export const readOps = {
-  'sandboxes.list': list, 'sandbox.state': state, 'sandbox.busy': busy, 'sandbox.stats': stats,
+  'sandboxes.list': list, 'archive.owners': archived, 'sandbox.state': state, 'sandbox.busy': busy, 'sandbox.stats': stats,
   'sandbox.usage': usage, 'sandbox.disk': disk, 'sandbox.lastPrune': lastPrune, 'sandbox.remember': remember,
 }

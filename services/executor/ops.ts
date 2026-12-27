@@ -83,6 +83,8 @@ export interface ExecutorOps {
   // Sandboxes, read
   /** name: only that one (none when there is no such sandbox) */
   'sandboxes.list': { in: { name?: string }; out: Array<SandboxMeta & { busy?: Busy }> }
+  /** The owner of every archived (deleted) sandbox */
+  'archive.owners': { in: None; out: string[] }
   /** listed: for a list's rows, as the last list showed it: inspected again only when its status changed since */
   'sandbox.state': { in: Named & { listed?: boolean }; out: (SandboxState & { busy?: Busy }) | null }
   /** Also for one without containers (being created, waking from deep sleep), which has no state */

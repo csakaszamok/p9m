@@ -19,7 +19,7 @@ import { sandboxOfOwner, stillTheOne } from '../../services/projectLink'
 import { identityOf, NOBODY, withIdentity } from '../../services/sandboxIdentity'
 import { forgetSandboxDir, ownerOfSandbox } from '../../services/sandboxPaths'
 import { sandboxOwner, whichSandbox } from '../../services/sandboxSsh'
-import { archivedOwners } from '../../services/summary'
+import { archivedOwners } from '../../services/executor/archived'
 
 const MADE = '2026-12-23T08:00:00.000Z', GIVEN_AT = '2026-12-23T10:00:00.000Z'
 const NAME = 'p9m-a1b2c3', BOB = 'bo$b@x.test'

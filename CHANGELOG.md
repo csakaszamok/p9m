@@ -19,6 +19,7 @@ Client certificates: what was still missing for everyday use, and a new version 
 ### Fixed
 
 - **With another user's certificate a sign-in only failed.** The sign-in page now says whose certificate the browser sent, and how to choose another one, for example with two accounts in two browser profiles. A program hears the same about its token.
+- **The Overview always said 0 archived sandboxes,** however many there were. The archives themselves were made and kept all along.
 
 ## [0.29.2-preview] - 2026-12-27
 
