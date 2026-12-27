@@ -57,6 +57,9 @@ describe('client certificates', () => {
     expect(certs).toHaveLength(1)
     const [c] = certs
     expect(c.checkPrivateKey(key)).toBe(true)
+    // For a program: the same two in one text file, the key without a password
+    expect(new X509Certificate(m.pem).raw.equals(c.raw)).toBe(true)
+    expect(createPrivateKey(m.pem).equals(key)).toBe(true)
     expect(c.verify(ca().publicKey)).toBe(true)
     expect(c.checkIssued(ca())).toBe(true)
     expect(c.serialNumber.toLowerCase()).toBe(m.info.id)
@@ -161,14 +164,15 @@ describe('client certificates', () => {
   })
 
   it('a file that is there and unreadable stops the start, and is never written over; its text is not in the error', async () => {
-    const good = JSON.stringify({ ca: { cert: 'c', key: 'SECRET' }, certificates: [] })
+    const good = JSON.stringify({ ca: { cert: 'c', key: 'SECRET' }, certificates: [] }), proof = admin()
     for (const bad of ['', '{"ca":{"key":"SECRET"', '[]', 'null', JSON.stringify({ ca: null, certificates: [] }), good.replace('[]', '[{"id":"SECRET"}]')]) {
       fs.writeFileSync(at(), bad)
       let said = ''
       try { start() } catch (err) { said = String(err) }
+      expect(() => admin()).toThrow('cannot be read')
       expect(said, bad).toContain('certificates.json cannot be read')
       expect(said).not.toContain('SECRET')
-      await expect(make(admin())).rejects.toThrow('cannot be read')
+      await expect(make(proof)).rejects.toThrow('cannot be read')
       expect(fs.readFileSync(at(), 'utf8')).toBe(bad)
     }
     fs.writeFileSync(at(), good)
@@ -336,7 +340,7 @@ describe('the switch: the console asks for one', () => {
     expect(isIn(BOSS, shown(boss))).toBe(false)
   })
 
-  it("signing in: the admin's password needs the admin's, before it is looked at, at the Hub too; the tokens need none", async () => {
+  it("signing in: the admin's password needs the admin's, before it is looked at, at the Hub too", async () => {
     env.ADMIN_LOGIN = 'on'; env.ADMIN_USER = 'admin'; env.ADMIN_PASSWORD = 'right'
     const root = await make(admin())
     const signIn = (password: string, site: 'admin' | 'hub', certificate?: string) => core.call('adminSignIn', { user: 'admin', password, address: '1.2.3.4', site, ...(certificate ? { certificate } : {}) })
@@ -347,12 +351,39 @@ describe('the switch: the console asks for one', () => {
     const hub = () => createHubSession(ANN, null, now, env)
     expect(await core.call('hub.session', { cookie: hub(), certificate: shown(ann) })).toMatchObject({ sub: ANN })
     for (const c of [{}, { certificate: shown(boss) }]) expect(await core.call('hub.session', { cookie: hub(), ...c })).toBeNull()
-    expect(core.proveNow({ authorization: 'Bearer admin-secret' }).signedIn).toBe(true)
-    const { token } = await core.call('tokens.create', { proof: proofOf({ session: cookie(ANN), certificate: shown(ann) }), name: 't', expiresIn: '30d', sandbox: null })
-    const own = core.proveNow({ authorization: `Bearer ${token}` })
-    expect(own.signedIn).toBe(true)
-    // It takes none away either
-    if (own.signedIn) await expect(core.call('certificates.revoke', { proof: own.proof, id: ann.info.id })).rejects.toThrow(ProofRefused)
+  })
+
+  it("a token counts only with its user's certificate, ADMIN_TOKEN with the admin's; the answer says when one is missing", async () => {
+    const root = await make(admin()), of = (sandbox: string | null) => core.call('tokens.create', { proof: session(ANN), name: 't', expiresIn: '30d', sandbox })
+    const { token } = await of(null), { token: limited } = await of('p9m-shop')
+    const by = (t: string, more: object = {}) => core.proveNow({ authorization: `Bearer ${t}`, ...more })
+    for (const t of ['admin-secret', token, limited]) expect(by(t).signedIn, 'before the switch').toBe(true)
+    await on()
+    expect(by('admin-secret', { certificate: shown(root) }).signedIn).toBe(true)
+    for (const t of [token, limited]) expect(by(t, { certificate: shown(ann) }).signedIn).toBe(true)
+    // The same words for a token that is not one: they tell nothing about it
+    for (const t of ['admin-secret', token, limited, 'p9m_none']) for (const more of [{}, { certificate: 'x' }]) expect(by(t, more), t).toEqual({ signedIn: false, needs: 'certificate' })
+    for (const t of ['admin-secret', token, limited]) expect(by(t, { certificate: shown(boss) })).toEqual({ signedIn: false })
+    // It takes none away
+    await expect(core.call('certificates.revoke', { proof: proofOf({ authorization: `Bearer ${token}`, certificate: shown(ann) }), id: ann.info.id })).rejects.toThrow(ProofRefused)
+    await core.call('certificates.revoke', { proof: proofOf({ session: cookie(ANN), certificate: shown(ann) }), id: ann.info.id })
+    expect(by(token, { certificate: shown(ann) }).signedIn).toBe(false)
+  })
+
+  it('inside a sandbox its own token needs none, and no other does without one; bare asks for none', async () => {
+    const of = (sandbox: string | null) => core.call('tokens.create', { proof: session(ANN), name: 't', expiresIn: '30d', sandbox })
+    const { token } = await of(null), { token: limited } = await of('p9m-shop')
+    await on()
+    const by = (t: string, more: object) => core.proveNow({ authorization: `Bearer ${t}`, ...more })
+    expect(by(limited, { from: 'p9m-shop' })).toMatchObject({ signedIn: true, principal: { sandbox: 'p9m-shop' } })
+    expect(by(limited, { from: 'p9m-other' })).toEqual({ signedIn: false, needs: 'certificate' })
+    for (const t of [token, 'admin-secret']) expect(by(t, { from: 'p9m-shop' })).toEqual({ signedIn: false, needs: 'certificate' })
+    // There a certificate would not help it
+    expect(by('p9m_none', { from: 'p9m-shop' })).toEqual({ signedIn: false })
+    for (const t of [token, limited, 'admin-secret']) expect(by(t, { bare: true }).signedIn).toBe(true)
+    expect(by('p9m_none', { bare: true })).toEqual({ signedIn: false })
+    // Neither lets a session in
+    expect(core.proveNow({ session: cookie(ANN), from: 'p9m-shop', bare: true })).toEqual({ signedIn: false })
   })
 
   it("for somebody who may only use the Hub, while there is one", async () => {

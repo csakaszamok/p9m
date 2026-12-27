@@ -230,7 +230,7 @@
   const certificateState = (c, now = Date.now()) => c.revoked_at ? 'revoked' : Date.parse(c.expires_at) <= now ? 'expired' : 'valid'
   /** The switch as it stands, for the admin's Certificates page */
   const certificateSwitch = s => s.required
-    ? 'Everyone is asked for a certificate: without one the console, the Hub and the apps do not open.'
+    ? 'Everyone is asked for a certificate: without one the console, the Hub and the apps do not open, and no access token works.'
     : s.shown
       ? 'Nobody is asked for a certificate yet. This browser has one of yours that works, so you can turn it on.'
       : 'Nobody is asked for a certificate yet. To turn it on, make one for yourself, put it on this device, close the browser and open this page again over HTTPS: the browser then offers it.'

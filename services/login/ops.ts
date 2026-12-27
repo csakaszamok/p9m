@@ -16,10 +16,13 @@ export type Site = 'admin' | 'user' | 'hub'
 
 export interface LoginOps {
   info: { in: {}; out: { oidc: boolean; provider: string; adminLogin: boolean; idleTimeout: number | null } }
-  /** authorization: the header as it came; with a Bearer in it the session is not looked at. certificate: what Traefik passed on, for the session. exp in seconds */
+  /** authorization: the header as it came; with a Bearer in it the session is not looked at. exp in seconds.
+   * With the switch on a credential counts only with a certificate of the same user. certificate: what Traefik passed on.
+   * from: the sandbox whose own programs ask: a token limited to that one needs none. bare: asked where a certificate is
+   * not what lets anyone in (the registry's sign-in: the registry itself asks for one). needs: no valid one came */
   prove: {
-    in: { authorization?: string; session?: string; renew?: boolean; certificate?: string }
-    out: { signedIn: false } | { signedIn: true; proof: string; principal: Principal; session?: { value?: string; exp: number; idleLeft: number | null } }
+    in: { authorization?: string; session?: string; renew?: boolean; certificate?: string; from?: string; bare?: boolean }
+    out: { signedIn: false; needs?: 'certificate' } | { signedIn: true; proof: string; principal: Principal; session?: { value?: string; exp: number; idleLeft: number | null } }
   }
   /** For the Hub's pages; never a proof. iat in ms */
   'hub.session': { in: { cookie: string; certificate?: string }; out: { sub: string; name: string | null; iat: number } | null }

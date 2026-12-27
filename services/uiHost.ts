@@ -8,6 +8,9 @@ export function uiHost(env: NodeJS.ProcessEnv = process.env): string {
   return (env.UI_HOST?.trim() || `p9m.${domain(env)}`).toLowerCase()
 }
 
+/** Where Docker clients reach the registry (its label in docker-compose.yml) */
+export const registryHost = (env: NodeJS.ProcessEnv = process.env): string => `registry.${domain(env)}`
+
 /** USER_HOST as set, sbx.<HOST_DOMAIN> when empty; null when off ("off", or the same as UI_HOST). See userHost.ts. */
 export function userHostSetting(env: NodeJS.ProcessEnv = process.env): string | null {
   const h = (env.USER_HOST?.trim() || `sbx.${domain(env)}`).toLowerCase()

@@ -28,6 +28,7 @@ import { askedFor, askedOf, keepProof, proofFor, proveAlso, provedOf, renewSessi
 import { getPrincipal } from '../../../services/principal'
 import { pageSession } from '../../../services/ui/layout'
 import { mcpCaller } from '../../../services/mcp'
+import { whyUnauthorized, withLogin as asking } from '../../../services/login/context'
 import { bodyLimit, DEFAULT_BODY_MAX } from '../../../services/bodyLimit'
 import { answerWith } from '../../../services/webAnswer'
 import { readBody } from '../../../services/http'
@@ -70,6 +71,15 @@ beforeEach(() => {
   setLoginForTests(fake as never)
 })
 afterEach(() => { vi.useRealTimers() })
+
+it('a program without a certificate, where one is needed, hears that; nobody else does', async () => {
+  const call = vi.fn(async () => ({ signedIn: false, needs: 'certificate' }))
+  setLoginForTests({ call } as never)
+  expect(await asking({ authorization: 'Bearer x', from: 'p9m-shop' }, async () => whyUnauthorized())).toContain('client certificate')
+  expect(call).toHaveBeenCalledWith('prove', { authorization: 'Bearer x', from: 'p9m-shop' })
+  setLoginForTests(fake as never)
+  expect(await asking({ authorization: 'Bearer x' }, async () => whyUnauthorized())).toBe('Unauthorized')
+})
 
 const withCookie = (session: string, headers: Record<string, string> = {}, path = '/sandboxes', method = 'GET') =>
   new Request(`http://p9m.lvh.me${path}`, { method, headers: { host: 'p9m.lvh.me', cookie: `p9m_session=${session}`, ...headers } })

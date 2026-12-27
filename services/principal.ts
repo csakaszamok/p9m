@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { provedOf } from './login/context'
+import { provedOf, whyUnauthorized } from './login/context'
 import { publicUrl } from './publicUrl'
 import { onUserConsole, userConsoleMode } from './userHost'
 
@@ -161,7 +161,7 @@ export function sameOrigin(req: Request): boolean {
 /** Identity for an API route, or the error response to return. */
 export function requirePrincipal(req: Request): Principal | Response {
   const principal = getPrincipal(req)
-  if (!principal) return Response.json({ error: 'Unauthorized' }, { status: 401 })
+  if (!principal) return Response.json({ error: whyUnauthorized() }, { status: 401 })
   if (principal.sandbox && !scopedTokenAllows(req.method, new URL(req.url).pathname)) {
     return Response.json({ error: `This token is limited to sandbox ${principal.sandbox}` }, { status: 403 })
   }

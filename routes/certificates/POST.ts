@@ -9,7 +9,7 @@ import { addAuditDetail, setAuditTarget } from '../../services/audit/context'
 // Not for MCP: the answer holds a private key and its password
 export const openapi = {
   mcp: false,
-  summary: 'Make a client certificate for one device (shown once: a .p12 file in base64 and its password). Not with a personal access token',
+  summary: 'Make a client certificate for one device (shown once: a .p12 file in base64 and its password, and the same as pem, unencrypted, for a program). Not with a personal access token',
   tags: ['certificates'],
   security: [{ bearerAuth: [] }],
   requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['name'], properties: {
@@ -30,5 +30,5 @@ export default audited('POST certificates', async (req: Request): Promise<Respon
   await syncConsoleTls().catch(err => console.error('[tls] dynamic/console.yml:', err instanceof Error ? err.message : err))
   setAuditTarget({ kind: 'certificate', name: r.info.id, owner: r.info.owner })
   addAuditDetail({ name: r.info.name, expires_at: r.info.expires_at })
-  return secretJson({ ...r.info, file: r.file, password: r.password }, 201)
+  return secretJson({ ...r.info, file: r.file, password: r.password, pem: r.pem }, 201)
 })

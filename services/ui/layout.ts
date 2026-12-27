@@ -425,7 +425,7 @@ export const CERTIFICATES_VIEW_BODY = `
     <h2>New certificate</h2>
     <label>Device<input name="name" required maxlength="40" placeholder="phone"></label>
     <label data-certificate-owner hidden>User <small class="muted">you, or the e-mail address of another user</small><input name="owner" maxlength="320" autocomplete="off" spellcheck="false"></label>
-    <p class="muted"><strong>Invitation link:</strong> open it on the device. It shows the steps for Windows, Mac, iPhone and Android, and gives the certificate. <strong>File:</strong> you get the file here, and put it on the device yourself.</p>
+    <p class="muted"><strong>Invitation link:</strong> open it on the device. It shows the steps for Windows, Mac, iPhone and Android, and gives the certificate. <strong>File:</strong> you get the file here, and put it on the device yourself. After it you can also take it in the form that programs read.</p>
     <p class="error" data-certificate-error hidden></p>
     <div class="actions"><button value="cancel" formnovalidate>Cancel</button><button value="create">Create a file</button><button class="primary" value="invite">Invitation link</button></div>
   </form>
@@ -443,6 +443,10 @@ export const CERTIFICATES_VIEW_BODY = `
   <p><button class="primary" data-certificate-download>Download the file</button></p>
   <p class="muted">The device asks for this password when you open the file there:</p>
   <div class="copy"><code data-certificate-password></code><button data-certificate-copy>Copy</button></div>
+  <details><summary>For a program</summary>
+    <p class="muted">curl, Docker, MCP and scripts read this form. It has no password: whoever has the file has the certificate. <a href="https://csakaszamok.github.io/p9m/latest/web-ui/#programs" target="_blank" rel="noopener">How a program uses it</a></p>
+    <p><button type="button" data-certificate-pem>Download for a program (.pem)</button></p>
+  </details>
   <p class="muted">Whoever has both the file and the password has the certificate: do not send them together. Delete the file once it is on the device.</p>
   <form method="dialog"><div class="actions"><button>Done</button></div></form>
 </dialog>${CONFIRM_DIALOG}`

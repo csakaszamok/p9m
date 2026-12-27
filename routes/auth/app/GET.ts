@@ -1,5 +1,6 @@
 import { OWN_HEADER } from '../../../services/appAccess/certificate'
 import { decide } from '../../../services/appAccess/decide'
+import { requestAddress } from '../../../services/clientIp'
 import { audited } from '../../../services/audit/audited'
 
 export const openapi = {
@@ -11,6 +12,6 @@ export const openapi = {
 
 export default audited('GET auth/app', async (req: Request): Promise<Response> => {
   const h = req.headers
-  const r = await decide({ host: h.get('x-forwarded-host') ?? h.get('host') ?? '', proto: h.get('x-forwarded-proto') ?? 'https', uri: h.get('x-forwarded-uri') ?? '/', cookie: h.get('cookie') ?? '', own: h.get(OWN_HEADER) })
+  const r = await decide({ host: h.get('x-forwarded-host') ?? h.get('host') ?? '', proto: h.get('x-forwarded-proto') ?? 'https', uri: h.get('x-forwarded-uri') ?? '/', cookie: h.get('cookie') ?? '', own: h.get(OWN_HEADER), ip: requestAddress(req) })
   return new Response(r.body ?? null, { status: r.status, headers: r.headers })
 })

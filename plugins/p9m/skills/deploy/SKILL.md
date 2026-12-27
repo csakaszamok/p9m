@@ -70,6 +70,10 @@ curl -sf -H "Authorization: Bearer $P9M_TOKEN" "$P9M_URL/sandboxes/$P9M_SANDBOX"
   write the token into a command or a file yourself.
 - On Windows, if curl fails with `CRYPT_E_REVOCATION_OFFLINE`, add `--ssl-no-revoke` (Windows' curl checks
   certificate revocation and fails when it cannot). In PowerShell call `curl.exe`, not `curl`.
+- **A server that asks for a client certificate:** when `.p9m/client.pem` is there, add `--cert ./.p9m/client.pem` to
+  every curl that sends the token. A 401 whose text names a *client certificate* is no broken link: the user makes one
+  in Purgatorium (**Settings → Certificates → + New certificate → For a program**) and saves it as `.p9m/client.pem`
+  in this project. Never open or print that file: it holds a private key.
 - `-f` hides Purgatorium's error message: when a call fails, run it again with `-sS` instead of `-sf` to read it.
   401: the token has expired or was revoked: the user runs `/p9m:init` again. 404: the sandbox is gone.
 

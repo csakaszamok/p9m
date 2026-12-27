@@ -3,14 +3,15 @@ import path from 'node:path'
 import { writeFileAtomic } from './atomicWrite'
 import { hubHost } from './hub/config'
 import { login } from './login/index'
-import { uiHost, userHostSetting } from './uiHost'
+import { registryHost, uiHost, userHostSetting } from './uiHost'
 
 /**
  * dynamic/console.yml: the HTTPS routers of Purgatorium's own pages for Traefik (the labels' in docker-compose.yml have
  * port 80 alone: with two routers of one host and different TLS options Traefik takes neither's). Once there is a CA,
  * the console's asks the browser for a certificate of it, which a browser without one does not notice, and passes on
  * what it got. With the switch on so do all others: the apps' (their TLS options are the default ones), the Hub's and
- * the catch-all of sleeping sandboxes. Traefik refuses nobody: which certificate counts, and whether one is needed, is
+ * the catch-all of sleeping sandboxes, and the registry's is asked for at /auth/app (decide.ts), on port 80 too, before
+ * the router of its labels. Traefik refuses nobody: which certificate counts, and whether one is needed, is
  * p9m-login's to say (services/login/certificates.ts).
  */
 
@@ -50,11 +51,21 @@ ${all ? '      middlewares: [p9m-client-certificate]\n' : ''}      tls: {}
       service: p9m@docker
       middlewares: [${all ? 'p9m-client-certificate, ' : ''}wake-path@docker]
       tls: {}
-${ca ? `  middlewares:
+${all ? `    p9m-registry:
+      rule: ${JSON.stringify(`Host(\`${registryHost(env)}\`)`)}
+      priority: 1000
+      entryPoints: [web, websecure]
+      service: registry@docker
+      middlewares: [p9m-client-certificate, p9m-registry-auth]
+` : ''}${ca ? `  middlewares:
     p9m-client-certificate:
       passTLSClientCert:
         pem: true
-tls:
+${all ? `    p9m-registry-auth:
+      forwardAuth:
+        address: http://p9m-internal:3001/auth/app
+        trustForwardHeader: true
+` : ''}tls:
   options:
 ${asks('p9m-console')}${all ? asks('default') : ''}` : ''}`
 }

@@ -84,7 +84,7 @@ describe('GET /v2/auth and the login service', () => {
         expect((await get(req(scope))).status).toBe(200)
         for (const login of ['x:p9m_alice', 'x:admin-secret', 'shop:wrong']) await expect(get(req(scope, login)), login).rejects.toBeInstanceOf(LoginDownError)
       })
-      expect(calls[0]).toEqual({ authorization: 'Bearer regpw' })
+      expect(calls[0]).toEqual({ authorization: 'Bearer regpw', bare: true })
       expect(calls).toHaveLength(4)
     } finally { setLoginForTests(tests) }
   })

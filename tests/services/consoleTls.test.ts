@@ -35,6 +35,10 @@ describe("the console's HTTPS router", () => {
   it('with the switch on: every other host too', () => {
     const c = parsed(CA, true)
     expect(c.tls.options.default).toEqual(c.tls.options['p9m-console'])
+    // The registry before the router of its labels, on port 80 too; /auth/app decides
+    expect(c.http.routers['p9m-registry']).toEqual({ rule: 'Host(`registry.x.test`)', priority: 1000, entryPoints: ['web', 'websecure'], service: 'registry@docker', middlewares: ['p9m-client-certificate', 'p9m-registry-auth'] })
+    expect(c.http.middlewares['p9m-registry-auth']).toEqual({ forwardAuth: { address: 'http://p9m-internal:3001/auth/app', trustForwardHeader: true } })
+    expect(parsed(CA).http.routers).not.toHaveProperty('p9m-registry')
     expect(c.http.routers['p9m-hub']).toEqual({ ...others['p9m-hub'], middlewares: ['p9m-client-certificate'] })
     // The certificate first: the other one changes the path
     expect(c.http.routers['p9m-wake']).toEqual({ ...others['p9m-wake'], middlewares: ['p9m-client-certificate', 'wake-path@docker'] })

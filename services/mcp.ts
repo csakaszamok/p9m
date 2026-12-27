@@ -1,3 +1,4 @@
+import { whyUnauthorized } from './login/context'
 import { getPrincipal, scopedTokenAllows, type Principal } from './principal'
 import { NAME_REFUSED } from './sandboxCreate'
 
@@ -19,7 +20,8 @@ export function mcpInclude(r: McpRoute): boolean {
 export function mcpCaller(req: Request): Principal | Response {
   const p = getPrincipal(req)
   if (p && p.via !== 'session' && !p.creator) return p
-  return Response.json({ error: 'Unauthorized: send an access token (Authorization: Bearer p9m_…)' }, { status: 401, headers: { 'WWW-Authenticate': 'Bearer' } })
+  const why = whyUnauthorized()
+  return Response.json({ error: why === 'Unauthorized' ? `${why}: send an access token (Authorization: Bearer p9m_…)` : why }, { status: 401, headers: { 'WWW-Authenticate': 'Bearer' } })
 }
 
 /** The tools this caller sees: a token limited to one sandbox only those it may call (the REST API's own list,
