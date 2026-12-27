@@ -1,5 +1,7 @@
 import fs from 'fs'
 import path from 'path'
+import { recordEvent } from '../audit/index'
+import { SYSTEM } from '../audit/event'
 import { backupConfig } from '../backup/config'
 import { keptSandboxes, type DeletedSandbox } from '../backup/state'
 import { restoringFrom } from '../backup/restoreJobs'
@@ -10,6 +12,7 @@ import type { Principal } from '../principal'
 import { isRemoving } from '../removing'
 import { archiveDir, sandboxDir, unsureOwner } from '../sandboxPaths'
 import { archives, forgetArchivedOwners, type Archive } from './archived'
+import { deletedOn, look } from './archiveKeep'
 import { ExecutorError } from './errors'
 import { clearName, imagesLeft } from './nameOwners'
 import { pendingRemoval } from './removals'
@@ -68,7 +71,7 @@ async function sizeOf(dir: string): Promise<number> {
 export async function listArchives(p: Principal): Promise<ArchivedSandbox[]> {
   const all = archives(), mine = all.filter(a => mayReach(p, a))
   if (!mine.length) return []
-  const kept = keptBackups()
+  const kept = keptBackups(), goes = deletedOn()
   const out: ArchivedSandbox[] = []
   for (const a of mine) {
     let size: number | null = null
@@ -77,13 +80,22 @@ export async function listArchives(p: Principal): Promise<ArchivedSandbox[]> {
     out.push({
       id: a.id, name: a.name, owner: a.owner, archived_at: a.at, size,
       ...(a.template ? { template: a.template } : {}), ...(a.runtime ? { runtime: a.runtime } : {}), ...(a.leftover ? { leftover: true as const } : {}), ...(inParts(a, all) ? { parts: true as const } : {}),
-      images: raw !== null && imagesLeft(raw, a.owner), backups: backupsOf(a, kept)?.backups.length ?? 0,
+      images: raw !== null && imagesLeft(raw, a.owner), backups: backupsOf(a, kept)?.backups.length ?? 0, ...(goes ? { deletes_at: new Date(goes(a.at)).toISOString() } : {}),
     })
   }
   return out.sort((a, b) => a.archived_at < b.archived_at ? 1 : -1)
 }
 
 const deleting = new Set<string>()
+
+/** Why it cannot be deleted for good just now; null: it can */
+function inTheWay(a: Archive): string | null {
+  if (isRemoving(a.name) || pendingRemoval(a.name)) return 'this sandbox is still being removed: try again in a moment'
+  // The sandbox may have lost some of its data to this archive: it is then the only copy
+  if (a.unfinished && sandboxDir(a.name) !== null) return 'some data of the sandbox of this name may be only in this archive: delete that sandbox first'
+  if (wasArchived(a.name)) return 'not all of this sandbox could be removed: delete the sandbox again first'
+  return null
+}
 
 /**
  * For good. typed: the sandbox's name, as whoever asks typed it. images, backups: these go too. Everything that can be
@@ -97,10 +109,8 @@ export async function deleteArchive(p: Principal, { id, typed, images, backups }
   if (found.length > 1) throw refused('two archives have this name: delete one of them on the server')
   const [a] = found, raw = rawNameOf(a.name)
   if (![a.name, raw].includes(typed.trim())) throw new ExecutorError(400, `type its name, ${raw ?? a.name}, to delete it for good`)
-  if (isRemoving(a.name) || pendingRemoval(a.name)) throw refused('this sandbox is still being removed: try again in a moment')
-  // The sandbox may have lost some of its data to this archive: it is then the only copy
-  if (a.unfinished && sandboxDir(a.name) !== null) throw refused('some data of the sandbox of this name may be only in this archive: delete that sandbox first')
-  if (wasArchived(a.name)) throw refused('not all of this sandbox could be removed: delete the sandbox again first')
+  const why = inTheWay(a)
+  if (why) throw refused(why)
   const kept = backups ? backupsOf(a, keptBackups()) : null
   if (backups && !kept) throw refused('its backups are no longer kept')
   const notRestoring = () => { if (kept && restoringFrom(kept.backupId)) throw refused('a new sandbox is being made from one of its backups: try again when it is done') }
@@ -119,6 +129,39 @@ export async function deleteArchive(p: Principal, { id, typed, images, backups }
     } catch (err) { throw images && err instanceof Error ? Object.assign(err, { imagesGone: true }) : err }
     return { name: a.name, owner: a.owner, size, images: !!images, backups: kept?.backups.length ?? 0 }
   } finally { deleting.delete(a.dir) }
+}
+
+/** Those older than ARCHIVE_KEEP go for good, one after another; their images and backups stay. What cannot go is tried at the next look. */
+export async function deleteOldArchives(now = Date.now()): Promise<void> {
+  const goes = deletedOn(now)
+  look(now)
+  if (!goes) return
+  for (const a of archives()) {
+    if (!(goes(a.at) <= now) || deleting.has(a.dir) || !fs.existsSync(a.dir) || inTheWay(a)) continue
+    deleting.add(a.dir)
+    let outcome: 'ok' | 'failed' = 'ok'
+    const size = await sizeOf(a.dir).catch(() => null)
+    try {
+      await removeArchive(a.dir)
+      console.log(`[archive] ${a.id} of ${a.owner} is deleted for good: older than ARCHIVE_KEEP`)
+    } catch (err) {
+      outcome = 'failed'
+      console.error(`[archive] ${a.id} could not be deleted:`, err instanceof Error ? err.message : err)
+    } finally { deleting.delete(a.dir) }
+    void recordEvent({ action: 'archive.delete', outcome, channel: 'system', actor: SYSTEM, target: { kind: 'sandbox', name: a.name, owner: a.owner }, detail: { ...(size === null ? {} : { size }), archived_at: a.at } })
+  }
+}
+
+/** Once an hour, the first time an hour after the start */
+export function startArchiveKeep(): void {
+  let busy = false
+  setInterval(() => {
+    if (busy) return
+    busy = true
+    void deleteOldArchives().catch(err => console.error('[archive] old archives were not looked for:', err instanceof Error ? err.message : err)).finally(() => { busy = false })
+  }, 3600_000).unref()
+  // From now on, so that the dates on the Archived page hold
+  try { look() } catch (err) { console.error('[archive] data/executor/archive-keep.json could not be written:', err instanceof Error ? err.message : err) }
 }
 
 /** Its settings and the manifest last: half deleted, it is still in the list */

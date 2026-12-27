@@ -1536,6 +1536,9 @@ describe('the archived sandboxes', () => {
   it('its columns: the owner for the admin only; the largest first', () => {
     expect(P.archiveColumns(false).map((c: { label: string }) => c.label)).toEqual(['Name', 'Archived', 'Size', 'Also kept', ''])
     expect(P.archiveColumns(true).map((c: { label: string }) => c.label)).toContain('Owner')
+    // Only where the server deletes them by itself (ARCHIVE_KEEP)
+    expect(P.archiveColumns(false, true).map((c: { label: string }) => c.label)).toEqual(['Name', 'Archived', 'Size', 'Also kept', 'Deleted on', ''])
+    expect(['', '1', '90'].map(P.keptAs)).toEqual(['kept under Archived', 'kept under Archived for 1 day, then deleted for good', 'kept under Archived for 90 days, then deleted for good'])
     const list = [a({ name: 'none', size: null }), a({ name: 'big', size: 9 }), a({ name: 'small', size: 1 })]
     expect(P.sortRows(list, P.archiveColumns(true), { key: 'Size', desc: true }).map((x: { name: string }) => x.name)).toEqual(['big', 'small', 'none'])
   })

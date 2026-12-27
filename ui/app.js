@@ -176,7 +176,7 @@ async function groupAct(action) {
   if (!names.length) return
   if (action === 'delete') {
     const one = names.length === 1
-    if (!await confirmDialog(`Archive ${one ? shortName(names[0]) : `these ${names.length} sandboxes: ${names.map(shortName).join(', ')}`}? ${one ? 'It disappears' : 'They disappear'} from the list; configuration and data are kept under Archived.`, 'Archive')) return
+    if (!await confirmDialog(`Archive ${one ? shortName(names[0]) : `these ${names.length} sandboxes: ${names.map(shortName).join(', ')}`}? ${one ? 'It disappears' : 'They disappear'} from the list; configuration and data are ${P9mPanel.keptAs(document.body.dataset.archiveDays)}.`, 'Archive')) return
     // The list went on while the question was open: never more than what it named
     const now = P9mPanel.groupOf(action, sandboxes, busy)
     names = names.filter(n => now.includes(n))
@@ -1027,7 +1027,7 @@ async function act(action) {
   if (action === 'resources') return openResourceDialog()
   if (action === 'token') return $('[data-token-dialog]') ? openTokenDialog(name) : location.reload()
   if (action === 'compose') return $('[data-compose-dialog]') ? openComposeDialog(name) : location.reload()
-  if (action === 'delete' && !await confirmDialog(`Archive ${shortName(name)}? It disappears from the list; its configuration and data are kept under Archived.`, 'Archive')) return
+  if (action === 'delete' && !await confirmDialog(`Archive ${shortName(name)}? It disappears from the list; its configuration and data are ${P9mPanel.keptAs(document.body.dataset.archiveDays)}.`, 'Archive')) return
   if (action === 'lock' && !await confirmDialog(`Lock ${shortName(name)}? Once it sleeps, nothing wakes it until you unlock it. A running sandbox runs on until then.`, 'Lock')) return
   if (action === 'remove-claude-login' && !await confirmDialog(`Remove the Claude login from ${shortName(name)}? Claude Code in it asks you to sign in again, and logins to its MCP servers go too. Settings and conversations stay. End running Claude sessions first: they can write it back.`, 'Remove')) return
   if (busy.has(name)) return // the same action started while the question was open
@@ -1700,13 +1700,13 @@ async function loadArchives() {
 const archiveSize = a => a.size === null ? 'size not known' : a.size < 1024 ** 2 ? 'under 1 MB' : P9mPanel.fmtBytes(a.size)
 const renderArchives = () => keepingSortFocus(() => {
   if (!archives) return
-  const cols = P9mPanel.archiveColumns(isAdmin)
+  const goes = archives.some(a => a.deletes_at), cols = P9mPanel.archiveColumns(isAdmin, goes)
   $('[data-archive-total]').textContent = P9mPanel.archiveTotal(archives)
   $('[data-archive-head]').innerHTML = archives.length ? P9mPanel.headRow('archives', cols, sorts.archives) : ''
   moreOf($('[data-archive-rows]'), 'archives', 'archived sandboxes')
   $('[data-archive-rows]').innerHTML = archives.length ? P9mPanel.sortRows(archives, cols, sorts.archives).map(a => `<tr>
       <td>${esc(shortName(a.name))}${a.leftover ? ' <span class="muted" title="It was only half there when it was deleted: its data, without its settings">(data only)</span>' : ''}${a.parts ? ' <span class="muted" title="It was not removed at the first try: another archive of this name may have the rest of its data">(in parts)</span>' : ''}</td>${isAdmin ? `<td>${esc(a.owner)}</td>` : ''}
-      <td>${esc(new Date(a.archived_at).toLocaleString())}</td><td>${esc(archiveSize(a))}</td><td>${esc(P9mPanel.archiveKept(a)) || '<span class="muted">—</span>'}</td>
+      <td>${esc(new Date(a.archived_at).toLocaleString())}</td><td>${esc(archiveSize(a))}</td><td>${esc(P9mPanel.archiveKept(a)) || '<span class="muted">—</span>'}</td>${goes ? `<td>${a.deletes_at ? esc(new Date(a.deletes_at).toLocaleDateString()) : ''}</td>` : ''}
       <td><button class="danger" data-archive-delete="${esc(a.id)}">Delete…</button></td></tr>`).join('') : `<tr><td class="muted">No archived sandboxes.</td></tr>`
 })
 
