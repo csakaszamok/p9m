@@ -2384,7 +2384,7 @@
 <tr>
 <td><code>GET</code></td>
 <td><code>/certificates/required</code></td>
-<td>Whether the console asks for a client certificate: <code>{ required, shown }</code>; <code>shown</code>: this request came with a valid one of yours</td>
+<td>Whether the console asks for a client certificate: <code>{ required, shown, certificate }</code>; <code>shown</code>: this request came with a valid one of yours; <code>certificate</code>: its <code>name</code> and <code>expires_at</code>, else <code>null</code></td>
 </tr>
 <tr>
 <td><code>PUT</code></td>
