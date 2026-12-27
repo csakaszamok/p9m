@@ -17,7 +17,7 @@ grep -l '"leftover": true' opt/archive/*/*/manifest.json | xargs -r grep -L secr
 
 `tar tzf <folder>/volumes/<name>_docker_data.tar.gz | grep claude_secrets` shows whether one does. If so, delete that file, or the archive's whole folder, if you do not need it; Purgatorium does not use it.
 
-Afterwards the sandbox URL returns 404. **The name stays its owner's**: they can make or restore a sandbox of that name again and find the images they pushed to the registry; nobody else can, the admin neither, until the admin [frees the name](security.md#a-removed-sandboxs-name-and-images). Archives are never deleted automatically; expect a few hundred MB per sandbox, more with large images.
+Afterwards the sandbox URL returns 404. **The name stays its owner's**: they can make or restore a sandbox of that name again and find the images they pushed to the registry; nobody else can, the admin neither, until the admin [frees the name](security.md#a-removed-sandboxs-name-and-images). Archives are kept for ever, unless [`ARCHIVE_KEEP`](#when-archives-go-by-themselves) is set; expect a few hundred MB per sandbox, more with large images.
 
 If the sandbox had [backups](backups.md), they are kept as well, for `BACKUP_KEEP_DELETED` (30 days by default): its owner restores one as a new sandbox on the Backups page, which is easier than restoring the archive by hand below. A new sandbox with its name sees none of them.
 
@@ -37,6 +37,16 @@ Backups of a sandbox that was deleted before 0.29.4 are not offered here: they g
 An archive marked **(in parts)** is from a delete that could not remove everything at the first try. The sandbox's data may then be in two archives, and neither is a copy of the other. While that sandbox is still there, such an archive cannot be deleted: some of the data may be only in it.
 
 The name stays its owner's, also without its archive. A personal access token cannot delete an archive, so an agent that deletes a sandbox by mistake has not lost it. The [audit log](audit-log.md) has every such delete as `archive.delete`.
+
+## When archives go by themselves
+
+Not by default. With `ARCHIVE_KEEP=90d` in `.env` (whole days; then `docker compose up -d`) the server deletes every archive for good 90 days after it was made, everybody's alike. Empty, `0`, `off` or `forever` keeps them all, and so does a value it does not understand, with a warning at start.
+
+- **Nothing goes in the first 7 days** after you set or change it. Until then the Archived page shows the day each one goes, under **Deleted on**, so there is time to save one or to take the setting back. The 7 days begin again when the server was off for a week or longer.
+- The server looks once an hour. An archive that **Delete…** would refuse stays until it no longer would, and one **(in parts)** as long as its other part.
+- Only the archive goes. The images in the registry stay, and so does the name; the backups go after `BACKUP_KEEP_DELETED`.
+- An old archive that you copy back into `opt/archive` goes at the next look: set `ARCHIVE_KEEP` to empty first.
+- Who archives a sandbox is told how long it is kept. The [audit log](audit-log.md) has each one as `archive.delete` by `system`.
 
 ## Restoring by hand
 

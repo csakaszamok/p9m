@@ -17,6 +17,8 @@ describe('the registry', () => {
   it('warns while anyone can pull', () => {
     expect(insecureConfigWarnings({ REGISTRY_PUBLIC_PULL: 'true' }).join()).toContain('REGISTRY_PUBLIC_PULL')
     expect(insecureConfigWarnings({}).join()).not.toContain('REGISTRY_PUBLIC_PULL')
+    expect(insecureConfigWarnings({ ARCHIVE_KEEP: '3 months' }).join()).toContain('kept for ever')
+    for (const v of ['', '0', 'off', 'forever', '90d']) expect(insecureConfigWarnings({ ARCHIVE_KEEP: v }).join(), v).not.toContain('ARCHIVE_KEEP')
   })
 })
 

@@ -229,12 +229,15 @@
       { label: 'Opens', value: certificateOpens }, { label: 'Created', desc: true, value: c => timeValue(c.created_at) }, { label: 'Works until', value: c => timeValue(c.expires_at) }, { label: '' },
     ]
   }
-  function archiveColumns(isAdmin) {
+  /** goes: the server deletes them by itself some day */
+  function archiveColumns(isAdmin, goes) {
     return [
       { label: 'Name', value: a => a.name }, ...(isAdmin ? [{ label: 'Owner', value: a => a.owner }] : []), { label: 'Archived', desc: true, value: a => timeValue(a.archived_at) },
-      { label: 'Size', desc: true, value: a => a.size ?? -1 }, { label: 'Also kept', title: 'What else is left of it: images in the registry, backups', value: a => archiveKept(a) }, { label: '' },
+      { label: 'Size', desc: true, value: a => a.size ?? -1 }, { label: 'Also kept', title: 'What else is left of it: images in the registry, backups', value: a => archiveKept(a) }, ...(goes ? [{ label: 'Deleted on', title: 'When the server deletes it for good by itself', value: a => timeValue(a.deletes_at) }] : []), { label: '' },
     ]
   }
+  /** For the question before archiving; days: ARCHIVE_KEEP, '' for ever */
+  const keptAs = days => days ? `kept under Archived for ${days} day${days === '1' ? '' : 's'}, then deleted for good` : 'kept under Archived'
   /** What else is left of an archived sandbox, in words */
   const archiveKept = a => [a.images ? 'images' : '', a.backups ? backupCount(a.backups) : ''].filter(Boolean).join(', ')
   const backupCount = n => `${n} backup${n === 1 ? '' : 's'}`
@@ -1169,7 +1172,7 @@ iwr -UseBasicParsing ${origin}/assets/p9m-ssh.ps1 -OutFile "$HOME/.ssh/p9m-ssh.p
     }
   }
 
-  const api = { archiveColumns, archiveKept, archiveTotal, backupCount, certificateOpens, certificateColumns, invitationColumns, certificateState, certificateSwitch, certificateFile, connectTexts, groupOf, groupResult, mustShow, moreList, newSandboxBody, runtimeOption, unnamedKey, nowNamed, pendingRows, alsoUnmounted, nowInDeepSleep, gonePanel, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, portsUnchanged, TCP_WARNING, backupsSection, backupsOverview, backupMark, movedMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, removedNamesBox, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, diskBreakdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS, wakingHtml }
+  const api = { archiveColumns, archiveKept, archiveTotal, backupCount, certificateOpens, certificateColumns, invitationColumns, certificateState, certificateSwitch, certificateFile, connectTexts, groupOf, groupResult, keptAs, mustShow, moreList, newSandboxBody, runtimeOption, unnamedKey, nowNamed, pendingRows, alsoUnmounted, nowInDeepSleep, gonePanel, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, portsUnchanged, TCP_WARNING, backupsSection, backupsOverview, backupMark, movedMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, removedNamesBox, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, diskBreakdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS, wakingHtml }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mPanel = api
 })(typeof window !== 'undefined' ? window : globalThis)

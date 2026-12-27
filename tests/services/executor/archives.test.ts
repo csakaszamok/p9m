@@ -11,7 +11,10 @@ vi.mock('../../../services/executor/systemBase', () => ({ wasArchived: (n: strin
 const restoring = vi.hoisted(() => ({ ids: [] as string[] }))
 vi.mock('../../../services/backup/restoreJobs', async orig => ({ ...await orig<object>(), restoringFrom: (id: string) => restoring.ids.includes(id) }))
 
-const { listArchives, deleteArchive } = await import('../../../services/executor/archives')
+const audit = vi.hoisted(() => ({ events: [] as Record<string, unknown>[] }))
+vi.mock('../../../services/audit/index', async orig => ({ ...await orig<object>(), recordEvent: async (e: Record<string, unknown>) => { audit.events.push(e); return null } }))
+
+const { listArchives, deleteArchive, deleteOldArchives } = await import('../../../services/executor/archives')
 const { archivedOwners, forgetArchivedOwners } = await import('../../../services/executor/archived')
 const names = await import('../../../services/executor/nameOwners')
 const { beginRemoval } = await import('../../../services/executor/removals')
@@ -65,7 +68,7 @@ beforeEach(() => {
   vi.stubEnv('REGISTRY_DATA_DIR', path.join(top, 'registry'))
   vi.stubEnv('BACKUP_REPOSITORY', '/backups')
   vi.stubEnv('BACKUP_PASSWORD', 'test-only')
-  half.names = []; restoring.ids = []
+  half.names = []; restoring.ids = []; audit.events = []
   forgetSandboxDir(); forgetArchivedOwners()
   vi.spyOn(console, 'log').mockImplementation(() => {})
   names.startNameOwners()
@@ -229,5 +232,102 @@ describe('deleting an archive for good', () => {
   it('asked twice at once: once', async () => {
     const id = archive('shop', ANN), go = () => said(deleteArchive(ann, { id, typed: 'shop' }))
     expect((await Promise.all([go(), go()])).sort()).toEqual(['409 it is being deleted already', 'done'])
+  })
+})
+
+describe('ARCHIVE_KEEP', () => {
+  const DAY = 24 * HOUR
+  const state = () => path.join(top, 'executor', 'archive-keep.json')
+  const days = (n: number) => Date.now() + n * DAY
+  /** Set n days ago, looked at since */
+  const setFor = (n: number, keep = 30) => { vi.stubEnv('ARCHIVE_KEEP', `${keep}d`); fs.writeFileSync(state(), JSON.stringify({ keep: keep * DAY, since: days(-n), looked: Date.now() - HOUR })) }
+
+  it('deletes those that are older, whoever they belong to, and nothing else of them', async () => {
+    setFor(8)
+    const old = archive('shop', ANN, 31 * 24), late = archive('blog', ANN, 29 * 24), bobs = archive('shop', BOB, 400 * 24)
+    images('shop', ANN, 31 * 24)
+    backups(kept('b1', 'shop', ANN, old))
+    await deleteOldArchives()
+    expect([there(ANN, old), there(ANN, late), there(BOB, bobs)]).toEqual([false, true, false])
+    expect(fs.existsSync(repo('shop'))).toBe(true)
+    expect(keptSandboxes().map(d => d.backupId)).toEqual(['b1'])
+    expect(audit.events.map(e => [e.action, e.outcome, e.actor, (e.target as { owner: string }).owner]).sort()).toEqual([
+      ['archive.delete', 'ok', { sub: 'system' }, ANN], ['archive.delete', 'ok', { sub: 'system' }, BOB]])
+  })
+  it.each(['', '0', 'off', 'forever', '90', '1.5d', '-1d', '12h', 'ninety'])('set to "%s" it deletes nothing, however old', async v => {
+    vi.stubEnv('ARCHIVE_KEEP', v)
+    const id = archive('shop', ANN, 9000 * 24)
+    for (const n of [0, 1, 8]) await deleteOldArchives(days(n))
+    expect(there(ANN, id)).toBe(true)
+    expect((await listArchives(ann))[0]).not.toHaveProperty('deletes_at')
+  })
+  it('nothing goes for a week after it is set or changed, and the list says the day', async () => {
+    vi.stubEnv('ARCHIVE_KEEP', '30d')
+    const id = archive('shop', ANN, 400 * 24), young = archive('blog', ANN, 24)
+    const start = Date.now()
+    for (let n = 0; n <= 6; n++) await deleteOldArchives(start + n * DAY)
+    expect(there(ANN, id)).toBe(true)
+    vi.stubEnv('ARCHIVE_KEEP', '20d')
+    for (let n = 7; n <= 13; n++) await deleteOldArchives(start + n * DAY)
+    expect(there(ANN, id)).toBe(true)
+    await deleteOldArchives(start + 14 * DAY)
+    expect([there(ANN, id), there(ANN, young)]).toEqual([false, true])
+  })
+  it('the day in the list: its age, but never within the week', async () => {
+    setFor(2)
+    archive('shop', ANN, 400 * 24); archive('blog', ANN, 24)
+    const [blog, shop] = await listArchives(ann)
+    expect(Math.round((Date.parse(blog.deletes_at!) - Date.now()) / DAY)).toBe(29)
+    expect(Math.round((Date.parse(shop.deletes_at!) - Date.now()) / DAY)).toBe(5)
+  })
+  it.each([
+    ['a week without a look (off for long, or a clock that is wrong)', () => JSON.stringify({ keep: 30 * DAY, since: Date.now() - 90 * DAY, looked: Date.now() - 8 * DAY })],
+    ['a time that has not been yet', () => JSON.stringify({ keep: 30 * DAY, since: Date.now() + DAY, looked: Date.now() + DAY })],
+    ['a damaged file', () => '{"keep":'],
+  ])('the week begins again after %s', async (_what, text) => {
+    setFor(8); fs.writeFileSync(state(), text())
+    const id = archive('shop', ANN, 400 * 24)
+    await deleteOldArchives()
+    expect(there(ANN, id)).toBe(true)
+  })
+  it('turned off and on again it is a week again', async () => {
+    setFor(8)
+    vi.stubEnv('ARCHIVE_KEEP', ''); await deleteOldArchives()
+    expect(fs.existsSync(state())).toBe(false)
+    vi.stubEnv('ARCHIVE_KEEP', '30d')
+    const id = archive('shop', ANN, 400 * 24)
+    await deleteOldArchives()
+    expect(there(ANN, id)).toBe(true)
+  })
+  it('the first of two archives of one sandbox is kept as long as the second, which lacks what is in it', async () => {
+    setFor(8)
+    const first = archive('shop', ANN, 100 * 24), second = archive('shop', ANN, 24), other = archive('shop', BOB, 100 * 24)
+    fs.writeFileSync(path.join(top, 'archive', ANN, first, 'not-all-removed'), '')
+    const list = await listArchives(ann)
+    expect(list[1].deletes_at).toBe(list[0].deletes_at)
+    await deleteOldArchives()
+    expect([there(ANN, first), there(ANN, second), there(BOB, other)]).toEqual([true, true, false])
+    vi.stubEnv('ARCHIVE_KEEP', '1d')
+    for (const n of [0, 6, 7]) await deleteOldArchives(days(n))
+    expect([there(ANN, first), there(ANN, second)]).toEqual([false, false])
+  })
+  it('nothing goes while the folder of the sandboxes cannot be read', async () => {
+    setFor(8)
+    const id = archive('shop', ANN, 400 * 24)
+    vi.stubEnv('SANDBOXES_DIR', path.join(top, 'nowhere'))
+    await expect(deleteOldArchives()).rejects.toThrow()
+    expect(there(ANN, id)).toBe(true)
+  })
+  it('one that Delete would refuse stays: its sandbox is there and may lack what is in it, or is not all removed', async () => {
+    setFor(8)
+    const a = archive('shop', ANN, 400 * 24), b = archive('blog', ANN, 400 * 24)
+    fs.writeFileSync(path.join(top, 'archive', ANN, a, 'not-all-removed'), '')
+    fs.mkdirSync(path.join(top, 'sandboxes', ANN, 'p9m-shop'), { recursive: true })
+    fs.writeFileSync(path.join(top, 'sandboxes', ANN, 'p9m-shop', 'docker-compose.yml'), 'services: {}\n')
+    forgetSandboxDir()
+    half.names = ['p9m-blog']
+    await deleteOldArchives()
+    expect([there(ANN, a), there(ANN, b)]).toEqual([true, true])
+    expect(audit.events).toEqual([])
   })
 })

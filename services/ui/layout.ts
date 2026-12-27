@@ -5,6 +5,7 @@ import { publicUrl } from '../publicUrl'
 import { userConsoleMode, userUrl } from '../userHost'
 import { sandboxPrefix } from '../naming'
 import { repoInfo, type RepoInfo } from '../repoInfo'
+import { archiveKeepDays } from '../archiveKeep'
 import { viewOf, canSwitchView, themeOf } from '../userPrefs'
 import { recordSeen } from '../userStats'
 import { brandTitle, faviconTag, githubLinkEnabled, logoImg, titleSuffix } from './brand'
@@ -180,7 +181,7 @@ ${htmlTag(session.sub)}
 <link rel="stylesheet" href="/assets/style.css">
 ${faviconTag()}
 </head>
-<body data-view="${view}" data-mode="${mode}" data-role="${session.role}" data-sub="${escapeHtml(session.sub)}" data-prefix="${escapeHtml(sandboxPrefix())}" data-init-url="${escapeHtml(session.role === 'admin' ? publicUrl() : userUrl())}"${usualPorts() ? '' : ` data-app-protocol="${publicScheme()}:"`}>
+<body data-view="${view}" data-mode="${mode}" data-role="${session.role}" data-sub="${escapeHtml(session.sub)}" data-prefix="${escapeHtml(sandboxPrefix())}" data-archive-days="${archiveKeepDays() ?? ''}" data-init-url="${escapeHtml(session.role === 'admin' ? publicUrl() : userUrl())}"${usualPorts() ? '' : ` data-app-protocol="${publicScheme()}:"`}>
 <header class="appbar">
   <button type="button" class="rail-toggle" data-rail-toggle aria-label="Menu" aria-expanded="true">${MENU_ICON}</button>
   ${brand}
@@ -425,7 +426,7 @@ export const SSH_KEYS_VIEW_BODY = `
 export const ARCHIVED_VIEW_BODY = `
 <section class="tokens">
   <div class="list-head"><h1>Archived sandboxes</h1><span class="muted" data-archive-total></span></div>
-  <p class="muted">Deleting a sandbox puts its settings and data here. They take up disk space until you delete them for good.</p>
+  <p class="muted">Deleting a sandbox puts its settings and data here. They take up disk space until you delete them for good.${archiveKeepDays() === null ? '' : ` The server deletes each by itself on the day in the list, ${archiveKeepDays()} days after it was archived or later.`}</p>
   <table class="grid"><thead data-archive-head></thead><tbody data-archive-rows><tr><td class="muted">Loading…</td></tr></tbody></table>
 </section>
 <dialog data-archive-dialog>

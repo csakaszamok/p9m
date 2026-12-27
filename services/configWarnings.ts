@@ -1,5 +1,6 @@
 import { parseHostMountRoots, WHOLE_ROOT } from './hostMounts'
 import { publicPullOn } from './registryAccess'
+import { archiveKeepWarnings } from './archiveKeep'
 import { backupWarnings } from './backup/config'
 import { parseKeep } from './audit/retention'
 import { parseSyslogUrl } from './audit/syslog'
@@ -21,7 +22,7 @@ export function insecureConfigWarnings(env: NodeJS.ProcessEnv = process.env): st
   for (const key of ['ALLOWED_RUNTIMES', 'DEFAULT_RUNTIME'] as const) {
     if (named(env[key])) warnings.push(`WARNING: ${key} names dind: the dind runtime was removed (its sandboxes ran privileged). Remove it from ${key}${key === 'DEFAULT_RUNTIME' ? ': until then it counts as auto' : ': it counts for nothing there'}.`)
   }
-  warnings.push(...backupWarnings(env))
+  warnings.push(...backupWarnings(env), ...archiveKeepWarnings(env))
   return warnings
 }
 

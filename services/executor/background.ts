@@ -24,6 +24,7 @@ import { startUsageSampler } from '../usageSampler'
 import { recordVersion } from '../versionStep'
 import { listSandboxDirs } from '../sandboxPaths'
 import { systemCaller } from './index'
+import { startArchiveKeep } from './archives'
 import { migrateHostRoots, sayRefusedRoots } from './hostRoots'
 import { copiedFolderWarnings } from './copiedFolders'
 import { notMadeAgainWarnings } from './notMadeAgain'
@@ -168,6 +169,7 @@ export function startExecutorBackground(o: { egressReady: Promise<unknown> }): v
     void cleanHalfMade().then(() => removeLeftHolders()).then(() => cleanUnusedBases()).catch(err => console.error('[base] clean-up failed:', err instanceof Error ? err.message : err)).then(() => ensureHolders()).then(() => dropOldSystems())
     // Before the backups and the migrations too: none of them is to meet a sandbox on its way down
     await resume.settle()
+    startArchiveKeep()
     // recoverBackups has let go of what an earlier Purgatorium held before it migrates
     let begun = false
     await recoverBackups(() => o.egressReady.then(() => gvisor).then(() => { begun = true; return migrate(startBackupScheduler, resume.go) })).catch(err => {
