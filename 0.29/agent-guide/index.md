@@ -21,7 +21,7 @@ The user may instead give these in a `p9m.env` file in the project (UI → the n
 
 The token may be limited to one sandbox. Then `GET /sandboxes` lists only that one, `GET /me` returns it as `sandbox`, and creating or deleting sandboxes answers 403. Everything in this guide works with such a token, the sandbox's Docker keys included. The keys do not end with the token: if a token leaked, tell the user to revoke it and to rotate the Docker keys of its sandboxes too.
 
-Every Purgatorium API call sends `Authorization: Bearer p9m_…`. The token acts as the user: it sees and changes only the user's own sandboxes.
+Every Purgatorium API call sends `Authorization: Bearer p9m_…`. A 401 that names a client certificate means that this server [asks programs for one](https://csakaszamok.github.io/p9m/0.29/web-ui/#programs): the user makes it, or asks the server's admin for an invitation link, and you add `--cert <file>.pem` to `curl`. The token acts as the user: it sees and changes only the user's own sandboxes.
 
 ## 1. Find the sandbox and wake it
 

@@ -16,6 +16,8 @@ A client that can only start a local process (stdio) can use `scripts/mcp-stdio.
 {"mcpServers": {"p9m": {"command": "node", "args": ["/path/to/p9m/scripts/mcp-stdio.mjs"], "env": {"P9M_URL": "https://p9m.example.com", "P9M_TOKEN": "p9m_…"}}}}
 ```
 
+A server that [asks for client certificates](https://csakaszamok.github.io/p9m/0.29/web-ui/#programs) asks an MCP client for one too. Use `scripts/mcp-stdio.mjs` for it, with one more variable: `"P9M_CERT": "/path/to/program.pem"`. In a sandbox an agent with a token for that sandbox needs none.
+
 Under the hood it is JSON-RPC over HTTP: one `POST /mcp` per call, no session to open first, so even `curl` can call a tool (`tools/list`, then `tools/call` with the tool's `name` and `arguments`):
 
 [![](../media/mcp-rpc-poster.webp)](../media/mcp-rpc.mp4)

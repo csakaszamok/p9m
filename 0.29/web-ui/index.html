@@ -979,6 +979,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Certificates">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#programs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Programs
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2056,6 +2073,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Certificates">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#programs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Programs
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2169,11 +2203,43 @@
 <li><strong>A public app</strong> opens with any valid certificate of this server. It is not open to the world while this is on.</li>
 <li><strong>A sleeping sandbox</strong> is not woken by somebody without a certificate.</li>
 </ul>
-<p>So these stop working for a program that has no certificate: a webhook or an API call to an app, the Hub's feeds in a reader, and an <a href="../app-access/#from-an-agent-a-script-or-ci">app ticket</a> opened with <code>curl</code>. <code>curl</code> and many programs can be given one (<code>curl --cert</code>). An app's page that calls another app from the browser gets no answer either: browsers show no certificate in such a request, unless it is sent with credentials and needs no preflight. An app never sees the certificate.</p>
+<p>So these stop working for a program that has no certificate: every access token (below), a webhook or an API call to an app, the Hub's feeds in a reader, and an <a href="../app-access/#from-an-agent-a-script-or-ci">app ticket</a> opened with <code>curl</code>. <code>curl</code> and many programs can be given one (<code>curl --cert</code>). An app's page that calls another app from the browser gets no answer either: browsers show no certificate in such a request, unless it is sent with credentials and needs no preflight. An app never sees the certificate.</p>
 <ul>
-<li><strong>Port 8081 is no way round it.</strong> A browser cannot sign in there while it is on, not on the server either.</li>
-<li><strong>Not covered yet:</strong> access tokens and <code>ADMIN_TOKEN</code> (the API, MCP, the Claude Code plugin, <code>docker login</code>), images that <code>REGISTRY_PUBLIC_PULL</code> lets anyone pull, SSH, and the TCP addresses of sandbox ports (<code>…-tcp</code>) work without a certificate. A sandbox's Docker address (<code>…-docker</code>) has certificates of its own.</li>
+<li><strong>Port 8081 is no way round it.</strong> A browser cannot sign in there while it is on, not on the server either, and a script there that sends <code>ADMIN_TOKEN</code> to it has to use the <code>https://</code> address, with a certificate.</li>
+<li><strong>Programs need one too:</strong> an access token and <code>ADMIN_TOKEN</code> count only with a certificate of the same user (<code>ADMIN_TOKEN</code>: the admin's), in the API, in MCP and in the Claude Code plugin. The <a href="../agents/">registry</a> takes any valid certificate, besides the sign-in; also for the images that <code>REGISTRY_PUBLIC_PULL</code> lets anyone pull.</li>
+<li><strong>Inside a sandbox</strong> its programs have no certificate. They reach the registry without one, and the API with a token limited to that same sandbox, at the console's own address. Any other token needs one there too.</li>
+<li><strong>Not covered:</strong> SSH, and the TCP addresses of sandbox ports (<code>…-tcp</code>). A sandbox's Docker address (<code>…-docker</code>) has certificates of its own. A single-use link (an invitation, a project's <code>.p9m</code> folder) works without one.</li>
+<li><strong>What cannot show one stops:</strong> Purgatorium as a connector in claude.ai, and in this version the Claude desktop app's sandboxes (<code>p9m sbx</code> and the install line on <strong>Settings → Claude desktop app</strong>).</li>
 </ul>
+<h3 id="programs">Programs<a class="headerlink" href="#programs" title="Permanent link">&para;</a></h3>
+<p>Make a certificate on <strong>Settings → Certificates → + New certificate → Create a file</strong>, open <strong>For a program</strong> and download the <code>.pem</code> file (the page of an <a href="#certificates">invitation link</a> has it too, for who has no Certificates page): the certificate and its key, without a password. Keep it as a secret, readable by its user only (<code>chmod 600</code>), one file for each program, so that one can be revoked alone.</p>
+<table>
+<thead>
+<tr>
+<th>Program</th>
+<th>How</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>curl</code>, scripts</td>
+<td><code>curl --cert program.pem -H "Authorization: Bearer p9m_…" https://p9m.example.com/sandboxes</code></td>
+</tr>
+<tr>
+<td>The Claude Code plugin</td>
+<td>Save it as <code>.p9m/client.pem</code> in the project</td>
+</tr>
+<tr>
+<td>MCP</td>
+<td><code>scripts/mcp-stdio.mjs</code> with <code>P9M_CERT=/path/to/program.pem</code> (<a href="../mcp/">MCP</a>)</td>
+</tr>
+<tr>
+<td><code>docker login</code>, <code>pull</code>, <code>push</code></td>
+<td>Save it twice, as <code>client.cert</code> and as <code>client.key</code>, in <code>/etc/docker/certs.d/registry.example.com/</code> (with the port, <code>registry.example.com:8443</code>, where it is not 443) on the machine with the Docker engine (rootless: <code>~/.config/docker/certs.d/…</code>; Docker Desktop: <code>~/.docker/certs.d/…</code>, then restart it)</td>
+</tr>
+</tbody>
+</table>
+<p>The <code>curl.exe</code> of Windows itself reads no <code>.pem</code>: use Git Bash's, or give it the <code>.p12</code> file (<code>--cert file.p12:password</code>).</p>
 <p><strong>The way back in</strong>, when no certificate of yours works any more: on the server, in the install directory,</p>
 <div class="highlight"><pre><span></span><code>docker<span class="w"> </span>compose<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>p9m-executor<span class="w"> </span>node<span class="w"> </span>/app/scripts/certificates.mjs<span class="w"> </span>off
 </code></pre></div>
