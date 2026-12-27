@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.29.5-preview] - 2026-12-28
+
+Archives that go by themselves, if you want that. Take this release's `docker-compose.yml`.
+
 ### Added
 
 - **Archives can go by themselves:** with `ARCHIVE_KEEP=90d` in `.env` the server deletes each archived sandbox for good after 90 days ([When archives go by themselves](docs/archive.md#when-archives-go-by-themselves)). Off by default, and nothing goes in the first 7 days after you set it.

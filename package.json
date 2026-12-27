@@ -1,6 +1,6 @@
 {
   "name": "p9m",
-  "version": "0.29.4-preview",
+  "version": "0.29.5-preview",
   "private": true,
   "license": "AGPL-3.0-only",
   "scripts": {
