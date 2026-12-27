@@ -2354,7 +2354,7 @@
 <tr>
 <td><code>GET</code></td>
 <td><code>/certificates</code></td>
-<td>Your client certificates, the admin everyone's (<code>id</code>, <code>owner</code>, <code>name</code>: the device, <code>created_at</code>, <code>expires_at</code>, <code>revoked_at</code>: <code>null</code> while it counts). Nothing asks for them yet (<a href="../web-ui/#certificates">Certificates</a>)</td>
+<td>Your client certificates, the admin everyone's (<code>id</code>, <code>owner</code>, <code>name</code>: the device, <code>created_at</code>, <code>expires_at</code>, <code>revoked_at</code>: <code>null</code> while it counts). See <a href="../web-ui/#certificates">Certificates</a></td>
 </tr>
 <tr>
 <td><code>POST</code></td>
@@ -2364,7 +2364,17 @@
 <tr>
 <td><code>DELETE</code></td>
 <td><code>/certificates/:id</code></td>
-<td>Revoke one (the admin anyone's); the list shows each user's 20 revoked last</td>
+<td>Revoke one (the admin anyone's); the list shows each user's 20 revoked last. Not with a personal access token (403)</td>
+</tr>
+<tr>
+<td><code>GET</code></td>
+<td><code>/certificates/required</code></td>
+<td>Whether the console asks for a client certificate: <code>{ required, shown }</code>; <code>shown</code>: this request came with a valid one of yours</td>
+</tr>
+<tr>
+<td><code>PUT</code></td>
+<td><code>/certificates/required</code></td>
+<td>Turn that on or off (<code>{"required": true}</code>; admin, only in a browser session). On: <code>409</code> unless the browser shows a valid certificate of yours and <code>PUBLIC_URL</code> is an <code>https://</code> address</td>
 </tr>
 <tr>
 <td><code>GET</code></td>

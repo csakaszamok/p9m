@@ -2264,7 +2264,7 @@
 <tbody>
 <tr>
 <td><code>login.admin</code></td>
-<td>Someone signs in with <code>ADMIN_USER</code> / <code>ADMIN_PASSWORD</code>, as <code>admin</code> like everything the admin does then, or is refused (<code>detail.why</code>: <code>bad password</code>, <code>unknown user</code>, <code>throttled</code>, <code>off</code>). What was typed is never kept: a refused sign-in with <code>ADMIN_USER</code> is <code>admin</code> without a <code>role</code>, with any other name <code>anonymous</code></td>
+<td>Someone signs in with <code>ADMIN_USER</code> / <code>ADMIN_PASSWORD</code>, as <code>admin</code> like everything the admin does then, or is refused (<code>detail.why</code>: <code>bad password</code>, <code>unknown user</code>, <code>throttled</code>, <code>off</code>, <code>certificate</code>: <a href="../web-ui/#certificates">no valid client certificate</a>). What was typed is never kept: a refused sign-in with <code>ADMIN_USER</code> is <code>admin</code> without a <code>role</code>, with any other name <code>anonymous</code></td>
 </tr>
 <tr>
 <td><code>login.oidc</code></td>
@@ -2313,6 +2313,10 @@
 <tr>
 <td><code>certificate.revoke</code></td>
 <td>A client certificate is revoked (<code>name</code>); the <code>target</code> names whose it was</td>
+</tr>
+<tr>
+<td><code>certificate.require</code></td>
+<td>The admin turned on or off that the console asks for a client certificate (<code>required</code>)</td>
 </tr>
 <tr>
 <td><code>user.list</code></td>

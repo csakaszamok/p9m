@@ -1812,6 +1812,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#to-0300-the-console-can-ask-for-a-client-certificate" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        To 0.30.0: the console can ask for a client certificate
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#to-0280-gvisor-is-the-default" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2324,6 +2335,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#to-0300-the-console-can-ask-for-a-client-certificate" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        To 0.30.0: the console can ask for a client certificate
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#to-0280-gvisor-is-the-default" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2739,6 +2761,8 @@ docker<span class="w"> </span>compose<span class="w"> </span>pull<span class="w"
 </code></pre></div>
 <p><a id="previews"></a><strong>Previews</strong> (<code>0.29.0-preview</code>, <code>0.29.1-preview</code>) are for trying what is new. They are tested on a Linux server with gVisor only, not with Sysbox, Kata or QEMU, and not on your own computer. A server on a final version is not told of them, and this documentation does not describe them: the <a href="https://github.com/csakaszamok/p9m/releases">release</a> of each says how to get it. From a preview you go on to the next one, or to the final version after it (0.30), but not back: have a backup of the whole server first.</p>
 <p>If <code>.env</code> sets <code>P9M_VERSION</code>, change or remove it. Each release's notes are in the <a href="https://github.com/csakaszamok/p9m/blob/main/CHANGELOG.md">changelog</a>.</p>
+<h2 id="to-0300-the-console-can-ask-for-a-client-certificate">To 0.30.0: the console can ask for a client certificate<a class="headerlink" href="#to-0300-the-console-can-ask-for-a-client-certificate" title="Permanent link">&para;</a></h2>
+<p><strong>Take this version's <code>docker-compose.yml</code></strong>, as the commands above do. Purgatorium writes the console's HTTPS route itself now, into <code>dynamic/console.yml</code>. With an older <code>docker-compose.yml</code> Traefik has two routes for one address and asks no browser for a certificate, so <a href="../web-ui/#certificates">the switch</a> cannot be turned on. If you changed the labels of the <code>p9m</code> service in an override file: its router <code>p9m</code> is for port 80 alone, and <code>websecure</code> in its <code>entrypoints</code> has the same effect.</p>
 <h2 id="to-0280-gvisor-is-the-default">To 0.28.0: gVisor is the default<a class="headerlink" href="#to-0280-gvisor-is-the-default" title="Permanent link">&para;</a></h2>
 <p>New sandboxes run on <a href="../runtimes-templates/#the-gvisor-runtime">gVisor</a> wherever Docker has it, on a Linux server too, also beside sysbox. Existing sandboxes keep their runtime.</p>
 <ul>
