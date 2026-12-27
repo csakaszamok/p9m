@@ -31,6 +31,7 @@ export const ACTIONS: Record<string, ActionEntry> = {
   'GET desktop/choose': off('a page: the sandbox picker of a desktop session request; the choice is POST desktop/choose'),
   'GET settings/ssh-keys': off(PAGE),
   'GET settings/tokens': off(PAGE),
+  'GET settings/certificates': off(PAGE),
   'GET settings/audit': off('a page; its data comes from GET /audit'),
   'GET settings/egress': off('a page; its data comes from GET egress/settings and egress/waiting'),
   'GET assets/[file]': off('static files of the web UI'),
@@ -137,6 +138,10 @@ export const ACTIONS: Record<string, ActionEntry> = {
   'POST tokens': { action: 'token.create', detail: ['name', 'expires', 'scope'] },
   'DELETE tokens/[id]': { action: 'token.revoke', target: { kind: 'token', param: 'id' }, detail: ['not_updated'] },
   'DELETE tokens/self': { action: 'token.revoke', detail: ['not_updated'] },
+  'GET certificates': off('a list of client certificates: whose, for which device, until when; no certificate or key'),
+  // The name of the device; the target names whose it is
+  'POST certificates': { action: 'certificate.create', detail: ['name', 'expires_at'] },
+  'DELETE certificates/[id]': { action: 'certificate.revoke', target: { kind: 'certificate', param: 'id' }, detail: ['name'] },
   'POST ssh-keys': { action: 'ssh_key.add', detail: ['name', 'type', 'fingerprint'] },
   'DELETE ssh-keys/[id]': { action: 'ssh_key.remove', target: { kind: 'ssh-key', param: 'id' }, detail: ['not_updated'] },
   'GET users': { action: 'user.list' },

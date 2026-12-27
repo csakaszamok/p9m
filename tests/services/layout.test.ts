@@ -68,7 +68,7 @@ describe('renderPage: Simple / Advanced', () => {
     expect(html).toContain('data-mode="advanced"')
     expect(html).toMatch(/<button[^>]*data-mode-set="advanced"[^>]*aria-pressed="true"/)
     const rail = /<nav class="rail"[\s\S]*?<\/nav>/.exec(html)![0]
-    expect([...rail.matchAll(/href="([^"]+)"/g)].map(m => m[1])).toEqual(['/overview', '/', '/settings/tokens', '/settings/ssh-keys'])
+    expect([...rail.matchAll(/href="([^"]+)"/g)].map(m => m[1])).toEqual(['/overview', '/', '/settings/tokens', '/settings/ssh-keys', '/settings/certificates'])
     expect(rail).toMatch(/<a class="rail-item adv" href="\/settings\/tokens"/)
     expect(rail).toMatch(/<div class="rail-sec adv">Settings<\/div>/)
   })
@@ -98,6 +98,7 @@ describe('renderPage: Simple / Advanced', () => {
   it('breadcrumbs per page', () => {
     expect(breadcrumb('tokens')).toContain('<span>Settings</span> › <span>Access tokens</span>')
     expect(breadcrumb('ssh-keys')).toContain('<span>Settings</span> › <span>SSH keys</span>')
+    expect(breadcrumb('certificates')).toContain('<span>Settings</span> › <span>Certificates</span>')
     expect(breadcrumb('mine')).toMatch(/<a href="\/" data-crumb-root>Sandboxes<\/a>/)
     expect(breadcrumb('all')).toMatch(/<a href="\/admin" data-crumb-root>All sandboxes<\/a>/)
     expect(page(user)).toContain('data-crumbs')

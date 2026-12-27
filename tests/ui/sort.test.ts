@@ -72,6 +72,17 @@ describe('the tables of the Overview, tokens and SSH keys', () => {
     const tokens = [{ name: 'a', expires_at: null }, { name: 'b', expires_at: '2027-01-02T00:00:00Z' }, { name: 'c', expires_at: '2026-12-20T00:00:00Z' }]
     expect(P.sortRows(tokens, P.tokenColumns(false, short), { key: 'Expires', desc: false }).map((t: { name: string }) => t.name)).toEqual(['c', 'b', 'a'])
   })
+  it('certificates: the state, the user for the admin only, and the name of the file', () => {
+    const certs = [
+      { id: '1', name: 'pc', owner: 'admin', created_at: '2026-01-02', expires_at: '2099-01-02', revoked_at: null },
+      { id: '2', name: 'phone', owner: 'ann', created_at: '2026-01-01', expires_at: '2099-01-01', revoked_at: '2026-02-01' },
+      { id: '3', name: 'old', owner: 'ann', created_at: '2020-01-01', expires_at: '2021-01-01', revoked_at: null },
+    ]
+    expect(certs.map(c => P.certificateState(c))).toEqual(['valid', 'revoked', 'expired'])
+    expect(P.sortRows(certs, P.certificateColumns(true), { key: 'User', desc: false }).map((c: { id: string }) => c.id)).toEqual(['1', '2', '3'])
+    expect(P.certificateColumns(false).map((c: { label: string }) => c.label)).not.toContain('User')
+    expect(['Ann’s phone', 'Árvíz tűrő', '../x', '手机'].map(P.certificateFile)).toEqual(['p9m-ann-s-phone.p12', 'p9m-arviz-turo.p12', 'p9m-x.p12', 'p9m-certificate.p12'])
+  })
   it('SSH keys: the newest first', () => {
     const keys = [{ name: 'a', created_at: '2026-01-02T00:00:00Z' }, { name: 'b', created_at: '2026-12-02T00:00:00Z' }]
     expect(P.sortRows(keys, P.SSH_KEY_COLUMNS, { key: 'Added', desc: true }).map((k: { name: string }) => k.name)).toEqual(['b', 'a'])

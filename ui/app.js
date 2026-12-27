@@ -1546,6 +1546,77 @@ function initTokens() {
   loadTokens()
 }
 
+// ---------- client certificates ----------
+let certificates = null
+async function loadCertificates() {
+  try { certificates = await api('/certificates'); renderCertificates() } catch (e) { $('[data-certificate-rows]').innerHTML = `<tr><td class="error">${esc(e.message)}</td></tr>` }
+}
+const renderCertificates = () => keepingSortFocus(() => {
+  if (!certificates) return
+  const cols = P9mPanel.certificateColumns(isAdmin)
+  $('[data-certificate-head]').innerHTML = P9mPanel.headRow('certificates', cols, sorts.certificates)
+  const d = iso => new Date(iso).toLocaleDateString()
+  moreOf($('[data-certificate-rows]'), 'certificates', 'certificates')
+  const fresh = P9mMore.newcomers('certificates', certificates.map(c => c.id))
+  $('[data-certificate-rows]').innerHTML = certificates.length ? P9mPanel.sortRows(certificates, cols, sorts.certificates).map(c => {
+    const state = P9mPanel.certificateState(c)
+    return `<tr${fresh.has(c.id) ? ' data-keep' : ''}>
+      <td>${esc(c.name)}</td>${isAdmin ? `<td>${esc(c.owner)}</td>` : ''}<td>${esc(d(c.created_at))}</td><td>${esc(d(c.expires_at))}</td>
+      <td>${state === 'valid' ? 'valid' : `<span class="muted">${state}${c.revoked_at ? ` ${esc(d(c.revoked_at))}` : ''}</span>`}</td>
+      <td>${state === 'valid' ? `<button class="danger" data-revoke-certificate="${esc(c.id)}" data-certificate-name="${esc(c.name)}">Revoke</button>` : ''}</td></tr>`
+  }).join('') : `<tr><td class="muted" colspan="${cols.length}">No certificates yet.</td></tr>`
+})
+
+function initCertificates() {
+  redraw = renderCertificates
+  const dlg = $('[data-certificate-dialog]'), form = $('[data-certificate-form]'), made = $('[data-certificate-created]'), err = $('[data-certificate-error]')
+  $('[data-certificate-owner]').hidden = !isAdmin
+  $('[data-new-certificate]').addEventListener('click', () => {
+    form.reset()
+    form.owner.placeholder = me
+    err.hidden = true
+    dlg.showModal()
+  })
+  // On this page only until the dialog is closed: the server keeps neither
+  let file = null
+  form.addEventListener('submit', async ev => {
+    if (ev.submitter?.value !== 'create') return
+    ev.preventDefault()
+    const owner = isAdmin ? form.owner.value.trim() : ''
+    // Two clicks would make two
+    ev.submitter.disabled = true
+    try {
+      const c = await api('/certificates', { method: 'POST', body: JSON.stringify({ name: form.elements.name.value, ...(owner ? { owner } : {}) }) })
+      dlg.close()
+      file = { name: P9mPanel.certificateFile(c.name), bytes: Uint8Array.from(atob(c.file), ch => ch.charCodeAt(0)) }
+      $('[data-certificate-for]').textContent = `${c.name} (${c.owner})`
+      $('[data-certificate-password]').textContent = c.password
+      $('[data-certificate-copy]').textContent = 'Copy'
+      made.showModal()
+      loadCertificates()
+    } catch (e) { err.textContent = e.message; err.hidden = false } finally { ev.submitter.disabled = false }
+  })
+  made.addEventListener('close', () => { file = null; $('[data-certificate-password]').textContent = '' })
+  $('[data-certificate-copy]').addEventListener('click', async e => {
+    await navigator.clipboard.writeText($('[data-certificate-password]').textContent)
+    e.target.textContent = 'Copied'
+  })
+  $('[data-certificate-download]').addEventListener('click', () => {
+    if (!file) return
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(new Blob([file.bytes], { type: 'application/x-pkcs12' }))
+    a.download = file.name
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+  })
+  $('[data-certificate-rows]').addEventListener('click', async e => {
+    const b = e.target.closest('button[data-revoke-certificate]')
+    if (!b || !await confirmDialog(`Revoke the certificate of "${b.dataset.certificateName}"? This cannot be undone: the device then needs a new one.`, 'Revoke')) return
+    try { await api(`/certificates/${encodeURIComponent(b.dataset.revokeCertificate)}`, { method: 'DELETE' }); loadCertificates() } catch (e) { alert(e.message) }
+  })
+  loadCertificates()
+}
+
 // ---------- outgoing traffic: the Outgoing tab, the notice, the admin's page (ui/egress.js builds the HTML) ----------
 const egressPath = name => `/sandboxes/${encodeURIComponent(name)}/egress`
 // The view last drawn in the tab: its shape (what a poll does not change in place), and the view for Make these the
@@ -1835,6 +1906,7 @@ if (view === 'mine' || view === 'all') initSandboxes()
 if (view === 'overview') initOverview()
 if (view === 'tokens') initTokens()
 if (view === 'ssh-keys') initSshKeys()
+if (view === 'certificates') initCertificates()
 if (view === 'audit') P9mAudit.initPage(document, { api, win: window })
 if (view === 'egress') initEgressSettings()
 // Settings → Outgoing traffic polls it itself (loadEgressSettings): once every 30 s there too

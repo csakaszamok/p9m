@@ -3,6 +3,7 @@
 #   - the admin's password, ADMIN_TOKEN, a personal token, one limited to a sandbox and the desktop app's (creator) token,
 #     OIDC with a provider of this test's (tests/compose/oidc-provider.yml), docker login, MCP, the device sign-in and its
 #     project link, which works once;
+#   - a client certificate: made in the admin's browser session, opened with its password, of the server's own CA, revoked;
 #   - a sandbox's generated SSH key is closed to the web's group at the executor's start, and its download works;
 #   - signing out: a copy of the cookie is refused, another browser's is not; "Sign everyone out" ends all of them, and no
 #     token;
@@ -183,6 +184,22 @@ code=$(with "$scoped" GET "/sandboxes/p9m-$SLEEPS"); expect 200 "$code" "the sco
 code=$(with "$scoped" GET "/sandboxes/p9m-$RUNS"); [[ "$code" =~ ^40[34]$ ]] || fail "the scoped token reaches another sandbox: $code"
 code=$(with "$scoped" POST /tokens -d '{"name":"more"}'); expect 403 "$code" "the scoped token making a token"
 pass "ADMIN_TOKEN, a personal token, and one that reaches its own sandbox only"
+
+code=$(with "$personal" POST /certificates -d '{"name":"phone"}'); expect 403 "$code" "a personal token making a client certificate"
+code=$(browser "$UI_HOST" "$admin_a" POST /certificates -H 'Content-Type: application/json' -d "{\"name\":\"phone-$id\",\"owner\":\"$USER_MAIL\"}"); expect 201 "$code" "making a client certificate"
+certificate=$(jq -r .id "$work/body")
+jq -r .file "$work/body" | base64 -d > "$work/phone.p12"
+p12=$(jq -r .password "$work/body")
+openssl pkcs12 -in "$work/phone.p12" -passin "pass:$p12" -nodes -out "$work/phone.pem" 2>"$work/openssl" || fail "the certificate's file does not open with its password: $(cat "$work/openssl")"
+[ "$(openssl pkey -in "$work/phone.pem" -pubout 2>/dev/null)" = "$(openssl x509 -in "$work/phone.pem" -noout -pubkey)" ] || fail "the key in the file is not the certificate's"
+[ "$(openssl x509 -in "$work/phone.pem" -noout -serial | tr 'A-F' 'a-f')" = "serial=$certificate" ] || fail "the certificate has another number than the list: $(openssl x509 -in "$work/phone.pem" -noout -serial)"
+# The CA as the login service keeps it
+docker compose exec -T p9m-login node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync("/app/data/login/certificates.json", "utf8")).ca.cert)' > "$work/ca.pem"
+openssl verify -CAfile "$work/ca.pem" -purpose sslclient "$work/phone.pem" >/dev/null 2>"$work/openssl" || fail "openssl does not take the certificate for a client's: $(cat "$work/openssl")"
+code=$(browser "$UI_HOST" "$admin_a" DELETE "/certificates/$certificate"); expect 200 "$code" "revoking the certificate"
+code=$(browser "$UI_HOST" "$admin_a" GET /certificates); expect 200 "$code" "the list of certificates"
+[ "$(jq -r --arg id "$certificate" '.[] | select(.id == $id) | .owner + " " + (.revoked_at != null | tostring)' "$work/body")" = "$USER_MAIL true" ] || fail "the list does not show it as the user's, revoked: $(said)"
+pass "a client certificate: made for a user by the admin, opened with its password, of the server's CA, revoked"
 
 user_a=$(user_in "$USER_MAIL") || exit 1
 user_b=$(user_in "$USER_MAIL") || exit 1

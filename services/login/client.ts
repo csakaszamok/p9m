@@ -13,7 +13,7 @@ export class LoginDownError extends Error {
 
 const WHYS: Record<ProofRefused['why'], true> = {
   missing: true, malformed: true, signature: true, expired: true, 'wrong use': true,
-  'limited token': true, 'signed out': true, 'revoked token': true, 'not an admin': true,
+  'limited token': true, 'signed out': true, 'revoked token': true, 'not an admin': true, 'a token': true,
 }
 
 /** The answer's JSON; undefined when it is none (JSON.parse's own error quotes the text, which may hold a token) */

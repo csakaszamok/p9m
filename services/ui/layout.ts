@@ -66,7 +66,7 @@ export function updateNotice(info: RepoInfo): string {
   return `<a class="update-notice${later ? ' later' : ''}" href="${info.url}/releases/tag/v${escapeHtml(v)}" target="_blank" rel="noopener" title="${title}">v${escapeHtml(v)} ${later ? 'out' : 'available'}</a>`
 }
 
-export type View = 'overview' | 'mine' | 'all' | 'tokens' | 'ssh-keys' | 'audit' | 'egress'
+export type View = 'overview' | 'mine' | 'all' | 'tokens' | 'ssh-keys' | 'certificates' | 'audit' | 'egress'
 
 // The rail's icons: 20 px strokes in the text colour
 const icon = (d: string) => `<svg class="rail-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`
@@ -76,6 +76,7 @@ const RAIL_ICONS = {
   all: icon('<path d="M10 2.5 17.5 6.5 10 10.5 2.5 6.5Z"/><path d="m2.5 10 7.5 4 7.5-4M2.5 13.5l7.5 4 7.5-4"/>'),
   tokens: icon('<circle cx="6.5" cy="13.5" r="3.5"/><path d="m9 11 8-8M14 6l2 2M12 8l1.5 1.5"/>'),
   'ssh-keys': icon('<rect x="2.5" y="3.5" width="15" height="13" rx="1.5"/><path d="m6 8 2.5 2L6 12M10.5 12.5H14"/>'),
+  certificates: icon('<rect x="2.5" y="3.5" width="15" height="10" rx="1.5"/><path d="M5.5 7h5M5.5 10h3"/><circle cx="13.5" cy="11.5" r="2.5"/><path d="m12 13.5-.5 4 2-1.2 2 1.2-.5-4"/>'),
   audit: icon('<path d="M5 2.5h7l3 3v12H5Z"/><path d="M12 2.5v3h3M7.5 9.5h5M7.5 12.5h5M7.5 15.5h3"/>'),
   egress: icon('<path d="M10 17.5V6M5.5 10.5 10 6l4.5 4.5"/><path d="M3.5 2.5h13"/>'),
 }
@@ -89,7 +90,7 @@ export function initials(sub: string): string {
 }
 
 /** The left rail: what Simple hides is marked adv. A user (USER_CONSOLE) has the sandboxes only; with advanced also
- *  the Overview of theirs, their tokens and SSH keys (All sandboxes, the Audit log, Outgoing traffic are the admin's). */
+ *  the Overview of theirs, their tokens, SSH keys and certificates (All sandboxes, the Audit log, Outgoing traffic are the admin's). */
 export function railNav(view: View, role: 'admin' | 'user'): string {
   const item = (href: string, label: string, v: View, adv = false, mark = '') => {
     const on = v === view
@@ -102,6 +103,7 @@ export function railNav(view: View, role: 'admin' | 'user'): string {
     <div class="rail-sec adv">Settings</div>
     ${item('/settings/tokens', 'Access tokens', 'tokens', true)}
     ${item('/settings/ssh-keys', 'SSH keys', 'ssh-keys', true)}
+    ${item('/settings/certificates', 'Certificates', 'certificates', true)}
   </nav>`
   if (role !== 'admin') return `<nav class="rail" data-rail aria-label="Main">
     ${item('/', 'Sandboxes', 'mine')}
@@ -113,6 +115,7 @@ export function railNav(view: View, role: 'admin' | 'user'): string {
     <div class="rail-sec adv">Settings</div>
     ${item('/settings/tokens', 'Access tokens', 'tokens', true)}
     ${item('/settings/ssh-keys', 'SSH keys', 'ssh-keys', true)}
+    ${item('/settings/certificates', 'Certificates', 'certificates', true)}
     ${item('/settings/audit', 'Audit log', 'audit', true)}
     ${item('/settings/egress', 'Outgoing traffic', 'egress', true, ' <span class="rail-mark" data-egress-admin-mark hidden></span>')}
   </nav>`
@@ -126,6 +129,7 @@ export function breadcrumb(view: View): string {
     overview: '<span>Overview</span>',
     tokens: '<span>Settings</span> › <span>Access tokens</span>',
     'ssh-keys': '<span>Settings</span> › <span>SSH keys</span>',
+    certificates: '<span>Settings</span> › <span>Certificates</span>',
     audit: '<span>Settings</span> › <span>Audit log</span>',
     egress: '<span>Settings</span> › <span>Outgoing traffic</span>',
   }[view]
@@ -403,6 +407,31 @@ export const SSH_KEYS_VIEW_BODY = `
     <div class="actions"><button class="primary">Add key</button></div>
   </form>
 </section>${CONFIRM_DIALOG}`
+
+export const CERTIFICATES_VIEW_BODY = `
+<section class="tokens">
+  <div class="list-head"><h1>Certificates</h1><button class="primary" data-new-certificate>+ New certificate</button></div>
+  <p class="muted">A client certificate is for one device of one user, and is valid for a year. <strong>This version does not ask for one yet:</strong> you can make them and put them on your devices, and everyone signs in as before.</p>
+  <table class="grid"><thead data-certificate-head></thead><tbody data-certificate-rows><tr><td class="muted">Loading…</td></tr></tbody></table>
+</section>
+<dialog data-certificate-dialog>
+  <form method="dialog" data-certificate-form>
+    <h2>New certificate</h2>
+    <label>Device<input name="name" required maxlength="40" placeholder="phone"></label>
+    <label data-certificate-owner hidden>User <small class="muted">you, or the e-mail address of another user</small><input name="owner" maxlength="320" autocomplete="off" spellcheck="false"></label>
+    <p class="error" data-certificate-error hidden></p>
+    <div class="actions"><button value="cancel" formnovalidate>Cancel</button><button class="primary" value="create">Create</button></div>
+  </form>
+</dialog>
+<dialog data-certificate-created>
+  <h2>Save this certificate now</h2>
+  <p class="muted">Neither the file nor its password will be shown again. It is for <strong data-certificate-for></strong>.</p>
+  <p><button class="primary" data-certificate-download>Download the file</button></p>
+  <p class="muted">The device asks for this password when you open the file there:</p>
+  <div class="copy"><code data-certificate-password></code><button data-certificate-copy>Copy</button></div>
+  <p class="muted">Whoever has both the file and the password has the certificate: do not send them together. Delete the file once it is on the device.</p>
+  <form method="dialog"><div class="actions"><button>Done</button></div></form>
+</dialog>${CONFIRM_DIALOG}`
 
 export const TOKENS_VIEW_BODY = `
 <section class="tokens">

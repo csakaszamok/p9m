@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- **Client certificates for your devices, the first part.** **Settings → Certificates** makes one for a device, lists them and revokes them; the admin does it for every user. Purgatorium does not ask for them yet: signing in to the console with one comes in a later preview ([Certificates](docs/web-ui.md#certificates)).
+
 ### Changed
 
 - **Even versions are final, odd ones are previews.** New features come out first as previews (`0.29.0-preview`, `0.29.1-preview`), tested on a Linux server with gVisor only; the next even version (0.30) has them as final, tested with every runtime. A server on a final version is not told of previews, and an upgrade may pass over them: from 0.28 straight to 0.30 ([Upgrading](docs/upgrading.md#previews)).

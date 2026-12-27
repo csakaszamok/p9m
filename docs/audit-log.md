@@ -32,6 +32,8 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 | `token.list` | Someone lists their tokens (or the admin, everyone's) |
 | `ssh_key.add` | An SSH public key is added (`name`, `type`, `fingerprint`) |
 | `ssh_key.remove` | An SSH key is removed (`not_updated`: the sandboxes it could not be taken out of yet) |
+| `certificate.create` | A client certificate is made (the device's `name`, `expires_at`), never the certificate, its key or its password; the `target` names whose it is |
+| `certificate.revoke` | A client certificate is revoked (`name`); the `target` names whose it was |
 | `user.list` | The admin lists the accounts |
 | `user.remove` | The admin forgets an account's stats row (`DELETE /users/:account`) |
 | `name.list` | The admin lists the names of deleted sandboxes, with their owners |
