@@ -26,7 +26,7 @@ function open(o: { hash?: string; ua?: string; touch?: number; answers?: Record<
   })
   vm.runInNewContext(source, {
     document: { querySelector: $, querySelectorAll: (s: string) => s === '[data-steps]' ? steps : buttons }, window: { addEventListener: () => {} },
-    location: { hash: o.hash ?? `#${CODE}` }, navigator: { userAgent: o.ua ?? 'Windows NT 10.0', maxTouchPoints: o.touch ?? 0 }, fetch,
+    location: { hash: o.hash ?? `#${CODE}`, origin: 'https://p9m.x.test' }, navigator: { userAgent: o.ua ?? 'Windows NT 10.0', maxTouchPoints: o.touch ?? 0 }, fetch,
     sessionStorage: { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v), removeItem: (k: string) => kept.delete(k) },
     Date: { now: () => o.now ?? 1000 },
   })
@@ -59,6 +59,7 @@ describe('ui/invite.js', () => {
     expect(open({ kept: new Map(p.kept), now: 1000 + 3600_000 }).$('[data-invite-password]').textContent).toBe('')
     again.$('[data-invite-done]').click()
     expect([p.kept.size, again.$('[data-invite-password]').textContent]).toEqual([0, ''])
+    expect(again.$('[data-invite-state]').textContent).toMatch(/Close the browser.*open https:\/\/p9m\.x\.test again.*choose the new one/)
   })
 
   it('one for the apps of a sandbox: says which, and that the app is what to open', async () => {
@@ -68,7 +69,6 @@ describe('ui/invite.js', () => {
     expect(p.$('[data-invite-state]').textContent).toContain('it opens the apps of p9m-shop')
     p.$('[data-invite-get]').click()
     await p.settle()
-    expect([p.$('[data-invite-open]').hidden, p.$('[data-invite-open-app]').hidden]).toEqual([true, false])
     p.$('[data-invite-done]').click()
     expect(p.$('[data-invite-state]').textContent).toContain('the address of the app')
   })

@@ -11,6 +11,7 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 ### Changed
 
 - **Settings → Certificates is called *mTLS certificates* now,** so that it is not taken for the HTTPS certificate or a sandbox's Docker keys. Its page says why the button that asks everyone for one is grey.
+- **The page of an invitation link is easier to follow:** first the button that gives the certificate, then download, install and what comes next, in that order.
 
 ## [0.29.1-preview] - 2026-12-27
 

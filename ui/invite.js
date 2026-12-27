@@ -37,8 +37,6 @@
 
   const whose = i => {
     $('[data-invite-state]').textContent = i.sandbox ? `For the device “${i.name}”: it opens the apps of ${i.sandbox}.` : `For the device “${i.name}” of ${i.owner}.`
-    $('[data-invite-open]').hidden = !!i.sandbox
-    $('[data-invite-open-app]').hidden = !i.sandbox
   }
   let given = null
   function show(g) {
@@ -119,7 +117,7 @@
     const of = given.sandbox
     given = null
     $('[data-invite-password]').textContent = ''
-    over(`Done. Close the browser with all its windows, and open ${of ? 'the address of the app' : 'this server'} again.`)
+    over(`Almost done. Close the browser with all its windows. Then open ${of ? 'the address of the app you were given' : location.origin} again: the browser asks which certificate to use, choose the new one. You can delete the file you downloaded.`)
   })
   // Another invitation opened in the same tab
   window.addEventListener('hashchange', () => location.reload())
