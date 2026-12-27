@@ -37,7 +37,7 @@ import { pathToFileURL } from "node:url";
 import { readBody } from "./services/http";
 import { bodyLimit } from "./services/bodyLimit";
 import { attachTerminals } from "./services/terminalServer";
-import { clientAddress, startTraefikWatch, takeCertificate } from "./services/clientAddress";
+import { clientAddress, startTraefikWatch, takeCertificate, fromTraefik } from "./services/clientAddress";
 import { askedWith, takeProof, withLogin } from "./services/login/context";
 import { initLogin } from "./services/login/index";
 import { answerWith, goneSignal } from "./services/webAnswer";
@@ -248,7 +248,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, internal: boole
   // Who is asking, asked once, before anything needs it (the body limit is the first)
   const who = askedWith(path, req, scriptProof);
   // With a certificate asked for, a sandbox's own programs do with its token
-  const from = who.authorization && !certificate && certificatesAsked() ? await callingSandbox(addressOf(req)) : null;
+  const from = who.authorization && !certificate && certificatesAsked() && await fromTraefik(req.socket.remoteAddress) ? await callingSandbox(addressOf(req)) : null;
   await withLogin({ ...who, ...(certificate ? { certificate } : {}), ...(from ? { from } : {}) }, () => answer(req, res, path));
 }
 

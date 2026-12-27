@@ -4,7 +4,7 @@ import { sandboxDir } from './sandboxPaths'
 export interface Names { reverse(ip: string): Promise<string[]>; resolve4(name: string): Promise<string[]> }
 let docker: Names | null = null
 async function dockerNames(): Promise<Names> {
-  if (!docker) { const { promises } = await import('node:dns'); docker = new promises.Resolver({ timeout: 1000, tries: 2 }) }
+  if (!docker) { const { promises } = await import('node:dns'); docker = new promises.Resolver({ timeout: 1000, tries: 1 }) }
   return docker
 }
 

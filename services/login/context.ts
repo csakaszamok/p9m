@@ -182,7 +182,7 @@ export const signedIn = (): boolean => !!contexts.getStore()?.proved
 
 /** What a refused request is told: a program that only lacks a certificate has to hear that */
 export const whyUnauthorized = (): string => contexts.getStore()?.needs
-  ? 'Unauthorized: this server asks programs for a client certificate too. Make one for a program in the console, under Certificates, and send it with the request (curl --cert)'
+  ? 'Unauthorized: this server asks programs for a client certificate too. Make one for a program in the console, under Certificates, or ask the admin for an invitation link, and send it with the request (curl --cert)'
   : 'Unauthorized'
 
 /** Another credential in the same request (docker login's password). Throws LoginDownError */

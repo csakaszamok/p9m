@@ -52,6 +52,10 @@ ${faviconTag()}</head>
       <p>The password for the file:</p>
       <div class="copy"><code data-invite-password></code><button type="button" data-invite-copy>Copy</button></div>
       <p><button type="button" class="primary wide" data-invite-download>Download the file</button></p>
+      <details><summary>For a program</summary>
+        <p class="muted">curl, Docker, MCP and scripts read this form. It has no password: whoever has the file has the certificate.</p>
+        <p><button type="button" data-invite-pem>Download for a program (.pem)</button></p>
+      </details>
       <p>When the certificate is installed, close the browser with all its windows, and open <a href="/">this server</a>. The browser asks which certificate to use: choose this one.</p>
       <p><button type="button" class="wide" data-invite-done>It is installed: forget the file and the password</button></p>
     </div>

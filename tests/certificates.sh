@@ -277,7 +277,7 @@ for c in - admin.program; do code=$(at "$c" "$registry" /v2/ -H "Authorization: 
 pass "the registry opens only with a certificate"
 
 if [ -n "$FULL" ]; then
-  inner() { sbx "$FULL" wget -S -O /dev/null "${@:2}" "http://$1" 2>&1 | sed -n 's#.*HTTP/1\.[01] \([0-9]*\).*#\1#p' | head -1; }
+  inner() { sbx "$FULL" wget -S -O /dev/null "${@:2}" "http://$1" 2>&1 | sed -n 's#.*HTTP/1\.[01] \([0-9]*\).*#\1#p' | head -1 || true; }
   becomes 200 20 "inside the sandbox, its own token" inner "$UI_HOST/sandboxes/$FULL" --header "Authorization: Bearer $limited"
   code=$(inner "$UI_HOST/sandboxes" --header "Authorization: Bearer $token"); expect 401 "$code" "inside the sandbox, another token"
   code=$(inner "$registry/v2/"); expect 401 "$code" "inside the sandbox, the registry"

@@ -83,22 +83,22 @@ Give everyone who opens the console, the Hub or an app a certificate before that
 
 So these stop working for a program that has no certificate: every access token (below), a webhook or an API call to an app, the Hub's feeds in a reader, and an [app ticket](app-access.md#from-an-agent-a-script-or-ci) opened with `curl`. `curl` and many programs can be given one (`curl --cert`). An app's page that calls another app from the browser gets no answer either: browsers show no certificate in such a request, unless it is sent with credentials and needs no preflight. An app never sees the certificate.
 
-- **Port 8081 is no way round it.** A browser cannot sign in there while it is on, not on the server either.
+- **Port 8081 is no way round it.** A browser cannot sign in there while it is on, not on the server either, and a script there that sends `ADMIN_TOKEN` to it has to use the `https://` address, with a certificate.
 - **Programs need one too:** an access token and `ADMIN_TOKEN` count only with a certificate of the same user (`ADMIN_TOKEN`: the admin's), in the API, in MCP and in the Claude Code plugin. The [registry](agents.md) takes any valid certificate, besides the sign-in; also for the images that `REGISTRY_PUBLIC_PULL` lets anyone pull.
-- **Inside a sandbox** its programs have no certificate. They reach the registry without one, and the API with a token limited to that same sandbox. Any other token needs one there too.
+- **Inside a sandbox** its programs have no certificate. They reach the registry without one, and the API with a token limited to that same sandbox, at the console's own address. Any other token needs one there too.
 - **Not covered:** SSH, and the TCP addresses of sandbox ports (`…-tcp`). A sandbox's Docker address (`…-docker`) has certificates of its own. A single-use link (an invitation, a project's `.p9m` folder) works without one.
 - **What cannot show one stops:** Purgatorium as a connector in claude.ai, and in this version the Claude desktop app's sandboxes (`p9m sbx` and the install line on **Settings → Claude desktop app**).
 
 ### Programs
 
-Make a certificate on **Settings → Certificates → + New certificate → Create a file**, open **For a program** and download the `.pem` file: the certificate and its key, without a password. Keep it as a secret, readable by its user only (`chmod 600`), one file for each program, so that one can be revoked alone.
+Make a certificate on **Settings → Certificates → + New certificate → Create a file**, open **For a program** and download the `.pem` file (the page of an [invitation link](#certificates) has it too, for who has no Certificates page): the certificate and its key, without a password. Keep it as a secret, readable by its user only (`chmod 600`), one file for each program, so that one can be revoked alone.
 
 | Program | How |
 |---|---|
 | `curl`, scripts | `curl --cert program.pem -H "Authorization: Bearer p9m_…" https://p9m.example.com/sandboxes` |
 | The Claude Code plugin | Save it as `.p9m/client.pem` in the project |
 | MCP | `scripts/mcp-stdio.mjs` with `P9M_CERT=/path/to/program.pem` ([MCP](mcp.md)) |
-| `docker login`, `pull`, `push` | Save it twice, as `client.cert` and as `client.key`, in `/etc/docker/certs.d/registry.example.com/` on the machine with the Docker engine (rootless: `~/.config/docker/certs.d/…`; Docker Desktop: `~/.docker/certs.d/…`, then restart it) |
+| `docker login`, `pull`, `push` | Save it twice, as `client.cert` and as `client.key`, in `/etc/docker/certs.d/registry.example.com/` (with the port, `registry.example.com:8443`, where it is not 443) on the machine with the Docker engine (rootless: `~/.config/docker/certs.d/…`; Docker Desktop: `~/.docker/certs.d/…`, then restart it) |
 
 The `curl.exe` of Windows itself reads no `.pem`: use Git Bash's, or give it the `.p12` file (`--cert file.p12:password`).
 

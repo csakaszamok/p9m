@@ -11,7 +11,7 @@ import { registryHost, uiHost, userHostSetting } from './uiHost'
  * the console's asks the browser for a certificate of it, which a browser without one does not notice, and passes on
  * what it got. With the switch on so do all others: the apps' (their TLS options are the default ones), the Hub's and
  * the catch-all of sleeping sandboxes, and the registry's is asked for at /auth/app (decide.ts), on port 80 too, before
- * the router of its labels. Traefik refuses nobody: which certificate counts, and whether one is needed, is
+ * the router of its labels; that route is there also while it is not known whether the switch is on, as nothing else asks for it. Traefik refuses nobody: which certificate counts, and whether one is needed, is
  * p9m-login's to say (services/login/certificates.ts).
  */
 
@@ -51,21 +51,20 @@ ${all ? '      middlewares: [p9m-client-certificate]\n' : ''}      tls: {}
       service: p9m@docker
       middlewares: [${all ? 'p9m-client-certificate, ' : ''}wake-path@docker]
       tls: {}
-${all ? `    p9m-registry:
+${required !== false ? `    p9m-registry:
       rule: ${JSON.stringify(`Host(\`${registryHost(env)}\`)`)}
       priority: 1000
       entryPoints: [web, websecure]
       service: registry@docker
-      middlewares: [p9m-client-certificate, p9m-registry-auth]
-` : ''}${ca ? `  middlewares:
-    p9m-client-certificate:
+      middlewares: [${ca ? 'p9m-client-certificate, ' : ''}p9m-registry-auth]
+` : ''}${ca || required !== false ? '  middlewares:\n' : ''}${ca ? `    p9m-client-certificate:
       passTLSClientCert:
         pem: true
-${all ? `    p9m-registry-auth:
+` : ''}${required !== false ? `    p9m-registry-auth:
       forwardAuth:
         address: http://p9m-internal:3001/auth/app
         trustForwardHeader: true
-` : ''}tls:
+` : ''}${ca ? `tls:
   options:
 ${asks('p9m-console')}${all ? asks('default') : ''}` : ''}`
 }

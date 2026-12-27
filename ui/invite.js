@@ -98,16 +98,18 @@
       e.target.textContent = 'Copied'
     } catch { getSelection().selectAllChildren($('[data-invite-password]')) }
   })
-  $('[data-invite-download]').addEventListener('click', () => {
+  function save(name, content, type) {
     const a = document.createElement('a')
-    a.href = URL.createObjectURL(new Blob([Uint8Array.from(atob(given.file), ch => ch.charCodeAt(0))], { type: 'application/x-pkcs12' }))
-    a.download = P9mPanel.certificateFile(given.name)
+    a.href = URL.createObjectURL(new Blob([content], { type }))
+    a.download = name
     document.body.appendChild(a)
     a.click()
     a.remove()
     // Safari asks first whether to download it, and reads it only then
     setTimeout(() => URL.revokeObjectURL(a.href), 10 * 60_000)
-  })
+  }
+  $('[data-invite-download]').addEventListener('click', () => save(P9mPanel.certificateFile(given.name), Uint8Array.from(atob(given.file), ch => ch.charCodeAt(0)), 'application/x-pkcs12'))
+  $('[data-invite-pem]').addEventListener('click', () => save(P9mPanel.certificateFile(given.name).replace(/\.p12$/, '.pem'), given.pem, 'application/x-pem-file'))
   $('[data-invite-done]').addEventListener('click', () => {
     forget()
     given = null
