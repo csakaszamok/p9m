@@ -365,7 +365,7 @@ if has "$(docker info --format '{{json .Runtimes}}')" '"gvisor"'; then
   gvisor_image=$(sed -n 's/^ *image: *\([^ ]*foxglove:[^ ]*-gvisor\) *$/\1/p' "$here/../runtimes/gvisor.yaml" | head -1)
   [ -n "$gvisor_image" ] || fail "runtimes/gvisor.yaml names no foxglove image"
   own_kernel() { # own_kernel <image> <OCI runtime>: the create body of a sandbox with what only a kernel of its own makes safe
-    printf '{"Image":"%s","Labels":{"com.docker.compose.project":"%s","com.docker.compose.service":"sandbox","com.docker.compose.project.working_dir":"/opt/sandboxes/admin/%s"},"HostConfig":{"Runtime":"%s","NetworkMode":"none","CapAdd":["ALL"],"SecurityOpt":["seccomp=unconfined","apparmor=unconfined","systempaths=unconfined"],"MaskedPaths":[],"ReadonlyPaths":[]}}' \
+    printf '{"Image":"%s","Labels":{"com.docker.compose.project":"%s","com.docker.compose.service":"sandbox","com.docker.compose.project.working_dir":"/opt/sandboxes/admin/%s"},"HostConfig":{"Runtime":"%s","NetworkMode":"none","CapAdd":["ALL"],"SecurityOpt":["seccomp=unconfined","apparmor=unconfined"],"MaskedPaths":[],"ReadonlyPaths":[]}}' \
       "$1" "$probe_sandbox" "$probe_sandbox" "$2"
   }
   out=$(as_p9m POST "/containers/create?name=$probe_sandbox" "$(own_kernel "$gvisor_image" gvisor)")
