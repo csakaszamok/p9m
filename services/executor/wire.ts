@@ -232,6 +232,7 @@ export const OP_SCHEMAS: Schemas = {
   'host.webNetworks': s(none),
 
   'sandboxes.list': s(object({ name }, { optional: ['name'] })),
+  'archive.owners': s(none),
   'sandboxes.pause': s(none),
   'sandboxes.resume': s(none),
   'sandbox.state': s(withName({ listed: bool }, ['listed'])),

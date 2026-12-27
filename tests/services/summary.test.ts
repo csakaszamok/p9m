@@ -1,8 +1,9 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { summaryFor, archivedOwners } from '../../services/summary'
+import { summaryFor } from '../../services/summary'
+import { archivedOwners } from '../../services/executor/archived'
 
 const live = [
   { name: 'p9m-a', owner: 'alice@x', status: 'running' },
@@ -36,6 +37,20 @@ describe('summaryFor', () => {
 })
 
 // Being created: it takes a place already; never "asleep · not counted" while it is made
+describe('summaryFor, the archived ones', () => {
+  it('are asked of the executor: the web has no folder of theirs', async () => {
+    const asked = vi.fn(async (_caller: unknown, op: string) => (op === 'archive.owners' ? ['alice@x', 'bob@x', 'bob@x'] : []))
+    vi.doMock('../../services/executor', () => ({ executor: () => ({ call: asked }), systemCaller: (task: string) => ({ sub: 'system', role: 'system', via: 'system', task }) }))
+    vi.resetModules()
+    try {
+      const fresh = await import('../../services/summary')
+      expect(await fresh.summaryFor(alice)).toMatchObject({ archived: 1 })
+      expect(await fresh.summaryFor(admin)).toMatchObject({ archived: 3 })
+      expect(asked).toHaveBeenCalledWith(expect.objectContaining({ task: 'summary' }), 'archive.owners', {})
+    } finally { vi.doUnmock('../../services/executor'); vi.resetModules() }
+  })
+})
+
 describe('summaryFor, a sandbox being created', () => {
   it('counts as running, not asleep', async () => {
     const list = async () => [{ name: 'p9m-n', owner: 'alice@x', status: 'creating' }]

@@ -55,10 +55,11 @@ describe('renderPage: Simple / Advanced', () => {
     expect(html).not.toContain('class="mode-switch"')
     expect(page(admin)).toMatch(/<button[^>]*data-mode-set="advanced"[^>]*aria-pressed="true"/)
   })
-  it("a user's rail holds only the sandboxes: the rest is the admin's", () => {
+  it("a user's rail holds the sandboxes and their certificates: the rest is the admin's", () => {
     const rail = /<nav class="rail"[\s\S]*?<\/nav>/.exec(page(user))![0]
-    expect([...rail.matchAll(/href="([^"]+)"/g)].map(m => m[1])).toEqual(['/'])
-    expect(rail).not.toContain('Settings')
+    expect([...rail.matchAll(/href="([^"]+)"/g)].map(m => m[1])).toEqual(['/', '/settings/certificates'])
+    // Nothing that the Simple view hides
+    expect(rail).not.toContain(' adv')
   })
   it('USER_CONSOLE=advanced: a user has the switch, and in the rail Overview, tokens and SSH keys (what Simple hides)', () => {
     vi.stubEnv('USER_CONSOLE', 'advanced')
@@ -70,7 +71,9 @@ describe('renderPage: Simple / Advanced', () => {
     const rail = /<nav class="rail"[\s\S]*?<\/nav>/.exec(html)![0]
     expect([...rail.matchAll(/href="([^"]+)"/g)].map(m => m[1])).toEqual(['/overview', '/', '/settings/tokens', '/settings/ssh-keys', '/settings/certificates'])
     expect(rail).toMatch(/<a class="rail-item adv" href="\/settings\/tokens"/)
-    expect(rail).toMatch(/<div class="rail-sec adv">Settings<\/div>/)
+    // Simple has the certificates too, under their heading
+    expect(rail).toMatch(/<div class="rail-sec">Settings<\/div>/)
+    expect(rail).toMatch(/<a class="rail-item" href="\/settings\/certificates"/)
   })
   it("the address /p9m:init gets: the users' for a user, the console's for the admin", () => {
     vi.stubEnv('PUBLIC_URL', 'https://console.p9m.dev')

@@ -2,7 +2,7 @@
 
 On Windows, the Claude desktop app can open its sessions in a Purgatorium sandbox: **Create p9m session (local)** in the environment menu, under the prompt box. Your browser asks which sandbox, a new one or one of yours, and the session runs over SSH in that sandbox's claude-code container, which has Claude Code and the sandbox's own Docker.
 
-A server that [asks for client certificates](web-ui.md#certificates) refuses this item's calls for now: turn that off on a server whose sandboxes you use from the Claude desktop app.
+On a server that [asks for client certificates](web-ui.md#certificates), install yours on this computer first: the menu item finds it in Windows' own list, and sends it. An item installed from a version before 0.29.3 does not: run the install line again.
 
 ## Set up
 

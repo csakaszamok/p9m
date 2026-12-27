@@ -25,11 +25,10 @@ const files = () => [fs.readFileSync(KEY, 'utf8'), fs.readFileSync(CERT, 'utf8')
 const fits = () => new crypto.X509Certificate(fs.readFileSync(CERT)).checkPrivateKey(crypto.createPrivateKey(fs.readFileSync(KEY)))
 /** Nothing but the pair is left: no lock, no temporary file */
 const names = () => [...fs.readdirSync(dirs.key), ...fs.readdirSync(dirs.cert)]
-/** The name the registry gives the certificate's key: libtrust's, from its public half alone */
+/** The name the registry gives the certificate's key: its JWK thumbprint, from its public half alone */
 function kidOfCert(): string {
-  const der = new crypto.X509Certificate(fs.readFileSync(CERT)).publicKey.export({ type: 'spki', format: 'der' })
-  const bits = [...crypto.createHash('sha256').update(der).digest().subarray(0, 30)].map(b => b.toString(2).padStart(8, '0')).join('')
-  return bits.match(/.{5}/g)!.map(b => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'[parseInt(b, 2)]).join('').match(/.{4}/g)!.join(':')
+  const { e, n } = new crypto.X509Certificate(fs.readFileSync(CERT)).publicKey.export({ format: 'jwk' })
+  return crypto.createHash('sha256').update(`{"e":"${e}","kty":"RSA","n":"${n}"}`).digest('base64url')
 }
 
 describe("the registry's key pair", () => {
@@ -38,7 +37,7 @@ describe("the registry's key pair", () => {
     const was = files()
     expect(fits()).toBe(true)
     expect(first.kid).toBe(kidOfCert())
-    expect(first.kid).toMatch(/^([A-Z2-7]{4}:){11}[A-Z2-7]{4}$/)
+    expect(first.kid).toMatch(/^[\w-]{43}$/)
     expect(names()).toEqual(['registry-auth.key', 'registry-auth.crt'])
     if (process.platform !== 'win32') {
       expect([KEY, dirs.key].map(f => fs.statSync(f).mode & 0o777)).toEqual([0o600, 0o700])

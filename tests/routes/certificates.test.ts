@@ -196,7 +196,9 @@ describe('/certificates/required', async () => {
     const page = await text()
     expect(page).toContain('This server asks for a certificate')
     expect(page).not.toMatch(/<form|auth\/oidc|class="places/)
+    // With one: whose it is, as nobody else can sign in with it
     expect(await text(anns)).not.toContain('asks for a certificate')
+    expect(await text(anns)).toContain(`the certificate of <strong>${ANN}</strong>`)
     expect((await turn(https(root()), false)).status).toBe(401)
     expect((await turn(https(root()), false, mine)).status).toBe(200)
     expect([certificatesAsked(), (await visit()).status]).toEqual([false, 404])

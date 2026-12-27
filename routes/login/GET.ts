@@ -14,6 +14,8 @@ export default audited('GET login', async (req: Request): Promise<Response> => {
   if (certificate.required && certificate.owner === null) return needsCertificate()
   const { oidc, provider, adminLogin } = await login().call('info', {})
   const error = new URL(req.url).searchParams.get('error')
+  // Signing in as anybody else would only be refused at the end
+  const whose = certificate.required ? `<p class="muted">This browser sent the certificate of <strong>${escapeHtml(certificate.owner!)}</strong>, so only that account can sign in. For another account close all windows of the browser and open this page again: it asks which certificate to use.</p>` : ''
   // Off (the default): the form is not there at all; nor on the users' address (USER_HOST), the admin's is UI_HOST
   const adminEnabled = adminLogin && !isUserHost(req.headers.get('host'))
   const capacity = capacityHtml(await loginCapacity.get())
@@ -30,6 +32,7 @@ ${faviconTag()}</head>
   ${name ? `<h1>${escapeHtml(name)}</h1>` : ''}
   <p class="muted">Your own Docker sandboxes.</p>
   ${error ? `<p class="error">${escapeHtml(error)}</p>` : ''}
+  ${whose}
   ${capacity}
   ${oidc ? `<a class="primary wide" href="/auth/oidc">Sign in with ${escapeHtml(provider)}</a>` : ''}
   ${adminEnabled ? `<details${oidc ? '' : ' open'}><summary>Administrator sign-in</summary>

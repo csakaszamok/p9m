@@ -30,11 +30,11 @@ describe('guiSession', () => {
     expect(html).toContain('/p9m:init https://sbx.p9m.dev')
     expect(html).not.toContain('console.p9m.dev')
   })
-  it("USER_CONSOLE: a user gets the sandbox list on UI_HOST, and is sent there from its other pages; USER_HOST stays", async () => {
+  it("USER_CONSOLE: a user gets the sandbox list and their certificates on UI_HOST, and is sent there from its other pages; USER_HOST stays", async () => {
     vi.stubEnv('USER_HOST', 'sbx.p9m.dev')
     vi.stubEnv('USER_CONSOLE', 'true')
-    expect((await at('console.p9m.dev', '/', 'user'))).toMatchObject({ role: 'user', sub: 'bob@example.com' })
-    for (const p of ['/overview', '/admin', '/settings/tokens', '/settings/ssh-keys', '/settings/certificates', '/settings/audit', '/sandboxes/p9m-shop/logs']) {
+    for (const p of ['/', '/settings/certificates']) expect((await at('console.p9m.dev', p, 'user')), p).toMatchObject({ role: 'user', sub: 'bob@example.com' })
+    for (const p of ['/overview', '/admin', '/settings/tokens', '/settings/ssh-keys', '/settings/audit', '/sandboxes/p9m-shop/logs']) {
       expect(location((await at('console.p9m.dev', p, 'user'))), p).toBe('/')
     }
     expect(await ((await at('sbx.p9m.dev', '/', 'user')) as Response).text()).toContain('/p9m:init https://sbx.p9m.dev')

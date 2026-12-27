@@ -22,13 +22,14 @@ export interface LoginOps {
    * not what lets anyone in (the registry's sign-in: the registry itself asks for one). needs: no valid one came */
   prove: {
     in: { authorization?: string; session?: string; renew?: boolean; certificate?: string; from?: string; bare?: boolean }
-    out: { signedIn: false; needs?: 'certificate' } | { signedIn: true; proof: string; principal: Principal; session?: { value?: string; exp: number; idleLeft: number | null } }
+    out: { signedIn: false; needs?: Needs } | { signedIn: true; proof: string; principal: Principal; session?: { value?: string; exp: number; idleLeft: number | null } }
   }
   /** For the Hub's pages; never a proof. iat in ms */
   'hub.session': { in: { cookie: string; certificate?: string }; out: { sub: string; name: string | null; iat: number } | null }
+  /** of: with 'certificate', whose the browser sent, when it counts but is not the admin's */
   adminSignIn: {
     in: { user: string; password: string; address: string; site: 'admin' | 'hub'; certificate?: string }
-    out: { ok: true; cookie: string } | { ok: false; why: 'off' | 'certificate' | 'throttled' | 'bad password' | 'unknown user'; waitMs?: number }
+    out: { ok: true; cookie: string } | { ok: false; why: 'off' | 'certificate' | 'throttled' | 'bad password' | 'unknown user'; waitMs?: number; of?: string | null }
   }
   'oidc.begin': { in: { site: Site }; out: { url: string; flow: string } }
   /** query: the callback's, as the provider made it */
@@ -96,8 +97,13 @@ export interface LoginApi {
   call<K extends keyof LoginOps>(op: K, args: LoginOps[K]['in']): Promise<LoginOps[K]['out']>
 }
 
-/** What a sign-in without a valid certificate is told, when the console asks for one */
-export const NEEDS_CERTIFICATE = 'This server asks for a certificate of the user who signs in, and this browser gave none that counts'
+/** What a program's request lacks while this server asks for certificates. 'certificate': one that counts. 'same user': one came, and it is not the token's user's, or the token is none: which of the two is not said */
+export type Needs = 'certificate' | 'same user'
+
+/** What a sign-in is told that lacks its user's certificate. of: whose the browser sent, when it counts */
+export const needsCertificate = (sub: string, of: string | null): string => of === null
+  ? 'This server asks for a certificate of the user who signs in, and this browser gave none that counts'
+  : `This browser sent the certificate of ${of}, and you are signing in as ${sub}. Close the browser, all its windows, open this page again and choose the certificate of ${sub}. If there is none on this device, ask the administrator for one`
 
 /** The calls that carry a proof (the compiler keeps the list whole) */
 type ProofOp = { [K in keyof LoginOps]: LoginOps[K]['in'] extends { proof: string } ? K : never }[keyof LoginOps]

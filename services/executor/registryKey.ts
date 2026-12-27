@@ -19,24 +19,10 @@ const CERT = 'registry-auth.crt'
 /** A lock older than this is of a start that was cut short: making a pair takes a second or two */
 const LOCK_STALE_MS = 10_000
 
-const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
-function base32(buf: Buffer): string {
-  let out = '', bits = 0, value = 0
-  for (const byte of buf) {
-    value = (value << 8) | byte
-    bits += 8
-    while (bits >= 5) {
-      out += BASE32[(value >>> (bits - 5)) & 31]
-      bits -= 5
-    }
-  }
-  return bits > 0 ? out + BASE32[(value << (5 - bits)) & 31] : out
-}
-
-/** What the registry calls the certificate's key (libtrust's key id) */
+/** What the registry (3.x) calls the certificate's key: its JWK thumbprint (RFC 7638) */
 function kidOf(key: KeyObject): string {
-  const der = crypto.createPublicKey(key).export({ type: 'spki', format: 'der' })
-  return base32(crypto.createHash('sha256').update(der).digest().subarray(0, 30)).match(/.{4}/g)!.join(':')
+  const { e, kty, n } = crypto.createPublicKey(key).export({ format: 'jwk' })
+  return crypto.createHash('sha256').update(JSON.stringify({ e, kty, n })).digest('base64url')
 }
 
 /** A file's bytes; null only when there is none. One that cannot be read now may be a good one: that is an error */
