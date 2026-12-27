@@ -230,11 +230,12 @@ jobs:
       # It sets SANDBOX_POOL and turns backups on in .env, kills the executor many times, and puts .env back at the end
       - name: tests/pool.sh (ready sandboxes given to whoever creates one and asks for nothing of its own; the times it takes)
         if: (inputs.only == '' && (matrix.shard == 4 || matrix.shard == 11)) || inputs.only == 'pool.sh'
-        # Fewer creates and kills than the script's own 10, so that each part ends in time
+        # Fewer creates measured than the script's own 10, and fewer kills in the full round, so that each part ends in
+        # time. Alone all 10 kills: each is at another moment
         env:
           POOL_PART: ${{ matrix.shard == 4 && 'life' || 'restarts' }}
           ROUNDS: 3
-          KILLS: 4
+          KILLS: ${{ inputs.only == '' && '4' || '10' }}
         timeout-minutes: 60
         run: sudo -E bash tests/pool.sh
 

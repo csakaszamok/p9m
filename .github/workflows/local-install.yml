@@ -4,7 +4,7 @@ name: Local install
 # is tried in both PowerShells of Windows, with a stand-in for Docker (a runner there has none for Linux containers).
 # What it starts is tried with a real Docker on Linux, by install.sh, which is not released.
 # On a pull request only when a file that is the desktop's alone changes: what it shares with a server (the compose file,
-# the services) is tried there. By hand before a new minor version (Actions > Local install > Run workflow).
+# the services) is tried there. By hand before every release (Actions > Local install > Run workflow).
 on:
   workflow_dispatch:
   pull_request:
