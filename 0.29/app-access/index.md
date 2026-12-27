@@ -4,7 +4,7 @@ By default a web app in a sandbox opens only for its sandbox's owner (and the ad
 
 | `p9m.access` | Who opens the app's web address                                                                                                                                                             |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `public`     | Anyone.                                                                                                                                                                                     |
+| `public`     | Anyone; while the server [asks for a certificate](https://csakaszamok.github.io/p9m/0.29/web-ui/#certificates), anyone who has one.                                                         |
 | `domain`     | Anyone who can sign in to this Purgatorium (its sign-in allowlist, `OIDC_ALLOWED_DOMAINS` and `OIDC_ALLOWED_EMAILS`), and the admin.                                                        |
 | `invited`    | The people its `p9m.allow` lists, who sign in on the [Hub](https://csakaszamok.github.io/p9m/0.29/hub/index.md); the sandbox's owner, and the admin. See [Invited people](#invited-people). |
 | `owner`      | The sandbox's owner, and the admin.                                                                                                                                                         |
@@ -22,6 +22,8 @@ services:
 An app without the label gets the server's default, `APPS_ACCESS_DEFAULT` (`owner` unless set; a company may set `domain`; `public` is how it was before 0.12.12). A value that is not one of these (a typo such as `privat`) means `owner`, and the sandbox's **Details** tab says so. The **App ports** tab marks each app that is not public: *Owner only*, *Your domain*, *Invited: 2*.
 
 An admin-granted name without the sandbox prefix ([Names without the sandbox prefix](https://csakaszamok.github.io/p9m/0.29/networking/#names-without-the-sandbox-prefix)) has its app's level: the same sign-in, on the short address.
+
+While the server [asks for a certificate](https://csakaszamok.github.io/p9m/0.29/web-ui/#certificates), every app needs one on top of its level, and one that is not public the viewer's own.
 
 ## What a visitor sees
 
