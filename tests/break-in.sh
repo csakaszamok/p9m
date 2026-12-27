@@ -231,6 +231,7 @@ SB_DIR=$(inweb "ls -d /opt/sandboxes/*/$FULL | head -1")
 
 containers_before=$(docker ps -aq | wc -l)
 docker ps -aq --no-trunc | sort > "$work/ids-before"
+docker ps -a --no-trunc --format '{{.ID}} {{.Names}} {{.Image}} {{.Status}}' > "$work/names-before"
 etc_before=$( (sudo -n find /etc -xdev 2>/dev/null || find /etc -xdev 2>/dev/null) | sort)
 
 # ── 1. No Docker in the web ──────────────────────────────────────────────────
@@ -563,7 +564,8 @@ none_made "with a proof that is over"
 for _ in $(seq 20); do [ "$(docker ps -aq | wc -l)" = "$containers_before" ] && break; sleep 1; done
 [ "$(docker ps -aq | wc -l)" = "$containers_before" ] || {
   docker ps -aq --no-trunc | sort | comm -13 "$work/ids-before" - | xargs -r docker inspect --format '{{.Name}} {{.Config.Image}} {{json .Config.Cmd}}'
-  fail "the refused calls left containers (above)"; }
+  docker ps -aq --no-trunc | sort | comm -23 "$work/ids-before" - | while read -r id; do echo "gone since: $(grep "^$id" "$work/names-before")"; done
+  fail "not the containers of before: $containers_before then, $(docker ps -aq | wc -l) now (above)"; }
 pass "no container more than before (still $containers_before)"
 etc_after=$( (sudo -n find /etc -xdev 2>/dev/null || find /etc -xdev 2>/dev/null) | sort)
 new_etc=$(comm -13 <(echo "$etc_before") <(echo "$etc_after") || true)

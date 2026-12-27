@@ -1603,6 +1603,7 @@ function initCertificates() {
     $('[data-certificate-guest]').hidden = !list.value
   }
   list.addEventListener('change', forWhom)
+  let opened = 0
   $('[data-new-certificate]').addEventListener('click', async () => {
     form.reset()
     list.innerHTML = everything
@@ -1610,11 +1611,15 @@ function initCertificates() {
     form.owner.placeholder = me
     err.hidden = true
     dlg.showModal()
-    const all = await api('/sandboxes').catch(() => [])
-    // Chosen meanwhile, or the dialog opened anew: only what there is to choose from changes
-    const chosen = list.value
+    // Only the answer to the last opening: a late one must not take away what is chosen, and so make one for everything
+    const turn = ++opened
+    let all
+    try { all = await api('/sandboxes') } catch (e) {
+      if (turn === opened) { err.textContent = `The sandboxes could not be listed: ${e.message}`; err.hidden = false }
+      return
+    }
+    if (turn !== opened) return
     list.innerHTML = everything + all.map(s => `<option value="${esc(s.name)}">The apps of ${esc(s.name)}${isAdmin && (s.owner || 'admin') !== me ? ` (${esc(s.owner)})` : ''}</option>`).join('')
-    list.value = chosen
   })
   // On this page only until the dialog is closed: the server keeps neither
   let file = null

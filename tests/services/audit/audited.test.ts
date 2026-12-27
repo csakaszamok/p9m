@@ -350,3 +350,11 @@ describe('recordEvent', () => {
     expect(err).toHaveBeenCalledTimes(1)
   })
 })
+
+it('a certificate and an invitation for the apps of one sandbox say so', () => {
+  const said = { name: 'customer', sandbox: 'p9m-shop', expires_at: '2027-12-27' }
+  for (const r of ['POST certificates', 'POST certificates/invitations', 'POST invite']) {
+    const a = ACTIONS[r]
+    expect(cleanDetail(said, 'detail' in a ? a.detail ?? [] : []), r).toEqual(said)
+  }
+})
