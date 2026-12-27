@@ -130,7 +130,7 @@ function drawRows() {
   moreOf($('[data-rows]'), view, 'sandboxes')
   $('[data-rows]').innerHTML = rows.length ? rows.map(s => `
     <tr data-name="${esc(s.name)}"${pending.has(s.name) || busy.has(s.name) || ticked.has(s.name) || s.name === openedLast || P9mPanel.mustShow(s) ? ' data-keep' : ''}>
-      <td class="pick"><label><input type="checkbox" data-pick="${esc(s.name)}" aria-label="Select ${esc(shortName(s.name))}"${ticked.has(s.name) ? ' checked' : ''}${s.status === 'creating' ? ' disabled' : ''}></label></td>
+      <td class="pick"><label><input type="checkbox" data-pick="${esc(s.name)}" aria-label="Select ${esc(shortName(s.name))}"${ticked.has(s.name) ? ' checked' : ''}${s.status === 'creating' || busy.has(s.name) ? ' disabled' : ''}></label></td>
       <td><a href="${esc(P9mDetails.address(location.pathname, s.name))}" data-open="${esc(s.name)}"><strong>${esc(shortName(s.name))}</strong></a></td>
       ${view === 'all' ? `<td>${esc(s.owner === 'admin' ? 'admin API' : s.owner)}</td>` : ''}
       <td>${busy.has(s.name)
@@ -189,6 +189,8 @@ async function groupAct(action) {
   const one = async () => {
     for (let name; (name = queue.shift());) {
       waitingTurn--
+      // Signed out meanwhile: the sign-in page is on its way
+      if (window.p9mSignedOut) continue
       if (action === 'start') { const s = sandboxes.find(x => x.name === name); waking.set(name, { since: Date.now(), from: { status: s?.status, wake_s: s?.wake_s } }) }
       const url = `/sandboxes/${encodeURIComponent(name)}`
       try {
@@ -196,14 +198,14 @@ async function groupAct(action) {
         ticked.delete(name)
       } catch (e) { failed.push({ name: shortName(name), message: e.message }) }
       busy.delete(name); waking.delete(name)
-      // The list says how it is now, also while the others are still on their way
+      // The list says how it is now, also while the others are still on their way; so does its own page, if it is open
       await loadList()
+      if (selected === name && sandboxes.some(s => s.name === name)) { renderedJSON = null; await showPanel(name) }
     }
   }
   await Promise.all(Array.from({ length: Math.min(AT_ONCE, names.length) }, one))
   // What failed stays ticked, to try again
   groupSays(P9mPanel.groupResult(GROUP_DONE[action], names.length - failed.length, failed))
-  if (names.includes(selected) && sandboxes.some(s => s.name === selected)) { renderedJSON = null; await showPanel(selected) }
 }
 function initPicked() {
   if (!$('[data-picked]')) return
@@ -951,8 +953,10 @@ const ACTIONS = {
 }
 
 // Resolves true for OK, false for Cancel, Esc or a click outside the buttons. notice: something to read, only OK
-function confirmDialog(text, okLabel, notice = false) {
+async function confirmDialog(text, okLabel, notice = false) {
   const dlg = $('[data-confirm-dialog]')
+  // Another question is open: its answer must not be this one's too
+  while (dlg.open) await new Promise(closed => dlg.addEventListener('close', closed, { once: true }))
   dlg.querySelector('[data-confirm-text]').textContent = text
   const ok = dlg.querySelector('[data-confirm-ok]')
   ok.textContent = okLabel
