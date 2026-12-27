@@ -4,6 +4,8 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.29.3-preview] - 2026-12-27
+
 Client certificates: what was still missing for everyday use, and a new version of the image registry. Take this release's `docker-compose.yml`. The images in the registry stay as they are.
 
 ### Added
