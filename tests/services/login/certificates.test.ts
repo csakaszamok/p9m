@@ -187,18 +187,26 @@ describe('the switch: the console asks for one', () => {
 
   it('goes on only from the session of an admin who shows a valid certificate of their own', async () => {
     const boss2 = session(BOSS, 'admin')
-    for (const c of [undefined, 'x', shown(ann)]) expect(await turn(boss2, true, c), c).toEqual({ ok: false })
+    for (const c of [undefined, 'x', shown(ann)]) expect(await turn(boss2, true, c), c).toEqual({ ok: false, why: 'certificate' })
     await expect(turn(session(ANN), true, shown(ann))).rejects.toThrow(ProofRefused)
     await expect(turn(session(ANN), false, shown(ann))).rejects.toThrow(ProofRefused)
     // ADMIN_TOKEN's own admin has no browser that shows one
     const root = await make(admin())
-    expect(await turn(admin(), true, shown(root))).toEqual({ ok: false })
+    expect(await turn(admin(), true, shown(root))).toEqual({ ok: false, why: 'certificate' })
     expect(await core.call('certificates.check', {})).toMatchObject({ required: false, owner: null })
     expect(isIn(ANN)).toBe(true)
     await on()
     expect(await core.call('certificates.check', { certificate: shown(ann) })).toEqual({ required: true, ca: JSON.parse(fs.readFileSync(at(), 'utf8')).ca.cert, owner: ANN })
     // The way back in: the admin's proof alone (scripts/certificates.mjs)
     expect(await turn(core.scriptProof(), false)).toEqual({ ok: true })
+    expect(isIn(ANN)).toBe(true)
+  })
+
+  it('does not go on where Purgatorium has no HTTPS address: nobody could get in', async () => {
+    env.PUBLIC_URL = 'http://p9m.x.test'
+    expect(await turn(session(BOSS, 'admin'), true, shown(boss))).toEqual({ ok: false, why: 'http' })
+    delete env.PUBLIC_URL
+    expect(await turn(session(BOSS, 'admin'), true, shown(boss))).toEqual({ ok: false, why: 'http' })
     expect(isIn(ANN)).toBe(true)
   })
 

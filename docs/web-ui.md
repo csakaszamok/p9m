@@ -61,7 +61,7 @@ With client certificates a stolen password alone opens nothing: the console then
 
 A certificate is for one device of one user, and is valid for a year. A user has at most 20 at a time. **Revoke** ends one for good, at once, for a lost device for example. A page that is open already, such as a terminal, stays open until it is closed. A personal access token can neither make nor revoke one.
 
-**Turning it on** needs HTTPS, and works only in a browser that has a certificate of the admin's own, so that you do not lock yourself out:
+**Turning it on** needs [HTTPS](https.md) with an `https://` `PUBLIC_URL`, and works only in a browser that has a certificate of the admin's own, so that you do not lock yourself out:
 
 1. Make a certificate for yourself, and put it on this device.
 2. Close the browser completely and open the console again over HTTPS. The browser asks which certificate to use: choose that one.

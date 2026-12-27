@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Integration test: the console asks for a client certificate (docs/web-ui.md, "Certificates"), through the real Traefik:
-#   - the switch goes on only from a browser that shows a valid certificate of the admin's own;
+#   - the switch goes on only where PUBLIC_URL is HTTPS, and from a browser that shows a valid certificate of the admin's own;
 #   - then a session, a sign-in and a terminal count only with a certificate: not without one, nor with another user's, a
 #     revoked one, one of another CA, one in a header the visitor wrote, or over another address of the same server
 #     (port 80, the API's own port, another host's TLS name);
 #   - ADMIN_TOKEN goes on without one, a restart changes nothing, and scripts/certificates.mjs is the way back in.
-# It makes no sandbox. The switch is off and the test's certificates are revoked at the end.
+# It makes no sandbox. It starts p9m and p9m-login anew with an https:// PUBLIC_URL; at the end they run as before, the
+# switch is off and the test's certificates are revoked.
 #
 # Run it from the root of the checkout the stack runs from.
 # Usage: P9M_TOKEN=… P9M_PASSWORD=… (ADMIN_LOGIN=on) bash tests/certificates.sh
@@ -34,12 +35,15 @@ for c in docker jq curl openssl; do command -v "$c" >/dev/null || { echo "$c is 
 work=$(mktemp -d)
 made=()
 api() { curl -s -m 60 -o "$work/body" -w '%{http_code}' -X "$1" -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' "$P9M_API$2" "${@:3}" || true; }
+# stack [PUBLIC_URL]: p9m and p9m-login with that address, or as .env has it
+stack() { ( [ -z "${1:-}" ] || export PUBLIC_URL="$1"; docker compose up -d --no-deps --wait p9m-login p9m ) > "$work/up" 2>&1; }
 back_in() { docker compose exec -T p9m-executor node /app/scripts/certificates.mjs off; }
 cleanup() {
   local r=$?
   set +e
   back_in >/dev/null 2>&1 || { echo "the switch could not be turned off"; r=1; }
   for c in "${made[@]}"; do api DELETE "/certificates/$c" >/dev/null; done
+  stack || { echo "the stack could not be put back: $(cat "$work/up")"; r=1; }
   rm -rf "${work:?}"
   exit "$r"
 }
@@ -94,6 +98,14 @@ for c in - user other; do [ "$(shown "$c")" = false ] || fail "the certificate '
 [ "$(shown - -H "$header")" = false ] || fail "a certificate in a header of the visitor's own counts"
 pass "Traefik asks for a certificate and passes on the browser's, never a visitor's header"
 
+if [[ "$(docker compose exec -T p9m printenv PUBLIC_URL)" = http://* ]]; then
+  code=$(switch admin true); expect 409 "$code" "the switch on without an HTTPS address"
+  grep -q PUBLIC_URL "$work/body" || fail "the refusal does not name PUBLIC_URL: $(said)"
+  stack "https://$UI_HOST" || fail "p9m with an https:// PUBLIC_URL: $(cat "$work/up")"
+  t=$(date +%s)
+  until session=$(sign_in - "$P9M_PASSWORD"); [ -n "$session" ] && [ "$(shown admin 2>/dev/null)" = true ]; do [ $(( $(date +%s) - t )) -lt 60 ] || fail "no sign-in at the https:// PUBLIC_URL: $(said)"; sleep 1; done
+  pass "the switch does not go on without an HTTPS address"
+fi
 for c in - user other; do code=$(switch "$c" true); expect 409 "$code" "the switch on, with the certificate '$c'"; done
 code=$(api PUT /certificates/required -d '{"required":true}'); expect 403 "$code" "the switch on with ADMIN_TOKEN"
 code=$(me -); expect 200 "$code" "the session after the refused switch"

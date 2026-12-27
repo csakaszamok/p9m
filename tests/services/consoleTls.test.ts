@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import yaml from 'js-yaml'
 import { _resetTraefikAddresses, refreshTraefikAddresses, takeCertificate } from '../../services/clientAddress'
-import { consoleYaml, syncConsoleTls } from '../../services/consoleTls'
+import { consoleYaml, syncConsoleTls, watchConsoleTls } from '../../services/consoleTls'
 import { setLoginForTests } from '../../services/login/index'
 import type { LoginApi } from '../../services/login/ops'
 
@@ -43,6 +43,18 @@ describe("the console's HTTPS router", () => {
       expect(await syncConsoleTls()).toBe(false)
       expect(fs.readFileSync(file(), 'utf8')).toBe(consoleYaml(CA))
       expect(fs.readdirSync(dir)).toEqual(['console.yml'])
+    })
+
+    it('is tried again until the login service answers', async () => {
+      vi.useFakeTimers()
+      try {
+        loginSays(new Error('down'))
+        await watchConsoleTls()
+        loginSays(CA)
+        await vi.advanceTimersByTimeAsync(5_000)
+        expect(fs.readFileSync(file(), 'utf8')).toBe(consoleYaml(CA))
+        expect(vi.getTimerCount()).toBe(0)
+      } finally { vi.useRealTimers() }
     })
   })
 })

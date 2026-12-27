@@ -56,8 +56,8 @@ export async function syncConsoleTls(): Promise<boolean> {
 
 const RETRY_MS = 5_000
 
-/** At the start: until the login service has answered */
-export function watchConsoleTls(): void {
-  syncConsoleTls().catch(err => { console.error('[tls] dynamic/console.yml:', err instanceof Error ? err.message : err); return false })
-    .then(done => { if (!done) setTimeout(watchConsoleTls, RETRY_MS).unref() })
+/** At the start, and after a certificate was made: once now, then again until the login service has answered */
+export async function watchConsoleTls(): Promise<void> {
+  const done = await syncConsoleTls().catch(err => { console.error('[tls] dynamic/console.yml:', err instanceof Error ? err.message : err); return false })
+  if (!done) setTimeout(watchConsoleTls, RETRY_MS).unref()
 }

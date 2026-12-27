@@ -257,7 +257,9 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
     'certificates.require': ({ proof, on, certificate }) => {
       const p = whole(provedToWrite(proof))
       if (!isAdmin(p)) throw new ProofRefused('not an admin')
-      if (on && (p.via !== 'session' || shownCertificate(certificate, today(), env)?.owner !== p.sub)) return { ok: false }
+      if (on && (p.via !== 'session' || shownCertificate(certificate, today(), env)?.owner !== p.sub)) return { ok: false, why: 'certificate' }
+      // Every link of ours, and the provider's way back, would lead to an address where no browser can show one
+      if (on && !publicUrl(env).startsWith('https://')) return { ok: false, why: 'http' }
       requireCertificates(on, env)
       return { ok: true }
     },

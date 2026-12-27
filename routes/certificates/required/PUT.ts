@@ -23,6 +23,7 @@ export default audited('PUT certificates/required', async (req: Request): Promis
   addAuditDetail({ required })
   const r = await asCaller(p, proof => login().call('certificates.require', { proof, on: required, ...shownNow() }), 'certificates')
   if (r instanceof Response) return r
+  if (!r.ok && r.why === 'http') return Response.json({ error: 'PUBLIC_URL in .env is not an https:// address, and a browser shows a certificate over HTTPS only: set up HTTPS first (docs/https.md)' }, { status: 409 })
   if (!r.ok) return Response.json({ error: 'This browser did not show a valid certificate of yours: put one on this device first, then close the browser and open this page with it (HTTPS)' }, { status: 409 })
   return Response.json({ required })
 })

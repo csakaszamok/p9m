@@ -78,7 +78,7 @@ Recorded with 0.26. Since 0.27 the server names the sandbox: leave `name` out, a
 | `POST` | `/certificates` | Make one for a device (`name`; `owner`: for another user, admin only). The answer has, this once, `file`: a `.p12` file in base64, and its `password`. Not with a personal access token (403) |
 | `DELETE` | `/certificates/:id` | Revoke one (the admin anyone's); the list shows each user's 20 revoked last. Not with a personal access token (403) |
 | `GET` | `/certificates/required` | Whether the console asks for a client certificate: `{ required, shown }`; `shown`: this request came with a valid one of yours |
-| `PUT` | `/certificates/required` | Turn that on or off (`{"required": true}`; admin, only in a browser session). On: `409` unless the browser shows a valid certificate of yours |
+| `PUT` | `/certificates/required` | Turn that on or off (`{"required": true}`; admin, only in a browser session). On: `409` unless the browser shows a valid certificate of yours and `PUBLIC_URL` is an `https://` address |
 | `GET` | `/names` | The names of deleted sandboxes, which stay their owners' (admin): `{ names }`, each with `name`, `owner` (`null`: not known), `removed_at` and `images` (whether the registry has something under it) |
 | `DELETE` | `/names/:name` | Free such a name (admin): its images are deleted from the registry, for good, then anybody may use it ([Security](security.md#a-removed-sandboxs-name-and-images)). `409` while there is a sandbox of that name and for 6 minutes after its delete, `404` for one nobody had |
 | `GET` | `/users` | Accounts (admin): first and last seen, last sign-in, sign-ins, sandboxes now and created, last API use |
