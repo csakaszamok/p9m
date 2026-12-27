@@ -40,15 +40,21 @@ jobs:
           git fetch origin gh-pages:gh-pages || true
       - name: Publish this series
         run: |
+          # A tag that is none of a release (v0.29.0 without -preview) publishes nothing, and does not count below
+          case "$GITHUB_REF_NAME" in v*) bash scripts/release-kind.sh "$GITHUB_REF_NAME" ;; esac
           case "$GITHUB_REF_NAME" in
             release/*) series=${GITHUB_REF_NAME#release/} ;;
             v*) series=$(echo "${GITHUB_REF_NAME#v}" | cut -d. -f1,2) ;;
             *) echo "Not a release branch or tag: $GITHUB_REF_NAME"; exit 1 ;;
           esac
-          tags=$(git tag --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true)
+          tags=$(git tag --list 'v*' | while read -r t; do
+            if [ "$(bash scripts/release-kind.sh "$t" 2>/dev/null)" = final ]; then echo "$t"; fi
+          done)
           newest=$(echo "$tags" | sort -V | tail -1 | sed 's/^v//' | cut -d. -f1,2)
           title="$series"
           echo "$tags" | grep -q "^v$series\." || title="$series (unreleased)"
+          # An odd one never has a final version: its docs are those of its previews, and never `latest`
+          [ -z "$(git tag --list "v$series.*-preview")" ] || title="$series (preview)"
           export LLMSTXT_BASE_URL="https://csakaszamok.github.io/p9m/$series/"
           if [ "$series" = "$newest" ]; then
             mike deploy --push --update-aliases --title "$title" "$series" latest

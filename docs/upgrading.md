@@ -1,6 +1,6 @@
 # Upgrading
 
-**One minor version at a time.** From 0.26.x to 0.27.y, then to 0.28.z; within 0.27 to any later 0.27.y; to 1.0 from any 0.x, but not past 1.0. Take the newest patch of each version on the way ([releases](https://github.com/csakaszamok/p9m/releases)), read its section below, and let it start before you go on: `sudo cat data/executor/version.json` names the version once its start is through. From 0.26 on Purgatorium refuses data that is older than that before it changes anything: `docker compose logs | grep FATAL` says which version to install first, and the version you had can simply be started again.
+**One minor version at a time.** From 0.26.x to 0.27.y, then to 0.28.z; within 0.27 to any later 0.27.y; to 1.0 from any 0.x, but not past 1.0. From 0.28 on, the versions with an odd number in the middle (0.29, 0.31) are [previews](#previews), and an upgrade passes over them: from 0.28.x straight to 0.30.y. Take the newest patch of each version on the way ([releases](https://github.com/csakaszamok/p9m/releases)), read its section below, and let it start before you go on: `sudo cat data/executor/version.json` names the version once its start is through. From 0.26 on Purgatorium refuses data that is older than that before it changes anything: `docker compose logs | grep FATAL` says which version to install first, and the version you had can simply be started again.
 
 **There is no way back to an older version.** Take a snapshot or a backup of the whole server before an upgrade: that is what you return to if the new version does not do for you. From 0.26 on Purgatorium refuses to start on data that a newer version wrote, a patch version newer too, and changes nothing then.
 
@@ -16,6 +16,8 @@ curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.28.0/docker-
 [ ! -f docker-compose.desktop.yml ] || curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.28.0/docker-compose.desktop.yml   # Docker Desktop with gVisor
 docker compose pull && docker compose up -d
 ```
+
+<a id="previews"></a>**Previews** (`0.29.0-preview`, `0.29.1-preview`) are for trying what is new. They are tested on a Linux server with gVisor only, not with Sysbox, Kata or QEMU, and not on your own computer. A server on a final version is not told of them, and this documentation does not describe them: the [release](https://github.com/csakaszamok/p9m/releases) of each says how to get it. From a preview you go on to the next one, or to the final version after it (0.30), but not back: have a backup of the whole server first.
 
 If `.env` sets `P9M_VERSION`, change or remove it. Each release's notes are in the [changelog](https://github.com/csakaszamok/p9m/blob/main/CHANGELOG.md).
 

@@ -1,4 +1,5 @@
-# A release: a tag vX.Y.Z builds the images and the GitHub release. Nothing gets a tag, and nothing is announced, before
+# A release: a tag vX.Y.Z, or vX.Y.Z-preview for an odd Y (scripts/release-kind.sh), builds the images and the GitHub
+# release; a preview moves neither latest nor X.Y, and is marked as a pre-release. Nothing gets a tag, and nothing is announced, before
 # it is signed and the signature checked (scripts/sign-release.sh; how a user checks one: docs/verify.md).
 # A dry run does the same without publishing: the images go to a registry on the runner, the signatures are made with a
 # key of the moment and are in no public log, no release is made. It runs on a pull request that changes this
@@ -18,6 +19,9 @@ on:
       - .github/actions/release-*/**
       - scripts/sign-release.sh
       - scripts/release-state.sh
+      - scripts/release-kind.sh
+      - scripts/release-notes.sh
+      - scripts/check-image-versions.sh
       - scripts/check-release-branch.sh
       - tests/sign-release.sh
       # The images' arm64 halves are built nowhere else
@@ -71,6 +75,8 @@ jobs:
       - env:
           TAG: ${{ steps.release.outputs.tag }}
         run: bash scripts/check-release-version.sh "$TAG"
+      # and the gateway, p9m-gvisor and p9m-workspace it takes must be those of its own files
+      - run: bash scripts/check-image-versions.sh
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: env.DRY_RUN == 'false' && steps.release.outputs.released == 'false'
         with:
@@ -139,7 +145,8 @@ jobs:
           bash scripts/release-notes.sh "$TAG" > notes.md
           # The draft of a run that failed
           if [ "$(gh release view "$TAG" --json isDraft -q .isDraft 2>/dev/null)" = true ]; then gh release delete "$TAG" --yes; fi
-          gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes-file notes.md dist/*
+          kind=$(bash scripts/release-kind.sh "$TAG")
+          gh release create "$TAG" --draft --prerelease="$([ "$kind" = preview ] && echo true || echo false)" --verify-tag --title "$TAG" --notes-file notes.md dist/*
           assets=$(gh release view "$TAG" --json assets -q '.assets[].name')
           for f in dist/*; do
             f=${f#dist/}
@@ -201,7 +208,9 @@ jobs:
           (cd dist-linux && sha256sum install.sh > SHA256SUMS)
       # The runner leaves /opt open to all (777), where gVisor is installed; on nobody's computer it is
       - run: sudo chmod 755 /opt
-      - run: bash tests/release-install.sh dist-linux localhost:5000
+      # Not a preview, which has no install line for a computer of one's own
+      - if: ${{ !endsWith(needs.check.outputs.tag, '-preview') }}
+        run: bash tests/release-install.sh dist-linux localhost:5000
 
   # The newest version on the MCP Registry, as io.github.p9m-team/p9m: the name belongs to the p9m-team GitHub user,
   # which the repository's OIDC token cannot prove, so it signs in with that user's token (a classic PAT, no scopes),

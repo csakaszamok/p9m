@@ -848,13 +848,17 @@ if [ -e data/registry-auth.crt ] || [ -e data/registry-notify.secret ]; then
   if $hidden || [ -e "$ex" ] && ! { [ -r "$ex" ] && [ -x "$ex" ]; } || { [ -e "$ex/version.json" ] && [ ! -r "$ex/version.json" ]; }; then
     warn "$ex cannot be read: not checked whether $this may follow the version this data is from" "run it as root: sudo bash check-host.sh"
   elif [ -e "$ex/version.json" ]; then
-    full=$(sed -n 's/.*"version":"\([0-9]*\.[0-9]*\(\.[0-9]*\)\{0,1\}\)["+-].*/\1/p' "$ex/version.json")
+    full=$(sed -n 's/.*"version":"\([0-9]*\.[0-9]*\(\.[0-9]*\(-preview\)\{0,1\}\)\{0,1\}\)["+-].*/\1/p' "$ex/version.json")
     from=$(cut -d. -f1,2 <<< "$full")
   elif { [ -e "$ex/copies" ] && [ -e "$ex/exports" ]; } || [ "$(stat -Lc '%a %g' "$ex" 2>/dev/null)" = '750 10001' ]; then from=0.25
   else from=old first=0.25; [ -e "$ex/audit" ] || way='go through each minor version, up to'; fi
   if [[ "$from" =~ ^[0-9]+\.[0-9]+$ ]]; then
     IFS=. read -r f_major f_minor <<< "$from"; IFS=. read -r t_major t_minor _ <<< "$this"
-    if [ "$f_major" = "$t_major" ]; then [ $((t_minor - f_minor)) -le 1 ] || first=$f_major.$((f_minor + 1))
+    if [ "$f_major" = "$t_major" ]; then
+      # An odd one is a preview, which may be passed over; up to 0.27 they were final versions as well
+      next=$((f_minor + 1))
+      if [ $((next % 2)) = 1 ] && { [ "$f_major" -gt 0 ] || [ "$next" -ge 29 ]; }; then next=$((next + 1)); fi
+      [ "$t_minor" -le "$next" ] || first=$f_major.$next
     elif [ "$f_major" -lt "$t_major" ]; then [ "$t_major.$t_minor" = "$((f_major + 1)).0" ] || first=$((f_major + 1)).0; fi
   fi
   if [ -n "$full" ] && ! version_ge "$this" "$full"; then

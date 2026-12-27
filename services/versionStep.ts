@@ -6,7 +6,7 @@ import { p9mVersion, REPO } from './version'
 import { WEB_GID } from './webUser'
 
 /**
- * An upgrade goes one minor version at a time (docs/upgrading.md). The executor records the version that ran last in its
+ * An upgrade goes one minor version at a time, a preview's (an odd one) may be passed over (docs/upgrading.md). The executor records the version that ran last in its
  * own folder, which the web cannot write; the one-shot p9m-executor-data reads it before anything is moved
  * (executor/requiredVersion.ts), and refuses a newer version's data: there is no way back. A backup's manifest names one too, for a server restore. check-host.sh has the same rule.
  */
@@ -26,14 +26,20 @@ export function newerThan(a: unknown, b: unknown): boolean {
   return i >= 0 && x[i] > y[i]
 }
 
+/** The odd minors are previews of the next one (scripts/release-kind.sh); up to 0.27 they were final versions as well */
+const isPreview = (major: number, minor: number) => minor % 2 === 1 && (major > 0 || minor >= 29)
+
 /**
- * The version to install first when `to` is more than one minor version newer than `from`; null: goes on. Which minor is
- * a major's last is not known here, so x.y goes to (x+1).0 from any y. Going back is judgeData's to refuse.
+ * The version to install first when `to` is more than one minor version newer than `from`, previews not counted; null:
+ * goes on. Which minor is a major's last is not known here, so x.y goes to (x+1).0 from any y. Going back is judgeData's to refuse.
  */
 export function stepOver(from: unknown, to: unknown): string | null {
   const f = minorOf(from), t = minorOf(to)
   if (!f || !t || f[0] > t[0]) return null
-  if (f[0] === t[0]) return t[1] - f[1] > 1 ? `${f[0]}.${f[1] + 1}` : null
+  if (f[0] === t[0]) {
+    const next = f[1] + (isPreview(f[0], f[1] + 1) ? 2 : 1)
+    return t[1] > next ? `${f[0]}.${next}` : null
+  }
   return t[0] === f[0] + 1 && t[1] === 0 ? null : `${f[0] + 1}.0`
 }
 

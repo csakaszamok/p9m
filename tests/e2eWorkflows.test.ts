@@ -5,6 +5,7 @@ import yaml from 'js-yaml'
 import { execFileSync } from 'node:child_process'
 import os from 'node:os'
 import { MOST_ALONE, OWN, pick, scriptsIn, starts } from './e2e-pick.mjs'
+import { newerThan, stepOver } from '../services/versionStep'
 
 // The e2e workflows' shape: their shards, older pull request runs cancelled, one script by hand (inputs.only)
 const root = path.join(__dirname, '..')
@@ -282,9 +283,10 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
       expect(fs.existsSync(path.join(root, f)), f).toBe(true)
       expect(runs(f), f).toEqual(['gvisor.yml beside-upgrade.sh', 'gvisor.yml egress.sh'])
     }
-    // Only from the minor version before (docs/upgrading.md)
-    const from = /^OLD_TAG="\$\{OLD_TAG:-v(\d+)\.(\d+)\.\d+\}"$/m.exec(fs.readFileSync(path.join(root, 'tests/beside-upgrade.sh'), 'utf8').replace(/\r\n/g, '\n'))
-    expect(from?.slice(1)).toEqual(['0', '27'])
+    // From an older minor version that this one can follow (docs/upgrading.md)
+    const from = /^OLD_TAG="\$\{OLD_TAG:-v([\d.]+)\}"$/m.exec(fs.readFileSync(path.join(root, 'tests/beside-upgrade.sh'), 'utf8').replace(/\r\n/g, '\n'))
+    const { version } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')) as { version: string }
+    expect([stepOver(from![1], version), newerThan(version, from![1])], `from ${from![1]} to ${version}`).toEqual([null, true])
   })
   it('a runtime that is new here is no such file: egress.sh', () => {
     expect(runs('runtimes/new-one.yaml')).toEqual(['gvisor.yml egress.sh'])

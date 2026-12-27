@@ -265,7 +265,7 @@ describe('setup', () => {
     for (const argv of [['password'], ['show'], ['ports', '--http', '8080', '--https', '8443', '--api', '8181']]) expect((await at(...argv)).code, argv[0]).toBe(2)
     expect(everything()).toEqual(before)
   })
-  it.each([['0.27.0', /older/], ['0.30.0', /one minor version/]])('refuses to go from 0.28.0 to %s', async (version, why) => {
+  it.each([['0.27.0', /older/], ['0.32.0', /one minor version/]])('refuses to go from 0.28.0 to %s', async (version, why) => {
     setup(dir, opts())
     const before = everything()
     const r = await at(...SETUP.slice(0, -3), version, '--gvisor', 'yes')

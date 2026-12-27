@@ -81,6 +81,15 @@ describe('newerReleases', () => {
     const rs = [release('v0.12.5', { draft: true }), release('v0.13.0', { prerelease: true }), release('v0.12.4-rc.1'), release('nightly'), { name: 'x' }]
     expect(newerReleases('0.12.1', rs)).toEqual({ patch: null, next: null })
   })
+  it('a preview is offered only to a server that runs one of its series', () => {
+    const rs = [release('v0.28.1'), release('v0.29.0-preview', { prerelease: true }), release('v0.29.2-preview', { prerelease: true }), release('v0.29.3-rc.1', { prerelease: true })]
+    expect(newerReleases('0.28.1', rs)).toEqual({ patch: null, next: null })
+    expect(newerReleases('0.28.0', rs)).toEqual({ patch: '0.28.1', next: null })
+    expect(newerReleases('0.29.1-preview', rs)).toEqual({ patch: '0.29.2-preview', next: null })
+    expect(newerReleases('0.29.2-preview', [...rs, release('v0.30.0'), release('v0.31.0-preview', { prerelease: true })])).toEqual({ patch: null, next: '0.30.0' })
+    // Marked as final by mistake: still a preview by its name
+    expect(newerReleases('0.28.1', [release('v0.29.0-preview')])).toEqual({ patch: null, next: null })
+  })
   it('no version of its own, or not a list: nothing to offer', () => {
     expect(newerReleases(null, [release('v1.0.0')])).toEqual({ patch: null, next: null })
     expect(newerReleases('0.12.1', { message: 'Not Found' })).toEqual({ patch: null, next: null })
