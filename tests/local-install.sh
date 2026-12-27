@@ -84,8 +84,8 @@ info "the install line where a server was taken down, and a sandbox of it is lef
 mkdir -p "$base/other/p9m/opt/sandboxes"
 docker volume create --label com.docker.compose.project=p9m p9m_registry_data >/dev/null
 docker volume create --opt type=none --opt o=bind --opt device="$base/other/p9m/opt/sandboxes" p9m_sandboxes >/dev/null
-docker run -d --name p9m-old --label com.docker.compose.project=p9m-old -v p9m_sandboxes:/files ghcr.io/csakaszamok/alpine:3.22 sleep 3600 >/dev/null
-docker run -d --name p9m-old-frps --label com.docker.compose.project=p9m-old ghcr.io/csakaszamok/alpine:3.22 sleep 3600 >/dev/null
+docker run -d --name p9m-old --label com.docker.compose.project=p9m-old --label com.docker.compose.project.working_dir=/opt/sandboxes/p9m-old -v p9m_sandboxes:/files ghcr.io/csakaszamok/alpine:3.22 sleep 3600 >/dev/null
+docker run -d --name p9m-old-frps --label com.docker.compose.project=p9m-old --label com.docker.compose.project.working_dir=/opt/sandboxes/p9m-old ghcr.io/csakaszamok/alpine:3.22 sleep 3600 >/dev/null
 if (run "install" sh "$base/install.sh" --yes) >/dev/null; then fail "it took over what a server left"; fi
 grep -qxF "Its sandboxes were in $base/other/p9m/opt/sandboxes." "$out" && grep -qx 'These sandboxes of it are still there: p9m-old' "$out" && [ ! -e "$base/p9m" ] \
   && pass "refused, and nothing is made" || fail "what a server left: $(cat "$out")"
