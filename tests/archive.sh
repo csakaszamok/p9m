@@ -257,6 +257,8 @@ if grep -q '^DEFAULT_RUNTIME=sysbox$' .env 2>/dev/null; then
   OWNERS=$(sbx "$VM_NAME" stat -c %u:%g /etc/p9m-marker /etc/shadow /usr/bin/bash | paste -sd ' ')
   [ "$OWNERS" = "1:42 0:42 0:0" ] || fail "owners in the restored $VM_NAME: $OWNERS"
   pass "A sysbox-vm sandbox restored: systemd runs, its files and their owners are there, it stops and starts"
+else
+  info "NOT CHECKED here: a restored sysbox-vm sandbox (only where the default runtime is sysbox)"
 fi
 
 for n in "$FULL_NAME" $VM_NAME; do

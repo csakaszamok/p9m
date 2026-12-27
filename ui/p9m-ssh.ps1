@@ -1,4 +1,4 @@
-# SSH's ProxyCommand on Windows: carries a connection to a sandbox over TLS on port 443, with nothing to install.
+# SSH's ProxyCommand on Windows: carries a connection to a sandbox over TLS on port 443 (-Port: another), with nothing to install.
 # From ~/.ssh/config:
 #   ProxyCommand powershell -NoProfile -InputFormat None -ExecutionPolicy Bypass -Command "& ~/.ssh/p9m-ssh.ps1 %h"
 # As with openssl s_client, the TLS certificate is not checked: SSH's own host key says who answers. -Sandbox: the

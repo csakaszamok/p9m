@@ -46,8 +46,24 @@ export function startInProgress(name: string): boolean {
   return current(name) !== undefined
 }
 
+/** Starts that go on although another held the claim when they began (Start, Restart, a backup's resume). That other may
+ * end first, a visit that starts nothing at once: then no claim tells of them */
+const beside = new Map<string, number>()
+
+/** Notes one, until what it returns is called. */
+export function startBeside(name: string): () => void {
+  beside.set(name, (beside.get(name) ?? 0) + 1)
+  return () => {
+    const left = beside.get(name)! - 1
+    if (left) beside.set(name, left); else beside.delete(name)
+  }
+}
+
+/** Whether any start of it is at work, also one without the claim: for what must not stop it meanwhile (pauseSandbox). */
+export const anyStartOf = (name: string): boolean => startInProgress(name) || beside.has(name)
+
 /** The sandboxes that are being started or woken now. */
-export const startsUnderWay = (): string[] => [...claims.keys()].filter(startInProgress)
+export const startsUnderWay = (): string[] => [...new Set([...claims.keys(), ...beside.keys()])].filter(anyStartOf)
 
 /** Where the start under way wakes it from, when known. */
 export function startFrom(name: string): 'asleep' | 'deep_sleep' | undefined {

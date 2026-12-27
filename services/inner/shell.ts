@@ -1,6 +1,6 @@
 import crypto from 'node:crypto'
 import type { Duplex } from 'node:stream'
-import { untilWritten } from '../pidFile'
+import { FRONT, HUP_SHELL, statField, untilWritten } from '../pidFile'
 import type { TerminalResume } from '../terminalResume'
 import { innerDocker, innerStream } from './docker'
 import { Held } from './ledger'
@@ -19,11 +19,11 @@ const START = `${Date.now().toString(36)}${crypto.randomBytes(3).toString('hex')
 /** How long the exit code of one that ended waits to be asked for */
 const EXIT_KEPT_MS = 60_000
 
-/** began <pid>: when it did, in the kernel's count: a number is used again, both together are not. A container may have neither sed nor cut */
-const BEGAN = `began() { l=; { read -r l < "/proc/$1/stat"; } 2>/dev/null; l=\${l##*') '}; set -- $l; echo "\${20}"; }`
-/** For a pid file $f: ends its shell, if that is still what has the number, and the file goes. dash takes a group only after -s HUP -- */
+/** began <pid>: when it did, in the kernel's count: a number is used again, both together are not */
+const BEGAN = `${statField('began', 20)}\n${FRONT}`
+/** For a pid file $f: ends its shell, if that is still what has the number, and the file goes */
 const HUP = `{ read -r p t < "$f"; } 2>/dev/null
-case "$p$t" in ''|*[!0-9]*) ;; *) [ "$p" -gt 1 ] && [ -n "$t" ] && [ "$t" = "$(began "$p")" ] && { kill -s HUP -- "-$p" || kill -HUP "-$p"; kill -HUP "$p"; } ;; esac 2>/dev/null
+case "$p$t" in ''|*[!0-9]*) ;; *) [ "$p" -gt 1 ] && [ -n "$t" ] && [ "$t" = "$(began "$p")" ] && { ${HUP_SHELL}; } ;; esac 2>/dev/null
 rm -f "$f"`
 
 /** The shell of a closed terminal ends: Docker does not end an exec's process when its connection goes */

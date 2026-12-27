@@ -59,6 +59,7 @@ function createProblem(job: RestoreJob, a: OpIn<'sandbox.create'>): string | nul
   if (a.innerStack) return 'innerStack: a restore makes none'
   // Its owner's own keys come in their signed statement; any other would be a way in
   if (a.sshKeys !== undefined) return 'sshKeys: a restore adds none'
+  if (a.mounts !== undefined) return 'mounts: a restore has none'
   return null
 }
 

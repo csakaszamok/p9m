@@ -7,8 +7,7 @@ run-name: "${{ inputs.only && format('QEMU: {0}', inputs.only) || '' }}"
 # which this stack does. GitHub's ubuntu-24.04 runners expose /dev/kvm. Backups of qemu sandboxes are not available
 # yet: tests/backup.sh checks only that they are refused.
 on:
-  # Full e2e starts it on the newest release/* branch before a new minor version (and it can be run by hand); a pull
-  # request runs it whole only with the e2e label. The fast
+  # By hand only, alone or by Full e2e; a pull request runs it only with the e2e label. No release waits for it. The fast
   # checks (CI) run on every push and pull request.
   workflow_dispatch:
     inputs:

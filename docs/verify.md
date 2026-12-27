@@ -16,7 +16,7 @@ issuer=https://token.actions.githubusercontent.com
 cosign verify "ghcr.io/csakaszamok/p9m:$v" --certificate-identity "$signer" --certificate-oidc-issuer "$issuer"
 ```
 
-It fails when the signature is missing or another's. What is signed and checked is the image's digest, which it prints (`docker-manifest-digest`), not the tag: a tag can be moved later, a digest cannot. `docker compose` pulls by tag, so check the image it pulled, by its digest, before you start it:
+It fails when the signature is missing or another's. What is signed and checked is the image's digest, which it prints (`docker-manifest-digest`), not the tag: a tag can be moved later, a digest cannot. From 0.28.0 on the images are for amd64 and arm64: the digest is that of the index, which names both halves by their digests, so one signature covers both. A half has no signature under a digest of its own. `docker compose` pulls by tag, so check the image it pulled, by its digest, before you start it:
 
 ```bash
 docker compose pull &&
@@ -35,6 +35,7 @@ The other images:
 | `p9m-claude-code-ssh:X.Y.Z` | the same `$signer` |
 | `p9m-egress:<its own version>` | the release that first had that version: `--certificate-identity-regexp '^https://github\.com/csakaszamok/p9m/\.github/workflows/release\.yml@refs/tags/v[0-9.]+$'` instead of `--certificate-identity`. A version from before the first signed release is not signed |
 | `p9m-gvisor:<its own version>` (Docker Desktop, from 0.27.0; `docker-compose.desktop.yml` names it) | the release that first had that version, checked as `p9m-egress` |
+| `p9m-workspace:<its own version>` (the terminal of [`p9m sbx .`](local-folder.md), from 0.28.0) | the release that first had that version, checked as `p9m-egress` |
 | `p9m-claude-code-minimal`, `p9m-claude-code-ecc` | the weekly workflow: `--certificate-identity https://github.com/csakaszamok/p9m/.github/workflows/claude-code-images.yml@refs/heads/main` |
 | `p9m-codex` | its own weekly workflow: `--certificate-identity https://github.com/csakaszamok/p9m/.github/workflows/codex-image.yml@refs/heads/main`. Its provenance describes the last step only, which signs the image that the same run built and tested before |
 
@@ -64,19 +65,41 @@ From 0.27.0 the release also has `docker-compose.desktop.yml` (Docker Desktop) a
 
 All is well only when the last lines name each file you downloaded with `OK`: a failed download or signature stops before them. Then run the `setup.sh` you checked, in that folder (`bash setup.sh dev.example.com`), not a new download of it: it makes `.env` from the `env.example` beside it. This checks the files only; the images they name are checked [on their own](#an-image).
 
+### The install line
+
+The line [for your own computer](install.md#on-your-own-computer) runs a file that you have not seen. You can download it first, check it, and then run it. It is there from 0.28.0 on. In PowerShell:
+
+```powershell
+$v = 'X.Y.Z'
+$base = "https://github.com/csakaszamok/p9m/releases/download/v$v"
+foreach ($f in 'SHA256SUMS', 'SHA256SUMS.sigstore.json', 'install.ps1') { Invoke-WebRequest -UseBasicParsing "$base/$f" -OutFile $f }
+cosign verify-blob --bundle SHA256SUMS.sigstore.json --certificate-identity "https://github.com/csakaszamok/p9m/.github/workflows/release.yml@refs/tags/v$v" --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+(Select-String ' install.ps1$' SHA256SUMS).Line.Split(' ')[0] -eq (Get-FileHash install.ps1).Hash
+```
+
+Go on only if it says `Verified OK` and then `True`. Read the file (`notepad install.ps1`), and run it: `powershell -ExecutionPolicy Bypass -File install.ps1`.
+
+The file has the digest of Purgatorium's image in it, and takes the image by that digest only. So with the file checked, the image is the one of this release too. The other files it needs come out of that image.
+
+`p9m update` compares the next version's launcher with its `SHA256SUMS`, but does not check the signature. To check it too, look at the next version's files as above before you run `p9m update`.
+
 ## What is in it, and how it was built
 
 - **The SBOM**, the list of the packages in an image (SPDX, JSON), is in the image, and among the release's files as `<image>.spdx.json` (an egress image from before the first signed release has none):
 
     ```bash
-    docker buildx imagetools inspect "ghcr.io/csakaszamok/p9m:$v" --format '{{json .SBOM.SPDX}}'
+    docker buildx imagetools inspect "ghcr.io/csakaszamok/p9m:$v" --format '{{json (index .SBOM "linux/amd64").SPDX}}'
     ```
+
+    For the arm64 half it is `linux/arm64`, and among the files `<image>-arm64.spdx.json`. An image for amd64 only (Purgatorium's before 0.28.0, `p9m-claude-code-ecc`) takes `{{json .SBOM.SPDX}}`.
 
 - **The provenance** says which workflow run built it, from what (SLSA provenance, version 1). An image's is in the image, and the image's signature covers both:
 
     ```bash
-    docker buildx imagetools inspect "ghcr.io/csakaszamok/p9m:$v" --format '{{json .Provenance.SLSA}}'
+    docker buildx imagetools inspect "ghcr.io/csakaszamok/p9m:$v" --format '{{json (index .Provenance "linux/amd64").SLSA}}'
     ```
+
+    For an image for amd64 only: `{{json .Provenance.SLSA}}`.
 
     The files' is `provenance.sigstore.json`, signed by itself:
 

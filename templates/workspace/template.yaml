@@ -1,0 +1,2 @@
+description: "A folder of this computer in a sandbox, for p9m sbx: a plain terminal with git and docker, the folder at /mnt/workspace"
+needs_mount: /mnt/workspace

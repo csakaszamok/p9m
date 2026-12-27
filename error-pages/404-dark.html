@@ -149,7 +149,7 @@
     if (portal.getAttribute('href').indexOf('{{') === 0) {
       var parts = host.split('.')
       var domain = parts.length > 2 ? parts.slice(1).join('.') : host
-      portal.href = location.protocol + '//p9m.' + domain
+      portal.href = location.protocol + '//p9m.' + domain + (location.port ? ':' + location.port : '')
     }
 
     // The flashlight follows the pointer (or a finger); left alone, it wanders, unless motion is reduced

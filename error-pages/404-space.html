@@ -153,7 +153,7 @@
     if (portal.getAttribute('href').indexOf('{{') === 0) {
       var parts = host.split('.')
       var domain = parts.length > 2 ? parts.slice(1).join('.') : host
-      portal.href = location.protocol + '//p9m.' + domain
+      portal.href = location.protocol + '//p9m.' + domain + (location.port ? ':' + location.port : '')
     }
 
     var stars = document.querySelector('[data-stars]')

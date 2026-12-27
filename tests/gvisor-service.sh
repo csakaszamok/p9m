@@ -18,7 +18,7 @@ unset GVISOR_DIR GVISOR_VERSION
 grep -qx "ENV GVISOR_VERSION=$GVISOR_VERSION" images/gvisor/Dockerfile && pass "the Dockerfile's gVisor version" || fail "version $GVISOR_VERSION is not the Dockerfile's"
 
 # gvisor_merge
-F='["--net-raw","--allow-packet-socket-write","--overlay2=none"]'
+F='["--net-raw","--allow-packet-socket-write","--allow-suid","--overlay2=none"]'
 entry() { jq -c '.runtimes.gvisor' "$1"; }
 cfg=$tmp/daemon.json
 echo '{"debug":true,"runtimes":{"mine":{"path":"/x"}}}' > "$cfg"

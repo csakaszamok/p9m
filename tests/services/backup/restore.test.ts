@@ -41,8 +41,10 @@ import { recordDeleted } from '../../../services/backup/stateWrite'
 import { updateBackupState, writeBackupState } from '../../../services/backup/stateWrite'
 import type { Restic, Snapshot } from '../../../services/backup/restic'
 import { holdOf, NOTHING_HELD, resumingOf } from '../../../services/hold'
+import { withMounts } from '../../../services/hostMounts'
 import { changeHold, failHold, holdSandbox, releaseHold, wakeAfterHold } from '../../../services/holdWrite'
 import { removeOnce } from '../../../services/removing'
+import { measureOnce } from '../../../services/diskSampler'
 import { forgetSandboxDir, sandboxDir } from '../../../services/sandboxPaths'
 import { loadRuntime } from '../../../services/runtimeLoader'
 import type { Principal } from '../../../services/principal'
@@ -210,6 +212,19 @@ afterEach(() => {
   expect([NAME, NEW].map(jobOf)).toEqual([null, null])
   vi.useRealTimers()
   vi.restoreAllMocks()
+})
+
+it('one that sleeps on after its restore in place: its disk use is measured once more', async () => {
+  asleep()
+  const measure = vi.fn(async (_: string) => ({ docker_data: 1 }))
+  const round = () => measureOnce({ list: async () => [{ name: NAME, status: 'exited' }], measure })
+  await round()
+  await round()
+  expect(measure).toHaveBeenCalledTimes(1)
+  await inPlace()
+  await round()
+  await round()
+  expect(measure).toHaveBeenCalledTimes(2)
 })
 
 // A sandbox's outgoing rules (egress.json, in its directory and so in its backups)
@@ -863,9 +878,9 @@ describe('as a new sandbox', () => {
     expect(d.resume).not.toHaveBeenCalled()
     expect(resumingOf(NEW)).toBeNull()
   })
-  it('of its directory only the manifest and its outgoing rules are read', async () => {
+  it('of its directory only the manifest, its outgoing rules and its host folders are read', async () => {
     await asNew()
-    expect(d.restic.readConfig.mock.calls.map(c => c[1])).toEqual(['backup-manifest.json', 'egress.json'])
+    expect(d.restic.readConfig.mock.calls.map(c => c[1])).toEqual(['backup-manifest.json', 'egress.json', 'docker-compose.yml'])
   })
   it("its outgoing rules without what the admin gave: no admin entry, no private open, behind its gateway", async () => {
     d.restic.readConfig.mockImplementation(async (_s, f) => f === 'egress.json' ? JSON.stringify(RULES) : JSON.stringify(manifest))
@@ -913,9 +928,24 @@ describe('as a new sandbox', () => {
     const ports = [{ port: 8080, name: 'web', type: 'http', access: 'owner' }]
     d.restic.readConfig.mockImplementation(async (_s, file) => file === 'ports.json' ? JSON.stringify(ports) : JSON.stringify(manifest))
     expect(await asNew()).toBe(NEW)
-    expect(d.restic.readConfig.mock.calls.map(c => c[1])).toEqual(['backup-manifest.json', 'ports.json', 'egress.json'])
+    expect(d.restic.readConfig.mock.calls.map(c => c[1])).toEqual(['backup-manifest.json', 'ports.json', 'egress.json', 'docker-compose.yml'])
     expect(JSON.parse(fs.readFileSync(path.join(sandboxDir(NEW)!, 'ports.json'), 'utf8'))).toEqual(ports)
     expect(fs.readFileSync(path.join(sandboxDir(NEW)!, 'ports', 'p9m.toml'), 'utf8')).toContain(`name = "${NEW.replace(/^p9m-/, '')}-web"`)
+  })
+  it('its host folders do not come along: which, and where they were, is said with how it went', async () => {
+    const mounts = [{ host: '/srv/shared', target: '/mnt/shared', readonly: true }, { host: '/srv/shared/shop', target: '/mnt/workspace', readonly: false }]
+    const compose = withMounts('services:\n  sandbox:\n    image: x\n', mounts, { stack: 'p9m', roots: ['/srv/shared'] })
+    d.restic.readConfig.mockImplementation(async (_s, f) => f === 'docker-compose.yml' ? compose : f === 'egress.json' ? null : JSON.stringify(manifest))
+    expect(await asNew()).toBe(NEW)
+    const line = "Its host mounts were not made, since this server's folders may differ (Mounts in its panel): /srv/shared at /mnt/shared (read-only), /srv/shared/shop at /mnt/workspace"
+    expect(last()).toMatchObject({ as: NEW, result: 'ok', message: line })
+    expect(vi.mocked(console.log).mock.calls.join('\n')).toContain(line)
+    expect(d.create.mock.lastCall![1]).not.toHaveProperty('mounts')
+  })
+  it('a compose file in it that cannot be read holds nothing up', async () => {
+    d.restic.readConfig.mockImplementation(async (_s, f) => f === 'docker-compose.yml' ? 'services: [' : f === 'egress.json' ? null : JSON.stringify(manifest))
+    expect(await asNew()).toBe(NEW)
+    expect(last()).toMatchObject({ result: 'ok' })
   })
   it('nothing secret is logged', async () => {
     await asNew()

@@ -13,11 +13,13 @@ export const POOL = `${root}/sb/Pool`
 for (const [k, v] of Object.entries({ SANDBOXES_DIR: `${root}/sb`, DEFAULT_TEMPLATE: 'empty', DEFAULT_RUNTIME: 'sysbox', HOST_ADDRESS: '127.0.0.1', HOST_DOMAIN: 'lvh.me',
   TEMPLATES_DIR: './templates', RUNTIMES_DIR: './runtimes', EXECUTOR_DATA_DIR: `${root}/data`, SANDBOX_SUBNET_POOL: '10.99.0.0/24' })) vi.stubEnv(k, v)
 
-const START = { stuck: '', egress: 'active', socatHealthyAfter: 3, asked: 0, dead: '', onUp: async (_name: string): Promise<void> => {}, onList: async (_name: string): Promise<void> => {}, started: [] as string[],
+const START = { stuck: '', egress: 'active', socatHealthyAfter: 3, asked: 0, dead: '', onUp: async (_name: string): Promise<void> => {}, onList: async (_name: string): Promise<void> => {}, started: [] as string[], stopped: [] as string[],
   /** What a VM shows of its keys' file; null: the file as it is */
   guest: null as ((name: string, dir: string) => string) | null, execs: [] as string[],
   /** Those that get more of the CPUs while they start */
-  weighted: [] as string[], images: {} as Record<string, string> }
+  weighted: [] as string[], images: {} as Record<string, string>,
+  /** What Docker lists */
+  runtimes: ['runc', 'sysbox-runc', 'kata'] }
 export const d = {
   containers: new Map<string, { service: string; state: string }[]>(), networks: new Set<string>(), volumes: new Set<string>(), holders: new Set<string>(),
   /** Made by a compose file that names nobody: their label says so for ever. mounts: the volume their files are in */
@@ -50,7 +52,7 @@ export const mocks = {
     listContainers: list,
   }) }),
   docker: async (orig: Orig) => ({ ...(await orig()),
-    listManagedContainers: async () => [], resolveHostSandboxesDir: async () => '/host/opt/sandboxes', dockerRuntimes: async () => ['runc', 'sysbox-runc', 'kata'], dockerHostInfo: async () => ({ OperatingSystem: 'Ubuntu 24.04', KernelVersion: '6.8.0' }), engineApiVersion: async () => '1.48', dockerSubnets: async () => [], restartIfRunning: async () => {},
+    listManagedContainers: async () => [], resolveHostSandboxesDir: async () => '/host/opt/sandboxes', dockerRuntimes: async () => d.runtimes, dockerHostInfo: async () => ({ OperatingSystem: 'Ubuntu 24.04', KernelVersion: '6.8.0' }), engineApiVersion: async () => '1.48', dockerSubnets: async () => [], restartIfRunning: async () => {},
     hostResources: async () => ({ cpus: 1, memory: 2 ** 40 }),
     execRun: async (name: string, cmd: string[]) => {
       d.execs.push(`${name} ${cmd.join(' ')}`)
@@ -67,6 +69,7 @@ export const mocks = {
       d.networks.add(name); d.volumes.add(`${name}_docker_data`); d.holders.add(name)
       refused('compose')
     },
+    composeStop: async (file: string) => { const name = nameOf(file); d.stopped.push(name); refused('a stop'); for (const c of d.containers.get(name) ?? []) c.state = 'exited' },
     composeStart: async (file: string) => { const name = nameOf(file); d.started.push(name); refused('a start'); for (const c of d.containers.get(name) ?? []) c.state = c.service === d.dead ? 'exited' : 'running' },
   }),
   project: async (orig: Orig) => ({ ...(await orig()),
@@ -87,7 +90,7 @@ export const mocks = {
 /** An empty Docker, and one ordinary sandbox's folder (without it, opt/sandboxes looks like a missing disk) */
 export function clean(): void {
   for (const all of [d.containers, d.networks, d.volumes, d.holders, d.poolMade]) all.clear()
-  Object.assign(d, START, { mounts: 'p9m_sandboxes', started: [], weighted: [], images: {}, execs: [] })
+  Object.assign(d, START, { mounts: 'p9m_sandboxes', started: [], stopped: [], weighted: [], images: {}, execs: [] })
   fs.rmSync(`${root}/sb`, { recursive: true, force: true })
   fs.mkdirSync(`${root}/sb/ann@x.test/p9m-anns`, { recursive: true })
   fs.writeFileSync(`${root}/sb/ann@x.test/p9m-anns/docker-compose.yml`, '      p9m.owner: ann@x.test\n')

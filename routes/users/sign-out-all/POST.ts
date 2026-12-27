@@ -2,15 +2,15 @@ import { recordSignOutAll } from '../../../services/appAccess/signouts'
 import { audited } from '../../../services/audit/audited'
 import { cookieHeader, SESSION_COOKIE } from '../../../services/cookies'
 import { ExecutorError } from '../../../services/executor/errors'
-import { proofFor } from '../../../services/login/context'
+import { byAdminScript, proofFor } from '../../../services/login/context'
 import { login } from '../../../services/login/index'
 import { ProofRefused } from '../../../services/login/ops'
 import { requirePrincipal } from '../../../services/principal'
 
 export const openapi = {
-  // Not an MCP tool: a person decides it, in the browser
+  // Not an MCP tool: a person decides it, in the browser or at the server (scripts/sign-out-all.mjs)
   mcp: false,
-  summary: 'Sign everyone out (admin, in the browser): all sessions of Purgatorium, the Hub and the apps made until now, your own too; access tokens keep working',
+  summary: 'Sign everyone out (admin, in the browser, or a script beside the server): all sessions of Purgatorium, the Hub and the apps made until now, your own too; access tokens keep working',
   tags: ['users'],
   responses: { 200: { description: '{ at }: when, in ms' }, 401: { description: 'Not signed in (any more)' }, 403: { description: "Only the administrator, signed in with a browser, from Purgatorium's own pages" }, 500: { description: 'Everyone is signed out, but for the apps it could not be saved' } },
 }
@@ -23,7 +23,7 @@ export default audited('POST users/sign-out-all', async (req: Request): Promise<
   const p = requirePrincipal(req)
   if (p instanceof Response) return p
   if (p.role !== 'admin') return Response.json({ error: 'Only the administrator' }, { status: 403 })
-  if (p.via !== 'session') return Response.json({ error: 'Only when signed in with a browser, not with a token' }, { status: 403 })
+  if (p.via !== 'session' && !byAdminScript()) return Response.json({ error: 'Only when signed in with a browser, not with a token' }, { status: 403 })
   let proof: string
   try { proof = await proofFor(p) } catch (err) {
     if (err instanceof ExecutorError && err.status === 401) return unauthorized()
@@ -40,7 +40,7 @@ export default audited('POST users/sign-out-all', async (req: Request): Promise<
     throw err
   }
   if (!done) return Response.json({ error: 'Only the administrator' }, { status: 403 })
-  // The admin's own session is over in both cases
+  // The admin's own session is over in both cases (a script has none)
   const headers = { 'set-cookie': cookieHeader(SESSION_COOKIE, '', 0) }
   if (!recordSignOutAll(done.at)) return Response.json({ error: NOT_KEPT }, { status: 500, headers })
   return Response.json({ at: done.at }, { headers })

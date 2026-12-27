@@ -19,8 +19,9 @@ import { rsaKeys } from './rsaStock'
 import { boostStart } from './startBoost'
 import { loadTemplate, type SandboxTemplate } from '../templateLoader'
 import { loadRuntime, type RuntimeEgress, type SandboxRuntime } from '../runtimeLoader'
-import { assertHardened } from './hostFolders'
-import { hostMountRoots } from '../hostMounts'
+import { assertHardened, rememberLooks } from './hostFolders'
+import { assertNeededMount, createMounts } from './createMounts'
+import { hostMountRoots, type HostMount } from '../hostMounts'
 import { stampCapabilities } from '../capabilities'
 import { writePorts } from '../declaredPorts'
 import { appHostsFromCompose } from '../appUrls'
@@ -49,7 +50,7 @@ import { copySandboxDir, copySandboxFiles } from '../sandboxFs'
 import { assertNotHeld, HeldError, holdOf, HOLD_FILE } from '../hold'
 import { failHold, holdSandbox, resumeDone, wakeAfterHold } from '../holdWrite'
 import { jobToCreate } from '../backup/restoreJobs'
-import { claimStart, clearStartClaim, startFrom, startInProgress, type StartClaim } from '../startClaim'
+import { anyStartOf, claimStart, clearStartClaim, startBeside, startFrom, startInProgress, type StartClaim } from '../startClaim'
 import { backupState, MANIFEST_FILE, STATE_FILE, type BackupState } from '../backup/state'
 import { syncTree } from '../atomicWrite'
 import { recordDeleted } from '../backup/stateWrite'
@@ -77,7 +78,9 @@ import { usesSystemVolume, withFilesVolume } from '../composeFiles'
 import { stackOfFiles } from './ownFolders'
 import { assertFoldersThere } from './refusedStarts'
 import { noteFailedStart, startWasRefused } from '../mountRefusal'
-import { fileTurn, forgetMove, movingStopped, startedAgain } from './moveState'
+import { assertMayStart } from './hostRoots'
+import { fileTurn, forgetMove, isBarred, moveProblem, movingStopped, startedAgain } from './moveState'
+import { isPaused, listedStops, pausing, stopOfListed } from './pausedList'
 import { removeLeftHolders } from './holders'
 import { assertOwnHolder, cleanUnusedBases, ensureBase, dropOldSystem, hasSystemVolume, LOST_FILE, makeSystem, noteArchived, noteHalfMade, notNeeded, removeHolder, removeSystemVolume, systemDirsOf, SYSTEM_FOLDER, volumesToArchive, wasArchived, withSystemVolume, type Base } from './systemBase'
 
@@ -125,20 +128,23 @@ async function runBeforeScript(
 
 /**
  * Before a start: one made before 0.26 is made anew by it, and runs then (true). One that cannot be is started on the
- * containers it has, as long as it has any.
+ * containers it has, as long as it has any that may be (assertMayStart).
  */
 async function madeAnew(name: string, hasContainers: boolean): Promise<boolean> {
   const { moveSandbox, NotMovedError } = await import('../subpathMigration')
   try {
     const did = await moveSandbox(name, { start: true })
     refuseIfRemoving(name) // a delete since: its archive is being written
-    return did === 'moved'
+    if (did === 'moved') return true
   } catch (err) {
     refuseIfRemoving(name)
-    if (!hasContainers || !(err instanceof NotMovedError) || err.renamed) throw err
+    if (!hasContainers || !(err instanceof NotMovedError) || err.renamed || err.barred) throw err
+    await assertMayStart(name, err.message)
     console.warn(`[start] ${name}: started on its old containers, it could not be made anew (${err.log})`)
     return false
   }
+  await assertMayStart(name)
+  return false
 }
 
 /** Starts a sandbox that does not run (`status`). */
@@ -182,6 +188,7 @@ export function daemonJson(hostDomain: string, runtimeDaemonJson: Record<string,
 
 /** restartSandbox, within its start claim (own: null when another start holds it). */
 async function restartWithClaim(name: string, own: StartClaim | null): Promise<StartAnswer> {
+  await stopOfListed(name)
   refuseIfRemoving(name)
   let sandbox = await sandboxOps.getSandbox(name), noImage: Error | null = null
   if (sandbox.status === 'running') {
@@ -215,7 +222,7 @@ async function restartWithClaim(name: string, own: StartClaim | null): Promise<S
 const wakes = new Map<string, Promise<{ ok: boolean; ms?: number }>>()
 
 /** What a sandbox is made with; owner NOBODY: for the pool, whose folder is there already (pool/marker.ts) */
-export interface MakeArgs { rawName: string; dir: string; owner: string; template: string; runtime: string; limits: Limits; idleTimeout?: string; deepSleepAfter?: string; innerStack: boolean }
+export interface MakeArgs { rawName: string; dir: string; owner: string; template: string; runtime: string; limits: Limits; idleTimeout?: string; deepSleepAfter?: string; innerStack: boolean; mounts?: HostMount[] }
 
 /** What the rest of a create needs to know of it */
 export interface Made { certs: ReturnType<typeof generateCertBundle> | null; extras: Record<string, string>; template: SandboxTemplate; innerText?: string; appDomain: string; registryUrl: string; hasFrps: boolean; timer: ReturnType<typeof createStepTimer> }
@@ -358,7 +365,7 @@ export const sandboxOps = {
    * The part of a create that is about no owner: from the checks to its containers' start. beforeUp puts in whose it is
    * (makeItTheirs), before anything of it runs; authorized_keys has to be there by then, or its container does not start.
    */
-  async makeSandbox({ rawName, dir, owner, template: templateName, runtime: runtimeName, limits, idleTimeout, deepSleepAfter, innerStack }: MakeArgs, beforeUp: () => Promise<void>): Promise<Made> {
+  async makeSandbox({ rawName, dir, owner, template: templateName, runtime: runtimeName, limits, idleTimeout, deepSleepAfter, innerStack, mounts = [] }: MakeArgs, beforeUp: () => Promise<void>): Promise<Made> {
     let createInnerStack = innerStack
     const hostAddress = process.env.HOST_ADDRESS ?? '127.0.0.1'
     const hostDomain = process.env.HOST_DOMAIN ?? 'lvh.me'
@@ -427,6 +434,12 @@ export const sandboxOps = {
     const likely = needsSubnet ? await freeSubnet() : null
     // A full egress-net, or a runtime file the gateway cannot make safe (withGateway refuses it): refused here too
     if (network) withGateway(structuredClone(runtime.docker_compose), name, { network, block: likely!, egressIp: freeEgressIp(), via: egressNet().via, own: '' })
+
+    // Last of the checks, as it takes a container a folder; still before anything is written. A restore makes no stack,
+    // and its backup had no host folder in it
+    if (createInnerStack) assertNeededMount(template, mounts)
+    const look = rememberLooks()
+    const mounted = await createMounts(mounts, runtime.docker_compose, { stack, look })
 
     // <raw>-docker.<domain>: where a Docker CLI reaches this dockerd through the gateway (TLS passed through)
     timer.lap('checks')
@@ -519,7 +532,7 @@ export const sandboxOps = {
     }
 
     const runtimeCompose = await newComposeDoc(runtime, system !== null, stack)
-    const writeCompose = (compose = runtimeCompose) => fs.writeFileSync(`${dir}/docker-compose.yml`, applyVars(compose, vars))
+    const writeCompose = (compose = runtimeCompose) => fs.writeFileSync(`${dir}/docker-compose.yml`, mounted(applyVars(compose, vars)))
     if (needsSubnet) {
       await subnetLock(async () => {
         const block = await freeSubnet()
@@ -531,7 +544,7 @@ export const sandboxOps = {
       }).catch(err => network ? dropHalfMade(err) : Promise.reject(err))
     } else writeCompose()
     // The finished file, whatever its runtime put there, before anything is made from it (also for the pool)
-    if (hostMountRoots().length) await assertHardened(null, fs.readFileSync(`${dir}/docker-compose.yml`, 'utf8'), { dir, stack }).catch(dropHalfMade)
+    if (hostMountRoots().length) await assertHardened(null, fs.readFileSync(`${dir}/docker-compose.yml`, 'utf8'), { dir, stack, look }).catch(dropHalfMade)
     let innerText: string | undefined
     if (createInnerStack) {
       const inner = applyVars(template.compose, vars)
@@ -552,7 +565,7 @@ export const sandboxOps = {
     return { certs, extras, template, innerText, appDomain, registryUrl, hasFrps, timer }
   },
 
-  async createSandboxUnmarked({ rawName, innerStack, idleTimeout, deepSleepAfter, owner, template: templateName, runtime: runtimeName, sshKeys, ownerKeys, limits, restoreJob, notFromPool }: Creating & { rawName: string }): Promise<CreatedSandbox> {
+  async createSandboxUnmarked({ rawName, innerStack, idleTimeout, deepSleepAfter, owner, template: templateName, runtime: runtimeName, sshKeys, ownerKeys, limits, restoreJob, mounts, notFromPool }: Creating & { rawName: string }): Promise<CreatedSandbox> {
     const name = sandboxName(rawName), dir = newSandboxDir(owner, name)
     // A restore job's: checked here, whoever asks (a prepared job of this owner, for this name)
     const job = restoreJob === undefined ? null : jobToCreate(restoreJob, owner, name)
@@ -561,7 +574,7 @@ export const sandboxOps = {
       rawName, dir, owner, innerStack, idleTimeout, deepSleepAfter,
       // || : an empty variable (DEFAULT_TEMPLATE= in .env) means unset, as in POST /sandboxes
       template: templateName ?? defaultTemplateName(), runtime: runtimeName ?? await (await import('../defaultRuntime')).defaultRuntime(),
-      limits: limits ?? resourceDefaults().limits,
+      limits: limits ?? resourceDefaults().limits, mounts,
     }, async () => { theirs = await makeItTheirs(dir, { name, ownerKeys, sshKeys }) })
     const { incarnation, registryPassword, sshPrivateKey } = theirs
 
@@ -637,21 +650,44 @@ export const sandboxOps = {
   },
 
   /**
+   * Its stop when the whole server is stopped (pause.ts): not one on purpose, so its next start may wake it, locked or
+   * not. False, and not stopped: a backup or its delete has it since, a start of it is under way, or it is not on the
+   * list (any more), so that nothing would wake it.
+   */
+  async pauseSandbox(name: string): Promise<boolean> {
+    return fileTurn(name, async () => {
+      const composePath = `${dirOf(name)}/docker-compose.yml`
+      // No await from here to the note of its stop: no start begins between the question and it
+      if (holdOf(name) || isRemoving(name) || anyStartOf(name) || startUnderWay(composePath) || !isPaused(name)) return false
+      const over = listedStops(name)
+      try {
+        await composeStop(composePath)
+        await dropInner(name)
+        announceStopped(name, dirOf(name))
+        return true
+      } finally { over() }
+    })
+  },
+
+  /**
    * Wakes a sandbox. Asleep or in deep sleep it takes a running slot (and from deep sleep a slot): refused at
    * the owner's limit (code LIMIT), and while it is held (HeldError) or locked (LockedError). `sleep`: one of the
    * owner's running sandboxes to put to sleep first (a swap). `unlessUnderWay`: nothing while another start of it is
-   * under way (that one is the wake the audit log names).
+   * under way (that one is the wake the audit log names), nor while the whole server is being stopped.
    */
   async startSandbox(name: string, opts: { sleep?: string; unlessUnderWay?: boolean; claim?: StartClaim } = {}): Promise<StartAnswer> {
+    if (opts.unlessUnderWay && (pausing() || stopOfListed(name))) return { result: 'under_way' }
     // The one start in progress (startClaim.ts), taken before the first await, unless the caller holds it. Another
     // path's start under way does not stop this one (Start answers as it always has); that one is the one named.
     const own = opts.claim ? null : claimStart(name)
     if (!own && opts.unlessUnderWay) return { result: 'under_way' }
     // Nobody asked for it by hand: as at a visit (wakeSandbox), it would only fail again
-    if (opts.unlessUnderWay && startWasRefused(name)) { own?.release(); throw new Error('Docker refused its last start, since a file or folder it mounts was not there: start it by hand once that is put right') }
+    if (opts.unlessUnderWay && startWasRefused(name)) { own?.release(); throw new Error(moveProblem(name) ?? 'Docker refused its last start, since a file or folder it mounts was not there: start it by hand once that is put right') }
+    const over = own || opts.claim ? null : startBeside(name)
     try {
       const noImage = opts.unlessUnderWay ? await stillNoImage(name) : null
       if (noImage) throw noImage
+      await stopOfListed(name)
       refuseIfRemoving(name)
       const composePath = `${dirOf(name)}/docker-compose.yml`
       // Asked before its status is: a start that ends in between would leave it not running, and nothing under way
@@ -659,12 +695,12 @@ export const sandboxOps = {
       const sandbox = await this.getSandbox(name)
       // Locked: as soon as it does not run, also before the watch has seen that (lockWatch.ts)
       const lock = sandbox.status === 'running' ? null : lockOf(name)
-      // Only down for a moment (a backup, a restart, its container being made anew): it runs on after that
-      const back = lock && !lock.asleep && (holdOf(name)?.wasRunning || comingBack || startUnderWay(composePath) || (!own && !opts.claim))
+      // Only down for a moment (a backup, a restart, its container being made anew, a stop of the whole server), or until its containers may be started: it runs on after that
+      const back = lock && !lock.asleep && (holdOf(name)?.wasRunning || isPaused(name) || isBarred(name) || comingBack || startUnderWay(composePath) || (!own && !opts.claim))
       if (lock && !back) throw new LockedError(name, lock)
       assertNotHeld(composePath)
       // Running: a stopped one of its containers (its gateway too) starts, with Envoy's file as its rules say now
-      if (sandbox.status === 'running') { await envoyBeforeStart(name); await composeStart(composePath); return { result: 'running' } }
+      if (sandbox.status === 'running') { await assertMayStart(name); await envoyBeforeStart(name); await composeStart(composePath); return { result: 'running' } }
       const from = sandbox.status === 'deep_sleep' ? 'deep_sleep' : 'asleep'
       own?.setFrom(from)
       if (opts.sleep) {
@@ -686,7 +722,7 @@ export const sandboxOps = {
         markWoken(name)
         return { result: 'started', from, ms }
       } finally { slot.release() }
-    } finally { own?.release() }
+    } finally { own?.release(); over?.() }
   },
 
   /**
@@ -704,6 +740,10 @@ export const sandboxOps = {
     if (startInProgress(name)) { const from = startFrom(name); return { result: 'in_progress', ...(from ? { from } : {}) } }
     // Being created: the create starts it, a request meanwhile must not start it a second time
     if (isCreating(name)) return { result: 'in_progress', from: 'asleep' }
+    // The whole server is being stopped: the page waits, and finds it or its server gone
+    if (pausing() && sandboxDir(name)) return (await containerRunState(name))?.running ? { result: 'running', wokenAt: wokenAtOf(name) } : { result: 'in_progress', from: 'asleep' }
+    // Such a stop that was cut short is being ended: it is woken after it, or by the next request
+    if (stopOfListed(name)) return { result: 'in_progress', from: 'asleep' }
     // Claimed before the first await: requests arriving together, and the other paths (Start, a TCP connection, the
     // session watch), see this start and wait for it. Let go on every answer that starts nothing
     const claim = claimStart(name)!
@@ -757,19 +797,20 @@ export const sandboxOps = {
   /** Starts a sandbox that was held, once it no longer is: past the limits, its place was kept (takesPlace in quota.ts). */
   async resumeSandbox(name: string): Promise<void> {
     // A visit meanwhile waits for this start (the backup's events name it) instead of starting it too
-    const own = claimStart(name)
+    const own = claimStart(name), over = own ? null : startBeside(name)
     try {
+      await stopOfListed(name)
       refuseIfRemoving(name)
       await startContainers(name, (await this.getSandbox(name)).status)
       markWoken(name)
-    } finally { own?.release() }
+    } finally { own?.release(); over?.() }
   },
 
   /** 'running': it ran, and runs again; else as a start */
   async restartSandbox(name: string): Promise<StartAnswer> {
     // While it is stopped and started again, a visit waits for it instead of starting it too
-    const own = claimStart(name)
-    try { return await restartWithClaim(name, own) } finally { own?.release() }
+    const own = claimStart(name), over = own ? null : startBeside(name)
+    try { return await restartWithClaim(name, own) } finally { own?.release(); over?.() }
   },
 
   /**
@@ -785,7 +826,7 @@ export const sandboxOps = {
       await (await import('../backup/run')).cancelBackup(name)
       resumeDone(name)
       return archiving(async () => {
-        // Its container holds the volumes; no new one starts meanwhile (isRemoving)
+        // A disk measurement's container holds the volumes: ended, and no new one starts meanwhile (isRemoving)
         await measurementDone(name)
         await fileTurn(name, async () => {}) // it was being made anew: that ends first, and none begins now
         const dir = await archive(name)

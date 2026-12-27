@@ -62,6 +62,17 @@ describe('the Dockerfile', () => {
   it('names the base image by its digest', () => {
     expect(dockerfile).toMatch(/^FROM ghcr\.io\/csakaszamok\/rododentron:[\d.]+@sha256:[0-9a-f]{64}\r?$/m)
   })
+  // services/local/setup.ts writes an install from these (/app/assets/release)
+  it('carries the files of its own release that a local install is made of, and no other left out file is let in', () => {
+    const release = [...dockerfile.matchAll(/^COPY (.+) \.\/assets\/release\/(\S*)\r?$/gm)]
+      .flatMap(m => m[1].split(' ').map(from => m[2] ? `${from} as ${m[2]}` : from))
+    expect(release.sort()).toEqual(['.env.example as env.example', 'docker-compose.desktop.yml', 'docker-compose.local.yml', 'docker-compose.yml', 'scripts/install-gvisor.sh'])
+    const lines = fs.readFileSync('.dockerignore', 'utf8').split(/\r?\n/)
+    const back = lines.filter(l => l.startsWith('!'))
+    expect(back.sort()).toEqual(['!.env.example', '!docker-compose.desktop.yml', '!docker-compose.local.yml', '!docker-compose.yml'])
+    // A later line wins: each comes after what leaves it out
+    for (const l of back) expect(lines.indexOf(l), l).toBeGreaterThan(Math.max(lines.indexOf('**/.env.*'), lines.indexOf('docker-compose*.yml')))
+  })
   it("the build is sent no secret, and everything the Dockerfile copies", () => {
     const ignored = fs.readFileSync('.dockerignore', 'utf8').split(/\r?\n/).filter(l => l && !l.startsWith('#'))
     expect(ignored).toEqual(expect.arrayContaining(['**/.env', '**/.env.*', 'backup', 'certs', 'data', '.claude', '.codex', '**/.p9m', '.superpowers']))
@@ -71,7 +82,7 @@ describe('the Dockerfile', () => {
     for (const c of copied) {
       expect(fs.existsSync(c), c).toBe(true)
       expect(ignored, c).not.toContain(c.split('/')[0])
-      expect(c).not.toMatch(/\.md$|\.env|\.p9m/)
+      if (c !== '.env.example') expect(c).not.toMatch(/\.md$|\.env|\.p9m/)
     }
   })
 })

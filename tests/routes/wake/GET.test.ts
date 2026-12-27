@@ -37,6 +37,16 @@ describe('GET /wake', () => {
     expect(res.headers.get('location')).toBe('https://mv-web.p9m.app/a/b?q=1')
   })
 
+  it('with other public ports: the moved address has the port, and the waiting page asks on it', async () => {
+    vi.stubEnv('HTTP_PORT', '8080'); vi.stubEnv('HTTPS_PORT', '8443'); vi.stubEnv('PUBLIC_URL', 'http://p9m.lvh.me:8080')
+    try {
+      const res = await handler(new Request('http://localhost/wake', { headers: { host: 'mv-web.p9m.dev', 'x-replaced-path': '/a', 'x-forwarded-proto': 'http' } }))
+      expect(res.headers.get('location')).toBe('http://mv-web.p9m.app:8080/a')
+      expect(await (await handler(req('ds-web.lvh.me:8080'))).text()).toMatch(/data-ready="http:\/\/[a-z0-9.]+:8080\/wake\/ready\?host=ds-web\.lvh\.me%3A8080"/)
+      expect(await (await handler(req('lim-web.lvh.me:8080'))).text()).toMatch(/href="http:\/\/[a-z0-9.]+:8080\/\?wake=p9m-lim"/)
+    } finally { vi.stubEnv('HTTP_PORT', undefined); vi.stubEnv('HTTPS_PORT', undefined); vi.stubEnv('PUBLIC_URL', 'https://p9m.lvh.me') }
+  })
+
   it('404s for hosts without a sandbox', async () => {
     expect((await handler(req('nope.lvh.me'))).status).toBe(404)
   })

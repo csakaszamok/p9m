@@ -268,14 +268,14 @@ function Get-DeviceToken($Previous) {
   }
 }
 
-# <raw>-shell-tcp.<domain>[:443] into its raw name and domain
+# <raw>-shell-tcp.<domain>[:<port>] into its raw name and domain
 function Split-SshAddress([string]$Address) {
-  if ("$Address" -match '^(.+)-shell-tcp\.(.+?)(:443)?$') { @{ Raw = $Matches[1]; Domain = $Matches[2] } }
+  if ("$Address" -match '^(.+)-shell-tcp\.(.+?)(:\d+)?$') { @{ Raw = $Matches[1]; Domain = $Matches[2] } }
 }
 
-# A claude-code container's: <raw>-claude-code-tcp.<domain>[:443] into its raw name and domain
+# A claude-code container's: <raw>-claude-code-tcp.<domain>[:<port>] into its raw name and domain
 function Split-ClaudeAddress([string]$Address) {
-  if ("$Address" -match '^(.+)-claude-code-tcp\.(.+?)(:443)?$') { @{ Raw = $Matches[1]; Domain = $Matches[2] } }
+  if ("$Address" -match '^(.+)-claude-code-tcp\.(.+?)(:\d+)?$') { @{ Raw = $Matches[1]; Domain = $Matches[2] } }
 }
 
 # The name the app connects to is the container's SSH address itself. Sessions up to 0.21.20 ran on the sandbox's own
@@ -331,7 +331,7 @@ function Update-P9mHostKeys {
       if ($claude) { $ssh = (Invoke-P9m POST "/sandboxes/$name/claude-code").claude_code }
       else { $ssh = (Invoke-P9m GET "/sandboxes/$name").ssh }
     } catch { if ($_.Exception.Data['status'] -eq 404) { continue }; throw }
-    if ($ssh -and ("$($ssh.address)" -replace ':443$', '') -eq $SshHost) { Set-P9mKnownHosts $SshHost $ssh.host_keys; return }
+    if ($ssh -and ("$($ssh.address)" -replace ':\d+$', '') -eq $SshHost) { Set-P9mKnownHosts $SshHost $ssh.host_keys; return }
   }
   # Neither (the item's catch-all entry, whose session lost its own, on a server with another SANDBOX_PREFIX): the one
   # of the token's sandboxes whose record has this address
@@ -340,9 +340,9 @@ function Update-P9mHostKeys {
     $name = "$($one.name)"
     if (-not $name -or $names -contains $name) { continue }
     try { $record = Invoke-P9m GET "/sandboxes/$name" } catch { continue }
-    if (("$($record.claude_code.address)" -replace ':443$', '') -ne $SshHost) { continue }
+    if (("$($record.claude_code.address)" -replace ':\d+$', '') -ne $SshHost) { continue }
     $ssh = (Invoke-P9m POST "/sandboxes/$name/claude-code").claude_code
-    if ($ssh -and ("$($ssh.address)" -replace ':443$', '') -eq $SshHost) { Set-P9mKnownHosts $SshHost $ssh.host_keys }
+    if ($ssh -and ("$($ssh.address)" -replace ':\d+$', '') -eq $SshHost) { Set-P9mKnownHosts $SshHost $ssh.host_keys }
     return
   }
 }
@@ -531,7 +531,7 @@ function Get-P9mClosedNames([string[]]$Domains) { ($Domains | ForEach-Object { "
 # any claude-code container of these domains, over TLS like the entries, for a session whose own entry is gone; then
 # the names older installs saved, which connect nowhere. Never to what *.<domain> points at, the server itself, whose
 # SSH would ask for its own sign-in
-function Get-P9mSshTail([string[]]$Domains, [string]$Entries) {
+function Get-P9mSshTail([string[]]$Domains, [string]$Entries, [string]$PortArg) {
   if (-not $Domains) { return '' }
   $here = $Dir -replace '\\', '/'
   (@(
@@ -542,7 +542,7 @@ function Get-P9mSshTail([string[]]$Domains, [string]$Entries) {
     '  IdentitiesOnly yes',
     "  UserKnownHostsFile `"$here/known_hosts`"",
     '  StrictHostKeyChecking yes',
-    "  ProxyCommand powershell -NoProfile -InputFormat None -ExecutionPolicy Bypass -Command `"& '$here/p9m-ssh.ps1' %h`"",
+    "  ProxyCommand powershell -NoProfile -InputFormat None -ExecutionPolicy Bypass -Command `"& '$here/p9m-ssh.ps1' %h$PortArg`"",
     '',
     "Host $(@(@(Get-P9mKeptNames $Entries | ForEach-Object { "!$_" }) + (Get-P9mClosedNames $Domains)) -join ' ')",
     '  LogLevel QUIET',
@@ -562,17 +562,23 @@ function Write-P9mSshConfig([string]$Alias, [string]$Entry) {
   if ($entries -and -not $entries.EndsWith("`n")) { $entries += "`n" }
   $entries += $Entry
   $entries = [regex]::Replace($entries, '(?m)^([ \t]+HostName[ \t]+[a-z0-9][a-z0-9-]*)-claude-tcp\.([a-z0-9][a-z0-9.-]*[ \t]*)$', '$1-claude-code-tcp.$2')
-  $text = $entries + (Get-P9mSshTail (Get-P9mDomains ($was + $Entry)) $entries)
+  # The server's port: as $Entry has it, without one as the tail that was here
+  if ($Entry) { $from = $Entry } else { $from = $was }
+  $portArg = ''
+  if ($from -match '(?s).*p9m-ssh\.ps1'' %h( -Port \d+)?') { $portArg = "$($Matches[1])" }
+  $text = $entries + (Get-P9mSshTail (Get-P9mDomains ($was + $Entry)) $entries $portArg)
   if ($text -ne $was) { Write-Text $config $text }
 }
 
 # This item's ssh config entry for $Alias, written again when it is not as it should be (a folder moved, an edit); the
 # other entries stay as they are. $FullName: the sandbox's full name, which the proxy passes on (whatever the server's
-# SANDBOX_PREFIX); left out when it is not a sandbox name
-function Set-P9mSshEntry([string]$Alias, [string]$Address, [string]$User, [string]$FullName) {
+# SANDBOX_PREFIX); left out when it is not a sandbox name. $Port: the server's https port
+function Set-P9mSshEntry([string]$Alias, [string]$Address, [string]$User, [string]$FullName, [int]$Port = 443) {
   $here = $Dir -replace '\\', '/'
   $named = ''
   if ($FullName -match '^[a-z0-9][a-z0-9_-]{0,62}$') { $named = " -Sandbox $FullName" }
+  $portArg = ''
+  if ($Port -ne 443) { $portArg = " -Port $Port" }
   $entry = (@(
     "Host $Alias",
     "  HostName $Address",
@@ -581,7 +587,7 @@ function Set-P9mSshEntry([string]$Alias, [string]$Address, [string]$User, [strin
     '  IdentitiesOnly yes',
     "  UserKnownHostsFile `"$here/known_hosts`"",
     '  StrictHostKeyChecking yes',
-    "  ProxyCommand powershell -NoProfile -InputFormat None -ExecutionPolicy Bypass -Command `"& '$here/p9m-ssh.ps1' %h$named`"",
+    "  ProxyCommand powershell -NoProfile -InputFormat None -ExecutionPolicy Bypass -Command `"& '$here/p9m-ssh.ps1' %h$portArg$named`"",
     '', '') -join "`n")
   Write-P9mSshConfig $Alias $entry
 }
@@ -635,15 +641,17 @@ function Start-P9mSession {
 
   # Checked before anything goes into ssh's files
   $info = $answer.claude_code
-  $address = "$($info.address)" -replace ':443$', ''
+  $address = "$($info.address)" -replace ':\d+$', ''
   $parts = Split-ClaudeAddress $address
   if (-not $parts -or $address -notmatch '^[a-z0-9][a-z0-9.-]*$') { throw 'Purgatorium did not give a claude-code SSH address (<name>-claude-code-tcp.<domain>): upgrade it' }
+  $port = 443
+  if ("$($info.address)" -match ':(\d+)$') { $port = [int]$Matches[1] }
   $user = "$($info.user)"
   if (-not $user) { $user = 'agent' }
   if ($user -notmatch '^[a-z_][a-z0-9_-]{0,31}$') { throw 'Purgatorium did not give an SSH user name' }
   Set-P9mKnownHosts $address $info.host_keys
   # Its entry under the address itself: no other name
-  Set-P9mSshEntry $address $address $user "$($answer.sandbox)"
+  Set-P9mSshEntry $address $address $user "$($answer.sandbox)" $port
   # Repaired here too, should something have taken it out
   Set-P9mInclude
   [Console]::Out.WriteLine("$user@$address")

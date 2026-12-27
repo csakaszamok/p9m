@@ -246,3 +246,25 @@ export FAKE_OS='Ubuntu 24.04'
 mkdir "$tmp/y" && cd "$tmp/y"
 if bash "$repo/setup.sh" --no-gvisr >/dev/null 2>&1; then fail "an unknown option was taken for the domain"; fi
 [ ! -e .env ] && pass "an unknown option is refused" || fail ".env written"
+
+# Other ports: PUBLIC_URL has the one of its scheme, and the registry's sign-in address none (a sandbox reaches 80 and 443)
+mkdir "$tmp/z" && cd "$tmp/z" && bash "$repo/setup.sh" >/dev/null
+sed -i -e 's|^HTTP_PORT=.*|HTTP_PORT="8080" # ours|' -e 's|^HTTPS_PORT=.*|HTTPS_PORT=8443|' .env
+urls() { sed -n -e 's/^PUBLIC_URL=//p' -e 's/^REGISTRY_TOKEN_URL=//p' .env | sort | tr '\n' ' '; }
+bash "$repo/setup.sh" dev.example.com >/dev/null
+[ "$(urls)" = 'http://p9m.dev.example.com http://p9m.dev.example.com:8080 ' ] && pass "HTTP_PORT: in PUBLIC_URL, not in REGISTRY_TOKEN_URL" || fail "$(urls)"
+touch certs/tls.crt certs/tls.key
+bash "$repo/setup.sh" other.example.com >/dev/null
+[ "$(urls)" = 'https://p9m.other.example.com https://p9m.other.example.com:8443 ' ] && pass "a new domain and a certificate: both follow, with HTTPS_PORT" || fail "$(urls)"
+sed -i -e 's|^PUBLIC_URL=.*|PUBLIC_URL=https://purgatorium.example.org|' -e 's|^REGISTRY_TOKEN_URL=.*|REGISTRY_TOKEN_URL=https://sign-in.example.org|' .env
+bash "$repo/setup.sh" dev.example.com >/dev/null
+[ "$(urls)" = 'https://purgatorium.example.org https://sign-in.example.org ' ] && pass "addresses of the user's own are kept" || fail "$(urls)"
+sed -i -e 's|^PUBLIC_URL=.*|PUBLIC_URL=|' -e 's|^REGISTRY_TOKEN_URL=.*|REGISTRY_TOKEN_URL=|' -e 's|^HTTP_PORT=.*|HTTP_PORT=80|' -e 's|^HTTPS_PORT=.*|HTTPS_PORT=443|' .env
+bash "$repo/setup.sh" dev.example.com >/dev/null
+[ "$(urls)" = ' https://p9m.dev.example.com ' ] && pass "80 and 443 written out: no port, REGISTRY_TOKEN_URL left empty" || fail "$(urls)"
+for bad in 0 65536 '80|x'; do
+  sed -i "s/^HTTP_PORT=.*/HTTP_PORT=$bad/" .env; before=$(md5sum .env)
+  if out=$(bash "$repo/setup.sh" third.example.com 2>&1); then fail "HTTP_PORT=$bad was taken"; fi
+  grep -q 'HTTP_PORT' <<<"$out" && [ "$(md5sum .env)" = "$before" ] || fail "HTTP_PORT=$bad: $out"
+done
+pass "a port that is none: refused by name, .env as it was"

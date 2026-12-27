@@ -5,6 +5,7 @@ import { hasDocker } from '../../../../services/capabilities'
 import { noDockerResponse } from '../../../../services/noDocker'
 import { sandboxService } from '../../../../services/sandbox'
 import { dockerAccessState, dockerHostName } from '../../../../services/dockerAccess'
+import { otherHttpsPort } from '../../../../services/publicPorts'
 import { audited } from '../../../../services/audit/audited'
 
 export const openapi = {
@@ -14,7 +15,7 @@ export const openapi = {
   tags: ['sandboxes'],
   security: [{ bearerAuth: [] }],
   responses: {
-    200: { description: '{ name, docker_access }' },
+    200: { description: '{ name, docker_access: { host, port, state } }, port only where it is not 443' },
     401: { description: 'Unauthorized' },
     403: { description: 'Not with a token limited to one sandbox' },
     404: { description: 'Sandbox not found' },
@@ -46,5 +47,5 @@ export default audited('POST sandboxes/[name]/docker-keys', async (req: Request)
     if ((err as { code?: string }).code === 'HELD') return Response.json({ error: msg }, { status: 409 })
     return Response.json({ error: `new certificates are in place, but the restart failed (${msg}): restart the sandbox` }, { status: 500 })
   }
-  return Response.json({ name, docker_access: { host: dockerHostName(name), state: dockerAccessState(name) } })
+  return Response.json({ name, docker_access: { host: dockerHostName(name), ...otherHttpsPort(), state: dockerAccessState(name) } })
 })

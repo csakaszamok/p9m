@@ -400,6 +400,34 @@ describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1', () => {
       expect(config.indexOf('Include')).toBeLessThan(config.indexOf('Host mine'))
     }, 180_000)
 
+    it("session on a server with another https port: ssh's entries connect to it, the names and the host keys have none", async () => {
+      expect((await run('install', '-Url', url)).code).toBe(0)
+      const dir = file('.p9m-desktop', id())
+      const config = () => fs.readFileSync(path.join(dir, 'ssh_config'), 'utf8')
+      requests([{ code: 200, body: { ...ready, claude_code: { ...ready.claude_code, address: `${claudeAddress}:8443` } } }])
+      const r = await session()
+      expect(r.out.split(/\r?\n/)).toEqual([`agent@${claudeAddress}`, ''])
+      expect(fs.readFileSync(path.join(dir, 'known_hosts'), 'utf8')).toBe(`${claudeAddress} ssh-ed25519 AAAANEW\n`)
+      const text = config()
+      expect(text).toContain(`Host ${claudeAddress}\n  HostName ${claudeAddress}\n`)
+      expect(text).toContain("/p9m-ssh.ps1' %h -Port 8443 -Sandbox p9m-shop\"\n")
+      // The entry for sessions that lost their own, too; an update of the menu item keeps it
+      expect(text).toContain("/p9m-ssh.ps1' %h -Port 8443\"\n")
+      expect((await run('install', '-Url', url)).code).toBe(0)
+      expect(config()).toBe(text)
+      // Its keys are asked for by the name alone
+      extra = (req, _body, res) => {
+        if (req.url === '/sandboxes/p9m-shop/claude-code') { send(res, 200, { claude_code: { address: `${claudeAddress}:8443`, user: 'agent', host_keys: ['ssh-ed25519 AAAANEWER'] } }); return true }
+        return false
+      }
+      expect(await run('hostkeys', '-Url', url, '-SshHost', claudeAddress, '-Sandbox', 'p9m-shop')).toMatchObject({ code: 0, out: '', err: '' })
+      expect(fs.readFileSync(path.join(dir, 'known_hosts'), 'utf8')).toBe(`${claudeAddress} ssh-ed25519 AAAANEWER\n`)
+      // Back on 443
+      requests([{ code: 200, body: ready }])
+      expect((await session()).code).toBe(0)
+      expect(config()).not.toContain('-Port')
+    }, 180_000)
+
     it('ssh sends every saved session name where it belongs: none to the server itself, whatever an older install saved', async () => {
       expect((await run('install', '-Url', url)).code).toBe(0)
       const dir = file('.p9m-desktop', id())

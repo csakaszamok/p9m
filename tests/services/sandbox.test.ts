@@ -1321,15 +1321,17 @@ describe('archiveSandbox', () => {
     })
   })
 
-  it('waits for a disk measurement under way, which holds its volumes', async () => {
-    let finish!: (parts: Record<string, number>) => void
-    const round = measureOnce({ list: async () => [{ name, status: 'running' }], measure: () => new Promise(r => { finish = r }) })
-    await vi.waitFor(() => expect(finish).toBeDefined())
+  it('ends a disk measurement under way, which holds its volumes, and waits until its container is gone', async () => {
+    let gone!: () => void
+    let signal!: AbortSignal
+    const round = measureOnce({ list: async () => [{ name, status: 'running' }], measure: (_, s) => { signal = s; return new Promise((_ok, reject) => { gone = () => reject(s.reason) }) } })
+    await vi.waitFor(() => expect(signal).toBeDefined())
     const deleted = sandboxService.archiveSandbox(ADMIN, name)
     await vi.waitFor(() => expect(isRemoving(name)).toBe(true)) // and no other starts
     await new Promise(r => setTimeout(r, 20))
+    expect(signal.aborted).toBe(true)
     expect(steps).toEqual([])
-    finish({ docker_data: 1 })
+    gone()
     await Promise.all([round, deleted])
     expect(steps).toContain(`rmvol:${vol}`)
     expect(isRemoving(name)).toBe(false)

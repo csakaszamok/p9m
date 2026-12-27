@@ -86,6 +86,31 @@ describe('POST /sandboxes/:name/export, without Docker access or as text', () =>
   })
 })
 
+describe('POST /sandboxes/:name/export, other public ports', () => {
+  const readme = async () => Buffer.from(await (await post(req('p9m-shop', 'p9m_u'))).arrayBuffer()).toString('latin1')
+  it('its addresses have them; the registry has none: only a sandbox reaches it', async () => {
+    for (const [k, v] of Object.entries({ HTTP_PORT: '8080', HTTPS_PORT: '8443', PUBLIC_URL: 'https://p9m.lvh.me:8443' })) vi.stubEnv(k, v)
+    try {
+      const text = await readme()
+      expect(text).toMatch(/P9M_URL=https:\/\/[a-z0-9.]+:8443\n/)
+      expect(text).toContain('P9M_DOCKER_HOST=tcp://shop-docker.lvh.me:8443\n')
+      expect(text.match(/host=tcp:\/\/shop-docker\.lvh\.me:8443,/g)).toHaveLength(2)
+      expect(text).not.toContain(':443')
+      expect(text).toContain('P9M_PORTAINER_URL=https://shop-portainer.lvh.me:8443\n')
+      expect(text).toContain('https://shop-portainer.lvh.me:8443/api/endpoints')
+      expect(text).toContain('P9M_REGISTRY=registry.lvh.me\n')
+      // Signed in through the sandbox's Docker, not this machine's; no pull that cannot work
+      expect(text).toContain('docker --context p9m-shop login registry.lvh.me -u shop')
+      expect(text).not.toMatch(/^ {4}docker (login|pull) /m)
+    } finally { vi.stubEnv('HTTP_PORT', undefined); vi.stubEnv('HTTPS_PORT', undefined); vi.stubEnv('PUBLIC_URL', 'https://p9m.lvh.me') }
+  })
+  it('the usual ports: signed in from this machine, and pulled on any', async () => {
+    const text = await readme()
+    expect(text).toMatch(/^ {4}docker login registry\.lvh\.me -u shop/m)
+    expect(text).toMatch(/^ {4}docker pull registry\.lvh\.me\/shop\/myapp:1$/m)
+  })
+})
+
 describe('POST /sandboxes/:name/export, Portainer token', () => {
   it('puts a Portainer API token in p9m.env, named after the export', async () => {
     const env = await (await post(reqWith('p9m-shop', { format: 'env', name: 'copied today' }))).text()

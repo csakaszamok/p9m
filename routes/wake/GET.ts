@@ -4,6 +4,7 @@ import type { WakeRefusal } from '../../services/quota'
 import type { Hold } from '../../services/hold'
 import { decide } from '../../services/appAccess/decide'
 import { userConsole, userUrl } from '../../services/userHost'
+import { publicHost } from '../../services/publicPorts'
 import { publicUrl } from '../../services/publicUrl'
 import { audited } from '../../services/audit/audited'
 import { auditIp } from '../../services/audit/context'
@@ -15,7 +16,12 @@ export default audited('GET wake', async (req: Request): Promise<Response> => {
   const path = (req.headers.get('x-replaced-path') ?? '/') + new URL(req.url).search
   // An app's address from before APPS_DOMAIN: the same app under it (a sandbox migrated at startup answers there)
   const moved = movedAppHost(host)
-  if (moved) return new Response(null, { status: 308, headers: { Location: `${req.headers.get('x-forwarded-proto') ?? 'https'}://${moved}${path}`, 'Cache-Control': 'no-store' } })
+  if (moved) {
+    const proto = req.headers.get('x-forwarded-proto') ?? 'https'
+    // A WebSocket's too (ws, wss)
+    const at = publicHost(moved, /^(http|ws)$/.test(proto) ? 'http' : 'https')
+    return new Response(null, { status: 308, headers: { Location: `${proto}://${at}${path}`, 'Cache-Control': 'no-store' } })
+  }
   // An app that is not public: only someone who may open it gets to wake it (the original path is X-Replaced-Path)
   const gate = await decide({ host, proto: req.headers.get('x-forwarded-proto') ?? 'https', uri: path, cookie: req.headers.get('cookie') ?? '' })
   if (gate.status === 302) return new Response(null, { status: 302, headers: gate.headers })

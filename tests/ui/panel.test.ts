@@ -302,6 +302,12 @@ describe('resourcesTable: disk', () => {
     expect(html).toContain('1.1 GB')
     expect(html).toContain('1.1 GB: inner Docker 100 MB, /root 1000 MB')
   })
+  // A large one is measured only every few hours: how old the figure is stands beside it
+  it('says when it was measured', () => {
+    const disk = { limit: 20 * G, used: 5 * G, measured_at: new Date(Date.now() - 3 * 3600_000 - 1000).toISOString(), over: false }
+    expect(P.resourcesTable({ ...base, disk })).toContain('5 GB <span class="muted">(measured 3 h ago)</span>')
+    expect(P.resourcesTable({ ...base, disk: { ...disk, used: null, measured_at: null } })).not.toContain('(measured')
+  })
   it('warns over the limit, also for an asleep sandbox; not measured yet is a dash', () => {
     const over = P.resourcesTable({ ...base, status: 'exited', disk: { limit: 20 * G, used: 30 * G, measured_at: '2026-10-05T10:00:00Z', over: true } })
     expect(over).toContain('Over its disk limit')
@@ -334,6 +340,12 @@ describe('overview', () => {
     { name: 'p9m-b', owner: 'u@x', status: 'exited', disk: { used: 25 * G, limit: 20 * G, over: true } },
     { name: 'p9m-c', owner: 'admin', status: 'deep_sleep', disk: { used: G, limit: 20 * G, over: false } },
   ]
+  it('the line about gVisor the server sends is shown, as text; none without it', () => {
+    const sum = { quota: null, archived: 0 }
+    expect(P.overviewHtml({ ...sum, runtime_hint: 'run <install>' }, list, { isAdmin: true })).toContain('run &lt;install&gt;')
+    expect(P.overviewHtml(sum, list, { isAdmin: true })).not.toContain('⚠ run')
+    expect(P.overviewHtml(sum, list, { isAdmin: true })).not.toContain('ov-hint')
+  })
   it("a user: their sandboxes of how many allowed, the states, their own list", () => {
     const html = P.overviewHtml({ quota: 3, archived: 4, server_full: false }, list.filter(s => s.owner === 'u@x'), { isAdmin: false })
     expect(html).not.toContain('slots used')
@@ -1485,5 +1497,62 @@ describe('panelKey: what the panel is drawn from', () => {
   it('changes when the countdown starts or stops, and when anything else changes', () => {
     expect(P.panelKey({ ...base, stops_at: null, stops_in: undefined })).not.toBe(P.panelKey(base))
     expect(P.panelKey({ ...base, status: 'exited' })).not.toBe(P.panelKey(base))
+  })
+})
+
+describe('other public ports', () => {
+  const at = (h: string) => h.replace(/:443$/, '') + ':8443'
+  const ports = { ...running, tunnel_urls: running.tunnel_urls.map(at), apps: running.apps.map(a => ({ ...a, url: at(a.url) })), tcp_addresses: running.tcp_addresses.map(t => ({ ...t, address: at(t.address) })),
+    ssh: { ...running.ssh, address: at(running.ssh.address) }, extras: { ...running.extras, portainer_url: 'https://shop-portainer.lvh.me:8443' },
+    docker_access: { host: 'shop-docker.lvh.me', port: 8443, state: 'ready' },
+    hub: { enabled: true, url: 'https://hub.lvh.me:8443', published: ['shop-portainer.lvh.me:8443'], unlinked: [] } }
+  it('the links, the copied addresses and the Hub mark go by the addresses with their port', () => {
+    const html = P.renderPanel(ports, ctx)
+    const apps = panelOf(html, 'apps'), access = panelOf(html, 'access')
+    expect(apps).toContain('/auth/app/start?rd=https%3A%2F%2Fshop-inner-web-port80.lvh.me%3A8443%2F')
+    expect(apps).toContain('data-connect="shop-inner-db-port5432-tcp.lvh.me:8443"')
+    expect(apps.match(/On the Hub/g)).toHaveLength(1)
+    expect(P.appRows(ports).filter((r: { url: string | null; tcp: unknown }) => r.url && r.tcp)).toHaveLength(2)
+    expect(access).toContain('/auth/app/start?rd=https%3A%2F%2Fshop-portainer.lvh.me%3A8443%2F')
+    expect(access).toContain('data-copy-text="shop-docker.lvh.me:8443"')
+    expect(html).not.toContain(':443')
+  })
+})
+
+describe('Portainer made before the server had a certificate', () => {
+  it('is shown: its address is compared by name, http and https having ports of their own', () => {
+    const html = P.renderPanel({ ...running, tunnel_urls: ['shop-portainer.lvh.me:8443'], extras: { portainer_url: 'http://shop-portainer.lvh.me:8080', portainer_password: 'x' } }, ctx)
+    expect(panelOf(html, 'access')).toContain('rd=http%3A%2F%2Fshop-portainer.lvh.me%3A8080%2F')
+  })
+})
+
+describe('the Connect dialog', () => {
+  const opts = { user: 'root', keyFile: 'shop.key', origin: 'https://p9m.lvh.me' }
+  it('on 443: what it always said', () => {
+    expect(P.connectTexts('shop-shell-tcp.lvh.me:443', opts)).toEqual({
+      psql: 'psql "host=shop-shell-tcp.lvh.me port=443 sslmode=require user=root dbname=postgres"',
+      redis: 'redis-cli -h shop-shell-tcp.lvh.me -p 443 --tls --sni shop-shell-tcp.lvh.me --user root -a <password>',
+      'ssh-cmd': 'chmod 600 ~/Downloads/shop.key\nssh -i ~/Downloads/shop.key -o ProxyCommand="openssl s_client -quiet -connect %h:443 -servername %h" root@shop-shell-tcp.lvh.me',
+      ssh: 'Host shop-shell-tcp\n  HostName shop-shell-tcp.lvh.me\n  User root\n  IdentityFile ~/Downloads/shop.key\n  ProxyCommand openssl s_client -quiet -connect %h:443 -servername %h',
+      'ssh-win-get': 'mkdir -Force "$HOME/.ssh" | Out-Null\niwr -UseBasicParsing https://p9m.lvh.me/assets/p9m-ssh.ps1 -OutFile "$HOME/.ssh/p9m-ssh.ps1"',
+      'ssh-win': 'Host shop-shell-tcp\n  HostName shop-shell-tcp.lvh.me\n  User root\n  IdentityFile ~/Downloads/shop.key\n  ProxyCommand powershell -NoProfile -InputFormat None -ExecutionPolicy Bypass -Command "& ~/.ssh/p9m-ssh.ps1 %h"',
+      'ssh-win-cmd': 'ssh shop-shell-tcp',
+      openssl: 'openssl s_client -quiet -connect shop-shell-tcp.lvh.me:443 -servername shop-shell-tcp.lvh.me',
+    })
+    expect(P.connectTexts('db-tcp.lvh.me:443', { origin: 'x' })).toMatchObject({
+      psql: 'psql "host=db-tcp.lvh.me port=443 sslmode=require user=postgres dbname=postgres"',
+      redis: 'redis-cli -h db-tcp.lvh.me -p 443 --tls --sni db-tcp.lvh.me -a <password>',
+      'ssh-cmd': 'ssh -o ProxyCommand="openssl s_client -quiet -connect %h:443 -servername %h" <user>@db-tcp.lvh.me',
+    })
+  })
+  it('on another port: every command connects to it, the TLS name stays the name', () => {
+    const t = P.connectTexts('shop-shell-tcp.lvh.me:8443', { ...opts, origin: 'https://p9m.lvh.me:8443' })
+    expect(JSON.stringify(t)).not.toMatch(/\b443\b/)
+    expect(t.psql).toContain('host=shop-shell-tcp.lvh.me port=8443 ')
+    expect(t.redis).toContain('-h shop-shell-tcp.lvh.me -p 8443 --tls --sni shop-shell-tcp.lvh.me ')
+    for (const k of ['ssh', 'ssh-cmd']) expect(t[k]).toContain('-connect %h:8443 -servername %h')
+    expect(t['ssh-win']).toContain('p9m-ssh.ps1 %h -Port 8443"')
+    expect(t.ssh).toContain('  HostName shop-shell-tcp.lvh.me\n')
+    expect(t.openssl).toBe('openssl s_client -quiet -connect shop-shell-tcp.lvh.me:8443 -servername shop-shell-tcp.lvh.me')
   })
 })

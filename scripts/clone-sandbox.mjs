@@ -245,6 +245,12 @@ export function portsOfCopy(manifest) {
   return Array.isArray(manifest.ports) && manifest.ports.length ? manifest.ports : null
 }
 
+/** What is said of the host folders of the source, which a copy does not get: as mountsLeft in services/backup/restore.ts, which this script cannot load. null: none are known */
+export function mountsLeft(mounts) {
+  const had = (Array.isArray(mounts) ? mounts : []).filter(m => typeof m?.host === 'string' && typeof m.target === 'string')
+  return had.length ? `Its host mounts were not made, since this server's folders may differ (Mounts in its panel): ${had.map(m => `${m.host} at ${m.target}${m.readonly ? ' (read-only)' : ''}`).join(', ')}` : null
+}
+
 /** Why a copy cannot be made with what `docker info` says of Docker's security (SecurityOptions, as JSON), or null */
 export function seccompProblem(text) {
   let options
@@ -275,6 +281,7 @@ async function pack(name, opts) {
   if (locked) die(locked)
   // A VM sandbox's apps are its declared ports, kept in its folder, not in its volumes
   const ports = info.app_source === 'declared' ? (await apiOk('GET', `${sandbox(name)}/ports`)).ports : null
+  const { mounts } = await apiOk('GET', `${sandbox(name)}/mounts`)
   const egress = egressForPack(sourceFile(name, 'egress.json'))
   await volumesToCopy(name) // before the owner's permission is used up
 
@@ -318,7 +325,7 @@ async function pack(name, opts) {
     fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({
       format: 1, source: name, owner: info.owner, runtime: info.runtime, template: info.template, image: sourceImage(name),
       limits: info.limits ?? null, idle_timeout: info.idle_timeout ?? null, deep_sleep_after: info.deep_sleep_after ?? null,
-      copied_at: new Date().toISOString(), via: claim.json.via, secrets_excluded: true, files, ...(ports ? { ports } : {}), ...(egress ? { egress } : {}),
+      copied_at: new Date().toISOString(), via: claim.json.via, secrets_excluded: true, files, ...(mounts?.length ? { mounts } : {}), ...(ports ? { ports } : {}), ...(egress ? { egress } : {}),
     }, null, 2), { mode: 0o600 })
   } finally {
     if (wasRunning) await startAgain(name)
@@ -391,6 +398,8 @@ async function unpack(id, opts) {
     fs.renameSync(tmp, file)
     console.log(`Its outgoing rules: ${egress.mode}, ${egress.entries.length} allowed entr${egress.entries.length === 1 ? 'y' : 'ies'} (an admin's are not copied)`)
   }
+  const left = mountsLeft(manifest.mounts)
+  if (left) console.log(printable(left))
   await postAuditEvent({ action: 'sandbox.copy.unpack', outcome: 'ok', target: { kind: 'sandbox', name: target }, detail: { copy: id, source: String(manifest.source) } })
   console.log(`\n${target} holds the copy and is stopped. Before it runs, check its apps' settings: they are the source's, and may point at its database or send mail.\nIt starts with the Start button, or when someone opens one of its addresses.`)
 }

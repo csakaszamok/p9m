@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { ownFolderHit, ownFoldersOf, ownFolderProblem } from '../../../services/dockerFilter/ownFolders'
+import { ownFolderHit, ownFoldersOf, ownFolderProblem, rootInside, rootsBeside, wayIn } from '../../../services/dockerFilter/ownFolders'
 
 const PROJECT = { 'com.docker.compose.project': 'p9m', 'com.docker.compose.project.working_dir': '/srv/p9m' }
 /** The stack's containers as Docker lists them, the folders where docker-compose.yml has them */
@@ -48,6 +48,22 @@ describe('ownFolders: a host folder that is, holds or is in one of Purgatorium\'
     // On a Linux host /mnt is a folder like any other
     for (const p of ['/mnt', '/mnt/host', '/host_mnt']) expect(hit(p), p).toBeNull()
   })
+  it('/c/x is the same folder, whichever of the two is written so', () => {
+    const own = folders(stack('C:\\p9m'), 'C:/p9m/opt/sandboxes', '/c/backups')
+    for (const p of ['/c', '/c/p9m', '/C/P9M/data', '/c/backups/x', '/run/desktop/mnt/host/c/backups', '/host_mnt/c/Backups', '/mnt/host/c/backups/x', '/run/desktop/mnt/host/c']) expect(hit(p, own), p).not.toBeNull()
+    for (const p of ['/c/media', '/c/p9m2', '/d/p9m', '/run/desktop/mnt/host/d/backups', '/data/backups']) expect(hit(p, own), p).toBeNull()
+    expect(ownFolderProblem('/c/p9m', own)).toMatch(/^\/c\/p9m is Purgatorium's own folder/)
+    expect(ownFolderProblem('/run/desktop/mnt/host/c/backups/x', own)).toBe('/run/desktop/mnt/host/c/backups/x is in /c/backups (the backups)')
+    expect(ownFolderProblem('/c', own)).toMatch(/^\/c holds /)
+    const home = folders(stack('C:\\Users\\anna\\p9m'), 'C:/Users/anna/p9m/opt/sandboxes')
+    expect(rootsBeside(['/c/Users', '/c/Work'], home)).toMatchObject({ roots: ['/c/Work'], refused: [{ root: '/c/Users' }] })
+  })
+  it('on a Linux server with Purgatorium in /d/p9m: /mnt has nothing to do with it, /d has', () => {
+    const own = folders(stack('/d/p9m'), '/d/p9m/opt/sandboxes')
+    for (const p of ['/mnt', '/mnt/host', '/mnt/media', '/d/media', '/d/p9m2', '/srv/p9m']) expect(hit(p, own), p).toBeNull()
+    for (const p of ['/d', '/d/p9m', '/d/p9m/data/x']) expect(hit(p, own), p).not.toBeNull()
+    expect(rootsBeside(['/mnt', '/d/media'], own)).toEqual({ roots: ['/mnt', '/d/media'], inside: [], refused: [] })
+  })
   it("Docker's and containerd's whole folders, and their sockets", () => {
     const own = folders()
     for (const p of ['/var', '/var/lib', '/var/lib/docker', '/var/lib/docker/volumes/p9m_p9m_certs/_data', '/var/lib/docker/containers', '/var/lib/docker/shared', '/var/lib/containerd', '/var/lib/containerd/x', '/run', '/run/docker.sock', '/run/containerd', '/run/containerd/containerd.sock', '/var/run', '/var/run/docker.sock', '/var/run/containerd']) expect(hit(p, own), p).not.toBeNull()
@@ -71,4 +87,55 @@ describe('ownFolders: a host folder that is, holds or is in one of Purgatorium\'
     expect(ownFolderProblem('/srv/p9m/opt/sandboxes', folders())).toBe("/srv/p9m/opt/sandboxes is the sandboxes' own files and keys")
     expect(ownFolderProblem('/srv/media', folders())).toBeNull()
   })
+})
+
+describe('rootsBeside: a folder of HOST_MOUNT_ROOTS inside another one is mounted from the wider one', () => {
+  const own = folders()
+  const of = (...roots: string[]) => { const r = rootsBeside(roots, own); return { roots: r.roots, inside: r.inside, refused: r.refused.map(x => x.root) } }
+  it('narrow then wide, wide then narrow: the wide one is taken alone', () => {
+    const inside = [{ root: '/mnt/disk/in', by: '/mnt/disk' }]
+    expect(of('/mnt/disk/in', '/mnt/disk')).toEqual({ roots: ['/mnt/disk'], inside, refused: [] })
+    expect(of('/mnt/disk', '/mnt/disk/in')).toEqual({ roots: ['/mnt/disk'], inside, refused: [] })
+  })
+  it('three levels: the widest holds both, in any order', () => {
+    for (const roots of [['/a', '/a/b', '/a/b/c'], ['/a/b/c', '/a/b', '/a'], ['/a/b', '/a/b/c', '/a']]) {
+      const r = of(...roots)
+      expect(r.roots).toEqual(['/a'])
+      expect(r.inside.map(i => i.by)).toEqual(['/a', '/a'])
+    }
+  })
+  it("a narrow one stays when the wide one is not taken, since that holds an own folder", () => {
+    expect(of('/srv', '/srv/media')).toEqual({ roots: ['/srv/media'], inside: [], refused: ['/srv'] })
+    expect(of('/srv/media/films', '/srv', '/srv/media')).toEqual({ roots: ['/srv/media'], inside: [{ root: '/srv/media/films', by: '/srv/media' }], refused: ['/srv'] })
+  })
+  it('folders beside each other are all taken, whatever their names begin with', () => {
+    expect(of('/srv/media', '/srv/media2', '/data')).toEqual({ roots: ['/srv/media', '/srv/media2', '/data'], inside: [], refused: [] })
+  })
+  it('the names of a Windows folder are one folder, in any case', () => {
+    const wide = '/run/desktop/mnt/host/c/Work'
+    for (const narrow of ['/run/desktop/mnt/host/c/Work/app', '/run/desktop/mnt/host/c/work/App', '/host_mnt/c/work/app', '/mnt/host/c/Work/app', '/c/Work/app', '/C/work/app']) {
+      expect(of(narrow, wide), narrow).toEqual({ roots: [wide], inside: [{ root: narrow, by: wide }], refused: [] })
+      expect(of(wide.replace('/run/desktop/mnt/host', ''), narrow).roots, narrow).toEqual(['/c/Work'])
+    }
+    // One folder twice: the first name stays
+    expect(of('/c/Work', wide)).toEqual({ roots: ['/c/Work'], inside: [{ root: wide, by: '/c/Work' }], refused: [] })
+  })
+  it('/mnt of a Linux host has nothing to do with a folder of one letter beside it', () => {
+    expect(of('/mnt', '/d/x', '/mnt/host2').roots).toEqual(['/mnt', '/d/x'])
+  })
+  it('the words: which one it is mounted from, and no error', () => {
+    const words = rootInside({ root: '/a/b', by: '/a' })
+    expect(words).toMatch(/^\/a\/b in HOST_MOUNT_ROOTS is inside \/a there: .*mounted from \/a/)
+    expect(words).not.toMatch(/not taken|warning|error/i)
+  })
+})
+
+describe('wayIn: where a folder is below another, as it is written', () => {
+  it.each([
+    ['/srv/a/B c', '/srv', 'a/B c'], ['/srv', '/srv', ''], ['/srv2', '/srv', null], ['/srv', '/srv/a', null],
+    ['/c/Work/App/Src', '/run/desktop/mnt/host/c/work', 'App/Src'], ['/host_mnt/c/Work', '/run/desktop/mnt/host/c/work', ''],
+    ['/run/desktop/mnt/host/c/work/App', '/run/desktop/mnt/host/c/Work', 'App'], ['/host_mnt/c/Work', '/mnt', 'host/c/work'],
+    // On a Linux host these are two folders
+    ['/c/data/x', '/c/Data', null], ['/mnt/host/d/data/x', '/mnt/host/d/Data', null],
+  ])('%s in %s: %j', (folder, dir, way) => { expect(wayIn(folder, dir)).toBe(way) })
 })

@@ -5,6 +5,8 @@ const A = 'p9m-a'
 let lock: Lock | null
 let held: unknown, resuming: unknown
 let composing: boolean
+let paused: boolean
+vi.mock('../../../services/executor/pausedList', async orig => ({ ...(await orig<object>()), isPaused: () => paused }))
 vi.mock('../../../services/lock', async orig => ({ ...(await orig<typeof import('../../../services/lock')>()), lockOf: vi.fn(() => lock) }))
 vi.mock('../../../services/lockWrite', () => ({ markAsleep: vi.fn(() => { lock = { ...lock!, asleep: true } }) }))
 vi.mock('../../../services/hold', async orig => ({ ...(await orig<typeof import('../../../services/hold')>()), holdOf: vi.fn(() => held), resumingOf: vi.fn(() => resuming) }))
@@ -14,11 +16,13 @@ vi.mock('../../../services/executor/takeDown', () => ({ takeDownNow: vi.fn(async
 vi.mock('../../../services/egress/beforeStart', () => ({ envoyBeforeStart: vi.fn(async () => {}) }))
 let note: { renew?: string[] } | null = null
 vi.mock('../../../services/egress/moveNote', async orig => ({ ...(await orig<typeof import('../../../services/egress/moveNote')>()), readNote: () => note }))
+vi.mock('../../../services/executor/hostRoots', async orig => ({ ...(await orig<object>()), assertMayStart: vi.fn(async () => {}) }))
 vi.mock('../../../services/sleepPrune', () => ({ keepLastPrune: vi.fn(async () => {}) }))
 vi.mock('../../../services/sandboxPaths', async orig => ({ ...(await orig<typeof import('../../../services/sandboxPaths')>()), sandboxDir: vi.fn(() => '/opt/sandboxes/u/p9m-a'), sandboxParent: () => '/opt/sandboxes/u' }))
 
 const { executor, systemCaller } = await import('../../../services/executor')
 const { markAsleep } = await import('../../../services/lockWrite')
+const { assertMayStart } = await import('../../../services/executor/hostRoots')
 const { containerRunState, getSandboxState } = await import('../../../services/docker')
 const { composeStart, composeStop } = await import('../../../services/compose')
 const { envoyBeforeStart } = await import('../../../services/egress/beforeStart')
@@ -35,7 +39,7 @@ beforeEach(() => {
   vi.spyOn(console, 'log').mockImplementation(() => {})
   lock = { by: 'u@x', role: 'user', at: 'x' }
   held = resuming = note = null
-  composing = false
+  composing = paused = false
   is('exited')
 })
 afterEach(() => { clearStartClaim(A); creatingDone(A) })
@@ -77,6 +81,7 @@ describe('timers.enforceLock', () => {
   const doing: [string, () => void][] = [
     ['a start', () => { claimStart(A) }], ['a create', () => { markCreating(A) }], ['its container being made anew', () => { composing = true }],
     ['a hold', () => { held = { reason: 'backup' } }], ['a start after a hold', () => { resuming = { reason: 'backup' } }],
+    ['a stop of the whole server', () => { paused = true }],
   ]
   it.each(doing)('%s under way: nothing, and Docker is not asked', async (_, begin) => {
     begin()
@@ -113,6 +118,12 @@ describe('timers.restartCompanions', () => {
     expect(vi.mocked(envoyBeforeStart).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(composeStart).mock.invocationCallOrder[0])
     expect(wokenAtOf(A)).toEqual(expect.any(Number))
   })
+  it('its containers may not be started as they are: nothing is', async () => {
+    socatStopped('2026-01-01T00:00:00Z')
+    vi.mocked(assertMayStart).mockRejectedValueOnce(new Error('It does not start until then'))
+    await expect(restart()).rejects.toThrow(/does not start/)
+    expect(composeStart).not.toHaveBeenCalled()
+  })
   it('the sandbox itself does not run (asleep, or no containers): nothing, its start is the one with the limits', async () => {
     for (const itself of [{ running: false, startedAt: '', finishedAt: '2026-01-01T00:00:00Z' }, null]) {
       vi.mocked(containerRunState).mockImplementation(async n => n === A ? itself : { running: false, startedAt: '', finishedAt: '2026-01-01T00:00:00Z' })
@@ -127,6 +138,9 @@ describe('timers.restartCompanions', () => {
     expect(await restart()).toEqual({ stopped: [] })
     runs = true
     vi.mocked(envoyBeforeStart).mockImplementationOnce(async () => { held = { reason: 'backup' } })
+    expect(await restart()).toEqual({ stopped: [] })
+    held = null
+    vi.mocked(envoyBeforeStart).mockImplementationOnce(async () => { paused = true }) // a stop of the whole server
     expect(await restart()).toEqual({ stopped: [] })
     expect(composeStart).not.toHaveBeenCalled()
   })

@@ -3,7 +3,7 @@
 # Changes nothing on the host; the sysbox check runs one `docker run --rm ghcr.io/csakaszamok/alpine:3.22` (pulls it), the Kata and gVisor checks
 # one each, and the egress firewall's check makes a test macvlan network and removes it.
 #
-#   curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.27.0/check-host.sh | bash -s -- [domain]
+#   curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.28.0/check-host.sh | bash -s -- [domain]
 #   ./check-host.sh [domain]     # domain: the HOST_DOMAIN you plan to use, e.g. dev.example.com (UI: p9m.dev.example.com)
 #
 # Exit code 1 if any check failed (✘), 0 otherwise (warnings ⚠ allowed). What is not secure (!) is listed again at the end.
@@ -376,7 +376,7 @@ kata_programs() { programs kata Kata "$1" "move /opt/kata away and run scripts/i
 # Places others than root can write to that were named already; the lists' own
 seen=' ' partial=0 LIST=() sysbox_runc=''
 
-# The runtimes .env allows (empty: the default list, as services/allowedRuntimes.ts has it; all: every one; the removed dind counts for nothing). The Kata and gVisor checks run only where that one is meant to be used.
+# The runtimes .env allows (empty: the default list, as services/allowedRuntimes.ts has it; all: every one; the removed dind counts for nothing). The Kata check runs only where Kata is meant to be used, the gVisor one also wherever Docker has it.
 allowed_raw=$(env_get ALLOWED_RUNTIMES | tr 'A-Z' 'a-z' | tr -d ' ')
 allowed=$(tr , '\n' <<< "$allowed_raw" | grep -vx -e dind -e '' | paste -sd, - || true)
 default_runtime=$(env_get DEFAULT_RUNTIME | tr 'A-Z' 'a-z' | tr -d ' ')
@@ -388,6 +388,9 @@ sysbox_allowed=false kata_allowed=false kata_wanted=false gvisor_allowed=false g
 [[ ",$allowed," == *",kata,"* || "$default_runtime" == kata ]] && kata_wanted=true
 [[ -z "$allowed" || ",$allowed," == *",gvisor,"* || ",$allowed," == *",all,"* ]] && gvisor_allowed=true
 [[ ",$allowed," == *",gvisor,"* || "$default_runtime" == gvisor ]] && gvisor_wanted=true
+# gVisor is the default wherever Docker has it, unless DEFAULT_RUNTIME names one (services/defaultRuntime.ts)
+auto=false
+[[ -z "$default_runtime" || "$default_runtime" == auto || "$default_runtime" == dind ]] && auto=true
 
 section "System"
 if [ "$(uname -s)" != Linux ]; then
@@ -457,6 +460,13 @@ if $docker_ok; then
   # ALLOWED_RUNTIMES=all allows Kata and gVisor wherever Docker has them: then their host checks apply too
   [[ ",$allowed," == *",all,"* && " $runtimes " == *" kata "* ]] && kata_wanted=true
   [[ ",$allowed," == *",all,"* && " $runtimes " == *" gvisor "* ]] && gvisor_wanted=true
+  gvisor_there=false desktop=false
+  [[ " $runtimes " == *" gvisor "* ]] && gvisor_there=true
+  [ "$(docker info --format '{{.OperatingSystem}}' 2>/dev/null)" = 'Docker Desktop' ] && desktop=true
+  # Where Docker has it, it is in use: its checks run
+  $gvisor_allowed && $gvisor_there && gvisor_wanted=true
+  gvisor_fix="run scripts/install-gvisor.sh as root"
+  ! $desktop || gvisor_fix="p9m-gvisor does it on Docker Desktop: add docker-compose.desktop.yml to COMPOSE_FILE in .env, then docker compose pull && docker compose up -d"
   # The privileged dind runtime was removed: a name left in .env does nothing
   if [[ ",$allowed_raw," == *",dind,"* ]]; then
     warn "ALLOWED_RUNTIMES=$allowed_raw names dind, a runtime that was removed (its sandboxes ran privileged)" "take dind out of ALLOWED_RUNTIMES in .env"
@@ -467,6 +477,14 @@ if $docker_ok; then
   if [[ " $runtimes " != *" sysbox-runc "* ]]; then
     if ! $sysbox_allowed; then
       ok "sysbox is not installed (not needed: ALLOWED_RUNTIMES=$allowed)"
+    elif $gvisor_allowed && $gvisor_there && [[ ",$allowed," != *",sysbox,"* && "$default_runtime" != sysbox ]]; then
+      ok "sysbox is not installed (optional: for sandboxes with a busy database)"
+    elif $gvisor_allowed && ! $gvisor_there && { $auto || [ "$default_runtime" = gvisor ]; }; then
+      # Kata has its own section; on Docker Desktop qemu works without either
+      others=''
+      ! { $desktop || $kata_wanted; } || others=" (unless they are made with another runtime this host has)"
+      fail "neither gVisor nor sysbox is installed: new sandboxes cannot be created$others" \
+           "$gvisor_fix (gVisor is the default); sysbox, for sandboxes with a busy database, is optional: https://github.com/nestybox/sysbox"
     elif $kata_wanted || $gvisor_wanted; then
       fail "sysbox is not installed, but ALLOWED_RUNTIMES=$allowed_says allows it: new sysbox sandboxes cannot be created" \
            "install sysbox (https://github.com/nestybox/sysbox), or allow only runtimes that do not need it (e.g. ALLOWED_RUNTIMES=$($kata_wanted && echo kata || echo gvisor))"
@@ -497,7 +515,7 @@ if $docker_ok; then
     elif ! $sysbox_safe; then
       warn "sysbox was not run (see above): its version and a test container were not checked"
     elif out=$(timeout 120 docker run --rm --runtime=sysbox-runc ghcr.io/csakaszamok/alpine:3.22 true 2>&1); then
-      ok "sysbox works (new sandboxes use it: no privileged containers)"
+      ok "sysbox works (no privileged containers)"
       if [ -n "$sysbox_version" ] && ! version_ge "$sysbox_version" 0.7.2; then
         warn "sysbox $sysbox_version has known security holes, closed in 0.7.2 (writing to read-only mounts, host files through links)" "update sysbox: https://csakaszamok.github.io/p9m/latest/install/#update-sysbox"
       fi
@@ -505,6 +523,16 @@ if $docker_ok; then
       fail "sysbox is installed, but a test container did not start" "$(echo "$out" | tail -1)"
     fi
     sysbox_programs "$sysbox_version"
+  fi
+
+  # A server with sysbox alone goes on with it, and is told about the default
+  if $auto && ! $desktop && $sysbox_allowed && [[ " $runtimes " == *" sysbox-runc "* ]] && ! { $gvisor_allowed && $gvisor_there; }; then
+    if $gvisor_allowed; then
+      warn "gVisor, the default runtime, is not installed: new sandboxes run on sysbox" "$gvisor_fix"
+    else
+      warn "ALLOWED_RUNTIMES=$allowed leaves gVisor, the default runtime, out: new sandboxes run on sysbox" \
+           "add gvisor to it (ALLOWED_RUNTIMES=$allowed,gvisor); where it is not installed, $gvisor_fix"
+    fi
   fi
 
   if $kata_wanted; then
@@ -647,14 +675,8 @@ if $docker_ok; then
            "add gvisor to it (ALLOWED_RUNTIMES=$allowed,gvisor); DEFAULT_RUNTIME only picks the default among the allowed ones"
     fi
     # As images/gvisor/register.sh and scripts/install-gvisor.sh write them
-    GVISOR_ARGS='["--net-raw","--allow-packet-socket-write","--overlay2=none"]'
+    GVISOR_ARGS='["--net-raw","--allow-packet-socket-write","--allow-suid","--overlay2=none"]'
     # On Docker Desktop p9m-gvisor registers it, and runsc is in Docker Desktop's VM, not to be run from here
-    gvisor_desktop=false
-    gvisor_fix="run scripts/install-gvisor.sh as root"
-    if [ "$(docker info --format '{{.OperatingSystem}}' 2>/dev/null)" = 'Docker Desktop' ]; then
-      gvisor_desktop=true
-      gvisor_fix="p9m-gvisor does it on Docker Desktop: add docker-compose.desktop.yml to COMPOSE_FILE in .env, then docker compose pull && docker compose up -d"
-    fi
     gvisor_entry=$(docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -o '"gvisor":{[^}]*}')
     if [ -z "$gvisor_entry" ]; then
       fail "gVisor is not registered with Docker (no gvisor runtime): new gVisor sandboxes cannot be created" "$gvisor_fix"
@@ -663,7 +685,7 @@ if $docker_ok; then
       else fail "Docker's runtime gvisor does not have the flags Purgatorium needs ($GVISOR_ARGS)" "$gvisor_fix"; fi
       runsc=$(grep -oE '"path":"[^"]*"' <<< "$gvisor_entry" | head -1 | cut -d'"' -f4)
       gvisor_safe=true LIST=()
-      if ! $gvisor_desktop; then
+      if ! $desktop; then
         gvisor_list "$runsc"
         [ ${#LIST[@]} = 0 ] || locked gVisor "${LIST[@]}" || gvisor_safe=false
       fi
@@ -672,11 +694,11 @@ if $docker_ok; then
       if $gvisor_safe && [ ${#LIST[@]} -gt 0 ]; then gvisor_version=$("${LIST[1]}" --version 2>/dev/null | grep -oE 'release-[0-9]{8}\.[0-9]+' | head -1); fi
       gvisor_version=${gvisor_version#release-}
       if ! $gvisor_safe; then warn "gVisor was not run (see above): its version and a test container were not checked"
-      elif [ -z "$gvisor_version" ] && $gvisor_desktop; then :
+      elif [ -z "$gvisor_version" ] && $desktop; then :
       elif [ -z "$gvisor_version" ]; then warn "could not tell the gVisor version (runsc: ${runsc:-?})" "Purgatorium's gVisor sandboxes need release-20261224.0 or newer"
       elif version_ge "$gvisor_version" 20261224.0; then ok "gVisor release-$gvisor_version"
       else fail "gVisor release-$gvisor_version is too old: new gVisor sandboxes cannot be created" "$gvisor_fix"; fi
-      if $gvisor_desktop; then hint "gVisor's programs are in Docker Desktop's VM: not compared with the released ones here"
+      if $desktop; then hint "gVisor's programs are in Docker Desktop's VM: not compared with the released ones here"
       else
         gvisor_programs "$gvisor_version" "move the folder of $runsc away and run scripts/install-gvisor.sh again (it downloads and checks the release anew), and find out who changed it"
       fi
@@ -794,7 +816,7 @@ if ! { $docker_ok && [ "$(dk info --format '{{.OperatingSystem}}' 2>/dev/null)" 
     else
       space='\040'; at=${abs// /"$space"} # as fstab has it
       bind=bind; [ ${#below[@]} = 0 ] || bind=rbind # bind would leave the disks below out of the host's own view
-      fix="a self-bind in /etc/fstab: $at $at none $bind,nosuid,nodev 0 0"
+      fix="a self-bind in /etc/fstab: $at $at none $bind,nosuid,nodev,nofail,x-systemd.before=docker.service 0 0"
       ! $own_mount || fix="add nosuid,nodev to its line in /etc/fstab, then: mount -o remount $(printf %q "$abs")"
       case "$d" in
         opt/*) warn "$abs is not mounted nosuid,nodev: sandboxes' files are kept there, and should have no rights on the host (no ordinary user reaches them as it is: sandbox directories are 0750, archive directories 0700)" "$fix" ;;
@@ -811,7 +833,7 @@ fi
 # later write; without it 0.25 is told by two folders it makes, or by its folder's mode and group
 if [ -e data/registry-auth.crt ] || [ -e data/registry-notify.secret ]; then
   # This script's own release, from its install link (scripts/check-release-version.sh keeps it right)
-  this=https://github.com/csakaszamok/p9m/releases/download/v0.27.0/; this=${this%/}; this=${this##*/v}
+  this=https://github.com/csakaszamok/p9m/releases/download/v0.28.0/; this=${this%/}; this=${this##*/v}
   # Where p9m-executor has it, when it was made: an override file may mount another folder. Only if that is a folder here:
   # Docker Desktop and a remote Docker name one of their own
   ex=''
@@ -980,7 +1002,19 @@ if $docker_ok; then
 fi
 
 section "Ports"
-for port in 80 443 8081; do
+http_port=80; https_port=443; api_port=8081
+for name in HTTP_PORT HTTPS_PORT P9M_API_PORT; do
+  value=$(env_bare "$name"); [ -n "$value" ] || continue
+  case "$name" in HTTP_PORT) usual=80 ;; HTTPS_PORT) usual=443 ;; *) usual=8081 ;; esac
+  # Digits only: they go into docker's filter, a sed script and a pattern below
+  if ! [[ $value =~ ^[0-9]{1,5}$ ]] || ((10#$value < 1 || 10#$value > 65535)); then
+    fail "$name in .env is not a port: $value" "a number from 1 to 65535, or empty for $usual"
+    continue
+  fi
+  value=$((10#$value))
+  case "$name" in HTTP_PORT) http_port=$value ;; HTTPS_PORT) https_port=$value ;; *) api_port=$value ;; esac
+done
+for port in "$http_port" "$https_port" "$api_port"; do
   if has ss; then busy=$(ss -ltnH "sport = :$port" 2>/dev/null | head -1); else busy=""; fi
   if [ -z "$busy" ]; then ok "port $port is free"; continue; fi
   # Already used by Purgatorium's own stack (a re-run after `docker compose up`) is fine
@@ -991,7 +1025,7 @@ for port in 80 443 8081; do
   if [ -n "$owner" ] && [ -n "$(docker ps -q --filter "label=com.docker.compose.project=$owner" --filter label=com.docker.compose.service=p9m)" ]; then
     ok "port $port is used by Purgatorium (compose project $owner)"
   else
-    fail "port $port is in use" "Purgatorium's Traefik needs 80 and 443, its API 8081: $(echo "$busy" | grep -o 'users:.*' || echo 'see: ss -ltnp')"
+    fail "port $port is in use" "Purgatorium's Traefik needs $http_port and $https_port, its API $api_port: $(echo "$busy" | grep -o 'users:.*' || echo 'see: ss -ltnp')"
   fi
 done
 
@@ -1087,8 +1121,8 @@ if [ -f .env ]; then
   # opens it to every network with P9M_API_BIND empty
   api_bind=""
   if $docker_ok; then
-    api_bind=$(docker ps --filter publish=8081 --filter label=com.docker.compose.service=p9m --format '{{.Ports}}' | tr ',' '\n' \
-      | sed -n 's/^ *\(.*\):8081->.*/\1/p' | sort -u | tr '\n' ' ')
+    api_bind=$(docker ps --filter "publish=$api_port" --filter label=com.docker.compose.service=p9m --format '{{.Ports}}' | tr ',' '\n' \
+      | sed -n 's/^ *\(.*\):'"$api_port"'->.*/\1/p' | sort -u | tr '\n' ' ')
   fi
   if [ -n "$api_bind" ]; then
     api_open=false
@@ -1096,8 +1130,8 @@ if [ -f .env ]; then
   else
     case "$(env_get P9M_API_BIND)" in ""|127.0.0.1|localhost|::1) api_open=false ;; *) api_open=true ;; esac
   fi
-  if $api_open; then insecure "the API port 8081 is open to every network, as plain HTTP: tokens and passwords cross it unencrypted" "P9M_API_BIND=127.0.0.1 (or empty, with the docker-compose.yml of 0.14.0 or later) in .env, then docker compose up -d"
-  else ok "the API port 8081 listens on this machine only (P9M_API_BIND)"; fi
+  if $api_open; then insecure "the API port $api_port is open to every network, as plain HTTP: tokens and passwords cross it unencrypted" "P9M_API_BIND=127.0.0.1 (or empty, with the docker-compose.yml of 0.14.0 or later) in .env, then docker compose up -d"
+  else ok "the API port $api_port listens on this machine only (P9M_API_BIND)"; fi
   # A docker-compose.yml from before the Docker filter: Traefik (on the internet), Sablier or Purgatorium hold the socket itself
   if $docker_ok; then
     direct=false
@@ -1222,8 +1256,10 @@ if [ -f .env ]; then
     name=${f%/docker-compose.yml}; name=${name##*/}
     while IFS= read -r folder; do
       root=''
+      # Of those that are taken the widest one: a folder of the list inside another one there is mounted from that
       for r in "${mount_roots[@]}"; do
-        case "$folder/" in "$r"/*) [ "${#r}" -le "${#root}" ] || root=$r ;; esac
+        case " ${wide_roots[*]}" in *" $r|"*) continue ;; esac
+        case "$folder/" in "$r"/*) if [ -z "$root" ] || [ "${#r}" -lt "${#root}" ]; then root=$r; fi ;; esac
       done
       [ -n "$root" ] || continue
       todo=${folder#"$root"}; todo=${todo#/}; at=''; links=0; leaves=false
@@ -1246,7 +1282,7 @@ if [ -f .env ]; then
       if ! $leaves && [ "$folder" != "$root" ]; then
         real=$(readlink -f "$folder" 2>/dev/null || true)
         disks=$(disks_below "${real:-$folder}" | sort -u | paste -sd ' ' -)
-        [ -z "$disks" ] || warn "$name mounts the host folder $folder, and a disk is mounted below it ($disks): Purgatorium 0.26.0 or later refuses that, since the sandbox would not see the disk" "name $folder itself in HOST_MOUNT_ROOTS too: it is then mounted whole"
+        [ -z "$disks" ] || warn "$name mounts the host folder $folder, and a disk is mounted below it ($disks): Purgatorium 0.26.0 or later refuses that, since the sandbox would not see the disk" "name $folder in HOST_MOUNT_ROOTS instead of $root, and the other folders of $root one by one: it is then mounted whole"
       fi
     done < <(mounted_folders "$f")
   done
@@ -1329,14 +1365,14 @@ fi
 if [ "$(uname -s)" = Linux ]; then
   # Listening on every interface, besides SSH, HTTP(S) and the API port checked above
   if has ss; then
-    open=$(ss -ltnH 2>/dev/null | awk '{print $4}' | grep -E '^(0\.0\.0\.0|\*|\[::\]):' | sed 's/.*://' | sort -un | grep -vxE '22|80|443|8081' | tr '\n' ' ')
-    if [ -n "$open" ]; then insecure "ports open to every network besides 22, 80 and 443: $open" "close what does not have to be public (a port Docker publishes passes by ufw: bind it to 127.0.0.1)"
-    else ok "no other ports open to every network (besides 22, 80, 443)"; fi
+    open=$(ss -ltnH 2>/dev/null | awk '{print $4}' | grep -E '^(0\.0\.0\.0|\*|\[::\]):' | sed 's/.*://' | sort -un | grep -vxE "22|$http_port|$https_port|$api_port" | tr '\n' ' ')
+    if [ -n "$open" ]; then insecure "ports open to every network besides 22, $http_port and $https_port: $open" "close what does not have to be public (a port Docker publishes passes by ufw: bind it to 127.0.0.1)"
+    else ok "no other ports open to every network (besides 22, $http_port, $https_port)"; fi
   fi
   if has systemctl && { systemctl is-active --quiet ufw || systemctl is-active --quiet firewalld || systemctl is-active --quiet nftables; }; then
     ok "a firewall is running"
   else
-    insecure "no firewall is running (ufw, firewalld or nftables)" "e.g. ufw allow 22,80,443/tcp && ufw enable"
+    insecure "no firewall is running (ufw, firewalld or nftables)" "e.g. ufw allow 22,$http_port,$https_port/tcp && ufw enable"
   fi
   if [ -d /etc/apt/apt.conf.d ]; then
     if grep -rqsE 'Unattended-Upgrade[^;]*"1"' /etc/apt/apt.conf.d/ && has unattended-upgrade; then ok "automatic security updates are on (unattended-upgrades)"

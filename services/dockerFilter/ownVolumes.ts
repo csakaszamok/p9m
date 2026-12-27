@@ -9,7 +9,7 @@
  *
  * Only Node's standard library: this runs in the docker-filter container, beside the Docker socket.
  */
-import { desktopPath, hostPath } from './ownFolders'
+import { drivePath, hostPath } from './ownFolders'
 import type { DockerAnswer } from './p9mHost'
 import { isObj } from './refused'
 import { hostRootVolume, isOwnVolume, sandboxesVolume } from './volumeNames'
@@ -22,25 +22,37 @@ export interface OwnVolume { name: string; options: { type: 'none'; o: 'bind,sla
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err))
 
 const DRIVE = /^([a-z]):[\\/]/i
+/** Its other names, /c/x among them. A Linux host may have such folders of its own */
+const DRIVE_TOO = /^\/(?:run\/desktop\/mnt\/host\/|mnt\/host\/|host_mnt\/)?([a-z])(?=\/|$)/i
 
 /**
  * A folder on a Windows drive as Docker Desktop's VM has it: Docker Desktop puts that path in the place of C:/ by itself
- * only where o is just "bind", and with any other the mount finds no such folder.
+ * only where o is just "bind", and with any other the mount finds no such folder. windows: this is Docker Desktop there
  */
-const deviceOf = (p: string) => (DRIVE.test(p) ? p.replace(/\\/g, '/').replace(DRIVE, (_, d: string) => `/run/desktop/mnt/host/${d.toLowerCase()}/`) : p)
+const deviceOf = (p: string, windows: boolean) => (DRIVE.test(p) ? p.replace(/\\/g, '/').replace(DRIVE, (_, d: string) => `/run/desktop/mnt/host/${d.toLowerCase()}/`)
+  : windows ? p.replace(DRIVE_TOO, (_, d: string) => `/run/desktop/mnt/host/${d.toLowerCase()}`) : p)
+
+/** Whether where it is mounted from depends on what Docker this is */
+export const asksForWindows = (p: string | null): boolean => p !== null && deviceOf(p, true) !== deviceOf(p, false)
+/** GET /info's answer. Docker Desktop for Windows runs in WSL (services/qemuHost.ts reads it so too). Throws when Docker does not say */
+export function isDesktopWindows({ status, body }: DockerAnswer): boolean {
+  if (status !== 200 || !isObj(body) || typeof body.OperatingSystem !== 'string') throw new Error('Docker does not tell what it runs on')
+  return body.OperatingSystem === 'Docker Desktop' && /WSL2/i.test(String(body.KernelVersion))
+}
 
 /**
  * sandboxes: the host's opt/sandboxes; null: it cannot be told, no volume. A root with rbind: with bind a disk mounted
  * below it would be missing. Both as slaves of the host's own mount: systemd shares every mount, and Docker's unmount,
  * when the last container ends, would take a disk below the folder away from the host itself. `slave`, not `rslave`,
- * with bind: that one says "recursive" by the same flag, and would make it an rbind.
+ * with bind: that one says "recursive" by the same flag, and would make it an rbind. windows: Docker Desktop there
  */
-export function ownVolumesOf(o: { stack: string; sandboxes: string | null; roots: string[] }): OwnVolume[] {
-  const out: OwnVolume[] = o.sandboxes ? [{ name: sandboxesVolume(o.stack), options: { type: 'none', o: 'bind,slave', device: deviceOf(o.sandboxes) } }] : []
+export function ownVolumesOf(o: { stack: string; sandboxes: string | null; roots: string[]; windows?: boolean }): OwnVolume[] {
+  const windows = o.windows === true
+  const out: OwnVolume[] = o.sandboxes ? [{ name: sandboxesVolume(o.stack), options: { type: 'none', o: 'bind,slave', device: deviceOf(o.sandboxes, windows) } }] : []
   for (const raw of o.roots) {
     const root = hostPath(raw)
     const name = root && hostRootVolume(o.stack, root)
-    if (root && name && !out.some(v => v.name === name)) out.push({ name, options: { type: 'none', o: 'rbind,rslave', device: deviceOf(root) } })
+    if (root && name && !out.some(v => v.name === name)) out.push({ name, options: { type: 'none', o: 'rbind,rslave', device: deviceOf(root, windows) } })
   }
   return out
 }
@@ -49,8 +61,7 @@ export function ownVolumesOf(o: { stack: string; sandboxes: string | null; roots
 export function sameDevice(a: string, b: string, desktop: boolean): boolean {
   const [p, q] = [hostPath(a), hostPath(b)]
   if (!p || !q) return a === b
-  const named = (s: string) => desktopPath(s.replace(/^\/([a-z])(?=\/|$)/i, '$1:'))
-  return p === q || (desktop && named(p) === named(q))
+  return p === q || (desktop && drivePath(p) === drivePath(q))
 }
 
 interface Found { driver: unknown; options: Record<string, unknown> }
@@ -104,8 +115,11 @@ async function ensure(want: OwnVolume, call: DockerCall): Promise<string | null>
   if (answer.status === 200) {
     const there = foundIn(answer.body)
     if (!there) throw new Error('Docker gave no details of it')
-    if (await isRight(there, want, call)) return null
-    if (!isBind(there) || !await remove(name, call)) return elsewhere(there)
+    if (await isRight(there, want, call)) {
+      // One bound from /c/x, which Docker Desktop's VM may not have: made anew, but not taken from those that use it
+      const now = String(there.options.device)
+      if (!/^\/[a-z](\/|$)/i.test(now) || deviceOf(now, true) !== options.device || !await remove(name, call)) return null
+    } else if (!isBind(there) || !await remove(name, call)) return elsewhere(there)
   }
   const made = await call('POST', '/volumes/create', { Name: name, Driver: 'local', DriverOpts: options })
   const now = made.status === 201 ? foundIn(made.body) : null
@@ -162,8 +176,8 @@ export function ownVolumeKeeper(o: { stack: () => Promise<string>; want: () => P
         log(`WARNING: the volumes of folders no longer in HOST_MOUNT_ROOTS were not looked for: ${messageOf(err)}`)
         return { removed: [], failed: [] }
       })
-      for (const [name, why] of old.failed) log(`WARNING: ${name}: its folder is no longer in HOST_MOUNT_ROOTS, and the volume could not be removed: ${why}`)
-      for (const name of old.removed) log(`removed ${name}: its folder is no longer in HOST_MOUNT_ROOTS (the folder itself is untouched)`)
+      for (const [name, why] of old.failed) log(`WARNING: ${name}: its folder is no longer in HOST_MOUNT_ROOTS, or is inside another one there, and the volume could not be removed: ${why}`)
+      for (const name of old.removed) log(`removed ${name}: its folder is no longer in HOST_MOUNT_ROOTS, or is inside another one there (the folder itself is untouched)`)
     },
     /** A look at this one: why a container may not have it now; null: it is as it should be */
     async problem(name: string): Promise<string | null> {

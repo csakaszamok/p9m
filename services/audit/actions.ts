@@ -49,6 +49,10 @@ export const ACTIONS: Record<string, ActionEntry> = {
   'POST registry/notify': off('the handler records its own events: one registry.push per pushed version the registry reports'),
   'POST logout': { action: 'logout' },
 
+  // The whole server, by the scripts beside it
+  'POST pause': { action: 'server.pause', detail: ['paused', 'failed'] },
+  'POST resume': { action: 'server.resume', detail: ['started', 'failed'] },
+
   // Polls and lists that hold no secret
   'GET me': off('who the caller is, their quota and preferences: no secret'),
   'GET me/active': off("a poll: the browser session's idle time left"),
@@ -78,7 +82,7 @@ export const ACTIONS: Record<string, ActionEntry> = {
 
   // Sandboxes
   // The target names the sandbox made
-  'POST sandboxes': { action: 'sandbox.create', detail: ['template', 'runtime'] },
+  'POST sandboxes': { action: 'sandbox.create', detail: ['template', 'runtime', 'mounts'] },
   'DELETE sandboxes/[name]': { action: 'sandbox.delete', target: sandbox, detail: ['archived'] },
   'PATCH sandboxes/[name]': { action: 'sandbox.update', target: sandbox, detail: ['idle_timeout', 'deep_sleep_after', 'cpus', 'memory', 'disk'] },
   'POST sandboxes/[name]/start': { action: 'sandbox.start', target: sandbox, detail: ['sleep'] },

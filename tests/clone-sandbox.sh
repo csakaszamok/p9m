@@ -143,6 +143,8 @@ if curl -sf -H "$A" "$P9M_API/runtimes" | jq -e '.[] | select(.name == "sysbox-v
   [[ "$ID_DST" =~ ^[0-9a-f]{32}$ ]] && [ "$ID_DST" != "$ID_SRC" ] && [ "$(sbx "$DST" cat /var/lib/dbus/machine-id)" = "$ID_DST" ] \
     && pass "...with a machine-id of its own, D-Bus's too" || fail "the machine-id of the VM's copy: '$ID_DST', D-Bus '$(sbx "$DST" cat /var/lib/dbus/machine-id 2>&1)', the source's $ID_SRC"
   [ "$(sbx "$SRC" cat /etc/machine-id)" = "$ID_SRC" ] && pass "...and the source keeps its own" || fail "the source's machine-id changed"
+else
+  info "NOT CHECKED here: the copy of a VM sandbox (sysbox-vm cannot run on this host)"
 fi
 
 echo ""

@@ -94,6 +94,43 @@ describe('GET /sandboxes/:name apps', () => {
   })
 })
 
+describe('GET /sandboxes/:name with other public ports', () => {
+  it('every address in it has its port, and the names the services keep have not', async () => {
+    for (const [k, v] of Object.entries({ HTTP_PORT: '8080', HTTPS_PORT: '8443', HUB_ENABLED: 'true', PUBLIC_URL: 'http://p9m.lvh.me:8080' })) vi.stubEnv(k, v)
+    try {
+      vi.mocked(sandboxService.getSandbox).mockResolvedValueOnce({ name: 'p9m-up', owner: 'admin', status: 'running', ssh: true, tunnel_urls: ['up-inner-web-port8080.lvh.me', 'up-portainer.lvh.me'],
+        extras: { portainer_url: 'http://up-portainer.lvh.me', portainer_password: 'pw' } } as never)
+      const up = await (await get(req('p9m-up'))).json()
+      expect(up.tunnel_urls).toEqual(['up-inner-web-port8080.lvh.me:8080', 'up-portainer.lvh.me:8080'])
+      expect(up.apps.map((a: { url: string }) => a.url)).toEqual(['up-inner-web-port8080.lvh.me:8080'])
+      expect(up.hub).toMatchObject({ url: 'http://hub.lvh.me:8080', published: ['up-inner-web-port8080.lvh.me:8080'] })
+      expect(up.extras).toEqual({ portainer_url: 'http://up-portainer.lvh.me:8080', portainer_password: 'pw' })
+      expect(up.tcp_urls).toEqual(['up-db-tcp.lvh.me:8443'])
+      expect(up.tcp_addresses).toEqual([{ address: 'up-db-tcp.lvh.me:8443', port: 5432 }])
+      expect(up.ssh.address).toBe('up-shell-tcp.lvh.me:8443')
+      expect(up.docker_access).toMatchObject({ host: 'up-docker.lvh.me', port: 8443 })
+      expect(up.lock_page).toMatch(/^http:\/\/[a-z0-9.]+:8080\//)
+      expect(vi.mocked(appStatuses).mock.lastCall![1]).toEqual([expect.objectContaining({ url: 'up-inner-web-port8080.lvh.me' })])
+      // Asleep: what its services and their access were is looked up by the name
+      const down = await (await get(req('p9m-down'))).json()
+      expect(down.apps).toEqual([{ url: 'down-inner-web-port8080.lvh.me:8080', port: null, service: 'web', answers: null, project: 'inner', access: 'owner' }])
+      expect(down.tcp_urls).toEqual(['down-db-tcp.lvh.me:8443'])
+      vi.stubEnv('PUBLIC_URL', 'https://p9m.lvh.me:8443')
+      expect((await (await get(req('p9m-down'))).json()).tunnel_urls).toEqual(['down-inner-web-port8080.lvh.me:8443'])
+    } finally { for (const k of ['HTTP_PORT', 'HTTPS_PORT', 'HUB_ENABLED', 'PUBLIC_URL']) vi.stubEnv(k, undefined) }
+  })
+  it("the names an admin granted too (also)", async () => {
+    vi.stubEnv('HTTP_PORT', '8080')
+    try {
+      vi.mocked(appStatuses).mockResolvedValueOnce([{ url: 'up-inner-web-port8080.lvh.me', port: 8080, service: 'web', answers: true, also: ['shop.lvh.me'] }] as never)
+      expect((await (await get(req('p9m-up'))).json()).apps[0]).toMatchObject({ url: 'up-inner-web-port8080.lvh.me:8080', also: ['shop.lvh.me:8080'] })
+    } finally { vi.stubEnv('HTTP_PORT', undefined) }
+  })
+  it('the usual ports: docker_access has no port field', async () => {
+    expect((await (await get(req('p9m-up'))).json()).docker_access).not.toHaveProperty('port')
+  })
+})
+
 describe('GET /sandboxes/:name claude_code', () => {
   it('its address, user and host keys from claudeCodeInfo; null while its files are not there', async () => {
     expect((await (await get(req('p9m-up'))).json()).claude_code).toEqual({ address: 'up-claude-tcp.lvh.me:443', user: 'agent', host_keys: ['ssh-ed25519 AAAA'] })

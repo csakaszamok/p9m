@@ -8,8 +8,8 @@ import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
 import { runtimeServices } from './images'
-import { ownFoldersOf, rootRefusal, rootsBeside } from './ownFolders'
-import { ownVolumeKeeper, ownVolumesOf, type DockerCall } from './ownVolumes'
+import { ownFoldersOf, rootInside, rootRefusal, rootsBeside } from './ownFolders'
+import { asksForWindows, isDesktopWindows, ownVolumeKeeper, ownVolumesOf, type DockerCall } from './ownVolumes'
 import { containerIsOurs, hostPath, type Host, type Labels, type SablierHost } from './p9mRules'
 import { ownHosts } from '../uiHost'
 import { lockIn } from '../lock'
@@ -57,12 +57,12 @@ export function selfId(read: (p: string) => string = p => fs.readFileSync(p, 'ut
   return read('/etc/hostname').trim()
 }
 
-/** HOST_MOUNT_ROOTS as services/hostMounts.ts reads it, without "/": everything would be inside it. */
+/** HOST_MOUNT_ROOTS as services/hostMounts.ts reads it, in the same one form (/srv//media is /srv/media), without "/": everything would be inside it. */
 export function mountRootsOf(raw: string | undefined): string[] {
   const roots: string[] = []
   for (const entry of (raw ?? '').split(',').map(s => s.trim()).filter(Boolean)) {
-    if (!entry.startsWith('/') || /[\\$,\x00-\x1f\x7f]/.test(entry)) continue
-    const root = hostPath(entry)
+    if (!entry.startsWith('/') || /[\\$,\x00-\x1f\x7f]/.test(entry) || entry.split('/').includes('..')) continue
+    const root = hostPath(path.posix.normalize(entry))
     if (root && root !== '/' && !roots.includes(root)) roots.push(root)
   }
   return roots
@@ -169,10 +169,13 @@ export function dockerHost(o: HostOptions): Host & SablierHost & { makeOwnVolume
   // As services/naming.ts reads it: empty is not set
   const prefix = `${o.env.SANDBOX_PREFIX || 'p9m'}-`
   const services = runtimeServices()
-  const rootsNow = async () => (host.mountRoots.length ? rootsBeside(host.mountRoots, await host.ownFolders()) : { roots: [], refused: [] })
+  const rootsNow = async () => (host.mountRoots.length ? rootsBeside(host.mountRoots, await host.ownFolders()) : { roots: [], inside: [], refused: [] })
   const volumes = ownVolumeKeeper({
     stack: async () => (await own()).project,
-    want: async () => ownVolumesOf({ stack: (await own()).project, sandboxes: await host.hostSandboxesDir(), roots: (await rootsNow()).roots }),
+    want: async () => {
+      const sandboxes = await host.hostSandboxesDir(), { roots } = await rootsNow()
+      return ownVolumesOf({ stack: (await own()).project, sandboxes, roots, windows: [sandboxes, ...roots].some(asksForWindows) && await cached('windows', async () => isDesktopWindows(await get('/info'))) })
+    },
     call: dockerCall(o.upstream),
   })
 
@@ -268,7 +271,9 @@ export function dockerHost(o: HostOptions): Host & SablierHost & { makeOwnVolume
   }
   return Object.assign(host, {
     async makeOwnVolumes(log: (line: string) => void) {
-      for (const r of (await rootsNow()).refused) log(`WARNING: HOST_MOUNT_ROOTS: ${rootRefusal(r)}`)
+      const { inside, refused } = await rootsNow()
+      for (const r of refused) log(`WARNING: HOST_MOUNT_ROOTS: ${rootRefusal(r)}`)
+      for (const r of inside) log(`HOST_MOUNT_ROOTS: ${rootInside(r)}`)
       await volumes.make(log)
     },
   })

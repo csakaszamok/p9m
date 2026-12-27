@@ -3,6 +3,7 @@ import path from 'path'
 import yaml from 'js-yaml'
 import { composePathOf } from './sleepSettings'
 import { volumeTarget } from './dataVolumes'
+import { wayIn } from './dockerFilter/ownFolders'
 import { hostRootId, hostRootVolume } from './dockerFilter/volumeNames'
 
 /**
@@ -89,12 +90,12 @@ function labelled(doc: Doc | null): HostMount[] {
   } catch { return [] }
 }
 
-/** The root that holds a mount's folder, the longest of them, and the folder's way below it ('' for the root itself).
- * Null: none does. */
+/** The root that holds a mount's folder and the folder's way below it ('' for the root itself). roots: those that are
+ * taken (rootsBeside), none of them in another; the widest, should one be. Null: none does. */
 export function hostMountOf(mount: Pick<HostMount, 'host'>, o: { roots: string[] }): { root: string; subpath: string } | null {
   if (cleanPath(mount.host) !== mount.host) return null
-  const root = o.roots.filter(r => within(mount.host, r)).sort((a, b) => b.length - a.length)[0]
-  return root ? { root, subpath: mount.host.slice(root.length + 1) } : null
+  const all = o.roots.flatMap(root => { const subpath = wayIn(mount.host, root); return subpath === null ? [] : [{ root, subpath }] })
+  return all.find(at => all.every(other => wayIn(other.root, at.root) !== null)) ?? null
 }
 
 /** The volume of a root inside a compose file; its own name is <stack>_host_<id> (dockerFilter/volumeNames.ts) */
@@ -130,7 +131,9 @@ function mountsIn(doc: Doc | null, root: string, roots: string[]): Found[] {
     const below = sub && `/${sub}`
     const of = label?.host.endsWith(below) ? label.host.slice(0, label.host.length - below.length) : undefined
     const from = of !== undefined && hostRootId(of) === id ? of : roots.find(r => hostRootId(r) === id)
-    found.push({ entry: v, mount: mount(`${from ?? `/?${rootKey(id)}`}${below}`), volume })
+    // Another name of the same Windows folder stays as it was given
+    const host = label && from && from !== of && wayIn(label.host, from) === sub ? label.host : `${from ?? `/?${rootKey(id)}`}${below}`
+    found.push({ entry: v, mount: mount(host), volume })
   }
   return found
 }
@@ -171,8 +174,8 @@ function put(doc: Doc, root: string, mounts: { entry: Obj; mount: HostMount; vol
 
 /**
  * The compose file with exactly these mounts, and the label. stack: Purgatorium's own compose project; roots:
- * HOST_MOUNT_ROOTS. Each is mounted from the longest root that holds it, a bind of 0.25 too; one it has already that none
- * holds now stays as it is there. Throws for a new one that none holds.
+ * those of HOST_MOUNT_ROOTS that are taken (rootsBeside). Each is mounted from the root that holds it, a bind of 0.25 too;
+ * one it has already that none holds now stays as it is there. Throws for a new one that none holds.
  */
 export function withMounts(text: string, mounts: HostMount[], o: { stack: string; roots: string[] }): string {
   const doc = load(text)
@@ -253,6 +256,29 @@ export function validateMount(body: unknown, ctx: { roots: string[]; existing: H
   if (ctx.existing.some(m => m.target === target)) return `target: ${target} is already mounted`
   if (b.readonly !== undefined && typeof b.readonly !== 'boolean') return 'readonly must be true or false'
   return { host, target, readonly: b.readonly === true }
+}
+
+/** At most this many with one create, as the executor takes them */
+export const MOUNTS_MAX = 50
+
+/** The mounts of a create's body, each a validateMount beside those before it, or why not */
+export function validateMounts(body: unknown, ctx: { roots: string[]; own: string[] }): HostMount[] | string {
+  if (!Array.isArray(body)) return 'mounts must be a list of { host, target, readonly }'
+  if (body.length > MOUNTS_MAX) return `at most ${MOUNTS_MAX} mounts`
+  const mounts: HostMount[] = []
+  for (const [i, one] of body.entries()) {
+    const mount = validateMount(one, { ...ctx, existing: mounts })
+    if (typeof mount === 'string') return `mounts[${i}]: ${mount}`
+    mounts.push(mount)
+  }
+  return mounts
+}
+
+/** Why no host folder can be mounted on this server; null: HOST_MOUNT_ROOTS names some */
+export function mountsOff(): string | null {
+  const { roots, whole } = parseHostMountRoots(process.env.HOST_MOUNT_ROOTS)
+  if (roots.length) return null
+  return whole ? WHOLE_ROOT : 'host mounts are off on this server: set HOST_MOUNT_ROOTS to the host folders that may be mounted'
 }
 
 /** The sandbox's mounts from its compose file; [] if it has none or it cannot be read. */

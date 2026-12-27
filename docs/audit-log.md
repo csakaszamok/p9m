@@ -13,7 +13,7 @@ It is on by default (`AUDIT_LOG`). It is evidence you can show in an audit (ISO 
 
 ## What is recorded
 
-Every API call and every MCP tool call that changes something (aside from a few that touch neither access nor data, such as display preferences), and the calls that give out a sandbox's data or a secret, are recorded with their result, refused and failed ones too. An MCP tool call is recorded under the same action as the API call it stands for, with `channel` `mcp`. Purgatorium's own background work that moves or removes data (scheduled backups, their pruning, the registry's garbage collection) is recorded as `system`. The scripts that run beside the server (`restore-backups.mjs`, `clone-sandbox.mjs`) report their work through the server, as `script`.
+Every API call and every MCP tool call that changes something (aside from a few that touch neither access nor data, such as display preferences), and the calls that give out a sandbox's data or a secret, are recorded with their result, refused and failed ones too. An MCP tool call is recorded under the same action as the API call it stands for, with `channel` `mcp`. Purgatorium's own background work that moves or removes data (scheduled backups, their pruning, the registry's garbage collection) is recorded as `system`. The scripts that run beside the server (`restore-backups.mjs`, `clone-sandbox.mjs`) report their work through the server, as `script`; what `pause.mjs` and `sign-out-all.mjs` ask of the server is recorded as the admin's.
 
 Every route is listed in `services/audit/actions.ts`, either with the action it records or with the reason it records nothing; a test fails for a route that is in neither.
 
@@ -24,7 +24,9 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 | `login.admin` | Someone signs in with `ADMIN_USER` / `ADMIN_PASSWORD`, as `admin` like everything the admin does then, or is refused (`detail.why`: `bad password`, `unknown user`, `throttled`, `off`). What was typed is never kept: a refused sign-in with `ADMIN_USER` is `admin` without a `role`, with any other name `anonymous` |
 | `login.oidc` | Someone signs in with OIDC (the portal or the Hub), or a sign-in fails (`detail.why`) |
 | `logout` | Someone signs out of the web UI or the Hub |
-| `session.end_all` | The admin signs everyone out (`POST /users/sign-out-all`) |
+| `session.end_all` | The admin signs everyone out (`POST /users/sign-out-all`, or `sign-out-all.mjs` beside the server) |
+| `server.pause` | All running sandboxes are put to sleep before the whole server is stopped (`pause.mjs stop`; `paused`: how many, `failed`: the names of those that could not be) |
+| `server.resume` | `pause.mjs start` wakes those again (`started`: how many, `failed`: which could not be). When the server's own start does it, only the executor's log says so |
 | `token.create` | A personal access token is made (its `name`, `expires`, `scope`), never the token itself. Tokens are also made by `sandbox.export`, `sandbox.project_dir.download` and `device.token.redeem`, each naming the new token's id (`token_id`, or the `target`) |
 | `token.revoke` | A token is revoked, by its id or by itself (`DELETE /tokens/self`); the `target` names whose it was (`not_updated`: the sandboxes whose claude-code container its SSH key could not be taken out of yet) |
 | `token.list` | Someone lists their tokens (or the admin, everyone's) |
@@ -39,7 +41,7 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 | `device.token.redeem` | The code from the approval page is handed in, and the token or the `.p9m` folder goes out (`token_id` of a token it made for a sandbox) |
 | `desktop.session.request` | The Claude desktop app asks for a session |
 | `desktop.session.approve` | Its owner picks the sandbox for it in the browser (`new`: a new sandbox) |
-| `sandbox.create` | A sandbox is created (`template`, `runtime`; the target is the name it got). A sandbox is also created by `device.approve` and `desktop.session.approve` (with `new`) and by `backup.restore` as a new sandbox (with `as`) |
+| `sandbox.create` | A sandbox is created (`template`, `runtime`; `mounts`: the host folders asked for with it, each as `host:target:ro` or `rw`; the target is the name it got). A sandbox is also created by `device.approve` and `desktop.session.approve` (with `new`) and by `backup.restore` as a new sandbox (with `as`) |
 | `sandbox.delete` | A sandbox is archived and removed (`archived`) |
 | `sandbox.update` | Its sleep times or limits are changed (the new values) |
 | `sandbox.start` | It is woken through the API or the UI (`sleep`: the sandbox put to sleep first) |

@@ -2,12 +2,16 @@ import { runtimeAllowed } from './allowedRuntimes'
 import { byAdminScript } from './login/context'
 import { RAW_NAME } from './naming'
 import { sandboxService } from './sandbox'
+import { withPublicPorts } from './publicPorts'
 import { reserveSandboxSlot } from './quota'
-import { MountError } from './hostMounts'
+import yaml from 'js-yaml'
+import { isAdmin } from './canAccess'
+import { hostMountRoots, MountError, mountsOff, ownTargets, validateMounts, type HostMount } from './hostMounts'
 import { normalizeIdleTimeout, normalizeDeepSleepAfter, sleepLimitError } from './sleepSettings'
 import type { Principal } from './principal'
 import { listTemplates, loadTemplate } from './templateLoader'
-import { listRuntimes, oldRuntime } from './runtimeLoader'
+import { templateMissing } from './templateArch'
+import { listRuntimes, oldRuntime, readRuntime } from './runtimeLoader'
 import { parsePublicKey } from './sshKeyFormat'
 import { checkLimits, resourceDefaults, clampToHost } from './resources'
 import { systemCaller } from './executor'
@@ -43,6 +47,9 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
   if (restoreJob === undefined && 'name' in body && !fromBackup) return Response.json({ error: NAME_REFUSED }, { status: 400 })
   // It comes from the repository, which somebody else may have written
   if (fromBackup && (typeof name !== 'string' || !RAW_NAME.test(name))) return Response.json({ error: 'name must be 1-63 lowercase alphanumeric/underscore/hyphen characters' }, { status: 400 })
+
+  // A mount hands a host folder to whoever owns the sandbox: the admin's only, as one added later
+  if ('mounts' in body && !isAdmin(p)) return Response.json({ error: 'only the administrator can mount host folders' }, { status: 403 })
 
   // It could not reach one more, so none is made
   if (p.creator && p.creator.length >= CREATOR_MAX) return Response.json({ error: `this token's list of sandboxes is full (${CREATOR_MAX}): delete one first` }, { status: 409 })
@@ -91,8 +98,23 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
   if (!listTemplates().some(t => t.name === templateName)) {
     return Response.json({ error: 'Unknown template' }, { status: 400 })
   }
+  let mounts: HostMount[] | undefined
+  if ('mounts' in body) {
+    const off = mountsOff()
+    if (off) return Response.json({ error: off }, { status: 409 })
+    const checked = validateMounts(body.mounts, { roots: hostMountRoots(), own: ownTargets(yaml.dump(readRuntime(runtimeName).docker_compose)) })
+    if (typeof checked === 'string') return Response.json({ error: checked }, { status: 400 })
+    mounts = checked
+  }
+  const chosen = loadTemplate(templateName)
+  const noImage = await templateMissing(chosen, asks)
+  if (noImage) return Response.json({ error: noImage }, { status: 400 })
+  // Its stack needs it: a copy or a restore, made without the stack, comes without the folder, and the admin mounts it again
+  if (chosen.needs_mount && create_inner_stack !== false && !mounts?.some(m => m.target === chosen.needs_mount)) {
+    return Response.json({ error: `the template ${templateName} needs a host folder on ${chosen.needs_mount}: give it in mounts (admin only)` }, { status: 400 })
+  }
   // e.g. the empty template: no services, so no starter stack
-  const templateServices = (loadTemplate(templateName).compose as { services?: unknown }).services
+  const templateServices = (chosen.compose as { services?: unknown }).services
   const hasServices = !!templateServices && typeof templateServices === 'object' && Object.keys(templateServices).length > 0
   // A template's services run on the sandbox's Docker: a runtime without one takes only a template without services
   if (hasServices && listRuntimes().find(r => r.name === runtimeName)?.capabilities?.docker === false) {
@@ -132,15 +154,15 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
 
   try {
     // The executor picks the name; a restore has its own
-    const result = await sandboxService.createSandbox(p, { ...(restoreJob !== undefined || fromBackup ? { rawName: name } : {}), innerStack, idleTimeout: idle, deepSleepAfter: deep, owner, template: templateName, runtime: runtimeName, sshKeys, limits, ...(restoreJob ? { restoreJob } : {}) })
+    const result = await sandboxService.createSandbox(p, { ...(restoreJob !== undefined || fromBackup ? { rawName: name } : {}), innerStack, idleTimeout: idle, deepSleepAfter: deep, owner, template: templateName, runtime: runtimeName, sshKeys, limits, ...(mounts ? { mounts } : {}), ...(restoreJob ? { restoreJob } : {}) })
     recordSandboxCreated(owner)
-    return Response.json(result, { status: 201 })
+    return Response.json(withPublicPorts(result), { status: 201 })
   } catch (err) {
     // Before anything was made: a 503 or a 401 (webAnswer.ts)
     throwSignIn(err)
     const msg = err instanceof Error ? err.message : 'Unknown error'
     console.error('[POST /sandboxes] error:', err instanceof Error ? err.stack : err)
-    // A host folder its runtime file mounts that may not be mounted so (executor/hostFolders.ts)
+    // A host folder asked for here, or one its runtime file mounts, that may not be mounted so (executor/createMounts.ts, hostFolders.ts)
     if (err instanceof MountError) return Response.json({ error: msg }, { status: err.status })
     if (msg.includes('already exists') || msg.includes('conflicts with an existing sandbox') || msg.includes("would take Purgatorium's own address") || ['CLEANING_UP', 'NAME_OWNED'].includes((err as { code?: string } | null)?.code ?? '')) return Response.json({ error: msg }, { status: 409 })
     if ((err as { status?: unknown } | null)?.status === 503 || msg.includes('No free ports') || msg.includes('No free subnet') || msg.includes('No free sandbox name')) return Response.json({ error: msg }, { status: 503 })

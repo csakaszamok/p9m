@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Integration test: the upgrade from 0.26.1, whose sandboxes have frps and socat as root. This release makes the two anew
-# with a user of their own (services/besideUsers.ts, services/egress/renew.ts), and not the sandbox.
-# Made by the released 0.26.1, with its docker-compose.yml, on sysbox: one that runs behind its egress gateway, one that
+# Integration test: the upgrade from 0.27.0, whose sandboxes have the gateway p9m-egress:0.3.1. This release makes each
+# gateway anew on its own image (services/egress/renew.ts), and nothing else of a sandbox.
+# Made by the released 0.27.0, with its docker-compose.yml, on gVisor: one that runs behind its egress gateway, one that
 # runs on a runtime of one's own (no gateway), one asleep, one in deep sleep. Each has an app that answers; each but the
 # last a file outside its volumes, which is gone with its container. Then this checkout's files, docker compose up -d:
-#   - p9m-executor is killed once the old frps of the one without a gateway is gone, and started again: it goes on there;
-#   - those that run have the same container, not restarted, with that file; frps and socat are new, with their users and
-#     without a capability; the app answers again (it prints how long it did not); the gateway is the same container, and
-#     lets through what it did before, and no more;
-#   - the one asleep is asleep, with the same container, the one in deep sleep has none; both work after a wake with the
-#     new users (the one from deep sleep without that file: so it does tell a container made anew);
+#   - p9m-executor is killed once the old gateway of the one that runs is gone, and started again: it goes on there;
+#   - of those that run, the sandbox, its DNS, frps and socat are the same containers, not restarted, with that file; the
+#     gateway is new, on this release's image, and lets through what the old one did, and no more; the app answers (it
+#     prints how long it did not);
+#   - the one asleep is asleep, with the same containers but for its gateway, the one in deep sleep has none; both work
+#     after a wake with the new gateway (the one from deep sleep without that file: so it does tell a container made anew);
 #   - another start of p9m-executor makes and restarts nothing.
 # The stack is put back at the end, with this checkout's compose files, also when a check fails.
 #
@@ -17,7 +17,7 @@
 # docker-compose.dev.yml: it puts a runtime of its own into runtimes/). EGRESS_FIREWALL on, as it is by default.
 # Usage: P9M_TOKEN=... bash tests/beside-upgrade.sh
 # Env vars (optional): P9M_API (http://localhost:8081), HOST_DOMAIN (lvh.me), TRAEFIK_URL (http://localhost),
-#   OLD_TAG (v0.26.1: the release it comes from)
+#   OLD_TAG (v0.27.0: the release it comes from)
 
 set -euo pipefail
 
@@ -27,7 +27,7 @@ info() { echo -e "${YELLOW}----${RESET} $*"; }
 fail() {
   echo -e "${RED}FAIL${RESET}: $*"
   docker compose ps -a 2>&1 | cut -c1-200 || true
-  docker ps -a --filter "name=$FULL" --format '{{.Names}} {{.Status}}' || true
+  docker ps -a --filter label=p9m.managed=true --format '{{.Names}} {{.Status}}' || true
   docker compose logs --no-color --tail 60 p9m p9m-login p9m-login-data p9m-executor docker-filter 2>&1 | tail -200 || true
   exit 1
 }
@@ -35,7 +35,7 @@ fail() {
 P9M_API="${P9M_API:-http://localhost:8081}"
 HOST_DOMAIN="${HOST_DOMAIN:-lvh.me}"
 TRAEFIK_URL="${TRAEFIK_URL:-http://localhost}"
-OLD_TAG="${OLD_TAG:-v0.26.1}"
+OLD_TAG="${OLD_TAG:-v0.27.0}"
 : "${P9M_TOKEN:?set P9M_TOKEN to the ADMIN_TOKEN of the stack}"
 [ -f .env ] && [ -f docker-compose.yml ] || { echo "run this from the root of the checkout the stack runs from"; exit 1; }
 [[ ":$(sed -n 's/^COMPOSE_FILE=//p' .env):" == *":docker-compose.dev.yml:"* ]] || { echo "COMPOSE_FILE in .env does not name docker-compose.dev.yml"; exit 1; }
@@ -47,13 +47,11 @@ new_id=$(docker inspect --format '{{.Image}}' "$web_id")
 RELEASED="ghcr.io/csakaszamok/p9m:${OLD_TAG#v}"
 KEEP_NEW=ghcr.io/csakaszamok/p9m:upgrade-new
 KEEP_OLD=ghcr.io/csakaszamok/p9m:upgrade-old
-NAME="bu$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-FULL="p9m-$NAME"
+declare -A FULL=() # their names, by number: the server gives them
 GATED=1 OWN=2 ASLEEP=3 DEEP=4
 RUNNING="$GATED $OWN" ALL="$GATED $OWN $ASLEEP $DEEP"
-# What frps and socat are to run with: written out, not taken from the code under test
-FRPS='10004:10001 ["ALL"] ["no-new-privileges:true"]'
-SOCAT='10005:10005 ["ALL"] ["no-new-privileges:true"]'
+# The gateway's image in this checkout: from the image's own files, not from the code under test
+GATEWAY_IMAGE="ghcr.io/csakaszamok/p9m-egress:$(tr -d '[:space:]' < images/egress/VERSION)"
 # On the container's own layer: /opt, /root, /home and /srv are volumes. The one in deep sleep shows that it is
 MARKER=/etc/p9m-upgrade-marker
 work=$(mktemp -d)
@@ -81,7 +79,7 @@ cleanup() {
   cp "$work/env" .env
   docker compose up -d --wait --remove-orphans >/dev/null 2>&1 || docker compose up -d --wait --remove-orphans || r=1
   wait_api || r=1
-  for n in $ALL; do curl -s -m 600 -o /dev/null -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$FULL$n"; done
+  for n in "${!FULL[@]}"; do curl -s -m 600 -o /dev/null -X DELETE -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/${FULL[$n]}"; done
   rm -f "$OLD" "runtimes/$OWN_RUNTIME.yaml"
   docker rmi "$KEEP_OLD" "$KEEP_NEW" >/dev/null 2>&1
   rm -rf "$work"
@@ -95,38 +93,39 @@ api() {
   code=$(curl -s -m 600 -o "$work/body" -w '%{http_code}' -X "$1" -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' "$P9M_API$2" "${@:3}" || true)
   [ "$code" = "$want" ] || fail "$1 $2: $code instead of $want: $(head -c 600 "$work/body")"
 }
-status() { curl -s -m 30 -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/$FULL$1" | jq -r '.status // empty' 2>/dev/null || true; }
+status() { curl -s -m 30 -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/${FULL[$1]}" | jq -r '.status // empty' 2>/dev/null || true; }
 wait_status() { # wait_status <number> <status> <seconds>
   local t; t=$(date +%s)
-  until [ "$(status "$1")" = "$2" ]; do [ $(( $(date +%s) - t )) -lt "$3" ] || fail "$FULL$1 is not $2 after $3 s but '$(status "$1")'"; sleep 2; done
+  until [ "$(status "$1")" = "$2" ]; do [ $(( $(date +%s) - t )) -lt "$3" ] || fail "${FULL[$1]} is not $2 after $3 s but '$(status "$1")'"; sleep 2; done
 }
-app() { curl -s -m 5 -H "Host: $NAME$1-inner-http-echo-port5678.$HOST_DOMAIN" "$TRAEFIK_URL/" 2>/dev/null | head -c 5 | tr -d '\0\n' || true; }
+app() { curl -s -m 5 -H "Host: ${FULL[$1]#p9m-}-inner-http-echo-port5678.$HOST_DOMAIN" "$TRAEFIK_URL/" 2>/dev/null | head -c 5 | tr -d '\0\n' || true; }
 wait_app() { # wait_app <number> <seconds>
   local t; t=$(date +%s)
-  until [ "$(app "$1")" = hello ]; do [ $(( $(date +%s) - t )) -lt "$2" ] || fail "the app of $FULL$1 does not answer after $2 s: '$(app "$1")'"; sleep 1; done
+  until [ "$(app "$1")" = hello ]; do [ $(( $(date +%s) - t )) -lt "$2" ] || fail "the app of ${FULL[$1]} does not answer after $2 s: '$(app "$1")'"; sleep 1; done
 }
 # Its own container: the id says whether it was made anew, the time whether it was restarted
-machine() { docker inspect --format '{{.Id}} {{.State.StartedAt}}' "$FULL$1" 2>/dev/null || echo none; }
+machine() { docker inspect --format '{{.Id}} {{.State.StartedAt}}' "${FULL[$1]}" 2>/dev/null || echo none; }
 id_of() { local m; m=$(machine "$1"); echo "${m%% *}"; }
-containers() { docker ps -aq --no-trunc --filter "label=com.docker.compose.project=$FULL$1"; }
+containers() { docker ps -aq --no-trunc --filter "label=com.docker.compose.project=${FULL[$1]}"; }
 # Every container of all of them: its id, and since when it runs
 everything() { local n; for n in $ALL; do containers "$n"; done | sort | xargs -r docker inspect --format '{{.Name}} {{.Id}} {{.State.StartedAt}}'; }
-rights() { docker inspect --format '{{.Config.User}} {{json .HostConfig.CapDrop}} {{json .HostConfig.SecurityOpt}}' "$FULL$1-$2" 2>&1 || true; }
-beside_now() { # beside_now <number> <when>
-  [ "$(rights "$1" frps)" = "$FRPS" ] || fail "$2: frps of $FULL$1 has '$(rights "$1" frps)' instead of '$FRPS'"
-  [ "$(rights "$1" socat)" = "$SOCAT" ] || fail "$2: socat of $FULL$1 has '$(rights "$1" socat)' instead of '$SOCAT'"
+# Those of one of them but for its gateway: what this upgrade does not touch
+untouched() { containers "$1" | sort | xargs -r docker inspect --format '{{.Name}} {{.Id}} {{.State.StartedAt}}' | grep -v "^/${FULL[$1]}-egress " || true; }
+gateway_image() { docker inspect --type container --format '{{.Config.Image}}' "${FULL[$1]}-egress" 2>/dev/null || true; } # empty: it has none
+gateway_now() { # gateway_now <number> <when>
+  [ "$(gateway_image "$1")" = "$GATEWAY_IMAGE" ] || fail "$2: the gateway of ${FULL[$1]} is on '$(gateway_image "$1")' instead of $GATEWAY_IMAGE"
 }
 # reached <number> <host>: an HTTPS answer came from it, whatever it says (wget: 8 is an answer that is an error)
-reached() { local r=0; docker exec "$FULL$1" timeout 30 wget -q -T 10 -t 1 --no-check-certificate -O /dev/null "https://$2/" >/dev/null 2>&1 || r=$?; [ "$r" = 0 ] || [ "$r" = 8 ]; }
+reached() { local r=0; docker exec "${FULL[$1]}" timeout 30 wget -q -T 10 -t 1 --no-check-certificate -O /dev/null "https://$2/" >/dev/null 2>&1 || r=$?; [ "$r" = 0 ] || [ "$r" = 8 ]; }
 # In block mode, as a new sandbox is: a name on the base list, which shows that the probe works, and one that is not
 filtered() { # filtered <number> <when>
   local ok=''
   for _ in 1 2 3 4 5; do if reached "$1" github.com; then ok=1; break; fi; sleep 3; done
-  [ -n "$ok" ] || fail "$2: $FULL$1 does not reach github.com, which is on the base list"
-  ! reached "$1" www.iana.org || fail "$2: $FULL$1 reaches www.iana.org, which is on no list"
+  [ -n "$ok" ] || fail "$2: ${FULL[$1]} does not reach github.com, which is on the base list"
+  ! reached "$1" www.iana.org || fail "$2: ${FULL[$1]} reaches www.iana.org, which is on no list"
 }
-marked() { [ "$(docker exec "$FULL$1" cat "$MARKER" 2>&1 || true)" = "marker-$1" ] || fail "$2: $FULL$1 does not have its file outside the volumes"; }
-kept() { [ "$(docker exec "$FULL$1" cat /home/p9m-kept 2>&1 || true)" = "home-$1" ] || fail "$2: $FULL$1 does not have its file in /home"; }
+marked() { [ "$(docker exec "${FULL[$1]}" cat "$MARKER" 2>&1 || true)" = "marker-$1" ] || fail "$2: ${FULL[$1]} does not have its file outside the volumes"; }
+kept() { [ "$(docker exec "${FULL[$1]}" cat /home/p9m-kept 2>&1 || true)" = "home-$1" ] || fail "$2: ${FULL[$1]} does not have its file in /home"; }
 sessions() {
   docker compose exec -T p9m node -e 'fetch("http://sablier:10000/metrics").then(r=>r.text()).then(t=>console.log(t.split("\n").filter(l=>l.startsWith("sablier_session_expires_at")&&l.includes(`group="${process.argv[1]}"`)).map(l=>/instance="([^"]*)"/.exec(l)[1]).join("\n")))' "$1" 2>/dev/null | sort || true
 }
@@ -134,11 +133,11 @@ sessions() {
 wait_sessions() {
   local names='' have=''
   for _ in $(seq 1 90); do
-    names=$(docker ps -a --filter "label=com.docker.compose.project=$FULL$1" --format '{{.Names}}' | sort); have=$(sessions "$FULL$1")
+    names=$(docker ps -a --filter "label=com.docker.compose.project=${FULL[$1]}" --format '{{.Names}}' | sort); have=$(sessions "${FULL[$1]}")
     [ -n "$names" ] && [ "$have" = "$names" ] && return 0
     sleep 2
   done
-  fail "Sablier has no session for every container of $FULL$1 after 3 minutes: '$(tr '\n' ' ' <<<"$have")'"
+  fail "Sablier has no session for every container of ${FULL[$1]} after 3 minutes: '$(tr '\n' ' ' <<<"$have")'"
 }
 since=''
 # The one that runs. Not from docker compose, which takes long to say it
@@ -168,22 +167,17 @@ wait_round() {
   done
   fail "p9m-executor's migrations were not through after 5 minutes"
 }
-# away <number>: seconds from the end of its first old container to its app's first answer after the end of the last one
-away() {
-  awk -v a="$FULL$1-frps" -v b="$FULL$1-socat" 'NR == FNR { if ($2 == "die" && ($3 == a || $3 == b)) { t = $1 / 1e9; if (!first) first = t }; next }
-    first && $2 == "hello" && $1 > t { printf "%.0f", $1 - first; exit }' "$work/events" "$work/probe$1"
-}
 # silent <number>: seconds from its app's first missing answer to the first after the last missing one: Purgatorium's own
 # containers, which open an app, are made anew in the upgrade too
 silent() { awk '$2 != "hello" { if (!first) first = $1; back = 0; next } first && !back { back = $1 } END { printf "%.0f", first ? back - first : 0 }' "$work/probe$1"; }
 
-echo "=== From $OLD_TAG to this checkout: frps and socat beside a sandbox without root ==="
+echo "=== From $OLD_TAG to this checkout: each sandbox's gateway on $GATEWAY_IMAGE ==="
 git fetch -q --depth=1 origin tag "$OLD_TAG" 2>/dev/null || true
 for f in "$OLD" "runtimes/$OWN_RUNTIME.yaml"; do [ ! -e "$f" ] || { echo "$f is there, left by a run that was killed: remove it first"; exit 1; }; done
 # With another image for the sandbox itself the upgrade would make its container anew, and rightly
 sandbox_image() { sed -n 's/^ *image: *\([^ ]*foxglove:[^ ]*\).*/\1/p' | head -1; }
-old_runtime=$(git show "$OLD_TAG:runtimes/sysbox.yaml") || { echo "no runtimes/sysbox.yaml at $OLD_TAG"; exit 1; }
-was=$(sandbox_image <<<"$old_runtime"); is=$(tr -d '\r' < runtimes/sysbox.yaml | sandbox_image)
+old_runtime=$(git show "$OLD_TAG:runtimes/gvisor.yaml") || { echo "no runtimes/gvisor.yaml at $OLD_TAG"; exit 1; }
+was=$(sandbox_image <<<"$old_runtime"); is=$(tr -d '\r' < runtimes/gvisor.yaml | sandbox_image)
 [ -n "$was" ] && [ "$was" = "$is" ] || { echo "sandboxes of $OLD_TAG have the image '$was', this release's '$is': they move to it, so this test cannot tell whether their containers would stay"; exit 1; }
 # Left by a run that was killed
 docker rmi "$KEEP_OLD" "$KEEP_NEW" >/dev/null 2>&1 || true
@@ -197,8 +191,8 @@ docker tag "$RELEASED" "$KEEP_OLD"; docker tag "$KEEP_NEW" "$image"
 [ "$(image_id "$KEEP_OLD")" != "$new_id" ] || fail "the image under test is the released one of $OLD_TAG"
 
 # ── [1/3] The release before, and its sandboxes ──────────────────────────────
-# A runtime of one's own, as docs/runtimes-templates.md has it: sysbox without its egress block, so without a gateway
-grep -q '^egress:' <<<"$old_runtime" || fail "runtimes/sysbox.yaml of $OLD_TAG has no egress block to leave out"
+# A runtime of one's own, as docs/runtimes-templates.md has it: gvisor without its egress block, so without a gateway
+grep -q '^egress:' <<<"$old_runtime" || fail "runtimes/gvisor.yaml of $OLD_TAG has no egress block to leave out"
 grep -v '^egress:' <<<"$old_runtime" > "runtimes/$OWN_RUNTIME.yaml"; chmod a+r "runtimes/$OWN_RUNTIME.yaml"
 { echo 'services:'; for s in p9m p9m-executor docker-filter; do printf '  %s:\n    volumes: ["./runtimes/%s.yaml:/app/runtimes/%s.yaml:ro"]\n' "$s" "$OWN_RUNTIME" "$OWN_RUNTIME"; done; } > "$work/own-runtime.yml"
 { grep -v '^ALLOWED_RUNTIMES=' "$work/env"; echo 'ALLOWED_RUNTIMES=all'; } > .env
@@ -209,32 +203,39 @@ old up -d --wait --remove-orphans > "$work/up" 2>&1 || { cat "$work/up"; fail "d
 wait_api || fail "the web of $OLD_TAG does not answer"
 info "[1/3] four sandboxes under $OLD_TAG"
 for n in $ALL; do
-  runtime=sysbox; [ "$n" != "$OWN" ] || runtime=$OWN_RUNTIME
-  api 201 POST /sandboxes -d "{\"name\":\"$NAME$n\",\"runtime\":\"$runtime\",\"template\":\"starter\",\"idle_timeout\":\"2h\"}"
+  runtime=gvisor; [ "$n" != "$OWN" ] || runtime=$OWN_RUNTIME
+  api 201 POST /sandboxes -d "{\"runtime\":\"$runtime\",\"template\":\"starter\",\"idle_timeout\":\"2h\"}"
+  FULL[$n]=$(jq -er .name "$work/body") || fail "POST /sandboxes gave no name: $(head -c 600 "$work/body")"
 done
 for n in $ALL; do
   wait_app "$n" 300
-  docker exec "$FULL$n" sh -c "echo marker-$n > $MARKER && echo home-$n > /home/p9m-kept && sync" || fail "cannot write into $FULL$n"
+  docker exec "${FULL[$n]}" sh -c "echo marker-$n > $MARKER && echo home-$n > /home/p9m-kept && sync" || fail "cannot write into ${FULL[$n]}"
   marked "$n" "$OLD_TAG"; kept "$n" "$OLD_TAG"
-  for s in frps socat; do [[ "$(rights "$n" "$s")" = ' '* ]] || fail "$s of $FULL$n has a user under $OLD_TAG already: '$(rights "$n" "$s")'. There is nothing to upgrade, and this test shows nothing"; done
 done
-for n in "$GATED" "$ASLEEP" "$DEEP"; do docker inspect "$FULL$n-egress" >/dev/null 2>&1 || fail "$FULL$n has no gateway under $OLD_TAG (EGRESS_FIREWALL?)"; done
-! docker inspect "$FULL$OWN-egress" >/dev/null 2>&1 || fail "$FULL$OWN, on a runtime of one's own, has a gateway"
-api 200 POST "/sandboxes/$FULL$ASLEEP/stop"; wait_status "$ASLEEP" exited 120
-api 200 POST "/sandboxes/$FULL$DEEP/deep-sleep"; wait_status "$DEEP" deep_sleep 120
-[ -z "$(containers "$DEEP")" ] || fail "$FULL$DEEP has containers in deep sleep"
+for n in "$GATED" "$ASLEEP" "$DEEP"; do
+  image_then=$(gateway_image "$n")
+  [ -n "$image_then" ] || fail "${FULL[$n]} has no gateway under $OLD_TAG (EGRESS_FIREWALL?)"
+  [ "$image_then" != "$GATEWAY_IMAGE" ] || fail "the gateway of ${FULL[$n]} is on $GATEWAY_IMAGE under $OLD_TAG already: there is nothing to upgrade, and this test shows nothing"
+done
+! docker inspect "${FULL[$OWN]}-egress" >/dev/null 2>&1 || fail "${FULL[$OWN]}, on a runtime of one's own, has a gateway"
+api 200 POST "/sandboxes/${FULL[$ASLEEP]}/stop"; wait_status "$ASLEEP" exited 240
+api 200 POST "/sandboxes/${FULL[$DEEP]}/deep-sleep"; wait_status "$DEEP" deep_sleep 240
+[ -z "$(containers "$DEEP")" ] || fail "${FULL[$DEEP]} has containers in deep sleep"
 for n in $RUNNING; do wait_sessions "$n"; done
-declare -A MACHINE=()
-for n in $RUNNING "$ASLEEP"; do MACHINE[$n]=$(machine "$n"); [ "${MACHINE[$n]}" != none ] || fail "$FULL$n has no container"; done
+declare -A MACHINE=() REST=()
+for n in $RUNNING "$ASLEEP"; do
+  MACHINE[$n]=$(machine "$n"); REST[$n]=$(untouched "$n")
+  [ "${MACHINE[$n]}" != none ] || fail "${FULL[$n]} has no container"
+  # The sandbox, dns, frps and socat
+  [ "$(wc -l <<<"${REST[$n]}")" = 4 ] || fail "${FULL[$n]} has other containers than its four and its gateway: ${REST[$n]}"
+done
 filtered "$GATED" "$OLD_TAG"
-GATEWAY=$(container_id "$FULL$GATED-egress"); OLD_FRPS=$(container_id "$FULL$OWN-frps")
-[ "$GATEWAY" != none ] && [ "$OLD_FRPS" != none ] || fail "no gateway of $FULL$GATED or no frps of $FULL$OWN"
-pass "$OLD_TAG: one runs behind its gateway, one without one, one is asleep, one in deep sleep; frps and socat are root's"
+GATEWAY=$(container_id "${FULL[$GATED]}-egress")
+[ "$GATEWAY" != none ] || fail "no gateway of ${FULL[$GATED]}"
+pass "$OLD_TAG: one runs behind its gateway, one without one, one is asleep, one in deep sleep; the gateways are on $(gateway_image "$GATED")"
 
 # ── [2/3] The upgrade ────────────────────────────────────────────────────────
 info "[2/3] docker compose up -d with this checkout's files"
-docker events --filter type=container --filter event=die --format '{{.TimeNano}} {{.Action}} {{index .Actor.Attributes "name"}}' > "$work/events" & watchers+=($!)
-# The time a request begins: one that began before the end of frps says nothing of the time after
 for n in $RUNNING; do (while :; do t=$(date +%s.%N); a=$(app "$n"); echo "$t ${a:-none}"; sleep 0.5; done > "$work/probe$n") & watchers+=($!); done
 sleep 2
 project=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$(docker compose ps -q p9m)")
@@ -243,15 +244,15 @@ since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 # Not waited for: p9m-executor's migrations begin meanwhile
 docker compose up -d --remove-orphans > "$work/up" 2>&1 & up_pid=$!
 until_true 420 "p9m-executor of this checkout runs" new_executor
-until_true 420 "the old frps of $FULL$OWN goes" gone "$OLD_FRPS"
+until_true 420 "the old gateway of ${FULL[$GATED]} goes" gone "$GATEWAY"
 docker kill "$EXECUTOR" >/dev/null || fail "p9m-executor could not be killed"
 [ -n "$up_code" ] || { up_code=0; wait "$up_pid" || up_code=$?; }
 up_pid=''
 [ "$up_code" = 0 ] || info "docker compose up -d ended with an error, since p9m-executor was killed"
-note=$(sudo sh -c "cat opt/sandboxes/*/$FULL$OWN/egress-move.json" 2>/dev/null || true)
-jq -e '(.renew // []) | length > 0' >/dev/null 2>&1 <<<"$note" || fail "p9m-executor was killed while it made frps of $FULL$OWN anew, but nothing says what is still to be made: '$(head -c 300 <<<"$note")'"
-[ "$(machine "$OWN")" = "${MACHINE[$OWN]}" ] || fail "the container of $FULL$OWN was '${MACHINE[$OWN]}' and is '$(machine "$OWN")' after p9m-executor was killed"
-pass "p9m-executor killed while it made frps of $FULL$OWN anew: still to be made: $(jq -r '.renew | join(", ")' <<<"$note")"
+note=$(sudo sh -c "cat opt/sandboxes/*/${FULL[$GATED]}/egress-move.json" 2>/dev/null || true)
+jq -e '(.renew // []) | length > 0' >/dev/null 2>&1 <<<"$note" || fail "p9m-executor was killed while it made the gateway of ${FULL[$GATED]} anew, but nothing says what is still to be made: '$(head -c 300 <<<"$note")'"
+[ "$(machine "$GATED")" = "${MACHINE[$GATED]}" ] || fail "the container of ${FULL[$GATED]} was '${MACHINE[$GATED]}' and is '$(machine "$GATED")' after p9m-executor was killed"
+pass "p9m-executor killed while it made the gateway of ${FULL[$GATED]} anew: still to be made: $(jq -r '.renew | join(", ")' <<<"$note")"
 since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 docker compose up -d --wait --remove-orphans > "$work/up" 2>&1 || { cat "$work/up"; fail "docker compose up -d after p9m-executor was killed"; }
 [ "$(docker inspect --format '{{.Image}}' "$(docker compose ps -q p9m-executor)")" = "$new_id" ] || fail "p9m-executor does not run the image under test"
@@ -259,23 +260,23 @@ wait_round
 wait_api || fail "the web does not answer after the upgrade"
 for n in $RUNNING; do
   wait_app "$n" 120
-  [ "$(machine "$n")" = "${MACHINE[$n]}" ] || fail "the container of $FULL$n was '${MACHINE[$n]}' and is now '$(machine "$n")'"
+  [ "$(untouched "$n")" = "${REST[$n]}" ] || { diff <(echo "${REST[$n]}") <(untouched "$n") || true; fail "a container of ${FULL[$n]} other than its gateway was made anew or restarted"; }
   marked "$n" "after the upgrade"; kept "$n" "after the upgrade"
-  beside_now "$n" "after the upgrade"
-  for s in frps socat; do [ "$(docker inspect --format '{{.State.Status}}' "$FULL$n-$s")" = running ] || fail "$s of $FULL$n does not run"; done
 done
+[ -z "$(gateway_image "$OWN")" ] || fail "${FULL[$OWN]}, on a runtime of one's own, has a gateway after the upgrade"
+gateway_now "$GATED" "after the upgrade"
+[ "$(docker inspect --format '{{.State.Status}}' "${FULL[$GATED]}-egress")" = running ] || fail "the gateway of ${FULL[$GATED]} does not run"
 sleep 3 # some more probes of each
 kill "${watchers[@]}" 2>/dev/null || true; watchers=()
-[ -z "$(sudo sh -c "ls opt/sandboxes/*/$FULL$OWN/egress-move.json" 2>/dev/null)" ] || fail "$FULL$OWN is made, but is still noted as to be made"
-[ "$(container_id "$FULL$GATED-egress")" = "$GATEWAY" ] || fail "the gateway of $FULL$GATED was $GATEWAY and is now $(container_id "$FULL$GATED-egress")"
+[ -z "$(sudo sh -c "ls opt/sandboxes/*/${FULL[$GATED]}/egress-move.json" 2>/dev/null)" ] || fail "the gateway of ${FULL[$GATED]} is made, but is still noted as to be made"
 filtered "$GATED" "after the upgrade"
-pass "those that run have the same container, not restarted, with its file; frps and socat are new, not root, without a capability; the apps answer; the gateway is the same and filters as before"
-[ "$(machine "$ASLEEP")" = "${MACHINE[$ASLEEP]}" ] || fail "the container of the sleeping $FULL$ASLEEP was '${MACHINE[$ASLEEP]}' and is now '$(machine "$ASLEEP")'"
-s=$(status "$ASLEEP"); [[ "$s" = exited || "$s" = created ]] || fail "$FULL$ASLEEP was asleep and is now '$s'"
-[ -z "$(docker ps -q --filter "label=com.docker.compose.project=$FULL$ASLEEP")" ] || fail "something of the sleeping $FULL$ASLEEP runs: $(docker ps --filter "label=com.docker.compose.project=$FULL$ASLEEP" --format '{{.Names}}' | tr '\n' ' ')"
-beside_now "$ASLEEP" "after the upgrade, asleep"
-[ "$(status "$DEEP")" = deep_sleep ] && [ -z "$(containers "$DEEP")" ] || fail "$FULL$DEEP was in deep sleep and is now '$(status "$DEEP")'"
-pass "the one asleep is asleep, with the same container; the one in deep sleep has none"
+pass "those that run have the same containers, not restarted, with their files; the gateway is new, on $GATEWAY_IMAGE, and filters as before; the apps answer; the one without a gateway still has none"
+[ "$(untouched "$ASLEEP")" = "${REST[$ASLEEP]}" ] || { diff <(echo "${REST[$ASLEEP]}") <(untouched "$ASLEEP") || true; fail "a container of the sleeping ${FULL[$ASLEEP]} other than its gateway was made anew or started"; }
+s=$(status "$ASLEEP"); [[ "$s" = exited || "$s" = created ]] || fail "${FULL[$ASLEEP]} was asleep and is now '$s'"
+[ -z "$(docker ps -q --filter "label=com.docker.compose.project=${FULL[$ASLEEP]}")" ] || fail "something of the sleeping ${FULL[$ASLEEP]} runs: $(docker ps --filter "label=com.docker.compose.project=${FULL[$ASLEEP]}" --format '{{.Names}}' | tr '\n' ' ')"
+gateway_now "$ASLEEP" "after the upgrade, asleep"
+[ "$(status "$DEEP")" = deep_sleep ] && [ -z "$(containers "$DEEP")" ] || fail "${FULL[$DEEP]} was in deep sleep and is now '$(status "$DEEP")'"
+pass "the one asleep is asleep, with the same containers but for its gateway; the one in deep sleep has none"
 
 # ── [3/3] Once only, and the wakes ───────────────────────────────────────────
 info "[3/3] another start of p9m-executor, then the wakes"
@@ -288,11 +289,11 @@ wait_api || fail "the web does not answer after p9m-executor's restart"
 for n in $RUNNING; do wait_app "$n" 60; done
 pass "another start of p9m-executor makes and restarts nothing"
 wait_app "$ASLEEP" 180; wait_app "$DEEP" 300
-[ "$(id_of "$ASLEEP")" = "${MACHINE[$ASLEEP]%% *}" ] || fail "the wake of $FULL$ASLEEP made its container anew"
+[ "$(id_of "$ASLEEP")" = "${MACHINE[$ASLEEP]%% *}" ] || fail "the wake of ${FULL[$ASLEEP]} made its container anew"
 marked "$ASLEEP" "after its wake"
-docker exec "$FULL$DEEP" test ! -e "$MARKER" || fail "$FULL$DEEP, made anew at its wake, has $MARKER still: that file does not tell whether a container was made anew"
-for n in "$ASLEEP" "$DEEP"; do kept "$n" "after its wake"; beside_now "$n" "after its wake"; done
-pass "the one asleep and the one in deep sleep wake at a visit, frps and socat not root"
+docker exec "${FULL[$DEEP]}" test ! -e "$MARKER" || fail "${FULL[$DEEP]}, made anew at its wake, has $MARKER still: that file does not tell whether a container was made anew"
+for n in "$ASLEEP" "$DEEP"; do kept "$n" "after its wake"; gateway_now "$n" "after its wake"; done
+pass "the one asleep and the one in deep sleep wake at a visit, behind the new gateway"
 
 # What it asked of Docker was never refused, and no file was
 log=$(docker compose logs --no-color --no-log-prefix docker-filter 2>&1 | grep ' refused ' || true)
@@ -301,11 +302,10 @@ log=$(docker compose logs --no-color --no-log-prefix p9m p9m-executor 2>&1 | gre
 [ -z "$log" ] || { tail -20 <<<"$log"; fail "a file was refused"; }
 
 echo ""
-echo "Seconds without the app of each running sandbox:"
+echo "Seconds without the app of each running sandbox, in the whole upgrade:"
 for n in $RUNNING; do
-  s=$(away "$n"); [ -n "$s" ] || fail "no time for $FULL$n: $(grep -c . "$work/events") events, last probe '$(tail -1 "$work/probe$n")'"
-  what='behind its gateway'; [ "$n" != "$OWN" ] || what="on a runtime of one's own, p9m-executor killed meanwhile"
-  echo "  $FULL$n: $s s from the end of its old frps to its app's answer; $(silent "$n") s in the whole upgrade ($what)"
+  what='behind its gateway, p9m-executor killed meanwhile'; [ "$n" != "$OWN" ] || what="on a runtime of one's own, without a gateway"
+  echo "  ${FULL[$n]}: $(silent "$n") s ($what)"
 done
 echo ""
-echo -e "${GREEN}The upgrade from $OLD_TAG, frps and socat without root: passed${RESET}"
+echo -e "${GREEN}The upgrade from $OLD_TAG, a new gateway for each sandbox: passed${RESET}"

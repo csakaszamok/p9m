@@ -12,6 +12,8 @@ import { startFilter } from '../../../services/dockerFilter/proxy'
 import { dockerHost, mountRootsOf, backupFolderOf, selfId } from '../../../services/dockerFilter/p9mHost'
 import { modeOf, decide, type Mode } from '../../../services/dockerFilter/p9mProxy'
 import { REGISTRY_GC, VM_EXEC_RULE, type Host } from '../../../services/dockerFilter/p9mRules'
+import { hostRootVolume } from '../../../services/dockerFilter/volumeNames'
+import { hostMountRoots } from '../../../services/hostMounts'
 import { DROPPED_READ, EGRESS_IMAGE, PING_FLUSH, pingAdd, pingDelete, pingReplace } from '../../../services/egress/image'
 
 const WIN = process.platform === 'win32'
@@ -42,6 +44,8 @@ const CONTAINERS: Record<string, { Mounts?: unknown[]; Id: string; Config: { Ima
   'p9m-abc-dns': { Id: ID('04'), Config: { Labels: { ...SANDBOX, 'com.docker.compose.service': 'dns' } } },
   // Brought up by hand on the host: its label has the host's folder
   'p9m-abc-hand': { Id: ID('08'), Config: { Labels: { ...SANDBOX, 'com.docker.compose.project.working_dir': '/srv/p9m/opt/sandboxes/admin/p9m-abc', 'com.docker.compose.service': 'sandbox' } }, HostConfig: { Runtime: 'sysbox-runc' } },
+  // With a host folder, from the volume of its entry in HOST_MOUNT_ROOTS
+  'p9m-abc-media': { Id: ID('09'), Config: { Labels: { ...SANDBOX, 'com.docker.compose.service': 'sandbox' } }, HostConfig: { Runtime: 'sysbox-runc' }, Mounts: [{ Type: 'volume', Name: hostRootVolume('p9m', '/data/media') }] },
   // Labelled as both: neither
   'p9m-abc-both': { Id: ID('05'), Config: { Labels: { ...SANDBOX, 'com.docker.compose.service': 'sandbox', 'p9m.helper': 'restic' } } },
   'p9m-egress-helper': { Id: ID('5'), Config: { Image: EGRESS_IMAGE, Labels: { 'p9m.helper': 'egress' } } },
@@ -148,10 +152,10 @@ function fakeHost(): Host {
   }
 }
 
-async function filter(docker: { at: string }, mode: Mode = 'enforce') {
+async function filter(docker: { at: string }, mode: Mode = 'enforce', over: Partial<Host> = {}) {
   const at = sock('executor')
   const logs: string[] = []
-  const f = await startFilter({ upstream: docker.at, listeners: [{ client: 'executor', path: at, host: fakeHost(), mode }], log: l => logs.push(l) })
+  const f = await startFilter({ upstream: docker.at, listeners: [{ client: 'executor', path: at, host: { ...fakeHost(), ...over }, mode }], log: l => logs.push(l) })
   cleanups.push(() => f.close())
   return { at, logs }
 }
@@ -219,6 +223,25 @@ describe('p9m socket: whose container, volume, network', () => {
     const f = await filter(docker)
     expect((await call(f.at, 'POST', '/v1.54/containers/p9m-abc/stop?t=20')).status).toBe(200)
     expect(docker.seen.map(s => `${s.method} ${s.url}`)).toEqual([`POST /v1.54/containers/${ID('a')}/stop?t=20`])
+  })
+
+  it("a container with the volume of an entry of HOST_MOUNT_ROOTS that is inside another one there: neither started nor restarted; stopped and removed", async () => {
+    const own = [{ path: '/srv/p9m', what: 'its own' }]
+    const says = async (mountRoots: string[], what: string, ownFolders = own) => (await call((await filter(await fakeDocker(), 'enforce', { mountRoots, ownFolders: async () => ownFolders })).at, ...(what.split(' ') as [string, string]))).status
+    for (const act of ['start', 'restart?t=20']) expect(await says(['/data/media', '/data'], `POST /containers/p9m-abc-media/${act}`), act).toBe(403)
+    for (const what of ['POST /containers/p9m-abc-media/stop', 'DELETE /containers/p9m-abc-media?force=1', 'GET /containers/p9m-abc-media/json', 'POST /containers/p9m-abc/start']) expect(await says(['/data/media', '/data'], what), what).toBe(200)
+    // Whether its entry is still there or not: by the folder the volume is bound from
+    const bound = async (mountRoots: string[], device: string | null, ownFolders = own) => (await call((await filter(await fakeDocker(), 'enforce', { mountRoots, ownFolders: async () => ownFolders, volume: async () => device === null ? null : { labels: {}, options: { type: 'none', o: 'rbind,rslave', device } } })).at, 'POST', '/containers/p9m-abc-media/start')).status
+    for (const roots of [['/data'], ['/other', '/data']]) expect(await bound(roots, '/data/media'), roots.join()).toBe(403)
+    for (const [roots, device] of [[['/c/Work'], '/run/desktop/mnt/host/c/Work/media'], [['/run/desktop/mnt/host/c/work'], '/run/desktop/mnt/host/c/Work/media']] as const) expect(await bound([...roots], device), device).toBe(403)
+    // The same folder in another case, or under another name of the drive, is no wider one
+    for (const [root, device] of [['/c/work', '/run/desktop/mnt/host/c/Work'], ['/host_mnt/c/Work', '/run/desktop/mnt/host/c/Work'], ['/d/data', '/d/Data']]) expect(await bound([root], device), root).toBe(200)
+    // No wider one there, or none that is taken; or the volume is gone
+    for (const roots of [[], ['/other'], ['/data/media/films'], ['/dat']]) expect(await bound(roots, '/data/media'), roots.join()).toBe(200)
+    expect(await bound(['/data'], '/data/media', [{ path: '/data/p9m', what: 'its own' }])).toBe(200); expect(await bound(['/data'], null)).toBe(200)
+    // The entry is by itself, or the wider one is not taken
+    for (const roots of [['/data/media'], ['/data/media', '/srv/x']]) expect(await says(roots, 'POST /containers/p9m-abc-media/start')).toBe(200)
+    expect(await says(['/data/media', '/data'], 'POST /containers/p9m-abc-media/start', [{ path: '/data/p9m', what: 'its own' }])).toBe(200)
   })
 
   it('a helper\'s container too', async () => {
@@ -522,6 +545,14 @@ describe('p9m socket: calls and headers', () => {
     expect((await call(f.at, 'POST', '/images/create?fromImage=alpine%2Fsocat&tag=3', undefined, { 'x-registry-auth': 'e30=' })).status).toBe(200)
     expect(docker.seen.map(s => s.url)).toEqual(['/v1.54/containers/json?all=1', '/images/create?fromImage=alpine%2Fsocat&tag=3'])
     expect(docker.seen[1].headers['x-registry-auth']).toBe('e30=')
+  })
+
+  it("the sizes of one sandbox's containers: asked as the disk measurement does, and passed on as it is", async () => {
+    const docker = await fakeDocker()
+    const f = await filter(docker)
+    const url = `/containers/json?all=true&size=true&filters=${encodeURIComponent(JSON.stringify({ label: ['com.docker.compose.project=p9m-abc'] }))}`
+    expect((await call(f.at, 'GET', url)).status).toBe(200)
+    expect(docker.seen.map(s => s.url)).toEqual([url])
   })
 
   it('a pull of an image Purgatorium does not run: refused by its field, never its name; report lets it through', async () => {
@@ -1077,6 +1108,9 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
 
   it('HOST_MOUNT_ROOTS without "/", BACKUP_REPOSITORY when a folder', () => {
     expect(mountRootsOf('/srv/shared, /mnt/data/ ,/, relative, /a/../b, /with$var')).toEqual(['/srv/shared', '/mnt/data'])
+    // One form of each, as services/hostMounts.ts has it: both have to name the same volume
+    for (const raw of ['/srv//media', '//srv/media/', '/srv/./media', '/srv/media']) { expect(mountRootsOf(raw), raw).toEqual(['/srv/media']); expect(hostMountRoots({ HOST_MOUNT_ROOTS: raw } as unknown as NodeJS.ProcessEnv), raw).toEqual(['/srv/media']) }
+    expect(mountRootsOf('/srv/media/../x,//,/.')).toEqual([])
     expect(mountRootsOf(undefined)).toEqual([])
     expect(backupFolderOf('/srv/backups')).toBe('/srv/backups')
     expect(backupFolderOf('local:/srv/backups/')).toBe('/srv/backups')

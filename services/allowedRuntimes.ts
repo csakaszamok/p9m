@@ -1,8 +1,14 @@
 /** The privileged runtime that was removed: a name left in .env counts for nothing */
 export const REMOVED_RUNTIME = 'dind'
 
+/** Whether .env names no default runtime of its own: `auto` (the removed dind counts as it) */
+export function autoRuntime(env: NodeJS.ProcessEnv = process.env): boolean {
+  const raw = env.DEFAULT_RUNTIME || 'auto'
+  return raw === 'auto' || raw.trim().toLowerCase() === REMOVED_RUNTIME
+}
+
 /** Marked beta by GET /runtimes and the picker */
-export const BETA_RUNTIMES = ['gvisor', 'kata', 'qemu']
+export const BETA_RUNTIMES = ['kata', 'qemu']
 
 /** Without ALLOWED_RUNTIMES: sysbox, its VM (sysbox-vm, no Docker), qemu (which runtimeMissing refuses off Docker Desktop for Windows), and gvisor. */
 export const DEFAULT_ALLOWED_RUNTIMES = ['sysbox', 'qemu', 'sysbox-vm', 'gvisor']

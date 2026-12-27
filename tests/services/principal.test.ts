@@ -99,6 +99,15 @@ describe('requirePrincipal', () => {
     expect(requirePrincipal(req({ cookie: session }, 'GET'))).toMatchObject({ sub: 'admin' })
   })
 
+  it('with a port in PUBLIC_URL: its own origin has that port, another port of the host is another origin', () => {
+    vi.stubEnv('PUBLIC_URL', 'http://p9m.lvh.me:8080')
+    try {
+      expect(requirePrincipal(req({ cookie: session, host: 'p9m.lvh.me:8080', origin: 'http://p9m.lvh.me:8080' }, 'POST'))).toMatchObject({ sub: 'admin' })
+      for (const origin of ['http://p9m.lvh.me', 'http://p9m.lvh.me:9999', 'http://shop-web.lvh.me:8080'])
+        expect((requirePrincipal(req({ cookie: session, host: 'p9m.lvh.me:8080', origin }, 'POST')) as Response).status, origin).toBe(403)
+    } finally { vi.stubEnv('PUBLIC_URL', 'http://p9m.lvh.me') }
+  })
+
   it('does not apply the Origin check to bearer tokens', () => {
     expect(requirePrincipal(req({ authorization: 'Bearer ldr_good' }, 'POST'))).toMatchObject({ via: 'token' })
   })

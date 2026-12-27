@@ -2,7 +2,7 @@
 
 The admin can copy a sandbox to a new one: to another server (a development sandbox becomes a test one), or a second one on the same server. The copy holds everything: its apps, their images and data, and the files in `/root`, `/home`, `/srv` and `/opt`.
 
-A new sandbox is made for the copy and only its data is replaced, so its name (Purgatorium gives it, `unpack` says it), addresses, Docker certificates and SSH host keys are its own, and so is a `sysbox-vm` copy's machine-id. The source's log from before the copy is there under its old id: `journalctl -D /var/log/journal/<old id>`. The apps' addresses follow its name. The source goes on running; it stops for the time of the copy.
+A new sandbox is made for the copy and only its data is replaced, so its name (Purgatorium gives it, `unpack` says it), addresses, Docker certificates and SSH host keys are its own, and so is a `sysbox-vm` copy's machine-id. The source's log from before the copy is there under its old id: `journalctl -D /var/log/journal/<old id>`. The apps' addresses follow its name. Host folders the source had mounted are only listed by `unpack`: the admin adds them again under Mounts. The source goes on running; it stops for the time of the copy.
 
 ## How
 

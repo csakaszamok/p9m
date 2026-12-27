@@ -4,7 +4,7 @@
 # its containers listed, their logs shown and a terminal opened in one (through p9m-inner: on every runtime once, the rest
 # is inner-reader.sh's). A fork bomb in it stops at a limit; on gvisor also one in an inner container, and a package
 # installed in the sandbox is there after a sleep.
-# Against a running stack (sysbox.yml starts one; locally: docker compose up -d), as root or with docker access.
+# Against a running stack (each runtime's workflow starts one; locally: docker compose up -d), as root or with docker access.
 # Usage: P9M_TOKEN=… P9M_PASSWORD=… (ADMIN_LOGIN=on) [P9M_API=http://localhost:8081] [APP_BASE=http://localhost] bash tests/new-sandbox.sh
 set -euo pipefail
 # sbx, name_of, unnamed. sbx: a command in a sandbox, also in one that is a VM (qemu)
@@ -12,6 +12,7 @@ set -euo pipefail
 RED='\033[0;31m'; GREEN='\033[0;32m'; RESET='\033[0m'
 pass() { echo -e "${GREEN}PASS${RESET}: $*"; }
 fail() { echo -e "${RED}FAIL${RESET}: $*"; exit 1; }
+info() { echo "---- $*"; }
 : "${P9M_TOKEN:?set P9M_TOKEN to the ADMIN_TOKEN of the stack}"
 : "${P9M_PASSWORD:?set P9M_PASSWORD to the ADMIN_PASSWORD of the stack}"
 API=${P9M_API:-http://localhost:8081} APP=${APP_BASE:-http://localhost} DOMAIN=${HOST_DOMAIN:-lvh.me}
@@ -147,7 +148,11 @@ if [ "$runtime" = sysbox-runc ]; then
   api -m 600 -o /dev/null -X DELETE "$API/sandboxes/$early" || fail "deleting $early failed"
   took=$(($(date +%s) - t0))
   [ "$took" -lt 60 ] && pass "a sandbox deleted right after its create is gone in $took s" || fail "a sandbox deleted right after its create took $took s: its stop waited for the kill"
+else
+  info "NOT CHECKED here: a sandbox deleted right after its create (only sysbox's runtime file has init: true, not the one on $runtime)"
+fi
 
+if [ "$runtime" = sysbox-runc ] || [ "$runtime" = gvisor ]; then
   # p9m-executor killed while a new sandbox has its extra CPU weight: the next one takes it back
   # Its name is in no answer while it is being made (and that answer is lost with the executor): it is the sandbox
   # container that appears during this create. This script's steps have the server to themselves (they kill it)
@@ -170,4 +175,6 @@ if [ "$runtime" = sysbox-runc ]; then
   wait "$creating" || true
   docker compose up -d --wait p9m-executor >/dev/null 2>&1 || fail "p9m-executor did not start again"
   usual_weight "$killed"
+else
+  info "NOT CHECKED here: p9m-executor killed while a new sandbox starts (tried on sysbox and gVisor, not on $runtime)"
 fi

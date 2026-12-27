@@ -18,7 +18,7 @@ function minorOf(v: unknown): [number, number] | null {
 }
 
 /** Whether `a` is a newer version than `b`, by all three numbers; false when either is no version */
-function newerThan(a: unknown, b: unknown): boolean {
+export function newerThan(a: unknown, b: unknown): boolean {
   const numbers = (v: unknown) => minorOf(v) && [...minorOf(v)!, Number(/^v?\d+\.\d+\.(\d{1,6})(?!\d)/.exec(v as string)?.[1] ?? 0)]
   const x = numbers(a), y = numbers(b)
   if (!x || !y) return false

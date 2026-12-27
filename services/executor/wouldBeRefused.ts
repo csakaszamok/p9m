@@ -6,6 +6,7 @@ import { dockerHost } from '../dockerFilter/p9mHost'
 import { checkCreate, checkNetworkCreate, checkVolumeCreate, mayCreateAs, type Host } from '../dockerFilter/p9mRules'
 import { isObj, PROJECT, Refused, type Labels, type Obj } from '../dockerFilter/refused'
 import { sandboxesDir } from '../sandboxPaths'
+import { asking } from './moveState'
 
 /**
  * Before a sandbox's containers are taken down for good: what docker-filter would say of those its file asks for. By the
@@ -37,12 +38,13 @@ export async function assertWouldBeMade(name: string, dir: string, text: string,
     },
   }
   const judged = async (what: string, work: () => Promise<unknown>): Promise<void> => {
-    try { await work() } catch (err) {
+    // Any other error is a look at Docker that failed
+    await asking(work()).catch((err: unknown) => {
       throw err instanceof Refused ? new Error(`docker-filter would not let its ${what} be made again: ${err.rule} (${err.field})`) : err
-    }
+    })
   }
   for (const n of want.networks) await judged(`network ${String(n.Name)}`, () => checkNetworkCreate(n, after))
-  for (const v of want.volumes) if ((v.DriverOpts && Object.keys(v.DriverOpts as Obj).length) || !await host.volume(String(v.Name))) await judged(`volume ${String(v.Name)}`, () => checkVolumeCreate(v, after))
+  for (const v of want.volumes) if ((v.DriverOpts && Object.keys(v.DriverOpts as Obj).length) || !await asking(host.volume(String(v.Name)))) await judged(`volume ${String(v.Name)}`, () => checkVolumeCreate(v, after))
   for (const { service, name: container, body } of want.containers) await judged(`container ${service}`, async () => {
     if (!mayCreateAs(body.Labels as Labels, [container])) throw new Refused("a container has its sandbox's name and its service's", `container_name ${path.basename(container)}`)
     await checkCreate(body, after)

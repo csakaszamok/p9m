@@ -13,6 +13,19 @@ describe('errorPage', () => {
     expect(await errorPage({ PUBLIC_URL: 'https://x.example.com/"><script>' })).toContain('href="{{P9M_URL}}" id="portal"')
   })
 
+  it('its own guess keeps the port the page was opened on', async () => {
+    const files = await errorPageFiles()
+    for (const [i, f] of files.entries()) {
+      const html = await errorPage({}, () => (i + 0.5) / files.length)
+      const script = /<script>([\s\S]*?)<\/script>/.exec(html)![1]
+      const guess = /portal\.href = (.+)$/m.exec(script)![1]
+      const at = (location: object) => new Function('location', 'domain', `return ${guess}`)(location, 'lvh.me')
+      expect(at({ protocol: 'http:', port: '8080' }), f).toBe('http://p9m.lvh.me:8080')
+      expect(at({ protocol: 'https:', port: '' }), f).toBe('https://p9m.lvh.me')
+    }
+    expect(await errorPage({ PUBLIC_URL: 'http://p9m.lvh.me:8080' })).toContain('href="http://p9m.lvh.me:8080" id="portal"')
+  })
+
   it('picks one of the 404 pages at random', async () => {
     const files = await errorPageFiles()
     expect(files.length).toBeGreaterThan(1)

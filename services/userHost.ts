@@ -3,11 +3,11 @@
  * sandbox apps' sign-in. UI_HOST is then the admin's: a user who signs in there is sent here. Empty: sbx.<HOST_DOMAIN>;
  * "off" (or the same as UI_HOST): everyone uses UI_HOST.
  */
-import { uiHost, userHostSetting } from './uiHost'
+import { publicHost } from './publicPorts'
+import { publicUrl } from './publicUrl'
+import { userHostSetting } from './uiHost'
 
 const bare = (host: string | null | undefined) => (host ?? '').toLowerCase().replace(/:\d+$/, '')
-/** PUBLIC_URL, as session.ts's publicUrl() */
-const adminUrl = (env: NodeJS.ProcessEnv) => (env.PUBLIC_URL ?? `http://${uiHost(env)}`).replace(/\/+$/, '')
 
 export function userHost(env: NodeJS.ProcessEnv = process.env): string | null {
   return userHostSetting(env)
@@ -22,7 +22,9 @@ export function isUserHost(host: string | null | undefined, env: NodeJS.ProcessE
 /** The address users are given: USER_HOST's, over PUBLIC_URL's scheme (the wildcard certificate covers both); else PUBLIC_URL. */
 export function userUrl(env: NodeJS.ProcessEnv = process.env): string {
   const h = userHost(env)
-  return h ? `${new URL(adminUrl(env)).protocol}//${h}` : adminUrl(env)
+  if (!h) return publicUrl(env)
+  const scheme = new URL(publicUrl(env)).protocol === 'https:' ? 'https' : 'http'
+  return `${scheme}://${publicHost(h, scheme, env)}`
 }
 
 /**

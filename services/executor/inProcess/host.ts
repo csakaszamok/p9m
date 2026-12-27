@@ -15,8 +15,8 @@ const FACTS: { [K in keyof HostInfo]: (runtime: string | undefined, caller: Call
     return runtimeMissing(runtime ?? await defaultRuntime())
   },
   os: async () => {
-    const { OperatingSystem, KernelVersion } = await (await import('../../docker')).dockerHostInfo()
-    return { OperatingSystem, KernelVersion }
+    const { OperatingSystem, KernelVersion, Architecture } = await (await import('../../docker')).dockerHostInfo()
+    return { OperatingSystem, KernelVersion, Architecture }
   },
   apiVersion: async () => (await import('../../docker')).engineApiVersion(),
   diskFree: async () => (await import('../../diskFree')).dockerDiskFree(),

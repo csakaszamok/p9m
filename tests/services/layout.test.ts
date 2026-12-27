@@ -200,3 +200,16 @@ describe('the sandbox page', () => {
     vi.unstubAllEnvs()
   })
 })
+
+// Last: the pages' fixed parts are made as the server starts, so the module is loaded again
+describe('the TCP port the pages name', () => {
+  it('is the public https port', async () => {
+    vi.stubEnv('HTTPS_PORT', '8443')
+    vi.resetModules()
+    try {
+      const other = await import('../../services/ui/layout')
+      expect(other.SANDBOX_VIEW_BODY).toContain('TLS only, on port 8443.')
+      expect(other.SSH_KEYS_VIEW_BODY).toContain('through port 8443')
+    } finally { vi.stubEnv('HTTPS_PORT', undefined); vi.resetModules() }
+  })
+})

@@ -14,7 +14,7 @@ vi.mock('../../services/sandboxSsh', async orig => ({ ...(await orig<object>()),
 let box: { owner: string; created: string | null } | null
 vi.mock('../../services/claudeCode', async orig => ({ ...(await orig<object>()), claudeCodePrepared: () => true }))
 const ALICE = 'alice@example.com'
-vi.mock('../../services/templateLoader', () => ({ listTemplates: vi.fn(() => [{ name: 'starter' }, { name: 'empty' }]) }))
+vi.mock('../../services/templateLoader', () => ({ listTemplates: vi.fn(() => [{ name: 'starter' }, { name: 'empty' }, { name: 'workspace', needs_mount: '/mnt/workspace' }]) }))
 const { approveDevice, claimDevice, denyDevice, deviceByUserCode, startDevice, _resetDevices, DEVICE_MAX_PENDING } = await import('../../services/deviceAuth')
 const { default: code } = await import('../../routes/device/code/POST')
 const { default: token } = await import('../../routes/device/token/POST')
@@ -79,6 +79,7 @@ describe('POST /device/code', () => {
     expect((await ask({ sandbox: 'a'.repeat(64) })).status).toBe(400)
     expect((await ask({ sandbox: 'Shop!' })).status).toBe(400)
     expect((await ask({ sandbox: 5 })).status).toBe(400)
+    expect((await ask({ template: 'workspace' })).status).toBe(400) // needs a host folder, which this cannot give
     const unknown = await ask({ template: 'nope' })
     expect(unknown.status).toBe(400)
     expect((await unknown.json()).error).toMatch(/unknown template/)

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-let installed = ['runc']
-vi.mock('../../services/docker', () => ({ dockerRuntimes: vi.fn(async () => installed) }))
+let installed: string[] | Error = ['runc']
+vi.mock('../../services/docker', () => ({ dockerRuntimes: vi.fn(async () => { if (installed instanceof Error) throw installed; return installed }) }))
 let sysbox: number[] | null = [0, 7, 1]
 vi.mock('../../services/sysboxVersion', async importActual => ({ ...await importActual<typeof import('../../services/sysboxVersion')>(), sysboxVersion: vi.fn(async () => sysbox) }))
 let kata: number[] | null = [4, 3, 1]
@@ -60,11 +60,24 @@ describe('defaultRuntime', () => {
     desktop = true
     for (const k of [null, 'no /dev/kvm']) { kvm = k; expect(await defaultRuntime(SERVICE)).toBe('gvisor') }
   })
-  it('auto: not where ALLOWED_RUNTIMES leaves it out, nor on a Linux server whatever the variable says', async () => {
+  it('auto: gvisor wherever Docker has it registered, also beside sysbox', async () => {
+    installed = ['runc', 'sysbox-runc', 'gvisor']
+    for (const env of [{}, { DEFAULT_RUNTIME: 'auto' }, { DEFAULT_RUNTIME: 'dind' }, { ALLOWED_RUNTIMES: 'all' }, { ALLOWED_RUNTIMES: 'sysbox,gvisor' }, SERVICE]) expect(await defaultRuntime(env), JSON.stringify(env)).toBe('gvisor')
+    desktop = true
+    expect(await defaultRuntime({})).toBe('gvisor')
+  })
+  it('auto: not where ALLOWED_RUNTIMES leaves it out; a DEFAULT_RUNTIME of the operator\'s own stays', async () => {
+    installed = ['runc', 'sysbox-runc', 'gvisor']
+    expect(await defaultRuntime({ ALLOWED_RUNTIMES: 'sysbox' })).toBe('sysbox')
+    expect(await defaultRuntime({ DEFAULT_RUNTIME: 'sysbox' })).toBe('sysbox')
     desktop = true
     expect(await defaultRuntime({ ...SERVICE, ALLOWED_RUNTIMES: 'sysbox,qemu' })).toBe('qemu')
-    desktop = false; installed = ['runc', 'gvisor']
-    expect(await defaultRuntime(SERVICE)).toBe('sysbox')
+  })
+  it('auto: a Docker that does not list its runtimes gets no guess, and is asked again', async () => {
+    installed = new Error('Cannot connect to the Docker daemon')
+    await expect(defaultRuntime({})).rejects.toMatchObject({ status: 503, rule: expect.stringMatching(/try again in a minute/) })
+    installed = ['runc', 'gvisor']
+    expect(await defaultRuntime({})).toBe('gvisor')
   })
   it('auto: a Docker that does not say what host it is gets no guess; without the service it is not asked', async () => {
     desktop = new Error('Docker did not say what host this is')
@@ -98,11 +111,29 @@ describe('runtimeMissing', () => {
     expect(await runtimeMissing('sysbox')).toBeNull()
   })
   it('sysbox without sysbox-runc on the host says so, and what to do on a laptop; no word of the removed dind', async () => {
-    expect(await runtimeMissing('sysbox')).toMatch(/sysbox is not installed on this host/)
-    expect(await runtimeMissing('sysbox')).toMatch(/Linux VM/)
-    expect(await runtimeMissing('sysbox')).not.toMatch(/dind/)
+    expect(await runtimeMissing('sysbox', { DEFAULT_RUNTIME: 'sysbox' })).toMatch(/sysbox is not installed on this host/)
+    expect(await runtimeMissing('sysbox', { DEFAULT_RUNTIME: 'sysbox' })).toMatch(/Linux VM/)
+    expect(await runtimeMissing('sysbox', { DEFAULT_RUNTIME: 'sysbox' })).not.toMatch(/dind/)
     _resetDefaultRuntime(); installed = ['runc', 'sysbox-runc']
-    expect(await runtimeMissing('sysbox')).toBeNull()
+    expect(await runtimeMissing('sysbox', { DEFAULT_RUNTIME: 'sysbox' })).toBeNull()
+  })
+})
+
+describe('runtimeMissing: a Linux server with neither gVisor nor sysbox, where auto falls to sysbox', () => {
+  it('install-gvisor.sh is named first, sysbox as the option', async () => {
+    for (const env of [{}, { DEFAULT_RUNTIME: 'dind' }, { ALLOWED_RUNTIMES: 'sysbox,gvisor' }]) {
+      const why = await runtimeMissing('sysbox', env)
+      expect(why, JSON.stringify(env)).toMatch(/^neither gVisor nor sysbox is installed on this host.*scripts\/install-gvisor\.sh.*or install sysbox/)
+    }
+  })
+  it('not with a DEFAULT_RUNTIME of the operator\'s own, without gVisor allowed, beside gVisor, or on Docker Desktop', async () => {
+    const only = /^sysbox is not installed on this host/
+    expect(await runtimeMissing('sysbox', { DEFAULT_RUNTIME: 'sysbox' })).toMatch(only)
+    expect(await runtimeMissing('sysbox', { ALLOWED_RUNTIMES: 'sysbox' })).toMatch(only)
+    desktop = true
+    expect(await runtimeMissing('sysbox', {})).toMatch(only)
+    desktop = false; installed = ['runc', 'gvisor']; _resetDefaultRuntime()
+    expect(await runtimeMissing('sysbox', {})).toMatch(only)
   })
 })
 

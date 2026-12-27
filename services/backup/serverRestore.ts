@@ -18,7 +18,7 @@ import { WEB_READS } from '../webUser'
 import { NoProof, web } from '../../scripts/web-call.mjs'
 import { backupConfig, hideRepository, type BackupConfig } from './config'
 import { orAbort } from './limit'
-import { assertMakeable, load, matchSystemFolders, readManifest, volumesToLoad, type Manifest } from './restore'
+import { assertMakeable, load, matchSystemFolders, mountsLeft, readManifest, volumesToLoad, type Manifest } from './restore'
 import { restic, type Restic, type Snapshot } from './restic'
 import { asJob, SAFETY_MS, textOf, type Job } from './run'
 import { scheduleError, type Schedule } from './schedule'
@@ -245,9 +245,8 @@ async function look(found: Found, { oldServerIsGone, owner: named }: LookOpts, d
   const madeBy = backupNote(more.p9m_version)
   const notes: string[] = madeBy ? [madeBy] : []
   const mounts = readMounts(await read('docker-compose.yml') ?? '')
-  if (mounts.length) {
-    notes.push(`Its host mounts were not made, since this server's folders may differ (Mounts in its panel): ${mounts.map(m => `${m.host} at ${m.target}${m.readonly ? ' (read-only)' : ''}`).join(', ')}`)
-  }
+  const left = mountsLeft(mounts)
+  if (left) notes.push(left)
   const keys = keysOf(await read('ssh-extra-keys'))
   if (keys.left) notes.push(`${keys.left} of the SSH keys it was made with could not be read, and were left out`)
   const files: Plan['files'] = []

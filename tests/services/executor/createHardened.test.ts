@@ -35,7 +35,7 @@ vi.mock('../../../services/compose', async orig => {
   }
 })
 vi.mock('../../../services/qemuHost', async orig => ({ ...(await orig<object>()), onDockerDesktop: async () => said.desktop }))
-vi.mock('../../../services/executor/ownFolders', () => ({ stackOfFiles: async () => 'p9m', ownStack: async () => 'p9m' }))
+vi.mock('../../../services/executor/ownFolders', () => ({ stackOfFiles: async () => 'p9m', ownStack: async () => 'p9m', ownFolders: async () => [{ path: '/srv/p9m', what: 'its own' }] }))
 vi.mock('../../../services/egress/gateways', async orig => ({ ...(await orig<object>()), egressStatusSettled: async () => 'active' }))
 
 const { sandboxOps } = await import('../../../services/executor/sandboxOps')
@@ -86,9 +86,19 @@ describe('a create whose runtime file mounts a host folder itself', () => {
     const err = (await create('bound', 'mine').catch((e: unknown) => e)) as Error
     expect(err.message).toContain('/srv/shared/team/disk is a disk mounted below /srv/shared/team')
     // Mounting it otherwise on the host would not help here
-    expect(err.message).toContain('mount it read-only, or name /srv/shared/team itself in HOST_MOUNT_ROOTS')
+    expect(err.message).toContain('mount it read-only, or name /srv/shared/team in HOST_MOUNT_ROOTS instead of /srv/shared')
     expect(err.message).not.toContain('mount it so on the host')
     expect(made('bound')).toBe(false)
+  })
+  it('a root inside another one: the folder is looked at from the wider one, and from the narrower one when the wider one is not taken', async () => {
+    runtime('mine', 'sandbox', { bind: '/srv/shared/team/x' })
+    said.mountinfo = HARD
+    for (const [roots, from] of [['/data,/srv/shared/team,/srv/shared', '/srv/shared'], ['/srv,/srv/shared/team', '/srv/shared/team']]) {
+      vi.stubEnv('HOST_MOUNT_ROOTS', roots); said.looks.length = 0
+      await create(`nested${from.split('/').length}`, 'mine')
+      expect(said.looks).toHaveLength(1)
+      expect(said.looks[0].filter(a => a.includes('src=')).map(a => /src=([^,]+)/.exec(a)![1])).toEqual([hostRootVolume('p9m', from), hostRootVolume('p9m', from)])
+    }
   })
   it('a whole root with a disk below that lacks the options: refused, the disk named', async () => {
     runtime('mine', 'sandbox', {})

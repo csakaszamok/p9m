@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterAll, afterEach } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -19,7 +19,7 @@ vi.setConfig({ testTimeout: 60_000 })
 
 interface C { service: string; state: string; error: string; mounts: { Type: string; Name?: string; Destination: string }[] }
 /** The host's Docker: each project's containers, the volume of opt/sandboxes, and what was asked, in order */
-const host = vi.hoisted(() => ({ made: new Map<string, unknown[]>(), device: '' as string, lists: 0, overlays: [] as { Name: string; Options: Record<string, string> }[], steps: [] as string[], fail: new Map<string, () => void>() }))
+const host = vi.hoisted(() => ({ made: new Map<string, unknown[]>(), device: '' as string, devices: new Map<string, string>(), fails: [] as boolean[], silent: false, lists: 0, overlays: [] as { Name: string; Options: Record<string, string> }[], steps: [] as string[], fail: new Map<string, () => void>() }))
 const made = host.made as unknown as Map<string, C[]>
 const nameOf = (file: string) => path.basename(path.dirname(file))
 const load = (file: string) => yaml.load(fs.readFileSync(file, 'utf8')) as { services: Record<string, { image: string; volumes?: (string | { type: string; source: string; target: string })[] }>; volumes?: Record<string, { name?: string }> }
@@ -40,11 +40,11 @@ const filterHost = (over: Partial<Host> = {}): Host => {
   const base = fakeHost(), mine = (n: string) => ({ 'com.docker.compose.project': /^p9m-[a-z]+/.exec(n)?.[0] ?? '' })
   return fakeHost({
     isSandboxProject: async p => /^p9m-[a-z]+$/.test(p), mountRoots: (process.env.HOST_MOUNT_ROOTS ?? '').split(',').filter(Boolean), sandboxesDir: sandboxes, ownFolders: async () => [{ path: '/srv/p9m', what: "Purgatorium's own folder" }],
-    volume: async n => (/^p9m-[a-z]+_/.test(n) && !host.overlays.some(v => v.Name === n) ? { labels: mine(n) } : null),
+    volume: async n => { if (filterSays.fails.shift()) throw new Error('docker-filter cannot read a volume'); return (/^p9m-[a-z]+_/.test(n) && !host.overlays.some(v => v.Name === n) ? { labels: mine(n) } : null) },
     network: async n => (/^p9m-[a-z]+_/.test(n) ? { id: n, name: n, labels: mine(n) } : base.network(n)), ...over,
   })
 }
-const filterSays = vi.hoisted(() => ({ refuse: null as null | ((body: unknown) => void) }))
+const filterSays = vi.hoisted(() => ({ refuse: null as null | ((body: unknown) => void), fails: [] as boolean[] }))
 const make = async (file: string, state: string) => {
   const name = nameOf(file), list = containersOf(file, state)
   if (process.env.DOCKER_RULES !== 'off') for (const { body } of asked(configOf(fs.readFileSync(file, 'utf8'), name), name, path.dirname(file)).containers) { await checkCreate(body, filterHost()); filterSays.refuse?.(body) }
@@ -54,7 +54,7 @@ const make = async (file: string, state: string) => {
 }
 const step = (what: string, file: string) => { host.steps.push(`${what} ${nameOf(file)}`); host.fail.get(`${what} ${nameOf(file)}`)?.() }
 vi.mock('../../services/compose', () => ({
-  startUnderWay: () => false,
+  startUnderWay: () => false, startsNow: () => [],
   composeUp: vi.fn(async (f: string) => { step('up', f); await make(f, 'running') }),
   composeConfig: async (text: string, dir: string) => configOf(text, path.basename(dir)), shellWithin: () => ({}),
   composeCreate: vi.fn(async (f: string) => { step('create', f); await make(f, 'created') }),
@@ -65,7 +65,7 @@ vi.mock('../../services/compose', () => ({
 }))
 vi.mock('../../services/docker', async orig => ({
   ...(await orig<object>()),
-  projectContainers: async (name: string) => structuredClone(made.get(name) ?? []),
+  projectContainers: async (name: string) => { if (host.fails.shift() || host.silent) throw new Error('Docker does not list them'); return structuredClone(made.get(name) ?? []) },
   containersByProject: async () => { host.lists++; return new Map(made) },
   resolveHostSandboxesDir: async () => HOST,
   containerEnv: async () => null, getSandboxState: async () => null,
@@ -73,16 +73,21 @@ vi.mock('../../services/docker', async orig => ({
 }))
 vi.mock('../../services/dockerFilter/p9mHost', async orig => ({ ...(await orig<object>()), dockerHost: () => filterHost() }))
 vi.mock('../../services/dockerClient', () => ({ dockerSocketPath: () => '', dockerode: () => ({
-  getVolume: (name: string) => ({ inspect: async () => ({ Options: { device: host.device } }), remove: async () => { host.steps.push(`volume rm ${name}`) } }),
+  getVolume: (name: string) => ({ inspect: async () => {
+    const device = name.includes('_host_') ? host.devices.get(name) : host.device
+    if (device === undefined) throw Object.assign(new Error('no such volume'), { statusCode: 404 })
+    return { Options: { device } }
+  }, remove: async () => { host.steps.push(`volume rm ${name}`) } }),
   getImage: () => ({ inspect: async () => { await pull.work(); return {} } }),
   listVolumes: async () => ({ Volumes: host.overlays }),
 }) }))
 vi.mock('../../services/executor/ownFolders', async orig => {
   const real = await orig<typeof import('../../services/executor/ownFolders')>()
-  return { ...real, stackOfFiles: async () => 'p9m', ownFolders: async () => [{ path: '/srv/p9m', what: "Purgatorium's own folder" }] }
+  const ownFolders = async () => { if (look.fails.shift() || look.silent) throw new Error('Docker does not answer'); return [{ path: '/srv/p9m', what: "Purgatorium's own folder" }] }
+  return { ...real, stackOfFiles: async () => 'p9m', ownFolders, mountRootsNow: (folders = ownFolders) => real.mountRootsNow(folders) }
 })
 const pull = vi.hoisted(() => ({ work: async () => {} }))
-const look = vi.hoisted(() => ({ below: [] as string[], error: '' }))
+const look = vi.hoisted(() => ({ below: [] as string[], error: '', silent: false, fails: [] as boolean[] }))
 vi.mock('../../services/executor/hostFolders', async orig => {
   const real = await orig<typeof import('../../services/executor/hostFolders')>()
   const lookAtFolder = async () => { if (look.error) throw new Error(look.error); return { options: [], below: look.below } }
@@ -99,20 +104,31 @@ vi.mock('../../services/executor/innerLink', () => ({ dropInner }))
 vi.mock('../../services/sleepPrune', async orig => ({ ...(await orig<object>()), keepLastPrune: vi.fn(async () => {}) }))
 const started: string[] = []
 vi.mock('../../services/executor/events', () => ({ announceStarted: vi.fn((name: string) => { started.push(name) }), announceStopped: vi.fn(), announce: vi.fn() }))
-vi.mock('../../services/project', async orig => ({ ...(await orig<object>()), listProjectVolumes: async () => [], removeProjectContainers: async (n: string) => { made.delete(n) } }))
-vi.mock('../../services/quota', () => ({ reserveWake: async () => ({ ok: true, release: () => {} }) }))
+vi.mock('../../services/project', async orig => ({ ...(await orig<object>()), listProjectVolumes: async () => [], removeProjectContainers: async (n: string) => { made.delete(n) }, nudgeTraefik: async () => {} }))
+/** How many may run at once */
+const limit = vi.hoisted(() => ({ max: Infinity }))
+vi.mock('../../services/quota', () => ({ reserveWake: async (_owner: string, name: string) =>
+  [...made].filter(([n, l]) => n !== name && l.some(c => c.state === 'running')).length < limit.max ? { ok: true, release: () => {} } : { ok: false, refusal: { message: 'Running limit reached' } } }))
 
 const { leaveOldFolder, migrateSubpaths, moveSandbox, NotMovedError } = await import('../../services/subpathMigration')
 const { sandboxOps } = await import('../../services/executor/sandboxOps')
 const { listSandboxes } = await import('../../services/executor/list')
 const { applyLimits, setDiskLimit, setMounts, updateSleepSettings } = await import('../../services/executor/settings')
 const { assertMadeAgain, notMadeAgain } = await import('../../services/executor/notMadeAgain')
-const { clearProblem, noteMoving, readMoving } = await import('../../services/executor/moveState')
+const { clearProblem, forgetMove, noteMoving, readMoving, settled } = await import('../../services/executor/moveState')
+const { folderOps } = await import('../../services/executor/inProcess/folder')
+const { enforceLockOnce } = await import('../../services/executor/timerOps')
+const { forgetRefusal } = await import('../../services/mountRefusal')
+const { addPaused, isPaused, quiet } = await import('../../services/executor/pausedList')
+const { pauseAll, resumePaused } = await import('../../services/executor/pause')
+const { deepSleepNow } = await import('../../services/executor/takeDown')
 const { forgetSandboxDir } = await import('../../services/sandboxPaths')
 const { removeOnce } = await import('../../services/removing')
 const { assertNotHeld } = await import('../../services/hold')
 const { hostPathsIn } = await import('../../services/composeFiles')
-const { readMounts } = await import('../../services/hostMounts')
+const { mountForms, readMounts, withMounts } = await import('../../services/hostMounts')
+const { migrateHostRoots } = await import('../../services/executor/hostRoots')
+const { hostRootVolume } = await import('../../services/dockerFilter/volumeNames')
 const { withOldMounts } = await import('../helpers/composeBodies')
 const { compose025, newCompose } = await import('../helpers/sandboxCompose')
 
@@ -135,8 +151,8 @@ beforeEach(() => {
   dropInner.mockClear()
   fs.rmSync(sandboxes, { recursive: true, force: true }); fs.rmSync(path.join(root, 'executor'), { recursive: true, force: true })
   fs.mkdirSync(path.join(root, 'executor'), { recursive: true })
-  made.clear(); host.steps.length = 0; host.fail.clear(); host.device = HOST; host.overlays = []; started.length = 0; filterSays.refuse = null
-  look.below = []; look.error = ''; pull.work = async () => {}
+  made.clear(); host.steps.length = 0; host.fail.clear(); host.device = HOST; host.overlays = []; started.length = 0; filterSays.refuse = null; filterSays.fails = []
+  look.below = []; look.error = ''; look.silent = false; look.fails = []; host.fails = []; host.silent = false; host.devices.clear(); pull.work = async () => {}
   forgetSandboxDir(); for (const n of ['p9m-a', 'p9m-b', 'p9m-c', 'p9m-d']) clearProblem(n)
   for (const m of ['log', 'warn', 'error'] as const) vi.spyOn(console, m).mockImplementation(() => {})
 })
@@ -154,6 +170,25 @@ describe('the round at the start', () => {
     host.steps.length = 0
     expect(await migrateSubpaths()).toEqual({ moved: [], failed: [], held: [] })
     expect(host.steps).toEqual([])
+  })
+  it('a wider folder around the one it has is named in HOST_MOUNT_ROOTS: running, stopped or in deep sleep, it is made anew on the volume of the wider one', async () => {
+    const narrow = (name: string) => withMounts(newCompose('sysbox', name), [{ host: '/data/media/a', target: '/mnt/0', readonly: true }], { stack: 'p9m', roots: ['/data/media'] })
+    vi.stubEnv('HOST_MOUNT_ROOTS', '/data/media,/data')
+    try {
+      sandbox('p9m-a', 'running', narrow('p9m-a')); sandbox('p9m-b', 'exited', narrow('p9m-b')); sandbox('p9m-c', 'none', narrow('p9m-c'))
+      expect((await migrateHostRoots()).sort()).toEqual(['p9m-a', 'p9m-b', 'p9m-c'])
+      expect((await migrateSubpaths()).failed, said('error')).toEqual([])
+      expect(host.steps).toEqual(['down p9m-a', 'up p9m-a', 'down p9m-b', 'create p9m-b'])
+      const volumes = (n: string) => made.get(n)!.flatMap(c => c.mounts).map(m => m.Name ?? '').filter(v => v.includes('_host_'))
+      for (const n of ['p9m-a', 'p9m-b']) expect(volumes(n), n).toEqual([hostRootVolume('p9m', '/data')])
+      for (const n of ['p9m-a', 'p9m-b', 'p9m-c']) {
+        expect(mountForms(text(n)), n).toEqual([{ mount: { host: '/data/media/a', target: '/mnt/0', readonly: true }, volume: hostRootVolume('p9m', '/data') }])
+        expect(text(n), n).toContain('subpath: media/a')
+      }
+      host.steps.length = 0
+      expect([await migrateHostRoots(), (await migrateSubpaths()).moved]).toEqual([[], []])
+      expect(host.steps).toEqual([])
+    } finally { vi.stubEnv('HOST_MOUNT_ROOTS', '/srv/media') }
   })
   it("the reader's kept connections to its Docker end once it is made anew, and only then", async () => {
     sandbox('p9m-a', 'running'); await migrateSubpaths(); expect(dropInner.mock.calls).toEqual([['p9m-a']])
@@ -204,6 +239,7 @@ describe('one that cannot come back is not touched', () => {
     expect(host.steps.filter(s => s.endsWith('p9m-b'))).toEqual([])
     expect(text('p9m-b')).toBe(old); expect(made.get('p9m-b')).toBe(before)
     expect(said('error')).toMatch(why)
+    expect(said('error')).toMatch(/NOT made anew, it keeps its old containers: /)
     const [row] = await listSandboxes('p9m-b')
     expect(row).toMatchObject({ status: 'running', not_moved: expect.stringMatching(why) })
     expect((await listSandboxes('p9m-c'))[0]).not.toHaveProperty('not_moved')
@@ -252,6 +288,377 @@ describe('one that cannot come back is not touched', () => {
       expect([...hostPathsIn(text('p9m-b'))]).toEqual(['sandbox /mnt/0'])
       expect(() => assertMadeAgain('p9m-b')).not.toThrow()
     } finally { vi.stubEnv('DOCKER_RULES', '') }
+  })
+})
+
+describe('its containers have an entry of HOST_MOUNT_ROOTS that is mounted from a wider one there now', () => {
+  const NARROW = hostRootVolume('p9m', '/data/media'), WIDE = hostRootVolume('p9m', '/data')
+  const names = ['p9m-a', 'p9m-b', 'p9m-c']
+  const onNarrow = (name: string) => withMounts(newCompose('sysbox', name), [{ host: '/data/media/a', target: '/mnt/0', readonly: true }], { stack: 'p9m', roots: ['/data/media'] })
+  const volumes = (n: string) => (made.get(n) ?? []).flatMap(c => c.mounts).map(m => m.Name ?? '').filter(v => v.includes('_host_'))
+  const steps = (n: string) => host.steps.filter(s => s.endsWith(` ${n}`))
+  const file = (n: string, f: string, body: object) => fs.writeFileSync(`${dirOf(n)}/${f}`, JSON.stringify(body))
+  const LOCK = { by: 'a', role: 'user', at: '2026-12-26T00:00:00.000Z' }
+  /** As the executor's start does, in a process that knows nothing of the one before */
+  const start = async (then: () => void = () => {}) => {
+    for (const n of names) { clearProblem(n); settled.delete(n); forgetRefusal(n) }
+    host.steps.length = 0; vi.mocked(console.error).mockClear()
+    await migrateHostRoots(); then()
+    return migrateSubpaths()
+  }
+  beforeEach(() => { for (const n of names) forgetMove(n); vi.stubEnv('HOST_MOUNT_ROOTS', '/data/media,/data'); host.devices.set(NARROW, '/data/media').set(WIDE, '/data') })
+  afterEach(() => { vi.stubEnv('HOST_MOUNT_ROOTS', '/srv/media') })
+
+  it('held all through the round: its next start makes it anew', async () => {
+    sandbox('p9m-a', 'exited', onNarrow('p9m-a')); file('p9m-a', 'hold.json', { reason: 'backup', since: new Date().toISOString(), wasRunning: true })
+    expect((await start()).held).toEqual(['p9m-a'])
+    fs.rmSync(`${dirOf('p9m-a')}/hold.json`)
+    await sandboxOps.resumeSandbox('p9m-a')
+    expect(steps('p9m-a')).toEqual(['down p9m-a', 'up p9m-a']); expect(volumes('p9m-a')).toEqual([WIDE])
+  })
+  it('locked and asleep in the round, then unlocked: its next start makes it anew', async () => {
+    sandbox('p9m-a', 'exited', onNarrow('p9m-a')); file('p9m-a', 'lock.json', { ...LOCK, asleep: true })
+    expect((await start()).held).toEqual(['p9m-a'])
+    fs.rmSync(`${dirOf('p9m-a')}/lock.json`)
+    await sandboxOps.startSandbox('p9m-a')
+    expect(steps('p9m-a')).toEqual(['down p9m-a', 'up p9m-a']); expect(volumes('p9m-a')).toEqual([WIDE])
+  })
+  it('its file could not be changed either: so does its next start, both in one', async () => {
+    sandbox('p9m-a', 'exited', onNarrow('p9m-a'))
+    await sandboxOps.startSandbox('p9m-a')
+    expect(steps('p9m-a')).toEqual(['down p9m-a', 'up p9m-a']); expect(volumes('p9m-a')).toEqual([WIDE])
+  })
+
+  describe('and it cannot be made anew', () => {
+    /** a disk below the folder of p9m-b, which runs, and of p9m-c, which sleeps */
+    const stuck = async () => {
+      look.below = ['/data/media/a/disk1']
+      sandbox('p9m-a', 'running', newCompose('sysbox', 'p9m-a')); sandbox('p9m-b', 'running', onNarrow('p9m-b')); sandbox('p9m-c', 'exited', onNarrow('p9m-c'))
+      return start()
+    }
+    it('one that runs is stopped, and neither is started; the reason is on it and in the log; the others go on', async () => {
+      expect(await stuck()).toEqual({ moved: [], failed: ['p9m-b', 'p9m-c'], held: [] })
+      expect(host.steps).toEqual(['stop p9m-b'])
+      expect([states('p9m-a'), states('p9m-b'), states('p9m-c')]).toEqual([['running'], ['exited'], ['exited']])
+      expect(dropInner.mock.calls).toEqual([['p9m-b']])
+      expect(said('error')).toMatch(/p9m-b: NOT made anew, .*disk1.*does not start/); expect(said('error')).not.toMatch(/keeps its old containers/)
+      for (const n of ['p9m-b', 'p9m-c']) {
+        expect((await listSandboxes(n))[0].not_moved, n).toMatch(/disk1.*does not start until then.*\/data\/media.*\/data/)
+        await expect(sandboxOps.startSandbox(n), n).rejects.toThrow(/disk1.*does not start/)
+        await expect(sandboxOps.restartSandbox(n), n).rejects.toThrow(/disk1/)
+        // Nor again and again by the page of a visit, or by a watch
+        expect(await sandboxOps.wakeSandbox(n), n).toEqual({ result: 'refused' })
+        await expect(sandboxOps.startSandbox(n, { unlessUnderWay: true }), n).rejects.toThrow(/disk1/)
+        expect(states(n), n).toEqual(['exited'])
+      }
+      // The next start of the executor finds the same, and has nothing to stop
+      expect((await start()).failed).toEqual(['p9m-b', 'p9m-c']); expect(host.steps).toEqual([])
+      sandbox('p9m-a', 'exited', newCompose('sysbox', 'p9m-a')); await sandboxOps.startSandbox('p9m-a'); expect(states('p9m-a')).toEqual(['running'])
+    })
+    it.each([['the entries are put right', () => vi.stubEnv('HOST_MOUNT_ROOTS', '/data/media'), NARROW], ['the disk is no longer in the way', () => { look.below = [] }, WIDE]])('%s: the one that ran runs again, the other sleeps on', async (_what, right, volume) => {
+      await stuck(); await start(); right()
+      expect((await start()).failed, said('error')).toEqual([])
+      // Its containers are as its file says: they are only started, whatever would be in the way of new ones
+      expect(steps('p9m-b')).toEqual(volume === NARROW ? ['start p9m-b'] : ['down p9m-b', 'up p9m-b'])
+      expect([states('p9m-b'), volumes('p9m-b')]).toEqual([['running'], [volume]])
+      expect(states('p9m-c')).not.toContain('running')
+      expect(readMoving()).toEqual({}); expect((await listSandboxes('p9m-b'))[0]).not.toHaveProperty('not_moved')
+      host.steps.length = 0; await sandboxOps.startSandbox('p9m-c')
+      expect([states('p9m-c'), volumes('p9m-c')]).toEqual([['running'], [volume]])
+    })
+    it('put to sleep by hand since: it is left asleep', async () => {
+      await stuck(); await sandboxOps.stopSandbox('p9m-b'); look.below = []
+      await start(); expect(states('p9m-b')).toEqual(['created'])
+    })
+    it('a locked one that ran is not taken for one that fell asleep: it runs again too', async () => {
+      look.below = ['/data/media/a/disk1']; sandbox('p9m-b', 'running', onNarrow('p9m-b')); file('p9m-b', 'lock.json', LOCK)
+      await start(); expect(states('p9m-b')).toEqual(['exited'])
+      await enforceLockOnce('p9m-b')
+      expect(JSON.parse(fs.readFileSync(`${dirOf('p9m-b')}/lock.json`, 'utf8'))).not.toHaveProperty('asleep')
+      look.below = []; await start(); expect(states('p9m-b')).toEqual(['running'])
+    })
+    it('its containers could not be taken down: the old ones are not started again', async () => {
+      sandbox('p9m-b', 'running', onNarrow('p9m-b')); host.fail.set('down p9m-b', () => { throw new Error('Docker hangs') })
+      expect((await start()).failed).toEqual(['p9m-b'])
+      expect(steps('p9m-b')).toEqual(['down p9m-b', 'down p9m-b', 'stop p9m-b']); expect((await listSandboxes('p9m-b'))[0].not_moved).toMatch(/Docker hangs/)
+      host.fail.clear(); await start(); expect([states('p9m-b'), volumes('p9m-b')]).toEqual([['running'], [WIDE]])
+    })
+    describe('and the whole server is stopped', () => {
+      afterEach(() => { quiet(0); limit.max = Infinity })
+      it('put to sleep with it: the next start does not wake it and says why, and the one after it is put right does', async () => {
+        look.below = ['/data/media/a/disk1']; sandbox('p9m-b', 'exited', onNarrow('p9m-b')); addPaused(['p9m-b'])
+        expect((await start()).failed).toEqual(['p9m-b'])
+        expect(await resumePaused()).toEqual({ started: [], failed: ['p9m-b'] })
+        expect([states('p9m-b'), isPaused('p9m-b')]).toEqual([['exited'], false])
+        expect(said('error')).toMatch(/p9m-b was to run again after the stop of the server, and could not be woken: .*disk1/)
+        look.below = []; await start()
+        expect([states('p9m-b'), volumes('p9m-b'), readMoving()]).toEqual([['running'], [WIDE], {}])
+      })
+      it('while the round finds that one may be started again: it is not, and wakes with the others', async () => {
+        await stuck(); vi.stubEnv('HOST_MOUNT_ROOTS', '/data/media')
+        quiet(Infinity); await start()
+        expect([states('p9m-b'), isPaused('p9m-b'), isPaused('p9m-c')]).toEqual([['exited'], true, false])
+        expect(await resumePaused()).toEqual({ started: ['p9m-b'], failed: [] })
+        expect([states('p9m-b'), volumes('p9m-b'), readMoving()]).toEqual([['running'], [NARROW], {}])
+      })
+      it('it begins just as the round starts that one again: the same', async () => {
+        await stuck(); vi.stubEnv('HOST_MOUNT_ROOTS', '/data/media')
+        const real = sandboxOps.startSandbox, begins = vi.spyOn(sandboxOps, 'startSandbox').mockImplementationOnce((...a) => { quiet(Infinity); return real.apply(sandboxOps, a) })
+        try { await start(); expect(begins).toHaveBeenCalledOnce() } finally { begins.mockRestore() }
+        expect([states('p9m-b'), isPaused('p9m-b')]).toEqual([['exited'], true])
+        expect(await resumePaused()).toEqual({ started: ['p9m-b'], failed: [] })
+      })
+      it('its next start finds that one may be started again, and its owner has one place: those that ran before the stop come first', async () => {
+        look.below = ['/data/media/a/disk1']; sandbox('p9m-b', 'running', onNarrow('p9m-b')); await start()
+        sandbox('p9m-c', 'exited', newCompose('sysbox', 'p9m-c')); addPaused(['p9m-c'])
+        vi.stubEnv('HOST_MOUNT_ROOTS', '/data/media'); limit.max = 1; await start()
+        expect(await resumePaused()).toEqual({ started: ['p9m-c'], failed: ['p9m-b'] })
+        expect([states('p9m-b'), states('p9m-c')]).toEqual([['exited'], ['running']])
+        // It stays noted: once there is room, the next start of the server starts it
+        limit.max = 2; await start(); expect([states('p9m-b'), readMoving()]).toEqual([['running'], {}])
+      })
+      it('locked once the round has put it on the list: it stays asleep; one that ran before the stop, locked meanwhile, is woken', async () => {
+        const admin = { sub: 'root', role: 'admin' } as never
+        await stuck(); sandbox('p9m-d', 'exited', newCompose('sysbox', 'p9m-d')); addPaused(['p9m-d'])
+        vi.stubEnv('HOST_MOUNT_ROOTS', '/data/media'); await start(); expect(isPaused('p9m-b')).toBe(true)
+        for (const name of ['p9m-b', 'p9m-d']) await folderOps['sandbox.lock'](admin, { name })
+        expect(await resumePaused()).toEqual({ started: ['p9m-d'], failed: [] })
+        expect([states('p9m-b'), states('p9m-d'), isPaused('p9m-b')]).toEqual([['exited'], ['running'], false])
+        // Nor does the next start of the server start it
+        await start(); await resumePaused(); expect(states('p9m-b')).not.toContain('running')
+      })
+      it('put into deep sleep by hand once the round has put it on the list, and one that ran before the stop: both stay asleep', async () => {
+        await stuck(); sandbox('p9m-d', 'exited', newCompose('sysbox', 'p9m-d')); addPaused(['p9m-d'])
+        vi.stubEnv('HOST_MOUNT_ROOTS', '/data/media'); await start(); expect([isPaused('p9m-b'), isPaused('p9m-d')]).toEqual([true, true])
+        for (const name of ['p9m-b', 'p9m-d']) await deepSleepNow(name)
+        expect(await resumePaused()).toEqual({ started: [], failed: [] })
+        // Nor does the next start of the server start them
+        await start(); await resumePaused()
+        for (const name of ['p9m-b', 'p9m-d']) expect(states(name), name).not.toContain('running')
+      })
+      it('locked just as the round starts it and the stop begins: it is not put on the list', async () => {
+        await stuck(); vi.stubEnv('HOST_MOUNT_ROOTS', '/data/media')
+        const real = sandboxOps.startSandbox, begins = vi.spyOn(sandboxOps, 'startSandbox').mockImplementationOnce(async (...a) => {
+          quiet(Infinity); const did = await real.apply(sandboxOps, a)
+          await folderOps['sandbox.lock']({ sub: 'root', role: 'admin' } as never, { name: 'p9m-b' })
+          return did
+        })
+        try { await start(); expect(begins).toHaveBeenCalledOnce() } finally { begins.mockRestore() }
+        expect(isPaused('p9m-b')).toBe(false)
+      })
+      it('one that a backup held through the round: a stop later does not wait for it, and it is tried again', async () => {
+        await stuck(); look.below = []; file('p9m-b', 'hold.json', { reason: 'backup', since: new Date().toISOString(), wasRunning: false })
+        expect((await start()).held).toEqual(['p9m-b']); fs.rmSync(`${dirOf('p9m-b')}/hold.json`)
+        expect((await pauseAll({ waitMs: 100, lookMs: 1 })).failed).toEqual([])
+        quiet(0); await start(); await resumePaused()
+        expect([states('p9m-b'), volumes('p9m-b'), readMoving()]).toEqual([['running'], [WIDE], {}])
+      })
+    })
+    it('its stop fails once: tried again, and it is down', async () => {
+      host.fail.set('stop p9m-b', () => { host.fail.delete('stop p9m-b'); throw new Error('Docker hangs') })
+      expect((await stuck()).failed).toEqual(['p9m-b', 'p9m-c'])
+      expect([steps('p9m-b'), states('p9m-b')]).toEqual([['stop p9m-b', 'stop p9m-b'], ['exited']]); expect(said('error')).not.toMatch(/could not be stopped/)
+    })
+    it('it cannot be stopped: the log says so, and the others are looked at', async () => {
+      host.fail.set('stop p9m-b', () => { throw new Error('Docker hangs') })
+      expect((await stuck()).failed).toEqual(['p9m-b', 'p9m-c']); expect(said('error')).toMatch(/p9m-b: .*could not be stopped.*Docker hangs/)
+    })
+  })
+
+  describe('whichever way the list came to name only the wider one', () => {
+    const DISK = ['/data/media/a/disk1']
+    const refuses = async () => {
+      expect((await start()).failed).toEqual(['p9m-b', 'p9m-c'])
+      for (const n of ['p9m-b', 'p9m-c']) {
+        expect((await listSandboxes(n))[0].not_moved, n).toMatch(/disk1.*does not start until then.*\/data\/media.*\/data/)
+        await expect(sandboxOps.startSandbox(n), n).rejects.toThrow(/disk1.*does not start/)
+        expect([states(n), volumes(n)], n).toEqual([['exited'], [NARROW]])
+      }
+    }
+    const both = () => { look.below = DISK; sandbox('p9m-b', 'running', onNarrow('p9m-b')); sandbox('p9m-c', 'exited', onNarrow('p9m-c')) }
+    it.each(['/data', '/data,/other'])('%s, the narrower entry taken out after the stop, before it, or never beside it: stopped, and not started', async roots => {
+      both(); await start(); expect(states('p9m-b')).toEqual(['exited'])
+      vi.stubEnv('HOST_MOUNT_ROOTS', roots); await refuses(); expect(host.steps).toEqual([])
+      for (const n of names) forgetMove(n)
+      both(); await refuses(); expect(host.steps).toEqual(['stop p9m-b'])
+      // The folders one by one, as the reason says
+      vi.stubEnv('HOST_MOUNT_ROOTS', '/data/media,/data/other')
+      expect((await start()).failed).toEqual([]); expect([states('p9m-b'), volumes('p9m-b')]).toEqual([['running'], [NARROW]])
+    })
+    it('nothing in the way: made anew on the wider one', async () => {
+      both(); look.below = []; vi.stubEnv('HOST_MOUNT_ROOTS', '/data')
+      expect((await start()).failed).toEqual([])
+      expect([states('p9m-b'), volumes('p9m-b'), volumes('p9m-c')]).toEqual([['running'], [WIDE], [WIDE]])
+    })
+    it('no wider one is left: it runs on, and is started as before', async () => {
+      both(); vi.stubEnv('HOST_MOUNT_ROOTS', '/other,/else')
+      await start(); expect(host.steps).toEqual([]); expect(states('p9m-b')).toEqual(['running'])
+      await sandboxOps.startSandbox('p9m-c'); expect([states('p9m-c'), volumes('p9m-c')]).toEqual([['running'], [NARROW]])
+    })
+    it('a service that has the volume by hand in the file: stopped too', async () => {
+      const doc = yaml.load(newCompose('sysbox', 'p9m-b')) as { services: Record<string, { volumes?: unknown[] }>; volumes?: Record<string, unknown> }
+      doc.services.socat.volumes = [...doc.services.socat.volumes ?? [], { type: 'volume', source: 'mine', target: '/mine', volume: { subpath: 'a' } }]
+      doc.volumes = { ...doc.volumes, mine: { external: true, name: NARROW } }
+      sandbox('p9m-b', 'running', yaml.dump(doc, { lineWidth: -1 })); expect(volumes('p9m-b')).toEqual([NARROW])
+      vi.stubEnv('HOST_MOUNT_ROOTS', '/data'); expect((await start()).failed).toEqual(['p9m-b'])
+      expect(host.steps).toEqual(['stop p9m-b']); await expect(sandboxOps.startSandbox('p9m-b')).rejects.toThrow(/does not start until then/)
+      expect(states('p9m-b')).toEqual(['exited'])
+    })
+  })
+
+  describe('the entry has another name now, and its folder is the same', () => {
+    const VM = '/run/desktop/mnt/host/c/Work'
+    const on = (root: string, device: string) => {
+      host.devices.set(hostRootVolume('p9m', root), device)
+      const of = (n: string) => withMounts(newCompose('sysbox', n), [{ host: `${root}/a`, target: '/mnt/0', readonly: true }], { stack: 'p9m', roots: [root] })
+      sandbox('p9m-b', 'running', of('p9m-b')); sandbox('p9m-c', 'exited', of('p9m-c'))
+    }
+    it.each([
+      ['in another case', '/c/Work', VM, '/c/work'], ['in another case, on Linux', '/d/Data', '/d/Data', '/d/data'],
+      ['beside it in another case', '/d/Data', '/d/Data', '/d/data,/d/Data'], ['the same, the other way round', '/d/data', '/d/data', '/d/Data,/d/data'],
+      ['another name of the drive', '/c/Work', VM, '/host_mnt/c/Work'], ['the name in the VM', '/c/Work', VM, VM], ['/c/x for the name in the VM', VM, VM, '/c/Work'], ['another name, in another case', '/c/Work', VM, '/mnt/host/c/work'],
+    ])('%s, and a disk is below: it runs on, and is started as before', async (_what, root, device, roots) => {
+      on(root, device); look.below = [`${root}/a/disk1`]; vi.stubEnv('HOST_MOUNT_ROOTS', roots)
+      await start(); expect(host.steps, said('error')).toEqual([]); expect(states('p9m-b')).toEqual(['running'])
+      await sandboxOps.startSandbox('p9m-c'); expect(host.steps).toEqual(['start p9m-c'])
+      for (const n of ['p9m-b', 'p9m-c']) expect(volumes(n), n).toEqual([hostRootVolume('p9m', root)])
+    })
+    it('another name of the drive, and nothing in the way: made anew on the volume of that one', async () => {
+      on('/c/Work', VM); vi.stubEnv('HOST_MOUNT_ROOTS', '/host_mnt/c/Work')
+      expect((await start()).failed).toEqual([]); expect([states('p9m-b'), volumes('p9m-b')]).toEqual([['running'], [hostRootVolume('p9m', '/host_mnt/c/Work')]])
+    })
+    it('a folder of a drive in a wider one: the reason names it as the list had it, and what it says helps', async () => {
+      on('/c/Work/media', `${VM}/media`); look.below = ['/c/Work/media/a/disk1']; vi.stubEnv('HOST_MOUNT_ROOTS', '/c/Work')
+      expect((await start()).failed).toEqual(['p9m-b', 'p9m-c']); expect(host.steps).toEqual(['stop p9m-b'])
+      const says = (await listSandboxes('p9m-b'))[0].not_moved
+      expect(says).toMatch(/in place of \/c\/Work, \/c\/Work\/media among them/); expect(says).not.toMatch(/run\/desktop/)
+      vi.stubEnv('HOST_MOUNT_ROOTS', '/c/Work/media,/c/Work/other')
+      expect((await start()).failed).toEqual([]); expect(states('p9m-b')).toEqual(['running'])
+    })
+  })
+
+  describe('Docker does not answer once', () => {
+    const own = (...f: boolean[]) => () => { look.fails = f }, lists = (...f: boolean[]) => () => { host.fails = f }
+    it.each([['its own folders', own(true)], ['the containers', lists(false, true)]])('%s: the round tries again, and it is made anew and runs', async (_what, once) => {
+      sandbox('p9m-b', 'running', onNarrow('p9m-b'))
+      expect(await start(once), said('error')).toEqual({ moved: ['p9m-b'], failed: [], held: [] })
+      expect(steps('p9m-b')).toEqual(['down p9m-b', 'up p9m-b']); expect([states('p9m-b'), volumes('p9m-b')]).toEqual([['running'], [WIDE]])
+    })
+    it.each([['its own folders', own(true, false, true), /does not answer/], ['the containers', lists(false, true, false, true), /does not list/]])('%s, and again: stopped, with the reason', async (_what, twice, why) => {
+      sandbox('p9m-b', 'running', onNarrow('p9m-b'))
+      expect((await start(twice)).failed).toEqual(['p9m-b'])
+      expect(steps('p9m-b')).toEqual(['stop p9m-b']); expect((await listSandboxes('p9m-b'))[0].not_moved).toMatch(why)
+      await start(); expect([states('p9m-b'), volumes('p9m-b')]).toEqual([['running'], [WIDE]])
+    })
+    it('the containers, at the first look: the round tries again, and it is made anew and runs; so too when the next answer fails', async () => {
+      for (const next of [false, true]) {
+        forgetMove('p9m-b'); sandbox('p9m-b', 'running', onNarrow('p9m-b'))
+        expect(await start(() => { host.fails = [true]; look.fails = [next] }), said('error')).toEqual({ moved: ['p9m-b'], failed: [], held: [] })
+        expect(steps('p9m-b')).toEqual(['down p9m-b', 'up p9m-b']); expect([states('p9m-b'), volumes('p9m-b')]).toEqual([['running'], [WIDE]])
+      }
+    })
+    it('the containers, at the first look, and again: not known, so it is not stopped', async () => {
+      sandbox('p9m-b', 'running', onNarrow('p9m-b'))
+      expect((await start(lists(true, true))).failed).toEqual(['p9m-b']); expect([host.steps, states('p9m-b')]).toEqual([[], ['running']])
+      expect((await listSandboxes('p9m-b'))[0].not_moved).toMatch(/does not list/)
+    })
+    it('when it is asked whether one that cannot be made anew may run on: asked again, and it is stopped', async () => {
+      look.below = ['/data/media/a/disk1']; sandbox('p9m-b', 'running', onNarrow('p9m-b'))
+      expect((await start(own(false, true))).failed).toEqual(['p9m-b'])
+      expect([steps('p9m-b'), states('p9m-b')]).toEqual([['stop p9m-b'], ['exited']])
+    })
+    it.each([['its own folders', own(false, true)], ['the containers', lists(false, false, true)], ['a volume', () => { filterSays.fails = [true] }]])('%s, at a start: that start ends, and the next visit makes it anew', async (_what, once) => {
+      sandbox('p9m-a', 'exited', onNarrow('p9m-a')); once()
+      await expect(sandboxOps.startSandbox('p9m-a')).rejects.toThrow(/(does not answer|does not list|cannot read).*does not start until then/)
+      expect(host.steps).toEqual([])
+      expect((await sandboxOps.wakeSandbox('p9m-a')).result).toBe('started'); expect((await sandboxOps.wakeEnded('p9m-a')).ok, said('error')).toBe(true)
+      expect([states('p9m-a'), volumes('p9m-a')]).toEqual([['running'], [WIDE]])
+    })
+    it('when a start asks whether there is anything to do: not started on the old containers; the next start makes it anew', async () => {
+      sandbox('p9m-a', 'exited', onNarrow('p9m-a')); look.fails = [true]
+      await expect(sandboxOps.startSandbox('p9m-a')).rejects.toThrow(/does not start until then/)
+      expect(host.steps).toEqual([])
+      await sandboxOps.startSandbox('p9m-a')
+      expect(steps('p9m-a')).toEqual(['down p9m-a', 'up p9m-a']); expect(volumes('p9m-a')).toEqual([WIDE])
+    })
+    it('nor from its file, when it has no containers', async () => {
+      sandbox('p9m-a', 'none', onNarrow('p9m-a')); look.fails = [true]
+      await expect(sandboxOps.startSandbox('p9m-a')).rejects.toThrow(/\/data\/media/)
+      expect(host.steps).toEqual([])
+      await sandboxOps.startSandbox('p9m-a'); expect(volumes('p9m-a')).toEqual([WIDE])
+    })
+    it('at all, at a start: the start ends with that', async () => {
+      sandbox('p9m-a', 'exited', onNarrow('p9m-a')); look.silent = true
+      await expect(sandboxOps.startSandbox('p9m-a')).rejects.toThrow(/does not answer/)
+      look.silent = false; host.silent = true
+      await expect(sandboxOps.startSandbox('p9m-a')).rejects.toThrow(/does not list/)
+      expect([host.steps, states('p9m-a')]).toEqual([[], ['exited']])
+    })
+    it('when it was found that it cannot be made anew: neither by a start nor by a restart', async () => {
+      for (const [fails, why] of [[[false, true], /disk1.*does not start until then/], [[false, true, true], /does not answer/]] as const) for (const act of ['startSandbox', 'restartSandbox'] as const) {
+        forgetMove('p9m-a'); sandbox('p9m-a', 'exited', onNarrow('p9m-a')); await migrateHostRoots()
+        look.below = ['/data/media/a/disk1']; look.fails = [...fails]
+        await expect(sandboxOps[act]('p9m-a'), act).rejects.toThrow(why)
+        expect([host.steps, states('p9m-a')], act).toEqual([[], ['exited']])
+      }
+    })
+    it('one without a host folder is started all the same', async () => {
+      sandbox('p9m-a', 'exited', newCompose('sysbox', 'p9m-a')); look.silent = true
+      await sandboxOps.startSandbox('p9m-a'); expect(states('p9m-a')).toEqual(['running'])
+    })
+    it('when the take-down failed: what it stopped is not started again, and the next round goes on', async () => {
+      sandbox('p9m-b', 'running', onNarrow('p9m-b'))
+      host.fail.set('down p9m-b', () => { for (const c of made.get('p9m-b')!) c.state = 'exited'; look.silent = true; throw new Error('Docker hangs') })
+      expect((await start()).failed).toEqual(['p9m-b']); expect([steps('p9m-b'), states('p9m-b')]).toEqual([['down p9m-b'], ['exited']])
+      look.silent = false; host.fail.clear(); await start(); expect([states('p9m-b'), volumes('p9m-b')]).toEqual([['running'], [WIDE]])
+    })
+  })
+
+  it('one that could not be stopped: a start of its other containers does not start any', async () => {
+    look.below = ['/data/media/a/disk1']; sandbox('p9m-b', 'running', onNarrow('p9m-b')); host.fail.set('stop p9m-b', () => { throw new Error('Docker hangs') })
+    await start(); expect(states('p9m-b')).toEqual(['running']); host.steps.length = 0
+    await expect(sandboxOps.startSandbox('p9m-b')).rejects.toThrow(/does not start until then/); expect(host.steps).toEqual([])
+  })
+  it('held through the round, and refused when its backup lets it go: it runs again once that is put right', async () => {
+    const hold = { reason: 'backup', since: new Date().toISOString(), wasRunning: true }
+    sandbox('p9m-a', 'exited', onNarrow('p9m-a')); file('p9m-a', 'hold.json', hold)
+    expect((await start()).held).toEqual(['p9m-a'])
+    look.below = ['/data/media/a/disk1']; file('p9m-a', 'hold.json', { ...hold, resuming: true })
+    await expect(sandboxOps.resumeSandbox('p9m-a')).rejects.toThrow(/disk1/)
+    fs.rmSync(`${dirOf('p9m-a')}/hold.json`); look.below = []
+    await start(); expect([states('p9m-a'), volumes('p9m-a')]).toEqual([['running'], [WIDE]])
+  })
+  describe('locked', () => {
+    const lock = (role: 'admin' | 'user') => folderOps['sandbox.lock']({ sub: role, role, via: 'session' }, { name: 'p9m-b' })
+    const stopped = async () => { look.below = ['/data/media/a/disk1']; sandbox('p9m-b', 'running', onNarrow('p9m-b')) }
+    it('while it is stopped for this: the round leaves it stopped, and it counts as asleep', async () => {
+      await stopped(); await start(); await lock('admin')
+      await enforceLockOnce('p9m-b'); expect(JSON.parse(fs.readFileSync(`${dirOf('p9m-b')}/lock.json`, 'utf8'))).toMatchObject({ asleep: true })
+      look.below = []; await start(); expect(states('p9m-b')).not.toContain('running')
+    })
+    it("the admin's lock in the place of its owner's: so too, also before the watch has seen it", async () => {
+      await stopped(); file('p9m-b', 'lock.json', LOCK); await start(); await lock('admin')
+      look.below = []; await start(); expect(states('p9m-b')).not.toContain('running')
+    })
+    it('before the stop, and asked for once more: it runs again', async () => {
+      await stopped(); file('p9m-b', 'lock.json', LOCK); await start(); await lock('user')
+      look.below = []; await start(); expect(states('p9m-b')).toEqual(['running'])
+    })
+  })
+
+  it('Docker or the file cannot be read: nothing is stopped', async () => {
+    sandbox('p9m-a', 'running', onNarrow('p9m-a')); await migrateHostRoots(); look.silent = true
+    expect((await start()).failed).toEqual(['p9m-a']); expect([host.steps, states('p9m-a')]).toEqual([[], ['running']])
+    look.silent = false; sandbox('p9m-b', 'running', onNarrow('p9m-b')); fs.writeFileSync(fileOf('p9m-b'), 'services: [')
+    expect(await start()).toMatchObject({ moved: ['p9m-a'], failed: ['p9m-b'] }); expect([steps('p9m-b'), states('p9m-b')]).toEqual([[], ['running']])
+  })
+  it('the wider entry is not taken: the sandbox has nothing to do with it, runs on and is started as ever', async () => {
+    vi.stubEnv('HOST_MOUNT_ROOTS', '/srv/media,/srv'); look.below = ['/srv/media/a/disk1']
+    const own = (n: string) => withMounts(newCompose('sysbox', n), [{ host: '/srv/media/a', target: '/mnt/0', readonly: true }], { stack: 'p9m', roots: ['/srv/media'] })
+    sandbox('p9m-a', 'running', own('p9m-a')); sandbox('p9m-b', 'exited', own('p9m-b'))
+    expect(await start()).toEqual({ moved: [], failed: [], held: [] })
+    await sandboxOps.startSandbox('p9m-b')
+    expect(host.steps).toEqual(['start p9m-b']); expect([states('p9m-a'), states('p9m-b')]).toEqual([['running'], ['running']])
   })
 })
 

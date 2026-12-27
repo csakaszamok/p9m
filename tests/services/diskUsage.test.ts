@@ -9,15 +9,19 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-disk-'))
 vi.stubEnv('DISK_USAGE_FILE', `${dir}/disk-usage.json`)
 
 // The measuring container: a fake Docker that records what it was asked and answers with `du`'s output
-const fake = vi.hoisted(() => ({ volumes: [] as Array<{ Name: string; Labels?: Record<string, string>; Options?: Record<string, string> }>, created: [] as unknown[], logs: '', status: 0, removed: 0, listed: [] as { Id: string; Created: number; Mounts: { Name: string }[] }[], gone: [] as string[] }))
+// on: what a step of the container does instead
+type Step = 'create' | 'start' | 'wait' | 'remove'
+const fake = vi.hoisted(() => ({ on: {} as Partial<Record<Step, () => Promise<unknown>>>, asked: [] as unknown[], steps: [] as string[], volumes: [] as Array<{ Name: string; Labels?: Record<string, string>; Options?: Record<string, string> }>, created: [] as unknown[], logs: '', status: 0, removed: 0, listed: [] as { Id: string; Created: number; Mounts: { Name: string }[] }[], gone: [] as string[] }))
 vi.mock('dockerode', () => ({
   default: class {
-    async listVolumes() { return { Volumes: fake.volumes } }
-    async listContainers() { return fake.listed }
+    async listVolumes() { fake.asked.push('volumes'); return { Volumes: fake.volumes } }
+    async listContainers(opts: unknown) { fake.asked.push(opts); return fake.listed }
     getContainer(id: string) { return { inspect: async () => ({ Image: 'sha256:self' }), remove: async () => { fake.gone.push(id) } } }
     async createContainer(opts: unknown) {
       fake.created.push(opts)
-      return { start: async () => {}, wait: async () => ({ StatusCode: fake.status }), logs: async () => frame(fake.logs), remove: async () => { fake.removed++ } }
+      const step = async (s: Step, usual?: unknown) => { fake.steps.push(s); return fake.on[s] ? await fake.on[s]!() : usual }
+      await step('create')
+      return { start: () => step('start'), wait: () => step('wait', { StatusCode: fake.status }), logs: async () => frame(fake.logs), remove: async () => { await step('remove'); fake.removed++ } }
     }
   },
 }))
@@ -28,11 +32,12 @@ function frame(text: string): Buffer {
 }
 vi.mock('../../services/selfContainer', () => ({ selfContainerId: () => 'self' }))
 
-const { diskDefault, diskLimitOf, withDiskLimit, diskOf, _resetDiskUsage, layersByProject, diskPaths } = await import('../../services/diskUsage')
-const { dropLeftMeasurements, DU_COMMAND, measureOnce, measurementDone, measureVolumes } = await import('../../services/diskSampler')
+const { diskDefault, diskLimitOf, withDiskLimit, diskOf, _resetDiskUsage, diskPaths } = await import('../../services/diskUsage')
+const { containerLayers, dropLeftMeasurements, DU_COMMAND, measureOnce, measurementDone, measureVolumes } = await import('../../services/diskSampler')
 
 const G = 1024 ** 3
 const M = 1024 ** 2
+const MIN = 60_000
 const compose = (labels: Record<string, string> = {}) => yaml.dump({ services: { sandbox: { image: 'dind', labels: { 'p9m.name': 'p9m-a', ...labels } } } })
 const tempCompose = (text: string) => { const f = path.join(fs.mkdtempSync(path.join(dir, 'c-')), 'docker-compose.yml'); fs.writeFileSync(f, text); return f }
 
@@ -115,18 +120,280 @@ describe('measureOnce', () => {
     expect(measure.mock.calls.map(c => c[0])).toEqual(['p9m-b'])
   })
 
-  // A delete waits for it: the measuring container holds the volumes the delete is about to remove
-  it('a measurement under way can be waited for, also one that fails', async () => {
-    let fail!: (e: Error) => void
-    const round = measureOnce({ list: async () => [{ name: 'p9m-a', status: 'running' }], measure: () => new Promise((_, reject) => { fail = reject }), now: () => t0 })
-    await vi.waitFor(() => expect(fail).toBeDefined())
-    let done = false
-    const waited = measurementDone('p9m-a').then(() => { done = true })
-    await measurementDone('p9m-b') // not being measured: at once
-    expect(done).toBe(false)
-    fail(new Error('no volume'))
-    await waited
-    await round
+  // Its volumes are needed (a delete, a restore), and the measuring container holds them
+  describe('a measurement under way that is ended', () => {
+    /** One that goes on until it is ended, and is gone only after `gone()` */
+    const slow = () => {
+      let gone!: () => void
+      const signals: AbortSignal[] = []
+      const measure = vi.fn((_: string, signal: AbortSignal) => { signals.push(signal); return new Promise<Record<string, number>>((_ok, reject) => { gone = () => reject(signal.reason) }) })
+      return { measure, signals, gone: () => gone() }
+    }
+
+    it('is told so, and is over once its container is gone, for two callers at once', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const m = slow()
+      const round = measureOnce({ list: async () => [{ name: 'p9m-a', status: 'running' }], measure: m.measure, now: () => t0 })
+      await vi.waitFor(() => expect(m.signals).toHaveLength(1))
+      await measurementDone('p9m-b') // not being measured: at once, and nothing of the other's
+      expect(m.signals[0].aborted).toBe(false)
+      let done = 0
+      const callers = [1, 2].map(() => measurementDone('p9m-a').then(() => { done++ }))
+      expect(m.signals[0].aborted).toBe(true)
+      await new Promise(r => setTimeout(r, 5))
+      expect(done).toBe(0)
+      m.gone()
+      await Promise.all([...callers, round])
+      expect(errors).not.toHaveBeenCalled() // not a failure
+      errors.mockRestore()
+    })
+
+    it('leaves the last numbers, and is due again by what it took, also one that sleeps', async () => {
+      let t = t0
+      const measure = vi.fn(async (_: string): Promise<Record<string, number>> => ({ docker_data: G }))
+      const deps = { now: () => t, measure }
+      await measureOnce({ ...deps, list: async () => [{ name: 'p9m-a', status: 'running' }] })
+      const asleep = { ...deps, list: async () => [{ name: 'p9m-a', status: 'exited' }] }
+      const m = slow()
+      t = later(20)
+      const round = measureOnce({ ...asleep, measure: m.measure })
+      await vi.waitFor(() => expect(m.signals).toHaveLength(1))
+      t = later(22)
+      const ended = measurementDone('p9m-a')
+      m.gone()
+      await Promise.all([ended, round])
+      expect(diskOf('p9m-a', '/none')).toMatchObject({ used: G, measured_at: t0.toISOString() })
+      measure.mockClear()
+      t = later(61)
+      await measureOnce(asleep)
+      expect(measure).not.toHaveBeenCalled()
+      t = later(62)
+      await measureOnce(asleep)
+      await measureOnce(asleep)
+      expect(measure).toHaveBeenCalledTimes(1)
+    })
+
+    it('nobody waits for the containers\' sizes either; the volumes measured before are not taken for those after', async () => {
+      let answer!: (bytes: number) => void
+      const round = measureOnce({ list: async () => [{ name: 'p9m-a', status: 'exited' }], measure: async () => ({ docker_data: G }), layers: () => new Promise(r => { answer = r }), now: () => t0 })
+      await vi.waitFor(() => expect(answer).toBeDefined())
+      await measurementDone('p9m-a')
+      answer(1)
+      await round
+      expect(diskOf('p9m-a', '/none').used).toBeNull()
+    })
+  })
+
+  describe('how often: the longer of 15 minutes and 20 times what it took', () => {
+    let t = t0
+    /** Measures p9m-a, which takes so many minutes */
+    const taking = (min: number, fail = false) => vi.fn(async (_: string) => { t = new Date(t.getTime() + min * MIN); if (fail) throw new Error('no size'); return { docker_data: G } })
+    const deps = (measure: (n: string) => Promise<Record<string, number>>, status = 'running') => ({ list: async () => [{ name: 'p9m-a', status }], measure, now: () => t })
+    /** Whether it is measured at that minute */
+    const at = async (min: number, status = 'running') => { t = later(min); const measure = taking(0); await measureOnce(deps(measure, status)); return measure.mock.calls.length > 0 }
+    beforeEach(() => { t = t0; vi.spyOn(console, 'error').mockImplementation(() => {}); return () => { vi.mocked(console.error).mockRestore() } })
+
+    it('a quick one after 15 minutes, a slow one after 20 times its own, counted from its end', async () => {
+      await measureOnce(deps(taking(0.5)))
+      expect(await at(15)).toBe(false)
+      expect(await at(15.5)).toBe(true)
+      _resetDiskUsage(); t = t0
+      await measureOnce(deps(taking(2)))
+      expect(await at(41)).toBe(false)
+      expect(await at(42)).toBe(true)
+    })
+    it('at least every 6 hours', async () => {
+      await measureOnce(deps(taking(29)))
+      expect(await at(29 + 359)).toBe(false)
+      expect(await at(29 + 360)).toBe(true)
+    })
+    it('a restart does not forget what it took; an entry from before it was kept is due after 15 minutes', async () => {
+      await measureOnce(deps(taking(2)))
+      _resetDiskUsage({ keepFile: true })
+      expect(await at(41)).toBe(false)
+      fs.writeFileSync(`${dir}/disk-usage.json`, JSON.stringify({ 'p9m-a': { used: G, parts: { docker_data: G }, at: t0.toISOString(), running: true } }))
+      _resetDiskUsage({ keepFile: true })
+      expect(await at(14)).toBe(false)
+      expect(await at(15)).toBe(true)
+    })
+    it('one that failed waits by what it took, a restart or not, and its last numbers stay', async () => {
+      await measureOnce(deps(taking(0)))
+      t = later(15)
+      await measureOnce(deps(taking(3, true)))
+      expect(diskOf('p9m-a', '/none')).toMatchObject({ used: G, measured_at: t0.toISOString(), over: false })
+      expect(await at(19)).toBe(false)
+      _resetDiskUsage({ keepFile: true })
+      expect(await at(18 + 59)).toBe(false)
+      expect(await at(18 + 60)).toBe(true)
+      expect(await at(18 + 60 + 15)).toBe(true) // the failure is over
+    })
+    it('also one never measured, and one that sleeps', async () => {
+      await measureOnce(deps(taking(1, true), 'exited'))
+      expect(diskOf('p9m-a', '/none')).toMatchObject({ used: null, parts: null, measured_at: null, over: false })
+      expect(await at(20, 'exited')).toBe(false)
+      expect(await at(21, 'exited')).toBe(true)
+      expect(await at(600, 'exited')).toBe(false)
+    })
+    it('one that stopped is measured at once, however long the last one took', async () => {
+      await measureOnce(deps(taking(10)))
+      expect(await at(11, 'exited')).toBe(true)
+    })
+    it.each([['', false], [', over a restart', true]])('one measured asleep that woke and stopped again before it was due is measured once more%s', async (_, restart) => {
+      await measureOnce(deps(taking(10), 'exited'))
+      expect(await at(60)).toBe(false) // it runs, not due before minute 210
+      if (restart) _resetDiskUsage({ keepFile: true })
+      expect(await at(180, 'exited')).toBe(true)
+      expect(await at(600, 'exited')).toBe(false)
+    })
+    it.each([['', false], [', over a restart', true]])('also when its measurement failed while it ran%s', async (_, restart) => {
+      await measureOnce(deps(taking(0), 'exited'))
+      t = later(60)
+      await measureOnce(deps(taking(1, true)))
+      if (restart) _resetDiskUsage({ keepFile: true })
+      expect(await at(80, 'exited')).toBe(false)
+      expect(await at(81, 'exited')).toBe(true)
+      expect(await at(600, 'exited')).toBe(false)
+    })
+    it('also when a restore ended it while it ran', async () => {
+      await measureOnce(deps(taking(0), 'exited'))
+      t = later(60)
+      let begun = false
+      const round = measureOnce(deps((_n: string, signal?: AbortSignal) => { begun = true; return new Promise((_ok, reject) => { signal!.addEventListener('abort', () => reject(signal!.reason)) }) }))
+      await vi.waitFor(() => expect(begun).toBe(true))
+      await measurementDone('p9m-a')
+      await round
+      expect(await at(75, 'exited')).toBe(true)
+    })
+    // A round, with a slow measurement in it, looks at who runs only at its start
+    it.each<[string, number, string, number]>([
+      ['since it was measured', 20, 'p9m-a', 0],
+      ['while it was measured', 5, 'p9m-a', 10],
+      ['after the round began, before its turn', 2, 'p9m-first', 4],
+    ])('one that woke and stopped again unseen, %s, is measured once more', async (_, woke, slow, min) => {
+      let wokenAt: number | undefined
+      const measured: string[] = []
+      const list = async () => [...(slow === 'p9m-first' ? [{ name: 'p9m-first', status: 'running' }] : []), { name: 'p9m-a', status: 'exited' }]
+      const round = (took: number) => measureOnce({ list, now: () => t, wokenAt: n => n === 'p9m-a' ? wokenAt : undefined, measure: async n => {
+        measured.push(n)
+        if (n === slow) t = new Date(t.getTime() + took * MIN)
+        if (woke < 20) wokenAt = later(woke).getTime()
+        return { docker_data: G }
+      } })
+      await round(min)
+      wokenAt = later(woke).getTime()
+      const times = () => measured.filter(n => n === 'p9m-a').length
+      expect(times()).toBe(1)
+      for (const at of [30, 31, 60, 600]) { t = later(at); await round(0) }
+      expect(times()).toBe(2)
+    })
+    it('one whose start ended while the list was read counts as having run', async () => {
+      let wokenAt: number | undefined
+      const measure = vi.fn(async (_: string) => ({ docker_data: G }))
+      const round = (list: () => void = () => {}) => measureOnce({ list: async () => { list(); return [{ name: 'p9m-a', status: 'exited' }] }, measure, now: () => t, wokenAt: () => wokenAt })
+      await round(() => { wokenAt = later(1).getTime(); t = later(2) })
+      for (const at of [30, 60, 90]) { t = later(at); await round() }
+      expect(measure).toHaveBeenCalledTimes(2)
+    })
+    it('a wake from the future (the clock was set back) is not taken for one again and again', async () => {
+      const measure = vi.fn(async (_: string) => ({ docker_data: G }))
+      const round = (min: number) => measureOnce({ list: async () => [{ name: 'p9m-a', status: 'exited' }], measure, now: () => later(min), wokenAt: () => later(100).getTime() })
+      for (const min of [0, 1, 2, 3]) await round(min)
+      expect(measure).toHaveBeenCalledTimes(1)
+      for (const min of [101, 102, 103]) await round(min)
+      expect(measure).toHaveBeenCalledTimes(2)
+    })
+    it('an entry from the future (the clock was set back) is due, a failure too', async () => {
+      const at0 = later(5000).toISOString()
+      for (const entry of [{ at: at0 }, { at: t0.toISOString(), failed: { at: at0, took: 0 } }]) {
+        fs.writeFileSync(`${dir}/disk-usage.json`, JSON.stringify({ 'p9m-a': { used: G, parts: { docker_data: G }, took: 0, running: true, ...entry } }))
+        _resetDiskUsage({ keepFile: true })
+        expect(await at(1)).toBe(true)
+        expect(await at(2)).toBe(false)
+      }
+    })
+    it('each one is kept as soon as it is there, a failure too', async () => {
+      const kept = () => JSON.parse(fs.readFileSync(`${dir}/disk-usage.json`, 'utf8')) as Record<string, unknown>
+      const seen: string[][] = []
+      const measure = async (n: string) => { if (n !== 'p9m-a') seen.push(Object.keys(kept())); if (n === 'p9m-b') throw new Error('no size'); return { docker_data: G } }
+      await measureOnce({ list: async () => ['p9m-a', 'p9m-b', 'p9m-c'].map(name => ({ name, status: 'running' })), measure, now: () => t })
+      expect(seen).toEqual([['p9m-a'], ['p9m-a', 'p9m-b']])
+    })
+  })
+
+  it("asking for its containers' sizes counts into what it took", async () => {
+    let t = t0
+    const measure = vi.fn(async (_: string) => ({ docker_data: G }))
+    const deps = { list: async () => [{ name: 'p9m-a', status: 'running' }], measure, layers: async () => { t = new Date(t.getTime() + 2 * MIN); return 1 }, now: () => t }
+    await measureOnce(deps)
+    t = later(41)
+    await measureOnce(deps)
+    expect(measure).toHaveBeenCalledTimes(1)
+    t = later(42)
+    await measureOnce(deps)
+    expect(measure).toHaveBeenCalledTimes(2)
+  })
+
+  // Walking a container's writable layer costs Docker as much as du: never those of the sleeping ones too
+  it("Docker is asked for the sizes of one sandbox's containers only", async () => {
+    fake.asked = []
+    fake.listed = [{ SizeRw: 9 }, { SizeRw: 5 }, {}] as never // no size: Docker leaves a 0 out
+    expect(await containerLayers('p9m-a')).toBe(14)
+    expect(fake.asked).toEqual([{ all: true, size: true, filters: { label: ['com.docker.compose.project=p9m-a'] } }])
+    fake.listed = []
+    expect(await containerLayers('p9m-a')).toBe(0) // deep sleep: it has none
+  })
+
+  describe('thousands of sleeping sandboxes', () => {
+    const many = Array.from({ length: 3000 }, (_, i) => ({ name: `p9m-s${i}`, status: 'exited' }))
+
+    it('once measured, a round asks Docker nothing about them', async () => {
+      fs.writeFileSync(`${dir}/disk-usage.json`, JSON.stringify(Object.fromEntries(many.map(s => [s.name, { used: G, parts: { docker_data: G }, at: t0.toISOString(), running: false }]))))
+      _resetDiskUsage({ keepFile: true })
+      fake.asked = []
+      fake.created = []
+      await measureOnce({ list: async () => many, measure: measureVolumes, layers: containerLayers, now: () => later(24 * 60) })
+      expect([fake.asked, fake.created]).toEqual([[], []])
+    })
+
+    it('all due at once: a round ends after 5 minutes, and in the next one those just made and just stopped come first', async () => {
+      let t = t0
+      const measured: string[] = []
+      const measure = async (n: string) => { measured.push(n); t = new Date(t.getTime() + 2 * MIN); return { docker_data: G } }
+      let list = [...many, { name: 'p9m-a', status: 'running' }]
+      const deps = { list: async () => list, measure, now: () => t }
+      await measureOnce(deps)
+      expect(measured).toEqual(['p9m-a', 'p9m-s0', 'p9m-s1'])
+      measured.length = 0
+      list = [...many, { name: 'p9m-a', status: 'exited' }, { name: 'p9m-new', status: 'running' }]
+      await measureOnce(deps)
+      expect(measured).toEqual(['p9m-new', 'p9m-a', 'p9m-s2'])
+    })
+
+    it('when the others fill the 5 minutes, one of them is still measured at the end, and only one; one that cannot be now is passed over', async () => {
+      let t = t0
+      const measured: string[] = []
+      const running = Array.from({ length: 9 }, (_, i) => ({ name: `p9m-r${i}`, status: 'running' }))
+      await measureOnce({
+        list: async () => [...running, ...many], busy: n => n === 'p9m-s0', now: () => t,
+        measure: async n => { measured.push(n); t = new Date(t.getTime() + 2 * MIN); return { docker_data: G } },
+      })
+      expect(measured).toEqual(['p9m-r0', 'p9m-r1', 'p9m-r2', 'p9m-s1'])
+    })
+
+    it('then the ones that run, the oldest first; those that sleep since long last, never measured before the oldest', async () => {
+      const entry = (min: number, more = {}) => ({ used: G, parts: { docker_data: G }, at: later(min).toISOString(), running: true, ...more })
+      fs.writeFileSync(`${dir}/disk-usage.json`, JSON.stringify({
+        'old-shape': { used: G, at: later(-900).toISOString(), running: false },
+        'runs-2': entry(-100), 'runs-1': entry(-300), 'runs-failed': entry(-900, { failed: { at: later(-200).toISOString(), took: 0 } }), stopped: entry(-1),
+      }))
+      _resetDiskUsage({ keepFile: true })
+      const measured: string[] = []
+      await measureOnce({
+        list: async () => [['old-shape', 'exited'], ['never', 'exited'], ['runs-2', 'running'], ['runs-1', 'running'], ['runs-failed', 'running'], ['stopped', 'exited'], ['new', 'running']].map(([name, status]) => ({ name, status })),
+        measure: async n => { measured.push(n); return { docker_data: G } }, now: () => t0,
+      })
+      expect(measured).toEqual(['new', 'stopped', 'runs-1', 'runs-failed', 'runs-2', 'never', 'old-shape'])
+    })
   })
 
   it('reports use against the limit, over when above it, and keeps the results across a restart', async () => {
@@ -153,16 +420,15 @@ describe('measureOnce', () => {
 
   // Everything a sandbox keeps on the host: every volume of its compose project and its containers' writable layers
   it('the total is its volumes and its containers, each part kept', async () => {
-    const layers = vi.fn(async () => new Map([['p9m-a', 10 * M], ['p9m-b', 3 * M]]))
+    const layers = vi.fn(async (n: string) => (n === 'p9m-a' ? 10 * M : 3 * M))
     const measure = async (n: string): Promise<Record<string, number>> => (n === 'p9m-a' ? { docker_data: 143 * M, sandbox_root: 900 * M } : { docker_data: G })
     await measureOnce({ list: async () => [{ name: 'p9m-a', status: 'running' }, { name: 'p9m-b', status: 'exited' }], measure, layers, now: () => t0 })
     expect(diskOf('p9m-a', '/none')).toMatchObject({ used: 1053 * M, parts: { docker_data: 143 * M, sandbox_root: 900 * M, containers: 10 * M } })
     expect(diskOf('p9m-b', '/none')).toMatchObject({ used: G + 3 * M, parts: { docker_data: G, containers: 3 * M } })
-    expect(layers).toHaveBeenCalledTimes(1) // size=1 is slow: once a round for all of them
   })
 
-  it('asks for the writable layers only in a round that measures something', async () => {
-    const layers = vi.fn(async () => new Map<string, number>())
+  it('asks for the writable layers only of what it measures', async () => {
+    const layers = vi.fn(async (_: string) => 0)
     const deps = { list: async () => [{ name: 'p9m-a', status: 'exited' }], measure: async () => ({ docker_data: G }), layers }
     await measureOnce({ ...deps, now: () => t0 })
     await measureOnce({ ...deps, now: () => later(1) })
@@ -170,7 +436,7 @@ describe('measureOnce', () => {
   })
 
   it('a sandbox without containers has 0 for them; layers that cannot be read leave them out', async () => {
-    await measureOnce({ list: async () => [{ name: 'p9m-a', status: 'exited' }], measure: async () => ({ docker_data: G }), layers: async () => new Map(), now: () => t0 })
+    await measureOnce({ list: async () => [{ name: 'p9m-a', status: 'exited' }], measure: async () => ({ docker_data: G }), layers: async () => 0, now: () => t0 })
     expect(diskOf('p9m-a', '/none').parts).toEqual({ docker_data: G, containers: 0 })
     _resetDiskUsage()
     await measureOnce({ list: async () => [{ name: 'p9m-a', status: 'exited' }], measure: async () => ({ docker_data: G }), layers: async () => { throw new Error('socket') }, now: () => t0 })
@@ -194,22 +460,8 @@ describe('measureOnce', () => {
   })
 })
 
-describe('layersByProject', () => {
-  it("sums the containers' writable layers (SizeRw) per compose project", () => {
-    const p = (project?: string): Record<string, string> => (project ? { 'com.docker.compose.project': project } : {})
-    const sizes = layersByProject([
-      { Labels: p('p9m-a'), SizeRw: 10 },
-      { Labels: p('p9m-a'), SizeRw: 5 },
-      { Labels: p('p9m-b') }, // no size: 0
-      { Labels: p(), SizeRw: 99 }, // no project: not a sandbox's
-      { Labels: p('p9m-c'), SizeRw: 7 },
-    ])
-    expect(Object.fromEntries(sizes)).toEqual({ 'p9m-a': 15, 'p9m-b': 0, 'p9m-c': 7 })
-  })
-})
-
 describe('measureVolumes', () => {
-  beforeEach(() => { fake.created = []; fake.removed = 0; fake.status = 0 })
+  beforeEach(() => { fake.created = []; fake.removed = 0; fake.status = 0; fake.on = {}; fake.steps = [] })
   const vol = (project: string, v: string) => ({ Name: `${project}_${v}`, Labels: { 'com.docker.compose.project': project, 'com.docker.compose.volume': v } })
 
   it("every volume of the project in one container, one du per mount, named as in the compose file", async () => {
@@ -254,6 +506,109 @@ describe('measureVolumes', () => {
     fake.volumes = []
     await expect(measureVolumes('p9m-a')).rejects.toThrow(/no volume/)
     expect(fake.created).toHaveLength(2)
+  })
+
+  it('gets at most half a core', async () => {
+    fake.volumes = [vol('p9m-a', 'docker_data')]
+    fake.logs = '12\t/d/p9m-a_docker_data\n'
+    await measureVolumes('p9m-a')
+    expect(fake.created[0]).toMatchObject({ HostConfig: { NanoCpus: 500_000_000 } })
+  })
+
+  describe('after 30 minutes', () => {
+    const list = async () => [{ name: 'p9m-a', status: 'running' }]
+    let errors: string[] = []
+    beforeEach(() => {
+      _resetDiskUsage()
+      errors = []
+      vi.useFakeTimers()
+      vi.spyOn(console, 'error').mockImplementation((...said) => { errors.push(said.join(' ')) })
+      return () => { vi.useRealTimers(); vi.mocked(console.error).mockRestore() }
+    })
+
+    it('it is stopped', async () => {
+      fake.volumes = [vol('p9m-a', 'docker_data')]
+      fake.on.wait = () => new Promise(() => {})
+      const round = measureOnce({ list, measure: measureVolumes })
+      await vi.advanceTimersByTimeAsync(30 * MIN - 1000)
+      expect([errors, fake.removed]).toEqual([[], 0])
+      await vi.advanceTimersByTimeAsync(2000)
+      await round
+      expect([errors, fake.removed]).toEqual([['[disk] p9m-a: cannot measure: it took longer than 30m'], 1])
+    })
+    it("the sizes of its containers included: then the volumes count alone, and the next round is not held up", async () => {
+      const measure = () => new Promise<Record<string, number>>(r => { setTimeout(() => r({ docker_data: G }), 20 * MIN) })
+      let over = false
+      const round = measureOnce({ list, measure, layers: () => new Promise(() => {}) }).then(() => { over = true })
+      await vi.advanceTimersByTimeAsync(30 * MIN - 1000)
+      expect(over).toBe(false)
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(over).toBe(true)
+      await round
+      expect(errors).toEqual(["[disk] p9m-a: cannot read its containers' sizes: it took longer than 30m"])
+      expect(diskOf('p9m-a', '/none').parts).toEqual({ docker_data: G })
+    })
+  })
+
+  describe('ended', () => {
+    const held = (step: Step) => { let go!: () => void; const p = new Promise<void>(r => { go = r }); fake.on[step] = () => p; return () => go() }
+    beforeEach(() => { fake.volumes = [vol('p9m-a', 'docker_data')]; fake.logs = '12\t/d/p9m-a_docker_data\n' })
+    const run = () => {
+      const abort = new AbortController()
+      const over = expect(measureVolumes('p9m-a', abort.signal)).rejects.toThrow('ended')
+      return { over, end: () => abort.abort(new Error('ended')) }
+    }
+
+    it.each<[Step, string[]]>([['create', ['create', 'remove']], ['start', ['create', 'start', 'remove']]])('while Docker still does its %s: it is removed once that is through', async (step, steps) => {
+      const go = held(step)
+      const { over, end } = run()
+      await vi.waitFor(() => expect(fake.steps).toContain(step))
+      end()
+      await new Promise(r => setTimeout(r, 5))
+      expect(fake.steps).not.toContain('remove')
+      go()
+      await over
+      expect(fake.steps).toEqual(steps)
+    })
+    it('while it measures: it is removed at once, and over only once it is gone', async () => {
+      held('wait')
+      const removed = held('remove')
+      const { over, end } = run()
+      await vi.waitFor(() => expect(fake.steps).toContain('wait'))
+      let done = false
+      void over.then(() => { done = true })
+      end()
+      await vi.waitFor(() => expect(fake.steps).toContain('remove'))
+      expect(done).toBe(false)
+      removed()
+      await over
+    })
+    it('before its container is made: none is', async () => {
+      const { over, end } = run()
+      end()
+      await over
+      expect(fake.created).toEqual([])
+    })
+  })
+
+  it('a container Docker did not remove is said once and tried again: in each round, and for who needs its volumes', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    fake.volumes = [vol('p9m-a', 'docker_data')]
+    fake.logs = '12\t/d/p9m-a_docker_data\n'
+    fake.on.remove = async () => { throw new Error('Docker is busy') }
+    await measureVolumes('p9m-a')
+    const tries = () => fake.steps.filter(s => s === 'remove').length
+    const nothing = { list: async () => [], measure: async () => ({}) }
+    await measureOnce(nothing)
+    await measurementDone('p9m-b') // another's
+    await measurementDone('p9m-a')
+    expect(tries()).toBe(3)
+    expect(errors).toHaveBeenCalledTimes(1)
+    fake.on.remove = async () => { throw Object.assign(new Error('no such container'), { statusCode: 404 }) }
+    await measureOnce(nothing)
+    await measureOnce(nothing)
+    expect(tries()).toBe(4) // gone: that is enough
+    errors.mockRestore()
   })
 })
 

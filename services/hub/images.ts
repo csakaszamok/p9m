@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 import { writeFileAtomic } from '../atomicWrite'
+import { publicPorts } from '../publicPorts'
 import type { HubEntry } from './list'
 
 /**
@@ -51,8 +52,16 @@ export function httpGet(sandbox: string, port: number, p: string, host: string):
 
 const defaults = (): ImageDeps => ({ dir: defaultDir(), now: Date.now, get: httpGet })
 
-/** The og:image of a page, as a path on the app itself; null if there is none or it is on another host. */
-export function ogImageOf(html: string, appHost: string): string | null {
+/** The app's own address: its name, with Purgatorium's port for the scheme or with none */
+function ofApp(u: URL, appHost: string, env: NodeJS.ProcessEnv): boolean {
+  if (u.hostname.toLowerCase() !== appHost.toLowerCase()) return false
+  if (!u.port) return true
+  const { http, https } = publicPorts(env)
+  return u.port === String(u.protocol === 'https:' ? https : http)
+}
+
+/** The og:image of a page, as a path on the app itself; null if there is none or it is at another address. */
+export function ogImageOf(html: string, appHost: string, env: NodeJS.ProcessEnv = process.env): string | null {
   for (const tag of html.match(/<meta\b[^>]*>/gi) ?? []) {
     // Quoted or not (both are valid HTML; minifiers drop the quotes)
     if (!/\bproperty\s*=\s*(["']?)og:image\1(?=[\s/>])/i.test(tag)) continue
@@ -61,7 +70,7 @@ export function ogImageOf(html: string, appHost: string): string | null {
     if (!content) continue
     let u: URL
     try { u = new URL(content, `https://${appHost}/`) } catch { continue }
-    if (u.host.toLowerCase() !== appHost.toLowerCase()) return null
+    if (!ofApp(u, appHost, env)) return null
     return `${u.pathname}${u.search}`
   }
   return null

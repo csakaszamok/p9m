@@ -10,6 +10,7 @@ import { keepPlace } from '../wakingMarks'
 import { isRemoving, refuseIfRemoving } from '../removing'
 import { limitsOf } from '../resourceSettings'
 import { sandboxStates } from '../executor/list'
+import { addPaused, pausing } from '../executor/pausedList'
 import { sandboxOps } from '../executor/sandboxOps'
 import { QUIET_WAIT_MS, QuietTimeoutError, waitQuiet } from './quiet'
 import { writeSandboxFileAtomic } from '../sandboxFs'
@@ -56,9 +57,11 @@ const CLEANUP_RETRY_MS = 60_000
 // setTimeout fires at once for a longer time
 const MAX_TIMER_MS = 2 ** 31 - 1
 
-/** Its start announces itself: the web opens its session from that (services/executorEvents.ts) */
-const resumeSandbox: RunDeps['resume'] = async (name, kept) => {
-  if (kept) await sandboxOps.resumeSandbox(name)
+/** Its start announces itself: the web opens its session from that (services/executorEvents.ts). Not while the whole
+ * server is being stopped (pause.ts): on its list, the next start wakes it */
+export const resumeHeld: RunDeps['resume'] = async (name, kept) => {
+  if (pausing()) addPaused([name])
+  else if (kept) await sandboxOps.resumeSandbox(name)
   else await sandboxOps.startSandbox(name)
 }
 
@@ -87,7 +90,7 @@ export function withDefaults(deps: Partial<RunDeps>): RunDeps {
     state: deps.state ?? getSandboxState,
     volumes: deps.volumes ?? volumesToSave,
     stop: deps.stop ?? stopHeld,
-    resume: deps.resume ?? resumeSandbox,
+    resume: deps.resume ?? resumeHeld,
   }
 }
 
@@ -503,7 +506,7 @@ export async function recoverBackups(
   }))
   await migrate()
   await Promise.all(start.map(async ({ name, since }) => {
-    const stuck = await startReleased(name, ownerOf(name), true, since, deps.resume ?? resumeSandbox)
+    const stuck = await startReleased(name, ownerOf(name), true, since, deps.resume ?? resumeHeld)
     if (!stuck) return
     console.error(`[backup] ${name} did not start again: ${stuck}`)
     const state = (() => { try { return backupState(name) } catch { return null } })()

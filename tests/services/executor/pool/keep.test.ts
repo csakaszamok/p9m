@@ -30,6 +30,7 @@ const { readyNow } = await import('../../../../services/executor/pool/give')
 const { sandboxOps } = await import('../../../../services/executor/sandboxOps')
 const names = await import('../../../../services/executor/nameOwners')
 const { claimStart } = await import('../../../../services/startClaim')
+const { quiet } = await import('../../../../services/executor/pausedList')
 const { rangesStore, useRangesStore } = await import('../../../../services/egress/ranges')
 const { allSandboxDirs, forgetSandboxDir, ownerOfSandbox } = await import('../../../../services/sandboxPaths')
 const { noFolders } = await import('../../../../services/executor/refusedStarts')
@@ -55,7 +56,7 @@ beforeEach(() => {
   for (const how of ['warn', 'error'] as const) vi.spyOn(console, how).mockImplementation(() => {})
   log = vi.spyOn(console, 'log').mockImplementation(() => {})
 })
-afterEach(() => { keep.resetPool(); useRangesStore(null); vi.restoreAllMocks(); vi.useRealTimers() })
+afterEach(() => { quiet(0); keep.resetPool(); useRangesStore(null); vi.restoreAllMocks(); vi.useRealTimers() })
 afterAll(() => { vi.unstubAllEnvs(); fs.rmSync(root, { recursive: true, force: true }) })
 
 it.each([['', 0], ['0', 0], ['1', 1], ['3', 3], ['4', 0], ['-1', 0], ['x', 0], ['1.5', 0]])('SANDBOX_POOL=%s is %i', async (raw, size) => {
@@ -400,6 +401,55 @@ describe('the round', () => {
     claim.release()
     await minute()
     expect(readyNow()).toHaveLength(1)
+  })
+  describe('the whole server is stopped (pause.ts)', () => {
+    /** Their containers' states */
+    const states = () => [...d.containers.values()].flat().map(c => c.state)
+    it('the ready ones are stopped, none is given, started or made meanwhile; the next start of the server starts them', async () => {
+      vi.stubEnv('SANDBOX_POOL', '2')
+      await restart(); await minute()
+      const two = [...readyNow()].sort()
+      expect(two).toHaveLength(2)
+      quiet(Infinity)
+      await run(keep.stopReady())
+      expect([[...d.stopped].sort(), readyNow(), new Set(states())]).toEqual([two, [], new Set(['exited'])])
+      await minute(); await minute()
+      expect([d.started, inPool()]).toEqual([[], two])
+      // A create gets one of its own, not a stopped one
+      const { name } = await run(sandboxOps.createSandbox(ARGS))
+      expect(two).not.toContain(name)
+      quiet(0)
+      await restart()
+      expect([[...d.started].sort(), [...readyNow()].sort(), new Set(states())]).toEqual([two, two, new Set(['running'])])
+    })
+    it('nobody stops the server after it: the upkeep starts them again by itself', async () => {
+      await restart()
+      const [name] = readyNow()
+      quiet(Infinity); await run(keep.stopReady()); quiet(2 * 60_000)
+      await minute()
+      expect(d.started).toEqual([])
+      await minute(); await minute()
+      expect([d.started, readyNow()]).toEqual([[name], [name]])
+    })
+    it('one that is being made is let be, and one that does not stop is only said', async () => {
+      await restart()
+      const [name] = readyNow()
+      d.stuck = 'a stop'; quiet(Infinity)
+      await run(keep.stopReady())
+      expect(console.warn).toHaveBeenCalledWith(expect.stringContaining(name), expect.stringMatching(/a stop/))
+      d.stuck = ''; d.stopped.length = 0
+      vi.stubEnv('SANDBOX_POOL', '2'); quiet(0)
+      let open!: () => void, making = ''
+      d.onUp = async n => { making = n; await new Promise<void>(r => { open = r }) }
+      const round = keep.poolRound()
+      while (!making) { await new Promise(r => setImmediate(r)); await vi.advanceTimersByTimeAsync(250) }
+      quiet(Infinity)
+      await run(keep.stopReady(1000))
+      expect(d.stopped).toEqual([name])
+      open(); await run(round)
+      // Made whole meanwhile: the next start finds it ready, or removes it
+      expect(d.stopped).not.toContain(making)
+    })
   })
   it('Sablier stopped them: the next round starts them; twice in vain: dropped, and another one is made', async () => {
     await restart()

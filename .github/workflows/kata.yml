@@ -6,8 +6,7 @@ run-name: "${{ inputs.only && format('Kata: {0}', inputs.only) || '' }}"
 # and QEMU as the fallback), starts the stack with DEFAULT_RUNTIME=kata and runs a new sandbox, the host hardening
 # checks and the end-to-end scripts against it. GitHub's ubuntu-24.04 runners expose /dev/kvm.
 on:
-  # Full e2e starts it on the newest release/* branch before a new minor version (and it can be run by hand); a pull
-  # request runs it whole only with the e2e label. The fast
+  # By hand only, alone or by Full e2e; a pull request runs it only with the e2e label. No release waits for it. The fast
   # checks (CI) run on every push and pull request.
   workflow_dispatch:
     inputs:

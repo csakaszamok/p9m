@@ -29,6 +29,8 @@ export interface Busy {
   starting?: true | 'asleep' | 'deep_sleep'
   removing?: true
   startUnderWay?: true
+  /** Asleep since the whole server is being stopped: its next start wakes it, nothing else does by itself */
+  paused?: true
   job?: 'backup' | 'restore'
   asked?: 'backup' | 'restore'
   /** Its last start (ms): not cleared, so this alone does not mean that anything is under way */
@@ -77,7 +79,7 @@ export interface HostInfo {
   runtimes: string[]
   defaultRuntime: string
   runtimeMissing: string | null
-  os: { OperatingSystem?: string; KernelVersion?: string }
+  os: { OperatingSystem?: string; KernelVersion?: string; Architecture?: string }
   apiVersion: string
   diskFree: number | null
   desktopWindows: boolean

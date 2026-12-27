@@ -37,10 +37,22 @@ describe('GET /sandboxes', () => {
     const { _resetDiskUsage } = await import('../../../services/diskUsage')
     const { measureOnce } = await import('../../../services/diskSampler')
     _resetDiskUsage()
-    await measureOnce({ list: async () => [{ name: 'user1', status: 'running' }], measure: async () => ({ docker_data: 300, sandbox_root: 200 }), layers: async () => new Map([['user1', 50]]) })
+    await measureOnce({ list: async () => [{ name: 'user1', status: 'running' }], measure: async () => ({ docker_data: 300, sandbox_root: 200 }), layers: async () => 50 })
     const res = await handler(new Request('http://localhost/sandboxes', { headers: { Authorization: 'Bearer admin-secret' } }))
     expect((await res.json())[0].disk).toMatchObject({ used: 550, parts: { docker_data: 300, sandbox_root: 200, containers: 50 }, over: false })
     _resetDiskUsage()
+  })
+
+  it('with other public ports its app addresses have them', async () => {
+    const { sandboxService } = await import('../../../services/sandbox')
+    const row = { name: 'user1', status: 'running', template: 't', container_id: 'abc', tunnel_urls: ['user1-web.lvh.me'] }
+    const list = async () => {
+      vi.mocked(sandboxService.listSandboxes).mockResolvedValueOnce([row] as never)
+      return (await (await handler(new Request('http://localhost/sandboxes', { headers: { Authorization: 'Bearer admin-secret' } }))).json())[0].tunnel_urls
+    }
+    expect(await list()).toEqual(['user1-web.lvh.me'])
+    vi.stubEnv('HTTP_PORT', '8080')
+    try { expect(await list()).toEqual(['user1-web.lvh.me:8080']) } finally { vi.stubEnv('HTTP_PORT', undefined) }
   })
 
   it('returns 401 without token', async () => {

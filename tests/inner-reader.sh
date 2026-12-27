@@ -11,7 +11,7 @@
 #
 # Each part runs also when one before it failed; the script fails at the end then, and names them.
 #
-# Run it from the root of the checkout the stack runs from. Sysbox only.
+# Run it from the root of the checkout the stack runs from. On sysbox and gVisor.
 # Usage: P9M_TOKEN=… P9M_PASSWORD=… (ADMIN_LOGIN=on) bash tests/inner-reader.sh
 # Env vars (optional): P9M_API (http://localhost:8081), HOST_DOMAIN (lvh.me), TRAEFIK_URL (http://localhost)
 
@@ -184,11 +184,18 @@ PY
 asked() { inside "$BAD" docker logs endless 2>/dev/null | grep -c '^ASKED ' || true; }
 # <name>:2376, which the web dials, is a port of frps, and the tunnel's end in the sandbox (frpc) dials 127.0.0.1:2376
 # there: so the rule is for what goes out from the sandbox itself. PREROUTING never sees it
-taken() { inside "$BAD" iptables -t nat "$1" OUTPUT -p tcp --dport 2376 -j REDIRECT --to-ports 9999; }
+taken() { tables -t nat "$1" OUTPUT -p tcp --dport 2376 -j REDIRECT --to-ports 9999; }
+# iptables in $BAD. gVisor's kernel has only the legacy one, which the image keeps beside the other: its dockerd takes it
+# by DOCKER_IPTABLES_LEGACY (runtimes/gvisor.yaml), and so does this
+tables() {
+  # shellcheck disable=SC2016
+  inside "$BAD" sh -c '[ -z "${DOCKER_IPTABLES_LEGACY:-}" ] || PATH="/usr/local/sbin/.iptables-legacy:$PATH"; exec iptables "$@"' iptables "$@"
+}
 # How the port of $BAD is reached, when it is not as this test needs it
 way_in() {
   echo "the answer: $(head -c 300 "$work/body")"
-  inside "$BAD" sh -c 'iptables --version; iptables -t nat -L -v -n; ss -tnp 2>/dev/null || netstat -tn; tail -n 5 /var/log/*frpc* 2>/dev/null' 2>&1 | cut -c1-200 | head -80
+  { tables --version; tables -t nat -L -v -n; } 2>&1 | cut -c1-200 | head -40
+  inside "$BAD" sh -c 'ss -tnp 2>/dev/null || netstat -tn; tail -n 5 /var/log/*frpc* 2>/dev/null' 2>&1 | cut -c1-200 | head -40
   echo "the test server: $(inside "$BAD" docker logs --tail 10 endless 2>&1)"
 }
 endless() {

@@ -27,7 +27,9 @@ vi.mock('../../services/qemuHost', () => ({
   onDockerDesktop: vi.fn(async () => { if (os instanceof Error) throw os; return os === 'Docker Desktop' }),
 }))
 vi.mock('../../services/templateLoader', () => ({
-  listTemplates: () => [{ name: 'starter', description: 'Portainer', compose: {}, before_script: 'secret' }, { name: 'tcp-demo', description: 'TCP demo', compose: {} }, { name: 'empty', description: 'Empty', compose: {} }],
+  listTemplates: () => [{ name: 'starter', description: 'Portainer', compose: {}, before_script: 'secret' }, { name: 'tcp-demo', description: 'TCP demo', compose: {} }, { name: 'empty', description: 'Empty', compose: {} },
+    // Only for a create with a host folder, which the forms and lists that read this have not
+    { name: 'workspace', description: 'A folder', compose: {}, needs_mount: '/mnt/workspace' }],
   loadTemplate: (name: string) => {
     if (name !== 'starter') throw new Error(`Template not found: ${name}`)
     return { name: 'starter', description: 'Portainer', compose: {} }
@@ -52,9 +54,9 @@ describe('GET /runtimes and GET /templates', () => {
       { name: 'vm', description: 'VM (no Docker)', default: false, missing: null, docker: false, instant: false, beta: false },
     ])
     expect(await (await templates(req('/templates'))).json()).toEqual([
-      { name: 'starter', description: 'Portainer', default: false },
-      { name: 'tcp-demo', description: 'TCP demo', default: false },
-      { name: 'empty', description: 'Empty', default: true },
+      { name: 'starter', description: 'Portainer', default: false, missing: null },
+      { name: 'tcp-demo', description: 'TCP demo', default: false, missing: null },
+      { name: 'empty', description: 'Empty', default: true, missing: null },
     ])
   })
 
@@ -126,11 +128,11 @@ describe('GET /runtimes: beta marks, and gvisor', () => {
   })
   afterAll(() => { files = FILES; vi.stubEnv('ALLOWED_RUNTIMES', 'all') })
 
-  it('kata, qemu and gvisor are beta, the sysbox ones are not, and the schema has the field', async () => {
+  it('kata and qemu are beta, gvisor and the sysbox ones are not, and the schema has the field', async () => {
     // qemu is listed on a Windows desktop, or when named
     vi.stubEnv('ALLOWED_RUNTIMES', 'sysbox,sysbox-vm,kata,qemu,gvisor')
     ociRuntimes = ['gvisor']
-    expect((await list()).map(r => [r.name, r.beta])).toEqual([['sysbox', false], ['sysbox-vm', false], ['kata', true], ['qemu', true], ['gvisor', true]])
+    expect((await list()).map(r => [r.name, r.beta])).toEqual([['sysbox', false], ['sysbox-vm', false], ['kata', true], ['qemu', true], ['gvisor', false]])
     expect(openapi.responses[200].content['application/json'].schema.items.properties).toHaveProperty('beta', { type: 'boolean' })
   })
 

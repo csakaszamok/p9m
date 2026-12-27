@@ -1,7 +1,7 @@
 name: Full e2e
 
 # The full end-to-end round (Sysbox, Kata, QEMU, gVisor: every script, every template) on the newest release/* branch. Only by
-# hand, before a new minor version (0.24.0); a pull request gets what its files need, on sysbox (PR e2e). A workflow
+# hand; a release needs only gVisor's round (gvisor.yml), a pull request what its files need of it (PR e2e). A workflow
 # that already passed on the branch's head, or on a commit after which only documentation changed, is not run again.
 on:
   workflow_dispatch:

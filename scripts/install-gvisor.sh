@@ -14,7 +14,7 @@ set -euo pipefail
 GVISOR_VERSION=20261224.0
 GVISOR_SHA512_x86_64=844c787f2a6a2aaf1df37a6d079e2316b82d519cfc3ae57b551f15d51f631b401e4b2f12f28ee3ded0388e41bfe386bc279453f57f67a88a62c3af9e211dd3f9
 GVISOR_SHA512_aarch64=97a2d3a63f0b5edbc8bce586fde05b835771ec62c298e388ab6963a5510c11b4f56303c73baedbf2cdedb77070a18c1de981f45147a74586d34c9ef5dc2c0e34
-GVISOR_ARGS='["--net-raw","--allow-packet-socket-write","--overlay2=none"]'
+GVISOR_ARGS='["--net-raw","--allow-packet-socket-write","--allow-suid","--overlay2=none"]'
 # Where things are, and the seconds to wait: tests/install-gvisor.sh sets its own
 GVISOR_ROOT=/opt/gvisor
 GVISOR_DAEMON_JSON=/etc/docker/daemon.json

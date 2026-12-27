@@ -1,9 +1,8 @@
 name: PR e2e
 
 # The end-to-end runs a pull request's change needs, by its files (tests/e2e-pick.mjs): none for documentation and the
-# web UI; tests/egress.sh on sysbox for the rest, and the script of the part that changed. Each is started on the branch
-# as a run of its own (Sysbox, with "only"). Kata, QEMU and gVisor run only in the full round (Full e2e, by hand before
-# a new minor version) and with the e2e label.
+# web UI; tests/egress.sh on gVisor for the rest, and the script of the part that changed. Each is started on the branch
+# as a run of its own (with "only"). Sysbox, Kata and QEMU run by hand only, or with the e2e label.
 on:
   pull_request:
     types: [opened, synchronize, reopened]

@@ -34,6 +34,13 @@ describe('ogImageOf', () => {
     expect(ogImageOf('<meta property="og:image" content="//cdn.example.net/a.png">', host)).toBeNull()
     expect(ogImageOf('<title>no image</title>', host)).toBeNull()
   })
+  it("takes the app's own address with Purgatorium's port for the scheme, or with none; no other port", () => {
+    const at = (url: string, env: NodeJS.ProcessEnv = { HTTP_PORT: '8080', HTTPS_PORT: '8443' }) => ogImageOf(`<meta property="og:image" content="${url}">`, host, env)
+    for (const own of ['https://shop-web.example.com:8443', 'http://shop-web.example.com:8080', 'https://shop-web.example.com', 'http://SHOP-web.example.com']) expect(at(`${own}/og.png?v=1`), own).toBe('/og.png?v=1')
+    for (const other of ['https://shop-web.example.com:9000', 'https://shop-web.example.com:8080', 'http://shop-web.example.com:8443', 'https://cdn.example.net:8443']) expect(at(`${other}/og.png`), other).toBeNull()
+    expect(at('https://shop-web.example.com:443/og.png', {})).toBe('/og.png')
+    for (const other of ['https://shop-web.example.com:8443', 'http://shop-web.example.com:443']) expect(at(`${other}/og.png`, {}), other).toBeNull()
+  })
 })
 
 describe('imageKind', () => {

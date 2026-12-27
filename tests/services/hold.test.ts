@@ -27,6 +27,8 @@ let live: SandboxMeta[] = []
 vi.mock('../../services/docker', async orig => ({
   ...(await orig<typeof import('../../services/docker')>()),
   listManagedContainers: vi.fn(async () => live), getSandboxState: vi.fn(async () => null), listedSandboxState: vi.fn(async () => null), restartIfRunning: vi.fn(async () => {}),
+  // A create with no runtime named (a restore job's here): a Linux host with sysbox, as docker info says it
+  dockerRuntimes: vi.fn(async () => ['runc', 'sysbox-runc']), dockerHostInfo: vi.fn(async () => ({ OperatingSystem: 'Ubuntu 24.04', KernelVersion: '6.8.0' })),
 }))
 vi.mock('../../services/executor/systemBase', async orig => ({ ...(await orig<object>()), removeHolder: vi.fn(async () => {}), removeSystemVolume: vi.fn(async () => {}), hasSystemVolume: vi.fn(async () => false), cleanUnusedBases: vi.fn(async () => []) }))
 vi.mock('../../services/project', async orig => ({
@@ -459,7 +461,7 @@ describe('what Purgatorium does by itself leaves a held sandbox alone', () => {
     const measure = vi.fn(async (_: string) => ({ docker_data: 1 }))
     holdSandbox('p9m-a', 'backup', true)
     await measureOnce({ list: async () => [container('p9m-a'), container('p9m-b')], measure })
-    expect(measure.mock.calls).toEqual([['p9m-b']])
+    expect(measure.mock.calls.map(c => c[0])).toEqual(['p9m-b'])
   })
   it.each<[string, () => Promise<string[]>]>([
     ['apps domain', async () => (await import('../../services/appsDomainMigration')).migrateAppsDomain(path.join(root, 'u@x'), 'new.example')],

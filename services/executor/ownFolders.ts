@@ -1,7 +1,7 @@
 import { dockerode } from '../dockerClient'
 import { resolveHostSandboxesDir } from '../docker'
 import { backupFolderOf } from '../dockerFilter/p9mHost'
-import { ownFolderProblem, ownFoldersOf, rootsBeside, type OwnFolder, type RefusedRoot } from '../dockerFilter/ownFolders'
+import { ownFolderProblem, ownFoldersOf, rootsBeside, type OwnFolder } from '../dockerFilter/ownFolders'
 import { modeOf } from '../dockerFilter/p9mProxy'
 import { hostMountRoots, readMounts } from '../hostMounts'
 import { brokenMounts, type Look } from './hostFolders'
@@ -28,10 +28,10 @@ export async function ownFolders(): Promise<OwnFolder[]> {
   return ownFoldersOf(stack, await resolveHostSandboxesDir(), backupFolderOf(process.env.BACKUP_REPOSITORY), (await docker.info()).DockerRootDir)
 }
 
-/** HOST_MOUNT_ROOTS as it counts: without the folders that have to do with an own one, which are given with why */
-export async function mountRootsNow(folders: () => Promise<OwnFolder[]> = ownFolders): Promise<{ roots: string[]; refused: RefusedRoot[] }> {
+/** HOST_MOUNT_ROOTS as it counts: without the folders that have to do with an own one, and those inside another one, which are given with why */
+export async function mountRootsNow(folders: () => Promise<OwnFolder[]> = ownFolders): Promise<ReturnType<typeof rootsBeside>> {
   const roots = hostMountRoots()
-  return roots.length ? rootsBeside(roots, await folders()) : { roots, refused: [] }
+  return roots.length ? rootsBeside(roots, await folders()) : { roots, inside: [], refused: [] }
 }
 
 /**

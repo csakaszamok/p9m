@@ -1,5 +1,5 @@
 #cloud-config
-# An Ubuntu 24.04 VM with Docker, sysbox and the files of this Purgatorium release, for Windows without KVM in Docker
+# An Ubuntu 24.04 VM with Docker, gVisor, sysbox and the files of this Purgatorium release, for Windows without KVM in Docker
 # Desktop. How to use it: https://csakaszamok.github.io/p9m/latest/windows-vm/
 #
 #   multipass launch 24.04 --name p9m --cpus 4 --memory 8G --disk 60G --timeout 1800 --cloud-init windows-vm-cloud-init.yaml
@@ -8,8 +8,9 @@
 # What it did, and what failed: /var/log/p9m-vm-setup.log in the VM. After a failure it can be run again there:
 #   sudo /usr/local/sbin/p9m-vm-setup
 #
-# Checked by checksum: Docker's signing key and sysbox's package. Docker's packages have their versions fixed here and are
-# checked by apt with that key. Purgatorium's own files are named by release and come over HTTPS, without a checksum.
+# Checked by checksum: Docker's signing key and sysbox's package; gVisor by install-gvisor.sh itself. Docker's packages have
+# their versions fixed here and are checked by apt with that key. Purgatorium's own files (that script among them) are
+# named by release and come over HTTPS, without a checksum.
 
 write_files:
   # Both settings are there before Docker and sysbox are: sysbox's installer adds its own only where there is none, and
@@ -38,7 +39,7 @@ write_files:
       # The sysbox our tests run on (.github/workflows/sysbox.yml)
       SYSBOX_VERSION=0.7.2
       SYSBOX_SHA256=50cde0e1124c2f028792ca66ab6b3949730ec38768dca1ef93d669802275ddd9
-      P9M_FILES=https://github.com/csakaszamok/p9m/releases/download/v0.27.0/
+      P9M_FILES=https://github.com/csakaszamok/p9m/releases/download/v0.28.0/
       P9M_DIR=/home/ubuntu/p9m
 
       [ "$(. /etc/os-release && echo "$VERSION_CODENAME")" = noble ] || fail "this is for Ubuntu 24.04"
@@ -96,6 +97,15 @@ write_files:
       docker rm -f p9m-vm-check >/dev/null 2>&1 || true
       timeout -k 10 300 docker run --rm --name p9m-vm-check --runtime=sysbox-runc ghcr.io/csakaszamok/alpine:3.22 true \
         || fail "a test container on sysbox did not run in 5 minutes"
+
+      # The default runtime. The release's own installer: it checks gVisor's download, and is safe to run again
+      echo "== gVisor"
+      gvisor=$(mktemp -d)
+      download "${P9M_FILES}install-gvisor.sh" "$gvisor/install-gvisor.sh"
+      bash "$gvisor/install-gvisor.sh"
+      rm -r "$gvisor"
+      timeout -k 10 300 docker run --rm --name p9m-vm-check --runtime=gvisor ghcr.io/csakaszamok/alpine:3.22 true \
+        || fail "a test container on gVisor did not run in 5 minutes"
 
       echo "== Purgatorium's files"
       # Set up already: this file's version may be older than what runs

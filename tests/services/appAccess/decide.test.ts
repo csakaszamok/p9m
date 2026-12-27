@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import os from 'node:os'
 import path from 'node:path'
 import fs from 'node:fs'
-import { decide, withoutAppCookie } from '../../../services/appAccess/decide'
+import { appAddress, decide, withoutAppCookie } from '../../../services/appAccess/decide'
 import { issueTicket, appCookieValue, readAppCookie, _resetSign } from '../../../services/appAccess/sign'
 import { recordSignOut, _resetSignOuts } from '../../../services/appAccess/signouts'
 
@@ -43,6 +43,24 @@ describe('/auth/app', () => {
     expect(r.status).toBe(302)
     expect(r.headers.Location).toBe('https://shop-own.example.com/x?y=1')
     expect(r.headers['Set-Cookie']).toMatch(/^__p9m_app=.+; Path=\/; Max-Age=28800; HttpOnly; SameSite=Lax; Secure$/)
+  })
+  it('with other public ports every redirect has the port; the ticket and the cookie are for the name', async () => {
+    const at = { ...deps, env: { ...deps.env, PUBLIC_URL: 'http://p9m.example.com:8080', HTTP_PORT: '8080', HTTPS_PORT: '8443' } }
+    const from = (host: string, uri: string, cookie = '') => decide({ host, proto: 'http', uri, cookie }, at)
+    const start = (app: string) => 'http://p9m.example.com:8080/auth/app/start?rd=' + encodeURIComponent(app)
+    // Traefik says the host with its port or without
+    for (const host of ['shop-own.example.com:8080', 'shop-own.example.com']) {
+      expect((await from(host, '/a?b=1')).headers.Location).toBe(start('http://shop-own.example.com:8080/a?b=1'))
+      expect((await from(host, '/__p9m/auth?ticket=junk')).headers.Location).toBe(start('http://shop-own.example.com:8080/'))
+      const t = issueTicket('shop-own.example.com', bob)
+      const r = await from(host, `/__p9m/auth?ticket=${encodeURIComponent(t)}&rd=${encodeURIComponent('/x?y=1')}`)
+      expect(r.headers.Location).toBe('http://shop-own.example.com:8080/x?y=1')
+      const value = r.headers['Set-Cookie'].split(';')[0].slice('__p9m_app='.length)
+      expect(readAppCookie(value, 'shop-own.example.com')).toMatchObject(bob)
+      expect((await from(host, '/', `__p9m_app=${value}`)).status).toBe(200)
+    }
+    expect((await decide(req('shop-own.example.com', '/'), { ...at, env: { ...at.env, PUBLIC_URL: 'https://p9m.example.com:8443' } })).headers.Location)
+      .toBe('https://p9m.example.com:8443/auth/app/start?rd=' + encodeURIComponent('https://shop-own.example.com:8443/'))
   })
   it('a ticket with a 1 h lifetime sets a 1 h cookie', async () => {
     const t = issueTicket('shop-own.example.com', bob, Date.now(), 3600)
@@ -206,5 +224,20 @@ describe('/auth/app: a granted short host', () => {
   })
   it("the long host's cookie does not open the short one", async () => {
     expect((await decide(req('aaa.example.com', '/', `__p9m_app=${appCookieValue('shop-aaa.example.com', bob)}`), sdeps)).status).toBe(302)
+  })
+})
+
+describe('appAddress', () => {
+  it("the address goes out with p9m's own port", () => {
+    const at = (url: string, env: NodeJS.ProcessEnv = {}) => appAddress(new URL(url), env)
+    const other = { HTTP_PORT: '8080', HTTPS_PORT: '8443' }
+    for (const port of ['', ':8080', ':9000']) {
+      expect(at(`http://shop-web.example.com${port}/a?b=1#c`)).toBe('http://shop-web.example.com/a?b=1#c')
+      expect(at(`https://shop-web.example.com${port}/a?b=1#c`)).toBe('https://shop-web.example.com/a?b=1#c')
+      expect(at(`http://shop-web.example.com${port}/a`, other)).toBe('http://shop-web.example.com:8080/a')
+      expect(at(`https://shop-web.example.com${port}/a`, other)).toBe('https://shop-web.example.com:8443/a')
+      // Only one of the two is another one
+      expect(at(`https://shop-web.example.com${port}/a`, { HTTP_PORT: '8080' })).toBe('https://shop-web.example.com/a')
+    }
   })
 })

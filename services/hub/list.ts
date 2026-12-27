@@ -1,6 +1,7 @@
 import { executor, systemCaller } from '../executor'
 import { activeGrants } from '../appNames'
 import { appsDomain } from '../domains'
+import { withPublicPort } from '../publicPorts'
 import fs from 'node:fs'
 import { hubAppsOf, type HubApp } from './apps'
 import { rememberLastSeen, lastSeen } from '../lastSeen'
@@ -124,7 +125,8 @@ export async function hubEntries(deps: Partial<HubListDeps> = {}): Promise<HubEn
     const apps = r?.apps ?? []
     // Asked only for a sandbox that is not running and has apps here (its container's state is read)
     const last = apps.length && s.status !== 'running' ? await d.lastRan(s.name, s.status).catch(() => null) : null
-    return apps.map(a => ({ ...a, owner: s.owner, owner_name: d.nameOf(s.owner), sandbox: s.name, status: statusOf(s.status), last_ran_at: last?.at ?? null, last_ran_estimated: last?.estimated ?? false }))
+    // The port only here: what is remembered outlives a change of the ports
+    return apps.map(a => ({ ...a, url: withPublicPort(a.url), owner: s.owner, owner_name: d.nameOf(s.owner), sandbox: s.name, status: statusOf(s.status), last_ran_at: last?.at ?? null, last_ran_estimated: last?.estimated ?? false }))
   }))
   const entries = perSandbox.flat().sort((a, b) => b.updated_at.localeCompare(a.updated_at))
   cache = { at: d.now(), entries }

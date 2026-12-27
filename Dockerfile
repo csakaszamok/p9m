@@ -1,7 +1,8 @@
 # 0.3.x: mcp-core.ts (the API routes as MCP tools at /mcp)
 # 0.5.0: Alpine's security fixes, no MCP Inspector, pm2 7
+# 0.5.1: for amd64 and arm64
 # By its digest too, so a build cannot get another image under that tag; Dependabot renews both (.github/dependabot.yml)
-FROM ghcr.io/csakaszamok/rododentron:0.5.0@sha256:7c82a2501d5e9bbb71b2a3ced491df26574644b8a8046314dc7328ecde1ad8c2
+FROM ghcr.io/csakaszamok/rododentron:0.5.1@sha256:7ab53d6f18a9d2e27b31599bc05ef9c49fc259b977ca66d4e91f88bc54573b2d
 # GNU tar: the archive of a VM's disk file, without its holes (services/project.ts); BusyBox tar cannot
 RUN apk upgrade --no-cache && apk add --no-cache docker-cli docker-cli-compose tar
 # An older Compose leaves a volume's subpath out without a word, and every sandbox's files would be mounted
@@ -47,12 +48,19 @@ COPY sablier-plugin ./assets/sablier-plugin
 COPY registry ./assets/registry
 COPY traefik ./assets/traefik
 COPY scripts/install-assets.sh ./assets/install-assets.sh
+# The files of this release that a local install is made of (services/local/setup.ts)
+COPY docker-compose.yml docker-compose.desktop.yml docker-compose.local.yml scripts/install-gvisor.sh ./assets/release/
+COPY .env.example ./assets/release/env.example
 # services/project.ts and the scripts below import it
 COPY scripts/save-output.mjs ./scripts/
 # Run on the server: docker compose exec p9m-executor node /app/scripts/clone-sandbox.mjs
 COPY scripts/clone-sandbox.mjs scripts/web-call.mjs ./scripts/
 # After losing the server: docker compose exec p9m-executor node /app/scripts/restore-backups.mjs list
 COPY scripts/restore-backups.mjs ./scripts/restore-backups.mjs
+# Around a stop of the whole server, and after a new admin password: docker compose exec p9m-executor node /app/scripts/pause.mjs stop
+COPY scripts/pause.mjs scripts/sign-out-all.mjs ./scripts/
+# For `p9m sbx .`, which the launchers of a local install run
+COPY scripts/sbx.mjs ./scripts/sbx.mjs
 COPY scripts/export-app.mjs scripts/export-compose.mjs scripts/export-restore.sh ./scripts/
 # services/audit/verify.ts imports it; also: docker compose exec p9m node /app/scripts/verify-audit.mjs /app/data/audit
 COPY scripts/verify-audit.mjs ./scripts/verify-audit.mjs

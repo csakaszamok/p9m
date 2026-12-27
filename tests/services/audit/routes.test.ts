@@ -90,4 +90,17 @@ describe('audited routes', () => {
     ])
     expect(await text()).not.toContain('shop')
   })
+  it('POST sandboxes with host folders: which were asked for, refused or not', async () => {
+    const mounts = [{ host: '/srv/a', target: '/mnt/a', readonly: true }, { host: '/srv/b' }, null]
+    expect((await postSandbox(new Request('http://p9m.test/sandboxes', { method: 'POST', headers: admin, body: JSON.stringify({ runtime: 'nope', mounts }) }))).status).toBe(400)
+    expect((await events())[0].detail?.mounts).toBe('/srv/a:/mnt/a:ro, /srv/b::rw, ::rw')
+  })
+  it('POST sandboxes with other things in that list: only the texts, and no more of them than a create takes', async () => {
+    const post = (mounts: unknown) => postSandbox(new Request('http://p9m.test/sandboxes', { method: 'POST', headers: admin, body: JSON.stringify({ runtime: 'nope', mounts }) }))
+    expect((await post([{ host: { toString: 1 } }, { host: ['/x'], target: 7, readonly: 1 }, 'x', { host: '/srv/a' }])).status).toBe(400)
+    expect((await post(Array.from({ length: 5000 }, () => ({ host: '/' })))).status).toBe(400)
+    const [first, second] = await events()
+    expect(first.detail?.mounts).toBe('::rw, ::rw, ::rw, /srv/a::rw')
+    expect(second.detail?.mounts).toBe(Array.from({ length: 50 }, () => '/::rw').join(', '))
+  })
 })

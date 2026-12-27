@@ -1,4 +1,6 @@
 /** The Hub's settings: off unless HUB_ENABLED=true; its own host, hub.<HOST_DOMAIN> by default. */
+import { publicHost, publicScheme } from '../publicPorts'
+
 const domain = (env: NodeJS.ProcessEnv) => (env.HOST_DOMAIN ?? 'lvh.me').toLowerCase()
 
 export function hubEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -11,8 +13,8 @@ export function hubHost(env: NodeJS.ProcessEnv = process.env): string {
 
 /** https when Purgatorium's PUBLIC_URL is (the wildcard certificate covers both). */
 export function hubUrl(env: NodeJS.ProcessEnv = process.env): string {
-  const https = (env.PUBLIC_URL ?? '').startsWith('https://')
-  return `${https ? 'https' : 'http'}://${hubHost(env)}`
+  const scheme = publicScheme(env)
+  return `${scheme}://${publicHost(hubHost(env), scheme, env)}`
 }
 
 export function hubTitle(env: NodeJS.ProcessEnv = process.env): string {

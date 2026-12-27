@@ -79,7 +79,8 @@ export async function stoppedNeverSleep(): Promise<{ name: string; since: string
     if (sleepSettingsOf(name).idle_timeout !== 'off' || sleptByHand(name) || lockOf(name)) continue
     if (holdOf(name) !== null || sablierStopping(name)) continue
     const state = await executor().call(CALLER, 'sandbox.state', { name })
-    if (comingUp(state?.busy) || state?.busy?.removing) continue
+    // paused: the whole server is being stopped, and its next start wakes it
+    if (comingUp(state?.busy) || state?.busy?.removing || state?.busy?.paused) continue
     if (state && state.status !== 'running') out.push({ name, since: `${state.status} ${state.finishedAt} ${state.createdAt ?? ''}` })
   }
   return out

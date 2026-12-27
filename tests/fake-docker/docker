@@ -1,0 +1,297 @@
+#!/bin/sh
+# Stand-in for docker in the launchers' tests (tests/launcher.sh), where no Docker is or may be used. Each call is a
+# line in state/log. What it answers is in files in state/, the folder beside the one this file is copied into:
+#   info, compose-version, projects, services, bindings, pause-stop, pause-start, pause-count, setup, next: the answer
+#   <name>.err, <name>.exit: what it says on stderr, and its exit status (also up, stop, pull, sign-out-all, ps)
+#   published: "<port> <container>" lines, containers of others. unpublishable: ports Docker cannot take, a line each
+#   steps: "<installed> <next>" lines, for the version that comes next, in place of next
+#   containers, volumes, networks: what Docker has beside the services, a name each line. Those that are removed go
+#   out of it (container-rm, volume-rm, network-rm, image-rm, find: .err, .exit). inventory: what the image finds
+#   labels: "<compose project>|<name>" lines, for those of them that have such a label. own-images: images that only a compose
+#   file of the user's names
+#   dirs: "<container> <folder>" lines: where compose says the project of that container is, if not in /opt/sandboxes/admin.
+#   One called ...-holder has the label p9m.helper, unless it is in dirs
+#   helpers: "<container> <kind> <volume>..." lines, for containers that hold volumes, which Docker removes no sooner than them.
+#   kind: of the label p9m.helper, or - for one without it. All but disk-usage go by themselves once they are stopped, and
+#   those called stuck... cannot be removed
+#   devices: "<volume> <device>" lines. attached: "<network> <container>" lines, for the containers that are in a network
+#   uses: "<volume> <container>" lines: while that container is there, the volume cannot be removed. The services use p9m_registry_data
+#   image: the versions that were pulled. made, running: there once the services were made, and run
+#   folder, root, allow, sbx-find, sbx-settled, sbx-create, sbx-wake, sbx-awake, sbx-shell: answers for p9m sbx (.err, .exit too). Without
+#   them: boxes: "<sandbox> <folder>" lines, only-read: the names of those that may not change the files. allowed: HOST_MOUNT_ROOTS as the services had it at their last start, without
+#   which no sandbox is made for a folder. session: what happens in the sandbox's terminal, sh that is run in this file
+# Without a file it is a Docker on which all goes well. The image's part (services/local/run.ts) is played with a small
+# .env in the mounted folder: its password is first-password, then new-password.
+# no-tty: a terminal is not asked for, as tests/launcher.ps1 has none. There a folder may be one of Windows (C:\...), whose
+# name in Docker is another one, and in this sh too
+S=$(dirname "$0")/../state
+printf '%s' "$*" | tr '\n' ' ' >> "$S/log"
+echo >> "$S/log"
+# Docker Desktop's command prints adverts after a call unless this says no
+[ "${DOCKER_CLI_HINTS:-}" = false ] || echo "docker $1 ${2:-}" >> "$S/hints"
+# The password is for no program's environment
+case $(env) in *first-password* | *new-password*) echo "docker $1 ${2:-}" >> "$S/leaks" ;; esac
+
+# answer NAME [TEXT]: what the file says, or TEXT
+answer() {
+  if [ -e "$S/$1.err" ]; then cat "$S/$1.err" >&2; fi
+  if [ -e "$S/$1" ]; then cat "$S/$1"; elif [ $# -gt 1 ]; then printf '%s\n' "$2"; fi
+  if [ -e "$S/$1.exit" ]; then exit "$(cat "$S/$1.exit")"; fi
+}
+# gone KIND NAME...: out of what Docker has. One it has not is a fault, as Docker's own
+gone() {
+  kind=$1; shift
+  for n; do
+    case $n in -*) continue ;; esac
+    grep -Fqx -e "$n" "$S/$kind" 2>/dev/null || { echo "Error: no such $kind: $n" >&2; echo "$kind $n" >> "$S/unknown"; continue; }
+    grep -Fvx -e "$n" "$S/$kind" > "$S/left"; mv "$S/left" "$S/$kind"
+  done
+}
+# drop_helper NAME: out of helpers. helper NAME: is it one of them?
+drop_helper() { awk -v n="$1" '$1 != n' "$S/helpers" > "$S/left"; mv "$S/left" "$S/helpers"; }
+helper() { awk -v n="$1" '$1 == n { f = 1 } END { exit !f }' "$S/helpers" 2>/dev/null; }
+has() { case " $all " in *" $1 "*) return 0 ;; esac; return 1; }
+# listed KIND: with their compose project in front where the format asks for it
+listed() {
+  [ -e "$S/$1" ] || return 0
+  case $all in *'compose.project"}}|'*) ;; *) cat "$S/$1"; return ;; esac
+  while IFS= read -r n; do
+    of=$(grep -F "|$n" "$S/labels" 2>/dev/null | awk -v n="$n" 'substr($0, index($0, "|") + 1) == n { print; exit }')
+    printf '%s\n' "${of:-|$n}"
+  done < "$S/$1"
+}
+# whose: such lines on stdin, with the label p9m.helper and the project's folder behind them where the format asks for these
+whose() {
+  case $all in *'"p9m.helper"}}|'*) ;; *) cat; return ;; esac
+  while IFS= read -r l; do
+    of=${l%%|*} n=${l#*|}
+    at=$(sed -n "s/^$n //p" "$S/dirs" 2>/dev/null)
+    kind=$(awk -v n="$n" '$1 == n && $2 != "-" { print $2 }' "$S/helpers" 2>/dev/null)
+    if [ -z "$at" ]; then
+      at=${of:+/opt/sandboxes/admin/$of}
+      case $n in *-holder) kind=holder ;; esac
+    fi
+    printf '%s\n' "$of|$n|$kind|$at"
+  done
+}
+# users_of VOLUME: the containers of `uses` that are there, as listed says them, and those of helpers
+users_of() {
+  [ ! -e "$S/uses" ] || listed containers | while IFS= read -r n; do ! grep -Fqx "$1 ${n#*|}" "$S/uses" || printf "%s\n" "$n"; done
+  awk -v v="$1" '{ for (i = 3; i <= NF; i++) if ($i == v) print "|" $1 }' "$S/helpers" 2>/dev/null
+}
+setting() { sed -n "s/^$1=//p" "$2"; }
+# word NAME WORD...: the one after NAME, whole
+word() { name=$1; shift; while [ $# -gt 1 ]; do if [ "$1" = "$name" ]; then printf '%s\n' "$2"; return; fi; shift; done; }
+all=$*
+
+case "$1 ${2:-}" in
+  "--version "*) answer version 'Docker version 29.10.2, build 57d3ebd' ;;
+  "context "*) answer context unix:///var/run/docker.sock ;;
+  "info "*) answer info ;;
+  "version "*) answer components 'Engine containerd runc docker-init' ;;
+  "image inspect")
+    [ -e "$S/image" ] || exit 1
+    # Purgatorium's own is here by the versions that were pulled; any other is, and its id is its name behind id-
+    case ${all##* } in ghcr.io/csakaszamok/p9m:*) grep -Fqx "${all##* }" "$S/image" || exit 1 ;; esac
+    case $all in *'{{.Id}}'*" id-"*) echo "${all##* }" ;; *'{{.Id}}'*) echo "id-${all##* }" ;; esac ;;
+  "image ls") [ ! -e "$S/image" ] || echo id-p9m ;;
+  "image rm") answer image-rm; case $all in *" id-p9m"*) rm -f "$S/image" ;; esac ;;
+  "volume ls") answer volume-ls; listed volumes ;;
+  "volume inspect")
+    at=$(sed -n "s/^${all##* } //p" "$S/devices" 2>/dev/null)
+    case $all in *.Mountpoint*) at="$at|/var/lib/docker/volumes/${all##* }/_data" ;; esac
+    if [ -n "$at" ]; then printf '%s\n' "$at"; fi ;;
+  "volume rm")
+    answer volume-rm; shift 2; used=
+    for v; do
+      if [ -n "$(users_of "$v")" ] || { [ "$v" = p9m_registry_data ] && [ -e "$S/made" ]; }; then echo "Error response from daemon: remove $v: volume is in use" >&2; used=yes; else gone volumes "$v"; fi
+    done
+    [ -z "$used" ] || exit 1 ;;
+  "network ls") case $all in *project=p9m*) answer network-left ;; *) listed networks ;; esac ;;
+  "network inspect") sed -n "s/^${all##* } //p" "$S/attached" 2>/dev/null ;;
+  "network rm") answer network-rm; shift 2; gone networks "$@" ;;
+  "rm "*)
+    answer container-rm; shift; code=0
+    for n; do
+      if ! helper "$n"; then
+        case $n in h-*) echo "Error response from daemon: No such container: $n" >&2; code=1 ;; *) gone containers "$n" ;; esac
+      else case $n in stuck*) echo "Error response from daemon: could not kill $n" >&2; code=1 ;; *) drop_helper "$n" ;; esac; fi
+    done
+    exit "$code" ;;
+  "stop "*)
+    shift
+    for n; do ! grep -q "^$n [^d-]" "$S/helpers" 2>/dev/null || drop_helper "$n"; done ;;
+  "pull "*) answer pull; echo "$2" >> "$S/image" ;;
+  "ps "*)
+    answer ps
+    case $all in
+      *' name=^'*) n=${all##*name=^} n=${n%%\$*}; ! grep -Fqx -e "$n" "$S/containers" 2>/dev/null || echo "$n" ;;
+      *publish=*)
+        port=${all##*publish=} port=${port%% *}
+        case $all in
+          *project=p9m*) [ ! -e "$S/running" ] || ! grep -qx "$port" "$S/running" || echo 0123abcd ;;
+          *) [ ! -e "$S/published" ] || sed -n "s/^$port //p" "$S/published" ;;
+        esac ;;
+      # As Docker: each that holds one of the volumes, and without such a filter each that has the label
+      *'label=p9m.helper'*)
+        kind=${all##*label=p9m.helper} kind=${kind%% *}
+        while read -r n of volumes; do
+          case $kind in '') [ "$of" != - ] || continue ;; *) [ "=$of" = "$kind" ] || continue ;; esac
+          case $all in *volume=*) ;; *) echo "$n"; continue ;; esac
+          for v in $volumes; do if has "volume=$v"; then echo "$n"; break; fi; done
+        done 2>/dev/null < "$S/helpers" ;;
+      *volume=*) answer users; v=${all##*volume=}; users_of "${v%% *}" | whose ;;
+      *'"p9m.helper"}}|'*) { listed containers; sed 's/^\([^ ]*\) .*/|\1/' "$S/helpers" 2>/dev/null; } | whose ;;
+      *working_dir*) answer projects ;;
+      *'ps -a --format '*) listed containers ;;
+      *" -a "*) [ ! -e "$S/made" ] || printf '%s\n' c-login c-traefik c-init ;;
+      *) [ ! -e "$S/running" ] || printf '%s\n' c-login c-traefik ;;
+    esac ;;
+  "inspect "*)
+    case $all in
+      # The folder of a sandbox, by the volume that uses names
+      *'range .Mounts'*) sed -n "s|^\([^ ]*\) ${all##* }\$|\1 /mnt/workspace|p" "$S/uses" 2>/dev/null ;;
+      *HostIp*) [ ! -e "$S/running" ] || answer bindings "/p9m-traefik-1 127.0.0.1:$(sed -n 1p "$S/running")" ;;
+      *) if [ -e "$S/running" ]; then answer services 'p9m-login|running|healthy|0|unless-stopped
+traefik|running||0|unless-stopped
+p9m-init|exited||0|no'
+        else printf '%s\n' 'p9m-login|exited|unhealthy|0|unless-stopped'; fi ;;
+    esac ;;
+  "compose version") answer compose-version 5.8.1 ;;
+  "compose "*)
+    # What compose would take from the shell instead of from .env, and where it runs
+    printf '%s|%s|%s\n' "${HTTP_PORT-}" "${COMPOSE_FILE-}${COMPOSE_PROFILES-}" "$PWD" >> "$S/compose-env"
+    # As compose itself: no command goes without a file that COMPOSE_FILE names
+    if ! has -f && [ -e .env ]; then
+      for f in $(setting COMPOSE_FILE .env | tr : " "); do [ -e "$f" ] || { echo "open $PWD/$f: no such file or directory" >&2; exit 1; }; done
+    fi
+    if has up; then
+      { setting HTTP_PORT .env; setting HTTPS_PORT .env; setting P9M_API_PORT .env; } > "$S/running"
+      touch "$S/made"
+      setting HOST_MOUNT_ROOTS .env > "$S/allowed"
+      for v in p9m_sandboxes p9m_registry_data; do grep -qx $v "$S/volumes" 2>/dev/null || echo $v >> "$S/volumes"; done
+      grep -qx "p9m|p9m_registry_data" "$S/labels" 2>/dev/null || echo "p9m|p9m_registry_data" >> "$S/labels"
+      answer up
+    elif has stop && ! has exec; then answer stop; rm -f "$S/running"
+    elif has down; then answer down; rm -f "$S/running" "$S/made"
+    elif has config; then
+      # Once for each service, as compose does: two of them are of the same image
+      printf '%s\n' ghcr.io/csakaszamok/p9m:0.28.0@sha256:x ghcr.io/traefik/traefik:v3 ghcr.io/csakaszamok/registry:3 ghcr.io/csakaszamok/registry:3
+      # Only the files that are named with -f, or all of COMPOSE_FILE
+      has -f || cat "$S/own-images" 2>/dev/null
+    elif has logs; then answer logs 'p9m-1  | a line'
+    else
+      case $all in
+        *'pause.mjs stop'*) answer pause-stop PAUSED=2 ;;
+        *'pause.mjs start'*) answer pause-start RESUMED=2 ;;
+        *'pause.mjs count'*) answer pause-count 'RUNNING=2
+ASLEEP=1' ;;
+        *sign-out-all.mjs*) answer sign-out-all 'Everyone is signed out.' ;;
+        *'sbx.mjs find '*)
+          of=$(word --source "$@")
+          touch "$S/boxes"
+          answer sbx-find "$(while IFS= read -r l; do
+            [ "${l#* }" = "$of" ] || continue
+            echo "NAME=${l%% *}"; grep -Fqx "${l%% *}" "$S/only-read" 2>/dev/null || echo "WRITES=${l%% *}"
+          done < "$S/boxes")" ;;
+        *'sbx.mjs settled'*) answer sbx-settled ;;
+        *'sbx.mjs create '*)
+          of=$(word --source "$@")
+          case ",$(cat "$S/allowed" 2>/dev/null)," in *",$of,"*) ;; *) echo "sbx: $of is not in HOST_MOUNT_ROOTS" >&2; exit 1 ;; esac
+          answer sbx-create "NAME=p9m-k3x9ab
+URL=http://p9m.lvh.me/?open=p9m-k3x9ab"
+          case $all in *' --readonly') echo p9m-k3x9ab >> "$S/only-read" ;; esac
+          echo "p9m-k3x9ab $of" >> "$S/boxes" ;;
+        # Then no container of it holds a volume any more, but with a file held
+        *'sbx.mjs sleep '*) answer sbx-sleep; [ -e "$S/held" ] || { grep -v " ${all##* }\$" "$S/uses" > "$S/left"; mv "$S/left" "$S/uses"; } ;;
+        *'sbx.mjs wake '*) answer sbx-wake ;;
+        *'sbx.mjs awake '*) answer sbx-awake NEXT=20 ;;
+        *'sbx.mjs shell '*) answer sbx-shell "$(printf 'ARG=%s\n' exec -i -t "${all##* }" docker exec -it -u dev -w /mnt/workspace workspace bash -l)" ;;
+      esac
+    fi ;;
+  "exec "*)
+    [ -t 0 ] || [ -e "$S/no-tty" ] || { echo "the input device is not a TTY" >&2; exit 1; }
+    # shellcheck disable=SC1091 # the test's own
+    [ ! -e "$S/session" ] || . "$S/session" ;;
+  "run "*)
+    dir=${all#*source=} dir=${dir%%,target=*}
+    case $dir in [A-Za-z]:*) dir=$(cygpath -u "$dir") ;; esac
+    case $all in
+      *'--entrypoint true'*)
+        port=${all#*127.0.0.1:} port=${port%%:*}
+        if [ -e "$S/unpublishable" ] && grep -qx "$port" "$S/unpublishable"; then
+          echo "docker: Error response from daemon: ports are not available: exposing port TCP 127.0.0.1:$port" >&2; exit 125
+        fi
+        exit 0 ;;
+    esac
+    [ -e "$S/image" ] || { echo "no such image" >&2; exit 125; }
+    case $all in
+      *'--entrypoint find'*)
+        # Done as it is asked, in the mounted folder, also with options in front of it
+        while case $1 in ghcr.io/csakaszamok/p9m:*) false ;; esac; do shift; done
+        shift
+        n=$#
+        for a; do case $a in /p9m*) set -- "$@" "$dir${a#/p9m}" ;; *) set -- "$@" "$a" ;; esac; done
+        shift "$n"
+        answer find
+        exec find "$@" ;;
+    esac
+    env=$dir/.env
+    # set KEY VALUE in .env
+    put() { grep -v "^$1=" "$env" > "$env.new"; echo "$1=$2" >> "$env.new"; mv "$env.new" "$env"; }
+    ports() {
+      put HTTP_PORT "$(option http)"; put HTTPS_PORT "$(option https)"; put P9M_API_PORT "$(option api)"
+      port=$(option http)
+      [ "$port" = 80 ] && port= || port=:$port
+      put PUBLIC_URL "http://p9m.lvh.me$port"
+    }
+    option() { o=${all##*" --$1 "}; echo "${o%% *}"; }
+    case $all in
+      *'run.ts folder '*)
+        of=$(word --path "$@")
+        case $of in [A-Za-z]:*) of=/run/desktop/mnt/host/$(printf %s "${of%%:*}" | tr '[:upper:]' '[:lower:]')$(printf %s "${of#*:}" | tr '\\' /) ;; esac
+        answer folder "SOURCE=$of"; exit ;;
+      *'run.ts root '* | *'run.ts allow '*)
+        of=$(word --source "$@") had=$(setting HOST_MOUNT_ROOTS "$env")
+        case ",$had," in *",$of,"*) there=$of ;; *) there='' ;; esac
+        case $all in *'run.ts root '*) answer root "${there:+ROOT=$there}"; exit ;; esac
+        [ -n "$there" ] || put HOST_MOUNT_ROOTS "${had:+$had,}$of"
+        if [ -n "$there" ]; then answer allow ADDED=no; else answer allow ADDED=yes; fi
+        exit ;;
+    esac
+    set -- "${all##*services/local/run.ts }"
+    case $1 in
+      setup*)
+        new=no
+        if [ ! -e "$env" ]; then
+          new=yes
+          echo 'COMPOSE_FILE=docker-compose.yml:docker-compose.local.yml' > "$env"
+          # shellcheck disable=SC2016 # compose's own
+          echo 'ports: ["127.0.0.1:${HTTP_PORT:-80}:80"]' > "$dir/docker-compose.yml"
+          echo "services: {}" > "$dir/docker-compose.local.yml"
+          put ADMIN_PASSWORD first-password; ports
+        fi
+        put P9M_VERSION "$(option version)"
+        answer setup "URL=$(setting PUBLIC_URL "$env")
+NEW=$new" ;;
+      show*)
+        answer show "URL=$(setting PUBLIC_URL "$env")
+USER=admin
+PASSWORD=$(setting ADMIN_PASSWORD "$env")
+VERSION=$(setting P9M_VERSION "$env")
+HTTP_PORT=$(setting HTTP_PORT "$env")
+HTTPS_PORT=$(setting HTTPS_PORT "$env")
+P9M_API_PORT=$(setting P9M_API_PORT "$env")" ;;
+      password*) put ADMIN_PASSWORD new-password; echo PASSWORD=new-password ;;
+      ports*) ports; echo "URL=$(setting PUBLIC_URL "$env")" ;;
+      next*)
+        if [ -e "$S/steps" ] && [ ! -e "$S/next.exit" ]; then sed -n "s/^$(option installed) /NEXT=/p" "$S/steps"
+        else answer next; fi ;;
+      inventory*) answer inventory 'SANDBOXES=0
+ARCHIVES=0
+BACKUPS=no
+PREFIX=p9m
+VOLUME=p9m_sandboxes' ;;
+    esac ;;
+esac
+exit 0

@@ -9,13 +9,33 @@ const images = fs.readdirSync(templates).flatMap(dir => {
   return Object.entries(compose?.services ?? {}).map(([service, s]) => ({ dir, service, image: s.image ?? '' }))
 })
 // Our own, built weekly and signed: a new sandbox is to have a fresh Claude Code (docs/verify.md)
+// Our own with a version: its digest is there only once a release has published it
+const WORKSPACE = `ghcr.io/csakaszamok/p9m-workspace:${fs.readFileSync('images/workspace/VERSION', 'utf8').trim()}`
 const ROLLING = ['ghcr.io/csakaszamok/p9m-claude-code-minimal:latest', 'ghcr.io/csakaszamok/p9m-claude-code-ecc:latest']
 
 describe('shipped templates', () => {
+  // A change of the image without a new version would reach nobody: a published version is never pushed again
+  it('the workspace template takes the version images/workspace is at', () => {
+    expect(images.filter(i => i.dir === 'workspace').map(i => i.image.split('@')[0])).toEqual([WORKSPACE])
+  })
+  // `./src:/app` in a compose file, and `docker run -v "$PWD":/app`: the terminal's docker sends the path as it has it
+  it('the workspace template has the folder at one path, for the sandbox\'s Docker and in the terminal', () => {
+    const read = (file: string) => fs.readFileSync(file, 'utf8')
+    const { needs_mount } = yaml.load(read('templates/workspace/template.yaml')) as { needs_mount: string }
+    const { services } = yaml.load(read('templates/workspace/compose.yaml')) as { services: { workspace: { volumes: Array<string | { type: string; source: string; target: string }> } } }
+    expect(services.workspace.volumes.filter(v => typeof v !== 'string').map(v => [v.source, v.target])).toEqual([[needs_mount, needs_mount]])
+    const dockerfile = read('images/workspace/Dockerfile')
+    expect(dockerfile).toMatch(new RegExp(`^WORKDIR ${needs_mount}$`, 'm'))
+    expect(dockerfile).toMatch(new RegExp(`--add safe\\.directory ${needs_mount}$`, 'm'))
+    // No second path beside it, a link neither: compose would take that one from $PWD
+    for (const f of ['images/workspace/Dockerfile', 'images/workspace/entry.sh', 'templates/workspace/compose.yaml', 'templates/workspace/template.yaml', 'scripts/sbx.mjs']) {
+      expect(read(f).match(/(?<![\w/])\/workspace\b/g), f).toBeNull()
+    }
+  })
   // A tag moved upstream would run in every new sandbox
   it('name each image by a version and its digest, but for our own weekly ones', () => {
     expect(images.length).toBeGreaterThan(10)
-    const loose = images.filter(i => !ROLLING.includes(i.image) && !/^[\w./-]+:(?!latest@)[\w.-]*\d[\w.-]*@sha256:[0-9a-f]{64}$/.test(i.image))
+    const loose = images.filter(i => !ROLLING.includes(i.image) && i.image !== WORKSPACE && !/^[\w./-]+:(?!latest@)[\w.-]*\d[\w.-]*@sha256:[0-9a-f]{64}$/.test(i.image))
     expect(loose).toEqual([])
   })
   it('have one version of an image in all of them', () => {

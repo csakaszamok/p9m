@@ -23,7 +23,7 @@ vi.mock('node:child_process', async importOriginal => {
 import yaml from 'js-yaml'
 import { hostRootVolume } from '../../../services/dockerFilter/volumeNames'
 import { isHelperCommand } from '../../../services/helperCommands'
-import { brokenMounts, leadsOut, lookAtFolder, lookOf, rememberLooks, type FolderLook } from '../../../services/executor/hostFolders'
+import { brokenMounts, noRootWords, leadsOut, lookAtFolder, lookOf, rememberLooks, type FolderLook } from '../../../services/executor/hostFolders'
 import { withMounts, type HostMount } from '../../../services/hostMounts'
 
 const V = (root: string) => `type=volume,src=${hostRootVolume('p9m', root)}`
@@ -127,7 +127,24 @@ describe('brokenMounts: what a container made from this file would not have', ()
   })
   it('a disk mounted below it would silently be missing: named, with the way out', async () => {
     const look = async () => ({ options: [], below: ['/srv/media/a/disk1'] })
-    expect(await broken(text(['/srv/media/a'], ['/srv/media']), ['/srv/media'], look)).toEqual([['/srv/media/a', expect.stringMatching(/\/srv\/media\/a\/disk1.*name \/srv\/media\/a itself in HOST_MOUNT_ROOTS/)]])
+    expect(await broken(text(['/srv/media/a'], ['/srv/media']), ['/srv/media'], look)).toEqual([['/srv/media/a', expect.stringMatching(/\/srv\/media\/a\/disk1.*name \/srv\/media\/a in HOST_MOUNT_ROOTS instead of \/srv\/media.*one by one/)]])
+  })
+  it('a folder whose own entry is inside a wider one: mounted from the wider one; a file that still names the other volume says so', async () => {
+    const roots = ['/srv/media/a', '/srv/media'], looks: string[][] = []
+    const look = async (host: string, root: string) => { looks.push([host, root]); return fine }
+    const b = (t: string) => brokenMounts(t, { stack: 'p9m', roots, own: OWN, enforce: true, look })
+    expect(await b(bind('/srv/media/a/x'))).toEqual([])
+    expect(await b(text(['/srv/media/a/x'], ['/srv/media']))).toEqual([])
+    expect(looks).toEqual([['/srv/media/a/x', '/srv/media'], ['/srv/media/a/x', '/srv/media']])
+    const [old] = await b(text(['/srv/media/a/x'], ['/srv/media/a']))
+    expect(old.problem).toMatch(/\/srv\/media\/a\/x is mounted from \/srv\/media of HOST_MOUNT_ROOTS now/)
+    expect(old.problem).not.toMatch(/not at or under|not taken/)
+  })
+  it('noRootWords: the entry that is not taken, never one inside another', () => {
+    const o = { roots: ['/srv', '/srv/media/a', '/srv/media'], own: OWN }
+    expect(noRootWords('/srv/x', o)).toMatch(/\/srv holds \/srv\/p9m/)
+    expect(noRootWords('/srv/media/a/x', o)).toMatch(/mounted from \/srv\/media of/)
+    expect(noRootWords('/etc', o)).toMatch(/not at or under/)
   })
   it('Docker cannot mount it, or docker-filter refuses it', async () => {
     const t = text(['/srv/media/a'], ['/srv/media']), v = `/var/lib/docker/volumes/${hostRootVolume('p9m', '/srv/media')}/_data`

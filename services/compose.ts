@@ -72,6 +72,8 @@ async function startUnlessHeld(composePath: string, start: () => Promise<void>):
 
 /** Whether one is under way: its containers may be gone for a moment (composeUpService). */
 export function startUnderWay(composePath: string): boolean { return starts.has(path.resolve(composePath)) }
+/** The sandboxes of which one is under way, whoever asked for it: a migration takes no start claim */
+export const startsNow = (): string[] => [...starts.keys()].map(p => path.basename(path.dirname(p)))
 
 /** A start that began before its sandbox was held ends first: it would bring containers up after the stop. */
 async function startsBeforeHold(composePath: string): Promise<void> {

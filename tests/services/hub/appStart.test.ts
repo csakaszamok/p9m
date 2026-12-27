@@ -79,4 +79,14 @@ describe('the Hub signs people in for invited apps', () => {
     for (const p of ['/', '//evil.com', '/auth/app/start-x', '/auth/app/start?\r\nx']) expect(hubNextAfterSignIn(req(signNext(p))), p).toBeNull()
     expect(hubNextAfterSignIn(req('forged'))).toBeNull()
   })
+  it('with other public ports every way on has the port', async () => {
+    const ports = { ...env, PUBLIC_URL: 'http://p9m.example.com:8080', HTTP_PORT: '8080', HTTPS_PORT: '8443' }
+    const go = async (rd: string) => (await hubStartResponse(at(rd), deps('anna@customer.com', ports))).headers.get('location')!
+    const loc = new URL(await go('http://shop-inv.example.com/a?b=1'))
+    expect(`${loc.origin}${loc.pathname}`).toBe('http://shop-inv.example.com:8080/__p9m/auth')
+    expect(redeemTicket(loc.searchParams.get('ticket')!, 'shop-inv.example.com')).toMatchObject({ sub: 'anna@customer.com' })
+    expect(await go('http://shop-pub.example.com/a')).toBe('http://shop-pub.example.com:8080/a')
+    expect(await go('http://shop-dom.example.com/a')).toBe('http://p9m.example.com:8080/auth/app/start?rd=' + encodeURIComponent('http://shop-dom.example.com:8080/a'))
+    expect((await hubStartResponse(at('http://evil.example:8080/'), deps('anna@customer.com', ports))).status).toBe(400)
+  })
 })

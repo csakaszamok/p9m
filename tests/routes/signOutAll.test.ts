@@ -18,6 +18,9 @@ const { signedOutAt, _resetSignOuts } = await import('../../services/appAccess/s
 const { login, proverForTests, setLoginForTests } = await import('../../services/login/index')
 const { LoginDownError } = await import('../../services/login/client')
 const { ProofRefused } = await import('../../services/login/ops')
+const { withLogin } = await import('../../services/login/context')
+const { ADMIN } = await import('../helpers/fakeWeb')
+const { testProofs } = await import('../helpers/proofs')
 const { tempAuditLog } = await import('../helpers/auditLog')
 
 const ANN = 'ann@example.com'
@@ -113,6 +116,16 @@ describe('POST /users/sign-out-all', () => {
       expect((await res.json()).error).toMatch(/^Everyone is signed out, but .*could not be saved/)
       expect(res.headers.getSetCookie()).toEqual([expect.stringMatching(/^p9m_session=; .*Max-Age=0/)])
     } finally { vi.stubEnv('APP_SIGNOUTS_FILE', good); warn.mockRestore() }
+  })
+
+  it("a script beside the server (sign-out-all.mjs) may: with its own proof, and it is in the audit log", async () => {
+    const proof = testProofs().prove(ADMIN), t = Date.now()
+    const call = vi.fn(async () => ({ at: t }))
+    setLoginForTests({ ...usual!, call: call as never })
+    const res = await withLogin({ scriptProof: proof }, () => ask({}))
+    expect([res.status, await res.json()]).toEqual([200, { at: t }])
+    expect(call.mock.calls).toEqual([['signOutAll', { proof }]])
+    expect((await log.events()).map(e => [e.action, e.outcome, e.actor.via])).toEqual([['session.end_all', 'ok', 'admin-token']])
   })
 
   it('the answer lost: the error goes on, asked once, and the apps\' sign-ins are over all the same', async () => {

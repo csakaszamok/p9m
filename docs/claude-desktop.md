@@ -104,7 +104,7 @@ What it does not do:
 
 ### SSH
 
-The app connects to `agent@<sandbox>-claude-code-tcp.<domain>`, the container's own SSH address, on port 443 through Purgatorium's TLS gateway. The item's SSH config, included on top of `~/.ssh/config`, carries every such name there, also for a session whose sandbox's entry is missing: no p9m session name ever reaches port 22 of what `*.<domain>` points at, the Purgatorium server itself, whose SSH would ask for its own sign-in.
+The app connects to `agent@<sandbox>-claude-code-tcp.<domain>`, the container's own SSH address, on port 443 (or the server's [other port](configuration.md#other-ports-than-80-and-443)) through Purgatorium's TLS gateway. The item's SSH config, included on top of `~/.ssh/config`, carries every such name there, also for a session whose sandbox's entry is missing: no p9m session name ever reaches port 22 of what `*.<domain>` points at, the Purgatorium server itself, whose SSH would ask for its own sign-in.
 
 Before each connection the SSH proxy asks Purgatorium (with the item's sign-in, over Purgatorium's own HTTPS) to wake the sandbox if it sleeps and to start the container if it is not running, and takes the container's SSH host key into the item's `known_hosts`. So there is no host key to confirm, and no changed-key error for a sandbox put back from an archive. A sleeping sandbox connects this way within two minutes.
 

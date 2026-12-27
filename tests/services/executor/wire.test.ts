@@ -205,7 +205,7 @@ describe('what each operation takes', () => {
   it('takes what the web sends today', () => {
     const good: Partial<Record<OpName, unknown>> = {
       'host.info': { want: ['resources', 'runtimes'] },
-      'sandbox.create': { rawName: 'a', innerStack: false, owner: 'a@x.test', ownerKeys: '{"owner":"a@x.test","lines":[]}.sig', limits: { cpus: 1.5, memory: 2 ** 30 }, restoreJob: crypto.randomUUID() },
+      'sandbox.create': { rawName: 'a', innerStack: false, owner: 'a@x.test', ownerKeys: '{"owner":"a@x.test","lines":[]}.sig', limits: { cpus: 1.5, memory: 2 ** 30 }, restoreJob: crypto.randomUUID(), mounts: [{ host: '/srv/data', target: '/data', readonly: true }] },
       'sandbox.setLimits': { name: 'p9m-a', limits: { cpus: 2 } },
       'sandbox.setMounts': { name: 'p9m-a', mounts: [{ host: '/srv/data', target: '/data', readonly: true }] },
       'sandbox.setPorts': { name: 'p9m-a', ports: [{ port: 8080, name: 'web', type: 'http', access: 'public' }], reload: true },

@@ -273,10 +273,13 @@ describe('check-host.sh: a mounted host folder behind a link that leads out of i
     ['the root itself is a link, or behind one', 'mv "$D/root" "$D/there"; ln -s there "$D/root"', ['$D/root', '$D/root/real']],
     ['no root holds it', 'ln -s "$D/out" "$D/l"', ['$D/l']],
   ])('%s: nothing', (_is, make, hosts) => { expect(ofHostFolders(make, hosts)).toBe('') })
-  it('of several roots the longest counts, with spaces and quotes around them', () => {
+  it('of several roots the widest that is taken counts, with spaces and quotes around them', () => {
     const make = 'mkdir "$D/root/sub2"; ln -s ../real "$D/root/sub2/l"'
     expect(ofHostFolders(make, ['$D/root/sub2/l'])).toBe('')
-    expect(ofHostFolders(make, ['$D/root/sub2/l'], '"$D/root, $D/root/sub2/"')).toContain('WARN')
+    expect(ofHostFolders(make, ['$D/root/sub2/l'], '"$D/root/sub2/"')).toContain('WARN')
+    for (const roots of ['"$D/root, $D/root/sub2/"', '"$D/root/sub2/, $D/root"']) expect(ofHostFolders(make, ['$D/root/sub2/l'], roots), roots).toBe('')
+    // $D holds the install folder: the narrower one counts
+    expect(ofHostFolders(make, ['$D/root/sub2/l'], '$D,$D/root/sub2')).toContain('p9m-a mounts the host folder')
   })
   it('no roots, no host folders: nothing', () => { expect(ofHostFolders(':', [], '')).toBe('') })
 })
@@ -298,7 +301,7 @@ describe('check-host.sh: what 0.26 does not take of HOST_MOUNT_ROOTS, and disks 
     }
   })
   it('a disk mounted below a mounted folder: named; not one at the folder itself, and not below a root mounted whole', () => {
-    expect(ofHostFolders(':', ['$D/root/real'], '$D/root', ['$D/root/real/my disk'])).toMatch(/WARN p9m-a mounts the host folder \$D\/root\/real, .*\$D\/root\/real\/my disk.* -> .*\$D\/root\/real.*HOST_MOUNT_ROOTS/)
+    expect(ofHostFolders(':', ['$D/root/real'], '$D/root', ['$D/root/real/my disk'])).toMatch(/WARN p9m-a mounts the host folder \$D\/root\/real, .*\$D\/root\/real\/my disk.* -> name \$D\/root\/real in HOST_MOUNT_ROOTS instead of \$D\/root/)
     expect(ofHostFolders(':', ['$D/root/real'], '$D/root', ['$D/root/real', '$D/root/real2/d'])).toBe('')
     expect(ofHostFolders(':', ['$D/root'], '$D/root', ['$D/root/real/d'])).toBe('')
     // A digit after a space in a name
@@ -372,7 +375,7 @@ describe('check-host.sh: SANDBOX_PREFIX, as services/otherPrefix.ts', () => {
   it.each(['SANDBOX_PREFIX=Team', 'SANDBOX_PREFIX=-x', 'SANDBOX_PREFIX=a.b'])('%s cannot begin a name', line => { expect(ofPrefix(line, {})).toMatch(/^FAIL SANDBOX_PREFIX=\S+ cannot begin a sandbox's name/) })
 })
 
-const GVISOR_FLAGS = '["--net-raw","--allow-packet-socket-write","--overlay2=none"]'
+const GVISOR_FLAGS = '["--net-raw","--allow-packet-socket-write","--allow-suid","--overlay2=none"]'
 /** What it says of gVisor. entry: Docker's runtime list entry (null: none); says: what `runsc --version` prints */
 function ofGvisor(o: { env?: string; entry?: string | null; says?: string; starts?: boolean; threads?: number; desktop?: boolean; locked?: boolean; list?: string; path?: string } = {}): string {
   const reads = /^env_get\(\).*\n[^]*?(?=^has\(\))/m.exec(script)![0]
@@ -422,7 +425,7 @@ describe('check-host.sh: gVisor', () => {
   })
   it.each([
     ['ALLOWED_RUNTIMES=sysbox,gvisor', true], ['DEFAULT_RUNTIME=gvisor', true], ['ALLOWED_RUNTIMES=all', true],
-    ['', false], ['ALLOWED_RUNTIMES=sysbox,kata', false],
+    ['', true], ['ALLOWED_RUNTIMES=sysbox,kata', false],
   ])('%j with gvisor in Docker: checked: %s', (env, checked) => {
     expect(ofGvisor({ env }).includes('== gVisor')).toBe(checked)
   })
@@ -529,9 +532,9 @@ describe('check-host.sh: the folders sandboxes write to', () => {
   it.each(['', 'ALLOWED_RUNTIMES=sysbox', 'ALLOWED_RUNTIMES=gvisor', 'ALLOWED_RUNTIMES=my-runtime'])('%j, not nosuid,nodev: a warning for opt/sandboxes and each folder of HOST_MOUNT_ROOTS, with the fstab line', env => {
     const lines = ofWritable({ env })
     expect(lines).toHaveLength(3)
-    expect(lines[0]).toMatch(/^warn \$D\/p9m\/opt\/sandboxes is not mounted nosuid,nodev: .* -> a self-bind in \/etc\/fstab: \$D\/p9m\/opt\/sandboxes \$D\/p9m\/opt\/sandboxes none bind,nosuid,nodev 0 0$/)
+    expect(lines[0]).toMatch(/^warn \$D\/p9m\/opt\/sandboxes is not mounted nosuid,nodev: .* -> a self-bind in \/etc\/fstab: \$D\/p9m\/opt\/sandboxes \$D\/p9m\/opt\/sandboxes none bind,nosuid,nodev,nofail,x-systemd\.before=docker\.service 0 0$/)
     for (const [i, root] of ['a', 'b'].entries()) {
-      expect(lines[i + 1]).toBe(`warn HOST_MOUNT_ROOTS $D/srv/${root} is not mounted nosuid,nodev: new ones of its folders are taken read-only only, those sandboxes have now stay writable -> for read-write, a self-bind in /etc/fstab: $D/srv/${root} $D/srv/${root} none bind,nosuid,nodev 0 0`)
+      expect(lines[i + 1]).toBe(`warn HOST_MOUNT_ROOTS $D/srv/${root} is not mounted nosuid,nodev: new ones of its folders are taken read-only only, those sandboxes have now stay writable -> for read-write, a self-bind in /etc/fstab: $D/srv/${root} $D/srv/${root} none bind,nosuid,nodev,nofail,x-systemd.before=docker.service 0 0`)
     }
   })
   it('those that are: not a warning', () => {
@@ -557,7 +560,7 @@ describe('check-host.sh: the folders sandboxes write to', () => {
   })
   it('a plain folder with disks below: the self-bind keeps them (rbind)', () => {
     const lines = ofRoots({ roots: '$D/srv/a', mounts: [['srv/a/disk', 'rw,nosuid,nodev']] })
-    expect(lines).toEqual([expect.stringContaining('$D/srv/a $D/srv/a none rbind,nosuid,nodev 0 0')])
+    expect(lines).toEqual([expect.stringContaining('$D/srv/a $D/srv/a none rbind,nosuid,nodev,nofail,x-systemd.before=docker.service 0 0')])
   })
   it('a folder that is a mount of its own: the options go on its line', () => {
     const lines = ofRoots({ roots: '$D/srv/a', mounts: [['srv/a', 'rw,relatime']] })
@@ -867,19 +870,73 @@ describe('check-host.sh: an empty ALLOWED_RUNTIMES is the default list of servic
     expect(ofAllowed('ALLOWED_RUNTIMES=sysbox\nDEFAULT_RUNTIME=kata', kata)).toContain('ALLOWED_RUNTIMES=sysbox,kata')
     expect(ofAllowed('ALLOWED_RUNTIMES=kata\nDEFAULT_RUNTIME=kata', kata)).toBe('')
   })
-  const sysbox = /^ {2}if \[\[ " \$runtimes " != \*" sysbox-runc "\* \]\]; then\n[^]*?(?=^ {2}else\n)/m
-  const missing = (env: string) => ofAllowed(env, { exec: (s: string) => [`${sysbox.exec(s)![0]}  fi\n`] } as unknown as RegExp)
-  it('no sysbox: "only sysbox" is said of a list that says so, not of an empty one', () => {
-    expect(missing('ALLOWED_RUNTIMES=sysbox')).toMatch(/^fail sysbox is not installed: new sandboxes cannot be created \(only sysbox is allowed\)/)
-    const out = missing('')
-    expect(out).toMatch(/^fail sysbox is not installed: /)
-    expect(out).not.toContain('only sysbox')
-    expect(out).toMatch(/unless.* another runtime/)
+})
+
+/** Its "Sandbox runtime" part up to Kata's: gVisor and sysbox, of a host whose Docker has these runtimes */
+function ofHost(env: string, registered: string, desktop = false): string {
+  const reads = /^env_get\(\).*\n[^]*?(?=^has\(\))/m.exec(script)![0]
+  const ge = /^version_ge\(\).*\n/m.exec(script)![0]
+  const wanted = /^allowed_raw=[^]*?(?=^section "System")/m.exec(script)![0]
+  const part = /^ {2}runtimes=\$\(docker info [^]*?(?=^ {2}if \$kata_wanted; then\n)/m.exec(script)![0]
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'check-host-'))
+  fs.writeFileSync(path.join(dir, '.env'), `${env}\n`)
+  const run = ['set -uo pipefail', SAYS, 'has() { false; }', 'timeout() { shift; "$@"; }', `seen=' ' partial=0 LIST=() sysbox_runc=''`,
+    `docker() { case "$*" in *OperatingSystem*) echo '${desktop ? 'Docker Desktop' : 'Ubuntu 24.04'}';; *Runtimes*) echo '${registered} ';; esac; }`,
+    'sysbox_list() { LIST=(); sysbox_runc=stub_runc; }', "stub_runc() { echo 'version: 0.7.2'; }", 'sysbox_programs() { :; }', reads, ge, wanted, part, 'echo "gvisor_wanted=$gvisor_wanted"'].join('\n')
+  try { return execFileSync('bash', ['-s'], { input: run, cwd: dir, encoding: 'utf8' }) } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+}
+
+describe('check-host.sh: gVisor is the default wherever Docker has it, sysbox is optional', { timeout: 60_000 }, () => {
+  const marked = (out: string, what: 'fail' | 'warn') => out.split('\n').filter(l => l.startsWith(`${what} `))
+  it('neither: fails, and names install-gvisor.sh first', () => {
+    for (const env of ['', 'ALLOWED_RUNTIMES=all', 'DEFAULT_RUNTIME=gvisor']) {
+      const [fail, ...more] = marked(ofHost(env, 'runc'), 'fail')
+      expect(more, env).toEqual([])
+      expect(fail, env).toMatch(/^fail neither gVisor nor sysbox is installed/)
+      expect(fail.indexOf('install-gvisor.sh'), env).toBeGreaterThan(0)
+      expect(fail.indexOf('install-gvisor.sh'), env).toBeLessThan(fail.indexOf('nestybox'))
+    }
   })
-  it('no sysbox, and gvisor the default of an empty list: the list without sysbox is the advice', () => {
-    const out = missing('DEFAULT_RUNTIME=gvisor')
-    expect(out).toContain(`ALLOWED_RUNTIMES=(empty: ${list}) allows it`)
-    expect(out).toContain('(e.g. ALLOWED_RUNTIMES=gvisor)')
+  it('neither, on Docker Desktop: the compose file of p9m-gvisor, not the script', () => {
+    const out = ofHost('', 'runc', true)
+    expect(out).toMatch(/^fail neither gVisor nor sysbox.*docker-compose\.desktop\.yml/m)
+    // qemu works there without either
+    expect(out).toContain('(unless they are made with another runtime this host has)')
+    expect(out).not.toContain('install-gvisor')
+  })
+  it('neither, ALLOWED_RUNTIMES=all and Kata registered: gVisor is named all the same, and what else runs is said', () => {
+    expect(ofHost('ALLOWED_RUNTIMES=all', 'runc kata')).toMatch(/^fail neither gVisor nor sysbox.*unless they are made with another runtime.*install-gvisor\.sh/m)
+  })
+  it('DEFAULT_RUNTIME=sysbox with neither: sysbox is what to install, gVisor would not help', () => {
+    const [fail, ...more] = marked(ofHost('DEFAULT_RUNTIME=sysbox', 'runc'), 'fail')
+    expect(more).toEqual([])
+    expect(fail).toMatch(/^fail sysbox is not installed.*install sysbox/)
+    expect(fail).not.toContain('gVisor is the default')
+  })
+  it('only sysbox: a warning that names the script; none with a DEFAULT_RUNTIME of your own', () => {
+    const out = ofHost('', 'runc sysbox-runc')
+    expect(marked(out, 'fail')).toEqual([])
+    expect(marked(out, 'warn')).toEqual([expect.stringMatching(/gVisor.*is not installed.*run on sysbox.*install-gvisor\.sh/)])
+    expect(marked(ofHost('DEFAULT_RUNTIME=sysbox', 'runc sysbox-runc'), 'warn')).toEqual([])
+  })
+  it('only sysbox, and a list without gvisor: the word to add', () => {
+    expect(marked(ofHost('ALLOWED_RUNTIMES=sysbox', 'runc sysbox-runc gvisor'), 'warn')).toEqual([expect.stringContaining('ALLOWED_RUNTIMES=sysbox,gvisor')])
+  })
+  it('only gVisor: passes, and its checks run', () => {
+    for (const env of ['', 'ALLOWED_RUNTIMES=all', 'ALLOWED_RUNTIMES=gvisor', 'DEFAULT_RUNTIME=gvisor']) {
+      const out = ofHost(env, 'runc gvisor')
+      expect([...marked(out, 'fail'), ...marked(out, 'warn')], env).toEqual([])
+      expect(out, env).toContain('gvisor_wanted=true')
+    }
+  })
+  it('both: passes, and both are checked', () => {
+    const out = ofHost('', 'runc sysbox-runc gvisor')
+    expect([...marked(out, 'fail'), ...marked(out, 'warn')]).toEqual([])
+    expect(out).toContain('gvisor_wanted=true')
+  })
+  it('a list that names sysbox where there is none: still fails', () => {
+    expect(ofHost('ALLOWED_RUNTIMES=sysbox', 'runc gvisor')).toMatch(/^fail sysbox is not installed: new sandboxes cannot be created \(only sysbox is allowed\)/m)
+    for (const env of ['ALLOWED_RUNTIMES=sysbox,gvisor', 'DEFAULT_RUNTIME=sysbox']) expect(ofHost(env, 'runc gvisor'), env).toMatch(/^fail sysbox is not installed, but /m)
   })
 })
 
@@ -915,5 +972,32 @@ describe('check-host.sh: nothing that others than root can write to is run', () 
     expect(out).toContain('warn gVisor was not run')
     expect(out).not.toContain('gVisor release-')
     expect(out).not.toContain('test container started')
+  })
+})
+
+/** The Ports section with these lines in .env, these ports taken */
+function ofPorts(env: string, busy: string[] = []): string {
+  const reads = /^env_get\(\).*\n[^]*?(?=^has\(\))/m.exec(script)![0]
+  const part = /^http_port=[^]*?^for port in [^]*?^done\n/m.exec(script)![0]
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'check-host-'))
+  fs.writeFileSync(path.join(dir, '.env'), env)
+  return execFileSync('bash', ['-c', `set -uo pipefail\nok() { echo "ok $1"; }\nfail() { echo "fail $1 | $2"; }\nhas() { true; }\ndocker_ok=false\nss() { case " ${busy.map(p => `:${p}`).join(' ')} " in *" \${2##* } "*) echo taken;; esac; }\n${reads}${part}`], { cwd: dir, encoding: 'utf8' })
+}
+
+describe('check-host.sh: the ports Purgatorium takes', () => {
+  it('80, 443 and 8081 without a word in .env', () => {
+    expect(ofPorts('A=1\nHTTP_PORT=\n')).toBe('ok port 80 is free\nok port 443 is free\nok port 8081 is free\n')
+    expect(ofPorts('A=1\n', ['80'])).toMatch(/^fail port 80 is in use \| Purgatorium's Traefik needs 80 and 443, its API 8081: /)
+  })
+  it('those of .env: a taken 80 is no trouble then', () => {
+    const env = 'HTTP_PORT=8080\nHTTPS_PORT="8443" # ours\nP9M_API_PORT=8181\n'
+    expect(ofPorts(env, ['80'])).toBe('ok port 8080 is free\nok port 8443 is free\nok port 8181 is free\n')
+    expect(ofPorts(env, ['8443'])).toMatch(/^fail port 8443 is in use \| Purgatorium's Traefik needs 8080 and 8443, its API 8181: /m)
+  })
+  // They go into docker's filter, a sed script and a pattern further on
+  it.each(['0', '65536', '100000', '80 81', '8080/tcp', '127.0.0.1:8080', '80|.*', 'x'])('%s is no port: said, with the name of the setting, and not used', bad => {
+    const said = (name: string, usual: number) => `fail ${name} in .env is not a port: ${bad} | a number from 1 to 65535, or empty for ${usual}`
+    expect(ofPorts(`HTTP_PORT=${bad}\nHTTPS_PORT=${bad}\nP9M_API_PORT=${bad}\n`).trimEnd().split('\n')).toEqual([
+      said('HTTP_PORT', 80), said('HTTPS_PORT', 443), said('P9M_API_PORT', 8081), 'ok port 80 is free', 'ok port 443 is free', 'ok port 8081 is free'])
   })
 })

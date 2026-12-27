@@ -2,8 +2,12 @@ import type { Handler } from '../ops'
 
 const ops = async () => (await import('../sandboxOps')).sandboxOps
 
-const start: Handler<'sandbox.start'> = async (_caller, { name, sleep, unlessUnderWay }) =>
-  (await ops()).startSandbox(name, { ...(sleep ? { sleep } : {}), ...(unlessUnderWay ? { unlessUnderWay } : {}) })
+const start: Handler<'sandbox.start'> = async (caller, { name, sleep, unlessUnderWay }) => {
+  // The whole server is being stopped (pause.ts): only a person starts one then. Here and not at each caller, so that a
+  // new one of Purgatorium's own cannot forget it
+  if (caller.role === 'system' && (await import('../pausedList')).pausing()) return { result: 'under_way' }
+  return (await ops()).startSandbox(name, { ...(sleep ? { sleep } : {}), ...(unlessUnderWay ? { unlessUnderWay } : {}) })
+}
 const stop: Handler<'sandbox.stop'> = async (_caller, { name }) => (await ops()).stopSandbox(name)
 const restart: Handler<'sandbox.restart'> = async (_caller, { name }) => (await ops()).restartSandbox(name)
 const resume: Handler<'sandbox.resume'> = async (_caller, { name }) => (await ops()).resumeSandbox(name)
@@ -29,9 +33,12 @@ const remove: Handler<'sandbox.remove'> = async (_caller, { name, archive }) => 
   await (await ops()).discardSandbox(name)
   return { archiveDir: '', archived: false }
 }
+const pauseAll: Handler<'sandboxes.pause'> = async () => (await import('../pause')).pauseAll()
+const resumePaused: Handler<'sandboxes.resume'> = async () => (await import('../pause')).resumePaused()
 
 export const lifecycle = {
   'sandbox.create': create, 'sandbox.created': created, 'sandbox.remove': remove,
   'sandbox.start': start, 'sandbox.stop': stop, 'sandbox.restart': restart, 'sandbox.resume': resume,
   'sandbox.deepSleep': deepSleep, 'sandbox.wake': wake, 'sandbox.wakeEnded': wakeEnded,
+  'sandboxes.pause': pauseAll, 'sandboxes.resume': resumePaused,
 }

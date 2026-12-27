@@ -7,6 +7,9 @@ inputs:
   tag:
     description: The release's tag, vX.Y.Z
     required: true
+  p9m-digest:
+    description: The digest of Purgatorium's image (release-images), by which the launcher takes it
+    required: true
   github-token:
     description: To download this run's artifact "sboms" (actions read)
     required: true
@@ -25,14 +28,28 @@ runs:
       env:
         GH_TOKEN: ${{ inputs.github-token }}
         TAG: ${{ inputs.tag }}
+        P9M_DIGEST: ${{ inputs.p9m-digest }}
       run: |
-        # The install files of this release: the compose file, the scripts, and env.example (no leading dot in an asset name)
+        # The install files of this release: the compose files, the scripts, and env.example (no leading dot in an asset name)
         mkdir dist
-        cp docker-compose.yml docker-compose.desktop.yml check-host.sh scripts/install-kata.sh scripts/install-gvisor.sh dist/
+        cp docker-compose.yml docker-compose.desktop.yml docker-compose.local.yml check-host.sh scripts/install-kata.sh scripts/install-gvisor.sh dist/
         cp .env.example dist/env.example
         cp scripts/windows-vm/cloud-init.yaml dist/windows-vm-cloud-init.yaml
         sed "s/^P9M_RELEASE=.*/P9M_RELEASE=$TAG/" setup.sh > dist/setup.sh
         grep -q "^P9M_RELEASE=$TAG\$" dist/setup.sh
+        # The launcher for a computer of one's own (Windows; install.sh is not released) takes the image by its digest.
+        # With an empty one it would download none at all, so nothing is signed with a line that was not filled in
+        [[ $P9M_DIGEST =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest of the p9m image for the launcher, but: '$P9M_DIGEST'" >&2; exit 1; }
+        # fill EMPTY FILLED: that one whole line, which has to be there
+        fill() {
+          grep -Fxq -- "$1" dist/install.ps1 || { echo "::error::install.ps1 has no line $1 for the release to fill in" >&2; exit 1; }
+          awk -v empty="$1" -v filled="$2" '{ print ($0 == empty ? filled : $0) }' dist/install.ps1 > filled
+          cat filled > dist/install.ps1
+        }
+        [ -f install.ps1 ] || { echo "::error::install.ps1 is missing" >&2; exit 1; }
+        cp install.ps1 dist/
+        fill "\$P9M_RELEASE = ''" "\$P9M_RELEASE = '$TAG'"
+        fill "\$P9M_DIGEST = ''" "\$P9M_DIGEST = '$P9M_DIGEST'"
         # and what is in its images
         # GitHub may answer 404 for some seconds after the upload
         for try in 1 2 3 4 5 6 7 8 9 10; do
