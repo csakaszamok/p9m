@@ -132,6 +132,8 @@ const SESSION_ONLY = [
   'GET me/active', 'POST me/active',
   // A certificate outlives the token that made it, and is not a token's to take away
   'POST certificates', 'DELETE certificates/[id]', 'POST certificates/invitations', 'DELETE certificates/invitations/[id]',
+  // What an agent deleted by mistake must still be there
+  'DELETE archives/[id]',
 ]
 const TOKEN_ONLY = [
   // A token revoking itself (the desktop app signing out): a session has no token to revoke

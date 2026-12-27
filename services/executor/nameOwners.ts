@@ -6,7 +6,7 @@ import { deletedSandboxes } from '../backup/state'
 import { rawNameOf, sandboxName } from '../naming'
 import { isRemoving } from '../removing'
 import { identityOf } from '../sandboxIdentity'
-import { archiveDir, isNobodys, listSandboxDirs, sandboxDir, unsureOwner } from '../sandboxPaths'
+import { archiveDir, archivedAs, isNobodys, listSandboxDirs, sandboxDir, unsureOwner } from '../sandboxPaths'
 import { creatingDone, isCreating, markCreating } from './busy'
 import { executorFile } from './data'
 import { ExecutorError } from './errors'
@@ -64,8 +64,6 @@ function live(): Map<string, string | null> {
 /** Who had a removed one. owner null: somebody, not known who; undefined: this record cannot say */
 interface Claim { owner: string | null | undefined; at?: string }
 
-const ARCHIVE = /^(.+)-(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)-(\d\d)-(\d{3})Z$/
-
 /** The removed ones, as far as the archives and the list of deleted sandboxes whose backups are kept say */
 function removedClaims(): Map<string, Claim[]> {
   const out = new Map<string, Claim[]>()
@@ -81,14 +79,14 @@ function removedClaims(): Map<string, Claim[]> {
     let archives: string[] = []
     try { archives = fs.readdirSync(path.join(archiveDir(), o)) } catch (err) { if ((err as NodeJS.ErrnoException).code !== 'ENOTDIR') throw err }
     for (const a of archives) {
-      const m = ARCHIVE.exec(a)
-      if (!m) continue
-      const at = `${m[2]}T${m[3]}:${m[4]}:${m[5]}.${m[6]}Z`
+      const said = archivedAs(a)
+      if (!said) continue
+      const { name, at } = said
       try {
         const { owner, leftover } = JSON.parse(fs.readFileSync(path.join(archiveDir(), o, a, 'manifest.json'), 'utf8')) as { owner?: unknown; leftover?: unknown }
         // A half-deleted one's says admin also when its owner was not known
-        add(m[1], { owner: leftover === true && owner === 'admin' ? undefined : sure(owner), at })
-      } catch { add(m[1], { owner: null, at }) }
+        add(name, { owner: leftover === true && owner === 'admin' ? undefined : sure(owner), at })
+      } catch { add(name, { owner: null, at }) }
     }
   }
   for (const d of deletedSandboxes()) add(d.name, { owner: sure(d.owner), at: d.deletedAt })
@@ -225,6 +223,14 @@ export function removedNames(): RemovedName[] {
     ...[...s.names].map(([name, e]) => ({ name, owner: e.owner, ...(e.removedAt ? { removed_at: e.removedAt } : {}), images: pushed.has(name) })),
     ...[...pushed].filter(raw => !s.names.has(raw)).map(name => ({ name, owner: null, images: true })),
   ].filter(n => free(n.name)).sort((a, b) => a.name < b.name ? -1 : 1)
+}
+
+/** Whether images are left under a removed sandbox's name that are this owner's: no sandbox has the name, and it is theirs. Never throws */
+export function imagesLeft(raw: string, owner: string): boolean {
+  try {
+    const e = known().names.get(raw), name = sandboxName(raw)
+    return !!e?.owner && sameOwner(e.owner, owner) && sandboxDir(name) === null && !isCreating(name) && hasNamespace(raw)
+  } catch { return false }
 }
 
 const refused = (why: string) => new ExecutorError(409, why)

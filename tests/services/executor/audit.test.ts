@@ -81,9 +81,9 @@ describe("an executor call's event", () => {
     expect(auditOfCall(call('timers.restartCompanions', 500))).toMatchObject({ outcome: 'failed' })
   })
 
-  it('what keeps the container list and is written all the same: only what gives out a secret key or sets something', () => {
+  it('what keeps the container list and is written all the same: only what gives out a secret key, sets or deletes something', () => {
     const written = [...KEEPS_LIST, ...Object.keys(readOps)].filter(op => auditOfCall(call(op, 200)))
-    expect(written.sort()).toEqual(['egress.ping', 'inner.keys', 'sandbox.generatedKey'])
+    expect(written.sort()).toEqual(['archive.delete', 'egress.ping', 'inner.keys', 'sandbox.generatedKey'])
   })
 
   it("a sandbox's Docker that does not answer is no event: it is asked every 10 s, and by an open tab every 2 s; a refusal is one", () => {

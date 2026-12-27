@@ -1230,6 +1230,23 @@ describe('archiveSandbox', () => {
     expect(done.detail).toEqual({ archived: true })
   })
 
+  it('its archive says that not all is removed until all is: a delete that fails leaves that there, a leftover\'s too', async () => {
+    const notes: string[] = []
+    const NOTE = /^\/opt\/archive\/admin\/[^/]+\/not-all-removed$/
+    const write = vi.mocked(fs.writeFileSync).getMockImplementation()!, rm = vi.mocked(fs.rmSync).getMockImplementation()!
+    vi.mocked(fs.writeFileSync).mockImplementation((p, ...rest) => { if (NOTE.test(String(p))) notes.push('note'); return write(p, ...rest) })
+    vi.mocked(fs.rmSync).mockImplementation((p, o) => { if (NOTE.test(String(p))) notes.push('taken away'); return rm(p, o) })
+    vi.mocked(removeVolume).mockImplementation(async () => { notes.push('volume') })
+    for (const gone of [false, true]) {
+      if (gone) vi.mocked(fs.existsSync).mockImplementation(realExists)
+      notes.length = 0; await sandboxService.archiveSandbox(ADMIN, name)
+      expect(notes).toEqual(['note', 'volume', 'taken away'])
+      notes.length = 0; vi.mocked(removeVolume).mockRejectedValueOnce(new Error('in use'))
+      await expect(sandboxService.archiveSandbox(ADMIN, name)).rejects.toThrow('in use')
+      expect(notes).toEqual(['note'])
+    }
+  })
+
   it('archives volumes and config before removing anything', async () => {
     const archive = await sandboxService.archiveSandbox(ADMIN, name)
     expect(archive).toMatch(new RegExp(`^/opt/archive/admin/${name}-`))
@@ -1284,7 +1301,7 @@ describe('archiveSandbox', () => {
       vi.mocked(backupState).mockReturnValue(state)
       await sandboxService.archiveSandbox(ADMIN, name)
       expect(steps.slice(-2)).toEqual(['rmdir', 'record'])
-      expect(recordDeleted).toHaveBeenCalledWith({ backupId: 'id1', name, owner: 'ann@x.io', runtime: 'sysbox', deletedAt: expect.stringMatching(/^\d{4}-.*Z$/), backups: state.backups })
+      expect(recordDeleted).toHaveBeenCalledWith({ backupId: 'id1', name, owner: 'ann@x.io', runtime: 'sysbox', archive: expect.stringMatching(new RegExp(`^${name}-\\d{4}-[^/]*Z$`)), deletedAt: expect.stringMatching(/^\d{4}-.*Z$/), backups: state.backups })
     })
     it("of one brought back from another server's backups are not: that server may still make them", async () => {
       vi.mocked(backupState).mockReturnValue({ ...state, foreign: { enabled: true } })

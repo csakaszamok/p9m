@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- **Archived sandboxes have a page of their own, and can be deleted for good** ([Deleting an archive for good](docs/archive.md#deleting-an-archive-for-good)): each with its date and size, and if you like together with the images and backups left of it. The sandbox's name must be typed in. Deleting a sandbox still only archives it, and nothing is deleted by itself.
+
 ## [0.29.3-preview] - 2026-12-27
 
 Client certificates: what was still missing for everyday use, and a new version of the image registry. Take this release's `docker-compose.yml`. The images in the registry stay as they are.

@@ -21,7 +21,7 @@ import type { Usage } from '../usageSampler'
 import type { DrainAnswer } from './events'
 import type { Cursor } from './journal'
 import type { TerminalResume } from '../terminalResume'
-import type { Busy, Caller, CreatedSandbox, DockerStats, Download, HostInfo, RegistryAccess, Removed, RemovedName, SandboxMeta, SandboxState, ShellHandle, StartAnswer, WakeAnswer } from './types'
+import type { ArchivedSandbox, Busy, Caller, CreatedSandbox, DeletedArchive, DockerStats, Download, HostInfo, RegistryAccess, Removed, RemovedName, SandboxMeta, SandboxState, ShellHandle, StartAnswer, WakeAnswer } from './types'
 
 type None = Record<string, never>
 export type RestoreJobPhase = 'preparing' | 'prepared' | 'created' | 'committed' | 'done' | 'failed'
@@ -85,6 +85,13 @@ export interface ExecutorOps {
   'sandboxes.list': { in: { name?: string }; out: Array<SandboxMeta & { busy?: Busy }> }
   /** The owner of every archived (deleted) sandbox */
   'archive.owners': { in: None; out: string[] }
+  /** The archives of the caller's deleted sandboxes; the admin's: everyone's */
+  'archive.list': { in: None; out: ArchivedSandbox[] }
+  /**
+   * One for good. typed: the sandbox's name, as the caller typed it; images, backups: these too. No token. An error with
+   * imagesGone: the images went, the archive did not
+   */
+  'archive.delete': { in: { id: string; typed: string; images?: true; backups?: true }; out: DeletedArchive }
   /** listed: for a list's rows, as the last list showed it: inspected again only when its status changed since */
   'sandbox.state': { in: Named & { listed?: boolean }; out: (SandboxState & { busy?: Busy }) | null }
   /** Also for one without containers (being created, waking from deep sleep), which has no state */

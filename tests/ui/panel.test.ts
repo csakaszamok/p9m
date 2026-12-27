@@ -352,7 +352,7 @@ describe('overview', () => {
     expect(html).toMatch(/Running[\s\S]*?class="ov-num">1<small> \/ 3<\/small>/)
     expect(html).toContain('2 more can run')
     expect(html).toContain('not counted')
-    expect(html).toMatch(/Archived[\s\S]*?class="ov-num">4</)
+    expect(html).toMatch(/<a href="\/archived"[^>]*>(?:(?!<\/a>)[\s\S])*class="ov-num">4</)
     expect(html).toContain('1 over its disk limit')
     expect(html).not.toContain('Per owner')
   })
@@ -1523,6 +1523,21 @@ describe('Portainer made before the server had a certificate', () => {
   it('is shown: its address is compared by name, http and https having ports of their own', () => {
     const html = P.renderPanel({ ...running, tunnel_urls: ['shop-portainer.lvh.me:8443'], extras: { portainer_url: 'http://shop-portainer.lvh.me:8080', portainer_password: 'x' } }, ctx)
     expect(panelOf(html, 'access')).toContain('rd=http%3A%2F%2Fshop-portainer.lvh.me%3A8080%2F')
+  })
+})
+
+describe('the archived sandboxes', () => {
+  const a = (o: object) => ({ name: 'p9m-shop', owner: 'ann', archived_at: '2026-12-01T10:20:30.400Z', size: 1024 ** 3, images: false, backups: 0, ...o })
+  it('what else is kept, and the sizes together', () => {
+    expect([a({}), a({ images: true }), a({ backups: 1 }), a({ images: true, backups: 3 })].map(P.archiveKept)).toEqual(['', 'images', '1 backup', 'images, 3 backups'])
+    expect(P.archiveTotal([a({}), a({ size: null }), a({ size: 1024 ** 3 / 2 })])).toBe('3 archived · 1.5 GB')
+    expect(P.archiveTotal([])).toBe('')
+  })
+  it('its columns: the owner for the admin only; the largest first', () => {
+    expect(P.archiveColumns(false).map((c: { label: string }) => c.label)).toEqual(['Name', 'Archived', 'Size', 'Also kept', ''])
+    expect(P.archiveColumns(true).map((c: { label: string }) => c.label)).toContain('Owner')
+    const list = [a({ name: 'none', size: null }), a({ name: 'big', size: 9 }), a({ name: 'small', size: 1 })]
+    expect(P.sortRows(list, P.archiveColumns(true), { key: 'Size', desc: true }).map((x: { name: string }) => x.name)).toEqual(['big', 'small', 'none'])
   })
 })
 

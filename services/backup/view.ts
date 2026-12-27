@@ -9,7 +9,7 @@ import { beingMade, nameInUse, restoreFailed, underWay } from './requests'
 import { jobOf } from './run'
 import { askedOf } from './scheduler'
 import { describe } from './schedule'
-import { backupState, deletedSandboxes, storedOf, type BackupEntry, type BackupState, type RestoreResult } from './state'
+import { backupState, keptSandboxes, storedOf, type BackupEntry, type BackupState, type RestoreResult } from './state'
 import { lastUpkeep, storageSize, type UpkeepResult } from './upkeep'
 import { DAMAGED, FOREIGN_TEXT, NOT_BACKED_UP, QEMU_NO_BACKUPS, beingMadeText, entryNote, failedText, lastText, restoreText, shortName, type Words } from './words'
 
@@ -131,7 +131,7 @@ export function backupOverview(config: Pick<BackupConfig, 'keepDeletedMs'>): { u
   const measured = storageSize()
   if (measured) storage = { size: measured.size, measured_at: measured.at }
   try {
-    deleted = deletedSandboxes().filter(d => d.backups.length > 0).map(d => {
+    deleted = keptSandboxes().filter(d => d.backups.length > 0).map(d => {
       const until = Date.parse(d.deletedAt) + config.keepDeletedMs
       return { name: d.name, owner: d.owner, deleted_at: d.deletedAt, kept_until: isNaN(until) ? null : new Date(until).toISOString(), backups: d.backups.length, last_backup_at: d.backups[0]?.at ?? null }
     })

@@ -113,6 +113,9 @@ export function jobById(id: string): RestoreJob | undefined {
 export const makingFrom = (backupId: string, owner: string): string[] =>
   [...jobs.values()].filter(j => unfinished(j) && j.backupId === backupId && j.owner === owner).map(j => j.name)
 
+/** Whether a sandbox is being made from the backups with this id, whoever asked for it */
+export const restoringFrom = (backupId: string): boolean => [...jobs.values()].some(j => unfinished(j) && j.backupId === backupId)
+
 /** A job for that sandbox name, not yet finished */
 export const jobFor = (name: string): RestoreJob | undefined => [...jobs.values()].find(j => unfinished(j) && j.name === name)
 

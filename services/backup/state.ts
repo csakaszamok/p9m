@@ -114,7 +114,11 @@ export function newBackupState(schedule: Schedule, now = new Date()): BackupStat
 }
 
 /** A sandbox Purgatorium deleted and whose backups are still kept. */
-export interface DeletedSandbox { backupId: string; name: string; owner: string; runtime: string; deletedAt: string; backups: BackupEntry[]; lastRestore?: RestoreResult }
+export interface DeletedSandbox { backupId: string; name: string; owner: string; runtime: string; deletedAt: string; backups: BackupEntry[]; lastRestore?: RestoreResult
+  /** The folder of the archive from the same delete; none before 0.29.4 */
+  archive?: string
+  /** Its archive was deleted for good, and its backups with it: they leave the storage at the scheduler's next round */
+  forget?: true }
 
 export const deletedFile = () => process.env.BACKUPS_DELETED_FILE ?? executorFile('backups-deleted.json')
 
@@ -129,3 +133,6 @@ export function deletedSandboxes(): DeletedSandbox[] {
     throw new Error(`data/executor/backups-deleted.json cannot be read: ${err instanceof Error ? err.message : err}`)
   }
 }
+
+/** Those whose backups are still offered */
+export const keptSandboxes = (): DeletedSandbox[] => deletedSandboxes().filter(d => !d.forget)

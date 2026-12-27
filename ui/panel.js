@@ -229,6 +229,20 @@
       { label: 'Opens', value: certificateOpens }, { label: 'Created', desc: true, value: c => timeValue(c.created_at) }, { label: 'Works until', value: c => timeValue(c.expires_at) }, { label: '' },
     ]
   }
+  function archiveColumns(isAdmin) {
+    return [
+      { label: 'Name', value: a => a.name }, ...(isAdmin ? [{ label: 'Owner', value: a => a.owner }] : []), { label: 'Archived', desc: true, value: a => timeValue(a.archived_at) },
+      { label: 'Size', desc: true, value: a => a.size ?? -1 }, { label: 'Also kept', title: 'What else is left of it: images in the registry, backups', value: a => archiveKept(a) }, { label: '' },
+    ]
+  }
+  /** What else is left of an archived sandbox, in words */
+  const archiveKept = a => [a.images ? 'images' : '', a.backups ? backupCount(a.backups) : ''].filter(Boolean).join(', ')
+  const backupCount = n => `${n} backup${n === 1 ? '' : 's'}`
+  /** The sizes together, for the page's head */
+  function archiveTotal(list) {
+    if (!list.length) return ''
+    return `${list.length} archived · ${fmtBytes(list.reduce((n, a) => n + (a.size ?? 0), 0))}`
+  }
   const certificateState = (c, now = Date.now()) => c.revoked_at ? 'revoked' : Date.parse(c.expires_at) <= now ? 'expired' : 'valid'
   /** The switch as it stands, for the admin's mTLS certificates page */
   const certificateSwitch = s => s.required
@@ -938,7 +952,7 @@
         listHref(ctx.isAdmin ? 'status=running' : '')),
       card('asleep', 'Asleep', dot('asleep'), c.asleep, ctx.isAdmin ? 'wake on the next request' : 'wake on the next request · not counted', listHref(ctx.isAdmin ? 'status=exited' : '')),
       card('deep', 'Deep sleep', dot('deep'), c.deep_sleep, 'containers freed, data kept · not counted', listHref(ctx.isAdmin ? 'status=deep_sleep' : '')),
-      card('archived', 'Archived', dot('archived'), c.archived, 'deleted, kept, not counted'),
+      card('archived', 'Archived', dot('archived'), c.archived, 'deleted, kept, not counted', '/archived'),
       ...(over.length ? [card('warn', 'Disk', '⚠', over.length, `${over.length} over its disk limit`, listHref(''))] : []),
       ...(bk && (bk.problems || bk.upkeep) ? [card('warn', 'Backups', '⚠', bk.problems || 'failed', [bk.problems ? `${bk.problems} with a problem` : '', bk.upkeep ? 'the upkeep failed' : ''].filter(Boolean).join(' · '), '#ov-backups')] : []),
     ]
@@ -1137,7 +1151,7 @@ iwr -UseBasicParsing ${origin}/assets/p9m-ssh.ps1 -OutFile "$HOME/.ssh/p9m-ssh.p
     }
   }
 
-  const api = { certificateOpens, certificateColumns, invitationColumns, certificateState, certificateSwitch, certificateFile, connectTexts, mustShow, moreList, newSandboxBody, runtimeOption, unnamedKey, nowNamed, pendingRows, alsoUnmounted, nowInDeepSleep, gonePanel, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, portsUnchanged, TCP_WARNING, backupsSection, backupsOverview, backupMark, movedMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, removedNamesBox, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, diskBreakdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS, wakingHtml }
+  const api = { archiveColumns, archiveKept, archiveTotal, backupCount, certificateOpens, certificateColumns, invitationColumns, certificateState, certificateSwitch, certificateFile, connectTexts, mustShow, moreList, newSandboxBody, runtimeOption, unnamedKey, nowNamed, pendingRows, alsoUnmounted, nowInDeepSleep, gonePanel, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, portsUnchanged, TCP_WARNING, backupsSection, backupsOverview, backupMark, movedMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, removedNamesBox, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, diskBreakdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS, wakingHtml }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mPanel = api
 })(typeof window !== 'undefined' ? window : globalThis)

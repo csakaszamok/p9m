@@ -33,6 +33,7 @@ export const ACTIONS: Record<string, ActionEntry> = {
   'GET settings/ssh-keys': off(PAGE),
   'GET settings/tokens': off(PAGE),
   'GET settings/certificates': off(PAGE),
+  'GET archived': off('a page; its data comes from GET /archives'),
   'GET settings/audit': off('a page; its data comes from GET /audit'),
   'GET settings/egress': off('a page; its data comes from GET egress/settings and egress/waiting'),
   'GET assets/[file]': off('static files of the web UI'),
@@ -85,6 +86,9 @@ export const ACTIONS: Record<string, ActionEntry> = {
   // Sandboxes
   // The target names the sandbox made
   'POST sandboxes': { action: 'sandbox.create', detail: ['template', 'runtime', 'mounts'] },
+  'GET archives': off('a list of archived sandboxes: names, dates and sizes'),
+  // For good; what else of it went
+  'DELETE archives/[id]': { action: 'archive.delete', detail: ['images', 'backups', 'size'] },
   'DELETE sandboxes/[name]': { action: 'sandbox.delete', target: sandbox, detail: ['archived'] },
   'PATCH sandboxes/[name]': { action: 'sandbox.update', target: sandbox, detail: ['idle_timeout', 'deep_sleep_after', 'cpus', 'memory', 'disk'] },
   'POST sandboxes/[name]/start': { action: 'sandbox.start', target: sandbox, detail: ['sleep'] },

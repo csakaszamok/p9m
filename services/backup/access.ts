@@ -6,7 +6,7 @@ import type { Principal } from '../principal'
 import yaml from 'js-yaml'
 import { composePathOf } from '../sleepSettings'
 import { listSandboxDirs, unsureOwner, type SandboxDirEntry } from '../sandboxPaths'
-import { backupState, deletedSandboxes, type BackupEntry, type DeletedSandbox } from './state'
+import { backupState, keptSandboxes, type BackupEntry, type DeletedSandbox } from './state'
 
 /** Who may do what with a sandbox's backups, and whose a backup is. */
 
@@ -56,7 +56,7 @@ export function sourceOf(backupId: string): BackupSource | null {
   })
   // Two with one id (a directory copied by hand): the same
   if (live.length) return live.length === 1 ? live[0] : null
-  const deleted = deletedSandboxes().find(d => d.backupId === backupId)
+  const deleted = keptSandboxes().find(d => d.backupId === backupId)
   if (!deleted || typeof deleted.owner !== 'string' || !deleted.owner) return null
   return { backupId, name: deleted.name, owner: deleted.owner, live: false, backups: deleted.backups }
 }
@@ -90,7 +90,7 @@ export function sandboxesFor(actor: Actor): SandboxDirEntry[] {
 
 /** The same of those that were deleted, with backups left. */
 export function deletedFor(actor: Actor): DeletedSandbox[] {
-  return deletedSandboxes().filter(d => typeof d.owner === 'string' && d.owner !== '' && mayDeleted(actor, d.owner, 'see') && d.backups.length > 0)
+  return keptSandboxes().filter(d => typeof d.owner === 'string' && d.owner !== '' && mayDeleted(actor, d.owner, 'see') && d.backups.length > 0)
 }
 
 /** One of them; someone else's is reported exactly like a missing one. */

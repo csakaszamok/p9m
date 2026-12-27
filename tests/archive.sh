@@ -145,6 +145,7 @@ ARCHIVE=$(echo "$DEL" | grep -o '"archive":"[^"]*"' | cut -d'"' -f4)
 [ -n "$ARCHIVE" ] || fail "No archive path in response: $DEL"
 LOCAL="opt/archive/${ARCHIVE#/opt/archive/}"   # opt/archive/<owner>/<name>-<date>
 TOOK=$((SECONDS - START))
+[ ! -e "$LOCAL/not-all-removed" ] || fail "the archive says that not all of the sandbox was removed"
 pass "Archived to $ARCHIVE in $TOOK s"
 # The count is kept for 30 s
 counted() { [ "$(archived_count)" = $((HAD + 1)) ]; }
@@ -266,6 +267,18 @@ if grep -q '^DEFAULT_RUNTIME=sysbox$' .env 2>/dev/null; then
 else
   info "NOT CHECKED here: a restored sysbox-vm sandbox (only where the default runtime is sysbox)"
 fi
+
+# ── 7. Deleted for good ───────────────────────────────────────────────────────
+ID=$(basename "$LOCAL")
+api "$P9M_API/archives" | jq -e --arg id "$ID" --arg n "$FULL_NAME" '.archives[] | select(.id == $id and .name == $n and .size > 0)' >/dev/null || fail "$ID is not in the list of archives"
+# for_good NAME: the answer's status
+for_good() { curl -s -m 300 -o "$TMP/gone" -w '%{http_code}' -X DELETE -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' -d "{\"name\":\"$1\"}" "$P9M_API/archives/$ID"; }
+CODE=$(for_good another); [ "$CODE" = 400 ] && [ -f "$TAR" ] || fail "with another name typed: $CODE $(cat "$TMP/gone")"
+CODE=$(for_good "$FULL_NAME"); [ "$CODE" = 200 ] || fail "delete for good: $CODE $(cat "$TMP/gone")"
+[ ! -e "$LOCAL" ] || fail "the archive is still there: $(ls -la "$LOCAL")"
+CODE=$(for_good "$FULL_NAME"); [ "$CODE" = 404 ] || fail "deleted for good a second time: $CODE"
+status_is "$FULL_NAME" running || fail "the restored $FULL_NAME does not run after its archive was deleted"
+pass "The archive is deleted for good, only with its name typed in, and the restored sandbox runs on"
 
 for n in "$FULL_NAME" $VM_NAME; do
   wait_for 240 "Sablier stopped the idle $n" all_exited "$n"

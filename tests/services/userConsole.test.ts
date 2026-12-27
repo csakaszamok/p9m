@@ -74,6 +74,7 @@ describe("the routes a user's browser session may call", () => {
   it('are these', () => {
     const open = routes(path.join(process.cwd(), 'routes')).filter(r => userSessionAllows(r.split(' ')[0], r.split(' ')[1])).sort()
     expect(open).toEqual([
+      'DELETE /archives/some-id',
       'DELETE /certificates/invitations/some-id',
       'DELETE /certificates/some-id',
       'DELETE /sandboxes/some-name',
@@ -81,6 +82,7 @@ describe("the routes a user's browser session may call", () => {
       'DELETE /sandboxes/some-name/egress/entries',
       'DELETE /sandboxes/some-name/egress/refuse',
       'DELETE /sandboxes/some-name/lock',
+      'GET /archives',
       'GET /certificates',
       'GET /certificates/invitations',
       'GET /certificates/required',

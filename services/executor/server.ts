@@ -15,6 +15,7 @@ import { RawAnswer } from './innerLink'
 import type { Executor, OpName } from './ops'
 import type { ProofCheck } from './proof'
 import type { Caller, ShellHandle } from './types'
+import { archivedAs } from '../sandboxPaths'
 import { decodeSystem, keepsBack, OP_SCHEMAS, toWireError, type WireError } from './wire'
 import { bool, int, name as nameCheck, object, str, type Check } from './schema'
 
@@ -211,6 +212,7 @@ export async function startExecutorServer(o: ServerOptions): Promise<{ close(): 
         if (typeof args?.name === 'string') target = args.name.slice(0, 80)
         // A removed one's name (names.clear)
         else if (typeof args?.raw === 'string') target = sandboxName(args.raw.slice(0, 80))
+        else if (op === 'archive.delete' && typeof args?.id === 'string') target = archivedAs(args.id.slice(0, 255))?.name.slice(0, 80)
         if (op === 'files.download') {
           const shape = OP_SCHEMAS['files.list'](args, 'args')
           if (!shape.ok) throw new ExecutorError(400, shape.rule)

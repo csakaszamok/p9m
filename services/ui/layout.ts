@@ -66,7 +66,7 @@ export function updateNotice(info: RepoInfo): string {
   return `<a class="update-notice${later ? ' later' : ''}" href="${info.url}/releases/tag/v${escapeHtml(v)}" target="_blank" rel="noopener" title="${title}">v${escapeHtml(v)} ${later ? 'out' : 'available'}</a>`
 }
 
-export type View = 'overview' | 'mine' | 'all' | 'tokens' | 'ssh-keys' | 'certificates' | 'audit' | 'egress'
+export type View = 'overview' | 'mine' | 'all' | 'archived' | 'tokens' | 'ssh-keys' | 'certificates' | 'audit' | 'egress'
 
 // The rail's icons: 20 px strokes in the text colour
 const icon = (d: string) => `<svg class="rail-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`
@@ -74,6 +74,7 @@ const RAIL_ICONS = {
   overview: icon('<rect x="3" y="3" width="6" height="6" rx="1"/><rect x="11" y="3" width="6" height="6" rx="1"/><rect x="3" y="11" width="6" height="6" rx="1"/><rect x="11" y="11" width="6" height="6" rx="1"/>'),
   mine: icon('<path d="M10 2.5 17 6v8l-7 3.5L3 14V6Z"/><path d="M3 6l7 3.5L17 6M10 9.5v8"/>'),
   all: icon('<path d="M10 2.5 17.5 6.5 10 10.5 2.5 6.5Z"/><path d="m2.5 10 7.5 4 7.5-4M2.5 13.5l7.5 4 7.5-4"/>'),
+  archived: icon('<rect x="2.5" y="3.5" width="15" height="4" rx="1"/><path d="M4 7.5v9h12v-9M8 11h4"/>'),
   tokens: icon('<circle cx="6.5" cy="13.5" r="3.5"/><path d="m9 11 8-8M14 6l2 2M12 8l1.5 1.5"/>'),
   'ssh-keys': icon('<rect x="2.5" y="3.5" width="15" height="13" rx="1.5"/><path d="m6 8 2.5 2L6 12M10.5 12.5H14"/>'),
   certificates: icon('<rect x="2.5" y="3.5" width="15" height="10" rx="1.5"/><path d="M5.5 7h5M5.5 10h3"/><circle cx="13.5" cy="11.5" r="2.5"/><path d="m12 13.5-.5 4 2-1.2 2 1.2-.5-4"/>'),
@@ -89,8 +90,8 @@ export function initials(sub: string): string {
   return letters.toUpperCase() || '?'
 }
 
-/** The left rail: what Simple hides is marked adv. A user (USER_CONSOLE) has the sandboxes and their
- *  certificates; with advanced also the Overview of theirs, their tokens and SSH keys (All sandboxes, the Audit log, Outgoing traffic are the admin's). */
+/** The left rail: what Simple hides is marked adv. A user (USER_CONSOLE) has the sandboxes, their
+ *  archived ones and their certificates; with advanced also the Overview of theirs, their tokens and SSH keys (All sandboxes, the Audit log, Outgoing traffic are the admin's). */
 export function railNav(view: View, role: 'admin' | 'user'): string {
   const item = (href: string, label: string, v: View, adv = false, mark = '') => {
     const on = v === view
@@ -100,6 +101,7 @@ export function railNav(view: View, role: 'admin' | 'user'): string {
   if (role !== 'admin' && userConsoleMode() === 'advanced') return `<nav class="rail" data-rail aria-label="Main">
     ${item('/overview', 'Overview', 'overview', true)}
     ${item('/', 'Sandboxes', 'mine')}
+    ${item('/archived', 'Archived', 'archived')}
     <div class="rail-sec">Settings</div>
     ${item('/settings/tokens', 'Access tokens', 'tokens', true)}
     ${item('/settings/ssh-keys', 'SSH keys', 'ssh-keys', true)}
@@ -107,6 +109,7 @@ export function railNav(view: View, role: 'admin' | 'user'): string {
   </nav>`
   if (role !== 'admin') return `<nav class="rail" data-rail aria-label="Main">
     ${item('/', 'Sandboxes', 'mine')}
+    ${item('/archived', 'Archived', 'archived')}
     <div class="rail-sec">Settings</div>
     ${item('/settings/certificates', 'mTLS certificates', 'certificates')}
   </nav>`
@@ -114,6 +117,7 @@ export function railNav(view: View, role: 'admin' | 'user'): string {
     ${item('/overview', 'Overview', 'overview', true)}
     ${item('/', 'Sandboxes', 'mine')}
     ${item('/admin', 'All sandboxes', 'all')}
+    ${item('/archived', 'Archived', 'archived', true)}
     <div class="rail-sec adv">Settings</div>
     ${item('/settings/tokens', 'Access tokens', 'tokens', true)}
     ${item('/settings/ssh-keys', 'SSH keys', 'ssh-keys', true)}
@@ -128,6 +132,7 @@ export function breadcrumb(view: View): string {
   const parts = {
     mine: '<a href="/" data-crumb-root>Sandboxes</a>',
     all: '<a href="/admin" data-crumb-root>All sandboxes</a>',
+    archived: '<span>Archived</span>',
     overview: '<span>Overview</span>',
     tokens: '<span>Settings</span> › <span>Access tokens</span>',
     'ssh-keys': '<span>Settings</span> › <span>SSH keys</span>',
@@ -414,6 +419,25 @@ export const SSH_KEYS_VIEW_BODY = `
     <div class="actions"><button class="primary">Add key</button></div>
   </form>
 </section>${CONFIRM_DIALOG}`
+
+export const ARCHIVED_VIEW_BODY = `
+<section class="tokens">
+  <div class="list-head"><h1>Archived sandboxes</h1><span class="muted" data-archive-total></span></div>
+  <p class="muted">Deleting a sandbox puts its settings and data here. They take up disk space until you delete them for good.</p>
+  <table class="grid"><thead data-archive-head></thead><tbody data-archive-rows><tr><td class="muted">Loading…</td></tr></tbody></table>
+</section>
+<dialog data-archive-dialog>
+  <form method="dialog" data-archive-form>
+    <h2>Delete <span data-archive-name></span> for good</h2>
+    <p>Its settings and data (<span data-archive-size></span>, archived <span data-archive-at></span>) are deleted. Nobody can bring them back.</p>
+    <p class="warn" data-archive-parts hidden>This sandbox was not removed at the first try, so its data may be in two archives. Each may have what the other lacks: do not take one for a copy of the other.</p>
+    <label class="check" data-archive-images hidden><input type="checkbox" name="images"> <span>Also the images pushed to the registry under this name</span></label>
+    <label class="check" data-archive-backups hidden><input type="checkbox" name="backups"> <span data-archive-backups-text></span></label>
+    <label>Type its name, <strong data-archive-type></strong><input name="name" required maxlength="100" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <p class="error" data-archive-error hidden></p>
+    <div class="actions"><button value="cancel" formnovalidate>Cancel</button><button class="danger" value="delete">Delete for good</button></div>
+  </form>
+</dialog>`
 
 export const CERTIFICATES_VIEW_BODY = `
 <section class="tokens">
