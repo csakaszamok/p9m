@@ -115,6 +115,9 @@ describe('renderPage: Simple / Advanced', () => {
     expect(menu).toContain('href="/about"')
     expect(menu).toContain('action="/logout"')
     expect(menu).toContain('data-idle-left')
+    // Shown only once the server has said that this browser came with one
+    expect(menu).toMatch(/data-certificate-line hidden><\/div>/)
+    expect(page(user)).toMatch(/data-certificate-mark aria-haspopup="true" hidden>/)
     expect(page(user)).toMatch(/<button type="button" class="avatar" data-account-toggle aria-haspopup="true" aria-expanded="false" aria-label="Account">AN<\/button>/)
   })
   it('the GitHub card (repo, stars, version) is in the app bar, before light / dark, not in the account menu', () => {

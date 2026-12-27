@@ -136,14 +136,19 @@ export function breadcrumb(view: View): string {
   return `<nav class="crumbs" data-crumbs aria-label="Breadcrumb">${parts}</nav>`
 }
 
-/** The account button and its menu: the account, the time left, Simple | Advanced, About, Sign out. */
+const SHIELD_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.5 13.5 3.5v4c0 3.4-2.3 5.9-5.5 7-3.2-1.1-5.5-3.6-5.5-7v-4Z"/><path d="m5.6 8 1.7 1.7 3.2-3.4"/></svg>'
+
+/** The account button and its menu: the account, the time left, Simple | Advanced, About, Sign out. The shield and its
+ *  line in the menu are there while the browser comes with a client certificate of the user's (ui/shell.js). */
 export function accountMenu(session: Session, mode: 'simple' | 'advanced'): string {
   const modeButton = (m: 'simple' | 'advanced', label: string) =>
     `<button type="button" data-mode-set="${m}" aria-pressed="${m === mode}">${label}</button>`
   return `<div class="account">
+    <button type="button" class="certificate-mark" data-certificate-mark aria-haspopup="true" hidden>${SHIELD_ICON}</button>
     <button type="button" class="avatar" data-account-toggle aria-haspopup="true" aria-expanded="false" aria-label="Account">${escapeHtml(initials(session.sub))}</button>
     <div class="account-menu" data-account-menu hidden>
       <div class="account-who"><span class="account-sub">${escapeHtml(session.sub)}</span><span class="idle-left" data-idle-left hidden title="Signed out after this long without doing anything"></span></div>
+      <div class="certificate-line" data-certificate-line hidden></div>
       ${canSwitchView(session.role) ? `<div class="account-row"><span class="muted">View</span><span class="mode-switch" role="group" aria-label="View">${modeButton('simple', 'Simple')}${modeButton('advanced', 'Advanced')}</span></div>` : ''}
       <a class="account-link" href="/about" title="License and source code">About</a>
       <form method="post" action="/logout" class="who"><button class="link">Sign out</button></form>

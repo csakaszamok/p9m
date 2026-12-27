@@ -107,7 +107,12 @@ body.rail-collapsed .rail-item span, body.rail-collapsed .rail-sec { display: no
 .crumbs a:hover { text-decoration: underline }
 .crumbs [data-crumb-name] { color: var(--fg-2) }
 /* The account button and its menu */
-.account { position: relative; flex: none }
+.account { position: relative; flex: none; display: flex; align-items: center; gap: 6px }
+.certificate-mark { display: inline-flex; padding: 4px; border: 0; background: none; color: var(--ok) }
+.certificate-mark[hidden] { display: none }
+.certificate-mark svg { width: 18px; height: 18px }
+.certificate-line { color: var(--ok); font-size: 12.5px; overflow-wrap: anywhere }
+.certificate-mark.soon, .certificate-line.soon { color: var(--warn) }
 .avatar { width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: #ea580c; color: #fff; font-size: 12px; font-weight: 600; letter-spacing: .02em }
 .avatar:hover { background: #c2410c }
 .account-menu { position: absolute; right: 0; top: 40px; z-index: 40; min-width: 260px; padding: 8px 0; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 28px rgba(0,0,0,.18) }

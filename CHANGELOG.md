@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- **A shield beside the account button shows that you came with a client certificate:** green, with the certificate's name and its last day when you click it, and yellow in its last 30 days ([Certificates](docs/web-ui.md#certificates)).
+
 ## [0.29.1-preview] - 2026-12-27
 
 One fix, for whoever has made a client certificate on 0.29.0-preview. You need this release's `docker-compose.yml`.
