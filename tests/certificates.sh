@@ -205,6 +205,26 @@ if [ -n "$FULL" ]; then
   pass "asleep: only a visitor with a certificate wakes it"
 fi
 
+# An invitation link, as the user's browser has it: no sign-in and no certificate, while everybody is asked for one
+code=$(https admin POST /certificates/invitations -H "Cookie: $session" -H 'Content-Type: application/json' -d '{"name":"test-invited"}'); expect 201 "$code" "making an invitation"
+link=$(jq -r .url "$work/body"); invited=$(jq -r .id "$work/body")
+[[ "$link" =~ ^https://$UI_HOST/invite#[A-Za-z0-9_-]{43}$ ]] || fail "the invitation's link is not at the console's HTTPS address: ${link%%#*}"
+body="{\"code\":\"${link#*#}\"}"
+code=$(https - GET /invite); expect 200 "$code" "the invitation's page without a certificate"
+grep -q 'data-steps="iphone"' "$work/body" || fail "the invitation's page has no steps: $(said)"
+code=$(https - GET /assets/invite.js); expect 200 "$code" "the page's script without a certificate"
+for _ in 1 2; do code=$(https - POST /invite/look -H 'Content-Type: application/json' -d "$body"); expect 200 "$code" "looking at the invitation"; done
+code=$(https - POST /invite -H 'Content-Type: application/json' -d '{"code":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}'); expect 410 "$code" "a code that nobody made"
+code=$(https - POST /invite -H 'Content-Type: application/json' -d "$body"); expect 201 "$code" "the invitation's certificate"
+jq -r .file "$work/body" | base64 -d > "$work/invited.p12"
+openssl pkcs12 -in "$work/invited.p12" -passin "pass:$(jq -r .password "$work/body")" -nodes -out "$work/invited.pem" 2>"$work/openssl" || fail "the invitation's file does not open with its password: $(cat "$work/openssl")"
+code=$(me invited); expect 200 "$code" "the session with the invitation's certificate"
+code=$(https - POST /invite -H 'Content-Type: application/json' -d "$body"); expect 410 "$code" "the invitation a second time"
+code=$(https admin DELETE "/certificates/invitations/$invited" -H "Cookie: $session"); expect 404 "$code" "cancelling the used invitation"
+code=$(https admin GET /certificates -H "Cookie: $session"); expect 200 "$code" "the list of certificates"
+made+=("$(jq -r '[.[] | select(.name == "test-invited")] | last | .id' "$work/body")")
+pass "an invitation link gives one certificate, once, to a browser that has none"
+
 code=$(https - GET /login); expect 200 "$code" "the sign-in page"
 grep -q 'This server asks for a certificate' "$work/body" || fail "the sign-in page does not say that a certificate is needed"
 [ -z "$(sign_in - "$P9M_PASSWORD")" ] || fail "the password alone signs in"

@@ -1,4 +1,4 @@
-import { generateKeyPair, randomBytes, randomInt, X509Certificate } from 'node:crypto'
+import { createHash, generateKeyPair, randomBytes, randomInt, X509Certificate } from 'node:crypto'
 import fs from 'node:fs'
 import { promisify } from 'node:util'
 import forge from 'node-forge'
@@ -17,22 +17,31 @@ export interface CertificateInfo { id: string; owner: string; name: string; crea
 /** file: a PKCS #12 file (.p12) in base64, with the key in it. Neither it nor its password is kept */
 export interface MadeCertificate { info: CertificateInfo; file: string; password: string }
 
-interface Store { ca: { cert: string; key: string } | null; certificates: CertificateInfo[]; required: boolean }
+/** A link that gives one certificate, to whoever opens it first. The code in it is kept as its hash: shown once, as a certificate is */
+export interface InvitationInfo { id: string; owner: string; name: string; created_at: string; expires_at: string }
+type Invitation = InvitationInfo & { hash: string }
+
+interface Store { ca: { cert: string; key: string } | null; certificates: CertificateInfo[]; required: boolean; invitations: Invitation[] }
 
 /** A user's certificates that count, at most; and how many of their revoked ones the list shows */
 export const MAX_CERTIFICATES = 20
 const REVOKED_SHOWN = 20
+export const INVITATION_MS = 24 * 3600_000
 const CA_YEARS = 10
 /** A device whose clock is a little behind takes a new one all the same */
 const EARLY_MS = 5 * 60_000
 
 const file = (env: NodeJS.ProcessEnv) => loginFile('certificates.json', env)
 
+const isDate = (d: unknown) => typeof d === 'string' && Number.isFinite(Date.parse(d))
+const isFor = (r: Record<string, unknown>) => typeof r.id === 'string' && typeof r.owner === 'string' && typeof r.name === 'string' && isDate(r.created_at) && isDate(r.expires_at)
 const isInfo = (v: unknown): v is CertificateInfo => {
   const r = (v ?? {}) as Record<string, unknown>
-  const date = (d: unknown) => typeof d === 'string' && Number.isFinite(Date.parse(d))
-  return typeof r.id === 'string' && typeof r.owner === 'string' && typeof r.name === 'string' && date(r.created_at) && date(r.expires_at)
-    && (r.revoked_at === null || date(r.revoked_at))
+  return isFor(r) && (r.revoked_at === null || isDate(r.revoked_at))
+}
+const isInvitation = (v: unknown): v is Invitation => {
+  const r = (v ?? {}) as Record<string, unknown>
+  return isFor(r) && typeof r.hash === 'string'
 }
 
 /** No file: none was made. One that is there and unreadable throws: written anew, it would lose the CA of every device */
@@ -42,16 +51,17 @@ function load(env: NodeJS.ProcessEnv): Store {
   let text: string
   try { text = fs.readFileSync(f, 'utf8') } catch (err) {
     const code = (err as NodeJS.ErrnoException).code
-    if (code === 'ENOENT') return { ca: null, certificates: [], required: false }
+    if (code === 'ENOENT') return { ca: null, certificates: [], required: false, invitations: [] }
     throw broken(code ?? 'error')
   }
   let v: unknown
   // JSON.parse's own error quotes the text, and a key is in it
   try { v = JSON.parse(text) } catch { throw broken('not JSON') }
-  // A file of 0.29.0-preview's first builds has no required
-  const { ca, certificates, required = false } = (v ?? {}) as Partial<Store>
-  if (!ca || typeof ca.cert !== 'string' || typeof ca.key !== 'string' || !Array.isArray(certificates) || !certificates.every(isInfo) || typeof required !== 'boolean') throw broken('not of its form')
-  return { ca, certificates, required }
+  // A file of 0.29.0-preview's first builds has no required, and no invitations
+  const { ca, certificates, required = false, invitations = [] } = (v ?? {}) as Partial<Store>
+  if (!ca || typeof ca.cert !== 'string' || typeof ca.key !== 'string' || !Array.isArray(certificates) || !certificates.every(isInfo) || typeof required !== 'boolean'
+    || !Array.isArray(invitations) || !invitations.every(isInvitation)) throw broken('not of its form')
+  return { ca, certificates, required, invitations }
 }
 
 const save = (s: Store, env: NodeJS.ProcessEnv) => writeFileDurable(file(env), JSON.stringify(s, null, 2))
@@ -113,10 +123,18 @@ export function listCertificates(owner: string | undefined, env: NodeJS.ProcessE
   return load(env).certificates.filter(r => owner === undefined || r.owner === owner)
 }
 
-/** One at a time (the caller's to see to), so that two never make a CA each */
-export async function makeCertificate(owner: string, name: string, now = new Date(), env: NodeJS.ProcessEnv = process.env): Promise<MadeCertificate | { error: string; status: 409 }> {
+const tooMany = { error: `at most ${MAX_CERTIFICATES} certificates per user: revoke one first`, status: 409 } as const
+const counted = (s: Store, owner: string, now: Date) => s.certificates.filter(r => r.owner === owner && counts(r, now)).length
+
+/**
+ * One at a time (the caller's to see to), so that two never make a CA each. invitation: the one it is made for, which is
+ * used up in the same write; null when that is gone meanwhile.
+ */
+export async function makeCertificate(owner: string, name: string, now: Date, env: NodeJS.ProcessEnv, invitation: string): Promise<MadeCertificate | { error: string; status: 409 } | null>
+export async function makeCertificate(owner: string, name: string, now?: Date, env?: NodeJS.ProcessEnv): Promise<MadeCertificate | { error: string; status: 409 }>
+export async function makeCertificate(owner: string, name: string, now = new Date(), env: NodeJS.ProcessEnv = process.env, invitation?: string): Promise<MadeCertificate | { error: string; status: 409 } | null> {
   const s = load(env)
-  if (s.certificates.filter(r => r.owner === owner && counts(r, now)).length >= MAX_CERTIFICATES) return { error: `at most ${MAX_CERTIFICATES} certificates per user: revoke one first`, status: 409 }
+  if (counted(s, owner, now) >= MAX_CERTIFICATES) return tooMany
   const [keys, ca] = await Promise.all([newKeys(2048), s.ca ?? newCa(now, env)])
   const caCert = forge.pki.certificateFromPem(ca.cert)
   // Never past its CA's end: a browser would take it, and the server not
@@ -139,7 +157,8 @@ export async function makeCertificate(owner: string, name: string, now = new Dat
   const info: CertificateInfo = { id: cert.serialNumber, owner, name, created_at: now.toISOString(), expires_at: to.toISOString(), revoked_at: null }
   // Read anew: one may have been revoked, or the switch turned, while the keys were made
   const fresh = load(env)
-  save({ ...fresh, ca, certificates: [...fresh.certificates, info] }, env)
+  if (invitation !== undefined && !fresh.invitations.some(i => i.id === invitation)) return null
+  save({ ...fresh, ca, certificates: [...fresh.certificates, info], invitations: fresh.invitations.filter(i => i.id !== invitation) }, env)
   return { info, file: Buffer.from(forge.asn1.toDer(p12).getBytes(), 'binary').toString('base64'), password }
 }
 
@@ -156,6 +175,44 @@ export function revokeCertificate(id: string, owner: string | undefined, now = n
     save({ ...s, certificates: s.certificates.filter(c => !old.has(c)) }, env)
   }
   return r
+}
+
+const hashOf = (code: string) => createHash('sha256').update(code).digest('hex')
+/** Also none from the future: the clock was set back, and would give it more than its 24 hours */
+const open = (i: Invitation, now: Date) => Date.parse(i.created_at) <= now.getTime() && now.getTime() < Date.parse(i.expires_at)
+const shown = ({ hash: _, ...info }: Invitation): InvitationInfo => info
+
+/** Those that still work */
+export function listInvitations(owner: string | undefined, now = new Date(), env: NodeJS.ProcessEnv = process.env): InvitationInfo[] {
+  return load(env).invitations.filter(i => open(i, now) && (owner === undefined || i.owner === owner)).map(shown)
+}
+
+/** One at a time with makeCertificate. It makes the CA too, so that Traefik asks for its certificates before the first device has one */
+export async function makeInvitation(owner: string, name: string, now = new Date(), env: NodeJS.ProcessEnv = process.env): Promise<{ info: InvitationInfo; code: string } | { error: string; status: 409 }> {
+  const s = load(env)
+  if (counted(s, owner, now) + s.invitations.filter(i => i.owner === owner && open(i, now)).length >= MAX_CERTIFICATES) return { error: `at most ${MAX_CERTIFICATES} certificates and open invitations per user: revoke or cancel one first`, status: 409 }
+  const ca = s.ca ?? await newCa(now, env)
+  const code = randomBytes(32).toString('base64url')
+  const info: InvitationInfo = { id: randomBytes(16).toString('hex'), owner, name, created_at: now.toISOString(), expires_at: new Date(now.getTime() + INVITATION_MS).toISOString() }
+  const fresh = load(env)
+  save({ ...fresh, ca, invitations: [...fresh.invitations.filter(i => open(i, now)), { ...info, hash: hashOf(code) }] }, env)
+  return { info, code }
+}
+
+/** What a link's code still stands for; null: unknown, used, cancelled or over */
+export function lookInvitation(code: string, now = new Date(), env: NodeJS.ProcessEnv = process.env): InvitationInfo | null {
+  const hash = hashOf(code)
+  const i = load(env).invitations.find(v => v.hash === hash && open(v, now))
+  return i ? shown(i) : null
+}
+
+/** owner: only one of theirs. null: there is none */
+export function cancelInvitation(id: string, owner: string | undefined, now = new Date(), env: NodeJS.ProcessEnv = process.env): InvitationInfo | null {
+  const s = load(env)
+  const i = s.invitations.find(v => v.id === id && open(v, now) && (owner === undefined || v.owner === owner))
+  if (!i) return null
+  save({ ...s, invitations: s.invitations.filter(v => v !== i) }, env)
+  return shown(i)
 }
 
 /** What the web needs to ask for one, and to say what it asks for */

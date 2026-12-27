@@ -1551,6 +1551,20 @@ let certificates = null
 async function loadCertificates() {
   try { certificates = await api('/certificates'); renderCertificates() } catch (e) { $('[data-certificate-rows]').innerHTML = `<tr><td class="error">${esc(e.message)}</td></tr>` }
 }
+let invitations = null
+async function loadInvitations() {
+  try { invitations = await api('/certificates/invitations') } catch { return }
+  renderInvitations()
+}
+const renderInvitations = () => keepingSortFocus(() => {
+  if (!invitations) return
+  $('[data-invitations]').hidden = !invitations.length
+  const cols = P9mPanel.invitationColumns(isAdmin), t = iso => new Date(iso).toLocaleString()
+  $('[data-invitation-head]').innerHTML = P9mPanel.headRow('invitations', cols, sorts.invitations)
+  $('[data-invitation-rows]').innerHTML = P9mPanel.sortRows(invitations, cols, sorts.invitations).map(i => `<tr>
+      <td>${esc(i.name)}</td>${isAdmin ? `<td>${esc(i.owner)}</td>` : ''}<td>${esc(t(i.created_at))}</td><td>${esc(t(i.expires_at))}</td>
+      <td><button class="danger" data-cancel-invitation="${esc(i.id)}" data-invitation-name="${esc(i.name)}">Cancel</button></td></tr>`).join('')
+})
 // The switch, for the admin: it goes on only from a browser that shows it has a certificate that works
 async function loadCertificateSwitch() {
   const s = await api('/certificates/required').catch(() => null)
@@ -1580,8 +1594,8 @@ const renderCertificates = () => keepingSortFocus(() => {
 })
 
 function initCertificates() {
-  redraw = renderCertificates
-  const dlg = $('[data-certificate-dialog]'), form = $('[data-certificate-form]'), made = $('[data-certificate-created]'), err = $('[data-certificate-error]')
+  redraw = () => { renderCertificates(); renderInvitations() }
+  const dlg = $('[data-certificate-dialog]'), form = $('[data-certificate-form]'), made = $('[data-certificate-created]'), invited = $('[data-invitation-created]'), err = $('[data-certificate-error]')
   $('[data-certificate-owner]').hidden = !isAdmin
   $('[data-new-certificate]').addEventListener('click', () => {
     form.reset()
@@ -1592,13 +1606,26 @@ function initCertificates() {
   // On this page only until the dialog is closed: the server keeps neither
   let file = null
   form.addEventListener('submit', async ev => {
-    if (ev.submitter?.value !== 'create') return
+    const how = ev.submitter?.value
+    if (how !== 'create' && how !== 'invite') return
     ev.preventDefault()
     const owner = isAdmin ? form.owner.value.trim() : ''
+    const body = JSON.stringify({ name: form.elements.name.value, ...(owner ? { owner } : {}) })
     // Two clicks would make two
     ev.submitter.disabled = true
     try {
-      const c = await api('/certificates', { method: 'POST', body: JSON.stringify({ name: form.elements.name.value, ...(owner ? { owner } : {}) }) })
+      if (how === 'invite') {
+        const i = await api('/certificates/invitations', { method: 'POST', body })
+        dlg.close()
+        $('[data-invitation-for]').textContent = `${i.name} (${i.owner})`
+        $('[data-invitation-until]').textContent = new Date(i.expires_at).toLocaleString()
+        $('[data-invitation-link]').textContent = i.url
+        $('[data-invitation-copy]').textContent = 'Copy'
+        invited.showModal()
+        loadInvitations()
+        return
+      }
+      const c = await api('/certificates', { method: 'POST', body })
       dlg.close()
       file = { name: P9mPanel.certificateFile(c.name), bytes: Uint8Array.from(atob(c.file), ch => ch.charCodeAt(0)) }
       $('[data-certificate-for]').textContent = `${c.name} (${c.owner})`
@@ -1612,6 +1639,19 @@ function initCertificates() {
   $('[data-certificate-copy]').addEventListener('click', async e => {
     await navigator.clipboard.writeText($('[data-certificate-password]').textContent)
     e.target.textContent = 'Copied'
+  })
+  invited.addEventListener('close', () => { $('[data-invitation-link]').textContent = '' })
+  $('[data-invitation-copy]').addEventListener('click', async e => {
+    await navigator.clipboard.writeText($('[data-invitation-link]').textContent)
+    e.target.textContent = 'Copied'
+  })
+  $('[data-invitation-rows]').addEventListener('click', async e => {
+    const b = e.target.closest('button[data-cancel-invitation]')
+    if (!b || !await confirmDialog(`Cancel the invitation for "${b.dataset.invitationName}"? Its link then gives nothing.`, 'Cancel the invitation')) return
+    try { await api(`/certificates/invitations/${encodeURIComponent(b.dataset.cancelInvitation)}`, { method: 'DELETE' }) } catch (err) { alert(err.message) }
+    // It may have been used meanwhile: then there is a certificate
+    loadInvitations()
+    loadCertificates()
   })
   $('[data-certificate-download]').addEventListener('click', () => {
     if (!file) return
@@ -1627,6 +1667,7 @@ function initCertificates() {
     try { await api(`/certificates/${encodeURIComponent(b.dataset.revokeCertificate)}`, { method: 'DELETE' }); loadCertificates() } catch (e) { alert(e.message) }
   })
   loadCertificates()
+  loadInvitations()
   if (!isAdmin) return
   loadCertificateSwitch()
   $('[data-certificate-require]').addEventListener('click', async e => {

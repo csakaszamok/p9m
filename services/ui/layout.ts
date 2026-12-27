@@ -414,15 +414,28 @@ export const CERTIFICATES_VIEW_BODY = `
   <p class="muted">A client certificate is for one device of one user, and is valid for a year.</p>
   <div data-certificate-switch hidden><p data-certificate-state></p><p><button type="button" data-certificate-require></button></p></div>
   <table class="grid"><thead data-certificate-head></thead><tbody data-certificate-rows><tr><td class="muted">Loading…</td></tr></tbody></table>
+  <div data-invitations hidden>
+    <h2>Open invitations</h2>
+    <p class="muted">Links that nobody has used yet. Each gives one certificate, once.</p>
+    <table class="grid"><thead data-invitation-head></thead><tbody data-invitation-rows></tbody></table>
+  </div>
 </section>
 <dialog data-certificate-dialog>
   <form method="dialog" data-certificate-form>
     <h2>New certificate</h2>
     <label>Device<input name="name" required maxlength="40" placeholder="phone"></label>
     <label data-certificate-owner hidden>User <small class="muted">you, or the e-mail address of another user</small><input name="owner" maxlength="320" autocomplete="off" spellcheck="false"></label>
+    <p class="muted"><strong>Invitation link:</strong> open it on the device. It shows the steps for Windows, Mac, iPhone and Android, and gives the certificate. <strong>File:</strong> you get the file here, and put it on the device yourself.</p>
     <p class="error" data-certificate-error hidden></p>
-    <div class="actions"><button value="cancel" formnovalidate>Cancel</button><button class="primary" value="create">Create</button></div>
+    <div class="actions"><button value="cancel" formnovalidate>Cancel</button><button value="create">Create a file</button><button class="primary" value="invite">Invitation link</button></div>
   </form>
+</dialog>
+<dialog data-invitation-created>
+  <h2>Send this link</h2>
+  <p class="muted">It is for <strong data-invitation-for></strong>, works once, and until <span data-invitation-until></span>. It will not be shown again.</p>
+  <div class="copy"><code data-invitation-link></code><button data-invitation-copy>Copy</button></div>
+  <p class="muted">Whoever opens it first can take the certificate: send it only to that person, in a private message.</p>
+  <form method="dialog"><div class="actions"><button>Done</button></div></form>
 </dialog>
 <dialog data-certificate-created>
   <h2>Save this certificate now</h2>

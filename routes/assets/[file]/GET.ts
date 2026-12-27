@@ -9,6 +9,7 @@ const ASSETS: Record<string, string> = {
   'embers.js': 'text/javascript; charset=utf-8',
   'waiting.js': 'text/javascript; charset=utf-8',
   'activate.js': 'text/javascript; charset=utf-8',
+  'invite.js': 'text/javascript; charset=utf-8',
   'backups.js': 'text/javascript; charset=utf-8',
   'audit.js': 'text/javascript; charset=utf-8',
   'egress.js': 'text/javascript; charset=utf-8',

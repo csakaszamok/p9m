@@ -6,7 +6,7 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ### Added
 
-- **Client certificates: a password alone no longer opens anything, if you turn it on.** **Settings → Certificates** makes a certificate for a device, lists them and revokes them; the admin does it for every user. The admin can then have the server ask for one: at every sign-in, page and terminal of the console, at the Hub, and at every app, the public ones too. It is off at first, and goes on only from a browser whose certificate works. `scripts/certificates.mjs off` on the server is the way back in. Access tokens, `docker login`, SSH and the TCP addresses work without one for now ([Certificates](docs/web-ui.md#certificates)).
+- **Client certificates: a password alone no longer opens anything, if you turn it on.** **Settings → Certificates** makes a certificate for a device, lists them and revokes them; the admin does it for every user. An **invitation link** puts one on a device: it works once, within 24 hours, and shows the steps for Windows, Mac, iPhone and Android. The admin can then have the server ask for one: at every sign-in, page and terminal of the console, at the Hub, and at every app, the public ones too. It is off at first, and goes on only from a browser whose certificate works. `scripts/certificates.mjs off` on the server is the way back in. Access tokens, `docker login`, SSH and the TCP addresses work without one for now ([Certificates](docs/web-ui.md#certificates)).
 
 ### Changed
 

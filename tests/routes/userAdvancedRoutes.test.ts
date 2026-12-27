@@ -131,7 +131,7 @@ const SESSION_ONLY = [
   // The browser's idle timer
   'GET me/active', 'POST me/active',
   // A certificate outlives the token that made it, and is not a token's to take away
-  'POST certificates', 'DELETE certificates/[id]',
+  'POST certificates', 'DELETE certificates/[id]', 'POST certificates/invitations', 'DELETE certificates/invitations/[id]',
 ]
 const TOKEN_ONLY = [
   // A token revoking itself (the desktop app signing out): a session has no token to revoke

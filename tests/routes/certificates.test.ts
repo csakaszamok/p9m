@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -67,6 +67,65 @@ describe('/certificates', () => {
     expect(html).toContain('data-view="certificates"')
     expect(html).toContain('data-certificate-require')
     expect(html).toContain('data-confirm-dialog')
+  })
+})
+
+describe('/certificates/invitations and /invite', async () => {
+  const { default: invite } = await import('../../routes/certificates/invitations/POST')
+  const { default: open } = await import('../../routes/certificates/invitations/GET')
+  const { default: cancel } = await import('../../routes/certificates/invitations/[id]/DELETE')
+  const { default: invitePage } = await import('../../routes/invite/GET')
+  const { default: look } = await import('../../routes/invite/look/POST')
+  const { default: use } = await import('../../routes/invite/POST')
+  const code = (url: string) => new URL(url).hash.slice(1)
+  const ask = (handler: typeof use, c: unknown) => handler(req('POST', '/invite', {}, { code: c }))
+  beforeEach(() => { fs.rmSync(path.join(process.env.LOGIN_DATA_DIR!, 'certificates.json'), { force: true }); vi.stubEnv('PUBLIC_URL', 'https://p9m.lvh.me'); vi.stubEnv('USER_HOST', 'sbx.lvh.me') })
+  afterEach(() => { vi.stubEnv('PUBLIC_URL', undefined); vi.stubEnv('USER_HOST', undefined) })
+  // Over HTTPS the cookie has another name
+  const ann = () => ({ cookie: `__Host-p9m_session=${createSession(ANN, 'user')}`, origin: 'https://p9m.lvh.me' })
+
+  it('a link that gives the certificate once, to a browser that nobody is signed in with', async () => {
+    const res = await invite(req('POST', '/certificates/invitations', admin, { name: 'phone', owner: ANN }))
+    expect([res.status, res.headers.get('cache-control')]).toEqual([201, 'no-store'])
+    const made = await res.json()
+    // The code is after the #, where no server sees it, and the list never has it
+    expect(made.url).toMatch(/^https:\/\/sbx\.lvh\.me\/invite#[A-Za-z0-9_-]{43}$/)
+    const [row] = await (await open(req('GET', '/certificates/invitations', ann()))).json()
+    expect(Object.keys(row).sort()).toEqual(['created_at', 'expires_at', 'id', 'name', 'owner'])
+    for (let i = 0; i < 2; i++) expect(await (await ask(look, code(made.url))).json()).toEqual({ owner: ANN, name: 'phone', expires_at: made.expires_at })
+    const got = await ask(use, code(made.url))
+    expect([got.status, got.headers.get('cache-control')]).toEqual([201, 'no-store'])
+    expect(await got.json()).toEqual({ owner: ANN, name: 'phone', password: expect.any(String), file: expect.stringMatching(/^MII/) })
+    expect((await ask(use, code(made.url))).status).toBe(410)
+    expect((await ask(look, code(made.url))).status).toBe(410)
+    expect(await ids(ann())).toHaveLength(1)
+  })
+
+  it("the admin's own link is at the admin's address; a user's own is theirs to make and to cancel", async () => {
+    expect((await (await invite(req('POST', '/certificates/invitations', admin, { name: 'pc' }))).json()).url).toMatch(/^https:\/\/p9m\.lvh\.me\/invite#/)
+    const mine = await (await invite(req('POST', '/certificates/invitations', ann(), { name: 'phone' }))).json()
+    expect((await (await open(req('GET', '/certificates/invitations', ann()))).json()).map((i: { id: string }) => i.id)).toEqual([mine.id])
+    expect((await cancel(req('DELETE', `/certificates/invitations/${mine.id}`, ann()))).status).toBe(200)
+    expect((await cancel(req('DELETE', `/certificates/invitations/${mine.id}`, ann()))).status).toBe(404)
+    expect((await ask(use, code(mine.url))).status).toBe(410)
+  })
+
+  it('refused: no sign-in, a token, another user, no HTTPS, and whatever is no code', async () => {
+    const token = createToken(ANN, 't', '90d').token
+    const status = async (h: Record<string, string>, body: unknown = { name: 'x' }) => (await invite(req('POST', '/certificates/invitations', h, body))).status
+    expect([await status({}), await status({ authorization: `Bearer ${token}` }), await status(ann(), { name: 'x', owner: 'bob@example.com' }), await status(admin, { name: '' })]).toEqual([401, 403, 403, 400])
+    vi.stubEnv('PUBLIC_URL', 'http://p9m.lvh.me')
+    expect(await status(admin)).toBe(409)
+    for (const c of [undefined, null, 5, '', 'x', 'x'.repeat(43), 'x'.repeat(5000)]) for (const h of [look, use]) expect((await ask(h, c)).status, String(c).slice(0, 50)).toBe(410)
+    expect((await use(new Request('http://p9m.lvh.me/invite', { method: 'POST', body: 'null' }))).status).toBe(410)
+    expect(await ids(admin)).toEqual([])
+  })
+
+  it('the page is the same for everybody, with the steps for each device', async () => {
+    const res = await invitePage(req('GET', '/invite', {}))
+    const html = await res.text()
+    expect(res.status).toBe(200)
+    for (const d of ['iphone', 'android', 'windows', 'mac']) expect(html).toContain(`data-steps="${d}"`)
   })
 })
 

@@ -59,7 +59,7 @@ export const OWN = [
   [/^services\/login\/|^services\/(principal|cookies|tokens|sshKeys|session|oidc|loginGuard|executor\/proof)\.ts$|^docker-compose\.yml$|^tests\/compose\/oidc-provider\./, 'login.sh'],
   [/^services\/login\/|^services\/(principal|cookies|tokens|sshKeys|session|oidc|loginGuard|executor\/proof)\.ts$/, 'break-in.sh'],
   // The client certificates of the console, the apps and the Hub: who one is, what Traefik asks for and passes on, the way back in
-  [/^services\/login\/|^services\/(clientAddress|consoleTls|terminalServer|signIn|wake)\.ts$|^services\/(appAccess|hub)\/|^routes\/(certificates|login|wake|auth\/app)\/|^scripts\/certificates\.mjs$|^docker-compose\.yml$/, 'certificates.sh'],
+  [/^services\/login\/|^services\/(certificateRequest|clientAddress|consoleTls|terminalServer|signIn|wake)\.ts$|^services\/(appAccess|hub)\/|^routes\/(certificates|invite|login|wake|auth\/app)\/|^scripts\/certificates\.mjs$|^docker-compose\.yml$/, 'certificates.sh'],
   // The reader of the sandboxes' own Docker, and what carries its connections and terminals
   [/^services\/inner\/|^services\/(inner\w*|sandboxLogs|termin\w*)\.ts$|^services\/executor\/(innerLink|inProcess\/inner)\.ts$|^tests\/terminal-client\.cjs$/, 'inner-reader.sh'],
   [/^services\/inner\/|^services\/inner\w*\.ts$|^services\/executor\/(innerLink|inProcess\/inner)\.ts$/, 'break-in.sh'],
