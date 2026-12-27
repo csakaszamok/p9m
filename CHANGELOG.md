@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.29.2-preview] - 2026-12-27
+
+Client certificates are easier to follow: you see whether you came with one, and the page of an invitation link leads you through step by step. Upgrading from 0.29.1-preview: take this release's `docker-compose.yml`. If the browser still says *Misdirected Request* after an upgrade from 0.29.0-preview, close it with all its windows and open it again.
+
 ### Added
 
 - **A shield beside the account button shows that you came with a client certificate:** green, with the certificate's name and its last day when you click it, and yellow in its last 30 days ([Certificates](docs/web-ui.md#certificates)).
