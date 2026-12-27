@@ -26,6 +26,8 @@ const TIMEOUT_MS = 5_000
 export const OIDC_TIMEOUT_MS = 30_000
 /** Keys are made meanwhile, one certificate after another: given up too early, its file and password are lost */
 const CERTIFICATE_TIMEOUT_MS = 30_000
+const MAKES_KEYS = new Set(['certificates.make', 'invitations.make', 'invitations.use'])
+export const timeoutOf = (op: string): number => op.startsWith('oidc.') ? OIDC_TIMEOUT_MS : MAKES_KEYS.has(op) ? CERTIFICATE_TIMEOUT_MS : TIMEOUT_MS
 /** An unused connection goes after this long: before the server closes it (LIMITS.keepAliveMs), so no call is sent into one that is closing */
 const UNUSED_MS = 4_000
 
@@ -43,7 +45,7 @@ export function createSocketLogin(o: { path: string; timeoutMs?: number }): Logi
         headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) },
       })
       const down = (cause: unknown) => { clearTimeout(late); req.destroy(); reject(new LoginDownError({ cause })) }
-      const late = setTimeout(() => down(new Error('no answer in time')), o.timeoutMs ?? (oidc ? OIDC_TIMEOUT_MS : op === 'certificates.make' ? CERTIFICATE_TIMEOUT_MS : TIMEOUT_MS))
+      const late = setTimeout(() => down(new Error('no answer in time')), o.timeoutMs ?? timeoutOf(op))
       req.on('error', down)
       req.on('response', res => {
         const chunks: Buffer[] = []

@@ -20,6 +20,8 @@ const NOT_AUDITED_CHANGES = [
   'POST registry/notify',
   // Writes the event a script gives it (server.restore.*, backup.restore, sandbox.copy.*)
   'POST audit/events',
+  // Reads only: a POST so that the link's code is in no address
+  'POST invite/look',
 ]
 
 // The GETs that give out a sandbox's data or a secret: they must stay audited (a later off() would hide them)
@@ -46,6 +48,8 @@ const wrapsExport = (src: string, key: string): boolean =>
 // Action names two routes share on purpose (the same act through two doors)
 const SHARED_ACTIONS: Record<string, string[]> = {
   'token.revoke': ['DELETE tokens/[id]', 'DELETE tokens/self'],
+  // In the console, and by whoever opens an invitation link
+  'certificate.create': ['POST certificates', 'POST invite'],
   // In the panel (the admin) and on the owner's page
   'sandbox.lock': ['POST sandboxes/[name]/lock', 'POST sandboxes/[name]/lock-page'],
   'sandbox.unlock': ['DELETE sandboxes/[name]/lock', 'POST sandboxes/[name]/unlock-page'],

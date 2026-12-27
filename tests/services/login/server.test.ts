@@ -10,7 +10,7 @@ vi.mock('openid-client', () => ({ discovery: vi.fn(async () => ({ issuer: 'mock'
 
 import { discovery } from 'openid-client'
 import { principalCheck } from '../../../services/executor/wire'
-import { createSocketLogin, LoginDownError } from '../../../services/login/client'
+import { createSocketLogin, LoginDownError, timeoutOf } from '../../../services/login/client'
 import { createLoginCore } from '../../../services/login/core'
 import { login, proverForTests, setLoginForTests } from '../../../services/login/index'
 import { startLogin } from '../../../services/login/main'
@@ -327,6 +327,11 @@ describe('what each call takes', () => {
     'certificates.list': [{ proof: P }],
     'certificates.make': [{ proof: P, name: 'phone' }, { proof: P, name: 'Ann’s phone', owner: 'ann@x.test' }],
     'certificates.revoke': [{ proof: P, id: 'ab12' }],
+    'invitations.make': [{ proof: P, name: 'phone' }, { proof: P, name: 'phone', owner: 'ann@x.test' }],
+    'invitations.list': [{ proof: P }],
+    'invitations.cancel': [{ proof: P, id: 'ab12' }],
+    'invitations.look': [{ code: 'c' }],
+    'invitations.use': [{ code: 'c' }],
     'certificates.check': [{}, { certificate: 'MII' }],
     'certificates.require': [{ proof: P, on: true, certificate: 'MII' }, { proof: P, on: false }],
     'grant.make': [{ proof: P, for: { kind: 'sandbox', sandbox: 'p9m-a' } }, { proof: P, for: { kind: 'creator', sandbox: null }, owner: 'ann@x.test' }, { proof: P, for: { kind: 'keys', sandbox: 'p9m-a' } }],
@@ -386,6 +391,11 @@ describe("the web's client", () => {
     const err = await createSocketLogin({ path: at }).call('info', {}).catch(e => e)
     expect(err).not.toBeInstanceOf(LoginDownError)
     expect(err.message).toBe('p9m-login: info failed (500)')
+  })
+
+  it('a call that makes keys is waited for longer: given up, its certificate would be lost', () => {
+    for (const op of ['certificates.make', 'invitations.make', 'invitations.use']) expect(timeoutOf(op), op).toBe(30_000)
+    expect(timeoutOf('prove')).toBe(5_000)
   })
 
   it('a socket nobody answers on is LoginDownError, and so is one that says nothing for timeoutMs', async () => {

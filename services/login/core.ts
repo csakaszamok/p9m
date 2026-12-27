@@ -15,7 +15,7 @@ import { addSshKey, listSshKeys, removeSshKey, sshKeysOf } from '../sshKeys'
 import { addCreatedSandbox, createToken, creatorTokensOf, forgetSandbox, isLiveCreator, listTokens, replaceCreatorToken, resolveToken, takeToken, tokenIsLive } from '../tokens'
 import { userUrl } from '../userHost'
 import { checkAdminLogin, isAdminToken } from './adminSecret'
-import { certificateSettings, checkCertificates, listCertificates, makeCertificate, requireCertificates, revokeCertificate, shownCertificate } from './certificates'
+import { cancelInvitation, certificateSettings, checkCertificates, listCertificates, listInvitations, lookInvitation, makeCertificate, makeInvitation, requireCertificates, revokeCertificate, shownCertificate } from './certificates'
 import * as files from './files'
 import { createGrants } from './grants'
 import { CallRefused, NEEDS_CERTIFICATE, ProofRefused, type LoginApi, type LoginOps, type Site } from './ops'
@@ -124,6 +124,28 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
     const value = a.renew ? renewedSession(a.session, now(), env) : null
     const active = value ? { ...s, seen: Math.floor(now() / 1000) } : s
     return { signedIn: true, proof: sign(principal), principal, session: { ...(value ? { value } : {}), exp: s.exp, idleLeft: idleLeft(active, now(), env) } }
+  }
+
+  /** Who may have a certificate: whoever may sign in here; also who may only use the Hub, and the invited apps with it */
+  const mayHave = (sub: string): boolean =>
+    sub === 'admin' || (sub.includes('@') && (subAllowed(sub, 'user', env) || (hubEnabled(env) && hubAllowed(sub, env))))
+
+  /** Who and what a new certificate, or an invitation to one, is for. It lets a device in for a year: whoever has only a token must not get one out of it */
+  function forDevice(proof: string, name: string, owner: string | undefined): { sub: string; label: string } | { error: string; status: 400 } {
+    const p = whole(provedToWrite(proof))
+    if (p.via === 'token') throw new ProofRefused('a token')
+    if (owner !== undefined && !isAdmin(p)) throw new ProofRefused('not an admin')
+    const label = name.trim()
+    if (!label || label.length > 40 || /[\p{C}\p{Zl}\p{Zp}]/u.test(label)) return { error: 'name must be 1-40 characters, without line breaks or control characters', status: 400 }
+    // As the provider's answer is taken (oidc.ts): the owner is compared with it
+    const sub = owner === undefined ? p.sub : owner.trim().toLowerCase()
+    if (owner !== undefined && !mayHave(sub)) return { error: 'owner: nobody who may sign in here (admin, or an e-mail address that is allowed to)', status: 400 }
+    return { sub, label }
+  }
+  /** The open invitation of a link's code, while its user may still have a certificate */
+  function invited(code: string) {
+    const i = lookInvitation(code, today(), env)
+    return i && mayHave(i.owner) ? i : null
   }
 
   /** Where the provider sends the browser back to: ours by the site's name, never an address the web gives */
@@ -237,23 +259,40 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
     },
     // One at a time: making keys takes a while, and the list must not change meanwhile
     'certificates.make': ({ proof, name, owner }) => inTurn('certificates', async () => {
-      const p = whole(provedToWrite(proof))
-      // It lets a device in for a year: whoever has only a token must not get one out of it
-      if (p.via === 'token') throw new ProofRefused('a token')
-      if (owner !== undefined && !isAdmin(p)) throw new ProofRefused('not an admin')
-      const label = name.trim()
-      if (!label || label.length > 40 || /[\p{C}\p{Zl}\p{Zp}]/u.test(label)) return { error: 'name must be 1-40 characters, without line breaks or control characters', status: 400 }
-      // As the provider's answer is taken (oidc.ts): the owner is compared with it
-      const sub = owner === undefined ? p.sub : owner.trim().toLowerCase()
-      // Also who may only use the Hub, and the invited apps with it
-      if (owner !== undefined && !(sub === 'admin' || (sub.includes('@') && (subAllowed(sub, 'user', env) || (hubEnabled(env) && hubAllowed(sub, env)))))) return { error: 'owner: nobody who may sign in here (admin, or an e-mail address that is allowed to)', status: 400 }
-      return makeCertificate(sub, label, today(), env)
+      const f = forDevice(proof, name, owner)
+      return 'error' in f ? f : makeCertificate(f.sub, f.label, today(), env)
     }),
     'certificates.revoke': ({ proof, id }) => {
       const p = whole(provedToWrite(proof))
       if (p.via === 'token') throw new ProofRefused('a token')
       return revokeCertificate(id, isAdmin(p) ? undefined : p.sub, today(), env)
     },
+
+    'invitations.make': ({ proof, name, owner }) => inTurn('certificates', async () => {
+      const f = forDevice(proof, name, owner)
+      if ('error' in f) return f
+      // The link carries a key to the device
+      if (!publicUrl(env).startsWith('https://')) return { error: 'An invitation needs HTTPS: PUBLIC_URL has to start with https://', status: 409 }
+      return makeInvitation(f.sub, f.label, today(), env)
+    }),
+    'invitations.list': ({ proof }) => {
+      const p = whole(proved(proof))
+      return listInvitations(isAdmin(p) ? undefined : p.sub, today(), env)
+    },
+    'invitations.cancel': ({ proof, id }) => {
+      const p = whole(provedToWrite(proof))
+      if (p.via === 'token') throw new ProofRefused('a token')
+      return cancelInvitation(id, isAdmin(p) ? undefined : p.sub, today(), env)
+    },
+    'invitations.look': ({ code }) => {
+      const i = invited(code)
+      return i && { owner: i.owner, name: i.name, expires_at: i.expires_at }
+    },
+    // One at a time: of two that open the link at once, the second finds it used. A wrong code, which anybody can send, does not wait its turn
+    'invitations.use': ({ code }) => invited(code) && inTurn('certificates', async () => {
+      const i = invited(code)
+      return i && makeCertificate(i.owner, i.name, today(), env, i.id)
+    }),
 
     'certificates.check': ({ certificate }) => ({ ...certificateSettings(env), owner: shownCertificate(certificate, today(), env)?.owner ?? null }),
     'certificates.require': ({ proof, on, certificate }) => {

@@ -321,6 +321,12 @@ body.login .logo { display: block; margin-bottom: 12px; filter: drop-shadow(0 0 
 body.login h1 { margin: 0 }
 body.login form button { margin-top: 14px }
 body.login .actions { display: flex; flex-wrap: wrap; gap: 8px }
+/* /invite: the steps for a device */
+body.login .card.invite { width: min(480px, 92vw); box-sizing: border-box }
+.invite [data-device][aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-text); font-weight: 600 }
+.invite ol { padding-left: 22px; line-height: 1.5 }
+.invite li { margin-bottom: 8px }
+.invite [data-invite-password] { font-size: 1.1em }
 /* /desktop/choose: New sandbox, then a dropdown of the user's sandboxes with Open beside it */
 body.login .actions.choose { flex-direction: column; align-items: stretch; margin-top: 14px }
 body.login .actions.choose button { margin-top: 0; text-align: left }

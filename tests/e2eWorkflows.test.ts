@@ -437,7 +437,7 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
   })
   it("the console's client certificates: the script that asks for them", () => {
     for (const f of ['services/login/certificates.ts', 'services/clientAddress.ts', 'services/consoleTls.ts', 'services/terminalServer.ts', 'services/signIn.ts',
-      'routes/certificates/required/PUT.ts', 'routes/login/GET.ts', 'scripts/certificates.mjs']) {
+      'routes/certificates/required/PUT.ts', 'routes/invite/POST.ts', 'services/certificateRequest.ts', 'routes/login/GET.ts', 'scripts/certificates.mjs']) {
       expect(fs.existsSync(path.join(root, f)), f).toBe(true)
       expect(runs(f), f).toContain('gvisor.yml certificates.sh')
     }

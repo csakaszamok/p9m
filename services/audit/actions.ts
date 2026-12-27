@@ -23,6 +23,7 @@ const SIGN_IN = 'recorded where the sign-in is decided (login.admin, login.oidc)
 export const ACTIONS: Record<string, ActionEntry> = {
   // Pages, assets and internal endpoints
   'GET about': off('a public page: the license notices and the source offer'),
+  'GET invite': off('a page: the steps to put a certificate on a device; the certificate is POST invite'),
   'GET activate': off('a page: the approval form for a device code; the decision is POST activate'),
   'GET admin': off(PAGE),
   'GET index': off(PAGE),
@@ -143,6 +144,12 @@ export const ACTIONS: Record<string, ActionEntry> = {
   'GET certificates/required': off('whether the console asks for a client certificate'),
   'PUT certificates/required': { action: 'certificate.require', detail: ['required'] },
   'POST certificates': { action: 'certificate.create', detail: ['name', 'expires_at'] },
+  'GET certificates/invitations': off('a list of open invitations: whose, for which device, until when; never the link'),
+  'POST certificates/invitations': { action: 'certificate.invite', detail: ['name', 'expires_at'] },
+  'DELETE certificates/invitations/[id]': { action: 'certificate.invite_cancel', target: { kind: 'certificate-invitation', param: 'id' }, detail: ['name'] },
+  // The link's code is its only sign-in: the target names whose certificate it gave. A code that is not open gave nothing
+  'POST invite': { action: 'certificate.create', actor: 'handler', detail: ['name', 'expires_at', 'invitation'] },
+  'POST invite/look': off('the page of an invitation link: whom it is for; the certificate is POST invite'),
   'DELETE certificates/[id]': { action: 'certificate.revoke', target: { kind: 'certificate', param: 'id' }, detail: ['name'] },
   'POST ssh-keys': { action: 'ssh_key.add', detail: ['name', 'type', 'fingerprint'] },
   'DELETE ssh-keys/[id]': { action: 'ssh_key.remove', target: { kind: 'ssh-key', param: 'id' }, detail: ['not_updated'] },

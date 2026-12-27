@@ -176,6 +176,92 @@ describe('client certificates', () => {
   })
 })
 
+describe('invitations', () => {
+  const HOUR = 3600_000
+  const invite = async (proof: string, owner?: string, name = 'phone') => {
+    const r = await core.call('invitations.make', { proof, name, ...(owner !== undefined ? { owner } : {}) })
+    if ('error' in r) throw new Error(r.error)
+    return r
+  }
+  const use = async (code: string) => {
+    const r = await core.call('invitations.use', { code })
+    if (r && 'error' in r) throw new Error(r.error)
+    return r
+  }
+
+  it('gives one certificate, once, also after a restart; the file on the disk has no code in it', async () => {
+    const { info, code } = await invite(admin(), ' Ann@X.test ', ' phone ')
+    expect(info).toEqual({ id: expect.stringMatching(/^[0-9a-f]{32}$/), owner: ANN, name: 'phone', created_at: new Date(T).toISOString(), expires_at: new Date(T + 24 * HOUR).toISOString() })
+    expect(fs.readFileSync(at(), 'utf8')).not.toContain(code)
+    core = start()
+    now += 23 * HOUR
+    expect(await core.call('invitations.look', { code })).toEqual({ owner: ANN, name: 'phone', expires_at: info.expires_at })
+    expect(await core.call('invitations.list', { proof: session(ANN) })).toEqual([info])
+    const got = await Promise.all([use(code), use(code)])
+    expect(got.filter(Boolean)).toHaveLength(1)
+    const m = got.find(Boolean)!
+    expect(m.info).toMatchObject({ owner: ANN, name: 'phone', created_at: new Date(now).toISOString() })
+    expect(opened(m).certs[0].verify(ca().publicKey)).toBe(true)
+    expect(await core.call('certificates.list', { proof: session(ANN) })).toEqual([m.info])
+    core = start()
+    expect([await use(code), await core.call('invitations.look', { code }), await core.call('invitations.list', { proof: admin() })]).toEqual([null, null, []])
+  })
+
+  it('works for 24 hours, and not when the clock was set back', async () => {
+    const { info, code } = await invite(session(ANN))
+    for (const t of [T + 24 * HOUR, T - 1]) {
+      now = t
+      expect([await use(code), await core.call('invitations.look', { code }), await core.call('invitations.list', { proof: admin() }), await core.call('invitations.cancel', { proof: admin(), id: info.id })]).toEqual([null, null, [], null])
+    }
+    now = T + 24 * HOUR - 1
+    expect(await use(code)).not.toBeNull()
+  })
+
+  it("cancelled: gives nothing, also while the certificate is being made; only by its user or the admin", async () => {
+    const { info, code } = await invite(session(ANN))
+    expect(await core.call('invitations.cancel', { proof: session(BOB), id: info.id })).toBeNull()
+    const making = use(code)
+    expect(await core.call('invitations.cancel', { proof: admin(), id: info.id })).toEqual(info)
+    expect(await making).toBeNull()
+    expect(await core.call('certificates.list', { proof: admin() })).toEqual([])
+  })
+
+  it('gives nothing to a user who may not sign in any more, and nothing for a wrong code', async () => {
+    const { code } = await invite(admin(), ANN)
+    env.OIDC_ALLOWED_DOMAINS = 'other.test'
+    expect([await core.call('invitations.look', { code }), await use(code)]).toEqual([null, null])
+    env.OIDC_ALLOWED_DOMAINS = 'x.test'
+    expect(await use(code.slice(0, -1) + (code.endsWith('A') ? 'B' : 'A'))).toBeNull()
+    expect(await use(code)).not.toBeNull()
+  })
+
+  it('counts among the 20 of its user, and is refused at 20 when it is used', async () => {
+    const { code } = await invite(session(ANN))
+    const first = (await make(session(ANN))).info
+    const s = JSON.parse(fs.readFileSync(at(), 'utf8'))
+    const fill = (n: number) => fs.writeFileSync(at(), JSON.stringify({ ...s, certificates: Array.from({ length: n }, (_, i) => ({ ...first, id: `v${i}` })) }))
+    fill(MAX_CERTIFICATES - 1)
+    expect(await core.call('invitations.make', { proof: session(ANN), name: 'x' })).toMatchObject({ status: 409 })
+    fill(MAX_CERTIFICATES)
+    expect(await core.call('invitations.use', { code })).toMatchObject({ status: 409 })
+    // Refused, it is not used up
+    fill(1)
+    expect(await use(code)).not.toBeNull()
+  })
+
+  it('not with a token, for another user, for one who may not sign in, or without HTTPS', async () => {
+    const all = (await core.call('tokens.create', { proof: session(ANN), name: 'all', expiresIn: '90d', sandbox: null })).token
+    const token = proofOf({ authorization: `Bearer ${all}` })
+    const mine = await invite(session(ANN))
+    await expect(invite(token)).rejects.toThrow(ProofRefused)
+    await expect(core.call('invitations.cancel', { proof: token, id: mine.info.id })).rejects.toThrow(ProofRefused)
+    await expect(invite(session(ANN), BOB)).rejects.toThrow(ProofRefused)
+    await expect(invite(admin(), 'eve@evil.test')).rejects.toThrow(/owner/)
+    env.PUBLIC_URL = 'http://p9m.x.test'
+    await expect(invite(admin())).rejects.toThrow(/HTTPS/)
+  })
+})
+
 describe('the switch: the console asks for one', () => {
   /** As Traefik passes it on */
   const shown = (m: MadeCertificate) => opened(m).certs[0].raw.toString('base64')

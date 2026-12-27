@@ -2,7 +2,7 @@ import type { Principal } from '../principal'
 import type { Role } from '../session'
 import type { SshKeyInfo } from '../sshKeys'
 import type { TokenExpiry, TokenInfo } from '../tokens'
-import type { CertificateInfo, MadeCertificate } from './certificates'
+import type { CertificateInfo, InvitationInfo, MadeCertificate } from './certificates'
 import type { SealRefusal } from './seal'
 
 /**
@@ -55,6 +55,15 @@ export interface LoginOps {
   'certificates.make': { in: { proof: string; name: string; owner?: string }; out: MadeCertificate | { error: string; status: 400 | 409 } }
   /** Not with a personal token's proof. What it was; null when there is no such certificate for them */
   'certificates.revoke': { in: { proof: string; id: string }; out: CertificateInfo | null }
+  /** A link's code that gives one certificate, once, for 24 hours: whoever may make a certificate. The code comes only here */
+  'invitations.make': { in: { proof: string; name: string; owner?: string }; out: { info: InvitationInfo; code: string } | { error: string; status: 400 | 409 } }
+  /** Those still open; an admin: everyone's */
+  'invitations.list': { in: { proof: string }; out: InvitationInfo[] }
+  /** Not with a personal token's proof. What it was; null when there is no such open invitation for them */
+  'invitations.cancel': { in: { proof: string; id: string }; out: InvitationInfo | null }
+  /** The code is all it takes: whoever opens the link has no sign-in. null: unknown, used, cancelled, over, or its user may not sign in any more */
+  'invitations.look': { in: { code: string }; out: { owner: string; name: string; expires_at: string } | null }
+  'invitations.use': { in: { code: string }; out: MadeCertificate | { error: string; status: 409 } | null }
   /** Whether the console asks for one, the CA's own (null: none was made), and whose the one given is when it counts */
   'certificates.check': { in: { certificate?: string }; out: { required: boolean; ca: string | null; owner: string | null } }
   /** On: only with an admin's session, and that admin's own certificate, so that it is known to work. Off: an admin's proof */
@@ -91,6 +100,7 @@ const WITH_PROOF: Record<ProofOp, true> = {
   signOutAll: true, 'tokens.list': true, 'tokens.create': true, 'tokens.revoke': true, 'tokens.addSandbox': true,
   'sshKeys.list': true, 'sshKeys.add': true, 'sshKeys.remove': true, 'grant.make': true,
   'certificates.list': true, 'certificates.make': true, 'certificates.revoke': true, 'certificates.require': true,
+  'invitations.make': true, 'invitations.list': true, 'invitations.cancel': true,
 }
 
 /** A call's body at most, in bytes; and a proof's length: as long as the executor takes one (its header limit) */
