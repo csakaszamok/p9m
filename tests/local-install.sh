@@ -110,7 +110,7 @@ signs_in "not-$first" "$base/none" && fail "a wrong password signs in" || pass "
 
 # Only this computer: by its own addresses nothing answers, on any of the ports
 closed() {
-  local ip port code
+  local ip port code listening beyond
   for ip in $(hostname -I); do
     case $ip in *:*) ip="[$ip]" ;; esac
     for port in "$@"; do
@@ -119,7 +119,11 @@ closed() {
     done
   done
   for port in "$@"; do
-    sudo ss -Hltn "sport = :$port" | awk '{ print $4 }' | grep -qv '^127\.0\.0\.1:' && fail "port $port is open beyond 127.0.0.1"
+    # Every address of 127.0.0.0/8 is this computer's alone: some of GitHub's runners have a proxy of their own on 127.0.0.2:443
+    listening=$(sudo ss -Hltn "sport = :$port" | awk '{ print $4 }')
+    beyond=$(grep -v '^127\.[0-9]*\.[0-9]*\.[0-9]*:' <<<"$listening" || true)
+    [ -z "$beyond" ] || fail "port $port is open beyond this computer: $beyond"
+    ! grep -v '^127\.0\.0\.1:' <<<"$listening" || info "port $port: beside 127.0.0.1 also the above"
     curl -s -o /dev/null -m 5 --noproxy '*' "http://127.0.0.1:$port/" || [ $? != 7 ] || fail "nothing on 127.0.0.1:$port"
   done
   pass "ports $* answer on 127.0.0.1 only"
