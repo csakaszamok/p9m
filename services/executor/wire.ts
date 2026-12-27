@@ -201,7 +201,7 @@ const someLimits = object<{ cpus?: number; memory?: number }>({ cpus: num(0.01, 
 const sleepChanges = object<{ idle_timeout?: string; deep_sleep_after?: string }>({ idle_timeout: SLEEP_VALUE, deep_sleep_after: SLEEP_VALUE }, { optional: ['idle_timeout', 'deep_sleep_after'] })
 const mount = object<{ host: string; target: string; readonly: boolean }>({ host: ABS_PATH, target: ABS_PATH, readonly: bool })
 const declaredPort = object<{ port: number; name: string; type: 'http' | 'tcp'; access?: string; allow?: string[] }>({
-  port: int(1, 65535), name: LINE(63), type: oneOf('http', 'tcp'), access: oneOf('public', 'domain', 'invited', 'owner'), allow: arrayOf(LINE(320), 1000),
+  port: int(1, 65535), name: LINE(63), type: oneOf('http', 'tcp'), access: oneOf('public', 'certificate', 'domain', 'invited', 'owner'), allow: arrayOf(LINE(320), 1000),
 }, { optional: ['access', 'allow'] })
 const cursor = object<{ boot: string; seq: number }>({ boot: UUIDISH, seq: int(0, Number.MAX_SAFE_INTEGER) })
 const pingEntry = object<{ ip: string; timeoutS?: number }>({ ip: LINE(64), timeoutS: int(0, 31 * 24 * 3600) }, { optional: ['timeoutS'] })

@@ -152,7 +152,8 @@ services:
   asks for a shorter one (*call it runner*). Lowercase letters, digits and `-`, different for each app of the
   sandbox, never `shell` (the sandbox's SSH). Changing it changes the address: the old one stops working.
 - Who may open it: `p9m.access: owner` (*only for me*; the server's default unless set otherwise), `domain` (*for my
-  colleagues*: anyone who can sign in to their Purgatorium) or `public` (anyone: a public site, a webhook receiver).
+  colleagues*: anyone who can sign in to their Purgatorium), `certificate` (*for one customer*, who has no account: the
+  user then makes a certificate for this sandbox under Settings → Certificates in the console) or `public` (anyone: a public site, a webhook receiver).
   Without a label only the user opens it: set `public` or `domain` before the first deploy when the user wants that. Your own `curl` to a non-public app gets a sign-in redirect: rely on `answers`.
 - A database or other non-HTTP service the user wants to reach from outside (psql, redis-cli): the label
   `p9m.tcp: "true"` gives it a TLS address (`tcp_urls`), which passes no sign-in, so it must have a password. Never

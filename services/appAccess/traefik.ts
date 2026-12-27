@@ -6,14 +6,15 @@ import { rebuildIndex } from './index'
 import { readGrants, grantCovers, grantProblem, allGrants, grantContextFor, activeGrants } from '../appNames'
 import { appsDomain } from '../domains'
 import { rawNameOf } from '../naming'
-import { certificatesAsked } from '../consoleTls'
+import { appsAsk, certificatesAsked } from '../consoleTls'
 import { OWN_HEADER } from './certificate'
 
 /**
  * What Traefik's HTTP provider reads every 2 s: access-<name> for every sandbox, used by its router before Sablier.
  * All its apps public: a no-op (it only removes a client-sent X-P9m-User), so the apps do not depend on Purgatorium;
  * otherwise a forwardAuth to /auth/app. Every known sandbox has one: a router referencing a missing one is disabled.
- * While the server asks for a certificate, public ones have the forwardAuth too, with the browser's certificate.
+ * While the server asks for a certificate, public ones have the forwardAuth too, with the browser's certificate; one
+ * with an app that asks by itself (p9m.access: certificate) always.
  * A ready one of the pool has the forwardAuth (which answers 404), or its first app would wait for the next poll.
  */
 export interface TraefikDeps {
@@ -57,14 +58,19 @@ const CERTIFICATE = {
 const WITH_CERTIFICATE = { chain: { middlewares: Object.keys(CERTIFICATE).map(m => `${m}@http`) } }
 
 type Section = Record<string, object>
+const asksByItself = (access: AccessMap | null): boolean => Object.values(access ?? {}).includes('certificate')
 
 export function traefikAccessConfig(deps: Partial<TraefikDeps> = {}): { http: { middlewares?: Section; routers?: Section } } {
   const d = { ...(deps.problem && deps.running && deps.grants && deps.certificates && deps.env ? {} as TraefikDeps : defaults()), ...deps } as TraefikDeps
   const certificates = d.certificates()
-  const middlewares: Record<string, object> = certificates ? { ...CERTIFICATE } : {}
+  const middlewares: Record<string, object> = {}
   const routers: Record<string, object> = {}
   // From the labels of every app (not only those frps serves yet); none known (just created): forwardAuth, never open
-  for (const name of d.sandboxes()) middlewares[`access-${name}`] = certificates ? WITH_CERTIFICATE : !d.nobodys?.(name) && sandboxAccess(d.access(name)) === 'public' ? NOOP : AUTH
+  for (const name of d.sandboxes()) {
+    const access = d.access(name)
+    middlewares[`access-${name}`] = certificates || asksByItself(access) ? WITH_CERTIFICATE : !d.nobodys?.(name) && sandboxAccess(access) === 'public' ? NOOP : AUTH
+  }
+  if (certificates || Object.values(middlewares).includes(WITH_CERTIFICATE)) Object.assign(middlewares, CERTIFICATE)
   // App names the admin granted: a router per covered p9m.subdomain of a running sandbox, through the same access and
   // Sablier, then the Host its frps knows (the app's prefixed address). Asleep: no router, the catch-all wakes it
   const domain = appsDomain(d.env)
@@ -173,7 +179,9 @@ async function refreshAccess(): Promise<void> {
 
 /** The index forwardAuth answers from, rebuilt from the levels remembered now (a VM's ports just saved), without a round. */
 export function rebuildAccessIndex(): void {
-  rebuildIndex({ sandboxes: listSandboxDirs().map(e => ({ name: e.name, owner: e.owner })), accessOf: rememberedAccess, allowOf: rememberedAllow, shortsOf: shortLabelsOf, env: process.env })
+  const all = listSandboxDirs()
+  appsAsk(all.some(e => asksByItself(rememberedAccess(e.name))))
+  rebuildIndex({ sandboxes: all.map(e => ({ name: e.name, owner: e.owner })), accessOf: rememberedAccess, allowOf: rememberedAllow, shortsOf: shortLabelsOf, env: process.env })
 }
 
 let timer: NodeJS.Timeout | null = null

@@ -5,11 +5,11 @@ import { publicHost } from '../publicPorts'
 import { userUrl } from '../userHost'
 import { APP_COOKIE, redeemTicket, readAppCookie, appCookieValue, appCookieHeader } from './sign'
 import { signedOutAt } from './signouts'
-import { sessionRole } from '../allowlist'
+import { isAdminOwner, sessionRole } from '../allowlist'
 import { isOwnRequest, NOT_ASKED, visitorsCertificate, type VisitorsCertificate } from './certificate'
 import { callingSandbox } from '../callingSandbox'
 import { registryHost } from '../uiHost'
-import { CERTIFICATE_HEADERS, certificatePage } from '../ui/certificatePage'
+import { APP_ASKS, CERTIFICATE_HEADERS, certificatePage } from '../ui/certificatePage'
 
 /**
  * May this request open this sandbox app (p9m.access)? Traefik's forwardAuth asks for every request to a sandbox
@@ -17,7 +17,7 @@ import { CERTIFICATE_HEADERS, certificatePage } from '../ui/certificatePage'
  * relative Location against the auth server's address. Every 200 sends Cookie and X-P9m-User: Traefik removes from
  * the request a header of authResponseHeaders that the answer leaves out.
  */
-export interface DecideDeps { sandbox: (ip: string | null) => Promise<string | null>; access: (host: string) => Promise<HostAccess | null>; certificate: () => Promise<VisitorsCertificate>; env: NodeJS.ProcessEnv }
+export interface DecideDeps { sandbox: (ip: string | null) => Promise<string | null>; access: (host: string) => Promise<HostAccess | null>; certificate: (needed?: boolean) => Promise<VisitorsCertificate>; env: NodeJS.ProcessEnv }
 const defaults: DecideDeps = { sandbox: callingSandbox, access: h => accessOfHost(h), certificate: visitorsCertificate, env: process.env }
 export const LANDING = '/__p9m/auth'
 
@@ -62,12 +62,23 @@ export async function decide(r: { host: string; proto: string; uri: string; cook
     return { status: 403, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, body: REGISTRY_REFUSAL }
   }
   // First: without a certificate nobody learns which addresses there are
-  const certificate = isOwnRequest(host, r.own) ? NOT_ASKED : await d.certificate()
-  if (certificate.required && certificate.owner === null) return { status: 403, headers: { ...CERTIFICATE_HEADERS }, body: certificatePage() }
+  const own = isOwnRequest(host, r.own)
+  const certificate = own ? NOT_ASKED : await d.certificate()
+  const refused = (body = certificatePage()) => ({ status: 403 as const, headers: { ...CERTIFICATE_HEADERS }, body })
+  if (certificate.required && !certificate.owner && !certificate.sandbox) return refused()
   /** Whoever signed in has to be the one the certificate was made for */
   const theirs = (v: { sub: string }) => !certificate.required || certificate.owner === v.sub
   const a = await d.access(host)
+  // One for a sandbox: nowhere else, and there not where someone has to sign in (nobody can with it). The same answer for all
+  if (certificate.required && !certificate.owner && (a?.sandbox !== certificate.sandbox || (a.access !== 'public' && a.access !== 'certificate'))) return refused()
   if (!a) return { status: 404, headers: {} }
+  if (a.access === 'certificate') {
+    // Not from an answer to another question: with the switch off nobody looked yet
+    const c = own || certificate.required ? certificate : await d.certificate(true)
+    const theOwners = !!c.owner && mayOpen('owner', { sub: c.owner, role: isAdminOwner(c.owner, d.env) ? 'admin' : 'user' }, a.owner, d.env)
+    if (!own && c.sandbox !== a.sandbox && !theOwners) return refused(certificatePage(APP_ASKS))
+    return { status: 200, headers: { Cookie: withoutAppCookie(r.cookie), 'X-P9m-User': '' } }
+  }
   if (a.access === 'public') return { status: 200, headers: { Cookie: r.cookie, 'X-P9m-User': '' } }
   // The ticket and the cookie are for the name; the redirects need the port
   const origin = `${proto}://${publicHost(host, proto, d.env)}`

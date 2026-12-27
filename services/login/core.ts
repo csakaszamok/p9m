@@ -15,7 +15,7 @@ import { addSshKey, listSshKeys, removeSshKey, sshKeysOf } from '../sshKeys'
 import { addCreatedSandbox, createToken, creatorTokensOf, forgetSandbox, isLiveCreator, listTokens, replaceCreatorToken, resolveToken, takeToken, tokenIsLive } from '../tokens'
 import { userUrl } from '../userHost'
 import { checkAdminLogin, isAdminToken } from './adminSecret'
-import { cancelInvitation, certificateSettings, checkCertificates, listCertificates, listInvitations, lookInvitation, makeCertificate, makeInvitation, requireCertificates, revokeCertificate, shownCertificate } from './certificates'
+import { cancelInvitation, certificateSettings, checkCertificates, countingCertificate, listCertificates, listInvitations, lookInvitation, makeCertificate, makeInvitation, requireCertificates, revokeCertificate, shownCertificate } from './certificates'
 import * as files from './files'
 import { createGrants } from './grants'
 import { CallRefused, NEEDS_CERTIFICATE, ProofRefused, type LoginApi, type LoginOps, type Site } from './ops'
@@ -134,7 +134,7 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
     sub === 'admin' || (sub.includes('@') && (subAllowed(sub, 'user', env) || (hubEnabled(env) && hubAllowed(sub, env))))
 
   /** Who and what a new certificate, or an invitation to one, is for. It lets a device in for a year: whoever has only a token must not get one out of it */
-  function forDevice(proof: string, name: string, owner: string | undefined): { sub: string; label: string } | { error: string; status: 400 } {
+  function forDevice({ proof, name, owner, sandbox }: LoginOps['certificates.make']['in']): { sub: string; label: string; sandbox: string | null } | { error: string; status: 400 } {
     const p = whole(provedToWrite(proof))
     if (p.via === 'token') throw new ProofRefused('a token')
     if (owner !== undefined && !isAdmin(p)) throw new ProofRefused('not an admin')
@@ -143,7 +143,8 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
     // As the provider's answer is taken (oidc.ts): the owner is compared with it
     const sub = owner === undefined ? p.sub : owner.trim().toLowerCase()
     if (owner !== undefined && !mayHave(sub)) return { error: 'owner: nobody who may sign in here (admin, or an e-mail address that is allowed to)', status: 400 }
-    return { sub, label }
+    if (sandbox !== undefined && !isName(sandbox)) throw new CallRefused('sandbox: not a sandbox name')
+    return { sub, label, sandbox: sandbox ?? null }
   }
   /** The open invitation of a link's code, while its user may still have a certificate */
   function invited(code: string) {
@@ -261,9 +262,9 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
       return listCertificates(isAdmin(p) ? undefined : p.sub, env)
     },
     // One at a time: making keys takes a while, and the list must not change meanwhile
-    'certificates.make': ({ proof, name, owner }) => inTurn('certificates', async () => {
-      const f = forDevice(proof, name, owner)
-      return 'error' in f ? f : makeCertificate(f.sub, f.label, today(), env)
+    'certificates.make': a => inTurn('certificates', async () => {
+      const f = forDevice(a)
+      return 'error' in f ? f : makeCertificate(f.sub, f.label, f.sandbox, today(), env)
     }),
     'certificates.revoke': ({ proof, id }) => {
       const p = whole(provedToWrite(proof))
@@ -271,12 +272,12 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
       return revokeCertificate(id, isAdmin(p) ? undefined : p.sub, today(), env)
     },
 
-    'invitations.make': ({ proof, name, owner }) => inTurn('certificates', async () => {
-      const f = forDevice(proof, name, owner)
+    'invitations.make': a => inTurn('certificates', async () => {
+      const f = forDevice(a)
       if ('error' in f) return f
       // The link carries a key to the device
       if (!publicUrl(env).startsWith('https://')) return { error: 'An invitation needs HTTPS: PUBLIC_URL has to start with https://', status: 409 }
-      return makeInvitation(f.sub, f.label, today(), env)
+      return makeInvitation(f.sub, f.label, f.sandbox, today(), env)
     }),
     'invitations.list': ({ proof }) => {
       const p = whole(proved(proof))
@@ -289,15 +290,18 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
     },
     'invitations.look': ({ code }) => {
       const i = invited(code)
-      return i && { owner: i.owner, name: i.name, expires_at: i.expires_at }
+      return i && { owner: i.owner, name: i.name, sandbox: i.sandbox, expires_at: i.expires_at }
     },
     // One at a time: of two that open the link at once, the second finds it used. A wrong code, which anybody can send, does not wait its turn
     'invitations.use': ({ code }) => invited(code) && inTurn('certificates', async () => {
       const i = invited(code)
-      return i && makeCertificate(i.owner, i.name, today(), env, i.id)
+      return i && makeCertificate(i.owner, i.name, i.sandbox, today(), env, i.id)
     }),
 
-    'certificates.check': ({ certificate }) => ({ ...certificateSettings(env), owner: shownCertificate(certificate, today(), env)?.owner ?? null }),
+    'certificates.check': ({ certificate }) => {
+      const c = countingCertificate(certificate, today(), env)
+      return { ...certificateSettings(env), owner: c?.sandbox === null ? c.owner : null, sandbox: c?.sandbox ?? null }
+    },
     'certificates.require': ({ proof, on, certificate }) => {
       const p = whole(provedToWrite(proof))
       if (!isAdmin(p)) throw new ProofRefused('not an admin')

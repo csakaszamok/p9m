@@ -802,8 +802,8 @@ describe('Apps: access', () => {
   })
   it('Details warns about an invalid p9m.access and an owner-only app that is published', () => {
     const d = panelOf(P.renderPanel({ ...withAccess, apps: [{ ...withAccess.apps[0], access_invalid: true }], hub: { published: [], unlinked: [], owner_only: ['adm'] } }, ctx), 'settings')
-    expect(d).toContain('web: p9m.access is not public, domain, invited or owner; only the owner can open it')
-    expect(d).toContain('adm: published, but only its owner can open it: set p9m.access: domain')
+    expect(d).toContain('web: p9m.access is not public, certificate, domain, invited or owner; only the owner can open it')
+    expect(d).toContain("adm: published, but not open to the Hub's visitors: set p9m.access: domain")
   })
 })
 

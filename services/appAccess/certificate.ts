@@ -7,14 +7,16 @@ import { login } from '../login/index'
  * With the switch on, the sandboxes' apps and the Hub open only to a browser with a valid certificate too, public apps
  * included. Which one counts is p9m-login's to say, at every request: a revoked one stops at once.
  */
-export interface VisitorsCertificate { required: boolean; owner: string | null }
-export const NOT_ASKED: VisitorsCertificate = { required: false, owner: null }
+/** owner: whose, of one for everything its owner may do; sandbox: of one for the apps of that sandbox alone */
+export interface VisitorsCertificate { required: boolean; owner: string | null; sandbox: string | null }
+export const NOT_ASKED: VisitorsCertificate = { required: false, owner: null, sandbox: null }
 
-/** This request's. While the switch is off nobody is asked: the apps go on without the login service. Throws LoginDownError */
-export async function visitorsCertificate(): Promise<VisitorsCertificate> {
-  if (!certificatesAsked()) return NOT_ASKED
-  const { required, owner } = await login().call('certificates.check', shownNow())
-  return { required, owner }
+/** This request's. While the switch is off nobody is asked: the apps go on without the login service, but for one that
+ * asks by itself (needed: p9m.access certificate). Throws LoginDownError */
+export async function visitorsCertificate(needed = false): Promise<VisitorsCertificate> {
+  if (!needed && !certificatesAsked()) return NOT_ASKED
+  const { required, owner, sandbox } = await login().call('certificates.check', shownNow())
+  return { required, owner, sandbox }
 }
 
 /**

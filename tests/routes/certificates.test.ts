@@ -35,7 +35,7 @@ describe('/certificates', () => {
     const made = await res.json()
     expect(made).toMatchObject({ owner: ANN, name: 'phone', revoked_at: null, password: expect.any(String), file: expect.stringMatching(/^MII/), pem: expect.stringContaining('PRIVATE KEY-----') })
     const [row] = await (await list(req('GET', '/certificates', ann()))).json()
-    expect(Object.keys(row).sort()).toEqual(['created_at', 'expires_at', 'id', 'name', 'owner', 'revoked_at'])
+    expect(Object.keys(row).sort()).toEqual(['created_at', 'expires_at', 'id', 'name', 'owner', 'revoked_at', 'sandbox'])
     const gone = await revoke(req('DELETE', `/certificates/${made.id}`, ann()))
     expect([gone.status, await gone.json()]).toEqual([200, { revoked: made.id }])
     expect((await revoke(req('DELETE', '/certificates/nope', admin))).status).toBe(404)
@@ -48,6 +48,24 @@ describe('/certificates', () => {
     expect(await ids(admin)).toEqual([own.id, theirs.id])
     expect((await make(req('POST', '/certificates', ann(), { name: 'x', owner: 'bob@example.com' }))).status).toBe(403)
     expect((await revoke(req('DELETE', `/certificates/${theirs.id}`, ann()))).status).toBe(404)
+  })
+
+  it("for the apps of one sandbox: only of one's own, and the admin's is its owner's", async () => {
+    const { sandboxService } = await import('../../services/sandbox')
+    const owners: Record<string, string> = { 'p9m-shop': ANN, 'p9m-bobs': 'bob@example.com' }
+    const meta = vi.spyOn(sandboxService, 'sandboxMeta').mockImplementation(async (_p, name) => {
+      if (!owners[name]) throw new Error('none')
+      return { name, owner: owners[name] } as never
+    })
+    try {
+      const at = (h: Record<string, string>, body: object) => make(req('POST', '/certificates', h, { name: 'customer', ...body }))
+      const mine = await (await at(ann(), { sandbox: 'p9m-shop' })).json(), admins = await (await at(admin, { sandbox: 'p9m-shop' })).json()
+      expect([mine, admins]).toMatchObject([{ owner: ANN, sandbox: 'p9m-shop' }, { owner: ANN, sandbox: 'p9m-shop' }])
+      expect(await ids(ann())).toEqual([mine.id, admins.id])
+      for (const s of ['p9m-bobs', 'p9m-none', '../x']) expect((await at(ann(), { sandbox: s })).status, s).toBe(404)
+      for (const b of [{ sandbox: 5 }, { sandbox: 'p9m-shop', owner: ANN }]) expect((await at(admin, b)).status).toBe(400)
+      expect(await ids(admin)).toHaveLength(2)
+    } finally { meta.mockRestore() }
   })
 
   it('no sign-in, a token, a bad body: refused, and nothing is made', async () => {
@@ -91,11 +109,11 @@ describe('/certificates/invitations and /invite', async () => {
     // The code is after the #, where no server sees it, and the list never has it
     expect(made.url).toMatch(/^https:\/\/sbx\.lvh\.me\/invite#[A-Za-z0-9_-]{43}$/)
     const [row] = await (await open(req('GET', '/certificates/invitations', ann()))).json()
-    expect(Object.keys(row).sort()).toEqual(['created_at', 'expires_at', 'id', 'name', 'owner'])
-    for (let i = 0; i < 2; i++) expect(await (await ask(look, code(made.url))).json()).toEqual({ owner: ANN, name: 'phone', expires_at: made.expires_at })
+    expect(Object.keys(row).sort()).toEqual(['created_at', 'expires_at', 'id', 'name', 'owner', 'sandbox'])
+    for (let i = 0; i < 2; i++) expect(await (await ask(look, code(made.url))).json()).toEqual({ owner: ANN, name: 'phone', sandbox: null, expires_at: made.expires_at })
     const got = await ask(use, code(made.url))
     expect([got.status, got.headers.get('cache-control')]).toEqual([201, 'no-store'])
-    expect(await got.json()).toEqual({ owner: ANN, name: 'phone', password: expect.any(String), file: expect.stringMatching(/^MII/), pem: expect.stringMatching(/^-----BEGIN CERTIFICATE-----[^]*PRIVATE KEY-----\s*$/) })
+    expect(await got.json()).toEqual({ owner: ANN, name: 'phone', sandbox: null, password: expect.any(String), file: expect.stringMatching(/^MII/), pem: expect.stringMatching(/^-----BEGIN CERTIFICATE-----[^]*PRIVATE KEY-----\s*$/) })
     expect((await ask(use, code(made.url))).status).toBe(410)
     expect((await ask(look, code(made.url))).status).toBe(410)
     expect(await ids(ann())).toHaveLength(1)

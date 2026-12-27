@@ -60,7 +60,7 @@ describe('an app sign-in for a request held meanwhile', () => {
   it.each(cases)('/auth/app/start, %s', async (_name, meanwhile, ok) => {
     const session = createSession(ANN, 'user')
     const req = new Request(`http://p9m.lvh.me/auth/app/start?rd=${encodeURIComponent(`http://${SHOP}/`)}`, { headers: { host: 'p9m.lvh.me', cookie: `p9m_session=${session}` } })
-    const r = await withLogin({ session }, () => startResponse(req, { certificate: async () => ({ required: false, owner: null }), access: async () => { meanwhile(); return shop } }))
+    const r = await withLogin({ session }, () => startResponse(req, { certificate: async () => ({ required: false, owner: null, sandbox: null }), access: async () => { meanwhile(); return shop } }))
     expect(await opens(r.headers.get('location')!)).toBe(ok)
   })
 

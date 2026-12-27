@@ -9,7 +9,7 @@ import { registryHost, uiHost, userHostSetting } from './uiHost'
  * dynamic/console.yml: the HTTPS routers of Purgatorium's own pages for Traefik (the labels' in docker-compose.yml have
  * port 80 alone: with two routers of one host and different TLS options Traefik takes neither's). Once there is a CA,
  * the console's asks the browser for a certificate of it, which a browser without one does not notice, and passes on
- * what it got. With the switch on so do all others: the apps' (their TLS options are the default ones), the Hub's and
+ * what it got. With the switch on, or an app that asks by itself (p9m.access: certificate), so do all others: the apps' (their TLS options are the default ones), the Hub's and
  * the catch-all of sleeping sandboxes, and the registry's is asked for at /auth/app (decide.ts), on port 80 too, before
  * the router of its labels; that route is there also while it is not known whether the switch is on, as nothing else asks for it. Traefik refuses nobody: which certificate counts, and whether one is needed, is
  * p9m-login's to say (services/login/certificates.ts).
@@ -19,11 +19,11 @@ import { registryHost, uiHost, userHostSetting } from './uiHost'
  * version, before p9m-login answered, or on the way to being turned on */
 const OFF = '# The login service asks nobody for a certificate.'
 
-/** required null: not known */
-export function consoleYaml(ca: string | null, required: boolean | null = false, env: NodeJS.ProcessEnv = process.env): string {
+/** required null: not known. apps: an app asks by itself; which TLS options count is by address, and theirs are everybody's */
+export function consoleYaml(ca: string | null, required: boolean | null = false, env: NodeJS.ProcessEnv = process.env, apps = false): string {
   const user = userHostSetting(env)
   const rule = [uiHost(env), ...(user ? [user] : [])].map(h => `Host(\`${h}\`)`).join(' || ')
-  const all = required === true && !!ca
+  const all = (required === true || apps) && !!ca
   const asks = (name: string) => `    ${name}:
       clientAuth:
         clientAuthType: RequestClientCert
@@ -84,7 +84,16 @@ export function certificatesAsked(): boolean {
   if (asked !== null) return asked
   return !read(FILE())?.split('\n').includes(OFF)
 }
-export function _resetAsked(): void { asked = null }
+export function _resetAsked(): void { asked = null; apps = null }
+
+/** Whether an app asks by itself; null: not looked yet, so as the file from before has it */
+let apps: boolean | null = null
+export function appsAsk(on: boolean): void {
+  const same = on === (apps ?? false)
+  apps = on
+  if (same) return
+  void syncConsoleTls().catch(err => console.error('[tls] dynamic/console.yml:', err instanceof Error ? err.message : err))
+}
 
 /** One at a time: the last one asked for has the last word */
 let last: Promise<unknown> = Promise.resolve()
@@ -121,7 +130,7 @@ async function sync(): Promise<boolean> {
   const known = required !== null
   if (known) asked = required
   const old = read(FILE())
-  const content = consoleYaml(ca, required)
+  const content = consoleYaml(ca, required, process.env, apps ?? !!(old?.includes(OFF) && old.includes('\n    default:\n')))
   if (old !== content && (known || old === null)) writeFileAtomic(FILE(), content)
   return known
 }

@@ -32,9 +32,10 @@ describe('hubAppsOf', () => {
       c('web', { 'p9m.publish': 'true', 'p9m.access': 'domain' }, [web(8080)]),
       c('adm', { 'p9m.publish': 'true', 'p9m.access': 'owner' }, [web(8081)]),
       c('doc', { 'p9m.publish': 'true' }, [web(8082)]),
+      c('cust', { 'p9m.publish': 'true', 'p9m.access': 'certificate' }, [web(8083)]),
     ], 'example.com', 'https')
     expect(r.apps.map(a => [a.service, a.access])).toEqual([['web', 'domain'], ['doc', 'public']])
-    expect(r.ownerOnly).toEqual(['adm'])
+    expect(r.ownerOnly).toEqual(['adm', 'cust'])
   })
   it('defaults the title to the service, uses p9m.subdomain, and the lowest port', () => {
     const { apps } = hubAppsOf('shop', [c('ui', { 'p9m.publish': 'true', 'p9m.subdomain': 'board' }, [web(9001), web(3000)])], 'example.com', 'http')

@@ -97,7 +97,7 @@ export const ACTIONS: Record<string, ActionEntry> = {
   'POST sandboxes/[name]/lock-page': { action: 'sandbox.lock', target: sandbox, actor: 'handler' },
   'POST sandboxes/[name]/unlock-page': { action: 'sandbox.unlock', target: sandbox, actor: 'handler' },
   'PUT sandboxes/[name]/app-names': { action: 'sandbox.app_names.update', target: sandbox, detail: ['names'] },
-  // ports: each port as name:port/type and who may open it (public, domain, owner, invited(n))
+  // ports: each port as name:port/type and who may open it (public, certificate, domain, owner, invited(n))
   'PUT sandboxes/[name]/ports': { action: 'sandbox.ports.update', target: sandbox, detail: ['ports'] },
   'POST sandboxes/[name]/app-ticket': { action: 'sandbox.app_ticket.create', target: sandbox, detail: ['app'] },
   'POST sandboxes/[name]/project-link': { action: 'sandbox.project_link.create', target: sandbox },

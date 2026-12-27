@@ -35,7 +35,11 @@
     return null
   }
 
-  const whose = i => { $('[data-invite-state]').textContent = `For the device “${i.name}” of ${i.owner}.` }
+  const whose = i => {
+    $('[data-invite-state]').textContent = i.sandbox ? `For the device “${i.name}”: it opens the apps of ${i.sandbox}.` : `For the device “${i.name}” of ${i.owner}.`
+    $('[data-invite-open]').hidden = !!i.sandbox
+    $('[data-invite-open-app]').hidden = !i.sandbox
+  }
   let given = null
   function show(g) {
     given = g
@@ -112,9 +116,10 @@
   $('[data-invite-pem]').addEventListener('click', () => save(P9mPanel.certificateFile(given.name).replace(/\.p12$/, '.pem'), given.pem, 'application/x-pem-file'))
   $('[data-invite-done]').addEventListener('click', () => {
     forget()
+    const of = given.sandbox
     given = null
     $('[data-invite-password]').textContent = ''
-    over('Done. Close the browser with all its windows, and open this server again.')
+    over(`Done. Close the browser with all its windows, and open ${of ? 'the address of the app' : 'this server'} again.`)
   })
   // Another invitation opened in the same tab
   window.addEventListener('hashchange', () => location.reload())

@@ -57,7 +57,7 @@ The users' own address (`USER_HOST`) stays as it is, with its own sign-in. The O
 
 With client certificates a stolen password alone opens nothing: the console, the Hub and the sandboxes' apps then also need a certificate on the device. Nothing asks for one until the admin turns it on.
 
-**Settings → Certificates** (`/settings/certificates`) lists yours, and for the admin everyone's. **+ New certificate** asks for the device's name, and the admin for the user too. There are two ways to get it onto the device:
+**Settings → Certificates** (`/settings/certificates`) lists yours, and for the admin everyone's. **+ New certificate** asks for the device's name, what it **Opens**, and the admin for the user too. *Everything* is for the user's own device. *The apps of* one sandbox is for a guest, such as a customer: it opens nothing else ([With a certificate](app-access.md#with-a-certificate)). There are two ways to get it onto the device:
 
 - **Invitation link:** open the link on the device. It shows the steps for Windows, Mac, iPhone and Android, and gives the certificate with its password. It works once, within 24 hours, also while the server asks everyone for a certificate, and needs HTTPS (an `https://` `PUBLIC_URL`). A preview of the link in a chat program does not use it up. Whoever opens it first can take the certificate, so send it in a private message to that person only. If somebody says that their link was used already, and not by them, revoke the certificate it gave. **Open invitations** lists the links that nobody has used, with **Cancel** for each.
 - **Create a file:** it gives, once, a `.p12` file and its password. Open the file on the device, and type the password there.
@@ -78,7 +78,7 @@ Give everyone who opens the console, the Hub or an app a certificate before that
 
 - **The console** (`UI_HOST` and `USER_HOST`) **and the [Hub](hub.md):** a sign-in, a page and a terminal count only with a certificate of the same user.
 - **An app that is not public** opens only with its viewer's own certificate, besides the sign-in.
-- **A public app** opens with any valid certificate of this server. It is not open to the world while this is on.
+- **A public app** opens with any valid certificate of this server, but one for the apps of a sandbox only in that sandbox. It is not open to the world while this is on.
 - **A sleeping sandbox** is not woken by somebody without a certificate.
 
 So these stop working for a program that has no certificate: every access token (below), a webhook or an API call to an app, the Hub's feeds in a reader, and an [app ticket](app-access.md#from-an-agent-a-script-or-ci) opened with `curl`. `curl` and many programs can be given one (`curl --cert`). An app's page that calls another app from the browser gets no answer either: browsers show no certificate in such a request, unless it is sent with credentials and needs no preflight. An app never sees the certificate.

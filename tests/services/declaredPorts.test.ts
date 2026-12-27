@@ -40,6 +40,9 @@ describe('validatePorts', () => {
   it('refuses more than 50 ports', () => {
     expect(errorOf(Array.from({ length: 51 }, (_, i) => ({ port: 1000 + i, name: `p${i}`, type: 'http' })))).toMatch(/50/)
   })
+  it('takes an app that opens with a certificate', () => {
+    expect(errorOf([{ ...web, access: 'certificate' }])).toBeNull()
+  })
   it('refuses an unknown type or access, and allow without invited', () => {
     expect(errorOf([{ ...web, type: 'udp' }])).toMatch(/web/)
     expect(errorOf([{ ...web, access: 'everyone' }])).toMatch(/web/)

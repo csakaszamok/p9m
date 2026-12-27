@@ -214,17 +214,19 @@
     { label: 'Added', desc: true, value: k => timeValue(k.created_at) }, { label: '' },
   ]
 
+  /** What one opens: its user's all, or a sandbox's apps */
+  const certificateOpens = c => c.sandbox || 'Everything'
   function certificateColumns(isAdmin) {
     return [
       { label: 'Device', value: c => c.name }, ...(isAdmin ? [{ label: 'User', value: c => c.owner }] : []),
-      { label: 'Created', desc: true, value: c => timeValue(c.created_at) }, { label: 'Expires', value: c => timeValue(c.expires_at) },
+      { label: 'Opens', value: certificateOpens }, { label: 'Created', desc: true, value: c => timeValue(c.created_at) }, { label: 'Expires', value: c => timeValue(c.expires_at) },
       { label: 'State', value: c => certificateState(c) }, { label: '' },
     ]
   }
   function invitationColumns(isAdmin) {
     return [
       { label: 'Device', value: c => c.name }, ...(isAdmin ? [{ label: 'User', value: c => c.owner }] : []),
-      { label: 'Created', desc: true, value: c => timeValue(c.created_at) }, { label: 'Works until', value: c => timeValue(c.expires_at) }, { label: '' },
+      { label: 'Opens', value: certificateOpens }, { label: 'Created', desc: true, value: c => timeValue(c.created_at) }, { label: 'Works until', value: c => timeValue(c.expires_at) }, { label: '' },
     ]
   }
   const certificateState = (c, now = Date.now()) => c.revoked_at ? 'revoked' : Date.parse(c.expires_at) <= now ? 'expired' : 'valid'
@@ -362,7 +364,7 @@
     const onHub = r => r.url && hub.published.includes(r.url)
       ? ` ${hub.url ? `<a class="tag" href="${esc(hub.url)}" target="_blank" rel="noopener">On the Hub</a>` : '<span class="tag">On the Hub</span>'}` : ''
     // Who may open it (p9m.access): no tag for public
-    const ACCESS_TAG = { owner: 'Owner only', domain: 'Your domain' }
+    const ACCESS_TAG = { owner: 'Owner only', domain: 'Your domain', certificate: 'Certificate' }
     // The names the admin granted (no prefix) it also answers at
     const alsoLinks = r => (r.also || []).map(h => ` <a class="muted" href="${esc(`${ctx.protocol}//${h}`)}" target="_blank" rel="noopener">also at ${esc(h)} ↗</a>`).join('')
     // Invited: how many entries its p9m.allow has, the entries in the title; the Hub off: owner only, as it works
@@ -387,7 +389,7 @@
   }
 
   // ---------- a VM sandbox's declared ports (GET/PUT /sandboxes/:name/ports) ----------
-  const PORT_ACCESS = [['', 'Default'], ['public', 'Public'], ['domain', 'Your domain'], ['invited', 'Invited'], ['owner', 'Owner only']]
+  const PORT_ACCESS = [['', 'Default'], ['public', 'Public'], ['certificate', 'Certificate'], ['domain', 'Your domain'], ['invited', 'Invited'], ['owner', 'Owner only']]
   const TCP_WARNING = 'A TCP address is reachable without signing in.'
   const option = (value, label, on) => `<option value="${esc(value)}"${on ? ' selected' : ''}>${esc(label)}</option>`
   /** One port's row; allow as a list (from the server) or the text typed (a draft). */
@@ -536,12 +538,12 @@
     const lines = [
       ...(hub.unlinked || []).map(n => `${esc(n)}: published, but has no web address (publish a port on all interfaces)`),
       ...(hub.bad_image || []).map(n => `${esc(n)}: p9m.image is ignored: use a path inside the app, e.g. /shot.png`),
-      ...(s.apps || []).filter(a => a.access_invalid).map(a => `${esc(a.service)}: p9m.access is not public, domain, invited or owner; only the owner can open it`),
+      ...(s.apps || []).filter(a => a.access_invalid).map(a => `${esc(a.service)}: p9m.access is not public, certificate, domain, invited or owner; only the owner can open it`),
       ...(s.apps || []).filter(a => a.allow_invalid).map(a => `${esc(a.service)}: p9m.allow is not valid; only the owner and the admin get in`),
       ...(s.apps || []).filter(a => a.allow_ignored).map(a => `${esc(a.service)}: p9m.allow is ignored: p9m.access is not invited`),
       ...(s.app_names_inactive || []).map(g => `${esc(g.name)}: not active: ${esc(g.reason)}`),
       ...(s.apps || []).filter(a => a.invited_needs_hub).map(a => `${esc(a.service)}: p9m.access: invited needs the Hub (HUB_ENABLED); only the owner and the admin get in`),
-      ...(hub.owner_only || []).map(n => `${esc(n)}: published, but only its owner can open it: set p9m.access: domain`),
+      ...(hub.owner_only || []).map(n => `${esc(n)}: published, but not open to the Hub's visitors: set p9m.access: domain`),
     ]
     return lines.length ? `<div class="warnings"><h3>Warnings</h3><ul>${lines.map(l => `<li>⚠ ${l}</li>`).join('')}</ul></div>` : ''
   }
@@ -1135,7 +1137,7 @@ iwr -UseBasicParsing ${origin}/assets/p9m-ssh.ps1 -OutFile "$HOME/.ssh/p9m-ssh.p
     }
   }
 
-  const api = { certificateColumns, invitationColumns, certificateState, certificateSwitch, certificateFile, connectTexts, mustShow, moreList, newSandboxBody, runtimeOption, unnamedKey, nowNamed, pendingRows, alsoUnmounted, nowInDeepSleep, gonePanel, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, portsUnchanged, TCP_WARNING, backupsSection, backupsOverview, backupMark, movedMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, removedNamesBox, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, diskBreakdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS, wakingHtml }
+  const api = { certificateOpens, certificateColumns, invitationColumns, certificateState, certificateSwitch, certificateFile, connectTexts, mustShow, moreList, newSandboxBody, runtimeOption, unnamedKey, nowNamed, pendingRows, alsoUnmounted, nowInDeepSleep, gonePanel, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, portsUnchanged, TCP_WARNING, backupsSection, backupsOverview, backupMark, movedMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, removedNamesBox, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, diskBreakdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS, wakingHtml }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mPanel = api
 })(typeof window !== 'undefined' ? window : globalThis)

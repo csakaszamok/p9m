@@ -411,7 +411,7 @@ export const SSH_KEYS_VIEW_BODY = `
 export const CERTIFICATES_VIEW_BODY = `
 <section class="tokens">
   <div class="list-head"><h1>Certificates</h1><button class="primary" data-new-certificate>+ New certificate</button></div>
-  <p class="muted">A client certificate is for one device of one user, and is valid for a year.</p>
+  <p class="muted">A client certificate is for one device of one user, and is valid for a year. It opens everything that user may open, or only the apps of one sandbox: then it can be given to a guest.</p>
   <div data-certificate-switch hidden><p data-certificate-state></p><p><button type="button" data-certificate-require></button></p></div>
   <table class="grid"><thead data-certificate-head></thead><tbody data-certificate-rows><tr><td class="muted">Loading…</td></tr></tbody></table>
   <div data-invitations hidden>
@@ -424,6 +424,8 @@ export const CERTIFICATES_VIEW_BODY = `
   <form method="dialog" data-certificate-form>
     <h2>New certificate</h2>
     <label>Device<input name="name" required maxlength="40" placeholder="phone"></label>
+    <label>Opens<select name="sandbox"></select></label>
+    <p class="muted" data-certificate-guest hidden>For a guest: with it the <code>public</code> apps of this sandbox open, and those with <code>p9m.access: certificate</code>, without signing in. Not the console, nor another sandbox. <a href="https://csakaszamok.github.io/p9m/latest/app-access/#with-a-certificate" target="_blank" rel="noopener">More</a></p>
     <label data-certificate-owner hidden>User <small class="muted">you, or the e-mail address of another user</small><input name="owner" maxlength="320" autocomplete="off" spellcheck="false"></label>
     <p class="muted"><strong>Invitation link:</strong> open it on the device. It shows the steps for Windows, Mac, iPhone and Android, and gives the certificate. <strong>File:</strong> you get the file here, and put it on the device yourself. After it you can also take it in the form that programs read.</p>
     <p class="error" data-certificate-error hidden></p>
