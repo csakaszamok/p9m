@@ -73,7 +73,7 @@ describe('sign-out-all.mjs', () => {
 describe('certificates.mjs', () => {
   it('off: the switch, and nothing else', async () => {
     answers['PUT /certificates/required'] = [200, { required: false }]
-    expect(await run('certificates.mjs', 'off')).toEqual({ code: 0, out: 'The server no longer asks for a certificate. Turn it on again on its Certificates page.\n', err: '' })
+    expect(await run('certificates.mjs', 'off')).toEqual({ code: 0, out: 'The server no longer asks for a certificate. Turn it on again on its mTLS certificates page.\n', err: '' })
     expect(asked).toEqual(['PUT /certificates/required'])
   })
   it('anything else, or a refusal: one line on stderr, exit code 1', async () => {

@@ -98,7 +98,7 @@ describe('renderPage: Simple / Advanced', () => {
   it('breadcrumbs per page', () => {
     expect(breadcrumb('tokens')).toContain('<span>Settings</span> › <span>Access tokens</span>')
     expect(breadcrumb('ssh-keys')).toContain('<span>Settings</span> › <span>SSH keys</span>')
-    expect(breadcrumb('certificates')).toContain('<span>Settings</span> › <span>Certificates</span>')
+    expect(breadcrumb('certificates')).toContain('<span>Settings</span> › <span>mTLS certificates</span>')
     expect(breadcrumb('mine')).toMatch(/<a href="\/" data-crumb-root>Sandboxes<\/a>/)
     expect(breadcrumb('all')).toMatch(/<a href="\/admin" data-crumb-root>All sandboxes<\/a>/)
     expect(page(user)).toContain('data-crumbs')

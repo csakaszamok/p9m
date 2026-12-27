@@ -10,7 +10,7 @@ try {
   if (process.argv.length !== 3 || process.argv[2] !== 'off') throw new Error('usage: certificates.mjs off')
   const { status, json } = await web('PUT', '/certificates/required', { required: false })
   if (status !== 200) throw new Error(json.error ?? `Purgatorium answered ${status}: docker compose logs p9m p9m-login says why`)
-  console.log('The server no longer asks for a certificate. Turn it on again on its Certificates page.')
+  console.log('The server no longer asks for a certificate. Turn it on again on its mTLS certificates page.')
 } catch (err) {
   console.error(`certificates: ${err instanceof Error ? err.message : err}`)
   process.exitCode = 1

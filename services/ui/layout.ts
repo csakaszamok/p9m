@@ -103,7 +103,7 @@ export function railNav(view: View, role: 'admin' | 'user'): string {
     <div class="rail-sec adv">Settings</div>
     ${item('/settings/tokens', 'Access tokens', 'tokens', true)}
     ${item('/settings/ssh-keys', 'SSH keys', 'ssh-keys', true)}
-    ${item('/settings/certificates', 'Certificates', 'certificates', true)}
+    ${item('/settings/certificates', 'mTLS certificates', 'certificates', true)}
   </nav>`
   if (role !== 'admin') return `<nav class="rail" data-rail aria-label="Main">
     ${item('/', 'Sandboxes', 'mine')}
@@ -115,7 +115,7 @@ export function railNav(view: View, role: 'admin' | 'user'): string {
     <div class="rail-sec adv">Settings</div>
     ${item('/settings/tokens', 'Access tokens', 'tokens', true)}
     ${item('/settings/ssh-keys', 'SSH keys', 'ssh-keys', true)}
-    ${item('/settings/certificates', 'Certificates', 'certificates', true)}
+    ${item('/settings/certificates', 'mTLS certificates', 'certificates', true)}
     ${item('/settings/audit', 'Audit log', 'audit', true)}
     ${item('/settings/egress', 'Outgoing traffic', 'egress', true, ' <span class="rail-mark" data-egress-admin-mark hidden></span>')}
   </nav>`
@@ -129,7 +129,7 @@ export function breadcrumb(view: View): string {
     overview: '<span>Overview</span>',
     tokens: '<span>Settings</span> › <span>Access tokens</span>',
     'ssh-keys': '<span>Settings</span> › <span>SSH keys</span>',
-    certificates: '<span>Settings</span> › <span>Certificates</span>',
+    certificates: '<span>Settings</span> › <span>mTLS certificates</span>',
     audit: '<span>Settings</span> › <span>Audit log</span>',
     egress: '<span>Settings</span> › <span>Outgoing traffic</span>',
   }[view]
@@ -415,7 +415,7 @@ export const SSH_KEYS_VIEW_BODY = `
 
 export const CERTIFICATES_VIEW_BODY = `
 <section class="tokens">
-  <div class="list-head"><h1>Certificates</h1><button class="primary" data-new-certificate>+ New certificate</button></div>
+  <div class="list-head"><h1>mTLS certificates</h1><button class="primary" data-new-certificate>+ New certificate</button></div>
   <p class="muted">A client certificate is for one device of one user, and is valid for a year. It opens everything that user may open, or only the apps of one sandbox: then it can be given to a guest.</p>
   <div data-certificate-switch hidden><p data-certificate-state></p><p><button type="button" data-certificate-require></button></p></div>
   <table class="grid"><thead data-certificate-head></thead><tbody data-certificate-rows><tr><td class="muted">Loading…</td></tr></tbody></table>
