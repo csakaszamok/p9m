@@ -953,10 +953,15 @@ const ACTIONS = {
 }
 
 // Resolves true for OK, false for Cancel, Esc or a click outside the buttons. notice: something to read, only OK
-async function confirmDialog(text, okLabel, notice = false) {
+function confirmDialog(text, okLabel, notice = false) {
+  // One at a time, each after the answer to the one before: an answer is never another question's too
+  const answer = lastAnswer.then(() => askInDialog(text, okLabel, notice))
+  lastAnswer = answer.catch(() => {})
+  return answer
+}
+let lastAnswer = Promise.resolve()
+function askInDialog(text, okLabel, notice) {
   const dlg = $('[data-confirm-dialog]')
-  // Another question is open: its answer must not be this one's too
-  while (dlg.open) await new Promise(closed => dlg.addEventListener('close', closed, { once: true }))
   dlg.querySelector('[data-confirm-text]').textContent = text
   const ok = dlg.querySelector('[data-confirm-ok]')
   ok.textContent = okLabel
