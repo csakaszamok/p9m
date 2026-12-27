@@ -2310,6 +2310,11 @@
 <td>How close together a user's scheduled backups may be, how many are kept per sandbox, how long a deleted sandbox's are kept, and the longest a backup may keep a sandbox stopped (see <a href="../backups/#setting-up-the-storage">Backups</a>)</td>
 </tr>
 <tr>
+<td><code>ARCHIVE_KEEP</code></td>
+<td>(empty: for ever)</td>
+<td>After how many days an archived sandbox is deleted for good by itself, e.g. <code>90d</code>. Nothing goes in the first 7 days after you set or change it. See <a href="../archive/#when-archives-go-by-themselves">When archives go by themselves</a></td>
+</tr>
+<tr>
 <td><code>AUDIT_LOG</code></td>
 <td><code>on</code></td>
 <td>The <a href="../audit-log/">audit log</a> in <code>data/audit/</code>: who did what on the server. <code>off</code> writes nothing; Purgatorium warns at start while it is off, and <code>check-host.sh</code> lists it</td>
