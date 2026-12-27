@@ -596,7 +596,7 @@ services:
         condition: service_completed_successfully
 
   registry:
-    image: ghcr.io/csakaszamok/registry:2.8.3
+    image: ghcr.io/csakaszamok/registry:3.1.2
     environment:
       REGISTRY_AUTH: token
       # Where docker clients get registry tokens: p9m via PUBLIC_URL when set (https in a public deployment).
@@ -608,7 +608,7 @@ services:
       REGISTRY_AUTH_TOKEN_ROOTCERTBUNDLE: /registry-cert/registry-auth.crt
     # config.yml (from the image, via p9m-init) adds push notifications (to Purgatorium, for secret scanning) and deletes.
     # The secret is the web's file: nothing of it but its hex digits gets into the registry's config
-    entrypoint: ["/bin/sh", "-c", "sed \"s|__NOTIFY_SECRET__|$$(tr -cd 0-9a-f < /auth/registry-notify.secret | head -c 64)|\" /etc/p9m/config.yml > /etc/docker/registry/config.yml && exec registry serve /etc/docker/registry/config.yml"]
+    entrypoint: ["/bin/sh", "-c", "mkdir -p /etc/docker/registry && sed \"s|__NOTIFY_SECRET__|$$(tr -cd 0-9a-f < /auth/registry-notify.secret | head -c 64)|\" /etc/p9m/config.yml > /etc/docker/registry/config.yml && exec registry serve /etc/docker/registry/config.yml"]
     volumes:
       - registry_data:/var/lib/registry
       - registry_conf:/etc/p9m:ro

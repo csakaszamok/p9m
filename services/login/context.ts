@@ -7,7 +7,7 @@ import { ExecutorError } from '../executor/errors'
 import type { Principal } from '../principal'
 import { LoginDownError } from './client'
 import { login, proverForTests, testRound } from './index'
-import { CallRefused, type LoginOps } from './ops'
+import { CallRefused, type LoginOps, type Needs } from './ops'
 import { peek, PROOF_SECONDS } from './seal'
 
 /**
@@ -28,7 +28,7 @@ const FRESH_MS = 45_000
 /** asked: the credential it came from; null for one the login service gave otherwise, which cannot be asked for again */
 interface Held { asked: Asked | null; principal: Principal; proof: string; at: number; stale?: true; renewing?: Promise<void> }
 /** staled: how often staleProofs was called; an answer asked for before the last time does not count as fresh */
-interface Context { key: string | null; script?: true; certificate?: string; needs?: true; proved: Proved | null; failed?: { err: unknown }; held: Held[]; staled: number }
+interface Context { key: string | null; script?: true; certificate?: string; needs?: Needs; proved: Proved | null; failed?: { err: unknown }; held: Held[]; staled: number }
 
 const contexts = new AsyncLocalStorage<Context>()
 /** Handlers the tests call without a request around them; never used where there is no tests' prover */
@@ -113,7 +113,7 @@ function keyOf(a: Asked): string | null {
 async function ask(a: Asked, c?: Context): Promise<LoginOps['prove']['out']> {
   try {
     const out = await login().call('prove', a)
-    if (c && !out.signedIn && out.needs) c.needs = true
+    if (c && !out.signedIn && out.needs) c.needs = out.needs
     return out
   } catch (err) {
     if (err instanceof CallRefused) return { signedIn: false }
@@ -181,9 +181,12 @@ export function provedOf(req: Request): Proved | null {
 export const signedIn = (): boolean => !!contexts.getStore()?.proved
 
 /** What a refused request is told: a program that only lacks a certificate has to hear that */
-export const whyUnauthorized = (): string => contexts.getStore()?.needs
-  ? 'Unauthorized: this server asks programs for a client certificate too. Make one for a program in the console, under Certificates, or ask the admin for an invitation link, and send it with the request (curl --cert)'
-  : 'Unauthorized'
+export const whyUnauthorized = (): string => WHY[contexts.getStore()?.needs ?? 'nothing']
+const WHY: Record<Needs | 'nothing', string> = {
+  nothing: 'Unauthorized',
+  'same user': 'Unauthorized: this server asks for the certificate of the user the token belongs to. The one sent with this request is of another user, or the token does not work (any more)',
+  certificate: 'Unauthorized: this server asks programs for a client certificate too. Make one for a program in the console, under Certificates, or ask the admin for an invitation link, and send it with the request (curl --cert)',
+}
 
 /** Another credential in the same request (docker login's password). Throws LoginDownError */
 export async function proveAlso(a: Asked): Promise<Proved | null> {

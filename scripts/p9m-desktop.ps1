@@ -195,11 +195,41 @@ function Test-P9mNetwork {
   } catch { Write-Host "Could not check Docker's address ranges against this computer's routes: $($_.Exception.Message)" }
 }
 
+# The client certificates of this Windows user that may be for this server, for one that asks for them (Settings > mTLS
+# certificates): those of a Purgatorium, in their dates, for everything a user may open (named after the user; one for a
+# guest is named after a sandbox). This address's first, the newest first. Windows sends only one the server takes
+function Get-P9mCertificate($Store = (Get-ChildItem Cert:\CurrentUser\My -ErrorAction SilentlyContinue)) {
+  if ($Server -notmatch '^https://') { return }
+  $now = Get-Date
+  $here = 'CN=Purgatorium ' + ($Address -replace ':\d+$', '') + ' *'
+  $Store | Where-Object {
+    $_.HasPrivateKey -and $_.Issuer -like 'CN=Purgatorium *' -and $_.NotBefore -le $now -and $_.NotAfter -gt $now -and $_.Subject -match '(^|, )CN=("?[^,]*@|admin(,|$))'
+  } | Sort-Object @{ Expression = { $_.Issuer -like $here }; Descending = $true }, @{ Expression = 'NotAfter'; Descending = $true }
+}
+# Looked up once a run. Good: the one the server took
+$Certificates = @{ All = $null; Good = $null }
+
 # A function that waits less sets its own $TimeoutSec: Invoke-P9m, called from it, sees that one
 $TimeoutSec = 480
 function Invoke-P9m([string]$Method, [string]$Path, $Body) {
+  if ($null -eq $Certificates.All) { $Certificates.All = @(Get-P9mCertificate) }
+  $try = @(@($Certificates.Good) + @($Certificates.All | Where-Object { $_ -ne $Certificates.Good }) | Where-Object { $_ })
+  if (-not $try) { return Invoke-P9mOnce $Method $Path $Body $null }
+  # With two users' on this computer, the server says so when it was the other one's: nothing was done then
+  for ($i = 0; $i -lt $try.Count; $i++) {
+    try { $answer = Invoke-P9mOnce $Method $Path $Body $try[$i] } catch {
+      if ($_.Exception.Data['status'] -eq 'certificate' -and $i -lt $try.Count - 1) { continue }
+      throw
+    }
+    if ($Token) { $Certificates.Good = $try[$i] }
+    return $answer
+  }
+}
+
+function Invoke-P9mOnce([string]$Method, [string]$Path, $Body, $Certificate) {
   $call = @{ Method = $Method; Uri = "$Server$Path"; TimeoutSec = $TimeoutSec; UseBasicParsing = $true }
   if ($Token) { $call.Headers = @{ Authorization = "Bearer $Token" } }
+  if ($Certificate) { $call.Certificate = $Certificate }
   if ($Body) { $call.Body = ConvertTo-Json $Body -Depth 5; $call.ContentType = 'application/json' }
   try { Invoke-RestMethod @call } catch {
     $failure = $_
@@ -217,6 +247,12 @@ function Invoke-P9m([string]$Method, [string]$Path, $Body) {
       $json = ConvertFrom-Json $body
       if ($json.error) { $message = $json.error }
     } catch { }
+    # Not a plain 401: the sign-in may be good, and installing again would not help
+    if ($status -eq 401 -and $message -match 'certificate') {
+      $status = 'certificate'
+      if ($Certificate) { $message = "this server asks for a client certificate of the user who signed in here, and none on this computer is one it takes, or the sign-in was revoked: get one from the server's admin (an invitation link), or run the install line again" }
+      else { $message = "this server asks for a client certificate, and this computer has none of yours: make one in the web UI (mTLS certificates), or ask the server's admin for an invitation link, open it on this computer and install the file" }
+    }
     # The status and the body ride along for the callers that act on them
     $thrown = New-Object Exception "Purgatorium ($Server): $message"
     $thrown.Data['status'] = $status
@@ -460,7 +496,7 @@ function Test-P9mSessions($Secret) {
     $version = $null
     try {
       $about = Invoke-WebRequest -UseBasicParsing -TimeoutSec 15 "$Server/about"
-      if ($about.Content -match 'version (\d+\.\d+\.\d+)') { $version = $Matches[1] }
+      if ($about.Content -match 'version (\d+\.\d+\.\d+(-preview)?)') { $version = $Matches[1] }
     } catch { }
     if ($version) { $tag = "v$version" } else { $tag = 'v<its version>' }
     $line = "https://raw.githubusercontent.com/csakaszamok/p9m/$tag/scripts/p9m-desktop.ps1"
@@ -622,7 +658,8 @@ function Start-P9mSession {
   while ($true) {
     $answer = $null
     try { $answer = Invoke-P9m GET "/desktop/sessions/$($asked.id)" } catch {
-      $status = [int]$_.Exception.Data['status']
+      $status = $_.Exception.Data['status']
+      if ($status -eq 'certificate') { throw }
       if ($status -eq 401) { throw 'the sign-in for this menu item expired or was revoked: run the install line again' }
       # 404: pushed out by newer requests of this item
       if ($status -eq 404 -or $status -eq 410) { throw 'the session request expired before a sandbox was chosen: choose Create again' }

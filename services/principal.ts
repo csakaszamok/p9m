@@ -94,6 +94,11 @@ const USER_SESSION_ALLOWED: Array<[string, RegExp]> = [
   ['PUT', /^\/me\/theme$/],
   // The mark beside the account button: only whether this browser came with a certificate of theirs, and which
   ['GET', /^\/certificates\/required$/],
+  // Their own certificates and invitation links: whoever signs in with one has to be able to make the next, and to
+  // revoke a lost device's (the login service gives and takes each user's own only)
+  ['GET', /^\/certificates(\/invitations)?$/],
+  ['POST', /^\/certificates(\/invitations)?$/],
+  ['DELETE', /^\/certificates\/(invitations\/)?[^/]+$/],
   // The New sandbox form
   ['GET', /^\/(templates|runtimes)$/],
   ['GET', /^\/templates\/[^/]+$/],

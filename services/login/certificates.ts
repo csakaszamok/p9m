@@ -177,12 +177,28 @@ export function revokeCertificate(id: string, owner: string | undefined, now = n
   if (!r) return null
   if (r.revoked_at === null) {
     r.revoked_at = now.toISOString()
-    // The list has an end. A dropped one counts as little as a revoked one
-    const old = new Set(s.certificates.filter(c => c.owner === r.owner && c.revoked_at !== null)
-      .sort((a, b) => Date.parse(b.revoked_at!) - Date.parse(a.revoked_at!)).slice(REVOKED_SHOWN))
-    save({ ...s, certificates: s.certificates.filter(c => !old.has(c)) }, env)
+    save({ ...s, certificates: withoutOldest(s.certificates, r.owner) }, env)
   }
   return r
+}
+
+/** A user's list of revoked ones has an end. A dropped one counts as little as a revoked one */
+function withoutOldest(all: CertificateInfo[], owner: string): CertificateInfo[] {
+  const old = new Set(all.filter(c => c.owner === owner && c.revoked_at !== null)
+    .sort((a, b) => Date.parse(b.revoked_at!) - Date.parse(a.revoked_at!)).slice(REVOKED_SHOWN))
+  return all.filter(c => !old.has(c))
+}
+
+/** A removed sandbox takes the certificates for its apps along, and the invitations to one */
+export function forgetSandboxCertificates(sandbox: string, now = new Date(), env: NodeJS.ProcessEnv = process.env): void {
+  const s = load(env)
+  const its = s.certificates.filter(c => c.sandbox === sandbox && c.revoked_at === null)
+  const invitations = s.invitations.filter(i => i.sandbox !== sandbox)
+  // Nothing of it: nothing is written, nor a file made
+  if (!its.length && invitations.length === s.invitations.length) return
+  for (const c of its) c.revoked_at = now.toISOString()
+  const certificates = [...new Set(its.map(c => c.owner))].reduce(withoutOldest, s.certificates)
+  save({ ...s, certificates, invitations }, env)
 }
 
 const hashOf = (code: string) => createHash('sha256').update(code).digest('hex')

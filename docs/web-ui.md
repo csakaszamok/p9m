@@ -45,11 +45,12 @@ With `USER_CONSOLE=true` users, too, may sign in on `UI_HOST`, so that they can 
 - lock and unlock it;
 - open its apps, and **Let your agent deploy…**;
 - see and remove a [Claude login stored in it](claude-desktop.md);
-- its [backups](backups.md), as on their own Backups page.
+- its [backups](backups.md), as on their own Backups page;
+- make and revoke their own [client certificates](#certificates), and invitation links to one.
 
 There is no terminal, log, file, token or SSH key there. This is checked on the server, not only hidden: a user's browser session may call only what this view needs, and any other API call answers 403. Their access tokens are not affected.
 
-With `USER_CONSOLE=advanced` users start in the same Simple view, and may switch to Advanced in the account menu (**View: Simple | Advanced**), as the admin does; the choice is kept for the account. There their browser session may call what their own access token may, on their own sandboxes only, checked by the same code: the terminal and the logs (in the console itself, not on the users' address), the Files, Containers and Registry tabs, the Overview of their sandboxes, their access tokens, SSH keys and certificates. Another's sandbox is as a missing one. What only the admin may do stays the admin's: All sandboxes, the Audit log, Settings → Outgoing traffic, private addresses and the gateway, host folders, app names, the disk limit, the users. As with `true`: only on `UI_HOST`, a change only from Purgatorium's own pages, and never the Docker keys in a sandbox's details (`include_keys`). `/mcp` still takes only tokens.
+With `USER_CONSOLE=advanced` users start in the same Simple view, and may switch to Advanced in the account menu (**View: Simple | Advanced**), as the admin does; the choice is kept for the account. There their browser session may call what their own access token may, on their own sandboxes only, checked by the same code: the terminal and the logs (in the console itself, not on the users' address), the Files, Containers and Registry tabs, the Overview of their sandboxes, their access tokens and SSH keys. Another's sandbox is as a missing one. What only the admin may do stays the admin's: All sandboxes, the Audit log, Settings → Outgoing traffic, private addresses and the gateway, host folders, app names, the disk limit, the users. As with `true`: only on `UI_HOST`, a change only from Purgatorium's own pages, and never the Docker keys in a sandbox's details (`include_keys`). `/mcp` still takes only tokens.
 
 The users' own address (`USER_HOST`) stays as it is, with its own sign-in. The OIDC provider needs `$PUBLIC_URL/auth/callback` registered, which the admin's sign-in uses already. Restart Purgatorium after changing it (`docker compose up -d`).
 
@@ -62,13 +63,15 @@ With client certificates a stolen password alone opens nothing: the console, the
 - **Invitation link:** open the link on the device. It shows the steps for Windows, Mac, iPhone and Android, and gives the certificate with its password. It works once, within 24 hours, also while the server asks everyone for a certificate, and needs HTTPS (an `https://` `PUBLIC_URL`). A preview of the link in a chat program does not use it up. Whoever opens it first can take the certificate, so send it in a private message to that person only. If somebody says that their link was used already, and not by them, revoke the certificate it gave. **Open invitations** lists the links that nobody has used, with **Cancel** for each.
 - **Create a file:** it gives, once, a `.p12` file and its password. Open the file on the device, and type the password there.
 
-Purgatorium keeps neither the file nor the password. With users in the Simple view, the admin makes theirs.
+Purgatorium keeps neither the file nor the password. Users who may sign in to the console (`USER_CONSOLE`) make their own, for others the admin does. While the server asks everyone for a certificate, a user's first one comes from the admin.
 
 A **green shield** beside the account button says that this browser came with a valid certificate of yours, whether or not the server asks for one: click it for the certificate's name and its last day, on the line *Client certificate (mTLS)*. It turns yellow 30 days before that. No shield: the browser came without one (close it completely after installing one, so that it asks).
 
 On an iPhone only Safari can use a certificate, on Android Chrome can and Firefox cannot. Firefox on a computer has its own list of certificates, in its settings.
 
-A certificate is for one device of one user, and is valid for a year. A user has at most 20 at a time, open invitations included. **Revoke** ends one for good, at once, for a lost device for example. A page that is open already, such as a terminal, stays open until it is closed. A personal access token can neither make nor revoke one, nor an invitation.
+A certificate is for one device of one user, and is valid for a year. A user has at most 20 at a time, open invitations included. **Revoke** ends one for good, at once, for a lost device for example. One for the apps of a sandbox ends when that sandbox is removed, and so do its open invitations. A page that is open already, such as a terminal, stays open until it is closed. A personal access token can neither make nor revoke one, nor an invitation.
+
+**Two accounts on one computer** (two browser profiles, for example) need a certificate each: one counts only for the user it was made for. Install both. Chrome and Edge on Windows and Mac use the computer's list, so every profile sees both, and the browser asks which one to use: in each profile choose that of the account you sign in with there. The browser remembers it until it is closed. If you chose the wrong one, the sign-in page says whose it was: close all windows of the browser and open the page again.
 
 **Turning it on** needs [HTTPS](https.md) with an `https://` `PUBLIC_URL`, and works only in a browser that has a certificate of the admin's own, so that you do not lock yourself out:
 
@@ -89,7 +92,7 @@ So these stop working for a program that has no certificate: every access token 
 - **Programs need one too:** an access token and `ADMIN_TOKEN` count only with a certificate of the same user (`ADMIN_TOKEN`: the admin's), in the API, in MCP and in the Claude Code plugin. The [registry](agents.md) takes any valid certificate, besides the sign-in; also for the images that `REGISTRY_PUBLIC_PULL` lets anyone pull.
 - **Inside a sandbox** its programs have no certificate. They reach the registry without one, and the API with a token limited to that same sandbox, at the console's own address. Any other token needs one there too.
 - **Not covered:** SSH, and the TCP addresses of sandbox ports (`…-tcp`). A sandbox's Docker address (`…-docker`) has certificates of its own. A single-use link (an invitation, a project's `.p9m` folder) works without one.
-- **What cannot show one stops:** Purgatorium as a connector in claude.ai, and in this version the Claude desktop app's sandboxes (`p9m sbx` and the install line on **Settings → Claude desktop app**).
+- **What cannot show one stops:** Purgatorium as a connector in claude.ai, and `p9m sbx`. The [Claude desktop app's menu item](claude-desktop.md) on Windows sends the certificate that is installed on the computer.
 
 ### Programs
 

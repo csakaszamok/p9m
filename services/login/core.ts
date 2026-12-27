@@ -15,10 +15,10 @@ import { addSshKey, listSshKeys, removeSshKey, sshKeysOf } from '../sshKeys'
 import { addCreatedSandbox, createToken, creatorTokensOf, forgetSandbox, isLiveCreator, listTokens, replaceCreatorToken, resolveToken, takeToken, tokenIsLive } from '../tokens'
 import { userUrl } from '../userHost'
 import { checkAdminLogin, isAdminToken } from './adminSecret'
-import { cancelInvitation, certificateSettings, checkCertificates, countingCertificate, listCertificates, listInvitations, lookInvitation, makeCertificate, makeInvitation, requireCertificates, revokeCertificate, shownCertificate } from './certificates'
+import { cancelInvitation, certificateSettings, forgetSandboxCertificates, checkCertificates, countingCertificate, listCertificates, listInvitations, lookInvitation, makeCertificate, makeInvitation, requireCertificates, revokeCertificate, shownCertificate } from './certificates'
 import * as files from './files'
 import { createGrants } from './grants'
-import { CallRefused, NEEDS_CERTIFICATE, ProofRefused, type LoginApi, type LoginOps, type Site } from './ops'
+import { CallRefused, needsCertificate, ProofRefused, type LoginApi, type LoginOps, type Site } from './ops'
 import { CREATOR_MAX, newKeyPair, PROOF_SECONDS, signKeys, signProof, verifyProof } from './seal'
 import { checkSessions, endHubSession, everyoneOutAt, hubSessionIsVoid, sessionIsVoid, voidAll, voidSession } from './sessions'
 
@@ -115,8 +115,9 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
       const principal = byToken(auth.slice(7).trim())
       const inside = principal?.sandbox !== undefined && principal.sandbox === a.from
       if (principal && (a.bare || inside || !lacksCertificate(principal.sub, a.certificate))) return { signedIn: true, proof: sign(principal), principal }
-      // Says nothing of the token: only that without a certificate none counts
-      return { signedIn: false, ...(!a.bare && !(a.from && !principal) && certificateSettings(env).required && !shownCertificate(a.certificate, today(), env) ? { needs: 'certificate' as const } : {}) }
+      // Says nothing of the token: only that without its user's certificate none counts
+      if (a.bare || (a.from && !principal) || !certificateSettings(env).required) return { signedIn: false }
+      return { signedIn: false, needs: shownCertificate(a.certificate, today(), env) ? 'same user' : 'certificate' }
     }
     const s = activeSession(a.session, now(), env)
     if (!s || sessionIsVoid(s, env)) return { signedIn: false }
@@ -169,7 +170,7 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
     adminSignIn: ({ user, password, address, site, certificate }) => inTurn('admin', async () => {
       if (!adminLoginEnabled(env)) return { ok: false, why: 'off' }
       // Before the password: whether it is right is not said
-      if (lacksCertificate('admin', certificate)) return { ok: false, why: 'certificate' }
+      if (lacksCertificate('admin', certificate)) return { ok: false, why: 'certificate', of: shownCertificate(certificate, today(), env)?.owner ?? null }
       const waitMs = Math.max(limiter.waitFor(address), limiter.adminWait())
       if (waitMs > 0) return { ok: false, why: 'throttled', waitMs }
       if (!(await checkAdminLogin(user, password, env))) {
@@ -192,7 +193,7 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
         : hubAllowed(email, env) ? null : 'Your account is not allowed to use the Hub.'
       try {
         const { email, name } = await finishLogin(site, url, flow, refusal, env, now())
-        if (lacksCertificate(email, certificate)) return { ok: false, message: NEEDS_CERTIFICATE }
+        if (lacksCertificate(email, certificate)) return { ok: false, message: needsCertificate(email, shownCertificate(certificate, today(), env)?.owner ?? null) }
         const role = oidcAdmin(email, env) ? 'admin' : 'user'
         return { ok: true, email, name, role, cookie: site === 'hub' ? createHubSession(email, name, now(), env) : createSession(email, role, now(), env) }
       } catch (err) {
@@ -240,7 +241,11 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
       for (const [id, r] of [...replaced].reverse()) if (r.until > now() && ids.has(r.by) && r.sandboxes.includes(sandbox)) ids.add(id)
       return [...ids]
     },
-    'tokens.forget': ({ sandbox }) => { forgetSandbox(sandbox, tokensFile()); return null },
+    'tokens.forget': ({ sandbox }) => {
+      forgetSandbox(sandbox, tokensFile())
+      forgetSandboxCertificates(sandbox, today(), env)
+      return null
+    },
     'tokens.addSandbox': ({ proof, tokenId, sandbox }) => {
       const p = provedToWrite(proof)
       if (!isName(sandbox)) return false

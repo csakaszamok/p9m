@@ -89,8 +89,8 @@ export function initials(sub: string): string {
   return letters.toUpperCase() || '?'
 }
 
-/** The left rail: what Simple hides is marked adv. A user (USER_CONSOLE) has the sandboxes only; with advanced also
- *  the Overview of theirs, their tokens, SSH keys and certificates (All sandboxes, the Audit log, Outgoing traffic are the admin's). */
+/** The left rail: what Simple hides is marked adv. A user (USER_CONSOLE) has the sandboxes and their
+ *  certificates; with advanced also the Overview of theirs, their tokens and SSH keys (All sandboxes, the Audit log, Outgoing traffic are the admin's). */
 export function railNav(view: View, role: 'admin' | 'user'): string {
   const item = (href: string, label: string, v: View, adv = false, mark = '') => {
     const on = v === view
@@ -100,13 +100,15 @@ export function railNav(view: View, role: 'admin' | 'user'): string {
   if (role !== 'admin' && userConsoleMode() === 'advanced') return `<nav class="rail" data-rail aria-label="Main">
     ${item('/overview', 'Overview', 'overview', true)}
     ${item('/', 'Sandboxes', 'mine')}
-    <div class="rail-sec adv">Settings</div>
+    <div class="rail-sec">Settings</div>
     ${item('/settings/tokens', 'Access tokens', 'tokens', true)}
     ${item('/settings/ssh-keys', 'SSH keys', 'ssh-keys', true)}
-    ${item('/settings/certificates', 'mTLS certificates', 'certificates', true)}
+    ${item('/settings/certificates', 'mTLS certificates', 'certificates')}
   </nav>`
   if (role !== 'admin') return `<nav class="rail" data-rail aria-label="Main">
     ${item('/', 'Sandboxes', 'mine')}
+    <div class="rail-sec">Settings</div>
+    ${item('/settings/certificates', 'mTLS certificates', 'certificates')}
   </nav>`
   return `<nav class="rail" data-rail aria-label="Main">
     ${item('/overview', 'Overview', 'overview', true)}

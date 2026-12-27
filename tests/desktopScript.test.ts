@@ -3,8 +3,12 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import http from 'node:http'
+import https from 'node:https'
 import { execFile } from 'node:child_process'
 import type { AddressInfo } from 'node:net'
+import type { TLSSocket } from 'node:tls'
+import forge from 'node-forge'
+import { createLoginCore } from '../services/login/core'
 
 const root = path.join(__dirname, '..')
 const script = path.join(root, 'scripts', 'p9m-desktop.ps1')
@@ -772,6 +776,74 @@ describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1', () => {
       expect(busy.err.trim().split(/\r?\n/).pop()).toBe(`Purgatorium (${url}): too many pending session requests, try again in a few minutes`)
     }, 180_000)
   })
+})
+
+// On a server that asks everyone for a client certificate: the script's own functions, taken out of it, with certificates
+// that p9m-login really makes, against a small HTTPS server. Nothing goes into this computer's certificate store
+describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1: client certificates', () => {
+  const ANN = 'ann@x.test'
+  let dir: string, server: https.Server, asked: (string | null)[]
+  beforeAll(async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-mtls-'))
+    const core = createLoginCore({ env: { LOGIN_DATA_DIR: dir, ADMIN_TOKEN: 'a', SESSION_SECRET: 's', HOST_DOMAIN: 'x.test', PUBLIC_URL: 'https://127.0.0.1', OIDC_ISSUER: 'https://accounts.x.test', OIDC_CLIENT_ID: 'c', OIDC_CLIENT_SECRET: 's', OIDC_ALLOWED_DOMAINS: 'x.test' } })
+    const made: { file: string; password: string }[] = []
+    for (const more of [{ owner: ANN }, {}, { owner: ANN, sandbox: 'p9m-shop' }]) {
+      const m = await core.call('certificates.make', { proof: core.scriptProof(), name: 'pc', ...more })
+      if ('error' in m) throw new Error(m.error)
+      made.push(m)
+    }
+    made.forEach((m, i) => fs.writeFileSync(path.join(dir, `${i}.p12`), Buffer.from(m.file, 'base64')))
+    fs.writeFileSync(path.join(dir, 'passwords.json'), JSON.stringify(made.map(m => m.password)))
+    const keys = forge.pki.rsa.generateKeyPair(2048), own = forge.pki.createCertificate()
+    own.publicKey = keys.publicKey; own.serialNumber = '01'
+    own.validity.notAfter = new Date(Date.now() + 86_400_000)
+    own.setSubject([{ name: 'commonName', value: '127.0.0.1' }]); own.setIssuer(own.subject.attributes); own.sign(keys.privateKey, forge.md.sha256.create())
+    const { ca } = JSON.parse(fs.readFileSync(path.join(dir, 'certificates.json'), 'utf8'))
+    server = https.createServer({ key: forge.pki.privateKeyToPem(keys.privateKey), cert: forge.pki.certificateToPem(own), ca: ca.cert, requestCert: true, rejectUnauthorized: false }, (req, res) => {
+      const who = String((req.socket as TLSSocket).getPeerCertificate()?.subject?.CN ?? '') || null
+      asked.push(who)
+      const good = who !== null && req.headers.authorization === `Bearer ${who}`
+      res.writeHead(good ? 200 : 401, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(good ? { sub: who } : { error: 'Unauthorized: this server asks for the certificate of the user the token belongs to' }))
+    })
+    await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
+    fs.writeFileSync(path.join(dir, 'try.ps1'), [
+      'param([string]$Script, [string]$Server, [string]$Token, [string]$Which)',
+      '$ErrorActionPreference = "Stop"',
+      // This server's own certificate is of no authority: only in this trial
+      'Add-Type "using System.Net; using System.Security.Cryptography.X509Certificates; public class AnyServer : ICertificatePolicy { public bool CheckValidationResult(ServicePoint s, X509Certificate c, WebRequest r, int p) { return true; } }"',
+      '[Net.ServicePointManager]::CertificatePolicy = New-Object AnyServer',
+      '[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12',
+      '$ast = [Management.Automation.Language.Parser]::ParseFile($Script, [ref]$null, [ref]$null)',
+      '$code = ($ast.FindAll({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -in "Get-P9mCertificate", "Invoke-P9m", "Invoke-P9mOnce" }, $true) | ForEach-Object { $_.Extent.Text }) -join "`n"',
+      '. ([scriptblock]::Create($code))',
+      '$Address = $Server -replace "^https://", ""; $TimeoutSec = 20',
+      '$words = @([IO.File]::ReadAllText((Join-Path $PSScriptRoot "passwords.json")) | ConvertFrom-Json | ForEach-Object { $_ })',
+      '$store = @($Which -split "," | Where-Object { $_ } | ForEach-Object { New-Object Security.Cryptography.X509Certificates.X509Certificate2 (Join-Path $PSScriptRoot "$_.p12"), $words[[int]$_] })',
+      '$Certificates = @{ All = @(Get-P9mCertificate $store); Good = $null }',
+      'foreach ($i in 1, 2) { try { [Console]::Out.WriteLine((Invoke-P9m GET "/me").sub) } catch { [Console]::Out.WriteLine("$($_.Exception.Data["status"]): $($_.Exception.Message)") } }',
+    ].join('\r\n'))
+  }, 60_000)
+  afterAll(() => { server.close(); fs.rmSync(dir, { recursive: true, force: true }) })
+  beforeEach(() => { asked = [] })
+  const go = (token: string, which: string) => new Promise<string[]>((resolve, reject) => {
+    execFile('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(dir, 'try.ps1'), '-Script', script, '-Server', `https://127.0.0.1:${(server.address() as AddressInfo).port}`, '-Token', token, '-Which', which],
+      (e, out, err) => e || err ? reject(new Error(err || String(e))) : resolve(out.trim().split(/\r?\n/)))
+  })
+
+  it("sends the user's own; with two users' on the computer the one the server takes, and then that one alone", async () => {
+    expect(await go(ANN, '0,1,2')).toEqual([ANN, ANN])
+    expect(await go('admin', '0,1,2')).toEqual(['admin', 'admin'])
+    // One of the two runs met the wrong one first, once; a guest's is never sent
+    expect(asked.filter(w => w === ANN)).toHaveLength(asked[0] === ANN ? 3 : 2)
+    expect(asked).toHaveLength(5)
+    expect(asked).not.toContain('p9m-shop')
+  }, 60_000)
+  it('without one, or with a guest\'s alone: says what is missing, not that the sign-in is over', async () => {
+    for (const which of ['', '2']) expect((await go(ANN, which))[0]).toMatch(/^certificate: Purgatorium .*asks for a client certificate, and this computer has none of yours/)
+    expect(asked).toEqual([null, null, null, null])
+    expect((await go(ANN, '1'))[0]).toMatch(/^certificate: .*none on this computer is one it takes/)
+  }, 60_000)
 })
 
 // The address-range check on route tables, without Docker: the script's *-P9mNet* functions, taken out of it

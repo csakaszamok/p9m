@@ -336,6 +336,27 @@ describe('the switch: the console asks for one', () => {
     await core.call('certificates.revoke', { proof: core.scriptProof(), id: guest.info.id })
     expect(await core.call('certificates.check', { certificate: shown(guest) })).toMatchObject({ owner: null, sandbox: null })
   })
+  it("a removed sandbox takes the certificates for its apps along, and the open invitations to one; the rest stays", async () => {
+    const one = async (sandbox: string) => { const r = await core.call('certificates.make', { proof: session(ANN), name: 'customer', sandbox }); if ('error' in r) throw new Error(r.error); return r }
+    const ask = async (sandbox?: string) => { const r = await core.call('invitations.make', { proof: core.scriptProof(), name: 'customer', owner: ANN, ...(sandbox ? { sandbox } : {}) }); if ('error' in r) throw new Error(r.error); return r.code }
+    const shop = await one('p9m-shop'), blog = await one('p9m-blog'), toShop = await ask('p9m-shop'), toBlog = await ask('p9m-blog'), toAll = await ask()
+    await core.call('tokens.forget', { sandbox: 'p9m-shop' })
+    core = start()
+    expect(await core.call('certificates.check', { certificate: shown(shop) })).toMatchObject({ owner: null, sandbox: null })
+    expect(await core.call('certificates.check', { certificate: shown(blog) })).toMatchObject({ sandbox: 'p9m-blog' })
+    expect(await core.call('certificates.check', { certificate: shown(ann) })).toMatchObject({ owner: ANN })
+    const listed = await core.call('certificates.list', { proof: session(ANN) })
+    expect(listed.filter(c => c.revoked_at !== null).map(c => c.id)).toEqual([shop.info.id])
+    expect([await core.call('invitations.look', { code: toShop }), await core.call('invitations.look', { code: toBlog }), await core.call('invitations.look', { code: toAll })])
+      .toEqual([null, expect.objectContaining({ sandbox: 'p9m-blog' }), expect.objectContaining({ sandbox: null })])
+    // With nothing of it, nothing is written
+    const was = fs.readFileSync(at(), 'utf8')
+    await core.call('tokens.forget', { sandbox: 'p9m-shop' })
+    expect(fs.readFileSync(at(), 'utf8')).toBe(was)
+    fs.rmSync(at())
+    await core.call('tokens.forget', { sandbox: 'p9m-shop' })
+    expect(fs.existsSync(at())).toBe(false)
+  })
   it('a list from before there were such ones: all of them are for everything', async () => {
     const f = JSON.parse(fs.readFileSync(at(), 'utf8'))
     for (const c of f.certificates) delete c.sandbox
@@ -378,7 +399,11 @@ describe('the switch: the console asks for one', () => {
     const root = await make(admin())
     const signIn = (password: string, site: 'admin' | 'hub', certificate?: string) => core.call('adminSignIn', { user: 'admin', password, address: '1.2.3.4', site, ...(certificate ? { certificate } : {}) })
     await on()
-    for (const site of ['admin', 'hub'] as const) for (const c of [undefined, shown(boss)]) for (const password of ['right', 'wrong']) expect(await signIn(password, site, c)).toEqual({ ok: false, why: 'certificate' })
+    // The answer names whose came, and says nothing of the password
+    for (const site of ['admin', 'hub'] as const) for (const password of ['right', 'wrong']) {
+      expect(await signIn(password, site)).toEqual({ ok: false, why: 'certificate', of: null })
+      expect(await signIn(password, site, shown(boss))).toEqual({ ok: false, why: 'certificate', of: BOSS })
+    }
     expect(await signIn('right', 'admin', shown(root))).toMatchObject({ ok: true })
     expect(await signIn('right', 'hub', shown(root))).toMatchObject({ ok: true })
     const hub = () => createHubSession(ANN, null, now, env)
@@ -396,7 +421,8 @@ describe('the switch: the console asks for one', () => {
     for (const t of [token, limited]) expect(by(t, { certificate: shown(ann) }).signedIn).toBe(true)
     // The same words for a token that is not one: they tell nothing about it
     for (const t of ['admin-secret', token, limited, 'p9m_none']) for (const more of [{}, { certificate: 'x' }]) expect(by(t, more), t).toEqual({ signedIn: false, needs: 'certificate' })
-    for (const t of ['admin-secret', token, limited]) expect(by(t, { certificate: shown(boss) })).toEqual({ signedIn: false })
+    // Another user's came: that is said, and the same for a token that is not one
+    for (const t of ['admin-secret', token, limited, 'p9m_none']) expect(by(t, { certificate: shown(boss) }), t).toEqual({ signedIn: false, needs: 'same user' })
     // It takes none away
     await expect(core.call('certificates.revoke', { proof: proofOf({ authorization: `Bearer ${token}`, certificate: shown(ann) }), id: ann.info.id })).rejects.toThrow(ProofRefused)
     await core.call('certificates.revoke', { proof: proofOf({ session: cookie(ANN), certificate: shown(ann) }), id: ann.info.id })

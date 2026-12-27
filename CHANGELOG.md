@@ -4,6 +4,22 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+Client certificates: what was still missing for everyday use, and a new version of the image registry. Take this release's `docker-compose.yml`. The images in the registry stay as they are.
+
+### Added
+
+- **Users make their own client certificates in the Simple view too** (`USER_CONSOLE=true`), with invitation links, and revoke them. Until now the admin had to.
+- **The Claude desktop app's menu item works on a server that asks everyone for a certificate:** it sends the one installed on the Windows computer. Run the install line again to get this ([Claude desktop app](docs/claude-desktop.md)).
+
+### Changed
+
+- **The registry is version 3.1.2** (it was 2.8.3). It opens the images stored by the old one.
+- **A certificate for the apps of one sandbox ends when that sandbox is removed,** and so do the open invitations to one.
+
+### Fixed
+
+- **With another user's certificate a sign-in only failed.** The sign-in page now says whose certificate the browser sent, and how to choose another one, for example with two accounts in two browser profiles. A program hears the same about its token.
+
 ## [0.29.2-preview] - 2026-12-27
 
 Client certificates are easier to follow: you see whether you came with one, and the page of an invitation link leads you through step by step. Upgrading from 0.29.1-preview: take this release's `docker-compose.yml`. If the browser still says *Misdirected Request* after an upgrade from 0.29.0-preview, close it with all its windows and open it again.

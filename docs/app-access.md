@@ -75,7 +75,7 @@ To show one app to a customer who has no account here, give them a certificate f
 
 - **What it opens:** the `certificate` apps of that one sandbox, and while the server asks everyone for a certificate its `public` ones too. Not its `domain`, `invited` and `owner` apps, not another sandbox, the console, the Hub, the registry or an access token.
 - **Without one** the address says *This app asks for a certificate*, and does not wake the sandbox. The sandbox's owner and the admin get in with a certificate of their own that opens everything; being signed in is not enough. The server need not ask everyone for one.
-- **To end it,** revoke the certificate: the next request is refused. It belongs to the sandbox's owner, counts among their 20, and is valid for a year.
+- **To end it,** revoke the certificate: the next request is refused. It belongs to the sandbox's owner, counts among their 20, and is valid for a year. It also ends when the sandbox is removed.
 - It needs [HTTPS](https.md). The app gets no `X-P9m-User`, and has no TCP address, like any app that is not public.
 - A browser that has a certificate of this server may ask which one to use at the other apps too. They open without one as before.
 - A copy of a sandbox, or a new one made from a backup, has a name of its own, so it needs new certificates.

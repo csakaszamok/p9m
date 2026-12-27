@@ -396,7 +396,7 @@ describe('docker-compose.yml', () => {
       try {
         const run = (secret: string) => {
           fs.writeFileSync(`${dir}/secret`, secret)
-          const sh = line.replace(/ && exec .*$/, '').replace('/auth/registry-notify.secret', `${dir}/secret`).replace('/etc/p9m/config.yml', 'registry/config.yml').replace('/etc/docker/registry/config.yml', `${dir}/out`)
+          const sh = line.replace(/ && exec .*$/, '').replace('mkdir -p /etc/docker/registry &&', '').replace('/auth/registry-notify.secret', `${dir}/secret`).replace('/etc/p9m/config.yml', 'registry/config.yml').replace('/etc/docker/registry/config.yml', `${dir}/out`)
           execFileSync('sh', ['-c', sh])
           return fs.readFileSync(`${dir}/out`, 'utf8')
         }
