@@ -1121,6 +1121,24 @@
   const mustShow = s => !!(s.status === 'creating' || s.start_error || (s.apps_stale && !s.starting) || s.not_moved
     || s.backup?.problem || s.disk?.over || Number(s.egress?.waiting) > 0)
 
+  // ---------- several sandboxes of the list at once ----------
+  const STILL = ['running', 'starting', 'creating']
+  /** What can be done with several: as each one's own page offers it (a locked one that sleeps is not woken) */
+  const GROUP_FITS = {
+    start: s => !STILL.includes(s.status) && !s.locked,
+    stop: s => s.status === 'running',
+    'deep-sleep': s => s.status === 'running' || s.status === 'exited' || s.status === 'created',
+    delete: s => s.status !== 'creating',
+  }
+  /** Those of these sandboxes the action is for, by name; one something runs on already (busy) is left out */
+  const groupOf = (action, list, busy) => list.filter(s => !busy.has(s.name) && GROUP_FITS[action](s)).map(s => s.name)
+  /** What became of it, in a line. failed: [{ name, message }]; the same message is said once */
+  function groupResult(done, count, failed) {
+    const by = new Map()
+    for (const f of failed) by.set(f.message, [...(by.get(f.message) ?? []), f.name])
+    return [...(count ? [`${count} ${done}.`] : []), ...[...by].map(([message, names]) => `${names.join(', ')}: ${message}`)].join(' ')
+  }
+
   const vanished = (selected, list, pending) => !!selected && !pending.has(selected) && !list.some(s => s.name === selected)
 
   /**
@@ -1151,7 +1169,7 @@ iwr -UseBasicParsing ${origin}/assets/p9m-ssh.ps1 -OutFile "$HOME/.ssh/p9m-ssh.p
     }
   }
 
-  const api = { archiveColumns, archiveKept, archiveTotal, backupCount, certificateOpens, certificateColumns, invitationColumns, certificateState, certificateSwitch, certificateFile, connectTexts, mustShow, moreList, newSandboxBody, runtimeOption, unnamedKey, nowNamed, pendingRows, alsoUnmounted, nowInDeepSleep, gonePanel, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, portsUnchanged, TCP_WARNING, backupsSection, backupsOverview, backupMark, movedMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, removedNamesBox, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, diskBreakdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS, wakingHtml }
+  const api = { archiveColumns, archiveKept, archiveTotal, backupCount, certificateOpens, certificateColumns, invitationColumns, certificateState, certificateSwitch, certificateFile, connectTexts, groupOf, groupResult, mustShow, moreList, newSandboxBody, runtimeOption, unnamedKey, nowNamed, pendingRows, alsoUnmounted, nowInDeepSleep, gonePanel, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, portsUnchanged, TCP_WARNING, backupsSection, backupsOverview, backupMark, movedMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, removedNamesBox, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, diskBreakdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS, wakingHtml }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mPanel = api
 })(typeof window !== 'undefined' ? window : globalThis)

@@ -329,7 +329,9 @@ export const SANDBOX_VIEW_BODY = `
     <div class="list-toolbar">
       <button class="primary" data-new>+ New sandbox</button>
       <span class="filters" data-filters hidden><select data-filter-status aria-label="Status"><option value="">All statuses</option><option value="running">running</option><option value="exited">asleep</option><option value="deep_sleep">deep sleep</option></select></span>
+      <span class="picked" data-picked role="group" aria-label="The selected sandboxes" hidden><span data-picked-count></span><button type="button" data-group="start">Wake</button><button type="button" data-group="stop">Sleep</button><button type="button" data-group="deep-sleep">Deep sleep</button><button type="button" class="danger" data-group="delete">Archive…</button><button type="button" class="link" data-picked-none>Clear</button></span>
     </div>
+    <p class="picked-result" data-picked-result role="status" hidden></p>
     <table class="grid"><thead data-head></thead><tbody data-rows><tr><td class="muted">Loading…</td></tr></tbody></table>
   </div>
   <div class="details" data-details hidden><button type="button" class="details-back" data-details-back>← Back</button><div class="panel" data-panel></div></div>
