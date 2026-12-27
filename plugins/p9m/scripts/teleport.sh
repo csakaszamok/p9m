@@ -47,8 +47,11 @@ hostpath() { if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else p
 landed=$(curl -s -o /dev/null -L -w '%{url_effective}' "$P9M_URL/" 2>/dev/null || true)
 case $landed in http://*|https://*) P9M_URL=$(printf '%s\n' "$landed" | sed -E 's|^(https?://[^/]+).*|\1|') ;; esac
 
-# The API, the token on stdin (never in the arguments, which other processes can see)
-api() { printf 'Authorization: Bearer %s\n' "$P9M_TOKEN" | curl -sf "$@" -H @- 2>/dev/null; }
+# The API, the token on stdin (never in the arguments, which other processes can see), with the client certificate the
+# user put there for a server that asks for one
+cert=()
+[ ! -f .p9m/client.pem ] || cert=(--cert ./.p9m/client.pem)
+api() { printf 'Authorization: Bearer %s\n' "$P9M_TOKEN" | curl -sf ${cert[@]+"${cert[@]}"} "$@" -H @- 2>/dev/null; }
 status() { api "$P9M_URL/sandboxes/$ctx" | grep -o '"status":"[a-z_]*"' | head -n 1 | cut -d'"' -f4; }
 
 # Connecting to its Docker does not wake a sleeping sandbox: wake it first

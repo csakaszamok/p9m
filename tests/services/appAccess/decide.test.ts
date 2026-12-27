@@ -45,6 +45,15 @@ describe('/auth/app', () => {
       expect(r.headers).not.toHaveProperty('Set-Cookie')
     }
   })
+  it("the registry: any valid certificate, or a sandbox's own Docker; the refusal is one that Docker reads", async () => {
+    const at = (owner: string | null, sandbox: string | null, required = true) => decide({ ...req('registry.example.com', '/v2/'), ip: '172.18.0.9' },
+      { ...deps, access: async () => { throw new Error('no app') }, sandbox: async ip => ip === '172.18.0.9' ? sandbox : null, certificate: async () => ({ required, owner }) })
+    const no = await at(null, null)
+    expect(no.status).toBe(403)
+    expect(JSON.parse(no.body!).errors[0]).toMatchObject({ code: 'DENIED', message: expect.stringContaining('client certificate') })
+    for (const r of [await at(ann.sub, null), await at(null, 'p9m-shop'), await at(null, null, false)]) expect(r.status).toBe(200)
+    await expect(decide(req('registry.example.com'), { ...deps, certificate: async () => { throw new Error('down') } })).rejects.toThrow('down')
+  })
   it("Purgatorium's own request goes without one, to its own host and for half a minute; it signs nobody in", async () => {
     const d = { ...deps, certificate: async () => ({ required: true, owner: null }) }
     expect((await decide({ ...req('shop-pub.example.com'), own: ownRequest('shop-pub.example.com') }, d)).status).toBe(200)

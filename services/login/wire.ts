@@ -25,7 +25,7 @@ const grantFor = tagged<GrantFor>('kind', {
 
 export const LOGIN_SCHEMAS: { [K in keyof LoginOps]: Check<LoginOps[K]['in']> } = {
   info: object<{}>({}),
-  prove: object<LoginOps['prove']['in']>({ authorization: LONG, session: LONG, renew: bool, certificate: LONG }, { optional: ['authorization', 'session', 'renew', 'certificate'] }),
+  prove: object<LoginOps['prove']['in']>({ authorization: LONG, session: LONG, renew: bool, certificate: LONG, from: NAME, bare: bool }, { optional: ['authorization', 'session', 'renew', 'certificate', 'from', 'bare'] }),
   'hub.session': object<LoginOps['hub.session']['in']>({ cookie: LONG, certificate: LONG }, { optional: ['certificate'] }),
   adminSignIn: object<LoginOps['adminSignIn']['in']>({ user: LONG, password: LONG, address: text(200), site: oneOf('admin', 'hub'), certificate: LONG }, { optional: ['certificate'] }),
   'oidc.begin': object<LoginOps['oidc.begin']['in']>({ site: oneOf('admin', 'user', 'hub') }),

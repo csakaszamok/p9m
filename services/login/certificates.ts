@@ -15,7 +15,7 @@ import { publicUrl } from '../publicUrl'
 
 export interface CertificateInfo { id: string; owner: string; name: string; created_at: string; expires_at: string; revoked_at: string | null }
 /** file: a PKCS #12 file (.p12) in base64, with the key in it. Neither it nor its password is kept */
-export interface MadeCertificate { info: CertificateInfo; file: string; password: string }
+export interface MadeCertificate { info: CertificateInfo; file: string; password: string; pem: string }
 
 /** A link that gives one certificate, to whoever opens it first. The code in it is kept as its hash: shown once, as a certificate is */
 export interface InvitationInfo { id: string; owner: string; name: string; created_at: string; expires_at: string }
@@ -151,6 +151,8 @@ export async function makeCertificate(owner: string, name: string, now = new Dat
   ])
   cert.sign(forge.pki.privateKeyFromPem(ca.key), forge.md.sha256.create())
   const password = newPassword()
+  // Of a file of its own: programs (curl, Docker, Node) read no .p12, and most ask for no password
+  const pem = forge.pki.certificateToPem(cert).replace(/\r/g, '') + forge.pki.privateKeyInfoToPem(forge.pki.wrapRsaPrivateKey(forge.pki.privateKeyToAsn1(keys.privateKey))).replace(/\r/g, '')
   // 3DES: iPhones, Macs and older Windows open no newer kind; the password is what protects the file. Without the CA:
   // Windows would ask to trust it for every website
   const p12 = forge.pkcs12.toPkcs12Asn1(keys.privateKey, [cert], password, { algorithm: '3des', friendlyName: `Purgatorium: ${name}` })
@@ -159,7 +161,7 @@ export async function makeCertificate(owner: string, name: string, now = new Dat
   const fresh = load(env)
   if (invitation !== undefined && !fresh.invitations.some(i => i.id === invitation)) return null
   save({ ...fresh, ca, certificates: [...fresh.certificates, info], invitations: fresh.invitations.filter(i => i.id !== invitation) }, env)
-  return { info, file: Buffer.from(forge.asn1.toDer(p12).getBytes(), 'binary').toString('base64'), password }
+  return { info, file: Buffer.from(forge.asn1.toDer(p12).getBytes(), 'binary').toString('base64'), password, pem }
 }
 
 /** owner: only one of theirs. null: there is none. One revoked before stays as it was */

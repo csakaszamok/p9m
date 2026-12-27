@@ -1627,7 +1627,7 @@ function initCertificates() {
       }
       const c = await api('/certificates', { method: 'POST', body })
       dlg.close()
-      file = { name: P9mPanel.certificateFile(c.name), bytes: Uint8Array.from(atob(c.file), ch => ch.charCodeAt(0)) }
+      file = { name: P9mPanel.certificateFile(c.name), bytes: Uint8Array.from(atob(c.file), ch => ch.charCodeAt(0)), pem: c.pem }
       $('[data-certificate-for]').textContent = `${c.name} (${c.owner})`
       $('[data-certificate-password]').textContent = c.password
       $('[data-certificate-copy]').textContent = 'Copy'
@@ -1653,14 +1653,15 @@ function initCertificates() {
     loadInvitations()
     loadCertificates()
   })
-  $('[data-certificate-download]').addEventListener('click', () => {
-    if (!file) return
+  const save = (name, content, type) => {
     const a = document.createElement('a')
-    a.href = URL.createObjectURL(new Blob([file.bytes], { type: 'application/x-pkcs12' }))
-    a.download = file.name
+    a.href = URL.createObjectURL(new Blob([content], { type }))
+    a.download = name
     a.click()
     setTimeout(() => URL.revokeObjectURL(a.href), 1000)
-  })
+  }
+  $('[data-certificate-download]').addEventListener('click', () => { if (file) save(file.name, file.bytes, 'application/x-pkcs12') })
+  $('[data-certificate-pem]').addEventListener('click', () => { if (file) save(file.name.replace(/\.p12$/, '.pem'), file.pem, 'application/x-pem-file') })
   $('[data-certificate-rows]').addEventListener('click', async e => {
     const b = e.target.closest('button[data-revoke-certificate]')
     if (!b || !await confirmDialog(`Revoke the certificate of "${b.dataset.certificateName}"? This cannot be undone: the device then needs a new one.`, 'Revoke')) return
@@ -1673,7 +1674,7 @@ function initCertificates() {
   $('[data-certificate-require]').addEventListener('click', async e => {
     const required = !!e.target.dataset.on
     const ask = required
-      ? 'Ask everyone for a certificate? Whoever has none on their device is out at once: of the console, the Hub and all the apps, the public ones too, also those signed in now. Programs that call an app have none either. Access tokens, docker login and SSH go on without one.'
+      ? 'Ask everyone for a certificate? Whoever has none on their device is out at once: of the console, the Hub and all the apps, the public ones too, also those signed in now. Programs need one too: every access token, ADMIN_TOKEN, MCP, docker login from outside, and what calls an app. Only what runs inside a sandbox goes on with that sandbox\'s own token, and SSH as before.'
       : 'Stop asking for a certificate? The password, or the provider, is then enough to sign in again.'
     if (!await confirmDialog(ask, required ? 'Ask everyone' : 'Stop asking')) return
     try { await api('/certificates/required', { method: 'PUT', body: JSON.stringify({ required }) }) } catch (err) { alert(err.message) }

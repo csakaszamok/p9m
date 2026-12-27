@@ -24,7 +24,8 @@ import { pingSyncAll } from "./services/egress/ping";
 import { startEgressServer, announceToExecutor } from "./services/egress/server";
 import { flushSeen } from "./services/egress/seen";
 import { syncTlsConfig } from "./services/tlsConfig";
-import { watchConsoleTls } from "./services/consoleTls";
+import { callingSandbox } from "./services/callingSandbox";
+import { certificatesAsked, watchConsoleTls } from "./services/consoleTls";
 import { raiseConnectTimeout } from "./services/outboundNet";
 import { startTcpGateway } from "./services/tcpGateway";
 import { resolveTcpHost, sshSandboxOf, resolveDockerHost } from "./services/tcpRoutes";
@@ -36,7 +37,7 @@ import { pathToFileURL } from "node:url";
 import { readBody } from "./services/http";
 import { bodyLimit } from "./services/bodyLimit";
 import { attachTerminals } from "./services/terminalServer";
-import { clientAddress, startTraefikWatch, takeCertificate } from "./services/clientAddress";
+import { clientAddress, startTraefikWatch, takeCertificate, fromTraefik } from "./services/clientAddress";
 import { askedWith, takeProof, withLogin } from "./services/login/context";
 import { initLogin } from "./services/login/index";
 import { answerWith, goneSignal } from "./services/webAnswer";
@@ -185,6 +186,12 @@ async function buildSpec(): Promise<object> {
 
 // --- HTTP szerver ---
 
+/** Where a request came from: Traefik's word for it, or the connection's own address */
+function addressOf(req: IncomingMessage): string {
+  const xff = req.headers["x-forwarded-for"];
+  return clientAddress(req.socket.remoteAddress, Array.isArray(xff) ? xff.join(", ") : xff);
+}
+
 // Convert IncomingMessage to Web API Request
 // Read into memory, so capped (services/bodyLimit): 2 MB, the largest Files upload for a signed-in one
 // signal: aborts what only a client that is still there needs
@@ -196,8 +203,7 @@ async function toWebRequest(req: IncomingMessage, signal?: AbortSignal): Promise
   }
   const body = await readBody(req, bodyLimit(req.method ?? "GET", url.pathname, headers));
   // Who is asking, for the sign-in limits and the audit log: set here, so a client cannot send its own
-  const xff = req.headers["x-forwarded-for"];
-  headers.set(CLIENT_IP_HEADER, clientAddress(req.socket.remoteAddress, Array.isArray(xff) ? xff.join(", ") : xff));
+  headers.set(CLIENT_IP_HEADER, addressOf(req));
   return new Request(url.toString(), {
     method: req.method ?? "GET",
     headers,
@@ -240,7 +246,10 @@ async function handle(req: IncomingMessage, res: ServerResponse, internal: boole
   }
 
   // Who is asking, asked once, before anything needs it (the body limit is the first)
-  await withLogin({ ...askedWith(path, req, scriptProof), ...(certificate ? { certificate } : {}) }, () => answer(req, res, path));
+  const who = askedWith(path, req, scriptProof);
+  // With a certificate asked for, a sandbox's own programs do with its token
+  const from = who.authorization && !certificate && certificatesAsked() && await fromTraefik(req.socket.remoteAddress) ? await callingSandbox(addressOf(req)) : null;
+  await withLogin({ ...who, ...(certificate ? { certificate } : {}), ...(from ? { from } : {}) }, () => answer(req, res, path));
 }
 
 /** The rest of handle, with who is asking known (services/login/context.ts) */

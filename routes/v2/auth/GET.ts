@@ -60,7 +60,9 @@ async function tokenFor(authHeader: string, asked: Asked, signal: AbortSignal): 
   const isToken = password.startsWith('p9m_')
   let proved: Proved | null = null
   let failed: { err: unknown } | null = null
-  try { proved = await proveAlso({ authorization: `Bearer ${password}` }) } catch (err) {
+  // Without a certificate: what this gives counts at the registry alone, and with the switch on that asks for one
+  // (consoleTls.ts). Here Docker often shows none: its certificates are per host
+  try { proved = await proveAlso({ authorization: `Bearer ${password}`, bare: true }) } catch (err) {
     if (isToken) throw err
     failed = { err }
   }

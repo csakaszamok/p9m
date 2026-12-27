@@ -20,7 +20,8 @@ describe("the console's HTTPS router", () => {
   }
   it('without a CA: the hosts on HTTPS, and nothing is asked for', () => {
     expect(parsed(null)).toEqual({ http: { routers: { 'p9m-console': { rule: 'Host(`p9m.x.test`) || Host(`sbx.x.test`)', entryPoints: ['websecure'], service: 'p9m@docker', tls: {} }, ...others } } })
-    expect(parsed(null, true)).toEqual(parsed(null))
+    expect(parsed(null, true)).toMatchObject(parsed(null))
+    expect(parsed(null, true)).not.toHaveProperty('tls')
     expect(parsed(null, false, { ...env, UI_HOST: 'ui.x.test', USER_HOST: 'off' }).http.routers['p9m-console'].rule).toBe('Host(`ui.x.test`)')
   })
   it('with one: asks for its certificates, takes none for granted, and passes on what came', () => {
@@ -35,6 +36,16 @@ describe("the console's HTTPS router", () => {
   it('with the switch on: every other host too', () => {
     const c = parsed(CA, true)
     expect(c.tls.options.default).toEqual(c.tls.options['p9m-console'])
+    // The registry before the router of its labels, on port 80 too; /auth/app decides
+    expect(c.http.routers['p9m-registry']).toEqual({ rule: 'Host(`registry.x.test`)', priority: 1000, entryPoints: ['web', 'websecure'], service: 'registry@docker', middlewares: ['p9m-client-certificate', 'p9m-registry-auth'] })
+    expect(c.http.middlewares['p9m-registry-auth']).toEqual({ forwardAuth: { address: 'http://p9m-internal:3001/auth/app', trustForwardHeader: true } })
+    expect(parsed(CA).http.routers).not.toHaveProperty('p9m-registry')
+    // Not known whether it is on: /auth/app is asked all the same, and says
+    for (const ca of [CA, null]) {
+      const u = yaml.load(consoleYaml(ca, null, env)) as any
+      expect(u.http.routers['p9m-registry'].middlewares).toEqual([...(ca ? ['p9m-client-certificate'] : []), 'p9m-registry-auth'])
+      expect(Object.keys(u.http.middlewares)).toEqual(u.http.routers['p9m-registry'].middlewares)
+    }
     expect(c.http.routers['p9m-hub']).toEqual({ ...others['p9m-hub'], middlewares: ['p9m-client-certificate'] })
     // The certificate first: the other one changes the path
     expect(c.http.routers['p9m-wake']).toEqual({ ...others['p9m-wake'], middlewares: ['p9m-client-certificate', 'wake-path@docker'] })

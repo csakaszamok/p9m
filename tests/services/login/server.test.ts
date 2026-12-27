@@ -307,7 +307,7 @@ describe('what each call takes', () => {
   const P = 'x.y'
   const FULL: { [K in keyof LoginOps]: LoginOps[K]['in'][] } = {
     info: [{}],
-    prove: [{}, { authorization: 'Bearer é', session: 's', renew: false }],
+    prove: [{}, { authorization: 'Bearer é', session: 's', renew: false }, { authorization: 'Bearer x', certificate: 'MII', from: 'p9m-shop', bare: true }],
     'hub.session': [{ cookie: 'c' }],
     adminSignIn: [signIn, { ...signIn, user: '', password: 'tab\tünd\nline', site: 'hub' }],
     'oidc.begin': [{ site: 'admin' }, { site: 'user' }, { site: 'hub' }],

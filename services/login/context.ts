@@ -17,8 +17,8 @@ import { peek, PROOF_SECONDS } from './seal'
  * own principal: code that runs in another request's context by mistake gets nothing, never that one's rights.
  */
 
-/** scriptProof: what an admin script sent with its request ('' : nothing). Only the script socket sets it (services/scriptSocket.ts) */
-export interface Asked { authorization?: string; session?: string; renew?: boolean; scriptProof?: string; certificate?: string }
+/** certificate, from, bare: as LoginOps['prove'] has them. scriptProof: what an admin script sent with its request ('' : nothing). Only the script socket sets it (services/scriptSocket.ts) */
+export interface Asked { authorization?: string; session?: string; renew?: boolean; scriptProof?: string; certificate?: string; from?: string; bare?: boolean }
 /** at: when it was asked (ms). What is made of the answer and lasts carries this time, so a sign-out since then ends it too */
 export interface Proved { proof: string; principal: Principal; at: number; session?: { value?: string; exp: number; idleLeft: number | null } }
 
@@ -28,7 +28,7 @@ const FRESH_MS = 45_000
 /** asked: the credential it came from; null for one the login service gave otherwise, which cannot be asked for again */
 interface Held { asked: Asked | null; principal: Principal; proof: string; at: number; stale?: true; renewing?: Promise<void> }
 /** staled: how often staleProofs was called; an answer asked for before the last time does not count as fresh */
-interface Context { key: string | null; script?: true; certificate?: string; proved: Proved | null; failed?: { err: unknown }; held: Held[]; staled: number }
+interface Context { key: string | null; script?: true; certificate?: string; needs?: true; proved: Proved | null; failed?: { err: unknown }; held: Held[]; staled: number }
 
 const contexts = new AsyncLocalStorage<Context>()
 /** Handlers the tests call without a request around them; never used where there is no tests' prover */
@@ -110,9 +110,11 @@ function keyOf(a: Asked): string | null {
 }
 
 /** A credential too long for the service is nobody's */
-async function ask(a: Asked): Promise<LoginOps['prove']['out']> {
+async function ask(a: Asked, c?: Context): Promise<LoginOps['prove']['out']> {
   try {
-    return await login().call('prove', a)
+    const out = await login().call('prove', a)
+    if (c && !out.signedIn && out.needs) c.needs = true
+    return out
   } catch (err) {
     if (err instanceof CallRefused) return { signedIn: false }
     throw err
@@ -157,7 +159,7 @@ export async function withLogin<T>(a: Asked, fn: () => Promise<T>): Promise<T> {
   const c: Context = { key: keyOf(a), proved: null, held: [], staled: 0, ...(a.certificate ? { certificate: a.certificate } : {}) }
   if (c.key !== null) {
     const at = Date.now()
-    try { c.proved = hold(c, a, await ask(a), at) } catch (err) { c.failed = { err } }
+    try { c.proved = hold(c, a, await ask(a, c), at) } catch (err) { c.failed = { err } }
   }
   return contexts.run(c, fn)
 }
@@ -177,6 +179,11 @@ export function provedOf(req: Request): Proved | null {
 
 /** Whether this request's own credential is someone's: false where nobody asked, or the login service did not answer. Never throws */
 export const signedIn = (): boolean => !!contexts.getStore()?.proved
+
+/** What a refused request is told: a program that only lacks a certificate has to hear that */
+export const whyUnauthorized = (): string => contexts.getStore()?.needs
+  ? 'Unauthorized: this server asks programs for a client certificate too. Make one for a program in the console, under Certificates, or ask the admin for an invitation link, and send it with the request (curl --cert)'
+  : 'Unauthorized'
 
 /** Another credential in the same request (docker login's password). Throws LoginDownError */
 export async function proveAlso(a: Asked): Promise<Proved | null> {

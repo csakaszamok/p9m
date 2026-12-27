@@ -7,6 +7,8 @@ import { APP_COOKIE, redeemTicket, readAppCookie, appCookieValue, appCookieHeade
 import { signedOutAt } from './signouts'
 import { sessionRole } from '../allowlist'
 import { isOwnRequest, NOT_ASKED, visitorsCertificate, type VisitorsCertificate } from './certificate'
+import { callingSandbox } from '../callingSandbox'
+import { registryHost } from '../uiHost'
 import { CERTIFICATE_HEADERS, certificatePage } from '../ui/certificatePage'
 
 /**
@@ -15,8 +17,8 @@ import { CERTIFICATE_HEADERS, certificatePage } from '../ui/certificatePage'
  * relative Location against the auth server's address. Every 200 sends Cookie and X-P9m-User: Traefik removes from
  * the request a header of authResponseHeaders that the answer leaves out.
  */
-export interface DecideDeps { access: (host: string) => Promise<HostAccess | null>; certificate: () => Promise<VisitorsCertificate>; env: NodeJS.ProcessEnv }
-const defaults: DecideDeps = { access: h => accessOfHost(h), certificate: visitorsCertificate, env: process.env }
+export interface DecideDeps { sandbox: (ip: string | null) => Promise<string | null>; access: (host: string) => Promise<HostAccess | null>; certificate: () => Promise<VisitorsCertificate>; env: NodeJS.ProcessEnv }
+const defaults: DecideDeps = { sandbox: callingSandbox, access: h => accessOfHost(h), certificate: visitorsCertificate, env: process.env }
 export const LANDING = '/__p9m/auth'
 
 // Signing in for an app is the users' (USER_HOST when on); for an invited app, the Hub's (its people sign in there)
@@ -44,12 +46,21 @@ const signedOutSince = (v: { sub: string; issuedAt: number }) => { const at = si
 /** A path on this host only: "/…", not "//…" or "/\…" (another host) */
 const localPath = (p: string | null) => p && p.startsWith('/') && !p.startsWith('//') && !p.startsWith('/\\') ? p : '/'
 
-/** own: what the request says in OWN_HEADER */
-export async function decide(r: { host: string; proto: string; uri: string; cookie: string; own?: string | null }, deps: Partial<DecideDeps> = {}):
+/** The registry speaks its own language (services/consoleTls.ts sends its requests here while the switch is on) */
+const REGISTRY_REFUSAL = JSON.stringify({ errors: [{ code: 'DENIED', message: 'this server asks for a client certificate: put one into the certs.d folder of your Docker' }] })
+
+/** own: what the request says in OWN_HEADER; ip: where it came from */
+export async function decide(r: { host: string; proto: string; uri: string; cookie: string; own?: string | null; ip?: string | null }, deps: Partial<DecideDeps> = {}):
   Promise<{ status: 200 | 302 | 403 | 404; headers: Record<string, string>; body?: string }> {
   const d = { ...defaults, ...deps }
   const host = r.host.replace(/:\d+$/, '').toLowerCase()
   const proto = r.proto === 'http' ? 'http' : 'https'
+  // Any valid certificate, or a sandbox's own Docker, which has none; who may do what there is in the registry's token
+  if (host === registryHost(d.env)) {
+    const { required, owner } = await d.certificate()
+    if (!required || owner !== null || await d.sandbox(r.ip ?? null)) return { status: 200, headers: { Cookie: r.cookie, 'X-P9m-User': '' } }
+    return { status: 403, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, body: REGISTRY_REFUSAL }
+  }
   // First: without a certificate nobody learns which addresses there are
   const certificate = isOwnRequest(host, r.own) ? NOT_ASKED : await d.certificate()
   if (certificate.required && certificate.owner === null) return { status: 403, headers: { ...CERTIFICATE_HEADERS }, body: certificatePage() }

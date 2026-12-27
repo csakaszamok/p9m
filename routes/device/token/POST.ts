@@ -71,9 +71,10 @@ export default audited('POST device/token', async (req: Request): Promise<Respon
     return Response.json({ status: 'approved', sandbox, name: rawNameOf(sandbox) ?? sandbox, ...projectLinkAnswer(sandbox, issueProjectLink(sandbox, of, keys, Date.now(), grant)) }, { headers })
   }
 
+  // bare: the approval came from a browser, with its certificate where the server asks for one.
   // The desktop's own token, which the new one takes the place of; any other previous_token is ignored
   const before = previous_token?.trim() ?? ''
-  const previous = before ? (await proveAlso({ authorization: `Bearer ${before}` }))?.principal : undefined
+  const previous = before ? (await proveAlso({ authorization: `Bearer ${before}`, bare: true }))?.principal : undefined
   const mine = previous?.creator && previous.sub === owner ? previous.creator : null
   if (sandbox) {
     // Opening one more sandbox: the desktop's own token goes on with that one added; the approval alone hands out nothing
@@ -89,7 +90,7 @@ export default audited('POST device/token', async (req: Request): Promise<Respon
   // Everyone was signed out since the approval, or its time is over
   if (!got.ok) return gone()
   const { token, info, principal } = got
-  keepProof(got.proof, principal, { authorization: `Bearer ${token}` })
+  keepProof(got.proof, principal, { authorization: `Bearer ${token}`, bare: true })
   if (sandbox) addAuditDetail({ token_id: info.id })
   else setAuditTarget({ kind: 'token', name: info.id, owner })
   // The item's key in claude-code containers goes over to the new token

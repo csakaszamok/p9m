@@ -462,7 +462,8 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
       'services/executor/registryToken.ts', 'services/executor/inProcess/registry.ts', 'routes/v2/auth/GET.ts', 'routes/registry/notify/POST.ts', 'routes/sandboxes/[name]/registry/[app]/[digest]/DELETE.ts', 'registry/config.yml']
     for (const f of files) {
       expect(fs.existsSync(path.join(root, f)), f).toBe(true)
-      expect(runs(f), f).toEqual(['gvisor.yml egress.sh', 'gvisor.yml registry.sh'])
+      // Docker's sign-in there also with the switch for client certificates on
+      expect(runs(f), f).toEqual([...(f === 'routes/v2/auth/GET.ts' ? ['gvisor.yml certificates.sh'] : []), 'gvisor.yml egress.sh', 'gvisor.yml registry.sh'])
     }
   })
   it('every script it names is there', () => {

@@ -104,7 +104,7 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
     return t.creator ? { ...base, creator: t.creator } : base
   }
 
-  /** With the switch on, a session or a sign-in, at the console or the Hub, counts only with a certificate of the same user. Tokens have none */
+  /** With the switch on, a session, a token or a sign-in, at the console or the Hub, counts only with a certificate of the same user */
   const lacksCertificate = (sub: string, sent: string | undefined): boolean =>
     certificateSettings(env).required && shownCertificate(sent, today(), env)?.owner !== sub
 
@@ -113,7 +113,10 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
     // A wrong token never falls back to the cookie
     if (auth.startsWith('Bearer ')) {
       const principal = byToken(auth.slice(7).trim())
-      return principal ? { signedIn: true, proof: sign(principal), principal } : { signedIn: false }
+      const inside = principal?.sandbox !== undefined && principal.sandbox === a.from
+      if (principal && (a.bare || inside || !lacksCertificate(principal.sub, a.certificate))) return { signedIn: true, proof: sign(principal), principal }
+      // Says nothing of the token: only that without a certificate none counts
+      return { signedIn: false, ...(!a.bare && !(a.from && !principal) && certificateSettings(env).required && !shownCertificate(a.certificate, today(), env) ? { needs: 'certificate' as const } : {}) }
     }
     const s = activeSession(a.session, now(), env)
     if (!s || sessionIsVoid(s, env)) return { signedIn: false }

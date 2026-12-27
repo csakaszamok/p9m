@@ -6,7 +6,9 @@
 #     (port 80, the API's own port, another host's TLS name);
 #   - so does everything else on port 443: an app, a public one too, the Hub and an address that nobody has. An app that is
 #     not public takes only its own viewer's certificate, sees none, and is not woken without one. A sandbox still falls asleep;
-#   - ADMIN_TOKEN goes on without one, a restart changes nothing, and scripts/certificates.mjs is the way back in.
+#   - so do ADMIN_TOKEN and access tokens, at the API and at /mcp, and the registry; only a sandbox's own programs need none for it and
+#     for the registry;
+#   - a restart changes nothing, and scripts/certificates.mjs is the way back in.
 # It makes one sandbox, and removes it. It starts p9m and p9m-login anew with an https:// PUBLIC_URL and a strong token; at the end they run as before, the
 # switch is off and the test's certificates are revoked.
 #
@@ -39,7 +41,9 @@ for c in docker jq curl openssl; do command -v "$c" >/dev/null || { echo "$c is 
 work=$(mktemp -d)
 made=()
 FULL=   # the sandbox, from the create's answer
-api() { curl -s -m 60 -o "$work/body" -w '%{http_code}' -X "$1" -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' "$P9M_API$2" "${@:3}" || true; }
+BY=     # while the switch is on: whose certificate the test's own calls show
+api() { if [ -n "$BY" ]; then https "$BY" "$1" "$2" -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' "${@:3}"; else plain "$@"; fi; }
+plain() { curl -s -m 60 -o "$work/body" -w '%{http_code}' -X "$1" -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' "$P9M_API$2" "${@:3}" || true; }
 # p9m is healthy a little before it listens, when its data is there already
 answers() { local t; t=$(date +%s); until curl -s -m 5 -o /dev/null "$P9M_API/login"; do [ $(( $(date +%s) - t )) -lt 60 ] || { echo "p9m does not answer" >> "$work/up"; return 1; }; sleep 1; done; }
 # stack [PUBLIC_URL ADMIN_TOKEN]: p9m and p9m-login with these, or as .env has it
@@ -48,8 +52,10 @@ back_in() { docker compose exec -T p9m-executor node /app/scripts/certificates.m
 cleanup() {
   local r=$?
   set +e
+  BY=
   back_in >/dev/null 2>&1 || { echo "the switch could not be turned off"; r=1; }
   [ -z "$FULL" ] || api DELETE "/sandboxes/$FULL" >/dev/null
+  [ -z "${token_id:-}" ] || api DELETE "/tokens/$token_id" >/dev/null
   for c in "${made[@]}"; do api DELETE "/certificates/$c" >/dev/null; done
   stack || { echo "the stack could not be put back: $(cat "$work/up")"; r=1; }
   rm -rf "${work:?}"
@@ -78,6 +84,7 @@ make() {
   local code
   code=$(api POST /certificates -d "{\"name\":\"test-$1\"${2:+,\"owner\":\"$2\"}}"); expect 201 "$code" "making the certificate $1"
   jq -r .id "$work/body" > "$work/$1.id"; made+=("$(cat "$work/$1.id")")
+  jq -r .pem "$work/body" > "$work/$1.program.pem"
   jq -r .file "$work/body" | base64 -d > "$work/$1.p12"
   openssl pkcs12 -in "$work/$1.p12" -passin "pass:$(jq -r .password "$work/body")" -nodes -out "$work/$1.pem" 2>"$work/openssl" || fail "the file does not open with its password: $(cat "$work/openssl")"
 }
@@ -142,7 +149,14 @@ fi
 for c in - user other; do code=$(switch "$c" true); expect 409 "$code" "the switch on, with the certificate '$c'"; done
 code=$(api PUT /certificates/required -d '{"required":true}'); expect 403 "$code" "the switch on with ADMIN_TOKEN"
 code=$(me -); expect 200 "$code" "the session after the refused switch"
+code=$(api POST /tokens -d '{"name":"test-certificates","expires_in":"30d"}'); expect 201 "$code" "an access token"
+token=$(jq -r .token "$work/body"); token_id=$(jq -r .id "$work/body")
+if [ -n "$FULL" ]; then
+  code=$(api POST /tokens -d "{\"name\":\"test-certificates-one\",\"expires_in\":\"30d\",\"sandbox\":\"$FULL\"}"); expect 201 "$code" "a token for the sandbox"
+  limited=$(jq -r .token "$work/body")
+fi
 code=$(switch admin true); expect 200 "$code" "the switch on"
+BY=admin
 pass "the switch goes on only with the admin's own certificate"
 
 code=$(me admin); expect 200 "$code" "the session with its certificate"
@@ -233,9 +247,45 @@ grep -q 'This server asks for a certificate' "$work/body" || fail "the sign-in p
 [ -n "$(sign_in admin "$P9M_PASSWORD")" ] || fail "the password does not sign in with the admin's certificate"
 pass "the password alone signs nobody in"
 
-code=$(api GET /sandboxes); expect 200 "$code" "ADMIN_TOKEN on the API's own port"
-code=$(https - GET /sandboxes -H "Authorization: Bearer $P9M_TOKEN"); expect 200 "$code" "ADMIN_TOKEN over HTTPS"
-pass "ADMIN_TOKEN goes on without a certificate"
+# Programs. $token is ADMIN_TOKEN's own, so the admin's: 'admin.program' is the certificate in the form programs read
+mcp='{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+for t in "$P9M_TOKEN" "$token"; do
+  for c in - user other; do code=$(https "$c" GET /sandboxes -H "Authorization: Bearer $t"); expect 401 "$code" "a token with the certificate '$c'"; done
+  code=$(https - GET /sandboxes -H "Authorization: Bearer $t" -H "$header"); expect 401 "$code" "a token with the certificate in a header"
+  grep -q 'client certificate' "$work/body" || fail "the refusal does not name the certificate: $(said)"
+  code=$(curl -s -m 30 -o "$work/body" -w '%{http_code}' -H "Authorization: Bearer $t" "$P9M_API/sandboxes" || true); expect 401 "$code" "a token on the API's own port"
+  code=$(https admin.program GET /sandboxes -H "Authorization: Bearer $t"); expect 200 "$code" "a token with the admin's certificate"
+  for c in - admin.program; do
+    code=$(https "$c" POST /mcp -H "Authorization: Bearer $t" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d "$mcp")
+    expect "$([ "$c" = - ] && echo 401 || echo 200)" "$code" "/mcp with the certificate '$c'"
+  done
+done
+pass "ADMIN_TOKEN and an access token count only with the certificate of the same user, at the API and at /mcp"
+
+# The registry: 401 is its own answer, to whoever has not signed in
+registry="registry.$HOST_DOMAIN"
+becomes 403 20 "the registry without a certificate" at - "$registry" /v2/
+jq -e '.errors[0].code == "DENIED"' "$work/body" >/dev/null || fail "Docker cannot read the registry's refusal: $(said)"
+code=$(at other "$registry" /v2/); expect 403 "$code" "the registry with another CA's"
+code=$(at - "$registry" /v2/ -H "$header"); expect 403 "$code" "the registry with one in a header"
+code=$(curl -s -m 30 -o "$work/body" -w '%{http_code}' -H "Host: $registry" -H "$header" "http://$IP/v2/" || true); expect 403 "$code" "the registry on port 80"
+code=$(at admin.program "$registry" /v2/); expect 401 "$code" "the registry with a certificate"
+# What Docker does next, without a certificate: a token of the registry, which counts there alone
+code=$(https - GET "/v2/auth?service=$registry&account=p9m" -u "p9m:$token"); expect 200 "$code" "the registry's sign-in"
+signed=$(jq -r .token "$work/body")
+for c in - admin.program; do code=$(at "$c" "$registry" /v2/ -H "Authorization: Bearer $signed"); expect "$([ "$c" = - ] && echo 403 || echo 200)" "$code" "signed in at the registry, with the certificate '$c'"; done
+pass "the registry opens only with a certificate"
+
+if [ -n "$FULL" ]; then
+  inner() { sbx "$FULL" wget -S -O /dev/null "${@:2}" "http://$1" 2>&1 | sed -n 's#.*HTTP/1\.[01] \([0-9]*\).*#\1#p' | head -1 || true; }
+  becomes 200 20 "inside the sandbox, its own token" inner "$UI_HOST/sandboxes/$FULL" --header "Authorization: Bearer $limited"
+  code=$(inner "$UI_HOST/sandboxes" --header "Authorization: Bearer $token"); expect 401 "$code" "inside the sandbox, another token"
+  code=$(inner "$registry/v2/"); expect 401 "$code" "inside the sandbox, the registry"
+  code=$(https - GET "/sandboxes/$FULL" -H "Authorization: Bearer $limited"); expect 401 "$code" "the sandbox's token from outside"
+  pass "inside a sandbox its own token and the registry need no certificate"
+fi
+BY=second
+code=$(api DELETE "/tokens/$token_id"); expect 200 "$code" "revoking the token"
 
 code=$(https second DELETE "/certificates/$(cat "$work/admin.id")" -H "Cookie: $session"); expect 200 "$code" "revoking a certificate"
 code=$(me admin); expect 401 "$code" "the session with the revoked certificate"
@@ -253,6 +303,7 @@ if [ -n "$FULL" ]; then
   pass "the sandbox falls asleep by itself"
 fi
 
+BY=
 back_in > "$work/out" 2>&1 || fail "scripts/certificates.mjs off: $(cat "$work/out")"
 code=$(me -); expect 200 "$code" "the session after the switch is off again"
 [ -n "$(sign_in - "$P9M_PASSWORD")" ] || fail "the password does not sign in after the switch is off again"

@@ -41,6 +41,13 @@ answer.
   certificate revocation and fails when it cannot), and from then on add it to **every** curl, `command` in
   step 4 too (its `-sf` hides that error); in PowerShell call `curl.exe`, not `curl`.
 
+- **A server that asks for a client certificate:** when `.p9m/client.pem` is there, add `--cert ./.p9m/client.pem` to
+  every curl that sends the token. A 401 whose text names a *client certificate* is no broken link: the user makes one
+  in Purgatorium (**Settings → Certificates → + New certificate → For a program**), or, without that page, asks the
+  server's admin for an invitation link, whose page has **For a program** too, and saves the file as `.p9m/client.pem`
+  in this project. Never open or print that file: it holds a private key.
+  The codes and links of steps 2 to 4 need none, only the user's browser does.
+
 **A `.p9m/p9m.env` already there:** the project is tied already. **Never start over by habit**: no new code, no
 new token, no new keys, no new docker context while the one there works. Read only its address and sandbox, never
 the whole file:
@@ -68,7 +75,8 @@ same).
 
     `200`: tell the user the project is tied to **<short name>** already and works; nothing changed. Add one line:
     for another sandbox, `/p9m:init <address> <name>` (one they have) or ask you for a new one. **Stop.** `401`:
-    the token expired or was revoked: the link is broken (below).
+    the token expired or was revoked: the link is broken (below), unless `.p9m/client.pem` is missing or
+    refused: ask again with `-sS` and without `-o /dev/null`, and read the text.
   - `context … does not exist` (another machine, or the context was removed): make it again from the files that are
     there, nothing downloaded: `docker context create <P9M_SANDBOX> --docker "host=<P9M_DOCKER_HOST>,ca=<project
     folder>/.p9m/docker/ca.pem,cert=<project folder>/.p9m/docker/cert.pem,key=<project folder>/.p9m/docker/key.pem"`,

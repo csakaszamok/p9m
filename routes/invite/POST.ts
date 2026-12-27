@@ -16,5 +16,5 @@ export default audited('POST invite', async (req: Request): Promise<Response> =>
   setAuditActor({ sub: r.info.owner, role: isAdminOwner(r.info.owner) ? 'admin' : 'user', via: 'one-time' })
   setAuditTarget({ kind: 'certificate', name: r.info.id, owner: r.info.owner })
   addAuditDetail({ name: r.info.name, expires_at: r.info.expires_at, invitation: true })
-  return secretJson({ name: r.info.name, owner: r.info.owner, file: r.file, password: r.password }, 201)
+  return secretJson({ name: r.info.name, owner: r.info.owner, file: r.file, password: r.password, pem: r.pem }, 201)
 })
