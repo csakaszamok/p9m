@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Integration test: the upgrade from 0.27.0, whose sandboxes have the gateway p9m-egress:0.3.1. This release makes each
-# gateway anew on its own image (services/egress/renew.ts), and nothing else of a sandbox.
-# Made by the released 0.27.0, with its docker-compose.yml, on gVisor: one that runs behind its egress gateway, one that
+# Integration test: the upgrade from the release OLD_TAG. A release with another gateway (images/egress/VERSION) makes each
+# sandbox's gateway anew on its own image (services/egress/renew.ts), and nothing else of a sandbox. One with the same
+# gateway touches nothing at all: then the gateway must be the same container too, and p9m-executor is not killed.
+# Made by that release, with its docker-compose.yml, on gVisor: one that runs behind its egress gateway, one that
 # runs on a runtime of one's own (no gateway), one asleep, one in deep sleep. Each has an app that answers; each but the
 # last a file outside its volumes, which is gone with its container. Then this checkout's files, docker compose up -d:
 #   - p9m-executor is killed once the old gateway of the one that runs is gone, and started again: it goes on there;
@@ -17,7 +18,7 @@
 # docker-compose.dev.yml: it puts a runtime of its own into runtimes/). EGRESS_FIREWALL on, as it is by default.
 # Usage: P9M_TOKEN=... bash tests/beside-upgrade.sh
 # Env vars (optional): P9M_API (http://localhost:8081), HOST_DOMAIN (lvh.me), TRAEFIK_URL (http://localhost),
-#   OLD_TAG (v0.27.0: the release it comes from)
+#   OLD_TAG (v0.28.0: the release it comes from)
 
 set -euo pipefail
 
@@ -35,7 +36,7 @@ fail() {
 P9M_API="${P9M_API:-http://localhost:8081}"
 HOST_DOMAIN="${HOST_DOMAIN:-lvh.me}"
 TRAEFIK_URL="${TRAEFIK_URL:-http://localhost}"
-OLD_TAG="${OLD_TAG:-v0.27.0}"
+OLD_TAG="${OLD_TAG:-v0.28.0}"
 : "${P9M_TOKEN:?set P9M_TOKEN to the ADMIN_TOKEN of the stack}"
 [ -f .env ] && [ -f docker-compose.yml ] || { echo "run this from the root of the checkout the stack runs from"; exit 1; }
 [[ ":$(sed -n 's/^COMPOSE_FILE=//p' .env):" == *":docker-compose.dev.yml:"* ]] || { echo "COMPOSE_FILE in .env does not name docker-compose.dev.yml"; exit 1; }
@@ -173,6 +174,9 @@ silent() { awk '$2 != "hello" { if (!first) first = $1; back = 0; next } first &
 
 echo "=== From $OLD_TAG to this checkout: each sandbox's gateway on $GATEWAY_IMAGE ==="
 git fetch -q --depth=1 origin tag "$OLD_TAG" 2>/dev/null || true
+OLD_GATEWAY_IMAGE="ghcr.io/csakaszamok/p9m-egress:$(git show "$OLD_TAG:images/egress/VERSION" | tr -d '[:space:]')"
+MOVES=1; [ "$OLD_GATEWAY_IMAGE" != "$GATEWAY_IMAGE" ] || MOVES=''
+[ -n "$MOVES" ] || info "$OLD_TAG has the same gateway: this upgrade must touch no container of a sandbox"
 for f in "$OLD" "runtimes/$OWN_RUNTIME.yaml"; do [ ! -e "$f" ] || { echo "$f is there, left by a run that was killed: remove it first"; exit 1; }; done
 # With another image for the sandbox itself the upgrade would make its container anew, and rightly
 sandbox_image() { sed -n 's/^ *image: *\([^ ]*foxglove:[^ ]*\).*/\1/p' | head -1; }
@@ -215,7 +219,7 @@ done
 for n in "$GATED" "$ASLEEP" "$DEEP"; do
   image_then=$(gateway_image "$n")
   [ -n "$image_then" ] || fail "${FULL[$n]} has no gateway under $OLD_TAG (EGRESS_FIREWALL?)"
-  [ "$image_then" != "$GATEWAY_IMAGE" ] || fail "the gateway of ${FULL[$n]} is on $GATEWAY_IMAGE under $OLD_TAG already: there is nothing to upgrade, and this test shows nothing"
+  [ "$image_then" = "$OLD_GATEWAY_IMAGE" ] || fail "the gateway of ${FULL[$n]} is on $image_then under $OLD_TAG instead of $OLD_GATEWAY_IMAGE"
 done
 ! docker inspect "${FULL[$OWN]}-egress" >/dev/null 2>&1 || fail "${FULL[$OWN]}, on a runtime of one's own, has a gateway"
 api 200 POST "/sandboxes/${FULL[$ASLEEP]}/stop"; wait_status "$ASLEEP" exited 240
@@ -232,6 +236,7 @@ done
 filtered "$GATED" "$OLD_TAG"
 GATEWAY=$(container_id "${FULL[$GATED]}-egress")
 [ "$GATEWAY" != none ] || fail "no gateway of ${FULL[$GATED]}"
+ALL_BEFORE=$(everything)
 pass "$OLD_TAG: one runs behind its gateway, one without one, one is asleep, one in deep sleep; the gateways are on $(gateway_image "$GATED")"
 
 # ── [2/3] The upgrade ────────────────────────────────────────────────────────
@@ -241,6 +246,7 @@ sleep 2
 project=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$(docker compose ps -q p9m)")
 OLD_EXECUTOR=$(executor_id); [ -n "$project" ] && [ -n "$OLD_EXECUTOR" ] || fail "no p9m-executor of $OLD_TAG runs (project '$project')"
 since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+if [ -n "$MOVES" ]; then
 # Not waited for: p9m-executor's migrations begin meanwhile
 docker compose up -d --remove-orphans > "$work/up" 2>&1 & up_pid=$!
 until_true 420 "p9m-executor of this checkout runs" new_executor
@@ -254,10 +260,15 @@ jq -e '(.renew // []) | length > 0' >/dev/null 2>&1 <<<"$note" || fail "p9m-exec
 [ "$(machine "$GATED")" = "${MACHINE[$GATED]}" ] || fail "the container of ${FULL[$GATED]} was '${MACHINE[$GATED]}' and is '$(machine "$GATED")' after p9m-executor was killed"
 pass "p9m-executor killed while it made the gateway of ${FULL[$GATED]} anew: still to be made: $(jq -r '.renew | join(", ")' <<<"$note")"
 since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-docker compose up -d --wait --remove-orphans > "$work/up" 2>&1 || { cat "$work/up"; fail "docker compose up -d after p9m-executor was killed"; }
+fi
+docker compose up -d --wait --remove-orphans > "$work/up" 2>&1 || { cat "$work/up"; fail "docker compose up -d with this checkout's files"; }
 [ "$(docker inspect --format '{{.Image}}' "$(docker compose ps -q p9m-executor)")" = "$new_id" ] || fail "p9m-executor does not run the image under test"
 wait_round
 wait_api || fail "the web does not answer after the upgrade"
+if [ -z "$MOVES" ]; then
+  [ "$(everything)" = "$ALL_BEFORE" ] || { diff <(echo "$ALL_BEFORE") <(everything) || true; fail "a container of a sandbox was made anew, started or stopped, and nothing of it had to be"; }
+  pass "every container of the sandboxes, their gateways too, is the one it was"
+fi
 for n in $RUNNING; do
   wait_app "$n" 120
   [ "$(untouched "$n")" = "${REST[$n]}" ] || { diff <(echo "${REST[$n]}") <(untouched "$n") || true; fail "a container of ${FULL[$n]} other than its gateway was made anew or restarted"; }
@@ -270,7 +281,7 @@ sleep 3 # some more probes of each
 kill "${watchers[@]}" 2>/dev/null || true; watchers=()
 [ -z "$(sudo sh -c "ls opt/sandboxes/*/${FULL[$GATED]}/egress-move.json" 2>/dev/null)" ] || fail "the gateway of ${FULL[$GATED]} is made, but is still noted as to be made"
 filtered "$GATED" "after the upgrade"
-pass "those that run have the same containers, not restarted, with their files; the gateway is new, on $GATEWAY_IMAGE, and filters as before; the apps answer; the one without a gateway still has none"
+pass "those that run have the same containers, not restarted, with their files; the gateway is on $GATEWAY_IMAGE, and filters as before; the apps answer; the one without a gateway still has none"
 [ "$(untouched "$ASLEEP")" = "${REST[$ASLEEP]}" ] || { diff <(echo "${REST[$ASLEEP]}") <(untouched "$ASLEEP") || true; fail "a container of the sleeping ${FULL[$ASLEEP]} other than its gateway was made anew or started"; }
 s=$(status "$ASLEEP"); [[ "$s" = exited || "$s" = created ]] || fail "${FULL[$ASLEEP]} was asleep and is now '$s'"
 [ -z "$(docker ps -q --filter "label=com.docker.compose.project=${FULL[$ASLEEP]}")" ] || fail "something of the sleeping ${FULL[$ASLEEP]} runs: $(docker ps --filter "label=com.docker.compose.project=${FULL[$ASLEEP]}" --format '{{.Names}}' | tr '\n' ' ')"
@@ -293,7 +304,7 @@ wait_app "$ASLEEP" 180; wait_app "$DEEP" 300
 marked "$ASLEEP" "after its wake"
 docker exec "${FULL[$DEEP]}" test ! -e "$MARKER" || fail "${FULL[$DEEP]}, made anew at its wake, has $MARKER still: that file does not tell whether a container was made anew"
 for n in "$ASLEEP" "$DEEP"; do kept "$n" "after its wake"; gateway_now "$n" "after its wake"; done
-pass "the one asleep and the one in deep sleep wake at a visit, behind the new gateway"
+pass "the one asleep and the one in deep sleep wake at a visit, behind the gateway of this release"
 
 # What it asked of Docker was never refused, and no file was
 log=$(docker compose logs --no-color --no-log-prefix docker-filter 2>&1 | grep ' refused ' || true)
@@ -304,8 +315,8 @@ log=$(docker compose logs --no-color --no-log-prefix p9m p9m-executor 2>&1 | gre
 echo ""
 echo "Seconds without the app of each running sandbox, in the whole upgrade:"
 for n in $RUNNING; do
-  what='behind its gateway, p9m-executor killed meanwhile'; [ "$n" != "$OWN" ] || what="on a runtime of one's own, without a gateway"
+  what="behind its gateway${MOVES:+, p9m-executor killed meanwhile}"; [ "$n" != "$OWN" ] || what="on a runtime of one's own, without a gateway"
   echo "  ${FULL[$n]}: $(silent "$n") s ($what)"
 done
 echo ""
-echo -e "${GREEN}The upgrade from $OLD_TAG, a new gateway for each sandbox: passed${RESET}"
+echo -e "${GREEN}The upgrade from $OLD_TAG${MOVES:+, a new gateway for each sandbox}: passed${RESET}"

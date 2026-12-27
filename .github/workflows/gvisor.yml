@@ -247,7 +247,7 @@ jobs:
 
       # It brings the stack up with 0.27.0's docker-compose.yml and released image, then with this checkout's, and puts
       # .env back at the end
-      - name: tests/beside-upgrade.sh (from 0.27.0 - each gateway made anew, Purgatorium killed in between, the sandbox itself stays)
+      - name: tests/beside-upgrade.sh (from the release before - a sandbox stays, and a new gateway is made only where there is one)
         if: (inputs.only == '' && matrix.shard == 10) || inputs.only == 'beside-upgrade.sh'
         timeout-minutes: 30
         run: bash tests/beside-upgrade.sh
