@@ -130,6 +130,8 @@ const SESSION_ONLY = [
   'DELETE sandboxes/[name]/lock', 'POST sandboxes/[name]/lock',
   // The browser's idle timer
   'GET me/active', 'POST me/active',
+  // A certificate outlives the token that made it
+  'POST certificates',
 ]
 const TOKEN_ONLY = [
   // A token revoking itself (the desktop app signing out): a session has no token to revoke
