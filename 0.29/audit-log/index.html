@@ -2308,11 +2308,11 @@
 </tr>
 <tr>
 <td><code>certificate.create</code></td>
-<td>A client certificate is made (the device's <code>name</code>, <code>expires_at</code>), never the certificate, its key or its password; the <code>target</code> names whose it is</td>
+<td>A client certificate is made (the device's <code>name</code>, the <code>sandbox</code> when it opens only that one's apps, <code>expires_at</code>), never the certificate, its key or its password; the <code>target</code> names whose it is</td>
 </tr>
 <tr>
 <td><code>certificate.invite</code></td>
-<td>An invitation link to a client certificate is made (the device's <code>name</code>, <code>expires_at</code>), never the link. Using it is a <code>certificate.create</code> with <code>invitation</code>, by its user <code>via</code> <code>one-time</code>; a link that gives nothing is a refused one, by <code>anonymous</code></td>
+<td>An invitation link to a client certificate is made (<code>name</code>, <code>sandbox</code>, <code>expires_at</code>, as above), never the link. Using it is a <code>certificate.create</code> with <code>invitation</code>, by its user <code>via</code> <code>one-time</code>; a link that gives nothing is a refused one, by <code>anonymous</code></td>
 </tr>
 <tr>
 <td><code>certificate.invite_cancel</code></td>
@@ -2444,7 +2444,7 @@
 </tr>
 <tr>
 <td><code>sandbox.ports.update</code></td>
-<td>A VM sandbox's declared ports are replaced (<code>ports</code>: how many at each level, then each as <code>name:port/type</code> and who may open it, <code>public</code>, <code>domain</code>, <code>owner</code> or <code>invited(n)</code> with the number invited, the most open first, e.g. <code>1 public, 2 owner: web:8080/http public, …</code>; <code>none</code> for an empty list)</td>
+<td>A VM sandbox's declared ports are replaced (<code>ports</code>: how many at each level, then each as <code>name:port/type</code> and who may open it, <code>public</code>, <code>certificate</code>, <code>domain</code>, <code>owner</code> or <code>invited(n)</code> with the number invited, the most open first, e.g. <code>1 public, 2 owner: web:8080/http public, …</code>; <code>none</code> for an empty list)</td>
 </tr>
 <tr>
 <td><code>sandbox.app_ticket.create</code></td>

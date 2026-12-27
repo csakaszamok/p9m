@@ -2,12 +2,13 @@
 
 By default a web app in a sandbox opens only for its sandbox's owner (and the admin): an app is made public on purpose, not by forgetting a label. A builder chooses, app by app, who opens it, with a label on the app's container:
 
-| `p9m.access` | Who opens the app's web address                                                                                                                                                             |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `public`     | Anyone; while the server [asks for a certificate](https://csakaszamok.github.io/p9m/0.29/web-ui/#certificates), anyone who has one.                                                         |
-| `domain`     | Anyone who can sign in to this Purgatorium (its sign-in allowlist, `OIDC_ALLOWED_DOMAINS` and `OIDC_ALLOWED_EMAILS`), and the admin.                                                        |
-| `invited`    | The people its `p9m.allow` lists, who sign in on the [Hub](https://csakaszamok.github.io/p9m/0.29/hub/index.md); the sandbox's owner, and the admin. See [Invited people](#invited-people). |
-| `owner`      | The sandbox's owner, and the admin.                                                                                                                                                         |
+| `p9m.access`  | Who opens the app's web address                                                                                                                                                             |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `public`      | Anyone; while the server [asks for a certificate](https://csakaszamok.github.io/p9m/0.29/web-ui/#certificates), anyone who has one.                                                         |
+| `certificate` | Whoever has a client certificate for this sandbox, without signing in; the sandbox's owner and the admin with their own. See [With a certificate](#with-a-certificate).                     |
+| `domain`      | Anyone who can sign in to this Purgatorium (its sign-in allowlist, `OIDC_ALLOWED_DOMAINS` and `OIDC_ALLOWED_EMAILS`), and the admin.                                                        |
+| `invited`     | The people its `p9m.allow` lists, who sign in on the [Hub](https://csakaszamok.github.io/p9m/0.29/hub/index.md); the sandbox's owner, and the admin. See [Invited people](#invited-people). |
+| `owner`       | The sandbox's owner, and the admin.                                                                                                                                                         |
 
 ```
 services:
@@ -19,11 +20,11 @@ services:
       p9m.access: public    # or domain; owner when there is no label
 ```
 
-An app without the label gets the server's default, `APPS_ACCESS_DEFAULT` (`owner` unless set; a company may set `domain`; `public` is how it was before 0.12.12). A value that is not one of these (a typo such as `privat`) means `owner`, and the sandbox's **Details** tab says so. The **App ports** tab marks each app that is not public: *Owner only*, *Your domain*, *Invited: 2*.
+An app without the label gets the server's default, `APPS_ACCESS_DEFAULT` (`owner` unless set; a company may set `domain`; `public` is how it was before 0.12.12). A value that is not one of these (a typo such as `privat`) means `owner`, and the sandbox's **Details** tab says so. The **App ports** tab marks each app that is not public: *Owner only*, *Your domain*, *Certificate*, *Invited: 2*.
 
 An admin-granted name without the sandbox prefix ([Names without the sandbox prefix](https://csakaszamok.github.io/p9m/0.29/networking/#names-without-the-sandbox-prefix)) has its app's level: the same sign-in, on the short address.
 
-While the server [asks for a certificate](https://csakaszamok.github.io/p9m/0.29/web-ui/#certificates), every app needs one on top of its level, and one that is not public the viewer's own.
+While the server [asks for a certificate](https://csakaszamok.github.io/p9m/0.29/web-ui/#certificates), every app needs one on top of its level: a `public` or a `certificate` app also one for its sandbox, an app with a sign-in the viewer's own.
 
 ## What a visitor sees
 
@@ -58,6 +59,25 @@ The app sees the sandbox's owner in `X-P9m-User`. The owner signing out of Purga
 An installed app (Chrome's WebAPK, an iPhone's home screen) opens without the hop to Purgatorium as long as its cookie lasts: set `APP_COOKIE_HOURS=168` for an app used daily (a sign-in hop about once a week remains; it opens in the browser that one time).
 
 The installer fetches the manifest and the icons without the visitor's cookies, so an app behind `domain` or `owner` cannot hand them out itself. Serve the files the installer needs from a `public` app (its own container with `p9m.access: public`), and keep the app itself protected.
+
+## With a certificate
+
+To show one app to a customer who has no account here, give them a certificate for its sandbox:
+
+```
+    labels:
+      p9m.access: certificate
+```
+
+1. On **Settings → Certificates** choose **+ New certificate**, and under **Opens** the sandbox.
+1. Send them the **Invitation link** in a private message, and the app's address. The link puts the certificate on their device ([Certificates](https://csakaszamok.github.io/p9m/0.29/web-ui/#certificates)).
+1. They open the app's address, and the browser asks which certificate to use. There is nothing to sign in to.
+1. **What it opens:** the `certificate` apps of that one sandbox, and while the server asks everyone for a certificate its `public` ones too. Not its `domain`, `invited` and `owner` apps, not another sandbox, the console, the Hub, the registry or an access token.
+1. **Without one** the address says *This app asks for a certificate*, and does not wake the sandbox. The sandbox's owner and the admin get in with a certificate of their own that opens everything; being signed in is not enough. The server need not ask everyone for one.
+1. **To end it,** revoke the certificate: the next request is refused. It belongs to the sandbox's owner, counts among their 20, and is valid for a year.
+1. It needs [HTTPS](https://csakaszamok.github.io/p9m/0.29/https/index.md). The app gets no `X-P9m-User`, and has no TCP address, like any app that is not public.
+1. While a sandbox on the server has such an app, a browser that has a certificate of this server may ask which one to use at the other apps too. They open without one as before.
+1. A copy of a sandbox, or a new one made from a backup, has a name of its own, so it needs new certificates.
 
 ## Invited people
 
@@ -101,7 +121,7 @@ An app's web address passes a response on as the app writes it: Server-Sent Even
 
 ## On the Hub
 
-An owner-only app is not published on the [Hub](https://csakaszamok.github.io/p9m/0.29/hub/index.md), even with `p9m.publish` (the **Details** tab says so: set `p9m.access: domain`). A `domain` app shows to Hub viewers who can sign in to Purgatorium itself; viewers who can sign in only to the Hub (`HUB_ALLOWED_*`) see the public apps.
+An owner-only app, or one that opens with a certificate, is not published on the [Hub](https://csakaszamok.github.io/p9m/0.29/hub/index.md), even with `p9m.publish` (the **Details** tab says so: set `p9m.access: domain`). A `domain` app shows to Hub viewers who can sign in to Purgatorium itself; viewers who can sign in only to the Hub (`HUB_ALLOWED_*`) see the public apps.
 
 ## Settings
 

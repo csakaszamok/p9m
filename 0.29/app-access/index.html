@@ -1458,6 +1458,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#with-a-certificate" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        With a certificate
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#invited-people" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2092,6 +2103,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#with-a-certificate" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        With a certificate
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#invited-people" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2189,6 +2211,10 @@
 <td>Anyone; while the server <a href="../web-ui/#certificates">asks for a certificate</a>, anyone who has one.</td>
 </tr>
 <tr>
+<td><code>certificate</code></td>
+<td>Whoever has a client certificate for this sandbox, without signing in; the sandbox's owner and the admin with their own. See <a href="#with-a-certificate">With a certificate</a>.</td>
+</tr>
+<tr>
 <td><code>domain</code></td>
 <td>Anyone who can sign in to this Purgatorium (its sign-in allowlist, <code>OIDC_ALLOWED_DOMAINS</code> and <code>OIDC_ALLOWED_EMAILS</code>), and the admin.</td>
 </tr>
@@ -2210,9 +2236,9 @@
 <span class="w">    </span><span class="nt">labels</span><span class="p">:</span>
 <span class="w">      </span><span class="nt">p9m.access</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">public</span><span class="w">    </span><span class="c1"># or domain; owner when there is no label</span>
 </code></pre></div>
-<p>An app without the label gets the server's default, <code>APPS_ACCESS_DEFAULT</code> (<code>owner</code> unless set; a company may set <code>domain</code>; <code>public</code> is how it was before 0.12.12). A value that is not one of these (a typo such as <code>privat</code>) means <code>owner</code>, and the sandbox's <strong>Details</strong> tab says so. The <strong>App ports</strong> tab marks each app that is not public: <em>Owner only</em>, <em>Your domain</em>, <em>Invited: 2</em>.</p>
+<p>An app without the label gets the server's default, <code>APPS_ACCESS_DEFAULT</code> (<code>owner</code> unless set; a company may set <code>domain</code>; <code>public</code> is how it was before 0.12.12). A value that is not one of these (a typo such as <code>privat</code>) means <code>owner</code>, and the sandbox's <strong>Details</strong> tab says so. The <strong>App ports</strong> tab marks each app that is not public: <em>Owner only</em>, <em>Your domain</em>, <em>Certificate</em>, <em>Invited: 2</em>.</p>
 <p>An admin-granted name without the sandbox prefix (<a href="../networking/#names-without-the-sandbox-prefix">Names without the sandbox prefix</a>) has its app's level: the same sign-in, on the short address.</p>
-<p>While the server <a href="../web-ui/#certificates">asks for a certificate</a>, every app needs one on top of its level, and one that is not public the viewer's own.</p>
+<p>While the server <a href="../web-ui/#certificates">asks for a certificate</a>, every app needs one on top of its level: a <code>public</code> or a <code>certificate</code> app also one for its sandbox, an app with a sign-in the viewer's own.</p>
 <h2 id="what-a-visitor-sees">What a visitor sees<a class="headerlink" href="#what-a-visitor-sees" title="Permanent link">&para;</a></h2>
 <p>The first time someone opens an app that is not public, their browser makes a short hop to Purgatorium: they sign in if they are not signed in yet, and come straight back to the app. That gives them a cookie for that one app's address, for 8 hours (<code>APP_COOKIE_HOURS</code>, up to 7 days, never past the 7-day end of the Purgatorium sign-in it came from; the sign-in's idle timeout does not end it). Signing out of Purgatorium ends that person's app cookies on every app and device. Someone who may not open it sees a page that says so (<em>This app is open only to its owner</em>) and which account they are signed in with.</p>
 <p>Purgatorium's own sign-in never reaches an app: the cookie an app's address gets says only that this person may view this app, and Purgatorium takes it off every request before the app sees it, so an app cannot use it to act as its visitor.</p>
@@ -2232,6 +2258,26 @@ rm<span class="w"> </span>-f<span class="w"> </span><span class="s2">"</span><sp
 <h2 id="installable-apps-pwa">Installable apps (PWA)<a class="headerlink" href="#installable-apps-pwa" title="Permanent link">&para;</a></h2>
 <p>An installed app (Chrome's WebAPK, an iPhone's home screen) opens without the hop to Purgatorium as long as its cookie lasts: set <code>APP_COOKIE_HOURS=168</code> for an app used daily (a sign-in hop about once a week remains; it opens in the browser that one time).</p>
 <p>The installer fetches the manifest and the icons without the visitor's cookies, so an app behind <code>domain</code> or <code>owner</code> cannot hand them out itself. Serve the files the installer needs from a <code>public</code> app (its own container with <code>p9m.access: public</code>), and keep the app itself protected.</p>
+<h2 id="with-a-certificate">With a certificate<a class="headerlink" href="#with-a-certificate" title="Permanent link">&para;</a></h2>
+<p>To show one app to a customer who has no account here, give them a certificate for its sandbox:</p>
+<div class="highlight"><pre><span></span><code><span class="w">    </span><span class="nt">labels</span><span class="p">:</span>
+<span class="w">      </span><span class="nt">p9m.access</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">certificate</span>
+</code></pre></div>
+<ol>
+<li>On <strong>Settings → Certificates</strong> choose <strong>+ New certificate</strong>, and under <strong>Opens</strong> the sandbox.</li>
+<li>Send them the <strong>Invitation link</strong> in a private message, and the app's address. The link puts the certificate on their device (<a href="../web-ui/#certificates">Certificates</a>).</li>
+<li>
+<p>They open the app's address, and the browser asks which certificate to use. There is nothing to sign in to.</p>
+</li>
+<li>
+<p><strong>What it opens:</strong> the <code>certificate</code> apps of that one sandbox, and while the server asks everyone for a certificate its <code>public</code> ones too. Not its <code>domain</code>, <code>invited</code> and <code>owner</code> apps, not another sandbox, the console, the Hub, the registry or an access token.</p>
+</li>
+<li><strong>Without one</strong> the address says <em>This app asks for a certificate</em>, and does not wake the sandbox. The sandbox's owner and the admin get in with a certificate of their own that opens everything; being signed in is not enough. The server need not ask everyone for one.</li>
+<li><strong>To end it,</strong> revoke the certificate: the next request is refused. It belongs to the sandbox's owner, counts among their 20, and is valid for a year.</li>
+<li>It needs <a href="../https/">HTTPS</a>. The app gets no <code>X-P9m-User</code>, and has no TCP address, like any app that is not public.</li>
+<li>While a sandbox on the server has such an app, a browser that has a certificate of this server may ask which one to use at the other apps too. They open without one as before.</li>
+<li>A copy of a sandbox, or a new one made from a backup, has a name of its own, so it needs new certificates.</li>
+</ol>
 <h2 id="invited-people">Invited people<a class="headerlink" href="#invited-people" title="Permanent link">&para;</a></h2>
 <p>To let your own customers use an app, without them becoming builders (no sandboxes, no tokens, no console), make it <code>invited</code> and list them:</p>
 <div class="highlight"><pre><span></span><code><span class="nt">services</span><span class="p">:</span>
@@ -2268,7 +2314,7 @@ rm<span class="w"> </span>-f<span class="w"> </span><span class="s2">"</span><sp
 <li>If Traefik restarts while Purgatorium is down, no sandbox app opens until Purgatorium is back (Traefik has not yet read the access middlewares).</li>
 </ul>
 <h2 id="on-the-hub">On the Hub<a class="headerlink" href="#on-the-hub" title="Permanent link">&para;</a></h2>
-<p>An owner-only app is not published on the <a href="../hub/">Hub</a>, even with <code>p9m.publish</code> (the <strong>Details</strong> tab says so: set <code>p9m.access: domain</code>). A <code>domain</code> app shows to Hub viewers who can sign in to Purgatorium itself; viewers who can sign in only to the Hub (<code>HUB_ALLOWED_*</code>) see the public apps.</p>
+<p>An owner-only app, or one that opens with a certificate, is not published on the <a href="../hub/">Hub</a>, even with <code>p9m.publish</code> (the <strong>Details</strong> tab says so: set <code>p9m.access: domain</code>). A <code>domain</code> app shows to Hub viewers who can sign in to Purgatorium itself; viewers who can sign in only to the Hub (<code>HUB_ALLOWED_*</code>) see the public apps.</p>
 <h2 id="settings">Settings<a class="headerlink" href="#settings" title="Permanent link">&para;</a></h2>
 <table>
 <thead>

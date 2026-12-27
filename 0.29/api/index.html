@@ -2354,12 +2354,12 @@
 <tr>
 <td><code>GET</code></td>
 <td><code>/certificates</code></td>
-<td>Your client certificates, the admin everyone's (<code>id</code>, <code>owner</code>, <code>name</code>: the device, <code>created_at</code>, <code>expires_at</code>, <code>revoked_at</code>: <code>null</code> while it counts). See <a href="../web-ui/#certificates">Certificates</a></td>
+<td>Your client certificates, the admin everyone's (<code>id</code>, <code>owner</code>, <code>name</code>: the device, <code>sandbox</code>: the one whose apps alone it opens, else <code>null</code>, <code>created_at</code>, <code>expires_at</code>, <code>revoked_at</code>: <code>null</code> while it counts). See <a href="../web-ui/#certificates">Certificates</a></td>
 </tr>
 <tr>
 <td><code>POST</code></td>
 <td><code>/certificates</code></td>
-<td>Make one for a device (<code>name</code>; <code>owner</code>: for another user, admin only). The answer has, this once, <code>file</code>: a <code>.p12</code> file in base64, its <code>password</code>, and <code>pem</code>: the certificate and its key as text for <a href="../web-ui/#programs">a program</a>, without a password. Not with a personal access token (403)</td>
+<td>Make one for a device (<code>name</code>; <code>owner</code>: for another user, admin only; or <code>sandbox</code>: it opens only the apps of this one of yours, the admin's any, and is its owner's). The answer has, this once, <code>file</code>: a <code>.p12</code> file in base64, its <code>password</code>, and <code>pem</code>: the certificate and its key as text for <a href="../web-ui/#programs">a program</a>, without a password. Not with a personal access token (403)</td>
 </tr>
 <tr>
 <td><code>DELETE</code></td>
@@ -2369,7 +2369,7 @@
 <tr>
 <td><code>GET</code></td>
 <td><code>/certificates/invitations</code></td>
-<td>Your open invitation links, the admin everyone's (<code>id</code>, <code>owner</code>, <code>name</code>, <code>created_at</code>, <code>expires_at</code>), never the link</td>
+<td>Your open invitation links, the admin everyone's (<code>id</code>, <code>owner</code>, <code>name</code>, <code>sandbox</code>, <code>created_at</code>, <code>expires_at</code>), never the link</td>
 </tr>
 <tr>
 <td><code>POST</code></td>
