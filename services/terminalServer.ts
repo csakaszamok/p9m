@@ -4,7 +4,7 @@ import { WebSocketServer } from 'ws'
 import { checkTerminalUpgrade, type GateResult } from './terminalGate'
 import { runTerminal, type TerminalDeps } from './terminalSession'
 import type { TerminalResume } from './terminalResume'
-import { clientAddress } from './clientAddress'
+import { clientAddress, takeCertificate } from './clientAddress'
 import { cookieIn, SESSION_COOKIE } from './cookies'
 import { executor } from './executor'
 import { signedOut } from './login/asCaller'
@@ -39,7 +39,7 @@ export function attachTerminals(server: Server, deps: Deps = { check: checkTermi
     // Only the session cookie: a token opens no terminal. The shell is opened within it too, as the same caller. Any
     // other address is a 404 whoever asks: the login service is not asked
     const asked = nameIn(req.url) === undefined ? {} : { session: cookieIn(req.headers.cookie ?? '', SESSION_COOKIE) }
-    void withLogin(asked, () => upgrade(req, socket, head))
+    void takeCertificate(req).then(certificate => withLogin({ ...asked, ...(certificate ? { certificate } : {}) }, () => upgrade(req, socket, head)))
   })
 
   async function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {

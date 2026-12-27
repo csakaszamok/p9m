@@ -24,6 +24,7 @@ import { pingSyncAll } from "./services/egress/ping";
 import { startEgressServer, announceToExecutor } from "./services/egress/server";
 import { flushSeen } from "./services/egress/seen";
 import { syncTlsConfig } from "./services/tlsConfig";
+import { watchConsoleTls } from "./services/consoleTls";
 import { raiseConnectTimeout } from "./services/outboundNet";
 import { startTcpGateway } from "./services/tcpGateway";
 import { resolveTcpHost, sshSandboxOf, resolveDockerHost } from "./services/tcpRoutes";
@@ -35,7 +36,7 @@ import { pathToFileURL } from "node:url";
 import { readBody } from "./services/http";
 import { bodyLimit } from "./services/bodyLimit";
 import { attachTerminals } from "./services/terminalServer";
-import { clientAddress, startTraefikWatch } from "./services/clientAddress";
+import { clientAddress, startTraefikWatch, takeCertificate } from "./services/clientAddress";
 import { askedWith, takeProof, withLogin } from "./services/login/context";
 import { initLogin } from "./services/login/index";
 import { answerWith, goneSignal } from "./services/webAnswer";
@@ -218,6 +219,7 @@ notifySecret();
 async function handle(req: IncomingMessage, res: ServerResponse, internal: boolean, scriptProof?: string): Promise<void> {
   // A proof counts only from the script socket, which has taken it off already and gives it here
   takeProof(req);
+  const certificate = await takeCertificate(req);
   const asked = requestPath(req.url ?? "/");
   if (asked === null) { res.writeHead(400).end("Bad Request"); return; }
   const path = asked;
@@ -238,7 +240,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, internal: boole
   }
 
   // Who is asking, asked once, before anything needs it (the body limit is the first)
-  await withLogin(askedWith(path, req, scriptProof), () => answer(req, res, path));
+  await withLogin({ ...askedWith(path, req, scriptProof), ...(certificate ? { certificate } : {}) }, () => answer(req, res, path));
 }
 
 /** The rest of handle, with who is asking known (services/login/context.ts) */
@@ -300,6 +302,8 @@ async function answer(req: IncomingMessage, res: ServerResponse, path: string): 
 }
 // Traefik's addresses: only Traefik's X-Forwarded-For is believed (clientAddress)
 startTraefikWatch();
+// The console's HTTPS router, which asks browsers for a client certificate once there are any
+watchConsoleTls();
 const server = createServer((req, res) => handle(req, res, false));
 server.listen(3000, () => console.log("Listening on :3000"));
 // The admin scripts, from p9m-executor (no network there): the routes they use, as the admin (services/scriptSocket.ts)

@@ -58,7 +58,7 @@ COPY scripts/clone-sandbox.mjs scripts/web-call.mjs ./scripts/
 # After losing the server: docker compose exec p9m-executor node /app/scripts/restore-backups.mjs list
 COPY scripts/restore-backups.mjs ./scripts/restore-backups.mjs
 # Around a stop of the whole server, and after a new admin password: docker compose exec p9m-executor node /app/scripts/pause.mjs stop
-COPY scripts/pause.mjs scripts/sign-out-all.mjs ./scripts/
+COPY scripts/pause.mjs scripts/sign-out-all.mjs scripts/certificates.mjs ./scripts/
 # For `p9m sbx .`, which the launchers of a local install run
 COPY scripts/sbx.mjs ./scripts/sbx.mjs
 COPY scripts/export-app.mjs scripts/export-compose.mjs scripts/export-restore.sh ./scripts/

@@ -1,5 +1,6 @@
 import { escapeHtml, html, pageSession, redirect } from '../../services/ui/layout'
 import { aboutFoot } from '../../services/ui/aboutFoot'
+import { shownNow } from '../../services/login/context'
 import { login } from '../../services/login/index'
 import { capacityHtml, loginCapacity } from '../../services/loginCapacity'
 import { brandTitle, faviconTag, logoImg } from '../../services/ui/brand'
@@ -8,6 +9,8 @@ import { audited } from '../../services/audit/audited'
 
 export default audited('GET login', async (req: Request): Promise<Response> => {
   if (pageSession(req)) return redirect('/')
+  const certificate = await login().call('certificates.check', shownNow())
+  if (certificate.required && certificate.owner === null) return needsCertificate()
   const { oidc, provider, adminLogin } = await login().call('info', {})
   const error = new URL(req.url).searchParams.get('error')
   // Off (the default): the form is not there at all; nor on the users' address (USER_HOST), the admin's is UI_HOST
@@ -41,6 +44,21 @@ ${aboutFoot()}
 <script src="/assets/embers.js" defer></script>
 </body></html>`)
 })
+
+/** To a browser without a valid certificate, when the console asks for one: how to get in, and nothing about this server */
+const needsCertificate = () => html(`<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A certificate is needed</title><link rel="stylesheet" href="/assets/style.css">
+${faviconTag()}</head>
+<body class="login">
+<div class="card">
+  <h1>This server asks for a certificate</h1>
+  <p>This browser gave none that counts: there is none on this device, it was not chosen, or it was revoked or has expired.</p>
+  <p>Ask the administrator of this server for a certificate for this device. Open the file on the device, type its password, then close the browser, all its windows, and open this page again.</p>
+  <p class="muted">Are you the administrator, and have none that works? The documentation says how to turn this off at the server (Web UI, Certificates).</p>
+</div>
+</body></html>`)
 
 /** For users with Claude Code, and for their agent that reads this page: the plugin, from its official marketplace, and
  *  the command that ties a project to a sandbox here (with this server's users' address) */

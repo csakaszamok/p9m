@@ -222,6 +222,12 @@
     ]
   }
   const certificateState = (c, now = Date.now()) => c.revoked_at ? 'revoked' : Date.parse(c.expires_at) <= now ? 'expired' : 'valid'
+  /** The switch as it stands, for the admin's Certificates page */
+  const certificateSwitch = s => s.required
+    ? 'The console asks everyone for a certificate: without one a password is not enough.'
+    : s.shown
+      ? 'The console asks nobody for a certificate yet. This browser has one of yours that works, so you can turn it on.'
+      : 'The console asks nobody for a certificate yet. To turn it on, make one for yourself, put it on this device, close the browser and open this page again over HTTPS: the browser then offers it.'
   /** The downloaded file's name: the device's, in characters every system takes */
   const certificateFile = name => `p9m-${name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'certificate'}.p12`
 
@@ -1123,7 +1129,7 @@ iwr -UseBasicParsing ${origin}/assets/p9m-ssh.ps1 -OutFile "$HOME/.ssh/p9m-ssh.p
     }
   }
 
-  const api = { certificateColumns, certificateState, certificateFile, connectTexts, mustShow, moreList, newSandboxBody, runtimeOption, unnamedKey, nowNamed, pendingRows, alsoUnmounted, nowInDeepSleep, gonePanel, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, portsUnchanged, TCP_WARNING, backupsSection, backupsOverview, backupMark, movedMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, removedNamesBox, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, diskBreakdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS, wakingHtml }
+  const api = { certificateColumns, certificateState, certificateSwitch, certificateFile, connectTexts, mustShow, moreList, newSandboxBody, runtimeOption, unnamedKey, nowNamed, pendingRows, alsoUnmounted, nowInDeepSleep, gonePanel, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, portsUnchanged, TCP_WARNING, backupsSection, backupsOverview, backupMark, movedMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, removedNamesBox, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, diskBreakdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS, wakingHtml }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mPanel = api
 })(typeof window !== 'undefined' ? window : globalThis)

@@ -92,6 +92,8 @@ describe('docker-compose.yml', () => {
     const user = '${USER_HOST:-sbx.${HOST_DOMAIN:-lvh.me}}'
     expect(p9m.environment?.USER_HOST).toBe(user)
     expect(p9m.labels?.['traefik.http.routers.p9m.rule']).toBe(`Host(\`${ui}\`) || Host(\`${user}\`)`)
+    // HTTPS is dynamic/console.yml's (services/consoleTls.ts): two routers of one host with other TLS options cancel each other
+    expect(p9m.labels?.['traefik.http.routers.p9m.entrypoints']).toBe('web')
     const traefik = compose.services.traefik as unknown as { networks: Record<string, { aliases?: string[] } | null> }
     expect(traefik.networks['traefik-net']?.aliases).toEqual(expect.arrayContaining([ui, user]))
   })

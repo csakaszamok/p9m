@@ -1,4 +1,4 @@
-import { generateKeyPair, randomBytes, randomInt } from 'node:crypto'
+import { generateKeyPair, randomBytes, randomInt, X509Certificate } from 'node:crypto'
 import fs from 'node:fs'
 import { promisify } from 'node:util'
 import forge from 'node-forge'
@@ -9,14 +9,15 @@ import { publicUrl } from '../publicUrl'
 /**
  * Client certificates: each lets one device of one user in. data/login/certificates.json holds the CA that signs them,
  * made with the first one, its private key, and the list of what was made: never a certificate's own key. A certificate
- * counts only while the list has it, so a record that is lost, or dropped, closes and never opens.
+ * counts only while the list has it, so a record that is lost, or dropped, closes and never opens. With required on, a
+ * session and a sign-in count only together with one of its user (core.ts).
  */
 
 export interface CertificateInfo { id: string; owner: string; name: string; created_at: string; expires_at: string; revoked_at: string | null }
 /** file: a PKCS #12 file (.p12) in base64, with the key in it. Neither it nor its password is kept */
 export interface MadeCertificate { info: CertificateInfo; file: string; password: string }
 
-interface Store { ca: { cert: string; key: string } | null; certificates: CertificateInfo[] }
+interface Store { ca: { cert: string; key: string } | null; certificates: CertificateInfo[]; required: boolean }
 
 /** A user's certificates that count, at most; and how many of their revoked ones the list shows */
 export const MAX_CERTIFICATES = 20
@@ -41,15 +42,16 @@ function load(env: NodeJS.ProcessEnv): Store {
   let text: string
   try { text = fs.readFileSync(f, 'utf8') } catch (err) {
     const code = (err as NodeJS.ErrnoException).code
-    if (code === 'ENOENT') return { ca: null, certificates: [] }
+    if (code === 'ENOENT') return { ca: null, certificates: [], required: false }
     throw broken(code ?? 'error')
   }
   let v: unknown
   // JSON.parse's own error quotes the text, and a key is in it
   try { v = JSON.parse(text) } catch { throw broken('not JSON') }
-  const { ca, certificates } = (v ?? {}) as Partial<Store>
-  if (!ca || typeof ca.cert !== 'string' || typeof ca.key !== 'string' || !Array.isArray(certificates) || !certificates.every(isInfo)) throw broken('not of its form')
-  return { ca, certificates }
+  // A file of 0.29.0-preview's first builds has no required
+  const { ca, certificates, required = false } = (v ?? {}) as Partial<Store>
+  if (!ca || typeof ca.cert !== 'string' || typeof ca.key !== 'string' || !Array.isArray(certificates) || !certificates.every(isInfo) || typeof required !== 'boolean') throw broken('not of its form')
+  return { ca, certificates, required }
 }
 
 const save = (s: Store, env: NodeJS.ProcessEnv) => writeFileDurable(file(env), JSON.stringify(s, null, 2))
@@ -135,8 +137,9 @@ export async function makeCertificate(owner: string, name: string, now = new Dat
   // Windows would ask to trust it for every website
   const p12 = forge.pkcs12.toPkcs12Asn1(keys.privateKey, [cert], password, { algorithm: '3des', friendlyName: `Purgatorium: ${name}` })
   const info: CertificateInfo = { id: cert.serialNumber, owner, name, created_at: now.toISOString(), expires_at: to.toISOString(), revoked_at: null }
-  // Read anew: one may have been revoked while the keys were made
-  save({ ca, certificates: [...load(env).certificates, info] }, env)
+  // Read anew: one may have been revoked, or the switch turned, while the keys were made
+  const fresh = load(env)
+  save({ ...fresh, ca, certificates: [...fresh.certificates, info] }, env)
   return { info, file: Buffer.from(forge.asn1.toDer(p12).getBytes(), 'binary').toString('base64'), password }
 }
 
@@ -153,4 +156,36 @@ export function revokeCertificate(id: string, owner: string | undefined, now = n
     save({ ...s, certificates: s.certificates.filter(c => !old.has(c)) }, env)
   }
   return r
+}
+
+/** What the web needs to ask for one, and to say what it asks for */
+export function certificateSettings(env: NodeJS.ProcessEnv = process.env): { required: boolean; ca: string | null } {
+  const s = load(env)
+  return { required: s.required, ca: s.ca?.cert ?? null }
+}
+
+/**
+ * The certificate a browser showed, as Traefik passes it on (base64 of its DER; more than one: a comma between, its own
+ * first), when it counts: of our CA, in the list, not revoked, in its dates. Traefik has only seen that the browser has
+ * its key. Else null, whatever was sent.
+ */
+export function shownCertificate(sent: string | undefined, now = new Date(), env: NodeJS.ProcessEnv = process.env): CertificateInfo | null {
+  if (!sent) return null
+  const s = load(env)
+  if (!s.ca) return null
+  let id: string
+  try {
+    const cert = new X509Certificate(Buffer.from(sent.split(',')[0], 'base64'))
+    if (!cert.verify(new X509Certificate(s.ca.cert).publicKey)) return null
+    id = cert.serialNumber.toLowerCase()
+  } catch { return null }
+  const r = s.certificates.find(c => c.id === id)
+  return r && counts(r, now) ? r : null
+}
+
+/** The switch */
+export function requireCertificates(on: boolean, env: NodeJS.ProcessEnv = process.env): void {
+  const s = load(env)
+  // Without a file nothing was asked for either
+  if (s.required !== on) save({ ...s, required: on }, env)
 }

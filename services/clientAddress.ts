@@ -1,4 +1,5 @@
 // Where a request comes from, as its connection says: what the sign-in's limits, the audit log and the caps go by.
+import type { IncomingMessage } from 'node:http'
 
 const PRIVATE = /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1$|f[cd][0-9a-f]{2}:|fe80:)/i
 
@@ -68,6 +69,17 @@ export function startTraefikWatch(): void {
 }
 
 /**
+ * The connection is Traefik's own. For what counts from nobody else (a client certificate it passed on): unlike
+ * clientAddress it takes no peer for Traefik that is not known to be, and waits for a lookup when there may be a new one.
+ */
+export async function fromTraefik(remote: string | undefined): Promise<boolean> {
+  const own = (remote ?? '').replace(/^::ffff:/, '')
+  if (!own || traefik?.has(own)) return !!own
+  if (inFlight || Date.now() - lastLookup >= TRAEFIK_LOOKUP_EVERY_MS) await refreshTraefikAddresses()
+  return !!traefik?.has(own)
+}
+
+/**
  * The client's address: the connection's own, or, when the connection is Traefik's, the last X-Forwarded-For entry,
  * the one Traefik added. Any other peer (the host on the published API port, from the Docker network's gateway; a
  * sandbox calling Purgatorium directly) gets its own address, whatever it sends. Until Traefik's name has resolved
@@ -83,4 +95,16 @@ export function clientAddress(remote: string | undefined, forwardedFor: string |
   }
   const last = forwardedFor.split(',').map(s => s.trim()).filter(Boolean).pop()
   return last ? last.replace(/^::ffff:/, '') : own
+}
+
+const CERTIFICATE_HEADER = 'x-forwarded-tls-client-cert'
+
+/**
+ * The client certificate Traefik passed on. Taken off every request on every listener too, and nobody's when anyone else
+ * sent it: Traefik drops a visitor's own header, and has seen that the browser holds the certificate's key.
+ */
+export async function takeCertificate(req: IncomingMessage): Promise<string | undefined> {
+  const sent = req.headers[CERTIFICATE_HEADER]
+  delete req.headers[CERTIFICATE_HEADER]
+  return typeof sent === 'string' && sent && await fromTraefik(req.socket.remoteAddress) ? sent : undefined
 }

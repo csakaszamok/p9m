@@ -411,7 +411,8 @@ export const SSH_KEYS_VIEW_BODY = `
 export const CERTIFICATES_VIEW_BODY = `
 <section class="tokens">
   <div class="list-head"><h1>Certificates</h1><button class="primary" data-new-certificate>+ New certificate</button></div>
-  <p class="muted">A client certificate is for one device of one user, and is valid for a year. <strong>This version does not ask for one yet:</strong> you can make them and put them on your devices, and everyone signs in as before.</p>
+  <p class="muted">A client certificate is for one device of one user, and is valid for a year.</p>
+  <div data-certificate-switch hidden><p data-certificate-state></p><p><button type="button" data-certificate-require></button></p></div>
   <table class="grid"><thead data-certificate-head></thead><tbody data-certificate-rows><tr><td class="muted">Loading…</td></tr></tbody></table>
 </section>
 <dialog data-certificate-dialog>

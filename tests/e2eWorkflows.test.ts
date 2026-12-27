@@ -435,6 +435,13 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
     }
     for (const w of Object.keys(COUNT)) expect(scriptsIn(text(w)).has('executor-host.sh'), w).toBe(true)
   })
+  it("the console's client certificates: the script that asks for them", () => {
+    for (const f of ['services/login/certificates.ts', 'services/clientAddress.ts', 'services/consoleTls.ts', 'services/terminalServer.ts', 'services/signIn.ts',
+      'routes/certificates/required/PUT.ts', 'routes/login/GET.ts', 'scripts/certificates.mjs']) {
+      expect(fs.existsSync(path.join(root, f)), f).toBe(true)
+      expect(runs(f), f).toContain('gvisor.yml certificates.sh')
+    }
+  })
   it('login.sh runs with the admin password', () => {
     for (const f of ['sysbox.yml', 'gvisor.yml']) expect(load(f).jobs.e2e.steps.find(s => scriptOf(s) === 'login.sh')?.run, f).toContain('P9M_PASSWORD=')
   })
@@ -472,7 +479,7 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
     for (const f of [...Object.keys(COUNT), 'full-e2e.yml']) expect(text(f), f).not.toMatch(/WEB_USER|web_user/)
     for (const f of ['services/webUser.ts', 'services/webData.ts']) expect(runs(f), f).toEqual(['gvisor.yml break-in.sh', 'gvisor.yml egress.sh', 'gvisor.yml web-user.sh'])
     // The login service's secrets, folder and sockets are the compose file's too
-    expect(runs('docker-compose.yml')).toEqual(['break-in.sh', 'egress.sh', 'login.sh', 'ports.sh', 'registry.sh', 'web-user.sh'].map(s => `gvisor.yml ${s}`))
+    expect(runs('docker-compose.yml')).toEqual(['break-in.sh', 'certificates.sh', 'egress.sh', 'login.sh', 'ports.sh', 'registry.sh', 'web-user.sh'].map(s => `gvisor.yml ${s}`))
     for (const f of ['services/tlsConfig.ts', 'services/tcpCert.ts']) expect(runs(f), f).toEqual(['gvisor.yml egress.sh', 'gvisor.yml web-user.sh'])
   })
   it('many scripts: the whole round once, and none alone', () => {

@@ -4,7 +4,7 @@ import path from 'node:path'
 import { takeProof } from './login/context'
 
 /**
- * The admin scripts' way to the web (clone-sandbox.mjs, export-app.mjs, restore-backups.mjs, pause.mjs, sign-out-all.mjs, sbx.mjs): they run in p9m-executor,
+ * The admin scripts' way to the web (clone-sandbox.mjs, export-app.mjs, restore-backups.mjs, pause.mjs, sign-out-all.mjs, certificates.mjs, sbx.mjs): they run in p9m-executor,
  * which has no network and no secret of the sign-in, so the web listens for them on a Unix socket in a volume only
  * the two of them mount (read-only in the executor). What comes on it with the admin's proof is the admin's, but only
  * the routes the scripts use: anything else is refused before any route sees it. The scripts have the proof from
@@ -32,6 +32,8 @@ export const SCRIPT_ROUTES: ReadonlyArray<[string, RegExp]> = [
   ['GET', /^\/sandboxes$/],
   ['POST', /^\/(pause|resume)$/],
   ['POST', /^\/users\/sign-out-all$/],
+  // The way back in without a client certificate (certificates.mjs)
+  ['PUT', /^\/certificates\/required$/],
 ]
 
 export function scriptAllowed(method: string | undefined, url: string | undefined): boolean {

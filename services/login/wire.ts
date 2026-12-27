@@ -25,11 +25,11 @@ const grantFor = tagged<GrantFor>('kind', {
 
 export const LOGIN_SCHEMAS: { [K in keyof LoginOps]: Check<LoginOps[K]['in']> } = {
   info: object<{}>({}),
-  prove: object<LoginOps['prove']['in']>({ authorization: LONG, session: LONG, renew: bool }, { optional: ['authorization', 'session', 'renew'] }),
+  prove: object<LoginOps['prove']['in']>({ authorization: LONG, session: LONG, renew: bool, certificate: LONG }, { optional: ['authorization', 'session', 'renew', 'certificate'] }),
   'hub.session': object<LoginOps['hub.session']['in']>({ cookie: LONG }),
-  adminSignIn: object<LoginOps['adminSignIn']['in']>({ user: LONG, password: LONG, address: text(200), site: oneOf('admin', 'hub') }),
+  adminSignIn: object<LoginOps['adminSignIn']['in']>({ user: LONG, password: LONG, address: text(200), site: oneOf('admin', 'hub'), certificate: LONG }, { optional: ['certificate'] }),
   'oidc.begin': object<LoginOps['oidc.begin']['in']>({ site: oneOf('admin', 'user', 'hub') }),
-  'oidc.finish': object<LoginOps['oidc.finish']['in']>({ site: oneOf('admin', 'user', 'hub'), query: LONG, flow: LONG }, { optional: ['flow'] }),
+  'oidc.finish': object<LoginOps['oidc.finish']['in']>({ site: oneOf('admin', 'user', 'hub'), query: LONG, flow: LONG, certificate: LONG }, { optional: ['flow', 'certificate'] }),
   signOut: object<LoginOps['signOut']['in']>({ session: LONG, hub: LONG }, { optional: ['session', 'hub'] }),
   signOutAll: proofOnly,
   'tokens.list': proofOnly,
@@ -45,6 +45,8 @@ export const LOGIN_SCHEMAS: { [K in keyof LoginOps]: Check<LoginOps[K]['in']> } 
   'certificates.list': proofOnly,
   'certificates.make': object<LoginOps['certificates.make']['in']>({ proof: PROOF, name: NAME, owner: SUB }, { optional: ['owner'] }),
   'certificates.revoke': object<LoginOps['certificates.revoke']['in']>({ proof: PROOF, id: ID }),
+  'certificates.check': object<LoginOps['certificates.check']['in']>({ certificate: LONG }, { optional: ['certificate'] }),
+  'certificates.require': object<LoginOps['certificates.require']['in']>({ proof: PROOF, on: bool, certificate: LONG }, { optional: ['certificate'] }),
   'grant.make': object<LoginOps['grant.make']['in']>({ proof: PROOF, for: grantFor, owner: SUB }, { optional: ['owner'] }),
   'grant.use': object<LoginOps['grant.use']['in']>({ code: text(200), replaces: LONG, tokenName: NAME }, { optional: ['replaces', 'tokenName'] }),
   'grant.keys': object<LoginOps['grant.keys']['in']>({ code: text(200) }),

@@ -4,7 +4,7 @@ import { recordEvent, recordUnauthenticated } from './audit/index'
 import { auditContext } from './audit/context'
 import { ANONYMOUS } from './audit/event'
 import type { Actor, Outcome } from './audit/event'
-import type { LoginOps } from './login/ops'
+import { NEEDS_CERTIFICATE, type LoginOps } from './login/ops'
 
 type AdminSignIn = LoginOps['adminSignIn']['out']
 
@@ -22,6 +22,10 @@ export function adminSignInEvent(address: string, user: string, r: AdminSignIn):
   if (r.why === 'off') {
     console.log(`[login] ${address}: admin sign-in refused (ADMIN_LOGIN is off)`)
     return 'Administrator sign-in is turned off'
+  }
+  if (r.why === 'certificate') {
+    console.log(`[login] ${address}: admin sign-in refused (no valid client certificate)`)
+    return NEEDS_CERTIFICATE
   }
   if (r.why === 'throttled') {
     const wait = r.waitMs ?? 0
