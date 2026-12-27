@@ -197,6 +197,8 @@ pass "a terminal that is not there is made when it is opened"
 
 # ── Awake as long as it is asked to be ───────────────────────────────────────
 code=$(token PATCH "/sandboxes/$box" -d '{"idle_timeout":"1m"}'); [ "$code" = 200 ] || fail "idle_timeout: $code $(head -c 300 "$work/body")"
+# Its router is made anew with that time; until Traefik has it, awake says to try again
+for ((i = 0; i < 15; i++)); do ! script awake "$box" >/dev/null 2>&1 || break; sleep 2; done
 # What a closed window leaves: Docker lets the process of a lost docker exec run on
 sbx "$box" docker exec -d -u dev workspace sleep 3600
 end=$(( $(date +%s) + 180 ))
