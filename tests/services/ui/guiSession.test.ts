@@ -33,7 +33,7 @@ describe('guiSession', () => {
   it("USER_CONSOLE: a user gets the sandbox list and their certificates on UI_HOST, and is sent there from its other pages; USER_HOST stays", async () => {
     vi.stubEnv('USER_HOST', 'sbx.p9m.dev')
     vi.stubEnv('USER_CONSOLE', 'true')
-    for (const p of ['/', '/settings/certificates']) expect((await at('console.p9m.dev', p, 'user')), p).toMatchObject({ role: 'user', sub: 'bob@example.com' })
+    for (const p of ['/', '/archived', '/settings/certificates']) expect((await at('console.p9m.dev', p, 'user')), p).toMatchObject({ role: 'user', sub: 'bob@example.com' })
     for (const p of ['/overview', '/admin', '/settings/tokens', '/settings/ssh-keys', '/settings/audit', '/sandboxes/p9m-shop/logs']) {
       expect(location((await at('console.p9m.dev', p, 'user'))), p).toBe('/')
     }
@@ -43,7 +43,7 @@ describe('guiSession', () => {
   it("USER_CONSOLE=advanced: also the Advanced view's pages a user's token reaches the API of; the admin's stay the admin's", async () => {
     vi.stubEnv('USER_HOST', 'sbx.p9m.dev')
     vi.stubEnv('USER_CONSOLE', 'advanced')
-    for (const p of ['/', '/overview', '/settings/tokens', '/settings/ssh-keys', '/settings/certificates', '/sandboxes/p9m-shop/logs']) {
+    for (const p of ['/', '/archived', '/overview', '/settings/tokens', '/settings/ssh-keys', '/settings/certificates', '/sandboxes/p9m-shop/logs']) {
       expect((await at('console.p9m.dev', p, 'user')), p).toMatchObject({ role: 'user', sub: 'bob@example.com' })
     }
     for (const p of ['/admin', '/settings/audit', '/settings/egress', '/sandboxes/p9m-shop/logs/x', '/settings/tokens/x']) {

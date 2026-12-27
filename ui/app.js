@@ -933,7 +933,7 @@ async function act(action) {
   if (action === 'resources') return openResourceDialog()
   if (action === 'token') return $('[data-token-dialog]') ? openTokenDialog(name) : location.reload()
   if (action === 'compose') return $('[data-compose-dialog]') ? openComposeDialog(name) : location.reload()
-  if (action === 'delete' && !await confirmDialog(`Archive ${shortName(name)}? It disappears from the list; its configuration and data are kept in the archive.`, 'Archive')) return
+  if (action === 'delete' && !await confirmDialog(`Archive ${shortName(name)}? It disappears from the list; its configuration and data are kept under Archived.`, 'Archive')) return
   if (action === 'lock' && !await confirmDialog(`Lock ${shortName(name)}? Once it sleeps, nothing wakes it until you unlock it. A running sandbox runs on until then.`, 'Lock')) return
   if (action === 'remove-claude-login' && !await confirmDialog(`Remove the Claude login from ${shortName(name)}? Claude Code in it asks you to sign in again, and logins to its MCP servers go too. Settings and conversations stay. End running Claude sessions first: they can write it back.`, 'Remove')) return
   if (busy.has(name)) return // the same action started while the question was open
@@ -1593,6 +1593,66 @@ const renderCertificates = () => keepingSortFocus(() => {
   }).join('') : `<tr><td class="muted" colspan="${cols.length}">No certificates yet.</td></tr>`
 })
 
+// ---------- archived sandboxes ----------
+let archives = null
+async function loadArchives() {
+  try { archives = (await api('/archives')).archives } catch (e) {
+    if (e.message !== 'signed out' && !archives) $('[data-archive-rows]').innerHTML = `<tr><td class="error">${esc(e.message)}</td></tr>`
+    return
+  }
+  renderArchives()
+}
+const archiveSize = a => a.size === null ? 'size not known' : a.size < 1024 ** 2 ? 'under 1 MB' : P9mPanel.fmtBytes(a.size)
+const renderArchives = () => keepingSortFocus(() => {
+  if (!archives) return
+  const cols = P9mPanel.archiveColumns(isAdmin)
+  $('[data-archive-total]').textContent = P9mPanel.archiveTotal(archives)
+  $('[data-archive-head]').innerHTML = archives.length ? P9mPanel.headRow('archives', cols, sorts.archives) : ''
+  moreOf($('[data-archive-rows]'), 'archives', 'archived sandboxes')
+  $('[data-archive-rows]').innerHTML = archives.length ? P9mPanel.sortRows(archives, cols, sorts.archives).map(a => `<tr>
+      <td>${esc(shortName(a.name))}${a.leftover ? ' <span class="muted" title="It was only half there when it was deleted: its data, without its settings">(data only)</span>' : ''}</td>${isAdmin ? `<td>${esc(a.owner)}</td>` : ''}
+      <td>${esc(new Date(a.archived_at).toLocaleString())}</td><td>${esc(archiveSize(a))}</td><td>${esc(P9mPanel.archiveKept(a)) || '<span class="muted">—</span>'}</td>
+      <td><button class="danger" data-archive-delete="${esc(a.id)}">Delete for good…</button></td></tr>`).join('') : `<tr><td class="muted">No archived sandboxes.</td></tr>`
+})
+
+function initArchived() {
+  redraw = renderArchives
+  const dlg = $('[data-archive-dialog]'), form = $('[data-archive-form]'), err = $('[data-archive-error]')
+  let chosen = null
+  $('[data-archive-rows]').addEventListener('click', e => {
+    const b = e.target.closest('[data-archive-delete]')
+    chosen = b ? archives.find(a => a.id === b.dataset.archiveDelete) : null
+    if (!chosen) return
+    form.reset()
+    err.hidden = true
+    for (const part of ['name', 'type']) $(`[data-archive-${part}]`).textContent = shortName(chosen.name)
+    $('[data-archive-size]').textContent = archiveSize(chosen)
+    $('[data-archive-at]').textContent = new Date(chosen.archived_at).toLocaleString()
+    $('[data-archive-images]').hidden = !chosen.images
+    $('[data-archive-backups]').hidden = !chosen.backups
+    $('[data-archive-backups-text]').textContent = `Also its ${P9mPanel.backupCount(chosen.backups)}`
+    dlg.showModal()
+    form.elements.name.focus()
+  })
+  form.addEventListener('submit', async ev => {
+    if (ev.submitter?.value === 'cancel') return
+    ev.preventDefault()
+    const a = chosen, button = form.querySelector('[value="delete"]')
+    // Two clicks would ask twice
+    if (button.disabled) return
+    button.disabled = true
+    err.hidden = true
+    try {
+      const { name, images, backups } = form.elements
+      await api(`/archives/${encodeURIComponent(a.id)}`, { method: 'DELETE', body: JSON.stringify({ name: name.value, images: images.checked, backups: backups.checked }) })
+      if (chosen === a) dlg.close()
+    } catch (e) { err.textContent = e.message; err.hidden = false } finally { button.disabled = false }
+    // Also when it failed: some of it may be gone
+    loadArchives()
+  })
+  loadArchives()
+}
+
 function initCertificates() {
   redraw = () => { renderCertificates(); renderInvitations() }
   const dlg = $('[data-certificate-dialog]'), form = $('[data-certificate-form]'), made = $('[data-certificate-created]'), invited = $('[data-invitation-created]'), err = $('[data-certificate-error]')
@@ -1990,6 +2050,7 @@ if (view === 'overview') initOverview()
 if (view === 'tokens') initTokens()
 if (view === 'ssh-keys') initSshKeys()
 if (view === 'certificates') initCertificates()
+if (view === 'archived') initArchived()
 if (view === 'audit') P9mAudit.initPage(document, { api, win: window })
 if (view === 'egress') initEgressSettings()
 // Settings → Outgoing traffic polls it itself (loadEgressSettings): once every 30 s there too

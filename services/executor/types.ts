@@ -22,6 +22,14 @@ export type RegistryAccess = Array<{ type: 'repository' | 'registry'; name: stri
 /** A name that is somebody's and no sandbox has now, without the prefix. owner null: not known whose. images: something was pushed to it */
 export interface RemovedName { name: string; owner: string | null; removed_at?: string; images: boolean }
 
+/**
+ * An archived (deleted) sandbox. id: its folder's name; size: in bytes, null when it cannot be told; leftover: what was
+ * left of a half-deleted one, without its settings; images: some are left under its name; backups: how many are kept
+ */
+export interface ArchivedSandbox { id: string; name: string; owner: string; archived_at: string; size: number | null; template?: string; runtime?: string; leftover?: true; images: boolean; backups: number }
+/** What was deleted for good */
+export interface DeletedArchive { name: string; owner: string; size: number | null; images: boolean; backups: number }
+
 /** What is being done with a sandbox just now */
 export interface Busy {
   creating?: true

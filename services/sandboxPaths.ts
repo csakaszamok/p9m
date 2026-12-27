@@ -171,6 +171,11 @@ export function sandboxParent(name: string): string {
 }
 
 export const newSandboxDir = (owner: string, name: string) => `${sandboxesDir()}/${ownerDirName(owner)}/${name}`
+/** An archive's folder is <sandbox>-<when>: which sandbox, and when it was archived; null for another name */
+export function archivedAs(folder: string): { name: string; at: string } | null {
+  const m = /^(.+)-(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)-(\d\d)-(\d{3})Z$/.exec(folder)
+  return m && { name: m[1], at: `${m[2]}T${m[3]}:${m[4]}:${m[5]}.${m[6]}Z` }
+}
 export const archiveRoot = (owner: string) => `${archiveDir()}/${ownerDirName(owner)}`
 
 /** Drops a cached lookup (all of them without a name). */

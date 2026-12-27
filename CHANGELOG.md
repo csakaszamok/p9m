@@ -8,6 +8,7 @@ Client certificates: what was still missing for everyday use, and a new version 
 
 ### Added
 
+- **Archived sandboxes have a page of their own, and can be deleted for good** ([Deleting an archive for good](docs/archive.md#deleting-an-archive-for-good)): each with its date and size, and if you like together with the images and backups left of it. The sandbox's name must be typed in. Deleting a sandbox still only archives it, and nothing is deleted by itself.
 - **Users make their own client certificates in the Simple view too** (`USER_CONSOLE=true`), with invitation links, and revoke them. Until now the admin had to.
 - **The Claude desktop app's menu item works on a server that asks everyone for a certificate:** it sends the one installed on the Windows computer. Run the install line again to get this ([Claude desktop app](docs/claude-desktop.md)).
 

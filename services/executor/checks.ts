@@ -106,6 +106,9 @@ export const ACCESS: Record<OpName, Who> = {
 
   'sandboxes.list': 'list',
   'archive.owners': 'system',
+  // The handlers give each what is theirs, and a token deletes none (archives.ts)
+  'archive.list': 'open',
+  'archive.delete': 'open',
   'sandboxes.pause': 'admin',
   'sandboxes.resume': 'admin',
   'sandbox.state': 'named',

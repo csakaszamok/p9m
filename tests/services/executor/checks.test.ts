@@ -61,7 +61,7 @@ const SYSTEM: Record<Who, Outcome> = { admin: 403, adminSession: 403, owner: 403
 const CREATE: Record<Who, Outcome> = { admin: 'ok', adminSession: 'ok', owner: 'ok', other: 403, tokenForOther: 403, creatorMadeIt: 'ok', creatorDidNot: 'ok' }
 const KIND: Record<OpName, Record<Who, Outcome>> = {
   'host.info': OPEN, 'host.webNetworks': ADMIN,
-  'sandboxes.list': OPEN, 'archive.owners': SYSTEM, 'sandboxes.pause': SCRIPT, 'sandboxes.resume': SCRIPT, 'sandbox.state': NAMED, 'sandbox.busy': NAMED, 'sandbox.stats': NAMED, 'sandbox.usage': NAMED, 'sandbox.disk': NAMED, 'sandbox.lastPrune': NAMED, 'sandbox.remember': SYSTEM,
+  'sandboxes.list': OPEN, 'archive.owners': SYSTEM, 'archive.list': OPEN, 'archive.delete': OPEN, 'sandboxes.pause': SCRIPT, 'sandboxes.resume': SCRIPT, 'sandbox.state': NAMED, 'sandbox.busy': NAMED, 'sandbox.stats': NAMED, 'sandbox.usage': NAMED, 'sandbox.disk': NAMED, 'sandbox.lastPrune': NAMED, 'sandbox.remember': SYSTEM,
   'sandbox.start': NAMED, 'sandbox.wake': SYSTEM, 'sandbox.wakeEnded': SYSTEM, 'sandbox.stop': NAMED, 'sandbox.restart': NAMED, 'sandbox.resume': NAMED,
   'sandbox.deepSleep': NAMED, 'sandbox.create': CREATE, 'sandbox.created': NAMED, 'sandbox.remove': NAMED,
   'timers.enforceLock': SYSTEM, 'timers.restartCompanions': SYSTEM, 'timers.keepPrune': SYSTEM,

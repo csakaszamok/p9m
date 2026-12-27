@@ -45,7 +45,7 @@ describe('executor()', () => {
 const ALL_OPS = [
   'host.info',
   'host.webNetworks',
-  'sandboxes.list', 'archive.owners',
+  'sandboxes.list', 'archive.owners', 'archive.list', 'archive.delete',
   'sandboxes.pause',
   'sandboxes.resume',
   'sandbox.state',

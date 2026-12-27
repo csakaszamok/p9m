@@ -57,7 +57,7 @@ describe('renderPage: Simple / Advanced', () => {
   })
   it("a user's rail holds the sandboxes and their certificates: the rest is the admin's", () => {
     const rail = /<nav class="rail"[\s\S]*?<\/nav>/.exec(page(user))![0]
-    expect([...rail.matchAll(/href="([^"]+)"/g)].map(m => m[1])).toEqual(['/', '/settings/certificates'])
+    expect([...rail.matchAll(/href="([^"]+)"/g)].map(m => m[1])).toEqual(['/', '/archived', '/settings/certificates'])
     // Nothing that the Simple view hides
     expect(rail).not.toContain(' adv')
   })
@@ -69,7 +69,7 @@ describe('renderPage: Simple / Advanced', () => {
     expect(html).toContain('data-mode="advanced"')
     expect(html).toMatch(/<button[^>]*data-mode-set="advanced"[^>]*aria-pressed="true"/)
     const rail = /<nav class="rail"[\s\S]*?<\/nav>/.exec(html)![0]
-    expect([...rail.matchAll(/href="([^"]+)"/g)].map(m => m[1])).toEqual(['/overview', '/', '/settings/tokens', '/settings/ssh-keys', '/settings/certificates'])
+    expect([...rail.matchAll(/href="([^"]+)"/g)].map(m => m[1])).toEqual(['/overview', '/', '/archived', '/settings/tokens', '/settings/ssh-keys', '/settings/certificates'])
     expect(rail).toMatch(/<a class="rail-item adv" href="\/settings\/tokens"/)
     // Simple has the certificates too, under their heading
     expect(rail).toMatch(/<div class="rail-sec">Settings<\/div>/)

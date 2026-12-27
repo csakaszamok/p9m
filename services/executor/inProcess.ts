@@ -37,7 +37,7 @@ export const KEEPS_LIST: ReadonlySet<OpName> = new Set<OpName>([
   'backup.config', 'backup.view', 'backup.brief', 'backup.overview', 'backup.page',
   'egress.dropped', 'egress.gatewayStarted', 'egress.ping',
   'inner.apps', 'inner.containers', 'inner.volumes', 'inner.keys', 'claudeLogin.refresh', 'files.list', 'files.readText', 'sandbox.generatedKey',
-  'audit.drain', 'events.drain', 'sandbox.removalPending', 'registry.token', 'names.removed',
+  'audit.drain', 'events.drain', 'sandbox.removalPending', 'registry.token', 'names.removed', 'archive.delete',
 ])
 
 const notWired = (what: string) => new ExecutorError(501, `not wired: ${what}`)

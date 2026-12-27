@@ -110,6 +110,9 @@ const USER_SESSION_ALLOWED: Array<[string, RegExp]> = [
   ['POST', /^\/sandboxes\/[^/]+\/(start|stop|deep-sleep|keep-awake)$/],
   ['POST', /^\/sandboxes\/[^/]+\/lock$/],
   ['DELETE', /^\/sandboxes\/[^/]+\/(lock|claude-login)$/],
+  // Their archived sandboxes, and deleting one for good
+  ['GET', /^\/archives$/],
+  ['DELETE', /^\/archives\/[^/]+$/],
   // A VM sandbox's ports (the App ports tab)
   ['GET', /^\/sandboxes\/[^/]+\/ports$/],
   ['PUT', /^\/sandboxes\/[^/]+\/ports$/],

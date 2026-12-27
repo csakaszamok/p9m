@@ -80,7 +80,7 @@ function reallyKept(s: BackupState, snapshots: Snapshot[], keep: number, now: Da
 }
 
 /**
- * The deleted sandboxes past BACKUP_KEEP_DELETED. One whose id a sandbox has is not deleted: its record goes. Throws
+ * The deleted sandboxes past BACKUP_KEEP_DELETED, and those whose archive was deleted together with the backups. One whose id a sandbox has is not deleted: its record goes. Throws
  * while any backup.json cannot be read, since it could have that id.
  */
 export function expired(now: Date, config: Pick<BackupConfig, 'keepDeletedMs'>): DeletedSandbox[] {
@@ -89,7 +89,7 @@ export function expired(now: Date, config: Pick<BackupConfig, 'keepDeletedMs'>):
   if (!deleted.length || !sandboxesMounted()) return []
   const live = new Set(listSandboxDirs().map(e => backupState(e.name)?.backupId))
   for (const d of deleted) if (live.has(d.backupId)) forgetDeleted(d.backupId)
-  return deleted.filter(d => !live.has(d.backupId) && now.getTime() - Date.parse(d.deletedAt) >= config.keepDeletedMs)
+  return deleted.filter(d => !live.has(d.backupId) && (d.forget || now.getTime() - Date.parse(d.deletedAt) >= config.keepDeletedMs))
 }
 
 /** Forgets every backup of a deleted sandbox, if it is past its time. */
