@@ -26,16 +26,23 @@ describe("the console's HTTPS router", () => {
   })
   it('with one: asks for its certificates, takes none for granted, and passes on what came', () => {
     const c = parsed(CA)
-    expect(c.http.routers['p9m-console']).toMatchObject({ middlewares: ['p9m-client-certificate'], tls: { options: 'p9m-console' } })
+    expect(c.http.routers['p9m-console']).toMatchObject({ middlewares: ['p9m-client-certificate'], tls: {} })
     expect(c.http.middlewares).toEqual({ 'p9m-client-certificate': { passTLSClientCert: { pem: true } } })
-    expect(c.tls.options['p9m-console'].clientAuth).toEqual({ clientAuthType: 'RequestClientCert', caFiles: [CA] })
-    // The apps' visitors, the Hub's and a sleeping sandbox's are not asked
-    expect(Object.keys(c.tls.options)).toEqual(['p9m-console'])
+    expect(c.tls).toEqual({ options: { default: { clientAuth: { clientAuthType: 'RequestClientCert', caFiles: [CA] } } } })
+    // What the Hub's visitors and a sleeping sandbox's have is not passed on
     expect(c.http.routers).toMatchObject(others)
+  })
+  // A browser's connection to one address serves the others too: with other TLS options Traefik answers 421 there
+  it('the TLS options are the same at every address, whoever asks', () => {
+    for (const ca of [CA, null]) for (const required of [true, false, null]) for (const apps of [true, false]) {
+      const c = yaml.load(consoleYaml(ca, required, env, apps)) as any
+      for (const [name, r] of Object.entries<any>(c.http.routers)) expect(r.tls?.options, name).toBeUndefined()
+      expect(Object.keys(c.tls?.options ?? {})).toEqual(ca ? ['default'] : [])
+    }
   })
   it('with the switch on: every other host too', () => {
     const c = parsed(CA, true)
-    expect(c.tls.options.default).toEqual(c.tls.options['p9m-console'])
+    expect(c.tls).toEqual(parsed(CA).tls)
     // The registry before the router of its labels, on port 80 too; /auth/app decides
     expect(c.http.routers['p9m-registry']).toEqual({ rule: 'Host(`registry.x.test`)', priority: 1000, entryPoints: ['web', 'websecure'], service: 'registry@docker', middlewares: ['p9m-client-certificate', 'p9m-registry-auth'] })
     expect(c.http.middlewares['p9m-registry-auth']).toEqual({ forwardAuth: { address: 'http://p9m-internal:3001/auth/app', trustForwardHeader: true } })

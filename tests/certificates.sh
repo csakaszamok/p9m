@@ -138,6 +138,10 @@ until [ "$(shown admin)" = true ]; do [ $(( $(date +%s) - t )) -lt 30 ] || fail 
 for c in - user other; do [ "$(shown "$c")" = false ] || fail "the certificate '$c' counts as the admin's"; done
 [ "$(shown - -H "$header")" = false ] || fail "a certificate in a header of the visitor's own counts"
 pass "Traefik asks for a certificate and passes on the browser's, never a visitor's header"
+# A browser's open connection to one address serves the others of the same server certificate too: never 421 Misdirected Request
+code=$(at - "p9m-nobody.$HOST_DOMAIN" /login -H "Host: $UI_HOST"); expect 200 "$code" "the console over a connection to another address"
+code=$(https - GET / -H "Host: p9m-nobody.$HOST_DOMAIN"); expect 404 "$code" "another address over a connection to the console"
+pass "a connection to one address serves the others too"
 
 if [ -n "$FULL" ]; then
   # The server asks nobody yet, only this app does
@@ -189,9 +193,10 @@ done
 code=$(me - -H "$header"); expect 401 "$code" "the session with the certificate in the visitor's own header"
 code=$(curl -s -m 30 -o "$work/body" -w '%{http_code}' -H "Host: $UI_HOST" -H "Cookie: $session" -H "$header" "http://$IP/me" || true); expect 401 "$code" "the same on port 80"
 code=$(curl -s -m 30 -o "$work/body" -w '%{http_code}' -H "Host: $UI_HOST" -H "Cookie: $session" -H "$header" "$P9M_API/me" || true); expect 401 "$code" "the same on the API's own port"
-# The TLS name of an app, and the console's Host in it
-code=$(curl -sk -m 30 -o "$work/body" -w '%{http_code}' --resolve "x-app.$HOST_DOMAIN:443:$IP" --cert "$work/admin.pem" -H "Host: $UI_HOST" -H "Cookie: $session" -H "$header" "https://x-app.$HOST_DOMAIN/me" || true)
-[[ "$code" =~ ^4(01|21)$ ]] || fail "the console over another host's connection: $code: $(said)"
+# Over a connection made to an app's address, as browsers do: the certificate of that connection counts, and a header does not
+over() { at "$1" "x-app.$HOST_DOMAIN" /me -H "Host: $UI_HOST" -H "Cookie: $session" -H "$header"; }
+code=$(over admin); expect 200 "$code" "the console over another address's connection"
+for c in - user other; do code=$(over "$c"); expect 401 "$code" "the same with the certificate '$c' and the admin's in a header"; done
 pass "a session and a terminal count only with the certificate of the same user"
 
 # Every other address of the server. Traefik hears of it a little later than the console

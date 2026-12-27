@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Fixed
+
+- **The console, or an app, said *Misdirected Request* once there was a client certificate** (0.29.0-preview). A browser uses one connection for several addresses of the same server, and the console's had another HTTPS setting than the apps'. All addresses have the same one now. So a browser that has a certificate of this server may ask which one to use at the apps too, also while nothing needs one; a browser without one notices nothing. If you made `dynamic/console-fix.yml` against this, delete it after the upgrade.
+
 ## [0.29.0-preview] - 2026-12-27
 
 The first preview: Purgatorium can ask for a client certificate, so that a password alone opens nothing. Everything stays as it was until you turn it on. Upgrading from 0.28: you need this release's `docker-compose.yml`, and there is no way back ([Previews](docs/upgrading.md#previews)). The steps on a real phone are not tried yet: tell us how they went.
