@@ -4,11 +4,11 @@ import path from 'node:path'
 import yaml from 'js-yaml'
 import { execFileSync } from 'node:child_process'
 import os from 'node:os'
-import { OWN, pick, scriptsIn } from './e2e-pick.mjs'
+import { MOST_ALONE, OWN, pick, scriptsIn, starts } from './e2e-pick.mjs'
 
 // The e2e workflows' shape: their shards, older pull request runs cancelled, one script by hand (inputs.only)
 const root = path.join(__dirname, '..')
-const COUNT: Record<string, number> = { 'sysbox.yml': 4, 'kata.yml': 4, 'qemu.yml': 6, 'gvisor.yml': 10 }
+const COUNT: Record<string, number> = { 'sysbox.yml': 4, 'kata.yml': 4, 'qemu.yml': 6, 'gvisor.yml': 11 }
 const numbers = (n: number) => Array.from({ length: n }, (_, i) => i + 1)
 const egress = fs.readFileSync(path.join(root, 'tests', 'egress.sh'), 'utf8')
 const PARTS = /^PARTS='([a-z -]+)'$/m.exec(egress)![1].split(' ')
@@ -28,8 +28,9 @@ describe.each(Object.keys(COUNT))('%s', file => {
   const steps = wf.jobs.e2e.steps
 
   it('runs its shards, or one for a single script', () => {
-    // sysbox.yml: egress.sh and pool.sh alone in two, a runtime each
-    expect(wf.jobs.e2e.strategy.matrix.shard).toBe((file === 'sysbox.yml' ? "${{ (inputs.only == 'egress.sh' || inputs.only == 'pool.sh') && fromJSON('[1, 2]') || " : '${{ ') +
+    // sysbox.yml: egress.sh and pool.sh alone in two, a runtime each. gvisor.yml: pool.sh alone in two, a part each
+    const two: Record<string, string> = { 'sysbox.yml': "(inputs.only == 'egress.sh' || inputs.only == 'pool.sh') && fromJSON('[1, 2]') || ", 'gvisor.yml': "inputs.only == 'pool.sh' && fromJSON('[4, 11]') || " }
+    expect(wf.jobs.e2e.strategy.matrix.shard).toBe(`\${{ ${two[file] ?? ''}` +
       `inputs.only && fromJSON('[1]') || fromJSON('[${numbers(COUNT[file]).join(', ')}]') }}`)
     expect(wf.on.workflow_dispatch?.inputs?.only).toMatchObject({ type: 'string', default: '' })
   })
@@ -99,6 +100,14 @@ describe.each(Object.keys(COUNT))('%s', file => {
         shards.add(1).add(2)
         continue
       }
+      if (script === 'pool.sh' && file === 'gvisor.yml') {
+        // A part of it in each of its two shards, alone too
+        expect(step.if).toBe("(inputs.only == '' && (matrix.shard == 4 || matrix.shard == 11)) || inputs.only == 'pool.sh'")
+        expect(step.env?.POOL_PART).toBe("${{ matrix.shard == 4 && 'life' || 'restarts' }}")
+        seen.set(script, 4)
+        shards.add(4).add(11)
+        continue
+      }
       const m = step.if?.match(/^\(inputs\.only == '' && matrix\.shard == (\d+)\) \|\| inputs\.only == '([a-z0-9-]+\.sh)'$/)
       expect(m, `${script}: ${step.if}`).not.toBeNull()
       expect(m![2]).toBe(script)
@@ -106,6 +115,8 @@ describe.each(Object.keys(COUNT))('%s', file => {
       shards.add(Number(m![1]))
     }
     expect([...shards].sort((a, b) => a - b)).toEqual(numbers(COUNT[file]))
+    // A pull request that needs many scripts gets gVisor's whole round for them (e2e-pick.mjs): it has them all
+    if (file === 'gvisor.yml') expect([...seen].filter(([, n]) => !n)).toEqual([])
     // The scripts that change .env for the stack (and put it back) run last in their shard
     const lasts = ['backup.sh', 'claude-code-container.sh']
     expect(new Set(lasts.map(s => seen.get(s))).size).toBe(lasts.length)
@@ -126,11 +137,11 @@ describe.each(Object.keys(COUNT))('%s', file => {
   })
 })
 
-it('the full round is at most 28 jobs', () => {
-  // GitHub runs 20 at once here: eight wait for a free runner, which the short jobs of gvisor.yml soon leave
+it('the full round is at most 29 jobs', () => {
+  // GitHub runs 20 at once here: nine wait for a free runner, which the short jobs of gvisor.yml soon leave
   // kata.yml: each shard on both hypervisors
   const jobs = Object.entries(COUNT).map(([file, n]) => n * (load(file).jobs.e2e.strategy.matrix.hypervisor?.length ?? 1))
-  expect(jobs.reduce((a, b) => a + b)).toBeLessThanOrEqual(28)
+  expect(jobs.reduce((a, b) => a + b)).toBeLessThanOrEqual(29)
 })
 
 it('the full round starts every one of them', () => {
@@ -194,6 +205,53 @@ describe('the parts of tests/egress.sh', () => {
     for (const f of reached) for (const g of bodies.keys()) if (calls(bodies.get(f)!, g)) reached.add(g)
     for (const f of checking) expect(reached.has(f), `${f} belongs to no part`).toBe(true)
     for (const l of outside.filter(l => !/^\s*(step|trap) /.test(l))) for (const f of checking) expect(calls(l, f), `${f} outside a step: ${l}`).toBe(false)
+  })
+})
+
+describe('a script in parts, a job each', () => {
+  const script = (s: string) => fs.readFileSync(path.join(root, 'tests', s), 'utf8').replace(/\r\n/g, '\n')
+  it.each([['pool.sh', 'POOL_PART', ['life', 'restarts']], ['sbx.sh', 'SBX_PART', ['sandbox', 'command']]])('%s: a part it does not know is refused, and it asks for no other', (file, name, parts) => {
+    const text = script(file)
+    expect(text).toContain(`case "$${name}" in '' | ${parts.join(' | ')}) ;; *) `)
+    const asked = [...text.matchAll(new RegExp(`"\\$${name}" (!?=) (\\w+)`, 'g'))]
+    expect(asked.length).toBeGreaterThan(1)
+    for (const [, , part] of asked) expect(parts).toContain(part)
+  })
+  it('sbx.sh: each part has a job', () => {
+    const { jobs } = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/local-install.yml'), 'utf8')) as { jobs: { sbx: { strategy: { matrix: object }; steps: Step[] } } }
+    expect(jobs.sbx.strategy.matrix).toEqual({ part: ['sandbox', 'command'] })
+    expect(jobs.sbx.steps.at(-1)!.env).toEqual({ SBX_PART: '${{ matrix.part }}' })
+  })
+})
+
+describe('what CI leaves out on a pull request', () => {
+  type Job = { steps: (Step & { id?: string; with?: Record<string, unknown> })[] }
+  const { jobs } = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8')) as { jobs: Record<string, Job> }
+  const cases: [string, string, RegExp, string[]][] = [
+    ['scripts', 'launcher', /tests\/launcher\.(sh|ps1)$|^docker run /m, ['install.sh', 'install.ps1', 'tests/launcher.sh', 'tests/launcher.ps1', 'tests/fake-docker', '.github/workflows/ci.yml']],
+    ['image', 'egress', /tests\/egress-image\.sh$|^npm ci$/m, ['images/egress', 'services/egress', 'tests/egress-image.sh', 'package-lock.json', '.github/workflows/ci.yml']],
+  ]
+  it.each(cases)('%s: the tests of the %s, unless what they try changed; elsewhere they always run', (job, id, tests, files) => {
+    const { steps } = jobs[job]
+    expect(steps[0].with?.['fetch-depth']).toBe(2)
+    const asks = steps.find(s => s.id === id)!
+    for (const s of steps.filter(s => tests.test(s.run ?? '') && !s.run!.includes('shellcheck'))) expect(s.if, s.run).toBe(`steps.${id}.outputs.run`)
+    expect(steps.filter(s => s.if === `steps.${id}.outputs.run`)).toHaveLength(4)
+    for (const f of files) expect(fs.existsSync(path.join(root, f)), f).toBe(true)
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-pick-'))
+    try {
+      // git as a function: it notes what it is asked for, and ends as told (0: no difference, 1: one, 128: it failed)
+      const runs = (event: string, code: number) => {
+        const out = path.join(dir, 'out').replaceAll('\\', '/')
+        fs.writeFileSync(out, '')
+        const asked = execFileSync('bash', ['-ec', `git() { echo "$@"; return $CODE; }\n${asks.run}`], { encoding: 'utf8', env: { ...process.env, GITHUB_EVENT_NAME: event, GITHUB_OUTPUT: out, CODE: String(code) } })
+        if (event === 'pull_request') expect(asked.trim()).toBe(`diff --quiet HEAD^1 HEAD -- ${files.join(' ')}`)
+        return fs.readFileSync(out, 'utf8')
+      }
+      expect(runs('pull_request', 0)).toBe('')
+      for (const code of [1, 128]) expect(runs('pull_request', code), String(code)).toBe('run=yes\n')
+      expect(runs('push', 0)).toBe('run=yes\n')
+    } finally { fs.rmSync(dir, { recursive: true, force: true }) }
   })
 })
 
@@ -328,17 +386,15 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
     const shard = /matrix\.shard == \d+\)/.exec(steps.find(s => scriptOf(s) === 'pause.sh')!.if!)![0]
     expect(scriptOf(steps.filter(s => s.if?.includes(shard)).at(-1)!)).toBe('pause.sh')
   })
-  it("the local install's workflow runs for every script the p9m command calls, and what those import", () => {
+  it("the local install's workflow runs for the desktop's own files, not for what a server has too", () => {
     const paths = (yaml.load(text('local-install.yml')) as { on: { pull_request: { paths: string[] } } }).on.pull_request.paths
     const calls = (file: string, by: RegExp) => [...new Set([...fs.readFileSync(path.join(root, file), 'utf8').matchAll(by)].map(m => m[1]))].sort()
     const called = calls('install.sh', /\bscript ([a-z-]+\.mjs)/g)
     expect(called).toEqual(['pause.mjs', 'sbx.mjs', 'sign-out-all.mjs'])
     expect(calls('install.ps1', /\bInvoke-Script '([a-z-]+\.mjs)'/g)).toEqual(called)
-    for (const f of called) {
-      expect(paths).toContain(`scripts/${f}`)
-      // Also what is loaded only when it is needed: await import('...')
-      for (const [, of] of fs.readFileSync(path.join(root, 'scripts', f), 'utf8').matchAll(/(?: from |\bimport\()'(\.[^']+)'/g)) expect(paths, f).toContain(path.posix.join('scripts', of))
-    }
+    expect(paths).toEqual(expect.arrayContaining(['install.sh', 'install.ps1', 'docker-compose.local.yml', 'docker-compose.desktop.yml', 'scripts/sbx.mjs', 'services/local/**']))
+    for (const f of ['Dockerfile', 'docker-compose.yml', 'services/compose.ts', 'services/templateLoader.ts']) expect(paths).not.toContain(f)
+    for (const f of paths) expect(fs.existsSync(path.join(root, f.replace(/\/\*\*$/, ''))), f).toBe(true)
   })
   it("the local install's workflow tries p9m sbx . in a job of its own, with the workspace image of the same checkout", () => {
     const { on, jobs } = yaml.load(text('local-install.yml')) as { on: { pull_request: { paths: string[] } }; jobs: Record<string, { 'runs-on': string; steps: { run?: string }[] }> }
@@ -417,18 +473,31 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
     expect(runs('docker-compose.yml')).toEqual(['break-in.sh', 'egress.sh', 'login.sh', 'ports.sh', 'registry.sh', 'web-user.sh'].map(s => `gvisor.yml ${s}`))
     for (const f of ['services/tlsConfig.ts', 'services/tcpCert.ts']) expect(runs(f), f).toEqual(['gvisor.yml egress.sh', 'gvisor.yml web-user.sh'])
   })
-  it('starts each script by its name, and no workflow of another runtime', () => {
+  it('many scripts: the whole round once, and none alone', () => {
+    const many = Array.from({ length: MOST_ALONE }, (_, i) => `s${i}.sh`)
+    expect(starts([])).toEqual([])
+    expect(starts(many)).toEqual(many.map(s => `gvisor.yml ${s}`))
+    expect(starts([...many, 'one-more.sh'])).toEqual(['gvisor.yml'])
+  })
+  it('starts each script by its name, and no workflow of another runtime; what an older push started ends', () => {
     const wf = yaml.load(text('pr-e2e.yml')) as { jobs: { pick: { steps: Step[] } } }
     const run = wf.jobs.pick.steps.find(s => s.run?.includes('e2e-pick.mjs'))!.run!
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-e2e-'))
     try {
       // gh as a function: the changed files, and each start as one line with its arguments apart
-      const gh = `gh() { if [ "$1" = api ]; then printf '%s\\n' services/lock.ts seccomp/x.json "$EXTRA"; else printf '<%s>' "$@"; echo; fi; }`
-      const started = (extra: string) => execFileSync('bash', ['-c', `${gh}\n${run}`], {
-        cwd: root, encoding: 'utf8', env: { ...process.env, RUNNER_TEMP: dir.replaceAll('\\', '/'), GITHUB_STEP_SUMMARY: '/dev/null', REPO: 'o/r', PR: '1', BRANCH: 'b', EXTRA: extra },
-      }).split(/\r?\n/).filter(l => l.startsWith('<workflow>'))
+      const gh = `gh() { if [ "$1" = api ]; then printf '%s\\n' services/lock.ts seccomp/x.json "$EXTRA"; elif [ "$1 $2" = 'run list' ]; then printf '%s\\n' 11 12; else printf '<%s>' "$@"; echo; [ "$1 $3" != 'run 11' ]; fi; }`
+      const all = (extra: string, branch = 'b') => execFileSync('bash', ['-c', `${gh}\n${run}`], {
+        cwd: root, encoding: 'utf8', env: { ...process.env, RUNNER_TEMP: dir.replaceAll('\\', '/'), GITHUB_STEP_SUMMARY: '/dev/null', REPO: 'o/r', PR: '1', BRANCH: branch, EXTRA: extra },
+      }).split(/\r?\n/)
+      const started = (extra: string) => all(extra).filter(l => l.startsWith('<workflow>'))
       const start = (w: string, only: string) => `<workflow><run><${w}><--repo><o/r><--ref><b><-f><only=${only}>`
       for (const extra of ['', 'runtimes/sysbox.yaml']) expect(started(extra)).toEqual(['backup.sh', 'egress.sh', 'lock.sh', 'seccomp.sh'].map(s => start('gvisor.yml', s)))
+      expect(started('docker-compose.yml')).toEqual([start('gvisor.yml', '')])
+      // Also when one has ended meanwhile (11), and before the new ones start. Never on a release's branch
+      expect(all('').filter(l => l.startsWith('<'))[0]).toBe('<run><cancel><11><--repo><o/r>')
+      const ended = (branch: string) => all('', branch).filter(l => l.startsWith('<run>')).map(l => /<cancel><(\d+)>/.exec(l)?.[1])
+      expect(ended('b')).toEqual(['11', '12'])
+      for (const branch of ['main', 'release/0.28']) expect(ended(branch), branch).toEqual([])
     } finally { fs.rmSync(dir, { recursive: true, force: true }) }
   })
   it('starts nothing for a fork, and puts no value of the pull request into the shell text', () => {

@@ -6,7 +6,7 @@
 #
 # Only on a throw-away computer (a GitHub runner): it installs gVisor with sudo, changes /etc/fstab, and leaves
 # Purgatorium there. It needs ports 80, 443, 8081 and 5099 free, jq, script and sudo without a password.
-# Usage: bash tests/local-sbx.sh
+# Usage: bash tests/local-sbx.sh   (SBX_PART: as for tests/sbx.sh)
 set -euo pipefail
 # install.sh and the p9m command it leaves refuse without it: they are not for users yet
 export P9M_UNRELEASED=1

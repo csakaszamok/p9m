@@ -11,7 +11,8 @@
 # server) and puts it back at the end. On a test stack only: it kills p9m-executor many times.
 #
 # Env vars (all optional): RUNTIME (made the default one; else the server's), ROUNDS (creates measured, 10), KILLS (10),
-# P9M_API (http://localhost:8081), HOST_DOMAIN (lvh.me), UI_HOST
+# P9M_API (http://localhost:8081), HOST_DOMAIN (lvh.me), UI_HOST, POOL_PART (a part alone, each on a stack of its own: life,
+# which is 0 to 6 and the times, or restarts, 7 to 9; empty: both)
 
 set -Eeuo pipefail
 P9M_API="${P9M_API:-http://localhost:8081}"
@@ -19,6 +20,8 @@ HOST_DOMAIN="${HOST_DOMAIN:-lvh.me}"
 UI_HOST="${UI_HOST:-p9m.$HOST_DOMAIN}"
 ROUNDS="${ROUNDS:-10}"
 KILLS="${KILLS:-10}"
+POOL_PART="${POOL_PART:-}"
+case "$POOL_PART" in '' | life | restarts) ;; *) echo "POOL_PART is life, restarts or empty, not $POOL_PART"; exit 2 ;; esac
 : "${P9M_TOKEN:?set P9M_TOKEN to the ADMIN_TOKEN of the stack}"
 S3_IMAGE='ghcr.io/csakaszamok/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158'
 ALPINE=ghcr.io/csakaszamok/alpine:3.22
@@ -191,10 +194,18 @@ for u in "$ANN" "$BOB"; do
   [ "$(with "${TOKEN[$u]}" POST /ssh-keys "{\"key\":$(jq -Rs 'rtrimstr("\n")' "$work/$u.pub")}")" = 201 ] || fail "the SSH key of $u: $(said)"
 done
 
+[ ! -d "$POOL" ] || [ -z "$(ls -A "$POOL")" ] || fail "opt/sandboxes/Pool is not empty"
+if [ "$POOL_PART" = restarts ]; then
+  info "The images, pulled by a first create, and then SANDBOX_POOL=1"
+  create "${TOKEN[$ANN]}" '{}' "$work/images"; answers "$work/images" "$work/$ANN"; delete "$(made "$work/images")"
+  settings "${COMMON[@]}" SANDBOX_POOL=1
+fi
+
+# The parts are not indented, each up to its fi
+if [ "$POOL_PART" != restarts ]; then
 # ---- 0. Creates without a pool, to compare with
 
 info "0. Creates with SANDBOX_POOL=0 (the first one is not counted: it pulls images)"
-[ ! -d "$POOL" ] || [ -z "$(ls -A "$POOL")" ] || fail "opt/sandboxes/Pool is not empty"
 for i in $(seq 0 "$ROUNDS"); do
   f="$work/plain$i"; create "${TOKEN[$ANN]}" '{}' "$f"; answers "$f" "$work/$ANN"
   [ "$i" = 0 ] || sample plain "$f"
@@ -424,6 +435,29 @@ wait_for 60 "no login after it was put back by hand" login "$work/$ANN" "$G"
 pass "Put back by hand from its archive, as docs/archive.md says, in $(since "$t") s"
 delete "$G"; gone "$G" || fail "something of $G is left: $(dir "$G") $(left_of "$G" | paste -sd ' ')"
 
+# ---- The times
+
+info "Times of $ROUNDS creates each: a ready one; one that is none, for its own idle time; and one that finds none, a moment after a hand-out"
+for i in $(seq 1 "$ROUNDS"); do
+  R=$(listed); f="$work/pool$i" e="$work/empty$i" m="$work/named$i"
+  create "${TOKEN[$ANN]}" '{}' "$f"; [ "$(made "$f")" = "$R" ] || fail "got $(made "$f"), not $R"; answers "$f" "$work/$ANN"; sample pool "$f"
+  # It takes none of the pool's: what the pool itself costs a create
+  R=$(listed 5); create "${TOKEN[$ANN]}" '{"idle_timeout":"7h"}' "$m"; answers "$m" "$work/$ANN"; sample named "$m"
+  [ "$(listed)" = "$R" ] && [ ! -d "$POOL/$(made "$m")" ] || fail "a create with its own idle time took $R"
+  # Used up first: the one measured finds none, and the refill still waits
+  create "${TOKEN[$BOB]}" '{}' "$f.2"; create "${TOKEN[$ANN]}" '{}' "$e"; answers "$e" "$work/$ANN"; sample empty "$e"
+  [ ! -d "$POOL/$(made "$e")" ] || fail "$(made "$e") is from the pool, which was empty"
+  listed >/dev/null; for x in "$f" "$f.2" "$e" "$m"; do delete "$(made "$x")"; done
+done
+echo
+echo "Seconds from the request, median ($RUNTIME)"
+{
+  echo '| | the answer | SSH login | its Docker answers |'; echo '|---|---|---|---|'
+  for g in plain:"SANDBOX_POOL=0" pool:"a ready one" named:"not from it (own idle time)" empty:"none is ready"; do echo "| ${g#*:} | $(median "$work/${g%%:*}.time") | $(median "$work/${g%%:*}.ssh") | $(median "$work/${g%%:*}.docker") |"; done
+} | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+fi
+
+if [ "$POOL_PART" != life ]; then
 # ---- 7. Restarts
 
 info "7. Restarts"
@@ -515,21 +549,6 @@ HIDDEN=$(ls -A "$POOL") || fail "$POOL cannot be read"; ! grep '^\.' <<<"$HIDDEN
 pass "The given one is whole, the half made one is gone with its volumes and networks, and another is ready"
 admin GET /sandboxes >/dev/null; for n in $(jq -r --arg a "$ANN" --arg b "$BOB" --arg w "$W" '.[] | select((.owner == $a or .owner == $b) and .name != $w) | .name' "$work/body"); do delete "$n"; done
 
-# ---- The times
-
-info "Times of $ROUNDS creates each: a ready one; one that is none, for its own idle time; and one that finds none, a moment after a hand-out"
-for i in $(seq 1 "$ROUNDS"); do
-  R=$(listed); f="$work/pool$i" e="$work/empty$i" m="$work/named$i"
-  create "${TOKEN[$ANN]}" '{}' "$f"; [ "$(made "$f")" = "$R" ] || fail "got $(made "$f"), not $R"; answers "$f" "$work/$ANN"; sample pool "$f"
-  # It takes none of the pool's: what the pool itself costs a create
-  R=$(listed 5); create "${TOKEN[$ANN]}" '{"idle_timeout":"7h"}' "$m"; answers "$m" "$work/$ANN"; sample named "$m"
-  [ "$(listed)" = "$R" ] && [ ! -d "$POOL/$(made "$m")" ] || fail "a create with its own idle time took $R"
-  # Used up first: the one measured finds none, and the refill still waits
-  create "${TOKEN[$BOB]}" '{}' "$f.2"; create "${TOKEN[$ANN]}" '{}' "$e"; answers "$e" "$work/$ANN"; sample empty "$e"
-  [ ! -d "$POOL/$(made "$e")" ] || fail "$(made "$e") is from the pool, which was empty"
-  listed >/dev/null; for x in "$f" "$f.2" "$e" "$m"; do delete "$(made "$x")"; done
-done
-
 # ---- 9. A folder removed by hand, and SANDBOX_POOL=0
 
 info "9. A ready one's folder is removed by hand"
@@ -547,11 +566,6 @@ wait_for 120 "a sandbox of the pool is left" none_left
 whole "$W" "$ANN"; login "$work/$ANN" "$W" || fail "$W: no login"
 f="$work/off"; create "${TOKEN[$ANN]}" '{}' "$f"; [ ! -d "$POOL/$(made "$f")" ] || fail "a create still takes from the pool"
 pass "Nothing of the pool is left but the given one, which works"
+fi
 
-echo
-echo "Seconds from the request, median ($RUNTIME)"
-{
-  echo '| | the answer | SSH login | its Docker answers |'; echo '|---|---|---|---|'
-  for g in plain:"SANDBOX_POOL=0" pool:"a ready one" named:"not from it (own idle time)" empty:"none is ready"; do echo "| ${g#*:} | $(median "$work/${g%%:*}.time") | $(median "$work/${g%%:*}.ssh") | $(median "$work/${g%%:*}.docker") |"; done
-} | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 echo; pass "The pool"

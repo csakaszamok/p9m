@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'One script in tests/ to run alone, e.g. backup.sh (empty: all of them, in ten jobs)'
+        description: 'One script in tests/ to run alone, e.g. backup.sh (empty: all of them, in eleven jobs)'
         type: string
         default: ''
   pull_request:
@@ -40,14 +40,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Ten jobs, each on its own runner with its own stack, the scripts spread by how long each takes, so that a job
-        # should end in under 12 minutes (egress.sh is in two, a part in each); only pool.sh, alone in the fourth, takes
-        # about 20.
-        # One job when inputs.only names a script.
+        # Eleven jobs, each on its own runner with its own stack, the scripts spread by how long each takes, so that a job
+        # should end in under 12 minutes (egress.sh and pool.sh are in two each, a part in each).
+        # One job when inputs.only names a script; pool.sh's two for that one.
         # backup.sh and claude-code-container.sh stay last in theirs (they change .env for the stack)
         #
         # Not here, only in sysbox.yml: vm-runtime.sh (sandboxes on sysbox-vm) and sysbox's measurements
-        shard: ${{ inputs.only && fromJSON('[1]') || fromJSON('[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]') }}
+        shard: ${{ inputs.only == 'pool.sh' && fromJSON('[4, 11]') || inputs.only && fromJSON('[1]') || fromJSON('[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # A script named by hand must be one this workflow runs (and a plain file name): else no job would run anything
@@ -230,10 +229,12 @@ jobs:
 
       # It sets SANDBOX_POOL and turns backups on in .env, kills the executor many times, and puts .env back at the end
       - name: tests/pool.sh (ready sandboxes given to whoever creates one and asks for nothing of its own; the times it takes)
-        if: (inputs.only == '' && matrix.shard == 4) || inputs.only == 'pool.sh'
-        # Fewer creates and kills in the full round
+        if: (inputs.only == '' && (matrix.shard == 4 || matrix.shard == 11)) || inputs.only == 'pool.sh'
+        # Fewer creates measured than the script's own 10, and fewer kills in the full round, so that each part ends in
+        # time. Alone all 10 kills: each is at another moment
         env:
-          ROUNDS: ${{ inputs.only == '' && '3' || '10' }}
+          POOL_PART: ${{ matrix.shard == 4 && 'life' || 'restarts' }}
+          ROUNDS: 3
           KILLS: ${{ inputs.only == '' && '4' || '10' }}
         timeout-minutes: 60
         run: sudo -E bash tests/pool.sh

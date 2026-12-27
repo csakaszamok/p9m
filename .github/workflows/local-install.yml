@@ -3,32 +3,19 @@ name: Local install
 # The install line for a computer of one's own and the p9m command it leaves. Released for Windows only (install.ps1): it
 # is tried in both PowerShells of Windows, with a stand-in for Docker (a runner there has none for Linux containers).
 # What it starts is tried with a real Docker on Linux, by install.sh, which is not released.
-# On a pull request only when a file of it changes; Linux's shells are tried on every one (CI, tests/launcher.sh), and
-# PowerShell 7 there too (tests/launcher.ps1).
+# On a pull request only when a file that is the desktop's alone changes: what it shares with a server (the compose file,
+# the services) is tried there. By hand before every release (Actions > Local install > Run workflow).
 on:
   workflow_dispatch:
   pull_request:
     paths:
       - install.sh
       - install.ps1
-      - Dockerfile
-      - .env.example
-      - docker-compose.yml
       - docker-compose.local.yml
       - docker-compose.desktop.yml
-      - scripts/export-compose.mjs
-      - scripts/install-gvisor.sh
-      - scripts/pause.mjs
       - scripts/sbx.mjs
-      - scripts/sign-out-all.mjs
-      - scripts/web-call.mjs
       - services/local/**
-      - services/publicPorts.ts
-      # p9m sbx . : what else its script imports, its template and its image
-      - services/compose.ts
-      - services/guestExec.ts
-      - services/hostMounts.ts
-      - services/templateLoader.ts
+      # p9m sbx . : its template and its image
       - templates/workspace/**
       - images/workspace/**
       - tests/launcher.sh
@@ -75,6 +62,11 @@ jobs:
   sbx:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # The parts of tests/sbx.sh, each on a runner of its own
+        part: [sandbox, command]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/docker-mirror
@@ -87,6 +79,8 @@ jobs:
       # For gVisor, as above
       - run: sudo chmod 755 /opt
       - run: bash tests/local-sbx.sh
+        env:
+          SBX_PART: ${{ matrix.part }}
 
   windows:
     runs-on: windows-latest

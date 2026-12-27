@@ -10,7 +10,8 @@
 #
 # Usage: P9M_TOKEN=… bash tests/sbx.sh   (in the folder of the stack's docker-compose.yml and .env)
 #
-# Env vars (optional): P9M_API (http://localhost:8081), SBX_ROOT (/srv/p9m-sbx-test: made here, must not be there)
+# Env vars (optional): P9M_API (http://localhost:8081), SBX_ROOT (/srv/p9m-sbx-test: made here, must not be there),
+# SBX_PART: a part alone, each on a server of its own: sandbox (scripts/sbx.mjs), command (p9m sbx . itself; empty: both)
 
 set -euo pipefail
 # The p9m command of an install refuses without it: it is not for users yet
@@ -19,6 +20,8 @@ export P9M_UNRELEASED=1
 
 P9M_API="${P9M_API:-http://localhost:8081}"
 SBX_ROOT="${SBX_ROOT:-/srv/p9m-sbx-test}"
+SBX_PART="${SBX_PART:-}"
+case "$SBX_PART" in '' | sandbox | command) ;; *) echo "SBX_PART is sandbox, command or empty, not $SBX_PART"; exit 2 ;; esac
 : "${P9M_TOKEN:?set P9M_TOKEN to the ADMIN_TOKEN of the stack}"
 # An owner that neither the host nor the image has
 OWNER=12345:12346
@@ -111,7 +114,11 @@ code=$(token POST /sandboxes -d '{"template":"empty"}')
 bystander=$(name_of "$(cat "$work/body")") || { unnamed "create ($code)"; fail "POST /sandboxes answered $code: $(head -c 300 "$work/body")"; }
 MADE+=("$bystander")
 before=$(started "$bystander")
+# p9m sbx . writes in it too
+cat .env > "$work/env"; env_saved=1
 
+# Not indented, up to its fi
+if [ "$SBX_PART" != command ]; then
 if script create --source "$folder" > "$work/out" 2> "$work/err"; then
   MADE+=("$(value NAME "$(cat "$work/out")")"); fail "a folder that is not allowed was taken"
 fi
@@ -119,7 +126,6 @@ grep -q 'HOST_MOUNT_ROOTS' "$work/err" || fail "refused, but not for HOST_MOUNT_
 found "$folder"; [ -z "$FOUND" ] || fail "a refused create left a sandbox"
 pass "a folder that is not allowed: refused, no sandbox made"
 
-cat .env > "$work/env"; env_saved=1
 image=$(docker inspect -f '{{.Config.Image}}' "$(docker compose ps -q p9m)")
 for f in "$folder" "$other"; do
   if out=$(docker run --rm --network none --user "$(stat -c %u:%g .env)" -v "$PWD:/p9m" --entrypoint node_modules/.bin/tsx "$image" services/local/run.ts allow --source "$f" --p9m "$PWD" --docker "$(docker info -f '{{.DockerRootDir}}')" 2> "$work/err"); then
@@ -227,9 +233,17 @@ for as in '' 'sudo -n '; do
 done
 [ ! -e "$other/new" ] || fail "the file is there all the same"
 pass "a read-only folder refuses a write, root's too"
+fi
+
+if [ "$SBX_PART" = sandbox ]; then
+  echo ""
+  echo "=== All checks of this part passed ==="
+  exit 0
+fi
 
 # ── The command itself ───────────────────────────────────────────────────────
 if [ ! -x bin/p9m ]; then
+  [ -z "$SBX_PART" ] || fail "there is no bin/p9m here: this stack is not an install's"
   info "NOT TESTED: p9m sbx . (there is no bin/p9m here: this stack is not an install's)"
   echo ""
   echo "=== All other checks passed ==="
@@ -239,15 +253,32 @@ command="$PWD/bin/p9m"
 mine="$SBX_ROOT/p9m's é #1" look="$SBX_ROOT/p9m to read"
 sudo mkdir -p "$mine" "$look"; sudo chown "$OWNER" "$mine" "$look"
 echo outside | sudo tee "$mine/from-outside" "$look/from-outside" >/dev/null
-# in_window FOLDER ANSWER TEXT [AFTER [OPEN]]: p9m sbx . there on a terminal: ANSWER to its question, TEXT once the sandbox's
+# waits COUNT TEXT: until the window has shown it on so many lines. It fails when p9m ended before, and after 10 minutes,
+# which is then in $work/late
+waits() {
+  local i
+  for ((i = 0; i < 600; i++)); do
+    [ "$(grep -c "$2" "$work/window")" -lt "$1" ] || return 0
+    ! grep -q '^Script done' "$work/window" || return 1
+    sleep 1
+  done
+  echo "$2" > "$work/late"
+  return 1
+}
+# in_window FOLDER ANSWERS TEXT [AFTER [OPEN]]: p9m sbx . there on a terminal: a line of ANSWERS to each of its questions, once
+# that is asked (what is typed before, a command of p9m's may take for its own input), and TEXT once the sandbox's
 # prompt is there, or p9m has said that it opens none. AFTER: what the window's shell does when p9m ended.
 # OPEN: seconds until the terminal's input ends, which ends its shell as Ctrl+D does. Its exit status is p9m's; what was shown: $work/window
 in_window() {
-  : > "$work/window"
-  { printf '%s' "$2"
-    for ((i = 0; i < 600; i++)); do ! grep -q ':/mnt/workspace\|was not opened' "$work/window" || break; sleep 1; done
+  local code=0
+  : > "$work/window"; rm -f "$work/late"
+  { n=0
+    while IFS= read -r answer; do n=$((n + 1)); waits "$n" '\[N\] no' || exit 0; printf '%s\n' "$answer"; done < <(printf '%s' "$2")
+    waits 1 ':/mnt/workspace\|was not opened' || exit 0
     printf '%s\n' "$3"; sleep "${5:-2}"; } \
-    | command script -qefc "cd $(printf %q "$1") && $(printf %q "$command") sbx .; code=\$?; ${4:-:}; exit \$code" "$work/window" >/dev/null
+    | command script -qefc "cd $(printf %q "$1") && $(printf %q "$command") sbx .; code=\$?; ${4:-:}; exit \$code" "$work/window" >/dev/null || code=$?
+  [ ! -e "$work/late" ] || shown "p9m sbx . did not show this in 10 minutes: $(cat "$work/late")"
+  return "$code"
 }
 shown() { cat "$work/window"; fail "$*"; }
 ran=$(started "$bystander")
@@ -314,6 +345,7 @@ code=$(token PATCH "/sandboxes/$box" -d '{"idle_timeout":"1m"}'); [ "$code" = 20
 # In a group of its own, so that all of it can be ended
 set -m; in_window "$mine" '' 'echo open' 'sleep 900' 900 & window=$!; set +m
 for ((i = 0; i < 300; i++)); do ! grep -q ':/mnt/workspace' "$work/window" || break; sleep 1; done
+[ "$i" -lt 300 ] || shown "no terminal in 5 minutes"
 sleep 180
 runs "$box" || shown "$box sleeps although its terminal is open"
 pass "p9m sbx .: with the terminal open it runs after 3 minutes with an idle time of 1"
