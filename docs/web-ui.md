@@ -74,10 +74,10 @@ Give everyone who opens the console, the Hub or an app a certificate before that
 - **A public app** opens with any valid certificate of this server. It is not open to the world while this is on.
 - **A sleeping sandbox** is not woken by somebody without a certificate.
 
-So these stop working for a program that has no certificate: a webhook or an API call to an app, the Hub's feeds in a reader, and an [app ticket](app-access.md#from-an-agent-a-script-or-ci) opened with `curl`. `curl` and many programs can be given one (`curl --cert`). An app never sees the certificate.
+So these stop working for a program that has no certificate: a webhook or an API call to an app, the Hub's feeds in a reader, and an [app ticket](app-access.md#from-an-agent-a-script-or-ci) opened with `curl`. `curl` and many programs can be given one (`curl --cert`). An app's page that calls another app from the browser gets no answer either: browsers show no certificate in such a request, unless it is sent with credentials and needs no preflight. An app never sees the certificate.
 
 - **Port 8081 is no way round it.** A browser cannot sign in there while it is on, not on the server either.
-- **Not covered yet:** access tokens and `ADMIN_TOKEN` (the API, MCP, the Claude Code plugin, `docker login`), SSH, and the TCP addresses of sandbox ports (`…-tcp`) work without a certificate. A sandbox's Docker address (`…-docker`) has certificates of its own.
+- **Not covered yet:** access tokens and `ADMIN_TOKEN` (the API, MCP, the Claude Code plugin, `docker login`), images that `REGISTRY_PUBLIC_PULL` lets anyone pull, SSH, and the TCP addresses of sandbox ports (`…-tcp`) work without a certificate. A sandbox's Docker address (`…-docker`) has certificates of its own.
 
 **The way back in**, when no certificate of yours works any more: on the server, in the install directory,
 

@@ -6,6 +6,7 @@ import { redeemTicket, signNext, _resetSign } from '../../../services/appAccess/
 const levels: Record<string, 'public' | 'domain' | 'owner'> = { 'shop-pub.example.com': 'public', 'shop-dom.example.com': 'domain', 'shop-own.example.com': 'owner' }
 const deps = (viewer: { sub: string; role: 'user' | 'admin'; exp?: number } | null) => ({
   session: () => viewer ? { exp: Math.floor(Date.now() / 1000) + 7 * 24 * 3600, at: Date.now(), ...viewer } : null,
+  certificate: async () => ({ required: false, owner: null as string | null }),
   access: async (h: string) => levels[h.replace(/:\d+$/, '')] ? { sandbox: 'p9m-shop', owner: 'bob@example.com', access: levels[h] } : null,
   env: { HOST_DOMAIN: 'example.com' } as NodeJS.ProcessEnv,
 })
@@ -18,6 +19,15 @@ describe('/auth/app/start', () => {
     expect(r.status).toBe(303)
     expect(r.headers.get('location')).toBe('/login')
     expect(r.headers.get('set-cookie')).toMatch(/^p9m_next=/)
+  })
+  it('without the certificate this server asks for: the same page for every address, and none is looked up', async () => {
+    const access = vi.fn(deps(null).access)
+    for (const rd of ['https://shop-pub.example.com/', 'https://shop-own.example.com/', 'https://none.example.com/']) {
+      const r = await startResponse(at(rd), { ...deps({ sub: 'bob@example.com', role: 'user' }), access, certificate: async () => ({ required: true, owner: null }) })
+      expect(r.status).toBe(403)
+      expect(await r.text()).toContain('This server asks for a certificate')
+    }
+    expect(access).not.toHaveBeenCalled()
   })
   it('allowed: a ticket for that host, to its landing path, absolute', async () => {
     const r = await startResponse(at('https://shop-own.example.com/a?b=1'), deps({ sub: 'bob@example.com', role: 'user' }))

@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import yaml from 'js-yaml'
 import { _resetTraefikAddresses, refreshTraefikAddresses, takeCertificate } from '../../services/clientAddress'
-import { _resetAsked, certificatesAsked, consoleYaml, switchedOn, syncConsoleTls, watchConsoleTls } from '../../services/consoleTls'
+import { _resetAsked, certificatesAsked, consoleYaml, syncConsoleTls, turnOn, watchConsoleTls } from '../../services/consoleTls'
 import { setLoginForTests } from '../../services/login/index'
 import type { LoginApi } from '../../services/login/ops'
 
@@ -51,7 +51,7 @@ describe("the console's HTTPS router", () => {
     it('has the CA once there is one; a login service that is down changes nothing that is there', async () => {
       loginSays(new Error('down'))
       expect(await syncConsoleTls()).toBe(false)
-      expect(fs.readFileSync(file(), 'utf8')).toBe(consoleYaml(null))
+      expect(fs.readFileSync(file(), 'utf8')).toBe(consoleYaml(null, null))
       loginSays(CA)
       expect(await syncConsoleTls()).toBe(true)
       expect(fs.readFileSync(file(), 'utf8')).toBe(consoleYaml(CA))
@@ -65,6 +65,9 @@ describe("the console's HTTPS router", () => {
       expect(certificatesAsked()).toBe(true)
       // Down at the first start: the file made meanwhile says nothing
       loginSays(new Error('down')); await syncConsoleTls()
+      _resetAsked()   // and at the second one
+      expect(certificatesAsked()).toBe(true)
+      await syncConsoleTls()
       expect(certificatesAsked()).toBe(true)
       loginSays(CA); await syncConsoleTls()
       expect(certificatesAsked()).toBe(false)
@@ -76,21 +79,30 @@ describe("the console's HTTPS router", () => {
       expect(certificatesAsked()).toBe(true)
       fs.writeFileSync(file(), consoleYaml(CA))
       expect(certificatesAsked()).toBe(false)
+      // An earlier version's: it says nothing of the switch
+      fs.writeFileSync(file(), consoleYaml(CA, null))
+      expect(certificatesAsked()).toBe(true)
     })
-    it('goes on at once: an answer from before it does not turn it off', async () => {
-      const asked: ((required: boolean) => void)[] = []
-      const questions = (n: number) => vi.waitFor(() => expect(asked).toHaveLength(n))
-      setLoginForTests({ call: () => new Promise(r => { asked.push(required => r({ required, ca: CA, owner: null })) }) } as unknown as LoginApi)
-      const late = syncConsoleTls()
-      await questions(1)
-      const on = switchedOn()
+    it('goes on: counts as on meanwhile, also after a crash half-way, and as p9m-login says afterwards', async () => {
+      let on = false
+      setLoginForTests({ call: async () => ({ required: on, ca: CA, owner: null }) } as unknown as LoginApi)
+      await syncConsoleTls()
+      expect(certificatesAsked()).toBe(false)
+      let end = (_: boolean) => {}
+      const turning = turnOn(() => new Promise<string>(r => { end = ok => { on = ok; r('done') } }))
+      const poll = syncConsoleTls()   // waits for its turn
+      await vi.waitFor(() => expect(certificatesAsked()).toBe(true))
+      _resetAsked()
       expect(certificatesAsked()).toBe(true)
-      asked[0](false); await late
+      end(true)
+      expect(await turning).toBe('done'); await poll
       expect(certificatesAsked()).toBe(true)
-      expect(fs.existsSync(file())).toBe(false)
-      await questions(2)
-      asked[1](true); await on
       expect(fs.readFileSync(file(), 'utf8')).toBe(consoleYaml(CA, true))
+      // Refused: as before
+      on = false; await syncConsoleTls()
+      await expect(turnOn(async () => { throw new Error('refused') })).rejects.toThrow('refused')
+      expect(certificatesAsked()).toBe(false)
+      expect(fs.readFileSync(file(), 'utf8')).toBe(consoleYaml(CA))
     })
     it('is asked for again and again', async () => {
       vi.useFakeTimers()

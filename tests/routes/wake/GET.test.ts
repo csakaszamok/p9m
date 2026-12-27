@@ -27,6 +27,8 @@ vi.mock('../../../services/appAccess/decide', () => ({
       : host.startsWith('nc-') || host.startsWith('mv-nc') ? { status: 403, headers: { 'Cache-Control': 'no-store' }, body: 'a certificate' }
       : { status: 404, headers: {} })
 }))
+let asked = false
+vi.mock('../../../services/consoleTls', () => ({ certificatesAsked: () => asked }))
 vi.stubEnv('PUBLIC_URL', 'https://p9m.lvh.me')
 const { default: handler } = await import('../../../routes/wake/GET')
 const req = (host: string) => new Request('http://localhost/wake', { headers: { host } })
@@ -65,6 +67,14 @@ describe('GET /wake', () => {
   it("the waiting page asks Purgatorium whether the address's app answers before opening it", async () => {
     const html = await (await handler(req('ds-web.lvh.me'))).text()
     expect(html).toContain('data-ready="https://p9m.lvh.me/wake/ready?host=ds-web.lvh.me"')
+    // While certificates are asked for: with the key that /wake/ready takes
+    asked = true
+    try {
+      const { mayAskReady } = await import('../../../services/appAccess/certificate')
+      const key = /data-ready="[^"]*\?host=ds-web\.lvh\.me&amp;key=([\w.-]+)"/.exec(await (await handler(req('ds-web.lvh.me'))).text())?.[1]
+      expect(mayAskReady('ds-web.lvh.me', key ?? null)).toBe(true)
+      expect(mayAskReady('as-web.lvh.me', key ?? null)).toBe(false)
+    } finally { asked = false }
   })
 
   it('serves an auto-refreshing waiting page for a deep-sleeping sandbox', async () => {

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import os from 'node:os'
 import path from 'node:path'
 import fs from 'node:fs'
-import { OWN_HEADER, isOwnRequest, ownRequest } from '../../../services/appAccess/certificate'
+import { OWN_HEADER, isOwnRequest, ownRequest, readyKey } from '../../../services/appAccess/certificate'
 import { appAddress, decide, withoutAppCookie } from '../../../services/appAccess/decide'
 import { issueTicket, appCookieValue, readAppCookie, _resetSign } from '../../../services/appAccess/sign'
 import { recordSignOut, _resetSignOuts } from '../../../services/appAccess/signouts'
@@ -53,7 +53,7 @@ describe('/auth/app', () => {
     expect(isOwnRequest('a.example.com', own, 31_000)).toBe(true)
     expect(isOwnRequest('a.example.com', own, 31_001)).toBe(false)
     expect(isOwnRequest('b.example.com', own, 1_000)).toBe(false)
-    for (const bad of [null, '', 'x', own.replace(/^\d+/, '9999999999999'), `${own}.x`, own.slice(0, -1), '99999999999999.']) expect(isOwnRequest('a.example.com', bad, 1_000), String(bad)).toBe(false)
+    for (const bad of [null, '', 'x', readyKey('a.example.com', 1_000), own.replace(/^\d+/, '9999999999999'), `${own}.x`, own.slice(0, -1), '99999999999999.']) expect(isOwnRequest('a.example.com', bad, 1_000), String(bad)).toBe(false)
     expect(OWN_HEADER).toBe(OWN_HEADER.toLowerCase())
   })
   it('public: 200, the request cookies echoed, X-P9m-User empty', async () => {

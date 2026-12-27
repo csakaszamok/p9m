@@ -7,6 +7,8 @@ import { accessOfHost, type HostAccess } from './hosts'
 import { mayOpen } from './level'
 import { issueTicket, signNext, readNext, appCookieSeconds } from './sign'
 import { LANDING, appAddress, startUrl } from './decide'
+import { visitorsCertificate, type VisitorsCertificate } from './certificate'
+import { CERTIFICATE_HEADERS, certificatePage } from '../ui/certificatePage'
 import { hubEnabled } from '../hub/config'
 import { publicHost } from '../publicPorts'
 
@@ -16,8 +18,8 @@ import { publicHost } from '../publicPorts'
  */
 export const NEXT_COOKIE = 'p9m_next'
 const START = '/auth/app/start?'
-export interface StartDeps { session: (req: Request) => (Session & { at: number }) | null; access: (host: string) => Promise<HostAccess | null>; env: NodeJS.ProcessEnv }
-const defaults: StartDeps = { session: req => pageSession(req), access: h => accessOfHost(h), env: process.env }
+export interface StartDeps { session: (req: Request) => (Session & { at: number }) | null; access: (host: string) => Promise<HostAccess | null>; certificate: () => Promise<VisitorsCertificate>; env: NodeJS.ProcessEnv }
+const defaults: StartDeps = { session: req => pageSession(req), access: h => accessOfHost(h), certificate: visitorsCertificate, env: process.env }
 
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!))
 const page = (status: number, title: string, body: string) => new Response(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}${titleSuffix()}</title><link rel="stylesheet" href="/assets/style.css"></head><body class="login"><main class="card"><h1>${esc(title)}</h1>${body}</main></body></html>`,
@@ -26,6 +28,9 @@ const notAnApp = () => page(400, 'Not an app address', '<p>This link does not le
 
 export async function startResponse(req: Request, deps: Partial<StartDeps> = {}): Promise<Response> {
   const d = { ...defaults, ...deps }
+  // Which addresses there are is not said without one
+  const certificate = await d.certificate()
+  if (certificate.required && certificate.owner === null) return new Response(certificatePage(), { status: 403, headers: CERTIFICATE_HEADERS })
   const self = new URL(req.url)
   let target: URL
   try { target = new URL(self.searchParams.get('rd') ?? '') } catch { return notAnApp() }

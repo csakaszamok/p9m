@@ -25,16 +25,23 @@ export async function visitorsCertificate(): Promise<VisitorsCertificate> {
 export const OWN_HEADER = 'x-p9m-own'
 const KEY = crypto.randomBytes(32)
 const OWN_MS = 30_000
-const signed = (host: string, until: string) => crypto.createHmac('sha256', KEY).update(`${until} ${host}`).digest('base64url')
+const signed = (what: string, host: string, until: string) => crypto.createHmac('sha256', KEY).update(`${what} ${until} ${host}`).digest('base64url')
 const bare = (host: string) => host.replace(/:\d+$/, '').toLowerCase()
 
-export function ownRequest(host: string, now = Date.now()): string {
-  const until = String(now + OWN_MS)
-  return `${until}.${signed(bare(host), until)}`
-}
-export function isOwnRequest(host: string, sent: string | null | undefined, now = Date.now()): boolean {
+function sign(what: string, host: string, until: string): string { return `${until}.${signed(what, bare(host), until)}` }
+function counts(what: string, host: string, sent: string | null | undefined, now: number): boolean {
   const [until, mac, more] = (sent ?? '').split('.')
   if (!mac || more !== undefined || !/^\d{1,15}$/.test(until) || Number(until) < now) return false
-  const a = Buffer.from(mac), b = Buffer.from(signed(bare(host), until))
+  const a = Buffer.from(mac), b = Buffer.from(signed(what, bare(host), until))
   return a.length === b.length && crypto.timingSafeEqual(a, b)
 }
+export const ownRequest = (host: string, now = Date.now()): string => sign('own', host, String(now + OWN_MS))
+export const isOwnRequest = (host: string, sent: string | null | undefined, now = Date.now()): boolean => counts('own', host, sent, now)
+
+/**
+ * The waiting page asks the console's /wake/ready whether its app answers. A browser shows no certificate in that request
+ * (another origin's, without credentials), so the page, which was given out for one, has this in its question. The page
+ * asks for 5 minutes at most (ui/waiting.js).
+ */
+export const readyKey = (host: string, now = Date.now()): string => sign('ready', host, String(now + 6 * 60_000))
+export const mayAskReady = (host: string, key: string | null, now = Date.now()): boolean => !certificatesAsked() || counts('ready', host, key, now)

@@ -1,5 +1,6 @@
 import { createPublicKey } from 'node:crypto'
 import { adminLoginEnabled } from '../adminLogin'
+import { hubEnabled } from '../hub/config'
 import { hubAllowed, isAdminOwner, oidcAdmin, purgatoriumSignInRefusal, sessionRole, subAllowed } from '../allowlist'
 import type { Check } from '../executor/schema'
 import { hubUrl } from '../hub/config'
@@ -244,7 +245,8 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
       if (!label || label.length > 40 || /[\p{C}\p{Zl}\p{Zp}]/u.test(label)) return { error: 'name must be 1-40 characters, without line breaks or control characters', status: 400 }
       // As the provider's answer is taken (oidc.ts): the owner is compared with it
       const sub = owner === undefined ? p.sub : owner.trim().toLowerCase()
-      if (owner !== undefined && !(sub === 'admin' || (sub.includes('@') && subAllowed(sub, 'user', env)))) return { error: 'owner: nobody who may sign in here (admin, or an e-mail address that is allowed to)', status: 400 }
+      // Also who may only use the Hub, and the invited apps with it
+      if (owner !== undefined && !(sub === 'admin' || (sub.includes('@') && (subAllowed(sub, 'user', env) || (hubEnabled(env) && hubAllowed(sub, env)))))) return { error: 'owner: nobody who may sign in here (admin, or an e-mail address that is allowed to)', status: 400 }
       return makeCertificate(sub, label, today(), env)
     }),
     'certificates.revoke': ({ proof, id }) => {

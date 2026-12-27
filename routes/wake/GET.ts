@@ -2,7 +2,8 @@ import { wakeByHost, movedAppHost } from '../../services/wake'
 import { waitingPage } from '../../services/ui/waitingPage'
 import type { WakeRefusal } from '../../services/quota'
 import type { Hold } from '../../services/hold'
-import { OWN_HEADER } from '../../services/appAccess/certificate'
+import { OWN_HEADER, readyKey } from '../../services/appAccess/certificate'
+import { certificatesAsked } from '../../services/consoleTls'
 import { decide } from '../../services/appAccess/decide'
 import { userConsole, userUrl } from '../../services/userHost'
 import { publicHost } from '../../services/publicPorts'
@@ -52,7 +53,7 @@ export default audited('GET wake', async (req: Request): Promise<Response> => {
   if (result === 'no_route') return messageResponse(502, name, 'This address does not reach the sandbox',
     `The sandbox is running, but none of its routes matches this address. If you opened it over https://, try http://.`)
   if (result === 'held' && failed) return messageResponse(409, name, 'Sandbox is stopped', 'Its restore did not finish. Its owner can try again.')
-  const readyUrl = `${publicBase()}/wake/ready?host=${encodeURIComponent(host)}`
+  const readyUrl = `${publicBase()}/wake/ready?host=${encodeURIComponent(host)}${certificatesAsked() ? `&key=${readyKey(host)}` : ''}`
   return new Response(result === 'held' && reason ? heldPage(name, reason, readyUrl) : wakingPage(name, from, readyUrl), {
     headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }
   })

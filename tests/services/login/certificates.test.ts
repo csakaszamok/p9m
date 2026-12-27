@@ -269,6 +269,14 @@ describe('the switch: the console asks for one', () => {
     if (own.signedIn) await expect(core.call('certificates.revoke', { proof: own.proof, id: ann.info.id })).rejects.toThrow(ProofRefused)
   })
 
+  it("for somebody who may only use the Hub, while there is one", async () => {
+    env.HUB_ALLOWED_EMAILS = 'guest@customer.test'
+    await expect(make(admin(), 'phone', 'guest@customer.test')).rejects.toThrow('nobody who may sign in')
+    env.HUB_ENABLED = 'true'
+    expect((await make(admin(), 'phone', 'guest@customer.test')).info.owner).toBe('guest@customer.test')
+    await expect(make(admin(), 'phone', 'stranger@customer.test')).rejects.toThrow('nobody who may sign in')
+  })
+
   it('a switch that is no yes or no: the file is refused, not read as off', async () => {
     await on()
     fs.writeFileSync(at(), fs.readFileSync(at(), 'utf8').replace('"required": true', '"required": "yes"'))

@@ -165,6 +165,7 @@ becomes 403 20 "an address that nobody has, without a certificate" at - "$nobody
 grep -q 'This server asks for a certificate' "$work/body" || fail "the refusal does not say that a certificate is needed: $(said)"
 becomes 404 20 "the same with one" at user "$nobody" /
 for c in other - ; do code=$(at "$c" "$nobody" / -H "$([ "$c" = - ] && echo "$header" || echo 'X-None: 1')"); expect 403 "$code" "an address, with the certificate '$c' or one in a header"; done
+for p in "/wake/ready?host=$nobody" "/auth/app/start?rd=https://$nobody/"; do code=$(at - "$UI_HOST" "$p"); expect 403 "$code" "the console's $p without a certificate"; done
 if [ "$(docker compose exec -T p9m printenv HUB_ENABLED)" = true ]; then
   hub="hub.$HOST_DOMAIN"
   for p in / /login /feed.xml /api/hub; do code=$(at - "$hub" "$p"); expect 403 "$code" "the Hub's $p without a certificate"; done
