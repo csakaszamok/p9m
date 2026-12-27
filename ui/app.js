@@ -67,10 +67,12 @@ const sorts = (() => { try { return JSON.parse(localStorage.getItem(SORT_KEY)) |
 let redraw = () => {}
 /** A table drawn again gets a new head and new rows: the focus goes back to the sort button or the sandbox that had it. */
 function keepingSortFocus(draw) {
-  const { sort, sortKey, open } = document.activeElement?.dataset ?? {}
+  const { sort, sortKey, open, pick, pickAll } = document.activeElement?.dataset ?? {}
   P9mMore.draw(document, () => {
     draw()
     if (open) rowLink(open)?.focus({ preventScroll: true })
+    if (pick) [...document.querySelectorAll('[data-pick]')].find(b => b.dataset.pick === pick)?.focus({ preventScroll: true })
+    if (pickAll !== undefined) $('[data-pick-all]')?.focus({ preventScroll: true })
     if (sort) [...document.querySelectorAll('[data-sort]')].find(b => b.dataset.sort === sort && b.dataset.sortKey === sortKey)?.focus({ preventScroll: true })
   })
 }
@@ -110,21 +112,25 @@ function filtered() {
 }
 
 const rowLink = name => [...document.querySelectorAll('[data-rows] [data-open]')].find(a => a.dataset.open === name)
-function renderRows() { keepingSortFocus(drawRows) }
+// drawPicked after it: which rows are behind More is known only then
+function renderRows() { keepingSortFocus(drawRows); drawPicked() }
 function drawRows() {
   const cols = P9mPanel.sandboxColumns(view, shortName)
   // A column the Simple view hides does not sort there: the order would have no visible reason
   const hidden = simpleView() && cols.find(c => c.label === sorts[view]?.key)?.cls?.includes('adv')
   const sort = hidden ? null : sorts[view]
-  $('[data-head]').innerHTML = P9mPanel.headRow(view, cols, sort)
+  $('[data-head]').innerHTML = P9mPanel.headRow(view, cols, sort).replace('<tr>', '<tr><th class="pick"><label><input type="checkbox" data-pick-all aria-label="Select all sandboxes shown"></label></th>')
   const sorted = P9mPanel.sortRows(filtered(), cols, sort)
   // Being created from this page: on top of a sorted list
   const rows = sort ? [...sorted.filter(s => pending.has(s.name)), ...sorted.filter(s => !pending.has(s.name))] : [...sorted]
   const filtering = !!($('[data-filter-text]')?.value.trim() || $('[data-filter-status]')?.value)
   for (const name of P9mPanel.pendingRows(sandboxes, pending, before, me)) rows.unshift({ name, status: 'creating', runtime: '', template: '', created_at: '' })
+  // One that left the list, or that the filter hides, is not selected any more: nothing happens to what is not seen
+  for (const name of ticked) if (!sorted.some(s => s.name === name)) ticked.delete(name)
   moreOf($('[data-rows]'), view, 'sandboxes')
   $('[data-rows]').innerHTML = rows.length ? rows.map(s => `
-    <tr data-name="${esc(s.name)}"${pending.has(s.name) || busy.has(s.name) || s.name === openedLast || P9mPanel.mustShow(s) ? ' data-keep' : ''}>
+    <tr data-name="${esc(s.name)}"${pending.has(s.name) || busy.has(s.name) || ticked.has(s.name) || s.name === openedLast || P9mPanel.mustShow(s) ? ' data-keep' : ''}>
+      <td class="pick"><label><input type="checkbox" data-pick="${esc(s.name)}" aria-label="Select ${esc(shortName(s.name))}"${ticked.has(s.name) ? ' checked' : ''}${s.status === 'creating' || busy.has(s.name) ? ' disabled' : ''}></label></td>
       <td><a href="${esc(P9mDetails.address(location.pathname, s.name))}" data-open="${esc(s.name)}"><strong>${esc(shortName(s.name))}</strong></a></td>
       ${view === 'all' ? `<td>${esc(s.owner === 'admin' ? 'admin API' : s.owner)}</td>` : ''}
       <td>${busy.has(s.name)
@@ -137,7 +143,88 @@ function drawRows() {
       <td>${diskCell(s)}</td>
       <td class="adv">${esc([s.runtime, s.template].filter(Boolean).join(' · '))}${s.compose === 'edited' ? ' <span class="muted">(edited)</span>' : ''}</td>
       <td>${esc(age(s.created_at))}</td>
-    </tr>`).join('') : `<tr><td class="muted" colspan="${cols.length}">${filtering ? 'No sandbox matches the filter.' : 'No sandboxes yet — create one.'}</td></tr>`
+    </tr>`).join('') : `<tr><td class="muted" colspan="${cols.length + 1}">${filtering ? 'No sandbox matches the filter.' : 'No sandboxes yet — create one.'}</td></tr>`
+}
+
+// ---------- several sandboxes at once: ticked in the list ----------
+const ticked = new Set()
+// The boxes of the rows that are shown: those behind More are not ticked by the head's
+const pickBoxes = () => [...document.querySelectorAll('[data-pick]')].filter(b => !b.disabled && (b.checked || !b.closest('tr').hidden))
+const pickedRows = () => sandboxes.filter(s => ticked.has(s.name))
+/** The head's box and the buttons beside New sandbox: how many each is for */
+function drawPicked() {
+  const boxes = pickBoxes(), all = $('[data-pick-all]')
+  if (all) { all.checked = boxes.length > 0 && boxes.every(b => b.checked); all.indeterminate = !all.checked && ticked.size > 0; all.disabled = !boxes.length }
+  const bar = $('[data-picked]'); if (!bar) return
+  bar.hidden = !ticked.size
+  bar.querySelector('[data-picked-count]').textContent = `${ticked.size} selected`
+  const rows = pickedRows()
+  for (const b of bar.querySelectorAll('[data-group]')) {
+    const n = P9mPanel.groupOf(b.dataset.group, rows, busy).length
+    b.disabled = !n
+    b.textContent = `${ACTIONS[b.dataset.group].label}${n && n < ticked.size ? ` (${n})` : ''}`
+  }
+}
+const groupSays = text => { const p = $('[data-picked-result]'); p.textContent = text; p.hidden = !text }
+const GROUP_DONE = { start: 'woken', stop: 'put to sleep', 'deep-sleep': 'put into deep sleep', delete: 'archived' }
+// So many calls at once: a whole list must not start, stop or copy everything on the server together
+const AT_ONCE = 3
+/** Sandboxes ticked and still waiting for their turn: they are lost when this page is left */
+let waitingTurn = 0
+async function groupAct(action) {
+  let names = P9mPanel.groupOf(action, pickedRows(), busy)
+  if (!names.length) return
+  if (action === 'delete') {
+    const one = names.length === 1
+    if (!await confirmDialog(`Archive ${one ? shortName(names[0]) : `these ${names.length} sandboxes: ${names.map(shortName).join(', ')}`}? ${one ? 'It disappears' : 'They disappear'} from the list; configuration and data are kept under Archived.`, 'Archive')) return
+    // The list went on while the question was open: never more than what it named
+    const now = P9mPanel.groupOf(action, sandboxes, busy)
+    names = names.filter(n => now.includes(n))
+  }
+  groupSays('')
+  for (const name of names) busy.set(name, action)
+  const queue = [...names], failed = []
+  waitingTurn += queue.length
+  renderRows()
+  const one = async () => {
+    for (let name; (name = queue.shift());) {
+      waitingTurn--
+      // Signed out meanwhile: the sign-in page is on its way
+      if (window.p9mSignedOut) continue
+      if (action === 'start') { const s = sandboxes.find(x => x.name === name); waking.set(name, { since: Date.now(), from: { status: s?.status, wake_s: s?.wake_s } }) }
+      const url = `/sandboxes/${encodeURIComponent(name)}`
+      try {
+        await (action === 'delete' ? api(url, { method: 'DELETE' }) : api(`${url}/${action}`, { method: 'POST' }))
+        ticked.delete(name)
+      } catch (e) { failed.push({ name: shortName(name), message: e.message }) }
+      busy.delete(name); waking.delete(name)
+      // The list says how it is now, also while the others are still on their way; so does its own page, if it is open
+      await loadList()
+      if (selected === name && sandboxes.some(s => s.name === name)) { renderedJSON = null; await showPanel(name) }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(AT_ONCE, names.length) }, one))
+  // What failed stays ticked, to try again
+  groupSays(P9mPanel.groupResult(GROUP_DONE[action], names.length - failed.length, failed))
+}
+function initPicked() {
+  if (!$('[data-picked]')) return
+  const list = $('[data-list]')
+  list.addEventListener('change', e => {
+    const box = e.target
+    if (box.dataset.pick) ticked[box.checked ? 'add' : 'delete'](box.dataset.pick)
+    else if ('pickAll' in box.dataset) {
+      if (box.checked) for (const b of pickBoxes()) ticked.add(b.dataset.pick)
+      else ticked.clear()
+    } else return
+    groupSays('')
+    renderRows()
+  })
+  list.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return
+    if (b.dataset.group) void groupAct(b.dataset.group)
+    if ('pickedNone' in b.dataset) { ticked.clear(); renderRows(); $('[data-pick-all]').focus() }
+  })
 }
 
 async function loadQuota() {
@@ -867,6 +954,13 @@ const ACTIONS = {
 
 // Resolves true for OK, false for Cancel, Esc or a click outside the buttons. notice: something to read, only OK
 function confirmDialog(text, okLabel, notice = false) {
+  // One at a time, each after the answer to the one before: an answer is never another question's too
+  const answer = lastAnswer.then(() => askInDialog(text, okLabel, notice))
+  lastAnswer = answer.catch(() => {})
+  return answer
+}
+let lastAnswer = Promise.resolve()
+function askInDialog(text, okLabel, notice) {
   const dlg = $('[data-confirm-dialog]')
   dlg.querySelector('[data-confirm-text]').textContent = text
   const ok = dlg.querySelector('[data-confirm-ok]')
@@ -1308,12 +1402,12 @@ function initSandboxes() {
   // The document itself is left (another page, a reload, the tab closed): the browser asks. The Ports drafts go with it too,
   // also those of a sandbox not shown now
   window.addEventListener('beforeunload', e => {
-    if (!window.p9mSignedOut && (typedInDetails() || portsDraft.size)) e.preventDefault()
+    if (!window.p9mSignedOut && (typedInDetails() || portsDraft.size || waitingTurn)) e.preventDefault()
   })
   // The whole row opens it; its name is a link, for the keyboard and for a tab of its own
   $('[data-rows]').addEventListener('click', e => {
     const tr = e.target.closest('tr[data-name]')
-    if (!tr || (e.target.closest('a') && ownTab(e))) return
+    if (!tr || e.target.closest('.pick') || (e.target.closest('a') && ownTab(e))) return
     e.preventDefault()
     void openDetails(tr.dataset.name)
   })
@@ -1381,6 +1475,7 @@ function initSandboxes() {
     const next = { ArrowRight: ids[(i + 1) % ids.length], ArrowLeft: ids[(i - 1 + ids.length) % ids.length], Home: ids[0], End: ids[ids.length - 1] }[e.key]
     if (next) { e.preventDefault(); selectTab(next, true) }
   })
+  initPicked()
   $('[data-new]').addEventListener('click', openNewDialog)
   $('[data-new-form]').addEventListener('submit', submitNew)
   $('[data-templates]').addEventListener('change', e => showTemplateStack(e.target.value))

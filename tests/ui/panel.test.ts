@@ -1571,3 +1571,23 @@ describe('the Connect dialog', () => {
     expect(t.openssl).toBe('openssl s_client -quiet -connect shop-shell-tcp.lvh.me:8443 -servername shop-shell-tcp.lvh.me')
   })
 })
+
+describe('several sandboxes of the list at once', () => {
+  const list = [{ name: 'p9m-run', status: 'running' }, { name: 'p9m-nap', status: 'exited' }, { name: 'p9m-old', status: 'created' }, { name: 'p9m-deep', status: 'deep_sleep' },
+    { name: 'p9m-shut', status: 'exited', locked: { role: 'user' } }, { name: 'p9m-new', status: 'creating' }, { name: 'p9m-up', status: 'starting' }]
+  it('each action is for those whose own page offers it', () => {
+    const of = (action: string) => P.groupOf(action, list, new Map()).map((n: string) => n.slice(4)).join()
+    expect(of('start')).toBe('nap,old,deep')
+    expect(of('stop')).toBe('run')
+    expect(of('deep-sleep')).toBe('run,nap,old,shut')
+    expect(of('delete')).toBe('run,nap,old,deep,shut,up')
+  })
+  it('one that something runs on already is left out', () => {
+    expect(P.groupOf('delete', list.slice(0, 2), new Map([['p9m-run', 'stop']]))).toEqual(['p9m-nap'])
+  })
+  it('the result: how many went, and each reason once with whom it is about', () => {
+    expect(P.groupResult('archived', 2, [])).toBe('2 archived.')
+    expect(P.groupResult('woken', 1, [{ name: 'a', message: 'no room' }, { name: 'b', message: 'locked' }, { name: 'c', message: 'no room' }])).toBe('1 woken. a, c: no room b: locked')
+    expect(P.groupResult('woken', 0, [{ name: 'a', message: 'no room' }])).toBe('a: no room')
+  })
+})
