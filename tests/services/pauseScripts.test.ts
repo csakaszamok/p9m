@@ -69,3 +69,17 @@ describe('sign-out-all.mjs', () => {
     expect(await run('sign-out-all.mjs')).toEqual({ code: 1, out: '', err: 'sign-out-all: Everyone is signed out, but for the apps this could not be saved\n' })
   })
 })
+
+describe('certificates.mjs', () => {
+  it('off: the switch, and nothing else', async () => {
+    answers['PUT /certificates/required'] = [200, { required: false }]
+    expect(await run('certificates.mjs', 'off')).toEqual({ code: 0, out: 'The console no longer asks for a certificate. Turn it on again on its Certificates page.\n', err: '' })
+    expect(asked).toEqual(['PUT /certificates/required'])
+  })
+  it('anything else, or a refusal: one line on stderr, exit code 1', async () => {
+    for (const args of [[], ['on'], ['off', 'x']]) expect(await run('certificates.mjs', ...args)).toEqual({ code: 1, out: '', err: 'certificates: usage: certificates.mjs off\n' })
+    expect(asked).toEqual([])
+    answers['PUT /certificates/required'] = [500, { error: 'Certificate store unreadable' }]
+    expect(await run('certificates.mjs', 'off')).toEqual({ code: 1, out: '', err: 'certificates: Certificate store unreadable\n' })
+  })
+})

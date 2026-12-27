@@ -140,6 +140,8 @@ export const ACTIONS: Record<string, ActionEntry> = {
   'DELETE tokens/self': { action: 'token.revoke', detail: ['not_updated'] },
   'GET certificates': off('a list of client certificates: whose, for which device, until when; no certificate or key'),
   // The name of the device; the target names whose it is
+  'GET certificates/required': off('whether the console asks for a client certificate'),
+  'PUT certificates/required': { action: 'certificate.require', detail: ['required'] },
   'POST certificates': { action: 'certificate.create', detail: ['name', 'expires_at'] },
   'DELETE certificates/[id]': { action: 'certificate.revoke', target: { kind: 'certificate', param: 'id' }, detail: ['name'] },
   'POST ssh-keys': { action: 'ssh_key.add', detail: ['name', 'type', 'fingerprint'] },

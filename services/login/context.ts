@@ -18,7 +18,7 @@ import { peek, PROOF_SECONDS } from './seal'
  */
 
 /** scriptProof: what an admin script sent with its request ('' : nothing). Only the script socket sets it (services/scriptSocket.ts) */
-export interface Asked { authorization?: string; session?: string; renew?: boolean; scriptProof?: string }
+export interface Asked { authorization?: string; session?: string; renew?: boolean; scriptProof?: string; certificate?: string }
 /** at: when it was asked (ms). What is made of the answer and lasts carries this time, so a sign-out since then ends it too */
 export interface Proved { proof: string; principal: Principal; at: number; session?: { value?: string; exp: number; idleLeft: number | null } }
 
@@ -28,7 +28,7 @@ const FRESH_MS = 45_000
 /** asked: the credential it came from; null for one the login service gave otherwise, which cannot be asked for again */
 interface Held { asked: Asked | null; principal: Principal; proof: string; at: number; stale?: true; renewing?: Promise<void> }
 /** staled: how often staleProofs was called; an answer asked for before the last time does not count as fresh */
-interface Context { key: string | null; script?: true; proved: Proved | null; failed?: { err: unknown }; held: Held[]; staled: number }
+interface Context { key: string | null; script?: true; certificate?: string; proved: Proved | null; failed?: { err: unknown }; held: Held[]; staled: number }
 
 const contexts = new AsyncLocalStorage<Context>()
 /** Handlers the tests call without a request around them; never used where there is no tests' prover */
@@ -54,6 +54,12 @@ export function takeProof(req: IncomingMessage): string {
   const sent = req.headers['x-p9m-proof']
   delete req.headers['x-p9m-proof']
   return typeof sent === 'string' ? sent : ''
+}
+
+/** This request's, for a call to the login service: the field to add */
+export function shownNow(): { certificate?: string } {
+  const certificate = contexts.getStore()?.certificate
+  return certificate ? { certificate } : {}
 }
 
 const isBearer = (authorization: string | null | undefined): authorization is string => !!authorization?.startsWith('Bearer ')
@@ -148,7 +154,7 @@ function scriptContext(proof: string): Context {
 /** Asks once when there is a credential, then runs fn. login down: fn runs, and whoever asks who it is gets LoginDownError */
 export async function withLogin<T>(a: Asked, fn: () => Promise<T>): Promise<T> {
   if (a.scriptProof !== undefined) return contexts.run(scriptContext(a.scriptProof), fn)
-  const c: Context = { key: keyOf(a), proved: null, held: [], staled: 0 }
+  const c: Context = { key: keyOf(a), proved: null, held: [], staled: 0, ...(a.certificate ? { certificate: a.certificate } : {}) }
   if (c.key !== null) {
     const at = Date.now()
     try { c.proved = hold(c, a, await ask(a), at) } catch (err) { c.failed = { err } }

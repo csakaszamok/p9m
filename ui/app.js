@@ -1551,6 +1551,18 @@ let certificates = null
 async function loadCertificates() {
   try { certificates = await api('/certificates'); renderCertificates() } catch (e) { $('[data-certificate-rows]').innerHTML = `<tr><td class="error">${esc(e.message)}</td></tr>` }
 }
+// The switch, for the admin: it goes on only from a browser that shows it has a certificate that works
+async function loadCertificateSwitch() {
+  const s = await api('/certificates/required').catch(() => null)
+  if (!s) return
+  const b = $('[data-certificate-require]')
+  $('[data-certificate-state]').textContent = P9mPanel.certificateSwitch(s)
+  b.textContent = s.required ? 'Stop asking for a certificate' : 'Ask everyone for a certificate'
+  b.className = s.required ? 'danger' : 'primary'
+  b.disabled = !s.required && !s.shown
+  b.dataset.on = s.required ? '' : '1'
+  $('[data-certificate-switch]').hidden = false
+}
 const renderCertificates = () => keepingSortFocus(() => {
   if (!certificates) return
   const cols = P9mPanel.certificateColumns(isAdmin)
@@ -1615,6 +1627,17 @@ function initCertificates() {
     try { await api(`/certificates/${encodeURIComponent(b.dataset.revokeCertificate)}`, { method: 'DELETE' }); loadCertificates() } catch (e) { alert(e.message) }
   })
   loadCertificates()
+  if (!isAdmin) return
+  loadCertificateSwitch()
+  $('[data-certificate-require]').addEventListener('click', async e => {
+    const required = !!e.target.dataset.on
+    const ask = required
+      ? 'Ask everyone for a certificate? Whoever has none on their device is out of the console at once, also those signed in now. Access tokens, docker login, the apps and the Hub go on without one.'
+      : 'Stop asking for a certificate? The password, or the provider, is then enough to sign in again.'
+    if (!await confirmDialog(ask, required ? 'Ask everyone' : 'Stop asking')) return
+    try { await api('/certificates/required', { method: 'PUT', body: JSON.stringify({ required }) }) } catch (err) { alert(err.message) }
+    loadCertificateSwitch()
+  })
 }
 
 // ---------- outgoing traffic: the Outgoing tab, the notice, the admin's page (ui/egress.js builds the HTML) ----------

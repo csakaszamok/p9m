@@ -1,4 +1,5 @@
 import { LoginDownError } from './login/client'
+import { shownNow } from './login/context'
 import { login } from './login/index'
 import { CallRefused, type LoginOps, type Site } from './login/ops'
 import { adminSignInEvent, oidcSignInFailed } from './loginEvents'
@@ -13,7 +14,7 @@ export async function adminSignIn(address: string, form: URLSearchParams, site: 
   const user = form.get('username') ?? '', password = form.get('password') ?? ''
   let r: LoginOps['adminSignIn']['out']
   try {
-    r = await login().call('adminSignIn', { user, password, address, site })
+    r = await login().call('adminSignIn', { user, password, address, site, ...shownNow() })
   } catch (err) {
     if (!(err instanceof CallRefused)) throw err
     // Too long for the login service: it is no one's password
@@ -28,7 +29,7 @@ const FAILED = 'Sign-in failed, please try again'
 /** The provider's callback: who it is, or what to tell the browser (in the logs already) */
 export async function oidcFinish(address: string, a: { site: Site; query: string; flow?: string }): Promise<Extract<LoginOps['oidc.finish']['out'], { ok: true }> | { ok: false; message: string }> {
   try {
-    const r = await login().call('oidc.finish', a)
+    const r = await login().call('oidc.finish', { ...a, ...shownNow() })
     if (!r.ok) oidcSignInFailed(address, r.message)
     return r
   } catch (err) {

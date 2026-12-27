@@ -55,11 +55,30 @@ The users' own address (`USER_HOST`) stays as it is, with its own sign-in. The O
 
 ## Certificates
 
-**A preview: Purgatorium does not ask for a certificate yet.** In a later version the admin can switch on that signing in to the console also needs a client certificate on the device, so that a stolen password alone opens nothing. Now they can be made and put on the devices; everyone signs in as before.
+With client certificates a stolen password alone opens nothing: the console then also needs a certificate on the device. Nothing asks for one until the admin turns it on.
 
 **Settings → Certificates** (`/settings/certificates`) lists yours, and for the admin everyone's. **+ New certificate** asks for the device's name, and the admin for the user too. It then gives, once, a `.p12` file and its password: open the file on the device, and type the password there. Purgatorium keeps neither. With users in the Simple view, the admin makes theirs.
 
-A certificate is for one device of one user, and is valid for a year. A user has at most 20 at a time. **Revoke** ends one for good, for a lost device for example.
+A certificate is for one device of one user, and is valid for a year. A user has at most 20 at a time. **Revoke** ends one for good, at once, for a lost device for example. A page that is open already, such as a terminal, stays open until it is closed. A personal access token can neither make nor revoke one.
+
+**Turning it on** needs HTTPS, and works only in a browser that has a certificate of the admin's own, so that you do not lock yourself out:
+
+1. Make a certificate for yourself, and put it on this device.
+2. Close the browser completely and open the console again over HTTPS. The browser asks which certificate to use: choose that one.
+3. On **Settings → Certificates** choose **Ask everyone for a certificate**
+
+Give every user of the console a certificate before that. From then on a sign-in, a page and a terminal on the console's two addresses (`UI_HOST` and `USER_HOST`) count only with a valid certificate of the same user. Without one the sign-in page says *This server asks for a certificate*.
+
+- **Port 8081 is no way round it.** A browser cannot sign in there while it is on, not on the server either.
+- **Not covered yet:** access tokens and `ADMIN_TOKEN` (the API, MCP, the Claude Code plugin, `docker login`), SSH, the [Hub](hub.md) and the sandboxes' apps work without a certificate. An app for `owner` or `domain` sends its visitor to the console's sign-in, which does ask for one.
+
+**The way back in**, when no certificate of yours works any more: on the server, in the install directory,
+
+```bash
+docker compose exec p9m-executor node /app/scripts/certificates.mjs off
+```
+
+The password is then enough again, and the certificates stay as they are.
 
 ## Light and dark
 

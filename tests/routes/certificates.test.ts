@@ -7,6 +7,7 @@ vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
 vi.stubEnv('SESSION_SECRET', 'certificate-routes')
 vi.stubEnv('USER_CONSOLE', 'advanced')
 process.env.LOGIN_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-certroutes-'))
+process.env.TRAEFIK_DYNAMIC_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-certdyn-'))
 
 const { default: list } = await import('../../routes/certificates/GET')
 const { default: make } = await import('../../routes/certificates/POST')
@@ -59,10 +60,50 @@ describe('/certificates', () => {
     expect(await ids(admin)).toEqual([])
   })
 
-  it('the page says that nothing asks for one yet', async () => {
+  it('the page has the list and the switch', async () => {
     const html = await (await page(req('GET', '/settings/certificates', { cookie: `p9m_session=${createSession('admin', 'admin')}` }))).text()
     expect(html).toContain('data-view="certificates"')
-    expect(html).toContain('does not ask for one yet')
+    expect(html).toContain('data-certificate-require')
     expect(html).toContain('data-confirm-dialog')
+  })
+})
+
+describe('/certificates/required', async () => {
+  const { default: get } = await import('../../routes/certificates/required/GET')
+  const { default: put } = await import('../../routes/certificates/required/PUT')
+  const { default: loginPage } = await import('../../routes/login/GET')
+  const { withLogin } = await import('../../services/login/context')
+  const { forge } = { forge: (await import('node-forge')).default }
+  const root = () => ({ cookie: `p9m_session=${createSession('admin', 'admin')}`, origin: 'http://p9m.lvh.me' })
+  /** As server.ts: with the certificate that Traefik passed on */
+  const seen = (h: Record<string, string>, certificate: string | undefined, fn: () => Promise<Response>) =>
+    withLogin({ ...(h.cookie ? { session: h.cookie.split('=')[1] } : {}), ...(h.authorization ? { authorization: h.authorization } : {}), ...(certificate ? { certificate } : {}) }, fn)
+  const certificateFor = async (owner?: string) => {
+    const m = await (await make(req('POST', '/certificates', admin, { name: 'pc', ...(owner ? { owner } : {}) }))).json()
+    const p12 = forge.pkcs12.pkcs12FromAsn1(forge.asn1.fromDer(Buffer.from(m.file, 'base64').toString('binary')), m.password)
+    const cert = p12.getBags({ bagType: forge.pki.oids.certBag })[forge.pki.oids.certBag]![0].cert!
+    return Buffer.from(forge.asn1.toDer(forge.pki.certificateToAsn1(cert)).getBytes(), 'binary').toString('base64')
+  }
+  const turn = (h: Record<string, string>, required: unknown, certificate?: string) => seen(h, certificate, () => put(req('PUT', '/certificates/required', h, { required })))
+
+  it('on with the certificate, off again; then the sign-in page asks for one, and shows nothing else', async () => {
+    fs.rmSync(path.join(process.env.LOGIN_DATA_DIR!, 'certificates.json'), { force: true })
+    expect((await turn(root(), true)).status).toBe(409)
+    const mine = await certificateFor(), anns = await certificateFor(ANN)
+    const h = root()
+    expect(await (await seen(h, mine, () => get(req('GET', '/certificates/required', h)))).json()).toEqual({ required: false, shown: true })
+    expect((await turn(root(), true, anns)).status).toBe(409)
+    expect((await turn(root(), 'yes', mine)).status).toBe(400)
+    expect((await turn(admin, true, mine)).status).toBe(403)
+    expect((await turn(ann(), true, anns)).status).toBe(403)
+    const text = async (c?: string) => (await seen({}, c, () => loginPage(req('GET', '/login', {})))).text()
+    expect(await text()).not.toContain('asks for a certificate')
+    expect((await turn(root(), true, mine)).status).toBe(200)
+    const page = await text()
+    expect(page).toContain('This server asks for a certificate')
+    expect(page).not.toMatch(/<form|auth\/oidc|class="places/)
+    expect(await text(anns)).not.toContain('asks for a certificate')
+    expect((await turn(root(), false)).status).toBe(401)
+    expect((await turn(root(), false, mine)).status).toBe(200)
   })
 })

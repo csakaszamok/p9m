@@ -14,10 +14,10 @@ import { addSshKey, listSshKeys, removeSshKey, sshKeysOf } from '../sshKeys'
 import { addCreatedSandbox, createToken, creatorTokensOf, forgetSandbox, isLiveCreator, listTokens, replaceCreatorToken, resolveToken, takeToken, tokenIsLive } from '../tokens'
 import { userUrl } from '../userHost'
 import { checkAdminLogin, isAdminToken } from './adminSecret'
-import { checkCertificates, listCertificates, makeCertificate, revokeCertificate } from './certificates'
+import { certificateSettings, checkCertificates, listCertificates, makeCertificate, requireCertificates, revokeCertificate, shownCertificate } from './certificates'
 import * as files from './files'
 import { createGrants } from './grants'
-import { CallRefused, ProofRefused, type LoginApi, type LoginOps, type Site } from './ops'
+import { CallRefused, NEEDS_CERTIFICATE, ProofRefused, type LoginApi, type LoginOps, type Site } from './ops'
 import { CREATOR_MAX, newKeyPair, PROOF_SECONDS, signKeys, signProof, verifyProof } from './seal'
 import { checkSessions, endHubSession, everyoneOutAt, hubSessionIsVoid, sessionIsVoid, voidAll, voidSession } from './sessions'
 
@@ -103,6 +103,10 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
     return t.creator ? { ...base, creator: t.creator } : base
   }
 
+  /** With the switch on, a session or a sign-in at the console counts only with a certificate of the same user. Tokens and the Hub have none */
+  const lacksCertificate = (sub: string, sent: string | undefined): boolean =>
+    certificateSettings(env).required && shownCertificate(sent, today(), env)?.owner !== sub
+
   function proveNow(a: LoginOps['prove']['in']): LoginOps['prove']['out'] {
     const auth = a.authorization ?? ''
     // A wrong token never falls back to the cookie
@@ -114,7 +118,7 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
     if (!s || sessionIsVoid(s, env)) return { signedIn: false }
     // Taken off OIDC_ADMIN_EMAILS: a user again at once
     const role = sessionRole(s.sub, s.role, env)
-    if (!subAllowed(s.sub, role, env)) return { signedIn: false }
+    if (!subAllowed(s.sub, role, env) || lacksCertificate(s.sub, a.certificate)) return { signedIn: false }
     const principal: Principal = { sub: s.sub, role, via: 'session' }
     const value = a.renew ? renewedSession(a.session, now(), env) : null
     const active = value ? { ...s, seen: Math.floor(now() / 1000) } : s
@@ -135,8 +139,10 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
     },
 
     // One at a time: a bcrypt check takes a while, and tries sent together would all pass the limit before one failed
-    adminSignIn: ({ user, password, address, site }) => inTurn('admin', async () => {
+    adminSignIn: ({ user, password, address, site, certificate }) => inTurn('admin', async () => {
       if (!adminLoginEnabled(env)) return { ok: false, why: 'off' }
+      // Before the password: whether it is right is not said
+      if (site !== 'hub' && lacksCertificate('admin', certificate)) return { ok: false, why: 'certificate' }
       const waitMs = Math.max(limiter.waitFor(address), limiter.adminWait())
       if (waitMs > 0) return { ok: false, why: 'throttled', waitMs }
       if (!(await checkAdminLogin(user, password, env))) {
@@ -151,7 +157,7 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
       if (!oidcEnabled(env)) throw new Error('OIDC is not set up')
       return beginLogin(site, callback(site), env, now())
     },
-    'oidc.finish': async ({ site, query, flow }) => {
+    'oidc.finish': async ({ site, query, flow, certificate }) => {
       if (!oidcEnabled(env)) return { ok: false, message: 'Sign-in failed, please try again' }
       const url = new URL(callback(site))
       url.search = query
@@ -159,6 +165,7 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
         : hubAllowed(email, env) ? null : 'Your account is not allowed to use the Hub.'
       try {
         const { email, name } = await finishLogin(site, url, flow, refusal, env, now())
+        if (site !== 'hub' && lacksCertificate(email, certificate)) return { ok: false, message: NEEDS_CERTIFICATE }
         const role = oidcAdmin(email, env) ? 'admin' : 'user'
         return { ok: true, email, name, role, cookie: site === 'hub' ? createHubSession(email, name, now(), env) : createSession(email, role, now(), env) }
       } catch (err) {
@@ -242,7 +249,17 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
     }),
     'certificates.revoke': ({ proof, id }) => {
       const p = whole(provedToWrite(proof))
+      if (p.via === 'token') throw new ProofRefused('a token')
       return revokeCertificate(id, isAdmin(p) ? undefined : p.sub, today(), env)
+    },
+
+    'certificates.check': ({ certificate }) => ({ ...certificateSettings(env), owner: shownCertificate(certificate, today(), env)?.owner ?? null }),
+    'certificates.require': ({ proof, on, certificate }) => {
+      const p = whole(provedToWrite(proof))
+      if (!isAdmin(p)) throw new ProofRefused('not an admin')
+      if (on && (p.via !== 'session' || shownCertificate(certificate, today(), env)?.owner !== p.sub)) return { ok: false }
+      requireCertificates(on, env)
+      return { ok: true }
     },
 
     'grant.make': ({ proof, for: what, owner }) => {

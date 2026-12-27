@@ -16,21 +16,21 @@ export type Site = 'admin' | 'user' | 'hub'
 
 export interface LoginOps {
   info: { in: {}; out: { oidc: boolean; provider: string; adminLogin: boolean; idleTimeout: number | null } }
-  /** authorization: the header as it came; with a Bearer in it the session is not looked at. exp in seconds */
+  /** authorization: the header as it came; with a Bearer in it the session is not looked at. certificate: what Traefik passed on, for the session. exp in seconds */
   prove: {
-    in: { authorization?: string; session?: string; renew?: boolean }
+    in: { authorization?: string; session?: string; renew?: boolean; certificate?: string }
     out: { signedIn: false } | { signedIn: true; proof: string; principal: Principal; session?: { value?: string; exp: number; idleLeft: number | null } }
   }
   /** For the Hub's pages; never a proof. iat in ms */
   'hub.session': { in: { cookie: string }; out: { sub: string; name: string | null; iat: number } | null }
   adminSignIn: {
-    in: { user: string; password: string; address: string; site: 'admin' | 'hub' }
-    out: { ok: true; cookie: string } | { ok: false; why: 'off' | 'throttled' | 'bad password' | 'unknown user'; waitMs?: number }
+    in: { user: string; password: string; address: string; site: 'admin' | 'hub'; certificate?: string }
+    out: { ok: true; cookie: string } | { ok: false; why: 'off' | 'certificate' | 'throttled' | 'bad password' | 'unknown user'; waitMs?: number }
   }
   'oidc.begin': { in: { site: Site }; out: { url: string; flow: string } }
   /** query: the callback's, as the provider made it */
   'oidc.finish': {
-    in: { site: Site; query: string; flow?: string }
+    in: { site: Site; query: string; flow?: string; certificate?: string }
     out: { ok: true; cookie: string; email: string; name: string | null; role: Role } | { ok: false; message: string }
   }
   /** sub: who was signed in; null when nobody was (any more) */
@@ -53,8 +53,12 @@ export interface LoginOps {
   'certificates.list': { in: { proof: string }; out: CertificateInfo[] }
   /** Not with a personal token's proof. owner: for another; only with an admin's proof */
   'certificates.make': { in: { proof: string; name: string; owner?: string }; out: MadeCertificate | { error: string; status: 400 | 409 } }
-  /** What it was; null when there is no such certificate for them */
+  /** Not with a personal token's proof. What it was; null when there is no such certificate for them */
   'certificates.revoke': { in: { proof: string; id: string }; out: CertificateInfo | null }
+  /** Whether the console asks for one, the CA's own (null: none was made), and whose the one given is when it counts */
+  'certificates.check': { in: { certificate?: string }; out: { required: boolean; ca: string | null; owner: string | null } }
+  /** On: only with an admin's session, and that admin's own certificate, so that it is known to work. Off: an admin's proof */
+  'certificates.require': { in: { proof: string; on: boolean; certificate?: string }; out: { ok: boolean } }
   /** Only with a browser session's proof: someone agrees, a token never does. For the keys also a token's, of a sandbox it reaches. owner: another's; only an admin's proof */
   'grant.make': {
     in: { proof: string; for: GrantFor; owner?: string }
@@ -78,12 +82,15 @@ export interface LoginApi {
   call<K extends keyof LoginOps>(op: K, args: LoginOps[K]['in']): Promise<LoginOps[K]['out']>
 }
 
+/** What a sign-in without a valid certificate is told, when the console asks for one */
+export const NEEDS_CERTIFICATE = 'This server asks for a certificate of the user who signs in, and this browser gave none that counts'
+
 /** The calls that carry a proof (the compiler keeps the list whole) */
 type ProofOp = { [K in keyof LoginOps]: LoginOps[K]['in'] extends { proof: string } ? K : never }[keyof LoginOps]
 const WITH_PROOF: Record<ProofOp, true> = {
   signOutAll: true, 'tokens.list': true, 'tokens.create': true, 'tokens.revoke': true, 'tokens.addSandbox': true,
   'sshKeys.list': true, 'sshKeys.add': true, 'sshKeys.remove': true, 'grant.make': true,
-  'certificates.list': true, 'certificates.make': true, 'certificates.revoke': true,
+  'certificates.list': true, 'certificates.make': true, 'certificates.revoke': true, 'certificates.require': true,
 }
 
 /** A call's body at most, in bytes; and a proof's length: as long as the executor takes one (its header limit) */

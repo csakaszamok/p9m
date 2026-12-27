@@ -176,9 +176,10 @@ services:
         condition: service_started
     labels:
       traefik.enable: "true"
-      # The UI, and the users' address (USER_HOST, sbx.<HOST_DOMAIN> when empty)
+      # The UI, and the users' address (USER_HOST, sbx.<HOST_DOMAIN> when empty). Port 80 alone: the web writes the HTTPS
+      # router itself, dynamic/console.yml, as it asks browsers for client certificates (services/consoleTls.ts)
       traefik.http.routers.p9m.rule: "Host(`${UI_HOST:-p9m.${HOST_DOMAIN:-lvh.me}}`) || Host(`${USER_HOST:-sbx.${HOST_DOMAIN:-lvh.me}}`)"
-      traefik.http.routers.p9m.entrypoints: web,websecure
+      traefik.http.routers.p9m.entrypoints: web
       traefik.http.routers.p9m.service: p9m
       traefik.http.services.p9m.loadbalancer.server.port: "3000"
       # The Hub's own host (HUB_ENABLED=true), served by Purgatorium; 404 while the Hub is off

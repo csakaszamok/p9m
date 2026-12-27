@@ -327,6 +327,8 @@ describe('what each call takes', () => {
     'certificates.list': [{ proof: P }],
     'certificates.make': [{ proof: P, name: 'phone' }, { proof: P, name: 'Ann’s phone', owner: 'ann@x.test' }],
     'certificates.revoke': [{ proof: P, id: 'ab12' }],
+    'certificates.check': [{}, { certificate: 'MII' }],
+    'certificates.require': [{ proof: P, on: true, certificate: 'MII' }, { proof: P, on: false }],
     'grant.make': [{ proof: P, for: { kind: 'sandbox', sandbox: 'p9m-a' } }, { proof: P, for: { kind: 'creator', sandbox: null }, owner: 'ann@x.test' }, { proof: P, for: { kind: 'keys', sandbox: 'p9m-a' } }],
     'grant.keys': [{ code: 'c' }],
     'grant.use': [{ code: 'c' }, { code: 'c', replaces: 'p9m_x', tokenName: 'n' }],

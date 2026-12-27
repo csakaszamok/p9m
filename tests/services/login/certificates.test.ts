@@ -172,3 +172,93 @@ describe('client certificates', () => {
     expect(() => start()).not.toThrow()
   })
 })
+
+describe('the switch: the console asks for one', () => {
+  /** As Traefik passes it on */
+  const shown = (m: MadeCertificate) => opened(m).certs[0].raw.toString('base64')
+  const cookie = (sub: string, role: 'user' | 'admin' = 'user') => createSession(sub, role, now, env)
+  const turn = (proof: string, on: boolean, certificate?: string) => core.call('certificates.require', { proof, on, ...(certificate ? { certificate } : {}) })
+  const isIn = (sub: string, certificate?: string) => core.proveNow({ session: cookie(sub), ...(certificate !== undefined ? { certificate } : {}) }).signedIn
+  let boss: MadeCertificate, ann: MadeCertificate
+  beforeEach(async () => {
+    boss = await make(session(BOSS, 'admin')); ann = await make(session(ANN))
+  })
+  const on = async () => expect(await turn(session(BOSS, 'admin'), true, shown(boss))).toEqual({ ok: true })
+
+  it('goes on only from the session of an admin who shows a valid certificate of their own', async () => {
+    const boss2 = session(BOSS, 'admin')
+    for (const c of [undefined, 'x', shown(ann)]) expect(await turn(boss2, true, c), c).toEqual({ ok: false })
+    await expect(turn(session(ANN), true, shown(ann))).rejects.toThrow(ProofRefused)
+    await expect(turn(session(ANN), false, shown(ann))).rejects.toThrow(ProofRefused)
+    // ADMIN_TOKEN's own admin has no browser that shows one
+    const root = await make(admin())
+    expect(await turn(admin(), true, shown(root))).toEqual({ ok: false })
+    expect(await core.call('certificates.check', {})).toMatchObject({ required: false, owner: null })
+    expect(isIn(ANN)).toBe(true)
+    await on()
+    expect(await core.call('certificates.check', { certificate: shown(ann) })).toEqual({ required: true, ca: JSON.parse(fs.readFileSync(at(), 'utf8')).ca.cert, owner: ANN })
+    // The way back in: the admin's proof alone (scripts/certificates.mjs)
+    expect(await turn(core.scriptProof(), false)).toEqual({ ok: true })
+    expect(isIn(ANN)).toBe(true)
+  })
+
+  it('a session counts only with a valid certificate of the same user', async () => {
+    await on()
+    expect(isIn(ANN, shown(ann))).toBe(true)
+    // A chain has the browser's own first
+    expect(isIn(ANN, `${shown(ann)},${shown(boss)}`)).toBe(true)
+    for (const [what, c] of Object.entries({ none: undefined, empty: '', "another user's": shown(boss), rubbish: 'AAAA', 'the CA itself': ca().raw.toString('base64'), 'its own second': `${shown(boss)},${shown(ann)}` })) expect(isIn(ANN, c), what).toBe(false)
+    // Changed on the way: the signature no longer fits
+    const raw = Buffer.from(shown(ann), 'base64'); raw[raw.length - 5] ^= 1
+    expect(isIn(ANN, raw.toString('base64'))).toBe(false)
+  })
+
+  it('of another CA with the same names and number: not ours', async () => {
+    await on()
+    const [real] = opened(ann).certs
+    const keys = forge.pki.rsa.generateKeyPair(1024), fake = forge.pki.createCertificate(), like = forge.pki.certificateFromPem(real.toString())
+    fake.publicKey = keys.publicKey; fake.serialNumber = like.serialNumber
+    fake.validity.notBefore = like.validity.notBefore; fake.validity.notAfter = like.validity.notAfter
+    fake.setSubject(like.subject.attributes); fake.setIssuer(like.issuer.attributes)
+    fake.sign(keys.privateKey, forge.md.sha256.create())
+    expect(isIn(ANN, new X509Certificate(forge.pki.certificateToPem(fake)).raw.toString('base64'))).toBe(false)
+  })
+
+  it('revoked: over at once; expired, or dropped from the list: too; a restart changes nothing', async () => {
+    const second = await make(session(ANN), 'laptop')
+    await on()
+    core = start()
+    expect([isIn(ANN), isIn(ANN, shown(ann)), isIn(ANN, shown(second))]).toEqual([false, true, true])
+    await core.call('certificates.revoke', { proof: proofOf({ session: cookie(ANN), certificate: shown(second) }), id: ann.info.id })
+    expect([isIn(ANN, shown(ann)), isIn(ANN, shown(second))]).toEqual([false, true])
+    const s = JSON.parse(fs.readFileSync(at(), 'utf8'))
+    expect(s.required).toBe(true)
+    fs.writeFileSync(at(), JSON.stringify({ ...s, certificates: s.certificates.filter((c: CertificateInfo) => c.id !== second.info.id) }))
+    expect(isIn(ANN, shown(second))).toBe(false)
+    now = T + 366 * 86_400_000
+    expect(isIn(BOSS, shown(boss))).toBe(false)
+  })
+
+  it("signing in: the admin's password needs the admin's, before it is looked at; the Hub and the tokens need none", async () => {
+    env.ADMIN_LOGIN = 'on'; env.ADMIN_USER = 'admin'; env.ADMIN_PASSWORD = 'right'
+    const root = await make(admin())
+    const signIn = (password: string, site: 'admin' | 'hub', certificate?: string) => core.call('adminSignIn', { user: 'admin', password, address: '1.2.3.4', site, ...(certificate ? { certificate } : {}) })
+    await on()
+    for (const c of [undefined, shown(boss)]) for (const password of ['right', 'wrong']) expect(await signIn(password, 'admin', c)).toEqual({ ok: false, why: 'certificate' })
+    expect(await signIn('right', 'admin', shown(root))).toMatchObject({ ok: true })
+    expect(await signIn('right', 'hub')).toMatchObject({ ok: true })
+    expect(core.proveNow({ authorization: 'Bearer admin-secret' }).signedIn).toBe(true)
+    const { token } = await core.call('tokens.create', { proof: proofOf({ session: cookie(ANN), certificate: shown(ann) }), name: 't', expiresIn: '30d', sandbox: null })
+    const own = core.proveNow({ authorization: `Bearer ${token}` })
+    expect(own.signedIn).toBe(true)
+    // It takes none away either
+    if (own.signedIn) await expect(core.call('certificates.revoke', { proof: own.proof, id: ann.info.id })).rejects.toThrow(ProofRefused)
+  })
+
+  it('a switch that is no yes or no: the file is refused, not read as off', async () => {
+    await on()
+    fs.writeFileSync(at(), fs.readFileSync(at(), 'utf8').replace('"required": true', '"required": "yes"'))
+    expect(() => isIn(ANN, shown(ann))).toThrow(/cannot be read/)
+    expect(start).toThrow(/cannot be read/)
+  })
+})
