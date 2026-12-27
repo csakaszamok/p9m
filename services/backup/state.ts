@@ -115,6 +115,8 @@ export function newBackupState(schedule: Schedule, now = new Date()): BackupStat
 
 /** A sandbox Purgatorium deleted and whose backups are still kept. */
 export interface DeletedSandbox { backupId: string; name: string; owner: string; runtime: string; deletedAt: string; backups: BackupEntry[]; lastRestore?: RestoreResult
+  /** The folder of the archive from the same delete; none before 0.29.4 */
+  archive?: string
   /** Its archive was deleted for good, and its backups with it: they leave the storage at the scheduler's next round */
   forget?: true }
 

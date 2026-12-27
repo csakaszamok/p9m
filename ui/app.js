@@ -1610,7 +1610,7 @@ const renderArchives = () => keepingSortFocus(() => {
   $('[data-archive-head]').innerHTML = archives.length ? P9mPanel.headRow('archives', cols, sorts.archives) : ''
   moreOf($('[data-archive-rows]'), 'archives', 'archived sandboxes')
   $('[data-archive-rows]').innerHTML = archives.length ? P9mPanel.sortRows(archives, cols, sorts.archives).map(a => `<tr>
-      <td>${esc(shortName(a.name))}${a.leftover ? ' <span class="muted" title="It was only half there when it was deleted: its data, without its settings">(data only)</span>' : ''}</td>${isAdmin ? `<td>${esc(a.owner)}</td>` : ''}
+      <td>${esc(shortName(a.name))}${a.leftover ? ' <span class="muted" title="It was only half there when it was deleted: its data, without its settings">(data only)</span>' : ''}${a.parts ? ' <span class="muted" title="It was not removed at the first try: another archive of this name may have the rest of its data">(in parts)</span>' : ''}</td>${isAdmin ? `<td>${esc(a.owner)}</td>` : ''}
       <td>${esc(new Date(a.archived_at).toLocaleString())}</td><td>${esc(archiveSize(a))}</td><td>${esc(P9mPanel.archiveKept(a)) || '<span class="muted">—</span>'}</td>
       <td><button class="danger" data-archive-delete="${esc(a.id)}">Delete…</button></td></tr>`).join('') : `<tr><td class="muted">No archived sandboxes.</td></tr>`
 })
@@ -1628,6 +1628,7 @@ function initArchived() {
     for (const part of ['name', 'type']) $(`[data-archive-${part}]`).textContent = shortName(chosen.name)
     $('[data-archive-size]').textContent = archiveSize(chosen)
     $('[data-archive-at]').textContent = new Date(chosen.archived_at).toLocaleString()
+    $('[data-archive-parts]').hidden = !chosen.parts
     $('[data-archive-images]').hidden = !chosen.images
     $('[data-archive-backups]').hidden = !chosen.backups
     $('[data-archive-backups-text]').textContent = `Also its ${P9mPanel.backupCount(chosen.backups)}`
@@ -1646,7 +1647,9 @@ function initArchived() {
       const { name, images, backups } = form.elements
       await api(`/archives/${encodeURIComponent(a.id)}`, { method: 'DELETE', body: JSON.stringify({ name: name.value, images: images.checked, backups: backups.checked }) })
       if (chosen === a) dlg.close()
-    } catch (e) { err.textContent = e.message; err.hidden = false } finally { button.disabled = false }
+    } catch (e) {
+      if (chosen === a && dlg.open) { err.textContent = e.message; err.hidden = false } else if (e.message !== 'signed out') alert(`${shortName(a.name)}: ${e.message}`)
+    } finally { button.disabled = false }
     // Also when it failed: some of it may be gone
     loadArchives()
   })

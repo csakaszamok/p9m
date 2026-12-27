@@ -430,6 +430,7 @@ export const ARCHIVED_VIEW_BODY = `
   <form method="dialog" data-archive-form>
     <h2>Delete <span data-archive-name></span> for good</h2>
     <p>Its settings and data (<span data-archive-size></span>, archived <span data-archive-at></span>) are deleted. Nobody can bring them back.</p>
+    <p class="warn" data-archive-parts hidden>This sandbox was not removed at the first try, so its data may be in two archives. Each may have what the other lacks: do not take one for a copy of the other.</p>
     <label class="check" data-archive-images hidden><input type="checkbox" name="images"> <span>Also the images pushed to the registry under this name</span></label>
     <label class="check" data-archive-backups hidden><input type="checkbox" name="backups"> <span data-archive-backups-text></span></label>
     <label>Type its name, <strong data-archive-type></strong><input name="name" required maxlength="100" autocomplete="off" autocapitalize="off" spellcheck="false"></label>

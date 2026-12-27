@@ -32,6 +32,10 @@ Two things are not part of the archive, so the dialog offers them as two boxes, 
 - **the images** pushed to the registry under the sandbox's name. They can go only while no sandbox has that name;
 - **the backups** kept from the same delete. They can no longer be restored at once, and the next upkeep of the backups deletes their data.
 
+Backups of a sandbox that was deleted before 0.29.4 are not offered here: they go by themselves after `BACKUP_KEEP_DELETED`.
+
+An archive marked **(in parts)** is from a delete that could not remove everything at the first try. The sandbox's data may then be in two archives, and neither is a copy of the other. While that sandbox is still there, such an archive cannot be deleted: some of the data may be only in it.
+
 The name stays its owner's, also without its archive. A personal access token cannot delete an archive, so an agent that deletes a sandbox by mistake has not lost it. The [audit log](audit-log.md) has every such delete as `archive.delete`.
 
 ## Restoring by hand

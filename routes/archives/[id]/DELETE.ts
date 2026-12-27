@@ -45,7 +45,7 @@ export default audited('DELETE archives/[id]', async (req: Request): Promise<Res
     addAuditDetail({ images: d.images, backups: d.backups, ...(d.size === null ? {} : { size: d.size }) })
     return Response.json({ deleted: id, images: d.images, backups: d.backups })
   } catch (err) {
-    if (name && (err as { imagesGone?: unknown }).imagesGone === true) forgetScans(name)
+    if (name && (err as { imagesGone?: unknown }).imagesGone === true) { forgetScans(name); addAuditDetail({ images: true }) }
     if (err instanceof ExecutorError && [400, 403, 404, 409].includes(err.status)) return Response.json({ error: err.message }, { status: err.status })
     throw err
   }

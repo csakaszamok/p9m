@@ -145,6 +145,7 @@ ARCHIVE=$(echo "$DEL" | grep -o '"archive":"[^"]*"' | cut -d'"' -f4)
 [ -n "$ARCHIVE" ] || fail "No archive path in response: $DEL"
 LOCAL="opt/archive/${ARCHIVE#/opt/archive/}"   # opt/archive/<owner>/<name>-<date>
 TOOK=$((SECONDS - START))
+[ ! -e "$LOCAL/not-all-removed" ] || fail "the archive says that not all of the sandbox was removed"
 pass "Archived to $ARCHIVE in $TOOK s"
 # The count is kept for 30 s
 counted() { [ "$(archived_count)" = $((HAD + 1)) ]; }

@@ -53,6 +53,7 @@ import { jobToCreate } from '../backup/restoreJobs'
 import { anyStartOf, claimStart, clearStartClaim, startBeside, startFrom, startInProgress, type StartClaim } from '../startClaim'
 import { backupState, MANIFEST_FILE, STATE_FILE, type BackupState } from '../backup/state'
 import { syncTree } from '../atomicWrite'
+import { UNFINISHED_FILE } from './archived'
 import { recordDeleted } from '../backup/stateWrite'
 import { hashPassword } from '../passwordHash'
 import { ownHostTaken, uiHost } from '../uiHost'
@@ -912,6 +913,7 @@ async function archive(name: string): Promise<string> {
   fs.mkdirSync(dest, { mode: 0o700 })
   await wholeOrGone(dest, async () => {
     fs.mkdirSync(`${dest}/volumes`)
+    fs.writeFileSync(`${dest}/${UNFINISHED_FILE}`, '')
     // A project teleported into the sandbox keeps its secrets in the inner Docker's claude_secrets volume: never archived
     for (const volume of volumes) await exportVolume(volume, `${dest}/volumes/${volume}.tar.gz`, volumeExcludes(volume), holdsDiskFile(meta?.runtime, volume))
     // Regular files only, nothing the sandbox could have planted (setuid files, devices, links). Nor what would not fit a
@@ -945,7 +947,7 @@ async function archive(name: string): Promise<string> {
     if (usesSystemVolume(dir)) noteArchived(name, true)
     await removeLive(name, dir, lost ? await listProjectVolumes(name) : volumes)
   })
-  if (backups) recordBackups(name, owner, meta?.runtime ?? '', backups)
+  if (backups) recordBackups(name, owner, meta?.runtime ?? '', path.basename(dest), backups)
   removeEmptyOwnerDir(dir)
   return dest
 }
@@ -967,6 +969,8 @@ async function archivedBefore(dest: string, work: () => Promise<void>): Promise<
     console.error(`[archive] ${dest} is whole, but not all of the sandbox could be removed. Deleted again, what is left gets an archive of its own: keep both`)
     throw err instanceof Error ? Object.assign(err, { archived: true }) : err
   }
+  // Left there, it only makes the final delete of this archive more careful
+  try { fs.rmSync(`${dest}/${UNFINISHED_FILE}`, { force: true }) } catch (err) { console.error('[archive] %s:', dest, err instanceof Error ? err.message : err) }
 }
 
 /** A sandbox's containers, volumes and directory. */
@@ -986,11 +990,11 @@ async function removeLive(name: string, dir: string, volumes: string[]): Promise
 }
 
 /** A deleted sandbox's backups are kept for BACKUP_KEEP_DELETED; an upload ahead has to go from the storage too. */
-function recordBackups(name: string, owner: string, runtime: string, { backupId, backups, aheadAt, foreign }: BackupState): void {
+function recordBackups(name: string, owner: string, runtime: string, archive: string, { backupId, backups, aheadAt, foreign }: BackupState): void {
   if (!backups.length && !aheadAt) return
   // Brought back from another server's backups, which that server may still make: not this one's to forget
   if (foreign) { console.log(`[archive] ${name}: its backups (${backupId}) stay in the storage: they may still be the old server's`); return }
-  try { recordDeleted({ backupId, name, owner, runtime, deletedAt: new Date().toISOString(), backups }) } catch (err) {
+  try { recordDeleted({ backupId, name, owner, runtime, archive, deletedAt: new Date().toISOString(), backups }) } catch (err) {
     console.error(`[archive] ${name}: its backups (${backupId}) stay in the storage:`, err instanceof Error ? err.message : err)
   }
 }
@@ -1022,6 +1026,7 @@ async function removeLeftover(name: string): Promise<string> {
     fs.mkdirSync(dest, { mode: 0o700 })
     await wholeOrGone(dest, async () => {
       fs.mkdirSync(`${dest}/volumes`)
+      fs.writeFileSync(`${dest}/${UNFINISHED_FILE}`, '')
       for (const volume of volumes) await exportVolume(volume, `${dest}/volumes/${volume}.tar.gz`, volumeExcludes(volume), holdsDiskFile(meta?.runtime, volume))
       fs.writeFileSync(`${dest}/manifest.json`, JSON.stringify({ name, owner: meta?.owner || 'admin', leftover: true, archived_at: archivedAt.toISOString(), volumes, secrets_excluded: true }, null, 2))
     })

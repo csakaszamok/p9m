@@ -49,7 +49,8 @@ function images(raw: string, owner: string, hours = 5) {
   names.startNameOwners()
 }
 const entry = { id: 'e1', at: ago(9).toISOString(), stoppedMs: null }
-const kept = (backupId: string, raw: string, owner: string, hours: number) => ({ backupId, name: `p9m-${raw}`, owner, runtime: 'gvisor', deletedAt: ago(hours).toISOString(), backups: [entry, { ...entry, id: 'e2' }] })
+/** archive: the folder's name of the archive from the same delete */
+const kept = (backupId: string, raw: string, owner: string, archive?: string, hours = 4) => ({ backupId, archive, name: `p9m-${raw}`, owner, runtime: 'gvisor', deletedAt: ago(hours).toISOString(), backups: [entry, { ...entry, id: 'e2' }] })
 const backups = (...list: object[]) => fs.writeFileSync(path.join(top, 'deleted.json'), JSON.stringify(list))
 const said = (p: Promise<unknown>) => p.then(() => 'done', (e: Error & { status?: number }) => `${e.status} ${e.message}`)
 
@@ -102,10 +103,18 @@ describe('the list of archives', () => {
     expect(await listArchives({ ...ann, sub: 'a$$b@x.test' })).toEqual([])
     expect(await listArchives(admin)).toHaveLength(1)
   })
+  it('one whose delete did not finish at once, and the next of that name: each may have what the other lacks', async () => {
+    const before = archive('shop', ANN, 90), first = archive('shop', ANN, 50), second = archive('shop', ANN, 49), later = archive('shop', ANN, 5)
+    archive('shop', BOB, 48); archive('blog', ANN, 48)
+    fs.writeFileSync(path.join(top, 'archive', ANN, first, 'not-all-removed'), '')
+    forgetArchivedOwners()
+    expect((await listArchives(admin)).filter(a => a.parts).map(a => a.id)).toEqual([second, first])
+    expect((await listArchives(ann)).map(a => a.id)).toEqual(expect.arrayContaining([before, later]))
+  })
   it('says what else is left: its images, and the backups kept from the same delete', async () => {
     const first = archive('shop', ANN, 50), second = archive('shop', ANN, 5)
     images('shop', ANN)
-    backups(kept('b1', 'shop', ANN, 49), kept('b2', 'shop', BOB, 4))
+    backups(kept('b1', 'shop', ANN, first), kept('b2', 'shop', BOB, second), kept('b3', 'shop', ANN))
     const by = async (id: string) => { const a = (await listArchives(ann)).find(x => x.id === id)!; return [a.images, a.backups] }
     expect([await by(first), await by(second)]).toEqual([[true, 2], [true, 0]])
     // Backups are off: their storage is out of reach
@@ -123,9 +132,12 @@ describe('deleting an archive for good', () => {
   it('its owner, with the name typed in; the other archives, the images and the backups stay', async () => {
     const id = archive('shop', ANN, 5), other = archive('shop', ANN, 50)
     images('shop', ANN)
-    backups(kept('b1', 'shop', ANN, 4))
+    backups(kept('b1', 'shop', ANN, id))
     expect(await deleteArchive(ann, { id, typed: ' shop ' })).toEqual({ name: 'p9m-shop', owner: ANN, size: expect.any(Number), images: false, backups: 0 })
     expect([there(ANN, id), there(ANN, other), fs.existsSync(repo('shop')), keptSandboxes().length]).toEqual([false, true, true, 1])
+    // Kept on purpose: never offered with another archive of that name
+    expect((await listArchives(ann)).map(a => a.backups)).toEqual([0])
+    expect(await said(deleteArchive(ann, { id: other, typed: 'shop', backups: true }))).toBe('409 its backups are no longer kept')
     // The last one: the owner's folder goes too, the archive folder stays
     await deleteArchive(ann, { id: other, typed: 'p9m-shop' })
     expect([fs.existsSync(path.join(top, 'archive', ANN)), fs.existsSync(path.join(top, 'archive')), await archivedOwners()]).toEqual([false, true, []])
@@ -159,6 +171,20 @@ describe('deleting an archive for good', () => {
     expect(await said(deleteArchive(ann, { id: going, typed: 'going' }))).toMatch(/^409 this sandbox is still being removed/)
     expect(there(ANN, going)).toBe(true)
   })
+  it('not while its sandbox is still there after a delete that failed half way: what went may be only here', async () => {
+    const id = archive('shop', ANN), note = path.join(top, 'archive', ANN, id, 'not-all-removed'), dir = path.join(top, 'sandboxes', ANN, 'p9m-shop')
+    const go = () => said(deleteArchive(ann, { id, typed: 'shop' }))
+    fs.writeFileSync(note, '')
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, 'docker-compose.yml'), 'services: {}\n')
+    forgetSandboxDir()
+    expect(await go()).toMatch(/^409 some data of the sandbox of this name may be only in this archive/)
+    expect(there(ANN, id)).toBe(true)
+    // Deleted again: the rest is in an archive of its own
+    fs.rmSync(dir, { recursive: true })
+    forgetSandboxDir()
+    expect(await go()).toBe('done')
+  })
   it('with its images: they go, and the name stays its owner\'s', async () => {
     const id = archive('shop', ANN)
     images('shop', ANN)
@@ -169,13 +195,13 @@ describe('deleting an archive for good', () => {
   it('its images may still be pushed to just after the delete: refused, and nothing is gone', async () => {
     const id = archive('shop', ANN, 0.01)
     images('shop', ANN, 0.01)
-    backups(kept('b1', 'shop', ANN, 0.005))
+    backups(kept('b1', 'shop', ANN, id, 0.005))
     expect(await said(deleteArchive(ann, { id, typed: 'shop', images: true, backups: true }))).toMatch(/^409 a push begun before/)
     expect([there(ANN, id), fs.existsSync(repo('shop')), keptSandboxes().length]).toEqual([true, true, 1])
   })
   it('with its backups: offered to nobody from then on, and due to leave the storage', async () => {
     const id = archive('shop', ANN)
-    backups(kept('b1', 'shop', ANN, 4), kept('b2', 'shop', BOB, 4))
+    backups(kept('b1', 'shop', ANN, id), kept('b2', 'shop', BOB, id))
     expect(sourceOf('b1')).not.toBeNull()
     expect(await deleteArchive(ann, { id, typed: 'shop', backups: true })).toMatchObject({ backups: 2 })
     expect([sourceOf('b1'), keptSandboxes().map(d => d.backupId), deletedSandboxes().length]).toEqual([null, ['b2'], 2])
@@ -184,7 +210,7 @@ describe('deleting an archive for good', () => {
   it('not while a new sandbox is being made from one of them, nor when there are none', async () => {
     const id = archive('shop', ANN), go = () => said(deleteArchive(ann, { id, typed: 'shop', backups: true }))
     expect(await go()).toBe('409 its backups are no longer kept')
-    backups(kept('b1', 'shop', ANN, 4))
+    backups(kept('b1', 'shop', ANN, id))
     restoring.ids = ['b1']
     expect(await go()).toMatch(/^409 a new sandbox is being made/)
     expect([there(ANN, id), keptSandboxes().length]).toEqual([true, 1])

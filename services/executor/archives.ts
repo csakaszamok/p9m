@@ -8,7 +8,7 @@ import { isAdmin } from '../canAccess'
 import { rawNameOf } from '../naming'
 import type { Principal } from '../principal'
 import { isRemoving } from '../removing'
-import { archiveDir, unsureOwner } from '../sandboxPaths'
+import { archiveDir, sandboxDir, unsureOwner } from '../sandboxPaths'
 import { archives, forgetArchivedOwners, type Archive } from './archived'
 import { ExecutorError } from './errors'
 import { clearName, imagesLeft } from './nameOwners'
@@ -28,14 +28,14 @@ const refused = (why: string) => new ExecutorError(409, why)
 const mayReach = (p: Principal, a: Archive): boolean =>
   isAdmin(p) || (p.role === 'user' && p.sandbox === undefined && p.creator === undefined && a.owner === p.sub && !unsureOwner(a.owner))
 
-/** The backups kept from the same delete: recorded after this archive was made, and before another of that name was */
-function backupsOf(a: Archive, all: Archive[], kept: DeletedSandbox[]): DeletedSandbox | null {
-  const from = Date.parse(a.at)
-  const next = Math.min(...all.filter(x => x.name === a.name && Date.parse(x.at) > from).map(x => Date.parse(x.at)))
-  return kept.find(d => {
-    const at = Date.parse(d.deletedAt)
-    return d.name === a.name && d.owner === a.owner && at >= from && at < next
-  }) ?? null
+/** The backups kept from the same delete, as that wrote it down; of an older delete none are told, never guessed by the time */
+const backupsOf = (a: Archive, kept: DeletedSandbox[]): DeletedSandbox | null => kept.find(d => d.archive === a.id && d.name === a.name && d.owner === a.owner) ?? null
+
+/** One of two that one delete made, as the first try did not remove everything: each may have what the other lacks */
+function inParts(a: Archive, all: Archive[]): boolean {
+  if (a.unfinished) return true
+  const before = all.filter(x => x.name === a.name && x.owner === a.owner && x.at < a.at).sort((x, y) => x.at < y.at ? 1 : -1)[0]
+  return before?.unfinished ?? false
 }
 
 /** None when backups are off: their storage is not reached then. Nor when the list cannot be read: the log says so */
@@ -76,8 +76,8 @@ export async function listArchives(p: Principal): Promise<ArchivedSandbox[]> {
     const raw = rawNameOf(a.name)
     out.push({
       id: a.id, name: a.name, owner: a.owner, archived_at: a.at, size,
-      ...(a.template ? { template: a.template } : {}), ...(a.runtime ? { runtime: a.runtime } : {}), ...(a.leftover ? { leftover: true as const } : {}),
-      images: raw !== null && imagesLeft(raw, a.owner), backups: backupsOf(a, all, kept)?.backups.length ?? 0,
+      ...(a.template ? { template: a.template } : {}), ...(a.runtime ? { runtime: a.runtime } : {}), ...(a.leftover ? { leftover: true as const } : {}), ...(inParts(a, all) ? { parts: true as const } : {}),
+      images: raw !== null && imagesLeft(raw, a.owner), backups: backupsOf(a, kept)?.backups.length ?? 0,
     })
   }
   return out.sort((a, b) => a.archived_at < b.archived_at ? 1 : -1)
@@ -98,8 +98,10 @@ export async function deleteArchive(p: Principal, { id, typed, images, backups }
   const [a] = found, raw = rawNameOf(a.name)
   if (![a.name, raw].includes(typed.trim())) throw new ExecutorError(400, `type its name, ${raw ?? a.name}, to delete it for good`)
   if (isRemoving(a.name) || pendingRemoval(a.name)) throw refused('this sandbox is still being removed: try again in a moment')
+  // The sandbox may have lost some of its data to this archive: it is then the only copy
+  if (a.unfinished && sandboxDir(a.name) !== null) throw refused('some data of the sandbox of this name may be only in this archive: delete that sandbox first')
   if (wasArchived(a.name)) throw refused('not all of this sandbox could be removed: delete the sandbox again first')
-  const kept = backups ? backupsOf(a, all, keptBackups()) : null
+  const kept = backups ? backupsOf(a, keptBackups()) : null
   if (backups && !kept) throw refused('its backups are no longer kept')
   const notRestoring = () => { if (kept && restoringFrom(kept.backupId)) throw refused('a new sandbox is being made from one of its backups: try again when it is done') }
   notRestoring()
