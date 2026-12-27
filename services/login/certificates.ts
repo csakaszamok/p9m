@@ -111,7 +111,7 @@ export function listCertificates(owner: string | undefined, env: NodeJS.ProcessE
   return load(env).certificates.filter(r => owner === undefined || r.owner === owner)
 }
 
-/** One at a time (the caller's to see to): it reads the list, makes keys, then writes it */
+/** One at a time (the caller's to see to), so that two never make a CA each */
 export async function makeCertificate(owner: string, name: string, now = new Date(), env: NodeJS.ProcessEnv = process.env): Promise<MadeCertificate | { error: string; status: 409 }> {
   const s = load(env)
   if (s.certificates.filter(r => r.owner === owner && counts(r, now)).length >= MAX_CERTIFICATES) return { error: `at most ${MAX_CERTIFICATES} certificates per user: revoke one first`, status: 409 }
@@ -135,7 +135,8 @@ export async function makeCertificate(owner: string, name: string, now = new Dat
   // Windows would ask to trust it for every website
   const p12 = forge.pkcs12.toPkcs12Asn1(keys.privateKey, [cert], password, { algorithm: '3des', friendlyName: `Purgatorium: ${name}` })
   const info: CertificateInfo = { id: cert.serialNumber, owner, name, created_at: now.toISOString(), expires_at: to.toISOString(), revoked_at: null }
-  save({ ca, certificates: [...s.certificates, info] }, env)
+  // Read anew: one may have been revoked while the keys were made
+  save({ ca, certificates: [...load(env).certificates, info] }, env)
   return { info, file: Buffer.from(forge.asn1.toDer(p12).getBytes(), 'binary').toString('base64'), password }
 }
 

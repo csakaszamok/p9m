@@ -4,7 +4,7 @@ import { login } from '../../../services/login/index'
 import { audited } from '../../../services/audit/audited'
 import { addAuditDetail, setAuditTarget } from '../../../services/audit/context'
 
-export const openapi = { mcp: false, summary: 'Revoke a client certificate (admin: anyone\'s). It stays in the list as revoked', tags: ['certificates'], security: [{ bearerAuth: [] }] }
+export const openapi = { mcp: false, summary: 'Revoke a client certificate (admin: anyone\'s). The list shows each user\'s 20 revoked last', tags: ['certificates'], security: [{ bearerAuth: [] }] }
 
 export default audited('DELETE certificates/[id]', async (req: Request): Promise<Response> => {
   const p = requirePrincipal(req)

@@ -138,6 +138,16 @@ describe('client certificates', () => {
     await expect(make(old)).rejects.toThrow(/signed out/)
   })
 
+  it('one revoked while another is being made stays revoked', async () => {
+    const lost = await make(session(ANN))
+    const making = make(session(BOB), 'pc')
+    await new Promise(r => setImmediate(r)) // its keys are being made
+    await core.call('certificates.revoke', { proof: admin(), id: lost.info.id })
+    const other = await making
+    const all = await core.call('certificates.list', { proof: admin() })
+    expect(all.map(c => [c.id, c.revoked_at !== null])).toEqual([[lost.info.id, true], [other.info.id, false]])
+  })
+
   it('the file holds the CA and the list, for its own user only, and neither the key nor the password of a certificate', async () => {
     const m = await make(session(ANN))
     expect(fs.statSync(at()).mode & 0o777).toBe(process.platform === 'win32' ? 0o666 : 0o600)

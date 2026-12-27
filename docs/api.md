@@ -76,7 +76,7 @@ Recorded with 0.26. Since 0.27 the server names the sandbox: leave `name` out, a
 | `DELETE` | `/tokens/self` | Revoke the access token that makes the call (the desktop app signing out, its SSH key out of the claude-code containers; `not_updated` as above); 400 for a session or the admin token |
 | `GET` | `/certificates` | Your client certificates, the admin everyone's (`id`, `owner`, `name`: the device, `created_at`, `expires_at`, `revoked_at`: `null` while it counts). Nothing asks for them yet ([Certificates](web-ui.md#certificates)) |
 | `POST` | `/certificates` | Make one for a device (`name`; `owner`: for another user, admin only). The answer has, this once, `file`: a `.p12` file in base64, and its `password`. Not with a personal access token (403) |
-| `DELETE` | `/certificates/:id` | Revoke one (the admin anyone's); it stays in the list as revoked |
+| `DELETE` | `/certificates/:id` | Revoke one (the admin anyone's); the list shows each user's 20 revoked last |
 | `GET` | `/names` | The names of deleted sandboxes, which stay their owners' (admin): `{ names }`, each with `name`, `owner` (`null`: not known), `removed_at` and `images` (whether the registry has something under it) |
 | `DELETE` | `/names/:name` | Free such a name (admin): its images are deleted from the registry, for good, then anybody may use it ([Security](security.md#a-removed-sandboxs-name-and-images)). `409` while there is a sandbox of that name and for 6 minutes after its delete, `404` for one nobody had |
 | `GET` | `/users` | Accounts (admin): first and last seen, last sign-in, sign-ins, sandboxes now and created, last API use |
