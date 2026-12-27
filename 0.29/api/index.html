@@ -2258,6 +2258,16 @@
 </tr>
 <tr>
 <td><code>GET</code></td>
+<td><code>/archives</code></td>
+<td><code>archives</code>: the archived sandboxes, your own or for the admin everybody's, each with <code>id</code>, <code>name</code>, <code>owner</code>, <code>archived_at</code>, <code>size</code> in bytes, <code>images</code> (some are left in the registry), <code>backups</code> (how many are kept)</td>
+</tr>
+<tr>
+<td><code>DELETE</code></td>
+<td><code>/archives/:id</code></td>
+<td><a href="../archive/#deleting-an-archive-for-good">Delete an archived sandbox for good</a>: <code>{"name": "&lt;its name&gt;"}</code> to confirm, with <code>"images": true</code> and <code>"backups": true</code> those too; 403 for a personal access token, 409 while it cannot be deleted yet</td>
+</tr>
+<tr>
+<td><code>GET</code></td>
 <td><code>/runtimes</code></td>
 <td>List the runtimes new sandboxes may use (<code>name</code>, <code>description</code>, <code>default</code>, and <code>missing</code>: why it cannot run on this host, or null, <code>docker</code>, <code>beta</code>, and <code>instant</code>: whether sandboxes of it are <a href="../resources/#ready-sandboxes">kept ready</a>; only those in <code>ALLOWED_RUNTIMES</code> when it is set; <code>gvisor</code> is left out where it cannot run, unless it is the default, the host is Docker Desktop or <code>ALLOWED_RUNTIMES</code> names it)</td>
 </tr>

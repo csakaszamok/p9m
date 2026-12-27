@@ -1,6 +1,6 @@
 # Delete = archive
 
-`DELETE /sandboxes/:name` never discards data. It:
+`DELETE /sandboxes/:name` never discards data; [deleting an archive for good](#deleting-an-archive-for-good) is a step of its own. It:
 
 1. stops the sandbox;
 1. writes every Docker volume of the sandbox's compose project to `opt/archive/<owner>/<name>-<timestamp>/volumes/<volume>.tar.gz` (the DinD data volume holds all inner images, containers and volumes, except `claude_secrets`, the secrets a project brought with `/p9m:teleport`: they never go into an archive, a `qemu` sandbox's neither, which keeps them beside its disk image, and a restored sandbox is teleported into again to get them);
@@ -17,13 +17,30 @@ grep -l '"leftover": true' opt/archive/*/*/manifest.json | xargs -r grep -L secr
 
 `tar tzf <folder>/volumes/<name>_docker_data.tar.gz | grep claude_secrets` shows whether one does. If so, delete that file, or the archive's whole folder, if you do not need it; Purgatorium does not use it.
 
-Afterwards the sandbox URL returns 404. **The name stays its owner's**: they can make or restore a sandbox of that name again and find the images they pushed to the registry; nobody else can, the admin neither, until the admin [frees the name](https://csakaszamok.github.io/p9m/0.29/security/#a-removed-sandboxs-name-and-images). Archives are never pruned automatically; expect a few hundred MB per sandbox, more with large images.
+Afterwards the sandbox URL returns 404. **The name stays its owner's**: they can make or restore a sandbox of that name again and find the images they pushed to the registry; nobody else can, the admin neither, until the admin [frees the name](https://csakaszamok.github.io/p9m/0.29/security/#a-removed-sandboxs-name-and-images). Archives are never deleted automatically; expect a few hundred MB per sandbox, more with large images.
 
 If the sandbox had [backups](https://csakaszamok.github.io/p9m/0.29/backups/index.md), they are kept as well, for `BACKUP_KEEP_DELETED` (30 days by default): its owner restores one as a new sandbox on the Backups page, which is easier than restoring the archive by hand below. A new sandbox with its name sees none of them.
 
 The volume tarballs are the volumes as they were, so whatever root in the sandbox put there is in them too: setuid files and, from a `sysbox` sandbox, device nodes. Treat them as untrusted. Restore them only onto a `nosuid,nodev` filesystem, or, as below, strip setuid and setgid bits and device nodes (other than the 0:0 overlay whiteouts) right after extracting, the sweep export-restore runs.
 
-Restoring by hand, an archive of any release, as root (only root can read the archive), in the folder of Purgatorium's `docker-compose.yml`. **If one delete left two archives, take each volume from the first archive that has it:** the second looks whole, usually with a `config/` and a normal manifest, but has only what was left by then.
+## Deleting an archive for good
+
+**Archived** in the web UI lists the archived sandboxes with their date, their size and what else is left of them: a user's own, for the admin everybody's. **Delete…** deletes one for good, once its name is typed in. Nobody can bring it back after that.
+
+Two things are not part of the archive, so the dialog offers them as two boxes, both empty at first:
+
+- **the images** pushed to the registry under the sandbox's name. They can go only while no sandbox has that name;
+- **the backups** kept from the same delete. They can no longer be restored at once, and the next upkeep of the backups deletes their data.
+
+Backups of a sandbox that was deleted before 0.29.4 are not offered here: they go by themselves after `BACKUP_KEEP_DELETED`.
+
+An archive marked **(in parts)** is from a delete that could not remove everything at the first try. The sandbox's data may then be in two archives, and neither is a copy of the other. While that sandbox is still there, such an archive cannot be deleted: some of the data may be only in it.
+
+The name stays its owner's, also without its archive. A personal access token cannot delete an archive, so an agent that deletes a sandbox by mistake has not lost it. The [audit log](https://csakaszamok.github.io/p9m/0.29/audit-log/index.md) has every such delete as `archive.delete`.
+
+## Restoring by hand
+
+An archive of any release, as root (only root can read the archive), in the folder of Purgatorium's `docker-compose.yml`. **If one delete left two archives, take each volume from the first archive that has it:** the second looks whole, usually with a `config/` and a normal manifest, but has only what was left by then.
 
 ```
 (set -e   # in a shell of its own, which stops at the first error

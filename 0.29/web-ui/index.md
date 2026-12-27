@@ -42,7 +42,7 @@ The account menu has a **Simple | Advanced** switch, remembered for the admin (s
 With `USER_CONSOLE=true` users, too, may sign in on `UI_HOST`, so that they can create a sandbox without any coding agent. They see the Simple view of their own sandboxes, and cannot switch to Advanced:
 
 - create a sandbox (from a template; Purgatorium names it), within the same limits as ever (`SANDBOX_QUOTA` and the rest);
-- wake it, put it to sleep or into deep sleep, change its sleep times, archive it;
+- wake it, put it to sleep or into deep sleep, change its sleep times, archive it, and [delete an archived one for good](https://csakaszamok.github.io/p9m/0.29/archive/#deleting-an-archive-for-good);
 - lock and unlock it;
 - open its apps, and **Let your agent deploy…**;
 - see and remove a [Claude login stored in it](https://csakaszamok.github.io/p9m/0.29/claude-desktop/index.md);
