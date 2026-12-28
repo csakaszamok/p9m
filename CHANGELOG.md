@@ -8,7 +8,6 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 - **A strict mode for client certificates:** Traefik lets nobody in from outside without one, so a stranger does not get as far as Purgatorium or a sandbox at all. The `-tcp` and `-docker` addresses are closed in it, so SSH into a sandbox too, and a sandbox does not see the console ([Security](docs/security.md#strict)). Turn it on under **Settings → mTLS certificates**, once everyone is asked for one ([Let nobody in without one](docs/web-ui.md#let-nobody-in-without-one)). It does not go on while a port of Purgatorium's own, such as `8081`, is open to other machines.
 - **An invitation link in the strict mode:** it opens on a new device that has no certificate yet, at `https://invite.<HOST_DOMAIN>`, from a small service of its own (`p9m-invite`) that is there only while an invitation is open ([Security](docs/security.md#invitations)). A link made before you turned the mode on does not open there: make a new one. The name `invite` is Purgatorium's own from now on: an app that was granted it needs another.
-
 - **Connect a project in the strict mode:** **Let your agent deploy…** gives a command that makes the project's `.p9m` folder on a computer without a certificate, once, within 5 minutes: a token and a client certificate for that one sandbox ([Let your agent deploy](docs/agents.md#docker-registry-export)).
 
 ### Changed
@@ -16,6 +15,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 - **Users have the web UI by default,** for their own sandboxes, in its Advanced view: `USER_CONSOLE` is `advanced` when `.env` does not set it. With `true` they have the Simple view only, with `false` the web UI is the admin's only, as before. An `.env` made from an earlier example has `USER_CONSOLE=false` and keeps it: write `advanced` there ([Upgrading](docs/upgrading.md#to-0300-the-server-can-ask-for-a-client-certificate)). A user who never chose a view starts in Advanced instead of Simple, and the users' own address says where the console is.
 - **The sandboxes come into Traefik through entrances of their own,** apart from the ones open to the network. Nothing opens or closes by it: the strict mode needs it. If an override file of yours publishes Traefik's ports, change it ([Upgrading](docs/upgrading.md#to-0300-the-server-can-ask-for-a-client-certificate)).
 - **A revoked certificate ends what is open too:** while the server asks for certificates, a terminal and a followed log end within 10 seconds. They stayed open until they were closed.
+
+### Fixed
+
+- **After a restart of Docker a sandbox could come back without one of its containers:** it ran, but its forwarded TCP ports did not work and it never fell asleep. Seen once, in a test.
 
 ## [0.29.7-preview] - 2026-12-28
 

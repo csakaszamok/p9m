@@ -1,6 +1,9 @@
 import { composeStop, startUnderWay } from '../compose'
 import { projectContainers } from '../docker'
 
+/** How long Docker's list may lag behind a stop that has ended */
+const LIST_TRIES = 20, LIST_PAUSE_MS = 100
+
 /** The looks under way, per sandbox: a second start waits for the first one's, instead of stopping what that one starts */
 const looks = new Map<string, Promise<void>>()
 
@@ -28,6 +31,10 @@ async function look(name: string, composePath: string): Promise<void> {
     if (!left.length || startUnderWay(composePath)) return
     console.log(`[start] ${name} is still falling asleep (${left.join(', ')}): started once all of it has stopped`)
     await composeStop(composePath)
+    // Docker's list may still call the last one running for a moment, and `docker compose start` goes by that list
+    for (let i = 0; i < LIST_TRIES && (await projectContainers(name)).some(c => c.state === 'running'); i++) {
+      await new Promise(res => setTimeout(res, LIST_PAUSE_MS))
+    }
   } catch (err) {
     // Not a reason to leave it asleep: if something is wrong, the start itself says what
     console.warn(`[start] ${name}: could not wait for the end of its stop (${err instanceof Error ? err.message : String(err)})`)
