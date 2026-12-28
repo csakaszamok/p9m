@@ -3,7 +3,7 @@ import type { Principal } from '../principal'
 import type { Check } from '../executor/schema'
 
 /**
- * What p9m-login signs: a proof of who is asking, and a user's SSH keys. A sealed text is `<JSON>.<signature>`: the
+ * What p9m-login signs: a proof of who is asking, a user's SSH keys, and what a client certificate opens. A sealed text is `<JSON>.<signature>`: the
  * JSON with every character past ASCII escaped (a header carries it; base64 would put a creator token's 3000 sandboxes
  * over the header limit), the signature Ed25519 over those bytes, base64url. Only types are taken from the web's and
  * the executor's side: the check of a principal's shape is passed in.
@@ -19,7 +19,7 @@ const SIGNATURE = /^[A-Za-z0-9_-]{86}$/
 const ASCII = /^[\x20-\x7e]+$/
 
 export type SealRefusal = 'missing' | 'malformed' | 'signature' | 'expired' | 'wrong use'
-type Use = 'executor' | 'ssh-keys'
+type Use = 'executor' | 'ssh-keys' | 'docker-keys'
 type Refused = { refused: SealRefusal }
 
 export function newKeyPair(): { privateKey: KeyObject; publicPem: string } {
@@ -92,6 +92,25 @@ export function verifyKeys(text: string, pub: KeyObject, nowMs = Date.now()): { 
   return typeof owner === 'string' && owner !== '' && Array.isArray(lines) && lines.every(l => typeof l === 'string')
     ? { owner, lines: lines as string[] }
     : { refused: 'malformed' }
+}
+
+/**
+ * That a client certificate counts, and whose it is: its owner's own, or the one of a program in one sandbox. to: the key
+ * of p9m-gateway, which it was shown to (services/gateway/box.ts): a sandbox's Docker keys go sealed to that one alone
+ */
+export type DockerPass = { to: string } & ({ sub: string; role: 'user' | 'admin' } | { program: string })
+
+export function signPass(p: DockerPass, key: KeyObject, nowMs = Date.now()): string {
+  return seal(p, 'docker-keys', key, nowMs)
+}
+
+export function verifyPass(text: string, pub: KeyObject, nowMs = Date.now()): DockerPass | Refused {
+  const opened = open(text, 'docker-keys', pub, nowMs)
+  if ('refused' in opened) return opened
+  const { to, sub, role, program } = opened.body, is = (v: unknown): v is string => typeof v === 'string' && v !== ''
+  if (is(to) && is(program) && sub === undefined && role === undefined) return { to, program }
+  if (is(to) && is(sub) && (role === 'user' || role === 'admin') && program === undefined) return { to, sub, role }
+  return { refused: 'malformed' }
 }
 
 /**

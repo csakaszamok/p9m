@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import yaml from 'js-yaml'
 import { _resetTraefikAddresses, refreshTraefikAddresses, takeCertificate } from '../../services/clientAddress'
-import { appsAsk, _resetAsked, certificatesAsked, closedYaml, consoleYaml, strictCa, strictNow, syncConsoleTls, turnOn, watchConsoleTls } from '../../services/consoleTls'
+import { appsAsk, _resetAsked, certificatesAsked, clientCa, closedYaml, consoleYaml, strictCa, strictNow, syncConsoleTls, turnOn, watchConsoleTls } from '../../services/consoleTls'
 import { setLoginForTests } from '../../services/login/index'
 import type { LoginApi } from '../../services/login/ops'
 
@@ -223,13 +223,14 @@ describe("the console's HTTPS router", () => {
       it('is as p9m-login says, over a restart without it too', async () => {
         const { s } = service({ required: true, strict: true, marked: true, ca: CA })
         // Nothing heard, and no file: it may be
-        expect([strictNow(), strictCa()]).toEqual([true, null])
+        expect([strictNow(), strictCa(), clientCa()]).toEqual([true, null, null])
         await syncConsoleTls()
+        expect(clientCa()).toBe(CA)
         expect([strictNow(), strictCa(), certificatesAsked(), text()]).toEqual([true, CA, true, consoleYaml(CA, 'strict')])
         _resetAsked(); loginSays(new Error('down')); await syncConsoleTls()
         expect([strictNow(), certificatesAsked(), text()]).toEqual([true, true, consoleYaml(CA, 'strict')])
         service({ ...s, required: false, strict: false }); await syncConsoleTls()
-        expect([strictNow(), strictCa(), text()]).toEqual([false, null, consoleYaml(CA)])
+        expect([strictNow(), strictCa(), clientCa(), text()]).toEqual([false, null, CA, consoleYaml(CA)])
         _resetAsked()
         expect(strictNow()).toBe(false)
       })

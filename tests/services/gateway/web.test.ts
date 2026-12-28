@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const is = vi.hoisted(() => ({ strict: false, ca: null as string | null, heard: true, shown: {} as Record<string, object> }))
-vi.mock('../../../services/consoleTls', () => ({ strictNow: () => is.strict, strictCa: () => is.ca, heard: () => is.heard }))
+const is = vi.hoisted(() => ({ strict: false, ca: null as string | null, any: null as string | null, heard: true, shown: {} as Record<string, object> }))
+const keys = vi.hoisted(() => vi.fn<(c: unknown, op: string, args: unknown) => Promise<{ sealed: string } | null>>(async () => ({ sealed: 'sealed' })))
+vi.mock('../../../services/executor', () => ({ executor: () => ({ call: keys }), systemCaller: (task: string) => ({ system: task }) }))
+vi.mock('../../../services/consoleTls', () => ({ strictNow: () => is.strict, strictCa: () => is.ca, clientCa: () => is.any, heard: () => is.heard }))
 vi.mock('../../../services/login/index', () => ({ login: () => ({ call: async (op: string, { certificate }: { certificate: string }) => {
   if (op !== 'certificates.check') throw new Error(op)
   return { required: true, strict: true, owner: null, sandbox: null, program: false, ...is.shown[certificate] }
@@ -11,15 +13,16 @@ vi.mock('../../../services/tcpRoutes', () => ({
   resolveTcpHost: vi.fn(async () => ({ host: 'p9m-a', port: 1 })), resolveDockerHost: vi.fn(async () => ({ host: 'p9m-a', port: 2 })),
   tcpSandboxOf: vi.fn((sni: string) => sni.startsWith('a-') ? 'p9m-a' : sni.startsWith('pool-') ? 'p9m-pool' : null),
   sshSandboxOf: vi.fn((sni: string) => sni.includes('-shell-tcp.') ? 'p9m-ssh' : null),
+  engineSandboxOf: vi.fn((sni: string) => sni === 'a-docker-tcp.x.test' ? 'p9m-a' : null), resolveEngine: vi.fn(async () => ({ host: 'p9m-a-frps', port: 3 })),
 }))
 vi.mock('../../../services/wake', () => ({ findSandboxDirByHost: vi.fn((sni: string) => sni.startsWith('a-') ? 'p9m-a' : null), primeSablierSession: vi.fn(async () => {}) }))
 import { gatewayAnswers } from '../../../services/gateway/web'
-import { resolveDockerHost, resolveTcpHost } from '../../../services/tcpRoutes'
+import { resolveDockerHost, resolveEngine, resolveTcpHost } from '../../../services/tcpRoutes'
 import { primeSablierSession } from '../../../services/wake'
 
 const web = gatewayAnswers({ pair: { key: 'the key', cert: 'the certificate' } })
 const signal = new AbortController().signal
-beforeEach(() => { Object.assign(is, { strict: false, ca: null, heard: true, shown: {} }); vi.unstubAllEnvs(); vi.clearAllMocks() })
+beforeEach(() => { Object.assign(is, { strict: false, ca: null, any: null, heard: true, shown: {} }); vi.unstubAllEnvs(); vi.clearAllMocks() })
 
 describe('what the web tells p9m-gateway', () => {
   it("where a connection goes: a TCP address, or a sandbox's dockerd", async () => {
@@ -32,6 +35,7 @@ describe('what the web tells p9m-gateway', () => {
     const primed = async (sni: string, through: boolean) => { vi.mocked(primeSablierSession).mockClear(); await web.call('traffic', { sni, through }); return vi.mocked(primeSablierSession).mock.calls }
     expect(await primed('a-docker.x.test', true)).toEqual([['p9m-a', 1]])
     expect(await primed('a-shell-tcp.x.test', false)).toEqual([['p9m-ssh', 1]])
+    expect(await primed('a-docker-tcp.x.test', false)).toEqual([['p9m-a', 1]])
     for (const [sni, through] of [['a-db-tcp.x.test', false], ['b-docker.x.test', true]] as const) expect(await primed(sni, through)).toEqual([])
   })
   it('in strict: whose certificate the gateway has to demand; closed without that CA; no answer before p9m-login gave one', async () => {
@@ -64,6 +68,26 @@ describe('what the web tells p9m-gateway', () => {
     expect(primeSablierSession).not.toHaveBeenCalled()
     await web.call('traffic', { sni: 'a-shell-tcp.x.test', through: false })
     expect(primeSablierSession).toHaveBeenCalledWith('p9m-ssh', 1)
+  })
+  it("a sandbox's Docker by a certificate: the executor says whether, and only then it is looked for; its keys go through sealed", async () => {
+    const engine = (sni: string) => web.call('engine', { sni, pass: 'the word' }, signal)
+    expect(await engine('a-docker-tcp.x.test')).toEqual({ host: 'p9m-a-frps', port: 3, name: 'p9m-a', sealed: 'sealed' })
+    expect(keys).toHaveBeenCalledWith({ system: 'tcp' }, 'dockerKeys.forGateway', { name: 'p9m-a', pass: 'the word' })
+    expect(resolveEngine).toHaveBeenCalledWith('p9m-a', { signal })
+    vi.mocked(resolveEngine).mockClear()
+    keys.mockResolvedValueOnce(null)
+    expect(await engine('a-docker-tcp.x.test')).toBeNull()
+    keys.mockRejectedValueOnce(new Error('403'))
+    await expect(engine('a-docker-tcp.x.test')).rejects.toThrow('403')
+    expect(resolveEngine).not.toHaveBeenCalled()
+    vi.mocked(resolveEngine).mockResolvedValueOnce(null)
+    expect(await engine('a-docker-tcp.x.test')).toBeNull()
+    keys.mockClear()
+    expect(await engine('a-db-tcp.x.test')).toBeNull()
+    expect(keys).not.toHaveBeenCalled()
+    // In every mode the gateway hears which CA that takes
+    is.any = 'the CA'
+    expect(await web.call('state', {})).toMatchObject({ closed: false, ca: null, engineCa: 'the CA' })
   })
   it('the certificate, and an id that is another one for another certificate or key', async () => {
     expect(await web.call('pair', {})).toEqual({ key: 'the key', cert: 'the certificate' })

@@ -3,10 +3,14 @@ import crypto from 'node:crypto'
 import http from 'node:http'
 import net from 'node:net'
 import tls from 'node:tls'
+import { Duplex } from 'node:stream'
 import { createGatewayClient } from '../../../services/gateway/client'
 import { runGateway } from '../../../services/gateway/main'
 import { startGatewayServer } from '../../../services/gateway/server'
 import type { GatewayApi, GatewayOps } from '../../../services/gateway/wire'
+import { sealTo } from '../../../services/gateway/box'
+import type { ForGateway, ForGatewayApi } from '../../../services/login/forGateway'
+import { generateCertBundle } from '../../../services/tls'
 import { certPair } from '../../helpers/certPair'
 import { testSocket } from '../../helpers/testSocket'
 
@@ -20,10 +24,10 @@ type Web = { [K in keyof GatewayOps]: (args: GatewayOps[K]['in'], signal?: Abort
 async function web(over: Partial<Web> = {}, path = testSocket()) {
   const calls: Array<[string, unknown]> = []
   const own = { ...certPair('*.x.test') }
-  const is = { closed: false, ca: null as string | null, pair: { key: own.key, cert: own.cert } }
+  const is = { closed: false, ca: null as string | null, engineCa: null as string | null, pair: { key: own.key, cert: own.cert } }
   const ops: Web = {
-    resolve: async () => null, traffic: async () => null,
-    state: async () => ({ closed: is.closed, ca: is.ca, pair: idOf(is.pair) }), pair: async () => is.pair, ...over,
+    resolve: async () => null, engine: async () => null, traffic: async () => null,
+    state: async () => ({ closed: is.closed, ca: is.ca, engineCa: is.engineCa, pair: idOf(is.pair) }), pair: async () => is.pair, ...over,
   }
   const api: GatewayApi = { call: (op, args, signal) => { calls.push([op, args]); return ops[op](args as never, signal) as never } }
   const server = await startGatewayServer({ path, api })
@@ -31,9 +35,11 @@ async function web(over: Partial<Web> = {}, path = testSocket()) {
   closers.push(stop)
   return { path, calls, is, stop, asked: (op: string) => calls.filter(([o]) => o === op).map(([, a]) => a) }
 }
-async function gateway(path: string, counts: (certificate: string) => Promise<boolean> = async () => { throw new Error('nobody asks') }) {
+type Login = { counts?: (certificate: string) => Promise<boolean>; pass?: (args: ForGateway['pass']['in']) => Promise<string | null> }
+async function gateway(path: string, { counts, pass }: Login = {}) {
+  const login = async (op: string, args: never) => { const f = { counts: counts && ((a: { certificate: string }) => counts(a.certificate)), pass }[op]; if (!f) throw new Error('nobody asks'); return f(args) }
   const said: string[] = []
-  const g = runGateway({ web: createGatewayClient({ path }), login: { call: (_, { certificate }) => counts(certificate) }, host: async () => '127.0.0.1', port: 0, everyMs: 20, log: l => { said.push(l) } })
+  const g = runGateway({ web: createGatewayClient({ path }), login: { call: login as ForGatewayApi['call'] }, host: async () => '127.0.0.1', port: 0, everyMs: 20, log: l => { said.push(l) } })
   closers.push(() => g.stop())
   const port = async () => { await vi.waitFor(() => expect(g.server()?.listening).toBe(true)); return (g.server()!.address() as net.AddressInfo).port }
   return { said, port, server: g.server }
@@ -47,6 +53,16 @@ async function connect(port: number, servername: string, own: { cert?: string; k
   const s = tls.connect({ port, host: '127.0.0.1', servername, rejectUnauthorized: false, ...own })
   s.on('error', () => {})
   closers.push(() => s.destroy())
+  await new Promise<void>((resolve, reject) => { s.once('secureConnect', resolve); s.once('close', () => reject(new Error('closed'))) })
+  return s
+}
+/** One that says in TLS that it has no more to send, and leaves the connection under it open: as Go's, so `docker exec -i` */
+async function connectAsDocker(port: number, servername: string, own: { cert: string; key: string }) {
+  const under = net.connect(port, '127.0.0.1').on('error', () => {})
+  closers.push(() => under.destroy())
+  const socket = new Duplex({ read() { under.resume() }, write(c, _e, cb) { under.write(c, cb) }, final(cb) { cb() }, destroy(e, cb) { under.destroy(); cb(e) } })
+  under.on('data', c => { if (!socket.push(c)) under.pause() }).on('end', () => socket.push(null)).on('close', () => socket.destroy())
+  const s = tls.connect({ socket, servername, rejectUnauthorized: false, ...own }).on('error', () => {})
   await new Promise<void>((resolve, reject) => { s.once('secureConnect', resolve); s.once('close', () => reject(new Error('closed'))) })
   return s
 }
@@ -109,7 +125,7 @@ describe('p9m-gateway asks the web', () => {
     const w = await web({ resolve: async () => ({ host: '127.0.0.1', port: target }) })
     const asked: string[] = []
     let known = false
-    const port = await (await gateway(w.path, async c => { asked.push(c); return known })).port()
+    const port = await (await gateway(w.path, { counts: async c => { asked.push(c); return known } })).port()
     const before = await connect(port, 'a-db-tcp.x.test')
     expect(await says(before, 'hi')).toBe('hi')
     w.is.ca = ca.cert
@@ -121,6 +137,54 @@ describe('p9m-gateway asks the web', () => {
     expect(await says(await connect(port, 'a-db-tcp.x.test', ann), 'hi')).toBe('hi')
     expect(w.asked('resolve').at(-1)).toEqual({ sni: 'a-db-tcp.x.test', ip: '127.0.0.1', through: false, certificate: der })
   })
+  it("a sandbox's Docker by a client certificate, with strict off too: it goes on with the sandbox's own keys, which the web cannot read", async () => {
+    // A dockerd as in a sandbox: only who has its own client certificate gets in
+    const its = generateCertBundle('10.0.0.1', 'p9m-a')
+    const dockerd = tls.createServer({ key: its.serverKey, cert: its.serverCert, ca: its.caCert, requestCert: true, rejectUnauthorized: true, allowHalfOpen: true }, s => {
+      s.on('error', () => {})
+      s.write(`${s.getPeerCertificate().subject.CN}: `)
+      s.pipe(s, { end: false })
+      // As `docker exec -i` with its input at an end: the answer comes after it
+      s.on('end', () => setTimeout(() => s.end(', and the end'), 100))
+    })
+    await new Promise<void>(r => dockerd.listen(0, '127.0.0.1', r)); closers.push(() => dockerd.close())
+    const ca = certPair('the CA'), ann = certPair('ann', { cn: 'the CA', key: ca.key }), stranger = certPair('ann')
+    let opens = false, counts = true, keysFor = 'p9m-a', to = ''
+    const w = await web({ engine: async ({ pass }) => {
+      expect(pass).toBe('signed')
+      return opens ? { host: '127.0.0.1', port: (dockerd.address() as net.AddressInfo).port, name: 'p9m-a', sealed: sealTo(to, keysFor, JSON.stringify({ ca: its.caCert, cert: its.clientCert, key: its.clientKey })) } : null
+    } })
+    const g = await gateway(w.path, { counts: async () => counts, pass: async a => { to = a.to; return counts ? 'signed' : null } })
+    const port = await g.port(), docker = (who?: { cert: string; key: string }) => connect(port, 'a-docker-tcp.x.test', who)
+    // No CA yet: nobody
+    await expect(docker(ann)).rejects.toThrow()
+    w.is.engineCa = ca.cert
+    await vi.waitFor(async () => { await docker(ann) })
+    for (const who of [undefined, stranger]) { const s = await docker(who).catch(() => null); if (s) await ends(s) }
+    expect(w.asked('resolve')).toEqual([])
+    const asked = w.asked('engine').length
+    counts = false
+    await ends(await docker(ann))
+    expect(w.asked('engine')).toHaveLength(asked)
+    counts = true
+    await ends(await docker(ann))
+    expect(w.asked('engine').length).toBeGreaterThan(asked)
+    opens = true
+    const s = await connectAsDocker(port, 'a-docker-tcp.x.test', ann), said: string[] = []
+    expect(s.getPeerCertificate().subject.CN).toBe('*.x.test')
+    s.on('data', d => { said.push(d.toString()) })
+    s.write('hi')
+    await vi.waitFor(() => expect(said.join('')).toBe('p9m-client: hi'))
+    s.end()
+    await ends(s)
+    expect(said.join('')).toBe('p9m-client: hi, and the end')
+    // Sealed about another sandbox: it goes nowhere, and the gateway goes on
+    keysFor = 'p9m-b'
+    await ends(await docker(ann))
+    keysFor = 'p9m-a'
+    await vi.waitFor(async () => expect(await says(await docker(ann), 'x')).toContain('p9m-client'))
+    expect(g.said.join('\n')).not.toMatch(/PRIVATE KEY|BEGIN/)
+  }, 30_000)
   it('it listens only once it has the certificate; another one after the web started again', async () => {
     const path = testSocket(), g = await gateway(path)
     await vi.waitFor(() => expect(g.said.join()).toContain('the web service does not answer'))

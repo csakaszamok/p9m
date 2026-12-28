@@ -1,5 +1,6 @@
 import { arrayOf, bool, name, nullable, object, oneOf, str, tagged, type Check } from '../executor/schema'
 import { CODE } from '../invite/answer'
+import { BOX_KEY } from '../gateway/box'
 import type { ForGateway } from './forGateway'
 import type { InvitesOps } from './invites'
 import { MAX_PROOF, type GrantFor, type LoginOps } from './ops'
@@ -41,6 +42,7 @@ export const CERTIFICATE = str(/^[A-Za-z0-9+/]+=*$/, MAX_CERTIFICATE)
 /** p9m-gateway's (forGateway.ts) */
 export const FOR_GATEWAY_SCHEMAS: { [K in keyof ForGateway]: Check<ForGateway[K]['in']> } = {
   counts: object<ForGateway['counts']['in']>({ certificate: CERTIFICATE }),
+  pass: object<ForGateway['pass']['in']>({ certificate: CERTIFICATE, to: str(BOX_KEY, 59) }),
 }
 
 export const LOGIN_SCHEMAS: { [K in keyof LoginOps]: Check<LoginOps[K]['in']> } = {

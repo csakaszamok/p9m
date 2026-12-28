@@ -77,6 +77,7 @@ const ALL_OPS = [
   'sandbox.generatedKey',
   'claudeCode.keys',
   'dockerKeys.rotate',
+  'dockerKeys.forGateway',
   'copyConsent.set',
   'copyConsent.take',
   'claudeLogin.forget',

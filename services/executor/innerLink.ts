@@ -44,7 +44,7 @@ function sayUnread(name: string, code: string): void {
 }
 
 /** Its keys as they are now. Which file is missing is not said */
-function keysOf(name: string): InnerKeys {
+export function keysOf(name: string): InnerKeys {
   const read = (f: string) => readSandboxFile(`${sandboxParent(name)}/${name}`, `certs/client/${f}`, 64 * 1024)
   try { return { ca: read('ca.pem'), cert: read('cert.pem'), key: read('key.pem') } } catch (err) {
     const code = String((err as NodeJS.ErrnoException).code ?? 'keys')

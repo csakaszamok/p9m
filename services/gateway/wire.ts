@@ -12,11 +12,16 @@ export interface GatewayOps {
    * dockerd, whose TLS is not ours. ip: the connection's address as its socket says it (Traefik's). certificate: the one it
    * showed, base64 of its DER; null: none was demanded */
   resolve: { in: { sni: string; ip: string | null; through: boolean; certificate: string | null }; out: Target | null }
+  /** A sandbox's Docker (<raw>-docker-tcp.<domain>). pass: p9m-login's word on the certificate shown. sealed: the
+   * sandbox's client keys, which only this gateway reads (box.ts), about name. null: there is none, it sleeps, or that
+   * certificate does not open it */
+  engine: { in: { sni: string; pass: string }; out: (Target & { name: string; sealed: string }) | null }
   /** Bytes go through a connection to this name: what keeps its sandbox awake, if anything does */
   traffic: { in: { sni: string; through: boolean }; out: null }
   /** closed: nobody gets in here now (strict, and its CA is lost). ca: strict's, every connection has to show a certificate
-   * of it. pair: which certificate to serve; another one: ask for it */
-  state: { in: {}; out: { closed: boolean; ca: string | null; pair: string } }
+   * of it. engineCa: a sandbox's Docker opens with a certificate of this one, in every mode; null: there is none yet.
+   * pair: which certificate to serve; another one: ask for it */
+  state: { in: {}; out: { closed: boolean; ca: string | null; engineCa: string | null; pair: string } }
   pair: { in: {}; out: { key: string; cert: string } }
 }
 
@@ -26,6 +31,7 @@ export interface GatewayApi { call<K extends keyof GatewayOps>(op: K, args: Gate
 const SNI = str(/^[\x21-\x7e]*$/, 255)
 export const GATEWAY_SCHEMAS: { [K in keyof GatewayOps]: Check<GatewayOps[K]['in']> } = {
   resolve: object<GatewayOps['resolve']['in']>({ sni: SNI, ip: nullable(str(/^[0-9a-fA-F.:]+$/, 45)), through: bool, certificate: nullable(CERTIFICATE) }),
+  engine: object<GatewayOps['engine']['in']>({ sni: SNI, pass: str(/^[\x20-\x7e]+$/, 4096) }),
   traffic: object<GatewayOps['traffic']['in']>({ sni: SNI, through: bool }),
   state: object<{}>({}),
   pair: object<{}>({}),

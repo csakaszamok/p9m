@@ -213,6 +213,8 @@ export function strictNow(): boolean {
 }
 /** The CA that Traefik demands a certificate of; null: not heard yet, not strict, or lost */
 export const strictCa = (): string | null => asked?.strict ? asked.ca : null
+/** The CA of the client certificates, in any mode: what a sandbox's Docker opens with (services/gateway). null: there is none, or not heard yet */
+export const clientCa = (): string | null => asked?.ca ?? null
 /** Whether p9m-login has said how it is since this process started */
 export const heard = (): boolean => asked !== null
 export function _resetAsked(): void { asked = null; apps = null }

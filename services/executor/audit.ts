@@ -24,6 +24,8 @@ export const READ_OPS: ReadonlySet<string> = new Set([
   'sandbox.remember',
   // Asked with every read of a sandbox's details, by nobody's wish: it looks at most once a minute and keeps what it saw
   'claudeLogin.refresh',
+  // With each connection to a sandbox's Docker through p9m-gateway, which logs it: some clients try a sleeping one all the time
+  'dockerKeys.forGateway',
   // recordTokens says which of them are worth an event
   'registry.token',
 ])

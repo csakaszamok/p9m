@@ -5,6 +5,8 @@ import { Duplex } from 'node:stream'
 import { readSni } from './sni'
 
 export interface Target { host: string; port: number }
+/** Where TLS goes on, with keys that this connection alone uses */
+export interface TlsTarget extends Target { tls: { servername: string; ca: string; cert: string; key: string } }
 const SSL_REQUEST = Buffer.from([0, 0, 0, 8, 0x04, 0xd2, 0x16, 0x2f])
 
 /** The open connections of a certificate are asked about this often, and end after this long without a yes: within ten seconds of its end */
@@ -67,6 +69,15 @@ export function startTcpGateway(opts: {
      * went through, either way (ms since the epoch). Returns its stop. */
     keepAlive?: (sni: string, lastTraffic: () => number) => () => void
   }
+  /** Names that open only with a certificate of this CA that `counts`, whether or not the others ask for one (a sandbox's
+   * dockerd, with its TLS ended here and begun again); no CA: they are closed */
+  engine?: {
+    match: (sni: string) => boolean
+    ca: () => string | null
+    resolve: (sni: string, signal: AbortSignal, certificate: string) => Promise<TlsTarget | null>
+    /** As passthrough's */
+    keepAlive?: (sni: string, lastTraffic: () => number) => () => void
+  }
 }): Promise<net.Server> {
   const log = opts.log ?? (line => console.log(`[tcp] ${line}`))
   // A client that reconnects in a loop (Docker Desktop to a sleeping sandbox's context) logs once in a while
@@ -103,10 +114,12 @@ export function startTcpGateway(opts: {
       buf = Buffer.concat([buf, chunk])
       const kind = classifyFirstBytes(buf)
       if (kind === 'more') return
-      if (kind === 'tls' && opts.passthrough) {
+      let engine = false
+      if (kind === 'tls' && (opts.passthrough || opts.engine)) {
         const sni = readSni(buf)
         if (sni === 'more') return // the rest of the ClientHello is on its way (the first-bytes timer still runs)
-        if (sni && opts.passthrough.match(sni)) {
+        engine = !!sni && opts.engine?.match(sni) === true
+        if (sni && opts.passthrough?.match(sni)) {
           client.off('data', onData)
           // Whose TLS is not ours cannot be asked for a certificate
           if (ca()) { logNoTarget(sni, 'closed while everybody has to show a certificate'); client.destroy(); return }
@@ -119,9 +132,9 @@ export function startTcpGateway(opts: {
       if (kind === 'other') { client.destroy(); return }
       if (kind === 'postgres') {
         client.write('S')
-        terminate(client, buf.subarray(SSL_REQUEST.length), timer)
+        terminate(client, buf.subarray(SSL_REQUEST.length), timer, false)
       } else {
-        terminate(client, buf, timer)
+        terminate(client, buf, timer, engine)
       }
     }
     client.on('data', onData)
@@ -132,25 +145,26 @@ export function startTcpGateway(opts: {
     const all = opts.closed?.(), demanded = ca() !== null
     for (const [c, showed] of open) if (all || (demanded && showed === false)) c.destroy()
     // Looked at here, every second: at the slower questions below it would come up to three seconds late
-    if (demanded) for (const e of shown.values()) if (Date.now() - e.sure > SURE_MS) end(e.by, 'nobody said that their certificate still counts')
+    for (const e of shown.values()) if ((demanded || e.always) && Date.now() - e.sure > SURE_MS) end(e.by, 'nobody said that their certificate still counts')
   }, 1_000).unref()
 
-  /** The certificates of the open connections: who they are, and when each was last asked about and still counted */
-  const shown = new Map<string, { sure: number; by: Set<tls.TLSSocket> }>()
-  const hold = (certificate: string, sure: number, secure: tls.TLSSocket) => {
-    const e = shown.get(certificate) ?? { sure, by: new Set() }
-    shown.set(certificate, e)
+  /** The certificates of the open connections: who they are, and when each was last asked about and still counted.
+   * always: those of `engine`, which need theirs in every mode; apart from the others with the same one */
+  const shown = new Map<string, { certificate: string; always: boolean; sure: number; by: Set<tls.TLSSocket> }>()
+  const hold = (certificate: string, always: boolean, sure: number, secure: tls.TLSSocket) => {
+    const id = `${always} ${certificate}`, e = shown.get(id) ?? { certificate, always, sure, by: new Set() }
+    shown.set(id, e)
     e.sure = Math.max(e.sure, sure)
     e.by.add(secure)
-    secure.once('close', () => { e.by.delete(secure); if (!e.by.size && shown.get(certificate) === e) shown.delete(certificate) })
+    secure.once('close', () => { e.by.delete(secure); if (!e.by.size && shown.get(id) === e) shown.delete(id) })
   }
   const end = (by: Set<tls.TLSSocket>, why: string) => { log(`${by.size} open connection${by.size === 1 ? '' : 's'} ended: ${why}`); for (const s of by) s.destroy() }
   const ask = setInterval(() => {
     const demanded = ca() !== null, now = Date.now()
-    for (const [certificate, e] of shown) {
+    for (const e of shown.values()) {
       // Nobody has to show one any more
-      if (!demanded) { e.sure = now; continue }
-      counts(certificate).then(yes => { if (yes) e.sure = Math.max(e.sure, now); else if (e.by.size) end(e.by, 'their certificate does not count any more') }, () => { /* asked again */ })
+      if (!demanded && !e.always) { e.sure = now; continue }
+      counts(e.certificate).then(yes => { if (yes) e.sure = Math.max(e.sure, now); else if (e.by.size) end(e.by, 'their certificate does not count any more') }, () => { /* asked again */ })
     }
   }, ASK_MS).unref()
   server.on('close', () => { clearInterval(cut); clearInterval(ask) })
@@ -215,8 +229,10 @@ export function startTcpGateway(opts: {
     })
   }
 
-  function terminate(client: net.Socket, first: Buffer, handshakeTimer: NodeJS.Timeout) {
-    const raw = withPrefix(client, first), ip = addressOf(client), demanded = ca()
+  function terminate(client: net.Socket, first: Buffer, handshakeTimer: NodeJS.Timeout, engine: boolean) {
+    const own = engine ? opts.engine : undefined, demanded = own ? own.ca() : ca()
+    if (own && !demanded) { logNoTarget('a sandbox\'s Docker by a certificate', 'closed, this server has no client certificates yet'); client.destroy(); return }
+    const raw = withPrefix(client, first), ip = addressOf(client)
     open.set(client, demanded !== null)
     // Throws for a certificate it cannot use, in a data handler: it would end the process
     let secure: tls.TLSSocket
@@ -239,7 +255,7 @@ export function startTcpGateway(opts: {
       const gone = new AbortController()
       secure.once('close', () => gone.abort())
       pending++
-      let target: Target | null = null
+      let target: Target & Partial<TlsTarget> | null = null
       try {
         const certificate = demanded && shownOf(secure, demanded)
         if (demanded) {
@@ -248,25 +264,30 @@ export function startTcpGateway(opts: {
           if (why) logNoTarget(sni, why)
           if (why || !certificate) { secure.destroy(); return }
           if (secure.destroyed) return
-          hold(certificate, asked, secure)
+          hold(certificate, !!own, asked, secure)
         }
-        target = await opts.resolve(sni, gone.signal, ip, certificate)
+        target = own ? certificate ? await own.resolve(sni, gone.signal, certificate) : null : await opts.resolve(sni, gone.signal, ip, certificate)
       } catch (err) { log(`${sni}: ${err instanceof Error ? err.message : err}`); secure.destroy(); return }
       finally { pending-- }
-      if (!target) { log(`${sni || '(no SNI)'}: no such address`); secure.destroy(); return }
+      if (!target) { if (own) logNoTarget(sni); else log(`${sni || '(no SNI)'}: no such address`); secure.destroy(); return }
       if (secure.destroyed) return // the client left while we were resolving (waking)
-      const upstream = net.connect(target.port, target.host)
+      let upstream: net.Socket
+      // Throws for keys it cannot use: they are read from the sandbox's folder
+      try { upstream = target.tls ? tls.connect({ ...target.tls, host: target.host, port: target.port }) : net.connect(target.port, target.host) } catch (err) {
+        log(`${sni}: ${err instanceof Error ? err.message : err}`); secure.destroy(); return
+      }
       upstream.on('error', err => { log(`${sni} → ${target!.host}:${target!.port}: ${err.message}`); secure.destroy() })
       secure.on('close', () => upstream.destroy())
       upstream.on('close', () => secure.destroy())
-      upstream.once('connect', () => {
+      const keepAlive = own ? own.keepAlive : opts.keepAlive
+      upstream.once(target.tls ? 'secureConnect' : 'connect', () => {
         log(`${sni} → ${target!.host}:${target!.port}`)
-        if (opts.keepAlive) {
+        if (keepAlive) {
           let lastTraffic = Date.now()
           const touch = () => { lastTraffic = Date.now() }
           secure.on('data', touch)
           upstream.on('data', touch)
-          secure.on('close', opts.keepAlive(sni, () => lastTraffic))
+          secure.on('close', keepAlive(sni, () => lastTraffic))
         }
         secure.pipe(upstream).pipe(secure)
         secure.resume()

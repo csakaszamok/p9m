@@ -302,6 +302,23 @@ describe('passthrough (-docker names)', () => {
     expect(await roundTrip(again, 'pong')).toBe('pong')
   })
 
+  it.each(['shop-docker', 'shop-db-tcp'])('%s: a slow reader gets the last bytes too, though the sandbox has closed', async name => {
+    const all = 4 * 1024 * 1024, big = Buffer.alloc(all, 'x')
+    const send = (s: net.Socket) => { s.on('error', () => {}); s.end(big) }
+    const plain = net.createServer(send), dockerd = tls.createServer(creds, send)
+    for (const s of [plain, dockerd]) { await new Promise<void>(r => s.listen(0, '127.0.0.1', r)); closers.push(() => s.close()) }
+    const at = (s: net.Server) => async () => ({ host: '127.0.0.1', port: (s.address() as net.AddressInfo).port })
+    const g = await startTcpGateway({ port: 0, host: '127.0.0.1', ...creds, resolve: at(plain), log: () => {}, passthrough: { match: sni => sni.includes('-docker.'), resolve: at(dockerd) } })
+    closers.push(() => g.close())
+    const c = tls.connect({ port: (g.address() as net.AddressInfo).port, host: '127.0.0.1', servername: `${name}.lvh.me`, ca: creds.cert })
+    closers.push(() => c.destroy())
+    let got = 0
+    const over = new Promise<void>(r => { c.once('close', () => r()); c.once('error', () => r()) })
+    c.on('data', d => { got += d.length; c.pause(); setTimeout(() => c.resume(), 1) })
+    await over
+    expect(got).toBe(all)
+  }, 30_000)
+
   it('other names still go the terminating way', async () => {
     const target = await echo()
     const port = await (async () => {
@@ -423,4 +440,51 @@ describe('while everybody has to show a certificate', () => {
     await c.ended
     expect(Date.now() - at).toBeLessThan(10_000)
   }, 20_000)
+  /** With names of a sandbox's Docker: they go on over TLS with keys of their own */
+  async function withEngine(o: { ca?: string | null; key?: string } = {}) {
+    const its = selfSigned('p9m-shop'), lines: string[] = [], resolved: string[] = [], is = { ca: o.ca === undefined ? root.cert : o.ca, strict: null as string | null, revoked: '' }
+    const dockerd = tls.createServer({ ...its, ca: its.cert, requestCert: true, rejectUnauthorized: true }, s => { s.on('error', () => {}); s.pipe(s) })
+    await new Promise<void>(r => dockerd.listen(0, '127.0.0.1', r)); closers.push(() => dockerd.close())
+    const target = await echo()
+    const g = await startTcpGateway({
+      port: 0, host: '127.0.0.1', ...creds, log: l => lines.push(l), ca: () => is.strict, counts: async c => c !== is.revoked,
+      resolve: async () => ({ host: '127.0.0.1', port: target.port }),
+      engine: {
+        match: sni => sni.includes('-docker-tcp.'), ca: () => is.ca,
+        resolve: async (sni, _signal, certificate) => { resolved.push(certificate); return { host: '127.0.0.1', port: (dockerd.address() as net.AddressInfo).port, tls: { servername: 'p9m-shop', ca: its.cert, cert: its.cert, key: o.key ?? its.key } } },
+      },
+    })
+    closers.push(() => g.close())
+    return { port: (g.address() as net.AddressInfo).port, is, lines, resolved }
+  }
+  const DOCKER = 'shop-docker-tcp.lvh.me'
+
+  it("a sandbox's Docker needs one in every mode; the other names only in strict", async () => {
+    const g = await withEngine()
+    for (const own of [{}, client(foreign), client(root, -1)]) expect(await knock(g.port, own, DOCKER).said).toBe('closed')
+    expect([g.resolved, await knock(g.port).said]).toEqual([[], 'ping'])
+    expect(await knock(g.port, good, DOCKER).said).toBe('ping')
+    g.is.strict = root.cert
+    expect([await knock(g.port).said, await knock(g.port, good, DOCKER).said, g.resolved]).toEqual(['closed', 'ping', [good.der, good.der]])
+    g.is.strict = g.is.ca = null
+    expect([await knock(g.port, good, DOCKER).said, await knock(g.port, good).said]).toEqual(['closed', 'ping'])
+  })
+  it("a sandbox's Docker, strict off: revoked while it is open, it ends within ten seconds; what asked for none stays", async () => {
+    const g = await withEngine()
+    const docker = knock(g.port, good, DOCKER), db = knock(g.port, good)
+    expect([await docker.said, await db.said]).toEqual(['ping', 'ping'])
+    const at = Date.now()
+    g.is.revoked = good.der
+    await docker.ended
+    expect(Date.now() - at).toBeLessThan(10_000)
+    expect(await roundTrip(db.s, 'pong')).toBe('pong')
+  }, 15_000)
+  it("a sandbox's Docker whose keys are unusable: that connection ends, nothing is thrown, and no key is in the log", async () => {
+    for (const key of ['', 'not a key', selfSigned('other').key]) {
+      const g = await withEngine({ key })
+      expect(await knock(g.port, good, DOCKER).said).toBe('closed')
+      expect(await knock(g.port).said).toBe('ping')
+      expect(g.lines.join('\n')).not.toMatch(/BEGIN|not a key/)
+    }
+  })
 })

@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { proofCheck, type ProofCheck } from '../../../services/executor/proof'
-import { newKeyPair, signKeys, signProof } from '../../../services/login/seal'
+import { newKeyPair, signKeys, signPass, signProof } from '../../../services/login/seal'
 import type { Principal } from '../../../services/principal'
 import { writeFileAtomic } from '../../../services/atomicWrite'
 
@@ -45,6 +45,19 @@ describe('who a proof is for', () => {
     expect(refusal(() => c.check(l.prove(ANN).replace('ann@', 'bob@')))).toEqual([401, 'proof: signature'])
     expect(refusal(() => c.check(l.prove(ANN, T - 60_000)))).toEqual([401, 'proof: expired'])
     expect(refusal(() => c.check(l.keys(ANN.sub, [])))).toEqual([401, 'proof: wrong use'])
+  })
+})
+
+describe('what a client certificate opens', () => {
+  it("p9m-login's word on it; anything else 403 with the reason only, 503 without a key", () => {
+    const keys = newKeyPair(), c = make(), pass = { to: 'a key', program: 'p9m-shop' }
+    expect(refusal(() => c.pass(signPass(pass, keys.privateKey, now)))[0]).toBe(503)
+    writeFileAtomic(keyFile, keys.publicPem, { mode: 0o444 })
+    expect(c.pass(signPass(pass, keys.privateKey, now))).toEqual(pass)
+    for (const [text, why] of [[signPass(pass, keys.privateKey, now - 60_000), 'expired'], [signProof(ANN, keys.privateKey, now), 'wrong use'], ['x', 'malformed']]) {
+      expect(() => c.pass(text)).toThrow(`pass: ${why}`)
+      expect(refusal(() => c.pass(text))[0]).toBe(403)
+    }
   })
 })
 

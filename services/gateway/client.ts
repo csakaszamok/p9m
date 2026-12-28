@@ -12,7 +12,7 @@ export function createGatewayClient(o: { path: string; timeoutMs?: number }): Ga
       const body = JSON.stringify(args)
       const req = http.request({ socketPath: o.path, method: 'POST', path: `/v1/${op}`, agent: false, signal, headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) } })
       const fail = (err: Error) => { clearTimeout(late); req.destroy(); reject(err) }
-      const late = setTimeout(() => fail(new Error('no answer in time')), o.timeoutMs ?? (op === 'resolve' ? RESOLVE_MS : OTHERS_MS))
+      const late = setTimeout(() => fail(new Error('no answer in time')), o.timeoutMs ?? (op === 'resolve' || op === 'engine' ? RESOLVE_MS : OTHERS_MS))
       req.on('error', fail)
       req.on('response', res => {
         const chunks: Buffer[] = []

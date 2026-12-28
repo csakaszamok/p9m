@@ -1,11 +1,12 @@
 import crypto from 'node:crypto'
 import { isAdminOwner } from '../allowlist'
 import { mayOpen } from '../appAccess/level'
-import { heard, strictCa, strictNow } from '../consoleTls'
+import { clientCa, heard, strictCa, strictNow } from '../consoleTls'
+import { executor, systemCaller } from '../executor'
 import { login } from '../login/index'
 import { ownerOfSandbox } from '../sandboxPaths'
 import { tcpTlsCredentials } from '../tcpCert'
-import { resolveDockerHost, resolveTcpHost, sshSandboxOf, tcpSandboxOf } from '../tcpRoutes'
+import { engineSandboxOf, resolveDockerHost, resolveEngine, resolveTcpHost, sshSandboxOf, tcpSandboxOf } from '../tcpRoutes'
 import { findSandboxDirByHost, primeSablierSession } from '../wake'
 import type { GatewayApi, GatewayOps } from './wire'
 
@@ -32,10 +33,17 @@ export function gatewayAnswers(o: { pair?: { key: string; cert: string } } = {})
       if (strictNow() && (through || !certificate || !await opens(sni, certificate))) return null
       return through ? resolveDockerHost(sni, { signal }) : resolveTcpHost(sni, { signal, ip })
     },
+    // The executor says whether that certificate opens it, before anybody hears whether it runs
+    engine: async ({ sni, pass }, signal) => {
+      const name = engineSandboxOf(sni)
+      const keys = name && await executor().call(systemCaller('tcp'), 'dockerKeys.forGateway', { name, pass })
+      const at = name && keys ? await resolveEngine(name, { signal }) : null
+      return name && keys && at ? { ...at, name, sealed: keys.sealed } : null
+    },
     // Neither a sandbox's dockerd nor its SSH passes Sablier: its session is renewed here. No other TCP address keeps a
     // sandbox awake
     traffic: async ({ sni, through }) => {
-      const sandbox = !through ? sshSandboxOf(sni) : strictNow() ? null : findSandboxDirByHost(sni)
+      const sandbox = !through ? sshSandboxOf(sni) ?? engineSandboxOf(sni) : strictNow() ? null : findSandboxDirByHost(sni)
       if (sandbox) void primeSablierSession(sandbox, 1)
       return null
     },
@@ -44,7 +52,7 @@ export function gatewayAnswers(o: { pair?: { key: string; cert: string } } = {})
     state: async () => {
       if (strictNow() && !heard()) throw new Error('the login service has not said yet who gets in')
       const ca = strictCa()
-      return { closed: strictNow() && !ca, ca, pair }
+      return { closed: strictNow() && !ca, ca, engineCa: clientCa(), pair }
     },
     pair: async () => ({ key, cert }),
   }

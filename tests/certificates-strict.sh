@@ -7,10 +7,12 @@
 #   - the -tcp addresses, SSH among them, get as far as p9m-gateway, which asks for the certificate itself: a revoked one,
 #     another user's, another sandbox's and one for a sandbox's apps open nothing and wake nothing, the owner's and its
 #     program's do;
+#   - so with a sandbox's Docker at its -docker-tcp address, in every mode: a build, run and exec with an input, without
+#     the sandbox's own keys;
 #   - so with Traefik or p9m-login restarted or stopped, dynamic/console.yml broken, empty or gone, certificates.json
 #     lost, and strict.json with it: never open, until scripts/certificates.mjs off, which works without a certificate;
 #   - it does not go on while p9m's own port is open to the network;
-#   - a terminal, a followed log and SSH end within 10 seconds once the certificate they came with is revoked;
+#   - a terminal, a followed log, SSH and `docker logs -f` end within 10 seconds once the certificate they came with is revoked;
 #   - from inside a sandbox the console is not there: no page, session, ADMIN_TOKEN or another token, only the sandbox's
 #     own token and the registry;
 #   - a device without a certificate opens an invitation link: the page and the certificate, once, from p9m-invite, at an
@@ -100,15 +102,22 @@ ssh_at() {
   IFS= read -r -t "${2:-5}" l < <(exec timeout "${2:-5}" openssl s_client -quiet -connect "$IP:443" -servername "${3:-$RAW-shell-tcp}.$HOST_DOMAIN" "${cert[@]}" </dev/null 2>/dev/null) || true
   case "$l" in SSH-*) echo SSH ;; '') echo nothing ;; *) echo "something else" ;; esac
 }
+# its_docker <certificate, or -> <docker args>: Docker's own command at the sandbox's -docker-tcp address, with no other keys
+its_docker() {
+  local cert=()
+  [ "$1" = - ] || cert=(--tlscert "$work/$1.pem" --tlskey "$work/$1.pem")
+  timeout 110 docker --host "tcp://$RAW-docker-tcp.$HOST_DOMAIN:443" --tls "${cert[@]}" "${@:2}"
+}
+docker_ps() { its_docker "$1" ps --format '{{.Image}}' > "$work/out" 2>"$work/why" && grep -q whoami "$work/out" && echo there || echo nothing; }
 knock_tcp() {
   local h c said pids=()
   tried=
   # Side by side: where Traefik has no way there, it finishes the handshake itself and says nothing, so each waits to its end
-  for h in "$RAW-shell-tcp" "$RAW-db-tcp" no-such-one-tcp; do for c in - other expired ${NOT_SSH:-}; do
+  for h in "$RAW-shell-tcp" "$RAW-db-tcp" "$RAW-docker-tcp" no-such-one-tcp; do for c in - other expired ${NOT_SSH:-}; do
     ssh_at "$c" 8 "$h" > "$work/knock.$h.$c" & pids+=("$!")
   done; done
   wait "${pids[@]}" || true
-  for h in "$RAW-shell-tcp" "$RAW-db-tcp" no-such-one-tcp; do for c in - other expired ${NOT_SSH:-}; do
+  for h in "$RAW-shell-tcp" "$RAW-db-tcp" "$RAW-docker-tcp" no-such-one-tcp; do for c in - other expired ${NOT_SSH:-}; do
     said=$(cat "$work/knock.$h.$c"); [ "$said" = nothing ] || tried+=" 443/$h/$c=open"
   done; done
   tried+=' '
@@ -174,10 +183,12 @@ open_as() { local n; for _ in 1 2 3 4 5 6; do count_anew; knock; n=$(counted); [
 open_as off; grep -Eq " 443/$UI_HOST/-=(200|302) " <<<"$tried" || fail "off: the console:$tried"
 if [ -n "$FULL" ]; then
   becomes SSH 60 "off: SSH without a certificate" ssh_at -
+  becomes there 60 "off: the sandbox's Docker with the admin's certificate" docker_ps admin
+  for c in - other expired user; do [ "$(docker_ps "$c")" = nothing ] || fail "off: the sandbox's Docker opens with this certificate: $c"; done
   GATE=; count_anew; knock_tcp; n=$(counted); GATE=p9m-gateway
   [[ "$n" =~ ^[1-9] ]] && [[ "$tried" == *" 443/$RAW-shell-tcp/-=open "* ]] || fail "off: the counter behind p9m-gateway counts nothing ($n):$tried"
 fi
-pass "off: the console, the sandbox's Docker and its SSH answer, and the counter sees it"
+pass "off: the console, the sandbox's Docker and its SSH answer, and the counter sees it; at its -docker-tcp address its Docker asks for a certificate"
 becomes 200 30 "the switch on, once Traefik passes the certificate on" switch admin true
 BY=admin
 becomes 403 20 "an address without a certificate" at - "no-such-app.$HOST_DOMAIN" /
@@ -227,6 +238,23 @@ if [ -n "$FULL" ]; then
   becomes in 60 "ssh with the certificate of the sandbox's program" over_ssh "$work/client.pem"
   [ "$(over_ssh)" = "not in" ] || fail "ssh gets in without a certificate"
   pass "SSH opens with the certificate of the sandbox's owner and of its program, and with no other"
+
+  # --- Its Docker, with Docker's own command
+  becomes there 30 "its Docker with the owner's certificate" docker_ps admin
+  becomes there 30 "its Docker with the certificate of the sandbox's program" docker_ps program
+  for c in - other expired $NOT_SSH; do [ "$(docker_ps "$c")" = nothing ] || fail "its Docker opens with this certificate: $c"; done
+  small=ghcr.io/csakaszamok/alpine:3.22
+  mkdir "$work/build"; head -c 3000000 /dev/urandom > "$work/build/blob"
+  printf 'FROM scratch\nCOPY blob /blob\nLABEL p9m.test=%s\n' "$RAW" > "$work/build/Dockerfile"
+  its_docker program build -t p9m-test:built "$work/build" > "$work/out" 2>&1 || fail "a build at its Docker: $(tail -5 "$work/out")"
+  [ "$(its_docker program image inspect -f '{{index .Config.Labels "p9m.test"}}' p9m-test:built 2>&1)" = "$RAW" ] || fail "its Docker does not have what was built"
+  its_docker program run -d --restart unless-stopped --name talker "$small" sh -c 'while :; do date; sleep 1; done' > "$work/out" 2>&1 || fail "docker run: $(tail -5 "$work/out")"
+  # The answer comes after the input is at an end
+  for how in "run -i --rm $small" "exec -i talker"; do
+    got=$(printf 'hello' | its_docker program $how sh -c 'cat; sleep 1; echo ", and the end"' 2>"$work/why") || fail "docker $how: $(tail -3 "$work/why")"
+    [ "$got" = 'hello, and the end' ] || fail "docker $how says: $got"
+  done
+  pass "its Docker opens with the certificate of the sandbox's owner and of its program, and with no other: a build, run and exec"
 fi
 
 code=$(me admin); expect 200 "$code" "the session with its certificate"
@@ -334,7 +362,8 @@ if [ -n "$FULL" ]; then
   code=$(api POST "/sandboxes/$FULL/stop"); expect 200 "$code" "putting the sandbox to sleep"
   for _ in $(seq 30); do [ "$(status)" = exited ] && break; sleep 2; done
   closed "asleep"
-  [ "$(status)" = exited ] || fail "a visitor without a certificate, or SSH with one that does not open it, woke it"
+  [ "$(docker_ps program)" = nothing ] || fail "its Docker answers while it is asleep"
+  [ "$(status)" = exited ] || fail "a visitor without a certificate, SSH with one that does not open it, or its Docker woke it"
   becomes 200 20 "asleep, the public app with a certificate" at user "$PUB" /
   if grep -q data-p9m-waiting "$work/body"; then
     grep -q ' data-ready-asks' "$work/body" || fail "the waiting page does not ask with the certificate"
@@ -360,17 +389,19 @@ if [ -n "$FULL" ]; then
   becomes SSH 60 "SSH once it is awake" ssh_at third
   stays_ssh ssh third &
   stays_ssh program program &
-  stay() { local w n=0 o=0; for w in terminal logs ssh; do [ ! -s "$work/$w.open" ] || n=$((n + 1)); [ ! -s "$work/$w.over" ] || o=$((o + 1)); done; case "$n $o" in '3 0') echo open ;; '3 3') echo over ;; *) echo "$n came, $o ended" ;; esac; }
-  becomes open 30 "a terminal, the logs and SSH" stay
+  becomes there 60 "its Docker once it is awake" docker_ps third
+  { its_docker third logs -f --tail 1 talker > "$work/docker.open" 2>/dev/null || true; date +%s > "$work/docker.over"; } &
+  stay() { local w n=0 o=0; for w in terminal logs ssh docker; do [ ! -s "$work/$w.open" ] || n=$((n + 1)); [ ! -s "$work/$w.over" ] || o=$((o + 1)); done; case "$n $o" in '4 0') echo open ;; '4 4') echo over ;; *) echo "$n came, $o ended" ;; esac; }
+  becomes open 30 "a terminal, the logs, SSH and docker logs -f" stay
   sleep 9; [ "$(stay)" = open ] || fail "a terminal, the logs and SSH, with their certificate: $(stay): $(head -c 300 "$work/terminal.open" "$work/logs.open" | tr -d '\0')"
   t=$(date +%s)
   code=$(https admin DELETE "/certificates/$(cat "$work/third.id")" -H "Cookie: $session"); expect 200 "$code" "revoking the certificate they came with"
   becomes over 20 "a terminal, the logs and SSH after that" stay
-  for w in terminal logs ssh; do
+  for w in terminal logs ssh docker; do
     [ $(( $(cat "$work/$w.over") - t )) -le 10 ] || fail "$w: open for $(( $(cat "$work/$w.over") - t )) s after its certificate was revoked"
-    [ "$w" = ssh ] || grep -aq 'does not count any more' "$work/$w.open" || fail "$w ends without saying why: $(tail -c 300 "$work/$w.open" | tr -d '\0')"
+    [ "$w" = ssh ] || [ "$w" = docker ] || grep -aq 'does not count any more' "$work/$w.open" || fail "$w ends without saying why: $(tail -c 300 "$work/$w.open" | tr -d '\0')"
   done
-  pass "a terminal, a followed log and SSH end with their certificate"
+  pass "a terminal, a followed log, SSH and docker logs -f end with their certificate"
   # What came with another one goes on, through a restart of the web service too
   docker compose restart p9m > "$work/up" 2>&1 || fail "restarting p9m: $(cat "$work/up")"
   answers || fail "p9m does not answer after its restart"

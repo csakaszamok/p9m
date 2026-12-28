@@ -110,3 +110,10 @@ describe('tcp addresses and app access', () => {
     expect(tcpAllowed({ 'p9m.tcp': 'yes' }, OWNER)).toBe(false)
   })
 })
+
+describe('the address of a sandbox\'s Docker', () => {
+  it('no app has a name that p9m-gateway takes for one', () => {
+    const named = (sub: string) => c('web', { 'p9m.subdomain': sub }, [{ IP: '0.0.0.0', PrivatePort: 5432, PublicPort: 5432, Type: 'tcp' }])
+    expect(tcpPortsOf('sb', [named('docker'), named('db-docker'), named('dockers')], 'lvh.me', PUBLIC).map(p => p.host)).toEqual(['sb-dockers-tcp.lvh.me'])
+  })
+})
