@@ -2312,7 +2312,7 @@
 </tr>
 <tr>
 <td><code>certificate.invite</code></td>
-<td>An invitation link to a client certificate is made (<code>name</code>, <code>sandbox</code>, <code>program</code>, <code>expires_at</code>, as above), never the link. Using it is a <code>certificate.create</code> with <code>invitation</code>, by its user <code>via</code> <code>one-time</code>; a link that gives nothing is a refused one, by <code>anonymous</code></td>
+<td>An invitation link to a client certificate is made (<code>name</code>, <code>sandbox</code>, <code>program</code>, <code>expires_at</code>, as above), never the link. Using it is a <code>certificate.create</code> with <code>invitation</code>, by its user <code>via</code> <code>one-time</code> (in the <a href="../security/#strict">strict mode</a> written some seconds later, with the time of the use as <code>used_at</code>); a link that gives nothing is a refused one, by <code>anonymous</code> (in the strict mode only in the log of <code>p9m-invite</code>)</td>
 </tr>
 <tr>
 <td><code>certificate.invite_cancel</code></td>

@@ -2384,7 +2384,7 @@
 <tr>
 <td><code>POST</code></td>
 <td><code>/certificates/invitations</code></td>
-<td>Make a link that gives one certificate, once, within 24 hours (body as for <code>POST /certificates</code>). The answer has, this once, its <code>url</code>. <code>409</code> without an <code>https://</code> <code>PUBLIC_URL</code>. Not with a personal access token (403)</td>
+<td>Make a link that gives one certificate, once, within 24 hours (body as for <code>POST /certificates</code>). The answer has, this once, its <code>url</code>. <code>409</code> without an <code>https://</code> <code>PUBLIC_URL</code>, and in the strict mode while the service <code>p9m-invite</code> does not run. Not with a personal access token (403)</td>
 </tr>
 <tr>
 <td><code>DELETE</code></td>
