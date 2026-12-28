@@ -751,7 +751,23 @@ function openExportDialog(name) {
   $('[data-export-download]').hidden = !ready
   $('[data-export-error]').hidden = true
   $('[data-export-progress]').hidden = true
+  // Nobody gets in without a certificate: the other ways would lead a machine that has none nowhere
+  const strict = 'strict' in document.body.dataset
+  for (const way of dlg.querySelectorAll('[data-way]')) way.hidden = (way.dataset.way === 'strict') !== strict
+  dlg.querySelector('.export-options').hidden = strict
+  $('[data-project-commands]').hidden = true
+  if (strict) for (const what of ['needs-certs', 'enable', 'plain', 'download']) $(`[data-export-${what}]`).hidden = true
   dlg.showModal()
+}
+async function projectCommand(b) {
+  const err = $('[data-export-error]')
+  b.disabled = true; err.hidden = true
+  try {
+    const { command, windows } = await api(`/sandboxes/${encodeURIComponent($('[data-export-dialog]').dataset.sandbox)}/project-command`, { method: 'POST' })
+    $('[data-project-sh]').textContent = command
+    $('[data-project-windows]').textContent = windows
+    $('[data-project-commands]').hidden = false
+  } catch (e) { err.textContent = e.message; err.hidden = false } finally { b.disabled = false }
 }
 function initExportDialog() {
   const form = $('[data-export-form]')
@@ -759,6 +775,8 @@ function initExportDialog() {
   form.addEventListener('click', async ev => {
     const env = ev.target.closest('[data-copy-env]')
     if (env) return void copyEnv($('[data-export-dialog]').dataset.sandbox, env, exportOptions())
+    const project = ev.target.closest('[data-project-command]')
+    if (project) return void projectCommand(project)
     const copy = ev.target.closest('[data-copy-from]')
     if (copy) {
       const el = copy.closest('.copy-line')?.querySelector(copy.dataset.copyFrom)

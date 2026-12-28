@@ -70,6 +70,7 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 | `sandbox.ports.update` | A VM sandbox's declared ports are replaced (`ports`: how many at each level, then each as `name:port/type` and who may open it, `public`, `certificate`, `domain`, `owner` or `invited(n)` with the number invited, the most open first, e.g. `1 public, 2 owner: web:8080/http public, …`; `none` for an empty list) |
 | `sandbox.app_ticket.create` | A one-time link to one of its non-public apps is made (`app`) |
 | `sandbox.project_link.create` | A single-use link to the project's `.p9m` folder is made |
+| `sandbox.project_command.create` | In the [strict mode](security.md#strict): a command is made that gives a project its `.p9m` folder, once. Using it is a `certificate.create` and a `token.create`, both with `invitation`, by the sandbox's owner `via` `one-time` |
 | `sandbox.project_dir.download` | That link is used: the `.p9m` folder with the Docker keys and a new token goes out (`token_id`) |
 | `sandbox.export` | The zip or `p9m.env` for coding agents is made (`kind`, `docker`, and the new token's `name`, `expires` and `token_id`) |
 | `sandbox.docker_keys.read` | The sandbox's Docker client keys are read (`GET /sandboxes/:name?include_keys=true`) |

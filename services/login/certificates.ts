@@ -31,7 +31,9 @@ export interface MadeCertificate { info: CertificateInfo; file: string; password
 export interface InvitationInfo extends CertificateScope { id: string; owner: string; name: string; created_at: string; expires_at: string }
 type Invitation = InvitationInfo & { hash: string }
 /** What a link gave at p9m-invite, which writes no audit log: id is the certificate's. Kept until the web has it in there */
-export interface InvitationUse extends CertificateScope { id: string; owner: string; name: string; expires_at: string; address: string; at: string }
+export interface InvitationUse extends CertificateScope { id: string; owner: string; name: string; expires_at: string; address: string; at: string; token?: UseToken }
+/** The access token given with it: a project's folder has both */
+export interface UseToken { id: string; expires_at: string | null }
 
 /** strict: never without required */
 interface Store { ca: { cert: string; key: string } | null; certificates: CertificateInfo[]; required: boolean; strict: boolean; invitations: Invitation[]; uses: InvitationUse[] }
@@ -75,7 +77,9 @@ const isInvitation = (v: unknown): v is Invitation => {
 }
 const isUse = (v: unknown): v is InvitationUse => {
   const r = (v ?? {}) as Record<string, unknown>
+  const t = r.token as Partial<UseToken> | null | undefined
   return isFor({ ...r, created_at: r.at }) && typeof r.address === 'string'
+    && (t === undefined || (typeof t?.id === 'string' && (t.expires_at === null || typeof t.expires_at === 'string')))
 }
 
 /** No file: none was made, or strict.json says that it is lost. One that is there and unreadable throws: written anew, it would lose the CA of every device */
@@ -224,10 +228,11 @@ const counted = (s: Store, owner: string, now: Date) => s.certificates.filter(r 
 /**
  * One at a time (the caller's to see to), so that two never make a CA each. invitation: the one it is made for, which is
  * used up in the same write; null when that is gone meanwhile. address: whose, when the web does not see it (uses).
+ * token: the one given with it
  */
 export async function makeCertificate(owner: string, name: string, scope: CertificateScope, now: Date, env: NodeJS.ProcessEnv, invitation: string, address?: string): Promise<MadeCertificate | { error: string; status: 409 } | null>
-export async function makeCertificate(owner: string, name: string, scope: CertificateScope, now?: Date, env?: NodeJS.ProcessEnv): Promise<MadeCertificate | { error: string; status: 409 }>
-export async function makeCertificate(owner: string, name: string, scope: CertificateScope, now = new Date(), env: NodeJS.ProcessEnv = process.env, invitation?: string, address?: string): Promise<MadeCertificate | { error: string; status: 409 } | null> {
+export async function makeCertificate(owner: string, name: string, scope: CertificateScope, now?: Date, env?: NodeJS.ProcessEnv, invitation?: undefined, address?: string, token?: UseToken): Promise<MadeCertificate | { error: string; status: 409 }>
+export async function makeCertificate(owner: string, name: string, scope: CertificateScope, now = new Date(), env: NodeJS.ProcessEnv = process.env, invitation?: string, address?: string, token?: UseToken): Promise<MadeCertificate | { error: string; status: 409 } | null> {
   const s = load(env)
   if (counted(s, owner, now) >= MAX_CERTIFICATES) return tooMany
   const [keys, ca] = await Promise.all([newKeys(2048), s.ca ?? newCa(now, env)])
@@ -247,7 +252,7 @@ export async function makeCertificate(owner: string, name: string, scope: Certif
   // Read anew: one may have been revoked, or the switch turned, while the keys were made
   const fresh = load(env)
   if (invitation !== undefined && !fresh.invitations.some(i => i.id === invitation)) return null
-  const uses = address === undefined ? fresh.uses : [...fresh.uses, { id: info.id, owner, name, ...scope, expires_at: info.expires_at, address, at: now.toISOString() }]
+  const uses = address === undefined ? fresh.uses : [...fresh.uses, { id: info.id, owner, name, ...scope, expires_at: info.expires_at, address, at: now.toISOString(), ...(token ? { token } : {}) }]
   save({ ...fresh, ca, certificates: [...fresh.certificates, info], invitations: fresh.invitations.filter(i => i.id !== invitation), uses }, env)
   return { info, file: Buffer.from(forge.asn1.toDer(p12).getBytes(), 'binary').toString('base64'), password, pem }
 }

@@ -3,6 +3,7 @@
 // garbled, and in an answer they end up in its context and transcript).
 import crypto from 'node:crypto'
 import { whichSandbox, type WhichSandbox } from './sandboxSsh'
+import { strictCa } from './consoleTls'
 import { dockerHostName } from './dockerAccess'
 import { publicTcp } from './publicPorts'
 import { userUrl } from './userHost'
@@ -76,7 +77,8 @@ export function projectLinkAnswer(sandbox: string, linkToken: string): { url: st
   return {
     url,
     expires_in: PROJECT_LINK_TTL_MS / 1000,
-    command: `curl -sf "${url}" | tar -x -C "<project folder>"`,
+    // Nobody gets as far as the link without one
+    command: `curl -sf ${strictCa() ? '--cert "<client.pem>" ' : ''}"${url}" | tar -x -C "<project folder>"`,
     context_commands: [
       `docker context rm -f ${ctx}`,
       `docker context create ${ctx} --docker "host=tcp://${publicTcp(dockerHostName(sandbox))},ca=${dir}/ca.pem,cert=${dir}/cert.pem,key=${dir}/key.pem"`,

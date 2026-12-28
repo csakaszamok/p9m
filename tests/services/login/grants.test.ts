@@ -16,6 +16,16 @@ describe('grants', () => {
     expect(g.take(code)).toBeNull()
   })
 
+  it('with a time of its own; some: while one still works', () => {
+    let now = T
+    const g = createGrants(() => now, 1000)
+    expect(g.some()).toBe(false)
+    const [a, b] = [g.make(ANN)!, g.make(ANN)!]
+    expect([g.some(), g.take(a), g.some()]).toEqual([true, ANN, true])
+    now = T + 1000
+    expect([g.some(), g.take(b)]).toEqual([false, null])
+  })
+
   it('an unknown code is nothing', () => {
     const g = createGrants(() => T)
     g.make(ANN)

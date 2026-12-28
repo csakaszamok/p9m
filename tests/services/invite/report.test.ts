@@ -7,7 +7,7 @@ const recordEvent = vi.fn(), auditOn = vi.fn(() => true)
 vi.mock('../../../services/audit/index', () => ({ recordEvent, auditOn }))
 
 const { _resetAsked, consoleYaml, syncConsoleTls } = await import('../../../services/consoleTls')
-const { invitationUrl } = await import('../../../services/invite/link')
+const { invitationUrl, projectCommands } = await import('../../../services/invite/link')
 const { setLoginForTests } = await import('../../../services/login/index')
 
 const CA = '-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n'
@@ -42,6 +42,17 @@ describe('what a link gave at p9m-invite', () => {
     await syncConsoleTls()
     expect(recordEvent).toHaveBeenCalledTimes(1)
   })
+  it('a token given with it is in the log too; both again when only one could be written', async () => {
+    const project = { ...USE, name: 'project 2027-01-01', sandbox: 'p9m-shop', program: true, token: { id: 'ab12', expires_at: '2027-04-01T00:00:00.000Z' } } as unknown as typeof USE
+    recordEvent.mockResolvedValueOnce({ seq: 1 }).mockResolvedValueOnce(null).mockResolvedValue({ seq: 2 })
+    const told = service([project])
+    await syncConsoleTls()
+    expect(told).toEqual([])
+    await syncConsoleTls()
+    expect(told).toEqual([[USE.id]])
+    expect(recordEvent.mock.calls.map(c => c[0].action)).toEqual(['certificate.create', 'token.create', 'certificate.create', 'token.create'])
+    expect(recordEvent.mock.calls[1][0]).toMatchObject({ ip: '203.0.113.9', target: { kind: 'token', name: 'ab12', owner: 'ann@x.test' }, detail: { name: 'project 2027-01-01', scope: 'p9m-shop', expires_at: '2027-04-01T00:00:00.000Z' } })
+  })
   it('one that could not be written stays; with the log off none does', async () => {
     recordEvent.mockResolvedValueOnce({ seq: 1 }).mockResolvedValue(null)
     const other = { ...USE, id: '5'.repeat(32), sandbox: 'p9m-shop', program: true } as unknown as typeof USE
@@ -52,6 +63,13 @@ describe('what a link gave at p9m-invite', () => {
     auditOn.mockReturnValue(false)
     await syncConsoleTls()
     expect(told).toEqual([[USE.id], [other.id]])
+  })
+})
+
+describe("a project's commands", () => {
+  it('ask at the invitations\' address, with the code in the body, and pipe in a shell that keeps bytes', () => {
+    const code = 'c'.repeat(43), get = `curl -sSf -d code=${code} https://invite.x.test/project | tar -xf -`
+    expect(projectCommands(code)).toEqual({ command: get, windows: `cmd /c "${get}"` })
   })
 })
 

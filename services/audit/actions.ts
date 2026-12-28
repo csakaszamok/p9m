@@ -105,6 +105,7 @@ export const ACTIONS: Record<string, ActionEntry> = {
   'PUT sandboxes/[name]/ports': { action: 'sandbox.ports.update', target: sandbox, detail: ['ports'] },
   'POST sandboxes/[name]/app-ticket': { action: 'sandbox.app_ticket.create', target: sandbox, detail: ['app'] },
   'POST sandboxes/[name]/project-link': { action: 'sandbox.project_link.create', target: sandbox },
+  'POST sandboxes/[name]/project-command': { action: 'sandbox.project_command.create', target: sandbox },
   'GET project-dir/[token]': { action: 'sandbox.project_dir.download', actor: 'handler', detail: ['token_id'] },
   'POST sandboxes/[name]/export': { action: 'sandbox.export', target: sandbox, detail: ['kind', 'docker', 'name', 'expires', 'token_id'] },
   'POST sandboxes/[name]/docker-keys': { action: 'sandbox.docker_keys.rotate', target: sandbox },

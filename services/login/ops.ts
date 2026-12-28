@@ -67,6 +67,8 @@ export interface LoginOps {
   'invitations.list': { in: { proof: string }; out: InvitationInfo[] }
   /** Not with a personal token's proof. What it was; null when there is no such open invitation for them */
   'invitations.cancel': { in: { proof: string; id: string }; out: InvitationInfo | null }
+  /** In strict alone: a command's code that gives a project's folder a token and a certificate for the sandbox, once, for 5 minutes (invites.ts). Not with a personal token's proof. owner: another's; only an admin's proof */
+  'projects.make': { in: { proof: string; sandbox: string; owner?: string }; out: { code: string } | { error: string; status: 400 | 409 } }
   /** The code is all it takes: whoever opens the link has no sign-in. null: unknown, used, cancelled, over, or its user may not sign in any more */
   'invitations.look': { in: { code: string }; out: { owner: string; name: string; sandbox: string | null; program: boolean; expires_at: string } | null }
   'invitations.use': { in: { code: string }; out: MadeCertificate | { error: string; status: 409 } | null }
@@ -119,7 +121,7 @@ const WITH_PROOF: Record<ProofOp, true> = {
   signOutAll: true, 'tokens.list': true, 'tokens.create': true, 'tokens.revoke': true, 'tokens.addSandbox': true,
   'sshKeys.list': true, 'sshKeys.add': true, 'sshKeys.remove': true, 'grant.make': true,
   'certificates.list': true, 'certificates.make': true, 'certificates.revoke': true, 'certificates.require': true,
-  'invitations.make': true, 'invitations.list': true, 'invitations.cancel': true,
+  'invitations.make': true, 'invitations.list': true, 'invitations.cancel': true, 'projects.make': true,
 }
 
 /** A call's body at most, in bytes; and a proof's length: as long as the executor takes one (its header limit) */

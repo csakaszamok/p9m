@@ -6,6 +6,7 @@ import { userConsoleMode, userUrl } from '../userHost'
 import { sandboxPrefix } from '../naming'
 import { repoInfo, type RepoInfo } from '../repoInfo'
 import { archiveKeepDays } from '../archiveKeep'
+import { strictCa } from '../consoleTls'
 import { viewOf, canSwitchView, themeOf } from '../userPrefs'
 import { recordSeen } from '../userStats'
 import { brandTitle, faviconTag, githubLinkEnabled, logoImg, titleSuffix } from './brand'
@@ -175,7 +176,7 @@ ${htmlTag(session.sub)}
 <link rel="stylesheet" href="/assets/style.css">
 ${faviconTag()}
 </head>
-<body data-view="${view}" data-mode="${mode}" data-role="${session.role}" data-sub="${escapeHtml(session.sub)}" data-prefix="${escapeHtml(sandboxPrefix())}" data-archive-days="${archiveKeepDays() ?? ''}" data-init-url="${escapeHtml(session.role === 'admin' ? publicUrl() : userUrl())}"${usualPorts() ? '' : ` data-app-protocol="${publicScheme()}:"`}>
+<body data-view="${view}" data-mode="${mode}" data-role="${session.role}" data-sub="${escapeHtml(session.sub)}" data-prefix="${escapeHtml(sandboxPrefix())}" data-archive-days="${archiveKeepDays() ?? ''}" data-init-url="${escapeHtml(session.role === 'admin' ? publicUrl() : userUrl())}"${strictCa() ? ' data-strict' : ''}${usualPorts() ? '' : ` data-app-protocol="${publicScheme()}:"`}>
 <header class="appbar">
   <button type="button" class="rail-toggle" data-rail-toggle aria-label="Menu" aria-expanded="true">${MENU_ICON}</button>
   ${brand}
@@ -229,6 +230,18 @@ const EXPORT_DIALOG = `
 <dialog data-export-dialog>
   <form method="dialog" data-export-form>
     <h2>Let your agent deploy</h2>
+    <section class="agent-way" data-way="strict" hidden>
+      <h3>Connect a project</h3>
+      <p class="muted">This server lets nobody in without a client certificate, so an agent needs one too. Run a command in a terminal, in your project's folder: it makes a <code>.p9m</code> folder there, with a new token and a certificate for this sandbox alone. Git leaves it out, and its README says how an agent uses it. The sandbox's Docker takes no connection from outside on this server.</p>
+      <div class="actions"><button type="button" class="primary" data-project-command>Get the command</button></div>
+      <div data-project-commands hidden>
+        <p>macOS, Linux, Git Bash:</p>
+        <div class="copy-line"><code data-project-sh></code><button type="button" class="link" data-copy-from="code">Copy</button></div>
+        <p>Windows, in PowerShell or the Command Prompt:</p>
+        <div class="copy-line"><code data-project-windows></code><button type="button" class="link" data-copy-from="code">Copy</button></div>
+        <p class="muted">It works once, for 5 minutes. Whoever runs it first gets the folder: send it to nobody.</p>
+      </div>
+    </section>
     <section class="agent-way" data-way="claude">
       <h3>Claude Code <small class="muted">recommended</small></h3>
       <ol>

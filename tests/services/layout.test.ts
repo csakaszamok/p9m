@@ -147,6 +147,13 @@ describe('renderPage: Simple / Advanced', () => {
     const claude = /<section class="agent-way" data-way="claude">[\s\S]*?<\/section>/.exec(dlg)?.[0] ?? ''
     const other = /<section class="agent-way" data-way="other">[\s\S]*?<\/section>/.exec(dlg)?.[0] ?? ''
     const options = /<details class="adv export-options">[\s\S]*?<\/details>/.exec(dlg)?.[0] ?? ''
+    const strict = /<section class="agent-way" data-way="strict" hidden>[\s\S]*?<\/section>/.exec(dlg)?.[0] ?? ''
+
+    it('where nobody gets in without a certificate: one command for a project folder, hidden until then', () => {
+      expect(strict).toMatch(/<button type="button"[^>]*data-project-command>Get the command<\/button>/)
+      for (const what of ['data-project-sh', 'data-project-windows']) expect(strict).toMatch(new RegExp(`<div class="copy-line"><code ${what}></code><button type="button" class="link" data-copy-from="code">Copy</button></div>`))
+      expect(strict).toContain('once, for 5 minutes')
+    })
 
     it('one title for both views', () => {
       expect(dlg).toContain('<h2>Let your agent deploy</h2>')
