@@ -106,7 +106,7 @@ While the server only asks for a certificate, a stranger still reaches its sign-
 Turn on **Ask everyone for a certificate** first, and let everybody try it. Then choose **Let nobody in without one** on the same page. More stops then than above:
 
 - **SSH and the other `…-tcp` addresses without a certificate**, open connections at once. With yours, or with one for [a program](#programs) in that sandbox, they open: **Connect…** in the sandbox's panel shows the commands. Not yet with Windows' own `ssh` (use WSL), nor for the [Claude desktop app's sessions](https://csakaszamok.github.io/p9m/0.29/claude-desktop/index.md). SSH to the server itself goes on as before;
-- **the `…-docker` addresses**, with a certificate too: `docker` and `docker compose` from your computer;
+- **the `…-docker` addresses**, with a certificate too. `docker` and `docker compose` from your computer work [at another address](https://csakaszamok.github.io/p9m/0.29/agents/#docker-with-a-client-certificate) with your certificate;
 - **an invitation link made before you turned this on**, on a device that has no certificate yet: cancel it and make a new one;
 - **whatever cannot show a certificate:** claude.ai's connector, webhooks from outside, a feed reader, a visitor of a public app;
 - **a sandbox that calls another sandbox's app** at its public address;
@@ -121,6 +121,7 @@ On **Settings → mTLS certificates → + New certificate** choose **A program o
 - in the API and MCP with an [access token](#access-tokens) **limited to that sandbox**, which has to be one of the sandbox's owner, as the certificate is;
 - in the registry with such a token or the sandbox's registry password: what may be pulled and pushed is as without a certificate;
 - it opens the sandbox's `public` and `certificate` apps;
+- it opens the sandbox's [Docker](https://csakaszamok.github.io/p9m/0.29/agents/#docker-with-a-client-certificate) at its `…-docker-tcp` address, without other keys;
 - in the [strict mode](#let-nobody-in-without-one) it opens the sandbox's SSH and its other `…-tcp` addresses, where the service's own login still follows.
 
 It opens no console, no Hub and no other sandbox, and no other token counts with it. A program that needs more, such as a script with `ADMIN_TOKEN` or a token for all your sandboxes, needs the `.pem` of a user's certificate: make one for *a device of a user*, and open **For a program** under the file. Whoever gets that one and the token can do all that the user can.

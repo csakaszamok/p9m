@@ -2243,7 +2243,7 @@
 <p>Turn on <strong>Ask everyone for a certificate</strong> first, and let everybody try it. Then choose <strong>Let nobody in without one</strong> on the same page. More stops then than above:</p>
 <ul>
 <li><strong>SSH and the other <code>…-tcp</code> addresses without a certificate</strong>, open connections at once. With yours, or with one for <a href="#programs">a program</a> in that sandbox, they open: <strong>Connect…</strong> in the sandbox's panel shows the commands. Not yet with Windows' own <code>ssh</code> (use WSL), nor for the <a href="../claude-desktop/">Claude desktop app's sessions</a>. SSH to the server itself goes on as before;</li>
-<li><strong>the <code>…-docker</code> addresses</strong>, with a certificate too: <code>docker</code> and <code>docker compose</code> from your computer;</li>
+<li><strong>the <code>…-docker</code> addresses</strong>, with a certificate too. <code>docker</code> and <code>docker compose</code> from your computer work <a href="../agents/#docker-with-a-client-certificate">at another address</a> with your certificate;</li>
 <li><strong>an invitation link made before you turned this on</strong>, on a device that has no certificate yet: cancel it and make a new one;</li>
 <li><strong>whatever cannot show a certificate:</strong> claude.ai's connector, webhooks from outside, a feed reader, a visitor of a public app;</li>
 <li><strong>a sandbox that calls another sandbox's app</strong> at its public address;</li>
@@ -2256,6 +2256,7 @@
 <li>in the API and MCP with an <a href="#access-tokens">access token</a> <strong>limited to that sandbox</strong>, which has to be one of the sandbox's owner, as the certificate is;</li>
 <li>in the registry with such a token or the sandbox's registry password: what may be pulled and pushed is as without a certificate;</li>
 <li>it opens the sandbox's <code>public</code> and <code>certificate</code> apps;</li>
+<li>it opens the sandbox's <a href="../agents/#docker-with-a-client-certificate">Docker</a> at its <code>…-docker-tcp</code> address, without other keys;</li>
 <li>in the <a href="#let-nobody-in-without-one">strict mode</a> it opens the sandbox's SSH and its other <code>…-tcp</code> addresses, where the service's own login still follows.</li>
 </ul>
 <p>It opens no console, no Hub and no other sandbox, and no other token counts with it. A program that needs more, such as a script with <code>ADMIN_TOKEN</code> or a token for all your sandboxes, needs the <code>.pem</code> of a user's certificate: make one for <em>a device of a user</em>, and open <strong>For a program</strong> under the file. Whoever gets that one and the token can do all that the user can.</p>
