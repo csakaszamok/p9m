@@ -447,6 +447,13 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
       expect(runs(f), f).toContain('gvisor.yml certificates-strict.sh')
     }
   })
+  it("the sandboxes' TCP and SSH addresses: a sandbox with a database and an SSH server", () => {
+    for (const f of ['services/gateway/main.ts', 'services/gateway/web.ts', 'services/tcpGateway.ts', 'services/tcpRoutes.ts']) {
+      expect(fs.existsSync(path.join(root, f)), f).toBe(true)
+      expect(runs(f), f).toContain('gvisor.yml templates.sh')
+    }
+    expect(runs('services/gateway/main.ts')).toContain('gvisor.yml certificates-strict.sh')
+  })
   it('login.sh runs with the admin password', () => {
     for (const f of ['sysbox.yml', 'gvisor.yml']) expect(load(f).jobs.e2e.steps.find(s => scriptOf(s) === 'login.sh')?.run, f).toContain('P9M_PASSWORD=')
   })

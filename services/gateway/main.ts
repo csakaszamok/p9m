@@ -1,0 +1,78 @@
+import dns from 'node:dns'
+import type net from 'node:net'
+import { startTcpGateway } from '../tcpGateway'
+import { startTrafficKeepAlive } from '../trafficKeepAlive'
+import { createGatewayClient } from './client'
+import { GATEWAY_NAME, GATEWAY_PORT } from './port'
+import { gatewaySocketPath, type GatewayApi } from './wire'
+
+/** The strict mode closes what is open here: within this, and the gateway's own second (tcpGateway.ts) */
+const EVERY_MS = 2_000
+
+/**
+ * p9m-gateway: the sandboxes' -tcp and -docker addresses (services/tcpGateway.ts), apart from the web, which it asks about
+ * everything. Without an answer no new connection gets anywhere, and what is open stays, as it was closed or not: the
+ * web's restart ends no SSH session. It listens once it has the certificate.
+ */
+export function runGateway(o: { web: GatewayApi; host: () => Promise<string>; port?: number; everyMs?: number; log?: (line: string) => void }): { stop(): void; server(): net.Server | null } {
+  const { web, log = line => console.log(`[tcp] ${line}`) } = o
+  let timer: NodeJS.Timeout, over = false, unanswered = false
+  let closed = true, server: net.Server | null = null
+  let pair: { id: string; key: string; cert: string } | null = null
+
+  /** Tells the web of traffic every everyMs with any; now: at once too */
+  const keepAwake = (through: boolean, everyMs: number, now: boolean) => (sni: string, lastTraffic: () => number) => {
+    const tell = () => { web.call('traffic', { sni, through }).catch(() => { /* said in look */ }) }
+    if (now) tell()
+    return startTrafficKeepAlive(lastTraffic, tell, everyMs)
+  }
+  const resolve = (through: boolean) => async (sni: string, signal: AbortSignal, ip: string | null = null) => {
+    try { return await web.call('resolve', { sni, ip, through }, signal) } catch (err) { if (signal.aborted) return null; throw err }
+  }
+  const listen = async () => startTcpGateway({
+    port: o.port ?? GATEWAY_PORT, host: await o.host(), log,
+    // Read for each connection: the web may have another one after its restart
+    get key() { return pair!.key }, get cert() { return pair!.cert },
+    closed: () => closed,
+    resolve: resolve(false),
+    // SSH: at once, as the sandbox may be about to fall asleep, then every 20 s: an idle_timeout may be under a minute
+    keepAlive: keepAwake(false, 20_000, true),
+    // <raw>-docker.<domain>: the sandbox's dockerd, TLS passed through untouched (its own CA and client certificates).
+    // Awake while bytes go through (a build, `docker logs -f`), not for a connection that is only open
+    passthrough: { match: sni => /^[^.]*-docker\./.test(sni), resolve: resolve(true), keepAlive: keepAwake(true, 60_000, false) },
+  })
+
+  async function look(): Promise<void> {
+    try {
+      const now = await web.call('state', {})
+      closed = now.closed
+      if (now.pair !== pair?.id) pair = { id: now.pair, ...await web.call('pair', {}) }
+      if (unanswered) log('the web service answers again')
+      unanswered = false
+    } catch (err) {
+      if (!unanswered) log(`the web service does not answer, no new connection goes through: ${err instanceof Error ? err.message : err}`)
+      unanswered = true
+    }
+    if (over) return
+    if (pair && !server) {
+      try {
+        server = await listen()
+        log('ready')
+        if (over) server.close()
+      } catch (err) { log(`cannot listen: ${err instanceof Error ? err.message : err}`) }
+    }
+    if (!over) timer = setTimeout(look, o.everyMs ?? EVERY_MS)
+  }
+  void look()
+  return { stop: () => { over = true; clearTimeout(timer); server?.close() }, server: () => server }
+}
+
+/** As PID 1: SIGTERM and SIGINT end it */
+export function runAsProcess(): void {
+  const gateway = runGateway({
+    web: createGatewayClient({ path: gatewaySocketPath() }),
+    // On the network it shares with Traefik alone, not on the sandboxes'
+    host: async () => (await dns.promises.lookup(GATEWAY_NAME, { family: 4 })).address,
+  })
+  for (const signal of ['SIGTERM', 'SIGINT'] as const) process.once(signal, () => { gateway.stop(); process.exit(0) })
+}

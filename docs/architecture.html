@@ -62,7 +62,7 @@
   <!-- ───────────── 1. Components ───────────── -->
   <h2>1. Components and the path of a request</h2>
   <figure>
-    <svg viewBox="0 0 1140 900" role="img" aria-label="A web request to a running sandbox passes Traefik's sandbox router and the Sablier middleware, then socat (by name), frps and the FRP tunnel to the app in the sandbox. A request for a sleeping sandbox finds no sandbox router and falls to Purgatorium's catch-all /wake, which checks the owner's limits and starts it. TLS TCP addresses and Docker access go through Purgatorium's TCP gateway. The registry asks Purgatorium for tokens and tells it about pushes, which Purgatorium scans for secrets. The web, p9m, has no way to Docker: it asks p9m-login who somebody is and p9m-executor to create, start or archive a sandbox. p9m-executor, Traefik and Sablier reach Docker through docker-filter, which alone has its socket. p9m-inner reads what the sandboxes' own Docker says.">
+    <svg viewBox="0 0 1140 900" role="img" aria-label="A web request to a running sandbox passes Traefik's sandbox router and the Sablier middleware, then socat (by name), frps and the FRP tunnel to the app in the sandbox. A request for a sleeping sandbox finds no sandbox router and falls to Purgatorium's catch-all /wake, which checks the owner's limits and starts it. TLS TCP addresses and Docker access go through p9m-gateway, which asks the web where each connection goes. The registry asks Purgatorium for tokens and tells it about pushes, which Purgatorium scans for secrets. The web, p9m, has no way to Docker: it asks p9m-login who somebody is and p9m-executor to create, start or archive a sandbox. p9m-executor, Traefik and Sablier reach Docker through docker-filter, which alone has its socket. p9m-inner reads what the sandboxes' own Docker says.">
       <defs>
         <marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker>
         <marker id="a1acc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#d07a2e"/></marker>
@@ -159,7 +159,7 @@
       <rect class="acc" x="500" y="420" width="300" height="196" rx="10"/>
       <text class="tb" x="650" y="446" text-anchor="middle">p9m, the web  :3000 (host :8081)</text>
       <text class="t" x="516" y="474">/wake: may it wake? the waiting page</text>
-      <text class="t" x="516" y="498">TCP gateway :4443 (-tcp, -docker)</text>
+      <text class="t" x="516" y="498">where a TCP connection goes</text>
       <text class="t" x="516" y="522">UI and API, terminal, logs</text>
       <text class="t" x="516" y="546">/v2/auth, push scans, access to apps</text>
       <text class="t" x="516" y="570">Sablier /metrics: time left</text>
@@ -167,12 +167,17 @@
 
       <path class="e" d="M424,194 C470,194 470,440 498,466" marker-end="url(#a1)"/>
       <text class="ts" x="430" y="186">/wake</text>
-      <path class="e" d="M424,264 C460,264 460,494 498,494" marker-end="url(#a1)"/>
       <path class="e" d="M424,332 C450,332 452,518 498,518" marker-end="url(#a1)"/>
 
-      <!-- TCP gateway to the sandbox -->
-      <path class="ed" d="M800,466 C920,466 1000,436 1010,366" marker-end="url(#a1)"/>
-      <text class="ts" x="812" y="486">TLS TCP / dockerd (frps)</text>
+      <!-- The TCP gateway: it asks the web, and connects to the sandbox -->
+      <rect class="acc" x="560" y="376" width="240" height="28" rx="8"/>
+      <text class="tb" x="680" y="395" text-anchor="middle">p9m-gateway  :4443</text>
+      <path class="e" d="M424,264 C470,264 480,390 558,390" marker-end="url(#a1)"/>
+      <line class="e" x1="650" y1="404" x2="650" y2="418" marker-end="url(#a1)"/>
+      <text class="ts" x="660" y="415">asks</text>
+      <line class="ed" x1="741" y1="376" x2="741" y2="216" marker-end="url(#a1)"/>
+      <text class="ts" x="733" y="290" text-anchor="end">TLS TCP, SSH,</text>
+      <text class="ts" x="733" y="305" text-anchor="end">dockerd</text>
 
       <!-- Registry -->
       <rect class="b" x="246" y="620" width="178" height="62" rx="8"/>
@@ -228,7 +233,7 @@
       <text class="ts" x="975" y="864" text-anchor="middle">/var/run/docker.sock</text>
       <line class="e" x1="975" y1="784" x2="975" y2="818" marker-end="url(#a1)"/>
     </svg>
-    <figcaption>A web request to a <strong>running</strong> sandbox goes through its <code>frps-&lt;name&gt;</code> router to <code>&lt;name&gt;-socat:8080</code> (by name, not by container address) → frps → tunnel → frpc → the app; Purgatorium does not carry it. Traefik only asks it who may open an app that is not public, so while it is down a running sandbox answers only if all its apps are public. The router lives on the socat container without <code>allownonrunning</code>: while the sandbox sleeps there is no router, and the request falls to the <code>p9m-wake</code> catch-all, where Purgatorium decides whether it may wake. The Sablier middleware on the router only renews the idle session; Sablier stops the group once it has had no traffic for <code>idle_timeout</code>. TLS TCP addresses (<code>*-tcp</code>) and Docker access (<code>*-docker</code>, TLS passed through to the sandbox's own dockerd) go through Purgatorium's TCP gateway, which also wakes the sandbox. The registry asks Purgatorium for tokens and tells it about every push, which Purgatorium scans for secrets. Purgatorium is four services: the web (<code>p9m</code>), <code>p9m-executor</code>, <code>p9m-login</code> and <code>p9m-inner</code>, with <code>docker-filter</code> between them and Docker (<a href="security/">Security</a>).</figcaption>
+    <figcaption>A web request to a <strong>running</strong> sandbox goes through its <code>frps-&lt;name&gt;</code> router to <code>&lt;name&gt;-socat:8080</code> (by name, not by container address) → frps → tunnel → frpc → the app; Purgatorium does not carry it. Traefik only asks it who may open an app that is not public, so while it is down a running sandbox answers only if all its apps are public. The router lives on the socat container without <code>allownonrunning</code>: while the sandbox sleeps there is no router, and the request falls to the <code>p9m-wake</code> catch-all, where Purgatorium decides whether it may wake. The Sablier middleware on the router only renews the idle session; Sablier stops the group once it has had no traffic for <code>idle_timeout</code>. TLS TCP addresses (<code>*-tcp</code>) and Docker access (<code>*-docker</code>, TLS passed through to the sandbox's own dockerd) go through <code>p9m-gateway</code>, which asks the web where each connection goes; the web has the sandbox woken first. The registry asks Purgatorium for tokens and tells it about every push, which Purgatorium scans for secrets. Purgatorium is six services: the web (<code>p9m</code>), <code>p9m-executor</code>, <code>p9m-login</code>, <code>p9m-inner</code>, <code>p9m-gateway</code> and <code>p9m-invite</code> (not drawn: the page of an invitation link in the strict mode), with <code>docker-filter</code> between them and Docker (<a href="security/">Security</a>).</figcaption>
   </figure>
 
   <!-- ───────────── 2. Lifecycle ───────────── -->
@@ -344,7 +349,7 @@
   <ul class="notes">
     <li><strong>Signing in needs <code>p9m-login</code>:</strong> the service that alone holds the sign-in secrets, the access tokens and the SSH keys (<code>data/login</code>). While it is down nobody can sign in or use the API; sandboxes run, wake and sleep as before.</li>
     <li><strong>Lists of containers, logs and terminals in a container need <code>p9m-inner</code>:</strong> the service that reads what a sandbox's own Docker says, with no rights on the host. While it is down these are missing; sandboxes run, wake and sleep as before.</li>
-    <li><strong>Waking needs Purgatorium:</strong> while <code>p9m</code> or <code>p9m-executor</code> is down, no sandbox can be woken. Without <code>p9m</code>, only running sandboxes whose apps are all public answer, and TLS TCP addresses and Docker access (through its TCP gateway) do not work.</li>
+    <li><strong>Waking needs Purgatorium:</strong> while <code>p9m</code> or <code>p9m-executor</code> is down, no sandbox can be woken. Without <code>p9m</code>, only running sandboxes whose apps are all public answer, and TLS TCP addresses and Docker access take no new connection; the open ones go on.</li>
     <li><strong>Restart policy:</strong> after a wake, only inner containers with <code>restart: unless-stopped</code> or <code>always</code> start again (an accepted, documented trade-off).</li>
     <li><strong>Activity:</strong> web requests and open Docker connections keep a sandbox awake; a TLS TCP connection alone (e.g. a database client) does not, and drops when the sandbox sleeps.</li>
     <li><strong>Isolation:</strong> <code>gvisor</code>, the default wherever Docker has it, puts a kernel in user space between the sandbox and the host's, and needs no KVM. <code>sysbox</code> runs a sandbox unprivileged but on the host's kernel. <code>kata</code> runs each sandbox in its own VM with its own kernel (a Linux host with KVM), for code you do not trust. <code>qemu</code> (beta) is a VM per sandbox too, for Docker Desktop on Windows with KVM.</li>

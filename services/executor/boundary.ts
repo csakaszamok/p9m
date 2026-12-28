@@ -39,7 +39,7 @@ export const MIXED_READS: Record<string, string[]> = {
 export const WEB_ONLY = [
   'services/appLinks.ts', 'services/appProbe.ts', 'services/repoInfo.ts', 'services/registryScans.ts',
   'services/portainerToken.ts', 'services/tokens.ts', 'services/session.ts', 'services/oidc.ts', 'services/principal.ts',
-  'services/tcpGateway.ts', 'services/tcpRoutes.ts', 'services/clientAddress.ts', 'services/loginGuard.ts', 'services/terminalServer.ts', 'services/wake.ts', 'services/innerCarrier.ts',
+  'services/tcpGateway.ts', 'services/tcpRoutes.ts', 'services/gateway/**', 'services/clientAddress.ts', 'services/loginGuard.ts', 'services/terminalServer.ts', 'services/wake.ts', 'services/innerCarrier.ts',
   'services/egress/dns.ts', 'services/egress/server.ts', 'services/egress/seen.ts', 'services/audit/syslog.ts', 'services/audit/forward.ts', 'services/ui/**',
   // The Hub but its settings (hub/config.ts reads only the environment)
   'services/hub/appStart.ts', 'services/hub/apps.ts', 'services/hub/feed.ts', 'services/hub/feedKey.ts', 'services/hub/images.ts', 'services/hub/list.ts', 'services/hub/names.ts', 'services/hub/page.ts', 'services/hub/router.ts', 'services/hub/session.ts', 'services/hub/votes.ts',
@@ -58,7 +58,9 @@ export const DOORS = ['services/executor/index.ts', 'services/executor/ops.ts', 
   // The web's own side: an old docker-compose.yml stops it, and the executor's audit events come into its log
   'services/executor/required.ts', 'services/executor/drain.ts',
   // Its refusal and its waiting are the login service's too (login/select.ts, login/index.ts): paths and numbers, no work
-  'services/executor/select.ts']
+  'services/executor/select.ts',
+  // Whether a value has a form: p9m-gateway's calls are checked with it too (gateway/wire.ts)
+  'services/executor/schema.ts']
 
 /**
  * The reader's own (p9m-inner): what a sandbox's Docker says is read there and nowhere else. INNER_SHARED: what the

@@ -3,6 +3,7 @@ import path from 'node:path'
 import yaml from 'js-yaml'
 import { writeFileAtomic } from './atomicWrite'
 import { appsDomain } from './domains'
+import { GATEWAY_NAME, GATEWAY_PORT } from './gateway/port'
 import { hubHost } from './hub/config'
 import { INVITE_NAME, INVITE_PORT } from './invite/port'
 import { reportUses } from './invite/report'
@@ -151,8 +152,12 @@ ${inviting ? `tcp:
     p9m-tcp:
       rule: ${JSON.stringify(`HostSNIRegexp(\`^[a-z0-9-]+-(tcp|docker)[.]${appsDomain(env).replaceAll('.', '[.]')}$\`)`)}
       entryPoints: [websecure]
-      service: p9m-tcp@docker
+      service: p9m-tcp
       tls: { passthrough: true }
+  services:
+    p9m-tcp:
+      loadBalancer:
+        servers: [{ address: "${GATEWAY_NAME}:${GATEWAY_PORT}" }]
 `}${ca ? `tls:
   options:
     default:

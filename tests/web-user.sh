@@ -155,11 +155,16 @@ if docker compose exec -T p9m cat /app/certs/tls.key >/dev/null 2>&1; then fail 
 docker compose exec -T p9m test -f /app/traefik-dynamic/tls.yml || fail "HTTPS is off"
 [ "$(docker compose exec -T p9m stat -c '%u:%g %a' /run/p9m-certs /run/p9m-certs/tls.json | tr -d '\r' | tr '\n' ' ')" = "10001:10001 700 10001:10001 400 " ] || fail "the copy: $(docker compose exec -T p9m stat -c '%n %u:%g %a' /run/p9m-certs /run/p9m-certs/tls.json 2>&1)"
 want=$(openssl x509 -in "$work/tls.crt" -noout -fingerprint -sha256 | cut -d= -f2)
-served() { docker compose exec -T p9m node -e 'const s = require("tls").connect({ port: 4443, host: "127.0.0.1", servername: "x-tcp.test", rejectUnauthorized: false }, () => { console.log(s.getPeerCertificate().fingerprint256); process.exit(0) }); s.on("error", e => { console.log(e.message); process.exit(1) })' 2>&1 | tr -d '\r'; }
+served() { docker compose exec -T p9m-gateway node -e 'const s = require("tls").connect({ port: 4443, host: "gateway.p9m.internal", servername: "x-tcp.test", rejectUnauthorized: false }, () => { console.log(s.getPeerCertificate().fingerprint256); process.exit(0) }); s.on("error", e => { console.log(e.message); process.exit(1) })' 2>&1 | tr -d '\r'; }
 got=''
 for _ in $(seq 1 15); do got=$(served || true); [ "$got" = "$want" ] && break; sleep 2; done
 [ "$got" = "$want" ] || fail "the TCP addresses' certificate is $got, not $want"
-pass "certs/ 0750 of a foreign group, its key 0600: the web serves that certificate, and nothing in certs/ changed"
+pass "certs/ 0750 of a foreign group, its key 0600: p9m-gateway serves that certificate, and nothing in certs/ changed"
+# Those addresses are p9m-gateway's alone, and it listens on Traefik's network with it only, not on the sandboxes'
+listens() { docker compose exec -T "$1" node -e 'const s = require("net").connect(4443, process.argv[1], () => { console.log("open"); process.exit(0) }); s.on("error", e => { console.log(e.code); process.exit(0) })' "$2" | tr -d '\r'; }
+[ "$(listens p9m 127.0.0.1) $(listens p9m-gateway 127.0.0.1) $(listens p9m p9m-gateway)" = "ECONNREFUSED ECONNREFUSED ECONNREFUSED" ] \
+  || fail "port 4443: $(listens p9m 127.0.0.1) in the web, $(listens p9m-gateway 127.0.0.1) in p9m-gateway, $(listens p9m p9m-gateway) from the web to p9m-gateway"
+pass "the web does not take the connections to the sandboxes' TCP addresses, and p9m-gateway does on its network with Traefik alone"
 
 oncerts 'rm -rf /c/*' || fail "could not empty certs/"
 restart "without a certificate"

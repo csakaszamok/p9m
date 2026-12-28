@@ -5,7 +5,9 @@ import os from 'node:os'
 import path from 'node:path'
 import yaml from 'js-yaml'
 import { BESIDE_USERS } from '../services/besideUsers'
+import { GATEWAY_NAME } from '../services/gateway/port'
 import { INVITE_NAME } from '../services/invite/port'
+import { GATEWAY_UID } from '../services/webData'
 
 const compose = yaml.load(fs.readFileSync(path.join(__dirname, '..', 'docker-compose.yml'), 'utf8')) as {
   services: Record<string, { environment?: Record<string, string>; command?: string[] }>
@@ -103,7 +105,7 @@ describe('docker-compose.yml', () => {
     const p9m = compose.services.p9m as { environment?: Record<string, string>; labels?: Record<string, string> }
     expect(p9m.environment?.APPS_DOMAIN).toBe('${APPS_DOMAIN:-}')
     // Their router is dynamic/console.yml's, as it goes in strict (services/consoleTls.ts): none that would stay
-    expect(Object.keys(p9m.labels ?? {}).filter(l => l.startsWith('traefik.tcp.'))).toEqual(['traefik.tcp.services.p9m-tcp.loadbalancer.server.port'])
+    expect(Object.keys(p9m.labels ?? {}).filter(l => l.startsWith('traefik.tcp.'))).toEqual([])
   })
   describe('the public ports', () => {
     it('tests/compose/ports.yml gives Traefik the ports of docker-compose.yml, not some of its own', () => {
@@ -337,7 +339,7 @@ describe('docker-compose.yml', () => {
       const once = services['p9m-web-data']
       expect(once.image).toBe(web.image)
       expect(once.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/webDataRun.ts'])
-      expect(once.volumes).toEqual(['./data:/app/data', './data/executor:/app/data/executor:ro', './dynamic:/app/traefik-dynamic', 'p9m_web:/run/p9m-web', './certs:/app/certs:ro', 'p9m_certs:/run/p9m-certs', 'p9m_inner_ops:/run/p9m-inner-ops', 'p9m_inner_carry:/run/p9m-inner-carry'])
+      expect(once.volumes).toEqual(['./data:/app/data', './data/executor:/app/data/executor:ro', './dynamic:/app/traefik-dynamic', 'p9m_web:/run/p9m-web', './certs:/app/certs:ro', 'p9m_certs:/run/p9m-certs', 'p9m_inner_ops:/run/p9m-inner-ops', 'p9m_inner_carry:/run/p9m-inner-carry', 'p9m_gateway:/run/p9m-gateway'])
       expect(once.environment).toEqual({ P9M_COMPOSE: '0.27', WEB_USER: '${WEB_USER:-}' })
       // The lists are out of data/ before it gives the web what is there
       expect(once.depends_on).toEqual({ 'p9m-login-data': { condition: 'service_completed_successfully' } })
@@ -493,6 +495,36 @@ describe('docker-compose.yml', () => {
       expect([door.image, door.logging]).toEqual([services.p9m.image, services.p9m.logging])
       expect(door.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/invite/run.ts'])
       expect(door.depends_on).toEqual({ 'p9m-login-data': { condition: 'service_completed_successfully' } })
+    })
+  })
+  describe("p9m-gateway takes the connections to the sandboxes' TCP, SSH and Docker addresses (0.29.8)", () => {
+    type Service = Record<string, unknown> & { volumes?: string[]; networks?: string[] | Record<string, unknown>; environment?: Record<string, string> }
+    const doc = compose as unknown as { services: Record<string, Service>; volumes: Record<string, unknown>; networks: Record<string, { internal?: boolean }> }
+    const { services } = doc, gateway = services['p9m-gateway']
+    const on = (network: string) => Object.keys(services).filter(n => { const w = services[n].networks ?? []; return (Array.isArray(w) ? w : Object.keys(w)).includes(network) }).sort()
+
+    it('a network with Traefik alone, and the one of the sandboxes; no port, no capability, a user of its own', () => {
+      expect([gateway.networks, on('gateway-net'), doc.networks['gateway-net'].internal]).toEqual([{ 'gateway-net': { aliases: [GATEWAY_NAME] }, 'traefik-net': {} }, ['p9m-gateway', 'traefik'], true])
+      expect(GATEWAY_NAME).toContain('.')
+      expect([gateway.cap_drop, gateway.cap_add, gateway.security_opt, gateway.ports, gateway.labels]).toEqual([['ALL'], undefined, ['no-new-privileges:true'], undefined, undefined])
+      expect([gateway.user, gateway.read_only, gateway.tmpfs, gateway.restart]).toEqual([`${GATEWAY_UID}:${GATEWAY_UID}`, true, ['/tmp'], 'unless-stopped'])
+      expect([gateway.mem_limit, gateway.pids_limit]).toEqual(['512m', 100])
+      expect([...Object.entries(services).filter(([n]) => n !== 'p9m-gateway').map(([, s]) => String(s.user)), ...Object.values(BESIDE_USERS)].filter(u => u.split(':').includes(String(GATEWAY_UID)))).toEqual([])
+      expect(fs.readFileSync('Dockerfile', 'utf8')).toMatch(/adduser .*-u 10007 -G p9m-gateway p9m-gateway/)
+    })
+    it("it has nothing to give away: no setting of .env, no key, and the web's socket for it alone", () => {
+      expect(gateway.environment).toEqual({ HOME: '/tmp', P9M_GATEWAY_SOCKET: '/run/p9m-gateway/gateway.sock' })
+      expect(services.p9m.environment?.P9M_GATEWAY_SOCKET).toBe('/run/p9m-gateway/gateway.sock')
+      expect(gateway.volumes).toEqual(['p9m_gateway:/run/p9m-gateway:ro'])
+      expect(services.p9m.volumes).toContain('p9m_gateway:/run/p9m-gateway')
+      expect(Object.keys(services).filter(n => (services[n].volumes ?? []).some(v => v.startsWith('p9m_gateway:'))).sort()).toEqual(['p9m', 'p9m-gateway', 'p9m-web-data'])
+      expect([gateway.image, gateway.logging]).toEqual([services.p9m.image, services.p9m.logging])
+      expect(gateway.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/gateway/run.ts'])
+      expect(gateway.depends_on).toEqual({ 'p9m-web-data': { condition: 'service_completed_successfully' } })
+    })
+    it('the web takes none of those connections itself', () => {
+      expect(fs.readFileSync('server.ts', 'utf8')).not.toContain('startTcpGateway')
+      expect(fs.readFileSync('docker-compose.yml', 'utf8')).not.toContain('4443')
     })
   })
   describe('p9m-login holds what makes a sign-in (0.26.0)', () => {

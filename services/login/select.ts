@@ -37,6 +37,13 @@ export function refuseNotRoot(uid: number | undefined, holdMs: number, o: Refuse
   if (uid) refuse(notRoot(uid), holdMs, o)
 }
 
+export const NO_GATEWAY = "this docker-compose.yml is from an older version: it has no p9m-gateway, and nobody would get to the sandboxes' TCP, SSH and Docker addresses. Download this release's docker-compose.yml, then docker compose up -d"
+
+/** A docker-compose.yml from before p9m-gateway, which took those addresses out of the web */
+export function refuseWithoutGateway(setting: string | undefined, holdMs: number, o: RefuseDeps = realRefuseDeps): void {
+  if (!setting) refuse(NO_GATEWAY, holdMs, o)
+}
+
 /** WEB_USER of .env: 0.25 took 0:0 too. Not ignored: who set it wants something this release does not do */
 export function refuseWebUser(setting: string | undefined, holdMs: number, o: RefuseDeps = realRefuseDeps): void {
   if (!setting || setting === WEB_USER_ONLY) return

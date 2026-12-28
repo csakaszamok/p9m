@@ -20,7 +20,8 @@ describe("the console's HTTPS router", () => {
   }
   // Every route of the outer entrances needs it; from there nobody is from inside
   const door = { 'p9m-door': { headers: { customRequestHeaders: { 'X-P9m-Inside': '' } } } }
-  const tcp = { routers: { 'p9m-tcp': { rule: 'HostSNIRegexp(`^[a-z0-9-]+-(tcp|docker)[.]x[.]test$`)', entryPoints: ['websecure'], service: 'p9m-tcp@docker', tls: { passthrough: true } } } }
+  const tcp = { routers: { 'p9m-tcp': { rule: 'HostSNIRegexp(`^[a-z0-9-]+-(tcp|docker)[.]x[.]test$`)', entryPoints: ['websecure'], service: 'p9m-tcp', tls: { passthrough: true } } },
+    services: { 'p9m-tcp': { loadBalancer: { servers: [{ address: 'gateway.p9m.internal:4443' }] } } } }
   it('without a CA: the hosts on HTTPS, and nothing is asked for', () => {
     expect(parsed(null)).toEqual({ tcp, http: { middlewares: door, routers: { 'p9m-console': { rule: 'Host(`p9m.x.test`) || Host(`sbx.x.test`)', entryPoints: ['websecure'], service: 'p9m@docker', tls: {} }, ...others } } })
     expect(parsed(null, true)).toMatchObject(parsed(null))

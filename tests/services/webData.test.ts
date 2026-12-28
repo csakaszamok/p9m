@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { certsUnreadable, copyCerts, dropOldRegistryKey, giveReaderItsFolders, giveWebItsFiles, unusable } from '../../services/webData'
+import { certsUnreadable, copyCerts, dropOldRegistryKey, giveGatewayItsFolder, giveReaderItsFolders, giveWebItsFiles, unusable } from '../../services/webData'
 import { certsPresent, syncTlsConfig, tlsPair } from '../../services/tlsConfig'
 import { certPair } from '../helpers/certPair'
 
@@ -35,6 +35,14 @@ it.skipIf(!root || process.platform !== 'linux')("p9m-inner's two folders: the e
   for (const d of [ops, carry]) expect(as(INNER, `echo x > ${d}/f && cat ${d}/f`)).toBe('x\n')
   fs.chmodSync(`${carry}/f`, 0o660)
   expect([as(WEB, `ls ${ops}`), as(WEB, `cat ${carry}/f`), as(WEB, `echo y > ${carry}/g`)]).toEqual(['refused', 'x\n', 'refused'])
+})
+
+it.skipIf(!root || process.platform !== 'linux')("p9m-gateway's folder: the web makes its socket there, the gateway comes in and writes nothing, others see nothing; again on every up", () => {
+  const GATEWAY = { uid: 10007, gid: 10007 }
+  const dir = path.join(top, 'gateway'); fs.mkdirSync(dir, { mode: 0o777 })
+  for (let i = 0; i < 2; i++) giveGatewayItsFolder(dir)
+  expect(as(WEB, `echo x > ${dir}/f && cat ${dir}/f`)).toBe('x\n')
+  expect([as(GATEWAY, `cat ${dir}/f`), as(GATEWAY, `echo y > ${dir}/g`), as({ uid: 10003, gid: 10001 }, `ls ${dir}`)]).toEqual(['x\n', 'refused', 'refused'])
 })
 
 describe.skipIf(!root || process.platform !== 'linux')('giveWebItsFiles', () => {

@@ -4,7 +4,7 @@
 #   portainer: Portainer's page and the hello app answer at their addresses; the generated admin password signs in, and
 #              Portainer sees the sandbox's containers
 #   tcp-demo:  Postgres, Redis and SSH answer at their TLS TCP addresses with the demo password; a row put in with psql
-#              shows up in pgweb
+#              shows up in pgweb; an open SSH session outlives a restart of the web
 # Against a running stack (gvisor.yml starts one; locally: docker compose up -d), with APPS_ACCESS_DEFAULT=public.
 # Usage: P9M_TOKEN=… [TEMPLATES="portainer tcp-demo"] [P9M_API=http://localhost:8081] [APP_BASE=http://localhost] bash tests/templates.sh
 set -euo pipefail
@@ -107,10 +107,24 @@ tcp_demo() {
   ! ping wrong >/dev/null && pass "tcp-demo: Redis refuses another password" || fail "tcp-demo: Redis answers with a wrong password"
 
   printf '#!/bin/sh\necho "$DEMO_PASSWORD"\n' > "$TMP/askpass"; chmod 700 "$TMP/askpass"
-  shell() { DEMO_PASSWORD="$pw" SSH_ASKPASS="$TMP/askpass" SSH_ASKPASS_REQUIRE=force timeout 30 ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+  as_demo() { DEMO_PASSWORD="$pw" SSH_ASKPASS="$TMP/askpass" SSH_ASKPASS_REQUIRE=force timeout "$1" ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
     -o PreferredAuthentications=password,keyboard-interactive -o NumberOfPasswordPrompts=1 -o ProxyCommand="openssl s_client -quiet -connect 127.0.0.1:443 -servername %h" \
-    "demo@$RAW-ssh-tcp.$DOMAIN" id -un 2>"$TMP/ssh.err" | tee "$TMP/ssh" | grep -x demo; }
+    "demo@$RAW-ssh-tcp.$DOMAIN" "$2" 2>"$TMP/ssh.err"; }
+  shell() { as_demo 30 'id -un' | tee "$TMP/ssh" | grep -x demo; }
   until_ok 10 shell >/dev/null && pass "tcp-demo: SSH lets demo in with the password" || fail "tcp-demo: SSH: $(cat "$TMP/ssh" "$TMP/ssh.err")"
+
+  # Those connections are p9m-gateway's (services/gateway): the web's restart ends none, and new ones get in after it
+  local session
+  mkfifo "$TMP/typed"
+  as_demo 240 'echo open; read -r line; echo "$line"' < "$TMP/typed" > "$TMP/session" & session=$!
+  exec 7> "$TMP/typed"
+  until_ok 10 grep -x open "$TMP/session" >/dev/null || fail "tcp-demo: no SSH session that stays: $(cat "$TMP/session" "$TMP/ssh.err")"
+  docker compose restart p9m >/dev/null 2>&1 || fail "tcp-demo: docker compose restart p9m"
+  until_ok 40 api "$API/sandboxes/$FULL" >/dev/null || fail "tcp-demo: the API does not answer after the web's restart"
+  echo "still here" >&7; exec 7>&-
+  wait "$session" || true
+  grep -qx 'still here' "$TMP/session" && pass "tcp-demo: an open SSH session outlives a restart of the web" || fail "tcp-demo: the SSH session ended with the web's restart: $(cat "$TMP/session" "$TMP/ssh.err")"
+  until_ok 20 shell >/dev/null && pass "tcp-demo: and a new one gets in after it" || fail "tcp-demo: SSH after the web's restart: $(cat "$TMP/ssh" "$TMP/ssh.err")"
   up tcp-demo 4
 }
 

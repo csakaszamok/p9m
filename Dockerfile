@@ -28,11 +28,12 @@ RUN (cd p9m && npm ci --omit=dev --ignore-scripts --no-audit --no-fund) \
  && npm cache clean --force \
  && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx /usr/local/lib/node_modules/corepack /usr/local/bin/corepack
 # The users of the web service (services/webUser.ts), the login service (services/login/data.ts) and the reader of the
-# sandboxes' Docker (services/webData.ts), and of the invitation page (services/invite): names for their ids
+# sandboxes' Docker (services/webData.ts), of the invitation page (services/invite) and of the TCP gateway (services/gateway): names for their ids
 RUN addgroup -g 10001 p9m && adduser -D -H -h /tmp -s /sbin/nologin -u 10001 -G p9m p9m \
  && addgroup -g 10002 p9m-login && adduser -D -H -h /tmp -s /sbin/nologin -u 10002 -G p9m-login p9m-login \
  && adduser -D -H -h /tmp -s /sbin/nologin -u 10003 -G p9m p9m-inner \
- && addgroup -g 10006 p9m-invite && adduser -D -H -h /tmp -s /sbin/nologin -u 10006 -G p9m-invite p9m-invite
+ && addgroup -g 10006 p9m-invite && adduser -D -H -h /tmp -s /sbin/nologin -u 10006 -G p9m-invite p9m-invite \
+ && addgroup -g 10007 p9m-gateway && adduser -D -H -h /tmp -s /sbin/nologin -u 10007 -G p9m-gateway p9m-gateway
 COPY ecosystem.config.cjs ./
 COPY server.ts ./
 COPY routes ./routes

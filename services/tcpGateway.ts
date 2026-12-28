@@ -18,7 +18,7 @@ export function classifyFirstBytes(buf: Buffer): 'tls' | 'postgres' | 'other' | 
 }
 
 /**
- * TLS-only TCP entry for sandbox ports (Traefik passes `*-tcp.<domain>` through to it).
+ * TLS-only TCP entry for sandbox ports (Traefik passes `*-tcp.<domain>` through to it), in p9m-gateway (gateway/main.ts).
  * A Postgres client first sends an SSLRequest: answer S, then TLS. The SNI name picks
  * the target; the plaintext side goes to the sandbox's frps over traefik-net (under the sandbox's name), through its tunnel.
  *

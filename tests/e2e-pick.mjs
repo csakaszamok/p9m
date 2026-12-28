@@ -49,6 +49,8 @@ export const OWN = [
   [/^services\/(besideUsers|compose|dockerFilter\/sandboxShape)\.ts$|^services\/egress\/(renew|migration|moveNote|beforeStart|image)\.ts$|^images\/egress\/VERSION$/, 'beside-upgrade.sh'],
   [/^(images|templates)\/claude-code/, 'claude-code-container.sh'],
   [/^templates\/(portainer|tcp-demo)\//, 'templates.sh'],
+  // The sandboxes' TCP and SSH addresses, which that script goes through
+  [/^services\/gateway\/|^services\/tcp(Gateway|Routes)\.ts$/, 'templates.sh'],
   // An old docker-compose.yml (no p9m-executor, or no p9m-login) is refused, and so is another version's data
   [/^services\/versionStep\.ts$|^services\/executor\/(select|index|required|requiredVersion)\.ts$|^services\/login\/(select|required\w*)\.ts$|^services\/dockerFilter\/(listeners\.ts|check\.cjs)$|^check-host\.sh$/, 'old-compose.sh'],
   // The web without root: its files' owners, and the certificate it serves
@@ -63,7 +65,7 @@ export const OWN = [
   // The strict mode: Traefik lets nobody in without one, and what is left inside
   [/^services\/login\/(certificates|context)\.ts$|^services\/(consoleTls|insideDoor|ownCertificate|sandboxLogs|tcpGateway|terminalServer|wake)\.ts$|^services\/executor\/inProcess\/host\.ts$|^routes\/certificates\/|^scripts\/certificates\.mjs$|^docker-compose\.yml$|^traefik\/inside\.yml$/, 'certificates-strict.sh'],
   [/^services\/(insideDoor|ownCertificate)\.ts$|^tests\/certificate-calls\.sh$/, 'certificates.sh'],
-  [/^tests\/certificate-calls\.sh$/, 'certificates-strict.sh'],
+  [/^tests\/certificate-calls\.sh$|^services\/gateway\//, 'certificates-strict.sh'],
   // What a device without a certificate reaches there: an invitation's page
   [/^services\/invite\/|^services\/login\/(invites|sockets)\.ts$|^services\/ui\/invitePage\.ts$|^ui\/invite\./, 'certificates-strict.sh'],
   // Traefik's entrances for the inside: the sandboxes' calls, and Purgatorium's own request to one, which wakes it
