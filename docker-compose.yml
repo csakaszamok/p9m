@@ -188,11 +188,8 @@ services:
       traefik.http.routers.p9m-hub.entrypoints: web
       traefik.http.routers.p9m-hub.service: p9m
       # TLS-only TCP addresses for sandbox ports (<http-name>-tcp.<apps domain>:443) and sandbox Docker APIs
-      # (<raw>-docker.<apps domain>:443), passed through to the TCP gateway
-      traefik.tcp.routers.p9m-tcp.rule: "HostSNIRegexp(`^[a-z0-9-]+-(tcp|docker)[.]${APPS_DOMAIN:-${HOST_DOMAIN:-lvh.me}}$$`)"
-      traefik.tcp.routers.p9m-tcp.entrypoints: websecure
-      traefik.tcp.routers.p9m-tcp.tls.passthrough: "true"
-      traefik.tcp.routers.p9m-tcp.service: p9m-tcp
+      # (<raw>-docker.<apps domain>:443), passed through to the TCP gateway. Their router is in dynamic/console.yml too: it
+      # is not there while nobody gets in without a certificate
       traefik.tcp.services.p9m-tcp.loadbalancer.server.port: "4443"
       traefik.docker.network: traefik-net
       # Catch-all (lowest priority): hosts without a sandbox router — deep-sleeping
@@ -721,8 +718,9 @@ services:
       # The app access middleware of every sandbox (p9m.access), from Purgatorium every 2 s
       - "--providers.http.endpoint=http://p9m-internal:3001/traefik/access"
       - "--providers.http.pollInterval=2s"
-      - "--entrypoints.web.http.middlewares=global-error-pages@file"
-      - "--entrypoints.websecure.http.middlewares=global-error-pages@file"
+      # p9m-door is in dynamic/console.yml, with the TLS options that ask for certificates: without that file no route works
+      - "--entrypoints.web.http.middlewares=global-error-pages@file,p9m-door@file"
+      - "--entrypoints.websecure.http.middlewares=global-error-pages@file,p9m-door@file"
     ports:
       - "${HTTP_PORT:-80}:8080"
       - "${HTTPS_PORT:-443}:8443"

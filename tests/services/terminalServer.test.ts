@@ -19,6 +19,8 @@ import { testProofs } from '../helpers/proofs'
 import { testSocket } from '../helpers/testSocket'
 import { tempAuditLog } from '../helpers/auditLog'
 
+// Not strict: in strict the wake's own request to Traefik asks the login service for a certificate, and here its questions are counted
+vi.mock('../../services/consoleTls', async orig => ({ ...(await orig<typeof import('../../services/consoleTls')>()), strictNow: () => false }))
 vi.mock('../../services/access', () => ({ getOwnedMeta: vi.fn(async (_p: unknown, name: string) => ({ name })) }))
 
 const UPGRADE = 'GET /sandboxes/p9m-a1/terminal HTTP/1.1\r\nHost: a\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n'

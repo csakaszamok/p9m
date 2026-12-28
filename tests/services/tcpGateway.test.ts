@@ -277,6 +277,31 @@ describe('passthrough (-docker names)', () => {
     expect(lines.filter(l => l.includes('shop-docker.lvh.me')).length).toBe(1)
   })
 
+  it('closed: open connections end within a second or two, new ones at once, and nobody is looked up; open again after', async () => {
+    const target = await echo()
+    let closed = false, asked = 0
+    const to = async () => { asked++; return { host: '127.0.0.1', port: target.port } }
+    const g = await startTcpGateway({ port: 0, host: '127.0.0.1', ...creds, closed: () => closed, resolve: to, log: () => {}, passthrough: { match: sni => sni.endsWith('-docker.lvh.me'), resolve: to } })
+    closers.push(() => g.close())
+    const port = (g.address() as net.AddressInfo).port
+    const connect = () => { const c = tls.connect({ port, host: '127.0.0.1', servername: 'shop-db-tcp.lvh.me', ca: creds.cert }); c.on('error', () => {}); closers.push(() => c.destroy()); return c }
+    const ended = (c: net.Socket) => new Promise<void>(r => c.once('close', () => r()))
+    const first = connect()
+    await new Promise(r => first.once('secureConnect', r))
+    expect(await roundTrip(first, 'ping')).toBe('ping')
+    // The sandbox's own TLS would answer there: bytes that went through are enough
+    const docker = net.connect(port, '127.0.0.1'); docker.on('error', () => {}); closers.push(() => docker.destroy())
+    closed = true
+    await Promise.all([ended(first), ended(docker)])
+    const before = asked
+    await ended(connect())
+    expect(asked).toBe(before)
+    closed = false
+    const again = connect()
+    await new Promise(r => again.once('secureConnect', r))
+    expect(await roundTrip(again, 'pong')).toBe('pong')
+  })
+
   it('other names still go the terminating way', async () => {
     const target = await echo()
     const port = await (async () => {

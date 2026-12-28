@@ -5,6 +5,7 @@ import { checkTerminalUpgrade, type GateResult } from './terminalGate'
 import { runTerminal, type TerminalDeps } from './terminalSession'
 import type { TerminalResume } from './terminalResume'
 import { clientAddress, takeCertificate } from './clientAddress'
+import { takeInside } from './insideDoor'
 import { cookieIn, SESSION_COOKIE } from './cookies'
 import { executor } from './executor'
 import { signedOut } from './login/asCaller'
@@ -36,6 +37,8 @@ export function attachTerminals(server: Server, deps: Deps = { check: checkTermi
     // resetting the connection would be an unhandled error that takes the whole API down
     socket.on('error', () => socket.destroy())
     takeProof(req)
+    // From inside nobody has a session
+    takeInside(req)
     // Only the session cookie: a token opens no terminal. The shell is opened within it too, as the same caller. Any
     // other address is a 404 whoever asks: the login service is not asked
     const asked = nameIn(req.url) === undefined ? {} : { session: cookieIn(req.headers.cookie ?? '', SESSION_COOKIE) }

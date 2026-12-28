@@ -4,9 +4,13 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- **A strict mode for client certificates:** Traefik lets nobody in from outside without one, so a stranger does not get as far as Purgatorium or a sandbox at all. The `-tcp` and `-docker` addresses are closed in it, and a sandbox does not see the console ([Security](docs/security.md#strict)). It has no switch on the page yet: only the API turns it on (`PUT /certificates/required` with `{"required":true,"strict":true}`), and `scripts/certificates.mjs off` turns it off.
+
 ### Changed
 
-- **The sandboxes come into Traefik through entrances of their own,** apart from the ones open to the network. Nothing opens or closes by it: it prepares a mode in which nobody gets in from outside without a client certificate. If an override file of yours publishes Traefik's ports, change it ([Upgrading](docs/upgrading.md#to-0300-the-server-can-ask-for-a-client-certificate)).
+- **The sandboxes come into Traefik through entrances of their own,** apart from the ones open to the network. Nothing opens or closes by it: the strict mode needs it. If an override file of yours publishes Traefik's ports, change it ([Upgrading](docs/upgrading.md#to-0300-the-server-can-ask-for-a-client-certificate)).
 
 ## [0.29.7-preview] - 2026-12-28
 

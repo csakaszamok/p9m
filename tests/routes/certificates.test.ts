@@ -175,9 +175,9 @@ describe('/certificates/required', async () => {
     expect((await turn(root(), true)).status).toBe(409)
     const mine = await certificateFor(), anns = await certificateFor(ANN)
     const h = root()
-    expect(await (await seen(h, mine, () => get(req('GET', '/certificates/required', h)))).json()).toEqual({ required: false, shown: true, certificate: { name: 'pc', expires_at: expect.any(String) } })
+    expect(await (await seen(h, mine, () => get(req('GET', '/certificates/required', h)))).json()).toEqual({ required: false, strict: false, shown: true, certificate: { name: 'pc', expires_at: expect.any(String) } })
     // Another user's, or none: nothing about it
-    for (const c of [anns, undefined]) expect(await (await seen(h, c, () => get(req('GET', '/certificates/required', h)))).json()).toEqual({ required: false, shown: false, certificate: null })
+    for (const c of [anns, undefined]) expect(await (await seen(h, c, () => get(req('GET', '/certificates/required', h)))).json()).toEqual({ required: false, strict: false, shown: false, certificate: null })
     expect((await turn(root(), true, anns)).status).toBe(409)
     expect((await turn(root(), 'yes', mine)).status).toBe(400)
     expect((await turn(admin, true, mine)).status).toBe(403)
@@ -204,6 +204,18 @@ describe('/certificates/required', async () => {
     // With one: whose it is, as nobody else can sign in with it
     expect(await text(anns)).not.toContain('asks for a certificate')
     expect(await text(anns)).toContain(`the certificate of <strong>${ANN}</strong>`)
+    // Strict: only with the switch, as a session with its certificate, and told apart in the answer
+    const strictly = (body: unknown, c?: string) => { const h = https(root()); return seen(h, c, () => put(req('PUT', '/certificates/required', h, body))) }
+    for (const bad of [{ required: false, strict: true }, { required: true, strict: 'yes' }]) expect((await strictly(bad, mine)).status).toBe(400)
+    expect((await strictly({ required: true, strict: true })).status).toBe(401)
+    const tight = await strictly({ required: true, strict: true }, mine)
+    expect([tight.status, await tight.json()]).toEqual([200, { required: true, strict: true }])
+    const written = () => fs.readFileSync(path.join(process.env.TRAEFIK_DYNAMIC_DIR!, 'console.yml'), 'utf8')
+    expect(written()).toContain('RequireAndVerifyClientCert')
+    const now = https(root())
+    expect(await (await seen(now, mine, () => get(req('GET', '/certificates/required', now)))).json()).toMatchObject({ required: true, strict: true, shown: true })
+    expect(await (await strictly({ required: true }, mine)).json()).toEqual({ required: true, strict: false })
+    expect(written()).not.toContain('RequireAndVerifyClientCert')
     expect((await turn(https(root()), false)).status).toBe(401)
     expect((await turn(https(root()), false, mine)).status).toBe(200)
     expect([certificatesAsked(), (await visit()).status]).toEqual([false, 404])

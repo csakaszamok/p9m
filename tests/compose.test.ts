@@ -100,7 +100,8 @@ describe('docker-compose.yml', () => {
   it('the TCP and Docker addresses are under APPS_DOMAIN, HOST_DOMAIN when it is empty', () => {
     const p9m = compose.services.p9m as { environment?: Record<string, string>; labels?: Record<string, string> }
     expect(p9m.environment?.APPS_DOMAIN).toBe('${APPS_DOMAIN:-}')
-    expect(p9m.labels?.['traefik.tcp.routers.p9m-tcp.rule']).toBe('HostSNIRegexp(`^[a-z0-9-]+-(tcp|docker)[.]${APPS_DOMAIN:-${HOST_DOMAIN:-lvh.me}}$$`)')
+    // Their router is dynamic/console.yml's, as it goes in strict (services/consoleTls.ts): none that would stay
+    expect(Object.keys(p9m.labels ?? {}).filter(l => l.startsWith('traefik.tcp.'))).toEqual(['traefik.tcp.services.p9m-tcp.loadbalancer.server.port'])
   })
   describe('the public ports', () => {
     it('tests/compose/ports.yml gives Traefik the ports of docker-compose.yml, not some of its own', () => {
@@ -121,6 +122,8 @@ describe('docker-compose.yml', () => {
         expect(command).toContain(`--entrypoints.${e}.asDefault=true`)
       }
       expect(command.filter(c => /^--entrypoints\.inside(secure)?\./.test(c))).toHaveLength(2)
+      // Every route from outside needs what dynamic/console.yml alone has: without that file none works
+      for (const e of ['web', 'websecure']) expect(command.filter(c => c.startsWith(`--entrypoints.${e}.http.middlewares`))).toEqual([`--entrypoints.${e}.http.middlewares=global-error-pages@file,p9m-door@file`])
     })
     /** As docker compose fills in ${X}, ${X:-default} and ${X:+when set}, one inside another too */
     const resolved = (text: string, env: Record<string, string> = {}): string => {

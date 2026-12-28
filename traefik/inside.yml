@@ -1,8 +1,10 @@
 # What Traefik does at its two entrances for the inside, traefik:80 and traefik:443 on the inner networks: `inside` and
 # `insidesecure` in docker-compose.yml, which no host port leads to. The sandboxes come in there (their socat) and
 # Purgatorium's own requests (services/wake.ts). p9m-init writes this file into dynamic/, before Traefik starts.
-# For now they lead where the published ones do: each connection goes on to those as it is, TLS and its client
-# certificate too, so every route there is counts here. The PROXY header carries the caller's address, which web and
+# They lead where the published ones do: each connection goes on to those as it is, TLS and its client certificate too,
+# so every route there is counts here. While nobody gets in from outside without a certificate, the console and the
+# registry have routers of their own on insidesecure, in dynamic/console.yml (services/consoleTls.ts): Traefik takes a
+# router with a host before this one, which has none. The PROXY header carries the caller's address, which web and
 # websecure take from Traefik itself alone (proxyProtocol.trustedIPs): the sign-in limits and callingSandbox go by it.
 tcp:
   routers:
@@ -14,6 +16,7 @@ tcp:
       rule: "HostSNI(`*`)"
       entryPoints: [insidesecure]
       service: p9m-insidesecure
+      tls: { passthrough: true }
   services:
     p9m-inside:
       loadBalancer:
