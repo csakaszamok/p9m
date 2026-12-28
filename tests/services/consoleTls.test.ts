@@ -72,7 +72,7 @@ describe("the console's HTTPS router", () => {
       const routers = Object.entries<any>(c.http.routers), outside = routers.filter(([, r]) => r.entryPoints.includes('websecure'))
       expect(Object.fromEntries(outside)).toEqual(on.http.routers)
       for (const [name, r] of outside) expect(r.tls?.options, name).toBeUndefined()
-      expect(c.http.routers['p9m-to-https']).toEqual({ rule: 'PathPrefix(`/`)', priority: 1_000_000_000, entryPoints: ['web'], service: 'noop@internal', middlewares: ['p9m-to-https'] })
+      expect(c.http.routers['p9m-to-https']).toEqual({ rule: 'PathPrefix(`/`) || HostRegexp(`.+`)', priority: 1_000_000_000, entryPoints: ['web'], service: 'noop@internal', middlewares: ['p9m-to-https'] })
       expect(c.http.middlewares['p9m-to-https']).toEqual({ redirectScheme: { scheme: 'https', permanent: false } })
       expect(parsed(CA, 'strict', { ...env, HTTPS_PORT: '8443' }).http.middlewares['p9m-to-https'].redirectScheme.port).toBe('8443')
       expect(c.http.middlewares['p9m-door']).toEqual(door['p9m-door'])

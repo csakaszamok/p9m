@@ -83,7 +83,7 @@ ${required !== false ? `    p9m-registry:
       service: registry@docker
       middlewares: [${ca ? 'p9m-client-certificate, ' : ''}p9m-registry-auth]
 ` : ''}${strict ? `    p9m-to-https:
-      rule: "PathPrefix(\`/\`)"
+      rule: "PathPrefix(\`/\`) || HostRegexp(\`.+\`)"   # a request for * has no path
       priority: 1000000000
       entryPoints: [web]
       service: noop@internal

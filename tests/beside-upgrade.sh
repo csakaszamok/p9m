@@ -61,8 +61,12 @@ cp .env "$work/env"
 OLD=.upgrade-compose.yml
 OWN_RUNTIME=upgrade-own
 overrides=()
+git fetch -q --depth=1 origin tag "$OLD_TAG" 2>/dev/null || true
+# As that release has them: Traefik's ports inside its container are others since
 for f in tests/compose/hostname-not-id.yml tests/compose/loopback-443.yml; do
-  [[ ":$(sed -n 's/^COMPOSE_FILE=//p' .env):" == *":$f:"* ]] && overrides+=(-f "$f")
+  [[ ":$(sed -n 's/^COMPOSE_FILE=//p' .env):" == *":$f:"* ]] || continue
+  git show "$OLD_TAG:$f" > "$work/${f##*/}" || { echo "no $f at $OLD_TAG"; exit 1; }
+  overrides+=(-f "$work/${f##*/}")
 done
 overrides+=(-f "$work/own-runtime.yml")
 old() { P9M_VERSION="${KEEP_OLD##*:}" docker compose -f "$OLD" "${overrides[@]}" "$@"; }
@@ -173,7 +177,6 @@ wait_round() {
 silent() { awk '$2 != "hello" { if (!first) first = $1; back = 0; next } first && !back { back = $1 } END { printf "%.0f", first ? back - first : 0 }' "$work/probe$1"; }
 
 echo "=== From $OLD_TAG to this checkout: each sandbox's gateway on $GATEWAY_IMAGE ==="
-git fetch -q --depth=1 origin tag "$OLD_TAG" 2>/dev/null || true
 OLD_GATEWAY_IMAGE="ghcr.io/csakaszamok/p9m-egress:$(git show "$OLD_TAG:images/egress/VERSION" | tr -d '[:space:]')"
 MOVES=1; [ "$OLD_GATEWAY_IMAGE" != "$GATEWAY_IMAGE" ] || MOVES=''
 [ -n "$MOVES" ] || info "$OLD_TAG has the same gateway: this upgrade must touch no container of a sandbox"

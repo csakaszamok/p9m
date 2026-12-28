@@ -22,7 +22,7 @@ export default audited('PUT certificates/required', async (req: Request): Promis
   const { required, strict = false } = await req.json().catch(() => ({})) as { required?: unknown; strict?: unknown }
   if (typeof required !== 'boolean') return Response.json({ error: 'required must be true or false' }, { status: 400 })
   if (typeof strict !== 'boolean' || (strict && !required)) return Response.json({ error: 'strict must be true or false, and true only with required' }, { status: 400 })
-  addAuditDetail({ required, ...(strict ? { strict } : {}) })
+  addAuditDetail({ required, ...(required ? { strict } : {}) })
   // Traefik asks for one at the apps and the Hub too, or no more
   const turn = () => asCaller(p, proof => login().call('certificates.require', { proof, on: required, ...(strict ? { strict } : {}), ...shownNow() }), 'certificates')
   const r = await (required ? turnOn(turn) : turn())

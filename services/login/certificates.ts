@@ -76,7 +76,7 @@ const isInvitation = (v: unknown): v is Invitation => {
 function load(env: NodeJS.ProcessEnv): Store {
   const f = file(env)
   const marked = strictMark(env) === true
-  const broken = (why: string) => new Error(`${f} cannot be read (${why}). It holds the client certificates, so p9m-login does not go on without it: put it right, or delete it (every device then needs a new certificate)`)
+  const broken = (why: string) => new Error(`${f} cannot be read (${why}). It holds the client certificates, so p9m-login does not go on without it: put it right, or delete it (every device then needs a new certificate; in the strict mode nobody gets in before docker compose exec p9m-executor node /app/scripts/certificates.mjs off)`)
   let text: string
   try { text = fs.readFileSync(f, 'utf8') } catch (err) {
     const code = (err as NodeJS.ErrnoException).code

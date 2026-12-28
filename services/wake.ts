@@ -85,8 +85,9 @@ function getViaTraefik(hostHeader: string): Promise<{ status: number; body: stri
 /** Any request to a sandbox address through our own Traefik (see getViaTraefik); the body is kept up to 64 KB. */
 export async function requestViaTraefik(hostHeader: string, method: string, path: string, opts: { body?: string; headers?: Record<string, string> } = {}): Promise<{ status: number; body: string }> {
   const base = new URL(process.env.TRAEFIK_INTERNAL_URL ?? 'http://traefik')
-  const headers = { ...opts.headers, host: hostHeader, ...(certificatesAsked() ? { [OWN_HEADER]: ownRequest(hostHeader) } : {}), ...(opts.body !== undefined ? { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(opts.body)) } : {}) }
+  // First: it can take its time, and OWN_HEADER counts for 30 s
   const strict = strictNow(), own = strict ? await ownCertificate() : {}
+  const headers = { ...opts.headers, host: hostHeader, ...(certificatesAsked() ? { [OWN_HEADER]: ownRequest(hostHeader) } : {}), ...(opts.body !== undefined ? { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(opts.body)) } : {}) }
   return new Promise((resolve, reject) => {
     const onResponse = (res: http.IncomingMessage) => {
         let body = ''

@@ -24,11 +24,14 @@ in_login() { docker compose exec -T p9m-login "$@"; }
 before_cleanup() {
   docker compose start p9m-login >/dev/null 2>&1
   in_login sh -c 'test ! -f /app/data/login/kept.json || mv /app/data/login/kept.json /app/data/login/certificates.json' 2>/dev/null
+  for _ in $(seq 20); do back_in >/dev/null 2>&1 && break; sleep 2; done
+  [ -z "${limited_id:-}" ] || api DELETE "/tokens/$limited_id" >/dev/null
 }
 
 # The counters live in the containers' own network: on each start of p9m new ones
 nft_at() { docker run --rm -i --network "container:$1" --user 0 --cap-drop ALL --cap-add NET_ADMIN --entrypoint nft "$image" "${@:2}"; }
 places() { docker compose ps -q p9m; [ -z "$FULL" ] || docker ps -q --filter "name=^$FULL-socat\$"; }
+runs() { [ "$(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" = true ]; }   # it may fall asleep meanwhile
 # A request over a connection that is open already counts too: every packet with something in it. On p9m's port 3001
 # Traefik also asks for its settings, every 2 s: there only the questions about a visitor (GET /auth/app)
 count_anew() {
@@ -47,22 +50,34 @@ table inet p9mtest {
     tcp flags & (syn | ack) == syn counter name seen
     tcp flags & psh == psh counter name seen
   }
-}" || fail "the counter in $c"
+}" 2>"$work/nft" || ! runs "$c" || fail "the counter in $c: $(cat "$work/nft")"
   done
 }
-counted() { local c n sum=0; for c in $(places); do n=$(nft_at "$c" list counter inet p9mtest seen | sed -n 's/.*packets \([0-9]*\).*/\1/p'); [ -n "$n" ] || fail "the counter in $c cannot be read"; sum=$((sum + n)); done; echo "$sum"; }
+# How many; ? when one that ran has no counter, as it started since
+counted() {
+  local c n sum=0
+  for c in $(places); do
+    n=$(nft_at "$c" list counter inet p9mtest seen 2>/dev/null | sed -n 's/.*packets \([0-9]*\).*/\1/p') || true
+    if [ -n "$n" ]; then sum=$((sum + n)); elif runs "$c"; then echo '?'; return; fi
+  done
+  echo "$sum"
+}
 
 # What a visitor may knock on without a certificate that counts. $tried: what was answered
 tls_at() { timeout 5 openssl s_client -connect "$IP:443" -servername "$1" </dev/null 2>/dev/null || true; }
-docker_answers() { tls_at "$RAW-docker.$HOST_DOMAIN" | grep -q 'BEGIN CERTIFICATE'; }
+# Whose certificate an address shows. Traefik shows its own, before it asks for the visitor's: past it is another one
+shown_at() { tls_at "$1" | openssl x509 -noout -fingerprint -sha256 2>/dev/null || true; }
+passed_on() { local c; c=$(shown_at "$1"); [ -n "$c" ] && [ "$c" != "$(shown_at "$UI_HOST")" ]; }
+docker_answers() { passed_on "$RAW-docker.$HOST_DOMAIN"; }
 knock() {
   local h c code
   tried=
   for h in "$UI_HOST" "hub.$HOST_DOMAIN" "registry.$HOST_DOMAIN" "no-such-app.$HOST_DOMAIN" ${PUB:-}; do
     for c in - other expired; do code=$(at "$c" "$h" / -m 10); tried+=" 443/$h/$c=$code"; done
     code=$(curl -s -m 10 -o /dev/null -w '%{http_code}' -H "Host: $h" -H 'X-P9m-Inside: 1' "http://$IP/" || true); tried+=" 80/$h=$code"
+    code=$(curl -s -m 10 -o /dev/null -w '%{http_code}' --request-target '*' -H "Host: $h" "http://$IP/" || true); tried+=" 80/$h/*=$code"
   done
-  for h in "$RAW-docker.$HOST_DOMAIN" "$RAW-db-tcp.$HOST_DOMAIN"; do tls_at "$h" | grep -q 'BEGIN CERTIFICATE' && tried+=" 443/$h=open"; done
+  for h in "$RAW-docker.$HOST_DOMAIN" "$RAW-db-tcp.$HOST_DOMAIN"; do if passed_on "$h"; then tried+=" 443/$h=open"; fi; done
   tried+=' '
 }
 # closed <what>: nothing gets behind Traefik. Purgatorium's own requests to a running sandbox do, now and then: a knock
@@ -75,7 +90,7 @@ closed() {
     if [ "$n" = 0 ]; then pass "$1: nothing gets behind Traefik without a certificate"; return; fi
     sleep 2
   done
-  fail "$1: $n packets came through behind Traefik:$tried"
+  fail "$1: $n packets came through behind Traefik (?: no telling):$tried"
 }
 
 echo ""
@@ -109,10 +124,10 @@ cat "$work/expired.key" "$work/expired.crt" > "$work/expired.pem"
 rm -f "$work/ca.json" "$work/ca.key"
 code=$(api POST /tokens -d '{"name":"test-strict","expires_in":"30d"}'); expect 201 "$code" "an access token"
 token=$(jq -r .token "$work/body"); token_id=$(jq -r .id "$work/body")
-[ -z "$FULL" ] || { code=$(api POST /tokens -d "{\"name\":\"test-strict-one\",\"expires_in\":\"30d\",\"sandbox\":\"$FULL\"}"); expect 201 "$code" "a token for the sandbox"; limited=$(jq -r .token "$work/body"); }
+[ -z "$FULL" ] || { code=$(api POST /tokens -d "{\"name\":\"test-strict-one\",\"expires_in\":\"30d\",\"sandbox\":\"$FULL\"}"); expect 201 "$code" "a token for the sandbox"; limited=$(jq -r .token "$work/body"); limited_id=$(jq -r .id "$work/body"); }
 
 # The two other modes. The counter has to count there, or its zeros below would say nothing
-open_as() { count_anew; knock; [ "$(counted)" -gt 0 ] || fail "$1: the counter counts nothing"; [ -z "$FULL" ] || docker_answers || fail "$1: the sandbox's Docker address does not answer"; }
+open_as() { local n; count_anew; knock; n=$(counted); [[ "$n" =~ ^[1-9] ]] || fail "$1: the counter counts nothing ($n):$tried"; [ -z "$FULL" ] || docker_answers || fail "$1: the sandbox's Docker address does not answer"; }
 open_as off; grep -Eq " 443/$UI_HOST/-=(200|302) " <<<"$tried" || fail "off: the console:$tried"
 pass "off: the console and the sandbox's Docker answer, and the counter sees it"
 becomes 200 30 "the switch on, once Traefik passes the certificate on" switch admin true

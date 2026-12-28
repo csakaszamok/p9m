@@ -121,7 +121,9 @@ describe('docker-compose.yml', () => {
         expect(command.filter(c => c.startsWith(`--entrypoints.${e}.proxyProtocol`))).toEqual([`--entrypoints.${e}.proxyProtocol.trustedIPs=127.0.0.1/32`])
         expect(command).toContain(`--entrypoints.${e}.asDefault=true`)
       }
-      expect(command.filter(c => /^--entrypoints\.inside(secure)?\./.test(c))).toHaveLength(2)
+      expect(command.filter(c => /^--entrypoints\.inside(secure)?\./.test(c))).toHaveLength(3)
+      // A slow upload is not cut after 60 s, wherever its request ends
+      for (const e of ['web', 'websecure', 'insidesecure']) expect(command).toContain(`--entrypoints.${e}.transport.respondingTimeouts.readTimeout=3600s`)
       // Every route from outside needs what dynamic/console.yml alone has: without that file none works
       for (const e of ['web', 'websecure']) expect(command.filter(c => c.startsWith(`--entrypoints.${e}.http.middlewares`))).toEqual([`--entrypoints.${e}.http.middlewares=global-error-pages@file,p9m-door@file`])
     })
