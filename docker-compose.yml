@@ -178,6 +178,9 @@ services:
       # Likewise: without it no containers and no logs are shown, and all else goes on
       p9m-inner:
         condition: service_started
+      # Likewise: without it only the sandboxes' TCP, SSH and Docker addresses do not answer. `up -d p9m` brings it too
+      p9m-gateway:
+        condition: service_started
     labels:
       traefik.enable: "true"
       # The UI, and the users' address (USER_HOST, sbx.<HOST_DOMAIN> when empty). Port 80 alone, as the Hub's and the catch-all: the web

@@ -3,8 +3,8 @@
 #   1. it runs as 10001, makes a sandbox, reads it and its own files, and writes;
 #   2. the same over files as a release whose web was root left them (root's, the sandbox's folder 0700), with no step
 #      by hand;
-#   3. a certificate in a certs/ closed to others (a foreign group, a key only root reads): the web serves it, nothing in
-#      certs/ changed; removed again, the web runs without one;
+#   3. a certificate in a certs/ closed to others (a foreign group, a key only root reads): p9m-gateway serves it, nothing in
+#      certs/ changed; removed again, both run without one;
 #   4. another start with nothing changed changes no file's owner;
 #   5. WEB_USER=0:0, which 0.25 knew, stops the start before a file is touched, and the log says which line to remove.
 # It changes .env and puts a certificate in certs/ (there must be none), and puts both back at the end.
@@ -17,7 +17,7 @@ set -euo pipefail
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; RESET='\033[0m'
 pass() { echo -e "${GREEN}PASS${RESET}: $*"; }
-fail() { echo -e "${RED}FAIL${RESET}: $*"; docker compose logs --no-color --tail 30 p9m p9m-login p9m-login-data p9m-web-data p9m-executor p9m-inner 2>&1 | tail -60 || true; exit 1; }
+fail() { echo -e "${RED}FAIL${RESET}: $*"; docker compose logs --no-color --tail 30 p9m p9m-login p9m-login-data p9m-web-data p9m-executor p9m-inner p9m-gateway 2>&1 | tail -60 || true; exit 1; }
 info() { echo -e "${YELLOW}----${RESET} $*"; }
 
 P9M_API="${P9M_API:-http://localhost:8081}"

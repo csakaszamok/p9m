@@ -121,6 +121,7 @@ tcp_demo() {
   until_ok 10 grep -x open "$TMP/session" >/dev/null || fail "tcp-demo: no SSH session that stays: $(cat "$TMP/session" "$TMP/ssh.err")"
   docker compose restart p9m >/dev/null 2>&1 || fail "tcp-demo: docker compose restart p9m"
   until_ok 40 api "$API/sandboxes/$FULL" >/dev/null || fail "tcp-demo: the API does not answer after the web's restart"
+  kill -0 "$session" 2>/dev/null || fail "tcp-demo: the SSH session ended with the web's restart: $(cat "$TMP/session" "$TMP/ssh.err")"
   echo "still here" >&7; exec 7>&-
   wait "$session" || true
   grep -qx 'still here' "$TMP/session" && pass "tcp-demo: an open SSH session outlives a restart of the web" || fail "tcp-demo: the SSH session ended with the web's restart: $(cat "$TMP/session" "$TMP/ssh.err")"

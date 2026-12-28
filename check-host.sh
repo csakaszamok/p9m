@@ -987,14 +987,14 @@ else
     ok "SANDBOX_MAX_TOTAL=$max suggested: $why${set_max:+ (.env: $set_max)}"
   fi
 fi
-# Every running sandbox takes two addresses on traefik-net (its frps and socat), besides p9m, p9m-gateway, Traefik and the two
-# registries: on a subnet of the address pools' size (/28: 13 addresses) only a few sandboxes can run at once
+# Every running sandbox takes two addresses on traefik-net (its frps and socat), besides p9m, p9m-gateway, Traefik, the
+# registry and its two caches: on a subnet of the address pools' size (/28: 13 addresses) only a few sandboxes can run at once
 if $docker_ok; then
   net=$(docker network inspect traefik-net -f '{{range .IPAM.Config}}{{.Subnet}}{{end}}' 2>/dev/null)
   if [ -n "$net" ]; then bits=${net#*/} where="traefik-net ($net)"
   else bits=$(echo "${pools:-}" | awk 'NR == 1 {print $2}') where="traefik-net (a /${bits:-?} of the address pools, once created)"; fi
   if [ -n "$bits" ]; then
-    fits=$(( ((1 << (32 - bits)) - 3 - 5) / 2 ))
+    fits=$(( ((1 << (32 - bits)) - 3 - 6) / 2 ))
     want=${set_max:-${max:-0}}; [ "$want" = 0 ] && want=${max:-0}
     if [ "$fits" -lt "$want" ]; then
       fail "$where has room for $fits running sandboxes, SANDBOX_MAX_TOTAL is $want" \

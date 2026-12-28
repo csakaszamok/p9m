@@ -128,6 +128,8 @@ describe('p9m-gateway asks the web', () => {
     w.stop()
     await vi.waitFor(() => expect(g.said.join()).toContain('the web service does not answer'))
     await ends(await connect(port, 'a-db-tcp.x.test'))
+    // Not a wrong name, and the log does not say so
+    expect(g.said.filter(l => l.startsWith('a-db-tcp.x.test: '))).toEqual([expect.not.stringContaining('no such address')])
     expect(await says(s, 'still here')).toBe('still here')
     const again = await web(there, w.path)
     again.is.pair = w.is.pair

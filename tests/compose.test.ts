@@ -516,6 +516,7 @@ describe('docker-compose.yml', () => {
       expect(gateway.environment).toEqual({ HOME: '/tmp', P9M_GATEWAY_SOCKET: '/run/p9m-gateway/gateway.sock' })
       expect(services.p9m.environment?.P9M_GATEWAY_SOCKET).toBe('/run/p9m-gateway/gateway.sock')
       expect(gateway.volumes).toEqual(['p9m_gateway:/run/p9m-gateway:ro'])
+      expect((services.p9m as unknown as { depends_on: Record<string, unknown> }).depends_on['p9m-gateway']).toEqual({ condition: 'service_started' })
       expect(services.p9m.volumes).toContain('p9m_gateway:/run/p9m-gateway')
       expect(Object.keys(services).filter(n => (services[n].volumes ?? []).some(v => v.startsWith('p9m_gateway:'))).sort()).toEqual(['p9m', 'p9m-gateway', 'p9m-web-data'])
       expect([gateway.image, gateway.logging]).toEqual([services.p9m.image, services.p9m.logging])
