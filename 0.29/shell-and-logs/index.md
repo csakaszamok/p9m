@@ -2,7 +2,7 @@
 
 ## SSH into a sandbox
 
-Every sandbox runs an sshd: root, keys only, at `<name>-shell-tcp.<domain>:443` (the same TLS gateway as the TCP addresses). Add your public keys under **Settings → SSH keys** in the left menu (`/settings/ssh-keys`, API `GET/POST/DELETE /ssh-keys`): they let you into all your sandboxes, and a change takes effect at once. A create request can add keys for that sandbox only (`ssh_keys`, or **Advanced → Extra SSH public keys**). Inside, `docker` talks to the sandbox's own Docker. In the [strict mode](https://csakaszamok.github.io/p9m/0.29/web-ui/#let-nobody-in-without-one) of the client certificates `openssl` has to show one too: yours, or one for [a program](https://csakaszamok.github.io/p9m/0.29/web-ui/#programs) in that sandbox, with `-cert ~/client.pem` at the end of its command. Windows' own `ssh`, below, cannot do that yet: use WSL there, or the [terminal in the browser](#terminal-in-the-browser).
+Every sandbox runs an sshd: root, keys only, at `<name>-shell-tcp.<domain>:443` (the same TLS gateway as the TCP addresses). Add your public keys under **Settings → SSH keys** in the left menu (`/settings/ssh-keys`, API `GET/POST/DELETE /ssh-keys`): they let you into all your sandboxes, and a change takes effect at once. A create request can add keys for that sandbox only (`ssh_keys`, or **Advanced → Extra SSH public keys**). Inside, `docker` talks to the sandbox's own Docker. In the [strict mode](https://csakaszamok.github.io/p9m/0.29/web-ui/#let-nobody-in-without-one) of the client certificates `openssl` has to show one too: yours, or one for [a program](https://csakaszamok.github.io/p9m/0.29/web-ui/#programs) in that sandbox, with `-cert ~/client.pem` at the end of its command. Windows' own `ssh` shows yours with the script below.
 
 ```
 ssh -o ProxyCommand="openssl s_client -quiet -connect %h:443 -servername %h" root@<name>-shell-tcp.<domain>
@@ -22,6 +22,8 @@ Host *-shell-tcp.<domain>
   User root
   ProxyCommand powershell -NoProfile -InputFormat None -ExecutionPolicy Bypass -Command "& ~/.ssh/p9m-ssh.ps1 %h"
 ```
+
+In the [strict mode](https://csakaszamok.github.io/p9m/0.29/web-ui/#let-nobody-in-without-one) the script shows your client certificate, once its `.p12` file is installed on this computer, as for the browser. With two accounts' certificates there it tries them in turn. A script from a version before 0.29.8 does not: get it again. The download needs the certificate too: **Connect…** in the sandbox's panel has the command. One for a program is a `.pem` file, which Windows' list does not have: use WSL with that one.
 
 While something goes through the connection, the sandbox stays awake ([Sleep and wake](https://csakaszamok.github.io/p9m/0.29/sleep-wake/index.md)).
 

@@ -1084,7 +1084,7 @@ While the server only asks for a certificate, a stranger still reaches its sign-
 
 Turn on **Ask everyone for a certificate** first, and let everybody try it. Then choose **Let nobody in without one** on the same page. More stops then than above:
 
-- **SSH and the other `…-tcp` addresses without a certificate**, open connections at once. With yours, or with one for [a program](#programs) in that sandbox, they open: **Connect…** in the sandbox's panel shows the commands. Not yet with Windows' own `ssh` (use WSL), nor for the [Claude desktop app's sessions](https://csakaszamok.github.io/p9m/0.29/claude-desktop/index.md). SSH to the server itself goes on as before;
+- **SSH and the other `…-tcp` addresses without a certificate**, open connections at once. With yours, or with one for [a program](#programs) in that sandbox, they open: **Connect…** in the sandbox's panel shows the commands. On Windows the [SSH script](https://csakaszamok.github.io/p9m/0.29/shell-and-logs/index.md) and the [Claude desktop app's menu item](https://csakaszamok.github.io/p9m/0.29/claude-desktop/index.md) take yours from Windows' own list: get both again if they are from a version before 0.29.8. SSH to the server itself goes on as before;
 - **the `…-docker` addresses**, with a certificate too. `docker` and `docker compose` from your computer work [at another address](https://csakaszamok.github.io/p9m/0.29/agents/#docker-with-a-client-certificate) with your certificate;
 - **an invitation link made before you turned this on**, on a device that has no certificate yet: cancel it and make a new one;
 - **whatever cannot show a certificate:** claude.ai's connector, webhooks from outside, a feed reader, a visitor of a public app;
@@ -2269,7 +2269,7 @@ All 400 connections a second were answered in both columns. At rest Purgatorium 
 
 ## SSH into a sandbox
 
-Every sandbox runs an sshd: root, keys only, at `<name>-shell-tcp.<domain>:443` (the same TLS gateway as the TCP addresses). Add your public keys under **Settings → SSH keys** in the left menu (`/settings/ssh-keys`, API `GET/POST/DELETE /ssh-keys`): they let you into all your sandboxes, and a change takes effect at once. A create request can add keys for that sandbox only (`ssh_keys`, or **Advanced → Extra SSH public keys**). Inside, `docker` talks to the sandbox's own Docker. In the [strict mode](https://csakaszamok.github.io/p9m/0.29/web-ui/#let-nobody-in-without-one) of the client certificates `openssl` has to show one too: yours, or one for [a program](https://csakaszamok.github.io/p9m/0.29/web-ui/#programs) in that sandbox, with `-cert ~/client.pem` at the end of its command. Windows' own `ssh`, below, cannot do that yet: use WSL there, or the [terminal in the browser](#terminal-in-the-browser).
+Every sandbox runs an sshd: root, keys only, at `<name>-shell-tcp.<domain>:443` (the same TLS gateway as the TCP addresses). Add your public keys under **Settings → SSH keys** in the left menu (`/settings/ssh-keys`, API `GET/POST/DELETE /ssh-keys`): they let you into all your sandboxes, and a change takes effect at once. A create request can add keys for that sandbox only (`ssh_keys`, or **Advanced → Extra SSH public keys**). Inside, `docker` talks to the sandbox's own Docker. In the [strict mode](https://csakaszamok.github.io/p9m/0.29/web-ui/#let-nobody-in-without-one) of the client certificates `openssl` has to show one too: yours, or one for [a program](https://csakaszamok.github.io/p9m/0.29/web-ui/#programs) in that sandbox, with `-cert ~/client.pem` at the end of its command. Windows' own `ssh` shows yours with the script below.
 
 ```
 ssh -o ProxyCommand="openssl s_client -quiet -connect %h:443 -servername %h" root@<name>-shell-tcp.<domain>
@@ -2289,6 +2289,8 @@ Host *-shell-tcp.<domain>
   User root
   ProxyCommand powershell -NoProfile -InputFormat None -ExecutionPolicy Bypass -Command "& ~/.ssh/p9m-ssh.ps1 %h"
 ```
+
+In the [strict mode](https://csakaszamok.github.io/p9m/0.29/web-ui/#let-nobody-in-without-one) the script shows your client certificate, once its `.p12` file is installed on this computer, as for the browser. With two accounts' certificates there it tries them in turn. A script from a version before 0.29.8 does not: get it again. The download needs the certificate too: **Connect…** in the sandbox's panel has the command. One for a program is a `.pem` file, which Windows' list does not have: use WSL with that one.
 
 While something goes through the connection, the sandbox stays awake ([Sleep and wake](https://csakaszamok.github.io/p9m/0.29/sleep-wake/index.md)).
 
@@ -2746,7 +2748,7 @@ The plugin works fully in Claude Code: in the terminal, and in the Claude deskto
 
 On Windows, the Claude desktop app can open its sessions in a Purgatorium sandbox: **Create p9m session (local)** in the environment menu, under the prompt box. Your browser asks which sandbox, a new one or one of yours, and the session runs over SSH in that sandbox's claude-code container, which has Claude Code and the sandbox's own Docker.
 
-On a server that [asks for client certificates](https://csakaszamok.github.io/p9m/0.29/web-ui/#certificates), install yours on this computer first: the menu item finds it in Windows' own list, and sends it. An item installed from a version before 0.29.3 does not: run the install line again. Where the server [lets nobody in without one](https://csakaszamok.github.io/p9m/0.29/web-ui/#let-nobody-in-without-one), the app's sessions do not connect yet.
+On a server that [asks for client certificates](https://csakaszamok.github.io/p9m/0.29/web-ui/#certificates), install yours on this computer first: the menu item finds it in Windows' own list, and sends it. An item installed from a version before 0.29.3 does not: run the install line again ([of a preview](#set-up), its own). Where the server [lets nobody in without one](https://csakaszamok.github.io/p9m/0.29/web-ui/#let-nobody-in-without-one), the app's sessions show it too, with an item installed from 0.29.8 or newer. It has to be your own: one for a single sandbox does not work here, since the item makes new ones.
 
 ## Set up
 
@@ -2767,6 +2769,12 @@ For one elsewhere, with its address, as in your browser:
 The line prints a link and a code, and opens the link in your browser. Sign in to Purgatorium there if you have not, and approve the code. The page then shows a confirmation code: type it into PowerShell. No token to make first.
 
 The token the line gets stays on your computer, encrypted by Windows for your account. It can only make sandboxes, and reach, sleep, wake and delete the ones it made or you opened with it. It lasts 90 days; then run the line again (it keeps the sandboxes it made).
+
+For a server that runs a preview (its About page says `-preview`), `main` has the scripts of the last final release, which lack what is new in the preview. Take them from the server's own version, in both places:
+
+```
+$v = 'v0.29.8-preview'; & ([scriptblock]::Create((irm https://raw.githubusercontent.com/csakaszamok/p9m/$v/scripts/p9m-desktop.ps1))) -Url https://p9m.example.com -Source https://raw.githubusercontent.com/csakaszamok/p9m/$v
+```
 
 Each address is a menu item of its own, so a laptop can have both: *Create p9m session (local)* and *Create p9m session (p9m.example.com)*. `-Name "office"` at the end gives an item another name; the app puts *Create* in front of it. The same address again replaces its item (a new sign-in, a newer script), and takes out the items an older install made for that address (*Create local p9m sbx*, `p9m: <name>`).
 
