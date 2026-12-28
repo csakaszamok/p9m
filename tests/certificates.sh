@@ -124,6 +124,20 @@ if [ "${SANDBOX:-}" != off ]; then
   becomes 403 30 "the app that asks for a certificate, without one" at - "$CUST" /
   grep -q 'This app asks for a certificate' "$work/body" || fail "the refusal does not say what the app asks for: $(said)"
   pass "$FULL runs a public app, one for its owner and one that asks for a certificate"
+
+  # Traefik's 80 and 443, where the sandboxes come in, are not published. A caller's address gets through them to the app,
+  # and nobody outside can claim another one the way Traefik passes it on there
+  published=$(docker inspect -f '{{range $p, $to := .HostConfig.PortBindings}}{{$p}} {{end}}' "$(docker compose ps -q traefik)")
+  expect "8080/tcp 8443/tcp " "$published" "the ports of Traefik's container that are published"
+  caller() { tr -d '\r' < "$work/body" | sed -n 's/^X-Real-Ip: //p'; }
+  its=$(docker inspect -f '{{(index .NetworkSettings.Networks "traefik-net").IPAddress}}' "$FULL-socat")
+  for scheme in http https; do
+    sbx "$FULL" curl -sk -m 30 "$scheme://$PUB/" > "$work/body" || fail "an app's address from inside a sandbox, over $scheme"
+    expect "$its" "$(caller)" "who the app sees when a sandbox calls it over $scheme"
+    curl -sk -m 30 -o "$work/body" --haproxy-clientip 203.0.113.9 --resolve "$PUB:80:$IP" --resolve "$PUB:443:$IP" "$scheme://$PUB/" || fail "$scheme with a PROXY header from outside"
+    [ -n "$(caller)" ] && [ "$(caller)" != 203.0.113.9 ] || fail "over $scheme the address in a visitor's PROXY header counts: $(said)"
+  done
+  pass "a sandbox gets to an app through Traefik's inner entrances, with its own address"
 fi
 session=$(sign_in - "$P9M_PASSWORD"); [ -n "$session" ] || fail "the admin's password does not sign in over HTTPS: $(said)"
 code=$(me -); expect 200 "$code" "the admin's session before the switch"

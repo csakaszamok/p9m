@@ -23,6 +23,7 @@ import { expireEntries } from "./services/egress/actions";
 import { pingSyncAll } from "./services/egress/ping";
 import { startEgressServer, announceToExecutor } from "./services/egress/server";
 import { flushSeen } from "./services/egress/seen";
+import { syncInside } from "./services/insideEntrances";
 import { syncTlsConfig } from "./services/tlsConfig";
 import { callingSandbox } from "./services/callingSandbox";
 import { certificatesAsked, watchConsoleTls } from "./services/consoleTls";
@@ -219,6 +220,7 @@ if (closed.length) {
   process.exit(1);
 }
 console.log(`[tls] HTTPS ${syncTlsConfig()} (certs/tls.crt + certs/tls.key)`);
+syncInside();
 // The registry reads its notification secret from the data dir when it starts
 notifySecret();
 

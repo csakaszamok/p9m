@@ -107,6 +107,21 @@ describe('docker-compose.yml', () => {
       const ports = (file: string) => (/^ {2}traefik:\n[^]*?^ {4}ports:.*\n((?: {6}- .*\n)+)/m.exec(fs.readFileSync(path.join(__dirname, '..', file), 'utf8').replace(/\r\n/g, '\n'))![1])
       expect(ports('tests/compose/ports.yml')).toBe(ports('docker-compose.yml'))
     })
+    it("Traefik's entrances for the inside are on 80 and 443 of its container, and no file publishes those", () => {
+      const command = compose.services.traefik.command as string[]
+      const at = Object.fromEntries(command.flatMap(c => { const m = /^--entrypoints\.(\w+)\.address=:(\d+)$/.exec(c); return m ? [[m[1], m[2]]] : [] }))
+      expect(at).toEqual({ web: '8080', websecure: '8443', inside: '80', insidesecure: '443' })
+      for (const file of ['docker-compose.yml', 'docker-compose.local.yml', 'tests/compose/ports.yml', 'tests/compose/loopback-443.yml']) {
+        const lines = /^ {2}traefik:\n[^]*?^ {4}ports:.*\n((?: {6}- .*\n)+)/m.exec(fs.readFileSync(path.join(__dirname, '..', file), 'utf8').replace(/\r\n/g, '\n'))![1].trimEnd().split('\n')
+        expect(lines.map(l => /:(\d+)"$/.exec(l)?.[1]), file).toEqual(['8080', '8443'])
+      }
+      // The caller's address is believed from Traefik itself alone; a router that names no entrance stays with the outer two
+      for (const e of ['web', 'websecure']) {
+        expect(command.filter(c => c.startsWith(`--entrypoints.${e}.proxyProtocol`))).toEqual([`--entrypoints.${e}.proxyProtocol.trustedIPs=127.0.0.1/32`])
+        expect(command).toContain(`--entrypoints.${e}.asDefault=true`)
+      }
+      expect(command.filter(c => /^--entrypoints\.inside(secure)?\./.test(c))).toHaveLength(2)
+    })
     /** As docker compose fills in ${X}, ${X:-default} and ${X:+when set}, one inside another too */
     const resolved = (text: string, env: Record<string, string> = {}): string => {
       for (let was = ''; was !== text;) {
@@ -118,7 +133,7 @@ describe('docker-compose.yml', () => {
     const service = (name: string) => compose.services[name] as { environment?: Record<string, string>; ports?: string[] }
     const realm = (env = {}) => resolved(service('registry').environment!.REGISTRY_AUTH_TOKEN_REALM, env)
     it('without the settings everything is where it was', () => {
-      expect(service('traefik').ports!.map(p => resolved(p))).toEqual(['80:80', '443:443'])
+      expect(service('traefik').ports!.map(p => resolved(p))).toEqual(['80:8080', '443:8443'])
       expect(service('p9m').ports!.map(p => resolved(p))).toEqual(['127.0.0.1:8081:3000'])
       expect(realm()).toBe('http://localhost:8081/v2/auth')
       expect(realm({ HOST_ADDRESS: '10.0.0.5' })).toBe('http://10.0.0.5:8081/v2/auth')
@@ -126,7 +141,7 @@ describe('docker-compose.yml', () => {
     })
     it('with them the ports outside change, the ones inside do not', () => {
       const env = { HTTP_PORT: '8080', HTTPS_PORT: '8443', P9M_API_PORT: '8181' }
-      expect(service('traefik').ports!.map(p => resolved(p, env))).toEqual(['8080:80', '8443:443'])
+      expect(service('traefik').ports!.map(p => resolved(p, env))).toEqual(['8080:8080', '8443:8443'])
       expect(service('p9m').ports!.map(p => resolved(p, env))).toEqual(['127.0.0.1:8181:3000'])
       expect(realm(env)).toBe('http://localhost:8181/v2/auth')
     })
@@ -593,6 +608,6 @@ describe('docker-compose.local.yml', () => {
     // --env-file: no .env of a checkout in use
     const config = JSON.parse(execFileSync('docker', ['compose', '--env-file', '.env.example', ...files.flatMap(f => ['-f', f]), 'config', '--format', 'json'],
       { cwd: root, encoding: 'utf8', env: { ...process.env, HTTP_PORT: '8080', HTTPS_PORT: '8443' } })) as { services: { traefik: { ports: { host_ip?: string; published: string; target: number }[] } } }
-    expect(config.services.traefik.ports.map(p => `${p.host_ip}:${p.published}:${p.target}`)).toEqual(['127.0.0.1:8080:80', '127.0.0.1:8443:443'])
+    expect(config.services.traefik.ports.map(p => `${p.host_ip}:${p.published}:${p.target}`)).toEqual(['127.0.0.1:8080:8080', '127.0.0.1:8443:8443'])
   }, 30_000)
 })
