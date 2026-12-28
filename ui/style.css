@@ -221,10 +221,12 @@ main { flex: 1; min-width: 0; padding: 16px 24px 32px }
 .picked button:not(.link) { padding: 6px 10px }
 .picked[hidden] { display: none }
 .picked-result { margin: 6px 0; font-size: 13px }
+dialog .several { max-height: 180px; overflow: auto; margin: 0 0 10px; padding-left: 18px; font-size: 13px }
 table.grid .pick { width: 1px; padding: 0 }
 /* The whole cell takes the click: a miss would open the sandbox */
 table.grid .pick label { display: block; padding: 7px 6px 7px 10px; cursor: pointer }
 table.grid .pick input { display: block; margin: 0 }
+table.grid .goes { white-space: nowrap }
 .list-head h1 { font-size: 20px; font-weight: 500; margin: 0; flex: 1 }
 table.grid { width: 100%; border-collapse: collapse; font-size: 13px; background: var(--surface); font-variant-numeric: tabular-nums }
 table.grid th { position: sticky; top: 48px; z-index: 1; background: var(--surface); text-align: left; color: var(--muted); font-weight: 500; padding: 8px 10px; border-bottom: 1px solid var(--line-2); white-space: nowrap }

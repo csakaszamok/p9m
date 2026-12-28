@@ -4,6 +4,18 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.29.7-preview] - 2026-12-28
+
+Several archived sandboxes deleted at once, and a fix for waking a sandbox. Take this release's `docker-compose.yml`.
+
+### Added
+
+- **Delete several archived sandboxes at once:** tick them on the **Archived** page and type how many they are ([Deleting an archive for good](docs/archive.md#deleting-an-archive-for-good)).
+
+### Changed
+
+- **The Archived page says more plainly what it shows:** "Also kept" is now "Images, backups", and with `ARCHIVE_KEEP` on, each row has how many days are left.
+
 ### Fixed
 
 - **A sandbox opened in the very second it falls asleep wakes up again:** one of its containers could stay stopped, and the page went on saying that it is waking up.

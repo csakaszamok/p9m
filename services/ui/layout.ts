@@ -426,17 +426,21 @@ export const SSH_KEYS_VIEW_BODY = `
 export const ARCHIVED_VIEW_BODY = `
 <section class="tokens">
   <div class="list-head"><h1>Archived sandboxes</h1><span class="muted" data-archive-total></span></div>
-  <p class="muted">Deleting a sandbox puts its settings and data here. They take up disk space until you delete them for good.${archiveKeepDays() === null ? '' : ` The server deletes each by itself on the day in the list, ${archiveKeepDays()} days after it was archived or later.`}</p>
+  <p class="muted">Deleting a sandbox puts its settings and data here. They take up disk space until you delete them for good.${archiveKeepDays() === null ? ' None goes by itself.' : ` The server deletes each by itself on the day in the list, ${archiveKeepDays()} days after it was archived or later.`}</p>
+  <div class="picked" data-archive-picked hidden><span data-archive-picked-count></span> <button class="danger" data-archive-delete-picked>Delete…</button> <button class="link" data-archive-picked-none>Clear</button></div>
+  <p class="picked-result" data-archive-result role="status" hidden></p>
   <table class="grid"><thead data-archive-head></thead><tbody data-archive-rows><tr><td class="muted">Loading…</td></tr></tbody></table>
 </section>
 <dialog data-archive-dialog>
   <form method="dialog" data-archive-form>
     <h2>Delete <span data-archive-name></span> for good</h2>
-    <p>Its settings and data (<span data-archive-size></span>, archived <span data-archive-at></span>) are deleted. Nobody can bring them back.</p>
+    <p data-archive-one>Its settings and data (<span data-archive-size></span>, archived <span data-archive-at></span>) are deleted. Nobody can bring them back.</p>
+    <div data-archive-several><ul class="several" data-archive-names></ul><p>Their settings and data (<span data-archive-sizes></span>) are deleted. Nobody can bring them back.</p></div>
     <p class="warn" data-archive-parts hidden>This sandbox was not removed at the first try, so its data may be in two archives. Each may have what the other lacks: do not take one for a copy of the other.</p>
-    <label class="check" data-archive-images hidden><input type="checkbox" name="images"> <span>Also the images pushed to the registry under this name</span></label>
+    <p class="warn" data-archive-parts-several hidden>One marked (in parts) was not removed at the first try, so its data may be in two archives. Each may have what the other lacks.</p>
+    <label class="check" data-archive-images hidden><input type="checkbox" name="images"> <span data-archive-images-text></span></label>
     <label class="check" data-archive-backups hidden><input type="checkbox" name="backups"> <span data-archive-backups-text></span></label>
-    <label>Type its name, <strong data-archive-type></strong><input name="name" required maxlength="100" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <label><span><span data-archive-ask></span> <strong data-archive-type></strong></span><input name="name" required maxlength="100" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
     <p class="error" data-archive-error hidden></p>
     <div class="actions"><button value="cancel" formnovalidate>Cancel</button><button class="danger" value="delete">Delete for good</button></div>
   </form>

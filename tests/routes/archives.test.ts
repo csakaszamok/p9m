@@ -59,6 +59,7 @@ describe('/archives', () => {
   it('the page', async () => {
     const html = await (await page(req('GET', '/archived', ann()))).text()
     expect(html).toContain('data-archive-rows')
+    expect(html).toContain('None goes by itself.') // no ARCHIVE_KEEP
     expect(html).toMatch(/<a class="rail-item active" href="\/archived" aria-current="page"/)
   })
 })
