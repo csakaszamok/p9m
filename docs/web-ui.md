@@ -2,7 +2,7 @@
 
 Purgatorium has a small web UI (`http://p9m.<HOST_DOMAIN>`, or `UI_HOST`) for creating and managing sandboxes without the API directly, alongside the REST API.
 
-!!! note "The admin's, unless you open it"
+!!! note "For the users too, unless you close it"
     Users have the web UI too, for their own sandboxes ([The console for users](#the-console-for-users)), unless `USER_CONSOLE=false` leaves it to the admin. They get and use their sandboxes from Claude Code as well ([`/p9m:init`](claude-plugin.md)). On the users' own address a user who signs in sees only how to install the plugin and where the console is; the sign-in there is for approving `/p9m:init`, for the browser terminal of their own sandboxes' containers (the link [`/p9m:teleport`](claude-plugin.md) gives, see [Shell and logs](shell-and-logs.md)), for apps open only to signed-in people (see [App access](app-access.md)), and for the **Backups** page of their sandboxes (`/backups` on the users' address: turning backups on, and restoring one, see [Backups](backups.md)). With `USER_CONSOLE=false` a user's sign-in reaches no API either: users work with tokens. What follows is the admin's UI.
 
     The users have an address of their own, `sbx.<HOST_DOMAIN>` by default (`USER_HOST`, see [Configuration](configuration.md)): they sign in and approve `/p9m:init` there, and the web UI is on `UI_HOST` (with `USER_CONSOLE=false` the admin's only).
