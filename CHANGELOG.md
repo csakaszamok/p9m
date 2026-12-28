@@ -6,6 +6,7 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ### Changed
 
+- **Users have the web UI by default,** for their own sandboxes, in its Advanced view: `USER_CONSOLE` is `advanced` when `.env` does not set it. With `true` they have the Simple view only, with `false` the web UI is the admin's only, as before. An `.env` made from an earlier example has `USER_CONSOLE=false` and keeps it: write `advanced` there ([Upgrading](docs/upgrading.md#to-0300-the-server-can-ask-for-a-client-certificate)). A user who never chose a view starts in Advanced instead of Simple, and the users' own address says where the console is.
 - **The sandboxes come into Traefik through entrances of their own,** apart from the ones open to the network. Nothing opens or closes by it: it prepares a mode in which nobody gets in from outside without a client certificate. If an override file of yours publishes Traefik's ports, change it ([Upgrading](docs/upgrading.md#to-0300-the-server-can-ask-for-a-client-certificate)).
 
 ## [0.29.7-preview] - 2026-12-28

@@ -25,21 +25,21 @@ describe('the Simple / Advanced view', () => {
     expect(canSwitchView('user')).toBe(false)
     expect(canSwitchView('admin')).toBe(true)
   })
-  it('USER_CONSOLE=advanced: a user may switch, and starts in Simple whatever they chose before 0.13.0', () => {
+  it('USER_CONSOLE=advanced: a user may switch, and starts in Advanced whatever they chose before 0.13.0', () => {
     const f = file()
     const env = { USER_CONSOLE: 'advanced' }
     expect(canSwitchView('user', env)).toBe(true)
     expect(canSwitchView('user', { USER_CONSOLE: 'true' })).toBe(false)
-    setView('anna@example.com', 'advanced', 'admin', f) // as it was kept before 0.13.0
+    setView('anna@example.com', 'simple', 'admin', f) // as it was kept before 0.13.0
+    expect(viewOf('anna@example.com', 'user', f, env)).toBe('advanced')
+    setView('Anna@Example.com', 'simple', 'user', f)
     expect(viewOf('anna@example.com', 'user', f, env)).toBe('simple')
     setView('Anna@Example.com', 'advanced', 'user', f)
-    expect(viewOf('anna@example.com', 'user', f, env)).toBe('advanced')
     // Back to true: Simple again, the choice kept for later
     expect(viewOf('anna@example.com', 'user', f, { USER_CONSOLE: 'true' })).toBe('simple')
-    setView('anna@example.com', 'simple', 'user', f)
-    expect(viewOf('anna@example.com', 'user', f, env)).toBe('simple')
+    expect(viewOf('anna@example.com', 'user', f, env)).toBe('advanced')
     // An admin's choice and a user's are kept apart (OIDC_ADMIN_EMAILS can make the one the other)
-    expect(viewOf('anna@example.com', 'admin', f)).toBe('advanced')
+    expect(viewOf('anna@example.com', 'admin', f)).toBe('simple')
   })
 })
 

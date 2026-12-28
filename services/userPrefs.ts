@@ -28,12 +28,11 @@ export function canSwitchView(role: 'user' | 'admin', env: NodeJS.ProcessEnv = p
   return role === 'admin' || userConsoleMode(env) === 'advanced'
 }
 
-/** The admin: Advanced until they choose. Users: Simple, and with USER_CONSOLE=advanced what they chose there. */
+/** Advanced until they choose. Users where USER_CONSOLE is not advanced: Simple. */
 export function viewOf(sub: string, role: 'user' | 'admin', file = defaultFile(), env: NodeJS.ProcessEnv = process.env): View {
   if (!canSwitchView(role, env)) return 'simple'
   const prefs = read(file)[sub.toLowerCase()]
-  if (role !== 'admin') return prefs?.user_view === 'advanced' ? 'advanced' : 'simple'
-  return prefs?.view === 'simple' ? 'simple' : 'advanced'
+  return (role === 'admin' ? prefs?.view : prefs?.user_view) === 'simple' ? 'simple' : 'advanced'
 }
 
 export function setView(sub: string, view: View, role: 'user' | 'admin', file = defaultFile()): void {

@@ -63,8 +63,8 @@ services:
       GITHUB_STATS: ${GITHUB_STATS:-on}
       # off: no GitHub card in the topbar at all
       GITHUB_LINK: ${GITHUB_LINK:-on}
-      # true: users may sign in on UI_HOST too, and create and manage their own sandboxes in the web UI (its Simple view)
-      USER_CONSOLE: ${USER_CONSOLE:-false}
+      # Users have the web UI on UI_HOST too, for their own sandboxes. true: its Simple view only; false: none, it is the admin's
+      USER_CONSOLE: ${USER_CONSOLE:-advanced}
       # The name and logo at the top left, on the sign-in page and in the tab titles: none hides them;
       # the logo can be an https:// address or an image file in the container (e.g. /app/data/logo.png)
       UI_TITLE: ${UI_TITLE:-Purgatorium Agentium}
@@ -456,7 +456,7 @@ services:
       ALLOWED_RUNTIMES: ${ALLOWED_RUNTIMES:-}
       DEFAULT_TEMPLATE: ${DEFAULT_TEMPLATE:-empty}
       P9M_CLAUDE_CODE_IMAGE: ${P9M_CLAUDE_CODE_IMAGE:-}
-      USER_CONSOLE: ${USER_CONSOLE:-false}
+      USER_CONSOLE: ${USER_CONSOLE:-advanced}
       SANDBOX_CPUS: ${SANDBOX_CPUS:-2}
       SANDBOX_MEMORY: ${SANDBOX_MEMORY:-4g}
       SANDBOX_MAX_CPUS: ${SANDBOX_MAX_CPUS:-4}
