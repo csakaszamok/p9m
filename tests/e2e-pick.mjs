@@ -64,6 +64,8 @@ export const OWN = [
   [/^services\/login\/(certificates|context)\.ts$|^services\/(consoleTls|insideDoor|ownCertificate|sandboxLogs|tcpGateway|terminalServer|wake)\.ts$|^services\/executor\/inProcess\/host\.ts$|^routes\/certificates\/|^scripts\/certificates\.mjs$|^docker-compose\.yml$|^traefik\/inside\.yml$/, 'certificates-strict.sh'],
   [/^services\/(insideDoor|ownCertificate)\.ts$|^tests\/certificate-calls\.sh$/, 'certificates.sh'],
   [/^tests\/certificate-calls\.sh$/, 'certificates-strict.sh'],
+  // What a device without a certificate reaches there: an invitation's page
+  [/^services\/invite\/|^services\/login\/(invites|sockets)\.ts$|^services\/ui\/invitePage\.ts$|^ui\/invite\./, 'certificates-strict.sh'],
   // Traefik's entrances for the inside: the sandboxes' calls, and Purgatorium's own request to one, which wakes it
   [/^traefik\/inside\.yml$/, 'certificates.sh'],
   [/^traefik\/inside\.yml$/, 'sablier-wake.sh'],
