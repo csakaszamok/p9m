@@ -101,10 +101,15 @@ ssh_at() {
   case "$l" in SSH-*) echo SSH ;; '') echo nothing ;; *) echo "something else" ;; esac
 }
 knock_tcp() {
-  local h c said
+  local h c said pids=()
   tried=
+  # Side by side: where Traefik has no way there, it finishes the handshake itself and says nothing, so each waits to its end
   for h in "$RAW-shell-tcp" "$RAW-db-tcp" no-such-one-tcp; do for c in - other expired ${NOT_SSH:-}; do
-    said=$(ssh_at "$c" 5 "$h"); [ "$said" = nothing ] || tried+=" 443/$h/$c=open"
+    ssh_at "$c" 8 "$h" > "$work/knock.$h.$c" & pids+=("$!")
+  done; done
+  wait "${pids[@]}" || true
+  for h in "$RAW-shell-tcp" "$RAW-db-tcp" no-such-one-tcp; do for c in - other expired ${NOT_SSH:-}; do
+    said=$(cat "$work/knock.$h.$c"); [ "$said" = nothing ] || tried+=" 443/$h/$c=open"
   done; done
   tried+=' '
 }
@@ -326,9 +331,9 @@ if [ -n "$FULL" ]; then
   pass "inside a sandbox: its own token and the registry, and no console"
 
   code=$(api POST "/sandboxes/$FULL/stop"); expect 200 "$code" "putting the sandbox to sleep"
-  for _ in $(seq 30); do [ "$(status)" != running ] && break; sleep 2; done
+  for _ in $(seq 30); do [ "$(status)" = exited ] && break; sleep 2; done
   closed "asleep"
-  [ "$(status)" != running ] || fail "a visitor without a certificate, or SSH with one that does not open it, woke it"
+  [ "$(status)" = exited ] || fail "a visitor without a certificate, or SSH with one that does not open it, woke it"
   becomes 200 20 "asleep, the public app with a certificate" at user "$PUB" /
   if grep -q data-p9m-waiting "$work/body"; then
     grep -q ' data-ready-asks' "$work/body" || fail "the waiting page does not ask with the certificate"
@@ -412,10 +417,10 @@ closed "certificates.json put back"
 
 if [ -n "$FULL" ]; then
   # Nobody visits it: Purgatorium's own requests, with a certificate of their own, are what its idle time counts from
-  until [ "$(status)" != running ]; do [ $(( $(date +%s) - woke )) -lt 420 ] || fail "the sandbox does not fall asleep by itself"; sleep 3; done
+  until [ "$(status)" = exited ]; do [ $(( $(date +%s) - woke )) -lt 420 ] || fail "the sandbox does not fall asleep by itself"; sleep 3; done
   pass "the sandbox falls asleep by itself"
   quiet_ssh "asleep again"
-  [ "$(status)" != running ] || fail "SSH with a certificate that does not open it woke it"
+  [ "$(status)" = exited ] || fail "SSH with a certificate that does not open it woke it"
   becomes SSH 60 "SSH into the sleeping sandbox with its program's certificate" ssh_at program 60
   pass "SSH wakes it, with a certificate that opens it only"
 fi

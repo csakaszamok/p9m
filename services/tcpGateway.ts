@@ -131,6 +131,8 @@ export function startTcpGateway(opts: {
     if (!open.size) return
     const all = opts.closed?.(), demanded = ca() !== null
     for (const [c, showed] of open) if (all || (demanded && showed === false)) c.destroy()
+    // Looked at here, every second: at the slower questions below it would come up to three seconds late
+    if (demanded) for (const e of shown.values()) if (Date.now() - e.sure > SURE_MS) end(e.by, 'nobody said that their certificate still counts')
   }, 1_000).unref()
 
   /** The certificates of the open connections: who they are, and when each was last asked about and still counted */
@@ -148,7 +150,6 @@ export function startTcpGateway(opts: {
     for (const [certificate, e] of shown) {
       // Nobody has to show one any more
       if (!demanded) { e.sure = now; continue }
-      if (now - e.sure > SURE_MS) { end(e.by, 'nobody said that their certificate still counts'); continue }
       counts(certificate).then(yes => { if (yes) e.sure = Math.max(e.sure, now); else if (e.by.size) end(e.by, 'their certificate does not count any more') }, () => { /* asked again */ })
     }
   }, ASK_MS).unref()

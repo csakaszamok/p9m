@@ -360,7 +360,7 @@ describe('while everybody has to show a certificate', () => {
     const g = await strict()
     for (const [what, own] of Object.entries({ none: {}, "another CA's": client(foreign), 'its own': selfSigned('ann'), expired: client(root, -1), 'signed by another key of the same name': client(foreign, 30) })) expect(await knock(g.port, own).said, what).toBe('closed')
     expect([g.counted, g.resolved, g.got()]).toEqual([[], [], ''])
-  })
+  }, 15_000)
   it('revoked, or nobody says: nothing is looked up', async () => {
     const g = await strict()
     g.is.counts = async () => false
@@ -412,6 +412,8 @@ describe('while everybody has to show a certificate', () => {
   }, 15_000)
   it('nobody says any more whether it counts: it stays for a moment, and ends within ten seconds', async () => {
     const g = await strict()
+    // Not in step with the questions, which go out every three seconds: the longest wait for the next one
+    await new Promise(r => setTimeout(r, 1_000))
     const c = knock(g.port, good)
     expect(await c.said).toBe('ping')
     const at = Date.now()
@@ -419,6 +421,6 @@ describe('while everybody has to show a certificate', () => {
     await new Promise(r => setTimeout(r, 4_000))
     expect(await roundTrip(c.s, 'pong')).toBe('pong')
     await c.ended
-    expect(Date.now() - at).toBeLessThan(10_500)
-  }, 15_000)
+    expect(Date.now() - at).toBeLessThan(10_000)
+  }, 20_000)
 })
