@@ -442,7 +442,7 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
       expect(runs(f), f).toContain('gvisor.yml certificates.sh')
     }
     // The strict mode has a script of its own
-    for (const f of ['services/login/certificates.ts', 'services/consoleTls.ts', 'services/insideDoor.ts', 'services/ownCertificate.ts', 'services/tcpGateway.ts', 'services/wake.ts', 'routes/certificates/required/PUT.ts', 'traefik/inside.yml', 'tests/certificate-calls.sh']) {
+    for (const f of ['services/login/certificates.ts', 'services/consoleTls.ts', 'services/insideDoor.ts', 'services/ownCertificate.ts', 'services/tcpGateway.ts', 'services/wake.ts', 'services/terminalServer.ts', 'services/sandboxLogs.ts', 'services/login/context.ts', 'services/executor/inProcess/host.ts', 'routes/certificates/required/PUT.ts', 'traefik/inside.yml', 'tests/certificate-calls.sh']) {
       expect(fs.existsSync(path.join(root, f)), f).toBe(true)
       expect(runs(f), f).toContain('gvisor.yml certificates-strict.sh')
     }

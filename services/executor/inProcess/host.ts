@@ -49,7 +49,7 @@ interface Published { Labels?: Record<string, string>; Ports?: Array<{ IP?: stri
 export function openPortsOf(containers: readonly Published[]): string[] {
   return containers.flatMap(c => {
     const service = c.Labels?.[SERVICE] ?? ''
-    if (!['p9m', 'traefik', 'registry'].includes(service)) return []
+    if (!['p9m', 'traefik', 'registry', 'registry-cache', 'registry-cache-ghcr'].includes(service)) return []
     return (c.Ports ?? []).filter(p => p.PublicPort && !HERE.test(p.IP ?? '') && !(service === 'traefik' && FOR_THE_NETWORK.includes(p.PrivatePort)))
       .map(p => `${p.IP?.includes(':') ? `[${p.IP}]` : p.IP || '0.0.0.0'}:${p.PublicPort} (${service})`)
   })

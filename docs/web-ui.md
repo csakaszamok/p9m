@@ -93,16 +93,16 @@ So these stop working for a program that has no certificate: every access token 
 - **Port 8081 is no way round it.** A browser cannot sign in there while it is on, not on the server either, and a script there that sends `ADMIN_TOKEN` to it has to use the `https://` address, with a certificate.
 - **Programs need one too:** an access token and `ADMIN_TOKEN` count only with a certificate of the same user (`ADMIN_TOKEN`: the admin's), in the API, in MCP and in the Claude Code plugin. The [registry](agents.md) takes any user's certificate, besides the sign-in, and a program's with a sign-in of its own sandbox; also for the images that `REGISTRY_PUBLIC_PULL` lets anyone pull.
 - **Inside a sandbox** its programs have no certificate. They reach the registry without one, and the API with a token limited to that same sandbox, at the console's own address. Any other token needs one there too.
-- **Not covered:** SSH, and the TCP addresses of sandbox ports (`…-tcp`). A sandbox's Docker address (`…-docker`) has certificates of its own. A single-use link (an invitation, a project's `.p9m` folder) works without one. The [strict mode](#let-nobody-in-without-one) closes these too, but SSH.
+- **Not covered:** SSH, and the TCP addresses of sandbox ports (`…-tcp`). A sandbox's Docker address (`…-docker`) has certificates of its own. A single-use link (an invitation, a project's `.p9m` folder) works without one. The [strict mode](#let-nobody-in-without-one) closes all of these, but SSH to the server itself.
 - **What cannot show one stops:** Purgatorium as a connector in claude.ai, and `p9m sbx`. The [Claude desktop app's menu item](claude-desktop.md) on Windows sends the certificate that is installed on the computer.
 
 ### Let nobody in without one
 
-While the server only asks for a certificate, a stranger still reaches its sign-in page, which then refuses. In the **strict mode** a device without a valid certificate gets no answer at all, from no address of this server. What Purgatorium's own code gets to see then comes from devices with a certificate only ([Security](security.md#strict)).
+While the server only asks for a certificate, a stranger still reaches its sign-in page, which then refuses. In the **strict mode** a device that has none, or an expired one, gets no further than Traefik: `https://` addresses end the connection, and `http://` ones only send on to `https://`. So what Purgatorium's own code gets to see comes from devices with a certificate of this server only; one that was revoked is refused there ([Security](security.md#strict)).
 
 Turn on **Ask everyone for a certificate** first, and let everybody try it. Then choose **Let nobody in without one** on the same page. More stops then than above:
 
-- **the `…-tcp` and `…-docker` addresses** of the sandboxes, with a certificate too: so also `docker` and `docker compose` from your computer into a sandbox. The files and the terminal in the console, the API and SSH go on;
+- **the `…-tcp` and `…-docker` addresses** of the sandboxes, with a certificate too, and at once: so [SSH into a sandbox](shell-and-logs.md), the [Claude desktop app's sessions](claude-desktop.md) in it, and `docker` and `docker compose` from your computer. The terminal and the files in the console and the API go on, and so does SSH to the server itself;
 - **an invitation link** on a device that has no certificate yet: use **Create a file** there, or make the link and open it before you turn this on;
 - **whatever cannot show a certificate:** claude.ai's connector, webhooks from outside, a feed reader, a visitor of a public app;
 - **a sandbox that calls another sandbox's app** at its public address.

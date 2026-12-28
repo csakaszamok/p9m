@@ -63,7 +63,7 @@ describe('host.info', () => {
     expect(await ask(traefik, at('p9m', { IP: '127.0.0.1', PrivatePort: 3000, PublicPort: 8081 }, { IP: '::1', PrivatePort: 3000, PublicPort: 8081 }), at('registry', { PrivatePort: 5000 }), at('grafana', ...everywhere(3000, 3000)))).toEqual([])
     expect(listContainers).toHaveBeenLastCalledWith({ filters: JSON.stringify({ label: ['com.docker.compose.project=p9m'] }) })
     expect(await ask(at('p9m', ...everywhere(3000, 8081)))).toEqual(['0.0.0.0:8081 (p9m)', '[::]:8081 (p9m)'])
-    expect(await ask(at('p9m', { IP: '100.64.0.7', PrivatePort: 3000, PublicPort: 8081 }), at('registry', { PrivatePort: 5000, PublicPort: 5000 }))).toEqual(['100.64.0.7:8081 (p9m)', '0.0.0.0:5000 (registry)'])
+    expect(await ask(at('p9m', { IP: '100.64.0.7', PrivatePort: 3000, PublicPort: 8081 }), at('registry', { PrivatePort: 5000, PublicPort: 5000 }), at('registry-cache', ...everywhere(5000, 5001).slice(1)))).toEqual(['100.64.0.7:8081 (p9m)', '0.0.0.0:5000 (registry)', '[::]:5001 (registry-cache)'])
     // Its entrances for the sandboxes, as an override file from before 0.30 may publish them
     expect(await ask(at('traefik', { IP: '0.0.0.0', PrivatePort: 443, PublicPort: 443 }, { IP: '127.0.0.1', PrivatePort: 80, PublicPort: 80 }))).toEqual(['0.0.0.0:443 (traefik)'])
     // Not known is not none
