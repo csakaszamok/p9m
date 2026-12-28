@@ -8,7 +8,7 @@ import { createGatewayClient } from '../../../services/gateway/client'
 import { runGateway } from '../../../services/gateway/main'
 import { startGatewayServer } from '../../../services/gateway/server'
 import type { GatewayApi, GatewayOps } from '../../../services/gateway/wire'
-import { sealTo } from '../../../services/gateway/box'
+import { sealTo } from '../../../services/login/box'
 import type { ForGateway, ForGatewayApi } from '../../../services/login/forGateway'
 import { generateCertBundle } from '../../../services/tls'
 import { certPair } from '../../helpers/certPair'
@@ -152,7 +152,7 @@ describe('p9m-gateway asks the web', () => {
     let opens = false, counts = true, keysFor = 'p9m-a', to = ''
     const w = await web({ engine: async ({ pass }) => {
       expect(pass).toBe('signed')
-      return opens ? { host: '127.0.0.1', port: (dockerd.address() as net.AddressInfo).port, name: 'p9m-a', sealed: sealTo(to, keysFor, JSON.stringify({ ca: its.caCert, cert: its.clientCert, key: its.clientKey })) } : null
+      return opens ? { host: '127.0.0.1', port: (dockerd.address() as net.AddressInfo).port, name: 'p9m-a', sealed: sealTo(to, keysFor, JSON.stringify({ ca: its.caCert, cert: its.clientCert, key: its.clientKey, servername: 'not its own to say' })) } : null
     } })
     const g = await gateway(w.path, { counts: async () => counts, pass: async a => { to = a.to; return counts ? 'signed' : null } })
     const port = await g.port(), docker = (who?: { cert: string; key: string }) => connect(port, 'a-docker-tcp.x.test', who)

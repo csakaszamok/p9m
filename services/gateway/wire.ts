@@ -13,7 +13,7 @@ export interface GatewayOps {
    * showed, base64 of its DER; null: none was demanded */
   resolve: { in: { sni: string; ip: string | null; through: boolean; certificate: string | null }; out: Target | null }
   /** A sandbox's Docker (<raw>-docker-tcp.<domain>). pass: p9m-login's word on the certificate shown. sealed: the
-   * sandbox's client keys, which only this gateway reads (box.ts), about name. null: there is none, it sleeps, or that
+   * sandbox's client keys, which only this gateway reads (login/box.ts), about name. null: there is none, it sleeps, or that
    * certificate does not open it */
   engine: { in: { sni: string; pass: string }; out: (Target & { name: string; sealed: string }) | null }
   /** Bytes go through a connection to this name: what keeps its sandbox awake, if anything does */

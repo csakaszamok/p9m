@@ -1,11 +1,11 @@
 import dns from 'node:dns'
 import type net from 'node:net'
 import { createSocketForGateway } from '../login/client'
+import { newBox } from '../login/box'
 import type { ForGatewayApi } from '../login/forGateway'
 import { FOR_GATEWAY_SOCKET, forGatewaySocketPath } from '../login/invitesSocket'
 import { startTcpGateway } from '../tcpGateway'
 import { startTrafficKeepAlive } from '../trafficKeepAlive'
-import { newBox } from './box'
 import { createGatewayClient } from './client'
 import { GATEWAY_NAME, GATEWAY_PORT } from './port'
 import { gatewaySocketPath, type GatewayApi } from './wire'
@@ -23,7 +23,7 @@ const EVERY_MS = 2_000
  *
  * A sandbox's Docker at <raw>-docker-tcp.<domain> takes a certificate in every mode, as nothing else signs its visitor in:
  * this process then goes on to the dockerd with the sandbox's own keys. It asks for them with each connection, by
- * p9m-login's signed word, and nobody on their way here can read them (box.ts).
+ * p9m-login's signed word, and nobody on their way here can read them (login/box.ts).
  */
 export function runGateway(o: { web: GatewayApi; login: ForGatewayApi; host: () => Promise<string>; port?: number; everyMs?: number; log?: (line: string) => void }): { stop(): void; server(): net.Server | null } {
   const { web, log = line => console.log(`[tcp] ${line}`) } = o
@@ -46,7 +46,10 @@ export function runGateway(o: { web: GatewayApi; login: ForGatewayApi; host: () 
     if (!pass || signal.aborted) return null
     try {
       const at = await web.call('engine', { sni, pass }, signal)
-      return at && { host: at.host, port: at.port, tls: { servername: at.name, ...JSON.parse(box.open(at.sealed, at.name)) as { ca: string; cert: string; key: string } } }
+      if (!at) return null
+      // These three alone: who sealed it, the box does not say
+      const { ca, cert, key } = JSON.parse(box.open(at.sealed, at.name)) as { ca: string; cert: string; key: string }
+      return { host: at.host, port: at.port, tls: { servername: at.name, ca, cert, key } }
     } catch (err) { if (signal.aborted) return null; throw err }
   }
   const listen = async () => startTcpGateway({

@@ -158,7 +158,7 @@ describe('a key statement', () => {
 })
 
 describe('what a client certificate opens, for p9m-gateway', () => {
-  const PASSES: DockerPass[] = [{ to: 'a key', sub: 'ann@x.test', role: 'user' }, { to: 'a key', sub: 'admin', role: 'admin' }, { to: 'a key', program: 'p9m-shop' }]
+  const PASSES: DockerPass[] = [{ to: 'a key', sub: 'ann@x.test', role: 'user' }, { to: 'a key', sub: 'admin', role: 'admin' }, { to: 'a key', sub: 'ann@x.test', role: 'user', program: 'p9m-shop' }]
   it("gives back the owner or the program's sandbox, and the key it is for; for 60 seconds", () => {
     for (const p of PASSES) {
       expect(verifyPass(signPass(p, k.privateKey, T), pub, T + 59_000)).toEqual(p)
@@ -174,8 +174,8 @@ describe('what a client certificate opens, for p9m-gateway', () => {
     expect(verifyKeys(t, pub, T)).toEqual({ refused: 'wrong use' })
   })
   it.each([
-    { sub: 'ann@x.test', role: 'user' }, { to: '', program: 'p9m-shop' }, { to: 'a key' }, { to: 'a key', sub: 'ann@x.test' }, { to: 'a key', sub: 'ann@x.test', role: 'owner' }, { to: 'a key', sub: '', role: 'admin' },
-    { to: 'a key', program: '' }, { to: 'a key', program: ['p9m-shop'] }, { to: 'a key', program: 'p9m-shop', sub: 'admin', role: 'admin' }, { to: 'a key', program: 'p9m-shop', role: 'admin' },
+    { sub: 'ann@x.test', role: 'user' }, { to: '', sub: 'ann@x.test', role: 'user' }, { to: 'a key' }, { to: 'a key', program: 'p9m-shop' }, { to: 'a key', sub: 'ann@x.test' }, { to: 'a key', sub: 'ann@x.test', role: 'owner' }, { to: 'a key', sub: '', role: 'admin' },
+    { to: 'a key', sub: 'ann@x.test', role: 'user', program: '' }, { to: 'a key', sub: 'ann@x.test', role: 'user', program: ['p9m-shop'] }, { to: 'a key', sub: 'ann@x.test', role: 'user', program: null }, { to: 'a key', program: 'p9m-shop', role: 'admin' },
   ])('refuses, though signed: %j', body => {
     expect(verifyPass(sealed(JSON.stringify({ ...body, iat: S, exp: S + 60, for: 'docker-keys' })), pub, T)).toEqual({ refused: 'malformed' })
   })

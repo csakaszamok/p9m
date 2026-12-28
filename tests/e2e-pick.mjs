@@ -63,7 +63,7 @@ export const OWN = [
   // The client certificates of the console, the apps and the Hub: who one is, what Traefik asks for and passes on, the way back in
   [/^services\/login\/|^services\/(callingSandbox|certificateRequest|clientAddress|consoleTls|terminalServer|signIn|wake)\.ts$|^services\/(appAccess|hub)\/|^routes\/(certificates|invite|login|wake|auth\/app|v2\/auth)\/|^scripts\/certificates\.mjs$|^docker-compose\.yml$/, 'certificates.sh'],
   // The strict mode: Traefik lets nobody in without one, and what is left inside
-  [/^services\/login\/(certificates|context|forGateway|seal|server)\.ts$|^services\/(consoleTls|insideDoor|ownCertificate|sandboxLogs|tcpGateway|tcpRoutes|terminalServer|wake)\.ts$|^services\/executor\/inProcess\/(host|keys)\.ts$|^routes\/certificates\/|^scripts\/certificates\.mjs$|^docker-compose\.yml$|^traefik\/inside\.yml$/, 'certificates-strict.sh'],
+  [/^services\/login\/(box|certificates|context|forGateway|seal|server)\.ts$|^services\/(consoleTls|insideDoor|ownCertificate|sandboxLogs|tcpGateway|tcpRoutes|terminalServer|wake)\.ts$|^services\/executor\/inProcess\/(host|keys)\.ts$|^routes\/certificates\/|^scripts\/certificates\.mjs$|^docker-compose\.yml$|^traefik\/inside\.yml$/, 'certificates-strict.sh'],
   [/^services\/(insideDoor|ownCertificate)\.ts$|^tests\/certificate-calls\.sh$/, 'certificates.sh'],
   [/^tests\/certificate-calls\.sh$|^services\/gateway\//, 'certificates-strict.sh'],
   // What a device without a certificate reaches there: an invitation's page

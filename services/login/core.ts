@@ -445,15 +445,20 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
     },
   }
 
+  /** One that counts, of someone who may still sign in here: it opens a way into a sandbox by itself, and works for a year */
+  function ofSomeoneHere(certificate: string) {
+    const c = countingCertificate(certificate, today(), env)
+    if (!c) return null
+    const role = isAdminOwner(c.owner, env) ? 'admin' as const : 'user' as const
+    return subAllowed(c.owner, role, env) ? { ...c, role } : null
+  }
   const gatewayOps: { [K in keyof ForGateway]: (a: ForGateway[K]['in']) => ForGateway[K]['out'] } = {
-    counts: ({ certificate }) => countingCertificate(certificate, today(), env) !== null,
+    counts: ({ certificate }) => ofSomeoneHere(certificate) !== null,
     // One for a sandbox's apps is for their visitors: it opens no Docker
     pass: ({ certificate, to }) => {
-      const c = countingCertificate(certificate, today(), env)
+      const c = ofSomeoneHere(certificate)
       if (!c || (c.sandbox !== null && !c.program)) return null
-      if (c.sandbox !== null) return signPass({ to, program: c.sandbox }, privateKey, now())
-      const role = isAdminOwner(c.owner, env) ? 'admin' : 'user'
-      return subAllowed(c.owner, role, env) ? signPass({ to, sub: c.owner, role }, privateKey, now()) : null
+      return signPass({ to, sub: c.owner, role: c.role, ...(c.sandbox !== null ? { program: c.sandbox } : {}) }, privateKey, now())
     },
   }
 

@@ -50,7 +50,7 @@ describe('who a proof is for', () => {
 
 describe('what a client certificate opens', () => {
   it("p9m-login's word on it; anything else 403 with the reason only, 503 without a key", () => {
-    const keys = newKeyPair(), c = make(), pass = { to: 'a key', program: 'p9m-shop' }
+    const keys = newKeyPair(), c = make(), pass = { to: 'a key', sub: 'ann@x.test', role: 'user' as const, program: 'p9m-shop' }
     expect(refusal(() => c.pass(signPass(pass, keys.privateKey, now)))[0]).toBe(503)
     writeFileAtomic(keyFile, keys.publicPem, { mode: 0o444 })
     expect(c.pass(signPass(pass, keys.privateKey, now))).toEqual(pass)

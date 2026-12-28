@@ -41,8 +41,10 @@ const forGateway: Handler<'dockerKeys.forGateway'> = async (_caller, { name, pas
   const [{ hasDocker }, { ownerOfSandbox }] = await Promise.all([import('../../capabilities'), import('../../sandboxPaths')])
   const owner = ownerOfSandbox(name)
   if (owner === null || !hasDocker(name)) return null
-  if ('program' in by ? by.program !== name : by.role !== 'admin' && by.sub.toLowerCase() !== owner.toLowerCase()) return null
-  const [{ keysOf }, { sealTo }] = await Promise.all([import('../innerLink'), import('../../gateway/box')])
+  const its = by.sub.toLowerCase() === owner.toLowerCase()
+  // A program's is made in the name of the sandbox's owner. That it was, nobody has looked but the web
+  if (by.program !== undefined ? by.program !== name || !its : by.role !== 'admin' && !its) return null
+  const [{ keysOf }, { sealTo }] = await Promise.all([import('../innerLink'), import('../../login/box')])
   return { sealed: sealTo(by.to, name, JSON.stringify(keysOf(name))) }
 }
 

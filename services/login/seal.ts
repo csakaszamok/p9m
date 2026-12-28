@@ -95,10 +95,11 @@ export function verifyKeys(text: string, pub: KeyObject, nowMs = Date.now()): { 
 }
 
 /**
- * That a client certificate counts, and whose it is: its owner's own, or the one of a program in one sandbox. to: the key
- * of p9m-gateway, which it was shown to (services/gateway/box.ts): a sandbox's Docker keys go sealed to that one alone
+ * That a client certificate counts, and whose it is. program: it is for a program in that sandbox alone; the executor
+ * looks whether the sandbox is its owner's, as nobody has for the login service. to: the key
+ * of p9m-gateway, which it was shown to (box.ts): a sandbox's Docker keys go sealed to that one alone
  */
-export type DockerPass = { to: string } & ({ sub: string; role: 'user' | 'admin' } | { program: string })
+export interface DockerPass { to: string; sub: string; role: 'user' | 'admin'; program?: string }
 
 export function signPass(p: DockerPass, key: KeyObject, nowMs = Date.now()): string {
   return seal(p, 'docker-keys', key, nowMs)
@@ -108,9 +109,8 @@ export function verifyPass(text: string, pub: KeyObject, nowMs = Date.now()): Do
   const opened = open(text, 'docker-keys', pub, nowMs)
   if ('refused' in opened) return opened
   const { to, sub, role, program } = opened.body, is = (v: unknown): v is string => typeof v === 'string' && v !== ''
-  if (is(to) && is(program) && sub === undefined && role === undefined) return { to, program }
-  if (is(to) && is(sub) && (role === 'user' || role === 'admin') && program === undefined) return { to, sub, role }
-  return { refused: 'malformed' }
+  if (!is(to) || !is(sub) || (role !== 'user' && role !== 'admin') || (program !== undefined && !is(program))) return { refused: 'malformed' }
+  return { to, sub, role, ...(program !== undefined ? { program } : {}) }
 }
 
 /**

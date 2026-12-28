@@ -8,7 +8,7 @@ import { createLoginCore } from '../../../services/login/core'
 import { certificateSettings, countingCertificate, MAX_CERTIFICATES, requireCertificates, type CertificateInfo, type MadeCertificate } from '../../../services/login/certificates'
 import { CallRefused, ProofRefused } from '../../../services/login/ops'
 import { verifyPass } from '../../../services/login/seal'
-import { newBox } from '../../../services/gateway/box'
+import { newBox } from '../../../services/login/box'
 import { createHubSession, createSession } from '../../../services/session'
 
 // RSA keys are made here, slowly on a busy machine
@@ -240,6 +240,11 @@ describe('what p9m-gateway may ask', () => {
     await core.call('certificates.revoke', { proof: session(ANN), id: own.info.id })
     expect(await counts(der(own))).toBe(false)
     expect(await counts(der(program))).toBe(true)
+    // Its owner may not sign in here any more: what it opened ends too
+    env.OIDC_ALLOWED_DOMAINS = 'other.test'
+    for (const m of [program, apps]) expect(await counts(der(m))).toBe(false)
+    env.OIDC_ALLOWED_DOMAINS = 'x.test'
+    expect(await counts(der(program))).toBe(true)
     now = Date.parse(program.info.expires_at)
     for (const m of [program, apps]) expect(await counts(der(m))).toBe(false)
   })
@@ -254,10 +259,13 @@ describe('what p9m-gateway may ask', () => {
       if ('error' in r) throw new Error(r.error)
       return r
     }
-    const own = await make(session(ANN)), boss = await make(admin())
+    const own = await make(session(ANN)), boss = await make(admin()), program = await forOne(true)
     expect(await pass(own)).toEqual({ to, sub: ANN, role: 'user' })
     expect(await pass(boss)).toEqual({ to, sub: 'admin', role: 'admin' })
-    expect(await pass(await forOne(true))).toEqual({ to, program: 'p9m-shop' })
+    expect(await pass(program)).toEqual({ to, sub: ANN, role: 'user', program: 'p9m-shop' })
+    env.OIDC_ALLOWED_DOMAINS = 'other.test'
+    expect([await pass(own), await pass(program), await pass(boss) === null]).toEqual([null, null, false])
+    env.OIDC_ALLOWED_DOMAINS = 'x.test'
     expect(await pass(await forOne(false))).toBeNull()
     await core.call('certificates.revoke', { proof: session(ANN), id: own.info.id })
     expect(await pass(own)).toBeNull()

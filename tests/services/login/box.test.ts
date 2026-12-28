@@ -1,6 +1,6 @@
 import { generateKeyPairSync } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { BOX_KEY, newBox, sealTo } from '../../../services/gateway/box'
+import { BOX_KEY, newBox, sealTo } from '../../../services/login/box'
 
 const flipped = (text: string, at: number) => text.slice(0, at) + (text[at] === 'A' ? 'B' : 'A') + text.slice(at + 1)
 

@@ -1,6 +1,6 @@
 import { arrayOf, bool, name, nullable, object, oneOf, str, tagged, type Check } from '../executor/schema'
 import { CODE } from '../invite/answer'
-import { BOX_KEY } from '../gateway/box'
+import { BOX_KEY } from './box'
 import type { ForGateway } from './forGateway'
 import type { InvitesOps } from './invites'
 import { MAX_PROOF, type GrantFor, type LoginOps } from './ops'
