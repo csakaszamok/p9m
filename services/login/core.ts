@@ -14,9 +14,11 @@ import { SANDBOX_NAME } from '../sandboxPaths'
 import { activeSession, createHubSession, createSession, idleLeft, idleTimeout, readHubSession, renewedSession } from '../session'
 import { addSshKey, listSshKeys, removeSshKey, sshKeysOf } from '../sshKeys'
 import { addCreatedSandbox, createToken, creatorTokensOf, forgetSandbox, isLiveCreator, listTokens, replaceCreatorToken, resolveToken, takeToken, tokenIsLive } from '../tokens'
+import { publicHost } from '../publicPorts'
+import { registryHost } from '../uiHost'
 import { userUrl } from '../userHost'
 import { checkAdminLogin, isAdminToken } from './adminSecret'
-import { cancelInvitation, certificateSettings, forgetSandboxCertificates, checkCertificates, countingCertificate, forgetUses, invitationUses, listCertificates, listInvitations, lookInvitation, makeCertificate, makeInvitation, ownCertificate, programCertificate, requireCertificates, revokeCertificate, shownCertificate, wasStrict, type CertificateScope } from './certificates'
+import { cancelInvitation, certificateSettings, tooManyOf, forgetSandboxCertificates, checkCertificates, countingCertificate, forgetUses, invitationUses, listCertificates, listInvitations, lookInvitation, makeCertificate, makeInvitation, ownCertificate, programCertificate, requireCertificates, revokeCertificate, shownCertificate, wasStrict, type CertificateScope, type MadeCertificate } from './certificates'
 import * as files from './files'
 import { createGrants } from './grants'
 import type { InvitesApi, InvitesOps } from './invites'
@@ -47,6 +49,9 @@ const isName = (v: unknown): v is string => typeof v === 'string' && SANDBOX_NAM
 
 /** p9m-invite asks every 2 seconds (services/invite/main.ts) */
 const INVITE_GONE_MS = 10_000
+const INVITE_GONE = { error: "The service that gives a new device its certificate (p9m-invite) is not there, so this would lead nowhere. Take this release's docker-compose.yml, then docker compose up -d", status: 409 as const }
+/** The command that connects a project's folder: pasted at once, not sent to anybody */
+export const PROJECT_MS = 5 * 60_000
 
 type Ops = { [K in keyof LoginOps]: (a: LoginOps[K]['in']) => LoginOps[K]['out'] | Promise<LoginOps[K]['out']> }
 
@@ -63,6 +68,8 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
   const { privateKey, publicPem } = newKeyPair()
   const publicKey = createPublicKey(publicPem)
   const grants = createGrants(now)
+  /** For a project's folder. Apart from the others: what makes a token alone never takes one of these */
+  const projects = createGrants(now, PROJECT_MS)
   const limiter = new LoginLimiter(now)
   const inTurn = turns()
   /** Replaced token → the one in its place, and the sandboxes it had */
@@ -175,15 +182,31 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
     return i && makeCertificate(i.owner, i.name, { sandbox: i.sandbox, program: i.program }, today(), env, i.id, address)
   })
   /** An open one, of whomever */
-  const inviting = () => listInvitations(undefined, today(), env).length > 0
+  const inviting = () => projects.some() || listInvitations(undefined, today(), env).length > 0
   /** When p9m-invite last asked: with an older docker-compose.yml there is none */
   let inviteAsked = -Infinity
+  const nobodyThere = () => certificateSettings(env).strict && now() - inviteAsked > INVITE_GONE_MS
+
+  /** Both of the sandbox's owner and for that sandbox alone, or neither; the code is used up either way */
+  const useProject = async (code: string, address: string) => projects.look(code) && inTurn('certificates', async () => {
+    const g = projects.take(code)
+    if (g?.for.kind !== 'sandbox' || !certificateSettings(env).strict || !mayHave(g.owner)) return null
+    const { owner, for: { sandbox } } = g, name = `project ${today().toISOString().slice(0, 10)}`
+    const { token, info: { id, expires_at } } = createToken(owner, name, '90d', today(), sandbox, tokensFile())
+    let made: MadeCertificate | { error: string; status: 409 } | undefined
+    try { made = await makeCertificate(owner, name, { sandbox, program: true }, today(), env, undefined, address, { id, expires_at }) } finally {
+      // Nobody gets it: it must not count
+      if (!made || 'error' in made) takeToken(id, undefined, tokensFile())
+    }
+    return 'error' in made ? made : { sandbox, name, url: userUrl(env), registry: publicHost(registryHost(env), 'https', env), token, pem: made.pem }
+  })
   const invites: InvitesApi = {
     call: async (op, args) => {
       const ops: { [K in keyof InvitesOps]: (a: InvitesOps[K]['in']) => InvitesOps[K]['out'] | Promise<InvitesOps[K]['out']> } = {
         open: () => { inviteAsked = now(); return certificateSettings(env).strict && inviting() },
         look: ({ code }) => { const i = invited(code); return i && toInvited(i, env) },
         use: async ({ code, address }) => { const r = await useInvitation(code, address); return r && ('error' in r ? r : given(r, env)) },
+        project: ({ code, address }) => useProject(code, address),
       }
       return ops[op](args)
     },
@@ -248,6 +271,7 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
       const at = voidAll(now(), env)
       // Agreed to by a session that is over now: no token comes of it any more
       grants.clear()
+      projects.clear()
       return { at }
     },
 
@@ -277,11 +301,13 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
       for (const [id, r] of [...replaced].reverse()) if (r.until > now() && ids.has(r.by) && r.sandboxes.includes(sandbox)) ids.add(id)
       return [...ids]
     },
-    'tokens.forget': ({ sandbox }) => {
+    // In turn: a certificate being made for it is made first, and then revoked with the others
+    'tokens.forget': ({ sandbox }) => inTurn('certificates', async () => {
+      projects.forget(sandbox)
       forgetSandbox(sandbox, tokensFile())
       forgetSandboxCertificates(sandbox, today(), env)
       return null
-    },
+    }),
     'tokens.addSandbox': ({ proof, tokenId, sandbox }) => {
       const p = provedToWrite(proof)
       if (!isName(sandbox)) return false
@@ -319,7 +345,7 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
       // The link carries a key to the device
       if (!publicUrl(env).startsWith('https://')) return { error: 'An invitation needs HTTPS: PUBLIC_URL has to start with https://', status: 409 }
       // Its link would lead nowhere
-      if (certificateSettings(env).strict && now() - inviteAsked > INVITE_GONE_MS) return { error: "The service that gives a new device its certificate (p9m-invite) is not there, so the link would not open. Take this release's docker-compose.yml, then docker compose up -d", status: 409 }
+      if (nobodyThere()) return INVITE_GONE
       return makeInvitation(f.sub, f.label, f.scope, today(), env)
     }),
     'invitations.list': ({ proof }) => {
@@ -330,6 +356,17 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
       const p = whole(provedToWrite(proof))
       if (p.via === 'token') throw new ProofRefused('a token')
       return cancelInvitation(id, isAdmin(p) ? undefined : p.sub, today(), env)
+    },
+    'projects.make': ({ proof, sandbox, owner }) => {
+      const f = forDevice({ proof, name: 'project', owner, sandbox, program: true })
+      if ('error' in f) return f
+      if (!certificateSettings(env).strict) return { error: 'Only while this server lets nobody in without a client certificate', status: 409 }
+      if (nobodyThere()) return INVITE_GONE
+      // Said here: the command itself could only fail
+      const full = tooManyOf(f.sub, today(), env)
+      if (full) return full
+      const code = projects.make({ owner: f.sub, admin: false, for: { kind: 'sandbox', sandbox } })
+      return code === null ? { error: 'Too many commands wait to be used: use one of them, or try again in 5 minutes', status: 409 } : { code }
     },
     'invitations.look': ({ code }) => {
       const i = invited(code)

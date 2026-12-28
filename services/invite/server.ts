@@ -5,13 +5,14 @@ import path from 'node:path'
 import { LoginDownError } from '../login/client'
 import type { InvitesApi } from '../login/invites'
 import { invitePageHtml } from '../ui/invitePage'
-import { CODE, OVER, TOO_MANY } from './answer'
+import { CODE, COMMAND_OVER, COMMAND_TOO_MANY, OVER, TOO_MANY } from './answer'
+import { projectTar } from './project'
 import { readProxyHeader } from './proxyHeader'
 
 /**
  * p9m-invite: the one thing a device without a certificate reaches while nobody else gets in without one. The page of an
- * invitation link, and the certificate, once (ui/invite.js). It holds no secret and knows no session. It listens only
- * while an invitation is open. One request per connection, and few of them: whoever asks may be anybody.
+ * invitation link, and the certificate, once (ui/invite.js); and the .p9m folder of a project, to the command that the
+ * console gave (link.ts). It holds no secret and knows no session. It listens only while one of these is open. One request per connection, and few of them: whoever asks may be anybody.
  */
 
 export interface Limits {
@@ -109,6 +110,13 @@ export function createDoor(o: { invites: InvitesApi; port: number; host?: string
     if (tooOften(at.one)) return json(res, 429, { error: 'Too many requests from your network. Try again in a minute.' })
     const file = req.method === 'GET' || req.method === 'HEAD' ? files.get(url) : undefined
     if (file) return send(res, 200, file.type, file.body, KEPT)
+    if (req.method === 'POST' && url === '/project') {
+      const code = new URLSearchParams(text ?? '').get('code') ?? ''
+      const r = CODE.test(code) ? await o.invites.call('project', { code, address: at.address }) : null
+      if (r && !('error' in r)) return send(res, 200, 'application/x-tar', projectTar(r), 'no-store')
+      console.log(`[invite] ${at.address}: ${r ? 'as many certificates as a user may have' : 'a command that is over'}`)
+      return send(res, r ? r.status : 410, 'text/plain; charset=utf-8', `${r ? COMMAND_TOO_MANY : COMMAND_OVER}\n`, 'no-store')
+    }
     if (req.method !== 'POST' || (url !== '/invite' && url !== '/invite/look')) return send(res, 404, 'text/plain', 'Not Found', 'no-store')
     // A page of another site can send no JSON without asking first, and nobody here says yes
     if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) return json(res, 415, { error: 'Send JSON' })

@@ -117,7 +117,7 @@ const USER_SESSION_ALLOWED: Array<[string, RegExp]> = [
   ['GET', /^\/sandboxes\/[^/]+\/ports$/],
   ['PUT', /^\/sandboxes\/[^/]+\/ports$/],
   // Let your agent deploy…: the zip, and Docker access for it
-  ['POST', /^\/sandboxes\/[^/]+\/(export|docker-keys)$/],
+  ['POST', /^\/sandboxes\/[^/]+\/(export|docker-keys|project-command)$/],
   ['GET', /^\/sandboxes\/[^/]+\/backups$/],
   ['PUT', /^\/sandboxes\/[^/]+\/backups$/],
   ['POST', /^\/sandboxes\/[^/]+\/backups(\/[^/]+\/restore)?$/],

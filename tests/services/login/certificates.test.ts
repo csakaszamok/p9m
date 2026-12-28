@@ -292,6 +292,89 @@ describe('invitations at p9m-invite, while nobody gets in without a certificate'
   })
 })
 
+describe("a project's folder at p9m-invite", () => {
+  const AT = '203.0.113.9'
+  const command = (o: { proof?: string; sandbox?: string; owner?: string } = {}) => core.call('projects.make', { proof: core.scriptProof(), sandbox: 'p9m-shop', owner: ANN, ...o })
+  const mine = (o: { proof: string; owner?: string }) => core.call('projects.make', { sandbox: 'p9m-shop', ...o })
+  const code = async () => { const r = await command(); if ('error' in r) throw new Error(r.error); return r.code }
+  const take = (c: string) => core.invites.call('project', { code: c, address: AT })
+  const kept = () => JSON.parse(fs.readFileSync(at(), 'utf8'))
+  const tokens = () => core.call('tokens.list', { proof: core.scriptProof() })
+  let pc: MadeCertificate
+  beforeEach(async () => { env.USER_HOST = 'sbx.x.test'; pc = await make(admin(), 'pc'); requireCertificates('strict', env); await core.invites.call('open', {}) })
+
+  it('a token and a certificate, both of the owner and for that sandbox alone, once, and written down', async () => {
+    const before = await core.invites.call('open', {}), c = await code()
+    expect([before, await core.invites.call('open', {}), (await tokens()).length, kept().certificates.length]).toEqual([false, true, 0, 1])
+    expect(await core.call('certificates.check', {})).toMatchObject({ inviting: true })
+    const [one, two] = await Promise.all([take(c), take(c)])
+    if (!one || 'error' in one) throw new Error('nothing given')
+    expect(two).toBeNull()
+    expect(one).toMatchObject({ sandbox: 'p9m-shop', name: `project ${new Date(T).toISOString().slice(0, 10)}`, url: 'https://sbx.x.test', registry: expect.stringMatching(/^registry[.]/) })
+    const [token] = await tokens()
+    expect(token).toMatchObject({ owner: ANN, sandbox: 'p9m-shop', name: one.name })
+    const certificate = new X509Certificate(one.pem).serialNumber.toLowerCase()
+    expect(kept().certificates.at(-1)).toMatchObject({ id: certificate, owner: ANN, sandbox: 'p9m-shop', program: true, name: one.name })
+    expect(await core.call('invitations.uses', {})).toMatchObject([{ id: certificate, address: AT, token: { id: token.id, expires_at: token.expires_at } }])
+    // They open it together
+    const certificate64 = new X509Certificate(one.pem).raw.toString('base64')
+    expect(core.proveNow({ authorization: `Bearer ${one.token}`, certificate: certificate64 })).toMatchObject({ signedIn: true, principal: { sub: ANN, sandbox: 'p9m-shop' } })
+    expect(core.proveNow({ authorization: `Bearer ${one.token}`, certificate: der(pc) })).toMatchObject({ signedIn: false })
+    expect(await core.invites.call('open', {})).toBe(false)
+  })
+  it('over after 5 minutes, when everyone is signed out, when the mode is off, when its sandbox is deleted, and with its user off the lists', async () => {
+    const late = await code()
+    now += 5 * 60_000
+    expect(await take(late)).toBeNull()
+    await core.invites.call('open', {})
+    const out = await code()
+    await core.call('signOutAll', { proof: core.scriptProof() })
+    expect(await take(out)).toBeNull()
+    const off = await code()
+    requireCertificates('required', env)
+    expect([await core.invites.call('open', {}), await take(off)]).toEqual([false, null])
+    expect(await command()).toMatchObject({ status: 409, error: expect.stringContaining('client certificate') })
+    requireCertificates('strict', env)
+    await core.invites.call('open', {})
+    const deleted = await code()
+    await core.call('tokens.forget', { sandbox: 'p9m-other' })
+    expect(await core.invites.call('open', {})).toBe(true)
+    await core.call('tokens.forget', { sandbox: 'p9m-shop' })
+    expect([await core.invites.call('open', {}), await take(deleted)]).toEqual([false, null])
+    // Deleted while its certificate is being made: that one counts no more either
+    const [given] = await Promise.all([take(await code()), core.call('tokens.forget', { sandbox: 'p9m-shop' })])
+    if (!given || 'error' in given) throw new Error('nothing given')
+    expect(kept().certificates.at(-1)).toMatchObject({ sandbox: 'p9m-shop', revoked_at: new Date(now).toISOString() })
+    const had = (await tokens()).length
+    const gone = await code()
+    env.OIDC_ALLOWED_EMAILS = 'someone.else@x.test'; env.OIDC_ALLOWED_DOMAINS = ''
+    expect(await take(gone)).toBeNull()
+    expect([(await tokens()).length, kept().certificates.length]).toEqual([had, 2])
+  })
+  it('no token stays of one that got no certificate', async () => {
+    const c = await code()
+    const s = kept()
+    fs.writeFileSync(at(), JSON.stringify({ ...s, certificates: Array.from({ length: 20 }, (_, i) => ({ ...s.certificates[0], id: String(i).padStart(32, '0'), owner: ANN })) }))
+    expect(await take(c)).toMatchObject({ status: 409 })
+    expect(await command()).toMatchObject({ status: 409, error: expect.stringContaining('20 certificates') })
+    expect([await tokens(), await core.call('invitations.uses', {})]).toEqual([[], []])
+  })
+  it('not without p9m-invite, not with a token, not for another user; and no other code is one', async () => {
+    requireCertificates('off', env)
+    const { token } = await core.call('tokens.create', { proof: session(ANN), name: 'laptop', expiresIn: '90d', sandbox: null })
+    const byToken = proofOf({ authorization: `Bearer ${token}` }), ann = session(ANN)
+    requireCertificates('strict', env)
+    await expect(mine({ proof: byToken })).rejects.toThrow(ProofRefused)
+    await expect(mine({ proof: ann, owner: BOB })).rejects.toThrow(ProofRefused)
+    expect(await mine({ proof: ann })).toHaveProperty('code')
+    const { code: grant } = (await core.call('grant.make', { proof: ann, for: { kind: 'sandbox', sandbox: 'p9m-shop' } }))!
+    expect(await take(grant)).toBeNull()
+    expect(await core.call('grant.use', { code: await code() })).toEqual({ ok: false })
+    now += 10_001
+    expect(await command()).toMatchObject({ status: 409, error: expect.stringContaining('docker-compose.yml') })
+  })
+})
+
 describe('invitations', () => {
   const HOUR = 3600_000
   const invite = async (proof: string, owner?: string, name = 'phone') => {

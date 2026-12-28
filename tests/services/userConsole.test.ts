@@ -110,6 +110,7 @@ describe("the routes a user's browser session may call", () => {
       'POST /sandboxes/some-name/export',
       'POST /sandboxes/some-name/keep-awake',
       'POST /sandboxes/some-name/lock',
+      'POST /sandboxes/some-name/project-command',
       'POST /sandboxes/some-name/start',
       'POST /sandboxes/some-name/stop',
       'PUT /me/theme',

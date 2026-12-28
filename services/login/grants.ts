@@ -17,10 +17,10 @@ export interface Grant { owner: string; admin: boolean; tokenId?: string; for: G
 // Kept by its hash: a lookup's time says nothing of a code, and the memory holds none that works
 const keyOf = (code: string) => crypto.createHash('sha256').update(code).digest('hex')
 
-export function createGrants(now: () => number = Date.now) {
+export function createGrants(now: () => number = Date.now, ttl = GRANT_TTL_MS) {
   const live = new Map<string, { grant: Grant; made: number }>()
-  // Also one from the future: the clock was set back, and would give it more than its 15 minutes
-  const over = (made: number) => now() < made || now() >= made + GRANT_TTL_MS
+  // Also one from the future: the clock was set back, and would give it more than its time
+  const over = (made: number) => now() < made || now() >= made + ttl
   return {
     /** A new code; null when there are too many */
     make(g: Grant): string | null {
@@ -46,6 +46,10 @@ export function createGrants(now: () => number = Date.now) {
       live.delete(key)
       return g && !over(g.made) ? g.grant : null
     },
+    /** Whether any still works */
+    some(): boolean { return [...live.values()].some(v => !over(v.made)) },
+    /** A sandbox that is deleted: a new one of the same name is not the one that was agreed to */
+    forget(sandbox: string): void { for (const [k, v] of live) if (v.grant.for.kind === 'sandbox' && v.grant.for.sandbox === sandbox) live.delete(k) },
     clear(): void { live.clear() },
   }
 }

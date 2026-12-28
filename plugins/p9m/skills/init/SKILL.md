@@ -45,8 +45,16 @@ answer.
   every curl that sends the token. A 401 whose text names a *client certificate* is no broken link: the user makes one
   in Purgatorium (**Settings → mTLS certificates → + New certificate → A program or an agent**, for this project's sandbox), or, without
   that page, asks the server's admin for an invitation link to such a one, and saves the file as `.p9m/client.pem`
-  in this project. Never open or print that file: it holds a private key.
+  in this project. Never open or print that file: it holds a private key. On Windows no curl can use it, neither
+  `curl.exe` nor Git Bash's: make the calls with the curl of WSL, or from Python (an `ssl` context's
+  `load_cert_chain('.p9m/client.pem')`) or Node (`https.request`, the file's text as both `cert` and `key`).
   The codes and links of steps 2 to 4 need none, only the user's browser does.
+- **A server that lets nobody in without one:** curl gets no answer at all, but a TLS error (`certificate required`,
+  `handshake failure`, `connection was closed`), while the address opens in the user's browser. Steps 2 to 4 do not work
+  there. Tell the user: *in Purgatorium, on the sandbox, open **Let your agent deploy… → Connect a project**, and run the
+  command it gives in a terminal, in this project's folder* (a new sandbox: make it there first). Do not ask them to paste
+  the command here: it gives a secret. Then check that `.p9m/client.pem` and `.p9m/.gitignore` are there. Such a server has
+  no docker context and no Docker keys: the agent uses the API and the registry, as `.p9m/README.md` says.
 
 **A `.p9m/p9m.env` already there:** the project is tied already. **Never start over by habit**: no new code, no
 new token, no new keys, no new docker context while the one there works. Read only its address and sandbox, never

@@ -12,6 +12,7 @@
 #     own token and the registry;
 #   - a device without a certificate opens an invitation link: the page and the certificate, once, from p9m-invite, at an
 #     address where nothing else is, and nothing at all once no invitation is open; the audit log has it;
+#   - the command of Connect a project gives its folder there too, once: a token and a certificate for that sandbox alone;
 #   - Purgatorium's own requests get through: a sandbox falls asleep, and wakes for a visitor with a certificate.
 # It makes one sandbox, and puts everything back at the end, as tests/certificates.sh does.
 #
@@ -31,7 +32,7 @@ before_cleanup() {
   docker compose start p9m-login >/dev/null 2>&1
   in_login sh -c 'test ! -f /app/data/login/kept.json || mv /app/data/login/kept.json /app/data/login/certificates.json' 2>/dev/null
   for _ in $(seq 20); do back_in >/dev/null 2>&1 && break; sleep 2; done
-  [ -z "${limited_id:-}" ] || api DELETE "/tokens/$limited_id" >/dev/null
+  local id; for id in ${limited_id:-} ${project_id:-}; do api DELETE "/tokens/$id" >/dev/null; done
 }
 
 # The counters live in the containers' own network: on each start of p9m new ones
@@ -218,6 +219,38 @@ becomes refused 10 "p9m-invite with none open" to_door
 closed "no invitation open any more"
 docker compose logs --no-color p9m-invite p9m-login p9m traefik > "$work/logs" 2>&1; ! grep -qF -e "$first" -e "$second" "$work/logs" || fail "a link's code is in a log"
 pass "an invitation link opens on a device without a certificate, gives one, once, and nothing else is there"
+
+# --- Connect a project: the command, run on a device that has no certificate yet
+if [ -n "$FULL" ]; then
+  # folder <code>: what the command does, at this stack
+  folder() { at - "$INVITE" /project -d "code=$1"; }
+  code=$(https admin GET / -H "Cookie: $session"); expect 200 "$code" "the console"; grep -q '<body[^>]* data-strict' "$work/body" || fail "the console does not offer Connect a project"
+  code=$(api POST "/sandboxes/$FULL/project-command"); expect 201 "$code" "the command of Connect a project"
+  command=$(jq -r .command "$work/body"); first=${command#*code=}; first=${first%% *}
+  [ "$command" = "curl -sSf -d code=$first https://$INVITE/project | tar -xf -" ] && [[ "$first" =~ ^[A-Za-z0-9_-]{43}$ ]] || fail "not the command: ${command/$first/…}"
+  becomes 410 30 "a code that nobody made, at the project's folder" folder AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+  code=$(folder "$first"); expect 200 "$code" "the project's folder"
+  mkdir "$work/project"; tar -xf "$work/body" -C "$work/project" || fail "the project's folder is no tar"
+  [ "$(cd "$work/project" && find . -type f | sort | xargs)" = './.p9m/.gitignore ./.p9m/README.md ./.p9m/client.pem ./.p9m/p9m.env' ] || fail "the folder has: $(cd "$work/project" && find . -type f | xargs)"
+  code=$(folder "$first"); expect 410 "$code" "the project's folder a second time"
+  its() { sed -n "s/^$1=//p" "$work/project/.p9m/p9m.env"; }
+  cp "$work/project/.p9m/client.pem" "$work/project.pem"; its_api=$(its P9M_URL); its_api=${its_api#https://}; its_token=$(its P9M_TOKEN)
+  [ "$(its P9M_SANDBOX)" = "$FULL" ] || fail "the folder is for $(its P9M_SANDBOX)"
+  api GET /certificates >/dev/null; made+=("$(jq -r --arg s "$FULL" '[.[] | select(.sandbox == $s and .program and (.name | startswith("project ")))] | last | .id' "$work/body")")
+  api GET /tokens >/dev/null; project_id=$(jq -r --arg s "$FULL" '[.[] | select(.sandbox == $s and (.name | startswith("project ")))] | max_by(.created_at) | .id // empty' "$work/body")
+  [ -n "$project_id" ] || fail "the folder's token is not in the list"
+  code=$(at project "$its_api" "/sandboxes/$FULL" -H "Authorization: Bearer $its_token"); expect 200 "$code" "the sandbox, with what the folder has"
+  code=$(at project "$its_api" /sandboxes -H "Authorization: Bearer $its_token"); expect 200 "$code" "the list, with what the folder has"
+  [ "$(jq -r 'map(.name) | join(" ")' "$work/body")" = "$FULL" ] || fail "the folder opens more than its sandbox: $(said)"
+  code=$(at - "$its_api" "/sandboxes/$FULL" -H "Authorization: Bearer $its_token"); expect 000 "$code" "the folder's token without its certificate"
+  code=$(at project "$its_api" "/sandboxes/$FULL" -H "Authorization: Bearer $P9M_TOKEN"); expect 401 "$code" "ADMIN_TOKEN with the folder's certificate"
+  code=$(at project "$its_api" "/sandboxes/$FULL/project-command" -X POST -H "Authorization: Bearer $its_token"); expect 403 "$code" "a further command with the folder's token"
+  given() { local c t; c=$(in_log certificate.create ".detail.invitation and .detail.sandbox == \"$FULL\""); t=$(in_log token.create ".detail.invitation and .detail.scope == \"$FULL\""); [ -n "$c" ] && [ -n "$t" ] && echo there || echo 'not there'; }
+  becomes there 30 "the folder's certificate and token in the audit log" given
+  becomes 000 30 "the invitations' address once the folder was given" at - "$INVITE" /project
+  docker compose logs --no-color p9m-invite p9m-login p9m traefik > "$work/logs" 2>&1; ! grep -qF -e "$first" -e "$its_token" "$work/logs" || fail "the command's code or the token is in a log"
+  pass "Connect a project: the command gives its folder on a device without a certificate, once, for that sandbox alone"
+fi
 
 if [ -n "$FULL" ]; then
   # From inside: 000 is no answer at all

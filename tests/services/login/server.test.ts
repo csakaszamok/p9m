@@ -330,6 +330,7 @@ describe('what each call takes', () => {
     'invitations.make': [{ proof: P, name: 'phone' }, { proof: P, name: 'phone', owner: 'ann@x.test' }],
     'invitations.list': [{ proof: P }],
     'invitations.cancel': [{ proof: P, id: 'ab12' }],
+    'projects.make': [{ proof: P, sandbox: 'p9m-a' }, { proof: P, sandbox: 'p9m-a', owner: 'ann@x.test' }],
     'invitations.look': [{ code: 'c' }],
     'invitations.use': [{ code: 'c' }],
     'invitations.uses': [{}],
@@ -398,7 +399,7 @@ describe("the web's client", () => {
   })
 
   it('a call that makes keys is waited for longer: given up, its certificate would be lost', () => {
-    for (const op of ['certificates.make', 'invitations.make', 'invitations.use', 'certificates.own']) expect(timeoutOf(op), op).toBe(30_000)
+    for (const op of ['certificates.make', 'invitations.make', 'invitations.use', 'certificates.own', 'project', 'tokens.forget']) expect(timeoutOf(op), op).toBe(30_000)
     expect(timeoutOf('prove')).toBe(5_000)
   })
 

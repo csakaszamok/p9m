@@ -74,7 +74,9 @@ curl -sf -H "Authorization: Bearer $P9M_TOKEN" "$P9M_URL/sandboxes/$P9M_SANDBOX"
   every curl that sends the token. A 401 whose text names a *client certificate* is no broken link: the user makes one
   in Purgatorium (**Settings → mTLS certificates → + New certificate → A program or an agent**, for this project's sandbox), or, without
   that page, asks the server's admin for an invitation link to such a one, and saves the file as `.p9m/client.pem`
-  in this project. Never open or print that file: it holds a private key.
+  in this project. Never open or print that file: it holds a private key. On Windows no curl can use it, neither
+  `curl.exe` nor Git Bash's: make the calls with the curl of WSL, or from Python (an `ssl` context's
+  `load_cert_chain('.p9m/client.pem')`) or Node (`https.request`, the file's text as both `cert` and `key`).
 - `-f` hides Purgatorium's error message: when a call fails, run it again with `-sS` instead of `-sf` to read it.
   401: the token has expired or was revoked: the user runs `/p9m:init` again. 404: the sandbox is gone.
 
@@ -92,6 +94,13 @@ The calls (`:name` is `$P9M_SANDBOX`):
 `GET /sandboxes/:name` every few seconds until it is (a few seconds; about 30 s from deep sleep). A Docker
 connection does not wake it. A refusal that the running limit is reached: tell the user, and that putting
 another sandbox to sleep frees a place. Never put a sandbox to sleep without asking.
+
+**No Docker from outside:** when `.p9m/README.md` says that the sandbox's own Docker takes no connection from
+outside, there is no docker context, and `/p9m:init` brings none: skip the rest of this step. What the token can do
+there: wake, stop and restart the sandbox, read its state, containers and logs, read and write its files, and push
+images to the registry. It cannot start a new container. So an app that runs already can be updated only where it
+takes its new files or its new image at a restart. For anything else tell the user plainly that this server does not
+let an agent do it from outside yet, and that they can start it in the sandbox's own terminal in Purgatorium.
 
 `docker_access.state` must be `ready`. If it is `needs-certs`: the user runs `/p9m:init <address> <name>`
 again and approves with **Enable Docker access and approve**. Tell them it restarts the sandbox and its apps are

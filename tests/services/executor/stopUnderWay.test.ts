@@ -12,7 +12,7 @@ const are = (states: Record<string, string>) => vi.mocked(projectContainers).moc
   Object.entries(states).map(([service, state]) => ({ service, state, error: '', mounts: [] })))
 
 describe('endStopUnderWay', () => {
-  beforeEach(() => { vi.mocked(composeStop).mockClear(); vi.mocked(startUnderWay).mockReturnValue(false)
+  beforeEach(() => { vi.mocked(composeStop).mockReset().mockImplementation(async () => { are({ sandbox: 'exited' }) }); vi.mocked(startUnderWay).mockReturnValue(false)
     vi.spyOn(console, 'log').mockImplementation(() => {}); vi.spyOn(console, 'warn').mockImplementation(() => {})
   })
 
@@ -20,6 +20,13 @@ describe('endStopUnderWay', () => {
     are({ sandbox: 'exited', frps: 'exited', socat: 'exited', egress: 'exited', dns: 'running' })
     await endStopUnderWay('p9m-a', FILE)
     expect(composeStop).toHaveBeenCalledExactlyOnceWith(FILE)
+  })
+  it("Docker's list still has the last one as running after the stop: waits until it has not", async () => {
+    const list = (frps: string) => ['sandbox', 'frps'].map(service => ({ service, state: service === 'frps' ? frps : 'exited', error: '', mounts: [] }))
+    vi.mocked(projectContainers).mockReset().mockResolvedValueOnce(list('running')).mockResolvedValueOnce(list('running')).mockResolvedValue(list('exited'))
+    await endStopUnderWay('p9m-a', FILE)
+    expect(composeStop).toHaveBeenCalledOnce()
+    expect(projectContainers).toHaveBeenCalledTimes(3)
   })
   it('all of it has stopped, or it has no containers: nothing to wait for', async () => {
     are({ sandbox: 'exited', frps: 'exited', socat: 'exited', dns: 'exited' })
@@ -42,7 +49,7 @@ describe('endStopUnderWay', () => {
   it('two starts at once: one stop, and both go on only after it', async () => {
     are({ sandbox: 'exited', dns: 'running' })
     let ended = () => {}
-    vi.mocked(composeStop).mockImplementationOnce(() => new Promise<void>(res => { ended = res }))
+    vi.mocked(composeStop).mockImplementationOnce(() => new Promise<void>(res => { ended = () => { are({ sandbox: 'exited' }); res() } }))
     const past: number[] = []
     const both = Promise.all([1, 2].map(n => endStopUnderWay('p9m-a', FILE).then(() => past.push(n))))
     await vi.waitFor(() => expect(composeStop).toHaveBeenCalledOnce())
@@ -51,6 +58,7 @@ describe('endStopUnderWay', () => {
     await both
     expect(composeStop).toHaveBeenCalledOnce()
     // The next start looks again
+    are({ sandbox: 'exited', dns: 'running' })
     await endStopUnderWay('p9m-a', FILE)
     expect(composeStop).toHaveBeenCalledTimes(2)
   })

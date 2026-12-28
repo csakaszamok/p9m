@@ -59,6 +59,27 @@ describe('what a device without a certificate reaches', () => {
     for (const f of files) expect((await ask(d, 'GET', f)).status, f).toBe(200)
     expect(await ask(d, 'HEAD', '/invite')).toMatchObject({ status: 200, body: '' })
   })
+  it("a project's folder, to the command alone, as a tar without a trace in a cache", async () => {
+    const PROJECT = { sandbox: 'p9m-shop', name: 'project 2027-01-15', url: 'https://sbx.x.test', registry: 'registry.x.test', token: 'p9m_secret', pem: 'PEM\n' }
+    const invites = fake(op => op === 'project' ? PROJECT : null), d = await opened(invites)
+    const post = (body: string) => raw(d, from('2001:db8::7') + request('POST', '/project', body, 'Content-Type: application/x-www-form-urlencoded\r\n'))
+    const text = await post(`code=${CODE}`), tar = text.slice(text.indexOf('\r\n\r\n') + 4)
+    expect(text).toMatch(/^HTTP\/1\.1 200 /)
+    for (const h of ['content-type: application/x-tar', 'cache-control: no-store']) expect(text.toLowerCase()).toContain(h)
+    expect([...tar.matchAll(/(\.p9m\/[\w./]+)\0+(\d{7})\0/g)].map(m => [m[1], m[2]])).toEqual([['.p9m/.gitignore', '0000644'], ['.p9m/p9m.env', '0000600'], ['.p9m/client.pem', '0000600'], ['.p9m/README.md', '0000644']])
+    expect(tar).toContain('P9M_URL=https://sbx.x.test\nP9M_TOKEN=p9m_secret\nP9M_SANDBOX=p9m-shop\nP9M_REGISTRY=registry.x.test\n')
+    expect(tar).not.toContain('docker/')
+    expect(invites.calls).toEqual([['project', { code: CODE, address: '2001:db8::7' }]])
+    // No code, or none that could be one, is not even asked about
+    for (const body of ['', 'code=', 'code=x', JSON.stringify({ code: CODE })]) expect(await post(body), body).toMatch(/^HTTP\/1\.1 410 [^]*Get a new one/)
+    expect((await ask(d, 'GET', `/project?code=${CODE}`)).status).toBe(404)
+    expect(invites.calls).toHaveLength(1)
+  })
+  it('a command that is over, and a user with as many certificates as one may have', async () => {
+    const post = async (answer: unknown) => raw(await opened(fake(() => answer)), from('203.0.113.9') + request('POST', '/project', `code=${CODE}`, 'Content-Type: application/x-www-form-urlencoded\r\n'))
+    expect(await post(null)).toMatch(/^HTTP\/1\.1 410 /)
+    expect(await post({ error: 'full', status: 409 })).toMatch(/^HTTP\/1\.1 409 [^]*Revoke one[^]*new command/)
+  })
   it('the link: looked at, and used for the address Traefik names', async () => {
     const invites = fake(), d = await opened(invites)
     const look = await ask(d, 'POST', '/invite/look', { code: CODE })

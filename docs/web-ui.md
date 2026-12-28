@@ -107,7 +107,8 @@ Turn on **Ask everyone for a certificate** first, and let everybody try it. Then
 - **the `…-tcp` and `…-docker` addresses** of the sandboxes, with a certificate too, and at once: so [SSH into a sandbox](shell-and-logs.md), the [Claude desktop app's sessions](claude-desktop.md) in it, and `docker` and `docker compose` from your computer. The terminal and the files in the console and the API go on, and so does SSH to the server itself;
 - **an invitation link made before you turned this on**, on a device that has no certificate yet: cancel it and make a new one;
 - **whatever cannot show a certificate:** claude.ai's connector, webhooks from outside, a feed reader, a visitor of a public app;
-- **a sandbox that calls another sandbox's app** at its public address.
+- **a sandbox that calls another sandbox's app** at its public address;
+- **`/p9m:init`** and the zip of **Let your agent deploy…**, on a computer without a certificate: [**Connect a project**](agents.md#docker-registry-export) in that window takes their place, and gives the project a certificate too.
 
 It cannot be turned on while other machines reach a port of Purgatorium past the check, for example `8081` with `P9M_API_BIND=0.0.0.0`: the message names the port. **Only ask for one** goes back to asking. If no certificate works any more, the way back in is the one [below](#programs), on the server.
 
@@ -126,11 +127,11 @@ Keep it as a secret, readable by its user only (`chmod 600`), one file for each 
 | Program | How |
 |---|---|
 | `curl`, scripts | `curl --cert program.pem -H "Authorization: Bearer p9m_…" https://p9m.example.com/sandboxes` |
-| The Claude Code plugin | Save it as `.p9m/client.pem` in the project |
+| The Claude Code plugin | Save it as `.p9m/client.pem` in the project (in the strict mode **Let your agent deploy… → Connect a project** puts it there) |
 | MCP | `scripts/mcp-stdio.mjs` with `P9M_CERT=/path/to/program.pem` ([MCP](mcp.md)) |
 | `docker login`, `pull`, `push` | Save it twice, as `client.cert` and as `client.key`, in `/etc/docker/certs.d/registry.example.com/` (with the port, `registry.example.com:8443`, where it is not 443) on the machine with the Docker engine (rootless: `~/.config/docker/certs.d/…`; Docker Desktop: `~/.docker/certs.d/…`, then restart it) |
 
-The `curl.exe` of Windows itself reads no `.pem`: use Git Bash's, or, with a user's certificate, give it the `.p12` file (`--cert file.p12:password`).
+On Windows neither the `curl.exe` of Windows nor Git Bash's can use the file (`curl --version` says `Schannel`): use the `curl` of WSL, or a program of your own. Python reads it with `load_cert_chain('program.pem')` of an `ssl` context, Node's `https.request` takes the file's text as both `cert` and `key`.
 
 Docker shows one certificate for each registry. So a computer whose Docker pushes to several of your sandboxes needs a user's certificate there.
 

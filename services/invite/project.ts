@@ -1,0 +1,45 @@
+import { tarFiles } from '../tar'
+
+/** What connects a project's folder to a sandbox where nobody gets in without a certificate (login/invites.ts) */
+export interface ProjectAccess { sandbox: string; name: string; url: string; registry: string; token: string; pem: string }
+
+const GUIDE = 'https://csakaszamok.github.io/p9m/latest/agent-guide/index.md'
+
+const readme = ({ sandbox, name, registry }: ProjectAccess) => `# Purgatorium access: sandbox ${sandbox}
+
+This folder lets a coding agent (Claude Code, Codex…) or you use this sandbox. Keep it in your project's folder, named
+\`.p9m\`. **It is a secret** (a token and a private key): its own \`.gitignore\` keeps it out of git; do not share it. Add
+\`.p9m\` to your \`.dockerignore\`, so that a build (\`COPY . .\`) never copies it into an image.
+
+This server lets nobody in without a client certificate. \`client.pem\` is one for this sandbox alone, and works for a
+year; the token in \`p9m.env\` works for 90 days. Every call needs both:
+
+    . ./.p9m/p9m.env
+    curl --cert ./.p9m/client.pem -H "Authorization: Bearer $P9M_TOKEN" "$P9M_URL/sandboxes/$P9M_SANDBOX"
+
+On Windows neither the curl.exe of Windows nor Git Bash's can use \`client.pem\` (\`curl --version\` says Schannel). Use the
+curl of WSL, or a few lines of a program: in Python \`ssl.create_default_context()\` and its \`load_cert_chain('.p9m/client.pem')\`,
+in Node \`https.request\` with the file's text as both \`cert\` and \`key\`.
+
+- What an agent can do with them: ${GUIDE}
+- The registry (${registry}) asks for the certificate too: https://csakaszamok.github.io/p9m/latest/web-ui/#programs
+- The sandbox's own Docker takes no connection from outside on this server.
+
+## When it stops working, or leaks
+
+In Purgatorium: Access tokens → revoke the token "${name}", and Settings → mTLS certificates → revoke the certificate of
+the same name. Then the sandbox → Let your agent deploy… → Connect a project gives a new folder.
+`
+
+/** The .p9m folder, as a tar */
+export function projectTar(a: ProjectAccess): Buffer {
+  return tarFiles([
+    { name: '.p9m/.gitignore', data: '*\n' },
+    { name: '.p9m/p9m.env', mode: 0o600, data: [
+      '# Purgatorium sandbox access for a coding agent. A secret: keep this folder out of git.',
+      `P9M_URL=${a.url}`, `P9M_TOKEN=${a.token}`, `P9M_SANDBOX=${a.sandbox}`, `P9M_REGISTRY=${a.registry}`, `P9M_AGENT_GUIDE=${GUIDE}`, '',
+    ].join('\n') },
+    { name: '.p9m/client.pem', mode: 0o600, data: a.pem },
+    { name: '.p9m/README.md', data: readme(a) },
+  ])
+}
