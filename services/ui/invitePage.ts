@@ -1,5 +1,5 @@
 // The page of an invitation link (/invite#<code>): it puts a client certificate on the device that opens it. ui/invite.js runs it
-import { html } from './layout'
+import { html } from './html'
 import { faviconTag } from './brand'
 
 /** key: as ui/invite.js names the device. first: what has to be right before the certificate is made; steps: after the download */
@@ -26,7 +26,9 @@ const DEVICES: { key: string; label: string; first?: string; steps: string[]; no
   ], note: 'That is for Safari and Chrome. In Firefox: Settings, search for <em>certificates</em>, <b>View Certificates</b>, <b>Your Certificates</b>, <b>Import</b>.' },
 ]
 
-export const invitePage = (): Response => html(`<!DOCTYPE html>
+export const invitePage = (): Response => html(invitePageHtml())
+
+export const invitePageHtml = (): string => `<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">
@@ -66,4 +68,4 @@ ${faviconTag()}</head>
 </div>
 <script src="/assets/panel.js" defer></script>
 <script src="/assets/invite.js" defer></script>
-</body></html>`)
+</body></html>`

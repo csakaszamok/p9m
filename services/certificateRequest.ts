@@ -1,4 +1,5 @@
 import type { Principal } from './principal'
+import { CODE, OVER } from './invite/answer'
 import { login } from './login/index'
 import { getOwnedMeta } from './access'
 import { throwSignIn } from './login/asCaller'
@@ -24,14 +25,13 @@ export async function certificateFor(req: Request, p: Principal): Promise<{ name
 /** The code of an invitation link, as its page sends it; null: nothing that could be one */
 export async function invitationCode(req: Request): Promise<string | null> {
   const { code } = (await req.json().catch(() => null) ?? {}) as { code?: unknown }
-  return typeof code === 'string' && /^[A-Za-z0-9_-]{43}$/.test(code) ? code : null
+  return typeof code === 'string' && CODE.test(code) ? code : null
 }
 
 const NO_STORE = { 'cache-control': 'no-store' }
 export const secretJson = (body: unknown, status = 200): Response => Response.json(body, { status, headers: NO_STORE })
 
-/** 410 and not 404: Traefik puts its own page in place of every 404 */
-export const invitationOver = (): Response => secretJson({ error: 'This link does not work: it was used already, it is older than 24 hours, or it was cancelled' }, 410)
+export const invitationOver = (): Response => secretJson({ error: OVER }, 410)
 
 /** What an invitation still open is for; null: none */
 export async function openInvitation(req: Request) {

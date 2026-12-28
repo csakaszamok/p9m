@@ -10,6 +10,8 @@
 #   - a terminal and a followed log end within 10 seconds once the certificate they came with is revoked;
 #   - from inside a sandbox the console is not there: no page, session, ADMIN_TOKEN or another token, only the sandbox's
 #     own token and the registry;
+#   - a device without a certificate opens an invitation link: the page and the certificate, once, from p9m-invite, at an
+#     address where nothing else is, and nothing at all once no invitation is open; the audit log has it;
 #   - Purgatorium's own requests get through: a sandbox falls asleep, and wakes for a visitor with a certificate.
 # It makes one sandbox, and puts everything back at the end, as tests/certificates.sh does.
 #
@@ -20,6 +22,8 @@
 set -euo pipefail
 . "$(dirname "$0")/certificate-calls.sh"   # sbx, api, https, at, make, switch, …; puts all back at the end
 image=$(sed -n "s/^export const EGRESS_IMAGE = '\(.*\)'.*/\1/p" "$(dirname "$0")/../services/egress/image.ts")   # it has nft
+
+INVITE="invite.$HOST_DOMAIN"
 
 in_login() { docker compose exec -T p9m-login "$@"; }
 # What a step below took away
@@ -74,7 +78,7 @@ docker_answers() { passed_on "$RAW-docker.$HOST_DOMAIN"; }
 knock() {
   local h c code
   tried=
-  for h in "$UI_HOST" "hub.$HOST_DOMAIN" "registry.$HOST_DOMAIN" "no-such-app.$HOST_DOMAIN" ${PUB:-}; do
+  for h in "$UI_HOST" "hub.$HOST_DOMAIN" "registry.$HOST_DOMAIN" "no-such-app.$HOST_DOMAIN" "$INVITE" ${PUB:-}; do
     for c in - other expired; do code=$(at "$c" "$h" / -m 10); tried+=" 443/$h/$c=$code"; done
     code=$(curl -s -m 10 -o /dev/null -w '%{http_code}' -H "Host: $h" -H 'X-P9m-Inside: 1' "http://$IP/" || true); tried+=" 80/$h=$code"
     code=$(curl -s -m 10 -o /dev/null -w '%{http_code}' --request-target '*' -H "Host: $h" "http://$IP/" || true); tried+=" 80/$h/*=$code"
@@ -172,6 +176,48 @@ code=$(at user "no-such-app.$HOST_DOMAIN" /); expect 404 "$code" "an address tha
 code=$(at admin.program "registry.$HOST_DOMAIN" /v2/); expect 401 "$code" "the registry with a certificate, not signed in"
 [ -z "$FULL" ] || { code=$(at user "$PUB" /); expect 200 "$code" "the public app with a certificate"; }
 pass "with a certificate everything is as before"
+
+# --- An invitation link, on a device that has no certificate yet
+# to_door: what p9m-invite says to a connection from Traefik's container
+to_door() { local said; said=$(docker compose exec -T traefik wget -T 5 -q -O- http://invite.p9m.internal:8080/invite 2>&1 || true); case "$said" in *'Connection refused'*) echo refused ;; *'bad address'*) echo 'no such name' ;; *) echo listens ;; esac; }
+invite() { local code; code=$(https admin POST /certificates/invitations -H "Cookie: $session" -H 'Content-Type: application/json' -d "{\"name\":\"test-$1\"}"); expect 201 "$code" "making an invitation"; link=$(jq -r .url "$work/body"); invited=$(jq -r .id "$work/body"); }
+# asks <path>: with the link's code, as its page does, without a certificate
+asks() { at - "$INVITE" "$1" -H "Origin: https://$INVITE" -H 'Content-Type: application/json' -d "{\"code\":\"$2\"}"; }
+code=$(to_door); expect refused "$code" "p9m-invite while no invitation is open"
+invite invited; first=${link#*#}
+[[ "$link" =~ ^https://$INVITE/invite#[A-Za-z0-9_-]{43}$ ]] || fail "the invitation's link is not at the invitations' address: ${link%%#*}"
+becomes 200 30 "the invitation's page without a certificate" at - "$INVITE" /invite
+grep -q 'data-steps="iphone"' "$work/body" || fail "the invitation's page has no steps: $(said)"
+for f in $(grep -o '\(src\|href\)="/[^"]*"' "$work/body" | cut -d'"' -f2 | sort -u); do code=$(at - "$INVITE" "$f"); expect 200 "$code" "the page's $f"; done
+code=$(at user "$INVITE" /invite); expect 200 "$code" "the invitation's page with a certificate"
+closed "an invitation open"
+for p in / /login /me /sandboxes /settings/certificates /swagger /assets/app.js /auth/oidc/start /wake /v2/ /certificates; do
+  code=$(at - "$INVITE" "$p"); expect 404 "$code" "the invitations' $p"
+  code=$(at - "$INVITE" "$p" -H "Host: $UI_HOST"); expect 404 "$code" "the console's $p, asked for at the invitations' address"
+  code=$(https - GET "$p" -H "Host: $INVITE"); expect 000 "$code" "the invitations' $p, asked for at the console's address"
+done
+code=$(at - "$INVITE" /login --data-urlencode username=admin --data-urlencode "password=$P9M_PASSWORD"); expect 404 "$code" "a sign-in at the invitations' address"
+[ -z "$FULL" ] || { code=$(sbx "$FULL" curl -sk -m 10 -o /dev/null -w '%{http_code}' "https://$INVITE/invite" 2>/dev/null || true); expect 200 "$code" "the invitations' address from inside a sandbox, as from anywhere"; }
+invite open; second=${link#*#}; second_id=$invited
+code=$(asks /invite AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA); expect 410 "$code" "a code that nobody made"
+for _ in 1 2; do code=$(asks /invite/look "$first"); expect 200 "$code" "looking at the invitation"; done
+code=$(asks /invite "$first"); expect 201 "$code" "the invitation's certificate"
+jq -r .file "$work/body" | base64 -d > "$work/invited.p12"
+openssl pkcs12 -in "$work/invited.p12" -passin "pass:$(jq -r .password "$work/body")" -nodes -out "$work/invited.pem" 2>"$work/openssl" || fail "the invitation's file does not open with its password: $(cat "$work/openssl")"
+code=$(asks /invite "$first"); expect 410 "$code" "the invitation a second time"
+code=$(me invited); expect 200 "$code" "the session with the invitation's certificate"
+api GET /certificates >/dev/null; its=$(jq -r '[.[] | select(.name == "test-invited")] | last | .id' "$work/body"); made+=("$its")
+in_log() { api GET "/audit?limit=20&action=$1" >/dev/null; jq -c "[.events[] | select($2)] | first // empty" "$work/body"; }
+its_use() { in_log certificate.create ".target.name == \"$its\" and .detail.invitation" > "$work/use"; [ -s "$work/use" ] && echo there || echo 'not there'; }
+becomes there 30 "the use of the invitation in the audit log" its_use
+made_at=$(in_log certificate.invite ".target.name == \"$second_id\" or .detail.name == \"test-open\"" | jq -r .ip)
+[ "$(jq -r '[.outcome, .actor.sub, .actor.via, .ip, .detail.name] | join(" ")' "$work/use")" = "ok admin one-time $made_at test-invited" ] || fail "the audit log's words on the invitation (from $made_at): $(cat "$work/use")"
+code=$(https admin DELETE "/certificates/invitations/$second_id" -H "Cookie: $session"); expect 200 "$code" "cancelling the other invitation"
+becomes 000 30 "the invitations' address with none open" at - "$INVITE" /invite
+becomes refused 10 "p9m-invite with none open" to_door
+closed "no invitation open any more"
+docker compose logs --no-color p9m-invite p9m-login p9m traefik > "$work/logs" 2>&1; ! grep -qF -e "$first" -e "$second" "$work/logs" || fail "a link's code is in a log"
+pass "an invitation link opens on a device without a certificate, gives one, once, and nothing else is there"
 
 if [ -n "$FULL" ]; then
   # From inside: 000 is no answer at all
@@ -272,6 +318,9 @@ if [ -n "$FULL" ]; then
   pass "the sandbox falls asleep by itself"
 fi
 
+invite later; later=${link#*#}
+becomes 200 30 "the page of a link made in strict" at - "$INVITE" /invite
+
 # --- The way back, with no certificate that counts
 for c in admin second; do
   code=$(https second DELETE "/certificates/$(cat "$work/$c.id")" -H "Cookie: $session"); expect 200 "$code" "revoking the certificate $c"
@@ -282,6 +331,9 @@ BY=
 back_in > "$work/out" 2>&1 || fail "scripts/certificates.mjs off: $(cat "$work/out")"
 becomes 200 30 "the console after the switch is off" https - GET /login
 code=$(me -); expect 200 "$code" "the session after the switch is off"
+becomes 200 20 "a link from strict after the switch is off" at - "$INVITE" /invite
+code=$(asks /invite/look "$later"); expect 200 "$code" "looking at it there"
+code=$(api DELETE "/certificates/invitations/$invited"); expect 200 "$code" "cancelling it"
 open_as "off again"
 pass "certificates.mjs off is the way back in"
 

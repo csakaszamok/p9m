@@ -32,6 +32,11 @@ services:
     build: .
     volumes:
       - ./services:/app/services:ro
+  p9m-invite:
+    build: .
+    volumes:
+      - ./services:/app/services:ro
+      - ./ui:/app/ui:ro
   p9m-executor-data:
     build: .
     volumes:

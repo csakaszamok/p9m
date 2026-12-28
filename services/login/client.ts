@@ -1,4 +1,5 @@
 import http from 'node:http'
+import type { InvitesApi } from './invites'
 import { bodyLimit, CallRefused, ProofRefused, type LoginApi, type LoginOps } from './ops'
 
 /** The web's login service over its socket (server.ts): a refusal comes back of its class, no answer is LoginDownError. */
@@ -24,15 +25,15 @@ function parsed(text: string): unknown {
 const TIMEOUT_MS = 5_000
 /** The provider is asked meanwhile */
 export const OIDC_TIMEOUT_MS = 30_000
-/** Keys are made meanwhile, one certificate after another: given up too early, its file and password are lost */
+/** Keys are made meanwhile, one certificate after another: given up too early, its file and password are lost. The last one makes none, but waits its turn among them */
 const CERTIFICATE_TIMEOUT_MS = 30_000
-const MAKES_KEYS = new Set(['certificates.make', 'invitations.make', 'invitations.use', 'certificates.own'])
+const MAKES_KEYS = new Set(['certificates.make', 'invitations.make', 'invitations.use', 'certificates.own', 'use', 'invitations.reported'])
 export const timeoutOf = (op: string): number => op.startsWith('oidc.') ? OIDC_TIMEOUT_MS : MAKES_KEYS.has(op) ? CERTIFICATE_TIMEOUT_MS : TIMEOUT_MS
 /** An unused connection goes after this long: before the server closes it (LIMITS.keepAliveMs), so no call is sent into one that is closing */
 const UNUSED_MS = 4_000
 
-export function createSocketLogin(o: { path: string; timeoutMs?: number }): LoginApi {
-  const agent = new http.Agent({ keepAlive: true, maxSockets: 64, timeout: UNUSED_MS })
+export function createSocketLogin(o: { path: string; timeoutMs?: number; sockets?: number }): LoginApi {
+  const agent = new http.Agent({ keepAlive: true, maxSockets: o.sockets ?? 64, timeout: UNUSED_MS })
   // On connections of their own, as many as the server takes of them (LIMITS.oidcCalls): a slow provider holds up no other call
   const oidcAgent = new http.Agent({ keepAlive: true, maxSockets: 32, timeout: UNUSED_MS })
 
@@ -74,3 +75,6 @@ export function createSocketLogin(o: { path: string; timeoutMs?: number }): Logi
 
   return { call }
 }
+
+/** p9m-invite's: the same way, over a socket that takes its three calls alone, and fewer at once (startInvitesServer): the rest wait here */
+export const createSocketInvites = (o: { path: string; timeoutMs?: number }): InvitesApi => createSocketLogin({ sockets: 16, ...o }) as unknown as InvitesApi

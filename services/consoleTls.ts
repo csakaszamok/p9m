@@ -4,9 +4,11 @@ import yaml from 'js-yaml'
 import { writeFileAtomic } from './atomicWrite'
 import { appsDomain } from './domains'
 import { hubHost } from './hub/config'
+import { INVITE_NAME, INVITE_PORT } from './invite/port'
+import { reportUses } from './invite/report'
 import { login } from './login/index'
 import { publicPorts } from './publicPorts'
-import { registryHost, uiHost, userHostSetting } from './uiHost'
+import { inviteHost, registryHost, uiHost, userHostSetting } from './uiHost'
 
 /**
  * dynamic/console.yml: the HTTPS routers of Purgatorium's own pages for Traefik (the labels' in docker-compose.yml have
@@ -24,6 +26,11 @@ import { registryHost, uiHost, userHostSetting } from './uiHost'
  * (traefik/inside.yml) the console and the registry have routers of their own, which ask and do not demand: what the
  * sandboxes' programs may do there without one is the web's to say (services/insideDoor.ts). All else from inside goes to
  * the outer entrances, Purgatorium's own requests too, with a certificate of their own (services/ownCertificate.ts).
+ *
+ * An invitation link's address (services/invite) has a way in only while an invitation is open. In strict a connection made
+ * to it goes to p9m-invite as it is, with no certificate asked for, and over HTTP/1.1 alone: over HTTP/2 a browser would use
+ * it for the other addresses too. Who has a certificate may come over a connection to another address, and gets the
+ * console's page. That router has no Host(), which Traefik would take before the TCP one.
  *
  * p9m-door is a middleware of both outer entrances (docker-compose.yml): without this file, or with one that has no
  * door, no route there works, and nothing is open that this file should have closed. */
@@ -48,8 +55,8 @@ http:
         customRequestHeaders: { X-P9m-Inside: "" }
 `
 
-/** required null: not known. apps: an app asks by itself */
-export function consoleYaml(ca: string | null, required: boolean | null | 'strict' = false, env: NodeJS.ProcessEnv = process.env, apps = false): string {
+/** required null: not known. apps: an app asks by itself. inviting: an invitation is open */
+export function consoleYaml(ca: string | null, required: boolean | null | 'strict' = false, env: NodeJS.ProcessEnv = process.env, apps = false, inviting = false): string {
   const strict = required === 'strict'
   if (strict && !ca) return closedYaml(true)
   const user = userHostSetting(env)
@@ -76,7 +83,13 @@ ${all ? '      middlewares: [p9m-client-certificate]\n' : ''}      tls: {}
       service: p9m@docker
       middlewares: [${all ? 'p9m-client-certificate, ' : ''}wake-path@docker]
       tls: {}
-${required !== false ? `    p9m-registry:
+${inviting ? `    p9m-invite-page:
+      rule: ${JSON.stringify(`HostRegexp(\`^${inviteHost(env).replaceAll('.', '[.]')}$\`) && (PathPrefix(\`/invite\`) || PathPrefix(\`/assets/\`))`)}
+      priority: 1000
+      entryPoints: [websecure]
+      service: p9m@docker
+${ca ? '      middlewares: [p9m-client-certificate]\n' : ''}      tls: {}
+` : ''}${required !== false ? `    p9m-registry:
       rule: ${JSON.stringify(`Host(\`${registryHost(env)}\`)`)}
       priority: 1000
       entryPoints: [web, websecure]
@@ -118,7 +131,22 @@ ${https === 443 ? '' : `        port: "${https}"\n`}        permanent: false
     p9m-from-inside:
       headers:
         customRequestHeaders: { X-P9m-Inside: "1", Cookie: "" }
-` : `tcp:
+${inviting ? `tcp:
+  routers:
+    p9m-invite:
+      rule: ${JSON.stringify(`HostSNI(\`${inviteHost(env)}\`)`)}
+      entryPoints: [websecure]
+      service: p9m-invite
+      tls: { options: p9m-invite }
+  services:
+    p9m-invite:
+      loadBalancer:
+        serversTransport: p9m-invite
+        servers: [{ address: "${INVITE_NAME}:${INVITE_PORT}" }]
+  serversTransports:
+    p9m-invite:
+      proxyProtocol: { version: 1 }
+` : ''}` : `tcp:
   routers:
     p9m-tcp:
       rule: ${JSON.stringify(`HostSNIRegexp(\`^[a-z0-9-]+-(tcp|docker)[.]${appsDomain(env).replaceAll('.', '[.]')}$\`)`)}
@@ -135,7 +163,9 @@ ${strict ? `    p9m-inside:
       clientAuth:
         clientAuthType: RequestClientCert
         caFiles: [${JSON.stringify(ca)}]
-` : ''}` : ''}`
+${inviting ? `    p9m-invite:
+      alpnProtocols: [http/1.1]
+` : ''}` : ''}` : ''}`
 }
 
 /** Whether the Hub and the catch-all pass a certificate on in this file: the switch is on, or an app asks by itself */
@@ -240,8 +270,9 @@ async function sync(): Promise<boolean> {
   }
   const { required, strict, ca } = now
   asked = { required, strict, ca }
-  const content = consoleYaml(ca, strict ? 'strict' : required, process.env, apps ?? !!(old && says(old, OFF) && passedOnByAll(old)))
+  const content = consoleYaml(ca, strict ? 'strict' : required, process.env, apps ?? !!(old && says(old, OFF) && passedOnByAll(old)), now.inviting)
   if (old !== content) writeFileAtomic(FILE(), content)
+  if (now.uses) await reportUses().catch(err => console.error('[invite] the audit log:', err instanceof Error ? err.message : err))
   return true
 }
 

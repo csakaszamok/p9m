@@ -9,10 +9,9 @@ import { archiveKeepDays } from '../archiveKeep'
 import { viewOf, canSwitchView, themeOf } from '../userPrefs'
 import { recordSeen } from '../userStats'
 import { brandTitle, faviconTag, githubLinkEnabled, logoImg, titleSuffix } from './brand'
+import { escapeHtml, html } from './html'
 
-export function escapeHtml(s: string): string {
-  return s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!))
-}
+export { escapeHtml, html }
 
 /** The browser session of a page's request, as the login service knows it (login/context.ts); at: when it was asked (ms). Throws LoginDownError */
 export function pageSession(req: Request): (Session & { at: number }) | null {
@@ -22,11 +21,6 @@ export function pageSession(req: Request): (Session & { at: number }) | null {
 
 export function redirect(location: string): Response {
   return new Response(null, { status: 302, headers: { location } })
-}
-
-export function html(body: string, status = 200): Response {
-  // No framing: a page on another *.<domain> (a sandbox's app) must not wrap ours and steer its clicks or keystrokes
-  return new Response(body, { status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'Content-Security-Policy': "frame-ancestors 'none'" } })
 }
 
 const STAR_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 .25a.75.75 0 0 1 .673.418l1.882 3.815 4.21.612a.75.75 0 0 1 .416 1.279l-3.046 2.97.719 4.192a.75.75 0 0 1-1.088.791L8 12.347l-3.766 1.98a.75.75 0 0 1-1.088-.79l.72-4.194L.818 6.374a.75.75 0 0 1 .416-1.28l4.21-.611L7.327.668A.75.75 0 0 1 8 .25Z"/></svg>'

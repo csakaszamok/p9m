@@ -5,13 +5,13 @@ import './requiredOnce'
 import path from 'node:path'
 import { loginFile } from '../dataPaths'
 import { moveLoginData } from './data'
-import { keyPath, scriptsSocketPath, socketPath } from './sockets'
+import { volumesOf } from './invitesSocket'
 
 const to = path.dirname(loginFile('access-tokens.json'))
 const from = path.dirname(to)
 
 try {
-  moveLoginData({ from, to, volumes: [socketPath(), scriptsSocketPath(), keyPath()].map(p => path.dirname(p)) })
+  moveLoginData({ from, to, volumes: volumesOf() })
   process.exit(0)
 } catch (err) {
   console.error(`[login] ${err instanceof Error ? err.message : err}`)

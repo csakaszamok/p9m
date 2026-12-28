@@ -1,4 +1,4 @@
-/** Purgatorium's own addresses: the UI at UI_HOST (p9m.<HOST_DOMAIN> by default), the users' USER_HOST (sbx.<HOST_DOMAIN>), the registry, the Hub. */
+/** Purgatorium's own addresses: the UI at UI_HOST (p9m.<HOST_DOMAIN> by default), the users' USER_HOST (sbx.<HOST_DOMAIN>), the registry, the Hub, the invitations'. */
 import { hubHost } from './hub/config'
 import { appsDomain } from './domains'
 
@@ -10,6 +10,9 @@ export function uiHost(env: NodeJS.ProcessEnv = process.env): string {
 
 /** Where Docker clients reach the registry (its label in docker-compose.yml) */
 export const registryHost = (env: NodeJS.ProcessEnv = process.env): string => `registry.${domain(env)}`
+
+/** Where a link to a first certificate leads while nobody gets in without one (services/invite) */
+export const inviteHost = (env: NodeJS.ProcessEnv = process.env): string => `invite.${domain(env)}`
 
 /** USER_HOST as set, sbx.<HOST_DOMAIN> when empty; null when off ("off", or the same as UI_HOST). See userHost.ts. */
 export function userHostSetting(env: NodeJS.ProcessEnv = process.env): string | null {
@@ -28,8 +31,8 @@ export function ownHostTaken(rawName: string, env: NodeJS.ProcessEnv = process.e
   return ownHosts(env).find(h => pattern.test(h)) ?? null
 }
 
-/** Purgatorium's own hosts: the UI, the users' host (when on), the registry, the Hub. */
+/** Purgatorium's own hosts: the UI, the users' host (when on), the registry, the Hub, the invitations'. */
 export function ownHosts(env: NodeJS.ProcessEnv = process.env): string[] {
   const user = userHostSetting(env)
-  return [uiHost(env), ...(user ? [user] : []), `registry.${domain(env)}`, hubHost(env)]
+  return [uiHost(env), ...(user ? [user] : []), `registry.${domain(env)}`, hubHost(env), inviteHost(env)]
 }

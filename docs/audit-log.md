@@ -33,7 +33,7 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 | `ssh_key.add` | An SSH public key is added (`name`, `type`, `fingerprint`) |
 | `ssh_key.remove` | An SSH key is removed (`not_updated`: the sandboxes it could not be taken out of yet) |
 | `certificate.create` | A client certificate is made (the device's `name`, the `sandbox` when it is only for that one, `program` when it is for a program there, `expires_at`), never the certificate, its key or its password; the `target` names whose it is |
-| `certificate.invite` | An invitation link to a client certificate is made (`name`, `sandbox`, `program`, `expires_at`, as above), never the link. Using it is a `certificate.create` with `invitation`, by its user `via` `one-time`; a link that gives nothing is a refused one, by `anonymous` |
+| `certificate.invite` | An invitation link to a client certificate is made (`name`, `sandbox`, `program`, `expires_at`, as above), never the link. Using it is a `certificate.create` with `invitation`, by its user `via` `one-time` (in the [strict mode](security.md#strict) written some seconds later, with the time of the use as `used_at`); a link that gives nothing is a refused one, by `anonymous` (in the strict mode only in the log of `p9m-invite`) |
 | `certificate.invite_cancel` | An open invitation link is cancelled (`name`); the `target` names whose it was |
 | `certificate.revoke` | A client certificate is revoked (`name`); the `target` names whose it was |
 | `certificate.require` | The admin turned on or off that the console asks for a client certificate (`required`) |

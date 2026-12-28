@@ -65,7 +65,7 @@ labels:
 - **Both addresses work:** the prefixed one always stays. The app keeps its own [access level](app-access.md), sign-in, sleep and wake on either address, and the browser, its cookie and an installed app stay on the short name.
 - **Who decides:** the owner sees the names on the **Details** tab and in the API (`app_names`), but only the admin grants them. A sandbox token cannot either.
 - **What may not be granted:**
-  - Purgatorium's own names (the UI, the users' address, the Hub, the registry, and `p9m`, `hub`, `sbx`, `www`, `api`, `admin`, `login`, `auth`, `mail`, `registry`, `traefik`, `portainer`);
+  - Purgatorium's own names (the UI, the users' address, the Hub, the registry, `invite`, and `p9m`, `hub`, `sbx`, `www`, `api`, `admin`, `login`, `auth`, `mail`, `registry`, `traefik`, `portainer`);
   - names ending in `-tcp` or `-docker`;
   - anything that overlaps another sandbox's addresses or names.
   

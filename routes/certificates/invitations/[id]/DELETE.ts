@@ -1,5 +1,6 @@
 import { requirePrincipal } from '../../../../services/principal'
 import { asCaller } from '../../../../services/login/asCaller'
+import { syncConsoleTls } from '../../../../services/consoleTls'
 import { login } from '../../../../services/login/index'
 import { audited } from '../../../../services/audit/audited'
 import { addAuditDetail, setAuditTarget } from '../../../../services/audit/context'
@@ -14,6 +15,8 @@ export default audited('DELETE certificates/invitations/[id]', async (req: Reque
   const r = await asCaller(p, proof => login().call('invitations.cancel', { proof, id }), 'certificates')
   if (r instanceof Response) return r
   if (!r) return Response.json({ error: 'No such open invitation: it was used already, cancelled, or is over' }, { status: 404 })
+  // Its way in is over, when it was the last
+  await syncConsoleTls().catch(err => console.error('[tls] dynamic/console.yml:', err instanceof Error ? err.message : err))
   setAuditTarget({ kind: 'certificate-invitation', name: id, owner: r.owner })
   addAuditDetail({ name: r.name })
   return Response.json({ cancelled: id })

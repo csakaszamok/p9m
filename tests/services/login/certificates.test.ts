@@ -222,6 +222,76 @@ describe('client certificates', () => {
   })
 })
 
+describe('invitations at p9m-invite, while nobody gets in without a certificate', () => {
+  // The admin scripts' proof: in strict a sign-in needs a certificate too
+  const invite = async (proof = core.scriptProof(), more: { name: string; owner?: string; sandbox?: string } = { name: 'phone', owner: ANN }) => { const r = await core.call('invitations.make', { proof, ...more }); if ('error' in r) throw new Error(r.error); return r }
+  const strict = (on: boolean) => requireCertificates(on ? 'strict' : 'required', env)
+  const kept = () => JSON.parse(fs.readFileSync(at(), 'utf8'))
+
+  it('open only in strict, and only while an invitation is', async () => {
+    const door = () => core.invites.call('open', {})
+    expect(await door()).toBe(false)
+    const { code } = await invite()
+    expect(await door()).toBe(false)
+    strict(true)
+    expect([await door(), await core.call('certificates.check', {})]).toMatchObject([true, { strict: true, inviting: true, uses: 0 }])
+    now += 25 * 3_600_000
+    expect([await door(), await core.invites.call('look', { code }), await core.invites.call('use', { code, address: '203.0.113.9' })]).toEqual([false, null, null])
+    const { info } = await invite()
+    expect(await door()).toBe(true)
+    await core.call('invitations.cancel', { proof: core.scriptProof(), id: info.id })
+    expect([await door(), await core.call('certificates.check', {})]).toMatchObject([false, { inviting: false }])
+  })
+  it('in strict no link is made that would lead nowhere: p9m-invite has to be there', async () => {
+    await make(admin())
+    strict(true)
+    const r = () => core.call('invitations.make', { proof: core.scriptProof(), name: 'phone' })
+    expect(await r()).toMatchObject({ status: 409, error: expect.stringContaining('docker-compose.yml') })
+    await core.invites.call('open', {})
+    expect(await r()).toHaveProperty('code')
+    now += 10_001
+    expect(await r()).toMatchObject({ status: 409 })
+    strict(false)
+    expect(await r()).toHaveProperty('code')
+  })
+  it('it gives what the page needs, once, and it is written down for the audit log in the same step', async () => {
+    const { code, info } = await invite()
+    await core.invites.call('open', {})
+    strict(true)
+    expect(await core.invites.call('look', { code })).toEqual({ owner: ANN, name: 'phone', sandbox: null, program: false, expires_at: info.expires_at, opens: 'https://sbx.x.test' })
+    const [one, two] = await Promise.all([1, 2].map(() => core.invites.call('use', { code, address: '203.0.113.9' })))
+    if (!one || 'error' in one) throw new Error('nothing given')
+    expect(two).toBeNull()
+    expect(Object.keys(one).sort()).toEqual(['file', 'name', 'opens', 'owner', 'password', 'pem', 'program', 'sandbox'])
+    const made = new X509Certificate(one.pem)
+    expect(kept().uses).toEqual([{ id: made.serialNumber.toLowerCase(), owner: ANN, name: 'phone', sandbox: null, program: false, expires_at: expect.any(String), address: '203.0.113.9', at: new Date(T).toISOString() }])
+    expect(await core.call('certificates.check', {})).toMatchObject({ inviting: false, uses: 1 })
+    // Over a restart too, until the web has written it down
+    core = start()
+    const uses = await core.call('invitations.uses', {})
+    expect(uses).toEqual(kept().uses)
+    await core.call('invitations.reported', { ids: ['0'.repeat(32)] })
+    expect(await core.call('invitations.uses', {})).toHaveLength(1)
+    await core.call('invitations.reported', { ids: uses.map(u => u.id) })
+    expect([await core.call('invitations.uses', {}), kept().uses, kept().certificates.length]).toEqual([[], [], 1])
+  })
+  it("the console's own use is not written down, and a file from before has none", async () => {
+    const { code } = await invite()
+    await core.call('invitations.use', { code })
+    expect(kept().uses).toEqual([])
+    const { uses: _, ...old } = kept()
+    fs.writeFileSync(at(), JSON.stringify(old))
+    core = start()
+    expect(await core.call('invitations.uses', {})).toEqual([])
+    fs.writeFileSync(at(), JSON.stringify({ ...old, uses: [{ id: 'x' }] }))
+    expect(start).toThrow('cannot be read')
+  })
+  it("an app's guest is not sent to the console", async () => {
+    const { code } = await invite(core.scriptProof(), { name: 'customer', owner: ANN, sandbox: 'p9m-shop' })
+    expect(await core.invites.call('look', { code })).toMatchObject({ sandbox: 'p9m-shop', opens: null })
+  })
+})
+
 describe('invitations', () => {
   const HOUR = 3600_000
   const invite = async (proof: string, owner?: string, name = 'phone') => {
@@ -331,7 +401,7 @@ describe('the switch: the console asks for one', () => {
     expect(await core.call('certificates.check', {})).toMatchObject({ required: false, owner: null })
     expect(isIn(ANN)).toBe(true)
     await on()
-    expect(await core.call('certificates.check', { certificate: shown(ann) })).toEqual({ required: true, strict: false, marked: false, ca: JSON.parse(fs.readFileSync(at(), 'utf8')).ca.cert, owner: ANN, sandbox: null, program: false, name: expect.any(String), expires_at: expect.any(String) })
+    expect(await core.call('certificates.check', { certificate: shown(ann) })).toEqual({ required: true, strict: false, marked: false, ca: JSON.parse(fs.readFileSync(at(), 'utf8')).ca.cert, owner: ANN, sandbox: null, program: false, name: expect.any(String), expires_at: expect.any(String), inviting: false, uses: 0 })
     // The way back in: the admin's proof alone (scripts/certificates.mjs)
     expect(await turn(core.scriptProof(), false)).toEqual({ ok: true })
     expect(isIn(ANN)).toBe(true)

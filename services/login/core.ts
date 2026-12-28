@@ -5,6 +5,7 @@ import { hubAllowed, isAdminOwner, oidcAdmin, purgatoriumSignInRefusal, sessionR
 import type { Check } from '../executor/schema'
 import { hubUrl } from '../hub/config'
 import { turns } from '../inTurn'
+import { given, invited as toInvited } from '../invite/answer'
 import { LoginLimiter } from '../loginGuard'
 import { beginLogin, finishLogin, LoginError, oidcEnabled, providerName } from '../oidc'
 import type { Principal } from '../principal'
@@ -15,9 +16,10 @@ import { addSshKey, listSshKeys, removeSshKey, sshKeysOf } from '../sshKeys'
 import { addCreatedSandbox, createToken, creatorTokensOf, forgetSandbox, isLiveCreator, listTokens, replaceCreatorToken, resolveToken, takeToken, tokenIsLive } from '../tokens'
 import { userUrl } from '../userHost'
 import { checkAdminLogin, isAdminToken } from './adminSecret'
-import { cancelInvitation, certificateSettings, forgetSandboxCertificates, checkCertificates, countingCertificate, listCertificates, listInvitations, lookInvitation, makeCertificate, makeInvitation, ownCertificate, programCertificate, requireCertificates, revokeCertificate, shownCertificate, wasStrict, type CertificateScope } from './certificates'
+import { cancelInvitation, certificateSettings, forgetSandboxCertificates, checkCertificates, countingCertificate, forgetUses, invitationUses, listCertificates, listInvitations, lookInvitation, makeCertificate, makeInvitation, ownCertificate, programCertificate, requireCertificates, revokeCertificate, shownCertificate, wasStrict, type CertificateScope } from './certificates'
 import * as files from './files'
 import { createGrants } from './grants'
+import type { InvitesApi, InvitesOps } from './invites'
 import { CallRefused, needsCertificate, ProofRefused, type LoginApi, type LoginOps, type Site } from './ops'
 import { CREATOR_MAX, newKeyPair, PROOF_SECONDS, signKeys, signProof, verifyProof } from './seal'
 import { checkSessions, endHubSession, everyoneOutAt, hubSessionIsVoid, sessionIsVoid, voidAll, voidSession } from './sessions'
@@ -43,12 +45,16 @@ const reaches = (p: Principal, sandbox: string) => (p.sandbox === undefined || p
 /** As the executor takes one. An empty name would be a token without a limit */
 const isName = (v: unknown): v is string => typeof v === 'string' && SANDBOX_NAME.test(v)
 
+/** p9m-invite asks every 2 seconds (services/invite/main.ts) */
+const INVITE_GONE_MS = 10_000
+
 type Ops = { [K in keyof LoginOps]: (a: LoginOps[K]['in']) => LoginOps[K]['out'] | Promise<LoginOps[K]['out']> }
 
 export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number } = {}): LoginApi & {
   proveNow(a: LoginOps['prove']['in']): LoginOps['prove']['out']
   publicPem: string
   scriptProof(): string
+  invites: InvitesApi
 } {
   const env = o.env ?? process.env
   const now = o.now ?? (() => Date.now())
@@ -158,6 +164,29 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
   function invited(code: string) {
     const i = lookInvitation(code, today(), env)
     return i && mayHave(i.owner) ? i : null
+  }
+
+  /**
+   * One at a time: of two that open the link at once, the second finds it used. A wrong code, which anybody can send,
+   * does not wait its turn. address: whose, when it came to p9m-invite
+   */
+  const useInvitation = async (code: string, address?: string) => invited(code) && inTurn('certificates', async () => {
+    const i = invited(code)
+    return i && makeCertificate(i.owner, i.name, { sandbox: i.sandbox, program: i.program }, today(), env, i.id, address)
+  })
+  /** An open one, of whomever */
+  const inviting = () => listInvitations(undefined, today(), env).length > 0
+  /** When p9m-invite last asked: with an older docker-compose.yml there is none */
+  let inviteAsked = -Infinity
+  const invites: InvitesApi = {
+    call: async (op, args) => {
+      const ops: { [K in keyof InvitesOps]: (a: InvitesOps[K]['in']) => InvitesOps[K]['out'] | Promise<InvitesOps[K]['out']> } = {
+        open: () => { inviteAsked = now(); return certificateSettings(env).strict && inviting() },
+        look: ({ code }) => { const i = invited(code); return i && toInvited(i, env) },
+        use: async ({ code, address }) => { const r = await useInvitation(code, address); return r && ('error' in r ? r : given(r, env)) },
+      }
+      return ops[op](args)
+    },
   }
 
   /** Where the provider sends the browser back to: ours by the site's name, never an address the web gives */
@@ -289,6 +318,8 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
       if ('error' in f) return f
       // The link carries a key to the device
       if (!publicUrl(env).startsWith('https://')) return { error: 'An invitation needs HTTPS: PUBLIC_URL has to start with https://', status: 409 }
+      // Its link would lead nowhere
+      if (certificateSettings(env).strict && now() - inviteAsked > INVITE_GONE_MS) return { error: "The service that gives a new device its certificate (p9m-invite) is not there, so the link would not open. Take this release's docker-compose.yml, then docker compose up -d", status: 409 }
       return makeInvitation(f.sub, f.label, f.scope, today(), env)
     }),
     'invitations.list': ({ proof }) => {
@@ -304,16 +335,15 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
       const i = invited(code)
       return i && { owner: i.owner, name: i.name, sandbox: i.sandbox, program: i.program, expires_at: i.expires_at }
     },
-    // One at a time: of two that open the link at once, the second finds it used. A wrong code, which anybody can send, does not wait its turn
-    'invitations.use': ({ code }) => invited(code) && inTurn('certificates', async () => {
-      const i = invited(code)
-      return i && makeCertificate(i.owner, i.name, { sandbox: i.sandbox, program: i.program }, today(), env, i.id)
-    }),
+    'invitations.use': ({ code }) => useInvitation(code),
+    'invitations.uses': () => invitationUses(env),
+    // In turn with those that make one: they read the list, make the keys, and write it
+    'invitations.reported': ({ ids }) => inTurn('certificates', async () => { forgetUses(ids, env); return null }),
 
     'certificates.check': ({ certificate }) => {
       const c = countingCertificate(certificate, today(), env)
       const whole = c?.sandbox === null ? c : null
-      return { ...certificateSettings(env), owner: whole?.owner ?? null, sandbox: c?.sandbox ?? null, program: c?.program ?? false, name: whole?.name ?? null, expires_at: whole?.expires_at ?? null }
+      return { ...certificateSettings(env), owner: whole?.owner ?? null, sandbox: c?.sandbox ?? null, program: c?.program ?? false, name: whole?.name ?? null, expires_at: whole?.expires_at ?? null, inviting: inviting(), uses: invitationUses(env).length }
     },
     // One at a time with the others: making keys takes a while
     'certificates.own': () => inTurn('certificates', () => ownCertificate(today(), env)),
@@ -381,6 +411,7 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
     async call(op, args) { return ops[op](args) },
     proveNow,
     publicPem,
+    invites,
     scriptProof: () => sign({ sub: 'admin', role: 'admin', via: 'admin-token' }),
   }
 }

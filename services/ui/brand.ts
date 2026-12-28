@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import { escapeHtml } from './layout'
+import { escapeHtml } from './html'
 
 /**
  * The name and logo the pages show, and whether the topbar links to GitHub:
