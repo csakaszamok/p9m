@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Changed
+
+- **The sandboxes come into Traefik through entrances of their own,** apart from the ones open to the network. Nothing opens or closes by it: it prepares a mode in which nobody gets in from outside without a client certificate. If an override file of yours publishes Traefik's ports, change it ([Upgrading](docs/upgrading.md#to-0300-the-server-can-ask-for-a-client-certificate)).
+
 ## [0.29.7-preview] - 2026-12-28
 
 Several archived sandboxes deleted at once, and a fix for waking a sandbox. Take this release's `docker-compose.yml`.

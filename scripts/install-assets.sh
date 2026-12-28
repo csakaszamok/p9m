@@ -1,6 +1,6 @@
 #!/bin/sh
 # p9m-init: puts this release's files where the other services read them (Sablier themes, Traefik's Sablier plugin, registry config,
-# Traefik's error-page middleware). Runs on every `docker compose up`, so they always
+# Traefik's error-page middleware and inner entrances). Runs on every `docker compose up`, so they always
 # match the image; a file dropped from a release is removed.
 set -eu
 SRC=${ASSETS_SRC:-/app/assets}
@@ -11,7 +11,7 @@ DIRS="sablier-themes sablier-plugin registry"
 for d in $DIRS; do
   [ -d "$SRC/$d" ] || { echo "[p9m-init] missing $SRC/$d" >&2; exit 1; }
 done
-for f in registry/config.yml traefik/errors.yml; do
+for f in registry/config.yml traefik/errors.yml traefik/inside.yml; do
   [ -f "$SRC/$f" ] || { echo "[p9m-init] missing $SRC/$f" >&2; exit 1; }
 done
 
@@ -32,8 +32,10 @@ for d in $DIRS; do
   done
 done
 
-# Traefik watches dynamic/: same rename. Only errors.yml: tls.yml and the sandboxes' files there are Purgatorium's.
+# Traefik watches dynamic/: same rename. Only these two: tls.yml and the sandboxes' files there are Purgatorium's.
 mkdir -p "$OUT/dynamic"
-cp "$SRC/traefik/errors.yml" "$OUT/dynamic/.errors.yml.tmp"
-mv "$OUT/dynamic/.errors.yml.tmp" "$OUT/dynamic/errors.yml"
+for name in errors.yml inside.yml; do
+  cp "$SRC/traefik/$name" "$OUT/dynamic/.$name.tmp"
+  mv "$OUT/dynamic/.$name.tmp" "$OUT/dynamic/$name"
+done
 echo "[p9m-init] assets installed"

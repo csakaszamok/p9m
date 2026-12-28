@@ -60,6 +60,9 @@ export const OWN = [
   [/^services\/login\/|^services\/(principal|cookies|tokens|sshKeys|session|oidc|loginGuard|executor\/proof)\.ts$/, 'break-in.sh'],
   // The client certificates of the console, the apps and the Hub: who one is, what Traefik asks for and passes on, the way back in
   [/^services\/login\/|^services\/(callingSandbox|certificateRequest|clientAddress|consoleTls|terminalServer|signIn|wake)\.ts$|^services\/(appAccess|hub)\/|^routes\/(certificates|invite|login|wake|auth\/app|v2\/auth)\/|^scripts\/certificates\.mjs$|^docker-compose\.yml$/, 'certificates.sh'],
+  // Traefik's entrances for the inside: the sandboxes' calls, and Purgatorium's own request to one, which wakes it
+  [/^traefik\/inside\.yml$/, 'certificates.sh'],
+  [/^traefik\/inside\.yml$/, 'sablier-wake.sh'],
   // The reader of the sandboxes' own Docker, and what carries its connections and terminals
   [/^services\/inner\/|^services\/(inner\w*|sandboxLogs|termin\w*)\.ts$|^services\/executor\/(innerLink|inProcess\/inner)\.ts$|^tests\/terminal-client\.cjs$/, 'inner-reader.sh'],
   [/^services\/inner\/|^services\/inner\w*\.ts$|^services\/executor\/(innerLink|inProcess\/inner)\.ts$/, 'break-in.sh'],
