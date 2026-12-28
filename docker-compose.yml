@@ -41,10 +41,13 @@ services:
       - p9m_login:/run/p9m-login:ro
       # Where it brings p9m-inner the connections to the sandboxes' own Docker
       - p9m_inner_carry:/run/p9m-inner-carry:ro
+      # Its socket for p9m-gateway, which asks it where each connection goes (services/gateway)
+      - p9m_gateway:/run/p9m-gateway
     environment:
       # Who may call a route is asked of p9m-login (services/login/context.ts)
       P9M_LOGIN_SOCKET: /run/p9m-login/login.sock
       P9M_INNER_CARRY: /run/p9m-inner-carry/carry.sock
+      P9M_GATEWAY_SOCKET: /run/p9m-gateway/gateway.sock
       # Only to refuse one that is still in .env: the web service always runs as the user above
       WEB_USER: ${WEB_USER:-}
       # /tmp is the only place of its own it can write
@@ -175,6 +178,9 @@ services:
       # Likewise: without it no containers and no logs are shown, and all else goes on
       p9m-inner:
         condition: service_started
+      # Likewise: without it only the sandboxes' TCP, SSH and Docker addresses do not answer. `up -d p9m` brings it too
+      p9m-gateway:
+        condition: service_started
     labels:
       traefik.enable: "true"
       # The UI, and the users' address (USER_HOST, sbx.<HOST_DOMAIN> when empty). Port 80 alone, as the Hub's and the catch-all: the web
@@ -187,10 +193,6 @@ services:
       traefik.http.routers.p9m-hub.rule: "Host(`${HUB_HOST:-hub.${HOST_DOMAIN:-lvh.me}}`)"
       traefik.http.routers.p9m-hub.entrypoints: web
       traefik.http.routers.p9m-hub.service: p9m
-      # TLS-only TCP addresses for sandbox ports (<http-name>-tcp.<apps domain>:443) and sandbox Docker APIs
-      # (<raw>-docker.<apps domain>:443), passed through to the TCP gateway. Their router is in dynamic/console.yml too: it
-      # is not there while nobody gets in without a certificate
-      traefik.tcp.services.p9m-tcp.loadbalancer.server.port: "4443"
       traefik.docker.network: traefik-net
       # Catch-all (lowest priority): hosts without a sandbox router — deep-sleeping
       # or unknown sandboxes — go to /wake, which rebuilds or 404s.
@@ -376,10 +378,46 @@ services:
     restart: unless-stopped
     logging: *logging
 
+  # The TLS-only TCP addresses of the sandboxes' ports (<http-name>-tcp.<apps domain>:443), their SSH, and their Docker APIs
+  # (<raw>-docker.<apps domain>:443), which Traefik passes through to it as they come (dynamic/console.yml; no route there
+  # while nobody gets in without a certificate). It asks the web where each goes, and holds nothing but the certificate
+  # the web gives it, in memory. Apart from the web, whose restart ends no SSH session (services/gateway)
+  p9m-gateway:
+    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.29.7-preview}
+    entrypoint: ["node_modules/.bin/tsx", "services/gateway/run.ts"]
+    # A user of its own, whose files are nowhere
+    user: "10007:10007"
+    volumes:
+      # The web's socket for it
+      - p9m_gateway:/run/p9m-gateway:ro
+    environment:
+      # tsx's own files
+      HOME: /tmp
+      P9M_GATEWAY_SOCKET: /run/p9m-gateway/gateway.sock
+    networks:
+      # Traefik alone is on it too, and it listens there alone. Traefik asks for that name (services/gateway/port.ts), which
+      # no sandbox can have on Traefik's other networks
+      gateway-net:
+        aliases: [gateway.p9m.internal]
+      # Where the sandboxes' frps are, which the connections go to
+      traefik-net: {}
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    pids_limit: 100
+    depends_on:
+      # Gives it and the web the folder of the socket
+      p9m-web-data:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    logging: *logging
+
   # One-shot, on every up, before p9m: data/ (without data/executor and data/login), dynamic/ and the scripts' socket
-  # folder belong to the web's user, only what is not so yet (root's files from before 0.26.0), and p9m-inner's two
-  # folders to p9m-inner's. The web may not be able to read certs/: it gets a copy of the certificate, certs/ stays as
-  # the admin made it (services/webData.ts)
+  # folder belong to the web's user, only what is not so yet (root's files from before 0.26.0), p9m-inner's two
+  # folders to p9m-inner's, and the folder p9m-gateway asks the web in to those two. The web may not be able to read
+  # certs/: it gets a copy of the certificate, certs/ stays as the admin made it (services/webData.ts)
   p9m-web-data:
     image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.29.7-preview}
     entrypoint: ["node_modules/.bin/tsx", "services/webDataRun.ts"]
@@ -396,6 +434,7 @@ services:
       # p9m-inner's two folders: a new volume is root's
       - p9m_inner_ops:/run/p9m-inner-ops
       - p9m_inner_carry:/run/p9m-inner-carry
+      - p9m_gateway:/run/p9m-gateway
     environment:
       P9M_COMPOSE: "0.27"
       WEB_USER: ${WEB_USER:-}
@@ -776,6 +815,7 @@ services:
           - ${USER_HOST:-sbx.${HOST_DOMAIN:-lvh.me}}
       sablier-net: {}
       invite-net: {}
+      gateway-net: {}
     restart: unless-stopped
     logging: *logging
     # Its error-page middleware and its inner entrances are in dynamic/, in errors.yml and inside.yml, which p9m-init writes; restarted when a new release
@@ -869,6 +909,7 @@ volumes:
   p9m_login_invites:
   p9m_inner_ops:
   p9m_inner_carry:
+  p9m_gateway:
   p9m_registry_key:
   p9m_registry_cert:
 
@@ -884,6 +925,10 @@ networks:
   # Traefik and p9m-invite, nobody else; it leads nowhere
   invite-net:
     name: invite-net
+    internal: true
+  # Traefik and p9m-gateway, likewise
+  gateway-net:
+    name: gateway-net
     internal: true
   egress-net:
     name: egress-net

@@ -987,14 +987,14 @@ else
     ok "SANDBOX_MAX_TOTAL=$max suggested: $why${set_max:+ (.env: $set_max)}"
   fi
 fi
-# Every running sandbox takes two addresses on traefik-net (its frps and socat), besides p9m, Traefik and the two
-# registries: on a subnet of the address pools' size (/28: 13 addresses) only a few sandboxes can run at once
+# Every running sandbox takes two addresses on traefik-net (its frps and socat), besides p9m, p9m-gateway, Traefik, the
+# registry and its two caches: on a subnet of the address pools' size (/28: 13 addresses) only a few sandboxes can run at once
 if $docker_ok; then
   net=$(docker network inspect traefik-net -f '{{range .IPAM.Config}}{{.Subnet}}{{end}}' 2>/dev/null)
   if [ -n "$net" ]; then bits=${net#*/} where="traefik-net ($net)"
   else bits=$(echo "${pools:-}" | awk 'NR == 1 {print $2}') where="traefik-net (a /${bits:-?} of the address pools, once created)"; fi
   if [ -n "$bits" ]; then
-    fits=$(( ((1 << (32 - bits)) - 3 - 4) / 2 ))
+    fits=$(( ((1 << (32 - bits)) - 3 - 6) / 2 ))
     want=${set_max:-${max:-0}}; [ "$want" = 0 ] && want=${max:-0}
     if [ "$fits" -lt "$want" ]; then
       fail "$where has room for $fits running sandboxes, SANDBOX_MAX_TOTAL is $want" \
@@ -1328,6 +1328,8 @@ if [ -f .env ]; then
   [ -z "$inner_name" ] || warn "user 10003 on this host is $inner_name: the service that holds the sandboxes' Docker keys while it uses them (p9m-inner) runs with the same id" "give $inner_name another id (usermod -u), then docker compose up -d"
   invite_name=$(getent passwd 10006 2>/dev/null | cut -d: -f1 || true)
   [ -z "$invite_name" ] || warn "user 10006 on this host is $invite_name: the page of the invitation links (p9m-invite), which strangers reach, runs with the same id" "give $invite_name another id (usermod -u), then docker compose up -d"
+  gateway_name=$(getent passwd 10007 2>/dev/null | cut -d: -f1 || true)
+  [ -z "$gateway_name" ] || warn "user 10007 on this host is $gateway_name: the gateway of the sandboxes' TCP and SSH addresses (p9m-gateway), which strangers reach, runs with the same id" "give $gateway_name another id (usermod -u), then docker compose up -d"
   # The sandboxes' folders are open to this group, for the web service: nobody on the host should be in it
   members=$( { getent group 10001 | cut -d: -f1,4 | grep -v ':$'; getent passwd | awk -F: '$4 == 10001 { print $1 }'; } 2>/dev/null | tr '\n' ' ' || true)
   [ -z "$members" ] || warn "group 10001 has users on this host ($members): they can read what the web service reads in the sandboxes' folders (settings, owners, who may open what)" "give that group another id (groupmod -g), or take its users out"

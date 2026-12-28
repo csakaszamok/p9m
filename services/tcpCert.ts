@@ -3,7 +3,7 @@ import fs from 'fs'
 import forge from 'node-forge'
 import { pairProblem, tlsPair } from './tlsConfig'
 
-/** The certificate the TCP gateway serves: the copied-in one, or a self-signed *.<domain> kept in data/. */
+/** The certificate the TCP gateway serves: the copied-in one, or a self-signed *.<domain> kept in data/. p9m-gateway serves it, and asks the web for it (gateway/web.ts). */
 export function tcpTlsCredentials(opts: { certDir?: string; dataDir?: string; domain?: string } = {}): { key: string; cert: string; source: 'certs' | 'generated' } {
   const dataDir = opts.dataDir ?? '/app/data'
   const domain = (opts.domain ?? appsDomain()).toLowerCase()

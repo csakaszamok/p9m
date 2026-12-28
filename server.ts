@@ -1,7 +1,6 @@
 // First, before any other module runs: an old docker-compose.yml stops the web here
 import "./services/executor/required";
 import "./services/login/required";
-import { appsDomain } from "./services/domains";
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
 import { startAudit } from "./services/audit";
 // The web forwards every audit event to AUDIT_SYSLOG (the executor has no network)
@@ -14,7 +13,6 @@ import { startSessionWatch } from "./services/sessionWatch";
 import { startKeyWatch } from "./services/sandboxKeys";
 import { startLockWatch } from "./services/lockWatch";
 import { startExecutorEvents } from "./services/executorEvents";
-import { startTrafficKeepAlive } from "./services/trafficKeepAlive";
 import { requestPath } from "./services/requestPath";
 import { listRuntimes } from "./services/runtimeLoader";
 import { insecureConfigWarnings, hostMountWarnings, auditWarnings, egressWarnings, egressSettingsWarnings, egressNetMovedWarnings } from "./services/configWarnings";
@@ -28,10 +26,9 @@ import { callingSandbox } from "./services/callingSandbox";
 import { certificatesAsked, strictNow, watchConsoleTls } from "./services/consoleTls";
 import { insideRefusal, isPage, takeInside } from "./services/insideDoor";
 import { raiseConnectTimeout } from "./services/outboundNet";
-import { startTcpGateway } from "./services/tcpGateway";
-import { resolveTcpHost, sshSandboxOf, resolveDockerHost } from "./services/tcpRoutes";
-import { findSandboxDirByHost, primeSablierSession } from "./services/wake";
-import { tcpTlsCredentials } from "./services/tcpCert";
+import { startGatewayServer } from "./services/gateway/server";
+import { gatewayAnswers } from "./services/gateway/web";
+import { gatewaySocketPath } from "./services/gateway/wire";
 import { stat, readdir } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -336,36 +333,10 @@ internalListenAddress().then(addr => {
 
 // Browser terminals: /sandboxes/:name/terminal upgraded to a websocket (checked before the upgrade)
 attachTerminals(server);
-// TLS-only TCP addresses for sandbox ports: Traefik passes *-tcp.<domain> on :443 through to this.
-const tcpPort = Number(process.env.TCP_GATEWAY_PORT ?? 4443);
-const tcpCreds = tcpTlsCredentials();
-startTcpGateway({
-  // In strict (services/consoleTls.ts) Traefik has no route here: these addresses cannot ask for a certificate
-  closed: strictNow,
-  port: tcpPort, key: tcpCreds.key, cert: tcpCreds.cert, resolve: (sni, signal, ip) => resolveTcpHost(sni, { signal, ip }),
-  // SSH (<raw>-shell-tcp.<domain>) does not pass Sablier either: renew its session at once (it may be about to end),
-  // then while bytes go through. Every 20 s: an idle_timeout may be under a minute
-  keepAlive: (sni, lastTraffic) => {
-    const sandbox = sshSandboxOf(sni);
-    if (!sandbox) return () => {};
-    const renew = () => { void primeSablierSession(sandbox, 1); };
-    renew();
-    return startTrafficKeepAlive(lastTraffic, renew, 20_000);
-  },
-  // <raw>-docker.<domain>: the sandbox's dockerd, TLS passed through untouched (its own CA and client certificates)
-  passthrough: {
-    match: sni => sni.endsWith(`-docker.${appsDomain()}`),
-    resolve: (sni, signal) => resolveDockerHost(sni, { signal }),
-    // Docker access does not pass Sablier: renew its session while bytes go through (a build, `docker logs -f`),
-    // not for a connection that is only open (Docker Desktop keeps a context connected for its Builds view)
-    keepAlive: (sni, lastTraffic) => {
-      const sandbox = findSandboxDirByHost(sni);
-      return sandbox ? startTrafficKeepAlive(lastTraffic, () => { void primeSablierSession(sandbox, 1); }) : () => {};
-    },
-  },
-})
-  .then(() => console.log(`[tcp] gateway on :${tcpPort} (certificate: ${tcpCreds.source})`))
-  .catch(err => console.error("[tcp] gateway failed to start:", err));
+// The sandboxes' -tcp and -docker addresses are p9m-gateway's, which asks here where each connection goes
+startGatewayServer({ path: gatewaySocketPath(), api: gatewayAnswers() })
+  .then(() => console.log("[tcp] answering p9m-gateway"))
+  .catch(err => console.error("[tcp] p9m-gateway gets no answers, nobody reaches the sandboxes' TCP, SSH and Docker addresses:", err));
 startDeepSleepScheduler();
 // p9m.access of the running sandboxes' apps, read every 10 s (Traefik reads the middlewares every 2 s)
 startAccessRefresher();

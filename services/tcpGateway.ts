@@ -18,7 +18,7 @@ export function classifyFirstBytes(buf: Buffer): 'tls' | 'postgres' | 'other' | 
 }
 
 /**
- * TLS-only TCP entry for sandbox ports (Traefik passes `*-tcp.<domain>` through to it).
+ * TLS-only TCP entry for sandbox ports (Traefik passes `*-tcp.<domain>` through to it), in p9m-gateway (gateway/main.ts).
  * A Postgres client first sends an SSLRequest: answer S, then TLS. The SNI name picks
  * the target; the plaintext side goes to the sandbox's frps over traefik-net (under the sandbox's name), through its tunnel.
  *
@@ -49,6 +49,8 @@ export function startTcpGateway(opts: {
   const noTargetLogged = new Map<string, number>()
   const logNoTarget = (sni: string) => {
     if (Date.now() - (noTargetLogged.get(sni) ?? 0) < 10 * 60_000) return
+    // Strangers make up names: no more than this many are kept
+    if (noTargetLogged.size >= 1000) noTargetLogged.clear()
     noTargetLogged.set(sni, Date.now())
     log(`${sni}: no such address`)
   }
@@ -119,7 +121,7 @@ export function startTcpGateway(opts: {
     client.once('close', () => gone.abort())
     pending++
     let target: Target | null = null
-    try { target = await opts.passthrough!.resolve(sni, gone.signal) } catch (err) { log(`${sni}: ${err instanceof Error ? err.message : err}`) }
+    try { target = await opts.passthrough!.resolve(sni, gone.signal) } catch (err) { log(`${sni}: ${err instanceof Error ? err.message : err}`); client.destroy(); return }
     finally { pending-- }
     if (!target) { logNoTarget(sni); client.destroy(); return }
     if (client.destroyed) return
@@ -159,7 +161,7 @@ export function startTcpGateway(opts: {
       secure.once('close', () => gone.abort())
       pending++
       let target: Target | null = null
-      try { target = await opts.resolve(sni, gone.signal, ip) } catch (err) { log(`${sni}: ${err instanceof Error ? err.message : err}`) }
+      try { target = await opts.resolve(sni, gone.signal, ip) } catch (err) { log(`${sni}: ${err instanceof Error ? err.message : err}`); secure.destroy(); return }
       finally { pending-- }
       if (!target) { log(`${sni || '(no SNI)'}: no such address`); secure.destroy(); return }
       if (secure.destroyed) return // the client left while we were resolving (waking)

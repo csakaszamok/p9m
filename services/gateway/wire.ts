@@ -1,0 +1,32 @@
+import { bool, nullable, object, str, type Check } from '../executor/schema'
+import type { Target } from '../tcpGateway'
+
+/**
+ * What p9m-gateway asks the web, on a Unix socket only the two of them mount. It takes the connections to the sandboxes'
+ * -tcp and -docker addresses (services/tcpGateway.ts) and knows nothing itself: which sandbox a name is, whether it is
+ * awake, and which certificate to serve is the web's to say. Strangers reach it: anything not of this form is refused.
+ */
+export interface GatewayOps {
+  /** Where the connection to this name goes: its sandbox is woken, the port waited for. null: nowhere. through: a sandbox's
+   * dockerd, whose TLS is not ours. ip: the connection's address as its socket says it (Traefik's) */
+  resolve: { in: { sni: string; ip: string | null; through: boolean }; out: Target | null }
+  /** Bytes go through a connection to this name: what keeps its sandbox awake, if anything does */
+  traffic: { in: { sni: string; through: boolean }; out: null }
+  /** closed: nobody gets in here now (the strict mode). pair: which certificate; another one: ask for it */
+  state: { in: {}; out: { closed: boolean; pair: string } }
+  pair: { in: {}; out: { key: string; cert: string } }
+}
+
+export interface GatewayApi { call<K extends keyof GatewayOps>(op: K, args: GatewayOps[K]['in'], signal?: AbortSignal): Promise<GatewayOps[K]['out']> }
+
+/** What a client wrote in its handshake: a name's length at most, and nothing that would break a log line */
+const SNI = str(/^[\x21-\x7e]*$/, 255)
+export const GATEWAY_SCHEMAS: { [K in keyof GatewayOps]: Check<GatewayOps[K]['in']> } = {
+  resolve: object<GatewayOps['resolve']['in']>({ sni: SNI, ip: nullable(str(/^[0-9a-fA-F.:]+$/, 45)), through: bool }),
+  traffic: object<GatewayOps['traffic']['in']>({ sni: SNI, through: bool }),
+  state: object<{}>({}),
+  pair: object<{}>({}),
+}
+
+/** The socket's place in both containers (docker-compose.yml) */
+export const gatewaySocketPath = (env: NodeJS.ProcessEnv = process.env): string => env.P9M_GATEWAY_SOCKET || '/run/p9m-gateway/gateway.sock'

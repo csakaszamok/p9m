@@ -96,6 +96,15 @@ export function giveReaderItsFolders(o: { ops: string; carry: string }): void {
   }
 }
 
+/** The user of p9m-gateway (docker-compose.yml) */
+export const GATEWAY_UID = 10007
+
+/** The folder of the socket p9m-gateway asks the web on: the web makes it there, the gateway comes in and writes nothing. Throws */
+export function giveGatewayItsFolder(dir: string): void {
+  fs.chownSync(dir, WEB_UID, GATEWAY_UID)
+  fs.chmodSync(dir, 0o750)
+}
+
 /**
  * The key pair the web signed the registry's tokens with before 0.26: the executor has its own (executor/registryKey.ts),
  * and the registry trusts no other. The names only, so a link goes and what it points to stays.

@@ -16,6 +16,8 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 - **The sandboxes come into Traefik through entrances of their own,** apart from the ones open to the network. Nothing opens or closes by it: the strict mode needs it. If an override file of yours publishes Traefik's ports, change it ([Upgrading](docs/upgrading.md#to-0300-the-server-can-ask-for-a-client-certificate)).
 - **A revoked certificate ends what is open too:** while the server asks for certificates, a terminal and a followed log end within 10 seconds. They stayed open until they were closed.
 
+- **A restart of the web service ends no open SSH session or database connection any more:** the sandboxes' TCP, SSH and Docker addresses have a service of their own, `p9m-gateway`. Take this release's `docker-compose.yml`: with an older one `p9m` does not start, and its log says so.
+
 ### Fixed
 
 - **After a restart of Docker a sandbox could come back without one of its containers:** it ran, but its forwarded TCP ports did not work and it never fell asleep. Seen once, in a test.

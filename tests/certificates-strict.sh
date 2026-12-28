@@ -37,7 +37,7 @@ before_cleanup() {
 
 # The counters live in the containers' own network: on each start of p9m new ones
 nft_at() { docker run --rm -i --network "container:$1" --user 0 --cap-drop ALL --cap-add NET_ADMIN --entrypoint nft "$image" "${@:2}"; }
-places() { docker compose ps -q p9m; [ -z "$FULL" ] || docker ps -q --filter "name=^$FULL-socat\$"; }
+places() { docker compose ps -q p9m p9m-gateway; [ -z "$FULL" ] || docker ps -q --filter "name=^$FULL-socat\$"; }
 runs() { [ "$(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" = true ]; }   # it may fall asleep meanwhile
 # A request over a connection that is open already counts too: every packet with something in it. On p9m's port 3001
 # Traefik also asks for its settings, every 2 s: there only the questions about a visitor (GET /auth/app)

@@ -7,7 +7,7 @@ import { DOORS, LOGIN_ONLY } from '../../../services/executor/boundary'
 import { REFUSED_HOLD_MS, RETRIES, type SelectDeps } from '../../../services/executor/select'
 import { createLoginCore } from '../../../services/login/core'
 import { initLogin, login, setLoginForTests } from '../../../services/login/index'
-import { NO_LOGIN, NO_USERS, notRoot, refuseWebUser, refuseWithoutLogin, WEB_USER_ONLY } from '../../../services/login/select'
+import { NO_GATEWAY, NO_LOGIN, NO_USERS, notRoot, refuseWebUser, refuseWithoutLogin, WEB_USER_ONLY } from '../../../services/login/select'
 import { startLoginServer } from '../../../services/login/server'
 import { WEB_GID, WEB_UID } from '../../../services/webUser'
 import { importGraph, parseImports, ROOT } from '../../helpers/importGraph'
@@ -31,7 +31,9 @@ class Exit extends Error { constructor(readonly code: unknown) { super(`exit ${c
 /** Loads a file as its process does, with these variables and as this user; what it said, how long it waited, and its exit code (null: it goes on) */
 async function load(file: string, env: Record<string, string | undefined>, uid = 0): Promise<{ said: string; held: number[]; code: unknown }> {
   vi.resetModules()
-  for (const k of ['P9M_LOGIN_SOCKET', 'P9M_LOGIN_KEY', 'P9M_COMPOSE', 'WEB_USER', 'SANDBOX_PREFIX', 'TOKEN']) vi.stubEnv(k, env[k])
+  // The web's other setting is there unless a test takes it away
+  const all: typeof env = { P9M_GATEWAY_SOCKET: '/run/p9m-gateway/gateway.sock', ...env }
+  for (const k of ['P9M_LOGIN_SOCKET', 'P9M_GATEWAY_SOCKET', 'P9M_LOGIN_KEY', 'P9M_COMPOSE', 'WEB_USER', 'SANDBOX_PREFIX', 'TOKEN']) vi.stubEnv(k, all[k])
   const said = vi.spyOn(console, 'error').mockImplementation(() => {})
   const held: number[] = []
   vi.spyOn(Atomics, 'wait').mockImplementation(((_a: unknown, _i: number, _v: number, ms: number) => { held.push(ms); return 'timed-out' }) as never)
@@ -95,6 +97,21 @@ describe('a docker-compose.yml from before 0.26.0', () => {
     const reached = importGraph(['server.ts', 'routes/**']).map(e => e.to)
     expect(reached).toContain('services/login/client.ts')
     expect(LOGIN_ONLY.filter(m => reached.includes(m))).toEqual([])
+  })
+})
+
+describe('a docker-compose.yml from before p9m-gateway', () => {
+  it('the web refuses it, and exits 1: nobody would get to the TCP, SSH and Docker addresses', async () => {
+    const given = compose.services.p9m.environment?.P9M_GATEWAY_SOCKET
+    expect(given).toBe(compose.services['p9m-gateway'].environment?.P9M_GATEWAY_SOCKET)
+    expect(given).toMatch(/^[^$]+$/)
+    for (const v of [undefined, '']) expect(await load(PARTS.web.required, { P9M_LOGIN_SOCKET: 'x', P9M_GATEWAY_SOCKET: v })).toEqual({ said: `FATAL: ${NO_GATEWAY}`, held: [REFUSED_HOLD_MS], code: 1 })
+    // A still older one: what it lacks first is said first
+    expect((await load(PARTS.web.required, { P9M_GATEWAY_SOCKET: '' })).said).toBe(`FATAL: ${NO_LOGIN}`)
+  })
+  it('says it in one line: what is missing and what to do', () => {
+    expect(NO_GATEWAY).not.toContain('\n')
+    for (const part of ['p9m-gateway', 'docker-compose.yml', 'docker compose up -d']) expect(NO_GATEWAY).toContain(part)
   })
 })
 

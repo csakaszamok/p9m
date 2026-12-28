@@ -3,8 +3,8 @@
 #   1. it runs as 10001, makes a sandbox, reads it and its own files, and writes;
 #   2. the same over files as a release whose web was root left them (root's, the sandbox's folder 0700), with no step
 #      by hand;
-#   3. a certificate in a certs/ closed to others (a foreign group, a key only root reads): the web serves it, nothing in
-#      certs/ changed; removed again, the web runs without one;
+#   3. a certificate in a certs/ closed to others (a foreign group, a key only root reads): p9m-gateway serves it, nothing in
+#      certs/ changed; removed again, both run without one;
 #   4. another start with nothing changed changes no file's owner;
 #   5. WEB_USER=0:0, which 0.25 knew, stops the start before a file is touched, and the log says which line to remove.
 # It changes .env and puts a certificate in certs/ (there must be none), and puts both back at the end.
@@ -17,7 +17,7 @@ set -euo pipefail
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; RESET='\033[0m'
 pass() { echo -e "${GREEN}PASS${RESET}: $*"; }
-fail() { echo -e "${RED}FAIL${RESET}: $*"; docker compose logs --no-color --tail 30 p9m p9m-login p9m-login-data p9m-web-data p9m-executor p9m-inner 2>&1 | tail -60 || true; exit 1; }
+fail() { echo -e "${RED}FAIL${RESET}: $*"; docker compose logs --no-color --tail 30 p9m p9m-login p9m-login-data p9m-web-data p9m-executor p9m-inner p9m-gateway 2>&1 | tail -60 || true; exit 1; }
 info() { echo -e "${YELLOW}----${RESET} $*"; }
 
 P9M_API="${P9M_API:-http://localhost:8081}"
@@ -155,11 +155,16 @@ if docker compose exec -T p9m cat /app/certs/tls.key >/dev/null 2>&1; then fail 
 docker compose exec -T p9m test -f /app/traefik-dynamic/tls.yml || fail "HTTPS is off"
 [ "$(docker compose exec -T p9m stat -c '%u:%g %a' /run/p9m-certs /run/p9m-certs/tls.json | tr -d '\r' | tr '\n' ' ')" = "10001:10001 700 10001:10001 400 " ] || fail "the copy: $(docker compose exec -T p9m stat -c '%n %u:%g %a' /run/p9m-certs /run/p9m-certs/tls.json 2>&1)"
 want=$(openssl x509 -in "$work/tls.crt" -noout -fingerprint -sha256 | cut -d= -f2)
-served() { docker compose exec -T p9m node -e 'const s = require("tls").connect({ port: 4443, host: "127.0.0.1", servername: "x-tcp.test", rejectUnauthorized: false }, () => { console.log(s.getPeerCertificate().fingerprint256); process.exit(0) }); s.on("error", e => { console.log(e.message); process.exit(1) })' 2>&1 | tr -d '\r'; }
+served() { docker compose exec -T p9m-gateway node -e 'const s = require("tls").connect({ port: 4443, host: "gateway.p9m.internal", servername: "x-tcp.test", rejectUnauthorized: false }, () => { console.log(s.getPeerCertificate().fingerprint256); process.exit(0) }); s.on("error", e => { console.log(e.message); process.exit(1) })' 2>&1 | tr -d '\r'; }
 got=''
 for _ in $(seq 1 15); do got=$(served || true); [ "$got" = "$want" ] && break; sleep 2; done
 [ "$got" = "$want" ] || fail "the TCP addresses' certificate is $got, not $want"
-pass "certs/ 0750 of a foreign group, its key 0600: the web serves that certificate, and nothing in certs/ changed"
+pass "certs/ 0750 of a foreign group, its key 0600: p9m-gateway serves that certificate, and nothing in certs/ changed"
+# Those addresses are p9m-gateway's alone, and it listens on Traefik's network with it only, not on the sandboxes'
+listens() { docker compose exec -T "$1" node -e 'const s = require("net").connect(4443, process.argv[1], () => { console.log("open"); process.exit(0) }); s.on("error", e => { console.log(e.code); process.exit(0) })' "$2" | tr -d '\r'; }
+[ "$(listens p9m 127.0.0.1) $(listens p9m-gateway 127.0.0.1) $(listens p9m p9m-gateway)" = "ECONNREFUSED ECONNREFUSED ECONNREFUSED" ] \
+  || fail "port 4443: $(listens p9m 127.0.0.1) in the web, $(listens p9m-gateway 127.0.0.1) in p9m-gateway, $(listens p9m p9m-gateway) from the web to p9m-gateway"
+pass "the web does not take the connections to the sandboxes' TCP addresses, and p9m-gateway does on its network with Traefik alone"
 
 oncerts 'rm -rf /c/*' || fail "could not empty certs/"
 restart "without a certificate"

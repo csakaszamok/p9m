@@ -1,7 +1,7 @@
 // docker-compose.yml's one-shot p9m-web-data: before p9m starts, gives it its files (services/webData.ts)
 // First: with an old docker-compose.yml it stops here, before a file is touched
 import './login/requiredOnce'
-import { copyCerts, dropOldRegistryKey, giveReaderItsFolders, giveWebItsFiles } from './webData'
+import { copyCerts, dropOldRegistryKey, giveGatewayItsFolder, giveReaderItsFolders, giveWebItsFiles } from './webData'
 
 // Nothing here stops the start: the web tries for itself what it can write, and can put anything in its folders
 const attempt = (work: () => void) => { try { work() } catch (err) { console.error(`[web-data] ${err instanceof Error ? err.message : err}`) } }
@@ -13,4 +13,5 @@ attempt(() => giveWebItsFiles({
 }))
 attempt(() => copyCerts())
 attempt(() => giveReaderItsFolders({ ops: '/run/p9m-inner-ops', carry: '/run/p9m-inner-carry' }))
+attempt(() => giveGatewayItsFolder('/run/p9m-gateway'))
 process.exit(0)
