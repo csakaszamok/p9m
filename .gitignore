@@ -47,9 +47,9 @@ data/user-prefs.json
 data/user-stats.json
 dynamic/tls.yml
 dynamic/console.yml
-dynamic/inside.yml
 # written by p9m-init from the image
 dynamic/errors.yml
+dynamic/inside.yml
 .vscode/
 
 # Backup credentials (storage.env, ssh/)

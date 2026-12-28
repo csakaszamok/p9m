@@ -1,15 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import yaml from 'js-yaml'
-import { INSIDE_YAML, syncInside } from '../../services/insideEntrances'
 
-const inside = yaml.load(INSIDE_YAML) as any
-const command = (yaml.load(fs.readFileSync(path.join(__dirname, '../../docker-compose.yml'), 'utf8')) as any).services.traefik.command as string[]
+const read = (file: string) => yaml.load(fs.readFileSync(path.join(__dirname, '..', file), 'utf8')) as any
+const inside = read('traefik/inside.yml')
+const command = read('docker-compose.yml').services.traefik.command as string[]
 const option = (name: string) => command.find(c => c.startsWith(`--entrypoints.${name}=`))?.split('=').slice(1).join('=')
 
-describe('the entrances for the inside', () => {
+describe("Traefik's entrances for the inside (traefik/inside.yml)", () => {
   it.each([['inside', 'web'], ['insidesecure', 'websecure']])('%s: every connection goes on to %s as it is', (own, outside) => {
     const routers = Object.values<any>(inside.tcp.routers).filter(r => r.entryPoints.includes(own))
     // No tls: Traefik would end the TLS here, and the client certificate with it
@@ -21,15 +20,5 @@ describe('the entrances for the inside', () => {
   it('there is no other way in: no HTTP route of its own', () => {
     expect(Object.keys(inside)).toEqual(['tcp'])
     expect(Object.keys(inside.tcp.routers)).toHaveLength(2)
-  })
-  it('its file: written once, and again only when it is another', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inside-')), file = path.join(dir, 'inside.yml')
-    syncInside(dir)
-    expect(fs.readFileSync(file, 'utf8')).toBe(INSIDE_YAML)
-    fs.utimesSync(file, 1, 1); syncInside(dir)
-    expect(fs.statSync(file).mtimeMs).toBe(1000)
-    fs.writeFileSync(file, 'tcp: {}\n'); syncInside(dir)
-    expect(fs.readFileSync(file, 'utf8')).toBe(INSIDE_YAML)
-    expect(fs.readdirSync(dir)).toEqual(['inside.yml'])
   })
 })

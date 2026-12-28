@@ -80,7 +80,7 @@ trap cleanup EXIT
 # As root on the stack's files, wherever they are: the executor's image, in a container of its own
 onfiles() { docker compose run --rm --no-deps -T --entrypoint sh p9m-web-data -c "$1"; }
 inexec() { docker compose exec -T p9m-executor sh -c "$1"; }
-owners() { onfiles 'find /app/data /app/traefik-dynamic /run/p9m-web \( -path /app/data/executor -o -path /app/data/login -o -name "*errors.yml*" \) -prune -o -exec stat -c "%u:%g" {} + 2>/dev/null | sort | uniq -c' | tr -s ' \n' ' '; }
+owners() { onfiles 'find /app/data /app/traefik-dynamic /run/p9m-web \( -path /app/data/executor -o -path /app/data/login -o -name "*errors.yml*" -o -name "*inside.yml*" \) -prune -o -exec stat -c "%u:%g" {} + 2>/dev/null | sort | uniq -c' | tr -s ' \n' ' '; }
 
 # works: the web runs as 10001, reads the sandbox and its own files, and writes
 works() {

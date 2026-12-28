@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Unit test for scripts/install-assets.sh (what p9m-init runs): copies the release's assets, replaces what was
-# there, writes dynamic/errors.yml atomically and leaves the rest of dynamic/ alone.
+# there, writes dynamic/errors.yml and inside.yml atomically and leaves the rest of dynamic/ alone.
 # Usage: bash tests/install-assets.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -23,9 +23,9 @@ ASSETS_SRC=$src ASSETS_OUT=$out sh scripts/install-assets.sh >/dev/null || fail 
 [ ! -e "$out/sablier-themes/removed-theme.html" ] && pass "a theme no longer released is gone" || fail "old theme lingers"
 cmp -s sablier-plugin/main.go "$out/sablier-plugin/main.go" && cmp -s sablier-plugin/.traefik.yml "$out/sablier-plugin/.traefik.yml" && pass "Sablier plugin copied, with its dot file" || fail "Sablier plugin"
 cmp -s registry/config.yml "$out/registry/config.yml" && pass "registry config copied" || fail "registry config"
-cmp -s traefik/errors.yml "$out/dynamic/errors.yml" && pass "dynamic/errors.yml written" || fail "errors.yml"
+for f in errors.yml inside.yml; do cmp -s "traefik/$f" "$out/dynamic/$f" && pass "dynamic/$f written" || fail "$f"; done
 [ "$(cat "$out/dynamic/tls.yml")" = keep ] && [ "$(cat "$out/dynamic/sandbox-p9m-a.yml")" = keep ] && pass "rest of dynamic/ untouched" || fail "dynamic/ touched"
-[ -z "$(ls -A "$out/dynamic" | grep -v -e '^errors.yml$' -e '^tls.yml$' -e '^sandbox-p9m-a.yml$')" ] && pass "no temporary file left" || fail "leftovers in dynamic/"
+[ -z "$(ls -A "$out/dynamic" | grep -v -e '^errors.yml$' -e '^inside.yml$' -e '^tls.yml$' -e '^sandbox-p9m-a.yml$')" ] && pass "no temporary file left" || fail "leftovers in dynamic/"
 
 rm "$src/registry/config.yml"
 if ASSETS_SRC=$src ASSETS_OUT=$out sh scripts/install-assets.sh >/dev/null 2>&1; then fail "a missing asset must fail"; else pass "a missing asset fails"; fi

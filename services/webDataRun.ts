@@ -9,7 +9,7 @@ attempt(() => dropOldRegistryKey('/app/data'))
 attempt(() => giveWebItsFiles({
   roots: ['/app/data', '/app/traefik-dynamic', '/run/p9m-web'],
   // The executor's, the login service's; and p9m-init's, which it writes anew as root on every up and the web never does
-  skip: ['/app/data/executor', '/app/data/login', '/app/traefik-dynamic/errors.yml', '/app/traefik-dynamic/.errors.yml.tmp'],
+  skip: ['/app/data/executor', '/app/data/login', ...['errors.yml', '.errors.yml.tmp', 'inside.yml', '.inside.yml.tmp'].map(f => `/app/traefik-dynamic/${f}`)],
 }))
 attempt(() => copyCerts())
 attempt(() => giveReaderItsFolders({ ops: '/run/p9m-inner-ops', carry: '/run/p9m-inner-carry' }))

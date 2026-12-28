@@ -706,7 +706,7 @@ services:
       - --entrypoints.web.asDefault=true
       - --entrypoints.websecure.asDefault=true
       # From inside, and never published: the sandboxes and Purgatorium's own requests, at traefik:80 and traefik:443.
-      # dynamic/inside.yml says where they lead (services/insideEntrances.ts)
+      # dynamic/inside.yml says where they lead (traefik/inside.yml, via p9m-init)
       - --entrypoints.inside.address=:80
       - --entrypoints.insidesecure.address=:443
       # Who is calling, for what comes on from those: believed from Traefik itself alone
@@ -741,7 +741,7 @@ services:
       sablier-net: {}
     restart: unless-stopped
     logging: *logging
-    # Its error-page middleware is in dynamic/errors.yml, which p9m-init writes; restarted when a new release
+    # Its error-page middleware and its inner entrances are in dynamic/, in errors.yml and inside.yml, which p9m-init writes; restarted when a new release
     # recreates p9m-init.
     depends_on:
       p9m-init:
