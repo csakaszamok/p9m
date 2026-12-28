@@ -102,13 +102,18 @@ ssh_at() {
   IFS= read -r -t "${2:-5}" l < <(exec timeout "${2:-5}" openssl s_client -quiet -connect "$IP:443" -servername "${3:-$RAW-shell-tcp}.$HOST_DOMAIN" "${cert[@]}" </dev/null 2>/dev/null) || true
   case "$l" in SSH-*) echo SSH ;; '') echo nothing ;; *) echo "something else" ;; esac
 }
-# its_docker <certificate, or -> <docker args>: Docker's own command at the sandbox's -docker-tcp address, with no other keys
+# its_docker <certificate, or -> <docker args>: Docker's own command at the sandbox's -docker-tcp address, with no other keys.
+# With no CA named it wants ~/.docker/ca.pem, and without that file it stops before it connects
 its_docker() {
   local cert=()
   [ "$1" = - ] || cert=(--tlscert "$work/$1.pem" --tlskey "$work/$1.pem")
-  timeout 110 docker --host "tcp://$RAW-docker-tcp.$HOST_DOMAIN:443" --tls "${cert[@]}" "${@:2}"
+  timeout 110 docker --host "tcp://$RAW-docker-tcp.$HOST_DOMAIN:443" --tls --tlscacert '' "${cert[@]}" "${@:2}"
 }
-docker_ps() { its_docker "$1" ps --format '{{.Image}}' > "$work/out" 2>"$work/why" && grep -q whoami "$work/out" && echo there || echo nothing; }
+# Its reason goes where fail looks for one
+docker_ps() {
+  if its_docker "$1" ps --format '{{.Image}}' > "$work/out" 2>"$work/body" && grep -q whoami "$work/out"; then echo there
+  elif grep -q 'Failed to initialize' "$work/body"; then echo 'not tried'; else echo nothing; fi
+}
 knock_tcp() {
   local h c said pids=()
   tried=
