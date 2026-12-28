@@ -4,6 +4,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import yaml from 'js-yaml'
+import { BESIDE_USERS } from '../services/besideUsers'
+import { INVITE_NAME } from '../services/invite/port'
 
 const compose = yaml.load(fs.readFileSync(path.join(__dirname, '..', 'docker-compose.yml'), 'utf8')) as {
   services: Record<string, { environment?: Record<string, string>; command?: string[] }>
@@ -475,12 +477,14 @@ describe('docker-compose.yml', () => {
 
     it('one volume, one network with Traefik alone, no port, no capability, a user of its own', () => {
       expect(door.volumes).toEqual(['p9m_login_invites:/run/p9m-login-invites:ro'])
-      expect([door.networks, on('invite-net'), doc.networks['invite-net'].internal]).toEqual([['invite-net'], ['p9m-invite', 'traefik'], true])
+      expect([door.networks, on('invite-net'), doc.networks['invite-net'].internal]).toEqual([{ 'invite-net': { aliases: [INVITE_NAME] } }, ['p9m-invite', 'traefik'], true])
+      // The full name of a sandbox is on traefik-net: one with a dot is nobody's
+      expect(INVITE_NAME).toContain('.')
       expect([door.cap_drop, door.cap_add, door.security_opt, door.ports, door.labels]).toEqual([['ALL'], undefined, ['no-new-privileges:true'], undefined, undefined])
-      expect([door.user, door.read_only, door.tmpfs, door.restart]).toEqual(['10004:10004', true, ['/tmp'], 'unless-stopped'])
+      expect([door.user, door.read_only, door.tmpfs, door.restart]).toEqual(['10006:10006', true, ['/tmp'], 'unless-stopped'])
       expect([door.mem_limit, door.pids_limit]).toEqual(['256m', 100])
-      expect(Object.keys(services).filter(n => n !== 'p9m-invite' && services[n].user === '10004:10004')).toEqual([])
-      expect(fs.readFileSync('Dockerfile', 'utf8')).toMatch(/adduser .*-u 10004 -G p9m-invite p9m-invite/)
+      expect([...Object.entries(services).filter(([n]) => n !== 'p9m-invite').map(([, s]) => String(s.user)), ...Object.values(BESIDE_USERS)].filter(u => u.split(':').includes('10006'))).toEqual([])
+      expect(fs.readFileSync('Dockerfile', 'utf8')).toMatch(/adduser .*-u 10006 -G p9m-invite p9m-invite/)
     })
     it('it has nothing to give away: no setting of .env, and of the login service that socket alone', () => {
       expect(door.environment).toEqual({ HOME: '/tmp', P9M_LOGIN_INVITES_SOCKET: '/run/p9m-login-invites/invites.sock' })

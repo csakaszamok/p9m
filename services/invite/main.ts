@@ -6,15 +6,16 @@ import { createDoor, type Door } from './server'
 
 /** p9m-login goes by it: without a question for 10 seconds it gives out no link that leads here */
 const EVERY_MS = 2_000
+/** It may be busy, or starting: only this many questions in a row without an answer end what is open */
+const PATIENCE = 3
 
-/** Asks p9m-login again and again whether an invitation is open. No answer: none is, as nothing could be given either */
+/** Asks p9m-login again and again whether an invitation is open. No answer for a while: none is, as nothing could be given either */
 export function watchInvitations(o: { invites: InvitesApi; door: Door; everyMs?: number }): { stop(): void } {
-  let timer: NodeJS.Timeout, over = false, said = false
+  let timer: NodeJS.Timeout, over = false, open = false, unanswered = 0
   async function look(): Promise<void> {
-    let open = false
-    try { open = await o.invites.call('open', {}) === true; said = false } catch (err) {
-      if (!said) console.error('[invite] p9m-login does not answer:', err instanceof LoginDownError ? (err.cause as Error | undefined)?.message ?? err.message : err instanceof Error ? err.message : err)
-      said = true
+    try { open = await o.invites.call('open', {}) === true; unanswered = 0 } catch (err) {
+      if (!unanswered++) console.error('[invite] p9m-login does not answer:', err instanceof LoginDownError ? (err.cause as Error | undefined)?.message ?? err.message : err instanceof Error ? err.message : err)
+      if (unanswered >= PATIENCE) open = false
     }
     if (over) return
     await o.door.set(open).catch(err => console.error('[invite] cannot listen:', err instanceof Error ? err.message : err))

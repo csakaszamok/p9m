@@ -15,7 +15,7 @@ import { readProxyHeader } from './proxyHeader'
  */
 
 export interface Limits {
-  /** Open at once: from one address, and from all */
+  /** Open at once: from one address, and from all, where the one that takes the longest to ask makes room for the next */
   perAddress: number
   connections: number
   /** Requests of one address in a minute. The page takes seven, and an office is behind one address */
@@ -140,7 +140,12 @@ export function createDoor(o: { invites: InvitesApi; port: number; host?: string
     const at = { address: '', one: '', answering: false, late: setTimeout(() => socket.destroy(), limits.requestMs) }
     open.set(socket, at)
     socket.once('close', () => { clearTimeout(at.late); open.delete(socket) })
-    if (open.size > limits.connections) { socket.destroy(); return }
+    if (open.size > limits.connections) {
+      const slow = [...open].find(([s, v]) => s !== socket && !v.answering)?.[0] ?? socket
+      open.delete(slow)
+      slow.destroy()
+      if (slow === socket) return
+    }
     const address = await readProxyHeader(socket)
     if (address === null || socket.destroyed) { socket.destroy(); return }
     at.address = address

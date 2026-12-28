@@ -179,7 +179,7 @@ pass "with a certificate everything is as before"
 
 # --- An invitation link, on a device that has no certificate yet
 # to_door: what p9m-invite says to a connection from Traefik's container
-to_door() { docker compose exec -T traefik wget -T 5 -q -O- http://p9m-invite:8080/invite 2>&1 | grep -q 'Connection refused' && echo refused || echo listens; }
+to_door() { local said; said=$(docker compose exec -T traefik wget -T 5 -q -O- http://invite.p9m.internal:8080/invite 2>&1 || true); case "$said" in *'Connection refused'*) echo refused ;; *'bad address'*) echo 'no such name' ;; *) echo listens ;; esac; }
 invite() { local code; code=$(https admin POST /certificates/invitations -H "Cookie: $session" -H 'Content-Type: application/json' -d "{\"name\":\"test-$1\"}"); expect 201 "$code" "making an invitation"; link=$(jq -r .url "$work/body"); invited=$(jq -r .id "$work/body"); }
 # asks <path>: with the link's code, as its page does, without a certificate
 asks() { at - "$INVITE" "$1" -H "Origin: https://$INVITE" -H 'Content-Type: application/json' -d "{\"code\":\"$2\"}"; }
@@ -197,7 +197,7 @@ for p in / /login /me /sandboxes /settings/certificates /swagger /assets/app.js 
   code=$(https - GET "$p" -H "Host: $INVITE"); expect 000 "$code" "the invitations' $p, asked for at the console's address"
 done
 code=$(at - "$INVITE" /login --data-urlencode username=admin --data-urlencode "password=$P9M_PASSWORD"); expect 404 "$code" "a sign-in at the invitations' address"
-[ -z "$FULL" ] || { code=$(sbx "$FULL" curl -sk -m 10 -o /dev/null -w '%{http_code}' "https://$INVITE/invite" 2>/dev/null || true); expect 000 "$code" "the invitations' address from inside a sandbox"; }
+[ -z "$FULL" ] || { code=$(sbx "$FULL" curl -sk -m 10 -o /dev/null -w '%{http_code}' "https://$INVITE/invite" 2>/dev/null || true); expect 200 "$code" "the invitations' address from inside a sandbox, as from anywhere"; }
 invite open; second=${link#*#}; second_id=$invited
 code=$(asks /invite AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA); expect 410 "$code" "a code that nobody made"
 for _ in 1 2; do code=$(asks /invite/look "$first"); expect 200 "$code" "looking at the invitation"; done

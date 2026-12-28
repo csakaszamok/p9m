@@ -101,7 +101,7 @@ describe("the console's HTTPS router", () => {
       const c = inviting(CA, 'strict'), before = parsed(CA, 'strict')
       expect(c.tcp).toEqual({
         routers: { 'p9m-invite': { rule: 'HostSNI(`invite.x.test`)', entryPoints: ['websecure'], service: 'p9m-invite', tls: { options: 'p9m-invite' } } },
-        services: { 'p9m-invite': { loadBalancer: { serversTransport: 'p9m-invite', servers: [{ address: 'p9m-invite:8080' }] } } },
+        services: { 'p9m-invite': { loadBalancer: { serversTransport: 'p9m-invite', servers: [{ address: 'invite.p9m.internal:8080' }] } } },
         serversTransports: { 'p9m-invite': { proxyProtocol: { version: 1 } } },
       })
       const { 'p9m-invite': options, ...others } = c.tls.options

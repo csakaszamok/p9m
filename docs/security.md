@@ -96,7 +96,7 @@ So: a host (or VM) that runs nothing else you care about, its other services and
 
 The images `p9m` and `p9m-gvisor` are not root by themselves: a container for which nobody names a user runs as `10001` (`p9m`) or `65534` (`p9m-gvisor`). The compose files name the user of each service on them (`tests/compose.test.ts`):
 
-- **Without root:** `p9m` (`10001`), `p9m-login` (`10002`), `p9m-inner` (`10003`), `p9m-invite` (`10004`) and the one-shot `p9m-engine` (`10001`), all without any capability.
+- **Without root:** `p9m` (`10001`), `p9m-login` (`10002`), `p9m-inner` (`10003`), `p9m-invite` (`10006`) and the one-shot `p9m-engine` (`10001`), all without any capability.
 - **Root, for files only** (no network, and the few capabilities that takes): `p9m-executor`, and the one-shots `p9m-login-data`, `p9m-web-data` and `p9m-executor-data`, which take files of root's and give each service its own.
 - **Root, without a capability:** `docker-filter`, since the host's Docker socket is root's.
 - **Root, with one capability** (`DAC_OVERRIDE`): the one-shot `p9m-init`, which copies files of the release into volumes that are root's and into `dynamic/`, which is the web's. It has no network.

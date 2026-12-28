@@ -150,7 +150,9 @@ describe('its limits', () => {
     expect(await raw(d, from('203.0.113.10') + request('GET', '/invite'))).toMatch(/^HTTP\/1\.1 200/)
     slow.push(raw(d, ''))
     await new Promise(r => setTimeout(r, 60))
-    expect(await raw(d, from('203.0.113.10') + request('GET', '/invite'))).toBe('')
+    // Full: the first of the slow ones makes room
+    expect(await raw(d, from('203.0.113.10') + request('GET', '/invite'))).toMatch(/^HTTP\/1\.1 200/)
+    expect(await raw(d, from('203.0.113.9') + request('GET', '/invite'))).toMatch(/^HTTP\/1\.1 200/)
     expect(await Promise.all(slow)).toEqual(['', '', ''])
     expect(await raw(d, from('203.0.113.9') + request('GET', '/invite'))).toMatch(/^HTTP\/1\.1 200/)
   })
@@ -175,13 +177,16 @@ describe('when it listens', () => {
     expect((await use).status).toBe(201)
   })
   it('as p9m-login says, asked again and again; without an answer it does not', async () => {
-    let open: boolean | Error = false
+    let open: boolean | Error = false, asked = 0
     const set: boolean[] = []
-    const watch = watchInvitations({ everyMs: 5, invites: fake(() => { if (open instanceof Error) throw open; return open }), door: { set: async to => { if (set.at(-1) !== to) set.push(to) }, port: () => null } })
+    const watch = watchInvitations({ everyMs: 5, invites: fake(() => { asked++; if (open instanceof Error) throw open; return open }), door: { set: async to => { if (set.at(-1) !== to) set.push(to) }, port: () => null } })
     const becomes = (...to: boolean[]) => vi.waitFor(() => expect(set).toEqual(to))
     await becomes(false)
     open = true; await becomes(false, true)
+    // Once without an answer is nothing yet: it may be busy
+    asked = 0
     open = new LoginDownError(); await becomes(false, true, false)
+    expect(asked).toBeGreaterThanOrEqual(3)
     open = true; await becomes(false, true, false, true)
     watch.stop()
     open = false

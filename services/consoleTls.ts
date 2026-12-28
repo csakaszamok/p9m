@@ -4,7 +4,7 @@ import yaml from 'js-yaml'
 import { writeFileAtomic } from './atomicWrite'
 import { appsDomain } from './domains'
 import { hubHost } from './hub/config'
-import { INVITE_PORT } from './invite/port'
+import { INVITE_NAME, INVITE_PORT } from './invite/port'
 import { reportUses } from './invite/report'
 import { login } from './login/index'
 import { publicPorts } from './publicPorts'
@@ -142,7 +142,7 @@ ${inviting ? `tcp:
     p9m-invite:
       loadBalancer:
         serversTransport: p9m-invite
-        servers: [{ address: "p9m-invite:${INVITE_PORT}" }]
+        servers: [{ address: "${INVITE_NAME}:${INVITE_PORT}" }]
   serversTransports:
     p9m-invite:
       proxyProtocol: { version: 1 }

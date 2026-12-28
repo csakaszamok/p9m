@@ -350,7 +350,7 @@ services:
     image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.29.7-preview}
     entrypoint: ["node_modules/.bin/tsx", "services/invite/run.ts"]
     # A user of its own, whose files are nowhere
-    user: "10004:10004"
+    user: "10006:10006"
     volumes:
       # Where it asks p9m-login whether an invitation is open, what a link stands for, and for its certificate
       - p9m_login_invites:/run/p9m-login-invites:ro
@@ -358,8 +358,11 @@ services:
       # tsx's own files
       HOME: /tmp
       P9M_LOGIN_INVITES_SOCKET: /run/p9m-login-invites/invites.sock
-    # Traefik alone is on it too: who asks is what Traefik says
-    networks: [invite-net]
+    # Traefik alone is on it too: who asks is what Traefik says. It asks for that name (services/invite/port.ts), which no
+    # sandbox can have on Traefik's other networks
+    networks:
+      invite-net:
+        aliases: [invite.p9m.internal]
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]
