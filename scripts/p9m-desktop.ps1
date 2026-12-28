@@ -39,6 +39,9 @@ $Token = $null
 $errorsBefore = $Error.Count
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+# This PowerShell's own (the stored token, Windows' certificate list): Windows PowerShell started from PowerShell 7 gets
+# its module path too, finds the newer one there first and cannot load it
+Import-Module (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Security') -ErrorAction SilentlyContinue
 # Checked here, not as attributes on the parameters: irm ... | iex makes them variables, and an attribute on an empty one
 # throws before anything runs
 if ($Sandbox -and $Sandbox -notmatch '^[a-z0-9][a-z0-9_-]{0,62}$') { throw "-Sandbox: not a sandbox name: $Sandbox" }
