@@ -16,13 +16,14 @@ import type { RegistryAccess } from './types'
  * sandbox by its password; the web's bare word is good for a pull. So a web that was broken into changes no image.
  */
 
-/** A registry bearer token for `subject` granting exactly `access`, for 5 minutes and for this server's registry */
-export function issueToken(subject: string, access: RegistryAccess, nowMs = Date.now(), { privateKey, kid }: RegistryKey = registryKey()): string {
+/** A registry bearer token for `subject` granting exactly `access`, for 5 minutes and for this server's registry. sandbox: whose
+ * password or limited token it was given for; the registry does not read it, services/appAccess/decide.ts does */
+export function issueToken(subject: string, access: RegistryAccess, nowMs = Date.now(), { privateKey, kid }: RegistryKey = registryKey(), sandbox?: string): string {
   const now = Math.floor(nowMs / 1000)
   const part = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url')
   const signed = `${part({ typ: 'JWT', alg: 'RS256', kid })}.${part({
     iss: 'p9m', sub: subject, aud: `registry.${process.env.HOST_DOMAIN || 'lvh.me'}`,
-    exp: now + 300, nbf: now - 10, iat: now, jti: crypto.randomBytes(8).toString('hex'), access,
+    exp: now + 300, nbf: now - 10, iat: now, jti: crypto.randomBytes(8).toString('hex'), access, ...(sandbox !== undefined ? { p9m_sandbox: sandbox } : {}),
   })}`
   return `${signed}.${crypto.sign('RSA-SHA256', Buffer.from(signed), privateKey).toString('base64url')}`
 }
@@ -158,21 +159,21 @@ export function createRegistryToken(given: Partial<TokenDeps> = {}): Handler<'re
   const d: TokenDeps = { ownerOf: ownerOfSandbox, hashOf: user => ownerOfSandbox(sandboxName(user)) === null ? null : registryHashOf(user), verify: verifyPassword, now: () => performance.now(), key: registryKey, ...given }
   const check = passwords(d)
   return async (caller, asked) => {
-    const token = (who: Who, subject: string, as: 'admin' | 'owner' | 'sandbox' | 'system') => {
+    const token = (who: Who, subject: string, as: 'admin' | 'owner' | 'sandbox' | 'system', sandbox?: string) => {
       const access = grantFor(who, asked, d.ownerOf)
-      return { token: issueToken(subject, access, Date.now(), d.key()), access, who: as }
+      return { token: issueToken(subject, access, Date.now(), d.key(), sandbox), access, who: as }
     }
     if (caller.role === 'system') {
       // The subject is who the registry names with a push: nobody's, for it pushes nothing
       if (!asked.password) return token({ kind: 'system' }, 'p9m', 'system')
       const { user, password } = asked.password
       const verdict = await check(user, password)
-      return verdict === 'right' ? token({ kind: 'sandbox', raw: user }, user, 'sandbox') : { refused: verdict }
+      return verdict === 'right' ? token({ kind: 'sandbox', raw: user }, user, 'sandbox', sandboxName(user)) : { refused: verdict }
     }
     if (asked.password) throw new ExecutorError(400, 'password: not beside a proof')
     // It would pass as its owner
     if (caller.creator) throw new ExecutorError(403, 'a creator token is no registry credential')
-    if (caller.sandbox !== undefined) return token({ kind: 'user', p: caller }, rawNameOf(caller.sandbox) ?? caller.sandbox, 'sandbox')
+    if (caller.sandbox !== undefined) return token({ kind: 'user', p: caller }, rawNameOf(caller.sandbox) ?? caller.sandbox, 'sandbox', caller.sandbox)
     return token({ kind: 'user', p: caller }, caller.sub, isAdmin(caller) ? 'admin' : 'owner')
   }
 }

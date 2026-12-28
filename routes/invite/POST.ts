@@ -15,6 +15,6 @@ export default audited('POST invite', async (req: Request): Promise<Response> =>
   if ('error' in r) return secretJson({ error: 'You have as many certificates as a user may have. Ask the administrator of this server to revoke one, then open this link again.' }, r.status)
   setAuditActor({ sub: r.info.owner, role: isAdminOwner(r.info.owner) ? 'admin' : 'user', via: 'one-time' })
   setAuditTarget({ kind: 'certificate', name: r.info.id, owner: r.info.owner })
-  addAuditDetail({ name: r.info.name, ...(r.info.sandbox ? { sandbox: r.info.sandbox } : {}), expires_at: r.info.expires_at, invitation: true })
-  return secretJson({ name: r.info.name, owner: r.info.owner, sandbox: r.info.sandbox, file: r.file, password: r.password, pem: r.pem }, 201)
+  addAuditDetail({ name: r.info.name, ...(r.info.sandbox ? { sandbox: r.info.sandbox } : {}), ...(r.info.program ? { program: true } : {}), expires_at: r.info.expires_at, invitation: true })
+  return secretJson({ name: r.info.name, owner: r.info.owner, sandbox: r.info.sandbox, program: r.info.program, file: r.file, password: r.password, pem: r.pem }, 201)
 })

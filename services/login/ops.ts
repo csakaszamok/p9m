@@ -17,7 +17,8 @@ export type Site = 'admin' | 'user' | 'hub'
 export interface LoginOps {
   info: { in: {}; out: { oidc: boolean; provider: string; adminLogin: boolean; idleTimeout: number | null } }
   /** authorization: the header as it came; with a Bearer in it the session is not looked at. exp in seconds.
-   * With the switch on a credential counts only with a certificate of the same user. certificate: what Traefik passed on.
+   * With the switch on a credential counts only with a certificate of the same user; a token limited to a sandbox also with
+   * theirs for a program in that one. certificate: what Traefik passed on.
    * from: the sandbox whose own programs ask: a token limited to that one needs none. bare: asked where a certificate is
    * not what lets anyone in (the registry's sign-in: the registry itself asks for one). needs: no valid one came */
   prove: {
@@ -56,22 +57,22 @@ export interface LoginOps {
   /** An admin: everyone's */
   'certificates.list': { in: { proof: string }; out: CertificateInfo[] }
   /** Not with a personal token's proof. owner: for another; only with an admin's proof. sandbox: for the apps of that one
-   * alone; whose it is, is the web's to check, which decides who opens an app */
-  'certificates.make': { in: { proof: string; name: string; owner?: string; sandbox?: string }; out: MadeCertificate | { error: string; status: 400 | 409 } }
+   * alone; whose it is, is the web's to check, which decides who opens an app. program: for a program in it, only with a sandbox */
+  'certificates.make': { in: { proof: string; name: string; owner?: string; sandbox?: string; program?: boolean }; out: MadeCertificate | { error: string; status: 400 | 409 } }
   /** Not with a personal token's proof. What it was; null when there is no such certificate for them */
   'certificates.revoke': { in: { proof: string; id: string }; out: CertificateInfo | null }
   /** A link's code that gives one certificate, once, for 24 hours: whoever may make a certificate. The code comes only here */
-  'invitations.make': { in: { proof: string; name: string; owner?: string; sandbox?: string }; out: { info: InvitationInfo; code: string } | { error: string; status: 400 | 409 } }
+  'invitations.make': { in: { proof: string; name: string; owner?: string; sandbox?: string; program?: boolean }; out: { info: InvitationInfo; code: string } | { error: string; status: 400 | 409 } }
   /** Those still open; an admin: everyone's */
   'invitations.list': { in: { proof: string }; out: InvitationInfo[] }
   /** Not with a personal token's proof. What it was; null when there is no such open invitation for them */
   'invitations.cancel': { in: { proof: string; id: string }; out: InvitationInfo | null }
   /** The code is all it takes: whoever opens the link has no sign-in. null: unknown, used, cancelled, over, or its user may not sign in any more */
-  'invitations.look': { in: { code: string }; out: { owner: string; name: string; sandbox: string | null; expires_at: string } | null }
+  'invitations.look': { in: { code: string }; out: { owner: string; name: string; sandbox: string | null; program: boolean; expires_at: string } | null }
   'invitations.use': { in: { code: string }; out: MadeCertificate | { error: string; status: 409 } | null }
   /** Whether the console asks for one, the CA's own (null: none was made), and whose the one given is when it counts;
    * of one for a sandbox's apps alone the sandbox, and no owner. name and expires_at: of the owner's */
-  'certificates.check': { in: { certificate?: string }; out: { required: boolean; ca: string | null; owner: string | null; sandbox: string | null; name: string | null; expires_at: string | null } }
+  'certificates.check': { in: { certificate?: string }; out: { required: boolean; ca: string | null; owner: string | null; sandbox: string | null; program: boolean; name: string | null; expires_at: string | null } }
   /** On: only with an admin's session, and that admin's own certificate, so that it is known to work. Off: an admin's proof */
   'certificates.require': { in: { proof: string; on: boolean; certificate?: string }; out: { ok: true } | { ok: false; why: 'http' | 'certificate' } }
   /** Only with a browser session's proof: someone agrees, a token never does. For the keys also a token's, of a sandbox it reaches. owner: another's; only an admin's proof */
@@ -97,8 +98,8 @@ export interface LoginApi {
   call<K extends keyof LoginOps>(op: K, args: LoginOps[K]['in']): Promise<LoginOps[K]['out']>
 }
 
-/** What a program's request lacks while this server asks for certificates. 'certificate': one that counts. 'same user': one came, and it is not the token's user's, or the token is none: which of the two is not said */
-export type Needs = 'certificate' | 'same user'
+/** What a program's request lacks while this server asks for certificates. 'certificate': one that counts. 'same user': one came, and it is not the token's user's, or the token is none: which of the two is not said. 'same sandbox': the same of one for a program in a sandbox */
+export type Needs = 'certificate' | 'same user' | 'same sandbox'
 
 /** What a sign-in is told that lacks its user's certificate. of: whose the browser sent, when it counts */
 export const needsCertificate = (sub: string, of: string | null): string => of === null

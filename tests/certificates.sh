@@ -8,6 +8,7 @@
 #     not public takes only its own viewer's certificate, sees none, and is not woken without one. A sandbox still falls asleep;
 #   - so do ADMIN_TOKEN and access tokens, at the API and at /mcp, and the registry; only a sandbox's own programs need none for it and
 #     for the registry;
+#   - one made for a program in a sandbox counts only with a token limited to that sandbox, and in the registry with that or the sandbox's password;
 #   - an app labelled p9m.access: certificate asks for one by itself, the switch on or off: one made for its sandbox opens
 #     it, asleep too, and no other address but the sandbox's public apps;
 #   - a restart changes nothing, and scripts/certificates.mjs is the way back in.
@@ -81,10 +82,10 @@ sign_in() {
   https "$1" POST /login --data-urlencode username=admin --data-urlencode "password=$2" >/dev/null
   tr -d '\r' < "$work/headers" | sed -n 's/^[Ss]et-[Cc]ookie: \([a-zA-Z0-9_-]*p9m_session=[^;][^;]*\).*/\1/p' | head -1
 }
-# make <file> [owner] [sandbox]: a certificate and its key in $work/<file>.pem
+# make <file> [owner] [sandbox] [program]: a certificate and its key in $work/<file>.pem
 make() {
   local code
-  code=$(api POST /certificates -d "{\"name\":\"test-$1\"${2:+,\"owner\":\"$2\"}${3:+,\"sandbox\":\"$3\"}}"); expect 201 "$code" "making the certificate $1"
+  code=$(api POST /certificates -d "{\"name\":\"test-$1\"${2:+,\"owner\":\"$2\"}${3:+,\"sandbox\":\"$3\"}${4:+,\"program\":true}}"); expect 201 "$code" "making the certificate $1"
   jq -r .id "$work/body" > "$work/$1.id"; made+=("$(cat "$work/$1.id")")
   jq -r .pem "$work/body" > "$work/$1.program.pem"
   jq -r .file "$work/body" | base64 -d > "$work/$1.p12"
@@ -180,6 +181,7 @@ token=$(jq -r .token "$work/body"); token_id=$(jq -r .id "$work/body")
 if [ -n "$FULL" ]; then
   code=$(api POST /tokens -d "{\"name\":\"test-certificates-one\",\"expires_in\":\"30d\",\"sandbox\":\"$FULL\"}"); expect 201 "$code" "a token for the sandbox"
   limited=$(jq -r .token "$work/body")
+  make agent "" "$FULL" program
 fi
 code=$(switch admin true); expect 200 "$code" "the switch on"
 BY=admin
@@ -317,6 +319,24 @@ if [ -n "$FULL" ]; then
   code=$(inner "$registry/v2/"); expect 401 "$code" "inside the sandbox, the registry"
   code=$(https - GET "/sandboxes/$FULL" -H "Authorization: Bearer $limited"); expect 401 "$code" "the sandbox's token from outside"
   pass "inside a sandbox its own token and the registry need no certificate"
+
+  # An agent on another computer: its certificate, and a token for the same sandbox
+  code=$(https agent.program GET "/sandboxes/$FULL" -H "Authorization: Bearer $limited"); expect 200 "$code" "the sandbox's token with a program's certificate"
+  code=$(https agent.program GET /sandboxes -H "Authorization: Bearer $token"); expect 401 "$code" "another token with a program's certificate"
+  grep -q 'limited to that sandbox' "$work/body" || fail "the refusal does not say which token it needs: $(said)"
+  code=$(https agent.program GET /sandboxes -H "Authorization: Bearer $P9M_TOKEN"); expect 401 "$code" "ADMIN_TOKEN with a program's certificate"
+  code=$(https guest GET "/sandboxes/$FULL" -H "Authorization: Bearer $limited"); expect 401 "$code" "the sandbox's token with a guest's certificate"
+  code=$(me agent); expect 401 "$code" "the session with a program's certificate"
+  for a in "$nobody" "hub.$HOST_DOMAIN" "$OWN"; do code=$(at agent.program "$a" /); expect 403 "$code" "$a with a program's certificate"; done
+  code=$(at agent.program "$registry" /v2/); expect 401 "$code" "the registry with a program's certificate, not signed in"
+  code=$(at agent.program "$registry" /v2/ -H "Authorization: Bearer $signed"); expect 403 "$code" "signed in at the registry with another token"
+  code=$(https - GET "/v2/auth?service=$registry&account=p9m&scope=repository:${FULL#p9m-}/x:pull,push" -u "p9m:$limited"); expect 200 "$code" "the registry's sign-in with the sandbox's token"
+  its=$(jq -r .token "$work/body")
+  code=$(at agent.program "$registry" /v2/ -H "Authorization: Bearer $its"); expect 200 "$code" "the registry with the sandbox's token"
+  code=$(at agent.program "$registry" "/v2/${FULL#p9m-}/x/blobs/uploads/" -X POST -H "Authorization: Bearer $its"); expect 202 "$code" "starting a push into the sandbox's images"
+  code=$(at agent.program "$registry" /v2/p9m-other/x/blobs/uploads/ -X POST -H "Authorization: Bearer $its"); expect 401 "$code" "a push to another's images"
+  code=$(at guest "$registry" /v2/ -H "Authorization: Bearer $its"); expect 403 "$code" "the registry with a guest's certificate"
+  pass "a program's certificate counts only with a token of its own sandbox, in the registry too"
 fi
 BY=second
 code=$(api DELETE "/tokens/$token_id"); expect 200 "$code" "revoking the token"

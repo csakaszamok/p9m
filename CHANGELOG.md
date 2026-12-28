@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- **A certificate for one program in one sandbox:** choose **A program or an agent** when you make one. It counts only with an access token limited to that sandbox, and in the registry with that sandbox's sign-in, so an agent no longer needs a certificate that opens everything ([Programs](docs/web-ui.md#programs)). Certificates made before go on as they are.
+
 ### Changed
 
 - **Checking a client certificate no longer takes longer the more of them there are:** the login service keeps the list in memory. One you revoke still stops at the next request.

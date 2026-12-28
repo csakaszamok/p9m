@@ -79,6 +79,8 @@ it('a program without a certificate, where one is needed, hears that; nobody els
   expect(call).toHaveBeenCalledWith('prove', { authorization: 'Bearer x', from: 'p9m-shop' })
   call.mockResolvedValue({ signedIn: false, needs: 'same user' })
   expect(await asking({ authorization: 'Bearer x' }, async () => whyUnauthorized())).toContain('is of another user, or the token does not work')
+  call.mockResolvedValue({ signedIn: false, needs: 'same sandbox' })
+  expect(await asking({ authorization: 'Bearer x' }, async () => whyUnauthorized())).toContain('only with an access token limited to that sandbox')
   setLoginForTests(fake as never)
   expect(await asking({ authorization: 'Bearer x' }, async () => whyUnauthorized())).toBe('Unauthorized')
 })

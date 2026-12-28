@@ -36,7 +36,12 @@
   }
 
   const whose = i => {
-    $('[data-invite-state]').textContent = i.sandbox ? `For the device “${i.name}”: it opens the apps of ${i.sandbox}.` : `For the device “${i.name}” of ${i.owner}.`
+    $('[data-invite-state]').textContent = i.program ? `For the program “${i.name}”, which works in ${i.sandbox}.` : i.sandbox ? `For the device “${i.name}”: it opens the apps of ${i.sandbox}.` : `For the device “${i.name}” of ${i.owner}.`
+    // A program's is a file to put beside it: nothing is installed
+    $('[data-invite-devices]').hidden = !!i.program
+    $('[data-invite-install]').hidden = !!i.program
+    $('[data-invite-program]').open = !!i.program
+    if (i.program) document.querySelectorAll('[data-steps]').forEach(e => { e.hidden = true })
   }
   let given = null
   function show(g) {
@@ -111,7 +116,11 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 10 * 60_000)
   }
   $('[data-invite-download]').addEventListener('click', () => save(P9mPanel.certificateFile(given.name), Uint8Array.from(atob(given.file), ch => ch.charCodeAt(0)), 'application/x-pkcs12'))
-  $('[data-invite-pem]').addEventListener('click', () => save(P9mPanel.certificateFile(given.name).replace(/\.p12$/, '.pem'), given.pem, 'application/x-pem-file'))
+  $('[data-invite-pem]').addEventListener('click', () => {
+    save(P9mPanel.certificateFile(given.name).replace(/\.p12$/, '.pem'), given.pem, 'application/x-pem-file')
+    // Nothing is left to install: a key without a password does not stay in the tab
+    if (given.program) forget()
+  })
   $('[data-invite-done]').addEventListener('click', () => {
     forget()
     const of = given.sandbox

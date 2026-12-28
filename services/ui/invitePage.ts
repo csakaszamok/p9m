@@ -46,6 +46,7 @@ ${faviconTag()}</head>
       <p><button type="button" class="primary wide" data-invite-get>Get the certificate</button></p>
     </div>
     <div data-invite-after hidden>
+      <div data-invite-install>
       <h2>1. Download</h2>
       <p><button type="button" class="primary wide" data-invite-download>Download the file</button></p>
       <h2>2. Install</h2>
@@ -55,7 +56,8 @@ ${faviconTag()}</head>
       <h2>3. When it is installed</h2>
       <p>This takes the file and the password off this page, and says what comes next.</p>
       <p><button type="button" class="wide" data-invite-done>It is installed</button></p>
-      <details><summary>For a program</summary>
+      </div>
+      <details data-invite-program><summary>For a program</summary>
         <p class="muted">curl, Docker, MCP and scripts read this form. It has no password: whoever has the file has the certificate.</p>
         <p><button type="button" data-invite-pem>Download for a program (.pem)</button></p>
       </details>

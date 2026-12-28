@@ -47,19 +47,33 @@ const signedOutSince = (v: { sub: string; issuedAt: number }) => { const at = si
 const localPath = (p: string | null) => p && p.startsWith('/') && !p.startsWith('//') && !p.startsWith('/\\') ? p : '/'
 
 /** The registry speaks its own language (services/consoleTls.ts sends its requests here while the switch is on) */
-const REGISTRY_REFUSAL = JSON.stringify({ errors: [{ code: 'DENIED', message: 'this server asks for a client certificate: put one into the certs.d folder of your Docker' }] })
+const registryRefusal = (message: string) => JSON.stringify({ errors: [{ code: 'DENIED', message }] })
+const REGISTRY_ASKS = registryRefusal('this server asks for a client certificate: put one into the certs.d folder of your Docker')
+const REGISTRY_PROGRAM = registryRefusal('this certificate is for a program in one sandbox: sign in with the registry password of that sandbox, or with an access token limited to it')
 
-/** own: what the request says in OWN_HEADER; ip: where it came from */
-export async function decide(r: { host: string; proto: string; uri: string; cookie: string; own?: string | null; ip?: string | null }, deps: Partial<DecideDeps> = {}):
+/**
+ * A program's certificate in the registry: only beside a token that was given for its sandbox (registryToken.ts). Without
+ * any the registry itself says 401, and where to get one. The signature is the registry's to check: it reads this same header
+ */
+function givenFor(authorization: string | null | undefined, sandbox: string): boolean {
+  if (!authorization) return true
+  const payload = /^Bearer [\w-]+\.([\w-]+)\.[\w-]+$/i.exec(authorization)?.[1]
+  if (!payload) return false
+  try { return (JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as { p9m_sandbox?: unknown } | null)?.p9m_sandbox === sandbox } catch { return false }
+}
+
+/** own: what the request says in OWN_HEADER; ip: where it came from; authorization: its header, for the registry */
+export async function decide(r: { host: string; proto: string; uri: string; cookie: string; own?: string | null; ip?: string | null; authorization?: string | null }, deps: Partial<DecideDeps> = {}):
   Promise<{ status: 200 | 302 | 403 | 404; headers: Record<string, string>; body?: string }> {
   const d = { ...defaults, ...deps }
   const host = r.host.replace(/:\d+$/, '').toLowerCase()
   const proto = r.proto === 'http' ? 'http' : 'https'
   // Any valid certificate, or a sandbox's own Docker, which has none; who may do what there is in the registry's token
   if (host === registryHost(d.env)) {
-    const { required, owner } = await d.certificate()
-    if (!required || owner !== null || await d.sandbox(r.ip ?? null)) return { status: 200, headers: { Cookie: r.cookie, 'X-P9m-User': '' } }
-    return { status: 403, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, body: REGISTRY_REFUSAL }
+    const { required, owner, sandbox, program } = await d.certificate()
+    const programs = !!program && sandbox !== null
+    if (!required || owner !== null || (programs && givenFor(r.authorization, sandbox)) || await d.sandbox(r.ip ?? null)) return { status: 200, headers: { Cookie: r.cookie, 'X-P9m-User': '' } }
+    return { status: 403, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, body: programs ? REGISTRY_PROGRAM : REGISTRY_ASKS }
   }
   // First: without a certificate nobody learns which addresses there are
   const own = isOwnRequest(host, r.own)

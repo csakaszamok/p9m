@@ -445,7 +445,7 @@ export const ARCHIVED_VIEW_BODY = `
 export const CERTIFICATES_VIEW_BODY = `
 <section class="tokens">
   <div class="list-head"><h1>mTLS certificates</h1><button class="primary" data-new-certificate>+ New certificate</button></div>
-  <p class="muted">A client certificate is for one device of one user, and is valid for a year. It opens everything that user may open, or only the apps of one sandbox: then it can be given to a guest.</p>
+  <p class="muted">A client certificate is for one device of one user, and is valid for a year. It opens everything that user may open, or only the apps of one sandbox: then it can be given to a guest. One for a program or an agent works in one sandbox.</p>
   <div data-certificate-switch hidden><p data-certificate-state></p><p><button type="button" data-certificate-require></button></p></div>
   <table class="grid"><thead data-certificate-head></thead><tbody data-certificate-rows><tr><td class="muted">Loading…</td></tr></tbody></table>
   <div data-invitations hidden>
@@ -457,11 +457,13 @@ export const CERTIFICATES_VIEW_BODY = `
 <dialog data-certificate-dialog>
   <form method="dialog" data-certificate-form>
     <h2>New certificate</h2>
-    <label>Device<input name="name" required maxlength="40" placeholder="phone"></label>
-    <label>Opens<select name="sandbox"></select></label>
+    <label>For<select name="kind"><option value="">A device of a user: it opens everything</option><option value="guest">A guest: the apps of one sandbox</option><option value="program">A program or an agent, in one sandbox</option></select></label>
+    <label data-certificate-sandbox hidden>Sandbox<select name="sandbox"></select></label>
+    <label>Name <small class="muted">of the device or the program</small><input name="name" required maxlength="40" placeholder="phone"></label>
     <p class="muted" data-certificate-guest hidden>For a guest: with it the <code>public</code> apps of this sandbox open, and those with <code>p9m.access: certificate</code>, without signing in. Not the console, nor another sandbox. <a href="https://csakaszamok.github.io/p9m/latest/app-access/#with-a-certificate" target="_blank" rel="noopener">More</a></p>
+    <p class="muted" data-certificate-program hidden>It counts only together with an access token limited to this sandbox, one of the sandbox's owner, and in the registry also with the sandbox's registry password. It opens the apps a guest's opens. Not the console, nor another sandbox. <a href="https://csakaszamok.github.io/p9m/latest/web-ui/#programs" target="_blank" rel="noopener">More</a></p>
     <label data-certificate-owner hidden>User <small class="muted">you, or the e-mail address of another user</small><input name="owner" maxlength="320" autocomplete="off" spellcheck="false"></label>
-    <p class="muted"><strong>Invitation link:</strong> open it on the device. It shows the steps for Windows, Mac, iPhone and Android, and gives the certificate. <strong>File:</strong> you get the file here, and put it on the device yourself. After it you can also take it in the form that programs read.</p>
+    <p class="muted" data-certificate-how><strong>Invitation link:</strong> open it on the device. It shows the steps for Windows, Mac, iPhone and Android, and gives the certificate. <strong>File:</strong> you get the file here, and put it on the device yourself.</p>
     <p class="error" data-certificate-error hidden></p>
     <div class="actions"><button value="cancel" formnovalidate>Cancel</button><button value="create">Create a file</button><button class="primary" value="invite">Invitation link</button></div>
   </form>
@@ -476,14 +478,17 @@ export const CERTIFICATES_VIEW_BODY = `
 <dialog data-certificate-created>
   <h2>Save this certificate now</h2>
   <p class="muted">Neither the file nor its password will be shown again. It is for <strong data-certificate-for></strong>.</p>
+  <div data-certificate-p12>
   <p><button class="primary" data-certificate-download>Download the file</button></p>
   <p class="muted">The device asks for this password when you open the file there:</p>
   <div class="copy"><code data-certificate-password></code><button data-certificate-copy>Copy</button></div>
-  <details><summary>For a program</summary>
+  <p class="muted">Whoever has both the file and the password has the certificate: do not send them together. Delete the file once it is on the device.</p>
+  </div>
+  <details data-certificate-pem-part><summary>For a program</summary>
+    <p data-certificate-too-much>This one opens everything its user may open. For a program that works in one sandbox make a certificate for a program instead.</p>
     <p class="muted">curl, Docker, MCP and scripts read this form. It has no password: whoever has the file has the certificate. <a href="https://csakaszamok.github.io/p9m/latest/web-ui/#programs" target="_blank" rel="noopener">How a program uses it</a></p>
     <p><button type="button" data-certificate-pem>Download for a program (.pem)</button></p>
   </details>
-  <p class="muted">Whoever has both the file and the password has the certificate: do not send them together. Delete the file once it is on the device.</p>
   <form method="dialog"><div class="actions"><button>Done</button></div></form>
 </dialog>${CONFIRM_DIALOG}`
 

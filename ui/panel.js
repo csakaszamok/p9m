@@ -215,7 +215,7 @@
   ]
 
   /** What one opens: its user's all, or a sandbox's apps */
-  const certificateOpens = c => c.sandbox || 'Everything'
+  const certificateOpens = c => !c.sandbox ? 'Everything' : c.program ? `${c.sandbox} (a program)` : c.sandbox
   function certificateColumns(isAdmin) {
     return [
       { label: 'Device', value: c => c.name }, ...(isAdmin ? [{ label: 'User', value: c => c.owner }] : []),
