@@ -2394,12 +2394,12 @@
 <tr>
 <td><code>GET</code></td>
 <td><code>/certificates/required</code></td>
-<td>Whether the console asks for a client certificate: <code>{ required, shown, certificate }</code>; <code>shown</code>: this request came with a valid one of yours; <code>certificate</code>: its <code>name</code> and <code>expires_at</code>, else <code>null</code></td>
+<td>Whether the console asks for a client certificate: <code>{ required, strict, shown, certificate }</code>; <code>strict</code>: <a href="../web-ui/#let-nobody-in-without-one">nobody gets in without one</a>; <code>shown</code>: this request came with a valid one of yours; <code>certificate</code>: its <code>name</code> and <code>expires_at</code>, else <code>null</code></td>
 </tr>
 <tr>
 <td><code>PUT</code></td>
 <td><code>/certificates/required</code></td>
-<td>Turn that on or off (<code>{"required": true}</code>; admin, only in a browser session). On: <code>409</code> unless the browser shows a valid certificate of yours and <code>PUBLIC_URL</code> is an <code>https://</code> address</td>
+<td>Turn that on or off (<code>{"required": true}</code>, with <code>"strict": true</code> for the strict mode; admin, only in a browser session). On: <code>409</code> unless the browser shows a valid certificate of yours and <code>PUBLIC_URL</code> is an <code>https://</code> address. Strict: <code>409</code> too while other machines reach a port of Purgatorium past Traefik (<code>error</code> names it), <code>503</code> when that cannot be looked up</td>
 </tr>
 <tr>
 <td><code>GET</code></td>
