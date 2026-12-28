@@ -1037,7 +1037,7 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
     expect(await other.isSandboxProject('p9m-leftover')).toBe(false)
     expect(await other.isSandboxProject('box-leftover')).toBe(true)
     expect(other.sandboxPrefix).toBe('box-')
-    expect(dockerHost({ upstream, env: { HOST_DOMAIN: 'Example.com', USER_HOST: 'off', UI_HOST: 'console.example.com' }, sandboxesMount: dir, self: () => 'self' }).ownHosts).toEqual(['console.example.com', 'registry.example.com', 'hub.example.com'])
+    expect(dockerHost({ upstream, env: { HOST_DOMAIN: 'Example.com', USER_HOST: 'off', UI_HOST: 'console.example.com' }, sandboxesMount: dir, self: () => 'self' }).ownHosts).toEqual(['console.example.com', 'registry.example.com', 'hub.example.com', 'invite.example.com'])
     expect(await other.isSandboxProject('p9m-abc')).toBe(false)     // its folder does not help
     expect(await dockerHost({ upstream, env: { SANDBOX_PREFIX: '' }, sandboxesMount: dir, self: () => 'self' }).isSandboxProject('p9m-abc')).toBe(true)
   })

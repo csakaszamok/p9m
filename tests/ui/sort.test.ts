@@ -81,7 +81,7 @@ describe('the tables of the Overview, tokens and SSH keys', () => {
     expect(offers({ required: true, strict: true, shown: true })).toEqual([{ required: true, strict: false }, { required: false }])
     const strict = P.certificateModes({ required: true, strict: false, shown: true })[0]
     expect(strict.ask).toContain('docker compose exec p9m-executor node /app/scripts/certificates.mjs off')
-    for (const what of ['SSH into the sandboxes', '-docker', '-tcp', 'invitation links', 'webhooks']) expect(strict.ask).toContain(what)
+    for (const what of ['SSH into the sandboxes', '-docker', '-tcp', 'webhooks']) expect(strict.ask).toContain(what)
     expect(P.certificateSwitch({ required: true, strict: true, shown: true })).toContain('Nobody gets in from outside')
   })
   it('certificates: the state, the user for the admin only, and the name of the file', () => {

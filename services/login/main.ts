@@ -4,7 +4,8 @@ import { raiseConnectTimeout } from '../outboundNet'
 import { loginConfigErrors, loginConfigWarnings, openSignInWarning } from './config'
 import { createLoginCore } from './core'
 import { refuseIfAnswered, startInvitesServer, startLoginServer, startScriptProofServer } from './server'
-import { invitesSocketPath, keyPath, scriptsSocketPath, socketPath } from './sockets'
+import { invitesSocketPath } from './invitesSocket'
+import { keyPath, scriptsSocketPath, socketPath } from './sockets'
 
 /**
  * The login service as a process of its own (the p9m-login container): the secrets that make identities, behind a

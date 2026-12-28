@@ -1,5 +1,5 @@
 import { createSocketInvites, LoginDownError } from '../login/client'
-import { INVITES_SOCKET, invitesSocketPath } from '../login/sockets'
+import { INVITES_SOCKET, invitesSocketPath } from '../login/invitesSocket'
 import type { InvitesApi } from '../login/invites'
 import { INVITE_PORT } from './port'
 import { createDoor, type Door } from './server'
