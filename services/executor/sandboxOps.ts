@@ -40,6 +40,7 @@ import { containerRunState, listManagedContainers, resolveHostSandboxesDir, exec
 import { identityOf, NOBODY } from '../sandboxIdentity'
 import { isNobodys, sandboxDir, sandboxParent, newSandboxDir, archiveRoot, ownerDirName, sandboxesDir, forgetSandboxDir, sandboxesMounted, SANDBOX_NAME } from '../sandboxPaths'
 import { keepLastPrune, recreateIfSleepPruneChanged } from '../sleepPrune'
+import { endStopUnderWay } from './stopUnderWay'
 import { composeUp, composeStop, composeStart, composeDown, composeUpInner, startUnderWay } from '../compose'
 import { concurrency } from '../concurrency'
 import { isRemoving, removeOnce, refuseIfRemoving } from '../removing'
@@ -167,7 +168,7 @@ async function startThem(name: string, status: string): Promise<void> {
   // Deep sleep removed the containers: recreate them instead of starting
   if (status === 'deep_sleep') await composeUp(composePath)
   // A SLEEP_PRUNE changed while it ran: its container is made anew from the file first (data in volumes)
-  else { await keepLastPrune(name); await recreateIfSleepPruneChanged(name, composePath); await composeStart(composePath) }
+  else { await endStopUnderWay(name, composePath); await keepLastPrune(name); await recreateIfSleepPruneChanged(name, composePath); await composeStart(composePath) }
   startedAgain(name)
   void dropOldSystem(name)
   // The web opens its session from this (services/executorEvents.ts)
