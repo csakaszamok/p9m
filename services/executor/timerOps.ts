@@ -58,7 +58,7 @@ export function longStopped(states: { name: string; state: { running: boolean; f
 }
 
 /** The containers beside the sandbox that sleep and wake with it; one it does not have is missing, and not counted. */
-export const companionsOf = (name: string): string[] => [`${name}-frps`, `${name}-socat`, `${name}-egress`]
+export const companionsOf = (name: string): string[] => [`${name}-frps`, `${name}-socat`, `${name}-egress`, `${name}-dns`]
 
 /** Its last failed try to make the rest of it, by name: the watch comes back every minute, and each would be a line and an audit event */
 const triedInVain = new Map<string, string>()

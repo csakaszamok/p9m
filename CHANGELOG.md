@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Fixed
+
+- **A sandbox opened in the very second it falls asleep wakes up again:** one of its containers could stay stopped, and the page went on saying that it is waking up.
+
 ## [0.29.6-preview] - 2026-12-28
 
 A client certificate made for one program in one sandbox. Take this release's `docker-compose.yml`.

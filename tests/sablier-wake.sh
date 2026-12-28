@@ -79,7 +79,8 @@ info "[3/4] Staying idle until Sablier stops the sandbox (deadline ${STOP_DEADLI
 T=$(date +%s)
 while [ "$(status)" != "exited" ]; do
   [ $(( $(date +%s) - T )) -lt "$STOP_DEADLINE" ] || fail "Still running after ${STOP_DEADLINE}s idle"
-  sleep 5
+  # Often: the visit below comes while the containers beside it are still stopping, the hardest moment to wake it
+  sleep 0.5
 done
 pass "Stopped after $(( $(date +%s) - T ))s idle (status: $(status))"
 
