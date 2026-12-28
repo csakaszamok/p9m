@@ -157,6 +157,9 @@ export interface ExecutorOps {
   }
   /** restart: what it answers; without it they load at its next start */
   'dockerKeys.rotate': { in: Named & { restart: boolean }; out: StartAnswer | null }
+  /** For p9m-gateway, by a client certificate: pass is p9m-login's word on it (login/seal.ts, DockerPass). Sealed to the
+   * gateway's key, so not for the web. null: that certificate does not open this sandbox */
+  'dockerKeys.forGateway': { in: Named & { pass: string }; out: { sealed: string } | null }
   /** grant: false takes it back; only from a browser session, whose sub is who gave it */
   'copyConsent.set': { in: Named & { grant: boolean }; out: CopyConsent | null }
   /** reason: why it is copied without the owner's permission. via: what allows it; null when it needs the permission and has none: nothing is recorded then */

@@ -21,10 +21,10 @@ import { checkAdminLogin, isAdminToken } from './adminSecret'
 import { cancelInvitation, certificateSettings, tooManyOf, forgetSandboxCertificates, checkCertificates, countingCertificate, forgetUses, invitationUses, listCertificates, listInvitations, lookInvitation, makeCertificate, makeInvitation, ownCertificate, programCertificate, requireCertificates, revokeCertificate, shownCertificate, wasStrict, type CertificateScope, type MadeCertificate } from './certificates'
 import * as files from './files'
 import { createGrants } from './grants'
-import type { ForGatewayApi } from './forGateway'
+import type { ForGateway, ForGatewayApi } from './forGateway'
 import type { InvitesApi, InvitesOps } from './invites'
 import { CallRefused, needsCertificate, ProofRefused, type LoginApi, type LoginOps, type Site } from './ops'
-import { CREATOR_MAX, newKeyPair, PROOF_SECONDS, signKeys, signProof, verifyProof } from './seal'
+import { CREATOR_MAX, newKeyPair, PROOF_SECONDS, signKeys, signPass, signProof, verifyProof } from './seal'
 import { checkSessions, endHubSession, everyoneOutAt, hubSessionIsVoid, sessionIsVoid, voidAll, voidSession } from './sessions'
 
 /**
@@ -445,13 +445,30 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
     },
   }
 
+  /** One that counts, of someone who may still sign in here: it opens a way into a sandbox by itself, and works for a year */
+  function ofSomeoneHere(certificate: string) {
+    const c = countingCertificate(certificate, today(), env)
+    if (!c) return null
+    const role = isAdminOwner(c.owner, env) ? 'admin' as const : 'user' as const
+    return subAllowed(c.owner, role, env) ? { ...c, role } : null
+  }
+  const gatewayOps: { [K in keyof ForGateway]: (a: ForGateway[K]['in']) => ForGateway[K]['out'] } = {
+    counts: ({ certificate }) => ofSomeoneHere(certificate) !== null,
+    // One for a sandbox's apps is for their visitors: it opens no Docker
+    pass: ({ certificate, to }) => {
+      const c = ofSomeoneHere(certificate)
+      if (!c || (c.sandbox !== null && !c.program)) return null
+      return signPass({ to, sub: c.owner, role: c.role, ...(c.sandbox !== null ? { program: c.sandbox } : {}) }, privateKey, now())
+    },
+  }
+
   return {
     // async: a refused proof is a rejection, also where the work itself is synchronous
     async call(op, args) { return ops[op](args) },
     proveNow,
     publicPem,
     invites,
-    forGateway: { call: async (_counts, { certificate }) => countingCertificate(certificate, today(), env) !== null },
+    forGateway: { call: async (op, args) => gatewayOps[op](args as never) as never },
     scriptProof: () => sign({ sub: 'admin', role: 'admin', via: 'admin-token' }),
   }
 }

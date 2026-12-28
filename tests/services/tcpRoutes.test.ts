@@ -8,7 +8,7 @@ vi.mock('../../services/sandbox', () => ({ sandboxService: { startSandbox: vi.fn
 vi.mock('../../services/sandboxSsh', () => ({ sandboxHasSsh: vi.fn(() => true) }))
 vi.mock('../../services/dockerAccess', () => ({ dockerAccessState: vi.fn(() => 'ready') }))
 
-import { resolveTcpHost, sshSandboxOf, resolveDockerHost, _resetTcpRoutes } from '../../services/tcpRoutes'
+import { engineSandboxOf, resolveEngine, resolveTcpHost, sshSandboxOf, resolveDockerHost, _resetTcpRoutes } from '../../services/tcpRoutes'
 import { dockerAccessState } from '../../services/dockerAccess'
 import { publicTcpPorts } from '../../services/tcpNames'
 import { findSandboxDirByHost, wakeInProgress } from '../../services/wake'
@@ -34,6 +34,28 @@ describe('sshSandboxOf', () => {
   it('only the name of a sandbox\x27s own sshd: its traffic keeps the sandbox awake', () => {
     expect(sshSandboxOf('Shop-Shell-tcp.lvh.me')).toBe('p9m-shop')
     for (const other of ['shop-db-tcp.lvh.me', 'shop-shell.lvh.me', 'none-shell-tcp.lvh.me', 'shop-shell-tcp.other.me']) expect(sshSandboxOf(other)).toBeNull()
+  })
+})
+
+describe("a sandbox's Docker for p9m-gateway", () => {
+  it('only its own name; as a TCP address it is nobody\x27s and wakes nothing', async () => {
+    expect(engineSandboxOf('Shop-Docker-tcp.lvh.me')).toBe('p9m-shop')
+    for (const other of ['shop-db-tcp.lvh.me', 'shop-docker.lvh.me', 'shop-db-docker-tcp.lvh.me', 'none-docker-tcp.lvh.me', 'shop-docker-tcp.other.me']) expect(engineSandboxOf(other), other).toBeNull()
+    vi.mocked(getSandboxState).mockResolvedValue({ ...running, status: 'exited' } as never)
+    for (const name of ['shop-docker-tcp.lvh.me', 'SHOP-DOCKER-TCP.lvh.me']) expect(await resolveTcpHost(name, { deadlineMs: 500 })).toBeNull()
+    expect(getSandboxState).not.toHaveBeenCalled()
+    expect(sandboxService.startSandbox).not.toHaveBeenCalled()
+  })
+  it('goes to a running one, whatever names its certificate has, and wakes none', async () => {
+    const l = await listener(), at = { host: '127.0.0.1', port: l.port, deadlineMs: 2000 }
+    vi.mocked(dockerAccessState).mockReturnValue('needs-certs')
+    vi.mocked(getSandboxState).mockResolvedValue(running as never)
+    expect(await resolveEngine('p9m-shop', at)).toEqual({ host: '127.0.0.1', port: l.port })
+    vi.mocked(getSandboxState).mockResolvedValue({ ...running, status: 'exited' } as never)
+    expect(await resolveEngine('p9m-shop', at)).toBeNull()
+    expect(sandboxService.startSandbox).not.toHaveBeenCalled()
+    vi.mocked(dockerAccessState).mockReturnValue('ready')
+    l.close()
   })
 })
 

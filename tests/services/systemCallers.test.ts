@@ -39,6 +39,8 @@ const USES: Record<string, SystemTask[]> = {
   'services/egress/ping.ts': ['egress'],
   'services/egress/server.ts': ['egress'],
   'services/executorEvents.ts': ['events'],
+  // A sandbox's Docker keys, only with p9m-login's word on a certificate, and sealed to p9m-gateway: the web cannot read them
+  'services/gateway/web.ts': ['tcp'],
   'services/hostInfo.ts': ['web-start'],
   'services/hub/list.ts': ['hub'],
   'services/lastRunning.ts': ['summary'],

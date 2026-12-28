@@ -1,6 +1,6 @@
 import { createPublicKey, type KeyObject } from 'node:crypto'
 import fs from 'node:fs'
-import { verifyKeys, verifyProof } from '../login/seal'
+import { verifyKeys, verifyPass, verifyProof, type DockerPass } from '../login/seal'
 import type { Principal } from '../principal'
 import { ExecutorError, NO_LOGIN_YET } from './errors'
 import { KEYS, principalCheck } from './shapes'
@@ -15,6 +15,8 @@ export interface ProofCheck {
   check(text: string | undefined): Principal
   /** The lines of a signed statement of that owner's SSH keys. ExecutorError: 403 `ownerKeys: <reason>`, 503 while there is no key */
   keys(text: string, owner: string): string[]
+  /** Whose client certificate p9m-gateway was shown. ExecutorError: 403 `pass: <reason>`, 503 while there is no key */
+  pass(text: string): DockerPass
 }
 
 export interface ProofCheckOptions {
@@ -87,6 +89,11 @@ export function proofCheck(o: ProofCheckOptions): ProofCheck {
       const lines = KEYS(r.lines, 'ownerKeys')
       if (!lines.ok) throw new ExecutorError(403, 'ownerKeys: malformed')
       return lines.value
+    },
+    pass(text) {
+      const r = opened(k => verifyPass(text, k, now()))
+      if ('refused' in r) throw new ExecutorError(403, `pass: ${r.refused}`)
+      return r
     },
   }
 }

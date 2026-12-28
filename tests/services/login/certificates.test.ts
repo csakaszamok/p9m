@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { X509Certificate, createPrivateKey } from 'node:crypto'
+import { X509Certificate, createPrivateKey, createPublicKey } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -7,6 +7,8 @@ import forge from 'node-forge'
 import { createLoginCore } from '../../../services/login/core'
 import { certificateSettings, countingCertificate, MAX_CERTIFICATES, requireCertificates, type CertificateInfo, type MadeCertificate } from '../../../services/login/certificates'
 import { CallRefused, ProofRefused } from '../../../services/login/ops'
+import { verifyPass } from '../../../services/login/seal'
+import { newBox } from '../../../services/login/box'
 import { createHubSession, createSession } from '../../../services/session'
 
 // RSA keys are made here, slowly on a busy machine
@@ -238,8 +240,38 @@ describe('what p9m-gateway may ask', () => {
     await core.call('certificates.revoke', { proof: session(ANN), id: own.info.id })
     expect(await counts(der(own))).toBe(false)
     expect(await counts(der(program))).toBe(true)
+    // Its owner may not sign in here any more: what it opened ends too
+    env.OIDC_ALLOWED_DOMAINS = 'other.test'
+    for (const m of [program, apps]) expect(await counts(der(m))).toBe(false)
+    env.OIDC_ALLOWED_DOMAINS = 'x.test'
+    expect(await counts(der(program))).toBe(true)
     now = Date.parse(program.info.expires_at)
     for (const m of [program, apps]) expect(await counts(der(m))).toBe(false)
+  })
+  it("for a sandbox's Docker: whose certificate it is, signed, to the gateway's own key alone; one for a sandbox's apps opens none", async () => {
+    const { to } = newBox()
+    const pass = async (m: Parameters<typeof der>[0]) => {
+      const text = await core.forGateway.call('pass', { certificate: der(m), to })
+      return text === null ? null : verifyPass(text, createPublicKey(core.publicPem), now)
+    }
+    const forOne = async (program: boolean) => {
+      const r = await core.call('certificates.make', { proof: admin(), name: 'one', owner: ANN, sandbox: 'p9m-shop', ...(program ? { program } : {}) })
+      if ('error' in r) throw new Error(r.error)
+      return r
+    }
+    const own = await make(session(ANN)), boss = await make(admin()), program = await forOne(true)
+    expect(await pass(own)).toEqual({ to, sub: ANN, role: 'user' })
+    expect(await pass(boss)).toEqual({ to, sub: 'admin', role: 'admin' })
+    expect(await pass(program)).toEqual({ to, sub: ANN, role: 'user', program: 'p9m-shop' })
+    env.OIDC_ALLOWED_DOMAINS = 'other.test'
+    expect([await pass(own), await pass(program), await pass(boss) === null]).toEqual([null, null, false])
+    env.OIDC_ALLOWED_DOMAINS = 'x.test'
+    expect(await pass(await forOne(false))).toBeNull()
+    await core.call('certificates.revoke', { proof: session(ANN), id: own.info.id })
+    expect(await pass(own)).toBeNull()
+    now = Date.parse(boss.info.expires_at)
+    expect(await pass(boss)).toBeNull()
+    expect(await core.forGateway.call('pass', { certificate: 'rubbish', to })).toBeNull()
   })
 })
 

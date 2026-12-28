@@ -63,6 +63,7 @@ export function tcpPortsOf(instance: string, containers: InnerContainer[], domai
         : frpcName(instance, ct.Labels, ct.Names[0] ?? '', port)
       const host = `${base}-tcp.${domain}`
       if (host === `${instance}-shell-tcp.${domain}`) continue // the sandbox's own SSH address
+      if (base.endsWith('-docker')) continue // as its Docker's address, which p9m-gateway opens only by a certificate
       if (seen.has(host)) continue
       seen.add(host)
       const privatePort = published.find(p => p.PublicPort === port)!.PrivatePort

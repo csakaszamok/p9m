@@ -9,7 +9,7 @@ const BODY_MAX = 12 * 1024
 /** The gateway asks for 256 connections at once at most, and once in a while for the open ones */
 const CONNECTIONS = 512
 
-/** The web's side of the socket: the four calls of wire.ts and nothing else, whoever took the gateway over */
+/** The web's side of the socket: the calls of wire.ts and nothing else, whoever took the gateway over */
 export async function startGatewayServer(o: { path: string; api: GatewayApi }): Promise<http.Server> {
   const answer = async (req: http.IncomingMessage, res: http.ServerResponse) => {
     const say = (status: number, body?: unknown) => { if (!res.destroyed) res.writeHead(status, { 'content-type': 'application/json' }).end(body === undefined ? '' : JSON.stringify(body)) }

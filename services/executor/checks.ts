@@ -52,7 +52,8 @@ export const SYSTEM_OPS: Record<SystemTask, readonly OpName[]> = {
   'session-watch': ['sandboxes.list', 'sandbox.state', 'sandbox.start', 'timers.keepPrune', 'timers.restartCompanions'],
   'lock-watch': ['sandboxes.list', 'timers.enforceLock'],
   wake: ['sandboxes.list', 'sandbox.state', 'sandbox.busy', 'sandbox.start', 'sandbox.wake', 'sandbox.wakeEnded', 'claudeCode.keys', 'claudeCode.up'],
-  tcp: ['sandbox.state', 'sandbox.busy', 'sandbox.start', 'inner.apps'],
+  // dockerKeys.forGateway: only with p9m-login's word on a client certificate, and sealed: the web cannot read them
+  tcp: ['sandbox.state', 'sandbox.busy', 'sandbox.start', 'inner.apps', 'dockerKeys.forGateway'],
   egress: ['egress.change', 'egress.ping', 'egress.gatewayStarted', 'egress.ready', 'egress.setRanges', 'egress.applyAll'],
   access: ['sandboxes.list', 'sandbox.state', 'inner.apps'],
   audit: ['audit.drain'],
@@ -145,6 +146,8 @@ export const ACCESS: Record<OpName, Who> = {
   'sandbox.generatedKey': 'named',
   'claudeCode.keys': 'named',
   'dockerKeys.rotate': 'named',
+  // Whose sandbox it may be for, the handler reads from what p9m-login signed
+  'dockerKeys.forGateway': 'system',
   'copyConsent.set': 'named',
   'copyConsent.take': 'admin',
   'claudeLogin.forget': 'named',

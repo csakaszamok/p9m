@@ -291,7 +291,7 @@ services:
       - p9m_login_key:/run/p9m-login-key
       # Its socket for p9m-invite, which nobody else mounts: what an invitation link gives, and nothing more
       - p9m_login_invites:/run/p9m-login-invites
-      # Its socket for p9m-gateway, nobody else's either: whether a certificate counts, and nothing more
+      # Its socket for p9m-gateway, nobody else's either: whether a certificate counts, and a signed word on whose it is
       - p9m_login_gateway:/run/p9m-login-gateway
     environment:
       # tsx's own files

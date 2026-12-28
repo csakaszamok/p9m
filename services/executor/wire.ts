@@ -278,6 +278,7 @@ export const OP_SCHEMAS: Schemas = {
     liveTokens: arrayOf(str(/^[A-Za-z0-9_-]+$/, 64), 10_000),
   }, ['add', 'move'])),
   'dockerKeys.rotate': s(withName({ restart: bool })),
+  'dockerKeys.forGateway': s(withName({ pass: str(/^[\x20-\x7e]+$/, 4096) })),
   'copyConsent.set': s(withName({ grant: bool })),
   'copyConsent.take': s(withName({ reason: str(/^(?=.*\S)[^\u0000-\u001f\u007f]*$/, 1000), what: LINE(1000) }, ['reason', 'what'])),
   'claudeLogin.forget': s(named),

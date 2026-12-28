@@ -71,11 +71,14 @@ export function tcpSandboxOf(sni: string): string | null {
   return name.endsWith(suffix) ? findSandboxDirByHost(`${name.slice(0, -suffix.length)}.${domain}`, { appNames: false }) : null
 }
 
-/** The sandbox whose own sshd (port 22) this name is, `<raw>-shell-tcp.<domain>`; null for any other name. */
-export function sshSandboxOf(sni: string): string | null {
+const ownName = (sni: string, what: string): string | null => {
   const sandbox = tcpSandboxOf(sni)
-  return sandbox && sni.toLowerCase() === `${rawNameOf(sandbox) ?? sandbox}-shell-tcp.${appsDomain()}` ? sandbox : null
+  return sandbox && sni.toLowerCase() === `${rawNameOf(sandbox) ?? sandbox}-${what}-tcp.${appsDomain()}` ? sandbox : null
 }
+/** The sandbox whose own sshd (port 22) this name is, `<raw>-shell-tcp.<domain>`; null for any other name. */
+export const sshSandboxOf = (sni: string): string | null => ownName(sni, 'shell')
+/** The sandbox whose dockerd this name is, `<raw>-docker-tcp.<domain>`: only with a client certificate (services/gateway) */
+export const engineSandboxOf = (sni: string): string | null => ownName(sni, 'docker')
 
 /**
  * `<http-name>-tcp.<domain>` → the sandbox container and published port. Wakes a sandbox
@@ -88,7 +91,8 @@ export async function resolveTcpHost(sni: string, opts: { deadlineMs?: number; r
   const name = sni.toLowerCase()
   const suffix = `-tcp.${domain}`
   const sandbox = tcpSandboxOf(sni)
-  if (!sandbox) return null
+  // Its Docker is not reached this way (resolveEngine), and wakes for nobody
+  if (!sandbox || engineSandboxOf(sni)) return null
   // The sandbox container's own sshd, only on sandboxes created with SSH
   const shell = sshSandboxOf(sni) !== null
   if (shell && !sandboxHasSsh(sandbox)) return null
@@ -131,7 +135,7 @@ export async function resolveTcpHost(sni: string, opts: { deadlineMs?: number; r
  * `<raw>-docker.<domain>` → the sandbox's dockerd (TLS passed through), waking the sandbox; null for an
  * unknown sandbox or one whose certificate does not carry the name yet (Enable first).
  */
-export async function resolveDockerHost(sni: string, opts: { signal?: AbortSignal; deadlineMs?: number; host?: string; port?: number } = {}): Promise<Target | null> {
+export async function resolveDockerHost(sni: string, opts: DockerWait = {}): Promise<Target | null> {
   const domain = appsDomain()
   const name = sni.toLowerCase()
   const suffix = `-docker.${domain}`
@@ -139,7 +143,12 @@ export async function resolveDockerHost(sni: string, opts: { signal?: AbortSigna
   const sandbox = findSandboxDirByHost(name, { appNames: false })
   // Exactly <raw>-docker: not a longer label that only starts with another sandbox's name
   if (!sandbox || `${rawNameOf(sandbox) ?? sandbox}${suffix}` !== name) return null
-  if (dockerAccessState(sandbox) !== 'ready') return null
+  return dockerAccessState(sandbox) === 'ready' ? resolveEngine(sandbox, opts) : null
+}
+
+interface DockerWait { signal?: AbortSignal; deadlineMs?: number; host?: string; port?: number }
+/** A sandbox's dockerd once it answers, at most deadlineMs; null while the sandbox sleeps */
+export async function resolveEngine(sandbox: string, opts: DockerWait = {}): Promise<Target | null> {
   const state = await executor().call(systemCaller('tcp'), 'sandbox.state', { name: sandbox })
   // A Docker connection does not wake a sleeping sandbox: Docker Desktop keeps every context connected and
   // reconnects at once, which woke the sandbox again each time it fell asleep. Wake it first (UI, API, an app).

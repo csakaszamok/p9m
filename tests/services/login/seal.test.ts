@@ -1,6 +1,6 @@
 import { createPublicKey, generateKeyPairSync, sign, type KeyObject } from 'node:crypto'
 import { describe, it, expect } from 'vitest'
-import { newKeyPair, signProof, verifyProof, signKeys, verifyKeys, peek, PROOF_SECONDS } from '../../../services/login/seal'
+import { newKeyPair, signProof, verifyProof, signKeys, verifyKeys, signPass, verifyPass, peek, PROOF_SECONDS, type DockerPass } from '../../../services/login/seal'
 import { principalCheck } from '../../../services/executor/wire'
 import type { Principal } from '../../../services/principal'
 
@@ -154,6 +154,30 @@ describe('a key statement', () => {
   it('refuses a key statement given as a proof, and a proof given as a statement', () => {
     expect(check(signKeys('ann@x.test', LINES, k.privateKey, T))).toEqual({ refused: 'wrong use' })
     expect(verifyKeys(signProof(ANN, k.privateKey, T), pub, T)).toEqual({ refused: 'wrong use' })
+  })
+})
+
+describe('what a client certificate opens, for p9m-gateway', () => {
+  const PASSES: DockerPass[] = [{ to: 'a key', sub: 'ann@x.test', role: 'user' }, { to: 'a key', sub: 'admin', role: 'admin' }, { to: 'a key', sub: 'ann@x.test', role: 'user', program: 'p9m-shop' }]
+  it("gives back the owner or the program's sandbox, and the key it is for; for 60 seconds", () => {
+    for (const p of PASSES) {
+      expect(verifyPass(signPass(p, k.privateKey, T), pub, T + 59_000)).toEqual(p)
+      expect(verifyPass(signPass(p, k.privateKey, T), pub, T + 60_000)).toEqual({ refused: 'expired' })
+    }
+  })
+  it('refuses a changed one, another key, and what was signed for something else', () => {
+    const t = signPass(PASSES[2], k.privateKey, T)
+    expect(verifyPass(t.replace('p9m-shop', 'p9m-mine'), pub, T)).toEqual({ refused: 'signature' })
+    expect(verifyPass(t, createPublicKey(newKeyPair().publicPem), T)).toEqual({ refused: 'signature' })
+    for (const other of [signProof(ANN, k.privateKey, T), signKeys('ann@x.test', LINES, k.privateKey, T)]) expect(verifyPass(other, pub, T)).toEqual({ refused: 'wrong use' })
+    expect(check(t)).toEqual({ refused: 'wrong use' })
+    expect(verifyKeys(t, pub, T)).toEqual({ refused: 'wrong use' })
+  })
+  it.each([
+    { sub: 'ann@x.test', role: 'user' }, { to: '', sub: 'ann@x.test', role: 'user' }, { to: 'a key' }, { to: 'a key', program: 'p9m-shop' }, { to: 'a key', sub: 'ann@x.test' }, { to: 'a key', sub: 'ann@x.test', role: 'owner' }, { to: 'a key', sub: '', role: 'admin' },
+    { to: 'a key', sub: 'ann@x.test', role: 'user', program: '' }, { to: 'a key', sub: 'ann@x.test', role: 'user', program: ['p9m-shop'] }, { to: 'a key', sub: 'ann@x.test', role: 'user', program: null }, { to: 'a key', program: 'p9m-shop', role: 'admin' },
+  ])('refuses, though signed: %j', body => {
+    expect(verifyPass(sealed(JSON.stringify({ ...body, iat: S, exp: S + 60, for: 'docker-keys' })), pub, T)).toEqual({ refused: 'malformed' })
   })
 })
 
