@@ -14,10 +14,11 @@ import { SANDBOX_NAME } from '../sandboxPaths'
 import { activeSession, createHubSession, createSession, idleLeft, idleTimeout, readHubSession, renewedSession } from '../session'
 import { addSshKey, listSshKeys, removeSshKey, sshKeysOf } from '../sshKeys'
 import { addCreatedSandbox, createToken, creatorTokensOf, forgetSandbox, isLiveCreator, listTokens, replaceCreatorToken, resolveToken, takeToken, tokenIsLive } from '../tokens'
+import { publicHost } from '../publicPorts'
 import { registryHost } from '../uiHost'
 import { userUrl } from '../userHost'
 import { checkAdminLogin, isAdminToken } from './adminSecret'
-import { cancelInvitation, certificateSettings, forgetSandboxCertificates, checkCertificates, countingCertificate, forgetUses, invitationUses, listCertificates, listInvitations, lookInvitation, makeCertificate, makeInvitation, ownCertificate, programCertificate, requireCertificates, revokeCertificate, shownCertificate, wasStrict, type CertificateScope, type MadeCertificate } from './certificates'
+import { cancelInvitation, certificateSettings, tooManyOf, forgetSandboxCertificates, checkCertificates, countingCertificate, forgetUses, invitationUses, listCertificates, listInvitations, lookInvitation, makeCertificate, makeInvitation, ownCertificate, programCertificate, requireCertificates, revokeCertificate, shownCertificate, wasStrict, type CertificateScope, type MadeCertificate } from './certificates'
 import * as files from './files'
 import { createGrants } from './grants'
 import type { InvitesApi, InvitesOps } from './invites'
@@ -197,7 +198,7 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
       // Nobody gets it: it must not count
       if (!made || 'error' in made) takeToken(id, undefined, tokensFile())
     }
-    return 'error' in made ? made : { sandbox, name, url: userUrl(env), registry: registryHost(env), token, pem: made.pem }
+    return 'error' in made ? made : { sandbox, name, url: userUrl(env), registry: publicHost(registryHost(env), 'https', env), token, pem: made.pem }
   })
   const invites: InvitesApi = {
     call: async (op, args) => {
@@ -300,11 +301,13 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
       for (const [id, r] of [...replaced].reverse()) if (r.until > now() && ids.has(r.by) && r.sandboxes.includes(sandbox)) ids.add(id)
       return [...ids]
     },
-    'tokens.forget': ({ sandbox }) => {
+    // In turn: a certificate being made for it is made first, and then revoked with the others
+    'tokens.forget': ({ sandbox }) => inTurn('certificates', async () => {
+      projects.forget(sandbox)
       forgetSandbox(sandbox, tokensFile())
       forgetSandboxCertificates(sandbox, today(), env)
       return null
-    },
+    }),
     'tokens.addSandbox': ({ proof, tokenId, sandbox }) => {
       const p = provedToWrite(proof)
       if (!isName(sandbox)) return false
@@ -359,6 +362,9 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
       if ('error' in f) return f
       if (!certificateSettings(env).strict) return { error: 'Only while this server lets nobody in without a client certificate', status: 409 }
       if (nobodyThere()) return INVITE_GONE
+      // Said here: the command itself could only fail
+      const full = tooManyOf(f.sub, today(), env)
+      if (full) return full
       const code = projects.make({ owner: f.sub, admin: false, for: { kind: 'sandbox', sandbox } })
       return code === null ? { error: 'Too many commands wait to be used: use one of them, or try again in 5 minutes', status: 409 } : { code }
     },

@@ -32,7 +32,7 @@ before_cleanup() {
   docker compose start p9m-login >/dev/null 2>&1
   in_login sh -c 'test ! -f /app/data/login/kept.json || mv /app/data/login/kept.json /app/data/login/certificates.json' 2>/dev/null
   for _ in $(seq 20); do back_in >/dev/null 2>&1 && break; sleep 2; done
-  [ -z "${limited_id:-}" ] || api DELETE "/tokens/$limited_id" >/dev/null
+  local id; for id in ${limited_id:-} ${project_id:-}; do api DELETE "/tokens/$id" >/dev/null; done
 }
 
 # The counters live in the containers' own network: on each start of p9m new ones
@@ -237,6 +237,8 @@ if [ -n "$FULL" ]; then
   cp "$work/project/.p9m/client.pem" "$work/project.pem"; its_api=$(its P9M_URL); its_api=${its_api#https://}; its_token=$(its P9M_TOKEN)
   [ "$(its P9M_SANDBOX)" = "$FULL" ] || fail "the folder is for $(its P9M_SANDBOX)"
   api GET /certificates >/dev/null; made+=("$(jq -r --arg s "$FULL" '[.[] | select(.sandbox == $s and .program and (.name | startswith("project ")))] | last | .id' "$work/body")")
+  api GET /tokens >/dev/null; project_id=$(jq -r --arg s "$FULL" '[.[] | select(.sandbox == $s and (.name | startswith("project ")))] | max_by(.created_at) | .id // empty' "$work/body")
+  [ -n "$project_id" ] || fail "the folder's token is not in the list"
   code=$(at project "$its_api" "/sandboxes/$FULL" -H "Authorization: Bearer $its_token"); expect 200 "$code" "the sandbox, with what the folder has"
   code=$(at project "$its_api" /sandboxes -H "Authorization: Bearer $its_token"); expect 200 "$code" "the list, with what the folder has"
   [ "$(jq -r 'map(.name) | join(" ")' "$work/body")" = "$FULL" ] || fail "the folder opens more than its sandbox: $(said)"

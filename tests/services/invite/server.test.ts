@@ -78,7 +78,7 @@ describe('what a device without a certificate reaches', () => {
   it('a command that is over, and a user with as many certificates as one may have', async () => {
     const post = async (answer: unknown) => raw(await opened(fake(() => answer)), from('203.0.113.9') + request('POST', '/project', `code=${CODE}`, 'Content-Type: application/x-www-form-urlencoded\r\n'))
     expect(await post(null)).toMatch(/^HTTP\/1\.1 410 /)
-    expect(await post({ error: 'full', status: 409 })).toMatch(/^HTTP\/1\.1 409 [^]*revoke one/)
+    expect(await post({ error: 'full', status: 409 })).toMatch(/^HTTP\/1\.1 409 [^]*Revoke one[^]*new command/)
   })
   it('the link: looked at, and used for the address Traefik names', async () => {
     const invites = fake(), d = await opened(invites)

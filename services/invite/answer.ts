@@ -22,4 +22,5 @@ export const given = ({ info: i, file, password, pem }: MadeCertificate, env?: N
 /** 410 and not 404: Traefik puts its own page in place of every 404 */
 export const OVER = 'This link does not work: it was used already, it is older than 24 hours, or it was cancelled'
 export const COMMAND_OVER = 'This command does not work: it was used already, or it is older than 5 minutes. Get a new one in Purgatorium: the sandbox, Let your agent deploy, Connect a project'
+export const COMMAND_TOO_MANY = 'You have as many certificates as a user may have. Revoke one, or ask the administrator of this server to, then get a new command.'
 export const TOO_MANY = 'You have as many certificates as a user may have. Ask the administrator of this server to revoke one, then open this link again.'

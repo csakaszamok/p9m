@@ -48,6 +48,8 @@ export function createGrants(now: () => number = Date.now, ttl = GRANT_TTL_MS) {
     },
     /** Whether any still works */
     some(): boolean { return [...live.values()].some(v => !over(v.made)) },
+    /** A sandbox that is deleted: a new one of the same name is not the one that was agreed to */
+    forget(sandbox: string): void { for (const [k, v] of live) if (v.grant.for.kind === 'sandbox' && v.grant.for.sandbox === sandbox) live.delete(k) },
     clear(): void { live.clear() },
   }
 }

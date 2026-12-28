@@ -131,7 +131,7 @@ Keep it as a secret, readable by its user only (`chmod 600`), one file for each 
 | MCP | `scripts/mcp-stdio.mjs` with `P9M_CERT=/path/to/program.pem` ([MCP](mcp.md)) |
 | `docker login`, `pull`, `push` | Save it twice, as `client.cert` and as `client.key`, in `/etc/docker/certs.d/registry.example.com/` (with the port, `registry.example.com:8443`, where it is not 443) on the machine with the Docker engine (rootless: `~/.config/docker/certs.d/…`; Docker Desktop: `~/.docker/certs.d/…`, then restart it) |
 
-The `curl.exe` of Windows itself reads no `.pem`: use Git Bash's, or, with a user's certificate, give it the `.p12` file (`--cert file.p12:password`).
+On Windows neither the `curl.exe` of Windows nor Git Bash's can use the file (`curl --version` says `Schannel`): use the `curl` of WSL, or a program of your own. Python reads it with `load_cert_chain('program.pem')` of an `ssl` context, Node's `https.request` takes the file's text as both `cert` and `key`.
 
 Docker shows one certificate for each registry. So a computer whose Docker pushes to several of your sandboxes needs a user's certificate there.
 

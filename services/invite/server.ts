@@ -5,7 +5,7 @@ import path from 'node:path'
 import { LoginDownError } from '../login/client'
 import type { InvitesApi } from '../login/invites'
 import { invitePageHtml } from '../ui/invitePage'
-import { CODE, COMMAND_OVER, OVER, TOO_MANY } from './answer'
+import { CODE, COMMAND_OVER, COMMAND_TOO_MANY, OVER, TOO_MANY } from './answer'
 import { projectTar } from './project'
 import { readProxyHeader } from './proxyHeader'
 
@@ -115,7 +115,7 @@ export function createDoor(o: { invites: InvitesApi; port: number; host?: string
       const r = CODE.test(code) ? await o.invites.call('project', { code, address: at.address }) : null
       if (r && !('error' in r)) return send(res, 200, 'application/x-tar', projectTar(r), 'no-store')
       console.log(`[invite] ${at.address}: ${r ? 'as many certificates as a user may have' : 'a command that is over'}`)
-      return send(res, r ? r.status : 410, 'text/plain; charset=utf-8', `${r ? TOO_MANY : COMMAND_OVER}\n`, 'no-store')
+      return send(res, r ? r.status : 410, 'text/plain; charset=utf-8', `${r ? COMMAND_TOO_MANY : COMMAND_OVER}\n`, 'no-store')
     }
     if (req.method !== 'POST' || (url !== '/invite' && url !== '/invite/look')) return send(res, 404, 'text/plain', 'Not Found', 'no-store')
     // A page of another site can send no JSON without asking first, and nobody here says yes

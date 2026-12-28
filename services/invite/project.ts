@@ -17,7 +17,9 @@ year; the token in \`p9m.env\` works for 90 days. Every call needs both:
     . ./.p9m/p9m.env
     curl --cert ./.p9m/client.pem -H "Authorization: Bearer $P9M_TOKEN" "$P9M_URL/sandboxes/$P9M_SANDBOX"
 
-On Windows run it in Git Bash: the curl.exe of Windows itself reads no \`.pem\`.
+On Windows neither the curl.exe of Windows nor Git Bash's can use \`client.pem\` (\`curl --version\` says Schannel). Use the
+curl of WSL, or a few lines of a program: in Python \`ssl.create_default_context()\` and its \`load_cert_chain('.p9m/client.pem')\`,
+in Node \`https.request\` with the file's text as both \`cert\` and \`key\`.
 
 - What an agent can do with them: ${GUIDE}
 - The registry (${registry}) asks for the certificate too: https://csakaszamok.github.io/p9m/latest/web-ui/#programs

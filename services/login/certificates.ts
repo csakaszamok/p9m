@@ -224,6 +224,8 @@ export function listCertificates(owner: string | undefined, env: NodeJS.ProcessE
 
 const tooMany = { error: `at most ${MAX_CERTIFICATES} certificates per user: revoke one first`, status: 409 } as const
 const counted = (s: Store, owner: string, now: Date) => s.certificates.filter(r => r.owner === owner && counts(r, now)).length
+/** Null: one more may be made */
+export const tooManyOf = (owner: string, now = new Date(), env: NodeJS.ProcessEnv = process.env): typeof tooMany | null => counted(load(env), owner, now) >= MAX_CERTIFICATES ? tooMany : null
 
 /**
  * One at a time (the caller's to see to), so that two never make a CA each. invitation: the one it is made for, which is

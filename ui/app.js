@@ -760,14 +760,17 @@ function openExportDialog(name) {
   dlg.showModal()
 }
 async function projectCommand(b) {
-  const err = $('[data-export-error]')
+  const err = $('[data-export-error]'), dlg = $('[data-export-dialog]'), sandbox = dlg.dataset.sandbox
+  // Another sandbox's window may be open by the time it answers
+  const here = () => dlg.dataset.sandbox === sandbox
   b.disabled = true; err.hidden = true
   try {
-    const { command, windows } = await api(`/sandboxes/${encodeURIComponent($('[data-export-dialog]').dataset.sandbox)}/project-command`, { method: 'POST' })
+    const { command, windows } = await api(`/sandboxes/${encodeURIComponent(sandbox)}/project-command`, { method: 'POST' })
+    if (!here()) return
     $('[data-project-sh]').textContent = command
     $('[data-project-windows]').textContent = windows
     $('[data-project-commands]').hidden = false
-  } catch (e) { err.textContent = e.message; err.hidden = false } finally { b.disabled = false }
+  } catch (e) { if (here()) { err.textContent = e.message; err.hidden = false } } finally { b.disabled = false }
 }
 function initExportDialog() {
   const form = $('[data-export-form]')

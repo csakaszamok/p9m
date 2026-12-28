@@ -322,7 +322,7 @@ describe("a project's folder at p9m-invite", () => {
     expect(core.proveNow({ authorization: `Bearer ${one.token}`, certificate: der(pc) })).toMatchObject({ signedIn: false })
     expect(await core.invites.call('open', {})).toBe(false)
   })
-  it('over after 5 minutes, when everyone is signed out, when the mode is off, and with its user off the lists', async () => {
+  it('over after 5 minutes, when everyone is signed out, when the mode is off, when its sandbox is deleted, and with its user off the lists', async () => {
     const late = await code()
     now += 5 * 60_000
     expect(await take(late)).toBeNull()
@@ -336,16 +336,27 @@ describe("a project's folder at p9m-invite", () => {
     expect(await command()).toMatchObject({ status: 409, error: expect.stringContaining('client certificate') })
     requireCertificates('strict', env)
     await core.invites.call('open', {})
+    const deleted = await code()
+    await core.call('tokens.forget', { sandbox: 'p9m-other' })
+    expect(await core.invites.call('open', {})).toBe(true)
+    await core.call('tokens.forget', { sandbox: 'p9m-shop' })
+    expect([await core.invites.call('open', {}), await take(deleted)]).toEqual([false, null])
+    // Deleted while its certificate is being made: that one counts no more either
+    const [given] = await Promise.all([take(await code()), core.call('tokens.forget', { sandbox: 'p9m-shop' })])
+    if (!given || 'error' in given) throw new Error('nothing given')
+    expect(kept().certificates.at(-1)).toMatchObject({ sandbox: 'p9m-shop', revoked_at: new Date(now).toISOString() })
+    const had = (await tokens()).length
     const gone = await code()
     env.OIDC_ALLOWED_EMAILS = 'someone.else@x.test'; env.OIDC_ALLOWED_DOMAINS = ''
     expect(await take(gone)).toBeNull()
-    expect([await tokens(), kept().certificates.length]).toEqual([[], 1])
+    expect([(await tokens()).length, kept().certificates.length]).toEqual([had, 2])
   })
   it('no token stays of one that got no certificate', async () => {
     const c = await code()
     const s = kept()
     fs.writeFileSync(at(), JSON.stringify({ ...s, certificates: Array.from({ length: 20 }, (_, i) => ({ ...s.certificates[0], id: String(i).padStart(32, '0'), owner: ANN })) }))
     expect(await take(c)).toMatchObject({ status: 409 })
+    expect(await command()).toMatchObject({ status: 409, error: expect.stringContaining('20 certificates') })
     expect([await tokens(), await core.call('invitations.uses', {})]).toEqual([[], []])
   })
   it('not without p9m-invite, not with a token, not for another user; and no other code is one', async () => {

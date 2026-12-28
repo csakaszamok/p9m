@@ -399,7 +399,7 @@ describe("the web's client", () => {
   })
 
   it('a call that makes keys is waited for longer: given up, its certificate would be lost', () => {
-    for (const op of ['certificates.make', 'invitations.make', 'invitations.use', 'certificates.own']) expect(timeoutOf(op), op).toBe(30_000)
+    for (const op of ['certificates.make', 'invitations.make', 'invitations.use', 'certificates.own', 'project', 'tokens.forget']) expect(timeoutOf(op), op).toBe(30_000)
     expect(timeoutOf('prove')).toBe(5_000)
   })
 
