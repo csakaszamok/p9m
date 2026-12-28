@@ -2215,7 +2215,7 @@
 <p>Purgatorium keeps neither the file nor the password. Users who may sign in to the console (<code>USER_CONSOLE</code>) make their own, for others the admin does. While the server asks everyone for a certificate, a user's first one comes from the admin.</p>
 <p>A <strong>green shield</strong> beside the account button says that this browser came with a valid certificate of yours, whether or not the server asks for one: click it for the certificate's name and its last day, on the line <em>Client certificate (mTLS)</em>. It turns yellow 30 days before that. No shield: the browser came without one (close it completely after installing one, so that it asks).</p>
 <p>On an iPhone only Safari can use a certificate, on Android Chrome can and Firefox cannot. Firefox on a computer has its own list of certificates, in its settings.</p>
-<p>A certificate is for one device of one user, and is valid for a year. A user has at most 20 at a time, open invitations included. <strong>Revoke</strong> ends one for good, at once, for a lost device for example. One for a guest or a program in a sandbox ends when that sandbox is removed, and so do its open invitations. While the server asks everyone for a certificate, a terminal and a followed log that were opened with it end within 10 seconds. A connection that a page of an app keeps open itself (a WebSocket) stays until the page is closed. A personal access token can neither make nor revoke one, nor an invitation.</p>
+<p>A certificate is for one device of one user, and is valid for a year. A user has at most 20 at a time, open invitations included. <strong>Revoke</strong> ends one for good, at once, for a lost device for example. One for a guest or a program in a sandbox ends when that sandbox is removed, and so do its open invitations. While the server asks everyone for a certificate, a terminal and a followed log that were opened with it end within 10 seconds, and in the <a href="#let-nobody-in-without-one">strict mode</a> SSH too. A connection that a page of an app keeps open itself (a WebSocket) stays until the page is closed. A personal access token can neither make nor revoke one, nor an invitation.</p>
 <p><strong>Two accounts on one computer</strong> (two browser profiles, for example) need a certificate each: one counts only for the user it was made for. Install both. Chrome and Edge on Windows and Mac use the computer's list, so every profile sees both, and the browser asks which one to use: in each profile choose that of the account you sign in with there. The browser remembers it until it is closed. If you chose the wrong one, the sign-in page says whose it was: close all windows of the browser and open the page again.</p>
 <p><strong>Turning it on</strong> needs <a href="../https/">HTTPS</a> with an <code>https://</code> <code>PUBLIC_URL</code>, and works only in a browser that has a certificate of the admin's own, so that you do not lock yourself out:</p>
 <ol>
@@ -2235,14 +2235,15 @@
 <li><strong>Port 8081 is no way round it.</strong> A browser cannot sign in there while it is on, not on the server either, and a script there that sends <code>ADMIN_TOKEN</code> to it has to use the <code>https://</code> address, with a certificate.</li>
 <li><strong>Programs need one too:</strong> an access token and <code>ADMIN_TOKEN</code> count only with a certificate of the same user (<code>ADMIN_TOKEN</code>: the admin's), in the API, in MCP and in the Claude Code plugin. The <a href="../agents/">registry</a> takes any user's certificate, besides the sign-in, and a program's with a sign-in of its own sandbox; also for the images that <code>REGISTRY_PUBLIC_PULL</code> lets anyone pull.</li>
 <li><strong>Inside a sandbox</strong> its programs have no certificate. They reach the registry without one, and the API with a token limited to that same sandbox, at the console's own address. Any other token needs one there too.</li>
-<li><strong>Not covered:</strong> SSH, and the TCP addresses of sandbox ports (<code>…-tcp</code>). A sandbox's Docker address (<code>…-docker</code>) has certificates of its own. A single-use link (an invitation, a project's <code>.p9m</code> folder) works without one. The <a href="#let-nobody-in-without-one">strict mode</a> closes all of these, but SSH to the server itself and an invitation.</li>
+<li><strong>Not covered:</strong> SSH, and the TCP addresses of sandbox ports (<code>…-tcp</code>). A sandbox's Docker address (<code>…-docker</code>) has certificates of its own. A single-use link (an invitation, a project's <code>.p9m</code> folder) works without one. The <a href="#let-nobody-in-without-one">strict mode</a> asks for one at SSH and the TCP addresses too, and closes the rest, but an invitation.</li>
 <li><strong>What cannot show one stops:</strong> Purgatorium as a connector in claude.ai, and <code>p9m sbx</code>. The <a href="../claude-desktop/">Claude desktop app's menu item</a> on Windows sends the certificate that is installed on the computer.</li>
 </ul>
 <h3 id="let-nobody-in-without-one">Let nobody in without one<a class="headerlink" href="#let-nobody-in-without-one" title="Permanent link">&para;</a></h3>
 <p>While the server only asks for a certificate, a stranger still reaches its sign-in page, which then refuses. In the <strong>strict mode</strong> a device that has none, or an expired one, gets no further than Traefik: <code>https://</code> addresses end the connection, and <code>http://</code> ones only send on to <code>https://</code>. So what Purgatorium's own code gets to see comes from devices with a certificate of this server only; one that was revoked is refused there (<a href="../security/#strict">Security</a>).</p>
 <p>Turn on <strong>Ask everyone for a certificate</strong> first, and let everybody try it. Then choose <strong>Let nobody in without one</strong> on the same page. More stops then than above:</p>
 <ul>
-<li><strong>the <code>…-tcp</code> and <code>…-docker</code> addresses</strong> of the sandboxes, with a certificate too, and at once: so <a href="../shell-and-logs/">SSH into a sandbox</a>, the <a href="../claude-desktop/">Claude desktop app's sessions</a> in it, and <code>docker</code> and <code>docker compose</code> from your computer. The terminal and the files in the console and the API go on, and so does SSH to the server itself;</li>
+<li><strong>SSH and the other <code>…-tcp</code> addresses without a certificate</strong>, open connections at once. With yours, or with one for <a href="#programs">a program</a> in that sandbox, they open: <strong>Connect…</strong> in the sandbox's panel shows the commands. Not yet with Windows' own <code>ssh</code> (use WSL), nor for the <a href="../claude-desktop/">Claude desktop app's sessions</a>. SSH to the server itself goes on as before;</li>
+<li><strong>the <code>…-docker</code> addresses</strong>, with a certificate too: <code>docker</code> and <code>docker compose</code> from your computer;</li>
 <li><strong>an invitation link made before you turned this on</strong>, on a device that has no certificate yet: cancel it and make a new one;</li>
 <li><strong>whatever cannot show a certificate:</strong> claude.ai's connector, webhooks from outside, a feed reader, a visitor of a public app;</li>
 <li><strong>a sandbox that calls another sandbox's app</strong> at its public address;</li>
@@ -2254,7 +2255,8 @@
 <ul>
 <li>in the API and MCP with an <a href="#access-tokens">access token</a> <strong>limited to that sandbox</strong>, which has to be one of the sandbox's owner, as the certificate is;</li>
 <li>in the registry with such a token or the sandbox's registry password: what may be pulled and pushed is as without a certificate;</li>
-<li>it opens the sandbox's <code>public</code> and <code>certificate</code> apps.</li>
+<li>it opens the sandbox's <code>public</code> and <code>certificate</code> apps;</li>
+<li>in the <a href="#let-nobody-in-without-one">strict mode</a> it opens the sandbox's SSH and its other <code>…-tcp</code> addresses, where the service's own login still follows.</li>
 </ul>
 <p>It opens no console, no Hub and no other sandbox, and no other token counts with it. A program that needs more, such as a script with <code>ADMIN_TOKEN</code> or a token for all your sandboxes, needs the <code>.pem</code> of a user's certificate: make one for <em>a device of a user</em>, and open <strong>For a program</strong> under the file. Whoever gets that one and the token can do all that the user can.</p>
 <p>Keep it as a secret, readable by its user only (<code>chmod 600</code>), one file for each program, so that one can be revoked alone.</p>
@@ -2277,6 +2279,10 @@
 <tr>
 <td>MCP</td>
 <td><code>scripts/mcp-stdio.mjs</code> with <code>P9M_CERT=/path/to/program.pem</code> (<a href="../mcp/">MCP</a>)</td>
+</tr>
+<tr>
+<td><code>ssh</code>, <code>psql</code>, <code>redis-cli</code> in the strict mode</td>
+<td>Save it as <code>~/client.pem</code>; <strong>Connect…</strong> in the sandbox's panel has the commands</td>
 </tr>
 <tr>
 <td><code>docker login</code>, <code>pull</code>, <code>push</code></td>

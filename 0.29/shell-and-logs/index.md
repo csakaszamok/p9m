@@ -2,7 +2,7 @@
 
 ## SSH into a sandbox
 
-Every sandbox runs an sshd: root, keys only, at `<name>-shell-tcp.<domain>:443` (the same TLS gateway as the TCP addresses). Add your public keys under **Settings → SSH keys** in the left menu (`/settings/ssh-keys`, API `GET/POST/DELETE /ssh-keys`): they let you into all your sandboxes, and a change takes effect at once. A create request can add keys for that sandbox only (`ssh_keys`, or **Advanced → Extra SSH public keys**). Inside, `docker` talks to the sandbox's own Docker. In the [strict mode](https://csakaszamok.github.io/p9m/0.29/web-ui/#let-nobody-in-without-one) of the client certificates this address is closed; the [terminal in the browser](#terminal-in-the-browser) works.
+Every sandbox runs an sshd: root, keys only, at `<name>-shell-tcp.<domain>:443` (the same TLS gateway as the TCP addresses). Add your public keys under **Settings → SSH keys** in the left menu (`/settings/ssh-keys`, API `GET/POST/DELETE /ssh-keys`): they let you into all your sandboxes, and a change takes effect at once. A create request can add keys for that sandbox only (`ssh_keys`, or **Advanced → Extra SSH public keys**). Inside, `docker` talks to the sandbox's own Docker. In the [strict mode](https://csakaszamok.github.io/p9m/0.29/web-ui/#let-nobody-in-without-one) of the client certificates `openssl` has to show one too: yours, or one for [a program](https://csakaszamok.github.io/p9m/0.29/web-ui/#programs) in that sandbox, with `-cert ~/client.pem` at the end of its command. Windows' own `ssh`, below, cannot do that yet: use WSL there, or the [terminal in the browser](#terminal-in-the-browser).
 
 ```
 ssh -o ProxyCommand="openssl s_client -quiet -connect %h:443 -servername %h" root@<name>-shell-tcp.<domain>
