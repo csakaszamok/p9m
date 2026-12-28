@@ -61,11 +61,21 @@ async function connectAsDocker(port: number, servername: string, own: { cert: st
   const under = net.connect(port, '127.0.0.1').on('error', () => {})
   closers.push(() => under.destroy())
   const socket = new Duplex({ read() { under.resume() }, write(c, _e, cb) { under.write(c, cb) }, final(cb) { cb() }, destroy(e, cb) { under.destroy(); cb(e) } })
-  under.on('data', c => { if (!socket.push(c)) under.pause() }).on('end', () => socket.push(null)).on('close', () => socket.destroy())
+  under.on('data', c => { if (!socket.push(c)) under.pause() }).on('end', () => socket.push(null)).on('close', () => { if (!under.readableEnded) socket.destroy() })
   const s = tls.connect({ socket, servername, rejectUnauthorized: false, ...own }).on('error', () => {})
   await new Promise<void>((resolve, reject) => { s.once('secureConnect', resolve); s.once('close', () => reject(new Error('closed'))) })
   return s
 }
+/** A tunnel as the sandboxes' (frp): as soon as one way has ended, it closes both */
+async function tunnel(to: number) {
+  const s = net.createServer({ allowHalfOpen: true }, a => {
+    const b = net.connect({ port: to, host: '127.0.0.1', allowHalfOpen: true })
+    for (const [from, on] of [[a, b], [b, a]]) from.on('error', () => {}).on('data', d => { if (!on.write(d)) { from.pause(); on.once('drain', () => from.resume()) } }).on('end', () => { a.destroySoon(); b.destroySoon() }).on('close', () => on.destroySoon())
+  })
+  await new Promise<void>(r => s.listen(0, '127.0.0.1', r)); closers.push(() => s.close())
+  return { port: (s.address() as net.AddressInfo).port, open: () => new Promise<number>((resolve, reject) => { s.getConnections((e, n) => { if (e) reject(e); else resolve(n) }) }) }
+}
+const MUCH = Buffer.alloc(3_000_000, 'x')
 const says = (s: tls.TLSSocket, text: string) => new Promise<string>((resolve, reject) => { s.once('data', d => resolve(d.toString())); s.once('close', () => reject(new Error('closed'))); s.write(text) })
 const ends = (s: net.Socket) => new Promise<void>(r => { if (s.destroyed) r(); else s.once('close', () => r()) })
 
@@ -143,16 +153,17 @@ describe('p9m-gateway asks the web', () => {
     const dockerd = tls.createServer({ key: its.serverKey, cert: its.serverCert, ca: its.caCert, requestCert: true, rejectUnauthorized: true, allowHalfOpen: true }, s => {
       s.on('error', () => {})
       s.write(`${s.getPeerCertificate().subject.CN}: `)
-      s.pipe(s, { end: false })
+      s.once('data', d => { if (d.toString() === 'much') s.end(MUCH); else { s.write(d); s.pipe(s, { end: false }) } })
       // As `docker exec -i` with its input at an end: the answer comes after it
       s.on('end', () => setTimeout(() => s.end(', and the end'), 100))
     })
     await new Promise<void>(r => dockerd.listen(0, '127.0.0.1', r)); closers.push(() => dockerd.close())
+    const at = await tunnel((dockerd.address() as net.AddressInfo).port)
     const ca = certPair('the CA'), ann = certPair('ann', { cn: 'the CA', key: ca.key }), stranger = certPair('ann')
-    let opens = false, counts = true, keysFor = 'p9m-a', to = ''
+    let opens = false, counts = true, keysFor = 'p9m-a', to = '', key = its.clientKey
     const w = await web({ engine: async ({ pass }) => {
       expect(pass).toBe('signed')
-      return opens ? { host: '127.0.0.1', port: (dockerd.address() as net.AddressInfo).port, name: 'p9m-a', sealed: sealTo(to, keysFor, JSON.stringify({ ca: its.caCert, cert: its.clientCert, key: its.clientKey, servername: 'not its own to say' })) } : null
+      return opens ? { host: '127.0.0.1', port: at.port, name: 'p9m-a', sealed: sealTo(to, keysFor, JSON.stringify({ ca: its.caCert, cert: its.clientCert, key, servername: 'not its own to say' })) } : null
     } })
     const g = await gateway(w.path, { counts: async () => counts, pass: async a => { to = a.to; return counts ? 'signed' : null } })
     const port = await g.port(), docker = (who?: { cert: string; key: string }) => connect(port, 'a-docker-tcp.x.test', who)
@@ -178,11 +189,28 @@ describe('p9m-gateway asks the web', () => {
     s.end()
     await ends(s)
     expect(said.join('')).toBe('p9m-client: hi, and the end')
+    // A long answer and then the end, to a client that reads slowly: all of it comes
+    const slow = await docker(ann)
+    let got = 0
+    slow.on('data', d => { got += d.length; slow.pause(); setTimeout(() => slow.resume(), 1) })
+    slow.write('much')
+    await new Promise<void>(r => slow.once('end', r).once('close', r))
+    expect(got).toBe('p9m-client: '.length + MUCH.length)
     // Sealed about another sandbox: it goes nowhere, and the gateway goes on
     keysFor = 'p9m-b'
     await ends(await docker(ann))
     keysFor = 'p9m-a'
-    await vi.waitFor(async () => expect(await says(await docker(ann), 'x')).toContain('p9m-client'))
+    const again = await docker(ann)
+    expect(await says(again, 'x')).toContain('p9m-client')
+    // Keys that nobody can use: it ends, and the gateway goes on
+    key = 'not a key'
+    await ends(await docker(ann))
+    key = its.clientKey
+    const last = await docker(ann)
+    expect(await says(last, 'x')).toContain('p9m-client')
+    // Who has left leaves nothing open behind the gateway
+    for (const c of [again, last]) c.destroy()
+    await vi.waitFor(async () => expect(await at.open()).toBe(0))
     expect(g.said.join('\n')).not.toMatch(/PRIVATE KEY|BEGIN/)
   }, 30_000)
   it('it listens only once it has the certificate; another one after the web started again', async () => {

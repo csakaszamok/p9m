@@ -202,6 +202,32 @@ describe('keepAlive (SSH)', () => {
   })
 })
 
+describe('a client that reads slowly', () => {
+  // The other side sends its answer and closes at once
+  const much = Buffer.alloc(3_000_000, 'x')
+  const read = (port: number, servername: string) => new Promise<number>(resolve => {
+    let got = 0
+    const c = tls.connect({ port, host: '127.0.0.1', servername, rejectUnauthorized: false })
+    c.on('error', () => {}).on('data', d => { got += d.length; c.pause(); setTimeout(() => c.resume(), 1) }).on('close', () => resolve(got))
+    closers.push(() => c.destroy())
+  })
+  async function listening(s: net.Server) {
+    await new Promise<void>(r => s.listen(0, '127.0.0.1', r)); closers.push(() => s.close())
+    return (s.address() as net.AddressInfo).port
+  }
+  it('gets all of the answer at a -tcp address', async () => {
+    const up = await listening(net.createServer(s => { s.on('error', () => {}); s.end(much) }))
+    expect(await read(await gateway(async () => ({ host: '127.0.0.1', port: up })), 'shop-tcp.lvh.me')).toBe(much.length)
+  })
+  it('gets all of the answer at a -docker address', async () => {
+    const up = await listening(tls.createServer(creds, s => { s.on('error', () => {}); s.end(much) }))
+    const g = await startTcpGateway({ port: 0, host: '127.0.0.1', ...creds, resolve: async () => null, log: () => {},
+      passthrough: { match: sni => sni.endsWith('-docker.lvh.me'), resolve: async () => ({ host: '127.0.0.1', port: up }) } })
+    closers.push(() => g.close())
+    expect(await read((g.address() as net.AddressInfo).port, 'shop-docker.lvh.me')).toBe(much.length)
+  })
+})
+
 describe('passthrough (-docker names)', () => {
   // The sandbox's dockerd; valid for the -docker name the client asks for, as a real one is for its context
   const upstreamCreds = selfSigned('dockerd.internal', ['shop-docker.lvh.me'])

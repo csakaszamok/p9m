@@ -182,7 +182,7 @@ export function startTcpGateway(opts: {
     const d: Duplex = new Duplex({
       read() { sock.resume() },
       write(chunk, _enc, cb) { sock.write(chunk, cb) },
-      final(cb) { sock.end(); cb() },
+      final(cb) { sock.end(() => cb()) },
       destroy(err, cb) { sock.destroy(); cb(err) },
     })
     d.emit = function (this: Duplex, ...event: Parameters<typeof emit>) {
@@ -196,6 +196,27 @@ export function startTcpGateway(opts: {
     sock.on('data', chunk => { if (!d.push(chunk)) sock.pause() })
     sock.on('end', () => d.push(null))
     sock.on('close', () => d.destroy())
+    return d
+  }
+
+  /**
+   * The way to a sandbox's dockerd. The end of the input is said in TLS alone, as Docker's own command says it: the tunnel
+   * to the sandbox (frp) closes both ways as soon as the TCP says that one has ended, and an answer after that is lost.
+   */
+  function throughTunnel(host: string, port: number): Duplex {
+    const sock = net.connect(port, host)
+    const d: Duplex = new Duplex({
+      // Closed when the TLS over it is: before that, what nobody has read of the answer yet would go with it
+      autoDestroy: false,
+      read() { sock.resume() },
+      write(chunk, _enc, cb) { sock.write(chunk, cb) },
+      final(cb) { cb() },
+      destroy(err, cb) { sock.destroy(); cb(err) },
+    })
+    sock.on('data', chunk => { if (!d.push(chunk)) sock.pause() })
+    sock.on('end', () => d.push(null))
+    sock.on('error', err => d.destroy(err))
+    sock.on('close', () => { if (!sock.readableEnded) d.destroy() })
     return d
   }
 
@@ -272,13 +293,15 @@ export function startTcpGateway(opts: {
       if (!target) { if (own) logNoTarget(sni); else log(`${sni || '(no SNI)'}: no such address`); secure.destroy(); return }
       if (secure.destroyed) return // the client left while we were resolving (waking)
       let upstream: net.Socket
+      const tunnel = target.tls && throughTunnel(target.host, target.port)
       // Throws for keys it cannot use: they are read from the sandbox's folder
-      try { upstream = target.tls ? tls.connect({ ...target.tls, host: target.host, port: target.port }) : net.connect(target.port, target.host) } catch (err) {
-        log(`${sni}: ${err instanceof Error ? err.message : err}`); secure.destroy(); return
+      try { upstream = tunnel ? tls.connect({ ...target.tls, socket: tunnel }) : net.connect(target.port, target.host) } catch (err) {
+        log(`${sni}: ${err instanceof Error ? err.message : err}`); tunnel?.destroy(); secure.destroy(); return
       }
       upstream.on('error', err => { log(`${sni} → ${target!.host}:${target!.port}: ${err.message}`); secure.destroy() })
       secure.on('close', () => upstream.destroy())
-      upstream.on('close', () => secure.destroy())
+      // Not at once: who reads slowly gets the end of the answer too
+      for (const over of ['end', 'close']) upstream.on(over, () => secure.destroySoon())
       const keepAlive = own ? own.keepAlive : opts.keepAlive
       upstream.once(target.tls ? 'secureConnect' : 'connect', () => {
         log(`${sni} → ${target!.host}:${target!.port}`)
