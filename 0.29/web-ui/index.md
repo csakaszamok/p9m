@@ -61,7 +61,7 @@ The users' own address (`USER_HOST`) stays as it is, with its own sign-in. The O
 
 With client certificates a stolen password alone opens nothing: the console, the Hub and the sandboxes' apps then also need a certificate on the device. Nothing needs one until the admin turns it on. From the first certificate on, though, a browser that has one of this server may ask which one to use, at every address of it; a browser without one shows nothing.
 
-**Settings → mTLS certificates** (`/settings/certificates`) lists yours, and for the admin everyone's. **+ New certificate** asks for the device's name, what it **Opens**, and the admin for the user too. *Everything* is for the user's own device. *The apps of* one sandbox is for a guest, such as a customer: it opens nothing else ([With a certificate](https://csakaszamok.github.io/p9m/0.29/app-access/#with-a-certificate)). There are two ways to get it onto the device:
+**Settings → mTLS certificates** (`/settings/certificates`) lists yours, and for the admin everyone's. **+ New certificate** asks whom it is **For**. *A device of a user* opens everything; the admin can name another user. *A guest*, such as a customer, opens the apps of one sandbox and nothing else ([With a certificate](https://csakaszamok.github.io/p9m/0.29/app-access/#with-a-certificate)). *A program or an agent* works in one sandbox ([Programs](#programs)). There are two ways to get it onto the device:
 
 - **Invitation link:** open the link on the device. It shows the steps for Windows, Mac, iPhone and Android, and gives the certificate with its password. It works once, within 24 hours, also while the server asks everyone for a certificate, and needs HTTPS (an `https://` `PUBLIC_URL`). A preview of the link in a chat program does not use it up. Whoever opens it first can take the certificate, so send it in a private message to that person only. If somebody says that their link was used already, and not by them, revoke the certificate it gave. **Open invitations** lists the links that nobody has used, with **Cancel** for each.
 - **Create a file:** it gives, once, a `.p12` file and its password. Open the file on the device, and type the password there.
@@ -72,7 +72,7 @@ A **green shield** beside the account button says that this browser came with a 
 
 On an iPhone only Safari can use a certificate, on Android Chrome can and Firefox cannot. Firefox on a computer has its own list of certificates, in its settings.
 
-A certificate is for one device of one user, and is valid for a year. A user has at most 20 at a time, open invitations included. **Revoke** ends one for good, at once, for a lost device for example. One for the apps of a sandbox ends when that sandbox is removed, and so do its open invitations. A page that is open already, such as a terminal, stays open until it is closed. A personal access token can neither make nor revoke one, nor an invitation.
+A certificate is for one device of one user, and is valid for a year. A user has at most 20 at a time, open invitations included. **Revoke** ends one for good, at once, for a lost device for example. One for a guest or a program in a sandbox ends when that sandbox is removed, and so do its open invitations. A page that is open already, such as a terminal, stays open until it is closed. A personal access token can neither make nor revoke one, nor an invitation.
 
 **Two accounts on one computer** (two browser profiles, for example) need a certificate each: one counts only for the user it was made for. Install both. Chrome and Edge on Windows and Mac use the computer's list, so every profile sees both, and the browser asks which one to use: in each profile choose that of the account you sign in with there. The browser remembers it until it is closed. If you chose the wrong one, the sign-in page says whose it was: close all windows of the browser and open the page again.
 
@@ -92,14 +92,22 @@ Give everyone who opens the console, the Hub or an app a certificate before that
 So these stop working for a program that has no certificate: every access token (below), a webhook or an API call to an app, the Hub's feeds in a reader, and an [app ticket](https://csakaszamok.github.io/p9m/0.29/app-access/#from-an-agent-a-script-or-ci) opened with `curl`. `curl` and many programs can be given one (`curl --cert`). An app's page that calls another app from the browser gets no answer either: browsers show no certificate in such a request, unless it is sent with credentials and needs no preflight. An app never sees the certificate.
 
 - **Port 8081 is no way round it.** A browser cannot sign in there while it is on, not on the server either, and a script there that sends `ADMIN_TOKEN` to it has to use the `https://` address, with a certificate.
-- **Programs need one too:** an access token and `ADMIN_TOKEN` count only with a certificate of the same user (`ADMIN_TOKEN`: the admin's), in the API, in MCP and in the Claude Code plugin. The [registry](https://csakaszamok.github.io/p9m/0.29/agents/index.md) takes any valid certificate, besides the sign-in; also for the images that `REGISTRY_PUBLIC_PULL` lets anyone pull.
+- **Programs need one too:** an access token and `ADMIN_TOKEN` count only with a certificate of the same user (`ADMIN_TOKEN`: the admin's), in the API, in MCP and in the Claude Code plugin. The [registry](https://csakaszamok.github.io/p9m/0.29/agents/index.md) takes any user's certificate, besides the sign-in, and a program's with a sign-in of its own sandbox; also for the images that `REGISTRY_PUBLIC_PULL` lets anyone pull.
 - **Inside a sandbox** its programs have no certificate. They reach the registry without one, and the API with a token limited to that same sandbox, at the console's own address. Any other token needs one there too.
 - **Not covered:** SSH, and the TCP addresses of sandbox ports (`…-tcp`). A sandbox's Docker address (`…-docker`) has certificates of its own. A single-use link (an invitation, a project's `.p9m` folder) works without one.
 - **What cannot show one stops:** Purgatorium as a connector in claude.ai, and `p9m sbx`. The [Claude desktop app's menu item](https://csakaszamok.github.io/p9m/0.29/claude-desktop/index.md) on Windows sends the certificate that is installed on the computer.
 
 ### Programs
 
-Make a certificate on **Settings → mTLS certificates → + New certificate → Create a file**, open **For a program** and download the `.pem` file (the page of an [invitation link](#certificates) has it too, for who has no such page): the certificate and its key, without a password. Keep it as a secret, readable by its user only (`chmod 600`), one file for each program, so that one can be revoked alone.
+On **Settings → mTLS certificates → + New certificate** choose **A program or an agent** and its sandbox, then **Create a file**, and download the `.pem` file (the page of an [invitation link](#certificates) gives it too, for who has no such page): the certificate and its key, without a password. It counts only in that sandbox:
+
+- in the API and MCP with an [access token](#access-tokens) **limited to that sandbox**, which has to be one of the sandbox's owner, as the certificate is;
+- in the registry with such a token or the sandbox's registry password: what may be pulled and pushed is as without a certificate;
+- it opens the sandbox's `public` and `certificate` apps.
+
+It opens no console, no Hub and no other sandbox, and no other token counts with it. A program that needs more, such as a script with `ADMIN_TOKEN` or a token for all your sandboxes, needs the `.pem` of a user's certificate: make one for *a device of a user*, and open **For a program** under the file. Whoever gets that one and the token can do all that the user can.
+
+Keep it as a secret, readable by its user only (`chmod 600`), one file for each program, so that one can be revoked alone.
 
 | Program                        | How                                                                                                                                                                                                                                                                                                          |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -108,7 +116,9 @@ Make a certificate on **Settings → mTLS certificates → + New certificate →
 | MCP                            | `scripts/mcp-stdio.mjs` with `P9M_CERT=/path/to/program.pem` ([MCP](https://csakaszamok.github.io/p9m/0.29/mcp/index.md))                                                                                                                                                                                    |
 | `docker login`, `pull`, `push` | Save it twice, as `client.cert` and as `client.key`, in `/etc/docker/certs.d/registry.example.com/` (with the port, `registry.example.com:8443`, where it is not 443) on the machine with the Docker engine (rootless: `~/.config/docker/certs.d/…`; Docker Desktop: `~/.docker/certs.d/…`, then restart it) |
 
-The `curl.exe` of Windows itself reads no `.pem`: use Git Bash's, or give it the `.p12` file (`--cert file.p12:password`).
+The `curl.exe` of Windows itself reads no `.pem`: use Git Bash's, or, with a user's certificate, give it the `.p12` file (`--cert file.p12:password`).
+
+Docker shows one certificate for each registry. So a computer whose Docker pushes to several of your sandboxes needs a user's certificate there.
 
 **The way back in**, when no certificate of yours works any more: on the server, in the install directory,
 

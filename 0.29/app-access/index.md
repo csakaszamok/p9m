@@ -69,7 +69,7 @@ To show one app to a customer who has no account here, give them a certificate f
       p9m.access: certificate
 ```
 
-1. On **Settings → mTLS certificates** choose **+ New certificate**, and under **Opens** the sandbox.
+1. On **Settings → mTLS certificates** choose **+ New certificate**, **A guest**, and the sandbox.
 1. Send them the **Invitation link** in a private message, and the app's address. The link puts the certificate on their device ([Certificates](https://csakaszamok.github.io/p9m/0.29/web-ui/#certificates)).
 1. They open the app's address, and the browser asks which certificate to use. There is nothing to sign in to.
 1. **What it opens:** the `certificate` apps of that one sandbox, and while the server asks everyone for a certificate its `public` ones too. Not its `domain`, `invited` and `owner` apps, not another sandbox, the console, the Hub, the registry or an access token.
