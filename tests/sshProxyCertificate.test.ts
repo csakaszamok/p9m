@@ -39,6 +39,8 @@ describe.skipIf(process.platform !== 'win32')('p9m-ssh.ps1: a server that lets n
       const files = which.split('-').filter(Boolean).map(i => `new X509Certificate2(@"${path.join(dir, `${i}.p12`)}", "${words[Number(i)]}")`)
       fs.writeFileSync(path.join(dir, `proxy${which}.ps1`), script.replace(list, () => `in new X509Certificate2[] { ${files.join(', ')} })`))
     }
+    // And one where reading the list fails
+    fs.writeFileSync(path.join(dir, 'proxyunreadable.ps1'), script.replace(list, () => `in new X509Certificate2[] { new X509Certificate2(@"${path.join(dir, 'not-there.p12')}") })`))
     ca = JSON.parse(fs.readFileSync(path.join(dir, 'now', 'certificates.json'), 'utf8')).ca.cert
     sshd = net.createServer(s => {
       s.on('error', () => {})
@@ -89,14 +91,14 @@ describe.skipIf(process.platform !== 'win32')('p9m-ssh.ps1: a server that lets n
     revoked = [ANN]
     const r = await go('2-0')
     expect(r).toMatchObject({ code: 1, out: '' })
-    expect(r.err).toMatch(/^p9m: the server closed the connection\. It took none of the client certificates on this computer \(.*ann@x\.test.*; .*p9m-shop.*\)/)
+    expect(r.err).toMatch(/^p9m: the server closed the connection before the sandbox answered\. Either the client certificate shown does not open it \(.*ann@x\.test.*; .*p9m-shop.*\).*Or the sandbox is not there, or did not start/)
     expect(shown).toHaveLength(2)
     expect(heard).toEqual([])
   }, 60_000)
-  it('a server that asks for none is shown none', async () => {
+  it("Windows' list is read only for a server that asks for one; a list that cannot be read is said as such", async () => {
+    expect((await go('unreadable')).err).toMatch(/CryptographicException/)
     ca = null
-    expect(await go('0-1')).toEqual({ code: 0, out: `${BANNER}and goodbye`, err: '' })
-    expect(shown).toEqual([])
+    expect(await go('unreadable')).toEqual({ code: 0, out: `${BANNER}and goodbye`, err: '' })
   }, 60_000)
   it("Windows' own ssh gets through it, past another account's certificate", async () => {
     const ssh = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'OpenSSH', 'ssh.exe')

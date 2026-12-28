@@ -857,8 +857,9 @@ describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1: client certifica
   it('in the strict mode, where the server ends the connection instead: the next one is tried, and what is missing is said', async () => {
     expect(await go(ANN, '0,3', strict)).toEqual([ANN, ANN])
     expect(asked).toEqual([ANN, ANN])
-    expect((await go(ANN, '3', strict))[0]).toMatch(/^certificate: .*none on this computer is one it takes/)
-    expect((await go(ANN, '', strict))[0]).toMatch(/^certificate: .*this computer has none of yours/)
+    // With Windows' own words at the end, in its language: another TLS fault looks the same
+    expect((await go(ANN, '3', strict))[0]).toMatch(/^certificate: .*none on this computer is one it takes.*run the install line again \(.*SSL\/TLS.*\)$/)
+    expect((await go(ANN, '', strict))[0]).toMatch(/^certificate: .*this computer has none of yours.*install the file \(.*SSL\/TLS.*\)$/)
   }, 60_000)
 })
 

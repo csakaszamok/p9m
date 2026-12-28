@@ -55,8 +55,8 @@ public static class P9mSsh {
       // Called once before the server has said anything, and again, with the names of the CAs it takes, when it asks for one
       var tls = new SslStream(tcp.GetStream(), false, (sender, cert, chain, errors) => true, (sender, name, local, remote, issuers) => {
         if (issuers == null || issuers.Length == 0) return null;
-        asked = true;
         if (left == null) left = Mine();
+        asked = true;
         left.RemoveAll(c => Array.IndexOf(issuers, c.Issuer) < 0);
         if (left.Count > 0) shown = left[0];
         return shown;
@@ -71,7 +71,7 @@ public static class P9mSsh {
       if (left.Count > 0) continue;
       Console.Error.WriteLine(refused.Count == 0
         ? "p9m: this server lets nobody in without a client certificate, and Windows' list has none that it takes: open the .p12 file of yours on this computer (web UI: mTLS certificates, or an invitation link)"
-        : "p9m: the server closed the connection. It took none of the client certificates on this computer (" + String.Join("; ", refused.ToArray()) + "): it has to be the one of the sandbox's owner, and not revoked. Or that sandbox is not there");
+        : "p9m: the server closed the connection before the sandbox answered. Either the client certificate shown does not open it (" + String.Join("; ", refused.ToArray()) + "): it has to be the one of the sandbox's owner, and not revoked. Or the sandbox is not there, or did not start: see it in the web UI");
       Environment.Exit(1);
     }
   }

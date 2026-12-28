@@ -249,10 +249,14 @@ function Invoke-P9mOnce([string]$Method, [string]$Path, $Body, $Certificate) {
     } catch { }
     # Not a plain 401: the sign-in may be good, and installing again would not help. In the strict mode there is no answer
     # at all without one that the server takes: it ends the TLS, before anything was asked
-    if (($status -eq 401 -and $message -match 'certificate') -or (-not $status -and "$($failure.Exception.Status)" -eq 'SecureChannelFailure')) {
+    $ended = -not $status -and "$($failure.Exception.Status)" -eq 'SecureChannelFailure'
+    if (($status -eq 401 -and $message -match 'certificate') -or $ended) {
       $status = 'certificate'
+      $told = $message
       if ($Certificate) { $message = "this server asks for a client certificate of the user who signed in here, and none on this computer is one it takes, or the sign-in was revoked: get one from the server's admin (an invitation link), or run the install line again" }
       else { $message = "this server asks for a client certificate, and this computer has none of yours: make one in the web UI (mTLS certificates), or ask the server's admin for an invitation link, open it on this computer and install the file" }
+      # The only sign of it, and another TLS fault looks the same
+      if ($ended) { $message += " ($told)" }
     }
     # The status and the body ride along for the callers that act on them
     $thrown = New-Object Exception "Purgatorium ($Server): $message"
