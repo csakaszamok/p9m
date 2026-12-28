@@ -38,7 +38,7 @@ egress=$(sed -n "s/^export const EGRESS_IMAGE = '\(.*\)'$/\1/p" services/egress/
 docker build -q -t "$egress" images/egress >/dev/null
 # The next version: the same, but for its number. The second names keep the images that nobody could download again
 NEXT=${VERSION%.*}.$((${VERSION##*.} + 1))
-printf 'FROM ghcr.io/csakaszamok/p9m:%s\nUSER 0:0\nRUN sed -i "s/\\"version\\": \\"%s\\"/\\"version\\": \\"%s\\"/" /app/p9m/package.json && grep -q "\\"version\\": \\"%s\\"" /app/p9m/package.json\nUSER 10001:10001\n' \
+printf 'FROM ghcr.io/csakaszamok/p9m:%s\nUSER 0:0\nRUN sed -i "s/\\"version\\": \\"%s[^\\"]*\\"/\\"version\\": \\"%s\\"/" /app/p9m/package.json && grep -q "\\"version\\": \\"%s\\"" /app/p9m/package.json\nUSER 10001:10001\n' \
   "$VERSION" "$VERSION" "$NEXT" "$NEXT" | docker build -q -t "ghcr.io/csakaszamok/p9m:$NEXT" - >/dev/null
 docker tag "ghcr.io/csakaszamok/p9m:$NEXT" p9m-test-keep:p9m
 docker tag "$egress" p9m-test-keep:egress
