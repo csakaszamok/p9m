@@ -222,6 +222,27 @@ describe('client certificates', () => {
   })
 })
 
+describe('what p9m-gateway may ask', () => {
+  it('whether a certificate counts, whatever it opens, and nothing of whose it is', async () => {
+    const counts = (certificate: string) => core.forGateway.call('counts', { certificate })
+    const own = await make(session(ANN))
+    const forOne = async (program: boolean) => {
+      const r = await core.call('certificates.make', { proof: admin(), name: 'one', owner: ANN, sandbox: 'p9m-shop', ...(program ? { program } : {}) })
+      if ('error' in r) throw new Error(r.error)
+      return r
+    }
+    const program = await forOne(true), apps = await forOne(false)
+    for (const m of [own, program, apps]) expect(await counts(der(m))).toBe(true)
+    // The CA's own is on no list
+    for (const bad of ['', 'rubbish', Buffer.from('rubbish').toString('base64'), ca().raw.toString('base64')]) expect(await counts(bad)).toBe(false)
+    await core.call('certificates.revoke', { proof: session(ANN), id: own.info.id })
+    expect(await counts(der(own))).toBe(false)
+    expect(await counts(der(program))).toBe(true)
+    now = Date.parse(program.info.expires_at)
+    for (const m of [program, apps]) expect(await counts(der(m))).toBe(false)
+  })
+})
+
 describe('invitations at p9m-invite, while nobody gets in without a certificate', () => {
   // The admin scripts' proof: in strict a sign-in needs a certificate too
   const invite = async (proof = core.scriptProof(), more: { name: string; owner?: string; sandbox?: string } = { name: 'phone', owner: ANN }) => { const r = await core.call('invitations.make', { proof, ...more }); if ('error' in r) throw new Error(r.error); return r }

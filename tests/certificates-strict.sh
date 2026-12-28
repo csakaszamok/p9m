@@ -2,12 +2,15 @@
 # Integration test: the strict mode of the client certificates (docs/security.md): from outside nothing gets behind
 # Traefik without one. In front of p9m, and of a sandbox's apps and Docker, the kernel counts what Traefik sends there:
 #   - off, and with the switch on but not strict: something comes, so the counter counts, and the -docker address answers;
-#   - strict: nothing without a certificate, with another CA's or an expired one, on ports 80 and 443, at the -tcp and
-#     -docker addresses too; a connection opened before gets no further than a refusal;
+#   - strict: nothing without a certificate, with another CA's or an expired one, on ports 80 and 443, at the -docker
+#     address too; a connection opened before gets no further than a refusal;
+#   - the -tcp addresses, SSH among them, get as far as p9m-gateway, which asks for the certificate itself: a revoked one,
+#     another user's, another sandbox's and one for a sandbox's apps open nothing and wake nothing, the owner's and its
+#     program's do;
 #   - so with Traefik or p9m-login restarted or stopped, dynamic/console.yml broken, empty or gone, certificates.json
 #     lost, and strict.json with it: never open, until scripts/certificates.mjs off, which works without a certificate;
 #   - it does not go on while p9m's own port is open to the network;
-#   - a terminal and a followed log end within 10 seconds once the certificate they came with is revoked;
+#   - a terminal, a followed log and SSH end within 10 seconds once the certificate they came with is revoked;
 #   - from inside a sandbox the console is not there: no page, session, ADMIN_TOKEN or another token, only the sandbox's
 #     own token and the registry;
 #   - a device without a certificate opens an invitation link: the page and the certificate, once, from p9m-invite, at an
@@ -33,17 +36,20 @@ before_cleanup() {
   in_login sh -c 'test ! -f /app/data/login/kept.json || mv /app/data/login/kept.json /app/data/login/certificates.json' 2>/dev/null
   for _ in $(seq 20); do back_in >/dev/null 2>&1 && break; sleep 2; done
   local id; for id in ${limited_id:-} ${project_id:-}; do api DELETE "/tokens/$id" >/dev/null; done
+  [ -z "${OTHER:-}" ] || api DELETE "/sandboxes/$OTHER" >/dev/null
 }
 
 # The counters live in the containers' own network: on each start of p9m new ones
 nft_at() { docker run --rm -i --network "container:$1" --user 0 --cap-drop ALL --cap-add NET_ADMIN --entrypoint nft "$image" "${@:2}"; }
-places() { docker compose ps -q p9m p9m-gateway; [ -z "$FULL" ] || docker ps -q --filter "name=^$FULL-socat\$"; }
+GATE=p9m-gateway   # empty: not counted there
+places() { docker compose ps -q p9m $GATE; [ -z "$FULL" ] || docker ps -q --filter "name=^$FULL-(socat|frps)\$"; }
 runs() { [ "$(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" = true ]; }   # it may fall asleep meanwhile
-# A request over a connection that is open already counts too: every packet with something in it. On p9m's port 3001
-# Traefik also asks for its settings, every 2 s: there only the questions about a visitor (GET /auth/app)
+# What Traefik sends, and p9m-gateway to a sandbox. A request over a connection that is open already counts too: every
+# packet with something in it. On p9m's port 3001 Traefik also asks for its settings, every 2 s: there only the questions
+# about a visitor (GET /auth/app)
 count_anew() {
   local ips c
-  ips=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$(docker compose ps -q traefik)" | xargs | tr ' ' ',')
+  ips=$(docker compose ps -q traefik p9m-gateway | xargs docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' | xargs | tr ' ' ',')
   for c in $(places); do
     nft_at "$c" -f - <<<"table inet p9mtest
 delete table inet p9mtest
@@ -84,20 +90,47 @@ knock() {
     code=$(curl -s -m 10 -o /dev/null -w '%{http_code}' -H "Host: $h" -H 'X-P9m-Inside: 1' "http://$IP/" || true); tried+=" 80/$h=$code"
     code=$(curl -s -m 10 -o /dev/null -w '%{http_code}' --request-target '*' -H "Host: $h" "http://$IP/" || true); tried+=" 80/$h/*=$code"
   done
-  for h in "$RAW-docker.$HOST_DOMAIN" "$RAW-db-tcp.$HOST_DOMAIN"; do if passed_on "$h"; then tried+=" 443/$h=open"; fi; done
+  if passed_on "$RAW-docker.$HOST_DOMAIN"; then tried+=" 443/$RAW-docker.$HOST_DOMAIN=open"; fi
   tried+=' '
 }
-# closed <what>: nothing gets behind Traefik. Purgatorium's own requests to a running sandbox do, now and then: a knock
-# that got through would count each time, so one quiet round of four is enough
-closed() {
+# ssh_at <certificate, or -> [seconds] [name]: SSH when the sandbox's sshd says hello through p9m-gateway, else nothing
+ssh_at() {
+  local cert=() l=
+  [ "$1" = - ] || cert=(-cert "$work/$1.pem")
+  IFS= read -r -t "${2:-5}" l < <(exec timeout "${2:-5}" openssl s_client -quiet -connect "$IP:443" -servername "${3:-$RAW-shell-tcp}.$HOST_DOMAIN" "${cert[@]}" </dev/null 2>/dev/null) || true
+  case "$l" in SSH-*) echo SSH ;; '') echo nothing ;; *) echo "something else" ;; esac
+}
+knock_tcp() {
+  local h c said pids=()
+  tried=
+  # Side by side: where Traefik has no way there, it finishes the handshake itself and says nothing, so each waits to its end
+  for h in "$RAW-shell-tcp" "$RAW-db-tcp" no-such-one-tcp; do for c in - other expired ${NOT_SSH:-}; do
+    ssh_at "$c" 8 "$h" > "$work/knock.$h.$c" & pids+=("$!")
+  done; done
+  wait "${pids[@]}" || true
+  for h in "$RAW-shell-tcp" "$RAW-db-tcp" no-such-one-tcp; do for c in - other expired ${NOT_SSH:-}; do
+    said=$(cat "$work/knock.$h.$c"); [ "$said" = nothing ] || tried+=" 443/$h/$c=open"
+  done; done
+  tried+=' '
+}
+# quiet <what> <knock or knock_tcp>. Purgatorium's own requests to a running sandbox get there, now and then: a knock that
+# got through would count each time, so one quiet round of four is enough
+quiet() {
   local n
   for _ in 1 2 3 4; do
-    count_anew; knock; n=$(counted)
+    count_anew; "$2"; n=$(counted)
     if grep -Eq ' 443/[^ ]*=([1235]..|40[0-35-9]|open) | 80/[^ ]*=(200|40[0-35-9]|5..) ' <<<"$tried"; then fail "$1: something answers:$tried"; fi
-    if [ "$n" = 0 ]; then pass "$1: nothing gets behind Traefik without a certificate"; return; fi
+    [ "$n" != 0 ] || return 0
     sleep 2
   done
-  fail "$1: $n packets came through behind Traefik (?: no telling):$tried"
+  fail "$1: $n packets came through (?: no telling), $2:$tried"
+}
+# closed <what>: nothing gets behind Traefik, and at the -tcp addresses nothing behind p9m-gateway. $web: what the web's
+# addresses answered
+closed() {
+  quiet "$1" knock; web=$tried
+  GATE=; quiet "$1" knock_tcp; GATE=p9m-gateway
+  pass "$1: nothing gets behind Traefik without a certificate, and at the -tcp addresses nothing past p9m-gateway"
 }
 
 echo ""
@@ -112,6 +145,8 @@ if [ "${SANDBOX:-}" != off ]; then
   code=$(api POST /sandboxes -d '{"template":"empty","idle_timeout":"2m"}')
   FULL=$(name_of "$(cat "$work/body")") || { unnamed "create"; fail "create a sandbox: $code $(said)"; }
   RAW=${FULL#p9m-}; PUB="$RAW-pub.$HOST_DOMAIN"
+  # Another one, only for a certificate of it
+  code=$(api POST /sandboxes -d '{"template":"empty","idle_timeout":"2m"}'); OTHER=$(name_of "$(cat "$work/body")") || { OTHER=; fail "create another sandbox: $code $(said)"; }
   for _ in $(seq 60); do sbx "$FULL" docker info >/dev/null 2>&1 && break; sleep 2; done
   printf 'services:\n  pub:\n    image: ghcr.io/traefik/whoami:latest\n    ports: ["8081:80"]\n    labels: { p9m.subdomain: pub, p9m.access: public }\n    restart: unless-stopped\n' |
     sbx -i "$FULL" sh -c 'mkdir -p /root/apps && cd /root/apps && cat > docker-compose.yml && docker compose up -d' > "$work/apps" 2>&1 || fail "the app does not start: $(tail -5 "$work/apps")"
@@ -137,7 +172,12 @@ token=$(jq -r .token "$work/body"); token_id=$(jq -r .id "$work/body")
 # A knock may wake the sandbox, and what has just started has no counter yet: then once more
 open_as() { local n; for _ in 1 2 3 4 5 6; do count_anew; knock; n=$(counted); [ "$n" = '?' ] || break; sleep 5; done; [[ "$n" =~ ^[1-9] ]] || fail "$1: the counter counts nothing ($n):$tried"; [ -z "$FULL" ] || docker_answers || fail "$1: the sandbox's Docker address does not answer"; }
 open_as off; grep -Eq " 443/$UI_HOST/-=(200|302) " <<<"$tried" || fail "off: the console:$tried"
-pass "off: the console and the sandbox's Docker answer, and the counter sees it"
+if [ -n "$FULL" ]; then
+  becomes SSH 60 "off: SSH without a certificate" ssh_at -
+  GATE=; count_anew; knock_tcp; n=$(counted); GATE=p9m-gateway
+  [[ "$n" =~ ^[1-9] ]] && [[ "$tried" == *" 443/$RAW-shell-tcp/-=open "* ]] || fail "off: the counter behind p9m-gateway counts nothing ($n):$tried"
+fi
+pass "off: the console, the sandbox's Docker and its SSH answer, and the counter sees it"
 becomes 200 30 "the switch on, once Traefik passes the certificate on" switch admin true
 BY=admin
 becomes 403 20 "an address without a certificate" at - "no-such-app.$HOST_DOMAIN" /
@@ -166,8 +206,28 @@ code=$(switch admin true strict); expect 200 "$code" "strict"
 becomes 000 20 "the console without a certificate" https - GET /login
 code=$(over_old /login); [[ "$code" =~ ^(403|closed)$ ]] || fail "a connection from before strict still gets $code"
 closed strict
-grep -q " 80/$UI_HOST=302 " <<<"$tried" || fail "port 80 does not send on to HTTPS:$tried"
+grep -q " 80/$UI_HOST=302 " <<<"$web" || fail "port 80 does not send on to HTTPS:$web"
 [ -z "$FULL" ] || ! docker_answers || fail "the sandbox's Docker address answers"
+
+if [ -n "$FULL" ]; then
+  # --- SSH, as the way into every -tcp address: whose certificate opens it
+  make program "" "$FULL" program; make visitor "" "$FULL"; make elsewhere "" "$OTHER" program; make gone
+  becomes SSH 30 "SSH with the owner's certificate" ssh_at admin
+  becomes SSH 30 "SSH with a certificate that is revoked in a moment" ssh_at gone
+  code=$(api DELETE "/certificates/$(cat "$work/gone.id")"); expect 200 "$code" "revoking it"
+  NOT_SSH="gone user visitor elsewhere"
+  quiet_ssh() { GATE=; quiet "$1" knock_tcp; GATE=p9m-gateway; }
+  quiet_ssh "SSH with a certificate that does not open this sandbox"
+  code=$(api GET "/sandboxes/$FULL/ssh-key"); expect 200 "$code" "the sandbox's own SSH key"; install -m 600 "$work/body" "$work/key"
+  install -m 600 "$work/program.program.pem" "$work/client.pem"
+  over_ssh() {
+    timeout 60 ssh -i "$work/key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+      -o ProxyCommand="openssl s_client -quiet -connect $IP:443 -servername %h${1:+ -cert $1}" "root@$RAW-shell-tcp.$HOST_DOMAIN" echo in </dev/null 2>"$work/why" || echo "not in"
+  }
+  becomes in 60 "ssh with the certificate of the sandbox's program" over_ssh "$work/client.pem"
+  [ "$(over_ssh)" = "not in" ] || fail "ssh gets in without a certificate"
+  pass "SSH opens with the certificate of the sandbox's owner and of its program, and with no other"
+fi
 
 code=$(me admin); expect 200 "$code" "the session with its certificate"
 code=$(me admin -H 'X-P9m-Inside: 1'); expect 200 "$code" "the same with a header of the inner entrance"
@@ -272,9 +332,9 @@ if [ -n "$FULL" ]; then
   pass "inside a sandbox: its own token and the registry, and no console"
 
   code=$(api POST "/sandboxes/$FULL/stop"); expect 200 "$code" "putting the sandbox to sleep"
-  for _ in $(seq 30); do [ "$(status)" != running ] && break; sleep 2; done
+  for _ in $(seq 30); do [ "$(status)" = exited ] && break; sleep 2; done
   closed "asleep"
-  [ "$(status)" != running ] || fail "a visitor without a certificate woke it"
+  [ "$(status)" = exited ] || fail "a visitor without a certificate, or SSH with one that does not open it, woke it"
   becomes 200 20 "asleep, the public app with a certificate" at user "$PUB" /
   if grep -q data-p9m-waiting "$work/body"; then
     grep -q ' data-ready-asks' "$work/body" || fail "the waiting page does not ask with the certificate"
@@ -295,18 +355,29 @@ if [ -n "$FULL" ]; then
   }
   stays terminal terminal -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' &
   stays logs logs/stream &
-  stay() { if [ -s "$work/terminal.open" ] && [ -s "$work/logs.open" ] && [ ! -e "$work/terminal.over" ] && [ ! -e "$work/logs.over" ]; then echo open; elif [ -s "$work/terminal.over" ] && [ -s "$work/logs.over" ]; then echo over; else echo "one of them"; fi; }
-  becomes open 30 "a terminal and the logs" stay
-  sleep 9; [ "$(stay)" = open ] || fail "a terminal and the logs, with their certificate: $(stay): $(head -c 300 "$work/terminal.open" "$work/logs.open" | tr -d '\0')"
+  # stays_ssh <file> <certificate>: sshd waits two minutes for who signs in
+  stays_ssh() { timeout 110 openssl s_client -quiet -connect "$IP:443" -servername "$RAW-shell-tcp.$HOST_DOMAIN" -cert "$work/$2.pem" </dev/null > "$work/$1.open" 2>/dev/null || true; date +%s > "$work/$1.over"; }
+  becomes SSH 60 "SSH once it is awake" ssh_at third
+  stays_ssh ssh third &
+  stays_ssh program program &
+  stay() { local w n=0 o=0; for w in terminal logs ssh; do [ ! -s "$work/$w.open" ] || n=$((n + 1)); [ ! -s "$work/$w.over" ] || o=$((o + 1)); done; case "$n $o" in '3 0') echo open ;; '3 3') echo over ;; *) echo "$n came, $o ended" ;; esac; }
+  becomes open 30 "a terminal, the logs and SSH" stay
+  sleep 9; [ "$(stay)" = open ] || fail "a terminal, the logs and SSH, with their certificate: $(stay): $(head -c 300 "$work/terminal.open" "$work/logs.open" | tr -d '\0')"
   t=$(date +%s)
   code=$(https admin DELETE "/certificates/$(cat "$work/third.id")" -H "Cookie: $session"); expect 200 "$code" "revoking the certificate they came with"
-  becomes over 20 "a terminal and the logs after that" stay
-  for w in terminal logs; do
+  becomes over 20 "a terminal, the logs and SSH after that" stay
+  for w in terminal logs ssh; do
     [ $(( $(cat "$work/$w.over") - t )) -le 10 ] || fail "$w: open for $(( $(cat "$work/$w.over") - t )) s after its certificate was revoked"
-    grep -aq 'does not count any more' "$work/$w.open" || fail "$w ends without saying why: $(tail -c 300 "$work/$w.open" | tr -d '\0')"
+    [ "$w" = ssh ] || grep -aq 'does not count any more' "$work/$w.open" || fail "$w ends without saying why: $(tail -c 300 "$work/$w.open" | tr -d '\0')"
   done
+  pass "a terminal, a followed log and SSH end with their certificate"
+  # What came with another one goes on, through a restart of the web service too
+  docker compose restart p9m > "$work/up" 2>&1 || fail "restarting p9m: $(cat "$work/up")"
+  answers || fail "p9m does not answer after its restart"
+  becomes 200 30 "the session after p9m's restart" me admin
+  sleep 5; [ -s "$work/program.open" ] && [ ! -e "$work/program.over" ] || fail "SSH with another certificate has ended: $(docker compose logs --no-color --tail 20 p9m-gateway)"
   woke=$(date +%s)   # a terminal keeps it awake
-  pass "a terminal and a followed log end with their certificate"
+  pass "SSH with a certificate that counts goes on, through a restart of the web service too"
 fi
 
 # --- What can go wrong at the server
@@ -347,8 +418,12 @@ closed "certificates.json put back"
 
 if [ -n "$FULL" ]; then
   # Nobody visits it: Purgatorium's own requests, with a certificate of their own, are what its idle time counts from
-  until [ "$(status)" != running ]; do [ $(( $(date +%s) - woke )) -lt 420 ] || fail "the sandbox does not fall asleep by itself"; sleep 3; done
+  until [ "$(status)" = exited ]; do [ $(( $(date +%s) - woke )) -lt 420 ] || fail "the sandbox does not fall asleep by itself"; sleep 3; done
   pass "the sandbox falls asleep by itself"
+  quiet_ssh "asleep again"
+  [ "$(status)" = exited ] || fail "SSH with a certificate that does not open it woke it"
+  becomes SSH 60 "SSH into the sleeping sandbox with its program's certificate" ssh_at program 60
+  pass "SSH wakes it, with a certificate that opens it only"
 fi
 
 invite later; later=${link#*#}
@@ -368,6 +443,7 @@ becomes 200 20 "a link from strict after the switch is off" at - "$INVITE" /invi
 code=$(asks /invite/look "$later"); expect 200 "$code" "looking at it there"
 code=$(api DELETE "/certificates/invitations/$invited"); expect 200 "$code" "cancelling it"
 open_as "off again"
+[ -z "$FULL" ] || becomes SSH 60 "SSH without a certificate after the switch is off" ssh_at - 30
 pass "certificates.mjs off is the way back in"
 
 echo ""

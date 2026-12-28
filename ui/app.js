@@ -1150,7 +1150,10 @@ function openConnectDialog(hostPort, { port, user, demoPassword, keyFile } = {})
     demoPassword && `Password: <code data-secret hidden>${esc(demoPassword)}</code> <button class="link" data-show>show</button>`].filter(Boolean)
   login.innerHTML = parts.join(' · ')
   login.hidden = !parts.length
-  for (const [key, text] of Object.entries(P9mPanel.connectTexts(hostPort, { user, keyFile, origin: location.origin }))) $(`[data-connect-${key}]`).textContent = text
+  const certificate = document.body.hasAttribute('data-strict')
+  for (const el of document.querySelectorAll('[data-connect-certificate]')) el.hidden = !certificate
+  $('[data-connect-windows]').hidden = certificate
+  for (const [key, text] of Object.entries(P9mPanel.connectTexts(hostPort, { user, keyFile, origin: location.origin, certificate }))) $(`[data-connect-${key}]`).textContent = text
   $('[data-connect-dialog]').showModal()
 }
 

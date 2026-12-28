@@ -315,3 +315,112 @@ describe('passthrough (-docker names)', () => {
   })
 })
 
+
+describe('while everybody has to show a certificate', () => {
+  const root = selfSigned('the CA'), foreign = selfSigned('the CA')
+  /** A client's, signed by that CA; days: until when */
+  function client(by = root, days = 1) {
+    const own = selfSigned('ann'), cert = forge.pki.certificateFromPem(own.cert)
+    cert.setIssuer([{ name: 'commonName', value: 'the CA' }])
+    cert.validity.notBefore = new Date(Date.now() - 2 * 86400e3); cert.validity.notAfter = new Date(Date.now() + days * 86400e3)
+    cert.sign(forge.pki.privateKeyFromPem(by.key), forge.md.sha256.create())
+    const pem = forge.pki.certificateToPem(cert)
+    return { key: own.key, cert: pem, der: pem.replace(/-----[^-]+-----|\s/g, '') }
+  }
+  const good = client()
+  /** What was asked, and a gateway that demands from the start on, or later */
+  async function strict(o: { ca?: string | null } = {}) {
+    const target = await echo(), lines: string[] = [], counted: string[] = [], resolved: Array<[string, string | null]> = []
+    const is = { ca: o.ca === undefined ? root.cert : o.ca, counts: async (_: string): Promise<boolean> => true }
+    const g = await startTcpGateway({
+      port: 0, host: '127.0.0.1', ...creds, log: l => lines.push(l), ca: () => is.ca,
+      counts: c => { counted.push(c); return is.counts(c) },
+      resolve: async (sni, _signal, _ip, certificate) => { resolved.push([sni, certificate]); return { host: '127.0.0.1', port: target.port } },
+      passthrough: { match: sni => sni.includes('-docker.'), resolve: async sni => { resolved.push([sni, null]); return { host: '127.0.0.1', port: target.port } } },
+    })
+    closers.push(() => g.close())
+    return { port: (g.address() as net.AddressInfo).port, is, lines, counted, resolved, got: target.got }
+  }
+  /** What comes back for 'ping', or 'closed' */
+  function knock(port: number, own: { key?: string; cert?: string } = {}, servername = 'shop-db-tcp.lvh.me', socket?: net.Socket) {
+    const s = tls.connect({ ...(socket ? { socket } : { port, host: '127.0.0.1' }), servername, ca: creds.cert, key: own.key, cert: own.cert })
+    closers.push(() => s.destroy())
+    s.on('error', () => {})
+    const said = new Promise<string>(r => { s.once('data', d => r(d.toString())); s.once('close', () => r('closed')) })
+    s.once('secureConnect', () => s.write('ping'))
+    return { s, said, ended: new Promise<void>(r => s.once('close', () => r())) }
+  }
+
+  it('one of the CA that counts gets through, and resolve hears which', async () => {
+    const g = await strict()
+    expect(await knock(g.port, good).said).toBe('ping')
+    expect([g.counted, g.resolved]).toEqual([[good.der], [['shop-db-tcp.lvh.me', good.der]]])
+  })
+  it("none, another CA's, its own, an expired one, one not signed by the CA's key: nobody is asked about it, nothing is looked up", async () => {
+    const g = await strict()
+    for (const [what, own] of Object.entries({ none: {}, "another CA's": client(foreign), 'its own': selfSigned('ann'), expired: client(root, -1), 'signed by another key of the same name': client(foreign, 30) })) expect(await knock(g.port, own).said, what).toBe('closed')
+    expect([g.counted, g.resolved, g.got()]).toEqual([[], [], ''])
+  }, 15_000)
+  it('revoked, or nobody says: nothing is looked up', async () => {
+    const g = await strict()
+    g.is.counts = async () => false
+    expect(await knock(g.port, good).said).toBe('closed')
+    g.is.counts = async () => { throw new Error('p9m-login is down') }
+    expect(await knock(g.port, good).said).toBe('closed')
+    expect([g.counted.length, g.resolved]).toEqual([2, []])
+  })
+  it('a Postgres client is asked the same after its SSLRequest', async () => {
+    const g = await strict()
+    const start = async (own?: { key: string; cert: string }) => {
+      const raw = net.connect(g.port, '127.0.0.1'); raw.on('error', () => {})
+      raw.write(SSL_REQUEST)
+      expect((await new Promise<Buffer>(r => raw.once('data', r))).toString()).toBe('S')
+      return knock(0, own, 'shop-db-tcp.lvh.me', raw).said
+    }
+    expect([await start(), await start(good)]).toEqual(['closed', 'ping'])
+    expect(g.resolved).toHaveLength(1)
+  })
+  it("a name whose TLS is not ours is closed, whatever is shown, and strangers fill no log", async () => {
+    const g = await strict()
+    for (const own of [{}, good, good]) expect(await knock(g.port, own, 'shop-docker.lvh.me').said).toBe('closed')
+    for (let i = 0; i < 3; i++) expect(await knock(g.port).said).toBe('closed')
+    expect(g.resolved).toEqual([])
+    expect(g.lines).toHaveLength(2)
+  })
+  it('turned on: what came in without one ends, what showed one stays, also when it is off again', async () => {
+    const g = await strict({ ca: null })
+    const without = knock(g.port, good), docker = net.connect(g.port, '127.0.0.1')
+    docker.on('error', () => {}); closers.push(() => docker.destroy())
+    expect([await without.said, g.counted]).toEqual(['ping', []])
+    g.is.ca = root.cert
+    await without.ended
+    const shown = knock(g.port, good)
+    expect(await shown.said).toBe('ping')
+    g.is.ca = null
+    await new Promise(r => setTimeout(r, 1_500))
+    expect(await roundTrip(shown.s, 'pong')).toBe('pong')
+  })
+  it('revoked while it is open: it ends within ten seconds, and the others stay', async () => {
+    const g = await strict(), other = client()
+    const first = knock(g.port, good), second = knock(g.port, other)
+    expect([await first.said, await second.said]).toEqual(['ping', 'ping'])
+    const at = Date.now()
+    g.is.counts = async c => c !== good.der
+    await first.ended
+    expect(Date.now() - at).toBeLessThan(10_000)
+    expect(await roundTrip(second.s, 'pong')).toBe('pong')
+  }, 15_000)
+  it('nobody says any more whether it counts: it stays for a moment, and ends within ten seconds', async () => {
+    const g = await strict()
+    // Not in step with the questions, which go out every three seconds: the longest wait for the next one
+    await new Promise(r => setTimeout(r, 1_000))
+    const c = knock(g.port, good)
+    expect(await c.said).toBe('ping')
+    const at = Date.now()
+    g.is.counts = () => new Promise(() => {})
+    await new Promise(r => setTimeout(r, 4_000))
+    expect(await roundTrip(c.s, 'pong')).toBe('pong')
+    await c.ended
+    expect(Date.now() - at).toBeLessThan(10_000)
+  }, 20_000)
+})

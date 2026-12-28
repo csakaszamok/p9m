@@ -6,6 +6,7 @@ import path from 'node:path'
 import yaml from 'js-yaml'
 import { BESIDE_USERS } from '../services/besideUsers'
 import { GATEWAY_NAME } from '../services/gateway/port'
+import { FOR_GATEWAY_SOCKET } from '../services/login/invitesSocket'
 import { INVITE_NAME } from '../services/invite/port'
 import { GATEWAY_UID } from '../services/webData'
 
@@ -512,16 +513,18 @@ describe('docker-compose.yml', () => {
       expect([...Object.entries(services).filter(([n]) => n !== 'p9m-gateway').map(([, s]) => String(s.user)), ...Object.values(BESIDE_USERS)].filter(u => u.split(':').includes(String(GATEWAY_UID)))).toEqual([])
       expect(fs.readFileSync('Dockerfile', 'utf8')).toMatch(/adduser .*-u 10007 -G p9m-gateway p9m-gateway/)
     })
-    it("it has nothing to give away: no setting of .env, no key, and the web's socket for it alone", () => {
-      expect(gateway.environment).toEqual({ HOME: '/tmp', P9M_GATEWAY_SOCKET: '/run/p9m-gateway/gateway.sock' })
+    it("it has nothing to give away: no setting of .env, no key, and two sockets that are for it alone", () => {
+      expect(gateway.environment).toEqual({ HOME: '/tmp', P9M_GATEWAY_SOCKET: '/run/p9m-gateway/gateway.sock', P9M_LOGIN_GATEWAY_SOCKET: FOR_GATEWAY_SOCKET })
+      expect(services['p9m-login'].environment?.P9M_LOGIN_GATEWAY_SOCKET).toBe(FOR_GATEWAY_SOCKET)
+      expect(Object.keys(services).filter(n => (services[n].volumes ?? []).some(v => v.startsWith('p9m_login_gateway:'))).sort()).toEqual(['p9m-gateway', 'p9m-login', 'p9m-login-data'])
       expect(services.p9m.environment?.P9M_GATEWAY_SOCKET).toBe('/run/p9m-gateway/gateway.sock')
-      expect(gateway.volumes).toEqual(['p9m_gateway:/run/p9m-gateway:ro'])
+      expect(gateway.volumes).toEqual(['p9m_gateway:/run/p9m-gateway:ro', 'p9m_login_gateway:/run/p9m-login-gateway:ro'])
       expect((services.p9m as unknown as { depends_on: Record<string, unknown> }).depends_on['p9m-gateway']).toEqual({ condition: 'service_started' })
       expect(services.p9m.volumes).toContain('p9m_gateway:/run/p9m-gateway')
       expect(Object.keys(services).filter(n => (services[n].volumes ?? []).some(v => v.startsWith('p9m_gateway:'))).sort()).toEqual(['p9m', 'p9m-gateway', 'p9m-web-data'])
       expect([gateway.image, gateway.logging]).toEqual([services.p9m.image, services.p9m.logging])
       expect(gateway.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/gateway/run.ts'])
-      expect(gateway.depends_on).toEqual({ 'p9m-web-data': { condition: 'service_completed_successfully' } })
+      expect(gateway.depends_on).toEqual({ 'p9m-web-data': { condition: 'service_completed_successfully' }, 'p9m-login-data': { condition: 'service_completed_successfully' } })
     })
     it('the web takes none of those connections itself', () => {
       expect(fs.readFileSync('server.ts', 'utf8')).not.toContain('startTcpGateway')
@@ -588,7 +591,7 @@ describe('docker-compose.yml', () => {
       expect([lg.user, lg.read_only, lg.cap_drop, lg.cap_add, lg.security_opt, lg.tmpfs]).toEqual(['10002:10002', true, ['ALL'], undefined, ['no-new-privileges:true'], ['/tmp']])
       expect(lg.image).toBe(web.image)
       expect(lg.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/login/run.ts'])
-      expect(lg.volumes!.slice(1)).toEqual(['p9m_login:/run/p9m-login', 'p9m_login_scripts:/run/p9m-login-scripts', 'p9m_login_key:/run/p9m-login-key', 'p9m_login_invites:/run/p9m-login-invites'])
+      expect(lg.volumes!.slice(1)).toEqual(['p9m_login:/run/p9m-login', 'p9m_login_scripts:/run/p9m-login-scripts', 'p9m_login_key:/run/p9m-login-key', 'p9m_login_invites:/run/p9m-login-invites', 'p9m_login_gateway:/run/p9m-login-gateway'])
       expect(lg.healthcheck?.test).toEqual(['CMD', 'node', 'services/dockerFilter/check.cjs', '/run/p9m-login/login.sock'])
       // As the other two (above)
       expect(lg.healthcheck).toMatchObject({ interval: '10s', retries: 6, start_period: '60s' })

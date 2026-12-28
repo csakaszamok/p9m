@@ -1,4 +1,5 @@
 import http from 'node:http'
+import type { ForGatewayApi } from './forGateway'
 import type { InvitesApi } from './invites'
 import { bodyLimit, CallRefused, ProofRefused, type LoginApi, type LoginOps } from './ops'
 
@@ -78,3 +79,5 @@ export function createSocketLogin(o: { path: string; timeoutMs?: number; sockets
 
 /** p9m-invite's: the same way, over a socket that takes its four calls alone, and fewer at once (startInvitesServer): the rest wait here */
 export const createSocketInvites = (o: { path: string; timeoutMs?: number }): InvitesApi => createSocketLogin({ sockets: 16, ...o }) as unknown as InvitesApi
+/** p9m-gateway's, over its own (startForGatewayServer) */
+export const createSocketForGateway = (o: { path: string; timeoutMs?: number }): ForGatewayApi => createSocketLogin({ sockets: 16, ...o }) as unknown as ForGatewayApi

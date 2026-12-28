@@ -240,7 +240,7 @@ services:
   # the web and one for the admin scripts. No Docker, no port, and nobody else on its network, which is there for the
   # OIDC provider (services/login/main.ts).
   # One-shot, on every up, before p9m-login, p9m-web-data and p9m: moves the two lists from data/ into data/login at the
-  # first start of 0.26.0, never again (the web writes data/), and gives that folder and the three volumes to p9m-login
+  # first start of 0.26.0, never again (the web writes data/), and gives that folder and the volumes to p9m-login
   # (services/login/data.ts)
   p9m-login-data:
     image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.29.7-preview}
@@ -249,11 +249,12 @@ services:
     user: "0:0"
     volumes:
       - ./data:/app/data
-      # All four, where p9m-login has them
+      # All five, where p9m-login has them
       - p9m_login:/run/p9m-login
       - p9m_login_scripts:/run/p9m-login-scripts
       - p9m_login_key:/run/p9m-login-key
       - p9m_login_invites:/run/p9m-login-invites
+      - p9m_login_gateway:/run/p9m-login-gateway
     environment:
       # The release this file is from: a one-shot that does not get it refuses to start (services/login/select.ts)
       P9M_COMPOSE: "0.27"
@@ -290,10 +291,13 @@ services:
       - p9m_login_key:/run/p9m-login-key
       # Its socket for p9m-invite, which nobody else mounts: what an invitation link gives, and nothing more
       - p9m_login_invites:/run/p9m-login-invites
+      # Its socket for p9m-gateway, nobody else's either: whether a certificate counts, and nothing more
+      - p9m_login_gateway:/run/p9m-login-gateway
     environment:
       # tsx's own files
       HOME: /tmp
       P9M_LOGIN_INVITES_SOCKET: /run/p9m-login-invites/invites.sock
+      P9M_LOGIN_GATEWAY_SOCKET: /run/p9m-login-gateway/gateway.sock
       # No default: setup.sh writes a random one into .env
       ADMIN_TOKEN: ${ADMIN_TOKEN:?ADMIN_TOKEN is not set in .env - run ./setup.sh, it fills in a random one}
       SESSION_SECRET: ${SESSION_SECRET:-}
@@ -379,9 +383,10 @@ services:
     logging: *logging
 
   # The TLS-only TCP addresses of the sandboxes' ports (<http-name>-tcp.<apps domain>:443), their SSH, and their Docker APIs
-  # (<raw>-docker.<apps domain>:443), which Traefik passes through to it as they come (dynamic/console.yml; no route there
-  # while nobody gets in without a certificate). It asks the web where each goes, and holds nothing but the certificate
-  # the web gives it, in memory. Apart from the web, whose restart ends no SSH session (services/gateway)
+  # (<raw>-docker.<apps domain>:443), which Traefik passes through to it as they come (dynamic/console.yml). It asks the web
+  # where each goes, and holds nothing but the certificate the web gives it, in memory. While nobody gets in without a
+  # certificate it asks each visitor for one itself, and there is no way to the Docker APIs. Apart from the web, whose
+  # restart ends no SSH session (services/gateway)
   p9m-gateway:
     image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.29.7-preview}
     entrypoint: ["node_modules/.bin/tsx", "services/gateway/run.ts"]
@@ -390,10 +395,13 @@ services:
     volumes:
       # The web's socket for it
       - p9m_gateway:/run/p9m-gateway:ro
+      # Where it asks p9m-login whether a visitor's certificate counts
+      - p9m_login_gateway:/run/p9m-login-gateway:ro
     environment:
       # tsx's own files
       HOME: /tmp
       P9M_GATEWAY_SOCKET: /run/p9m-gateway/gateway.sock
+      P9M_LOGIN_GATEWAY_SOCKET: /run/p9m-login-gateway/gateway.sock
     networks:
       # Traefik alone is on it too, and it listens there alone. Traefik asks for that name (services/gateway/port.ts), which
       # no sandbox can have on Traefik's other networks
@@ -408,8 +416,10 @@ services:
     mem_limit: 512m
     pids_limit: 100
     depends_on:
-      # Gives it and the web the folder of the socket
+      # Give it, the web and p9m-login the folders of the two sockets
       p9m-web-data:
+        condition: service_completed_successfully
+      p9m-login-data:
         condition: service_completed_successfully
     restart: unless-stopped
     logging: *logging
@@ -907,6 +917,7 @@ volumes:
   p9m_login_scripts:
   p9m_login_key:
   p9m_login_invites:
+  p9m_login_gateway:
   p9m_inner_ops:
   p9m_inner_carry:
   p9m_gateway:

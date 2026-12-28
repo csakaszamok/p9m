@@ -259,7 +259,7 @@
   const certificateState = (c, now = Date.now()) => c.revoked_at ? 'revoked' : Date.parse(c.expires_at) <= now ? 'expired' : 'valid'
   /** The switch as it stands, for the admin's mTLS certificates page */
   const certificateSwitch = s => s.strict
-    ? 'Nobody gets in from outside without a certificate: not even a sign-in page answers. The -tcp and -docker addresses of the sandboxes are closed, and with them SSH into a sandbox.'
+    ? 'Nobody gets in from outside without a certificate: not even a sign-in page answers. SSH into a sandbox and its other -tcp addresses ask for one too. The -docker addresses are closed.'
     : s.required
     ? 'Everyone is asked for a certificate: without one the console, the Hub and the apps do not open, and no access token works. The sign-in page still answers anyone.'
     : s.shown
@@ -270,11 +270,11 @@
   /** The buttons under it: what each asks for, its question, and the words on its own button. none: not from a browser that shows no certificate of the admin's */
   function certificateModes(s) {
     const strict = { label: 'Let nobody in without one', set: { required: true, strict: true }, none: !s.shown, ok: 'Let nobody in',
-      ask: `Let nobody in without a certificate? A device that has none, or an expired one, does not get as far as the sign-in page; a revoked one is refused. What stops, with a certificate too: SSH into the sandboxes and the Claude desktop app's sessions there (open ones end at once), docker commands from your computer, and every other -tcp and -docker address. What stops besides: the claude.ai connector, webhooks, feed readers, and a sandbox that calls another one's app at its public address. The terminal in the browser goes on, and so does SSH to the server itself. The way back, if no certificate works any more, is on the server: ${CERTIFICATES_OFF}` }
+      ask: `Let nobody in without a certificate? A device that has none, or an expired one, does not get as far as the sign-in page; a revoked one is refused. SSH into the sandboxes and their other -tcp addresses then need a certificate too: open connections end at once, and Connect… in a sandbox shows the new commands. What stops, with a certificate too: docker commands from your computer (the -docker addresses), the Claude desktop app's sessions in the sandboxes, and Windows' own ssh into them. What stops besides: the claude.ai connector, webhooks, feed readers, and a sandbox that calls another one's app at its public address. The terminal in the browser goes on, and so does SSH to the server itself. The way back, if no certificate works any more, is on the server: ${CERTIFICATES_OFF}` }
     const off = { label: 'Stop asking for a certificate', danger: true, set: { required: false }, ok: 'Stop asking',
       ask: 'Stop asking for a certificate? The password, or the provider, is then enough to sign in again.' }
     if (s.strict) return [{ label: 'Only ask for one', set: { required: true, strict: false }, none: !s.shown, ok: 'Only ask',
-      ask: 'Let everyone as far as the sign-in page again? Signing in, the apps and access tokens still need a certificate. The -tcp and -docker addresses of the sandboxes open again.' }, off]
+      ask: 'Let everyone as far as the sign-in page again? Signing in, the apps and access tokens still need a certificate. SSH and the other -tcp addresses of the sandboxes no longer do, and the -docker addresses open again.' }, off]
     if (s.required) return [strict, off]
     return [{ label: 'Ask everyone for a certificate', set: { required: true }, none: !s.shown, ok: 'Ask everyone',
       ask: "Ask everyone for a certificate? Whoever has none on their device is out at once: of the console, the Hub and all the apps, the public ones too, also those signed in now. Programs need one too: every access token, ADMIN_TOKEN, MCP, docker login from outside, and what calls an app. Only what runs inside a sandbox goes on with that sandbox's own token, and SSH as before." }]
@@ -1172,20 +1172,22 @@
 
   /**
    * The Connect dialog's commands for a TCP address (host:port), by where they go (data-connect-<key>). The TLS name is
-   * the host alone. origin: this Purgatorium's, for the Windows script
+   * the host alone. origin: this Purgatorium's, for the Windows script. certificate: everybody has to show one there
+   * (strict), as a file with its key. In psql's quotes the shell opens no ~
    */
-  function connectTexts(hostPort, { user, keyFile, origin } = {}) {
+  function connectTexts(hostPort, { user, keyFile, origin, certificate } = {}) {
     const [host, port = '443'] = hostPort.split(':')
+    const file = 'client.pem', shown = certificate ? ` -cert ~/${file}` : ''
     // With the sandbox's generated key (Download key saves it as <name>.key)
     const keyPath = keyFile ? `~/Downloads/${keyFile}` : ''
     const alias = host.split('.')[0]
     const login = `Host ${alias}
   HostName ${host}
   User ${user || '<user>'}${keyPath ? `\n  IdentityFile ${keyPath}` : ''}`
-    const tls = `openssl s_client -quiet -connect %h:${port} -servername %h`
+    const tls = `openssl s_client -quiet -connect %h:${port} -servername %h${shown}`
     return {
-      psql: `psql "host=${host} port=${port} sslmode=require user=${user || 'postgres'} dbname=postgres"`,
-      redis: `redis-cli -h ${host} -p ${port} --tls --sni ${host}${user ? ` --user ${user}` : ''} -a <password>`,
+      psql: `psql "host=${host} port=${port} sslmode=require user=${user || 'postgres'} dbname=postgres${certificate ? ` sslcert=$HOME/${file} sslkey=$HOME/${file}` : ''}"`,
+      redis: `redis-cli -h ${host} -p ${port} --tls --sni ${host}${certificate ? ` --cert ~/${file} --key ~/${file}` : ''}${user ? ` --user ${user}` : ''} -a <password>`,
       'ssh-cmd': `${keyPath ? `chmod 600 ${keyPath}\n` : ''}ssh ${keyPath ? `-i ${keyPath} ` : ''}-o ProxyCommand="${tls}" ${user || '<user>'}@${host}`,
       ssh: `${login}\n  ProxyCommand ${tls}`,
       // Windows: no openssl, and the one in Git hangs with Windows' own ssh (p9m-ssh.ps1 says why)
@@ -1194,7 +1196,7 @@ iwr -UseBasicParsing ${origin}/assets/p9m-ssh.ps1 -OutFile "$HOME/.ssh/p9m-ssh.p
       'ssh-win': `${login}
   ProxyCommand powershell -NoProfile -InputFormat None -ExecutionPolicy Bypass -Command "& ~/.ssh/p9m-ssh.ps1 %h${port === '443' ? '' : ` -Port ${port}`}"`,
       'ssh-win-cmd': `ssh ${alias}`,
-      openssl: `openssl s_client -quiet -connect ${host}:${port} -servername ${host}`,
+      openssl: `openssl s_client -quiet -connect ${host}:${port} -servername ${host}${shown}`,
     }
   }
 

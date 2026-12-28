@@ -65,12 +65,16 @@ const canConnect = (host: string, port: number) => new Promise<boolean>(resolve 
   s.setTimeout(2000, () => { s.destroy(); resolve(false) })
 })
 
+/** The sandbox that this `<http-name>-tcp.<domain>` is of, whatever it has there; null: of none */
+export function tcpSandboxOf(sni: string): string | null {
+  const domain = appsDomain(), name = sni.toLowerCase(), suffix = `-tcp.${domain}`
+  return name.endsWith(suffix) ? findSandboxDirByHost(`${name.slice(0, -suffix.length)}.${domain}`, { appNames: false }) : null
+}
+
 /** The sandbox whose own sshd (port 22) this name is, `<raw>-shell-tcp.<domain>`; null for any other name. */
 export function sshSandboxOf(sni: string): string | null {
-  const domain = appsDomain(), name = sni.toLowerCase(), suffix = `-tcp.${domain}`
-  if (!name.endsWith(suffix)) return null
-  const sandbox = findSandboxDirByHost(`${name.slice(0, -suffix.length)}.${domain}`, { appNames: false })
-  return sandbox && name === `${rawNameOf(sandbox) ?? sandbox}-shell-tcp.${domain}` ? sandbox : null
+  const sandbox = tcpSandboxOf(sni)
+  return sandbox && sni.toLowerCase() === `${rawNameOf(sandbox) ?? sandbox}-shell-tcp.${appsDomain()}` ? sandbox : null
 }
 
 /**
@@ -83,8 +87,7 @@ export async function resolveTcpHost(sni: string, opts: { deadlineMs?: number; r
   const domain = appsDomain()
   const name = sni.toLowerCase()
   const suffix = `-tcp.${domain}`
-  if (!name.endsWith(suffix)) return null
-  const sandbox = findSandboxDirByHost(`${name.slice(0, -suffix.length)}.${domain}`, { appNames: false })
+  const sandbox = tcpSandboxOf(sni)
   if (!sandbox) return null
   // The sandbox container's own sshd, only on sandboxes created with SSH
   const shell = sshSandboxOf(sni) !== null

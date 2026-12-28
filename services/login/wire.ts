@@ -1,5 +1,6 @@
 import { arrayOf, bool, name, nullable, object, oneOf, str, tagged, type Check } from '../executor/schema'
 import { CODE } from '../invite/answer'
+import type { ForGateway } from './forGateway'
 import type { InvitesOps } from './invites'
 import { MAX_PROOF, type GrantFor, type LoginOps } from './ops'
 
@@ -32,6 +33,14 @@ export const INVITES_SCHEMAS: { [K in keyof InvitesOps]: Check<InvitesOps[K]['in
   look: object<InvitesOps['look']['in']>({ code: str(CODE, 43) }),
   use: object<InvitesOps['use']['in']>({ code: str(CODE, 43), address: ADDRESS }),
   project: object<InvitesOps['project']['in']>({ code: str(CODE, 43), address: ADDRESS }),
+}
+
+/** One certificate of this server's CA in base64 has some 1,200 characters */
+export const MAX_CERTIFICATE = 8 * 1024
+export const CERTIFICATE = str(/^[A-Za-z0-9+/]+=*$/, MAX_CERTIFICATE)
+/** p9m-gateway's (forGateway.ts) */
+export const FOR_GATEWAY_SCHEMAS: { [K in keyof ForGateway]: Check<ForGateway[K]['in']> } = {
+  counts: object<ForGateway['counts']['in']>({ certificate: CERTIFICATE }),
 }
 
 export const LOGIN_SCHEMAS: { [K in keyof LoginOps]: Check<LoginOps[K]['in']> } = {

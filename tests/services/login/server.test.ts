@@ -10,13 +10,13 @@ vi.mock('openid-client', () => ({ discovery: vi.fn(async () => ({ issuer: 'mock'
 
 import { discovery } from 'openid-client'
 import { principalCheck } from '../../../services/executor/wire'
-import { createSocketInvites, createSocketLogin, LoginDownError, timeoutOf } from '../../../services/login/client'
+import { createSocketForGateway, createSocketInvites, createSocketLogin, LoginDownError, timeoutOf } from '../../../services/login/client'
 import { createLoginCore } from '../../../services/login/core'
 import { login, proverForTests, setLoginForTests } from '../../../services/login/index'
 import { startLogin } from '../../../services/login/main'
 import { CallRefused, ProofRefused, type LoginApi, type LoginOps } from '../../../services/login/ops'
 import { CREATOR_MAX, newKeyPair, signProof, verifyProof } from '../../../services/login/seal'
-import { LIMITS, MAX_BODY, startInvitesServer, startLoginServer, startScriptProofServer, type Limits } from '../../../services/login/server'
+import { LIMITS, MAX_BODY, startForGatewayServer, startInvitesServer, startLoginServer, startScriptProofServer, type Limits } from '../../../services/login/server'
 import { LOGIN_SCHEMAS } from '../../../services/login/wire'
 import { testSocket } from '../../helpers/testSocket'
 
@@ -479,6 +479,19 @@ describe("p9m-invite's socket", () => {
   })
 })
 
+describe("p9m-gateway's socket", () => {
+  it('says whether a certificate counts, and nothing else', async () => {
+    const calls: unknown[] = [], at = testSocket()
+    kept(await startForGatewayServer({ path: at, api: { call: (async (op: string, args: unknown) => { calls.push([op, args]); return true }) as never } }))
+    expect(await createSocketForGateway({ path: at }).call('counts', { certificate: 'TUlJ+/A=' })).toBe(true)
+    expect(calls).toEqual([['counts', { certificate: 'TUlJ+/A=' }]])
+    for (const op of [...Object.keys(LOGIN_SCHEMAS), 'open', 'look', 'use', 'project', 'scriptProof', 'call', '__proto__', 'nope']) expect(await post(at, `/v1/${op}`, { certificate: 'TUlJ' }), op).toEqual({ status: 404, body: '' })
+    for (const bad of [{}, { certificate: '' }, { certificate: null }, { certificate: 'a,b' }, { certificate: 'a b' }, { certificate: 'TUlJ', owner: 'ann@x.test' }]) expect((await post(at, '/v1/counts', bad)).status, JSON.stringify(bad)).toBe(400)
+    expect((await post(at, '/v1/counts', { certificate: 'a'.repeat(10_000) })).status).toBe(413)
+    expect(calls).toHaveLength(1)
+  })
+})
+
 describe("the login service's process", () => {
   const settings = () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'login-main-'))
@@ -511,13 +524,14 @@ describe("the login service's process", () => {
     await expect(connect(env.P9M_LOGIN_SOCKET!)).rejects.toThrow()
   })
 
-  it("p9m-invite's socket only where docker-compose.yml has a volume for it", async () => {
-    const at = testSocket(), env: NodeJS.ProcessEnv = { ...settings(), P9M_LOGIN_INVITES_SOCKET: at }
+  it("p9m-invite's and p9m-gateway's sockets only where docker-compose.yml has a volume for them", async () => {
+    const at = testSocket(), gatewayAt = testSocket(), env: NodeJS.ProcessEnv = { ...settings(), P9M_LOGIN_INVITES_SOCKET: at, P9M_LOGIN_GATEWAY_SOCKET: gatewayAt }
     const running = await startLogin({ env })
     expect(await createSocketInvites({ path: at }).call('open', {})).toBe(false)
+    expect(await createSocketForGateway({ path: gatewayAt }).call('counts', { certificate: 'TUlJ' })).toBe(false)
     await expect(startLogin({ env: { ...env, P9M_LOGIN_SOCKET: testSocket(), P9M_LOGIN_SCRIPTS_SOCKET: testSocket() } })).rejects.toThrow(/another p9m-login/)
     await running.close()
-    for (const k of ['P9M_LOGIN_SOCKET', 'P9M_LOGIN_SCRIPTS_SOCKET', 'P9M_LOGIN_INVITES_SOCKET'] as const) await expect(connect(env[k]!)).rejects.toThrow()
+    for (const k of ['P9M_LOGIN_SOCKET', 'P9M_LOGIN_SCRIPTS_SOCKET', 'P9M_LOGIN_INVITES_SOCKET', 'P9M_LOGIN_GATEWAY_SOCKET'] as const) await expect(connect(env[k]!)).rejects.toThrow()
   })
 
   it('a second one on the same volumes does not start: the key and the sockets stay the first one\'s', async () => {
