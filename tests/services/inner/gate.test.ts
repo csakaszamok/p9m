@@ -173,8 +173,8 @@ describe('answers made to be dear', { timeout: 120_000 }, () => {
     await innerDocker(askedOf('p9m-loud', keys)).listContainers().then(l => containerRows(l)).catch(() => {})
     // The turn ends after all it left to do
     await wait(10)
-    // Counting its parts alone takes some: it was looked at
-    expect(most()).toBeGreaterThan(1)
+    // Counting its parts alone takes some, on the fastest machine too (0.95 ms was seen): it was looked at
+    expect(most()).toBeGreaterThan(0.2)
     expect(most()).toBeLessThan(1000)
   })
 
