@@ -110,7 +110,7 @@ Turn on **Ask everyone for a certificate** first, and let everybody try it. Then
 - **an invitation link made before you turned this on**, on a device that has no certificate yet: cancel it and make a new one;
 - **whatever cannot show a certificate:** claude.ai's connector, webhooks from outside, a feed reader, a visitor of a public app;
 - **a sandbox that calls another sandbox's app** at its public address;
-- **`/p9m:init`** and the zip of **Let your agent deploy…**, on a computer without a certificate: [**Connect a project**](https://csakaszamok.github.io/p9m/0.29/agents/#docker-registry-export) in that window takes their place, and gives the project a certificate too.
+- **`/p9m:init`** and the zip of **Let your agent deploy…**, and with them every way to a sandbox's Docker keys: [**Connect a project**](https://csakaszamok.github.io/p9m/0.29/agents/#docker-registry-export) in that window takes their place, and gives the project a certificate too.
 
 It cannot be turned on while other machines reach a port of Purgatorium past the check, for example `8081` with `P9M_API_BIND=0.0.0.0`: the message names the port. **Only ask for one** goes back to asking. If no certificate works any more, the way back in is the one [below](#programs), on the server.
 

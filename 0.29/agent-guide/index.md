@@ -21,7 +21,7 @@ The user may instead give these in a `p9m.env` file in the project (UI → the n
 
 The token may be limited to one sandbox. Then `GET /sandboxes` lists only that one, `GET /me` returns it as `sandbox`, and creating or deleting sandboxes answers 403. Everything in this guide works with such a token, the sandbox's Docker keys included. The keys do not end with the token: if a token leaked, tell the user to revoke it and to rotate the Docker keys of its sandboxes too.
 
-Every Purgatorium API call sends `Authorization: Bearer p9m_…`. A 401 that names a client certificate means that this server [asks programs for one](https://csakaszamok.github.io/p9m/0.29/web-ui/#programs): the user makes it, or asks the server's admin for an invitation link, and you add `--cert <file>.pem` to `curl` (`.p9m/client.pem`, when the project has one). When the server ends the connection before it answers (a TLS error, `certificate required`), it lets nobody in without one: the user gets a command for this project in the web UI, on the sandbox: **Let your agent deploy… → Connect a project**. On such a server a sandbox's Docker takes no connection from outside, so section 2 does not work there. The token acts as the user: it sees and changes only the user's own sandboxes.
+Every Purgatorium API call sends `Authorization: Bearer p9m_…`. A 401 that names a client certificate means that this server [asks programs for one](https://csakaszamok.github.io/p9m/0.29/web-ui/#programs): the user makes it, or asks the server's admin for an invitation link, and you add `--cert <file>.pem` to `curl` (`.p9m/client.pem`, when the project has one). When the server ends the connection before it answers (a TLS error, `certificate required`), it lets nobody in without one: the user gets a command for this project in the web UI, on the sandbox: **Let your agent deploy… → Connect a project**. On such a server no Docker keys are given out: [the certificate opens the sandbox's Docker too](#docker-by-certificate). The token acts as the user: it sees and changes only the user's own sandboxes.
 
 ## 1. Find the sandbox and wake it
 
@@ -32,7 +32,7 @@ GET /sandboxes/p9m-shop
 The answer includes:
 
 - `status`: `running`, `exited` (asleep) or `deep_sleep`;
-- `docker_access`: `host`, the address of the sandbox's Docker daemon (for example `shop-docker.example.com`), `port`, only on a server where it is [not 443](https://csakaszamok.github.io/p9m/0.29/configuration/#other-ports-than-80-and-443), and `state`: `ready`, or `needs-certs` when its certificates do not cover that address (the user enables it once: **Access → Enable**, which restarts the sandbox); and, while the sandbox is not running, `hint`: a Docker connection does not wake it, so start it first (`docker` would only get EOF);
+- `docker_access`: `host`, the address of the sandbox's Docker daemon (for example `shop-docker.example.com`), `port`, only on a server where it is [not 443](https://csakaszamok.github.io/p9m/0.29/configuration/#other-ports-than-80-and-443), and `state`: `ready`, or `needs-certs` when its certificates do not cover that address (the user enables it once: **Access → Enable**, which restarts the sandbox); `certificate: true` where it takes [a client certificate and no keys](#docker-by-certificate); and, while the sandbox is not running, `hint`: a Docker connection does not wake it, so start it first (`docker` would only get EOF);
 - with `?include_keys=true` only: `ca_cert`, `client_cert`, `client_key`, the Docker client certificates and private key (PEM). Write them to files with a program (below), never by copying them through a model: copied by hand a key gets garbled (and still looks like a key), and in an answer it goes into the model's context and transcript. A single-use link (below) puts them on disk without them passing through an answer;
 - `tunnel_urls`: the app addresses.
 
@@ -71,6 +71,14 @@ docker --context p9m-shop compose ls
 A context keeps its own copies of the files: after new keys run both again, with a new link. Check it with a compose command, as above: `ps` can work with a key that compose cannot read (`tls: failed to parse private key`). On a TLS error get a new link; do not repair a key file. Add `.p9m` to `.dockerignore`, so that a build never copies the keys into an image.
 
 Only TLS with these certificates gets in: Purgatorium passes the connection through without opening it. Keep the key as secret as the token.
+
+**Where nobody gets in without a client certificate** (`docker_access.certificate` is `true`) there are no Docker keys: `project-link`, `include_keys` and the export answer 409. The project's `client.pem` is both files, at the address in `docker_access.host`:
+
+```
+docker context create p9m-shop --docker "host=tcp://shop-docker-tcp.example.com:443,cert=$PWD/.p9m/client.pem,key=$PWD/.p9m/client.pem"
+```
+
+`p9m.env` has that address as `P9M_DOCKER_HOST`, and the folder's README the command for Windows too. Everything after this is the same.
 
 If the user gave you an export instead, it is a `.p9m` folder for the project's root folder (from the zip `p9m-<sandbox>.zip`; an older export is a `p9m-<sandbox>/` folder): `p9m.env`, `docker/` with the certificates, a README, and a `.gitignore` of `*` that keeps the folder out of git. `p9m.env` has `P9M_DOCKER_HOST`. Unpack a zip into the project's root and delete the zip (it holds a token); add `.p9m` to `.dockerignore`, so that a build never copies the keys into an image:
 
