@@ -1,4 +1,4 @@
-import { createHash, generateKeyPair, randomBytes, randomInt, X509Certificate } from 'node:crypto'
+import { createHash, generateKeyPair, randomBytes, randomInt, X509Certificate, type KeyObject } from 'node:crypto'
 import fs from 'node:fs'
 import { promisify } from 'node:util'
 import forge from 'node-forge'
@@ -69,10 +69,50 @@ function load(env: NodeJS.ProcessEnv): Store {
   return { ca, certificates: certificates.map(whole), required, invitations: invitations.map(whole) }
 }
 
-const save = (s: Store, env: NodeJS.ProcessEnv) => writeFileDurable(file(env), JSON.stringify(s, null, 2))
+function save(s: Store, env: NodeJS.ProcessEnv): void {
+  // Before it is written: also when that fails halfway, the next look reads what is there
+  known.delete(file(env))
+  writeFileDurable(file(env), JSON.stringify(s, null, 2))
+}
 
 /** Throws when certificates.json is there and unreadable (at the start) */
 export function checkCertificates(env: NodeJS.ProcessEnv = process.env): void { load(env) }
+
+/** What every request asks for. The CA's private key is not in it: that is read from the file when something is signed */
+interface Known { ca: { cert: string; publicKey: KeyObject | null } | null; byId: ReadonlyMap<string, Readonly<CertificateInfo>>; required: boolean; invitations: ReadonlyArray<Readonly<Invitation>> }
+const known = new Map<string, { version: string; is: Known }>()
+
+/** Another one after every write, whoever wrote: a file is put in place of the old one, never written over */
+function versionOf(f: string): string | null {
+  const st = fs.statSync(f, { bigint: true, throwIfNoEntry: false })
+  return st ? `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}` : null
+}
+
+/** null: that is no certificate, and none is of it */
+function publicKeyOf(cert: string): KeyObject | null {
+  try { return new X509Certificate(cert).publicKey } catch { return null }
+}
+
+/** The file as it is now, read again only when it is another one than last time. To change it, load it */
+function look(env: NodeJS.ProcessEnv): Known {
+  const f = file(env)
+  // Before it is read: one put there meanwhile is read at the next look
+  const version = versionOf(f)
+  const had = known.get(f)
+  if (had && had.version === version) return had.is
+  // Of a file that cannot be read nothing older counts on
+  known.delete(f)
+  const s = load(env)
+  // Twice in a list put together by hand: the first, which is the one a revocation finds
+  const byId = new Map<string, Readonly<CertificateInfo>>()
+  for (const c of s.certificates) if (!byId.has(c.id)) byId.set(c.id, Object.freeze(c))
+  const is: Known = {
+    ca: s.ca && { cert: s.ca.cert, publicKey: publicKeyOf(s.ca.cert) },
+    byId, required: s.required, invitations: s.invitations.map(i => Object.freeze(i)),
+  }
+  if (version !== null) known.set(f, { version, is })
+  return is
+}
 
 const counts = (r: CertificateInfo, now: Date) => r.revoked_at === null && Date.parse(r.expires_at) > now.getTime()
 
@@ -125,7 +165,7 @@ const LETTERS = 'abcdefghjkmnpqrstuvwxyz23456789'
 const newPassword = () => Array.from({ length: 4 }, () => Array.from({ length: 4 }, () => LETTERS[randomInt(LETTERS.length)]).join('')).join('-')
 
 export function listCertificates(owner: string | undefined, env: NodeJS.ProcessEnv = process.env): CertificateInfo[] {
-  return load(env).certificates.filter(r => owner === undefined || r.owner === owner)
+  return [...look(env).byId.values()].filter(r => owner === undefined || r.owner === owner)
 }
 
 const tooMany = { error: `at most ${MAX_CERTIFICATES} certificates per user: revoke one first`, status: 409 } as const
@@ -208,7 +248,7 @@ const shown = ({ hash: _, ...info }: Invitation): InvitationInfo => info
 
 /** Those that still work */
 export function listInvitations(owner: string | undefined, now = new Date(), env: NodeJS.ProcessEnv = process.env): InvitationInfo[] {
-  return load(env).invitations.filter(i => open(i, now) && (owner === undefined || i.owner === owner)).map(shown)
+  return look(env).invitations.filter(i => open(i, now) && (owner === undefined || i.owner === owner)).map(shown)
 }
 
 /** One at a time with makeCertificate. It makes the CA too, so that Traefik asks for its certificates before the first device has one */
@@ -226,7 +266,7 @@ export async function makeInvitation(owner: string, name: string, sandbox: strin
 /** What a link's code still stands for; null: unknown, used, cancelled or over */
 export function lookInvitation(code: string, now = new Date(), env: NodeJS.ProcessEnv = process.env): InvitationInfo | null {
   const hash = hashOf(code)
-  const i = load(env).invitations.find(v => v.hash === hash && open(v, now))
+  const i = look(env).invitations.find(v => v.hash === hash && open(v, now))
   return i ? shown(i) : null
 }
 
@@ -241,7 +281,7 @@ export function cancelInvitation(id: string, owner: string | undefined, now = ne
 
 /** What the web needs to ask for one, and to say what it asks for */
 export function certificateSettings(env: NodeJS.ProcessEnv = process.env): { required: boolean; ca: string | null } {
-  const s = load(env)
+  const s = look(env)
   return { required: s.required, ca: s.ca?.cert ?? null }
 }
 
@@ -258,15 +298,15 @@ export function shownCertificate(sent: string | undefined, now = new Date(), env
  */
 export function countingCertificate(sent: string | undefined, now = new Date(), env: NodeJS.ProcessEnv = process.env): CertificateInfo | null {
   if (!sent) return null
-  const s = load(env)
-  if (!s.ca) return null
+  const s = look(env)
+  if (!s.ca?.publicKey) return null
   let id: string
   try {
     const cert = new X509Certificate(Buffer.from(sent.split(',')[0], 'base64'))
-    if (!cert.verify(new X509Certificate(s.ca.cert).publicKey)) return null
+    if (!cert.verify(s.ca.publicKey)) return null
     id = cert.serialNumber.toLowerCase()
   } catch { return null }
-  const r = s.certificates.find(c => c.id === id)
+  const r = s.byId.get(id)
   return r && counts(r, now) ? r : null
 }
 
