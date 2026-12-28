@@ -2459,6 +2459,10 @@
 <td>A single-use link to the project's <code>.p9m</code> folder is made</td>
 </tr>
 <tr>
+<td><code>sandbox.project_command.create</code></td>
+<td>In the <a href="../security/#strict">strict mode</a>: a command is made that gives a project its <code>.p9m</code> folder, once. Using it is a <code>certificate.create</code> and a <code>token.create</code>, both with <code>invitation</code>, by the sandbox's owner <code>via</code> <code>one-time</code></td>
+</tr>
+<tr>
 <td><code>sandbox.project_dir.download</code></td>
 <td>That link is used: the <code>.p9m</code> folder with the Docker keys and a new token goes out (<code>token_id</code>)</td>
 </tr>

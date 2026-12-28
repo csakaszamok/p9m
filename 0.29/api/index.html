@@ -2117,6 +2117,11 @@
 <td>A single-use link (5 minutes) to the project's <code>.p9m</code> folder with the Docker client keys, checked first; answers <code>url</code>, <code>command</code> (<code>curl … \| tar -x</code>) and <code>context_commands</code>, never the keys</td>
 </tr>
 <tr>
+<td><code>POST</code></td>
+<td><code>/sandboxes/:name/project-command</code></td>
+<td>In the <a href="../security/#strict">strict mode</a>, for a machine without a certificate: <code>command</code> (macOS, Linux, Git Bash) and <code>windows</code>, which make the project's <code>.p9m</code> folder with a new token and a client certificate for this sandbox alone, once, within <code>expires_in</code> (300) seconds. Browser session or <code>ADMIN_TOKEN</code>, no access token; <code>409</code> when the server is not in that mode, or the user has as many certificates as they may</td>
+</tr>
+<tr>
 <td><code>GET</code></td>
 <td><code>/project-dir/:token</code></td>
 <td>The <code>.p9m</code> folder as a tar, once (no token: the link is the authorization); <code>410</code> when used, expired, made or approved before everyone was signed out, made with a token that was revoked since, or when the sandbox was deleted since (also when there is a new one of its name)</td>

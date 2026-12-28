@@ -2245,7 +2245,8 @@
 <li><strong>the <code>…-tcp</code> and <code>…-docker</code> addresses</strong> of the sandboxes, with a certificate too, and at once: so <a href="../shell-and-logs/">SSH into a sandbox</a>, the <a href="../claude-desktop/">Claude desktop app's sessions</a> in it, and <code>docker</code> and <code>docker compose</code> from your computer. The terminal and the files in the console and the API go on, and so does SSH to the server itself;</li>
 <li><strong>an invitation link made before you turned this on</strong>, on a device that has no certificate yet: cancel it and make a new one;</li>
 <li><strong>whatever cannot show a certificate:</strong> claude.ai's connector, webhooks from outside, a feed reader, a visitor of a public app;</li>
-<li><strong>a sandbox that calls another sandbox's app</strong> at its public address.</li>
+<li><strong>a sandbox that calls another sandbox's app</strong> at its public address;</li>
+<li><strong><code>/p9m:init</code></strong> and the zip of <strong>Let your agent deploy…</strong>, on a computer without a certificate: <a href="../agents/#docker-registry-export"><strong>Connect a project</strong></a> in that window takes their place, and gives the project a certificate too.</li>
 </ul>
 <p>It cannot be turned on while other machines reach a port of Purgatorium past the check, for example <code>8081</code> with <code>P9M_API_BIND=0.0.0.0</code>: the message names the port. <strong>Only ask for one</strong> goes back to asking. If no certificate works any more, the way back in is the one <a href="#programs">below</a>, on the server.</p>
 <h3 id="programs">Programs<a class="headerlink" href="#programs" title="Permanent link">&para;</a></h3>
@@ -2271,7 +2272,7 @@
 </tr>
 <tr>
 <td>The Claude Code plugin</td>
-<td>Save it as <code>.p9m/client.pem</code> in the project</td>
+<td>Save it as <code>.p9m/client.pem</code> in the project (in the strict mode <strong>Let your agent deploy… → Connect a project</strong> puts it there)</td>
 </tr>
 <tr>
 <td>MCP</td>
@@ -2283,7 +2284,7 @@
 </tr>
 </tbody>
 </table>
-<p>The <code>curl.exe</code> of Windows itself reads no <code>.pem</code>: use Git Bash's, or, with a user's certificate, give it the <code>.p12</code> file (<code>--cert file.p12:password</code>).</p>
+<p>On Windows neither the <code>curl.exe</code> of Windows nor Git Bash's can use the file (<code>curl --version</code> says <code>Schannel</code>): use the <code>curl</code> of WSL, or a program of your own. Python reads it with <code>load_cert_chain('program.pem')</code> of an <code>ssl</code> context, Node's <code>https.request</code> takes the file's text as both <code>cert</code> and <code>key</code>.</p>
 <p>Docker shows one certificate for each registry. So a computer whose Docker pushes to several of your sandboxes needs a user's certificate there.</p>
 <p><strong>The way back in</strong>, when no certificate of yours works any more: on the server, in the install directory,</p>
 <div class="highlight"><pre><span></span><code>docker<span class="w"> </span>compose<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>p9m-executor<span class="w"> </span>node<span class="w"> </span>/app/scripts/certificates.mjs<span class="w"> </span>off
