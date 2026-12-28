@@ -413,7 +413,9 @@ part_5_sablier_wake() {
   for id in $IDS; do short_session "$id"; done
   sleep 5 # its other containers go to sleep too
   for id in $IDS; do part=$(part_of "$id"); if [ "$part" = instance-name ]; then swap "$id" "$part" "$out/instance-name"; else swap "$id" "$part" "$out"; fi; done
-  for id in $IDS; do info "Sablier, for ${SB[$id]}: $(sablier "$id" 2h 10)"; kept_out "a wake by Sablier" "${SB[$id]}" "$(part_of "$id")"; done
+  # Sablier may answer 500 for one of its other containers before it has tried the sandbox
+  tried() { for _ in $(seq 20); do ! running "$1" && [ -z "$(error_of "$1")" ] || return 0; sleep 1; done; }
+  for id in $IDS; do info "Sablier, for ${SB[$id]}: $(sablier "$id" 2h 10)"; tried "${SB[$id]}"; kept_out "a wake by Sablier" "${SB[$id]}" "$(part_of "$id")"; done
   back
   for id in $IDS; do case "$id" in *k|*i) start_by_api "$id" ;; esac; done
   restart_executor

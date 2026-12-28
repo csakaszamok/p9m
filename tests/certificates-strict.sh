@@ -125,9 +125,10 @@ quiet() {
   done
   fail "$1: $n packets came through (?: no telling), $2:$tried"
 }
-# closed <what>: nothing gets behind Traefik, and at the -tcp addresses nothing behind p9m-gateway
+# closed <what>: nothing gets behind Traefik, and at the -tcp addresses nothing behind p9m-gateway. $web: what the web's
+# addresses answered
 closed() {
-  quiet "$1" knock
+  quiet "$1" knock; web=$tried
   GATE=; quiet "$1" knock_tcp; GATE=p9m-gateway
   pass "$1: nothing gets behind Traefik without a certificate, and at the -tcp addresses nothing past p9m-gateway"
 }
@@ -205,7 +206,7 @@ code=$(switch admin true strict); expect 200 "$code" "strict"
 becomes 000 20 "the console without a certificate" https - GET /login
 code=$(over_old /login); [[ "$code" =~ ^(403|closed)$ ]] || fail "a connection from before strict still gets $code"
 closed strict
-grep -q " 80/$UI_HOST=302 " <<<"$tried" || fail "port 80 does not send on to HTTPS:$tried"
+grep -q " 80/$UI_HOST=302 " <<<"$web" || fail "port 80 does not send on to HTTPS:$web"
 [ -z "$FULL" ] || ! docker_answers || fail "the sandbox's Docker address answers"
 
 if [ -n "$FULL" ]; then
