@@ -74,6 +74,30 @@ jobs:
       - run: bash tests/teleport-in.sh
       - run: bash tests/teleport.sh
 
+  # What only Windows can show: the SSH script and the Claude desktop menu item, in its own PowerShell and with its own ssh.
+  # On a pull request only when it changes them. Always on main and release/*
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - id: changed
+        shell: bash
+        run: |
+          [ "$GITHUB_EVENT_NAME" = pull_request ] && git diff --quiet HEAD^1 HEAD -- \
+            ui/p9m-ssh.ps1 scripts/p9m-desktop.ps1 services/tcpGateway.ts tests/desktopScript.test.ts tests/sshProxyCertificate.test.ts .github/workflows/ci.yml || echo "run=yes" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.changed.outputs.run
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+        if: steps.changed.outputs.run
+      - run: npx vitest run tests/desktopScript.test.ts tests/sshProxyCertificate.test.ts
+        if: steps.changed.outputs.run
+
   install:
     # A fresh install from the release files
     runs-on: ubuntu-latest

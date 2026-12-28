@@ -1,3 +1,4 @@
+import { X509Certificate } from 'node:crypto'
 import type { Session } from '../session'
 import { provedOf } from '../login/context'
 import { publicPorts, publicScheme, usualPorts } from '../publicPorts'
@@ -159,6 +160,15 @@ export function accountMenu(session: Session, mode: 'simple' | 'advanced'): stri
   </div>`
 }
 
+/** While nobody gets in without a certificate: whose they have to be, as Windows' own list names it. The Connect window's command picks by it */
+function strictAttribute(): string {
+  const ca = strictCa()
+  if (!ca) return ''
+  let issuer = ''
+  try { issuer = new X509Certificate(ca).subject } catch { /* any of a Purgatorium then */ }
+  return ` data-strict="${escapeHtml(issuer)}"`
+}
+
 export function renderPage(opts: { title: string; view: View; session: Session; body: string }): string {
   const { title, view, session, body } = opts
   recordSeen(session.sub)
@@ -176,7 +186,7 @@ ${htmlTag(session.sub)}
 <link rel="stylesheet" href="/assets/style.css">
 ${faviconTag()}
 </head>
-<body data-view="${view}" data-mode="${mode}" data-role="${session.role}" data-sub="${escapeHtml(session.sub)}" data-prefix="${escapeHtml(sandboxPrefix())}" data-archive-days="${archiveKeepDays() ?? ''}" data-init-url="${escapeHtml(session.role === 'admin' ? publicUrl() : userUrl())}"${strictCa() ? ' data-strict' : ''}${usualPorts() ? '' : ` data-app-protocol="${publicScheme()}:"`}>
+<body data-view="${view}" data-mode="${mode}" data-role="${session.role}" data-sub="${escapeHtml(session.sub)}" data-prefix="${escapeHtml(sandboxPrefix())}" data-archive-days="${archiveKeepDays() ?? ''}" data-init-url="${escapeHtml(session.role === 'admin' ? publicUrl() : userUrl())}"${strictAttribute()}${usualPorts() ? '' : ` data-app-protocol="${publicScheme()}:"`}>
 <header class="appbar">
   <button type="button" class="rail-toggle" data-rail-toggle aria-label="Menu" aria-expanded="true">${MENU_ICON}</button>
   ${brand}
@@ -401,12 +411,12 @@ export const SANDBOX_VIEW_BODY = `
     <p class="muted small">Add <code>--insecure</code> if the server uses a self-signed certificate.</p></div>
   <div data-connect-kind="ssh" hidden><h3>SSH</h3><pre class="code" data-connect-ssh-cmd></pre>
     <h3>SSH (~/.ssh/config)</h3><pre class="code" data-connect-ssh></pre>
-    <p class="muted small" data-connect-certificate hidden>Needs <code>openssl</code> next to <code>ssh</code>. On Windows use WSL: Windows' own <code>ssh</code> cannot show the certificate yet.</p>
-    <div data-connect-windows><p class="muted small">Needs <code>openssl</code> next to <code>ssh</code>; on Windows use this instead:</p>
+    <p class="muted small">Needs <code>openssl</code> next to <code>ssh</code>; on Windows use this instead:</p>
     <h3>SSH on Windows</h3>
+    <p class="small" data-connect-certificate hidden>Here your certificate comes from Windows, not from that file: open its <code>.p12</code> file on this computer once, as for the browser. One for a program is not there: with that one use WSL and the commands above.</p>
     <p class="muted small">Once, in PowerShell:</p><pre class="code" data-connect-ssh-win-get></pre>
     <p class="muted small">In <code>~/.ssh/config</code>:</p><pre class="code" data-connect-ssh-win></pre>
-    <p class="muted small">Then:</p><pre class="code" data-connect-ssh-win-cmd></pre></div></div>
+    <p class="muted small">Then:</p><pre class="code" data-connect-ssh-win-cmd></pre></div>
   <h3>Any TLS client</h3><pre class="code" data-connect-openssl></pre>
   <div class="actions"><form method="dialog"><button class="primary">Close</button></form></div>
 </dialog>

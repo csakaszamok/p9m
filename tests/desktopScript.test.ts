@@ -782,13 +782,16 @@ describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1', () => {
 // that p9m-login really makes, against a small HTTPS server. Nothing goes into this computer's certificate store
 describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1: client certificates', () => {
   const ANN = 'ann@x.test'
-  let dir: string, server: https.Server, asked: (string | null)[]
+  let dir: string, server: https.Server, strict: https.Server, asked: (string | null)[]
   beforeAll(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-mtls-'))
-    const core = createLoginCore({ env: { LOGIN_DATA_DIR: dir, ADMIN_TOKEN: 'a', SESSION_SECRET: 's', HOST_DOMAIN: 'x.test', PUBLIC_URL: 'https://127.0.0.1', OIDC_ISSUER: 'https://accounts.x.test', OIDC_CLIENT_ID: 'c', OIDC_CLIENT_SECRET: 's', OIDC_ALLOWED_DOMAINS: 'x.test' } })
+    const coreIn = (data: string) => createLoginCore({ env: { LOGIN_DATA_DIR: data, ADMIN_TOKEN: 'a', SESSION_SECRET: 's', HOST_DOMAIN: 'x.test', PUBLIC_URL: 'https://127.0.0.1', OIDC_ISSUER: 'https://accounts.x.test', OIDC_CLIENT_ID: 'c', OIDC_CLIENT_SECRET: 's', OIDC_ALLOWED_DOMAINS: 'x.test' } })
     const made: { file: string; password: string }[] = []
-    for (const more of [{ owner: ANN }, {}, { owner: ANN, sandbox: 'p9m-shop' }]) {
-      const m = await core.call('certificates.make', { proof: core.scriptProof(), name: 'pc', ...more })
+    // 3: Ann's of an earlier CA of the server, of the same address: the newest, so the first that is tried
+    const core = coreIn(dir), before = coreIn(path.join(dir, 'before'))
+    for (const [core_, more] of [[core, { owner: ANN }], [core, {}], [core, { owner: ANN, sandbox: 'p9m-shop' }], [before, { owner: ANN }]] as const) {
+      if (core_ === before) await new Promise(r => setTimeout(r, 1100))
+      const m = await core_.call('certificates.make', { proof: core_.scriptProof(), name: 'pc', ...more })
       if ('error' in m) throw new Error(m.error)
       made.push(m)
     }
@@ -799,14 +802,21 @@ describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1: client certifica
     own.validity.notAfter = new Date(Date.now() + 86_400_000)
     own.setSubject([{ name: 'commonName', value: '127.0.0.1' }]); own.setIssuer(own.subject.attributes); own.sign(keys.privateKey, forge.md.sha256.create())
     const { ca } = JSON.parse(fs.readFileSync(path.join(dir, 'certificates.json'), 'utf8'))
-    server = https.createServer({ key: forge.pki.privateKeyToPem(keys.privateKey), cert: forge.pki.certificateToPem(own), ca: ca.cert, requestCert: true, rejectUnauthorized: false }, (req, res) => {
+    const listen = async (rejectUnauthorized: boolean) => {
+      const s = https.createServer({ key: forge.pki.privateKeyToPem(keys.privateKey), cert: forge.pki.certificateToPem(own), ca: ca.cert, requestCert: true, rejectUnauthorized }, answer)
+      await new Promise<void>(r => s.listen(0, '127.0.0.1', r))
+      return s
+    }
+    const answer = (req: http.IncomingMessage, res: http.ServerResponse) => {
       const who = String((req.socket as TLSSocket).getPeerCertificate()?.subject?.CN ?? '') || null
       asked.push(who)
       const good = who !== null && req.headers.authorization === `Bearer ${who}`
       res.writeHead(good ? 200 : 401, { 'content-type': 'application/json' })
       res.end(JSON.stringify(good ? { sub: who } : { error: 'Unauthorized: this server asks for the certificate of the user the token belongs to' }))
-    })
-    await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
+    }
+    server = await listen(false)
+    // The strict mode: as Traefik, which ends the TLS without one that it takes
+    strict = await listen(true)
     fs.writeFileSync(path.join(dir, 'try.ps1'), [
       'param([string]$Script, [string]$Server, [string]$Token, [string]$Which)',
       '$ErrorActionPreference = "Stop"',
@@ -824,10 +834,10 @@ describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1: client certifica
       'foreach ($i in 1, 2) { try { [Console]::Out.WriteLine((Invoke-P9m GET "/me").sub) } catch { [Console]::Out.WriteLine("$($_.Exception.Data["status"]): $($_.Exception.Message)") } }',
     ].join('\r\n'))
   }, 60_000)
-  afterAll(() => { server.close(); fs.rmSync(dir, { recursive: true, force: true }) })
+  afterAll(() => { server.close(); strict.close(); fs.rmSync(dir, { recursive: true, force: true }) })
   beforeEach(() => { asked = [] })
-  const go = (token: string, which: string) => new Promise<string[]>((resolve, reject) => {
-    execFile('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(dir, 'try.ps1'), '-Script', script, '-Server', `https://127.0.0.1:${(server.address() as AddressInfo).port}`, '-Token', token, '-Which', which],
+  const go = (token: string, which: string, at = server) => new Promise<string[]>((resolve, reject) => {
+    execFile('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(dir, 'try.ps1'), '-Script', script, '-Server', `https://127.0.0.1:${(at.address() as AddressInfo).port}`, '-Token', token, '-Which', which],
       (e, out, err) => e || err ? reject(new Error(err || String(e))) : resolve(out.trim().split(/\r?\n/)))
   })
 
@@ -843,6 +853,13 @@ describe.skipIf(process.platform !== 'win32')('p9m-desktop.ps1: client certifica
     for (const which of ['', '2']) expect((await go(ANN, which))[0]).toMatch(/^certificate: Purgatorium .*asks for a client certificate, and this computer has none of yours/)
     expect(asked).toEqual([null, null, null, null])
     expect((await go(ANN, '1'))[0]).toMatch(/^certificate: .*none on this computer is one it takes/)
+  }, 60_000)
+  it('in the strict mode, where the server ends the connection instead: the next one is tried, and what is missing is said', async () => {
+    expect(await go(ANN, '0,3', strict)).toEqual([ANN, ANN])
+    expect(asked).toEqual([ANN, ANN])
+    // With Windows' own words at the end, in its language: another TLS fault looks the same
+    expect((await go(ANN, '3', strict))[0]).toMatch(/^certificate: .*none on this computer is one it takes.*run the install line again \(.*SSL\/TLS.*\)$/)
+    expect((await go(ANN, '', strict))[0]).toMatch(/^certificate: .*this computer has none of yours.*install the file \(.*SSL\/TLS.*\)$/)
   }, 60_000)
 })
 

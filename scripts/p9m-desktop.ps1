@@ -39,6 +39,9 @@ $Token = $null
 $errorsBefore = $Error.Count
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+# This PowerShell's own (the stored token, Windows' certificate list): Windows PowerShell started from PowerShell 7 gets
+# its module path too, finds the newer one there first and cannot load it
+Import-Module (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Security') -ErrorAction SilentlyContinue
 # Checked here, not as attributes on the parameters: irm ... | iex makes them variables, and an attribute on an empty one
 # throws before anything runs
 if ($Sandbox -and $Sandbox -notmatch '^[a-z0-9][a-z0-9_-]{0,62}$') { throw "-Sandbox: not a sandbox name: $Sandbox" }
@@ -247,11 +250,16 @@ function Invoke-P9mOnce([string]$Method, [string]$Path, $Body, $Certificate) {
       $json = ConvertFrom-Json $body
       if ($json.error) { $message = $json.error }
     } catch { }
-    # Not a plain 401: the sign-in may be good, and installing again would not help
-    if ($status -eq 401 -and $message -match 'certificate') {
+    # Not a plain 401: the sign-in may be good, and installing again would not help. In the strict mode there is no answer
+    # at all without one that the server takes: it ends the TLS, before anything was asked
+    $ended = -not $status -and "$($failure.Exception.Status)" -eq 'SecureChannelFailure'
+    if (($status -eq 401 -and $message -match 'certificate') -or $ended) {
       $status = 'certificate'
+      $told = $message
       if ($Certificate) { $message = "this server asks for a client certificate of the user who signed in here, and none on this computer is one it takes, or the sign-in was revoked: get one from the server's admin (an invitation link), or run the install line again" }
       else { $message = "this server asks for a client certificate, and this computer has none of yours: make one in the web UI (mTLS certificates), or ask the server's admin for an invitation link, open it on this computer and install the file" }
+      # The only sign of it, and another TLS fault looks the same
+      if ($ended) { $message += " ($told)" }
     }
     # The status and the body ride along for the callers that act on them
     $thrown = New-Object Exception "Purgatorium ($Server): $message"

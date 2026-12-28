@@ -2,7 +2,7 @@
 
 On Windows, the Claude desktop app can open its sessions in a Purgatorium sandbox: **Create p9m session (local)** in the environment menu, under the prompt box. Your browser asks which sandbox, a new one or one of yours, and the session runs over SSH in that sandbox's claude-code container, which has Claude Code and the sandbox's own Docker.
 
-On a server that [asks for client certificates](web-ui.md#certificates), install yours on this computer first: the menu item finds it in Windows' own list, and sends it. An item installed from a version before 0.29.3 does not: run the install line again. Where the server [lets nobody in without one](web-ui.md#let-nobody-in-without-one), the app's sessions do not connect yet.
+On a server that [asks for client certificates](web-ui.md#certificates), install yours on this computer first: the menu item finds it in Windows' own list, and sends it. An item installed from a version before 0.29.3 does not: run the install line again ([of a preview](#set-up), its own). Where the server [lets nobody in without one](web-ui.md#let-nobody-in-without-one), the app's sessions show it too, with an item installed from 0.29.8 or newer. It has to be your own: one for a single sandbox does not work here, since the item makes new ones.
 
 ## Set up
 
@@ -23,6 +23,12 @@ For one elsewhere, with its address, as in your browser:
 The line prints a link and a code, and opens the link in your browser. Sign in to Purgatorium there if you have not, and approve the code. The page then shows a confirmation code: type it into PowerShell. No token to make first.
 
 The token the line gets stays on your computer, encrypted by Windows for your account. It can only make sandboxes, and reach, sleep, wake and delete the ones it made or you opened with it. It lasts 90 days; then run the line again (it keeps the sandboxes it made).
+
+For a server that runs a preview (its About page says `-preview`), `main` has the scripts of the last final release, which lack what is new in the preview. Take them from the server's own version, in both places:
+
+```powershell
+$v = 'v0.29.8-preview'; & ([scriptblock]::Create((irm https://raw.githubusercontent.com/csakaszamok/p9m/$v/scripts/p9m-desktop.ps1))) -Url https://p9m.example.com -Source https://raw.githubusercontent.com/csakaszamok/p9m/$v
+```
 
 Each address is a menu item of its own, so a laptop can have both: *Create p9m session (local)* and *Create p9m session (p9m.example.com)*. `-Name "office"` at the end gives an item another name; the app puts *Create* in front of it. The same address again replaces its item (a new sign-in, a newer script), and takes out the items an older install made for that address (*Create local p9m sbx*, `p9m: <name>`).
 

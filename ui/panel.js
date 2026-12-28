@@ -1175,9 +1175,9 @@
   /**
    * The Connect dialog's commands for a TCP address (host:port), by where they go (data-connect-<key>). The TLS name is
    * the host alone. origin: this Purgatorium's, for the Windows script. certificate: everybody has to show one there
-   * (strict), as a file with its key. In psql's quotes the shell opens no ~
+   * (strict), as a file with its key; Windows' script takes it from Windows' own list, by its issuer. In psql's quotes the shell opens no ~
    */
-  function connectTexts(hostPort, { user, keyFile, origin, certificate } = {}) {
+  function connectTexts(hostPort, { user, keyFile, origin, certificate, issuer } = {}) {
     const [host, port = '443'] = hostPort.split(':')
     const file = 'client.pem', shown = certificate ? ` -cert ~/${file}` : ''
     // With the sandbox's generated key (Download key saves it as <name>.key)
@@ -1194,7 +1194,8 @@
       ssh: `${login}\n  ProxyCommand ${tls}`,
       // Windows: no openssl, and the one in Git hangs with Windows' own ssh (p9m-ssh.ps1 says why)
       'ssh-win-get': `mkdir -Force "$HOME/.ssh" | Out-Null
-iwr -UseBasicParsing ${origin}/assets/p9m-ssh.ps1 -OutFile "$HOME/.ssh/p9m-ssh.ps1"`,
+${certificate ? `$certificate = Get-ChildItem Cert:\\CurrentUser\\My | Where-Object { $_.HasPrivateKey -and $_.Issuer -like '${issuer || 'CN=Purgatorium *'}' } | Sort-Object NotAfter | Select-Object -Last 1
+` : ''}iwr -UseBasicParsing ${origin}/assets/p9m-ssh.ps1${certificate ? ' -Certificate $certificate' : ''} -OutFile "$HOME/.ssh/p9m-ssh.ps1"`,
       'ssh-win': `${login}
   ProxyCommand powershell -NoProfile -InputFormat None -ExecutionPolicy Bypass -Command "& ~/.ssh/p9m-ssh.ps1 %h${port === '443' ? '' : ` -Port ${port}`}"`,
       'ssh-win-cmd': `ssh ${alias}`,
