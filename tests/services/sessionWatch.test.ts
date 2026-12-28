@@ -286,6 +286,6 @@ describe('session watch: the egress gateway is one of the members', () => {
     expect(deps.prime).not.toHaveBeenCalled()
   })
   it('the companions started again when stopped for long: frps, socat and the gateway (a missing one is not counted)', () => {
-    expect(companionsOf('p9m-a')).toEqual(['p9m-a-frps', 'p9m-a-socat', 'p9m-a-egress'])
+    expect(companionsOf('p9m-a')).toEqual(['p9m-a-frps', 'p9m-a-socat', 'p9m-a-egress', 'p9m-a-dns'])
   })
 })

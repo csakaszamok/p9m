@@ -3,11 +3,11 @@ import { sandboxMeta } from '../helpers/sandboxMeta'
 
 // Nobody is asked for a client certificate
 vi.mock('../../services/consoleTls', () => ({ certificatesAsked: () => false }))
-vi.mock('../../services/docker', () => ({ listManagedContainers: vi.fn().mockResolvedValue([]) }))
+vi.mock('../../services/docker', () => ({ listManagedContainers: vi.fn().mockResolvedValue([]), projectContainers: vi.fn(async () => []) }))
 let grants: Array<{ sandbox: string; grant: string }> = []
 vi.mock('../../services/appNames', async orig => ({ ...(await orig<typeof import('../../services/appNames')>()), allGrants: () => grants, allActiveGrants: () => grants }))
 vi.mock('../../services/sleepPrune', () => ({ keepLastPrune: vi.fn().mockResolvedValue(undefined), recreateIfSleepPruneChanged: vi.fn().mockResolvedValue(undefined) }))
-vi.mock('../../services/compose', () => ({ startUnderWay: vi.fn(() => false), composeUp: vi.fn(), composeStart: vi.fn() }))
+vi.mock('../../services/compose', () => ({ startUnderWay: vi.fn(() => false), composeUp: vi.fn(), composeStart: vi.fn(), composeStop: vi.fn(async () => {}) }))
 vi.mock('../../services/egress/beforeStart', () => ({ envoyBeforeStart: vi.fn(async () => {}) }))
 vi.mock('../../services/egress/gatewayImage', () => ({ PULL_FOR_START_MS: 1, gatewayImageHere: vi.fn(async () => false), ensureGatewayImage: vi.fn(async () => { throw new Error('ghcr.io: 503') }) }))
 let refusal: unknown = null
@@ -67,10 +67,10 @@ vi.mock('node:https', async orig => {
 })
 
 import { findSandboxDirByHost, wakeByHost, movedAppHost, primeSablierSession, cancelSablierPrime, sablierStopDone, sablierStopping, withoutAnyProbe } from '../../services/wake'
-import { composeUp, composeStart } from '../../services/compose'
+import { composeUp, composeStart, composeStop } from '../../services/compose'
 import { keepLastPrune, recreateIfSleepPruneChanged } from '../../services/sleepPrune'
 import { removeOnce } from '../../services/removing'
-import { listManagedContainers } from '../../services/docker'
+import { listManagedContainers, projectContainers } from '../../services/docker'
 import { claimStart, startInProgress } from '../../services/startClaim'
 import { applyAnnounced } from '../helpers/executorEvents'
 
@@ -175,6 +175,18 @@ describe('wakeByHost', () => {
     expect(await wakeByHost('w1-web.lvh.me')).toEqual({ result: 'in_progress', name: 'p9m-w1', from: 'deep_sleep' })
     await vi.waitFor(() => expect(composeUp).toHaveBeenCalledTimes(1))
     expect(composeUp).toHaveBeenCalledWith('/opt/sandboxes/admin/p9m-w1/docker-compose.yml')
+  })
+
+  it('a visit in the second it falls asleep: what still runs beside it stops first, then all of it starts', async () => {
+    dirs = ['p9m-falling']
+    vi.mocked(composeStart).mockClear()
+    vi.mocked(composeStart).mockResolvedValue(undefined)
+    vi.mocked(projectContainers).mockResolvedValueOnce([{ service: 'sandbox', state: 'exited', error: '', mounts: [] }, { service: 'dns', state: 'running', error: '', mounts: [] }])
+    vi.mocked(listManagedContainers).mockResolvedValue([sandboxMeta({ name: 'p9m-falling', template: 't', status: 'exited', container_id: 'x', created_at: '' })])
+    await wakeByHost('falling-web.lvh.me')
+    await vi.waitFor(() => expect(composeStart).toHaveBeenCalled())
+    expect(composeStop).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/p9m-falling[\/]docker-compose\.yml$/))
+    expect(vi.mocked(composeStop).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(composeStart).mock.invocationCallOrder[0])
   })
 
   it('an asleep sandbox: keeps the last prune line before starting its container', async () => {

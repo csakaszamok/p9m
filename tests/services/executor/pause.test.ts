@@ -673,7 +673,8 @@ describe("the executor's own start", () => {
         await soon(200)
         expect(world.did).toEqual([])
         ready(); await pressed; await settled
-        expect([world.did, statuses(), listed()]).toEqual([['start p9m-a'], { 'p9m-a': 'running' }, null])
+        // The stop is the start's own: one beside it still ran, and would have been left stopped (stopUnderWay.ts)
+        expect([world.did, statuses(), listed()]).toEqual([['stop p9m-a', 'start p9m-a'], { 'p9m-a': 'running' }, null])
       })
       it('its start does not end: said, and not stopped', async () => {
         sandbox('p9m-a', 'running'); world.up.add('p9m-a'); cutOff('p9m-a')
