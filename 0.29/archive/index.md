@@ -27,7 +27,9 @@ The volume tarballs are the volumes as they were, so whatever root in the sandbo
 
 **Archived** in the web UI lists the archived sandboxes with their date, their size and what else is left of them: a user's own, for the admin everybody's. **Delete…** deletes one for good, once its name is typed in. Nobody can bring it back after that.
 
-Two things are not part of the archive, so the dialog offers them as two boxes, both empty at first:
+To delete several together, tick them and choose **Delete…** above the list. The dialog names them with their size, and you type how many they are. They go one after another; one that cannot go now stays in the list, ticked, and the page says why.
+
+Two things are not part of the archive, so the dialog offers them as two boxes, both empty at first (the list has them under **Images, backups**):
 
 - **the images** pushed to the registry under the sandbox's name. They can go only while no sandbox has that name;
 - **the backups** kept from the same delete. They can no longer be restored at once, and the next upkeep of the backups deletes their data.
@@ -42,7 +44,7 @@ The name stays its owner's, also without its archive. A personal access token ca
 
 Not by default. With `ARCHIVE_KEEP=90d` in `.env` (whole days; then `docker compose up -d`) the server deletes every archive for good 90 days after it was made, everybody's alike. Empty, `0`, `off` or `forever` keeps them all, and so does a value it does not understand, with a warning at start.
 
-- **Nothing goes in the first 7 days** after you set or change it. Until then the Archived page shows the day each one goes, under **Deleted on**, so there is time to save one or to take the setting back. The 7 days begin again when the server was off for a week or longer.
+- **Nothing goes in the first 7 days** after you set or change it. Until then the Archived page shows the day each one goes and how long that is from now, under **Deleted on**, so there is time to save one or to take the setting back. The 7 days begin again when the server was off for a week or longer.
 - The server looks once an hour. An archive that **Delete…** would refuse stays until it no longer would, and one **(in parts)** as long as its other part.
 - Only the archive goes. The images in the registry stay, and so does the name; the backups go after `BACKUP_KEEP_DELETED`.
 - An old archive that you copy back into `opt/archive` goes at the next look: set `ARCHIVE_KEEP` to empty first.

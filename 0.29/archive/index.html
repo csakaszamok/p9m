@@ -2038,7 +2038,8 @@
 <p>The volume tarballs are the volumes as they were, so whatever root in the sandbox put there is in them too: setuid files and, from a <code>sysbox</code> sandbox, device nodes. Treat them as untrusted. Restore them only onto a <code>nosuid,nodev</code> filesystem, or, as below, strip setuid and setgid bits and device nodes (other than the 0:0 overlay whiteouts) right after extracting, the sweep export-restore runs.</p>
 <h2 id="deleting-an-archive-for-good">Deleting an archive for good<a class="headerlink" href="#deleting-an-archive-for-good" title="Permanent link">&para;</a></h2>
 <p><strong>Archived</strong> in the web UI lists the archived sandboxes with their date, their size and what else is left of them: a user's own, for the admin everybody's. <strong>Delete…</strong> deletes one for good, once its name is typed in. Nobody can bring it back after that.</p>
-<p>Two things are not part of the archive, so the dialog offers them as two boxes, both empty at first:</p>
+<p>To delete several together, tick them and choose <strong>Delete…</strong> above the list. The dialog names them with their size, and you type how many they are. They go one after another; one that cannot go now stays in the list, ticked, and the page says why.</p>
+<p>Two things are not part of the archive, so the dialog offers them as two boxes, both empty at first (the list has them under <strong>Images, backups</strong>):</p>
 <ul>
 <li><strong>the images</strong> pushed to the registry under the sandbox's name. They can go only while no sandbox has that name;</li>
 <li><strong>the backups</strong> kept from the same delete. They can no longer be restored at once, and the next upkeep of the backups deletes their data.</li>
@@ -2049,7 +2050,7 @@
 <h2 id="when-archives-go-by-themselves">When archives go by themselves<a class="headerlink" href="#when-archives-go-by-themselves" title="Permanent link">&para;</a></h2>
 <p>Not by default. With <code>ARCHIVE_KEEP=90d</code> in <code>.env</code> (whole days; then <code>docker compose up -d</code>) the server deletes every archive for good 90 days after it was made, everybody's alike. Empty, <code>0</code>, <code>off</code> or <code>forever</code> keeps them all, and so does a value it does not understand, with a warning at start.</p>
 <ul>
-<li><strong>Nothing goes in the first 7 days</strong> after you set or change it. Until then the Archived page shows the day each one goes, under <strong>Deleted on</strong>, so there is time to save one or to take the setting back. The 7 days begin again when the server was off for a week or longer.</li>
+<li><strong>Nothing goes in the first 7 days</strong> after you set or change it. Until then the Archived page shows the day each one goes and how long that is from now, under <strong>Deleted on</strong>, so there is time to save one or to take the setting back. The 7 days begin again when the server was off for a week or longer.</li>
 <li>The server looks once an hour. An archive that <strong>Delete…</strong> would refuse stays until it no longer would, and one <strong>(in parts)</strong> as long as its other part.</li>
 <li>Only the archive goes. The images in the registry stay, and so does the name; the backups go after <code>BACKUP_KEEP_DELETED</code>.</li>
 <li>An old archive that you copy back into <code>opt/archive</code> goes at the next look: set <code>ARCHIVE_KEEP</code> to empty first.</li>
