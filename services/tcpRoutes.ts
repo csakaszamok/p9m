@@ -1,4 +1,4 @@
-import { appsDomain } from './domains'
+import { appsDomain, tcpHost } from './domains'
 import net from 'node:net'
 import { publicTcpPorts, type TcpPort } from './tcpNames'
 import { findSandboxDirByHost, wakeInProgress } from './wake'
@@ -71,9 +71,9 @@ export function tcpSandboxOf(sni: string): string | null {
   return name.endsWith(suffix) ? findSandboxDirByHost(`${name.slice(0, -suffix.length)}.${domain}`, { appNames: false }) : null
 }
 
-const ownName = (sni: string, what: string): string | null => {
+const ownName = (sni: string, what: 'shell' | 'docker'): string | null => {
   const sandbox = tcpSandboxOf(sni)
-  return sandbox && sni.toLowerCase() === `${rawNameOf(sandbox) ?? sandbox}-${what}-tcp.${appsDomain()}` ? sandbox : null
+  return sandbox && sni.toLowerCase() === tcpHost(sandbox, what) ? sandbox : null
 }
 /** The sandbox whose own sshd (port 22) this name is, `<raw>-shell-tcp.<domain>`; null for any other name. */
 export const sshSandboxOf = (sni: string): string | null => ownName(sni, 'shell')

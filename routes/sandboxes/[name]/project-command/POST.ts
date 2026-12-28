@@ -1,5 +1,6 @@
 import { requirePrincipal } from '../../../../services/principal'
 import { getOwnedMeta } from '../../../../services/access'
+import { hasDocker } from '../../../../services/capabilities'
 import { asCaller, throwSignIn } from '../../../../services/login/asCaller'
 import { login } from '../../../../services/login/index'
 import { secretJson } from '../../../../services/certificateRequest'
@@ -30,7 +31,7 @@ export default audited('POST sandboxes/[name]/project-command', async (req: Requ
   let of: { name: string; owner: string }
   try { of = await getOwnedMeta(p, name) } catch (err) { throwSignIn(err); return Response.json({ error: `Sandbox not found: ${name}` }, { status: 404 }) }
   // Its owner's, also when the admin asks
-  const r = await asCaller(p, proof => login().call('projects.make', { proof, sandbox: of.name, ...(of.owner !== p.sub ? { owner: of.owner } : {}) }), 'certificates')
+  const r = await asCaller(p, proof => login().call('projects.make', { proof, sandbox: of.name, docker: hasDocker(of.name), ...(of.owner !== p.sub ? { owner: of.owner } : {}) }), 'certificates')
   if (r instanceof Response) return r
   if ('error' in r) return Response.json({ error: r.error }, { status: r.status })
   // The way in

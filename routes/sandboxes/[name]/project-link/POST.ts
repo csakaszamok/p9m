@@ -6,6 +6,7 @@ import { getOwnedSandbox } from '../../../../services/access'
 import { hasDocker } from '../../../../services/capabilities'
 import { noDockerResponse } from '../../../../services/noDocker'
 import { dockerAccessState } from '../../../../services/dockerAccess'
+import { noKeysResponse } from '../../../../services/dockerByCertificate'
 import { checkDockerKeys, issueProjectLink, projectLinkAnswer, sandboxOfOwner } from '../../../../services/projectLink'
 import { audited } from '../../../../services/audit/audited'
 
@@ -19,7 +20,7 @@ export const openapi = {
     200: { description: '{ url, expires_in, command, context_commands }' },
     401: { description: 'Unauthorized' },
     404: { description: 'Sandbox not found' },
-    409: { description: 'Docker access not enabled yet' },
+    409: { description: 'Docker access not enabled yet, or nobody gets in without a client certificate: that opens its Docker, and no keys are given out' },
     500: { description: 'The keys cannot be read or do not belong together' },
     503: { description: 'Too many links wait to be used' },
   },
@@ -33,6 +34,8 @@ export default audited('POST sandboxes/[name]/project-link', async (req: Request
   let owner: string
   try { owner = (await getOwnedSandbox(p, name)).owner } catch (err) { throwSignIn(err); return notFound() }
   if (!hasDocker(name)) return noDockerResponse()
+  const none = noKeysResponse()
+  if (none) return none
   if (dockerAccessState(name) !== 'ready') return Response.json({ error: 'enable Docker access first (the sandbox → Access → Enable; it restarts the sandbox)' }, { status: 409 })
   const of = sandboxOfOwner(name, owner)
   if (!of) return notFound()

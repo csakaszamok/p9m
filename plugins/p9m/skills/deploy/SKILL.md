@@ -95,12 +95,19 @@ The calls (`:name` is `$P9M_SANDBOX`):
 connection does not wake it. A refusal that the running limit is reached: tell the user, and that putting
 another sandbox to sleep frees a place. Never put a sandbox to sleep without asking.
 
-**No Docker from outside:** when `.p9m/README.md` says that the sandbox's own Docker takes no connection from
-outside, there is no docker context, and `/p9m:init` brings none: skip the rest of this step. What the token can do
-there: wake, stop and restart the sandbox, read its state, containers and logs, read and write its files, and push
-images to the registry. It cannot start a new container. So an app that runs already can be updated only where it
-takes its new files or its new image at a restart. For anything else tell the user plainly that this server does not
-let an agent do it from outside yet, and that they can start it in the sandbox's own terminal in Purgatorium.
+**Docker with the certificate:** when `docker_access` has `certificate: true`, the server lets nobody in without a client
+certificate, and `.p9m/client.pem` opens the sandbox's Docker too: there are no Docker keys and no `project-link`. No
+context `p9m-<sandbox>` yet, or one from before that does not connect any more: `docker context rm -f p9m-<sandbox>`, then
+create it, with the project's root folder (absolute, forward slashes; in Git Bash `pwd -W`) and `docker_access.host` and
+`port` (443 when there is none):
+
+```sh
+docker context create p9m-<sandbox> --docker "host=tcp://<host>:<port>,cert=<project folder>/.p9m/client.pem,key=<project folder>/.p9m/client.pem"
+```
+
+Check it with `docker --context p9m-<sandbox> compose ls`, then go on with step 4. A TLS error there although the sandbox
+is awake: the certificate is revoked or expired, and the user makes a new folder (**Let your agent deploy… → Connect a
+project**). The rest of this step is for the other servers.
 
 `docker_access.state` must be `ready`. If it is `needs-certs`: the user runs `/p9m:init <address> <name>`
 again and approves with **Enable Docker access and approve**. Tell them it restarts the sandbox and its apps are

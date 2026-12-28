@@ -6,6 +6,7 @@ import { asCaller, throwSignIn } from '../../../../services/login/asCaller'
 import { login } from '../../../../services/login/index'
 import type { TokenExpiry } from '../../../../services/tokens'
 import { dockerAccessState } from '../../../../services/dockerAccess'
+import { noKeysResponse } from '../../../../services/dockerByCertificate'
 import { prepareExport } from '../../../../services/agentExport'
 import { executor } from '../../../../services/executor'
 import { zip } from '../../../../services/zip'
@@ -25,7 +26,7 @@ export const openapi = {
     401: { description: 'Unauthorized' },
     403: { description: 'Not with a token limited to one sandbox' },
     404: { description: 'Sandbox not found' },
-    409: { description: 'Docker access not enabled yet' },
+    409: { description: 'Docker access not enabled yet, or nobody gets in without a client certificate: Connect a project gives one' },
   },
 }
 
@@ -38,6 +39,9 @@ export default audited('POST sandboxes/[name]/export', async (req: Request): Pro
   if (!hasDocker(name)) return noDockerResponse()
   // A token limited to a sandbox could otherwise mint itself new tokens and keys
   if (p.sandbox) return Response.json({ error: 'not with a token limited to one sandbox' }, { status: 403 })
+  // Without a certificate in it, it would lead nowhere
+  const none = noKeysResponse()
+  if (none) return none
   const body = await req.json().catch(() => ({})) as { name?: unknown; expires_in?: unknown; docker?: unknown; format?: unknown }
   const ready = dockerAccessState(name) === 'ready'
   const asEnv = body.format === 'env'

@@ -8,6 +8,8 @@ const TOKENS = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-dev-')), 'ac
 process.env.ACCESS_TOKENS_FILE = TOKENS
 vi.stubEnv('PUBLIC_URL', 'https://p9m.example.com')
 vi.stubEnv('SESSION_SECRET', 'test-secret')
+let ca: string | null = null
+vi.mock('../../services/consoleTls', async orig => ({ ...(await orig<object>()), strictCa: () => ca }))
 vi.mock('../../services/dockerAccess', () => ({ dockerHostName: vi.fn((n: string) => `${n.replace(/^p9m-/, '')}-docker.lvh.me`) }))
 // The sandbox side of opening one: its owner, and the key that goes into it
 vi.mock('../../services/sandboxSsh', async orig => ({ ...(await orig<object>()), sandboxOwner: vi.fn(() => 'alice@example.com'), whichSandbox: vi.fn(() => box) }))
@@ -103,6 +105,16 @@ describe('POST /device/code', () => {
     expect((await ask({ desktop: false })).status).toBe(400)
   })
 
+  it('where nobody gets in without a client certificate: only for the desktop app, others are told where to go', async () => {
+    ca = 'the CA'
+    try {
+      for (const b of [{}, { sandbox: 'shop' }]) {
+        const res = await ask(b)
+        expect([res.status, (await res.json()).error]).toEqual([409, expect.stringContaining('Connect a project')])
+      }
+      expect((await ask({ desktop: true })).status).toBe(200)
+    } finally { ca = null }
+  })
   it('at the cap: 503', { timeout: 60_000 }, async () => {
     for (let i = 0; i < DEVICE_MAX_PENDING; i++) startDevice({ ip: `10.${i >> 16}.${(i >> 8) & 255}.${i & 255}` })
     const res = await ask()
@@ -146,6 +158,15 @@ describe('POST /device/token', () => {
     expect(await again.json()).toEqual({ status: 'expired' })
   })
 
+  it('approved, and by then nobody gets in without a client certificate: 409, no link', async () => {
+    const d = await (await ask({ sandbox: 'shop' })).json()
+    const confirm = await approve(d.user_code)
+    ca = 'the CA'
+    try {
+      const res = await redeem(d.device_code, confirm)
+      expect([res.status, await res.json()]).toEqual([409, { error: expect.stringContaining('Connect a project') }])
+    } finally { ca = null }
+  })
   it('a desktop grant: a creator token with an empty list, no-store', async () => {
     const d = await (await ask({ desktop: true })).json()
     const confirm = await desktopApprove(d.user_code)

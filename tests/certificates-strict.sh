@@ -338,11 +338,25 @@ if [ -n "$FULL" ]; then
   code=$(at - "$its_api" "/sandboxes/$FULL" -H "Authorization: Bearer $its_token"); expect 000 "$code" "the folder's token without its certificate"
   code=$(at project "$its_api" "/sandboxes/$FULL" -H "Authorization: Bearer $P9M_TOKEN"); expect 401 "$code" "ADMIN_TOKEN with the folder's certificate"
   code=$(at project "$its_api" "/sandboxes/$FULL/project-command" -X POST -H "Authorization: Bearer $its_token"); expect 403 "$code" "a further command with the folder's token"
+  # Its Docker, with the README's own command. The stack's certificate is no public one, so the client is told not to check it
+  [ "$(its P9M_DOCKER_HOST)" = "tcp://$RAW-docker-tcp.$HOST_DOMAIN:443" ] || fail "the folder's Docker is at $(its P9M_DOCKER_HOST)"
+  its_context() { (cd "$work/project" && DOCKER_CONFIG="$work/docker-config" timeout 60 "$@") > "$work/out" 2>&1; }
+  how=$(sed -n 's/^    \(docker context create .*\/client\.pem\)"$/\1,skip-tls-verify=true"/p' "$work/project/.p9m/README.md")
+  [ "$(printf '%s\n' "$how" | grep -c .)" = 1 ] || fail "the README has no one command for the docker context: $how"
+  its_context bash -c "$how" || fail "the README's docker context: $(tail -3 "$work/out")"
+  by_context() { its_context docker --context "p9m-$RAW" ps --format '{{.Image}}' && grep -q whoami "$work/out" && echo there || echo nothing; }
+  becomes there 30 "the sandbox's Docker with the README's context" by_context
+  # The old keys: no way gives them out
+  code=$(api GET "/sandboxes/$FULL"); expect 200 "$code" "the sandbox"
+  [ "$(jq -r '.docker_access | [.host, .certificate] | join(" ")' "$work/body")" = "$RAW-docker-tcp.$HOST_DOMAIN true" ] || fail "docker_access says $(jq -c .docker_access "$work/body")"
+  for ask in "GET /sandboxes/$FULL?include_keys=true" "POST /sandboxes/$FULL/export" "POST /sandboxes/$FULL/project-link"; do
+    code=$(api $ask); expect 409 "$code" "the sandbox's Docker keys: $ask"; ! grep -q 'BEGIN' "$work/body" || fail "$ask gives a key"
+  done
   given() { local c t; c=$(in_log certificate.create ".detail.invitation and .detail.sandbox == \"$FULL\""); t=$(in_log token.create ".detail.invitation and .detail.scope == \"$FULL\""); [ -n "$c" ] && [ -n "$t" ] && echo there || echo 'not there'; }
   becomes there 30 "the folder's certificate and token in the audit log" given
   becomes 000 30 "the invitations' address once the folder was given" at - "$INVITE" /project
   docker compose logs --no-color p9m-invite p9m-login p9m traefik > "$work/logs" 2>&1; ! grep -qF -e "$first" -e "$its_token" "$work/logs" || fail "the command's code or the token is in a log"
-  pass "Connect a project: the command gives its folder on a device without a certificate, once, for that sandbox alone"
+  pass "Connect a project: the command gives its folder on a device without a certificate, once, for that sandbox alone; it opens the sandbox's Docker, and no Docker keys are given out"
 fi
 
 if [ -n "$FULL" ]; then

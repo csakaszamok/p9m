@@ -34,7 +34,7 @@ export const openapi = {
   },
   responses: {
     201: {
-      description: 'Sandbox created — certs returned only once',
+      description: 'Sandbox created — certs returned only once; without them where the server lets nobody in without a client certificate: that opens the sandbox\'s Docker too',
       content: {
         'application/json': {
           schema: {

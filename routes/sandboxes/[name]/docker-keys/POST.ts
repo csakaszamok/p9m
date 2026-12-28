@@ -4,8 +4,7 @@ import { getOwnedSandbox } from '../../../../services/access'
 import { hasDocker } from '../../../../services/capabilities'
 import { noDockerResponse } from '../../../../services/noDocker'
 import { sandboxService } from '../../../../services/sandbox'
-import { dockerAccessState, dockerHostName } from '../../../../services/dockerAccess'
-import { otherHttpsPort } from '../../../../services/publicPorts'
+import { dockerAccessNow } from '../../../../services/dockerByCertificate'
 import { audited } from '../../../../services/audit/audited'
 
 export const openapi = {
@@ -47,5 +46,5 @@ export default audited('POST sandboxes/[name]/docker-keys', async (req: Request)
     if ((err as { code?: string }).code === 'HELD') return Response.json({ error: msg }, { status: 409 })
     return Response.json({ error: `new certificates are in place, but the restart failed (${msg}): restart the sandbox` }, { status: 500 })
   }
-  return Response.json({ name, docker_access: { host: dockerHostName(name), ...otherHttpsPort(), state: dockerAccessState(name) } })
+  return Response.json({ name, docker_access: dockerAccessNow(name, 'running') })
 })

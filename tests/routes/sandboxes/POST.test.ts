@@ -5,6 +5,8 @@ vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
 vi.stubEnv('ALLOWED_RUNTIMES', 'all')
 
 const release = vi.fn()
+let ca: string | null = null
+vi.mock('../../../services/consoleTls', async orig => ({ ...(await orig<object>()), strictCa: () => ca }))
 vi.mock('../../../services/quota', () => ({ reserveSandboxSlot: vi.fn(async () => ({ ok: true, release })) }))
 vi.mock('../../../services/sandbox', () => ({
   sandboxService: {
@@ -52,6 +54,13 @@ describe('POST /sandboxes', () => {
     if (auth) headers.Authorization = auth
     return new Request('http://localhost/sandboxes', { method: 'POST', headers, body: JSON.stringify(body) })
   }
+
+  it('where nobody gets in without a client certificate the answer has no Docker keys, for the admin and for a token', async () => {
+    const keys = async (auth: string) => { const res = await handler(jsonReq({}, auth)); return [res.status, Object.keys(await res.json()).filter(k => /cert|key/.test(k))] }
+    expect(await keys('Bearer admin-secret')).toEqual([201, ['ca_cert', 'client_cert', 'client_key']])
+    ca = 'the CA'
+    try { for (const auth of ['Bearer admin-secret', 'Bearer p9m_user', 'Bearer p9m_creator']) expect(await keys(auth), auth).toEqual([201, []]) } finally { ca = null }
+  })
 
   it('with other public ports the new sandbox\'s addresses have them; the registry\'s name, used inside it, has not', async () => {
     const made = { name: 'k3x9q2', docker_host: '', registry_url: 'registry.lvh.me', tunnel_urls: ['k3x9q2-portainer.lvh.me'], extras: { portainer_url: 'http://k3x9q2-portainer.lvh.me', portainer_password: 'pw' } }

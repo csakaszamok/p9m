@@ -68,7 +68,7 @@ export interface LoginOps {
   /** Not with a personal token's proof. What it was; null when there is no such open invitation for them */
   'invitations.cancel': { in: { proof: string; id: string }; out: InvitationInfo | null }
   /** In strict alone: a command's code that gives a project's folder a token and a certificate for the sandbox, once, for 5 minutes (invites.ts). Not with a personal token's proof. owner: another's; only an admin's proof */
-  'projects.make': { in: { proof: string; sandbox: string; owner?: string }; out: { code: string } | { error: string; status: 400 | 409 } }
+  'projects.make': { in: { proof: string; sandbox: string; docker: boolean; owner?: string }; out: { code: string } | { error: string; status: 400 | 409 } }
   /** The code is all it takes: whoever opens the link has no sign-in. null: unknown, used, cancelled, over, or its user may not sign in any more */
   'invitations.look': { in: { code: string }; out: { owner: string; name: string; sandbox: string | null; program: boolean; expires_at: string } | null }
   'invitations.use': { in: { code: string }; out: MadeCertificate | { error: string; status: 409 } | null }
@@ -101,7 +101,7 @@ export interface LoginOps {
  * What someone agreed to: a token for a sandbox, a creator token (with a sandbox: it reaches that one from the start),
  * or that whoever has the code reads that sandbox's Docker keys once (a project link)
  */
-export type GrantFor = { kind: 'sandbox'; sandbox: string } | { kind: 'creator'; sandbox: string | null } | { kind: 'keys'; sandbox: string }
+export type GrantFor = { kind: 'sandbox'; sandbox: string; docker?: boolean } | { kind: 'creator'; sandbox: string | null } | { kind: 'keys'; sandbox: string }
 
 export interface LoginApi {
   call<K extends keyof LoginOps>(op: K, args: LoginOps[K]['in']): Promise<LoginOps[K]['out']>

@@ -1,4 +1,5 @@
 import { startDevice, DEVICE_TTL_MS } from '../../../services/deviceAuth'
+import { noKeysResponse } from '../../../services/dockerByCertificate'
 import { userUrl } from '../../../services/userHost'
 import { listTemplates } from '../../../services/templateLoader'
 import { clientIp } from '../../../services/clientIp'
@@ -28,6 +29,7 @@ export const openapi = {
   responses: {
     200: { description: '{ device_code, user_code, verification_uri, verification_uri_complete, expires_in }: the approval page shows a confirmation code that POST /device/token takes' },
     400: { description: 'The body is not JSON, sandbox is not a name, the template is unknown, or both are given, or desktop is not true or comes with a template' },
+    409: { description: 'Nobody gets in without a client certificate: no project is tied this way then (Connect a project does it), only the desktop app' },
     503: { description: 'Too many pending codes' },
   },
 }
@@ -44,6 +46,9 @@ export default audited('POST device/code', async (req: Request): Promise<Respons
   addAuditDetail({ sandbox, template, desktop })
   if (desktop !== undefined && desktop !== true) return Response.json({ error: 'desktop must be true' }, { status: 400, headers })
   if (desktop && template !== undefined) return Response.json({ error: 'desktop creates its sandboxes itself: leave out template' }, { status: 400, headers })
+  // It ends in Docker keys. The desktop app's in a token
+  const none = desktop ? null : noKeysResponse()
+  if (none) return none
   if (sandbox !== undefined && (typeof sandbox !== 'string' || !NAME.test(sandbox))) return Response.json({ error: 'sandbox must be a name: lower case letters, digits, - and _, up to 63' }, { status: 400, headers })
   if (template !== undefined && sandbox !== undefined) return Response.json({ error: 'template is for a new sandbox: leave out sandbox, or template' }, { status: 400, headers })
   // Told now, before the user signs in for nothing

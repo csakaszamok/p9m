@@ -53,8 +53,9 @@ answer.
   `handshake failure`, `connection was closed`), while the address opens in the user's browser. Steps 2 to 4 do not work
   there. Tell the user: *in Purgatorium, on the sandbox, open **Let your agent deploy… → Connect a project**, and run the
   command it gives in a terminal, in this project's folder* (a new sandbox: make it there first). Do not ask them to paste
-  the command here: it gives a secret. Then check that `.p9m/client.pem` and `.p9m/.gitignore` are there. Such a server has
-  no docker context and no Docker keys: the agent uses the API and the registry, as `.p9m/README.md` says.
+  the command here: it gives a secret. Then check that `.p9m/client.pem` and `.p9m/.gitignore` are there. Such a server
+  gives no Docker keys: `client.pem` opens the sandbox's Docker too. Make the docker context with the command for this system
+  in `.p9m/README.md`, in the project's folder. A 409 from step 2 that names **Connect a project** means the same.
 
 **A `.p9m/p9m.env` already there:** the project is tied already. **Never start over by habit**: no new code, no
 new token, no new keys, no new docker context while the one there works. Read only its address and sandbox, never
@@ -68,6 +69,11 @@ Compare by host name (`https://P9M.example.com/` and `p9m.example.com` are the s
 scheme, the case and a trailing `/`) and by the sandbox's name without its `p9m-` (`p9m-shop` and `shop` are the
 same).
 
+- **With `.p9m/client.pem` in the folder and no `.p9m/docker/`** (the user got it from **Connect a project**): that one
+  file is the way in, for the token's calls and for Docker. Below, add `--cert .p9m/client.pem` to every `curl`
+  (`curl.exe` and Git Bash's `curl` cannot use it: WSL's curl, or a few lines of Python), and make a context with `cert`
+  and `key` both that file, without `ca`. When the link is broken no code helps: ask the user for a new folder, from
+  the sandbox in Purgatorium → **Let your agent deploy…** → **Connect a project**, and stop.
 - **The same Purgatorium, and no sandbox named or the same one** (no `--template`): this is the sandbox the user
   means. Check that it works, with the context named as `P9M_SANDBOX`:
 

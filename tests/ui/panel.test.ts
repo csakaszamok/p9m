@@ -236,6 +236,14 @@ describe('agent access in the panel', () => {
     expect(panelOf(P.renderPanel({ ...running, docker_access: { host: 'x', state: 'ready' } }, { ...ctx, me: 'bob', isAdmin: false }), 'access')).not.toContain('data-act="export"')
   })
 
+  it('Access where a client certificate opens its Docker: that, and no keys to enable or rotate', () => {
+    const html = panelOf(P.renderPanel({ ...running, docker_access: { host: 'shop-docker-tcp.lvh.me', state: 'ready', certificate: true } }, ctx), 'access')
+    expect(html).toContain('shop-docker-tcp.lvh.me:443')
+    expect(html).toContain('your client certificate</a>')
+    expect(html).not.toMatch(/data-act="(rotate-docker-keys|enable-docker)"/)
+    expect(html).toContain('data-act="export"')
+  })
+
   it('Access says a sleeping sandbox must be woken before docker connects', () => {
     const hint = 'Asleep: a Docker connection does not wake it. Start it first (POST /sandboxes/p9m-shop/start).'
     expect(panelOf(P.renderPanel({ ...running, status: 'exited', docker_access: { host: 'x', state: 'ready', hint } }, ctx), 'access')).toContain('a Docker connection does not wake it')
