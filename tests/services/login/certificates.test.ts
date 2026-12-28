@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import forge from 'node-forge'
 import { createLoginCore } from '../../../services/login/core'
-import { MAX_CERTIFICATES, type CertificateInfo, type MadeCertificate } from '../../../services/login/certificates'
+import { certificateSettings, countingCertificate, MAX_CERTIFICATES, requireCertificates, type CertificateInfo, type MadeCertificate } from '../../../services/login/certificates'
 import { ProofRefused } from '../../../services/login/ops'
 import { createHubSession, createSession } from '../../../services/session'
 
@@ -46,6 +46,8 @@ function opened(m: MadeCertificate, password = m.password) {
   const keys = p12.getBags({ bagType: forge.pki.oids.pkcs8ShroudedKeyBag })[forge.pki.oids.pkcs8ShroudedKeyBag]!
   return { certs: certs.map(b => new X509Certificate(forge.pki.certificateToPem(b.cert!))), key: createPrivateKey(forge.pki.privateKeyToPem(keys[0].key!)) }
 }
+/** As Traefik passes it on */
+const der = (m: MadeCertificate) => new X509Certificate(m.pem).raw.toString('base64')
 const ca = () => new X509Certificate(JSON.parse(fs.readFileSync(at(), 'utf8')).ca.cert)
 
 describe('client certificates', () => {
@@ -177,6 +179,46 @@ describe('client certificates', () => {
     }
     fs.writeFileSync(at(), good)
     expect(() => start()).not.toThrow()
+  })
+
+  it('the file is read once, not at every check; what is written to it counts at the next one, whoever wrote it', async () => {
+    const m = await make(session(ANN)), sent = der(m)
+    const reads = vi.spyOn(fs, 'readFileSync')
+    const timesRead = () => reads.mock.calls.filter(([f]) => f === at()).length
+    try {
+      const counts = () => countingCertificate(sent, new Date(now), env)?.owner ?? null
+      expect(counts()).toBe(ANN)
+      const before = timesRead()
+      for (let i = 0; i < 20; i++) { expect(counts()).toBe(ANN); certificateSettings(env) }
+      expect(timesRead()).toBe(before)
+
+      // Over while it is in memory
+      expect(countingCertificate(sent, new Date(Date.parse(m.info.expires_at)), env)).toBeNull()
+      const text = fs.readFileSync(at(), 'utf8')
+      await core.call('certificates.revoke', { proof: session(ANN), id: m.info.id })
+      expect(counts()).toBeNull()
+      // Another file in its place: a backup put back
+      fs.writeFileSync(`${at()}.new`, text); fs.renameSync(`${at()}.new`, at())
+      expect(counts()).toBe(ANN)
+      requireCertificates(true, env)
+      expect(certificateSettings(env).required).toBe(true)
+      requireCertificates(false, env)
+      expect(certificateSettings(env).required).toBe(false)
+      // One that cannot be read: nothing of before counts on
+      fs.writeFileSync(at(), '{')
+      expect(counts).toThrow('cannot be read')
+      expect(counts).toThrow('cannot be read')
+      fs.rmSync(at())
+      expect(counts()).toBeNull()
+    } finally { reads.mockRestore() }
+  })
+
+  it('a write that fails changes nothing: what is on the disk counts', async () => {
+    const m = await make(session(ANN)), sent = der(m)
+    const rename = vi.spyOn(fs, 'renameSync').mockImplementation(() => { throw new Error('disk full') })
+    try { expect(() => requireCertificates(true, env)).toThrow('disk full') } finally { rename.mockRestore() }
+    expect(certificateSettings(env).required).toBe(false)
+    expect(countingCertificate(sent, new Date(now), env)?.id).toBe(m.info.id)
   })
 })
 

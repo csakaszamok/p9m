@@ -23,6 +23,9 @@ dynamic/sandbox-*.yml
 # superpowers scratch (brainstorm companion, SDD ledgers)
 .superpowers/
 
+# a project's folder with its keys: a token, Docker keys, a client certificate (/p9m:init)
+.p9m/
+
 # copied-in TLS certificate (tls.crt, tls.key)
 certs/
 

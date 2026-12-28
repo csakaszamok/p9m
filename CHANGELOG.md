@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Changed
+
+- **Checking a client certificate no longer takes longer the more of them there are:** the login service keeps the list in memory. One you revoke still stops at the next request.
+
 ## [0.29.5-preview] - 2026-12-28
 
 Archives that go by themselves, if you want that. Take this release's `docker-compose.yml`.
