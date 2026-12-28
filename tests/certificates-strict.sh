@@ -127,7 +127,8 @@ token=$(jq -r .token "$work/body"); token_id=$(jq -r .id "$work/body")
 [ -z "$FULL" ] || { code=$(api POST /tokens -d "{\"name\":\"test-strict-one\",\"expires_in\":\"30d\",\"sandbox\":\"$FULL\"}"); expect 201 "$code" "a token for the sandbox"; limited=$(jq -r .token "$work/body"); limited_id=$(jq -r .id "$work/body"); }
 
 # The two other modes. The counter has to count there, or its zeros below would say nothing
-open_as() { local n; count_anew; knock; n=$(counted); [[ "$n" =~ ^[1-9] ]] || fail "$1: the counter counts nothing ($n):$tried"; [ -z "$FULL" ] || docker_answers || fail "$1: the sandbox's Docker address does not answer"; }
+# A knock may wake the sandbox, and what has just started has no counter yet: then once more
+open_as() { local n; for _ in 1 2 3 4 5 6; do count_anew; knock; n=$(counted); [ "$n" = '?' ] || break; sleep 5; done; [[ "$n" =~ ^[1-9] ]] || fail "$1: the counter counts nothing ($n):$tried"; [ -z "$FULL" ] || docker_answers || fail "$1: the sandbox's Docker address does not answer"; }
 open_as off; grep -Eq " 443/$UI_HOST/-=(200|302) " <<<"$tried" || fail "off: the console:$tried"
 pass "off: the console and the sandbox's Docker answer, and the counter sees it"
 becomes 200 30 "the switch on, once Traefik passes the certificate on" switch admin true
