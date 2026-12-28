@@ -1533,11 +1533,20 @@ describe('the archived sandboxes', () => {
     expect(P.archiveTotal([a({}), a({ size: null }), a({ size: 1024 ** 3 / 2 })])).toBe('3 archived · 1.5 GB')
     expect(P.archiveTotal([])).toBe('')
   })
+  it('how long until the server deletes it by itself', () => {
+    const now = Date.parse('2026-12-28T12:00:00Z')
+    expect(['2027-01-09T12:00:00Z', '2026-12-29T13:00:00Z', '2026-12-29T11:00:00Z', '2026-12-28T11:00:00Z'].map(at => P.goesIn(at, now))).toEqual(['in 12 days', 'in 2 days', 'within a day', 'soon'])
+  })
+  it('several together, for the question before they are deleted', () => {
+    expect(P.archivesPicked([a({}), a({ size: null, images: true }), a({ backups: 2, parts: true }), a({ backups: 1 })]))
+      .toEqual({ count: 4, size: '3 GB', unknown: true, images: true, backups: 3, parts: true })
+    expect(P.archivesPicked([a({})])).toMatchObject({ images: false, backups: 0, parts: false, unknown: false })
+  })
   it('its columns: the owner for the admin only; the largest first', () => {
-    expect(P.archiveColumns(false).map((c: { label: string }) => c.label)).toEqual(['Name', 'Archived', 'Size', 'Also kept', ''])
+    expect(P.archiveColumns(false).map((c: { label: string }) => c.label)).toEqual(['Name', 'Archived', 'Size', 'Images, backups', ''])
     expect(P.archiveColumns(true).map((c: { label: string }) => c.label)).toContain('Owner')
     // Only where the server deletes them by itself (ARCHIVE_KEEP)
-    expect(P.archiveColumns(false, true).map((c: { label: string }) => c.label)).toEqual(['Name', 'Archived', 'Size', 'Also kept', 'Deleted on', ''])
+    expect(P.archiveColumns(false, true).map((c: { label: string }) => c.label)).toEqual(['Name', 'Archived', 'Size', 'Images, backups', 'Deleted on', ''])
     expect(['', '1', '90'].map(P.keptAs)).toEqual(['kept under Archived', 'kept under Archived for 1 day, then deleted for good', 'kept under Archived for 90 days, then deleted for good'])
     const list = [a({ name: 'none', size: null }), a({ name: 'big', size: 9 }), a({ name: 'small', size: 1 })]
     expect(P.sortRows(list, P.archiveColumns(true), { key: 'Size', desc: true }).map((x: { name: string }) => x.name)).toEqual(['big', 'small', 'none'])

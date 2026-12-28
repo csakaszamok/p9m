@@ -4,6 +4,14 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- **Delete several archived sandboxes at once:** tick them on the **Archived** page and type how many they are ([Deleting an archive for good](docs/archive.md#deleting-an-archive-for-good)).
+
+### Changed
+
+- **The Archived page says more plainly what it shows:** "Also kept" is now "Images, backups", and with `ARCHIVE_KEEP` on, each row has how many days are left.
+
 ## [0.29.6-preview] - 2026-12-28
 
 A client certificate made for one program in one sandbox. Take this release's `docker-compose.yml`.

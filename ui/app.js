@@ -67,11 +67,12 @@ const sorts = (() => { try { return JSON.parse(localStorage.getItem(SORT_KEY)) |
 let redraw = () => {}
 /** A table drawn again gets a new head and new rows: the focus goes back to the sort button or the sandbox that had it. */
 function keepingSortFocus(draw) {
-  const { sort, sortKey, open, pick, pickAll } = document.activeElement?.dataset ?? {}
+  const { sort, sortKey, open, pick, pickAll, archivePick } = document.activeElement?.dataset ?? {}
   P9mMore.draw(document, () => {
     draw()
     if (open) rowLink(open)?.focus({ preventScroll: true })
     if (pick) [...document.querySelectorAll('[data-pick]')].find(b => b.dataset.pick === pick)?.focus({ preventScroll: true })
+    if (archivePick) [...document.querySelectorAll('[data-archive-pick]')].find(b => b.dataset.archivePick === archivePick)?.focus({ preventScroll: true })
     if (pickAll !== undefined) $('[data-pick-all]')?.focus({ preventScroll: true })
     if (sort) [...document.querySelectorAll('[data-sort]')].find(b => b.dataset.sort === sort && b.dataset.sortKey === sortKey)?.focus({ preventScroll: true })
   })
@@ -1698,52 +1699,130 @@ async function loadArchives() {
   renderArchives()
 }
 const archiveSize = a => a.size === null ? 'size not known' : a.size < 1024 ** 2 ? 'under 1 MB' : P9mPanel.fmtBytes(a.size)
-const renderArchives = () => keepingSortFocus(() => {
+/** The archives ticked, by id */
+const archivesTicked = new Set()
+const archiveBoxes = () => [...document.querySelectorAll('[data-archive-pick]')].filter(b => b.checked || !b.closest('tr').hidden)
+/** The head's box, and the button for those ticked */
+function drawArchivesPicked() {
+  const boxes = archiveBoxes(), all = $('[data-archive-pick-all]'), bar = $('[data-archive-picked]')
+  if (all) { all.checked = boxes.length > 0 && boxes.every(b => b.checked); all.indeterminate = !all.checked && archivesTicked.size > 0; all.disabled = !boxes.length }
+  if (!bar) return
+  bar.hidden = !archivesTicked.size
+  $('[data-archive-picked-count]').textContent = `${archivesTicked.size} selected`
+}
+// drawArchivesPicked after it: which rows are behind More is known only then
+const renderArchives = () => { keepingSortFocus(drawArchives); drawArchivesPicked() }
+function drawArchives() {
   if (!archives) return
+  for (const id of archivesTicked) if (!archives.some(a => a.id === id)) archivesTicked.delete(id)
   const goes = archives.some(a => a.deletes_at), cols = P9mPanel.archiveColumns(isAdmin, goes)
   $('[data-archive-total]').textContent = P9mPanel.archiveTotal(archives)
-  $('[data-archive-head]').innerHTML = archives.length ? P9mPanel.headRow('archives', cols, sorts.archives) : ''
+  $('[data-archive-head]').innerHTML = archives.length ? P9mPanel.headRow('archives', cols, sorts.archives).replace('<tr>', '<tr><th class="pick"><label><input type="checkbox" data-archive-pick-all aria-label="Select all archives shown"></label></th>') : ''
   moreOf($('[data-archive-rows]'), 'archives', 'archived sandboxes')
-  $('[data-archive-rows]').innerHTML = archives.length ? P9mPanel.sortRows(archives, cols, sorts.archives).map(a => `<tr>
+  $('[data-archive-rows]').innerHTML = archives.length ? P9mPanel.sortRows(archives, cols, sorts.archives).map(a => `<tr${archivesTicked.has(a.id) ? ' data-keep' : ''}>
+      <td class="pick"><label><input type="checkbox" data-archive-pick="${esc(a.id)}" aria-label="Select ${esc(shortName(a.name))}"${archivesTicked.has(a.id) ? ' checked' : ''}></label></td>
       <td>${esc(shortName(a.name))}${a.leftover ? ' <span class="muted" title="It was only half there when it was deleted: its data, without its settings">(data only)</span>' : ''}${a.parts ? ' <span class="muted" title="It was not removed at the first try: another archive of this name may have the rest of its data">(in parts)</span>' : ''}</td>${isAdmin ? `<td>${esc(a.owner)}</td>` : ''}
-      <td>${esc(new Date(a.archived_at).toLocaleString())}</td><td>${esc(archiveSize(a))}</td><td>${esc(P9mPanel.archiveKept(a)) || '<span class="muted">—</span>'}</td>${goes ? `<td>${a.deletes_at ? esc(new Date(a.deletes_at).toLocaleDateString()) : ''}</td>` : ''}
+      <td>${esc(new Date(a.archived_at).toLocaleString())}</td><td>${esc(archiveSize(a))}</td><td>${esc(P9mPanel.archiveKept(a)) || '<span class="muted">—</span>'}</td>${goes ? `<td>${a.deletes_at ? `${esc(new Date(a.deletes_at).toLocaleDateString())} <span class="muted goes">(${esc(P9mPanel.goesIn(a.deletes_at))})</span>` : ''}</td>` : ''}
       <td><button class="danger" data-archive-delete="${esc(a.id)}">Delete…</button></td></tr>`).join('') : `<tr><td class="muted">No archived sandboxes.</td></tr>`
-})
+}
 
 function initArchived() {
   redraw = renderArchives
-  const dlg = $('[data-archive-dialog]'), form = $('[data-archive-form]'), err = $('[data-archive-error]')
-  let chosen = null
-  $('[data-archive-rows]').addEventListener('click', e => {
-    const b = e.target.closest('[data-archive-delete]')
-    chosen = b ? archives.find(a => a.id === b.dataset.archiveDelete) : null
-    if (!chosen) return
+  const dlg = $('[data-archive-dialog]'), form = $('[data-archive-form]'), err = $('[data-archive-error]'), rows = $('[data-archive-rows]'), result = $('[data-archive-result]')
+  // The archives the dialog is about: one, or those ticked
+  let chosen = []
+  const says = text => { result.textContent = text; result.hidden = !text }
+  const ask = list => {
+    if (!list.length) return
+    chosen = list
+    const one = list.length === 1, a = list[0], all = P9mPanel.archivesPicked(list)
     form.reset()
     err.hidden = true
-    for (const part of ['name', 'type']) $(`[data-archive-${part}]`).textContent = shortName(chosen.name)
-    $('[data-archive-size]').textContent = archiveSize(chosen)
-    $('[data-archive-at]').textContent = new Date(chosen.archived_at).toLocaleString()
-    $('[data-archive-parts]').hidden = !chosen.parts
-    $('[data-archive-images]').hidden = !chosen.images
-    $('[data-archive-backups]').hidden = !chosen.backups
-    $('[data-archive-backups-text]').textContent = `Also its ${P9mPanel.backupCount(chosen.backups)}`
+    says('')
+    $('[data-archive-name]').textContent = one ? shortName(a.name) : `${all.count} archived sandboxes`
+    $('[data-archive-ask]').textContent = one ? 'Type its name,' : 'Type how many they are,'
+    $('[data-archive-type]').textContent = one ? shortName(a.name) : all.count
+    $('[data-archive-one]').hidden = !one
+    $('[data-archive-several]').hidden = one
+    $('[data-archive-size]').textContent = archiveSize(a)
+    $('[data-archive-at]').textContent = new Date(a.archived_at).toLocaleString()
+    $('[data-archive-names]').innerHTML = one ? '' : list.map(x => `<li>${esc(shortName(x.name))}${x.parts ? ' (in parts)' : ''} <span class="muted">${isAdmin ? `${esc(x.owner)}, ` : ''}${esc(new Date(x.archived_at).toLocaleDateString())}, ${esc(archiveSize(x))}</span></li>`).join('')
+    $('[data-archive-sizes]').textContent = `${all.size}${all.unknown ? ' and those of unknown size' : ''}`
+    $('[data-archive-parts]').hidden = !(one && all.parts)
+    $('[data-archive-parts-several]').hidden = one || !all.parts
+    $('[data-archive-images]').hidden = !all.images
+    $('[data-archive-images-text]').textContent = `Also the images pushed to the registry under ${one ? 'this name' : 'these names'}`
+    $('[data-archive-backups]').hidden = !all.backups
+    $('[data-archive-backups-text]').textContent = `Also ${one ? 'its' : 'their'} ${P9mPanel.backupCount(all.backups)}`
     dlg.showModal()
     form.elements.name.focus()
+  }
+  const drop = (a, name, images, backups) => api(`/archives/${encodeURIComponent(a.id)}`, { method: 'DELETE', body: JSON.stringify({ name, images, backups }) })
+  /** One after another: deleting much at once would slow down everybody's disk. What cannot go stays, ticked, with the server's reason */
+  const dropSeveral = async (list, images, backups) => {
+    const failed = [], cleared = new Set()
+    let done = 0
+    waitingTurn += list.length
+    for (const [i, a] of list.entries()) {
+      waitingTurn--
+      if (window.p9mSignedOut) continue
+      says(`Deleting ${i + 1} of ${list.length}: ${shortName(a.name)}…`)
+      // Two archives of one name share their images: they go with the first
+      const own = `${a.owner}/${a.name}`, withImages = images && a.images && !cleared.has(own)
+      try {
+        await drop(a, a.name, withImages, backups && a.backups > 0)
+        done++
+        if (withImages) cleared.add(own)
+        archives = archives.filter(x => x.id !== a.id)
+        renderArchives()
+      } catch (e) { failed.push({ name: shortName(a.name), message: e.message }) }
+    }
+    says(P9mPanel.groupResult('deleted for good', done, failed))
+  }
+  let dropping = false
+  // Left half way, the rest stays: the browser asks
+  window.addEventListener('beforeunload', e => { if (waitingTurn && !window.p9mSignedOut) e.preventDefault() })
+  rows.addEventListener('click', e => {
+    const b = e.target.closest('[data-archive-delete]')
+    if (b && !dropping) ask(archives.filter(a => a.id === b.dataset.archiveDelete))
+  })
+  $('[data-archive-delete-picked]').addEventListener('click', () => { if (!dropping) ask(P9mPanel.sortRows(archives, P9mPanel.archiveColumns(isAdmin, false), sorts.archives).filter(a => archivesTicked.has(a.id))) })
+  $('[data-archive-picked-none]').addEventListener('click', () => { archivesTicked.clear(); renderArchives(); $('[data-archive-pick-all]')?.focus() })
+  rows.closest('table').addEventListener('change', e => {
+    const box = e.target
+    if (box.dataset.archivePick) archivesTicked[box.checked ? 'add' : 'delete'](box.dataset.archivePick)
+    else if ('archivePickAll' in box.dataset) {
+      if (box.checked) for (const b of archiveBoxes()) archivesTicked.add(b.dataset.archivePick)
+      else archivesTicked.clear()
+    } else return
+    // In place: a row drawn again would lose the keyboard's place
+    for (const b of document.querySelectorAll('[data-archive-pick]')) { b.checked = archivesTicked.has(b.dataset.archivePick); b.closest('tr').toggleAttribute('data-keep', b.checked) }
+    drawArchivesPicked()
   })
   form.addEventListener('submit', async ev => {
     if (ev.submitter?.value === 'cancel') return
     ev.preventDefault()
-    const a = chosen, button = form.querySelector('[value="delete"]')
+    const list = chosen, button = form.querySelector('[value="delete"]')
     // Two clicks would ask twice
     if (button.disabled) return
+    const { name, images, backups } = form.elements
+    if (list.length > 1) {
+      if (name.value.trim() !== String(list.length)) { err.textContent = `Type ${list.length} to delete them for good`; err.hidden = false; return }
+      const withImages = images.checked, withBackups = backups.checked
+      dropping = button.disabled = $('[data-archive-delete-picked]').disabled = true
+      dlg.close()
+      try { await dropSeveral(list, withImages, withBackups) } finally { dropping = button.disabled = $('[data-archive-delete-picked]').disabled = false }
+      loadArchives()
+      return
+    }
+    const [a] = list
     button.disabled = true
     err.hidden = true
     try {
-      const { name, images, backups } = form.elements
-      await api(`/archives/${encodeURIComponent(a.id)}`, { method: 'DELETE', body: JSON.stringify({ name: name.value, images: images.checked, backups: backups.checked }) })
-      if (chosen === a) dlg.close()
+      await drop(a, name.value, images.checked, backups.checked)
+      if (chosen === list) dlg.close()
     } catch (e) {
-      if (chosen === a && dlg.open) { err.textContent = e.message; err.hidden = false } else if (e.message !== 'signed out') alert(`${shortName(a.name)}: ${e.message}`)
+      if (chosen === list && dlg.open) { err.textContent = e.message; err.hidden = false } else if (e.message !== 'signed out') alert(`${shortName(a.name)}: ${e.message}`)
     } finally { button.disabled = false }
     // Also when it failed: some of it may be gone
     loadArchives()
