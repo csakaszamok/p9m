@@ -88,7 +88,7 @@ describe('/certificates', () => {
   it('the page has the list and the switch', async () => {
     const html = await (await page(req('GET', '/settings/certificates', { cookie: `p9m_session=${createSession('admin', 'admin')}` }))).text()
     expect(html).toContain('data-view="certificates"')
-    expect(html).toContain('data-certificate-require')
+    expect(html).toContain('data-certificate-modes')
     expect(html).toContain('data-confirm-dialog')
   })
 })
@@ -157,6 +157,7 @@ describe('/certificates/required', async () => {
   const { default: put } = await import('../../routes/certificates/required/PUT')
   const { default: loginPage } = await import('../../routes/login/GET')
   const { withLogin } = await import('../../services/login/context')
+  const host = await import('../../services/hostInfo')
   const { forge } = { forge: (await import('node-forge')).default }
   const root = () => ({ cookie: `p9m_session=${createSession('admin', 'admin')}`, origin: 'http://p9m.lvh.me' })
   /** As server.ts: with the certificate that Traefik passed on */
@@ -208,7 +209,13 @@ describe('/certificates/required', async () => {
     const strictly = (body: unknown, c?: string) => { const h = https(root()); return seen(h, c, () => put(req('PUT', '/certificates/required', h, body))) }
     for (const bad of [{ required: false, strict: true }, { required: true, strict: 'yes' }]) expect((await strictly(bad, mine)).status).toBe(400)
     expect((await strictly({ required: true, strict: true })).status).toBe(401)
+    // Not while there is a way past Traefik, or while that is not known
+    const ports = vi.spyOn(host, 'hostInfo').mockResolvedValueOnce({ openPorts: ['0.0.0.0:8081 (p9m)'] } as never).mockRejectedValueOnce(new Error('no Docker')).mockResolvedValue({ openPorts: [] } as never)
+    const open = await strictly({ required: true, strict: true }, mine), unknown = await strictly({ required: true, strict: true }, mine)
+    expect([open.status, (await open.json()).error]).toEqual([409, expect.stringMatching(/0\.0\.0\.0:8081 \(p9m\).*P9M_API_BIND=127\.0\.0\.1/)])
+    expect([unknown.status, (await unknown.json()).error]).toEqual([503, expect.stringContaining('no Docker')])
     const tight = await strictly({ required: true, strict: true }, mine)
+    ports.mockRestore()
     expect([tight.status, await tight.json()]).toEqual([200, { required: true, strict: true }])
     const written = () => fs.readFileSync(path.join(process.env.TRAEFIK_DYNAMIC_DIR!, 'console.yml'), 'utf8')
     expect(written()).toContain('RequireAndVerifyClientCert')

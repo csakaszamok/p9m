@@ -2,8 +2,11 @@ import { isAdmin } from '../../canAccess'
 import type { Handler } from '../ops'
 import type { Caller, HostInfo } from '../types'
 
+const PROJECT = 'com.docker.compose.project'
+const SERVICE = 'com.docker.compose.service'
+
 /** Refused by name to anyone but the admin (checks.ts), and left out where all of them are asked for */
-export const ADMINS_FACTS: ReadonlyArray<keyof HostInfo> = ['load', 'pool']
+export const ADMINS_FACTS: ReadonlyArray<keyof HostInfo> = ['load', 'pool', 'openPorts']
 
 /** How each fact of the host is found. Only what is asked for: some of them take a throw-away container. */
 const FACTS: { [K in keyof HostInfo]: (runtime: string | undefined, caller: Caller) => Promise<HostInfo[K]> } = {
@@ -29,6 +32,27 @@ const FACTS: { [K in keyof HostInfo]: (runtime: string | undefined, caller: Call
     const used = readyNow().flatMap(n => usageOf(n)?.memory ?? [])
     return { ...poolState(), memory: used.length ? used.reduce((a, b) => a + b, 0) : null }
   },
+  openPorts: async () => {
+    const [{ dockerode }, { ownStack }] = await Promise.all([import('../../dockerClient'), import('../ownFolders')])
+    const project = await ownStack()
+    if (!project) throw new Error("Purgatorium's own container is not one of docker compose's")
+    return openPortsOf(await dockerode().listContainers({ filters: JSON.stringify({ label: [`${PROJECT}=${project}`] }) }))
+  },
+}
+
+/** Traefik's entrances for the network, inside its container: `web` and `websecure` in docker-compose.yml. `inside` and `insidesecure` (80 and 443) are the sandboxes' */
+const FOR_THE_NETWORK = [8080, 8443]
+const HERE = /^(127\.|::1$)/
+interface Published { Labels?: Record<string, string>; Ports?: Array<{ IP?: string; PrivatePort: number; PublicPort?: number }> }
+
+/** Of the stack's own containers. A service of the admin's own, added in an override file, is not looked at */
+export function openPortsOf(containers: readonly Published[]): string[] {
+  return containers.flatMap(c => {
+    const service = c.Labels?.[SERVICE] ?? ''
+    if (!['p9m', 'traefik', 'registry', 'registry-cache', 'registry-cache-ghcr'].includes(service)) return []
+    return (c.Ports ?? []).filter(p => p.PublicPort && !HERE.test(p.IP ?? '') && !(service === 'traefik' && FOR_THE_NETWORK.includes(p.PrivatePort)))
+      .map(p => `${p.IP?.includes(':') ? `[${p.IP}]` : p.IP || '0.0.0.0'}:${p.PublicPort} (${service})`)
+  })
 }
 
 const info: Handler<'host.info'> = async (caller, { want, runtime }) => {
@@ -39,8 +63,6 @@ const info: Handler<'host.info'> = async (caller, { want, runtime }) => {
 
 /** The web's service in docker-compose.yml */
 const WEB_SERVICE = 'p9m'
-const PROJECT = 'com.docker.compose.project'
-const SERVICE = 'com.docker.compose.service'
 
 /**
  * The web's addresses, by network: those of this container when it is the web itself, else of the web's service in

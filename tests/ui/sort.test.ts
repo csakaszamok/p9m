@@ -72,6 +72,18 @@ describe('the tables of the Overview, tokens and SSH keys', () => {
     const tokens = [{ name: 'a', expires_at: null }, { name: 'b', expires_at: '2027-01-02T00:00:00Z' }, { name: 'c', expires_at: '2026-12-20T00:00:00Z' }]
     expect(P.sortRows(tokens, P.tokenColumns(false, short), { key: 'Expires', desc: false }).map((t: { name: string }) => t.name)).toEqual(['c', 'b', 'a'])
   })
+  it('certificates: the three modes: what each page offers, never on from a browser that shows no certificate, and the way back in words', () => {
+    const offers = (s: object) => P.certificateModes(s).map((m: { set: object; none?: boolean }) => ({ ...m.set, ...(m.none ? { none: true } : {}) }))
+    expect(offers({ required: false, strict: false, shown: false })).toEqual([{ required: true, none: true }])
+    expect(offers({ required: false, strict: false, shown: true })).toEqual([{ required: true }])
+    expect(offers({ required: true, strict: false, shown: true })).toEqual([{ required: true, strict: true }, { required: false }])
+    expect(offers({ required: true, strict: false, shown: false })).toEqual([{ required: true, strict: true, none: true }, { required: false }])
+    expect(offers({ required: true, strict: true, shown: true })).toEqual([{ required: true, strict: false }, { required: false }])
+    const strict = P.certificateModes({ required: true, strict: false, shown: true })[0]
+    expect(strict.ask).toContain('docker compose exec p9m-executor node /app/scripts/certificates.mjs off')
+    for (const what of ['SSH into the sandboxes', '-docker', '-tcp', 'invitation links', 'webhooks']) expect(strict.ask).toContain(what)
+    expect(P.certificateSwitch({ required: true, strict: true, shown: true })).toContain('Nobody gets in from outside')
+  })
   it('certificates: the state, the user for the admin only, and the name of the file', () => {
     const certs = [
       { id: '1', name: 'pc', owner: 'admin', created_at: '2026-01-02', expires_at: '2099-01-02', revoked_at: null },

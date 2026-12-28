@@ -62,7 +62,7 @@ With client certificates a stolen password alone opens nothing: the console, the
 
 **Settings → mTLS certificates** (`/settings/certificates`) lists yours, and for the admin everyone's. **+ New certificate** asks whom it is **For**. *A device of a user* opens everything; the admin can name another user. *A guest*, such as a customer, opens the apps of one sandbox and nothing else ([With a certificate](app-access.md#with-a-certificate)). *A program or an agent* works in one sandbox ([Programs](#programs)). There are two ways to get it onto the device:
 
-- **Invitation link:** open the link on the device. It shows the steps for Windows, Mac, iPhone and Android, and gives the certificate with its password. It works once, within 24 hours, also while the server asks everyone for a certificate, and needs HTTPS (an `https://` `PUBLIC_URL`). A preview of the link in a chat program does not use it up. Whoever opens it first can take the certificate, so send it in a private message to that person only. If somebody says that their link was used already, and not by them, revoke the certificate it gave. **Open invitations** lists the links that nobody has used, with **Cancel** for each.
+- **Invitation link:** open the link on the device. It shows the steps for Windows, Mac, iPhone and Android, and gives the certificate with its password. It works once, within 24 hours, also while the server asks everyone for a certificate, and needs HTTPS (an `https://` `PUBLIC_URL`). It does not open on a device without a certificate while [nobody is let in without one](#let-nobody-in-without-one). A preview of the link in a chat program does not use it up. Whoever opens it first can take the certificate, so send it in a private message to that person only. If somebody says that their link was used already, and not by them, revoke the certificate it gave. **Open invitations** lists the links that nobody has used, with **Cancel** for each.
 - **Create a file:** it gives, once, a `.p12` file and its password. Open the file on the device, and type the password there.
 
 Purgatorium keeps neither the file nor the password. Users who may sign in to the console (`USER_CONSOLE`) make their own, for others the admin does. While the server asks everyone for a certificate, a user's first one comes from the admin.
@@ -71,7 +71,7 @@ A **green shield** beside the account button says that this browser came with a 
 
 On an iPhone only Safari can use a certificate, on Android Chrome can and Firefox cannot. Firefox on a computer has its own list of certificates, in its settings.
 
-A certificate is for one device of one user, and is valid for a year. A user has at most 20 at a time, open invitations included. **Revoke** ends one for good, at once, for a lost device for example. One for a guest or a program in a sandbox ends when that sandbox is removed, and so do its open invitations. A page that is open already, such as a terminal, stays open until it is closed. A personal access token can neither make nor revoke one, nor an invitation.
+A certificate is for one device of one user, and is valid for a year. A user has at most 20 at a time, open invitations included. **Revoke** ends one for good, at once, for a lost device for example. One for a guest or a program in a sandbox ends when that sandbox is removed, and so do its open invitations. While the server asks everyone for a certificate, a terminal and a followed log that were opened with it end within 10 seconds. A connection that a page of an app keeps open itself (a WebSocket) stays until the page is closed. A personal access token can neither make nor revoke one, nor an invitation.
 
 **Two accounts on one computer** (two browser profiles, for example) need a certificate each: one counts only for the user it was made for. Install both. Chrome and Edge on Windows and Mac use the computer's list, so every profile sees both, and the browser asks which one to use: in each profile choose that of the account you sign in with there. The browser remembers it until it is closed. If you chose the wrong one, the sign-in page says whose it was: close all windows of the browser and open the page again.
 
@@ -93,8 +93,21 @@ So these stop working for a program that has no certificate: every access token 
 - **Port 8081 is no way round it.** A browser cannot sign in there while it is on, not on the server either, and a script there that sends `ADMIN_TOKEN` to it has to use the `https://` address, with a certificate.
 - **Programs need one too:** an access token and `ADMIN_TOKEN` count only with a certificate of the same user (`ADMIN_TOKEN`: the admin's), in the API, in MCP and in the Claude Code plugin. The [registry](agents.md) takes any user's certificate, besides the sign-in, and a program's with a sign-in of its own sandbox; also for the images that `REGISTRY_PUBLIC_PULL` lets anyone pull.
 - **Inside a sandbox** its programs have no certificate. They reach the registry without one, and the API with a token limited to that same sandbox, at the console's own address. Any other token needs one there too.
-- **Not covered:** SSH, and the TCP addresses of sandbox ports (`…-tcp`). A sandbox's Docker address (`…-docker`) has certificates of its own. A single-use link (an invitation, a project's `.p9m` folder) works without one.
+- **Not covered:** SSH, and the TCP addresses of sandbox ports (`…-tcp`). A sandbox's Docker address (`…-docker`) has certificates of its own. A single-use link (an invitation, a project's `.p9m` folder) works without one. The [strict mode](#let-nobody-in-without-one) closes all of these, but SSH to the server itself.
 - **What cannot show one stops:** Purgatorium as a connector in claude.ai, and `p9m sbx`. The [Claude desktop app's menu item](claude-desktop.md) on Windows sends the certificate that is installed on the computer.
+
+### Let nobody in without one
+
+While the server only asks for a certificate, a stranger still reaches its sign-in page, which then refuses. In the **strict mode** a device that has none, or an expired one, gets no further than Traefik: `https://` addresses end the connection, and `http://` ones only send on to `https://`. So what Purgatorium's own code gets to see comes from devices with a certificate of this server only; one that was revoked is refused there ([Security](security.md#strict)).
+
+Turn on **Ask everyone for a certificate** first, and let everybody try it. Then choose **Let nobody in without one** on the same page. More stops then than above:
+
+- **the `…-tcp` and `…-docker` addresses** of the sandboxes, with a certificate too, and at once: so [SSH into a sandbox](shell-and-logs.md), the [Claude desktop app's sessions](claude-desktop.md) in it, and `docker` and `docker compose` from your computer. The terminal and the files in the console and the API go on, and so does SSH to the server itself;
+- **an invitation link** on a device that has no certificate yet: use **Create a file** there, or make the link and open it before you turn this on;
+- **whatever cannot show a certificate:** claude.ai's connector, webhooks from outside, a feed reader, a visitor of a public app;
+- **a sandbox that calls another sandbox's app** at its public address.
+
+It cannot be turned on while other machines reach a port of Purgatorium past the check, for example `8081` with `P9M_API_BIND=0.0.0.0`: the message names the port. **Only ask for one** goes back to asking. If no certificate works any more, the way back in is the one [below](#programs), on the server.
 
 ### Programs
 

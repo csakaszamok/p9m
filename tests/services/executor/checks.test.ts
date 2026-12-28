@@ -228,7 +228,7 @@ describe("an admin's limited token is not the admin", () => {
     for (const op of (Object.keys(ACCESS) as OpName[]).filter(o => ACCESS[o] === 'admin')) await expect(run(c, op, SAMPLE[op]), op).rejects.toMatchObject({ status: 403, message: `the admin's only: ${op}` })
   })
   it.each(LIMITED)("%s: neither the whole server's use nor its ready sandboxes", async (_, c) => {
-    for (const what of ['load', 'pool']) await expect(run(c, 'host.info', { want: [what] })).rejects.toMatchObject({ status: 403, message: `the admin's only: host.info ${what}` })
+    for (const what of ['load', 'pool', 'openPorts']) await expect(run(c, 'host.info', { want: [what] })).rejects.toMatchObject({ status: 403, message: `the admin's only: host.info ${what}` })
   })
   it.each(LIMITED)('%s: no sandbox for someone else', async (_, c) => {
     await expect(run(c, 'sandbox.create', SAMPLE['sandbox.create'])).rejects.toMatchObject({ status: 403 })

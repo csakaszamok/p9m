@@ -10,7 +10,7 @@ import { cookieIn, SESSION_COOKIE } from './cookies'
 import { executor } from './executor'
 import { signedOut } from './login/asCaller'
 import { LoginDownError } from './login/client'
-import { takeProof, withLogin } from './login/context'
+import { takeProof, whileAllowed, withLogin } from './login/context'
 import type { Principal } from './principal'
 import { recordEvent, recordUnauthenticated } from './audit/index'
 import { ANONYMOUS, outcomeOf } from './audit/event'
@@ -20,6 +20,8 @@ import { sandboxOwner } from './audit/owner'
 interface Deps {
   check(url: string, headers: Record<string, string | string[] | undefined>): Promise<GateResult>
   run(ws: never, name: string, by: Principal, container?: string, resume?: TerminalResume): Promise<void>
+  /** For tests: how often it is asked whether whoever opened it still may */
+  lookAgainMs?: number
 }
 
 /** Each with a proof as of now (executor/client.ts): the wake before it may have taken longer than the upgrade's lasts, and they may have signed out */
@@ -86,7 +88,14 @@ export function attachTerminals(server: Server, deps: Deps = { check: checkTermi
       const actor: Actor = { sub: gate.sub, via: 'session' }
       const opened = Date.now()
       record('terminal.open', 'ok', actor, gate.name, gate.container ? { container: gate.container } : undefined)
+      // The shell ends with the connection, which does not wait for the browser's own goodbye
+      const stopLooking = whileAllowed(gate.by, () => {
+        console.log(`[terminal] ${where}: ended: the certificate of ${gate.sub} does not count any more`)
+        try { ws.send(JSON.stringify({ type: 'error', text: 'Your client certificate does not count any more: the terminal is closed' })); ws.close() } catch { /* gone */ }
+        setTimeout(() => ws.terminate(), 500).unref()
+      }, deps.lookAgainMs)
       ws.on('close', () => {
+        stopLooking()
         console.log(`[terminal] ${where}: closed`)
         record('terminal.close', 'ok', actor, gate.name, { seconds: Math.round((Date.now() - opened) / 1000) })
       })

@@ -1665,12 +1665,22 @@ const renderInvitations = () => keepingSortFocus(() => {
 async function loadCertificateSwitch() {
   const s = await api('/certificates/required').catch(() => null)
   if (!s) return
-  const b = $('[data-certificate-require]')
   $('[data-certificate-state]').textContent = P9mPanel.certificateSwitch(s)
-  b.textContent = s.required ? 'Stop asking for a certificate' : 'Ask everyone for a certificate'
-  b.className = s.required ? 'danger' : 'primary'
-  b.disabled = !s.required && !s.shown
-  b.dataset.on = s.required ? '' : '1'
+  $('[data-certificate-modes]').replaceChildren(...P9mPanel.certificateModes(s).map(m => {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.textContent = m.label
+    b.className = m.danger ? 'danger' : 'primary'
+    b.disabled = !!m.none
+    b.addEventListener('click', async () => {
+      if (!await confirmDialog(m.ask, m.ok)) return
+      try { await api('/certificates/required', { method: 'PUT', body: JSON.stringify(m.set) }) } catch (err) { alert(err.message) }
+      loadCertificateSwitch()
+    })
+    return b
+  }))
+  $('[data-certificate-back]').hidden = !s.required
+  $('[data-certificate-back] code').textContent = P9mPanel.CERTIFICATES_OFF
   $('[data-certificate-switch]').hidden = false
 }
 const renderCertificates = () => keepingSortFocus(() => {
@@ -1935,15 +1945,6 @@ function initCertificates() {
   loadInvitations()
   if (!isAdmin) return
   loadCertificateSwitch()
-  $('[data-certificate-require]').addEventListener('click', async e => {
-    const required = !!e.target.dataset.on
-    const ask = required
-      ? 'Ask everyone for a certificate? Whoever has none on their device is out at once: of the console, the Hub and all the apps, the public ones too, also those signed in now. Programs need one too: every access token, ADMIN_TOKEN, MCP, docker login from outside, and what calls an app. Only what runs inside a sandbox goes on with that sandbox\'s own token, and SSH as before.'
-      : 'Stop asking for a certificate? The password, or the provider, is then enough to sign in again.'
-    if (!await confirmDialog(ask, required ? 'Ask everyone' : 'Stop asking')) return
-    try { await api('/certificates/required', { method: 'PUT', body: JSON.stringify({ required }) }) } catch (err) { alert(err.message) }
-    loadCertificateSwitch()
-  })
 }
 
 // ---------- outgoing traffic: the Outgoing tab, the notice, the admin's page (ui/egress.js builds the HTML) ----------

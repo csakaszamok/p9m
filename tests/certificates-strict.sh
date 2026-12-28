@@ -6,6 +6,8 @@
 #     -docker addresses too; a connection opened before gets no further than a refusal;
 #   - so with Traefik or p9m-login restarted or stopped, dynamic/console.yml broken, empty or gone, certificates.json
 #     lost, and strict.json with it: never open, until scripts/certificates.mjs off, which works without a certificate;
+#   - it does not go on while p9m's own port is open to the network;
+#   - a terminal and a followed log end within 10 seconds once the certificate they came with is revoked;
 #   - from inside a sandbox the console is not there: no page, session, ADMIN_TOKEN or another token, only the sandbox's
 #     own token and the registry;
 #   - Purgatorium's own requests get through: a sandbox falls asleep, and wakes for a visitor with a certificate.
@@ -137,6 +139,15 @@ becomes 403 20 "an address without a certificate" at - "no-such-app.$HOST_DOMAIN
 open_as "the switch on"
 pass "the switch on: Purgatorium itself refuses, and the sandbox's Docker answers"
 
+# Not with a way past Traefik
+P9M_API_BIND=0.0.0.0 stack "https://$UI_HOST" "$strong" || fail "p9m with its port open to the network: $(cat "$work/up")"
+becomes 200 30 "the session after p9m's restart" me admin
+code=$(switch admin true strict); expect 409 "$code" "strict with port 8081 open to the network"
+grep -q '0\.0\.0\.0:[0-9]* (p9m)' "$work/body" || fail "it does not name the port: $(said)"
+stack "https://$UI_HOST" "$strong" || fail "p9m with its port closed again: $(cat "$work/up")"
+becomes 200 30 "the session after p9m's restart" me admin
+pass "strict does not go on while p9m's own port is open to the network"
+
 # A connection from before, without a certificate, as a browser keeps one
 coproc OLD { openssl s_client -quiet -connect "$IP:443" -servername "$UI_HOST" 2>/dev/null; }
 exec {to}>&"${OLD[1]}" {from}<&"${OLD[0]}"
@@ -195,8 +206,28 @@ if [ -n "$FULL" ]; then
   fi
   t=$(date +%s)
   until grep -q '^Hostname:' "$work/body"; do [ $(( $(date +%s) - t )) -lt 120 ] || fail "the app does not wake: $(said)"; sleep 2; at user "$PUB" / >/dev/null; done
-  woke=$(date +%s)
   pass "asleep: only a visitor with a certificate wakes it"
+
+  # What stays open, with a certificate that is revoked meanwhile. stays <file> <path> [curl args]
+  make third
+  stays() {
+    curl -skN --http1.1 -m 120 -o "$work/$1.open" --resolve "$UI_HOST:443:$IP" --cert "$work/third.pem" -H "Cookie: $session" -H "Origin: https://$UI_HOST" "https://$UI_HOST/sandboxes/$FULL/$2" "${@:3}" || true
+    date +%s > "$work/$1.over"
+  }
+  stays terminal terminal -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' &
+  stays logs logs/stream &
+  stay() { if [ -s "$work/terminal.open" ] && [ -s "$work/logs.open" ] && [ ! -e "$work/terminal.over" ] && [ ! -e "$work/logs.over" ]; then echo open; elif [ -s "$work/terminal.over" ] && [ -s "$work/logs.over" ]; then echo over; else echo "one of them"; fi; }
+  becomes open 30 "a terminal and the logs" stay
+  sleep 9; [ "$(stay)" = open ] || fail "a terminal and the logs, with their certificate: $(stay): $(head -c 300 "$work/terminal.open" "$work/logs.open" | tr -d '\0')"
+  t=$(date +%s)
+  code=$(https admin DELETE "/certificates/$(cat "$work/third.id")" -H "Cookie: $session"); expect 200 "$code" "revoking the certificate they came with"
+  becomes over 20 "a terminal and the logs after that" stay
+  for w in terminal logs; do
+    [ $(( $(cat "$work/$w.over") - t )) -le 10 ] || fail "$w: open for $(( $(cat "$work/$w.over") - t )) s after its certificate was revoked"
+    grep -aq 'does not count any more' "$work/$w.open" || fail "$w ends without saying why: $(tail -c 300 "$work/$w.open" | tr -d '\0')"
+  done
+  woke=$(date +%s)   # a terminal keeps it awake
+  pass "a terminal and a followed log end with their certificate"
 fi
 
 # --- What can go wrong at the server
