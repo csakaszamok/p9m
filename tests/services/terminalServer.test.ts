@@ -89,14 +89,17 @@ describe('attachTerminals', () => {
     })
     afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks() })
     /** The first line of the answer to an upgrade with these headers, through the real gate */
-    async function upgrade(headers: string, run = vi.fn(async () => {}), path = '/sandboxes/p9m-a1/terminal') {
+    async function upgrade(headers: string, run = vi.fn(async () => {}), path = '/sandboxes/p9m-a1/terminal', closed?: () => void) {
       server = http.createServer((_req, res) => res.end('ok'))
-      attachTerminals(server, { check: checkTerminalUpgrade, run })
+      attachTerminals(server, { check: checkTerminalUpgrade, run, lookAgainMs: 10 })
       await new Promise<void>(r => server!.listen(0, '127.0.0.1', r))
       const port = (server.address() as net.AddressInfo).port
       return new Promise<string>(resolve => {
         const c = net.connect(port, '127.0.0.1', () => c.write(UPGRADE.replace('/sandboxes/p9m-a1/terminal', path).replace('Host: a\r\n', `Host: a\r\n${headers}`)))
-        c.on('data', d => { resolve(String(d).split('\r\n')[0]); c.destroy() }); c.on('error', () => {})
+        // closed: it stays, and never answers the server's goodbye
+        let got = ''
+        c.on('data', d => { got += d; resolve(got.split('\r\n')[0]); if (!closed) c.destroy(); else if (got.includes('does not count any more')) closed() }); c.on('error', () => {})
+        if (closed) c.on('close', closed)
       })
     }
     const own = 'Origin: http://a\r\nCookie: p9m_session=s\r\n'
@@ -115,6 +118,20 @@ describe('attachTerminals', () => {
       expect(await upgrade(`Authorization: Bearer p9m_x\r\n${own}`, run)).toBe('HTTP/1.1 101 Switching Protocols')
       await vi.waitFor(() => expect(proofs).toEqual(['the-proof']))
       expect(ask.mock.calls).toEqual([[{ session: 's' }]])
+    })
+
+    it('its certificate revoked: it says so and is cut, also from a browser that does not say goodbye', async () => {
+      let required = false
+      setLoginForTests({ call: (async (op: string) => op === 'prove'
+        ? { signedIn: true, proof: 'the-proof', principal: { sub: 'alice', role: 'user', via: 'session' }, session: { exp: 2e9, idleLeft: null } }
+        : { required, owner: null }) as never })
+      const closed = vi.fn()
+      expect(await upgrade(own, undefined, undefined, closed)).toBe('HTTP/1.1 101 Switching Protocols')
+      await new Promise(r => setTimeout(r, 60))
+      expect(closed).not.toHaveBeenCalled()
+      required = true
+      // Told, then cut
+      await vi.waitFor(() => expect(closed).toHaveBeenCalledTimes(2), { timeout: 3000 })
     })
 
     it('another address: 404 at once, the login service is not asked', async () => {

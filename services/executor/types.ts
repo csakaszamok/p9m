@@ -98,6 +98,8 @@ export interface HostInfo {
   instant: boolean
   /** The admin's only: the ready sandboxes (pool/keep.ts). memory: what they use, as last sampled; null: not sampled yet */
   pool: { wanted: number; ready: number; filling: boolean; why?: string; memory: number | null; stuck: Array<{ name: string; failures: number; error: string }> }
+  /** The admin's only: Purgatorium's own ports that other machines reach past Traefik's entrances for them, as `<address>:<port> (<service>)`; the strict mode needs none */
+  openPorts: string[]
 }
 
 /** A container of a compose project: its service, its state (running, exited, created...) and why its start failed. */

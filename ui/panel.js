@@ -258,11 +258,27 @@
   }
   const certificateState = (c, now = Date.now()) => c.revoked_at ? 'revoked' : Date.parse(c.expires_at) <= now ? 'expired' : 'valid'
   /** The switch as it stands, for the admin's mTLS certificates page */
-  const certificateSwitch = s => s.required
-    ? 'Everyone is asked for a certificate: without one the console, the Hub and the apps do not open, and no access token works.'
+  const certificateSwitch = s => s.strict
+    ? 'Nobody gets in from outside without a certificate: not even a sign-in page answers. The -tcp and -docker addresses of the sandboxes are closed.'
+    : s.required
+    ? 'Everyone is asked for a certificate: without one the console, the Hub and the apps do not open, and no access token works. The sign-in page still answers anyone.'
     : s.shown
       ? 'Nobody is asked for a certificate yet. This browser has one of yours that works, so you can turn it on.'
       : 'Nobody is asked for a certificate yet. The button is grey because this browser came without a valid certificate of yours: turning it on would lock you out. Make one for the account you are signed in with, put it on this device, close the browser completely and open this page again over HTTPS: the browser then offers it.'
+  /** The way back in, for who has no certificate that works any more */
+  const CERTIFICATES_OFF = 'docker compose exec p9m-executor node /app/scripts/certificates.mjs off'
+  /** The buttons under it: what each asks for, its question, and the words on its own button. none: not from a browser that shows no certificate of the admin's */
+  function certificateModes(s) {
+    const strict = { label: 'Let nobody in without one', set: { required: true, strict: true }, none: !s.shown, ok: 'Let nobody in',
+      ask: `Let nobody in without a certificate? From outside, nothing of this server answers a device that has none, or a revoked or expired one. What stops: the sandboxes' -tcp and -docker addresses (also docker commands from your computer), invitation links on a device that has no certificate yet, the claude.ai connector, webhooks, feed readers, and a sandbox that calls another one's app at its public address. SSH stays as it is. The way back, if no certificate works any more, is on the server: ${CERTIFICATES_OFF}` }
+    const off = { label: 'Stop asking for a certificate', danger: true, set: { required: false }, ok: 'Stop asking',
+      ask: 'Stop asking for a certificate? The password, or the provider, is then enough to sign in again.' }
+    if (s.strict) return [{ label: 'Only ask for one', set: { required: true, strict: false }, none: !s.shown, ok: 'Only ask',
+      ask: 'Let everyone as far as the sign-in page again? Signing in, the apps and access tokens still need a certificate. The -tcp and -docker addresses of the sandboxes open again.' }, off]
+    if (s.required) return [strict, off]
+    return [{ label: 'Ask everyone for a certificate', set: { required: true }, none: !s.shown, ok: 'Ask everyone',
+      ask: "Ask everyone for a certificate? Whoever has none on their device is out at once: of the console, the Hub and all the apps, the public ones too, also those signed in now. Programs need one too: every access token, ADMIN_TOKEN, MCP, docker login from outside, and what calls an app. Only what runs inside a sandbox goes on with that sandbox's own token, and SSH as before." }]
+  }
   /** The downloaded file's name: the device's, in characters every system takes */
   const certificateFile = name => `p9m-${name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'certificate'}.p12`
 
@@ -1182,7 +1198,7 @@ iwr -UseBasicParsing ${origin}/assets/p9m-ssh.ps1 -OutFile "$HOME/.ssh/p9m-ssh.p
     }
   }
 
-  const api = { archivesPicked, goesIn, archiveColumns, archiveKept, archiveTotal, backupCount, certificateOpens, certificateColumns, invitationColumns, certificateState, certificateSwitch, certificateFile, connectTexts, groupOf, groupResult, keptAs, mustShow, moreList, newSandboxBody, runtimeOption, unnamedKey, nowNamed, pendingRows, alsoUnmounted, nowInDeepSleep, gonePanel, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, portsUnchanged, TCP_WARNING, backupsSection, backupsOverview, backupMark, movedMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, removedNamesBox, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, diskBreakdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS, wakingHtml }
+  const api = { archivesPicked, goesIn, archiveColumns, archiveKept, archiveTotal, backupCount, certificateOpens, certificateColumns, invitationColumns, certificateState, certificateSwitch, certificateModes, CERTIFICATES_OFF, certificateFile, connectTexts, groupOf, groupResult, keptAs, mustShow, moreList, newSandboxBody, runtimeOption, unnamedKey, nowNamed, pendingRows, alsoUnmounted, nowInDeepSleep, gonePanel, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, portsUnchanged, TCP_WARNING, backupsSection, backupsOverview, backupMark, movedMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, removedNamesBox, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, diskBreakdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS, wakingHtml }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mPanel = api
 })(typeof window !== 'undefined' ? window : globalThis)

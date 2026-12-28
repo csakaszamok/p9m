@@ -6,11 +6,12 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ### Added
 
-- **A strict mode for client certificates:** Traefik lets nobody in from outside without one, so a stranger does not get as far as Purgatorium or a sandbox at all. The `-tcp` and `-docker` addresses are closed in it, and a sandbox does not see the console ([Security](docs/security.md#strict)). It has no switch on the page yet: only the API turns it on (`PUT /certificates/required` with `{"required":true,"strict":true}`), and `scripts/certificates.mjs off` turns it off.
+- **A strict mode for client certificates:** Traefik lets nobody in from outside without one, so a stranger does not get as far as Purgatorium or a sandbox at all. The `-tcp` and `-docker` addresses are closed in it, and a sandbox does not see the console ([Security](docs/security.md#strict)). Turn it on under **Settings → mTLS certificates**, once everyone is asked for one ([Let nobody in without one](docs/web-ui.md#let-nobody-in-without-one)). It does not go on while a port of Purgatorium's own, such as `8081`, is open to other machines.
 
 ### Changed
 
 - **The sandboxes come into Traefik through entrances of their own,** apart from the ones open to the network. Nothing opens or closes by it: the strict mode needs it. If an override file of yours publishes Traefik's ports, change it ([Upgrading](docs/upgrading.md#to-0300-the-server-can-ask-for-a-client-certificate)).
+- **A revoked certificate ends what is open too:** while the server asks for certificates, a terminal and a followed log end within 10 seconds. They stayed open until they were closed.
 
 ## [0.29.7-preview] - 2026-12-28
 

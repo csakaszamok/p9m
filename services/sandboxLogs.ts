@@ -21,16 +21,19 @@ export function acquireViewer(name: string, max = 5): (() => void) | null {
 
 /** A sandbox's logs (Executor.logs) as Server-Sent Events; null for one that is not running: "asleep" (never woken).
  *  Lines that come faster than the viewer reads them are left out past maxQueued bytes, and their number is said.
- *  stop: ends the events, called once when nobody needs them any more. */
-export function sseLogStream(o: { events: AsyncIterable<LogEvent> | null; stop: () => void; keepaliveMs?: number; maxQueued?: number }): ReadableStream<Uint8Array> {
+ *  stop: ends the events, called once when nobody needs them any more. watch: calls what it is given when the viewer may
+ *  not see them any more; its answer ends that. */
+export function sseLogStream(o: { events: AsyncIterable<LogEvent> | null; stop: () => void; watch?: (gone: () => void) => () => void; keepaliveMs?: number; maxQueued?: number }): ReadableStream<Uint8Array> {
   const enc = new TextEncoder()
   let keepalive: NodeJS.Timeout | undefined
+  let unwatch: (() => void) | undefined
   let finished = false
   let skipped = 0
   const finish = () => {
     if (finished) return
     finished = true
     clearInterval(keepalive)
+    unwatch?.()
     o.stop()
   }
   return new ReadableStream<Uint8Array>({
@@ -40,6 +43,7 @@ export function sseLogStream(o: { events: AsyncIterable<LogEvent> | null; stop: 
       const { events } = o
       if (!events) { send('status', { status: 'asleep', text: 'asleep — start it to see its logs' }); close(); return }
       keepalive = setInterval(() => { if (!finished) controller.enqueue(enc.encode(': keepalive\n\n')) }, o.keepaliveMs ?? 15_000)
+      unwatch = o.watch?.(() => { send('status', { status: 'stopped', text: 'stopped following: your sign-in or your client certificate does not count any more' }); close() })
       const tell = (e: LogEvent) => {
         if ('line' in e) {
           const l = { t: e.t, service: e.container, stream: e.stream, line: e.line }

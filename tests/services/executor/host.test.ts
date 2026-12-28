@@ -32,9 +32,10 @@ beforeEach(() => { vi.clearAllMocks(); containers = {}; listed = []; refusal.err
 
 describe('host.info', () => {
   it('everything, when nothing is named', async () => {
+    containers = { self: on('p9m-executor', {}) }
     expect(await executor().call(admin, 'host.info', {})).toEqual({
       resources: { cpus: 8, memory: 16e9 }, runtimes: ['runc', 'sysbox-runc'], defaultRuntime: 'sysbox', runtimeMissing: null,
-      os: { OperatingSystem: 'Ubuntu 24.04', KernelVersion: '6.8.0', Architecture: 'x86_64' }, apiVersion: '1.48', diskFree: 5e9, desktopWindows: false, kvm: 'no /dev/kvm', load: null, instant: false, pool: { wanted: 0, ready: 0, filling: false, memory: null, stuck: [] },
+      os: { OperatingSystem: 'Ubuntu 24.04', KernelVersion: '6.8.0', Architecture: 'x86_64' }, apiVersion: '1.48', diskFree: 5e9, desktopWindows: false, kvm: 'no /dev/kvm', load: null, instant: false, openPorts: [], pool: { wanted: 0, ready: 0, filling: false, memory: null, stuck: [] },
     })
   })
   it("everything, for anyone but the admin: without the whole server's use", async () => {
@@ -42,7 +43,7 @@ describe('host.info', () => {
       const all = await executor().call(c, 'host.info', {})
       expect(all).toHaveProperty('kvm')
       expect(all).toMatchObject({ instant: false })
-      for (const k of ['load', 'pool']) expect(all).not.toHaveProperty(k)
+      for (const k of ['load', 'pool', 'openPorts']) expect(all).not.toHaveProperty(k)
     }
   })
   it('only what is asked for: no probe container for the size of the host', async () => {
@@ -52,6 +53,22 @@ describe('host.info', () => {
   it('runtimeMissing is about the runtime named', async () => {
     expect(await hostInfo(admin, ['runtimeMissing'], 'kata')).toEqual({ runtimeMissing: 'no kata' })
     expect(defaults.defaultRuntime).not.toHaveBeenCalled()
+  })
+  it("openPorts: Purgatorium's own that others reach past Traefik's two entrances for them", async () => {
+    const at = (service: string, ...Ports: Array<{ IP?: string; PrivatePort: number; PublicPort?: number }>) => ({ Id: service, Labels: { 'com.docker.compose.project': 'p9m', 'com.docker.compose.service': service }, Ports })
+    containers = { self: on('p9m-executor', {}) }
+    const ask = async (...l: Array<{ Id: string }>) => { listed = l; return (await hostInfo(admin, ['openPorts'])).openPorts }
+    const everywhere = (PrivatePort: number, PublicPort: number) => [{ IP: '0.0.0.0', PrivatePort, PublicPort }, { IP: '::', PrivatePort, PublicPort }]
+    const traefik = at('traefik', ...everywhere(8080, 80), ...everywhere(8443, 443), { PrivatePort: 80 })
+    expect(await ask(traefik, at('p9m', { IP: '127.0.0.1', PrivatePort: 3000, PublicPort: 8081 }, { IP: '::1', PrivatePort: 3000, PublicPort: 8081 }), at('registry', { PrivatePort: 5000 }), at('grafana', ...everywhere(3000, 3000)))).toEqual([])
+    expect(listContainers).toHaveBeenLastCalledWith({ filters: JSON.stringify({ label: ['com.docker.compose.project=p9m'] }) })
+    expect(await ask(at('p9m', ...everywhere(3000, 8081)))).toEqual(['0.0.0.0:8081 (p9m)', '[::]:8081 (p9m)'])
+    expect(await ask(at('p9m', { IP: '100.64.0.7', PrivatePort: 3000, PublicPort: 8081 }), at('registry', { PrivatePort: 5000, PublicPort: 5000 }))).toEqual(['100.64.0.7:8081 (p9m)', '0.0.0.0:5000 (registry)'])
+    // Its entrances for the sandboxes, as an override file from before 0.30 may publish them
+    expect(await ask(at('traefik', { IP: '0.0.0.0', PrivatePort: 443, PublicPort: 443 }, { IP: '127.0.0.1', PrivatePort: 80, PublicPort: 80 }))).toEqual(['0.0.0.0:443 (traefik)'])
+    // Not known is not none
+    containers = { self: { Config: { Labels: {} } } }
+    await expect(ask()).rejects.toThrow("not one of docker compose's")
   })
   it("Docker's error comes through", async () => {
     docker.hostResources.mockRejectedValueOnce(new Error('no Docker'))
