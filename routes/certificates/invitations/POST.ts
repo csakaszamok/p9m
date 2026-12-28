@@ -3,9 +3,7 @@ import { asCaller } from '../../../services/login/asCaller'
 import { certificateFor, secretJson } from '../../../services/certificateRequest'
 import { syncConsoleTls } from '../../../services/consoleTls'
 import { login } from '../../../services/login/index'
-import { isAdminOwner } from '../../../services/allowlist'
-import { publicUrl } from '../../../services/publicUrl'
-import { userUrl } from '../../../services/userHost'
+import { invitationUrl } from '../../../services/invite/link'
 import { audited } from '../../../services/audit/audited'
 import { addAuditDetail, setAuditTarget } from '../../../services/audit/context'
 
@@ -31,10 +29,10 @@ export default audited('POST certificates/invitations', async (req: Request): Pr
   const r = await asCaller(p, proof => login().call('invitations.make', { proof, ...what }), 'certificates')
   if (r instanceof Response) return r
   if ('error' in r) return Response.json({ error: r.error }, { status: r.status })
-  // The first one made the CA: Traefik asks for its certificates before the device has one
+  // The first one made the CA: Traefik asks for its certificates before the device has one. And the link has a way in
   await syncConsoleTls().catch(err => console.error('[tls] dynamic/console.yml:', err instanceof Error ? err.message : err))
   setAuditTarget({ kind: 'certificate-invitation', name: r.info.id, owner: r.info.owner })
   addAuditDetail({ name: r.info.name, ...(r.info.sandbox ? { sandbox: r.info.sandbox } : {}), ...(r.info.program ? { program: true } : {}), expires_at: r.info.expires_at })
   // The code after the #: a browser sends that part to no server, so it is in no log on the way
-  return secretJson({ ...r.info, url: `${isAdminOwner(r.info.owner) ? publicUrl() : userUrl()}/invite#${r.code}` }, 201)
+  return secretJson({ ...r.info, url: invitationUrl(r.info.owner, r.code) }, 201)
 })

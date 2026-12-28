@@ -95,6 +95,31 @@ describe("the console's HTTPS router", () => {
     })
   })
 
+  describe('while an invitation is open', () => {
+    const inviting = (ca: string | null, required: boolean | 'strict') => yaml.load(consoleYaml(ca, required, env, false, true)) as any
+    it('strict: its address goes to p9m-invite as it is, asked for no certificate, over HTTP/1.1 alone; nothing else changes', () => {
+      const c = inviting(CA, 'strict'), before = parsed(CA, 'strict')
+      expect(c.tcp).toEqual({
+        routers: { 'p9m-invite': { rule: 'HostSNI(`invite.x.test`)', entryPoints: ['websecure'], service: 'p9m-invite', tls: { options: 'p9m-invite' } } },
+        services: { 'p9m-invite': { loadBalancer: { serversTransport: 'p9m-invite', servers: [{ address: 'p9m-invite:8080' }] } } },
+        serversTransports: { 'p9m-invite': { proxyProtocol: { version: 1 } } },
+      })
+      const { 'p9m-invite': options, ...others } = c.tls.options
+      expect([options, others]).toEqual([{ alpnProtocols: ['http/1.1'] }, before.tls.options])
+      const { 'p9m-invite-page': page, ...routers } = c.http.routers
+      expect([routers, c.http.middlewares]).toEqual([before.http.routers, before.http.middlewares])
+      // No Host(): Traefik would take it before the TCP router. No TLS options of its own: 421 over a connection to another address
+      expect(page).toEqual({ rule: 'HostRegexp(`^invite[.]x[.]test$`) && (PathPrefix(`/invite`) || PathPrefix(`/assets/`))', priority: 1000, entryPoints: ['websecure'], service: 'p9m@docker', middlewares: ['p9m-client-certificate'], tls: {} })
+    })
+    it('otherwise a link from strict, turned off meanwhile, leads to the console', () => {
+      for (const [ca, required] of [[CA, false], [CA, true], [null, false]] as const) {
+        const c = inviting(ca, required), before = parsed(ca, required), { 'p9m-invite-page': page, ...routers } = c.http.routers
+        expect([{ ...c, http: { ...c.http, routers } }, page.service, page.middlewares]).toEqual([before, 'p9m@docker', ca ? ['p9m-client-certificate'] : undefined])
+      }
+      expect(inviting(null, 'strict')).toEqual(parsed(null, 'strict'))
+    })
+  })
+
   it('with an app that asks by itself: every other host too, but not the registry', () => {
     const c = yaml.load(consoleYaml(CA, false, env, true)) as any, on = parsed(CA, true)
     expect(c.tls).toEqual(on.tls)

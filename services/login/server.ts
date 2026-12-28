@@ -3,11 +3,12 @@ import http from 'node:http'
 import net from 'node:net'
 import { object, type Check } from '../executor/schema'
 import { bodyLimit, CallRefused, MAX_BODY, ProofRefused, type LoginApi, type LoginOps } from './ops'
-import { LOGIN_SCHEMAS } from './wire'
+import type { InvitesApi, InvitesOps } from './invites'
+import { INVITES_SCHEMAS, LOGIN_SCHEMAS } from './wire'
 
 /**
- * The login service's two sockets: the web's (POST /v1/<call> with JSON) and the admin scripts' (their proof, nothing
- * else). Whoever asks may be hostile: each call's arguments have a schema, a connection that is slow or silent is
+ * The login service's sockets: the web's (POST /v1/<call> with JSON), the admin scripts' (their proof, nothing else) and
+ * p9m-invite's (what an invitation link gives, nothing else). Whoever asks may be hostile: each call's arguments have a schema, a connection that is slow or silent is
  * closed, and no answer or log line holds a value that was sent.
  */
 
@@ -195,5 +196,12 @@ export function startScriptProofServer(o: { path: string; proof: () => string; l
   const nothing = object<{}>({})
   return listen({ path: o.path, mode: 0o600, limits: { ...LIMITS, ...o.limits } }, op => op === 'scriptProof' ? {
     check: nothing, max: 1024, run: async () => ({ proof: o.proof() }),
+  } : null)
+}
+
+/** p9m-invite's socket: only it mounts its volume, and it is what anybody on the internet talks to */
+export function startInvitesServer(o: { path: string; invites: InvitesApi; limits?: Partial<Limits> }): Promise<Closing> {
+  return listen({ path: o.path, mode: 0o666, limits: { ...LIMITS, connections: 32, calls: 32, ...o.limits } }, op => Object.hasOwn(INVITES_SCHEMAS, op) ? {
+    check: INVITES_SCHEMAS[op as keyof InvitesOps], max: 1024, run: args => o.invites.call(op as keyof InvitesOps, args as never),
   } : null)
 }

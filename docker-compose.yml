@@ -247,10 +247,11 @@ services:
     user: "0:0"
     volumes:
       - ./data:/app/data
-      # All three, where p9m-login has them
+      # All four, where p9m-login has them
       - p9m_login:/run/p9m-login
       - p9m_login_scripts:/run/p9m-login-scripts
       - p9m_login_key:/run/p9m-login-key
+      - p9m_login_invites:/run/p9m-login-invites
     environment:
       # The release this file is from: a one-shot that does not get it refuses to start (services/login/select.ts)
       P9M_COMPOSE: "0.27"
@@ -285,9 +286,12 @@ services:
       - p9m_login_scripts:/run/p9m-login-scripts
       # Its public key, new at each start: what the executor checks a proof with. The private one is never written
       - p9m_login_key:/run/p9m-login-key
+      # Its socket for p9m-invite, which nobody else mounts: what an invitation link gives, and nothing more
+      - p9m_login_invites:/run/p9m-login-invites
     environment:
       # tsx's own files
       HOME: /tmp
+      P9M_LOGIN_INVITES_SOCKET: /run/p9m-login-invites/invites.sock
       # No default: setup.sh writes a random one into .env
       ADMIN_TOKEN: ${ADMIN_TOKEN:?ADMIN_TOKEN is not set in .env - run ./setup.sh, it fills in a random one}
       SESSION_SECRET: ${SESSION_SECRET:-}
@@ -334,6 +338,36 @@ services:
       retries: 6
       start_period: 60s
     depends_on:
+      p9m-login-data:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    logging: *logging
+
+  # What a device without a certificate reaches while nobody else gets in without one (the Certificates page, "strict"): the
+  # page of an invitation link, which gives it its first. It holds no secret and no list, and listens only while an
+  # invitation is open; Traefik sends invite.<HOST_DOMAIN> to it only then too (services/invite)
+  p9m-invite:
+    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.29.7-preview}
+    entrypoint: ["node_modules/.bin/tsx", "services/invite/run.ts"]
+    # A user of its own, whose files are nowhere
+    user: "10004:10004"
+    volumes:
+      # Where it asks p9m-login whether an invitation is open, what a link stands for, and for its certificate
+      - p9m_login_invites:/run/p9m-login-invites:ro
+    environment:
+      # tsx's own files
+      HOME: /tmp
+      P9M_LOGIN_INVITES_SOCKET: /run/p9m-login-invites/invites.sock
+    # Traefik alone is on it too: who asks is what Traefik says
+    networks: [invite-net]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 100
+    depends_on:
+      # Gives p9m-login the folder of the socket
       p9m-login-data:
         condition: service_completed_successfully
     restart: unless-stopped
@@ -738,6 +772,7 @@ services:
           - ${UI_HOST:-p9m.${HOST_DOMAIN:-lvh.me}}
           - ${USER_HOST:-sbx.${HOST_DOMAIN:-lvh.me}}
       sablier-net: {}
+      invite-net: {}
     restart: unless-stopped
     logging: *logging
     # Its error-page middleware and its inner entrances are in dynamic/, in errors.yml and inside.yml, which p9m-init writes; restarted when a new release
@@ -828,6 +863,7 @@ volumes:
   p9m_login:
   p9m_login_scripts:
   p9m_login_key:
+  p9m_login_invites:
   p9m_inner_ops:
   p9m_inner_carry:
   p9m_registry_key:
@@ -842,6 +878,10 @@ networks:
   # p9m-login's way to the OIDC provider, nobody else's
   login-net:
     name: login-net
+  # Traefik and p9m-invite, nobody else; it leads nowhere
+  invite-net:
+    name: invite-net
+    internal: true
   egress-net:
     name: egress-net
     ipam:

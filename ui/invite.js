@@ -123,10 +123,10 @@
   })
   $('[data-invite-done]').addEventListener('click', () => {
     forget()
-    const of = given.sandbox
+    const of = given.sandbox, at = given.opens || location.origin
     given = null
     $('[data-invite-password]').textContent = ''
-    over(`Almost done. Close the browser with all its windows. Then open ${of ? 'the address of the app you were given' : location.origin} again: the browser asks which certificate to use, choose the new one. You can delete the file you downloaded.`)
+    over(`Almost done. Close the browser with all its windows. Then open ${of ? 'the address of the app you were given' : at} again: the browser asks which certificate to use, choose the new one. You can delete the file you downloaded.`)
   })
   // Another invitation opened in the same tab
   window.addEventListener('hashchange', () => location.reload())

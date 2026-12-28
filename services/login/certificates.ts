@@ -30,9 +30,11 @@ export interface MadeCertificate { info: CertificateInfo; file: string; password
 /** A link that gives one certificate, to whoever opens it first. The code in it is kept as its hash: shown once, as a certificate is */
 export interface InvitationInfo extends CertificateScope { id: string; owner: string; name: string; created_at: string; expires_at: string }
 type Invitation = InvitationInfo & { hash: string }
+/** What a link gave at p9m-invite, which writes no audit log: id is the certificate's. Kept until the web has it in there */
+export interface InvitationUse extends CertificateScope { id: string; owner: string; name: string; expires_at: string; address: string; at: string }
 
 /** strict: never without required */
-interface Store { ca: { cert: string; key: string } | null; certificates: CertificateInfo[]; required: boolean; strict: boolean; invitations: Invitation[] }
+interface Store { ca: { cert: string; key: string } | null; certificates: CertificateInfo[]; required: boolean; strict: boolean; invitations: Invitation[]; uses: InvitationUse[] }
 
 /** What the server asks for: nothing; a certificate beside the password or the token; or a certificate before anything else */
 export type CertificateMode = 'off' | 'required' | 'strict'
@@ -71,6 +73,10 @@ const isInvitation = (v: unknown): v is Invitation => {
   const r = (v ?? {}) as Record<string, unknown>
   return isFor(r) && typeof r.hash === 'string'
 }
+const isUse = (v: unknown): v is InvitationUse => {
+  const r = (v ?? {}) as Record<string, unknown>
+  return isFor({ ...r, created_at: r.at }) && typeof r.address === 'string'
+}
 
 /** No file: none was made, or strict.json says that it is lost. One that is there and unreadable throws: written anew, it would lose the CA of every device */
 function load(env: NodeJS.ProcessEnv): Store {
@@ -80,19 +86,19 @@ function load(env: NodeJS.ProcessEnv): Store {
   let text: string
   try { text = fs.readFileSync(f, 'utf8') } catch (err) {
     const code = (err as NodeJS.ErrnoException).code
-    if (code === 'ENOENT') return { ca: null, certificates: [], required: marked, strict: marked, invitations: [] }
+    if (code === 'ENOENT') return { ca: null, certificates: [], required: marked, strict: marked, invitations: [], uses: [] }
     throw broken(code ?? 'error')
   }
   let v: unknown
   // JSON.parse's own error quotes the text, and a key is in it
   try { v = JSON.parse(text) } catch { throw broken('not JSON') }
-  // A file of 0.29.0-preview's first builds has no required, and no invitations; one of 0.29.7-preview and older no strict
-  const { ca, certificates, required = false, strict = false, invitations = [] } = (v ?? {}) as Partial<Store>
+  // A file of 0.29.0-preview's first builds has no required, and no invitations; one of 0.29.7-preview and older no strict, and no uses
+  const { ca, certificates, required = false, strict = false, invitations = [], uses = [] } = (v ?? {}) as Partial<Store>
   if (!ca || typeof ca.cert !== 'string' || typeof ca.key !== 'string' || !Array.isArray(certificates) || !certificates.every(isInfo) || typeof required !== 'boolean' || typeof strict !== 'boolean'
-    || !Array.isArray(invitations) || !invitations.every(isInvitation)) throw broken('not of its form')
+    || !Array.isArray(invitations) || !invitations.every(isInvitation) || !Array.isArray(uses) || !uses.every(isUse)) throw broken('not of its form')
   // Nor whose apps one is for: they are for everything. Those of 0.29.5-preview and older are for no program
   const whole = <T extends object>(r: T): T => ({ sandbox: null, program: false, ...r })
-  return { ca, certificates: certificates.map(whole), required: required || strict || marked, strict: strict || marked, invitations: invitations.map(whole) }
+  return { ca, certificates: certificates.map(whole), required: required || strict || marked, strict: strict || marked, invitations: invitations.map(whole), uses }
 }
 
 function save(s: Store, env: NodeJS.ProcessEnv): void {
@@ -108,7 +114,7 @@ export function checkCertificates(env: NodeJS.ProcessEnv = process.env): void {
 }
 
 /** What every request asks for. The CA's private key is not in it: that is read from the file when something is signed */
-interface Known { ca: { cert: string; publicKey: KeyObject | null } | null; byId: ReadonlyMap<string, Readonly<CertificateInfo>>; required: boolean; strict: boolean; marked: boolean; invitations: ReadonlyArray<Readonly<Invitation>> }
+interface Known { ca: { cert: string; publicKey: KeyObject | null } | null; byId: ReadonlyMap<string, Readonly<CertificateInfo>>; required: boolean; strict: boolean; marked: boolean; invitations: ReadonlyArray<Readonly<Invitation>>; uses: ReadonlyArray<Readonly<InvitationUse>> }
 const known = new Map<string, { version: string; is: Known }>()
 
 /** Another one after every write, whoever wrote: a file is put in place of the old one, never written over */
@@ -137,7 +143,7 @@ function look(env: NodeJS.ProcessEnv): Known {
   for (const c of s.certificates) if (!byId.has(c.id)) byId.set(c.id, Object.freeze(c))
   const is: Known = {
     ca: s.ca && { cert: s.ca.cert, publicKey: publicKeyOf(s.ca.cert) },
-    byId, required: s.required, strict: s.strict, marked: strictMark(env) !== null, invitations: s.invitations.map(i => Object.freeze(i)),
+    byId, required: s.required, strict: s.strict, marked: strictMark(env) !== null, invitations: s.invitations.map(i => Object.freeze(i)), uses: s.uses,
   }
   if (version !== null) known.set(f, { version, is })
   return is
@@ -217,11 +223,11 @@ const counted = (s: Store, owner: string, now: Date) => s.certificates.filter(r 
 
 /**
  * One at a time (the caller's to see to), so that two never make a CA each. invitation: the one it is made for, which is
- * used up in the same write; null when that is gone meanwhile.
+ * used up in the same write; null when that is gone meanwhile. address: whose, when the web does not see it (uses).
  */
-export async function makeCertificate(owner: string, name: string, scope: CertificateScope, now: Date, env: NodeJS.ProcessEnv, invitation: string): Promise<MadeCertificate | { error: string; status: 409 } | null>
+export async function makeCertificate(owner: string, name: string, scope: CertificateScope, now: Date, env: NodeJS.ProcessEnv, invitation: string, address?: string): Promise<MadeCertificate | { error: string; status: 409 } | null>
 export async function makeCertificate(owner: string, name: string, scope: CertificateScope, now?: Date, env?: NodeJS.ProcessEnv): Promise<MadeCertificate | { error: string; status: 409 }>
-export async function makeCertificate(owner: string, name: string, scope: CertificateScope, now = new Date(), env: NodeJS.ProcessEnv = process.env, invitation?: string): Promise<MadeCertificate | { error: string; status: 409 } | null> {
+export async function makeCertificate(owner: string, name: string, scope: CertificateScope, now = new Date(), env: NodeJS.ProcessEnv = process.env, invitation?: string, address?: string): Promise<MadeCertificate | { error: string; status: 409 } | null> {
   const s = load(env)
   if (counted(s, owner, now) >= MAX_CERTIFICATES) return tooMany
   const [keys, ca] = await Promise.all([newKeys(2048), s.ca ?? newCa(now, env)])
@@ -241,7 +247,8 @@ export async function makeCertificate(owner: string, name: string, scope: Certif
   // Read anew: one may have been revoked, or the switch turned, while the keys were made
   const fresh = load(env)
   if (invitation !== undefined && !fresh.invitations.some(i => i.id === invitation)) return null
-  save({ ...fresh, ca, certificates: [...fresh.certificates, info], invitations: fresh.invitations.filter(i => i.id !== invitation) }, env)
+  const uses = address === undefined ? fresh.uses : [...fresh.uses, { id: info.id, owner, name, ...scope, expires_at: info.expires_at, address, at: now.toISOString() }]
+  save({ ...fresh, ca, certificates: [...fresh.certificates, info], invitations: fresh.invitations.filter(i => i.id !== invitation), uses }, env)
   return { info, file: Buffer.from(forge.asn1.toDer(p12).getBytes(), 'binary').toString('base64'), password, pem }
 }
 
@@ -312,6 +319,14 @@ export function cancelInvitation(id: string, owner: string | undefined, now = ne
   if (!i) return null
   save({ ...s, invitations: s.invitations.filter(v => v !== i) }, env)
   return shown(i)
+}
+
+/** What links gave at p9m-invite and the web has not written down yet */
+export const invitationUses = (env: NodeJS.ProcessEnv = process.env): InvitationUse[] => [...look(env).uses]
+/** It has now */
+export function forgetUses(ids: string[], env: NodeJS.ProcessEnv = process.env): void {
+  const s = load(env), uses = s.uses.filter(u => !ids.includes(u.id))
+  if (uses.length !== s.uses.length) save({ ...s, uses }, env)
 }
 
 /** The web says that it was strict (its own file for Traefik does), and there is no mark: the folder is lost, or from before */

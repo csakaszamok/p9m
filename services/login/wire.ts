@@ -1,4 +1,6 @@
-import { bool, name, nullable, object, oneOf, str, tagged, type Check } from '../executor/schema'
+import { arrayOf, bool, name, nullable, object, oneOf, str, tagged, type Check } from '../executor/schema'
+import { CODE } from '../invite/answer'
+import type { InvitesOps } from './invites'
 import { MAX_PROOF, type GrantFor, type LoginOps } from './ops'
 
 /**
@@ -22,6 +24,13 @@ const grantFor = tagged<GrantFor>('kind', {
   creator: object<{ kind: 'creator'; sandbox: string | null }>({ kind: oneOf('creator'), sandbox: nullable(name) }),
   keys: object<{ kind: 'keys'; sandbox: string }>({ kind: oneOf('keys'), sandbox: name }),
 })
+
+/** p9m-invite's (invites.ts) */
+export const INVITES_SCHEMAS: { [K in keyof InvitesOps]: Check<InvitesOps[K]['in']> } = {
+  open: object<{}>({}),
+  look: object<InvitesOps['look']['in']>({ code: str(CODE, 43) }),
+  use: object<InvitesOps['use']['in']>({ code: str(CODE, 43), address: str(/^[0-9a-fA-F.:]+$/, 45) }),
+}
 
 export const LOGIN_SCHEMAS: { [K in keyof LoginOps]: Check<LoginOps[K]['in']> } = {
   info: object<{}>({}),
@@ -50,6 +59,8 @@ export const LOGIN_SCHEMAS: { [K in keyof LoginOps]: Check<LoginOps[K]['in']> } 
   'invitations.cancel': object<LoginOps['invitations.cancel']['in']>({ proof: PROOF, id: ID }),
   'invitations.look': object<LoginOps['invitations.look']['in']>({ code: text(200) }),
   'invitations.use': object<LoginOps['invitations.use']['in']>({ code: text(200) }),
+  'invitations.uses': object<{}>({}),
+  'invitations.reported': object<LoginOps['invitations.reported']['in']>({ ids: arrayOf(ID, 1000) }),
   'certificates.check': object<LoginOps['certificates.check']['in']>({ certificate: LONG }, { optional: ['certificate'] }),
   'certificates.require': object<LoginOps['certificates.require']['in']>({ proof: PROOF, on: bool, strict: bool, certificate: LONG }, { optional: ['strict', 'certificate'] }),
   'certificates.own': object<{}>({}),

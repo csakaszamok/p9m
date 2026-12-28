@@ -467,6 +467,30 @@ describe('docker-compose.yml', () => {
     })
     it('its user has a name in the image', () => { expect(fs.readFileSync('Dockerfile', 'utf8')).toMatch(/adduser .*-u 10003 -G p9m p9m-inner/) })
   })
+  describe('p9m-invite is what a device without a certificate reaches (0.29.8)', () => {
+    type Service = Record<string, unknown> & { volumes?: string[]; networks?: string[] | Record<string, unknown>; environment?: Record<string, string> }
+    const doc = compose as unknown as { services: Record<string, Service>; volumes: Record<string, unknown>; networks: Record<string, { internal?: boolean }> }
+    const { services } = doc, door = services['p9m-invite']
+    const on = (network: string) => Object.keys(services).filter(n => { const w = services[n].networks ?? []; return (Array.isArray(w) ? w : Object.keys(w)).includes(network) }).sort()
+
+    it('one volume, one network with Traefik alone, no port, no capability, a user of its own', () => {
+      expect(door.volumes).toEqual(['p9m_login_invites:/run/p9m-login-invites:ro'])
+      expect([door.networks, on('invite-net'), doc.networks['invite-net'].internal]).toEqual([['invite-net'], ['p9m-invite', 'traefik'], true])
+      expect([door.cap_drop, door.cap_add, door.security_opt, door.ports, door.labels]).toEqual([['ALL'], undefined, ['no-new-privileges:true'], undefined, undefined])
+      expect([door.user, door.read_only, door.tmpfs, door.restart]).toEqual(['10004:10004', true, ['/tmp'], 'unless-stopped'])
+      expect([door.mem_limit, door.pids_limit]).toEqual(['256m', 100])
+      expect(Object.keys(services).filter(n => n !== 'p9m-invite' && services[n].user === '10004:10004')).toEqual([])
+      expect(fs.readFileSync('Dockerfile', 'utf8')).toMatch(/adduser .*-u 10004 -G p9m-invite p9m-invite/)
+    })
+    it('it has nothing to give away: no setting of .env, and of the login service that socket alone', () => {
+      expect(door.environment).toEqual({ HOME: '/tmp', P9M_LOGIN_INVITES_SOCKET: '/run/p9m-login-invites/invites.sock' })
+      expect(services['p9m-login'].environment?.P9M_LOGIN_INVITES_SOCKET).toBe('/run/p9m-login-invites/invites.sock')
+      expect(Object.keys(services).filter(n => (services[n].volumes ?? []).some(v => v.startsWith('p9m_login_invites:'))).sort()).toEqual(['p9m-invite', 'p9m-login', 'p9m-login-data'])
+      expect([door.image, door.logging]).toEqual([services.p9m.image, services.p9m.logging])
+      expect(door.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/invite/run.ts'])
+      expect(door.depends_on).toEqual({ 'p9m-login-data': { condition: 'service_completed_successfully' } })
+    })
+  })
   describe('p9m-login holds what makes a sign-in (0.26.0)', () => {
     type Service = { image?: string; user?: string; volumes?: string[]; networks?: string[] | Record<string, unknown>; network_mode?: string; ports?: string[]; labels?: unknown
       read_only?: boolean; cap_drop?: string[]; cap_add?: string[]; security_opt?: string[]; tmpfs?: string[]; entrypoint?: string[]; environment?: Record<string, string>
@@ -527,7 +551,7 @@ describe('docker-compose.yml', () => {
       expect([lg.user, lg.read_only, lg.cap_drop, lg.cap_add, lg.security_opt, lg.tmpfs]).toEqual(['10002:10002', true, ['ALL'], undefined, ['no-new-privileges:true'], ['/tmp']])
       expect(lg.image).toBe(web.image)
       expect(lg.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/login/run.ts'])
-      expect(lg.volumes!.slice(1)).toEqual(['p9m_login:/run/p9m-login', 'p9m_login_scripts:/run/p9m-login-scripts', 'p9m_login_key:/run/p9m-login-key'])
+      expect(lg.volumes!.slice(1)).toEqual(['p9m_login:/run/p9m-login', 'p9m_login_scripts:/run/p9m-login-scripts', 'p9m_login_key:/run/p9m-login-key', 'p9m_login_invites:/run/p9m-login-invites'])
       expect(lg.healthcheck?.test).toEqual(['CMD', 'node', 'services/dockerFilter/check.cjs', '/run/p9m-login/login.sock'])
       // As the other two (above)
       expect(lg.healthcheck).toMatchObject({ interval: '10s', retries: 6, start_period: '60s' })

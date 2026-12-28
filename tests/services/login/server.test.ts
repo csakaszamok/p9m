@@ -10,13 +10,13 @@ vi.mock('openid-client', () => ({ discovery: vi.fn(async () => ({ issuer: 'mock'
 
 import { discovery } from 'openid-client'
 import { principalCheck } from '../../../services/executor/wire'
-import { createSocketLogin, LoginDownError, timeoutOf } from '../../../services/login/client'
+import { createSocketInvites, createSocketLogin, LoginDownError, timeoutOf } from '../../../services/login/client'
 import { createLoginCore } from '../../../services/login/core'
 import { login, proverForTests, setLoginForTests } from '../../../services/login/index'
 import { startLogin } from '../../../services/login/main'
 import { CallRefused, ProofRefused, type LoginApi, type LoginOps } from '../../../services/login/ops'
 import { CREATOR_MAX, newKeyPair, signProof, verifyProof } from '../../../services/login/seal'
-import { LIMITS, MAX_BODY, startLoginServer, startScriptProofServer, type Limits } from '../../../services/login/server'
+import { LIMITS, MAX_BODY, startInvitesServer, startLoginServer, startScriptProofServer, type Limits } from '../../../services/login/server'
 import { LOGIN_SCHEMAS } from '../../../services/login/wire'
 import { testSocket } from '../../helpers/testSocket'
 
@@ -332,6 +332,8 @@ describe('what each call takes', () => {
     'invitations.cancel': [{ proof: P, id: 'ab12' }],
     'invitations.look': [{ code: 'c' }],
     'invitations.use': [{ code: 'c' }],
+    'invitations.uses': [{}],
+    'invitations.reported': [{ ids: [] }, { ids: ['4'.repeat(32)] }],
     'certificates.check': [{}, { certificate: 'MII' }],
     'certificates.require': [{ proof: P, on: true, certificate: 'MII' }, { proof: P, on: true, strict: true, certificate: 'MII' }, { proof: P, on: false }],
     'certificates.own': [{}],
@@ -463,6 +465,19 @@ describe("the scripts' socket", () => {
   })
 })
 
+describe("p9m-invite's socket", () => {
+  it('has its three calls, and not one of the web\'s', async () => {
+    const calls: unknown[] = [], at = testSocket()
+    kept(await startInvitesServer({ path: at, invites: { call: (async (op: string, args: unknown) => { calls.push([op, args]); return op === 'open' }) as never } }))
+    const code = 'c'.repeat(43), invites = createSocketInvites({ path: at })
+    expect([await invites.call('open', {}), await invites.call('look', { code }), await invites.call('use', { code, address: '2001:db8::7' })]).toEqual([true, false, false])
+    expect(calls).toEqual([['open', {}], ['look', { code }], ['use', { code, address: '2001:db8::7' }]])
+    for (const op of [...Object.keys(LOGIN_SCHEMAS), 'scriptProof', 'call', '__proto__', 'nope']) expect(await post(at, `/v1/${op}`, {}), op).toEqual({ status: 404, body: '' })
+    for (const bad of [{}, { code: 'short', address: '1.1.1.1' }, { code }, { code, address: 'x' }, { code, address: '1.1.1.1', owner: 'ann@x.test' }]) expect((await post(at, '/v1/use', bad)).status, JSON.stringify(bad)).toBe(400)
+    expect(calls).toHaveLength(3)
+  })
+})
+
 describe("the login service's process", () => {
   const settings = () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'login-main-'))
@@ -493,6 +508,15 @@ describe("the login service's process", () => {
     for (const at of [env.P9M_LOGIN_SOCKET!, env.P9M_LOGIN_SCRIPTS_SOCKET!]) await expect(connect(at)).rejects.toThrow()
     await expect(startLogin({ env: { ...env, P9M_LOGIN_SCRIPTS_SOCKET: path.join(env.LOGIN_DATA_DIR!, 'not-there', 's.sock') } })).rejects.toThrow()
     await expect(connect(env.P9M_LOGIN_SOCKET!)).rejects.toThrow()
+  })
+
+  it("p9m-invite's socket only where docker-compose.yml has a volume for it", async () => {
+    const at = testSocket(), env: NodeJS.ProcessEnv = { ...settings(), P9M_LOGIN_INVITES_SOCKET: at }
+    const running = await startLogin({ env })
+    expect(await createSocketInvites({ path: at }).call('open', {})).toBe(false)
+    await expect(startLogin({ env: { ...env, P9M_LOGIN_SOCKET: testSocket(), P9M_LOGIN_SCRIPTS_SOCKET: testSocket() } })).rejects.toThrow(/another p9m-login/)
+    await running.close()
+    for (const k of ['P9M_LOGIN_SOCKET', 'P9M_LOGIN_SCRIPTS_SOCKET', 'P9M_LOGIN_INVITES_SOCKET'] as const) await expect(connect(env[k]!)).rejects.toThrow()
   })
 
   it('a second one on the same volumes does not start: the key and the sockets stay the first one\'s', async () => {
