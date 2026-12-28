@@ -81,7 +81,7 @@ describe('the tables of the Overview, tokens and SSH keys', () => {
     expect(certs.map(c => P.certificateState(c))).toEqual(['valid', 'revoked', 'expired'])
     expect(P.sortRows(certs, P.certificateColumns(true), { key: 'User', desc: false }).map((c: { id: string }) => c.id)).toEqual(['1', '2', '3'])
     expect(P.certificateColumns(false).map((c: { label: string }) => c.label)).not.toContain('User')
-    expect([certs[0], { ...certs[1], sandbox: 'p9m-shop' }].map(P.certificateOpens)).toEqual(['Everything', 'p9m-shop'])
+    expect([certs[0], { ...certs[1], sandbox: 'p9m-shop' }, { ...certs[1], sandbox: 'p9m-shop', program: true }].map(P.certificateOpens)).toEqual(['Everything', 'p9m-shop', 'p9m-shop (a program)'])
     expect(['Ann’s phone', 'Árvíz tűrő', '../x', '手机'].map(P.certificateFile)).toEqual(['p9m-ann-s-phone.p12', 'p9m-arviz-turo.p12', 'p9m-x.p12', 'p9m-certificate.p12'])
   })
   it('SSH keys: the newest first', () => {

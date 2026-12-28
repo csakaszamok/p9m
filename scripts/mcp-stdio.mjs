@@ -6,7 +6,7 @@
 //   P9M_URL=http://127.0.0.1:3000 P9M_TOKEN=p9m_… node scripts/mcp-stdio.mjs
 //
 // P9M_CERT=/path/to/program.pem: the client certificate, for a server that asks for one (the console, Certificates,
-// "For a program"): the certificate and its key in one file.
+// "A program or an agent"): the certificate and its key in one file.
 //
 // stdout is the protocol channel: anything else goes to stderr.
 import { readFileSync } from 'node:fs'

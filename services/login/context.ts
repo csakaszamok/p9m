@@ -185,6 +185,7 @@ export const whyUnauthorized = (): string => WHY[contexts.getStore()?.needs ?? '
 const WHY: Record<Needs | 'nothing', string> = {
   nothing: 'Unauthorized',
   'same user': 'Unauthorized: this server asks for the certificate of the user the token belongs to. The one sent with this request is of another user, or the token does not work (any more)',
+  'same sandbox': 'Unauthorized: the certificate sent with this request is for a program in one sandbox. It counts only with an access token limited to that sandbox, of the same user. This one is another, or it does not work (any more)',
   certificate: 'Unauthorized: this server asks programs for a client certificate too. Make one for a program in the console, under Certificates, or ask the admin for an invitation link, and send it with the request (curl --cert)',
 }
 

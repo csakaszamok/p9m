@@ -81,6 +81,20 @@ describe('/auth/app', () => {
     for (const r of [await at(ann.sub, null), await at(null, 'p9m-shop'), await at(null, null, false)]) expect(r.status).toBe(200)
     await expect(decide(req('registry.example.com'), { ...deps, certificate: async () => { throw new Error('down') } })).rejects.toThrow('down')
   })
+  it("the registry with a certificate for a program: only beside a token given for that sandbox, or before there is one", async () => {
+    const token = (claims: unknown) => `Bearer h.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.s`
+    const at = (authorization: string | null, program = true) => decide({ ...req('registry.example.com', '/v2/'), authorization },
+      { ...deps, sandbox: async () => null, certificate: async () => ({ required: true, owner: null, sandbox: 'p9m-shop', program }) })
+    for (const a of [null, token({ p9m_sandbox: 'p9m-shop' }), token({ p9m_sandbox: 'p9m-shop' }).replace('Bearer', 'bearer')]) expect((await at(a)).status, String(a)).toBe(200)
+    const no = [token({ p9m_sandbox: 'p9m-blog' }), token({ sub: 'shop' }), token({ p9m_sandbox: ['p9m-shop'] }), token(null), 'Bearer x', 'Bearer h.e30.s, Bearer h.e30.s', `Basic ${btoa('p9m:x')}`, `${token({ p9m_sandbox: 'p9m-shop' })} x`]
+    for (const a of no) {
+      const r = await at(a)
+      expect(r.status, a).toBe(403)
+      expect(JSON.parse(r.body!).errors[0]).toMatchObject({ code: 'DENIED', message: expect.stringContaining('one sandbox') })
+    }
+    // One for a guest does not open it at all
+    for (const a of [null, token({ p9m_sandbox: 'p9m-shop' })]) expect((await at(a, false)).status).toBe(403)
+  })
   it("Purgatorium's own request goes without one, to its own host and for half a minute; it signs nobody in", async () => {
     const d = { ...deps, certificate: async () => ({ required: true, owner: null, sandbox: null }) }
     expect((await decide({ ...req('shop-pub.example.com'), own: ownRequest('shop-pub.example.com') }, d)).status).toBe(200)

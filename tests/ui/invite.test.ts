@@ -25,7 +25,8 @@ function open(o: { hash?: string; ua?: string; touch?: number; answers?: Record<
     return { ok: a[0] < 300, status: a[0], json: async () => a[1] }
   })
   vm.runInNewContext(source, {
-    document: { querySelector: $, querySelectorAll: (s: string) => s === '[data-steps]' ? steps : buttons }, window: { addEventListener: () => {} },
+    document: { createElement: () => ({ click() {}, remove() {} }), body: { appendChild() {} }, querySelector: $, querySelectorAll: (s: string) => s === '[data-steps]' ? steps : buttons }, window: { addEventListener: () => {} },
+    P9mPanel: { certificateFile: () => 'p9m-x.p12' }, Blob: class {}, URL: { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} }, setTimeout: () => 0,
     location: { hash: o.hash ?? `#${CODE}`, origin: 'https://p9m.x.test' }, navigator: { userAgent: o.ua ?? 'Windows NT 10.0', maxTouchPoints: o.touch ?? 0 }, fetch,
     sessionStorage: { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v), removeItem: (k: string) => kept.delete(k) },
     Date: { now: () => o.now ?? 1000 },
@@ -71,6 +72,22 @@ describe('ui/invite.js', () => {
     await p.settle()
     p.$('[data-invite-done]').click()
     expect(p.$('[data-invite-state]').textContent).toContain('the address of the app')
+  })
+
+  it('one for a program: the .pem alone, with nothing to install', async () => {
+    const of = { sandbox: 'p9m-shop', program: true }
+    const p = open({ answers: { '/invite/look': [200, { ...LOOK['/invite/look'][1] as object, ...of }], '/invite': [201, { ...GIVEN, ...of }] } })
+    await p.settle()
+    expect(p.$('[data-invite-state]').textContent).toContain('works in p9m-shop')
+    p.$('[data-invite-get]').click()
+    await p.settle()
+    expect(p.kept.size).toBe(1)
+    p.$('[data-invite-pem]').click()
+    expect(p.kept.size, 'a key without a password does not stay').toBe(0)
+    expect([p.$('[data-invite-install]').hidden, p.$('[data-invite-devices]').hidden, p.$('[data-invite-program]').open, p.shown()]).toEqual([true, true, true, undefined])
+    const phone = open({ answers: { ...LOOK, '/invite': [201, GIVEN] } })
+    await phone.settle()
+    expect([phone.$('[data-invite-install]').hidden, phone.$('[data-invite-program]').open, phone.shown()]).toEqual([false, false, 'windows'])
   })
 
   it('says so when the link is used, is not whole, or the server is down', async () => {

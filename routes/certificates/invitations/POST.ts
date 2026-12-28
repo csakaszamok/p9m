@@ -18,7 +18,8 @@ export const openapi = {
   requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['name'], properties: {
     name: { type: 'string', maxLength: 40, example: 'phone', description: 'The device it is for' },
     owner: { type: 'string', example: 'ann@example.com', description: 'For another user (admin only); yours without it' },
-    sandbox: { type: 'string', example: 'p9m-k3v9-shop', description: 'It opens the apps of this sandbox alone (yours; the admin: any), not the console. Without it: everything its owner may open' }
+    sandbox: { type: 'string', example: 'p9m-k3v9-shop', description: 'It opens the apps of this sandbox alone (yours; the admin: any), not the console. Without it: everything its owner may open' },
+    program: { type: 'boolean', description: 'Only with a sandbox: for a program or an agent that works in it. It counts beside an access token limited to that sandbox (of the same user) and, in the registry, beside that or the sandbox\'s registry password' }
   } } } } }
 }
 
@@ -33,7 +34,7 @@ export default audited('POST certificates/invitations', async (req: Request): Pr
   // The first one made the CA: Traefik asks for its certificates before the device has one
   await syncConsoleTls().catch(err => console.error('[tls] dynamic/console.yml:', err instanceof Error ? err.message : err))
   setAuditTarget({ kind: 'certificate-invitation', name: r.info.id, owner: r.info.owner })
-  addAuditDetail({ name: r.info.name, ...(r.info.sandbox ? { sandbox: r.info.sandbox } : {}), expires_at: r.info.expires_at })
+  addAuditDetail({ name: r.info.name, ...(r.info.sandbox ? { sandbox: r.info.sandbox } : {}), ...(r.info.program ? { program: true } : {}), expires_at: r.info.expires_at })
   // The code after the #: a browser sends that part to no server, so it is in no log on the way
   return secretJson({ ...r.info, url: `${isAdminOwner(r.info.owner) ? publicUrl() : userUrl()}/invite#${r.code}` }, 201)
 })

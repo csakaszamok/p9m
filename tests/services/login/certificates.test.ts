@@ -6,7 +6,7 @@ import path from 'node:path'
 import forge from 'node-forge'
 import { createLoginCore } from '../../../services/login/core'
 import { certificateSettings, countingCertificate, MAX_CERTIFICATES, requireCertificates, type CertificateInfo, type MadeCertificate } from '../../../services/login/certificates'
-import { ProofRefused } from '../../../services/login/ops'
+import { CallRefused, ProofRefused } from '../../../services/login/ops'
 import { createHubSession, createSession } from '../../../services/session'
 
 // RSA keys are made here, slowly on a busy machine
@@ -53,7 +53,7 @@ const ca = () => new X509Certificate(JSON.parse(fs.readFileSync(at(), 'utf8')).c
 describe('client certificates', () => {
   it("one's own: made by our CA for a year, with its key, and without the CA in the file", async () => {
     const m = await make(session(ANN), '  Ann’s phone ')
-    expect(m.info).toEqual({ id: expect.stringMatching(/^[4-7][0-9a-f]{31}$/), owner: ANN, name: 'Ann’s phone', sandbox: null, created_at: new Date(T).toISOString(), expires_at: new Date(T + 365 * 86_400_000).toISOString(), revoked_at: null })
+    expect(m.info).toEqual({ id: expect.stringMatching(/^[4-7][0-9a-f]{31}$/), owner: ANN, name: 'Ann’s phone', sandbox: null, program: false, created_at: new Date(T).toISOString(), expires_at: new Date(T + 365 * 86_400_000).toISOString(), revoked_at: null })
     expect(m.password).toMatch(/^([a-z2-9]{4}-){3}[a-z2-9]{4}$/)
     const { certs, key } = opened(m)
     expect(certs).toHaveLength(1)
@@ -162,7 +162,7 @@ describe('client certificates', () => {
     const text = fs.readFileSync(at(), 'utf8')
     expect(text).not.toContain(m.password)
     expect(text.match(/PRIVATE KEY/g)).toHaveLength(2) // the CA's: its first line and its last
-    expect(Object.keys(JSON.parse(text).certificates[0]).sort()).toEqual(['created_at', 'expires_at', 'id', 'name', 'owner', 'revoked_at', 'sandbox'])
+    expect(Object.keys(JSON.parse(text).certificates[0]).sort()).toEqual(['created_at', 'expires_at', 'id', 'name', 'owner', 'program', 'revoked_at', 'sandbox'])
   })
 
   it('a file that is there and unreadable stops the start, and is never written over; its text is not in the error', async () => {
@@ -237,11 +237,11 @@ describe('invitations', () => {
 
   it('gives one certificate, once, also after a restart; the file on the disk has no code in it', async () => {
     const { info, code } = await invite(admin(), ' Ann@X.test ', ' phone ')
-    expect(info).toEqual({ id: expect.stringMatching(/^[0-9a-f]{32}$/), owner: ANN, name: 'phone', sandbox: null, created_at: new Date(T).toISOString(), expires_at: new Date(T + 24 * HOUR).toISOString() })
+    expect(info).toEqual({ id: expect.stringMatching(/^[0-9a-f]{32}$/), owner: ANN, name: 'phone', sandbox: null, program: false, created_at: new Date(T).toISOString(), expires_at: new Date(T + 24 * HOUR).toISOString() })
     expect(fs.readFileSync(at(), 'utf8')).not.toContain(code)
     core = start()
     now += 23 * HOUR
-    expect(await core.call('invitations.look', { code })).toEqual({ owner: ANN, name: 'phone', sandbox: null, expires_at: info.expires_at })
+    expect(await core.call('invitations.look', { code })).toEqual({ owner: ANN, name: 'phone', sandbox: null, program: false, expires_at: info.expires_at })
     expect(await core.call('invitations.list', { proof: session(ANN) })).toEqual([info])
     const got = await Promise.all([use(code), use(code)])
     expect(got.filter(Boolean)).toHaveLength(1)
@@ -331,7 +331,7 @@ describe('the switch: the console asks for one', () => {
     expect(await core.call('certificates.check', {})).toMatchObject({ required: false, owner: null })
     expect(isIn(ANN)).toBe(true)
     await on()
-    expect(await core.call('certificates.check', { certificate: shown(ann) })).toEqual({ required: true, ca: JSON.parse(fs.readFileSync(at(), 'utf8')).ca.cert, owner: ANN, sandbox: null, name: expect.any(String), expires_at: expect.any(String) })
+    expect(await core.call('certificates.check', { certificate: shown(ann) })).toEqual({ required: true, ca: JSON.parse(fs.readFileSync(at(), 'utf8')).ca.cert, owner: ANN, sandbox: null, program: false, name: expect.any(String), expires_at: expect.any(String) })
     // The way back in: the admin's proof alone (scripts/certificates.mjs)
     expect(await turn(core.scriptProof(), false)).toEqual({ ok: true })
     expect(isIn(ANN)).toBe(true)
@@ -401,13 +401,15 @@ describe('the switch: the console asks for one', () => {
   })
   it('a list from before there were such ones: all of them are for everything', async () => {
     const f = JSON.parse(fs.readFileSync(at(), 'utf8'))
-    for (const c of f.certificates) delete c.sandbox
+    for (const c of f.certificates) { delete c.sandbox; delete c.program }
     fs.writeFileSync(at(), JSON.stringify(f))
     core = start()
-    expect(await core.call('certificates.check', { certificate: shown(ann) })).toMatchObject({ owner: ANN, sandbox: null })
-    f.certificates[0].sandbox = 5
-    fs.writeFileSync(at(), JSON.stringify(f))
-    expect(start).toThrow()
+    expect(await core.call('certificates.check', { certificate: shown(ann) })).toMatchObject({ owner: ANN, sandbox: null, program: false })
+    // One for a program has to say of which sandbox
+    for (const bad of [{ sandbox: 5 }, { program: true }, { program: 'yes', sandbox: 'p9m-shop' }]) {
+      fs.writeFileSync(at(), JSON.stringify({ ...f, certificates: [{ ...f.certificates[0], ...bad }] }))
+      expect(start, JSON.stringify(bad)).toThrow()
+    }
   })
 
   it('of another CA with the same names and number: not ours', async () => {
@@ -469,6 +471,40 @@ describe('the switch: the console asks for one', () => {
     await expect(core.call('certificates.revoke', { proof: proofOf({ authorization: `Bearer ${token}`, certificate: shown(ann) }), id: ann.info.id })).rejects.toThrow(ProofRefused)
     await core.call('certificates.revoke', { proof: proofOf({ session: cookie(ANN), certificate: shown(ann) }), id: ann.info.id })
     expect(by(token, { certificate: shown(ann) }).signedIn).toBe(false)
+  })
+
+  it("one for a program in a sandbox: counts only beside its owner's token limited to that sandbox", async () => {
+    const token = async (sub: string, sandbox: string | null) => (await core.call('tokens.create', { proof: session(sub, sub === BOSS ? 'admin' : 'user'), name: 't', expiresIn: '30d', sandbox })).token
+    const one = async (more: object = {}) => { const r = await core.call('certificates.make', { proof: session(ANN), name: 'agent', sandbox: 'p9m-shop', program: true, ...more }); if ('error' in r) throw new Error(r.error); return r }
+    const agent = await one(), second = await one(), guest = await one({ program: false })
+    expect(agent.info).toMatchObject({ owner: ANN, sandbox: 'p9m-shop', program: true })
+    await expect(core.call('certificates.make', { proof: session(ANN), name: 'agent', program: true })).rejects.toThrow(CallRefused)
+    const its = await token(ANN, 'p9m-shop'), others = [await token(ANN, null), await token(ANN, 'p9m-blog'), await token(BOSS, 'p9m-shop'), 'admin-secret', 'p9m_none']
+    const boss2 = session(BOSS, 'admin')
+    await on()
+    const by = (t: string, m: MadeCertificate, more: object = {}) => core.proveNow({ authorization: `Bearer ${t}`, certificate: shown(m), ...more })
+    expect(by(its, agent)).toMatchObject({ signedIn: true, principal: { sub: ANN, sandbox: 'p9m-shop' } })
+    // The same words for all of them, a token that is none too
+    for (const t of others) expect(by(t, agent), t).toEqual({ signedIn: false, needs: 'same sandbox' })
+    expect(by(its, guest)).toEqual({ signedIn: false, needs: 'certificate' })
+    // It is nobody at the console and the Hub
+    expect(isIn(ANN, shown(agent))).toBe(false)
+    expect(await core.call('certificates.check', { certificate: shown(agent) })).toMatchObject({ owner: null, sandbox: 'p9m-shop', program: true, name: null })
+    const bosss = await core.call('certificates.make', { proof: boss2, name: 'agent', sandbox: 'p9m-shop', program: true })
+    if ('error' in bosss) throw new Error(bosss.error)
+    env.ADMIN_LOGIN = 'on'; env.ADMIN_USER = 'admin'; env.ADMIN_PASSWORD = 'right'
+    expect(await core.call('adminSignIn', { user: 'admin', password: 'right', address: '1.2.3.4', site: 'admin', certificate: shown(bosss) })).toMatchObject({ ok: false, why: 'certificate', of: null })
+    // The link to one gives the same kind
+    const i = await core.call('invitations.make', { proof: core.scriptProof(), name: 'agent', owner: ANN, sandbox: 'p9m-shop', program: true })
+    if ('error' in i) throw new Error(i.error)
+    expect(await core.call('invitations.look', { code: i.code })).toMatchObject({ sandbox: 'p9m-shop', program: true })
+    expect(await core.call('invitations.use', { code: i.code })).toMatchObject({ info: { owner: ANN, sandbox: 'p9m-shop', program: true } })
+    // Revoked, or its sandbox removed: at once
+    await core.call('certificates.revoke', { proof: core.scriptProof(), id: agent.info.id })
+    expect(by(its, agent)).toEqual({ signedIn: false, needs: 'certificate' })
+    expect(by(its, second).signedIn).toBe(true)
+    await core.call('tokens.forget', { sandbox: 'p9m-shop' })
+    expect(await core.call('certificates.check', { certificate: shown(second) })).toMatchObject({ sandbox: null, program: false })
   })
 
   it('inside a sandbox its own token needs none, and no other does without one; bare asks for none', async () => {

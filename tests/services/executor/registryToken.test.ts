@@ -270,6 +270,12 @@ describe('the token', () => {
     const sub = async (c: Caller, more: Partial<Ask> = {}) => { const out = await s.ask(c, { want: [], ...more }); return 'token' in out ? payloadOf(out.token).sub : out.refused }
     expect([await sub(ADMIN), await sub(ANN), await sub(FOR_SHOP), await sub(SYSTEM), await sub(SYSTEM, { password: { user: 'shop', password: 'right' } })]).toEqual(['admin', 'ann@x.test', 'shop', 'p9m', 'shop'])
   })
+  it('says for which sandbox it was given: its password, or a token limited to it; no other one does', async () => {
+    const s = setup()
+    const of = async (c: Caller, more: Partial<Ask> = {}) => { const out = await s.ask(c, { want: [], ...more }); return 'token' in out ? payloadOf(out.token).p9m_sandbox : out.refused }
+    expect([await of(SYSTEM, { password: { user: 'shop', password: 'right' } }), await of(FOR_SHOP)]).toEqual(['p9m-shop', 'p9m-shop'])
+    expect([await of(ADMIN), await of(ANN), await of(SYSTEM)]).toEqual([undefined, undefined, undefined])
+  })
   it('holds for five minutes from when it was made', () => {
     expect(payloadOf(issueToken('x', [], 1_000_000_000))).toMatchObject({ iat: 1_000_000, exp: 1_000_300 })
   })

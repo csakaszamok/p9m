@@ -1754,22 +1754,28 @@ function initArchived() {
 function initCertificates() {
   redraw = () => { renderCertificates(); renderInvitations() }
   const dlg = $('[data-certificate-dialog]'), form = $('[data-certificate-form]'), made = $('[data-certificate-created]'), invited = $('[data-invitation-created]'), err = $('[data-certificate-error]')
-  const list = form.elements.sandbox, everything = '<option value="">Everything</option>'
-  // One for a sandbox's apps is its owner's
+  const list = form.elements.sandbox, kind = form.elements.kind
+  // One for a sandbox is its owner's
   const forWhom = () => {
-    $('[data-certificate-owner]').hidden = !isAdmin || !!list.value
-    $('[data-certificate-guest]').hidden = !list.value
+    $('[data-certificate-owner]').hidden = !isAdmin || !!kind.value
+    $('[data-certificate-sandbox]').hidden = !kind.value
+    // Without a choice nothing is made: never one for everything in its place
+    list.required = !!kind.value
+    $('[data-certificate-guest]').hidden = kind.value !== 'guest'
+    $('[data-certificate-program]').hidden = kind.value !== 'program'
+    $('[data-certificate-how]').hidden = kind.value === 'program'
+    form.elements.name.placeholder = kind.value === 'program' ? 'my agent' : 'phone'
   }
-  list.addEventListener('change', forWhom)
+  kind.addEventListener('change', forWhom)
   let opened = 0
   $('[data-new-certificate]').addEventListener('click', async () => {
     form.reset()
-    list.innerHTML = everything
+    list.innerHTML = '<option value="">Loading…</option>'
     forWhom()
     form.owner.placeholder = me
     err.hidden = true
     dlg.showModal()
-    // Only the answer to the last opening: a late one must not take away what is chosen, and so make one for everything
+    // Only the answer to the last opening: a late one must not take away what is chosen
     const turn = ++opened
     let all
     try { all = await api('/sandboxes') } catch (e) {
@@ -1777,7 +1783,7 @@ function initCertificates() {
       return
     }
     if (turn !== opened) return
-    list.innerHTML = everything + all.map(s => `<option value="${esc(s.name)}">The apps of ${esc(s.name)}${isAdmin && (s.owner || 'admin') !== me ? ` (${esc(s.owner)})` : ''}</option>`).join('')
+    list.innerHTML = '<option value="">Choose one</option>' + all.map(s => `<option value="${esc(s.name)}">${esc(s.name)}${isAdmin && (s.owner || 'admin') !== me ? ` (${esc(s.owner)})` : ''}</option>`).join('')
   })
   // On this page only until the dialog is closed: the server keeps neither
   let file = null
@@ -1785,8 +1791,8 @@ function initCertificates() {
     const how = ev.submitter?.value
     if (how !== 'create' && how !== 'invite') return
     ev.preventDefault()
-    const sandbox = list.value, owner = isAdmin && !sandbox ? form.owner.value.trim() : ''
-    const body = JSON.stringify({ name: form.elements.name.value, ...(owner ? { owner } : {}), ...(sandbox ? { sandbox } : {}) })
+    const sandbox = kind.value ? list.value : '', owner = isAdmin && !kind.value ? form.owner.value.trim() : ''
+    const body = JSON.stringify({ name: form.elements.name.value, ...(owner ? { owner } : {}), ...(kind.value ? { sandbox } : {}), ...(kind.value === 'program' ? { program: true } : {}) })
     // Two clicks would make two
     ev.submitter.disabled = true
     try {
@@ -1807,6 +1813,9 @@ function initCertificates() {
       $('[data-certificate-for]').textContent = `${c.name} (${c.sandbox || c.owner})`
       $('[data-certificate-password]').textContent = c.password
       $('[data-certificate-copy]').textContent = 'Copy'
+      $('[data-certificate-p12]').hidden = c.program
+      $('[data-certificate-pem-part]').open = c.program
+      $('[data-certificate-too-much]').hidden = !!c.sandbox
       made.showModal()
       loadCertificates()
     } catch (e) { err.textContent = e.message; err.hidden = false } finally { ev.submitter.disabled = false }

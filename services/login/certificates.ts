@@ -13,15 +13,18 @@ import { publicUrl } from '../publicUrl'
  * counts only while the list has it, so a record that is lost, or dropped, closes and never opens. With required on, a
  * session and a sign-in count only together with one of its user (core.ts). One with a sandbox opens that sandbox's apps
  * and nothing else: shownCertificate never gives it, so that whatever asks for a user's certificate does not take it.
+ * One for a program in that sandbox counts beside a credential of that same sandbox too: a token limited to it, and in
+ * the registry its password (programCertificate, services/appAccess/decide.ts).
  */
 
-/** sandbox: it is for the apps of that one alone; null: for whatever its owner may do */
-export interface CertificateInfo { id: string; owner: string; name: string; sandbox: string | null; created_at: string; expires_at: string; revoked_at: string | null }
+/** What one is for. sandbox: that one alone; null: whatever its owner may do. program: not only that sandbox's apps, its token and its registry password count with it too */
+export interface CertificateScope { sandbox: string | null; program: boolean }
+export interface CertificateInfo extends CertificateScope { id: string; owner: string; name: string; created_at: string; expires_at: string; revoked_at: string | null }
 /** file: a PKCS #12 file (.p12) in base64, with the key in it. Neither it nor its password is kept */
 export interface MadeCertificate { info: CertificateInfo; file: string; password: string; pem: string }
 
 /** A link that gives one certificate, to whoever opens it first. The code in it is kept as its hash: shown once, as a certificate is */
-export interface InvitationInfo { id: string; owner: string; name: string; sandbox: string | null; created_at: string; expires_at: string }
+export interface InvitationInfo extends CertificateScope { id: string; owner: string; name: string; created_at: string; expires_at: string }
 type Invitation = InvitationInfo & { hash: string }
 
 interface Store { ca: { cert: string; key: string } | null; certificates: CertificateInfo[]; required: boolean; invitations: Invitation[] }
@@ -38,6 +41,8 @@ const file = (env: NodeJS.ProcessEnv) => loginFile('certificates.json', env)
 
 const isDate = (d: unknown) => typeof d === 'string' && Number.isFinite(Date.parse(d))
 const isFor = (r: Record<string, unknown>) => typeof r.id === 'string' && typeof r.owner === 'string' && typeof r.name === 'string' && isDate(r.created_at) && isDate(r.expires_at) && (r.sandbox === undefined || r.sandbox === null || (typeof r.sandbox === 'string' && SANDBOX_NAME.test(r.sandbox)))
+  // One for a program in no sandbox is not of ours
+  && (r.program === undefined || r.program === false || (r.program === true && typeof r.sandbox === 'string'))
 const isInfo = (v: unknown): v is CertificateInfo => {
   const r = (v ?? {}) as Record<string, unknown>
   return isFor(r) && (r.revoked_at === null || isDate(r.revoked_at))
@@ -64,8 +69,8 @@ function load(env: NodeJS.ProcessEnv): Store {
   const { ca, certificates, required = false, invitations = [] } = (v ?? {}) as Partial<Store>
   if (!ca || typeof ca.cert !== 'string' || typeof ca.key !== 'string' || !Array.isArray(certificates) || !certificates.every(isInfo) || typeof required !== 'boolean'
     || !Array.isArray(invitations) || !invitations.every(isInvitation)) throw broken('not of its form')
-  // Nor whose apps one is for: they are for everything
-  const whole = <T extends object>(r: T): T => ({ sandbox: null, ...r })
+  // Nor whose apps one is for: they are for everything. Those of 0.29.5-preview and older are for no program
+  const whole = <T extends object>(r: T): T => ({ sandbox: null, program: false, ...r })
   return { ca, certificates: certificates.map(whole), required, invitations: invitations.map(whole) }
 }
 
@@ -175,9 +180,9 @@ const counted = (s: Store, owner: string, now: Date) => s.certificates.filter(r 
  * One at a time (the caller's to see to), so that two never make a CA each. invitation: the one it is made for, which is
  * used up in the same write; null when that is gone meanwhile.
  */
-export async function makeCertificate(owner: string, name: string, sandbox: string | null, now: Date, env: NodeJS.ProcessEnv, invitation: string): Promise<MadeCertificate | { error: string; status: 409 } | null>
-export async function makeCertificate(owner: string, name: string, sandbox: string | null, now?: Date, env?: NodeJS.ProcessEnv): Promise<MadeCertificate | { error: string; status: 409 }>
-export async function makeCertificate(owner: string, name: string, sandbox: string | null, now = new Date(), env: NodeJS.ProcessEnv = process.env, invitation?: string): Promise<MadeCertificate | { error: string; status: 409 } | null> {
+export async function makeCertificate(owner: string, name: string, scope: CertificateScope, now: Date, env: NodeJS.ProcessEnv, invitation: string): Promise<MadeCertificate | { error: string; status: 409 } | null>
+export async function makeCertificate(owner: string, name: string, scope: CertificateScope, now?: Date, env?: NodeJS.ProcessEnv): Promise<MadeCertificate | { error: string; status: 409 }>
+export async function makeCertificate(owner: string, name: string, scope: CertificateScope, now = new Date(), env: NodeJS.ProcessEnv = process.env, invitation?: string): Promise<MadeCertificate | { error: string; status: 409 } | null> {
   const s = load(env)
   if (counted(s, owner, now) >= MAX_CERTIFICATES) return tooMany
   const [keys, ca] = await Promise.all([newKeys(2048), s.ca ?? newCa(now, env)])
@@ -186,7 +191,7 @@ export async function makeCertificate(owner: string, name: string, sandbox: stri
   const to = new Date(Math.min(yearsAfter(now, 1).getTime(), caCert.validity.notAfter.getTime()))
   const cert = newCertificate({ serial: newSerial(), publicKey: keys.publicKey, from: new Date(now.getTime() - EARLY_MS), to })
   // What a browser shows to choose from
-  cert.setSubject([nameField('commonName', sandbox ?? owner), nameField('organizationalUnitName', name)])
+  cert.setSubject([nameField('commonName', scope.sandbox ?? owner), nameField('organizationalUnitName', name)])
   cert.setIssuer(caCert.subject.attributes)
   cert.setExtensions([
     { name: 'basicConstraints', cA: false, critical: true },
@@ -202,7 +207,7 @@ export async function makeCertificate(owner: string, name: string, sandbox: stri
   // 3DES: iPhones, Macs and older Windows open no newer kind; the password is what protects the file. Without the CA:
   // Windows would ask to trust it for every website
   const p12 = forge.pkcs12.toPkcs12Asn1(keys.privateKey, [cert], password, { algorithm: '3des', friendlyName: `Purgatorium: ${name}` })
-  const info: CertificateInfo = { id: cert.serialNumber, owner, name, sandbox, created_at: now.toISOString(), expires_at: to.toISOString(), revoked_at: null }
+  const info: CertificateInfo = { id: cert.serialNumber, owner, name, ...scope, created_at: now.toISOString(), expires_at: to.toISOString(), revoked_at: null }
   // Read anew: one may have been revoked, or the switch turned, while the keys were made
   const fresh = load(env)
   if (invitation !== undefined && !fresh.invitations.some(i => i.id === invitation)) return null
@@ -252,12 +257,12 @@ export function listInvitations(owner: string | undefined, now = new Date(), env
 }
 
 /** One at a time with makeCertificate. It makes the CA too, so that Traefik asks for its certificates before the first device has one */
-export async function makeInvitation(owner: string, name: string, sandbox: string | null, now = new Date(), env: NodeJS.ProcessEnv = process.env): Promise<{ info: InvitationInfo; code: string } | { error: string; status: 409 }> {
+export async function makeInvitation(owner: string, name: string, scope: CertificateScope, now = new Date(), env: NodeJS.ProcessEnv = process.env): Promise<{ info: InvitationInfo; code: string } | { error: string; status: 409 }> {
   const s = load(env)
   if (counted(s, owner, now) + s.invitations.filter(i => i.owner === owner && open(i, now)).length >= MAX_CERTIFICATES) return { error: `at most ${MAX_CERTIFICATES} certificates and open invitations per user: revoke or cancel one first`, status: 409 }
   const ca = s.ca ?? await newCa(now, env)
   const code = randomBytes(32).toString('base64url')
-  const info: InvitationInfo = { id: randomBytes(16).toString('hex'), owner, name, sandbox, created_at: now.toISOString(), expires_at: new Date(now.getTime() + INVITATION_MS).toISOString() }
+  const info: InvitationInfo = { id: randomBytes(16).toString('hex'), owner, name, ...scope, created_at: now.toISOString(), expires_at: new Date(now.getTime() + INVITATION_MS).toISOString() }
   const fresh = load(env)
   save({ ...fresh, ca, invitations: [...fresh.invitations.filter(i => open(i, now)), { ...info, hash: hashOf(code) }] }, env)
   return { info, code }
@@ -289,6 +294,12 @@ export function certificateSettings(env: NodeJS.ProcessEnv = process.env): { req
 export function shownCertificate(sent: string | undefined, now = new Date(), env: NodeJS.ProcessEnv = process.env): CertificateInfo | null {
   const c = countingCertificate(sent, now, env)
   return c?.sandbox === null ? c : null
+}
+
+/** The one shown, when it is for a program in a sandbox: it counts beside a credential of that sandbox alone */
+export function programCertificate(sent: string | undefined, now = new Date(), env: NodeJS.ProcessEnv = process.env): CertificateInfo | null {
+  const c = countingCertificate(sent, now, env)
+  return c?.program ? c : null
 }
 
 /**
