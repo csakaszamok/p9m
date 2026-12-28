@@ -28,8 +28,9 @@ FULL=   # the sandbox, from the create's answer
 BY=     # while the switch is on: whose certificate the test's own calls show
 api() { if [ -n "$BY" ]; then https "$BY" "$1" "$2" -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' "${@:3}"; else plain "$@"; fi; }
 plain() { curl -s -m 60 -o "$work/body" -w '%{http_code}' -X "$1" -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' "$P9M_API$2" "${@:3}" || true; }
-# p9m is healthy a little before it listens, when its data is there already
-answers() { local t; t=$(date +%s); until curl -s -m 5 -o /dev/null "$P9M_API/login"; do [ $(( $(date +%s) - t )) -lt 60 ] || { echo "p9m does not answer" >> "$work/up"; return 1; }; sleep 1; done; }
+# p9m is healthy a little before it listens, when its data is there already. In its first minute it lets a page wait 5 s
+# for a p9m-login that is not there
+answers() { local t; t=$(date +%s); until curl -s -m 15 -o /dev/null "$P9M_API/login"; do [ $(( $(date +%s) - t )) -lt 60 ] || { echo "p9m does not answer" >> "$work/up"; return 1; }; sleep 1; done; }
 # stack [PUBLIC_URL ADMIN_TOKEN]: p9m and p9m-login with these, or as .env has it
 stack() { ( [ -z "${1:-}" ] || export PUBLIC_URL="$1" ADMIN_TOKEN="$2" HUB_ENABLED=true; docker compose up -d --no-deps --wait p9m-login p9m ) > "$work/up" 2>&1 && answers; }
 back_in() { docker compose exec -T p9m-executor node /app/scripts/certificates.mjs off; }
