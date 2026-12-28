@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.29.7-preview] - 2026-12-28
+
+Several archived sandboxes deleted at once, and a fix for waking a sandbox. Take this release's `docker-compose.yml`.
+
 ### Added
 
 - **Delete several archived sandboxes at once:** tick them on the **Archived** page and type how many they are ([Deleting an archive for good](docs/archive.md#deleting-an-archive-for-good)).
