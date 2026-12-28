@@ -35,7 +35,7 @@ const created = page.waitForResponse(isCreate, { timeout: 300000 }).then(async r
 })
 await page.click('[data-new-form] button[value=create]')
 // At once, before the list can have it under its name: its row and its page have none yet
-const unnamed = await page.locator('tr[data-name$="-(new)"] td:nth-child(2)').innerText({ timeout: 2000 }).catch(() => '')
+const unnamed = (await page.locator('tr[data-name$="-(new)"]').innerText({ timeout: 2000 }).catch(() => '')).replace(/\s+/g, ' ')
 if (!/creating… \d+:\d\d/.test(unnamed)) fail(`no unnamed row with a stopwatch: [${unnamed}]`)
 
 const panel = async () => (await page.locator('[data-panel]').innerText().catch(() => '')).replace(/\s+/g, ' ')
