@@ -27,6 +27,8 @@ If `.env` sets `P9M_VERSION`, change or remove it. Each release's notes are in t
 
 **If an override file of yours publishes Traefik's ports** (`"192.0.2.10:443:443"`): write `8080` in place of the last `80`, and `8443` in place of the last `443` (`"192.0.2.10:443:8443"`). In Traefik's container `80` and `443` are now the entrances for the sandboxes alone. The ports people use do not change, and neither do `HTTP_PORT` and `HTTPS_PORT`. An older `P9M_VERSION` in `.env` does not go with this file: the sandboxes would reach nothing at those entrances.
 
+**Users have the web UI now,** for their own sandboxes, in its Advanced view ([The console for users](https://csakaszamok.github.io/p9m/0.29/web-ui/#the-console-for-users)). An `.env` that has a `USER_CONSOLE` line keeps what it says, and one made from the example of an earlier version has `USER_CONSOLE=false`: write `advanced` there to give it to them. For the admin only, write `USER_CONSOLE=false`. Where it was `advanced` already, users who never chose a view start in Advanced instead of Simple.
+
 ## To 0.28.0: gVisor is the default
 
 New sandboxes run on [gVisor](https://csakaszamok.github.io/p9m/0.29/runtimes-templates/#the-gvisor-runtime) wherever Docker has it, on a Linux server too, also beside sysbox. Existing sandboxes keep their runtime.

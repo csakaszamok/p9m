@@ -37,7 +37,7 @@ claude plugin install p9m@p9m
 
 ## Connect a project: `/p9m:init`
 
-Users get their sandboxes here; where the admin [lets them use the web UI](https://csakaszamok.github.io/p9m/0.29/web-ui/#the-console-for-users), there too. In Claude Code, in the project's root folder:
+Users get their sandboxes here, and in [the web UI](https://csakaszamok.github.io/p9m/0.29/web-ui/#the-console-for-users), unless the admin keeps that from them. In Claude Code, in the project's root folder:
 
 ```
 /p9m:init https://p9m.example.com                      # a new sandbox, from the default template

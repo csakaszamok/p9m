@@ -2,11 +2,11 @@
 
 Purgatorium has a small web UI (`http://p9m.<HOST_DOMAIN>`, or `UI_HOST`) for creating and managing sandboxes without the API directly, alongside the REST API.
 
-The admin's, unless you open it
+For the users too, unless you close it
 
-Users have no web UI unless `USER_CONSOLE=true` gives them [its Simple view](#the-console-for-users) (`advanced`: the Advanced one too): they get and use their sandboxes from Claude Code ([`/p9m:init`](https://csakaszamok.github.io/p9m/0.29/claude-plugin/index.md)). A user who signs in sees only how to install the plugin; the sign-in is for approving `/p9m:init`, for the browser terminal of their own sandboxes' containers (the link [`/p9m:teleport`](https://csakaszamok.github.io/p9m/0.29/claude-plugin/index.md) gives, see [Shell and logs](https://csakaszamok.github.io/p9m/0.29/shell-and-logs/index.md)), for apps open only to signed-in people (see [App access](https://csakaszamok.github.io/p9m/0.29/app-access/index.md)), and for the **Backups** page of their sandboxes (`/backups` on the users' address: turning backups on, and restoring one, see [Backups](https://csakaszamok.github.io/p9m/0.29/backups/index.md)). Without `USER_CONSOLE` a user's sign-in reaches no API either: users work with tokens. What follows is the admin's UI.
+Users have the web UI too, for their own sandboxes ([The console for users](#the-console-for-users)), unless `USER_CONSOLE=false` leaves it to the admin. They get and use their sandboxes from Claude Code as well ([`/p9m:init`](https://csakaszamok.github.io/p9m/0.29/claude-plugin/index.md)). On the users' own address a user who signs in sees only how to install the plugin and where the console is; the sign-in there is for approving `/p9m:init`, for the browser terminal of their own sandboxes' containers (the link [`/p9m:teleport`](https://csakaszamok.github.io/p9m/0.29/claude-plugin/index.md) gives, see [Shell and logs](https://csakaszamok.github.io/p9m/0.29/shell-and-logs/index.md)), for apps open only to signed-in people (see [App access](https://csakaszamok.github.io/p9m/0.29/app-access/index.md)), and for the **Backups** page of their sandboxes (`/backups` on the users' address: turning backups on, and restoring one, see [Backups](https://csakaszamok.github.io/p9m/0.29/backups/index.md)). With `USER_CONSOLE=false` a user's sign-in reaches no API either: users work with tokens. What follows is the admin's UI.
 
-The users have an address of their own, `sbx.<HOST_DOMAIN>` by default (`USER_HOST`, see [Configuration](https://csakaszamok.github.io/p9m/0.29/configuration/index.md)): they sign in and approve `/p9m:init` there, and `UI_HOST` is the admin's only (with `USER_CONSOLE` `true` or `advanced` the users' too).
+The users have an address of their own, `sbx.<HOST_DOMAIN>` by default (`USER_HOST`, see [Configuration](https://csakaszamok.github.io/p9m/0.29/configuration/index.md)): they sign in and approve `/p9m:init` there, and the web UI is on `UI_HOST` (with `USER_CONSOLE=false` the admin's only).
 
 Two ways to sign in:
 
@@ -41,7 +41,11 @@ The account menu has a **Simple | Advanced** switch, remembered for the admin (s
 
 ## The console for users
 
-With `USER_CONSOLE=true` users, too, may sign in on `UI_HOST`, so that they can create a sandbox without any coding agent. They see the Simple view of their own sandboxes, and cannot switch to Advanced:
+Users, too, sign in on `UI_HOST`, so that they can create a sandbox without any coding agent. `USER_CONSOLE` in `.env` says how much of the web UI they have: `advanced` (the default) all of it for their own sandboxes, `true` only its Simple view, `false` nothing.
+
+With `USER_CONSOLE=advanced` they start in the Advanced view, and may switch to Simple in the account menu (**View: Simple | Advanced**), as the admin does; the choice is kept for the account. Their browser session may call what their own access token may, on their own sandboxes only, checked by the same code: the terminal and the logs (in the console itself, not on the users' address), the Files, Containers and Registry tabs, the Overview of their sandboxes, their access tokens and SSH keys. Another's sandbox is as a missing one. What only the admin may do stays the admin's: All sandboxes, the Audit log, Settings → Outgoing traffic, private addresses and the gateway, host folders, app names, the disk limit, the users. As with `true`: only on `UI_HOST`, a change only from Purgatorium's own pages, and never the Docker keys in a sandbox's details (`include_keys`). `/mcp` still takes only tokens.
+
+With `USER_CONSOLE=true` they see the Simple view of their own sandboxes, and cannot switch to Advanced:
 
 - create a sandbox (from a template; Purgatorium names it), within the same limits as ever (`SANDBOX_QUOTA` and the rest);
 - wake it, put it to sleep or into deep sleep, change its sleep times, archive it, and [delete an archived one for good](https://csakaszamok.github.io/p9m/0.29/archive/#deleting-an-archive-for-good);
@@ -51,9 +55,7 @@ With `USER_CONSOLE=true` users, too, may sign in on `UI_HOST`, so that they can 
 - its [backups](https://csakaszamok.github.io/p9m/0.29/backups/index.md), as on their own Backups page;
 - make and revoke their own [client certificates](#certificates), and invitation links to one.
 
-There is no terminal, log, file, token or SSH key there. This is checked on the server, not only hidden: a user's browser session may call only what this view needs, and any other API call answers 403. Their access tokens are not affected.
-
-With `USER_CONSOLE=advanced` users start in the same Simple view, and may switch to Advanced in the account menu (**View: Simple | Advanced**), as the admin does; the choice is kept for the account. There their browser session may call what their own access token may, on their own sandboxes only, checked by the same code: the terminal and the logs (in the console itself, not on the users' address), the Files, Containers and Registry tabs, the Overview of their sandboxes, their access tokens and SSH keys. Another's sandbox is as a missing one. What only the admin may do stays the admin's: All sandboxes, the Audit log, Settings → Outgoing traffic, private addresses and the gateway, host folders, app names, the disk limit, the users. As with `true`: only on `UI_HOST`, a change only from Purgatorium's own pages, and never the Docker keys in a sandbox's details (`include_keys`). `/mcp` still takes only tokens.
+There is no terminal, log, file, token or SSH key in it. This is checked on the server, not only hidden: a user's browser session may call only what this view needs, and any other API call answers 403. Their access tokens are not affected.
 
 The users' own address (`USER_HOST`) stays as it is, with its own sign-in. The OIDC provider needs `$PUBLIC_URL/auth/callback` registered, which the admin's sign-in uses already. Restart Purgatorium after changing it (`docker compose up -d`).
 
