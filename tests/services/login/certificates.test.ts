@@ -200,9 +200,9 @@ describe('client certificates', () => {
       // Another file in its place: a backup put back
       fs.writeFileSync(`${at()}.new`, text); fs.renameSync(`${at()}.new`, at())
       expect(counts()).toBe(ANN)
-      requireCertificates(true, env)
+      requireCertificates('required', env)
       expect(certificateSettings(env).required).toBe(true)
-      requireCertificates(false, env)
+      requireCertificates('off', env)
       expect(certificateSettings(env).required).toBe(false)
       // One that cannot be read: nothing of before counts on
       fs.writeFileSync(at(), '{')
@@ -216,7 +216,7 @@ describe('client certificates', () => {
   it('a write that fails changes nothing: what is on the disk counts', async () => {
     const m = await make(session(ANN)), sent = der(m)
     const rename = vi.spyOn(fs, 'renameSync').mockImplementation(() => { throw new Error('disk full') })
-    try { expect(() => requireCertificates(true, env)).toThrow('disk full') } finally { rename.mockRestore() }
+    try { expect(() => requireCertificates('required', env)).toThrow('disk full') } finally { rename.mockRestore() }
     expect(certificateSettings(env).required).toBe(false)
     expect(countingCertificate(sent, new Date(now), env)?.id).toBe(m.info.id)
   })
@@ -331,7 +331,7 @@ describe('the switch: the console asks for one', () => {
     expect(await core.call('certificates.check', {})).toMatchObject({ required: false, owner: null })
     expect(isIn(ANN)).toBe(true)
     await on()
-    expect(await core.call('certificates.check', { certificate: shown(ann) })).toEqual({ required: true, ca: JSON.parse(fs.readFileSync(at(), 'utf8')).ca.cert, owner: ANN, sandbox: null, program: false, name: expect.any(String), expires_at: expect.any(String) })
+    expect(await core.call('certificates.check', { certificate: shown(ann) })).toEqual({ required: true, strict: false, marked: false, ca: JSON.parse(fs.readFileSync(at(), 'utf8')).ca.cert, owner: ANN, sandbox: null, program: false, name: expect.any(String), expires_at: expect.any(String) })
     // The way back in: the admin's proof alone (scripts/certificates.mjs)
     expect(await turn(core.scriptProof(), false)).toEqual({ ok: true })
     expect(isIn(ANN)).toBe(true)
@@ -410,6 +410,84 @@ describe('the switch: the console asks for one', () => {
       fs.writeFileSync(at(), JSON.stringify({ ...f, certificates: [{ ...f.certificates[0], ...bad }] }))
       expect(start, JSON.stringify(bad)).toThrow()
     }
+  })
+
+  describe('strict: nobody without one gets as far as Purgatorium', () => {
+    const mark = () => path.join(env.LOGIN_DATA_DIR!, 'strict.json')
+    const signedIn = () => proofOf({ session: createSession(BOSS, 'admin', now, env), certificate: shown(boss) })
+    const strict = async () => expect(await core.call('certificates.require', { proof: signedIn(), on: true, strict: true, certificate: shown(boss) })).toEqual({ ok: true })
+    const says = async (certificate?: string) => { const { required, strict, marked, ca, owner } = await core.call('certificates.check', certificate ? { certificate } : {}); return { required, strict, marked, ca: ca !== null, owner } }
+
+    it('goes on as the switch does, and is the switch too; back to it, and off, as well', async () => {
+      expect(await core.call('certificates.require', { proof: session(BOSS, 'admin'), on: true, strict: true, certificate: shown(ann) })).toEqual({ ok: false, why: 'certificate' })
+      expect(fs.existsSync(mark())).toBe(false)
+      await strict()
+      expect(await says(shown(ann))).toEqual({ required: true, strict: true, marked: true, ca: true, owner: ANN })
+      expect(isIn(ANN)).toBe(false)
+      expect(isIn(ANN, shown(ann))).toBe(true)
+      expect(await turn(signedIn(), true, shown(boss))).toEqual({ ok: true })
+      expect(await says()).toMatchObject({ required: true, strict: false })
+      await strict()
+      // Whatever became of the admin's own certificate
+      await core.call('certificates.revoke', { proof: core.scriptProof(), id: boss.info.id })
+      now = Date.parse(boss.info.expires_at) + 1
+      expect(await turn(core.scriptProof(), false)).toEqual({ ok: true })
+      expect(await says()).toMatchObject({ required: false, strict: false, marked: true })
+    })
+    it('certificates.json lost, or from before: closed all the same, and off at the server alone opens it', async () => {
+      const before = fs.readFileSync(at(), 'utf8')
+      await strict()
+      fs.writeFileSync(at(), before)
+      expect(await says()).toMatchObject({ required: true, strict: true })
+      fs.rmSync(at())
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        core = start()
+        expect(error.mock.calls.flat().join()).toContain('certificates.json is lost')
+      } finally { error.mockRestore() }
+      expect(await says(shown(boss))).toEqual({ required: true, strict: true, marked: true, ca: false, owner: null })
+      for (const c of [undefined, shown(boss)]) expect(isIn(BOSS, c)).toBe(false)
+      expect(core.proveNow({ authorization: 'Bearer admin-secret', certificate: shown(boss) }).signedIn).toBe(false)
+      expect(await core.call('certificates.own', {})).toBeNull()
+      expect(await turn(core.scriptProof(), false)).toEqual({ ok: true })
+      expect(fs.existsSync(at())).toBe(false)
+      expect(await says()).toMatchObject({ required: false, strict: false, marked: true })
+      core = start()
+      expect(isIn(ANN)).toBe(true)
+    })
+    it('a first install has neither file: open; a mark that cannot be read counts as strict', async () => {
+      fs.rmSync(at())
+      core = start()
+      expect(await says()).toEqual({ required: false, strict: false, marked: false, ca: false, owner: null })
+      for (const bad of ['', '{', 'null', '{}', '{"strict":"no"}']) {
+        fs.writeFileSync(mark(), bad)
+        expect(await says(), bad).toMatchObject({ required: true, strict: true })
+      }
+      fs.rmSync(mark())
+      fs.mkdirSync(mark())
+      expect(await says()).toMatchObject({ required: true, strict: true })
+    })
+    it('ended half-way, it is the stricter of the two', async () => {
+      const rename = fs.renameSync
+      const failing = (name: string) => vi.spyOn(fs, 'renameSync').mockImplementation((a, b) => { if (String(b).endsWith(name)) throw new Error('disk full'); rename(a, b) })
+      let broken = failing('certificates.json')
+      try { expect(() => requireCertificates('strict', env)).toThrow('disk full') } finally { broken.mockRestore() }
+      expect(await says()).toMatchObject({ required: true, strict: true })
+      requireCertificates('strict', env)
+      broken = failing('strict.json')
+      try { expect(() => requireCertificates('off', env)).toThrow('disk full') } finally { broken.mockRestore() }
+      expect(await says()).toMatchObject({ required: true, strict: true })
+    })
+    it("Purgatorium's own: of our CA, for a day, and counts nowhere", async () => {
+      await strict()
+      const own = (await core.call('certificates.own', {}))!, cert = new X509Certificate(own.cert)
+      expect(cert.verify(ca().publicKey)).toBe(true)
+      expect(cert.checkPrivateKey(createPrivateKey(own.key))).toBe(true)
+      expect([own.expires_at, Date.parse(cert.validTo)]).toEqual([new Date(now + 86_400_000).toISOString(), now + 86_400_000])
+      expect(await says(cert.raw.toString('base64'))).toMatchObject({ owner: null })
+      expect(isIn(ANN, cert.raw.toString('base64'))).toBe(false)
+      expect(await core.call('certificates.list', { proof: core.scriptProof() })).toHaveLength(2)
+    })
   })
 
   it('of another CA with the same names and number: not ours', async () => {

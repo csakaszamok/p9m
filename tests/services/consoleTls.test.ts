@@ -5,29 +5,34 @@ import os from 'node:os'
 import path from 'node:path'
 import yaml from 'js-yaml'
 import { _resetTraefikAddresses, refreshTraefikAddresses, takeCertificate } from '../../services/clientAddress'
-import { appsAsk, _resetAsked, certificatesAsked, consoleYaml, syncConsoleTls, turnOn, watchConsoleTls } from '../../services/consoleTls'
+import { appsAsk, _resetAsked, certificatesAsked, closedYaml, consoleYaml, strictCa, strictNow, syncConsoleTls, turnOn, watchConsoleTls } from '../../services/consoleTls'
 import { setLoginForTests } from '../../services/login/index'
 import type { LoginApi } from '../../services/login/ops'
 
 const CA = '-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n'
 const env = { HOST_DOMAIN: 'x.test' }
-const parsed = (ca: string | null, required = false, e: NodeJS.ProcessEnv = env) => yaml.load(consoleYaml(ca, required, e)) as any
+const parsed = (ca: string | null, required: boolean | 'strict' = false, e: NodeJS.ProcessEnv = env) => yaml.load(consoleYaml(ca, required, e)) as any
 
 describe("the console's HTTPS router", () => {
   const others = {
     'p9m-hub': { rule: 'Host(`hub.x.test`)', entryPoints: ['websecure'], service: 'p9m@docker', tls: {} },
     'p9m-wake': { rule: 'HostRegexp(`.+`)', priority: 1, entryPoints: ['websecure'], service: 'p9m@docker', middlewares: ['wake-path@docker'], tls: {} },
   }
+  // Every route of the outer entrances needs it; from there nobody is from inside
+  const door = { 'p9m-door': { headers: { customRequestHeaders: { 'X-P9m-Inside': '' } } } }
+  const tcp = { routers: { 'p9m-tcp': { rule: 'HostSNIRegexp(`^[a-z0-9-]+-(tcp|docker)[.]x[.]test$`)', entryPoints: ['websecure'], service: 'p9m-tcp@docker', tls: { passthrough: true } } } }
   it('without a CA: the hosts on HTTPS, and nothing is asked for', () => {
-    expect(parsed(null)).toEqual({ http: { routers: { 'p9m-console': { rule: 'Host(`p9m.x.test`) || Host(`sbx.x.test`)', entryPoints: ['websecure'], service: 'p9m@docker', tls: {} }, ...others } } })
+    expect(parsed(null)).toEqual({ tcp, http: { middlewares: door, routers: { 'p9m-console': { rule: 'Host(`p9m.x.test`) || Host(`sbx.x.test`)', entryPoints: ['websecure'], service: 'p9m@docker', tls: {} }, ...others } } })
     expect(parsed(null, true)).toMatchObject(parsed(null))
     expect(parsed(null, true)).not.toHaveProperty('tls')
+    expect(parsed(null, false, { ...env, APPS_DOMAIN: 'apps.y.test' }).tcp.routers['p9m-tcp'].rule).toContain('[.]apps[.]y[.]test$')
     expect(parsed(null, false, { ...env, UI_HOST: 'ui.x.test', USER_HOST: 'off' }).http.routers['p9m-console'].rule).toBe('Host(`ui.x.test`)')
   })
   it('with one: asks for its certificates, takes none for granted, and passes on what came', () => {
     const c = parsed(CA)
     expect(c.http.routers['p9m-console']).toMatchObject({ middlewares: ['p9m-client-certificate'], tls: {} })
-    expect(c.http.middlewares).toEqual({ 'p9m-client-certificate': { passTLSClientCert: { pem: true } } })
+    expect(c.tcp).toEqual(tcp)
+    expect(c.http.middlewares).toEqual({ ...door, 'p9m-client-certificate': { passTLSClientCert: { pem: true } } })
     expect(c.tls).toEqual({ options: { default: { clientAuth: { clientAuthType: 'RequestClientCert', caFiles: [CA] } } } })
     // What the Hub's visitors and a sleeping sandbox's have is not passed on
     expect(c.http.routers).toMatchObject(others)
@@ -51,12 +56,43 @@ describe("the console's HTTPS router", () => {
     for (const ca of [CA, null]) {
       const u = yaml.load(consoleYaml(ca, null, env)) as any
       expect(u.http.routers['p9m-registry'].middlewares).toEqual([...(ca ? ['p9m-client-certificate'] : []), 'p9m-registry-auth'])
-      expect(Object.keys(u.http.middlewares)).toEqual(u.http.routers['p9m-registry'].middlewares)
+      expect(Object.keys(u.http.middlewares)).toEqual(['p9m-door', ...u.http.routers['p9m-registry'].middlewares])
     }
     expect(c.http.routers['p9m-hub']).toEqual({ ...others['p9m-hub'], middlewares: ['p9m-client-certificate'] })
     // The certificate first: the other one changes the path
     expect(c.http.routers['p9m-wake']).toEqual({ ...others['p9m-wake'], middlewares: ['p9m-client-certificate', 'wake-path@docker'] })
     expect(c.http.routers['p9m-console']).toEqual(parsed(CA).http.routers['p9m-console'])
+  })
+
+  describe('strict', () => {
+    const c = parsed(CA, 'strict'), on = parsed(CA, true)
+    it('from outside: a certificate of the CA before anything else, on every host; no TCP or Docker address, and port 80 only sends on', () => {
+      expect(c.tls.options.default).toEqual({ clientAuth: { clientAuthType: 'RequireAndVerifyClientCert', caFiles: [CA] } })
+      expect(c).not.toHaveProperty('tcp')
+      const routers = Object.entries<any>(c.http.routers), outside = routers.filter(([, r]) => r.entryPoints.includes('websecure'))
+      expect(Object.fromEntries(outside)).toEqual(on.http.routers)
+      for (const [name, r] of outside) expect(r.tls?.options, name).toBeUndefined()
+      expect(c.http.routers['p9m-to-https']).toEqual({ rule: 'PathPrefix(`/`) || HostRegexp(`.+`)', priority: 1_000_000_000, entryPoints: ['web'], service: 'noop@internal', middlewares: ['p9m-to-https'] })
+      expect(c.http.middlewares['p9m-to-https']).toEqual({ redirectScheme: { scheme: 'https', permanent: false } })
+      expect(parsed(CA, 'strict', { ...env, HTTPS_PORT: '8443' }).http.middlewares['p9m-to-https'].redirectScheme.port).toBe('8443')
+      expect(c.http.middlewares['p9m-door']).toEqual(door['p9m-door'])
+    })
+    it('from inside: the console and the registry alone, asked and not demanded, and the web is told', () => {
+      const inside = Object.fromEntries(Object.entries<any>(c.http.routers).filter(([, r]) => r.entryPoints.some((e: string) => e.startsWith('inside'))))
+      expect(inside).toEqual({
+        'p9m-inside-console': { rule: 'Host(`p9m.x.test`) || Host(`sbx.x.test`)', entryPoints: ['insidesecure'], service: 'p9m@docker', middlewares: ['p9m-client-certificate', 'p9m-from-inside'], tls: { options: 'p9m-inside' } },
+        'p9m-inside-registry': { rule: 'Host(`registry.x.test`)', entryPoints: ['insidesecure'], service: 'registry@docker', middlewares: ['p9m-client-certificate', 'p9m-registry-auth'], tls: { options: 'p9m-inside' } },
+      })
+      expect(c.tls.options['p9m-inside']).toEqual({ clientAuth: { clientAuthType: 'RequestClientCert', caFiles: [CA] } })
+      expect(c.http.middlewares['p9m-from-inside']).toEqual({ headers: { customRequestHeaders: { 'X-P9m-Inside': '1', Cookie: '' } } })
+    })
+    it('without a CA, it is lost: no door, so no route from outside works', () => {
+      const closed = parsed(null, 'strict')
+      expect(closed).toEqual(yaml.load(closedYaml(false)))
+      expect(Object.keys(closed)).toEqual(['http'])
+      expect(Object.keys(closed.http)).toEqual(['middlewares'])
+      expect(closed.http.middlewares).not.toHaveProperty('p9m-door')
+    })
   })
 
   it('with an app that asks by itself: every other host too, but not the registry', () => {
@@ -70,14 +106,17 @@ describe("the console's HTTPS router", () => {
   describe('its file', () => {
     let dir: string
     const file = () => path.join(dir, 'console.yml')
-    const loginSays = (ca: string | null | Error, required = false) => setLoginForTests({ call: async () => { if (ca instanceof Error) throw ca; return { required, ca, owner: null, sandbox: null } } } as unknown as LoginApi)
+    const loginSays = (ca: string | null | Error, required = false) => setLoginForTests({ call: async () => { if (ca instanceof Error) throw ca; return { required, strict: false, marked: false, ca, owner: null, sandbox: null } } } as unknown as LoginApi)
     beforeEach(() => { _resetAsked(); dir = fs.mkdtempSync(path.join(os.tmpdir(), 'console-tls-')); vi.stubEnv('TRAEFIK_DYNAMIC_DIR', dir); vi.stubEnv('HOST_DOMAIN', 'x.test') })
     afterEach(() => { vi.unstubAllEnvs(); setLoginForTests(null); _resetAsked() })
 
     it('has the CA once there is one; a login service that is down changes nothing that is there', async () => {
       loginSays(new Error('down'))
       expect(await syncConsoleTls()).toBe(false)
-      expect(fs.readFileSync(file(), 'utf8')).toBe(consoleYaml(null, null))
+      // Not known whether it is strict: closed
+      expect(fs.readFileSync(file(), 'utf8')).toBe(closedYaml(false))
+      expect(await syncConsoleTls()).toBe(false)
+      expect(fs.readFileSync(file(), 'utf8')).toBe(closedYaml(false))
       loginSays(CA)
       expect(await syncConsoleTls()).toBe(true)
       expect(fs.readFileSync(file(), 'utf8')).toBe(consoleYaml(CA))
@@ -111,7 +150,7 @@ describe("the console's HTTPS router", () => {
     })
     it('goes on: counts as on meanwhile, also after a crash half-way, and as p9m-login says afterwards', async () => {
       let on = false
-      setLoginForTests({ call: async () => ({ required: on, ca: CA, owner: null, sandbox: null }) } as unknown as LoginApi)
+      setLoginForTests({ call: async () => ({ required: on, strict: false, marked: false, ca: CA, owner: null, sandbox: null }) } as unknown as LoginApi)
       await syncConsoleTls()
       expect(certificatesAsked()).toBe(false)
       let end = (_: boolean) => {}
@@ -138,6 +177,80 @@ describe("the console's HTTPS router", () => {
       _resetAsked()
       await syncConsoleTls(); await has(true)
       appsAsk(false); await syncConsoleTls(); await has(false)
+    })
+    describe('strict', () => {
+      const text = () => fs.readFileSync(file(), 'utf8')
+      /** p9m-login: what it has written down, and what it was told */
+      const service = (s: { required: boolean; strict: boolean; marked: boolean; ca: string | null }) => {
+        const calls: string[] = []
+        setLoginForTests({ call: async (op: string) => {
+          calls.push(op)
+          if (op === 'certificates.wasStrict') { if (!s.marked) Object.assign(s, { required: true, strict: true, marked: true }); return null }
+          return { ...s, owner: null, sandbox: null }
+        } } as unknown as LoginApi)
+        return { s, calls }
+      }
+      let error: ReturnType<typeof vi.spyOn>
+      beforeEach(() => { error = vi.spyOn(console, 'error').mockImplementation(() => {}) })
+      afterEach(() => error.mockRestore())
+
+      it('is as p9m-login says, over a restart without it too', async () => {
+        const { s } = service({ required: true, strict: true, marked: true, ca: CA })
+        // Nothing heard, and no file: it may be
+        expect([strictNow(), strictCa()]).toEqual([true, null])
+        await syncConsoleTls()
+        expect([strictNow(), strictCa(), certificatesAsked(), text()]).toEqual([true, CA, true, consoleYaml(CA, 'strict')])
+        _resetAsked(); loginSays(new Error('down')); await syncConsoleTls()
+        expect([strictNow(), certificatesAsked(), text()]).toEqual([true, true, consoleYaml(CA, 'strict')])
+        service({ ...s, required: false, strict: false }); await syncConsoleTls()
+        expect([strictNow(), strictCa(), text()]).toEqual([false, null, consoleYaml(CA)])
+        _resetAsked()
+        expect(strictNow()).toBe(false)
+      })
+      it('certificates.json lost: closed; the whole folder lost, or one from before in its place: p9m-login is told, and it stays closed', async () => {
+        service({ required: true, strict: true, marked: true, ca: null }); await syncConsoleTls()
+        expect([strictNow(), certificatesAsked(), text()]).toEqual([true, true, closedYaml(true)])
+        for (const was of [closedYaml(true), consoleYaml(CA, 'strict')]) for (const ca of [null, CA]) {
+          _resetAsked(); fs.writeFileSync(file(), was)
+          const { s, calls } = service({ required: false, strict: false, marked: false, ca })
+          await syncConsoleTls()
+          expect(calls).toEqual(['certificates.check', 'certificates.wasStrict', 'certificates.check'])
+          expect([strictNow(), certificatesAsked(), text()]).toEqual([true, true, consoleYaml(ca, 'strict')])
+          // Off at the server: p9m-login writes that down
+          Object.assign(s, { required: false, strict: false }); await syncConsoleTls()
+          expect([strictNow(), text()]).toEqual([false, consoleYaml(ca)])
+        }
+      })
+      it('p9m-login ends before it could be told: the file stays as it is', async () => {
+        fs.writeFileSync(file(), consoleYaml(CA, 'strict'))
+        setLoginForTests({ call: async (op: string) => { if (op === 'certificates.wasStrict') throw new Error('down'); return { required: false, strict: false, marked: false, ca: null } } } as unknown as LoginApi)
+        expect(await syncConsoleTls()).toBe(false)
+        expect([strictNow(), certificatesAsked(), text()]).toEqual([true, true, consoleYaml(CA, 'strict')])
+      })
+      it('the file missing or broken: written anew; without p9m-login closed, or as it is', async () => {
+        const { s } = service({ required: true, strict: true, marked: true, ca: CA })
+        for (const bad of [null, '', 'http: [', closedYaml(false)]) {
+          if (bad === null) fs.rmSync(file(), { force: true }); else fs.writeFileSync(file(), bad)
+          await syncConsoleTls()
+          expect(text()).toBe(consoleYaml(s.ca, 'strict'))
+        }
+        loginSays(new Error('down'))
+        fs.rmSync(file()); await syncConsoleTls()
+        expect(text()).toBe(closedYaml(false))
+        // No door in it, so Traefik has no route either
+        for (const bad of ['', 'http: [', 'null', 'http: {}']) { fs.writeFileSync(file(), bad); await syncConsoleTls(); expect(text()).toBe(bad) }
+      })
+      it("an earlier version's file gets the door while p9m-login does not answer, and says what it said", async () => {
+        loginSays(new Error('down'))
+        const before = (t: string) => t.replace(/ {4}p9m-door:\n.*\n.*\n/, '').replace(/^tcp:\n(?: .*\n)+/m, '')
+        const all: [string | null, boolean | null, boolean][] = [[null, false, false], [CA, false, false], [CA, false, true], [CA, true, false], [CA, null, false], [null, null, false]]
+        for (const [ca, required, apps] of all) {
+          const now = consoleYaml(ca, required, process.env, apps)
+          expect(before(now)).not.toMatch(/p9m-door|p9m-tcp/)
+          fs.writeFileSync(file(), before(now)); await syncConsoleTls()
+          expect(text()).toBe(required === true ? consoleYaml(ca, null) : now)
+        }
+      })
     })
     it('is asked for again and again', async () => {
       vi.useFakeTimers()

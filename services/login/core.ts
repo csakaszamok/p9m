@@ -15,7 +15,7 @@ import { addSshKey, listSshKeys, removeSshKey, sshKeysOf } from '../sshKeys'
 import { addCreatedSandbox, createToken, creatorTokensOf, forgetSandbox, isLiveCreator, listTokens, replaceCreatorToken, resolveToken, takeToken, tokenIsLive } from '../tokens'
 import { userUrl } from '../userHost'
 import { checkAdminLogin, isAdminToken } from './adminSecret'
-import { cancelInvitation, certificateSettings, forgetSandboxCertificates, checkCertificates, countingCertificate, listCertificates, listInvitations, lookInvitation, makeCertificate, makeInvitation, programCertificate, requireCertificates, revokeCertificate, shownCertificate, type CertificateScope } from './certificates'
+import { cancelInvitation, certificateSettings, forgetSandboxCertificates, checkCertificates, countingCertificate, listCertificates, listInvitations, lookInvitation, makeCertificate, makeInvitation, ownCertificate, programCertificate, requireCertificates, revokeCertificate, shownCertificate, wasStrict, type CertificateScope } from './certificates'
 import * as files from './files'
 import { createGrants } from './grants'
 import { CallRefused, needsCertificate, ProofRefused, type LoginApi, type LoginOps, type Site } from './ops'
@@ -315,13 +315,16 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
       const whole = c?.sandbox === null ? c : null
       return { ...certificateSettings(env), owner: whole?.owner ?? null, sandbox: c?.sandbox ?? null, program: c?.program ?? false, name: whole?.name ?? null, expires_at: whole?.expires_at ?? null }
     },
-    'certificates.require': ({ proof, on, certificate }) => {
+    // One at a time with the others: making keys takes a while
+    'certificates.own': () => inTurn('certificates', () => ownCertificate(today(), env)),
+    'certificates.wasStrict': () => { wasStrict(env); return null },
+    'certificates.require': ({ proof, on, strict, certificate }) => {
       const p = whole(provedToWrite(proof))
       if (!isAdmin(p)) throw new ProofRefused('not an admin')
       if (on && (p.via !== 'session' || shownCertificate(certificate, today(), env)?.owner !== p.sub)) return { ok: false, why: 'certificate' }
       // Every link of ours, and the provider's way back, would lead to an address where no browser can show one
       if (on && !publicUrl(env).startsWith('https://')) return { ok: false, why: 'http' }
-      requireCertificates(on, env)
+      requireCertificates(!on ? 'off' : strict ? 'strict' : 'required', env)
       return { ok: true }
     },
 

@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { sandboxMeta } from '../helpers/sandboxMeta'
 
 // Nobody is asked for a client certificate
-vi.mock('../../services/consoleTls', () => ({ certificatesAsked: () => false }))
+let strict = false
+vi.mock('../../services/consoleTls', () => ({ certificatesAsked: () => strict, strictNow: () => strict, strictCa: () => strict ? 'ca' : null }))
 vi.mock('../../services/docker', () => ({ listManagedContainers: vi.fn().mockResolvedValue([]), projectContainers: vi.fn(async () => []) }))
 let grants: Array<{ sandbox: string; grant: string }> = []
 vi.mock('../../services/appNames', async orig => ({ ...(await orig<typeof import('../../services/appNames')>()), allGrants: () => grants, allActiveGrants: () => grants }))
@@ -66,13 +67,30 @@ vi.mock('node:https', async orig => {
   return { default: { get, request: get, Agent }, get, request: get }
 })
 
-import { findSandboxDirByHost, wakeByHost, movedAppHost, primeSablierSession, cancelSablierPrime, sablierStopDone, sablierStopping, withoutAnyProbe } from '../../services/wake'
+import { requestViaTraefik, findSandboxDirByHost, wakeByHost, movedAppHost, primeSablierSession, cancelSablierPrime, sablierStopDone, sablierStopping, withoutAnyProbe } from '../../services/wake'
 import { composeUp, composeStart, composeStop } from '../../services/compose'
 import { keepLastPrune, recreateIfSleepPruneChanged } from '../../services/sleepPrune'
 import { removeOnce } from '../../services/removing'
 import { listManagedContainers, projectContainers } from '../../services/docker'
 import { claimStart, startInProgress } from '../../services/startClaim'
 import { applyAnnounced } from '../helpers/executorEvents'
+
+describe('requestViaTraefik in strict', () => {
+  it("over HTTPS with Purgatorium's own certificate, whether or not there is one in certs/; without it nothing is sent", async () => {
+    const { setLoginForTests } = await import('../../services/login/index')
+    const { _resetOwnCertificate } = await import('../../services/ownCertificate')
+    const at = [httpCalls.length, httpsCalls.length]
+    strict = true
+    try {
+      setLoginForTests({ call: async () => { throw new Error('down') } } as never)
+      await expect(requestViaTraefik('shop-web.lvh.me', 'GET', '/')).rejects.toThrow('down')
+      setLoginForTests({ call: async (op: string) => op === 'certificates.own' ? { cert: 'C', key: 'K', expires_at: new Date(Date.now() + 86_400_000).toISOString() } : null } as never)
+      await requestViaTraefik('shop-web.lvh.me', 'GET', '/')
+      expect([httpCalls.length, httpsCalls.length]).toEqual([at[0], at[1] + 1])
+      expect(httpsCalls.at(-1)).toMatchObject({ cert: 'C', key: 'K', servername: 'shop-web.lvh.me', headers: { 'x-p9m-own': expect.any(String) } })
+    } finally { strict = false; setLoginForTests(null); _resetOwnCertificate() }
+  })
+})
 
 describe('movedAppHost', () => {
   beforeEach(() => { dirs = ['p9m-a', 'p9m-ab'] })

@@ -333,7 +333,9 @@ describe('what each call takes', () => {
     'invitations.look': [{ code: 'c' }],
     'invitations.use': [{ code: 'c' }],
     'certificates.check': [{}, { certificate: 'MII' }],
-    'certificates.require': [{ proof: P, on: true, certificate: 'MII' }, { proof: P, on: false }],
+    'certificates.require': [{ proof: P, on: true, certificate: 'MII' }, { proof: P, on: true, strict: true, certificate: 'MII' }, { proof: P, on: false }],
+    'certificates.own': [{}],
+    'certificates.wasStrict': [{}],
     'grant.make': [{ proof: P, for: { kind: 'sandbox', sandbox: 'p9m-a' } }, { proof: P, for: { kind: 'creator', sandbox: null }, owner: 'ann@x.test' }, { proof: P, for: { kind: 'keys', sandbox: 'p9m-a' } }],
     'grant.keys': [{ code: 'c' }],
     'grant.use': [{ code: 'c' }, { code: 'c', replaces: 'p9m_x', tokenName: 'n' }],
@@ -394,7 +396,7 @@ describe("the web's client", () => {
   })
 
   it('a call that makes keys is waited for longer: given up, its certificate would be lost', () => {
-    for (const op of ['certificates.make', 'invitations.make', 'invitations.use']) expect(timeoutOf(op), op).toBe(30_000)
+    for (const op of ['certificates.make', 'invitations.make', 'invitations.use', 'certificates.own']) expect(timeoutOf(op), op).toBe(30_000)
     expect(timeoutOf('prove')).toBe(5_000)
   })
 

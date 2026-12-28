@@ -2,7 +2,7 @@ import { wakeByHost, movedAppHost } from '../../services/wake'
 import { waitingPage } from '../../services/ui/waitingPage'
 import type { WakeRefusal } from '../../services/quota'
 import type { Hold } from '../../services/hold'
-import { OWN_HEADER, readyKey } from '../../services/appAccess/certificate'
+import { OWN_HEADER, readyAsks, readyKey } from '../../services/appAccess/certificate'
 import { certificatesAsked } from '../../services/consoleTls'
 import { decide } from '../../services/appAccess/decide'
 import { userConsole, userUrl } from '../../services/userHost'
@@ -76,6 +76,7 @@ function wakingPage(name: string, from: 'asleep' | 'deep_sleep' | undefined, rea
     // From sleep it takes seconds; deep sleep rebuilds, which takes longer
     refreshSeconds: asleep ? 1 : 3,
     readyUrl: escapeHtml(readyUrl),
+    readyAsks: readyAsks(),
     body: `<div class="status" data-status><span class="dot starting"></span>${asleep ? 'waking up' : 'rebuilding after a long sleep'}</div>
   <div class="hint">${asleep ? 'This page updates by itself, in a few seconds.' : 'This page updates by itself. This can take up to a minute.'}</div>`,
   })
@@ -89,6 +90,7 @@ function heldPage(name: string, reason: Hold['reason'], readyUrl: string): strin
     name: escapeHtml(name),
     refreshSeconds: 5,
     readyUrl: escapeHtml(readyUrl),
+    readyAsks: readyAsks(),
     body: `<div class="status" data-status><span class="dot starting"></span>${what}</div>
   <div class="hint">This page opens it as soon as that is done.</div>`,
   })

@@ -199,7 +199,7 @@ describe('x-p9m-proof on every other listener', () => {
       expect.stringMatching(/^\(req, res\) => handle\(req, res, false\)\)/), expect.stringMatching(/^\(req, res\) => handle\(req, res, true\)\)/)])
     expect(src).toMatch(/startScriptSocket\(handle\)/)
     // Who is asking: as the stack above has it
-    expect(src.match(/withLogin\(.*/g)).toEqual(['withLogin({ ...who, ...(certificate ? { certificate } : {}), ...(from ? { from } : {}) }, () => answer(req, res, path));'])
+    expect(src.match(/withLogin\(.*/g)).toEqual(['withLogin({ ...who, ...(certificate ? { certificate } : {}), ...(from ? { from } : {}) }, () => answer(req, res, path, inside));'])
     expect(src.match(/\bwho\s*=(?![=>]).*/g)).toEqual(['who = askedWith(path, req, scriptProof);'])
     // The header's name: nowhere else in the web
     const files = new Set(importGraph(['server.ts', 'routes/**'], { cut: ['services/executor/**'] }).flatMap(e => [e.from, e.to ?? '']).filter(f => f.endsWith('.ts')))

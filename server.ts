@@ -25,7 +25,8 @@ import { startEgressServer, announceToExecutor } from "./services/egress/server"
 import { flushSeen } from "./services/egress/seen";
 import { syncTlsConfig } from "./services/tlsConfig";
 import { callingSandbox } from "./services/callingSandbox";
-import { certificatesAsked, watchConsoleTls } from "./services/consoleTls";
+import { certificatesAsked, strictNow, watchConsoleTls } from "./services/consoleTls";
+import { insideRefusal, isPage, takeInside } from "./services/insideDoor";
 import { raiseConnectTimeout } from "./services/outboundNet";
 import { startTcpGateway } from "./services/tcpGateway";
 import { resolveTcpHost, sshSandboxOf, resolveDockerHost } from "./services/tcpRoutes";
@@ -225,6 +226,7 @@ notifySecret();
 async function handle(req: IncomingMessage, res: ServerResponse, internal: boolean, scriptProof?: string): Promise<void> {
   // A proof counts only from the script socket, which has taken it off already and gives it here
   takeProof(req);
+  const inside = takeInside(req);
   const certificate = await takeCertificate(req);
   const asked = requestPath(req.url ?? "/");
   if (asked === null) { res.writeHead(400).end("Bad Request"); return; }
@@ -245,16 +247,24 @@ async function handle(req: IncomingMessage, res: ServerResponse, internal: boole
     return;
   }
 
+  // In strict Traefik lets nobody in without one. A connection from before it was turned on may still be open there
+  if (!internal && !inside && !certificate && scriptProof === undefined && strictNow() && await fromTraefik(req.socket.remoteAddress)) {
+    res.writeHead(403, { "Content-Type": "application/json", "Cache-Control": "no-store", Connection: "close" }).end(JSON.stringify({ error: "This server asks for a client certificate" }));
+    return;
+  }
+
   // Who is asking, asked once, before anything needs it (the body limit is the first)
   const who = askedWith(path, req, scriptProof);
   // With a certificate asked for, a sandbox's own programs do with its token
   const from = who.authorization && !certificate && certificatesAsked() && await fromTraefik(req.socket.remoteAddress) ? await callingSandbox(addressOf(req)) : null;
-  await withLogin({ ...who, ...(certificate ? { certificate } : {}), ...(from ? { from } : {}) }, () => answer(req, res, path));
+  await withLogin({ ...who, ...(certificate ? { certificate } : {}), ...(from ? { from } : {}) }, () => answer(req, res, path, inside));
 }
 
 /** The rest of handle, with who is asking known (services/login/context.ts) */
-async function answer(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
+async function answer(req: IncomingMessage, res: ServerResponse, path: string, inside: boolean): Promise<void> {
   const method = req.method ?? "GET";
+  const refusal = inside ? insideRefusal(path) : null;
+  if (refusal) { res.writeHead(refusal.status, { "Content-Type": "application/json", "Cache-Control": "no-store" }).end(JSON.stringify({ error: refusal.error })); return; }
 
   // The Hub host: only the Hub's own routes; Purgatorium's API, /mcp and /swagger never answer here
   if (isHubHost(req.headers.host)) {
@@ -262,7 +272,7 @@ async function answer(req: IncomingMessage, res: ServerResponse, path: string): 
     return;
   }
 
-  if (path === "/swagger") {
+  if (path === "/swagger" && !inside) {
     const page = swaggerPage();
     res.writeHead(200, page.headers).end(page.body);
     return;
@@ -306,6 +316,7 @@ async function answer(req: IncomingMessage, res: ServerResponse, path: string): 
     // Reads only: a change that was asked for is made, whoever waits for it
     const webReq = await toWebRequest(req, method === "GET" ? goneSignal(res) : undefined);
     const response = await runWithAuditContext({ ip: requestAddress(webReq), channel: "api" }, () => (handler as NewHandlerModule).default(webReq));
+    if (inside && isPage(response.headers.get("content-type"))) { await response.body?.cancel(); return { response: Response.json({ error: "Not found" }, { status: 404 }) }; }
     return { response, renewFor: webReq };
   });
 }
@@ -329,6 +340,8 @@ attachTerminals(server);
 const tcpPort = Number(process.env.TCP_GATEWAY_PORT ?? 4443);
 const tcpCreds = tcpTlsCredentials();
 startTcpGateway({
+  // In strict (services/consoleTls.ts) Traefik has no route here: these addresses cannot ask for a certificate
+  closed: strictNow,
   port: tcpPort, key: tcpCreds.key, cert: tcpCreds.cert, resolve: (sni, signal, ip) => resolveTcpHost(sni, { signal, ip }),
   // SSH (<raw>-shell-tcp.<domain>) does not pass Sablier either: renew its session at once (it may be about to end),
   // then while bytes go through. Every 20 s: an idle_timeout may be under a minute

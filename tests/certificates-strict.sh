@@ -1,0 +1,258 @@
+#!/usr/bin/env bash
+# Integration test: the strict mode of the client certificates (docs/security.md): from outside nothing gets behind
+# Traefik without one. In front of p9m, and of a sandbox's apps and Docker, the kernel counts what Traefik sends there:
+#   - off, and with the switch on but not strict: something comes, so the counter counts, and the -docker address answers;
+#   - strict: nothing without a certificate, with another CA's or an expired one, on ports 80 and 443, at the -tcp and
+#     -docker addresses too; a connection opened before gets no further than a refusal;
+#   - so with Traefik or p9m-login restarted or stopped, dynamic/console.yml broken, empty or gone, certificates.json
+#     lost, and strict.json with it: never open, until scripts/certificates.mjs off, which works without a certificate;
+#   - from inside a sandbox the console is not there: no page, session, ADMIN_TOKEN or another token, only the sandbox's
+#     own token and the registry;
+#   - Purgatorium's own requests get through: a sandbox falls asleep, and wakes for a visitor with a certificate.
+# It makes one sandbox, and puts everything back at the end, as tests/certificates.sh does.
+#
+# Run it from the root of the checkout the stack runs from.
+# Usage: P9M_TOKEN=… P9M_PASSWORD=… (ADMIN_LOGIN=on) bash tests/certificates-strict.sh
+# Env vars (optional): as tests/certificates.sh
+
+set -euo pipefail
+. "$(dirname "$0")/certificate-calls.sh"   # sbx, api, https, at, make, switch, …; puts all back at the end
+image=$(sed -n "s/^export const EGRESS_IMAGE = '\(.*\)'.*/\1/p" "$(dirname "$0")/../services/egress/image.ts")   # it has nft
+
+in_login() { docker compose exec -T p9m-login "$@"; }
+# What a step below took away
+before_cleanup() {
+  docker compose start p9m-login >/dev/null 2>&1
+  in_login sh -c 'test ! -f /app/data/login/kept.json || mv /app/data/login/kept.json /app/data/login/certificates.json' 2>/dev/null
+  for _ in $(seq 20); do back_in >/dev/null 2>&1 && break; sleep 2; done
+  [ -z "${limited_id:-}" ] || api DELETE "/tokens/$limited_id" >/dev/null
+}
+
+# The counters live in the containers' own network: on each start of p9m new ones
+nft_at() { docker run --rm -i --network "container:$1" --user 0 --cap-drop ALL --cap-add NET_ADMIN --entrypoint nft "$image" "${@:2}"; }
+places() { docker compose ps -q p9m; [ -z "$FULL" ] || docker ps -q --filter "name=^$FULL-socat\$"; }
+runs() { [ "$(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" = true ]; }   # it may fall asleep meanwhile
+# A request over a connection that is open already counts too: every packet with something in it. On p9m's port 3001
+# Traefik also asks for its settings, every 2 s: there only the questions about a visitor (GET /auth/app)
+count_anew() {
+  local ips c
+  ips=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$(docker compose ps -q traefik)" | xargs | tr ' ' ',')
+  for c in $(places); do
+    nft_at "$c" -f - <<<"table inet p9mtest
+delete table inet p9mtest
+table inet p9mtest {
+  counter seen { }
+  chain in {
+    type filter hook input priority -300;
+    ip saddr != { $ips } return
+    tcp dport 3001 tcp flags & psh == psh @ih,0,72 0x474554202f61757468 counter name seen
+    tcp dport 3001 return
+    tcp flags & (syn | ack) == syn counter name seen
+    tcp flags & psh == psh counter name seen
+  }
+}" 2>"$work/nft" || ! runs "$c" || fail "the counter in $c: $(cat "$work/nft")"
+  done
+}
+# How many; ? when one that ran has no counter, as it started since
+counted() {
+  local c n sum=0
+  for c in $(places); do
+    n=$(nft_at "$c" list counter inet p9mtest seen 2>/dev/null | sed -n 's/.*packets \([0-9]*\).*/\1/p') || true
+    if [ -n "$n" ]; then sum=$((sum + n)); elif runs "$c"; then echo '?'; return; fi
+  done
+  echo "$sum"
+}
+
+# What a visitor may knock on without a certificate that counts. $tried: what was answered
+tls_at() { timeout 5 openssl s_client -connect "$IP:443" -servername "$1" </dev/null 2>/dev/null || true; }
+# Whose certificate an address shows. Traefik shows its own, before it asks for the visitor's: past it is another one
+shown_at() { tls_at "$1" | openssl x509 -noout -fingerprint -sha256 2>/dev/null || true; }
+passed_on() { local c; c=$(shown_at "$1"); [ -n "$c" ] && [ "$c" != "$(shown_at "$UI_HOST")" ]; }
+docker_answers() { passed_on "$RAW-docker.$HOST_DOMAIN"; }
+knock() {
+  local h c code
+  tried=
+  for h in "$UI_HOST" "hub.$HOST_DOMAIN" "registry.$HOST_DOMAIN" "no-such-app.$HOST_DOMAIN" ${PUB:-}; do
+    for c in - other expired; do code=$(at "$c" "$h" / -m 10); tried+=" 443/$h/$c=$code"; done
+    code=$(curl -s -m 10 -o /dev/null -w '%{http_code}' -H "Host: $h" -H 'X-P9m-Inside: 1' "http://$IP/" || true); tried+=" 80/$h=$code"
+    code=$(curl -s -m 10 -o /dev/null -w '%{http_code}' --request-target '*' -H "Host: $h" "http://$IP/" || true); tried+=" 80/$h/*=$code"
+  done
+  for h in "$RAW-docker.$HOST_DOMAIN" "$RAW-db-tcp.$HOST_DOMAIN"; do if passed_on "$h"; then tried+=" 443/$h=open"; fi; done
+  tried+=' '
+}
+# closed <what>: nothing gets behind Traefik. Purgatorium's own requests to a running sandbox do, now and then: a knock
+# that got through would count each time, so one quiet round of four is enough
+closed() {
+  local n
+  for _ in 1 2 3 4; do
+    count_anew; knock; n=$(counted)
+    if grep -Eq ' 443/[^ ]*=([1235]..|40[0-35-9]|open) | 80/[^ ]*=(200|40[0-35-9]|5..) ' <<<"$tried"; then fail "$1: something answers:$tried"; fi
+    if [ "$n" = 0 ]; then pass "$1: nothing gets behind Traefik without a certificate"; return; fi
+    sleep 2
+  done
+  fail "$1: $n packets came through behind Traefik (?: no telling):$tried"
+}
+
+echo ""
+echo "=== Strict: nothing gets behind Traefik without a client certificate ==="
+
+answers || fail "p9m does not answer"
+strong=$(openssl rand -hex 24)
+stack "https://$UI_HOST" "$strong" || fail "p9m with an https:// PUBLIC_URL: $(cat "$work/up")"
+P9M_TOKEN=$strong
+RAW=no-such-one
+if [ "${SANDBOX:-}" != off ]; then
+  code=$(api POST /sandboxes -d '{"template":"empty","idle_timeout":"2m"}')
+  FULL=$(name_of "$(cat "$work/body")") || { unnamed "create"; fail "create a sandbox: $code $(said)"; }
+  RAW=${FULL#p9m-}; PUB="$RAW-pub.$HOST_DOMAIN"
+  for _ in $(seq 60); do sbx "$FULL" docker info >/dev/null 2>&1 && break; sleep 2; done
+  printf 'services:\n  pub:\n    image: ghcr.io/traefik/whoami:latest\n    ports: ["8081:80"]\n    labels: { p9m.subdomain: pub, p9m.access: public }\n    restart: unless-stopped\n' |
+    sbx -i "$FULL" sh -c 'mkdir -p /root/apps && cd /root/apps && cat > docker-compose.yml && docker compose up -d' > "$work/apps" 2>&1 || fail "the app does not start: $(tail -5 "$work/apps")"
+  becomes 200 90 "the public app" at - "$PUB" /
+fi
+t=$(date +%s)
+until session=$(sign_in - "$P9M_PASSWORD"); [ -n "$session" ]; do [ $(( $(date +%s) - t )) -lt 60 ] || fail "the admin's password does not sign in: $(said)"; sleep 1; done
+make admin; make second; make user "someone@example.com"
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/O=Purgatorium/CN=admin" -keyout "$work/other.key" -out "$work/other.crt" 2>"$work/openssl" || fail "$(cat "$work/openssl")"
+cat "$work/other.key" "$work/other.crt" > "$work/other.pem"
+# Signed by this server's own CA, and over at once
+in_login cat /app/data/login/certificates.json > "$work/ca.json"
+jq -r .ca.cert "$work/ca.json" > "$work/ca.crt"; jq -r .ca.key "$work/ca.json" > "$work/ca.key"
+openssl req -newkey rsa:2048 -nodes -subj "/CN=admin" -keyout "$work/expired.key" -out "$work/expired.csr" 2>"$work/openssl" &&
+  openssl x509 -req -in "$work/expired.csr" -CA "$work/ca.crt" -CAkey "$work/ca.key" -set_serial 7 -days 0 -out "$work/expired.crt" 2>"$work/openssl" || fail "$(cat "$work/openssl")"
+cat "$work/expired.key" "$work/expired.crt" > "$work/expired.pem"
+rm -f "$work/ca.json" "$work/ca.key"
+code=$(api POST /tokens -d '{"name":"test-strict","expires_in":"30d"}'); expect 201 "$code" "an access token"
+token=$(jq -r .token "$work/body"); token_id=$(jq -r .id "$work/body")
+[ -z "$FULL" ] || { code=$(api POST /tokens -d "{\"name\":\"test-strict-one\",\"expires_in\":\"30d\",\"sandbox\":\"$FULL\"}"); expect 201 "$code" "a token for the sandbox"; limited=$(jq -r .token "$work/body"); limited_id=$(jq -r .id "$work/body"); }
+
+# The two other modes. The counter has to count there, or its zeros below would say nothing
+# A knock may wake the sandbox, and what has just started has no counter yet: then once more
+open_as() { local n; for _ in 1 2 3 4 5 6; do count_anew; knock; n=$(counted); [ "$n" = '?' ] || break; sleep 5; done; [[ "$n" =~ ^[1-9] ]] || fail "$1: the counter counts nothing ($n):$tried"; [ -z "$FULL" ] || docker_answers || fail "$1: the sandbox's Docker address does not answer"; }
+open_as off; grep -Eq " 443/$UI_HOST/-=(200|302) " <<<"$tried" || fail "off: the console:$tried"
+pass "off: the console and the sandbox's Docker answer, and the counter sees it"
+becomes 200 30 "the switch on, once Traefik passes the certificate on" switch admin true
+BY=admin
+becomes 403 20 "an address without a certificate" at - "no-such-app.$HOST_DOMAIN" /
+open_as "the switch on"
+pass "the switch on: Purgatorium itself refuses, and the sandbox's Docker answers"
+
+# A connection from before, without a certificate, as a browser keeps one
+coproc OLD { openssl s_client -quiet -connect "$IP:443" -servername "$UI_HOST" 2>/dev/null; }
+exec {to}>&"${OLD[1]}" {from}<&"${OLD[0]}"
+over_old() { local l; trap '' PIPE; printf 'GET %s HTTP/1.1\r\nHost: %s\r\n\r\n' "$1" "$UI_HOST" 1>&"$to" 2>/dev/null || true; while IFS= read -r -t 10 l <&"$from"; do [[ "$l" =~ HTTP/1\.1\ ([0-9]{3}) ]] && { echo "${BASH_REMATCH[1]}"; return; }; done; echo closed; }
+code=$(over_old /login); expect 200 "$code" "the sign-in page over a connection that stays open"
+
+code=$(https admin PUT /certificates/required -H "Cookie: $session" -H 'Content-Type: application/json' -d '{"required":false,"strict":true}'); expect 400 "$code" "strict without the switch"
+code=$(api PUT /certificates/required -d '{"required":true,"strict":true}'); expect 403 "$code" "strict with ADMIN_TOKEN"
+code=$(switch user true strict); expect 401 "$code" "strict with another user's certificate"
+code=$(switch admin true strict); expect 200 "$code" "strict"
+becomes 000 20 "the console without a certificate" https - GET /login
+code=$(over_old /login); [[ "$code" =~ ^(403|closed)$ ]] || fail "a connection from before strict still gets $code"
+closed strict
+grep -q " 80/$UI_HOST=302 " <<<"$tried" || fail "port 80 does not send on to HTTPS:$tried"
+[ -z "$FULL" ] || ! docker_answers || fail "the sandbox's Docker address answers"
+
+code=$(me admin); expect 200 "$code" "the session with its certificate"
+code=$(me admin -H 'X-P9m-Inside: 1'); expect 200 "$code" "the same with a header of the inner entrance"
+code=$(me user); expect 401 "$code" "the session with another user's certificate"
+code=$(at user "hub.$HOST_DOMAIN" /login); expect 200 "$code" "the Hub with a certificate"
+code=$(at user "no-such-app.$HOST_DOMAIN" /); expect 404 "$code" "an address that nobody has, with a certificate"
+code=$(at admin.program "registry.$HOST_DOMAIN" /v2/); expect 401 "$code" "the registry with a certificate, not signed in"
+[ -z "$FULL" ] || { code=$(at user "$PUB" /); expect 200 "$code" "the public app with a certificate"; }
+pass "with a certificate everything is as before"
+
+if [ -n "$FULL" ]; then
+  # From inside: 000 is no answer at all
+  ins() { sbx "$FULL" curl -sk -m 30 -w '\n%{http_code}' "$@" > "$work/inside" 2>/dev/null || true; head -n -1 "$work/inside" > "$work/body"; tail -1 "$work/inside"; }
+  c="https://$UI_HOST"
+  code=$(ins "$c/sandboxes/$FULL" -H "Authorization: Bearer $limited"); expect 200 "$code" "inside, the sandbox's own token"
+  for p in / /login /invite /activate /swagger /assets/app.js /auth/oidc/start /wake /me /sandboxes; do
+    code=$(ins "$c$p"); expect 401 "$code" "inside, the console's $p"
+    code=$(ins "$c$p" -H "Cookie: $session" -H 'X-P9m-Inside;'); expect 401 "$code" "inside, $p with the admin's session"
+    code=$(ins "$c$p" -H "Authorization: Bearer $limited"); ! grep -qi '<html' "$work/body" || fail "inside, a page at $p with the sandbox's token: $code"
+  done
+  for a in "$P9M_TOKEN" "$token"; do code=$(ins "$c/sandboxes" -H "Authorization: Bearer $a"); expect 401 "$code" "inside, a token that is not the sandbox's"; done
+  code=$(ins "$c/login" --data-urlencode username=admin --data-urlencode "password=$P9M_PASSWORD"); expect 401 "$code" "inside, a sign-in with the password"
+  registry="registry.$HOST_DOMAIN"
+  code=$(ins "https://$registry/v2/"); expect 401 "$code" "inside, the registry"
+  code=$(ins "$c/v2/auth?service=$registry&account=p9m&scope=repository:$RAW/x:pull,push" -u "p9m:$limited"); expect 200 "$code" "inside, the registry's sign-in"
+  its=$(jq -r .token "$work/body"); code=$(ins "https://$registry/v2/" -H "Authorization: Bearer $its"); expect 200 "$code" "inside, signed in at the registry"
+  for h in "$PUB" "hub.$HOST_DOMAIN" "no-such-app.$HOST_DOMAIN"; do code=$(ins "https://$h/"); expect 000 "$code" "inside, $h without a certificate"; done
+  pass "inside a sandbox: its own token and the registry, and no console"
+
+  code=$(api POST "/sandboxes/$FULL/stop"); expect 200 "$code" "putting the sandbox to sleep"
+  for _ in $(seq 30); do [ "$(status)" != running ] && break; sleep 2; done
+  closed "asleep"
+  [ "$(status)" != running ] || fail "a visitor without a certificate woke it"
+  becomes 200 20 "asleep, the public app with a certificate" at user "$PUB" /
+  if grep -q data-p9m-waiting "$work/body"; then
+    grep -q ' data-ready-asks' "$work/body" || fail "the waiting page does not ask with the certificate"
+    ready=$(sed -n 's/.* data-ready="\([^"]*\)".*/\1/p' "$work/body" | sed 's/&amp;/\&/g'); ready="/${ready#https://*/}"
+    code=$(at user "$UI_HOST" "$ready" -H "Origin: https://$PUB"); expect 200 "$code" "the waiting page's question"
+    [ "$(tr -d '\r' < "$work/headers" | grep -ic "^access-control-allow-origin: https://$PUB\$\|^access-control-allow-credentials: true\$")" = 2 ] || fail "a browser would not take the answer: $(cat "$work/headers")"
+    code=$(https - GET "$ready"); expect 000 "$code" "the same without a certificate"
+  fi
+  t=$(date +%s)
+  until grep -q '^Hostname:' "$work/body"; do [ $(( $(date +%s) - t )) -lt 120 ] || fail "the app does not wake: $(said)"; sleep 2; at user "$PUB" / >/dev/null; done
+  woke=$(date +%s)
+  pass "asleep: only a visitor with a certificate wakes it"
+fi
+
+# --- What can go wrong at the server
+# traefik_anew <status>: restarted, and there again: with a certificate it answers this
+traefik_anew() { docker compose restart traefik > "$work/up" 2>&1 || fail "restarting Traefik: $(cat "$work/up")"; becomes "$1" 60 "Traefik after its restart" me admin -m 5; }
+traefik_anew 200; closed "Traefik restarted"
+
+file=/app/traefik-dynamic/console.yml
+docker compose stop p9m-login > "$work/up" 2>&1 || fail "stopping p9m-login: $(cat "$work/up")"
+closed "p9m-login stopped"
+docker compose exec -T p9m sh -c "echo 'http: [' > $file"; sleep 2
+closed "console.yml broken"
+traefik_anew 404; closed "console.yml broken, Traefik restarted"
+docker compose exec -T p9m sh -c ": > $file"; sleep 2
+closed "console.yml empty"
+docker compose exec -T p9m rm -f "$file"; docker compose restart p9m > "$work/up" 2>&1 || fail "restarting p9m: $(cat "$work/up")"
+answers || fail "p9m does not answer after its restart"
+becomes 0 30 "p9m writes a closed console.yml" sh -c "docker compose exec -T p9m grep -q '^# Closed' $file; echo \$?"
+closed "console.yml gone, p9m restarted without p9m-login"
+docker compose start p9m-login > "$work/up" 2>&1 || fail "starting p9m-login: $(cat "$work/up")"
+becomes 200 60 "the session once p9m-login is back" me admin
+closed "p9m-login back"
+
+in_login mv /app/data/login/certificates.json /app/data/login/kept.json
+becomes 404 30 "the console with the certificate, certificates.json lost" https admin GET /login
+closed "certificates.json lost"
+docker compose restart p9m-login > "$work/up" 2>&1 || fail "restarting p9m-login: $(cat "$work/up")"
+sleep 8
+closed "certificates.json lost, p9m-login restarted"
+[ -n "$(docker compose logs --no-color --since 60s p9m-login | grep 'certificates.json is lost')" ] || fail "p9m-login does not say that certificates.json is lost"
+# Nothing says strict any more but what p9m wrote for Traefik
+in_login rm -f /app/data/login/strict.json
+becomes 0 30 "p9m-login hears from p9m that it was strict" sh -c 'docker compose exec -T p9m-login test -f /app/data/login/strict.json; echo $?'
+closed "strict.json lost too"
+in_login mv /app/data/login/kept.json /app/data/login/certificates.json
+becomes 200 30 "the session with certificates.json put back" me admin
+closed "certificates.json put back"
+
+if [ -n "$FULL" ]; then
+  # Nobody visits it: Purgatorium's own requests, with a certificate of their own, are what its idle time counts from
+  until [ "$(status)" != running ]; do [ $(( $(date +%s) - woke )) -lt 420 ] || fail "the sandbox does not fall asleep by itself"; sleep 3; done
+  pass "the sandbox falls asleep by itself"
+fi
+
+# --- The way back, with no certificate that counts
+for c in admin second; do
+  code=$(https second DELETE "/certificates/$(cat "$work/$c.id")" -H "Cookie: $session"); expect 200 "$code" "revoking the certificate $c"
+done
+for c in admin second; do code=$(me "$c"); expect 401 "$code" "the session with the revoked certificate $c"; done
+closed "the admin's certificates revoked"
+BY=
+back_in > "$work/out" 2>&1 || fail "scripts/certificates.mjs off: $(cat "$work/out")"
+becomes 200 30 "the console after the switch is off" https - GET /login
+code=$(me -); expect 200 "$code" "the session after the switch is off"
+open_as "off again"
+pass "certificates.mjs off is the way back in"
+
+echo ""
+echo "=== All checks passed ==="
