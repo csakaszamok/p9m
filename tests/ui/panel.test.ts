@@ -1588,6 +1588,14 @@ describe('the Connect dialog', () => {
     expect(t.redis).toBe('redis-cli -h shop-shell-tcp.lvh.me -p 443 --tls --sni shop-shell-tcp.lvh.me --cert ~/client.pem --key ~/client.pem --user root -a <password>')
     expect(t.psql).toBe('psql "host=shop-shell-tcp.lvh.me port=443 sslmode=require user=root dbname=postgres sslcert=$HOME/client.pem sslkey=$HOME/client.pem"')
   })
+  it('where everybody has to show a certificate, on Windows: the script comes with the one from Windows\' list, by its issuer, and finds it there itself', () => {
+    const t = P.connectTexts('shop-shell-tcp.lvh.me:443', { ...opts, certificate: true, issuer: 'CN=Purgatorium p9m.lvh.me 1a2b3c4d' })
+    expect(t['ssh-win-get']).toBe(`mkdir -Force "$HOME/.ssh" | Out-Null
+$certificate = Get-ChildItem Cert:\\CurrentUser\\My | Where-Object { $_.HasPrivateKey -and $_.Issuer -like 'CN=Purgatorium p9m.lvh.me 1a2b3c4d' } | Sort-Object NotAfter | Select-Object -Last 1
+iwr -UseBasicParsing https://p9m.lvh.me/assets/p9m-ssh.ps1 -Certificate $certificate -OutFile "$HOME/.ssh/p9m-ssh.ps1"`)
+    expect(t['ssh-win']).toBe(P.connectTexts('shop-shell-tcp.lvh.me:443', opts)['ssh-win'])
+    expect(P.connectTexts('shop-shell-tcp.lvh.me:443', { ...opts, certificate: true, issuer: '' })['ssh-win-get']).toContain("-like 'CN=Purgatorium *'")
+  })
   it('on another port: every command connects to it, the TLS name stays the name', () => {
     const t = P.connectTexts('shop-shell-tcp.lvh.me:8443', { ...opts, origin: 'https://p9m.lvh.me:8443' })
     expect(JSON.stringify(t)).not.toMatch(/\b443\b/)

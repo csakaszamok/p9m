@@ -104,7 +104,7 @@ While the server only asks for a certificate, a stranger still reaches its sign-
 
 Turn on **Ask everyone for a certificate** first, and let everybody try it. Then choose **Let nobody in without one** on the same page. More stops then than above:
 
-- **SSH and the other `…-tcp` addresses without a certificate**, open connections at once. With yours, or with one for [a program](#programs) in that sandbox, they open: **Connect…** in the sandbox's panel shows the commands. Not yet with Windows' own `ssh` (use WSL), nor for the [Claude desktop app's sessions](claude-desktop.md). SSH to the server itself goes on as before;
+- **SSH and the other `…-tcp` addresses without a certificate**, open connections at once. With yours, or with one for [a program](#programs) in that sandbox, they open: **Connect…** in the sandbox's panel shows the commands. On Windows the [SSH script](shell-and-logs.md) and the [Claude desktop app's menu item](claude-desktop.md) take yours from Windows' own list: get both again if they are from a version before 0.29.8. SSH to the server itself goes on as before;
 - **the `…-docker` addresses**, with a certificate too. `docker` and `docker compose` from your computer work [at another address](agents.md#docker-with-a-client-certificate) with your certificate;
 - **an invitation link made before you turned this on**, on a device that has no certificate yet: cancel it and make a new one;
 - **whatever cannot show a certificate:** claude.ai's connector, webhooks from outside, a feed reader, a visitor of a public app;

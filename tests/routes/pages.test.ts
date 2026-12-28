@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import fs from 'node:fs'
+import { certPair } from '../helpers/certPair'
 
 vi.stubEnv('SESSION_SECRET', 'test-secret')
 vi.mock('../../services/sandbox', () => {
@@ -10,6 +11,8 @@ vi.mock('../../services/sandbox', () => {
   return { sandboxService: { getSandbox: vi.fn(one), sandboxMeta: vi.fn(one) } }
 })
 // The server's sandboxes cannot be counted here, whether or not the machine running the tests has Docker
+let ca: string | null = null
+vi.mock('../../services/consoleTls', async orig => ({ ...(await orig<object>()), strictCa: () => ca }))
 const allStates = vi.hoisted(() => vi.fn(async () => { throw new Error('no Docker') }))
 vi.mock('../../services/quotaLists', async original => ({ ...await original<object>(), allStates }))
 vi.stubEnv('OIDC_ISSUER', 'https://accounts.example.com')
@@ -49,6 +52,17 @@ describe('pages', () => {
     expect(html).toContain('data-view="mine"')
     expect(html).toContain('href="/admin"')
     expect(html).toContain('<script src="/assets/app.js"')
+  })
+
+  it('while nobody gets in without a certificate, the page knows whose they have to be, as Windows names it', async () => {
+    const page = async () => (await index(r('/', ADMIN))).text()
+    expect(await page()).not.toContain('data-strict')
+    try {
+      ca = certPair('Purgatorium p9m.lvh.me 1a2b3c4d').cert
+      expect(await page()).toContain(' data-strict="CN=Purgatorium p9m.lvh.me 1a2b3c4d"')
+      ca = 'not a certificate'
+      expect(await page()).toContain(' data-strict=""')
+    } finally { ca = null }
   })
 
   // Headless: users get and use their sandboxes from Claude Code; the sign-in only approves /p9m:init. Their own
