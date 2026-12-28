@@ -15,6 +15,10 @@ import { publicUrl } from '../publicUrl'
  * and nothing else: shownCertificate never gives it, so that whatever asks for a user's certificate does not take it.
  * One for a program in that sandbox counts beside a credential of that same sandbox too: a token limited to it, and in
  * the registry its password (programCertificate, services/appAccess/decide.ts).
+ *
+ * strict, on top of required: nobody without one gets as far as Purgatorium's own code (services/consoleTls.ts). That it
+ * is on stands in a second file too, strict.json: with certificates.json lost, or put back from before, everything stays
+ * closed, where a first install, which has neither file, is open. Off goes at the server: scripts/certificates.mjs off.
  */
 
 /** What one is for. sandbox: that one alone; null: whatever its owner may do. program: not only that sandbox's apps, its token and its registry password count with it too */
@@ -27,7 +31,11 @@ export interface MadeCertificate { info: CertificateInfo; file: string; password
 export interface InvitationInfo extends CertificateScope { id: string; owner: string; name: string; created_at: string; expires_at: string }
 type Invitation = InvitationInfo & { hash: string }
 
-interface Store { ca: { cert: string; key: string } | null; certificates: CertificateInfo[]; required: boolean; invitations: Invitation[] }
+/** strict: never without required */
+interface Store { ca: { cert: string; key: string } | null; certificates: CertificateInfo[]; required: boolean; strict: boolean; invitations: Invitation[] }
+
+/** What the server asks for: nothing; a certificate beside the password or the token; or a certificate before anything else */
+export type CertificateMode = 'off' | 'required' | 'strict'
 
 /** A user's certificates that count, at most; and how many of their revoked ones the list shows */
 export const MAX_CERTIFICATES = 20
@@ -38,6 +46,18 @@ const CA_YEARS = 10
 const EARLY_MS = 5 * 60_000
 
 const file = (env: NodeJS.ProcessEnv) => loginFile('certificates.json', env)
+const markFile = (env: NodeJS.ProcessEnv) => loginFile('strict.json', env)
+
+/** What strict.json says; null: there is none. One that cannot be read, or says something else, counts as strict */
+function strictMark(env: NodeJS.ProcessEnv): boolean | null {
+  let text: string
+  try { text = fs.readFileSync(markFile(env), 'utf8') } catch (err) { return (err as NodeJS.ErrnoException).code === 'ENOENT' ? null : true }
+  try { return (JSON.parse(text) as { strict?: unknown } | null)?.strict !== false } catch { return true }
+}
+function markStrict(strict: boolean, env: NodeJS.ProcessEnv): void {
+  known.delete(file(env))
+  writeFileDurable(markFile(env), JSON.stringify({ strict }))
+}
 
 const isDate = (d: unknown) => typeof d === 'string' && Number.isFinite(Date.parse(d))
 const isFor = (r: Record<string, unknown>) => typeof r.id === 'string' && typeof r.owner === 'string' && typeof r.name === 'string' && isDate(r.created_at) && isDate(r.expires_at) && (r.sandbox === undefined || r.sandbox === null || (typeof r.sandbox === 'string' && SANDBOX_NAME.test(r.sandbox)))
@@ -52,26 +72,27 @@ const isInvitation = (v: unknown): v is Invitation => {
   return isFor(r) && typeof r.hash === 'string'
 }
 
-/** No file: none was made. One that is there and unreadable throws: written anew, it would lose the CA of every device */
+/** No file: none was made, or strict.json says that it is lost. One that is there and unreadable throws: written anew, it would lose the CA of every device */
 function load(env: NodeJS.ProcessEnv): Store {
   const f = file(env)
-  const broken = (why: string) => new Error(`${f} cannot be read (${why}). It holds the client certificates, so p9m-login does not go on without it: put it right, or delete it (every device then needs a new certificate)`)
+  const marked = strictMark(env) === true
+  const broken = (why: string) => new Error(`${f} cannot be read (${why}). It holds the client certificates, so p9m-login does not go on without it: put it right, or delete it (every device then needs a new certificate; in the strict mode nobody gets in before docker compose exec p9m-executor node /app/scripts/certificates.mjs off)`)
   let text: string
   try { text = fs.readFileSync(f, 'utf8') } catch (err) {
     const code = (err as NodeJS.ErrnoException).code
-    if (code === 'ENOENT') return { ca: null, certificates: [], required: false, invitations: [] }
+    if (code === 'ENOENT') return { ca: null, certificates: [], required: marked, strict: marked, invitations: [] }
     throw broken(code ?? 'error')
   }
   let v: unknown
   // JSON.parse's own error quotes the text, and a key is in it
   try { v = JSON.parse(text) } catch { throw broken('not JSON') }
-  // A file of 0.29.0-preview's first builds has no required, and no invitations
-  const { ca, certificates, required = false, invitations = [] } = (v ?? {}) as Partial<Store>
-  if (!ca || typeof ca.cert !== 'string' || typeof ca.key !== 'string' || !Array.isArray(certificates) || !certificates.every(isInfo) || typeof required !== 'boolean'
+  // A file of 0.29.0-preview's first builds has no required, and no invitations; one of 0.29.7-preview and older no strict
+  const { ca, certificates, required = false, strict = false, invitations = [] } = (v ?? {}) as Partial<Store>
+  if (!ca || typeof ca.cert !== 'string' || typeof ca.key !== 'string' || !Array.isArray(certificates) || !certificates.every(isInfo) || typeof required !== 'boolean' || typeof strict !== 'boolean'
     || !Array.isArray(invitations) || !invitations.every(isInvitation)) throw broken('not of its form')
   // Nor whose apps one is for: they are for everything. Those of 0.29.5-preview and older are for no program
   const whole = <T extends object>(r: T): T => ({ sandbox: null, program: false, ...r })
-  return { ca, certificates: certificates.map(whole), required, invitations: invitations.map(whole) }
+  return { ca, certificates: certificates.map(whole), required: required || strict || marked, strict: strict || marked, invitations: invitations.map(whole) }
 }
 
 function save(s: Store, env: NodeJS.ProcessEnv): void {
@@ -80,11 +101,14 @@ function save(s: Store, env: NodeJS.ProcessEnv): void {
   writeFileDurable(file(env), JSON.stringify(s, null, 2))
 }
 
-/** Throws when certificates.json is there and unreadable (at the start) */
-export function checkCertificates(env: NodeJS.ProcessEnv = process.env): void { load(env) }
+/** Throws when certificates.json is there and unreadable (at the start). Says so when it is lost: nobody gets in */
+export function checkCertificates(env: NodeJS.ProcessEnv = process.env): void {
+  const { strict, ca } = load(env)
+  if (strict && !ca) console.error(`[login] ${file(env)} is lost, and ${markFile(env)} says that this server lets nobody in without a client certificate: everything stays closed. Put the file back from a backup, or turn it off at the server: docker compose exec p9m-executor node /app/scripts/certificates.mjs off`)
+}
 
 /** What every request asks for. The CA's private key is not in it: that is read from the file when something is signed */
-interface Known { ca: { cert: string; publicKey: KeyObject | null } | null; byId: ReadonlyMap<string, Readonly<CertificateInfo>>; required: boolean; invitations: ReadonlyArray<Readonly<Invitation>> }
+interface Known { ca: { cert: string; publicKey: KeyObject | null } | null; byId: ReadonlyMap<string, Readonly<CertificateInfo>>; required: boolean; strict: boolean; marked: boolean; invitations: ReadonlyArray<Readonly<Invitation>> }
 const known = new Map<string, { version: string; is: Known }>()
 
 /** Another one after every write, whoever wrote: a file is put in place of the old one, never written over */
@@ -102,7 +126,7 @@ function publicKeyOf(cert: string): KeyObject | null {
 function look(env: NodeJS.ProcessEnv): Known {
   const f = file(env)
   // Before it is read: one put there meanwhile is read at the next look
-  const version = versionOf(f)
+  const own = versionOf(f), version = own === null ? null : `${own} ${versionOf(markFile(env))}`
   const had = known.get(f)
   if (had && had.version === version) return had.is
   // Of a file that cannot be read nothing older counts on
@@ -113,7 +137,7 @@ function look(env: NodeJS.ProcessEnv): Known {
   for (const c of s.certificates) if (!byId.has(c.id)) byId.set(c.id, Object.freeze(c))
   const is: Known = {
     ca: s.ca && { cert: s.ca.cert, publicKey: publicKeyOf(s.ca.cert) },
-    byId, required: s.required, invitations: s.invitations.map(i => Object.freeze(i)),
+    byId, required: s.required, strict: s.strict, marked: strictMark(env) !== null, invitations: s.invitations.map(i => Object.freeze(i)),
   }
   if (version !== null) known.set(f, { version, is })
   return is
@@ -146,6 +170,21 @@ function newCertificate(o: { serial: string; publicKey: forge.pki.rsa.PublicKey;
   cert.publicKey = o.publicKey
   cert.validity.notBefore = o.from
   cert.validity.notAfter = o.to
+  return cert
+}
+
+/** A client's, of our CA */
+function signed(cert: forge.pki.Certificate, subject: ReturnType<typeof nameField>[], ca: forge.pki.Certificate, key: string): forge.pki.Certificate {
+  cert.setSubject(subject)
+  cert.setIssuer(ca.subject.attributes)
+  cert.setExtensions([
+    { name: 'basicConstraints', cA: false, critical: true },
+    { name: 'keyUsage', digitalSignature: true, critical: true },
+    { name: 'extKeyUsage', clientAuth: true },
+    { name: 'subjectKeyIdentifier' },
+    { name: 'authorityKeyIdentifier', keyIdentifier: ca.generateSubjectKeyIdentifier().getBytes() },
+  ])
+  cert.sign(forge.pki.privateKeyFromPem(key), forge.md.sha256.create())
   return cert
 }
 
@@ -189,18 +228,9 @@ export async function makeCertificate(owner: string, name: string, scope: Certif
   const caCert = forge.pki.certificateFromPem(ca.cert)
   // Never past its CA's end: a browser would take it, and the server not
   const to = new Date(Math.min(yearsAfter(now, 1).getTime(), caCert.validity.notAfter.getTime()))
-  const cert = newCertificate({ serial: newSerial(), publicKey: keys.publicKey, from: new Date(now.getTime() - EARLY_MS), to })
-  // What a browser shows to choose from
-  cert.setSubject([nameField('commonName', scope.sandbox ?? owner), nameField('organizationalUnitName', name)])
-  cert.setIssuer(caCert.subject.attributes)
-  cert.setExtensions([
-    { name: 'basicConstraints', cA: false, critical: true },
-    { name: 'keyUsage', digitalSignature: true, critical: true },
-    { name: 'extKeyUsage', clientAuth: true },
-    { name: 'subjectKeyIdentifier' },
-    { name: 'authorityKeyIdentifier', keyIdentifier: caCert.generateSubjectKeyIdentifier().getBytes() },
-  ])
-  cert.sign(forge.pki.privateKeyFromPem(ca.key), forge.md.sha256.create())
+  // The names: what a browser shows to choose from
+  const cert = signed(newCertificate({ serial: newSerial(), publicKey: keys.publicKey, from: new Date(now.getTime() - EARLY_MS), to }),
+    [nameField('commonName', scope.sandbox ?? owner), nameField('organizationalUnitName', name)], caCert, ca.key)
   const password = newPassword()
   // Of a file of its own: programs (curl, Docker, Node) read no .p12, and most ask for no password
   const pem = forge.pki.certificateToPem(cert).replace(/\r/g, '') + forge.pki.privateKeyInfoToPem(forge.pki.wrapRsaPrivateKey(forge.pki.privateKeyToAsn1(keys.privateKey))).replace(/\r/g, '')
@@ -284,11 +314,33 @@ export function cancelInvitation(id: string, owner: string | undefined, now = ne
   return shown(i)
 }
 
-/** What the web needs to ask for one, and to say what it asks for */
-export function certificateSettings(env: NodeJS.ProcessEnv = process.env): { required: boolean; ca: string | null } {
-  const s = look(env)
-  return { required: s.required, ca: s.ca?.cert ?? null }
+/** The web says that it was strict (its own file for Traefik does), and there is no mark: the folder is lost, or from before */
+export function wasStrict(env: NodeJS.ProcessEnv = process.env): void {
+  if (strictMark(env) === null) markStrict(true, env)
 }
+
+/** What the web needs to ask for one, and to say what it asks for. marked: strict.json is there, so what this says of strict is no lost folder's */
+export function certificateSettings(env: NodeJS.ProcessEnv = process.env): { required: boolean; strict: boolean; marked: boolean; ca: string | null } {
+  const s = look(env)
+  return { required: s.required, strict: s.strict, marked: s.marked, ca: s.ca?.cert ?? null }
+}
+
+const OWN_MS = 24 * 3600_000
+/**
+ * What Purgatorium's own requests show to Traefik (services/wake.ts), which asks everyone for one in strict. In no list,
+ * so it opens nothing: what lets them through is their signed header (services/appAccess/certificate.ts). null: no CA
+ */
+export async function ownCertificate(now = new Date(), env: NodeJS.ProcessEnv = process.env): Promise<OwnCertificate | null> {
+  if (!look(env).ca) return null
+  const keys = await newKeys(2048)
+  const { ca } = load(env)
+  if (!ca) return null
+  const caCert = forge.pki.certificateFromPem(ca.cert)
+  const to = new Date(Math.min(now.getTime() + OWN_MS, caCert.validity.notAfter.getTime()))
+  const cert = signed(newCertificate({ serial: newSerial(), publicKey: keys.publicKey, from: new Date(now.getTime() - EARLY_MS), to }), [nameField('commonName', "Purgatorium's own requests")], caCert, ca.key)
+  return { cert: forge.pki.certificateToPem(cert), key: forge.pki.privateKeyToPem(keys.privateKey), expires_at: to.toISOString() }
+}
+export interface OwnCertificate { cert: string; key: string; expires_at: string }
 
 /** The one shown, when it is its owner's for everything (shownNow); null for one of a sandbox's apps alone */
 export function shownCertificate(sent: string | undefined, now = new Date(), env: NodeJS.ProcessEnv = process.env): CertificateInfo | null {
@@ -321,9 +373,15 @@ export function countingCertificate(sent: string | undefined, now = new Date(), 
   return r && counts(r, now) ? r : null
 }
 
-/** The switch */
-export function requireCertificates(on: boolean, env: NodeJS.ProcessEnv = process.env): void {
+/**
+ * The switch. Ended half-way it is the stricter of the two: the mark goes on first and off last. Off always writes the
+ * mark: with the whole folder lost there is none, and by that the web knows it (services/consoleTls.ts).
+ */
+export function requireCertificates(mode: CertificateMode, env: NodeJS.ProcessEnv = process.env): void {
+  const strict = mode === 'strict', required = mode !== 'off'
+  if (strict) markStrict(true, env)
   const s = load(env)
-  // Without a file nothing was asked for either
-  if (s.required !== on) save({ ...s, required: on }, env)
+  // Without a CA there is no file, or it is lost: then the mark is all there is
+  if (s.ca && (strict || s.strict || s.required !== required)) save({ ...s, required, strict }, env)
+  if (!strict && (s.strict || mode === 'off')) markStrict(false, env)
 }

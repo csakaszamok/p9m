@@ -40,6 +40,8 @@ vi.mock('../../services/egress/gateways', async orig => ({ ...(await orig<typeof
 vi.mock('../../services/executor/ownFolders', () => ({ ownFolders: async () => [], stackOfFiles: async () => 'p9m', assertMountsAllowed: async () => {} }))
 // The same on any machine, with a Docker or without: a host folder that is refused
 vi.mock('../../services/executor/hostFolders', async orig => ({ ...(await orig<object>()), lookAtFolder: async () => ({ options: [], below: ['/srv/x/disk'] }) }))
+// Without a console.yml it would count as strict, and ask the login service for a certificate of its own
+vi.mock('../../services/consoleTls', async orig => ({ ...(await orig<typeof import('../../services/consoleTls')>()), strictNow: () => false }))
 vi.mock('../../services/sysboxVersion', async orig => ({ ...(await orig<typeof import('../../services/sysboxVersion')>()), sysboxVersion: async () => null }))
 vi.mock('../../services/kataVersion', async orig => ({ ...(await orig<typeof import('../../services/kataVersion')>()), kataVersion: async () => null }))
 vi.mock('../../services/gvisorVersion', async orig => ({ ...(await orig<typeof import('../../services/gvisorVersion')>()), gvisorVersion: async () => null }))

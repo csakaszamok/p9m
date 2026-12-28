@@ -5,7 +5,8 @@ import http from 'node:http'
 import https from 'node:https'
 import { certsPresent } from './tlsConfig'
 import { rawNameOf } from './naming'
-import { certificatesAsked } from './consoleTls'
+import { certificatesAsked, strictNow } from './consoleTls'
+import { ownCertificate } from './ownCertificate'
 import { OWN_HEADER, ownRequest } from './appAccess/certificate'
 import { holdOf } from './hold'
 import { isFinishing } from './finishingCreates'
@@ -74,15 +75,18 @@ const WAKE_PAGE_MARKER = 'data-p9m-waiting'
  * GET / on Traefik with a custom Host header (fetch() cannot override Host).
  * With HTTPS on, plain HTTP is redirected before any sandbox router (and its
  * Sablier middleware) sees the request, so go straight to 443 — SNI = host;
- * the certificate is not checked, the peer is our own Traefik on the internal net.
+ * the certificate is not checked, the peer is our own Traefik on the internal net. In strict Traefik asks this request
+ * for one too (services/ownCertificate.ts): it gets as far as the route, where OWN_HEADER counts.
  */
 function getViaTraefik(hostHeader: string): Promise<{ status: number; body: string }> {
   return requestViaTraefik(hostHeader, 'GET', '/')
 }
 
 /** Any request to a sandbox address through our own Traefik (see getViaTraefik); the body is kept up to 64 KB. */
-export function requestViaTraefik(hostHeader: string, method: string, path: string, opts: { body?: string; headers?: Record<string, string> } = {}): Promise<{ status: number; body: string }> {
+export async function requestViaTraefik(hostHeader: string, method: string, path: string, opts: { body?: string; headers?: Record<string, string> } = {}): Promise<{ status: number; body: string }> {
   const base = new URL(process.env.TRAEFIK_INTERNAL_URL ?? 'http://traefik')
+  // First: it can take its time, and OWN_HEADER counts for 30 s
+  const strict = strictNow(), own = strict ? await ownCertificate() : {}
   const headers = { ...opts.headers, host: hostHeader, ...(certificatesAsked() ? { [OWN_HEADER]: ownRequest(hostHeader) } : {}), ...(opts.body !== undefined ? { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(opts.body)) } : {}) }
   return new Promise((resolve, reject) => {
     const onResponse = (res: http.IncomingMessage) => {
@@ -91,8 +95,8 @@ export function requestViaTraefik(hostHeader: string, method: string, path: stri
         res.on('data', (chunk: string) => { if (body.length < 65_536) body += chunk })
         res.on('end', () => resolve({ status: res.statusCode ?? 0, body }))
     }
-    const req = certsPresent()
-      ? https.request({ method, hostname: base.hostname, port: 443, path, servername: hostHeader, rejectUnauthorized: false, headers, timeout: 10_000 }, onResponse)
+    const req = strict || certsPresent()
+      ? https.request({ ...own, method, hostname: base.hostname, port: 443, path, servername: hostHeader, rejectUnauthorized: false, headers, timeout: 10_000 }, onResponse)
       : http.request({ method, hostname: base.hostname, port: base.port || 80, path, headers, timeout: 10_000 }, onResponse)
     req.on('timeout', () => req.destroy(new Error('timeout')))
     req.on('error', reject)

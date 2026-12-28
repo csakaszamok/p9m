@@ -251,6 +251,42 @@ export async function proofFor(p: Principal, notTaken?: string): Promise<string>
   }
 }
 
+/** How often whileAllowed asks: what is revoked is over within 10 seconds, the answer's way and the closing included */
+const LOOK_AGAIN_MS = 4_000
+
+/**
+ * For what stays open after the request that opened it (a terminal, logs being followed): asks again and again whether
+ * its caller would still get it, and calls gone, once, when not: the certificate is revoked, or everyone is asked for one
+ * now and this one came without; or the token is gone. The answer stops it, when it is over by itself. A session is not
+ * asked for: one that ends while somebody watches a long build ends nothing here. Nor does a login service that is down.
+ */
+export function whileAllowed(p: Principal, gone: () => void, everyMs = LOOK_AGAIN_MS): () => void {
+  const asked = contexts.getStore()?.held.find(h => same(h.principal, p))?.asked
+  if (!asked) return () => {}
+  const allowed = async (): Promise<boolean> => {
+    if (isBearer(asked.authorization)) {
+      const out = await ask(asked)
+      return out.signedIn && same(out.principal, p)
+    }
+    const { required, owner } = await login().call('certificates.check', asked.certificate ? { certificate: asked.certificate } : {})
+    return !required || owner === p.sub
+  }
+  let over = false
+  let timer: NodeJS.Timeout | undefined
+  const again = () => {
+    timer = setTimeout(async () => {
+      const still = await allowed().catch(() => true)
+      if (over) return
+      if (still) { again(); return }
+      over = true
+      gone()
+    }, everyMs)
+    timer.unref()
+  }
+  again()
+  return () => { over = true; clearTimeout(timer) }
+}
+
 /** After tokens.addSandbox: the next proofFor asks again */
 export function staleProofs(): void {
   const c = context()

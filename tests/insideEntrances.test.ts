@@ -11,8 +11,9 @@ const option = (name: string) => command.find(c => c.startsWith(`--entrypoints.$
 describe("Traefik's entrances for the inside (traefik/inside.yml)", () => {
   it.each([['inside', 'web'], ['insidesecure', 'websecure']])('%s: every connection goes on to %s as it is', (own, outside) => {
     const routers = Object.values<any>(inside.tcp.routers).filter(r => r.entryPoints.includes(own))
-    // No tls: Traefik would end the TLS here, and the client certificate with it
-    expect(routers).toEqual([{ rule: 'HostSNI(`*`)', entryPoints: [own], service: `p9m-${own}` }])
+    // On 443 with passthrough: Traefik would end the TLS here otherwise, and the client certificate with it. Without tls at
+    // all it would come before the routers strict has there (services/consoleTls.ts)
+    expect(routers).toEqual([{ rule: 'HostSNI(`*`)', entryPoints: [own], service: `p9m-${own}`, ...(own === 'insidesecure' ? { tls: { passthrough: true } } : {}) }])
     const { servers, serversTransport } = inside.tcp.services[routers[0].service].loadBalancer
     expect(servers).toEqual([{ address: `127.0.0.1${option(`${outside}.address`)}` }])
     expect(inside.tcp.serversTransports[serversTransport]).toEqual({ terminationDelay: -1, proxyProtocol: { version: 2 } })

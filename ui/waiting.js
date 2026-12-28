@@ -26,7 +26,7 @@
   async function appStarting() {
     if (!readyUrl || Date.now() > until) return false
     try {
-      const r = await (await fetch(readyUrl, { cache: 'no-store' })).json()
+      const r = await (await fetch(readyUrl, { cache: 'no-store', credentials: root.hasAttribute('data-ready-asks') ? 'include' : 'omit' })).json()
       if (r.ready !== false) return false
       const el = document.querySelector('[data-status]')
       if (el) el.innerHTML = `<span class="dot starting"></span>starting ${String(r.service || 'the app').replace(/[&<>"']/g, '')}…`

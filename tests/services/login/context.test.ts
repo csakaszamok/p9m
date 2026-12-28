@@ -24,7 +24,7 @@ import { CallRefused } from '../../../services/login/ops'
 import { ExecutorError } from '../../../services/executor/errors'
 import { LoginDownError } from '../../../services/login/client'
 import { newTestRound, setLoginForTests } from '../../../services/login/index'
-import { askedFor, askedOf, keepProof, proofFor, proveAlso, provedOf, renewSession, renewedCookie, staleProofs, withLogin } from '../../../services/login/context'
+import { askedFor, askedOf, keepProof, proofFor, proveAlso, provedOf, renewSession, renewedCookie, staleProofs, whileAllowed, withLogin } from '../../../services/login/context'
 import { getPrincipal } from '../../../services/principal'
 import { pageSession } from '../../../services/ui/layout'
 import { mcpCaller } from '../../../services/mcp'
@@ -90,6 +90,61 @@ const withCookie = (session: string, headers: Record<string, string> = {}, path 
 const withToken = (token: string) => new Request('http://p9m.lvh.me/sandboxes', { headers: { host: 'p9m.lvh.me', authorization: `Bearer ${token}` } })
 const incoming = (o: { method?: string; url?: string; headers?: Record<string, string> }) => ({ method: 'GET', url: '/', headers: {}, ...o }) as unknown as http.IncomingMessage
 const tick = (ms = 5) => new Promise(r => setTimeout(r, ms))
+
+describe('what stays open after its request', () => {
+  const session: Principal = { sub: 'ann', role: 'user', via: 'session' }
+  /** Opens one with these; what it was asked meanwhile, and how often it was told that it is over */
+  async function open(asked: Parameters<typeof withLogin>[0], p: Principal, call: ReturnType<typeof vi.fn>) {
+    setLoginForTests({ call } as never)
+    const gone = vi.fn()
+    const stop = await withLogin(asked, async () => whileAllowed(p, gone, 5))
+    return { gone, stop }
+  }
+
+  it('a session: over once its certificate does not count, and only then', async () => {
+    let owner: string | null = 'ann', required = false, down = false
+    const call = vi.fn(async (op: string, _a: unknown) => {
+      if (op === 'prove') return { signedIn: true, proof: 'x', principal: session, session: { exp: 2e9, idleLeft: null } }
+      if (down) throw new Error('down')
+      return { required, owner }
+    })
+    const { gone } = await open({ session: 's', renew: true, certificate: 'c' }, session, call)
+    const looks = async (n = 3) => { const from = call.mock.calls.length; await vi.waitFor(() => expect(call.mock.calls.length).toBeGreaterThanOrEqual(from + n)) }
+    owner = null; await looks()
+    owner = 'ann'; await looks(); required = true; await looks()
+    down = true; owner = null; await looks()
+    expect(gone).not.toHaveBeenCalled()
+    down = false
+    await vi.waitFor(() => expect(gone).toHaveBeenCalledTimes(1))
+    // Whether the session itself goes on is not asked, so that looking keeps none alive and ends none
+    expect(call.mock.calls.filter(c => c[0] === 'prove')).toHaveLength(1)
+    expect(call.mock.calls.at(-1)).toEqual(['certificates.check', { certificate: 'c' }])
+    const asked = call.mock.calls.length
+    await tick(30)
+    expect([call.mock.calls.length, gone.mock.calls.length]).toEqual([asked, 1])
+  })
+
+  it('a token: over once it is revoked, or is asked for a certificate it does not come with', async () => {
+    let signedIn = true
+    const p = user('ann')
+    const call = vi.fn(async () => (signedIn ? { signedIn, proof: 'x', principal: p } : { signedIn }))
+    const { gone } = await open({ authorization: 'Bearer p9m_a', from: 'p9m-shop' }, p, call)
+    await vi.waitFor(() => expect(call.mock.calls.length).toBeGreaterThan(3))
+    expect(gone).not.toHaveBeenCalled()
+    signedIn = false
+    await vi.waitFor(() => expect(gone).toHaveBeenCalledTimes(1))
+    expect(call).toHaveBeenLastCalledWith('prove', { authorization: 'Bearer p9m_a', from: 'p9m-shop' })
+  })
+
+  it('stopped, nobody is asked any more, and nothing is called', async () => {
+    const call = vi.fn(async () => ({ signedIn: false }))
+    call.mockResolvedValueOnce({ signedIn: true, proof: 'x', principal: user('ann') } as never)
+    const { gone, stop } = await open({ authorization: 'Bearer p9m_a' }, user('ann'), call)
+    stop()
+    await tick(30)
+    expect([call.mock.calls.length, gone.mock.calls.length]).toEqual([1, 0])
+  })
+})
 
 describe('one question per request', () => {
   it('asks once however often the request asks who it is', async () => {

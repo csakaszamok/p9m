@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import { certificatesAsked } from '../consoleTls'
+import { certificatesAsked, strictNow } from '../consoleTls'
 import { shownNow } from '../login/context'
 import { login } from '../login/index'
 
@@ -43,7 +43,9 @@ export const isOwnRequest = (host: string, sent: string | null | undefined, now 
 /**
  * The waiting page asks the console's /wake/ready whether its app answers. A browser shows no certificate in that request
  * (another origin's, without credentials), so the page, which was given out for one, has this in its question. The page
- * asks for 5 minutes at most (ui/waiting.js).
+ * asks for 5 minutes at most (ui/waiting.js). In strict the question has to show a certificate all the same, to get past
+ * Traefik: readyAsks tells the page to ask with credentials, and the answer names the page's origin (routes/wake/ready).
  */
+export const readyAsks = (): boolean => strictNow()
 export const readyKey = (host: string, now = Date.now()): string => sign('ready', host, String(now + 6 * 60_000))
 export const mayAskReady = (host: string, key: string | null, now = Date.now()): boolean => !certificatesAsked() || counts('ready', host, key, now)

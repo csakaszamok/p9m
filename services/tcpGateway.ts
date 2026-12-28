@@ -30,6 +30,8 @@ export function startTcpGateway(opts: {
   port: number; host?: string; key: string | Buffer; cert: string | Buffer
   /** ip: the connection's address as the socket says it (behind Traefik: Traefik's), null when it has none */
   resolve: (sni: string, signal: AbortSignal, ip: string | null) => Promise<Target | null>
+  /** No connection at all while it says so: those that are open end within a second */
+  closed?: () => boolean
   firstBytesTimeoutMs?: number; maxPending?: number; log?: (line: string) => void
   /** While a connection whose TLS ends here is open; as passthrough's. */
   keepAlive?: (sni: string, lastTraffic: () => number) => () => void
@@ -54,8 +56,12 @@ export function startTcpGateway(opts: {
   const maxPending = opts.maxPending ?? 256
   let pending = 0
 
+  const open = new Set<net.Socket>()
   const server = net.createServer(client => {
     client.on('error', () => {})
+    if (opts.closed?.()) { client.destroy(); return }
+    open.add(client)
+    client.on('close', () => open.delete(client))
     let buf = Buffer.alloc(0)
     // Until the TLS handshake is done: a client that sends nothing, part of a message, or stalls
     // after the SSLRequest is closed here, so it cannot hold a socket for ever.
@@ -82,6 +88,8 @@ export function startTcpGateway(opts: {
     client.on('data', onData)
   })
   server.on('error', err => log(`server: ${err.message}`))
+  const cut = opts.closed && setInterval(() => { if (open.size && opts.closed!()) for (const c of open) c.destroy() }, 1_000).unref()
+  if (cut) server.on('close', () => clearInterval(cut))
 
   /**
    * The socket as a stream that first yields the bytes already read while sniffing.

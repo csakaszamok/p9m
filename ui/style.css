@@ -381,6 +381,7 @@ pre.code { margin: 0; max-height: 60vh; overflow: auto; background: var(--code-b
            font: 12.5px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--code-fg); white-space: pre }
 pre[data-compose-view] { max-height: 24em; margin-top: 6px; overflow: auto }
 .small { font-size: 12px; margin-top: 8px }
+[data-certificate-modes] { display: flex; flex-wrap: wrap; gap: 8px }
 dialog .actions form { margin: 0 }
 .tcp { font: 12.5px ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--code-fg) }
 .not-answering { color: var(--warn); font-size: 0.9em }

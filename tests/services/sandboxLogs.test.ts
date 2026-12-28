@@ -56,6 +56,23 @@ describe('sseLogStream', () => {
     await wait(20)
     expect(stop).toHaveBeenCalledTimes(1)
   })
+  it('its viewer may not see them any more: says so and ends; one that ends by itself is not watched on', async () => {
+    const s = source(), stop = vi.fn(), unwatch = vi.fn()
+    let gone = () => {}
+    const body = whole(sseLogStream({ events: s.events, stop, watch: f => { gone = f; return unwatch } }))
+    s.put(line('hello'))
+    await wait(20)
+    gone()
+    s.put(line('late'))
+    const text = await body
+    expect(text).toContain('"line":"hello"')
+    expect(text).toMatch(/"status":"stopped","text":"stopped following: your sign-in or your client certificate does not count any more"}\n\n$/)
+    expect([stop.mock.calls.length, unwatch.mock.calls.length]).toEqual([1, 1])
+    const over = source()
+    over.put('end')
+    await whole(sseLogStream({ events: over.events, stop, watch: () => unwatch }))
+    expect(unwatch).toHaveBeenCalledTimes(2)
+  })
   it('a viewer slower than the apps: leaves lines out instead of keeping them all in memory, says how many, and goes on', async () => {
     const s = source()
     const body = sseLogStream({ events: s.events, stop: () => {}, maxQueued: 100_000 })

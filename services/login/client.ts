@@ -26,7 +26,7 @@ const TIMEOUT_MS = 5_000
 export const OIDC_TIMEOUT_MS = 30_000
 /** Keys are made meanwhile, one certificate after another: given up too early, its file and password are lost */
 const CERTIFICATE_TIMEOUT_MS = 30_000
-const MAKES_KEYS = new Set(['certificates.make', 'invitations.make', 'invitations.use'])
+const MAKES_KEYS = new Set(['certificates.make', 'invitations.make', 'invitations.use', 'certificates.own'])
 export const timeoutOf = (op: string): number => op.startsWith('oidc.') ? OIDC_TIMEOUT_MS : MAKES_KEYS.has(op) ? CERTIFICATE_TIMEOUT_MS : TIMEOUT_MS
 /** An unused connection goes after this long: before the server closes it (LIMITS.keepAliveMs), so no call is sent into one that is closing */
 const UNUSED_MS = 4_000

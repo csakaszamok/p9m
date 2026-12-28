@@ -1,5 +1,6 @@
 import { requirePrincipal } from '../../../../../services/principal'
 import { throwSignIn } from '../../../../../services/login/asCaller'
+import { whileAllowed } from '../../../../../services/login/context'
 import { getOwnedSandbox } from '../../../../../services/access'
 import { hasDocker } from '../../../../../services/capabilities'
 import { dockerAway } from '../../../../../services/filesRoute'
@@ -51,6 +52,6 @@ export default audited('GET sandboxes/[name]/logs/stream', async (req: Request):
     if (err instanceof ExecutorError && err.status === 409) return full()
     return Response.json({ error: msg }, { status: dockerAway(err) ?? (msg.includes('not found') ? 404 : 500) })
   }
-  const body = sseLogStream({ events, stop: () => { gone.abort(); release() } })
+  const body = sseLogStream({ events, stop: () => { gone.abort(); release() }, watch: over => whileAllowed(p, over) })
   return new Response(body, { headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' } })
 })

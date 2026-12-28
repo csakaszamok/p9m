@@ -4,10 +4,15 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- **A strict mode for client certificates:** Traefik lets nobody in from outside without one, so a stranger does not get as far as Purgatorium or a sandbox at all. The `-tcp` and `-docker` addresses are closed in it, so SSH into a sandbox too, and a sandbox does not see the console ([Security](docs/security.md#strict)). Turn it on under **Settings → mTLS certificates**, once everyone is asked for one ([Let nobody in without one](docs/web-ui.md#let-nobody-in-without-one)). It does not go on while a port of Purgatorium's own, such as `8081`, is open to other machines.
+
 ### Changed
 
 - **Users have the web UI by default,** for their own sandboxes, in its Advanced view: `USER_CONSOLE` is `advanced` when `.env` does not set it. With `true` they have the Simple view only, with `false` the web UI is the admin's only, as before. An `.env` made from an earlier example has `USER_CONSOLE=false` and keeps it: write `advanced` there ([Upgrading](docs/upgrading.md#to-0300-the-server-can-ask-for-a-client-certificate)). A user who never chose a view starts in Advanced instead of Simple, and the users' own address says where the console is.
-- **The sandboxes come into Traefik through entrances of their own,** apart from the ones open to the network. Nothing opens or closes by it: it prepares a mode in which nobody gets in from outside without a client certificate. If an override file of yours publishes Traefik's ports, change it ([Upgrading](docs/upgrading.md#to-0300-the-server-can-ask-for-a-client-certificate)).
+- **The sandboxes come into Traefik through entrances of their own,** apart from the ones open to the network. Nothing opens or closes by it: the strict mode needs it. If an override file of yours publishes Traefik's ports, change it ([Upgrading](docs/upgrading.md#to-0300-the-server-can-ask-for-a-client-certificate)).
+- **A revoked certificate ends what is open too:** while the server asks for certificates, a terminal and a followed log end within 10 seconds. They stayed open until they were closed.
 
 ## [0.29.7-preview] - 2026-12-28
 

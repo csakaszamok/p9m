@@ -60,6 +60,10 @@ export const OWN = [
   [/^services\/login\/|^services\/(principal|cookies|tokens|sshKeys|session|oidc|loginGuard|executor\/proof)\.ts$/, 'break-in.sh'],
   // The client certificates of the console, the apps and the Hub: who one is, what Traefik asks for and passes on, the way back in
   [/^services\/login\/|^services\/(callingSandbox|certificateRequest|clientAddress|consoleTls|terminalServer|signIn|wake)\.ts$|^services\/(appAccess|hub)\/|^routes\/(certificates|invite|login|wake|auth\/app|v2\/auth)\/|^scripts\/certificates\.mjs$|^docker-compose\.yml$/, 'certificates.sh'],
+  // The strict mode: Traefik lets nobody in without one, and what is left inside
+  [/^services\/login\/(certificates|context)\.ts$|^services\/(consoleTls|insideDoor|ownCertificate|sandboxLogs|tcpGateway|terminalServer|wake)\.ts$|^services\/executor\/inProcess\/host\.ts$|^routes\/certificates\/|^scripts\/certificates\.mjs$|^docker-compose\.yml$|^traefik\/inside\.yml$/, 'certificates-strict.sh'],
+  [/^services\/(insideDoor|ownCertificate)\.ts$|^tests\/certificate-calls\.sh$/, 'certificates.sh'],
+  [/^tests\/certificate-calls\.sh$/, 'certificates-strict.sh'],
   // Traefik's entrances for the inside: the sandboxes' calls, and Purgatorium's own request to one, which wakes it
   [/^traefik\/inside\.yml$/, 'certificates.sh'],
   [/^traefik\/inside\.yml$/, 'sablier-wake.sh'],
