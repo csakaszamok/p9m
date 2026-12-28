@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Integration test: the web UI for users (docs/web-ui.md, "The console for users").
-# Without USER_CONSOLE a user's browser session reaches no API. With it, on the console's address only, the user creates
+# Without USER_CONSOLE in .env a user has the console in its Advanced view: what their own token reaches, and nothing of the
+# admin's. With false a user's browser session reaches no API. With true, on the console's address only, the user creates
 # a sandbox, puts it to sleep, wakes it, locks and unlocks it and archives it; another user does not see it, and what the
 # Simple view does not need answers 403. It sets USER_CONSOLE in .env, recreates Purgatorium, and puts .env back at the end.
 #
@@ -77,15 +78,30 @@ ANN=ann@example.com BOB=bob@example.com
 echo ""
 echo "=== The console for users ==="
 
-[ "$(docker compose exec -T p9m printenv USER_CONSOLE || true)" != true ] || fail "USER_CONSOLE is on already: the first part needs it off"
-expect 401 "without USER_CONSOLE, the API" "$ANN" "$UI_HOST" GET /sandboxes
-pass "without USER_CONSOLE a user's browser session reaches no API"
-
 env_save="$work/env"
 cp .env "$env_save"
-{ grep -v '^USER_CONSOLE=' "$env_save" || true; echo 'USER_CONSOLE=true'; } > .env
-up || fail "the stack did not come back with USER_CONSOLE=true"
-[ "$(docker compose exec -T p9m printenv USER_CONSOLE || true)" = true ] || fail "docker-compose.yml does not pass USER_CONSOLE to Purgatorium"
+# console [<value>]: Purgatorium with USER_CONSOLE=<value>, or without that line in .env
+console() {
+  { grep -v '^USER_CONSOLE=' "$env_save" || true; [ $# = 0 ] || echo "USER_CONSOLE=$1"; } > .env
+  up || fail "the stack did not come back with USER_CONSOLE '${1:-}'"
+  [ "$(docker compose exec -T p9m printenv USER_CONSOLE || true)" = "${1:-advanced}" ] || fail "docker-compose.yml does not pass USER_CONSOLE to Purgatorium"
+}
+
+console
+expect 200 "the console" "$ANN" "$UI_HOST" GET /
+grep -q 'data-mode="advanced" data-role="user"' "$work/body" || fail "without USER_CONSOLE the console is not the Advanced view of a user"
+for p in /sandboxes /tokens /ssh-keys /overview; do expect 200 "without USER_CONSOLE, GET $p" "$ANN" "$UI_HOST" GET "$p"; done
+expect 403 "the admin's audit log" "$ANN" "$UI_HOST" GET /audit
+expect 200 "the users' address" "$ANN" "$USER_HOST" GET /
+grep -q '>the console</a>' "$work/body" || fail "the users' address does not say where the console is"
+expect 401 "the API on the users' address" "$ANN" "$USER_HOST" GET /tokens
+pass "without USER_CONSOLE in .env a user has the console in its Advanced view, and nothing of the admin's"
+
+console false
+expect 401 "with USER_CONSOLE=false, the API" "$ANN" "$UI_HOST" GET /sandboxes
+pass "with USER_CONSOLE=false a user's browser session reaches no API"
+
+console true
 
 expect 200 "the console" "$ANN" "$UI_HOST" GET /
 grep -q 'data-mode="simple" data-role="user"' "$work/body" || fail "the console is not the Simple view of a user"

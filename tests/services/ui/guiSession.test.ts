@@ -29,6 +29,7 @@ describe('guiSession', () => {
     const html = await page.text()
     expect(html).toContain('/p9m:init https://sbx.p9m.dev')
     expect(html).not.toContain('console.p9m.dev')
+    expect(html).toContain('there is nothing more to do here')
   })
   it("USER_CONSOLE: a user gets the sandbox list and their certificates on UI_HOST, and is sent there from its other pages; USER_HOST stays", async () => {
     vi.stubEnv('USER_HOST', 'sbx.p9m.dev')
@@ -49,7 +50,10 @@ describe('guiSession', () => {
     for (const p of ['/admin', '/settings/audit', '/settings/egress', '/sandboxes/p9m-shop/logs/x', '/settings/tokens/x']) {
       expect(location((await at('console.p9m.dev', p, 'user'))), p).toBe('/')
     }
-    // The users' own address is as with true
-    expect(await ((await at('sbx.p9m.dev', '/settings/tokens', 'user')) as Response).text()).toContain('/p9m:init https://sbx.p9m.dev')
+    // The users' own address is as with true: it says where the console is
+    const own = await ((await at('sbx.p9m.dev', '/settings/tokens', 'user')) as Response).text()
+    expect(own).toContain('/p9m:init https://sbx.p9m.dev')
+    expect(own).toContain('<a href="https://console.p9m.dev/">the console</a>')
+    expect(own).not.toContain('nothing more to do here')
   })
 })

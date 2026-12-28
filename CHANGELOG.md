@@ -10,6 +10,7 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ### Changed
 
+- **Users have the web UI by default,** for their own sandboxes, in its Advanced view: `USER_CONSOLE` is `advanced` when `.env` does not set it. With `true` they have the Simple view only, with `false` the web UI is the admin's only, as before. An `.env` made from an earlier example has `USER_CONSOLE=false` and keeps it: write `advanced` there ([Upgrading](docs/upgrading.md#to-0300-the-server-can-ask-for-a-client-certificate)). A user who never chose a view starts in Advanced instead of Simple, and the users' own address says where the console is.
 - **The sandboxes come into Traefik through entrances of their own,** apart from the ones open to the network. Nothing opens or closes by it: the strict mode needs it. If an override file of yours publishes Traefik's ports, change it ([Upgrading](docs/upgrading.md#to-0300-the-server-can-ask-for-a-client-certificate)).
 - **A revoked certificate ends what is open too:** while the server asks for certificates, a terminal and a followed log end within 10 seconds. They stayed open until they were closed.
 

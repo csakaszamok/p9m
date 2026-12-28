@@ -3,7 +3,7 @@
 // too). The admin keeps every page.
 import type { Session } from '../session'
 import { publicUrl } from '../publicUrl'
-import { isUserHost, onAdminHost, onAdvancedConsole, onUserConsole, userUrl } from '../userHost'
+import { isUserHost, onAdminHost, onAdvancedConsole, onUserConsole, userConsole, userUrl } from '../userHost'
 import { escapeHtml, html, pageSession, redirect } from './layout'
 import { brandTitle, faviconTag, logoImg } from './brand'
 import { aboutFoot } from './aboutFoot'
@@ -45,7 +45,7 @@ ${faviconTag()}</head>
 <div class="card headless">
   ${logoImg(56, 'logo')}
   ${name ? `<h1>${escapeHtml(name)}</h1>` : ''}
-  <p class="muted">Signed in as ${escapeHtml(sub)}. Your sandboxes live in Claude Code: there is nothing more to do here.</p>
+  <p class="muted">Signed in as ${escapeHtml(sub)}. ${userConsole() ? `Your sandboxes are in <a href="${escapeHtml(publicUrl())}/">the console</a>, and in Claude Code:` : 'Your sandboxes live in Claude Code: there is nothing more to do here.'}</p>
   <ol>
     <li>Once on this computer, in a terminal:
       ${line('claude plugin marketplace add p9m-team/p9m')}

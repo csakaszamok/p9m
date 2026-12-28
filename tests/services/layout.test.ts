@@ -63,6 +63,7 @@ describe('renderPage: Simple / Advanced', () => {
   })
   it('USER_CONSOLE=advanced: a user has the switch, and in the rail Overview, tokens and SSH keys (what Simple hides)', () => {
     vi.stubEnv('USER_CONSOLE', 'advanced')
+    setView('anna', 'simple', 'user')
     expect(page(user)).toContain('data-mode="simple"')
     setView('anna', 'advanced', 'user')
     const html = page(user)

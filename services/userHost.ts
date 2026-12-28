@@ -29,7 +29,8 @@ export function userUrl(env: NodeJS.ProcessEnv = process.env): string {
 
 /**
  * USER_CONSOLE: true (simple): users may sign in on UI_HOST too, and see the web UI's Simple view of their own
- * sandboxes; advanced: also its Advanced view, with what their own access token may call; anything else: off.
+ * sandboxes; advanced: also its Advanced view, with what their own access token may call; anything else: off. Not set
+ * is off too: docker-compose.yml has the default (advanced).
  */
 export function userConsoleMode(env: NodeJS.ProcessEnv = process.env): 'off' | 'simple' | 'advanced' {
   const v = env.USER_CONSOLE?.trim().toLowerCase()

@@ -24,7 +24,7 @@ describe('docker-compose.yml', () => {
     expect(Object.keys(NOT_OF_COMPOSE).filter(k => !unread.includes(k)), 'on the list for nothing').toEqual([])
   })
   // The web refuses a create or an upload with a reason, the executor checks again
-  it.each([['SANDBOX_QUOTA_MAX', ''], ['FILES_MAX_UPLOAD', '100m'], ['ARCHIVE_KEEP', '']])('gives %s to the web and to the executor', (k, byDefault) => {
+  it.each([['SANDBOX_QUOTA_MAX', ''], ['FILES_MAX_UPLOAD', '100m'], ['ARCHIVE_KEEP', ''], ['USER_CONSOLE', 'advanced']])('gives %s to the web and to the executor', (k, byDefault) => {
     for (const s of ['p9m', 'p9m-executor']) expect(compose.services[s].environment?.[k], s).toBe(`\${${k}:-${byDefault}}`)
   })
   // The p9m service lists its environment explicitly: a setting not listed never reaches the container
