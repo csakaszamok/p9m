@@ -347,8 +347,8 @@ describe('invitations at p9m-invite, while nobody gets in without a certificate'
 
 describe("a project's folder at p9m-invite", () => {
   const AT = '203.0.113.9'
-  const command = (o: { proof?: string; sandbox?: string; owner?: string } = {}) => core.call('projects.make', { proof: core.scriptProof(), sandbox: 'p9m-shop', owner: ANN, ...o })
-  const mine = (o: { proof: string; owner?: string }) => core.call('projects.make', { sandbox: 'p9m-shop', ...o })
+  const command = (o: { proof?: string; sandbox?: string; docker?: boolean; owner?: string } = {}) => core.call('projects.make', { proof: core.scriptProof(), sandbox: 'p9m-shop', docker: true, owner: ANN, ...o })
+  const mine = (o: { proof: string; owner?: string }) => core.call('projects.make', { sandbox: 'p9m-shop', docker: true, ...o })
   const code = async () => { const r = await command(); if ('error' in r) throw new Error(r.error); return r.code }
   const take = (c: string) => core.invites.call('project', { code: c, address: AT })
   const kept = () => JSON.parse(fs.readFileSync(at(), 'utf8'))
@@ -363,7 +363,7 @@ describe("a project's folder at p9m-invite", () => {
     const [one, two] = await Promise.all([take(c), take(c)])
     if (!one || 'error' in one) throw new Error('nothing given')
     expect(two).toBeNull()
-    expect(one).toMatchObject({ sandbox: 'p9m-shop', name: `project ${new Date(T).toISOString().slice(0, 10)}`, url: 'https://sbx.x.test', registry: expect.stringMatching(/^registry[.]/) })
+    expect(one).toMatchObject({ sandbox: 'p9m-shop', name: `project ${new Date(T).toISOString().slice(0, 10)}`, url: 'https://sbx.x.test', registry: expect.stringMatching(/^registry[.]/), docker: `shop-docker-tcp.${env.HOST_DOMAIN}:443` })
     const [token] = await tokens()
     expect(token).toMatchObject({ owner: ANN, sandbox: 'p9m-shop', name: one.name })
     const certificate = new X509Certificate(one.pem).serialNumber.toLowerCase()
@@ -403,6 +403,11 @@ describe("a project's folder at p9m-invite", () => {
     env.OIDC_ALLOWED_EMAILS = 'someone.else@x.test'; env.OIDC_ALLOWED_DOMAINS = ''
     expect(await take(gone)).toBeNull()
     expect([(await tokens()).length, kept().certificates.length]).toEqual([had, 2])
+  })
+  it('a sandbox that runs no Docker: no address of one', async () => {
+    const r = await command({ docker: false })
+    if ('error' in r) throw new Error(r.error)
+    expect(await take(r.code)).toMatchObject({ sandbox: 'p9m-shop', docker: null })
   })
   it('no token stays of one that got no certificate', async () => {
     const c = await code()

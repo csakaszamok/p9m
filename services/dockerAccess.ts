@@ -20,7 +20,8 @@ export function dockerAccessState(name: string, usersDir = sandboxParent(name)):
   } catch { return 'needs-certs' }
 }
 
-export interface DockerAccess { host: string; port?: number; state: 'ready' | 'needs-certs'; hint?: string }
+/** certificate: it takes a client certificate of this server, and no keys of the sandbox's own (dockerByCertificate.ts) */
+export interface DockerAccess { host: string; port?: number; state: 'ready' | 'needs-certs'; certificate?: true; hint?: string }
 
 /**
  * What the API says about a sandbox's Docker access. While it does not run, a Docker connection does not wake it

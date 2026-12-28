@@ -232,7 +232,7 @@ const EXPORT_DIALOG = `
     <h2>Let your agent deploy</h2>
     <section class="agent-way" data-way="strict" hidden>
       <h3>Connect a project</h3>
-      <p class="muted">This server lets nobody in without a client certificate, so an agent needs one too. Run a command in a terminal, in your project's folder: it makes a <code>.p9m</code> folder there, with a new token and a certificate for this sandbox alone. Git leaves it out, and its README says how an agent uses it. The sandbox's Docker takes no connection from outside on this server.</p>
+      <p class="muted">This server lets nobody in without a client certificate, so an agent needs one too. Run a command in a terminal, in your project's folder: it makes a <code>.p9m</code> folder there, with a new token and a certificate for this sandbox alone. Git leaves it out, and its README says how an agent uses it. The certificate opens the sandbox's Docker too.</p>
       <div class="actions"><button type="button" class="primary" data-project-command>Get the command</button></div>
       <div data-project-commands hidden>
         <p>macOS, Linux, Git Bash:</p>

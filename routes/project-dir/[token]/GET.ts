@@ -5,6 +5,7 @@ import { LoginDownError } from '../../../services/login/client'
 import { keepProof } from '../../../services/login/context'
 import { login } from '../../../services/login/index'
 import { dockerHostName } from '../../../services/dockerAccess'
+import { byCertificateOnly, NO_KEYS } from '../../../services/dockerByCertificate'
 import { userUrl } from '../../../services/userHost'
 import { tarFiles } from '../../../services/tar'
 import { audited } from '../../../services/audit/audited'
@@ -28,6 +29,8 @@ const text = (t: string, status: number) => new Response(t, { status, headers: {
 const over = () => text('this link has expired or was used: ask for a new one (project_dir_link)\n', 410)
 
 export default audited('GET project-dir/[token]', async (req: Request): Promise<Response> => {
+  // A link from before the server let nobody in without a certificate
+  if (byCertificateOnly()) return text(`${NO_KEYS}\n`, 409)
   const token = new URL(req.url).pathname.split('/')[2] ?? ''
   const link = takeProjectLink(token)
   if (!link) return over()

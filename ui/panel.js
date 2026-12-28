@@ -495,9 +495,11 @@
     if (da) {
       const daAt = `${da.host}:${da.port || 443}`
       const owner = (s.owner || 'admin') === ctx.me
-      const state = da.state === 'ready'
-        ? `ready${owner ? ' · <button class="link" data-act="rotate-docker-keys">Rotate Docker keys…</button>' : ''}`
-        : `needs new certificates${owner || ctx.isAdmin ? ' · <button class="link" data-act="enable-docker">Enable</button> <span class="muted">(restarts the sandbox, ~30 s)</span>' : ''}`
+      const state = da.certificate
+        ? `ready, with <a href="https://csakaszamok.github.io/p9m/latest/agents/#docker-with-a-client-certificate" target="_blank" rel="noopener">your client certificate</a>`
+        : da.state === 'ready'
+          ? `ready${owner ? ' · <button class="link" data-act="rotate-docker-keys">Rotate Docker keys…</button>' : ''}`
+          : `needs new certificates${owner || ctx.isAdmin ? ' · <button class="link" data-act="enable-docker">Enable</button> <span class="muted">(restarts the sandbox, ~30 s)</span>' : ''}`
       parts.push(table(['Docker & registry', ''], [
         kv('Address', `<span class="tcp">${esc(daAt)}</span> ${copyButton(daAt)}`),
         kv('State', state),

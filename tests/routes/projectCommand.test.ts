@@ -39,7 +39,7 @@ describe('POST /sandboxes/:name/project-command', () => {
     expect(await res.json()).toEqual({ command: get, windows: `cmd /c "${get}"`, expires_in: 300 })
     listed = 'ann@x.test'
     expect((await ask()).status).toBe(201)
-    expect(asked).toEqual([{ sandbox: 'p9m-shop' }, { sandbox: 'p9m-shop', owner: 'ann@x.test' }])
+    expect(asked).toEqual([{ sandbox: 'p9m-shop', docker: true }, { sandbox: 'p9m-shop', docker: true, owner: 'ann@x.test' }])
   })
   it('never with a personal token, and not for a sandbox one does not have', async () => {
     const { token } = createToken('admin', 'laptop', '90d')

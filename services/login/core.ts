@@ -1,5 +1,6 @@
 import { createPublicKey } from 'node:crypto'
 import { adminLoginEnabled } from '../adminLogin'
+import { tcpHost } from '../domains'
 import { hubEnabled } from '../hub/config'
 import { hubAllowed, isAdminOwner, oidcAdmin, purgatoriumSignInRefusal, sessionRole, subAllowed } from '../allowlist'
 import type { Check } from '../executor/schema'
@@ -14,7 +15,7 @@ import { SANDBOX_NAME } from '../sandboxPaths'
 import { activeSession, createHubSession, createSession, idleLeft, idleTimeout, readHubSession, renewedSession } from '../session'
 import { addSshKey, listSshKeys, removeSshKey, sshKeysOf } from '../sshKeys'
 import { addCreatedSandbox, createToken, creatorTokensOf, forgetSandbox, isLiveCreator, listTokens, replaceCreatorToken, resolveToken, takeToken, tokenIsLive } from '../tokens'
-import { publicHost } from '../publicPorts'
+import { publicHost, publicTcp } from '../publicPorts'
 import { registryHost } from '../uiHost'
 import { userUrl } from '../userHost'
 import { checkAdminLogin, isAdminToken } from './adminSecret'
@@ -193,14 +194,14 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
   const useProject = async (code: string, address: string) => projects.look(code) && inTurn('certificates', async () => {
     const g = projects.take(code)
     if (g?.for.kind !== 'sandbox' || !certificateSettings(env).strict || !mayHave(g.owner)) return null
-    const { owner, for: { sandbox } } = g, name = `project ${today().toISOString().slice(0, 10)}`
+    const { owner, for: { sandbox, docker } } = g, name = `project ${today().toISOString().slice(0, 10)}`
     const { token, info: { id, expires_at } } = createToken(owner, name, '90d', today(), sandbox, tokensFile())
     let made: MadeCertificate | { error: string; status: 409 } | undefined
     try { made = await makeCertificate(owner, name, { sandbox, program: true }, today(), env, undefined, address, { id, expires_at }) } finally {
       // Nobody gets it: it must not count
       if (!made || 'error' in made) takeToken(id, undefined, tokensFile())
     }
-    return 'error' in made ? made : { sandbox, name, url: userUrl(env), registry: publicHost(registryHost(env), 'https', env), token, pem: made.pem }
+    return 'error' in made ? made : { sandbox, name, url: userUrl(env), registry: publicHost(registryHost(env), 'https', env), docker: docker ? publicTcp(tcpHost(sandbox, 'docker', env), env) : null, token, pem: made.pem }
   })
   const invites: InvitesApi = {
     call: async (op, args) => {
@@ -359,7 +360,7 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
       if (p.via === 'token') throw new ProofRefused('a token')
       return cancelInvitation(id, isAdmin(p) ? undefined : p.sub, today(), env)
     },
-    'projects.make': ({ proof, sandbox, owner }) => {
+    'projects.make': ({ proof, sandbox, docker, owner }) => {
       const f = forDevice({ proof, name: 'project', owner, sandbox, program: true })
       if ('error' in f) return f
       if (!certificateSettings(env).strict) return { error: 'Only while this server lets nobody in without a client certificate', status: 409 }
@@ -367,7 +368,7 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
       // Said here: the command itself could only fail
       const full = tooManyOf(f.sub, today(), env)
       if (full) return full
-      const code = projects.make({ owner: f.sub, admin: false, for: { kind: 'sandbox', sandbox } })
+      const code = projects.make({ owner: f.sub, admin: false, for: { kind: 'sandbox', sandbox, docker } })
       return code === null ? { error: 'Too many commands wait to be used: use one of them, or try again in 5 minutes', status: 409 } : { code }
     },
     'invitations.look': ({ code }) => {

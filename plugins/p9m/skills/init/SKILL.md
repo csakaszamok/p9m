@@ -53,8 +53,9 @@ answer.
   `handshake failure`, `connection was closed`), while the address opens in the user's browser. Steps 2 to 4 do not work
   there. Tell the user: *in Purgatorium, on the sandbox, open **Let your agent deploy… → Connect a project**, and run the
   command it gives in a terminal, in this project's folder* (a new sandbox: make it there first). Do not ask them to paste
-  the command here: it gives a secret. Then check that `.p9m/client.pem` and `.p9m/.gitignore` are there. Such a server has
-  no docker context and no Docker keys: the agent uses the API and the registry, as `.p9m/README.md` says.
+  the command here: it gives a secret. Then check that `.p9m/client.pem` and `.p9m/.gitignore` are there. Such a server
+  gives no Docker keys: `client.pem` opens the sandbox's Docker too. Make the docker context with the command for this system
+  in `.p9m/README.md`, in the project's folder. A 409 from step 2 that names **Connect a project** means the same.
 
 **A `.p9m/p9m.env` already there:** the project is tied already. **Never start over by habit**: no new code, no
 new token, no new keys, no new docker context while the one there works. Read only its address and sandbox, never

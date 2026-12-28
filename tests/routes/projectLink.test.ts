@@ -22,6 +22,8 @@ let listed = 'admin'
 vi.mock('../../services/access', () => ({
   getOwnedSandbox: vi.fn(async (_p: unknown, n: string) => { if (n === 'p9m-none') throw new Error('Sandbox not found'); return { name: n, owner: listed } }),
 }))
+let ca: string | null = null
+vi.mock('../../services/consoleTls', async orig => ({ ...(await orig<object>()), strictCa: () => ca }))
 vi.mock('../../services/dockerAccess', () => ({
   dockerAccessState: vi.fn((n: string) => n === 'p9m-off' ? 'needs-certs' : 'ready'),
   dockerHostName: vi.fn((n: string) => `${n.replace(/^p9m-/, '')}-docker.lvh.me`),
@@ -203,6 +205,25 @@ describe('project_dir_link', () => {
     const bad = await ask('p9m-bad')
     expect(bad.status).toBe(500)
     expect((await bad.json()).error).toMatch(/does not match/)
+  })
+})
+
+describe('where nobody gets in without a client certificate', () => {
+  it('no link; one from before gives nothing, keeps its token unmade, and says where to go', async () => {
+    const { url } = await (await ask('p9m-shop')).json()
+    const init = await initLink('bob@example.com', 'p9m-shop', which('p9m-shop', 'bob@example.com'))
+    asked.mockClear()
+    ca = 'the CA'
+    try {
+      const res = await ask('p9m-shop')
+      expect([res.status, (await res.json()).error]).toEqual([409, expect.stringContaining('Connect a project')])
+      for (const u of [url, init]) {
+        const got = await fetchDir(u)
+        expect([got.status, await got.text()]).toEqual([409, expect.stringMatching(/^This server .*Connect a project\n$/)])
+      }
+    } finally { ca = null }
+    expect(asked.mock.calls.filter(([, op]) => String(op).startsWith('dockerKeys'))).toEqual([])
+    expect(listTokens('bob@example.com')).toEqual([])
   })
 })
 

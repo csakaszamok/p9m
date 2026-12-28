@@ -70,7 +70,7 @@ export const LOGIN_SCHEMAS: { [K in keyof LoginOps]: Check<LoginOps[K]['in']> } 
   'invitations.make': object<LoginOps['invitations.make']['in']>({ proof: PROOF, name: NAME, owner: SUB, sandbox: name, program: bool }, { optional: ['owner', 'sandbox', 'program'] }),
   'invitations.list': proofOnly,
   'invitations.cancel': object<LoginOps['invitations.cancel']['in']>({ proof: PROOF, id: ID }),
-  'projects.make': object<LoginOps['projects.make']['in']>({ proof: PROOF, sandbox: name, owner: SUB }, { optional: ['owner'] }),
+  'projects.make': object<LoginOps['projects.make']['in']>({ proof: PROOF, sandbox: name, docker: bool, owner: SUB }, { optional: ['owner'] }),
   'invitations.look': object<LoginOps['invitations.look']['in']>({ code: text(200) }),
   'invitations.use': object<LoginOps['invitations.use']['in']>({ code: text(200) }),
   'invitations.uses': object<{}>({}),

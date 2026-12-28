@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
+import { otherHttpsPort } from '../../../services/publicPorts'
 
 vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
 vi.mock('../../../services/sandbox', () => ({ sandboxService: { rotateDockerKeys: vi.fn(async () => {}), getSandbox: vi.fn(async (_caller: unknown, n: string) => {
@@ -10,7 +11,9 @@ vi.mock('../../../services/sandbox', () => ({ sandboxService: { rotateDockerKeys
 vi.mock('../../../services/tokens', () => ({
   resolveToken: vi.fn((t: string) => t === 'p9m_u' ? { owner: 'u@example.com', sandbox: null } : t === 'p9m_scoped' ? { owner: 'u@example.com', sandbox: 'p9m-a' } : null),
 }))
-vi.mock('../../../services/dockerAccess', () => ({ dockerAccessState: vi.fn(() => 'ready'), dockerHostName: vi.fn(() => 'a-docker.lvh.me') }))
+let ca: string | null = null
+vi.mock('../../../services/consoleTls', async orig => ({ ...(await orig<object>()), strictCa: () => ca }))
+vi.mock('../../../services/dockerAccess', () => ({ dockerAccessInfo: () => ({ host: 'a-docker.lvh.me', ...otherHttpsPort(), state: 'needs-certs' }) }))
 const { sandboxService } = await import('../../../services/sandbox')
 const rotate = vi.mocked(sandboxService.rotateDockerKeys)
 const { default: post } = await import('../../../routes/sandboxes/[name]/docker-keys/POST')
@@ -21,13 +24,17 @@ describe('POST /sandboxes/:name/docker-keys', () => {
     for (const t of ['p9m_u', 'admin-secret']) {
       const res = await post(req('p9m-a', t))
       expect(res.status, t).toBe(200)
-      expect(await res.json()).toEqual({ name: 'p9m-a', docker_access: { host: 'a-docker.lvh.me', state: 'ready' } })
+      expect(await res.json()).toEqual({ name: 'p9m-a', docker_access: { host: 'a-docker.lvh.me', state: 'needs-certs' } })
     }
     expect(rotate).toHaveBeenLastCalledWith(expect.objectContaining({ role: 'admin' }), 'p9m-a', true)
   })
   it('with another public https port it says which', async () => {
     vi.stubEnv('HTTPS_PORT', '8443')
-    try { expect((await (await post(req('p9m-a', 'p9m_u'))).json()).docker_access).toEqual({ host: 'a-docker.lvh.me', port: 8443, state: 'ready' }) } finally { vi.stubEnv('HTTPS_PORT', undefined) }
+    try { expect((await (await post(req('p9m-a', 'p9m_u'))).json()).docker_access).toEqual({ host: 'a-docker.lvh.me', port: 8443, state: 'needs-certs' }) } finally { vi.stubEnv('HTTPS_PORT', undefined) }
+  })
+  it('where nobody gets in without a client certificate: the address that takes one, whatever its own certificate names', async () => {
+    ca = 'the CA'
+    try { expect((await (await post(req('p9m-a', 'p9m_u'))).json()).docker_access).toEqual({ host: 'a-docker-tcp.lvh.me', state: 'ready', certificate: true }) } finally { ca = null }
   })
   it('a token scoped to the sandbox may not (403); no sign-in 401; someone else\'s 404', async () => {
     expect((await post(req('p9m-a', 'p9m_scoped'))).status).toBe(403)

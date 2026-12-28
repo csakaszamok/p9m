@@ -57,6 +57,8 @@ vi.mock('../../../services/claudeLogin', () => ({
 // A check that never ends: the record does not wait for it
 vi.mock('../../../services/executor/claudeLogin', () => ({ refreshClaudeLogin: vi.fn(() => new Promise(() => {})) }))
 vi.mock('../../../services/sandboxFs', async orig => ({ ...(await orig<object>()), readSandboxFileIfAny: (_dir: string, f: string) => ({ 'certs/client/ca.pem': 'CA PEM', 'certs/client/cert.pem': 'CERT PEM', 'certs/client/key.pem': 'KEY PEM' })[f] ?? null }))
+let ca: string | null = null
+vi.mock('../../../services/consoleTls', async orig => ({ ...(await orig<object>()), strictCa: () => ca }))
 const { appStatuses } = await import('../../../services/appProbe')
 const { refreshClaudeLogin } = await import('../../../services/executor/claudeLogin')
 const { sandboxService } = await import('../../../services/sandbox')
@@ -125,6 +127,15 @@ describe('GET /sandboxes/:name with other public ports', () => {
       vi.mocked(appStatuses).mockResolvedValueOnce([{ url: 'up-inner-web-port8080.lvh.me', port: 8080, service: 'web', answers: true, also: ['shop.lvh.me'] }] as never)
       expect((await (await get(req('p9m-up'))).json()).apps[0]).toMatchObject({ url: 'up-inner-web-port8080.lvh.me:8080', also: ['shop.lvh.me:8080'] })
     } finally { vi.stubEnv('HTTP_PORT', undefined) }
+  })
+  it('where nobody gets in without a client certificate: the Docker address that takes one, and no keys', async () => {
+    ca = 'the CA'
+    try {
+      expect((await (await get(req('p9m-up'))).json()).docker_access).toEqual({ host: 'up-docker-tcp.lvh.me', state: 'ready', certificate: true })
+      expect((await (await get(req('p9m-down'))).json()).docker_access).toMatchObject({ host: 'down-docker-tcp.lvh.me', certificate: true, hint: expect.stringContaining('does not wake it') })
+      const res = await get(new Request('http://localhost/sandboxes/p9m-up?include_keys=true', { headers: { Authorization: 'Bearer admin-secret' } })), text = await res.text()
+      expect([res.status, JSON.parse(text)]).toEqual([409, { error: expect.stringContaining('Connect a project') }])
+    } finally { ca = null }
   })
   it('the usual ports: docker_access has no port field', async () => {
     expect((await (await get(req('p9m-up'))).json()).docker_access).not.toHaveProperty('port')

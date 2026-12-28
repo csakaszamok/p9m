@@ -330,7 +330,7 @@ describe('what each call takes', () => {
     'invitations.make': [{ proof: P, name: 'phone' }, { proof: P, name: 'phone', owner: 'ann@x.test' }],
     'invitations.list': [{ proof: P }],
     'invitations.cancel': [{ proof: P, id: 'ab12' }],
-    'projects.make': [{ proof: P, sandbox: 'p9m-a' }, { proof: P, sandbox: 'p9m-a', owner: 'ann@x.test' }],
+    'projects.make': [{ proof: P, sandbox: 'p9m-a', docker: false }, { proof: P, sandbox: 'p9m-a', docker: true, owner: 'ann@x.test' }],
     'invitations.look': [{ code: 'c' }],
     'invitations.use': [{ code: 'c' }],
     'invitations.uses': [{}],

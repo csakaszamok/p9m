@@ -1,4 +1,5 @@
 import { lookDevice, redeemDevice } from '../../../services/deviceAuth'
+import { noKeysResponse } from '../../../services/dockerByCertificate'
 import { issueProjectLink, projectLinkAnswer, stillTheOne } from '../../../services/projectLink'
 import { keepProof, proveAlso } from '../../../services/login/context'
 import { login } from '../../../services/login/index'
@@ -66,6 +67,8 @@ export default audited('POST device/token', async (req: Request): Promise<Respon
   if (sandbox) setAuditTarget({ kind: 'sandbox', name: sandbox })
   const gone = () => Response.json({ status: 'expired' }, { status: 410, headers })
   if (!r.desktop) {
+    const none = noKeysResponse()
+    if (none) return none
     redeemDevice(device_code, code)
     if (!sandbox || !of || !keys) return gone()
     return Response.json({ status: 'approved', sandbox, name: rawNameOf(sandbox) ?? sandbox, ...projectLinkAnswer(sandbox, issueProjectLink(sandbox, of, keys, Date.now(), grant)) }, { headers })

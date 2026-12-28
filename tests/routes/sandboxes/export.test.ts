@@ -11,6 +11,8 @@ vi.mock('../../../services/tokens', () => ({
   resolveToken: vi.fn((t: string) => t === 'p9m_u' ? { owner: 'u@example.com', sandbox: null } : t === 'p9m_scoped' ? { owner: 'u@example.com', sandbox: 'p9m-shop' } : null),
   createToken: vi.fn(() => ({ token: 'p9m_newtokenvalue', info: { id: 'x' } })),
 }))
+let ca: string | null = null
+vi.mock('../../../services/consoleTls', async orig => ({ ...(await orig<object>()), strictCa: () => ca }))
 vi.mock('../../../services/dockerAccess', () => ({ dockerAccessState: vi.fn((n: string) => (n === 'p9m-old' ? 'needs-certs' : 'ready')), dockerHostName: vi.fn(() => 'shop-docker.lvh.me') }))
 vi.mock('../../../services/portainerToken', () => ({
   portainerAccess: vi.fn(async (s: { name: string }) => s.name === 'p9m-shop' ? { url: 'https://shop-portainer.lvh.me', token: 'ptr_agent' } : { skipped: 'Portainer is private to the sandbox' }),
@@ -53,6 +55,15 @@ describe('POST /sandboxes/:name/export', () => {
 })
 
 describe('POST /sandboxes/:name/export, review fixes', () => {
+  it('where nobody gets in without a client certificate: none, and no token', async () => {
+    vi.mocked(createToken).mockClear(); call.mockClear()
+    ca = 'the CA'
+    try {
+      const res = await post(req('p9m-shop', 'p9m_u'))
+      expect([res.status, (await res.json()).error]).toEqual([409, expect.stringContaining('Connect a project')])
+    } finally { ca = null }
+    expect([vi.mocked(createToken).mock.calls.length, call.mock.calls.length]).toEqual([0, 0])
+  })
   it('makes no token when the export cannot be built', async () => {
     vi.mocked(createToken).mockClear()
     const res = await post(req('p9m-nocerts', 'p9m_u'))
