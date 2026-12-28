@@ -1,9 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const is = vi.hoisted(() => ({ strict: false }))
-vi.mock('../../../services/consoleTls', () => ({ strictNow: () => is.strict }))
+const is = vi.hoisted(() => ({ strict: false, ca: null as string | null, heard: true, shown: {} as Record<string, object> }))
+vi.mock('../../../services/consoleTls', () => ({ strictNow: () => is.strict, strictCa: () => is.ca, heard: () => is.heard }))
+vi.mock('../../../services/login/index', () => ({ login: () => ({ call: async (op: string, { certificate }: { certificate: string }) => {
+  if (op !== 'certificates.check') throw new Error(op)
+  return { required: true, strict: true, owner: null, sandbox: null, program: false, ...is.shown[certificate] }
+} }) }))
+vi.mock('../../../services/sandboxPaths', () => ({ ownerOfSandbox: (name: string) => name === 'p9m-a' ? 'ann@x.test' : null }))
 vi.mock('../../../services/tcpRoutes', () => ({
   resolveTcpHost: vi.fn(async () => ({ host: 'p9m-a', port: 1 })), resolveDockerHost: vi.fn(async () => ({ host: 'p9m-a', port: 2 })),
+  tcpSandboxOf: vi.fn((sni: string) => sni.startsWith('a-') ? 'p9m-a' : sni.startsWith('pool-') ? 'p9m-pool' : null),
   sshSandboxOf: vi.fn((sni: string) => sni.includes('-shell-tcp.') ? 'p9m-ssh' : null),
 }))
 vi.mock('../../../services/wake', () => ({ findSandboxDirByHost: vi.fn((sni: string) => sni.startsWith('a-') ? 'p9m-a' : null), primeSablierSession: vi.fn(async () => {}) }))
@@ -13,13 +19,13 @@ import { primeSablierSession } from '../../../services/wake'
 
 const web = gatewayAnswers({ pair: { key: 'the key', cert: 'the certificate' } })
 const signal = new AbortController().signal
-beforeEach(() => { is.strict = false; vi.clearAllMocks() })
+beforeEach(() => { Object.assign(is, { strict: false, ca: null, heard: true, shown: {} }); vi.unstubAllEnvs(); vi.clearAllMocks() })
 
 describe('what the web tells p9m-gateway', () => {
   it("where a connection goes: a TCP address, or a sandbox's dockerd", async () => {
-    expect(await web.call('resolve', { sni: 'a-db-tcp.x.test', ip: '10.0.0.9', through: false }, signal)).toEqual({ host: 'p9m-a', port: 1 })
+    expect(await web.call('resolve', { sni: 'a-db-tcp.x.test', ip: '10.0.0.9', through: false, certificate: null }, signal)).toEqual({ host: 'p9m-a', port: 1 })
     expect(resolveTcpHost).toHaveBeenCalledWith('a-db-tcp.x.test', { signal, ip: '10.0.0.9' })
-    expect(await web.call('resolve', { sni: 'a-docker.x.test', ip: null, through: true }, signal)).toEqual({ host: 'p9m-a', port: 2 })
+    expect(await web.call('resolve', { sni: 'a-docker.x.test', ip: null, through: true, certificate: null }, signal)).toEqual({ host: 'p9m-a', port: 2 })
     expect(resolveDockerHost).toHaveBeenCalledWith('a-docker.x.test', { signal })
   })
   it('traffic keeps a sandbox awake over its Docker API and its SSH, over no other address', async () => {
@@ -28,15 +34,36 @@ describe('what the web tells p9m-gateway', () => {
     expect(await primed('a-shell-tcp.x.test', false)).toEqual([['p9m-ssh', 1]])
     for (const [sni, through] of [['a-db-tcp.x.test', false], ['b-docker.x.test', true]] as const) expect(await primed(sni, through)).toEqual([])
   })
-  it('in strict: closed, and nothing is woken, whatever the gateway asks', async () => {
-    expect(await web.call('state', {})).toMatchObject({ closed: false })
-    is.strict = true
-    expect(await web.call('state', {})).toMatchObject({ closed: true })
-    for (const through of [true, false]) {
-      expect(await web.call('resolve', { sni: 'a-shell-tcp.x.test', ip: null, through })).toBeNull()
-      await web.call('traffic', { sni: 'a-shell-tcp.x.test', through })
-    }
-    for (const f of [resolveTcpHost, resolveDockerHost, primeSablierSession]) expect(f).not.toHaveBeenCalled()
+  it('in strict: whose certificate the gateway has to demand; closed without that CA; no answer before p9m-login gave one', async () => {
+    const state = () => web.call('state', {})
+    expect(await state()).toMatchObject({ closed: false, ca: null })
+    Object.assign(is, { strict: true, ca: 'the CA' })
+    expect(await state()).toMatchObject({ closed: false, ca: 'the CA' })
+    is.ca = null
+    expect(await state()).toMatchObject({ closed: true, ca: null })
+    is.heard = false
+    await expect(state()).rejects.toThrow(/login service/)
+    is.strict = false
+    expect(await state()).toMatchObject({ closed: false, ca: null })
+  })
+  it("in strict: only for a certificate that opens this sandbox, and nothing is woken for any other; never a sandbox's dockerd", async () => {
+    vi.stubEnv('OIDC_ADMIN_EMAILS', 'boss@x.test')
+    Object.assign(is, { strict: true, ca: 'the CA', shown: {
+      ann: { owner: 'ann@x.test' }, boss: { owner: 'boss@x.test' }, admin: { owner: 'admin' }, program: { sandbox: 'p9m-a', program: true },
+      bob: { owner: 'bob@x.test' }, visitor: { sandbox: 'p9m-a' }, elsewhere: { sandbox: 'p9m-b', program: true }, revoked: {},
+    } })
+    const goes = (certificate: string | null, sni = 'a-shell-tcp.x.test', through = false) => web.call('resolve', { sni, ip: null, through, certificate })
+    for (const c of ['bob', 'visitor', 'elsewhere', 'revoked', null]) expect(await goes(c), String(c)).toBeNull()
+    // Nobody's sandbox, and none
+    for (const c of ['ann', 'admin']) for (const sni of ['pool-shell-tcp.x.test', 'b-shell-tcp.x.test']) expect(await goes(c, sni), sni).toBeNull()
+    for (const c of ['ann', 'admin', null]) expect(await goes(c, 'a-docker.x.test', true)).toBeNull()
+    for (const f of [resolveTcpHost, resolveDockerHost]) expect(f).not.toHaveBeenCalled()
+    for (const c of ['ann', 'boss', 'admin', 'program']) expect(await goes(c), c).toEqual({ host: 'p9m-a', port: 1 })
+    // SSH keeps its sandbox awake there too, a Docker connection does not
+    await web.call('traffic', { sni: 'a-docker.x.test', through: true })
+    expect(primeSablierSession).not.toHaveBeenCalled()
+    await web.call('traffic', { sni: 'a-shell-tcp.x.test', through: false })
+    expect(primeSablierSession).toHaveBeenCalledWith('p9m-ssh', 1)
   })
   it('the certificate, and an id that is another one for another certificate or key', async () => {
     expect(await web.call('pair', {})).toEqual({ key: 'the key', cert: 'the certificate' })

@@ -21,6 +21,7 @@ import { checkAdminLogin, isAdminToken } from './adminSecret'
 import { cancelInvitation, certificateSettings, tooManyOf, forgetSandboxCertificates, checkCertificates, countingCertificate, forgetUses, invitationUses, listCertificates, listInvitations, lookInvitation, makeCertificate, makeInvitation, ownCertificate, programCertificate, requireCertificates, revokeCertificate, shownCertificate, wasStrict, type CertificateScope, type MadeCertificate } from './certificates'
 import * as files from './files'
 import { createGrants } from './grants'
+import type { ForGatewayApi } from './forGateway'
 import type { InvitesApi, InvitesOps } from './invites'
 import { CallRefused, needsCertificate, ProofRefused, type LoginApi, type LoginOps, type Site } from './ops'
 import { CREATOR_MAX, newKeyPair, PROOF_SECONDS, signKeys, signProof, verifyProof } from './seal'
@@ -60,6 +61,7 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
   publicPem: string
   scriptProof(): string
   invites: InvitesApi
+  forGateway: ForGatewayApi
 } {
   const env = o.env ?? process.env
   const now = o.now ?? (() => Date.now())
@@ -449,6 +451,7 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
     proveNow,
     publicPem,
     invites,
+    forGateway: { call: async (_counts, { certificate }) => countingCertificate(certificate, today(), env) !== null },
     scriptProof: () => sign({ sub: 'admin', role: 'admin', via: 'admin-token' }),
   }
 }

@@ -73,7 +73,7 @@ A **green shield** beside the account button says that this browser came with a 
 
 On an iPhone only Safari can use a certificate, on Android Chrome can and Firefox cannot. Firefox on a computer has its own list of certificates, in its settings.
 
-A certificate is for one device of one user, and is valid for a year. A user has at most 20 at a time, open invitations included. **Revoke** ends one for good, at once, for a lost device for example. One for a guest or a program in a sandbox ends when that sandbox is removed, and so do its open invitations. While the server asks everyone for a certificate, a terminal and a followed log that were opened with it end within 10 seconds. A connection that a page of an app keeps open itself (a WebSocket) stays until the page is closed. A personal access token can neither make nor revoke one, nor an invitation.
+A certificate is for one device of one user, and is valid for a year. A user has at most 20 at a time, open invitations included. **Revoke** ends one for good, at once, for a lost device for example. One for a guest or a program in a sandbox ends when that sandbox is removed, and so do its open invitations. While the server asks everyone for a certificate, a terminal and a followed log that were opened with it end within 10 seconds, and in the [strict mode](#let-nobody-in-without-one) SSH too. A connection that a page of an app keeps open itself (a WebSocket) stays until the page is closed. A personal access token can neither make nor revoke one, nor an invitation.
 
 **Two accounts on one computer** (two browser profiles, for example) need a certificate each: one counts only for the user it was made for. Install both. Chrome and Edge on Windows and Mac use the computer's list, so every profile sees both, and the browser asks which one to use: in each profile choose that of the account you sign in with there. The browser remembers it until it is closed. If you chose the wrong one, the sign-in page says whose it was: close all windows of the browser and open the page again.
 
@@ -95,7 +95,7 @@ So these stop working for a program that has no certificate: every access token 
 - **Port 8081 is no way round it.** A browser cannot sign in there while it is on, not on the server either, and a script there that sends `ADMIN_TOKEN` to it has to use the `https://` address, with a certificate.
 - **Programs need one too:** an access token and `ADMIN_TOKEN` count only with a certificate of the same user (`ADMIN_TOKEN`: the admin's), in the API, in MCP and in the Claude Code plugin. The [registry](agents.md) takes any user's certificate, besides the sign-in, and a program's with a sign-in of its own sandbox; also for the images that `REGISTRY_PUBLIC_PULL` lets anyone pull.
 - **Inside a sandbox** its programs have no certificate. They reach the registry without one, and the API with a token limited to that same sandbox, at the console's own address. Any other token needs one there too.
-- **Not covered:** SSH, and the TCP addresses of sandbox ports (`…-tcp`). A sandbox's Docker address (`…-docker`) has certificates of its own. A single-use link (an invitation, a project's `.p9m` folder) works without one. The [strict mode](#let-nobody-in-without-one) closes all of these, but SSH to the server itself and an invitation.
+- **Not covered:** SSH, and the TCP addresses of sandbox ports (`…-tcp`). A sandbox's Docker address (`…-docker`) has certificates of its own. A single-use link (an invitation, a project's `.p9m` folder) works without one. The [strict mode](#let-nobody-in-without-one) asks for one at SSH and the TCP addresses too, and closes the rest, but an invitation.
 - **What cannot show one stops:** Purgatorium as a connector in claude.ai, and `p9m sbx`. The [Claude desktop app's menu item](claude-desktop.md) on Windows sends the certificate that is installed on the computer.
 
 ### Let nobody in without one
@@ -104,7 +104,8 @@ While the server only asks for a certificate, a stranger still reaches its sign-
 
 Turn on **Ask everyone for a certificate** first, and let everybody try it. Then choose **Let nobody in without one** on the same page. More stops then than above:
 
-- **the `…-tcp` and `…-docker` addresses** of the sandboxes, with a certificate too, and at once: so [SSH into a sandbox](shell-and-logs.md), the [Claude desktop app's sessions](claude-desktop.md) in it, and `docker` and `docker compose` from your computer. The terminal and the files in the console and the API go on, and so does SSH to the server itself;
+- **SSH and the other `…-tcp` addresses without a certificate**, open connections at once. With yours, or with one for [a program](#programs) in that sandbox, they open: **Connect…** in the sandbox's panel shows the commands. Not yet with Windows' own `ssh` (use WSL), nor for the [Claude desktop app's sessions](claude-desktop.md). SSH to the server itself goes on as before;
+- **the `…-docker` addresses**, with a certificate too: `docker` and `docker compose` from your computer;
 - **an invitation link made before you turned this on**, on a device that has no certificate yet: cancel it and make a new one;
 - **whatever cannot show a certificate:** claude.ai's connector, webhooks from outside, a feed reader, a visitor of a public app;
 - **a sandbox that calls another sandbox's app** at its public address;
@@ -118,7 +119,8 @@ On **Settings → mTLS certificates → + New certificate** choose **A program o
 
 - in the API and MCP with an [access token](#access-tokens) **limited to that sandbox**, which has to be one of the sandbox's owner, as the certificate is;
 - in the registry with such a token or the sandbox's registry password: what may be pulled and pushed is as without a certificate;
-- it opens the sandbox's `public` and `certificate` apps.
+- it opens the sandbox's `public` and `certificate` apps;
+- in the [strict mode](#let-nobody-in-without-one) it opens the sandbox's SSH and its other `…-tcp` addresses, where the service's own login still follows.
 
 It opens no console, no Hub and no other sandbox, and no other token counts with it. A program that needs more, such as a script with `ADMIN_TOKEN` or a token for all your sandboxes, needs the `.pem` of a user's certificate: make one for *a device of a user*, and open **For a program** under the file. Whoever gets that one and the token can do all that the user can.
 
@@ -129,6 +131,7 @@ Keep it as a secret, readable by its user only (`chmod 600`), one file for each 
 | `curl`, scripts | `curl --cert program.pem -H "Authorization: Bearer p9m_…" https://p9m.example.com/sandboxes` |
 | The Claude Code plugin | Save it as `.p9m/client.pem` in the project (in the strict mode **Let your agent deploy… → Connect a project** puts it there) |
 | MCP | `scripts/mcp-stdio.mjs` with `P9M_CERT=/path/to/program.pem` ([MCP](mcp.md)) |
+| `ssh`, `psql`, `redis-cli` in the strict mode | Save it as `~/client.pem`; **Connect…** in the sandbox's panel has the commands |
 | `docker login`, `pull`, `push` | Save it twice, as `client.cert` and as `client.key`, in `/etc/docker/certs.d/registry.example.com/` (with the port, `registry.example.com:8443`, where it is not 443) on the machine with the Docker engine (rootless: `~/.config/docker/certs.d/…`; Docker Desktop: `~/.docker/certs.d/…`, then restart it) |
 
 On Windows neither the `curl.exe` of Windows nor Git Bash's can use the file (`curl --version` says `Schannel`): use the `curl` of WSL, or a program of your own. Python reads it with `load_cert_chain('program.pem')` of an `ssl` context, Node's `https.request` takes the file's text as both `cert` and `key`.

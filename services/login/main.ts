@@ -3,13 +3,13 @@ import { checkIssuer, oidcEnabled } from '../oidc'
 import { raiseConnectTimeout } from '../outboundNet'
 import { loginConfigErrors, loginConfigWarnings, openSignInWarning } from './config'
 import { createLoginCore } from './core'
-import { refuseIfAnswered, startInvitesServer, startLoginServer, startScriptProofServer } from './server'
-import { invitesSocketPath } from './invitesSocket'
+import { refuseIfAnswered, startForGatewayServer, startInvitesServer, startLoginServer, startScriptProofServer } from './server'
+import { forGatewaySocketPath, invitesSocketPath } from './invitesSocket'
 import { keyPath, scriptsSocketPath, socketPath } from './sockets'
 
 /**
  * The login service as a process of its own (the p9m-login container): the secrets that make identities, behind a
- * socket for the web, one for the admin scripts and one for p9m-invite. It opens no port.
+ * socket for the web, one for the admin scripts, one for p9m-invite and one for p9m-gateway. It opens no port.
  */
 
 /** A provider in a container of this host needs a network of its own: better said at the start than at a sign-in */
@@ -24,8 +24,8 @@ async function warnIfNoIssuer(env: NodeJS.ProcessEnv): Promise<void> {
 export async function startLogin(o: { env?: NodeJS.ProcessEnv } = {}): Promise<{ close(): Promise<void> }> {
   const env = o.env ?? process.env
   // Before the key: the one that runs signs with the key in that file
-  const invitesAt = invitesSocketPath(env)
-  for (const at of [socketPath(env), scriptsSocketPath(env), ...(invitesAt ? [invitesAt] : [])]) await refuseIfAnswered(at)
+  const invitesAt = invitesSocketPath(env), forGatewayAt = forGatewaySocketPath(env)
+  for (const at of [socketPath(env), scriptsSocketPath(env), invitesAt, forGatewayAt]) if (at) await refuseIfAnswered(at)
   const core = createLoginCore({ env })
   // Before anyone can get a proof: the executor finds the key that made it
   writeFileAtomic(keyPath(env), core.publicPem, { mode: 0o444 })
@@ -35,11 +35,12 @@ export async function startLogin(o: { env?: NodeJS.ProcessEnv } = {}): Promise<{
     open.push(await startLoginServer({ path: socketPath(env), core }))
     open.push(await startScriptProofServer({ path: scriptsSocketPath(env), proof: core.scriptProof }))
     if (invitesAt) open.push(await startInvitesServer({ path: invitesAt, invites: core.invites }))
+    if (forGatewayAt) open.push(await startForGatewayServer({ path: forGatewayAt, api: core.forGateway }))
   } catch (err) {
     await close()
     throw err
   }
-  console.log(`[login] listening on ${socketPath(env)}; for the admin scripts on ${scriptsSocketPath(env)}${invitesAt ? `; for p9m-invite on ${invitesAt}` : ''}`)
+  console.log(`[login] listening on ${socketPath(env)}; for the admin scripts on ${scriptsSocketPath(env)}${invitesAt ? `; for p9m-invite on ${invitesAt}` : ''}${forGatewayAt ? `; for p9m-gateway on ${forGatewayAt}` : ''}`)
   void warnIfNoIssuer(env)
   return { close }
 }

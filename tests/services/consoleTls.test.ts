@@ -67,9 +67,9 @@ describe("the console's HTTPS router", () => {
 
   describe('strict', () => {
     const c = parsed(CA, 'strict'), on = parsed(CA, true)
-    it('from outside: a certificate of the CA before anything else, on every host; no TCP or Docker address, and port 80 only sends on', () => {
+    it('from outside: a certificate of the CA before anything else, on every host; the TCP addresses to p9m-gateway, which asks for it itself, no Docker address, and port 80 only sends on', () => {
       expect(c.tls.options.default).toEqual({ clientAuth: { clientAuthType: 'RequireAndVerifyClientCert', caFiles: [CA] } })
-      expect(c).not.toHaveProperty('tcp')
+      expect(c.tcp).toEqual({ ...tcp, routers: { 'p9m-tcp': { ...tcp.routers['p9m-tcp'], rule: 'HostSNIRegexp(`^[a-z0-9-]+-tcp[.]x[.]test$`)' } } })
       const routers = Object.entries<any>(c.http.routers), outside = routers.filter(([, r]) => r.entryPoints.includes('websecure'))
       expect(Object.fromEntries(outside)).toEqual(on.http.routers)
       for (const [name, r] of outside) expect(r.tls?.options, name).toBeUndefined()
@@ -101,8 +101,8 @@ describe("the console's HTTPS router", () => {
     it('strict: its address goes to p9m-invite as it is, asked for no certificate, over HTTP/1.1 alone; nothing else changes', () => {
       const c = inviting(CA, 'strict'), before = parsed(CA, 'strict')
       expect(c.tcp).toEqual({
-        routers: { 'p9m-invite': { rule: 'HostSNI(`invite.x.test`)', entryPoints: ['websecure'], service: 'p9m-invite', tls: { options: 'p9m-invite' } } },
-        services: { 'p9m-invite': { loadBalancer: { serversTransport: 'p9m-invite', servers: [{ address: 'invite.p9m.internal:8080' }] } } },
+        routers: { ...before.tcp.routers, 'p9m-invite': { rule: 'HostSNI(`invite.x.test`)', entryPoints: ['websecure'], service: 'p9m-invite', tls: { options: 'p9m-invite' } } },
+        services: { ...before.tcp.services, 'p9m-invite': { loadBalancer: { serversTransport: 'p9m-invite', servers: [{ address: 'invite.p9m.internal:8080' }] } } },
         serversTransports: { 'p9m-invite': { proxyProtocol: { version: 1 } } },
       })
       const { 'p9m-invite': options, ...others } = c.tls.options

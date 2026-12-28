@@ -1,4 +1,5 @@
 import { bool, nullable, object, str, type Check } from '../executor/schema'
+import { CERTIFICATE } from '../login/wire'
 import type { Target } from '../tcpGateway'
 
 /**
@@ -8,12 +9,14 @@ import type { Target } from '../tcpGateway'
  */
 export interface GatewayOps {
   /** Where the connection to this name goes: its sandbox is woken, the port waited for. null: nowhere. through: a sandbox's
-   * dockerd, whose TLS is not ours. ip: the connection's address as its socket says it (Traefik's) */
-  resolve: { in: { sni: string; ip: string | null; through: boolean }; out: Target | null }
+   * dockerd, whose TLS is not ours. ip: the connection's address as its socket says it (Traefik's). certificate: the one it
+   * showed, base64 of its DER; null: none was demanded */
+  resolve: { in: { sni: string; ip: string | null; through: boolean; certificate: string | null }; out: Target | null }
   /** Bytes go through a connection to this name: what keeps its sandbox awake, if anything does */
   traffic: { in: { sni: string; through: boolean }; out: null }
-  /** closed: nobody gets in here now (the strict mode). pair: which certificate; another one: ask for it */
-  state: { in: {}; out: { closed: boolean; pair: string } }
+  /** closed: nobody gets in here now (strict, and its CA is lost). ca: strict's, every connection has to show a certificate
+   * of it. pair: which certificate to serve; another one: ask for it */
+  state: { in: {}; out: { closed: boolean; ca: string | null; pair: string } }
   pair: { in: {}; out: { key: string; cert: string } }
 }
 
@@ -22,7 +25,7 @@ export interface GatewayApi { call<K extends keyof GatewayOps>(op: K, args: Gate
 /** What a client wrote in its handshake: a name's length at most, and nothing that would break a log line */
 const SNI = str(/^[\x21-\x7e]*$/, 255)
 export const GATEWAY_SCHEMAS: { [K in keyof GatewayOps]: Check<GatewayOps[K]['in']> } = {
-  resolve: object<GatewayOps['resolve']['in']>({ sni: SNI, ip: nullable(str(/^[0-9a-fA-F.:]+$/, 45)), through: bool }),
+  resolve: object<GatewayOps['resolve']['in']>({ sni: SNI, ip: nullable(str(/^[0-9a-fA-F.:]+$/, 45)), through: bool, certificate: nullable(CERTIFICATE) }),
   traffic: object<GatewayOps['traffic']['in']>({ sni: SNI, through: bool }),
   state: object<{}>({}),
   pair: object<{}>({}),

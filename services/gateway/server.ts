@@ -4,8 +4,8 @@ import { readBody } from '../http'
 import { goneSignal } from '../webAnswer'
 import { GATEWAY_SCHEMAS, type GatewayApi, type GatewayOps } from './wire'
 
-/** A name and an address */
-const BODY_MAX = 4 * 1024
+/** A name, an address and a certificate */
+const BODY_MAX = 12 * 1024
 /** The gateway asks for 256 connections at once at most, and once in a while for the open ones */
 const CONNECTIONS = 512
 

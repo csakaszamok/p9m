@@ -1572,6 +1572,14 @@ describe('the Connect dialog', () => {
       'ssh-cmd': 'ssh -o ProxyCommand="openssl s_client -quiet -connect %h:443 -servername %h" <user>@db-tcp.lvh.me',
     })
   })
+  it('where everybody has to show a certificate: every command does, from one file', () => {
+    const t = P.connectTexts('shop-shell-tcp.lvh.me:443', { ...opts, certificate: true })
+    expect(t.openssl).toBe('openssl s_client -quiet -connect shop-shell-tcp.lvh.me:443 -servername shop-shell-tcp.lvh.me -cert ~/client.pem')
+    expect(t.ssh).toContain('  ProxyCommand openssl s_client -quiet -connect %h:443 -servername %h -cert ~/client.pem')
+    expect(t['ssh-cmd']).toContain('-o ProxyCommand="openssl s_client -quiet -connect %h:443 -servername %h -cert ~/client.pem" root@')
+    expect(t.redis).toBe('redis-cli -h shop-shell-tcp.lvh.me -p 443 --tls --sni shop-shell-tcp.lvh.me --cert ~/client.pem --key ~/client.pem --user root -a <password>')
+    expect(t.psql).toBe('psql "host=shop-shell-tcp.lvh.me port=443 sslmode=require user=root dbname=postgres sslcert=$HOME/client.pem sslkey=$HOME/client.pem"')
+  })
   it('on another port: every command connects to it, the TLS name stays the name', () => {
     const t = P.connectTexts('shop-shell-tcp.lvh.me:8443', { ...opts, origin: 'https://p9m.lvh.me:8443' })
     expect(JSON.stringify(t)).not.toMatch(/\b443\b/)

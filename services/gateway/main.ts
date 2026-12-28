@@ -1,5 +1,8 @@
 import dns from 'node:dns'
 import type net from 'node:net'
+import { createSocketForGateway } from '../login/client'
+import type { ForGatewayApi } from '../login/forGateway'
+import { FOR_GATEWAY_SOCKET, forGatewaySocketPath } from '../login/invitesSocket'
 import { startTcpGateway } from '../tcpGateway'
 import { startTrafficKeepAlive } from '../trafficKeepAlive'
 import { createGatewayClient } from './client'
@@ -13,11 +16,14 @@ const EVERY_MS = 2_000
  * p9m-gateway: the sandboxes' -tcp and -docker addresses (services/tcpGateway.ts), apart from the web, which it asks about
  * everything. Without an answer no new connection gets anywhere, and what is open stays, as it was closed or not: the
  * web's restart ends no SSH session. It listens once it has the certificate.
+ *
+ * In strict every connection has to show a certificate, and p9m-login itself says whether that counts, before the web is
+ * asked for anything: who has none reaches this process and nothing behind it.
  */
-export function runGateway(o: { web: GatewayApi; host: () => Promise<string>; port?: number; everyMs?: number; log?: (line: string) => void }): { stop(): void; server(): net.Server | null } {
+export function runGateway(o: { web: GatewayApi; login: ForGatewayApi; host: () => Promise<string>; port?: number; everyMs?: number; log?: (line: string) => void }): { stop(): void; server(): net.Server | null } {
   const { web, log = line => console.log(`[tcp] ${line}`) } = o
   let timer: NodeJS.Timeout, over = false, unanswered = false
-  let closed = true, server: net.Server | null = null
+  let closed = true, ca: string | null = null, server: net.Server | null = null
   let pair: { id: string; key: string; cert: string } | null = null
 
   /** Tells the web of traffic every everyMs with any; now: at once too */
@@ -26,14 +32,16 @@ export function runGateway(o: { web: GatewayApi; host: () => Promise<string>; po
     if (now) tell()
     return startTrafficKeepAlive(lastTraffic, tell, everyMs)
   }
-  const resolve = (through: boolean) => async (sni: string, signal: AbortSignal, ip: string | null = null) => {
-    try { return await web.call('resolve', { sni, ip, through }, signal) } catch (err) { if (signal.aborted) return null; throw err }
+  const resolve = (through: boolean) => async (sni: string, signal: AbortSignal, ip: string | null = null, certificate: string | null = null) => {
+    try { return await web.call('resolve', { sni, ip, through, certificate }, signal) } catch (err) { if (signal.aborted) return null; throw err }
   }
   const listen = async () => startTcpGateway({
     port: o.port ?? GATEWAY_PORT, host: await o.host(), log,
     // Read for each connection: the web may have another one after its restart
     get key() { return pair!.key }, get cert() { return pair!.cert },
     closed: () => closed,
+    ca: () => ca,
+    counts: certificate => o.login.call('counts', { certificate }),
     resolve: resolve(false),
     // SSH: at once, as the sandbox may be about to fall asleep, then every 20 s: an idle_timeout may be under a minute
     keepAlive: keepAwake(false, 20_000, true),
@@ -46,6 +54,7 @@ export function runGateway(o: { web: GatewayApi; host: () => Promise<string>; po
     try {
       const now = await web.call('state', {})
       closed = now.closed
+      ca = now.ca
       if (now.pair !== pair?.id) pair = { id: now.pair, ...await web.call('pair', {}) }
       if (unanswered) log('the web service answers again')
       unanswered = false
@@ -71,6 +80,7 @@ export function runGateway(o: { web: GatewayApi; host: () => Promise<string>; po
 export function runAsProcess(): void {
   const gateway = runGateway({
     web: createGatewayClient({ path: gatewaySocketPath() }),
+    login: createSocketForGateway({ path: forGatewaySocketPath() ?? FOR_GATEWAY_SOCKET }),
     // On the network it shares with Traefik alone, not on the sandboxes'
     host: async () => (await dns.promises.lookup(GATEWAY_NAME, { family: 4 })).address,
   })

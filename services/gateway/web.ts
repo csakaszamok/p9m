@@ -1,26 +1,51 @@
 import crypto from 'node:crypto'
-import { strictNow } from '../consoleTls'
+import { isAdminOwner } from '../allowlist'
+import { mayOpen } from '../appAccess/level'
+import { heard, strictCa, strictNow } from '../consoleTls'
+import { login } from '../login/index'
+import { ownerOfSandbox } from '../sandboxPaths'
 import { tcpTlsCredentials } from '../tcpCert'
-import { resolveDockerHost, resolveTcpHost, sshSandboxOf } from '../tcpRoutes'
+import { resolveDockerHost, resolveTcpHost, sshSandboxOf, tcpSandboxOf } from '../tcpRoutes'
 import { findSandboxDirByHost, primeSablierSession } from '../wake'
 import type { GatewayApi, GatewayOps } from './wire'
+
+/**
+ * In strict: whether this certificate opens the name. Its sandbox's owner's own, an admin's, and the one for a program in
+ * that sandbox do. One for a sandbox's apps does not: it is for their visitors. p9m-login says what it is
+ */
+async function opens(sni: string, certificate: string): Promise<boolean> {
+  const sandbox = tcpSandboxOf(sni), owner = sandbox && ownerOfSandbox(sandbox)
+  if (!sandbox || !owner) return false
+  const c = await login().call('certificates.check', { certificate })
+  if (c.owner) return mayOpen('owner', { sub: c.owner, role: isAdminOwner(c.owner) ? 'admin' : 'user' }, owner)
+  return c.program && c.sandbox === sandbox
+}
 
 /** What the web says to p9m-gateway. The certificate is the one of the web's start: a new one in certs/ needs its restart */
 export function gatewayAnswers(o: { pair?: { key: string; cert: string } } = {}): GatewayApi {
   const { key, cert } = o.pair ?? tcpTlsCredentials()
   const pair = crypto.createHash('sha256').update(cert).update(key).digest('hex')
   const ops: { [K in keyof GatewayOps]: (args: GatewayOps[K]['in'], signal?: AbortSignal) => Promise<GatewayOps[K]['out']> } = {
-    // In strict (services/consoleTls.ts) nowhere, and nothing is woken: these addresses cannot ask for a certificate
-    resolve: async ({ sni, ip, through }, signal) => strictNow() ? null : through ? resolveDockerHost(sni, { signal }) : resolveTcpHost(sni, { signal, ip }),
+    // In strict (services/consoleTls.ts) only with a certificate that opens it, and nothing is woken without. A sandbox's
+    // dockerd cannot be asked for that one: nowhere
+    resolve: async ({ sni, ip, through, certificate }, signal) => {
+      if (strictNow() && (through || !certificate || !await opens(sni, certificate))) return null
+      return through ? resolveDockerHost(sni, { signal }) : resolveTcpHost(sni, { signal, ip })
+    },
     // Neither a sandbox's dockerd nor its SSH passes Sablier: its session is renewed here. No other TCP address keeps a
     // sandbox awake
     traffic: async ({ sni, through }) => {
-      const sandbox = strictNow() ? null : through ? findSandboxDirByHost(sni) : sshSandboxOf(sni)
+      const sandbox = !through ? sshSandboxOf(sni) : strictNow() ? null : findSandboxDirByHost(sni)
       if (sandbox) void primeSablierSession(sandbox, 1)
       return null
     },
-    // Traefik has no route there in strict. This ends what is open, too
-    state: async () => ({ closed: strictNow(), pair }),
+    // Closed in strict only without its CA. Not heard from p9m-login since the web's start: no answer, so what is open there
+    // stays as it is, and a new connection gets nowhere (resolve)
+    state: async () => {
+      if (strictNow() && !heard()) throw new Error('the login service has not said yet who gets in')
+      const ca = strictCa()
+      return { closed: strictNow() && !ca, ca, pair }
+    },
     pair: async () => ({ key, cert }),
   }
   return { call: (op, args, signal) => ops[op](args, signal) }
