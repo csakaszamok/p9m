@@ -29,7 +29,6 @@ const INTERNAL_ENV: Record<string, string> = {
 const NOT_ITS_READS: Record<string, string> = {
   HUB_TITLE: "hub/config.ts: the Hub's pages; the login service takes only its address",
   USER_CONSOLE: 'userHost.ts: which pages a user sees; the login service takes only the address',
-  APPS_DOMAIN: "uiHost.ts: a new sandbox's name against Purgatorium's own hosts",
   SANDBOXES_DIR: 'sandboxPaths.ts: core.ts takes only the pattern of a name',
   ARCHIVE_DIR: 'sandboxPaths.ts: core.ts takes only the pattern of a name',
   EXECUTOR_DATA_DIR: "dataPaths.ts: the executor's own folder, which the login service does not mount",

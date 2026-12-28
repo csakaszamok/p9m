@@ -1,13 +1,15 @@
-import { rawNameOf } from '../naming'
 import { tarFiles } from '../tar'
 
-/** What connects a project's folder to a sandbox where nobody gets in without a certificate (login/invites.ts). docker: where its Docker answers, with the port; null: it runs none */
-export interface ProjectAccess { sandbox: string; name: string; url: string; registry: string; docker: string | null; token: string; pem: string }
+/**
+ * What connects a project's folder to a sandbox where nobody gets in without a certificate (login/invites.ts).
+ * short: the sandbox's name in its addresses. docker: where its Docker answers, with the port; null: it runs none
+ */
+export interface ProjectAccess { sandbox: string; short: string; name: string; url: string; registry: string; docker: string | null; token: string; pem: string }
 
 const GUIDE = 'https://csakaszamok.github.io/p9m/latest/agent-guide/index.md'
 
-const dockerSection = (sandbox: string, docker: string) => {
-  const context = `p9m-${rawNameOf(sandbox) ?? sandbox}`
+const dockerSection = (short: string, docker: string) => {
+  const context = `p9m-${short}`
   return `## Docker in the sandbox
 
 \`client.pem\` opens the sandbox's own Docker too, without any other key. Only the \`docker\` command line is needed on this
@@ -23,12 +25,12 @@ Then \`docker --context ${context} compose up -d --build\` builds and runs in th
 (\`8080:8080\`) and let the app listen on 0.0.0.0: that gives it an address; a port published on 127.0.0.1 stays private.
 A Docker connection does not wake the sandbox: wake it first (\`-X POST … "$P9M_URL/sandboxes/$P9M_SANDBOX/start"\`). The
 context keeps its own copy of the certificate: with a new \`client.pem\`, or when one of that name is there from before,
-\`docker context rm ${context}\` first.
+\`docker context rm -f ${context}\` first.
 
 `
 }
 
-const readme = ({ sandbox, name, registry, docker }: ProjectAccess) => `# Purgatorium access: sandbox ${sandbox}
+const readme = ({ sandbox, short, name, registry, docker }: ProjectAccess) => `# Purgatorium access: sandbox ${sandbox}
 
 This folder lets a coding agent (Claude Code, Codex…) or you use this sandbox. Keep it in your project's folder, named
 \`.p9m\`. **It is a secret** (a token and a private key): its own \`.gitignore\` keeps it out of git; do not share it. Add
@@ -47,7 +49,7 @@ in Node \`https.request\` with the file's text as both \`cert\` and \`key\`.
 - What an agent can do with them: ${GUIDE}
 - The registry (${registry}) asks for the certificate too: https://csakaszamok.github.io/p9m/latest/web-ui/#programs
 
-${docker ? dockerSection(sandbox, docker) : ''}## When it stops working, or leaks
+${docker ? dockerSection(short, docker) : ''}## When it stops working, or leaks
 
 In Purgatorium: Access tokens → revoke the token "${name}", and Settings → mTLS certificates → revoke the certificate of
 the same name. Then the sandbox → Let your agent deploy… → Connect a project gives a new folder.

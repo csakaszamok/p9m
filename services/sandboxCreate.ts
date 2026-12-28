@@ -3,6 +3,7 @@ import { byAdminScript } from './login/context'
 import { RAW_NAME } from './naming'
 import { sandboxService } from './sandbox'
 import { withPublicPorts } from './publicPorts'
+import { withoutDeadKeys } from './dockerByCertificate'
 import { reserveSandboxSlot } from './quota'
 import yaml from 'js-yaml'
 import { isAdmin } from './canAccess'
@@ -156,7 +157,7 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
     // The executor picks the name; a restore has its own
     const result = await sandboxService.createSandbox(p, { ...(restoreJob !== undefined || fromBackup ? { rawName: name } : {}), innerStack, idleTimeout: idle, deepSleepAfter: deep, owner, template: templateName, runtime: runtimeName, sshKeys, limits, ...(mounts ? { mounts } : {}), ...(restoreJob ? { restoreJob } : {}) })
     recordSandboxCreated(owner)
-    return Response.json(withPublicPorts(result), { status: 201 })
+    return Response.json(withPublicPorts(withoutDeadKeys(result)), { status: 201 })
   } catch (err) {
     // Before anything was made: a 503 or a 401 (webAnswer.ts)
     throwSignIn(err)

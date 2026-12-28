@@ -69,6 +69,11 @@ Compare by host name (`https://P9M.example.com/` and `p9m.example.com` are the s
 scheme, the case and a trailing `/`) and by the sandbox's name without its `p9m-` (`p9m-shop` and `shop` are the
 same).
 
+- **With `.p9m/client.pem` in the folder and no `.p9m/docker/`** (the user got it from **Connect a project**): that one
+  file is the way in, for the token's calls and for Docker. Below, add `--cert .p9m/client.pem` to every `curl`
+  (`curl.exe` and Git Bash's `curl` cannot use it: WSL's curl, or a few lines of Python), and make a context with `cert`
+  and `key` both that file, without `ca`. When the link is broken no code helps: ask the user for a new folder, from
+  the sandbox in Purgatorium → **Let your agent deploy…** → **Connect a project**, and stop.
 - **The same Purgatorium, and no sandbox named or the same one** (no `--template`): this is the sandbox the user
   means. Check that it works, with the context named as `P9M_SANDBOX`:
 

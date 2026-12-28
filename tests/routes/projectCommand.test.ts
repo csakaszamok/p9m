@@ -9,6 +9,7 @@ vi.stubEnv('HOST_DOMAIN', 'x.test')
 vi.stubEnv('PUBLIC_URL', 'https://p9m.x.test')
 vi.stubEnv('ACCESS_TOKENS_FILE', path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-command-')), 'access-tokens.json'))
 process.env.TRAEFIK_DYNAMIC_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-commanddyn-'))
+const BOXES = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-commandboxes-'))
 /** Whose sandbox the list says it is */
 let listed = 'admin'
 vi.mock('../../services/access', () => ({
@@ -40,6 +41,14 @@ describe('POST /sandboxes/:name/project-command', () => {
     listed = 'ann@x.test'
     expect((await ask()).status).toBe(201)
     expect(asked).toEqual([{ sandbox: 'p9m-shop', docker: true }, { sandbox: 'p9m-shop', docker: true, owner: 'ann@x.test' }])
+  })
+  it("whether it runs a Docker goes by the sandbox's own file", async () => {
+    vi.stubEnv('SANDBOXES_DIR', BOXES)
+    const dir = path.join(BOXES, 'admin', 'p9m-vm')
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, 'docker-compose.yml'), "services:\n  sandbox:\n    labels: { p9m.docker: 'false', p9m.apps: declared }\n")
+    expect((await ask('p9m-vm')).status).toBe(201)
+    expect(asked).toEqual([{ sandbox: 'p9m-vm', docker: false }])
   })
   it('never with a personal token, and not for a sandbox one does not have', async () => {
     const { token } = createToken('admin', 'laptop', '90d')

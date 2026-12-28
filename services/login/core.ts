@@ -1,6 +1,7 @@
 import { createPublicKey } from 'node:crypto'
 import { adminLoginEnabled } from '../adminLogin'
 import { tcpHost } from '../domains'
+import { rawNameOf } from '../naming'
 import { hubEnabled } from '../hub/config'
 import { hubAllowed, isAdminOwner, oidcAdmin, purgatoriumSignInRefusal, sessionRole, subAllowed } from '../allowlist'
 import type { Check } from '../executor/schema'
@@ -201,7 +202,7 @@ export function createLoginCore(o: { env?: NodeJS.ProcessEnv; now?: () => number
       // Nobody gets it: it must not count
       if (!made || 'error' in made) takeToken(id, undefined, tokensFile())
     }
-    return 'error' in made ? made : { sandbox, name, url: userUrl(env), registry: publicHost(registryHost(env), 'https', env), docker: docker ? publicTcp(tcpHost(sandbox, 'docker', env), env) : null, token, pem: made.pem }
+    return 'error' in made ? made : { sandbox, short: rawNameOf(sandbox) ?? sandbox, name, url: userUrl(env), registry: publicHost(registryHost(env), 'https', env), docker: docker ? publicTcp(tcpHost(sandbox, 'docker', env), env) : null, token, pem: made.pem }
   })
   const invites: InvitesApi = {
     call: async (op, args) => {

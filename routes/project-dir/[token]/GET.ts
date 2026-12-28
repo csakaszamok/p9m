@@ -18,6 +18,7 @@ export const openapi = {
   tags: ['sandboxes'],
   responses: {
     200: { description: 'application/x-tar' },
+    409: { description: 'The server lets nobody in without a client certificate, and no Docker keys are given out: Connect a project instead. The link is not used up' },
     410: { description: 'The link has expired or was used, its sandbox is gone, everyone was signed out since, or the token that asked for it was revoked' },
     500: { description: "The sandbox's Docker keys cannot be read or do not belong together: the link is used up" },
     503: { description: 'Purgatorium cannot give them just now: the link is used up' },

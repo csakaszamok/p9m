@@ -212,6 +212,7 @@ describe('where nobody gets in without a client certificate', () => {
   it('no link; one from before gives nothing, keeps its token unmade, and says where to go', async () => {
     const { url } = await (await ask('p9m-shop')).json()
     const init = await initLink('bob@example.com', 'p9m-shop', which('p9m-shop', 'bob@example.com'))
+    const before = listTokens('bob@example.com')
     asked.mockClear()
     ca = 'the CA'
     try {
@@ -222,8 +223,8 @@ describe('where nobody gets in without a client certificate', () => {
         expect([got.status, await got.text()]).toEqual([409, expect.stringMatching(/^This server .*Connect a project\n$/)])
       }
     } finally { ca = null }
-    expect(asked.mock.calls.filter(([, op]) => String(op).startsWith('dockerKeys'))).toEqual([])
-    expect(listTokens('bob@example.com')).toEqual([])
+    expect(asked.mock.calls.filter(([, op]) => op === 'inner.keys')).toEqual([])
+    expect(listTokens('bob@example.com')).toEqual(before)
   })
 })
 

@@ -330,6 +330,9 @@ services:
       P9M_API_PORT: ${P9M_API_PORT:-}
       UI_HOST: ${UI_HOST:-}
       USER_HOST: ${USER_HOST:-sbx.${HOST_DOMAIN:-lvh.me}}
+      # And of a sandbox's Docker, which it writes into a project's folder
+      APPS_DOMAIN: ${APPS_DOMAIN:-}
+      SANDBOX_PREFIX: ${SANDBOX_PREFIX:-p9m}
     networks: [login-net]
     read_only: true
     tmpfs: [/tmp]

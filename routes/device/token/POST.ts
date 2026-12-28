@@ -22,7 +22,7 @@ export const openapi = {
     200: { description: '{ status: approved, sandbox, name, url, expires_in, command, context_commands }, once; name: the sandbox as the user knows it (in its addresses, in /p9m:init). For a desktop request: { status: approved, token, expires_at, name }, once: a creator token. previous_token (optional): the desktop\'s old creator token, which the new one replaces, keeping its sandboxes. A desktop request for a sandbox (to open it): previous_token is required, the new token reaches that sandbox too, ssh_key (optional, the desktop\'s public key) gets into it, and the answer adds sandbox (its full name), and ssh_key_error when the key could not be added: the token works all the same (without sandbox: it was deleted while the token was made)' },
     400: { description: 'device_code or code missing, previous_token or ssh_key not a string, ssh_key not a public key or over 8192 bytes, a desktop request for a sandbox without the desktop\'s own previous_token (none of these uses the approval up: ask again with the same codes), or { status: wrong, tries_left }: not the code (5 wrong ones end the request)' },
     403: { description: '{ status: denied }' },
-    409: { description: '{ status: pending }: not approved yet; { error }: previous_token\'s list of sandboxes is full' },
+    409: { description: '{ status: pending }: not approved yet; { error }: previous_token\'s list of sandboxes is full, or the server lets nobody in without a client certificate since: no keys are given out, not for a desktop request' },
     410: { description: '{ status: expired }: unknown, expired, used, too many wrong codes, everyone was signed out since the approval, or the sandbox was deleted since (also when there is a new one of its name)' },
   },
 }

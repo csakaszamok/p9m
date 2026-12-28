@@ -61,7 +61,7 @@ describe('what a device without a certificate reaches', () => {
     expect(await ask(d, 'HEAD', '/invite')).toMatchObject({ status: 200, body: '' })
   })
   it("a project's folder, to the command alone, as a tar without a trace in a cache", async () => {
-    const PROJECT = { sandbox: 'p9m-shop', name: 'project 2027-01-15', url: 'https://sbx.x.test', registry: 'registry.x.test', docker: 'shop-docker-tcp.x.test:443', token: 'p9m_secret', pem: 'PEM\n' }
+    const PROJECT = { sandbox: 'p9m-shop', short: 'shop', name: 'project 2027-01-15', url: 'https://sbx.x.test', registry: 'registry.x.test', docker: 'shop-docker-tcp.x.test:443', token: 'p9m_secret', pem: 'PEM\n' }
     const invites = fake(op => op === 'project' ? PROJECT : null), d = await opened(invites)
     const post = (body: string) => raw(d, from('2001:db8::7') + request('POST', '/project', body, 'Content-Type: application/x-www-form-urlencoded\r\n'))
     const text = await post(`code=${CODE}`), tar = text.slice(text.indexOf('\r\n\r\n') + 4)
