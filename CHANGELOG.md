@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.29.8-preview] - 2026-12-29
+
+The strict mode for client certificates: once you turn it on, nobody gets in from outside without one. Take this release's `docker-compose.yml`.
+
 ### Added
 
 - **A strict mode for client certificates:** Traefik lets nobody in from outside without one, so a stranger does not get as far as Purgatorium or a sandbox at all. SSH into a sandbox and its other `-tcp` addresses then need a certificate too: the owner's, an admin's, or one for a program in that sandbox; **Connect…** shows the commands. The `-docker` addresses are closed in it, and a sandbox does not see the console ([Security](docs/security.md#strict)). Turn it on under **Settings → mTLS certificates**, once everyone is asked for one ([Let nobody in without one](docs/web-ui.md#let-nobody-in-without-one)). It does not go on while a port of Purgatorium's own, such as `8081`, is open to other machines.
