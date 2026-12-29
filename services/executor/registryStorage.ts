@@ -9,6 +9,12 @@ import { RAW_NAME } from '../naming'
  */
 const storageDir = () => process.env.REGISTRY_DATA_DIR ?? '/registry-data'
 const repositories = () => path.join(storageDir(), 'docker', 'registry', 'v2', 'repositories')
+const blobs = () => path.join(storageDir(), 'docker', 'registry', 'v2', 'blobs')
+/** For who looks into it: where it keeps the repositories and the blobs. An error when it is not mounted */
+export function openStorage(): { repositories: string; blobs: string } {
+  mounted()
+  return { repositories: repositories(), blobs: blobs() }
+}
 
 /** Not mounted (an older docker-compose.yml), or not to be read: an error, never "no images" */
 function mounted(): void {

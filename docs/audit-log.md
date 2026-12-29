@@ -111,7 +111,7 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 | `server.restore.started` | `restore-backups.mjs` starts restoring sandboxes after a lost server |
 | `server.restore.finished` | It is done (`restored`, `failed`) |
 | `registry.login` | A login to the registry is refused (status `429`: too many wrong passwords for that sandbox) |
-| `registry.push_token` | The registry gives out a token that may push (`repository`). Tokens for pulls are not recorded |
+| `registry.push_token` | The registry gives out a token that may push (`repository`); with status `413` it is refused, for the sandbox has as much there as it may. Tokens for pulls are not recorded |
 | `registry.push` | The registry reports a pushed image (`repository`, `digest`), with who pushed it when the registry names them |
 | `registry.gc` | The registry's weekly garbage collection ran |
 | `hub.feed_key.create` | The admin makes a new Hub feed link (the old one stops working) |

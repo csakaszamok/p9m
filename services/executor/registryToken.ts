@@ -7,13 +7,15 @@ import type { Principal } from '../principal'
 import { registryHashOf } from '../registryPasswords'
 import { ownerOfSandbox } from '../sandboxPaths'
 import { ExecutorError } from './errors'
-import type { Handler, OpIn } from './ops'
+import type { Handler, OpIn, RegistryUsage } from './ops'
 import { registryKey, type RegistryKey } from './registryKey'
+import { registryLimit, registryUsage } from './registryUse'
 import type { RegistryAccess } from './types'
 
 /**
  * The registry's tokens (registry.token): who gets what, and the signature. A user is believed by their proof only, a
  * sandbox by its password; the web's bare word is good for a pull. So a web that was broken into changes no image.
+ * And no push for a sandbox that has as much there as it may (registryUse.ts).
  */
 
 /** A registry bearer token for `subject` granting exactly `access`, for 5 minutes and for this server's registry. sandbox: whose
@@ -153,14 +155,29 @@ export interface TokenDeps {
   /** For the limits, in ms: a clock nobody sets */
   now: () => number
   key: () => RegistryKey
+  /** What a sandbox (its raw name) has in the registry, of what it may */
+  usage: (raw: string) => Promise<RegistryUsage>
 }
 
+/** Not counted where there is no limit */
+const usageForPush = async (raw: string): Promise<RegistryUsage> => registryLimit().bytes === null ? { used: 0, loose: 0, limit: null, full: null } : registryUsage(raw)
+
 export function createRegistryToken(given: Partial<TokenDeps> = {}): Handler<'registry.token'> {
-  const d: TokenDeps = { ownerOf: ownerOfSandbox, hashOf: user => ownerOfSandbox(sandboxName(user)) === null ? null : registryHashOf(user), verify: verifyPassword, now: () => performance.now(), key: registryKey, ...given }
+  const d: TokenDeps = { ownerOf: ownerOfSandbox, hashOf: user => ownerOfSandbox(sandboxName(user)) === null ? null : registryHashOf(user), verify: verifyPassword, now: () => performance.now(), key: registryKey, usage: usageForPush, ...given }
   const check = passwords(d)
   return async (caller, asked) => {
-    const token = (who: Who, subject: string, as: 'admin' | 'owner' | 'sandbox' | 'system', sandbox?: string) => {
+    const token = async (who: Who, subject: string, as: 'admin' | 'owner' | 'sandbox' | 'system', sandbox?: string) => {
       const access = grantFor(who, asked, d.ownerOf)
+      // A sandbox that has all it may have pushes nothing more, whoever asks; pulls and deletes go on. Refused, not a
+      // token without the push: Docker would say only that access is denied
+      const seen = new Set<string>()
+      for (const { type, name, actions } of access) {
+        const raw = name.split('/')[0]
+        if (type !== 'repository' || !actions.includes('push') || seen.has(raw) || d.ownerOf(sandboxName(raw)) === null) continue
+        seen.add(raw)
+        const usage = await d.usage(raw)
+        if (usage.full) return { refused: 'full' as const, repo: name, ...usage }
+      }
       return { token: issueToken(subject, access, Date.now(), d.key(), sandbox), access, who: as }
     }
     if (caller.role === 'system') {

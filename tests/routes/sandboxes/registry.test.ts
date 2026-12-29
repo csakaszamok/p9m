@@ -30,6 +30,18 @@ describe('sandbox registry', () => {
     expect(body.repos).toEqual([{ repo: 'shop/todo', versions: [expect.objectContaining({ digest: 'sha256:a', state: 'flagged' })] }])
     expect(body.registry).toBe('registry.lvh.me')
   })
+  it('says how much of its limit they take; without that when it cannot be counted', async () => {
+    const list = async () => (await get(new Request('http://localhost/sandboxes/p9m-shop/registry', { headers: h }))).json()
+    const usage = { used: 5, loose: 1, limit: 10, full: null }
+    tokens.mockResolvedValueOnce(usage)
+    expect((await list()).usage).toEqual(usage)
+    expect(tokens.mock.calls).toEqual([[expect.objectContaining({ sub: 'u@example.com', sandbox: 'p9m-shop' }), 'registry.usage', { name: 'p9m-shop' }]])
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    tokens.mockRejectedValueOnce(new Error('not mounted'))
+    expect(await list()).toMatchObject({ usage: null, repos: [{ repo: 'shop/todo' }] })
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('p9m-shop'), 'not mounted')
+    warn.mockRestore()
+  })
   it('deletes a version in the registry and forgets it', async () => {
     const res = await del(new Request('http://localhost/sandboxes/p9m-shop/registry/todo/sha256:a', { method: 'DELETE', headers: h }))
     expect(res.status).toBe(200)

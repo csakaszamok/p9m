@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vite
 import fs from 'fs'
 import path from 'path'
 import { tempAuditLog } from '../helpers/auditLog'
+import type { RegistryUsage } from '../../services/executor/ops'
 
 vi.stubEnv('ADMIN_TOKEN', 'admin-secret')
 vi.mock('../../services/tokens', () => ({ resolveToken: vi.fn((t: string) => t === 'p9m_scoped' ? { owner: 'alice', sandbox: 'p9m-shop' } : t === 'p9m_alice' ? { owner: 'alice', sandbox: null, creator: null } : t === 'p9m_creator' ? { owner: 'alice', sandbox: null, creator: ['p9m-mine'] } : null) }))
@@ -25,6 +26,9 @@ const req = (scope: string, auth?: string) => new Request(`http://localhost/v2/a
 
 /** Alice's shop, as p9m-executor finds it */
 const SHOP = path.join(process.env.SANDBOXES_DIR!, 'alice', 'p9m-shop')
+const GB = 1024 ** 3
+/** What Alice's shop has in the registry */
+let usage: RegistryUsage
 /** What the web asked the executor for */
 let asked: Array<{ caller: { role: string }; args: Record<string, unknown> }> = []
 beforeEach(() => {
@@ -33,7 +37,8 @@ beforeEach(() => {
   fs.writeFileSync(path.join(SHOP, 'docker-compose.yml'), 'services:\n  sandbox:\n    labels:\n      p9m.owner: alice\n')
   asked = []
   // One for each test: it counts the wrong passwords
-  const handler = createRegistryToken()
+  usage = { used: 0, loose: 0, limit: 10 * GB, full: null }
+  const handler = createRegistryToken({ usage: async () => usage })
   setExecutorForTests(checked(createInProcessExecutor({ 'registry.token': (caller, args) => { asked.push({ caller, args }); return handler(caller, args) } })))
 })
 afterEach(() => { setExecutorForTests(null); fs.rmSync(SHOP, { recursive: true, force: true }) })
@@ -107,6 +112,20 @@ describe('GET /v2/auth and the login service', () => {
   })
 })
 
+describe('GET /v2/auth for a sandbox whose images take all they may', () => {
+  const says = async (scope: string) => { const res = await get(req(scope, 'shop:regpw')); return [res.status, (await res.json()).errors] }
+  it('a push: 413, and a message that Docker shows; a pull and a login go on', async () => {
+    usage = { used: 10.5 * GB, loose: 0, limit: 10 * GB, full: 'images' }
+    expect(await says('repository:shop/todo:pull,push')).toEqual([413, [{ code: 'DENIED', message: 'the images of shop take 10.5 GB of the registry, and 10 GB is the most they may (SANDBOX_REGISTRY): delete versions you do not need, then push again' }]])
+    expect((await get(req('repository:shop/todo:pull', 'shop:regpw'))).status).toBe(200)
+    expect((await get(req('', 'shop:regpw'))).status).toBe(200)
+  })
+  it('too much deleted since the last cleaning', async () => {
+    usage = { used: 1 * GB, loose: 19 * GB, limit: 10 * GB, full: 'loose' }
+    expect(await says('repository:shop/todo:push')).toEqual([413, [{ code: 'DENIED', message: 'shop has too much in the registry that is in none of its images any more (19 GB, deleted, replaced or never finished): the weekly cleaning takes it, push again after that' }]])
+  })
+})
+
 describe('GET /v2/auth: what the web passes on', () => {
   const bothOf = async (scope: string, login?: string) => (await payload(await get(req(scope, login)))).access
   it('never a delete, also for the admin and an owner: only the console deletes', async () => {
@@ -171,6 +190,15 @@ describe('GET /v2/auth, the audit log', () => {
     expect(await log.events()).toEqual([])
   })
 
+  it('a push refused because the sandbox is full: registry.push_token, failed', async () => {
+    usage = { used: 10 * GB, loose: 0, limit: 10 * GB, full: 'images' }
+    await get(req('repository:shop/todo:pull,push', 'alice:p9m_alice'))
+    await get(req('repository:shop/todo:pull,push', 'shop:regpw'))
+    expect((await log.events()).map(e => [e.action, e.outcome, e.status, e.actor.sub, e.actor.via, e.detail])).toEqual([
+      ['registry.push_token', 'failed', 413, 'alice', 'token', { repository: 'shop/todo' }],
+      ['registry.push_token', 'failed', 413, 'alice', 'registry-password', { repository: 'shop/todo' }],
+    ])
+  })
   it('a token with push rights: registry.push_token with the repository, the token\'s owner as actor', async () => {
     await get(req('repository:shop/todo:pull,push', 'alice:p9m_alice'))
     const evs = await log.events()

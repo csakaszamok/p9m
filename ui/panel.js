@@ -787,14 +787,26 @@
       <p class="ov-note">Deleted sandboxes are restored on their owners' Backups page; the admin's own on <a href="/backups">yours</a>.</p></section>`
   }
 
+  /** Above its images: how much of what it may have in the registry they take, and what to do when nothing more can be pushed */
+  function registryUse(u) {
+    if (!u) return ''
+    const share = shareOf(u.used, u.limit)
+    const level = u.full || share >= 95 ? 'disk-full' : share >= 80 ? 'warn' : ''
+    const loose = u.loose >= 1024 ** 2 ? `, and ${fmtBytes(u.loose)} of deleted, replaced or unfinished ones are there until the weekly cleaning` : ''
+    const full = u.full === 'images' ? 'Nothing more can be pushed: delete versions that are not needed, then push again.'
+      : u.full ? 'Nothing more can be pushed until the weekly cleaning: there is too much of deleted, replaced or unfinished images.' : ''
+    return `<p class="muted">Images: <span${level ? ` class="${level}"` : ''}>${fmtBytes(u.used)}${u.limit ? ` of ${fmtBytes(u.limit)}` : ''}</span>${loose}</p>${full ? `<p class="disk-full">⚠ ${full}</p>` : ''}`
+  }
+
   /** The Registry tab: the sandbox's images, their scan results, and whether they can be pulled without a login. */
   function registryTable(d, sandbox) {
-    if (!d.repos.length) return `<p class="muted">No images yet — push one: <code>docker push ${esc(d.registry)}/${esc(sandbox)}/&lt;app&gt;:1</code></p>`
+    const use = registryUse(d.usage)
+    if (!d.repos.length) return `${d.usage && (d.usage.full || d.usage.loose) ? use : ''}<p class="muted">No images yet — push one: <code>docker push ${esc(d.registry)}/${esc(sandbox)}/&lt;app&gt;:1</code></p>`
     const state = v => v.state === 'clean' ? '<span class="ok">clean</span>'
       : v.state === 'flagged' ? '<span class="warn">flagged</span>'
       : v.state === 'error' ? `<span class="warn" title="${esc(v.error || '')}">scan failed</span>`
       : '<span class="muted">scanning…</span>'
-    return d.repos.map(r => {
+    return use + d.repos.map(r => {
       const app = r.repo.split('/').slice(1).join('/')
       const clean = r.versions.length > 0 && r.versions.every(v => v.state === 'clean')
       const access = !d.public_pull ? 'private — a login is needed to pull' : clean ? 'public — anyone can pull' : 'private — not pullable without a token'

@@ -4,6 +4,7 @@ import { publicPullOn } from '../../../services/registryAccess'
 import { proveAlso, type Proved } from '../../../services/login/context'
 import { publicPullAllowed } from '../../../services/registryScans'
 import type { Principal } from '../../../services/principal'
+import { formatBytes } from '../../../services/resources'
 import { PASSWORD_MAX, RAW_NAME, REPO_MAX, REPO_NAME, REPOS_MAX, sandboxName } from '../../../services/naming'
 import { audited } from '../../../services/audit/audited'
 import { recordEvent, recordUnauthenticated } from '../../../services/audit/index'
@@ -21,6 +22,16 @@ const tooMany = () => Response.json(
   { errors: [{ code: 'TOOMANYREQUESTS', message: 'too many wrong passwords for this sandbox: try again in a minute' }] },
   { status: 429, headers: { 'Retry-After': '60' } },
 )
+
+type Full = Extract<OpOut<'registry.token'>, { refused: 'full' }>
+/** 413 and not 403: where Docker shows only the status (the containerd image store), that says what is wrong too */
+function full({ repo, used, loose, limit, full: what }: Full): Response {
+  const raw = repo.split('/')[0]
+  const message = what === 'images'
+    ? `the images of ${raw} take ${formatBytes(used)} of the registry, and ${formatBytes(limit!)} is the most they may (SANDBOX_REGISTRY): delete versions you do not need, then push again`
+    : `${raw} has too much in the registry that is in none of its images any more${loose ? ` (${formatBytes(loose)}, deleted, replaced or never finished)` : ''}: the weekly cleaning takes it, push again after that`
+  return Response.json({ errors: [{ code: 'DENIED', message }] }, { status: 413 })
+}
 
 type Want = OpIn<'registry.token'>['want']
 type Asked = Pick<OpIn<'registry.token'>, 'want' | 'catalog' | 'public'>
@@ -44,7 +55,7 @@ function parseScope(scope: string): { want: Want; catalog: boolean } {
 const refusedActor = (user: string, via: 'token' | 'registry-password') => (): Actor =>
   RAW_NAME.test(user) && sandboxOwner(sandboxName(user)) !== undefined ? { sub: user, via } : ANONYMOUS
 
-type Found = { token: Token; actor: () => Actor } | { refused: 'password' | 'too many'; actor: () => Actor }
+type Found = { token: Token; actor: () => Actor } | { full: Full; actor: () => Actor } | { refused: 'password' | 'too many'; actor: () => Actor }
 
 /**
  * A token for Basic credentials: the admin token or a p9m token (any user name), whose proof the executor checks, or a
@@ -69,8 +80,9 @@ async function tokenFor(authHeader: string, asked: Asked, signal: AbortSignal): 
   const p = proved?.principal
   if (p && !p.creator) {
     const out = await executor().call(p, 'registry.token', asked, { signal })
-    if ('refused' in out) return { refused: out.refused, actor: () => actorOf(p) }
-    return { token: out, actor: () => actorOf(p) }
+    const actor = () => actorOf(p)
+    if (!('refused' in out)) return { token: out, actor }
+    return out.refused === 'full' ? { full: out, actor } : { refused: out.refused, actor }
   }
   if (isToken) return { refused: 'password', actor: refusedActor(user, 'token') } // a creator token is no registry credential
   const actor = refusedActor(user, 'registry-password')
@@ -78,12 +90,13 @@ async function tokenFor(authHeader: string, asked: Asked, signal: AbortSignal): 
   const out = RAW_NAME.test(user) && password.length <= PASSWORD_MAX && !/[\u0000-\u001f\u007f]/.test(password)
     ? await executor().call(systemCaller('registry'), 'registry.token', { ...asked, password: { user, password } }, { signal })
     : { refused: 'password' as const }
-  if ('refused' in out) {
+  if ('refused' in out && out.refused !== 'full') {
     if (out.refused === 'password' && failed) throw failed.err
     return { refused: out.refused, actor }
   }
   const sandbox = sandboxName(user)
-  return { token: out, actor: () => ({ sub: sandboxOwner(sandbox) ?? user, via: 'registry-password', scope: sandbox }) }
+  const known = (): Actor => ({ sub: sandboxOwner(sandbox) ?? user, via: 'registry-password', scope: sandbox })
+  return 'refused' in out ? { full: out, actor: known } : { token: out, actor: known }
 }
 
 const actorOf = (p: Principal): Actor => p.via === 'admin-token' ? { sub: 'admin', role: 'admin', via: 'admin-token' }
@@ -100,7 +113,7 @@ function record(req: Request, action: string, outcome: Outcome, status: number, 
       ...(repository ? { detail: { repository: repository.slice(0, 512) } } : {}),
     }
     // A refused login can come from anyone: limited per address, and who it is looked up only for one that is written
-    if (outcome === 'ok') void recordEvent({ ...event, actor: actor() })
+    if (outcome !== 'denied') void recordEvent({ ...event, actor: actor() })
     else recordUnauthenticated({ ...event, actor: ANONYMOUS }, () => ({ actor: actor() }))
   } catch { /* never mind */ }
 }
@@ -130,6 +143,10 @@ export default audited('GET v2/auth', async (req: Request): Promise<Response> =>
     const many = found.refused === 'too many'
     record(req, 'registry.login', 'denied', many ? 429 : 401, found.actor)
     return many ? tooMany() : unauthorized()
+  }
+  if ('full' in found) {
+    record(req, 'registry.push_token', 'failed', 413, found.actor, found.full.repo)
+    return full(found.full)
   }
   const { token, actor } = found
   // Pull-only tokens are not recorded: several per pull, and a pull changes nothing
