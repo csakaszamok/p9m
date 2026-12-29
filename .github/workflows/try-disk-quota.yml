@@ -29,7 +29,8 @@ jobs:
       - uses: ./.github/actions/docker-mirror
       # With containerd's store, services built side by side with one new tag fail each other ("already exists")
       - if: matrix.store == 'containerd'
-        run: docker pull -q "$(sed -n 's|^ *image: \(.*/p9m:\)${P9M_VERSION:-\(.*\)}|\1\2|p' docker-compose.yml | head -1)"
+        run: |
+          docker pull -q "$(sed -n 's|^ *image: \(.*/p9m:\)${P9M_VERSION:-\(.*\)}|\1\2|p' docker-compose.yml | head -1)"
       - uses: ./.github/actions/gvisor-stack
         with:
           p9m-token: ${{ env.P9M_TOKEN }}

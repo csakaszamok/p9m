@@ -110,4 +110,20 @@ l=$(docker inspect -f '{{with .GraphDriver}}{{if .Data}}{{.Data.UpperDir}} {{.Da
 ID=4243; find $l -xdev -type d -exec chattr -p $ID +P {} +; limit 51200; out=$(docker start -a "$c" 2>&1); note "$out"
 grep -q 'Quota exceeded' <<<"$out" && ok "stopped at $(used) of $LIMIT KB" || bad "not stopped: $(used) KB"
 s=$(date +%s%N); setquota -P 4244 0 1000 0 0 "$FS"; note "one setquota: $((($(date +%s%N) - s) / 1000000)) ms"
+part "numbered while it runs and writes: a second sandbox, all from a container without the disk's device"
+gcc -O2 -static -Wall -o /tmp/number tests/try/number.c || exit 1
+S=$(curl -sf -X POST -H 'Content-Type: application/json' -H "$AUTH" -d '{"template":"starter"}' "$API/sandboxes" | jq -er .name) || exit 1
+for _ in $(seq 1 60); do in_sb 'docker ps -q' | grep -q . && break; sleep 3; done; CID=$(docker inspect -f '{{.Id}}' "$S") ID=4250
+for d in /var/w /root/w /var/lib/docker/w; do docker exec -d "$S" sh -c "mkdir -p $d; i=0; while [ ! -e /root/stop ]; do mkdir -p $d/\$i/a/b; echo x > $d/\$i/a/b/f; mv $d/\$i/a/b/f $d/\$i/g || echo \$i >> /root/moves; [ \$((i % 7)) != 0 ] || rm -rf $d/\$((i - 3)); i=\$((i+1)); done; echo $d \$i >> /root/made"; done
+sleep 5
+# As a service would find them: the volumes by Docker's names, the layer in the host's list of mounts
+LAYER=$(docker run --rm --network none --cap-drop ALL -v /proc:/host/proc:ro ghcr.io/csakaszamok/alpine:3.22 cat /host/proc/1/mountinfo | grep "$CID" | grep -oE '(upper|work)dir=[^, ]+' | cut -d= -f2 | sort -u | tr '\n' ' '); note "layer by mountinfo: $LAYER"
+own=(); for d in $(docker volume ls -q --filter "label=com.docker.compose.project=$S" | xargs docker volume inspect -f '{{.Mountpoint}}') $LAYER "/var/lib/docker/containers/$CID"; do own+=("$d"); done
+tool() { docker run --rm --network none --cap-drop ALL --cap-add SYS_ADMIN --cap-add FOWNER --cap-add DAC_READ_SEARCH -v /tmp/number:/number:ro -v /var/lib/docker:/var/lib/docker -v /var/lib/containerd:/var/lib/containerd ghcr.io/csakaszamok/alpine:3.22 /number "$@" 2>&1; }
+time note "$(tool number $ID "${own[@]}")"; note "again: $(tool number $ID "${own[@]}")"
+note "$(tool limit $ID 2000000 500000 "${own[0]}")"; sleep 5; in_sb 'touch /root/stop'; sleep 3
+note "$(in_sb 'cat /root/made; echo "moves refused meanwhile: $(cat /root/moves 2>/dev/null | wc -l)"')"
+missing=$(lsattr -R -a -p "${own[@]}" 2>/dev/null | awk -v id="$ID" 'NF >= 3 && $1 ~ /^[0-9]+$/ && $1 != id && $NF !~ /\/\.\.$/'); [ -z "$missing" ] && ok "nothing without the number" || bad "without it: $(wc -l <<<"$missing"): $(head -3 <<<"$missing")"
+note "$(tool use $ID "${own[0]}"); du: $(du -skc "${own[@]}" | tail -1 | cut -f1) KB"
+note "$(tool limit $ID $(($(used) + 51200)) 0 "${own[0]}")"; out=$(in_sb 'dd if=/dev/zero of=/var/big bs=1M count=200 conv=fsync'); grep -q 'Quota exceeded' <<<"$out" && ok "the limit holds" || bad "$out"
 echo; echo "BAD: $BAD"
