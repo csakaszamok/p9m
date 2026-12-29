@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.29.10-preview] - 2026-12-29
+
+The images of removed sandboxes no longer fill the registry for ever, and many sleeping sandboxes cost the server less. Take this release's `docker-compose.yml`.
+
 ### Added
 
 - **A removed sandbox's images go from the registry by themselves** 30 days after the delete, but not while its backups are kept. The admin sees the day on the Overview, each owner on the **Archived** page. `REGISTRY_KEEP_DELETED` sets another number of days, or `off`. Images of sandboxes removed before this release have 30 days from its first start; with `REGISTRY_PUBLIC_PULL=true` nobody can pull them after that ([A removed sandbox's name and images](docs/security.md#a-removed-sandboxs-name-and-images)). Take this release's `docker-compose.yml`: with an older one nothing is deleted.
