@@ -38,9 +38,9 @@ export function hasNamespace(raw: string): boolean {
 }
 
 /** Those of these namespaces that nothing is in: the web forgets what it knew of their images */
-export function goneNamespaces(names: string[]): string[] {
+export function goneNamespaces(raws: string[]): string[] {
   const there = new Set(namespaces())
-  return names.filter(n => !there.has(n))
+  return raws.filter(raw => !there.has(raw))
 }
 
 /** Its manifests and tags, and its links to layers: from then on the registry knows none of its images */

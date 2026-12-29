@@ -251,8 +251,8 @@ export interface ExecutorOps {
   }
   /** What the sandbox has in the registry, of what it may (SANDBOX_REGISTRY) */
   'registry.usage': { in: { name: string }; out: RegistryUsage }
-  /** Those of these namespaces that nothing is in any more: the web forgets its scan records of them */
-  'registry.gone': { in: { names: string[] }; out: { gone: string[] } }
+  /** Those of these namespaces that nothing is in any more: the web forgets its scan records of them. No sandboxes' names: a ready one's is as one nobody had */
+  'registry.gone': { in: { raws: string[] }; out: { gone: string[] } }
 
   // The names of removed sandboxes (raw, without the prefix), which stay their owners'
   'names.removed': { in: Record<string, never>; out: RemovedName[] }

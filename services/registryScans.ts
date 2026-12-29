@@ -82,7 +82,7 @@ export async function forgetGone(): Promise<void> {
   const before = load()
   const names = [...new Set(Object.keys(before).map(repo => repo.split('/')[0]))].filter(n => RAW_NAME.test(n))
   for (let i = 0; i < names.length; i += NAMES_MAX) {
-    const { gone } = await executor().call(systemCaller('registry'), 'registry.gone', { names: names.slice(i, i + NAMES_MAX) })
+    const { gone } = await executor().call(systemCaller('registry'), 'registry.gone', { raws: names.slice(i, i + NAMES_MAX) })
     if (!gone.length) continue
     const none = new Set(gone)
     save(Object.fromEntries(Object.entries(load()).filter(([repo, versions]) => !none.has(repo.split('/')[0]) || JSON.stringify(versions) !== JSON.stringify(before[repo]))))

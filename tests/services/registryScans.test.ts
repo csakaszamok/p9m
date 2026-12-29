@@ -171,8 +171,8 @@ describe('review fixes: BuildKit indexes (found live)', () => {
   it('images the executor deleted by itself: their records go; not those of a push that came while it was asked, nor any when it cannot say', async () => {
     S.markPushed('old/a', 'sha256:1', '1'); S.markPushed('shop/a', 'sha256:2', '1'); S.markPushed('again/a', 'sha256:3', '1')
     const asked: unknown[] = []
-    const call = vi.spyOn(executor(), 'call').mockImplementation((async (by: { sub: string }, op: string, args: { names: string[] }) => {
-      asked.push([op, args.names])
+    const call = vi.spyOn(executor(), 'call').mockImplementation((async (by: { sub: string }, op: string, args: { raws: string[] }) => {
+      asked.push([op, args.raws])
       S.markPushed('again/a', 'sha256:4', '2')
       return { gone: ['old', 'again'] }
     }) as never)

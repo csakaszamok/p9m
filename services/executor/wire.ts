@@ -337,7 +337,7 @@ export const OP_SCHEMAS: Schemas = {
   }, { optional: ['catalog', 'password', 'public'] })),
 
   'registry.usage': s(object({ name })),
-  'registry.gone': s(object({ names: arrayOf(RAW_NAME, NAMES_MAX) })),
+  'registry.gone': s(object({ raws: arrayOf(RAW_NAME, NAMES_MAX) })),
 
   'names.removed': s(object({})),
   'names.clear': s(object({ raw: RAW_NAME })),
