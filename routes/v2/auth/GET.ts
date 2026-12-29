@@ -64,10 +64,10 @@ const refusedActor = (user: string, via: 'token' | 'registry-password') => (): A
 /** Under the 15 s that a push of Docker waits for its token */
 const COUNTED_MS = 10_000, AGAIN_MS = 1000
 /** Nothing holds a place at the executor while a sandbox's images are counted for its first push: it is asked again */
-async function askToken(caller: Parameters<ReturnType<typeof executor>['call']>[0], asked: OpIn<'registry.token'>, signal: AbortSignal): Promise<OpOut<'registry.token'>> {
+async function untilCounted(ask: () => Promise<OpOut<'registry.token'>>, signal: AbortSignal): Promise<OpOut<'registry.token'>> {
   const until = Date.now() + COUNTED_MS
   for (;;) {
-    const out = await executor().call(caller, 'registry.token', asked, { signal })
+    const out = await ask()
     if (!('refused' in out) || out.refused !== 'counting' || Date.now() >= until) return out
     await delay(AGAIN_MS, undefined, { signal })
   }
@@ -97,7 +97,7 @@ async function tokenFor(authHeader: string, asked: Asked, signal: AbortSignal): 
   }
   const p = proved?.principal
   if (p && !p.creator) {
-    const out = await askToken(p, asked, signal)
+    const out = await untilCounted(() => executor().call(p, 'registry.token', asked, { signal }), signal)
     const actor = () => actorOf(p)
     if (!('refused' in out)) return { token: out, actor }
     if (out.refused === 'counting') return { counting: out.repo }
@@ -107,7 +107,7 @@ async function tokenFor(authHeader: string, asked: Asked, signal: AbortSignal): 
   const actor = refusedActor(user, 'registry-password')
   // Not of a password's form: not asked, as the executor would refuse the call
   const out = RAW_NAME.test(user) && password.length <= PASSWORD_MAX && !/[\u0000-\u001f\u007f]/.test(password)
-    ? await askToken(systemCaller('registry'), { ...asked, password: { user, password } }, signal)
+    ? await untilCounted(() => executor().call(systemCaller('registry'), 'registry.token', { ...asked, password: { user, password } }, { signal }), signal)
     : { refused: 'password' as const }
   if ('refused' in out && out.refused === 'counting') return { counting: out.repo }
   if ('refused' in out && out.refused !== 'full') {
