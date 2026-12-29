@@ -149,7 +149,7 @@ type CreateFn = (p: Principal, body: Record<string, unknown>) => Promise<Respons
  */
 function restoreAsNew(from: { backupId: string; entryId: string }, newRawName: string, owner: string, deps: Partial<RestoreDeps> & { create?: CreateFn } = {}): Promise<string> {
   const raw = newRawName.trim().slice(0, 100), name = sandboxName(raw)
-  const rj = newJob({ owner, backupId: from.backupId, entryId: from.entryId, raw, name })
+  const rj = newJob({ owner, backupId: from.backupId, entryId: from.entryId, raw, name, by: { sub: owner, role: owner === 'admin' ? 'admin' : 'user', via: 'session' } })
   const run = runRestoreAsNew(rj, deps)
   const p = { sub: owner, role: isAdminOwner(owner) ? 'admin' : 'user', via: 'session' } as Principal
   void (async () => {
@@ -1054,6 +1054,19 @@ describe('as a new sandbox', () => {
       manifest.limits = { cpus: 64, memory: 500 * GB }
       await asNew('new', 'admin')
       expect(body()).toMatchObject({ cpus: 16, memory: `${64 * 1024}m` })
+    })
+    it("the disk limit an admin gave: only when an admin restores it, and it is said", async () => {
+      manifest.disk = 50 * GB
+      await asNew()
+      expect(body()).not.toHaveProperty('disk')
+      expect(last()).toMatchObject({ result: 'ok', message: expect.stringContaining("this server's disk limit, not the 50 GB") })
+      await asNew('new2', 'admin')
+      expect(d.create.mock.calls[1][1]).toMatchObject({ disk: '51200m' })
+    })
+    it.each([['x'], [-1], [1024], [null]])('a disk limit of %j in the backup: none', async disk => {
+      manifest.disk = disk
+      await asNew('new', 'admin')
+      expect(body()).not.toHaveProperty('disk')
     })
     it('sleep times: at most what the server allows a user', async () => {
       vi.stubEnv('SANDBOX_MAX_IDLE_TIMEOUT', '1h')

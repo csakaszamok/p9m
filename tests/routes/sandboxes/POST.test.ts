@@ -444,6 +444,25 @@ describe('POST /sandboxes with an owner', () => {
   })
 })
 
+describe('POST /sandboxes with a disk limit', () => {
+  const post = async (body: unknown, auth = 'Bearer admin-secret') => {
+    const res = await handler(new Request('http://localhost/sandboxes', { method: 'POST', headers: { authorization: auth, 'content-type': 'application/json' }, body: JSON.stringify(body) }))
+    return { status: res.status, error: (await res.json()).error as string | undefined }
+  }
+  beforeEach(() => { vi.mocked(sandboxService.createSandbox).mockClear() })
+  it("the admin's, before it first starts", async () => {
+    expect((await post({ disk: '50g' })).status).toBe(201)
+    expect(vi.mocked(sandboxService.createSandbox).mock.lastCall?.[1]).toMatchObject({ disk: 50 * 1024 ** 3 })
+    expect((await post({})).status).toBe(201)
+    expect(vi.mocked(sandboxService.createSandbox).mock.lastCall?.[1]).not.toHaveProperty('disk')
+    for (const disk of ['1m', 'x', 5, null]) expect(await post({ disk }), String(disk)).toEqual({ status: 400, error: 'disk must look like 20g, at least 1g' })
+  })
+  it('nobody else sets one', async () => {
+    for (const auth of ['Bearer p9m_user', 'Bearer p9m_creator']) expect(await post({ disk: '50g' }, auth)).toEqual({ status: 403, error: 'only the administrator can set a disk limit' })
+    expect(sandboxService.createSandbox).not.toHaveBeenCalled()
+  })
+})
+
 describe('POST /sandboxes with host folders', () => {
   const FOLDER = { host: '/srv/shared/shop', target: '/mnt/workspace', readonly: false }
   const post = async (body: unknown, auth = 'Bearer admin-secret') => {

@@ -42,6 +42,22 @@ export function oldSystemFolders(suffixes, runtimeFile) {
   return suffixes.some(s => /^sandbox_(etc|usr|var|opt)$/.test(s)) && fs.existsSync(runtimeFile) && fs.readFileSync(runtimeFile, 'utf8').includes('${system_base}')
 }
 
+/** In bytes: its disk limit, a label the admin set; null: it has the server's */
+function diskLimitIn(text) {
+  const [, n, unit] = /^(\d+)([mg])$/.exec(yaml.load(text)?.services?.sandbox?.labels?.['p9m.disk_limit'] ?? '') ?? []
+  return n ? Number(n) * (unit === 'g' ? 1024 ** 3 : 1024 ** 2) : null
+}
+
+/** The disk limit its copy gets, in bytes: the admin's, or as much as its data needs when that is more. null: the server's own. disk: of GET /sandboxes/{name} */
+export function diskForCopy(text, disk) {
+  const needs = (disk?.used ?? 0) + 1024 ** 3
+  return disk && needs > disk.limit ? needs + 1024 ** 3 : diskLimitIn(text)
+}
+
+/** noRoom in services/backup/restic.ts, for tar's words */
+export const noRoom = said => /disk quota exceeded/i.test(said) ? "it does not fit into the sandbox's disk limit. Delete the sandbox, and unpack the copy again with a higher one: --disk 50g"
+  : /no space left on device/i.test(said) ? "it does not fit: the sandbox's disk limit is too low for it (--disk 50g gives it a higher one), or the server's disk is full. Delete the sandbox before you unpack the copy again" : null
+
 /** What a copy leaves out of a volume, by its suffix (as services/project.ts volumeExcludes) */
 export function volumeExcludes(suffix) {
   if (suffix === 'docker_data') return SECRETS_IN_DOCKER_DATA
@@ -160,7 +176,7 @@ function unpackVolume(volume, suffix, file) {
     fs.createReadStream(file).on('error', err => { stderr += err.message; proc.stdin.destroy() }).pipe(proc.stdin)
     proc.stdin.on('error', () => {})
     proc.on('error', reject)
-    proc.on('close', code => code === 0 ? resolve() : reject(new Error(`volume ${volume}: ${stderr.trim()}`)))
+    proc.on('close', code => code === 0 ? resolve() : reject(new Error(`volume ${volume}: ${noRoom(stderr) ?? stderr.trim()}`)))
   })
 }
 
@@ -324,7 +340,7 @@ async function pack(name, opts) {
     }
     fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({
       format: 1, source: name, owner: info.owner, runtime: info.runtime, template: info.template, image: sourceImage(name),
-      limits: info.limits ?? null, idle_timeout: info.idle_timeout ?? null, deep_sleep_after: info.deep_sleep_after ?? null,
+      limits: info.limits ?? null, disk: diskForCopy(sourceFile(name, 'docker-compose.yml'), info.disk), idle_timeout: info.idle_timeout ?? null, deep_sleep_after: info.deep_sleep_after ?? null,
       copied_at: new Date().toISOString(), via: claim.json.via, secrets_excluded: true, files, ...(mounts?.length ? { mounts } : {}), ...(ports ? { ports } : {}), ...(egress ? { egress } : {}),
     }, null, 2), { mode: 0o600 })
   } finally {
@@ -361,6 +377,7 @@ async function unpack(id, opts) {
   const created = await apiOk('POST', '/sandboxes', {
     owner: opts.owner ?? manifest.owner, runtime: manifest.runtime, template: manifest.template, create_inner_stack: false,
     ...(manifest.limits ? { cpus: manifest.limits.cpus, memory: `${Math.round(m / 1048576)}m` } : {}),
+    ...(opts.disk || manifest.disk ? { disk: opts.disk ?? `${Math.ceil(manifest.disk / 1048576)}m` } : {}),
     ...(manifest.idle_timeout ? { idle_timeout: manifest.idle_timeout } : {}),
     ...(manifest.deep_sleep_after ? { deep_sleep_after: manifest.deep_sleep_after } : {}),
   })
@@ -405,18 +422,19 @@ async function unpack(id, opts) {
 }
 
 function parse(argv) {
-  const opts = { noConsent: false, reason: '', owner: undefined }, args = []
+  const opts = { noConsent: false, reason: '', owner: undefined, disk: undefined }, args = []
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--no-consent') opts.noConsent = true
     else if (argv[i] === '--reason') opts.reason = argv[++i] ?? ''
     else if (argv[i] === '--owner') opts.owner = argv[++i]
+    else if (argv[i] === '--disk') opts.disk = argv[++i]
     else if (argv[i].startsWith('--')) die(`unknown option: ${argv[i]}`)
     else args.push(argv[i])
   }
   return { args, opts }
 }
 
-const usage = 'usage: clone-sandbox pack <sandbox> [--no-consent --reason "..."] | unpack <copy> [--owner <e-mail>]'
+const usage = 'usage: clone-sandbox pack <sandbox> [--no-consent --reason "..."] | unpack <copy> [--owner <e-mail>] [--disk 50g]'
 
 // Run as a command, not when a test imports it
 if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {

@@ -14,7 +14,7 @@ import { imageKind } from '../networkMigration'
 import { portsOfText, writePorts } from '../declaredPorts'
 import { appsDomain } from '../domains'
 import { isRemoving, refuseIfRemoving } from '../removing'
-import { resourceDefaults, type Limits } from '../resources'
+import { formatBytes, parseDiskLimit, resourceDefaults, type Limits } from '../resources'
 import { listRuntimes, oldRuntime } from '../runtimeLoader'
 import { readSandboxFile, readSandboxFileIfAny } from '../sandboxFs'
 import { newSandboxDir, sandboxDir } from '../sandboxPaths'
@@ -93,9 +93,14 @@ export interface Manifest {
   image: string
   /** Null: none that can be used, so the default */
   limits: Limits | null
+  /** The disk limit the admin gave the sandbox, in bytes; null: it had the server's */
+  disk: number | null
   idleTimeout: string | null
   deepSleepAfter: string | null
 }
+
+/** Bytes as POST /sandboxes takes a disk limit */
+export const diskText = (bytes: number): string => `${Math.ceil(bytes / 1024 ** 2)}m`
 
 const isAbove0 = (v: unknown): v is number => typeof v === 'number' && isFinite(v) && v > 0
 
@@ -111,6 +116,7 @@ export function readManifest(text: string | null): Manifest {
   const manifest = {
     owner: str('owner'), backupId: str('backupId'), runtime: str('runtime'), template: str('template'), image: str('image'),
     limits: isAbove0(cpus) && isAbove0(memory) ? { cpus, memory } : null,
+    disk: isAbove0(m?.disk) ? parseDiskLimit(diskText(m.disk)) : null,
     idleTimeout: normalizeIdleTimeout(m?.idle_timeout), deepSleepAfter: normalizeDeepSleepAfter(m?.deep_sleep_after),
   }
   if (m?.format !== 1) throw new Error("This backup's manifest is of a format that this Purgatorium does not know")
@@ -398,7 +404,7 @@ export function restoreJobView(owner: string, jobId: string): { phase: JobPhase;
 /** How long the web has to commit once it made the sandbox */
 const COMMIT_WAIT_MS = 10 * 60_000
 
-/** Returns what it comes without (mountsLeft) */
+/** Returns what it comes without: host folders, an admin's disk limit */
 async function asNew(found: FoundBackup, rj: RestoreJob, job: Job, d: RestoreDeps): Promise<string | null> {
   const signal = job.abort.signal
   const { name, owner, raw } = rj
@@ -415,8 +421,12 @@ async function asNew(found: FoundBackup, rj: RestoreJob, job: Job, d: RestoreDep
   try { rules = rulesText === null ? null : forCopy(parseState(rulesText), { mayMonitor: role === 'admin' || admin.ownersMayMonitor, newMode: admin.newMode }) } catch (err) {
     console.error(`[backup] ${name}: the outgoing rules in its backup cannot be read (${textOf(err)}): it has those of a new sandbox`)
   }
-  const left = mountsLeft(readMounts(await orAbort(d.restic.readConfig(found.entry.id, 'docker-compose.yml', signal), signal, 0) ?? ''))
-  const settings = { name: raw, create_inner_stack: false, ...settingsFor(backup.manifest, owner, await orAbort(d.host(), signal, 0)) }
+  const byAdmin = rj.by?.role === 'admin'
+  const left = [
+    mountsLeft(readMounts(await orAbort(d.restic.readConfig(found.entry.id, 'docker-compose.yml', signal), signal, 0) ?? '')),
+    backup.manifest.disk && !byAdmin ? `It has this server's disk limit, not the ${formatBytes(backup.manifest.disk)} the administrator gave the one it was` : null,
+  ].filter(Boolean).join('. ') || null
+  const settings = { name: raw, create_inner_stack: false, ...settingsFor(backup.manifest, owner, byAdmin, await orAbort(d.host(), signal, 0)) }
   signal.throwIfAborted()
   // Given up while its backup was looked at: never prepared after that
   if (rj.phase !== 'preparing') throw new Error(rj.message ?? 'This restore was given up')
@@ -478,8 +488,11 @@ async function asNew(found: FoundBackup, rj: RestoreJob, job: Job, d: RestoreDep
   }
 }
 
-/** For POST /sandboxes, which checks them like anyone's: the manifest's settings, within what this owner may ask for. */
-function settingsFor(m: Manifest, owner: string, host: Limits): Record<string, unknown> {
+/**
+ * For POST /sandboxes, which checks them like anyone's: the manifest's settings, within what this owner may ask for. The
+ * disk limit an admin gave goes along only when an admin restores it: a user could have it as often as they restore.
+ */
+function settingsFor(m: Manifest, owner: string, byAdmin: boolean, host: Limits): Record<string, unknown> {
   assertMakeable(m)
   const most = [host, ...(isAdminOwner(owner) ? [] : [resourceDefaults().ceiling])]
   const atMost = (key: keyof Limits, value: number) => Math.min(value, ...most.map(l => l[key]))
@@ -487,6 +500,7 @@ function settingsFor(m: Manifest, owner: string, host: Limits): Record<string, u
     runtime: m.runtime,
     template: m.template,
     ...(m.limits ? { cpus: atMost('cpus', m.limits.cpus), memory: `${Math.floor(atMost('memory', m.limits.memory) / 1024 ** 2)}m` } : {}),
+    ...(m.disk && byAdmin ? { disk: diskText(m.disk) } : {}),
     ...(m.idleTimeout ? { idle_timeout: cappedSleepDefault('idle_timeout', m.idleTimeout, owner) } : {}),
     ...(m.deepSleepAfter ? { deep_sleep_after: cappedSleepDefault('deep_sleep_after', m.deepSleepAfter, owner) } : {}),
   }

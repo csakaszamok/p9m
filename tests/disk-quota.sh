@@ -4,7 +4,7 @@
 # files, its inner containers, Docker's own files for it (/etc/hosts), its SSH host keys, many small files. It keeps the
 # limit when its containers are made anew, it starts while p9m-quota is down and when it is full, and a new one is not made
 # without a limit. One that was made before the disk had limits gets its own at its next start; a removed one's number is
-# free.
+# free. A copy has its limit before its data, and one that does not fit says so.
 #
 # Usage, as root, from the root of the checkout, on a throwaway machine (the first part moves Docker's data to a new disk):
 #   STORE=overlay2 bash tests/disk-quota.sh disk     before Purgatorium runs; STORE: overlay2, or containerd (Docker's
@@ -79,7 +79,7 @@ info "a sandbox from before the limits"
 quotaoff -P "$FS"; docker compose restart p9m-quota >/dev/null 2>&1
 for _ in $(seq 1 60); do jq -e '.hard == false' "$LIST" >/dev/null && break; sleep 1; done
 made=$(api POST /sandboxes '{"template":"starter"}'); OLD=$(name_of "$made") || { unnamed create; die "$made"; }
-trap 'for s in $S $OLD; do api DELETE "/sandboxes/$s" >/dev/null; done' EXIT
+trap 'for s in $S $OLD ${SOURCE:-}; do api DELETE "/sandboxes/$s" >/dev/null; done' EXIT
 # Its container is made with a limit of 1 GB, which nothing holds yet
 S=$OLD; api PATCH "/sandboxes/$S" '{"disk":"1g"}' >/dev/null
 for how in stop deep-sleep start; do api POST "/sandboxes/$S/$how" >/dev/null; done; inner_ready
@@ -204,5 +204,27 @@ in_sb 'rm -f /root/more /root/big' >/dev/null; again stop; inner_ready
 back 1 && pass "with less in it, it has its limit" || bad "it uses $(used) KB, and its limit is $(limit_now) KB"
 api PATCH "/sandboxes/$S" '{"disk":"30g"}' >/dev/null; again "deep sleep"; inner_ready
 [ "$(limit_now) $(in_sb 'echo x > /root/more && cat /root/kept')" = "$((30 * 1024 * 1024)) kept" ] && pass "raised, it works as before" || bad "raised, it does not work: $(limit_now) KB"
+
+info "a copy of it"
+clone() { docker compose exec -T p9m-executor node /app/scripts/clone-sandbox.mjs "$@" 2>&1; }
+in_sb 'dd if=/dev/zero of=/root/big bs=1M count=1500 conv=fsync' | tail -1
+out=$(clone pack "$S"); COPY=$(sed -n 's/^Copy made: //p' <<<"$out"); [ -n "$COPY" ] || die "no copy: $out"
+SOURCE=$S
+for disk in 1g ''; do
+  out=$(clone unpack "$COPY" ${disk:+--disk "$disk"}); S=$(sed -n 's/^Made \([^.]*\)\. .*/\1/p' <<<"$out" | head -1)
+  [ -n "$S" ] || die "no sandbox was made: $out"
+  ID=$(jq -r --arg s "$S" '.sandboxes[$s].id' "$LIST"); now=$(limit_now)
+  if [ -n "$disk" ]; then
+    grep -q 'does not fit into the sandbox.s disk limit' <<<"$out" && pass "one that does not fit says so" || bad "one with $disk: $out"
+    [ "$now" = $((1024 * 1024)) ] && [ "$(used)" -le "$now" ] && pass "and it stopped at its limit: $(used) of $now KB" || bad "it uses $(used) of $now KB"
+  else
+    [ "$now" = $((30 * 1024 * 1024)) ] && [ "$(used)" -gt $((1500 * 1024)) ] && pass "it has the source's 30 GB, and its data is in it: $(used) KB" || bad "it uses $(used) of $now KB: $out"
+    api POST "/sandboxes/$S/start" >/dev/null; inner_ready
+    [ "$(in_sb 'cat /root/kept')" = kept ] && pass "it runs with the source's files" || bad "its files are not there"
+    all_numbered "the copy"
+  fi
+  api DELETE "/sandboxes/$S" >/dev/null
+done
+S=$SOURCE
 
 echo; [ "$BAD" = 0 ] && echo "=== All checks passed ===" || { echo "=== $BAD checks failed ==="; docker compose logs --no-color --tail 40 p9m-quota docker-filter; exit 1; }

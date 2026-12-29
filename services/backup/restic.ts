@@ -82,6 +82,12 @@ const SYS_ADMIN = ['--cap-add', 'SYS_ADMIN', '--security-opt', `seccomp=${SYS_AD
 
 const UNREACHABLE = /unable to open (config file|repository)|returned error, retrying|dial tcp|no such host|no route to host|connection (refused|reset|timed out)|i\/o timeout|TLS handshake|bind source path does not exist/i
 
+/** Why data could not be loaded, from what the program that writes it said: it does not fit; null: something else.
+ * clone-sandbox.mjs has the same. XFS says of a limit that the disk is full */
+export const noRoom = (said: string): string | null =>
+  /disk quota exceeded/i.test(said) ? "It does not fit into the sandbox's disk limit: the administrator can set a higher one"
+    : /no space left on device/i.test(said) ? "It does not fit: the sandbox's disk limit is too low for it, or the server's disk is full. The administrator can tell" : null
+
 const docker: Exec = (args, env, timeout) => new Promise((resolve, reject) => {
   const proc = spawn('docker', args, { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'], ...(timeout ? { timeout, killSignal: 'SIGKILL' as const } : {}) })
   let stdout = '', stderr = '', tooLong = false
@@ -385,6 +391,8 @@ export function restic(cfg: BackupConfig, exec: Exec = docker): Restic {
       const loaded = await run(['restore', snapshot, '--target', '/', '--include', path], [...SYS_ADMIN, ...mount], signal)
       // Also after a failed or aborted one
       const cleaned = await shell(DROP_DEVICES, mount)
+      const full = loaded.code === 0 ? null : noRoom(loaded.stderr)
+      if (full && !signal?.aborted) throw new ResticError('other', full)
       checked(loaded, signal)
       checked(cleaned)
       const machineId = another ? newMachineIdScript(suffix, `/data/${suffix}`) : null

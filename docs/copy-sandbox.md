@@ -24,6 +24,12 @@ The sandbox belongs to the source's owner, who must be able to sign in to this s
 
 Both servers must run the same Purgatorium version and the sandbox's runtime must be allowed on the target: the copy says so and stops otherwise. A damaged copy is refused before anything is made.
 
+## Its disk limit
+
+The copy gets the source's CPU, memory and sleep times, and the disk limit an admin gave it. If the source used more than its limit allows, the copy gets as much as it needs. `--disk 50g` at `unpack` gives it another limit.
+
+Where the target has [hard disk limits](resources.md#the-hard-disk-limit), the limit is there before the data. A copy that does not fit stops, and says so: delete the sandbox it made, and unpack the copy again with a higher `--disk`.
+
 ## The owner's permission
 
 A user's sandbox is copied only with its owner's permission. Without it, `pack` stops and prints a link to send them. They open it, sign in and allow one copy, for 24 hours; they can withdraw it there until it is used. It is used up when the copy starts, so a copy that fails needs a new one. Only the owner can give it, from the browser: not the admin, and not a token or a coding agent. An admin's own sandbox needs none.

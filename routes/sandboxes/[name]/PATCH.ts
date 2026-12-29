@@ -2,12 +2,11 @@ import { requirePrincipal } from '../../../services/principal'
 import { throwSignIn } from '../../../services/login/asCaller'
 import { getOwnedSandbox } from '../../../services/access'
 import { validateSleepSettings, sleepSettingsOf, sleepLimitError } from '../../../services/sleepSettings'
-import { checkLimits, resourceDefaults } from '../../../services/resources'
+import { checkLimits, parseDiskLimit, resourceDefaults } from '../../../services/resources'
 import { limitsOf, runtimeOf } from '../../../services/resourceSettings'
 import { executor } from '../../../services/executor'
 import { hostInfo } from '../../../services/hostInfo'
 import { setSleep } from '../../../services/sandboxSettings'
-import { parseMemory } from '../../../services/resources'
 import { audited } from '../../../services/audit/audited'
 import { addAuditDetail } from '../../../services/audit/context'
 
@@ -56,8 +55,8 @@ export default audited('PATCH sandboxes/[name]', async (req: Request): Promise<R
   if (!wantsSleep && !wantsLimits && !wantsDisk) return Response.json({ error: 'nothing to change: give idle_timeout, deep_sleep_after, cpus, memory and/or disk' }, { status: 400 })
   // Only a warning threshold: a user raising their own would make it mean nothing
   if (wantsDisk && p.role !== 'admin') return Response.json({ error: 'only the administrator can change the disk limit' }, { status: 403 })
-  const disk = wantsDisk ? parseMemory(b.disk) : null
-  if (wantsDisk && (disk === null || disk < 1024 ** 3)) return Response.json({ error: 'disk must look like 20g, at least 1g' }, { status: 400 })
+  const disk = wantsDisk ? parseDiskLimit(b.disk) : null
+  if (wantsDisk && disk === null) return Response.json({ error: 'disk must look like 20g, at least 1g' }, { status: 400 })
   const changes = wantsSleep ? validateSleepSettings({ idle_timeout: b.idle_timeout, deep_sleep_after: b.deep_sleep_after }) : null
   if (typeof changes === 'string') return Response.json({ error: changes }, { status: 400 })
   // The server's limits for users (SANDBOX_MAX_IDLE_TIMEOUT, SANDBOX_MAX_DEEP_SLEEP_AFTER)

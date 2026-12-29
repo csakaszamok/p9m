@@ -813,6 +813,14 @@ describe('restoreVolume', () => {
     expect(unpackScript()).toContain(command(devices.args).at(-1))
   })
 
+  it.each([
+    ['ext4', 'write /data/docker_data/x: disk quota exceeded', "It does not fit into the sandbox's disk limit: the administrator can set a higher one"],
+    ['XFS, or a full disk', 'write /data/docker_data/x: no space left on device', "It does not fit: the sandbox's disk limit is too low for it, or the server's disk is full. The administrator can tell"],
+  ])('more than its disk limit (%s): said plainly', async (_what, stderr, message) => {
+    const f = fake(args => isRestic(args, 'restore') ? { code: 1, stderr } : found(args))
+    expect((await caught(restic(cfg(), f.exec).restoreVolume(o))).message).toBe(message)
+  })
+
   it("keeps a sandbox's teleported secrets, in its Docker's data only", async () => {
     const f = fake(found)
     await restic(cfg(), f.exec).restoreVolume(o)

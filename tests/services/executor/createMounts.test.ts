@@ -94,6 +94,13 @@ describe('a create with host folders', { timeout: 30_000 }, () => {
     expect([said.looks, said.volumes, readMounts(fileOf('none')), readMounts(fileOf('empty'))]).toEqual([[], [], [], []])
   })
 
+  it('a disk limit of its own: in its compose file before its first start, beside the folders; without one no label', async () => {
+    await create('limited', [FOLDER], { disk: 50 * 1024 ** 3 })
+    await create('unlimited', undefined)
+    const labels = (raw: string) => (yaml.load(fileOf(raw)) as { services: { sandbox: { labels: Record<string, string> } } }).services.sandbox.labels
+    expect([labels('limited')['p9m.disk_limit'], readMounts(fileOf('limited')), labels('unlimited')['p9m.disk_limit']]).toEqual(['51200m', [FOLDER], undefined])
+  })
+
   it('outside the roots: refused, and nothing is made: no folder, no volume', async () => {
     expect(await refused('out', [{ ...FOLDER, host: '/etc' }])).toMatch(/is not under HOST_MOUNT_ROOTS/)
     expect(await refused('beside', [FOLDER, { ...FOLDER, host: '/srv/shared2', target: '/mnt/b' }])).toMatch(/is not under/)

@@ -185,10 +185,17 @@ describe('follow-up: a restore as new', () => {
       cpus: { ...good, limits: { cpus: 2, memory: 2 * G } }, memory: { ...good, limits: { cpus: 1, memory: 4 * G } }, 'no limits': noLimits,
       idle: { ...good, idleTimeout: '1h' }, 'no idle': noIdle, deep: { ...good, deepSleepAfter: '1d' },
       'an inner stack': { ...good, innerStack: true }, 'a key': { ...good, sshKeys: ['ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA a'] }, 'no keys': { ...good, sshKeys: [] },
-      'a host folder': { ...good, mounts: [{ host: '/srv/data', target: '/data', readonly: true }] }, 'no host folders': { ...good, mounts: [] },
+      'a host folder': { ...good, mounts: [{ host: '/srv/data', target: '/data', readonly: true }] }, 'no host folders': { ...good, mounts: [] }, 'a disk limit': { ...good, disk: 50 * G },
     })) await expect(exec.call(FOLLOW, 'sandbox.create', args as never), what).rejects.toMatchObject({ status: 403 })
     expect(ran).toEqual([])
     await exec.call(FOLLOW, 'sandbox.create', good)
+  })
+
+  it('the disk limit is the one the restore has, neither another nor none', async () => {
+    const exec = setup(), job = prepared(ANN, { disk: '51200m' }), args = asTheJob(job.id)
+    await no(exec.call(FOLLOW, 'sandbox.create', args))
+    await no(exec.call(FOLLOW, 'sandbox.create', { ...args, disk: 60 * G }))
+    await exec.call(FOLLOW, 'sandbox.create', { ...args, disk: 50 * G })
   })
 
   it("what the backup does not say is the server's default, at most the host's", async () => {

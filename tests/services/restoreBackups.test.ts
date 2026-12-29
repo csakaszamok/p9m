@@ -564,6 +564,23 @@ describe('restore', () => {
     await restore(['p9m-shop'])
     expect(d.create).toHaveBeenCalledWith(expect.objectContaining({ cpus: 16, memory: '65536m' }), expect.anything())
   })
+
+  it('the disk limit the admin gave comes back; one that is too small for the data gets more, and it is said', async () => {
+    backedUp(1, { manifest: { disk: 50 * GB } })
+    const [r] = await restore(['p9m-shop'])
+    expect(d.create).toHaveBeenLastCalledWith(expect.objectContaining({ disk: '51200m' }), expect.anything())
+    expect(JSON.stringify(r)).not.toContain('disk limit')
+    backedUp(2, { backupId: ID2, name: 'p9m-blog' })
+    snapshots.at(-1)!.size = 40 * GB
+    const [big] = await restore(['p9m-blog'])
+    expect(d.create).toHaveBeenLastCalledWith(expect.objectContaining({ disk: `${51 * 1024}m` }), expect.anything())
+    expect(JSON.stringify(big)).toContain('Its disk limit is 51 GB here, since it holds about 40 GB')
+  })
+  it('no disk limit of its own: none is asked for', async () => {
+    backedUp(1)
+    await restore(['p9m-shop'])
+    expect(d.create.mock.lastCall![0]).not.toHaveProperty('disk')
+  })
 })
 
 describe('the old server is gone', () => {

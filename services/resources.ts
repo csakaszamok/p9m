@@ -18,6 +18,12 @@ export function parseCpus(v: unknown): number | null {
 
 export { parseMemory }
 
+/** A disk limit, as the admin gives one: 20g, at least 1g; null: not one */
+export function parseDiskLimit(v: unknown): number | null {
+  const bytes = parseMemory(v)
+  return bytes !== null && bytes >= G ? bytes : null
+}
+
 export const memoryForCompose = (bytes: number): string => `${Math.round(bytes / M)}m`
 
 export function formatBytes(bytes: number): string {

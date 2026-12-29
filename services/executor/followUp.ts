@@ -1,5 +1,5 @@
 import type { Principal } from '../principal'
-import { parseCpus, parseMemory, type Limits } from '../resources'
+import { parseCpus, parseDiskLimit, parseMemory, type Limits } from '../resources'
 import { normalizeDeepSleepAfter, normalizeIdleTimeout } from '../sleepSettings'
 import { ExecutorError } from './errors'
 import type { OpIn, OpName } from './ops'
@@ -56,6 +56,7 @@ function createProblem(job: RestoreJob, a: OpIn<'sandbox.create'>): string | nul
   if (a.runtime !== s.runtime) return "runtime: not the restore's"
   if (a.idleTimeout !== (s.idle_timeout === undefined ? undefined : normalizeIdleTimeout(s.idle_timeout))) return "idleTimeout: not the restore's"
   if (a.deepSleepAfter !== (s.deep_sleep_after === undefined ? undefined : normalizeDeepSleepAfter(s.deep_sleep_after))) return "deepSleepAfter: not the restore's"
+  if (a.disk !== (s.disk === undefined ? undefined : parseDiskLimit(s.disk) ?? NaN)) return "disk: not the restore's"
   if (a.innerStack) return 'innerStack: a restore makes none'
   // Its owner's own keys come in their signed statement; any other would be a way in
   if (a.sshKeys !== undefined) return 'sshKeys: a restore adds none'
