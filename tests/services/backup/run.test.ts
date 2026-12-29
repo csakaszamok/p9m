@@ -158,7 +158,7 @@ describe('a stopped backup', () => {
       expect(o).toMatchObject({ sandbox: NAME, backupId: id, volumes: [`${NAME}_docker_data`, `${NAME}_sandbox_srv`], tags: ['p9m:backup', `name:${NAME}`, 'owner:a@b.c'] })
       expect(JSON.parse(fs.readFileSync(path.join(dir, 'backup-manifest.json'), 'utf8'))).toEqual({
         format: 1, source: NAME, owner: 'a@b.c', runtime: 'sysbox', template: 'starter', image: 'ghcr.io/csakaszamok/foxglove:0.12.0-sysbox',
-        limits: { cpus: 2, memory: 4 * 1024 ** 3 }, idle_timeout: '30m', deep_sleep_after: '7d', copied_at: expect.any(String), secrets_excluded: true,
+        limits: { cpus: 2, memory: 4 * 1024 ** 3 }, disk: null, idle_timeout: '30m', deep_sleep_after: '7d', copied_at: expect.any(String), secrets_excluded: true,
         volumes: ['docker_data', 'sandbox_srv'], backupId: id, schedule: DAILY, p9m_version: VERSION,
       })
       return { id: snap(1), added: 1 }

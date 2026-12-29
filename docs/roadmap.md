@@ -59,7 +59,7 @@ For a team that outgrows one server. It builds on [backups](backups.md): moving 
   - protocols where the server speaks first (MySQL, SMTP, FTP) in block mode, once Envoy can check a connection before the client speaks;
   - the host's addresses found at run time too (what `HOST_DOMAIN` and `HOST_ADDRESS` resolve to), not only from `HOST_ADDRESSES`.
 - **Teams:** a sandbox owned by a group, so several people see and manage it, and other teams do not; optionally a quota per team.
-- **The hard disk limit for every sandbox.** New ones [have it](resources.md#the-hard-disk-limit) where the server's disk has project quotas. Next: the sandboxes from before, copies and archives above the limit, and raising a limit in the web UI while the sandbox runs.
+- **The hard disk limit for every sandbox.** They [have it](resources.md#the-hard-disk-limit) where the server's disk has project quotas. Next: raising a limit in the web UI while the sandbox runs.
 - **A limit on disk speed per sandbox.** CPU and memory are limited, reading and writing the disk is not, so a busy sandbox can slow the others. Docker has the limits (`blkio_config`); to work out: which device, runtimes with a VM, and whether a weight is enough instead of a fixed rate.
 - **Kubernetes support:** move the runtime layer behind the Docker-specific code; Sablier's Kubernetes provider helps here.
 

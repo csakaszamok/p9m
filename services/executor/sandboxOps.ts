@@ -45,7 +45,7 @@ import { composeUp, composeStop, composeStart, composeDown, composeUpInner, star
 import { concurrency } from '../concurrency'
 import { isRemoving, removeOnce, refuseIfRemoving } from '../removing'
 import { sandboxHasSsh } from '../sandboxSsh'
-import { diskDefault } from '../diskUsage'
+import { diskDefault, withDiskLimit } from '../diskUsage'
 import { measurementDone } from '../diskSampler'
 import { copySandboxDir, copySandboxFiles } from '../sandboxFs'
 import { assertNotHeld, HeldError, holdOf, HOLD_FILE } from '../hold'
@@ -224,7 +224,7 @@ async function restartWithClaim(name: string, own: StartClaim | null): Promise<S
 const wakes = new Map<string, Promise<{ ok: boolean; ms?: number }>>()
 
 /** What a sandbox is made with; owner NOBODY: for the pool, whose folder is there already (pool/marker.ts) */
-export interface MakeArgs { rawName: string; dir: string; owner: string; template: string; runtime: string; limits: Limits; idleTimeout?: string; deepSleepAfter?: string; innerStack: boolean; mounts?: HostMount[] }
+export interface MakeArgs { rawName: string; dir: string; owner: string; template: string; runtime: string; limits: Limits; disk?: number; idleTimeout?: string; deepSleepAfter?: string; innerStack: boolean; mounts?: HostMount[] }
 
 /** What the rest of a create needs to know of it */
 export interface Made { certs: ReturnType<typeof generateCertBundle> | null; extras: Record<string, string>; template: SandboxTemplate; innerText?: string; appDomain: string; registryUrl: string; hasFrps: boolean; timer: ReturnType<typeof createStepTimer> }
@@ -367,7 +367,7 @@ export const sandboxOps = {
    * The part of a create that is about no owner: from the checks to its containers' start. beforeUp puts in whose it is
    * (makeItTheirs), before anything of it runs; authorized_keys has to be there by then, or its container does not start.
    */
-  async makeSandbox({ rawName, dir, owner, template: templateName, runtime: runtimeName, limits, idleTimeout, deepSleepAfter, innerStack, mounts = [] }: MakeArgs, beforeUp: () => Promise<void>): Promise<Made> {
+  async makeSandbox({ rawName, dir, owner, template: templateName, runtime: runtimeName, limits, disk, idleTimeout, deepSleepAfter, innerStack, mounts = [] }: MakeArgs, beforeUp: () => Promise<void>): Promise<Made> {
     let createInnerStack = innerStack
     const hostAddress = process.env.HOST_ADDRESS ?? '127.0.0.1'
     const hostDomain = process.env.HOST_DOMAIN ?? 'lvh.me'
@@ -534,7 +534,9 @@ export const sandboxOps = {
     }
 
     const runtimeCompose = await newComposeDoc(runtime, system !== null, stack)
-    const writeCompose = (compose = runtimeCompose) => fs.writeFileSync(`${dir}/docker-compose.yml`, mounted(applyVars(compose, vars)))
+    // Its disk limit before it first starts: a restore's data comes after that
+    const limited = (text: string) => disk === undefined ? text : withDiskLimit(text, disk)
+    const writeCompose = (compose = runtimeCompose) => fs.writeFileSync(`${dir}/docker-compose.yml`, limited(mounted(applyVars(compose, vars))))
     if (needsSubnet) {
       await subnetLock(async () => {
         const block = await freeSubnet()
@@ -567,7 +569,7 @@ export const sandboxOps = {
     return { certs, extras, template, innerText, appDomain, registryUrl, hasFrps, timer }
   },
 
-  async createSandboxUnmarked({ rawName, innerStack, idleTimeout, deepSleepAfter, owner, template: templateName, runtime: runtimeName, sshKeys, ownerKeys, limits, restoreJob, mounts, notFromPool }: Creating & { rawName: string }): Promise<CreatedSandbox> {
+  async createSandboxUnmarked({ rawName, innerStack, idleTimeout, deepSleepAfter, owner, template: templateName, runtime: runtimeName, sshKeys, ownerKeys, limits, disk, restoreJob, mounts, notFromPool }: Creating & { rawName: string }): Promise<CreatedSandbox> {
     const name = sandboxName(rawName), dir = newSandboxDir(owner, name)
     // A restore job's: checked here, whoever asks (a prepared job of this owner, for this name)
     const job = restoreJob === undefined ? null : jobToCreate(restoreJob, owner, name)
@@ -576,7 +578,7 @@ export const sandboxOps = {
       rawName, dir, owner, innerStack, idleTimeout, deepSleepAfter,
       // || : an empty variable (DEFAULT_TEMPLATE= in .env) means unset, as in POST /sandboxes
       template: templateName ?? defaultTemplateName(), runtime: runtimeName ?? await (await import('../defaultRuntime')).defaultRuntime(),
-      limits: limits ?? resourceDefaults().limits, mounts,
+      limits: limits ?? resourceDefaults().limits, disk, mounts,
     }, async () => { theirs = await makeItTheirs(dir, { name, ownerKeys, sshKeys }) })
     const { incarnation, registryPassword, sshPrivateKey } = theirs
 

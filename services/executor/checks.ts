@@ -308,6 +308,8 @@ export function checked(inner: Executor, given: Partial<CheckDeps> = {}): Execut
       await checkFolders(args.mounts, () => false)
     }
     if (args.limits) await withinLimits(p, args.limits)
+    // A restore's is the one in its backup (followUp.ts)
+    if (args.disk !== undefined && !followUp && !isAdmin(p)) throw refused('disk: only the admin sets a disk limit')
   }
 
   /** A restore's follow-up: as large as its backup says, or as the server makes one */

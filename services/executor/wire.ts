@@ -254,8 +254,8 @@ export const OP_SCHEMAS: Schemas = {
   'sandbox.deepSleep': s(withName({ ifDue: bool }, ['ifDue'])),
   'sandbox.create': s(object({
     rawName: RAW_NAME, innerStack: bool, idleTimeout: SLEEP_VALUE, deepSleepAfter: SLEEP_VALUE, owner: SUB, template: LINE(100), runtime: LINE(63),
-    sshKeys: arrayOf(KEY, 100), ownerKeys: SIGNED_KEYS, limits, restoreJob: UUIDISH, mounts: arrayOf(mount, MOUNTS_MAX),
-  }, { optional: ['mounts', 'rawName', 'idleTimeout', 'deepSleepAfter', 'template', 'runtime', 'sshKeys', 'limits', 'restoreJob'] })),
+    sshKeys: arrayOf(KEY, 100), ownerKeys: SIGNED_KEYS, limits, disk: int(1024 ** 3, Number.MAX_SAFE_INTEGER), restoreJob: UUIDISH, mounts: arrayOf(mount, MOUNTS_MAX),
+  }, { optional: ['mounts', 'disk', 'rawName', 'idleTimeout', 'deepSleepAfter', 'template', 'runtime', 'sshKeys', 'limits', 'restoreJob'] })),
   'sandbox.created': s(withName({ ms: num(0, 31 * 24 * 3_600_000), incarnation: UUIDISH })),
   'sandbox.remove': s(withName({ archive: bool })),
 

@@ -77,15 +77,16 @@ export function diskPaths(composeText: string): Record<string, string> {
   return out
 }
 
-/** The sandbox's own disk limit (a label the admin set), else SANDBOX_DISK. */
-export function diskLimitOf(name: string, composePath = composePathOf(name)): number {
+/** The sandbox's own disk limit (a label the admin set); null: it has the server's */
+export function ownDiskLimitOf(name: string, composePath = composePathOf(name)): number | null {
   try {
     const labels = (parseComposeText(fs.readFileSync(composePath, 'utf8')) as Doc | null)?.services?.sandbox?.labels
-    const v = labels && !Array.isArray(labels) ? parseMemory(String(labels[LABEL] ?? '')) : null
-    if (v !== null) return v
-  } catch { /* no compose file: the default */ }
-  return diskDefault().bytes
+    return labels && !Array.isArray(labels) ? parseMemory(String(labels[LABEL] ?? '')) : null
+  } catch { return null /* no compose file */ }
 }
+
+/** Its own, else SANDBOX_DISK. */
+export const diskLimitOf = (name: string, composePath?: string): number => ownDiskLimitOf(name, composePath) ?? diskDefault().bytes
 
 export function withDiskLimit(composeText: string, bytes: number): string {
   const doc = (yaml.load(composeText) ?? {}) as Doc

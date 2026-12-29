@@ -131,6 +131,7 @@ describe('a create without a name', () => {
     ['other cpus', { limits: { cpus: 0.5, memory: 4 * 1024 ** 3 } }, /cpus/], ['other memory', { limits: { cpus: 1, memory: 2 ** 30 } }, /memory/],
     ['another idle_timeout', { idleTimeout: '15m' }, /idle_timeout/], ['another deep_sleep_after', { deepSleepAfter: 'off' }, /deep_sleep_after/], ['a starter stack', { innerStack: true }, /starter stack/],
     ['a host folder', { mounts: [{ host: '/srv/a', target: '/mnt/a', readonly: true }] }, /a host folder/],
+    ['a disk limit', { disk: 50 * 1024 ** 3 }, /a disk limit of its own/],
   ])('%s: an ordinary create, and the log says why', async (_w, more, why) => {
     const [name] = await ready(1)
     if ('innerStack' in more || 'mounts' in more) expect(give.whyNotReady({ ...ARGS, ...more } as never, await poolSpec())).toMatch(why)

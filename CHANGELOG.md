@@ -6,7 +6,8 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ### Added
 
-- **A hard disk limit for each sandbox,** on a Linux server whose disks have project quotas: at `SANDBOX_DISK` (20 GB) the kernel stops what writes in the sandbox, and the others go on ([Disk](docs/resources.md#the-hard-disk-limit)). Sandboxes you have already get theirs at their next start, and one that uses more than its limit may use 1 GB more than it does. A new service, `p9m-quota`, sets the limits: take this release's `docker-compose.yml`. Without project quotas, and on Docker Desktop, `SANDBOX_DISK` only warns, as before.
+- **A hard disk limit for each sandbox,** on a Linux server whose disks have project quotas: at `SANDBOX_DISK` (20 GB) the kernel stops what writes in the sandbox, and the others go on ([Disk](docs/resources.md#the-hard-disk-limit)). Sandboxes you have already get theirs at their next start, and one that uses more than its limit may use 1 GB more than it does. A copy and a restored backup have their limit before their data, and one that does not fit says so. A new service, `p9m-quota`, sets the limits: take this release's `docker-compose.yml`. Without project quotas, and on Docker Desktop, `SANDBOX_DISK` only warns, as before.
+- **A disk limit an admin gave a sandbox stays with it:** a copy has it too, and so has a backup that an admin restores or that is brought back after losing the server. `--disk 50g` when a copy is unpacked, and `disk` for the admin at `POST /sandboxes`, give another one.
 - **Preparing a Linux server for it:** `enable-disk-quota.sh` turns on the project quotas of an ext4 disk at the next restart, the system disk's too, and `check-host.sh` says whether they are on ([Install](docs/install.md#a-hard-disk-limit-per-sandbox)).
 
 ## [0.29.8-preview] - 2026-12-29

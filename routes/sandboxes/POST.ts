@@ -21,6 +21,7 @@ export const openapi = {
             template: { type: 'string', example: 'starter', description: 'What runs inside (GET /templates). Omit for DEFAULT_TEMPLATE (empty: no starter stack).' },
             cpus: { type: 'number', example: 2, description: 'CPU limit (cores). Default SANDBOX_CPUS; users up to SANDBOX_MAX_CPUS, the admin up to the host.' },
             memory: { type: 'string', example: '4g', description: 'Memory limit (512m, 4g). Default SANDBOX_MEMORY; users up to SANDBOX_MAX_MEMORY, the admin up to the host.' },
+            disk: { type: 'string', example: '50g', description: 'Admin only: its disk limit, at least 1g. Default SANDBOX_DISK.' },
             ssh_keys: { type: 'array', maxItems: 10, items: { type: 'string' }, description: 'Extra SSH public keys for this sandbox only (your keys from /ssh-keys always get in)' },
             owner: { type: 'string', description: 'Admin only: who the sandbox belongs to, someone who can sign in here. Omit for the caller.' },
             mounts: { type: 'array', maxItems: 50, items: { type: 'object', required: ['host'], properties: { host: { type: 'string', example: '/srv/shared/team' }, target: { type: 'string', example: '/mnt/team' }, readonly: { type: 'boolean', default: false } } }, description: 'Admin only: host folders in the sandbox from its start, each as POST /sandboxes/{name}/mounts takes one' },
@@ -58,7 +59,7 @@ export const openapi = {
     },
     400: { description: 'Invalid body (a name in it among others), a host folder that may not be mounted, or a template that needs one without it or has no image for this host\'s processor: nothing was made' },
     401: { description: 'Unauthorized' },
-    403: { description: 'mounts or owner from someone else than the administrator' },
+    403: { description: 'mounts, owner or disk from someone else than the administrator' },
     409: { description: 'Sandbox limit reached, or host mounts are off on this server' },
     503: { description: 'No free sandbox name, ports, subnet (SANDBOX_SUBNET_POOL) or Docker network' }
   },
@@ -76,7 +77,7 @@ export default audited('POST sandboxes', async (req: Request): Promise<Response>
   if (p instanceof Response) return p
   const body = await req.json().catch(() => ({}))
   const fields = body && typeof body === 'object' && !Array.isArray(body) ? body : {}
-  addAuditDetail({ template: fields.template, runtime: fields.runtime })
+  addAuditDetail({ template: fields.template, runtime: fields.runtime, disk: fields.disk })
   if (Array.isArray(fields.mounts)) addAuditDetail({ mounts: mountWords(fields.mounts) })
   const res = await createSandboxRequest(p, fields)
   // The full name it made: only the answer has it

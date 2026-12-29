@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { CLONE_IMAGE } from '../../services/dockerFilter/p9mRules'
 import { isHelperCommand, isHelperEnv, isHelperTarget, newMachineIdScript, SYS_ADMIN_PROFILE } from '../../services/helperCommands'
 // @ts-expect-error a plain .mjs script
-import { unpackScript, packArgs, seccompProblem, SECRETS_IN_DOCKER_DATA, imageProblem, lockProblem, volumeExcludes, portsOfCopy, volumeList, volumesIn, missingOverlays, reportFailure, egressForCopy, egressForPack, copyOwner, startAgain, mountsLeft } from '../../scripts/clone-sandbox.mjs'
+import { unpackScript, packArgs, seccompProblem, SECRETS_IN_DOCKER_DATA, imageProblem, lockProblem, volumeExcludes, portsOfCopy, volumeList, volumesIn, missingOverlays, reportFailure, egressForCopy, egressForPack, copyOwner, startAgain, mountsLeft, diskForCopy, noRoom } from '../../scripts/clone-sandbox.mjs'
 import { mountsLeft as restoreMountsLeft } from '../../services/backup/restore'
 import { forCopy, parseState } from '../../services/egress/state'
 
@@ -31,6 +31,17 @@ describe('the script that loads a copied volume', () => {
 it("a copy holds a VM's system folders once: through their overlays, not the volume behind them too", () => {
   expect(volumeList('p9m-a')).toContain('{{.Name}} {{.Label "p9m.system"}}')
   expect(volumesIn('p9m-a_system p9m\np9m-a_system_etc \np9m-a_sandbox_root \n')).toEqual(['p9m-a_system_etc', 'p9m-a_sandbox_root'])
+})
+
+it("a copy's disk limit: the admin's, more when its data needs more, none when it had the server's", () => {
+  const G = 1024 ** 3, file = (limit?: string) => `services:\n  sandbox:\n    image: x\n${limit ? `    labels:\n      p9m.disk_limit: ${limit}\n` : ''}`
+  expect(diskForCopy(file(), { used: 5 * G, limit: 20 * G })).toBeNull()
+  expect(diskForCopy(file('51200m'), { used: 5 * G, limit: 50 * G })).toBe(50 * G)
+  expect(diskForCopy(file(), { used: 25 * G, limit: 20 * G })).toBe(27 * G)
+  expect(diskForCopy(file('51200m'), undefined)).toBe(50 * G)
+  expect(noRoom('tar: x: Cannot write: Disk quota exceeded')).toContain('--disk 50g')
+  expect(noRoom('tar: x: Cannot write: No space left on device')).toContain("server's disk is full")
+  expect(noRoom('gzip: stdin: not in gzip format')).toBeNull()
 })
 
 it("system folders that would not be in the copy: refused, not left out", () => {

@@ -8,6 +8,7 @@ import { composeStop } from '../compose'
 import { assertOwnHolder, volumesToSave } from '../executor/systemBase'
 import { keepPlace } from '../wakingMarks'
 import { isRemoving, refuseIfRemoving } from '../removing'
+import { ownDiskLimitOf } from '../diskUsage'
 import { limitsOf } from '../resourceSettings'
 import { sandboxStates } from '../executor/list'
 import { addPaused, pausing } from '../executor/pausedList'
@@ -204,7 +205,7 @@ function writeManifest(name: string, box: Box, state: BackupState): void {
   const sleep = sleepSettingsOf(name)
   writeSandboxFileAtomic(dir, MANIFEST_FILE, JSON.stringify({
     format: 1, source: name, owner: box.owner, runtime: box.runtime, template: box.template, image: compose?.services?.sandbox?.image ?? null,
-    limits: limitsOf(name), idle_timeout: sleep.idle_timeout ?? null, deep_sleep_after: sleep.deep_sleep_after ?? null,
+    limits: limitsOf(name), disk: ownDiskLimitOf(name), idle_timeout: sleep.idle_timeout ?? null, deep_sleep_after: sleep.deep_sleep_after ?? null,
     copied_at: new Date().toISOString(), secrets_excluded: true, volumes: box.volumes.map(v => v.slice(name.length + 1)),
     backupId: state.backupId, schedule: state.schedule, p9m_version: p9mVersion(),
   }, null, 2), 0o600)

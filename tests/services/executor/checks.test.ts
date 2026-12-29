@@ -292,6 +292,12 @@ describe('what may never be done to the host', () => {
     await expect(mount('/srv/not-here')).resolves.toBeNull()
   })
 
+  it("a disk limit with a create: the admin's only", async () => {
+    const create = (c: Exclude<Caller, SystemTask>, disk: number) => checked(fakeInner().inner, deps()).call(c, 'sandbox.create', { ...SAMPLE['sandbox.create'] as object, owner: (c as { sub: string }).sub, disk } as never)
+    for (const c of [CALLERS.admin, CALLERS.adminSession]) await expect(create(c, 50 * 1024 ** 3)).resolves.toBeNull()
+    for (const c of [CALLERS.owner, CALLERS.creatorMadeIt]) await expect(create(c, 50 * 1024 ** 3)).rejects.toMatchObject({ status: 403, message: 'disk: only the admin sets a disk limit' })
+  })
+
   it("host folders with a create: the admin's only, and only at or under HOST_MOUNT_ROOTS", async () => {
     const create = (c: Exclude<Caller, SystemTask>, mounts: unknown) => checked(fakeInner().inner, deps()).call(c, 'sandbox.create', { ...SAMPLE['sandbox.create'] as object, owner: (c as { sub: string }).sub, mounts } as never)
     const one = (host: string, target = '/data') => [{ host, target, readonly: false }]

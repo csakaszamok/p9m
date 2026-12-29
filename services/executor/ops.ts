@@ -43,6 +43,8 @@ export interface CreateArgs {
   /** The owner's own, as the login service signed them for this owner (sshKeys.signed): the web cannot put in another */
   ownerKeys: string
   limits?: Limits
+  /** Its disk limit in bytes, when it is not the server's: the admin's, or its backup's */
+  disk?: number
   /** A restore as new's job: the sandbox is held for it from its first moment, before any route exists */
   restoreJob?: string
   /** Host folders in it from its start, the admin's only */

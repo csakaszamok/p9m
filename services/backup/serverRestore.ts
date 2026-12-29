@@ -1,6 +1,7 @@
 import { inactiveGrants, parseGrant } from '../appNames'
 import { takeDownNow } from '../executor/takeDown'
 import { hostResources } from '../docker'
+import { diskDefault } from '../diskUsage'
 import { NOTHING_HELD } from '../hold'
 import { changeHold, failHold, holdSandbox, releaseHold } from '../holdWrite'
 import { readMounts } from '../hostMounts'
@@ -8,7 +9,7 @@ import { portsOfText, writePorts, type DeclaredPort } from '../declaredPorts'
 import { appsDomain } from '../domains'
 import { RAW_NAME, rawNameOf, sandboxName, sandboxPrefix } from '../naming'
 import { volumesToSave } from '../executor/systemBase'
-import type { Limits } from '../resources'
+import { formatBytes, type Limits } from '../resources'
 import { writeSandboxFileAtomic } from '../sandboxFs'
 import { EGRESS_FILE, parseState } from '../egress/state'
 import { listSandboxDirs, sandboxDir, unsureOwner } from '../sandboxPaths'
@@ -18,7 +19,7 @@ import { WEB_READS } from '../webUser'
 import { NoProof, web } from '../../scripts/web-call.mjs'
 import { backupConfig, hideRepository, type BackupConfig } from './config'
 import { orAbort } from './limit'
-import { assertMakeable, load, matchSystemFolders, mountsLeft, readManifest, volumesToLoad, type Manifest } from './restore'
+import { assertMakeable, diskText, load, matchSystemFolders, mountsLeft, readManifest, volumesToLoad, type Manifest } from './restore'
 import { restic, type Restic, type Snapshot } from './restic'
 import { asJob, SAFETY_MS, textOf, type Job } from './run'
 import { scheduleError, type Schedule } from './schedule'
@@ -281,10 +282,16 @@ async function look(found: Found, { oldServerIsGone, owner: named }: LookOpts, d
   const volumes = await d.restic.volumesIn(snapshot, signal)
   const host = await orAbort(d.host(), signal, 0)
   const { limits, idleTimeout, deepSleepAfter } = manifest
+  // It has to fit into its disk limit, which may have been only a warning on the old server. On a disk it takes a little
+  // more than its files' sizes
+  const size = found.snapshots.find(s => s.id === snapshot)?.size ?? 0, had = manifest.disk ?? diskDefault().bytes
+  const disk = size * 1.25 > had ? Math.ceil(size * 1.25) + 1024 ** 3 : manifest.disk
+  if (disk !== manifest.disk) notes.push(`Its disk limit is ${formatBytes(disk!)} here, since it holds about ${formatBytes(size)} and ${formatBytes(had)} may be too little for it`)
   // As it was: the admin makes it, so only the host limits it
   const body = {
     name: raw, owner, runtime: manifest.runtime, template: manifest.template, create_inner_stack: false,
     ...(limits ? { cpus: Math.min(limits.cpus, host.cpus), memory: `${Math.floor(Math.min(limits.memory, host.memory) / 1024 ** 2)}m` } : {}),
+    ...(disk ? { disk: diskText(disk) } : {}),
     ...(idleTimeout ? { idle_timeout: idleTimeout } : {}),
     ...(deepSleepAfter ? { deep_sleep_after: deepSleepAfter } : {}),
     ...(keys.keys.length ? { ssh_keys: keys.keys } : {}),
