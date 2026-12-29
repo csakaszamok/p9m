@@ -203,6 +203,16 @@ out=$(via traefik GET "/containers/json")
 [ "$(status_of "$out")" = 200 ] || fail "Traefik cannot list the containers"
 if has "$out" '"Command"\|"Mounts"'; then fail "the list still holds commands or mounts"; fi
 pass "the list holds no command or mounts"
+# Traefik gets the running containers with a router only, though it asks for all: a list of every sleeping one is slow
+off_id=$(docker create --label traefik.enable=true "$HELPER_IMAGE" true) || fail "cannot make a stopped container with a router's label"
+out=$(via traefik GET "/containers/json?all=1")
+all=$(via sablier GET "/containers/json?all=1")
+docker rm "$off_id" >/dev/null
+has "$all" "\"Id\":\"$off_id\"" || fail "the test proves nothing: Sablier's list, of all containers, does not have the stopped one"
+has "$out" "\"Id\":\"$p9m_id\"" || fail "Traefik's list does not have Purgatorium's own container, which it routes to: ${out:0:300}"
+if has "$out" "\"Id\":\"$off_id\""; then fail "Traefik's list has a stopped container"; fi
+if has "$out" "\"Id\":\"$login_id\""; then fail "Traefik's list has the login service, which has no router"; fi
+pass "Traefik's list has the running containers with a router only, though it asks for all"
 
 # ── 6. No exec in the event stream ───────────────────────────────────────────
 probe="filter-probe-$$-$RANDOM"

@@ -1,5 +1,6 @@
 /**
- * What Traefik and Sablier may ask the Docker API, and what an answer to them may hold (docs/security.md).
+ * What Traefik and Sablier may ask the Docker API, how Docker is asked, and what an answer to them may hold
+ * (docs/security.md).
  * Everything here is an allowlist: a call, a field or an event that is not named does not pass. No answer carries an
  * environment, a command line or a command's output: a container's details hold every secret of the stack otherwise
  * (Purgatorium's ADMIN_TOKEN among them).
@@ -62,6 +63,18 @@ export function verdict(client: Client, method: string, url: string): Verdict {
 export function ruleName(client: Client, method: string, url: string): string | null {
   const rule = ruleOf(client, method, url)
   return rule ? `${rule.method} ${rule.name}` : null
+}
+
+// Traefik asks for every container at each event, inspects them one by one, and then routes to the running ones with this
+// label only (exposedByDefault=false in docker-compose.yml; no sandbox has allownonrunning). Docker looks up the image of
+// each container it lists, tens of milliseconds for one, and nearly all sandboxes sleep: so it is asked for those only.
+// The label with any value: what counts as true is Traefik's to say
+const ROUTED = `filters=${encodeURIComponent(JSON.stringify({ label: ['traefik.enable'], status: ['running'] }))}`
+
+/** The url Docker is asked with, for a call that passes: as it came, but for Traefik's list. */
+export function sentUrl(client: Client, method: string, url: string): string {
+  if (client !== 'traefik' || ruleOf(client, method, url)?.trim !== 'list') return url
+  return `${url.split('?', 1)[0]}?${ROUTED}`
 }
 
 const ACT = new RegExp(`^/containers/(${ID})/(start|stop|wait)$`)
