@@ -216,7 +216,8 @@ for disk in 1g ''; do
   ID=$(jq -r --arg s "$S" '.sandboxes[$s].id' "$LIST"); now=$(limit_now)
   if [ -n "$disk" ]; then
     grep -q 'does not fit into the sandbox.s disk limit' <<<"$out" && pass "one that does not fit says so" || bad "one with $disk: $out"
-    [ "$now" = $((1024 * 1024)) ] && [ "$(used)" -le "$now" ] && pass "and it stopped at its limit: $(used) of $now KB" || bad "it uses $(used) of $now KB"
+    # Docker's own few files of a container are written by root, whom no limit stops
+    [ "$now" = $((1024 * 1024)) ] && [ "$(used)" -le $((now + 1024)) ] && pass "and it stopped at its limit: $(used) of $now KB" || bad "it uses $(used) of $now KB"
   else
     [ "$now" = $((30 * 1024 * 1024)) ] && [ "$(used)" -gt $((1500 * 1024)) ] && pass "it has the source's 30 GB, and its data is in it: $(used) KB" || bad "it uses $(used) of $now KB: $out"
     api POST "/sandboxes/$S/start" >/dev/null; inner_ready
