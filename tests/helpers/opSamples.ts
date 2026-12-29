@@ -7,7 +7,7 @@ const ID = '0123456789abcdef'.repeat(4)
 /** Arguments of the right shape for each operation, about p9m-a where one is named */
 export const SAMPLE: Record<OpName, unknown> = {
   'host.info': {}, 'host.webNetworks': {},
-  'sandboxes.list': {}, 'archive.owners': {}, 'archive.list': {}, 'archive.delete': { id: 'p9m-a-2026-12-01T10-20-30-400Z', typed: 'a' }, 'sandboxes.pause': {}, 'sandboxes.resume': {}, 'sandbox.state': { name: 'p9m-a' }, 'sandbox.busy': { name: 'p9m-a' }, 'sandbox.stats': { name: 'p9m-a' },
+  'sandboxes.list': {}, 'archive.owners': {}, 'storage.owners': {}, 'archive.list': {}, 'archive.delete': { id: 'p9m-a-2026-12-01T10-20-30-400Z', typed: 'a' }, 'sandboxes.pause': {}, 'sandboxes.resume': {}, 'sandbox.state': { name: 'p9m-a' }, 'sandbox.busy': { name: 'p9m-a' }, 'sandbox.stats': { name: 'p9m-a' },
   'sandbox.usage': { names: ['p9m-a'] }, 'sandbox.disk': { names: ['p9m-a'] }, 'sandbox.lastPrune': { name: 'p9m-a' }, 'sandbox.remember': { name: 'p9m-a', what: 'apps', value: [] },
   'sandbox.start': { name: 'p9m-a' }, 'sandbox.wake': { name: 'p9m-a' }, 'sandbox.wakeEnded': { name: 'p9m-a' }, 'sandbox.stop': { name: 'p9m-a' },
   'sandbox.restart': { name: 'p9m-a' }, 'sandbox.resume': { name: 'p9m-a' }, 'sandbox.deepSleep': { name: 'p9m-a', ifDue: true },

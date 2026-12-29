@@ -14,6 +14,7 @@ import { createInProcessExecutor, inProcessOps } from './inProcess'
 import type { Handlers } from './inProcess'
 import type { Handler } from './ops'
 import { startNameOwners } from './nameOwners'
+import { userDisk } from './ownerStorage'
 import { proofCheck, useProofs, type ProofCheck } from './proof'
 import { startRegistryKey } from './registryKey'
 import { registryLimit } from './registryUse'
@@ -82,6 +83,7 @@ export async function startExecutor(o: { path?: string; background?: boolean; pr
   // The backup settings are its own now (the web, with this docker-compose.yml, no longer has them to warn about)
   for (const w of backupWarnings(process.env)) console.warn(w)
   for (const w of registryLimit().warnings) console.warn(`[registry] ${w}`)
+  for (const w of userDisk().warnings) console.warn(`[storage] ${w}`)
   // Readiness is said in its log, and late readiness too: the socket answers before (the web needs it to say it)
   const late = setTimeout(() => console.warn(`[executor] WARNING: no word from the web about the firewall ${READY_WARN_MS / 1000} s after the start: migrations and backups wait (is p9m running?)`), READY_WARN_MS)
   late.unref()

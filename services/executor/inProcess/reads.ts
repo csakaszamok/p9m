@@ -11,6 +11,7 @@ async function withBusy<T extends { name: string }>(s: T): Promise<T & { busy?: 
 
 const list: Handler<'sandboxes.list'> = async (_caller, { name }) => (await import('../list')).listSandboxes(name)
 const archived: Handler<'archive.owners'> = async () => (await import('../archived')).archivedOwners()
+const storage: Handler<'storage.owners'> = async () => (await import('../ownerStorage')).ownersStorage()
 const archives: Handler<'archive.list'> = async caller => (await import('../archives')).listArchives(caller as Principal)
 
 const state: Handler<'sandbox.state'> = async (_caller, { name, listed }) => {
@@ -46,6 +47,6 @@ const remember: Handler<'sandbox.remember'> = async (_caller, { name, what, valu
 const lastPrune: Handler<'sandbox.lastPrune'> = async (_caller, { name }) => (await import('../../sleepPrune')).pruneOf(name)
 
 export const readOps = {
-  'sandboxes.list': list, 'archive.owners': archived, 'archive.list': archives, 'sandbox.state': state, 'sandbox.busy': busy, 'sandbox.stats': stats,
+  'sandboxes.list': list, 'archive.owners': archived, 'storage.owners': storage, 'archive.list': archives, 'sandbox.state': state, 'sandbox.busy': busy, 'sandbox.stats': stats,
   'sandbox.usage': usage, 'sandbox.disk': disk, 'sandbox.lastPrune': lastPrune, 'sandbox.remember': remember,
 }
