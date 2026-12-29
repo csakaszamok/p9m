@@ -15,7 +15,9 @@ import { certPair } from '../../helpers/certPair'
 import { testSocket } from '../../helpers/testSocket'
 
 const closers: Array<() => void> = []
-afterEach(() => { while (closers.length) closers.pop()!(); vi.restoreAllMocks() })
+/** The certificates a client of this test may be shown: it trusts these and no other. Of two with one name, only the last */
+const shown: string[] = []
+afterEach(() => { while (closers.length) closers.pop()!(); shown.length = 0; vi.restoreAllMocks() })
 
 const idOf = (p: { cert: string }) => crypto.createHash('sha256').update(p.cert).digest('hex')
 type Web = { [K in keyof GatewayOps]: (args: GatewayOps[K]['in'], signal?: AbortSignal) => Promise<GatewayOps[K]['out']> }
@@ -24,6 +26,7 @@ type Web = { [K in keyof GatewayOps]: (args: GatewayOps[K]['in'], signal?: Abort
 async function web(over: Partial<Web> = {}, path = testSocket()) {
   const calls: Array<[string, unknown]> = []
   const own = { ...certPair('*.x.test') }
+  shown.push(own.cert)
   const is = { closed: false, ca: null as string | null, engineCa: null as string | null, pair: { key: own.key, cert: own.cert } }
   const ops: Web = {
     resolve: async () => null, engine: async () => null, traffic: async () => null,
@@ -50,7 +53,7 @@ async function echo() {
   return (s.address() as net.AddressInfo).port
 }
 async function connect(port: number, servername: string, own: { cert?: string; key?: string } = {}) {
-  const s = tls.connect({ port, host: '127.0.0.1', servername, rejectUnauthorized: false, ...own })
+  const s = tls.connect({ port, host: '127.0.0.1', servername, ca: shown, ...own })
   s.on('error', () => {})
   closers.push(() => s.destroy())
   await new Promise<void>((resolve, reject) => { s.once('secureConnect', resolve); s.once('close', () => reject(new Error('closed'))) })
@@ -62,7 +65,7 @@ async function connectAsDocker(port: number, servername: string, own: { cert: st
   closers.push(() => under.destroy())
   const socket = new Duplex({ read() { under.resume() }, write(c, _e, cb) { under.write(c, cb) }, final(cb) { cb() }, destroy(e, cb) { under.destroy(); cb(e) } })
   under.on('data', c => { if (!socket.push(c)) under.pause() }).on('end', () => socket.push(null)).on('close', () => { if (!under.readableEnded) socket.destroy() })
-  const s = tls.connect({ socket, servername, rejectUnauthorized: false, ...own }).on('error', () => {})
+  const s = tls.connect({ socket, servername, ca: shown, ...own }).on('error', () => {})
   await new Promise<void>((resolve, reject) => { s.once('secureConnect', resolve); s.once('close', () => reject(new Error('closed'))) })
   return s
 }
@@ -92,13 +95,14 @@ describe('p9m-gateway asks the web', () => {
     expect(w.asked('traffic')).toEqual([{ sni: 'a-db-tcp.x.test', through: false }])
   })
   it("a sandbox's dockerd: the TLS goes through as it came, no traffic is told before any went through", async () => {
-    const own = certPair('dockerd')
+    const own = certPair('a-docker.x.test')
+    shown.push(own.cert)
     const dockerd = tls.createServer({ key: own.key, cert: own.cert }, s => { s.on('error', () => {}); s.pipe(s) })
     await new Promise<void>(r => dockerd.listen(0, '127.0.0.1', r)); closers.push(() => dockerd.close())
     const w = await web({ resolve: async () => ({ host: '127.0.0.1', port: (dockerd.address() as net.AddressInfo).port }) })
     const s = await connect(await (await gateway(w.path)).port(), 'a-docker.x.test')
     expect(await says(s, 'hi')).toBe('hi')
-    expect(s.getPeerCertificate().subject.CN).toBe('dockerd')
+    expect(s.getPeerCertificate().subject.CN).toBe('a-docker.x.test')
     expect([w.asked('resolve'), w.asked('traffic')]).toEqual([[{ sni: 'a-docker.x.test', ip: null, through: true, certificate: null }], []])
   })
   it('nowhere: the connection is closed', async () => {
@@ -221,9 +225,10 @@ describe('p9m-gateway asks the web', () => {
     const port = await g.port()
     const cn = async () => (await connect(port, 'a-tcp.x.test')).getPeerCertificate().subject.CN
     expect(await cn()).toBe('*.x.test')
-    const other = certPair('*.other.test')
+    const other = certPair('a-tcp.x.test')
+    shown.push(other.cert)
     w.is.pair = { key: other.key, cert: other.cert }
-    await vi.waitFor(async () => expect(await cn()).toBe('*.other.test'))
+    await vi.waitFor(async () => expect(await cn()).toBe('a-tcp.x.test'))
     // Not at each look
     expect(w.asked('pair')).toHaveLength(2)
     expect(g.said.filter(l => /does not answer/.test(l))).toHaveLength(1)
@@ -242,7 +247,7 @@ describe('p9m-gateway asks the web', () => {
     expect(g.said.filter(l => l.startsWith('a-db-tcp.x.test: '))).toEqual([expect.not.stringContaining('no such address')])
     expect(await says(s, 'still here')).toBe('still here')
     const again = await web(there, w.path)
-    again.is.pair = w.is.pair
+    again.is.pair = w.is.pair; shown.pop()
     await vi.waitFor(() => expect(g.said).toContain('the web service answers again'))
     expect(await says(await connect(port, 'a-db-tcp.x.test'), 'hi')).toBe('hi')
     expect(await says(s, 'and here')).toBe('and here')

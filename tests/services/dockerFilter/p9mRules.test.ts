@@ -429,7 +429,7 @@ describe('p9m rules: a helper runs its own command and no other', () => {
     for (const [hc, at] of [
       [{ Privileged: true }, 'Privileged'], [{ CapAdd: ['SYS_ADMIN'] }, 'CapAdd'], [{ PidMode: 'host' }, 'PidMode'], [{ CgroupParent: '/x' }, 'CgroupParent'],
       [{ Binds: ['/:/d/x:ro'] }, 'Binds[0]'], [{ Binds: [`${volume}:/bin:ro`] }, 'Binds[0]'],
-    ] as const) expect(await refusal(checkCreate(measuring(hc), host)), at).toMatch(new RegExp(`: HostConfig\\.${at.replace(/[[\]]/g, '\\$&')}$`))
+    ] as const) expect(await refusal(checkCreate(measuring(hc), host)), at).toMatch(new RegExp(`: HostConfig\\.${at.replace(/[\\[\]]/g, '\\$&')}$`))
   })
   it('nor by a health check, which Docker runs in it too', async () => {
     expect(await refusal(checkCreate(helper('nudge', {}, { Cmd: ['true'], Healthcheck: { Test: ['CMD-SHELL', 'id'] } }), host))).toBe('helper: Healthcheck')
