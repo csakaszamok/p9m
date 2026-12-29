@@ -755,6 +755,39 @@ if $docker_ok; then
   elif [ "$free_gb" -lt 10 ]; then fail "$free_gb GB free for Docker ($root)" "sandbox images and volumes need at least 10 GB, more with every sandbox"
   elif [ "$free_gb" -lt 50 ]; then warn "$free_gb GB free for Docker ($root)" "enough to start; sandboxes are flagged above 20 GB each (SANDBOX_DISK)"
   else ok "$free_gb GB free for Docker ($root)"; fi
+  # A hard disk limit per sandbox needs project quotas wherever its files are (scripts/enable-disk-quota.sh)
+  if [ "$(dk info --format '{{.OperatingSystem}}' 2>/dev/null)" != 'Docker Desktop' ]; then
+    quota_seen=' ' quota_on='' quota_off='' quota_never=''
+    PATH=$PATH:/usr/sbin:/sbin # modinfo, for others than root
+    for d in "$root" "$root/volumes" /var/lib/containerd "$PWD/opt/sandboxes"; do
+      # Docker's folder is closed to others than root: a disk mounted in it is in the mount table all the same
+      quota_by=--target
+      if [ ! -d "$d" ]; then findmnt -n --mountpoint "$d" >/dev/null 2>&1 || continue; quota_by=--mountpoint; fi
+      read -r dev type options < <(findmnt -nrvo SOURCE,FSTYPE,OPTIONS $quota_by "$d" 2>/dev/null | tail -1)
+      case "$quota_seen" in *" $dev "*) continue ;; esac
+      quota_seen="$quota_seen$dev "
+      # ext4 tells of the ones written into the file system only here
+      [ "$type" != ext4 ] || options=$(cat "${P9M_PROC_EXT4:-/proc/fs/ext4}/$(basename "$(readlink -f "$dev")")/options" 2>/dev/null | tr '\n' ,)
+      case "$type:,$options," in
+        ext4:*,prjquota,* | xfs:*,prjquota,* | xfs:*,pquota,*) quota_on="$quota_on, $dev" ;;
+        ext4:* | xfs:*) quota_off="$quota_off, $dev ($type)" ;;
+        *) quota_never="$quota_never, $dev ($type)" ;;
+      esac
+    done
+    quota_kernel=$(for k in "${P9M_BOOT:-/boot}"/vmlinuz-*; do [ ! -e "$k" ] || echo "${k##*/vmlinuz-}"; done | sort -V | tail -1)
+    if [ -n "$quota_never" ]; then
+      hint "no hard disk limit per sandbox can be had here, SANDBOX_DISK only warns: ${quota_never#, } is neither ext4 nor XFS"
+    elif [ -n "$quota_off" ] && [ -e "${P9M_INITRAMFS:-/etc/initramfs-tools}/scripts/local-premount/p9m-disk-quota" ]; then
+      hint "project quotas are prepared on ${quota_off#, }, but not on yet" "restart the server; if you have: sudo dmesg | grep p9m-disk-quota says why they are not on"
+    elif [ -n "$quota_off" ]; then
+      hint "no project quotas on ${quota_off#, }: a hard disk limit per sandbox needs them, without them SANDBOX_DISK only warns" "as root, in this folder: enable-disk-quota.sh (in scripts/, or https://github.com/csakaszamok/p9m/releases/download/v0.29.8-preview/enable-disk-quota.sh), then restart the server"
+    elif [ -n "$quota_on" ]; then
+      ok "project quotas are on, for a hard disk limit per sandbox: ${quota_on#, }"
+      if [ -n "$quota_kernel" ] && has modinfo && ! modinfo -k "$quota_kernel" quota_v2 >/dev/null 2>&1; then
+        warn "the kernel $quota_kernel, which starts next, has no quota module: the quotas go off at the next restart" "before you restart, run enable-disk-quota.sh again: it installs it"
+      fi
+    fi
+  fi
 fi
 
 # Where sandboxes may write, and copies of their files, whatever the runtime: programs in a sandbox could get rights on

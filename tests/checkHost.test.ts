@@ -988,6 +988,62 @@ function ofPorts(env: string, busy: string[] = []): string {
   return execFileSync('bash', ['-c', `set -uo pipefail\nok() { echo "ok $1"; }\nfail() { echo "fail $1 | $2"; }\nhas() { true; }\ndocker_ok=false\nss() { case " ${busy.map(p => `:${p}`).join(' ')} " in *" \${2##* } "*) echo taken;; esac; }\n${reads}${part}`], { cwd: dir, encoding: 'utf8' })
 }
 
+/**
+ * What it says of project quotas. disks: a folder's file system, as findmnt has it (the others are on the first one);
+ * proc: /proc/fs/ext4/<device>/options; kernels: those installed, module: those with quota_v2; hidden: the disk mounted at
+ * Docker's volumes folder, which this user cannot see
+ */
+function ofQuotas(o: { disks: Record<string, string>; proc?: Record<string, string>; step?: boolean; kernels?: string[]; module?: string[]; desktop?: boolean; hidden?: string }): string {
+  const part = /^ {2}# A hard disk limit per sandbox needs[^]*?^ {2}fi\n(?=fi\n)/m.exec(script)![0]
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'check-host-')))
+  for (const d of ['p9m/opt/sandboxes', o.hidden ? 'docker' : 'docker/volumes', 'boot', 'etc/scripts/local-premount', ...Object.keys(o.proc ?? {}).map(d => `proc/${d}`)]) fs.mkdirSync(path.join(dir, d), { recursive: true })
+  for (const [d, options] of Object.entries(o.proc ?? {})) fs.writeFileSync(path.join(dir, 'proc', d, 'options'), options)
+  for (const k of o.kernels ?? ['6.8.0-9-generic', '6.8.0-10-generic']) fs.writeFileSync(path.join(dir, 'boot', `vmlinuz-${k}`), '')
+  if (o.step) fs.writeFileSync(path.join(dir, 'etc/scripts/local-premount/p9m-disk-quota'), '')
+  const run = [
+    'set -uo pipefail', ...['ok', 'warn', 'fail', 'hint'].map(f => `${f}() { echo "${f} $1 -> \${2:-}"; }`), 'has() { :; }',
+    `dk() { echo '${o.desktop ? 'Docker Desktop' : 'Ubuntu 24.04.5 LTS'}'; }`,
+    `findmnt() { case "$*" in *'--mountpoint '*/docker/volumes) echo '${o.hidden ?? ''}'; ${o.hidden ? 'return' : 'return 1'};; *--mountpoint*) return 1;; esac; case "\${!#}" in ${Object.entries(o.disks).map(([d, is]) => `${d}) echo '${is}';;`).join(' ')} esac; }`,
+    `modinfo() { case ' ${(o.module ?? ['6.8.0-10-generic']).join(' ')} ' in *" $2 "*) ;; *) return 1;; esac; }`,
+    'cd ..; P9M_PROC_EXT4=$PWD/proc P9M_BOOT=$PWD/boot P9M_INITRAMFS=$PWD/etc root=$PWD/docker; cd p9m', part,
+  ].join('\n')
+  try { return execFileSync('bash', ['-c', run], { cwd: path.join(dir, 'p9m'), encoding: 'utf8' }) } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+}
+
+describe('check-host.sh: project quotas, for a hard disk limit per sandbox', () => {
+  const ext4 = { '*': '/dev/sda1 ext4 rw,relatime' }
+  it('ext4 that has them: said once, by what the kernel says of the disk', () => {
+    expect(ofQuotas({ disks: ext4, proc: { sda1: 'rw\nprjquota\nerrors=remount-ro\n' } })).toBe('ok project quotas are on, for a hard disk limit per sandbox: /dev/sda1 -> \n')
+  })
+  it('on, but the newest kernel, not the one that sorts last, has no quota module: a warning before the restart', () => {
+    const out = ofQuotas({ disks: ext4, proc: { sda1: 'prjquota\n' }, module: ['6.8.0-9-generic'] })
+    expect(out).toMatch(/^warn the kernel 6\.8\.0-10-generic, which starts next, has no quota module: .* -> before you restart, run enable-disk-quota\.sh again/m)
+  })
+  it('without them: what to run, and that the limit only warns', () => {
+    expect(ofQuotas({ disks: ext4, proc: { sda1: 'rw\nusrquota\n' } })).toMatch(/^hint no project quotas on \/dev\/sda1 \(ext4\): .* SANDBOX_DISK only warns -> .*enable-disk-quota\.sh.*restart the server\n$/)
+  })
+  it('prepared, and not restarted yet', () => {
+    expect(ofQuotas({ disks: ext4, step: true })).toMatch(/^hint project quotas are prepared on \/dev\/sda1 \(ext4\), but not on yet -> restart the server/)
+  })
+  it('one of two disks without them: only that one is named', () => {
+    const out = ofQuotas({ disks: { '*/sandboxes': '/dev/sda1 ext4 rw', '*': '/dev/sdb1 xfs rw,prjquota' }, proc: { sda1: 'rw\n' } })
+    expect(out).toMatch(/^hint no project quotas on \/dev\/sda1 \(ext4\):/)
+    expect(out).not.toMatch(/sdb1|^ok/m)
+  })
+  it('a disk of its own for the volumes, in a folder closed to this user: looked at all the same', () => {
+    const out = ofQuotas({ disks: ext4, proc: { sda1: 'prjquota\n', sdc1: 'rw\n' }, hidden: '/dev/sdc1 ext4 rw' })
+    expect(out).toMatch(/^hint no project quotas on \/dev\/sdc1 \(ext4\):/)
+  })
+  it('XFS by its mount option', () => {
+    expect(ofQuotas({ disks: { '*': '/dev/sdb1 xfs rw,noquota' } })).toMatch(/^hint no project quotas on \/dev\/sdb1 \(xfs\)/)
+    expect(ofQuotas({ disks: { '*': '/dev/sdb1 xfs rw,prjquota' } })).toMatch(/^ok /)
+  })
+  it('another file system cannot have them; on Docker Desktop nothing is said', () => {
+    expect(ofQuotas({ disks: { '*': '/dev/sda1 btrfs rw' } })).toMatch(/^hint no hard disk limit per sandbox can be had here.* \/dev\/sda1 \(btrfs\) is neither ext4 nor XFS/)
+    expect(ofQuotas({ disks: ext4, desktop: true })).toBe('')
+  })
+})
+
 describe('check-host.sh: the ports Purgatorium takes', () => {
   it('80, 443 and 8081 without a word in .env', () => {
     expect(ofPorts('A=1\nHTTP_PORT=\n')).toBe('ok port 80 is free\nok port 443 is free\nok port 8081 is free\n')
