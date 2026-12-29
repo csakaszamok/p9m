@@ -13,6 +13,8 @@
 #   - no create takes a name, so nobody gets a removed sandbox's (its owner only by a restore under its old name, which
 #     tests/backup.sh has); the name stays its owner's with the images, until the admin frees it (DELETE /names/:name),
 #     which deletes them;
+#   - the summary counts for each owner what their sandboxes and images take, after a delete the archive and the images
+#     left, and nothing once those are gone (USER_DISK, of which nobody is refused anything);
 #   - a sandbox whose images take more than SANDBOX_REGISTRY pushes nothing more, whatever it is, and still pulls; deleting
 #     makes room at once, until what was deleted takes as much again: then the garbage collection does;
 #   - with REGISTRY_PUBLIC_PULL=true a clean image is pulled without a login, a flagged one is not, and nothing is pushed.
@@ -301,6 +303,19 @@ code=$(curl -sk -m 30 -I -o /dev/null -w '%{http_code}' -H "Authorization: Beare
 pass "a layer is mounted from one's own image, not from another user's"
 
 # ── A removed sandbox's name ─────────────────────────────────────────────────
+# stored <owner> <jq condition> <when>: what the summary says that they take. Counted once a minute, and a sandbox's disk
+# within two minutes of its start; right after a start of p9m-executor it is null, for nobody known yet
+stored() {
+  local s=''
+  for _ in $(seq 1 60); do
+    with "$P9M_TOKEN" GET /sandboxes/summary >/dev/null
+    s=$(jq -c --arg o "$1" 'if (.by_owner | length > 0 and all(.storage != null)) then [.by_owner[] | select(.owner == $o) | .storage][0] // {} else empty end' "$work/body" 2>/dev/null || true)
+    [ -n "$s" ] && jq -e "$2" >/dev/null 2>&1 <<< "$s" && { info "$1 $3: $s"; return 0; }
+    sleep 3
+  done
+  fail "$3 the summary says that $1 takes '$s', not $2"
+}
+stored "registry-$id@example.com" '.sandboxes > 0 and .images > 0 and .removed_images == 0 and .archives == 0 and .used == .sandboxes + .images and .limit == 107374182400' "with a sandbox and an image"
 remove_other() { code=$(with "$P9M_TOKEN" DELETE "/sandboxes/p9m-$OTHER"); [ "$code" = 200 ] || [ "$code" = 204 ] || fail "DELETE /sandboxes/p9m-$OTHER: $code $(said)"; }
 remove_other
 # No create takes a name: not another user's under a removed one, not the admin's, not the old owner's
@@ -329,11 +344,18 @@ api_up || fail "the API does not answer after p9m-executor's restart"
 code=$(with "$P9M_TOKEN" GET /names); [ "$code" = 200 ] && [ "$(jq -c --arg n "$OTHER" '[.names[] | select(.name == $n) | [.owner, .images]]' "$work/body")" = "[[\"registry-$id@example.com\",true]]" ] || fail "GET /names: $code $(said)"
 # By themselves the images go 30 days from now: REGISTRY_KEEP_DELETED, which nobody set here
 jq -e --arg n "$OTHER" '.names[] | select(.name == $n) | (.images_until | sub("\\.[0-9]+Z$"; "Z") | fromdate) - now | . > 29 * 86400 and . < 30.1 * 86400' "$work/body" >/dev/null || fail "the day the images go by themselves: $(said)"
+stored "registry-$id@example.com" '.sandboxes == 0 and .images == 0 and .removed_images > 0 and .removed_images_until != null and .archives > 0 and .used == .removed_images + .archives' "after the sandbox was deleted"
 code=$(with "$P9M_TOKEN" DELETE "/names/$OTHER"); [ "$code" = 200 ] || fail "freeing the name: $code $(said)"
 code=$(with "$P9M_TOKEN" GET /names); [ "$code" = 200 ] && [ "$(jq --arg n "$OTHER" '[.names[] | select(.name == $n)] | length' "$work/body")" = 0 ] || fail "GET /names still lists the freed name: $code $(said)"
 # Asked so that a docker compose exec that fails does not pass
 docker compose exec -T registry test ! -e "/var/lib/registry/docker/registry/v2/repositories/$OTHER" || fail "the freed name's images are still in the registry's storage"
 no_name_for "registry2-$id@example.com"
+with "$P9M_TOKEN" GET /archives >/dev/null
+archive=$(jq -r --arg n "p9m-$OTHER" '[.archives[] | select(.name == $n)] | if length == 1 then .[0].id else empty end' "$work/body")
+[ -n "$archive" ] || fail "p9m-$OTHER has no archive, or more than one: $(said)"
+code=$(with "$P9M_TOKEN" DELETE "/archives/$archive" -d "{\"name\":\"$OTHER\"}"); [ "$code" = 200 ] || fail "deleting the archive $archive for good: $code $(said)"
+stored "registry-$id@example.com" '(.used // 0) == 0' "with the images and the archive gone too"
+pass "the summary counts an owner's sandbox and images, then its archive and the images left, and nothing after they are gone"
 # Another user's sandbox again, for what follows: it has a name of its own, and none of the removed one's images
 make second "registry2-$id@example.com"
 [ "$(cat "$work/second.code")" = 201 ] || fail "another sandbox after the name was freed: $(cat "$work/second.code") $(jq -r .error "$work/second.made")"

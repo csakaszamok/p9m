@@ -70,3 +70,13 @@ The images that a sandbox pushed to Purgatorium's registry are not in the sandbo
 - **A push that has begun is not stopped at the limit,** so one large image can go over it. Docker asks for leave again between the layers of a long push, and at twice the limit it gets no further.
 - **A removed sandbox's images** count for no other sandbox, and go by themselves after 30 days (`REGISTRY_KEEP_DELETED`), or when the admin frees its name ([A removed sandbox's name and images](security.md#a-removed-sandboxs-name-and-images)).
 - **A sandbox that already had more** when the limit came keeps its images, and can push again when it is under the limit.
+
+## What a user has in all
+
+A user's sandboxes, images and archives are added up beside `USER_DISK`: 100 GB for each user, `0` for no limit. The admin's own have no limit. Nothing is refused above it yet: it is only shown.
+
+- **Where:** a user sees it on their **Overview** (with `USER_CONSOLE=advanced`), in yellow from 80% and in red from 95%; the admin sees it for every owner under *Per owner*, in the column **Storage**. In the API it is `storage` in `GET /sandboxes/summary`.
+- **What counts:** what the sandboxes keep on the disk, the sleeping ones too; their images in the registry that have a tag; the images of deleted sandboxes, until they go; and the archives. A layer that the images of two sandboxes have counts for both.
+- **What does not:** kept [backups](backups.md), what the registry's weekly cleaning takes, and a sandbox whose disk was not measured yet.
+- **Deleting a sandbox makes an archive,** which counts too. To make room, delete that one for good as well, on the **Archived** page: signed in in the browser, since an access token cannot ([Deleting an archive for good](archive.md#deleting-an-archive-for-good)).
+- **It is counted once a minute at the most,** so what you delete may take a minute to show.
