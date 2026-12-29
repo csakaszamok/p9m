@@ -21,7 +21,7 @@ trap '[ "$BASH_SUBSHELL" != 0 ] || echo "FAIL: line $LINENO ended the test: $BAS
 ask() { curl -sS --max-time 60 --unix-socket "$SOCKET" "http://p9m-quota/$1" -d "$2"; }
 expect() { local got; got=$(ask "$1" "$2"); [[ "$got" == $3 ]] || fail "$1 $2: $got, not $3"; }
 # As a sandbox does: a process without CAP_SYS_RESOURCE, which no quota holds back. MB written, or why not
-writes() { docker run --rm --network none -v "$1:/d" "$ALPINE" dd if=/dev/zero of=/d/big bs=1M count="$2" conv=fsync 2>&1 | tail -1; }
+writes() { docker run --rm --network none -v "$1:/d" "$ALPINE" dd if=/dev/zero of=/d/big bs=1M count="$2" conv=fsync 2>&1 | tail -1 || true; }
 number_of() { lsattr -pd "$1" | awk '{ print $1 }'; }
 limit_of() { quota -P -w --show-mntpoint --hide-device "$1" 2>/dev/null | awk -v fs="$FS" '$1 == fs { print $4 }'; }
 started() { for _ in $(seq 1 60); do [ ! -S "$SOCKET" ] || { ask nothing '{}' >/dev/null 2>&1 && return 0; }; sleep 0.5; done; fail "p9m-quota does not answer"; }
@@ -69,7 +69,7 @@ out=$(writes "$KEYS" 6); [[ "$out" == *"6291456 bytes"* ]] || fail "6 MB more: $
 out=$(writes "$DOCKER_ROOT/volumes/p9m-a_docker_data/_data" 12); [[ "$out" == *"Quota exceeded"* ]] || fail "12 MB more, past the limit: $out"
 out=$(writes "$DOCKER_ROOT/containers/$A" 4); [[ "$out" == *"Quota exceeded"* ]] || fail "past the limit: $out"
 rm "$L/diff/big" "$KEYS/big" "$DOCKER_ROOT/volumes/p9m-a_docker_data/_data/big"
-out=$(docker run --rm --network none -v "$DOCKER_ROOT/volumes/p9m-a_docker_data/_data:/d" "$ALPINE" sh -c 'i=0; while [ $i -lt 4000 ] && : > /d/$i; do i=$((i+1)); done; echo made $i' 2>&1 | tail -1)
+out=$(docker run --rm --network none -v "$DOCKER_ROOT/volumes/p9m-a_docker_data/_data:/d" "$ALPINE" sh -c 'i=0; while [ $i -lt 4000 ] && touch /d/$i 2>/dev/null; do i=$((i+1)); done; echo made $i' 2>&1 | tail -1)
 made=${out##* }; [ "$made" -gt 2000 ] && [ "$made" -lt 2560 ] || fail "files: $out, where the limit is 2560"
 find "$DOCKER_ROOT/volumes/p9m-a_docker_data/_data" -type f -delete
 pass "the volume, the container's files and the keys stop at one limit together; so does the number of files"
