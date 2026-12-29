@@ -155,21 +155,24 @@ expect gone '{"sandbox":"p9m-old"}' '{"freed":true}'
 [ "$(repquota -Pn "$FS" | grep -c "^#$N ")" = 0 ] || fail "its number is still in use: $(repquota -Pn "$FS" | grep "^#$N ")"
 pass "its number is free once its last volume is gone"
 
-echo "---- one whose files are too much for the memory of the service"
-# The kernel keeps every folder above an open one in memory, so a depth without an end cannot be gone through
+echo "---- one with too many folders inside each other"
 D="$DOCKER_ROOT/volumes/p9m-deep_docker_data/_data" L4="$DOCKER_ROOT/overlay2/deep" E=${A//a/d}
 mkdir -p "$D" "$L4"/{diff,work} "$DOCKER_ROOT/containers/$E"
 perl -e 'chdir $ARGV[0] or die; for (1..120000) { mkdir "d" or die "$!"; chdir "d" or die "$!" }' "$D"
-sync; for _ in 1 2 3; do echo 2 > /proc/sys/vm/drop_caches; done
-Q=$(docker compose ps -q p9m-quota)
-up() { docker inspect -f '{{.State.StartedAt}} {{.RestartCount}}' "$Q"; }
-since=$(up); docker update --memory 96m --memory-swap 96m "$Q" >/dev/null
 deep() { touch "$L4/diff/$MARK"; expect container "{\"sandbox\":\"p9m-deep\",\"container\":\"$E\",\"folder\":\"someone/p9m-deep\",\"mark\":\"$MARK\",\"limit\":null,\"volumes\":[\"p9m-deep_docker_data\"],\"stopped\":true}" "$1"; }
-deep '{"error":"anew: ended by SIGKILL*'
-jq -e '.sandboxes["p9m-deep"] | .unfinished and .held == null' "$LIST" >/dev/null || fail "it is taken for one that has its limit: $(cat "$LIST")"
+halfway() { jq -e '.sandboxes["p9m-deep"] | .unfinished and .held == null' "$LIST" >/dev/null || fail "it is taken for one that has its limit: $(cat "$LIST")"; }
+# AppArmor, which Ubuntu has, opens no path of more than 8 KB
+deep '{"error":"anew: *p9m-deep_docker_data/_data, too many folders inside each other: *'; halfway
+# On a server without it: the kernel keeps every folder above an open one in memory, until that is not enough
+printf 'services: {p9m-quota: {mem_limit: 96m, memswap_limit: 96m, security_opt: ["apparmor=unconfined"]}}\n' > "$FS/unconfined.yml"
+COMPOSE_FILE="$COMPOSE_FILE:$FS/unconfined.yml" docker compose up -d --no-deps p9m-quota >/dev/null 2>&1; started
+sync; for _ in 1 2 3; do echo 2 > /proc/sys/vm/drop_caches; done
+up() { docker inspect -f '{{.State.StartedAt}} {{.RestartCount}}' "$(docker compose ps -q p9m-quota)"; }
+since=$(up); deep '{"error":"anew: ended by SIGKILL*'; halfway
 expect start '{"sandbox":"p9m-a"}' '{"limited":true}'
 [ "$(up)" = "$since" ] || fail "the service went down with it: $since, now $(up)"
-docker update --memory 256m --memory-swap 512m "$Q" >/dev/null; rm -r "$D/d"; deep '{"limited":true}'
+docker compose up -d --no-deps p9m-quota >/dev/null 2>&1; started
+rm -r "$D/d"; deep '{"limited":true}'
 rm -r "$DOCKER_ROOT/volumes/p9m-deep_docker_data" "$L4" "$DOCKER_ROOT/containers/$E"; expect gone '{"sandbox":"p9m-deep"}' '{"freed":true}'
 pass "it has no limit and is not taken for one that has; the service goes on for the others, and it gets its limit once they are gone"
 

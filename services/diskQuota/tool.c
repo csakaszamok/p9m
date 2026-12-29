@@ -30,7 +30,8 @@
 #include <unistd.h>
 
 // So many folders are open at once. One further up is opened again on the way back. The depth is still not without an
-// end: the kernel keeps all that is above an open folder in memory, about 1 KB for each
+// end: AppArmor opens nothing whose path is longer than 8 KB, and where there is none the kernel keeps all that is above
+// an open folder in memory, about 1 KB for each
 #define OPEN 500
 // Where links and devices are made anew: beside the folder, where no sandbox writes
 #define NEW ".p9m-quota-new"
@@ -41,6 +42,7 @@ static long done, had, special, made, gone, failed;
 static int beside = -1, spare = -1;
 static struct level { ino_t ino; long at; DIR *d; } *way;
 static size_t deep, room;
+static const char *top;
 
 static int stop(const char *what) {
   fprintf(stderr, "%s: %s\n", what, strerror(errno));
@@ -49,6 +51,12 @@ static int stop(const char *what) {
 
 static void bad(const char *what) {
   if (++failed <= 10) stop(what);
+}
+
+// Goes no further. What is below would stay without a number, and all that is written there later too
+static void too_deep(void) {
+  fprintf(stderr, "%s, too many folders inside each other: %s\n", top, strerror(errno));
+  exit(1);
 }
 
 static int folder(const char *path) {
@@ -134,6 +142,7 @@ static int entry(int at, const char *name, dev_t disk) {
   char self[64];
   snprintf(self, sizeof self, "/proc/self/fd/%d", p);
   int f = open(self, O_RDONLY | O_CLOEXEC | (dir ? O_DIRECTORY : O_NONBLOCK));
+  if (f < 0 && errno == ENAMETOOLONG) too_deep();
   if (f < 0) bad(name);
   close(p);
   if (dir || f < 0) return f;
@@ -156,7 +165,7 @@ static void down(int f, const char *name) {
   if (deep == room) {
     room = room ? room * 2 : 1024;
     way = realloc(way, room * sizeof *way);
-    if (!way) exit(stop("folders in folders"));
+    if (!way) too_deep();
   }
   DIR *d = fstat(f, &st) < 0 ? NULL : fdopendir(f);
   if (!d) { bad(name); close(f); return; }
@@ -181,8 +190,9 @@ static void up(void) {
   closedir(d);
 }
 
-static void walk(int top, const char *path, dev_t disk) {
-  down(top, path);
+static void walk(int first, const char *path, dev_t disk) {
+  top = path;
+  down(first, path);
   while (deep) {
     struct level *l = &way[deep - 1];
     errno = 0;
