@@ -692,6 +692,8 @@ export const sandboxOps = {
       const noImage = opts.unlessUnderWay ? await stillNoImage(name) : null
       if (noImage) throw noImage
       await stopOfListed(name)
+      // Whoever has the claim may be taking its containers down, or making them anew: that ends first
+      if (over) await fileTurn(name, async () => {})
       refuseIfRemoving(name)
       const composePath = `${dirOf(name)}/docker-compose.yml`
       // Asked before its status is: a start that ends in between would leave it not running, and nothing under way

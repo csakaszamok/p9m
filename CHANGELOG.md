@@ -8,6 +8,12 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 - **What each user has in all:** the Overview shows a user what their sandboxes, images and archives take together, of the 100 GB one user may have (`USER_DISK`; `0`: no limit), and the admin sees it for every owner, in the new column **Storage**. Nothing is refused above it yet ([What a user has in all](docs/resources.md#what-a-user-has-in-all)).
 
+### Fixed
+
+- **Sleeping sandboxes from before 0.29.10 no longer keep the server slow:** Purgatorium gives them new containers by itself after the upgrade, in the background, and they sleep on. Until now each kept its old ones, which Docker is slow to list, until its next deep sleep. As at a deep sleep, volumes are kept and what was installed into the container itself (`apk add`) is not ([Containers from before 0.29.10](docs/deep-sleep.md#older-containers)).
+- **An upgrade no longer puts off deep sleep:** the time counts from when a sandbox last ran, also when the upgrade made its containers anew. Until now it began again, so after frequent upgrades sandboxes that nobody used never got there.
+- **A visit just as a sandbox goes into deep sleep** waits until it is down, then wakes it. Until now the two could meet, and the wake failed.
+
 ## [0.29.10-preview] - 2026-12-29
 
 The images of removed sandboxes no longer fill the registry for ever, and many sleeping sandboxes cost the server less. Take this release's `docker-compose.yml`.

@@ -35,6 +35,7 @@ import { dropInner } from '../../services/executor/innerLink'
 import { sandboxMeta } from '../helpers/sandboxMeta'
 import { rememberLastRunning } from '../../services/lastRunning'
 import { keepLastPrune } from '../../services/sleepPrune'
+import { claimStart, startBeside } from '../../services/startClaim'
 
 const NOW = new Date('2026-10-10T12:00:00Z')
 const state = (over: Partial<SandboxState> = {}): SandboxState => ({
@@ -54,6 +55,18 @@ describe('isDeepSleepDue', () => {
     expect(isDeepSleepDue(state({ deepSleepAfter: undefined }), NOW)).toBe(false)
     expect(isDeepSleepDue(state({ finishedAt: '0001-01-01T00:00:00Z' }), NOW)).toBe(false)
     expect(isDeepSleepDue(state({ finishedAt: 'garbage' }), NOW)).toBe(false)
+  })
+})
+
+describe('isDeepSleepDue: made anew while asleep', () => {
+  const created = (over: Partial<SandboxState>) => state({ status: 'created', finishedAt: '0001-01-01T00:00:00Z', createdAt: '2026-10-10T11:00:00Z', ...over })
+  it('counts from its last run, not from when the new container was made', () => {
+    expect(isDeepSleepDue(created({ asleepSince: '2026-10-03T12:00:00Z' }), NOW)).toBe(true)
+    expect(isDeepSleepDue(created({ asleepSince: '2026-10-03T12:00:01Z' }), NOW)).toBe(false)
+  })
+  it('nothing noted: from when the container was made', () => {
+    expect(isDeepSleepDue(created({}), NOW)).toBe(false)
+    expect(isDeepSleepDue(created({ createdAt: '2026-10-03T12:00:00Z' }), NOW)).toBe(true)
   })
 })
 
@@ -92,6 +105,33 @@ describe('runDeepSleepOnce', () => {
     await runDeepSleepOnce(NOW)
     expect(nudgeTraefik).toHaveBeenCalledTimes(1)
     expect(vi.mocked(composeDown).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(nudgeTraefik).mock.invocationCallOrder[0])
+  })
+
+  it('none that is being started, whoever began first: its new container may read as asleep for long already', async () => {
+    vi.mocked(listManagedContainers).mockResolvedValue([meta('p9m-a')])
+    vi.mocked(getSandboxState).mockResolvedValue(state())
+    const claim = claimStart('p9m-a')!
+    await runDeepSleepOnce(NOW)
+    claim.release()
+    const over = startBeside('p9m-a')
+    await runDeepSleepOnce(NOW)
+    over()
+    expect(composeDown).not.toHaveBeenCalled()
+    await runDeepSleepOnce(NOW)
+    expect(composeDown).toHaveBeenCalledTimes(1)
+  })
+
+  it('a visit waits until it is down, and a second round leaves it alone', async () => {
+    vi.mocked(listManagedContainers).mockResolvedValue([meta('p9m-a')])
+    vi.mocked(getSandboxState).mockResolvedValue(state())
+    let visit: unknown
+    vi.mocked(composeDown).mockImplementationOnce(async () => { visit = claimStart('p9m-a'); await runDeepSleepOnce(NOW) })
+    await runDeepSleepOnce(NOW)
+    expect(visit).toBeNull()
+    expect(composeDown).toHaveBeenCalledTimes(1)
+    const next = claimStart('p9m-a')
+    expect(next).not.toBeNull()
+    next!.release()
   })
 
   it('re-checks right before down and skips a sandbox that woke up meanwhile', async () => {
