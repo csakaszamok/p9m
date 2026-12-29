@@ -10,7 +10,7 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ### Fixed
 
-- **A `sysbox` sandbox with a hard disk limit could not change the files that came with its image:** `Cross-device link` when one was written, replaced or deleted, so `apt` failed, and so did writing to `/var/tmp`. It came with the hard limits in 0.29.9-preview, on servers with project quotas; sandboxes on gVisor did not have it. The upgrade puts right the sandboxes that have it, also while they run: there is nothing to do.
+- **A `sysbox` sandbox with a hard disk limit could not change the files that came with its image:** `Cross-device link` when one was written, replaced or deleted, so installing a package failed, and so did writing to `/var/tmp`. It came with the hard limits in 0.29.9-preview, on servers with project quotas; sandboxes on gVisor did not have it. The upgrade puts right the sandboxes that have it, also while they run. In a running one the first delete of such a file can fail once more: do it again.
 - **The documentation named buttons that the console does not have,** **Restart** and **Start**: they are **Sleep** and **Wake**.
 
 ## [0.29.10-preview] - 2026-12-29

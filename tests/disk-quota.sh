@@ -74,7 +74,7 @@ folders() {
 all_numbered() {
   local dirs wrong
   mapfile -t dirs < <(folders)
-  [ "${#dirs[@]}" -ge 9 ] || { bad "$1: only ${#dirs[@]} folders were found: ${dirs[*]}"; return; }
+  [ "${#dirs[@]}" -ge 10 ] || { bad "$1: only ${#dirs[@]} folders were found: ${dirs[*]}"; return; }
   wrong=$(lsattr -R -a -p "${dirs[@]}" 2>/dev/null | awk -v id="$ID" 'NF >= 3 && $1 ~ /^[0-9]+$/ && $1 != id && $NF !~ /\/\.\.$/')
   [ -z "$wrong" ] && pass "$1: all its files have its number, in ${#dirs[@]} folders" || bad "$1: $(wc -l <<<"$wrong") files without its number: $(head -5 <<<"$wrong")"
 }
@@ -135,6 +135,19 @@ listed || die "its container is not in the list: $(cat "$LIST")"
 ID=$(jq -r --arg s "$S" '.sandboxes[$s].id' "$LIST")
 [ "$(limit_now)" = $((20 * 1024 * 1024)) ] && pass "its limit is SANDBOX_DISK, 20 GB" || bad "its limit is $(limit_now) KB"
 all_numbered "after its first start"; image_files "after its first start"
+# As 0.29.9 and 0.29.10 left it, woken by them. Only sysbox has anything in that folder
+W=$(folders | grep '/work-sysbox$')
+if [ -n "$(ls -A "$W")" ]; then
+  api POST "/sandboxes/$S/stop" >/dev/null; find "$W" -type d -exec chattr -p 0 -P {} +
+  api POST "/sandboxes/$S/start" >/dev/null; inner_ready
+  out=$(in_sb 'echo "# x" >> /etc/shells; rm /etc/services'); [ "$(grep -ci cross-device <<<"$out")" = 2 ] && pass "without the number the image's files cannot be changed" || bad "without the number: $out"
+  docker compose restart p9m-quota >/dev/null 2>&1
+  for _ in $(seq 1 60); do [ "$(lsattr -dp "$W" | awk '{ print $1 }')" = "$ID" ] && break; sleep 1; done
+  # The kernel keeps what notes one removed file for the next one: that one is from before
+  out=$(in_sb 'echo "# x" >> /etc/shells && { rm /etc/services || rm /etc/services; } && rm /etc/protocols && echo works' | tail -1)
+  [ "$out" = works ] && pass "p9m-quota puts it right when it starts, while the sandbox runs" || bad "after p9m-quota started: $out"
+  all_numbered "put right while it runs"
+else echo "no files of sysbox's here: its work folder is tried with sysbox only"; fi
 docker exec -i "$S" sh -c 'cat > /root/dq && chmod +x /root/dq; cp /etc/hosts /root/hosts; cp /etc/resolv.conf /root/resolv; echo kept > /root/kept' < /tmp/disk-quota
 T=300 in_sb "docker pull -q $ALPINE"
 
