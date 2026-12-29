@@ -783,6 +783,10 @@ if $docker_ok; then
       hint "no project quotas on ${quota_off#, }: a hard disk limit per sandbox needs them, without them SANDBOX_DISK only warns" "as root, in this folder: enable-disk-quota.sh (in scripts/, or https://github.com/csakaszamok/p9m/releases/download/v0.29.8-preview/enable-disk-quota.sh), then restart the server"
     elif [ -n "$quota_on" ]; then
       ok "project quotas are on, for a hard disk limit per sandbox: ${quota_on#, }"
+      quota_root=$(env_bare DOCKER_ROOT)
+      if [ "$(readlink -f "${quota_root:-/var/lib/docker}")" != "$(readlink -f "$root")" ]; then
+        warn "Docker keeps its data in $root, and Purgatorium sets the limits in ${quota_root:-/var/lib/docker}: no sandbox gets a hard disk limit" "in .env: DOCKER_ROOT=$root, then docker compose up -d"
+      fi
       if [ -n "$quota_kernel" ] && has modinfo && ! modinfo -k "$quota_kernel" quota_v2 >/dev/null 2>&1; then
         warn "the kernel $quota_kernel, which starts next, has no quota module: the quotas go off at the next restart" "before you restart, run enable-disk-quota.sh again: it installs it"
       fi

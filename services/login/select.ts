@@ -30,7 +30,7 @@ export function refuseWithoutUsers(setting: string | undefined, holdMs: number, 
   if (setting === '0.26') refuse(NO_USERS, holdMs, o)
 }
 
-export const notRoot = (uid: number): string => `this service runs as ${uid}, not as root, as its line user: "0:0" is missing in docker-compose.yml. Put it back into every service that has it in this release's file (p9m-login-data, p9m-web-data, p9m-executor-data, p9m-executor, p9m-init, docker-filter), or download that file, then docker compose up -d. This service changed nothing`
+export const notRoot = (uid: number): string => `this service runs as ${uid}, not as root, as its line user: "0:0" is missing in docker-compose.yml. Put it back into every service that has it in this release's file (p9m-login-data, p9m-web-data, p9m-executor-data, p9m-executor, p9m-init, docker-filter, p9m-quota), or download that file, then docker compose up -d. This service changed nothing`
 
 /** A one-shot of a compose file merged by hand, without that line: the image's own user could not do its work, and not every one would say so. The lines can be lost one by one, so a one-shot before it may have done its work: no word on data/. uid: undefined where there is none (Windows) */
 export function refuseNotRoot(uid: number | undefined, holdMs: number, o: RefuseDeps = realRefuseDeps): void {

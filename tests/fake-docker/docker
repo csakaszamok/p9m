@@ -25,8 +25,8 @@
 # no-tty: a terminal is not asked for, as tests/launcher.ps1 has none. There a folder may be one of Windows (C:\...), whose
 # name in Docker is another one, and in this sh too
 S=$(dirname "$0")/../state
-printf '%s' "$*" | tr '\n' ' ' >> "$S/log"
-echo >> "$S/log"
+# Written in one go: two calls at once each get a line of their own
+printf '%s\n' "$(printf '%s' "$*" | tr '\n' ' ')" >> "$S/log"
 # Docker Desktop's command prints adverts after a call unless this says no
 [ "${DOCKER_CLI_HINTS:-}" = false ] || echo "docker $1 ${2:-}" >> "$S/hints"
 # The password is for no program's environment

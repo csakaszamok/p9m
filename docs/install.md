@@ -276,7 +276,7 @@ curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.28.0/check-ho
 
 ## A hard disk limit per sandbox
 
-A hard [disk limit](resources.md#disk) needs *project quotas* on the file systems with the sandboxes' files: Docker's data and Purgatorium's folder. On ext4 they can only be turned on while the disk is not mounted, and for the system disk that is before the server has started. `enable-disk-quota.sh` prepares this. **Today it is a preparation only:** Purgatorium does not set such limits yet, and `SANDBOX_DISK` still only warns.
+A hard [disk limit](resources.md#disk) needs *project quotas* on the file systems with the sandboxes' files: Docker's data and Purgatorium's folder. On ext4 they can only be turned on while the disk is not mounted, and for the system disk that is before the server has started. `enable-disk-quota.sh` does this. Then every new sandbox gets its limit by itself, there is nothing to set in `.env`. Without the quotas `SANDBOX_DISK` only warns.
 
 It works on **ext4 on Ubuntu 22.04, 24.04 and Debian** (Ubuntu 26.04 is not supported yet). On XFS it changes nothing, and says which mount option goes where. Other file systems, such as btrfs and ZFS, cannot have the limit. It is tried on servers with plain disks; a system disk on LVM, RAID or encryption is not tried yet, and any other disk on these is refused.
 
@@ -292,7 +292,7 @@ It says what it will do, asks you, and then:
 - installs the kernel package with the quota module, if the server's kernel does not have it (up to about 1 GB: many cloud servers run a smaller kernel);
 - adds a step to the server's start that turns the quotas on, before the disks are mounted.
 
-**The disks change only at the next restart, and the script does not restart the server.** Do it when it suits you (`sudo reboot`). That start takes some seconds longer. Then `check-host.sh` says under *Disk* whether the quotas are on. If they are not, `sudo dmesg | grep p9m-disk-quota` says why.
+**The disks change only at the next restart, and the script does not restart the server.** Do it when it suits you (`sudo reboot`). That start takes some seconds longer. Then `check-host.sh` says under *Disk* whether the quotas are on, and `docker compose logs p9m-quota` whether Purgatorium sets limits. If they are not, `sudo dmesg | grep p9m-disk-quota` says why.
 
 Keep the step while the quotas are on. A kernel without the quota module could only read such a disk, and the server would not start as it should. With the step it does: the step takes the quotas off. `check-host.sh` warns you before that happens, and running the script again installs the module for the new kernel.
 
