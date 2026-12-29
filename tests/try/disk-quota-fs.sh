@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The disk quota trial: XFS, and what ext4's counting costs. Run as root on a throwaway machine.
 set -uo pipefail
-apt-get -qq update; apt-get -qq install -y quota xfsprogs "linux-modules-extra-$(uname -r)" >/dev/null
+apt-get -qq update; apt-get -qq install -y quota xfsprogs >/dev/null || exit 1; modprobe quota_v2; uname -r
 gcc -O1 -static -o /tmp/fsx tests/try/fsx.c || exit 1
 low() { setpriv --bounding-set=-sys_resource "$@" 2>&1; }
 echo "=== XFS"

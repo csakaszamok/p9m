@@ -18,6 +18,8 @@ mount -o loop "$IMG" "$FS"
 echo "== mounted without an option"; quotaon -Pp "$FS" || true
 quotaon -P "$FS"; echo "== after quotaon -P"; quotaon -Pp "$FS" || true
 for d in docker containerd; do mkdir -p "$FS/$d" "/var/lib/$d"; mount --bind "$FS/$d" "/var/lib/$d"; done
+# Purgatorium's folder is on the same disk on most servers: here its sandboxes' files
+mkdir -p "$FS/sandboxes" opt/sandboxes; chown --reference=opt "$FS/sandboxes"; mount --bind "$FS/sandboxes" opt/sandboxes
 f=/etc/docker/daemon.json; [ -s "$f" ] || echo '{}' > "$f"
 jq --argjson on "$([ "$STORE" = containerd ] && echo true || echo false)" '.features."containerd-snapshotter" = $on' "$f" > "$f.new"; mv "$f.new" "$f"
 systemctl start containerd docker

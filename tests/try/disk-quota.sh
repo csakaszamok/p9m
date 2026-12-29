@@ -38,7 +38,7 @@ mapfile -t DIRS < <(docker volume ls -q --filter "label=com.docker.compose.proje
 # The one folder of Purgatorium's own volume that a sandbox writes to
 KEYS=$(docker inspect -f '{{range .HostConfig.Mounts}}{{if eq .Target "/etc/ssh/host-keys"}}{{.Source}} {{.VolumeOptions.Subpath}}{{end}}{{end}}' "$S")
 keysdir=$(docker volume inspect -f '{{if .Options}}{{.Options.device}}{{else}}{{.Mountpoint}}{{end}}' "${KEYS% *}")/${KEYS#* }; note "host keys: $keysdir on $(findmnt -no TARGET,FSTYPE -T "$keysdir")"
-note "$(printf '%s\n' "${DIRS[@]}")"
+DIRS+=("$keysdir"); note "$(printf '%s\n' "${DIRS[@]}")"
 note "files: $(find "${DIRS[@]}" -xdev | wc -l), of them neither a file nor a folder: $(find "${DIRS[@]}" -xdev ! -type f ! -type d | wc -l)"
 time { find "${DIRS[@]}" -xdev -type d -exec chattr -p "$ID" +P {} +; find "${DIRS[@]}" -xdev -type f -exec chattr -p "$ID" {} +; }
 time note "du: $(du -skc "${DIRS[@]}" | tail -1 | cut -f1) KB"; time note "the quota's count: $(used) KB"
@@ -49,16 +49,16 @@ part "500 MB more, then no more"
 limit $(($(used) + 512000)); note "used $(used) KB, limit $LIMIT KB"
 note "$(in_sb 'df -h /root /tmp /var/lib/docker')"
 note "$(in_sb 'dd if=/dev/zero of=/root/a bs=1M count=300 conv=fsync')"
-out=$(in_sb 'dd if=/dev/zero of=/tmp/b bs=1M count=400 conv=fsync'); note "$out"
-grep -qiE 'quota exceeded|no space' <<<"$out" && ok "stopped across /root and /tmp together" || bad "not stopped"
+out=$(in_sb 'dd if=/dev/zero of=/var/b bs=1M count=400 conv=fsync'); note "$out"
+grep -qiE 'quota exceeded|no space' <<<"$out" && ok "stopped across /root and the root folder together" || bad "not stopped"
 out=$(in_sb 'dd if=/dev/zero of=/var/lib/docker/c bs=1M count=50 conv=fsync'); grep -qiE 'quota exceeded|no space' <<<"$out" && ok "stopped in the inner Docker's folder" || bad "docker_data: $out"
 limit $(($(used) + 40000)); out=$(in_sb 'docker run --rm ghcr.io/csakaszamok/alpine:3.22 dd if=/dev/zero of=/x bs=1M count=100 conv=fsync'); note "$out"; grep -qiE 'quota exceeded|no space' <<<"$out" && ok "stopped in an inner container" || bad "inner container: $out"
 [ "$(used)" -le "$LIMIT" ] && ok "used $(used) of $LIMIT KB" || bad "used $(used) KB of $LIMIT"
-in_sb 'rm -f /root/a /tmp/b /var/lib/docker/c'; sleep 3; note "removed: used $(used) KB"
+in_sb 'rm -f /root/a /var/b /var/lib/docker/c'; sleep 3; note "removed: used $(used) KB"
 
 part "changing the number"
 note "on the host: $(mkdir -p $FS/h; /tmp/fsx set $FS/h 7; /tmp/fsx get $FS/h)"
-note "root of another user namespace (as sysbox): $(chattr -p 7 $FS/h; unshare -Ur /tmp/fsx set $FS/h 8; unshare -Ur /tmp/fsx noinherit $FS/h; /tmp/fsx get $FS/h)"
+note "root of another user namespace (as sysbox): $(chattr -p 7 +P $FS/h; unshare -Ur /tmp/fsx set $FS/h 8; unshare -Ur /tmp/fsx noinherit $FS/h; /tmp/fsx get $FS/h)"
 /tmp/fsx get $FS/h | grep -q '^project 7 ' && ok "another user namespace cannot" || bad "another user namespace can"
 in_sb 'mkdir -p /root/d /var/lib/docker/d /tmp/d; for d in /root /root/d /tmp/d /var/lib/docker/d; do /root/fsx get $d; /root/fsx set $d 0; /root/fsx noinherit $d; done; command -v chattr && chattr -p 0 /root/d' | sed 's/^/      /'
 wrong=$(lsattr -R -a -p "${DIRS[@]}" 2>/dev/null | awk -v id="$ID" 'NF >= 3 && $1 ~ /^[0-9]+$/ && $1 != id && $NF !~ /\/\.\.$/'); [ -z "$wrong" ] && ok "every file and folder has the number" || bad "without the number: $(wc -l <<<"$wrong"): $(head -5 <<<"$wrong")"
@@ -66,14 +66,14 @@ wrong=$(lsattr -R -a -p "${DIRS[@]}" 2>/dev/null | awk -v id="$ID" 'NF >= 3 && $
 part "other ways to write"
 limit $(($(used) + 102400)); before=$(used) all=$(whole)
 for c in 'fallocate -l 5G /root/f1' 'truncate -s 5G /root/f2 && dd if=/dev/zero of=/root/f2 bs=1M count=200 seek=1000 conv=notrunc,fsync' '/root/fsx tmpfile /root 200' '/root/fsx mmap /root/f3 200' \
-  'dd if=/dev/zero of=/root/f4 bs=1M count=200 oflag=direct' 'su nobody -s /bin/sh -c "dd if=/dev/zero of=/tmp/f5 bs=1M count=200 conv=fsync"' 'dd if=/dev/zero of=/etc/hosts bs=1M count=200 conv=fsync' \
+  'dd if=/dev/zero of=/root/f4 bs=1M count=200 oflag=direct' 'su nobody -s /bin/sh -c "dd if=/dev/zero of=/var/tmp/f5 bs=1M count=200 conv=fsync"' 'dd if=/dev/zero of=/etc/hosts bs=1M count=200 conv=fsync' \
   'dd if=/dev/zero of=/etc/resolv.conf bs=1M count=200 conv=fsync' 'mkdir /opt/n && dd if=/dev/zero of=/opt/n/f6 bs=1M count=200 conv=fsync'; do
   out=$(in_sb "$c"); sync; now=$(used)
   [ "$now" -le $((LIMIT + 1024)) ] && w=OK || w=BAD; echo "$w    $c: $(tail -1 <<<"$out" | cut -c1-150) | used +$((now - before)) KB"; [ $w = OK ] || BAD=$((BAD + 1))
-  in_sb 'rm -f /root/f1 /root/f2 /root/f3 /root/f4 /tmp/f5 /opt/n/f6; cat /root/hosts > /etc/hosts; cat /root/resolv > /etc/resolv.conf'
+  in_sb 'rm -f /root/f1 /root/f2 /root/f3 /root/f4 /var/tmp/f5 /opt/n/f6; cat /root/hosts > /etc/hosts; cat /root/resolv > /etc/resolv.conf'
 done
 out=$(in_sb 'dd if=/dev/zero of=/etc/ssh/host-keys/f7 bs=1M count=200 conv=fsync; stat -c %s /etc/ssh/host-keys/f7; rm -f /etc/ssh/host-keys/f7')
-[ "$(tail -1 <<<"$out")" -lt 110000000 ] && ok "stopped in its host keys' folder" || bad "its host keys' folder (not under the number here) takes $(tail -1 <<<"$out") bytes"
+[ "$(tail -1 <<<"$out")" -lt 110000000 ] && ok "stopped in its host keys' folder" || bad "its host keys' folder takes $(tail -1 <<<"$out") bytes"
 note "the whole file system grew by $(($(whole) - all)) KB, the sandbox by $(($(used) - before)) KB"
 limit $(($(used) + 512000)) $(($(repquota -Pni "$FS" 2>/dev/null | awk -v id="#$ID" '$1 == id { print $(NF - 2) }' | tr -dc 0-9) + 2000))
 out=$(in_sb 'mkdir -p /root/many; i=0; while [ $i -lt 5000 ]; do : > /root/many/$i || break; i=$((i+1)); done; echo made $i'); note "$(tail -2 <<<"$out")"; in_sb 'rm -rf /root/many'
@@ -103,4 +103,11 @@ dev=$(findmnt -no SOURCE "$FS"); v=$(docker volume ls -q --filter "label=com.doc
 note "$(docker run --rm --network host --cap-drop ALL --cap-add SYS_ADMIN --cap-add FOWNER --cap-add DAC_OVERRIDE --cap-add DAC_READ_SEARCH --cap-add CHOWN -v "$dev:$dev" -v "$v:/d" ghcr.io/csakaszamok/alpine:3.22 sh -c "apk add -q quota-tools e2fsprogs-extra; chattr -p $ID /d/fsx; lsattr -p /d/fsx; setquota -P $ID 0 $LIMIT 0 0 /d; echo setquota by folder: \$?; setquota -P $ID 0 $LIMIT 0 0 $dev; echo by device: \$?" 2>&1)"
 note "read without any right: $(docker run --rm --cap-drop ALL --user 65534 --network none -v "$v:/d" ghcr.io/csakaszamok/alpine:3.22 df -Pk /d | tail -1) (used $(used), limit $LIMIT)"
 
+part "a container's layer numbered between its making and its first start"
+c=$(docker create --runtime gvisor ghcr.io/csakaszamok/alpine:3.22 sh -c 'dd if=/dev/zero of=/usr/x bs=1M count=200 conv=fsync; echo y > /etc/y; mv /etc/y /usr/y && rm -rf /usr/share && echo changed')
+l=$(docker inspect -f '{{with .GraphDriver}}{{if .Data}}{{.Data.UpperDir}} {{.Data.WorkDir}}{{end}}{{end}}' "$c" 2>/dev/null)
+[ -n "${l// /}" ] || l=$(ctr -n moby snapshots --snapshotter overlayfs mounts /x "$c" | grep -oE '(upper|work)dir=[^,: ]+' | cut -d= -f2 | tr '\n' ' ')
+ID=4243; find $l -xdev -type d -exec chattr -p $ID +P {} +; limit 51200; out=$(docker start -a "$c" 2>&1); note "$out"
+grep -q 'Quota exceeded' <<<"$out" && ok "stopped at $(used) of $LIMIT KB" || bad "not stopped: $(used) KB"
+s=$(date +%s%N); setquota -P 4244 0 1000 0 0 "$FS"; note "one setquota: $((($(date +%s%N) - s) / 1000000)) ms"
 echo; echo "BAD: $BAD"

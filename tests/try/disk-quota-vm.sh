@@ -38,9 +38,14 @@ cat > /etc/initramfs-tools/scripts/local-premount/p9m-quota <<'H'
 [ "$1" = prereqs ] && exit 0
 . /scripts/functions
 dev=$(resolve_device "$ROOT")
-tune2fs -l "$dev" | grep -q '^Filesystem features:.* project' && exit 0
-s=$(cut -d. -f1 /proc/uptime)
-echo "p9m-quota: $(tune2fs -O project -Q prjquota -E mount_opts=prjquota "$dev" 2>&1 | tail -3) status $? after $(( $(cut -d. -f1 /proc/uptime) - s )) s" > /dev/kmsg
+on=; tune2fs -l "$dev" | grep -q '^Filesystem features:.* project' && on=1
+# A kernel without the module would leave the disk read-only: then the quotas go off, and the server starts as before
+if modprobe quota_v2 2>/dev/null; then
+  [ -n "$on" ] || out=$(tune2fs -O project -Q prjquota -E mount_opts=prjquota "$dev" 2>&1) || out="failed: $out"
+elif [ -n "$on" ]; then
+  out="no quota_v2 in this kernel, off: $(tune2fs -O ^project,^quota -E mount_opts= "$dev" 2>&1)"
+fi
+[ -z "$out" ] || echo "p9m-quota: $(echo "$out" | tr '\n' ' ')" > /dev/kmsg
 exit 0
 H
 chmod 755 /etc/initramfs-tools/hooks/p9m-quota /etc/initramfs-tools/scripts/local-premount/p9m-quota
@@ -57,8 +62,13 @@ IN
 echo "=== a second reboot: nothing to do, still enforced"; again 180
 vm 'dmesg | grep -c p9m-quota; quotaon -Pp /; rm /srv/q/a; setpriv --bounding-set=-sys_resource dd if=/dev/zero of=/srv/q/a bs=1M count=100 conv=fsync 2>&1 | tail -1'
 echo "=== switched off by a kill, then started"; vm 'rm -f /srv/q/a; (cp -a /usr/share /srv/q/share 2>/dev/null; true) & sleep 2; echo b > /proc/sysrq-trigger' & sleep 6; up 240 && vm 'findmnt -no OPTIONS /; dmesg | grep -iE "ext4|orphan|recover" | tail -4; echo "count $(repquota -Pn / | grep "#77")"; du -sk /srv/q'
-echo "=== a kernel without the quota module (what a server would do)"
-vm 'f=$(modinfo -n quota_v2); mv "$f" /root/; depmod; rm /etc/initramfs-tools/hooks/p9m-quota; update-initramfs -u 2>&1 | tail -1; lsinitramfs /boot/initrd.img-$(uname -r) | grep -c quota_v2'
-again 150 && vm 'findmnt -no OPTIONS /; touch /srv/x && echo writable; systemctl --failed --no-legend; dmesg | grep -iE "ext4|quota" | tail -5'
+state='findmnt -no OPTIONS /; touch /srv/x && echo writable; tune2fs -l $(findmnt -no SOURCE /) | grep -E "features|Mount options"; systemctl --failed --no-legend; dmesg | grep -iE "p9m-quota|ext4_enable|remount" | tail -4; quotaon -Pp /; repquota -Pn / | grep "#77"; /usr/bin/lsattr -dp /srv/q'
+echo "=== a kernel without the quota module: the step takes the quotas off"
+vm 'f=$(modinfo -n quota_v2); mv "$f" /root/; depmod; update-initramfs -u 2>&1 | tail -3'
+again 150; vm "$state"
+echo "=== the module back: on again at the next reboot"
+vm 'mv /root/quota_v2.ko.zst "/lib/modules/$(uname -r)/kernel/fs/quota/"; depmod; update-initramfs -u 2>&1 | tail -1'
+again 150; vm "$state"
+echo "=== is the disk whole"; vm 'touch /forcefsck; e2fsck -fn $(findmnt -no SOURCE /) 2>&1 | tail -8'
 grep -aiE "quota|ext4|read-only|emergency" serial.log | tail -12
 exit 0
