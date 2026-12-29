@@ -120,7 +120,7 @@ WAYS
 size=$(in_sb 'dd if=/dev/zero of=/etc/ssh/host-keys/f7 bs=1M count=200 conv=fsync 2>/dev/null; stat -c %s /etc/ssh/host-keys/f7; rm -f /etc/ssh/host-keys/f7' | tail -1)
 [ "$size" -lt 110000000 ] && pass "its SSH host keys' folder stops at $size bytes" || bad "its SSH host keys' folder takes $size bytes"
 limit $(($(used) + 512000)) $(($(files) + 2000))
-made=$(in_sb 'mkdir -p /root/many; i=0; while [ $i -lt 5000 ]; do : > /root/many/$i || break; i=$((i+1)); done; echo $i' | tail -1); in_sb 'rm -rf /root/many'
+made=$(in_sb 'mkdir -p /root/many; i=0; while [ $i -lt 5000 ]; do true > /root/many/$i || break; i=$((i+1)); done; echo $i' | tail -1); in_sb 'rm -rf /root/many'
 [ "$made" -gt 0 ] && [ "$made" -le 2000 ] && pass "many empty files stop at $made" || bad "$made empty files"
 
 info "a limit of its own, from the next time its containers are made"
@@ -143,5 +143,16 @@ grep -q 'disk limit could not be set: p9m-quota is not running' <<<"$new" && pas
 docker compose start p9m-quota >/dev/null 2>&1
 for _ in $(seq 1 60); do [ "$(limit_now)" = $((30 * 1024 * 1024)) ] && break; sleep 1; done
 [ "$(limit_now)" = $((30 * 1024 * 1024)) ] && pass "started again, it sets every limit" || bad "the limit is $(limit_now) KB"
+
+info "over a limit that was lowered"
+in_sb 'dd if=/dev/zero of=/root/big bs=1M count=1200 conv=fsync' | tail -1
+api PATCH "/sandboxes/$S" '{"disk":"1g"}' >/dev/null
+api POST "/sandboxes/$S/stop" >/dev/null; api POST "/sandboxes/$S/deep-sleep" >/dev/null; api POST "/sandboxes/$S/start" | cut -c1-300; echo
+[ "$(limit_now)" = $((1024 * 1024)) ] && listed && pass "it uses $(used) KB of 1 GB, and starts" || bad "its limit is $(limit_now) KB, $(cat "$LIST")"
+out=$(in_sb 'echo x > /root/more'); stopped "$out" && pass "it cannot write" || bad "it writes: $out"
+sleep 20; docker inspect -f '{{.State.Status}}, restarted {{.RestartCount}} times' "$S"
+out=$(in_sb 'rm /root/big && echo removed'); [ "$out" = removed ] && pass "its owner can remove files" || bad "removing a file: $out; $(docker logs --tail 20 "$S" 2>&1)"
+in_sb 'docker ps -q' | grep -q '^[0-9a-f]' && echo "its inner Docker runs" || { echo "its inner Docker does not run: it is started again"; api POST "/sandboxes/$S/restart" >/dev/null; }
+inner_ready; [ "$(in_sb 'cat /root/kept; echo x > /root/more && cat /root/more' | tr '\n' ' ')" = 'kept x ' ] && pass "with room again it works as before" || bad "it does not work with room again"
 
 echo; [ "$BAD" = 0 ] && echo "=== All checks passed ===" || { echo "=== $BAD checks failed ==="; docker compose logs --no-color --tail 40 p9m-quota docker-filter; exit 1; }
