@@ -14,7 +14,8 @@ import { archiveDir, sandboxDir, sandboxesDir, unsureOwner } from '../sandboxPat
 import { archives, forgetArchivedOwners, type Archive } from './archived'
 import { deletedOn, look } from './archiveKeep'
 import { ExecutorError } from './errors'
-import { clearName, imagesLeft } from './nameOwners'
+import { imagesGo } from './imagesKeep'
+import { clearName, imagesLeft, removedAt } from './nameOwners'
 import { pendingRemoval } from './removals'
 import { wasArchived } from './systemBase'
 import type { ArchivedSandbox, DeletedArchive } from './types'
@@ -79,16 +80,16 @@ async function sizeOf(dir: string): Promise<number> {
 export async function listArchives(p: Principal): Promise<ArchivedSandbox[]> {
   const all = archives(), mine = all.filter(a => mayReach(p, a))
   if (!mine.length) return []
-  const kept = keptBackups(), goes = deletedOn()
+  const kept = keptBackups(), goes = deletedOn(), gone = imagesGo()
   const out: ArchivedSandbox[] = []
   for (const a of mine) {
     let size: number | null = null
     try { size = await sizeOf(a.dir) } catch { /* being deleted, or not to be read */ }
-    const raw = rawNameOf(a.name)
+    const raw = rawNameOf(a.name), images = raw !== null && imagesLeft(raw, a.owner), until = images ? gone(raw, removedAt(raw)) : null
     out.push({
       id: a.id, name: a.name, owner: a.owner, archived_at: a.at, size,
       ...(a.template ? { template: a.template } : {}), ...(a.runtime ? { runtime: a.runtime } : {}), ...(a.leftover ? { leftover: true as const } : {}), ...(inParts(a, all) ? { parts: true as const } : {}),
-      images: raw !== null && imagesLeft(raw, a.owner), backups: backupsOf(a, kept)?.backups.length ?? 0, ...(goes ? { deletes_at: new Date(goes(keptFrom(a, all))).toISOString() } : {}),
+      images, ...(until ? { images_until: until } : {}), backups: backupsOf(a, kept)?.backups.length ?? 0, ...(goes ? { deletes_at: new Date(goes(keptFrom(a, all))).toISOString() } : {}),
     })
   }
   return out.sort((a, b) => a.archived_at < b.archived_at ? 1 : -1)

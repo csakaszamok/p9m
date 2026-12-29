@@ -117,7 +117,7 @@ const ALL_OPS = [
   'backup.restoreCreated',
   'backup.restoreCommit',
   'backup.restoreAbandon',
-  'registry.token', 'registry.usage',
+  'registry.token', 'registry.usage', 'registry.gone',
   'names.removed', 'names.clear', 'names.forget',
   'audit.drain', 'audit.event',
 ] as const satisfies readonly OpName[]

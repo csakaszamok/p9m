@@ -8,7 +8,7 @@ import { MountError, MOUNTS_MAX } from '../hostMounts'
 import { LockedError } from '../lock'
 import { NO_DOCKER } from '../noDocker'
 import { SANDBOX_NAME } from '../sandboxPaths'
-import { PASSWORD_MAX, REPO_MAX, REPO_NAME, REPOS_MAX } from '../naming'
+import { NAMES_MAX, PASSWORD_MAX, REPO_MAX, REPO_NAME, REPOS_MAX } from '../naming'
 import { ExecutorError } from './errors'
 import { InnerError } from '../inner/carry'
 import type { OpIn, OpName } from './ops'
@@ -337,6 +337,7 @@ export const OP_SCHEMAS: Schemas = {
   }, { optional: ['catalog', 'password', 'public'] })),
 
   'registry.usage': s(object({ name })),
+  'registry.gone': s(object({ raws: arrayOf(RAW_NAME, NAMES_MAX) })),
 
   'names.removed': s(object({})),
   'names.clear': s(object({ raw: RAW_NAME })),

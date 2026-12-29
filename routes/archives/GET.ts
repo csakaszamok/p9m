@@ -8,7 +8,7 @@ export const openapi = {
   summary: "Your archived (deleted) sandboxes; for the admin everyone's",
   tags: ['sandboxes'],
   security: [{ bearerAuth: [] }],
-  responses: { 200: { description: '{ archives }: each with id, name, owner, archived_at, size (bytes), template, runtime, leftover (what was left of a half-deleted one), parts (its delete took two tries: another archive may have the rest), images (some are left in the registry under its name), backups (how many are kept), deletes_at (when the server deletes it for good by itself, with ARCHIVE_KEEP)' }, 401: { description: 'Unauthorized' } },
+  responses: { 200: { description: '{ archives }: each with id, name, owner, archived_at, size (bytes), template, runtime, leftover (what was left of a half-deleted one), parts (its delete took two tries: another archive may have the rest), images (some are left in the registry under its name), images_until (when the server deletes these by itself, with REGISTRY_KEEP_DELETED), backups (how many are kept), deletes_at (when the server deletes it for good by itself, with ARCHIVE_KEEP)' }, 401: { description: 'Unauthorized' } },
 }
 
 export default audited('GET archives', async (req: Request): Promise<Response> => {

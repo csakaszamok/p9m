@@ -25,6 +25,7 @@ import { recordVersion } from '../versionStep'
 import { listSandboxDirs } from '../sandboxPaths'
 import { systemCaller } from './index'
 import { startArchiveKeep } from './archives'
+import { startImagesKeep } from './imagesKeep'
 import { migrateHostRoots, sayRefusedRoots } from './hostRoots'
 import { copiedFolderWarnings } from './copiedFolders'
 import { notMadeAgainWarnings } from './notMadeAgain'
@@ -170,6 +171,7 @@ export function startExecutorBackground(o: { egressReady: Promise<unknown> }): v
     // Before the backups and the migrations too: none of them is to meet a sandbox on its way down
     await resume.settle()
     startArchiveKeep()
+    startImagesKeep()
     // recoverBackups has let go of what an earlier Purgatorium held before it migrates
     let begun = false
     await recoverBackups(() => o.egressReady.then(() => gvisor).then(() => { begun = true; return migrate(startBackupScheduler, resume.go) })).catch(err => {

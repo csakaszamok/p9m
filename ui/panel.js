@@ -264,8 +264,10 @@
   }
   /** For the question before archiving; days: ARCHIVE_KEEP, '' for ever */
   const keptAs = days => days ? `kept under Archived for ${days} day${days === '1' ? '' : 's'}, then deleted for good` : 'kept under Archived'
+  /** The day the server deletes a removed sandbox's images by itself, if it does. A day that is over: something is in the way, or it is about to */
+  const untilDay = (at, now = Date.now()) => at && Date.parse(at) > now ? ` until ${new Date(at).toLocaleDateString()}` : ''
   /** What else is left of an archived sandbox, in words */
-  const archiveKept = a => [a.images ? 'images' : '', a.backups ? backupCount(a.backups) : ''].filter(Boolean).join(', ')
+  const archiveKept = a => [a.images ? `images${untilDay(a.images_until)}` : '', a.backups ? backupCount(a.backups) : ''].filter(Boolean).join(', ')
   /** When the server deletes it by itself, from now. At the last its delete may wait for something, so no hour is named */
   function goesIn(at, now = Date.now()) {
     const days = Math.ceil((timeValue(at) - now) / 864e5)
@@ -1101,8 +1103,8 @@
     const count = new Map()
     for (const n of names) count.set(n.owner, (count.get(n.owner) || 0) + 1)
     const many = n => count.get(n.owner) > 1 ? ` <span class="muted">(${count.get(n.owner)} names)</span>` : ''
-    const rows = sortRows(names, cols, sort).map(n => `<tr><td>${esc(n.name)}</td><td>${n.owner ? esc(n.owner === 'admin' ? 'admin API' : n.owner) + many(n) : '<span class="muted">not known</span>'}</td><td>${n.removed_at ? `<span title="${esc(n.removed_at)}">${esc(relativeAge(new Date(n.removed_at), now))}</span>` : '<span class="muted">—</span>'}</td><td>${n.images ? 'yes' : 'no'}</td><td><button type="button" class="link" data-name-free="${esc(n.name)}" title="Delete its images, then anybody may use the name">Free…</button></td></tr>`).join('')
-    return `<section class="ov-box"><h2>Names of removed sandboxes</h2><div class="ov-tablewrap"><table class="ov-table"><thead>${headRow('ov-names', cols, sort)}</thead><tbody${moreList('ov-names', 'names')}>${rows}</tbody></table></div><p class="ov-note">Only its owner can make a sandbox of such a name again, and finds the images there. Freeing one deletes its images from the registry; then anybody may use it.</p></section>`
+    const rows = sortRows(names, cols, sort).map(n => `<tr><td>${esc(n.name)}</td><td>${n.owner ? esc(n.owner === 'admin' ? 'admin API' : n.owner) + many(n) : '<span class="muted">not known</span>'}</td><td>${n.removed_at ? `<span title="${esc(n.removed_at)}">${esc(relativeAge(new Date(n.removed_at), now))}</span>` : '<span class="muted">—</span>'}</td><td>${n.images ? `yes${esc(untilDay(n.images_until))}` : 'no'}</td><td><button type="button" class="link" data-name-free="${esc(n.name)}" title="Delete its images, then anybody may use the name">Free…</button></td></tr>`).join('')
+    return `<section class="ov-box"><h2>Names of removed sandboxes</h2><div class="ov-tablewrap"><table class="ov-table"><thead>${headRow('ov-names', cols, sort)}</thead><tbody${moreList('ov-names', 'names')}>${rows}</tbody></table></div><p class="ov-note">The name stays its owner's: a backup of the sandbox can be restored under it. ${names.some(n => n.images_until) ? 'The images go from the registry by themselves on the day in the list. ' : ''}Freeing a name deletes its images at once; then anybody may use it.</p></section>`
   }
 
   /**

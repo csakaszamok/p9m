@@ -35,7 +35,7 @@ export const SAMPLE: Record<OpName, unknown> = {
   'events.drain': { after: null }, 'sandbox.removalDone': { deletionId: 'd1' }, 'sandbox.removalPending': { deletionId: 'd1' },
   'sandbox.quiet': { name: 'p9m-a', holdId: 'h1' },
   'registry.token': { want: [{ repo: 'a/web', actions: ['pull'] }] },
-  'registry.usage': { name: 'p9m-a' },
+  'registry.usage': { name: 'p9m-a' }, 'registry.gone': { raws: ['a'] },
   'names.removed': {}, 'names.clear': { raw: 'gone' }, 'names.forget': { raw: 'gone' },
   'audit.drain': { after: { boot: 'b', seq: 0 } },
   'audit.event': { event: { action: 'x.y', outcome: 'ok', channel: 'script', actor: { sub: 'admin' } } },

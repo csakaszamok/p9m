@@ -14,8 +14,9 @@ export const registryOps = {
     if (!usage) throw new ExecutorError(503, 'its images are still being counted')
     return usage
   }) as Handler<'registry.usage'>,
+  'registry.gone': (async (_caller, { raws }) => ({ gone: (await import('../registryStorage')).goneNamespaces(raws) })) as Handler<'registry.gone'>,
   'archive.delete': (async (caller, args) => (await import('../archives')).deleteArchive(caller as Principal, args)) as Handler<'archive.delete'>,
-  'names.removed': (async () => (await import('../nameOwners')).removedNames()) as Handler<'names.removed'>,
+  'names.removed': (async () => (await import('../imagesKeep')).removedWithDates()) as Handler<'names.removed'>,
   'names.clear': (async (_caller, { raw }) => (await import('../nameOwners')).clearName(raw)) as Handler<'names.clear'>,
   'names.forget': (async (_caller, { raw }) => (await import('../nameOwners')).forgetName(raw)) as Handler<'names.forget'>,
 }

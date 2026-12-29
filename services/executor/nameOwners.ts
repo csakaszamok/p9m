@@ -2,6 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import { isAdminOwner } from '../allowlist'
 import { writeFileDurable } from '../atomicWrite'
+import { within } from '../backup/limit'
 import { deletedSandboxes } from '../backup/state'
 import { rawNameOf, sandboxName } from '../naming'
 import { isRemoving } from '../removing'
@@ -233,6 +234,11 @@ export function imagesLeft(raw: string, owner: string): boolean {
   } catch { return false }
 }
 
+/** When the sandbox of this name was removed, as far as is written down. Never throws */
+export function removedAt(raw: string): string | undefined {
+  try { return known().names.get(raw)?.removedAt } catch { return undefined }
+}
+
 const refused = (why: string) => new ExecutorError(409, why)
 
 function assertGone(raw: string): void {
@@ -263,7 +269,8 @@ export async function clearName(raw: string, leftovers: Leftovers = inDocker): P
   // Its owner may make it again at any moment: not while its images go
   if (!markCreating(name)) throw refused('a sandbox of this name is being made')
   try {
-    if (await leftovers(name)) throw refused('containers or volumes of its sandbox are left: delete it first')
+    // A Docker that does not answer would hold the name, and every later look for old images (imagesKeep.ts)
+    if (await within(leftovers(name), 60_000)) throw refused('containers or volumes of its sandbox are left: delete it first')
     await removeNamespace(raw)
   } finally { creatingDone(name) }
 }

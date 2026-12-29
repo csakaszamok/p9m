@@ -5,6 +5,7 @@ import path from 'path'
 
 vi.stubEnv('REGISTRY_SCANS_FILE', path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-scan-')), 'scans.json'))
 const S = await import('../../services/registryScans')
+const { executor } = await import('../../services/executor')
 
 describe('registryScans', () => {
   beforeEach(() => { try { fs.rmSync(process.env.REGISTRY_SCANS_FILE!) } catch { /* fresh */ } })
@@ -166,5 +167,21 @@ describe('review fixes: BuildKit indexes (found live)', () => {
     S.markPushed('freed/a', 'sha256:1', '1'); S.markPushed('freed/team/b', 'sha256:2', '1'); S.markPushed('freed-2/a', 'sha256:3', '1')
     S.forgetNamespace('freed')
     expect([S.reposOf('freed'), S.reposOf('freed-2')]).toEqual([[], ['freed-2/a']])
+  })
+  it('images the executor deleted by itself: their records go; not those of a push that came while it was asked, nor any when it cannot say', async () => {
+    S.markPushed('old/a', 'sha256:1', '1'); S.markPushed('shop/a', 'sha256:2', '1'); S.markPushed('again/a', 'sha256:3', '1')
+    const asked: unknown[] = []
+    const call = vi.spyOn(executor(), 'call').mockImplementation((async (by: { sub: string }, op: string, args: { raws: string[] }) => {
+      asked.push([op, args.raws])
+      S.markPushed('again/a', 'sha256:4', '2')
+      return { gone: ['old', 'again'] }
+    }) as never)
+    await S.forgetGone()
+    expect(asked).toEqual([['registry.gone', ['old', 'shop', 'again']]])
+    expect(['old', 'shop', 'again'].map(S.reposOf)).toEqual([[], ['shop/a'], ['again/a']])
+    call.mockRejectedValue(new Error('no answer'))
+    await expect(S.forgetGone()).rejects.toThrow('no answer')
+    expect(S.reposOf('shop')).toEqual(['shop/a'])
+    call.mockRestore()
   })
 })

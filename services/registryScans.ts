@@ -4,6 +4,7 @@ import { checkName, checkContent, isText, type Finding } from './secretRules'
 import { readTarEntries } from './tarReader'
 import { executor, systemCaller } from './executor/index'
 import { writeFileAtomic } from './atomicWrite'
+import { NAMES_MAX, RAW_NAME } from './naming'
 
 export type ScanState = 'scanning' | 'clean' | 'flagged' | 'error'
 export interface Version { digest: string; state: ScanState; tags: string[]; pushed_at: string; findings: Finding[]; error?: string }
@@ -70,6 +71,22 @@ export function forgetVersion(repo: string, digest: string): void {
 /** A freed name's: all of its repositories, whose images are gone */
 export function forgetNamespace(raw: string): void {
   save(Object.fromEntries(Object.entries(load()).filter(([repo]) => repo !== raw && !repo.startsWith(`${raw}/`))))
+}
+
+/**
+ * The namespaces whose images the executor deleted by itself (REGISTRY_KEEP_DELETED), or whose freeing was cut short:
+ * their records go. At the start and once an hour. A record that changed since the question stays: something was pushed
+ * meanwhile.
+ */
+export async function forgetGone(): Promise<void> {
+  const before = load()
+  const names = [...new Set(Object.keys(before).map(repo => repo.split('/')[0]))].filter(n => RAW_NAME.test(n))
+  for (let i = 0; i < names.length; i += NAMES_MAX) {
+    const { gone } = await executor().call(systemCaller('registry'), 'registry.gone', { raws: names.slice(i, i + NAMES_MAX) })
+    if (!gone.length) continue
+    const none = new Set(gone)
+    save(Object.fromEntries(Object.entries(load()).filter(([repo, versions]) => !none.has(repo.split('/')[0]) || JSON.stringify(versions) !== JSON.stringify(before[repo]))))
+  }
 }
 
 function setResult(repo: string, digest: string, state: ScanState, findings: Finding[], error?: string): void {
