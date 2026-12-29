@@ -65,7 +65,7 @@ const KIND: Record<OpName, Record<Who, Outcome>> = {
   'sandbox.start': NAMED, 'sandbox.wake': SYSTEM, 'sandbox.wakeEnded': SYSTEM, 'sandbox.stop': NAMED, 'sandbox.restart': NAMED, 'sandbox.resume': NAMED,
   'sandbox.deepSleep': NAMED, 'sandbox.create': CREATE, 'sandbox.created': NAMED, 'sandbox.remove': NAMED,
   'timers.enforceLock': SYSTEM, 'timers.restartCompanions': SYSTEM, 'timers.keepPrune': SYSTEM,
-  'sandbox.setLimits': NAMED, 'sandbox.setSleep': NAMED, 'sandbox.setDiskLimit': NAMED, 'sandbox.setMounts': ADMIN,
+  'sandbox.setLimits': NAMED, 'sandbox.setSleep': NAMED, 'sandbox.setDiskLimit': ADMIN, 'sandbox.setMounts': ADMIN,
   'sandbox.setAuthorizedKeys': NAMED, 'sandbox.addExtraKey': NAMED, 'sandbox.createGeneratedKey': NAMED, 'sandbox.generatedKey': NAMED, 'claudeCode.keys': NAMED, 'dockerKeys.rotate': NAMED, 'dockerKeys.forGateway': SYSTEM,
   'copyConsent.set': SESSION, 'copyConsent.take': ADMIN, 'claudeLogin.forget': NAMED, 'claudeLogin.refresh': NAMED,
   'sandbox.setAppNames': ADMIN, 'sandbox.setPorts': NAMED, 'sandbox.lock': SESSION, 'sandbox.unlock': SESSION,

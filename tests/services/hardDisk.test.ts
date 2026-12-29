@@ -12,11 +12,11 @@ const { hardDisks, sameLimits, setHardLimit, _resetHardDisks } = await import('.
 const { setDiskLimit } = await import('../../services/executor/settings')
 
 const G = 1024 ** 3
-let asked: string[], answer: { status: number; body: unknown }
+let asked: string[], answer: { status: number; body: unknown }, meanwhile = () => {}
 const server = http.createServer((req, res) => {
   let body = ''
   req.on('data', d => { body += d })
-  req.on('end', () => { asked.push(`${req.method} ${req.url} ${body}`.trim()); res.writeHead(answer.status); res.end(JSON.stringify(answer.body)) })
+  req.on('end', () => { asked.push(`${req.method} ${req.url} ${body}`.trim()); meanwhile(); res.writeHead(answer.status); res.end(JSON.stringify(answer.body)) })
 })
 await new Promise<void>(resolve => server.listen(at, resolve))
 afterAll(() => { server.close(); fs.rmSync(dir, { recursive: true, force: true }) })
@@ -28,7 +28,7 @@ const compose = (limit?: string) => {
   fs.writeFileSync(file, `services:\n  sandbox:\n    image: x\n    labels:\n      p9m.name: p9m-a\n${limit ? `      p9m.disk_limit: ${limit}\n` : ''}`)
   return file
 }
-beforeEach(() => { asked = []; answer = { status: 200, body: uses() }; _resetHardDisks(); vi.spyOn(console, 'warn').mockImplementation(() => {}); return () => { vi.mocked(console.warn).mockRestore() } })
+beforeEach(() => { asked = []; meanwhile = () => {}; answer = { status: 200, body: uses() }; _resetHardDisks(); vi.spyOn(console, 'warn').mockImplementation(() => {}); return () => { vi.mocked(console.warn).mockRestore() } })
 
 describe('what the kernel counted', () => {
   it('is asked once for all who want it at the same time, and again after a change', async () => {
@@ -68,6 +68,16 @@ describe('a changed limit', () => {
     answer = { status: 500, body: { message: 'docker-filter: not now' } }
     await expect(setDiskLimit('p9m-a', 30 * G, file)).rejects.toThrow('not now')
     expect(fs.readFileSync(file, 'utf8')).toBe(before)
+  })
+  it('what others write into the file meanwhile stays, refused or not', async () => {
+    for (const status of [200, 500]) {
+      const file = compose('10g')
+      answer = { status, body: { message: 'docker-filter: not now' } }
+      meanwhile = () => fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('image: x', 'image: other'))
+      await setDiskLimit('p9m-a', 30 * G, file).catch(() => {})
+      expect(fs.readFileSync(file, 'utf8')).toContain('image: other')
+      expect(fs.readFileSync(file, 'utf8')).toContain(`p9m.disk_limit: ${status === 200 ? '30720m' : '10g'}`)
+    }
   })
 })
 
