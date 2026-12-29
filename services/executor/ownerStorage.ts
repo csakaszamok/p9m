@@ -35,9 +35,14 @@ export interface StorageParts {
   archives(): Promise<Array<{ owner: string; size: number }>>
 }
 
+/** Right after a start: whether the kernel counts the sandboxes is not known. Their number would be 0 for those that it
+ * does count, so there is no count at all yet; hardDisk.ts says why */
+class NotKnownYet extends Error {}
+
 const PARTS: StorageParts = {
   async sandboxes() {
     const disks = await hardDisks()
+    if (!disks) throw new NotKnownYet('what the sandboxes use is not known yet')
     return listSandboxDirs().flatMap(({ name, owner }) => {
       const raw = rawNameOf(name)
       return raw === null ? [] : [{ raw, owner, used: diskOf(name, undefined, disks).used ?? 0 }]
@@ -58,10 +63,15 @@ function note(part: string, err: unknown): void {
   console.error(`[storage] ${part} cannot be counted, as if they took nothing:`, why)
 }
 
-/** Owner → what they have; those who have nothing are left out. What cannot be read counts as nothing */
+/** Owner → what they have; those who have nothing are left out. What cannot be read counts as nothing, but NotKnownYet
+ * ends the count */
 export async function countStorage(parts: StorageParts = PARTS): Promise<Record<string, OwnerStorage>> {
   const list = async <T>(part: string, get: () => Promise<T[]>): Promise<T[]> => {
-    try { const all = await get(); note(part, undefined); return all } catch (err) { note(part, err); return [] }
+    try { const all = await get(); note(part, undefined); return all } catch (err) {
+      if (err instanceof NotKnownYet) throw err
+      note(part, err)
+      return []
+    }
   }
   const owners = new Map<string, OwnerStorage>()
   const add = (owner: string, what: 'sandboxes' | 'images' | 'removed_images' | 'archives', bytes: number): OwnerStorage | undefined => {
@@ -108,7 +118,7 @@ export async function ownersStorage(count: () => Promise<Record<string, OwnerSto
   const fresh = last && now() - last.at < KEEP_MS, began = !fresh && !counting
   if (began) {
     counting = count()
-      .then(owners => { last = { at: now(), owners } }, err => console.error('[storage] not counted:', err instanceof Error ? err.message : err))
+      .then(owners => { last = { at: now(), owners } }, err => { if (!(err instanceof NotKnownYet)) console.error('[storage] not counted:', err instanceof Error ? err.message : err) })
       .finally(() => { counting = null })
   }
   if (!fresh && counting && (began || !last)) await within(WAIT_MS, counting)

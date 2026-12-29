@@ -438,7 +438,7 @@ describe('overview', () => {
       expect([79, 80, 94, 95, 120].map(bar)).toEqual(['', 'warm', 'warm', 'hot', 'hot'])
     })
     it('names no day for images that do not go by themselves, and none of them when there are none', () => {
-      expect(text(page({ ...st, removed_images_until: undefined }))).toContain('images of deleted sandboxes 3.1 GB, until the admin deletes them')
+      expect(text(page({ ...st, removed_images_until: undefined }))).toContain('images of deleted sandboxes 3.1 GB, until you delete them with their archive, or the admin does')
       expect(page({ ...st, removed_images: 0, removed_images_until: undefined })).not.toContain('images of deleted')
     })
     it('without a limit only what is used; being counted; and no box when it is not known', () => {

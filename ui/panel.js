@@ -997,7 +997,7 @@
     const all = !st ? '<p class="muted">being counted</p>'
       : `<div class="ov-storage">${st.limit ? meter(st.used, st.limit) : ''}<strong>${fmtBytes(st.used)}</strong>${st.limit ? ` of ${fmtBytes(st.limit)}` : ''}</div>
         <p class="ov-note">sandboxes ${fmtBytes(st.sandboxes)} · images ${fmtBytes(st.images)} · archives ${fmtBytes(st.archives)}</p>
-        ${st.removed_images ? `<p class="ov-note">images of deleted sandboxes ${fmtBytes(st.removed_images)}, ${st.removed_images_until ? `the last go on ${byDay(st.removed_images_until)}` : 'until the admin deletes them'}</p>` : ''}`
+        ${st.removed_images ? `<p class="ov-note">images of deleted sandboxes ${fmtBytes(st.removed_images)}, ${st.removed_images_until ? `the last go on ${byDay(st.removed_images_until)}` : 'until you delete them with their archive, or the admin does'}</p>` : ''}`
     return `<section class="ov-box"><h2>Storage</h2>${all}</section>`
   }
 

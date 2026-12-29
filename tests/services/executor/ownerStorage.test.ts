@@ -1,5 +1,13 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { forgetSandboxDir, ownerDirName } from '../../../services/sandboxPaths'
 import { _resetOwnerStorage, countStorage, ownersStorage, userDisk, type StorageParts } from '../../../services/executor/ownerStorage'
+
+// What docker-filter says that the kernel counted; null: it has not answered since the start
+const kernel = vi.hoisted(() => ({ disks: null as unknown }))
+vi.mock('../../../services/hardDisk', async orig => ({ ...await orig<object>(), hardDisks: async () => kernel.disks }))
 
 const G = 1024 ** 3
 
@@ -55,6 +63,28 @@ describe('what each owner has', () => {
     expect(said()).toBe(1)
     await countStorage(parts()); await countStorage(parts({ archives: no }))
     expect(said()).toBe(2)
+  })
+})
+
+describe('while it is not known what the kernel counted (a start of the server)', () => {
+  let top = ''
+  beforeEach(() => {
+    top = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-storage-'))
+    for (const v of ['SANDBOXES_DIR', 'ARCHIVE_DIR', 'DATA_DIR']) vi.stubEnv(v, path.join(top, v))
+    const dir = path.join(top, 'SANDBOXES_DIR', ownerDirName('ann@x.org'), 'p9m-abc123')
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, 'docker-compose.yml'), 'services:\n  sandbox:\n    labels:\n      p9m.owner: ann@x.org\n')
+    forgetSandboxDir()
+  })
+  afterEach(() => { fs.rmSync(top, { recursive: true, force: true }); forgetSandboxDir() })
+
+  it('nothing is counted, not the sandboxes as 0; then what it says', async () => {
+    kernel.disks = null
+    expect(await ownersStorage()).toBeNull()
+    // Said by hardDisk.ts, once: each open page asks again every few seconds
+    expect(vi.mocked(console.error).mock.calls.flat().join(' ')).not.toContain('[storage] not counted')
+    kernel.disks = { hard: true, why: null, at: '2026-12-29T10:00:00.000Z', sandboxes: { 'p9m-abc123': { limit: 20 * G, used: { bytes: 18 * G, files: 1 }, held: { bytes: 20 * G, files: 9 } } } }
+    expect((await ownersStorage())?.owners['ann@x.org']).toMatchObject({ used: 18 * G, sandboxes: 18 * G })
   })
 })
 
