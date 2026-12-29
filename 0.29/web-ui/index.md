@@ -78,6 +78,8 @@ A certificate is for one device of one user, and is valid for a year. A user has
 
 **Two accounts on one computer** (two browser profiles, for example) need a certificate each: one counts only for the user it was made for. Install both. Chrome and Edge on Windows and Mac use the computer's list, so every profile sees both, and the browser asks which one to use: in each profile choose that of the account you sign in with there. The browser remembers it until it is closed. If you chose the wrong one, the sign-in page says whose it was: close all windows of the browser and open the page again.
 
+**Whether the server asks for one** is a single setting of three levels, on **Settings → mTLS certificates**: **Do not ask for a certificate**, **Ask everyone for a certificate**, and the stricter **[Let nobody in without one](#let-nobody-in-without-one)**. The page shows which one is on, and asks before it changes.
+
 **Turning it on** needs [HTTPS](https://csakaszamok.github.io/p9m/0.29/https/index.md) with an `https://` `PUBLIC_URL`, and works only in a browser that has a certificate of the admin's own, so that you do not lock yourself out:
 
 1. Make a certificate for yourself, and put it on this device.
@@ -112,7 +114,7 @@ Turn on **Ask everyone for a certificate** first, and let everybody try it. Then
 - **a sandbox that calls another sandbox's app** at its public address;
 - **`/p9m:init`** and the zip of **Let your agent deploy…**, and with them every way to a sandbox's Docker keys: [**Connect a project**](https://csakaszamok.github.io/p9m/0.29/agents/#docker-registry-export) in that window takes their place, and gives the project a certificate too.
 
-It cannot be turned on while other machines reach a port of Purgatorium past the check, for example `8081` with `P9M_API_BIND=0.0.0.0`: the message names the port. **Only ask for one** goes back to asking. If no certificate works any more, the way back in is the one [below](#programs), on the server.
+It cannot be turned on while other machines reach a port of Purgatorium past the check, for example `8081` with `P9M_API_BIND=0.0.0.0`: the message names the port. **Ask everyone for a certificate** on the same page goes back to only asking, and **Do not ask for a certificate** turns both off. If no certificate works any more, the way back in is the one [below](#programs), on the server.
 
 ### Programs
 
