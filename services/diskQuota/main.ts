@@ -8,11 +8,18 @@ import { createDiskQuota, QuotaError, type DiskQuota, type Tool } from './quota'
 export const QUOTA_DIR = '/run/p9m-quota'
 const MAX_BODY = 16 * 1024
 
-/** tool.c, built with the image. It ends before docker-filter stops waiting (2 minutes): the next one is not held up */
-const tool: Tool = args => new Promise((resolve, reject) => {
-  execFile('/usr/local/bin/p9m-disk-quota', args, { maxBuffer: 64 * 1024 * 1024, timeout: 100_000, killSignal: 'SIGKILL' }, (err, stdout, stderr) => {
-    if (err) reject(new Error(`${args[0]}: ${err.killed ? 'not done in 100 seconds' : (stderr || err.message).trim().slice(0, 500)}`))
-    else resolve(stdout)
+/**
+ * tool.c, built with the image. It ends before docker-filter stops waiting (2 minutes). The millions of files of an old
+ * sandbox take as long as they take: it does not start before they are done
+ */
+const tool: Tool = (args, takesLong) => new Promise((resolve, reject) => {
+  execFile('/usr/local/bin/p9m-disk-quota', args, { maxBuffer: 64 * 1024 * 1024, timeout: takesLong ? 0 : 100_000, killSignal: 'SIGKILL' }, (err, stdout, stderr) => {
+    if (err) reject(new Error(`${args[0]}: ${err.killed ? 'not done in time' : err.signal ? `ended by ${err.signal}, as when the memory is not enough` : (stderr || err.message).trim().slice(0, 500)}`))
+    else {
+      // It came to its end, but not with every file
+      if (stderr) console.log(`[quota] ${args[0]}: ${stderr.trim().replace(/[^\x20-\x7e]+/g, ' ').slice(0, 1000)}`)
+      resolve(stdout)
+    }
   })
 })
 
