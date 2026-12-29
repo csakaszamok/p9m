@@ -4,8 +4,9 @@
 //   state FOLDER...               a line each: its disk, whether limits hold there (on, off), the folder's number
 //   taken FOLDER FIRST            the numbers from FIRST on that something on its disk has, or that have a limit
 //   use FOLDER ID...              a line each: the number, the bytes and the files it has on its disk
-//   limit FOLDER ID:KB:FILES...   what each number may use on its disk
+//   limit FOLDER ID:KB:FILES...   what each number may use on its disk; 0: as much as it likes
 //   number ID FOLDER...           puts all in the folders under the number, also while something writes there
+//   anew ID FOLDER...             the same, and makes links and devices anew: only while nothing uses the folders
 //   find FILE FOLDER SUB          FOLDER/<any>/SUB with that FILE in it
 //
 // No path goes through a link: a sandbox writes in some of these folders. The disk's device is not needed (quotactl_fd,
@@ -14,6 +15,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <linux/dqblk_xfs.h>
 #include <linux/fs.h>
 #include <linux/openat2.h>
@@ -28,8 +30,13 @@
 #include <sys/sysmacros.h>
 #include <unistd.h>
 
+// Nobody has folders this deep in each other by accident; each level keeps one open, with its 32 KB
+#define DEEPEST 2000
+#define NEW ".p9m-quota-new"
+
 static unsigned id;
-static long done, had, special, gone, failed;
+static int anew;
+static long done, had, special, made, gone, failed;
 
 static int stop(const char *what) {
   fprintf(stderr, "%s: %s\n", what, strerror(errno));
@@ -43,9 +50,29 @@ static int folder(const char *path) {
 
 static long quota(int fd, int cmd, unsigned of, void *to) { return syscall(SYS_quotactl_fd, fd, QCMD(cmd, PRJQUOTA), of, to); }
 
+// A link or a device cannot be opened as itself, so it cannot be given a number, and without it no move of it works
+// (EXDEV), nor a new folder where an overlay notes that one was removed (a device 0:0). One that is made in a folder with
+// the number has it. What cannot be made anew stays as it was: it takes no room
+// (noinline: walk calls itself, and has no room for a path at each level)
+__attribute__((noinline)) static int make(int at, const char *name, const struct stat *st) {
+  char to[PATH_MAX + 1];
+  if (unlinkat(at, NEW, 0) < 0 && errno != ENOENT) return -1;
+  if (S_ISLNK(st->st_mode)) {
+    ssize_t n = readlinkat(at, name, to, sizeof to);
+    if (n < 0 || n == sizeof to) return -1;
+    to[n] = 0;
+    if (symlinkat(to, at, NEW) < 0) return -1;
+  } else if (mknodat(at, NEW, st->st_mode, st->st_rdev) < 0) return -1;
+  struct timespec times[2] = {st->st_atim, st->st_mtim};
+  if (!fchownat(at, NEW, st->st_uid, st->st_gid, AT_SYMLINK_NOFOLLOW) && (S_ISLNK(st->st_mode) || !fchmodat(at, NEW, st->st_mode & 07777, 0))
+      && !utimensat(at, NEW, times, AT_SYMLINK_NOFOLLOW) && !renameat(at, NEW, at, name)) return 0;
+  unlinkat(at, NEW, 0);
+  return -1;
+}
+
 // A folder gets its number, which what is made in it takes over, before it is listed: what was there is in the list,
 // what comes later has the number, and nothing moves in from a folder without it (EXDEV).
-static void walk(int at, const char *name, dev_t disk) {
+static void walk(int at, const char *name, dev_t disk, int depth) {
   int p = openat(at, name, O_PATH | O_NOFOLLOW | O_CLOEXEC);
   struct stat st;
   if (p < 0 || fstat(p, &st) < 0) {
@@ -57,7 +84,11 @@ static void walk(int at, const char *name, dev_t disk) {
   if (st.st_dev != disk) { close(p); return; }
   int dir = S_ISDIR(st.st_mode);
   // A link, a socket, a device: they cannot be opened as themselves, and take no space of their own
-  if (!dir && !S_ISREG(st.st_mode)) { special++; close(p); return; }
+  if (!dir && !S_ISREG(st.st_mode)) {
+    close(p);
+    if (anew && !make(at, name, &st)) made++; else special++;
+    return;
+  }
   char self[64];
   snprintf(self, sizeof self, "/proc/self/fd/%d", p);
   int f = open(self, O_RDONLY | O_CLOEXEC | (dir ? O_DIRECTORY : O_NONBLOCK));
@@ -69,12 +100,20 @@ static void walk(int at, const char *name, dev_t disk) {
   else {
     a.fsx_projid = id;
     a.fsx_xflags = flags;
-    if (ioctl(f, FS_IOC_FSSETXATTR, &a) < 0) { failed++; stop(name); } else done++;
+    if (ioctl(f, FS_IOC_FSSETXATTR, &a) == 0) done++;
+    // chattr +i: nobody writes in it
+    else if (flags & FS_XFLAG_IMMUTABLE) special++;
+    else { failed++; stop(name); }
   }
+  // What is deeper stays as it was: only what is made there from now on has the number
+  if (dir && depth == DEEPEST) { special++; close(f); return; }
   DIR *d = dir ? fdopendir(f) : NULL;
   if (!d) { if (dir) { failed++; stop(name); } close(f); return; }
-  for (struct dirent *e; errno = 0, (e = readdir(d));) if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) walk(dirfd(d), e->d_name, disk);
+  long before = made;
+  for (struct dirent *e; errno = 0, (e = readdir(d));) if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) walk(dirfd(d), e->d_name, disk, depth + 1);
   if (errno) { failed++; stop(name); }
+  // Its own time is of its owner's last change, not of this one
+  if (made != before) futimens(dirfd(d), (struct timespec[2]){st.st_atim, st.st_mtim});
   closedir(d);
 }
 
@@ -140,10 +179,10 @@ static int number(char **v) {
     int f = folder(*v);
     struct stat st;
     if (f < 0 || fstat(f, &st) < 0) return stop(*v);
-    walk(f, ".", st.st_dev);
+    walk(f, ".", st.st_dev, 0);
     close(f);
   }
-  printf("numbered %ld, had it %ld, links and devices %ld, gone meanwhile %ld, failed %ld\n", done, had, special, gone, failed);
+  printf("numbered %ld, had it %ld, made anew %ld, left as they were %ld, gone meanwhile %ld, failed %ld\n", done, had, made, special, gone, failed);
   return failed != 0;
 }
 
@@ -170,8 +209,9 @@ int main(int c, char **v) {
   if (c == 4 && !strcmp(v[1], "taken")) return taken(v[2], strtoul(v[3], 0, 10));
   if (c >= 4 && !strcmp(v[1], "use")) return use(v[2], v + 3);
   if (c >= 4 && !strcmp(v[1], "limit")) return limit(v[2], v + 3);
-  if (c >= 4 && !strcmp(v[1], "number") && (id = strtoul(v[2], 0, 10))) return number(v + 3);
+  anew = c >= 4 && !strcmp(v[1], "anew");
+  if (c >= 4 && (anew || !strcmp(v[1], "number")) && (id = strtoul(v[2], 0, 10))) return number(v + 3);
   if (c == 5 && !strcmp(v[1], "find")) return find(v[2], v[3], v[4]);
-  fprintf(stderr, "state FOLDER... | taken FOLDER FIRST | use FOLDER ID... | limit FOLDER ID:KB:FILES... | number ID FOLDER... | find FILE FOLDER SUB\n");
+  fprintf(stderr, "state FOLDER... | taken FOLDER FIRST | use FOLDER ID... | limit FOLDER ID:KB:FILES... | number ID FOLDER... | anew ID FOLDER... | find FILE FOLDER SUB\n");
   return 2;
 }

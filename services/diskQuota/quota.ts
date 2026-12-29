@@ -6,7 +6,8 @@ import { writeFileDurable } from '../atomicWrite'
  * kernel holds that number to a limit. Which sandbox has which number, and that everything of it has it, is said here;
  * tool.c does it.
  *
- * Only new sandboxes: one that has data already is not in the list, and stays as it was (`limited: false`).
+ * One that was made before there were limits is not in the list until its next start: it gets its number then, while
+ * nothing of it runs, and as much room above what it uses as it needs to go on.
  */
 
 /** Numbers from here on are Purgatorium's: an admin's own, given by hand, are small ones */
@@ -18,13 +19,26 @@ export const BYTES_PER_FILE = 8192
  * start, and nobody could remove anything in it. most: never further above its limit, however often it is started
  */
 export const START = { room: 100 * 1024 ** 2, ms: 2 * 60_000, most: 1024 ** 3 }
+/** What one that uses more than its limit gets on top of what it uses, for as long as it does */
+export const ROOM = 1024 ** 3
 
 /** Where the server's folders are for this process */
 export interface Places { docker: string; containerd: string; sandboxes: string }
-/** Runs tool.c: what it wrote; throws with what it complained of */
-export type Tool = (args: string[]) => Promise<string>
+/** Runs tool.c: what it wrote; throws with what it complained of. takesLong: it may, up to 25 minutes */
+export type Tool = (args: string[], takesLong?: boolean) => Promise<string>
 
-export interface Entry { id: number; /** bytes; null: the default, SANDBOX_DISK as it is now */ limit: number | null; /** those whose own files have the number */ containers: string[] }
+export interface Room { bytes: number; files: number }
+export interface Entry {
+  id: number
+  /** bytes; null: the default, SANDBOX_DISK as it is now */
+  limit: number | null
+  /** What it is held to: its limit, or more while it uses more than that */
+  held: Room | null
+  /** those whose own files have the number */
+  containers: string[]
+  /** One from before the limits, whose files were not all numbered yet: gone through again at its next start */
+  unfinished?: true
+}
 /** The list, as docker-filter reads it too. hard: whether limits hold where Docker keeps its volumes; why: if not, why not */
 export interface Listed { hard: boolean; why: string | null; sandboxes: Record<string, Entry> }
 
@@ -43,12 +57,27 @@ export interface DiskQuotaApi {
   sandbox(a: { sandbox: string; fresh: boolean }): Promise<{ limited: boolean }>
   /** A volume of it was made, nothing is in it yet */
   volume(a: { sandbox: string; volume: string }): Promise<{ limited: boolean }>
-  /** Before a container of it first starts. folder: <owner>/<name>; mark: a file of that name is in the container's /; volumes: the sandbox's that it has */
-  container(a: { sandbox: string; container: string; folder: string; mark: string; limit: number | null; volumes: string[] }): Promise<{ limited: boolean }>
+  /**
+   * Before a container of it first starts. folder: <owner>/<name>; mark: a file of that name is in the container's /;
+   * volumes: the sandbox's; stopped: no container of it runs, so one from before the limits can get its number
+   */
+  container(a: { sandbox: string; container: string; folder: string; mark: string; limit: number | null; volumes: string[]; stopped: boolean }): Promise<{ limited: boolean }>
   /** Before each of its later starts: room for it, if it is full */
   start(a: { sandbox: string }): Promise<{ limited: boolean }>
+  /** Its last volume was removed: its number is free */
+  gone(a: { sandbox: string }): Promise<{ freed: boolean }>
 }
-export const OPS = ['sandbox', 'volume', 'container', 'start'] as const
+
+/** Work of the same name one after the other, in the order it came */
+function inTurn() {
+  const last = new Map<string, Promise<unknown>>()
+  return <T>(name: string, work: () => Promise<T>): Promise<T> => {
+    const now = (last.get(name) ?? Promise.resolve()).then(work), over = now.catch(() => {})
+    last.set(name, over)
+    void over.then(() => { if (last.get(name) === over) last.delete(name) })
+    return now
+  }
+}
 
 export function readList(file: string): Listed | null {
   let text: string
@@ -63,8 +92,7 @@ export function createDiskQuota(o: { places: Places; file: string; tool: Tool; d
   const { places, tool, log } = o
   const list: Listed = readList(o.file) ?? { hard: false, why: null, sandboxes: {} }
   const save = () => writeFileDurable(o.file, JSON.stringify(list, null, 1), 0o644)
-  const bytesOf = (e: Entry) => e.limit ?? o.defaultLimit
-  const asLimit = (e: Entry, bytes = bytesOf(e), files = bytesOf(e) / BYTES_PER_FILE) => `${e.id}:${Math.ceil(bytes / 1024)}:${Math.ceil(files)}`
+  const roomOf = (limit: number | null): Room => { const bytes = limit ?? o.defaultLimit; return { bytes, files: Math.ceil(bytes / BYTES_PER_FILE) } }
 
   /** The disk of a folder, whether limits hold there, and the folder's number; null: there is no such folder */
   async function stateOf(folder: string): Promise<{ disk: string; on: boolean; number: number } | null> {
@@ -98,39 +126,74 @@ export function createDiskQuota(o: { places: Places; file: string; tool: Tool; d
     for (const disk of await disks()) for (let i = 0; i < of.length; i += 500) said += await tool([what, disk, ...of.slice(i, i + 500)])
     return said
   }
+  const asLimit = (e: Entry, { bytes, files } = e.held!) => `${e.id}:${Math.ceil(bytes / 1024)}:${files}`
   const setLimits = (entries: Entry[]) => forAll('limit', entries.map(e => asLimit(e)))
+  /** What each uses, by its number; the more of two disks */
+  async function usesOf(entries: Entry[]): Promise<Map<number, Room>> {
+    const uses = new Map(entries.map(e => [e.id, { bytes: 0, files: 0 }]))
+    for (const [, id, bytes, files] of (await forAll('use', entries.map(e => String(e.id)))).matchAll(/^(\d+) (\d+) (\d+)$/gm)) {
+      const of = uses.get(Number(id))!
+      uses.set(Number(id), { bytes: Math.max(Number(bytes), of.bytes), files: Math.max(Number(files), of.files) })
+    }
+    return uses
+  }
+
+  /**
+   * Holds them to their limits. One that uses more than its limit (made before there were limits, or the limit was
+   * lowered) could not write anything: it gets 1 GB above what it uses, but never more than it had. So who is at an
+   * unchanged limit gets nothing from this.
+   */
+  async function hold(entries: Entry[]): Promise<void> {
+    const uses = await usesOf(entries)
+    const held = entries.map(e => {
+      const to = roomOf(e.limit), use = uses.get(e.id)!
+      const enough = (limit: number, uses: number, had = Infinity, per = 1) => (limit > uses ? limit : Math.max(limit, Math.min(uses + ROOM / per, had)))
+      return { ...e, held: { bytes: enough(to.bytes, use.bytes, e.held?.bytes), files: enough(to.files, use.files, e.held?.files, BYTES_PER_FILE) } }
+    })
+    await setLimits(held)
+    held.forEach(({ held: now }, i) => { entries[i].held = now })
+  }
+  /** One that uses less than it did is held to less, down to its limit */
+  async function holdAgain(e: Entry): Promise<void> {
+    if (asLimit(e) === asLimit(e, roomOf(e.limit))) return
+    await hold([e])
+    save()
+  }
 
   const roomUntil = new Map<string, number>()
   /** START, for those of these that are full */
   async function roomToStart(sandboxes: string[]): Promise<void> {
-    const byId = new Map(sandboxes.map(s => [list.sandboxes[s].id, s])), full = new Map<string, string>()
-    for (const [, id, used, files] of (await forAll('use', [...byId.keys()].map(String))).matchAll(/^(\d+) (\d+) (\d+)$/gm)) {
-      const sandbox = byId.get(Number(id))!, e = list.sandboxes[sandbox], bytes = bytesOf(e)
-      const more = (limit: number, use: number, per: number) => Math.max(limit, Math.min(use + START.room / per, limit + START.most / per))
-      const to = asLimit(e, more(bytes, Number(used), 1), more(bytes / BYTES_PER_FILE, Number(files), BYTES_PER_FILE))
-      if (to !== asLimit(e)) full.set(sandbox, to)
-    }
+    const entries = sandboxes.map(s => list.sandboxes[s]), uses = await usesOf(entries), full = new Map<string, string>()
+    entries.forEach((e, i) => {
+      const held = e.held!, use = uses.get(e.id)!
+      const more = (limit: number, uses: number, per = 1) => Math.max(limit, Math.min(uses + START.room / per, limit + START.most / per))
+      const to = asLimit(e, { bytes: more(held.bytes, use.bytes), files: more(held.files, use.files, BYTES_PER_FILE) })
+      if (to !== asLimit(e)) full.set(sandboxes[i], to)
+    })
     if (!full.size) return
     await forAll('limit', [...full.values()])
     log(`full, with a little more room for a start: ${[...full.keys()].join(', ')}`)
     const ms = o.startMs ?? START.ms, until = Date.now() + ms
     for (const s of full.keys()) roomUntil.set(s, until)
     setTimeout(() => {
-      // Not one that was started again meanwhile
-      const over = [...full.keys()].filter(s => roomUntil.get(s) === until && roomUntil.delete(s))
-      void inTurn(() => setLimits(over.flatMap(s => list.sandboxes[s] ?? []))).catch((err: unknown) => log(`limits after a start: ${err instanceof Error ? err.message : String(err)}`))
+      for (const s of full.keys()) void turns(s, async () => {
+        // Not one that was started again meanwhile, or is gone
+        if (roomUntil.get(s) !== until) return
+        roomUntil.delete(s)
+        if (list.sandboxes[s]) await setLimits([list.sandboxes[s]])
+      }).catch((err: unknown) => log(`the limit of ${s} after its start: ${err instanceof Error ? err.message : String(err)}`))
     }, ms).unref()
   }
 
-  /** Puts all of the folders under the number, those on a disk without limits left out */
-  async function number(e: Entry, folders: string[]): Promise<void> {
+  /** Puts all of the folders under the number, those on a disk without limits left out. old: they had none, and nothing uses them */
+  async function number(e: Entry, folders: string[], old = false): Promise<string> {
     const on: string[] = []
     for (const folder of folders) {
       const s = await stateOf(folder)
       if (!s) throw new QuotaError(`${folder.slice(folder.lastIndexOf('/', folder.lastIndexOf('/') - 1) + 1)} is not where it should be on the server`)
       if (s.on) on.push(folder)
     }
-    if (on.length) await tool(['number', String(e.id), ...on])
+    return on.length ? tool([old ? 'anew' : 'number', String(e.id), ...on], old) : ''
   }
 
   async function newNumber(): Promise<number> {
@@ -138,6 +201,27 @@ export function createDiskQuota(o: { places: Places; file: string; tool: Tool; d
     // Also those only the disk knows of: a list that was lost
     for (const disk of await disks()) for (const n of (await tool(['taken', disk, String(FIRST_NUMBER)])).split('\n')) used.add(Number(n))
     return Math.max(FIRST_NUMBER - 1, ...used) + 1
+  }
+
+  // One after the other for each sandbox. One from before the limits may take minutes: the others do not wait for it
+  const turns = inTurn()
+  // One after the other: two that look for a number at once would find the same
+  const numbers = inTurn()
+  const add = (sandbox: string, entry: Omit<Entry, 'id'>): Promise<Entry> => numbers('', async () => {
+    const e = { id: await newNumber(), ...entry }
+    // The limit first: nothing has the number yet
+    if (e.held) await setLimits([e])
+    list.sandboxes[sandbox] = e
+    save()
+    return e
+  })
+
+  const hasVolumes = (sandbox: string) => fs.readdirSync(`${places.docker}/volumes`).some(v => v.startsWith(`${sandbox}_`))
+  /** Out of the list, and no limit on the number: the disk forgets one that has neither files nor a limit */
+  async function free(sandboxes: string[]): Promise<void> {
+    await setLimits(sandboxes.map(s => ({ ...list.sandboxes[s], held: { bytes: 0, files: 0 } })))
+    for (const s of sandboxes) delete list.sandboxes[s]
+    save()
   }
 
   async function layer(mark: string): Promise<string[]> {
@@ -164,11 +248,7 @@ export function createDiskQuota(o: { places: Places; file: string; tool: Tool; d
       await look()
       if (list.sandboxes[sandbox]) return { limited: true }
       if (!list.hard || !fresh) return { limited: false }
-      const e: Entry = { id: await newNumber(), limit: null, containers: [] }
-      // The limit first: nothing has the number yet
-      await setLimits([e])
-      list.sandboxes[sandbox] = e
-      save()
+      await add(sandbox, { limit: null, held: roomOf(null), containers: [] })
       return { limited: true }
     },
     async volume({ sandbox, volume }) {
@@ -177,71 +257,93 @@ export function createDiskQuota(o: { places: Places; file: string; tool: Tool; d
       await number(e, [volumeOf(sandbox, volume)])
       return { limited: true }
     },
-    async container({ sandbox, container, folder, mark, limit, volumes }) {
-      const e = list.sandboxes[sandbox], data = volumes.map(v => volumeOf(sandbox, v))
-      if (!e) return { limited: false }
+    async container({ sandbox, container, folder, mark, limit, volumes, stopped }) {
+      const data = volumes.map(v => volumeOf(sandbox, v)), files = await layer(mark)
+      if (!list.sandboxes[sandbox] && !(list.hard && stopped)) return { limited: false }
+      const e = list.sandboxes[sandbox] ?? await add(sandbox, { limit, held: null, containers: [], unfinished: true })
       if (e.limit !== limit) {
-        await setLimits([{ ...e, limit }])
-        e.limit = limit
+        const now = { ...e, limit }
+        if (!e.unfinished) await hold([now])
+        Object.assign(e, now)
         save()
       }
       const keys = `${places.sandboxes}/${folder}/ssh-host-keys`
       // Not existsSync, which takes a link that leads nowhere here for nothing
       if (fs.lstatSync(keys, { throwIfNoEntry: false })) data.push(keys)
-      const folders = [`${places.docker}/containers/${container}`, ...await layer(mark)]
-      // What is in one that has its number has it too. It is not gone through again: its owner can fill it with a million
-      // files, and every other sandbox would wait
-      for (const f of data) if ((await stateOf(f))?.number !== e.id) folders.push(f)
-      await number(e, folders)
+      const folders = [`${places.docker}/containers/${container}`, ...files]
+      if (e.unfinished) {
+        const T0 = Date.now(), said = await number(e, [...folders, ...data], true)
+        // No limit until all of it is counted: what it uses is not known before
+        await hold([e])
+        delete e.unfinished
+        log(`${sandbox}, made before there were limits, has one now: ${Math.round(e.held!.bytes / 1024 ** 2)} MB, after ${Math.round((Date.now() - T0) / 1000)} s: ${said.trim()}`)
+      } else {
+        // What is in one that has its number has it too. It is not gone through again: its owner can fill it with a
+        // million files
+        for (const f of data) if ((await stateOf(f))?.number !== e.id) folders.push(f)
+        await number(e, folders)
+      }
       e.containers = [...e.containers.filter(c => c !== container && fs.existsSync(`${places.docker}/containers/${c}`)), container]
       save()
       await roomToStart([sandbox])
       return { limited: true }
     },
     async start({ sandbox }) {
-      if (!list.sandboxes[sandbox]) return { limited: false }
+      const e = list.sandboxes[sandbox]
+      if (!e?.held) return { limited: false }
+      await holdAgain(e)
       await roomToStart([sandbox])
       return { limited: true }
     },
+    async gone({ sandbox }) {
+      if (!list.sandboxes[sandbox] || hasVolumes(sandbox)) return { freed: false }
+      await free([sandbox])
+      return { freed: true }
+    },
   }
 
-  // One after the other: each reads the list, waits for the disk, and writes the list
-  let last: Promise<unknown> = Promise.resolve()
-  const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
-    const now = last.then(work)
-    last = now.catch(() => {})
-    return now
+  /** Those that wait for their next start: made before there were limits */
+  function waiting(): string[] {
+    const folders = (at: string) => { try { return fs.readdirSync(at, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name) } catch { return [] } }
+    return folders(places.sandboxes).flatMap(owner => folders(`${places.sandboxes}/${owner}`)).filter(s => SANDBOX.test(s) && !list.sandboxes[s] && hasVolumes(s))
   }
 
   return {
     list: () => list,
-    /** Limits are lost when a disk's quotas were off and on again (numbers are not): all of them are set anew */
-    start: () => inTurn(async () => {
+    /**
+     * Limits are lost when a disk's quotas were off and on again (numbers are not): all of them are set anew. One that
+     * was removed while this did not run is forgotten
+     */
+    async start() {
       await look()
-      const all = Object.values(list.sandboxes)
       if (list.hard) {
-        await setLimits(all)
+        await free(Object.keys(list.sandboxes).filter(s => !hasVolumes(s)))
+        const all = Object.keys(list.sandboxes).filter(s => !list.sandboxes[s].unfinished)
+        await hold(all.map(s => list.sandboxes[s]))
         // After a restart of the server, Docker starts them itself, and asks nobody
-        await roomToStart(Object.keys(list.sandboxes))
+        await roomToStart(all)
       }
       // docker-filter reads it, and knows from it that this service was here
       save()
-      log(list.hard ? `limits hold: ${all.length} sandbox${all.length === 1 ? '' : 'es'}` : `no hard disk limits: ${list.why}`)
-    }),
+      const n = Object.keys(list.sandboxes).length, later = list.hard ? waiting() : []
+      log(list.hard ? `limits hold: ${n} sandbox${n === 1 ? '' : 'es'}` : `no hard disk limits: ${list.why}`)
+      if (later.length) log(`made before there were limits, they get theirs at their next start: ${later.join(', ')}`)
+    },
     /** What came over the socket, looked at whole */
     call: (op: string, a: Record<string, unknown>): Promise<unknown> => {
       const good = (key: string, form: RegExp) => { if (typeof a[key] !== 'string' || !form.test(a[key])) throw new QuotaError(`not a ${key}`); return a[key] }
-      return inTurn(async () => {
+      return turns(String(a.sandbox), async () => {
         const sandbox = good('sandbox', SANDBOX)
         if (op === 'sandbox') return api.sandbox({ sandbox, fresh: a.fresh === true })
-        if (op === 'volume') return api.volume({ sandbox, volume: good('volume', VOLUME) })
         if (op === 'start') return api.start({ sandbox })
+        if (op === 'gone') return api.gone({ sandbox })
+        if (op === 'volume') return api.volume({ sandbox, volume: good('volume', VOLUME) })
         if (op !== 'container') throw new QuotaError('no such call')
         const limit = a.limit ?? null
         if (limit !== null && !(Number.isSafeInteger(limit) && Number(limit) > 0)) throw new QuotaError('not a limit')
         const volumes = a.volumes ?? []
         if (!Array.isArray(volumes) || volumes.length > 100 || !volumes.every(v => typeof v === 'string' && VOLUME.test(v))) throw new QuotaError('not volumes')
-        return api.container({ sandbox, container: good('container', CONTAINER), folder: good('folder', FOLDER), mark: good('mark', MARK), limit: limit as number | null, volumes })
+        return api.container({ sandbox, container: good('container', CONTAINER), folder: good('folder', FOLDER), mark: good('mark', MARK), limit: limit as number | null, volumes, stopped: a.stopped === true })
       })
     },
   }

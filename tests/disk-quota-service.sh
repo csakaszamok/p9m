@@ -2,6 +2,7 @@
 # Integration test: p9m-quota (services/diskQuota), the service of docker-compose.yml with this checkout's image, on an
 # ext4 with project quotas: a sandbox's volume, container and SSH keys stop at one limit together, also when it wrote
 # while they were numbered; links are not followed; limits come back after a restart; where limits do not hold it says so.
+# A sandbox from before the limits gets its number with all it has, links and devices too, and a removed one's is free.
 #
 # Usage: sudo bash tests/disk-quota-service.sh   (from the root of the checkout; about 3 minutes with the image's build)
 #
@@ -112,6 +113,37 @@ expect volume '{"sandbox":"p9m-b","volume":"p9m-a_docker_data"}' '{"error":*'
 expect volume '{"sandbox":"p9m-old","volume":"p9m-old_docker_data"}' '{"limited":false}'
 expect sandbox '{"sandbox":"p9m-old","fresh":false}' '{"limited":false}'
 pass "no link is followed, no volume of another sandbox's is numbered, and one that has data already is left alone"
+
+echo "---- one from before the limits, which uses more than its limit"
+O="$DOCKER_ROOT/volumes/p9m-old_docker_data/_data" L3="$DOCKER_ROOT/overlay2/old" C=${A//a/c}
+mkdir -p "$O"/{lower,sub/deep} "$L3"/{diff/etc,work/work} "$DOCKER_ROOT/containers/$C" "$FS/sandboxes/someone/p9m-old/ssh-host-keys"
+head -c 300M /dev/zero > "$O/data"; echo mine > "$O/sub/deep/file"; ln "$O/sub/deep/file" "$O/sub/hard"
+ln -s /elsewhere "$O/sub/link"; ln -s "$(printf 'x%.0s' {1..4000})" "$O/sub/long"; mknod "$O/lower/gone" c 0 0; mkfifo -m 622 "$O/sub/pipe"; echo x > "$O/sub/still"; chattr +i "$O/sub/still"
+chown -h 1234:4321 "$O/sub/link" "$O/lower/gone"; touch -h -d 2001-02-03T04:05:06 "$O/sub/link" "$O/lower/gone"; touch -d 2002-03-04T05:06:07 "$O/sub" "$O/lower"; touch "$L3/diff/$MARK"
+about() { stat -c '%n %F %a %u:%g %Y %h %N' "$O"/lower "$O"/lower/gone "$O"/sub "$O"/sub/{deep,deep/file,hard,link,long,pipe,still}; }
+before=$(about)
+old() { echo "{\"sandbox\":\"p9m-old\",\"container\":\"$C\",\"folder\":\"someone/p9m-old\",\"mark\":\"$MARK\",\"limit\":null,\"volumes\":[\"p9m-old_docker_data\"],\"stopped\":$1}"; }
+expect container "$(old false)" '{"limited":false}'
+[ "$(number_of "$O/data")" = 0 ] || fail "numbered while it runs"
+touch "$L3/diff/$MARK"; expect container "$(old true)" '{"limited":true}'
+N=$(jq '.sandboxes["p9m-old"].id' "$LIST")
+[ "$(about)" = "$before" ] || fail "its files are not as they were: $(diff <(echo "$before") <(about))"
+for f in "$O"/{.,data,lower,sub,sub/deep,sub/deep/file,sub/hard} "$L3"/{diff/etc,work/work} "$DOCKER_ROOT/containers/$C" "$FS/sandboxes/someone/p9m-old/ssh-host-keys"; do [ "$(number_of "$f")" = "$N" ] || fail "$f has no number"; done
+# What has another number, or none, cannot be moved within its files (EXDEV); mv would copy it then, so not mv
+for f in link long pipe; do perl -e 'rename($ARGV[0], $ARGV[1]) or die "$!\n"' "$O/sub/$f" "$O/lower/$f" || fail "$f cannot be moved"; done
+perl -e 'rename($ARGV[0], $ARGV[1]) or die "$!\n"' "$O/lower/gone" "$O/sub/gone" || fail "the device cannot be moved"
+now=$(limit_of "$N"); [ "$now" -gt $((1300 * 1024)) ] && [ "$now" -lt $((1310 * 1024)) ] || fail "it uses 300 MB, and its limit is $now KB"
+rm "$O/data"; expect start '{"sandbox":"p9m-old"}' '{"limited":true}'
+[ "$(limit_of "$N")" = 204800 ] || fail "with less in it, its limit is $(limit_of "$N") KB"
+pass "all of it has its number, its links and devices are as they were; it had 1 GB more than it used, and has its limit now"
+
+echo "---- a removed one"
+expect gone '{"sandbox":"p9m-old"}' '{"freed":false}'
+chattr -i "$O/sub/still"; rm -r "$DOCKER_ROOT/volumes/p9m-old_docker_data" "$L3" "$DOCKER_ROOT/containers/$C" "$FS/sandboxes/someone/p9m-old"
+expect gone '{"sandbox":"p9m-old"}' '{"freed":true}'
+[ "$(jq '.sandboxes["p9m-old"]' "$LIST")" = null ] || fail "it is still in the list"
+[ "$(repquota -Pn "$FS" | grep -c "^#$N ")" = 0 ] || fail "its number is still in use: $(repquota -Pn "$FS" | grep "^#$N ")"
+pass "its number is free once its last volume is gone"
 
 echo "---- after a restart"
 setquota -P 1000000 0 0 0 0 "$FS"; setquota -P 1000001 0 0 0 0 "$FS"

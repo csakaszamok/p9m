@@ -3,7 +3,8 @@
 # sandbox gets its limit before its first start, and every way to write that we know stops there: its volumes, its own
 # files, its inner containers, Docker's own files for it (/etc/hosts), its SSH host keys, many small files. It keeps the
 # limit when its containers are made anew, it starts while p9m-quota is down and when it is full, and a new one is not made
-# without a limit.
+# without a limit. One that was made before the disk had limits gets its own at its next start; a removed one's number is
+# free.
 #
 # Usage, as root, from the root of the checkout, on a throwaway machine (the first part moves Docker's data to a new disk):
 #   STORE=overlay2 bash tests/disk-quota.sh disk     before Purgatorium runs; STORE: overlay2, or containerd (Docker's
@@ -74,9 +75,42 @@ listed() { jq -e --arg s "$S" --arg c "$(cid)" '.hard and (.sandboxes[$s].contai
 gcc -O1 -static -Wall -o /tmp/disk-quota "$(dirname "$0")/disk-quota.c" || exit 1
 jq -e .hard "$LIST" >/dev/null || die "p9m-quota finds no limits here: $(cat "$LIST")"
 
+info "a sandbox from before the limits"
+quotaoff -P "$FS"; docker compose restart p9m-quota >/dev/null 2>&1
+for _ in $(seq 1 60); do jq -e '.hard == false' "$LIST" >/dev/null && break; sleep 1; done
+made=$(api POST /sandboxes '{"template":"starter"}'); OLD=$(name_of "$made") || { unnamed create; die "$made"; }
+trap 'for s in $S $OLD; do api DELETE "/sandboxes/$s" >/dev/null; done' EXIT
+# Its container is made with a limit of 1 GB, which nothing holds yet
+S=$OLD; api PATCH "/sandboxes/$S" '{"disk":"1g"}' >/dev/null
+for how in stop deep-sleep start; do api POST "/sandboxes/$S/$how" >/dev/null; done; inner_ready
+docker exec -i "$S" sh -c 'cat > /root/dq && chmod +x /root/dq; echo kept > /root/kept; ln -s kept /root/link; rm -rf /etc/apt /usr/share/doc' < /tmp/disk-quota
+T=300 in_sb "docker pull -q $ALPINE; docker run --name mine $ALPINE sh -c 'if [ -L /link ]; then mv /link /link2 && mkdir -p /etc/apk/new && echo inner works; else ln -s /kept /link; rm -rf /etc/apk; fi'"
+in_sb 'dd if=/dev/zero of=/root/big bs=1M count=1200 conv=fsync' | tail -1
+[ "$(jq '.sandboxes | length' "$LIST")" = 0 ] || die "it has a number without quotas: $(cat "$LIST")"
+quotaon -P "$FS"; docker compose restart p9m-quota >/dev/null 2>&1
+for _ in $(seq 1 60); do jq -e .hard "$LIST" >/dev/null && break; sleep 1; done
+docker compose logs --no-color p9m-quota | grep -q "get theirs at their next start: .*$S" && pass "p9m-quota names it as one that waits for its next start" || bad "p9m-quota does not name it"
+in_sb 'echo x > /root/more && docker ps -q' >/dev/null && ! listed && pass "until then it goes on as it was" || bad "it does not go on as it was"
+T0=$(date +%s); api POST "/sandboxes/$S/stop" >/dev/null; api POST "/sandboxes/$S/start" >/dev/null; inner_ready
+listed && pass "stopped and started in $(($(date +%s) - T0)) s, it has a number" || die "it has none: $(cat "$LIST")"
+docker compose logs --no-color p9m-quota | grep "$S, made before"
+ID=$(jq -r --arg s "$S" '.sandboxes[$s].id' "$LIST"); all_numbered "one from before"
+now=$(limit_now); [ "$now" -gt $((2200 * 1024)) ] && [ "$now" -lt $((4 * 1024 * 1024)) ] && pass "it uses more than its 1 GB, and may use 1 GB more: $(used) of $now KB" || bad "it uses $(used) KB, and its limit is $now KB"
+# A link and what an overlay notes of a removed folder are made anew, or neither can be moved nor made again
+out=$(in_sb '/root/dq rename /root/link /root/link2 && [ "$(cat /root/link2)" = kept ] && mkdir -p /etc/apt/new /usr/share/doc/new && echo works' | tail -1)
+[ "$out" = works ] && pass "its own files work as before" || bad "its own files: $out"
+out=$(in_sb "docker start -a mine; docker run --rm $ALPINE echo a new one too"); [[ "$out" == *"inner works"*"a new one too"* ]] && pass "its inner Docker too" || bad "its inner Docker: $out"
+out=$(in_sb 'dd if=/dev/zero of=/root/big2 bs=1M count=1500 conv=fsync'); stopped "$out" && pass "and it stops at its limit" || bad "not stopped: $out"
+in_sb 'rm -f /root/big /root/big2; docker system prune -af' >/dev/null
+api POST "/sandboxes/$S/stop" >/dev/null; api POST "/sandboxes/$S/start" >/dev/null; inner_ready
+[ "$(limit_now)" = $((1024 * 1024)) ] && pass "with less in it, it has its own limit" || bad "it uses $(used) KB, and its limit is $(limit_now) KB"
+api DELETE "/sandboxes/$S" >/dev/null; OLD=''
+for _ in $(seq 1 30); do [ "$(jq --arg s "$S" '.sandboxes[$s]' "$LIST")" = null ] && [ -z "$(row)" ] && break; sleep 1; done
+[ "$(jq --arg s "$S" '.sandboxes[$s]' "$LIST")" = null ] && [ -z "$(row)" ] && pass "removed, its number is free" || bad "removed, its number is still in use: $(row), $(cat "$LIST")"
+S=''
+
 info "a new sandbox"
 T0=$(date +%s); made=$(api POST /sandboxes '{"template":"starter"}'); S=$(name_of "$made") || { unnamed create; die "$made"; }
-trap '[ -z "$S" ] || api DELETE "/sandboxes/$S" >/dev/null' EXIT
 inner_ready; echo "$S after $(($(date +%s) - T0)) s"
 listed || die "its container is not in the list: $(cat "$LIST")"
 ID=$(jq -r --arg s "$S" '.sandboxes[$s].id' "$LIST")
@@ -147,8 +181,8 @@ for _ in $(seq 1 60); do [ "$(limit_now)" = $((30 * 1024 * 1024)) ] && break; sl
 
 info "a full sandbox"
 again() { api POST "/sandboxes/$S/stop" >/dev/null; [ "$1" = stop ] || api POST "/sandboxes/$S/deep-sleep" >/dev/null; api POST "/sandboxes/$S/start" >/dev/null; }
-# Within s seconds its limit is back at 1 GB
-back() { local i; for i in $(seq 1 "$1"); do [ "$(limit_now)" = $((1024 * 1024)) ] && return; sleep 1; done; return 1; }
+# Within s seconds its limit is so many KB again (1 GB)
+back() { local i; for i in $(seq 1 "$1"); do [ "$(limit_now)" = "${2:-$((1024 * 1024))}" ] && return; sleep 1; done; return 1; }
 api PATCH "/sandboxes/$S" '{"disk":"1g"}' >/dev/null; again "deep sleep"; inner_ready
 for how in stop "deep sleep"; do
   in_sb 'dd if=/dev/zero of=/root/big bs=1M count=1200 conv=fsync; for i in $(seq 1 200); do echo x > /root/small-$i || break; done' >/dev/null
@@ -163,9 +197,12 @@ info "a limit lowered below what it uses, and raised again"
 api PATCH "/sandboxes/$S" '{"disk":"30g"}' >/dev/null; again "deep sleep"; inner_ready
 in_sb 'dd if=/dev/zero of=/root/big bs=1M count=1200 conv=fsync' | tail -1
 api PATCH "/sandboxes/$S" '{"disk":"1g"}' >/dev/null; again "deep sleep"; inner_ready
-back 150 && listed && pass "it runs, and has $(used) KB of 1 GB" || bad "its limit is $(limit_now) KB, $(cat "$LIST")"
-out=$(in_sb 'dd if=/dev/zero of=/root/more bs=1M count=20 conv=fsync'); stopped "$out" && pass "and cannot write" || bad "not stopped: $out"
+now=$(limit_now); listed && [ "$now" -gt $((2200 * 1024)) ] && [ "$now" -lt $((4 * 1024 * 1024)) ] && pass "it runs, and may use 1 GB more: $(used) of $now KB" || bad "it uses $(used) KB, and its limit is $now KB"
+out=$(in_sb 'dd if=/dev/zero of=/root/more bs=1M count=1500 conv=fsync'); stopped "$out" && pass "and not more than that" || bad "not stopped: $out"
+again stop; sleep 15; back 150 "$now" && pass "nor more by starting again" || bad "it had $now KB, and has $(limit_now) KB"
+in_sb 'rm -f /root/more /root/big' >/dev/null; again stop; inner_ready
+back 1 && pass "with less in it, it has its limit" || bad "it uses $(used) KB, and its limit is $(limit_now) KB"
 api PATCH "/sandboxes/$S" '{"disk":"30g"}' >/dev/null; again "deep sleep"; inner_ready
-[ "$(limit_now) $(in_sb 'rm /root/big; echo x > /root/more && cat /root/kept')" = "$((30 * 1024 * 1024)) kept" ] && pass "raised, it works as before" || bad "raised, it does not work: $(limit_now) KB"
+[ "$(limit_now) $(in_sb 'echo x > /root/more && cat /root/kept')" = "$((30 * 1024 * 1024)) kept" ] && pass "raised, it works as before" || bad "raised, it does not work: $(limit_now) KB"
 
 echo; [ "$BAD" = 0 ] && echo "=== All checks passed ===" || { echo "=== $BAD checks failed ==="; docker compose logs --no-color --tail 40 p9m-quota docker-filter; exit 1; }

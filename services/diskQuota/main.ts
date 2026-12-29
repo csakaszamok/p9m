@@ -8,10 +8,13 @@ import { createDiskQuota, QuotaError, type DiskQuota, type Tool } from './quota'
 export const QUOTA_DIR = '/run/p9m-quota'
 const MAX_BODY = 16 * 1024
 
-/** tool.c, built with the image. It ends before docker-filter stops waiting (2 minutes): the next one is not held up */
-const tool: Tool = args => new Promise((resolve, reject) => {
-  execFile('/usr/local/bin/p9m-disk-quota', args, { maxBuffer: 64 * 1024 * 1024, timeout: 100_000, killSignal: 'SIGKILL' }, (err, stdout, stderr) => {
-    if (err) reject(new Error(`${args[0]}: ${err.killed ? 'not done in 100 seconds' : (stderr || err.message).trim().slice(0, 500)}`))
+/**
+ * tool.c, built with the image. It ends before docker-filter stops waiting (2 minutes; for the millions of files of an
+ * old sandbox 30): that one starts then, and nothing may go through its files any more
+ */
+const tool: Tool = (args, takesLong) => new Promise((resolve, reject) => {
+  execFile('/usr/local/bin/p9m-disk-quota', args, { maxBuffer: 64 * 1024 * 1024, timeout: takesLong ? 25 * 60_000 : 100_000, killSignal: 'SIGKILL' }, (err, stdout, stderr) => {
+    if (err) reject(new Error(`${args[0]}: ${err.killed ? 'not done in time' : (stderr || err.message).trim().slice(0, 500)}`))
     else resolve(stdout)
   })
 })

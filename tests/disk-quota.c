@@ -1,4 +1,5 @@
-// For tests/disk-quota.sh, run in a sandbox: ways to write that no command has, and tries to change a file's project number
+// For tests/disk-quota.sh, run in a sandbox: ways to write that no command has, tries to change a file's project number, and
+// a rename that is only that (mv copies where it is not possible)
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -31,6 +32,7 @@ int main(int c, char **v) {
     printf("O_TMPFILE wrote %ld MB of %ld: %s\n", i, n, i < n ? strerror(e) : "all");
     return i < n;
   }
+  if (!strcmp(v[1], "rename") && c > 3) return done("rename", rename(path, v[3]));
   if (!strcmp(v[1], "mmap")) {
     signal(SIGBUS, bus);
     int f = open(path, O_CREAT | O_RDWR, 0600);
