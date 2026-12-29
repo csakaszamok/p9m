@@ -1229,6 +1229,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#its-disk-limit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Its disk limit
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-owners-permission" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1993,6 +2004,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#its-disk-limit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Its disk limit
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-owners-permission" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2055,6 +2077,9 @@
 </code></pre></div>
 <p>The sandbox belongs to the source's owner, who must be able to sign in to this server; <code>--owner &lt;e-mail&gt;</code> names another. <strong>Delete <code>data/executor/copies/&lt;copy&gt;</code> when you are done</strong>: it holds the sandbox's data and passwords.</p>
 <p>Both servers must run the same Purgatorium version and the sandbox's runtime must be allowed on the target: the copy says so and stops otherwise. A damaged copy is refused before anything is made.</p>
+<h2 id="its-disk-limit">Its disk limit<a class="headerlink" href="#its-disk-limit" title="Permanent link">&para;</a></h2>
+<p>The copy gets the source's CPU, memory and sleep times, and the disk limit an admin gave it. If the source used more than its limit allows, the copy gets as much as it needs. <code>--disk 50g</code> at <code>unpack</code> gives it another limit.</p>
+<p>Where the target has <a href="../resources/#the-hard-disk-limit">hard disk limits</a>, the limit is there before the data. A copy that does not fit stops, and says so: delete the sandbox it made, and unpack the copy again with a higher <code>--disk</code>.</p>
 <h2 id="the-owners-permission">The owner's permission<a class="headerlink" href="#the-owners-permission" title="Permanent link">&para;</a></h2>
 <p>A user's sandbox is copied only with its owner's permission. Without it, <code>pack</code> stops and prints a link to send them. They open it, sign in and allow one copy, for 24 hours; they can withdraw it there until it is used. It is used up when the copy starts, so a copy that fails needs a new one. Only the owner can give it, from the browser: not the admin, and not a token or a coding agent. An admin's own sandbox needs none.</p>
 <p>If the owner cannot give it (they have left, say), the copy can go without it, with a reason that is recorded:</p>

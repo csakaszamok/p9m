@@ -2197,7 +2197,7 @@
 <tr>
 <td><code>SANDBOX_DISK</code></td>
 <td><code>20g</code></td>
-<td>A sandbox's disk limit: a <a href="../resources/#the-hard-disk-limit">hard one</a> for new sandboxes where the server's disk has project quotas, else a warning only (<a href="../resources/#disk">Disk</a>). It also sizes a new <code>qemu</code> sandbox's inner Docker disk (an image file, sparse), as it is when the sandbox is created: there it is a hard limit for its Docker. A later change of <code>SANDBOX_DISK</code> does not resize existing sandboxes; raising the disk limit of one sandbox does, when its container is next created anew, e.g. at a wake from deep sleep (<a href="../runtimes-templates/#the-qemu-runtime">Runtimes</a>)</td>
+<td>A sandbox's disk limit: a <a href="../resources/#the-hard-disk-limit">hard one</a> where the server's disk has project quotas, else a warning only (<a href="../resources/#disk">Disk</a>). It also sizes a new <code>qemu</code> sandbox's inner Docker disk (an image file, sparse), as it is when the sandbox is created: there it is a hard limit for its Docker. A later change of <code>SANDBOX_DISK</code> does not resize existing sandboxes; raising the disk limit of one sandbox does, when its container is next created anew, e.g. at a wake from deep sleep (<a href="../runtimes-templates/#the-qemu-runtime">Runtimes</a>)</td>
 </tr>
 <tr>
 <td><code>DOCKER_ROOT</code>, <code>CONTAINERD_ROOT</code></td>
