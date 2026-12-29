@@ -116,7 +116,8 @@ containers() { docker ps -aq --no-trunc --filter "label=com.docker.compose.proje
 everything() { local n; for n in $ALL; do containers "$n"; done | sort | xargs -r docker inspect --format '{{.Name}} {{.Id}} {{.State.StartedAt}}'; }
 # Those of one of them but for its gateway: what this upgrade does not touch
 untouched() { containers "$1" | sort | xargs -r docker inspect --format '{{.Name}} {{.Id}} {{.State.StartedAt}}' | grep -v "^/${FULL[$1]}-egress " || true; }
-gateway_image() { docker inspect --type container --format '{{.Config.Image}}' "${FULL[$1]}-egress" 2>/dev/null || true; } # empty: it has none
+# (the name: in docker-filter's label, beside the id the container is made by; an older release's has it itself)
+gateway_image() { docker inspect --type container --format '{{or (index .Config.Labels "p9m.image_ref") .Config.Image}}' "${FULL[$1]}-egress" 2>/dev/null || true; } # empty: it has none
 gateway_now() { # gateway_now <number> <when>
   [ "$(gateway_image "$1")" = "$GATEWAY_IMAGE" ] || fail "$2: the gateway of ${FULL[$1]} is on '$(gateway_image "$1")' instead of $GATEWAY_IMAGE"
 }

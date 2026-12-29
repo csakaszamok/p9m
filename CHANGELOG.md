@@ -10,6 +10,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 - **A disk limit an admin gave a sandbox stays with it:** a copy has it too, and so has a backup that an admin restores or that is brought back after losing the server. `--disk 50g` when a copy is unpacked, and `disk` for the admin at `POST /sandboxes`, give another one.
 - **Preparing a Linux server for it:** `enable-disk-quota.sh` turns on the project quotas of an ext4 disk at the next restart, the system disk's too, and `check-host.sh` says whether they are on ([Install](docs/install.md#a-hard-disk-limit-per-sandbox)).
 
+### Changed
+
+- **A sandbox's containers are made by their images' ids:** Docker lists them many times faster, and a server with hundreds of sleeping sandboxes spends far less processor time while nobody uses it (with Docker's containerd image store, where each list looked up the image's name again for every container). `docker ps` shows the id in place of the image's name for them; the name is in the label `p9m.image_ref`: `docker ps -a --format '{{.Names}} {{.Label "p9m.image_ref"}}'`. A sandbox you have already gets it when its containers are next made anew, after a deep sleep above all.
+
 ### Security
 
 - **Known vulnerabilities in what Purgatorium is made with:** `node-forge` is 1.5.0, and the `p9m-gvisor` image (0.1.2, for Docker Desktop) has Alpine's current OpenSSL and BusyBox. On Docker Desktop take this release's `docker-compose.desktop.yml`.

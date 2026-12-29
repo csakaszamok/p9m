@@ -18,7 +18,8 @@ import {
   containerIsOurs, inOwnStack, volumeIsOurs, networkIsOurs, isEgressNet, takesGatewayCommands, mayExec, mayAttach, mayRename, mayCreateAs, mayConnect, checkTraefikJoin, RESTIC_CACHE, TRAEFIK_NET, REGISTRY_GC,
   folderOf, type Host, type Labels, type Places, type Route,
 } from './p9mRules'
-import { refuseTwins } from './refused'
+import { PROJECT, refuseTwins } from './refused'
+import { IMAGE_REF, isImageId, madeOn } from './imageRef'
 import { HOLDER, HOLDER_RULE, holderIsOf } from './systemVolumes'
 import { isOwnVolume } from './volumeNames'
 import { DISK_LIMIT, NoLimit, runs, type DiskLimits } from './diskLimits'
@@ -65,14 +66,26 @@ function parse(raw: Buffer): unknown {
   return body
 }
 
-/** A container by name or id: Docker's own answer when it is not there; its full id, labels and image when it is. */
+/** A container by name or id: Docker's own answer when it is not there; its full id, labels and image's name when it is. */
 export async function container(o: { upstream: string }, idOrName: string): Promise<{ answer: DockerAnswer } | { id: string; labels: Labels; image: unknown; onHost: boolean; volumes: unknown[]; running: boolean }> {
   const answer = await dockerGet(o.upstream, `/containers/${idOrName}/json`)
   if (answer.status === 404) return { answer }
   if (answer.status !== 200 || !isObj(answer.body) || typeof answer.body.Id !== 'string') throw new Error('unexpected answer from docker')
-  const config = isObj(answer.body.Config) ? answer.body.Config : {}
-  return { id: answer.body.Id, running: runs(answer.body), labels: labelsOf(config.Labels), image: config.Image, onHost: runsOnHost(answer.body.HostConfig),
+  const config = isObj(answer.body.Config) ? answer.body.Config : {}, labels = labelsOf(config.Labels)
+  return { id: answer.body.Id, running: runs(answer.body), labels, image: madeOn(labels, config.Image), onHost: runsOnHost(answer.body.HostConfig),
     volumes: Array.isArray(answer.body.Mounts) ? answer.body.Mounts.map(m => (isObj(m) && m.Type === 'volume' ? m.Name : null)) : [] }
+}
+
+/**
+ * A sandbox's container that passed the rules under its image's name, as Docker is to make it: by the image's id
+ * (imageRef.ts). An image Docker does not have goes on by its name, for Docker's own answer.
+ */
+async function byImageId(o: P9mOptions, kept: Obj): Promise<Obj> {
+  const labels = labelsOf(kept.Labels), image = String(kept.Image)
+  if (labels[PROJECT] === undefined || isImageId(image)) return kept
+  const answer = await dockerGet(o.upstream, `/images/${encodeURIComponent(image)}/json`)
+  const id = answer.status === 200 && isObj(answer.body) ? answer.body.Id : null
+  return isImageId(id) ? { ...kept, Image: id, Labels: { ...labels, [IMAGE_REF]: image } } : kept
 }
 
 /** Before a container starts: a sandbox's own has its files under the sandbox's disk limit. res: the start's answer. Throws NoLimit */
@@ -190,6 +203,7 @@ export async function decide(o: P9mOptions, method: string, url: string, rawBody
   if (route.body === 'create') {
     kept = await checkCreate(given, o.host)
     if (!mayCreateAs(kept.Labels as Labels, query.getAll('name'))) throw new Refused('name', 'name')
+    kept = await byImageId(o, kept)
   }
   else if (route.body === 'exec') kept = ownStack ? await checkRegistryExec(given) : gateway ? await checkGatewayExec(given) : vm ? await checkVmExec(given) : await checkExec(given)
   else if (route.body === 'update') kept = await checkUpdate(given, sandbox)

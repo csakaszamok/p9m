@@ -39,6 +39,10 @@ const CONTAINERS: Record<string, { Mounts?: unknown[]; Id: string; Config: { Ima
   'p9m-abc-fake': { Id: ID('0'), Config: { Image: `${EGRESS_IMAGE}-x`, Labels: { ...SANDBOX, 'com.docker.compose.service': 'fake' } } },
   // A gateway of an earlier release, not moved to today's image yet
   'p9m-abc-egress-old': { Id: ID('01'), Config: { Image: EGRESS_IMAGE.replace(/:.*/, ':0.1.0'), Labels: { ...SANDBOX, 'com.docker.compose.service': 'egress' } } },
+  // Made by its image's id: the filter's label says on which. The label counts for nothing on one made by a name
+  'p9m-abc-by-id': { Id: ID('0a'), Config: { Image: `sha256:${ID('e1')}`, Labels: { ...SANDBOX, 'com.docker.compose.service': 'other', 'p9m.image_ref': EGRESS_IMAGE } } },
+  'p9m-abc-says': { Id: ID('0b'), Config: { Image: `${EGRESS_IMAGE}-x`, Labels: { ...SANDBOX, 'com.docker.compose.service': 'other', 'p9m.image_ref': EGRESS_IMAGE } } },
+  'p9m-abc-denies': { Id: ID('0c'), Config: { Image: EGRESS_IMAGE, Labels: { ...SANDBOX, 'com.docker.compose.service': 'other', 'p9m.image_ref': 'x' } } },
   'p9m-abc-frps': { Id: ID('02'), Config: { Labels: { ...SANDBOX, 'com.docker.compose.service': 'frps' } } },
   'p9m-abc-socat': { Id: ID('03'), Config: { Labels: { ...SANDBOX, 'com.docker.compose.service': 'socat' } } },
   'p9m-abc-dns': { Id: ID('04'), Config: { Labels: { ...SANDBOX, 'com.docker.compose.service': 'dns' } } },
@@ -92,7 +96,7 @@ type Upgrade = (req: http.IncomingMessage, socket: Duplex, head: Buffer) => void
 const INFO = { ID: 'x', SecurityOptions: ['name=apparmor', 'name=seccomp,profile=builtin'] }
 
 /** A fake Docker: answers the filter's own look-ups, records every other request and answers it 200. */
-async function fakeDocker(upgrade?: Upgrade) {
+async function fakeDocker(upgrade?: Upgrade, images: Record<string, unknown> = {}) {
   const at = sock('docker')
   const seen: Seen[] = []
   const lookups: string[] = []
@@ -108,6 +112,13 @@ async function fakeDocker(upgrade?: Upgrade) {
         const table = lookup[1] === 'containers' ? CONTAINERS : lookup[1] === 'exec' ? EXECS : VOLUMES
         const found = (table as Record<string, unknown>)[lookup[2]]
         if (found) json(200, found); else json(404, { message: `No such ${lookup[1]}: ${lookup[2]}` })
+        return
+      }
+      const image = /^\/images\/([^/?]+)\/json$/.exec(url)
+      if (req.method === 'GET' && image) {
+        lookups.push(url)
+        const found = images[decodeURIComponent(image[1])]
+        if (found) json(200, found); else json(404, { message: 'No such image' })
         return
       }
       seen.push({ method: req.method ?? '', url, body: Buffer.concat(chunks).toString(), headers: req.headers })
@@ -214,6 +225,62 @@ describe('p9m socket: creating a container', () => {
     const f = await filter(docker)
     await call(f.at, 'POST', '/containers/create', { ...sandboxBody({ Privileged: true }), Env: ['ADMIN_TOKEN=secret-value'] })
     expect(f.logs.join('\n')).not.toContain('secret-value')
+  })
+})
+
+// Docker reads the image's file again for each container made by a name, at every list of them; not for one made by an id
+describe("p9m socket: a sandbox's container is made by its image's id", () => {
+  const IMAGE_ID = `sha256:${ID('e1')}`
+  const sent = (docker: { seen: Seen[] }) => docker.seen.map(s => JSON.parse(s.body) as { Image: string; Labels: Record<string, string> })
+
+  it('the id goes to Docker in place of the name, and the name in a label', async () => {
+    const docker = await fakeDocker(undefined, { [FOXGLOVE]: { Id: IMAGE_ID } })
+    const f = await filter(docker)
+    expect((await call(f.at, 'POST', '/v1.54/containers/create?name=p9m-abc&platform=linux%2Famd64', sandboxBody())).status).toBe(200)
+    expect(docker.seen[0].url).toBe('/v1.54/containers/create?name=p9m-abc&platform=linux%2Famd64')
+    expect(sent(docker)).toEqual([{ ...sandboxBody(), Image: IMAGE_ID, Labels: { ...sandboxBody().Labels, 'p9m.image_ref': FOXGLOVE } }])
+  })
+
+  it('an image Docker does not have, or says no id of: the name goes on', async () => {
+    for (const images of [{}, { [FOXGLOVE]: { ok: true } }, { [FOXGLOVE]: { Id: 'x' } }]) {
+      const docker = await fakeDocker(undefined, images)
+      const f = await filter(docker)
+      expect((await call(f.at, 'POST', '/containers/create?name=p9m-abc', sandboxBody())).status).toBe(200)
+      expect(sent(docker)).toEqual([sandboxBody()])
+      expect(docker.lookups).toContain(`/images/${encodeURIComponent(FOXGLOVE)}/json`)
+    }
+  })
+
+  it('one that has an id already, and a helper: as they came', async () => {
+    const helper = { Image: 'ghcr.io/csakaszamok/alpine:3.22', Labels: { 'p9m.helper': 'nudge' }, Cmd: ['true'] }
+    const docker = await fakeDocker(undefined, { [IMAGE_ID]: { Id: IMAGE_ID }, [helper.Image]: { Id: IMAGE_ID } })
+    const f = await filter(docker, 'enforce', { projectImages: async () => [IMAGE_ID] })
+    expect((await call(f.at, 'POST', '/containers/create?name=p9m-abc', { ...sandboxBody(), Image: IMAGE_ID })).status).toBe(200)
+    expect((await call(f.at, 'POST', '/containers/create', helper)).status).toBe(200)
+    expect(sent(docker)).toEqual([{ ...sandboxBody(), Image: IMAGE_ID }, helper])
+    expect(docker.lookups.filter(l => l.startsWith('/images/'))).toEqual([])
+  })
+
+  it('an image that is not allowed is refused as before, whatever its id; so is the label from outside', async () => {
+    const docker = await fakeDocker(undefined, { 'evil/x:1': { Id: IMAGE_ID }, [FOXGLOVE]: { Id: IMAGE_ID } })
+    const f = await filter(docker)
+    const says = async (body: object) => JSON.parse((await call(f.at, 'POST', '/containers/create?name=p9m-abc', body)).body).message
+    expect(await says({ ...sandboxBody(), Image: 'evil/x:1' })).toBe('docker-filter: refused: Image (rule: image)')
+    expect(await says({ ...sandboxBody(), Image: IMAGE_ID })).toBe('docker-filter: refused: Image (rule: image)')
+    expect(await says({ ...sandboxBody(), Labels: { ...sandboxBody().Labels, 'p9m.image_ref': FOXGLOVE } })).toBe('docker-filter: refused: Labels.p9m.image_ref (rule: not allowed)')
+    expect(docker.seen).toEqual([])
+  })
+
+  it('a gateway made by its id is one to every rule; the label makes none of a container made by a name, and unmakes none', async () => {
+    const docker = await fakeDocker()
+    const f = await filter(docker)
+    const nft = { AttachStdout: true, Cmd: DROPPED_READ }
+    for (const [name, status] of [['p9m-abc-by-id', 200], ['p9m-abc-denies', 200], ['p9m-abc-says', 403]] as const) expect((await call(f.at, 'POST', `/containers/${name}/exec`, nft)).status, name).toBe(status)
+    for (const name of ['p9m-abc-by-id', 'p9m-abc-denies']) {
+      expect(JSON.parse((await call(f.at, 'POST', `/containers/${name}/exec`, { Cmd: ['sh'] })).body).message, name).toContain('gateway')
+      expect(JSON.parse((await call(f.at, 'POST', '/networks/p9m-abc_default/connect', { Container: name })).body).message, name).toBe('docker-filter: refused: Container (rule: network)')
+    }
+    expect((await call(f.at, 'POST', '/networks/p9m-abc_default/connect', { Container: 'p9m-abc-says' })).status).toBe(200)
   })
 })
 
@@ -857,6 +924,7 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
           { Id: 'a', Image: 'img', Labels: { 'p9m.helper': 'x' }, Mounts: [{ Type: 'volume', Name: 'f'.repeat(64), Destination: '/d' }] },
           { Id: 'b', Labels: { other: 'path' }, Mounts: [{ Type: 'bind', Source: '/x', Destination: 'f'.repeat(64) }] },
           { Id: 'c', Labels: null, Mounts: [{ Type: 'volume', Name: 'f'.repeat(64), Destination: '/e' }, { Type: 'volume', Name: 'other', Destination: '/o' }] },
+          { Id: 'd', Image: `sha256:${ID('e1')}`, Labels: { 'p9m.image_ref': EGRESS_IMAGE }, Mounts: [{ Type: 'volume', Name: 'f'.repeat(64), Destination: '/d' }] },
         ])
       }
       if (url.pathname === '/containers/json') {
@@ -898,7 +966,7 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
 
   it('who holds a volume: every container, stopped ones too, that mounts it by that name', async () => {
     const host = dockerHost({ upstream: await hostDocker(), env: {}, sandboxesMount: '/opt/sandboxes', self: () => 'self' })
-    expect(await host.volumeUsers('f'.repeat(64))).toEqual([{ labels: { 'p9m.helper': 'x' }, image: 'img' }, { labels: {}, image: undefined }])
+    expect(await host.volumeUsers('f'.repeat(64))).toEqual([{ labels: { 'p9m.helper': 'x' }, image: 'img' }, { labels: {}, image: undefined }, { labels: { 'p9m.image_ref': EGRESS_IMAGE }, image: EGRESS_IMAGE }])
     expect(asked.at(-1)).toBe(`true {"volume":["${'f'.repeat(64)}"]}`)
   })
 
@@ -1059,24 +1127,26 @@ describe('p9m host: from Docker and the sandboxes folder', () => {
     expect(lists() - before).toBe(2)
   })
 
-  it('the images of a project: from the list kept already; by name where Docker lists the id of one whose tag has moved', async () => {
+  it('the images of a project: from the list kept already; by name where Docker lists the id of one whose tag has moved, or that was made by it', async () => {
     const at = sock('images')
     const urls: string[] = []
+    const labelled = { ...ours('p9m-abc'), 'p9m.image_ref': 'e/f:2' }
     const server = http.createServer((req, res) => {
       const url = new URL(req.url ?? '', 'http://d')
       const json = (status: number, body: unknown) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)) }
       if (url.pathname === '/containers/self/json') return json(200, { Id: 'self', Config: { Labels: { 'com.docker.compose.project': 'stack' } }, Mounts: [] })
       urls.push(url.pathname)
-      if (url.pathname === '/containers/json') return json(200, [{ Id: 'x', Image: 'a/b:1', Labels: ours('p9m-abc') }, { Id: 'moved', Image: `sha256:${ID('c')}`, Labels: ours('p9m-abc') }, { Id: 'gone', Image: `sha256:${ID('d')}`, Labels: ours('p9m-abc') }])
-      if (url.pathname === '/containers/moved/json') return json(200, { Id: 'moved', Config: { Image: 'c/d:latest' } })
+      if (url.pathname === '/containers/json') return json(200, [{ Id: 'x', Image: 'a/b:1', Labels: ours('p9m-abc') }, { Id: 'moved', Image: `sha256:${ID('c')}`, Labels: ours('p9m-abc') }, { Id: 'gone', Image: `sha256:${ID('d')}`, Labels: ours('p9m-abc') }, { Id: 'by-id', Image: `sha256:${ID('e')}`, Labels: labelled }])
+      if (url.pathname === '/containers/by-id/json') return json(200, { Id: 'by-id', Config: { Image: `sha256:${ID('e')}`, Labels: labelled } })
+      if (url.pathname === '/containers/moved/json') return json(200, { Id: 'moved', Config: { Image: 'c/d:latest', Labels: labelled } })
       return json(404, { message: 'no such container' })
     })
     await new Promise<void>(resolve => server.listen(at, resolve))
     cleanups.push(() => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()) }))
     const host = dockerHost({ upstream: at, env: {}, sandboxesMount: folder(), self: () => 'self', listKeep: 60_000 })
     expect(await host.isSandboxProject('p9m-abc')).toBe(true)
-    expect(await host.projectImages('p9m-abc')).toEqual(['a/b:1', 'c/d:latest'])
-    expect(urls).toEqual(['/containers/json', '/containers/moved/json', '/containers/gone/json'])
+    expect(await host.projectImages('p9m-abc')).toEqual(['a/b:1', 'c/d:latest', 'e/f:2'])
+    expect(urls).toEqual(['/containers/json', '/containers/moved/json', '/containers/gone/json', '/containers/by-id/json'])
   })
 
   it('listKeep 0: the list is asked every time', async () => {

@@ -10,6 +10,7 @@
  * Only Node's standard library: this runs in the docker-filter container, beside the Docker socket.
  */
 import { DROPPED_READ, EGRESS_IMAGE, gatewayCommand } from '../egress/image'
+import { IMAGE_REF } from './imageRef'
 import { CLONE_IMAGE, helperImageAllowed, OWN_IMAGE_KINDS, pullAllowed, RESTIC_IMAGE, sandboxImageAllowed, type RuntimeService } from './images'
 import { hostPath, narrowerRoot, ownFolderHit, rootsBeside, wayBelow, type OwnFolder } from './ownFolders'
 import { isEmpty, isObj, PROJECT, Refused, SERVICE, type Labels, type Obj } from './refused'
@@ -67,7 +68,7 @@ export interface Host {
   volume(name: string): Promise<Volume | null>
   /** Whether some overlay volume names a folder below this one of the host. */
   overlayOn(folder: string): Promise<boolean>
-  /** Every container, running or not, that mounts this volume: its labels and its image as Docker lists it. */
+  /** Every container, running or not, that mounts this volume: its labels and its image's name (its id once the name is another image's). */
   volumeUsers(name: string): Promise<{ labels: Labels; image: unknown }[]>
   /** A look at one of the filter's own volumes (ownVolumes.ts): the rule a container that mounts it now would break; null: it is as it should be. */
   ownVolumeProblem(name: string): Promise<string | null>
@@ -367,6 +368,8 @@ const ENDPOINT: Spec = { Aliases: plain, IPAMConfig: object({ IPv4Address: plain
 async function labelsOf(value: unknown, host: Host): Promise<{ labels: Labels; helper: string | null }> {
   if (!isObj(value) || Object.values(value).some(v => typeof v !== 'string')) throw new Refused('shape', 'Labels')
   const labels = value as Labels
+  // The filter's own: a container could pose as one on another image, the egress gateway's above all
+  if (labels[IMAGE_REF] !== undefined) throw new Refused('not allowed', `Labels.${IMAGE_REF}`)
   if (labels[PROJECT] !== undefined) {
     // Named as a sandbox's: a real one's, and never Purgatorium's own stack (a container there could pose as its registry)
     // Its folder as Purgatorium's own compose names it, never the host's path (folderOf)
