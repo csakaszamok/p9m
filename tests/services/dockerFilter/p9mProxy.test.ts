@@ -14,6 +14,7 @@ import { modeOf, decide, type Mode } from '../../../services/dockerFilter/p9mPro
 import { REGISTRY_GC, VM_EXEC_RULE, type Host } from '../../../services/dockerFilter/p9mRules'
 import { hostRootVolume } from '../../../services/dockerFilter/volumeNames'
 import { hostMountRoots } from '../../../services/hostMounts'
+import { baseStreamCommand, helperUser } from '../../../services/helperCommands'
 import { DROPPED_READ, EGRESS_IMAGE, PING_FLUSH, pingAdd, pingDelete, pingReplace } from '../../../services/egress/image'
 
 const WIN = process.platform === 'win32'
@@ -251,13 +252,24 @@ describe("p9m socket: a sandbox's container is made by its image's id", () => {
     }
   })
 
-  it('one that has an id already, and a helper: as they came', async () => {
+  it("a helper on an image's name: as it came", async () => {
     const helper = { Image: 'ghcr.io/csakaszamok/alpine:3.22', Labels: { 'p9m.helper': 'nudge' }, Cmd: ['true'] }
-    const docker = await fakeDocker(undefined, { [IMAGE_ID]: { Id: IMAGE_ID }, [helper.Image]: { Id: IMAGE_ID } })
+    const docker = await fakeDocker(undefined, { [helper.Image]: { Id: IMAGE_ID } })
+    const f = await filter(docker)
+    expect((await call(f.at, 'POST', '/containers/create', helper)).status).toBe(200)
+    expect(sent(docker)).toEqual([helper])
+    expect(docker.lookups.filter(l => l.startsWith('/images/'))).toEqual([])
+  })
+
+  // Docker gives a container the labels of its image too, where the request has none of that name
+  it('one asked for by an id, a helper too: the label has that id', async () => {
+    const base = baseStreamCommand(165536, 165536, ['etc'])
+    const helper = { Image: IMAGE_ID, Labels: { 'p9m.helper': 'system-base' }, User: helperUser('system-base'), HostConfig: { NetworkMode: 'none' }, Entrypoint: base.entrypoint, Cmd: base.cmd }
+    const docker = await fakeDocker()
     const f = await filter(docker, 'enforce', { projectImages: async () => [IMAGE_ID] })
     expect((await call(f.at, 'POST', '/containers/create?name=p9m-abc', { ...sandboxBody(), Image: IMAGE_ID })).status).toBe(200)
     expect((await call(f.at, 'POST', '/containers/create', helper)).status).toBe(200)
-    expect(sent(docker)).toEqual([{ ...sandboxBody(), Image: IMAGE_ID }, helper])
+    expect(sent(docker).map(b => [b.Image, b.Labels])).toEqual([[IMAGE_ID, { ...sandboxBody().Labels, 'p9m.image_ref': IMAGE_ID }], [IMAGE_ID, { ...helper.Labels, 'p9m.image_ref': IMAGE_ID }]])
     expect(docker.lookups.filter(l => l.startsWith('/images/'))).toEqual([])
   })
 

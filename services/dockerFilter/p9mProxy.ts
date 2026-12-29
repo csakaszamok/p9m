@@ -78,14 +78,17 @@ export async function container(o: { upstream: string }, idOrName: string): Prom
 
 /**
  * A sandbox's container that passed the rules under its image's name, as Docker is to make it: by the image's id
- * (imageRef.ts). An image Docker does not have goes on by its name, for Docker's own answer.
+ * (imageRef.ts). An image Docker does not have goes on by its name, for Docker's own answer. One asked for by an id, a
+ * helper's too, has that id in the label: Docker would else take a label of that name from the image itself.
  */
 async function byImageId(o: P9mOptions, kept: Obj): Promise<Obj> {
   const labels = labelsOf(kept.Labels), image = String(kept.Image)
-  if (labels[PROJECT] === undefined || isImageId(image)) return kept
+  const made = (id: string): Obj => ({ ...kept, Image: id, Labels: { ...labels, [IMAGE_REF]: image } })
+  if (isImageId(image)) return made(image)
+  if (labels[PROJECT] === undefined) return kept
   const answer = await dockerGet(o.upstream, `/images/${encodeURIComponent(image)}/json`)
   const id = answer.status === 200 && isObj(answer.body) ? answer.body.Id : null
-  return isImageId(id) ? { ...kept, Image: id, Labels: { ...labels, [IMAGE_REF]: image } } : kept
+  return isImageId(id) ? made(id) : kept
 }
 
 /** Before a container starts: a sandbox's own has its files under the sandbox's disk limit. res: the start's answer. Throws NoLimit */
