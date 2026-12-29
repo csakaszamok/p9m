@@ -9,7 +9,7 @@ import { createDiskQuota, FIRST_NUMBER, type Listed } from '../../../services/di
 /** p9m-quota without a disk that has quotas: what it asks of tool.c, for which folders. The real thing is tests/disk-quota-service.sh */
 const GB = 1024 ** 3, ID = 'a'.repeat(64), MARK = `.p9m-quota-${'0'.repeat(32)}`
 const SNAPSHOTS = 'io.containerd.snapshotter.v1.overlayfs/snapshots'
-let dir: string, asked: string[][], on: boolean, taken: number[], fails: string | null
+let dir: string, asked: string[][], on: boolean, taken: number[], fails: string | null, numbers: Map<string, string>
 
 const at = (p: string) => path.join(dir, p)
 const make = (...folders: string[]) => folders.forEach(f => fs.mkdirSync(at(f), { recursive: true }))
@@ -19,7 +19,8 @@ const quota = (defaultLimit = 20 * GB) => createDiskQuota({
     asked.push(args.map(a => a.replaceAll(`${dir}/`, '')))
     if (fails === args[0]) throw new Error(`${args[0]}: Input/output error`)
     // containerd's folder is on another disk
-    if (args[0] === 'state') return `${args[1].includes('containerd') ? '8:2' : '8:1'} ${on ? 'on' : 'off'} 0\n`
+    if (args[0] === 'state') return `${args[1].includes('containerd') ? '8:2' : '8:1'} ${on ? 'on' : 'off'} ${numbers.get(args[1]) ?? 0}\n`
+    if (args[0] === 'number') args.slice(2).forEach(folder => numbers.set(folder, args[1]))
     if (args[0] === 'taken') return taken.map(n => `${n}\n`).join('')
     if (args[0] !== 'find') return ''
     const [, file, folder, sub] = args
@@ -32,7 +33,7 @@ const container = (more: object = {}) => ({ sandbox: 'p9m-a', container: ID, fol
 
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-quota-')).replaceAll('\\', '/')
-  asked = []; on = true; taken = []; fails = null
+  asked = []; on = true; taken = []; fails = null; numbers = new Map()
   make('docker/volumes/p9m-a_docker_data/_data', `docker/containers/${ID}`, 'containerd', 'sandboxes/someone/p9m-a/ssh-host-keys')
 })
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }))
@@ -111,6 +112,17 @@ describe('its volumes and its container', () => {
     expect(asked.map(a => a[0]).filter(a => a === 'limit' || a === 'number')).toEqual(['limit', 'limit', 'number'])
     expect(did('limit')[0][1]).toBe(`1000000:${5 * 1024 * 1024}:655360`)
     expect(listed().sandboxes['p9m-a'].limit).toBe(5 * GB)
+  })
+  it('a volume of it whose number was not set when it was made gets it with the container', async () => {
+    make('docker/overlay2/abc/diff', 'docker/overlay2/abc/work', 'docker/volumes/p9m-a_sandbox_opt/_data')
+    fs.writeFileSync(at(`docker/overlay2/abc/diff/${MARK}`), '')
+    const q = quota()
+    await q.call('sandbox', { sandbox: 'p9m-a', fresh: true })
+    await q.call('volume', { sandbox: 'p9m-a', volume: 'p9m-a_docker_data' })
+    asked = []
+    await q.call('container', container({ volumes: ['p9m-a_docker_data', 'p9m-a_sandbox_opt'] }))
+    expect(did('number')[0].filter(f => f.includes('/volumes/'))).toEqual(['docker/volumes/p9m-a_sandbox_opt/_data'])
+    for (const volumes of [['p9m-b_docker_data'], ['../x'], 'p9m-a_x', [5]]) await expect(q.call('container', container({ volumes })), String(volumes)).rejects.toThrow(/not that sandbox's|not volumes/)
   })
   it('is not done when its files are nowhere, or could not be numbered', async () => {
     const q = quota()

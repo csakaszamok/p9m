@@ -114,7 +114,7 @@ export const isPath = (source: string) => /^([A-Za-z]:)?[\\/]/.test(source)
 // Whose is it
 // ---------------------------------------------------------------------------------------------------------------------
 
-type Places = Pick<Host, 'ownProject' | 'sandboxPrefix' | 'sandboxesDir' | 'hostSandboxesDir'>
+export type Places = Pick<Host, 'ownProject' | 'sandboxPrefix' | 'sandboxesDir' | 'hostSandboxesDir'>
 
 /**
  * Where below the sandboxes folder compose says a container's project lives (<owner>/<name>); null: not there. Under
@@ -122,7 +122,7 @@ type Places = Pick<Host, 'ownProject' | 'sandboxPrefix' | 'sandboxesDir' | 'host
  * someone with the host's own Docker makes such a container, a create of Purgatorium's is refused (labelsOf); and that
  * path is from the filter's own mount or its environment, neither of which Purgatorium can change.
  */
-async function folderOf(labels: Labels, host: Places): Promise<string | null> {
+export async function folderOf(labels: Labels, host: Places): Promise<string | null> {
   const dir = hostPath(labels[WORKING_DIR])
   if (!dir) return null
   if (inside(dir, host.sandboxesDir)) return dir.slice(host.sandboxesDir.length + 1)

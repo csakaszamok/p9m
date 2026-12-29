@@ -1,5 +1,6 @@
 import yaml from 'js-yaml'
 import { parseComposeText } from './composeCache'
+import { parseMemory } from './memorySize'
 
 /** A sandbox's CPU (cores) and memory (bytes) limit. */
 export interface Limits { cpus: number; memory: number }
@@ -15,14 +16,7 @@ export function parseCpus(v: unknown): number | null {
   return n > 0 ? n : null
 }
 
-/** `512m`, `4g`, `1.5G`, `65536k` → bytes. */
-export function parseMemory(v: unknown): number | null {
-  if (typeof v !== 'string') return null
-  const m = /^(\d+(?:\.\d+)?)([kmg])$/i.exec(v.trim())
-  if (!m) return null
-  const n = Number(m[1]) * { k: K, m: M, g: G }[m[2].toLowerCase() as 'k' | 'm' | 'g']
-  return n > 0 ? Math.round(n) : null
-}
+export { parseMemory }
 
 export const memoryForCompose = (bytes: number): string => `${Math.round(bytes / M)}m`
 

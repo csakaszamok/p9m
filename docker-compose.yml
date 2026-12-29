@@ -743,6 +743,8 @@ services:
       - docker_filter_executor:/run/docker-filter/executor
       # Read-only: which sandboxes there are, and that no bind Purgatorium asks for goes through a symlink
       - ./opt/sandboxes:/opt/sandboxes:ro
+      # p9m-quota's socket: a new sandbox gets its disk limit before anything of it can write (services/dockerFilter/diskLimits.ts)
+      - p9m_quota:/run/p9m-quota:ro
     environment:
       DOCKER_RULES: ${DOCKER_RULES:-enforce}
       # As p9m-executor gets them: what tells a sandbox's compose project, the host folders a container of its may mount,

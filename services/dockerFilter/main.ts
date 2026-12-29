@@ -7,16 +7,23 @@
 import { startFilter } from './proxy'
 import { listeners, UPSTREAM } from './listeners'
 import { modeOf } from './p9mProxy'
+import { diskLimits } from './diskLimits'
 import { dockerHost } from './p9mHost'
 import { SYS_ADMIN_PROFILE } from '../helperCommands'
 import { filterPrefixWarning } from '../otherPrefix'
+import fs from 'node:fs'
 
 const HOST = dockerHost({ upstream: UPSTREAM, env: process.env })
 const LISTENERS = listeners(process.env, HOST)
 
 async function main(): Promise<void> {
   const log = (line: string) => console.log(`[docker-filter] ${line}`)
-  const filter = await startFilter({ upstream: UPSTREAM, listeners: LISTENERS, log, before: () => HOST.makeOwnVolumes(log) })
+  // p9m-quota's volume, read-only (services/diskQuota/main.ts). DISK_QUOTA=off: docker-compose.desktop.yml, whose disk has no quotas
+  const quota = '/run/p9m-quota', off = process.env.DISK_QUOTA === 'off'
+  const limits = !off && fs.existsSync(quota) ? diskLimits({ upstream: UPSTREAM, socket: `${quota}/quota.sock`, file: `${quota}/numbers.json`, log }) : undefined
+  if (!off && !limits) log(`WARNING: ${quota} is not there (a docker-compose.yml from before this release?): new sandboxes get no hard disk limit`)
+  if (limits && modeOf(process.env.DOCKER_RULES) === 'off') log('WARNING: with DOCKER_RULES=off new sandboxes get no hard disk limit')
+  const filter = await startFilter({ upstream: UPSTREAM, listeners: LISTENERS, log, limits, before: () => HOST.makeOwnVolumes(log) })
   log(`listening for ${filter.clients.join(', ')}${filter.clients.includes('executor') ? `; rules for Purgatorium: ${modeOf(process.env.DOCKER_RULES)}` : ''}`)
   // Every new sandbox would be refused, and the refusal does not say why
   if (LISTENERS.some(l => l.client === 'executor' && l.mode === 'enforce' && !l.host.runtimeImages.length)) log('WARNING: no image found in /app/runtimes: sandboxes cannot be created')

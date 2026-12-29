@@ -277,7 +277,7 @@ describe('docker-compose.yml', () => {
     it('the filter sees the sandboxes folder read-only (whose a container is, and no symlink in a bind), and no other folder of the host', () => {
       expect(services['docker-filter'].volumes).toEqual(['/var/run/docker.sock:/var/run/docker.sock',
         'docker_filter_traefik:/run/docker-filter/traefik', 'docker_filter_sablier:/run/docker-filter/sablier',
-        'docker_filter_executor:/run/docker-filter/executor', './opt/sandboxes:/opt/sandboxes:ro'])
+        'docker_filter_executor:/run/docker-filter/executor', './opt/sandboxes:/opt/sandboxes:ro', 'p9m_quota:/run/p9m-quota:ro'])
     })
     it('the filter is told what the executor is told about the folders it may mount, and DOCKER_RULES (both hear it: the executor warns when it is not enforce)', () => {
       const f = services['docker-filter'].environment ?? {}
@@ -487,8 +487,10 @@ describe('docker-compose.yml', () => {
       expect(quota.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/diskQuota/run.ts'])
       expect([quota.image, quota.logging]).toEqual([services.p9m.image, services.p9m.logging])
     })
-    it("its volume is nobody else's yet", () => {
-      expect(Object.keys(services).filter(n => (services[n].volumes ?? []).some(v => v.startsWith('p9m_quota:')))).toEqual(['p9m-quota'])
+    it('only docker-filter reaches its socket, and waits for nothing of it at its start', () => {
+      expect(Object.keys(services).filter(n => (services[n].volumes ?? []).some(v => v.startsWith('p9m_quota:'))).sort()).toEqual(['docker-filter', 'p9m-quota'])
+      expect(services['docker-filter'].volumes).toContain('p9m_quota:/run/p9m-quota:ro')
+      expect(services['docker-filter'].depends_on).toBeUndefined()
     })
   })
   describe('p9m-invite is what a device without a certificate reaches (0.29.8)', () => {
@@ -675,9 +677,9 @@ describe('nobody is root by leaving it out', () => {
 describe('docker-compose.desktop.yml', () => {
   it('adds one service, which nothing can talk to, and tells the executor', () => {
     const d = yaml.load(fs.readFileSync('docker-compose.desktop.yml', 'utf8')) as any, s = d.services['p9m-gvisor']
-    expect(Object.keys(d.services).sort()).toEqual(['p9m-executor', 'p9m-gvisor', 'p9m-quota'])
+    expect(Object.keys(d.services).sort()).toEqual(['docker-filter', 'p9m-executor', 'p9m-gvisor', 'p9m-quota'])
     // No project quotas there: a profile nobody turns on
-    expect(d.services['p9m-quota']).toEqual({ profiles: ['linux-server'] })
+    expect([d.services['p9m-quota'], d.services['docker-filter']]).toEqual([{ profiles: ['linux-server'] }, { environment: { DISK_QUOTA: 'off' } }])
     expect(d.services['p9m-executor']).toEqual({ environment: { P9M_GVISOR_SERVICE: 'on' } })
     expect(s).toMatchObject({ user: '0:0', pid: 'host', network_mode: 'none', restart: 'unless-stopped', volumes: ['p9m_gvisor:/gvisor'] })
     // Root, but not privileged: one capability, to reach dockerd's files under /proc/<pid>/root

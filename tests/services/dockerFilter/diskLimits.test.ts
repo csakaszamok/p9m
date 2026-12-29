@@ -1,0 +1,206 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import http from 'node:http'
+import os from 'node:os'
+import path from 'node:path'
+import { diskLimits, tarOfEmpty } from '../../../services/dockerFilter/diskLimits'
+import { dockerHost } from '../../../services/dockerFilter/p9mHost'
+import { startFilter } from '../../../services/dockerFilter/proxy'
+
+const sock = (name: string) => {
+  const id = `p9m-test-${name}-${crypto.randomBytes(6).toString('hex')}`
+  return process.platform === 'win32' ? `\\\\.\\pipe\\${id}` : path.join(os.tmpdir(), `${id}.sock`)
+}
+const ID = (c: string) => c.repeat(64)
+const GB = 1024 ** 3
+const cleanups: (() => Promise<void> | void)[] = []
+afterEach(async () => { for (const c of cleanups.splice(0).reverse()) await c() })
+
+type Answer = { status: number; body: unknown }
+async function serve(at: string, answer: (method: string, url: string, body: string) => Answer) {
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = []
+    req.on('data', c => chunks.push(c))
+    req.on('end', () => {
+      const { status, body } = answer(req.method ?? '', req.url ?? '', Buffer.concat(chunks).toString('latin1'))
+      res.writeHead(status, { 'content-type': 'application/json' })
+      res.end(status === 204 ? undefined : JSON.stringify(body))
+    })
+  })
+  await new Promise<void>(resolve => server.listen(at, resolve))
+  cleanups.push(() => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()) }))
+}
+
+const labels = (service: string, more: object = {}) => ({ 'com.docker.compose.project': 'p9m-abc', 'com.docker.compose.service': service, 'com.docker.compose.project.working_dir': '/opt/sandboxes/someone/p9m-abc', ...more })
+const mounts = ['p9m-abc_docker_data', 'p9m-abc_sandbox_root', 'p9m_p9m_files'].map(Name => ({ Type: 'volume', Name }))
+
+/** Everything that Docker and p9m-quota were asked, in order; their look-ups left out */
+let seen: string[]
+let bodies: Record<string, unknown>[]
+let volumes: Record<string, Record<string, string>>
+let file: string
+let quotaAnswer: ((what: string) => Answer) | null
+let sandboxLabels: object
+
+beforeEach(() => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-limits-'))
+  cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }))
+  file = path.join(dir, 'numbers.json')
+  seen = []; bodies = []; volumes = {}; quotaAnswer = null; sandboxLabels = {}
+})
+const listed = (sandboxes: object = {}, hard = true) => fs.writeFileSync(file, JSON.stringify({ hard, why: null, sandboxes }))
+const has = (...containers: string[]) => listed({ 'p9m-abc': { id: 1000000, limit: null, containers } })
+
+/** The filter between Purgatorium, Sablier, a Docker with one sandbox, and p9m-quota. quota: false: it does not run */
+async function filter({ quota = true, waitMs = 300 } = {}) {
+  const docker = sock('docker'), socket = sock('quota'), executor = sock('executor'), sablier = sock('sablier'), lines: string[] = []
+  await serve(docker, (method, url, body) => {
+    const [, id, act] = /^\/containers\/([^/?]+)\/(\w+)/.exec(url) ?? []
+    if (act === 'json') {
+      const service = id === ID('a') || id === 'p9m-abc' ? 'sandbox' : id === ID('b') || id === 'p9m-abc-frps' ? 'frps' : null
+      if (id === 'self') return { status: 200, body: { Id: 'self', Config: { Labels: { 'com.docker.compose.project': 'p9m' } }, Mounts: [] } }
+      if (!service) return { status: 404, body: { message: 'No such container' } }
+      return { status: 200, body: { Id: ID(service === 'sandbox' ? 'a' : 'b'), Config: { Labels: labels(service, service === 'sandbox' ? sandboxLabels : {}) }, HostConfig: { Runtime: 'gvisor' }, Mounts: service === 'sandbox' ? mounts : [] } }
+    }
+    if (method === 'GET' && url.startsWith('/volumes?')) return { status: 200, body: { Volumes: Object.keys(volumes).length ? Object.keys(volumes).map(Name => ({ Name })) : null } }
+    if (method === 'GET') return { status: 404, body: { message: 'not there' } }
+    seen.push(`docker ${method} ${url.replace(/[0-9a-f]{64}/, 'ID')}`)
+    if (url.endsWith('/volumes/create')) {
+      const { Name, Labels } = JSON.parse(body) as { Name: string; Labels: Record<string, string> }
+      return { status: 201, body: { Name, Labels: volumes[Name] ??= Labels } }
+    }
+    return { status: act === 'archive' ? 200 : 204, body: {} }
+  })
+  if (quota) await serve(socket, (_method, url, body) => {
+    const what = url.slice(1), a = JSON.parse(body) as { sandbox: string; fresh?: boolean }
+    seen.push(`quota ${what}`); bodies.push(a)
+    if (quotaAnswer) return quotaAnswer(what)
+    if (what === 'sandbox' && a.fresh) has()
+    return { status: 200, body: { limited: what !== 'sandbox' || a.fresh === true } }
+  })
+  const host = { ...dockerHost({ upstream: docker, env: {}, self: () => 'self' }), ownProject: async () => 'p9m', isSandboxProject: async (p: string) => p === 'p9m-abc', sandboxesDir: '/opt/sandboxes', hostSandboxesDir: async () => '/srv/p9m/opt/sandboxes' }
+  const log = (l: string) => lines.push(l)
+  const limits = diskLimits({ upstream: docker, socket, file, log, waitMs })
+  const f = await startFilter({ upstream: docker, log, limits, listeners: [{ client: 'executor', path: executor, host, mode: 'enforce' }, { client: 'sablier', path: sablier, host, mode: 'enforce' }] })
+  cleanups.push(() => f.close())
+  const call = (at: string) => (method: string, url: string, body?: object) => new Promise<{ status: number; body: string }>((resolve, reject) => {
+    const text = body ? JSON.stringify(body) : undefined
+    const req = http.request({ socketPath: at, method, path: url, headers: text ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(text) } : {}, agent: false }, res => {
+      let t = ''; res.on('data', d => { t += d }); res.on('end', () => resolve({ status: res.statusCode ?? 0, body: t }))
+    })
+    req.on('error', reject); req.end(text)
+  })
+  return { p9m: call(executor), sablier: call(sablier), lines }
+}
+const volume = (key: string) => ({ Name: `p9m-abc_${key}`, Labels: { 'com.docker.compose.project': 'p9m-abc', 'com.docker.compose.volume': key } })
+
+describe("a new sandbox's volumes", () => {
+  it('the number and the limit before the first, each volume under it before Docker\'s answer goes back', async () => {
+    const f = await filter()
+    const made = await f.p9m('POST', '/v1.54/volumes/create', volume('docker_data'))
+    expect([made.status, JSON.parse(made.body)]).toEqual([201, volume('docker_data')])
+    expect((await f.p9m('POST', '/v1.54/volumes/create', volume('sandbox_opt'))).status).toBe(201)
+    expect(seen).toEqual(['quota sandbox', 'docker POST /v1.54/volumes/create', 'quota volume', 'docker POST /v1.54/volumes/create', 'quota volume'])
+    expect(bodies).toEqual([{ sandbox: 'p9m-abc', fresh: true }, { sandbox: 'p9m-abc', volume: 'p9m-abc_docker_data' }, { sandbox: 'p9m-abc', volume: 'p9m-abc_sandbox_opt' }])
+  })
+  it('one that has volumes from before gets no limit from a new one', async () => {
+    listed()
+    volumes['p9m-abc_docker_data'] = volume('docker_data').Labels
+    const f = await filter()
+    expect((await f.p9m('POST', '/volumes/create', volume('sandbox_opt'))).status).toBe(201)
+    expect([seen, bodies]).toEqual([['quota sandbox', 'docker POST /volumes/create'], [{ sandbox: 'p9m-abc', fresh: false }]])
+  })
+  it('a volume of that name that is another project\'s gets no number', async () => {
+    volumes['p9m-abc_docker_data'] = { 'com.docker.compose.project': 'other' }
+    has()
+    const f = await filter()
+    expect((await f.p9m('POST', '/volumes/create', volume('docker_data'))).status).toBe(201)
+    expect(seen).toEqual(['docker POST /volumes/create'])
+  })
+  it('without the limit there is no volume, and who asked is told why', async () => {
+    quotaAnswer = () => ({ status: 500, body: { error: 'a limit: Input/output error' } })
+    const f = await filter(), a = await f.p9m('POST', '/volumes/create', volume('docker_data'))
+    expect([a.status, JSON.parse(a.body)]).toEqual([500, { message: "docker-filter: the sandbox's disk limit could not be set: a limit: Input/output error" }])
+    expect(seen).toEqual(['quota sandbox'])
+    expect(f.lines.at(-1)).toBe("stopped p9m POST /volumes/create: the sandbox's disk limit could not be set: a limit: Input/output error")
+  })
+})
+
+describe('while p9m-quota does not run', () => {
+  it('where limits hold, or it never said, a new sandbox is not made', async () => {
+    const f = await filter({ quota: false })
+    for (const known of [false, true]) {
+      if (known) listed()
+      const a = await f.p9m('POST', '/volumes/create', volume('docker_data'))
+      expect([a.status, a.body.includes('p9m-quota is not running')], String(known)).toEqual([500, true])
+    }
+    expect(seen).toEqual([])
+  })
+  it('where the disk had no limits it goes on, with a line in the log', async () => {
+    listed({}, false)
+    const f = await filter({ quota: false, waitMs: 60_000 })
+    expect((await f.p9m('POST', '/volumes/create', volume('docker_data'))).status).toBe(201)
+    expect(f.lines).toContain('p9m-quota is not running: sandbox p9m-abc goes on, its disk had no limits')
+  })
+  it('one that comes up a moment later is waited for', async () => {
+    const f = await filter({ quota: false, waitMs: 1000 }), asked = f.p9m('POST', '/volumes/create', volume('docker_data'))
+    setTimeout(() => listed({}, false), 300)
+    expect((await asked).status).toBe(201)
+  })
+  it('a sandbox whose container has its number starts', async () => {
+    has(ID('a'))
+    const f = await filter({ quota: false })
+    expect((await f.p9m('POST', '/containers/p9m-abc/start')).status).toBe(204)
+    expect(seen).toEqual(['docker POST /containers/ID/start'])
+  })
+  it('one whose container has none does not', async () => {
+    has()
+    const f = await filter({ quota: false })
+    expect((await f.p9m('POST', '/containers/p9m-abc/start')).status).toBe(500)
+    expect((await f.sablier('POST', '/containers/p9m-abc/start')).status).toBe(500)
+    expect(seen.filter(s => s.includes('start'))).toEqual([])
+  })
+})
+
+describe("a sandbox's container", () => {
+  it.each(['p9m', 'sablier'] as const)('is numbered before its first start, by whoever starts it: %s', async who => {
+    has(ID('c'))
+    sandboxLabels = { 'p9m.disk_limit': '51200m' }
+    const f = await filter()
+    expect((await f[who]('POST', '/containers/p9m-abc/start')).status).toBe(204)
+    expect(seen).toEqual(['docker PUT /containers/ID/archive?path=%2F', 'quota container', 'docker POST /containers/ID/start'])
+    expect(bodies).toEqual([{ sandbox: 'p9m-abc', container: ID('a'), folder: 'someone/p9m-abc', mark: expect.stringMatching(/^\.p9m-quota-[0-9a-f]{32}$/), limit: 50 * GB, volumes: ['p9m-abc_docker_data', 'p9m-abc_sandbox_root'] }])
+  })
+  it('not when it was already, where nothing holds, for one from before the limits, or for the containers beside it', async () => {
+    const f = await filter()
+    for (const list of [() => has(ID('a')), () => listed({ 'p9m-abc': { id: 1000000, limit: null, containers: [] } }, false), () => listed(), () => fs.rmSync(file)]) {
+      list()
+      expect((await f.p9m('POST', '/containers/p9m-abc/start')).status).toBe(204)
+    }
+    has()
+    expect((await f.p9m('POST', '/containers/p9m-abc-frps/start')).status).toBe(204)
+    expect(seen).toEqual(Array(5).fill('docker POST /containers/ID/start'))
+  })
+  it('does not start when it could not be numbered', async () => {
+    has()
+    quotaAnswer = () => ({ status: 400, body: { error: "a container's files were not found" } })
+    const f = await filter()
+    for (const who of ['p9m', 'sablier'] as const) {
+      const a = await f[who]('POST', '/containers/p9m-abc/restart')
+      if (who === 'p9m') expect([a.status, a.body]).toEqual([500, expect.stringContaining('files were not found')])
+    }
+    expect(seen.filter(s => s.includes('start'))).toEqual([])
+  })
+})
+
+describe('the file that marks a container', () => {
+  it('is a tar with one empty file', () => {
+    const tar = tarOfEmpty('.p9m-quota-0123'), field = (at: number, n: number) => tar.subarray(at, at + n).toString('latin1').replace(/[\0 ]+$/, '')
+    expect(tar.length).toBe(1536)
+    expect([field(0, 100), field(100, 8), field(124, 12), field(156, 1), field(257, 6), field(263, 2)]).toEqual(['.p9m-quota-0123', '0000600', '00000000000', '0', 'ustar', '00'])
+    const sum = tar.subarray(0, 512).reduce((n, b, i) => n + (i >= 148 && i < 156 ? 32 : b), 0)
+    expect(parseInt(field(148, 8), 8)).toBe(sum)
+    expect(tar.subarray(512).every(b => b === 0)).toBe(true)
+  })
+})

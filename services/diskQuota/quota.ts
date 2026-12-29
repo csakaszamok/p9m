@@ -38,8 +38,8 @@ export interface DiskQuotaApi {
   sandbox(a: { sandbox: string; fresh: boolean }): Promise<{ limited: boolean }>
   /** A volume of it was made, nothing is in it yet */
   volume(a: { sandbox: string; volume: string }): Promise<{ limited: boolean }>
-  /** Before a container of it first starts. folder: <owner>/<name>; mark: a file of that name is in the container's / */
-  container(a: { sandbox: string; container: string; folder: string; mark: string; limit: number | null }): Promise<{ limited: boolean }>
+  /** Before a container of it first starts. folder: <owner>/<name>; mark: a file of that name is in the container's /; volumes: the sandbox's that it has */
+  container(a: { sandbox: string; container: string; folder: string; mark: string; limit: number | null; volumes: string[] }): Promise<{ limited: boolean }>
 }
 export const OPS = ['sandbox', 'volume', 'container'] as const
 
@@ -121,6 +121,11 @@ export function createDiskQuota(o: { places: Places; file: string; tool: Tool; d
     throw new QuotaError("a container's files were not found: Docker keeps them in a way Purgatorium does not know")
   }
 
+  function volumeOf(sandbox: string, volume: string): string {
+    if (!volume.startsWith(`${sandbox}_`)) throw new QuotaError("this volume is not that sandbox's")
+    return `${places.docker}/volumes/${volume}/_data`
+  }
+
   const api: DiskQuotaApi = {
     async sandbox({ sandbox, fresh }) {
       await look()
@@ -136,19 +141,22 @@ export function createDiskQuota(o: { places: Places; file: string; tool: Tool; d
     async volume({ sandbox, volume }) {
       const e = list.sandboxes[sandbox]
       if (!e) return { limited: false }
-      if (!volume.startsWith(`${sandbox}_`)) throw new QuotaError("this volume is not that sandbox's")
-      await number(e, [`${places.docker}/volumes/${volume}/_data`])
+      await number(e, [volumeOf(sandbox, volume)])
       return { limited: true }
     },
-    async container({ sandbox, container, folder, mark, limit }) {
-      const e = list.sandboxes[sandbox]
+    async container({ sandbox, container, folder, mark, limit, volumes }) {
+      const e = list.sandboxes[sandbox], data = volumes.map(v => volumeOf(sandbox, v))
       if (!e) return { limited: false }
       if (e.limit !== limit) {
         await setLimits([{ ...e, limit }])
         e.limit = limit
         save()
       }
-      await number(e, [`${places.docker}/containers/${container}`, `${places.sandboxes}/${folder}/ssh-host-keys`, ...await layer(mark)])
+      const keys = `${places.sandboxes}/${folder}/ssh-host-keys`
+      const folders = [`${places.docker}/containers/${container}`, ...(fs.existsSync(keys) ? [keys] : []), ...await layer(mark)]
+      // Each has its number since it was made, or its making went wrong half way: what is in it has the folder's
+      for (const v of data) if ((await stateOf(v))?.number !== e.id) folders.push(v)
+      await number(e, folders)
       e.containers = [...e.containers.filter(c => c !== container && fs.existsSync(`${places.docker}/containers/${c}`)), container]
       save()
       return { limited: true }
@@ -184,7 +192,9 @@ export function createDiskQuota(o: { places: Places; file: string; tool: Tool; d
         if (op !== 'container') throw new QuotaError('no such call')
         const limit = a.limit ?? null
         if (limit !== null && !(Number.isSafeInteger(limit) && Number(limit) > 0)) throw new QuotaError('not a limit')
-        return api.container({ sandbox, container: good('container', CONTAINER), folder: good('folder', FOLDER), mark: good('mark', MARK), limit: limit as number | null })
+        const volumes = a.volumes ?? []
+        if (!Array.isArray(volumes) || volumes.length > 100 || !volumes.every(v => typeof v === 'string' && VOLUME.test(v))) throw new QuotaError('not volumes')
+        return api.container({ sandbox, container: good('container', CONTAINER), folder: good('folder', FOLDER), mark: good('mark', MARK), limit: limit as number | null, volumes })
       })
     },
   }
