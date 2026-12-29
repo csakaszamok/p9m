@@ -17,9 +17,9 @@ const quota = (defaultLimit = 20 * GB, startMs = 60_000) => createDiskQuota({
   places: { docker: `${dir}/docker`, containerd: `${dir}/containerd`, sandboxes: `${dir}/sandboxes` }, file: at('numbers.json'), defaultLimit, startMs, log: line => lines.push(line),
   tool: async args => {
     asked.push(args.map(a => a.replaceAll(`${dir}/`, '')))
-    if (fails === args[0]) throw new Error(`${args[0]}: Input/output error`)
+    if (fails === args[0] || fails === `${args[0]} ${args.at(-1)}` || (args[0] === 'state' && args.slice(1).some(f => !fs.existsSync(f)))) throw new Error(`${args[0]}: Input/output error`)
     // containerd's folder is on another disk
-    if (args[0] === 'state') return `${args[1].includes('containerd') ? '8:2' : '8:1'} ${on ? 'on' : 'off'} ${numbers.get(args[1]) ?? 0}\n`
+    if (args[0] === 'state') return args.slice(1).map(f => `${f.includes('containerd') ? '8:2' : '8:1'} ${on ? 'on' : 'off'} ${numbers.get(f) ?? 0}\n`).join('')
     if (args[0] === 'number' || args[0] === 'anew') args.slice(2).forEach(folder => numbers.set(folder, args[1]))
     if (args[0] === 'anew') uses = usesAfter ?? uses
     if (args[0] === 'anew') return `numbered 9, had it 0, made anew 0, left as they were 0, gone meanwhile 0, failed ${left}\n`
@@ -101,7 +101,9 @@ describe('its volumes and its container', () => {
     const q = quota()
     await q.call('sandbox', { sandbox: 'p9m-a', fresh: true })
     expect(await q.call('container', container())).toEqual({ limited: true })
-    expect(did('number')).toEqual([['1000000', `docker/containers/${ID}`, `${layer}/work`, `${layer}/${sub}`, 'sandboxes/someone/p9m-a/ssh-host-keys']])
+    expect(did('number')).toEqual([['1000000', `docker/containers/${ID}`, `${layer}/work`, `${layer}/work-sysbox`, `${layer}/${sub}`, 'sandboxes/someone/p9m-a/ssh-host-keys']])
+    // Sysbox makes this one itself, at the first start: it is there before, with the number
+    expect(fs.statSync(at(`${layer}/work-sysbox`)).isDirectory()).toBe(true)
     expect(fs.existsSync(at(`${layer}/${sub}/${MARK}`))).toBe(false)
     expect(listed().sandboxes['p9m-a'].containers).toEqual([ID])
   })
@@ -129,7 +131,7 @@ describe('its volumes and its container', () => {
     fs.writeFileSync(at(`docker/overlay2/abc/diff/${MARK}`), '')
     asked = []
     await q.call('container', container({ volumes: ['p9m-a_docker_data', 'p9m-a_sandbox_opt'] }))
-    expect(did('number')).toEqual([['1000000', `docker/containers/${ID}`, 'docker/overlay2/abc/work', 'docker/overlay2/abc/diff']])
+    expect(did('number')).toEqual([['1000000', `docker/containers/${ID}`, 'docker/overlay2/abc/work', 'docker/overlay2/abc/work-sysbox', 'docker/overlay2/abc/diff']])
     for (const volumes of [['p9m-b_docker_data'], ['../x'], 'p9m-a_x', [5]]) await expect(q.call('container', container({ volumes })), String(volumes)).rejects.toThrow(/not that sandbox's|not volumes/)
   })
   it('is not done when its files are nowhere, or could not be numbered', async () => {
@@ -172,6 +174,36 @@ describe('its start', () => {
     await quota().start()
     expect(listed().why).toContain('DOCKER_ROOT')
   })
+  // Those that started under 0.29.9 or 0.29.10. Without limits too: the kernel looks at the number alone
+  it.each([true, false])("gives sysbox's work folder the number of the files beside it, where it has another (limits hold: %s)", async holds => {
+    on = holds
+    make('docker/overlay2/a/diff', 'docker/overlay2/a/work-sysbox', 'docker/overlay2/none/diff', 'docker/overlay2/none/work-sysbox', 'docker/overlay2/image/diff')
+    make(`containerd/${SNAPSHOTS}/7/fs`, `containerd/${SNAPSHOTS}/7/work-sysbox`, `containerd/${SNAPSHOTS}/8/fs`, `containerd/${SNAPSHOTS}/8/work-sysbox`)
+    for (const [folder, number] of [['docker/overlay2/a/diff', 1000003], [`containerd/${SNAPSHOTS}/7/fs`, 1000004], [`containerd/${SNAPSHOTS}/7/work-sysbox`, 1000004], [`containerd/${SNAPSHOTS}/8/fs`, 1000005]]) numbers.set(`${dir}/${folder}`, String(number))
+    await quota().start()
+    expect(did('number')).toEqual([['1000003', 'docker/overlay2/a/work-sysbox'], ['1000005', `containerd/${SNAPSHOTS}/8/work-sysbox`]])
+    expect(lines).toContain("sysbox's work folder had no number, and has it now: 2 containers")
+  })
+  it('sets the limits also when that fails', async () => {
+    fs.writeFileSync(at('numbers.json'), JSON.stringify({ hard: true, why: null, sandboxes: { 'p9m-a': { id: 1000000, limit: null, containers: [] } } }))
+    make('docker/overlay2/a/diff', 'docker/overlay2/a/work-sysbox')
+    numbers.set(`${dir}/docker/overlay2/a/diff`, '1000000'); fails = 'number'
+    await quota(GB).start()
+    expect(did('limit')[0]).toEqual(['docker/volumes', '1000000:1048576:131072'])
+    expect(lines).toContain(`sysbox's work folder ${dir}/docker/overlay2/a/work-sysbox has no number until the next start of p9m-quota: number: Input/output error`)
+  })
+  it('one that cannot be numbered, or is removed meanwhile, leaves out no other', async () => {
+    for (const c of ['a', 'b', 'c']) {
+      make(`docker/overlay2/${c}/diff`, `docker/overlay2/${c}/work-sysbox`)
+      numbers.set(`${dir}/docker/overlay2/${c}/diff`, '1000003')
+    }
+    // Its files go first when Docker removes a container
+    fs.rmSync(at('docker/overlay2/a/diff'), { recursive: true })
+    fails = `number ${dir}/docker/overlay2/b/work-sysbox`
+    await quota().start()
+    expect(did('number').map(n => n[1])).toEqual(['docker/overlay2/b/work-sysbox', 'docker/overlay2/c/work-sysbox'])
+    expect(lines).toContain("sysbox's work folder had no number, and has it now: 1 container")
+  })
   it('does not go on with a list it cannot read: numbers would be given twice', () => {
     fs.writeFileSync(at('numbers.json'), '{"sandboxes": ')
     expect(() => quota()).toThrow()
@@ -190,7 +222,7 @@ describe('one from before there were limits', () => {
     // Asked for by name only, it has none: nothing says yet that it is stopped
     expect(await q.call('sandbox', { sandbox: 'p9m-a', fresh: false })).toEqual({ limited: false })
     expect(await q.call('container', old())).toEqual({ limited: true })
-    expect(did('anew')).toEqual([['1000000', `docker/containers/${ID}`, 'docker/overlay2/abc/work', 'docker/overlay2/abc/diff', 'docker/volumes/p9m-a_docker_data/_data', 'sandboxes/someone/p9m-a/ssh-host-keys']])
+    expect(did('anew')).toEqual([['1000000', `docker/containers/${ID}`, 'docker/overlay2/abc/work', 'docker/overlay2/abc/work-sysbox', 'docker/overlay2/abc/diff', 'docker/volumes/p9m-a_docker_data/_data', 'sandboxes/someone/p9m-a/ssh-host-keys']])
     expect(asked.map(a => a[0]).lastIndexOf('anew')).toBeLessThan(asked.map(a => a[0]).indexOf('limit'))
     expect(held()).toEqual(['1000000:20971520:2621440'])
     expect(listed().sandboxes['p9m-a']).toEqual({ id: FIRST_NUMBER, limit: null, held: { bytes: 20 * GB, files: 2_621_440 }, containers: [ID] })

@@ -43,7 +43,7 @@ A locked sandbox stays asleep once it sleeps, until it is unlocked. The admin lo
 |---|---|---|
 | Visits, SSH, TCP | work as ever | refused: a visitor reads *This sandbox is locked* (status 423), a connection is closed |
 | **Sleep**, idle sleep, deep sleep | as ever | it goes into deep sleep at once (its containers are removed, its data stays) |
-| **Restart**, changing its settings | as ever | a restart is refused; settings are changed, and it stays asleep |
+| A restart (the API), changing its settings | as ever | a restart is refused; settings are changed, and it stays asleep |
 | **Wake**, the API, MCP, a terminal, the Claude desktop app | as ever | refused: 423 with `reason: "locked"` |
 | A backup | stops it and starts it again, as ever | is made; it stays asleep |
 | A [copy](copy-sandbox.md) by the admin | refused: it needs a stop, so unlock it first | is made; it stays asleep |

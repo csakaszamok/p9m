@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Integration test: a sandbox's hard disk limit, on a server whose disk has project quotas (ext4) and gVisor. A new
+# Integration test: a sandbox's hard disk limit, on a server whose disk has project quotas (ext4), with gVisor or sysbox. A new
 # sandbox gets its limit before its first start, and every way to write that we know stops there: its volumes, its own
 # files, its inner containers, Docker's own files for it (/etc/hosts), its SSH host keys, many small files. It keeps the
 # limit when its containers are made anew, it starts while p9m-quota is down and when it is full, and a new one is not made
@@ -9,7 +9,7 @@
 # Usage, as root, from the root of the checkout, on a throwaway machine (the first part moves Docker's data to a new disk):
 #   STORE=overlay2 bash tests/disk-quota.sh disk     before Purgatorium runs; STORE: overlay2, or containerd (Docker's
 #                                                    image store)
-#   bash tests/disk-quota.sh                         with the stack up (DEFAULT_RUNTIME=gvisor, SANDBOX_DISK not set)
+#   bash tests/disk-quota.sh                         with the stack up (DEFAULT_RUNTIME=gvisor or sysbox, SANDBOX_DISK not set)
 #
 # Env vars: P9M_API (http://localhost:8081), P9M_TOKEN (abc123)
 set -uo pipefail
@@ -65,6 +65,8 @@ folders() {
   layer=$(docker inspect -f '{{with .GraphDriver}}{{if .Data}}{{.Data.UpperDir}} {{.Data.WorkDir}}{{end}}{{end}}' "$S" 2>/dev/null)
   [ -n "${layer// /}" ] || layer=$(ctr -n moby snapshots --snapshotter overlayfs mounts /x "$id" | grep -oE '(upper|work)dir=[^,: ]+' | cut -d= -f2)
   tr ' ' '\n' <<<"$layer" | grep /
+  # Sysbox's own, beside Docker's
+  tr ' ' '\n' <<<"$layer" | sed -n 's|/work$|/work-sysbox|p'
   echo "/var/lib/docker/containers/$id"
   for keys in "$PWD"/opt/sandboxes/*/"$S"/ssh-host-keys; do echo "$keys"; done
 }
@@ -75,6 +77,11 @@ all_numbered() {
   [ "${#dirs[@]}" -ge 9 ] || { bad "$1: only ${#dirs[@]} folders were found: ${dirs[*]}"; return; }
   wrong=$(lsattr -R -a -p "${dirs[@]}" 2>/dev/null | awk -v id="$ID" 'NF >= 3 && $1 ~ /^[0-9]+$/ && $1 != id && $NF !~ /\/\.\.$/')
   [ -z "$wrong" ] && pass "$1: all its files have its number, in ${#dirs[@]} folders" || bad "$1: $(wc -l <<<"$wrong") files without its number: $(head -5 <<<"$wrong")"
+}
+# What comes from the image is changed, or noted as removed, in a work folder first, and then moved: not without the number
+image_files() {
+  local out; out=$(in_sb 'echo "# x" >> /etc/profile && echo x > /var/tmp/new && rm /var/tmp/new /etc/issue && mkdir -p /usr/share/p9m-new && echo works' | tail -1)
+  [ "$out" = works ] && pass "$1: what comes from the image can be changed and removed" || bad "$1: what comes from the image cannot be changed: $out"
 }
 listed() { jq -e --arg s "$S" --arg c "$(cid)" '.hard and (.sandboxes[$s].containers | index($c) != null)' "$LIST" >/dev/null; }
 
@@ -104,7 +111,7 @@ in_sb 'echo x > /root/more && docker ps -q' >/dev/null && ! listed && pass "unti
 T0=$(date +%s); api POST "/sandboxes/$S/stop" >/dev/null; api POST "/sandboxes/$S/start" >/dev/null; inner_ready
 listed && pass "stopped and started in $(($(date +%s) - T0)) s, it has a number" || die "it has none: $(cat "$LIST")"
 docker compose logs --no-color p9m-quota | grep "$S, made before"
-ID=$(jq -r --arg s "$S" '.sandboxes[$s].id' "$LIST"); all_numbered "one from before"
+ID=$(jq -r --arg s "$S" '.sandboxes[$s].id' "$LIST"); all_numbered "one from before"; image_files "one from before"
 now=$(limit_now); [ "$now" -gt $((2200 * 1024)) ] && [ "$now" -lt $((4 * 1024 * 1024)) ] && pass "it uses more than its 1 GB, and may use 1 GB more: $(used) of $now KB" || bad "it uses $(used) KB, and its limit is $now KB"
 # A link and what an overlay notes of a removed folder are made anew, or neither can be moved nor made again
 out=$(in_sb '/root/dq rename /root/link /root/link2 && [ "$(cat /root/link2)" = kept ] && mkdir -p /etc/apt/new /usr/share/doc/new && echo works' | tail -1)
@@ -127,7 +134,7 @@ inner_ready; echo "$S after $(($(date +%s) - T0)) s"
 listed || die "its container is not in the list: $(cat "$LIST")"
 ID=$(jq -r --arg s "$S" '.sandboxes[$s].id' "$LIST")
 [ "$(limit_now)" = $((20 * 1024 * 1024)) ] && pass "its limit is SANDBOX_DISK, 20 GB" || bad "its limit is $(limit_now) KB"
-all_numbered "after its first start"
+all_numbered "after its first start"; image_files "after its first start"
 docker exec -i "$S" sh -c 'cat > /root/dq && chmod +x /root/dq; cp /etc/hosts /root/hosts; cp /etc/resolv.conf /root/resolv; echo kept > /root/kept' < /tmp/disk-quota
 T=300 in_sb "docker pull -q $ALPINE"
 
