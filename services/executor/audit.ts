@@ -19,7 +19,7 @@ export const READ_OPS: ReadonlySet<string> = new Set([
   'host.info', 'host.webNetworks', 'sandboxes.list', 'archive.owners', 'archive.list', 'sandbox.state', 'sandbox.busy', 'sandbox.stats', 'sandbox.usage', 'sandbox.disk',
   'sandbox.lastPrune', 'sandbox.wakeEnded', 'egress.dropped', 'egress.gatewayStarted', 'files.list', 'files.readText', 'files.download',
   'backup.config', 'backup.view', 'backup.brief', 'backup.overview', 'backup.page', 'backup.restoreJob',
-  'inner.apps', 'inner.containers', 'inner.volumes', 'inner.logs', 'events.drain', 'sandbox.removalPending', 'audit.drain', 'sandbox.shellResize', 'sandbox.shellExit', 'names.removed',
+  'inner.apps', 'inner.containers', 'inner.volumes', 'inner.logs', 'events.drain', 'sandbox.removalPending', 'audit.drain', 'sandbox.shellResize', 'sandbox.shellExit', 'names.removed', 'registry.usage',
   // Not a read, but only what the web saw a running sandbox show, kept for while it sleeps: as often as its apps change
   'sandbox.remember',
   // Asked with every read of a sandbox's details, by nobody's wish: it looks at most once a minute and keeps what it saw
@@ -83,7 +83,7 @@ export function recordCall(r: CallRecord): void {
 }
 
 /**
- * registry.token with its events: one for each repository a token may change, and one for a refused password. Tokens
+ * registry.token with its events: one for each repository a token may change, and one for a refused password or push. Tokens
  * that only pull are none (several to a pull, and it changes nothing). A user name that is no sandbox's is not written:
  * it may be a token typed in the wrong place.
  */
@@ -94,7 +94,17 @@ export function recordTokens(handler: Handler<'registry.token'>, o: { ownerOf?: 
     try {
       const user = args.password?.user
       const sandbox = user === undefined ? null : sandboxName(user)
-      const event = (status: number) => eventOf({ op: 'registry.token', caller, requestId: opts?.requestId ?? null, status })
+      const event = (status: number) => ({
+        ...eventOf({ op: 'registry.token', caller, requestId: opts?.requestId ?? null, status }),
+        // With a sandbox's right password
+        ...(sandbox !== null && !('refused' in out && out.refused !== 'full') ? { channel: 'api' as const, actor: { sub: ownerOf(sandbox) ?? user!, via: 'registry-password' as const, scope: sandbox } } : {}),
+      })
+      // The web asks again in a moment
+      if ('refused' in out && out.refused === 'counting') return out
+      if ('refused' in out && out.refused === 'full') {
+        void recordEvent({ ...event(413), detail: { refused: 'full', repository: out.repo } })
+        return out
+      }
       if ('refused' in out) {
         // Whose it is only for one that is written: a name that is no sandbox's takes a look through every folder
         recordUnauthenticated({ ...event(out.refused === 'too many' ? 429 : 401), channel: 'api', actor: ANONYMOUS, detail: { refused: out.refused } },
@@ -103,10 +113,7 @@ export function recordTokens(handler: Handler<'registry.token'>, o: { ownerOf?: 
       }
       for (const a of out.access) {
         if (a.type !== 'repository' || a.actions.every(x => x === 'pull')) continue
-        void recordEvent({
-          ...event(200), ...(sandbox !== null ? { channel: 'api' as const, actor: { sub: ownerOf(sandbox) ?? user!, via: 'registry-password' as const, scope: sandbox } } : {}),
-          detail: { repository: a.name, actions: a.actions.join(',') },
-        })
+        void recordEvent({ ...event(200), detail: { repository: a.name, actions: a.actions.join(',') } })
       }
     } catch { /* the audit log never fails a call */ }
     return out

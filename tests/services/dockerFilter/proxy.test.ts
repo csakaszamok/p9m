@@ -89,6 +89,18 @@ describe('docker filter: calls', () => {
     expect(docker.seen).toMatchObject([{ method: 'GET', url: '/v1.44/version?x=1' }])
   })
 
+  it('asks Docker for the running containers with a router only, when Traefik wants the list; Sablier gets what it asks for', async () => {
+    const docker = await fakeDocker(json([]))
+    const f = await filter(docker.path)
+    expect((await call(f.traefik, 'GET', '/v1.51/containers/json?all=1')).status).toBe(200)
+    expect((await call(f.sablier, 'GET', '/v1.51/containers/json?all=1')).status).toBe(200)
+    const [traefik, sablier] = docker.seen.map(s => new URL(s.url, 'http://docker'))
+    expect(traefik.pathname).toBe('/v1.51/containers/json')
+    expect([...traefik.searchParams.keys()]).toEqual(['filters'])
+    expect(JSON.parse(traefik.searchParams.get('filters')!)).toEqual({ label: ['traefik.enable'], status: ['running'] })
+    expect(sablier.search).toBe('?all=1')
+  })
+
   it('refuses everything else with 403, without asking Docker, and logs the method and the path only', async () => {
     const docker = await fakeDocker(json({}))
     const f = await filter(docker.path)

@@ -6,7 +6,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import { recordTokens } from '../../../services/executor/audit'
 import { checked } from '../../../services/executor/checks'
 import { createInProcessExecutor } from '../../../services/executor/inProcess'
-import type { OpIn } from '../../../services/executor/ops'
+import type { OpIn, RegistryUsage } from '../../../services/executor/ops'
 import { ensureRegistryKey } from '../../../services/executor/registryKey'
 import { createRegistryToken, issueToken } from '../../../services/executor/registryToken'
 import type { Caller } from '../../../services/executor/types'
@@ -28,12 +28,15 @@ const ALL: Action[] = ['pull', 'push', 'delete']
 const want = (repo: string, ...actions: Action[]) => [{ repo, actions }]
 const given = (repo: string, ...actions: Action[]) => [{ type: 'repository', name: repo, actions }]
 
+const ROOM: RegistryUsage = { used: 5, loose: 0, limit: 10, full: null }
+const FULL: RegistryUsage = { used: 12, loose: 3, limit: 10, full: 'images' }
+
 /** hashes: a user's stored hash; clock: ms. verify: right when the password is the hash's text after `is:` */
 function setup(over: Partial<Parameters<typeof createRegistryToken>[0]> = {}) {
   const hashes: Record<string, string> = { shop: 'is:right', bobs: 'is:bobs-own' }
   const clock = { ms: 1000 }
   const verify = vi.fn(async (password: string, stored: string) => stored === `is:${password}`)
-  const handler = createRegistryToken({ ownerOf, hashOf: u => hashes[u] ?? null, verify, now: () => clock.ms, ...over })
+  const handler = createRegistryToken({ ownerOf, hashOf: u => hashes[u] ?? null, verify, now: () => clock.ms, usage: async () => ROOM, ...over })
   const exec = checked(createInProcessExecutor({ 'registry.token': handler }), { ownerOf })
   const ask = (caller: Caller, args: Ask) => exec.call(caller, 'registry.token', args)
   const access = async (caller: Caller, args: Ask) => { const out = await ask(caller, args); return 'refused' in out ? out.refused : out.access }
@@ -281,6 +284,54 @@ describe('the token', () => {
   })
 })
 
+describe('a sandbox that has as much in the registry as it may', () => {
+  const full = () => { const usage = vi.fn(async (raw: string) => raw === 'shop' ? FULL : ROOM); return { ...setup({ usage }), usage } }
+  const password = { user: 'shop', password: 'right' }
+  it('pushes nothing more, whoever asks: its owner, a token, its password, the admin', async () => {
+    const s = full(), refused = { refused: 'full', repo: 'shop/todo', ...FULL }
+    for (const c of [ANN, FOR_SHOP, ADMIN]) expect(await s.ask(c, { want: want('shop/todo', 'pull', 'push') }), c.role).toEqual(refused)
+    expect(await s.ask(SYSTEM, { want: want('shop/todo', 'pull', 'push'), password })).toEqual(refused)
+    // With another image that may be pushed, too
+    expect(await s.ask(ANN, { want: [...want('blog/a', 'push'), ...want('shop/todo', 'push')] })).toEqual(refused)
+  })
+  it('pulls and deletes go on, and its owner signs in and pushes to the others', async () => {
+    const s = full()
+    expect(await s.access(ANN, { want: want('shop/todo', 'pull', 'delete') })).toEqual(given('shop/todo', 'pull', 'delete'))
+    expect(await s.access(SYSTEM, { want: want('shop/todo', 'pull'), password })).toEqual(given('shop/todo', 'pull'))
+    expect(await s.login('shop', 'right')).toBe('sandbox')
+    expect(s.usage).not.toHaveBeenCalled()
+    expect(await s.access(ANN, { want: want('blog/a', 'push') })).toEqual(given('blog/a', 'push'))
+  })
+  it('is counted only for who may push there, once for all of its images', async () => {
+    const s = full()
+    expect(await s.access({ ...ANN, sub: 'bob@x.test' }, { want: want('shop/todo', 'pull', 'push') })).toEqual([])
+    expect(await s.access(SYSTEM, { want: want('shop/todo', 'push'), password: { user: 'shop', password: 'wrong' } })).toBe('password')
+    expect(s.usage).not.toHaveBeenCalled()
+    await s.ask(ANN, { want: [...want('blog/a', 'push'), ...want('blog/b', 'push')] })
+    expect(s.usage.mock.calls).toEqual([['blog']])
+  })
+  it('a name that is no sandbox (any more): only the admin may push there, without a limit', async () => {
+    const s = full()
+    expect(await s.access(ADMIN, { want: want('gone/a', 'push') })).toEqual(given('gone/a', 'push'))
+    expect(s.usage).not.toHaveBeenCalled()
+  })
+  it('still being counted: not refused, the web asks again; nothing for the audit log', async () => {
+    const log = tempAuditLog()
+    try {
+      const handler = recordTokens(setup({ usage: async () => null }).handler, { ownerOf })
+      for (const [c, p] of [[ANN, {}], [SYSTEM, { password }]] as const) expect(await handler(c, { want: want('shop/todo', 'push'), ...p })).toEqual({ refused: 'counting', repo: 'shop/todo' })
+      expect(await log.events()).toEqual([])
+    } finally { log.close() }
+  })
+  it('one that cannot be counted: no push; without a limit nothing is counted', async () => {
+    vi.stubEnv('REGISTRY_DATA_DIR', path.join(os.tmpdir(), 'p9m-no-registry-here'))
+    const handler = createRegistryToken({ ownerOf })
+    await expect(handler(ANN, { want: want('shop/todo', 'push') })).rejects.toThrow("the registry's storage cannot be read")
+    vi.stubEnv('SANDBOX_REGISTRY', '0')
+    expect(await handler(ANN, { want: want('shop/todo', 'push') })).toMatchObject({ access: given('shop/todo', 'push') })
+  })
+})
+
 describe("the executor's audit log", () => {
   let log: ReturnType<typeof tempAuditLog>
   beforeEach(() => { log = tempAuditLog() })
@@ -305,6 +356,16 @@ describe("the executor's audit log", () => {
     expect(evs[0].request).toBe('r1')
     expect(await log.text()).not.toMatch(/hunter2|secret-as-user/)
   })
+  it('a push refused because the sandbox is full: failed, with who asked', async () => {
+    const handler = recordTokens(setup({ usage: async () => FULL }).handler, { ownerOf })
+    await handler(ANN, { want: want('shop/todo', 'pull', 'push') })
+    await handler(SYSTEM, { want: want('shop/todo', 'push'), password: { user: 'shop', password: 'right' } })
+    const detail = { refused: 'full', repository: 'shop/todo' }
+    expect((await log.events()).map(e => [e.action, e.outcome, e.status, e.actor, e.detail])).toEqual([
+      ['executor.registry.token', 'failed', 413, { sub: 'ann@x.test', role: 'user', via: 'token', token_id: 't1' }, detail],
+      ['executor.registry.token', 'failed', 413, { sub: 'ann@x.test', via: 'registry-password', scope: 'p9m-shop' }, detail],
+    ])
+  })
   it('wrong passwords do not fill it: counted, not written one by one', async () => {
     const asked = vi.fn(ownerOf), s = setup(), handler = recordTokens(s.handler, { ownerOf: asked })
     for (let i = 0; i < 40; i++) await handler(SYSTEM, { want: [], password: { user: `made-up-${i}`, password: 'x' } })
@@ -326,7 +387,7 @@ it('no file of the web reads registry.hash or signs a token', { timeout: 60_000 
 
 it('with the real hash: a right password, and a wrong one', async () => {
   const stored = await hashPassword('s3cret')
-  const handler = createRegistryToken({ ownerOf, hashOf: u => u === 'shop' ? stored : null })
+  const handler = createRegistryToken({ ownerOf, hashOf: u => u === 'shop' ? stored : null, usage: async () => ROOM })
   expect(await handler(SYSTEM, { want: want('shop/a', 'push'), password: { user: 'shop', password: 's3cret' } })).toMatchObject({ who: 'sandbox', access: given('shop/a', 'push') })
   expect(await handler(SYSTEM, { want: [], password: { user: 'shop', password: 's3cret!' } })).toEqual({ refused: 'password' })
 })

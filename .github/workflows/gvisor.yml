@@ -186,7 +186,7 @@ jobs:
         if: (inputs.only == '' && matrix.shard == 7) || inputs.only == 'export-app.sh'
         run: bash tests/export-app.sh
 
-      # It sets REGISTRY_PUBLIC_PULL in .env, recreates Purgatorium, and puts .env back at the end
+      # It sets REGISTRY_PUBLIC_PULL and SANDBOX_REGISTRY in .env, recreates Purgatorium, and puts .env back at the end
       - name: tests/registry.sh (docker login, push, pull, delete and public images with a real Docker client)
         if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'registry.sh'
         timeout-minutes: 20

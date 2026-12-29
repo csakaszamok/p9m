@@ -1,3 +1,9 @@
+/** What it gives, or null when that takes longer than ms: it goes on by itself */
+export async function within<T>(ms: number, p: Promise<T>): Promise<T | null> {
+  let timer: NodeJS.Timeout | undefined
+  try { return await Promise.race([p, new Promise<null>(resolve => { timer = setTimeout(resolve, ms, null) })]) } finally { clearTimeout(timer) }
+}
+
 /** Runs at most `max` of the functions given to it at once; the others wait their turn, first come first served. One whose signal aborts while it waits is not run. */
 export function concurrency(max: number): <T>(fn: () => Promise<T>, signal?: AbortSignal) => Promise<T> {
   let active = 0

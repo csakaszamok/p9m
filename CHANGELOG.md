@@ -4,19 +4,32 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Changed
+
+- **A sandbox's containers are made by their images' ids:** Docker lists them many times faster, and a server with hundreds of sleeping sandboxes spends far less processor time while nobody uses it (with Docker's containerd image store, where each list looked up the image's name again for every container). `docker ps` shows the id in place of the image's name for them; the name is in the label `p9m.image_ref`: `docker ps -a --format '{{.Names}} {{.Label "p9m.image_ref"}}'`. A sandbox you have already gets it when its containers are next made anew, after a deep sleep above all.
+
+## [0.29.9-preview] - 2026-12-29
+
+What one sandbox may take of the server's disk has an end now: a hard limit for its own files, and one for its images in the registry. Take this release's `docker-compose.yml`.
+
 ### Added
 
 - **A hard disk limit for each sandbox,** on a Linux server whose disks have project quotas: at `SANDBOX_DISK` (20 GB) the kernel stops what writes in the sandbox, and the others go on ([Disk](docs/resources.md#the-hard-disk-limit)). The console shows the use in yellow from 80% and in red from 95% of the limit, with what to do. A limit that an admin changes counts at once, and what a sandbox uses is always of now, without going through its files. Sandboxes you have already get theirs at their next start, and one that uses more than its limit may use 1 GB more than it does. A copy and a restored backup have their limit before their data, and one that does not fit says so. A new service, `p9m-quota`, sets the limits: take this release's `docker-compose.yml`. Without project quotas, and on Docker Desktop, `SANDBOX_DISK` only warns, as before.
 - **A disk limit an admin gave a sandbox stays with it:** a copy has it too, and so has a backup that an admin restores or that is brought back after losing the server. `--disk 50g` when a copy is unpacked, and `disk` for the admin at `POST /sandboxes`, give another one.
 - **Preparing a Linux server for it:** `enable-disk-quota.sh` turns on the project quotas of an ext4 disk at the next restart, the system disk's too, and `check-host.sh` says whether they are on ([Install](docs/install.md#a-hard-disk-limit-per-sandbox)).
+- **A limit for each sandbox's images in the registry:** 10 GB (`SANDBOX_REGISTRY`; `0`: none). Above it the next push is refused until versions are deleted, and pulls go on; the **Registry** tab shows how much is used ([The registry's limit](docs/resources.md#the-registrys-limit)). A sandbox that already has more keeps its images, but its next push is refused after the upgrade: raise the limit first if you need more.
 
 ### Changed
 
-- **A sandbox's containers are made by their images' ids:** Docker lists them many times faster, and a server with hundreds of sleeping sandboxes spends far less processor time while nobody uses it (with Docker's containerd image store, where each list looked up the image's name again for every container). `docker ps` shows the id in place of the image's name for them; the name is in the label `p9m.image_ref`: `docker ps -a --format '{{.Names}} {{.Label "p9m.image_ref"}}'`. A sandbox you have already gets it when its containers are next made anew, after a deep sleep above all.
+- **Whether the server asks for a client certificate is one choice of three,** on **Settings → mTLS certificates**: do not ask, ask everyone, or let nobody in without one. They were two buttons that looked like two switches. What you have set stays as it is ([Web UI](docs/web-ui.md)).
 
 ### Security
 
 - **Known vulnerabilities in what Purgatorium is made with:** `node-forge` is 1.5.0, and the `p9m-gvisor` image (0.1.2, for Docker Desktop) has Alpine's current OpenSSL and BusyBox. On Docker Desktop take this release's `docker-compose.desktop.yml`.
+
+### Fixed
+
+- **With many sleeping sandboxes, Traefik asks Docker for far less:** at every start and stop of a container it had Docker list all of them and then read each one, the sleeping ones too, which could take seconds on a server with hundreds. `docker-filter` now gives it only the running containers it can route to. If you route to containers of your own through Purgatorium's Traefik with `traefik.docker.allownonrunning`, that label has no effect any more: they have a route while they run.
 
 ## [0.29.8-preview] - 2026-12-29
 

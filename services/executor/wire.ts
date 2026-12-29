@@ -336,6 +336,8 @@ export const OP_SCHEMAS: Schemas = {
     password: object({ user: RAW_NAME, password: LINE(PASSWORD_MAX) }), public: arrayOf(REPO, REPOS_MAX),
   }, { optional: ['catalog', 'password', 'public'] })),
 
+  'registry.usage': s(object({ name })),
+
   'names.removed': s(object({})),
   'names.clear': s(object({ raw: RAW_NAME })),
   'names.forget': s(object({ raw: RAW_NAME })),

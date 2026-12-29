@@ -8,7 +8,7 @@ import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Duplex } from 'node:stream'
-import { actsOn, verdict, ruleName, trimList, trimDetails, trimEvent, type Client } from './rules'
+import { actsOn, verdict, ruleName, sentUrl, trimList, trimDetails, trimEvent, type Client } from './rules'
 import { container, limitFirst, p9mHandler, p9mUpgrade, refusedBody, type Mode } from './p9mProxy'
 import { NoLimit, type DiskLimits } from './diskLimits'
 import { checkSablierTarget, type Host, type SablierHost } from './p9mRules'
@@ -157,7 +157,7 @@ function handler(l: Exclude<Listener, { client: 'executor' }>, o: FilterOptions,
     if (!first.has(rule)) { first.add(rule); o.log(`first ${rule}`) }
 
     const act = l.client === 'sablier' && l.mode !== 'off' ? actsOn(client, method, url) : null
-    if (!act || l.client !== 'sablier') { send(url); return }
+    if (!act || l.client !== 'sablier') { send(sentUrl(client, method, url)); return }
     // A client that went away meanwhile wants nothing done any more
     void sablierUrl(o, l, act, method, url, res).then(to => { if (to !== null && !res.destroyed) send(to) })
 
