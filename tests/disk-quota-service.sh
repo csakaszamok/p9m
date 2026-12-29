@@ -74,12 +74,21 @@ made=${out##* }; [ "$made" -gt 2000 ] && [ "$made" -lt 2560 ] || fail "files: $o
 find "$DOCKER_ROOT/volumes/p9m-a_docker_data/_data" -type f -delete
 pass "the volume, the container's files and the keys stop at one limit together; so does the number of files"
 
+echo "---- a limit below what it uses"
+out=$(writes "$L/diff" 12); [[ "$out" == *"12582912 bytes"* ]] || fail "12 MB: $out"
+B=${A//a/b} L2="$DOCKER_ROOT/overlay2/next"; mkdir -p "$L2"/{diff,work} "$DOCKER_ROOT/containers/$B"; touch "$L2/diff/$MARK" "$L2/diff/new"
+expect container "$(container 4194304 | sed "s/$A/$B/")" '{"limited":true}'
+[ "$(limit_of 1000000) $(number_of "$L2/diff/new")" = "4096 1000000" ] || fail "the limit is $(limit_of 1000000) KB, the number $(number_of "$L2/diff/new")"
+out=$(writes "$L2/diff" 1); [[ "$out" == *"Quota exceeded"* ]] || fail "1 MB more, over the limit: $out"
+rm "$L/diff/big"; rm -f "$L2/diff/big"
+pass "its next container gets the number all the same, and it cannot write"
+
 echo "---- numbered while something writes there"
 touch "$L/diff/$MARK"
 expect container "$(container 2147483648)" '{"limited":true}'
 [ "$(limit_of 1000000)" = 2097152 ] || fail "the admin's limit is $(limit_of 1000000) KB"
 expect sandbox '{"sandbox":"p9m-b","fresh":true}' '{"limited":true}'
-# Room for all that is written below: what is over its limit cannot be numbered
+# Room for all that is written below
 setquota -P 1000001 0 2097152 0 200000 "$FS"
 new_volume p9m-b_sandbox_root; B="$DOCKER_ROOT/volumes/p9m-b_sandbox_root/_data"
 docker run -d --rm --name p9m-quota-writer --network none -v "$B:/d" "$ALPINE" sh -c 'i=0; while [ ! -e /d/stop ]; do mkdir -p /d/$i/a/b; echo x > /d/$i/a/b/f; mv /d/$i/a/b/f /d/$i/g 2>/dev/null; i=$((i+1)); done; echo $i > /d/made; sleep 1' >/dev/null

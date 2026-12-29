@@ -801,8 +801,9 @@ services:
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]
-    # SYS_ADMIN: a limit; FOWNER: the number of somebody else's file; DAC_READ_SEARCH: the folders nobody else may read
-    cap_add: [SYS_ADMIN, FOWNER, DAC_READ_SEARCH]
+    # SYS_ADMIN: a limit; FOWNER: the number of somebody else's file; DAC_READ_SEARCH: the folders nobody else may read;
+    # SYS_RESOURCE: a new container's files get their number also when the sandbox is over a limit that was lowered
+    cap_add: [SYS_ADMIN, FOWNER, DAC_READ_SEARCH, SYS_RESOURCE]
     security_opt: ["no-new-privileges:true"]
     mem_limit: 256m
     pids_limit: 100

@@ -478,7 +478,7 @@ describe('docker-compose.yml', () => {
 
     it('no network, no Docker, no port; root with the three capabilities it takes', () => {
       expect([quota.user, quota.network_mode, quota.ports, quota.read_only, quota.tmpfs]).toEqual(['0:0', 'none', undefined, true, ['/tmp']])
-      expect([quota.cap_drop, quota.cap_add, quota.security_opt]).toEqual([['ALL'], ['SYS_ADMIN', 'FOWNER', 'DAC_READ_SEARCH'], ['no-new-privileges:true']])
+      expect([quota.cap_drop, quota.cap_add, quota.security_opt]).toEqual([['ALL'], ['SYS_ADMIN', 'FOWNER', 'DAC_READ_SEARCH', 'SYS_RESOURCE'], ['no-new-privileges:true']])
       expect(quota.volumes).toEqual(['${DOCKER_ROOT:-/var/lib/docker}:/host/docker', '${CONTAINERD_ROOT:-/var/lib/containerd}:/host/containerd', './opt/sandboxes:/host/sandboxes', 'p9m_quota:/run/p9m-quota'])
       expect([quota.mem_limit, quota.pids_limit, quota.restart]).toEqual(['256m', 100, 'unless-stopped'])
     })

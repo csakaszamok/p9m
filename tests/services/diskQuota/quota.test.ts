@@ -98,7 +98,7 @@ describe('its volumes and its container', () => {
     const q = quota()
     await q.call('sandbox', { sandbox: 'p9m-a', fresh: true })
     expect(await q.call('container', container())).toEqual({ limited: true })
-    expect(did('number')).toEqual([['1000000', `docker/containers/${ID}`, 'sandboxes/someone/p9m-a/ssh-host-keys', `${layer}/${sub}`, `${layer}/work`]])
+    expect(did('number')).toEqual([['1000000', `docker/containers/${ID}`, `${layer}/${sub}`, `${layer}/work`, 'sandboxes/someone/p9m-a/ssh-host-keys']])
     expect(fs.existsSync(at(`${layer}/${sub}/${MARK}`))).toBe(false)
     expect(listed().sandboxes['p9m-a'].containers).toEqual([ID])
   })
@@ -122,6 +122,11 @@ describe('its volumes and its container', () => {
     asked = []
     await q.call('container', container({ volumes: ['p9m-a_docker_data', 'p9m-a_sandbox_opt'] }))
     expect(did('number')[0].filter(f => f.includes('/volumes/'))).toEqual(['docker/volumes/p9m-a_sandbox_opt/_data'])
+    // Nor are the SSH host keys gone through again with the next container
+    fs.writeFileSync(at(`docker/overlay2/abc/diff/${MARK}`), '')
+    asked = []
+    await q.call('container', container({ volumes: ['p9m-a_docker_data', 'p9m-a_sandbox_opt'] }))
+    expect(did('number')).toEqual([['1000000', `docker/containers/${ID}`, 'docker/overlay2/abc/diff', 'docker/overlay2/abc/work']])
     for (const volumes of [['p9m-b_docker_data'], ['../x'], 'p9m-a_x', [5]]) await expect(q.call('container', container({ volumes })), String(volumes)).rejects.toThrow(/not that sandbox's|not volumes/)
   })
   it('is not done when its files are nowhere, or could not be numbered', async () => {

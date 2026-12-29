@@ -153,9 +153,12 @@ export function createDiskQuota(o: { places: Places; file: string; tool: Tool; d
         save()
       }
       const keys = `${places.sandboxes}/${folder}/ssh-host-keys`
-      const folders = [`${places.docker}/containers/${container}`, ...(fs.existsSync(keys) ? [keys] : []), ...await layer(mark)]
-      // Each has its number since it was made, or its making went wrong half way: what is in it has the folder's
-      for (const v of data) if ((await stateOf(v))?.number !== e.id) folders.push(v)
+      // Not existsSync, which takes a link that leads nowhere here for nothing
+      if (fs.lstatSync(keys, { throwIfNoEntry: false })) data.push(keys)
+      const folders = [`${places.docker}/containers/${container}`, ...await layer(mark)]
+      // What is in one that has its number has it too. It is not gone through again: its owner can fill it with a million
+      // files, and every other sandbox would wait
+      for (const f of data) if ((await stateOf(f))?.number !== e.id) folders.push(f)
       await number(e, folders)
       e.containers = [...e.containers.filter(c => c !== container && fs.existsSync(`${places.docker}/containers/${c}`)), container]
       save()

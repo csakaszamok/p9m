@@ -81,6 +81,8 @@ static int state(const char *path) {
   int f = folder(path);
   struct stat st;
   struct fsxattr a = {0};
+  // A kernel without openat2 (before 5.6, or gVisor's) has no quotactl_fd (5.14) either
+  if (f < 0 && errno == ENOSYS) return puts("0:0 off 0") == EOF;
   if (f < 0 || fstat(f, &st) < 0) return stop(path);
   ioctl(f, FS_IOC_FSGETXATTR, &a);
   // Counting alone is not enough: ext4 can count without holding anyone to a limit
