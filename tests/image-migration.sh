@@ -58,7 +58,8 @@ wait_for() {
   pass "$what"
 }
 app_answers() { curl -s -m 5 -H "Host: $ECHO_HOST" "$TRAEFIK_URL/" | grep -q hello; }
-image() { docker inspect -f '{{.Config.Image}}' "$FULL" 2>/dev/null; }
+# The image's name: in docker-filter's label, beside the id its container is made by; an older release's container has it itself
+image() { docker inspect -f '{{or (index .Config.Labels "p9m.image_ref") .Config.Image}}' "$FULL" 2>/dev/null; }
 api_up() { curl -sf -o /dev/null -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes"; }
 on_old_image() { [[ "$(image)" == *":$OLD_TAG-"* ]]; }
 moved() { local i; i=$(image); [[ "$i" == *"/foxglove:"* && "$i" != *":$OLD_TAG-"* ]]; }

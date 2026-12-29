@@ -1,11 +1,13 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, onTestFinished } from 'vitest'
 import fs from 'node:fs'
+import http from 'node:http'
 import path from 'node:path'
 import { decide } from '../../../services/dockerFilter/p9mProxy'
 import { checkCreate, Refused, type Host } from '../../../services/dockerFilter/p9mRules'
 import { BACKUP_RULE, HOST_FOLDER_RULE, MODE_RULE, NOCOPY_RULE, SANDBOX_SUBPATHS, SUBPATH_RULE, subpathProblem } from '../../../services/dockerFilter/subpaths'
 import { MOUNT_RULE } from '../../../services/dockerFilter/sandboxShape'
 import { fakeHost } from '../../helpers/filterHost'
+import { testSocket } from '../../helpers/testSocket'
 import { hostRootVolume } from '../../../services/dockerFilter/volumeNames'
 import { INSIDE_ROOT_RULE, OWN_FOLDER_RULE, RESTIC_IMAGE, ROOT_RULE } from '../../../services/dockerFilter/p9mRules'
 import { helperCommand } from '../../../services/helperCommands'
@@ -144,11 +146,14 @@ describe('a mount of that volume that is refused', () => {
     }
   })
   it('a key given twice, or once more in another case: in HostConfig and in the mount', async () => {
-    // As text: an object cannot have a key twice. Docker is not asked: a create looks nothing up through `upstream`
+    // As text: an object cannot have a key twice. Docker is asked for the image's id only, and has no image here
+    const upstream = testSocket(), docker = http.createServer((_req, res) => { res.writeHead(404); res.end('{}') })
+    await new Promise<void>(resolve => docker.listen(upstream, resolve))
+    onTestFinished(() => new Promise<void>(resolve => { docker.close(() => resolve()) }))
     const send = async (from: string, to: string) => {
       const text = JSON.stringify(recorded('sysbox', 'sandbox'))
       expect(text.split(from).length, from).toBeGreaterThan(1)
-      const o = { upstream: '/nowhere', host: host(), mode: 'enforce' as const, log: () => {} }
+      const o = { upstream, host: host(), mode: 'enforce' as const, log: () => {} }
       const d = await decide(o, 'POST', `/v1.45/containers/create?name=${NAME}`, Buffer.from(text.replace(from, () => to))).catch((e: unknown) => { if (e instanceof Refused) return e; throw e })
       return d instanceof Refused ? `${d.rule}: ${d.field}` : 'body' in d ? JSON.parse(String(d.body)) as CreateBody : d
     }

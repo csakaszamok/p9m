@@ -184,7 +184,7 @@ pass "In deep sleep, and awake after a visit"
 same_id "The deep sleep"
 
 # 7. The image migration keeps what was installed (as tests/image-migration.sh: an older tag, then p9m restarted)
-image() { docker inspect -f '{{.Config.Image}}' "$full" 2>/dev/null; }
+image() { docker inspect -f '{{or (index .Config.Labels "p9m.image_ref") .Config.Image}}' "$full" 2>/dev/null; }
 NEW_IMAGE=$(image)
 [[ "$NEW_IMAGE" == */foxglove:*-sysbox-vm ]] || fail "the sandbox runs $NEW_IMAGE"
 OLD_IMAGE="${NEW_IMAGE%:*}:0.13.9-sysbox-vm"
