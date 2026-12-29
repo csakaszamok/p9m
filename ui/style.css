@@ -499,6 +499,8 @@ a.ov-card:hover { border-color: #ea580c; transform: translateY(-1px) }
 .ov-note { color: var(--muted); font-size: 12.5px; margin: 8px 0 0 }
 .ov-suggest { font-size: 13.5px; margin: 10px 0 0 }
 .ov-big { font-size: 26px; font-weight: 700 }
+.ov-storage { font-variant-numeric: tabular-nums }
+.ov-storage .meter { width: min(240px, 45%); height: 10px; border-radius: 999px; margin-right: 12px }
 .ov-top3 { list-style: none; padding: 0; margin: 10px 0 0 }
 .ov-top3 li { display: grid; grid-template-columns: 1fr 90px 64px; gap: 10px; align-items: center; padding: 4px 0; font-size: 13px }
 .ov-top3 .bar { height: 6px; background: var(--track); border-radius: 999px; overflow: hidden }
