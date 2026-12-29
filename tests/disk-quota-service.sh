@@ -132,7 +132,7 @@ for f in "$O"/{.,data,lower,sub,sub/deep,sub/deep/file,sub/hard} "$L3"/{diff/etc
 # What has another number, or none, cannot be moved within its files (EXDEV); mv would copy it then, so not mv
 for f in link long pipe; do perl -e 'rename($ARGV[0], $ARGV[1]) or die "$!\n"' "$O/sub/$f" "$O/lower/$f" || fail "$f cannot be moved"; done
 perl -e 'rename($ARGV[0], $ARGV[1]) or die "$!\n"' "$O/lower/gone" "$O/sub/gone" || fail "the device cannot be moved"
-now=$(limit_of "$N"); [ "$now" -gt $((1300 * 1024)) ] && [ "$now" -lt $((1310 * 1024)) ] || fail "it uses 300 MB, and its limit is $now KB"
+now=$(limit_of "$N"); [ "$now" -gt $((1324 * 1024)) ] && [ "$now" -lt $((1334 * 1024)) ] || fail "it uses 300 MB, and its limit is $now KB"
 rm "$O/data"; expect start '{"sandbox":"p9m-old"}' '{"limited":true}'
 [ "$(limit_of "$N")" = 204800 ] || fail "with less in it, its limit is $(limit_of "$N") KB"
 pass "all of it has its number, its links and devices are as they were; it had 1 GB more than it used, and has its limit now"
