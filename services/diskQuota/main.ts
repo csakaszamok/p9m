@@ -14,7 +14,7 @@ const MAX_BODY = 16 * 1024
  */
 const tool: Tool = (args, takesLong) => new Promise((resolve, reject) => {
   execFile('/usr/local/bin/p9m-disk-quota', args, { maxBuffer: 64 * 1024 * 1024, timeout: takesLong ? 0 : 100_000, killSignal: 'SIGKILL' }, (err, stdout, stderr) => {
-    if (err) reject(new Error(`${args[0]}: ${err.killed ? 'not done in time' : (stderr || err.message).trim().slice(0, 500)}`))
+    if (err) reject(new Error(`${args[0]}: ${err.killed ? 'not done in time' : err.signal ? `ended by ${err.signal}, as when the memory is not enough` : (stderr || err.message).trim().slice(0, 500)}`))
     else {
       // It came to its end, but not with every file
       if (stderr) console.log(`[quota] ${args[0]}: ${stderr.trim().replace(/[^\x20-\x7e]+/g, ' ').slice(0, 1000)}`)
