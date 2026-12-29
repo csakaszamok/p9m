@@ -1208,11 +1208,12 @@ function openResourceDialog() {
   // What it opened with: only the fields changed are sent (an untouched one is not checked against the ceiling again)
   form.dataset.cpus = form.cpus.value
   form.dataset.memory = form.memory.value
-  // The disk limit only warns, so only the admin sets it
+  // Only the admin sets the disk limit
   const admin = !!meInfo?.resources?.host
   $('[data-disk-field]').hidden = !admin
   form.disk.value = admin && s?.disk ? memInput(s.disk.limit) : ''
   form.dataset.disk = form.disk.value
+  $('[data-disk-limit-kind]').textContent = s?.disk ? P9mPanel.diskLimitKind(s.disk) : ''
   $('[data-resource-ceiling]').textContent = ceilingText()
   $('[data-resource-error]').hidden = true
   $('[data-resource-dialog]').showModal()

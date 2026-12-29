@@ -323,6 +323,27 @@ describe('resourcesTable: disk', () => {
     const none = P.resourcesTable({ ...base, disk: { limit: 20 * G, used: null, measured_at: null, over: false } })
     expect(none).toContain('not measured yet')
   })
+  const hard = (used: number, more: object = {}) => ({ limit: 20 * G, used, parts: null, paths: {}, measured_at: '2026-12-29T10:00:00Z', over: false, hard: { held: 20 * G, files: 1200, files_held: 2621440 }, ...more })
+  const text = (disk: object) => P.resourcesTable({ ...base, disk }).replace(/<[^>]+>/g, '')
+  it('a hard limit: the use is of now, and from 80% on what to do', () => {
+    const calm = P.resourcesTable({ ...base, disk: hard(15 * G) })
+    expect(calm).not.toMatch(/measured|⚠|class="meter (warm|hot)/)
+    expect(calm).toContain('title="1,200 of 2,621,440 files"')
+    const filling = P.resourcesTable({ ...base, disk: hard(16 * G) })
+    expect(filling).toMatch(/class="meter warm[\s\S]*<p class="warn">⚠ Filling up: at 20 GB nothing more can be written\. .*<code>docker system prune<\/code>.*have the admin raise its limit/)
+    expect(P.resourcesTable({ ...base, disk: hard(19 * G) })).toMatch(/class="meter hot[\s\S]*⚠ 19 GB[\s\S]*<p class="disk-full">⚠ Almost full: at 20 GB/)
+  })
+  it('over its hard limit: where it stops; almost out of files: how many', () => {
+    expect(text(hard(30 * G, { over: true, hard: { held: 31 * G, files: 5, files_held: 100 } }))).toContain('Over its disk limit: at 31 GB nothing more can be written.')
+    expect(text(hard(G, { hard: { held: 20 * G, files: 2600000, files_held: 2621440 } }))).toContain('Almost full: it has 2,600,000 files, and 2,621,440 are the most it can have.')
+  })
+  it('says which gets its hard limit, or gets it for all its files, only at its next start', () => {
+    expect(text({ limit: 20 * G, used: G, measured_at: null, over: false, waits: true })).toContain('Its disk limit only warns until its next start.')
+    expect(text(hard(G, { waits: true }))).toContain('Some of its files do not count yet: they do from its next start.')
+    expect(P.diskLimitKind(hard(G))).toContain('counts at once')
+    expect(P.diskLimitKind({ waits: true })).toContain('until its next start')
+    expect(P.diskLimitKind({})).toContain('a warning only: nothing')
+  })
 })
 
 
@@ -363,6 +384,20 @@ describe('overview', () => {
     expect(html).toMatch(/<a href="\/archived"[^>]*>(?:(?!<\/a>)[\s\S])*class="ov-num">4</)
     expect(html).toContain('1 over its disk limit')
     expect(html).not.toContain('Per owner')
+  })
+  it('a sandbox that is almost full at its hard limit gets the Disk card too, and stays in the list', () => {
+    const full = { name: 'p9m-f', owner: 'u@x', status: 'running', disk: { used: 19.5 * G, limit: 20 * G, over: false, hard: { held: 20 * G, files: 1, files_held: 9 } } }
+    expect(P.overviewHtml({ quota: 9, archived: 0 }, [...list, full], { isAdmin: false })).toContain('1 over its disk limit · 1 almost full')
+    expect(P.mustShow(full)).toBe(true)
+    expect(P.mustShow({ ...full, disk: { ...full.disk, hard: undefined } })).toBe(false)
+  })
+  it('the admin: why the limits only warn here, or which sandboxes still wait for their hard one', () => {
+    const disk = (d: object, l: object[] = list) => P.overviewHtml({ quota: null, archived: 0, by_owner: [], resources: { cpu: { used: 0, reserved: 0, host: 4 }, memory: { used: 0, reserved: 0, host: G }, disk: { used: 0, over: 0, ...d } } }, l, { isAdmin: true }).replace(/<[^>]+>/g, '')
+    const waiting = [...list, { name: 'p9m-old', owner: 'u@x', status: 'exited', disk: { used: G, limit: 20 * G, over: false, waits: true } }]
+    expect(disk({ hard: false, why: 'the disk has <no> project quotas' })).toContain('The disk limits only warn here: the disk has &lt;no&gt; project quotas.')
+    expect(disk({ hard: true, why: null }, waiting)).toMatch(/comes with their next start: (p9m-)?old\./)
+    // Turned off, not known, or none waits
+    for (const [d, l] of [[{ hard: false, why: null }, list], [{}, list], [{ hard: true, why: null }, list]] as const) expect(disk(d, l)).not.toMatch(/only warn here|next start/)
   })
   it('a user: the server limit can stop them under their own quota', () => {
     expect(P.overviewHtml({ quota: 3, archived: 0, server_full: true }, [], { isAdmin: false })).toContain('the server is full')
@@ -1322,6 +1357,12 @@ describe('diskCell (the list)', () => {
     expect(cell).toContain('>1.2 GB<')
     expect(cell).toContain('1.2 GB: inner Docker 143 MB, /root 900 MB, /home 150 MB, odd 2 MB, containers 10 MB')
     expect(P.diskBreakdown({ ...disk, parts: null })).toBe('')
+  })
+  it('a hard limit: yellow from 80%, red and marked from 95%, with what to do on hover; its age is not said', () => {
+    const cell = (used: number) => P.diskCell({ status: 'running', disk: { used: used * GB, limit: 20 * GB, measured_at: '2026-12-12T11:45:00Z', over: false, hard: { held: 20 * GB, files: 5, files_held: 100 } } }, now)
+    expect(cell(15)).toBe('<span title="15 GB of 20 GB">15 GB</span>')
+    expect(cell(16)).toMatch(/^<span class="warn" title="16 GB of 20 GB\nFilling up: [^"]*have the admin raise its limit\.">16 GB</)
+    expect(cell(19)).toMatch(/^<span class="disk-full" title="[^"]*Almost full[^"]*">⚠ 19 GB</)
   })
   // Measured in the background (du of its volumes): a new sandbox has no figure for a minute or so
   it('says it is not measured yet, and a dash while it is being created', () => {

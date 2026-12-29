@@ -753,7 +753,7 @@ if $docker_ok; then
   free_gb=$(df -BG --output=avail "$root" 2>/dev/null | tail -1 | tr -dc 0-9)
   if [ -z "$free_gb" ]; then warn "could not read the free space of $root"
   elif [ "$free_gb" -lt 10 ]; then fail "$free_gb GB free for Docker ($root)" "sandbox images and volumes need at least 10 GB, more with every sandbox"
-  elif [ "$free_gb" -lt 50 ]; then warn "$free_gb GB free for Docker ($root)" "enough to start; sandboxes are flagged above 20 GB each (SANDBOX_DISK)"
+  elif [ "$free_gb" -lt 50 ]; then warn "$free_gb GB free for Docker ($root)" "enough to start; each sandbox may use 20 GB, or what SANDBOX_DISK says"
   else ok "$free_gb GB free for Docker ($root)"; fi
   # A hard disk limit per sandbox needs project quotas wherever its files are (scripts/enable-disk-quota.sh)
   if [ "$(dk info --format '{{.OperatingSystem}}' 2>/dev/null)" != 'Docker Desktop' ]; then

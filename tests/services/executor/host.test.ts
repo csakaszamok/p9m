@@ -8,6 +8,7 @@ const dockerDiskFree = vi.fn(async () => 5e9)
 vi.mock('../../../services/diskFree', () => ({ dockerDiskFree }))
 const qemu = { onDockerDesktopWindows: vi.fn(async () => false), kvmProblem: vi.fn(async () => 'no /dev/kvm') }
 vi.mock('../../../services/qemuHost', () => qemu)
+vi.mock('../../../services/hardDisk', () => ({ hardDisks: async () => ({ hard: false, why: 'no quotas', sandboxes: { 'p9m-a': {} }, at: '' }) }))
 vi.mock('../../../services/selfContainer', () => ({ selfContainerId: () => 'self' }))
 
 type Fake = { Config?: { Labels?: Record<string, string> }; NetworkSettings?: { Networks: Record<string, { IPAddress: string }> } }
@@ -35,7 +36,7 @@ describe('host.info', () => {
     containers = { self: on('p9m-executor', {}) }
     expect(await executor().call(admin, 'host.info', {})).toEqual({
       resources: { cpus: 8, memory: 16e9 }, runtimes: ['runc', 'sysbox-runc'], defaultRuntime: 'sysbox', runtimeMissing: null,
-      os: { OperatingSystem: 'Ubuntu 24.04', KernelVersion: '6.8.0', Architecture: 'x86_64' }, apiVersion: '1.48', diskFree: 5e9, desktopWindows: false, kvm: 'no /dev/kvm', load: null, instant: false, openPorts: [], pool: { wanted: 0, ready: 0, filling: false, memory: null, stuck: [] },
+      os: { OperatingSystem: 'Ubuntu 24.04', KernelVersion: '6.8.0', Architecture: 'x86_64' }, apiVersion: '1.48', diskFree: 5e9, desktopWindows: false, kvm: 'no /dev/kvm', load: null, instant: false, openPorts: [], hardDisk: { hard: false, why: 'no quotas' }, pool: { wanted: 0, ready: 0, filling: false, memory: null, stuck: [] },
     })
   })
   it("everything, for anyone but the admin: without the whole server's use", async () => {
@@ -43,7 +44,7 @@ describe('host.info', () => {
       const all = await executor().call(c, 'host.info', {})
       expect(all).toHaveProperty('kvm')
       expect(all).toMatchObject({ instant: false })
-      for (const k of ['load', 'pool', 'openPorts']) expect(all).not.toHaveProperty(k)
+      for (const k of ['load', 'pool', 'openPorts', 'hardDisk']) expect(all).not.toHaveProperty(k)
     }
   })
   it('only what is asked for: no probe container for the size of the host', async () => {
