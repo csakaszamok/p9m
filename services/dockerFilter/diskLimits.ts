@@ -19,7 +19,7 @@ import { dockerGet, type DockerAnswer } from './p9mHost'
  * knows, and it may still be at the sandbox's files
  */
 export class NoLimit extends Error {
-  constructor(why: string, readonly how: 'failed' | 'not there' | 'unknown' = 'failed') { super(`the sandbox's disk limit could not be set: ${why}`) }
+  constructor(readonly why: string, readonly how: 'failed' | 'not there' | 'unknown' = 'failed') { super(`the sandbox's disk limit could not be set: ${why}`) }
 }
 
 /**
@@ -146,9 +146,10 @@ export function diskLimits(o: { upstream: string; socket: string; file: string; 
     } catch (err) {
       if (!(err instanceof NoLimit)) throw err
       // Rather without a limit, as before, than not at all. But not while its files may still be gone through, or where
-      // that ended halfway: with the number on some of them only, not everything can be moved
+      // that ended halfway: with the number on some of them only, not everything can be moved, and nothing holds it
       const has = list()?.sandboxes[sandbox]
-      if (err.how === 'unknown' || (err.how === 'not there' && has?.unfinished && !has.held)) throw err
+      if (has?.unfinished && !has.held && err.how === 'failed') throw new NoLimit(`its files were gone through for that only halfway, and it does not start before they all were. The next start tries again; docker compose logs p9m-quota says what went wrong (${err.why})`)
+      if (err.how === 'unknown' || (has?.unfinished && !has.held)) throw err
       o.log(`WARNING: ${sandbox}, made before there were disk limits, starts ${has?.held ? 'with some of its files outside its limit' : 'without one'}, until its next start: ${err.message}`)
       return
     }

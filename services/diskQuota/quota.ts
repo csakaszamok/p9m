@@ -188,15 +188,20 @@ export function createDiskQuota(o: { places: Places; file: string; tool: Tool; d
     }, ms).unref()
   }
 
-  /** Puts all of the folders under the number, those on a disk without limits left out. old: they had none, and nothing uses them */
-  async function number(e: Entry, folders: string[], old = false): Promise<string> {
+  /** Those of the folders where limits hold; all of them have to be there */
+  async function limitable(folders: string[]): Promise<string[]> {
     const on: string[] = []
     for (const folder of folders) {
       const s = await stateOf(folder)
       if (!s) throw new QuotaError(`${folder.slice(folder.lastIndexOf('/', folder.lastIndexOf('/') - 1) + 1)} is not where it should be on the server`)
       if (s.on) on.push(folder)
     }
-    return on.length ? tool([old ? 'anew' : 'number', String(e.id), ...on], old) : ''
+    return on
+  }
+  /** Puts all in them under the number */
+  async function number(e: Entry, folders: string[]): Promise<void> {
+    const on = await limitable(folders)
+    if (on.length) await tool(['number', String(e.id), ...on])
   }
 
   async function newNumber(): Promise<number> {
@@ -263,29 +268,33 @@ export function createDiskQuota(o: { places: Places; file: string; tool: Tool; d
       return { limited: true }
     },
     async container({ sandbox, container, folder, mark, limit, volumes, stopped }) {
-      const data = volumes.map(v => volumeOf(sandbox, v)), files = await layer(mark)
-      if (!list.sandboxes[sandbox] && !(list.hard && stopped)) return { limited: false }
-      const e = list.sandboxes[sandbox] ?? await add(sandbox, { limit, held: null, containers: [], unfinished: true })
-      if (e.limit !== limit) {
-        const now = { ...e, limit }
-        // One that is gone through first is held after that
-        if (!e.unfinished) await hold([now])
-        Object.assign(e, now)
-        save()
-      }
+      const data = volumes.map(v => volumeOf(sandbox, v)), files = await layer(mark), known = list.sandboxes[sandbox]
+      if (!known && !(list.hard && stopped)) return { limited: false }
       const keys = `${places.sandboxes}/${folder}/ssh-host-keys`
       // Not existsSync, which takes a link that leads nowhere here for nothing
       if (fs.lstatSync(keys, { throwIfNoEntry: false })) data.push(keys)
       const folders = [`${places.docker}/containers/${container}`, ...files]
-      if (e.unfinished) {
-        const T0 = Date.now(), said = await number(e, [...folders, ...data], true)
-        // No limit until all of it is counted: what it uses is not known before
-        const now: Entry = { ...e, held: null }
+      // Looked at before it is in the list: from then on docker-filter does not start it until all was gone through once
+      const all = !known || known.unfinished ? await limitable([...folders, ...data]) : null
+      const e = known ?? await add(sandbox, { limit, held: null, containers: [], unfinished: true })
+      if (e.limit !== limit) {
+        const now = { ...e, limit }
+        // One that is gone through first is held after that
+        if (!all) await hold([now])
+        Object.assign(e, now)
+        save()
+      }
+      if (all) {
+        const uses = async () => (await usesOf([e])).get(e.id)!
+        const T0 = Date.now(), before = await uses(), said = all.length ? await tool(['anew', String(e.id), ...all], true) : '', after = await uses()
+        // The first time it has no limit until all of it is counted: what it uses is not known before. Later it gets no
+        // more than it had and what was counted now, or a file that never gets the number would be worth 1 GB a start
+        const now: Entry = { ...e, held: e.held && { bytes: e.held.bytes + Math.max(0, after.bytes - before.bytes), files: e.held.files + Math.max(0, after.files - before.files) } }
         await hold([now])
         e.held = now.held
-        const all = !/ failed [1-9]/.test(said)
-        if (all) delete e.unfinished
-        log(`${sandbox}, made before there were limits, has one now: ${Math.round(e.held!.bytes / 1024 ** 2)} MB, after ${Math.round((Date.now() - T0) / 1000)} s${all ? '' : ', without some of its files until its next start'}: ${said.trim()}`)
+        const whole = !/ failed [1-9]/.test(said)
+        if (whole) delete e.unfinished
+        log(`${sandbox}, made before there were limits, has one now: ${Math.round(e.held!.bytes / 1024 ** 2)} MB, after ${Math.round((Date.now() - T0) / 1000)} s${whole ? '' : ', without some of its files until its next start'}: ${said.trim()}`)
       } else {
         // What is in one that has its number has it too. It is not gone through again: its owner can fill it with a
         // million files

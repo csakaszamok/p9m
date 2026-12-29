@@ -29,7 +29,8 @@
 #include <sys/sysmacros.h>
 #include <unistd.h>
 
-// So many folders are open at once. One further up is opened again on the way back, so no depth is too much
+// So many folders are open at once. One further up is opened again on the way back. The depth is still not without an
+// end: the kernel keeps all that is above an open folder in memory, about 1 KB for each
 #define OPEN 500
 // Where links and devices are made anew: beside the folder, where no sandbox writes
 #define NEW ".p9m-quota-new"
@@ -289,6 +290,9 @@ static int find(const char *file, const char *path, const char *sub) {
 }
 
 int main(int c, char **v) {
+  // Where the memory of the service is not enough, the kernel ends this and not the service: the other sandboxes need it
+  int f = open("/proc/self/oom_score_adj", O_WRONLY | O_CLOEXEC);
+  if (f >= 0) { if (write(f, "1000", 4) < 0) stop("oom_score_adj"); close(f); }
   if (c >= 3 && !strcmp(v[1], "state")) {
     int bad = 0;
     for (char **p = v + 2; *p; p++) bad |= state(*p);

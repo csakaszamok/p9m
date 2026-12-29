@@ -9,7 +9,7 @@ import { createDiskQuota, FIRST_NUMBER, type Listed } from '../../../services/di
 /** p9m-quota without a disk that has quotas: what it asks of tool.c, for which folders. The real thing is tests/disk-quota-service.sh */
 const GB = 1024 ** 3, ID = 'a'.repeat(64), MARK = `.p9m-quota-${'0'.repeat(32)}`
 const SNAPSHOTS = 'io.containerd.snapshotter.v1.overlayfs/snapshots'
-let dir: string, asked: string[][], on: boolean, taken: number[], fails: string | null, numbers: Map<string, string>, uses: string, lines: string[], left: number
+let dir: string, asked: string[][], on: boolean, taken: number[], fails: string | null, numbers: Map<string, string>, uses: string, usesAfter: string | null, lines: string[], left: number
 
 const at = (p: string) => path.join(dir, p)
 const make = (...folders: string[]) => folders.forEach(f => fs.mkdirSync(at(f), { recursive: true }))
@@ -21,6 +21,7 @@ const quota = (defaultLimit = 20 * GB, startMs = 60_000) => createDiskQuota({
     // containerd's folder is on another disk
     if (args[0] === 'state') return `${args[1].includes('containerd') ? '8:2' : '8:1'} ${on ? 'on' : 'off'} ${numbers.get(args[1]) ?? 0}\n`
     if (args[0] === 'number' || args[0] === 'anew') args.slice(2).forEach(folder => numbers.set(folder, args[1]))
+    if (args[0] === 'anew') uses = usesAfter ?? uses
     if (args[0] === 'anew') return `numbered 9, had it 0, made anew 0, left as they were 0, gone meanwhile 0, failed ${left}\n`
     if (args[0] === 'use') return args[1].includes('containerd') ? args.slice(2).map(n => `${n} 0 0\n`).join('') : uses
     if (args[0] === 'taken') return taken.map(n => `${n}\n`).join('')
@@ -35,7 +36,7 @@ const container = (more: object = {}) => ({ sandbox: 'p9m-a', container: ID, fol
 
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-quota-')).replaceAll('\\', '/')
-  asked = []; on = true; taken = []; fails = null; numbers = new Map(); uses = ''; lines = []; left = 0
+  asked = []; on = true; taken = []; fails = null; numbers = new Map(); uses = ''; usesAfter = null; lines = []; left = 0
   make('docker/volumes/p9m-a_docker_data/_data', `docker/containers/${ID}`, 'containerd', 'sandboxes/someone/p9m-a/ssh-host-keys')
 })
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }))
@@ -224,9 +225,29 @@ describe('one from before there were limits', () => {
     const next = quota()
     await next.start()
     expect(held()).toEqual([`1000000:${31 * GB / 1024}:2621440`])
-    marked(); left = 0; uses = `1000000 ${40 * GB} 1000\n`
+    marked(); left = 0; usesAfter = `1000000 ${40 * GB} 1000\n`
     await next.call('container', old())
     expect(listed().sandboxes['p9m-a']).toEqual({ id: FIRST_NUMBER, limit: null, held: { bytes: 41 * GB, files: 2_621_440 }, containers: [ID] })
+  })
+  it('... and gets no more room by it, however often that is, though it fills what it has', async () => {
+    const q = quota(), start = async (bytes: number, files: number) => {
+      marked(); uses = `1000000 ${bytes} ${files}\n`
+      await q.call('container', old())
+      return listed().sandboxes['p9m-a']
+    }
+    await q.start()
+    left = 1
+    const held = { bytes: 31 * GB, files: 9_000_000 + 131_072 }
+    expect(await start(30 * GB, 9_000_000)).toMatchObject({ held, unfinished: true })
+    expect(await start(held.bytes, held.files)).toMatchObject({ held, unfinished: true })
+    expect(await start(held.bytes, held.files)).toMatchObject({ held, unfinished: true })
+  })
+  it('is not in the list before its files are gone through: docker-filter would not start it any more', async () => {
+    const q = quota()
+    await q.start()
+    marked()
+    await expect(q.call('container', old({ volumes: ['p9m-a_gone'] }))).rejects.toThrow('p9m-a_gone/_data is not where it should be')
+    expect([listed().sandboxes, did('anew')]).toEqual([{}, []])
   })
   it('one that uses more than its limit gets 1 GB more than it uses, and less when it uses less', async () => {
     const q = quota()

@@ -155,6 +155,24 @@ expect gone '{"sandbox":"p9m-old"}' '{"freed":true}'
 [ "$(repquota -Pn "$FS" | grep -c "^#$N ")" = 0 ] || fail "its number is still in use: $(repquota -Pn "$FS" | grep "^#$N ")"
 pass "its number is free once its last volume is gone"
 
+echo "---- one whose files are too much for the memory of the service"
+# The kernel keeps every folder above an open one in memory, so a depth without an end cannot be gone through
+D="$DOCKER_ROOT/volumes/p9m-deep_docker_data/_data" L4="$DOCKER_ROOT/overlay2/deep" E=${A//a/d}
+mkdir -p "$D" "$L4"/{diff,work} "$DOCKER_ROOT/containers/$E"
+perl -e 'chdir $ARGV[0] or die; for (1..120000) { mkdir "d" or die "$!"; chdir "d" or die "$!" }' "$D"
+sync; for _ in 1 2 3; do echo 2 > /proc/sys/vm/drop_caches; done
+Q=$(docker compose ps -q p9m-quota)
+up() { docker inspect -f '{{.State.StartedAt}} {{.RestartCount}}' "$Q"; }
+since=$(up); docker update --memory 96m --memory-swap 96m "$Q" >/dev/null
+deep() { touch "$L4/diff/$MARK"; expect container "{\"sandbox\":\"p9m-deep\",\"container\":\"$E\",\"folder\":\"someone/p9m-deep\",\"mark\":\"$MARK\",\"limit\":null,\"volumes\":[\"p9m-deep_docker_data\"],\"stopped\":true}" "$1"; }
+deep '{"error":"anew: ended by SIGKILL*'
+jq -e '.sandboxes["p9m-deep"] | .unfinished and .held == null' "$LIST" >/dev/null || fail "it is taken for one that has its limit: $(cat "$LIST")"
+expect start '{"sandbox":"p9m-a"}' '{"limited":true}'
+[ "$(up)" = "$since" ] || fail "the service went down with it: $since, now $(up)"
+docker update --memory 256m --memory-swap 512m "$Q" >/dev/null; rm -r "$D/d"; deep '{"limited":true}'
+rm -r "$DOCKER_ROOT/volumes/p9m-deep_docker_data" "$L4" "$DOCKER_ROOT/containers/$E"; expect gone '{"sandbox":"p9m-deep"}' '{"freed":true}'
+pass "it has no limit and is not taken for one that has; the service goes on for the others, and it gets its limit once they are gone"
+
 echo "---- after a restart"
 setquota -P 1000000 0 0 0 0 "$FS"; setquota -P 1000001 0 0 0 0 "$FS"
 restarted

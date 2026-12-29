@@ -210,10 +210,10 @@ describe("a sandbox's container", () => {
     const down = await filter({ quota: false })
     expect((await down.p9m('POST', '/containers/p9m-abc/start')).status).toBe(204)
     expect([seen, down.lines.at(-1)]).toEqual([['docker POST /containers/ID/start'], expect.stringMatching(/^WARNING: p9m-abc, made before there were disk limits, starts without one, until its next start: .*p9m-quota is not running/)])
-    quotaAnswer = what => (what === 'start' ? { status: 200, body: { limited: false } } : { status: 500, body: { error: 'anew: Input/output error' } })
+    quotaAnswer = what => (what === 'start' ? { status: 200, body: { limited: false } } : { status: 500, body: { error: 'taken: Input/output error' } })
     const f = await filter()
     expect((await f.p9m('POST', '/containers/p9m-abc/start')).status).toBe(204)
-    expect(f.lines.at(-1)).toMatch(/starts without one, until its next start: .*anew: Input\/output error$/)
+    expect(f.lines.at(-1)).toMatch(/starts without one, until its next start: .*taken: Input\/output error$/)
   })
   const half = (held: object | null) => listed({ 'p9m-abc': { id: 1000000, limit: null, held, containers: held ? [ID('a')] : [], unfinished: true } })
   it('one from before the limits is started once at a time: the next start finds it running, and leaves its files alone', async () => {
@@ -233,6 +233,13 @@ describe("a sandbox's container", () => {
     half(null)
     const a = await down.p9m('POST', '/containers/p9m-abc/start')
     expect([a.status, a.body]).toEqual([500, expect.stringContaining('p9m-quota is not running')])
+    expect(seen.filter(s => s.startsWith('docker POST'))).toEqual([])
+    // The next start goes on with them, and says so when that fails too
+    quotaAnswer = what => (what === 'start' ? { status: 200, body: { limited: false } } : { status: 500, body: { error: 'anew: ended by SIGKILL' } })
+    for (const who of ['p9m', 'sablier'] as const) {
+      const b = await f[who]('POST', '/containers/p9m-abc/start')
+      expect([b.status, b.body]).toEqual([500, expect.stringMatching(/only halfway, and it does not start .*docker compose logs p9m-quota .*anew: ended by SIGKILL/)])
+    }
     expect(seen.filter(s => s.startsWith('docker POST'))).toEqual([])
     // It was gone through to the end, but for a few files
     half({ bytes: 20 * GB, files: 1 })
