@@ -248,7 +248,7 @@ It must say version 0.7.2 and `active` twice. If one is not active: `sudo system
 
 **What has to be stopped, and what not.** Only containers that run on sysbox must be stopped, and Purgatorium, which would wake the sandboxes meanwhile. No container has to be removed: the `docker rm` in sysbox's own instructions, and in its installer's message, is for a Docker that has to be restarted, which step 1 avoids. Your other containers run on. Use `remove`, not `purge`, which takes sysbox out of Docker's settings, and do not delete the user `sysbox`.
 
-**What comes back.** Purgatorium, by the last command. A sandbox that never sleeps is started by Purgatorium by itself within some minutes. Every other one is asleep, and wakes as always: at a visit to one of its addresses, by SSH or with **Start**. The containers in a sandbox start again only if they have a [restart policy](https://csakaszamok.github.io/p9m/0.29/sleep-wake/index.md). Another container of yours on sysbox that you stopped is yours to start.
+**What comes back.** Purgatorium, by the last command. A sandbox that never sleeps is started by Purgatorium by itself within some minutes. Every other one is asleep, and wakes as always: at a visit to one of its addresses, by SSH or with **Wake**. The containers in a sandbox start again only if they have a [restart policy](https://csakaszamok.github.io/p9m/0.29/sleep-wake/index.md). Another container of yours on sysbox that you stopped is yours to start.
 
 If it does not work with the new version, step 3 with the older version's package goes back.
 
