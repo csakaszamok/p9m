@@ -215,7 +215,7 @@ export const OTHER_ACTIONS: string[] = [
   'audit.executor_gap',
   'login.admin', 'login.oidc',
   'terminal.open', 'terminal.refused', 'terminal.close',
-  'registry.login', 'registry.push_token', 'registry.push', 'registry.gc',
+  'registry.login', 'registry.push_token', 'registry.push', 'registry.gc', 'registry.expired',
   'backup.taken', 'backup.restore.finished', 'backup.pruned',
   // A scheduled backup put off: the web did not stop its session probes in time, or does not follow the executor's events
   'backup.deferred',

@@ -17,7 +17,7 @@ grep -l '"leftover": true' opt/archive/*/*/manifest.json | xargs -r grep -L secr
 
 `tar tzf <folder>/volumes/<name>_docker_data.tar.gz | grep claude_secrets` shows whether one does. If so, delete that file, or the archive's whole folder, if you do not need it; Purgatorium does not use it.
 
-Afterwards the sandbox URL returns 404. **The name stays its owner's**: they can make or restore a sandbox of that name again and find the images they pushed to the registry; nobody else can, the admin neither, until the admin [frees the name](security.md#a-removed-sandboxs-name-and-images). Archives are kept for ever, unless [`ARCHIVE_KEEP`](#when-archives-go-by-themselves) is set; expect a few hundred MB per sandbox, more with large images.
+Afterwards the sandbox URL returns 404. **The name stays its owner's**: no new sandbox gets it, and a backup of the sandbox can be restored under it. The images pushed to the registry go by themselves after 30 days ([A removed sandbox's name and images](security.md#a-removed-sandboxs-name-and-images)). Archives are kept for ever, unless [`ARCHIVE_KEEP`](#when-archives-go-by-themselves) is set; expect a few hundred MB per sandbox, more with large images.
 
 If the sandbox had [backups](backups.md), they are kept as well, for `BACKUP_KEEP_DELETED` (30 days by default): its owner restores one as a new sandbox on the Backups page, which is easier than restoring the archive by hand below. A new sandbox with its name sees none of them.
 
@@ -46,7 +46,7 @@ Not by default. With `ARCHIVE_KEEP=90d` in `.env` (whole days; then `docker comp
 
 - **Nothing goes in the first 7 days** after you set or change it. Until then the Archived page shows the day each one goes and how long that is from now, under **Deleted on**, so there is time to save one or to take the setting back. The 7 days begin again when the server was off for a week or longer.
 - The server looks once an hour. An archive that **Delete…** would refuse stays until it no longer would, and one **(in parts)** as long as its other part.
-- Only the archive goes. The images in the registry stay, and so does the name; the backups go after `BACKUP_KEEP_DELETED`.
+- Only the archive goes. The name stays its owner's; the images in the registry go after `REGISTRY_KEEP_DELETED`, the backups after `BACKUP_KEEP_DELETED`.
 - An old archive that you copy back into `opt/archive` goes at the next look: set `ARCHIVE_KEEP` to empty first.
 - Who archives a sandbox is told how long it is kept. The [audit log](audit-log.md) has each one as `archive.delete` by `system`.
 

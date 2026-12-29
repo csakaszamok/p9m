@@ -19,14 +19,14 @@ export type Caller = Principal | SystemCaller
 /** What a registry token lets do, as the registry reads it */
 export type RegistryAccess = Array<{ type: 'repository' | 'registry'; name: string; actions: string[] }>
 
-/** A name that is somebody's and no sandbox has now, without the prefix. owner null: not known whose. images: something was pushed to it */
-export interface RemovedName { name: string; owner: string | null; removed_at?: string; images: boolean }
+/** A name that is somebody's and no sandbox has now, without the prefix. owner null: not known whose. images: something was pushed to it; images_until: when these go by themselves (REGISTRY_KEEP_DELETED) */
+export interface RemovedName { name: string; owner: string | null; removed_at?: string; images: boolean; images_until?: string }
 
 /**
  * An archived (deleted) sandbox. id: its folder's name; size: in bytes, null when it cannot be told; leftover: what was
- * left of a half-deleted one, without its settings; images: some are left under its name; backups: how many are kept
+ * left of a half-deleted one, without its settings; images: some are left under its name, until images_until (none: for ever); backups: how many are kept
  */
-export interface ArchivedSandbox { id: string; name: string; owner: string; archived_at: string; size: number | null; template?: string; runtime?: string; parts?: true; leftover?: true; images: boolean; backups: number; deletes_at?: string }
+export interface ArchivedSandbox { id: string; name: string; owner: string; archived_at: string; size: number | null; template?: string; runtime?: string; parts?: true; leftover?: true; images: boolean; images_until?: string; backups: number; deletes_at?: string }
 /** What was deleted for good */
 export interface DeletedArchive { name: string; owner: string; size: number | null; images: boolean; backups: number }
 

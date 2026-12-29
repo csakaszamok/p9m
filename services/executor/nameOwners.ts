@@ -233,6 +233,11 @@ export function imagesLeft(raw: string, owner: string): boolean {
   } catch { return false }
 }
 
+/** When the sandbox of this name was removed, as far as is written down. Never throws */
+export function removedAt(raw: string): string | undefined {
+  try { return known().names.get(raw)?.removedAt } catch { return undefined }
+}
+
 const refused = (why: string) => new ExecutorError(409, why)
 
 function assertGone(raw: string): void {

@@ -48,7 +48,7 @@ import { runWithAuditContext } from "./services/audit/context";
 import { CLIENT_IP_HEADER, requestAddress } from "./services/clientIp";
 // From the base image (ghcr.io/csakaszamok/rododentron): the API routes as MCP tools
 import { createMcpHandler } from "./mcp-core";
-import { resumeScans } from "./services/registryScans";
+import { forgetGone, resumeScans } from "./services/registryScans";
 import { notifySecret } from "./services/notifySecret";
 import { resourceDefaults } from "./services/resources";
 import { subnetPool } from "./services/subnetPool";
@@ -353,6 +353,10 @@ startExecutorEvents();
 repoInfo();
 // Scans interrupted by a restart run again (their repos stay private meanwhile)
 void resumeScans().catch(err => console.error("[registry] resuming scans:", err));
+// The scan results of images that the executor has deleted meanwhile: at the start, then once an hour
+const dropScansOfGone = () => forgetGone().catch(err => console.error("[registry] scan results of deleted images stay for now:", err instanceof Error ? err.message : err));
+void executorFound.then(dropScansOfGone);
+setInterval(dropScansOfGone, 3600_000).unref();
 raiseConnectTimeout();
 for (const w of resourceDefaults().warnings) console.warn(`[resources] ${w}`);
 for (const w of subnetPool().warnings) console.warn(`[subnets] ${w}`);

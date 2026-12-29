@@ -9,7 +9,7 @@ export const openapi = {
   summary: "The names of removed sandboxes, which stay their owners' (admin)",
   tags: ['sandboxes'],
   security: [{ bearerAuth: [] }],
-  responses: { 200: { description: '{ names }: each with name, owner (null: not known), removed_at, images (whether the registry has something under it)' }, 401: { description: 'Unauthorized' }, 403: { description: 'Only the administrator' } },
+  responses: { 200: { description: '{ names }: each with name, owner (null: not known), removed_at, images (whether the registry has something under it), images_until (when the server deletes that by itself)' }, 401: { description: 'Unauthorized' }, 403: { description: 'Only the administrator' } },
 }
 
 export default audited('GET names', async (req: Request): Promise<Response> => {

@@ -19,7 +19,7 @@ export const READ_OPS: ReadonlySet<string> = new Set([
   'host.info', 'host.webNetworks', 'sandboxes.list', 'archive.owners', 'archive.list', 'sandbox.state', 'sandbox.busy', 'sandbox.stats', 'sandbox.usage', 'sandbox.disk',
   'sandbox.lastPrune', 'sandbox.wakeEnded', 'egress.dropped', 'egress.gatewayStarted', 'files.list', 'files.readText', 'files.download',
   'backup.config', 'backup.view', 'backup.brief', 'backup.overview', 'backup.page', 'backup.restoreJob',
-  'inner.apps', 'inner.containers', 'inner.volumes', 'inner.logs', 'events.drain', 'sandbox.removalPending', 'audit.drain', 'sandbox.shellResize', 'sandbox.shellExit', 'names.removed', 'registry.usage',
+  'inner.apps', 'inner.containers', 'inner.volumes', 'inner.logs', 'events.drain', 'sandbox.removalPending', 'audit.drain', 'sandbox.shellResize', 'sandbox.shellExit', 'names.removed', 'registry.usage', 'registry.gone',
   // Not a read, but only what the web saw a running sandbox show, kept for while it sleeps: as often as its apps change
   'sandbox.remember',
   // Asked with every read of a sandbox's details, by nobody's wish: it looks at most once a minute and keeps what it saw

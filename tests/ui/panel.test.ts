@@ -1007,6 +1007,12 @@ describe('removedNamesBox (Overview, admin): the names of removed sandboxes', ()
     const rows = P.removedNamesBox([of('a', 'x@x.test'), of('b', 'x@x.test'), of('c', 'y@x.test'), of('d', null), of('e', null)]).split(/<tbody[^>]*>/)[1].split('</tr>')
     expect(rows.slice(0, 5).map((r: string) => /\d+ names/.exec(r)?.[0] ?? '')).toEqual(['2 names', '2 names', '', '', ''])
   })
+  it('the day the images go by themselves, when they do', () => {
+    const at = '2027-01-28T12:00:00Z', of = (more: object) => P.removedNamesBox([{ name: 'shop', owner: 'x@x.test', images: true, ...more }])
+    expect(of({ images_until: at })).toContain(`<td>yes until ${new Date(at).toLocaleDateString()}</td>`)
+    expect(of({ images_until: at })).toContain('by themselves')
+    expect(of({})).not.toContain('by themselves')
+  })
   it('none: no box', () => { expect(P.removedNamesBox([])).toBe('') })
 })
 
@@ -1607,6 +1613,7 @@ describe('the archived sandboxes', () => {
   const a = (o: object) => ({ name: 'p9m-shop', owner: 'ann', archived_at: '2026-12-01T10:20:30.400Z', size: 1024 ** 3, images: false, backups: 0, ...o })
   it('what else is kept, and the sizes together', () => {
     expect([a({}), a({ images: true }), a({ backups: 1 }), a({ images: true, backups: 3 })].map(P.archiveKept)).toEqual(['', 'images', '1 backup', 'images, 3 backups'])
+    expect(P.archiveKept(a({ images: true, images_until: '2027-01-28T12:00:00Z', backups: 1 }))).toBe(`images until ${new Date('2027-01-28T12:00:00Z').toLocaleDateString()}, 1 backup`)
     expect(P.archiveTotal([a({}), a({ size: null }), a({ size: 1024 ** 3 / 2 })])).toBe('3 archived · 1.5 GB')
     expect(P.archiveTotal([])).toBe('')
   })

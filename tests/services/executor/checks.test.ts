@@ -74,7 +74,7 @@ const KIND: Record<OpName, Record<Who, Outcome>> = {
   'backup.config': OPEN, 'backup.view': OPEN, 'backup.brief': NAMED, 'backup.overview': OPEN, 'backup.page': OPEN, 'backup.setSchedule': OPEN, 'backup.run': OPEN,
   'backup.restore': OPEN, 'backup.restoreJob': OPEN, 'backup.restoreCreated': OPEN, 'backup.restoreCommit': OPEN, 'backup.restoreAbandon': OPEN,
   'events.drain': SYSTEM, 'sandbox.removalDone': SYSTEM, 'sandbox.removalPending': SYSTEM, 'sandbox.quiet': SYSTEM,
-  'registry.token': OPEN, 'registry.usage': NAMED, 'names.removed': ADMIN, 'names.clear': ADMIN, 'names.forget': ADMIN, 'audit.drain': SYSTEM, 'audit.event': ADMIN,
+  'registry.token': OPEN, 'registry.usage': NAMED, 'registry.gone': SYSTEM, 'names.removed': ADMIN, 'names.clear': ADMIN, 'names.forget': ADMIN, 'audit.drain': SYSTEM, 'audit.event': ADMIN,
 }
 
 async function outcome(exec: Executor, caller: Caller, op: OpName, args: unknown): Promise<Outcome | 400 | string> {
@@ -186,7 +186,7 @@ describe('what a system task may give', () => {
       events: ['events.drain', 'sandbox.quiet', 'sandbox.removalDone', 'sandbox.removalPending'],
       'last-seen': ['sandbox.remember'],
       'follow-up': ['sandbox.created', 'backup.restoreJob', 'backup.restoreCreated', 'backup.restoreCommit', 'backup.restoreAbandon', 'sandbox.create'],
-      registry: ['registry.token'],
+      registry: ['registry.token', 'registry.gone'],
       'ssh-keys': ['sandbox.setAuthorizedKeys', 'claudeCode.keys'],
     })
   })

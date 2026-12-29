@@ -69,7 +69,8 @@ export const SYSTEM_OPS: Record<SystemTask, readonly OpName[]> = {
   // The end of what a person asked for with a proof, done as them, only while that job is open: followUp.ts
   'follow-up': ['sandbox.created', 'backup.restoreJob', 'backup.restoreCreated', 'backup.restoreCommit', 'backup.restoreAbandon', 'sandbox.create'],
   // A pull, for the scans and for public images; more only with a sandbox's password: registryToken.ts
-  registry: ['registry.token'],
+  // registry.gone: whether anything is left under a name the web has scan records of, no more
+  registry: ['registry.token', 'registry.gone'],
   // A key its owner removed, or a revoked token's, out of a sandbox it is still in: sandboxKeys.ts
   'ssh-keys': ['sandbox.setAuthorizedKeys', 'claudeCode.keys'],
 }
@@ -201,6 +202,7 @@ export const ACCESS: Record<OpName, Who> = {
   // Everyone gets what is theirs: the handler decides
   'registry.token': 'open',
   'registry.usage': 'named',
+  'registry.gone': 'system',
   'names.removed': 'admin',
   'names.clear': 'admin',
   'names.forget': 'admin',

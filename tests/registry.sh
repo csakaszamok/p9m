@@ -327,6 +327,8 @@ docker compose restart p9m-executor >/dev/null 2>&1 || fail "docker compose rest
 docker compose up -d --wait > "$work/up" 2>&1 || { cat "$work/up"; fail "p9m-executor is not healthy after its restart"; }
 api_up || fail "the API does not answer after p9m-executor's restart"
 code=$(with "$P9M_TOKEN" GET /names); [ "$code" = 200 ] && [ "$(jq -c --arg n "$OTHER" '[.names[] | select(.name == $n) | [.owner, .images]]' "$work/body")" = "[[\"registry-$id@example.com\",true]]" ] || fail "GET /names: $code $(said)"
+# By themselves the images go 30 days from now: REGISTRY_KEEP_DELETED, which nobody set here
+jq -e --arg n "$OTHER" '.names[] | select(.name == $n) | (.images_until | sub("\\.[0-9]+Z$"; "Z") | fromdate) - now | . > 29 * 86400 and . < 30.1 * 86400' "$work/body" >/dev/null || fail "the day the images go by themselves: $(said)"
 code=$(with "$P9M_TOKEN" DELETE "/names/$OTHER"); [ "$code" = 200 ] || fail "freeing the name: $code $(said)"
 code=$(with "$P9M_TOKEN" GET /names); [ "$code" = 200 ] && [ "$(jq --arg n "$OTHER" '[.names[] | select(.name == $n)] | length' "$work/body")" = 0 ] || fail "GET /names still lists the freed name: $code $(said)"
 # Asked so that a docker compose exec that fails does not pass

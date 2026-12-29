@@ -20,6 +20,8 @@ export const REPO_NAME = /^(?!.*(?:\.\.|\/\/))[a-z0-9]+(?:[._/-]+[a-z0-9]+)*$/
 export const REPO_MAX = 255
 /** Repositories in one ask for a token (registry.token) */
 export const REPOS_MAX = 20
+/** Namespaces in one question whether anything is in them (registry.gone) */
+export const NAMES_MAX = 500
 /** A sandbox's registry password, as long as it may be typed */
 export const PASSWORD_MAX = 200
 
