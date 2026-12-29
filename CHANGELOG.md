@@ -10,6 +10,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 - **A disk limit an admin gave a sandbox stays with it:** a copy has it too, and so has a backup that an admin restores or that is brought back after losing the server. `--disk 50g` when a copy is unpacked, and `disk` for the admin at `POST /sandboxes`, give another one.
 - **Preparing a Linux server for it:** `enable-disk-quota.sh` turns on the project quotas of an ext4 disk at the next restart, the system disk's too, and `check-host.sh` says whether they are on ([Install](docs/install.md#a-hard-disk-limit-per-sandbox)).
 
+### Security
+
+- **Known vulnerabilities in what Purgatorium is made with:** `node-forge` is 1.5.0, and the `p9m-gvisor` image (0.1.2, for Docker Desktop) has Alpine's current OpenSSL and BusyBox. On Docker Desktop take this release's `docker-compose.desktop.yml`.
+
 ### Fixed
 
 - **With many sleeping sandboxes, Traefik asks Docker for far less:** at every start and stop of a container it had Docker list all of them and then read each one, the sleeping ones too, which could take seconds on a server with hundreds. `docker-filter` now gives it only the running containers it can route to. If you route to containers of your own through Purgatorium's Traefik with `traefik.docker.allownonrunning`, that label has no effect any more: they have a route while they run.

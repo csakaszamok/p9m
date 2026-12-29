@@ -17,7 +17,7 @@ describe('errorPage', () => {
     const files = await errorPageFiles()
     for (const [i, f] of files.entries()) {
       const html = await errorPage({}, () => (i + 0.5) / files.length)
-      const script = /<script>([\s\S]*?)<\/script>/.exec(html)![1]
+      const script = html.split('<script>')[1].split('</script>')[0]
       const guess = /portal\.href = (.+)$/m.exec(script)![1]
       const at = (location: object) => new Function('location', 'domain', `return ${guess}`)(location, 'lvh.me')
       expect(at({ protocol: 'http:', port: '8080' }), f).toBe('http://p9m.lvh.me:8080')

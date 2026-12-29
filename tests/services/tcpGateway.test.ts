@@ -207,7 +207,7 @@ describe('a client that reads slowly', () => {
   const much = Buffer.alloc(3_000_000, 'x')
   const read = (port: number, servername: string) => new Promise<number>(resolve => {
     let got = 0
-    const c = tls.connect({ port, host: '127.0.0.1', servername, rejectUnauthorized: false })
+    const c = tls.connect({ port, host: '127.0.0.1', servername, ca: creds.cert })
     c.on('error', () => {}).on('data', d => { got += d.length; c.pause(); setTimeout(() => c.resume(), 1) }).on('close', () => resolve(got))
     closers.push(() => c.destroy())
   })

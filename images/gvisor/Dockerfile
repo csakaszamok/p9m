@@ -18,7 +18,8 @@ RUN apk add --no-cache curl zstd \
  && zstd -dc /tmp/gvisor.tar.zstd | tar --no-same-owner -xf - -C "/opt/gvisor/$GVISOR_VERSION"
 
 FROM base
-RUN apk add --no-cache curl jq
+# The base is pinned: Alpine's fixes since then come with the upgrade
+RUN apk upgrade --no-cache && apk add --no-cache curl jq
 COPY --from=gvisor /opt/gvisor /opt/gvisor
 COPY --chmod=755 register.sh /usr/local/bin/p9m-gvisor
 HEALTHCHECK --interval=10s --timeout=10s --start-period=120s --start-interval=1s CMD ["/usr/local/bin/p9m-gvisor", "healthy"]
