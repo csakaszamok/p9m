@@ -64,11 +64,16 @@ vm 'dmesg | grep -c p9m-quota; quotaon -Pp /; rm /srv/q/a; setpriv --bounding-se
 echo "=== switched off by a kill, then started"; vm 'rm -f /srv/q/a; (cp -a /usr/share /srv/q/share 2>/dev/null; true) & sleep 2; echo b > /proc/sysrq-trigger' & sleep 6; up 240 && vm 'findmnt -no OPTIONS /; dmesg | grep -iE "ext4|orphan|recover" | tail -4; echo "count $(repquota -Pn / | grep "#77")"; du -sk /srv/q'
 state='findmnt -no OPTIONS /; touch /srv/x && echo writable; tune2fs -l $(findmnt -no SOURCE /) | grep -E "features|Mount options"; systemctl --failed --no-legend; dmesg | grep -iE "p9m-quota|ext4_enable|remount" | tail -4; quotaon -Pp /; repquota -Pn / | grep "#77"; /usr/bin/lsattr -dp /srv/q'
 echo "=== a kernel without the quota module: the step takes the quotas off"
-vm 'f=$(modinfo -n quota_v2); mv "$f" /root/; depmod; update-initramfs -u 2>&1 | tail -3'
-again 150; vm "$state"
+vm 'f=$(modinfo -n quota_v2); mv "$f" /root/; depmod; update-initramfs -u 2>&1 | tail -3; sync'
+echo "switched off by a kill while it writes: the step meets a disk that was not unmounted"
+vm '(while :; do cp -r /usr/share/doc /srv/doc; rm -rf /srv/doc; done) >/dev/null 2>&1 & sleep 3; echo b > /proc/sysrq-trigger' & sleep 9; up 240; vm "$state"
 echo "=== the module back: on again at the next reboot"
 vm 'mv /root/quota_v2.ko.zst "/lib/modules/$(uname -r)/kernel/fs/quota/"; depmod; update-initramfs -u 2>&1 | tail -1'
 again 150; vm "$state"
-echo "=== is the disk whole"; vm 'touch /forcefsck; e2fsck -fn $(findmnt -no SOURCE /) 2>&1 | tail -8'
+echo "=== the limit set again: does the number still hold it"
+vm 'setquota -P 77 0 61440 0 0 /; dd if=/dev/zero of=/srv/q/c bs=1M count=100 conv=fsync 2>&1 | tail -1; repquota -Pn / | grep "#77"'
+echo "=== is the disk whole: looked at with the machine off"
+vm poweroff; for _ in $(seq 1 60); do pgrep -f vm.qcow2 >/dev/null || break; sleep 1; done; pgrep -f vm.qcow2 && echo "still on"
+qemu-img convert -O raw vm.qcow2 vm.raw && l=$(losetup -fP --show vm.raw) && { e2fsck -fn "${l}p1" 2>&1 | tail -8; echo "e2fsck: ${PIPESTATUS[0]} (0: nothing wrong)"; losetup -d "$l"; }
 grep -aiE "quota|ext4|read-only|emergency" serial.log | tail -12
 exit 0
