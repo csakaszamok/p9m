@@ -20,6 +20,8 @@ const NONE = [/^docs\//, /\.md$/, /^mkdocs\.yml$/, /^ui\//, /^services\/ui\//, /
   /^(scripts|tests)\/sign-release\.sh$/, /^scripts\/release-state\.sh$/, /^tests\/release-install\.sh$/,
   // The install on one's own computer, and the p9m command: local-install.yml and CI try them
   /^install\.(sh|ps1)$/, /^tests\/(launcher\.(sh|ps1)|fake-docker\/docker(\.cmd)?|local-install\.sh)$/,
+  // The server's preparation for disk quotas, before Purgatorium runs: disk-quota.yml tries it in a VM
+  /^(scripts|tests)\/enable-disk-quota(-vm)?\.sh$/,
   // A measurement of sysbox alone, by hand (sysbox.yml)
   /^(scripts|tests)\/sysbox-bench\.sh$/]
 

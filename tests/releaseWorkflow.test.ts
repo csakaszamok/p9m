@@ -83,7 +83,7 @@ describe('the release workflows', () => {
 
   it('attach every file an install takes, Docker Desktop\'s and the gVisor installer among them', () => {
     const attached = runs(files).split('\n').filter(l => l.startsWith('cp ') && l.endsWith(' dist/')).flatMap(l => l.split(' ').slice(1, -1))
-    expect(attached).toEqual(expect.arrayContaining(['docker-compose.yml', 'docker-compose.desktop.yml', 'docker-compose.local.yml', 'check-host.sh', 'scripts/install-kata.sh', 'scripts/install-gvisor.sh']))
+    expect(attached).toEqual(expect.arrayContaining(['docker-compose.yml', 'docker-compose.desktop.yml', 'docker-compose.local.yml', 'check-host.sh', 'scripts/install-kata.sh', 'scripts/install-gvisor.sh', 'scripts/enable-disk-quota.sh']))
   })
 
   // The launcher takes the image by this digest: it decides what runs on a person's computer
@@ -106,7 +106,7 @@ describe('the release workflows', () => {
   describe.skipIf(!hasJq)('the launcher of a release', () => {
     const ps1 = read('install.ps1')
     const used = ['docker-compose.yml', 'docker-compose.desktop.yml', 'docker-compose.local.yml', 'check-host.sh', '.env.example', 'setup.sh',
-      'scripts/install-kata.sh', 'scripts/install-gvisor.sh', 'scripts/sign-release.sh', 'scripts/release-kind.sh', 'scripts/windows-vm/cloud-init.yaml']
+      'scripts/install-kata.sh', 'scripts/install-gvisor.sh', 'scripts/enable-disk-quota.sh', 'scripts/sign-release.sh', 'scripts/release-kind.sh', 'scripts/windows-vm/cloud-init.yaml']
     /** The step as GitHub runs it, but for Cosign and the download of the SBOMs. change: files other than the repository's; null: missing */
     const made = (change: Record<string, string | null> = {}, p9mDigest = digest, tag = 'v1.2.3') => {
       const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-files-'))
