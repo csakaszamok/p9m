@@ -16,7 +16,7 @@ import type { CallRecord } from './server'
 
 /** What only reads: recorded only when refused (a list every second would be most of the log) */
 export const READ_OPS: ReadonlySet<string> = new Set([
-  'host.info', 'host.webNetworks', 'sandboxes.list', 'archive.owners', 'archive.list', 'sandbox.state', 'sandbox.busy', 'sandbox.stats', 'sandbox.usage', 'sandbox.disk',
+  'host.info', 'host.webNetworks', 'sandboxes.list', 'archive.owners', 'storage.owners', 'archive.list', 'sandbox.state', 'sandbox.busy', 'sandbox.stats', 'sandbox.usage', 'sandbox.disk',
   'sandbox.lastPrune', 'sandbox.wakeEnded', 'egress.dropped', 'egress.gatewayStarted', 'files.list', 'files.readText', 'files.download',
   'backup.config', 'backup.view', 'backup.brief', 'backup.overview', 'backup.page', 'backup.restoreJob',
   'inner.apps', 'inner.containers', 'inner.volumes', 'inner.logs', 'events.drain', 'sandbox.removalPending', 'audit.drain', 'sandbox.shellResize', 'sandbox.shellExit', 'names.removed', 'registry.usage', 'registry.gone',

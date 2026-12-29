@@ -418,6 +418,53 @@ describe('overview', () => {
   it('a user: the server limit can stop them under their own quota', () => {
     expect(P.overviewHtml({ quota: 3, archived: 0, server_full: true }, [], { isAdmin: false })).toContain('the server is full')
   })
+  describe('the storage', () => {
+    const day = new Date(Date.now() + 23 * 864e5)
+    const st = { used: 83.4 * G, sandboxes: 61 * G, images: 12.2 * G, removed_images: 3.1 * G, removed_images_until: day.toISOString(), archives: 7.1 * G, limit: 100 * G, at: new Date().toISOString() }
+    const page = (storage: unknown, l: object[] = []) => P.overviewHtml({ quota: 3, archived: 4, ...(storage === undefined ? {} : { storage }) }, l, { isAdmin: false })
+    const text = (html: string) => html.replace(/<[^>]*>/g, ' ').replace(/ +/g, ' ')
+
+    it('a user: how much of theirs is used and by what, also without a sandbox', () => {
+      for (const l of [[], list.slice(0, 2)]) {
+        const html = page(st, l)
+        expect(html).toContain('<h2>Storage</h2>')
+        expect(text(html)).toContain('83.4 GB of 100 GB')
+        expect(text(html)).toContain('sandboxes 61 GB · images 12.2 GB · archives 7.1 GB')
+        expect(text(html)).toContain(`images of deleted sandboxes 3.1 GB, the last go on ${day.toLocaleDateString()}`)
+      }
+    })
+    it('the bar is yellow from 80% and red from 95%', () => {
+      const bar = (used: number) => /class="meter ([a-z]*)"/.exec(page({ ...st, used: used * G }))?.[1]
+      expect([79, 80, 94, 95, 120].map(bar)).toEqual(['', 'warm', 'warm', 'hot', 'hot'])
+    })
+    it('names no day for images that do not go by themselves, and none of them when there are none', () => {
+      expect(text(page({ ...st, removed_images_until: undefined }))).toContain('images of deleted sandboxes 3.1 GB, until you delete them with their archive, or the admin does')
+      expect(page({ ...st, removed_images: 0, removed_images_until: undefined })).not.toContain('images of deleted')
+    })
+    it('without a limit only what is used; being counted; and no box when it is not known', () => {
+      const free = page({ ...st, limit: null })
+      expect(text(free)).toContain('83.4 GB')
+      expect(free).not.toMatch(/ of 100 GB|class="meter/)
+      expect(page(null)).toContain('being counted')
+      expect(page(undefined)).not.toContain('<h2>Storage</h2>')
+    })
+    it('the Archived card says that they count', () => {
+      expect(page(st)).toContain('deleted, kept · count in your storage')
+      for (const s of [{ ...st, limit: null }, null, undefined]) expect(page(s)).toContain('deleted, kept, not counted')
+    })
+    it('the admin: per owner, those who have the most first', () => {
+      const row = (owner: string, storage: unknown) => ({ owner, quota: 3, total: 0, archived: 0, storage })
+      const by_owner = [row('a@x', { ...st, used: 5 * G }), row('b@x', st), row('c@x', null), row('admin', { ...st, used: 200 * G, limit: null })]
+      const html = P.overviewHtml({ quota: null, archived: 0, by_owner }, [], { isAdmin: true, sorts: { 'ov-owners': { key: 'Storage', desc: true } } })
+      const table = text(html.slice(html.indexOf('Per owner')))
+      expect(table).toContain('83.4 GB / 100 GB')
+      expect(table).toMatch(/admin API[^/]*\/[^/]*200 GB[\s\S]*b@x[\s\S]*a@x[\s\S]*c@x[\s\S]*being counted/)
+      expect(table).not.toContain('200 GB /')
+      expect(html).not.toContain('<h2>Storage</h2>')
+      // From a server that does not tell it: no column
+      expect(P.overviewHtml({ quota: null, archived: 0, by_owner: [{ owner: 'a@x', quota: 3, total: 0, archived: 0 }] }, [], { isAdmin: true })).not.toContain('Storage')
+    })
+  })
   it('the admin: the ready sandboxes under the host resources, and what could not be removed', () => {
     const M = 1024 ** 2
     const box = (pool: unknown, isAdmin = true) => P.overviewHtml({ quota: 3, archived: 0, by_owner: [], resources: { cpu: { used: 0, reserved: 0, host: 4 }, memory: { used: 0, reserved: 0, host: G }, disk: { used: 0, over: 0 }, pool } }, [], { isAdmin }).replace(/<[^>]+>/g, '\n')

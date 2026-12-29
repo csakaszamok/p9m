@@ -4,6 +4,7 @@ import os from 'os'
 import path from 'path'
 import { summaryFor } from '../../services/summary'
 import { archivedOwners } from '../../services/executor/archived'
+import type { StorageByOwner } from '../../services/executor/types'
 
 const live = [
   { name: 'p9m-a', owner: 'alice@x', status: 'running' },
@@ -13,7 +14,7 @@ const live = [
   { name: 'p9m-e', owner: 'admin', status: 'running' },
 ]
 const resources = { cpu: { used: 0.5, reserved: 4, host: 20 }, memory: { used: 2e9, reserved: 8e9, host: 16e9 }, disk: { used: 30e9, over: 1 } }
-const deps = { list: async () => live, archived: async () => ['alice@x', 'alice@x', 'carol@x'], quota: () => 3 as number | null, server: () => null as number | null, running: () => 1 as number | null, resources: async () => resources }
+const deps = { list: async () => live, archived: async () => ['alice@x', 'alice@x', 'carol@x'], quota: () => 3 as number | null, server: () => null as number | null, running: () => 1 as number | null, storage: async (): Promise<StorageByOwner | null | undefined> => undefined, resources: async () => resources }
 const alice = { sub: 'alice@x', role: 'user' as const, via: 'session' as const }
 const admin = { sub: 'admin', role: 'admin' as const, via: 'session' as const }
 
@@ -36,10 +37,51 @@ describe('summaryFor', () => {
   })
 })
 
+describe('summaryFor, the storage', () => {
+  const ann = { used: 30, sandboxes: 10, images: 5, removed_images: 5, archives: 10 }
+  const at = '2026-12-29T10:00:00.000Z'
+  const storage = async () => ({ at, limit: 100, owners: { 'alice@x': ann, 'zed@x': { ...ann, used: 5, sandboxes: 0, images: 0, archives: 0 } } })
+  const bob = { ...alice, sub: 'bob@x' }
+
+  it("a user gets their own and nobody else's", async () => {
+    const s = await summaryFor(alice, { ...deps, storage })
+    expect(s.storage).toEqual({ ...ann, limit: 100, at })
+    expect(JSON.stringify(s)).not.toContain('zed@x')
+  })
+  it('who has nothing uses 0 of it; not counted yet is null; not known is left out', async () => {
+    expect((await summaryFor(bob, { ...deps, storage })).storage).toEqual({ used: 0, sandboxes: 0, images: 0, removed_images: 0, archives: 0, limit: 100, at })
+    expect((await summaryFor(bob, { ...deps, storage: async () => null })).storage).toBeNull()
+    expect(await summaryFor(bob, deps)).not.toHaveProperty('storage')
+  })
+  it('a user named as a property of every object has nothing either', async () => {
+    expect((await summaryFor({ ...alice, sub: 'constructor' }, { ...deps, storage })).storage).toMatchObject({ used: 0, limit: 100 })
+  })
+  it("the admin gets it per owner, one with only images left too; the admin's own has no limit", async () => {
+    const by = (await summaryFor(admin, { ...deps, storage })).by_owner!
+    expect(by.map(o => o.owner)).toEqual(['admin', 'alice@x', 'bob@x', 'carol@x', 'zed@x'])
+    expect(by.find(o => o.owner === 'zed@x')).toMatchObject({ total: 0, archived: 0, storage: { used: 5, limit: 100 } })
+    expect(by.find(o => o.owner === 'admin')).toMatchObject({ storage: { used: 0, limit: null } })
+    expect((await summaryFor(admin, { ...deps, storage: async () => null })).by_owner!.every(o => o.storage === null)).toBe(true)
+  })
+  it('an executor that cannot tell it leaves the rest', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const asked = vi.fn(async (_caller: unknown, op: string) => { if (op === 'storage.owners') throw new Error('unknown operation'); return [] })
+    vi.doMock('../../services/executor', () => ({ executor: () => ({ call: asked }), systemCaller: (task: string) => ({ sub: 'system', role: 'system', via: 'system', task }) }))
+    vi.resetModules()
+    try {
+      const s = await (await import('../../services/summary')).summaryFor(alice)
+      expect(asked).toHaveBeenCalledWith(expect.objectContaining({ task: 'summary' }), 'storage.owners', {})
+      expect(s).toMatchObject({ total: 0 })
+      expect(s).not.toHaveProperty('storage')
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('[storage]'), 'unknown operation')
+    } finally { vi.doUnmock('../../services/executor'); vi.resetModules(); error.mockRestore() }
+  })
+})
+
 // Being created: it takes a place already; never "asleep · not counted" while it is made
 describe('summaryFor, the archived ones', () => {
   it('are asked of the executor: the web has no folder of theirs', async () => {
-    const asked = vi.fn(async (_caller: unknown, op: string) => (op === 'archive.owners' ? ['alice@x', 'bob@x', 'bob@x'] : []))
+    const asked = vi.fn(async (_caller: unknown, op: string) => (op === 'archive.owners' ? ['alice@x', 'bob@x', 'bob@x'] : op === 'storage.owners' ? null : []))
     vi.doMock('../../services/executor', () => ({ executor: () => ({ call: asked }), systemCaller: (task: string) => ({ sub: 'system', role: 'system', via: 'system', task }) }))
     vi.resetModules()
     try {

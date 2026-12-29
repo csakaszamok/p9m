@@ -76,6 +76,15 @@ async function sizeOf(dir: string): Promise<number> {
   return sum
 }
 
+/** What each archive takes, for its owner's sum. One being deleted, or not to be read, is left out */
+export async function archiveSizes(): Promise<Array<{ owner: string; size: number }>> {
+  const out: Array<{ owner: string; size: number }> = []
+  for (const a of archives()) {
+    try { out.push({ owner: a.owner, size: await sizeOf(a.dir) }) } catch { /* the Archived page shows it without a size */ }
+  }
+  return out
+}
+
 /** Those the caller may see, the newest first */
 export async function listArchives(p: Principal): Promise<ArchivedSandbox[]> {
   const all = archives(), mine = all.filter(a => mayReach(p, a))

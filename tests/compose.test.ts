@@ -32,6 +32,10 @@ describe('docker-compose.yml', () => {
   it.each([['SANDBOX_QUOTA_MAX', ''], ['FILES_MAX_UPLOAD', '100m'], ['ARCHIVE_KEEP', ''], ['USER_CONSOLE', 'advanced']])('gives %s to the web and to the executor', (k, byDefault) => {
     for (const s of ['p9m', 'p9m-executor']) expect(compose.services[s].environment?.[k], s).toBe(`\${${k}:-${byDefault}}`)
   })
+  // The web is told the limit with the count
+  it("gives USER_DISK to the executor, which counts, and to nobody else", () => {
+    for (const [s, { environment }] of Object.entries(compose.services)) expect(environment?.USER_DISK, s).toBe(s === 'p9m-executor' ? '${USER_DISK:-100g}' : undefined)
+  })
   it("deletes a removed sandbox's images after 30 days, unless .env says otherwise, also by an empty value", () => {
     expect(compose.services['p9m-executor'].environment?.REGISTRY_KEEP_DELETED).toBe('${REGISTRY_KEEP_DELETED-30d}')
   })

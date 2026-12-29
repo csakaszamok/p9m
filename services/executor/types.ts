@@ -27,6 +27,14 @@ export interface RemovedName { name: string; owner: string | null; removed_at?: 
  * left of a half-deleted one, without its settings; images: some are left under its name, until images_until (none: for ever); backups: how many are kept
  */
 export interface ArchivedSandbox { id: string; name: string; owner: string; archived_at: string; size: number | null; template?: string; runtime?: string; parts?: true; leftover?: true; images: boolean; images_until?: string; backups: number; deletes_at?: string }
+/**
+ * What an owner has, in bytes. images: of the sandboxes they have; removed_images: of those they had, until
+ * removed_images_until, when the last of them go (missing: some do not go by themselves)
+ */
+export interface OwnerStorage { used: number; sandboxes: number; images: number; removed_images: number; removed_images_until?: string; archives: number }
+/** at: when it was counted; limit: what a user may have in all (USER_DISK), null for no limit; owners: those who have something */
+export interface StorageByOwner { at: string; limit: number | null; owners: Record<string, OwnerStorage> }
+
 /** What was deleted for good */
 export interface DeletedArchive { name: string; owner: string; size: number | null; images: boolean; backups: number }
 

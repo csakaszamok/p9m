@@ -2,15 +2,19 @@ import { isAdminOwner } from './allowlist'
 import { quotaLimit, serverLimit, runningLimit } from './quota'
 import type { Capacity } from './capacity'
 import type { Principal } from './principal'
-import type { HostInfo } from './executor/types'
+import type { HostInfo, OwnerStorage, StorageByOwner } from './executor/types'
 
 export interface Counts { max_running?: number | null; quota: number | null; total: number; free: number | null; running: number; asleep: number; deep_sleep: number; archived: number }
 /** The host's CPU (cores) and memory (bytes): what running sandboxes use now, what their limits reserve, and what the
  *  whole server uses now (`server`: the sandboxes and everything else on the host; absent where it cannot be read); disk
  *  as counted or measured, and whether its limits are hard ones (why: if not, why not; both absent while not known). */
 export interface Resources { cpu: { used: number; reserved: number; host: number; server?: number }; memory: { used: number; reserved: number; host: number; server?: number }; disk: { used: number; over: number; hard?: boolean; why?: string | null }; capacity?: Capacity | null; pool?: HostInfo['pool'] }
+/** What the sandboxes, images and archives of one owner take, of what they may have (limit null: no limit), as counted at `at` */
+export type Storage = OwnerStorage & { limit: number | null; at: string }
 export type Summary = Counts & {
-  by_owner?: Array<Counts & { owner: string }>
+  /** A user's own. null: being counted, ask again in a moment; absent: it could not be asked for */
+  storage?: Storage | null
+  by_owner?: Array<Counts & { owner: string; storage?: Storage | null }>
   /** The admin: SANDBOX_MAX_TOTAL and the users' sandboxes counted against it */
   server_limit?: number | null
   server_used?: number
@@ -24,6 +28,8 @@ interface Deps {
   list: () => Promise<Live>
   /** The owner of every archived (deleted) sandbox */
   archived: () => Promise<string[]>
+  /** null: being counted; undefined: it could not be asked for */
+  storage: () => Promise<StorageByOwner | null | undefined>
   quota: () => number | null
   server: () => number | null
   /** The running limit per user (SANDBOX_QUOTA) */
@@ -36,6 +42,13 @@ const defaultDeps: Deps = {
   list: async () => { const { sandboxService } = await import('./sandbox'); return sandboxService.listSandboxStates((await import('./executor')).systemCaller('summary')) },
   // The executor's to read: no other container has the archive's folder
   archived: async () => { const { executor, systemCaller } = await import('./executor'); return executor().call(systemCaller('summary'), 'archive.owners', {}) },
+  storage: async () => {
+    const { executor, systemCaller } = await import('./executor')
+    try { return await executor().call(systemCaller('summary'), 'storage.owners', {}) } catch (err) {
+      console.error('[storage] what the owners have cannot be asked for:', err instanceof Error ? err.message : err)
+      return undefined
+    }
+  },
   quota: () => quotaLimit(),
   running: () => runningLimit(),
   server: () => serverLimit(),
@@ -93,21 +106,29 @@ function counts(live: Array<{ status: string }>, archived: number, quota: number
   return { quota, total, free: quota === null ? null : Math.max(0, quota - running), running, asleep: total - running - deep_sleep, deep_sleep, archived }
 }
 
+/** Of one owner, to be put into their part of the answer. The admin's own have no limit, as at create */
+function storageOf(all: StorageByOwner | null | undefined, owner: string): { storage?: Storage | null } {
+  if (!all) return all === null ? { storage: null } : {}
+  const none: OwnerStorage = { used: 0, sandboxes: 0, images: 0, removed_images: 0, archives: 0 }
+  return { storage: { ...(Object.hasOwn(all.owners, owner) ? all.owners[owner] : none), limit: isAdminOwner(owner) ? null : all.limit, at: all.at } }
+}
+
 /** A user: their own sandboxes against their quota. The admin: the whole server, and per owner. */
 export async function summaryFor(p: Principal, deps: Deps = defaultDeps): Promise<Summary> {
-  const [live, archived] = await Promise.all([deps.list(), deps.archived()])
+  const [live, archived, storage] = await Promise.all([deps.list(), deps.archived(), deps.storage()])
   // The admin has no quota (as at create)
   const quotaOf = (owner: string) => (isAdminOwner(owner) ? null : deps.quota())
   const server = deps.server()
   // Places on the server (SANDBOX_MAX_TOTAL): the running sandboxes, the admin's too; asleep ones take none
   const used = live.filter(s => s.status === 'running').length
   if (p.role !== 'admin') {
-    return { ...counts(live.filter(s => s.owner === p.sub), archived.filter(o => o === p.sub).length, deps.quota()), max_running: deps.running(), server_full: server !== null && used >= server }
+    return { ...counts(live.filter(s => s.owner === p.sub), archived.filter(o => o === p.sub).length, deps.quota()), max_running: deps.running(), server_full: server !== null && used >= server, ...storageOf(storage, p.sub) }
   }
-  const owners = [...new Set([...live.map(s => s.owner), ...archived])].sort()
+  // Also who has only images of removed sandboxes left
+  const owners = [...new Set([...live.map(s => s.owner), ...archived, ...Object.keys(storage?.owners ?? {})])].sort()
   return {
     ...counts(live, archived.length, null),
-    by_owner: owners.map(owner => ({ owner, ...counts(live.filter(s => s.owner === owner), archived.filter(o => o === owner).length, quotaOf(owner)), max_running: isAdminOwner(owner) ? null : deps.running() })),
+    by_owner: owners.map(owner => ({ owner, ...counts(live.filter(s => s.owner === owner), archived.filter(o => o === owner).length, quotaOf(owner)), max_running: isAdminOwner(owner) ? null : deps.running(), ...storageOf(storage, owner) })),
     server_limit: server,
     server_used: used,
     resources: await deps.resources(live, p),

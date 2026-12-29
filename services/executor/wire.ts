@@ -233,6 +233,7 @@ export const OP_SCHEMAS: Schemas = {
 
   'sandboxes.list': s(object({ name }, { optional: ['name'] })),
   'archive.owners': s(none),
+  'storage.owners': s(none),
   'archive.list': s(none),
   'archive.delete': s(object({ id: LINE(255), typed: LINE(200), images: own, backups: own }, { optional: ['images', 'backups'] })),
   'sandboxes.pause': s(none),

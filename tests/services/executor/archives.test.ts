@@ -14,7 +14,7 @@ vi.mock('../../../services/backup/restoreJobs', async orig => ({ ...await orig<o
 const audit = vi.hoisted(() => ({ events: [] as Record<string, unknown>[] }))
 vi.mock('../../../services/audit/index', async orig => ({ ...await orig<object>(), recordEvent: async (e: Record<string, unknown>) => { audit.events.push(e); return null } }))
 
-const { listArchives, deleteArchive, deleteOldArchives } = await import('../../../services/executor/archives')
+const { archiveSizes, listArchives, deleteArchive, deleteOldArchives } = await import('../../../services/executor/archives')
 const { archivedOwners, forgetArchivedOwners } = await import('../../../services/executor/archived')
 const names = await import('../../../services/executor/nameOwners')
 const { beginRemoval } = await import('../../../services/executor/removals')
@@ -75,6 +75,18 @@ beforeEach(() => {
 })
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs() })
 afterAll(() => { for (const t of tops) fs.rmSync(t, { recursive: true, force: true }) })
+
+describe('what the archives take', () => {
+  it('each with its owner, what cannot be read left out', async () => {
+    archive('shop', ANN); archive('blog', BOB)
+    const lost = archive('lost', BOB)
+    const real = fs.promises.readdir.bind(fs.promises) as (...a: unknown[]) => Promise<never>
+    vi.spyOn(fs.promises, 'readdir').mockImplementation(((dir: string, ...a: unknown[]) => String(dir).includes(lost) ? Promise.reject(new Error('EACCES')) : real(dir, ...a)) as never)
+    const sizes = await archiveSizes()
+    expect(sizes.map(s => s.owner).sort()).toEqual([ANN, BOB])
+    for (const s of sizes) expect(s.size).toBeGreaterThan(5000)
+  })
+})
 
 describe('the list of archives', () => {
   it('each user has their own, the newest first; the admin everyone\'s; a token for one sandbox none', async () => {

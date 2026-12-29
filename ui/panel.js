@@ -991,6 +991,16 @@
     return `<p class="ov-suggest">Suggested server limit: <strong>${cap.suggested}</strong> running <span class="muted">· ${why}</span>${over}</p>`
   }
 
+  const byDay = at => new Date(at).toLocaleDateString()
+  /** What a user has in all, of what they may have. st null: being counted */
+  function storageBox(st) {
+    const all = !st ? '<p class="muted">being counted</p>'
+      : `<div class="ov-storage">${st.limit ? meter(st.used, st.limit) : ''}<strong>${fmtBytes(st.used)}</strong>${st.limit ? ` of ${fmtBytes(st.limit)}` : ''}</div>
+        <p class="ov-note">sandboxes ${fmtBytes(st.sandboxes)} · images ${fmtBytes(st.images)} · archives ${fmtBytes(st.archives)}</p>
+        ${st.removed_images ? `<p class="ov-note">images of deleted sandboxes ${fmtBytes(st.removed_images)}, ${st.removed_images_until ? `the last go on ${byDay(st.removed_images_until)}` : 'until you delete them with their archive, or the admin does'}</p>` : ''}`
+    return `<section class="ov-box"><h2>Storage</h2>${all}</section>`
+  }
+
   function overviewHtml(sum, list, ctx) {
     const name = n => esc(ctx.shortName ? ctx.shortName(n) : n)
     const sorts = ctx.sorts || {}
@@ -1029,7 +1039,7 @@
         listHref(ctx.isAdmin ? 'status=running' : '')),
       card('asleep', 'Asleep', dot('asleep'), c.asleep, ctx.isAdmin ? 'wake on the next request' : 'wake on the next request · not counted', listHref(ctx.isAdmin ? 'status=exited' : '')),
       card('deep', 'Deep sleep', dot('deep'), c.deep_sleep, 'containers freed, data kept · not counted', listHref(ctx.isAdmin ? 'status=deep_sleep' : '')),
-      card('archived', 'Archived', dot('archived'), c.archived, 'deleted, kept, not counted', '/archived'),
+      card('archived', 'Archived', dot('archived'), c.archived, !ctx.isAdmin && sum.storage && sum.storage.limit ? 'deleted, kept · count in your storage' : 'deleted, kept, not counted', '/archived'),
       ...(over.length || full.length ? [card('warn', 'Disk', '⚠', over.length + full.length, [over.length ? `${over.length} over its disk limit` : '', full.length ? `${full.length} almost full` : ''].filter(Boolean).join(' · '), listHref(''))] : []),
       ...(bk && (bk.problems || bk.upkeep) ? [card('warn', 'Backups', '⚠', bk.problems || 'failed', [bk.problems ? `${bk.problems} with a problem` : '', bk.upkeep ? 'the upkeep failed' : ''].filter(Boolean).join(' · '), '#ov-backups')] : []),
     ]
@@ -1074,14 +1084,18 @@
         { label: 'Owner', value: o => ownerName(o.owner) }, { label: 'Sandboxes', desc: true, value: o => o.total },
         { label: 'Running', desc: true, value: o => o.running }, { label: 'Asleep', desc: true, value: o => o.asleep },
         { label: 'Deep sleep', cls: 'ov-hide', desc: true, value: o => o.deep_sleep }, { label: 'Archived', cls: 'ov-hide', desc: true, value: o => o.archived },
+        ...(owners.some(o => o.storage !== undefined) ? [{ label: 'Storage', desc: true, title: 'Sandboxes, images and archives together', value: o => o.storage ? o.storage.used : null }] : []),
       ]
+      const storageCell = st => st === undefined ? '' : `<td>${st === null ? '<span class="muted">being counted</span>'
+        : `${st.limit ? meter(st.used, st.limit) : ''}${fmtBytes(st.used)}${st.limit ? ` <span class="muted">/ ${fmtBytes(st.limit)}</span>` : ''}`}</td>`
       const ownerRows = sortRows(owners, ownerCols, sorts['ov-owners']).map(o => {
         const qb = o.quota === null ? '' : `<span class="ov-qbar${o.running >= o.quota ? ' full' : ''}"><span style="width:${Math.min(100, o.running / o.quota * 100).toFixed(1)}%"></span></span>`
-        return `<tr><td><a href="/admin?owner=${encodeURIComponent(o.owner)}">${esc(o.owner === 'admin' ? 'admin API' : o.owner)}</a></td><td>${o.total}</td><td>${qb}${dot('running small')}${o.running} / ${o.quota === null ? '∞' : o.quota}${o.quota !== null && o.max_running !== undefined && o.max_running !== o.quota ? ` (+${o.max_running === null ? '∞' : o.max_running - o.quota})` : ''}</td><td>${dot('asleep small')}${o.asleep}</td><td class="ov-hide">${dot('deep small')}${o.deep_sleep}</td><td class="ov-hide">${o.archived}</td></tr>`
+        return `<tr><td><a href="/admin?owner=${encodeURIComponent(o.owner)}">${esc(o.owner === 'admin' ? 'admin API' : o.owner)}</a></td><td>${o.total}</td><td>${qb}${dot('running small')}${o.running} / ${o.quota === null ? '∞' : o.quota}${o.quota !== null && o.max_running !== undefined && o.max_running !== o.quota ? ` (+${o.max_running === null ? '∞' : o.max_running - o.quota})` : ''}</td><td>${dot('asleep small')}${o.asleep}</td><td class="ov-hide">${dot('deep small')}${o.deep_sleep}</td><td class="ov-hide">${o.archived}</td>${storageCell(o.storage)}</tr>`
       }).join('')
       if (sum.backups) out += backupsOverview(sum.backups, list, ctx)
       out += `<section class="ov-box"><h2>Per owner</h2><div class="ov-tablewrap"><table class="ov-table"><thead>${headRow('ov-owners', ownerCols, sorts['ov-owners'])}</thead><tbody${moreList('ov-owners', 'owners')}>${ownerRows}</tbody></table></div><p class="ov-note">An owner opens All sandboxes, filtered to them.</p></section>`
-    } else if (list.length) {
+    } else if (sum.storage !== undefined) out += storageBox(sum.storage)
+    if (!ctx.isAdmin && list.length) {
       const label = { running: 'running', exited: 'asleep', deep_sleep: 'deep sleep' }
       const cls = { running: 'running', deep_sleep: 'deep' }
       const cols = [

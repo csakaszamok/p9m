@@ -555,6 +555,8 @@ services:
       # How long a removed sandbox's images stay in the registry (whole days; off or empty: for ever). Without the colon: set
       # to nothing in .env it is off, as ARCHIVE_KEEP is
       REGISTRY_KEEP_DELETED: ${REGISTRY_KEEP_DELETED-30d}
+      # What one user's sandboxes, images and archives may take together (0: no limit). Shown, nothing is refused above it
+      USER_DISK: ${USER_DISK:-100g}
       SLEEP_PRUNE: ${SLEEP_PRUNE:-on}
       # What every sandbox's name begins with (<prefix>-<name>). Not to be changed once there are sandboxes
       SANDBOX_PREFIX: ${SANDBOX_PREFIX:-p9m}

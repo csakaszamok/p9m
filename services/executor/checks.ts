@@ -61,7 +61,7 @@ export const SYSTEM_OPS: Record<SystemTask, readonly OpName[]> = {
   disk: [],
   hub: ['sandboxes.list', 'inner.apps'],
   quota: ['sandboxes.list'],
-  summary: ['host.info', 'sandboxes.list', 'archive.owners', 'sandbox.state', 'sandbox.usage', 'sandbox.disk'],
+  summary: ['host.info', 'sandboxes.list', 'archive.owners', 'storage.owners', 'sandbox.state', 'sandbox.usage', 'sandbox.disk'],
   'web-start': ['host.info', 'host.webNetworks'],
   events: ['events.drain', 'sandbox.quiet', 'sandbox.removalDone', 'sandbox.removalPending'],
   // What a sandbox showed when it last ran, kept in its folder (the web cannot write there): lastSeen.ts
@@ -108,6 +108,7 @@ export const ACCESS: Record<OpName, Who> = {
 
   'sandboxes.list': 'list',
   'archive.owners': 'system',
+  'storage.owners': 'system',
   // The handlers give each what is theirs, and a token deletes none (archives.ts)
   'archive.list': 'open',
   'archive.delete': 'open',

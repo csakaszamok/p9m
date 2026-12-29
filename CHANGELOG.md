@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- **What each user has in all:** the Overview shows a user what their sandboxes, images and archives take together, of the 100 GB one user may have (`USER_DISK`; `0`: no limit), and the admin sees it for every owner, in the new column **Storage**. Nothing is refused above it yet ([What a user has in all](docs/resources.md#what-a-user-has-in-all)).
+
 ## [0.29.10-preview] - 2026-12-29
 
 The images of removed sandboxes no longer fill the registry for ever, and many sleeping sandboxes cost the server less. Take this release's `docker-compose.yml`.
