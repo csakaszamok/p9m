@@ -1549,7 +1549,11 @@ describe('panelKey: what the panel is drawn from', () => {
     const key = P.panelKey({ ...base, disk })
     expect(P.panelKey({ ...base, disk: { ...disk, used: 6e9, measured_at: '2026-12-19T18:11:35.000Z', hard: { ...disk.hard, files: 101 } } })).toBe(key)
     expect(P.panelKey({ ...base, disk: { ...disk, limit: 30e9 } })).not.toBe(key)
+    // The dialog of the limits is filled from it, with what the limit does to this sandbox
     expect(JSON.parse(key).disk.limit).toBe(20e9)
+    const kinds = [disk, { ...disk, hard: undefined, waits: true }, { ...disk, hard: undefined }].map(d => [P.diskLimitKind(JSON.parse(P.panelKey({ ...base, disk: d })).disk), P.diskLimitKind(d)])
+    for (const [inDialog, real] of kinds) expect(inDialog).toBe(real)
+    expect(new Set(kinds.map(([k]) => k)).size).toBe(3)
   })
   it('changes when the countdown starts or stops, and when anything else changes', () => {
     expect(P.panelKey({ ...base, stops_at: null, stops_in: undefined })).not.toBe(P.panelKey(base))

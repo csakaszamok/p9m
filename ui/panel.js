@@ -1146,7 +1146,7 @@
    */
   const panelKey = s => JSON.stringify({ ...s, stops_in: undefined, deep_sleep_in: undefined,
     stops_at: s.stops_at != null || s.stops_in != null, deep_sleep_at: s.deep_sleep_at != null || s.deep_sleep_in != null,
-    usage: undefined, disk: s.disk && { limit: s.disk.limit }, claude_login: s.claude_login?.stored })
+    usage: undefined, disk: s.disk && { limit: s.disk.limit, hard: !!s.disk.hard, waits: !!s.disk.waits }, claude_login: s.claude_login?.stored })
   // ---------- the New dialog ----------
   /** What the New dialog asks for: data is its form's; begins: the sleep times it opened with (untouched ones are the server's) */
   function newSandboxBody(data, innerStack, begins) {
