@@ -449,7 +449,7 @@ describe('check-host.sh: gVisor', () => {
   it.each([
     ['{"path":"/x/runsc"}'],
     ['{"path":"/x/runsc","runtimeArgs":["--net-raw"]}'],
-    [`{"path":"/x/runsc","runtimeArgs":${GVISOR_FLAGS.replace(']', ',"--debug"]')}}`],
+    [`{"path":"/x/runsc","runtimeArgs":${JSON.stringify([...JSON.parse(GVISOR_FLAGS), '--debug'])}}`],
   ])('an entry of another kind, %s: fails', entry => {
     expect(ofGvisor({ entry })).toMatch(/^fail Docker's runtime gvisor does not have the flags.*install-gvisor\.sh/m)
   })
@@ -523,7 +523,7 @@ function ofWritable(o: { env?: string; roots?: string; os?: string | null; harde
   try {
     const run = [
       'set -uo pipefail', `${reads}${hardened}D=$(cd .. && pwd -P)`, 'echo "$D"',
-      `printf '%s\\n' "${o.env ?? ''}" "HOST_MOUNT_ROOTS=${(o.roots ?? '$D/srv/a,$D/srv/b').replace(/"/g, '\\"')}" > .env`,
+      `printf '%s\\n' "${o.env ?? ''}" "HOST_MOUNT_ROOTS=${(o.roots ?? '$D/srv/a,$D/srv/b').replace(/["\\]/g, '\\$&')}" > .env`,
       ': > mountinfo', ...mounts, 'P9M_MOUNTINFO=mountinfo', ...stubs, `${wanted}${part}`,
     ].join('\n')
     const [at, ...lines] = execFileSync('bash', ['-c', run], { cwd: path.join(dir, 'p9m'), encoding: 'utf8' }).split('\n').filter(Boolean)
