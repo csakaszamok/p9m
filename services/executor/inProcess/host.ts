@@ -6,7 +6,7 @@ const PROJECT = 'com.docker.compose.project'
 const SERVICE = 'com.docker.compose.service'
 
 /** Refused by name to anyone but the admin (checks.ts), and left out where all of them are asked for */
-export const ADMINS_FACTS: ReadonlyArray<keyof HostInfo> = ['load', 'pool', 'openPorts']
+export const ADMINS_FACTS: ReadonlyArray<keyof HostInfo> = ['load', 'pool', 'openPorts', 'hardDisk']
 
 /** How each fact of the host is found. Only what is asked for: some of them take a throw-away container. */
 const FACTS: { [K in keyof HostInfo]: (runtime: string | undefined, caller: Caller) => Promise<HostInfo[K]> } = {
@@ -37,6 +37,10 @@ const FACTS: { [K in keyof HostInfo]: (runtime: string | undefined, caller: Call
     const project = await ownStack()
     if (!project) throw new Error("Purgatorium's own container is not one of docker compose's")
     return openPortsOf(await dockerode().listContainers({ filters: JSON.stringify({ label: [`${PROJECT}=${project}`] }) }))
+  },
+  hardDisk: async () => {
+    const disks = await (await import('../../hardDisk')).hardDisks()
+    return disks && { hard: disks.hard, why: disks.why }
   },
 }
 

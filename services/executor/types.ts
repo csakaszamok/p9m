@@ -100,6 +100,8 @@ export interface HostInfo {
   pool: { wanted: number; ready: number; filling: boolean; why?: string; memory: number | null; stuck: Array<{ name: string; failures: number; error: string }> }
   /** The admin's only: Purgatorium's own ports that other machines reach past Traefik's entrances for them, as `<address>:<port> (<service>)`; the strict mode needs none */
   openPorts: string[]
+  /** The admin's only: whether the kernel holds sandboxes to their disk limits here; why: if not, why not. null: not known now */
+  hardDisk: { hard: boolean; why: string | null } | null
 }
 
 /** A container of a compose project: its service, its state (running, exited, created...) and why its start failed. */

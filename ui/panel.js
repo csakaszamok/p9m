@@ -128,16 +128,42 @@
     return `${fmtBytes(d.used)}: ${parts.sort((a, b) => rank(a) - rank(b)).map(([n, b]) => `${label(n)} ${fmtBytes(b)}`).join(', ')}`
   }
 
-  // The list's Disk cell: the last background measurement (du of its volumes and its containers' writable layers,
-  // at most every 15 min while it runs, a large one less often), never waited for. Its limit only warns.
+  // d.hard: the kernel holds the sandbox to its limit, and to a number of files; without it the limit only warns
+  const shareOf = (used, max) => max ? Math.round(used / max * 100) : 0
+  const filesShare = d => d.hard ? shareOf(d.hard.files, d.hard.files_held) : 0
+  /** 2: 95% of its disk limit or more, 1: 80%, else 0; the meter's colours */
+  function diskLevel(d) {
+    const share = d && d.used !== null ? Math.max(shareOf(d.used, d.limit), filesShare(d)) : 0
+    return share >= 95 ? 2 : share >= 80 ? 1 : 0
+  }
+  /** Marked with ⚠: over its limit, or soon it cannot write any more */
+  const diskMarked = d => !!d && (d.over || !!d.hard && diskLevel(d) === 2)
+  /** What is wrong and what to do, as text; '' for nothing */
+  function diskAdvice(d) {
+    const level = diskLevel(d)
+    if (d.over && !d.hard) return 'Over its disk limit: clean up unused images and volumes in the sandbox (docker system prune). Nothing is stopped.'
+    if (!d.hard || !level) return ''
+    const what = d.over ? 'Over its disk limit' : level === 2 ? 'Almost full' : 'Filling up'
+    const end = !d.over && filesShare(d) > shareOf(d.used, d.limit)
+      ? `it has ${d.hard.files.toLocaleString('en')} files, and ${d.hard.files_held.toLocaleString('en')} are the most it can have`
+      : `at ${fmtBytes(d.hard.held)} nothing more can be written`
+    return `${what}: ${end}. Delete what is not needed, such as unused images and volumes in the sandbox (docker system prune), or have the admin raise its limit.`
+  }
+  /** On a server with hard limits: this one's, or that of some of its files, comes with its next start */
+  const diskWaits = d => !d.waits ? '' : d.hard ? 'Some of its files do not count yet: they do from its next start.' : 'Its disk limit only warns until its next start.'
+
+  /** Under the limit's field: what the limit does to this sandbox */
+  const diskLimitKind = d => d.hard ? 'counts at once: above it nothing more can be written' : d.waits ? 'a warning only until its next start, then a hard limit' : 'a warning only: nothing is stopped or refused'
+
+  // The list's Disk cell: the kernel's count, or the last background measurement (du of its volumes and its containers'
+  // writable layers, at most every 15 min while it runs, a large one less often), never waited for
   function diskCell(s, now = Date.now()) {
     const d = s.disk
     if (!d) return '<span class="muted">—</span>'
     if (d.used === null) return '<span class="muted" title="measured in the background, within a few minutes">measuring…</span>'
-    const at = d.measured_at ? parseCreated(d.measured_at) : null
-    const parts = diskBreakdown(d)
-    const title = `${fmtBytes(d.used)} of ${fmtBytes(d.limit)}${at ? `, measured ${relativeAge(at, now)}` : ''}${d.over ? ': over its disk limit' : ''}${parts ? `\n${parts}` : ''}`
-    return `<span${d.over ? ' class="warn"' : ''} title="${esc(title)}">${d.over ? '⚠ ' : ''}${fmtBytes(d.used)}</span>`
+    const at = d.measured_at && !d.hard ? parseCreated(d.measured_at) : null
+    const title = [`${fmtBytes(d.used)} of ${fmtBytes(d.limit)}${at ? `, measured ${relativeAge(at, now)}` : ''}`, diskBreakdown(d), diskAdvice(d), diskWaits(d)].filter(Boolean).join('\n')
+    return `<span${['', ' class="warn"', ' class="disk-full"'][diskLevel(d)]} title="${esc(title)}">${diskMarked(d) ? '⚠ ' : ''}${fmtBytes(d.used)}</span>`
   }
 
   // ---------- sortable tables: a column is { label, value(row), desc, cls, title } ----------
@@ -514,13 +540,14 @@
   }
 
   function resourcesTable(s) {
-    if (!s.limits) return s.disk ? table(['', 'Now', 'Limit'], [diskRow(s.disk)]) : '<p class="muted">no limit</p>'
+    const notes = s.disk ? diskNotes(s.disk) : ''
+    if (!s.limits) return s.disk ? table(['', 'Now', 'Limit'], [diskRow(s.disk)]) + notes : '<p class="muted">no limit</p>'
     const live = s.status === 'running' && s.usage
     return table(['', 'Now', 'Limit'], [
       `<tr><td>CPU</td><td>${live ? `${meter(s.usage.cpu, s.limits.cpus)}${s.usage.cpu.toFixed(2)}` : '<span class="muted">—</span>'}</td><td>${s.limits.cpus} CPUs</td></tr>`,
       `<tr><td>Memory</td><td>${live ? `${meter(s.usage.memory, s.limits.memory)}${fmtBytes(s.usage.memory)}` : '<span class="muted">—</span>'}</td><td>${fmtBytes(s.limits.memory)}</td></tr>`,
       ...(s.disk ? [diskRow(s.disk)] : []),
-    ]) + (s.disk?.over ? '<p class="warn">⚠ Over its disk limit: clean up unused images and volumes in the sandbox (<code>docker system prune</code>). Nothing is stopped.</p>' : '')
+    ]) + notes
   }
 
   /** After an unmount: one that was asleep and has no containers since (the answer's deep_sleep, not_moved); '' for none */
@@ -567,12 +594,17 @@
     return `<div class="app-names"><h3>App names</h3>${ctx.isAdmin ? '' : list}${form}</div>`
   }
 
-  // Measured from outside now and then while running (once after it stops), a large one only every few hours, so its age
-  // stands beside it: a warning, never a stop
+  function diskNotes(d) {
+    const advice = diskAdvice(d), waits = diskWaits(d)
+    return (advice ? `<p class="${diskLevel(d) === 2 ? 'disk-full' : 'warn'}">⚠ ${esc(advice).replace('docker system prune', '<code>$&</code>')}</p>` : '') + (waits ? `<p class="muted">${esc(waits)}</p>` : '')
+  }
+
+  // The kernel's count is of now. Else it is measured from outside now and then while running (once after it stops), a
+  // large one only every few hours, so its age stands beside it
   function diskRow(d) {
     const now = d.used === null ? '<span class="muted">not measured yet</span>'
-      : `${meter(d.used, d.limit)}${d.over ? '⚠ ' : ''}${fmtBytes(d.used)}${d.measured_at ? ` <span class="muted">(measured ${relativeAge(new Date(d.measured_at))})</span>` : ''}`
-    const title = [d.measured_at ? `measured ${new Date(d.measured_at).toLocaleString()}` : '', diskBreakdown(d)].filter(Boolean).join('\n')
+      : `${meter(d.used, d.limit)}${diskMarked(d) ? '⚠ ' : ''}${fmtBytes(d.used)}${d.measured_at && !d.hard ? ` <span class="muted">(measured ${relativeAge(new Date(d.measured_at))})</span>` : ''}`
+    const title = [d.hard ? `${d.hard.files.toLocaleString('en')} of ${d.hard.files_held.toLocaleString('en')} files` : d.measured_at ? `measured ${new Date(d.measured_at).toLocaleString()}` : '', diskBreakdown(d)].filter(Boolean).join('\n')
     const when = title ? ` title="${esc(title)}"` : ''
     return `<tr><td>Disk</td><td${when}>${now}</td><td>${fmtBytes(d.limit)}</td></tr>`
   }
@@ -972,7 +1004,7 @@
       : max !== null && c.running >= max ? 'limit reached: Wake lets you choose one to put to sleep'
       : max === q ? `${q - c.running} more can run`
       : c.running >= q ? `above the ${q} guaranteed · ${room}` : `${q - c.running} more guaranteed · ${room}`
-    const over = list.filter(s => s.disk && s.disk.over)
+    const over = list.filter(s => s.disk?.over), full = list.filter(s => !s.disk?.over && diskMarked(s.disk))
     // Backups on the server (the admin): a problem, or a failed upkeep, gets a card at the top
     const bk = ctx.isAdmin && sum.backups ? { problems: list.filter(s => s.backup && s.backup.problem).length, upkeep: !!sum.backups.upkeep && sum.backups.upkeep.result === 'failed' } : null
     const cards = [
@@ -984,7 +1016,7 @@
       card('asleep', 'Asleep', dot('asleep'), c.asleep, ctx.isAdmin ? 'wake on the next request' : 'wake on the next request · not counted', listHref(ctx.isAdmin ? 'status=exited' : '')),
       card('deep', 'Deep sleep', dot('deep'), c.deep_sleep, 'containers freed, data kept · not counted', listHref(ctx.isAdmin ? 'status=deep_sleep' : '')),
       card('archived', 'Archived', dot('archived'), c.archived, 'deleted, kept, not counted', '/archived'),
-      ...(over.length ? [card('warn', 'Disk', '⚠', over.length, `${over.length} over its disk limit`, listHref(''))] : []),
+      ...(over.length || full.length ? [card('warn', 'Disk', '⚠', over.length + full.length, [over.length ? `${over.length} over its disk limit` : '', full.length ? `${full.length} almost full` : ''].filter(Boolean).join(' · '), listHref(''))] : []),
       ...(bk && (bk.problems || bk.upkeep) ? [card('warn', 'Backups', '⚠', bk.problems || 'failed', [bk.problems ? `${bk.problems} with a problem` : '', bk.upkeep ? 'the upkeep failed' : ''].filter(Boolean).join(' · '), '#ov-backups')] : []),
     ]
     // The admin's bar is the server's places: running sandboxes against the limit (asleep ones take none); otherwise the split of the list
@@ -1016,9 +1048,13 @@
         : '<p class="muted">not available</p>'
       const top = list.filter(s => s.disk && s.disk.used !== null).sort((a, b) => b.disk.used - a.disk.used).slice(0, 4)
       const disk = r ? `<div class="ov-big">${fmtBytes(r.disk.used)}</div><div class="muted">used by ${list.length} sandbox${list.length === 1 ? '' : 'es'}${r.disk.over ? ` · <span class="warn">⚠ ${r.disk.over} over its limit</span>` : ''}</div>` : ''
-      const topList = `<ul class="ov-top3">${top.map(s => `<li class="${s.disk.over ? 'over' : ''}"><span>${s.disk.over ? '⚠ ' : ''}${name(s.name)}</span><span class="bar"><span style="width:${Math.min(100, s.disk.used / s.disk.limit * 100).toFixed(1)}%"></span></span><span class="v">${fmtBytes(s.disk.used)}</span></li>`).join('')}</ul>`
+      const topList = `<ul class="ov-top3">${top.map(s => `<li class="${diskMarked(s.disk) ? 'over' : ''}"><span>${diskMarked(s.disk) ? '⚠ ' : ''}${name(s.name)}</span><span class="bar"><span style="width:${Math.min(100, s.disk.used / s.disk.limit * 100).toFixed(1)}%"></span></span><span class="v">${fmtBytes(s.disk.used)}</span></li>`).join('')}</ul>`
+      // Why its limits only warn here, or which sandboxes have no hard one yet
+      const waiting = list.filter(s => s.disk?.waits)
+      const limits = r?.disk.hard === false ? (r.disk.why ? `<p class="ov-note">The disk limits only warn here: ${esc(r.disk.why)}. On a Linux server <code>check-host.sh</code> says how to get hard ones.</p>` : '')
+        : waiting.length ? `<p class="ov-note">Their hard disk limit, or that of some of their files, comes with their next start: ${waiting.slice(0, 10).map(s => name(s.name)).join(', ')}${waiting.length > 10 ? ` and ${waiting.length - 10} more` : ''}.</p>` : ''
       out += `<div class="ov-grid2"><section class="ov-box"><h2>Host resources</h2>${res}<p class="ov-note">Solid: what running sandboxes use now${r && typeof r.cpu.server === 'number' ? '; lighter: the rest of the server (Purgatorium, Traefik, Docker, the system)' : ''}. Striped: what their limits reserve. Asleep sandboxes use nothing.</p>${readyLines(r && r.pool)}${suggestion(r && r.capacity, sum.server_limit)}</section>
-        <section class="ov-box"><h2>Disk</h2>${disk}${topList}</section></div>`
+        <section class="ov-box"><h2>Disk</h2>${disk}${topList}${limits}</section></div>`
       const owners = (sum.by_owner || []).map(o => ({ ...o, ...countsOf(list.filter(s => (s.owner || 'admin') === o.owner), o.quota, o.archived) }))
       const ownerCols = [
         { label: 'Owner', value: o => ownerName(o.owner) }, { label: 'Sandboxes', desc: true, value: o => o.total },
@@ -1038,7 +1074,7 @@
         { label: 'Name', value: s => ctx.shortName ? ctx.shortName(s.name) : s.name }, { label: 'Status', value: statusValue },
         { label: 'Disk', desc: true, value: diskValue },
       ]
-      out += `<section class="ov-box"><h2>Your sandboxes</h2><div class="ov-tablewrap"><table class="ov-table"><thead>${headRow('ov-mine', cols, sorts['ov-mine'])}</thead><tbody${moreList('ov-mine', 'sandboxes')}>${sortRows(list, cols, sorts['ov-mine']).map(s => `<tr${keepRow(s.disk && s.disk.over)}><td><strong>${name(s.name)}</strong></td><td>${dot(`${cls[s.status] || 'asleep'} small`)}${label[s.status] || esc(s.status)}</td><td>${s.disk && s.disk.used !== null ? `${s.disk.over ? '⚠ ' : ''}${fmtBytes(s.disk.used)} <span class="muted">/ ${fmtBytes(s.disk.limit)}</span>` : '<span class="muted">—</span>'}</td></tr>`).join('')}</tbody></table></div></section>`
+      out += `<section class="ov-box"><h2>Your sandboxes</h2><div class="ov-tablewrap"><table class="ov-table"><thead>${headRow('ov-mine', cols, sorts['ov-mine'])}</thead><tbody${moreList('ov-mine', 'sandboxes')}>${sortRows(list, cols, sorts['ov-mine']).map(s => `<tr${keepRow(diskMarked(s.disk))}><td><strong>${name(s.name)}</strong></td><td>${dot(`${cls[s.status] || 'asleep'} small`)}${label[s.status] || esc(s.status)}</td><td>${s.disk && s.disk.used !== null ? `${diskMarked(s.disk) ? '⚠ ' : ''}${fmtBytes(s.disk.used)} <span class="muted">/ ${fmtBytes(s.disk.limit)}</span>` : '<span class="muted">—</span>'}</td></tr>`).join('')}</tbody></table></div></section>`
     }
     return out
   }
@@ -1110,7 +1146,7 @@
    */
   const panelKey = s => JSON.stringify({ ...s, stops_in: undefined, deep_sleep_in: undefined,
     stops_at: s.stops_at != null || s.stops_in != null, deep_sleep_at: s.deep_sleep_at != null || s.deep_sleep_in != null,
-    usage: undefined, disk: s.disk && { limit: s.disk.limit }, claude_login: s.claude_login?.stored })
+    usage: undefined, disk: s.disk && { limit: s.disk.limit, hard: !!s.disk.hard, waits: !!s.disk.waits }, claude_login: s.claude_login?.stored })
   // ---------- the New dialog ----------
   /** What the New dialog asks for: data is its form's; begins: the sleep times it opened with (untouched ones are the server's) */
   function newSandboxBody(data, innerStack, begins) {
@@ -1150,7 +1186,7 @@
 
   /** A sandbox of the list that is shown however far down it is: being made, or marked with a warning */
   const mustShow = s => !!(s.status === 'creating' || s.start_error || (s.apps_stale && !s.starting) || s.not_moved
-    || s.backup?.problem || s.disk?.over || Number(s.egress?.waiting) > 0)
+    || s.backup?.problem || diskMarked(s.disk) || Number(s.egress?.waiting) > 0)
 
   // ---------- several sandboxes of the list at once ----------
   const STILL = ['running', 'starting', 'creating']
@@ -1203,7 +1239,7 @@ ${certificate ? `$certificate = Get-ChildItem Cert:\\CurrentUser\\My | Where-Obj
     }
   }
 
-  const api = { archivesPicked, goesIn, archiveColumns, archiveKept, archiveTotal, backupCount, certificateOpens, certificateColumns, invitationColumns, certificateState, certificateNote, certificateLevels, CERTIFICATES_OFF, certificateFile, connectTexts, groupOf, groupResult, keptAs, mustShow, moreList, newSandboxBody, runtimeOption, unnamedKey, nowNamed, pendingRows, alsoUnmounted, nowInDeepSleep, gonePanel, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, portsUnchanged, TCP_WARNING, backupsSection, backupsOverview, backupMark, movedMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, removedNamesBox, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, diskBreakdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS, wakingHtml }
+  const api = { diskLimitKind, archivesPicked, goesIn, archiveColumns, archiveKept, archiveTotal, backupCount, certificateOpens, certificateColumns, invitationColumns, certificateState, certificateNote, certificateLevels, CERTIFICATES_OFF, certificateFile, connectTexts, groupOf, groupResult, keptAs, mustShow, moreList, newSandboxBody, runtimeOption, unnamedKey, nowNamed, pendingRows, alsoUnmounted, nowInDeepSleep, gonePanel, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, portsUnchanged, TCP_WARNING, backupsSection, backupsOverview, backupMark, movedMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, removedNamesBox, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, diskBreakdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS, wakingHtml }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mPanel = api
 })(typeof window !== 'undefined' ? window : globalThis)

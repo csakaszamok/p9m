@@ -395,8 +395,8 @@ export const SANDBOX_VIEW_BODY = `
     <label>CPUs<input name="cpus" required inputmode="decimal"></label>
     <label>Memory<input name="memory" required placeholder="4g"></label>
     <small class="muted" data-resource-ceiling></small>
-    <div data-disk-field hidden><label>Warn above disk use of<input name="disk" placeholder="20g"></label>
-    <small class="muted">a warning only: nothing is stopped or refused</small></div>
+    <div data-disk-field hidden><label>Disk<input name="disk" placeholder="20g"></label>
+    <small class="muted" data-disk-limit-kind></small></div>
     <p class="error" data-resource-error hidden></p>
     <div class="actions"><button value="cancel" formnovalidate>Cancel</button><button class="primary" value="save">Save</button></div>
   </form>

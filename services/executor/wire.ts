@@ -228,7 +228,7 @@ type Schemas = { [K in OpName]: Check<OpIn<K>> }
 const s = (c: Check<unknown>) => c as Check<never>
 
 export const OP_SCHEMAS: Schemas = {
-  'host.info': s(object({ want: arrayOf(oneOf('resources', 'runtimes', 'defaultRuntime', 'runtimeMissing', 'os', 'apiVersion', 'diskFree', 'desktopWindows', 'kvm', 'load', 'instant', 'pool', 'openPorts'), 20), runtime: LINE(63) }, { optional: ['want', 'runtime'] })),
+  'host.info': s(object({ want: arrayOf(oneOf('resources', 'runtimes', 'defaultRuntime', 'runtimeMissing', 'os', 'apiVersion', 'diskFree', 'desktopWindows', 'kvm', 'load', 'instant', 'pool', 'openPorts', 'hardDisk'), 20), runtime: LINE(63) }, { optional: ['want', 'runtime'] })),
   'host.webNetworks': s(none),
 
   'sandboxes.list': s(object({ name }, { optional: ['name'] })),

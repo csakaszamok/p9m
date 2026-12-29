@@ -434,6 +434,7 @@ body.logs-page [data-log] { flex: 1; min-height: 0; overflow-y: auto; padding: 6
 .panel-table td.k { color: var(--muted); width: 34% }
 .ok { color: var(--ok) }
 .warn { color: var(--warn) }
+.disk-full { color: var(--err-text) }
 .danger-zone { margin-top: 16px; border-top: 1px solid var(--err-zone); padding-top: 10px }
 .danger-zone h3 { margin: 0 0 8px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--err-soft) }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap }
