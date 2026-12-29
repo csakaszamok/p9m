@@ -137,7 +137,7 @@ export const ACCESS: Record<OpName, Who> = {
 
   'sandbox.setLimits': 'named',
   'sandbox.setSleep': 'named',
-  'sandbox.setDiskLimit': 'named',
+  'sandbox.setDiskLimit': 'admin',
   'sandbox.setMounts': 'admin',
 
   'sandbox.setAuthorizedKeys': 'named',

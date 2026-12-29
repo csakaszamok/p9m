@@ -102,6 +102,8 @@ export async function measureOnce(deps: {
   busy?: (name: string) => boolean
   /** When its last start began (ms), if this process knows of one */
   wokenAt?: (name: string) => number | undefined
+  /** The kernel counts what it uses: never measured */
+  counted?: (name: string) => boolean
   now?: () => Date
   intervalMs?: number
 }): Promise<void> {
@@ -126,6 +128,7 @@ export async function measureOnce(deps: {
   // Held: its volumes are being backed up or restored
   const off = (name: string) => holdOf(name) !== null || !!deps.busy?.(name)
   const due = all.flatMap(({ name, status }) => {
+    if (deps.counted?.(name)) return []
     const last = s.get(name)
     const running = status === 'running'
     // An entry kept before the parts were: once more, also an asleep one
@@ -254,8 +257,14 @@ export function startDiskSampler(): void {
   const tick = () => {
     if (busy) return
     busy = true
-    Promise.all([import('./executor/list'), import('./executor/busy')])
-      .then(([{ sandboxStates }, { changing, wokenAtOf }]) => measureOnce({ list: sandboxStates, measure: measureVolumes, layers: containerLayers, busy: changing, wokenAt: wokenAtOf }))
+    Promise.all([import('./executor/list'), import('./executor/busy'), import('./hardDisk')])
+      .then(async ([{ sandboxStates }, { changing, wokenAtOf }, { hardDisks, sameLimits }]) => {
+        const disks = await hardDisks()
+        // Not known now which ones the kernel counts: none is measured for nothing
+        if (!disks) return
+        await sameLimits(disks)
+        await measureOnce({ list: sandboxStates, measure: measureVolumes, layers: containerLayers, busy: changing, wokenAt: wokenAtOf, counted: n => disks.hard && !!disks.sandboxes[n]?.held })
+      })
       .catch(err => console.error('[disk]', err instanceof Error ? err.message : err))
       .finally(() => { busy = false })
   }

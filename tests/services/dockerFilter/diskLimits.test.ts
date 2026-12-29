@@ -286,6 +286,49 @@ describe("a sandbox's container", () => {
   })
 })
 
+describe('what Purgatorium asks and changes', () => {
+  const held = { bytes: 20 * GB, files: 5 }
+  const numbered = () => listed({ 'p9m-abc': { id: 1000000, limit: null, held, containers: [] } })
+  it("each sandbox's use comes from p9m-quota; Docker is not asked", async () => {
+    numbered()
+    const said = { hard: true, why: null, sandboxes: { 'p9m-abc': { used: { bytes: 7, files: 1 }, limit: null, held } } }
+    quotaAnswer = () => ({ status: 200, body: said })
+    const f = await filter(), a = await f.p9m('GET', '/p9m/disks')
+    expect([a.status, JSON.parse(a.body), seen]).toEqual([200, said, ['quota uses']])
+  })
+  it('where nothing holds it says so, and why, without p9m-quota', async () => {
+    const f = await filter({ quota: false }), ask = async () => JSON.parse((await f.p9m('GET', '/p9m/disks')).body) as object
+    expect(await ask()).toMatchObject({ hard: false, sandboxes: {} })
+    fs.writeFileSync(file, JSON.stringify({ hard: false, why: 'no project quotas', sandboxes: {} }))
+    expect(await ask()).toEqual({ hard: false, why: 'no project quotas', sandboxes: {} })
+  })
+  it('it is an error, at once, while p9m-quota does not run', async () => {
+    numbered()
+    const f = await filter({ quota: false, waitMs: 20_000 })
+    expect((await f.p9m('GET', '/p9m/disks')).status).toBe(500)
+  })
+  it('another limit goes to p9m-quota; one without a number yet has none to change', async () => {
+    numbered()
+    quotaAnswer = () => ({ status: 200, body: { limited: true } })
+    const f = await filter(), change = async (name: string, body: object) => { const a = await f.p9m('POST', `/p9m/disks/${name}`, body); return [a.status, JSON.parse(a.body)] }
+    expect(await change('p9m-abc', { limit: 30 * GB })).toEqual([200, { limited: true }])
+    expect(await change('p9m-abc', { limit: null })).toEqual([200, { limited: true }])
+    expect(await change('p9m-old', { limit: 30 * GB })).toEqual([200, { limited: false }])
+    expect(bodies).toEqual([{ sandbox: 'p9m-abc', limit: 30 * GB }, { sandbox: 'p9m-abc', limit: null }])
+    expect((await change('p9m-abc', { limit: '30g' }))[0]).toBe(403)
+    quotaAnswer = () => ({ status: 500, body: { error: 'limit: Input/output error' } })
+    expect(await change('p9m-abc', { limit: 1 })).toEqual([500, { message: "docker-filter: the sandbox's disk limit could not be set: limit: Input/output error" }])
+  })
+  it('only so, and only for Purgatorium', async () => {
+    numbered()
+    const f = await filter()
+    expect((await f.p9m('POST', '/p9m/disks', {})).status).toBe(405)
+    expect((await f.p9m('GET', '/p9m/disks/p9m-abc')).status).toBe(405)
+    for (const url of ['/p9m/disks/../x', '/p9m/disks?x=1', '/v1.54/p9m/disks']) expect((await f.p9m('GET', url)).status).toBe(403)
+    expect([(await f.sablier('GET', '/p9m/disks')).status, (await f.sablier('POST', '/p9m/disks/p9m-abc', { limit: 1 })).status, seen]).toEqual([403, 403, []])
+  })
+})
+
 describe('a removed sandbox', () => {
   it('has its number until its last volume is gone', async () => {
     has(ID('a'))

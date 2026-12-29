@@ -405,6 +405,28 @@ describe('measureOnce', () => {
     expect(diskOf('p9m-b', composePath).used).toBe(30 * G)
   })
 
+  describe('where the kernel counts', () => {
+    const at = '2026-01-02T00:00:00.000Z', held = { bytes: 21 * G, files: 9 }
+    const disks = (more: object = {}, hard = true) => ({ hard, why: null, at, sandboxes: { 'p9m-a': { used: { bytes: 20.5 * G, files: 7 }, limit: null, held, ...more } } })
+    it('its number is the use, with what holds the sandbox', () => {
+      const composePath = tempCompose(compose()), info = { limit: 20 * G, used: 20.5 * G, parts: null, paths: {}, measured_at: at, over: true, hard: { held: 21 * G, files: 7, files_held: 9 } }
+      expect(diskOf('p9m-a', composePath, disks())).toEqual(info)
+      expect(diskOf('p9m-a', composePath, disks({ unfinished: true }))).toEqual({ ...info, waits: true })
+    })
+    it('one that has no limit yet says so, with its last measurement; elsewhere nothing changes', async () => {
+      await measureOnce({ list: async () => [{ name: 'p9m-old', status: 'exited' }, { name: 'p9m-a', status: 'exited' }], measure: async () => ({ docker_data: G }), now: () => t0, intervalMs: 1 })
+      expect(diskOf('p9m-old', '/none', disks())).toMatchObject({ used: G, measured_at: t0.toISOString(), waits: true })
+      expect(diskOf('p9m-a', '/none', disks({ held: null, unfinished: true }))).toMatchObject({ used: G, waits: true })
+      expect(diskOf('p9m-a', '/none', disks({}, false))).toEqual(diskOf('p9m-a', '/none'))
+      expect(diskOf('p9m-a', '/none')).not.toHaveProperty('waits')
+    })
+    it('it is not measured', async () => {
+      const measure = vi.fn(async () => ({ docker_data: G }))
+      await measureOnce({ list: async () => ['p9m-a', 'p9m-old'].map(name => ({ name, status: 'running' })), measure, counted: n => n === 'p9m-a', now: () => t0 })
+      expect(measure.mock.calls.map(c => (c as unknown[])[0])).toEqual(['p9m-old'])
+    })
+  })
+
   it('a failed measurement leaves the last one and does not stop the round', async () => {
     const measure = vi.fn(async (n: string) => { if (n === 'p9m-a') throw new Error('no volume'); return { docker_data: G } })
     await measureOnce({ list: async () => [{ name: 'p9m-a', status: 'running' }, { name: 'p9m-b', status: 'running' }], measure, now: () => t0, intervalMs: 1 })

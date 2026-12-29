@@ -88,9 +88,13 @@ expect start '{"sandbox":"p9m-a"}' '{"limited":true}'
 pass "its next container gets the number all the same, and a little room to start"
 
 echo "---- numbered while something writes there"
-touch "$L/diff/$MARK"
-expect container "$(container 2147483648)" '{"limited":true}'
+expect limit '{"sandbox":"p9m-a","limit":2147483648}' '{"limited":true}'
 [ "$(limit_of 1000000)" = 2097152 ] || fail "the admin's limit is $(limit_of 1000000) KB"
+# What it uses, as the kernel says it
+writes "$L/diff" 50 >/dev/null; sync
+uses=$(ask uses '{}' | jq -c '.sandboxes["p9m-a"] | [.used.bytes / 1024, .limit, .held.bytes]')
+[ "$uses" = "[$(quota -P -w --show-mntpoint --hide-device 1000000 2>/dev/null | awk -v fs="$FS" '$1 == fs { print $2 + 0 }'),2147483648,2147483648]" ] || fail "it says that p9m-a uses $uses"
+rm "$L/diff/big"
 expect sandbox '{"sandbox":"p9m-b","fresh":true}' '{"limited":true}'
 # Room for all that is written below
 setquota -P 1000001 0 2097152 0 200000 "$FS"

@@ -14,5 +14,7 @@ runs:
         sudo test -s "$f" || echo '{}' | sudo tee "$f" >/dev/null
         sudo jq '."registry-mirrors" = ["https://mirror.gcr.io"]' "$f" | sudo tee "$f.new" >/dev/null
         sudo mv "$f.new" "$f"
+        # systemd starts docker 3 times in a minute at most, and it may have been started just now
+        sudo systemctl reset-failed docker
         sudo systemctl restart docker
         docker info --format '{{json .RegistryConfig.Mirrors}}' | grep -q mirror.gcr.io

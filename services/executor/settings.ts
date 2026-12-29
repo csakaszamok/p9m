@@ -2,8 +2,9 @@ import fs from 'fs'
 import path from 'path'
 import { memoryTooSmall } from '../capacity'
 import { composeDown, composeUpService } from '../compose'
-import { withDiskLimit } from '../diskUsage'
+import { diskLimitIn, withDiskLimit } from '../diskUsage'
 import { containerStats, updateResources } from '../docker'
+import { setHardLimit } from '../hardDisk'
 import { assertNotHeld } from '../hold'
 import { modeOf } from '../dockerFilter/p9mProxy'
 import { ownFolderProblem, rootsBeside, type OwnFolder } from '../dockerFilter/ownFolders'
@@ -86,8 +87,14 @@ async function sleepNow(
   return { settings: readSleepSettings(after, name) as SleepSettings, renew: idleChanged && status === 'running' }
 }
 
+/** Where the kernel holds the sandbox to its limit it does so at once, whether it runs or not, and it is in its compose file */
 export async function setDiskLimit(name: string, bytes: number, composePath = composePathOf(name)): Promise<void> {
-  await fileTurn(name, async () => rewriteSandboxFile(composePath, withDiskLimit(fs.readFileSync(composePath, 'utf8'), bytes)))
+  await fileTurn(name, async () => {
+    const changed = () => withDiskLimit(fs.readFileSync(composePath, 'utf8'), bytes)
+    // First the kernel, which may refuse. It can take a while, and others write the file too: it is read again after it
+    await setHardLimit(name, diskLimitIn(changed()))
+    rewriteSandboxFile(composePath, changed())
+  })
 }
 
 export interface MountDeps {

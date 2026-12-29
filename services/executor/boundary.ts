@@ -11,7 +11,7 @@ export const EXECUTOR_ONLY = [
   'services/egress/migration.ts', 'services/egress/beforeStart.ts', 'services/egress/renew.ts', 'services/egress/moveNote.ts', 'services/egress/gatewayImage.ts', 'services/egress/noImage.ts', 'services/egress/dropped.ts',
   'services/backup/restic.ts', 'services/backup/run.ts', 'services/backup/restore.ts', 'services/backup/serverRestore.ts',
   'services/backup/scheduler.ts', 'services/backup/upkeep.ts', 'services/backup/requests.ts', 'services/backup/claim.ts',
-  'services/holdWrite.ts', 'services/lockWrite.ts', 'services/backup/stateWrite.ts', 'services/diskSampler.ts',
+  'services/holdWrite.ts', 'services/lockWrite.ts', 'services/backup/stateWrite.ts', 'services/diskSampler.ts', 'services/hardDisk.ts',
   // The sandboxes' registry passwords: the executor checks them, and signs (executor/registryToken.ts)
   'services/registryPasswords.ts', 'services/passwordHash.ts',
 ]
