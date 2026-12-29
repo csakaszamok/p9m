@@ -49,12 +49,13 @@ The sandbox list has a **Disk** column with the last measurement (hover: the lim
 
 ### The hard disk limit
 
-On a Linux server whose disks have [project quotas](https://csakaszamok.github.io/p9m/0.29/install/#a-hard-disk-limit-per-sandbox), the disk limit of a new sandbox is a hard one: the kernel stops what writes above it, inside the sandbox and in its inner containers, with `Disk quota exceeded` (on XFS `No space left on device`). The other sandboxes go on. Removing files makes room again.
+On a Linux server whose disks have [project quotas](https://csakaszamok.github.io/p9m/0.29/install/#a-hard-disk-limit-per-sandbox), a sandbox's disk limit is a hard one: the kernel stops what writes above it, inside the sandbox and in its inner containers, with `Disk quota exceeded` (on XFS `No space left on device`). The other sandboxes go on. Removing files makes room again.
 
 - **Everything counts together:** the volumes, the container's own files, Docker's files for it, and the sandbox's SSH host keys.
 - **The number of files is limited too:** one per 8 KB of the limit, about 2.6 million for 20 GB.
 - **`p9m-quota` sets the limits,** a small service that only `docker-filter` can ask. A new sandbox does not start without its limit: if `p9m-quota` does not run, making one fails and says so. Sandboxes that have their limit wake up all the same, but for one in deep sleep, whose container is made anew.
-- **A limit that the admin changes** counts from the next time the sandbox's container is made anew, such as a wake from deep sleep. Do not lower it by more than 1 GB below what the sandbox uses: it could not start then, until the limit is raised again.
+- **A limit that the admin changes** counts from the next time the sandbox's container is made anew, such as a wake from deep sleep.
+- **A sandbox that uses more than its limit,** because the limit was lowered or came later than its files, may use 1 GB more than it does now. When it uses less, its next start brings it down to its limit.
 - **A full sandbox still starts,** so its owner can remove files: it gets 100 MB more for the first two minutes.
 - **With the `sysbox` runtimes** a few system folders that Sysbox keeps on the server itself, such as `/var/lib/kubelet`, do not count yet.
-- **Sandboxes made before the quotas were on** have only the warning, as on a server without quotas and on Docker Desktop.
+- **Sandboxes made before the quotas were on** get their hard limit at their next start: a wake, a stop and a start, or **Restart** in the console. A restart of the server does not count. That start goes through all of the sandbox's files once: a few seconds, or minutes for millions of files. Until then they have only the warning, as on a server without quotas and on Docker Desktop. `docker compose logs p9m-quota` names those that still wait. If it does not work, the sandbox starts without a hard limit, and `docker-filter` logs why. While its files are still being gone through it does not start, and neither when that stopped halfway: its next start tries again, and `docker compose logs p9m-quota` says what went wrong. A path of more than 8 KB is too long for it, for example, as with thousands of folders inside each other: remove those on the server.
