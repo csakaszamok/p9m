@@ -758,9 +758,12 @@ if $docker_ok; then
   # A hard disk limit per sandbox needs project quotas wherever its files are (scripts/enable-disk-quota.sh)
   if [ "$(dk info --format '{{.OperatingSystem}}' 2>/dev/null)" != 'Docker Desktop' ]; then
     quota_seen=' ' quota_on='' quota_off='' quota_never=''
+    PATH=$PATH:/usr/sbin:/sbin # modinfo, for others than root
     for d in "$root" "$root/volumes" /var/lib/containerd "$PWD/opt/sandboxes"; do
-      [ -d "$d" ] || continue
-      read -r dev type options < <(findmnt -nrvo SOURCE,FSTYPE,OPTIONS --target "$d" 2>/dev/null | tail -1)
+      # Docker's folder is closed to others than root: a disk mounted in it is in the mount table all the same
+      quota_by=--target
+      if [ ! -d "$d" ]; then findmnt -n --mountpoint "$d" >/dev/null 2>&1 || continue; quota_by=--mountpoint; fi
+      read -r dev type options < <(findmnt -nrvo SOURCE,FSTYPE,OPTIONS $quota_by "$d" 2>/dev/null | tail -1)
       case "$quota_seen" in *" $dev "*) continue ;; esac
       quota_seen="$quota_seen$dev "
       # ext4 tells of the ones written into the file system only here

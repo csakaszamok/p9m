@@ -39,19 +39,26 @@ quota_step() {
 # the quotas off, and the server starts as it did without them.
 [ "${1:-}" = prereqs ] && exit 0
 . /scripts/functions
-set -f
+. /scripts/local
 nl='
 '
 say() { echo "p9m-disk-quota: $*" > /dev/kmsg; }
 for disk in $DISKS; do
-  case "$disk" in root) name=$ROOT ;; *) name=UUID=$disk ;; esac
-  # Another disk than the root can come a little later
-  left=10
-  until dev=$(resolve_device "$name") && [ -n "$dev" ]; do
-    [ "$left" -gt 0 ] || break
-    left=$((left - 1)); sleep 1
-  done
+  set +f; dev=
+  if [ "$disk" = root ]; then
+    # Waits for it, and puts a RAID or LVM together, as the start itself does after this
+    name=$ROOT; DEV=
+    local_device_setup "$ROOT" "root file system" false && dev=$DEV
+  else
+    # Another disk can come a little later
+    name=UUID=$disk left=10
+    until dev=$(resolve_device "$name") && [ -n "$dev" ]; do
+      [ "$left" -gt 0 ] || break
+      left=$((left - 1)); sleep 1
+    done
+  fi
   [ -n "$dev" ] || { say "$name is not there"; continue; }
+  set -f # what the programs say goes into one line, as it is
   info=$(tune2fs -l "$dev" 2>&1)
   features=${info#*Filesystem features:}; features=" ${features%%"$nl"*} "
   on=; case "$features" in *" project "*) on=1 ;; esac
@@ -98,6 +105,8 @@ quota_next_kernel() {
   k=$(for k in "$QUOTA_BOOT"/vmlinuz-*; do [ ! -e "$k" ] || echo "${k##*/vmlinuz-}"; done | sort -V | tail -1)
   echo "${k:-$(uname -r)}"
 }
+# quota_has TEXT FEATURE: whether `tune2fs -l` names it
+quota_has() { [[ " $(sed -n 's/^Filesystem features: *//p' <<< "$1") " == *" $2 "* ]]; }
 quota_module() { modinfo -k "$1" quota_v2 >/dev/null 2>&1; }
 
 # quota_packages KERNEL: the packages apt has that bring the module: one that later kernels come with too, and this one's
@@ -115,6 +124,24 @@ quota_packages() {
   done
 }
 
+# quota_images KERNEL: whether every kernel's initramfs has the step, and KERNEL's, the next one's, the module too.
+# If not, it says what is wrong
+quota_images() {
+  local k image inside
+  [ -s "$QUOTA_BOOT/initrd.img-$1" ] || { echo "the kernel $1, which starts next, has no initramfs ($QUOTA_BOOT/initrd.img-$1): is $QUOTA_BOOT full?"; return 1; }
+  for k in "$QUOTA_BOOT"/vmlinuz-*; do
+    k=${k##*/vmlinuz-}; image=$QUOTA_BOOT/initrd.img-$k
+    [ -e "$image" ] || continue
+    inside=$(lsinitramfs "$image" 2>/dev/null) || { echo "$image cannot be read"; return 1; }
+    if [[ $inside != *"scripts/local-premount/$QUOTA_NAME"* || $inside != *sbin/tune2fs* || $inside != *sbin/e2fsck* ]]; then
+      echo "$image does not have the step"; return 1
+    fi
+    if [ "$k" = "$1" ] && [[ $inside != *quota_v2.ko* ]] && [ "$(modinfo -k "$k" -n quota_v2 2>/dev/null)" != '(builtin)' ]; then
+      echo "$image does not have the module quota_v2"; return 1
+    fi
+  done
+}
+
 quota_stop() { echo "enable-disk-quota: $1" >&2; exit 1; }
 
 main() {
@@ -127,16 +154,19 @@ main() {
     esac
   done
   [ "$(id -u)" = 0 ] || quota_stop "run as root (sudo bash $0)"
+  grep -qs 'ghcr\.io/csakaszamok/p9m:' docker-compose.yml || quota_stop "run it in Purgatorium's folder, where its docker-compose.yml is"
   local c docker_root
   for c in docker findmnt; do command -v "$c" >/dev/null || quota_stop "$c is missing"; done
   if [ "$(docker info --format '{{.OperatingSystem}}' 2>/dev/null)" = 'Docker Desktop' ]; then quota_stop "Docker Desktop's disk cannot be prepared: this is for a Linux server"; fi
   docker_root=$(docker info --format '{{.DockerRootDir}}' 2>/dev/null) && [ -n "$docker_root" ] || quota_stop "Docker does not answer: start it, then run this again"
 
   # The file systems the sandboxes' files are on
-  local folder dev type at options info state root_dev uuid seen=' ' disks='' off='' xfs='' refused=''
+  local folder dev type at options info state root_dev uuid here seen=' ' disks='' off='' xfs='' refused=''
+  # Its folder may not be there yet
+  here=$PWD/opt/sandboxes; until [ -d "$here" ]; do here=${here%/*}; done
   root_dev=$(findmnt -nrvo SOURCE /)
   echo "== The disks with the sandboxes' files"
-  for folder in "$docker_root" "$docker_root/volumes" /var/lib/containerd "$PWD/opt/sandboxes"; do
+  for folder in "$docker_root" "$docker_root/volumes" /var/lib/containerd "$here"; do
     [ -d "$folder" ] || continue
     read -r dev type at options < <(findmnt -nrvo SOURCE,FSTYPE,TARGET,OPTIONS --target "$folder" | tail -1)
     case "$seen" in *" $dev "*) continue ;; esac
@@ -150,9 +180,13 @@ main() {
     uuid=root
     if [ "$dev" != "$root_dev" ] && [ "$type" = ext4 ]; then
       uuid=$(sed -n 's/^Filesystem UUID: *//p' <<< "$info")
-      case "$(readlink -f "$dev")" in
-        /dev/dm-* | /dev/md*) [ "$state" != can ] || state="no it is on LVM, RAID or encryption, which are not there yet when this has to be done (only for the system disk)" ;;
+      case "$state:$(lsblk -dno TYPE "$dev" 2>/dev/null)" in
+        no* | *:disk | *:part) ;;
+        *) state="no it is on LVM, RAID or encryption, which are not there yet when this has to be done (only for the system disk)" ;;
       esac
+      if [[ $state != no* ]] && grep -rqsE '^[[:space:]]*MODULES=("|)dep' "$QUOTA_INITRAMFS/initramfs.conf" "$QUOTA_INITRAMFS/conf.d"; then
+        state="no the server's start does not know this disk so early (MODULES=dep in $QUOTA_INITRAMFS)"
+      fi
     fi
     case "$state" in
       on) echo "  $dev (${type}, $at): the quotas are on"; [ "$type" != ext4 ] || disks="$disks $uuid" ;;
@@ -165,7 +199,6 @@ main() {
     esac
   done
   [ -z "$refused" ] || quota_stop "nothing was changed: without quotas on every one of these disks a sandbox's disk limit stays a warning"
-  disks=${disks# }
   if [ -z "$disks" ]; then
     [ -z "$xfs" ] || quota_stop "nothing was changed: do the above by hand"
     echo "Nothing to do."; exit 0
@@ -178,13 +211,25 @@ main() {
   if grep -rqsE '^[^#]*GRUB_FORCE_PARTUUID=[^[:space:]]' "$QUOTA_GRUB/grub" "$QUOTA_GRUB/grub.d"; then
     quota_stop "this server starts without its initramfs (GRUB_FORCE_PARTUUID in $QUOTA_GRUB/grub.d): take that line out, run update-grub, then run this again. Nothing was changed"
   fi
-  local hook=$QUOTA_INITRAMFS/hooks/$QUOTA_NAME step=$QUOTA_INITRAMFS/scripts/local-premount/$QUOTA_NAME kernel packages=''
+  local hook=$QUOTA_INITRAMFS/hooks/$QUOTA_NAME step=$QUOTA_INITRAMFS/scripts/local-premount/$QUOTA_NAME kernel packages='' wrong
+  # A disk of an earlier run that still has them keeps its place in the step: without it no later kernel could take them off
+  for uuid in $(sed -n 's/^DISKS="\(.*\)"$/\1/p' "$step" 2>/dev/null); do
+    case " $disks " in *" $uuid "*) continue ;; esac
+    if [ "$uuid" = root ]; then dev=$root_dev; else dev=$(findfs "UUID=$uuid" 2>/dev/null) || continue; fi
+    if quota_has "$(tune2fs -l "$dev" 2>/dev/null)" project; then disks="$disks $uuid"; fi
+  done
+  disks=$(printf '%s\n' $disks | sort -u | paste -sd' ' -)
   kernel=$(quota_next_kernel)
   if ! quota_module "$kernel"; then
     packages=$(quota_packages "$kernel" | paste -sd' ' -)
     [ -n "$packages" ] || quota_stop "the kernel $kernel has no module quota_v2, and apt knows no package with it: install a kernel that has it (Debian: linux-image-amd64 instead of linux-image-cloud-amd64), then run this again. Nothing was changed"
-  elif [ -z "$off" ] && [ -x "$step" ] && [ "$(cat "$step")" = "$(quota_step "$disks")" ]; then
+  elif [ -z "$off" ] && [ -x "$step" ] && [ "$(cat "$step")" = "$(quota_step "$disks")" ] && quota_images "$kernel" >/dev/null; then
     echo "Nothing to do: the kernel $kernel has the module, and the step at the server's start is there."; exit 0
+  fi
+
+  # The new kernel and its initramfs
+  if [ -n "$packages" ] && [ "$(df -Pm "$QUOTA_BOOT" | awk 'NR == 2 { print $4 }')" -lt 300 ]; then
+    quota_stop "$QUOTA_BOOT has less than 300 MB free, too little for another kernel: remove old ones (apt-get autoremove), then run this again. Nothing was changed"
   fi
 
   echo "== What this does"
@@ -199,15 +244,16 @@ main() {
     case "$answer" in y|Y|yes) ;; *) echo "Nothing was changed."; exit 1 ;; esac
   fi
 
+  local dont='Do not restart the server before this script runs to its end: put right what it says, then run it again'
   if [ -n "$packages" ]; then
     echo "== Installing $packages"
     # needrestart would restart what uses an upgraded library, Docker among it: not here
+    export NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive
+    apt-get update -qq || quota_stop "apt-get update failed (above). Nothing was changed"
     # shellcheck disable=SC2086 # one word per package
-    { NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive apt-get update -qq &&
-      NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $packages >/dev/null; } ||
-      quota_stop "apt-get could not install them (above): the quotas stay off"
+    apt-get install -y -qq --no-install-recommends $packages >/dev/null || quota_stop "apt-get could not install them (above). $dont"
     kernel=$(quota_next_kernel)
-    quota_module "$kernel" || quota_stop "the kernel $kernel, which starts next, still has no module quota_v2: the quotas stay off"
+    quota_module "$kernel" || quota_stop "the kernel $kernel, which starts next, still has no module quota_v2: the step was not made, and with this kernel there are no quotas"
   fi
 
   echo "== The step at the server's start"
@@ -216,16 +262,8 @@ main() {
   quota_step "$disks" > "$step"
   chmod 755 "$hook" "$step"
   # Every kernel's: an older one, started by hand, must be able to take the quotas off too
-  update-initramfs -u -k all || quota_stop "update-initramfs failed (above). Do not restart the server before this script runs to its end: put right what it says, then run it again"
-  local image inside
-  for image in "$QUOTA_BOOT"/initrd.img-*; do
-    [ -f "$image" ] || continue
-    inside=$(lsinitramfs "$image")
-    if [[ $inside != *"scripts/local-premount/$QUOTA_NAME"* || $inside != *sbin/tune2fs* || $inside != *sbin/e2fsck* ]] ||
-      { [ "$image" = "$QUOTA_BOOT/initrd.img-$kernel" ] && [[ $inside != *quota_v2.ko* ]] && [ "$(modinfo -k "$kernel" -n quota_v2)" != '(builtin)' ]; }; then
-      quota_stop "$image does not have the step. Do not restart the server before this script runs to its end"
-    fi
-  done
+  update-initramfs -u -k all || quota_stop "update-initramfs failed (above). $dont"
+  wrong=$(quota_images "$kernel") || quota_stop "$wrong. $dont"
   echo
   echo "Ready. Restart the server when it suits you (sudo reboot): that start takes some seconds longer, and the sandboxes"
   echo "come back as after any restart. Then ./check-host.sh says under Disk whether the quotas are on."

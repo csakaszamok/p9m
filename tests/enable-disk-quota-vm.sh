@@ -10,7 +10,8 @@ REPO=$PWD SYSTEM=${SYSTEM:-noble} PART=${PART:-on}
 case "$PART" in on|no-module) ;; *) echo "PART is on or no-module"; exit 2 ;; esac
 case "$SYSTEM" in
   noble|jammy) url=https://cloud-images.ubuntu.com/$SYSTEM/current; image=$SYSTEM-server-cloudimg-amd64.img sums=SHA256SUMS sum=sha256sum ;;
-  trixie) url=https://cloud.debian.org/images/cloud/trixie/latest; image=debian-13-generic-amd64.qcow2 sums=SHA512SUMS sum=sha512sum ;;
+  # One build: Debian's mirrors do not all have the same one as "latest"
+  trixie) url=https://cloud.debian.org/images/cloud/trixie/20261217-2695; image=debian-13-generic-amd64-20261217-2695.qcow2 sums=SHA512SUMS sum=sha512sum ;;
   *) echo "SYSTEM is noble, jammy or trixie"; exit 2 ;;
 esac
 RED='\033[0;31m'; GREEN='\033[0;32m'; RESET='\033[0m'
@@ -63,7 +64,7 @@ echo '{"data-root":"/data/docker"}' > /etc/docker/daemon.json
 apt-get -qq update; apt-get -qq install -y --no-install-recommends docker.io quota >/dev/null 2>&1
 docker info --format '{{.DockerRootDir}}'; uname -r
 IN
-tar -C "$REPO" -c check-host.sh scripts/enable-disk-quota.sh | vm tar -C /root/p9m -x || fail "the scripts"
+tar -C "$REPO" -c docker-compose.yml check-host.sh scripts/enable-disk-quota.sh | vm tar -C /root/p9m -x || fail "the scripts"
 are off "a new server"; expect 'no project quotas on'
 T=600 vm 'cd /root/p9m && bash scripts/enable-disk-quota.sh --yes' && pass "the script ran" || fail "the script"
 are off "before the restart"; expect 'prepared on'

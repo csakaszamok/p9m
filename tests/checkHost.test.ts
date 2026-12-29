@@ -990,19 +990,20 @@ function ofPorts(env: string, busy: string[] = []): string {
 
 /**
  * What it says of project quotas. disks: a folder's file system, as findmnt has it (the others are on the first one);
- * proc: /proc/fs/ext4/<device>/options; kernels: those installed, module: those with quota_v2
+ * proc: /proc/fs/ext4/<device>/options; kernels: those installed, module: those with quota_v2; hidden: the disk mounted at
+ * Docker's volumes folder, which this user cannot see
  */
-function ofQuotas(o: { disks: Record<string, string>; proc?: Record<string, string>; step?: boolean; kernels?: string[]; module?: string[]; desktop?: boolean }): string {
+function ofQuotas(o: { disks: Record<string, string>; proc?: Record<string, string>; step?: boolean; kernels?: string[]; module?: string[]; desktop?: boolean; hidden?: string }): string {
   const part = /^ {2}# A hard disk limit per sandbox needs[^]*?^ {2}fi\n(?=fi\n)/m.exec(script)![0]
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'check-host-')))
-  for (const d of ['p9m/opt/sandboxes', 'docker/volumes', 'boot', 'etc/scripts/local-premount', ...Object.keys(o.proc ?? {}).map(d => `proc/${d}`)]) fs.mkdirSync(path.join(dir, d), { recursive: true })
+  for (const d of ['p9m/opt/sandboxes', o.hidden ? 'docker' : 'docker/volumes', 'boot', 'etc/scripts/local-premount', ...Object.keys(o.proc ?? {}).map(d => `proc/${d}`)]) fs.mkdirSync(path.join(dir, d), { recursive: true })
   for (const [d, options] of Object.entries(o.proc ?? {})) fs.writeFileSync(path.join(dir, 'proc', d, 'options'), options)
   for (const k of o.kernels ?? ['6.8.0-9-generic', '6.8.0-10-generic']) fs.writeFileSync(path.join(dir, 'boot', `vmlinuz-${k}`), '')
   if (o.step) fs.writeFileSync(path.join(dir, 'etc/scripts/local-premount/p9m-disk-quota'), '')
   const run = [
     'set -uo pipefail', ...['ok', 'warn', 'fail', 'hint'].map(f => `${f}() { echo "${f} $1 -> \${2:-}"; }`), 'has() { :; }',
     `dk() { echo '${o.desktop ? 'Docker Desktop' : 'Ubuntu 24.04.5 LTS'}'; }`,
-    `findmnt() { case "\${!#}" in ${Object.entries(o.disks).map(([d, is]) => `${d}) echo '${is}';;`).join(' ')} esac; }`,
+    `findmnt() { case "$*" in *'--mountpoint '*/docker/volumes) echo '${o.hidden ?? ''}'; ${o.hidden ? 'return' : 'return 1'};; *--mountpoint*) return 1;; esac; case "\${!#}" in ${Object.entries(o.disks).map(([d, is]) => `${d}) echo '${is}';;`).join(' ')} esac; }`,
     `modinfo() { case ' ${(o.module ?? ['6.8.0-10-generic']).join(' ')} ' in *" $2 "*) ;; *) return 1;; esac; }`,
     'cd ..; P9M_PROC_EXT4=$PWD/proc P9M_BOOT=$PWD/boot P9M_INITRAMFS=$PWD/etc root=$PWD/docker; cd p9m', part,
   ].join('\n')
@@ -1028,6 +1029,10 @@ describe('check-host.sh: project quotas, for a hard disk limit per sandbox', () 
     const out = ofQuotas({ disks: { '*/sandboxes': '/dev/sda1 ext4 rw', '*': '/dev/sdb1 xfs rw,prjquota' }, proc: { sda1: 'rw\n' } })
     expect(out).toMatch(/^hint no project quotas on \/dev\/sda1 \(ext4\):/)
     expect(out).not.toMatch(/sdb1|^ok/m)
+  })
+  it('a disk of its own for the volumes, in a folder closed to this user: looked at all the same', () => {
+    const out = ofQuotas({ disks: ext4, proc: { sda1: 'prjquota\n', sdc1: 'rw\n' }, hidden: '/dev/sdc1 ext4 rw' })
+    expect(out).toMatch(/^hint no project quotas on \/dev\/sdc1 \(ext4\):/)
   })
   it('XFS by its mount option', () => {
     expect(ofQuotas({ disks: { '*': '/dev/sdb1 xfs rw,noquota' } })).toMatch(/^hint no project quotas on \/dev\/sdb1 \(xfs\)/)

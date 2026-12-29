@@ -278,7 +278,7 @@ curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.28.0/check-ho
 
 A hard [disk limit](resources.md#disk) needs *project quotas* on the file systems with the sandboxes' files: Docker's data and Purgatorium's folder. On ext4 they can only be turned on while the disk is not mounted, and for the system disk that is before the server has started. `enable-disk-quota.sh` prepares this. **Today it is a preparation only:** Purgatorium does not set such limits yet, and `SANDBOX_DISK` still only warns.
 
-It works on **ext4 on Ubuntu 22.04, 24.04 and Debian** (Ubuntu 26.04 is not supported yet). On XFS it changes nothing, and says which mount option goes where. Other file systems, such as btrfs and ZFS, cannot have the limit.
+It works on **ext4 on Ubuntu 22.04, 24.04 and Debian** (Ubuntu 26.04 is not supported yet). On XFS it changes nothing, and says which mount option goes where. Other file systems, such as btrfs and ZFS, cannot have the limit. It is tried on servers with plain disks; a system disk on LVM, RAID or encryption is not tried yet, and any other disk on these is refused.
 
 Take a snapshot or a backup of the server first. The script is a file of the release from 0.29.9-preview on, and in a clone it is in `scripts/`. Run it in the `p9m` folder:
 
