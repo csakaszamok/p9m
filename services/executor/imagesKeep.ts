@@ -11,21 +11,23 @@ import { clearName, removedNames } from './nameOwners'
 import type { RemovedName } from './types'
 
 /**
- * The images of removed sandboxes go from the registry by themselves, REGISTRY_KEEP_DELETED after the removal. Nobody
- * but the admin reaches them then, and no sandbox gets the name again but by a restore of its own backup under its old
- * name: so they stay as long as its backups do. The name stays its owner's (nameOwners.ts).
+ * The images of removed sandboxes go from the registry by themselves, REGISTRY_KEEP_DELETED after the removal. No new
+ * sandbox gets the name; a restore of the sandbox's own backup may, under its old name: so the images stay as long as
+ * its backups do. The name stays its owner's (nameOwners.ts).
  */
 
 /** After it is set or changed nothing goes for as long as it says, a week at the least */
 const clock = keepClock('images-keep.json', () => imagesKeepMs(), keep => Math.max(WEEK, keep))
 
-/** Raw name → when its backups' time is over. Throws when the list of them cannot be read */
-function withBackups(): Map<string, number> {
-  const config = backupConfig(), out = new Map<string, number>()
-  // Off: their storage is not reached, and none can be restored
-  for (const d of config ? keptSandboxes() : []) {
-    const raw = rawNameOf(d.name)
-    if (raw) out.set(raw, Math.max(out.get(raw) ?? 0, Date.parse(d.deletedAt) + config!.keepDeletedMs))
+/**
+ * Raw name → when its backups' time is over; null: not known. That is so while backups are off: they are in their storage
+ * all the same, and can be restored once backups are on again. Throws when the list of them cannot be read
+ */
+function withBackups(): Map<string, number | null> {
+  const keep = backupConfig()?.keepDeletedMs, out = new Map<string, number | null>()
+  for (const d of keptSandboxes()) {
+    const raw = rawNameOf(d.name), until = keep === undefined ? NaN : Date.parse(d.deletedAt) + keep
+    if (raw) out.set(raw, isNaN(until) || out.get(raw) === null ? null : Math.max(out.get(raw) ?? 0, until))
   }
   return out
 }
@@ -33,12 +35,15 @@ function withBackups(): Map<string, number> {
 /** When the images of a sandbox removed at that time go; null: not by themselves, or that cannot be told */
 export function imagesGo(now = Date.now()): (raw: string, removedAt: string | undefined) => string | null {
   const goes = clock.deletedOn(now)
-  let backups = new Map<string, number>()
+  let backups = new Map<string, number | null>()
   try { if (goes) backups = withBackups() } catch (err) {
     console.error('[registry] when the images of removed sandboxes go cannot be told:', err instanceof Error ? err.message : err)
     return () => null
   }
-  return (raw, removedAt) => goes && removedAt ? new Date(Math.max(goes(removedAt), backups.get(raw) ?? 0)).toISOString() : null
+  return (raw, removedAt) => {
+    const kept = backups.get(raw)
+    return goes && removedAt && kept !== null ? new Date(Math.max(goes(removedAt), kept ?? 0)).toISOString() : null
+  }
 }
 
 /** For the admin's list, with the day the images go */

@@ -32,8 +32,8 @@ describe('docker-compose.yml', () => {
   it.each([['SANDBOX_QUOTA_MAX', ''], ['FILES_MAX_UPLOAD', '100m'], ['ARCHIVE_KEEP', ''], ['USER_CONSOLE', 'advanced']])('gives %s to the web and to the executor', (k, byDefault) => {
     for (const s of ['p9m', 'p9m-executor']) expect(compose.services[s].environment?.[k], s).toBe(`\${${k}:-${byDefault}}`)
   })
-  it("deletes a removed sandbox's images after 30 days, unless .env says otherwise", () => {
-    expect(compose.services['p9m-executor'].environment?.REGISTRY_KEEP_DELETED).toBe('${REGISTRY_KEEP_DELETED:-30d}')
+  it("deletes a removed sandbox's images after 30 days, unless .env says otherwise, also by an empty value", () => {
+    expect(compose.services['p9m-executor'].environment?.REGISTRY_KEEP_DELETED).toBe('${REGISTRY_KEEP_DELETED-30d}')
   })
   // The p9m service lists its environment explicitly: a setting not listed never reaches the container
   it('passes the app access settings to Purgatorium', () => {

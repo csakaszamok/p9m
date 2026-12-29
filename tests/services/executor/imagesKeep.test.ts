@@ -106,6 +106,17 @@ describe('REGISTRY_KEEP_DELETED', () => {
     await deleteOldImages()
     expect(there('shop')).toEqual([])
   })
+  it('also while backups are turned off, or when it is not known since when they are kept: then without a day', async () => {
+    setFor(100)
+    names({ shop: 40, blog: 40 })
+    backups([kept('shop', 40), kept('blog', 40, { deletedAt: 'soon' })])
+    for (const on of [false, true]) {
+      if (on) backupsOn()
+      await deleteOldImages()
+      expect(there('shop', 'blog')).toEqual(['shop', 'blog'])
+      expect(removedWithDates().map(n => [n.name, 'images_until' in n])).toEqual([['blog', false], ['shop', on]])
+    }
+  })
   it('nothing goes while the sandboxes, the kept backups or the registry cannot be read', async () => {
     setFor(100); backupsOn()
     names({ old: 400 })

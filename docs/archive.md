@@ -52,6 +52,8 @@ Not by default. With `ARCHIVE_KEEP=90d` in `.env` (whole days; then `docker comp
 
 ## Restoring by hand
 
+The images the sandbox had pushed to the registry are not in the archive: a sandbox restored later than `REGISTRY_KEEP_DELETED` (30 days) finds none there, unless it had backups that are still kept.
+
 An archive of any release, as root (only root can read the archive), in the folder of Purgatorium's `docker-compose.yml`. **If one delete left two archives, take each volume from the first archive that has it:** the second looks whole, usually with a `config/` and a normal manifest, but has only what was left by then.
 
 ```bash

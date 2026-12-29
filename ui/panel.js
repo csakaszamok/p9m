@@ -264,8 +264,8 @@
   }
   /** For the question before archiving; days: ARCHIVE_KEEP, '' for ever */
   const keptAs = days => days ? `kept under Archived for ${days} day${days === '1' ? '' : 's'}, then deleted for good` : 'kept under Archived'
-  /** The day the server deletes a removed sandbox's images by itself, if it does */
-  const untilDay = at => at ? ` until ${new Date(at).toLocaleDateString()}` : ''
+  /** The day the server deletes a removed sandbox's images by itself, if it does. A day that is over: something is in the way, or it is about to */
+  const untilDay = (at, now = Date.now()) => at && Date.parse(at) > now ? ` until ${new Date(at).toLocaleDateString()}` : ''
   /** What else is left of an archived sandbox, in words */
   const archiveKept = a => [a.images ? `images${untilDay(a.images_until)}` : '', a.backups ? backupCount(a.backups) : ''].filter(Boolean).join(', ')
   /** When the server deletes it by itself, from now. At the last its delete may wait for something, so no hour is named */
