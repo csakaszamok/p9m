@@ -1502,6 +1502,14 @@ describe('panelKey: what the panel is drawn from', () => {
   it('does not change when a kept-alive session moves the sleep time, or the use changes', () => {
     expect(P.panelKey({ ...base, stops_at: '2026-12-19T18:11:53.000Z', stops_in: 1220, usage: { cpu: 9 } })).toBe(P.panelKey(base))
   })
+  // The kernel's count is of now: the page was drawn anew, with everything open in it closed, at each poll
+  it("does not change with the disk's use, but with its limit", () => {
+    const disk = { limit: 20e9, used: 5e9, measured_at: '2026-12-19T18:11:33.000Z', over: false, hard: { held: 20e9, files: 100, files_held: 2e6 } }
+    const key = P.panelKey({ ...base, disk })
+    expect(P.panelKey({ ...base, disk: { ...disk, used: 6e9, measured_at: '2026-12-19T18:11:35.000Z', hard: { ...disk.hard, files: 101 } } })).toBe(key)
+    expect(P.panelKey({ ...base, disk: { ...disk, limit: 30e9 } })).not.toBe(key)
+    expect(JSON.parse(key).disk.limit).toBe(20e9)
+  })
   it('changes when the countdown starts or stops, and when anything else changes', () => {
     expect(P.panelKey({ ...base, stops_at: null, stops_in: undefined })).not.toBe(P.panelKey(base))
     expect(P.panelKey({ ...base, status: 'exited' })).not.toBe(P.panelKey(base))
