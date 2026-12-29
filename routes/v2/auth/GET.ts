@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises'
 import { executor, systemCaller } from '../../../services/executor'
 import type { OpIn, OpOut } from '../../../services/executor/ops'
 import { publicPullOn } from '../../../services/registryAccess'
@@ -33,6 +34,11 @@ function full({ repo, used, loose, limit, full: what }: Full): Response {
   return Response.json({ errors: [{ code: 'DENIED', message }] }, { status: 413 })
 }
 
+const counting = (repo: string) => Response.json(
+  { errors: [{ code: 'UNAVAILABLE', message: `what ${repo.split('/')[0]} has in the registry is still being counted: push again in a minute` }] },
+  { status: 503, headers: { 'Retry-After': '60' } },
+)
+
 type Want = OpIn<'registry.token'>['want']
 type Asked = Pick<OpIn<'registry.token'>, 'want' | 'catalog' | 'public'>
 type Token = Exclude<OpOut<'registry.token'>, { refused: string }>
@@ -55,7 +61,19 @@ function parseScope(scope: string): { want: Want; catalog: boolean } {
 const refusedActor = (user: string, via: 'token' | 'registry-password') => (): Actor =>
   RAW_NAME.test(user) && sandboxOwner(sandboxName(user)) !== undefined ? { sub: user, via } : ANONYMOUS
 
-type Found = { token: Token; actor: () => Actor } | { full: Full; actor: () => Actor } | { refused: 'password' | 'too many'; actor: () => Actor }
+/** Under the 15 s that a push of Docker waits for its token */
+const COUNTED_MS = 10_000, AGAIN_MS = 1000
+/** Nothing holds a place at the executor while a sandbox's images are counted for its first push: it is asked again */
+async function askToken(caller: Parameters<ReturnType<typeof executor>['call']>[0], asked: OpIn<'registry.token'>, signal: AbortSignal): Promise<OpOut<'registry.token'>> {
+  const until = Date.now() + COUNTED_MS
+  for (;;) {
+    const out = await executor().call(caller, 'registry.token', asked, { signal })
+    if (!('refused' in out) || out.refused !== 'counting' || Date.now() >= until) return out
+    await delay(AGAIN_MS, undefined, { signal })
+  }
+}
+
+type Found = { token: Token; actor: () => Actor } | { full: Full; actor: () => Actor } | { counting: string } | { refused: 'password' | 'too many'; actor: () => Actor }
 
 /**
  * A token for Basic credentials: the admin token or a p9m token (any user name), whose proof the executor checks, or a
@@ -79,17 +97,19 @@ async function tokenFor(authHeader: string, asked: Asked, signal: AbortSignal): 
   }
   const p = proved?.principal
   if (p && !p.creator) {
-    const out = await executor().call(p, 'registry.token', asked, { signal })
+    const out = await askToken(p, asked, signal)
     const actor = () => actorOf(p)
     if (!('refused' in out)) return { token: out, actor }
+    if (out.refused === 'counting') return { counting: out.repo }
     return out.refused === 'full' ? { full: out, actor } : { refused: out.refused, actor }
   }
   if (isToken) return { refused: 'password', actor: refusedActor(user, 'token') } // a creator token is no registry credential
   const actor = refusedActor(user, 'registry-password')
   // Not of a password's form: not asked, as the executor would refuse the call
   const out = RAW_NAME.test(user) && password.length <= PASSWORD_MAX && !/[\u0000-\u001f\u007f]/.test(password)
-    ? await executor().call(systemCaller('registry'), 'registry.token', { ...asked, password: { user, password } }, { signal })
+    ? await askToken(systemCaller('registry'), { ...asked, password: { user, password } }, signal)
     : { refused: 'password' as const }
+  if ('refused' in out && out.refused === 'counting') return { counting: out.repo }
   if ('refused' in out && out.refused !== 'full') {
     if (out.refused === 'password' && failed) throw failed.err
     return { refused: out.refused, actor }
@@ -144,6 +164,7 @@ export default audited('GET v2/auth', async (req: Request): Promise<Response> =>
     record(req, 'registry.login', 'denied', many ? 429 : 401, found.actor)
     return many ? tooMany() : unauthorized()
   }
+  if ('counting' in found) return counting(found.counting)
   if ('full' in found) {
     record(req, 'registry.push_token', 'failed', 413, found.actor, found.full.repo)
     return full(found.full)

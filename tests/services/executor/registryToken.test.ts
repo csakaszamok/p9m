@@ -315,6 +315,14 @@ describe('a sandbox that has as much in the registry as it may', () => {
     expect(await s.access(ADMIN, { want: want('gone/a', 'push') })).toEqual(given('gone/a', 'push'))
     expect(s.usage).not.toHaveBeenCalled()
   })
+  it('still being counted: not refused, the web asks again; nothing for the audit log', async () => {
+    const log = tempAuditLog()
+    try {
+      const handler = recordTokens(setup({ usage: async () => null }).handler, { ownerOf })
+      for (const [c, p] of [[ANN, {}], [SYSTEM, { password }]] as const) expect(await handler(c, { want: want('shop/todo', 'push'), ...p })).toEqual({ refused: 'counting', repo: 'shop/todo' })
+      expect(await log.events()).toEqual([])
+    } finally { log.close() }
+  })
   it('one that cannot be counted: no push; without a limit nothing is counted', async () => {
     vi.stubEnv('REGISTRY_DATA_DIR', path.join(os.tmpdir(), 'p9m-no-registry-here'))
     const handler = createRegistryToken({ ownerOf })

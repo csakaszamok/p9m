@@ -32,7 +32,7 @@ const remove = (repo: string, digest: string, tag?: string) => { fs.rmSync(revis
 
 /** Counted now, whatever was asked before */
 let clock = 0
-const use = (raw: string) => registryUse(raw, () => clock += 1e9)
+const use = (raw: string, most?: { links?: number; folders?: number; manifests?: number }) => registryUse(raw, () => clock += 1e9, most)
 
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-registry-'))
@@ -88,6 +88,22 @@ describe('what a sandbox has in the registry', () => {
     vi.stubEnv('REGISTRY_DATA_DIR', path.join(dir, 'nowhere'))
     await expect(use('shop')).rejects.toThrow()
   })
+  it('more links than are counted: too many; the folder that a deleted one leaves is none', async () => {
+    const ls = [1, 2, 3, 4].map(n => layer('shop/web', n))
+    expect(await use('shop', { links: 4 })).toEqual({ used: 0, loose: 0, tooMany: true })
+    for (const d of ls.slice(1)) fs.rmSync(path.join(root(), 'repositories', 'shop', 'web', '_layers', ...parts(d), 'link'))
+    expect(await use('shop', { links: 4 })).toEqual({ used: 0, loose: 1, tooMany: false })
+    expect(await use('shop', { folders: 4 })).toMatchObject({ tooMany: true })
+  })
+  it('uploads that were begun are counted no further than that either', async () => {
+    for (let i = 0; i < 5; i++) put(path.join(root(), 'repositories', 'shop', 'web', '_uploads', `u${i}`, 'data'), 'x')
+    expect(await use('shop', { links: 3 })).toMatchObject({ tooMany: true })
+  })
+  it('more in manifests than is read: what the rest name is loose', async () => {
+    const a = layer('shop/web', 1000), b = layer('shop/web', 1000)
+    const v1 = version('shop/web', image(a), '1'), v2 = version('shop/web', image(b), '2')
+    expect(await use('shop', { manifests: v1.size + v2.size - 1 })).toEqual({ used: 1000 + v1.size + v2.size, loose: 1000, tooMany: false })
+  })
   it('asked again while it is counted, and for as long as that took: one count', async () => {
     let at = 0
     const a = registryUse('once', () => at)
@@ -98,6 +114,35 @@ describe('what a sandbox has in the registry', () => {
     expect(registryUse('once', () => at)).toBe(a)
     at = 201
     expect(registryUse('once', () => at)).not.toBe(a)
+  })
+})
+
+describe('while it is counted', () => {
+  const NONE = { used: 5, loose: 0, tooMany: false }
+  const never = () => new Promise<typeof NONE>(() => {})
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+  it('a call waits a second, then gets the last count, or none when there was none yet', async () => {
+    const first = registryUsage('slow', never)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(await first).toBeNull()
+    vi.useRealTimers()
+    layer('slow/web', 70)
+    await registryUse('slow')
+    vi.useFakeTimers()
+    const next = registryUsage('slow', never)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(await next).toMatchObject({ loose: 70, full: null })
+  })
+  it('only a few calls wait at once: the others are answered at once, and none that waits holds a place for good', async () => {
+    const waiting = Array.from({ length: 16 }, () => registryUsage('slow2', never))
+    expect(await registryUsage('slow2', never)).toBeNull()
+    await vi.advanceTimersByTimeAsync(1000)
+    await Promise.all(waiting)
+    expect(await registryUsage('slow2', async () => NONE)).toMatchObject({ used: 5 })
+  })
+  it('one that fails: the call fails', async () => {
+    await expect(registryUsage('slow3', async () => { throw new Error('no disk') })).rejects.toThrow('no disk')
   })
 })
 

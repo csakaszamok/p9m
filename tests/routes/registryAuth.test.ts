@@ -28,7 +28,7 @@ const req = (scope: string, auth?: string) => new Request(`http://localhost/v2/a
 const SHOP = path.join(process.env.SANDBOXES_DIR!, 'alice', 'p9m-shop')
 const GB = 1024 ** 3
 /** What Alice's shop has in the registry */
-let usage: RegistryUsage
+let usage: RegistryUsage | null
 /** What the web asked the executor for */
 let asked: Array<{ caller: { role: string }; args: Record<string, unknown> }> = []
 beforeEach(() => {
@@ -123,6 +123,27 @@ describe('GET /v2/auth for a sandbox whose images take all they may', () => {
   it('too much deleted since the last cleaning', async () => {
     usage = { used: 1 * GB, loose: 19 * GB, limit: 10 * GB, full: 'loose' }
     expect(await says('repository:shop/todo:push')).toEqual([413, [{ code: 'DENIED', message: 'shop has too much in the registry that is in none of its images any more (19 GB, deleted, replaced or never finished): the weekly cleaning takes it, push again after that' }]])
+  })
+})
+
+describe('GET /v2/auth while what the sandbox has is still being counted', () => {
+  it('asks again until it is known', async () => {
+    const known = usage
+    usage = null
+    const answer = get(req('repository:shop/todo:push', 'shop:regpw'))
+    await vi.waitFor(() => expect(asked).toHaveLength(1))
+    usage = known
+    expect((await answer).status).toBe(200)
+    expect(asked).toHaveLength(2)
+  })
+  it('for ten seconds: then a 503 with a message', async () => {
+    usage = null
+    const real = Date.now
+    vi.spyOn(Date, 'now').mockImplementation(() => real() + (asked.length ? 11_000 : 0))
+    try {
+      const res = await get(req('repository:shop/todo:push', 'shop:regpw'))
+      expect([res.status, (await res.json()).errors[0].message]).toEqual([503, 'what shop has in the registry is still being counted: push again in a minute'])
+    } finally { vi.mocked(Date.now).mockRestore() }
   })
 })
 

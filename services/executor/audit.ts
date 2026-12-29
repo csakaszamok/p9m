@@ -99,6 +99,8 @@ export function recordTokens(handler: Handler<'registry.token'>, o: { ownerOf?: 
         // With a sandbox's right password
         ...(sandbox !== null && !('refused' in out && out.refused !== 'full') ? { channel: 'api' as const, actor: { sub: ownerOf(sandbox) ?? user!, via: 'registry-password' as const, scope: sandbox } } : {}),
       })
+      // The web asks again in a moment
+      if ('refused' in out && out.refused === 'counting') return out
       if ('refused' in out && out.refused === 'full') {
         void recordEvent({ ...event(413), detail: { refused: 'full', repository: out.repo } })
         return out

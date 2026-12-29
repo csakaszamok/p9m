@@ -155,12 +155,12 @@ export interface TokenDeps {
   /** For the limits, in ms: a clock nobody sets */
   now: () => number
   key: () => RegistryKey
-  /** What a sandbox (its raw name) has in the registry, of what it may */
-  usage: (raw: string) => Promise<RegistryUsage>
+  /** What a sandbox (its raw name) has in the registry, of what it may; null: still being counted */
+  usage: (raw: string) => Promise<RegistryUsage | null>
 }
 
 /** Not counted where there is no limit */
-const usageForPush = async (raw: string): Promise<RegistryUsage> => registryLimit().bytes === null ? { used: 0, loose: 0, limit: null, full: null } : registryUsage(raw)
+const usageForPush = async (raw: string): Promise<RegistryUsage | null> => registryLimit().bytes === null ? { used: 0, loose: 0, limit: null, full: null } : registryUsage(raw)
 
 export function createRegistryToken(given: Partial<TokenDeps> = {}): Handler<'registry.token'> {
   const d: TokenDeps = { ownerOf: ownerOfSandbox, hashOf: user => ownerOfSandbox(sandboxName(user)) === null ? null : registryHashOf(user), verify: verifyPassword, now: () => performance.now(), key: registryKey, usage: usageForPush, ...given }
@@ -176,6 +176,7 @@ export function createRegistryToken(given: Partial<TokenDeps> = {}): Handler<'re
         if (type !== 'repository' || !actions.includes('push') || seen.has(raw) || d.ownerOf(sandboxName(raw)) === null) continue
         seen.add(raw)
         const usage = await d.usage(raw)
+        if (!usage) return { refused: 'counting' as const, repo: name }
         if (usage.full) return { refused: 'full' as const, repo: name, ...usage }
       }
       return { token: issueToken(subject, access, Date.now(), d.key(), sandbox), access, who: as }

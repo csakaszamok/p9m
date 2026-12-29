@@ -247,7 +247,7 @@ export interface ExecutorOps {
    */
   'registry.token': {
     in: { want: Array<{ repo: string; actions: Array<'pull' | 'push' | 'delete'> }>; catalog?: true; password?: { user: string; password: string }; public?: string[] }
-    out: { token: string; access: RegistryAccess; who: 'admin' | 'owner' | 'sandbox' | 'system' } | { refused: 'password' | 'too many' } | ({ refused: 'full'; repo: string } & RegistryUsage)
+    out: { token: string; access: RegistryAccess; who: 'admin' | 'owner' | 'sandbox' | 'system' } | { refused: 'password' | 'too many' } | ({ refused: 'full'; repo: string } & RegistryUsage) | { refused: 'counting'; repo: string }
   }
   /** What the sandbox has in the registry, of what it may (SANDBOX_REGISTRY) */
   'registry.usage': { in: { name: string }; out: RegistryUsage }

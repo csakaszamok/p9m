@@ -1,4 +1,5 @@
 import type { Principal } from '../../principal'
+import { ExecutorError } from '../errors'
 import type { Handler } from '../ops'
 
 /** One for the process: it counts the wrong passwords */
@@ -9,7 +10,9 @@ export const registryOps = {
     (await (handler ??= import('../registryToken').then(m => m.createRegistryToken())))(caller, args, opts)) as Handler<'registry.token'>,
   'registry.usage': (async (_caller, { name }) => {
     const { registryUsage } = await import('../registryUse')
-    return registryUsage((await import('../../naming')).rawNameOf(name) ?? name)
+    const usage = await registryUsage((await import('../../naming')).rawNameOf(name) ?? name)
+    if (!usage) throw new ExecutorError(503, 'its images are still being counted')
+    return usage
   }) as Handler<'registry.usage'>,
   'archive.delete': (async (caller, args) => (await import('../archives')).deleteArchive(caller as Principal, args)) as Handler<'archive.delete'>,
   'names.removed': (async () => (await import('../nameOwners')).removedNames()) as Handler<'names.removed'>,
