@@ -60,7 +60,8 @@ export DEBIAN_FRONTEND=noninteractive
 mkfs.ext4 -q /dev/vdb; mkdir -p /data /etc/docker /root/p9m/scripts /root/p9m/opt/sandboxes
 echo "UUID=$(blkid -o value -s UUID /dev/vdb) /data ext4 defaults 0 2" >> /etc/fstab; mount /data
 echo '{"data-root":"/data/docker"}' > /etc/docker/daemon.json
-apt-get -qq update; apt-get -qq install -y --no-install-recommends docker.io quota >/dev/null 2>&1
+cli=; ! grep -q '^ID=debian' /etc/os-release || cli=docker-cli # a package of its own there
+apt-get -qq update; apt-get -qq install -y --no-install-recommends docker.io $cli quota >/dev/null 2>&1
 docker info --format '{{.DockerRootDir}}'; uname -r
 IN
 tar -C "$REPO" -c docker-compose.yml check-host.sh scripts/enable-disk-quota.sh | vm tar -C /root/p9m -x || fail "the scripts"
