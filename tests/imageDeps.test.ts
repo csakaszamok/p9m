@@ -60,7 +60,9 @@ describe('the Dockerfile', () => {
     expect(dockerfile).not.toMatch(/^[^#]*npm (install|i|add) /m)
   })
   it('names the base image by its digest', () => {
-    expect(dockerfile).toMatch(/^FROM ghcr\.io\/csakaszamok\/rododentron:[\d.]+@sha256:[0-9a-f]{64}\r?$/m)
+    expect(dockerfile).toMatch(/^FROM ghcr\.io\/csakaszamok\/rododentron:[\d.]+@sha256:[0-9a-f]{64} AS base\r?$/m)
+    // Every stage is of that one
+    expect([...dockerfile.matchAll(/^FROM (\S+)/gm)].map(m => m[1]).slice(1)).toEqual(['base', 'base'])
   })
   // services/local/setup.ts writes an install from these (/app/assets/release)
   it('carries the files of its own release that a local install is made of, and no other left out file is let in', () => {

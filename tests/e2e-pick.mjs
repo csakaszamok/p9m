@@ -22,6 +22,8 @@ const NONE = [/^docs\//, /\.md$/, /^mkdocs\.yml$/, /^ui\//, /^services\/ui\//, /
   /^install\.(sh|ps1)$/, /^tests\/(launcher\.(sh|ps1)|fake-docker\/docker(\.cmd)?|local-install\.sh)$/,
   // The server's preparation for disk quotas, before Purgatorium runs: disk-quota.yml tries it in a VM
   /^(scripts|tests)\/enable-disk-quota(-vm)?\.sh$/,
+  // The service that sets the limits, without a sandbox: disk-quota-service.yml
+  /^tests\/disk-quota-service\.sh$/,
   // A measurement of sysbox alone, by hand (sysbox.yml)
   /^(scripts|tests)\/sysbox-bench\.sh$/]
 

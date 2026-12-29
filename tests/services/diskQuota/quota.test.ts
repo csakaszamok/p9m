@@ -1,0 +1,174 @@
+import fs from 'fs'
+import http from 'http'
+import os from 'os'
+import path from 'path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { quotaServer } from '../../../services/diskQuota/main'
+import { createDiskQuota, FIRST_NUMBER, type Listed } from '../../../services/diskQuota/quota'
+
+/** p9m-quota without a disk that has quotas: what it asks of tool.c, for which folders. The real thing is tests/disk-quota-service.sh */
+const GB = 1024 ** 3, ID = 'a'.repeat(64), MARK = `.p9m-quota-${'0'.repeat(32)}`
+const SNAPSHOTS = 'io.containerd.snapshotter.v1.overlayfs/snapshots'
+let dir: string, asked: string[][], on: boolean, taken: number[], fails: string | null
+
+const at = (p: string) => path.join(dir, p)
+const make = (...folders: string[]) => folders.forEach(f => fs.mkdirSync(at(f), { recursive: true }))
+const quota = (defaultLimit = 20 * GB) => createDiskQuota({
+  places: { docker: `${dir}/docker`, containerd: `${dir}/containerd`, sandboxes: `${dir}/sandboxes` }, file: at('numbers.json'), defaultLimit, log: () => {},
+  tool: async args => {
+    asked.push(args.map(a => a.replaceAll(`${dir}/`, '')))
+    if (fails === args[0]) throw new Error(`${args[0]}: Input/output error`)
+    // containerd's folder is on another disk
+    if (args[0] === 'state') return `${args[1].includes('containerd') ? '8:2' : '8:1'} ${on ? 'on' : 'off'} 0\n`
+    if (args[0] === 'taken') return taken.map(n => `${n}\n`).join('')
+    if (args[0] !== 'find') return ''
+    const [, file, folder, sub] = args
+    return !fs.existsSync(folder) ? '' : fs.readdirSync(folder).filter(d => fs.existsSync(`${folder}/${d}/${sub}/${file}`)).map(d => `${folder}/${d}/${sub}\n`).join('')
+  },
+})
+const listed = () => JSON.parse(fs.readFileSync(at('numbers.json'), 'utf8')) as Listed
+const did = (what: string) => asked.filter(a => a[0] === what).map(a => a.slice(1))
+const container = (more: object = {}) => ({ sandbox: 'p9m-a', container: ID, folder: 'someone/p9m-a', mark: MARK, limit: null, ...more })
+
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-quota-')).replaceAll('\\', '/')
+  asked = []; on = true; taken = []; fails = null
+  make('docker/volumes/p9m-a_docker_data/_data', `docker/containers/${ID}`, 'containerd', 'sandboxes/someone/p9m-a/ssh-host-keys')
+})
+afterEach(() => fs.rmSync(dir, { recursive: true, force: true }))
+
+describe('a new sandbox', () => {
+  it('gets a number, and its limit on each disk before anything has the number: bytes, and a file for each 8 KB', async () => {
+    const q = quota()
+    expect(await q.call('sandbox', { sandbox: 'p9m-a', fresh: true })).toEqual({ limited: true })
+    expect(did('limit')).toEqual([['docker/volumes', `1000000:${20 * 1024 * 1024}:2621440`], ['containerd', `1000000:${20 * 1024 * 1024}:2621440`]])
+    expect(listed()).toEqual({ hard: true, why: null, sandboxes: { 'p9m-a': { id: FIRST_NUMBER, limit: null, containers: [] } } })
+    // Asked again, it keeps it
+    await q.call('sandbox', { sandbox: 'p9m-a', fresh: false })
+    await q.call('sandbox', { sandbox: 'p9m-b', fresh: true })
+    expect(Object.values(listed().sandboxes).map(e => e.id)).toEqual([FIRST_NUMBER, FIRST_NUMBER + 1])
+  })
+  it('never one that something on a disk has, though the list is lost', async () => {
+    taken = [FIRST_NUMBER, FIRST_NUMBER + 7]
+    await quota().call('sandbox', { sandbox: 'p9m-a', fresh: true })
+    expect(listed().sandboxes['p9m-a'].id).toBe(FIRST_NUMBER + 8)
+  })
+  it('two at once get two numbers', async () => {
+    const q = quota()
+    await Promise.all(['p9m-a', 'p9m-b', 'p9m-c'].map(sandbox => q.call('sandbox', { sandbox, fresh: true })))
+    expect(new Set(Object.values(listed().sandboxes).map(e => e.id)).size).toBe(3)
+  })
+  it('one that has data already, or on a disk without quotas, gets none', async () => {
+    const q = quota()
+    expect(await q.call('sandbox', { sandbox: 'p9m-a', fresh: false })).toEqual({ limited: false })
+    on = false
+    expect(await q.call('sandbox', { sandbox: 'p9m-a', fresh: true })).toEqual({ limited: false })
+    expect(listed()).toEqual({ hard: false, why: "the disk with Docker's data has no project quotas", sandboxes: {} })
+    expect([did('limit'), did('number')]).toEqual([[], []])
+  })
+  it('is not in the list when its limit could not be set', async () => {
+    fails = 'limit'
+    const q = quota()
+    await expect(q.call('sandbox', { sandbox: 'p9m-a', fresh: true })).rejects.toThrow('Input/output error')
+    expect(q.list().sandboxes).toEqual({})
+    fails = null
+    expect(await q.call('sandbox', { sandbox: 'p9m-a', fresh: true })).toEqual({ limited: true })
+  })
+})
+
+describe('its volumes and its container', () => {
+  it('a volume is numbered under its own name only', async () => {
+    const q = quota()
+    expect(await q.call('volume', { sandbox: 'p9m-a', volume: 'p9m-a_docker_data' })).toEqual({ limited: false })
+    await q.call('sandbox', { sandbox: 'p9m-a', fresh: true })
+    expect(await q.call('volume', { sandbox: 'p9m-a', volume: 'p9m-a_docker_data' })).toEqual({ limited: true })
+    expect(did('number')).toEqual([['1000000', 'docker/volumes/p9m-a_docker_data/_data']])
+    for (const volume of ['p9m-b_docker_data', 'p9m-ab', 'registry_data']) await expect(q.call('volume', { sandbox: 'p9m-a', volume }), volume).rejects.toThrow("not that sandbox's")
+    await expect(q.call('volume', { sandbox: 'p9m-a', volume: 'p9m-a_gone' })).rejects.toThrow('p9m-a_gone/_data is not where it should be')
+    for (const volume of ['../p9m-a_x', 'p9m-a_/../x', '', '.p9m-a_x']) await expect(q.call('volume', { sandbox: 'p9m-a', volume }), volume).rejects.toThrow('not a volume')
+  })
+  it.each([
+    ['the overlay2 store', 'docker/overlay2/abc', 'diff'],
+    ["containerd's", `containerd/${SNAPSHOTS}/42`, 'fs'],
+    ["that of a containerd that Docker started", `docker/containerd/daemon/${SNAPSHOTS}/42`, 'fs'],
+  ])('a container: the files it writes in %s, by the mark in its /, which is taken away', async (_, layer, sub) => {
+    make(`${layer}/${sub}`, `${layer}/work`, `docker/overlay2/other/diff`, `containerd/${SNAPSHOTS}/7/fs`)
+    fs.writeFileSync(at(`${layer}/${sub}/${MARK}`), '')
+    const q = quota()
+    await q.call('sandbox', { sandbox: 'p9m-a', fresh: true })
+    expect(await q.call('container', container())).toEqual({ limited: true })
+    expect(did('number')).toEqual([['1000000', `docker/containers/${ID}`, 'sandboxes/someone/p9m-a/ssh-host-keys', `${layer}/${sub}`, `${layer}/work`]])
+    expect(fs.existsSync(at(`${layer}/${sub}/${MARK}`))).toBe(false)
+    expect(listed().sandboxes['p9m-a'].containers).toEqual([ID])
+  })
+  it("the admin's limit for it comes before its data, and stays", async () => {
+    make('docker/overlay2/abc/diff', 'docker/overlay2/abc/work')
+    fs.writeFileSync(at(`docker/overlay2/abc/diff/${MARK}`), '')
+    const q = quota()
+    await q.call('sandbox', { sandbox: 'p9m-a', fresh: true })
+    asked = []
+    await q.call('container', container({ limit: 5 * GB }))
+    expect(asked.map(a => a[0]).filter(a => a === 'limit' || a === 'number')).toEqual(['limit', 'limit', 'number'])
+    expect(did('limit')[0][1]).toBe(`1000000:${5 * 1024 * 1024}:655360`)
+    expect(listed().sandboxes['p9m-a'].limit).toBe(5 * GB)
+  })
+  it('is not done when its files are nowhere, or could not be numbered', async () => {
+    const q = quota()
+    await q.call('sandbox', { sandbox: 'p9m-a', fresh: true })
+    await expect(q.call('container', container())).rejects.toThrow("a container's files were not found")
+    make('docker/overlay2/abc/diff', 'docker/overlay2/abc/work')
+    fs.writeFileSync(at(`docker/overlay2/abc/diff/${MARK}`), '')
+    fails = 'number'
+    await expect(q.call('container', container())).rejects.toThrow('Input/output error')
+    expect(listed().sandboxes['p9m-a'].containers).toEqual([])
+  })
+  it('a call that is not in order is refused, whoever sends it', async () => {
+    const q = quota()
+    await q.call('sandbox', { sandbox: 'p9m-a', fresh: true })
+    for (const [bad, said] of [[{ sandbox: '../x' }, 'sandbox'], [{ container: 'abc' }, 'container'], [{ folder: '../x' }, 'folder'], [{ folder: 'a/b/c' }, 'folder'], [{ folder: './p9m-a' }, 'folder'], [{ folder: 'a/..' }, 'folder'],
+      [{ mark: 'etc' }, 'mark'], [{ mark: `../${MARK}` }, 'mark'], [{ limit: -1 }, 'limit'], [{ limit: '5' }, 'limit'], [{ limit: 0 }, 'limit']] as const) await expect(q.call('container', container(bad)), JSON.stringify(bad)).rejects.toThrow(`not a ${said}`)
+    await expect(q.call('start', { sandbox: 'p9m-a' })).rejects.toThrow('no such call')
+  })
+})
+
+describe('its start', () => {
+  it('sets every limit again, the default ones as SANDBOX_DISK is now', async () => {
+    fs.writeFileSync(at('numbers.json'), JSON.stringify({ hard: true, why: null, sandboxes: { 'p9m-a': { id: 1000000, limit: null, containers: [] }, 'p9m-b': { id: 1000001, limit: 1024 ** 2, containers: [] } } }))
+    await quota(8192 * 1024).start()
+    expect(did('limit')).toEqual(['docker/volumes', 'containerd'].map(disk => [disk, '1000000:8192:1024', '1000001:1024:128']))
+  })
+  it('leaves a list behind where nothing can be limited too, with why', async () => {
+    on = false
+    await quota().start()
+    expect(listed()).toMatchObject({ hard: false, sandboxes: {} })
+    fs.rmSync(at('docker/volumes'), { recursive: true })
+    await quota().start()
+    expect(listed().why).toContain('DOCKER_ROOT')
+  })
+  it('does not go on with a list it cannot read: numbers would be given twice', () => {
+    fs.writeFileSync(at('numbers.json'), '{"sandboxes": ')
+    expect(() => quota()).toThrow()
+  })
+})
+
+describe('over its socket', () => {
+  const ask = (port: number, method: string, url: string, body: string) => new Promise<[number, unknown]>((resolve, reject) => {
+    const req = http.request({ port, method, path: url }, res => { let t = ''; res.on('data', d => { t += d }); res.on('end', () => resolve([res.statusCode!, JSON.parse(t)])) })
+    req.on('error', reject); req.end(body)
+  })
+  it('answers in JSON: what was done, or why not', async () => {
+    const lines: string[] = [], server = quotaServer(quota(), l => lines.push(l)).listen(0, '127.0.0.1')
+    await new Promise(r => server.once('listening', r))
+    const port = (server.address() as { port: number }).port
+    try {
+      expect(await ask(port, 'POST', '/sandbox', '{"sandbox":"p9m-a","fresh":true}')).toEqual([200, { limited: true }])
+      expect(await ask(port, 'POST', '/volume', '{"sandbox":"p9m-a","volume":"x_y"}')).toEqual([400, { error: "this volume is not that sandbox's" }])
+      expect((await ask(port, 'POST', '/volume', '[]'))[0]).toBe(400)
+      expect((await ask(port, 'GET', '/sandbox', ''))[0]).toBe(400)
+      expect((await ask(port, 'POST', '/sandbox', `{"x":"${'a'.repeat(20_000)}"}`))[1]).toEqual({ error: 'too long' })
+      fails = 'number'
+      expect((await ask(port, 'POST', '/volume', '{"sandbox":"p9m-a","volume":"p9m-a_docker_data"}'))).toEqual([500, { error: 'number: Input/output error' }])
+      expect(lines.at(-1)).toBe('/volume: number: Input/output error')
+    } finally { server.close() }
+  })
+})

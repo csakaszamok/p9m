@@ -530,7 +530,7 @@ $StackVolumes = @'
 p9m_sandboxes p9m_gvisor p9m_registry_data p9m_sablier_data p9m_registry_cache_data p9m_registry_cache_ghcr_data
 p9m_sablier_themes p9m_sablier_plugin p9m_registry_conf p9m_docker_filter_traefik p9m_docker_filter_sablier p9m_docker_filter_executor
 p9m_p9m_executor p9m_p9m_web p9m_p9m_certs p9m_p9m_login p9m_p9m_login_scripts p9m_p9m_login_key p9m_p9m_inner_ops p9m_p9m_inner_carry
-p9m_p9m_registry_key p9m_p9m_registry_cert p9m_p9m_login_invites p9m_p9m_gateway p9m_p9m_login_gateway
+p9m_p9m_registry_key p9m_p9m_registry_cert p9m_p9m_login_invites p9m_p9m_gateway p9m_p9m_login_gateway p9m_p9m_quota
 '@ -split '\s+'
 
 # A container as Get-Whose reads it

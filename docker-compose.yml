@@ -773,6 +773,40 @@ services:
     restart: unless-stopped
     logging: *logging
 
+  # The sandboxes' disk limits, where the server's disk has project quotas (docs/install.md: A hard disk limit per
+  # sandbox): it puts what a sandbox keeps on the server under one number, and the kernel holds that number to
+  # SANDBOX_DISK. No network and no Docker: over the socket in its volume it is told a sandbox's name, its volume's or its
+  # container's, and it finds the folders itself (services/diskQuota)
+  p9m-quota:
+    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.29.8-preview}
+    entrypoint: ["node_modules/.bin/tsx", "services/diskQuota/run.ts"]
+    # Root: the files are the sandboxes', and a limit is only root's to set
+    user: "0:0"
+    volumes:
+      # Docker's data, and containerd's, where newer versions of Docker keep the containers' own files. DOCKER_ROOT: what
+      # `docker info` calls Docker Root Dir
+      - ${DOCKER_ROOT:-/var/lib/docker}:/host/docker
+      - ${CONTAINERD_ROOT:-/var/lib/containerd}:/host/containerd
+      # The SSH host keys of each sandbox, the one folder there that it writes in
+      - ./opt/sandboxes:/host/sandboxes
+      # Its socket, and the list of the sandboxes' numbers
+      - p9m_quota:/run/p9m-quota
+    environment:
+      # tsx's own files
+      HOME: /tmp
+      SANDBOX_DISK: ${SANDBOX_DISK:-20g}
+    network_mode: none
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    # SYS_ADMIN: a limit; FOWNER: the number of somebody else's file; DAC_READ_SEARCH: the folders nobody else may read
+    cap_add: [SYS_ADMIN, FOWNER, DAC_READ_SEARCH]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 100
+    restart: unless-stopped
+    logging: *logging
+
   traefik:
     image: ghcr.io/traefik/traefik:v3.7.23
     command:
@@ -926,6 +960,7 @@ volumes:
   p9m_gateway:
   p9m_registry_key:
   p9m_registry_cert:
+  p9m_quota:
 
 networks:
   traefik-net:

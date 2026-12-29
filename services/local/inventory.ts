@@ -47,7 +47,7 @@ export const STACK_VOLUMES = [
   'p9m_gvisor', // docker-compose.desktop.yml names it so
   ...['registry_data', 'sablier_data', 'registry_cache_data', 'registry_cache_ghcr_data', 'sablier_themes', 'sablier_plugin', 'registry_conf',
     'docker_filter_traefik', 'docker_filter_sablier', 'docker_filter_executor', 'p9m_executor', 'p9m_web', 'p9m_certs', 'p9m_login', 'p9m_login_scripts',
-    'p9m_login_key', 'p9m_inner_ops', 'p9m_inner_carry', 'p9m_registry_key', 'p9m_registry_cert', 'p9m_login_invites', 'p9m_gateway', 'p9m_login_gateway'].map(key => `${STACK}_${key}`),
+    'p9m_login_key', 'p9m_inner_ops', 'p9m_inner_carry', 'p9m_registry_key', 'p9m_registry_cert', 'p9m_login_invites', 'p9m_gateway', 'p9m_login_gateway', 'p9m_quota'].map(key => `${STACK}_${key}`),
 ]
 
 type Obj = Record<string, unknown>
