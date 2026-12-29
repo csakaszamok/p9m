@@ -51,6 +51,6 @@ On a Linux server whose disks have [project quotas](install.md#a-hard-disk-limit
 - **Everything counts together:** the volumes, the container's own files, Docker's files for it, and the sandbox's SSH host keys.
 - **The number of files is limited too:** one per 8 KB of the limit, about 2.6 million for 20 GB.
 - **`p9m-quota` sets the limits,** a small service that only `docker-filter` can ask. A new sandbox does not start without its limit: if `p9m-quota` does not run, making one fails and says so. Sandboxes that have their limit wake up all the same, but for one in deep sleep, whose container is made anew.
-- **A limit that the admin changes** counts from the next time the sandbox's container is made anew, such as a wake from deep sleep. If the sandbox uses more than a lowered limit, it starts, and cannot write until enough is removed.
+- **A limit that the admin changes** counts from the next time the sandbox's container is made anew, such as a wake from deep sleep. Do not lower it below what the sandbox uses: it could not start then, until the limit is raised again.
 - **With the `sysbox` runtimes** a few system folders that Sysbox keeps on the server itself, such as `/var/lib/kubelet`, do not count yet.
 - **Sandboxes made before the quotas were on** have only the warning, as on a server without quotas and on Docker Desktop.

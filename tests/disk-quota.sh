@@ -2,7 +2,8 @@
 # Integration test: a sandbox's hard disk limit, on a server whose disk has project quotas (ext4) and gVisor. A new
 # sandbox gets its limit before its first start, and every way to write that we know stops there: its volumes, its own
 # files, its inner containers, Docker's own files for it (/etc/hosts), its SSH host keys, many small files. It keeps the
-# limit when its containers are made anew, it starts while p9m-quota is down, and a new one is not made without a limit.
+# limit when its containers are made anew, it starts while p9m-quota is down and when it is full, and a new one is not made
+# without a limit.
 #
 # Usage, as root, from the root of the checkout, on a throwaway machine (the first part moves Docker's data to a new disk):
 #   STORE=overlay2 bash tests/disk-quota.sh disk     before Purgatorium runs; STORE: overlay2, or containerd (Docker's
@@ -120,7 +121,7 @@ WAYS
 size=$(in_sb 'dd if=/dev/zero of=/etc/ssh/host-keys/f7 bs=1M count=200 conv=fsync 2>/dev/null; stat -c %s /etc/ssh/host-keys/f7; rm -f /etc/ssh/host-keys/f7' | tail -1)
 [ "$size" -lt 110000000 ] && pass "its SSH host keys' folder stops at $size bytes" || bad "its SSH host keys' folder takes $size bytes"
 limit $(($(used) + 512000)) $(($(files) + 2000))
-made=$(in_sb 'mkdir -p /root/many; i=0; while [ $i -lt 5000 ]; do true > /root/many/$i || break; i=$((i+1)); done; echo $i' | tail -1); in_sb 'rm -rf /root/many'
+made=$(in_sb 'mkdir -p /root/many; i=0; { while [ $i -lt 5000 ]; do true > /root/many/$i || break; i=$((i+1)); done; } 2>/dev/null; echo $i' | tail -1); in_sb 'rm -rf /root/many'
 [ "$made" -gt 0 ] && [ "$made" -le 2000 ] && pass "many empty files stop at $made" || bad "$made empty files"
 
 info "a limit of its own, from the next time its containers are made"
@@ -144,15 +145,22 @@ docker compose start p9m-quota >/dev/null 2>&1
 for _ in $(seq 1 60); do [ "$(limit_now)" = $((30 * 1024 * 1024)) ] && break; sleep 1; done
 [ "$(limit_now)" = $((30 * 1024 * 1024)) ] && pass "started again, it sets every limit" || bad "the limit is $(limit_now) KB"
 
-info "over a limit that was lowered"
+info "a full sandbox"
+again() { api POST "/sandboxes/$S/stop" >/dev/null; [ "$1" = stop ] || api POST "/sandboxes/$S/deep-sleep" >/dev/null; api POST "/sandboxes/$S/start" >/dev/null; }
+for how in stop "deep sleep"; do
+  limit $(($(used) + 204800))
+  in_sb 'dd if=/dev/zero of=/root/big bs=1M count=300 conv=fsync; for i in $(seq 1 200); do echo x > /root/small-$i || break; done' >/dev/null
+  echo "$(used) of $LIMIT KB"; again "$how"; sleep 15
+  out=$(in_sb 'rm /root/big /root/small-*; ls /root/big' | tail -1)
+  [[ "$out" == *"No such file"* ]] && pass "after a $how its owner can remove files" || bad "after a $how: $out; $(docker logs --tail 5 "$S" 2>&1)"
+  inner_ready; [ "$(in_sb 'echo x > /root/more && cat /root/kept')" = kept ] && pass "with room again it works as before" || bad "it does not work with room again"
+done
+
+info "a limit lowered below what it uses, and raised again"
 in_sb 'dd if=/dev/zero of=/root/big bs=1M count=1200 conv=fsync' | tail -1
-api PATCH "/sandboxes/$S" '{"disk":"1g"}' >/dev/null
-api POST "/sandboxes/$S/stop" >/dev/null; api POST "/sandboxes/$S/deep-sleep" >/dev/null; api POST "/sandboxes/$S/start" | cut -c1-300; echo
-[ "$(limit_now)" = $((1024 * 1024)) ] && listed && pass "it uses $(used) KB of 1 GB, and starts" || bad "its limit is $(limit_now) KB, $(cat "$LIST")"
-out=$(in_sb 'echo x > /root/more'); stopped "$out" && pass "it cannot write" || bad "it writes: $out"
-sleep 20; docker inspect -f '{{.State.Status}}, restarted {{.RestartCount}} times' "$S"
-out=$(in_sb 'rm /root/big && echo removed'); [ "$out" = removed ] && pass "its owner can remove files" || bad "removing a file: $out; $(docker logs --tail 20 "$S" 2>&1)"
-in_sb 'docker ps -q' | grep -q '^[0-9a-f]' && echo "its inner Docker runs" || { echo "its inner Docker does not run: it is started again"; api POST "/sandboxes/$S/restart" >/dev/null; }
-inner_ready; [ "$(in_sb 'cat /root/kept; echo x > /root/more && cat /root/more' | tr '\n' ' ')" = 'kept x ' ] && pass "with room again it works as before" || bad "it does not work with room again"
+api PATCH "/sandboxes/$S" '{"disk":"1g"}' >/dev/null; again "deep sleep"
+[ "$(limit_now)" = $((1024 * 1024)) ] && listed && pass "it uses $(used) KB of 1 GB" || bad "its limit is $(limit_now) KB, $(cat "$LIST")"
+api PATCH "/sandboxes/$S" '{"disk":"30g"}' >/dev/null; again "deep sleep"; inner_ready
+[ "$(limit_now) $(in_sb 'rm /root/big; echo x > /root/more && cat /root/kept')" = "$((30 * 1024 * 1024)) kept" ] && pass "raised, it works as before" || bad "raised, it does not work: $(limit_now) KB"
 
 echo; [ "$BAD" = 0 ] && echo "=== All checks passed ===" || { echo "=== $BAD checks failed ==="; docker compose logs --no-color --tail 40 p9m-quota docker-filter; exit 1; }
