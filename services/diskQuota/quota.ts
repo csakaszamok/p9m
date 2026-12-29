@@ -45,6 +45,10 @@ export interface Entry {
 /** The list, as docker-filter reads it too. hard: whether limits hold where Docker keeps its volumes; why: if not, why not */
 export interface Listed { hard: boolean; why: string | null; sandboxes: Record<string, Entry> }
 
+/** What one uses, as the kernel counts it, and what it is held to: Entry's */
+export interface Use extends Pick<Entry, 'limit' | 'held' | 'unfinished'> { used: Room }
+export interface Uses extends Omit<Listed, 'sandboxes'> { sandboxes: Record<string, Use> }
+
 /** Said to whoever asked, as it is */
 export class QuotaError extends Error {}
 
@@ -67,6 +71,10 @@ export interface DiskQuotaApi {
   container(a: { sandbox: string; container: string; folder: string; mark: string; limit: number | null; volumes: string[]; stopped: boolean }): Promise<{ limited: boolean }>
   /** Before each of its later starts: room for it, if it is full */
   start(a: { sandbox: string }): Promise<{ limited: boolean }>
+  /** The admin's limit for it, at once, whether it runs or not. False: it has none yet, and gets it with its number */
+  limit(a: { sandbox: string; limit: number | null }): Promise<{ limited: boolean }>
+  /** What each of the list uses now */
+  uses(): Promise<Uses>
   /** Its last volume was removed: its number is free */
   gone(a: { sandbox: string }): Promise<{ freed: boolean }>
 }
@@ -277,7 +285,8 @@ export function createDiskQuota(o: { places: Places; file: string; tool: Tool; d
       // Looked at before it is in the list: from then on docker-filter does not start it until all was gone through once
       const all = !known || known.unfinished ? await limitable([...folders, ...data]) : null
       const e = known ?? await add(sandbox, { limit, held: null, containers: [], unfinished: true })
-      if (e.limit !== limit) {
+      // A container it knows says what was the limit when it was made; the admin may have changed it since
+      if (e.limit !== limit && !e.containers.includes(container)) {
         const now = { ...e, limit }
         // One that is gone through first is held after that
         if (!all) await hold([now])
@@ -312,6 +321,19 @@ export function createDiskQuota(o: { places: Places; file: string; tool: Tool; d
       await holdAgain(e)
       await roomToStart([sandbox])
       return { limited: true }
+    },
+    async limit({ sandbox, limit }) {
+      const e = list.sandboxes[sandbox]
+      if (!e?.held) return { limited: false }
+      const now = { ...e, limit }
+      await hold([now])
+      Object.assign(e, now)
+      save()
+      return { limited: true }
+    },
+    async uses() {
+      const all = Object.entries(list.sandboxes), uses = await usesOf(all.map(([, e]) => e))
+      return { hard: list.hard, why: list.why, sandboxes: Object.fromEntries(all.map(([s, { id, limit, held, unfinished }]) => [s, { used: uses.get(id)!, limit, held, unfinished }])) }
     },
     async gone({ sandbox }) {
       if (!list.sandboxes[sandbox] || hasVolumes(sandbox)) return { freed: false }
@@ -349,6 +371,8 @@ export function createDiskQuota(o: { places: Places; file: string; tool: Tool; d
     },
     /** What came over the socket, looked at whole */
     call: (op: string, a: Record<string, unknown>): Promise<unknown> => {
+      // Reads only, of all of them: it waits for nobody's turn
+      if (op === 'uses') return api.uses()
       const good = (key: string, form: RegExp) => { if (typeof a[key] !== 'string' || !form.test(a[key])) throw new QuotaError(`not a ${key}`); return a[key] }
       return turns(String(a.sandbox), async () => {
         const sandbox = good('sandbox', SANDBOX)
@@ -356,12 +380,13 @@ export function createDiskQuota(o: { places: Places; file: string; tool: Tool; d
         if (op === 'start') return api.start({ sandbox })
         if (op === 'gone') return api.gone({ sandbox })
         if (op === 'volume') return api.volume({ sandbox, volume: good('volume', VOLUME) })
-        if (op !== 'container') throw new QuotaError('no such call')
-        const limit = a.limit ?? null
-        if (limit !== null && !(Number.isSafeInteger(limit) && Number(limit) > 0)) throw new QuotaError('not a limit')
+        if (op !== 'container' && op !== 'limit') throw new QuotaError('no such call')
+        const limit = (a.limit ?? null) as number | null
+        if (limit !== null && !(Number.isSafeInteger(limit) && limit > 0)) throw new QuotaError('not a limit')
+        if (op === 'limit') return api.limit({ sandbox, limit })
         const volumes = a.volumes ?? []
         if (!Array.isArray(volumes) || volumes.length > 100 || !volumes.every(v => typeof v === 'string' && VOLUME.test(v))) throw new QuotaError('not volumes')
-        return api.container({ sandbox, container: good('container', CONTAINER), folder: good('folder', FOLDER), mark: good('mark', MARK), limit: limit as number | null, volumes, stopped: a.stopped === true })
+        return api.container({ sandbox, container: good('container', CONTAINER), folder: good('folder', FOLDER), mark: good('mark', MARK), limit, volumes, stopped: a.stopped === true })
       })
     },
   }

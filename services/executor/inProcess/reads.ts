@@ -29,8 +29,9 @@ const usage: Handler<'sandbox.usage'> = async (_caller, { names }) => {
 }
 
 const disk: Handler<'sandbox.disk'> = async (_caller, { names }) => {
-  const { diskOf } = await import('../../diskUsage')
-  return Object.fromEntries(names.map(n => [n, diskOf(n)]))
+  const [{ diskOf }, { hardDisks }] = await Promise.all([import('../../diskUsage'), import('../../hardDisk')])
+  const disks = await hardDisks()
+  return Object.fromEntries(names.map(n => [n, diskOf(n, undefined, disks)]))
 }
 
 const remember: Handler<'sandbox.remember'> = async (_caller, { name, what, value }) => {

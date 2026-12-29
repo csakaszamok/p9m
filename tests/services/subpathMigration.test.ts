@@ -101,6 +101,7 @@ vi.mock('../../services/executor/egressFiles', async orig => ({ ...(await orig<o
 vi.mock('../../services/executor/systemBase', async orig => ({ ...(await orig<object>()), assertOwnHolder: vi.fn(async () => {}), ensureHolder: vi.fn(async () => {}), removeHolder: vi.fn(async () => {}), removeSystemVolume: vi.fn(async () => {}), hasSystemVolume: vi.fn(async () => false), cleanUnusedBases: vi.fn(async () => []) }))
 const dropInner = vi.hoisted(() => vi.fn(async (_name: string) => {}))
 vi.mock('../../services/executor/innerLink', () => ({ dropInner }))
+vi.mock('../../services/hardDisk', () => ({ setHardLimit: async () => {} }))
 vi.mock('../../services/sleepPrune', async orig => ({ ...(await orig<object>()), keepLastPrune: vi.fn(async () => {}) }))
 const started: string[] = []
 vi.mock('../../services/executor/events', () => ({ announceStarted: vi.fn((name: string) => { started.push(name) }), announceStopped: vi.fn(), announce: vi.fn() }))

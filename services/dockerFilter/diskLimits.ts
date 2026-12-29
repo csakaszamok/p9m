@@ -10,7 +10,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
-import { inTurn, type Listed } from '../diskQuota/quota'
+import { inTurn, type Listed, type Uses } from '../diskQuota/quota'
 import { parseMemory } from '../memorySize'
 import { dockerGet, type DockerAnswer } from './p9mHost'
 
@@ -33,6 +33,10 @@ export interface DiskLimits {
   numbered(sandbox: string, volume: string, made: DockerAnswer): Promise<void>
   /** Before a container of a sandbox starts */
   start(c: Starting): Promise<void>
+  /** What each sandbox uses now, as the kernel counts it. Throws while p9m-quota, which limits them, does not answer */
+  uses(): Promise<Uses>
+  /** A limit the admin changed, at once. False: this one has none yet */
+  change(sandbox: string, limit: number | null): Promise<boolean>
   /** After Docker removed a volume of a sandbox: with the last one its number is free */
   removed(sandbox: string): Promise<void>
 }
@@ -73,7 +77,7 @@ function call(socketPath: string, method: string, path: string, type: string, bo
         resolve({ status: res.statusCode ?? 502, body: said })
       })
     })
-    req.on('timeout', () => req.destroy(new Error(`no answer in ${timeout / MINUTE} minutes, it may still be at it. Start it again later`)))
+    req.on('timeout', () => req.destroy(new Error(`no answer in ${timeout / MINUTE} minutes, it may still be at it. Try again later`)))
     req.on('error', reject)
     req.end(body)
   })
@@ -179,6 +183,16 @@ export function diskLimits(o: { upstream: string; socket: string; file: string; 
         }).then(resolve, reject)
         void turns(c.sandbox, () => c.over)
       })
+    },
+    async uses() {
+      const now = list()
+      if (!now?.hard) return { hard: false, why: now ? now.why : 'p9m-quota did not run yet', sandboxes: {} }
+      const { status, body } = await call(o.socket, 'POST', '/uses', 'application/json', Buffer.from('{}'), 5000)
+      if (status !== 200) throw new Error(isObj(body) && typeof body.error === 'string' ? body.error : `p9m-quota answered ${status}`)
+      return body as Uses
+    },
+    async change(sandbox, limit) {
+      return !!list()?.sandboxes[sandbox]?.held && (await ask('limit', { sandbox, limit }, MINUTE))?.limited === true
     },
     async removed(sandbox) {
       if (!list()?.sandboxes[sandbox] || (await volumesOf(sandbox)).length) return

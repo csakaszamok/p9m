@@ -8,12 +8,14 @@ import { isRootMount } from './hostMounts'
 import { volumeTarget } from './dataVolumes'
 import { fileOf } from './composeFiles'
 import { parseComposeText } from './composeCache'
+import type { Uses } from './diskQuota/quota'
 
 /**
- * Disk use per sandbox, against a limit that only warns: everything a sandbox keeps on the host, every volume of its
- * compose project (`docker_data` with the inner Docker's images, containers and volumes; /root, /home, ...) measured
- * from outside with `du`, and the writable layers of its containers (Docker's SizeRw). The shared base images are not
- * counted. Nothing is stopped or refused. Measuring is the executor's (diskSampler.ts); this reads and sets limits.
+ * Disk use per sandbox and its limit: everything a sandbox keeps on the host, every volume of its compose project
+ * (`docker_data` with the inner Docker's images, containers and volumes; /root, /home, ...) and the writable layers of
+ * its containers. The shared base images are not counted. Where the server's disk has project quotas the kernel counts
+ * it and holds the sandbox to its limit (hardDisk.ts asks what it counted). Else, and for a sandbox that has no number
+ * there yet, it is measured from outside with `du` (diskSampler.ts), and the limit only warns.
  */
 
 const LABEL = 'p9m.disk_limit'
@@ -21,7 +23,15 @@ const FALLBACK = '20g'
 
 /** used: the total; parts: volume (its name in the compose file) or `containers` → bytes; paths: volume → where the
  * sandbox sees it */
-export interface DiskInfo { limit: number; used: number | null; parts: Record<string, number> | null; paths: Record<string, string>; measured_at: string | null; over: boolean }
+export interface DiskInfo {
+  limit: number; used: number | null; parts: Record<string, number> | null; paths: Record<string, string>; measured_at: string | null; over: boolean
+  /** The kernel holds it to `held` bytes: its limit, or more while it uses more than that. So it does its number of files. No parts then */
+  hard?: { held: number; files: number; files_held: number }
+  /** The server has hard limits, but this one, or some of its files, only from its next start on */
+  waits?: true
+}
+/** What the kernel counted (hardDisk.ts), and when */
+export type HardDisks = Uses & { at: string }
 /** used and at: null when it was never measured, only tried. parts: missing in an entry kept before they were (only
  * docker_data's total). at: when it ended; took: how long it took (ms), missing in an entry kept before it was. failed:
  * the last try since, which gave nothing */
@@ -50,7 +60,7 @@ export function _resetDiskUsage(opts: { keepFile?: boolean } = {}): void {
   if (!opts.keepFile) fs.rmSync(file(), { force: true })
 }
 
-/** SANDBOX_DISK: what a sandbox may use before it is warned about, 20 GB by default. */
+/** SANDBOX_DISK: what a sandbox may use, or is warned above where nothing can hold it to that; 20 GB by default. */
 export function diskDefault(env: NodeJS.ProcessEnv = process.env): { bytes: number; warnings: string[] } {
   const raw = env.SANDBOX_DISK
   if (raw === undefined || raw === '') return { bytes: parseMemory(FALLBACK)!, warnings: [] }
@@ -77,12 +87,13 @@ export function diskPaths(composeText: string): Record<string, string> {
   return out
 }
 
-/** The sandbox's own disk limit (a label the admin set); null: it has the server's */
+/** The disk limit in a sandbox's compose file (a label the admin set); null: it has the server's */
+export function diskLimitIn(composeText: string): number | null {
+  const labels = (parseComposeText(composeText) as Doc | null)?.services?.sandbox?.labels
+  return labels && !Array.isArray(labels) ? parseMemory(String(labels[LABEL] ?? '')) : null
+}
 export function ownDiskLimitOf(name: string, composePath = composePathOf(name)): number | null {
-  try {
-    const labels = (parseComposeText(fs.readFileSync(composePath, 'utf8')) as Doc | null)?.services?.sandbox?.labels
-    return labels && !Array.isArray(labels) ? parseMemory(String(labels[LABEL] ?? '')) : null
-  } catch { return null /* no compose file */ }
+  try { return diskLimitIn(fs.readFileSync(composePath, 'utf8')) } catch { return null /* no compose file */ }
 }
 
 /** Its own, else SANDBOX_DISK. */
@@ -101,10 +112,16 @@ export function withDiskLimit(composeText: string, bytes: number): string {
   return yaml.dump(doc, { lineWidth: -1 })
 }
 
-export function diskOf(name: string, composePath = composePathOf(name)): DiskInfo {
+/** disks: what the kernel counted; null: it is not known whether it counts */
+export function diskOf(name: string, composePath = composePathOf(name), disks: HardDisks | null = null): DiskInfo {
   const limit = diskLimitOf(name, composePath)
   let paths: Record<string, string> = {}
   try { paths = diskPaths(fs.readFileSync(composePath, 'utf8')) } catch { /* no compose file */ }
+  const of = disks?.hard ? disks.sandboxes[name] : undefined
+  if (of?.held) {
+    return { limit, used: of.used.bytes, parts: null, paths, measured_at: disks!.at, over: of.used.bytes > limit,
+      hard: { held: of.held.bytes, files: of.used.files, files_held: of.held.files }, ...(of.unfinished ? { waits: true } : {}) }
+  }
   const m = store().get(name)
-  return { limit, used: m?.used ?? null, parts: m?.parts ?? null, paths, measured_at: m?.at ?? null, over: (m?.used ?? 0) > limit }
+  return { limit, used: m?.used ?? null, parts: m?.parts ?? null, paths, measured_at: m?.at ?? null, over: (m?.used ?? 0) > limit, ...(disks?.hard ? { waits: true } : {}) }
 }

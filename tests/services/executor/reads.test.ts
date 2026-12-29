@@ -8,7 +8,9 @@ const asleep = sandboxMeta({ name: 'p9m-deep', status: 'deep_sleep' })
 const deep = { deepSleepingSandboxes: vi.fn(() => [asleep]), deepSleepMeta: vi.fn((name: string) => (name === 'p9m-deep' ? asleep : null)) }
 vi.mock('../../../services/deepSleeping', () => deep)
 vi.mock('../../../services/usageSampler', () => ({ usageOf: (n: string) => (n === 'p9m-a' ? { cpu: 0.5, memory: 1, memory_limit: 2 } : null) }))
-vi.mock('../../../services/diskUsage', () => ({ diskOf: (n: string) => ({ limit: 20, used: n.length }) }))
+const disks = { hard: true, why: null, at: 't', sandboxes: {} }
+vi.mock('../../../services/hardDisk', () => ({ hardDisks: async () => disks }))
+vi.mock('../../../services/diskUsage', () => ({ diskOf: (n: string, _path: unknown, counted: unknown) => ({ limit: counted === disks ? 20 : 0, used: n.length }) }))
 vi.mock('../../../services/sleepPrune', () => ({ pruneOf: async (n: string) => ({ last: { at: 't', line: n }, total: null }) }))
 
 const { executor } = await import('../../../services/executor')

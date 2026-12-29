@@ -273,10 +273,28 @@ function readBody(req: http.IncomingMessage, limit: number): Promise<Buffer> {
   })
 }
 
+/** Not Docker's: the sandboxes' disk limits. GET: what each uses; POST with { limit } (bytes, null: the default): another one for this one */
+const DISKS = /^\/p9m\/disks(?:\/([a-z0-9][a-z0-9_-]{0,70}))?$/
+
+async function disks(o: P9mOptions, sandbox: string | undefined, req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+  try {
+    if (req.method !== (sandbox ? 'POST' : 'GET')) { req.resume(); sendJson(res, 405, { message: 'docker-filter: not allowed' }); return }
+    if (!sandbox) { sendJson(res, 200, await o.limits?.uses() ?? { hard: false, why: null, sandboxes: {} }); return }
+    const given = parse(await readBody(req, MAX_UPGRADE_BODY)), limit = isObj(given) ? given.limit : undefined
+    if (limit !== null && typeof limit !== 'number') throw new Refused('shape', 'limit')
+    sendJson(res, 200, { limited: await o.limits?.change(sandbox, limit) ?? false })
+  } catch (err) {
+    const said = (err instanceof Error ? err.message : 'error').replace(/[^\x20-\x7e]/g, '?').slice(0, 500)
+    o.log(`error p9m ${req.method} ${logPath(req.url ?? '')}: ${said}`)
+    if (!res.headersSent) sendJson(res, err instanceof Refused ? 403 : 500, { message: `docker-filter: ${said}` })
+  }
+}
+
 export function p9mHandler(o: P9mOptions, first: Set<string> = new Set()) {
   return (req: http.IncomingMessage, res: http.ServerResponse): void => {
     const method = req.method ?? ''
-    const url = req.url ?? ''
+    const url = req.url ?? '', own = DISKS.exec(url)
+    if (own) { void disks(o, own[1], req, res); return }
     if (o.mode === 'off') { pass(o, req, res, url, null); return }
     void (async () => {
       let raw: Buffer | null = null

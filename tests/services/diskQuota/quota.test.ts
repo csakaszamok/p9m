@@ -264,19 +264,66 @@ describe('one from before there were limits', () => {
   })
 })
 
-describe('a limit that is lowered below what the sandbox uses', () => {
-  it('leaves it 1 GB more than it uses, and not more than it had', async () => {
-    const q = quota(), limit = async (gb: number) => {
-      make('docker/overlay2/abc/diff', 'docker/overlay2/abc/work')
-      fs.writeFileSync(at(`docker/overlay2/abc/diff/${MARK}`), '')
-      await q.call('container', container({ limit: gb * GB }))
-      return listed().sandboxes['p9m-a'].held!.bytes / GB
-    }
+describe('a limit that the admin changes', () => {
+  const limit = async (q: ReturnType<typeof quota>, gb: number | null) => {
+    expect(await q.call('limit', { sandbox: 'p9m-a', limit: gb === null ? null : gb * GB })).toEqual({ limited: true })
+    return listed().sandboxes['p9m-a'].held!.bytes / GB
+  }
+  it('holds at once, on both disks; null is the default again', async () => {
+    const q = quota()
+    await q.call('sandbox', { sandbox: 'p9m-a', fresh: true })
+    asked = []
+    expect(await limit(q, 30)).toBe(30)
+    expect(did('limit')).toEqual([['docker/volumes', '1000000:31457280:3932160'], ['containerd', '1000000:31457280:3932160']])
+    expect(listed().sandboxes['p9m-a'].limit).toBe(30 * GB)
+    expect(await limit(q, null)).toBe(20)
+    expect(listed().sandboxes['p9m-a'].limit).toBeNull()
+  })
+  it('lowered below what the sandbox uses it leaves it 1 GB more than that, and not more than it had', async () => {
+    const q = quota()
     await q.call('sandbox', { sandbox: 'p9m-a', fresh: true })
     uses = `1000000 ${10 * GB} 5\n`
-    expect([await limit(15), await limit(5)]).toEqual([15, 11])
+    expect([await limit(q, 15), await limit(q, 5)]).toEqual([15, 11])
     uses = `1000000 ${11 * GB} 5\n`
-    expect([await limit(4), await limit(40)]).toEqual([11, 40])
+    expect([await limit(q, 4), await limit(q, 40)]).toEqual([11, 40])
+  })
+  it('stays when the container from before is started again, and a new container brings its own', async () => {
+    const q = quota(), start = async (id: string, gb: number) => {
+      make('docker/overlay2/abc/diff', 'docker/overlay2/abc/work', `docker/containers/${id}`)
+      fs.writeFileSync(at(`docker/overlay2/abc/diff/${MARK}`), '')
+      await q.call('container', container({ container: id, limit: gb * GB }))
+      return listed().sandboxes['p9m-a'].limit! / GB
+    }
+    await q.call('sandbox', { sandbox: 'p9m-a', fresh: true })
+    expect(await start(ID, 15)).toBe(15)
+    await limit(q, 30)
+    expect([await start(ID, 15), await start('b'.repeat(64), 40)]).toEqual([30, 40])
+  })
+  it('is not changed when the disk refuses it, nor for one without a number', async () => {
+    const q = quota()
+    await q.call('sandbox', { sandbox: 'p9m-a', fresh: true })
+    fails = 'limit'
+    await expect(q.call('limit', { sandbox: 'p9m-a', limit: 30 * GB })).rejects.toThrow('Input/output error')
+    expect(listed().sandboxes['p9m-a']).toMatchObject({ limit: null, held: { bytes: 20 * GB } })
+    expect(await q.call('limit', { sandbox: 'p9m-old', limit: 30 * GB })).toEqual({ limited: false })
+    for (const bad of [0, -1, 1.5, '30g']) await expect(q.call('limit', { sandbox: 'p9m-a', limit: bad })).rejects.toThrow('not a limit')
+  })
+})
+
+describe('what they use', () => {
+  it('is said of all in the list, the larger of the two disks, with what holds them', async () => {
+    const q = quota()
+    await q.call('sandbox', { sandbox: 'p9m-a', fresh: true })
+    await q.call('sandbox', { sandbox: 'p9m-b', fresh: true })
+    uses = `1000000 ${3 * GB} 7\n1000001 0 0\n`
+    const held = { bytes: 20 * GB, files: 2_621_440 }
+    expect(await q.call('uses', {})).toEqual({ hard: true, why: null, sandboxes: { 'p9m-a': { used: { bytes: 3 * GB, files: 7 }, limit: null, held }, 'p9m-b': { used: { bytes: 0, files: 0 }, limit: null, held } } })
+  })
+  it('nothing where the disk has no quotas', async () => {
+    on = false
+    const q = quota()
+    await q.call('sandbox', { sandbox: 'p9m-a', fresh: true })
+    expect(await q.call('uses', {})).toEqual({ hard: false, why: "the disk with Docker's data has no project quotas", sandboxes: {} })
   })
 })
 

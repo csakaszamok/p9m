@@ -25,7 +25,7 @@ export const openapi = {
           properties: {
             idle_timeout: { type: 'string', pattern: '^([1-9][0-9]*(s|m|h|d)|0|off)$', example: '45m' },
             deep_sleep_after: { type: 'string', pattern: '^([1-9][0-9]*(m|h|d)|0|off)$', example: '14d' },
-            disk: { type: 'string', example: '50g', description: 'Admin only: the disk use above which the sandbox is flagged (a warning, nothing is stopped). Default SANDBOX_DISK. For a qemu sandbox it is also a hard limit: the size of the VM\'s inner Docker disk, applied when its container is next created anew (a wake from deep sleep, an image migration or a host-mount change), not on a plain wake or restart.' }
+            disk: { type: 'string', example: '50g', description: 'Admin only: its disk limit. Where the server has hard limits (disk.hard in the answer) the kernel holds the sandbox to it at once, whether it runs or not; one that uses more already may use 1 GB more than it does. Elsewhere it only warns. Default SANDBOX_DISK. For a qemu sandbox it is also a hard limit: the size of the VM\'s inner Docker disk, applied when its container is next created anew (a wake from deep sleep, an image migration or a host-mount change), not on a plain wake or restart.' }
           }
         }
       }
@@ -53,7 +53,7 @@ export default audited('PATCH sandboxes/[name]', async (req: Request): Promise<R
   const wantsLimits = b.cpus !== undefined || b.memory !== undefined
   const wantsDisk = b.disk !== undefined
   if (!wantsSleep && !wantsLimits && !wantsDisk) return Response.json({ error: 'nothing to change: give idle_timeout, deep_sleep_after, cpus, memory and/or disk' }, { status: 400 })
-  // Only a warning threshold: a user raising their own would make it mean nothing
+  // A user raising their own would make it mean nothing
   if (wantsDisk && p.role !== 'admin') return Response.json({ error: 'only the administrator can change the disk limit' }, { status: 403 })
   const disk = wantsDisk ? parseDiskLimit(b.disk) : null
   if (wantsDisk && disk === null) return Response.json({ error: 'disk must look like 20g, at least 1g' }, { status: 400 })
