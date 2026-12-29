@@ -72,5 +72,5 @@ The images that a sandbox pushed to Purgatorium's registry are not in the sandbo
 - **Deleting makes room at once:** delete versions on the **Registry** tab, then push again. A version whose tag went to a newer push (`latest`) does not count any more either.
 - **The disk gets it back at the weekly cleaning.** Until then deleted, replaced and unfinished images stay there, and together with the others they may take twice the limit. Above that nothing more can be pushed until the cleaning.
 - **A push that has begun is not stopped at the limit,** so one large image can go over it. Docker asks for leave again between the layers of a long push, and at twice the limit it gets no further.
-- **A removed sandbox's images stay,** and count for no other sandbox, until the admin frees its name ([A removed sandbox's name and images](https://csakaszamok.github.io/p9m/0.29/security/#a-removed-sandboxs-name-and-images)).
+- **A removed sandbox's images** count for no other sandbox, and go by themselves after 30 days (`REGISTRY_KEEP_DELETED`), or when the admin frees its name ([A removed sandbox's name and images](https://csakaszamok.github.io/p9m/0.29/security/#a-removed-sandboxs-name-and-images)).
 - **A sandbox that already had more** when the limit came keeps its images, and can push again when it is under the limit.

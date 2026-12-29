@@ -2205,6 +2205,11 @@
 <td>The most a sandbox's images may take in the registry. Above it the next push is refused until some of them are deleted; pulls go on (<a href="../resources/#the-registrys-limit">The registry's limit</a>). <code>0</code>: no limit</td>
 </tr>
 <tr>
+<td><code>REGISTRY_KEEP_DELETED</code></td>
+<td><code>30d</code></td>
+<td>After how many days a removed sandbox's images are deleted from the registry by themselves; not while its backups are kept. <code>off</code> or empty: they stay until the admin frees the name. After you set or change it nothing goes for that long (<a href="../security/#a-removed-sandboxs-name-and-images">A removed sandbox's name and images</a>)</td>
+</tr>
+<tr>
 <td><code>DOCKER_ROOT</code>, <code>CONTAINERD_ROOT</code></td>
 <td><code>/var/lib/docker</code>, <code>/var/lib/containerd</code></td>
 <td>Where the host's Docker and containerd keep their data (<code>docker info</code> calls the first <em>Docker Root Dir</em>): <code>p9m-quota</code> sets the sandboxes' <a href="../resources/#disk">disk limits</a> there. Only for a server that keeps them elsewhere; needed for nothing else</td>

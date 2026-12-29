@@ -2264,7 +2264,7 @@
 <tr>
 <td><code>GET</code></td>
 <td><code>/archives</code></td>
-<td><code>archives</code>: the archived sandboxes, your own or for the admin everybody's, each with <code>id</code>, <code>name</code>, <code>owner</code>, <code>archived_at</code>, <code>size</code> in bytes, <code>images</code> (some are left in the registry), <code>backups</code> (how many are kept), <code>deletes_at</code> (with <a href="../archive/#when-archives-go-by-themselves"><code>ARCHIVE_KEEP</code></a>: when it goes by itself)</td>
+<td><code>archives</code>: the archived sandboxes, your own or for the admin everybody's, each with <code>id</code>, <code>name</code>, <code>owner</code>, <code>archived_at</code>, <code>size</code> in bytes, <code>images</code> (some are left in the registry), <code>images_until</code> (when these go by themselves), <code>backups</code> (how many are kept), <code>deletes_at</code> (with <a href="../archive/#when-archives-go-by-themselves"><code>ARCHIVE_KEEP</code></a>: when it goes by itself)</td>
 </tr>
 <tr>
 <td><code>DELETE</code></td>
@@ -2409,7 +2409,7 @@
 <tr>
 <td><code>GET</code></td>
 <td><code>/names</code></td>
-<td>The names of deleted sandboxes, which stay their owners' (admin): <code>{ names }</code>, each with <code>name</code>, <code>owner</code> (<code>null</code>: not known), <code>removed_at</code> and <code>images</code> (whether the registry has something under it)</td>
+<td>The names of deleted sandboxes, which stay their owners' (admin): <code>{ names }</code>, each with <code>name</code>, <code>owner</code> (<code>null</code>: not known), <code>removed_at</code>, <code>images</code> (whether the registry has something under it) and <code>images_until</code> (when that goes <a href="../security/#a-removed-sandboxs-name-and-images">by itself</a>)</td>
 </tr>
 <tr>
 <td><code>DELETE</code></td>

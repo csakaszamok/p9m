@@ -2194,7 +2194,7 @@
 <li><strong>Deleting makes room at once:</strong> delete versions on the <strong>Registry</strong> tab, then push again. A version whose tag went to a newer push (<code>latest</code>) does not count any more either.</li>
 <li><strong>The disk gets it back at the weekly cleaning.</strong> Until then deleted, replaced and unfinished images stay there, and together with the others they may take twice the limit. Above that nothing more can be pushed until the cleaning.</li>
 <li><strong>A push that has begun is not stopped at the limit,</strong> so one large image can go over it. Docker asks for leave again between the layers of a long push, and at twice the limit it gets no further.</li>
-<li><strong>A removed sandbox's images stay,</strong> and count for no other sandbox, until the admin frees its name (<a href="../security/#a-removed-sandboxs-name-and-images">A removed sandbox's name and images</a>).</li>
+<li><strong>A removed sandbox's images</strong> count for no other sandbox, and go by themselves after 30 days (<code>REGISTRY_KEEP_DELETED</code>), or when the admin frees its name (<a href="../security/#a-removed-sandboxs-name-and-images">A removed sandbox's name and images</a>).</li>
 <li><strong>A sandbox that already had more</strong> when the limit came keeps its images, and can push again when it is under the limit.</li>
 </ul>
 
