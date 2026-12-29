@@ -2210,6 +2210,11 @@
 <td>After how many days a removed sandbox's images are deleted from the registry by themselves; not while its backups are kept. <code>off</code> or empty: they stay until the admin frees the name. After you set or change it nothing goes for that long (<a href="../security/#a-removed-sandboxs-name-and-images">A removed sandbox's name and images</a>)</td>
 </tr>
 <tr>
+<td><code>USER_DISK</code></td>
+<td><code>100g</code></td>
+<td>What one user's sandboxes, images and archives may take together, shown on the Overview; nothing is refused above it yet (<a href="../resources/#what-a-user-has-in-all">What a user has in all</a>). <code>0</code>: no limit</td>
+</tr>
+<tr>
 <td><code>DOCKER_ROOT</code>, <code>CONTAINERD_ROOT</code></td>
 <td><code>/var/lib/docker</code>, <code>/var/lib/containerd</code></td>
 <td>Where the host's Docker and containerd keep their data (<code>docker info</code> calls the first <em>Docker Root Dir</em>): <code>p9m-quota</code> sets the sandboxes' <a href="../resources/#disk">disk limits</a> there. Only for a server that keeps them elsewhere; needed for nothing else</td>

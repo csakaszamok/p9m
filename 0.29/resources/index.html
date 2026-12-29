@@ -1138,6 +1138,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#what-a-user-has-in-all" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a user has in all
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2059,6 +2070,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#what-a-user-has-in-all" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a user has in all
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2196,6 +2218,15 @@
 <li><strong>A push that has begun is not stopped at the limit,</strong> so one large image can go over it. Docker asks for leave again between the layers of a long push, and at twice the limit it gets no further.</li>
 <li><strong>A removed sandbox's images</strong> count for no other sandbox, and go by themselves after 30 days (<code>REGISTRY_KEEP_DELETED</code>), or when the admin frees its name (<a href="../security/#a-removed-sandboxs-name-and-images">A removed sandbox's name and images</a>).</li>
 <li><strong>A sandbox that already had more</strong> when the limit came keeps its images, and can push again when it is under the limit.</li>
+</ul>
+<h2 id="what-a-user-has-in-all">What a user has in all<a class="headerlink" href="#what-a-user-has-in-all" title="Permanent link">&para;</a></h2>
+<p>A user's sandboxes, images and archives are added up beside <code>USER_DISK</code>: 100 GB for each user, <code>0</code> for no limit. The admin's own have no limit. Nothing is refused above it yet: it is only shown.</p>
+<ul>
+<li><strong>Where:</strong> a user sees it on their <strong>Overview</strong> (with <code>USER_CONSOLE=advanced</code>), in yellow from 80% and in red from 95%; the admin sees it for every owner under <em>Per owner</em>, in the column <strong>Storage</strong>. In the API it is <code>storage</code> in <code>GET /sandboxes/summary</code>.</li>
+<li><strong>What counts:</strong> what the sandboxes keep on the disk, the sleeping ones too; their images in the registry that have a tag; the images of deleted sandboxes, until they go; and the archives. A layer that the images of two sandboxes have counts for both.</li>
+<li><strong>What does not:</strong> kept <a href="../backups/">backups</a>, what the registry's weekly cleaning takes, and a sandbox whose disk was not measured yet.</li>
+<li><strong>Deleting a sandbox makes an archive,</strong> which counts too. To make room, delete that one for good as well, on the <strong>Archived</strong> page: signed in in the browser, since an access token cannot. Tick its images there too, if it has some: once the archive is gone you cannot delete them any more, and they count until they go by themselves or the admin frees the name (<a href="../archive/#deleting-an-archive-for-good">Deleting an archive for good</a>).</li>
+<li><strong>It is counted once a minute at the most,</strong> so what you delete may take a minute to show.</li>
 </ul>
 
 
