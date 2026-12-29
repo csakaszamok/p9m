@@ -247,8 +247,10 @@ export interface ExecutorOps {
    */
   'registry.token': {
     in: { want: Array<{ repo: string; actions: Array<'pull' | 'push' | 'delete'> }>; catalog?: true; password?: { user: string; password: string }; public?: string[] }
-    out: { token: string; access: RegistryAccess; who: 'admin' | 'owner' | 'sandbox' | 'system' } | { refused: 'password' | 'too many' }
+    out: { token: string; access: RegistryAccess; who: 'admin' | 'owner' | 'sandbox' | 'system' } | { refused: 'password' | 'too many' } | ({ refused: 'full'; repo: string } & RegistryUsage) | { refused: 'counting'; repo: string }
   }
+  /** What the sandbox has in the registry, of what it may (SANDBOX_REGISTRY) */
+  'registry.usage': { in: { name: string }; out: RegistryUsage }
 
   // The names of removed sandboxes (raw, without the prefix), which stay their owners'
   'names.removed': { in: Record<string, never>; out: RemovedName[] }
@@ -264,6 +266,9 @@ export interface ExecutorOps {
   'audit.drain': { in: { after: AuditCursor }; out: AuditCursor & { events: AuditEvent[]; seqs: number[]; gap?: true } }
   'audit.event': { in: { event: EventInput }; out: void }
 }
+
+/** bytes. used: in its images; loose: in none, being uploaded, or deleted or replaced and still on the disk; limit null: none. full: what stops a push */
+export interface RegistryUsage { used: number; loose: number; limit: number | null; full: 'images' | 'loose' | null }
 
 export type OpName = keyof ExecutorOps
 export type OpIn<K extends OpName> = ExecutorOps[K]['in']

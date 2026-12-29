@@ -269,6 +269,22 @@ describe('agent access in the panel', () => {
     expect(none).toContain('docker push r/shop/&lt;app&gt;:1')
   })
 
+  it('the Registry tab says how much of its limit its images take, and what to do when nothing more can be pushed', () => {
+    const GB = 1024 ** 3
+    const of = (usage: unknown, repos: unknown[] = [{ repo: 'shop/ok', versions: [] }]) => P.registryTable({ registry: 'r', public_pull: false, repos, usage }, 'shop')
+    const u = (used: number, loose = 0, full: string | null = null, limit: number | null = 10 * GB) => ({ used: used * GB, loose: loose * GB, limit, full })
+    expect(of(u(3.2))).toContain('Images: <span>3.2 GB of 10 GB</span></p>')
+    expect(of(u(8))).toContain('<span class="warn">8 GB of 10 GB</span>')
+    expect(of(u(9.6))).toContain('<span class="disk-full">9.6 GB of 10 GB</span>')
+    expect(of(u(3, 1.5))).toContain('and 1.5 GB of deleted, replaced or unfinished ones are there until the weekly cleaning')
+    expect(of(u(11, 0, 'images'))).toMatch(/class="disk-full">11 GB of 10 GB.*⚠ Nothing more can be pushed: delete versions/)
+    expect(of(u(1, 19, 'loose'))).toMatch(/class="disk-full">1 GB of 10 GB.*⚠ Nothing more can be pushed until the weekly cleaning/)
+    expect(of(u(3, 0, null, null))).toContain('Images: <span>3 GB</span></p>')
+    // Not known, or nothing there
+    for (const none of [of(null), of(undefined), of(u(0), [])]) expect(none).not.toContain('Images: ')
+    expect(of(u(0, 2), [])).toMatch(/2 GB of deleted.*No images yet/)
+  })
+
   it('escapes registry data', () => {
     const html = P.registryTable({ registry: 'r', public_pull: true, repos: [{ repo: 'shop/<x>', versions: [{ digest: 'sha256:"', state: 'flagged', tags: ['<t>'], pushed_at: 'x', findings: [{ file: '<f>', rule: 'r', sample: '<s>' }] }] }] })
     expect(html).not.toMatch(/<x>|<t>|<f>|<s>/)

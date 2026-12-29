@@ -550,6 +550,8 @@ services:
       SANDBOX_MAX_IDLE_TIMEOUT: ${SANDBOX_MAX_IDLE_TIMEOUT:-}
       SANDBOX_MAX_DEEP_SLEEP_AFTER: ${SANDBOX_MAX_DEEP_SLEEP_AFTER:-}
       SANDBOX_DISK: ${SANDBOX_DISK:-20g}
+      # The most a sandbox's images may take in the registry
+      SANDBOX_REGISTRY: ${SANDBOX_REGISTRY:-10g}
       SLEEP_PRUNE: ${SLEEP_PRUNE:-on}
       # What every sandbox's name begins with (<prefix>-<name>). Not to be changed once there are sandboxes
       SANDBOX_PREFIX: ${SANDBOX_PREFIX:-p9m}

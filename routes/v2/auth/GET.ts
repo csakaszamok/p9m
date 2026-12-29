@@ -1,9 +1,11 @@
+import { setTimeout as delay } from 'node:timers/promises'
 import { executor, systemCaller } from '../../../services/executor'
 import type { OpIn, OpOut } from '../../../services/executor/ops'
 import { publicPullOn } from '../../../services/registryAccess'
 import { proveAlso, type Proved } from '../../../services/login/context'
 import { publicPullAllowed } from '../../../services/registryScans'
 import type { Principal } from '../../../services/principal'
+import { formatBytes } from '../../../services/resources'
 import { PASSWORD_MAX, RAW_NAME, REPO_MAX, REPO_NAME, REPOS_MAX, sandboxName } from '../../../services/naming'
 import { audited } from '../../../services/audit/audited'
 import { recordEvent, recordUnauthenticated } from '../../../services/audit/index'
@@ -20,6 +22,21 @@ const unauthorized = () => Response.json(
 const tooMany = () => Response.json(
   { errors: [{ code: 'TOOMANYREQUESTS', message: 'too many wrong passwords for this sandbox: try again in a minute' }] },
   { status: 429, headers: { 'Retry-After': '60' } },
+)
+
+type Full = Extract<OpOut<'registry.token'>, { refused: 'full' }>
+/** 413 and not 403: where Docker shows only the status (the containerd image store), that says what is wrong too */
+function full({ repo, used, loose, limit, full: what }: Full): Response {
+  const raw = repo.split('/')[0]
+  const message = what === 'images'
+    ? `the images of ${raw} take ${formatBytes(used)} of the registry, and ${formatBytes(limit!)} is the most they may (SANDBOX_REGISTRY): delete versions you do not need, then push again`
+    : `${raw} has too much in the registry that is in none of its images any more${loose ? ` (${formatBytes(loose)}, deleted, replaced or never finished)` : ''}: the weekly cleaning takes it, push again after that`
+  return Response.json({ errors: [{ code: 'DENIED', message }] }, { status: 413 })
+}
+
+const counting = (repo: string) => Response.json(
+  { errors: [{ code: 'UNAVAILABLE', message: `what ${repo.split('/')[0]} has in the registry is still being counted: push again in a minute` }] },
+  { status: 503, headers: { 'Retry-After': '60' } },
 )
 
 type Want = OpIn<'registry.token'>['want']
@@ -44,7 +61,19 @@ function parseScope(scope: string): { want: Want; catalog: boolean } {
 const refusedActor = (user: string, via: 'token' | 'registry-password') => (): Actor =>
   RAW_NAME.test(user) && sandboxOwner(sandboxName(user)) !== undefined ? { sub: user, via } : ANONYMOUS
 
-type Found = { token: Token; actor: () => Actor } | { refused: 'password' | 'too many'; actor: () => Actor }
+/** Under the 15 s that a push of Docker waits for its token */
+const COUNTED_MS = 10_000, AGAIN_MS = 1000
+/** Nothing holds a place at the executor while a sandbox's images are counted for its first push: it is asked again */
+async function untilCounted(ask: () => Promise<OpOut<'registry.token'>>, signal: AbortSignal): Promise<OpOut<'registry.token'>> {
+  const until = Date.now() + COUNTED_MS
+  for (;;) {
+    const out = await ask()
+    if (!('refused' in out) || out.refused !== 'counting' || Date.now() >= until) return out
+    await delay(AGAIN_MS, undefined, { signal })
+  }
+}
+
+type Found = { token: Token; actor: () => Actor } | { full: Full; actor: () => Actor } | { counting: string } | { refused: 'password' | 'too many'; actor: () => Actor }
 
 /**
  * A token for Basic credentials: the admin token or a p9m token (any user name), whose proof the executor checks, or a
@@ -68,22 +97,26 @@ async function tokenFor(authHeader: string, asked: Asked, signal: AbortSignal): 
   }
   const p = proved?.principal
   if (p && !p.creator) {
-    const out = await executor().call(p, 'registry.token', asked, { signal })
-    if ('refused' in out) return { refused: out.refused, actor: () => actorOf(p) }
-    return { token: out, actor: () => actorOf(p) }
+    const out = await untilCounted(() => executor().call(p, 'registry.token', asked, { signal }), signal)
+    const actor = () => actorOf(p)
+    if (!('refused' in out)) return { token: out, actor }
+    if (out.refused === 'counting') return { counting: out.repo }
+    return out.refused === 'full' ? { full: out, actor } : { refused: out.refused, actor }
   }
   if (isToken) return { refused: 'password', actor: refusedActor(user, 'token') } // a creator token is no registry credential
   const actor = refusedActor(user, 'registry-password')
   // Not of a password's form: not asked, as the executor would refuse the call
   const out = RAW_NAME.test(user) && password.length <= PASSWORD_MAX && !/[\u0000-\u001f\u007f]/.test(password)
-    ? await executor().call(systemCaller('registry'), 'registry.token', { ...asked, password: { user, password } }, { signal })
+    ? await untilCounted(() => executor().call(systemCaller('registry'), 'registry.token', { ...asked, password: { user, password } }, { signal }), signal)
     : { refused: 'password' as const }
-  if ('refused' in out) {
+  if ('refused' in out && out.refused === 'counting') return { counting: out.repo }
+  if ('refused' in out && out.refused !== 'full') {
     if (out.refused === 'password' && failed) throw failed.err
     return { refused: out.refused, actor }
   }
   const sandbox = sandboxName(user)
-  return { token: out, actor: () => ({ sub: sandboxOwner(sandbox) ?? user, via: 'registry-password', scope: sandbox }) }
+  const known = (): Actor => ({ sub: sandboxOwner(sandbox) ?? user, via: 'registry-password', scope: sandbox })
+  return 'refused' in out ? { full: out, actor: known } : { token: out, actor: known }
 }
 
 const actorOf = (p: Principal): Actor => p.via === 'admin-token' ? { sub: 'admin', role: 'admin', via: 'admin-token' }
@@ -100,7 +133,7 @@ function record(req: Request, action: string, outcome: Outcome, status: number, 
       ...(repository ? { detail: { repository: repository.slice(0, 512) } } : {}),
     }
     // A refused login can come from anyone: limited per address, and who it is looked up only for one that is written
-    if (outcome === 'ok') void recordEvent({ ...event, actor: actor() })
+    if (outcome !== 'denied') void recordEvent({ ...event, actor: actor() })
     else recordUnauthenticated({ ...event, actor: ANONYMOUS }, () => ({ actor: actor() }))
   } catch { /* never mind */ }
 }
@@ -130,6 +163,11 @@ export default audited('GET v2/auth', async (req: Request): Promise<Response> =>
     const many = found.refused === 'too many'
     record(req, 'registry.login', 'denied', many ? 429 : 401, found.actor)
     return many ? tooMany() : unauthorized()
+  }
+  if ('counting' in found) return counting(found.counting)
+  if ('full' in found) {
+    record(req, 'registry.push_token', 'failed', 413, found.actor, found.full.repo)
+    return full(found.full)
   }
   const { token, actor } = found
   // Pull-only tokens are not recorded: several per pull, and a pull changes nothing

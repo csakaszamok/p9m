@@ -38,7 +38,7 @@ Recorded with 0.26. Since 0.27 the server names the sandbox: leave `name` out, a
 | `GET` | `/sandboxes/:name/ports` | A VM sandbox's declared ports (runtime `sysbox-vm`, [Declared ports](networking.md#declared-ports-vm-sandboxes)): `{ name, ports }`; `409` for a sandbox whose apps come from its containers' labels |
 | `PUT` | `/sandboxes/:name/ports` | Replace a VM sandbox's declared ports: `{"ports": [{"port": 8080, "name": "web", "type": "http", "access": "public"}]}`; answers `{ name, ports, applied }`, where `applied` is false while it sleeps (saving does not wake it: the list applies at its next start); `400` naming a bad entry, `409` as above |
 | `POST` | `/sandboxes/:name/docker-keys` | New Docker access certificates (**Enable** / **Rotate Docker keys…**); restarts the sandbox |
-| `GET` | `/sandboxes/:name/registry` | The sandbox's images in the registry, with secret-scan results |
+| `GET` | `/sandboxes/:name/registry` | The sandbox's images in the registry, with secret-scan results, and how much of their limit they take (`usage`) |
 | `DELETE` | `/sandboxes/:name/registry/:app/:digest` | Delete one version of an image |
 | `POST` | `/sandboxes/:name/restart` | Restart a sandbox |
 | `GET` | `/sandboxes/:name/files` | List a folder of the sandbox's files (`path`, default `/root`): `/root`, `/home`, `/srv` and `/opt`, the folders kept over a deep sleep, and the apps' volumes (a VM sandbox: `/etc` too, and no volumes; `roots` in the answer lists them); the sandbox must be running (409 `not_running` otherwise). See [Files](files.md) |

@@ -74,7 +74,7 @@ const KIND: Record<OpName, Record<Who, Outcome>> = {
   'backup.config': OPEN, 'backup.view': OPEN, 'backup.brief': NAMED, 'backup.overview': OPEN, 'backup.page': OPEN, 'backup.setSchedule': OPEN, 'backup.run': OPEN,
   'backup.restore': OPEN, 'backup.restoreJob': OPEN, 'backup.restoreCreated': OPEN, 'backup.restoreCommit': OPEN, 'backup.restoreAbandon': OPEN,
   'events.drain': SYSTEM, 'sandbox.removalDone': SYSTEM, 'sandbox.removalPending': SYSTEM, 'sandbox.quiet': SYSTEM,
-  'registry.token': OPEN, 'names.removed': ADMIN, 'names.clear': ADMIN, 'names.forget': ADMIN, 'audit.drain': SYSTEM, 'audit.event': ADMIN,
+  'registry.token': OPEN, 'registry.usage': NAMED, 'names.removed': ADMIN, 'names.clear': ADMIN, 'names.forget': ADMIN, 'audit.drain': SYSTEM, 'audit.event': ADMIN,
 }
 
 async function outcome(exec: Executor, caller: Caller, op: OpName, args: unknown): Promise<Outcome | 400 | string> {

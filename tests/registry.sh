@@ -13,9 +13,11 @@
 #   - no create takes a name, so nobody gets a removed sandbox's (its owner only by a restore under its old name, which
 #     tests/backup.sh has); the name stays its owner's with the images, until the admin frees it (DELETE /names/:name),
 #     which deletes them;
+#   - a sandbox whose images take more than SANDBOX_REGISTRY pushes nothing more, whatever it is, and still pulls; deleting
+#     makes room at once, until what was deleted takes as much again: then the garbage collection does;
 #   - with REGISTRY_PUBLIC_PULL=true a clean image is pulled without a login, a flagged one is not, and nothing is pushed.
 # Not here: a token after its five minutes (docker gets a new one for each push and pull; the wait would be the test).
-# It sets REGISTRY_PUBLIC_PULL in .env, and puts .env back at the end.
+# It sets REGISTRY_PUBLIC_PULL and SANDBOX_REGISTRY in .env, and puts .env back at the end.
 #
 # Run it from the root of the checkout the stack runs from (its .env names the compose files, COMPOSE_FILE), on the host
 # itself: Docker takes a registry without TLS only on 127.0.0.0/8, where registry.lvh.me is.
@@ -87,11 +89,13 @@ out() { tail -4 "$work/out" | cut -c1-400; }
 signin() { printf '%s' "$3" | DOCKER_CONFIG="$work/docker-$1" timeout 60 docker login --username "$2" --password-stdin "$REG" > "$work/out" 2>&1; }
 # Refused, not only failed: a registry that is away takes nobody either
 denied() { grep -qiE 'unauthorized|denied|insufficient_scope|authorization failed' "$work/out" || fail "$1 fails, but is not refused: $(out)"; }
-# image <repository:tag> [file]: a new small image of one layer, unlike any other. file: one more in it, with a secret's name
+# image <repository:tag> [file] [bytes]: a new small image of one layer, unlike any other. file: one more in it, with a
+# secret's name; bytes: that much more in it, which no packing makes smaller
 image() {
   local d="$work/layer"
   rm -rf "$d"; mkdir "$d"; hex 32 > "$d/hello"
   [ -z "${2:-}" ] || echo 'COLOUR=blue' > "$d/$2"
+  [ -z "${3:-}" ] || head -c "$3" /dev/urandom > "$d/large"
   tar -C "$d" -cf - . | docker import - "$REG/$1" >/dev/null || fail "docker import of $1"
   images+=("$REG/$1")
 }
@@ -129,13 +133,13 @@ wait_state() { # wait_state <raw name> <repository> <digest> <state>
 echo ""
 echo "=== The registry ==="
 
-# public_pull <true|false>
-public_pull() {
-  { grep -v '^REGISTRY_PUBLIC_PULL=' "$work/env" || true; echo "REGISTRY_PUBLIC_PULL=$1"; } > .env
-  docker compose up -d --wait > "$work/up" 2>&1 || { cat "$work/up"; fail "docker compose up -d with REGISTRY_PUBLIC_PULL=$1"; }
-  api_up || fail "the API does not answer with REGISTRY_PUBLIC_PULL=$1"
+# settings <REGISTRY_PUBLIC_PULL> <SANDBOX_REGISTRY>
+settings() {
+  { grep -vE '^(REGISTRY_PUBLIC_PULL|SANDBOX_REGISTRY)=' "$work/env" || true; echo "REGISTRY_PUBLIC_PULL=$1"; echo "SANDBOX_REGISTRY=$2"; } > .env
+  docker compose up -d --wait > "$work/up" 2>&1 || { cat "$work/up"; fail "docker compose up -d with REGISTRY_PUBLIC_PULL=$1 and SANDBOX_REGISTRY=$2"; }
+  api_up || fail "the API does not answer with REGISTRY_PUBLIC_PULL=$1 and SANDBOX_REGISTRY=$2"
 }
-public_pull false
+settings false 10g
 
 make() { # make <whose> <owner>: its answer, with the registry password, is in $work/<whose>.made; its name in $work/names
   curl -s -m 600 -o "$work/$1.made" -w '%{http_code}' -X POST -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' \
@@ -259,11 +263,14 @@ pull other "$OTHER/app:1" "$others" "the other user, after somebody else's try t
 pass "a version deleted through the API is gone, by its tag and by its digest; the others stay"
 
 # Its weekly work, now. Its events not: the running p9m-executor writes that log
+collect() {
+  docker compose exec -T -e AUDIT_LOG=off -e "REGISTRY_GC_FILE=/tmp/registry-gc-$(hex 4).json" p9m-executor node_modules/.bin/tsx -e "
+    Promise.all([import('./services/registryGc'), import('./services/dockerClient')]).then(async ([gc, docker]) => { await gc.checkRegistryGc(docker.dockerode()); process.exit(0) })" > "$work/out" 2>&1 \
+    || fail "the garbage collection: $(out)"
+  grep -q 'garbage collection started' "$work/out" || fail "the garbage collection did not start: $(out)"
+}
 blob "$second" || fail "the deleted version's file is not there before the garbage collection: this shows nothing"
-docker compose exec -T -e AUDIT_LOG=off -e "REGISTRY_GC_FILE=/tmp/registry-gc-$id.json" p9m-executor node_modules/.bin/tsx -e "
-  Promise.all([import('./services/registryGc'), import('./services/dockerClient')]).then(async ([gc, docker]) => { await gc.checkRegistryGc(docker.dockerode()); process.exit(0) })" > "$work/out" 2>&1 \
-  || fail "the garbage collection: $(out)"
-grep -q 'garbage collection started' "$work/out" || fail "the garbage collection did not start: $(out)"
+collect
 for _ in $(seq 1 60); do blob "$second" || break; sleep 1; done
 if blob "$second"; then fail "the garbage collection left the deleted version"; fi
 for d in "$first" "$third" "$fourth" "$flagged" "$others"; do blob "$d" || fail "the garbage collection took $d, which was not deleted"; done
@@ -337,9 +344,38 @@ image "$SECOND/app:1"; push other "$SECOND/app:1" "the new user"
 pull token "$ONE/app:1" "$first" "the token, after another name was freed"
 pass "the admin frees the name once no push can come: its images are gone, and it is listed no more"
 
+# ── As much as a sandbox may have ────────────────────────────────────────────
+settings false 2m
+# usage [what]: what the API says of $SECOND's, or one of it
+usage() { local code; code=$(with "$P9M_TOKEN" GET "/sandboxes/p9m-$SECOND/registry"); [ "$code" = 200 ] || { echo "($code)"; return; }; jq -c ".usage${1:-}" "$work/body"; }
+# is <used is over the limit: true|false> <full> <when>
+is() { local u; u=$(usage); jq -e "((.used >= .limit) == $1) and .limit == 2097152 and .full == $2" >/dev/null 2>&1 <<< "$u" || fail "$3 the use of $SECOND is $u"; }
+# too_full <client> <repository:tag> <when>: Docker names the status, or what Purgatorium says
+too_full() { if as "$1" push "$REG/$2"; then fail "$3 $2 is still pushed"; fi; grep -qE '413|SANDBOX_REGISTRY|weekly cleaning' "$work/out" || fail "$3 the push of $2 fails for another reason: $(out)"; }
+drop() { local code; code=$(with "$P9M_TOKEN" DELETE "/sandboxes/p9m-$SECOND/registry/$1"); [ "$code" = 200 ] || fail "deleting $1 of $SECOND: $code $(said)"; }
+is false null "with one small image"
+image "$SECOND/large:1" '' 3000000; push other "$SECOND/large:1" "the new user"; large=$digest
+is true '"images"' "with an image of 3 MB"
+image "$SECOND/app:2"; too_full other "$SECOND/app:2" "over the limit"
+info "Docker says: $(out)"
+pull other "$SECOND/large:1" "$large" "the user of a sandbox that is over its limit"
+image "$ONE/beside:1"; push token "$ONE/beside:1" "the token of another sandbox"
+drop "large/$large"
+is false null "after the large image was deleted"
+push other "$SECOND/app:2" "the user, right after deleting the large image,"
+image "$SECOND/large:2" '' 3000000; push other "$SECOND/large:2" "the new user"; drop "large/$digest"
+is false '"loose"' "with two large images deleted"
+image "$SECOND/app:3"; too_full other "$SECOND/app:3" "with too much deleted"
+info "Docker says: $(out)"
+collect
+for _ in $(seq 1 60); do [ "$(usage .full)" = null ] && break; sleep 1; done
+is false null "after the garbage collection"
+push other "$SECOND/app:3" "the user, after the garbage collection,"
+pass "over its limit a sandbox pushes nothing more and still pulls; deleting, and then the garbage collection, make room"
+
 # ── Images for everybody ─────────────────────────────────────────────────────
 for d in "$third" "$fourth"; do wait_state "$ONE" "$ONE/app" "$d" clean; done
-public_pull true
+settings true 10g
 pull nobody "$ONE/app:1" "$first" "who has no login, with REGISTRY_PUBLIC_PULL=true"
 pull other "$ONE/app:3" "$third" "another user, with REGISTRY_PUBLIC_PULL=true"
 pull_refused nobody "$ONE/secret:1" "who has no login, of a flagged image,"
