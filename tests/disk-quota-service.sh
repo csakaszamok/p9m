@@ -20,8 +20,8 @@ trap '[ "$BASH_SUBSHELL" != 0 ] || echo "FAIL: line $LINENO ended the test: $BAS
 # ask CALL JSON; expect CALL JSON ANSWER
 ask() { curl -sS --max-time 60 --unix-socket "$SOCKET" "http://p9m-quota/$1" -d "$2"; }
 expect() { local got; got=$(ask "$1" "$2"); [[ "$got" == $3 ]] || fail "$1 $2: $got, not $3"; }
-# As a sandbox does: a process without CAP_SYS_RESOURCE, which no quota holds back. MB written, or why not
-writes() { docker run --rm --network none -v "$1:/d" "$ALPINE" dd if=/dev/zero of=/d/big bs=1M count="$2" conv=fsync 2>&1 | tail -1 || true; }
+# As a sandbox does: a process without CAP_SYS_RESOURCE, which no quota holds back. What dd says, its error before its count
+writes() { docker run --rm --network none -v "$1:/d" "$ALPINE" dd if=/dev/zero of=/d/big bs=1M count="$2" conv=fsync 2>&1 || true; }
 number_of() { lsattr -pd "$1" | awk '{ print $1 }'; }
 limit_of() { quota -P -w --show-mntpoint --hide-device "$1" 2>/dev/null | awk -v fs="$FS" '$1 == fs { print $4 }'; }
 started() { for _ in $(seq 1 60); do [ ! -S "$SOCKET" ] || { ask nothing '{}' >/dev/null 2>&1 && return 0; }; sleep 0.5; done; fail "p9m-quota does not answer"; }
