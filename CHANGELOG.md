@@ -8,6 +8,11 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 - **What each user has in all:** the Overview shows a user what their sandboxes, images and archives take together, of the 100 GB one user may have (`USER_DISK`; `0`: no limit), and the admin sees it for every owner, in the new column **Storage**. Nothing is refused above it yet ([What a user has in all](docs/resources.md#what-a-user-has-in-all)).
 
+### Fixed
+
+- **A `sysbox` sandbox with a hard disk limit could not change the files that came with its image:** `Cross-device link` when one was written, replaced or deleted, so installing a package failed, and so did writing to `/var/tmp`. It came with the hard limits in 0.29.9-preview, on servers with project quotas; sandboxes on gVisor did not have it. The upgrade puts right the sandboxes that have it, also while they run. In a running one the first delete of such a file can fail once more: do it again.
+- **The documentation named buttons that the console does not have,** **Restart** and **Start**: they are **Sleep** and **Wake**.
+
 ## [0.29.10-preview] - 2026-12-29
 
 The images of removed sandboxes no longer fill the registry for ever, and many sleeping sandboxes cost the server less. Take this release's `docker-compose.yml`.

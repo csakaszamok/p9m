@@ -153,8 +153,8 @@ it('the full round starts every one of them', () => {
 it('gvisor.yml runs all that a pull request may need, on a host gVisor is installed on as on a server', () => {
   const steps = load('gvisor.yml').jobs.e2e.steps
   const there = new Set(steps.map(scriptOf)), sysbox = load('sysbox.yml').jobs.e2e.steps.map(scriptOf).filter(s => s !== undefined)
-  // Sysbox's own, and measurements by hand
-  expect(sysbox.filter(s => !there.has(s)).sort()).toEqual(['egress-load', 'sysbox-bench', 'sysbox-upgrade', 'vm-runtime'].map(s => `${s}.sh`))
+  // Sysbox's own, and measurements by hand. On gVisor disk-quota.sh is in disk-quota-service.yml
+  expect(sysbox.filter(s => !there.has(s)).sort()).toEqual(['disk-quota', 'egress-load', 'sysbox-bench', 'sysbox-upgrade', 'vm-runtime'].map(s => `${s}.sh`))
   expect(steps.some(s => s.uses === './.github/actions/gvisor-stack')).toBe(true)
   const stack = yaml.load(fs.readFileSync(path.join(root, '.github/actions/gvisor-stack/action.yml'), 'utf8')) as { runs: { steps: Step[] } }
   const runs = stack.runs.steps.map(s => s.run ?? '').join('\n')

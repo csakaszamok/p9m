@@ -60,10 +60,15 @@ ln -s "$FS/elsewhere" "$L/diff/link"; ln -s "$FS/elsewhere/file" "$KEYS/link"; m
 chown 1000:1000 "$KEYS/key"; chmod 000 "$KEYS/key"
 container() { echo "{\"sandbox\":\"p9m-a\",\"container\":\"$A\",\"folder\":\"someone/p9m-a\",\"mark\":\"$MARK\",\"limit\":$1}"; }
 expect container "$(container null)" '{"limited":true}'
-for f in "$DOCKER_ROOT/containers/$A" "$L"/{diff,diff/etc,diff/etc/hosts,work,work/work} "$KEYS" "$KEYS/key"; do [ "$(number_of "$f")" = 1000000 ] || fail "$f has no number"; done
+for f in "$DOCKER_ROOT/containers/$A" "$L"/{diff,diff/etc,diff/etc/hosts,work,work/work,work-sysbox} "$KEYS" "$KEYS/key"; do [ "$(number_of "$f")" = 1000000 ] || fail "$f has no number"; done
 for f in "$FS/elsewhere" "$FS/elsewhere/file" "$DOCKER_ROOT/overlay2/other/diff" "$FS/sandboxes/someone/p9m-a"; do [ "$(number_of "$f")" = 0 ] || fail "$f has a number"; done
 [ ! -e "$L/diff/$MARK" ] || fail "the mark is still in the container"
 pass "all of a container's own files have the number, what its links lead to does not"
+# Sysbox changes the image's files through a work folder that it would make itself, without the number
+from_sysbox() { mkdir -p "$L/work-sysbox/work"; echo x > "$L/work-sysbox/work/file"; perl -e 'rename($ARGV[0], $ARGV[1]) or die "$!\n"' "$L/work-sysbox/work/file" "$L/diff/file" 2>&1; }
+[ "$(stat -c '%a %u' "$L/work-sysbox")" = "700 0" ] || fail "sysbox's work folder: $(stat -c '%a %u' "$L/work-sysbox")"
+out=$(from_sysbox) || fail "from sysbox's work folder nothing can be moved: $out"
+pass "sysbox's work folder is there before its first start, with the number"
 
 out=$(writes "$L/diff" 120); [[ "$out" == *"125829120 bytes"* ]] || fail "120 MB within the limit: $out"
 out=$(writes "$KEYS" 60); [[ "$out" == *"62914560 bytes"* ]] || fail "60 MB more: $out"
@@ -139,7 +144,7 @@ N=$(jq '.sandboxes["p9m-old"].id' "$LIST")
 for f in "$O"/{.,data,lower,sub,sub/deep,sub/deep/file,sub/hard} "$L3"/{diff/etc,work/work} "$DOCKER_ROOT/containers/$C" "$FS/sandboxes/someone/p9m-old/ssh-host-keys"; do [ "$(number_of "$f")" = "$N" ] || fail "$f has no number"; done
 [ "$(jq '.sandboxes["p9m-old"].unfinished' "$LIST")" = null ] || fail "some of its files have no number"
 # Every one of them, but for the file that nobody can change
-all=$(find "$O" "$L3"/{diff,work} "$DOCKER_ROOT/containers/$C" "$FS/sandboxes/someone/p9m-old/ssh-host-keys" -printf '%i\n' | sort -u | wc -l)
+all=$(find "$O" "$L3"/{diff,work,work-sysbox} "$DOCKER_ROOT/containers/$C" "$FS/sandboxes/someone/p9m-old/ssh-host-keys" -printf '%i\n' | sort -u | wc -l)
 counted=$(repquota -Pn "$FS" | awk -v n="#$N" '$1 == n { print $6 }')
 [ "$counted" = $((all - 1)) ] && [ "$all" -gt 3600 ] || fail "$counted files have the number, of $all"
 [ "$(cat "$O/.p9m-quota-new")" = mine ] && [ ! -e "$O/../.p9m-quota-new" ] || fail "the service's own folder: $(ls -la "$O/..")"
@@ -182,7 +187,12 @@ pass "it has no limit and is not taken for one that has; the service goes on for
 
 echo "---- after a restart"
 setquota -P 1000000 0 0 0 0 "$FS"; setquota -P 1000001 0 0 0 0 "$FS"
+# As 0.29.9 and 0.29.10 left it, and sysbox made it
+rm -r "$L/work-sysbox"; out=$(from_sysbox) && fail "a work folder without the number does no harm here: this test shows nothing"
+[[ "$out" == *"cross-device"* ]] || fail "another error: $out"
 restarted
+out=$(from_sysbox) || fail "sysbox's work folder after a restart: $out"
+pass "a sandbox whose sysbox work folder had no number gets it when the service starts"
 [ "$(limit_of 1000000) $(limit_of 1000001)" = "2097152 204800" ] || fail "the limits after a restart: $(limit_of 1000000) $(limit_of 1000001)"
 rm "$LIST"; restarted
 expect sandbox '{"sandbox":"p9m-c","fresh":true}' '{"limited":true}'
@@ -192,7 +202,7 @@ pass "limits that were lost are set again, and a lost list gives no number twice
 touch "$L/diff/$MARK"
 expect container "$(container null | sed 's/}$/,"volumes":["p9m-a_docker_data"],"stopped":true}/')" '{"limited":true}'
 N=$(jq '.sandboxes["p9m-a"].id' "$LIST"); [ "$N" != 1000000 ] || fail "p9m-a has the number it had"
-for f in "$L"/{diff,diff/etc,diff/etc/hosts,work} "$KEYS/key" "$DOCKER_ROOT/volumes/p9m-a_docker_data/_data"; do [ "$(number_of "$f")" = "$N" ] || fail "$f has the number $(number_of "$f"), not $N"; done
+for f in "$L"/{diff,diff/etc,diff/etc/hosts,work,work-sysbox} "$KEYS/key" "$DOCKER_ROOT/volumes/p9m-a_docker_data/_data"; do [ "$(number_of "$f")" = "$N" ] || fail "$f has the number $(number_of "$f"), not $N"; done
 for f in link etc/gone; do perl -e 'rename($ARGV[0], $ARGV[1]) or die "$!\n"' "$L/diff/$f" "$L/work/moved" || fail "$f cannot be moved"; done
 pass "one whose number was lost gets a new one at its next start, for all it has"
 echo; docker compose logs --no-color p9m-quota | tail -8

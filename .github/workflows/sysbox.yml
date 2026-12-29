@@ -63,6 +63,10 @@ jobs:
           if ! [[ "$ONLY" =~ ^[a-z0-9-]+\.sh$ ]] || ! grep -qF "bash tests/$ONLY" .github/workflows/sysbox.yml; then
             echo "::error::no step runs tests/$ONLY in this workflow"; exit 1
           fi
+      # containerd's store, as new installs of Docker have it; disk-quota-service.yml tries both, on gVisor
+      - name: Docker's data on a disk with project quotas
+        if: inputs.only == 'disk-quota.sh'
+        run: sudo STORE=containerd bash tests/disk-quota.sh disk
       - uses: ./.github/actions/docker-mirror
       # Docker Hub's pull limit for anonymous pulls is shared by GitHub's runners (429 on the base image);
       # logged in it is far higher. Skipped without the secret (e.g. a pull request from a fork).
@@ -120,6 +124,12 @@ jobs:
           image=$(sed -n "s/^export const EGRESS_IMAGE = '\(.*\)'$/\1/p" services/egress/image.ts)
           [ -n "$image" ]
           docker build -q -t "$image" images/egress
+
+      # With containerd's store, services built side by side with one new tag fail each other ("already exists")
+      - name: The released image, for its tag
+        if: inputs.only == 'disk-quota.sh'
+        run: |
+          docker pull -q "$(sed -n 's|^ *image: \(.*/p9m:\)${P9M_VERSION:-\(.*\)}|\1\2|p' docker-compose.yml | head -1)"
 
       # Not for sysbox-bench.sh: it measures sysbox without Purgatorium
       - name: Start the stack (DEFAULT_RUNTIME=sysbox)
@@ -351,6 +361,11 @@ jobs:
         if: (inputs.only == '' && matrix.shard == 1) || inputs.only == 'executor-host.sh'
         run: bash tests/executor-host.sh
 
+      # Only by name: Docker's data has to be on a disk of its own, from before sysbox is installed
+      - name: tests/disk-quota.sh (every way to write stops at the sandbox's limit, and the image's files can be changed)
+        if: inputs.only == 'disk-quota.sh'
+        timeout-minutes: 50
+        run: sudo -E bash tests/disk-quota.sh
 
       # Last: it turns backups on for the stack (a local S3 server), and puts .env back at the end
       - name: tests/backup.sh (backed up, restored in place and as new, Purgatorium killed meanwhile, a lost server restored)
