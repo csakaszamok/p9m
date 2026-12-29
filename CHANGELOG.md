@@ -23,6 +23,10 @@ What one sandbox may take of the server's disk has an end now: a hard limit for 
 
 - **Known vulnerabilities in what Purgatorium is made with:** `node-forge` is 1.5.0, and the `p9m-gvisor` image (0.1.2, for Docker Desktop) has Alpine's current OpenSSL and BusyBox. On Docker Desktop take this release's `docker-compose.desktop.yml`.
 
+### Fixed
+
+- **With many sleeping sandboxes, Traefik asks Docker for far less:** at every start and stop of a container it had Docker list all of them and then read each one, the sleeping ones too, which could take seconds on a server with hundreds. `docker-filter` now gives it only the running containers it can route to. If you route to containers of your own through Purgatorium's Traefik with `traefik.docker.allownonrunning`, that label has no effect any more: they have a route while they run.
+
 ## [0.29.8-preview] - 2026-12-29
 
 The strict mode for client certificates: once you turn it on, nobody gets in from outside without one. Take this release's `docker-compose.yml`.

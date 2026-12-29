@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { verdict, trimList, trimDetails, trimEvent, type Client } from '../../../services/dockerFilter/rules'
+import { verdict, sentUrl, trimList, trimDetails, trimEvent, type Client } from '../../../services/dockerFilter/rules'
 
 const CLIENTS: Client[] = ['traefik', 'sablier']
 const NO = { allow: false }
@@ -68,6 +68,25 @@ describe('verdict: what each client may call', () => {
   })
   it.each(['/containers/../start', '/containers/./stop', '/containers/a/../b/start'])('path trick %j: refused for Sablier\'s POST', url => {
     expect(verdict('sablier', 'POST', url)).toEqual(NO)
+  })
+})
+
+describe('sentUrl: what Docker is asked', () => {
+  const RUNNING = '?filters=%7B%22label%22%3A%5B%22traefik.enable%22%5D%2C%22status%22%3A%5B%22running%22%5D%7D'
+
+  it.each([
+    ['/containers/json', `/containers/json${RUNNING}`],
+    ['/v1.44/containers/json?all=1', `/v1.44/containers/json${RUNNING}`],
+    ['/v1.51/containers/json?all=1&filters=%7B%22status%22%3A%5B%22exited%22%5D%7D', `/v1.51/containers/json${RUNNING}`],
+  ])('Traefik\'s list %s: the running containers it may route to only, whatever it asked for', (url, sent) => {
+    expect(sentUrl('traefik', 'GET', url)).toBe(sent)
+  })
+  it.each(['/v1.44/containers/abc/json', '/v1.44/events?filters=%7B%7D', '/version?x=1', '/_ping'])('Traefik\'s other calls as they came: %s', url => {
+    expect(sentUrl('traefik', 'GET', url)).toBe(url)
+  })
+  it('Sablier\'s list as it came: it wakes the stopped ones', () => {
+    const url = '/v1.51/containers/json?all=1&filters=%7B%22label%22%3A%7B%22sablier.enable%3Dtrue%22%3Atrue%7D%7D'
+    expect(sentUrl('sablier', 'GET', url)).toBe(url)
   })
 })
 
