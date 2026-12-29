@@ -117,7 +117,9 @@ for _ in $(seq 1 60); do in_sb 'docker ps -q' | grep -q . && break; sleep 3; don
 for d in /var/w /root/w /var/lib/docker/w; do docker exec -d "$S" sh -c "mkdir -p $d; i=0; while [ ! -e /root/stop ]; do mkdir -p $d/\$i/a/b; echo x > $d/\$i/a/b/f; mv $d/\$i/a/b/f $d/\$i/g || echo \$i >> /root/moves; [ \$((i % 7)) != 0 ] || rm -rf $d/\$((i - 3)); i=\$((i+1)); done; echo $d \$i >> /root/made"; done
 sleep 5
 # As a service would find them: the volumes by Docker's names, the layer in the host's list of mounts
-LAYER=$(docker run --rm --network none --cap-drop ALL -v /proc:/host/proc:ro ghcr.io/csakaszamok/alpine:3.22 cat /host/proc/1/mountinfo | grep "$CID" | grep -oE '(upper|work)dir=[^, ]+' | cut -d= -f2 | sort -u | tr '\n' ' '); note "layer by mountinfo: $LAYER"
+LAYER=$(docker run --rm --network none --cap-drop ALL -v /proc:/host/proc:ro ghcr.io/csakaszamok/alpine:3.22 cat /host/proc/1/mountinfo | grep "$CID" | grep -oE '(upper|work)dir=[^, ]+' | cut -d= -f2 | sort -u | tr '\n' ' ')
+# containerd's mount has the container's id in its path; the overlay2 store keeps the layer's own id in a file by the container's
+[ -n "${LAYER// /}" ] || { l=/var/lib/docker/overlay2/$(cat "/var/lib/docker/image/overlay2/layerdb/mounts/$CID/mount-id"); LAYER="$l/diff $l/work"; }; note "layer: $LAYER"
 own=(); for d in $(docker volume ls -q --filter "label=com.docker.compose.project=$S" | xargs docker volume inspect -f '{{.Mountpoint}}') $LAYER "/var/lib/docker/containers/$CID"; do own+=("$d"); done
 tool() { docker run --rm --network none --cap-drop ALL --cap-add SYS_ADMIN --cap-add FOWNER --cap-add DAC_READ_SEARCH -v /tmp/number:/number:ro -v /var/lib/docker:/var/lib/docker -v /var/lib/containerd:/var/lib/containerd ghcr.io/csakaszamok/alpine:3.22 /number "$@" 2>&1; }
 time note "$(tool number $ID "${own[@]}")"; note "again: $(tool number $ID "${own[@]}")"
