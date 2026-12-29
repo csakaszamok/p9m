@@ -630,6 +630,11 @@ describe('p9m rules: only the images Purgatorium runs', () => {
       expect(await refusal(checkCreate(sandbox({}, { Image }), fakeHost())), String(Image)).toBe('image: Image')
     }
   })
+  it("the filter's own label for the image's name is refused from outside, a helper's too", async () => {
+    for (const body of [sandbox(), beside('socat'), helper('nudge')]) {
+      expect(await refusal(checkCreate({ ...body, Labels: { ...body.Labels, 'p9m.image_ref': EGRESS_IMAGE } }, fakeHost()))).toBe('not allowed: Labels.p9m.image_ref')
+    }
+  })
   it('but the exact one a container of that project has: compose makes that container again', async () => {
     const asked: string[] = []
     const host = fakeHost({ projectImages: async project => { asked.push(project); return ['registry.example/box:1'] } })

@@ -543,8 +543,20 @@ if [ "${FILTER_RESTART:-1}" = 1 ]; then
   log=$(filter_log)
   if has "$log" ' refused '; then grep ' refused ' <<<"$log"; fail "the filter refused calls for a runtime of one's own"; fi
   [ "$code" = 201 ] || fail "no sandbox from a runtime of one's own: $code $(head -c 300 "$own_work/body")"
-  made=$(docker inspect --format '{{.Config.Image}} {{.State.Running}}' "p9m-$own_sandbox")
+  made=$(docker inspect --format '{{index .Config.Labels "p9m.image_ref"}} {{.State.Running}}' "p9m-$own_sandbox")
   [ "$made" = "$own_image true" ] || fail "the sandbox from a runtime of one's own is: $made"
+  # Its containers are made by their images' ids: Docker looks the image of one made by a name up again at every list
+  by_id=0
+  for c in $(docker ps -aq --filter "label=com.docker.compose.project=p9m-$own_sandbox"); do
+    read -r its_image its_id its_name <<<"$(docker inspect --format '{{.Config.Image}} {{.Image}} {{index .Config.Labels "p9m.image_ref"}}' "$c")"
+    [ "$its_image" = "$its_id" ] && [ "$(docker image inspect --format '{{.Id}}' "$its_name")" = "$its_id" ] \
+      || fail "a container of the sandbox is made on $its_image (image $its_id, name '$its_name')"
+    by_id=$((by_id + 1))
+  done
+  [ "$by_id" -ge 3 ] || fail "the sandbox has $by_id containers"
+  pass "a sandbox's $by_id containers are made by their images' ids, with the name in a label"
+  p9m_refused "that label from the executor" "Labels.p9m.image_ref (rule: not allowed)" POST "/containers/create?name=p9m-$own_sandbox" \
+    "{\"Image\":\"$own_image\",\"Labels\":{\"com.docker.compose.project\":\"p9m-$own_sandbox\",\"p9m.image_ref\":\"$own_image\"}}"
 
   code=$(own_api -o "$own_work/body" -w '%{http_code}' -X POST "${P9M_API:-http://localhost:8081}/sandboxes" -d '{"runtime":"old-runtime","template":"empty"}')
   # Refused; were it made after all, it is removed

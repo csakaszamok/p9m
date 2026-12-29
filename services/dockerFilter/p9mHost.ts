@@ -7,6 +7,7 @@
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
+import { madeOn } from './imageRef'
 import { runtimeServices } from './images'
 import { ownFoldersOf, rootInside, rootRefusal, rootsBeside } from './ownFolders'
 import { asksForWindows, isDesktopWindows, ownVolumeKeeper, ownVolumesOf, type DockerCall } from './ownVolumes'
@@ -225,11 +226,13 @@ export function dockerHost(o: HostOptions): Host & SablierHost & { makeOwnVolume
       const images: string[] = []
       for (const { id, image } of await containersOf(project)) {
         if (!image.startsWith('sha256:')) { images.push(image); continue }
-        // Docker lists the image's id once its tag is another image's: the container itself still has the name
+        // Docker lists the image's id for a container made by it, and once the tag is another image's: the container
+        // itself says which
         const answer = await get(`/containers/${encodeURIComponent(id)}/json`)
         if (answer.status === 404) continue
         if (answer.status !== 200 || !isObj(answer.body)) throw new Error('docker-filter cannot read a container')
-        if (isObj(answer.body.Config) && typeof answer.body.Config.Image === 'string') images.push(answer.body.Config.Image)
+        const config = isObj(answer.body.Config) ? answer.body.Config : {}, name = madeOn(labelsOf(config.Labels), config.Image)
+        if (typeof name === 'string') images.push(name)
       }
       return images
     },
@@ -260,7 +263,7 @@ export function dockerHost(o: HostOptions): Host & SablierHost & { makeOwnVolume
       // Docker's filter also takes a mount's path in the container: only those that hold the volume by its name
       return answer.body.filter(isObj)
         .filter(c => Array.isArray(c.Mounts) && c.Mounts.some(m => isObj(m) && m.Type === 'volume' && m.Name === name))
-        .map(c => ({ labels: labelsOf(c.Labels), image: c.Image }))
+        .map(c => ({ labels: labelsOf(c.Labels), image: madeOn(labelsOf(c.Labels), c.Image) }))
     },
     async network(nameOrId) {
       const answer = await get(`/networks/${encodeURIComponent(nameOrId)}`)

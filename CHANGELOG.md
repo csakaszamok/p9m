@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Changed
+
+- **A sandbox's containers are made by their images' ids:** Docker lists them many times faster, and a server with hundreds of sleeping sandboxes spends far less processor time while nobody uses it (with Docker's containerd image store, where each list looked up the image's name again for every container). `docker ps` shows the id in place of the image's name for them; the name is in the label `p9m.image_ref`: `docker ps -a --format '{{.Names}} {{.Label "p9m.image_ref"}}'`. A sandbox you have already gets it when its containers are next made anew, after a deep sleep above all.
+
 ## [0.29.9-preview] - 2026-12-29
 
 What one sandbox may take of the server's disk has an end now: a hard limit for its own files, and one for its images in the registry. Take this release's `docker-compose.yml`.
