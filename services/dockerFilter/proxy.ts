@@ -9,7 +9,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { Duplex } from 'node:stream'
 import { actsOn, verdict, ruleName, trimList, trimDetails, trimEvent, type Client } from './rules'
-import { container, p9mHandler, p9mUpgrade, refusedBody, type Mode } from './p9mProxy'
+import { container, limitFirst, p9mHandler, p9mUpgrade, refusedBody, type Mode } from './p9mProxy'
+import { NoLimit, type DiskLimits } from './diskLimits'
 import { checkSablierTarget, type Host, type SablierHost } from './p9mRules'
 import { Refused } from './refused'
 
@@ -23,7 +24,9 @@ export type Listener = ({ client: 'traefik'; path: string } | { client: 'sablier
 }
 export type FilterOptions = { upstream: string; listeners: Listener[]; log: (line: string) => void; socketMode?: number
   /** What is done before the first socket is there; the sockets come all the same when it fails, or takes longer than beforeMs */
-  before?: () => Promise<void>; beforeMs?: number }
+  before?: () => Promise<void>; beforeMs?: number
+  /** The sandboxes' disk limits, set before a new container's first start, whoever starts it */
+  limits?: DiskLimits }
 
 const NOT_ALLOWED = JSON.stringify({ message: 'docker-filter: not allowed' })
 const UNREACHABLE = JSON.stringify({ message: 'docker-filter: docker unreachable' })
@@ -116,8 +119,14 @@ async function sablierUrl(o: FilterOptions, l: { host: SablierHost; mode: Mode }
     const found = await container(o, act.id)
     if ('answer' in found) { sendJson(res, found.answer.status, JSON.stringify(found.answer.body ?? { message: 'not found' })); return null }
     await checkSablierTarget(found.labels, found.volumes, act.start, l.host)
+    if (act.start) await limitFirst(o, found, l.host)
     return url.replace(`/containers/${act.id}/`, `/containers/${found.id}/`)
   } catch (err) {
+    if (err instanceof NoLimit) {
+      o.log(`stopped sablier ${method} ${logPath(url)}: ${err.message}`)
+      sendJson(res, 500, JSON.stringify({ message: `docker-filter: ${err.message}` }))
+      return null
+    }
     if (!(err instanceof Refused)) {
       o.log(`error sablier ${method} ${logPath(url)}: ${err instanceof Error ? err.message.replace(/[^\x20-\x7e]/g, '?').slice(0, 200) : 'error'}`)
       sendJson(res, 502, UNCHECKED)
@@ -205,7 +214,7 @@ export async function startFilter(o: FilterOptions): Promise<{ close(): Promise<
       if (process.platform !== 'win32') fs.rmSync(l.path, { force: true })
       let server: http.Server
       if (l.client === 'executor') {
-        const p9m = { upstream: o.upstream, host: l.host, mode: l.mode, log: o.log }
+        const p9m = { upstream: o.upstream, host: l.host, mode: l.mode, log: o.log, limits: o.limits }
         const first = new Set<string>()
         // Node's http server takes half-open connections, and after an upgrade the socket is the filter's alone: a client
         // that has sent all its input (an upload, a command without a terminal) still reads the answer

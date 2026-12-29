@@ -16,15 +16,17 @@ import type { Duplex } from 'node:stream'
 import {
   Refused, routeOf, checkCreate, checkPull, checkExec, checkVmExec, runsOnHost, VM_EXEC, VM_EXEC_RULE, checkRegistryExec, checkGatewayExec, sameWords, gatewayCommand, checkUpdate, checkVolumeCreate, checkNetworkCreate, checkNetworkJoin, checkStart,
   containerIsOurs, inOwnStack, volumeIsOurs, networkIsOurs, isEgressNet, takesGatewayCommands, mayExec, mayAttach, mayRename, mayCreateAs, mayConnect, checkTraefikJoin, RESTIC_CACHE, TRAEFIK_NET, REGISTRY_GC,
-  type Host, type Labels, type Route,
+  folderOf, type Host, type Labels, type Places, type Route,
 } from './p9mRules'
 import { refuseTwins } from './refused'
 import { HOLDER, HOLDER_RULE, holderIsOf } from './systemVolumes'
 import { isOwnVolume } from './volumeNames'
-import { dockerGet, type DockerAnswer } from './p9mHost'
+import { DISK_LIMIT, NoLimit, type DiskLimits } from './diskLimits'
+import { dockerCall, dockerGet, type DockerAnswer } from './p9mHost'
 
 export type Mode = 'enforce' | 'report' | 'off'
-export interface P9mOptions { upstream: string; host: Host; mode: Mode; log: (line: string) => void }
+/** limits: the sandboxes' disk limits; none where they cannot hold (Docker Desktop) */
+export interface P9mOptions { upstream: string; host: Host; mode: Mode; log: (line: string) => void; limits?: DiskLimits }
 
 export const modeOf = (raw: string | undefined): Mode => (raw === 'off' || raw === 'report' ? raw : 'enforce')
 
@@ -45,8 +47,11 @@ type Obj = Record<string, unknown>
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
 const labelsOf = (v: unknown): Labels => (isObj(v) ? Object.fromEntries(Object.entries(v).filter(([, x]) => typeof x === 'string')) as Labels : {})
 
-/** What goes to Docker, or the answer Docker already gave for a target it does not know (its own 404). */
-type Decision = { url: string; body: Buffer | 'as it came'; name: string } | { answer: DockerAnswer }
+/**
+ * What goes to Docker, or the answer Docker already gave for a target it does not know (its own 404). starts: what a
+ * start needs first; volume: the sandbox's volume that is made, for its disk limit.
+ */
+type Decision = { url: string; body: Buffer | 'as it came'; name: string; starts?: () => Promise<void>; volume?: { sandbox: string; name: string } } | { answer: DockerAnswer }
 
 function logPath(url: string): string {
   const q = url.indexOf('?')
@@ -70,6 +75,14 @@ export async function container(o: { upstream: string }, idOrName: string): Prom
     volumes: Array.isArray(answer.body.Mounts) ? answer.body.Mounts.map(m => (isObj(m) && m.Type === 'volume' ? m.Name : null)) : [] }
 }
 
+/** Before a container starts: a sandbox's own has its files under the sandbox's disk limit. Throws NoLimit */
+export async function limitFirst(o: { limits?: DiskLimits }, found: { id: string; labels: Labels; volumes: unknown[] }, host: Places): Promise<void> {
+  if (!o.limits || !mayExec(found.labels)) return
+  const sandbox = found.labels['com.docker.compose.project'], folder = await folderOf(found.labels, host)
+  if (!sandbox || !folder) return
+  await o.limits.start({ id: found.id, sandbox, folder, limit: found.labels[DISK_LIMIT], volumes: found.volumes.filter((v): v is string => typeof v === 'string') })
+}
+
 /** Purgatorium's own container, or (for the calls that allow it) one of its own stack. Returns whether it is the latter. */
 async function allowedContainer(o: P9mOptions, labels: Labels, route: Route): Promise<boolean> {
   if (await containerIsOurs(labels, o.host)) return false
@@ -91,6 +104,7 @@ export async function decide(o: P9mOptions, method: string, url: string, rawBody
   let vm = false
   let sandbox = false
   let network: { name: string; labels: Labels } | null = null
+  let starts: (() => Promise<void>) | undefined
 
   if (route.target === 'container') {
     const found = await container(o, route.id!)
@@ -110,7 +124,10 @@ export async function decide(o: P9mOptions, method: string, url: string, rawBody
     // Attach is the container call that turns into a stream
     if (route.upgrade && !mayAttach(found.labels)) throw new Refused('attach', 'container')
     if (route.name === '/containers/{id}/kill' && !mayAttach(found.labels)) throw new Refused('kill', 'container')
-    if (['/containers/{id}/start', '/containers/{id}/restart'].includes(route.name)) await checkStart(found.volumes, o.host)
+    if (['/containers/{id}/start', '/containers/{id}/restart'].includes(route.name)) {
+      await checkStart(found.volumes, o.host)
+      starts = () => limitFirst(o, found, o.host)
+    }
     if (route.name === '/containers/{id}/rename') {
       // Docker reads the first of two
       const names = query.getAll('name')
@@ -162,7 +179,7 @@ export async function decide(o: P9mOptions, method: string, url: string, rawBody
   }
 
   if (route.name === '/images/create') checkPull(query, o.host)
-  if (route.body === 'none') return { url: to(path), body: route.rawBody ? 'as it came' : NO_BODY, name: route.name }
+  if (route.body === 'none') return { url: to(path), body: route.rawBody ? 'as it came' : NO_BODY, name: route.name, starts }
   if (!rawBody) throw new Refused('shape', 'body')
   const given = parse(rawBody)
   let kept: Obj
@@ -184,7 +201,8 @@ export async function decide(o: P9mOptions, method: string, url: string, rawBody
     if (network.name === TRAEFIK_NET) kept = await checkTraefikJoin(kept, joining.labels, o.host)
     kept.Container = joining.id
   }
-  return { url: to(path), body: Buffer.from(JSON.stringify(kept)), name: route.name }
+  const project = route.body === 'volume' ? labelsOf(kept.Labels)['com.docker.compose.project'] : undefined
+  return { url: to(path), body: Buffer.from(JSON.stringify(kept)), name: route.name, volume: project ? { sandbox: project, name: String(kept.Name) } : undefined }
 }
 
 function sendJson(res: http.ServerResponse, status: number, body: unknown): void {
@@ -269,8 +287,22 @@ export function p9mHandler(o: P9mOptions, first: Set<string> = new Set()) {
         if (took >= SLOW_MS) o.log(`slow check p9m ${method} ${logPath(url)}: ${took} ms`)
         if ('answer' in decision) { req.resume(); sendJson(res, decision.answer.status, decision.answer.body ?? { message: 'not found' }); return }
         if (!first.has(decision.name)) { first.add(decision.name); o.log(`first p9m ${method} ${decision.name}`) }
+        await decision.starts?.()
+        const { volume } = decision
+        if (volume && o.limits && await o.limits.limited(volume.sandbox)) {
+          const made = await dockerCall(o.upstream)('POST', decision.url, JSON.parse(String(decision.body)))
+          if (made.status < 300) await o.limits.numbered(volume.sandbox, volume.name, made)
+          sendJson(res, made.status, made.body)
+          return
+        }
         pass(o, req, res, decision.url, decision.body === 'as it came' ? null : decision.body)
       } catch (err) {
+        if (err instanceof NoLimit) {
+          o.log(`stopped p9m ${method} ${logPath(url)}: ${err.message}`)
+          req.resume()
+          sendJson(res, 500, { message: `docker-filter: ${err.message}` })
+          return
+        }
         if (!(err instanceof Refused)) {
           o.log(`error p9m ${method} ${logPath(url)}: ${err instanceof Error ? err.message.replace(/[^\x20-\x7e]/g, '?').slice(0, 200) : 'error'}`)
           req.resume()

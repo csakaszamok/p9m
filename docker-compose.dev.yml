@@ -71,6 +71,10 @@ services:
       # The images it lets a sandbox have, and the seccomp profile it asks of a backup, read when it starts
       - ./runtimes:/app/runtimes:ro
       - ./seccomp:/app/seccomp:ro
+  p9m-quota:
+    build: .
+    volumes:
+      - ./services:/app/services:ro
   p9m-init:
     build: .
     volumes:

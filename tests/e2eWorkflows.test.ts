@@ -327,6 +327,7 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
   })
   it("nothing for the server's preparation for disk quotas, which disk-quota.yml tries in a VM", () => {
     expect(runs('scripts/enable-disk-quota.sh', 'tests/enable-disk-quota.sh', 'tests/enable-disk-quota-vm.sh', '.github/workflows/disk-quota.yml')).toEqual([])
+    expect(runs('tests/disk-quota-service.sh', 'tests/disk-quota.sh', 'tests/disk-quota.c', '.github/workflows/disk-quota-service.yml')).toEqual([])
   })
   it('nothing for the install line of a computer of one\'s own, which local-install.yml and CI try', () => {
     expect(runs('install.sh', 'tests/launcher.sh', 'tests/fake-docker/docker', 'tests/local-install.sh', '.github/workflows/local-install.yml')).toEqual([])

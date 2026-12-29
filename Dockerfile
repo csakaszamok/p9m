@@ -2,7 +2,15 @@
 # 0.5.0: Alpine's security fixes, no MCP Inspector, pm2 7
 # 0.5.1: for amd64 and arm64
 # By its digest too, so a build cannot get another image under that tag; Dependabot renews both (.github/dependabot.yml)
-FROM ghcr.io/csakaszamok/rododentron:0.5.1@sha256:7ab53d6f18a9d2e27b31599bc05ef9c49fc259b977ca66d4e91f88bc54573b2d
+FROM ghcr.io/csakaszamok/rododentron:0.5.1@sha256:7ab53d6f18a9d2e27b31599bc05ef9c49fc259b977ca66d4e91f88bc54573b2d AS base
+
+# What p9m-quota runs to set a sandbox's disk limit: calls of the kernel that Node does not have. The compiler stays here
+FROM base AS disk-quota
+RUN apk add --no-cache gcc musl-dev linux-headers
+COPY services/diskQuota/tool.c /tool.c
+RUN gcc -O2 -Wall -Wextra -Werror -static -o /p9m-disk-quota /tool.c
+
+FROM base
 # GNU tar: the archive of a VM's disk file, without its holes (services/project.ts); BusyBox tar cannot
 RUN apk upgrade --no-cache && apk add --no-cache docker-cli docker-cli-compose tar
 # An older Compose leaves a volume's subpath out without a word, and every sandbox's files would be mounted
@@ -34,6 +42,8 @@ RUN addgroup -g 10001 p9m && adduser -D -H -h /tmp -s /sbin/nologin -u 10001 -G 
  && adduser -D -H -h /tmp -s /sbin/nologin -u 10003 -G p9m p9m-inner \
  && addgroup -g 10006 p9m-invite && adduser -D -H -h /tmp -s /sbin/nologin -u 10006 -G p9m-invite p9m-invite \
  && addgroup -g 10007 p9m-gateway && adduser -D -H -h /tmp -s /sbin/nologin -u 10007 -G p9m-gateway p9m-gateway
+# Not under services/, which the development file mounts over
+COPY --from=disk-quota /p9m-disk-quota /usr/local/bin/
 COPY ecosystem.config.cjs ./
 COPY server.ts ./
 COPY routes ./routes

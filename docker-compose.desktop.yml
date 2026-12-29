@@ -28,6 +28,13 @@ services:
   p9m-executor:
     environment:
       P9M_GVISOR_SERVICE: "on"
+  # Docker Desktop's disk has no project quotas: a sandbox's disk limit is a warning there. The profile is nobody's, so
+  # p9m-quota does not start, and docker-filter does not ask it
+  p9m-quota:
+    profiles: [linux-server]
+  docker-filter:
+    environment:
+      DISK_QUOTA: "off"
 
 volumes:
   # Named as it is, without the project's name before it: dockerd finds runsc under its path (register.sh)

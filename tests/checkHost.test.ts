@@ -993,7 +993,7 @@ function ofPorts(env: string, busy: string[] = []): string {
  * proc: /proc/fs/ext4/<device>/options; kernels: those installed, module: those with quota_v2; hidden: the disk mounted at
  * Docker's volumes folder, which this user cannot see
  */
-function ofQuotas(o: { disks: Record<string, string>; proc?: Record<string, string>; step?: boolean; kernels?: string[]; module?: string[]; desktop?: boolean; hidden?: string }): string {
+function ofQuotas(o: { disks: Record<string, string>; proc?: Record<string, string>; step?: boolean; kernels?: string[]; module?: string[]; desktop?: boolean; hidden?: string; dockerRoot?: string }): string {
   const part = /^ {2}# A hard disk limit per sandbox needs[^]*?^ {2}fi\n(?=fi\n)/m.exec(script)![0]
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'check-host-')))
   for (const d of ['p9m/opt/sandboxes', o.hidden ? 'docker' : 'docker/volumes', 'boot', 'etc/scripts/local-premount', ...Object.keys(o.proc ?? {}).map(d => `proc/${d}`)]) fs.mkdirSync(path.join(dir, d), { recursive: true })
@@ -1005,7 +1005,8 @@ function ofQuotas(o: { disks: Record<string, string>; proc?: Record<string, stri
     `dk() { echo '${o.desktop ? 'Docker Desktop' : 'Ubuntu 24.04.5 LTS'}'; }`,
     `findmnt() { case "$*" in *'--mountpoint '*/docker/volumes) echo '${o.hidden ?? ''}'; ${o.hidden ? 'return' : 'return 1'};; *--mountpoint*) return 1;; esac; case "\${!#}" in ${Object.entries(o.disks).map(([d, is]) => `${d}) echo '${is}';;`).join(' ')} esac; }`,
     `modinfo() { case ' ${(o.module ?? ['6.8.0-10-generic']).join(' ')} ' in *" $2 "*) ;; *) return 1;; esac; }`,
-    'cd ..; P9M_PROC_EXT4=$PWD/proc P9M_BOOT=$PWD/boot P9M_INITRAMFS=$PWD/etc root=$PWD/docker; cd p9m', part,
+    'cd ..; P9M_PROC_EXT4=$PWD/proc P9M_BOOT=$PWD/boot P9M_INITRAMFS=$PWD/etc root=$PWD/docker; cd p9m',
+    `env_bare() { [ "$1" != DOCKER_ROOT ] || echo ${o.dockerRoot ?? '"$root"'}; }`, part,
   ].join('\n')
   try { return execFileSync('bash', ['-c', run], { cwd: path.join(dir, 'p9m'), encoding: 'utf8' }) } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 }
@@ -1033,6 +1034,12 @@ describe('check-host.sh: project quotas, for a hard disk limit per sandbox', () 
   it('a disk of its own for the volumes, in a folder closed to this user: looked at all the same', () => {
     const out = ofQuotas({ disks: ext4, proc: { sda1: 'prjquota\n', sdc1: 'rw\n' }, hidden: '/dev/sdc1 ext4 rw' })
     expect(out).toMatch(/^hint no project quotas on \/dev\/sdc1 \(ext4\):/)
+  })
+  it("Docker's data in another folder than Purgatorium looks in: what to write into .env", () => {
+    for (const dockerRoot of ['/srv/elsewhere', "''"]) {
+      const out = ofQuotas({ disks: ext4, proc: { sda1: 'prjquota\n' }, dockerRoot })
+      expect(out).toMatch(/^warn Docker keeps its data in \/.*\/docker, .* no sandbox gets a hard disk limit -> in \.env: DOCKER_ROOT=\/.*\/docker, then docker compose up -d$/m)
+    }
   })
   it('XFS by its mount option', () => {
     expect(ofQuotas({ disks: { '*': '/dev/sdb1 xfs rw,noquota' } })).toMatch(/^hint no project quotas on \/dev\/sdb1 \(xfs\)/)

@@ -743,6 +743,8 @@ services:
       - docker_filter_executor:/run/docker-filter/executor
       # Read-only: which sandboxes there are, and that no bind Purgatorium asks for goes through a symlink
       - ./opt/sandboxes:/opt/sandboxes:ro
+      # p9m-quota's socket: a new sandbox gets its disk limit before anything of it can write (services/dockerFilter/diskLimits.ts)
+      - p9m_quota:/run/p9m-quota:ro
     environment:
       DOCKER_RULES: ${DOCKER_RULES:-enforce}
       # As p9m-executor gets them: what tells a sandbox's compose project, the host folders a container of its may mount,
@@ -770,6 +772,41 @@ services:
       timeout: 10s
       retries: 6
       start_period: 30s
+    restart: unless-stopped
+    logging: *logging
+
+  # The sandboxes' disk limits, where the server's disk has project quotas (docs/install.md: A hard disk limit per
+  # sandbox): it puts what a sandbox keeps on the server under one number, and the kernel holds that number to
+  # SANDBOX_DISK. No network and no Docker: over the socket in its volume it is told a sandbox's name, its volume's or its
+  # container's, and it finds the folders itself (services/diskQuota)
+  p9m-quota:
+    image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.29.8-preview}
+    entrypoint: ["node_modules/.bin/tsx", "services/diskQuota/run.ts"]
+    # Root: the files are the sandboxes', and a limit is only root's to set
+    user: "0:0"
+    volumes:
+      # Docker's data, and containerd's, where newer versions of Docker keep the containers' own files. DOCKER_ROOT: what
+      # `docker info` calls Docker Root Dir
+      - ${DOCKER_ROOT:-/var/lib/docker}:/host/docker
+      - ${CONTAINERD_ROOT:-/var/lib/containerd}:/host/containerd
+      # The SSH host keys of each sandbox, the one folder there that it writes in
+      - ./opt/sandboxes:/host/sandboxes
+      # Its socket, and the list of the sandboxes' numbers
+      - p9m_quota:/run/p9m-quota
+    environment:
+      # tsx's own files
+      HOME: /tmp
+      SANDBOX_DISK: ${SANDBOX_DISK:-20g}
+    network_mode: none
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    # SYS_ADMIN: a limit; FOWNER: the number of somebody else's file; DAC_READ_SEARCH: the folders nobody else may read;
+    # SYS_RESOURCE: a new container's files get their number also when the sandbox is over a limit that was lowered
+    cap_add: [SYS_ADMIN, FOWNER, DAC_READ_SEARCH, SYS_RESOURCE]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 100
     restart: unless-stopped
     logging: *logging
 
@@ -926,6 +963,7 @@ volumes:
   p9m_gateway:
   p9m_registry_key:
   p9m_registry_cert:
+  p9m_quota:
 
 networks:
   traefik-net:
