@@ -62,3 +62,15 @@ On a Linux server whose disks have [project quotas](https://csakaszamok.github.i
 - **A full sandbox still starts,** so its owner can remove files: it gets 100 MB more for the first two minutes.
 - **With the `sysbox` runtimes** a few system folders that Sysbox keeps on the server itself, such as `/var/lib/kubelet`, do not count yet.
 - **Sandboxes made before the quotas were on** get their hard limit at their next start: a wake, a stop and a start, or **Restart** in the console. A restart of the server does not count. That start goes through all of the sandbox's files once: a few seconds, or minutes for millions of files. Until then they have only the warning, as on a server without quotas and on Docker Desktop. The admin's **Overview** names those that still wait, as does `docker compose logs p9m-quota`; where the limits only warn, it says why. If it does not work, the sandbox starts without a hard limit, and `docker-filter` logs why. While its files are still being gone through it does not start, and neither when that stopped halfway: its next start tries again, and `docker compose logs p9m-quota` says what went wrong. A path of more than 8 KB is too long for it, for example, as with thousands of folders inside each other: remove those on the server.
+
+## The registry's limit
+
+The images that a sandbox pushed to Purgatorium's registry are not in the sandbox, so its disk limit does not count them. They have a limit of their own, `SANDBOX_REGISTRY`: 10 GB for each sandbox, `0` for none. The **Registry** tab shows how much of it is used, in yellow from 80% and in red from 95%.
+
+- **What counts:** the images that have a tag, as they are stored (compressed). A layer that several images of a sandbox have counts once; one that another sandbox's images have as well counts for both.
+- **Above the limit the next push is refused,** for the admin too: `docker push` says `413 Request Entity Too Large`, with some versions of Docker the reason as well. Pulls, and the apps that run, go on.
+- **Deleting makes room at once:** delete versions on the **Registry** tab, then push again. A version whose tag went to a newer push (`latest`) does not count any more either.
+- **The disk gets it back at the weekly cleaning.** Until then deleted, replaced and unfinished images stay there, and together with the others they may take twice the limit. Above that nothing more can be pushed until the cleaning.
+- **A push that has begun is not stopped at the limit,** so one large image can go over it. Docker asks for leave again between the layers of a long push, and at twice the limit it gets no further.
+- **A removed sandbox's images stay,** and count for no other sandbox, until the admin frees its name ([A removed sandbox's name and images](https://csakaszamok.github.io/p9m/0.29/security/#a-removed-sandboxs-name-and-images)).
+- **A sandbox that already had more** when the limit came keeps its images, and can push again when it is under the limit.

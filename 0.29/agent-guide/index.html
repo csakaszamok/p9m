@@ -2430,6 +2430,7 @@ docker<span class="w"> </span>--context<span class="w"> </span>p9m-shop<span cla
 </code></pre></div>
 <ul>
 <li>Every push is scanned for secrets, such as a <code>.env</code> file or a key (<code>GET /sandboxes/&lt;name&gt;/registry</code> shows what was found).</li>
+<li>A sandbox's images may take 10 GB there, unless the admin set another limit. When a push fails with <code>413 Request Entity Too Large</code>, delete versions you do not need (<code>DELETE /sandboxes/&lt;name&gt;/registry/&lt;app&gt;/&lt;digest&gt;</code>; the list above has the digests, and <code>usage</code> says how much they take), then push again.</li>
 <li>Pulling takes the same <code>docker login</code>. Only where the admin set <code>REGISTRY_PUBLIC_PULL=true</code> can anyone pull the image without one, once <strong>every</strong> version of it passed the scan.</li>
 </ul>
 <h2 id="5-other-ways-in">5. Other ways in<a class="headerlink" href="#5-other-ways-in" title="Permanent link">&para;</a></h2>

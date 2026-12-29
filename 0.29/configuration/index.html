@@ -2200,6 +2200,11 @@
 <td>A sandbox's disk limit: a <a href="../resources/#the-hard-disk-limit">hard one</a> where the server's disk has project quotas, else a warning only (<a href="../resources/#disk">Disk</a>). It also sizes a new <code>qemu</code> sandbox's inner Docker disk (an image file, sparse), as it is when the sandbox is created: there it is a hard limit for its Docker. A later change of <code>SANDBOX_DISK</code> does not resize existing sandboxes; raising the disk limit of one sandbox does, when its container is next created anew, e.g. at a wake from deep sleep (<a href="../runtimes-templates/#the-qemu-runtime">Runtimes</a>)</td>
 </tr>
 <tr>
+<td><code>SANDBOX_REGISTRY</code></td>
+<td><code>10g</code></td>
+<td>The most a sandbox's images may take in the registry. Above it the next push is refused until some of them are deleted; pulls go on (<a href="../resources/#the-registrys-limit">The registry's limit</a>). <code>0</code>: no limit</td>
+</tr>
+<tr>
 <td><code>DOCKER_ROOT</code>, <code>CONTAINERD_ROOT</code></td>
 <td><code>/var/lib/docker</code>, <code>/var/lib/containerd</code></td>
 <td>Where the host's Docker and containerd keep their data (<code>docker info</code> calls the first <em>Docker Root Dir</em>): <code>p9m-quota</code> sets the sandboxes' <a href="../resources/#disk">disk limits</a> there. Only for a server that keeps them elsewhere; needed for nothing else</td>

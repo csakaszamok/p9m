@@ -1127,6 +1127,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#the-registrys-limit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The registry's limit
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2037,6 +2048,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#the-registrys-limit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The registry's limit
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2163,6 +2185,17 @@
 <li><strong>A full sandbox still starts,</strong> so its owner can remove files: it gets 100 MB more for the first two minutes.</li>
 <li><strong>With the <code>sysbox</code> runtimes</strong> a few system folders that Sysbox keeps on the server itself, such as <code>/var/lib/kubelet</code>, do not count yet.</li>
 <li><strong>Sandboxes made before the quotas were on</strong> get their hard limit at their next start: a wake, a stop and a start, or <strong>Restart</strong> in the console. A restart of the server does not count. That start goes through all of the sandbox's files once: a few seconds, or minutes for millions of files. Until then they have only the warning, as on a server without quotas and on Docker Desktop. The admin's <strong>Overview</strong> names those that still wait, as does <code>docker compose logs p9m-quota</code>; where the limits only warn, it says why. If it does not work, the sandbox starts without a hard limit, and <code>docker-filter</code> logs why. While its files are still being gone through it does not start, and neither when that stopped halfway: its next start tries again, and <code>docker compose logs p9m-quota</code> says what went wrong. A path of more than 8 KB is too long for it, for example, as with thousands of folders inside each other: remove those on the server.</li>
+</ul>
+<h2 id="the-registrys-limit">The registry's limit<a class="headerlink" href="#the-registrys-limit" title="Permanent link">&para;</a></h2>
+<p>The images that a sandbox pushed to Purgatorium's registry are not in the sandbox, so its disk limit does not count them. They have a limit of their own, <code>SANDBOX_REGISTRY</code>: 10 GB for each sandbox, <code>0</code> for none. The <strong>Registry</strong> tab shows how much of it is used, in yellow from 80% and in red from 95%.</p>
+<ul>
+<li><strong>What counts:</strong> the images that have a tag, as they are stored (compressed). A layer that several images of a sandbox have counts once; one that another sandbox's images have as well counts for both.</li>
+<li><strong>Above the limit the next push is refused,</strong> for the admin too: <code>docker push</code> says <code>413 Request Entity Too Large</code>, with some versions of Docker the reason as well. Pulls, and the apps that run, go on.</li>
+<li><strong>Deleting makes room at once:</strong> delete versions on the <strong>Registry</strong> tab, then push again. A version whose tag went to a newer push (<code>latest</code>) does not count any more either.</li>
+<li><strong>The disk gets it back at the weekly cleaning.</strong> Until then deleted, replaced and unfinished images stay there, and together with the others they may take twice the limit. Above that nothing more can be pushed until the cleaning.</li>
+<li><strong>A push that has begun is not stopped at the limit,</strong> so one large image can go over it. Docker asks for leave again between the layers of a long push, and at twice the limit it gets no further.</li>
+<li><strong>A removed sandbox's images stay,</strong> and count for no other sandbox, until the admin frees its name (<a href="../security/#a-removed-sandboxs-name-and-images">A removed sandbox's name and images</a>).</li>
+<li><strong>A sandbox that already had more</strong> when the limit came keeps its images, and can push again when it is under the limit.</li>
 </ul>
 
 

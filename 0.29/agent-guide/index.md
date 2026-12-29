@@ -134,6 +134,7 @@ docker --context p9m-shop push registry.example.com/shop/web:3
 ```
 
 - Every push is scanned for secrets, such as a `.env` file or a key (`GET /sandboxes/<name>/registry` shows what was found).
+- A sandbox's images may take 10 GB there, unless the admin set another limit. When a push fails with `413 Request Entity Too Large`, delete versions you do not need (`DELETE /sandboxes/<name>/registry/<app>/<digest>`; the list above has the digests, and `usage` says how much they take), then push again.
 - Pulling takes the same `docker login`. Only where the admin set `REGISTRY_PUBLIC_PULL=true` can anyone pull the image without one, once **every** version of it passed the scan.
 
 ## 5. Other ways in
