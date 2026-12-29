@@ -324,7 +324,7 @@ describe('resourcesTable: disk', () => {
     expect(none).toContain('not measured yet')
   })
   const hard = (used: number, more: object = {}) => ({ limit: 20 * G, used, parts: null, paths: {}, measured_at: '2026-12-29T10:00:00Z', over: false, hard: { held: 20 * G, files: 1200, files_held: 2621440 }, ...more })
-  const text = (disk: object) => P.resourcesTable({ ...base, disk }).replace(/<[^>]+>/g, '')
+  const text = (disk: object) => P.resourcesTable({ ...base, disk }).split(/<[^>]+>/).join('')
   it('a hard limit: the use is of now, and from 80% on what to do', () => {
     const calm = P.resourcesTable({ ...base, disk: hard(15 * G) })
     expect(calm).not.toMatch(/measured|⚠|class="meter (warm|hot)/)
@@ -392,7 +392,7 @@ describe('overview', () => {
     expect(P.mustShow({ ...full, disk: { ...full.disk, hard: undefined } })).toBe(false)
   })
   it('the admin: why the limits only warn here, or which sandboxes still wait for their hard one', () => {
-    const disk = (d: object, l: object[] = list) => P.overviewHtml({ quota: null, archived: 0, by_owner: [], resources: { cpu: { used: 0, reserved: 0, host: 4 }, memory: { used: 0, reserved: 0, host: G }, disk: { used: 0, over: 0, ...d } } }, l, { isAdmin: true }).replace(/<[^>]+>/g, '')
+    const disk = (d: object, l: object[] = list) => P.overviewHtml({ quota: null, archived: 0, by_owner: [], resources: { cpu: { used: 0, reserved: 0, host: 4 }, memory: { used: 0, reserved: 0, host: G }, disk: { used: 0, over: 0, ...d } } }, l, { isAdmin: true }).split(/<[^>]+>/).join('')
     const waiting = [...list, { name: 'p9m-old', owner: 'u@x', status: 'exited', disk: { used: G, limit: 20 * G, over: false, waits: true } }]
     expect(disk({ hard: false, why: 'the disk has <no> project quotas' })).toContain('The disk limits only warn here: the disk has &lt;no&gt; project quotas.')
     expect(disk({ hard: true, why: null }, waiting)).toMatch(/comes with their next start: (p9m-)?old\./)
