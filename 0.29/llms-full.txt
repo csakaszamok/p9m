@@ -284,6 +284,28 @@ curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.28.0/check-ho
 
 `gvisor` sandboxes take their own addresses from `SANDBOX_SUBNET_POOL` ([Configuration](https://csakaszamok.github.io/p9m/0.29/configuration/index.md)), as every sandbox behind an [egress gateway](https://csakaszamok.github.io/p9m/0.29/egress/index.md) does. `check-host.sh` also warns when the host's `kernel.threads-max` is small for [the process limit](https://csakaszamok.github.io/p9m/0.29/runtimes-templates/#gvisor-processes-and-memory) of the sandboxes that may run.
 
+## A hard disk limit per sandbox
+
+A hard [disk limit](https://csakaszamok.github.io/p9m/0.29/resources/#disk) needs *project quotas* on the file systems with the sandboxes' files: Docker's data and Purgatorium's folder. On ext4 they can only be turned on while the disk is not mounted, and for the system disk that is before the server has started. `enable-disk-quota.sh` prepares this. **Today it is a preparation only:** Purgatorium does not set such limits yet, and `SANDBOX_DISK` still only warns.
+
+It works on **ext4 on Ubuntu 22.04, 24.04 and Debian** (Ubuntu 26.04 is not supported yet). On XFS it changes nothing, and says which mount option goes where. Other file systems, such as btrfs and ZFS, cannot have the limit. It is tried on servers with plain disks; a system disk on LVM, RAID or encryption is not tried yet, and any other disk on these is refused.
+
+Take a snapshot or a backup of the server first. The script is a file of the release from 0.29.9-preview on, and in a clone it is in `scripts/`. Run it in the `p9m` folder:
+
+```
+less enable-disk-quota.sh
+sudo bash enable-disk-quota.sh
+```
+
+It says what it will do, asks you, and then:
+
+- installs the kernel package with the quota module, if the server's kernel does not have it (up to about 1 GB: many cloud servers run a smaller kernel);
+- adds a step to the server's start that turns the quotas on, before the disks are mounted.
+
+**The disks change only at the next restart, and the script does not restart the server.** Do it when it suits you (`sudo reboot`). That start takes some seconds longer. Then `check-host.sh` says under *Disk* whether the quotas are on. If they are not, `sudo dmesg | grep p9m-disk-quota` says why.
+
+Keep the step while the quotas are on. A kernel without the quota module could only read such a disk, and the server would not start as it should. With the step it does: the step takes the quotas off. `check-host.sh` warns you before that happens, and running the script again installs the module for the new kernel.
+
 ## Kata Containers, the microVM runtime
 
 The `kata` runtime is [beta](https://csakaszamok.github.io/p9m/0.29/runtimes-templates/#beta-runtimes). For code you do not trust, the `kata` runtime puts each sandbox in its own VM ([Security](https://csakaszamok.github.io/p9m/0.29/security/#the-kata-runtime-a-vm-per-sandbox)). It is optional and off by default. What it needs:
@@ -1621,7 +1643,7 @@ The admin's **Overview** shows them under *Host resources*: how many of them are
 
 Disk use is everything a sandbox keeps on the host: every volume of its compose project and the writable layers of its containers. The volumes are `docker_data` (the inner Docker's images, containers and volumes; for a `qemu` sandbox one disk image file, counted by the blocks it takes, not its size) and the sandbox's own folders `/opt`, `/root`, `/home` and `/srv` (a `sysbox-vm` sandbox: `/etc`, `/usr`, `/var`, `/opt`, `/root`, `/home`, `/srv`, and no `docker_data`; its system folders by their upper folders, its own changes, since the base its image's sandboxes share is not counted); the writable layers are what its containers (the sandbox container and the helpers next to it, such as frps) wrote outside those volumes, `/tmp` or installed packages say. The base images its containers start from are shared by all sandboxes and not counted. Purgatorium measures the volumes from outside with `du`, all of them in one short-lived container that gets at most half a core, and then reads the writable layers of its containers from Docker. One sandbox is measured at a time: a running one again after 15 minutes, or after 20 times what its last measurement took if that is longer, so a large one with many files is measured less often (but about every 6 hours at least); an asleep one once after it stopped (its size does not change while it sleeps). A measurement that fails, or that takes longer than 30 minutes, leaves the last numbers and is tried again by the same rule (if only the writable layers could not be read in that time, the volumes' new numbers are kept); one that is in the way of a delete or a restore is ended. The results are kept in `data/executor/disk-usage.json`. The **Resources** tab shows the total, how long ago it was measured, and the sandbox's disk limit, `SANDBOX_DISK` (20 GB by default); the admin can set another one per sandbox (**Change limits…**, or `PATCH /sandboxes/:name` with `disk`). The limit applies to the total. In the API `disk.used` is the total and `disk.parts` what it is made of (each volume under its name in the compose file, and `containers`), `disk.paths` where the sandbox sees each volume.
 
-The sandbox list has a **Disk** column with the last measurement (hover: the limit, how long ago it was measured and the parts, e.g. *1.2 GB: inner Docker 143 MB, /root 900 MB, /home 150 MB, containers 10 MB*; the Resources tab's Disk row says the same); the list never waits for `du`, and a new sandbox says *measuring…* until its first one. Above the limit the panel and the sandbox list show ⚠ and suggest cleaning up (`docker system prune` in the sandbox, or what is kept in its folders). It is **only a warning**: nothing is stopped or refused, and a sandbox can use more until the host's disk is full. A hard limit (a fixed-size disk per sandbox) is on the [roadmap](https://csakaszamok.github.io/p9m/0.29/roadmap/index.md). For a qemu sandbox the disk limit is a hard one: it sizes the VM's inner Docker disk, and a raised limit applies when the container is next created anew (a wake from deep sleep), not on a plain wake or restart.
+The sandbox list has a **Disk** column with the last measurement (hover: the limit, how long ago it was measured and the parts, e.g. *1.2 GB: inner Docker 143 MB, /root 900 MB, /home 150 MB, containers 10 MB*; the Resources tab's Disk row says the same); the list never waits for `du`, and a new sandbox says *measuring…* until its first one. Above the limit the panel and the sandbox list show ⚠ and suggest cleaning up (`docker system prune` in the sandbox, or what is kept in its folders). It is **only a warning**: nothing is stopped or refused, and a sandbox can use more until the host's disk is full. A hard limit is on the [roadmap](https://csakaszamok.github.io/p9m/0.29/roadmap/index.md); a Linux server can be [prepared for it](https://csakaszamok.github.io/p9m/0.29/install/#a-hard-disk-limit-per-sandbox) already. For a qemu sandbox the disk limit is a hard one: it sizes the VM's inner Docker disk, and a raised limit applies when the container is next created anew (a wake from deep sleep), not on a plain wake or restart.
 
 # When creating a sandbox is slow
 
@@ -3681,7 +3703,7 @@ cosign verify-blob --bundle SHA256SUMS.sigstore.json --certificate-identity "$si
 sha256sum --check --ignore-missing SHA256SUMS
 ```
 
-From 0.27.0 the release also has `docker-compose.desktop.yml` (Docker Desktop) and `install-gvisor.sh` (gVisor on a Linux server): add the one you use to the names between `{` and `}`. Without the first beside it, `setup.sh` on Docker Desktop downloads it unchecked, and says so.
+From 0.27.0 the release also has `docker-compose.desktop.yml` (Docker Desktop) and `install-gvisor.sh` (gVisor on a Linux server), and from 0.29.9-preview on `enable-disk-quota.sh` ([disk quotas](https://csakaszamok.github.io/p9m/0.29/install/#a-hard-disk-limit-per-sandbox)): add the one you use to the names between `{` and `}`. Without the first beside it, `setup.sh` on Docker Desktop downloads it unchecked, and says so.
 
 All is well only when the last lines name each file you downloaded with `OK`: a failed download or signature stops before them. Then run the `setup.sh` you checked, in that folder (`bash setup.sh dev.example.com`), not a new download of it: it makes `.env` from the `env.example` beside it. This checks the files only; the images they name are checked [on their own](#an-image).
 

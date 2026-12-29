@@ -276,6 +276,28 @@ curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.28.0/check-ho
 
 `gvisor` sandboxes take their own addresses from `SANDBOX_SUBNET_POOL` ([Configuration](https://csakaszamok.github.io/p9m/0.29/configuration/index.md)), as every sandbox behind an [egress gateway](https://csakaszamok.github.io/p9m/0.29/egress/index.md) does. `check-host.sh` also warns when the host's `kernel.threads-max` is small for [the process limit](https://csakaszamok.github.io/p9m/0.29/runtimes-templates/#gvisor-processes-and-memory) of the sandboxes that may run.
 
+## A hard disk limit per sandbox
+
+A hard [disk limit](https://csakaszamok.github.io/p9m/0.29/resources/#disk) needs *project quotas* on the file systems with the sandboxes' files: Docker's data and Purgatorium's folder. On ext4 they can only be turned on while the disk is not mounted, and for the system disk that is before the server has started. `enable-disk-quota.sh` prepares this. **Today it is a preparation only:** Purgatorium does not set such limits yet, and `SANDBOX_DISK` still only warns.
+
+It works on **ext4 on Ubuntu 22.04, 24.04 and Debian** (Ubuntu 26.04 is not supported yet). On XFS it changes nothing, and says which mount option goes where. Other file systems, such as btrfs and ZFS, cannot have the limit. It is tried on servers with plain disks; a system disk on LVM, RAID or encryption is not tried yet, and any other disk on these is refused.
+
+Take a snapshot or a backup of the server first. The script is a file of the release from 0.29.9-preview on, and in a clone it is in `scripts/`. Run it in the `p9m` folder:
+
+```
+less enable-disk-quota.sh
+sudo bash enable-disk-quota.sh
+```
+
+It says what it will do, asks you, and then:
+
+- installs the kernel package with the quota module, if the server's kernel does not have it (up to about 1 GB: many cloud servers run a smaller kernel);
+- adds a step to the server's start that turns the quotas on, before the disks are mounted.
+
+**The disks change only at the next restart, and the script does not restart the server.** Do it when it suits you (`sudo reboot`). That start takes some seconds longer. Then `check-host.sh` says under *Disk* whether the quotas are on. If they are not, `sudo dmesg | grep p9m-disk-quota` says why.
+
+Keep the step while the quotas are on. A kernel without the quota module could only read such a disk, and the server would not start as it should. With the step it does: the step takes the quotas off. `check-host.sh` warns you before that happens, and running the script again installs the module for the new kernel.
+
 ## Kata Containers, the microVM runtime
 
 The `kata` runtime is [beta](https://csakaszamok.github.io/p9m/0.29/runtimes-templates/#beta-runtimes). For code you do not trust, the `kata` runtime puts each sandbox in its own VM ([Security](https://csakaszamok.github.io/p9m/0.29/security/#the-kata-runtime-a-vm-per-sandbox)). It is optional and off by default. What it needs:

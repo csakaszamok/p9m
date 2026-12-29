@@ -662,6 +662,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#a-hard-disk-limit-per-sandbox" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A hard disk limit per sandbox
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#kata-containers-the-microvm-runtime" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2193,6 +2204,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#a-hard-disk-limit-per-sandbox" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A hard disk limit per sandbox
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#kata-containers-the-microvm-runtime" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2438,6 +2460,20 @@ sudo<span class="w"> </span>bash<span class="w"> </span>install-gvisor.sh
 curl<span class="w"> </span>-fsSL<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.28.0/check-host.sh<span class="w"> </span><span class="p">|</span><span class="w"> </span>bash
 </code></pre></div>
 <p><code>gvisor</code> sandboxes take their own addresses from <code>SANDBOX_SUBNET_POOL</code> (<a href="../configuration/">Configuration</a>), as every sandbox behind an <a href="../egress/">egress gateway</a> does. <code>check-host.sh</code> also warns when the host's <code>kernel.threads-max</code> is small for <a href="../runtimes-templates/#gvisor-processes-and-memory">the process limit</a> of the sandboxes that may run.</p>
+<h2 id="a-hard-disk-limit-per-sandbox">A hard disk limit per sandbox<a class="headerlink" href="#a-hard-disk-limit-per-sandbox" title="Permanent link">&para;</a></h2>
+<p>A hard <a href="../resources/#disk">disk limit</a> needs <em>project quotas</em> on the file systems with the sandboxes' files: Docker's data and Purgatorium's folder. On ext4 they can only be turned on while the disk is not mounted, and for the system disk that is before the server has started. <code>enable-disk-quota.sh</code> prepares this. <strong>Today it is a preparation only:</strong> Purgatorium does not set such limits yet, and <code>SANDBOX_DISK</code> still only warns.</p>
+<p>It works on <strong>ext4 on Ubuntu 22.04, 24.04 and Debian</strong> (Ubuntu 26.04 is not supported yet). On XFS it changes nothing, and says which mount option goes where. Other file systems, such as btrfs and ZFS, cannot have the limit. It is tried on servers with plain disks; a system disk on LVM, RAID or encryption is not tried yet, and any other disk on these is refused.</p>
+<p>Take a snapshot or a backup of the server first. The script is a file of the release from 0.29.9-preview on, and in a clone it is in <code>scripts/</code>. Run it in the <code>p9m</code> folder:</p>
+<div class="highlight"><pre><span></span><code>less<span class="w"> </span>enable-disk-quota.sh
+sudo<span class="w"> </span>bash<span class="w"> </span>enable-disk-quota.sh
+</code></pre></div>
+<p>It says what it will do, asks you, and then:</p>
+<ul>
+<li>installs the kernel package with the quota module, if the server's kernel does not have it (up to about 1 GB: many cloud servers run a smaller kernel);</li>
+<li>adds a step to the server's start that turns the quotas on, before the disks are mounted.</li>
+</ul>
+<p><strong>The disks change only at the next restart, and the script does not restart the server.</strong> Do it when it suits you (<code>sudo reboot</code>). That start takes some seconds longer. Then <code>check-host.sh</code> says under <em>Disk</em> whether the quotas are on. If they are not, <code>sudo dmesg | grep p9m-disk-quota</code> says why.</p>
+<p>Keep the step while the quotas are on. A kernel without the quota module could only read such a disk, and the server would not start as it should. With the step it does: the step takes the quotas off. <code>check-host.sh</code> warns you before that happens, and running the script again installs the module for the new kernel.</p>
 <h2 id="kata-containers-the-microvm-runtime">Kata Containers, the microVM runtime<a class="headerlink" href="#kata-containers-the-microvm-runtime" title="Permanent link">&para;</a></h2>
 <p>The <code>kata</code> runtime is <a href="../runtimes-templates/#beta-runtimes">beta</a>. For code you do not trust, the <code>kata</code> runtime puts each sandbox in its own VM (<a href="../security/#the-kata-runtime-a-vm-per-sandbox">Security</a>). It is optional and off by default. What it needs:</p>
 <ul>

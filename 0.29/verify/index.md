@@ -61,7 +61,7 @@ cosign verify-blob --bundle SHA256SUMS.sigstore.json --certificate-identity "$si
 sha256sum --check --ignore-missing SHA256SUMS
 ```
 
-From 0.27.0 the release also has `docker-compose.desktop.yml` (Docker Desktop) and `install-gvisor.sh` (gVisor on a Linux server): add the one you use to the names between `{` and `}`. Without the first beside it, `setup.sh` on Docker Desktop downloads it unchecked, and says so.
+From 0.27.0 the release also has `docker-compose.desktop.yml` (Docker Desktop) and `install-gvisor.sh` (gVisor on a Linux server), and from 0.29.9-preview on `enable-disk-quota.sh` ([disk quotas](https://csakaszamok.github.io/p9m/0.29/install/#a-hard-disk-limit-per-sandbox)): add the one you use to the names between `{` and `}`. Without the first beside it, `setup.sh` on Docker Desktop downloads it unchecked, and says so.
 
 All is well only when the last lines name each file you downloaded with `OK`: a failed download or signature stops before them. Then run the `setup.sh` you checked, in that folder (`bash setup.sh dev.example.com`), not a new download of it: it makes `.env` from the `env.example` beside it. This checks the files only; the images they name are checked [on their own](#an-image).
 
