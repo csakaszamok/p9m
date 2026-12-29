@@ -469,7 +469,9 @@ export const CERTIFICATES_VIEW_BODY = `
 <section class="tokens">
   <div class="list-head"><h1>mTLS certificates</h1><button class="primary" data-new-certificate>+ New certificate</button></div>
   <p class="muted">A client certificate is for one device of one user, and is valid for a year. It opens everything that user may open, or only the apps of one sandbox: then it can be given to a guest. One for a program or an agent works in one sandbox.</p>
-  <div data-certificate-switch hidden><p data-certificate-state></p><p data-certificate-modes></p>
+  <div data-certificate-switch hidden>
+    <fieldset data-certificate-levels><legend>Does the server ask for a certificate?</legend><div data-certificate-choices></div></fieldset>
+    <p class="muted" data-certificate-note hidden></p>
     <p class="muted" data-certificate-back hidden>No certificate works any more? On the server, in the install directory: <code></code></p></div>
   <table class="grid"><thead data-certificate-head></thead><tbody data-certificate-rows><tr><td class="muted">Loading…</td></tr></tbody></table>
   <div data-invitations hidden>

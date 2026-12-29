@@ -1684,24 +1684,27 @@ const renderInvitations = () => keepingSortFocus(() => {
       <td>${esc(i.name)}</td>${isAdmin ? `<td>${esc(i.owner)}</td>` : ''}<td>${esc(P9mPanel.certificateOpens(i))}</td><td>${esc(t(i.created_at))}</td><td>${esc(t(i.expires_at))}</td>
       <td><button class="danger" data-cancel-invitation="${esc(i.id)}" data-invitation-name="${esc(i.name)}">Cancel</button></td></tr>`).join('')
 })
-// The switch, for the admin: it goes on only from a browser that shows it has a certificate that works
-async function loadCertificateSwitch() {
+// Whether the server asks for one, for the admin: it goes on only from a browser that shows it has a certificate that works
+async function loadCertificateLevels() {
   const s = await api('/certificates/required').catch(() => null)
-  if (!s) return
-  $('[data-certificate-state]').textContent = P9mPanel.certificateSwitch(s)
-  $('[data-certificate-modes]').replaceChildren(...P9mPanel.certificateModes(s).map(m => {
-    const b = document.createElement('button')
-    b.type = 'button'
-    b.textContent = m.label
-    b.className = m.danger ? 'danger' : 'primary'
-    b.disabled = !!m.none
-    b.addEventListener('click', async () => {
-      if (!await confirmDialog(m.ask, m.ok)) return
-      try { await api('/certificates/required', { method: 'PUT', body: JSON.stringify(m.set) }) } catch (err) { alert(err.message) }
-      loadCertificateSwitch()
-    })
-    return b
-  }))
+  if (s) drawCertificateLevels(s)
+}
+function drawCertificateLevels(s) {
+  const box = $('[data-certificate-levels]'), levels = P9mPanel.certificateLevels(s), note = P9mPanel.certificateNote(s)
+  $('[data-certificate-choices]').innerHTML = levels.map(l => `<label class="check"><input type="radio" name="certificate-level" value="${l.value}"${l.on ? ' checked' : ''}${l.grey ? ' disabled' : ''}> <span>${esc(l.label)}<small class="muted">${esc(l.text)}</small></span></label>`).join('')
+  box.disabled = false
+  box.onchange = async e => {
+    const to = levels.find(l => l.value === e.target.value)
+    // Cancelled: back to where the server stands
+    if (!await confirmDialog(to.ask, to.ok)) { drawCertificateLevels(s); box.querySelector('input:checked').focus(); return }
+    box.disabled = true
+    let now = s
+    try { now = { ...s, ...await api('/certificates/required', { method: 'PUT', body: JSON.stringify(to.set) }) } } catch (err) { alert(err.message) }
+    drawCertificateLevels(now)
+    loadCertificateLevels()
+  }
+  $('[data-certificate-note]').textContent = note
+  $('[data-certificate-note]').hidden = !note
   $('[data-certificate-back]').hidden = !s.required
   $('[data-certificate-back] code').textContent = P9mPanel.CERTIFICATES_OFF
   $('[data-certificate-switch]').hidden = false
@@ -1967,7 +1970,7 @@ function initCertificates() {
   loadCertificates()
   loadInvitations()
   if (!isAdmin) return
-  loadCertificateSwitch()
+  loadCertificateLevels()
 }
 
 // ---------- outgoing traffic: the Outgoing tab, the notice, the admin's page (ui/egress.js builds the HTML) ----------

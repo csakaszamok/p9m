@@ -72,17 +72,38 @@ describe('the tables of the Overview, tokens and SSH keys', () => {
     const tokens = [{ name: 'a', expires_at: null }, { name: 'b', expires_at: '2027-01-02T00:00:00Z' }, { name: 'c', expires_at: '2026-12-20T00:00:00Z' }]
     expect(P.sortRows(tokens, P.tokenColumns(false, short), { key: 'Expires', desc: false }).map((t: { name: string }) => t.name)).toEqual(['c', 'b', 'a'])
   })
-  it('certificates: the three modes: what each page offers, never on from a browser that shows no certificate, and the way back in words', () => {
-    const offers = (s: object) => P.certificateModes(s).map((m: { set: object; none?: boolean }) => ({ ...m.set, ...(m.none ? { none: true } : {}) }))
-    expect(offers({ required: false, strict: false, shown: false })).toEqual([{ required: true, none: true }])
-    expect(offers({ required: false, strict: false, shown: true })).toEqual([{ required: true }])
-    expect(offers({ required: true, strict: false, shown: true })).toEqual([{ required: true, strict: true }, { required: false }])
-    expect(offers({ required: true, strict: false, shown: false })).toEqual([{ required: true, strict: true, none: true }, { required: false }])
-    expect(offers({ required: true, strict: true, shown: true })).toEqual([{ required: true, strict: false }, { required: false }])
-    const strict = P.certificateModes({ required: true, strict: false, shown: true })[0]
+  it('certificates: one setting of three levels, the one it stands at chosen, in the same order at each', () => {
+    const at = (s: object) => P.certificateLevels({ shown: true, ...s }).map((l: { value: string; on: boolean }) => l.on ? `[${l.value}]` : l.value).join(' ')
+    expect(at({ required: false, strict: false })).toBe('[off] ask strict')
+    expect(at({ required: true, strict: false })).toBe('off [ask] strict')
+    expect(at({ required: true, strict: true })).toBe('off ask [strict]')
+    expect(P.certificateLevels({ required: false, strict: false, shown: true }).map((l: { set: object }) => l.set)).toEqual([{ required: false }, { required: true, strict: false }, { required: true, strict: true }])
+  })
+  it('certificates: which levels are grey: from a browser that shows no certificate all but off, and strict until everyone is asked', () => {
+    const grey = (s: object) => P.certificateLevels(s).filter((l: { grey: boolean }) => l.grey).map((l: { value: string }) => l.value)
+    expect(grey({ required: false, strict: false, shown: false })).toEqual(['ask', 'strict'])
+    expect(grey({ required: false, strict: false, shown: true })).toEqual(['strict'])
+    expect(grey({ required: true, strict: false, shown: true })).toEqual([])
+    expect(grey({ required: true, strict: true, shown: true })).toEqual([])
+    // The level it stands at is never grey: it is what the page says
+    expect(grey({ required: true, strict: false, shown: false })).toEqual(['strict'])
+    expect(grey({ required: true, strict: true, shown: false })).toEqual(['ask'])
+    // And why, in words
+    expect(P.certificateNote({ required: false, strict: false, shown: false })).toContain('would lock you out')
+    expect(P.certificateNote({ required: false, strict: false, shown: true })).toContain('once everyone is asked')
+    expect(P.certificateNote({ required: true, strict: false, shown: true })).toBe('')
+    expect(P.certificateNote({ required: true, strict: true, shown: true })).toBe('')
+  })
+  it('certificates: the question before each level says what stops, and what opens again on the way back', () => {
+    const [off, ask, strict] = P.certificateLevels({ required: true, strict: false, shown: true })
     expect(strict.ask).toContain('docker compose exec p9m-executor node /app/scripts/certificates.mjs off')
     for (const what of ['SSH into the sandboxes', '-docker', '-tcp', 'webhooks']) expect(strict.ask).toContain(what)
-    expect(P.certificateSwitch({ required: true, strict: true, shown: true })).toContain('Nobody gets in from outside')
+    expect(off.ask).toContain('is then enough to sign in')
+    expect(ask.text).toContain('The sign-in page still answers anyone')
+    expect(strict.text).toContain('not even a sign-in page answers')
+    const to = (s: object) => P.certificateLevels({ shown: true, ...s })[1].ask
+    expect(to({ required: false, strict: false })).toContain('is out at once')
+    expect(to({ required: true, strict: true })).toContain('as far as the sign-in page again')
   })
   it('certificates: the state, the user for the admin only, and the name of the file', () => {
     const certs = [

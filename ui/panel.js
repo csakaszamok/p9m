@@ -257,27 +257,27 @@
     return `${list.length} archived · ${fmtBytes(list.reduce((n, a) => n + (a.size ?? 0), 0))}`
   }
   const certificateState = (c, now = Date.now()) => c.revoked_at ? 'revoked' : Date.parse(c.expires_at) <= now ? 'expired' : 'valid'
-  /** The switch as it stands, for the admin's mTLS certificates page */
-  const certificateSwitch = s => s.strict
-    ? 'Nobody gets in from outside without a certificate: not even a sign-in page answers. SSH into a sandbox and its other -tcp addresses ask for one too. The -docker addresses are closed.'
-    : s.required
-    ? 'Everyone is asked for a certificate: without one the console, the Hub and the apps do not open, and no access token works. The sign-in page still answers anyone.'
-    : s.shown
-      ? 'Nobody is asked for a certificate yet. This browser has one of yours that works, so you can turn it on.'
-      : 'Nobody is asked for a certificate yet. The button is grey because this browser came without a valid certificate of yours: turning it on would lock you out. Make one for the account you are signed in with, put it on this device, close the browser completely and open this page again over HTTPS: the browser then offers it.'
+  /** Why a level is grey on the admin's mTLS certificates page; '' when none is */
+  const certificateNote = s => !s.shown
+    ? 'What is grey cannot be chosen from here: this browser came without a valid certificate of yours, and turning it on would lock you out. Make one for the account you are signed in with, put it on this device, close the browser completely and open this page again over HTTPS: the browser then offers it.'
+    : s.required ? '' : 'The last one can be chosen once everyone is asked: let everybody try their certificate first.'
   /** The way back in, for who has no certificate that works any more */
   const CERTIFICATES_OFF = 'docker compose exec p9m-executor node /app/scripts/certificates.mjs off'
-  /** The buttons under it: what each asks for, its question, and the words on its own button. none: not from a browser that shows no certificate of the admin's */
-  function certificateModes(s) {
-    const strict = { label: 'Let nobody in without one', set: { required: true, strict: true }, none: !s.shown, ok: 'Let nobody in',
-      ask: `Let nobody in without a certificate? A device that has none, or an expired one, does not get as far as the sign-in page; a revoked one is refused. SSH into the sandboxes and their other -tcp addresses then need a certificate too: open connections end at once, and Connect… in a sandbox shows the new commands. What stops, with a certificate too: docker commands from your computer (the -docker addresses), the Claude desktop app's sessions in the sandboxes, and Windows' own ssh into them. What stops besides: the claude.ai connector, webhooks, feed readers, and a sandbox that calls another one's app at its public address. The terminal in the browser goes on, and so does SSH to the server itself. The way back, if no certificate works any more, is on the server: ${CERTIFICATES_OFF}` }
-    const off = { label: 'Stop asking for a certificate', danger: true, set: { required: false }, ok: 'Stop asking',
-      ask: 'Stop asking for a certificate? The password, or the provider, is then enough to sign in again.' }
-    if (s.strict) return [{ label: 'Only ask for one', set: { required: true, strict: false }, none: !s.shown, ok: 'Only ask',
-      ask: 'Let everyone as far as the sign-in page again? Signing in, the apps and access tokens still need a certificate. SSH and the other -tcp addresses of the sandboxes no longer do, and the -docker addresses open again.' }, off]
-    if (s.required) return [strict, off]
-    return [{ label: 'Ask everyone for a certificate', set: { required: true }, none: !s.shown, ok: 'Ask everyone',
-      ask: "Ask everyone for a certificate? Whoever has none on their device is out at once: of the console, the Hub and all the apps, the public ones too, also those signed in now. Programs need one too: every access token, ADMIN_TOKEN, MCP, docker login from outside, and what calls an app. Only what runs inside a sandbox goes on with that sandbox's own token, and SSH as before." }]
+  /**
+   * Whether the server asks for one: a single setting of three levels, each stricter than the one before. on: it stands
+   * there now. ask: the question before going there, and ok the words on its button. grey: it cannot be chosen now
+   */
+  function certificateLevels(s) {
+    const now = s.strict ? 'strict' : s.required ? 'ask' : 'off'
+    return [
+      { value: 'off', label: 'Do not ask for a certificate', text: 'The password, or the provider, is enough to sign in.', set: { required: false }, ok: 'Stop asking',
+        ask: 'Stop asking for a certificate? The password, or the provider, is then enough to sign in again.' },
+      { value: 'ask', label: 'Ask everyone for a certificate', text: 'Without one the console, the Hub and the apps do not open, and no access token works. The sign-in page still answers anyone.', set: { required: true, strict: false }, none: !s.shown,
+        ...(s.strict ? { ok: 'Only ask', ask: 'Let everyone as far as the sign-in page again? Signing in, the apps and access tokens still need a certificate. SSH and the other -tcp addresses of the sandboxes no longer do, and the -docker addresses open again.' }
+          : { ok: 'Ask everyone', ask: "Ask everyone for a certificate? Whoever has none on their device is out at once: of the console, the Hub and all the apps, the public ones too, also those signed in now. Programs need one too: every access token, ADMIN_TOKEN, MCP, docker login from outside, and what calls an app. Only what runs inside a sandbox goes on with that sandbox's own token, and SSH as before." }) },
+      { value: 'strict', label: 'Let nobody in without one', text: 'From outside not even a sign-in page answers. SSH into a sandbox and its other -tcp addresses ask for one too. The -docker addresses are closed.', set: { required: true, strict: true }, none: !s.shown || !s.required, ok: 'Let nobody in',
+        ask: `Let nobody in without a certificate? A device that has none, or an expired one, does not get as far as the sign-in page; a revoked one is refused. SSH into the sandboxes and their other -tcp addresses then need a certificate too: open connections end at once, and Connect… in a sandbox shows the new commands. What stops, with a certificate too: docker commands from your computer (the -docker addresses), the Claude desktop app's sessions in the sandboxes, and Windows' own ssh into them. What stops besides: the claude.ai connector, webhooks, feed readers, and a sandbox that calls another one's app at its public address. The terminal in the browser goes on, and so does SSH to the server itself. The way back, if no certificate works any more, is on the server: ${CERTIFICATES_OFF}` },
+    ].map(({ none, ...l }) => ({ ...l, on: l.value === now, grey: !!none && l.value !== now }))
   }
   /** The downloaded file's name: the device's, in characters every system takes */
   const certificateFile = name => `p9m-${name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'certificate'}.p12`
@@ -1203,7 +1203,7 @@ ${certificate ? `$certificate = Get-ChildItem Cert:\\CurrentUser\\My | Where-Obj
     }
   }
 
-  const api = { archivesPicked, goesIn, archiveColumns, archiveKept, archiveTotal, backupCount, certificateOpens, certificateColumns, invitationColumns, certificateState, certificateSwitch, certificateModes, CERTIFICATES_OFF, certificateFile, connectTexts, groupOf, groupResult, keptAs, mustShow, moreList, newSandboxBody, runtimeOption, unnamedKey, nowNamed, pendingRows, alsoUnmounted, nowInDeepSleep, gonePanel, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, portsUnchanged, TCP_WARNING, backupsSection, backupsOverview, backupMark, movedMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, removedNamesBox, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, diskBreakdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS, wakingHtml }
+  const api = { archivesPicked, goesIn, archiveColumns, archiveKept, archiveTotal, backupCount, certificateOpens, certificateColumns, invitationColumns, certificateState, certificateNote, certificateLevels, CERTIFICATES_OFF, certificateFile, connectTexts, groupOf, groupResult, keptAs, mustShow, moreList, newSandboxBody, runtimeOption, unnamedKey, nowNamed, pendingRows, alsoUnmounted, nowInDeepSleep, gonePanel, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, portsUnchanged, TCP_WARNING, backupsSection, backupsOverview, backupMark, movedMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, removedNamesBox, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, diskBreakdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS, wakingHtml }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mPanel = api
 })(typeof window !== 'undefined' ? window : globalThis)
