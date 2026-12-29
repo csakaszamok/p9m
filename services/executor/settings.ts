@@ -87,15 +87,13 @@ async function sleepNow(
   return { settings: readSleepSettings(after, name) as SleepSettings, renew: idleChanged && status === 'running' }
 }
 
-/** Into its compose file, and where the kernel holds the sandbox to its limit it does so at once, whether it runs or not */
+/** Where the kernel holds the sandbox to its limit it does so at once, whether it runs or not, and it is in its compose file */
 export async function setDiskLimit(name: string, bytes: number, composePath = composePathOf(name)): Promise<void> {
   await fileTurn(name, async () => {
-    const before = fs.readFileSync(composePath, 'utf8'), after = withDiskLimit(before, bytes)
-    rewriteSandboxFile(composePath, after)
-    try { await setHardLimit(name, diskLimitIn(after)) } catch (err) {
-      rewriteSandboxFile(composePath, before)
-      throw err
-    }
+    const changed = () => withDiskLimit(fs.readFileSync(composePath, 'utf8'), bytes)
+    // First the kernel, which may refuse. It can take a while, and others write the file too: it is read again after it
+    await setHardLimit(name, diskLimitIn(changed()))
+    rewriteSandboxFile(composePath, changed())
   })
 }
 
