@@ -24,7 +24,7 @@ export const ROOM = 1024 ** 3
 
 /** Where the server's folders are for this process */
 export interface Places { docker: string; containerd: string; sandboxes: string }
-/** Runs tool.c: what it wrote; throws with what it complained of. takesLong: it may, up to 25 minutes */
+/** Runs tool.c: what it wrote; throws with what it complained of. takesLong: it may, for as long as it needs */
 export type Tool = (args: string[], takesLong?: boolean) => Promise<string>
 
 export interface Room { bytes: number; files: number }
@@ -36,7 +36,10 @@ export interface Entry {
   held: Room | null
   /** those whose own files have the number */
   containers: string[]
-  /** One from before the limits, whose files were not all numbered yet: gone through again at its next start */
+  /**
+   * One from before the limits, whose files were not all numbered yet: gone through again at its next start. With held
+   * some of them could not be; without it that did not come to its end
+   */
   unfinished?: true
 }
 /** The list, as docker-filter reads it too. hard: whether limits hold where Docker keeps its volumes; why: if not, why not */
@@ -69,7 +72,7 @@ export interface DiskQuotaApi {
 }
 
 /** Work of the same name one after the other, in the order it came */
-function inTurn() {
+export function inTurn() {
   const last = new Map<string, Promise<unknown>>()
   return <T>(name: string, work: () => Promise<T>): Promise<T> => {
     const now = (last.get(name) ?? Promise.resolve()).then(work), over = now.catch(() => {})
@@ -232,7 +235,9 @@ export function createDiskQuota(o: { places: Places; file: string; tool: Tool; d
       if (found.length > 1) throw new QuotaError("a container's files were found twice")
       if (found.length) {
         fs.rmSync(`${found[0]}/${mark}`)
-        return [found[0], `${found[0].slice(0, -sub.length)}work`]
+        // Its work folder first: what comes from the image is made there and then moved. That works from one with the
+        // number to one without it, and not the other way, if this is ended between the two
+        return [`${found[0].slice(0, -sub.length)}work`, found[0]]
       }
     }
     throw new QuotaError("a container's files were not found: Docker keeps them in a way Purgatorium does not know")
@@ -263,6 +268,7 @@ export function createDiskQuota(o: { places: Places; file: string; tool: Tool; d
       const e = list.sandboxes[sandbox] ?? await add(sandbox, { limit, held: null, containers: [], unfinished: true })
       if (e.limit !== limit) {
         const now = { ...e, limit }
+        // One that is gone through first is held after that
         if (!e.unfinished) await hold([now])
         Object.assign(e, now)
         save()
@@ -274,9 +280,12 @@ export function createDiskQuota(o: { places: Places; file: string; tool: Tool; d
       if (e.unfinished) {
         const T0 = Date.now(), said = await number(e, [...folders, ...data], true)
         // No limit until all of it is counted: what it uses is not known before
-        await hold([e])
-        delete e.unfinished
-        log(`${sandbox}, made before there were limits, has one now: ${Math.round(e.held!.bytes / 1024 ** 2)} MB, after ${Math.round((Date.now() - T0) / 1000)} s: ${said.trim()}`)
+        const now: Entry = { ...e, held: null }
+        await hold([now])
+        e.held = now.held
+        const all = !/ failed [1-9]/.test(said)
+        if (all) delete e.unfinished
+        log(`${sandbox}, made before there were limits, has one now: ${Math.round(e.held!.bytes / 1024 ** 2)} MB, after ${Math.round((Date.now() - T0) / 1000)} s${all ? '' : ', without some of its files until its next start'}: ${said.trim()}`)
       } else {
         // What is in one that has its number has it too. It is not gone through again: its owner can fill it with a
         // million files
@@ -318,7 +327,7 @@ export function createDiskQuota(o: { places: Places; file: string; tool: Tool; d
       await look()
       if (list.hard) {
         await free(Object.keys(list.sandboxes).filter(s => !hasVolumes(s)))
-        const all = Object.keys(list.sandboxes).filter(s => !list.sandboxes[s].unfinished)
+        const all = Object.keys(list.sandboxes).filter(s => list.sandboxes[s].held || !list.sandboxes[s].unfinished)
         await hold(all.map(s => list.sandboxes[s]))
         // After a restart of the server, Docker starts them itself, and asks nobody
         await roomToStart(all)

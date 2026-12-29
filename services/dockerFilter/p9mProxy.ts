@@ -21,7 +21,7 @@ import {
 import { refuseTwins } from './refused'
 import { HOLDER, HOLDER_RULE, holderIsOf } from './systemVolumes'
 import { isOwnVolume } from './volumeNames'
-import { DISK_LIMIT, NoLimit, type DiskLimits } from './diskLimits'
+import { DISK_LIMIT, NoLimit, runs, type DiskLimits } from './diskLimits'
 import { dockerCall, dockerGet, type DockerAnswer } from './p9mHost'
 
 export type Mode = 'enforce' | 'report' | 'off'
@@ -51,7 +51,7 @@ const labelsOf = (v: unknown): Labels => (isObj(v) ? Object.fromEntries(Object.e
  * What goes to Docker, or the answer Docker already gave for a target it does not know (its own 404). starts: what a
  * start needs first; volume: the sandbox's volume that is made, for its disk limit; removes: the sandbox whose volume goes.
  */
-type Decision = { url: string; body: Buffer | 'as it came'; name: string; starts?: () => Promise<void>; volume?: { sandbox: string; name: string }; removes?: string } | { answer: DockerAnswer }
+type Decision = { url: string; body: Buffer | 'as it came'; name: string; starts?: (res: http.ServerResponse) => Promise<void>; volume?: { sandbox: string; name: string }; removes?: string } | { answer: DockerAnswer }
 
 function logPath(url: string): string {
   const q = url.indexOf('?')
@@ -71,17 +71,18 @@ export async function container(o: { upstream: string }, idOrName: string): Prom
   if (answer.status === 404) return { answer }
   if (answer.status !== 200 || !isObj(answer.body) || typeof answer.body.Id !== 'string') throw new Error('unexpected answer from docker')
   const config = isObj(answer.body.Config) ? answer.body.Config : {}
-  const state = isObj(answer.body.State) ? answer.body.State : {}
-  return { id: answer.body.Id, running: state.Running === true || state.Restarting === true, labels: labelsOf(config.Labels), image: config.Image, onHost: runsOnHost(answer.body.HostConfig),
+  return { id: answer.body.Id, running: runs(answer.body), labels: labelsOf(config.Labels), image: config.Image, onHost: runsOnHost(answer.body.HostConfig),
     volumes: Array.isArray(answer.body.Mounts) ? answer.body.Mounts.map(m => (isObj(m) && m.Type === 'volume' ? m.Name : null)) : [] }
 }
 
-/** Before a container starts: a sandbox's own has its files under the sandbox's disk limit. Throws NoLimit */
-export async function limitFirst(o: { limits?: DiskLimits }, found: { id: string; labels: Labels; running: boolean }, host: Places): Promise<void> {
+/** Before a container starts: a sandbox's own has its files under the sandbox's disk limit. res: the start's answer. Throws NoLimit */
+export async function limitFirst(o: { limits?: DiskLimits }, found: { id: string; labels: Labels; running: boolean }, host: Places, res: http.ServerResponse): Promise<void> {
   if (!o.limits || !mayExec(found.labels)) return
   const sandbox = found.labels['com.docker.compose.project'], folder = await folderOf(found.labels, host)
   if (!sandbox || !folder) return
-  await o.limits.start({ id: found.id, sandbox, folder, limit: found.labels[DISK_LIMIT], running: found.running })
+  await o.limits.start({ id: found.id, sandbox, folder, limit: found.labels[DISK_LIMIT], running: found.running,
+    // Its client may be gone already
+    over: res.closed ? Promise.resolve() : new Promise(resolve => res.once('close', resolve)) })
 }
 
 /** Purgatorium's own container, or (for the calls that allow it) one of its own stack. Returns whether it is the latter. */
@@ -105,7 +106,7 @@ export async function decide(o: P9mOptions, method: string, url: string, rawBody
   let vm = false
   let sandbox = false
   let network: { name: string; labels: Labels } | null = null
-  let starts: (() => Promise<void>) | undefined
+  let starts: Extract<Decision, { url: string }>['starts']
   let removes: string | undefined
 
   if (route.target === 'container') {
@@ -128,7 +129,7 @@ export async function decide(o: P9mOptions, method: string, url: string, rawBody
     if (route.name === '/containers/{id}/kill' && !mayAttach(found.labels)) throw new Refused('kill', 'container')
     if (['/containers/{id}/start', '/containers/{id}/restart'].includes(route.name)) {
       await checkStart(found.volumes, o.host)
-      starts = () => limitFirst(o, found, o.host)
+      starts = res => limitFirst(o, found, o.host, res)
     }
     if (route.name === '/containers/{id}/rename') {
       // Docker reads the first of two
@@ -290,7 +291,9 @@ export function p9mHandler(o: P9mOptions, first: Set<string> = new Set()) {
         if (took >= SLOW_MS) o.log(`slow check p9m ${method} ${logPath(url)}: ${took} ms`)
         if ('answer' in decision) { req.resume(); sendJson(res, decision.answer.status, decision.answer.body ?? { message: 'not found' }); return }
         if (!first.has(decision.name)) { first.add(decision.name); o.log(`first p9m ${method} ${decision.name}`) }
-        await decision.starts?.()
+        await decision.starts?.(res)
+        // A client that went away meanwhile wants nothing done any more
+        if (res.closed) return
         const { volume, removes } = decision
         // Its number is free once the last one is gone: not something its remover waits for
         if (removes && o.limits) res.once('finish', () => { if (res.statusCode < 300) void o.limits!.removed(removes).catch((err: unknown) => o.log(`error ${logPath(url)}: ${err instanceof Error ? err.message : 'error'}`)) })

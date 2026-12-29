@@ -9,13 +9,17 @@ export const QUOTA_DIR = '/run/p9m-quota'
 const MAX_BODY = 16 * 1024
 
 /**
- * tool.c, built with the image. It ends before docker-filter stops waiting (2 minutes; for the millions of files of an
- * old sandbox 30): that one starts then, and nothing may go through its files any more
+ * tool.c, built with the image. It ends before docker-filter stops waiting (2 minutes). The millions of files of an old
+ * sandbox take as long as they take: it does not start before they are done
  */
 const tool: Tool = (args, takesLong) => new Promise((resolve, reject) => {
-  execFile('/usr/local/bin/p9m-disk-quota', args, { maxBuffer: 64 * 1024 * 1024, timeout: takesLong ? 25 * 60_000 : 100_000, killSignal: 'SIGKILL' }, (err, stdout, stderr) => {
+  execFile('/usr/local/bin/p9m-disk-quota', args, { maxBuffer: 64 * 1024 * 1024, timeout: takesLong ? 0 : 100_000, killSignal: 'SIGKILL' }, (err, stdout, stderr) => {
     if (err) reject(new Error(`${args[0]}: ${err.killed ? 'not done in time' : (stderr || err.message).trim().slice(0, 500)}`))
-    else resolve(stdout)
+    else {
+      // It came to its end, but not with every file
+      if (stderr) console.log(`[quota] ${args[0]}: ${stderr.trim().replace(/[^\x20-\x7e]+/g, ' ').slice(0, 1000)}`)
+      resolve(stdout)
+    }
   })
 })
 

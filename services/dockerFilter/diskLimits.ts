@@ -10,17 +10,23 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
-import type { Listed } from '../diskQuota/quota'
+import { inTurn, type Listed } from '../diskQuota/quota'
 import { parseMemory } from '../memorySize'
 import { dockerGet, type DockerAnswer } from './p9mHost'
 
-/** Told to whoever asked for the volume or the start */
+/**
+ * Told to whoever asked for the volume or the start. how: it was tried and is over; p9m-quota is not there; or nobody
+ * knows, and it may still be at the sandbox's files
+ */
 export class NoLimit extends Error {
-  constructor(why: string) { super(`the sandbox's disk limit could not be set: ${why}`) }
+  constructor(why: string, readonly how: 'failed' | 'not there' | 'unknown' = 'failed') { super(`the sandbox's disk limit could not be set: ${why}`) }
 }
 
-/** A sandbox's own container (not those beside it, whose programs its user cannot make write). limit: the admin's, a label; running: it is one that runs and is restarted */
-export interface Starting { id: string; sandbox: string; folder: string; limit: string | undefined; running: boolean }
+/**
+ * A sandbox's own container (not those beside it, whose programs its user cannot make write). limit: the admin's, a
+ * label; running: it is one that runs and is restarted; over: Docker has answered the start, or nobody waits for it
+ */
+export interface Starting { id: string; sandbox: string; folder: string; limit: string | undefined; running: boolean; over: Promise<void> }
 export interface DiskLimits {
   /** Before Docker makes a sandbox's volume. False: it has no limit; else `numbered` comes after Docker's answer */
   limited(sandbox: string): Promise<boolean>
@@ -37,6 +43,12 @@ const NOT_THERE = ['ENOENT', 'ECONNREFUSED']
 const MINUTE = 60_000
 type Obj = Record<string, unknown>
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/** What Docker says of a container: whether it runs, or is about to again */
+export const runs = (inspected: unknown): boolean => {
+  const state = isObj(inspected) && isObj(inspected.State) ? inspected.State : {}
+  return state.Running === true || state.Restarting === true
+}
 
 /** A tar with one empty file in it: what Docker takes to put a file into a container */
 export function tarOfEmpty(name: string): Buffer {
@@ -61,7 +73,7 @@ function call(socketPath: string, method: string, path: string, type: string, bo
         resolve({ status: res.statusCode ?? 502, body: said })
       })
     })
-    req.on('timeout', () => req.destroy(new Error(`no answer in ${timeout / 1000} seconds, it may still be at it`)))
+    req.on('timeout', () => req.destroy(new Error(`no answer in ${timeout / MINUTE} minutes, it may still be at it. Start it again later`)))
     req.on('error', reject)
     req.end(body)
   })
@@ -87,10 +99,10 @@ export function diskLimits(o: { upstream: string; socket: string; file: string; 
       } catch (err) {
         if (err instanceof NoLimit) throw err
         const code = (err as NodeJS.ErrnoException).code ?? ''
-        if (!NOT_THERE.includes(code)) throw new NoLimit(`p9m-quota: ${err instanceof Error ? err.message : String(err)}`)
+        if (!NOT_THERE.includes(code)) throw new NoLimit(`p9m-quota: ${err instanceof Error ? err.message : String(err)}`, 'unknown')
       }
       if (list()?.hard === false) { o.log(`p9m-quota is not running: ${what} ${String(body.sandbox)} goes on, its disk had no limits`); return null }
-      if (Date.now() >= until) throw new NoLimit('p9m-quota is not running. On the server, docker compose up -d starts it, and docker compose logs p9m-quota says why it stopped')
+      if (Date.now() >= until) throw new NoLimit('p9m-quota is not running. On the server, docker compose up -d starts it, and docker compose logs p9m-quota says why it stopped', 'not there')
       await new Promise(resolve => setTimeout(resolve, 250))
     }
   }
@@ -102,14 +114,47 @@ export function diskLimits(o: { upstream: string; socket: string; file: string; 
   }
 
   /** A container's own files, and those of its sandbox's volumes that have no number yet */
-  async function numberedAll(container: string, sandbox: string, folder: string, limit: string | undefined, stopped: boolean, timeout?: number): Promise<void> {
+  async function numberedAll({ id: container, sandbox, folder, limit, running }: Starting, timeout?: number): Promise<void> {
     const volumes = await volumesOf(sandbox)
     // Docker says nowhere which folder a container's own files are in: p9m-quota finds it by a file put there
     const mark = `.p9m-quota-${crypto.randomBytes(16).toString('hex')}`
     const put = await call(o.upstream, 'PUT', `/containers/${container}/archive?path=%2F`, 'application/x-tar', tarOfEmpty(mark))
     if (put.status !== 200) throw new NoLimit(`Docker takes no file into the container (${put.status}${isObj(put.body) && typeof put.body.message === 'string' ? `: ${put.body.message.slice(0, 200)}` : ''})`)
-    await ask('container', { sandbox, container, folder, mark, limit: parseMemory(limit), volumes, stopped }, timeout)
+    await ask('container', { sandbox, container, folder, mark, limit: parseMemory(limit), volumes, stopped: !running }, timeout)
   }
+
+  /** What has to be done before this start: nothing, where nothing holds or an old one runs, whose files are in use */
+  function needs({ id, sandbox, running }: Starting): 'nothing' | 'room' | 'number' | 'old' {
+    const now = list(), has = now?.sandboxes[sandbox]
+    if (!now?.hard) return 'nothing'
+    if (has && !has.unfinished) return has.containers.includes(id) ? 'room' : 'number'
+    return running ? 'nothing' : 'old'
+  }
+
+  async function beforeStart(c: Starting): Promise<void> {
+    const { sandbox } = c, need = needs(c)
+    // Its files have their number: it starts whether p9m-quota runs or not. A full one gets a little room for it
+    if (need === 'room') await call(o.socket, 'POST', '/start', 'application/json', Buffer.from(JSON.stringify({ sandbox })), 3000).catch((err: unknown) => o.log(`p9m-quota, before a start of ${sandbox}: ${err instanceof Error ? err.message : String(err)}`))
+    if (need === 'number') await numberedAll(c)
+    if (need !== 'old') return
+    // Made before there were limits
+    try {
+      // It is there at all, before a file is put into the container for it, and done with what a docker-filter that is
+      // gone asked of it
+      await ask('start', { sandbox }, 30 * MINUTE)
+      if (needs(c) === 'old') { await numberedAll(c, 30 * MINUTE); return }
+    } catch (err) {
+      if (!(err instanceof NoLimit)) throw err
+      // Rather without a limit, as before, than not at all. But not while its files may still be gone through, or where
+      // that ended halfway: with the number on some of them only, not everything can be moved
+      const has = list()?.sandboxes[sandbox]
+      if (err.how === 'unknown' || (err.how === 'not there' && has?.unfinished && !has.held)) throw err
+      o.log(`WARNING: ${sandbox}, made before there were disk limits, starts ${has?.held ? 'with some of its files outside its limit' : 'without one'}, until its next start: ${err.message}`)
+      return
+    }
+    await beforeStart(c)
+  }
+  const turns = inTurn()
 
   return {
     async limited(sandbox) {
@@ -122,25 +167,17 @@ export function diskLimits(o: { upstream: string; socket: string; file: string; 
       const labels = isObj(made.body) && isObj(made.body.Labels) ? made.body.Labels : {}
       if (labels[PROJECT] === sandbox) await ask('volume', { sandbox, volume })
     },
-    async start({ id, sandbox, folder, limit, running }) {
-      const now = list(), has = now?.sandboxes[sandbox]
-      if (!now?.hard) return
-      if (has?.containers.includes(id)) {
-        // Its files have their number: it starts whether p9m-quota runs or not. A full one gets a little room for it
-        await call(o.socket, 'POST', '/start', 'application/json', Buffer.from(JSON.stringify({ sandbox })), 3000).catch((err: unknown) => o.log(`p9m-quota, before a start of ${sandbox}: ${err instanceof Error ? err.message : String(err)}`))
-        return
-      }
-      // Made before there were limits: only while it is stopped, and rather without a limit, as before, than not at all
-      const old = !has || has.unfinished
-      if (old && running) return
-      try {
-        // There at all, before a file is put into the container for it
-        if (old) await ask('start', { sandbox })
-        await numberedAll(id, sandbox, folder, limit, !running, old ? 30 * MINUTE : undefined)
-      } catch (err) {
-        if (!old || !(err instanceof NoLimit)) throw err
-        o.log(`WARNING: ${sandbox}, made before there were disk limits, starts without one, until its next start: ${err.message}`)
-      }
+    async start(c) {
+      if (['nothing', 'room'].includes(needs(c))) return beforeStart(c)
+      // One start after the other until Docker has answered: the next one sees that the sandbox runs, and that its files
+      // are in use
+      return new Promise((resolve, reject) => {
+        void turns(c.sandbox, async () => {
+          const inspected = await dockerGet(o.upstream, `/containers/${c.id}/json`)
+          await beforeStart({ ...c, running: runs(inspected.body) })
+        }).then(resolve, reject)
+        void turns(c.sandbox, () => c.over)
+      })
     },
     async removed(sandbox) {
       if (!list()?.sandboxes[sandbox] || (await volumesOf(sandbox)).length) return

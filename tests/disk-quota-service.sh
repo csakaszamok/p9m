@@ -120,6 +120,10 @@ mkdir -p "$O"/{lower,sub/deep} "$L3"/{diff/etc,work/work} "$DOCKER_ROOT/containe
 head -c 300M /dev/zero > "$O/data"; echo mine > "$O/sub/deep/file"; ln "$O/sub/deep/file" "$O/sub/hard"
 ln -s /elsewhere "$O/sub/link"; ln -s "$(printf 'x%.0s' {1..4000})" "$O/sub/long"; mknod "$O/lower/gone" c 0 0; mkfifo -m 622 "$O/sub/pipe"; echo x > "$O/sub/still"; chattr +i "$O/sub/still"
 chown -h 1234:4321 "$O/sub/link" "$O/lower/gone"; touch -h -d 2001-02-03T04:05:06 "$O/sub/link" "$O/lower/gone"; touch -d 2002-03-04T05:06:07 "$O/sub" "$O/lower"; touch "$L3/diff/$MARK"
+# Deeper than the service has folders open at once; a file of the owner's with the name of the service's own folder; and
+# what a run that was ended left in that
+perl -e 'mkdir $ARGV[0]; chdir $ARGV[0] or die; for (1..1200) { open F, ">f" or die; close F; symlink "x", "l" or die; mkdir "d"; chdir "d" or die }' "$O/levels"
+echo mine > "$O/.p9m-quota-new"; mkdir "$O/../.p9m-quota-new"; echo left > "$O/../.p9m-quota-new/new"
 about() { stat -c '%n %F %a %u:%g %Y %h %N' "$O"/lower "$O"/lower/gone "$O"/sub "$O"/sub/{deep,deep/file,hard,link,long,pipe,still}; }
 before=$(about)
 old() { echo "{\"sandbox\":\"p9m-old\",\"container\":\"$C\",\"folder\":\"someone/p9m-old\",\"mark\":\"$MARK\",\"limit\":null,\"volumes\":[\"p9m-old_docker_data\"],\"stopped\":$1}"; }
@@ -129,6 +133,12 @@ touch "$L3/diff/$MARK"; expect container "$(old true)" '{"limited":true}'
 N=$(jq '.sandboxes["p9m-old"].id' "$LIST")
 [ "$(about)" = "$before" ] || fail "its files are not as they were: $(diff <(echo "$before") <(about))"
 for f in "$O"/{.,data,lower,sub,sub/deep,sub/deep/file,sub/hard} "$L3"/{diff/etc,work/work} "$DOCKER_ROOT/containers/$C" "$FS/sandboxes/someone/p9m-old/ssh-host-keys"; do [ "$(number_of "$f")" = "$N" ] || fail "$f has no number"; done
+[ "$(jq '.sandboxes["p9m-old"].unfinished' "$LIST")" = null ] || fail "some of its files have no number"
+# Every one of them, but for the file that nobody can change
+all=$(find "$O" "$L3"/{diff,work} "$DOCKER_ROOT/containers/$C" "$FS/sandboxes/someone/p9m-old/ssh-host-keys" -printf '%i\n' | sort -u | wc -l)
+counted=$(repquota -Pn "$FS" | awk -v n="#$N" '$1 == n { print $6 }')
+[ "$counted" = $((all - 1)) ] && [ "$all" -gt 3600 ] || fail "$counted files have the number, of $all"
+[ "$(cat "$O/.p9m-quota-new")" = mine ] && [ ! -e "$O/../.p9m-quota-new" ] || fail "the service's own folder: $(ls -la "$O/..")"
 # What has another number, or none, cannot be moved within its files (EXDEV); mv would copy it then, so not mv
 for f in link long pipe; do perl -e 'rename($ARGV[0], $ARGV[1]) or die "$!\n"' "$O/sub/$f" "$O/lower/$f" || fail "$f cannot be moved"; done
 perl -e 'rename($ARGV[0], $ARGV[1]) or die "$!\n"' "$O/lower/gone" "$O/sub/gone" || fail "the device cannot be moved"
@@ -153,5 +163,12 @@ rm "$LIST"; restarted
 expect sandbox '{"sandbox":"p9m-c","fresh":true}' '{"limited":true}'
 [ "$(jq '.sandboxes["p9m-c"].id' "$LIST")" = 1000002 ] || fail "with the list lost, a number was given twice: $(cat "$LIST")"
 pass "limits that were lost are set again, and a lost list gives no number twice"
+
+touch "$L/diff/$MARK"
+expect container "$(container null | sed 's/}$/,"volumes":["p9m-a_docker_data"],"stopped":true}/')" '{"limited":true}'
+N=$(jq '.sandboxes["p9m-a"].id' "$LIST"); [ "$N" != 1000000 ] || fail "p9m-a has the number it had"
+for f in "$L"/{diff,diff/etc,diff/etc/hosts,work} "$KEYS/key" "$DOCKER_ROOT/volumes/p9m-a_docker_data/_data"; do [ "$(number_of "$f")" = "$N" ] || fail "$f has the number $(number_of "$f"), not $N"; done
+for f in link etc/gone; do perl -e 'rename($ARGV[0], $ARGV[1]) or die "$!\n"' "$L/diff/$f" "$L/work/moved" || fail "$f cannot be moved"; done
+pass "one whose number was lost gets a new one at its next start, for all it has"
 echo; docker compose logs --no-color p9m-quota | tail -8
 echo "ALL PASSED"
