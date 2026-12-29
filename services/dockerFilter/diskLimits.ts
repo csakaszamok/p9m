@@ -45,9 +45,9 @@ export function tarOfEmpty(name: string): Buffer {
   return Buffer.concat([head, Buffer.alloc(1024)])
 }
 
-function call(socketPath: string, method: string, path: string, type: string, body: Buffer): Promise<DockerAnswer> {
+function call(socketPath: string, method: string, path: string, type: string, body: Buffer, timeout = 120_000): Promise<DockerAnswer> {
   return new Promise((resolve, reject) => {
-    const req = http.request({ socketPath, method, path, headers: { host: 'docker', 'content-type': type, 'content-length': body.length }, agent: false, timeout: 120_000 }, res => {
+    const req = http.request({ socketPath, method, path, headers: { host: 'docker', 'content-type': type, 'content-length': body.length }, agent: false, timeout }, res => {
       const chunks: Buffer[] = []
       res.on('data', (c: Buffer) => chunks.push(c))
       res.on('error', reject)
@@ -57,7 +57,7 @@ function call(socketPath: string, method: string, path: string, type: string, bo
         resolve({ status: res.statusCode ?? 502, body: said })
       })
     })
-    req.on('timeout', () => req.destroy(new Error('no answer in 2 minutes')))
+    req.on('timeout', () => req.destroy(new Error(`no answer in ${timeout / 1000} seconds`)))
     req.on('error', reject)
     req.end(body)
   })
@@ -110,8 +110,12 @@ export function diskLimits(o: { upstream: string; socket: string; file: string; 
     },
     async start({ id, sandbox, folder, limit, volumes }) {
       const now = list(), has = now?.sandboxes[sandbox]
-      // Whose files have their number starts whether p9m-quota runs or not
-      if (!now?.hard || !has || has.containers.includes(id)) return
+      if (!now?.hard || !has) return
+      if (has.containers.includes(id)) {
+        // Its files have their number: it starts whether p9m-quota runs or not. A full one gets a little room for it
+        await call(o.socket, 'POST', '/start', 'application/json', Buffer.from(JSON.stringify({ sandbox })), 3000).catch((err: unknown) => o.log(`p9m-quota, before a start of ${sandbox}: ${err instanceof Error ? err.message : String(err)}`))
+        return
+      }
       // Docker says nowhere which folder a container's own files are in: p9m-quota finds it by a file put there
       const mark = `.p9m-quota-${crypto.randomBytes(16).toString('hex')}`
       const put = await call(o.upstream, 'PUT', `/containers/${id}/archive?path=%2F`, 'application/x-tar', tarOfEmpty(mark))

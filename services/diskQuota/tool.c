@@ -3,6 +3,7 @@
 //
 //   state FOLDER...               a line each: its disk, whether limits hold there (on, off), the folder's number
 //   taken FOLDER FIRST            the numbers from FIRST on that something on its disk has, or that have a limit
+//   use FOLDER ID...              a line each: the number, the bytes and the files it has on its disk
 //   limit FOLDER ID:KB:FILES...   what each number may use on its disk
 //   number ID FOLDER...           puts all in the folders under the number, also while something writes there
 //   find FILE FOLDER SUB          FOLDER/<any>/SUB with that FILE in it
@@ -105,6 +106,18 @@ static int taken(const char *path, unsigned from) {
   }
 }
 
+static int use(const char *path, char **v) {
+  int f = folder(path);
+  if (f < 0) return stop(path);
+  for (; *v; v++) {
+    struct if_dqblk q = {0};
+    // XFS knows no number that has nothing
+    if (quota(f, Q_GETQUOTA, strtoul(*v, 0, 10), &q) < 0 && errno != ENOENT && errno != ESRCH) return stop("what a number uses");
+    printf("%s %llu %llu\n", *v, (unsigned long long)q.dqb_curspace, (unsigned long long)q.dqb_curinodes);
+  }
+  return 0;
+}
+
 static int limit(const char *path, char **v) {
   int f = folder(path);
   if (f < 0) return stop(path);
@@ -155,9 +168,10 @@ int main(int c, char **v) {
     return bad;
   }
   if (c == 4 && !strcmp(v[1], "taken")) return taken(v[2], strtoul(v[3], 0, 10));
+  if (c >= 4 && !strcmp(v[1], "use")) return use(v[2], v + 3);
   if (c >= 4 && !strcmp(v[1], "limit")) return limit(v[2], v + 3);
   if (c >= 4 && !strcmp(v[1], "number") && (id = strtoul(v[2], 0, 10))) return number(v + 3);
   if (c == 5 && !strcmp(v[1], "find")) return find(v[2], v[3], v[4]);
-  fprintf(stderr, "state FOLDER... | taken FOLDER FIRST | limit FOLDER ID:KB:FILES... | number ID FOLDER... | find FILE FOLDER SUB\n");
+  fprintf(stderr, "state FOLDER... | taken FOLDER FIRST | use FOLDER ID... | limit FOLDER ID:KB:FILES... | number ID FOLDER... | find FILE FOLDER SUB\n");
   return 2;
 }

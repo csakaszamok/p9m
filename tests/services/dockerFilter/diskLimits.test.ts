@@ -172,15 +172,23 @@ describe("a sandbox's container", () => {
     expect(seen).toEqual(['docker PUT /containers/ID/archive?path=%2F', 'quota container', 'docker POST /containers/ID/start'])
     expect(bodies).toEqual([{ sandbox: 'p9m-abc', container: ID('a'), folder: 'someone/p9m-abc', mark: expect.stringMatching(/^\.p9m-quota-[0-9a-f]{32}$/), limit: 50 * GB, volumes: ['p9m-abc_docker_data', 'p9m-abc_sandbox_root'] }])
   })
-  it('not when it was already, where nothing holds, for one from before the limits, or for the containers beside it', async () => {
+  it('one that was numbered already gets room if it is full, and starts whatever the answer', async () => {
+    has(ID('a'))
     const f = await filter()
-    for (const list of [() => has(ID('a')), () => listed({ 'p9m-abc': { id: 1000000, limit: null, containers: [] } }, false), () => listed(), () => fs.rmSync(file)]) {
+    expect((await f.p9m('POST', '/containers/p9m-abc/start')).status).toBe(204)
+    expect([seen, bodies]).toEqual([['quota start', 'docker POST /containers/ID/start'], [{ sandbox: 'p9m-abc' }]])
+    quotaAnswer = () => ({ status: 500, body: { error: 'use: Input/output error' } })
+    expect((await f.sablier('POST', '/containers/p9m-abc/start')).status).toBe(204)
+  })
+  it('not where nothing holds, for one from before the limits, or for the containers beside it', async () => {
+    const f = await filter()
+    for (const list of [() => listed({ 'p9m-abc': { id: 1000000, limit: null, containers: [] } }, false), () => listed(), () => fs.rmSync(file)]) {
       list()
       expect((await f.p9m('POST', '/containers/p9m-abc/start')).status).toBe(204)
     }
     has()
     expect((await f.p9m('POST', '/containers/p9m-abc-frps/start')).status).toBe(204)
-    expect(seen).toEqual(Array(5).fill('docker POST /containers/ID/start'))
+    expect(seen).toEqual(Array(4).fill('docker POST /containers/ID/start'))
   })
   it('does not start when it could not be numbered', async () => {
     has()

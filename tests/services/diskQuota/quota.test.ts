@@ -9,18 +9,19 @@ import { createDiskQuota, FIRST_NUMBER, type Listed } from '../../../services/di
 /** p9m-quota without a disk that has quotas: what it asks of tool.c, for which folders. The real thing is tests/disk-quota-service.sh */
 const GB = 1024 ** 3, ID = 'a'.repeat(64), MARK = `.p9m-quota-${'0'.repeat(32)}`
 const SNAPSHOTS = 'io.containerd.snapshotter.v1.overlayfs/snapshots'
-let dir: string, asked: string[][], on: boolean, taken: number[], fails: string | null, numbers: Map<string, string>
+let dir: string, asked: string[][], on: boolean, taken: number[], fails: string | null, numbers: Map<string, string>, uses: string
 
 const at = (p: string) => path.join(dir, p)
 const make = (...folders: string[]) => folders.forEach(f => fs.mkdirSync(at(f), { recursive: true }))
-const quota = (defaultLimit = 20 * GB) => createDiskQuota({
-  places: { docker: `${dir}/docker`, containerd: `${dir}/containerd`, sandboxes: `${dir}/sandboxes` }, file: at('numbers.json'), defaultLimit, log: () => {},
+const quota = (defaultLimit = 20 * GB, startMs = 60_000) => createDiskQuota({
+  places: { docker: `${dir}/docker`, containerd: `${dir}/containerd`, sandboxes: `${dir}/sandboxes` }, file: at('numbers.json'), defaultLimit, startMs, log: () => {},
   tool: async args => {
     asked.push(args.map(a => a.replaceAll(`${dir}/`, '')))
     if (fails === args[0]) throw new Error(`${args[0]}: Input/output error`)
     // containerd's folder is on another disk
     if (args[0] === 'state') return `${args[1].includes('containerd') ? '8:2' : '8:1'} ${on ? 'on' : 'off'} ${numbers.get(args[1]) ?? 0}\n`
     if (args[0] === 'number') args.slice(2).forEach(folder => numbers.set(folder, args[1]))
+    if (args[0] === 'use') return args[1].includes('containerd') ? args.slice(2).map(n => `${n} 0 0\n`).join('') : uses
     if (args[0] === 'taken') return taken.map(n => `${n}\n`).join('')
     if (args[0] !== 'find') return ''
     const [, file, folder, sub] = args
@@ -33,7 +34,7 @@ const container = (more: object = {}) => ({ sandbox: 'p9m-a', container: ID, fol
 
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-quota-')).replaceAll('\\', '/')
-  asked = []; on = true; taken = []; fails = null; numbers = new Map()
+  asked = []; on = true; taken = []; fails = null; numbers = new Map(); uses = ''
   make('docker/volumes/p9m-a_docker_data/_data', `docker/containers/${ID}`, 'containerd', 'sandboxes/someone/p9m-a/ssh-host-keys')
 })
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }))
@@ -144,15 +145,15 @@ describe('its volumes and its container', () => {
     await q.call('sandbox', { sandbox: 'p9m-a', fresh: true })
     for (const [bad, said] of [[{ sandbox: '../x' }, 'sandbox'], [{ container: 'abc' }, 'container'], [{ folder: '../x' }, 'folder'], [{ folder: 'a/b/c' }, 'folder'], [{ folder: './p9m-a' }, 'folder'], [{ folder: 'a/..' }, 'folder'],
       [{ mark: 'etc' }, 'mark'], [{ mark: `../${MARK}` }, 'mark'], [{ limit: -1 }, 'limit'], [{ limit: '5' }, 'limit'], [{ limit: 0 }, 'limit']] as const) await expect(q.call('container', container(bad)), JSON.stringify(bad)).rejects.toThrow(`not a ${said}`)
-    await expect(q.call('start', { sandbox: 'p9m-a' })).rejects.toThrow('no such call')
+    await expect(q.call('stop', { sandbox: 'p9m-a' })).rejects.toThrow('no such call')
   })
 })
 
 describe('its start', () => {
   it('sets every limit again, the default ones as SANDBOX_DISK is now', async () => {
-    fs.writeFileSync(at('numbers.json'), JSON.stringify({ hard: true, why: null, sandboxes: { 'p9m-a': { id: 1000000, limit: null, containers: [] }, 'p9m-b': { id: 1000001, limit: 1024 ** 2, containers: [] } } }))
-    await quota(8192 * 1024).start()
-    expect(did('limit')).toEqual(['docker/volumes', 'containerd'].map(disk => [disk, '1000000:8192:1024', '1000001:1024:128']))
+    fs.writeFileSync(at('numbers.json'), JSON.stringify({ hard: true, why: null, sandboxes: { 'p9m-a': { id: 1000000, limit: null, containers: [] }, 'p9m-b': { id: 1000001, limit: GB / 2, containers: [] } } }))
+    await quota(GB).start()
+    expect(did('limit')).toEqual(['docker/volumes', 'containerd'].map(disk => [disk, '1000000:1048576:131072', '1000001:524288:65536']))
   })
   it('leaves a list behind where nothing can be limited too, with why', async () => {
     on = false
@@ -166,6 +167,44 @@ describe('its start', () => {
     fs.writeFileSync(at('numbers.json'), '{"sandboxes": ')
     expect(() => quota()).toThrow()
   })
+})
+
+describe('the start of a full one', () => {
+  const MB = 1024 ** 2, limits = () => did('limit').filter(a => a[0] === 'docker/volumes').map(a => a[1])
+  it.each([
+    ['with room left', 19 * GB, 5, null],
+    ['full', 20 * GB, 5, `1000000:${20 * GB / 1024 + 100 * 1024}:2621440`],
+    ['with too many files', GB, 2_621_440, `1000000:${20 * GB / 1024}:${2_621_440 + 12_800}`],
+    ['near what a start may ever give', 21 * GB - MB, 5, `1000000:${21 * GB / 1024}:2621440`],
+    ['far above its limit, which was lowered', 50 * GB, 5, `1000000:${21 * GB / 1024}:2621440`],
+  ])('%s', async (_, bytes, files, more) => {
+    const q = quota(20 * GB, 50)
+    await q.call('sandbox', { sandbox: 'p9m-a', fresh: true })
+    asked = []; uses = `1000000 ${bytes} ${files}\n`
+    expect(await q.call('start', { sandbox: 'p9m-a' })).toEqual({ limited: true })
+    expect(limits()).toEqual(more ? [more] : [])
+    // And back, in the list it never changed
+    await expect.poll(limits).toEqual(more ? [more, '1000000:20971520:2621440'] : [])
+    expect(listed().sandboxes['p9m-a'].limit).toBeNull()
+  })
+  it('one started again meanwhile keeps its room for the whole time', async () => {
+    const q = quota(20 * GB, 400)
+    await q.call('sandbox', { sandbox: 'p9m-a', fresh: true })
+    asked = []; uses = `1000000 ${20 * GB} 5\n`
+    await q.call('start', { sandbox: 'p9m-a' })
+    await new Promise(r => setTimeout(r, 200))
+    await q.call('start', { sandbox: 'p9m-a' })
+    await new Promise(r => setTimeout(r, 300))
+    expect(limits().length).toBe(2)
+    await expect.poll(limits).toHaveLength(3)
+  })
+  it('after a restart of the server Docker starts them by itself: those that are full have the room', async () => {
+    fs.writeFileSync(at('numbers.json'), JSON.stringify({ hard: true, why: null, sandboxes: { 'p9m-a': { id: 1000000, limit: null, containers: [] }, 'p9m-b': { id: 1000001, limit: null, containers: [] } } }))
+    uses = `1000000 5 5\n1000001 ${20 * GB} 5\n`
+    await quota().start()
+    expect(limits()).toEqual(['1000000:20971520:2621440', `1000001:${20 * GB / 1024 + 100 * 1024}:2621440`])
+  })
+  it('none that is not in the list', async () => expect(await quota().call('start', { sandbox: 'p9m-old' })).toEqual({ limited: false }))
 })
 
 describe('over its socket', () => {

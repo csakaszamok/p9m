@@ -13,6 +13,11 @@ import { writeFileDurable } from '../atomicWrite'
 export const FIRST_NUMBER = 1_000_000
 /** The inodes of an ext4 can run out too, for everybody: one file for each of these many bytes of the limit */
 export const BYTES_PER_FILE = 8192
+/**
+ * A sandbox writes files of its own when it starts. One that is full gets this much more for that long, or it would not
+ * start, and nobody could remove anything in it. most: never further above its limit, however often it is started
+ */
+export const START = { room: 100 * 1024 ** 2, ms: 2 * 60_000, most: 1024 ** 3 }
 
 /** Where the server's folders are for this process */
 export interface Places { docker: string; containerd: string; sandboxes: string }
@@ -40,8 +45,10 @@ export interface DiskQuotaApi {
   volume(a: { sandbox: string; volume: string }): Promise<{ limited: boolean }>
   /** Before a container of it first starts. folder: <owner>/<name>; mark: a file of that name is in the container's /; volumes: the sandbox's that it has */
   container(a: { sandbox: string; container: string; folder: string; mark: string; limit: number | null; volumes: string[] }): Promise<{ limited: boolean }>
+  /** Before each of its later starts: room for it, if it is full */
+  start(a: { sandbox: string }): Promise<{ limited: boolean }>
 }
-export const OPS = ['sandbox', 'volume', 'container'] as const
+export const OPS = ['sandbox', 'volume', 'container', 'start'] as const
 
 export function readList(file: string): Listed | null {
   let text: string
@@ -52,12 +59,12 @@ export function readList(file: string): Listed | null {
   return JSON.parse(text) as Listed
 }
 
-export function createDiskQuota(o: { places: Places; file: string; tool: Tool; defaultLimit: number; log: (line: string) => void }) {
+export function createDiskQuota(o: { places: Places; file: string; tool: Tool; defaultLimit: number; log: (line: string) => void; startMs?: number }) {
   const { places, tool, log } = o
   const list: Listed = readList(o.file) ?? { hard: false, why: null, sandboxes: {} }
   const save = () => writeFileDurable(o.file, JSON.stringify(list, null, 1), 0o644)
   const bytesOf = (e: Entry) => e.limit ?? o.defaultLimit
-  const asLimit = (e: Entry) => `${e.id}:${Math.ceil(bytesOf(e) / 1024)}:${Math.ceil(bytesOf(e) / BYTES_PER_FILE)}`
+  const asLimit = (e: Entry, bytes = bytesOf(e), files = bytesOf(e) / BYTES_PER_FILE) => `${e.id}:${Math.ceil(bytes / 1024)}:${Math.ceil(files)}`
 
   /** The disk of a folder, whether limits hold there, and the folder's number; null: there is no such folder */
   async function stateOf(folder: string): Promise<{ disk: string; on: boolean; number: number } | null> {
@@ -85,8 +92,34 @@ export function createDiskQuota(o: { places: Places; file: string; tool: Tool; d
     save()
   }
 
-  const setLimits = async (entries: Entry[]) => {
-    for (const disk of await disks()) for (let i = 0; i < entries.length; i += 500) await tool(['limit', disk, ...entries.slice(i, i + 500).map(asLimit)])
+  /** The tool on each disk, for all of these: what it wrote */
+  async function forAll(what: 'use' | 'limit', of: string[]): Promise<string> {
+    let said = ''
+    for (const disk of await disks()) for (let i = 0; i < of.length; i += 500) said += await tool([what, disk, ...of.slice(i, i + 500)])
+    return said
+  }
+  const setLimits = (entries: Entry[]) => forAll('limit', entries.map(e => asLimit(e)))
+
+  const roomUntil = new Map<string, number>()
+  /** START, for those of these that are full */
+  async function roomToStart(sandboxes: string[]): Promise<void> {
+    const byId = new Map(sandboxes.map(s => [list.sandboxes[s].id, s])), full = new Map<string, string>()
+    for (const [, id, used, files] of (await forAll('use', [...byId.keys()].map(String))).matchAll(/^(\d+) (\d+) (\d+)$/gm)) {
+      const sandbox = byId.get(Number(id))!, e = list.sandboxes[sandbox], bytes = bytesOf(e)
+      const more = (limit: number, use: number, per: number) => Math.max(limit, Math.min(use + START.room / per, limit + START.most / per))
+      const to = asLimit(e, more(bytes, Number(used), 1), more(bytes / BYTES_PER_FILE, Number(files), BYTES_PER_FILE))
+      if (to !== asLimit(e)) full.set(sandbox, to)
+    }
+    if (!full.size) return
+    await forAll('limit', [...full.values()])
+    log(`full, with a little more room for a start: ${[...full.keys()].join(', ')}`)
+    const ms = o.startMs ?? START.ms, until = Date.now() + ms
+    for (const s of full.keys()) roomUntil.set(s, until)
+    setTimeout(() => {
+      // Not one that was started again meanwhile
+      const over = [...full.keys()].filter(s => roomUntil.get(s) === until && roomUntil.delete(s))
+      void inTurn(() => setLimits(over.flatMap(s => list.sandboxes[s] ?? []))).catch((err: unknown) => log(`limits after a start: ${err instanceof Error ? err.message : String(err)}`))
+    }, ms).unref()
   }
 
   /** Puts all of the folders under the number, those on a disk without limits left out */
@@ -162,6 +195,12 @@ export function createDiskQuota(o: { places: Places; file: string; tool: Tool; d
       await number(e, folders)
       e.containers = [...e.containers.filter(c => c !== container && fs.existsSync(`${places.docker}/containers/${c}`)), container]
       save()
+      await roomToStart([sandbox])
+      return { limited: true }
+    },
+    async start({ sandbox }) {
+      if (!list.sandboxes[sandbox]) return { limited: false }
+      await roomToStart([sandbox])
       return { limited: true }
     },
   }
@@ -180,7 +219,11 @@ export function createDiskQuota(o: { places: Places; file: string; tool: Tool; d
     start: () => inTurn(async () => {
       await look()
       const all = Object.values(list.sandboxes)
-      if (list.hard) await setLimits(all)
+      if (list.hard) {
+        await setLimits(all)
+        // After a restart of the server, Docker starts them itself, and asks nobody
+        await roomToStart(Object.keys(list.sandboxes))
+      }
       // docker-filter reads it, and knows from it that this service was here
       save()
       log(list.hard ? `limits hold: ${all.length} sandbox${all.length === 1 ? '' : 'es'}` : `no hard disk limits: ${list.why}`)
@@ -192,6 +235,7 @@ export function createDiskQuota(o: { places: Places; file: string; tool: Tool; d
         const sandbox = good('sandbox', SANDBOX)
         if (op === 'sandbox') return api.sandbox({ sandbox, fresh: a.fresh === true })
         if (op === 'volume') return api.volume({ sandbox, volume: good('volume', VOLUME) })
+        if (op === 'start') return api.start({ sandbox })
         if (op !== 'container') throw new QuotaError('no such call')
         const limit = a.limit ?? null
         if (limit !== null && !(Number.isSafeInteger(limit) && Number(limit) > 0)) throw new QuotaError('not a limit')

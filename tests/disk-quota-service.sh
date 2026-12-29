@@ -9,7 +9,7 @@
 # quota module. Docker's own data is not touched: the service is given a folder that looks like it.
 set -Eeuo pipefail
 export LC_ALL=C COMPOSE_PROJECT_NAME=p9m COMPOSE_FILE=docker-compose.yml:docker-compose.dev.yml
-export ADMIN_TOKEN=not-used SANDBOX_DISK=20m DOCKER_ROOT=/srv/p9m-quota-test/docker CONTAINERD_ROOT=/srv/p9m-quota-test/containerd
+export ADMIN_TOKEN=not-used SANDBOX_DISK=200m DOCKER_ROOT=/srv/p9m-quota-test/docker CONTAINERD_ROOT=/srv/p9m-quota-test/containerd
 FS=/srv/p9m-quota-test IMG=/p9m-quota-test.img ALPINE=ghcr.io/csakaszamok/alpine:3.22
 A=$(printf 'a%.0s' {1..64}) MARK=.p9m-quota-$(printf '0%.0s' {1..32})
 
@@ -48,7 +48,7 @@ quotaon -P "$FS"
 expect sandbox '{"sandbox":"p9m-a","fresh":true}' '{"limited":true}'
 expect volume '{"sandbox":"p9m-a","volume":"p9m-a_docker_data"}' '{"limited":true}'
 [ "$(number_of "$DOCKER_ROOT/volumes/p9m-a_docker_data/_data")" = 1000000 ] || fail "the volume has no number"
-[ "$(limit_of 1000000)" = 20480 ] || fail "the limit is $(limit_of 1000000) KB, not 20480"
+[ "$(limit_of 1000000)" = 204800 ] || fail "the limit is $(limit_of 1000000) KB, not 204800"
 pass "turned on, a new sandbox gets a number and its limit without a restart"
 
 echo "---- its container"
@@ -64,24 +64,27 @@ for f in "$FS/elsewhere" "$FS/elsewhere/file" "$DOCKER_ROOT/overlay2/other/diff"
 [ ! -e "$L/diff/$MARK" ] || fail "the mark is still in the container"
 pass "all of a container's own files have the number, what its links lead to does not"
 
-out=$(writes "$L/diff" 12); [[ "$out" == *"12582912 bytes"* ]] || fail "12 MB within the limit: $out"
-out=$(writes "$KEYS" 6); [[ "$out" == *"6291456 bytes"* ]] || fail "6 MB more: $out"
-out=$(writes "$DOCKER_ROOT/volumes/p9m-a_docker_data/_data" 12); [[ "$out" == *"Quota exceeded"* ]] || fail "12 MB more, past the limit: $out"
-out=$(writes "$DOCKER_ROOT/containers/$A" 4); [[ "$out" == *"Quota exceeded"* ]] || fail "past the limit: $out"
+out=$(writes "$L/diff" 120); [[ "$out" == *"125829120 bytes"* ]] || fail "120 MB within the limit: $out"
+out=$(writes "$KEYS" 60); [[ "$out" == *"62914560 bytes"* ]] || fail "60 MB more: $out"
+out=$(writes "$DOCKER_ROOT/volumes/p9m-a_docker_data/_data" 120); [[ "$out" == *"Quota exceeded"* ]] || fail "120 MB more, past the limit: $out"
+out=$(writes "$DOCKER_ROOT/containers/$A" 40); [[ "$out" == *"Quota exceeded"* ]] || fail "past the limit: $out"
 rm "$L/diff/big" "$KEYS/big" "$DOCKER_ROOT/volumes/p9m-a_docker_data/_data/big"
-out=$(docker run --rm --network none -v "$DOCKER_ROOT/volumes/p9m-a_docker_data/_data:/d" "$ALPINE" sh -c 'i=0; while [ $i -lt 4000 ] && touch /d/$i 2>/dev/null; do i=$((i+1)); done; echo made $i' 2>&1 | tail -1)
-made=${out##* }; [ "$made" -gt 2000 ] && [ "$made" -lt 2560 ] || fail "files: $out, where the limit is 2560"
+out=$(docker run --rm --network none -v "$DOCKER_ROOT/volumes/p9m-a_docker_data/_data:/d" "$ALPINE" sh -c 'cd /d && seq 1 30000 | xargs -n 500 touch 2>/dev/null; echo made $(ls | wc -l)' 2>&1 | tail -1)
+made=${out##* }; [ "$made" -gt 25000 ] && [ "$made" -lt 25600 ] || fail "files: $out, where the limit is 25600"
 find "$DOCKER_ROOT/volumes/p9m-a_docker_data/_data" -type f -delete
 pass "the volume, the container's files and the keys stop at one limit together; so does the number of files"
 
 echo "---- a limit below what it uses"
-out=$(writes "$L/diff" 12); [[ "$out" == *"12582912 bytes"* ]] || fail "12 MB: $out"
+out=$(writes "$L/diff" 120); [[ "$out" == *"125829120 bytes"* ]] || fail "120 MB: $out"
 B=${A//a/b} L2="$DOCKER_ROOT/overlay2/next"; mkdir -p "$L2"/{diff,work} "$DOCKER_ROOT/containers/$B"; touch "$L2/diff/$MARK" "$L2/diff/new"
-expect container "$(container 4194304 | sed "s/$A/$B/")" '{"limited":true}'
-[ "$(limit_of 1000000) $(number_of "$L2/diff/new")" = "4096 1000000" ] || fail "the limit is $(limit_of 1000000) KB, the number $(number_of "$L2/diff/new")"
-out=$(writes "$L2/diff" 1); [[ "$out" == *"Quota exceeded"* ]] || fail "1 MB more, over the limit: $out"
+expect container "$(container 41943040 | sed "s/$A/$B/")" '{"limited":true}'
+[ "$(number_of "$L2/diff/new")" = 1000000 ] || fail "the number is $(number_of "$L2/diff/new")"
+# For its start it has 100 MB above what it uses
+now=$(limit_of 1000000); [ "$now" -gt 225000 ] && [ "$now" -lt 226500 ] || fail "the limit for its start is $now KB"
+out=$(writes "$L2/diff" 120); [[ "$out" == *"Quota exceeded"* ]] || fail "120 MB more, over the limit: $out"
 rm "$L/diff/big"; rm -f "$L2/diff/big"
-pass "its next container gets the number all the same, and it cannot write"
+expect start '{"sandbox":"p9m-a"}' '{"limited":true}'
+pass "its next container gets the number all the same, and a little room to start"
 
 echo "---- numbered while something writes there"
 touch "$L/diff/$MARK"
@@ -113,7 +116,7 @@ pass "no link is followed, no volume of another sandbox's is numbered, and one t
 echo "---- after a restart"
 setquota -P 1000000 0 0 0 0 "$FS"; setquota -P 1000001 0 0 0 0 "$FS"
 restarted
-[ "$(limit_of 1000000) $(limit_of 1000001)" = "2097152 20480" ] || fail "the limits after a restart: $(limit_of 1000000) $(limit_of 1000001)"
+[ "$(limit_of 1000000) $(limit_of 1000001)" = "2097152 204800" ] || fail "the limits after a restart: $(limit_of 1000000) $(limit_of 1000001)"
 rm "$LIST"; restarted
 expect sandbox '{"sandbox":"p9m-c","fresh":true}' '{"limited":true}'
 [ "$(jq '.sandboxes["p9m-c"].id' "$LIST")" = 1000002 ] || fail "with the list lost, a number was given twice: $(cat "$LIST")"

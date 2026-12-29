@@ -147,19 +147,24 @@ for _ in $(seq 1 60); do [ "$(limit_now)" = $((30 * 1024 * 1024)) ] && break; sl
 
 info "a full sandbox"
 again() { api POST "/sandboxes/$S/stop" >/dev/null; [ "$1" = stop ] || api POST "/sandboxes/$S/deep-sleep" >/dev/null; api POST "/sandboxes/$S/start" >/dev/null; }
+# Within s seconds its limit is back at 1 GB
+back() { local i; for i in $(seq 1 "$1"); do [ "$(limit_now)" = $((1024 * 1024)) ] && return; sleep 1; done; return 1; }
+api PATCH "/sandboxes/$S" '{"disk":"1g"}' >/dev/null; again "deep sleep"; inner_ready
 for how in stop "deep sleep"; do
-  limit $(($(used) + 204800))
-  in_sb 'dd if=/dev/zero of=/root/big bs=1M count=300 conv=fsync; for i in $(seq 1 200); do echo x > /root/small-$i || break; done' >/dev/null
-  echo "$(used) of $LIMIT KB"; again "$how"; sleep 15
+  in_sb 'dd if=/dev/zero of=/root/big bs=1M count=1200 conv=fsync; for i in $(seq 1 200); do echo x > /root/small-$i || break; done' >/dev/null
+  echo "$(used) of $(limit_now) KB"; again "$how"; sleep 15
+  echo "it has $(limit_now) KB for its start"
   out=$(in_sb 'rm /root/big /root/small-*; ls /root/big' | tail -1)
   [[ "$out" == *"No such file"* ]] && pass "after a $how its owner can remove files" || bad "after a $how: $out; $(docker logs --tail 5 "$S" 2>&1)"
   inner_ready; [ "$(in_sb 'echo x > /root/more && cat /root/kept')" = kept ] && pass "with room again it works as before" || bad "it does not work with room again"
 done
 
 info "a limit lowered below what it uses, and raised again"
+api PATCH "/sandboxes/$S" '{"disk":"30g"}' >/dev/null; again "deep sleep"; inner_ready
 in_sb 'dd if=/dev/zero of=/root/big bs=1M count=1200 conv=fsync' | tail -1
-api PATCH "/sandboxes/$S" '{"disk":"1g"}' >/dev/null; again "deep sleep"
-[ "$(limit_now)" = $((1024 * 1024)) ] && listed && pass "it uses $(used) KB of 1 GB" || bad "its limit is $(limit_now) KB, $(cat "$LIST")"
+api PATCH "/sandboxes/$S" '{"disk":"1g"}' >/dev/null; again "deep sleep"; inner_ready
+back 150 && listed && pass "it runs, and has $(used) KB of 1 GB" || bad "its limit is $(limit_now) KB, $(cat "$LIST")"
+out=$(in_sb 'dd if=/dev/zero of=/root/more bs=1M count=20 conv=fsync'); stopped "$out" && pass "and cannot write" || bad "not stopped: $out"
 api PATCH "/sandboxes/$S" '{"disk":"30g"}' >/dev/null; again "deep sleep"; inner_ready
 [ "$(limit_now) $(in_sb 'rm /root/big; echo x > /root/more && cat /root/kept')" = "$((30 * 1024 * 1024)) kept" ] && pass "raised, it works as before" || bad "raised, it does not work: $(limit_now) KB"
 
