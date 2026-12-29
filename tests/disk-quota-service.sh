@@ -79,6 +79,8 @@ touch "$L/diff/$MARK"
 expect container "$(container 2147483648)" '{"limited":true}'
 [ "$(limit_of 1000000)" = 2097152 ] || fail "the admin's limit is $(limit_of 1000000) KB"
 expect sandbox '{"sandbox":"p9m-b","fresh":true}' '{"limited":true}'
+# Room for all that is written below: what is over its limit cannot be numbered
+setquota -P 1000001 0 2097152 0 200000 "$FS"
 new_volume p9m-b_sandbox_root; B="$DOCKER_ROOT/volumes/p9m-b_sandbox_root/_data"
 docker run -d --rm --name p9m-quota-writer --network none -v "$B:/d" "$ALPINE" sh -c 'i=0; while [ ! -e /d/stop ]; do mkdir -p /d/$i/a/b; echo x > /d/$i/a/b/f; mv /d/$i/a/b/f /d/$i/g 2>/dev/null; i=$((i+1)); done; echo $i > /d/made; sleep 1' >/dev/null
 sleep 2
@@ -88,10 +90,11 @@ sleep 2; touch "$B/stop"; docker wait p9m-quota-writer >/dev/null 2>&1 || true
 missing=$(lsattr -R -a -p "$B" 2>/dev/null | awk 'NF >= 3 && $1 ~ /^[0-9]+$/ && $1 != 1000001 && $NF !~ /\/\.\.$/')
 [ -z "$missing" ] || fail "without the number: $(wc -l <<<"$missing"): $(head -3 <<<"$missing")"
 pass "nothing of $(cat "$B/made") rounds of writing is without the number"
+find "$B" -mindepth 1 -delete
 
 echo "---- what it does not do"
 mkdir -p "$FS/sandboxes/someone/p9m-b"; ln -s "$FS/elsewhere" "$FS/sandboxes/someone/p9m-b/ssh-host-keys"; touch "$L/diff/$MARK"
-got=$(ask container "$(container null | sed 's/p9m-a/p9m-b/g')"); [[ "$got" == '{"error":'* ]] || fail "through a link: $got"
+got=$(ask container "$(container null | sed 's/p9m-a/p9m-b/g')"); [[ "$got" == '{"error":'*ssh-host-keys* && "$got" != *Quota* ]] || fail "through a link: $got"
 [ "$(number_of "$FS/elsewhere")" = 0 ] || fail "it went through a link"
 expect volume '{"sandbox":"p9m-b","volume":"p9m-a_docker_data"}' '{"error":*'
 expect volume '{"sandbox":"p9m-old","volume":"p9m-old_docker_data"}' '{"limited":false}'
