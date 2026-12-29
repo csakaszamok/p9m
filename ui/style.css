@@ -381,7 +381,12 @@ pre.code { margin: 0; max-height: 60vh; overflow: auto; background: var(--code-b
            font: 12.5px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--code-fg); white-space: pre }
 pre[data-compose-view] { max-height: 24em; margin-top: 6px; overflow: auto }
 .small { font-size: 12px; margin-top: 8px }
-[data-certificate-modes] { display: flex; flex-wrap: wrap; gap: 8px }
+[data-certificate-levels] { margin: 14px 0; padding: 4px 14px 12px; border: 1px solid var(--line); border-radius: 8px }
+[data-certificate-levels] legend { padding: 0 6px; font-weight: 600 }
+[data-certificate-levels] label { align-items: flex-start }
+[data-certificate-levels] label input { flex: none; margin: 3px 0 0 }
+[data-certificate-levels] label small { display: block; margin-top: 2px }
+[data-certificate-levels] label:has(input:disabled) { opacity: .55 }
 dialog .actions form { margin: 0 }
 .tcp { font: 12.5px ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--code-fg) }
 .not-answering { color: var(--warn); font-size: 0.9em }

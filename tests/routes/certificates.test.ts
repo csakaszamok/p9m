@@ -88,7 +88,7 @@ describe('/certificates', () => {
   it('the page has the list and the switch', async () => {
     const html = await (await page(req('GET', '/settings/certificates', { cookie: `p9m_session=${createSession('admin', 'admin')}` }))).text()
     expect(html).toContain('data-view="certificates"')
-    expect(html).toContain('data-certificate-modes')
+    expect(html).toContain('<fieldset data-certificate-levels>')
     expect(html).toContain('data-confirm-dialog')
   })
 })
