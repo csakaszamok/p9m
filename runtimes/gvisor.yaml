@@ -7,8 +7,14 @@ description: "gVisor: each sandbox on a kernel of its own in user space; needs n
 daemon_json: { features: { containerd-snapshotter: false }, ip6tables: false }
 
 # Behind the egress gateway (services/egress/compose.ts) when the firewall is on: the sandbox's own /28 is an internal
-# macvlan network without a parent, so the host has no address or interface on it that the sandbox could reach
-egress: { network: macvlan }
+# macvlan network without a parent, so the host has no address or interface on it that the sandbox could reach.
+# There the inner Docker's networks take big packets (mtu: docker0; default-network-opts: every network made later):
+# gVisor passes on 1500 bytes at a time in them, but 43 KB on the sandbox's own network. A visitor's download is 1.2 to
+# 1.4 times as fast, and two containers talk about 5 times as fast. Not without the gateway, which ends every connection:
+# there a server that asks for pieces larger than the way out takes (1500) would make an upload begin 3 s late
+egress:
+  network: macvlan
+  daemon_json: { mtu: 65000, default-network-opts: { bridge: { com.docker.network.driver.mtu: "65000" } } }
 
 docker_compose:
   services:

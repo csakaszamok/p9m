@@ -2,8 +2,8 @@
 # A new sandbox, made as the UI makes it, must come up: running in the list and in its details (not deep_sleep), its
 # container not restarting, its files mounted as subpaths of one volume and by no path of the host, its app answering, and
 # its containers listed, their logs shown and a terminal opened in one (through p9m-inner: on every runtime once, the rest
-# is inner-reader.sh's). A fork bomb in it stops at a limit; on gvisor also one in an inner container, and a package
-# installed in the sandbox is there after a sleep.
+# is inner-reader.sh's). A fork bomb in it stops at a limit; on gvisor also one in an inner container, its inner networks
+# take big packets, and a package installed in the sandbox is there after a sleep.
 # Against a running stack (each runtime's workflow starts one; locally: docker compose up -d), as root or with docker access.
 # Usage: P9M_TOKEN=… P9M_PASSWORD=… (ADMIN_LOGIN=on) [P9M_API=http://localhost:8081] [APP_BASE=http://localhost] bash tests/new-sandbox.sh
 set -euo pipefail
@@ -116,6 +116,15 @@ if [ "$runtime" = gvisor ]; then
   held "$(timeout 300 docker exec "$full" sh -c "rm -f /tmp/forks; $bomb; pkill -x sleep; rm -f /tmp/forks" 2>/dev/null | head -n 1 | tr -d ' ' || true)" "from an exec"
   # Its processes end with the container
   held "$(timeout 300 docker exec "$full" docker run --rm ghcr.io/csakaszamok/alpine:3.22 sh -c "$bomb" 2>/dev/null | head -n 1 | tr -d ' ' || true)" "in an inner container without a limit"
+
+  # Its inner networks take big packets (runtimes/gvisor.yaml; with the firewall on, as it is by default): Docker's default
+  # one, and the app's own, which compose made. The way out of the sandbox takes 1500, and a download comes in through it whole
+  app_net=$(docker exec "$full" docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{end}}' http-echo)
+  for net in bridge "$app_net"; do
+    out=$(timeout 120 docker exec "$full" docker run --rm --network "$net" ghcr.io/csakaszamok/alpine:3.22 sh -c \
+      'ip link show eth0 | grep -o "mtu [0-9]*"; wget -T 60 -qO /tmp/f https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/APKINDEX.tar.gz && tar -tzf /tmp/f | grep -x APKINDEX' 2>&1 || true)
+    [ "$out" = $'mtu 65000\nAPKINDEX' ] && pass "its network $net takes packets of 65000 bytes, and a download arrives on it" || fail "its network $net, not of 65000 bytes, or no download on it: $out"
+  done
 
   # What is installed in the sandbox itself is there after a sleep
   out=$(timeout 120 docker exec "$full" apk add tree 2>&1) || fail "apk add in the sandbox: $(tail -4 <<<"$out")"
