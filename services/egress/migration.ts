@@ -9,7 +9,7 @@ import { roundEntries } from '../migrationRound'
 import { foxgloveVersion, imagesThisHostRuns, movedImage, older, withLogRotation } from '../imageMigration'
 import { lockIn, LockedError } from '../lock'
 import { imageKind, isDindSandbox, runtimeImages, runtimeLabelOf } from '../networkMigration'
-import { readRuntime, type RuntimeEgress } from '../runtimeLoader'
+import { readRuntime, type RuntimeEgress, type SandboxRuntime } from '../runtimeLoader'
 import { readSandboxFileIfAny, writeSandboxFileAtomic } from '../sandboxFs'
 import { WEB_READS } from '../webUser'
 import { listSandboxDirs, sandboxDir, sandboxesDir } from '../sandboxPaths'
@@ -73,11 +73,33 @@ const load = (text: string) => yaml.load(text) as ComposeDoc & { services?: Reco
 const dump = (doc: unknown) => yaml.dump(doc, { lineWidth: -1 })
 const messageOf = (err: unknown) => err instanceof Error ? err.message : String(err)
 
-/** Its runtime's egress block: by its p9m.runtime label, else its image tag's suffix; undefined for none (a custom runtime) */
-function runtimeEgress(sandbox: Service): RuntimeEgress | undefined {
+/** Its runtime: by its p9m.runtime label, else its image tag's suffix; undefined when there is no such file */
+function runtimeOf(sandbox: Service): SandboxRuntime | undefined {
   const name = runtimeLabelOf(sandbox) ?? imageKind(sandbox.image)
   if (!name) return undefined
-  try { return readRuntime(name).egress } catch { return undefined }
+  try { return readRuntime(name) } catch { return undefined }
+}
+
+/**
+ * Its daemon.json once it is behind a gateway (add), or without one (remove): its runtime's settings for behind the
+ * gateway only (egress.daemon_json) put in, or taken out; with a gateway also log rotation, as the image migration gives
+ * it. null: as it is. A network its Docker made before keeps the options it was made with.
+ */
+function daemonFor(kind: Plan['kind'], text: string, sandbox: Service | null | undefined): string | null {
+  if (kind !== 'add' && kind !== 'remove') return null
+  const rotated = kind === 'add' ? withLogRotation(text) : null
+  const runtime = sandbox ? runtimeOf(sandbox) : undefined
+  const there = runtime?.egress?.daemon_json
+  if (!there) return rotated
+  try {
+    const cfg = JSON.parse(rotated ?? text) as Record<string, unknown>
+    for (const key of Object.keys(there)) {
+      const value = kind === 'add' ? there[key] : runtime?.daemon_json?.[key]
+      if (value === undefined) delete cfg[key]
+      else cfg[key] = value
+    }
+    return JSON.stringify(cfg, null, 2)
+  } catch { return rotated }
 }
 
 /** Whether its sandbox image is older than the gateway needs: the runtimes' images are asked for only then. */
@@ -103,7 +125,7 @@ export function planOf(text: string, state: EgressState | null, env: Env, images
   const sandbox = doc?.services?.sandbox
   if (!sandbox) return { kind: 'skip', why: 'it has no sandbox service' }
   if (isDindSandbox(sandbox)) return { kind: 'skip', why: 'it runs the removed dind runtime' }
-  const egress = runtimeEgress(sandbox)
+  const egress = runtimeOf(sandbox)?.egress
   if (!egress) return beside({ kind: 'skip', why: 'its runtime has no gateway (a custom runtime)' })
   const have = foxgloveVersion(sandbox.image)
   if (!have) return beside({ kind: 'skip', why: `its image ${String(sandbox.image)} is not one that takes the gateway's route` })
@@ -266,9 +288,9 @@ function move(name: string, dir: string, plan: Exclude<Plan, { kind: 'none' | 's
         else if (plan.kind === 'add' && !stateOf(name)) writeState(name, MOVED_STATE)
         // Envoy's file before the gateway's container is made (it is not made without)
         if (hasGateway(load(next))) await applyMode(name)
-        // dockerd reads it when the sandbox starts: with the new image, log rotation (as the image migration gives it)
-        const rotated = plan.kind === 'add' && note.daemon !== null ? withLogRotation(note.daemon) : null
-        if (rotated !== null) writeSandboxFileAtomic(dir, DAEMON, rotated, 0o644)
+        // dockerd reads it when the sandbox starts
+        const daemon = note.daemon === null ? null : daemonFor(plan.kind, note.daemon, load(next)?.services?.sandbox)
+        if (daemon !== null) writeSandboxFileAtomic(dir, DAEMON, daemon, 0o644)
         writeCompose(dir, next)
         forgetGateways()
       })

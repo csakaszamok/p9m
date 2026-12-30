@@ -1618,6 +1618,25 @@ describe('setGateway (No gateway, by an admin)', () => {
     expect(steps).toEqual(['down:p9m-a:orphans', 'up:p9m-a:gateway'])
     expect(view().filtered).toBe('yes')
   })
+  it("its Docker's settings for behind the gateway only (gvisor's big packets) go with it, and come back with it; the others stay", async () => {
+    const big = { mtu: 65000, 'default-network-opts': { bridge: { 'com.docker.network.driver.mtu': '65000' } } }
+    const others = { tls: true, 'log-driver': 'json-file', features: { 'containerd-snapshotter': false } }
+    const daemon = () => JSON.parse(fileOf(path.join(dirOf('p9m-g'), 'daemon.json')))
+    put('p9m-g', rendered('gvisor', 'p9m-g', 'ghcr.io/csakaszamok/foxglove:0.17.0-gvisor'), { 'daemon.json': JSON.stringify(others) })
+    await m.migrateEgress()
+    expect(has('p9m-g')).toBe(true)
+    expect(daemon()).toEqual({ ...others, ...big })
+    await m.setGateway('p9m-g', false)
+    expect(has('p9m-g')).toBe(false)
+    expect(daemon()).toEqual(others)
+    await m.setGateway('p9m-g', true)
+    expect(daemon()).toEqual({ ...others, ...big })
+    // The whole firewall off, at the next start
+    vi.stubEnv('EGRESS_FIREWALL', 'off')
+    await m.migrateEgress()
+    expect(has('p9m-g')).toBe(false)
+    expect(daemon()).toEqual(others)
+  })
   it('off after a start that was refused for the image: visits no longer wait for it; not after a change that failed', async () => {
     const { NoGatewayImage, noteNoImage, stillNoImage } = await import('../../../services/egress/noImage')
     const waits = () => noteNoImage('p9m-a', new NoGatewayImage('p9m-a', 'ghcr.io: 503'))

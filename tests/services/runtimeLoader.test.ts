@@ -287,8 +287,8 @@ describe('capabilities', () => {
 
 describe('egress: the network a runtime puts its sandboxes on behind the gateway', () => {
   it('the shipped runtimes: an internal macvlan network, qemu a bridge without the host address', () => {
-    expect(Object.fromEntries(listRuntimes(DIR).map(r => [r.name, r.egress && { network: r.egress.network }]))).toEqual({
-      gvisor: { network: 'macvlan' }, kata: { network: 'macvlan' }, qemu: { network: 'bridge' }, sysbox: { network: 'macvlan' }, 'sysbox-vm': { network: 'macvlan' },
+    expect(Object.fromEntries(listRuntimes(DIR).map(r => [r.name, r.egress]))).toEqual({
+      gvisor: { network: 'macvlan', daemon_json: expect.any(Object) }, kata: { network: 'macvlan' }, qemu: { network: 'bridge' }, sysbox: { network: 'macvlan' }, 'sysbox-vm': { network: 'macvlan' },
     })
   })
   it("not in the sandbox's compose file", () => {
