@@ -28,7 +28,7 @@ This is the only form of the command: it has no options.
 
 **An app you start in it gets an address**, as in every sandbox: publish its port on all interfaces (`-p 8080:8080`), and the sandbox's page in the console shows the link. The sandbox is like any other there too: you can put it to sleep, limit it or archive it. An archive or a backup of the sandbox does not have the files of the folder.
 
-**Speed.** The sandbox runs on gVisor, where pulls and builds take about twice as long as on sysbox, and databases are [3 to 5 times slower](runtimes-templates.md#gvisor-known-limits). How long `npm install` or a build takes in a mounted folder is not measured yet.
+**Speed.** The sandbox runs on gVisor, where pulls and builds take about twice as long as on sysbox, and databases are [3 to 8 times slower](runtimes-templates.md#gvisor-known-limits). How long `npm install` or a build takes in a mounted folder is not measured yet.
 
 ## Which folders it takes
 

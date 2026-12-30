@@ -34,15 +34,19 @@ export function parseCapabilities(raw: unknown, runtimeName: string): RuntimeCap
 export interface RuntimeEgress {
   /** macvlan: internal, no parent (no interface of the host on it); bridge: without the host's address (qemu) */
   network: 'macvlan' | 'bridge'
+  /** Extra dockerd settings of a sandbox made with a gateway, beside the runtime's own daemon_json */
+  daemon_json?: Record<string, unknown>
 }
 
 /** A runtime file's `egress` block; undefined without one (its sandboxes get no gateway); throws on one that cannot be. */
 export function parseEgress(raw: unknown, runtimeName: string): RuntimeEgress | undefined {
   if (raw === undefined || raw === null) return undefined
   if (typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`Runtime ${runtimeName}: egress must be a map`)
-  const { network } = raw as { network?: unknown }
+  const { network, daemon_json } = raw as { network?: unknown; daemon_json?: unknown }
   if (network !== 'macvlan' && network !== 'bridge') throw new Error(`Runtime ${runtimeName}: egress network must be macvlan or bridge`)
-  return { network }
+  if (daemon_json === undefined || daemon_json === null) return { network }
+  if (typeof daemon_json !== 'object' || Array.isArray(daemon_json)) throw new Error(`Runtime ${runtimeName}: egress daemon_json must be a map`)
+  return { network, daemon_json: daemon_json as Record<string, unknown> }
 }
 
 /** How a sandbox runs: runtimes/<name>.yaml. */

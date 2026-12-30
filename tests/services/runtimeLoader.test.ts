@@ -287,7 +287,7 @@ describe('capabilities', () => {
 
 describe('egress: the network a runtime puts its sandboxes on behind the gateway', () => {
   it('the shipped runtimes: an internal macvlan network, qemu a bridge without the host address', () => {
-    expect(Object.fromEntries(listRuntimes(DIR).map(r => [r.name, r.egress]))).toEqual({
+    expect(Object.fromEntries(listRuntimes(DIR).map(r => [r.name, r.egress && { network: r.egress.network }]))).toEqual({
       gvisor: { network: 'macvlan' }, kata: { network: 'macvlan' }, qemu: { network: 'bridge' }, sysbox: { network: 'macvlan' }, 'sysbox-vm': { network: 'macvlan' },
     })
   })
@@ -299,9 +299,11 @@ describe('egress: the network a runtime puts its sandboxes on behind the gateway
     fs.writeFileSync(path.join(tmp, 'plain.yaml'), 'description: plain\ndocker_compose: {}\n')
     fs.writeFileSync(path.join(tmp, 'bad.yaml'), 'description: bad\negress: { network: host }\ndocker_compose: {}\n')
     fs.writeFileSync(path.join(tmp, 'list.yaml'), 'description: list\negress: [macvlan]\ndocker_compose: {}\n')
+    fs.writeFileSync(path.join(tmp, 'text.yaml'), 'description: text\negress: { network: macvlan, daemon_json: "mtu: 9000" }\ndocker_compose: {}\n')
     expect(loadRuntime('plain', tmp).egress).toBeUndefined()
     expect(() => loadRuntime('bad', tmp)).toThrow(/bad: egress network must be macvlan or bridge/)
     expect(() => loadRuntime('list', tmp)).toThrow(/list: egress must be a map/)
+    expect(() => loadRuntime('text', tmp)).toThrow(/text: egress daemon_json must be a map/)
     expect(listRuntimes(tmp).map(r => r.name)).toEqual(['plain'])
   })
 })
@@ -314,7 +316,8 @@ describe('the gvisor runtime is the kata one, but for what gVisor needs', () => 
   it('its own settings', () => {
     const { description, egress, daemon_json, docker_compose } = read('gvisor')
     expect(description).toBe('gVisor: each sandbox on a kernel of its own in user space; needs no KVM, slower databases')
-    expect(egress).toEqual({ network: 'macvlan' })
+    // docker0 has a setting of its own; every other network is made with the default options
+    expect(egress).toEqual({ network: 'macvlan', daemon_json: { mtu: 65000, 'default-network-opts': { bridge: { 'com.docker.network.driver.mtu': '65000' } } } })
     expect(daemon_json).toEqual({ features: { 'containerd-snapshotter': false }, ip6tables: false })
     const sb = docker_compose.services.sandbox
     expect(sb).toMatchObject({ image: 'ghcr.io/csakaszamok/foxglove:0.17.0-gvisor', runtime: 'gvisor', pids_limit: 16384 })

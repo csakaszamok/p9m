@@ -851,6 +851,23 @@ describe('sandbox service', () => {
       _resetQemuHost()
     }, 60000)
 
+    // Without the gateway a server that asks for larger pieces than the way takes (1500) would make an upload begin 3 s late
+    it('gvisor: big packets on its inner networks behind the gateway only, which ends every connection', async () => {
+      const big = { mtu: 65000, 'default-network-opts': { bridge: { 'com.docker.network.driver.mtu': '65000' } } }
+      const its = { features: { 'containerd-snapshotter': false }, ip6tables: false }
+      vi.mocked(fs.writeFileSync).mockClear()
+      await createSandbox('egvm', false, undefined, undefined, 'admin', 'starter', 'gvisor')
+      const without = JSON.parse(written('p9m-egvm', 'daemon.json')!)
+      expect(without).toMatchObject(its)
+      expect(Object.keys(without)).not.toContain('mtu')
+      expect(Object.keys(without)).not.toContain('default-network-opts')
+
+      vi.mocked(egressActive).mockReturnValue(true)
+      vi.mocked(fs.writeFileSync).mockClear()
+      await createSandbox('egvm', false, undefined, undefined, 'admin', 'starter', 'gvisor')
+      expect(JSON.parse(written('p9m-egvm', 'daemon.json')!)).toEqual({ ...without, ...big })
+    }, 60000)
+
     it('kata with the firewall: its DNS forwarder caches no refusal (a name allowed a moment later resolves at once)', async () => {
       vi.mocked(egressActive).mockReturnValue(true)
       vi.mocked(fs.writeFileSync).mockClear()

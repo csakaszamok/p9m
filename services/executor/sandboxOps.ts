@@ -243,7 +243,7 @@ const servicesOf = (runtime: SandboxRuntime): Services => (runtime.docker_compos
 export function configFiles(runtime: SandboxRuntime, gated: boolean, tokens: { frpToken: string; frpsApiPassword: string }): Record<string, string> {
   const services = servicesOf(runtime)
   return {
-    ...(runtime.capabilities?.docker !== false ? { 'daemon.json': daemonJson(process.env.HOST_DOMAIN ?? 'lvh.me', runtime.daemon_json) } : {}),
+    ...(runtime.capabilities?.docker !== false ? { 'daemon.json': daemonJson(process.env.HOST_DOMAIN ?? 'lvh.me', { ...runtime.daemon_json, ...(gated ? runtime.egress?.daemon_json : {}) }) } : {}),
     ...('frps' in services ? { 'frps.toml': frpsToml(tokens.frpToken, tokens.frpsApiPassword) } : {}),
     ...('dns' in services ? { Corefile: gated ? GATEWAY_COREFILE : COREFILE } : {}),
   }
