@@ -64,8 +64,8 @@ describe('an ordinary create', () => {
       const now = files(dir), was = RECORDED[runtime]
       expect(calls).toEqual(['list containers', 'host folder', 'stack', 'egress', 'list networks', ...was.between ?? [], 'list networks', 'compose up', ...was.after ?? []])
       expect(Object.keys(now).sort()).toEqual([...FILES, ...was.files].sort())
-      // Whoever waits for it gets its answer before socat has started
-      expect(askedUp).toMatchObject({ beforeSocat: true, made: expect.any(Function), lap: expect.any(Function) })
+      // Whoever waits for it gets its answer before socat has started; a starter stack pulls its images through socat
+      expect(askedUp).toMatchObject({ beforeSocat: !innerStack, made: expect.any(Function), lap: expect.any(Function) })
       // All of it before its containers start, the owner's part too
       expect(atUp).toEqual(Object.fromEntries(Object.entries(now).filter(([f]) => f !== 'extras.json')))
       expect(now).toMatchObject({

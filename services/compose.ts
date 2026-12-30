@@ -115,7 +115,8 @@ export interface ComposeShell {
 export interface UpOptions {
   /** What is done with the containers (their ids, by service) once they are there, before the first starts; not when compose is left to start them */
   made?: (ids: Map<string, string[]>) => Promise<void>
-  /** It ends without waiting for socat, which starts last: only the web addresses need it. One that fails is in the log */
+  /** It ends without waiting for socat, which starts last: the web addresses need it, and what the sandbox asks of Purgatorium (the
+   *  registry and its caches). One that fails is in the log */
   beforeSocat?: boolean
   /** Told at the end of each of its steps, for the log */
   lap?: (step: string) => void

@@ -563,9 +563,10 @@ export const sandboxOps = {
 
     timer.lap('prepare')
     if (system) noteHalfMade(name, false)
-    // Not one for the pool: a user's create goes before it, and nobody waits for its answer
+    // Not one for the pool: a user's create goes before it, and nobody waits for its answer. A starter stack, deployed
+    // next, pulls through the registry's caches, which its Docker reaches over socat
     const up = createStepTimer()
-    const forUser = pool ? {} : { made: (ids: Map<string, string[]>) => boostStart(name, `${dir}/docker-compose.yml`, ids.get('sandbox')?.[0]), beforeSocat: true }
+    const forUser = pool ? {} : { made: (ids: Map<string, string[]>) => boostStart(name, `${dir}/docker-compose.yml`, ids.get('sandbox')?.[0]), beforeSocat: !createInnerStack }
     await composeUp(`${dir}/docker-compose.yml`, 'missing', undefined, { ...forUser, lap: up.lap })
     timer.lap('compose up', up.steps())
     return { certs, extras, template, innerText, appDomain, registryUrl, hasFrps, timer }
