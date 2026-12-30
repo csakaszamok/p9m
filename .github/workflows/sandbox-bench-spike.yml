@@ -1,6 +1,7 @@
 # A measurement on a runner, only for the branch spike/sandbox-bench; not for merging.
-# Why a container on gVisor's inner Docker network sends out so slowly: scripts/bridge-probe.sh with gVisor as Purgatorium
-# runs it, without its queue at the way out (--qdisc=none), and with four channels to the outside instead of one
+# The bigger packets of gVisor's inner networks (runtimes/gvisor.yaml: mtu, default-network-opts): do packets of every size
+# arrive (scripts/mtu-probe.sh, with the firewall and without it), and what an app gains (scripts/sandbox-bench.sh, twice,
+# each on its own machine, the two sizes in turns)
 name: Sandbox bench (spike)
 on:
   push:
@@ -19,47 +20,49 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { variant: now, args: '["--profile"]' }
-          - { variant: no-queue, args: '["--qdisc=none"]' }
-          - { variant: four-channels, args: '["--num-network-channels=4"]' }
+          - { variant: sizes }
+          - { variant: sizes-no-firewall }
+          - { variant: app-1, order: '1500 set 1500 set' }
+          - { variant: app-2, order: 'set 1500 set 1500' }
     steps:
       - uses: actions/checkout@v5
       - name: Lint (only to read)
-        run: shellcheck scripts/bridge-probe.sh || true
+        run: shellcheck scripts/mtu-probe.sh || true
       - uses: ./.github/actions/docker-mirror
       - uses: ./.github/actions/gvisor-stack
         with:
           p9m-token: ${{ env.P9M_TOKEN }}
           dockerhub-username: ${{ secrets.DOCKERHUB_USERNAME }}
           dockerhub-token: ${{ secrets.DOCKERHUB_TOKEN }}
-      - name: What is changed (${{ matrix.variant }})
+      - name: Without the firewall
+        if: matrix.variant == 'sizes-no-firewall'
         run: |
-          f=/etc/docker/daemon.json
-          sudo jq --argjson more '${{ matrix.args }}' '.runtimes.gvisor.runtimeArgs += $more' "$f" | sudo tee "$f.new" >/dev/null
-          sudo mv "$f.new" "$f"
-          sudo systemctl reset-failed docker
-          sudo systemctl restart docker
+          echo EGRESS_FIREWALL=off >> .env
           docker compose up -d --wait
-          docker info --format '{{json .Runtimes.gvisor.Args}}'
       - name: A new, empty sandbox
         run: |
           . tests/sandbox-exec.sh
-          # The address of the script's own server beside the sandboxes (PEER): an admin's session allows it, as the console's Outgoing tab does
-          password=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-)
-          cookie=$(curl -s -m 30 -D - -o /dev/null -H "Origin: $P9M_API" --data-urlencode username=admin --data-urlencode "password=$password" "$P9M_API/login" | tr -d '\r' | sed -n 's/^[Ss]et-[Cc]ookie: \([^;]*p9m_session=[^;]*\).*/\1/p' | head -1)
-          [ -n "$cookie" ]
-          peer=$(sed -n 's/^PEER_NET=.* PEER=//p' scripts/sandbox-bench.sh)
-          [ -n "$peer" ]
           answer=$(curl -s -m 900 -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' -d '{"runtime":"gvisor","template":"empty","idle_timeout":"3h"}' "$P9M_API/sandboxes")
           name=$(name_of "$answer") || { echo "${answer:0:500}"; exit 1; }
           echo "$name" > sandbox
-          curl -s -m 60 -o /dev/null -w "$name, outgoing: %{http_code}\n" -H "Cookie: $cookie" -H "Origin: $P9M_API" -H 'Content-Type: application/json' \
-            -d "{\"entries\":[{\"host\":\"$peer\",\"port\":18090},{\"host\":\"$peer\",\"port\":15201}]}" "$P9M_API/sandboxes/$name/egress/entries"
+          docker exec "$name" cat /etc/docker/daemon.json
       - name: The measurement
         shell: bash # with pipefail
         run: |
           grep -m 1 'model name' /proc/cpuinfo
-          sudo env "PATH=$PATH" bash scripts/bridge-probe.sh "$(cat sandbox)"
+          case ${{ matrix.variant }} in
+            sizes) sudo bash scripts/mtu-probe.sh "$(cat sandbox)" ;;
+            sizes-no-firewall) sudo bash scripts/mtu-probe.sh "$(cat sandbox)" far ;;
+            app-*)
+              i=0
+              for mtu in ${{ matrix.order }}; do
+                i=$((i + 1))
+                sudo INNER_MTU=${mtu/set/} bash scripts/sandbox-bench.sh --sandbox "$(cat sandbox)" --rounds 3 --only lan,in --out samples-$i-$mtu.tsv | sed "s/^/$i $mtu: /"
+              done ;;
+          esac
+      - name: Every number
+        if: startsWith(matrix.variant, 'app')
+        run: for f in samples-*.tsv; do sed "s/^/${f%.tsv}\t/" "$f"; done
       - name: Logs
         if: failure()
         run: |

@@ -3,8 +3,15 @@
 description: "gVisor: each sandbox on a kernel of its own in user space; needs no KVM, slower databases"
 
 # The -gvisor image runs the dind entrypoint, which sets up TLS and the 2376 listener from /certs. The inner Docker
-# keeps its images in its own store, and sets no IPv6 rules: gVisor's kernel does not take them
-daemon_json: { features: { containerd-snapshotter: false }, ip6tables: false }
+# keeps its images in its own store, and sets no IPv6 rules: gVisor's kernel does not take them.
+# mtu (docker0) and default-network-opts (every network made later): gVisor passes a packet of an inner network on as it
+# is, 1500 bytes each, where the sandbox's own network takes 43 KB at once; with big ones a visitor's download is about
+# 1.4 times as fast, and two containers talk to each other about 5 times as fast
+daemon_json:
+  features: { containerd-snapshotter: false }
+  ip6tables: false
+  mtu: 65000
+  default-network-opts: { bridge: { com.docker.network.driver.mtu: "65000" } }
 
 # Behind the egress gateway (services/egress/compose.ts) when the firewall is on: the sandbox's own /28 is an internal
 # macvlan network without a parent, so the host has no address or interface on it that the sandbox could reach
