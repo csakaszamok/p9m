@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.29.13-preview] - 2026-12-30
+
+Apps in new sandboxes on `gvisor` send their visitors more in the same time. Nothing changes for the sandboxes you have already.
+
 ### Changed
 
 - **Apps on `gvisor` send their visitors more in the same time:** the networks inside a new sandbox take packets of up to 65000 bytes instead of 1500, which gVisor passes on slowly. In our measurements a download from an app was 1.2 to 1.4 times as fast, and two containers talked to each other about 5 times as fast; short answers, databases and what a container uploads elsewhere are as before. Sandboxes you have already keep their networks as they are, and one without the egress gateway gets 1500 as before ([The `gvisor` runtime](docs/runtimes-templates.md#the-gvisor-runtime)).
