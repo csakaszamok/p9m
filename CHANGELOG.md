@@ -4,10 +4,20 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.29.12-preview] - 2026-12-30
+
+A new sandbox is ready sooner, and a server with many sleeping sandboxes from before 0.29.10 gets faster by itself after the upgrade. Take this release's `docker-compose.yml`.
+
 ### Changed
 
 - **A new sandbox is ready sooner:** its containers are made at the same time instead of one after another, also at a wake from deep sleep. On `gvisor` and `kata` its name service starts beside its egress gateway, and the sandbox itself still starts only after both; sandboxes you have already keep their order. The answer to a create without a starter stack no longer waits for the container that brings its web addresses: they come up a moment after it, and if that container cannot start, the log of `p9m-executor` says so and Purgatorium starts it again within minutes.
 - **The log says where a create's time went:** the line `[create] … made in …` of `p9m-executor` has the parts of `compose up` too.
+
+### Fixed
+
+- **Sleeping sandboxes from before 0.29.10 no longer keep the server slow:** Purgatorium gives them new containers by itself after the upgrade, in the background, and they sleep on. Until now each kept its old ones, which Docker is slow to list, until its next deep sleep. As at a deep sleep, volumes are kept and what was installed into the container itself (`apk add`) is not ([Containers from before 0.29.10](docs/deep-sleep.md#older-containers)).
+- **An upgrade no longer puts off deep sleep:** the time counts from when a sandbox last ran, also when the upgrade made its containers anew. Until now it began again, so after frequent upgrades sandboxes that nobody used never got there.
+- **A visit just as a sandbox goes into deep sleep** waits until it is down, then wakes it. Until now the two could meet, and the wake failed.
 
 ## [0.29.11-preview] - 2026-12-30
 
@@ -19,9 +29,6 @@ Sandboxes on `sysbox` with a hard disk limit can change their image's files agai
 
 ### Fixed
 
-- **Sleeping sandboxes from before 0.29.10 no longer keep the server slow:** Purgatorium gives them new containers by itself after the upgrade, in the background, and they sleep on. Until now each kept its old ones, which Docker is slow to list, until its next deep sleep. As at a deep sleep, volumes are kept and what was installed into the container itself (`apk add`) is not ([Containers from before 0.29.10](docs/deep-sleep.md#older-containers)).
-- **An upgrade no longer puts off deep sleep:** the time counts from when a sandbox last ran, also when the upgrade made its containers anew. Until now it began again, so after frequent upgrades sandboxes that nobody used never got there.
-- **A visit just as a sandbox goes into deep sleep** waits until it is down, then wakes it. Until now the two could meet, and the wake failed.
 - **A `sysbox` sandbox with a hard disk limit could not change the files that came with its image:** `Cross-device link` when one was written, replaced or deleted, so installing a package failed, and so did writing to `/var/tmp`. It came with the hard limits in 0.29.9-preview, on servers with project quotas; sandboxes on gVisor did not have it. The upgrade puts right the sandboxes that have it, also while they run. In a running one the first delete of such a file can fail once more: do it again.
 - **The documentation named buttons that the console does not have,** **Restart** and **Start**: they are **Sleep** and **Wake**.
 
