@@ -232,6 +232,7 @@ export function createDiskQuota(o: { places: Places; file: string; tool: Tool; d
     return e
   })
 
+  const foldersIn = (at: string) => { try { return fs.readdirSync(at, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name) } catch { return [] } }
   const hasVolumes = (sandbox: string) => fs.readdirSync(`${places.docker}/volumes`).some(v => v.startsWith(`${sandbox}_`))
   /** Out of the list, and no limit on the number: the disk forgets one that has neither files nor a limit */
   async function free(sandboxes: string[]): Promise<void> {
@@ -240,20 +241,54 @@ export function createDiskQuota(o: { places: Places; file: string; tool: Tool; d
     save()
   }
 
+  // Docker's two ways to keep a container's files, and containerd as a program of its own or started by Docker
+  const snapshots = 'io.containerd.snapshotter.v1.overlayfs/snapshots'
+  const layers = [[`${places.docker}/overlay2`, 'diff'], [`${places.containerd}/${snapshots}`, 'fs'], [`${places.docker}/containerd/daemon/${snapshots}`, 'fs']]
+  // Sysbox mounts a container's files again with a work folder of its own, beside Docker's. Without the number, nothing
+  // that comes from the image could be changed or removed in the sandbox (EXDEV)
+  const sysboxWork = 'work-sysbox'
+
   async function layer(mark: string): Promise<string[]> {
-    const snapshots = 'io.containerd.snapshotter.v1.overlayfs/snapshots'
-    // Docker's two ways to keep a container's files, and containerd as a program of its own or started by Docker
-    for (const [folder, sub] of [[`${places.docker}/overlay2`, 'diff'], [`${places.containerd}/${snapshots}`, 'fs'], [`${places.docker}/containerd/daemon/${snapshots}`, 'fs']]) {
+    for (const [folder, sub] of layers) {
       const found = (await tool(['find', mark, folder, sub])).split('\n').filter(Boolean)
       if (found.length > 1) throw new QuotaError("a container's files were found twice")
       if (found.length) {
         fs.rmSync(`${found[0]}/${mark}`)
         // Its work folder first: what comes from the image is made there and then moved. That works from one with the
         // number to one without it, and not the other way, if this is ended between the two
-        return [`${found[0].slice(0, -sub.length)}work`, found[0]]
+        const beside = found[0].slice(0, -sub.length)
+        // Made as Sysbox would at the first start, which is too late: it takes the one that is there
+        fs.mkdirSync(`${beside}${sysboxWork}`, { recursive: true, mode: 0o700 })
+        return [`${beside}work`, `${beside}${sysboxWork}`, found[0]]
       }
     }
     throw new QuotaError("a container's files were not found: Docker keeps them in a way Purgatorium does not know")
+  }
+
+  /**
+   * For the containers that got their number from 0.29.9 or 0.29.10, which left Sysbox's work folder without it. They may
+   * run. Also where no limits hold now: the kernel looks at the numbers alone
+   */
+  async function numberSysboxWork(): Promise<void> {
+    const pairs = layers.flatMap(([folder, sub]) => foldersIn(folder).filter(d => fs.existsSync(`${folder}/${d}/${sysboxWork}`)).map(d => [`${folder}/${d}/${sub}`, `${folder}/${d}/${sysboxWork}`]))
+    let n = 0
+    const failed = (pair: string[], err: unknown) => {
+      if (pair.every(f => fs.existsSync(f))) log(`sysbox's work folder ${pair[1]} has no number until the next start of p9m-quota: ${err instanceof Error ? err.message : String(err)}`)
+    }
+    const those = async (some: string[][]): Promise<void> => {
+      let of: number[]
+      try { of = [...(await tool(['state', ...some.flat()])).matchAll(/^\S+ (?:on|off) (\d+)$/gm)].map(m => Number(m[1])) } catch (err) {
+        // It answers for all of them or for none, and one may have been removed meanwhile
+        if (some.length > 1) for (const pair of some) await those([pair])
+        else failed(some[0], err)
+        return
+      }
+      for (const [j, pair] of some.entries()) if (of[2 * j] >= FIRST_NUMBER && of[2 * j + 1] !== of[2 * j]) {
+        try { await tool(['number', String(of[2 * j]), pair[1]]); n++ } catch (err) { failed(pair, err) }
+      }
+    }
+    for (let i = 0; i < pairs.length; i += 250) await those(pairs.slice(i, i + 250))
+    if (n) log(`sysbox's work folder had no number, and has it now: ${n} container${n === 1 ? '' : 's'}`)
   }
 
   function volumeOf(sandbox: string, volume: string): string {
@@ -344,8 +379,7 @@ export function createDiskQuota(o: { places: Places; file: string; tool: Tool; d
 
   /** Those that wait for their next start: made before there were limits */
   function waiting(): string[] {
-    const folders = (at: string) => { try { return fs.readdirSync(at, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name) } catch { return [] } }
-    return folders(places.sandboxes).flatMap(owner => folders(`${places.sandboxes}/${owner}`)).filter(s => SANDBOX.test(s) && !list.sandboxes[s] && hasVolumes(s))
+    return foldersIn(places.sandboxes).flatMap(owner => foldersIn(`${places.sandboxes}/${owner}`)).filter(s => SANDBOX.test(s) && !list.sandboxes[s] && hasVolumes(s))
   }
 
   return {
@@ -363,6 +397,7 @@ export function createDiskQuota(o: { places: Places; file: string; tool: Tool; d
         // After a restart of the server, Docker starts them itself, and asks nobody
         await roomToStart(all)
       }
+      await numberSysboxWork()
       // docker-filter reads it, and knows from it that this service was here
       save()
       const n = Object.keys(list.sandboxes).length, later = list.hard ? waiting() : []
