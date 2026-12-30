@@ -36,6 +36,19 @@ jobs:
           up() { systemctl is-active -q sysbox-fs && systemctl is-active -q sysbox-mgr; }
           up || { sudo systemctl reset-failed sysbox-fs sysbox-mgr sysbox || true; sudo systemctl restart sysbox-fs sysbox-mgr sysbox || true; }
           up
+      # After sysbox's installer (address pools in daemon.json) and a reload, Docker's CLI could not read "docker info" any
+      # more: gVisor first, what Docker says before and after it, then a restart. The action then finds gVisor there
+      - name: Install gVisor, then restart Docker
+        run: |
+          pools() { sudo curl -s --unix-socket /var/run/docker.sock http://localhost/info | jq -c '{ServerVersion, DefaultAddressPools}'; docker info -f 'docker info: {{.ServerVersion}}' || true; }
+          sudo jq -c 'del(."registry-mirrors")' /etc/docker/daemon.json; docker version -f '{{.Client.Version}} {{.Server.Version}}'
+          echo "== before"; pools
+          sudo chmod 755 /opt
+          sudo bash scripts/install-gvisor.sh --yes
+          echo "== after the reload"; pools
+          sudo systemctl reset-failed docker || true
+          sudo systemctl restart docker
+          echo "== after a restart"; pools
       - uses: ./.github/actions/gvisor-stack
         with:
           p9m-token: ${{ env.P9M_TOKEN }}
