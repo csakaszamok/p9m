@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.29.14-preview] - 2026-12-30
+
+A new sandbox is ready sooner on a server with hard disk limits. Elsewhere nothing changes.
+
 ### Changed
 
 - **A new sandbox with a hard disk limit is ready sooner:** its limit is set while the containers beside it start, not after them. The sandbox itself still starts only once the limit is there; a limit that could not be set in time is set before the start, as until now. `p9m-quota` also runs far fewer small programs for each new sandbox.
