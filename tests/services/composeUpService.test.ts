@@ -1,5 +1,8 @@
 import { describe, it, expect, vi } from 'vitest'
-import { composeStop, composeUpService } from '../../services/compose'
+import { composeCreate, composeStop, composeUpService } from '../../services/compose'
+
+const noted = vi.hoisted(() => [] as string[])
+vi.mock('../../services/executor/remadeAsleep', () => ({ remadeAsleep: async (dir: string, make: () => Promise<void>) => { noted.push(dir); await make() } }))
 
 describe('composeUpService', () => {
   // compose's own recreate makes the new container under a temporary name (<id>_<name>) and renames it at the end:
@@ -18,6 +21,21 @@ describe('composeUpService', () => {
       'docker compose -f "/s/p9m-a/docker-compose.yml" rm -s -f "sandbox"',
       'docker compose -f "/s/p9m-a/docker-compose.yml" up --no-start --no-deps "sandbox"',
     ])
+  })
+})
+
+// Else its time asleep would begin again with the new container
+describe('a sandbox made anew while asleep', () => {
+  const file = '/s/p9m-a/docker-compose.yml', exec = async () => {}
+  it.each<[string, () => Promise<void>, string[]]>([
+    ['composeCreate', () => composeCreate(file, exec), ['/s/p9m-a']],
+    ['composeUpService of the sandbox, left stopped', () => composeUpService(file, 'sandbox', false, exec), ['/s/p9m-a']],
+    ['composeUpService of the sandbox, started', () => composeUpService(file, 'sandbox', true, exec), []],
+    ['composeUpService of another service', () => composeUpService(file, 'socat', false, exec), []],
+  ])('%s', async (_what, work, dirs) => {
+    noted.length = 0
+    await work()
+    expect(noted).toEqual(dirs)
   })
 })
 

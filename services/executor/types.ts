@@ -150,6 +150,8 @@ export interface SandboxState {
   startedAt?: string
   /** When the container was created (Docker's Created): for one recreated while asleep and never started */
   createdAt?: string
+  /** Of such a one: since when the sandbox sleeps, where that was noted as it was recreated (services/lastRunning.ts) */
+  asleepSince?: string
 }
 
 export type DockerStats = {

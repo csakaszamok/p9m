@@ -7,6 +7,8 @@ vi.mock('node:fs', () => ({
 }))
 
 vi.mock('../../services/sleepSettings', () => ({ composeDeepSleepAfter: vi.fn() }))
+vi.mock('../../services/sandboxPaths', async orig => ({ ...(await orig<typeof import('../../services/sandboxPaths')>()), sandboxParent: () => '/opt/sandboxes/admin' }))
+vi.mock('../../services/lastRunning', () => ({ asleepSinceIn: (dir: string, createdAt: string) => `${dir} ${createdAt}` }))
 
 vi.mock('dockerode', async () => {
   const { EventEmitter } = await import('node:events')
@@ -96,6 +98,18 @@ describe('getSandboxState', () => {
     expect((await getSandboxState('p9m-user1'))?.deepSleepAfter).toBe('14d')
     vi.mocked(composeDeepSleepAfter).mockReturnValueOnce(undefined)
     expect((await getSandboxState('p9m-user1'))?.deepSleepAfter).toBe('7d')
+  })
+})
+
+describe('getSandboxState: a container made anew while asleep', () => {
+  const inspected = (status: string) => vi.mocked(new Dockerode().getContainer('x').inspect).mockResolvedValueOnce({
+    Id: 'abc123', Created: 'made', State: { Status: status, FinishedAt: '0001-01-01T00:00:00Z' }, Config: { Labels: {} }, NetworkSettings: { Networks: {} }
+  } as unknown as Dockerode.ContainerInspectInfo)
+  it('says since when the sandbox sleeps, as noted for that container; any other has its own stop time', async () => {
+    inspected('created')
+    expect((await getSandboxState('p9m-user1'))?.asleepSince).toBe('/opt/sandboxes/admin/p9m-user1 made')
+    inspected('exited')
+    expect((await getSandboxState('p9m-user1'))?.asleepSince).toBeUndefined()
   })
 })
 

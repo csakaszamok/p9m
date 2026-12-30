@@ -41,6 +41,7 @@ import { isRemoving } from './removing'
 import { readSandboxFileIfAny, writeSandboxFileAtomic } from './sandboxFs'
 import { listSandboxDirs, sandboxDir, sandboxesDir } from './sandboxPaths'
 import { formatBytes } from './resources'
+import { noteAsleep } from './executor/remadeAsleep'
 import { keepLastPrune } from './sleepPrune'
 import { claimStart } from './startClaim'
 import { madeBefore, oldOverlays, withSubpaths, type Form } from './subpathForm'
@@ -349,6 +350,7 @@ async function replace(name: string, dir: string, { before, next: planned, oldIm
   if (want === 'running') markWoken(name) // its address shows the waiting page
   if (list.length && !system) {
     await keepLastPrune(name)
+    await noteAsleep(dir)
     try { await composeDown(file, { orphans: true, limitMs: STEP_MS }) } catch (err) {
       const left = await projectContainers(name).catch(() => [])
       if (left.length === list.length) {
@@ -402,6 +404,7 @@ async function copySystem(name: string, file: string, { own, dirs, bytes }: OldS
   await copyOldSystem(name, own, dirs)
   if (!containers) return
   await keepLastPrune(name)
+  await noteAsleep(path.dirname(file))
   const woken = 'it was started while its system folders were copied'
   if (await still() !== stopped) throw new Error(woken)
   // Without force: Docker refuses one that runs, so none can write past this
@@ -493,6 +496,7 @@ export async function leaveOldFolder(): Promise<string[]> {
     const was = readMoving()[name] ?? (hold?.wasRunning ? 'running' : wasOf(list))
     if (was !== 'none') noteMoving(name, was)
     await keepLastPrune(name)
+    await noteAsleep(sandboxDir(name)!)
     await composeDown(path.join(sandboxDir(name)!, COMPOSE), { orphans: true, limitMs: STEP_MS })
   })
   for (const name of holders) {

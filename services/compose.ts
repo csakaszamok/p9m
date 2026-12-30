@@ -17,6 +17,7 @@ import { turns } from './inTurn'
 import { startWords } from './mountRefusal'
 import { assertFilesThere, usesSystemVolume } from './composeFiles'
 import { notMadeAgain, assertMadeAgain } from './executor/notMadeAgain'
+import { remadeAsleep } from './executor/remadeAsleep'
 import { refuseIfRemoving } from './removing'
 import { readSandboxFileIfAny, rewriteSandboxFile } from './sandboxFs'
 
@@ -389,12 +390,13 @@ export async function composeUpService(composePath: string, service: string, sta
     await exec(`docker compose -f "${composePath}" up ${start ? '-d' : '--no-start'} --no-deps "${service}"`)
   })
   if (!start) { assertEnvoyFile(composePath); assertFilesThere(composePath) }
-  await (start ? startUnlessHeld(composePath, () => recreate().catch(err => afterLostMount(composePath, err, recreate))) : recreate())
+  if (start) await startUnlessHeld(composePath, () => recreate().catch(err => afterLostMount(composePath, err, recreate)))
+  else await (service === 'sandbox' ? remadeAsleep(path.dirname(composePath), recreate) : recreate())
 }
 
 /** (Re)creates the services whose config changed without starting them. */
 export function composeCreate(composePath: string, exec: (cmd: string) => Promise<void> = run): Promise<void> {
-  return startUnlessHeld(composePath, () => withBesideAsNow(composePath, () => exec(`docker compose -f "${composePath}" up --no-start`)))
+  return startUnlessHeld(composePath, () => remadeAsleep(path.dirname(composePath), () => withBesideAsNow(composePath, () => exec(`docker compose -f "${composePath}" up --no-start`))))
 }
 
 /** One of its containers was removed since compose listed them, to be made anew (composeUpService): the others may run on */

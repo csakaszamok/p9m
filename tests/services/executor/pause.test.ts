@@ -233,6 +233,18 @@ describe('pauseAll', () => {
       expect(await p).toEqual({ paused: ['p9m-a'], failed: [] })
       expect([world.status.get('p9m-a'), listed()]).toEqual(['exited', ['p9m-a']])
     })
+    it('a start by hand while its containers are made anew or go: after that, by what it finds then', async () => {
+      sandbox('p9m-a', 'exited')
+      const renewing = claimStart('p9m-a')!
+      let end = () => {}
+      const made = fileTurn('p9m-a', () => new Promise<void>(r => { end = r }))
+      const pressed = sandboxOps.startSandbox('p9m-a')
+      await soon()
+      expect(world.did).toEqual([])
+      end(); await made; renewing.release()
+      expect((await pressed).result).toBe('started')
+      expect(world.did).toEqual(['start p9m-a'])
+    })
     it('it takes too long: named', async () => {
       sandbox('p9m-a', 'created'); world.up.add('p9m-a')
       expect(await pauseAll(quick)).toEqual({ paused: [], failed: ['p9m-a'] })
