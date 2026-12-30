@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # How fast is a sandbox inside? CPU, memory, network and disk, measured with the same programs and the same CPU and memory
-# limits in plain Docker on this host, in a sandbox's own Docker, and (a part of it) in the sandbox itself.
+# limits in plain Docker on this host, in a sandbox's own Docker, and (a part of it) in the sandbox itself; with --native
+# also on the machine itself, without any container.
 # One file, on its own. Run as root on the Docker host, with one new, empty sandbox for each runtime to be measured:
 #
 #   sudo bash sandbox-bench.sh --sandbox p9m-abc123                        3 rounds, about 3 min a round for each sandbox
@@ -31,6 +32,7 @@ Usage: sudo bash sandbox-bench.sh --sandbox NAME [--sandbox NAME ...] [options]
 Measures CPU, memory, network and disk inside a sandbox, beside plain Docker on this host.
 
   --sandbox NAME   a new, empty, running sandbox (template: empty; idle timeout: 3h, so it does not fall asleep meanwhile)
+  --native         also on this machine itself, without Docker (the same programs, straight on its kernel and disk)
   --rounds N       rounds, 1 to 20 (default: 3); the order of plain Docker and the sandboxes changes in each
   --seconds N      how long one measurement lasts, 1 to 30 (default: 3)
   --file MB        the file of the disk measurements, 64 to 4096 (default: 512)
@@ -53,8 +55,8 @@ whole() { [[ "$2" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$2" -ge "$3" ] && [ "$2" -le "$4
 
 # No command may take longer (seconds)
 LIMIT=300
-NOTES=() SANDBOXES=() READY=() ID='' TMP='' SLICE='' PULLED=() OUT='' ROUNDS=3 SECS=3 FILE_MB=512 ONLY='' DRY=false
-declare -A VIA RUNTIME APP WEB REACHES DATA
+NOTES=() SANDBOXES=() READY=() ID='' TMP='' SLICE='' PULLED=() OUT='' ROUNDS=3 SECS=3 FILE_MB=512 ONLY='' DRY=false NATIVE=() NATIVE_SLICE='' ROOT='' PGROOT=''
+declare -A VIA RUNTIME APP WEB REACHES DATA VM
 
 # --- What runs inside the containers ----------------------------------------------------------------------------------
 
@@ -342,7 +344,7 @@ static void files(const char *dir, long count, long size) {
   for (int i = 0; i < 4; i++) printf("%.0f%c", (double)count / (at[i + 1] - at[i]), i < 3 ? ' ' : '\n');
 }
 
-/* This file out of the host's page cache, and how much of it is still there: % */
+/* This file out of the page cache of the kernel it is asked, and how much of it is still there: MB */
 static void evict(const char *path) {
   int fd = open(path, O_RDONLY);
   struct stat st;
@@ -357,7 +359,7 @@ static void evict(const char *path) {
   seen = malloc(pages);
   if (m == MAP_FAILED || !seen || mincore(m, (size_t)st.st_size, seen)) die("mincore");
   for (size_t i = 0; i < pages; i++) there += seen[i] & 1;
-  printf("%.0f\n", 100.0 * (double)there / (double)pages);
+  printf("%.0f\n", (double)there * PAGE / 1048576);
 }
 
 int main(int argc, char **argv) {
@@ -512,12 +514,14 @@ cleanup() {
       x=$(in_ "$s" docker ps -aq 2>/dev/null; in_ "$s" docker volume ls -q 2>/dev/null)
       [ -z "$x" ] || say "Something is left in the sandbox $s: delete that sandbox"
     done
+    # Before the volumes, whose files these run from
+    [ -z "$NATIVE_SLICE" ] || systemctl stop "p9mbench-$ID-srv.service" "p9mbench-$ID-pg.service" >/dev/null 2>&1
     for x in $(docker ps -aq --filter "label=$LABEL=$ID" </dev/null 2>/dev/null); do docker rm -f -v "$x" </dev/null >/dev/null 2>&1; done
     for x in $(docker volume ls -q --filter "label=$LABEL=$ID" </dev/null 2>/dev/null); do docker volume rm "$x" </dev/null >/dev/null 2>&1; done
     for x in $(docker network ls -q --filter "label=$LABEL=$ID" </dev/null 2>/dev/null); do docker network rm "$x" </dev/null >/dev/null 2>&1; done
     docker rmi "p9mbench:$ID" "p9mbench-pg:$ID" </dev/null >/dev/null 2>&1
     for x in ${PULLED[@]+"${PULLED[@]}"}; do docker rmi "$x" </dev/null >/dev/null 2>&1; done
-    if [ -n "$SLICE" ]; then systemctl stop "$SLICE" >/dev/null 2>&1; systemctl revert "$SLICE" >/dev/null 2>&1; fi
+    for x in $SLICE $NATIVE_SLICE; do systemctl stop "$x" >/dev/null 2>&1; systemctl revert "$x" >/dev/null 2>&1; done
     x=$(docker ps -aq --filter "label=$LABEL=$ID" </dev/null 2>/dev/null; docker volume ls -q --filter "label=$LABEL=$ID" </dev/null 2>/dev/null)
     [ -z "$x" ] || say "Something is left on this host: docker ps -a --filter label=$LABEL=$ID"
   fi
@@ -526,6 +530,49 @@ cleanup() {
 }
 
 # --- The two sides ----------------------------------------------------------------------------------------------------
+
+# nat OPTION... -- CMD...: a program on the machine itself, straight on its kernel, network and disk: no container, only the
+# measuring image's files as its root folder (so the very same programs) and the sandbox's limits
+nat() {
+  timeout "$LIMIT" systemd-run --quiet --collect "--slice=$NATIVE_SLICE" -p MountAPIVFS=yes \
+    -E PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin -E LANG=en_US.utf8 "$@" </dev/null
+}
+nat_run() { nat --wait --pipe -p "RuntimeMaxSec=$LIMIT" -p "RootDirectory=$ROOT" "$@"; }
+# As the user postgres of its image
+nat_pg() { nat --wait --pipe -p "RuntimeMaxSec=$LIMIT" -p "RootDirectory=$PGROOT" -p User=70 -p Group=70 /bin/sh /run.sh "$@"; }
+# root_of CONTAINER NAME: its files in a new volume, so on the same disk as Docker's own; prints the folder
+root_of() {
+  local d
+  docker volume create --label "$LABEL=$ID" "p9mbench-$ID-$2" </dev/null >/dev/null || return 1
+  d=$(docker volume inspect -f '{{.Mountpoint}}' "p9mbench-$ID-$2" </dev/null) && [ -d "$d" ] || return 1
+  docker export "$1" </dev/null | tar -xpf - -C "$d" || return 1
+  printf '#!/bin/sh\nexec "$@"\n' >"$d/run.sh"
+  echo "$d"
+}
+setup_native() {
+  local x
+  say "Preparing the machine itself ..."
+  ROOT=$(root_of "p9mbench-$ID-build" root) || die "could not unpack the programs"
+  mkdir -p "$ROOT/vol" "$ROOT/www"
+  echo '127.0.0.1 localhost benchsrv' >"$ROOT/etc/hosts"
+  nat "--unit=p9mbench-$ID-srv" -p "RootDirectory=$ROOT" -p TemporaryFileSystem=/www:size=300m -E ADDR=127.0.0.1 \
+    /bin/sh /opt/p9mbench/inside.sh serve || die "could not start the server on the machine itself"
+  x=$(cat "/sys/fs/cgroup/$NATIVE_SLICE/cpu.max" 2>/dev/null)
+  [ "$x" = "$((NANO / 10000)) 100000" ] && [ "$(cat "/sys/fs/cgroup/$NATIVE_SLICE/memory.max")" = "$MEMORY" ] ||
+    die "the machine itself did not get the sandbox's limits (cpu.max is ${x:-not there})"
+  REACHES[native]=yes
+  for _ in $(seq 60); do nat_run /bin/sh /run.sh curl -s -m 2 http://benchsrv:8090/ 2>/dev/null | grep -q ok && break; sleep 1; done
+  wanted db || return 0
+  docker create --name "p9mbench-$ID-pgroot" --label "$LABEL=$ID" "p9mbench-pg:$ID" </dev/null >/dev/null &&
+    PGROOT=$(root_of "p9mbench-$ID-pgroot" pgroot) && mkdir "$PGROOT/data" && chown 70:70 "$PGROOT/data" && chmod 700 "$PGROOT/data" ||
+    die "could not unpack Postgres"
+  nat_pg initdb -D /data -U postgres --auth=trust >/dev/null 2>>"$TMP/errors" || die "could not make a database on the machine itself: $(tail -n 1 "$TMP/errors")"
+  nat "--unit=p9mbench-$ID-pg" -p "RootDirectory=$PGROOT" -p User=70 -p Group=70 \
+    /bin/sh /run.sh postgres -D /data -c listen_addresses= -c unix_socket_directories=/tmp || die "could not start Postgres on the machine itself"
+  for _ in $(seq 60); do nat_pg pg_isready -q -h /tmp && break; sleep 1; done
+  nat_pg pgbench -h /tmp -U postgres -i -s 10 -q postgres >/dev/null 2>>"$TMP/errors" ||
+    note "${RUNTIME[native]}: Postgres could not be filled: $(tail -n 1 "$TMP/errors" | cut -c1-200)"
+}
 
 # dock TARGET ARGS...: docker there: this host's (plain), or the sandbox's own
 dock() { local t=$1; shift; if [ "$t" = plain ]; then timeout "$LIMIT" docker "$@" </dev/null; else in_ "$t" docker "$@"; fi; }
@@ -547,6 +594,10 @@ wanted() { [[ -z $ONLY || ,$ONLY, == *,$1,* ]]; }
 # inside TARGET ROUND ARGS...: inside.sh in the measuring container
 inside() {
   local t=$1 round=$2; shift 2
+  if [ "$t" = native ]; then
+    measure native "$round" "$*" nat_run -E "S=$SECS" -E "THREADS=$THREADS" -E "MB=$FILE_MB" /bin/sh /opt/p9mbench/inside.sh "$@"
+    return
+  fi
   measure "$t" "$round" "$*" dock "$t" exec -e "S=$SECS" -e "THREADS=$THREADS" -e "MB=$FILE_MB" "$(called "$t" main)" sh /opt/p9mbench/inside.sh "$@"
 }
 
@@ -591,18 +642,31 @@ setup_target() {
   fi
 }
 
-# evict TARGET: the disk test's file out of the host's page cache, which plain Docker and the sandbox both read through
+# evict TARGET: the disk test's file out of the host's page cache, which plain Docker and the sandbox both read through; for
+# a VM out of its own kernel's cache first. A qemu sandbox has its Docker's files in one disk image
 evict() {
-  local t=$1 volume path left
-  if [ "$t" = plain ]; then volume=$(called plain vol) path=/d/bench.dat; else volume=${DATA[$t]} path=/d/volumes/benchvol/_data/bench.dat; fi
-  left=$(docker run --rm --label "$LABEL=$ID" --network none -v "$volume:/d:ro" "p9mbench:$ID" /opt/p9mbench/bench evict "$path" </dev/null 2>>"$TMP/errors")
-  if ! [[ $left =~ ^[0-9]+$ ]]; then note "${RUNTIME[$t]}: the cache could not be emptied before the cold read"; return 1; fi
-  [ "$left" -le 5 ] || { note "${RUNTIME[$t]}: $left % of the file stayed in the host's cache: the cold read is left out"; return 1; }
+  local t=$1 volume=${DATA[$1]:-} path=/d/volumes/benchvol/_data/bench.dat left
+  if [ -n "${VM[$t]:-}" ]; then
+    left=$(dock "$t" exec "$(called "$t" main)" /opt/p9mbench/bench evict /vol/bench.dat 2>>"$TMP/errors")
+    evicted "$t" "$left" || return 1
+    [ "${RUNTIME[$t]}" != qemu ] || path=/d/p9m-docker.img
+  fi
+  if [ "$t" = native ]; then left=$("$ROOT/opt/p9mbench/bench" evict "$ROOT/vol/bench.dat" 2>>"$TMP/errors")
+  else
+    [ "$t" != plain ] || { volume=$(called plain vol); path=/d/bench.dat; }
+    left=$(docker run --rm --label "$LABEL=$ID" --network none -v "$volume:/d:ro" "p9mbench:$ID" /opt/p9mbench/bench evict "$path" </dev/null 2>>"$TMP/errors")
+  fi
+  evicted "$t" "$left"
+}
+evicted() { # TARGET MB_LEFT
+  if ! [[ $2 =~ ^[0-9]+$ ]]; then note "${RUNTIME[$1]}: the cache could not be emptied before the cold read"; return 1; fi
+  [ "$2" -le $((FILE_MB / 20)) ] || { note "${RUNTIME[$1]}: $2 MB stayed in the cache: the cold read is left out"; return 1; }
 }
 
 pg_tps() { # TARGET ROUND NAME OPTIONS...
   local t=$1 round=$2 name=$3 v; shift 3
-  v=$(dock "$t" exec "$(called "$t" pg)" pgbench -U postgres -c 4 -j 2 -T $((SECS * 2)) "$@" postgres 2>>"$TMP/errors" |
+  v=$(if [ "$t" = native ]; then nat_pg pgbench -h /tmp -U postgres -c 4 -j 2 -T $((SECS * 2)) "$@" postgres
+    else dock "$t" exec "$(called "$t" pg)" pgbench -U postgres -c 4 -j 2 -T $((SECS * 2)) "$@" postgres; fi 2>>"$TMP/errors" |
     sed -n 's/^tps = \([0-9.]*\).*/\1/p')
   if [[ $v =~ ^[0-9.]+$ ]]; then printf '%s\t%s\t%s\t%s\n' "$t" "$round" "$name" "$v" >>"$TMP/samples"
   else note "round $round, ${RUNTIME[$t]}: nothing measured for $name"; fi
@@ -613,13 +677,14 @@ client() { local k=$1; shift; timeout "$LIMIT" docker exec -e "S=$SECS" "p9mbenc
 
 # limited TARGET ROUND NAME CMD...: runs CMD, and keeps in how many of the CPU limit's periods (100 ms) the limit stopped it
 periods() {
-  local d; if [ "$1" = plain ]; then d=/sys/fs/cgroup/$SLICE; else d=$(cgroup_of "$1"); fi
-  awk '$1 == "nr_periods" { p = $2 } $1 == "nr_throttled" { n = $2 } END { print p + 0, n + 0 }' "$d/cpu.stat"
+  local d
+  case $1 in plain) d=/sys/fs/cgroup/$SLICE ;; native) d=/sys/fs/cgroup/$NATIVE_SLICE ;; *) d=$(cgroup_of "$1") ;; esac
+  awk '$1 == "nr_periods" { p = $2 } $1 == "nr_throttled" { n = $2 } END { print p + 0, n + 0 }' "${d:-/}/cpu.stat" 2>/dev/null || echo 0 0
 }
 limited() {
   local t=$1 round=$2 name=$3 a b; shift 3
   read -r -a a < <(periods "$t"); "$@"; read -r -a b < <(periods "$t")
-  [ "${b[0]}" = "${a[0]}" ] || printf '%s\t%s\t%s\t%s\n' "$t" "$round" "$name" $(((b[1] - a[1]) * 100 / (b[0] - a[0]))) >>"$TMP/samples"
+  [ "${b[0]:-0}" -le "${a[0]:-0}" ] || printf '%s\t%s\t%s\t%s\n' "$t" "$round" "$name" $(((b[1] - a[1]) * 100 / (b[0] - a[0]))) >>"$TMP/samples"
 }
 
 one_round() {
@@ -631,14 +696,15 @@ one_round() {
   wanted lan && limited "$t" "$r" lan_limit inside "$t" "$r" lan
   if wanted out && [ -n "${REACHES[$t]:-}" ]; then
     limited "$t" "$r" out_limit inside "$t" "$r" out out "$PEER" "$PEER_WEB" "$PEER_IPERF"
-    measure "$t" "$r" "outwards from the sandbox's own network" dock "$t" exec -e "S=$SECS" "$(called "$t" net)" sh /opt/p9mbench/inside.sh out net "$PEER" "$PEER_WEB" "$PEER_IPERF"
+    [ "$t" = native ] || measure "$t" "$r" "outwards from the sandbox's own network" dock "$t" exec -e "S=$SECS" "$(called "$t" net)" sh /opt/p9mbench/inside.sh out net "$PEER" "$PEER_WEB" "$PEER_IPERF"
   fi
   if wanted in; then
-    if [ "$t" = plain ]; then
-      port=$(docker port "$(called plain srv)" 8090 </dev/null | head -n 1); port=${port##*:}
-      measure plain "$r" "from outside" client host web in "http://$PEER:$port/"
+    if [ "$t" = plain ] || [ "$t" = native ]; then
+      x=http://127.0.0.1:8090/
+      if [ "$t" = plain ]; then port=$(docker port "$(called plain srv)" 8090 </dev/null | head -n 1); x=http://$PEER:${port##*:}/; fi
+      measure "$t" "$r" "from outside" client host web in "$x"
       # The same number to compare the part way with
-      awk -F'\t' -v r="$r" 'BEGIN { OFS = FS } $1 == "plain" && $2 == r && $3 ~ /^in_/ { sub(/^in_/, "frp_", $3); print }' "$TMP/samples" >"$TMP/same"
+      awk -F'\t' -v r="$r" -v t="$t" 'BEGIN { OFS = FS } $1 == t && $2 == r && $3 ~ /^in_/ { sub(/^in_/, "frp_", $3); print }' "$TMP/samples" >"$TMP/same"
       cat "$TMP/same" >>"$TMP/samples"
     else
       [ -z "${WEB[$t]:-}" ] || measure "$t" "$r" "from outside, through Traefik" client host web in "${WEB[$t]}"
@@ -650,15 +716,18 @@ one_round() {
     evict "$t" && inside "$t" "$r" cold /vol vol
     inside "$t" "$r" warm /vol vol
     inside "$t" "$r" files /vol/files vol
-    inside "$t" "$r" write /opt layer
-    inside "$t" "$r" warm /opt layer
-    inside "$t" "$r" files /opt/files layer
+    # The machine itself has no layers
+    if [ "$t" != native ]; then
+      inside "$t" "$r" write /opt layer
+      inside "$t" "$r" warm /opt layer
+      inside "$t" "$r" files /opt/files layer
+    fi
   fi
   if wanted db; then
     limited "$t" "$r" db_write_limit pg_tps "$t" "$r" db_write
     limited "$t" "$r" db_read_limit pg_tps "$t" "$r" db_read -S
   fi
-  if wanted shell && [ "$t" != plain ]; then
+  if wanted shell && [ "$t" != plain ] && [ "$t" != native ]; then
     d=/srv/p9mbench-$ID
     for x in cpu sys "files $d/files vol"; do
       # shellcheck disable=SC2086  # words
@@ -671,8 +740,12 @@ one_round() {
 
 cgroup_of() {
   local id d
-  id=$(docker inspect -f '{{.Id}}' "$1" </dev/null 2>/dev/null)
-  for d in "/sys/fs/cgroup/system.slice/docker-$id.scope" "/sys/fs/cgroup/docker/$id"; do [ -d "$d" ] && { echo "$d"; return; }; done
+  id=$(docker inspect -f '{{.Id}}' "$1" </dev/null 2>/dev/null); [ -n "$id" ] || return
+  # Kata's VM may be in a group of another name: that of its hypervisor
+  for d in "/sys/fs/cgroup/system.slice/docker-$id.scope" "/sys/fs/cgroup/docker/$id" \
+    "/sys/fs/cgroup$(cat "/proc/$(pgrep -f "cloud-hypervisor.*$id|qemu-system.*$id" | head -n 1)/cgroup" 2>/dev/null | sed -n 's/^0:://p')"; do
+    grep -qs 'populated 1' "$d/cgroup.events" && { echo "$d"; return; }
+  done
 }
 # rest SANDBOX: "memory_MB cpu_usec" of the sandbox's container, then of its helpers together
 rest() {
@@ -768,6 +841,7 @@ A database (Postgres, 4 clients)|db_read_limit|... of the time, stopped by the C
 # tables SUFFIX: a table for each resource; SUFFIX /shell: the sandbox itself instead of its Docker
 tables() {
   local columns=plain names='Plain Docker' t
+  [ -n "$1" ] || for t in ${NATIVE[@]+"${NATIVE[@]}"}; do columns+=" $t"; names+="|${RUNTIME[$t]}"; done
   for t in "${SANDBOXES[@]}"; do columns+=" $t$1"; names+="|${RUNTIME[$t]}${1:+, the sandbox itself}"; done
   printf '%s\n' "$METRICS" | awk -F'|' -v columns="$columns" -v names="$names" -v suffix="$1" '
     function show(v) { return v >= 100 ? sprintf("%.0f", v) : v >= 10 ? sprintf("%.1f", v) : sprintf("%.2f", v) }
@@ -821,9 +895,13 @@ report() {
   for t in "${SANDBOXES[@]}"; do
     x=$(docker inspect -f '{{.HostConfig.Runtime}}' "$t" </dev/null)
     x=$(docker info --format '{{json .Runtimes}}' </dev/null | grep -o "\"$x\":{[^}]*" | sed -n 's/.*"path":"\([^"]*\)".*/\1/p')
-    cap=$("${x:-false}" --version 2>/dev/null | tr '\n' ' ' | tr -s ' \t' ' ' | cut -c1-120)
+    case ${RUNTIME[$t]} in
+      kata) x=/usr/local/bin/containerd-shim-kata-v2 ;;
+      qemu) x='' ;;
+    esac
+    cap=$(if [ "${RUNTIME[$t]}" = qemu ]; then docker exec "$t" qemu-system-x86_64 --version </dev/null; else "${x:-false}" --version; fi 2>/dev/null | tr '\n' ' ' | tr -s ' \t' ' ' | cut -c1-120)
     # Purgatorium makes a container by its image's ID: its name from the image
-    echo "- ${RUNTIME[$t]}: $(docker image inspect -f '{{index .RepoTags 0}}' "$(docker inspect -f '{{.Image}}' "$t" </dev/null)" </dev/null 2>/dev/null), its Docker $(in_ "$t" docker version -f '{{.Server.Version}}' 2>/dev/null) with $(in_ "$t" docker info -f '{{.Driver}}' 2>/dev/null)${cap:+; $cap}"
+    echo "- ${RUNTIME[$t]}: $(docker image inspect -f '{{index .RepoTags 0}}' "$(docker inspect -f '{{.Image}}' "$t" </dev/null)" </dev/null 2>/dev/null), its Docker $(in_ "$t" docker version -f '{{.Server.Version}}' 2>/dev/null) with $(in_ "$t" docker info -f '{{.Driver}}' 2>/dev/null) on $(dock "$t" run --rm -v benchvol:/v "p9mbench:$ID" stat -f -c %T /v 2>/dev/null), kernel $(in_ "$t" uname -r 2>/dev/null)${cap:+; $cap}"
   done
   echo "- Limits of each side: $(awk -v n="$NANO" 'BEGIN { printf "%g", n / 1e9 }') CPUs, $((MEMORY / 1048576)) MB of memory; a program in it sees $(for t in plain "${SANDBOXES[@]}"; do printf '%s CPUs (%s) ' "$(dock "$t" exec "$(called "$t" main)" nproc 2>/dev/null)" "${RUNTIME[$t]}"; done)"
   echo "- Huge pages: $(sed 's/.*\[\(.*\)\].*/\1/' /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null) for programs, $(sed 's/.*\[\(.*\)\].*/\1/' /sys/kernel/mm/transparent_hugepage/shmem_enabled 2>/dev/null) for shared memory (which gVisor gives its programs)"
@@ -850,6 +928,7 @@ main() {
       --only) ONLY=$2; shift 2
         for x in ${ONLY//,/ }; do [[ " $SECTIONS " == *" $x "* ]] || bad_usage "--only takes ${SECTIONS// /, }"; done ;;
       --out) OUT=$2; shift 2 ;;
+      --native) NATIVE=(native); shift ;;
       --dry-run) DRY=true; shift ;;
       -h | --help) usage; exit 0 ;;
       *) bad_usage "unknown option $1" ;;
@@ -857,11 +936,11 @@ main() {
   done
   [ "${#SANDBOXES[@]}" -gt 0 ] || bad_usage "--sandbox is needed"
   [ "$(id -u)" = 0 ] || die "run it as root"
-  for x in docker awk sed timeout systemctl df grep; do command -v "$x" >/dev/null || die "the command $x is needed"; done
+  for x in docker awk sed timeout systemctl systemd-run tar df grep; do command -v "$x" >/dev/null || die "the command $x is needed"; done
   [ "$(docker info -f '{{.CgroupDriver}} {{.CgroupVersion}}' </dev/null 2>/dev/null)" = "systemd 2" ] || die "Docker with systemd's cgroups, version 2, is needed (docker info)"
 
   # The sandboxes: running, empty, and with the same limits
-  RUNTIME[plain]='plain Docker' NANO='' MEMORY=''
+  RUNTIME[plain]='plain Docker' RUNTIME[native]='the machine itself' NANO='' MEMORY=''
   for s in "${SANDBOXES[@]}"; do
     x=$(docker inspect -f '{{.State.Running}} {{index .Config.Labels "p9m.managed"}} {{.HostConfig.NanoCpus}} {{.HostConfig.Memory}} {{index .Config.Labels "p9m.runtime"}}' "$s" </dev/null 2>/dev/null) || die "there is no sandbox $s on this host"
     read -r -a i <<<"$x"
@@ -873,22 +952,24 @@ main() {
     x=$(docker inspect -f '{{index .Config.Labels "p9m.exec"}}' "$s" </dev/null)
     [ "$x" = '<no value>' ] && x=''
     VIA[$s]=$x
+    # A VM has a kernel of its own, so a file cache of its own as well
+    case ${RUNTIME[$s]} in kata | qemu) VM[$s]=yes ;; esac
     for _ in $(seq 60); do in_ "$s" docker info >/dev/null 2>&1 && break; sleep 1; done
     x=$(in_ "$s" docker ps -aq 2>&1; in_ "$s" docker volume ls -q 2>&1)
     [ -z "$x" ] || die "$s has containers or volumes, or its Docker does not answer: measure only in a new, empty sandbox"
-    DATA[$s]=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/var/lib/docker"}}{{.Name}}{{end}}{{end}}' "$s" </dev/null)
+    DATA[$s]=$(docker inspect -f '{{range .Mounts}}{{if or (eq .Destination "/var/lib/docker") (eq .Destination "/vm/rootfs/var/lib/docker")}}{{.Name}}{{end}}{{end}}' "$s" </dev/null)
     x=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$s" </dev/null | sed -n 's/^BASE_DOMAIN=//p')
     APP[$s]=${s#p9m-}-benchsrv-port8090.$x
   done
   THREADS=$(((NANO + 999999999) / 1000000000))
   free=$(df -PT -k /var/lib/docker | awk 'NR == 2 {print int($5 / 1048576)}')
-  n=$(((${#SANDBOXES[@]} + 1) * ROUNDS))
+  n=$(((${#SANDBOXES[@]} + ${#NATIVE[@]} + 1) * ROUNDS))
   [ "$free" -ge 10 ] || die "only $free GB free under Docker's folder: 10 GB is needed"
   x=$(awk '/^MemAvailable:/ {print int($2 / 1024)}' /proc/meminfo)
   [ "$x" -ge $((MEMORY / 1048576 / 2 + 1024)) ] || die "only $x MB of memory available"
   LOAD0=$(cut -d' ' -f1-3 /proc/loadavg)
   {
-    echo "Plain Docker and ${#SANDBOXES[@]} sandboxes ($(for s in "${SANDBOXES[@]}"; do printf '%s ' "${RUNTIME[$s]}"; done | sed 's/ $//')), $ROUNDS rounds, one after the other, never two at once"
+    echo "Plain Docker${NATIVE[0]:+, the machine itself} and ${#SANDBOXES[@]} sandboxes ($(for s in "${SANDBOXES[@]}"; do printf '%s ' "${RUNTIME[$s]}"; done | sed 's/ $//')), $ROUNDS rounds, one after the other, never two at once"
     echo "  Each with $(awk -v n="$NANO" 'BEGIN { printf "%g", n / 1e9 }') CPUs and $((MEMORY / 1048576)) MB of memory at most; the load now is $LOAD0 on $(nproc) CPUs"
     echo "  About $((n * SECS + 5)) min, and up to $((n * (FILE_MB * 2 + 500) / 1024 + 1)) GB written in all, of which at most $((FILE_MB / 1024 + 2)) GB is there at any time"
     echo "  Ctrl-C stops it and removes what it made"
@@ -928,6 +1009,11 @@ main() {
   SLICE=p9mbench$ID.slice
   systemctl set-property --runtime "$SLICE" "CPUQuota=$((NANO / 10000000))%" "MemoryMax=$MEMORY" MemorySwapMax=0 || die "systemd did not take the limits for plain Docker"
   setup_target plain
+  if [ "${#NATIVE[@]}" -gt 0 ]; then
+    NATIVE_SLICE=p9mbenchnative$ID.slice
+    systemctl set-property --runtime "$NATIVE_SLICE" "CPUQuota=$((NANO / 10000000))%" "MemoryMax=$MEMORY" MemorySwapMax=0 || die "systemd did not take the limits for the machine itself"
+    setup_native
+  fi
   for s in "${SANDBOXES[@]}"; do
     setup_target "$s"
     if wanted shell; then
@@ -966,14 +1052,14 @@ main() {
   fi
 
   for ((r = 1; r <= ROUNDS; r++)); do
-    order=("${SANDBOXES[@]}" plain)
+    order=("${SANDBOXES[@]}" plain ${NATIVE[@]+"${NATIVE[@]}"})
     for ((n = 0; n < ${#order[@]}; n++)); do one_round "${order[$(((n + r) % ${#order[@]}))]}" "$r"; done
   done
 
   report
   if [ -n "$OUT" ]; then
     # The runtime's name instead of the sandbox's
-    { printf 'where\tround\twhat\tvalue\n'; for t in plain "${SANDBOXES[@]}"; do awk -F'\t' -v t="$t" -v n="${RUNTIME[$t]}" 'BEGIN { OFS = FS } $1 == t { $1 = n; print } $1 == t "/shell" { $1 = n ", the sandbox itself"; print }' "$TMP/samples"; done; } >"$OUT"
+    { printf 'where\tround\twhat\tvalue\n'; for t in plain ${NATIVE[@]+"${NATIVE[@]}"} "${SANDBOXES[@]}"; do awk -F'\t' -v t="$t" -v n="${RUNTIME[$t]}" 'BEGIN { OFS = FS } $1 == t { $1 = n; print } $1 == t "/shell" { $1 = n ", the sandbox itself"; print }' "$TMP/samples"; done; } >"$OUT"
   fi
 }
 

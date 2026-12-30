@@ -1,5 +1,6 @@
 # A measurement on a runner, only for the branch spike/sandbox-bench; not for merging.
-# A new, empty gVisor sandbox, then scripts/sandbox-bench.sh; run 52714730158 measured gVisor beside sysbox
+# A new, empty kata or qemu sandbox beside plain Docker and the machine itself, two runners of each: scripts/sandbox-bench.sh.
+# Run 52714730158 measured gvisor and sysbox, run 52719466787 gVisor with other settings
 name: Sandbox bench (spike)
 on:
   push:
@@ -11,39 +12,53 @@ env:
   P9M_API: http://localhost:8081
 jobs:
   bench:
-    name: ${{ matrix.variant }}
+    name: ${{ matrix.runtime }} ${{ matrix.runner }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        # gVisor as Purgatorium runs it (now), then with one thing changed on the throw-away runner; each beside its own
-        # machine's plain Docker
-        include:
-          - { variant: now, args: '[]' }
-          - { variant: huge-pages, args: '[]' }
-          - { variant: exclusive-mounts, args: '["--file-access-mounts=exclusive"]' }
-          - { variant: gro, args: '["--gvisor-gro=true"]' }
-          - { variant: four-cpus, args: '[]' }
+        runtime: [kata, qemu]
+        runner: [1, 2]
     steps:
       - uses: actions/checkout@v5
+      - run: shellcheck scripts/sandbox-bench.sh || true # only to read
       - uses: ./.github/actions/docker-mirror
-      - uses: ./.github/actions/gvisor-stack
+      - uses: ./.github/actions/kata-stack
+        if: matrix.runtime == 'kata'
         with:
+          hypervisor: clh
           p9m-token: ${{ env.P9M_TOKEN }}
           dockerhub-username: ${{ secrets.DOCKERHUB_USERNAME }}
           dockerhub-token: ${{ secrets.DOCKERHUB_TOKEN }}
-      - name: What is changed (${{ matrix.variant }})
+      # As qemu.yml does
+      - name: Log in to Docker Hub
+        if: matrix.runtime == 'qemu'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Purgatorium with qemu
+        if: matrix.runtime == 'qemu'
         run: |
-          if [ ${{ matrix.variant }} = huge-pages ]; then echo advise | sudo tee /sys/kernel/mm/transparent_hugepage/shmem_enabled; fi
-          if [ ${{ matrix.variant }} = four-cpus ]; then echo SANDBOX_CPUS=4 >> .env; fi
-          f=/etc/docker/daemon.json
-          sudo jq --argjson more '${{ matrix.args }}' '.runtimes.gvisor.runtimeArgs += $more' "$f" | sudo tee "$f.new" >/dev/null
-          sudo mv "$f.new" "$f"
-          sudo systemctl reset-failed docker
-          sudo systemctl restart docker
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          image=$(sed -n "s/^export const EGRESS_IMAGE = '\(.*\)'$/\1/p" services/egress/image.ts)
+          [ -n "$image" ]
+          docker build -q -t "$image" images/egress
+          cat > .env <<EOF
+          ADMIN_TOKEN=$P9M_TOKEN
+          DEFAULT_RUNTIME=qemu
+          ALLOWED_RUNTIMES=qemu
+          HOST_ADDRESS=localhost
+          SESSION_SECRET=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+          ADMIN_PASSWORD=$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')
+          APPS_ACCESS_DEFAULT=public
+          ADMIN_LOGIN=on
+          COMPOSE_FILE=docker-compose.yml:docker-compose.dev.yml:tests/compose/hostname-not-id.yml:tests/compose/loopback-443.yml
+          EOF
+          docker compose build
           docker compose up -d --wait
-          docker info --format '{{json .Runtimes.gvisor}}'
       - name: A new, empty sandbox
         run: |
           . tests/sandbox-exec.sh
@@ -53,17 +68,28 @@ jobs:
           [ -n "$cookie" ]
           peer=$(sed -n 's/^PEER_NET=.* PEER=//p' scripts/sandbox-bench.sh)
           [ -n "$peer" ]
-          for runtime in gvisor; do
-            answer=$(curl -s -m 900 -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' -d "{\"runtime\":\"$runtime\",\"template\":\"empty\",\"idle_timeout\":\"3h\"}" "$P9M_API/sandboxes")
-            name=$(name_of "$answer") || { echo "$runtime: ${answer:0:500}"; exit 1; }
-            echo "$name" >> sandboxes
-            curl -s -m 60 -o /dev/null -w "$runtime $name, outgoing: %{http_code}\n" -H "Cookie: $cookie" -H "Origin: $P9M_API" -H 'Content-Type: application/json' \
-              -d "{\"entries\":[{\"host\":\"$peer\",\"port\":18090},{\"host\":\"$peer\",\"port\":15201}]}" "$P9M_API/sandboxes/$name/egress/entries"
-          done
+          answer=$(curl -s -m 900 -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' -d '{"runtime":"${{ matrix.runtime }}","template":"empty","idle_timeout":"3h"}' "$P9M_API/sandboxes")
+          name=$(name_of "$answer") || { echo "${answer:0:500}"; exit 1; }
+          echo "$name" > sandbox
+          curl -s -m 60 -o /dev/null -w "$name, outgoing: %{http_code}\n" -H "Cookie: $cookie" -H "Origin: $P9M_API" -H 'Content-Type: application/json' \
+            -d "{\"entries\":[{\"host\":\"$peer\",\"port\":18090},{\"host\":\"$peer\",\"port\":15201}]}" "$P9M_API/sandboxes/$name/egress/entries"
+      # Short, so that a mistake shows before the long one
+      - name: A trial
+        run: sudo bash scripts/sandbox-bench.sh --sandbox "$(cat sandbox)" --native --rounds 1 --seconds 1 --file 64 --only cpu,ram,sys,lan,out,in,disk,db,shell
+      - name: Nothing is left of the trial
+        run: |
+          s=$(cat sandbox) via=
+          if [ ${{ matrix.runtime }} = qemu ]; then via='p9m-vm-exec --'; fi
+          {
+            docker ps -a --format '{{.Names}}'; docker volume ls -q; docker network ls --format '{{.Name}}'; docker images --format '{{.Repository}}'
+            docker exec "$s" $via docker images --format '{{.Repository}}'; docker exec "$s" $via docker ps -a --format 'bench: {{.Names}}'; docker exec "$s" $via docker volume ls --format 'bench: {{.Name}}'
+            systemctl list-units --all --plain --no-legend 'p9mbench*'
+          } > left
+          if grep bench left; then echo "::error::something is left"; exit 1; fi
       - name: The measurement
         shell: bash # with pipefail
         run: |
-          sudo bash scripts/sandbox-bench.sh $(sed 's/^/--sandbox /' sandboxes) --rounds 3 --only sys,ram,lan,out,in,disk,db --out samples.tsv | tee report.md
+          sudo bash scripts/sandbox-bench.sh --sandbox "$(cat sandbox)" --native --rounds 3 --out samples.tsv | tee report.md
           cat report.md >> "$GITHUB_STEP_SUMMARY"
       - name: Every number
         run: cat samples.tsv
@@ -72,4 +98,4 @@ jobs:
         run: |
           docker ps -a
           free -m; df -h /
-          for s in $(cat sandboxes 2>/dev/null); do echo "== $s"; docker logs --tail 40 "$s" 2>&1; done
+          docker logs --tail 60 "$(cat sandbox)" 2>&1
