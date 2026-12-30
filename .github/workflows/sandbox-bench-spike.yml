@@ -1,6 +1,6 @@
 # A measurement on a runner, only for the branch spike/sandbox-bench; not for merging.
-# Why gVisor's inner Docker network is slow: scripts/bridge-probe.sh on each piece of the way, with gVisor as Purgatorium
-# runs it and without its big packets (--gso=false); and what bigger packets on the inner network would give an app
+# Why a container on gVisor's inner Docker network sends out so slowly: scripts/bridge-probe.sh with gVisor as Purgatorium
+# runs it, without its queue at the way out (--qdisc=none), and with four channels to the outside instead of one
 name: Sandbox bench (spike)
 on:
   push:
@@ -19,9 +19,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { variant: probe, args: '["--profile"]' }
-          - { variant: probe-no-gso, args: '["--gso=false"]' }
-          - { variant: app, args: '[]' }
+          - { variant: now, args: '["--profile"]' }
+          - { variant: no-queue, args: '["--qdisc=none"]' }
+          - { variant: four-channels, args: '["--num-network-channels=4"]' }
     steps:
       - uses: actions/checkout@v5
       - name: Lint (only to read)
@@ -59,13 +59,7 @@ jobs:
         shell: bash # with pipefail
         run: |
           grep -m 1 'model name' /proc/cpuinfo
-          if [ ${{ matrix.variant }} != app ]; then sudo env "PATH=$PATH" bash scripts/bridge-probe.sh "$(cat sandbox)"; exit; fi
-          for mtu in 1500 9000 65000; do
-            sudo INNER_MTU=$mtu bash scripts/sandbox-bench.sh --sandbox "$(cat sandbox)" --rounds 3 --only lan,out,in,db --out samples-$mtu.tsv | sed "s/^/$mtu: /"
-          done
-      - name: Every number
-        if: matrix.variant == 'app'
-        run: for mtu in 1500 9000 65000; do sed "s/^/$mtu\t/" samples-$mtu.tsv; done
+          sudo env "PATH=$PATH" bash scripts/bridge-probe.sh "$(cat sandbox)"
       - name: Logs
         if: failure()
         run: |
