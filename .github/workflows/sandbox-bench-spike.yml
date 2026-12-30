@@ -1,0 +1,87 @@
+# A measurement on a runner, only for the branch spike/sandbox-bench; not for merging.
+# gVisor and sysbox on the same machine, a new empty sandbox of each, then scripts/sandbox-bench.sh
+name: Sandbox bench (spike)
+on:
+  push:
+    branches: [spike/sandbox-bench]
+permissions:
+  contents: read
+env:
+  P9M_TOKEN: abc123
+  P9M_API: http://localhost:8081
+  SYSBOX_VERSION: 0.7.2
+  SYSBOX_SHA256: 50cde0e1124c2f028792ca66ab6b3949730ec38768dca1ef93d669802275ddd9
+jobs:
+  bench:
+    name: Runner ${{ matrix.runner }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        # Two machines: what differs between them is the machine, not the sandbox
+        runner: [1, 2]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/docker-mirror
+      - name: Install sysbox
+        run: |
+          deb="sysbox-ce_${SYSBOX_VERSION}.linux_amd64.deb"
+          wget -q "https://github.com/nestybox/sysbox/releases/download/v${SYSBOX_VERSION}/$deb"
+          echo "$SYSBOX_SHA256  $deb" | sha256sum -c -
+          docker rm -f $(docker ps -aq) 2>/dev/null || true
+          sudo apt-get update -q
+          sudo apt-get install -y -q jq "./$deb"
+          rm -f "$deb"
+          up() { systemctl is-active -q sysbox-fs && systemctl is-active -q sysbox-mgr; }
+          up || { sudo systemctl reset-failed sysbox-fs sysbox-mgr sysbox || true; sudo systemctl restart sysbox-fs sysbox-mgr sysbox || true; }
+          up
+      - uses: ./.github/actions/gvisor-stack
+        with:
+          p9m-token: ${{ env.P9M_TOKEN }}
+          dockerhub-username: ${{ secrets.DOCKERHUB_USERNAME }}
+          dockerhub-token: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Two new, empty sandboxes
+        run: |
+          docker info --format '{{json .Runtimes}}' | jq -e 'has("gvisor") and has("sysbox-runc")'
+          sed -i 's/^ALLOWED_RUNTIMES=.*/ALLOWED_RUNTIMES=gvisor,sysbox/' .env
+          docker compose up -d --wait
+          . tests/sandbox-exec.sh
+          # The address of the script's own server beside the sandboxes (PEER): an admin's session allows it, as the console's Outgoing tab does
+          password=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-)
+          cookie=$(curl -s -m 30 -D - -o /dev/null -H "Origin: $P9M_API" --data-urlencode username=admin --data-urlencode "password=$password" "$P9M_API/login" | tr -d '\r' | sed -n 's/^[Ss]et-[Cc]ookie: \([^;]*p9m_session=[^;]*\).*/\1/p' | head -1)
+          [ -n "$cookie" ]
+          peer=$(sed -n 's/^PEER_NET=.* PEER=//p' scripts/sandbox-bench.sh)
+          [ -n "$peer" ]
+          for runtime in gvisor sysbox; do
+            answer=$(curl -s -m 900 -H "Authorization: Bearer $P9M_TOKEN" -H 'Content-Type: application/json' -d "{\"runtime\":\"$runtime\",\"template\":\"empty\",\"idle_timeout\":\"3h\"}" "$P9M_API/sandboxes")
+            name=$(name_of "$answer") || { echo "$runtime: ${answer:0:500}"; exit 1; }
+            echo "$name" >> sandboxes
+            curl -s -m 60 -o /dev/null -w "$runtime $name, outgoing: %{http_code}\n" -H "Cookie: $cookie" -H "Origin: $P9M_API" -H 'Content-Type: application/json' \
+              -d "{\"entries\":[{\"host\":\"$peer\",\"port\":18090},{\"host\":\"$peer\",\"port\":15201}]}" "$P9M_API/sandboxes/$name/egress/entries"
+          done
+      # Short, so that a mistake in the script shows in a few minutes
+      - name: A trial
+        run: sudo bash scripts/sandbox-bench.sh $(sed 's/^/--sandbox /' sandboxes) --rounds 1 --seconds 1 --file 64
+      - name: Nothing is left of the trial
+        run: |
+          names='{{.Names}}' repo='{{.Repository}}'
+          {
+            docker ps -a --format "$names"; docker volume ls -q; docker network ls --format '{{.Name}}'; docker images --format "$repo"
+            for s in $(cat sandboxes); do docker exec "$s" docker images --format "$repo"; docker exec "$s" docker ps -a --format "bench: $names"; docker exec "$s" docker volume ls --format 'bench: {{.Name}}'; done
+            systemctl list-units --all --plain --no-legend 'p9mbench*'
+          } | grep bench && { echo "::error::something is left"; exit 1; }
+          echo nothing
+      - name: The measurement
+        shell: bash # with pipefail
+        run: |
+          sudo bash scripts/sandbox-bench.sh $(sed 's/^/--sandbox /' sandboxes) --rounds 3 --out samples.tsv | tee report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Every number
+        run: cat samples.tsv
+      - name: Logs
+        if: failure()
+        run: |
+          docker ps -a
+          free -m; df -h /
+          for s in $(cat sandboxes 2>/dev/null); do echo "== $s"; docker logs --tail 40 "$s" 2>&1; done
