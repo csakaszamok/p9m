@@ -43,6 +43,7 @@ vi.mock('../../../services/executor/refusedStarts', () => ({ noFolders: async ()
 // The sandboxes a stop of the whole server put to sleep: waking them may take long, or never end
 vi.mock('../../../services/executor/pause', () => ({ resumeAfterStart: () => ({ settle: step('settle'), go: () => { order.push('resume') }, never: (why: string) => { order.push(`no resume: ${why}`) } }) }))
 vi.mock('../../../services/executor/pool/keep', () => ({ startPool: step('pool') }))
+vi.mock('../../../services/executor/oldContainers', () => ({ startOldContainers: () => { order.push('old containers') } }))
 const gvisor = vi.hoisted(() => ({ listed: true, wait: null as null | Promise<void> }))
 vi.mock('../../../services/executor/gvisorReady', () => ({ waitForGvisor: async () => { order.push('gvisor wait'); await gvisor.wait; return gvisor.listed } }))
 const beside = vi.hoisted(() => ({ why: null as string | null }))
@@ -66,7 +67,7 @@ describe('startExecutorBackground', () => {
     expect(order).toEqual(['usage sampler 10000', 'disk sampler', 'gvisor wait', 'loose sources', 'registry gc', 'settle', 'recover begins'])
     answer()
     await vi.waitFor(() => expect(order).toContain('backup scheduler'))
-    expect(order.slice(7)).toEqual(['paths', 'subpaths', 'subpaths end', 'apps-domain', 'network', 'egress', 'image', 'sleep-prune', 'logs', 'timeout', 'still old', 'version', 'refused starts', 'resume', 'pool', 'recover ends', 'backup scheduler'])
+    expect(order.slice(7)).toEqual(['paths', 'subpaths', 'subpaths end', 'apps-domain', 'network', 'egress', 'image', 'sleep-prune', 'logs', 'timeout', 'still old', 'version', 'refused starts', 'resume', 'pool', 'old containers', 'recover ends', 'backup scheduler'])
     expect(console.error).toHaveBeenCalledWith('[network] migration failed:', expect.any(Error))
     expect(warn.mock.calls.filter(c => c[0] === 'WARNING: a copy')).toHaveLength(1)
     // It counts as run all the same, and that is said

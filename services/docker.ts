@@ -13,7 +13,8 @@ import type { DockerStats, ProjectContainer, SandboxMeta, SandboxState, ShellHan
 import { keptContainerList } from './containerList'
 import { startWords } from './mountRefusal'
 import { identityOfLabels, NOBODY } from './sandboxIdentity'
-import { whoseAre } from './sandboxPaths'
+import { asleepSinceIn } from './lastRunning'
+import { sandboxParent, whoseAre } from './sandboxPaths'
 
 export type { DockerStats, ProjectContainer, SandboxMeta, SandboxState }
 
@@ -254,7 +255,8 @@ async function stateOf(name: string, info: Dockerode.ContainerInspectInfo): Prom
     staleNetwork: attached.some(id => !existing.has(id)),
     error: info.State.Error ?? '',
     startedAt: info.State.StartedAt,
-    createdAt: info.Created
+    createdAt: info.Created,
+    ...(info.State.Status === 'created' ? { asleepSince: asleepSinceIn(`${sandboxParent(name)}/${name}`, info.Created) } : {})
   }
 }
 

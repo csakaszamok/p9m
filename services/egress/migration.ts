@@ -22,6 +22,7 @@ import { applyMode, writeState } from '../executor/egressFiles'
 import { assertMadeAgain, skipNotMoved } from '../executor/notMadeAgain'
 import { rememberLooks, type Look } from '../executor/hostFolders'
 import { assertMountsAllowed, stackOfFiles } from '../executor/ownFolders'
+import { noteAsleep } from '../executor/remadeAsleep'
 import { assertFilesThere, withFilesVolume } from '../composeFiles'
 import { EgressError, NOT_FILTERED } from './rules'
 import { GATEWAY_SERVICE, hasGateway, renewGateway, sandboxAddressesIn, withGateway, withoutGateway, type ComposeDoc } from './compose'
@@ -181,7 +182,7 @@ async function assertComesBack(name: string, composePath: string, look?: Look): 
 async function takeDown(name: string, composePath: string, was: Was): Promise<void> {
   if (was === 'none') return
   // Its last prune line is in the stopped container's log, which goes with it
-  if (was === 'stopped') await keepLastPrune(name)
+  if (was === 'stopped') { await keepLastPrune(name); await noteAsleep(path.dirname(composePath)) }
   await composeDown(composePath, { orphans: true })
 }
 

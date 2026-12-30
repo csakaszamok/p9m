@@ -59,6 +59,19 @@ jobs:
             echo "::error::no step runs tests/$ONLY in this workflow"; exit 1
           fi
       - uses: ./.github/actions/docker-mirror
+      # Docker's containerd image store, which a new install of Docker 29 has: there a sleeping sandbox gets new containers in
+      # the upgrade. Only for the script by itself (what a pull request starts): the whole round has the runner's own store
+      - name: Docker's containerd image store (beside-upgrade.sh by itself)
+        if: inputs.only == 'beside-upgrade.sh'
+        run: |
+          # The mirror's step has made the file, and restarted docker just now (systemd starts it 3 times in a minute at most)
+          f=/etc/docker/daemon.json
+          sudo jq '.features."containerd-snapshotter" = true' "$f" | sudo tee "$f.new" >/dev/null
+          sudo mv "$f.new" "$f"
+          sudo systemctl reset-failed docker
+          sudo systemctl restart docker
+          docker info --format 'Docker {{.ServerVersion}}, store {{.Driver}} {{json .DriverStatus}}'
+          docker info --format '{{json .DriverStatus}}' | grep -q 'io.containerd.snapshotter'
       # Docker Hub login (when the secret is there), scripts/install-gvisor.sh, and the stack from this checkout
       - name: gVisor and the stack
         uses: ./.github/actions/gvisor-stack

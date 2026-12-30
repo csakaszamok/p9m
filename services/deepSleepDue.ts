@@ -21,12 +21,12 @@ export function isDeepSleepDue(state: SandboxState, now: Date): boolean {
 
 /**
  * Since when an asleep sandbox has not run (ms), or null: when its container stopped; or, for a container
- * recreated while asleep (a migration) and never started ("created", no FinishedAt), when it was created,
- * which is after it last ran, so deep sleep never comes earlier than it should.
+ * recreated while asleep (a migration) and never started ("created", no FinishedAt), what was noted then
+ * (lastRunning.ts), else when it was created, which is after it last ran: deep sleep never comes earlier than it should.
  */
-export function asleepSince(state: Pick<SandboxState, 'status' | 'finishedAt' | 'createdAt'>): number | null {
+export function asleepSince(state: Pick<SandboxState, 'status' | 'finishedAt' | 'createdAt' | 'asleepSince'>): number | null {
   const valid = (iso: string | undefined) => { const t = iso ? Date.parse(iso) : NaN; return !isNaN(t) && t >= EPOCH_2000 ? t : null }
   if (state.status === 'exited') return valid(state.finishedAt)
-  if (state.status === 'created') return valid(state.finishedAt) ?? valid(state.createdAt)
+  if (state.status === 'created') return valid(state.finishedAt) ?? valid(state.asleepSince) ?? valid(state.createdAt)
   return null
 }

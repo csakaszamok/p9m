@@ -35,6 +35,7 @@ import { noFolders, startRefused } from './refusedStarts'
 import { waitForGvisor } from './gvisorReady'
 import { removeLeftHolders } from './holders'
 import { resumeAfterStart } from './pause'
+import { startOldContainers } from './oldContainers'
 import { startPool } from './pool/keep'
 import { cleanHalfMade, cleanUnusedBases, dropOldSystems, ensureHolders } from './systemBase'
 
@@ -81,6 +82,8 @@ async function migrate(backups: () => void, resume: () => void): Promise<unknown
     .then(resume)
     // Not waited for: a sandbox made for it takes a while, and backups wait for this
     .then(() => { void startPool().catch(err => console.error('[pool] could not be started:', err)) })
+    // Nor for these: what is left of the older containers, after every migration that makes some anew itself
+    .then(() => startOldContainers())
 }
 
 /** Says once which runtime new sandboxes get, why not qemu where it could be, and where it is not gVisor how to get it. */

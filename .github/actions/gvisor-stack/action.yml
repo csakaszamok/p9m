@@ -72,7 +72,9 @@ runs:
         # Traefik's 443 on 127.0.0.1 only: a proxy on 127.0.0.2:443 on some runners keeps 0.0.0.0:443 from being bound
         COMPOSE_FILE=docker-compose.yml:docker-compose.dev.yml:tests/compose/hostname-not-id.yml:tests/compose/loopback-443.yml
         EOF
-        docker compose build
+        # One image for all of its services, so built for one: with Docker's containerd image store, services built side by
+        # side with the same new tag fail each other ("already exists")
+        docker compose build p9m
         # Once more when it fails, after what holds the ports (a runner's own trouble, a port in use), which has
         # failed it now and then. A second failure fails the step
         if ! docker compose up -d --wait; then

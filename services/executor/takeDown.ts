@@ -9,11 +9,13 @@ import { markAsleepNow } from '../lockWrite'
 import { nudgeTraefik, removeProjectContainers } from '../project'
 import { sandboxDir, sandboxParent } from '../sandboxPaths'
 import { keepLastPrune } from '../sleepPrune'
+import { anyStartOf, claimStart } from '../startClaim'
 import { dropInner } from './innerLink'
 import { fileTurn, movingStopped } from './moveState'
 import { assertMadeAgain, notMadeAgain } from './notMadeAgain'
 import { dropPaused } from './pausedList'
 import { assertFoldersThere, foldersGone } from './refusedStarts'
+import type { SandboxState } from './types'
 
 /** Deep sleep: a sandbox's containers go, its data stays. */
 
@@ -73,12 +75,18 @@ export async function deepSleepIfDue(name: string, now = new Date()): Promise<vo
   if (holdOf(name)) return
   // Never to be made again: it stays asleep on the containers it has
   if (notMadeAgain(name)) return
-  // Sablier may have started it since the scan
-  const state = await getSandboxState(name)
-  if (!state || !isDeepSleepDue(state, now)) return
-  // Its container, and with it Docker's FinishedAt, goes: keep when it last ran
-  rememberLastRunning(`${sandboxParent(name)}/${name}`, state.finishedAt)
-  await takeDown(name)
+  // A start's new container may read as asleep for long until it runs. And a visit from here on waits until it is down
+  const claim = anyStartOf(name) ? null : claimStart(name)
+  if (!claim) return
+  let state: SandboxState | null
+  try {
+    // Sablier may have started it since the scan
+    state = await getSandboxState(name)
+    if (!state || !isDeepSleepDue(state, now)) return
+    // Its container, and with it Docker's FinishedAt, goes: keep when it last ran
+    rememberLastRunning(`${sandboxParent(name)}/${name}`, state.finishedAt)
+    await takeDown(name)
+  } finally { claim.release() }
   console.log(state.staleNetwork
     ? `[deep-sleep] ${name} points at a removed network, down (the next request rebuilds it)`
     : `[deep-sleep] ${name} asleep since ${new Date(asleepSince(state) ?? 0).toISOString()}, down`)
