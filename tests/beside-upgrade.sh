@@ -11,6 +11,9 @@
 #     prints how long it did not);
 #   - the one asleep is asleep, with the same containers but for its gateway, the one in deep sleep has none; both work
 #     after a wake with the new gateway (the one from deep sleep without that file: so it does tell a container made anew);
+#   - with Docker's containerd image store, and an OLD_TAG that made containers by their images' names (before 0.29.10), the
+#     one asleep gets all of its containers anew instead, in the background (services/executor/oldContainers.ts): it sleeps
+#     on, last ran when it did, and has its volumes after a wake, without that file;
 #   - another start of p9m-executor makes and restarts nothing.
 # The stack is put back at the end, with this checkout's compose files, also when a check fails.
 #
@@ -112,8 +115,8 @@ wait_app() { # wait_app <number> <seconds>
 machine() { docker inspect --format '{{.Id}} {{.State.StartedAt}}' "${FULL[$1]}" 2>/dev/null || echo none; }
 id_of() { local m; m=$(machine "$1"); echo "${m%% *}"; }
 containers() { docker ps -aq --no-trunc --filter "label=com.docker.compose.project=${FULL[$1]}"; }
-# Every container of all of them: its id, and since when it runs
-everything() { local n; for n in $ALL; do containers "$n"; done | sort | xargs -r docker inspect --format '{{.Name}} {{.Id}} {{.State.StartedAt}}'; }
+# Every container of all of them (or of these): its id, and since when it runs
+everything() { local n; for n in ${1:-$ALL}; do containers "$n"; done | sort | xargs -r docker inspect --format '{{.Name}} {{.Id}} {{.State.StartedAt}}'; }
 # Those of one of them but for its gateway: what this upgrade does not touch
 untouched() { containers "$1" | sort | xargs -r docker inspect --format '{{.Name}} {{.Id}} {{.State.StartedAt}}' | grep -v "^/${FULL[$1]}-egress " || true; }
 # (the name: in docker-filter's label, beside the id the container is made by; an older release's has it itself)
@@ -130,6 +133,9 @@ filtered() { # filtered <number> <when>
   [ -n "$ok" ] || fail "$2: ${FULL[$1]} does not reach github.com, which is on the base list"
   ! reached "$1" www.iana.org || fail "$2: ${FULL[$1]} reaches www.iana.org, which is on no list"
 }
+# Made by the image's id, which only 0.29.10 and later do (docker-filter's label): what Docker is slow to list is not
+by_id() { local all; all=$(containers "$1"); [ -n "$all" ] && ! xargs docker inspect --format '{{index .Config.Labels "p9m.image_ref"}}.' <<<"$all" 2>/dev/null | grep -qx '\.'; }
+last_ran() { curl -s -m 30 -H "Authorization: Bearer $P9M_TOKEN" "$P9M_API/sandboxes/${FULL[$1]}" | jq -r '.last_running_at // empty' 2>/dev/null || true; }
 marked() { [ "$(docker exec "${FULL[$1]}" cat "$MARKER" 2>&1 || true)" = "marker-$1" ] || fail "$2: ${FULL[$1]} does not have its file outside the volumes"; }
 kept() { [ "$(docker exec "${FULL[$1]}" cat /home/p9m-kept 2>&1 || true)" = "home-$1" ] || fail "$2: ${FULL[$1]} does not have its file in /home"; }
 sessions() {
@@ -240,7 +246,13 @@ done
 filtered "$GATED" "$OLD_TAG"
 GATEWAY=$(container_id "${FULL[$GATED]}-egress")
 [ "$GATEWAY" != none ] || fail "no gateway of ${FULL[$GATED]}"
-ALL_BEFORE=$(everything)
+# The one asleep gets new containers: Docker's own words for the store, and one made by its image's name
+RENEWS=''
+if docker info --format '{{json .DriverStatus}}' | grep -q 'io\.containerd\.snapshotter\.' && ! by_id "$ASLEEP"; then RENEWS=1; info "containerd image store: ${FULL[$ASLEEP]}, asleep, is to get new containers"; fi
+RAN=$(last_ran "$ASLEEP"); [ -n "$RAN" ] || fail "$OLD_TAG does not say when ${FULL[$ASLEEP]} last ran"
+# In the upgrade it is looked at by itself then
+STAYS="$ALL"; [ -z "$RENEWS" ] || STAYS="$RUNNING $DEEP"
+ALL_BEFORE=$(everything "$STAYS")
 pass "$OLD_TAG: one runs behind its gateway, one without one, one is asleep, one in deep sleep; the gateways are on $(gateway_image "$GATED")"
 
 # ── [2/3] The upgrade ────────────────────────────────────────────────────────
@@ -270,8 +282,8 @@ docker compose up -d --wait --remove-orphans > "$work/up" 2>&1 || { cat "$work/u
 wait_round
 wait_api || fail "the web does not answer after the upgrade"
 if [ -z "$MOVES" ]; then
-  [ "$(everything)" = "$ALL_BEFORE" ] || { diff <(echo "$ALL_BEFORE") <(everything) || true; fail "a container of a sandbox was made anew, started or stopped, and nothing of it had to be"; }
-  pass "every container of the sandboxes, their gateways too, is the one it was"
+  [ "$(everything "$STAYS")" = "$ALL_BEFORE" ] || { diff <(echo "$ALL_BEFORE") <(everything "$STAYS") || true; fail "a container of a sandbox was made anew, started or stopped, and nothing of it had to be"; }
+  pass "every container of the sandboxes${RENEWS:+ but the one asleep}, their gateways too, is the one it was"
 fi
 for n in $RUNNING; do
   wait_app "$n" 120
@@ -286,12 +298,27 @@ kill "${watchers[@]}" 2>/dev/null || true; watchers=()
 [ -z "$(sudo sh -c "ls opt/sandboxes/*/${FULL[$GATED]}/egress-move.json" 2>/dev/null)" ] || fail "the gateway of ${FULL[$GATED]} is made, but is still noted as to be made"
 filtered "$GATED" "after the upgrade"
 pass "those that run have the same containers, not restarted, with their files; the gateway is on $GATEWAY_IMAGE, and filters as before; the apps answer; the one without a gateway still has none"
-[ "$(untouched "$ASLEEP")" = "${REST[$ASLEEP]}" ] || { diff <(echo "${REST[$ASLEEP]}") <(untouched "$ASLEEP") || true; fail "a container of the sleeping ${FULL[$ASLEEP]} other than its gateway was made anew or started"; }
+if [ -n "$RENEWS" ]; then
+  # In the background, once the migrations are through
+  t=$(date +%s)
+  until by_id "$ASLEEP" && [ "$(containers "$ASLEEP" | wc -l)" = 5 ]; do
+    [ $(( $(date +%s) - t )) -lt 180 ] || { docker compose logs --no-color --since "$since" p9m-executor 2>&1 | grep -F '[containers]' || true; fail "the sleeping ${FULL[$ASLEEP]} did not get its five containers anew in 3 minutes"; }
+    sleep 2
+  done
+  sleep 3 # none is started after it
+  for id in $(awk '{ print $2 }' <<<"${REST[$ASLEEP]}"); do ! docker inspect --type container "$id" >/dev/null 2>&1 || fail "an old container of ${FULL[$ASLEEP]} is still there beside the new ones"; done
+  MACHINE[$ASLEEP]=$(machine "$ASLEEP")
+  docker compose logs --no-color --no-log-prefix --since "$since" p9m-executor 2>&1 | grep -F '[containers]' || true
+else
+  [ "$(untouched "$ASLEEP")" = "${REST[$ASLEEP]}" ] || { diff <(echo "${REST[$ASLEEP]}") <(untouched "$ASLEEP") || true; fail "a container of the sleeping ${FULL[$ASLEEP]} other than its gateway was made anew or started"; }
+fi
+[ "$(last_ran "$ASLEEP")" = "$RAN" ] || fail "${FULL[$ASLEEP]} last ran at $RAN, and after the upgrade at '$(last_ran "$ASLEEP")'"
 s=$(status "$ASLEEP"); [[ "$s" = exited || "$s" = created ]] || fail "${FULL[$ASLEEP]} was asleep and is now '$s'"
 [ -z "$(docker ps -q --filter "label=com.docker.compose.project=${FULL[$ASLEEP]}")" ] || fail "something of the sleeping ${FULL[$ASLEEP]} runs: $(docker ps --filter "label=com.docker.compose.project=${FULL[$ASLEEP]}" --format '{{.Names}}' | tr '\n' ' ')"
 gateway_now "$ASLEEP" "after the upgrade, asleep"
 [ "$(status "$DEEP")" = deep_sleep ] && [ -z "$(containers "$DEEP")" ] || fail "${FULL[$DEEP]} was in deep sleep and is now '$(status "$DEEP")'"
-pass "the one asleep is asleep, with the same containers but for its gateway; the one in deep sleep has none"
+what='the same containers but for its gateway'; [ -z "$RENEWS" ] || what='new containers, made by their images'"'"' ids'
+pass "the one asleep is asleep, with $what, and last ran when it did; the one in deep sleep has none"
 
 # ── [3/3] Once only, and the wakes ───────────────────────────────────────────
 info "[3/3] another start of p9m-executor, then the wakes"
@@ -305,7 +332,8 @@ for n in $RUNNING; do wait_app "$n" 60; done
 pass "another start of p9m-executor makes and restarts nothing"
 wait_app "$ASLEEP" 180; wait_app "$DEEP" 300
 [ "$(id_of "$ASLEEP")" = "${MACHINE[$ASLEEP]%% *}" ] || fail "the wake of ${FULL[$ASLEEP]} made its container anew"
-marked "$ASLEEP" "after its wake"
+[ -n "$RENEWS" ] || marked "$ASLEEP" "after its wake"
+[ -z "$RENEWS" ] || docker exec "${FULL[$ASLEEP]}" test ! -e "$MARKER" || fail "${FULL[$ASLEEP]} has new containers, and $MARKER still"
 docker exec "${FULL[$DEEP]}" test ! -e "$MARKER" || fail "${FULL[$DEEP]}, made anew at its wake, has $MARKER still: that file does not tell whether a container was made anew"
 for n in "$ASLEEP" "$DEEP"; do kept "$n" "after its wake"; gateway_now "$n" "after its wake"; done
 pass "the one asleep and the one in deep sleep wake at a visit, behind the gateway of this release"
