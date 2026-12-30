@@ -99,32 +99,36 @@ export function readList(file: string): Listed | null {
   return JSON.parse(text) as Listed
 }
 
+interface State { disk: string; on: boolean; number: number }
+
 export function createDiskQuota(o: { places: Places; file: string; tool: Tool; defaultLimit: number; log: (line: string) => void; startMs?: number }) {
   const { places, tool, log } = o
   const list: Listed = readList(o.file) ?? { hard: false, why: null, sandboxes: {} }
   const save = () => writeFileDurable(o.file, JSON.stringify(list, null, 1), 0o644)
   const roomOf = (limit: number | null): Room => { const bytes = limit ?? o.defaultLimit; return { bytes, files: Math.ceil(bytes / BYTES_PER_FILE) } }
 
-  /** The disk of a folder, whether limits hold there, and the folder's number; null: there is no such folder */
-  async function stateOf(folder: string): Promise<{ disk: string; on: boolean; number: number } | null> {
-    if (!fs.existsSync(folder)) return null
-    const [, disk, on, number] = /^(\S+) (on|off) (\d+)$/m.exec(await tool(['state', folder])) ?? []
-    if (!disk) throw new Error(`no state of ${folder}`)
-    return { disk, on: on === 'on', number: Number(number) }
+  /** Of each folder its disk, whether limits hold there, and its number; null: there is no such folder. One run of the tool for all: a start may wait for it */
+  async function statesOf(folders: string[]): Promise<(State | null)[]> {
+    const there = folders.map(f => fs.existsSync(f)), asked = folders.filter((_, i) => there[i])
+    const lines = asked.length ? (await tool(['state', ...asked])).split('\n').filter(Boolean) : []
+    if (lines.length !== asked.length) throw new Error(`${lines.length} states of ${asked.length} folders`)
+    const states = lines.map((line, i): State => {
+      const [, disk, on, number] = /^(\S+) (on|off) (\d+)$/.exec(line) ?? []
+      if (!disk) throw new Error(`no state of ${asked[i]}`)
+      return { disk, on: on === 'on', number: Number(number) }
+    })
+    return there.map(is => (is ? states.shift()! : null))
   }
 
   /** One folder for each disk where limits hold: a number has a limit of its own on each */
   async function disks(): Promise<string[]> {
-    const found = new Map<string, string>()
-    for (const folder of [`${places.docker}/volumes`, places.containerd, places.sandboxes]) {
-      const s = await stateOf(folder)
-      if (s?.on && !found.has(s.disk)) found.set(s.disk, folder)
-    }
+    const found = new Map<string, string>(), folders = [`${places.docker}/volumes`, places.containerd, places.sandboxes]
+    for (const [i, s] of (await statesOf(folders)).entries()) if (s?.on && !found.has(s.disk)) found.set(s.disk, folders[i])
     return [...found.values()]
   }
 
   async function look(): Promise<void> {
-    const s = await stateOf(`${places.docker}/volumes`)
+    const [s] = await statesOf([`${places.docker}/volumes`])
     const why = !s ? "Docker's folder is not there: DOCKER_ROOT in .env has to be what docker info calls Docker Root Dir" : s.on ? null : "the disk with Docker's data has no project quotas"
     if (list.hard === (why === null) && list.why === why) return
     Object.assign(list, { hard: why === null, why })
@@ -196,19 +200,15 @@ export function createDiskQuota(o: { places: Places; file: string; tool: Tool; d
     }, ms).unref()
   }
 
-  /** Those of the folders where limits hold; all of them have to be there */
-  async function limitable(folders: string[]): Promise<string[]> {
-    const on: string[] = []
-    for (const folder of folders) {
-      const s = await stateOf(folder)
-      if (!s) throw new QuotaError(`${folder.slice(folder.lastIndexOf('/', folder.lastIndexOf('/') - 1) + 1)} is not where it should be on the server`)
-      if (s.on) on.push(folder)
-    }
-    return on
+  /** Those of the folders where limits hold; all of them have to be there. but: without those of these that have this number */
+  async function limitable(folders: string[], but: { folders: string[]; number: number } = { folders: [], number: 0 }): Promise<string[]> {
+    const states = await statesOf(folders), gone = folders[states.indexOf(null)]
+    if (gone) throw new QuotaError(`${gone.slice(gone.lastIndexOf('/', gone.lastIndexOf('/') - 1) + 1)} is not where it should be on the server`)
+    return folders.filter((f, i) => states[i]!.on && !(states[i]!.number === but.number && but.folders.includes(f)))
   }
-  /** Puts all in them under the number */
-  async function number(e: Entry, folders: string[]): Promise<void> {
-    const on = await limitable(folders)
+  /** Puts all in them under the number. data: what in them has it too where the folder has it; that is not gone through again */
+  async function number(e: Entry, folders: string[], data: string[] = []): Promise<void> {
+    const on = await limitable([...folders, ...data], { folders: data, number: e.id })
     if (on.length) await tool(['number', String(e.id), ...on])
   }
 
@@ -340,10 +340,9 @@ export function createDiskQuota(o: { places: Places; file: string; tool: Tool; d
         if (whole) delete e.unfinished
         log(`${sandbox}, made before there were limits, has one now: ${Math.round(e.held!.bytes / 1024 ** 2)} MB, after ${Math.round((Date.now() - T0) / 1000)} s${whole ? '' : ', without some of its files until its next start'}: ${said.trim()}`)
       } else {
-        // What is in one that has its number has it too. It is not gone through again: its owner can fill it with a
+        // What is in a volume that has its number has it too. It is not gone through again: its owner can fill it with a
         // million files
-        for (const f of data) if ((await stateOf(f))?.number !== e.id) folders.push(f)
-        await number(e, folders)
+        await number(e, folders, data)
       }
       e.containers = [...e.containers.filter(c => c !== container && fs.existsSync(`${places.docker}/containers/${c}`)), container]
       save()

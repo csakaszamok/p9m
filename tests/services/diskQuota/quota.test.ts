@@ -134,6 +134,23 @@ describe('its volumes and its container', () => {
     expect(did('number')).toEqual([['1000000', `docker/containers/${ID}`, 'docker/overlay2/abc/work', 'docker/overlay2/abc/work-sysbox', 'docker/overlay2/abc/diff']])
     for (const volumes of [['p9m-b_docker_data'], ['../x'], 'p9m-a_x', [5]]) await expect(q.call('container', container({ volumes })), String(volumes)).rejects.toThrow(/not that sandbox's|not volumes/)
   })
+  it('looks at all of its folders at once: each run of the tool is one more that its start may wait for', async () => {
+    const volumes = ['docker_data', 'sandbox_opt', 'sandbox_root'].map(v => `p9m-a_${v}`)
+    make('docker/overlay2/abc/diff', 'docker/overlay2/abc/work', ...volumes.map(v => `docker/volumes/${v}/_data`))
+    fs.writeFileSync(at(`docker/overlay2/abc/diff/${MARK}`), '')
+    const q = quota()
+    await q.call('sandbox', { sandbox: 'p9m-a', fresh: true })
+    // Whether limits hold; the disks for its number; and again for its limit
+    expect(did('state')).toEqual([['docker/volumes'], ...Array(2).fill(['docker/volumes', 'containerd', 'sandboxes'])])
+    for (const volume of volumes) await q.call('volume', { sandbox: 'p9m-a', volume })
+    asked = []
+    await q.call('container', container({ volumes }))
+    expect(did('state')).toEqual([
+      [`docker/containers/${ID}`, 'docker/overlay2/abc/work', 'docker/overlay2/abc/work-sysbox', 'docker/overlay2/abc/diff', ...volumes.map(v => `docker/volumes/${v}/_data`), 'sandboxes/someone/p9m-a/ssh-host-keys'],
+      ['docker/volumes', 'containerd', 'sandboxes'],
+    ])
+    expect(did('number')).toHaveLength(1)
+  })
   it('is not done when its files are nowhere, or could not be numbered', async () => {
     const q = quota()
     await q.call('sandbox', { sandbox: 'p9m-a', fresh: true })

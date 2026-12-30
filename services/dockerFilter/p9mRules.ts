@@ -216,7 +216,7 @@ export const takesGatewayCommands = (labels: Labels, image: unknown): boolean =>
 export const mayAttach = (labels: Labels): boolean => !!labels[HELPER] && labels[PROJECT] === undefined
 
 /** Compose's name for a container it makes in another's place: the old one's short id, then the name */
-const REPLACING = /^[0-9a-f]{12}_/
+export const REPLACING = /^[0-9a-f]{12}_/
 
 /**
  * A project's container has its own name, as compose gives it, or that name behind the old one's short id while compose

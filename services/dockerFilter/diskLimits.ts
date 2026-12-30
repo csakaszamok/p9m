@@ -1,15 +1,17 @@
 /**
  * A new sandbox's disk limit, asked of p9m-quota (services/diskQuota) before anything of the sandbox can write: it gets
  * its number before its first volume is made, each volume is put under it while it is empty, and its container before
- * the first start. Without that the volume or the start is an error: no new sandbox runs without its limit where limits
- * hold. One that is not in p9m-quota's list was made before there were limits: it gets its number at its next start,
- * while it is stopped, and where that does not work it goes on as it was.
+ * the first start: begun as soon as Docker has made it, and what a start finds undone it does itself. Without that the
+ * volume or the start is an error: no new sandbox runs without its limit where limits hold. One that is not in
+ * p9m-quota's list was made before there were limits: it gets its number at its next start, while it is stopped, and
+ * where that does not work it goes on as it was.
  *
  * Only Node's standard library: this runs in the docker-filter container, beside the Docker socket.
  */
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
+import net from 'node:net'
 import { inTurn, type Listed, type Uses } from '../diskQuota/quota'
 import { parseMemory } from '../memorySize'
 import { dockerGet, type DockerAnswer } from './p9mHost'
@@ -22,15 +24,16 @@ export class NoLimit extends Error {
   constructor(readonly why: string, readonly how: 'failed' | 'not there' | 'unknown' = 'failed') { super(`the sandbox's disk limit could not be set: ${why}`) }
 }
 
-/**
- * A sandbox's own container (not those beside it, whose programs its user cannot make write). limit: the admin's, a
- * label; running: it is one that runs and is restarted; over: Docker has answered the start, or nobody waits for it
- */
-export interface Starting { id: string; sandbox: string; folder: string; limit: string | undefined; running: boolean; over: Promise<void> }
+/** A sandbox's own container (not those beside it, whose programs its user cannot make write). limit: the admin's, a label */
+export interface Limited { id: string; sandbox: string; folder: string; limit: string | undefined }
+/** running: it is one that runs and is restarted; over: Docker has answered the start, or nobody waits for it */
+export interface Starting extends Limited { running: boolean; over: Promise<void> }
 export interface DiskLimits {
   /** Before Docker makes a sandbox's volume. False: it has no limit; else `numbered` comes after Docker's answer */
   limited(sandbox: string): Promise<boolean>
   numbered(sandbox: string, volume: string, made: DockerAnswer): Promise<void>
+  /** After Docker made a container of a sandbox: its files get their number now, and its start need not wait for that. Never throws: where it does not work, the start does it */
+  made(c: Limited): Promise<void>
   /** Before a container of a sandbox starts */
   start(c: Starting): Promise<void>
   /** What each sandbox uses now, as the kernel counts it. Throws while p9m-quota, which limits them, does not answer */
@@ -111,6 +114,12 @@ export function diskLimits(o: { upstream: string; socket: string; file: string; 
     }
   }
 
+  /** Whether p9m-quota is there now */
+  const listens = () => new Promise<boolean>(resolve => {
+    const socket = net.connect(o.socket, () => { socket.destroy(); resolve(true) })
+    socket.on('error', () => resolve(false))
+  })
+
   async function volumesOf(sandbox: string): Promise<string[]> {
     const answer = await dockerGet(o.upstream, `/volumes?filters=${encodeURIComponent(JSON.stringify({ label: [`${PROJECT}=${sandbox}`] }))}`)
     if (answer.status !== 200 || !isObj(answer.body)) throw new Error('docker-filter cannot list volumes')
@@ -118,7 +127,7 @@ export function diskLimits(o: { upstream: string; socket: string; file: string; 
   }
 
   /** A container's own files, and those of its sandbox's volumes that have no number yet */
-  async function numberedAll({ id: container, sandbox, folder, limit, running }: Starting, timeout?: number): Promise<void> {
+  async function numberedAll({ id: container, sandbox, folder, limit, running }: Omit<Starting, 'over'>, timeout?: number): Promise<void> {
     const volumes = await volumesOf(sandbox)
     // Docker says nowhere which folder a container's own files are in: p9m-quota finds it by a file put there
     const mark = `.p9m-quota-${crypto.randomBytes(16).toString('hex')}`
@@ -128,7 +137,7 @@ export function diskLimits(o: { upstream: string; socket: string; file: string; 
   }
 
   /** What has to be done before this start: nothing, where nothing holds or an old one runs, whose files are in use */
-  function needs({ id, sandbox, running }: Starting): 'nothing' | 'room' | 'number' | 'old' {
+  function needs({ id, sandbox, running }: Omit<Starting, 'over'>): 'nothing' | 'room' | 'number' | 'old' {
     const now = list(), has = now?.sandboxes[sandbox]
     if (!now?.hard) return 'nothing'
     if (has && !has.unfinished) return has.containers.includes(id) ? 'room' : 'number'
@@ -171,6 +180,17 @@ export function diskLimits(o: { upstream: string; socket: string; file: string; 
       // Docker answers with the one that is there when the name is taken: another project's stays as it is
       const labels = isObj(made.body) && isObj(made.body.Labels) ? made.body.Labels : {}
       if (labels[PROJECT] === sandbox) await ask('volume', { sandbox, volume })
+    },
+    async made(c) {
+      const first = { ...c, running: false }
+      // A start that comes meanwhile waits for this one, and finds it done
+      await turns(c.sandbox, async () => {
+        if (needs(first) !== 'number') return
+        // Not waited for here, and nothing is put into the container that nobody would take out again
+        if (!await listens()) throw new NoLimit('p9m-quota is not running', 'not there')
+        await numberedAll(first)
+      }).catch((err: unknown) =>
+        o.log(`${c.sandbox}'s new container has no disk limit yet, its start sets it: ${err instanceof NoLimit ? err.why : err instanceof Error ? err.message : String(err)}`))
     },
     async start(c) {
       if (['nothing', 'room'].includes(needs(c))) return beforeStart(c)

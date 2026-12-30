@@ -47,13 +47,15 @@ let quotaAnswer: ((what: string) => Answer | null | Promise<Answer | null>) | nu
 let sandboxLabels: object
 let running: boolean
 let startMs: number
+/** Whether Docker makes a container that is asked for */
+let makes: boolean
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
 beforeEach(() => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9m-limits-'))
   cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }))
   file = path.join(dir, 'numbers.json')
-  seen = []; bodies = []; volumes = {}; quotaAnswer = null; sandboxLabels = {}; running = false; startMs = 0
+  seen = []; bodies = []; volumes = {}; quotaAnswer = null; sandboxLabels = {}; running = false; startMs = 0; makes = true
 })
 const listed = (sandboxes: object = {}, hard = true) => fs.writeFileSync(file, JSON.stringify({ hard, why: null, sandboxes }))
 const has = (...containers: string[]) => listed({ 'p9m-abc': { id: 1000000, limit: null, containers } })
@@ -79,6 +81,7 @@ async function filter({ quota = true, waitMs = 300 } = {}) {
       const { Name, Labels } = JSON.parse(body) as { Name: string; Labels: Record<string, string> }
       return { status: 201, body: { Name, Labels: volumes[Name] ??= Labels } }
     }
+    if (url.includes('/containers/create')) return makes ? { status: 201, body: { Id: ID((JSON.parse(body) as { Labels: Record<string, string> }).Labels['com.docker.compose.service'] === 'sandbox' ? 'a' : 'b'), Warnings: [] } } : { status: 409, body: { message: 'Conflict' } }
     if (act === 'start' && startMs) { await wait(startMs); running = true }
     return { status: act === 'archive' ? 200 : 204, body: {} }
   })
@@ -89,7 +92,7 @@ async function filter({ quota = true, waitMs = 300 } = {}) {
     if (what === 'sandbox' && a.fresh) has()
     return { status: 200, body: { limited: what !== 'sandbox' || a.fresh === true } }
   })
-  const host = { ...dockerHost({ upstream: docker, env: {}, self: () => 'self' }), ownProject: async () => 'p9m', isSandboxProject: async (p: string) => p === 'p9m-abc', sandboxesDir: '/opt/sandboxes', hostSandboxesDir: async () => '/srv/p9m/opt/sandboxes' }
+  const host = { ...dockerHost({ upstream: docker, env: {}, self: () => 'self' }), ownProject: async () => 'p9m', isSandboxProject: async (p: string) => p === 'p9m-abc', projectImages: async () => [], runtimeImages: ['ghcr.io/csakaszamok/foxglove:0.17.0-gvisor', 'ghcr.io/fatedier/frps:v0.62.1'], sandboxesDir: '/opt/sandboxes', hostSandboxesDir: async () => '/srv/p9m/opt/sandboxes' }
   const log = (l: string) => lines.push(l)
   const limits = diskLimits({ upstream: docker, socket, file, log, waitMs })
   const f = await startFilter({ upstream: docker, log, limits, listeners: [{ client: 'executor', path: executor, host, mode: 'enforce' }, { client: 'sablier', path: sablier, host, mode: 'enforce' }] })
@@ -283,6 +286,64 @@ describe("a sandbox's container", () => {
       if (who === 'p9m') expect([a.status, a.body]).toEqual([500, expect.stringContaining('files were not found')])
     }
     expect(seen.filter(s => s.includes('start'))).toEqual([])
+  })
+})
+
+describe("a sandbox's new container", () => {
+  const body = (service = 'sandbox') => (service === 'sandbox'
+    ? { Image: 'ghcr.io/csakaszamok/foxglove:0.17.0-gvisor', Labels: labels(service, { 'p9m.disk_limit': '51200m' }), HostConfig: { Runtime: 'gvisor' } }
+    : { Image: 'ghcr.io/fatedier/frps:v0.62.1', Labels: labels(service), User: '10004:10001', Cmd: ['-c', '/etc/frp/frps.toml'], HostConfig: { CapDrop: ['ALL'], SecurityOpt: ['no-new-privileges:true'] } })
+  const make = async (f: Awaited<ReturnType<typeof filter>>, service?: string, before = '') => (await f.p9m('POST', `/containers/create?name=${before}p9m-abc${service ? `-${service}` : ''}`, body(service))).status
+  const until = async (is: () => boolean) => { for (let i = 0; i < 200 && !is(); i++) await wait(10); expect(is()).toBe(true) }
+
+  it('is numbered as soon as Docker made it: who asked for it does not wait, but its start does', async () => {
+    has()
+    volumes['p9m-abc_docker_data'] = volume('docker_data').Labels
+    let done = false
+    quotaAnswer = async what => { if (what === 'container') { await wait(100); has(ID('a')); done = true } return { status: 200, body: { limited: true } } }
+    const f = await filter()
+    expect([await make(f), done]).toEqual([201, false])
+    await until(() => seen.includes('quota container'))
+    expect((await f.p9m('POST', '/containers/p9m-abc/start')).status).toBe(204)
+    expect([done, seen]).toEqual([true, ['docker POST /containers/create?name=p9m-abc', 'docker PUT /containers/ID/archive?path=%2F', 'quota container', 'quota start', 'docker POST /containers/ID/start']])
+    expect(bodies[0]).toEqual({ sandbox: 'p9m-abc', container: ID('a'), folder: 'someone/p9m-abc', mark: expect.stringMatching(/^\.p9m-quota-[0-9a-f]{32}$/), limit: 50 * GB, volumes: ['p9m-abc_docker_data'], stopped: true })
+  })
+  it('that did not work: its start does it again, and does not go on without it', async () => {
+    has()
+    quotaAnswer = () => ({ status: 500, body: { error: 'number: Input/output error' } })
+    const f = await filter()
+    expect(await make(f)).toBe(201)
+    await until(() => f.lines.includes("p9m-abc's new container has no disk limit yet, its start sets it: number: Input/output error"))
+    expect((await f.p9m('POST', '/containers/p9m-abc/start')).status).toBe(500)
+    expect(seen.filter(s => s === 'quota container')).toHaveLength(2)
+    quotaAnswer = null
+    expect((await f.p9m('POST', '/containers/p9m-abc/start')).status).toBe(204)
+    expect(seen.slice(-2)).toEqual(['quota container', 'docker POST /containers/ID/start'])
+  })
+  it('without p9m-quota it is not waited for: only a start waits until that is there', async () => {
+    has()
+    const f = await filter({ quota: false, waitMs: 60_000 })
+    expect(await make(f)).toBe(201)
+    await until(() => f.lines.some(l => l.startsWith("p9m-abc's new container has no disk limit yet, its start sets it: p9m-quota is not running")))
+    // Nothing would take the mark out of the container again
+    expect(seen.filter(s => s.includes('PUT'))).toEqual([])
+  })
+  it('not one from before the limits, one in the place of another, one beside it, one Docker did not make, or where nothing holds', async () => {
+    const f = await filter()
+    listed()
+    expect(await make(f)).toBe(201)
+    has()
+    // Compose renames it then, and may not start it
+    expect(await make(f, undefined, '0123456789ab_')).toBe(201)
+    expect([await make(f, 'frps'), f.lines.filter(l => l.startsWith('refused'))]).toEqual([201, []])
+    makes = false
+    expect(await make(f)).toBe(409)
+    makes = true
+    listed({ 'p9m-abc': { id: 1000000, limit: null, containers: [] } }, false)
+    expect(await make(f)).toBe(201)
+    await wait(50)
+    expect(seen.filter(s => !s.includes('/containers/create'))).toEqual([])
+    expect(f.lines.filter(l => l.includes('disk limit'))).toEqual([])
   })
 })
 
