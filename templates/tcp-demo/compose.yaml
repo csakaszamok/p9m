@@ -59,7 +59,7 @@ services:
       p9m.tcp: "true"
 
   ssh:
-    image: lscr.io/linuxserver/openssh-server:version-10.3_p1-r2@sha256:a4fbc36e47f31ff1c2283d010e71f8b6579e546b4cba90dde14610eeb710dc05
+    image: lscr.io/linuxserver/openssh-server:version-10.3_p1-r2@sha256:8dd932153acfe9701ede47c0ace689f1230494f891a12171be7ac88de77b5e4d
     container_name: ssh
     environment:
       PUID: "1000"
