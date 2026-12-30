@@ -615,7 +615,7 @@ setup_target() {
     READY+=("$t")
     say "Loading the images into the sandbox (${RUNTIME[$t]}) ..."
     docker save "p9mbench:$ID" "p9mbench-pg:$ID" | feed_ "$t" docker load >/dev/null || die "could not load the images into $t"
-    dock "$t" network create bench >/dev/null || die "could not make a network in $t"
+    dock "$t" network create ${INNER_MTU:+-o "com.docker.network.driver.mtu=$INNER_MTU"} bench >/dev/null || die "could not make a network in $t"
   fi
   local net; if [ "$t" = plain ]; then net=p9mbench-$ID; else net=bench; fi
   dock "$t" run -d --name "$(called "$t" srv)" ${own[@]+"${own[@]}"} --network "$net" --network-alias benchsrv --label p9m.access=public \
