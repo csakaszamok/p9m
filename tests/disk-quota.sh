@@ -135,6 +135,10 @@ listed || die "its container is not in the list: $(cat "$LIST")"
 ID=$(jq -r --arg s "$S" '.sandboxes[$s].id' "$LIST")
 [ "$(limit_now)" = $((20 * 1024 * 1024)) ] && pass "its limit is SANDBOX_DISK, 20 GB" || bad "its limit is $(limit_now) KB"
 all_numbered "after its first start"; image_files "after its first start"
+# Set while the containers beside it start: its own start had only to wait for the rest of that, if at all
+docker compose logs --no-color docker-filter | grep "$S's new container has no disk limit yet" && bad "its limit was not set before its start" || pass "its limit was set before its start asked for it"
+docker events --since "$T0" --until "$(date +%s)" --filter "container=$S" --format '{{.TimeNano}} {{.Action}}' |
+  awk '$2 == "create" { made = $1 } made && ($2 == "extract-to-dir" || $2 == "start") { printf "%s %d ms after it was made\n", $2, ($1 - made) / 1e6 }'
 # As 0.29.9 and 0.29.10 left it, woken by them. Only sysbox has anything in that folder
 W=$(folders | grep '/work-sysbox$')
 if [ -n "$(ls -A "$W")" ]; then

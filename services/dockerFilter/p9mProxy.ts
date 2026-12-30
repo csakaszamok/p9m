@@ -22,7 +22,7 @@ import { PROJECT, refuseTwins } from './refused'
 import { IMAGE_REF, isImageId, madeOn } from './imageRef'
 import { HOLDER, HOLDER_RULE, holderIsOf } from './systemVolumes'
 import { isOwnVolume } from './volumeNames'
-import { DISK_LIMIT, NoLimit, runs, type DiskLimits } from './diskLimits'
+import { DISK_LIMIT, NoLimit, runs, type DiskLimits, type Limited } from './diskLimits'
 import { dockerCall, dockerGet, type DockerAnswer } from './p9mHost'
 
 export type Mode = 'enforce' | 'report' | 'off'
@@ -50,9 +50,10 @@ const labelsOf = (v: unknown): Labels => (isObj(v) ? Object.fromEntries(Object.e
 
 /**
  * What goes to Docker, or the answer Docker already gave for a target it does not know (its own 404). starts: what a
- * start needs first; volume: the sandbox's volume that is made, for its disk limit; removes: the sandbox whose volume goes.
+ * start needs first; volume: the sandbox's volume that is made, for its disk limit; makes: the labels of the container that
+ * is made, for the same; removes: the sandbox whose volume goes.
  */
-type Decision = { url: string; body: Buffer | 'as it came'; name: string; starts?: (res: http.ServerResponse) => Promise<void>; volume?: { sandbox: string; name: string }; removes?: string } | { answer: DockerAnswer }
+type Decision = { url: string; body: Buffer | 'as it came'; name: string; starts?: (res: http.ServerResponse) => Promise<void>; volume?: { sandbox: string; name: string }; makes?: Labels; removes?: string } | { answer: DockerAnswer }
 
 function logPath(url: string): string {
   const q = url.indexOf('?')
@@ -91,14 +92,27 @@ async function byImageId(o: P9mOptions, kept: Obj): Promise<Obj> {
   return isImageId(id) ? made(id) : kept
 }
 
+/** A container as the disk limits know it; null: it is not a sandbox's own */
+async function limitedOf({ id, labels }: { id: string; labels: Labels }, host: Places): Promise<Limited | null> {
+  if (!mayExec(labels)) return null
+  const sandbox = labels[PROJECT], folder = await folderOf(labels, host)
+  return sandbox && folder ? { id, sandbox, folder, limit: labels[DISK_LIMIT] } : null
+}
+
 /** Before a container starts: a sandbox's own has its files under the sandbox's disk limit. res: the start's answer. Throws NoLimit */
 export async function limitFirst(o: { limits?: DiskLimits }, found: { id: string; labels: Labels; running: boolean }, host: Places, res: http.ServerResponse): Promise<void> {
-  if (!o.limits || !mayExec(found.labels)) return
-  const sandbox = found.labels['com.docker.compose.project'], folder = await folderOf(found.labels, host)
-  if (!sandbox || !folder) return
-  await o.limits.start({ id: found.id, sandbox, folder, limit: found.labels[DISK_LIMIT], running: found.running,
+  const limited = o.limits && await limitedOf(found, host)
+  if (!limited) return
+  await o.limits!.start({ ...limited, running: found.running,
     // Its client may be gone already
     over: res.closed ? Promise.resolve() : new Promise(resolve => res.once('close', resolve)) })
+}
+
+/** The same work, begun once Docker has made the container: other containers start before it, and its start finds it done */
+async function limitEarly(o: P9mOptions, labels: Labels, { status, body }: DockerAnswer): Promise<void> {
+  if (!o.limits || status !== 201 || !isObj(body) || typeof body.Id !== 'string') return
+  const limited = await limitedOf({ id: body.Id, labels }, o.host)
+  if (limited) await o.limits.made(limited)
 }
 
 /** Purgatorium's own container, or (for the calls that allow it) one of its own stack. Returns whether it is the latter. */
@@ -223,7 +237,7 @@ export async function decide(o: P9mOptions, method: string, url: string, rawBody
     kept.Container = joining.id
   }
   const project = route.body === 'volume' ? labelsOf(kept.Labels)['com.docker.compose.project'] : undefined
-  return { url: to(path), body: Buffer.from(JSON.stringify(kept)), name: route.name, volume: project ? { sandbox: project, name: String(kept.Name) } : undefined }
+  return { url: to(path), body: Buffer.from(JSON.stringify(kept)), name: route.name, volume: project ? { sandbox: project, name: String(kept.Name) } : undefined, makes: route.body === 'create' ? labelsOf(kept.Labels) : undefined }
 }
 
 function sendJson(res: http.ServerResponse, status: number, body: unknown): void {
@@ -248,9 +262,9 @@ function requestHeaders(req: http.IncomingMessage): http.OutgoingHttpHeaders {
 
 /**
  * The request to Docker and Docker's answer back, as they are. `body`: what to send instead of the request's own (JSON
- * the filter wrote, or nothing); null: its own.
+ * the filter wrote, or nothing); null: its own. told: is given Docker's answer too, a short one, once it is all there.
  */
-function pass(o: P9mOptions, req: http.IncomingMessage, res: http.ServerResponse, url: string, body: Buffer | null): void {
+function pass(o: P9mOptions, req: http.IncomingMessage, res: http.ServerResponse, url: string, body: Buffer | null, told?: (answer: DockerAnswer) => void): void {
   const headers = requestHeaders(req)
   if (body?.length) headers['content-type'] = 'application/json'
   else if (!body && req.headers['content-type'] !== undefined) headers['content-type'] = req.headers['content-type']
@@ -265,6 +279,14 @@ function pass(o: P9mOptions, req: http.IncomingMessage, res: http.ServerResponse
     res.flushHeaders()
     answer.pipe(res)
     answer.on('error', () => res.destroy())
+    if (!told) return
+    const chunks: Buffer[] = []
+    answer.on('data', (c: Buffer) => chunks.push(c))
+    answer.on('end', () => {
+      let said: unknown = null
+      try { said = JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch { /* not JSON: an error page */ }
+      told({ status: answer.statusCode ?? 502, body: said })
+    })
   })
   up.on('error', (err: NodeJS.ErrnoException) => {
     if (res.headersSent) { res.destroy(); return }
@@ -329,7 +351,7 @@ export function p9mHandler(o: P9mOptions, first: Set<string> = new Set()) {
         await decision.starts?.(res)
         // A client that went away meanwhile wants nothing done any more
         if (res.closed) return
-        const { volume, removes } = decision
+        const { volume, makes, removes } = decision
         // Its number is free once the last one is gone: not something its remover waits for
         if (removes && o.limits) res.once('finish', () => { if (res.statusCode < 300) void o.limits!.removed(removes).catch((err: unknown) => o.log(`error ${logPath(url)}: ${err instanceof Error ? err.message : 'error'}`)) })
         if (volume && o.limits && await o.limits.limited(volume.sandbox)) {
@@ -338,7 +360,9 @@ export function p9mHandler(o: P9mOptions, first: Set<string> = new Set()) {
           sendJson(res, made.status, made.body)
           return
         }
-        pass(o, req, res, decision.url, decision.body === 'as it came' ? null : decision.body)
+        pass(o, req, res, decision.url, decision.body === 'as it came' ? null : decision.body, makes && o.limits
+          ? answer => { limitEarly(o, makes, answer).catch((err: unknown) => o.log(`error ${logPath(url)}: ${err instanceof Error ? err.message : 'error'}`)) }
+          : undefined)
       } catch (err) {
         if (err instanceof NoLimit) {
           o.log(`stopped p9m ${method} ${logPath(url)}: ${err.message}`)
