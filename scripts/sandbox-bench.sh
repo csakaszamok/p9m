@@ -55,7 +55,7 @@ whole() { [[ "$2" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$2" -ge "$3" ] && [ "$2" -le "$4
 
 # No command may take longer (seconds)
 LIMIT=300
-NOTES=() SANDBOXES=() READY=() ID='' TMP='' SLICE='' PULLED=() OUT='' ROUNDS=3 SECS=3 FILE_MB=512 ONLY='' DRY=false NATIVE=() NATIVE_SLICE='' ROOT='' PGROOT=''
+NOTES=() SANDBOXES=() READY=() ID='' TMP='' SLICE='' PULLED=() OUT='' ROUNDS=3 SECS=3 FILE_MB=512 ONLY='' DRY=false NATIVE=() NATIVE_SLICE='' ROOT='' PGROOT='' PGSTEP=''
 declare -A VIA RUNTIME APP WEB REACHES DATA VM
 
 # --- What runs inside the containers ----------------------------------------------------------------------------------
@@ -538,8 +538,8 @@ nat() {
     -E PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin -E LANG=en_US.utf8 "$@" </dev/null
 }
 nat_run() { nat --wait --pipe -p "RuntimeMaxSec=$LIMIT" -p "RootDirectory=$ROOT" "$@"; }
-# As the user postgres of its image
-nat_pg() { nat --wait --pipe -p "RuntimeMaxSec=$LIMIT" -p "RootDirectory=$PGROOT" -p User=70 -p Group=70 /bin/sh /run.sh "$@"; }
+# As the user postgres of its image (systemd's User= takes only this machine's own users)
+nat_pg() { nat --wait --pipe -p "RuntimeMaxSec=$LIMIT" -p "RootDirectory=$PGROOT" /bin/sh /run.sh "$PGSTEP" postgres "$@"; }
 # root_of CONTAINER NAME: its files in a new volume, so on the same disk as Docker's own; prints the folder
 root_of() {
   local d
@@ -566,9 +566,10 @@ setup_native() {
   docker create --name "p9mbench-$ID-pgroot" --label "$LABEL=$ID" "p9mbench-pg:$ID" </dev/null >/dev/null &&
     PGROOT=$(root_of "p9mbench-$ID-pgroot" pgroot) && mkdir "$PGROOT/data" && chown 70:70 "$PGROOT/data" && chmod 700 "$PGROOT/data" ||
     die "could not unpack Postgres"
-  nat_pg initdb -D /data -U postgres --auth=trust >/dev/null 2>>"$TMP/errors" || die "could not make a database on the machine itself: $(tail -n 1 "$TMP/errors")"
-  nat "--unit=p9mbench-$ID-pg" -p "RootDirectory=$PGROOT" -p User=70 -p Group=70 \
-    /bin/sh /run.sh postgres -D /data -c listen_addresses= -c unix_socket_directories=/tmp || die "could not start Postgres on the machine itself"
+  PGSTEP=gosu; [ -x "$PGROOT/usr/local/bin/gosu" ] || PGSTEP=su-exec
+  nat_pg initdb -D /data -U postgres --auth=trust >"$TMP/initdb" 2>&1 || die "could not make a database on the machine itself: $(tail -n 3 "$TMP/initdb")"
+  nat "--unit=p9mbench-$ID-pg" -p "RootDirectory=$PGROOT" \
+    /bin/sh /run.sh "$PGSTEP" postgres postgres -D /data -c listen_addresses= -c unix_socket_directories=/tmp || die "could not start Postgres on the machine itself"
   for _ in $(seq 60); do nat_pg pg_isready -q -h /tmp && break; sleep 1; done
   nat_pg pgbench -h /tmp -U postgres -i -s 10 -q postgres >/dev/null 2>>"$TMP/errors" ||
     note "${RUNTIME[native]}: Postgres could not be filled: $(tail -n 1 "$TMP/errors" | cut -c1-200)"
