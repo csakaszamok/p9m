@@ -440,11 +440,11 @@ case $1 in
   lan)
     stream lan_mbit benchsrv 5201
     http lan 1 http://benchsrv:8090/ ;;
-  out) # ADDRESS WEB_PORT IPERF_PORT
-    stream out_up "$2" "$4"
-    stream out_down "$2" "$4" -R
-    http out 1 "http://$2:$3/"
-    fresh out_new "http://$2:$3/" ;;
+  out) # NAME ADDRESS WEB_PORT IPERF_PORT
+    stream "$2_up" "$3" "$5"
+    stream "$2_down" "$3" "$5" -R
+    http "$2" 1 "http://$3:$4/"
+    fresh "$2_new" "http://$3:$4/" ;;
   web) # NAME URL [HOST]
     download "$2_mb" "$3big" "${4:-}"
     http "$2" 1 "$3" "${4:-}"
@@ -481,7 +481,7 @@ CONF
     while :; do iperf3 -s ${ADDR:+-B $ADDR} -p "${IPERF:-5201}"; sleep 1; done >/dev/null 2>&1 &
     exec nginx -c /tmp/nginx.conf ;;
   versions)
-    { fio --version; iperf3 --version | head -n 1 | cut -d' ' -f1,2; nginx -v 2>&1 | sed 's/.*: //'; wrk -v 2>&1 | head -n 1 | cut -d' ' -f1,2; } | paste -sd ',' - ;;
+    apk list -I fio iperf3 nginx wrk 2>/dev/null | cut -d' ' -f1 | paste -sd ' ' - ;;
   *) echo "unknown: $1" >&2; exit 2 ;;
 esac
 exit 0
@@ -504,7 +504,7 @@ cleanup() {
     say "Removing what it made ..."
     for s in ${READY[@]+"${READY[@]}"}; do
       # The sandbox was empty before: these are this script's, by their names
-      in_ "$s" docker rm -f -v benchmain benchsrv benchpg >/dev/null 2>&1
+      in_ "$s" docker rm -f -v benchmain benchnet benchsrv benchpg >/dev/null 2>&1
       in_ "$s" docker volume rm benchvol benchpgdata >/dev/null 2>&1
       in_ "$s" docker network rm bench >/dev/null 2>&1
       in_ "$s" docker rmi "p9mbench:$ID" "p9mbench-pg:$ID" >/dev/null 2>&1
@@ -570,6 +570,9 @@ setup_target() {
     --tmpfs /www:size=300m -p "$publish" "p9mbench:$ID" sh /opt/p9mbench/inside.sh serve >/dev/null || die "could not start the server (${RUNTIME[$t]})"
   dock "$t" run -d --name "$(called "$t" main)" ${own[@]+"${own[@]}"} --network "$net" -v "$(called "$t" vol):/vol" \
     "p9mbench:$ID" sleep 1000000 >/dev/null || die "could not start the measuring container (${RUNTIME[$t]})"
+  # A second one without a network of its own, on that of the sandbox (of the host): what the inner bridge costs
+  ! wanted out || dock "$t" run -d --name "$(called "$t" net)" ${own[@]+"${own[@]}"} --network host "p9mbench:$ID" sleep 1000000 >/dev/null ||
+    die "could not start the container on the host's network (${RUNTIME[$t]})"
   if [ "$t" = plain ]; then
     x=$(cat "/sys/fs/cgroup/$SLICE/cpu.max" 2>/dev/null)
     [ "$x" = "$((NANO / 10000)) 100000" ] && [ "$(cat "/sys/fs/cgroup/$SLICE/memory.max")" = "$MEMORY" ] ||
@@ -608,14 +611,28 @@ pg_tps() { # TARGET ROUND NAME OPTIONS...
 # client KIND ARGS...: inside.sh outside the sandbox: on the host's own network (host), or beside the sandbox's tunnel (frp)
 client() { local k=$1; shift; timeout "$LIMIT" docker exec -e "S=$SECS" "p9mbench-$ID-$k" sh /opt/p9mbench/inside.sh "$@" </dev/null; }
 
+# limited TARGET ROUND NAME CMD...: runs CMD, and keeps in how many of the CPU limit's periods (100 ms) the limit stopped it
+periods() {
+  local d; if [ "$1" = plain ]; then d=/sys/fs/cgroup/$SLICE; else d=$(cgroup_of "$1"); fi
+  awk '$1 == "nr_periods" { p = $2 } $1 == "nr_throttled" { n = $2 } END { print p + 0, n + 0 }' "$d/cpu.stat"
+}
+limited() {
+  local t=$1 round=$2 name=$3 a b; shift 3
+  read -r -a a < <(periods "$t"); "$@"; read -r -a b < <(periods "$t")
+  [ "${b[0]}" = "${a[0]}" ] || printf '%s\t%s\t%s\t%s\n' "$t" "$round" "$name" $(((b[1] - a[1]) * 100 / (b[0] - a[0]))) >>"$TMP/samples"
+}
+
 one_round() {
   local t=$1 r=$2 port d x
   say "Round $r: ${RUNTIME[$t]}"
   wanted cpu && inside "$t" "$r" cpu
   wanted ram && inside "$t" "$r" ram
   wanted sys && inside "$t" "$r" sys
-  wanted lan && inside "$t" "$r" lan
-  if wanted out && [ -n "${REACHES[$t]:-}" ]; then inside "$t" "$r" out "$PEER" "$PEER_WEB" "$PEER_IPERF"; fi
+  wanted lan && limited "$t" "$r" lan_limit inside "$t" "$r" lan
+  if wanted out && [ -n "${REACHES[$t]:-}" ]; then
+    limited "$t" "$r" out_limit inside "$t" "$r" out out "$PEER" "$PEER_WEB" "$PEER_IPERF"
+    measure "$t" "$r" "outwards from the sandbox's own network" dock "$t" exec -e "S=$SECS" "$(called "$t" net)" sh /opt/p9mbench/inside.sh out net "$PEER" "$PEER_WEB" "$PEER_IPERF"
+  fi
   if wanted in; then
     if [ "$t" = plain ]; then
       port=$(docker port "$(called plain srv)" 8090 </dev/null | head -n 1); port=${port##*:}
@@ -638,8 +655,8 @@ one_round() {
     inside "$t" "$r" files /opt/files layer
   fi
   if wanted db; then
-    pg_tps "$t" "$r" db_write
-    pg_tps "$t" "$r" db_read -S
+    limited "$t" "$r" db_write_limit pg_tps "$t" "$r" db_write
+    limited "$t" "$r" db_read_limit pg_tps "$t" "$r" db_read -S
   fi
   if wanted shell && [ "$t" != plain ]; then
     d=/srv/p9mbench-$ID
@@ -707,11 +724,18 @@ Memory|rest_cpu_helpers|its helpers at rest|% of a CPU|less
 Network|lan_mbit|between two containers, one stream|Mbit/s|more
 Network|lan_p50|... an answer over HTTP, the middle one|µs|less
 Network|lan_p99|... the slowest 1 %|µs|less
+Network|lan_limit|... of the time, stopped by the CPU limit|% of its periods|less
 Network|out_up|outwards through the firewall, sending|Mbit/s|more
 Network|out_down|... receiving|Mbit/s|more
 Network|out_p50|... an answer over HTTP, the middle one|µs|less
 Network|out_p99|... the slowest 1 %|µs|less
 Network|out_new|... with a new connection for each|ms|less
+Network|out_limit|... of the time, stopped by the CPU limit|% of its periods|less
+Network|net_up|outwards from a container on network_mode: host, sending|Mbit/s|more
+Network|net_down|... receiving|Mbit/s|more
+Network|net_p50|... an answer over HTTP, the middle one|µs|less
+Network|net_p99|... the slowest 1 %|µs|less
+Network|net_new|... with a new connection for each|ms|less
 Network|in_mb|inwards through Traefik and the tunnel, a download|MB/s|more
 Network|in_p50|... an answer over HTTP, the middle one|µs|less
 Network|in_p99|... the slowest 1 %|µs|less
@@ -737,7 +761,9 @@ Disk, the container'"'"'s own layer|layer_stat|... looked at|1/s|more
 Disk, the container'"'"'s own layer|layer_read|... read|1/s|more
 Disk, the container'"'"'s own layer|layer_delete|... removed|1/s|more
 A database (Postgres, 4 clients)|db_write|transactions that write|1/s|more
-A database (Postgres, 4 clients)|db_read|transactions that only read|1/s|more'
+A database (Postgres, 4 clients)|db_write_limit|... of the time, stopped by the CPU limit|% of its periods|less
+A database (Postgres, 4 clients)|db_read|transactions that only read|1/s|more
+A database (Postgres, 4 clients)|db_read_limit|... of the time, stopped by the CPU limit|% of its periods|less'
 
 # tables SUFFIX: a table for each resource; SUFFIX /shell: the sandbox itself instead of its Docker
 tables() {
@@ -784,7 +810,7 @@ cpu_time() { awk '$1 == "cpu" { for (i = 2; i <= 9; i++) t += $i; print t, $6, $
 report() {
   local now steal x t cap
   read -r -a now < <(cpu_time)
-  steal=$(awk -v a="${CPU0[0]}" -v b="${now[0]}" -v c="${CPU0[2]}" -v d="${now[2]}" 'BEGIN { printf "%.1f", b > a ? (d - c) * 100 / (b - a) : 0 }')
+  steal=$(awk -v a="${CPU0[0]}" -v b="${now[0]}" -v c="${CPU0[2]}" -v d="${now[2]}" 'BEGIN { printf "%.1f", (b > a ? (d - c) * 100 / (b - a) : 0) }')
   echo "## Inside a sandbox, beside plain Docker on the same host"
   echo
   echo "The median of $ROUNDS rounds, the smallest and the largest in brackets. Beside plain: how much more or less than plain Docker."
@@ -796,7 +822,8 @@ report() {
     x=$(docker inspect -f '{{.HostConfig.Runtime}}' "$t" </dev/null)
     x=$(docker info --format '{{json .Runtimes}}' </dev/null | grep -o "\"$x\":{[^}]*" | sed -n 's/.*"path":"\([^"]*\)".*/\1/p')
     cap=$("${x:-false}" --version 2>/dev/null | tr '\n' ' ' | tr -s ' \t' ' ' | cut -c1-120)
-    echo "- ${RUNTIME[$t]}: $(docker inspect -f '{{.Config.Image}}' "$t" </dev/null), its Docker $(in_ "$t" docker version -f '{{.Server.Version}}' 2>/dev/null) with $(in_ "$t" docker info -f '{{.Driver}}' 2>/dev/null)${cap:+; $cap}"
+    # Purgatorium makes a container by its image's ID: its name from the image
+    echo "- ${RUNTIME[$t]}: $(docker image inspect -f '{{index .RepoTags 0}}' "$(docker inspect -f '{{.Image}}' "$t" </dev/null)" </dev/null 2>/dev/null), its Docker $(in_ "$t" docker version -f '{{.Server.Version}}' 2>/dev/null) with $(in_ "$t" docker info -f '{{.Driver}}' 2>/dev/null)${cap:+; $cap}"
   done
   echo "- Limits of each side: $(awk -v n="$NANO" 'BEGIN { printf "%g", n / 1e9 }') CPUs, $((MEMORY / 1048576)) MB of memory; a program in it sees $(for t in plain "${SANDBOXES[@]}"; do printf '%s CPUs (%s) ' "$(dock "$t" exec "$(called "$t" main)" nproc 2>/dev/null)" "${RUNTIME[$t]}"; done)"
   echo "- Huge pages: $(sed 's/.*\[\(.*\)\].*/\1/' /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null) for programs, $(sed 's/.*\[\(.*\)\].*/\1/' /sys/kernel/mm/transparent_hugepage/shmem_enabled 2>/dev/null) for shared memory (which gVisor gives its programs)"
