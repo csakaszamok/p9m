@@ -56,7 +56,7 @@ Only an admin allows a private address, an address of the host's own, or a range
 
 A change to the never list holds from the next connection. When its addresses or ranges change, every running gateway of a sandbox in monitor mode is restarted with the new list (open connections are cut); block mode needs no restart.
 
-**Firewall off.** For a sandbox that needs UDP, or ping beyond what an admin allows ([Ping](#ping-the-admin)), an admin can take it off its gateway: **Firewall off** on its **Outgoing** tab (`PATCH /sandboxes/:name/egress` with `{"gateway": false}`). Nothing it sends out is then filtered, and its tab says so. **Firewall on** brings it back, with the rules it had. Either way its containers are made anew: running programs stop, and a running sandbox starts again at once. Not while it is locked, held or being created or deleted.
+**Firewall off.** For a sandbox that needs UDP, or ping beyond what an admin allows ([Ping](#ping-the-admin)), an admin can take it off its gateway: **Firewall off** on its **Outgoing** tab (`PATCH /sandboxes/:name/egress` with `{"gateway": false}`). Nothing it sends out is then filtered, and its tab says so. **Firewall on** brings it back, with the rules it had. Either way its containers are made anew: running programs stop, and a running sandbox starts again at once. On `gvisor`, make the networks inside it anew after **Firewall off** ([why](https://csakaszamok.github.io/p9m/0.29/runtimes-templates/#the-gvisor-runtime)). Not while it is locked, held or being created or deleted.
 
 ## Ping: the admin
 

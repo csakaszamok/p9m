@@ -212,7 +212,7 @@ You can also run Purgatorium in a Linux virtual machine, with gVisor: [Windows w
 
 ## sysbox, for sandboxes with a busy database
 
-A database is 3 to 5 times slower on gVisor than on [sysbox](https://github.com/nestybox/sysbox), and pulls and builds take about twice as long. For sandboxes where that matters, install sysbox too, 0.7.0 or newer, better 0.7.2 ([why, and how to update](#update-sysbox)). New sandboxes still run on gVisor: pick `sysbox` for a sandbox when you create it, or set `DEFAULT_RUNTIME=sysbox` in `.env`. A server with sysbox alone works too: its new sandboxes run on sysbox, and Purgatorium says in its log and on the admin's Overview that gVisor is not installed.
+A database is 3 to 8 times slower on gVisor than on [sysbox](https://github.com/nestybox/sysbox), and pulls and builds take about twice as long. For sandboxes where that matters, install sysbox too, 0.7.0 or newer, better 0.7.2 ([why, and how to update](#update-sysbox)). New sandboxes still run on gVisor: pick `sysbox` for a sandbox when you create it, or set `DEFAULT_RUNTIME=sysbox` in `.env`. A server with sysbox alone works too: its new sandboxes run on sysbox, and Purgatorium says in its log and on the admin's Overview that gVisor is not installed.
 
 ## Update sysbox
 
@@ -1222,7 +1222,7 @@ It can change and delete all of them, and it can leave something there that you 
 
 **An app you start in it gets an address**, as in every sandbox: publish its port on all interfaces (`-p 8080:8080`), and the sandbox's page in the console shows the link. The sandbox is like any other there too: you can put it to sleep, limit it or archive it. An archive or a backup of the sandbox does not have the files of the folder.
 
-**Speed.** The sandbox runs on gVisor, where pulls and builds take about twice as long as on sysbox, and databases are [3 to 5 times slower](https://csakaszamok.github.io/p9m/0.29/runtimes-templates/#gvisor-known-limits). How long `npm install` or a build takes in a mounted folder is not measured yet.
+**Speed.** The sandbox runs on gVisor, where pulls and builds take about twice as long as on sysbox, and databases are [3 to 8 times slower](https://csakaszamok.github.io/p9m/0.29/runtimes-templates/#gvisor-known-limits). How long `npm install` or a build takes in a mounted folder is not measured yet.
 
 ## Which folders it takes
 
@@ -1276,6 +1276,7 @@ A `gvisor` sandbox (`runtimes/gvisor.yaml`, the image `ghcr.io/csakaszamok/foxgl
 - Docker's embedded DNS cannot be reached from gVisor, so each sandbox gets a small CoreDNS container (`<name>-dns`) on its own network, a `/28` of `SANDBOX_SUBNET_POOL`, as a `kata` sandbox does.
 - On Docker Desktop the sandbox is on the same closed network behind the [egress gateway](https://csakaszamok.github.io/p9m/0.29/egress/#the-gateway) as on Linux: the host has no address or interface on it. An older Docker Desktop that cannot make that network (`macvlan`) starts no such sandbox, and Purgatorium says to update it.
 - The inner Docker uses the legacy iptables, its own image store (not containerd's) and no IPv6 rules.
+- The inner Docker's networks take packets of up to 65000 bytes, not 1500, as gVisor passes many small ones on slowly. A sandbox made earlier keeps 1500: there, give the network the size in your compose file (`driver_opts: { com.docker.network.driver.mtu: "65000" }`) and make it anew (`docker compose down`, then `up`). Without the [egress gateway](https://csakaszamok.github.io/p9m/0.29/egress/#the-gateway) (`EGRESS_FIREWALL=off`, or [**Firewall off**](https://csakaszamok.github.io/p9m/0.29/egress/#the-admins-limits-settings-outgoing-traffic)) new networks have 1500, and should keep it: an upload to some servers would begin 3 seconds late. When a sandbox loses its gateway later, its networks keep the size they were made with: make them anew the same way.
 - What you install or change in the sandbox outside its volumes is kept over a sleep, as on `sysbox`, and goes when the container is made anew, as on `sysbox`.
 
 ### gVisor: processes and memory
@@ -1291,7 +1292,8 @@ gVisor spends about two of the host's tasks on each process in a sandbox, and wh
 
 ### gVisor: known limits
 
-- **Databases are slower:** writes 3 to 4 times slower than plain Docker, reads about 5 times (measured with Postgres and 4 clients on a GitHub runner, in December 2026, before gVisor ran with `--overlay2=none`). For a database server, use `sysbox`.
+- **Databases are slower:** writes 3 to 6 times slower than plain Docker, reads 4 to 8 times (measured with Postgres and 4 clients on several GitHub runners, in December 2026). For a database server, use `sysbox`.
+- **A container sends data out at 300 to 600 Mbit/s** when it opens the connection itself, for example to upload a backup (measured on the same runners; two containers talk at over 10 000 on networks with big packets, at about 2 000 on others). What your app answers its visitors goes another way, and is faster.
 - **3000 processes and threads per container** in the sandbox. Containers started by another `runc` than the image's (a `docker buildx create` builder, Docker-in-Docker, kind or k3s in an inner container) have no limit of ours.
 - **A program that eats all the memory in an inner container restarts the whole sandbox.**
 - **A program that needs a system call gVisor does not have fails.** gVisor's list: [supported system calls](https://gvisor.dev/docs/user_guide/compatibility/linux/amd64/).
@@ -1326,7 +1328,7 @@ What differs from `kata`:
 
 ## Adding a runtime
 
-**Runtimes** are `runtimes/<name>.yaml`: a `description`, the sandbox's own `docker_compose` (the DinD container, frps, socat, and their Traefik and Sablier labels) and an optional `daemon_json`.
+**Runtimes** are `runtimes/<name>.yaml`: a `description`, the sandbox's own `docker_compose` (the DinD container, frps, socat, and their Traefik and Sablier labels) and an optional `daemon_json` (settings of its Docker; more of them under `egress.daemon_json`, for a sandbox behind the [egress gateway](https://csakaszamok.github.io/p9m/0.29/egress/#the-gateway) only, where a key replaces the same one of `daemon_json`).
 
 **A runtime of your own** goes beside the shipped ones, in a folder that `p9m`, `p9m-executor` and `docker-filter` all have at `/app/runtimes`. The folder replaces the image's, so it must hold the shipped files too. In the folder of `docker-compose.yml`, with the version you run:
 
@@ -2245,7 +2247,7 @@ Only an admin allows a private address, an address of the host's own, or a range
 
 A change to the never list holds from the next connection. When its addresses or ranges change, every running gateway of a sandbox in monitor mode is restarted with the new list (open connections are cut); block mode needs no restart.
 
-**Firewall off.** For a sandbox that needs UDP, or ping beyond what an admin allows ([Ping](#ping-the-admin)), an admin can take it off its gateway: **Firewall off** on its **Outgoing** tab (`PATCH /sandboxes/:name/egress` with `{"gateway": false}`). Nothing it sends out is then filtered, and its tab says so. **Firewall on** brings it back, with the rules it had. Either way its containers are made anew: running programs stop, and a running sandbox starts again at once. Not while it is locked, held or being created or deleted.
+**Firewall off.** For a sandbox that needs UDP, or ping beyond what an admin allows ([Ping](#ping-the-admin)), an admin can take it off its gateway: **Firewall off** on its **Outgoing** tab (`PATCH /sandboxes/:name/egress` with `{"gateway": false}`). Nothing it sends out is then filtered, and its tab says so. **Firewall on** brings it back, with the rules it had. Either way its containers are made anew: running programs stop, and a running sandbox starts again at once. On `gvisor`, make the networks inside it anew after **Firewall off** ([why](https://csakaszamok.github.io/p9m/0.29/runtimes-templates/#the-gvisor-runtime)). Not while it is locked, held or being created or deleted.
 
 ## Ping: the admin
 
@@ -4154,7 +4156,7 @@ New sandboxes run on [gVisor](https://csakaszamok.github.io/p9m/0.29/runtimes-te
 - **An `.env` with its own `ALLOWED_RUNTIMES` without `gvisor`** keeps gVisor out: add `gvisor` to it.
 - **An `.env` that names a `DEFAULT_RUNTIME`** keeps it.
 
-**What it costs**, where new sandboxes run on gVisor instead of sysbox: databases are 3 to 5 times slower, pulls and builds take about twice as long, and an idle sandbox takes about 400 MB of memory instead of 180. For a sandbox that needs the speed, pick `sysbox` when you create it; for all of them, set `DEFAULT_RUNTIME=sysbox` in `.env`.
+**What it costs**, where new sandboxes run on gVisor instead of sysbox: databases are 3 to 8 times slower, pulls and builds take about twice as long, and an idle sandbox takes about 400 MB of memory instead of 180. For a sandbox that needs the speed, pick `sysbox` when you create it; for all of them, set `DEFAULT_RUNTIME=sysbox` in `.env`.
 
 **If `HOST_MOUNT_ROOTS` names a folder inside another one of the list** (`/srv/media,/srv/media/films`): it is mounted from the wider one now. So is one that you replace by a wider one there. At the first start Purgatorium makes the sandboxes that have such a folder anew, with the same folders in the same places; the log of `p9m-executor` names the entry. A disk mounted below the narrower one is not seen from the wider one: such a sandbox cannot be made anew. **Then it does not start until the entry is changed:** one that runs is stopped at the first start, and the reason is on its page and in the log of `p9m-executor`. So it is with one that cannot be made anew for another reason, such as a link in the folder that leads out of the wider one, or a service added to its `docker-compose.yml` by hand. Name the folders one by one in place of the wider one, `HOST_MOUNT_ROOTS=/srv/media/films,/srv/media/music`, and run `docker compose up -d`: a sandbox that ran is started again by itself, unless you locked it meanwhile. It does not help to take out only the narrower one, since its folders are mounted from the wider one either way. All other sandboxes start as before.
 

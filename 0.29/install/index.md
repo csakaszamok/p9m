@@ -204,7 +204,7 @@ You can also run Purgatorium in a Linux virtual machine, with gVisor: [Windows w
 
 ## sysbox, for sandboxes with a busy database
 
-A database is 3 to 5 times slower on gVisor than on [sysbox](https://github.com/nestybox/sysbox), and pulls and builds take about twice as long. For sandboxes where that matters, install sysbox too, 0.7.0 or newer, better 0.7.2 ([why, and how to update](#update-sysbox)). New sandboxes still run on gVisor: pick `sysbox` for a sandbox when you create it, or set `DEFAULT_RUNTIME=sysbox` in `.env`. A server with sysbox alone works too: its new sandboxes run on sysbox, and Purgatorium says in its log and on the admin's Overview that gVisor is not installed.
+A database is 3 to 8 times slower on gVisor than on [sysbox](https://github.com/nestybox/sysbox), and pulls and builds take about twice as long. For sandboxes where that matters, install sysbox too, 0.7.0 or newer, better 0.7.2 ([why, and how to update](#update-sysbox)). New sandboxes still run on gVisor: pick `sysbox` for a sandbox when you create it, or set `DEFAULT_RUNTIME=sysbox` in `.env`. A server with sysbox alone works too: its new sandboxes run on sysbox, and Purgatorium says in its log and on the admin's Overview that gVisor is not installed.
 
 ## Update sysbox
 

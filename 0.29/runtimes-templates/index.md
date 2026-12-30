@@ -44,6 +44,7 @@ A `gvisor` sandbox (`runtimes/gvisor.yaml`, the image `ghcr.io/csakaszamok/foxgl
 - Docker's embedded DNS cannot be reached from gVisor, so each sandbox gets a small CoreDNS container (`<name>-dns`) on its own network, a `/28` of `SANDBOX_SUBNET_POOL`, as a `kata` sandbox does.
 - On Docker Desktop the sandbox is on the same closed network behind the [egress gateway](https://csakaszamok.github.io/p9m/0.29/egress/#the-gateway) as on Linux: the host has no address or interface on it. An older Docker Desktop that cannot make that network (`macvlan`) starts no such sandbox, and Purgatorium says to update it.
 - The inner Docker uses the legacy iptables, its own image store (not containerd's) and no IPv6 rules.
+- The inner Docker's networks take packets of up to 65000 bytes, not 1500, as gVisor passes many small ones on slowly. A sandbox made earlier keeps 1500: there, give the network the size in your compose file (`driver_opts: { com.docker.network.driver.mtu: "65000" }`) and make it anew (`docker compose down`, then `up`). Without the [egress gateway](https://csakaszamok.github.io/p9m/0.29/egress/#the-gateway) (`EGRESS_FIREWALL=off`, or [**Firewall off**](https://csakaszamok.github.io/p9m/0.29/egress/#the-admins-limits-settings-outgoing-traffic)) new networks have 1500, and should keep it: an upload to some servers would begin 3 seconds late. When a sandbox loses its gateway later, its networks keep the size they were made with: make them anew the same way.
 - What you install or change in the sandbox outside its volumes is kept over a sleep, as on `sysbox`, and goes when the container is made anew, as on `sysbox`.
 
 ### gVisor: processes and memory
@@ -59,7 +60,8 @@ gVisor spends about two of the host's tasks on each process in a sandbox, and wh
 
 ### gVisor: known limits
 
-- **Databases are slower:** writes 3 to 4 times slower than plain Docker, reads about 5 times (measured with Postgres and 4 clients on a GitHub runner, in December 2026, before gVisor ran with `--overlay2=none`). For a database server, use `sysbox`.
+- **Databases are slower:** writes 3 to 6 times slower than plain Docker, reads 4 to 8 times (measured with Postgres and 4 clients on several GitHub runners, in December 2026). For a database server, use `sysbox`.
+- **A container sends data out at 300 to 600 Mbit/s** when it opens the connection itself, for example to upload a backup (measured on the same runners; two containers talk at over 10 000 on networks with big packets, at about 2 000 on others). What your app answers its visitors goes another way, and is faster.
 - **3000 processes and threads per container** in the sandbox. Containers started by another `runc` than the image's (a `docker buildx create` builder, Docker-in-Docker, kind or k3s in an inner container) have no limit of ours.
 - **A program that eats all the memory in an inner container restarts the whole sandbox.**
 - **A program that needs a system call gVisor does not have fails.** gVisor's list: [supported system calls](https://gvisor.dev/docs/user_guide/compatibility/linux/amd64/).
@@ -94,7 +96,7 @@ What differs from `kata`:
 
 ## Adding a runtime
 
-**Runtimes** are `runtimes/<name>.yaml`: a `description`, the sandbox's own `docker_compose` (the DinD container, frps, socat, and their Traefik and Sablier labels) and an optional `daemon_json`.
+**Runtimes** are `runtimes/<name>.yaml`: a `description`, the sandbox's own `docker_compose` (the DinD container, frps, socat, and their Traefik and Sablier labels) and an optional `daemon_json` (settings of its Docker; more of them under `egress.daemon_json`, for a sandbox behind the [egress gateway](https://csakaszamok.github.io/p9m/0.29/egress/#the-gateway) only, where a key replaces the same one of `daemon_json`).
 
 **A runtime of your own** goes beside the shipped ones, in a folder that `p9m`, `p9m-executor` and `docker-filter` all have at `/app/runtimes`. The folder replaces the image's, so it must hold the shipped files too. In the folder of `docker-compose.yml`, with the version you run:
 
