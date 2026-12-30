@@ -4,6 +4,11 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Changed
+
+- **A new sandbox is ready sooner:** its containers are made at the same time instead of one after another, also at a wake from deep sleep. On `gvisor` and `kata` its name service starts beside its egress gateway, and the sandbox itself still starts only after both; sandboxes you have already keep their order. The answer to a create no longer waits for the container that brings its web addresses: they come up a moment after it, and if that container cannot start, the log of `p9m-executor` says so and Purgatorium starts it again within minutes.
+- **The log says where a create's time went:** the line `[create] … made in …` of `p9m-executor` has the parts of `compose up` too.
+
 ## [0.29.11-preview] - 2026-12-30
 
 Sandboxes on `sysbox` with a hard disk limit can change their image's files again: update soon if your server has project quotas and such sandboxes. Each user also sees now what they take of the server in all. Take this release's `docker-compose.yml`.

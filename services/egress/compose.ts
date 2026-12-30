@@ -149,10 +149,11 @@ function checkShapes(services: Record<string, Obj>, place: GatewayPlace): void {
 
 /**
  * Adds the egress gateway to a sandbox's compose file, in place: the gateway (the shape the Docker filter allows it,
- * services/dockerFilter/p9mRules.ts checkGatewayCreate); the sandbox (and its dns service) look names up at the gateway
- * and start after it, and without Docker's route (macvlan) take .1 as theirs from EGRESS_GATEWAY; socat at .4, the
- * address Purgatorium gives this server's own names, frps at .5; any container that is also on another network neither
- * forwards nor takes another network's sources (BRIDGING); the sandbox's own /28 as the runtime's network kind; egress-net.
+ * services/dockerFilter/p9mRules.ts checkGatewayCreate); the sandbox (and its dns service) look names up at the gateway,
+ * and the sandbox starts after it, and without Docker's route (macvlan) takes .1 as its own from EGRESS_GATEWAY; dns may
+ * start beside the gateway, as only the sandbox asks it, which waits for both; socat at .4, the address Purgatorium
+ * gives this server's own names, frps at .5; any container that is also on another network neither forwards nor takes
+ * another network's sources (BRIDGING); the sandbox's own /28 as the runtime's network kind; egress-net.
  */
 export function withGateway(doc: ComposeDoc, name: string, place: GatewayPlace): void {
   if (hasGateway(doc)) throw new Error(`${name} already has an egress gateway`)
@@ -164,8 +165,8 @@ export function withGateway(doc: ComposeDoc, name: string, place: GatewayPlace):
     const s = services[key]
     if (!s) continue
     s.dns = [block.gateway_ip]
-    addDependency(s, GATEWAY_SERVICE)
   }
+  if (services.sandbox) addDependency(services.sandbox, GATEWAY_SERVICE)
   if (services.sandbox && place.network === 'macvlan') {
     services.sandbox.environment = { ...(isObj(services.sandbox.environment) ? services.sandbox.environment : {}), EGRESS_GATEWAY: block.vip }
   }

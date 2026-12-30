@@ -198,6 +198,10 @@ describe('longStopped', () => {
       { name: 'gone', state: null },
     ], now)).toEqual(['old'])
   })
+  // A create answers before its socat has started, and one that failed is only in the log (compose.ts)
+  it('one that never started counts: the next look starts it', () => {
+    expect(longStopped([{ name: 'p9m-a-socat', state: { running: false, finishedAt: '0001-01-01T00:00:00Z' } }], now)).toEqual(['p9m-a-socat'])
+  })
 })
 
 describe('session watch: a sandbox that never sleeps is started again', () => {

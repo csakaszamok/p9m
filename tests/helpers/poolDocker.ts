@@ -17,7 +17,7 @@ const START = { stuck: '', egress: 'active', socatHealthyAfter: 3, asked: 0, dea
   /** What a VM shows of its keys' file; null: the file as it is */
   guest: null as ((name: string, dir: string) => string) | null, execs: [] as string[],
   /** Those that get more of the CPUs while they start */
-  weighted: [] as string[], images: {} as Record<string, string>,
+  weighted: [] as string[], answeredEarly: [] as string[], images: {} as Record<string, string>,
   /** What Docker lists */
   runtimes: ['runc', 'sysbox-runc', 'kata'] }
 export const d = {
@@ -60,9 +60,10 @@ export const mocks = {
     },
   }),
   compose: async (orig: Orig) => ({ ...(await orig()),
-    composeUp: async (file: string, _pull?: unknown, _sh?: unknown, made?: unknown) => {
+    composeUp: async (file: string, _pull?: unknown, _sh?: unknown, o?: { made?: unknown; beforeSocat?: boolean }) => {
       const name = nameOf(file)
-      if (made) d.weighted.push(name)
+      if (o?.made) d.weighted.push(name)
+      if (o?.beforeSocat) d.answeredEarly.push(name)
       await d.onUp(name)
       if (fs.readFileSync(file, 'utf8').match(/^\s*p9m\.owner: ["']?p9m-pool/m)) d.poolMade.add(name)
       d.containers.set(name, Object.keys((yaml.load(fs.readFileSync(file, 'utf8')) as { services: object }).services).map(service => ({ service, state: service === d.dead ? 'exited' : 'running' })))
@@ -90,7 +91,7 @@ export const mocks = {
 /** An empty Docker, and one ordinary sandbox's folder (without it, opt/sandboxes looks like a missing disk) */
 export function clean(): void {
   for (const all of [d.containers, d.networks, d.volumes, d.holders, d.poolMade]) all.clear()
-  Object.assign(d, START, { mounts: 'p9m_sandboxes', started: [], stopped: [], weighted: [], images: {}, execs: [] })
+  Object.assign(d, START, { mounts: 'p9m_sandboxes', started: [], stopped: [], weighted: [], answeredEarly: [], images: {}, execs: [] })
   fs.rmSync(`${root}/sb`, { recursive: true, force: true })
   fs.mkdirSync(`${root}/sb/ann@x.test/p9m-anns`, { recursive: true })
   fs.writeFileSync(`${root}/sb/ann@x.test/p9m-anns/docker-compose.yml`, '      p9m.owner: ann@x.test\n')

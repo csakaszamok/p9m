@@ -18,5 +18,9 @@ export function createStepTimer(now: () => number = () => performance.now()) {
     summary(): string {
       return `${s(last - start)}: ${steps.join(', ')}`
     },
+    /** Without the total: for the note of a step that these are parts of */
+    steps(): string {
+      return steps.join(', ')
+    },
   }
 }

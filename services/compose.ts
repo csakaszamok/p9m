@@ -27,25 +27,37 @@ const LONGEST_MS = 60 * 60_000
 
 const tooLong = (what: string, ms: number) => new Error(`${what} did not end within ${ms >= 60_000 ? `${Math.round(ms / 60_000)} minutes` : `${ms} ms`}: Docker may hang`)
 
-async function within(cmd: string, ms: number): Promise<{ stdout: string; stderr: string }> {
-  try { return await execAsync(cmd, { timeout: ms }) } catch (err) {
+/** input: its stdin; said: each piece of its stderr as it comes */
+interface CommandIO { input?: string; said?: (text: string) => void }
+
+async function within(cmd: string, ms: number, { input, said }: CommandIO = {}): Promise<{ stdout: string; stderr: string }> {
+  const work = execAsync(cmd, { timeout: ms })
+  if (said) work.child?.stderr?.on('data', piece => said(String(piece)))
+  if (input !== undefined) {
+    work.child?.stdin?.on('error', () => {}) // it ended before it read all: its exit says why
+    work.child?.stdin?.end(input)
+  }
+  try { return await work } catch (err) {
     if ((err as { killed?: boolean }).killed) throw tooLong(cmd, ms)
     throw err
   }
 }
 
-async function run(cmd: string, ms = LONGEST_MS): Promise<void> {
-  const { stderr } = await within(cmd, ms)
+async function run(cmd: string, ms = LONGEST_MS, io?: CommandIO): Promise<void> {
+  const { stderr } = await within(cmd, ms, io)
   if (stderr) process.stderr.write(stderr)
 }
 
 /** Starts under way, per compose file (its resolved path: the callers build it in more than one way) */
 const starts = new Map<string, Set<Promise<void>>>()
+/** Of those, what goes on after its composeUp has answered (UpOptions.beforeSocat); none of them fails */
+const afterAnswer = new WeakSet<Promise<void>>()
 
 /** Everything that starts a sandbox's containers goes through here: refused while it is held (HeldError), once it is
  * locked and asleep (LockedError), when it has a gateway whose Envoy file is not a regular file (assertEnvoyFile), and
- * when a file its containers mount is not there (assertFilesThere). */
-async function startUnlessHeld(composePath: string, start: () => Promise<void>): Promise<void> {
+ * when a file its containers mount is not there (assertFilesThere). later: takes what this does not wait for; it counts
+ * as a start under way until it ends. */
+async function startUnlessHeld(composePath: string, start: (later: (rest: Promise<void>) => void) => Promise<void>): Promise<void> {
   assertNotSealed(composePath)
   assertNotHeld(composePath)
   assertEnvoyFile(composePath)
@@ -53,8 +65,15 @@ async function startUnlessHeld(composePath: string, start: () => Promise<void>):
   const key = path.resolve(composePath)
   const underWay = starts.get(key) ?? new Set<Promise<void>>()
   starts.set(key, underWay)
+  const over = (p: Promise<void>) => { underWay.delete(p); if (!underWay.size) starts.delete(key) }
+  // Called while the start itself is still in there: the set is the one in the map
+  const later = (rest: Promise<void>) => {
+    const p: Promise<void> = rest.finally(() => over(p))
+    afterAnswer.add(p)
+    underWay.add(p)
+  }
   // A sysbox-vm sandbox's system folders stand on volumes of their own (systemBase.ts): there, kept, and where the file says
-  const p = usesSystemVolume(path.dirname(composePath)) ? import('./executor/systemBase').then(m => m.systemReady(path.basename(path.dirname(composePath)))).then(start) : start()
+  const p = usesSystemVolume(path.dirname(composePath)) ? import('./executor/systemBase').then(m => m.systemReady(path.basename(path.dirname(composePath)))).then(() => start(later)) : start(later)
   underWay.add(p)
   try { await p } catch (err) {
     // A file or host folder it mounts is gone, or behind a link that leads out (Docker names only its own path of the
@@ -64,10 +83,7 @@ async function startUnlessHeld(composePath: string, start: () => Promise<void>):
     if (said) console.error(`[start] ${path.basename(path.dirname(composePath))}: ${said} (Docker: ${String(stderr || message).trim()})`)
     else try { said = hostFolderWords(`${message} ${stderr}`, fs.readFileSync(composePath, 'utf8')) } catch { /* no file to look in */ }
     throw said ? Object.assign(new Error(said, { cause: err }), { stderr: said }) : err
-  } finally {
-    underWay.delete(p)
-    if (!underWay.size) starts.delete(key)
-  }
+  } finally { over(p) }
 }
 
 /** Whether one is under way: its containers may be gone for a moment (composeUpService). */
@@ -75,21 +91,35 @@ export function startUnderWay(composePath: string): boolean { return starts.has(
 /** The sandboxes of which one is under way, whoever asked for it: a migration takes no start claim */
 export const startsNow = (): string[] => [...starts.keys()].map(p => path.basename(path.dirname(p)))
 
-/** A start that began before its sandbox was held ends first: it would bring containers up after the stop. */
-async function startsBeforeHold(composePath: string): Promise<void> {
+/** What a start that has answered still does ends first: nobody who stops the sandbox then can know of it. */
+async function afterItsAnswer(composePath: string): Promise<void> {
+  await Promise.all([...(starts.get(path.resolve(composePath)) ?? [])].filter(p => afterAnswer.has(p)))
+}
+
+/** So does one that began before its sandbox was held: either would bring containers up after the stop. */
+async function startsBeforeStop(composePath: string): Promise<void> {
   if (holdIn(path.dirname(composePath))) await Promise.allSettled([...(starts.get(path.resolve(composePath)) ?? [])])
+  else await afterItsAnswer(composePath)
 }
 
 /** For composeUp: `run` passes the command's stderr on, `out` gives its stdout; the other two ask Docker's API. */
 export interface ComposeShell {
-  run(cmd: string): Promise<void>
+  run(cmd: string, io?: CommandIO): Promise<void>
   out(cmd: string): Promise<string>
   /** The ids of the project's containers, by service */
   containers(project: string): Promise<Map<string, string[]>>
   start(id: string): Promise<void>
 }
 
-type Made = (ids: Map<string, string[]>) => Promise<void>
+/** What a composeUp is asked for besides */
+export interface UpOptions {
+  /** What is done with the containers (their ids, by service) once they are there, before the first starts; not when compose is left to start them */
+  made?: (ids: Map<string, string[]>) => Promise<void>
+  /** It ends without waiting for socat, which starts last: only the web addresses need it. One that fails is in the log */
+  beforeSocat?: boolean
+  /** Told at the end of each of its steps, for the log */
+  lap?: (step: string) => void
+}
 
 /** Docker's API for composeUp: a `docker` command costs a process and its start each time */
 export function apiShell(ms: number, docker: () => ReturnType<typeof dockerode> = dockerode): Pick<ComposeShell, 'containers' | 'start'> {
@@ -122,7 +152,7 @@ export function apiShell(ms: number, docker: () => ReturnType<typeof dockerode> 
 
 /** Each command of it ends within this time, or fails */
 export const shellWithin = (ms: number): ComposeShell => ({
-  run: cmd => run(cmd, ms),
+  run: (cmd, io) => run(cmd, ms, io),
   async out(cmd) {
     const { stdout, stderr } = await within(cmd, ms)
     if (stderr) process.stderr.write(stderr)
@@ -216,12 +246,10 @@ function whileNoted(composePath: string, service: string, runs: boolean, make: (
  * at the same time. `docker compose up -d` started them one after another, ~1 s each, also those that wait for
  * nothing (frps after the sandbox, socat after frps): ~2 s of every create. A dependency that asks for more than a
  * start (service_healthy, service_completed_successfully) is left to compose.
- * made: what is done with the containers (their ids, by service) once they are there, before the first starts; not when
- * compose is left to start them.
  */
-export function composeUp(composePath: string, pull: 'always' | 'missing' | 'never' = 'missing', sh: ComposeShell = shell, made?: Made): Promise<void> {
-  return startUnlessHeld(composePath, () => withBesideAsNow(composePath, () =>
-    upInParallel(composePath, pull, sh, made).catch(err => afterLostMount(composePath, err, () => sh.run(allAnew(composePath))))))
+export function composeUp(composePath: string, pull: 'always' | 'missing' | 'never' = 'missing', sh: ComposeShell = shell, o: UpOptions = {}): Promise<void> {
+  return startUnlessHeld(composePath, later => withBesideAsNow(composePath, () =>
+    upInParallel(composePath, pull, sh, o, later).catch(err => afterLostMount(composePath, err, () => sh.run(allAnew(composePath))))))
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -290,13 +318,31 @@ async function planFromCompose(file: string, sh: ComposeShell): Promise<Plan | n
 const waitsFor = (deps: Map<string, string[]>, service: string, other: string): boolean =>
   (deps.get(service) ?? []).some(d => d === other || waitsFor(deps, d, other))
 
-async function upInParallel(composePath: string, pull: 'always' | 'missing' | 'never', sh: ComposeShell, made?: Made): Promise<void> {
+/** On top of the sandbox's file, as a second one: the same services, none of which waits for another */
+const withoutOrder = (deps: Map<string, string[]>): string =>
+  `services: {${[...deps.keys()].map(s => `${JSON.stringify(s)}: {depends_on: !reset null}`).join(', ')}}\n`
+
+/** Tells from what an `up --no-start` says how far it is: its first word, and its first container (an image it pulls comes before) */
+function stepsOfMaking(lap: (step: string) => void): (text: string) => void {
+  let told = 0, line = ''
+  return text => {
+    if (told === 0) { told = 1; lap('compose') }
+    if (told === 1 && /\bContainer \S+ \S/.test(line += text)) { told = 2; lap('network and volumes') }
+    line = line.slice(line.lastIndexOf('\n') + 1)
+  }
+}
+
+async function upInParallel(composePath: string, pull: 'always' | 'missing' | 'never', sh: ComposeShell, { made, beforeSocat, lap }: UpOptions, later: (rest: Promise<void>) => void): Promise<void> {
   const file = `docker compose -f "${composePath}"`
-  const plan = planInFile(composePath) ?? await planFromCompose(file, sh)
+  const inFile = planInFile(composePath)
+  const plan = inFile ?? await planFromCompose(file, sh)
   if (!plan) return sh.run(`${file} up -d --pull ${pull}`)
   const { deps } = plan
-  // Compose reads the whole file here, and refuses a wrong one before it makes anything
-  await sh.run(`${file} up --no-start --pull ${pull}`)
+  // Compose reads the whole file here, and refuses a wrong one before it makes anything. It makes a container only once
+  // those it depends on are made, ~0.3 s each, though the order matters at their start alone, which is ours below: it
+  // is told of none. What it compares later (its config hash) leaves depends_on out, so it makes none of them anew
+  await sh.run(`${file}${inFile ? ' -f -' : ''} up --no-start --pull ${pull}`, { input: inFile ? withoutOrder(deps) : undefined, said: lap && stepsOfMaking(lap) })
+  lap?.('containers')
   const ids = await sh.containers(plan.project)
   // A service the list leaves out would stay down unnoticed: compose starts what is there, or says what is wrong
   if ([...deps.keys()].some(s => !ids.has(s))) return sh.run(`${file} up -d --pull ${pull}`)
@@ -315,8 +361,15 @@ async function upInParallel(composePath: string, pull: 'always' | 'missing' | 'n
     return p
   }
   // allSettled: every start ends before the first failure is passed on, so none runs on after the call
-  const results = await Promise.allSettled([...deps.keys()].map(start))
+  const alone = beforeSocat && socatLast
+  const results = await Promise.allSettled([...deps.keys()].filter(s => !alone || s !== 'socat').map(start))
   const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected')
+  lap?.('starts')
+  if (alone) {
+    const socat = start('socat').catch(err => console.error(`[start] ${plan.project}: its socat did not start, so its web addresses do not answer yet; it is tried again within minutes while the sandbox runs: ${messageOf(err)}`))
+    if (failed) await socat
+    else later(socat)
+  }
   if (failed) throw failed.reason
 }
 
@@ -327,6 +380,7 @@ async function upInParallel(composePath: string, pull: 'always' | 'missing' | 'n
  */
 export async function composeUpService(composePath: string, service: string, start: boolean, exec: (cmd: string) => Promise<void> = run): Promise<void> {
   const recreate = () => whileNoted(composePath, service, start, async () => {
+    await afterItsAnswer(composePath)
     await exec(`docker compose -f "${composePath}" rm -s -f "${service}"`)
     // Once the old one is gone, and only this one: the file is not newer than a container that is there
     const now = besideAsNow(composePath, service)
@@ -347,7 +401,7 @@ const GONE_MEANWHILE = /No such container|is marked for removal|removal of conta
 
 /** heldSince: for the hold of that time, which may be over once the starts under way have ended: then not at all. */
 export async function composeStop(composePath: string, heldSince?: string, exec: (cmd: string) => Promise<void> = run): Promise<void> {
-  await startsBeforeHold(composePath)
+  await startsBeforeStop(composePath)
   if (heldSince !== undefined && holdIn(path.dirname(composePath))?.since !== heldSince) throw new Error('Not stopped: it is no longer held')
   const stop = () => exec(`docker compose -f "${composePath}" stop`)
   for (let again = 2; ; again--) {
@@ -420,9 +474,9 @@ async function startOrRecreate(composePath: string, exec: (cmd: string) => Promi
 }
 
 /** orphans: also the project's containers that the file no longer names (a service taken out of it, the egress gateway). */
-export async function composeDown(composePath: string, { orphans = false, limitMs = LONGEST_MS } = {}): Promise<void> {
-  await startsBeforeHold(composePath)
-  return run(`docker compose -f "${composePath}" down${orphans ? ' --remove-orphans' : ''}`, limitMs)
+export async function composeDown(composePath: string, { orphans = false, limitMs = LONGEST_MS, exec = run as (cmd: string, ms: number) => Promise<void> } = {}): Promise<void> {
+  await startsBeforeStop(composePath)
+  return exec(`docker compose -f "${composePath}" down${orphans ? ' --remove-orphans' : ''}`, limitMs)
 }
 
 /** A command run in a sandbox container (docker exec, no TTY): execRun in services/docker. */

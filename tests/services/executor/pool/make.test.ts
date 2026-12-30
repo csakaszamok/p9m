@@ -43,6 +43,8 @@ describe('makeReady', () => {
     expect(text(dir)).toMatch(/cpus: '?1'?\n/)
     // It starts with the weight of any other: a user's create goes before it
     expect(d.weighted).toEqual([])
+    // And it is ready only with all of it started
+    expect(d.answeredEarly).toEqual([])
     // A user of that name is nobody's either
     expect(identityOf(text(dir)).owner).toBe(NOBODY)
   })

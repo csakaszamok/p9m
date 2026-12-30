@@ -16,7 +16,7 @@ vi.mock('../../../services/docker', async orig => ({ ...(await orig<object>()),
   restartIfRunning: vi.fn(async () => {}), dockerSubnets: said('list networks', () => []), execRun: vi.fn(), getSandboxState: async () => null, listedSandboxState: async () => null, projectContainers: async () => [],
 }))
 vi.mock('../../../services/compose', async orig => ({ ...(await orig<object>()),
-  composeUp: said('compose up', (file: string) => { atUp = files(path.posix.dirname(file)) }), composeUpInner: said('inner compose up', () => 1), startUnderWay: () => false,
+  composeUp: said('compose up', (file: string, _pull: unknown, _sh: unknown, o: UpOptions) => { atUp = files(path.posix.dirname(file)); askedUp = o }), composeUpInner: said('inner compose up', () => 1), startUnderWay: () => false,
   composeStop: vi.fn(), composeStart: vi.fn(), composeDown: vi.fn(),
 }))
 vi.mock('../../../services/executor/ownFolders', () => ({ stackOfFiles: said('stack', () => 'p9m'), ownStack: async () => 'p9m' }))
@@ -24,11 +24,12 @@ vi.mock('../../../services/executor/systemBase', async orig => ({ ...(await orig
   ensureBase: said('base', () => ({ ref: 'x', key: 'k', shift: { uid: 165536, gid: 165536 }, mountpoint: '/b' })), makeSystem: said('system folders', () => ({ system_base: '/b', system_dir: '/s' })), removeSystemVolume: vi.fn(async () => {}) }))
 vi.mock('../../../services/egress/gateways', async orig => ({ ...(await orig<object>()), egressStatusSettled: said('egress', () => 'active') }))
 
+import type { UpOptions } from '../../../services/compose'
 const { sandboxOps } = await import('../../../services/executor/sandboxOps')
 const { announcedForTests } = await import('../../../services/executor/events')
 
 type Files = Record<string, string>
-let atUp: Files = {}
+let atUp: Files = {}, askedUp: UpOptions | undefined
 /** Every file with its text, what is random or of now named only */
 function files(dir: string, below = ''): Files {
   return Object.fromEntries(fs.readdirSync(`${dir}/${below}`, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : 1).flatMap(e => {
@@ -63,6 +64,8 @@ describe('an ordinary create', () => {
       const now = files(dir), was = RECORDED[runtime]
       expect(calls).toEqual(['list containers', 'host folder', 'stack', 'egress', 'list networks', ...was.between ?? [], 'list networks', 'compose up', ...was.after ?? []])
       expect(Object.keys(now).sort()).toEqual([...FILES, ...was.files].sort())
+      // Whoever waits for it gets its answer before socat has started
+      expect(askedUp).toMatchObject({ beforeSocat: true, made: expect.any(Function), lap: expect.any(Function) })
       // All of it before its containers start, the owner's part too
       expect(atUp).toEqual(Object.fromEntries(Object.entries(now).filter(([f]) => f !== 'extras.json')))
       expect(now).toMatchObject({
