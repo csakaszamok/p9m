@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { hostRootVolume } from '../../services/dockerFilter/volumeNames'
 import { withMounts } from '../../services/hostMounts'
-import { apiShell, composeUp, startDependencies, type ComposeShell } from '../../services/compose'
+import { apiShell, composeDown, composeStop, composeUp, composeUpService, shellWithin, startDependencies, startUnderWay, type ComposeShell } from '../../services/compose'
 
 // Asked only for a file that says no user for frps and socat (besideUsers.test.ts): none there
 vi.mock('../../services/docker', () => ({ projectContainers: async () => [] }))
@@ -27,11 +27,11 @@ const SANDBOX = {
 const LISTED = Object.keys(ID)
 
 /** A shell whose starts end only when the test lets them (release). */
-function fakeShell(config: unknown, opts: { failStart?: string; listed?: string[] } = {}) {
-  const cmds: string[] = []
+function fakeShell(config: unknown, opts: { failStart?: string; listed?: string[]; says?: string[] } = {}) {
+  const cmds: string[] = [], inputs: (string | undefined)[] = []
   const waiting = new Map<string, () => void>()
   const sh: ComposeShell = {
-    async run(cmd) { cmds.push(cmd) },
+    async run(cmd, io) { cmds.push(cmd); inputs.push(io?.input); for (const text of opts.says ?? []) io?.said?.(text) },
     async start(id) {
       const cmd = `start ${id}`, s = serviceOf(cmd)!
       cmds.push(cmd)
@@ -50,7 +50,7 @@ function fakeShell(config: unknown, opts: { failStart?: string; listed?: string[
   }
   const startsAsked = () => cmds.map(serviceOf).filter(Boolean)
   const release = async (s: string) => { waiting.get(s)!(); await new Promise(r => setTimeout(r, 0)) }
-  return { sh, cmds, startsAsked, release, settle: () => new Promise(r => setTimeout(r, 0)) }
+  return { sh, cmds, inputs, startsAsked, release, settle: () => new Promise(r => setTimeout(r, 0)) }
 }
 
 describe('composeUp', () => {
@@ -89,10 +89,12 @@ describe('composeUp', () => {
 
   it('what is done with the containers comes before the first start, and not when compose starts them', async () => {
     const f = fakeShell(SANDBOX), seen: unknown[] = []
-    void composeUp(FILE, 'missing', f.sh, async ids => { seen.push(ids.get('sandbox'), f.startsAsked().length) })
+    const up = composeUp(FILE, 'missing', f.sh, { made: async ids => { seen.push(ids.get('sandbox'), f.startsAsked().length) } })
     await f.settle()
     expect(seen).toEqual([[ID.sandbox], 0])
-    await composeUp(FILE, 'missing', fakeShell(SANDBOX, { listed: [] }).sh, async () => { seen.push('no') })
+    for (const s of ['frps', 'egress', 'sandbox', 'socat']) await f.release(s)
+    await up
+    await composeUp(FILE, 'missing', fakeShell(SANDBOX, { listed: [] }).sh, { made: async () => { seen.push('no') } })
     expect(seen).toHaveLength(2)
   })
 
@@ -160,6 +162,97 @@ describe('composeUp', () => {
   })
 })
 
+describe('composeUp that answers before socat', () => {
+  /** Up to its answer, or its failure: only socat is still to start */
+  const upTo = async (opts: { failStart?: string } = {}) => {
+    const f = fakeShell(SANDBOX, opts)
+    let answered = false
+    const up = composeUp(FILE, 'missing', f.sh, { beforeSocat: true })
+    up.then(() => { answered = true }, () => { answered = true })
+    await f.settle()
+    await f.release('frps'); await f.release('egress')
+    if (opts.failStart !== 'egress') { expect(answered).toBe(false); await f.release('sandbox') }
+    return { ...f, up, answered: () => answered }
+  }
+
+  it('once the sandbox and the rest have started; socat goes on, and counts as a start under way until it ends', async () => {
+    const f = await upTo()
+    await f.up
+    expect(f.startsAsked()).toEqual(['egress', 'frps', 'sandbox', 'socat'])
+    expect(startUnderWay(FILE)).toBe(true)
+    await f.release('socat')
+    expect(startUnderWay(FILE)).toBe(false)
+  })
+
+  it('a socat that fails then is said in the log, with whose it is', async () => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const f = await upTo({ failStart: 'socat' })
+    await f.up
+    expect(said).not.toHaveBeenCalled()
+    await f.release('socat')
+    expect(said.mock.calls.map(c => c.join(' '))).toEqual([expect.stringMatching(/^\[start\] p9m-a: .*socat.*cannot start socat/)])
+    expect(startUnderWay(FILE)).toBe(false)
+    said.mockRestore()
+  })
+
+  it('another one that fails is an error as before, and only once socat has ended too', async () => {
+    const f = await upTo({ failStart: 'egress' })
+    expect(f.startsAsked()).toEqual(['egress', 'frps', 'socat'])
+    expect(f.answered()).toBe(false)
+    await f.release('socat')
+    await expect(f.up).rejects.toThrow('cannot start egress')
+    expect(startUnderWay(FILE)).toBe(false)
+  })
+
+  // Otherwise socat would come up beside a sandbox that sleeps, or is gone
+  it.each<[string, (exec: (cmd: string) => Promise<void>) => Promise<void>]>([
+    ['a stop', exec => composeStop(FILE, undefined, exec)],
+    ['a down', exec => composeDown(FILE, { exec })],
+    ['one made anew', exec => composeUpService(path.resolve(FILE), 'sandbox', true, exec)],
+  ])('%s right after the answer waits for socat', async (_, act) => {
+    const f = await upTo()
+    await f.up
+    const ran: string[] = []
+    const acted = act(async cmd => { ran.push(cmd) })
+    await f.settle()
+    expect(ran).toEqual([])
+    await f.release('socat')
+    await acted
+    expect(ran).not.toEqual([])
+  })
+})
+
+describe('where the time of composeUp goes', () => {
+  const lapsOf = async (says: string[]) => {
+    const laps: string[] = []
+    const f = fakeShell(SANDBOX, { says })
+    const up = composeUp(FILE, 'missing', f.sh, { lap: step => laps.push(step) })
+    await f.settle()
+    const before = [...laps]
+    for (const s of ['frps', 'egress', 'sandbox', 'socat']) await f.release(s)
+    await up
+    return { before, laps }
+  }
+
+  it('until compose says something, until its first container, until all are made, until they run', async () => {
+    const { before, laps } = await lapsOf([' Network p9m-a_default Creating \n', ' Volume p9m-a_x Created \n Contai', 'ner p9m-a-frps Creating \n', ' Container p9m-a-egress Creating \n'])
+    expect(before).toEqual(['compose', 'network and volumes', 'containers'])
+    expect(laps).toEqual([...before, 'starts'])
+  })
+
+  it('a compose that says nothing (all of it is there): one step', async () => {
+    expect((await lapsOf([])).laps).toEqual(['containers', 'starts'])
+  })
+})
+
+describe('a command of the shell', () => {
+  it('gets its input, and what it says is passed on as it comes', async () => {
+    const said: string[] = [], out = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    try { await shellWithin(30_000).run('node -e "process.stdin.on(\'data\', d => process.stderr.write(\'got \' + d))"', { input: 'the text', said: text => said.push(text) }) } finally { out.mockRestore() }
+    expect(said.join('')).toBe('got the text')
+  })
+})
+
 describe('startDependencies', () => {
   it('takes the list form and the map form', () => {
     expect(startDependencies({ services: { a: {}, b: { depends_on: ['a'] }, c: { depends_on: { a: {} } } } }))
@@ -183,12 +276,17 @@ describe('the file itself, read in place of `docker compose config`', () => {
     fs.mkdirSync(path.dirname(file)); fs.writeFileSync(file, text)
     const f = fakeShell(SANDBOX, { listed: [] })
     await composeUp(file, 'never', f.sh)
-    return f.cmds.map(c => c.replaceAll(`docker compose -f "${file}" `, ''))
+    return { cmds: f.cmds.map(c => c.replaceAll(`docker compose -f "${file}" `, '')), inputs: f.inputs }
   }
 
   it('one start of compose less; the project is the folder\'s name, or the file\'s', async () => {
-    expect(await upOf(TEXT)).toEqual(['up --no-start --pull never', 'list p9m-a', 'up -d --pull never'])
-    expect(await upOf(`name: other\n${TEXT}`)).toContain('list other')
+    expect((await upOf(TEXT)).cmds).toEqual(['-f - up --no-start --pull never', 'list p9m-a', 'up -d --pull never'])
+    expect((await upOf(`name: other\n${TEXT}`)).cmds).toContain('list other')
+  })
+
+  // Compose makes a container only once those it depends on are made. When they start is not left to it
+  it('its containers are made without an order: all at the same time', async () => {
+    expect((await upOf(TEXT)).inputs).toEqual(['services: {"sandbox": {depends_on: !reset null}, "frps": {depends_on: !reset null}, "socat": {depends_on: !reset null}}\n', undefined])
   })
 
   it('what only compose can say is asked of it, as before', async () => {
@@ -196,10 +294,14 @@ describe('the file itself, read in place of `docker compose config`', () => {
       'services: {a: {extends: {service: b}}, b: {}}', `include: [more.yml]\n${TEXT}`, 'services: {a: {network_mode: "service:b"}, b: {}}',
       'services: {a: {pid: "service:b"}, b: {}}', 'services: {a: {links: [b]}, b: {}}', 'services: {a: {volumes_from: [b]}, b: {}}', 'services: {a: {profiles: [x]}, b: {}}',
       'services: {a: {depends_on: {b: {condition: "${C}"}}}, b: {}}', `name: "\${N}"\n${TEXT}`, 'services: {}', '{', 'services: {a: {}, a: {}}',
-    ]) expect((await upOf(text))[0], text).toBe('config --format json')
-    expect((await upOf(TEXT, 'P9m.A'))[0]).toBe('config --format json')
+    ]) {
+      const { cmds, inputs } = await upOf(text)
+      expect(cmds[0], text).toBe('config --format json')
+      expect([cmds.join(), inputs.join('')], text).toEqual([expect.not.stringContaining('-f -'), ''])
+    }
+    expect((await upOf(TEXT, 'P9m.A')).cmds[0]).toBe('config --format json')
     vi.stubEnv('COMPOSE_PROJECT_NAME', 'x')
-    try { expect((await upOf(TEXT))[0]).toBe('config --format json') } finally { vi.unstubAllEnvs() }
+    try { expect((await upOf(TEXT)).cmds[0]).toBe('config --format json') } finally { vi.unstubAllEnvs() }
   })
 })
 

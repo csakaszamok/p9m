@@ -126,13 +126,18 @@ describe.each(kinds)('withGateway: %s on a %s network', (rt, network) => {
     expect(GATEWAY_MAC).toBe('02:70:39:6d:00:03')
   })
 
-  it('the sandbox (and its dns service) look names up at the gateway and start after it; the route through .1 unless Docker gives it', () => {
+  it('the sandbox (and its dns service) look names up at the gateway, the sandbox starts after it; the route through .1 unless Docker gives it', () => {
     const doc = gatewayed(rt, network)
     const before = fresh(rt)
     for (const name of ['sandbox', 'dns'].filter(n => n in before.services)) {
       const s = doc.services[name]
       expect(s.dns, name).toEqual(['10.213.0.19'])
-      expect(s.depends_on, name).toEqual([...(before.services[name].depends_on ?? []), 'egress'])
+    }
+    expect(doc.services.sandbox.depends_on).toEqual([...(before.services.sandbox.depends_on ?? []), 'egress'])
+    // Beside the gateway: nothing asks it anything before the sandbox runs, and the sandbox waits for both
+    if (doc.services.dns) {
+      expect(doc.services.dns.depends_on).toBeUndefined()
+      expect(doc.services.sandbox.depends_on).toEqual(['dns', 'egress'])
     }
     expect(doc.services.sandbox.environment?.EGRESS_GATEWAY).toBe(bridge ? undefined : '10.213.0.17')
     if (doc.services.dns) expect(doc.services.dns.environment?.EGRESS_GATEWAY).toBeUndefined()
