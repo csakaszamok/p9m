@@ -293,7 +293,7 @@ describe("a sandbox's new container", () => {
   const body = (service = 'sandbox') => (service === 'sandbox'
     ? { Image: 'ghcr.io/csakaszamok/foxglove:0.17.0-gvisor', Labels: labels(service, { 'p9m.disk_limit': '51200m' }), HostConfig: { Runtime: 'gvisor' } }
     : { Image: 'ghcr.io/fatedier/frps:v0.62.1', Labels: labels(service), User: '10004:10001', Cmd: ['-c', '/etc/frp/frps.toml'], HostConfig: { CapDrop: ['ALL'], SecurityOpt: ['no-new-privileges:true'] } })
-  const make = async (f: Awaited<ReturnType<typeof filter>>, service?: string) => (await f.p9m('POST', `/containers/create?name=p9m-abc${service ? `-${service}` : ''}`, body(service))).status
+  const make = async (f: Awaited<ReturnType<typeof filter>>, service?: string, before = '') => (await f.p9m('POST', `/containers/create?name=${before}p9m-abc${service ? `-${service}` : ''}`, body(service))).status
   const until = async (is: () => boolean) => { for (let i = 0; i < 200 && !is(); i++) await wait(10); expect(is()).toBe(true) }
 
   it('is numbered as soon as Docker made it: who asked for it does not wait, but its start does', async () => {
@@ -325,12 +325,16 @@ describe("a sandbox's new container", () => {
     const f = await filter({ quota: false, waitMs: 60_000 })
     expect(await make(f)).toBe(201)
     await until(() => f.lines.some(l => l.startsWith("p9m-abc's new container has no disk limit yet, its start sets it: p9m-quota is not running")))
+    // Nothing would take the mark out of the container again
+    expect(seen.filter(s => s.includes('PUT'))).toEqual([])
   })
-  it('not one from before the limits, one beside it, one Docker did not make, or where nothing holds', async () => {
+  it('not one from before the limits, one in the place of another, one beside it, one Docker did not make, or where nothing holds', async () => {
     const f = await filter()
     listed()
     expect(await make(f)).toBe(201)
     has()
+    // Compose renames it then, and may not start it
+    expect(await make(f, undefined, '0123456789ab_')).toBe(201)
     expect([await make(f, 'frps'), f.lines.filter(l => l.startsWith('refused'))]).toEqual([201, []])
     makes = false
     expect(await make(f)).toBe(409)

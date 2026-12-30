@@ -16,7 +16,7 @@ import type { Duplex } from 'node:stream'
 import {
   Refused, routeOf, checkCreate, checkPull, checkExec, checkVmExec, runsOnHost, VM_EXEC, VM_EXEC_RULE, checkRegistryExec, checkGatewayExec, sameWords, gatewayCommand, checkUpdate, checkVolumeCreate, checkNetworkCreate, checkNetworkJoin, checkStart,
   containerIsOurs, inOwnStack, volumeIsOurs, networkIsOurs, isEgressNet, takesGatewayCommands, mayExec, mayAttach, mayRename, mayCreateAs, mayConnect, checkTraefikJoin, RESTIC_CACHE, TRAEFIK_NET, REGISTRY_GC,
-  folderOf, type Host, type Labels, type Places, type Route,
+  folderOf, REPLACING, type Host, type Labels, type Places, type Route,
 } from './p9mRules'
 import { PROJECT, refuseTwins } from './refused'
 import { IMAGE_REF, isImageId, madeOn } from './imageRef'
@@ -51,7 +51,7 @@ const labelsOf = (v: unknown): Labels => (isObj(v) ? Object.fromEntries(Object.e
 /**
  * What goes to Docker, or the answer Docker already gave for a target it does not know (its own 404). starts: what a
  * start needs first; volume: the sandbox's volume that is made, for its disk limit; makes: the labels of the container that
- * is made, for the same; removes: the sandbox whose volume goes.
+ * is made, for the same, but not of one that takes another's place; removes: the sandbox whose volume goes.
  */
 type Decision = { url: string; body: Buffer | 'as it came'; name: string; starts?: (res: http.ServerResponse) => Promise<void>; volume?: { sandbox: string; name: string }; makes?: Labels; removes?: string } | { answer: DockerAnswer }
 
@@ -237,7 +237,10 @@ export async function decide(o: P9mOptions, method: string, url: string, rawBody
     kept.Container = joining.id
   }
   const project = route.body === 'volume' ? labelsOf(kept.Labels)['com.docker.compose.project'] : undefined
-  return { url: to(path), body: Buffer.from(JSON.stringify(kept)), name: route.name, volume: project ? { sandbox: project, name: String(kept.Name) } : undefined, makes: route.body === 'create' ? labelsOf(kept.Labels) : undefined }
+  return { url: to(path), body: Buffer.from(JSON.stringify(kept)), name: route.name, volume: project ? { sandbox: project, name: String(kept.Name) } : undefined,
+    // Compose renames one that takes another's place, and may not start it: Docker writes the container's folder then,
+    // which fails in the moment it gets its number. Its start sees to that one
+    makes: route.body === 'create' && !REPLACING.test(query.get('name') ?? '') ? labelsOf(kept.Labels) : undefined }
 }
 
 function sendJson(res: http.ServerResponse, status: number, body: unknown): void {

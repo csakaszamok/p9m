@@ -11,6 +11,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
+import net from 'node:net'
 import { inTurn, type Listed, type Uses } from '../diskQuota/quota'
 import { parseMemory } from '../memorySize'
 import { dockerGet, type DockerAnswer } from './p9mHost'
@@ -94,9 +95,9 @@ export function diskLimits(o: { upstream: string; socket: string; file: string; 
     }
   }
 
-  /** p9m-quota's answer; null: it is not there, and the disk had no limits when it last was. waitMs: for it to come up */
-  async function ask(what: string, body: Obj, timeout?: number, waitMs = o.waitMs ?? 20_000): Promise<Obj | null> {
-    const until = Date.now() + waitMs
+  /** p9m-quota's answer; null: it is not there, and the disk had no limits when it last was */
+  async function ask(what: string, body: Obj, timeout?: number): Promise<Obj | null> {
+    const until = Date.now() + (o.waitMs ?? 20_000)
     for (;;) {
       try {
         const { status, body: said } = await call(o.socket, 'POST', `/${what}`, 'application/json', Buffer.from(JSON.stringify(body)), timeout)
@@ -113,6 +114,12 @@ export function diskLimits(o: { upstream: string; socket: string; file: string; 
     }
   }
 
+  /** Whether p9m-quota is there now */
+  const listens = () => new Promise<boolean>(resolve => {
+    const socket = net.connect(o.socket, () => { socket.destroy(); resolve(true) })
+    socket.on('error', () => resolve(false))
+  })
+
   async function volumesOf(sandbox: string): Promise<string[]> {
     const answer = await dockerGet(o.upstream, `/volumes?filters=${encodeURIComponent(JSON.stringify({ label: [`${PROJECT}=${sandbox}`] }))}`)
     if (answer.status !== 200 || !isObj(answer.body)) throw new Error('docker-filter cannot list volumes')
@@ -120,13 +127,13 @@ export function diskLimits(o: { upstream: string; socket: string; file: string; 
   }
 
   /** A container's own files, and those of its sandbox's volumes that have no number yet */
-  async function numberedAll({ id: container, sandbox, folder, limit, running }: Omit<Starting, 'over'>, timeout?: number, waitMs?: number): Promise<void> {
+  async function numberedAll({ id: container, sandbox, folder, limit, running }: Omit<Starting, 'over'>, timeout?: number): Promise<void> {
     const volumes = await volumesOf(sandbox)
     // Docker says nowhere which folder a container's own files are in: p9m-quota finds it by a file put there
     const mark = `.p9m-quota-${crypto.randomBytes(16).toString('hex')}`
     const put = await call(o.upstream, 'PUT', `/containers/${container}/archive?path=%2F`, 'application/x-tar', tarOfEmpty(mark))
     if (put.status !== 200) throw new NoLimit(`Docker takes no file into the container (${put.status}${isObj(put.body) && typeof put.body.message === 'string' ? `: ${put.body.message.slice(0, 200)}` : ''})`)
-    await ask('container', { sandbox, container, folder, mark, limit: parseMemory(limit), volumes, stopped: !running }, timeout, waitMs)
+    await ask('container', { sandbox, container, folder, mark, limit: parseMemory(limit), volumes, stopped: !running }, timeout)
   }
 
   /** What has to be done before this start: nothing, where nothing holds or an old one runs, whose files are in use */
@@ -177,7 +184,12 @@ export function diskLimits(o: { upstream: string; socket: string; file: string; 
     async made(c) {
       const first = { ...c, running: false }
       // A start that comes meanwhile waits for this one, and finds it done
-      await turns(c.sandbox, async () => { if (needs(first) === 'number') await numberedAll(first, undefined, 0) }).catch((err: unknown) =>
+      await turns(c.sandbox, async () => {
+        if (needs(first) !== 'number') return
+        // Not waited for here, and nothing is put into the container that nobody would take out again
+        if (!await listens()) throw new NoLimit('p9m-quota is not running', 'not there')
+        await numberedAll(first)
+      }).catch((err: unknown) =>
         o.log(`${c.sandbox}'s new container has no disk limit yet, its start sets it: ${err instanceof NoLimit ? err.why : err instanceof Error ? err.message : String(err)}`))
     },
     async start(c) {
