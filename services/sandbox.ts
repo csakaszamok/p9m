@@ -9,6 +9,7 @@ import { forgetClock, knowIncarnation, waitForgotten } from './executorEvents'
 import { LoginDownError } from './login/client'
 import { proofFor, staleProofs } from './login/context'
 import { login } from './login/index'
+import { createDone, wakeFailed } from './metrics/counters'
 import { ownerKeysOf, lookAtKeysAgain, refreshSshKeys, withOwnerKeys, type OwnerKeys } from './sandboxKeys'
 import { getSandbox, listSandboxes, listSandboxStates, sandboxMeta, type SandboxInfo } from './sandboxView'
 import { openSleepSession, primeRun, withoutProbes } from './sleepSession'
@@ -105,6 +106,7 @@ export const sandboxService = {
       console.log(`[create] ${name} ready in ${timer.summary()}`)
       // Only a detail of it: never in the way of the answer. As its follow-up: a long create outlives its caller's proof
       await executor().call(systemCaller('follow-up'), 'sandbox.created', { name, ms: timer.totalMs(), incarnation: run.incarnation }).catch(err => console.error(`[create] ${name}: how long it took was not kept:`, err instanceof Error ? err.message : err))
+      createDone(timer.totalMs())
       return { ...made, tunnel_urls: tunnelUrls }
     })
   },
@@ -140,7 +142,7 @@ export const sandboxService = {
    * sandboxes to put to sleep first (a swap). `unlessUnderWay`: nothing while another start of it is under way.
    */
   async startSandbox(caller: Caller, name: string, opts: Omit<OpIn<'sandbox.start'>, 'name'> = {}): Promise<StartAnswer['result']> {
-    const start = () => executor().call(caller, 'sandbox.start', { name, ...opts })
+    const start = () => executor().call(caller, 'sandbox.start', { name, ...opts }).catch((err: unknown) => { wakeFailed(err); throw err })
     const other = opts.sleep
     if (!other || other === name) return started(name, await start())
     let answer: StartAnswer

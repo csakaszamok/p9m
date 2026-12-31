@@ -631,8 +631,8 @@ describe('handlers the tests call without a request', () => {
 describe('who is not asked for', () => {
   it('static files, swagger, the waiting page, the registry\'s notifications and everything on the internal port', () => {
     const req = incoming({ headers: { cookie: 'p9m_session=s' } })
-    for (const p of ['/assets/style.css', '/swagger', '/swagger.json', '/wake', '/wake/ready', '/registry/notify', '/auth/app', '/traefik/access']) expect(askedFor(p, req), p).toEqual({})
-    for (const p of ['/', '/mcp', '/sandboxes', '/auth/app/start', '/wakeful', '/assets', '/login']) expect(askedFor(p, req), p).toEqual({ session: 's' })
+    for (const p of ['/assets/style.css', '/swagger', '/swagger.json', '/wake', '/wake/ready', '/registry/notify', '/metrics', '/auth/app', '/traefik/access']) expect(askedFor(p, req), p).toEqual({})
+    for (const p of ['/', '/mcp', '/sandboxes', '/auth/app/start', '/wakeful', '/assets', '/metrics/x', '/login']) expect(askedFor(p, req), p).toEqual({ session: 's' })
   })
 })
 

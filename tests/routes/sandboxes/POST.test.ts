@@ -123,6 +123,22 @@ describe('POST /sandboxes', () => {
     expect((await handler(jsonReq({}))).status).toBe(503)
   })
 
+  it('GET /metrics counts a create that failed, not one that was refused', async () => {
+    const { counterFamilies } = await import('../../../services/metrics/counters')
+    const failed = () => counterFamilies().find(f => f.name === 'p9m_sandbox_creates_failed_total')!.samples[0].value
+    const before = failed()
+    for (const err of [Object.assign(new Error('of another user'), { code: 'NAME_OWNED' }), new Error('p9m-x already exists'), Object.assign(new Error('put one to sleep first'), { code: 'LIMIT' })]) {
+      vi.mocked(sandboxService.createSandbox).mockRejectedValueOnce(err)
+      await handler(jsonReq({}))
+    }
+    expect(failed()).toBe(before)
+    for (const why of ['No free ports available in template range', 'compose up failed']) {
+      vi.mocked(sandboxService.createSandbox).mockRejectedValueOnce(new Error(why))
+      await handler(jsonReq({}))
+    }
+    expect(failed()).toBe(before + 2)
+  })
+
   // A Kata sandbox needs its own /28: none left is a full server, not a fault
   it('returns 503 when the subnet pool is exhausted', async () => {
     vi.mocked(sandboxService.createSandbox).mockRejectedValueOnce(new Error('No free subnet in SANDBOX_SUBNET_POOL'))

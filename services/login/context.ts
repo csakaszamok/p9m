@@ -83,9 +83,10 @@ const askedOfWeb = (req: Request): Asked =>
 
 /**
  * Nobody asks there who it is. Besides the call saved: a login service that hangs holds up no wake, and what a
- * visitor sends to an app (its own tokens) stays out of it. The registry's notifications carry a secret of their own.
+ * visitor sends to an app (its own tokens) stays out of it. The registry's notifications carry a secret of their own, and
+ * so does Prometheus (metrics/door.ts).
  */
-const NOBODY_ASKS = /^\/(assets\/[^/]+|swagger|swagger\.json|wake|wake\/ready|registry\/notify)$/
+const NOBODY_ASKS = /^\/(assets\/[^/]+|swagger|swagger\.json|wake|wake\/ready|registry\/notify|metrics)$/
 
 /** As askedOf, for the server: nothing for a path where nobody asks */
 export function askedFor(path: string, req: IncomingMessage): Asked {
