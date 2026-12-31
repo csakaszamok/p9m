@@ -1873,6 +1873,45 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#a-dashboard-in-grafana" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A dashboard in Grafana
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="A dashboard in Grafana">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#into-a-grafana-you-have" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Into a Grafana you have
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#grafana-beside-purgatorium" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Grafana beside Purgatorium
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#what-there-is" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2099,6 +2138,45 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#a-dashboard-in-grafana" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A dashboard in Grafana
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="A dashboard in Grafana">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#into-a-grafana-you-have" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Into a Grafana you have
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#grafana-beside-purgatorium" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Grafana beside Purgatorium
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#what-there-is" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2180,6 +2258,7 @@
 <div class="highlight"><pre><span></span><code><span class="nt">services</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">prometheus</span><span class="p">:</span>
 <span class="w">    </span><span class="nt">image</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">prom/prometheus:v3.17.0</span>
+<span class="w">    </span><span class="nt">restart</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">unless-stopped</span>
 <span class="w">    </span><span class="nt">volumes</span><span class="p">:</span>
 <span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">./prometheus.yml:/etc/prometheus/prometheus.yml:ro</span>
 <span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">./metrics-token:/etc/prometheus/metrics-token:ro</span>
@@ -2213,6 +2292,68 @@
 <span class="w">      </span><span class="nt">key_file</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/etc/prometheus/client.pem</span>
 </code></pre></div>
 <p>A revoked or expired one is refused at the next scrape. Such a certificate counts for everything its user may do, so a user who has no sandboxes is the better choice than the admin.</p>
+<h2 id="a-dashboard-in-grafana">A dashboard in Grafana<a class="headerlink" href="#a-dashboard-in-grafana" title="Permanent link">&para;</a></h2>
+<p><img alt="The dashboard: a field that says whether something needs attention, eight checks, how full the server is, the sandboxes by state through the day, how long wakes and creates took, and what went wrong" src="../media/grafana-dashboard.webp" /></p>
+<p><a href="../grafana/p9m.json"><code>p9m.json</code></a> is a <a href="https://grafana.com/">Grafana</a> dashboard for these metrics (the numbers in the picture are made up). Purgatorium starts no Grafana itself: bring the dashboard into the one you have, or run one beside Purgatorium. It is tried with Grafana 13.4 and needs no plugin.</p>
+<p>The field at the top left is the worst of the eight checks beside it:</p>
+<table>
+<thead>
+<tr>
+<th>It says</th>
+<th>When</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>✓ All good</td>
+<td>None of the below</td>
+</tr>
+<tr>
+<td>▲ Needs attention</td>
+<td>As many sandboxes run as may, more than 90 % of the server's CPU or memory is used, a sandbox is over its disk limit, or a wake or a create failed in the last hour</td>
+</tr>
+<tr>
+<td>▲ Old numbers</td>
+<td>Purgatorium answers, but could not collect its values. The rest shows the last ones known</td>
+</tr>
+<tr>
+<td>✕ Not answering</td>
+<td>Prometheus cannot read <code>/metrics</code></td>
+</tr>
+</tbody>
+</table>
+<p>The last row, <em>Each sandbox by its name</em>, is closed at first. It has something to show only with <a href="#each-sandbox-by-its-name"><code>METRICS_SANDBOXES=true</code></a>. With several servers in one Prometheus, choose one at the top.</p>
+<h3 id="into-a-grafana-you-have">Into a Grafana you have<a class="headerlink" href="#into-a-grafana-you-have" title="Permanent link">&para;</a></h3>
+<p>Download <a href="../grafana/p9m.json"><code>p9m.json</code></a>, then in Grafana open <strong>Dashboards → New → Import</strong> and upload it. It asks the Prometheus chosen at its top.</p>
+<h3 id="grafana-beside-purgatorium">Grafana beside Purgatorium<a class="headerlink" href="#grafana-beside-purgatorium" title="Permanent link">&para;</a></h3>
+<p>This goes with <a href="#prometheus-on-the-same-server">Prometheus on the same server</a>. In Purgatorium's folder, with your version in place of <code>&lt;version&gt;</code>, get the files and make a password for Grafana's <code>admin</code>:</p>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>--fail-early<span class="w"> </span>-fsSL<span class="w"> </span>--create-dirs<span class="w"> </span>--output-dir<span class="w"> </span>grafana<span class="w"> </span>--remote-name-all<span class="w"> </span>https://raw.githubusercontent.com/csakaszamok/p9m/v&lt;version&gt;/docs/grafana/<span class="o">{</span>p9m.json,datasource.yml,dashboards.yml<span class="o">}</span>
+<span class="o">(</span><span class="nb">umask</span><span class="w"> </span><span class="m">077</span><span class="p">;</span><span class="w"> </span>openssl<span class="w"> </span>rand<span class="w"> </span>-hex<span class="w"> </span><span class="m">16</span><span class="w"> </span>&gt;<span class="w"> </span>grafana/password<span class="o">)</span>
+sudo<span class="w"> </span>chown<span class="w"> </span><span class="m">472</span><span class="w"> </span>grafana/password<span class="w">   </span><span class="c1"># Grafana's user</span>
+</code></pre></div>
+<p>Add this to your <code>docker-compose.override.yml</code>, then run <code>docker compose up -d</code>:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">services</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">grafana</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">image</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">grafana/grafana:13.4.1</span>
+<span class="w">    </span><span class="nt">restart</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">unless-stopped</span>
+<span class="w">    </span><span class="nt">ports</span><span class="p">:</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="s">"127.0.0.1:3300:3000"</span>
+<span class="w">    </span><span class="nt">environment</span><span class="p">:</span>
+<span class="w">      </span><span class="nt">GF_SECURITY_ADMIN_PASSWORD__FILE</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/etc/grafana/password</span>
+<span class="w">    </span><span class="nt">volumes</span><span class="p">:</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">./grafana/password:/etc/grafana/password:ro</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">./grafana/datasource.yml:/etc/grafana/provisioning/datasources/p9m.yml:ro</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">./grafana/dashboards.yml:/etc/grafana/provisioning/dashboards/p9m.yml:ro</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">./grafana/p9m.json:/etc/grafana/dashboards/p9m.json:ro</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">grafana:/var/lib/grafana</span>
+<span class="nt">volumes</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">grafana</span><span class="p">:</span>
+</code></pre></div>
+<p>Only the server itself can open it. From your own computer, go through SSH:</p>
+<div class="highlight"><pre><span></span><code>ssh<span class="w"> </span>-L<span class="w"> </span><span class="m">3300</span>:127.0.0.1:3300<span class="w"> </span>&lt;your<span class="w"> </span>server&gt;
+</code></pre></div>
+<p>Then open <code>http://127.0.0.1:3300/d/p9m</code> and sign in as <code>admin</code>, with the password that <code>sudo cat grafana/password</code> prints on the server. Grafana reads that file only at its very first start: change the password later in Grafana itself.</p>
+<p>Leave Grafana in the default network, as Prometheus. Whoever may sign in there sees everything your Prometheus has.</p>
 <h2 id="what-there-is">What there is<a class="headerlink" href="#what-there-is" title="Permanent link">&para;</a></h2>
 <p>The values of the sandboxes are collected in the background every 15 seconds, those of the disk every minute. So scraping more often than every 15 seconds brings nothing new. Values that could not be collected for 2 minutes (the disk's: 5) are left out rather than given as if they were new.</p>
 <table>
