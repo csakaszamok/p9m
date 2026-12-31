@@ -32,6 +32,7 @@ This is the simplest way, and it works the same when the server [asks for client
 services:
   prometheus:
     image: prom/prometheus:v3.17.0
+    restart: unless-stopped
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./metrics-token:/etc/prometheus/metrics-token:ro
