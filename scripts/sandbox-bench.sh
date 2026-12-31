@@ -4,8 +4,8 @@
 # also on the machine itself, without any container.
 # One file, on its own. Run as root on the Docker host, with one new, empty sandbox for each runtime to be measured:
 #
-#   sudo bash sandbox-bench.sh --sandbox p9m-abc123                        3 rounds, about 25 min in all
-#   sudo bash sandbox-bench.sh --sandbox p9m-abc123 --sandbox p9m-def456   two runtimes beside each other, about 35 min
+#   sudo bash sandbox-bench.sh --sandbox p9m-abc123                        3 rounds, about 15 min in all
+#   sudo bash sandbox-bench.sh --sandbox p9m-abc123 --sandbox p9m-def456   two runtimes beside each other, about 20 min
 #   sudo bash sandbox-bench.sh --help                                      every option
 #
 # docs/sandbox-speed.md says how to make that sandbox and how to read the tables.
@@ -982,7 +982,7 @@ main() {
   {
     echo "Plain Docker${NATIVE[0]:+, the machine itself} and ${#SANDBOXES[@]} sandboxes ($(for s in "${SANDBOXES[@]}"; do printf '%s ' "${RUNTIME[$s]}"; done | sed 's/ $//')), $ROUNDS rounds, one after the other, never two at once"
     echo "  Each with $(awk -v n="$NANO" 'BEGIN { printf "%g", n / 1e9 }') CPUs and $((MEMORY / 1048576)) MB of memory at most; the load now is $LOAD0 on $(nproc) CPUs"
-    echo "  About $((n * SECS + 5)) min, and up to $((n * (FILE_MB * 2 + 500) / 1024 + 1)) GB written in all, of which at most $((FILE_MB / 1024 + 2)) GB is there at any time"
+    echo "  About $((n * SECS * 6 / 10 + 5)) min, and up to $((n * (FILE_MB * 2 + 500) / 1024 + 1)) GB written in all, of which at most $((FILE_MB / 1024 + 2)) GB is there at any time"
     echo "  Ctrl-C stops it and removes what it made"
   } >&2
   $DRY && exit 0

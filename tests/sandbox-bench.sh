@@ -3,7 +3,7 @@
 # plain Docker and the machine itself. Its tables go to the log and to the run's summary, every single number to the log.
 # On the way: it refuses a sandbox that holds something, every part of it is measured, and after it, or after one stopped
 # half-way, nothing of it is left and nothing else is gone.
-# By hand only, never in a whole round: Actions > the runtime's workflow > only: sandbox-bench.sh. About 40 minutes, most of
+# By hand only, never in a whole round: Actions > the runtime's workflow > only: sandbox-bench.sh. About 20 minutes, most of
 # them the measurement (3 targets, 3 rounds): fewer rounds would say less, and two at once would slow each other.
 #
 # Usage: as root, P9M_TOKEN=… P9M_PASSWORD=… (ADMIN_LOGIN=on) [P9M_API=http://localhost:8081] [ROUNDS=3] bash tests/sandbox-bench.sh
