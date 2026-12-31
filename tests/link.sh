@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Integration test: the link between two Purgatoriums (docs/link.md), on Docker networks of its own and without a
 # Purgatorium: Traefik with the entrances of docker-compose.yml and the routes of services/consoleTls.ts on both sides,
-# p9m-link and p9m-link-to as docker-compose.yml has them, and in the place of a sandbox a web server behind the second.
+# server-link and server-link-to as docker-compose.yml has them, and in the place of a sandbox a web server behind the second.
 #   - a sandbox of the main server (Traefik's inner entrance) reaches the other one's, whose TLS comes through unopened;
+#   - so does what answers at a -tcp address there (a TLS server in the place of p9m-gateway);
 #   - from outside the main server there is no way to it, and the second one opens no port;
 #   - a wrong key, a short one and a main server with another certificate make no link;
 #   - strict here: the other server needs a client certificate for the link; strict there: a caller needs that server's;
@@ -23,8 +24,8 @@ compose() { node -e '
   const plain = s => s.replace(/\$\{[A-Z_0-9]+:-([^{}]*)\}/g, "$1")
   console.log(eval(process.argv[1]))' "$1"; }
 TRAEFIK=$(compose 'y.traefik.image'); P9M=${P9M_IMAGE:-$(compose 'plain(y.p9m.image)')}
-FRPS=$(compose 'plain(y["p9m-link"].image)'); FRPC=$(compose 'plain(y["p9m-link-to"].image)')
-WHOAMI=ghcr.io/traefik/whoami:latest; TOOLS=ghcr.io/csakaszamok/alpine:3.22
+FRPS=$(compose 'plain(y["server-link"].image)'); FRPC=$(compose 'plain(y["server-link-to"].image)')
+WHOAMI=ghcr.io/traefik/whoami:latest; TOOLS=ghcr.io/csakaszamok/alpine:3.22; SOCAT=ghcr.io/csakaszamok/socat:1.8.1.3
 FLAGS=$(compose 'y.traefik.command.filter(c => c.startsWith("--entrypoints.")).join("\n")')
 KEY=$(openssl rand -hex 32)
 W=$(mktemp -d); ! command -v cygpath >/dev/null || W=$(cygpath -m "$W")   # Git Bash: as openssl and node read it
@@ -63,7 +64,7 @@ docker run --rm --label "$P" --network none --user 0:0 -v "$HERE/services:/app/s
   })'
 # In the place of a sandbox
 for d in second second-strict; do printf 'http:\n  routers:\n    app: { rule: "Host(`shop-web.second.test`)", entryPoints: [websecure], service: app, tls: {} }\n  services:\n    app: { loadBalancer: { servers: [{ url: "http://app:80" }] } }\n' > "$W/$d/app.yml"; done
-mkdir -p "$W/link" "$W/certs"; cp link/* "$W/link/"; cp "$W/web.crt" "$W/other.crt" "$W/linkcert.pem" "$W/caller.pem" "$W/certs/"
+mkdir -p "$W/link" "$W/certs"; cp link/* "$W/link/"; cp "$W/web.crt" "$W/other.crt" "$W/linkcert.pem" "$W/caller.pem" "$W/second.pem" "$W/certs/"
 
 # --- networks as the servers have them; `out` is the internet between them
 for n in inner1 link1 link2; do docker network create --internal --label "$P" "$P-$n" >/dev/null & done
@@ -82,13 +83,13 @@ traefik() { # name dir network...
 }
 frps() { # container key network
   docker run -d --name "$P-$1" --label "$P" --user 10008:10008 --read-only --cap-drop ALL --security-opt no-new-privileges:true --network "$3" --network-alias link.p9m.internal \
-    --mount "type=volume,src=$P-files,dst=/etc/p9m-link,volume-subpath=link,readonly" -e "LINK_KEY=$2" --entrypoint sh "$FRPS" /etc/p9m-link/start.sh frps -c /etc/p9m-link/frps.toml >/dev/null
+    --mount "type=volume,src=$P-files,dst=/etc/server-link,volume-subpath=link,readonly" -e "LINK_KEY=$2" --entrypoint sh "$FRPS" /etc/server-link/start.sh frps -c /etc/server-link/frps.toml >/dev/null
 }
 frpc() { # container key [main server's name, CA, client certificate]
   docker create --name "$P-$1" --label "$P" --user 10009:10009 --read-only --cap-drop ALL --security-opt no-new-privileges:true --network "$P-link2" \
-    --mount "type=volume,src=$P-files,dst=/etc/p9m-link,volume-subpath=link,readonly" --mount "type=volume,src=$P-files,dst=/certs,volume-subpath=certs,readonly" \
+    --mount "type=volume,src=$P-files,dst=/etc/server-link,volume-subpath=link,readonly" --mount "type=volume,src=$P-files,dst=/certs,volume-subpath=certs,readonly" \
     -e "LINK_KEY=$2" -e "LINK_TO=${3:-link.main.test}" -e LINK_TO_PORT=8443 -e LINK_DOMAIN=second.test -e "LINK_CA=/certs/${4:-web.crt}" -e "LINK_CERT=${5:-}" \
-    --entrypoint sh "$FRPC" /etc/p9m-link/start.sh frpc -c /etc/p9m-link/frpc.toml >/dev/null
+    --entrypoint sh "$FRPC" /etc/server-link/start.sh frpc -c /etc/server-link/frpc.toml >/dev/null
   docker network connect "$P-out" "$P-$1"; docker start "$P-$1" >/dev/null
 }
 # As a sandbox's socat: to the main server's traefik:443; from `out` to the entrance the network has. Prints the web
@@ -113,6 +114,8 @@ log_has() { local i; for i in $(seq 20); do docker logs "$P-$1" 2>&1 | grep -qiE
 refused() { log_has "$1" 'connect to server error' && ! docker logs "$P-$1" 2>&1 | grep -q 'login to server success'; }
 
 docker run -d --name "$P-app" --label "$P" --network "$P-inner2" --network-alias app "$WHOAMI" >/dev/null &
+docker run -d --name "$P-gateway" --label "$P" --network "$P-inner2" --network-alias gateway.p9m.internal --mount "type=volume,src=$P-files,dst=/certs,volume-subpath=certs,readonly" "$SOCAT" \
+  openssl-listen:4443,reuseaddr,fork,cert=/certs/second.pem,verify=0 'system:echo tcp-ok; sleep 0.2' >/dev/null &
 ALIAS=link.main.test traefik main main inner1 link1 out & traefik second second inner2 link2 & frps frps "$KEY" "$P-link1" & caller inner1 & caller out & wait
 
 # Those that must not get in, first: nothing else is there to answer for them
@@ -128,10 +131,11 @@ docker rm -f "$P-wrong" "$P-short" "$P-nokey" "$P-other-ca" "$P-other-name" >/de
 frpc frpc "$KEY"
 until_up && pass "a sandbox of the main server reaches the other one's, with that server's own certificate" \
   || { fail "through the link"; for c in frpc frps main second; do echo "--- $c"; docker logs --tail 15 "$P-$c" 2>&1; done; ask inner1 443 shop-web.second.test; exit 1; }
-docker logs "$P-frps" 2>&1 | grep -q 'new proxy' || fail "p9m-link's log says something else than this test looks for"
+docker logs "$P-frps" 2>&1 | grep -q 'new proxy' || fail "server-link's log says something else than this test looks for"
+ask inner1 443 shop-db-tcp.second.test --http0.9 | grep -q '^tcp-ok' && pass "and its -tcp addresses" || { fail "a -tcp address"; ask inner1 443 shop-db-tcp.second.test --http0.9; docker logs --tail 5 "$P-gateway"; }
 ask out 8443 shop-web.second.test -k | reached && fail "from outside the main server too" || pass "not from outside the main server"
 [ -z "$(docker port "$P-frpc")$(docker port "$P-frps")" ] && pass "neither end publishes a port" || fail "a published port"
-docker restart -t 1 "$P-frps" >/dev/null; until_up && pass "back after a restart of the main server's end" || fail "after a restart of p9m-link"
+docker restart -t 1 "$P-frps" >/dev/null; until_up && pass "back after a restart of the main server's end" || fail "after a restart of server-link"
 
 # Strict on both: Traefik reads its files again
 docker run --rm --label "$P" --network none -v "$P-files:/f" "$TOOLS" sh -c 'for s in main second; do cp /f/$s-strict/console.yml /f/$s/.new && mv /f/$s/.new /f/$s/console.yml; done'

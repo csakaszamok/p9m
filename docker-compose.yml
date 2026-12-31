@@ -95,7 +95,7 @@ services:
       HOST_DOMAIN: ${HOST_DOMAIN:-lvh.me}
       # The sandboxes' apps, TCP and Docker addresses (empty: under HOST_DOMAIN too), e.g. p9m.app beside p9m.dev
       APPS_DOMAIN: ${APPS_DOMAIN:-}
-      # The apps domain of the server linked to this one (docs/link.md): the sandboxes reach its names through p9m-link
+      # The apps domain of the server linked to this one (docs/link.md): the sandboxes reach its names through server-link
       LINK_DOMAIN: ${LINK_DOMAIN:-}
       # true: anyone can pull images that passed the secret scan, without a login
       REGISTRY_PUBLIC_PULL: ${REGISTRY_PUBLIC_PULL:-false}
@@ -890,18 +890,19 @@ services:
         condition: service_healthy
 
   # The link to another Purgatorium (docs/link.md), one service for each end; without its setting in .env there is none
-  # (no replica). p9m-link: on the main server, whose sandboxes reach the other one's. The other server connects to it at
-  # link.<HOST_DOMAIN>, through Traefik, which has the certificate for that name; nothing but Traefik is on its network
-  p9m-link:
+  # (no replica). server-link: on the main server, whose sandboxes reach the other one's. The other server connects to it at
+  # link.<HOST_DOMAIN>, through Traefik, which has the certificate for that name; nothing but Traefik is on its network.
+  # Not p9m-link: that is the full name of a sandbox "link"
+  server-link:
     image: ghcr.io/fatedier/frps:v0.62.1
-    entrypoint: ["sh", "/etc/p9m-link/start.sh", "frps", "-c", "/etc/p9m-link/frps.toml"]
+    entrypoint: ["sh", "/etc/server-link/start.sh", "frps", "-c", "/etc/server-link/frps.toml"]
     # A user of its own, whose files are nowhere
     user: "10008:10008"
     deploy:
       # 0, or 01 with a domain
       replicas: 0${LINK_DOMAIN:+1}
     volumes:
-      - link_conf:/etc/p9m-link:ro
+      - link_conf:/etc/server-link:ro
     environment:
       LINK_KEY: ${LINK_KEY:-}
     # The name Traefik asks for (services/link.ts), which no sandbox can have on Traefik's other networks
@@ -921,14 +922,14 @@ services:
 
   # On the other server, which may be behind a firewall: it connects out to the main one, listens nowhere, and passes on
   # what comes to Traefik's entrance for the outside
-  p9m-link-to:
+  server-link-to:
     image: ghcr.io/fatedier/frpc:v0.62.1
-    entrypoint: ["sh", "/etc/p9m-link/start.sh", "frpc", "-c", "/etc/p9m-link/frpc.toml"]
+    entrypoint: ["sh", "/etc/server-link/start.sh", "frpc", "-c", "/etc/server-link/frpc.toml"]
     user: "10009:10009"
     deploy:
       replicas: 0${LINK_TO:+1}
     volumes:
-      - link_conf:/etc/p9m-link:ro
+      - link_conf:/etc/server-link:ro
       # A CA of the main server's own (LINK_CA), and the client certificate it asks for when strict (LINK_CERT)
       - ./link-certs:/certs:ro
     environment:
@@ -1057,7 +1058,7 @@ networks:
   gateway-net:
     name: gateway-net
     internal: true
-  # Traefik and p9m-link, likewise
+  # Traefik and server-link, likewise
   link-net:
     name: link-net
     internal: true

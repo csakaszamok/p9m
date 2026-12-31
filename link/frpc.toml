@@ -1,4 +1,4 @@
-# The other server's end of the link (docs/link.md), in p9m-link-to: it connects out to the main server and passes on what
+# The other server's end of the link (docs/link.md), in server-link-to: it connects out to the main server and passes on what
 # comes for this server's sandboxes, to the entrance the network has too, so the same is asked of it as of any visitor.
 serverAddr = "{{ .Envs.LINK_TO }}"
 serverPort = {{ .Envs.LINK_TO_PORT }}

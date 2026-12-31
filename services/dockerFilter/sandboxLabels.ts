@@ -22,7 +22,7 @@ export const STACK_NAME_RULE = `this sandbox has the name of one of Purgatorium'
  */
 export const STACK_SERVICES: readonly string[] = [
   'p9m', 'registry', 'traefik', 'sablier', 'registry-cache', 'registry-cache-ghcr',
-  'p9m-internal', 'p9m-registry-cache', 'p9m-registry-cache-ghcr', 'p9m-invite', 'p9m-gateway', 'p9m-link', 'p9m-link-to',
+  'p9m-internal', 'p9m-registry-cache', 'p9m-registry-cache-ghcr', 'p9m-invite', 'p9m-gateway', 'server-link', 'server-link-to',
 ]
 /** ownProject '': not known (the executor's create, which asks for the others) */
 export const isStackName = (name: string, ownProject = ''): boolean =>

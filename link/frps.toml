@@ -1,4 +1,4 @@
-# The main server's end of the link to another Purgatorium (docs/link.md), in p9m-link. Only Traefik reaches it: with the
+# The main server's end of the link to another Purgatorium (docs/link.md), in server-link. Only Traefik reaches it: with the
 # other server's connection, whose TLS it has ended (link.<HOST_DOMAIN>), and with the sandboxes' own, TLS as they sent it.
 bindPort = 7000
 vhostHTTPSPort = 8443

@@ -1,13 +1,14 @@
 import { appsDomain, hostDomain } from './domains'
+import { ownHosts } from './uiHost'
 
 /**
  * The link to another Purgatorium (docs/link.md): this server's sandboxes reach that one's, which may be behind a
- * firewall. That server connects out to this one (p9m-link-to there, p9m-link here: frp). Here LINK_DOMAIN is that
+ * firewall. That server connects out to this one (server-link-to there, server-link here: frp). Here LINK_DOMAIN is that
  * server's apps domain: its names count as this server's own for the sandboxes (egress/dns.ts), and Traefik's entrance
  * for the inside, that one alone, passes them into the tunnel with their TLS as it came (consoleTls.ts).
  */
 
-/** Where p9m-link listens for the other server, its TLS ended by Traefik, and for what goes there (link/frps.toml) */
+/** Where server-link listens for the other server, its TLS ended by Traefik, and for what goes there (link/frps.toml) */
 export const LINK_PORT = 7000
 export const LINK_TLS_PORT = 8443
 /** Its name for Traefik alone (docker-compose.yml). With dots: no sandbox can have it on another network of Traefik's */
@@ -22,7 +23,7 @@ export function linkProblem(env: NodeJS.ProcessEnv = process.env): string | null
   if (!d) return null
   if (!NAME.test(d) || /^[\d.]+$/.test(d)) return `"${d}" is not a domain`
   // Its names would take this server's own
-  const own = [hostDomain(env), appsDomain(env)].find(o => o === d || o.endsWith(`.${d}`))
+  const own = [hostDomain(env), appsDomain(env), ...ownHosts(env)].find(o => o === d || o.endsWith(`.${d}`))
   return own ? `${d} holds this server's own ${own}` : null
 }
 

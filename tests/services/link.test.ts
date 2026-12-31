@@ -3,7 +3,8 @@ import fs from 'node:fs'
 import yaml from 'js-yaml'
 import { insecureConfigWarnings } from '../../services/configWarnings'
 import { consoleYaml } from '../../services/consoleTls'
-import { ownHosts } from '../../services/uiHost'
+import { grantProblem } from '../../services/appNames'
+import { STACK_SERVICES } from '../../services/dockerFilter/sandboxLabels'
 import { LINK_NAME, LINK_PORT, LINK_TLS_PORT, linkDomain, linkedHost, linkHost, linkProblem } from '../../services/link'
 
 const env = (LINK_DOMAIN?: string, more: NodeJS.ProcessEnv = {}) => ({ HOST_DOMAIN: 'main.test', LINK_DOMAIN, ...more }) as NodeJS.ProcessEnv
@@ -23,8 +24,9 @@ describe('LINK_DOMAIN, the apps domain of the linked server', () => {
     expect([said(env('second.test', { EGRESS_FIREWALL: 'off' })), said(env('second.test')), said(env('', { EGRESS_FIREWALL: 'off' }))]).toEqual([1, 0, 0])
   })
   it("link.<HOST_DOMAIN> is this server's own while there is a link: no app takes it", () => {
-    expect(ownHosts(env('second.test'))).toContain('link.main.test')
-    expect(ownHosts(env())).not.toContain('link.main.test')
+    const said = (e: NodeJS.ProcessEnv) => grantProblem('link', { rawNames: [], others: [], env: e })
+    expect(said(env('second.test'))).toContain("Purgatorium's own name (link)")
+    expect(said(env())).toBeNull()
   })
   it('a domain that holds this server\'s own names, or is none, counts for nothing and is said at the start', () => {
     const apps = { APPS_DOMAIN: 'apps.other.org' }
@@ -32,6 +34,8 @@ describe('LINK_DOMAIN, the apps domain of the linked server', () => {
       expect(linkDomain(env(v, more)), v).toBeNull()
       expect(insecureConfigWarnings(env(v, more)).filter(w => w.includes('LINK_DOMAIN')), v).toHaveLength(1)
     }
+    // The sandboxes' tokens go to these: under the other server's domain they would go to that server
+    for (const key of ['UI_HOST', 'USER_HOST', 'HUB_HOST']) expect(linkDomain(env('company.org', { [key]: 'p9m.company.org' })), key).toBeNull()
     // Beside or under it is another server's
     for (const v of ['second.main.test', 'second.test']) expect([linkDomain(env(v)), insecureConfigWarnings(env(v)).filter(w => w.includes('LINK_DOMAIN'))]).toEqual([v, []])
   })
@@ -58,7 +62,7 @@ describe("Traefik's routes of the link (dynamic/console.yml)", () => {
 
 describe('the two ends in docker-compose.yml and link/', () => {
   const doc = yaml.load(fs.readFileSync('docker-compose.yml', 'utf8')) as any, { services } = doc
-  const [main, other] = [services['p9m-link'], services['p9m-link-to']]
+  const [main, other] = [services['server-link'], services['server-link-to']]
   const on = (network: string) => Object.keys(services).filter(n => { const w = services[n].networks ?? []; return (Array.isArray(w) ? w : Object.keys(w)).includes(network) }).sort()
   it('each runs only with its setting, with no right, no port and a user of its own', () => {
     expect([main.deploy, other.deploy]).toEqual([{ replicas: '0${LINK_DOMAIN:+1}' }, { replicas: '0${LINK_TO:+1}' }])
@@ -69,8 +73,12 @@ describe('the two ends in docker-compose.yml and link/', () => {
       expect(s.user).toMatch(/^[1-9]\d+:[1-9]\d+$/)
     }
   })
+  it('neither has the full name a sandbox may have: "link" can be one from before 0.27', () => {
+    expect(STACK_SERVICES).toEqual(expect.arrayContaining(['server-link', 'server-link-to']))
+    expect(STACK_SERVICES.filter(n => n.startsWith('p9m-link'))).toEqual([])
+  })
   it("only Traefik reaches the main server's end; the other end is where Traefik is, not on a network of its own", () => {
-    expect([main.networks, on('link-net'), doc.networks['link-net'].internal]).toEqual([{ 'link-net': { aliases: [LINK_NAME] } }, ['p9m-link', 'traefik'], true])
+    expect([main.networks, on('link-net'), doc.networks['link-net'].internal]).toEqual([{ 'link-net': { aliases: [LINK_NAME] } }, ['server-link', 'traefik'], true])
     expect(other.networks).toEqual(['traefik-net'])
   })
   it('the ports are those of frps.toml, and what comes in on the other server goes to the entrance of the outside', () => {
