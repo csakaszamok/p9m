@@ -45,7 +45,8 @@ jobs:
         # One job when inputs.only names a script; pool.sh's two for that one.
         # backup.sh and claude-code-container.sh stay last in theirs (they change .env for the stack)
         #
-        # Not here, only in sysbox.yml: vm-runtime.sh (sandboxes on sysbox-vm) and sysbox's measurements
+        # Not here, only in sysbox.yml: vm-runtime.sh (sandboxes on sysbox-vm) and sysbox's measurements.
+        # sandbox-bench.sh, a measurement, runs only by its name
         shard: ${{ inputs.only == 'pool.sh' && fromJSON('[4, 11]') || inputs.only && fromJSON('[1]') || fromJSON('[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -311,6 +312,12 @@ jobs:
       - name: tests/executor-host.sh (a broken executor cannot reach the host through a sandbox's files)
         if: (inputs.only == '' && matrix.shard == 8) || inputs.only == 'executor-host.sh'
         run: bash tests/executor-host.sh
+
+      # Only by hand (inputs.only), never in the shards: a measurement. Its tables go to the job's summary
+      - name: tests/sandbox-bench.sh (how fast a sandbox is inside, beside plain Docker and the machine itself)
+        if: inputs.only == 'sandbox-bench.sh'
+        timeout-minutes: 80
+        run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) sudo -E bash tests/sandbox-bench.sh
 
       # Last: it turns backups on for the stack (a local S3 server), and puts .env back at the end
       - name: tests/backup.sh (backed up, restored in place and as new, Purgatorium killed meanwhile, a lost server restored)

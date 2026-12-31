@@ -367,6 +367,12 @@ jobs:
         timeout-minutes: 50
         run: sudo -E bash tests/disk-quota.sh
 
+      # Only by hand (inputs.only), never in the shards: a measurement. Its tables go to the job's summary
+      - name: tests/sandbox-bench.sh (how fast a sandbox is inside, beside plain Docker and the machine itself)
+        if: inputs.only == 'sandbox-bench.sh'
+        timeout-minutes: 80
+        run: P9M_PASSWORD=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-) sudo -E bash tests/sandbox-bench.sh
+
       # Last: it turns backups on for the stack (a local S3 server), and puts .env back at the end
       - name: tests/backup.sh (backed up, restored in place and as new, Purgatorium killed meanwhile, a lost server restored)
         if: (inputs.only == '' && matrix.shard == 3) || inputs.only == 'backup.sh'
