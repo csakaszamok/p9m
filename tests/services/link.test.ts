@@ -70,6 +70,8 @@ describe('the two ends in docker-compose.yml and link/', () => {
       expect([s.read_only, s.cap_drop, s.cap_add, s.security_opt, s.ports, s.labels, s.privileged, s.tmpfs]).toEqual([true, ['ALL'], undefined, ['no-new-privileges:true'], undefined, undefined, undefined, undefined])
       expect([s.mem_limit, s.pids_limit, s.restart, s.logging]).toEqual(['256m', 100, 'unless-stopped', services.p9m.logging])
       expect(Object.values<any>(services).filter(o => o.user === s.user)).toHaveLength(1)
+      // An upgrade writes link/ anew, which each end reads at its start
+      expect(s.depends_on).toEqual({ 'p9m-init': { condition: 'service_completed_successfully', restart: true } })
       expect(s.user).toMatch(/^[1-9]\d+:[1-9]\d+$/)
     }
   })
@@ -83,7 +85,11 @@ describe('the two ends in docker-compose.yml and link/', () => {
   })
   it('the ports are those of frps.toml, and what comes in on the other server goes to the entrance of the outside', () => {
     const frps = fs.readFileSync('link/frps.toml', 'utf8'), frpc = fs.readFileSync('link/frpc.toml', 'utf8')
-    expect(frps).toContain(`bindPort = ${LINK_PORT}\nvhostHTTPSPort = ${LINK_TLS_PORT}\n`)
+    expect(frps).toContain(`bindPort = ${LINK_PORT}\n`)
+    // One port and no more, and its bytes unread: with frp's https kind Postgres' own start got no answer
+    expect(frps).toContain(`\nallowPorts = [{ single = ${LINK_TLS_PORT} }]\n`)
+    expect(frpc).toContain('\ntype = "tcp"\n')
+    expect(frpc).toMatch(new RegExp(`^remotePort = ${LINK_TLS_PORT}$`, 'm'))
     const outside = services.traefik.command.find((c: string) => c.startsWith('--entrypoints.websecure.address=')).split(':').at(-1)
     expect(frpc).toContain(`localIP = "traefik"\nlocalPort = ${outside}\n`)
     // The key goes only to who has the certificate

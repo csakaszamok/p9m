@@ -917,6 +917,8 @@ services:
     depends_on:
       p9m-init:
         condition: service_completed_successfully
+        # An upgrade's settings (link/) are read at the start
+        restart: true
     restart: unless-stopped
     logging: *logging
 
@@ -938,8 +940,6 @@ services:
       LINK_TO_PORT: ${LINK_TO_PORT:-443}
       LINK_CA: ${LINK_CA:-/etc/ssl/certs/ca-certificates.crt}
       LINK_CERT: ${LINK_CERT:-}
-      # This server's own apps domain: what it answers for
-      LINK_DOMAIN: ${APPS_DOMAIN:-${HOST_DOMAIN:-lvh.me}}
     networks: [traefik-net]
     read_only: true
     cap_drop: [ALL]
@@ -949,6 +949,7 @@ services:
     depends_on:
       p9m-init:
         condition: service_completed_successfully
+        restart: true
     restart: unless-stopped
     logging: *logging
 

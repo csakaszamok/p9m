@@ -18,7 +18,8 @@ transport.tls.keyFile = "{{ .Envs.LINK_CERT }}"
 
 [[proxies]]
 name = "p9m"
-type = "https"
+type = "tcp"
 localIP = "traefik"
 localPort = 8443
-customDomains = ["*.{{ .Envs.LINK_DOMAIN }}"]
+# server-link's port for it (link/frps.toml)
+remotePort = 8443

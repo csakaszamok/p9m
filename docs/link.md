@@ -44,6 +44,7 @@ The link opens a way, not a door: the other server asks a caller for the same as
 
 - A web app answers a program only when it is `public` ([App access](app-access.md)), or asks for its own login. An `owner` or `domain` app sends the caller to the sign-in page.
 - A database or another TCP service answers at its [`-tcp` address](networking.md#tls-tcp-addresses), with its own password.
+- A sleeping sandbox [wakes](sleep-wake.md) at a call over the link as at any other. A `-tcp` connection waits for it; a web request gets the waiting page until the app is there, with status 200, so a program should look at what it got and ask again.
 - In strict mode on the other server, the caller needs a client certificate of that server.
 
 !!! warning "Every sandbox of the main server can use the link"
@@ -58,7 +59,7 @@ While `LINK_DOMAIN` is set, the [app name](networking.md#names-without-the-sandb
 **To end a link,** remove `LINK_DOMAIN` on the main server, or change `LINK_KEY` there, and run `docker compose up -d`. Revoking the link's client certificate is not enough: at this address only its signer and its dates are looked at. When it runs out, the link does not come back until the other server has a new one.
 
 ## What it does not do
-- **Only HTTPS and TLS on port 443.** Plain `http://` addresses of the other server do not go through.
+- **Only HTTPS and TLS on port 443.** The main server answers a plain `http://` address with a redirect to `https://`.
 - **One other server** for each main server.
 - **No shared list, users or quotas:** each server has its own web UI.
 - **The other server sees one visitor:** the calls come from `server-link-to`'s address, whichever sandbox made them.
