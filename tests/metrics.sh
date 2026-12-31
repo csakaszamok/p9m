@@ -28,13 +28,15 @@ info() { echo -e "${YELLOW}----${RESET} $*"; }
 fail() {
   {
     echo -e "${RED}FAIL${RESET}: $*"
+    # As they are now, not at the last look
+    [ -z "$METRICS" ] || scrape -H "Authorization: Bearer $METRICS" >/dev/null
     grep '^p9m_' "$work/metrics" 2>/dev/null | grep -v '_bucket' | head -60 || true
     docker compose logs --no-color --tail 40 p9m p9m-executor 2>&1 | cut -c1-300 || true
   } >&2
   exit 1
 }
 
-FULL='' scraper=''
+FULL='' scraper='' METRICS=''
 work=$(mktemp -d)
 cp .env "$work/env"
 api_up() { for _ in $(seq 1 90); do curl -sf -m 5 -o /dev/null -H "Authorization: Bearer $P9M_TOKEN" "$API/sandboxes" && return 0; sleep 2; done; return 1; }
@@ -110,18 +112,19 @@ docker run --rm -i --entrypoint promtool "$PROMETHEUS_IMAGE" check metrics < "$w
 pass "$FULL: its create, memory, CPU and limit are there, and promtool finds nothing wrong"
 
 # ── The scrapes keep nothing awake, and wake nothing ─────────────────────────
-for _ in $(seq 1 80); do s=$(status); case "$s" in asleep|deep_sleep) break;; esac; sleep 3; done
-case "$s" in asleep|deep_sleep) ;; *) fail "after 4 minutes without a visitor it is '$s': do the scrapes keep it awake?";; esac
+# The API calls one asleep 'exited', the metrics asleep
+for _ in $(seq 1 80); do s=$(status); case "$s" in exited|deep_sleep) break;; esac; sleep 3; done
+case "$s" in exited|deep_sleep) ;; *) fail "after 4 minutes without a visitor it is '$s': do the scrapes keep it awake?";; esac
 until_so 60 "asleep, its own values are still there" "p9m_sandbox_memory_used_bytes{sandbox=\"$FULL\"}" 'v == ""'
-until_so 60 "it is not counted as asleep" "p9m_sandboxes{state=\"$s\"}" 'v >= 1'
+until_so 60 "it is not counted as asleep" "p9m_sandboxes{state=\"${s/exited/asleep}\"}" 'v >= 1'
 sleep 45
-s=$(status); case "$s" in asleep|deep_sleep) ;; *) fail "the scrapes woke it: '$s'";; esac
+s=$(status); case "$s" in exited|deep_sleep) ;; *) fail "the scrapes woke it: '$s'";; esac
 pass "it fell asleep under the scrapes, and sleeps on"
 
 # ── A wake ───────────────────────────────────────────────────────────────────
 code=$(curl -s -m 300 -o "$work/body" -w '%{http_code}' -X POST -H "Authorization: Bearer $P9M_TOKEN" "$API/sandboxes/$FULL/start" || true)
 [ "$code" = 200 ] || fail "start answered $code: $(head -c 300 "$work/body")"
-from='sleep'; [ "$s" = asleep ] || from='deep_sleep'
+from='sleep'; [ "$s" = exited ] || from='deep_sleep'
 until_so 30 "its wake is not counted" "p9m_sandbox_wake_duration_seconds_count{from=\"$from\"}" 'v == 1'
 until_so 10 "a wake failed" p9m_sandbox_wakes_failed_total 'v == 0'
 pass "its wake is counted"
