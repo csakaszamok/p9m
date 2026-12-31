@@ -210,6 +210,12 @@ jobs:
         if: (inputs.only == '' && matrix.shard == 6) || inputs.only == 'deep-sleep.sh'
         run: bash tests/deep-sleep.sh
 
+      # It sets METRICS_TOKEN and METRICS_SANDBOXES in .env, and puts .env back at the end
+      - name: tests/metrics.sh (Prometheus reads a real sandbox's numbers, and neither wakes it nor keeps it awake)
+        if: (inputs.only == '' && matrix.shard == 6) || inputs.only == 'metrics.sh'
+        timeout-minutes: 15
+        run: bash tests/metrics.sh
+
       - name: tests/sleep-prune.sh (a sandbox cleans its inner Docker when it falls asleep, and keeps its data)
         if: (inputs.only == '' && matrix.shard == 9) || inputs.only == 'sleep-prune.sh'
         timeout-minutes: 30
