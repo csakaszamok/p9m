@@ -51,6 +51,7 @@ const { sandboxService } = await import('../../services/sandbox')
 const { wakeByHost } = await import('../../services/wake')
 const { startInProgress } = await import('../../services/startClaim')
 const { wakeTimesOf, reloadWakeTimes } = await import('../../services/wakeTimes')
+const { _resetCounters, counterFamilies } = await import('../../services/metrics/counters')
 const ADMIN = { sub: 'admin', role: 'admin', via: 'admin-token' } as const
 
 const COMPOSE = (name: string) => yaml.dump({
@@ -70,7 +71,14 @@ beforeEach(() => {
   live = []
   docker.commands.length = 0
   docker.fail = false
+  _resetCounters()
 })
+/** What GET /metrics counts of the wakes: [from sleep, from deep sleep, failed] */
+const counted = () => {
+  const of = (name: string) => counterFamilies().find(f => f.name === name)!.samples
+  const wakes = of('p9m_sandbox_wake_duration_seconds').filter(s => s.suffix === '_count')
+  return [...['sleep', 'deep_sleep'].map(from => wakes.find(s => s.labels?.from === from)!.value), of('p9m_sandbox_wakes_failed_total')[0].value]
+}
 
 import { runEventWorker } from '../helpers/executorEvents'
 
@@ -82,28 +90,33 @@ describe('the time of a wake', () => {
     live = [sandboxMeta({ name: 'p9m-a', owner: 'u@x', status: 'exited' })]
     await expect(sandboxService.startSandbox(ADMIN, 'p9m-a')).resolves.toBe('started')
     expect(wakeTimesOf('p9m-a')).toEqual({ sleep: 1 })
+    expect(counted()).toEqual([1, 0, 0])
     expect(docker.commands.at(-1)).toMatch(/ start$/)
   })
   it('Wake from deep sleep: recorded apart', async () => {
     await expect(sandboxService.startSandbox(ADMIN, 'p9m-a')).resolves.toBe('started')
     expect(wakeTimesOf('p9m-a')).toEqual({ deep_sleep: 1 })
+    expect(counted()).toEqual([0, 1, 0])
     expect(docker.commands.some(c => / up /.test(c) || c.endsWith(' up') || c.includes(' up -d'))).toBe(true)
   })
   it('a sandbox that runs already: no wake, nothing recorded', async () => {
     live = [sandboxMeta({ name: 'p9m-a', owner: 'u@x', status: 'running' })]
     await expect(sandboxService.startSandbox(ADMIN, 'p9m-a')).resolves.toBe('running')
     expect(wakeTimesOf('p9m-a')).toBeNull()
+    expect(counted()).toEqual([0, 0, 0])
   })
   it('a wake that fails: not recorded', async () => {
     live = [sandboxMeta({ name: 'p9m-a', owner: 'u@x', status: 'exited' })]
     docker.fail = true
     await expect(sandboxService.startSandbox(ADMIN, 'p9m-a')).rejects.toThrow()
     expect(wakeTimesOf('p9m-a')).toBeNull()
+    expect(counted()).toEqual([0, 0, 1])
   })
   it("a visit's wake (wakeByHost): recorded once its containers run", async () => {
     live = [sandboxMeta({ name: 'p9m-a', owner: 'u@x', status: 'exited' })]
     expect(await wakeByHost('a-web.lvh.me')).toMatchObject({ result: 'started', from: 'asleep' })
     await vi.waitFor(() => expect(wakeTimesOf('p9m-a')).toEqual({ sleep: 1 }))
+    expect(counted()).toEqual([1, 0, 0])
     expect(startInProgress('p9m-a')).toBe(false)
   })
   it("a visit's wake that fails: not recorded", async () => {
@@ -112,6 +125,7 @@ describe('the time of a wake', () => {
     await vi.waitFor(() => expect(startInProgress('p9m-a')).toBe(false))
     await new Promise(r => setTimeout(r, 20)) // told to the web a moment after
     expect(wakeTimesOf('p9m-a')).toBeNull()
+    expect(counted()).toEqual([0, 0, 1])
   })
   it('the deleted sandbox is forgotten', async () => {
     live = [sandboxMeta({ name: 'p9m-a', owner: 'u@x', status: 'exited' })]

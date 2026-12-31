@@ -18,6 +18,7 @@ import { checkLimits, parseDiskLimit, resourceDefaults, clampToHost } from './re
 import { systemCaller } from './executor'
 import { hostInfo } from './hostInfo'
 import { memoryTooSmall } from './capacity'
+import { createFailed } from './metrics/counters'
 import { recordSandboxCreated } from './userStats'
 import { isAdminOwner, signInAllowed } from './allowlist'
 import { defaultTemplateName } from './defaultTemplate'
@@ -171,6 +172,7 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
     // A host folder asked for here, or one its runtime file mounts, that may not be mounted so (executor/createMounts.ts, hostFolders.ts)
     if (err instanceof MountError) return Response.json({ error: msg }, { status: err.status })
     if (msg.includes('already exists') || msg.includes('conflicts with an existing sandbox') || msg.includes("would take Purgatorium's own address") || ['CLEANING_UP', 'NAME_OWNED'].includes((err as { code?: string } | null)?.code ?? '')) return Response.json({ error: msg }, { status: 409 })
+    createFailed(err)
     if ((err as { status?: unknown } | null)?.status === 503 || msg.includes('No free ports') || msg.includes('No free subnet') || msg.includes('No free sandbox name')) return Response.json({ error: msg }, { status: 503 })
     // The egress firewall wanted but not ready (gateways.ts egressPendingWhy): never made without its gateway
     if (msg.startsWith("Purgatorium's egress firewall is ")) return Response.json({ error: msg }, { status: 503 })

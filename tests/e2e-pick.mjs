@@ -38,6 +38,8 @@ export const OWN = [
   // A copy goes through the scripts' socket, each step with a proof of its own
   [/^services\/scriptSocket\.ts$|^services\/login\/(context|server)\.ts$|^scripts\/(web-call|clone-sandbox)\.mjs$/, 'clone-sandbox.sh'],
   [/^services\/audit\//, 'audit.sh'],
+  // GET /metrics: what it says of a real sandbox, which a scrape neither wakes nor keeps awake
+  [/^services\/metrics\//, 'metrics.sh'],
   // The ready sandboxes: made for nobody, then given
   [/^services\/executor\/pool\/|^services\/poolSetting\.ts$/, 'pool.sh'],
   // A stop of the whole server, and its start: the sandboxes it put to sleep run again

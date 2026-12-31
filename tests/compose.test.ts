@@ -72,6 +72,13 @@ describe('docker-compose.yml', () => {
     expect(compose.services['p9m-executor'].environment?.SANDBOX_POOL).toBe('${SANDBOX_POOL:-0}')
     expect(fs.readFileSync('.env.example', 'utf8')).toMatch(/^SANDBOX_POOL=0$/m)
   })
+  it('gives the settings of GET /metrics to the web and to no other service; off when they are not set', () => {
+    for (const k of ['METRICS_TOKEN', 'METRICS_SANDBOXES']) {
+      expect(Object.entries(compose.services).filter(([, s]) => k in (s.environment ?? {})).map(([name]) => name), k).toEqual(['p9m'])
+      expect(compose.services.p9m.environment?.[k]).toBe(`\${${k}:-}`)
+      expect(fs.readFileSync('.env.example', 'utf8')).toMatch(new RegExp(`^${k}=$`, 'm'))
+    }
+  })
   // The registry makes a random one for its running uploads at each start when it is given none
   it('gives no service a secret that is the same on every server', () => {
     expect(compose.services.registry.environment).not.toHaveProperty('REGISTRY_HTTP_SECRET')

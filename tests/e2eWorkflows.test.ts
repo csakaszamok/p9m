@@ -509,6 +509,10 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
     expect(runs('docker-compose.yml')).toEqual(['break-in.sh', 'certificates-strict.sh', 'certificates.sh', 'egress.sh', 'login.sh', 'ports.sh', 'registry.sh', 'web-user.sh'].map(s => `gvisor.yml ${s}`))
     for (const f of ['services/tlsConfig.ts', 'services/tcpCert.ts']) expect(runs(f), f).toEqual(['gvisor.yml egress.sh', 'gvisor.yml web-user.sh'])
   })
+  it("the metrics' own files: a real sandbox under a scrape every 2 seconds", () => {
+    for (const f of ['services/metrics/collect.ts', 'services/metrics/door.ts']) expect(runs(f), f).toEqual(['gvisor.yml egress.sh', 'gvisor.yml metrics.sh'])
+    expect(runs('tests/metrics.sh')).toEqual(['gvisor.yml egress.sh', 'gvisor.yml metrics.sh'])
+  })
   it('many scripts: the whole round once, and none alone', () => {
     const many = Array.from({ length: MOST_ALONE }, (_, i) => `s${i}.sh`)
     expect(starts([])).toEqual([])

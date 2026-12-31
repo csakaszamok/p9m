@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- **Metrics for Prometheus:** `GET /metrics` gives how many sandboxes run and sleep, the CPU, memory and disk they use, how long creates and wakes take, and how many connections the egress firewall refused. It is off until you set `METRICS_TOKEN` in `.env`, and only that token opens it. A scrape wakes no sandbox and keeps none awake. The sandboxes' names are in it only with `METRICS_SANDBOXES=true` ([Metrics](docs/metrics.md)). Take this release's `docker-compose.yml`.
+
 ## [0.29.15-preview] - 2026-12-31
 
 A script to measure how fast a sandbox is on your server. Purgatorium itself works as before.

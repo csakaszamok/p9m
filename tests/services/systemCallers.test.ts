@@ -46,6 +46,8 @@ const USES: Record<string, SystemTask[]> = {
   'services/lastRunning.ts': ['summary'],
   'services/lastSeen.ts': ['last-seen'],
   'services/lockWatch.ts': ['lock-watch'],
+  // What GET /metrics says of the sandboxes: what the admin's Overview reads
+  'services/metrics/collect.ts': ['summary'],
   'services/portainerToken.ts': ['wake'],
   'services/quotaLists.ts': ['quota'],
   'services/registryScans.ts': ['registry'],
@@ -76,6 +78,8 @@ const HELPERS: Record<string, OpName[]> = {
   'services/claudeCodeUp.ts: wake startSandbox': START,
   'services/egress/actions.ts: egress change': ['egress.change'],
   'services/hub/list.ts: hub listSandboxStates': LISTS,
+  'services/metrics/collect.ts: summary hostInfo': ['host.info'],
+  'services/metrics/collect.ts: summary listSandboxStates': LISTS,
   'services/portainerToken.ts: wake startSandbox': START,
   'services/sandboxCreate.ts: summary hostInfo': ['host.info'],
   'services/sandboxCreate.ts: summary templateMissing': ['host.info'],

@@ -204,7 +204,11 @@ describe('sandbox service', () => {
   })
 
   it('creates a sandbox and returns certs + extras', async () => {
+    const { counterFamilies } = await import('../../services/metrics/counters')
+    const counted = () => counterFamilies().find(f => f.name === 'p9m_sandbox_create_duration_seconds')!.samples.find(s => s.suffix === '_count')!.value
+    const before = counted()
     const result = await createSandbox('u1', true, undefined, undefined, 'admin', 'starter')
+    expect(counted()).toBe(before + 1)
     expect(result.name).toBe('p9m-u1')
     expect(result.docker_host).toBe('')
     expect(result.ca_cert).toMatch(/BEGIN CERTIFICATE/)

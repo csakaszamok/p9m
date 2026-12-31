@@ -15,6 +15,7 @@ import { listSandboxDirs, sandboxParent } from './sandboxPaths'
 import { comingUp, executor, systemCaller } from './executor'
 import type { WakeAnswer } from './executor/types'
 import { recordWake } from './wakeTimes'
+import { wakeFailed } from './metrics/counters'
 
 
 /** Whether it is being started or created: its containers come up without another start. */
@@ -234,7 +235,7 @@ async function afterWake(name: string, tell: (ok: boolean) => void, from: 'aslee
     return { ok: false, ms: undefined }
   })
   try { tell(ok) } catch { /* the audit log never gets in the way of a wake */ }
-  if (!ok) return
+  if (!ok) { wakeFailed(); return }
   // How long it took is kept for the console
   if (ms !== undefined) recordWake(name, from === 'asleep' ? 'sleep' : 'deep_sleep', ms)
   // Its session: the event worker opens it from its start's event (executorEvents.ts)
