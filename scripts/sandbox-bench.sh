@@ -4,8 +4,8 @@
 # also on the machine itself, without any container.
 # One file, on its own. Run as root on the Docker host, with one new, empty sandbox for each runtime to be measured:
 #
-#   sudo bash sandbox-bench.sh --sandbox p9m-abc123                        3 rounds, about 3 min a round for each sandbox
-#   sudo bash sandbox-bench.sh --sandbox p9m-abc123 --sandbox p9m-def456   two runtimes beside each other
+#   sudo bash sandbox-bench.sh --sandbox p9m-abc123                        3 rounds, about 25 min in all
+#   sudo bash sandbox-bench.sh --sandbox p9m-abc123 --sandbox p9m-def456   two runtimes beside each other, about 35 min
 #   sudo bash sandbox-bench.sh --help                                      every option
 #
 # docs/sandbox-speed.md says how to make that sandbox and how to read the tables.
@@ -21,8 +21,8 @@ BASE=ghcr.io/csakaszamok/alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfb
 PG=postgres:16.16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
 TOOLS='fio iperf3 nginx wrk curl jq'
 SECTIONS='idle cpu ram sys lan out in disk db shell'
-# Plain Docker's network, with an address of the host in it, where the server beside the sandboxes listens: nothing
-# outside this host reaches it. From the range set aside for measurements (RFC 2544), which nobody's network has, and not
+# Plain Docker's network, with an address of the host in it, where the server beside the sandboxes listens: on
+# no other address of the host. From the range set aside for measurements (RFC 2544), which nobody's network has, and not
 # docker0's address: a sandbox's own Docker has the same one
 PEER_NET=198.18.77.0/28 PEER=198.18.77.1
 PEER_WEB=18090 PEER_IPERF=15201
@@ -54,6 +54,8 @@ bad_usage() { printf 'sandbox-bench: %s (see --help)\n' "$*" >&2; exit 2; }
 note() { say "  note: $*"; NOTES+=("$*"); }
 whole() { [[ "$2" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$2" -ge "$3" ] && [ "$2" -le "$4" ] || bad_usage "$1 is a whole number from $3 to $4"; }
 
+# Should the host run out of memory all the same, its containers go first, not somebody's sandbox
+FIRST=(--oom-score-adj 1000)
 # No command may take longer (seconds)
 LIMIT=300
 NOTES=() SANDBOXES=() READY=() ID='' TMP='' SLICE='' PULLED=() OUT='' ROUNDS=3 SECS=3 FILE_MB=512 ONLY='' DRY=false NATIVE=() NATIVE_SLICE='' ROOT='' PGROOT='' PGSTEP=''
@@ -502,7 +504,9 @@ feed_() { local s=$1; shift; timeout "$LIMIT" docker exec -i "$s" ${VIA[$s]:+${V
 # shellcheck disable=SC2329  # called by the trap
 cleanup() {
   local code=$? s x
-  trap '' INT TERM HUP
+  # PIPE too: with "2>&1 | tee log" Ctrl-C ends tee as well, and the first word written here would end the clean-up
+  trap '' INT TERM HUP PIPE
+  LIMIT=90
   if [ -n "$ID" ]; then
     say "Removing what it made ..."
     for s in ${READY[@]+"${READY[@]}"}; do
@@ -512,7 +516,8 @@ cleanup() {
       in_ "$s" docker network rm bench >/dev/null 2>&1
       in_ "$s" docker rmi "p9mbench:$ID" "p9mbench-pg:$ID" >/dev/null 2>&1
       in_ "$s" rm -rf "/srv/p9mbench-$ID" >/dev/null 2>&1
-      x=$(in_ "$s" docker ps -aq 2>/dev/null; in_ "$s" docker volume ls -q 2>/dev/null)
+      # An error counts as well: a Docker that does not answer removed nothing
+      x=$(in_ "$s" docker ps -aq 2>&1; in_ "$s" docker volume ls -q 2>&1)
       [ -z "$x" ] || say "Something is left in the sandbox $s: delete that sandbox"
     done
     # Before the volumes, whose files these run from
@@ -535,7 +540,7 @@ cleanup() {
 # nat OPTION... -- CMD...: a program on the machine itself, straight on its kernel, network and disk: no container, only the
 # measuring image's files as its root folder (so the very same programs) and the sandbox's limits
 nat() {
-  timeout "$LIMIT" systemd-run --quiet --collect "--slice=$NATIVE_SLICE" -p MountAPIVFS=yes \
+  timeout "$LIMIT" systemd-run --quiet --collect "--slice=$NATIVE_SLICE" -p MountAPIVFS=yes -p OOMScoreAdjust=1000 \
     -E PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin -E LANG=en_US.utf8 "$@" </dev/null
 }
 nat_run() { nat --wait --pipe -p "RuntimeMaxSec=$LIMIT" -p "RootDirectory=$ROOT" "$@"; }
@@ -604,10 +609,12 @@ inside() {
 }
 
 setup_target() {
-  local t=$1 own=() publish=8090:8090 x
+  local t=$1 own=() access=() publish=8090:8090 x
+  # Without a sign-in, for what comes in through Traefik: "ok" and a file of random bytes
+  ! wanted in || access=(--label p9m.access=public)
   if [ "$t" = plain ]; then
     # All of plain Docker's containers share one limit, as all containers of a sandbox do
-    own=(--label "$LABEL=$ID" --cgroup-parent "$SLICE")
+    own=(--label "$LABEL=$ID" --cgroup-parent "$SLICE" "${FIRST[@]}")
     publish=$PEER::8090
     docker network create --label "$LABEL=$ID" --subnet "$PEER_NET" --gateway "$PEER" "p9mbench-$ID" </dev/null >/dev/null || die "could not make a network"
     docker volume create --label "$LABEL=$ID" "$(called plain vol)" </dev/null >/dev/null || die "could not make a volume"
@@ -619,7 +626,7 @@ setup_target() {
     dock "$t" network create bench >/dev/null || die "could not make a network in $t"
   fi
   local net; if [ "$t" = plain ]; then net=p9mbench-$ID; else net=bench; fi
-  dock "$t" run -d --name "$(called "$t" srv)" ${own[@]+"${own[@]}"} --network "$net" --network-alias benchsrv --label p9m.access=public \
+  dock "$t" run -d --name "$(called "$t" srv)" ${own[@]+"${own[@]}"} --network "$net" --network-alias benchsrv ${access[@]+"${access[@]}"} \
     --tmpfs /www:size=300m -p "$publish" "p9mbench:$ID" sh /opt/p9mbench/inside.sh serve >/dev/null || die "could not start the server (${RUNTIME[$t]})"
   dock "$t" run -d --name "$(called "$t" main)" ${own[@]+"${own[@]}"} --network "$net" -v "$(called "$t" vol):/vol" \
     "p9mbench:$ID" sleep 1000000 >/dev/null || die "could not start the measuring container (${RUNTIME[$t]})"
@@ -968,7 +975,9 @@ main() {
   n=$(((${#SANDBOXES[@]} + ${#NATIVE[@]} + 1) * ROUNDS))
   [ "$free" -ge 10 ] || die "only $free GB free under Docker's folder: 10 GB is needed"
   x=$(awk '/^MemAvailable:/ {print int($2 / 1024)}' /proc/meminfo)
-  [ "$x" -ge $((MEMORY / 1048576 / 2 + 1024)) ] || die "only $x MB of memory available"
+  # A VM may grow to its whole limit; beside the sandboxes the servers, the databases and plain Docker's part
+  need=$((MEMORY / 1048576 * ${#SANDBOXES[@]} + 2048 + 512 * ${#NATIVE[@]}))
+  [ "$x" -ge "$need" ] || die "only $x MB of memory available: $need MB is needed, so that the other sandboxes keep theirs"
   LOAD0=$(cut -d' ' -f1-3 /proc/loadavg)
   {
     echo "Plain Docker${NATIVE[0]:+, the machine itself} and ${#SANDBOXES[@]} sandboxes ($(for s in "${SANDBOXES[@]}"; do printf '%s ' "${RUNTIME[$s]}"; done | sed 's/ $//')), $ROUNDS rounds, one after the other, never two at once"
@@ -977,10 +986,12 @@ main() {
     echo "  Ctrl-C stops it and removes what it made"
   } >&2
   $DRY && exit 0
+  [ -z "$OUT" ] || : >>"$OUT" || die "could not write to $OUT"
 
   trap cleanup EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM HUP
+  trap 'exit 141' PIPE
   TMP=$(mktemp -d "${TMPDIR:-/tmp}/p9mbench.XXXXXXXX") || die "could not make a folder"
   : >"$TMP/samples"; : >"$TMP/errors"
   read -r -a CPU0 < <(cpu_time)
@@ -993,8 +1004,9 @@ main() {
   say "Making the image ..."
   for x in "$BASE" "$PG"; do
     docker image inspect "$x" </dev/null >/dev/null 2>&1 && continue
-    docker pull -q "$x" </dev/null >/dev/null || die "could not pull $x"
+    # Noted first: stopped meanwhile, the pull still ends
     PULLED+=("$x")
+    docker pull -q "$x" </dev/null >/dev/null || die "could not pull $x"
   done
   # Without docker build, which would leave its cache behind
   tar -C "$TMP/src" -cf - . | docker run -i --name "p9mbench-$ID-build" --label "$LABEL=$ID" "$BASE" sh -euc "
@@ -1027,10 +1039,10 @@ main() {
   # The other end of what goes out, and those who come in
   x=()
   for s in "${SANDBOXES[@]}"; do x+=(--add-host "${APP[$s]}:127.0.0.1"); done
-  docker run -d --name "p9mbench-$ID-peer" --label "$LABEL=$ID" --network host --tmpfs /www:size=300m -e "ADDR=$PEER" -e "WEB=$PEER_WEB" -e "IPERF=$PEER_IPERF" \
+  docker run -d --name "p9mbench-$ID-peer" --label "$LABEL=$ID" "${FIRST[@]}" --network host --tmpfs /www:size=300m -e "ADDR=$PEER" -e "WEB=$PEER_WEB" -e "IPERF=$PEER_IPERF" \
     "p9mbench:$ID" sh /opt/p9mbench/inside.sh serve </dev/null >/dev/null || die "could not start the server beside the sandboxes"
-  docker run -d --name "p9mbench-$ID-host" --label "$LABEL=$ID" --network host "${x[@]}" "p9mbench:$ID" sleep 1000000 </dev/null >/dev/null || die "could not start the client"
-  docker run -d --name "p9mbench-$ID-frp" --label "$LABEL=$ID" --network traefik-net "p9mbench:$ID" sleep 1000000 </dev/null >/dev/null || die "could not start the client beside the tunnel"
+  docker run -d --name "p9mbench-$ID-host" --label "$LABEL=$ID" "${FIRST[@]}" --network host "${x[@]}" "p9mbench:$ID" sleep 1000000 </dev/null >/dev/null || die "could not start the client"
+  docker run -d --name "p9mbench-$ID-frp" --label "$LABEL=$ID" "${FIRST[@]}" --network traefik-net "p9mbench:$ID" sleep 1000000 </dev/null >/dev/null || die "could not start the client beside the tunnel"
   if wanted out; then
     for t in plain "${SANDBOXES[@]}"; do
       for _ in $(seq 15); do

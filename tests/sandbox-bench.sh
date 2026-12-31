@@ -54,8 +54,9 @@ pass "it refuses a sandbox that holds something, and leaves that alone"
 
 # --- What is there, on this host and in the sandbox ---------------------------------------------------------------------
 host() {
-  docker ps -a --format 'container {{.Names}}'
-  docker volume ls --format 'volume {{.Name}}'
+  # Without Purgatorium's own short-lived helpers, which come and go; a volume without a name may be one's of them
+  docker ps -a --format '{{if not (.Label "p9m.helper")}}container {{.Names}}{{end}}' | sed '/^$/d'
+  docker volume ls --format 'volume {{.Name}}' | sed -E 's/^volume ([0-9a-f]{64})$/nameless \1/'
   docker network ls --format 'network {{.Name}}'
   docker images --no-trunc --format 'image {{.ID}} {{.Repository}}:{{.Tag}}'
   systemctl list-units --all --plain --no-legend 'p9mbench*' | sed 's/^/unit /'
@@ -74,17 +75,25 @@ as_before() { # WHEN
   local lost left
   inside | sort >"$out/inside.now"
   diff "$out/inside" "$out/inside.now" || fail "$1: the sandbox is not as it was before"
-  host | sort >"$out/host.now"
-  # Purgatorium may have made a container of its own meanwhile: of what is new only the script's own, and images, count
-  lost=$(comm -23 "$out/host" "$out/host.now")
-  left=$(comm -13 "$out/host" "$out/host.now" | grep -E 'p9mbench|^image ' || true)
+  # Purgatorium may have made a container of its own meanwhile: of what is new only the script's own, images and nameless
+  # volumes count, and these only if they stay
+  for _ in $(seq 10); do
+    host | sort >"$out/host.now"
+    lost=$(comm -23 "$out/host" "$out/host.now" | grep -v '^nameless ' || true)
+    left=$(comm -13 "$out/host" "$out/host.now" | grep -E 'p9mbench|^image |^nameless ' || true)
+    [ -n "$lost$left" ] || break
+    sleep 3
+  done
   [ -z "$lost$left" ] || fail "$1: gone: [$lost], left behind: [$left]"
   pass "$1: nothing of it is left, and nothing else is gone"
 }
 
 # --- Stopped half-way ---------------------------------------------------------------------------------------------------
+# As with "2>&1 | tee log" and Ctrl-C: who reads its output is gone as well, and it cleans up all the same.
 # Not through bench: the pid is to be the script's own
-bash scripts/sandbox-bench.sh --sandbox "$full" --native --only cpu,db >/dev/null 2>"$out/stopped" & pid=$!
+mkfifo "$out/pipe"
+cat <"$out/pipe" >"$out/stopped" & reader=$!
+bash scripts/sandbox-bench.sh --sandbox "$full" --native --only cpu,db >"$out/pipe" 2>&1 & pid=$!
 for _ in $(seq 300); do
   if [ -n "$(sbx "$full" docker ps -q 2>/dev/null)" ]; then break; fi
   kill -0 "$pid" 2>/dev/null || break
@@ -92,10 +101,12 @@ for _ in $(seq 300); do
 done
 [ -n "$(sbx "$full" docker ps -q)" ] || { cat "$out/stopped"; fail "it started nothing in the sandbox"; }
 sleep 3
+kill "$reader"; wait "$reader" || true
 kill -TERM "$pid" 2>/dev/null || true
 code=0; wait "$pid" || code=$?
 pid=''
-[ "$code" = 143 ] || { cat "$out/stopped"; fail "stopped, it ended with $code"; }
+# 141: it was just about to write
+[ "$code" = 143 ] || [ "$code" = 141 ] || { cat "$out/stopped"; fail "stopped, it ended with $code"; }
 as_before "stopped half-way"
 
 # --- The measurement ----------------------------------------------------------------------------------------------------
@@ -113,6 +124,8 @@ for n in cpu_1 copy_1 call lan_rps out_rps in_rps vol_write db_read; do
   has 'plain Docker' "$n" || missing+=" $n (plain Docker)"
   has 'the machine itself' "$n" || missing+=" $n (the machine itself)"
 done
+# From the disk, so its file was out of the cache
+has 'plain Docker' vol_cold || missing+=' vol_cold (plain Docker)'
 for n in cpu_1 call vol_create; do has "$runtime, the sandbox itself" "$n" || missing+=" $n (the sandbox itself)"; done
 [ -z "$missing" ] || fail "not measured:$missing"
 pass "every part is measured"
