@@ -29,6 +29,7 @@ Purgatorium (p9m) gives each user of a team their own Docker daemon on demand: a
 - [Sleep and wake](https://csakaszamok.github.io/p9m/0.29/sleep-wake/index.md)
 - [CPU, memory and disk](https://csakaszamok.github.io/p9m/0.29/resources/index.md)
 - [When a create is slow](https://csakaszamok.github.io/p9m/0.29/slow-create/index.md)
+- [How fast a sandbox is inside](https://csakaszamok.github.io/p9m/0.29/sandbox-speed/index.md)
 - [Deep sleep](https://csakaszamok.github.io/p9m/0.29/deep-sleep/index.md)
 - [Delete = archive](https://csakaszamok.github.io/p9m/0.29/archive/index.md)
 - [Backups](https://csakaszamok.github.io/p9m/0.29/backups/index.md)
