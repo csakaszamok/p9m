@@ -1,0 +1,24 @@
+# The other server's end of the link (docs/link.md), in p9m-link-to: it connects out to the main server and passes on what
+# comes for this server's sandboxes, to the entrance the network has too, so the same is asked of it as of any visitor.
+serverAddr = "{{ .Envs.LINK_TO }}"
+serverPort = {{ .Envs.LINK_TO_PORT }}
+auth.method = "token"
+auth.token = "{{ .Envs.LINK_KEY }}"
+auth.additionalScopes = ["HeartBeats", "NewWorkConns"]
+# The main server may be away or not set up yet: it goes on trying
+loginFailExit = false
+# The key goes only to the server whose certificate has that name
+transport.tls.enable = true
+transport.tls.serverName = "{{ .Envs.LINK_TO }}"
+transport.tls.trustedCaFile = "{{ .Envs.LINK_CA }}"
+{{- if .Envs.LINK_CERT }}
+transport.tls.certFile = "{{ .Envs.LINK_CERT }}"
+transport.tls.keyFile = "{{ .Envs.LINK_CERT }}"
+{{- end }}
+
+[[proxies]]
+name = "p9m"
+type = "https"
+localIP = "traefik"
+localPort = 8443
+customDomains = ["*.{{ .Envs.LINK_DOMAIN }}"]

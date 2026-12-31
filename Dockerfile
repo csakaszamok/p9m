@@ -58,6 +58,7 @@ COPY error-pages ./error-pages
 COPY sablier-themes ./assets/sablier-themes
 COPY sablier-plugin ./assets/sablier-plugin
 COPY registry ./assets/registry
+COPY link ./assets/link
 COPY traefik ./assets/traefik
 COPY scripts/install-assets.sh ./assets/install-assets.sh
 # The files of this release that a local install is made of (services/local/setup.ts)

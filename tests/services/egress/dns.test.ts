@@ -219,6 +219,16 @@ describe('answer', () => {
     expect(read(await answer(S, query('registry.example.test', 'AAAA'), up.resolve)).answers).toEqual([])
     expect(up.resolve).not.toHaveBeenCalled()
   })
+  it("a linked server's names: the sandbox's socat too, and no others of that domain", async () => {
+    const up = upstream()
+    vi.stubEnv('LINK_DOMAIN', 'second.test')
+    try {
+      expect(read(await answer(S, query('shop-db-tcp.second.test'), up.resolve)).answers).toEqual([expect.objectContaining({ type: 'A', data: SOCAT })])
+      expect(up.resolve).not.toHaveBeenCalled()
+      expect([ownAddress('second.test'), ownAddress('a.b.second.test')]).toEqual([false, false])
+    } finally { vi.stubEnv('LINK_DOMAIN', '') }
+    expect(ownAddress('shop-db-tcp.second.test')).toBe(false)
+  })
   it('egress.p9m: the gateway', async () => {
     const p = read(await answer(S, query('egress.p9m'), upstream().resolve))
     expect(p.answers).toEqual([expect.objectContaining({ type: 'A', data: GATEWAY })])

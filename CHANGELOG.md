@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- **Linking two servers:** the sandboxes of one Purgatorium reach those of another one behind a firewall, at their normal `https://` and `-tcp` addresses, over a reverse tunnel the other server opens. It needs a few lines in both `.env` files, and no open port or DNS record on the other server ([Linking two servers](docs/link.md)).
+
 ## [0.29.15-preview] - 2026-12-31
 
 A script to measure how fast a sandbox is on your server. Purgatorium itself works as before.

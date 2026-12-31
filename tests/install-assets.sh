@@ -11,7 +11,7 @@ fail() { echo -e "${RED}FAIL${RESET}: $*"; exit 1; }
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 src=$tmp/src out=$tmp/out
 mkdir -p "$src"
-cp -R sablier-themes sablier-plugin registry traefik "$src/"
+cp -R sablier-themes sablier-plugin registry link traefik "$src/"
 mkdir -p "$out/sablier-themes" "$out/dynamic"
 echo old > "$out/sablier-themes/removed-theme.html"
 echo keep > "$out/dynamic/tls.yml"
@@ -31,7 +31,7 @@ rm "$src/registry/config.yml"
 if ASSETS_SRC=$src ASSETS_OUT=$out sh scripts/install-assets.sh >/dev/null 2>&1; then fail "a missing asset must fail"; else pass "a missing asset fails"; fi
 
 # A failing run (a release without one of its files) leaves what is there as it is: nothing emptied half way
-fresh=$tmp/fresh; mkdir -p "$fresh"; cp -R sablier-themes sablier-plugin registry traefik "$fresh/"
+fresh=$tmp/fresh; mkdir -p "$fresh"; cp -R sablier-themes sablier-plugin registry link traefik "$fresh/"
 ASSETS_SRC=$fresh ASSETS_OUT=$out sh scripts/install-assets.sh >/dev/null
 rm "$fresh/registry/config.yml"
 ASSETS_SRC=$fresh ASSETS_OUT=$out sh scripts/install-assets.sh >/dev/null 2>&1 || true

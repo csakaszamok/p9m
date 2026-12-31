@@ -40,7 +40,7 @@ An entry is a name (`api.example.com`), every name under a domain (`*.example.co
 
 A refusal is at once: nothing waits for a click. Once the address is allowed, the next try works. A change holds from the next connection on; a connection already open stays open when its entry is removed or runs out. Switching the mode restarts the gateway, which cuts open connections.
 
-Purgatorium's own names (the web UI, the users' address, the registry, the Hub, and every sandbox's app, Docker and TCP addresses) always resolve, to the sandbox's own `socat`, which passes them to Traefik: the same checks apply as from outside (app access, Docker's client certificates).
+Purgatorium's own names (the web UI, the users' address, the registry, the Hub, and every sandbox's app, Docker and TCP addresses) always resolve, to the sandbox's own `socat`, which passes them to Traefik: the same checks apply as from outside (app access, Docker's client certificates). So do the names of a [linked server](link.md).
 
 ## The admin's limits: Settings → Outgoing traffic
 

@@ -1,11 +1,11 @@
 #!/bin/sh
-# p9m-init: puts this release's files where the other services read them (Sablier themes, Traefik's Sablier plugin, registry config,
+# p9m-init: puts this release's files where the other services read them (Sablier themes, Traefik's Sablier plugin, registry config, the link's,
 # Traefik's error-page middleware and inner entrances). Runs on every `docker compose up`, so they always
 # match the image; a file dropped from a release is removed.
 set -eu
 SRC=${ASSETS_SRC:-/app/assets}
 OUT=${ASSETS_OUT:-/out}
-DIRS="sablier-themes sablier-plugin registry"
+DIRS="sablier-themes sablier-plugin registry link"
 
 # Everything there first: a failing run must leave what the services read as it is
 for d in $DIRS; do

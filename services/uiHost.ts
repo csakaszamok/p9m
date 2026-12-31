@@ -1,6 +1,7 @@
 /** Purgatorium's own addresses: the UI at UI_HOST (p9m.<HOST_DOMAIN> by default), the users' USER_HOST (sbx.<HOST_DOMAIN>), the registry, the Hub, the invitations'. */
 import { hubHost } from './hub/config'
 import { appsDomain } from './domains'
+import { linkDomain, linkHost } from './link'
 
 const domain = (env: NodeJS.ProcessEnv) => (env.HOST_DOMAIN ?? 'lvh.me').toLowerCase()
 
@@ -31,8 +32,8 @@ export function ownHostTaken(rawName: string, env: NodeJS.ProcessEnv = process.e
   return ownHosts(env).find(h => pattern.test(h)) ?? null
 }
 
-/** Purgatorium's own hosts: the UI, the users' host (when on), the registry, the Hub, the invitations'. */
+/** Purgatorium's own hosts: the UI, the users' host (when on), the registry, the Hub, the invitations', and with a link where the other server connects. */
 export function ownHosts(env: NodeJS.ProcessEnv = process.env): string[] {
   const user = userHostSetting(env)
-  return [uiHost(env), ...(user ? [user] : []), `registry.${domain(env)}`, hubHost(env), inviteHost(env)]
+  return [uiHost(env), ...(user ? [user] : []), `registry.${domain(env)}`, hubHost(env), inviteHost(env), ...(linkDomain(env) ? [linkHost(env)] : [])]
 }

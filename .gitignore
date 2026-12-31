@@ -28,6 +28,7 @@ dynamic/sandbox-*.yml
 
 # copied-in TLS certificate (tls.crt, tls.key)
 certs/
+link-certs/
 
 # internal working notes (specs, plans, briefs, release plan): kept locally, not published
 docs/superpowers/

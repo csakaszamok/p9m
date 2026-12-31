@@ -1,0 +1,33 @@
+name: Link
+
+# The link between two servers (docs/link.md): both ends, each with its Traefik, on one machine
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - link/**
+      - services/link.ts
+      - services/consoleTls.ts
+      - traefik/inside.yml
+      - tests/link.sh
+      - .github/workflows/link.yml
+
+# A new push to a pull request cancels the run still going for its older commit
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Read-only GITHUB_TOKEN: the job only checks out and tests
+permissions:
+  contents: read
+
+jobs:
+  link:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/docker-mirror
+      - run: npm ci --no-audit --no-fund
+      - run: docker build -q -t p9m-link-test .
+      - run: P9M_IMAGE=p9m-link-test bash tests/link.sh
