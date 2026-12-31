@@ -32,6 +32,7 @@ This is the simplest way, and it works the same when the server [asks for client
 services:
   prometheus:
     image: prom/prometheus:v3.17.0
+    restart: unless-stopped
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./metrics-token:/etc/prometheus/metrics-token:ro
@@ -77,6 +78,68 @@ When the server asks everyone for a [client certificate](web-ui.md#certificates)
 ```
 
 A revoked or expired one is refused at the next scrape. Such a certificate counts for everything its user may do, so a user who has no sandboxes is the better choice than the admin.
+
+## A dashboard in Grafana
+
+![The dashboard: a field that says whether something needs attention, eight checks, how full the server is, the sandboxes by state through the day, how long wakes and creates took, and what went wrong](media/grafana-dashboard.webp)
+
+[`p9m.json`](grafana/p9m.json) is a [Grafana](https://grafana.com/) dashboard for these metrics (the numbers in the picture are made up). Purgatorium starts no Grafana itself: bring the dashboard into the one you have, or run one beside Purgatorium. It is tried with Grafana 13.4 and needs no plugin.
+
+The field at the top left is the worst of the eight checks beside it:
+
+| It says | When |
+|---------|------|
+| ✓ All good | None of the below |
+| ▲ Needs attention | As many sandboxes run as may, more than 90 % of the server's CPU or memory is used, a sandbox is over its disk limit, or a wake or a create failed in the last hour |
+| ▲ Old numbers | Purgatorium answers, but could not collect its values. The rest shows the last ones known |
+| ✕ Not answering | Prometheus cannot read `/metrics` |
+
+The last row, *Each sandbox by its name*, is closed at first. It has something to show only with [`METRICS_SANDBOXES=true`](#each-sandbox-by-its-name). With several servers in one Prometheus, choose one at the top.
+
+### Into a Grafana you have
+
+Download [`p9m.json`](grafana/p9m.json), then in Grafana open **Dashboards → New → Import** and upload it. It asks the Prometheus chosen at its top.
+
+### Grafana beside Purgatorium
+
+This goes with [Prometheus on the same server](#prometheus-on-the-same-server). In Purgatorium's folder, with your version in place of `<version>`, get the files and make a password for Grafana's `admin`:
+
+```bash
+curl --fail-early -fsSL --create-dirs --output-dir grafana --remote-name-all https://raw.githubusercontent.com/csakaszamok/p9m/v<version>/docs/grafana/{p9m.json,datasource.yml,dashboards.yml}
+(umask 077; openssl rand -hex 16 > grafana/password)
+sudo chown 472 grafana/password   # Grafana's user
+```
+
+Add this to your `docker-compose.override.yml`, then run `docker compose up -d`:
+
+```yaml
+services:
+  grafana:
+    image: grafana/grafana:13.4.1
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3300:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /etc/grafana/password
+    volumes:
+      - ./grafana/password:/etc/grafana/password:ro
+      - ./grafana/datasource.yml:/etc/grafana/provisioning/datasources/p9m.yml:ro
+      - ./grafana/dashboards.yml:/etc/grafana/provisioning/dashboards/p9m.yml:ro
+      - ./grafana/p9m.json:/etc/grafana/dashboards/p9m.json:ro
+      - grafana:/var/lib/grafana
+volumes:
+  grafana:
+```
+
+Only the server itself can open it. From your own computer, go through SSH:
+
+```bash
+ssh -L 3300:127.0.0.1:3300 <your server>
+```
+
+Then open `http://127.0.0.1:3300/d/p9m` and sign in as `admin`, with the password that `sudo cat grafana/password` prints on the server. Grafana reads that file only at its very first start: change the password later in Grafana itself.
+
+Leave Grafana in the default network, as Prometheus. Whoever may sign in there sees everything your Prometheus has.
 
 ## What there is
 
