@@ -7,8 +7,10 @@ export interface Sample { labels?: Labels; value: number; suffix?: string }
 export interface Family { name: string; type: 'gauge' | 'counter' | 'histogram'; help: string; samples: Sample[] }
 
 const escaped = (s: string) => s.replace(/\\/g, '\\\\').replace(/\n/g, '\\n')
+// A quote is escaped in a label only: in a help it stands as it is
+const quoted = (s: string) => `"${s.replace(/[\\"]/g, '\\$&').replace(/\n/g, '\\n')}"`
 const labelled = (labels: Labels = {}) => {
-  const all = Object.entries(labels).map(([k, v]) => `${k}="${escaped(v).replace(/"/g, '\\"')}"`)
+  const all = Object.entries(labels).map(([k, v]) => `${k}=${quoted(v)}`)
   return all.length ? `{${all.join(',')}}` : ''
 }
 
