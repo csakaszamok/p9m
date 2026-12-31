@@ -1849,6 +1849,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../metrics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Metrics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../upgrading/" class="md-nav__link">
         
   
@@ -2475,6 +2503,11 @@
 <td>Check the audit log's hash chain (admin): <code>ok</code>, <code>first_seq</code>, <code>last_seq</code>, <code>last_hash</code>, <code>after_prune</code>, or where it is <code>broken</code></td>
 </tr>
 <tr>
+<td><code>GET</code></td>
+<td><code>/metrics</code></td>
+<td>The server's numbers for Prometheus, in its text format: only with <code>METRICS_TOKEN</code> as the bearer token, no other token or session opens it; <code>404</code> while that is not set. See <a href="../metrics/">Metrics</a></td>
+</tr>
+<tr>
 <td><code>POST</code></td>
 <td><code>/pause</code></td>
 <td>Put every running sandbox to sleep before the whole server is stopped, four at a time: <code>{ paused, failed }</code>, their names. The next start of the server wakes the same ones, not those that slept before or were put to sleep by hand. One that is being made or started, or is held for a backup or a restore, is waited for up to a minute, then named in <code>failed</code>; one that ran and is let go by its backup meanwhile is not started but in <code>paused</code>. During this and two minutes after it only a person starts a sandbox. The ready ones of <code>SANDBOX_POOL</code> are stopped too, and not named. Only for the script beside the server (<code>docker compose exec p9m-executor node /app/scripts/pause.mjs stop</code>); everyone else gets <code>403</code>, the admin too</td>
@@ -2496,7 +2529,7 @@
 </tr>
 </tbody>
 </table>
-<p>All endpoints require <code>Authorization: Bearer &lt;ADMIN_TOKEN | personal token&gt;</code> or a signed-in browser session. Users only see their own sandboxes.</p>
+<p>All endpoints but <code>/metrics</code> require <code>Authorization: Bearer &lt;ADMIN_TOKEN | personal token&gt;</code> or a signed-in browser session. Users only see their own sandboxes.</p>
 <p>A request may take several steps, and who asks is checked at each. When its user signs out, or its token is revoked, between two of them, the rest is refused: the answer is <code>401</code> <code>{"error": "Unauthorized"}</code> (a page sends the browser to the sign-in page), and what was done by then stays done. So after a <code>401</code> in the middle of your work, look at how things are before you send the request again. A sign-out may take up to a minute to reach a request already at work. A restore that has begun goes to its end.</p>
 <p><code>503</code> with <code>Sign-in is not available just now. Try again in a moment.</code> means that the <a href="../security/#the-login-service">login service</a> does not answer.</p>
 <h2 id="desktop-tokens">Desktop tokens<a class="headerlink" href="#desktop-tokens" title="Permanent link">&para;</a></h2>

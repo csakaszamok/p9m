@@ -54,6 +54,7 @@ Purgatorium (p9m) gives each user of a team their own Docker daemon on demand: a
 - [Security](https://csakaszamok.github.io/p9m/0.29/security/index.md)
 - [Check what you install](https://csakaszamok.github.io/p9m/0.29/verify/index.md)
 - [Audit log](https://csakaszamok.github.io/p9m/0.29/audit-log/index.md)
+- [Metrics](https://csakaszamok.github.io/p9m/0.29/metrics/index.md)
 - [Upgrading](https://csakaszamok.github.io/p9m/0.29/upgrading/index.md)
 - [Comparison](https://csakaszamok.github.io/p9m/0.29/comparison/index.md)
 

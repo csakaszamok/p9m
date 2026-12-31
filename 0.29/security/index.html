@@ -2015,6 +2015,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../metrics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Metrics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../upgrading/" class="md-nav__link">
         
   
@@ -2371,6 +2399,7 @@
 <li>with an <code>https://</code> <code>PUBLIC_URL</code> and default secrets, or with OIDC open to anyone (<code>OIDC_ALLOW_ANYONE=true</code> aside), the <a href="#the-login-service">login service</a> does not start, and nobody can sign in or use the API; <code>docker compose</code> does not start without an <code>ADMIN_TOKEN</code>;</li>
 <li>the direct plain-HTTP API port <code>8081</code> listens on the host only (<code>P9M_API_BIND</code>): from elsewhere everything goes through Traefik;</li>
 <li>the <a href="../audit-log/">audit log</a> records who got access, who lost it and who moved data, refused attempts included, in a hash-chained file the admin can check, export and forward to a syslog collector (<code>AUDIT_LOG</code>, on by default). Whoever is root on the host can rewrite it: only a copy forwarded elsewhere, or a hash noted elsewhere, shows that;</li>
+<li><a href="../metrics/">metrics</a> for Prometheus are off until the admin sets a token of their own (<code>METRICS_TOKEN</code>), which opens <code>/metrics</code> and nothing else. A request that Purgatorium sees come from a sandbox is refused, also with the token, and no value names a user, an address or a host a sandbox connected to; the sandboxes' names are in it only with <code>METRICS_SANDBOXES=true</code>. While the server asks for client certificates, a scrape through Traefik needs a user's too; one on the direct port <code>8081</code> (on the host itself, unless <code>P9M_API_BIND</code> opens it to other machines) or in Docker's default network of Purgatorium needs only the token;</li>
 <li><a href="../backups/">backups</a> are encrypted before they leave the server, and listed by a random id, never by name, so a new sandbox with a deleted one's name sees none of its backups; only the owner, signed in in the browser, and the admin turn them on or off or restore one: no token and no agent in a sandbox can switch them off or destroy them. Keep <code>BACKUP_PASSWORD</code> off the server, and use storage the server cannot erase.</li>
 </ul>
 <p><strong>On every server</strong>: install <a href="../install/#gvisor-on-a-linux-server">gVisor</a> on the host, and <a href="../install/#sysbox-for-sandboxes-with-a-busy-database">sysbox</a> too for sandboxes with a busy database. Allowed by default (<code>ALLOWED_RUNTIMES</code>) are <code>sysbox</code>, <code>sysbox-vm</code> (under sysbox too), <code>gvisor</code> and <code>qemu</code>; <code>gvisor</code> runs only where it is set up, and <code>qemu</code> only on Docker Desktop for Windows. No runtime runs a sandbox <code>privileged</code>: the <code>dind</code> runtime, which did, was removed. For code you do not trust, add the <a href="#the-kata-runtime-a-vm-per-sandbox"><code>kata</code> runtime</a>. <code>check-host.sh</code> tells whether gVisor and sysbox work on the machine, and, run in the <code>p9m</code> folder, lists what else is not secure. A sandbox made with <code>dind</code> before its removal keeps running as it is, privileged (Purgatorium names it in its log at start): export its app or archive it, and make a new one (its backups and copies can only be restored into itself).</p>
