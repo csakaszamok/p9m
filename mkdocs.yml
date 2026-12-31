@@ -81,6 +81,7 @@ nav:
       - Sleep and wake: sleep-wake.md
       - CPU, memory and disk: resources.md
       - When a create is slow: slow-create.md
+      - How fast a sandbox is inside: sandbox-speed.md
       - Deep sleep: deep-sleep.md
       - Delete = archive: archive.md
       - Backups: backups.md
@@ -139,6 +140,7 @@ plugins:
           - sleep-wake.md
           - resources.md
           - slow-create.md
+          - sandbox-speed.md
           - deep-sleep.md
           - archive.md
           - backups.md

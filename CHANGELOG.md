@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- **A script that measures how fast a sandbox is inside:** `scripts/sandbox-bench.sh` tries the CPU, the memory, the network, the disk and a database in a new, empty sandbox and in plain Docker beside it, with the same limits, and prints both ([How fast a sandbox is inside](docs/sandbox-speed.md)).
+
 ## [0.29.14-preview] - 2026-12-30
 
 A new sandbox is ready sooner on a server with hard disk limits. Elsewhere nothing changes.

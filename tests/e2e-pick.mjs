@@ -24,8 +24,8 @@ const NONE = [/^docs\//, /\.md$/, /^mkdocs\.yml$/, /^ui\//, /^services\/ui\//, /
   /^(scripts|tests)\/enable-disk-quota(-vm)?\.sh$/,
   // The service that sets the limits, and a sandbox on such a disk: disk-quota-service.yml
   /^tests\/disk-quota(-service\.sh|\.sh|\.c)$/,
-  // A measurement of sysbox alone, by hand (sysbox.yml)
-  /^(scripts|tests)\/sysbox-bench\.sh$/]
+  // Measurements, by hand: of sysbox alone (sysbox.yml), and of a sandbox inside (each runtime's workflow)
+  /^(scripts|tests)\/(sysbox|sandbox)-bench\.sh$/]
 
 /** Files with a script of their own, run besides egress.sh */
 export const OWN = [

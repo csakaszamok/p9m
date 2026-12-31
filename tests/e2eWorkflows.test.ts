@@ -116,8 +116,9 @@ describe.each(Object.keys(COUNT))('%s', file => {
       shards.add(Number(m![1]))
     }
     expect([...shards].sort((a, b) => a - b)).toEqual(numbers(COUNT[file]))
-    // A pull request that needs many scripts gets gVisor's whole round for them (e2e-pick.mjs): it has them all
-    if (file === 'gvisor.yml') expect([...seen].filter(([, n]) => !n)).toEqual([])
+    // A pull request that needs many scripts gets gVisor's whole round for them (e2e-pick.mjs): it has them all, but for
+    // the measurement, which no pull request needs
+    if (file === 'gvisor.yml') expect([...seen].filter(([, n]) => !n).map(([s]) => s)).toEqual(['sandbox-bench.sh'])
     // The scripts that change .env for the stack (and put it back) run last in their shard
     const lasts = ['backup.sh', 'claude-code-container.sh']
     expect(new Set(lasts.map(s => seen.get(s))).size).toBe(lasts.length)
@@ -349,6 +350,15 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
     const steps = load('sysbox.yml').jobs.e2e.steps
     expect(steps.find(s => scriptOf(s) === 'sysbox-bench.sh')?.if).toBe("inputs.only == 'sysbox-bench.sh'")
     expect(steps.find(s => s.name?.startsWith('Start the stack'))?.if).toBe("inputs.only != 'sysbox-bench.sh'")
+  })
+  it('nothing for the measurement inside a sandbox, which runs by hand, on each runtime with its own stack', () => {
+    expect(runs('scripts/sandbox-bench.sh', 'tests/sandbox-bench.sh')).toEqual([])
+    for (const file of Object.keys(COUNT)) {
+      const step = load(file).jobs.e2e.steps.find(s => scriptOf(s) === 'sandbox-bench.sh')
+      expect(step?.if, file).toBe("inputs.only == 'sandbox-bench.sh'")
+      // As root, for the limits it sets with systemd; the password, as an admin lets the sandbox reach the server beside it
+      expect(step!.run, file).toMatch(/^P9M_PASSWORD=.* sudo -E bash tests\/sandbox-bench\.sh$/)
+    }
   })
   it('egress.sh for the rest, one it does not know included', () => {
     for (const f of ['services/quota.ts', 'routes/logout/POST.ts', 'server.ts', 'package-lock.json', 'something-new.ts']) expect(runs(f, 'ui/app.js'), f).toEqual(['gvisor.yml egress.sh'])

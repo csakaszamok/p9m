@@ -44,7 +44,7 @@ jobs:
           [ "$GITHUB_EVENT_NAME" = pull_request ] && git diff --quiet HEAD^1 HEAD -- \
             install.sh install.ps1 tests/launcher.sh tests/launcher.ps1 tests/fake-docker .github/workflows/ci.yml || echo "run=yes" >> "$GITHUB_OUTPUT"
       # One by one: bash -n reads only the first file it is given
-      - run: for f in setup.sh check-host.sh tests/web-user.sh tests/break-in.sh tests/beside-upgrade.sh scripts/install-assets.sh scripts/export-restore.sh tests/export-restore.sh scripts/install-kata.sh tests/install-kata.sh scripts/install-gvisor.sh tests/install-gvisor.sh scripts/enable-disk-quota.sh tests/enable-disk-quota.sh tests/enable-disk-quota-vm.sh scripts/sysbox-bench.sh tests/sysbox-bench.sh; do bash -n "$f"; done
+      - run: for f in setup.sh check-host.sh tests/web-user.sh tests/break-in.sh tests/beside-upgrade.sh scripts/install-assets.sh scripts/export-restore.sh tests/export-restore.sh scripts/install-kata.sh tests/install-kata.sh scripts/install-gvisor.sh tests/install-gvisor.sh scripts/enable-disk-quota.sh tests/enable-disk-quota.sh tests/enable-disk-quota-vm.sh scripts/sysbox-bench.sh tests/sysbox-bench.sh scripts/sandbox-bench.sh tests/sandbox-bench.sh; do bash -n "$f"; done
       # The launcher for Linux (not released): POSIX sh, in the shells it would meet there
       - run: sh -n install.sh
       - run: for f in tests/local-install.sh tests/local-sbx.sh tests/release-install.sh tests/sbx.sh; do bash -n "$f"; done
