@@ -16,13 +16,16 @@ import { appsDomain } from '../domains'
 import { isRemoving, refuseIfRemoving } from '../removing'
 import { formatBytes, parseDiskLimit, resourceDefaults, type Limits } from '../resources'
 import { listRuntimes, oldRuntime } from '../runtimeLoader'
-import { readSandboxFile, readSandboxFileIfAny } from '../sandboxFs'
+import { readSandboxFile, readSandboxFileIfAny, writeSandboxFileAtomic } from '../sandboxFs'
+import { EXTRAS_FILE, extrasForNew, extrasOf, noExtrasNote } from '../extras'
+import { rawNameOf } from '../naming'
+import { WEB_READS } from '../webUser'
 import { newSandboxDir, sandboxDir } from '../sandboxPaths'
 import { incarnationOf } from '../executor/runs'
 import { sandboxOps } from '../executor/sandboxOps'
 import { failJob, finishJob, ownJob, PREPARED_FOR_MS, refused, type JobPhase, type RestoreJob } from './restoreJobs'
 import { cappedSleepDefault, normalizeDeepSleepAfter, normalizeIdleTimeout } from '../sleepSettings'
-import { listTemplates } from '../templateLoader'
+import { retiredNote, templateForData } from '../retiredTemplates'
 import { gatewayOf } from '../egress/gateways'
 import { EGRESS_FILE, forCopy, parseState, type EgressState } from '../egress/state'
 import { rangesStore } from '../egress/ranges'
@@ -404,7 +407,7 @@ export function restoreJobView(owner: string, jobId: string): { phase: JobPhase;
 /** How long the web has to commit once it made the sandbox */
 const COMMIT_WAIT_MS = 10 * 60_000
 
-/** Returns what it comes without: host folders, an admin's disk limit */
+/** Returns what differs from the one it was: no host folders, an admin's disk limit, a template removed since, no passwords in the backup */
 async function asNew(found: FoundBackup, rj: RestoreJob, job: Job, d: RestoreDeps): Promise<string | null> {
   const signal = job.abort.signal
   const { name, owner, raw } = rj
@@ -422,9 +425,15 @@ async function asNew(found: FoundBackup, rj: RestoreJob, job: Job, d: RestoreDep
     console.error(`[backup] ${name}: the outgoing rules in its backup cannot be read (${textOf(err)}): it has those of a new sandbox`)
   }
   const byAdmin = rj.by?.role === 'admin'
+  const mounts = readMounts(await orAbort(d.restic.readConfig(found.entry.id, 'docker-compose.yml', signal), signal, 0) ?? '')
+  // The passwords its template generated: its data has them. Its owner here is the one it was of, or an admin (runRestoreAsNew)
+  const extras = extrasOf(await orAbort(d.restic.readConfig(found.entry.id, EXTRAS_FILE, signal), signal, 0)) ?? {}
+  const generated = Object.keys(extras).length > 0
   const left = [
-    mountsLeft(readMounts(await orAbort(d.restic.readConfig(found.entry.id, 'docker-compose.yml', signal), signal, 0) ?? '')),
+    mountsLeft(mounts),
     backup.manifest.disk && !byAdmin ? `It has this server's disk limit, not the ${formatBytes(backup.manifest.disk)} the administrator gave the one it was` : null,
+    retiredNote(backup.manifest.template),
+    generated ? null : noExtrasNote(backup.manifest.template),
   ].filter(Boolean).join('. ') || null
   const settings = { name: raw, create_inner_stack: false, ...settingsFor(backup.manifest, owner, byAdmin, await orAbort(d.host(), signal, 0)) }
   signal.throwIfAborted()
@@ -466,6 +475,7 @@ async function asNew(found: FoundBackup, rj: RestoreJob, job: Job, d: RestoreDep
     const volumes = volumesToLoad(name, await orAbort(d.volumes(name), signal, 0), backup)
     if (volumes.lacks.length) throw new Error(`This backup has volumes that a new sandbox does not have: ${volumes.lacks.join(', ')}`)
     await load(name, found.entry.id, volumes.load, job, d, { another: true })
+    if (generated) writeSandboxFileAtomic(sandboxDir(name)!, EXTRAS_FILE, JSON.stringify(extrasForNew(extras, rawNameOf(found.name) ?? found.name, raw)), WEB_READS)
     // Let go only if it is still the job's sandbox (and on each try)
     const stuck = await tries(async () => {
       if (!ours()) throw new Error(`${name} is no longer held for this restore`)
@@ -512,5 +522,5 @@ export function assertMakeable(m: Pick<Manifest, 'runtime' | 'image' | 'template
   if (!runtime) throw new Error(oldRuntime(m.runtime) ?? `This backup is of a sandbox with the runtime ${JSON.stringify(m.runtime)}, which this server does not have`)
   const refusal = imageRefusal(m.image, imageIn(runtime.docker_compose))
   if (refusal) throw new Error(refusal)
-  if (!listTemplates().some(t => t.name === m.template)) throw new Error(`This backup is of a sandbox made from the template ${JSON.stringify(m.template)}, which this server no longer has: the administrator has to put it back`)
+  if (!templateForData(m.template)) throw new Error(`This backup is of a sandbox made from the template ${JSON.stringify(m.template)}, which this server no longer has: the administrator has to put it back`)
 }

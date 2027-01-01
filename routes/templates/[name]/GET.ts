@@ -1,6 +1,7 @@
 import { requirePrincipal } from '../../../services/principal'
 import { loadTemplate, loadTemplateText } from '../../../services/templateLoader'
 import { defaultTemplateName } from '../../../services/defaultTemplate'
+import { retiredRefusal } from '../../../services/retiredTemplates'
 import { audited } from '../../../services/audit/audited'
 
 export const openapi = {
@@ -23,6 +24,6 @@ export default audited('GET templates/[name]', async (req: Request): Promise<Res
     const t = loadTemplate(name)
     return Response.json({ name: t.name, description: t.description, default: t.name === defaultTemplateName(), compose: loadTemplateText(name) })
   } catch {
-    return Response.json({ error: 'Template not found' }, { status: 404 })
+    return Response.json({ error: retiredRefusal(name) ?? 'Template not found' }, { status: 404 })
   }
 })

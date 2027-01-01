@@ -47,12 +47,16 @@ docker compose exec p9m-executor node /app/scripts/clone-sandbox.mjs pack p9m-sh
 
 `unpack` leaves the sandbox stopped. **Check its apps' settings first**: they are the source's. An app may point at the source's database, send mail or call webhooks as soon as it runs, and every app with a restart policy starts with the sandbox. Opening one of its addresses starts it too.
 
+A sandbox made from a template Purgatorium has removed since is copied like any other; the new one shows the `empty` template.
+
 ## What does not come with it
 
 - Tokens and the `.p9m` folder: run `/p9m:init` for the new sandbox.
 - Secrets brought with `/p9m:teleport`: teleport again.
 - Images in Purgatorium's registry: push them again if the apps pull them from there.
-- An address written into an app's own settings, and a template's generated passwords in the panel (Portainer, say): the panel shows the new sandbox's, the data has the source's.
+- An address written into an app's own settings: it is still the source's.
+
+The passwords the source's template generated (Portainer's, say) are still the ones in the data, and the new sandbox's panel shows them when it belongs to the same owner or to an admin. Another user (`--owner`) does not see them, since they still open the source: `unpack` says so, and you decide whether to hand them over. A copy made before Purgatorium put them in shows none, and `unpack` says that too. A password changed in the app itself is not known to Purgatorium.
 
 During the copy, opening the sandbox's address wakes it. The copy notices that and is thrown away: run it again.
 

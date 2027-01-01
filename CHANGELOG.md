@@ -8,6 +8,15 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 - **Git in a sandbox works with private GitHub repositories, with a token the sandbox never has:** the sandbox's owner gives a fine-grained token on its new **Keys** tab, for the repositories they name, and Purgatorium puts it on outside the sandbox. Nothing in the sandbox can read it. For each repository the owner chooses reading, or reading and pushing; before you allow pushing, protect the main branch at GitHub, as Purgatorium does not look into a push. The token is kept in memory only, so it is given again after a restart of Purgatorium ([Tokens the sandbox never has](docs/keys.md)). Take this release's `docker-compose.yml`: it has one more service, `p9m-keys`.
 
+### Changed
+
+- **A sandbox outlives its template:** one made from a template Purgatorium has removed since can still be restored as a new sandbox, brought back on a new server and copied, with all its apps and data. The new sandbox shows the `empty` template. Until now this was refused ([Backups](docs/backups.md)). No template is removed in this version.
+- **A removed template says what to take instead:** a create that asks for one, and `DEFAULT_TEMPLATE` in `.env` with its name, now get that in the message instead of *Unknown template*. For `DEFAULT_TEMPLATE` the log says it at start too.
+
+### Fixed
+
+- **A restored or copied sandbox shows its Portainer password:** one restored as a new sandbox, or copied, now shows in its panel the passwords its template generated, the ones that work in its data, with its own address. Until now it showed none. A copy for another user does not show them, since they still open the source, and `unpack` says so ([Copy a sandbox](docs/copy-sandbox.md#what-does-not-come-with-it)). A backup or copy without them says so too.
+
 ### Security
 
 - **On Windows, `p9m` in the Command Prompt (cmd)** no longer runs a file of the folder you are in when it is typed in quotes, and `p9m sbx .` warns you of a `p9m.cmd` there: the fix of 0.28.1, whose entry says more.
