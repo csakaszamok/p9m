@@ -107,7 +107,7 @@ describe('pages', () => {
     expect(html).toContain('/assets/terminal.js')
     expect(html).toContain('data-sandbox="p9m-mine"')
     // How to copy: a program that uses the mouse (Claude Code) takes the selecting unless Shift is held
-    expect(html).toContain('To copy: select with Shift held, then Ctrl+C')
+    expect(html).toContain('Selecting copies; hold Shift where a program takes the mouse')
     expect((await terminalPage(r('/sandboxes/p9m-other/terminal', ADMIN))).status).toBe(404)
     // Signed out: to the sign-in, and back here after it (the signed p9m_next cookie, as /activate's)
     const out = await terminalPage(r('/sandboxes/p9m-mine/terminal?container=claude'))
