@@ -6,10 +6,13 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [0.28.1] - 2027-01-01
 
-Copying out of the browser terminal with Ctrl+C, a shorter Outgoing list, and current packages against known vulnerabilities.
+A security fix for the `p9m` command on Windows, copying out of the browser terminal with Ctrl+C, a shorter Outgoing list, and current packages against known vulnerabilities.
 
 ### Security
 
+- **On Windows, `p9m` in the Command Prompt (cmd) could run a file of the folder you were in,** on your computer and not in the sandbox. What runs in a sandbox that may change that folder could have left such a file there. In PowerShell, `p9m` was not affected. It is so in 0.28.0. Two cases:
+    - `"p9m" sbx .`, typed in quotes, ran a `launcher.ps1` of that folder. Now nothing is run, and it says how to type it.
+    - cmd itself looks for every program in the folder you are in first, so a `p9m.cmd` there runs instead of Purgatorium. That is how cmd works, and `p9m` cannot change it: `p9m sbx .` now warns you about such a file, when it opens the folder and when you leave the terminal. In a project's folder, type `p9m` in PowerShell ([A folder of your computer](docs/local-folder.md)).
 - **Known vulnerabilities in what Purgatorium is made with:** `node-forge` is 1.5.0, and the `p9m-gvisor` image (0.1.2, for Docker Desktop) has Alpine's current OpenSSL and BusyBox.
 
 ### Changed

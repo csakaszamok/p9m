@@ -25,7 +25,7 @@ If it was cut short, the same line goes on from there. To answer yes to its ques
 
 ### The `p9m` command
 
-The install leaves the command `p9m`. It is in your `PATH`, which a new PowerShell window knows, not the one you installed in.
+The install leaves the command `p9m`. It is in your `PATH`, which a new PowerShell window knows, not the one you installed in. In a project's folder, use PowerShell for it and not the Command Prompt: [why](local-folder.md).
 
 | Command | What it does |
 |---|---|
