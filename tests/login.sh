@@ -288,6 +288,8 @@ code=$(with "$project" GET "/sandboxes/p9m-$RUNS"); expect 200 "$code" "the proj
 pass "signing everyone out ends every session, and no token"
 
 # ── The login service is away ────────────────────────────────────────────────
+# A session's proof has its time in whole seconds: one from the rest of that second makes nothing yet (services/login/core.ts)
+sleep 1.1
 admin_c=$(password_in "$P9M_PASSWORD")
 user_c=$(user_in "$USER_MAIL") || exit 1
 signed_in "$UI_HOST" "$admin_c" && signed_in "$USER_HOST" "$user_c" || fail "no new session after everyone was signed out"
