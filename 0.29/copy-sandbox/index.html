@@ -2153,8 +2153,9 @@
 <li>Tokens and the <code>.p9m</code> folder: run <code>/p9m:init</code> for the new sandbox.</li>
 <li>Secrets brought with <code>/p9m:teleport</code>: teleport again.</li>
 <li>Images in Purgatorium's registry: push them again if the apps pull them from there.</li>
-<li>An address written into an app's own settings, and a template's generated passwords in the panel (Portainer, say): the panel shows the new sandbox's, the data has the source's.</li>
+<li>An address written into an app's own settings: it is still the source's.</li>
 </ul>
+<p>The passwords the source's template generated (Portainer's, say) are still the ones in the data, and the new sandbox's panel shows them when it belongs to the same owner or to an admin. Another user (<code>--owner</code>) does not see them, since they still open the source: <code>unpack</code> says so, and you decide whether to hand them over. A copy made before Purgatorium put them in shows none, and <code>unpack</code> says that too. A password changed in the app itself is not known to Purgatorium.</p>
 <p>During the copy, opening the sandbox's address wakes it. The copy notices that and is thrown away: run it again.</p>
 <p>To move one app to a machine without Purgatorium instead, see <a href="../export-app/">Export an app</a>. A sandbox with <a href="../backups/">backups</a> can also be restored as a new sandbox, from any of its backups, by its owner on the Backups page; after losing a server, <code>restore-backups.mjs</code> brings the backed-up sandboxes back on a new one.</p>
 
