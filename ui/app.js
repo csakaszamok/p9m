@@ -1466,6 +1466,7 @@ function initSandboxes() {
     }
     if (b.dataset.connect) { if ($('[data-connect-dialog]')) openConnectDialog(b.dataset.connect, { port: Number(b.dataset.port), user: b.dataset.user, demoPassword: b.dataset.demoPassword, keyFile: b.dataset.keyFile }); else location.reload(); return }
     if (b.dataset.egressAct) return void egressAct(b, selected)
+    if ('keysDismiss' in b.dataset) return void loadKeys(selected, {})
     if ('keysRemove' in b.dataset) return void removeKey(b)
     if (b.dataset.act) act(b.dataset.act)
   })
@@ -1983,24 +1984,33 @@ function initCertificates() {
 const keysPath = name => `/sandboxes/${encodeURIComponent(name)}/keys`
 // What is typed and not saved: the panel is drawn anew while the sandbox changes. In this page's memory only
 let keysDraft = null
-async function loadKeys(name, said = {}, view = null) {
+// The last action's message, kept over the redraws until the next action or Dismiss, as on the Outgoing tab
+let keysSaid = { name: null }
+let keysLoads = 0
+/** said: an action's outcome ({} for none), which replaces the message; left out by a redraw, which keeps it. view: its answer */
+async function loadKeys(name, said, view = null) {
+  // An action's answer that came after another sandbox was opened
+  if (selected !== name) return
   const box = $('[data-panel] [data-keys]')
   if (!box) return
   if (keysDraft && keysDraft.name !== name) keysDraft = null
+  if (said !== undefined || keysSaid.name !== name) keysSaid = { name, ...said }
+  const load = ++keysLoads
   try {
     const v = view ?? await api(keysPath(name))
-    if (selected !== name || !box.isConnected) return
+    // A later one is newer: a list read before a save does not come back after it
+    if (selected !== name || !box.isConnected || load !== keysLoads) return
     const focused = box.contains(document.activeElement) ? document.activeElement.id : ''
-    box.innerHTML = P9mKeys.keysTab(v, { draft: keysDraft, when: iso => new Date(iso).toLocaleString(), ...said })
+    box.innerHTML = P9mKeys.keysTab(v, { draft: keysDraft, when: iso => new Date(iso).toLocaleString(), error: keysSaid.error, note: keysSaid.note })
     if (focused) document.getElementById(focused)?.focus({ preventScroll: true })
-  } catch (e) { if (selected === name && box.isConnected) box.innerHTML = `<p class="error">${esc(e.message)}</p>` }
+  } catch (e) { if (selected === name && box.isConnected && load === keysLoads) box.innerHTML = `<p class="error">${esc(e.message)}</p>` }
 }
 async function saveKey(form) {
   const name = selected, button = form.querySelector('button.primary')
   button.disabled = true
   try {
     const v = await api(`${keysPath(name)}/github`, { method: 'PUT', body: JSON.stringify(P9mKeys.githubBody(Object.fromEntries(new FormData(form)))) })
-    keysDraft = null
+    if (keysDraft?.name === name) keysDraft = null
     await loadKeys(name, { note: 'Saved.' }, v)
   } catch (e) { await loadKeys(name, { error: e.message }) }
 }

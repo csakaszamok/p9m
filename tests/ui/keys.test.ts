@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import fs from 'node:fs'
 import { createRequire } from 'node:module'
+import vm from 'node:vm'
 import { SETUP_LINE } from '../../services/keys/server'
 
 const K = createRequire(import.meta.url)('../../ui/keys.js')
@@ -41,4 +43,60 @@ describe('the Keys tab', () => {
 it('the fields as the API takes them: addresses are taken for their repositories', () => {
   expect(K.githubBody({ token: '  ', repos: 'alice/shop\nhttps://github.com/alice/site.git, git@github.com:Alice/x\n\nalice/shop' })).toEqual({ repos: ['alice/shop', 'alice/site', 'Alice/x'] })
   expect(K.githubBody({ token: ' t ', repos: 'a/b' })).toEqual({ repos: ['a/b'], token: 't' })
+})
+
+describe('what an action said (ui/app.js loadKeys, saveKey)', () => {
+  const src = fs.readFileSync('ui/app.js', 'utf8').replace(/\r\n/g, '\n')
+  const from = src.indexOf('const keysPath = ')
+  const code = `${src.slice(from, src.indexOf('// ---------- outgoing traffic', from))}\n;({ loadKeys, saveKey, removeKey })`
+  function page() {
+    const world = { selected: 'p9m-a', box: { innerHTML: '', isConnected: true, contains: () => false }, api: async (_path: string, _o?: { method: string }): Promise<unknown> => view({ github: HELD }) }
+    const sandbox = { P9mKeys: K, esc: String, shortName: String, confirmDialog: async () => true, document: { activeElement: null },
+      FormData: class { *[Symbol.iterator]() { yield ['repos', 'alice/shop']; yield ['token', ''] } },
+      $: () => world.box, api: (p: string, o?: { method: string }) => world.api(p, o), get selected() { return world.selected } }
+    const form = { querySelector: () => ({ disabled: false }) }
+    // The panel drawn anew: another, empty box, filled by a load of its own
+    const redraw = async () => { world.box.isConnected = false; world.box = { ...world.box, innerHTML: '', isConnected: true }; await f.loadKeys(world.selected) }
+    const f = vm.runInNewContext(code, sandbox) as { loadKeys(n: string): Promise<void>; saveKey(f: unknown): Promise<void>; removeKey(b: unknown): Promise<void> }
+    return { world, form, redraw, ...f }
+  }
+  it('stays when the panel is drawn anew, an error too, until the next action', async () => {
+    const p = page(), ok = p.world.api
+    await p.saveKey(p.form); await p.redraw()
+    expect(p.world.box.innerHTML).toContain('Saved.')
+    p.world.api = async (path, o) => { if (o) throw new Error('not fine-grained'); return ok(path) }
+    await p.saveKey(p.form); await p.redraw()
+    expect(p.world.box.innerHTML).toContain('not fine-grained')
+    expect(p.world.box.innerHTML).not.toContain('Saved.')
+    p.world.api = ok
+    await p.removeKey({}); await p.redraw()
+    expect(p.world.box.innerHTML).toContain('Removed.')
+    expect(p.world.box.innerHTML).not.toContain('not fine-grained')
+  })
+  it("is not shown at another sandbox, also when that one was opened before the answer came", async () => {
+    const p = page(), ok = p.world.api
+    await p.saveKey(p.form)
+    p.world.selected = 'p9m-b'; await p.redraw()
+    expect(p.world.box.innerHTML).not.toContain('Saved.')
+    p.world.api = async (path, o) => { if (o) p.world.selected = 'p9m-a'; return ok(path) }
+    await p.saveKey(p.form); await p.redraw()
+    expect(p.world.box.innerHTML).not.toContain('Saved.')
+  })
+  it('a load begun before the save does not put the old list back', async () => {
+    const p = page(), ok = p.world.api
+    let old!: (v: unknown) => void
+    p.world.api = () => new Promise(r => { old = r })
+    const load = p.loadKeys('p9m-a')
+    p.world.api = ok
+    await p.saveKey(p.form)
+    old(view()); await load
+    expect(p.world.box.innerHTML).toContain('<code>alice/shop</code>')
+  })
+  it('can be dismissed', () => {
+    expect(K.keysTab(view(), { note: 'Saved.' })).toContain('data-keys-dismiss')
+    expect(K.keysTab(view())).not.toContain('data-keys-dismiss')
+  })
+})
+it('the lines for git wrap: none is cut off at the edge', () => {
+  expect(/\.keys-setup \{([^}]*)\}/.exec(fs.readFileSync('ui/style.css', 'utf8'))![1]).toMatch(/white-space: pre-wrap; overflow-wrap: anywhere/)
 })

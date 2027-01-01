@@ -21,7 +21,8 @@
   /** v: GET /sandboxes/:name/keys. ctx: draft ({ token, repos }, typed and not saved), error, note, when (a time as text) */
   function keysTab(v, ctx = {}) {
     const when = ctx.when ?? (iso => iso)
-    const said = (ctx.error ? `<p class="error" role="alert">⚠ ${esc(ctx.error)}</p>` : '') + (ctx.note ? `<p class="muted" role="status">${esc(ctx.note)}</p>` : '')
+    const lines = (ctx.error ? `<p class="error" role="alert">⚠ ${esc(ctx.error)}</p>` : '') + (ctx.note ? `<p class="muted" role="status">${esc(ctx.note)}</p>` : '')
+    const said = lines ? `<div class="egress-said">${lines}<button type="button" class="link" data-keys-dismiss aria-label="Dismiss the message">Dismiss</button></div>` : ''
     const intro = `<h3>GitHub</h3>
       <p class="muted">Git in the sandbox clones and fetches private repositories with a token that is not in it: Purgatorium puts it on outside. A program in the sandbox can use it as long as it is here, for reading these repositories, and cannot see it. Pushing does not work this way yet.</p>`
     if (v.available !== 'yes') return `<div class="keys">${said}${intro}<p class="warn">${esc(UNAVAILABLE[v.available] ?? UNAVAILABLE.service)}</p></div>`
