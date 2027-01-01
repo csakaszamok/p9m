@@ -56,6 +56,7 @@ const USES: Record<string, SystemTask[]> = {
   'services/sandboxCreate.ts': ['summary'],
   'services/sandboxKeys.ts': ['ssh-keys'],
   'services/sessionWatch.ts': ['session-watch'],
+  'services/workWatch.ts': ['session-watch'],
   'services/sleepTimes.ts': ['access'],
   'services/summary.ts': ['summary'],
   'services/tcpNames.ts': ['tcp'],
