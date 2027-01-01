@@ -1658,6 +1658,16 @@ describe('Portainer made before the server had a certificate', () => {
   })
 })
 
+describe("VS Code's address and password", () => {
+  it('are in the panel; its link only while it is one of the sandbox\'s', () => {
+    const extras = { vscode_url: 'https://shop-vscode.lvh.me', vscode_password: 'pw<2>' }
+    const html = panelOf(P.renderPanel({ ...running, tunnel_urls: ['shop-vscode.lvh.me'], extras }, ctx), 'access')
+    for (const part of ['VS Code', 'shop-vscode.lvh.me', 'pw&lt;2&gt;']) expect(html).toContain(part)
+    expect(html).not.toContain('Portainer')
+    expect(panelOf(P.renderPanel({ ...running, tunnel_urls: [], extras }, ctx), 'access')).not.toContain('shop-vscode.lvh.me ↗')
+  })
+})
+
 describe('the archived sandboxes', () => {
   const a = (o: object) => ({ name: 'p9m-shop', owner: 'ann', archived_at: '2026-12-01T10:20:30.400Z', size: 1024 ** 3, images: false, backups: 0, ...o })
   it('what else is kept, and the sizes together', () => {

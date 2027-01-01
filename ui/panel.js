@@ -101,11 +101,11 @@
       title: `Sandbox places on the server: ${sp.used} taken, ${free} free (running and asleep sandboxes; deep sleep holds none)` }
   }
 
-  // Portainer's address only while it is one of the links: published on 127.0.0.1 it is private to the sandbox
-  function portainerShown(s, extras) {
-    if (!extras.portainer_url) return false
+  // An address of a template's only while it is one of the links: published on 127.0.0.1 it is private to the sandbox
+  function linkShown(s, url) {
+    if (!url) return false
     // By name: a port belongs to http or https, and the address keeps the one it was made with
-    try { return (s.tunnel_urls || []).map(u => u.toLowerCase().replace(/:\d+$/, '')).includes(new URL(extras.portainer_url).hostname) } catch { return false }
+    try { return (s.tunnel_urls || []).map(u => u.toLowerCase().replace(/:\d+$/, '')).includes(new URL(url).hostname) } catch { return false }
   }
 
   // Docker says "2026-10-04 13:02:34.871 +0000 UTC", which Date.parse does not read
@@ -514,11 +514,11 @@
       ]))
     }
     // The password stays reachable when Portainer is private (published on 127.0.0.1): only its link goes
-    const portainerLink = portainerShown(s, extras)
-    if (portainerLink || extras.portainer_password) {
-      parts.push(table(['Portainer', ''], [
-        ...(portainerLink ? [kv('Address', `<a href="${esc(appHref(extras.portainer_url, ctx))}" target="_blank" rel="noopener">${esc(new URL(extras.portainer_url).host)} ↗</a>`)] : []),
-        ...(extras.portainer_password ? [kv('Password', secret(extras.portainer_password))] : []),
+    for (const [title, url, password] of [['VS Code', extras.vscode_url, extras.vscode_password], ['Portainer', extras.portainer_url, extras.portainer_password]]) {
+      const link = linkShown(s, url)
+      if (link || password) parts.push(table([title, ''], [
+        ...(link ? [kv('Address', `<a href="${esc(appHref(url, ctx))}" target="_blank" rel="noopener">${esc(new URL(url).host)} ↗</a>`)] : []),
+        ...(password ? [kv('Password', secret(password))] : []),
       ]))
     }
     if (extras.demo_password) parts.push(table(['Demo', ''], [kv('Password', secret(extras.demo_password))]))
@@ -1276,7 +1276,7 @@ ${certificate ? `$certificate = Get-ChildItem Cert:\\CurrentUser\\My | Where-Obj
     }
   }
 
-  const api = { nameHtml, nameText, diskLimitKind, archivesPicked, goesIn, archiveColumns, archiveKept, archiveTotal, backupCount, certificateOpens, certificateColumns, invitationColumns, certificateState, certificateNote, certificateLevels, CERTIFICATES_OFF, certificateFile, connectTexts, groupOf, groupResult, keptAs, mustShow, moreList, newSandboxBody, runtimeOption, unnamedKey, nowNamed, pendingRows, alsoUnmounted, nowInDeepSleep, gonePanel, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, portsUnchanged, TCP_WARNING, backupsSection, backupsOverview, backupMark, movedMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, removedNamesBox, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, diskBreakdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS, wakingHtml }
+  const api = { nameHtml, nameText, diskLimitKind, archivesPicked, goesIn, archiveColumns, archiveKept, archiveTotal, backupCount, certificateOpens, certificateColumns, invitationColumns, certificateState, certificateNote, certificateLevels, CERTIFICATES_OFF, certificateFile, connectTexts, groupOf, groupResult, keptAs, mustShow, moreList, newSandboxBody, runtimeOption, unnamedKey, nowNamed, pendingRows, alsoUnmounted, nowInDeepSleep, gonePanel, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, portsUnchanged, TCP_WARNING, backupsSection, backupsOverview, backupMark, movedMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, removedNamesBox, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, diskBreakdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS, wakingHtml }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mPanel = api
 })(typeof window !== 'undefined' ? window : globalThis)

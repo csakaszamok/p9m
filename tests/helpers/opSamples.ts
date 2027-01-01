@@ -23,7 +23,7 @@ export const SAMPLE: Record<OpName, unknown> = {
   'sandbox.setTitle': { name: 'p9m-a', title: 'Shop' }, 'sandbox.setAppNames': { name: 'p9m-a', grants: [] }, 'sandbox.setPorts': { name: 'p9m-a', reload: false },
   'sandbox.lock': { name: 'p9m-a' }, 'sandbox.unlock': { name: 'p9m-a' },
   'files.list': { name: 'p9m-a', path: '/root' }, 'files.readText': { name: 'p9m-a', path: '/root/a' }, 'files.mkdir': { name: 'p9m-a', path: '/root/d' },
-  'files.remove': { name: 'p9m-a', path: '/root/a' }, 'claudeCode.up': { name: 'p9m-a' }, 'inner.apps': { name: 'p9m-a' }, 'inner.containers': { name: 'p9m-a' }, 'inner.volumes': { name: 'p9m-a' }, 'inner.working': { name: 'p9m-a' }, 'inner.keys': { name: 'p9m-a' },
+  'files.remove': { name: 'p9m-a', path: '/root/a' }, 'claudeCode.up': { name: 'p9m-a' }, 'inner.apps': { name: 'p9m-a' }, 'inner.containers': { name: 'p9m-a' }, 'inner.volumes': { name: 'p9m-a' }, 'inner.inUse': { name: 'p9m-a' }, 'inner.keys': { name: 'p9m-a' },
   'egress.change': { name: 'p9m-a', change: { expire: true } }, 'egress.dropped': { name: 'p9m-a' }, 'egress.ping': { name: 'p9m-a', set: { flush: true } },
   'egress.gatewayStarted': { name: 'p9m-a' }, 'egress.ready': { status: 'off' },
   'egress.setRanges': { never: [], hostRanges: [], closed: false, newMode: 'block', ownersMayMonitor: false }, 'egress.applyAll': {},

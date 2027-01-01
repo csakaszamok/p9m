@@ -41,29 +41,48 @@ fi
 fi`
 }
 
+/** A file its container writes to while somebody has it open, as the vscode template's does every 30 s */
+export const HEARTBEAT_LABEL = 'p9m.heartbeat'
+const heartbeatOf = (labels: unknown): string | null => {
+  const f = (labels as Record<string, unknown> | null | undefined)?.[HEARTBEAT_LABEL]
+  // It goes into a script: nothing in it that would need quoting
+  return typeof f === 'string' && f.length <= 255 && /^(\/[\w.-]+)+$/.test(f) ? f : null
+}
+
 /** Something was written to its screen this lately: an agent at work draws every second, one that waits for its user does not */
 const AT_WORK_S = 60
-export const AT_WORK = `now=$(date +%s); for at in $(${T} list-windows -a -F '#{window_activity}' 2>/dev/null); do [ $((now-at)) -lt ${AT_WORK_S} ] && exit 0; done; exit 1`
+/** Two of its minutes, and some more for a slow one */
+const OPEN_S = 150
+/** Its exit code: 2 somebody has it open, 0 something works in its terminal, 1 neither */
+export const lookScript = (heartbeat: string | null): string => `now=$(date +%s)
+${heartbeat ? `at=$(stat -c %Y ${heartbeat} 2>/dev/null) && [ $((now-at)) -lt ${OPEN_S} ] && exit 2\n` : ''}for at in $(${T} list-windows -a -F '#{window_activity}' 2>/dev/null); do [ $((now-at)) -lt ${AT_WORK_S} ] && exit 0; done; exit 1`
 
 /** So many containers of a sandbox are looked into */
 const LOOKED_INTO = 5
 const LOOK_MS = 10_000
 
-/** Whether something works in a kept session of its containers. All that is taken from the sandbox is an exit code */
-export async function workingIn(asked: Asked): Promise<{ working: boolean }> {
-  const docker = innerDocker(asked)
-  const list: unknown = await docker.listContainers({ filters: { label: [`${KEEP_LABEL}=${KEEP}`], status: ['running'] } })
-  for (const c of Array.isArray(list) ? list.slice(0, LOOKED_INTO) : []) {
-    const { Id: id, Labels } = (c ?? {}) as { Id?: unknown; Labels?: unknown }
-    if (typeof id !== 'string' || !/^[0-9a-f]{12,64}$/.test(id) || !keepsSession(Labels)) continue
-    if (await atWork(asked, id)) return { working: true }
+/** open: somebody has one of its containers open, by its heartbeat; working: something works in a terminal one keeps */
+export interface InUse { working: boolean; open: boolean }
+
+/** All that is taken from the sandbox is an exit code */
+export async function inUse(asked: Asked): Promise<InUse> {
+  const list: unknown = await innerDocker(asked).listContainers({ filters: { status: ['running'] } })
+  const look = (Array.isArray(list) ? list : []).flatMap(c => {
+    const { Id: id, Labels } = (c ?? {}) as { Id?: unknown; Labels?: unknown }, heartbeat = heartbeatOf(Labels)
+    return typeof id === 'string' && /^[0-9a-f]{12,64}$/.test(id) && (heartbeat || keepsSession(Labels)) ? [{ id, heartbeat }] : []
+  }).slice(0, LOOKED_INTO)
+  let working = false
+  for (const { id, heartbeat } of look) {
+    const code = await exitCodeIn(asked, id, lookScript(heartbeat))
+    if (code === 2) return { working, open: true }
+    working ||= code === 0
   }
-  return { working: false }
+  return { working, open: false }
 }
 
-async function atWork(asked: Asked, container: string): Promise<boolean> {
+async function exitCodeIn(asked: Asked, container: string, script: string): Promise<number | null> {
   const docker = innerDocker(asked)
-  const { id } = await docker.getContainer(container).exec({ Cmd: ['sh', '-c', AT_WORK], AttachStdout: true, Tty: true })
+  const { id } = await docker.getContainer(container).exec({ Cmd: ['sh', '-c', script], AttachStdout: true, Tty: true })
   const out = await innerStream(asked).getExec(id).start({ Tty: true }) as unknown as Duplex
   await new Promise<void>(done => {
     const late = setTimeout(() => out.destroy(), LOOK_MS)
@@ -73,5 +92,5 @@ async function atWork(asked: Asked, container: string): Promise<boolean> {
     out.resume()
   })
   const { Running, ExitCode } = await docker.getExec(id).inspect()
-  return !Running && ExitCode === 0
+  return Running ? null : ExitCode
 }

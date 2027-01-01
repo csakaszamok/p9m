@@ -11,7 +11,7 @@ const images = fs.readdirSync(templates).flatMap(dir => {
 // Our own, built weekly and signed: a new sandbox is to have a fresh Claude Code (docs/verify.md)
 // Our own with a version: its digest is there only once a release has published it
 const WORKSPACE = `ghcr.io/csakaszamok/p9m-workspace:${fs.readFileSync('images/workspace/VERSION', 'utf8').trim()}`
-const ROLLING = ['ghcr.io/csakaszamok/p9m-claude-code-minimal:latest', 'ghcr.io/csakaszamok/p9m-claude-code-ecc:latest']
+const ROLLING = ['ghcr.io/csakaszamok/p9m-claude-code-minimal:latest', 'ghcr.io/csakaszamok/p9m-claude-code-ecc:latest', 'ghcr.io/csakaszamok/p9m-vscode:latest']
 
 describe('shipped templates', () => {
   // A change of the image without a new version would reach nobody: a published version is never pushed again
@@ -49,6 +49,16 @@ describe('shipped templates', () => {
     expect(compose).toHaveLength(1)
     expect(compose[0].directories).toEqual([...new Set(images.map(i => `/templates/${i.dir}`))].sort())
     expect(new Set(updates.map(u => u['target-branch'])).size).toBe(1)
+  })
+  // Who opens it has a shell: never without its owner's sign-in and a password of its own
+  it('the vscode template is for its owner, with a password made for it', () => {
+    const { services: { vscode } } = yaml.load(fs.readFileSync('templates/vscode/compose.yaml', 'utf8')) as { services: Record<string, { labels: Record<string, string>; environment: Record<string, string> }> }
+    expect(vscode.labels['p9m.access']).toBe('owner')
+    expect(vscode.environment.PASSWORD).toBe('${vscode_password}')
+    const start = fs.readFileSync('images/vscode/start', 'utf8')
+    expect(start).toContain('--auth password')
+    expect(start).toContain(`touch ${vscode.labels['p9m.heartbeat']}\n`)
+    expect(start).toContain('[ -n "${PASSWORD:-}" ] || {')
   })
   // 127.0.0.1:port:port is private to the sandbox (no link): the demo stacks publish on all interfaces
   it('publish no port on 127.0.0.1', () => {

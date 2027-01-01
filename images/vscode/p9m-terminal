@@ -1,0 +1,22 @@
+#!/bin/bash
+# A terminal of VS Code: what runs in it goes on when the browser is closed. The first one of a window is the session
+# Purgatorium's own terminal shows too (p9m), the next ones are p9m-2, p9m-3... Each comes back to what ran in it.
+t() { tmux -u -L p9m "$@"; }
+# What this window shows already: what was opened since it began. Each window has an extension host of its own, and its
+# first terminal may be a little earlier; those of a closed one stay attached for hours
+shown= host=$(pgrep -n -f -- --type=extensionHost)
+if [ -n "$host" ]; then
+  since=$(($(date -d "$(LC_ALL=C ps -o lstart= -p "$host")" +%s) - 10)) # not etimes: wrong in gVisor
+  while read -r at session; do
+    [ "$at" -ge "$since" ] && shown="$shown $session "
+  done < <(t list-clients -F '#{client_created} #{client_session}' 2>/dev/null)
+fi
+n=1 s=p9m
+while [[ "$shown" == *" $s "* ]]; do n=$((n+1)) s=p9m-$n; done
+# The options are services/inner/session.ts's
+t -f /dev/null start-server \; \
+  set -g status off \; set -g history-limit 10000 \; set -g default-terminal tmux-256color \; set -s escape-time 10 \; \
+  set -g focus-events on \; set -s set-clipboard on \; set -g allow-passthrough on \; set -g window-size latest \; \
+  set -ga terminal-overrides ',xterm*:smcup@:rmcup@' \; set -sa terminal-features ',xterm*:RGB' \; \
+  new-session -d -s "$s" 'exec bash -l' 2>/dev/null
+exec tmux -u -L p9m attach-session -t "=$s"

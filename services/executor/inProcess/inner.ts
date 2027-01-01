@@ -52,7 +52,7 @@ const containers: Handler<'inner.containers'> = async (_caller, { name }) => as(
 
 const volumes: Handler<'inner.volumes'> = async (_caller, { name }) => as(await forTab('volumes', name))
 
-const working: Handler<'inner.working'> = async (_caller, { name }) => as(await ask('working', name))
+const inUse: Handler<'inner.inUse'> = async (_caller, { name }) => as(await ask('inUse', name))
 
 const keys: Handler<'inner.keys'> = async (_caller, { name }) => {
   const { hasDocker } = await import('../../capabilities')
@@ -63,4 +63,4 @@ const keys: Handler<'inner.keys'> = async (_caller, { name }) => {
   return { ca_cert: read('ca.pem'), client_cert: read('cert.pem'), client_key: read('key.pem') }
 }
 
-export const innerOps = { 'inner.apps': apps, 'inner.containers': containers, 'inner.volumes': volumes, 'inner.working': working, 'inner.keys': keys }
+export const innerOps = { 'inner.apps': apps, 'inner.containers': containers, 'inner.volumes': volumes, 'inner.inUse': inUse, 'inner.keys': keys }

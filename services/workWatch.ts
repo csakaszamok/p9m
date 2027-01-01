@@ -1,12 +1,13 @@
 import { parseDuration } from './duration'
 import { executor, systemCaller } from './executor'
+import type { InUse } from './inner/session'
 import { readSessionExpiries } from './sleepTimes'
 import { primeSablierSession } from './wake'
 
 /**
- * Only web traffic keeps a sandbox awake, and an agent at work makes none once its terminal's tab is closed. Shortly
- * before a sandbox would fall asleep it is asked whether something works in a terminal it keeps (inner/session.ts); if
- * so its countdown starts over. Nobody is asked before that, so this costs next to nothing.
+ * Only web requests keep a sandbox awake. An agent at work makes none once its terminal's tab is closed, nor does who
+ * edits in the browser's VS Code, which has one open connection. Shortly before a sandbox would fall asleep it is asked
+ * whether something works in a terminal it keeps, or somebody has it open (inner/session.ts); if so its countdown starts over. Nobody is asked before that, so this costs next to nothing.
  */
 export const DEFAULT_MAX_MS = 12 * 3_600_000
 const ROUND_MS = 20_000
@@ -25,14 +26,14 @@ export function workAwakeMs(value = process.env.SANDBOX_WORK_AWAKE, warn: (m: st
 export interface WorkWatchDeps {
   /** When each awake sandbox falls asleep, in seconds; null: not known now */
   expiries(): Promise<Map<string, number> | null>
-  working(name: string): Promise<boolean>
+  inUse(name: string): Promise<InUse>
   keepAwake(name: string): Promise<unknown>
   now(): number
   log(msg: string): void
 }
 const defaults: WorkWatchDeps = {
   expiries: readSessionExpiries,
-  working: async name => (await executor().call(systemCaller('session-watch'), 'inner.working', { name })).working,
+  inUse: name => executor().call(systemCaller('session-watch'), 'inner.inUse', { name }),
   keepAwake: name => primeSablierSession(name, 1),
   now: Date.now,
   log: msg => console.log(`[sleep] ${msg}`),
@@ -47,9 +48,11 @@ export function createWorkWatch(maxMs: number, over: Partial<WorkWatchDeps> = {}
   const d = { ...defaults, ...over }
   let busy = false
   async function look(name: string): Promise<void> {
+    const { working, open } = await d.inUse(name)
+    // As an open terminal: somebody is there
+    if (open) { alone.delete(name); await d.keepAwake(name); return }
     const since = alone.get(name) ?? d.now()
-    if (d.now() - since >= maxMs) return
-    if (!await d.working(name)) return
+    if (!working || d.now() - since >= maxMs) return
     await d.keepAwake(name)
     if (alone.has(name)) return
     alone.set(name, since)

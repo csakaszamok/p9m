@@ -39,6 +39,7 @@ updates:
       - /templates/portainer
       - /templates/starter
       - /templates/tcp-demo
+      - /templates/vscode
       - /templates/workspace
     target-branch: release/0.29
     schedule: { interval: weekly }

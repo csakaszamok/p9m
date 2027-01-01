@@ -5,11 +5,11 @@ const H = 3_600_000
 function setup(maxMs = 12 * H) {
   const at = { now: 1_000_000_000_000 }
   const ends = new Map<string, number>()
-  const working = vi.fn(async (_: string) => true), keepAwake = vi.fn(async (_: string) => true), log = vi.fn()
-  const w = createWorkWatch(maxMs, { expiries: async () => ends, working, keepAwake, log, now: () => at.now })
+  const working = vi.fn(async (_: string) => true), open = vi.fn((_: string) => false), keepAwake = vi.fn(async (_: string) => true), log = vi.fn()
+  const w = createWorkWatch(maxMs, { expiries: async () => ends, inUse: async name => ({ working: await working(name), open: open(name) }), keepAwake, log, now: () => at.now })
   /** Falls asleep in s seconds */
   const inS = (name: string, s: number) => ends.set(name, at.now / 1000 + s)
-  return { at, ends, working, keepAwake, log, w, inS }
+  return { at, ends, working, open, keepAwake, log, w, inS }
 }
 
 describe('a sandbox where something works', () => {
@@ -43,6 +43,19 @@ describe('a sandbox where something works', () => {
     t.ends.clear()
     await t.w.runOnce()
     expect(await round()).toBe(1)
+  })
+  it('somebody has it open: awake however long, and the time begins after that', async () => {
+    const t = setup(2 * H)
+    const round = async () => { t.inS('p9m-d', 60); t.keepAwake.mockClear(); await t.w.runOnce(); return t.keepAwake.mock.calls.length }
+    expect(await round()).toBe(1)
+    t.open.mockReturnValue(true); t.working.mockResolvedValue(false)
+    t.at.now += 5 * H
+    expect(await round()).toBe(1)
+    t.open.mockReturnValue(false); t.working.mockResolvedValue(true)
+    t.at.now += H
+    expect(await round()).toBe(1)
+    t.at.now += 2.5 * H
+    expect(await round()).toBe(0)
   })
   it('Sablier not answering: nothing', async () => {
     const keepAwake = vi.fn()
