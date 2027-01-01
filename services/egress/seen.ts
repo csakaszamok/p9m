@@ -2,7 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import { writeFileAtomic } from '../atomicWrite'
 import { isNobodys, SANDBOX_NAME, sandboxDir } from '../sandboxPaths'
-import { PRIVATE_RANGES, inRanges, isAddress, normalName, parseTarget, type Target } from './addresses'
+import { PRIVATE_RANGES, inRanges, isAddress, nobodysOutside, normalName, parseTarget, type Target } from './addresses'
 import { decideName, onNeverList, overlaps, privateTarget, targetAllowed, type Known, type Policy, type Reason } from './decide'
 import { forgetBlocked, noteBlocked } from './audit'
 import { policyOf } from './settings'
@@ -341,7 +341,8 @@ function note(r: Seen, t: Target, needs: Waiting['needs'], now: number): void {
 
 /**
  * A refusal, for the audit log and the waiting list. One on the never list is not waiting: nobody can allow it. Of one
- * that is nobody's yet nothing is noted: its later owner would find it in their lists.
+ * that is nobody's yet nothing is noted: its later owner would find it in their lists. A lookup
+ * (no port) of a name nobody outside can have does not wait either, unless the sandbox asks for it (ask).
  */
 export function noteRefused(name: string, t: Target, reason: Reason): void {
   const r = recordOf(name)
@@ -349,6 +350,7 @@ export function noteRefused(name: string, t: Target, reason: Reason): void {
   if (!r || !tt || isNobodys(name)) return
   noteBlocked(name, tt, reason)
   if (reason !== 'not-allowed' && reason !== 'private') return
+  if (tt.port === undefined && nobodysOutside(tt.host)) return
   note(r, tt, reason === 'private' ? 'admin' : 'owner', Date.now())
   dirty.add(name)
 }

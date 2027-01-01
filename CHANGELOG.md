@@ -4,9 +4,18 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Security
+
+- **Known vulnerabilities in what Purgatorium is made with:** `node-forge` is 1.5.0, and the `p9m-gvisor` image (0.1.2, for Docker Desktop) has Alpine's current OpenSSL and BusyBox.
+
 ### Changed
 
 - **Even versions are final, odd ones are previews.** New features come out first as previews (`0.29.0-preview`, `0.29.1-preview`), tested on a Linux server with gVisor only; the next even version (0.30) has them as final, tested with every runtime. A server on a final version is not told of previews, and an upgrade may pass over them: from 0.28 straight to 0.30 ([Upgrading](docs/upgrading.md#previews)).
+
+### Fixed
+
+- **Copying out of the browser terminal:** with something selected, Ctrl+C copies it instead of stopping the program; with nothing selected it stops the program, as before. Over a program that uses the mouse, such as Claude Code, hold Shift while you select; the terminal's top bar says so. It works without HTTPS too. On a Mac Cmd+C copies, as before.
+- **The Outgoing tab lists no more names there is nothing to allow for:** a container's name on a network inside the sandbox, such as `db.shop_default`, waited there with an **Allow** button when that container was not running. It is still refused, as before, and no longer waits; so are the extra lookups `apt` makes. Lines already there go with **Refuse**.
 
 ## [0.28.0] - 2026-12-27
 
