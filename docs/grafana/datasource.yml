@@ -1,0 +1,10 @@
+# Grafana's data source: the Prometheus of docs/metrics.md, beside this Grafana
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    jsonData:
+      timeInterval: 15s   # scrape_interval of prometheus.yml

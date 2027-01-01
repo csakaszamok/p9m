@@ -57,6 +57,8 @@ import { certsUnreadable, unusable } from "./services/webData";
 import { ownerOfSandbox, sandboxesDir } from "./services/sandboxPaths";
 import { initExecutor, executor } from "./services/executor/index";
 import { startExecutorDrain } from "./services/executor/drain";
+import { startMetrics } from "./services/metrics";
+import { metricsAnswer } from "./services/metrics/door";
 import { CARRY_SOCKET, startInnerCarrier } from "./services/innerCarrier";
 
 // The executor: the p9m-executor container's socket. Asked before anything else: a call made meanwhile waits for it.
@@ -269,6 +271,12 @@ async function answer(req: IncomingMessage, res: ServerResponse, path: string, i
     return;
   }
 
+  // For Prometheus, with a token of its own; off (no METRICS_TOKEN): no such address, as any other
+  if (path === "/metrics" && method === "GET") {
+    const metrics = await metricsAnswer(req, addressOf(req));
+    if (metrics) { res.writeHead(metrics.status, metrics.headers).end(metrics.body); return; }
+  }
+
   if (path === "/swagger" && !inside) {
     const page = swaggerPage();
     res.writeHead(200, page.headers).end(page.body);
@@ -375,6 +383,8 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, () => 
 // The executor's events, in this log too (the Audit page, AUDIT_SYSLOG); its background work is its own. Each new start of
 // it (an executor restarted alone) is told the ranges and the firewall's status again: its background work waits for them
 void executorFound.then(() => startExecutorDrain(executor(), { onBoot: async () => { await egressReady; await announceToExecutor(); } }));
+// What GET /metrics says of the sandboxes: collected in the background, only while METRICS_TOKEN is set
+void executorFound.then(() => startMetrics());
 // The audit log opens at once: it needs nothing the migrations touch
 startAudit();
 listRuntimes() // names a runtime file that cannot be used, once

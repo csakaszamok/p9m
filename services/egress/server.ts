@@ -12,6 +12,7 @@ import { egressNet, egressStartBegins, egressStartEnds, egressStatus, firewallOn
 import { hostAddressesWarning } from '../configWarnings'
 import { executor, systemCaller } from '../executor'
 import { insideServer } from './inside'
+import { connectionRefused } from '../metrics/counters'
 import { namesFor, noteConnection, noteRefused, rememberNames } from './seen'
 import { serverRanges } from './ranges'
 import { policyOf } from './settings'
@@ -287,8 +288,8 @@ export async function serveEgress(address: string, ports: EgressPorts = PORTS, d
     authz.addService(load('authz.proto').envoy.service.auth.v3.Authorization.service, {
       Check: (call: grpc.ServerUnaryCall<unknown, unknown>, cb: grpc.sendUnaryData<unknown>) => {
         check(call.getPeer(), call.request, lookup)
-          .then(ok => cb(null, ok ? ALLOW : DENY))
-          .catch(err => { console.error(`[egress] a check failed (${err instanceof Error ? err.message : err}): refused`); cb(null, DENY) })
+          .catch(err => { console.error(`[egress] a check failed (${err instanceof Error ? err.message : err}): refused`); return false })
+          .then(ok => { if (!ok) connectionRefused(); cb(null, ok ? ALLOW : DENY) })
       },
     })
     const authzPort = await bindGrpc(authz, address, ports.authz)

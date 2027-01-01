@@ -2,6 +2,7 @@ import { parseHostMountRoots, WHOLE_ROOT } from './hostMounts'
 import { publicPullOn } from './registryAccess'
 import { archiveKeepWarnings } from './archiveKeep'
 import { backupWarnings } from './backup/config'
+import { metricsWarnings } from './metrics/settings'
 import { parseKeep } from './audit/retention'
 import { parseSyslogUrl } from './audit/syslog'
 import { isAddress, parseTarget } from './egress/addresses'
@@ -23,7 +24,7 @@ export function insecureConfigWarnings(env: NodeJS.ProcessEnv = process.env): st
   for (const key of ['ALLOWED_RUNTIMES', 'DEFAULT_RUNTIME'] as const) {
     if (named(env[key])) warnings.push(`WARNING: ${key} names dind: the dind runtime was removed (its sandboxes ran privileged). Remove it from ${key}${key === 'DEFAULT_RUNTIME' ? ': until then it counts as auto' : ': it counts for nothing there'}.`)
   }
-  warnings.push(...backupWarnings(env), ...archiveKeepWarnings(env))
+  warnings.push(...backupWarnings(env), ...archiveKeepWarnings(env), ...metricsWarnings(env))
   const link = linkProblem(env)
   if (link) warnings.push(`WARNING: LINK_DOMAIN: ${link}: no sandbox reaches another server through the link.`)
   else if (linkDomain(env) && !firewallOn(env)) warnings.push('WARNING: LINK_DOMAIN needs the egress firewall, which tells the sandboxes where the other server\'s names are: with EGRESS_FIREWALL=off none reaches them.')

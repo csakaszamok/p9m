@@ -106,6 +106,10 @@ services:
       AUDIT_KEEP: ${AUDIT_KEEP:-365d}
       # A copy of each event to a syslog collector: udp://host:514, tcp://host:601 or tls://host:6514; empty: none
       AUDIT_SYSLOG: ${AUDIT_SYSLOG:-}
+      # GET /metrics for Prometheus, opened by this token alone (docs: metrics.md); empty: off
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
+      # true: values of each running sandbox too, by its name
+      METRICS_SANDBOXES: ${METRICS_SANDBOXES:-}
       API_TITLE: "Purgatorium API"
       # How often to look for sandboxes to put into deep sleep (e.g. 30s, 1m, 1h)
       DEEP_SLEEP_CHECK_INTERVAL: ${DEEP_SLEEP_CHECK_INTERVAL:-1m}

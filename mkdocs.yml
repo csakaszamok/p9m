@@ -105,6 +105,7 @@ nav:
       - Security: security.md
       - Check what you install: verify.md
       - Audit log: audit-log.md
+      - Metrics: metrics.md
       - Upgrading: upgrading.md
       - Comparison: comparison.md
       - Roadmap: roadmap.md
@@ -163,5 +164,6 @@ plugins:
           - security.md
           - verify.md
           - audit-log.md
+          - metrics.md
           - upgrading.md
           - comparison.md

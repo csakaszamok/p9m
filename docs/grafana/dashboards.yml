@@ -1,0 +1,7 @@
+# Where Grafana finds p9m.json
+apiVersion: 1
+providers:
+  - name: p9m
+    type: file
+    options:
+      path: /etc/grafana/dashboards

@@ -124,6 +124,15 @@ describe('ext_authz', () => {
     expect(await check('192.168.1.1', 80)).toBe(7)
     expect(seen.noteRefused).toHaveBeenLastCalledWith(S, { host: '192.168.1.1', port: 80 }, 'private')
   })
+  it('every refusal is counted for GET /metrics, and what passes is not', async () => {
+    const { counterFamilies } = await import('../../../services/metrics/counters')
+    const refused = () => counterFamilies().find(f => f.name === 'p9m_egress_refused_connections_total')!.samples[0].value
+    const before = refused()
+    expect(await check('8.8.4.4', 443)).toBe(0)
+    expect(refused()).toBe(before)
+    expect([await check('203.0.113.9', 22), await check('not-an-ip', 443)]).toEqual([7, 7])
+    expect(refused()).toBe(before + 2)
+  })
   it('garbage: refused', async () => {
     expect(await check('not-an-ip', 443)).toBe(7)
     const code = await new Promise<number>((resolve, reject) => checkClient.Check({}, (e: Error | null, r: { status: { code: number } }) => e ? reject(e) : resolve(r.status.code)))

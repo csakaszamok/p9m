@@ -1,5 +1,6 @@
 import fs from 'fs'
 import { writeFileAtomic } from './atomicWrite'
+import { wakeDone } from './metrics/counters'
 
 /**
  * How long a sandbox's last wakes took, the last 5 from sleep (its containers stopped) and from deep sleep (none: made
@@ -50,6 +51,7 @@ export function reloadWakeTimes(): void { all = null }
 
 export function recordWake(name: string, kind: WakeKind, ms: number): void {
   if (!Number.isFinite(ms) || ms < 0) return
+  wakeDone(kind, ms)
   const times = load().get(name) ?? {}
   times[kind] = [...(times[kind] ?? []), Math.round(ms)].slice(-KEEP)
   load().set(name, times)
