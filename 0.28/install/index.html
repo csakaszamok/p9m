@@ -2224,7 +2224,7 @@
 <p>No git clone is needed: every file comes from a GitHub release, and the image carries the rest. For yourself, or to try it: <a href="#on-your-own-computer">on your own computer</a>, with Windows. For a team, or on Linux: <a href="#on-a-server">on a server</a>.</p>
 <h2 id="on-your-own-computer">On your own computer<a class="headerlink" href="#on-your-own-computer" title="Permanent link">&para;</a></h2>
 <p>This is for <strong>Windows with Docker Desktop</strong>. One line installs it, starts it and opens the sign-in page. Only this computer can reach it. In PowerShell (not in PowerShell ISE):</p>
-<div class="highlight"><pre><span></span><code><span class="nb">irm </span><span class="n">https</span><span class="p">://</span><span class="n">github</span><span class="p">.</span><span class="n">com</span><span class="p">/</span><span class="n">csakaszamok</span><span class="p">/</span><span class="n">p9m</span><span class="p">/</span><span class="n">releases</span><span class="p">/</span><span class="n">download</span><span class="p">/</span><span class="n">v0</span><span class="p">.</span><span class="n">28</span><span class="p">.</span><span class="n">0</span><span class="p">/</span><span class="n">install</span><span class="p">.</span><span class="n">ps1</span> <span class="p">|</span> <span class="nb">iex</span>
+<div class="highlight"><pre><span></span><code><span class="nb">irm </span><span class="n">https</span><span class="p">://</span><span class="n">github</span><span class="p">.</span><span class="n">com</span><span class="p">/</span><span class="n">csakaszamok</span><span class="p">/</span><span class="n">p9m</span><span class="p">/</span><span class="n">releases</span><span class="p">/</span><span class="n">download</span><span class="p">/</span><span class="n">v0</span><span class="p">.</span><span class="n">28</span><span class="p">.</span><span class="n">1</span><span class="p">/</span><span class="n">install</span><span class="p">.</span><span class="n">ps1</span> <span class="p">|</span> <span class="nb">iex</span>
 </code></pre></div>
 <p>Rather look at the file before you run it? <a href="../verify/#the-install-line">Download it, check it, then run it</a>.</p>
 <p><strong>What it needs:</strong> Docker Desktop running, with Docker Engine 26.0.2 or newer and Compose 2.26.0 or newer. Podman and Rancher Desktop are refused.</p>
@@ -2237,7 +2237,7 @@
 </ul>
 <p>If it was cut short, the same line goes on from there. To answer yes to its questions, use <code>&amp; ([scriptblock]::Create((irm …/install.ps1))) --yes</code>. It does not take over a folder that <code>setup.sh</code> made, nor a computer where another Purgatorium runs.</p>
 <h3 id="the-p9m-command">The <code>p9m</code> command<a class="headerlink" href="#the-p9m-command" title="Permanent link">&para;</a></h3>
-<p>The install leaves the command <code>p9m</code>. It is in your <code>PATH</code>, which a new PowerShell window knows, not the one you installed in.</p>
+<p>The install leaves the command <code>p9m</code>. It is in your <code>PATH</code>, which a new PowerShell window knows, not the one you installed in. In a project's folder, use PowerShell for it and not the Command Prompt: <a href="../local-folder/">why</a>.</p>
 <table>
 <thead>
 <tr>
@@ -2298,22 +2298,22 @@
 <h2 id="on-a-server">On a server<a class="headerlink" href="#on-a-server" title="Permanent link">&para;</a></h2>
 <p>Put it on a server (or VM) of its own, and keep to the release you installed until you choose to upgrade: part of its stack is still root on the host, and it is before 1.0 (<a href="../security/#where-to-run-it">Where to run it</a>).</p>
 <p>First check the machine; it changes nothing (give it the <code>HOST_DOMAIN</code> you plan to use):</p>
-<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSL<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.28.0/check-host.sh<span class="w"> </span><span class="p">|</span><span class="w"> </span>bash<span class="w"> </span>-s<span class="w"> </span>--<span class="w"> </span>dev.example.com
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSL<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.28.1/check-host.sh<span class="w"> </span><span class="p">|</span><span class="w"> </span>bash<span class="w"> </span>-s<span class="w"> </span>--<span class="w"> </span>dev.example.com
 </code></pre></div>
 <p>Or download it, read it, then run it:</p>
-<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.28.0/check-host.sh
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.28.1/check-host.sh
 less<span class="w"> </span>check-host.sh
 bash<span class="w"> </span>check-host.sh<span class="w"> </span>dev.example.com
 </code></pre></div>
 <p>Then, on a Linux host with Docker Engine 26.0.2 or newer and the compose plugin (Compose 2.26.0 or newer), install <a href="#gvisor-on-a-linux-server">gVisor</a>, the runtime the sandboxes run on:</p>
-<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.28.0/install-gvisor.sh
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.28.1/install-gvisor.sh
 less<span class="w"> </span>install-gvisor.sh
 sudo<span class="w"> </span>bash<span class="w"> </span>install-gvisor.sh
 </code></pre></div>
 <p><a href="#sysbox-for-sandboxes-with-a-busy-database">sysbox</a> is optional, for sandboxes with a busy database. Without gVisor and sysbox no sandbox can be created, unless you use the <a href="#kata-containers-the-microvm-runtime">Kata runtime</a> instead. Then:</p>
 <div class="highlight"><pre><span></span><code>mkdir<span class="w"> </span>p9m<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="nb">cd</span><span class="w"> </span>p9m
-curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.28.0/docker-compose.yml
-curl<span class="w"> </span>-fsSL<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.28.0/setup.sh<span class="w"> </span><span class="p">|</span><span class="w"> </span>bash<span class="w"> </span>-s<span class="w"> </span>--<span class="w"> </span>dev.example.com<span class="w">   </span><span class="c1"># .env with your domain and random secrets</span>
+curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.28.1/docker-compose.yml
+curl<span class="w"> </span>-fsSL<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.28.1/setup.sh<span class="w"> </span><span class="p">|</span><span class="w"> </span>bash<span class="w"> </span>-s<span class="w"> </span>--<span class="w"> </span>dev.example.com<span class="w">   </span><span class="c1"># .env with your domain and random secrets</span>
 docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d
 </code></pre></div>
 <p>The directory must be called <code>p9m</code>: the compose project name comes from it. The commands name one release on purpose: what you run stays the same until you choose another, so a later release, or one somebody else managed to publish, does not reach your server by itself. The newest one is on the <a href="https://github.com/csakaszamok/p9m/releases">releases page</a>; change the version in each command to install another.</p>
@@ -2350,8 +2350,8 @@ docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> 
 <p>On Windows, Purgatorium runs on Docker Desktop (to try it, or for yourself). Docker Desktop is all it needs: its sandboxes run on <a href="../runtimes-templates/#the-gvisor-runtime">gVisor</a>, which needs no KVM. <a href="#on-your-own-computer">One line</a> installs it.</p>
 <p>This section is about how gVisor gets into Docker Desktop, and about an install by hand, with <code>setup.sh</code>. By hand you run these in Git Bash or WSL, with ports 80 and 443 free:</p>
 <div class="highlight"><pre><span></span><code>mkdir<span class="w"> </span>p9m<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="nb">cd</span><span class="w"> </span>p9m
-curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.28.0/docker-compose.yml
-curl<span class="w"> </span>-fsSL<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.28.0/setup.sh<span class="w"> </span><span class="p">|</span><span class="w"> </span>bash<span class="w">   </span><span class="c1"># prints the admin password</span>
+curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.28.1/docker-compose.yml
+curl<span class="w"> </span>-fsSL<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.28.1/setup.sh<span class="w"> </span><span class="p">|</span><span class="w"> </span>bash<span class="w">   </span><span class="c1"># prints the admin password</span>
 sed<span class="w"> </span>-i<span class="w"> </span><span class="s1">'s/^ADMIN_LOGIN=.*/ADMIN_LOGIN=on/'</span><span class="w"> </span>.env<span class="w">   </span><span class="c1"># its sign-in is off by default, for servers</span>
 docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d
 </code></pre></div>
@@ -2371,7 +2371,7 @@ docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> 
 <p><strong><code>404 page not found</code> at every address, though <code>docker compose ps</code> shows all services up:</strong> something else on your PC may answer on <code>127.0.0.1</code>, most often a Kubernetes (k3s) or a web server inside a WSL distribution. Windows reports no clash. To tell, open <code>http://127.0.0.2</code>, which is your own PC too: when Purgatorium answers there and not at <code>http://127.0.0.1</code>, stop the other program (k3s: <code>sudo systemctl disable --now k3s</code>, then <code>sudo k3s-killall.sh</code>).</p>
 <h3 id="leave-p9m-gvisor-out">Leave <code>p9m-gvisor</code> out<a class="headerlink" href="#leave-p9m-gvisor-out" title="Permanent link">&para;</a></h3>
 <p>For a new install, before <code>setup.sh</code> has made <code>.env</code> (it reads <code>--no-gvisor</code> only then):</p>
-<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSL<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.28.0/setup.sh<span class="w"> </span><span class="p">|</span><span class="w"> </span>bash<span class="w"> </span>-s<span class="w"> </span>--<span class="w"> </span>--no-gvisor
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSL<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.28.1/setup.sh<span class="w"> </span><span class="p">|</span><span class="w"> </span>bash<span class="w"> </span>-s<span class="w"> </span>--<span class="w"> </span>--no-gvisor
 </code></pre></div>
 <p>With an <code>.env</code> there already, <code>setup.sh</code> leaves it as it is, so take the service out by hand, also where it has not started yet. If you have <code>gvisor</code> sandboxes, first move their work elsewhere, since they do not start without it. Then, in Git Bash or WSL, in the <code>p9m</code> folder:</p>
 <div class="highlight"><pre><span></span><code>docker<span class="w"> </span>compose<span class="w"> </span>rm<span class="w"> </span>-sf<span class="w"> </span>p9m-gvisor
@@ -2428,14 +2428,14 @@ docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> 
 <li><strong>x86_64 or arm64</strong> (Purgatorium's own images are for arm64 from 0.28.0 on; a whole server on arm64 is not tried yet, and only <code>gvisor</code> sandboxes run there: the other runtimes' images are for x86_64) with systemd, and a running Docker.</li>
 <li><strong>gVisor, set up for Purgatorium.</strong> Run the script of the release (from a clone, <code>sudo scripts/install-gvisor.sh</code> is the same); it changes the host:</li>
 </ul>
-<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.28.0/install-gvisor.sh
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.28.1/install-gvisor.sh
 less<span class="w"> </span>install-gvisor.sh
 sudo<span class="w"> </span>bash<span class="w"> </span>install-gvisor.sh
 </code></pre></div>
 <p>The script downloads one gVisor release (<code>release-20261224.0</code>), checks its SHA-512 and unpacks it into <code>/opt/gvisor</code>. It adds the runtime <code>gvisor</code>, with the flags Purgatorium needs, to <code>/etc/docker/daemon.json</code>, keeps the rest of that file, and reloads Docker: <strong>Docker is not restarted, and running containers go on.</strong> It installs <code>curl</code>, <code>jq</code> and <code>zstd</code> with apt if they are missing. It refuses, and changes nothing, if Docker has runtimes that <code>daemon.json</code> does not name (a reload would drop them). It is safe to run again, and a newer release's script upgrades gVisor this way.</p>
 <p>That is all on a new server: an empty <code>ALLOWED_RUNTIMES</code> allows <code>gvisor</code>, and <code>DEFAULT_RUNTIME=auto</code> picks it. A list of your own needs <code>gvisor</code> added. On a running server, in the <code>p9m</code> folder:</p>
 <div class="highlight"><pre><span></span><code>docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d
-curl<span class="w"> </span>-fsSL<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.28.0/check-host.sh<span class="w"> </span><span class="p">|</span><span class="w"> </span>bash
+curl<span class="w"> </span>-fsSL<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.28.1/check-host.sh<span class="w"> </span><span class="p">|</span><span class="w"> </span>bash
 </code></pre></div>
 <p><code>gvisor</code> sandboxes take their own addresses from <code>SANDBOX_SUBNET_POOL</code> (<a href="../configuration/">Configuration</a>), as every sandbox behind an <a href="../egress/">egress gateway</a> does. <code>check-host.sh</code> also warns when the host's <code>kernel.threads-max</code> is small for <a href="../runtimes-templates/#gvisor-processes-and-memory">the process limit</a> of the sandboxes that may run.</p>
 <h2 id="kata-containers-the-microvm-runtime">Kata Containers, the microVM runtime<a class="headerlink" href="#kata-containers-the-microvm-runtime" title="Permanent link">&para;</a></h2>
@@ -2444,7 +2444,7 @@ curl<span class="w"> </span>-fsSL<span class="w"> </span>https://github.com/csak
 <li><strong>A host with KVM</strong> (<code>/dev/kvm</code>), x86_64, kernel 5.8 or newer: a bare-metal server, or a cloud VM with nested virtualization. A plain VPS such as Hetzner Cloud has no KVM and cannot run it; there, use sysbox.</li>
 <li><strong>Kata 4.3.1</strong> with Cloud Hypervisor (or QEMU), set up for Purgatorium. Do not install Kata by hand: run the script from the release (from a clone, <code>sudo scripts/install-kata.sh</code> is the same); it changes the host:</li>
 </ul>
-<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.28.0/install-kata.sh
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/csakaszamok/p9m/releases/download/v0.28.1/install-kata.sh
 less<span class="w"> </span>install-kata.sh
 sudo<span class="w"> </span>bash<span class="w"> </span>install-kata.sh<span class="w">            </span><span class="c1"># --hypervisor clh|qemu (default clh), --yes to allow stopping running containers</span>
 </code></pre></div>

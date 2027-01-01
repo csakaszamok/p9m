@@ -7,7 +7,7 @@ No git clone is needed: every file comes from a GitHub release, and the image ca
 This is for **Windows with Docker Desktop**. One line installs it, starts it and opens the sign-in page. Only this computer can reach it. In PowerShell (not in PowerShell ISE):
 
 ```
-irm https://github.com/csakaszamok/p9m/releases/download/v0.28.0/install.ps1 | iex
+irm https://github.com/csakaszamok/p9m/releases/download/v0.28.1/install.ps1 | iex
 ```
 
 Rather look at the file before you run it? [Download it, check it, then run it](https://csakaszamok.github.io/p9m/0.28/verify/#the-install-line).
@@ -25,7 +25,7 @@ If it was cut short, the same line goes on from there. To answer yes to its ques
 
 ### The `p9m` command
 
-The install leaves the command `p9m`. It is in your `PATH`, which a new PowerShell window knows, not the one you installed in.
+The install leaves the command `p9m`. It is in your `PATH`, which a new PowerShell window knows, not the one you installed in. In a project's folder, use PowerShell for it and not the Command Prompt: [why](https://csakaszamok.github.io/p9m/0.28/local-folder/index.md).
 
 | Command                    | What it does                                                                                                                                                     |
 | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -54,13 +54,13 @@ Put it on a server (or VM) of its own, and keep to the release you installed unt
 First check the machine; it changes nothing (give it the `HOST_DOMAIN` you plan to use):
 
 ```
-curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.28.0/check-host.sh | bash -s -- dev.example.com
+curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.28.1/check-host.sh | bash -s -- dev.example.com
 ```
 
 Or download it, read it, then run it:
 
 ```
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.28.0/check-host.sh
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.28.1/check-host.sh
 less check-host.sh
 bash check-host.sh dev.example.com
 ```
@@ -68,7 +68,7 @@ bash check-host.sh dev.example.com
 Then, on a Linux host with Docker Engine 26.0.2 or newer and the compose plugin (Compose 2.26.0 or newer), install [gVisor](#gvisor-on-a-linux-server), the runtime the sandboxes run on:
 
 ```
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.28.0/install-gvisor.sh
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.28.1/install-gvisor.sh
 less install-gvisor.sh
 sudo bash install-gvisor.sh
 ```
@@ -77,8 +77,8 @@ sudo bash install-gvisor.sh
 
 ```
 mkdir p9m && cd p9m
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.28.0/docker-compose.yml
-curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.28.0/setup.sh | bash -s -- dev.example.com   # .env with your domain and random secrets
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.28.1/docker-compose.yml
+curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.28.1/setup.sh | bash -s -- dev.example.com   # .env with your domain and random secrets
 docker compose up -d
 ```
 
@@ -135,8 +135,8 @@ This section is about how gVisor gets into Docker Desktop, and about an install 
 
 ```
 mkdir p9m && cd p9m
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.28.0/docker-compose.yml
-curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.28.0/setup.sh | bash   # prints the admin password
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.28.1/docker-compose.yml
+curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.28.1/setup.sh | bash   # prints the admin password
 sed -i 's/^ADMIN_LOGIN=.*/ADMIN_LOGIN=on/' .env   # its sign-in is off by default, for servers
 docker compose up -d
 ```
@@ -169,7 +169,7 @@ After a start of Docker Desktop, gVisor is registered a moment later. Purgatoriu
 For a new install, before `setup.sh` has made `.env` (it reads `--no-gvisor` only then):
 
 ```
-curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.28.0/setup.sh | bash -s -- --no-gvisor
+curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.28.1/setup.sh | bash -s -- --no-gvisor
 ```
 
 With an `.env` there already, `setup.sh` leaves it as it is, so take the service out by hand, also where it has not started yet. If you have `gvisor` sandboxes, first move their work elsewhere, since they do not start without it. Then, in Git Bash or WSL, in the `p9m` folder:
@@ -260,7 +260,7 @@ If it does not work with the new version, step 3 with the older version's packag
 - **gVisor, set up for Purgatorium.** Run the script of the release (from a clone, `sudo scripts/install-gvisor.sh` is the same); it changes the host:
 
 ```
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.28.0/install-gvisor.sh
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.28.1/install-gvisor.sh
 less install-gvisor.sh
 sudo bash install-gvisor.sh
 ```
@@ -271,7 +271,7 @@ That is all on a new server: an empty `ALLOWED_RUNTIMES` allows `gvisor`, and `D
 
 ```
 docker compose up -d
-curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.28.0/check-host.sh | bash
+curl -fsSL https://github.com/csakaszamok/p9m/releases/download/v0.28.1/check-host.sh | bash
 ```
 
 `gvisor` sandboxes take their own addresses from `SANDBOX_SUBNET_POOL` ([Configuration](https://csakaszamok.github.io/p9m/0.28/configuration/index.md)), as every sandbox behind an [egress gateway](https://csakaszamok.github.io/p9m/0.28/egress/index.md) does. `check-host.sh` also warns when the host's `kernel.threads-max` is small for [the process limit](https://csakaszamok.github.io/p9m/0.28/runtimes-templates/#gvisor-processes-and-memory) of the sandboxes that may run.
@@ -284,7 +284,7 @@ The `kata` runtime is [beta](https://csakaszamok.github.io/p9m/0.28/runtimes-tem
 - **Kata 4.3.1** with Cloud Hypervisor (or QEMU), set up for Purgatorium. Do not install Kata by hand: run the script from the release (from a clone, `sudo scripts/install-kata.sh` is the same); it changes the host:
 
 ```
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.28.0/install-kata.sh
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.28.1/install-kata.sh
 less install-kata.sh
 sudo bash install-kata.sh            # --hypervisor clh|qemu (default clh), --yes to allow stopping running containers
 ```

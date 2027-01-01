@@ -14,6 +14,12 @@ What runs in the sandbox can delete the files in this folder
 
 It can change and delete all of them, and it can leave something there that you run later on your computer: a script in `package.json`, a git hook, a `Makefile`, a setting of your editor. The sandbox does not protect you from that. Keep the project in git and push it elsewhere, and look at what changed before you run it outside. If it only has to read the files, choose read-only.
 
+On Windows, type it in PowerShell, not in the Command Prompt (cmd)
+
+cmd looks for a program in the folder you are in before anywhere else. So a file `p9m.cmd` or `git.exe` that something in the sandbox left in the project runs there when you type `p9m` or `git`: on your computer, not in the sandbox. PowerShell does not do that.
+
+`p9m sbx .` tells you if the folder has a file that cmd would run for the word `p9m`: when it opens the folder, and when you leave the terminal. It does not look for the names of other programs, and once cmd runs that file, it runs instead of Purgatorium, so nothing warns you. If you need cmd, type `set NoDefaultCurrentDirectoryInExePath=1` in its window first: until you close it, it looks for programs only in your `PATH`, and one of the folder itself needs `.\` in front.
+
 ## How it goes
 
 1. It asks: `[y]` the sandbox may read and change the files, `[r]` read-only, `[N]` no. Enter is a no.
