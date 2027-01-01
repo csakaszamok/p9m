@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -73,34 +73,6 @@ describe.skipIf(!hasTmux)('with a real tmux', { timeout: 30_000 }, () => {
     expect(look(lookScript(beat))).toBe(0)
     fs.writeFileSync(beat, '')
     expect([0, 100, 200].map(s => look(later(s)))).toEqual([2, 2, 1])
-  })
-
-  it("the VS Code image's terminal: the same session and options; a second one of the window is another, a new window comes back", async () => {
-    const text = fs.readFileSync('images/vscode/p9m-terminal', 'utf8').replace(/\\\n\s*/g, '')
-    const options = (s: string) => s.match(/set -\w+ \S+ ('[^']*'|[^\s;\\]+)/g)
-    expect(options(text)).toEqual(options(keptScript()))
-    /** VS Code's extension host, one for each window, as its process is called */
-    const windowOpens = () => { const c = spawn('bash', ['-c', 'exec -a "node --type=extensionHost" sleep 60'], { stdio: 'ignore' }); hosts.push(c); return wait(300) }
-    const hosts: ReturnType<typeof spawn>[] = []
-    // Its margin is for a terminal that is there before the window's host: here the waiting would be long
-    const script = path.join(dir, 'terminal')
-    fs.writeFileSync(script, text.replace('+%s) - 10))', '+%s) - 1))'))
-    expect(fs.readFileSync(script, 'utf8')).not.toBe(text)
-    const vs = (name: string) => browser('new-session', '-d', '-s', name, '-x', '80', '-y', '20', `exec bash ${script}`)
-    const shows = () => inner('list-clients', '-F', '#{client_session}').trim().split('\n').sort()
-    try {
-      await windowOpens()
-      vs('a1')
-      await vi.waitFor(() => expect(shows()).toEqual(['p9m']), 8000)
-      vs('a2')
-      await vi.waitFor(() => expect(shows()).toEqual(['p9m', 'p9m-2']), 8000)
-      await wait(3000)
-      await windowOpens()
-      vs('b1')
-      await vi.waitFor(() => expect(shows()).toEqual(['p9m', 'p9m', 'p9m-2']), 8000)
-      vs('b2')
-      await vi.waitFor(() => expect(shows()).toEqual(['p9m', 'p9m', 'p9m-2', 'p9m-2']), 8000)
-    } finally { for (const h of hosts) h.kill('SIGKILL') }
   })
 })
 

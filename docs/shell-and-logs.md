@@ -45,11 +45,9 @@ While something works there, the sandbox stays awake too, for at most 12 hours a
 
 *Works* means that something was written to the terminal in the last minute. Claude Code does that all the time it works and not while it waits for you. A command that says nothing for minutes, started without Claude, does not count; one that goes on writing, such as `top`, does.
 
-In the `vscode` template the first terminal of VS Code is this same one, and each further one (**+**) is kept too. A new browser comes back to them in the same order. Only the terminals are kept: what runs in an extension's own panel is not. The sandbox also stays awake while VS Code is open in a browser, as it does for an open terminal, and falls asleep as usual once it is closed.
-
 Any container of yours can have this: give it the label `p9m.terminal: tmux` and have `tmux` in its image. Without `tmux` its terminal is an ordinary one. It runs in a `tmux` server of its own (`tmux -L p9m`), apart from yours. A container made before this version, or from a template without the label, gets it when it is made again with the label.
 
-A container can also say itself that somebody uses it, when no request would show it: with the label `p9m.heartbeat: /path/of/a/file` the sandbox stays awake while its app goes on writing to that file (once every two minutes at least). The `vscode` template does.
+A container can also say itself that somebody uses it, when no request would show it: with the label `p9m.heartbeat: /path/of/a/file` the sandbox stays awake while its app goes on writing to that file (once every two minutes at least).
 
 ## App logs
 **Logs** in a sandbox's panel opens, in a new tab, what the apps in the sandbox write: the last 100 lines of every container (time, service name; errors in red), then new lines as they come. A filter shows one service; Pause holds new lines, Clear empties the view. It does not wake the sandbox or keep it awake: a sleeping one says *asleep* with a **Start** button. With a token: `curl -N -H "Authorization: Bearer $TOKEN" https://p9m.example.com/sandboxes/p9m-shop/logs/stream`. At most 5 viewers per sandbox at once, which follow at most 100 containers together: with more, the status line says how many are not shown.

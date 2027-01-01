@@ -1,4 +1,0 @@
-description: "VS Code in the browser with Claude Code and docker, next to the sandbox's own Docker; what runs in its terminal goes on when you close the browser"
-
-before_script: |
-  return { vscode_password: crypto.randomBytes(12).toString('hex'), vscode_url: `${scheme}://${rawName}-vscode.${hostDomain}` }

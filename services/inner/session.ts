@@ -41,7 +41,7 @@ fi
 fi`
 }
 
-/** A file its container writes to while somebody has it open, as the vscode template's does every 30 s */
+/** A file its container writes to while somebody has it open, at least once every two minutes */
 export const HEARTBEAT_LABEL = 'p9m.heartbeat'
 const heartbeatOf = (labels: unknown): string | null => {
   const f = (labels as Record<string, unknown> | null | undefined)?.[HEARTBEAT_LABEL]
@@ -51,7 +51,7 @@ const heartbeatOf = (labels: unknown): string | null => {
 
 /** Something was written to its screen this lately: an agent at work draws every second, one that waits for its user does not */
 const AT_WORK_S = 60
-/** Two of its minutes, and some more for a slow one */
+/** The two minutes, and some more for a slow one */
 const OPEN_S = 150
 /** Its exit code: 2 somebody has it open, 0 something works in its terminal, 1 neither */
 export const lookScript = (heartbeat: string | null): string => `now=$(date +%s)

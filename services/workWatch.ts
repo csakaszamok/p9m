@@ -5,8 +5,8 @@ import { readSessionExpiries } from './sleepTimes'
 import { primeSablierSession } from './wake'
 
 /**
- * Only web requests keep a sandbox awake. An agent at work makes none once its terminal's tab is closed, nor does who
- * edits in the browser's VS Code, which has one open connection. Shortly before a sandbox would fall asleep it is asked
+ * Only web requests keep a sandbox awake. An agent at work makes none once its terminal's tab is closed, nor does an
+ * app that talks over one open connection. Shortly before a sandbox would fall asleep it is asked
  * whether something works in a terminal it keeps, or somebody has it open (inner/session.ts); if so its countdown starts
  * over. Nobody is asked before that, so this costs next to nothing.
  */
