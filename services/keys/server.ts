@@ -4,7 +4,7 @@ import { KEYS_NAME } from '../egress/envoyConfig'
 import { forward, GITHUB, say, type Connect } from './forward'
 import { askOf } from './request'
 import type { Store } from './store'
-import { WHO_ANSWER, type Api, type WebOps, type Which } from './wire'
+import { WHO_ANSWER, type Api, type Pushed, type WebOps, type Which } from './wire'
 
 export const SETUP_LINE = `git config --global url."http://${KEYS_NAME}/github/".insteadOf https://github.com/`
 const HOW = `Git reads GitHub through here, with the token this sandbox's owner gave in Purgatorium, if they gave one. Set it up once:\n${SETUP_LINE}`
@@ -14,7 +14,9 @@ export interface Limits { all: number; each: number }
 /**
  * http://keys.p9m, as the sandboxes see it through their gateways (services/egress/envoyConfig.ts). Who asks is the
  * gateway's address on egress-net and nothing in the request. A repository that is not on the sandbox's list goes on without
- * the token: the sandbox may reach GitHub by itself too, and its firewall is asked for that here as well.
+ * the token: the sandbox may reach GitHub by itself too, and its firewall is asked for that here as well. A push goes on only to a
+ * repository its owner gave for writing, whatever the token could do. What is in one is not looked at: which branch, whether
+ * it is forced or deleted, is between git and GitHub.
  */
 export function keysServer(o: {
   store: Store; web: Api<WebOps>; lookup?: (host: string) => Promise<string>; connect?: Connect; limits?: Limits; log?: (line: string) => void
@@ -31,6 +33,12 @@ export function keysServer(o: {
     return answer.value
   }
 
+  /** For the audit log; the push does not wait for it */
+  function told(w: Which, repo: string, result: string): void {
+    const p: Pushed = { name: w.name, owner: w.owner, created: w.created, repo, result }
+    o.web.call('pushed', p).catch(() => log(`${w.name} github ${repo} push (${result}): not in the audit log, the web did not take it`))
+  }
+
   async function handle(req: http.IncomingMessage, res: http.ServerResponse, ip: string): Promise<void> {
     const index = req.url === '/' && req.method === 'GET'
     const ask = index ? null : askOf(req.method ?? '', req.url ?? '')
@@ -40,11 +48,24 @@ export function keysServer(o: {
     let w: (Which & { allowed: boolean }) | null
     try { w = await who(ip, ask && { ...GITHUB, address }) } catch { return void say(res, 503, 'Purgatorium does not say just now whose request this is: try again') }
     if (!w) return void say(res, 403, 'Only for a sandbox')
-    if (!ask) return void say(res, 200, `${HOW}\n\nWith a token: ${o.store.github(w)?.repos.join(', ') || 'no repository'}`)
+    if (!ask) return void say(res, 200, `${HOW}\n\nWith a token: ${o.store.github(w)?.repos.map(r => `${r.repo} (${r.write ? 'read and write' : 'read'})`).join(', ') || 'no repository'}`)
     if (!w.allowed) return void say(res, 403, `The firewall of this sandbox does not let it reach ${GITHUB.host}: its owner allows it on the Outgoing tab in Purgatorium`)
+    const access = o.store.githubAccess(w, ask.repo)
+    if (ask.write && access !== 'write') {
+      log(`${w.name} github ${ask.repo} push: refused`)
+      told(w, ask.repo, 'refused')
+      return void say(res, 403, `Purgatorium does not let this sandbox push to ${ask.repo}: ${access ? 'it is there for reading only' : 'it is not on the list'}. Its owner puts it under "Read and write" on the sandbox's Keys tab in Purgatorium; the token needs Contents: Read and write at GitHub`)
+    }
     const token = o.store.githubToken(w, ask.repo)
-    const status = await forward(ask, token, address, req, res, o.connect)
-    log(`${w.name} github ${ask.repo} read ${token === null ? 'without a token' : 'with its token'}: ${status}`)
+    const { status, github, sent } = await forward(ask, token, address, req, res, o.connect)
+    log(`${w.name} github ${ask.repo} ${ask.write ? 'push' : 'read'} ${token === null ? 'without a token' : 'with its token'}: ${status}`)
+    if (!ask.write) return
+    const pack = req.method === 'POST'
+    if (github === 200) {
+      // git asks with an empty question (0000) before a large push: that is none yet
+      if (pack && sent > 4) told(w, ask.repo, 'sent')
+    } else if (github !== null) told(w, ask.repo, `GitHub ${github}`)
+    else if (pack) told(w, ask.repo, 'broken off')
   }
 
   const server = http.createServer({ maxHeaderSize: 16 * 1024, headersTimeout: 10_000, requestTimeout: 0 }, (req, res) => {

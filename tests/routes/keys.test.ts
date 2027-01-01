@@ -66,7 +66,7 @@ const good = { token: TOKEN, repos: ['Alice/Shop', 'alice/site.git'] }
 
 it('the owner gives one, sees what it is for, changes the repositories and takes it away', async () => {
   expect(await call('GET', ALICE)).toEqual({ status: 200, body: { available: 'yes', github: null, may: { set: true, remove: true } } })
-  expect((await call('PUT', ALICE, good)).body.github).toMatchObject({ repos: ['alice/shop', 'alice/site'], last_used: null })
+  expect((await call('PUT', ALICE, good)).body.github).toMatchObject({ repos: [{ repo: 'alice/shop', write: false }, { repo: 'alice/site', write: false }], last_used: null })
   expect(store.githubToken(A, 'alice/shop')).toBe(TOKEN)
   expect((await call('PUT', ALICE, { repos: ['alice/other'] })).status).toBe(200)
   expect([store.githubToken(A, 'alice/shop'), store.githubToken(A, 'alice/other')]).toEqual([null, TOKEN])
@@ -89,10 +89,17 @@ it("another's sandbox is as a missing one; the admin gives it none, but may take
   expect(store.github(A)).toBe(null)
   expect((await call('PUT', BOSS, good, 'p9m-boss')).status).toBe(200)
 })
+it('reading is the default, writing is chosen for each repository', async () => {
+  const r = await call('PUT', ALICE, { token: TOKEN, repos: ['a/one', { repo: 'a/two' }, { repo: 'A/Three', write: true }, { repo: 'a/three', write: true }] })
+  expect(r.body.github.repos).toEqual([{ repo: 'a/one', write: false }, { repo: 'a/two', write: false }, { repo: 'a/three', write: true }])
+  expect(['a/one', 'a/two', 'a/three'].map(x => store.githubAccess(A, x))).toEqual(['read', 'read', 'write'])
+  expect(events[0].detail).toEqual({ repositories: '3: a/one, a/two, a/three', write: '1: a/three', new_token: true })
+})
 it.each([
   ['a classic token', { token: `ghp_${'x'.repeat(36)}`, repos: ['a/b'] }, 400, /fine-grained/], ['something else', { token: 'hello', repos: ['a/b'] }, 400, /github_pat_/],
   ['an empty token', { token: '', repos: ['a/b'] }, 400, /github_pat_/], ['no repository', { token: TOKEN, repos: [] }, 400, /at least one/],
-  ['the token among the repositories', { token: TOKEN, repos: ['a/b', TOKEN] }, 400, /Number 2/], ['too many', { token: TOKEN, repos: Array.from({ length: 51 }, (_, i) => `a/b${i}`) }, 400, /At most 50/],
+  ['the token among the repositories', { token: TOKEN, repos: ['a/b', TOKEN] }, 400, /Number 2/], ['one for both reading and writing', { token: TOKEN, repos: ['a/b', { repo: 'A/b', write: true }] }, 400, /a\/b is listed twice/], ['a choice that is none', { token: TOKEN, repos: [{ repo: 'a/b', write: 'yes' }] }, 400, /Number 1/],
+  ['too many', { token: TOKEN, repos: Array.from({ length: 51 }, (_, i) => `a/b${i}`) }, 400, /At most 50/],
   ['repositories without a token, and none kept', { repos: ['a/b'] }, 409, /again/],
 ])('%s: refused, with words', async (_, body, status, text) => {
   const r = await call('PUT', ALICE, body)
@@ -101,7 +108,7 @@ it.each([
 })
 it('the audit log has who and which repositories, never the token', async () => {
   await call('PUT', ALICE, good); await call('PUT', ALICE, { token: 'ghp_x', repos: ['a/b'] }); await call('DELETE', ALICE); await call('GET', ALICE)
-  expect(events.map(e => [e.action, e.detail])).toMatchObject([['keys.github.set', { repositories: 'alice/shop, alice/site', new_token: true }], ['keys.github.set', undefined], ['keys.github.remove', undefined]])
+  expect(events.map(e => [e.action, e.detail])).toMatchObject([['keys.github.set', { repositories: '2: alice/shop, alice/site', write: '0', new_token: true }], ['keys.github.set', undefined], ['keys.github.remove', undefined]])
   expect(JSON.stringify(events)).not.toMatch(/pat_|ghp_/)
 })
 it('no gateway, or no p9m-keys: the page says so', async () => {

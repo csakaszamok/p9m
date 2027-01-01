@@ -2016,7 +2016,7 @@ async function saveKey(form) {
 }
 async function removeKey(b) {
   const name = selected
-  if (!await confirmDialog(`Forget the GitHub token of ${shortName(name)}? Git in the sandbox reads its private repositories no more. At GitHub the token still counts: delete it there too.`, 'Remove')) return
+  if (!await confirmDialog(`Forget the GitHub token of ${shortName(name)}? Git in the sandbox no longer reads its private repositories or pushes to them. At GitHub the token still counts: delete it there too.`, 'Remove')) return
   b.disabled = true
   try { await loadKeys(name, { note: 'Removed.' }, await api(`${keysPath(name)}/github`, { method: 'DELETE' })) } catch (e) { await loadKeys(name, { error: e.message }) }
 }

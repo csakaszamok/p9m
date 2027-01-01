@@ -194,7 +194,7 @@ export const ACTIONS: Record<string, ActionEntry> = {
   'POST sandboxes/[name]/egress/requests': { action: 'egress.request', target: sandbox, detail: ['host', 'reason', 'by'] },
   // The tokens a sandbox may use without having them: which repositories, never a token
   'GET sandboxes/[name]/keys': off('which repositories a token is kept for and since when; the token is never in it'),
-  'PUT sandboxes/[name]/keys/github': { action: 'keys.github.set', target: sandbox, detail: ['repositories', 'new_token'] },
+  'PUT sandboxes/[name]/keys/github': { action: 'keys.github.set', target: sandbox, detail: ['repositories', 'write', 'new_token'] },
   'DELETE sandboxes/[name]/keys/github': { action: 'keys.github.remove', target: sandbox },
   'GET egress/settings': off("the admin's limits for outgoing traffic: lists of names and ranges, no secret"),
   // never: the admin's own list as it is now, its count first (a detail is cut at 512 characters); base: how many
@@ -229,6 +229,8 @@ export const OTHER_ACTIONS: string[] = [
   'sandbox.lock.enforced',
   // A sandbox's gateway refused a destination: the first time a day, at most 50 a day per sandbox
   'egress.blocked',
+  // A push from a sandbox with the token its owner gave for it (services/keys/audit.ts)
+  'keys.github.push',
   // An admin took a sandbox off its gateway or put it back: PATCH sandboxes/[name]/egress with {gateway} (setAuditAction)
   'egress.gateway',
   // Reported by the scripts through POST audit/events (backup.restore is also a route's: the same act)

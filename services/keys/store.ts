@@ -1,8 +1,8 @@
-import type { Which } from './wire'
+import type { Repo, Which } from './wire'
 
 /** An entry without its token: what the page shows */
-export interface GithubView { repos: string[]; since: string; last_used: string | null }
-interface Entry { which: Which; token: string; repos: Set<string>; since: string; lastUsed: string | null }
+export interface GithubView { repos: Repo[]; since: string; last_used: string | null }
+interface Entry { which: Which; token: string; repos: Map<string, boolean>; since: string; lastUsed: string | null }
 
 /**
  * The tokens, in this process's memory and nowhere else: a restart forgets them. An entry is one sandbox's: another
@@ -20,22 +20,29 @@ export class Store {
   }
 
   /** token null: the one that is there stays, for other repositories. false: there is none to keep */
-  setGithub(w: Which, token: string | null, repos: readonly string[], now = new Date()): boolean {
+  setGithub(w: Which, token: string | null, repos: readonly Repo[], now = new Date()): boolean {
     const old = this.#of(w)
     if (token === null && !old) return false
+    const list = new Map(repos.map(r => [r.repo, r.write]))
     this.#github.set(w.name, token === null
-      ? { ...old!, repos: new Set(repos) }
-      : { which: { ...w }, token, repos: new Set(repos), since: now.toISOString(), lastUsed: null })
+      ? { ...old!, repos: list }
+      : { which: { ...w }, token, repos: list, since: now.toISOString(), lastUsed: null })
     return true
   }
 
   github(w: Which): GithubView | null {
     const e = this.#of(w)
-    return e && { repos: [...e.repos], since: e.since, last_used: e.lastUsed }
+    return e && { repos: [...e.repos].map(([repo, write]) => ({ repo, write })), since: e.since, last_used: e.lastUsed }
   }
 
   removeGithub(w: Which): boolean {
     return this.#of(w) !== null && this.#github.delete(w.name)
+  }
+
+  /** What the owner gave it for; null: this repository is not on the list */
+  githubAccess(w: Which, repo: string): 'read' | 'write' | null {
+    const write = this.#of(w)?.repos.get(repo)
+    return write === undefined ? null : write ? 'write' : 'read'
   }
 
   /** The token for this repository; null: none is given for it */

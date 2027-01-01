@@ -4,6 +4,7 @@ import { sandboxAt } from '../egress/gateways'
 import { noteRefused } from '../egress/seen'
 import { policyOf } from '../egress/settings'
 import { whichSandbox } from '../sandboxSsh'
+import { notePush } from './audit'
 import { askOps, serveOps } from './socket'
 import { keysSocketPath, WEB_SCHEMAS, webSocketPath, type Api, type KeysOps, type WebOps, type Which } from './wire'
 
@@ -20,6 +21,7 @@ export const webAnswers: { [K in keyof WebOps]: (args: WebOps[K]['in']) => WebOp
     if (!name || !w) return null
     return { ...w, allowed: reach !== null && mayReach(name, reach) }
   },
+  pushed(p) { notePush(p); return true },
 }
 
 /** As the sandbox's own connection to that address by that name is judged and noted: one rule, whoever connects */

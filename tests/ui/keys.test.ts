@@ -6,7 +6,7 @@ import { SETUP_LINE } from '../../services/keys/server'
 
 const K = createRequire(import.meta.url)('../../ui/keys.js')
 const view = (o = {}) => ({ available: 'yes', github: null, may: { set: true, remove: true }, ...o })
-const HELD = { repos: ['alice/shop'], since: '2027-01-01T10:00:00Z', last_used: null }
+const HELD = { repos: [{ repo: 'alice/shop', write: false }, { repo: 'alice/site', write: true }], since: '2027-01-01T10:00:00Z', last_used: null }
 
 describe('the Keys tab', () => {
   it('nothing there: the form asks for a token, and nothing can be removed', () => {
@@ -17,7 +17,9 @@ describe('the Keys tab', () => {
   })
   it('one there: its repositories and when; the token is asked for only to change it', () => {
     const html = K.keysTab(view({ github: HELD }))
-    expect(html).toContain('<code>alice/shop</code>')
+    expect(html).toContain('<code>alice/shop</code> (read)')
+    expect(html).toContain('<code>alice/site</code> (read and write)')
+    expect(html).toMatch(/name="read"[^>]*>alice\/shop<[^]*name="write"[^>]*>alice\/site</)
     expect(html).toContain('not used yet')
     expect(html).toContain('data-keys-remove')
     expect(html).not.toMatch(/name="token"[^>]* required>/)
@@ -27,7 +29,7 @@ describe('the Keys tab', () => {
     expect([html.includes('data-keys-form'), html.includes('data-keys-remove')]).toEqual([false, true])
   })
   it('what was typed and not saved is there again, as text', () => {
-    const html = K.keysTab(view(), { draft: { token: 'a"b', repos: '</textarea><b>' }, error: '<i>no</i>' })
+    const html = K.keysTab(view(), { draft: { token: 'a"b', read: '</textarea><b>', write: '' }, error: '<i>no</i>' })
     expect(html).toContain('value="a&quot;b"')
     expect(html).not.toMatch(/<b>"|<i>no/)
     expect(html).toContain('&lt;/textarea&gt;')
@@ -38,11 +40,16 @@ describe('the Keys tab', () => {
       expect([html.includes('data-keys-form'), html.includes('class="warn"')]).toEqual([false, true])
     }
   })
+  it('names the permission each choice needs at GitHub, and what a write right means', () => {
+    const html = K.keysTab(view())
+    for (const text of ['Contents: Read-only', 'Contents: Read and write', 'force', 'branch protection']) expect(html, text).toContain(text)
+  })
   it('the line for git is the one keys.p9m itself tells', () => { expect(K.SETUP.split('\n')[0]).toBe(SETUP_LINE) })
 })
 it('the fields as the API takes them: addresses are taken for their repositories', () => {
-  expect(K.githubBody({ token: '  ', repos: 'alice/shop\nhttps://github.com/alice/site.git, git@github.com:Alice/x\n\nalice/shop' })).toEqual({ repos: ['alice/shop', 'alice/site', 'Alice/x'] })
-  expect(K.githubBody({ token: ' t ', repos: 'a/b' })).toEqual({ repos: ['a/b'], token: 't' })
+  expect(K.githubBody({ token: '  ', read: 'alice/shop\nhttps://github.com/alice/site.git, git@github.com:Alice/x\n\nalice/shop', write: 'alice/w' }))
+    .toEqual({ repos: [...['alice/shop', 'alice/site', 'Alice/x'].map(repo => ({ repo, write: false })), { repo: 'alice/w', write: true }] })
+  expect(K.githubBody({ token: ' t ', read: '', write: 'a/b' })).toEqual({ repos: [{ repo: 'a/b', write: true }], token: 't' })
 })
 
 describe('what an action said (ui/app.js loadKeys, saveKey)', () => {
@@ -52,7 +59,7 @@ describe('what an action said (ui/app.js loadKeys, saveKey)', () => {
   function page() {
     const world = { selected: 'p9m-a', box: { innerHTML: '', isConnected: true, contains: () => false }, api: async (_path: string, _o?: { method: string }): Promise<unknown> => view({ github: HELD }) }
     const sandbox = { P9mKeys: K, esc: String, shortName: String, confirmDialog: async () => true, document: { activeElement: null },
-      FormData: class { *[Symbol.iterator]() { yield ['repos', 'alice/shop']; yield ['token', ''] } },
+      FormData: class { *[Symbol.iterator]() { yield ['read', 'alice/shop']; yield ['token', ''] } },
       $: () => world.box, api: (p: string, o?: { method: string }) => world.api(p, o), get selected() { return world.selected } }
     const form = { querySelector: () => ({ disabled: false }) }
     // The panel drawn anew: another, empty box, filled by a load of its own

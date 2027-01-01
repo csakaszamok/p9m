@@ -12,6 +12,7 @@ import { Store } from '../../../services/keys/store'
 import type { Api, WebOps, Which } from '../../../services/keys/wire'
 
 const TOKEN = ['github', 'pat', 'x'.repeat(30)].join('_')
+const list = (read: string[], write: string[] = []) => [...read.map(repo => ({ repo, write: false })), ...write.map(repo => ({ repo, write: true }))]
 const A: Which = { name: 'p9m-a', owner: 'alice', created: '2027-01-01T00:00:00Z' }
 const BASIC = `Basic ${Buffer.from(`x-access-token:${TOKEN}`).toString('base64')}`
 const closers: Array<() => void> = []
@@ -23,11 +24,14 @@ const listen = async (s: http.Server) => {
   return (s.address() as AddressInfo).port
 }
 /** The service between a false GitHub and a web that answers as told */
-async function setUp(o: { github?: http.RequestListener; who?: (args: WebOps['who']['in']) => unknown; limits?: Limits; lookup?: () => Promise<string> } = {}) {
-  const seen: http.IncomingMessage[] = [], asked: Array<WebOps['who']['in']> = [], dialled: unknown[] = [], log: string[] = []
+async function setUp(o: { github?: http.RequestListener; who?: (args: WebOps['who']['in']) => unknown; note?: () => void; limits?: Limits; lookup?: () => Promise<string> } = {}) {
+  const seen: http.IncomingMessage[] = [], asked: Array<WebOps['who']['in']> = [], dialled: unknown[] = [], log: string[] = [], pushes: Array<WebOps['pushed']['in']> = []
   const github = await listen(http.createServer((req, res) => { seen.push(req); (o.github ?? ((_, r) => { r.end('refs') }))(req, res) }))
   const store = new Store()
-  const web = { call: async (_: string, args: WebOps['who']['in']) => { asked.push(args); return o.who ? o.who(args) : { ...A, allowed: true } } } as unknown as Api<WebOps>
+  const web = { call: async (op: string, args: never) => {
+    if (op === 'pushed') { o.note?.(); pushes.push(args); return true }
+    asked.push(args); return o.who ? o.who(args) : { ...A, allowed: true }
+  } } as unknown as Api<WebOps>
   const port = await listen(keysServer({
     store, web, limits: o.limits, lookup: o.lookup ?? (async () => '192.0.2.7'), log: l => log.push(l),
     connect: opts => { dialled.push({ host: opts.host, port: opts.port, servername: opts.servername }); return http.request({ ...opts, host: '127.0.0.1', port: github }) },
@@ -36,14 +40,14 @@ async function setUp(o: { github?: http.RequestListener; who?: (args: WebOps['wh
     const r = await fetch(`http://127.0.0.1:${port}${url}`, init)
     return { status: r.status, text: await r.text(), headers: r.headers }
   }
-  return { store, seen, asked, dialled, log, port, ask }
+  return { store, seen, asked, dialled, log, pushes, port, ask }
 }
 const REFS = '/github/Alice/Shop/info/refs?service=git-upload-pack'
 
 describe('keys.p9m', () => {
   it('asks by the address GitHub has now, goes to that very one, and puts the token on for a listed repository', async () => {
     const t = await setUp()
-    t.store.setGithub(A, TOKEN, ['alice/shop'])
+    t.store.setGithub(A, TOKEN, list(['alice/shop']))
     expect(await t.ask(REFS)).toMatchObject({ status: 200, text: 'refs' })
     expect(t.asked).toEqual([{ ip: '127.0.0.1', reach: { host: 'github.com', port: 443, address: '192.0.2.7' } }])
     expect(t.dialled).toEqual([{ host: '192.0.2.7', port: 443, servername: 'github.com' }])
@@ -52,7 +56,7 @@ describe('keys.p9m', () => {
   })
   it('another repository goes on without the token, also one whose name begins the same', async () => {
     const t = await setUp()
-    t.store.setGithub(A, TOKEN, ['alice/shop'])
+    t.store.setGithub(A, TOKEN, list(['alice/shop']))
     expect((await t.ask('/github/alice/shop-two/info/refs?service=git-upload-pack')).status).toBe(200)
     expect(t.seen[0].headers.authorization).toBeUndefined()
   })
@@ -71,27 +75,77 @@ describe('keys.p9m', () => {
     ['a name that cannot be looked up', 502, /looked up/, { lookup: async () => { throw new Error('ENOTFOUND') } }],
   ])('%s: refused, and GitHub hears nothing', async (_, status, text, o) => {
     const t = await setUp(o)
-    t.store.setGithub(A, TOKEN, ['alice/shop'])
+    t.store.setGithub(A, TOKEN, list(['alice/shop']))
     const r = await t.ask(REFS)
     expect(r.status).toBe(status)
     expect(r.text).toMatch(text)
     expect(t.seen).toEqual([])
   })
-  it('a push is refused before anybody is asked', async () => {
-    const t = await setUp()
-    expect([(await t.ask('/github/alice/shop/info/refs?service=git-receive-pack')).status, (await t.ask('/github/alice/shop/git-receive-pack', { method: 'POST', body: 'x' })).status]).toEqual([403, 403])
-    expect([t.asked, t.seen]).toEqual([[], []])
+  describe('a push', () => {
+    const PUSH = '/github/alice/shop/info/refs?service=git-receive-pack', PACK = '/github/alice/shop/git-receive-pack'
+    it.each([['to a repository for reading only', list(['alice/shop']), /reading only/], ['to one that is not on the list', list([], ['alice/other']), /not on the list/]])('%s is refused here, whatever the token could do, and says what to change', async (_, repos, text) => {
+      const t = await setUp()
+      t.store.setGithub(A, TOKEN, repos)
+      const r = await t.ask(PUSH)
+      expect([r.status, text.test(r.text), /Keys tab/.test(r.text)]).toEqual([403, true, true])
+      expect((await t.ask(PACK, { method: 'POST', body: 'x'.repeat(100) })).status).toBe(403)
+      expect(t.seen).toEqual([])
+      expect(t.pushes.map(p => [p.repo, p.result])).toEqual([['alice/shop', 'refused'], ['alice/shop', 'refused']])
+    })
+    it('goes on with the token when it is for writing, and is told to the web with its result', async () => {
+      const t = await setUp()
+      t.store.setGithub(A, TOKEN, list([], ['alice/shop']))
+      expect((await t.ask(PUSH)).status).toBe(200)
+      // git asks with an empty one first when the real one is large
+      expect((await t.ask(PACK, { method: 'POST', body: '0000' })).status).toBe(200)
+      expect(t.pushes).toEqual([])
+      expect((await t.ask(PACK, { method: 'POST', body: 'x'.repeat(100) })).status).toBe(200)
+      expect(t.pushes).toEqual([{ name: 'p9m-a', owner: 'alice', created: A.created, repo: 'alice/shop', result: 'sent' }])
+      expect(t.seen.map(r => r.headers.authorization)).toEqual([BASIC, BASIC, BASIC])
+      expect(t.log.join() + JSON.stringify(t.pushes)).not.toContain('pat_')
+    })
+    it('asks the firewall as reading does', async () => {
+      const t = await setUp({ who: () => ({ ...A, allowed: false }) })
+      t.store.setGithub(A, TOKEN, list([], ['alice/shop']))
+      expect((await t.ask(PUSH)).text).toMatch(/firewall/)
+      expect(t.seen).toEqual([])
+    })
+    it.each([403, 404])('GitHub answers %i: says which permission the token needs', async status => {
+      const t = await setUp({ github: (_, res) => { res.writeHead(status).end('Permission denied to alice') } })
+      t.store.setGithub(A, TOKEN, list([], ['alice/shop']))
+      const r = await t.ask(PUSH)
+      expect([r.status, /Contents: Read and write/.test(r.text)]).toEqual([403, true])
+      expect(t.pushes.map(p => p.result)).toEqual([`GitHub ${status}`])
+    })
+    it('streams: GitHub has the first bytes while the sandbox still sends; one broken off is told as that', async () => {
+      let got = 0
+      const t = await setUp({ github: req => { req.on('data', c => { got += c.length }); req.on('error', () => {}) } })
+      t.store.setGithub(A, TOKEN, list([], ['alice/shop']))
+      const req = http.request({ host: '127.0.0.1', port: t.port, method: 'POST', path: PACK })
+      req.on('error', () => {})
+      // More than is ever taken of a question to read
+      for (let i = 0; i < 70; i++) if (!req.write(Buffer.alloc(1024 * 1024))) await new Promise(r => req.once('drain', r))
+      await expect.poll(() => got).toBe(70 * 1024 * 1024)
+      req.destroy()
+      await expect.poll(() => t.pushes.map(p => p.result)).toEqual(['broken off'])
+    })
+    it('a web that does not take the note: the push is done all the same, and the log has it', async () => {
+      const t = await setUp({ note: () => { throw new Error('down') } })
+      t.store.setGithub(A, TOKEN, list([], ['alice/shop']))
+      expect((await t.ask(PACK, { method: 'POST', body: 'x'.repeat(100) })).status).toBe(200)
+      await expect.poll(() => t.log.join('\n')).toMatch(/alice\/shop push with its token: 200[^]*not in the audit log/)
+    })
   })
   it('does not follow a redirect, and sends the token nowhere else', async () => {
     const t = await setUp({ github: (_, res) => { res.writeHead(301, { location: 'https://elsewhere.example/' }).end() } })
-    t.store.setGithub(A, TOKEN, ['alice/shop'])
+    t.store.setGithub(A, TOKEN, list(['alice/shop']))
     expect((await t.ask(REFS)).status).toBe(502)
     expect(t.seen).toHaveLength(1)
   })
   it("GitHub's 401: says what the owner has to do, and never asks git for a password", async () => {
     const t = await setUp({ github: (_, res) => { res.writeHead(401, { 'www-authenticate': 'Basic realm="GitHub"' }).end() } })
     const none = await t.ask(REFS)
-    t.store.setGithub(A, TOKEN, ['alice/shop'])
+    t.store.setGithub(A, TOKEN, list(['alice/shop']))
     const old = await t.ask(REFS)
     expect([none.status, old.status, none.headers.get('www-authenticate')]).toEqual([403, 502, null])
     expect(none.text).toMatch(/Keys tab/)
@@ -99,7 +153,7 @@ describe('keys.p9m', () => {
   })
   it("GitHub's other answers: the number, not their text", async () => {
     const t = await setUp({ github: (req, res) => { res.writeHead(404).end(JSON.stringify(req.headers)) } })
-    t.store.setGithub(A, TOKEN, ['alice/shop'])
+    t.store.setGithub(A, TOKEN, list(['alice/shop']))
     expect(await t.ask(REFS)).toMatchObject({ status: 404, text: 'GitHub answered 404\n' })
   })
   it('too many at once from one sandbox wait for nobody: 429', async () => {
@@ -123,7 +177,7 @@ describe('keys.p9m', () => {
   })
   it('its front page says how to set git up, and the repositories, never the token', async () => {
     const t = await setUp()
-    t.store.setGithub(A, TOKEN, ['alice/shop'])
+    t.store.setGithub(A, TOKEN, list(['alice/shop']))
     const r = await t.ask('/')
     expect(r.text).toContain('git config --global url."http://keys.p9m/github/".insteadOf https://github.com/')
     expect(r.text).toContain('alice/shop')
@@ -141,6 +195,7 @@ describe.skipIf(!fs.existsSync(backend))('with git itself', () => {
     const git = async (...args: string[]) => (await promisify(execFile)('git', args, { cwd: dir, env })).stdout
     const commit = async (text: string) => { fs.writeFileSync(path.join(dir, 'work', 'file'), text); await git('-C', 'work', 'add', '.'); await git('-C', 'work', 'commit', '-qm', 'c'); await git('-C', 'work', 'push', '-q', path.join(dir, 'alice', 'shop.git'), 'HEAD:main') }
     await git('init', '-q', '--bare', '-b', 'main', 'alice/shop.git')
+    await git('-C', 'alice/shop.git', 'config', 'http.receivepack', 'true')
     await git('init', '-q', '-b', 'main', 'work')
     // Large enough that git packs its question and GitHub's answer comes in pieces
     await commit(crypto.randomBytes(200_000).toString('hex'))
@@ -164,13 +219,24 @@ describe.skipIf(!fs.existsSync(backend))('with git itself', () => {
     } })
     await git('config', '--global', `url.http://127.0.0.1:${t.port}/github/.insteadOf`, 'https://github.com/')
     await expect(git('clone', '-q', 'https://github.com/alice/shop')).rejects.toThrow(/403/)
-    t.store.setGithub(A, TOKEN, ['alice/shop'])
+    t.store.setGithub(A, TOKEN, list(['alice/shop']))
     await git('clone', '-q', 'https://github.com/alice/shop')
     expect(fs.readFileSync(path.join(dir, 'shop', 'file'), 'utf8')).toHaveLength(400_000)
     await commit('second')
     await git('-C', 'shop', 'pull', '-q')
     expect(fs.readFileSync(path.join(dir, 'shop', 'file'), 'utf8')).toBe('second')
     expect(await git('-C', 'shop', 'config', '--list')).not.toContain('pat_')
-    await expect(git('-C', 'shop', 'push', 'origin', 'main')).rejects.toThrow(/403/)
+
+    const head = () => git('-C', 'alice/shop.git', 'rev-parse', 'main'), before = await head()
+    // Over git's buffer: an empty question first, then the pack in pieces
+    fs.writeFileSync(path.join(dir, 'shop', 'large'), crypto.randomBytes(3_000_000))
+    await git('-C', 'shop', 'add', '.'); await git('-C', 'shop', 'commit', '-qm', 'large')
+    await expect(git('-C', 'shop', 'push', '-q', 'origin', 'main')).rejects.toThrow(/reading only[^]*Keys tab[^]*403/)
+    expect(await head()).toBe(before)
+    t.store.setGithub(A, null, list([], ['alice/shop']))
+    await git('-C', 'shop', 'push', '-q', 'origin', 'main')
+    expect(await head()).toBe(await git('-C', 'shop', 'rev-parse', 'HEAD'))
+    await git('-C', 'shop', 'push', '-q', 'origin', 'HEAD:side')
+    expect(t.pushes.map(p => p.result)).toEqual(['refused', 'sent', 'sent'])
   }, 30_000)
 })

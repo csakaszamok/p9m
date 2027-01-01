@@ -7,6 +7,7 @@ import { KEYS_SCHEMAS, type KeysOps } from '../../../services/keys/wire'
 import { testSocket } from '../../helpers/testSocket'
 
 const TOKEN = ['github', 'pat', 'x'.repeat(30)].join('_')
+const list = (read: string[], write: string[] = []) => [...read.map(repo => ({ repo, write: false })), ...write.map(repo => ({ repo, write: true }))]
 const A = { name: 'p9m-a', owner: 'alice', created: '2027-01-01T00:00:00Z' }
 const closers: Array<() => void> = []
 afterEach(() => { while (closers.length) closers.pop()!() })
@@ -21,10 +22,10 @@ async function setUp(ops = keysOps(new Store())) {
 it('sets, shows and removes an entry; no answer has the token', async () => {
   const { keys } = await setUp()
   expect(await keys.call('github.get', A)).toBe(null)
-  expect(await keys.call('github.set', { ...A, token: null, repos: ['alice/shop'] })).toBe(false)
-  expect(await keys.call('github.set', { ...A, token: TOKEN, repos: ['alice/shop'] })).toBe(true)
+  expect(await keys.call('github.set', { ...A, token: null, repos: list(['alice/shop']) })).toBe(false)
+  expect(await keys.call('github.set', { ...A, token: TOKEN, repos: list(['alice/shop']) })).toBe(true)
   const shown = await keys.call('github.get', A)
-  expect(shown).toMatchObject({ repos: ['alice/shop'], last_used: null })
+  expect(shown).toMatchObject({ repos: list(['alice/shop']), last_used: null })
   expect(JSON.stringify(shown)).not.toContain('pat_')
   expect([await keys.call('github.remove', A), await keys.call('github.get', A)]).toEqual([true, null])
 })

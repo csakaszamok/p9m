@@ -3,9 +3,13 @@ import { askOf, repoOf } from '../../../services/keys/request'
 
 describe('askOf', () => {
   it('reads what git sends to clone and to fetch, in one form', () => {
-    expect(askOf('GET', '/github/Alice/Shop.git/info/refs?service=git-upload-pack')).toEqual({ repo: 'alice/shop', path: '/alice/shop.git/info/refs?service=git-upload-pack' })
-    expect(askOf('GET', '/github/alice/shop/info/refs?service=git-upload-pack')).toEqual({ repo: 'alice/shop', path: '/alice/shop.git/info/refs?service=git-upload-pack' })
-    expect(askOf('POST', '/github/alice/my.site/git-upload-pack')).toEqual({ repo: 'alice/my.site', path: '/alice/my.site.git/git-upload-pack' })
+    expect(askOf('GET', '/github/Alice/Shop.git/info/refs?service=git-upload-pack')).toEqual({ repo: 'alice/shop', write: false, path: '/alice/shop.git/info/refs?service=git-upload-pack' })
+    expect(askOf('GET', '/github/alice/shop/info/refs?service=git-upload-pack')).toEqual({ repo: 'alice/shop', write: false, path: '/alice/shop.git/info/refs?service=git-upload-pack' })
+    expect(askOf('POST', '/github/alice/my.site/git-upload-pack')).toEqual({ repo: 'alice/my.site', write: false, path: '/alice/my.site.git/git-upload-pack' })
+  })
+  it('what git sends to push is told apart', () => {
+    expect(askOf('GET', '/github/Alice/Shop/info/refs?service=git-receive-pack')).toEqual({ repo: 'alice/shop', write: true, path: '/alice/shop.git/info/refs?service=git-receive-pack' })
+    expect(askOf('POST', '/github/alice/shop.git/git-receive-pack')).toEqual({ repo: 'alice/shop', write: true, path: '/alice/shop.git/git-receive-pack' })
   })
   it.each([
     [400, 'GET', '/github/alice/../info/refs?service=git-upload-pack'], [400, 'GET', '/github/alice/./info/refs'],
@@ -18,7 +22,7 @@ describe('askOf', () => {
     [403, 'GET', '/github/alice/shop/info/refs'], [403, 'GET', '/github/alice/shop/info/refs?service=git-upload-pack&x=1'],
     [403, 'GET', '/github/alice/shop/info/refs?service=git-upload-pack&service=git-receive-pack'], [403, 'GET', '/github/alice/shop/info/refs?service=git%2Dreceive-pack'],
     [403, 'POST', '/github/alice/shop/git-upload-pack?x'],
-    [403, 'GET', '/github/alice/shop/info/refs?service=git-receive-pack'], [403, 'POST', '/github/alice/shop/git-receive-pack'],
+    [403, 'POST', '/github/alice/shop/git-receive-pack?x'], [403, 'GET', '/github/alice/shop/info/refs?service=git-receive-pack&x=1'],
     [405, 'POST', '/github/alice/shop/info/refs?service=git-upload-pack'], [405, 'GET', '/github/alice/shop/git-upload-pack'], [405, 'PUT', '/github/alice/shop/git-receive-pack'],
   ])('%i: %s %s', (status, method, url) => expect(askOf(method, url)).toMatchObject({ status, error: expect.any(String) }))
 })

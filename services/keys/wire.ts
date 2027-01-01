@@ -10,18 +10,24 @@ import type { GithubView } from './store'
 
 /** One sandbox, and no later one of its name or another owner's */
 export type Which = { name: string; owner: string; created: string }
+/** A repository on the list, and whether the sandbox may push to it */
+export type Repo = { repo: string; write: boolean }
+/** A push for the audit log. sent: GitHub took it, and told git which branches it changed; refused: here; GitHub <status>:
+ * there; broken off: no answer came, it may have arrived */
+export type Pushed = Which & { repo: string; result: string }
 
 /** p9m-keys asks the web */
 export interface WebOps {
   /** The sandbox whose gateway has this address on egress-net; null: none, or more than one. allowed: its firewall lets it
    * connect to `address`, known as `host`, on that port; without reach: false */
   who: { in: { ip: string; reach: { host: string; port: number; address: string } | null }; out: (Which & { allowed: boolean }) | null }
+  pushed: { in: Pushed; out: boolean }
 }
 /** The web asks p9m-keys */
 export interface KeysOps {
   'github.get': { in: Which; out: GithubView | null }
   /** token null: the one that is there stays. false: there is none to keep */
-  'github.set': { in: Which & { token: string | null; repos: string[] }; out: boolean }
+  'github.set': { in: Which & { token: string | null; repos: Repo[] }; out: boolean }
   'github.remove': { in: Which; out: boolean }
 }
 
@@ -38,10 +44,11 @@ const WHICH = { name: str(/^[a-z0-9][a-z0-9_-]*$/, 128), owner: str(undefined, 3
 
 export const WEB_SCHEMAS: { [K in keyof WebOps]: Check<WebOps[K]['in']> } = {
   who: object<WebOps['who']['in']>({ ip: IP, reach: nullable(object<{ host: string; port: number; address: string }>({ host: str(/^[a-z0-9.-]+$/, 253), port: PORT, address: IP })) }),
+  pushed: object<Pushed>({ ...WHICH, repo, result: str(/^(sent|refused|broken off|GitHub \d{3})$/, 20) }),
 }
 export const KEYS_SCHEMAS: { [K in keyof KeysOps]: Check<KeysOps[K]['in']> } = {
   'github.get': object<Which>(WHICH),
-  'github.set': object<KeysOps['github.set']['in']>({ ...WHICH, token: nullable(str(GITHUB_TOKEN, 400)), repos: arrayOf(repo, REPOS_MAX) }),
+  'github.set': object<KeysOps['github.set']['in']>({ ...WHICH, token: nullable(str(GITHUB_TOKEN, 400)), repos: arrayOf(object<Repo>({ repo, write: bool }), REPOS_MAX) }),
   'github.remove': object<Which>(WHICH),
 }
 /** What an answer has to be before p9m-keys goes by it */

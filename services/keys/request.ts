@@ -2,6 +2,8 @@
 export interface Ask {
   /** owner/name as GitHub compares them: lower case, without .git */
   repo: string
+  /** A push: only to a repository the owner gave for writing (server.ts) */
+  write: boolean
   /** The path at github.com, made anew from its parts: never the text that came */
   path: string
 }
@@ -19,8 +21,6 @@ export function repoOf(text: string): string | null {
   return REPO.test(repo) && !/\/\.{1,2}$/.test(repo) ? repo.toLowerCase() : null
 }
 
-const WRITES: Refusal = { status: 403, error: 'Reading only: nothing can be pushed this way' }
-
 /** What is asked for, or why not. url: the request's own line, as it came */
 export function askOf(method: string, url: string): Ask | Refusal {
   const at = url.indexOf('?')
@@ -35,11 +35,10 @@ export function askOf(method: string, url: string): Ask | Refusal {
   const to = `/${repo}.git/${what}`
   if (what === 'info/refs') {
     if (method !== 'GET') return { status: 405, error: 'GET only' }
-    if (query === 'service=git-receive-pack') return WRITES
-    if (query !== 'service=git-upload-pack') return { status: 403, error: 'Only git clone and git fetch' }
-    return { repo, path: `${to}?${query}` }
+    if (query !== 'service=git-upload-pack' && query !== 'service=git-receive-pack') return { status: 403, error: 'Only git clone, git fetch and git push' }
+    return { repo, write: query === 'service=git-receive-pack', path: `${to}?${query}` }
   }
   if (method !== 'POST') return { status: 405, error: 'POST only' }
-  if (query) return { status: 403, error: 'Only git clone and git fetch' }
-  return what === 'git-receive-pack' ? WRITES : { repo, path: to }
+  if (query) return { status: 403, error: 'Only git clone, git fetch and git push' }
+  return { repo, write: what === 'git-receive-pack', path: to }
 }

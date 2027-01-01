@@ -7,7 +7,7 @@ import { requirePrincipal, type Principal } from '../principal'
 import { repoOf } from './request'
 import type { GithubView } from './store'
 import { keys, which } from './web'
-import { GITHUB_TOKEN, REPOS_MAX, type KeysOps, type Which } from './wire'
+import { GITHUB_TOKEN, REPOS_MAX, type KeysOps, type Repo, type Which } from './wire'
 
 /** What the Keys tab shows: never a token */
 export interface KeysView {
@@ -52,26 +52,35 @@ export async function keysView(w: Which, p: Principal): Promise<KeysView> {
   try { return { available: 'yes', github: await ask('github.get', w), may } } catch { return { available: 'service', github: null, may } }
 }
 
-/** PUT: {token?, repos}. Nothing of a token is ever in an answer, the log or the audit log */
+/** PUT: {token?, repos}; a repository as owner/name, or {repo, write}: reading unless write is true. Nothing of a token is ever in an answer, the log or the audit log */
 export async function setGithub(req: Request, w: Which, p: Principal): Promise<KeysView> {
   if (w.owner !== p.sub) throw new EgressError(403, OWNER_ONLY)
   const { token, repos: given } = await bodyOf(req)
   if (!Array.isArray(given) || !given.length) throw new EgressError(400, 'Name at least one repository: owner/repository')
-  const repos = [...new Set(given.map((r, i) => {
-    const repo = typeof r === 'string' ? repoOf(r) : null
+  const list = new Map<string, boolean>()
+  given.forEach((g: unknown, i) => {
+    const r = (typeof g === 'string' ? { repo: g } : g ?? {}) as { repo?: unknown; write?: unknown }
+    const repo = typeof r.repo === 'string' ? repoOf(r.repo) : null
     if (!repo) throw new EgressError(400, `Number ${i + 1} is not a repository: write it as owner/repository`)
-    return repo
-  }))]
+    if (r.write !== undefined && typeof r.write !== 'boolean') throw new EgressError(400, `Number ${i + 1}: write is true or false`)
+    const write = r.write === true
+    if ((list.get(repo) ?? write) !== write) throw new EgressError(400, `${repo} is listed twice, for reading only and for writing: leave it in one place`)
+    list.set(repo, write)
+  })
+  const repos: Repo[] = [...list].map(([repo, write]) => ({ repo, write }))
   if (repos.length > REPOS_MAX) throw new EgressError(400, `At most ${REPOS_MAX} repositories`)
   if (token !== undefined && (typeof token !== 'string' || !GITHUB_TOKEN.test(token))) {
     throw new EgressError(400, typeof token === 'string' && /^gh[a-z]_/.test(token)
       ? 'This is not a fine-grained token. A classic one (ghp_…) opens everything its user can reach: make a fine-grained one at GitHub, for these repositories only'
       : 'This is not a fine-grained GitHub token: it begins with github_pat_')
   }
-  addAuditDetail({ repositories: repos.join(', '), new_token: token !== undefined })
+  addAuditDetail({ repositories: counted(repos), write: counted(repos.filter(r => r.write)), new_token: token !== undefined })
   if (!await ask('github.set', { ...w, token: token ?? null, repos })) throw new EgressError(409, 'No token is kept for this sandbox any more: give it again')
   return keysView(w, p)
 }
+
+/** The count first: a detail is cut at 512 characters */
+const counted = (repos: Repo[]) => repos.length ? `${repos.length}: ${repos.map(r => r.repo).join(', ')}` : '0'
 
 export async function removeGithub(w: Which, p: Principal): Promise<KeysView> {
   await ask('github.remove', w)
