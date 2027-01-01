@@ -24,6 +24,8 @@ A token shorter than 32 characters, or one with a space in it, is not taken: the
 
 `METRICS_TOKEN` opens `/metrics` and nothing else, and nothing else opens `/metrics`: no access token, no signed-in browser, and not `ADMIN_TOKEN`. To change it, change it in `.env` and run `docker compose up -d` again.
 
+Keep this token out of your sandboxes. Purgatorium refuses a request from a sandbox even with it, but a program there that reaches the server by its public address looks like anybody outside. With that address in [`HOST_ADDRESSES`](egress.md#settings) only an admin can let a sandbox reach it. `setup.sh` fills that setting in; behind NAT, add the public address yourself.
+
 ## Prometheus on the same server
 
 This is the simplest way, and it works the same when the server [asks for client certificates](web-ui.md#certificates). Run Prometheus beside Purgatorium, in your `docker-compose.override.yml` (when `.env` sets `COMPOSE_FILE`, add that file's name to it):
