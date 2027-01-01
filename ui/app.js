@@ -369,6 +369,7 @@ function selectTab(tab, focus = false) {
   if (tab === 'files' && selected) void loadFiles(selected)
   if (tab === 'settings' && selected) { void loadBackups(selected); void loadActivity(selected) }
   if (tab === 'egress' && selected) void loadEgress(selected)
+  if (tab === 'keys' && selected) void loadKeys(selected)
 }
 
 // Just woken, the sandbox's own Docker does not answer for a few seconds: say so and ask again, while the box is shown
@@ -956,6 +957,7 @@ async function showPanel(name) {
   if (panelTab === 'files') void loadFiles(name)
   if (panelTab === 'settings') { void loadBackups(name); void loadActivity(name) }
   if (panelTab === 'egress') void loadEgress(name)
+  if (panelTab === 'keys') void loadKeys(name)
   if (busy.has(name)) markBusy(panel, busy.get(name), name)
 }
 
@@ -1464,8 +1466,11 @@ function initSandboxes() {
     }
     if (b.dataset.connect) { if ($('[data-connect-dialog]')) openConnectDialog(b.dataset.connect, { port: Number(b.dataset.port), user: b.dataset.user, demoPassword: b.dataset.demoPassword, keyFile: b.dataset.keyFile }); else location.reload(); return }
     if (b.dataset.egressAct) return void egressAct(b, selected)
+    if ('keysRemove' in b.dataset) return void removeKey(b)
     if (b.dataset.act) act(b.dataset.act)
   })
+  $('[data-panel]').addEventListener('submit', e => { if (e.target.matches('[data-keys-form]')) { e.preventDefault(); void saveKey(e.target) } })
+  $('[data-panel]').addEventListener('input', e => { const form = e.target.closest('[data-keys-form]'); if (form && selected) keysDraft = { name: selected, ...Object.fromEntries(new FormData(form)) } })
   // The Files tab: a new folder, files picked or dropped
   $('[data-panel]').addEventListener('submit', e => { if (e.target.matches('[data-files-mkdir]')) { e.preventDefault(); void makeFolder(e.target) } })
   // Resources: a host folder to mount; the target's placeholder shows the default (/mnt/<last part of the host path>)
@@ -1972,6 +1977,38 @@ function initCertificates() {
   loadInvitations()
   if (!isAdmin) return
   loadCertificateLevels()
+}
+
+// ---------- the Keys tab (ui/keys.js builds the HTML) ----------
+const keysPath = name => `/sandboxes/${encodeURIComponent(name)}/keys`
+// What is typed and not saved: the panel is drawn anew while the sandbox changes. In this page's memory only
+let keysDraft = null
+async function loadKeys(name, said = {}, view = null) {
+  const box = $('[data-panel] [data-keys]')
+  if (!box) return
+  if (keysDraft && keysDraft.name !== name) keysDraft = null
+  try {
+    const v = view ?? await api(keysPath(name))
+    if (selected !== name || !box.isConnected) return
+    const focused = box.contains(document.activeElement) ? document.activeElement.id : ''
+    box.innerHTML = P9mKeys.keysTab(v, { draft: keysDraft, when: iso => new Date(iso).toLocaleString(), ...said })
+    if (focused) document.getElementById(focused)?.focus({ preventScroll: true })
+  } catch (e) { if (selected === name && box.isConnected) box.innerHTML = `<p class="error">${esc(e.message)}</p>` }
+}
+async function saveKey(form) {
+  const name = selected, button = form.querySelector('button.primary')
+  button.disabled = true
+  try {
+    const v = await api(`${keysPath(name)}/github`, { method: 'PUT', body: JSON.stringify(P9mKeys.githubBody(Object.fromEntries(new FormData(form)))) })
+    keysDraft = null
+    await loadKeys(name, { note: 'Saved.' }, v)
+  } catch (e) { await loadKeys(name, { error: e.message }) }
+}
+async function removeKey(b) {
+  const name = selected
+  if (!await confirmDialog(`Forget the GitHub token of ${shortName(name)}? Git in the sandbox reads its private repositories no more. At GitHub the token still counts: delete it there too.`, 'Remove')) return
+  b.disabled = true
+  try { await loadKeys(name, { note: 'Removed.' }, await api(`${keysPath(name)}/github`, { method: 'DELETE' })) } catch (e) { await loadKeys(name, { error: e.message }) }
 }
 
 // ---------- outgoing traffic: the Outgoing tab, the notice, the admin's page (ui/egress.js builds the HTML) ----------

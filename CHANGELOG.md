@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- **Git in a sandbox reads private GitHub repositories with a token the sandbox never has:** the sandbox's owner gives a fine-grained token on its new **Keys** tab, for the repositories they name, and Purgatorium puts it on outside the sandbox. Nothing in the sandbox can read it. It is kept in memory only, so it is given again after a restart of Purgatorium; pushing does not go this way yet ([Tokens the sandbox never has](docs/keys.md)). Take this release's `docker-compose.yml`: it has one more service, `p9m-keys`.
+
 ## [0.29.16-preview] - 2027-01-01
 
 Metrics for Prometheus with a dashboard for Grafana, and copying out of the browser terminal with Ctrl+C. Take this release's `docker-compose.yml`.

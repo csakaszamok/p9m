@@ -6,8 +6,8 @@ import { askOf } from './request'
 import type { Store } from './store'
 import { WHO_ANSWER, type Api, type WebOps, type Which } from './wire'
 
-const HOW = `Git reads GitHub through here, with the token this sandbox's owner gave in Purgatorium, if they gave one. Set it up once:
-git config --global url."http://${KEYS_NAME}/github/".insteadOf https://github.com/`
+export const SETUP_LINE = `git config --global url."http://${KEYS_NAME}/github/".insteadOf https://github.com/`
+const HOW = `Git reads GitHub through here, with the token this sandbox's owner gave in Purgatorium, if they gave one. Set it up once:\n${SETUP_LINE}`
 
 export interface Limits { all: number; each: number }
 

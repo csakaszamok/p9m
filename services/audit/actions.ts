@@ -192,6 +192,10 @@ export const ACTIONS: Record<string, ActionEntry> = {
   // Only a new request (the handler skips the rest), at most 50 a day for a sandbox; reason: as the waiting list keeps
   // it (cleaned, at most 200 characters), never read as anything but text. Asks from inside are written by audit.ts
   'POST sandboxes/[name]/egress/requests': { action: 'egress.request', target: sandbox, detail: ['host', 'reason', 'by'] },
+  // The tokens a sandbox may use without having them: which repositories, never a token
+  'GET sandboxes/[name]/keys': off('which repositories a token is kept for and since when; the token is never in it'),
+  'PUT sandboxes/[name]/keys/github': { action: 'keys.github.set', target: sandbox, detail: ['repositories', 'new_token'] },
+  'DELETE sandboxes/[name]/keys/github': { action: 'keys.github.remove', target: sandbox },
   'GET egress/settings': off("the admin's limits for outgoing traffic: lists of names and ranges, no secret"),
   // never: the admin's own list as it is now, its count first (a detail is cut at 512 characters); base: how many
   'PUT egress/settings': { action: 'egress.settings', detail: ['base', 'never', 'new_mode', 'owners_may_monitor'] },

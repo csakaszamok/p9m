@@ -171,6 +171,9 @@ body:not([data-mode="simple"]) .simple-only { display: none !important }
 .files-tools form { display: flex; gap: 4px }
 .files-tools input[name=folder] { width: 110px }
 .mounts { margin-top: 16px }
+.keys-form { display: grid; gap: 6px; max-width: 560px; margin: 8px 0 }
+.keys-form textarea { width: 100%; font: 12.5px ui-monospace, Consolas, monospace }
+.keys-setup { overflow-x: auto }
 .mount-form { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 8px }
 .mount-form input[name=host], .mount-form input[name=target] { flex: 1 1 160px; min-width: 0 }
 .button-like { padding: 4px 10px; border-radius: 6px; background: #ea580c; color: #fff; cursor: pointer }

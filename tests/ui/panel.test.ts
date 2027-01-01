@@ -251,7 +251,7 @@ describe('agent access in the panel', () => {
   })
 
   it('a Registry tab: images, scan state, findings, delete', () => {
-    expect(P.TABS.map(([id]: [string]) => id)).toEqual(['apps', 'containers', 'access', 'egress', 'files', 'resources', 'registry', 'settings'])
+    expect(P.TABS.map(([id]: [string]) => id)).toEqual(['apps', 'containers', 'access', 'egress', 'keys', 'files', 'resources', 'registry', 'settings'])
     expect(panelOf(P.renderPanel(running, ctx), 'registry')).toContain('data-registry')
     const html = P.registryTable({ registry: 'registry.lvh.me', public_pull: true, repos: [{ repo: 'shop/todo', versions: [
       { digest: 'sha256:aaaaaaaaaaaaaaaa', state: 'clean', tags: ['1'], pushed_at: '2026-10-04T10:00:00Z', findings: [] },
@@ -664,7 +664,7 @@ describe('the Files tab', () => {
     { name: 'latest', type: 'link', size: 7, mtime: '2026-10-04T14:00:00.000Z' },
   ] }
   it('is a tab; a running sandbox loads its files, a sleeping one offers to wake it', () => {
-    expect(P.TABS.map(([id]: string[]) => id)).toEqual(['apps', 'containers', 'access', 'egress', 'files', 'resources', 'registry', 'settings'])
+    expect(P.TABS.map(([id]: string[]) => id)).toEqual(['apps', 'containers', 'access', 'egress', 'keys', 'files', 'resources', 'registry', 'settings'])
     expect(P.renderPanel(running, { ...ctx, tab: 'files' })).toContain('data-files')
     const asleep = P.renderPanel({ ...running, status: 'exited' }, { ...ctx, tab: 'files' })
     expect(asleep).toContain('wake it to see its files')
@@ -836,7 +836,7 @@ describe('Simple view', () => {
 
   it('only the Apps, Outgoing and Details tabs', () => {
     const html = P.renderPanel(running, simple)
-    expect([...html.matchAll(/data-tab="(\w+)"/g)].map(m => m[1])).toEqual(['apps', 'egress', 'settings'])
+    expect([...html.matchAll(/data-tab="(\w+)"/g)].map(m => m[1])).toEqual(['apps', 'egress', 'keys', 'settings'])
     expect(html).not.toContain('data-tabpanel="access"')
   })
   it('a tab only Advanced has falls back to Apps', () => {
@@ -874,7 +874,7 @@ describe('Simple view', () => {
   })
   it('Advanced (no ctx.simple) keeps every tab and the TCP columns', () => {
     const html = P.renderPanel(running, ctx)
-    expect([...html.matchAll(/data-tab="(\w+)"/g)].map(m => m[1])).toEqual(['apps', 'containers', 'access', 'egress', 'files', 'resources', 'registry', 'settings'])
+    expect([...html.matchAll(/data-tab="(\w+)"/g)].map(m => m[1])).toEqual(['apps', 'containers', 'access', 'egress', 'keys', 'files', 'resources', 'registry', 'settings'])
     expect(panelOf(html, 'apps')).toContain('data-connect')
   })
 })
