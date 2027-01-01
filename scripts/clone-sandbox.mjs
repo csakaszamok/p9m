@@ -224,6 +224,12 @@ export function egressForCopy(text, owner) {
 /** The rules the pack puts in the copy's manifest: the mode as it is (the unpack knows the new owner, and decides there) */
 export const egressForPack = text => egressForCopy(text, null)
 
+/** services/allowlist.ts isAdminOwner */
+function isAdmin(owner, env) {
+  const admins = new Set((env.OIDC_ADMIN_EMAILS ?? '').split(',').map(v => v.trim().toLowerCase()).filter(Boolean))
+  return owner === 'admin' || admins.has(String(owner).trim().toLowerCase())
+}
+
 /**
  * What the copy's owner may have (services/allowlist.ts isAdminOwner, services/egress/settings.ts): the admin (the local
  * one, or OIDC_ADMIN_EMAILS) may use monitor mode, an owner only when the admin's settings say so. settings: the web's
@@ -232,11 +238,42 @@ export const egressForPack = text => egressForCopy(text, null)
  * server does with no settings it can trust.
  */
 export function copyOwner(owner, env = process.env, settings = null) {
-  const admins = new Set((env.OIDC_ADMIN_EMAILS ?? '').split(',').map(v => v.trim().toLowerCase()).filter(Boolean))
-  const admin = owner === 'admin' || admins.has(String(owner).trim().toLowerCase())
   const trusted = settings && !settings.problem ? settings : null
   const newMode = trusted?.new_mode === 'monitor' ? 'monitor' : 'block'
-  return { mayMonitor: admin || trusted?.owners_may_monitor === true, newMode }
+  return { mayMonitor: isAdmin(owner, env) || trusted?.owners_may_monitor === true, newMode }
+}
+
+/** What the source's template generated (extras.json), as extrasOf in services/extras.ts, which this script cannot load */
+export function extrasIn(text) {
+  let v
+  try { v = JSON.parse(text ?? 'null') } catch { return null }
+  return v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every(x => typeof x === 'string') ? v : null
+}
+
+/** As extrasForNew there: the passwords as they are, the sandbox's own addresses as the new one's. from, to: raw names */
+export function extrasForCopy(extras, from, to, env = process.env) {
+  const scheme = (env.PUBLIC_URL ?? '').startsWith('https://') ? 'https' : 'http'
+  const domain = (env.APPS_DOMAIN?.trim() || env.HOST_DOMAIN?.trim() || 'lvh.me').toLowerCase()
+  return Object.fromEntries(Object.entries(extras).map(([key, value]) => {
+    const [all, label] = /^https?:\/\/([a-z0-9_-]+)\.[a-z0-9.-]+(?::\d+)?(?=[/?#]|$)/i.exec(value) ?? []
+    if (!all || (label !== from && !label.startsWith(`${from}-`))) return [key, value]
+    return [key, `${scheme}://${to}${label.slice(from.length)}.${domain}${value.slice(all.length)}`]
+  }))
+}
+
+/**
+ * What the copy's panel shows of it, and what is said instead. Not to another user than the source's owner: the data
+ * they get may hold only a password's hash, and the password itself still opens the source. An admin sees the source's
+ * anyway. to: the new sandbox, its raw name and owner
+ */
+export function extrasToShow(manifest, to, env = process.env) {
+  const extras = manifest.extras === undefined ? null : extrasIn(JSON.stringify(manifest.extras))
+  if (!extras) return { extras: null, note: "The copy does not hold the passwords the source's template generated, if it did: the panel shows none, and the source's are still the ones in the data" }
+  if (!Object.keys(extras).length) return { extras: null, note: null }
+  if (to.owner !== manifest.owner && !isAdmin(to.owner, env)) {
+    return { extras: null, note: `The passwords the source's template generated are not shown to its new owner: they are ${manifest.owner}'s, and still open ${manifest.source}. They are the ones in the data too: change them in the apps, or have them handed over` }
+  }
+  return { extras: extrasForCopy(extras, String(manifest.instance), to.raw, env), note: null }
 }
 
 /** The web's egress settings, or null when they could not be had */
@@ -290,6 +327,15 @@ export async function startAgain(name, call = api) {
   if (status >= 300) console.error(`clone-sandbox: ${name} did not start again: ${json.error ?? status}`)
 }
 
+/** A file of a sandbox's directory that the web reads, as the group it runs with (services/webUser.ts) */
+function writeForWeb(dir, name, text) {
+  const file = path.join(dir, name), tmp = `${file}.${process.pid}.tmp`
+  fs.writeFileSync(tmp, text, { mode: 0o640 })
+  // Refused on a file system without owners
+  try { fs.chownSync(tmp, fs.statSync(tmp).uid, 10001) } catch { /* the web runs as root there, or sees every file */ }
+  fs.renameSync(tmp, file)
+}
+
 async function pack(name, opts) {
   await needSeccomp()
   const info = await apiOk('GET', sandbox(name))
@@ -299,6 +345,7 @@ async function pack(name, opts) {
   const ports = info.app_source === 'declared' ? (await apiOk('GET', `${sandbox(name)}/ports`)).ports : null
   const { mounts } = await apiOk('GET', `${sandbox(name)}/mounts`)
   const egress = egressForPack(sourceFile(name, 'egress.json'))
+  const extras = extrasIn(sourceFile(name, 'extras.json')), instance = sourceFile(name, 'instance-name').trim()
   await volumesToCopy(name) // before the owner's permission is used up
 
   const claim = await api('POST', `${sandbox(name)}/copy-claim`, opts.noConsent ? { no_consent: true, reason: opts.reason } : {})
@@ -341,7 +388,7 @@ async function pack(name, opts) {
     fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({
       format: 1, source: name, owner: info.owner, runtime: info.runtime, template: info.template, image: sourceImage(name),
       limits: info.limits ?? null, disk: diskForCopy(sourceFile(name, 'docker-compose.yml'), info.disk), idle_timeout: info.idle_timeout ?? null, deep_sleep_after: info.deep_sleep_after ?? null,
-      copied_at: new Date().toISOString(), via: claim.json.via, secrets_excluded: true, files, ...(mounts?.length ? { mounts } : {}), ...(ports ? { ports } : {}), ...(egress ? { egress } : {}),
+      copied_at: new Date().toISOString(), via: claim.json.via, secrets_excluded: true, files, ...(mounts?.length ? { mounts } : {}), ...(ports ? { ports } : {}), ...(egress ? { egress } : {}), instance, ...(extras ? { extras } : {}),
     }, null, 2), { mode: 0o600 })
   } finally {
     if (wasRunning) await startAgain(name)
@@ -355,7 +402,9 @@ async function unpack(id, opts) {
   const dir = path.join(COPIES, id)
   const manifestFile = path.join(dir, 'manifest.json')
   if (!fs.existsSync(manifestFile)) die(`no copy at ${dir}`)
-  const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'))
+  let manifest
+  // Not its own error, which quotes the text: passwords are in it
+  try { manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8')) } catch { die('manifest.json is damaged: copy it over again') }
   if (manifest.format !== 1) die(`unknown copy format: ${manifest.format}`)
   for (const f of manifest.files) {
     if (path.basename(f.file) !== f.file || !/^[a-z0-9_-]+$/i.test(f.suffix)) die(`bad file in the copy: ${f.file}`)
@@ -385,6 +434,8 @@ async function unpack(id, opts) {
   console.log(`Made ${target}. Stopping it to load the copy...`)
   await apiOk('POST', `${sandbox(target)}/stop`)
   if (!await isStopped(target)) die(`${target} is still running`)
+  // Its owner as Purgatorium wrote it, not as --owner was typed
+  const { owner } = await apiOk('GET', sandbox(target))
   const before = await startedAt(target)
   await reportFailure({ action: 'sandbox.copy.unpack', target: { kind: 'sandbox', name: target }, detail: { copy: id, source: String(manifest.source) } }, async () => {
     for (const f of manifest.files) {
@@ -408,13 +459,12 @@ async function unpack(id, opts) {
   const egress = manifest.egress ? egressForCopy(JSON.stringify(manifest.egress), copyOwner(opts.owner ?? manifest.owner ?? 'admin', process.env, await egressSettings())) : null
   const targetDir = dirOf(target)
   if (egress && targetDir) {
-    const file = path.join(targetDir, 'egress.json'), tmp = `${file}.${process.pid}.tmp`
-    fs.writeFileSync(tmp, JSON.stringify(egress, null, 2), { mode: 0o640 })
-    // The web reads it, as the group it runs with (services/webUser.ts); refused on a file system without owners
-    try { fs.chownSync(tmp, fs.statSync(tmp).uid, 10001) } catch { /* the web runs as root there, or sees every file */ }
-    fs.renameSync(tmp, file)
+    writeForWeb(targetDir, 'egress.json', JSON.stringify(egress, null, 2))
     console.log(`Its outgoing rules: ${egress.mode}, ${egress.entries.length} allowed entr${egress.entries.length === 1 ? 'y' : 'ies'} (an admin's are not copied)`)
   }
+  const show = extrasToShow(manifest, { raw: sourceFile(target, 'instance-name').trim(), owner })
+  if (show.extras && targetDir) writeForWeb(targetDir, 'extras.json', JSON.stringify(show.extras))
+  if (show.note) console.log(printable(show.note))
   const left = mountsLeft(manifest.mounts)
   if (left) console.log(printable(left))
   await postAuditEvent({ action: 'sandbox.copy.unpack', outcome: 'ok', target: { kind: 'sandbox', name: target }, detail: { copy: id, source: String(manifest.source) } })
