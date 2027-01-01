@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Integration test: the upgrade from the release OLD_TAG. A release with another gateway (images/egress/VERSION) makes each
 # sandbox's gateway anew on its own image (services/egress/renew.ts), and nothing else of a sandbox. One with the same
-# gateway touches nothing at all: then the gateway must be the same container too, and p9m-executor is not killed.
+# gateway touches nothing at all: then the gateway must be the same container too, and p9m-executor is not killed. It is
+# restarted only if this checkout writes it another configuration (envoy.yaml; docs/upgrading.md says when).
 # Made by that release, with its docker-compose.yml, on gVisor: one that runs behind its egress gateway, one that
 # runs on a runtime of one's own (no gateway), one asleep, one in deep sleep. Each has an app that answers; each but the
 # last a file outside its volumes, which is gone with its container. Then this checkout's files, docker compose up -d:
@@ -117,6 +118,10 @@ id_of() { local m; m=$(machine "$1"); echo "${m%% *}"; }
 containers() { docker ps -aq --no-trunc --filter "label=com.docker.compose.project=${FULL[$1]}"; }
 # Every container of all of them (or of these): its id, and since when it runs
 everything() { local n; for n in ${1:-$ALL}; do containers "$n"; done | sort | xargs -r docker inspect --format '{{.Name}} {{.Id}} {{.State.StartedAt}}'; }
+# The configuration of the gateway of the one that runs behind it
+envoy_sum() { sudo sh -c "cat opt/sandboxes/*/${FULL[$GATED]}/envoy.yaml" | sha256sum; }
+# The same without since when that gateway runs
+but_gateway_start() { sed -E "s|^(/${FULL[$GATED]}-egress [0-9a-f]+) .*|\1|"; }
 # Those of one of them but for its gateway: what this upgrade does not touch
 untouched() { containers "$1" | sort | xargs -r docker inspect --format '{{.Name}} {{.Id}} {{.State.StartedAt}}' | grep -v "^/${FULL[$1]}-egress " || true; }
 # (the name: in docker-filter's label, beside the id the container is made by; an older release's has it itself)
@@ -186,7 +191,7 @@ silent() { awk '$2 != "hello" { if (!first) first = $1; back = 0; next } first &
 echo "=== From $OLD_TAG to this checkout: each sandbox's gateway on $GATEWAY_IMAGE ==="
 OLD_GATEWAY_IMAGE="ghcr.io/csakaszamok/p9m-egress:$(git show "$OLD_TAG:images/egress/VERSION" | tr -d '[:space:]')"
 MOVES=1; [ "$OLD_GATEWAY_IMAGE" != "$GATEWAY_IMAGE" ] || MOVES=''
-[ -n "$MOVES" ] || info "$OLD_TAG has the same gateway: this upgrade must touch no container of a sandbox"
+[ -n "$MOVES" ] || info "$OLD_TAG has the same gateway: this upgrade must make no container of a sandbox anew"
 for f in "$OLD" "runtimes/$OWN_RUNTIME.yaml"; do [ ! -e "$f" ] || { echo "$f is there, left by a run that was killed: remove it first"; exit 1; }; done
 # With another image for the sandbox itself the upgrade would make its container anew, and rightly
 sandbox_image() { sed -n 's/^ *image: *\([^ ]*foxglove:[^ ]*\).*/\1/p' | head -1; }
@@ -253,6 +258,7 @@ RAN=$(last_ran "$ASLEEP"); [ -n "$RAN" ] || fail "$OLD_TAG does not say when ${F
 # In the upgrade it is looked at by itself then
 STAYS="$ALL"; [ -z "$RENEWS" ] || STAYS="$RUNNING $DEEP"
 ALL_BEFORE=$(everything "$STAYS")
+ENVOY_BEFORE=$(envoy_sum)
 pass "$OLD_TAG: one runs behind its gateway, one without one, one is asleep, one in deep sleep; the gateways are on $(gateway_image "$GATED")"
 
 # ── [2/3] The upgrade ────────────────────────────────────────────────────────
@@ -282,8 +288,13 @@ docker compose up -d --wait --remove-orphans > "$work/up" 2>&1 || { cat "$work/u
 wait_round
 wait_api || fail "the web does not answer after the upgrade"
 if [ -z "$MOVES" ]; then
-  [ "$(everything "$STAYS")" = "$ALL_BEFORE" ] || { diff <(echo "$ALL_BEFORE") <(everything "$STAYS") || true; fail "a container of a sandbox was made anew, started or stopped, and nothing of it had to be"; }
-  pass "every container of the sandboxes${RENEWS:+ but the one asleep}, their gateways too, is the one it was"
+  now=$(everything "$STAYS") restarted=''
+  if [ "$(envoy_sum)" != "$ENVOY_BEFORE" ]; then
+    [ "$now" != "$ALL_BEFORE" ] || fail "the gateway of ${FULL[$GATED]} has another configuration, but was not restarted with it"
+    ALL_BEFORE=$(but_gateway_start <<<"$ALL_BEFORE"); now=$(but_gateway_start <<<"$now"); restarted=1
+  fi
+  [ "$now" = "$ALL_BEFORE" ] || { diff <(echo "$ALL_BEFORE") <(echo "$now") || true; fail "a container of a sandbox was made anew, started or stopped, and nothing of it had to be"; }
+  pass "every container of the sandboxes${RENEWS:+ but the one asleep}, their gateways too, is the one it was${restarted:+; the gateway of the one that runs was restarted, for its new configuration}"
 fi
 for n in $RUNNING; do
   wait_app "$n" 120
