@@ -18,13 +18,13 @@
     return `${m}:${String(s % 60).padStart(2, '0')}`
   }
   /**
-   * The sandbox list's free-text filter: every word must appear somewhere in the sandbox's name, owner,
+   * The sandbox list's free-text filter: every word must appear somewhere in the sandbox's name, title, owner,
    * status, template, runtime or its apps (service or address); case does not matter.
    */
   function matchesFilter(s, text) {
     const words = String(text || '').toLowerCase().split(/\s+/).filter(Boolean)
     if (!words.length) return true
-    const hay = [s.name, s.owner, s.status, statusLabel(s.status), s.start_error ? 'failed' : '', s.locked ? 'locked' : '', s.template, s.runtime,
+    const hay = [s.name, s.title, s.owner, s.status, statusLabel(s.status), s.start_error ? 'failed' : '', s.locked ? 'locked' : '', s.template, s.runtime,
       ...(s.apps || []).flatMap(a => [a.service, a.url])].filter(Boolean).join(' ').toLowerCase()
     return words.every(w => hay.includes(w))
   }
@@ -44,7 +44,11 @@
   }
   const stopwatch = (since, now) => `<span data-since="${Number(since)}">${elapsed(since, now)}</span>`
   // The details page's heading: gets the focus when it opens, and again when it is drawn anew (ui/app.js)
-  const title = (name, ctx) => `<h1 id="details-title" tabindex="-1">${esc(ctx.shortName(name))}</h1>`
+  const title = (name, ctx, called) => `<h1 id="details-title" tabindex="-1">${nameHtml(name, called, ctx.shortName)}</h1>`
+  /** A sandbox's title with its name after it, or its name alone: the name is what addresses and commands have */
+  const nameHtml = (name, called, shortName) => called ? `<bdi>${esc(called)}</bdi> <span class="muted sbx-id">${esc(shortName(name))}</span>` : esc(shortName(name))
+  /** The same as plain text, for a question or a label */
+  const nameText = (name, called, shortName) => called ? `${called} (${shortName(name)})` : shortName(name)
   /** Nothing (more) to show of it: archived meanwhile, or a name not in this list. */
   const gonePanel = (name, text, ctx) => `<div class="panel-head">${title(name, ctx)}</div><p class="muted" role="status">${esc(text)}</p>`
   /** The panel of a sandbox being created from this page: a stopwatch from when it was asked for. */
@@ -213,7 +217,7 @@
   /** The sandbox list's columns. Simple view hides those of class adv (style.css) */
   function sandboxColumns(view, shortName) {
     return [
-      { label: 'Name', value: s => shortName(s.name) },
+      { label: 'Name', value: s => s.title || shortName(s.name) },
       ...(view === 'all' ? [{ label: 'Owner', value: s => ownerName(s.owner) }] : []),
       { label: 'Status', value: statusValue },
       // The soonest first; never (off) after every time
@@ -258,7 +262,7 @@
   /** goes: the server deletes them by itself some day */
   function archiveColumns(isAdmin, goes) {
     return [
-      { label: 'Name', value: a => a.name }, ...(isAdmin ? [{ label: 'Owner', value: a => a.owner }] : []), { label: 'Archived', desc: true, value: a => timeValue(a.archived_at) },
+      { label: 'Name', value: a => a.title || a.name }, ...(isAdmin ? [{ label: 'Owner', value: a => a.owner }] : []), { label: 'Archived', desc: true, value: a => timeValue(a.archived_at) },
       { label: 'Size', desc: true, value: a => a.size ?? -1 }, { label: 'Images, backups', title: 'What else is left of it, beside its settings and data: the images it pushed to the registry, and its backups', value: a => archiveKept(a) }, ...(goes ? [{ label: 'Deleted on', title: 'When the server deletes it for good by itself', value: a => timeValue(a.deletes_at) }] : []), { label: '' },
     ]
   }
@@ -396,7 +400,7 @@
       : st === 'exited' || st === 'created'
         ? (s.start_error ? '' : 'Asleep · opening an app wakes it')
         : ''
-    return `<div class="panel-head">${title(s.name, ctx)}<span class="status ${esc(statusClass(s))}">${esc(s.start_error ? 'failed to start' : statusLabel(st))}</span>${lockMark(s)}
+    return `<div class="panel-head">${title(s.name, ctx, s.title)}<span class="status ${esc(statusClass(s))}">${esc(s.start_error ? 'failed to start' : statusLabel(st))}</span>${lockMark(s)}
       <div class="actions head-actions">${buttons}${lock}</div></div>
       ${line ? `<p class="panel-sub">${line}</p>` : ''}
       ${s.locked ? `<p class="panel-sub">${lockLine(s)}</p>` : ''}
@@ -632,6 +636,8 @@
     const when = created ? `${esc(new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(created))} <span class="muted">(${relativeAge(created, ctx.now)})</span>` : esc(s.created_at || '—')
     const sleep = `${s.idle_timeout === 'off' ? 'never sleeps' : `after ${esc(s.idle_timeout || '—')} idle`} · ${s.deep_sleep_after === 'off' ? 'no deep sleep' : `deep sleep ${esc(s.deep_sleep_after || '—')} after`} <button class="link" data-act="sleep">Change…</button>`
     return table(null, [
+      kv('Title', `${s.title ? `<bdi>${esc(s.title)}</bdi>` : '<span class="muted">none</span>'} <button class="link" data-act="title">${s.title ? 'Change' : 'Add'}…</button>`),
+      kv('Name', `<code>${esc(ctx.shortName(s.name))}</code>`),
       ...(ctx.isAdmin && !ctx.simple ? [kv('Owner', esc(s.owner === 'admin' ? 'admin API' : s.owner))] : []),
       ...(ctx.simple ? [] : [kv('Runtime · Template', `${esc([s.runtime, s.template].filter(Boolean).join(' · ') || '—')}${s.compose === 'edited' ? ' <span class="muted">(edited)</span>' : ''}`)]),
       kv('Created', when),
@@ -900,7 +906,7 @@
   /** Right after a click, from the list's row: the new sandbox's name and status at once, never the previous one's
    * details while its own load (on a slow or busy server that takes seconds) */
   function loadingPanel(s, ctx) {
-    return `<div class="panel-head">${title(s.name, ctx)}<span class="status ${esc(statusClass(s))}">${esc(statusLabel(s.status))}</span></div>
+    return `<div class="panel-head">${title(s.name, ctx, s.title)}<span class="status ${esc(statusClass(s))}">${esc(statusLabel(s.status))}</span></div>
       <p class="muted">Loading…</p>`
   }
 
@@ -1099,10 +1105,10 @@
       const label = { running: 'running', exited: 'asleep', deep_sleep: 'deep sleep' }
       const cls = { running: 'running', deep_sleep: 'deep' }
       const cols = [
-        { label: 'Name', value: s => ctx.shortName ? ctx.shortName(s.name) : s.name }, { label: 'Status', value: statusValue },
+        { label: 'Name', value: s => s.title || (ctx.shortName ? ctx.shortName(s.name) : s.name) }, { label: 'Status', value: statusValue },
         { label: 'Disk', desc: true, value: diskValue },
       ]
-      out += `<section class="ov-box"><h2>Your sandboxes</h2><div class="ov-tablewrap"><table class="ov-table"><thead>${headRow('ov-mine', cols, sorts['ov-mine'])}</thead><tbody${moreList('ov-mine', 'sandboxes')}>${sortRows(list, cols, sorts['ov-mine']).map(s => `<tr${keepRow(diskMarked(s.disk))}><td><strong>${name(s.name)}</strong></td><td>${dot(`${cls[s.status] || 'asleep'} small`)}${label[s.status] || esc(s.status)}</td><td>${s.disk && s.disk.used !== null ? `${diskMarked(s.disk) ? '⚠ ' : ''}${fmtBytes(s.disk.used)} <span class="muted">/ ${fmtBytes(s.disk.limit)}</span>` : '<span class="muted">—</span>'}</td></tr>`).join('')}</tbody></table></div></section>`
+      out += `<section class="ov-box"><h2>Your sandboxes</h2><div class="ov-tablewrap"><table class="ov-table"><thead>${headRow('ov-mine', cols, sorts['ov-mine'])}</thead><tbody${moreList('ov-mine', 'sandboxes')}>${sortRows(list, cols, sorts['ov-mine']).map(s => `<tr${keepRow(diskMarked(s.disk))}><td><strong>${nameHtml(s.name, s.title, ctx.shortName ?? (n => n))}</strong></td><td>${dot(`${cls[s.status] || 'asleep'} small`)}${label[s.status] || esc(s.status)}</td><td>${s.disk && s.disk.used !== null ? `${diskMarked(s.disk) ? '⚠ ' : ''}${fmtBytes(s.disk.used)} <span class="muted">/ ${fmtBytes(s.disk.limit)}</span>` : '<span class="muted">—</span>'}</td></tr>`).join('')}</tbody></table></div></section>`
     }
     return out
   }
@@ -1179,6 +1185,7 @@
   /** What the New dialog asks for: data is its form's; begins: the sleep times it opened with (untouched ones are the server's) */
   function newSandboxBody(data, innerStack, begins) {
     const body = { create_inner_stack: innerStack }
+    if ((data.title || '').trim()) body.title = data.title.trim()
     for (const k of ['template', 'runtime', 'cpus', 'memory']) if (data[k]) body[k] = data[k]
     const keys = (data.ssh_keys || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean)
     if (keys.length) body.ssh_keys = keys
@@ -1267,7 +1274,7 @@ ${certificate ? `$certificate = Get-ChildItem Cert:\\CurrentUser\\My | Where-Obj
     }
   }
 
-  const api = { diskLimitKind, archivesPicked, goesIn, archiveColumns, archiveKept, archiveTotal, backupCount, certificateOpens, certificateColumns, invitationColumns, certificateState, certificateNote, certificateLevels, CERTIFICATES_OFF, certificateFile, connectTexts, groupOf, groupResult, keptAs, mustShow, moreList, newSandboxBody, runtimeOption, unnamedKey, nowNamed, pendingRows, alsoUnmounted, nowInDeepSleep, gonePanel, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, portsUnchanged, TCP_WARNING, backupsSection, backupsOverview, backupMark, movedMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, removedNamesBox, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, diskBreakdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS, wakingHtml }
+  const api = { nameHtml, nameText, diskLimitKind, archivesPicked, goesIn, archiveColumns, archiveKept, archiveTotal, backupCount, certificateOpens, certificateColumns, invitationColumns, certificateState, certificateNote, certificateLevels, CERTIFICATES_OFF, certificateFile, connectTexts, groupOf, groupResult, keptAs, mustShow, moreList, newSandboxBody, runtimeOption, unnamedKey, nowNamed, pendingRows, alsoUnmounted, nowInDeepSleep, gonePanel, hasTyped, sortRows, nextSort, headRow, sandboxColumns, tokenColumns, SSH_KEY_COLUMNS, tabsOf, rootChips, portsEditor, portRow, portsFromForm, portsUnchanged, TCP_WARNING, backupsSection, backupsOverview, backupMark, movedMark, lockMark, backupCron, BACKUP_TEXT, vanished, panelKey, removedNamesBox, usersTable, tokenAccess, matchesFilter, loadingPanel, initCommand, filesView, volumesView, quotaLine, placesBadge, overviewHtml, countsOf, esc, TABS, statusLabel, statusClass, remaining, countdown, deepSleepCell, diskCell, diskBreakdown, elapsed, stopwatch, creatingPanel, fmtBytes, meter, portainerShown, parseCreated, relativeAge, appRows, resourcesTable, mountsSection, appNamesSection, registryTable, containersTable, renderPanel, STALE_APPS, STARTING_APPS, wakingHtml }
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   else root.P9mPanel = api
 })(typeof window !== 'undefined' ? window : globalThis)

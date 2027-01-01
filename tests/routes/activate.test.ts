@@ -253,6 +253,25 @@ describe('/activate', () => {
     expect(redeemDevice(device_code, confirmOf(html))).toEqual({ status: 'approved', sandbox: 'p9m-k3x9q2', owner: 'alice@example.com', desktop: false, of: null, grant: expect.any(String), keys: expect.any(String) })
   })
 
+  it("the project folder's name: a new sandbox is made with it; one the user has gets it only when it has none", async () => {
+    const { setExecutorForTests } = await import('../../services/executor')
+    const call = vi.fn(async () => ({ title: 'My shop' }))
+    setExecutorForTests({ call } as never)
+    try {
+      const { user_code } = startDevice({ title: 'My shop' })
+      expect(await (await send({ code: user_code, decision: 'approve' })).text()).toMatch(/[A-Z0-9]/)
+      expect(vi.mocked(createSandboxRequest).mock.calls[0][1]).toEqual({ title: 'My shop' })
+      expect(call).not.toHaveBeenCalled()
+      const mine = startDevice({ sandbox: sandboxes.find(s => s.owner === 'alice@example.com')!.name, title: 'My shop' })
+      await send({ code: mine.user_code, decision: 'approve' })
+      expect(call).toHaveBeenCalledWith(expect.objectContaining({ sub: 'alice@example.com' }), 'sandbox.setTitle', expect.objectContaining({ title: 'My shop', onlyIfNone: true }))
+      // Not the title's fault: the project is tied all the same
+      call.mockRejectedValueOnce(new Error('down'))
+      const again = startDevice({ sandbox: sandboxes.find(s => s.owner === 'alice@example.com')!.name, title: 'My shop' })
+      expect((await send({ code: again.user_code, decision: 'approve' })).status).toBe(200)
+    } finally { setExecutorForTests(null) }
+  })
+
   it('the audit log: the approver from the browser session, the sandbox, new when the approval created it', async () => {
     const { tempAuditLog } = await import('../helpers/auditLog')
     const log = tempAuditLog()

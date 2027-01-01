@@ -1,3 +1,5 @@
+import { TITLE_FILE } from '../title'
+import { titleText } from '../titleWrite'
 import { inactiveGrants, parseGrant } from '../appNames'
 import { takeDownNow } from '../executor/takeDown'
 import { hostResources } from '../docker'
@@ -253,6 +255,7 @@ async function look(found: Found, { oldServerIsGone, owner: named }: LookOpts, d
   const files: Plan['files'] = []
   const grants = grantsOf(await read('app-names.json'))
   if (grants.length) files.push({ file: 'app-names.json', text: JSON.stringify({ names: grants }), mode: 0o644 })
+  if (manifest.title) files.push({ file: TITLE_FILE, text: titleText(manifest.title), mode: WEB_READS })
   const extrasText = await read('extras.json')
   const extras = extrasOf(extrasText)
   if (extras) files.push({ file: 'extras.json', text: JSON.stringify(extras), mode: WEB_READS })

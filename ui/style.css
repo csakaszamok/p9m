@@ -668,3 +668,5 @@ form:has([name="when"][value="cron"]:checked) :is(.bk-weekly, .bk-time) { displa
   .audit-fields { grid-template-columns: minmax(0, 1fr) }
   .audit-fields dd { margin-bottom: 4px }
 }
+/* A sandbox's name after its title */
+.sbx-id { font-weight: 400; font-size: .85em }

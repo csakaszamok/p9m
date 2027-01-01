@@ -913,6 +913,15 @@ describe('as a new sandbox', () => {
     expect(gw.applyMode).toHaveBeenCalledWith('p9m-new2')
     gw.gatewayOf.mockImplementation(() => null)
   })
+  it('its title comes with it; one that cannot be a title is left out', async () => {
+    const { titleOf } = await import('../../../services/title')
+    Object.assign(manifest, { title: 'Webáruház' })
+    await asNew()
+    expect(titleOf(NEW)).toBe('Webáruház')
+    Object.assign(manifest, { title: 'a\u202eb' })
+    await asNew('new2')
+    expect(titleOf('p9m-new2')).toBe('')
+  })
   it('a backup without them, or with damaged ones: the new sandbox keeps its own', async () => {
     await asNew()
     expect(fs.existsSync(path.join(sandboxDir(NEW)!, 'egress.json'))).toBe(false)

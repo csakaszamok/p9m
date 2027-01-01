@@ -339,7 +339,7 @@ async function pack(name, opts) {
       die(`${name} was woken during the copy (a visit to its address does that), so the copy was thrown away. Run this again.`)
     }
     fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({
-      format: 1, source: name, owner: info.owner, runtime: info.runtime, template: info.template, image: sourceImage(name),
+      format: 1, source: name, owner: info.owner, ...(info.title ? { title: info.title } : {}), runtime: info.runtime, template: info.template, image: sourceImage(name),
       limits: info.limits ?? null, disk: diskForCopy(sourceFile(name, 'docker-compose.yml'), info.disk), idle_timeout: info.idle_timeout ?? null, deep_sleep_after: info.deep_sleep_after ?? null,
       copied_at: new Date().toISOString(), via: claim.json.via, secrets_excluded: true, files, ...(mounts?.length ? { mounts } : {}), ...(ports ? { ports } : {}), ...(egress ? { egress } : {}),
     }, null, 2), { mode: 0o600 })
@@ -376,6 +376,7 @@ async function unpack(id, opts) {
   const m = manifest.limits?.memory
   const created = await apiOk('POST', '/sandboxes', {
     owner: opts.owner ?? manifest.owner, runtime: manifest.runtime, template: manifest.template, create_inner_stack: false,
+    ...(manifest.title ? { title: manifest.title } : {}),
     ...(manifest.limits ? { cpus: manifest.limits.cpus, memory: `${Math.round(m / 1048576)}m` } : {}),
     ...(opts.disk || manifest.disk ? { disk: opts.disk ?? `${Math.ceil(manifest.disk / 1048576)}m` } : {}),
     ...(manifest.idle_timeout ? { idle_timeout: manifest.idle_timeout } : {}),

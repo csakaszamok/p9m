@@ -23,7 +23,8 @@ const USER_CODE_ALPHABET = 'BCDFGHJKLMNPQRSTVWXZ'
 
 type Status = 'pending' | 'working' | 'approved' | 'denied'
 /** sandbox: one of the user's to tie to; null: a new one, from template (null: the default). desktop: the Claude desktop app asks for a creator token (no sandbox, no template) */
-export interface DeviceRequest { sandbox: string | null; template: string | null; desktop: boolean; ip: string | null }
+/** title: for a sandbox that has none, e.g. the project folder's name; '' for none */
+export interface DeviceRequest { title: string; sandbox: string | null; template: string | null; desktop: boolean; ip: string | null }
 /** owner: whose token it gives; of: which sandbox of the name it is for, so that a later one is no match; grant: the login service's code for the token the approval gives, which works once; keys: another one, for the sandbox's Docker keys (not for the desktop app) */
 export interface Approval { sandbox: string | null; owner: string; of: WhichSandbox | null; grant: string; keys?: string }
 interface Entry extends DeviceRequest { userCode: string; status: Status; expires: number; tries: number; confirm?: string; approval?: Approval }
@@ -80,7 +81,7 @@ export function startDevice(req: Partial<DeviceRequest> = {}, now = Date.now()):
   let code = newCode()
   while (userCodes.has(code)) code = newCode()
   const device_code = crypto.randomBytes(32).toString('base64url')
-  devices.set(device_code, { sandbox: req.sandbox ?? null, template: req.template ?? null, desktop: req.desktop ?? false, ip, userCode: code, status: 'pending', expires: now + DEVICE_TTL_MS, tries: 0 })
+  devices.set(device_code, { title: req.title ?? '', sandbox: req.sandbox ?? null, template: req.template ?? null, desktop: req.desktop ?? false, ip, userCode: code, status: 'pending', expires: now + DEVICE_TTL_MS, tries: 0 })
   userCodes.set(code, device_code)
   byAddress.set(ip, (byAddress.get(ip) ?? new Set()).add(device_code))
   return { device_code, user_code: pretty(code) }
@@ -89,7 +90,7 @@ export function startDevice(req: Partial<DeviceRequest> = {}, now = Date.now()):
 /** What the approval page shows for a user code; null when unknown or expired */
 export function deviceByUserCode(userCode: string, now = Date.now()): DeviceRequest & { status: Status } | null {
   const f = byUserCode(userCode, now)
-  return f ? { sandbox: f[1].sandbox, template: f[1].template, desktop: f[1].desktop, ip: f[1].ip, status: f[1].status } : null
+  return f ? { title: f[1].title, sandbox: f[1].sandbox, template: f[1].template, desktop: f[1].desktop, ip: f[1].ip, status: f[1].status } : null
 }
 
 /** Takes a pending code for an approval that takes a while (a create, new Docker keys): a second click finds it busy */

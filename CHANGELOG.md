@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- **A sandbox can have a title:** what you call it, up to 60 characters in any language, shown before its name in the lists, on its page and in the questions, and found by the search. Give it in **New sandbox**, or on its page under **Details**, any time; nothing restarts. It is optional, and addresses, commands and the API go by the name as before. It stays with the sandbox asleep, in its backups, copies and archive. `/p9m:init` gives one that has none the project folder's name. In the API it is `title`, set with `PUT /sandboxes/:name/title` (`set_sandbox_title` over MCP) ([Titles](docs/web-ui.md#titles)).
+
 ## [0.29.16-preview] - 2027-01-01
 
 Metrics for Prometheus with a dashboard for Grafana, and copying out of the browser terminal with Ctrl+C. Take this release's `docker-compose.yml`.

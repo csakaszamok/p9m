@@ -155,6 +155,7 @@ export const ACCESS: Record<OpName, Who> = {
   'claudeLogin.forget': 'named',
   'claudeLogin.refresh': 'named',
 
+  'sandbox.setTitle': 'named',
   'sandbox.setAppNames': 'admin',
   'sandbox.setPorts': 'named',
   'sandbox.lock': 'named',

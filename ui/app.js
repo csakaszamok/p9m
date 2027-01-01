@@ -25,6 +25,9 @@ async function api(path, options = {}) {
 // Sandboxes are <prefix>-<name> (p9m by default).
 const prefix = document.body.dataset.prefix || 'p9m'
 const shortName = n => n.startsWith(`${prefix}-`) ? n.slice(prefix.length + 1) : n
+/** The title the list has for a sandbox, if it has one; and its title with its name, for a question */
+const titleOf = name => sandboxes.find(s => s.name === name)?.title
+const called = name => P9mPanel.nameText(name, titleOf(name), shortName)
 const age = iso => {
   const t = Date.parse(iso); if (isNaN(t)) return ''
   // The browser's clock can be a little behind the server's: never show a negative age
@@ -131,8 +134,8 @@ function drawRows() {
   moreOf($('[data-rows]'), view, 'sandboxes')
   $('[data-rows]').innerHTML = rows.length ? rows.map(s => `
     <tr data-name="${esc(s.name)}"${pending.has(s.name) || busy.has(s.name) || ticked.has(s.name) || s.name === openedLast || P9mPanel.mustShow(s) ? ' data-keep' : ''}>
-      <td class="pick"><label><input type="checkbox" data-pick="${esc(s.name)}" aria-label="Select ${esc(shortName(s.name))}"${ticked.has(s.name) ? ' checked' : ''}${s.status === 'creating' || busy.has(s.name) ? ' disabled' : ''}></label></td>
-      <td><a href="${esc(P9mDetails.address(location.pathname, s.name))}" data-open="${esc(s.name)}"><strong>${esc(shortName(s.name))}</strong></a></td>
+      <td class="pick"><label><input type="checkbox" data-pick="${esc(s.name)}" aria-label="Select ${esc(P9mPanel.nameText(s.name, s.title, shortName))}"${ticked.has(s.name) ? ' checked' : ''}${s.status === 'creating' || busy.has(s.name) ? ' disabled' : ''}></label></td>
+      <td><a href="${esc(P9mDetails.address(location.pathname, s.name))}" data-open="${esc(s.name)}"><strong>${P9mPanel.nameHtml(s.name, s.title, shortName)}</strong></a></td>
       ${view === 'all' ? `<td>${esc(s.owner === 'admin' ? 'admin API' : s.owner)}</td>` : ''}
       <td>${busy.has(s.name)
         ? `<span class="status starting">${waking.has(s.name) ? P9mPanel.wakingHtml(waking.get(s.name).from, waking.get(s.name).since) : esc(ACTIONS[busy.get(s.name)].row)}</span>`
@@ -177,7 +180,7 @@ async function groupAct(action) {
   if (!names.length) return
   if (action === 'delete') {
     const one = names.length === 1
-    if (!await confirmDialog(`Archive ${one ? shortName(names[0]) : `these ${names.length} sandboxes: ${names.map(shortName).join(', ')}`}? ${one ? 'It disappears' : 'They disappear'} from the list; configuration and data are ${P9mPanel.keptAs(document.body.dataset.archiveDays)}.`, 'Archive')) return
+    if (!await confirmDialog(`Archive ${one ? called(names[0]) : `these ${names.length} sandboxes: ${names.map(called).join(', ')}`}? ${one ? 'It disappears' : 'They disappear'} from the list; configuration and data are ${P9mPanel.keptAs(document.body.dataset.archiveDays)}.`, 'Archive')) return
     // The list went on while the question was open: never more than what it named
     const now = P9mPanel.groupOf(action, sandboxes, busy)
     names = names.filter(n => now.includes(n))
@@ -834,10 +837,10 @@ function actError(text) {
 }
 
 // The details page in place of the list (ui/details.js keeps the address), and the breadcrumb's last part: the sandbox shown
-function setCrumb(name) {
+function setCrumb(name, title = titleOf(name)) {
   const crumbs = $('[data-crumbs]'); if (!crumbs) return
   for (const el of crumbs.querySelectorAll('[data-crumb-name], [data-crumb-sep]')) el.remove()
-  if (name) crumbs.insertAdjacentHTML('beforeend', `<span data-crumb-sep> › </span><span data-crumb-name aria-current="page">${esc(shortName(name))}</span>`)
+  if (name) crumbs.insertAdjacentHTML('beforeend', `<span data-crumb-sep> › </span><span data-crumb-name aria-current="page">${esc(P9mPanel.nameText(name, title, shortName))}</span>`)
 }
 const listTitle = document.title
 /** Draws the page's content; the heading or the tab that had the focus gets it back. */
@@ -869,7 +872,7 @@ function showDetails(name) {
   $('[data-list]').hidden = true
   $('[data-details]').hidden = false
   setCrumb(name)
-  document.title = `${shortName(name)} · ${listTitle}`
+  document.title = `${called(name)} · ${listTitle}`
   let drawn
   // Opened by its address: the list is on its way (initSandboxes shows it then)
   if (!firstList) drawPanel(P9mPanel.loadingPanel({ name, status: '' }, { shortName }))
@@ -949,6 +952,9 @@ async function showPanel(name) {
   renderedName = name
   renderedJSON = sJSON
   renderedTimes = times
+  // Renamed meanwhile, or opened before the list was there
+  setCrumb(name, s.title)
+  document.title = `${P9mPanel.nameText(name, s.title, shortName)} · ${listTitle}`
   drawPanel(P9mPanel.renderPanel(s, { isAdmin, me, shortName, tab: panelTab, protocol: document.body.dataset.appProtocol || location.protocol, simple: simpleView(), docker: s.docker !== false, apps: s.app_source }))
   if (s.app_source === 'declared') void loadPorts(name)
   if (panelTab === 'registry') void loadRegistry(name)
@@ -1046,11 +1052,12 @@ async function act(action) {
     return
   }
   if (action === 'sleep') return openSleepDialog()
+  if (action === 'title') return openTitleDialog(name)
   if (action === 'resources') return openResourceDialog()
   if (action === 'token') return $('[data-token-dialog]') ? openTokenDialog(name) : location.reload()
   if (action === 'compose') return $('[data-compose-dialog]') ? openComposeDialog(name) : location.reload()
-  if (action === 'delete' && !await confirmDialog(`Archive ${shortName(name)}? It disappears from the list; its configuration and data are ${P9mPanel.keptAs(document.body.dataset.archiveDays)}.`, 'Archive')) return
-  if (action === 'lock' && !await confirmDialog(`Lock ${shortName(name)}? Once it sleeps, nothing wakes it until you unlock it. A running sandbox runs on until then.`, 'Lock')) return
+  if (action === 'delete' && !await confirmDialog(`Archive ${called(name)}? It disappears from the list; its configuration and data are ${P9mPanel.keptAs(document.body.dataset.archiveDays)}.`, 'Archive')) return
+  if (action === 'lock' && !await confirmDialog(`Lock ${called(name)}? Once it sleeps, nothing wakes it until you unlock it. A running sandbox runs on until then.`, 'Lock')) return
   if (action === 'remove-claude-login' && !await confirmDialog(`Remove the Claude login from ${shortName(name)}? Claude Code in it asks you to sign in again, and logins to its MCP servers go too. Settings and conversations stay. End running Claude sessions first: they can write it back.`, 'Remove')) return
   if (busy.has(name)) return // the same action started while the question was open
   const panel = $('[data-panel]')
@@ -1239,6 +1246,29 @@ async function submitResources(ev) {
   } catch (e) {
     const err = $('[data-resource-error]'); err.textContent = e.message; err.hidden = false
   } finally { btn.disabled = false }
+}
+
+// ---------- a sandbox's title ----------
+let titleFor = null
+function openTitleDialog(name) {
+  const form = $('[data-caption-form]')
+  titleFor = name
+  form.elements.title.value = titleOf(name) ?? ''
+  $('[data-caption-name]').textContent = shortName(name)
+  $('[data-caption-error]').hidden = true
+  $('[data-caption-dialog]').showModal()
+}
+async function submitTitle(ev) {
+  if (ev.submitter?.value !== 'save') return
+  ev.preventDefault()
+  const name = titleFor, err = $('[data-caption-error]')
+  ev.submitter.disabled = true
+  try {
+    await api(`/sandboxes/${encodeURIComponent(name)}/title`, { method: 'PUT', body: JSON.stringify({ title: ev.target.elements.title.value }) })
+    $('[data-caption-dialog]').close()
+    await loadList()
+    await showPanel(name)
+  } catch (e) { err.textContent = e.message; err.hidden = false } finally { ev.submitter.disabled = false }
 }
 
 function openSleepDialog() {
@@ -1506,6 +1536,13 @@ function initSandboxes() {
   $('[data-templates]').addEventListener('change', e => showTemplateStack(e.target.value))
   $('[data-runtimes]').addEventListener('change', applyRuntime)
   $('[data-sleep-form]').addEventListener('submit', submitSleep)
+  $('[data-caption-form]').addEventListener('submit', submitTitle)
+  // Enter in a title is the blue button's: the browser would press the form's first one, Cancel, and lose what was typed
+  for (const form of [$('[data-caption-form]'), $('[data-new-form]')]) form.elements.title.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' || e.isComposing) return
+    e.preventDefault()
+    form.requestSubmit(form.querySelector('button.primary'))
+  })
   $('[data-resource-form]').addEventListener('submit', submitResources)
   initTokenDialog()
   initExportDialog()
@@ -1757,8 +1794,8 @@ function drawArchives() {
   $('[data-archive-head]').innerHTML = archives.length ? P9mPanel.headRow('archives', cols, sorts.archives).replace('<tr>', '<tr><th class="pick"><label><input type="checkbox" data-archive-pick-all aria-label="Select all archives shown"></label></th>') : ''
   moreOf($('[data-archive-rows]'), 'archives', 'archived sandboxes')
   $('[data-archive-rows]').innerHTML = archives.length ? P9mPanel.sortRows(archives, cols, sorts.archives).map(a => `<tr${archivesTicked.has(a.id) ? ' data-keep' : ''}>
-      <td class="pick"><label><input type="checkbox" data-archive-pick="${esc(a.id)}" aria-label="Select ${esc(shortName(a.name))}"${archivesTicked.has(a.id) ? ' checked' : ''}></label></td>
-      <td>${esc(shortName(a.name))}${a.leftover ? ' <span class="muted" title="It was only half there when it was deleted: its data, without its settings">(data only)</span>' : ''}${a.parts ? ' <span class="muted" title="It was not removed at the first try: another archive of this name may have the rest of its data">(in parts)</span>' : ''}</td>${isAdmin ? `<td>${esc(a.owner)}</td>` : ''}
+      <td class="pick"><label><input type="checkbox" data-archive-pick="${esc(a.id)}" aria-label="Select ${esc(P9mPanel.nameText(a.name, a.title, shortName))}"${archivesTicked.has(a.id) ? ' checked' : ''}></label></td>
+      <td>${P9mPanel.nameHtml(a.name, a.title, shortName)}${a.leftover ? ' <span class="muted" title="It was only half there when it was deleted: its data, without its settings">(data only)</span>' : ''}${a.parts ? ' <span class="muted" title="It was not removed at the first try: another archive of this name may have the rest of its data">(in parts)</span>' : ''}</td>${isAdmin ? `<td>${esc(a.owner)}</td>` : ''}
       <td>${esc(new Date(a.archived_at).toLocaleString())}</td><td>${esc(archiveSize(a))}</td><td>${esc(P9mPanel.archiveKept(a)) || '<span class="muted">—</span>'}</td>${goes ? `<td>${a.deletes_at ? `${esc(new Date(a.deletes_at).toLocaleDateString())} <span class="muted goes">(${esc(P9mPanel.goesIn(a.deletes_at))})</span>` : ''}</td>` : ''}
       <td><button class="danger" data-archive-delete="${esc(a.id)}">Delete…</button></td></tr>`).join('') : `<tr><td class="muted">No archived sandboxes.</td></tr>`
 }
@@ -1776,14 +1813,14 @@ function initArchived() {
     form.reset()
     err.hidden = true
     says('')
-    $('[data-archive-name]').textContent = one ? shortName(a.name) : `${all.count} archived sandboxes`
+    $('[data-archive-name]').textContent = one ? P9mPanel.nameText(a.name, a.title, shortName) : `${all.count} archived sandboxes`
     $('[data-archive-ask]').textContent = one ? 'Type its name,' : 'Type how many they are,'
     $('[data-archive-type]').textContent = one ? shortName(a.name) : all.count
     $('[data-archive-one]').hidden = !one
     $('[data-archive-several]').hidden = one
     $('[data-archive-size]').textContent = archiveSize(a)
     $('[data-archive-at]').textContent = new Date(a.archived_at).toLocaleString()
-    $('[data-archive-names]').innerHTML = one ? '' : list.map(x => `<li>${esc(shortName(x.name))}${x.parts ? ' (in parts)' : ''} <span class="muted">${isAdmin ? `${esc(x.owner)}, ` : ''}${esc(new Date(x.archived_at).toLocaleDateString())}, ${esc(archiveSize(x))}</span></li>`).join('')
+    $('[data-archive-names]').innerHTML = one ? '' : list.map(x => `<li>${esc(P9mPanel.nameText(x.name, x.title, shortName))}${x.parts ? ' (in parts)' : ''} <span class="muted">${isAdmin ? `${esc(x.owner)}, ` : ''}${esc(new Date(x.archived_at).toLocaleDateString())}, ${esc(archiveSize(x))}</span></li>`).join('')
     $('[data-archive-sizes]').textContent = `${all.size}${all.unknown ? ' and those of unknown size' : ''}`
     $('[data-archive-parts]').hidden = !(one && all.parts)
     $('[data-archive-parts-several]').hidden = one || !all.parts

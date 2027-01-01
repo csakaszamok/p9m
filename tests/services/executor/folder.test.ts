@@ -66,6 +66,18 @@ describe('sandbox.setPorts', () => {
   })
 })
 
+it('sandbox.setTitle writes it, leaves one that is there when asked to, and checks it itself', async () => {
+  const { titleOf } = await import('../../../services/title')
+  const set = (a: { title: string; onlyIfNone?: boolean }) => executor().call(admin, 'sandbox.setTitle', { name: 'p9m-vm', ...a })
+  expect(await set({ title: 'My folder', onlyIfNone: true })).toEqual({ title: 'My folder' })
+  expect(await set({ title: 'Other', onlyIfNone: true })).toEqual({ title: 'My folder' })
+  expect(await set({ title: ' Shop ' })).toEqual({ title: 'Shop' })
+  await expect(set({ title: 'a\nb' })).rejects.toMatchObject({ status: 400 })
+  expect(titleOf('p9m-vm')).toBe('Shop')
+  expect(await set({ title: '' })).toEqual({ title: '' })
+  expect(titleOf('p9m-vm')).toBe('')
+})
+
 it('sandbox.setAppNames writes the names', async () => {
   await executor().call(admin, 'sandbox.setAppNames', { name: 'p9m-vm', grants: ['shop', 'shop-*'] })
   expect(readGrants('p9m-vm')).toEqual(['shop', 'shop-*'])

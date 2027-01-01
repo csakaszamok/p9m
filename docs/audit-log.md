@@ -66,6 +66,7 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 | `egress.request` | An address is asked for, over the API or MCP (`by`: `api`) or from inside the sandbox (`by`: `inside`, recorded as `system`): only a new request, not one asked again before anyone acted on it, at most 50 a day per sandbox (`host`, `reason`: as the waiting list keeps it, at most 200 characters) |
 | `egress.settings` | The admin saves Settings → Outgoing traffic (`base`: how many; `never`: how many, then the list, cut at 512 characters; `new_mode`, `owners_may_monitor`) |
 | `egress.blocked` | A sandbox's gateway refused a destination (`host`, `port`, `reason`), recorded as `system`: the first refusal of a destination a day, at most 50 a day per sandbox |
+| `sandbox.title` | The owner or the admin gives it a [title](web-ui.md#titles), or takes it away (`title`) |
 | `sandbox.app_names.update` | The admin grants or changes its app names (`names`) |
 | `sandbox.ports.update` | A VM sandbox's declared ports are replaced (`ports`: how many at each level, then each as `name:port/type` and who may open it, `public`, `certificate`, `domain`, `owner` or `invited(n)` with the number invited, the most open first, e.g. `1 public, 2 owner: web:8080/http public, …`; `none` for an empty list) |
 | `sandbox.app_ticket.create` | A one-time link to one of its non-public apps is made (`app`) |

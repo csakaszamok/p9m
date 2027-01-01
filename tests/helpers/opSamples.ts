@@ -20,7 +20,7 @@ export const SAMPLE: Record<OpName, unknown> = {
   'sandbox.createGeneratedKey': { name: 'p9m-a' }, 'sandbox.generatedKey': { name: 'p9m-a' }, 'claudeCode.keys': { name: 'p9m-a', liveTokens: [] }, 'dockerKeys.rotate': { name: 'p9m-a', restart: false }, 'dockerKeys.forGateway': { name: 'p9m-a', pass: '{"to":"k","program":"p9m-a"}.sig' },
   'copyConsent.set': { name: 'p9m-a', grant: true }, 'copyConsent.take': { name: 'p9m-a' },
   'claudeLogin.forget': { name: 'p9m-a' }, 'claudeLogin.refresh': { name: 'p9m-a' },
-  'sandbox.setAppNames': { name: 'p9m-a', grants: [] }, 'sandbox.setPorts': { name: 'p9m-a', reload: false },
+  'sandbox.setTitle': { name: 'p9m-a', title: 'Shop' }, 'sandbox.setAppNames': { name: 'p9m-a', grants: [] }, 'sandbox.setPorts': { name: 'p9m-a', reload: false },
   'sandbox.lock': { name: 'p9m-a' }, 'sandbox.unlock': { name: 'p9m-a' },
   'files.list': { name: 'p9m-a', path: '/root' }, 'files.readText': { name: 'p9m-a', path: '/root/a' }, 'files.mkdir': { name: 'p9m-a', path: '/root/d' },
   'files.remove': { name: 'p9m-a', path: '/root/a' }, 'claudeCode.up': { name: 'p9m-a' }, 'inner.apps': { name: 'p9m-a' }, 'inner.containers': { name: 'p9m-a' }, 'inner.volumes': { name: 'p9m-a' }, 'inner.keys': { name: 'p9m-a' },

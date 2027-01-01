@@ -117,7 +117,10 @@ same).
 ## 2. Ask for a code
 
 `POST /device/code` (no token needed), with a body of what was asked for: `{"sandbox":"<sandbox>"}` for one the
-user has, `{"template":"<template>"}` for a new one from a template, `{}` for a new one:
+user has, `{"template":"<template>"}` for a new one from a template, `{}` for a new one. Add `"title":"<folder>"`, the name of
+the project's root folder alone (`My shop`, not its path), which the user then sees beside a sandbox that has no title
+yet. Only when it is made of letters, digits, spaces, `.`, `_` and `-`; with any other character leave `title` out (a
+quote in it would break the command). An older Purgatorium ignores it:
 
 ```sh
 curl -sS -X POST -H "Content-Type: application/json" -d '<body>' "<address>/device/code"

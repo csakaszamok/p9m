@@ -1752,3 +1752,26 @@ describe('several sandboxes of the list at once', () => {
     expect(P.groupResult('woken', 0, [{ name: 'a', message: 'no room' }])).toBe('a: no room')
   })
 })
+
+describe("a sandbox's title", () => {
+  const short = (n: string) => n.replace(/^p9m-/, '')
+  const s = { name: 'p9m-k3x9q2', title: '<i>Webáruház</i>', status: 'running' }
+  it('stands before its name, as text; without one the name stands alone', () => {
+    expect(P.nameHtml(s.name, s.title, short)).toBe('<bdi>&lt;i&gt;Webáruház&lt;/i&gt;</bdi> <span class="muted sbx-id">k3x9q2</span>')
+    expect([P.nameHtml(s.name, undefined, short), P.nameText(s.name, undefined, short), P.nameText(s.name, 'Shop', short)]).toEqual(['k3x9q2', 'k3x9q2', 'Shop (k3x9q2)'])
+  })
+  it('is found by the search and sorted by', () => {
+    expect([P.matchesFilter(s, 'webáru'), P.matchesFilter(s, 'k3x9'), P.matchesFilter(s, 'blog')]).toEqual([true, true, false])
+    const name = P.sandboxColumns('mine', short)[0]
+    expect([name.value(s), name.value({ name: 'p9m-a' })]).toEqual([s.title, 'a'])
+  })
+  it('is in the heading, and changed on the Details tab', () => {
+    const html = P.renderPanel({ ...s, tunnel_urls: [], apps: [] }, { isAdmin: false, me: 'a', shortName: short, tab: 'settings', protocol: 'https:' })
+    expect(html).toMatch(/<h1 id="details-title"[^>]*><bdi>&lt;i&gt;Webáruház/)
+    expect(html).toContain('data-act="title">Change…')
+    expect(html).not.toContain('<i>Webáruház')
+  })
+  it('is sent by the New dialog only when typed', () => {
+    expect([P.newSandboxBody({ title: ' Shop ' }, true, {}), P.newSandboxBody({ title: '  ' }, true, {})]).toEqual([{ create_inner_stack: true, title: 'Shop' }, { create_inner_stack: true }])
+  })
+})

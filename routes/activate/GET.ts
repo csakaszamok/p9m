@@ -1,3 +1,4 @@
+import { titleOf } from '../../services/title'
 import { escapeHtml, pageSession } from '../../services/ui/layout'
 import { activatePage, displayCode, expiredPage, fullSandboxName, messagePage, newSandboxTemplate, statusPage } from '../../services/ui/activatePage'
 import { cookieHeader } from '../../services/cookies'
@@ -50,17 +51,20 @@ export default audited('GET activate', async (req: Request): Promise<Response> =
       throwSignIn(err)
       return messagePage(`You have no sandbox named ${rawNameOf(fullSandboxName(device.sandbox)) ?? device.sandbox}: run /p9m:init without a name for a new one.`, 403, 'error')
     }
-    what = `Claude Code asks for access to <b>${escapeHtml(rawNameOf(fixed.name) ?? fixed.name)}</b>: a token for this sandbox only and its Docker keys, written into the project's <code>.p9m</code> folder.`
+    const has = titleOf(fixed.name)
+    if (!has && device.title) note = `<p class="muted">It gets the title <bdi>${escapeHtml(device.title)}</bdi>: change it on its page any time.</p>`
+    what = `Claude Code asks for access to <b>${escapeHtml(rawNameOf(fixed.name) ?? fixed.name)}</b>${has ? ` (<bdi>${escapeHtml(has)}</bdi>)` : ''}: a token for this sandbox only and its Docker keys, written into the project's <code>.p9m</code> folder.`
     if (dockerAccessState(fixed.name) !== 'ready') {
       approve = ENABLE
       busy = 'Turning on Docker access…'
-      if (fixed.status !== 'deep_sleep') note = '<p class="muted">The sandbox restarts to turn on Docker access (~30 s).</p>'
+      if (fixed.status !== 'deep_sleep') note += '<p class="muted">The sandbox restarts to turn on Docker access (~30 s).</p>'
     }
   } else {
     what = `Claude Code asks for a new sandbox from the <b>${escapeHtml(newSandboxTemplate(device.template))}</b> template: a token for it only and its Docker keys, written into the project's <code>.p9m</code> folder.`
     approve = 'Create and approve'
     busy = 'Creating the sandbox…'
-    note = '<p class="muted">Creating it takes up to a minute: keep this page open.</p>'
+    if (device.title) note = `<p class="muted">Its title will be <bdi>${escapeHtml(device.title)}</bdi>: change it on its page any time.</p>`
+    note += '<p class="muted">Creating it takes up to a minute: keep this page open.</p>'
   }
   // Asked for from another network than this browser's: most likely someone else's code
   const here = clientIp(req)

@@ -26,7 +26,7 @@ export interface RemovedName { name: string; owner: string | null; removed_at?: 
  * An archived (deleted) sandbox. id: its folder's name; size: in bytes, null when it cannot be told; leftover: what was
  * left of a half-deleted one, without its settings; images: some are left under its name, until images_until (none: for ever); backups: how many are kept
  */
-export interface ArchivedSandbox { id: string; name: string; owner: string; archived_at: string; size: number | null; template?: string; runtime?: string; parts?: true; leftover?: true; images: boolean; images_until?: string; backups: number; deletes_at?: string }
+export interface ArchivedSandbox { id: string; name: string; owner: string; archived_at: string; size: number | null; title?: string; template?: string; runtime?: string; parts?: true; leftover?: true; images: boolean; images_until?: string; backups: number; deletes_at?: string }
 /**
  * What an owner has, in bytes. images: of the sandboxes they have; removed_images: of those they had, until
  * removed_images_until, when the last of them go (missing: some do not go by themselves)

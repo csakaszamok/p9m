@@ -6,6 +6,19 @@ import type { Caller } from '../types'
 /** frpc in the machine reads its include files again (foxglove -sysbox-vm: /run/p9m/frpc.toml, admin API on 127.0.0.1). */
 const RELOAD = ['/p9m/bin/frpc', 'reload', '-c', '/run/p9m/frpc.toml']
 
+const setTitle: Handler<'sandbox.setTitle'> = async (_caller, { name, title, onlyIfNone }) => {
+  const { cleanTitle, titleIn } = await import('../../title'), { writeTitleTo } = await import('../../titleWrite')
+  const { sandboxDir } = await import('../../sandboxPaths')
+  const t = cleanTitle(title)
+  if ('error' in t) throw new ExecutorError(400, t.error)
+  const dir = sandboxDir(name)
+  if (!dir) throw new ExecutorError(404, `Sandbox not found: ${name}`)
+  const has = titleIn(dir)
+  if (onlyIfNone && has) return { title: has }
+  writeTitleTo(dir, t.title)
+  return { title: t.title }
+}
+
 /** Checked and written with nothing awaited in between: two at once each see what the other wrote */
 const setAppNames: Handler<'sandbox.setAppNames'> = async (_caller, { name, grants }) => {
   const { grantContextOf, validateGrants, writeGrants } = await import('../../appNames')
@@ -52,4 +65,4 @@ const { removeLock } = await import('../../lockWrite')
     .catch(err => console.error(`[egress] ${name}: ${err instanceof Error ? err.message : err}`))
 }
 
-export const folderOps = { 'sandbox.setAppNames': setAppNames, 'sandbox.setPorts': setPorts, 'sandbox.lock': lock, 'sandbox.unlock': unlock }
+export const folderOps = { 'sandbox.setTitle': setTitle, 'sandbox.setAppNames': setAppNames, 'sandbox.setPorts': setPorts, 'sandbox.lock': lock, 'sandbox.unlock': unlock }

@@ -116,6 +116,7 @@ describe("the routes a user's browser session may call", () => {
       'PUT /me/theme',
       'PUT /sandboxes/some-name/backups',
       'PUT /sandboxes/some-name/ports',
+      'PUT /sandboxes/some-name/title',
     ])
   })
   it('a fixed route under /sandboxes is no sandbox', () => {

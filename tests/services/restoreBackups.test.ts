@@ -352,6 +352,12 @@ describe('restore', () => {
     expect(fs.readdirSync(dirOf('p9m-shop', 'other@x'))).toEqual(['docker-compose.yml'])
   })
 
+  it('brings its title back', async () => {
+    backedUp(1, { manifest: { title: 'Shop, test' } })
+    expect((await restore(['p9m-shop']))[0].ok).toBe(true)
+    expect(JSON.parse(read('p9m-shop', 'title.json'))).toEqual({ title: 'Shop, test' })
+  })
+
   it('refuses a sandbox whose template this server does not have, clearly, and goes on', async () => {
     backedUp(1, { manifest: { template: 'gone-template' } })
     backedUp(2, { backupId: ID2, name: 'p9m-blog' })
