@@ -36,7 +36,7 @@ export const KEEPS_LIST: ReadonlySet<OpName> = new Set<OpName>([
   'host.info', 'host.webNetworks',
   'backup.config', 'backup.view', 'backup.brief', 'backup.overview', 'backup.page',
   'egress.dropped', 'egress.gatewayStarted', 'egress.ping',
-  'inner.apps', 'inner.containers', 'inner.volumes', 'inner.keys', 'claudeLogin.refresh', 'files.list', 'files.readText', 'sandbox.generatedKey', 'dockerKeys.forGateway',
+  'inner.apps', 'inner.containers', 'inner.volumes', 'inner.inUse', 'inner.keys', 'claudeLogin.refresh', 'files.list', 'files.readText', 'sandbox.generatedKey', 'dockerKeys.forGateway',
   'audit.drain', 'events.drain', 'sandbox.removalPending', 'registry.token', 'registry.usage', 'registry.gone', 'names.removed', 'archive.delete',
 ])
 

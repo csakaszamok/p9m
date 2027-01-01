@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import net from 'node:net'
@@ -32,25 +32,34 @@ describe("the script of a container's shell", () => {
   })
 
   describe.skipIf(!linux)('and the ones left behind', () => {
+    // A folder of its own in place of /tmp: these scripts end every other terminal whose file they find, and in /tmp are
+    // those of whoever runs the tests in a browser terminal of p9m
+    const own = fs.mkdtempSync(path.join(os.tmpdir(), 'left-shells-'))
+    afterAll(() => fs.rmSync(own, { recursive: true, force: true }))
+    const at = (n: string) => `${own}/.p9m-term-r${n}-${process.pid}`
+    function shellAt(file: string, then: string): string {
+      const script = CONTAINER_SHELL(file.replace(`${own}/`, '/tmp/'), then).replaceAll('/tmp/.p9m-term-r', `${own}/.p9m-term-r`)
+      if (script.includes('/tmp/.p9m-term-r')) throw new Error('it would end the terminals of this computer')
+      return script
+    }
     /** A shell as it was opened by a reader: its pid file is this one */
     async function open(file: string): Promise<ChildProcess> {
-      const c = spawn('sh', ['-c', CONTAINER_SHELL(file, 'exec sleep 60')], { detached: true, stdio: 'ignore' })
+      const c = spawn('sh', ['-c', shellAt(file, 'exec sleep 60')], { detached: true, stdio: 'ignore' })
       closers.push(() => { c.kill('SIGKILL'); fs.rmSync(file, { force: true }) })
       await vi.waitFor(() => expect(fs.readFileSync(file, 'utf8')).toMatch(/^\d+ \d+\n$/), 5000)
       return c
     }
-    const at = (n: string) => `/tmp/.p9m-term-r${n}-${process.pid}`
 
     it('are ended by the next shell of a later start; those of its own start, and another program that has the number now, are not', async () => {
       const left = await open(at('old1')), same = await open(at('new1')), other = spawn('sleep', ['60'], { detached: true, stdio: 'ignore' })
       closers.push(() => { other.kill('SIGKILL') })
       fs.writeFileSync(at('old2'), `${other.pid} 1\n`)
       for (const [i, odd] of ['', '1 1\n', '-1 1\n', '0 0\n', 'x y\n', '$(id) 1\n'].entries()) fs.writeFileSync(at(`odd${i}`), odd)
-      expect(run(CONTAINER_SHELL(`${at('new1')}b`, 'echo there'))).toBe('there')
+      expect(run(shellAt(`${at('new1')}b`, 'echo there'))).toBe('there')
       await vi.waitFor(() => expect(left.signalCode).toBe('SIGHUP'), 5000)
       await wait(100)
       expect([same.exitCode, same.signalCode, other.exitCode, other.signalCode]).toEqual([null, null, null, null])
-      expect(fs.readdirSync('/tmp').filter(f => f.startsWith('.p9m-term-r') && f.endsWith(String(process.pid)))).toEqual([path.basename(at('new1'))])
+      expect(fs.readdirSync(own).filter(f => f.startsWith('.p9m-term-r') && f.endsWith(String(process.pid)))).toEqual([path.basename(at('new1'))])
       fs.rmSync(`${at('new1')}b`, { force: true })
     })
     const SHELLS = ['dash', 'bash', 'busybox'].filter(s => { try { execFileSync('sh', ['-c', `command -v ${s}`]); return true } catch { return false } })
@@ -65,7 +74,7 @@ describe("the script of a container's shell", () => {
     })
     it.each(SHELLS)('%s: a closed terminal ends its shell and what runs in it, of a container and the sandbox\'s own; also when its file is written a moment later', async shell => {
       for (const [i, script] of [hupScript, hupOf].entries()) {
-        const file = at(`late${i}`), c = spawn('sh', ['-c', `sleep 0.4; ${CONTAINER_SHELL(file, 'sleep 60 & wait')}`], { detached: true, stdio: 'ignore' })
+        const file = at(`late${i}`), c = spawn('sh', ['-c', `sleep 0.4; ${shellAt(file, 'sleep 60 & wait')}`], { detached: true, stdio: 'ignore' })
         closers.push(() => { try { process.kill(-c.pid!, 'SIGKILL') } catch { /* gone */ } fs.rmSync(file, { force: true }) })
         execFileSync(shell, [...(shell === 'busybox' ? ['sh'] : []), '-c', script(file)])
         await vi.waitFor(() => expect(c.signalCode).toBe('SIGHUP'), 5000)
@@ -77,7 +86,7 @@ describe("the script of a container's shell", () => {
       for (const [i, script] of [hupScript, hupOf].entries()) {
         // The shell stays (it only notes the HUP), so the kernel sends none: as in gVisor, which never does
         const file = at(`front${i}`), front = at(`sleep${i}`)
-        const inside = CONTAINER_SHELL(file, `trap : HUP; set -m; sh -c 'echo $$ > ${front}; exec sleep 60'; sleep 60`)
+        const inside = shellAt(file, `trap : HUP; set -m; sh -c 'echo $$ > ${front}; exec sleep 60'; sleep 60`)
         const c = spawn('script', ['-qec', 'exec sh -c "$INSIDE"', '/dev/null'], { env: { ...process.env, SHELL: '/bin/sh', INSIDE: inside }, stdio: ['pipe', 'ignore', 'ignore'] })
         closers.push(() => { c.kill('SIGKILL'); for (const f of [file, front]) fs.rmSync(f, { force: true }) })
         const pid = await vi.waitFor(() => { const n = Number(fs.readFileSync(front, 'utf8')); expect(n).toBeGreaterThan(1); return n }, 5000)

@@ -52,6 +52,9 @@ describe('docker-compose.yml', () => {
     expect(env.SANDBOX_MAX_IDLE_TIMEOUT).toBe('${SANDBOX_MAX_IDLE_TIMEOUT:-}')
     expect(env.SANDBOX_MAX_DEEP_SLEEP_AFTER).toBe('${SANDBOX_MAX_DEEP_SLEEP_AFTER:-}')
   })
+  it('passes how long work in a terminal keeps a sandbox awake', () => {
+    expect(compose.services.p9m.environment?.SANDBOX_WORK_AWAKE).toBe('${SANDBOX_WORK_AWAKE:-}')
+  })
   it('passes the claude-code image setting to Purgatorium (empty: the release image)', () => {
     expect(compose.services.p9m.environment?.P9M_CLAUDE_CODE_IMAGE).toBe('${P9M_CLAUDE_CODE_IMAGE:-}')
   })

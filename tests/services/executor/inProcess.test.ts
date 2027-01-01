@@ -95,6 +95,7 @@ const ALL_OPS = [
   'inner.apps',
   'inner.containers',
   'inner.volumes',
+  'inner.inUse',
   'inner.keys',
   'egress.change',
   'egress.dropped',

@@ -2,6 +2,7 @@ import { StringDecoder } from 'node:string_decoder'
 import { executor, systemCaller } from './executor'
 import { sandboxService } from './sandbox'
 import { primeSablierSession } from './wake'
+import { someoneAtTerminal } from './workWatch'
 import type { ShellHandle } from './executor/types'
 import type { TerminalResume } from './terminalResume'
 
@@ -51,7 +52,8 @@ export async function runTerminal(ws: WsLike, name: string, overrides: Partial<T
   let shell: ShellHandle | undefined
   // destroy, not end: end only closes the shell's input, the connection (and the exec) would stay open
   const end = () => { shell?.kill().catch(() => {}); shell?.stream.destroy() }
-  ws.on('close', () => { closed = true; clearInterval(keepAlive); end() })
+  someoneAtTerminal(name)
+  ws.on('close', () => { closed = true; clearInterval(keepAlive); someoneAtTerminal(name); end() })
 
   if ((await d.state(name))?.status !== 'running') {
     send({ type: 'status', text: 'waking…' })

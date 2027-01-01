@@ -12,6 +12,7 @@ import { errorPage, ERROR_PAGE_PATH } from "./services/errorPage";
 import { startSessionWatch } from "./services/sessionWatch";
 import { startKeyWatch } from "./services/sandboxKeys";
 import { startLockWatch } from "./services/lockWatch";
+import { startWorkWatch } from "./services/workWatch";
 import { startExecutorEvents } from "./services/executorEvents";
 import { requestPath } from "./services/requestPath";
 import { listRuntimes } from "./services/runtimeLoader";
@@ -353,6 +354,8 @@ startDeepSleepScheduler();
 startAccessRefresher();
 // A running sandbox without a Sablier session (started outside p9m) would never sleep: open its session
 startSessionWatch();
+// One where an agent works in a terminal nobody has open stays awake
+startWorkWatch();
 // A locked sandbox that fell asleep: its containers go, so that nothing starts it
 startLockWatch();
 // An SSH key its owner removed that is still in a sandbox: taken out
