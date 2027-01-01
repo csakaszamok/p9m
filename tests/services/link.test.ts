@@ -75,6 +75,9 @@ describe('the two ends in docker-compose.yml and link/', () => {
       expect(s.user).toMatch(/^[1-9]\d+:[1-9]\d+$/)
     }
   })
+  it('the web and the executor, which both check the names an app may be granted, know of the link, and neither its key', () => {
+    for (const s of ['p9m', 'p9m-executor']) expect([services[s].environment.LINK_DOMAIN, services[s].environment.LINK_KEY], s).toEqual(['${LINK_DOMAIN:-}', undefined])
+  })
   it('neither has the full name a sandbox may have: "link" can be one from before 0.27', () => {
     expect(STACK_SERVICES).toEqual(expect.arrayContaining(['server-link', 'server-link-to']))
     expect(STACK_SERVICES.filter(n => n.startsWith('p9m-link'))).toEqual([])

@@ -154,7 +154,9 @@ docker restart -t 1 "$P-frps" >/dev/null; until_up && pass "back after a restart
 
 # Strict on both: Traefik reads its files again
 docker run --rm --label "$P" --network none -v "$P-files:/f" "$TOOLS" sh -c 'for s in main second; do cp /f/$s-strict/console.yml /f/$s/.new && mv /f/$s/.new /f/$s/console.yml; done'
-for _ in $(seq 25); do ask inner1 443 shop-web.second.test | reached || break; sleep 0.3; done
+# Each at its own time, and the checks below are about one of them each: wait for both
+strict() { local i; for i in $(seq 25); do ask "$@" | grep -qi 'certificate required' && return 0; sleep 0.3; done; return 1; }
+strict inner1 443 shop-web.second.test || true; strict out 8443 link.main.test || echo "the main server's Traefik did not turn strict"
 ask inner1 443 shop-web.second.test | grep -qi 'certificate required' && pass "strict on the other server: a caller needs a certificate of that server" || fail "strict on the other server"
 docker rm -f "$P-frpc" >/dev/null; frpc bare "$KEY"
 refused bare && pass "strict on the main server: no link without a client certificate" || fail "strict on the main server"

@@ -578,6 +578,8 @@ services:
       HOST_ADDRESS: ${HOST_ADDRESS:-localhost}
       HOST_DOMAIN: ${HOST_DOMAIN:-lvh.me}
       APPS_DOMAIN: ${APPS_DOMAIN:-}
+      # With a link its name is Purgatorium's own, and no app may be granted it
+      LINK_DOMAIN: ${LINK_DOMAIN:-}
       PUBLIC_URL: ${PUBLIC_URL:-http://${UI_HOST:-p9m.${HOST_DOMAIN:-lvh.me}}${HTTP_PORT:+:${HTTP_PORT:-}}}
       HTTP_PORT: ${HTTP_PORT:-}
       HTTPS_PORT: ${HTTPS_PORT:-}
