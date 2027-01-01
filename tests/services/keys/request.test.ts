@@ -28,6 +28,6 @@ describe('askOf', () => {
 })
 
 it('repoOf: a name as it is typed, in the form it is compared in', () => {
-  expect(['Alice/Shop', 'alice/shop.git', 'a/b.c_d-e'].map(repoOf)).toEqual(['alice/shop', 'alice/shop', 'a/b.c_d-e'])
-  expect(['alice', 'alice/', '/shop', 'a/b/c', 'https://github.com/a/b', 'a/..', 'a/.', 'a/...git', 'a b/c', 'a/b\n', ''].map(repoOf)).toEqual(Array(11).fill(null))
+  expect(['Alice/Shop', 'alice/shop.git', 'a/b.c_d-e', 'Alice_corp/shop'].map(repoOf)).toEqual(['alice/shop', 'alice/shop', 'a/b.c_d-e', 'alice_corp/shop'])
+  expect(['alice', 'alice/', '/shop', 'a/b/c', 'https://github.com/a/b', 'a/..', 'a/.', 'a/...git', 'a b/c', 'a/b\n', '', '_a/b'].map(repoOf)).toEqual(Array(12).fill(null))
 })

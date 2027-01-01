@@ -81,6 +81,7 @@ describe("the routes a user's browser session may call", () => {
       'DELETE /sandboxes/some-name/claude-login',
       'DELETE /sandboxes/some-name/egress/entries',
       'DELETE /sandboxes/some-name/egress/refuse',
+      'DELETE /sandboxes/some-name/keys/github',
       'DELETE /sandboxes/some-name/lock',
       'GET /archives',
       'GET /certificates',
@@ -92,6 +93,7 @@ describe("the routes a user's browser session may call", () => {
       'GET /sandboxes/some-name',
       'GET /sandboxes/some-name/backups',
       'GET /sandboxes/some-name/egress',
+      'GET /sandboxes/some-name/keys',
       'GET /sandboxes/some-name/ports',
       'GET /templates',
       'GET /templates/some-name',
@@ -115,7 +117,9 @@ describe("the routes a user's browser session may call", () => {
       'POST /sandboxes/some-name/stop',
       'PUT /me/theme',
       'PUT /sandboxes/some-name/backups',
+      'PUT /sandboxes/some-name/keys/github',
       'PUT /sandboxes/some-name/ports',
+      'PUT /sandboxes/some-name/title',
     ])
   })
   it('a fixed route under /sandboxes is no sandbox', () => {

@@ -112,6 +112,31 @@ describe('http://keys.p9m/p9m/<entry>', () => {
     const t = await setUp({ far: (_, r) => { r.writeHead(401).end('no') } })
     expect(await t.ask(OWN)).toMatchObject({ status: 502, text: expect.stringContaining('Keys tab') })
   })
+  const B = { ...A, created: '2027-02-01T00:00:00Z' }
+  it.each<[string, (s: Store) => unknown, boolean]>([
+    ['removed', s => s.removeServer(A, 'office'), true],
+    ['given anew', s => s.setServer(A, 'office', { server: SERVER, sandbox: 'p9m-far', token: TOKEN, certificate: null }), true],
+    ['its sandbox removed', s => s.forget(A.name), true],
+    ['asked for by a later sandbox of its name', s => s.servers(B), true],
+    ['another entry removed', s => { s.setServer(A, 'b', { server: SERVER, sandbox: 'p9m-far', token: TOKEN, certificate: null }); s.removeServer(A, 'b') }, false],
+  ])('%s while a call is under way: it ends at once, or goes on', async (_, act, ends) => {
+    let finish!: () => void, arrived!: () => void
+    const there = new Promise<void>(r => { arrived = r })
+    const t = await setUp({ far: (_q, r) => { finish = () => r.end('late'); arrived() } })
+    const asked = t.ask(OWN)
+    await there
+    act(t.store)
+    if (!ends) finish()
+    const r = await asked
+    expect([r.status, r.text.includes('removed or changed')]).toEqual(ends ? [403, true] : [200, false])
+  })
+  it("an old GitHub token of its name that is forgotten leaves a later sandbox's servers", async () => {
+    const store = new Store()
+    store.setGithub(A, 'github_pat_' + 'x'.repeat(30), [{ repo: 'a/b', write: false }])
+    store.setServer(B, 'office', { server: SERVER, sandbox: 'p9m-far', token: TOKEN, certificate: null })
+    expect(store.github(B)).toBe(null)
+    expect(store.servers(B)).toHaveLength(1)
+  })
   it('an entry that is removed is gone at once; keys.p9m names those there are, without a token', async () => {
     const t = await setUp()
     const index = await (await fetch(`http://127.0.0.1:${t.port}/`)).text()

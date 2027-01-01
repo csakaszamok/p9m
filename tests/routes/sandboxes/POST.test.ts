@@ -80,6 +80,26 @@ describe('POST /sandboxes', () => {
     expect(vi.mocked(sandboxService.createSandbox).mock.lastCall?.[1]).not.toHaveProperty('rawName')
   })
 
+  it('a title is checked before anything is made, and written once it is; one that could not be written leaves the sandbox made', async () => {
+    const { executor, setExecutorForTests } = await import('../../../services/executor')
+    const real = executor()
+    const write = vi.fn(async (_args: unknown) => ({ title: 'Shop' }))
+    const call = (p: never, op: never, args: never) => op === 'sandbox.setTitle' ? write(args) : real.call(p, op, args)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    setExecutorForTests({ call } as never)
+    vi.mocked(sandboxService.createSandbox).mockClear()
+    try {
+      for (const title of ['a\nb', 'x'.repeat(61), 5]) expect((await handler(jsonReq({ title }))).status, String(title)).toBe(400)
+      expect(sandboxService.createSandbox).not.toHaveBeenCalled()
+      expect(await (await handler(jsonReq({ title: ' Shop ' }))).json()).toMatchObject({ title: 'Shop' })
+      expect(write.mock.calls).toEqual([[{ name: 'k3x9q2', title: 'Shop' }]])
+      write.mockRejectedValue(new Error('disk full'))
+      const res = await handler(jsonReq({ title: 'Shop' }))
+      expect([res.status, 'title' in await res.json()]).toEqual([201, false])
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/its title could not be written: disk full/))
+    } finally { setExecutorForTests(real); warn.mockRestore() }
+  })
+
   // restore-backups.mjs after a lost server: on the script socket, with the admin's proof, as the web marks it
   const asScript = async (body: unknown) => {
     const { withLogin } = await import('../../../services/login/context')
@@ -246,12 +266,28 @@ describe('POST /sandboxes', () => {
     } finally { delete process.env.DEFAULT_RUNTIME; delete process.env.DEFAULT_TEMPLATE; _resetDefaultRuntime() }
   })
 
-  it('rejects an unknown template, also an old single-file name, with 400', async () => {
-    for (const template of ['unknown-template', 'dind-standard', 'sysbox-sandbox']) {
-      const res = await handler(jsonReq({ template }))
-      expect(res.status, template).toBe(400)
+  it('rejects an unknown template with 400, with a starter stack or without', async () => {
+    for (const more of [{}, { create_inner_stack: false }]) {
+      const res = await handler(jsonReq({ template: 'unknown-template', ...more }))
+      expect(res.status).toBe(400)
       expect((await res.json()).error).toBe('Unknown template')
     }
+  })
+
+  it('a removed template is refused with what to take instead: nobody gets an empty sandbox for its stack', async () => {
+    vi.mocked(sandboxService.createSandbox).mockClear()
+    for (const template of ['dind-standard', 'sysbox-sandbox']) {
+      const res = await handler(jsonReq({ template }))
+      expect(res.status, template).toBe(400)
+      expect((await res.json()).error).toMatch(new RegExp(`the template ${template} was removed: take portainer instead`))
+    }
+    expect(sandboxService.createSandbox).not.toHaveBeenCalled()
+  })
+
+  it('without its starter stack (a copy, a restore: the stack comes with the data) a removed one counts as empty', async () => {
+    const res = await handler(jsonReq({ template: 'dind-standard', create_inner_stack: false }))
+    expect(res.status).toBe(201)
+    expect(vi.mocked(sandboxService.createSandbox)).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ template: 'empty', innerStack: false }))
   })
 
   it('says why a runtime written for an older release cannot be used', async () => {
@@ -313,12 +349,16 @@ describe('POST /sandboxes', () => {
     expect((await handler(jsonReq({ template: ['starter'] }))).status).toBe(400)
   })
 
-  it('says Unknown template (400) when a stale DEFAULT_TEMPLATE names a removed template', async () => {
+  it('a stale DEFAULT_TEMPLATE that names a removed template: 400, with what to set', async () => {
     vi.stubEnv('DEFAULT_TEMPLATE', 'dind-standard')
     try {
-      const res = await handler(jsonReq({}))
-      expect(res.status).toBe(400)
-      expect((await res.json()).error).toBe('Unknown template')
+      for (const body of [{}, { create_inner_stack: false }]) {
+        const res = await handler(jsonReq(body))
+        expect(res.status).toBe(400)
+        expect((await res.json()).error).toMatch(/DEFAULT_TEMPLATE in .env names dind-standard.*administrator.*portainer/)
+      }
+      vi.stubEnv('DEFAULT_TEMPLATE', 'never-was')
+      expect((await (await handler(jsonReq({}))).json()).error).toBe('Unknown template')
     } finally { delete process.env.DEFAULT_TEMPLATE }
   })
 

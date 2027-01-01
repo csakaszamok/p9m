@@ -21,6 +21,7 @@ export const keysOps = (store: Store, web: Api<WebOps>, ways: Ways = { lookup: a
     return { address: addressText(found.server), sandbox: found.sandbox }
   },
   'servers.remove': ({ entry, ...w }) => store.removeServer(w, entry),
+  'forget': ({ name }) => store.forget(name),
 })
 
 /**

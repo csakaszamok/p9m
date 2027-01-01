@@ -8,12 +8,12 @@
 
 **Installed with [the line for your own computer](install.md#on-your-own-computer)?** Then `p9m update` does all of it. The commands below are for a server.
 
-From 0.27 to this version, in the install directory (for another, change `v0.28.0`; the newest is on the [releases page](https://github.com/csakaszamok/p9m/releases)):
+From 0.27 to this version, in the install directory (for another, change `v0.28.1`; the newest is on the [releases page](https://github.com/csakaszamok/p9m/releases)):
 
 ```bash
 cp -n docker-compose.yml docker-compose.yml.before   # if the new version refuses to start here; delete an earlier upgrade's .before first
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.28.0/docker-compose.yml
-[ ! -f docker-compose.desktop.yml ] || curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.28.0/docker-compose.desktop.yml   # Docker Desktop with gVisor
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.28.1/docker-compose.yml
+[ ! -f docker-compose.desktop.yml ] || curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.28.1/docker-compose.desktop.yml   # Docker Desktop with gVisor
 docker compose pull && docker compose up -d
 ```
 
@@ -28,6 +28,8 @@ If `.env` sets `P9M_VERSION`, change or remove it. Each release's notes are in t
 **Docker from your computer goes on as it is** until you turn on the [strict mode](web-ui.md#let-nobody-in-without-one). That closes the `…-docker` addresses, and with them the docker contexts, zips and `.p9m` folders made before. Each project then needs a client certificate instead, and a new context at `…-docker-tcp`: **Let your agent deploy… → Connect a project** gives both ([Docker with a client certificate](agents.md#docker-with-a-client-certificate)). Without the strict mode you can move to it too, one project at a time.
 
 **If an override file of yours publishes Traefik's ports** (`"192.0.2.10:443:443"`): write `8080` in place of the last `80`, and `8443` in place of the last `443` (`"192.0.2.10:443:8443"`). In Traefik's container `80` and `443` are now the entrances for the sandboxes alone. The ports people use do not change, and neither do `HTTP_PORT` and `HTTPS_PORT`. An older `P9M_VERSION` in `.env` does not go with this file: the sandboxes would reach nothing at those entrances.
+
+**The gateway of each running sandbox restarts once**, at the first start of the new version: its configuration has the way to the [Keys tab](keys.md)'s service now. The sandbox runs on, but its open connections to the outside are cut, so choose a quiet hour. A locked sandbox keeps the old one until it is unlocked and started again. With `EGRESS_FIREWALL=off` this does not apply.
 
 **If you have a sandbox named `gateway`, `invite` or `keys`** (with the prefix: `p9m-gateway`), from before 0.27: these are names of Purgatorium's own services now. `p9m-executor` names it in its log; copy it to another name, [as described for `internal`](#sandboxes-named-internal-registry-cache-or-registry-cache-ghcr).
 
@@ -90,7 +92,7 @@ First look at your `.env`. If it already has a `COMPOSE_FILE` line, add `docker-
 Then, in Git Bash or WSL, in the install directory. It leaves a `COMPOSE_FILE` line that is there as it is. Otherwise it writes one, with your override file in it: the first there is of `compose.override.yml`, `compose.override.yaml`, `docker-compose.override.yml` and `docker-compose.override.yaml`:
 
 ```bash
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.28.0/docker-compose.desktop.yml &&
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.28.1/docker-compose.desktop.yml &&
 { grep -q '^COMPOSE_FILE=' .env || {
   files=docker-compose.yml:docker-compose.desktop.yml
   for f in compose.override.yml compose.override.yaml docker-compose.override.yml docker-compose.override.yaml; do

@@ -175,6 +175,104 @@ describe('keys.p9m', () => {
     c.abort()
     await expect.poll(() => gone).toBe(true)
   })
+  it('clients that leave before GitHub is asked: GitHub is not asked, and they keep their place until that is clear', async () => {
+    const waiting: Array<() => void> = []
+    let held = true
+    const t = await setUp({ limits: { all: 99, each: 20 }, who: () => held ? new Promise(r => waiting.push(() => r({ ...A, allowed: true }))) : { ...A, allowed: true } })
+    t.store.setGithub(A, TOKEN, list([], ['alice/shop']))
+    const reqs = Array.from({ length: 20 }, () => {
+      const r = http.request({ host: '127.0.0.1', port: t.port, method: 'POST', path: '/github/alice/shop/git-receive-pack', agent: false })
+      r.on('error', () => {})
+      r.write('x'.repeat(100))
+      return r
+    })
+    await expect.poll(() => waiting.length, { timeout: 4000 }).toBe(20)
+    reqs.forEach(r => r.destroy())
+    await new Promise(r => setTimeout(r, 100))
+    expect((await t.ask(REFS)).status).toBe(429)
+    held = false
+    waiting.forEach(go => go())
+    // Their places are free again
+    await expect.poll(async () => (await t.ask('/')).status).toBe(200)
+    expect([t.dialled, t.pushes]).toEqual([[], []])
+  })
+  it('a body with a GET stays here, its headers too', async () => {
+    let body = ''
+    const t = await setUp({ github: (req, res) => { req.on('data', c => { body += c }); req.on('end', () => res.end('refs')) } })
+    for (const headers of [{ 'transfer-encoding': 'chunked' }, { 'content-length': '5', 'content-type': 'text/plain' }] as Array<Record<string, string>>) {
+      const status = await new Promise((resolve, reject) => {
+        const r = http.request({ host: '127.0.0.1', port: t.port, path: REFS, headers, agent: false }, res => { res.resume(); resolve(res.statusCode) })
+        r.on('error', reject)
+        r.end('GET /')
+      })
+      expect(status).toBe(200)
+    }
+    expect([body, ...t.seen.flatMap(r => [r.headers['content-length'], r.headers['content-type'], r.headers['transfer-encoding']])]).toEqual(['', ...Array(6).fill(undefined)])
+  })
+  describe('what the owner takes away ends what is under way', () => {
+    const OTHER = `${TOKEN}y`
+    const gone: Array<[string, (s: Store) => unknown]> = [
+      ['removed', s => s.removeGithub(A)],
+      ['another token', s => s.setGithub(A, OTHER, list([], ['alice/shop']))],
+      ['off the list', s => s.setGithub(A, null, list(['alice/other']))],
+    ]
+    /** A push half sent: what GitHub has of it, whether its connection is over, and the answer */
+    async function half(t: Awaited<ReturnType<typeof setUp>>) {
+      const push = { answer: null as null | { status?: number; text: string }, req: http.request({ host: '127.0.0.1', port: t.port, method: 'POST', path: '/github/alice/shop/git-receive-pack', agent: false }) }
+      push.req.on('error', () => {})
+      push.req.on('response', r => { let text = ''; r.on('data', c => { text += c }); r.on('end', () => { push.answer = { status: r.statusCode, text } }) })
+      push.req.write('x'.repeat(100))
+      await expect.poll(() => t.seen.length).toBe(1)
+      return push
+    }
+    it.each([...gone, ['for reading only now', (s: Store) => s.setGithub(A, null, list(['alice/shop']))] as (typeof gone)[0]])('a push: %s', async (_, take) => {
+      let over = false
+      const t = await setUp({ github: (req, res) => { req.resume(); req.on('error', () => {}); res.on('close', () => { over = true }) } })
+      t.store.setGithub(A, TOKEN, list([], ['alice/shop']))
+      const push = await half(t)
+      take(t.store)
+      await expect.poll(() => over).toBe(true)
+      await expect.poll(() => push.answer).toMatchObject({ status: 403, text: expect.stringMatching(/Keys tab/) })
+      await expect.poll(() => t.pushes.map(p => p.result)).toEqual(['broken off'])
+      push.req.destroy()
+    })
+    it.each(gone)('an answer that is being read: %s', async (_, take) => {
+      let over = false
+      const t = await setUp({ github: (_, res) => { res.write('a'); res.on('close', () => { over = true }) } })
+      t.store.setGithub(A, TOKEN, list(['alice/shop']))
+      const r = await fetch(`http://127.0.0.1:${t.port}${REFS}`)
+      take(t.store)
+      await expect(r.text()).rejects.toThrow()
+      await expect.poll(() => over).toBe(true)
+    })
+    it('a save that takes nothing away leaves it alone', async () => {
+      const t = await setUp({ github: (req, res) => { req.resume(); req.on('end', () => res.end('done')) } })
+      t.store.setGithub(A, TOKEN, list([], ['alice/shop']))
+      const push = await half(t)
+      t.store.setGithub(A, null, list(['alice/new'], ['alice/shop']))
+      t.store.setGithub(A, TOKEN, list([], ['alice/shop']))
+      t.store.setGithub({ ...A, name: 'p9m-b' }, TOKEN, list(['alice/shop']))
+      t.store.removeGithub({ ...A, name: 'p9m-b' })
+      push.req.end()
+      await expect.poll(() => push.answer).toEqual({ status: 200, text: 'done' })
+      expect(t.pushes.map(p => p.result)).toEqual(['sent'])
+    })
+    it('what goes on without a token is not touched', async () => {
+      let end = () => {}
+      const t = await setUp({ github: (_, res) => { res.write('a'); end = () => res.end('b') } })
+      t.store.setGithub(A, TOKEN, list(['alice/other']))
+      const r = await fetch(`http://127.0.0.1:${t.port}${REFS}`)
+      t.store.removeGithub(A)
+      end()
+      expect(await r.text()).toBe('ab')
+    })
+    it('removed while the web is still being asked: the token does not go out', async () => {
+      const t = await setUp({ who: () => { t.store.removeGithub(A); return { ...A, allowed: true } } })
+      t.store.setGithub(A, TOKEN, list(['alice/shop']))
+      await t.ask(REFS)
+      expect(t.seen.map(r => r.headers.authorization)).toEqual([undefined])
+    })
+  })
   it('its front page says how to set git up, and the repositories, never the token', async () => {
     const t = await setUp()
     t.store.setGithub(A, TOKEN, list(['alice/shop']))

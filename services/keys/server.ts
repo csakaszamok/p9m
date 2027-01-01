@@ -46,6 +46,7 @@ export function keysServer(o: {
   async function toServer(req: http.IncomingMessage, res: http.ServerResponse, ip: string, { entry, rest }: { entry: string; rest: string }): Promise<void> {
     let w: Which | null
     try { w = await who(ip, null) } catch { return void say(res, 503, UNSAID) }
+    if (res.destroyed) return
     if (!w) return void say(res, 403, 'Only for a sandbox')
     const e = o.store.server(w, entry)
     if (!e) return void say(res, 404, "No p9m server of that name is here for this sandbox. Its owner gives it on the sandbox's Keys tab in Purgatorium, again after each restart of Purgatorium")
@@ -54,11 +55,12 @@ export function keysServer(o: {
     let where: Awaited<ReturnType<typeof judged>>
     try { where = await judged(e.server, { lookup }, async (s, address) => (await who(ip, { ...s, address }))?.allowed === true) } catch { return void say(res, 503, UNSAID) }
     if ('error' in where) return void say(res, where.status, where.error)
-    // Asked again: it may have been removed meanwhile
-    const now = o.store.server(w, entry, true)
-    if (now !== e) return void say(res, 409, 'This entry was changed just now: try again')
-    const status = await forwardP9m(call, { server: e.server, address: where.address, token: e.token, certificate: e.certificate }, req, res, o.connect)
-    log(`${w.name} p9m ${entry} (${addressText(e.server)}) ${call.mcp ? 'mcp' : req.method}: ${status}`)
+    if (res.destroyed) return
+    const taken = new AbortController()
+    const done = o.store.useServer(w, entry, e, () => taken.abort())
+    if (!done) return void say(res, 409, 'This entry was changed just now: try again')
+    const status = await forwardP9m(call, { server: e.server, address: where.address, token: e.token, certificate: e.certificate }, req, res, o.connect, taken.signal).finally(done)
+    log(`${w.name} p9m ${entry} (${addressText(e.server)}) ${call.mcp ? 'mcp' : req.method}: ${taken.signal.aborted ? 'ended, its owner took that away' : status}`)
   }
 
   async function handle(req: http.IncomingMessage, res: http.ServerResponse, ip: string): Promise<void> {
@@ -69,8 +71,11 @@ export function keysServer(o: {
     if (ask && 'error' in ask) return void say(res, ask.status, ask.error)
     let address = ''
     if (ask) { try { address = await lookup(GITHUB.host) } catch { return void say(res, 502, `${GITHUB.host} could not be looked up`) } }
+    // Whoever asked may have left meanwhile: then nobody else is asked for it
+    if (res.destroyed) return
     let w: (Which & { allowed: boolean }) | null
     try { w = await who(ip, ask && { ...GITHUB, address }) } catch { return void say(res, 503, UNSAID) }
+    if (res.destroyed) return
     if (!w) return void say(res, 403, 'Only for a sandbox')
     if (!ask) return void say(res, 200, `${HOW}\n\nWith a token: ${o.store.github(w)?.repos.map(r => `${r.repo} (${r.write ? 'read and write' : 'read'})`).join(', ') || 'no repository'}\n\nOther p9m servers: ${o.store.servers(w).map(s => `\n  http://${KEYS_NAME}/p9m/${s.entry} (MCP: /mcp after it): the sandbox ${s.sandbox} at ${s.address}`).join('') || 'none'}`)
     if (!w.allowed) return void say(res, 403, `The firewall of this sandbox does not let it reach ${GITHUB.host}: its owner allows it on the Outgoing tab in Purgatorium`)
@@ -80,9 +85,10 @@ export function keysServer(o: {
       told(w, ask.repo, 'refused')
       return void say(res, 403, `Purgatorium does not let this sandbox push to ${ask.repo}: ${access ? 'it is there for reading only' : 'it is not on the list'}. Its owner puts it under "Read and write" on the sandbox's Keys tab in Purgatorium; the token needs Contents: Read and write at GitHub`)
     }
-    const token = o.store.githubToken(w, ask.repo)
-    const { status, github, sent } = await forward(ask, token, address, req, res, o.connect)
-    log(`${w.name} github ${ask.repo} ${ask.write ? 'push' : 'read'} ${token === null ? 'without a token' : 'with its token'}: ${status}`)
+    const taken = new AbortController()
+    const { token, done } = o.store.useGithub(w, ask.repo, ask.write, () => taken.abort())
+    const { status, github, sent } = await forward(ask, token, address, req, res, o.connect, taken.signal).finally(done)
+    log(`${w.name} github ${ask.repo} ${ask.write ? 'push' : 'read'} ${token === null ? 'without a token' : 'with its token'}: ${taken.signal.aborted ? 'ended, its owner took that away' : status}`)
     if (!ask.write) return
     const pack = req.method === 'POST'
     if (github === 200) {
@@ -98,12 +104,14 @@ export function keysServer(o: {
     if (all >= limits.all || n >= limits.each) { req.resume(); return void say(res, 429, 'Too many requests at once: try again') }
     all++
     busy.set(ip, n + 1)
-    res.once('close', () => { all--; const left = busy.get(ip)! - 1; if (left) busy.set(ip, left); else busy.delete(ip) })
-    handle(req, res, ip).catch(err => {
+    const over = new Promise<void>(r => res.once('close', () => r()))
+    const handled = handle(req, res, ip).catch(err => {
       // Its name alone: the text of an error can quote what was sent
       log(`a request failed: ${err instanceof Error ? err.name : 'error'}`)
       say(res, 500, 'This did not work')
     })
+    // Both: a client that left is still being looked up, and its place is not another's until that is over
+    void Promise.all([over, handled]).then(() => { all--; const left = busy.get(ip)! - 1; if (left) busy.set(ip, left); else busy.delete(ip) })
   })
   // A client that sends nothing more keeps no place
   server.timeout = 6 * 60_000

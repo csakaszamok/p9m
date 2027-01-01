@@ -40,7 +40,7 @@ Turning them on is also your permission for the data to go to that storage. The 
 
 **Restore…** next to a backup offers two ways:
 
-- **As a new sandbox** (the default, since it loses nothing): Purgatorium names it, as it names every new sandbox, and the page says which name it got. Nobody types one, so nobody can take a misleading address with a restore. It is made with the backup's data, and left stopped. It needs a free running place while it is made, as any new sandbox does. Host folders it had mounted are only listed beside the result: the admin adds them again under Mounts, since this server's folders may differ. Before you start it, check its apps' settings: they may write to the same outside database, or send the same mail, as the original. A disk limit an admin gave the original goes with it only when an admin restores it; for anyone else the new one has the server's (`SANDBOX_DISK`), and the page says so.
+- **As a new sandbox** (the default, since it loses nothing): Purgatorium names it, as it names every new sandbox, and the page says which name it got. Nobody types one, so nobody can take a misleading address with a restore. It is made with the backup's data, and left stopped. It needs a free running place while it is made, as any new sandbox does. Host folders it had mounted are only listed beside the result: the admin adds them again under Mounts, since this server's folders may differ. Before you start it, check its apps' settings: they may write to the same outside database, or send the same mail, as the original. A disk limit an admin gave the original goes with it only when an admin restores it; for anyone else the new one has the server's (`SANDBOX_DISK`), and the page says so. Its panel shows the passwords its template generated (Portainer's, say), since they are the ones in its data; if the backup does not hold them, the page says so.
 - **In place:** the sandbox goes back to that moment. Type its name to confirm. What it holds now is backed up first, and that backup is kept for seven days in addition to the others; it is listed with the date it is kept until. Its name, addresses, certificates, keys, tokens and settings stay as they are now, and so do secrets brought with `/p9m:teleport`. It is started again if it was running.
 
 A restore goes before every backup that waits. While it runs, the sandbox cannot be started. **If it fails half way, the sandbox stays stopped**: the page says so, and offers the same or another backup to restore. A visit then gets *Sandbox is stopped*.
@@ -54,7 +54,7 @@ Where the server has [hard disk limits](resources.md#the-hard-disk-limit), a bac
 - once it is made and before its data is in, it stays held, as failed (*Purgatorium was stopped meanwhile*), and does not start. Purgatorium never deletes it by itself: delete it, then restore again;
 - once its data is in and it is let go, it is a whole sandbox like any other, even if the page did not say so yet. Its data in but not let go yet: it stays held, as failed, like the case above.
 
-A backup can be restored only onto the same runtime, and only if this server's sandbox image is the backup's or newer. A sandbox made from a template the server no longer has cannot be restored as new until the administrator puts the template back.
+A backup can be restored only onto the same runtime, and only if this server's sandbox image is the backup's or newer. A sandbox made from a template Purgatorium has removed since can be restored like any other: its apps and data come from the backup, and the new sandbox shows the `empty` template. One made from a template of your own that the server no longer has cannot be restored as new until the administrator puts the template back.
 
 To get a single file back, restore as a new sandbox and take the file from there.
 
@@ -148,7 +148,7 @@ The changing ones are the admin's, with `ADMIN_TOKEN` or signed in: a personal a
 
 ## After losing the server
 
-On a new server, set up Purgatorium with the old one's `BACKUP_REPOSITORY`, `BACKUP_PASSWORD`, `backup/storage.env` (and `backup/ssh/`) and `SANDBOX_PREFIX`, and the templates the sandboxes were made from. Then, in the folder of `docker-compose.yml`:
+On a new server, set up Purgatorium with the old one's `BACKUP_REPOSITORY`, `BACKUP_PASSWORD`, `backup/storage.env` (and `backup/ssh/`) and `SANDBOX_PREFIX`, and your own templates the sandboxes were made from. Then, in the folder of `docker-compose.yml`:
 
 ```bash
 docker compose exec p9m-executor node /app/scripts/restore-backups.mjs list

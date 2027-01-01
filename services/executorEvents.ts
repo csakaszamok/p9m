@@ -8,6 +8,7 @@ import { executor, systemCaller } from './executor'
 import type { DrainAnswer, Envelope, Snapshot } from './executor/events'
 import type { Cursor } from './executor/journal'
 import type { Executor } from './executor/ops'
+import { keys } from './keys/web'
 import { forgetLastSeen } from './lastSeen'
 import { lockWatch } from './lockWatch'
 import { login } from './login/index'
@@ -104,6 +105,9 @@ async function forgetRemoved(name: string, incarnation: string, deletionId: stri
     holdQuietEnded(name)
     // A creator token's list lets go of it: until the login service has done it, the name is not free for another
     await login().call('tokens.forget', { sandbox: name })
+    // Not waited for: nothing could use it, since a new one of the name is another sandbox, and a service that hangs must
+    // not hold up a removal
+    void keys().call('forget', { name }).catch(() => console.warn(`[keys] ${name}: removed, but p9m-keys does not answer: a token it had stays in its memory until it restarts`))
     current.delete(name)
     // Whose it was: a new one's folder can be the same one, also another user's (ownerDirName)
     forgetSandboxDir(name)

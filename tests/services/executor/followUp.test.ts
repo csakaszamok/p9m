@@ -6,6 +6,7 @@ vi.mock('../../../services/executor/runs', async orig => ({ ...(await orig<typeo
 const { checked } = await import('../../../services/executor/checks')
 const { CREATED_WITHIN_MS, followUpCaller, openCreate, resetFollowUpsForTests } = await import('../../../services/executor/followUp')
 const { failJob, finishJob, newJob, resetJobsForTests } = await import('../../../services/backup/restoreJobs')
+import path from 'path'
 import type { CheckDeps } from '../../../services/executor/checks'
 import type { Executor, OpName } from '../../../services/executor/ops'
 import type { Caller } from '../../../services/executor/types'
@@ -189,6 +190,15 @@ describe('follow-up: a restore as new', () => {
     })) await expect(exec.call(FOLLOW, 'sandbox.create', args as never), what).rejects.toMatchObject({ status: 403 })
     expect(ran).toEqual([])
     await exec.call(FOLLOW, 'sandbox.create', good)
+  })
+
+  it('of a template that was removed since: the empty one, and no other', async () => {
+    vi.stubEnv('TEMPLATES_DIR', path.resolve('templates'))
+    const exec = setup(), args = asTheJob(prepared(ANN, { template: 'dind-standard' }).id)
+    await no(exec.call(FOLLOW, 'sandbox.create', args))
+    await no(exec.call(FOLLOW, 'sandbox.create', { ...args, template: 'dind-standard' }))
+    await no(exec.call(FOLLOW, 'sandbox.create', { ...args, template: 'empty', innerStack: true }))
+    await exec.call(FOLLOW, 'sandbox.create', { ...args, template: 'empty' })
   })
 
   it('the disk limit is the one the restore has, neither another nor none', async () => {

@@ -68,8 +68,8 @@ const KIND: Record<OpName, Record<Who, Outcome>> = {
   'sandbox.setLimits': NAMED, 'sandbox.setSleep': NAMED, 'sandbox.setDiskLimit': ADMIN, 'sandbox.setMounts': ADMIN,
   'sandbox.setAuthorizedKeys': NAMED, 'sandbox.addExtraKey': NAMED, 'sandbox.createGeneratedKey': NAMED, 'sandbox.generatedKey': NAMED, 'claudeCode.keys': NAMED, 'dockerKeys.rotate': NAMED, 'dockerKeys.forGateway': SYSTEM,
   'copyConsent.set': SESSION, 'copyConsent.take': ADMIN, 'claudeLogin.forget': NAMED, 'claudeLogin.refresh': NAMED,
-  'sandbox.setAppNames': ADMIN, 'sandbox.setPorts': NAMED, 'sandbox.lock': SESSION, 'sandbox.unlock': SESSION,
-  'files.list': NAMED, 'files.readText': NAMED, 'files.mkdir': NAMED, 'files.remove': NAMED, 'claudeCode.up': NAMED, 'inner.apps': NAMED, 'inner.containers': NAMED, 'inner.volumes': NAMED, 'inner.keys': NAMED,
+  'sandbox.setTitle': NAMED, 'sandbox.setAppNames': ADMIN, 'sandbox.setPorts': NAMED, 'sandbox.lock': SESSION, 'sandbox.unlock': SESSION,
+  'files.list': NAMED, 'files.readText': NAMED, 'files.mkdir': NAMED, 'files.remove': NAMED, 'claudeCode.up': NAMED, 'inner.apps': NAMED, 'inner.containers': NAMED, 'inner.volumes': NAMED, 'inner.inUse': SYSTEM, 'inner.keys': NAMED,
   'egress.change': NAMED, 'egress.dropped': NAMED, 'egress.ping': SYSTEM, 'egress.gatewayStarted': SYSTEM, 'egress.ready': SYSTEM, 'egress.setRanges': ADMIN, 'egress.applyAll': ADMIN,
   'backup.config': OPEN, 'backup.view': OPEN, 'backup.brief': NAMED, 'backup.overview': OPEN, 'backup.page': OPEN, 'backup.setSchedule': OPEN, 'backup.run': OPEN,
   'backup.restore': OPEN, 'backup.restoreJob': OPEN, 'backup.restoreCreated': OPEN, 'backup.restoreCommit': OPEN, 'backup.restoreAbandon': OPEN,
@@ -170,7 +170,7 @@ describe('what a system task may give', () => {
   it('is exactly this', () => {
     expect(SYSTEM_OPS).toEqual({
       'deep-sleep': ['sandboxes.list', 'sandbox.state', 'sandbox.deepSleep'],
-      'session-watch': ['sandboxes.list', 'sandbox.state', 'sandbox.start', 'timers.keepPrune', 'timers.restartCompanions'],
+      'session-watch': ['sandboxes.list', 'sandbox.state', 'sandbox.start', 'timers.keepPrune', 'timers.restartCompanions', 'inner.inUse'],
       'lock-watch': ['sandboxes.list', 'timers.enforceLock'],
       wake: ['sandboxes.list', 'sandbox.state', 'sandbox.busy', 'sandbox.start', 'sandbox.wake', 'sandbox.wakeEnded', 'claudeCode.keys', 'claudeCode.up'],
       tcp: ['sandbox.state', 'sandbox.busy', 'sandbox.start', 'inner.apps', 'dockerKeys.forGateway'],

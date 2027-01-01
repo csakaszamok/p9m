@@ -39,6 +39,8 @@ export interface KeysOps {
   /** It asks the server whose token that is first. error: why it is not kept */
   'servers.set': { in: Which & P9mGiven & { entry: string }; out: { error: string } | { address: string; sandbox: string } }
   'servers.remove': { in: Which & { entry: string }; out: boolean }
+  /** The sandbox of this name was removed: nothing given for it is kept */
+  'forget': { in: { name: string }; out: boolean }
 }
 
 export interface Api<Ops> { call<K extends keyof Ops & string>(op: K, args: Ops[K] extends { in: infer I } ? I : never): Promise<Ops[K] extends { out: infer O } ? O : never> }
@@ -51,7 +53,8 @@ export const CERTIFICATE_MAX = 16 * 1024
 const IP = str(/^[0-9.]+$/, 15)
 const PORT: Check<number> = (v, at) => typeof v === 'number' && Number.isInteger(v) && v > 0 && v < 65536 ? { ok: true, value: v } : { ok: false, rule: `${at}: not a port` }
 const repo: Check<string> = (v, at) => typeof v === 'string' && repoOf(v) === v ? { ok: true, value: v } : { ok: false, rule: `${at}: not a repository` }
-const WHICH = { name: str(/^[a-z0-9][a-z0-9_-]*$/, 128), owner: str(undefined, 320), created: str(/^.+$/, 64) }
+const NAME = str(/^[a-z0-9][a-z0-9_-]*$/, 128)
+const WHICH = { name: NAME, owner: str(undefined, 320), created: str(/^.+$/, 64) }
 
 export const WEB_SCHEMAS: { [K in keyof WebOps]: Check<WebOps[K]['in']> } = {
   who: object<WebOps['who']['in']>({ ip: IP, reach: nullable(object<{ host: string; port: number; address: string }>({ host: str(/^[a-z0-9._-]+$/, 253), port: PORT, address: IP })) }),
@@ -65,6 +68,7 @@ export const KEYS_SCHEMAS: { [K in keyof KeysOps]: Check<KeysOps[K]['in']> } = {
   'servers.list': object<Which>(WHICH),
   'servers.set': object<KeysOps['servers.set']['in']>({ ...WHICH, entry: str(ENTRY_NAME, 32), address: str(undefined, 300), token: str(P9M_TOKEN, 47), certificate: nullable(str(undefined, CERTIFICATE_MAX)) }),
   'servers.remove': object<KeysOps['servers.remove']['in']>({ ...WHICH, entry: str(ENTRY_NAME, 32) }),
+  'forget': object<{ name: string }>({ name: NAME }),
 }
 /** What an answer has to be before p9m-keys goes by it */
 export const WHO_ANSWER: Check<WebOps['who']['out']> = nullable(object<Which & { allowed: boolean }>({ ...WHICH, allowed: bool }))

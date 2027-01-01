@@ -359,6 +359,7 @@ export const SANDBOX_VIEW_BODY = `
 <dialog data-new-dialog class="wide">
   <form method="dialog" data-new-form>
     <h2>New sandbox</h2>
+    <label>Title <small class="muted">optional, for you: what it is for; its name comes from Purgatorium</small><input name="title" maxlength="120" autocomplete="off" placeholder="Webshop, test"></label>
     <label class="adv">Runtime<select name="runtime" data-runtimes></select></label>
     <label>Template<select name="template" data-templates></select></label>
     <small class="muted" data-vm-hint hidden>VM sandboxes start empty: no Docker stack.</small>
@@ -377,6 +378,15 @@ export const SANDBOX_VIEW_BODY = `
     </details>
     <p class="error" data-new-error hidden></p>
     <div class="actions"><button value="cancel" formnovalidate>Cancel</button><button class="primary" value="create">Create</button></div>
+  </form>
+</dialog>
+<dialog data-caption-dialog>
+  <form method="dialog" data-caption-form>
+    <h2>Title of <span data-caption-name></span></h2>
+    <label>Title<input name="title" maxlength="120" autocomplete="off" placeholder="Webshop, test"></label>
+    <small class="muted">At most 60 characters; empty for none. Only what people see: its addresses and commands keep its name, and nothing restarts.</small>
+    <p class="error" data-caption-error hidden></p>
+    <div class="actions"><button value="cancel" formnovalidate>Cancel</button><button class="primary" value="save">Save</button></div>
   </form>
 </dialog>
 <dialog data-sleep-dialog>

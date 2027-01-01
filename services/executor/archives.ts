@@ -97,7 +97,7 @@ export async function listArchives(p: Principal): Promise<ArchivedSandbox[]> {
     const raw = rawNameOf(a.name), images = raw !== null && imagesLeft(raw, a.owner), until = images ? gone(raw, removedAt(raw)) : null
     out.push({
       id: a.id, name: a.name, owner: a.owner, archived_at: a.at, size,
-      ...(a.template ? { template: a.template } : {}), ...(a.runtime ? { runtime: a.runtime } : {}), ...(a.leftover ? { leftover: true as const } : {}), ...(inParts(a, all) ? { parts: true as const } : {}),
+      ...(a.title ? { title: a.title } : {}), ...(a.template ? { template: a.template } : {}), ...(a.runtime ? { runtime: a.runtime } : {}), ...(a.leftover ? { leftover: true as const } : {}), ...(inParts(a, all) ? { parts: true as const } : {}),
       images, ...(until ? { images_until: until } : {}), backups: backupsOf(a, kept)?.backups.length ?? 0, ...(goes ? { deletes_at: new Date(goes(keptFrom(a, all))).toISOString() } : {}),
     })
   }

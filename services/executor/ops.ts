@@ -12,6 +12,7 @@ import type { EgressStatus } from '../egress/gateways'
 import type { HostMount } from '../hostMounts'
 import type { Lock } from '../lock'
 import type { ContainerRow, LogEvent, Shown, VolumeRow } from '../innerTypes'
+import type { InUse } from '../inner/session'
 import type { Limits } from '../resources'
 import type { FileEntry } from '../sandboxFiles'
 import type { Prune } from '../sleepPrune'
@@ -171,7 +172,9 @@ export interface ExecutorOps {
   'claudeLogin.forget': { in: Named; out: ClaudeLogin | null }
   'claudeLogin.refresh': { in: Named; out: void }
 
-  // App names, declared ports, the lock
+  // The title, app names, declared ports, the lock
+  /** title: '' for none. onlyIfNone: one that is there stays. Gives the title it has then */
+  'sandbox.setTitle': { in: Named & { title: string; onlyIfNone?: boolean }; out: { title: string } }
   'sandbox.setAppNames': { in: Named & { grants: string[] }; out: void }
   /** ports: none to leave them as they are saved; reload: the running machine reads them again, and whether it did */
   'sandbox.setPorts': { in: Named & { ports?: DeclaredPort[]; reload: boolean }; out: { applied: boolean } }
@@ -193,6 +196,8 @@ export interface ExecutorOps {
   /** For its Containers and Files tabs, a user's only: rows, never Docker's own answer (inner/lists.ts) */
   'inner.containers': { in: Named; out: Shown<ContainerRow> }
   'inner.volumes': { in: Named; out: Shown<VolumeRow> }
+  /** Whether somebody has one of its containers open, or something works in one's terminal, though no request comes (inner/session.ts) */
+  'inner.inUse': { in: Named; out: InUse }
   /** What its Docker lets in: its CA, and the client certificate with its private key (PEM); '' for one that is not there. Only as the answer to a user's own request */
   'inner.keys': { in: Named; out: { ca_cert: string; client_cert: string; client_key: string } }
 

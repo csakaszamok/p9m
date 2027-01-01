@@ -209,6 +209,8 @@ describe('GET /templates/:name', () => {
     const res = await templateOne(req('/templates/nope'))
     expect(res.status).toBe(404)
     expect(await res.json()).toEqual({ error: 'Template not found' })
+    const removed = await templateOne(req('/templates/dind-standard'))
+    expect([removed.status, (await removed.json()).error]).toEqual([404, expect.stringContaining('take portainer instead')])
     expect((await templateOne(req('/templates/starter', null))).status).toBe(401)
   })
 })

@@ -51,3 +51,10 @@ it('which repositories may be pushed to', () => {
   expect(['alice/shop', 'alice/site', 'alice/x'].map(r => s.githubAccess(A, r))).toEqual(['read', 'write', null])
   expect(s.githubAccess({ ...A, owner: 'bob' }, 'alice/site')).toBe(null)
 })
+it('a removed sandbox is forgotten by its name, whoever it was', () => {
+  const s = new Store()
+  s.setGithub(A, TOKEN, list(['alice/shop']))
+  s.setGithub({ ...A, name: 'p9m-b' }, TOKEN, list(['alice/shop']))
+  expect([s.forget('p9m-a'), s.forget('p9m-a'), s.github(A)]).toEqual([true, false, null])
+  expect(s.github({ ...A, name: 'p9m-b' })).not.toBe(null)
+})

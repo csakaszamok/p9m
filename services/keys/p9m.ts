@@ -190,9 +190,14 @@ function messageOf(req: http.IncomingMessage): Promise<string | null> {
   })
 }
 
-/** The call to the server and its answer back. The status the sandbox got; never rejects */
-export async function forwardP9m(call: { path: string; mcp: boolean }, to: To, req: http.IncomingMessage, res: http.ServerResponse, connect: Connect = https.request): Promise<number> {
-  const headers: http.OutgoingHttpHeaders = only(req.headers, UP)
+const TAKEN = "The token for this server was removed or changed meanwhile: see the sandbox's Keys tab in Purgatorium"
+
+/** The call to the server and its answer back. The status the sandbox got; never rejects.
+ * taken: the owner took the entry away, so it ends at once */
+export async function forwardP9m(call: { path: string; mcp: boolean }, to: To, req: http.IncomingMessage, res: http.ServerResponse, connect: Connect = https.request, taken?: AbortSignal): Promise<number> {
+  // A question to read has no body: one that comes stays here
+  const bare = req.method === 'GET'
+  const headers: http.OutgoingHttpHeaders = only(req.headers, bare ? UP.filter(h => !h.startsWith('content-')) : UP)
   let body: string | null = null
   if (call.mcp) {
     if (req.headers['content-encoding']) return say(res, 415, 'Not packed, please')
@@ -203,10 +208,20 @@ export async function forwardP9m(call: { path: string; mcp: boolean }, to: To, r
     body = m.send
     headers['content-length'] = Buffer.byteLength(body)
   }
+  // Its `close` is over already: nothing would end the request to the server
+  if (res.destroyed) return res.statusCode
+  if (taken?.aborted) return say(res, 403, TAKEN)
   return new Promise(resolve => {
     const end = (status: number, error: string) => resolve(say(res, status, error))
     const up = connect(options(to, req.method!, call.path, headers))
     res.once('close', () => { up.destroy(); resolve(res.statusCode) })
+    taken?.addEventListener('abort', () => {
+      req.unpipe(up)
+      req.resume()
+      if (res.headersSent) res.destroy()
+      end(403, TAKEN)
+      up.destroy()
+    })
     up.setTimeout(QUIET_MS, () => up.destroy(new Error('quiet for too long')))
     up.on('error', err => { if (res.headersSent) res.destroy(); end(502, whyNot(err, to.server)) })
     up.on('response', back => {
@@ -220,6 +235,7 @@ export async function forwardP9m(call: { path: string; mcp: boolean }, to: To, r
       res.once('finish', () => resolve(status))
     })
     if (body !== null) up.end(body)
+    else if (bare) up.end()
     else { req.on('error', () => up.destroy()); req.pipe(up) }
   })
 }

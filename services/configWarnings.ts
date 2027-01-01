@@ -2,6 +2,7 @@ import { parseHostMountRoots, WHOLE_ROOT } from './hostMounts'
 import { publicPullOn } from './registryAccess'
 import { archiveKeepWarnings } from './archiveKeep'
 import { backupWarnings } from './backup/config'
+import { retiredDefault } from './retiredTemplates'
 import { metricsWarnings } from './metrics/settings'
 import { parseKeep } from './audit/retention'
 import { parseSyslogUrl } from './audit/syslog'
@@ -23,6 +24,8 @@ export function insecureConfigWarnings(env: NodeJS.ProcessEnv = process.env): st
   for (const key of ['ALLOWED_RUNTIMES', 'DEFAULT_RUNTIME'] as const) {
     if (named(env[key])) warnings.push(`WARNING: ${key} names dind: the dind runtime was removed (its sandboxes ran privileged). Remove it from ${key}${key === 'DEFAULT_RUNTIME' ? ': until then it counts as auto' : ': it counts for nothing there'}.`)
   }
+  const template = retiredDefault(env)
+  if (template) warnings.push(`WARNING: ${template}. Until then every create that names no template is refused.`)
   warnings.push(...backupWarnings(env), ...archiveKeepWarnings(env), ...metricsWarnings(env))
   return warnings
 }

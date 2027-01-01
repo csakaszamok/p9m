@@ -285,6 +285,7 @@ export const OP_SCHEMAS: Schemas = {
   'claudeLogin.forget': s(named),
   'claudeLogin.refresh': s(named),
 
+  'sandbox.setTitle': s(withName({ title: LINE(240), onlyIfNone: bool }, ['onlyIfNone'])),
   'sandbox.setAppNames': s(withName({ grants: arrayOf(LINE(320), 1000) })),
   'sandbox.setPorts': s(withName({ ports: arrayOf(declaredPort, 200), reload: bool }, ['ports'])),
   'sandbox.lock': s(named),
@@ -299,6 +300,7 @@ export const OP_SCHEMAS: Schemas = {
   'inner.apps': s(named),
   'inner.containers': s(named),
   'inner.volumes': s(named),
+  'inner.inUse': s(named),
   'inner.keys': s(named),
 
   'egress.change': s(withName({ change: oneKeyOf({ allow: RULE_BODY, remove: RULE_BODY, mode: RULE_BODY, gateway: RULE_BODY, expire: oneOf(true) }) })),

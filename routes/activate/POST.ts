@@ -1,3 +1,4 @@
+import { executor } from '../../services/executor'
 import { pageSession } from '../../services/ui/layout'
 import { confirmPage, expiredPage, fullSandboxName, messagePage, statusPage } from '../../services/ui/activatePage'
 import { sameOrigin, type Principal } from '../../services/principal'
@@ -69,12 +70,15 @@ export default audited('POST activate', async (req: Request): Promise<Response> 
       }
       const failed = await withDockerAccess(p, sandbox.name, sandbox.status)
       if (failed) { release(); return failed }
+      // Only for people to read: the project is tied without it too
+      if (device.title) await executor().call(p, 'sandbox.setTitle', { name: sandbox.name, title: device.title, onlyIfNone: true })
+        .catch(err => console.warn(`[title] ${sandbox.name}: could not be written: ${err instanceof Error ? err.message : err}`))
       // The token is the owner's, also when the admin approves a user's sandbox
       approval = { sandbox: sandbox.name, owner: sandbox.owner }
       sandboxOwner = sandbox.owner
     } else {
       // The same create as POST /sandboxes: the user's limits and the server's room apply
-      const res = await createSandboxRequest(p, device.template ? { template: device.template } : {})
+      const res = await createSandboxRequest(p, { ...(device.template ? { template: device.template } : {}), ...(device.title ? { title: device.title } : {}) })
       const body = await res.json().catch(() => ({})) as { name?: string; error?: string }
       if (res.status !== 201 || !body.name) {
         release()
