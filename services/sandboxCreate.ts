@@ -1,3 +1,4 @@
+import { cleanTitle } from './title'
 import { runtimeAllowed } from './allowedRuntimes'
 import { byAdminScript } from './login/context'
 import { RAW_NAME } from './naming'
@@ -15,7 +16,7 @@ import { templateMissing } from './templateArch'
 import { listRuntimes, oldRuntime, readRuntime } from './runtimeLoader'
 import { parsePublicKey } from './sshKeyFormat'
 import { checkLimits, parseDiskLimit, resourceDefaults, clampToHost } from './resources'
-import { systemCaller } from './executor'
+import { executor, systemCaller } from './executor'
 import { hostInfo } from './hostInfo'
 import { memoryTooSmall } from './capacity'
 import { createFailed } from './metrics/counters'
@@ -35,7 +36,7 @@ export const NAME_REFUSED = 'name is not taken any more: the server names a new 
 export async function createSandboxRequest(p: Principal, body: Record<string, unknown>, { restoreJob }: { restoreJob?: string } = {}): Promise<Response> {
   // A restore goes on when whoever asked for it signed out: only facts of the host are asked for here
   const asks = restoreJob === undefined ? p : systemCaller('summary')
-  const { name, runtime, template, ssh_keys, cpus, memory, disk, create_inner_stack, idle_timeout, deep_sleep_after } = body as { name?: string; runtime?: unknown; template?: unknown; ssh_keys?: unknown; cpus?: unknown; memory?: unknown; disk?: unknown; create_inner_stack?: boolean; idle_timeout?: unknown; deep_sleep_after?: unknown }
+  const { name, runtime, template, ssh_keys, cpus, memory, disk, create_inner_stack, idle_timeout, deep_sleep_after, title } = body as { title?: unknown; name?: string; runtime?: unknown; template?: unknown; ssh_keys?: unknown; cpus?: unknown; memory?: unknown; disk?: unknown; create_inner_stack?: boolean; idle_timeout?: unknown; deep_sleep_after?: unknown }
 
   // The admin can make one for someone else (a copy of their sandbox, scripts/clone-sandbox.mjs); it counts as the admin's create
   const requestedOwner = body.owner
@@ -50,6 +51,9 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
   if (restoreJob === undefined && 'name' in body && !fromBackup) return Response.json({ error: NAME_REFUSED }, { status: 400 })
   // It comes from the repository, which somebody else may have written
   if (fromBackup && (typeof name !== 'string' || !RAW_NAME.test(name))) return Response.json({ error: 'name must be 1-63 lowercase alphanumeric/underscore/hyphen characters' }, { status: 400 })
+
+  const called = cleanTitle(title)
+  if ('error' in called) return Response.json({ error: called.error }, { status: 400 })
 
   // A mount hands a host folder to whoever owns the sandbox: the admin's only, as one added later
   if ('mounts' in body && !isAdmin(p)) return Response.json({ error: 'only the administrator can mount host folders' }, { status: 403 })
@@ -166,7 +170,10 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
     // The executor picks the name; a restore has its own
     const result = await sandboxService.createSandbox(p, { ...(restoreJob !== undefined || fromBackup ? { rawName: name } : {}), innerStack, idleTimeout: idle, deepSleepAfter: deep, owner, template: templateName, runtime: runtimeName, sshKeys, limits, ...(diskLimit !== undefined ? { disk: diskLimit } : {}), ...(mounts ? { mounts } : {}), ...(restoreJob ? { restoreJob } : {}) })
     recordSandboxCreated(owner)
-    return Response.json(withPublicPorts(withoutDeadKeys(result)), { status: 201 })
+    // It is made: without its title it is a whole sandbox all the same
+    if (called.title) await executor().call(p, 'sandbox.setTitle', { name: result.name, title: called.title })
+      .catch(err => { called.title = ''; console.warn(`[title] ${result.name}: made, but its title could not be written: ${err instanceof Error ? err.message : err}`) })
+    return Response.json({ ...withPublicPorts(withoutDeadKeys(result)), ...(called.title ? { title: called.title } : {}) }, { status: 201 })
   } catch (err) {
     // Before anything was made: a 503 or a 401 (webAnswer.ts)
     throwSignIn(err)

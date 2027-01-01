@@ -103,6 +103,12 @@ describe('the list of archives', () => {
       expect(await listArchives({ ...admin, via: 'token', ...limited })).toEqual([])
     }
   })
+  it('with the title it had', async () => {
+    const id = archive('shop', ANN)
+    fs.writeFileSync(path.join(top, 'archive', ANN, id, 'config', 'title.json'), '{"title":"Webshop"}')
+    archive('blog', ANN)
+    expect((await listArchives(ann)).map(a => a.title).sort()).toEqual(['Webshop', undefined])
+  })
   it('what was left of a half-deleted one is there too, and counted; a save of orphan volumes and a link are not', async () => {
     const left = archive('gone', 'admin', 5, { leftover: true }, false)
     archive('loose', 'admin', 5, {}, false)

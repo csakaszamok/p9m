@@ -24,6 +24,7 @@ const SCOPED_ALLOWED: Array<[string, RegExp]> = [
   ['GET', /^\/sandboxes$/],
   ['GET', /^\/sandboxes\/[^/]+$/],
   ['PATCH', /^\/sandboxes\/[^/]+$/],
+  ['PUT', /^\/sandboxes\/[^/]+\/title$/],
   ['POST', /^\/sandboxes\/[^/]+\/(start|stop|restart|deep-sleep|keep-awake)$/],
   // A single-use link to its .p9m folder (the Docker keys reach the disk, not the agent's model)
   ['POST', /^\/sandboxes\/[^/]+\/project-link$/],
@@ -106,6 +107,7 @@ const USER_SESSION_ALLOWED: Array<[string, RegExp]> = [
   ['POST', /^\/sandboxes$/],
   ['GET', /^\/sandboxes\/[^/]+$/],
   ['PATCH', /^\/sandboxes\/[^/]+$/],
+  ['PUT', /^\/sandboxes\/[^/]+\/title$/],
   ['DELETE', /^\/sandboxes\/[^/]+$/],
   ['POST', /^\/sandboxes\/[^/]+\/(start|stop|deep-sleep|keep-awake)$/],
   ['POST', /^\/sandboxes\/[^/]+\/lock$/],

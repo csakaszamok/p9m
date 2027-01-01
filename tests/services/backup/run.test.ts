@@ -165,6 +165,11 @@ describe('a stopped backup', () => {
     })
     await stoppedBackup(NAME, {}, d)
   })
+  it('its title is in the manifest when it has one', async () => {
+    fs.writeFileSync(path.join(dir, 'title.json'), '{"title":"Shop"}')
+    await stoppedBackup(NAME, {}, d)
+    expect(JSON.parse(fs.readFileSync(path.join(dir, 'backup-manifest.json'), 'utf8')).title).toBe('Shop')
+  })
   it('how long it was down', async () => {
     d.restic.backup.mockImplementation(async () => { vi.setSystemTime(Date.now() + 60_000); return { id: snap(1), added: 1 } })
     d.resume.mockImplementation(async () => { vi.setSystemTime(Date.now() + 10_000); start() })

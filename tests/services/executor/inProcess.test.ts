@@ -82,6 +82,7 @@ const ALL_OPS = [
   'copyConsent.take',
   'claudeLogin.forget',
   'claudeLogin.refresh',
+  'sandbox.setTitle',
   'sandbox.setAppNames',
   'sandbox.setPorts',
   'sandbox.lock',

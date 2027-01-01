@@ -6,6 +6,7 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ### Added
 
+- **A sandbox can have a title:** what you call it, up to 60 characters in any language, shown before its name in the lists, on its page and in the questions, and found by the search. Give it in **New sandbox**, or on its page under **Details**, any time; nothing restarts. It is optional, and addresses, commands and the API go by the name as before. It stays with the sandbox asleep, in its backups, copies and archive. `/p9m:init` gives one that has none the project folder's name. In the API it is `title`, set with `PUT /sandboxes/:name/title` (`set_sandbox_title` over MCP) ([Titles](docs/web-ui.md#titles)).
 - **Git in a sandbox works with private GitHub repositories, with a token the sandbox never has:** the sandbox's owner gives a fine-grained token on its new **Keys** tab, for the repositories they name, and Purgatorium puts it on outside the sandbox. Nothing in the sandbox can read it. For each repository the owner chooses reading, or reading and pushing; before you allow pushing, protect the main branch at GitHub, as Purgatorium does not look into a push. The token is kept in memory only, so it is given again after a restart of Purgatorium ([Tokens the sandbox never has](docs/keys.md)). Take this release's `docker-compose.yml`: it has one more service, `p9m-keys`.
 
 ### Changed

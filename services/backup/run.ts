@@ -1,3 +1,4 @@
+import { titleIn } from '../title'
 import fs from 'fs'
 import { getSandboxState, type SandboxMeta, type SandboxState } from '../docker'
 import { formatDuration } from '../duration'
@@ -207,6 +208,7 @@ function writeManifest(name: string, box: Box, state: BackupState): void {
     format: 1, source: name, owner: box.owner, runtime: box.runtime, template: box.template, image: compose?.services?.sandbox?.image ?? null,
     limits: limitsOf(name), disk: ownDiskLimitOf(name), idle_timeout: sleep.idle_timeout ?? null, deep_sleep_after: sleep.deep_sleep_after ?? null,
     copied_at: new Date().toISOString(), secrets_excluded: true, volumes: box.volumes.map(v => v.slice(name.length + 1)),
+    ...(titleIn(dir) ? { title: titleIn(dir) } : {}),
     backupId: state.backupId, schedule: state.schedule, p9m_version: p9mVersion(),
   }, null, 2), 0o600)
 }

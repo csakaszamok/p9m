@@ -285,6 +285,7 @@ export const OP_SCHEMAS: Schemas = {
   'claudeLogin.forget': s(named),
   'claudeLogin.refresh': s(named),
 
+  'sandbox.setTitle': s(withName({ title: LINE(240), onlyIfNone: bool }, ['onlyIfNone'])),
   'sandbox.setAppNames': s(withName({ grants: arrayOf(LINE(320), 1000) })),
   'sandbox.setPorts': s(withName({ ports: arrayOf(declaredPort, 200), reload: bool }, ['ports'])),
   'sandbox.lock': s(named),

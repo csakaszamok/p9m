@@ -11,7 +11,7 @@ describe('device codes', () => {
   it('start, claim, approve with a confirmation code, redeemed once with it, then expired', () => {
     const { device_code, user_code } = startDevice({ sandbox: 'p9m-shop', ip: '203.0.113.5' }, T)
     expect(device_code).toMatch(/^[A-Za-z0-9_-]{40,}$/)
-    expect(deviceByUserCode(user_code, T + 1)).toEqual({ sandbox: 'p9m-shop', template: null, desktop: false, ip: '203.0.113.5', status: 'pending' })
+    expect(deviceByUserCode(user_code, T + 1)).toEqual({ title: '', sandbox: 'p9m-shop', template: null, desktop: false, ip: '203.0.113.5', status: 'pending' })
     expect(redeemDevice(device_code, 'BCDF-GHJK', T + 1)).toEqual({ status: 'pending' })
     // Not claimed: no approval
     expect(approveDevice(user_code, grant, T + 2)).toBeNull()
@@ -69,7 +69,7 @@ describe('device codes', () => {
 
   it('deny, denied once, then expired', () => {
     const { device_code, user_code } = startDevice({}, T)
-    expect(deviceByUserCode(user_code, T)).toEqual({ sandbox: null, template: null, desktop: false, ip: null, status: 'pending' })
+    expect(deviceByUserCode(user_code, T)).toEqual({ title: '', sandbox: null, template: null, desktop: false, ip: null, status: 'pending' })
     expect(denyDevice(user_code, T + 1)).toBe(true)
     expect(denyDevice(user_code, T + 1)).toBe(false)
     expect(redeemDevice(device_code, 'BCDF-GHJK', T + 2)).toEqual({ status: 'denied' })
@@ -127,7 +127,7 @@ describe('device codes', () => {
 
   it('a desktop request: no sandbox, no template; approved with a null sandbox', () => {
     const { device_code, user_code } = startDevice({ desktop: true, ip: '203.0.113.5' }, T)
-    expect(deviceByUserCode(user_code, T)).toEqual({ sandbox: null, template: null, desktop: true, ip: '203.0.113.5', status: 'pending' })
+    expect(deviceByUserCode(user_code, T)).toEqual({ title: '', sandbox: null, template: null, desktop: true, ip: '203.0.113.5', status: 'pending' })
     claimDevice(user_code, T)
     const confirm = approveDevice(user_code, { sandbox: null, owner: 'alice', of: null, grant: 'code-3' }, T)!
     expect(redeemDevice(device_code, confirm, T)).toEqual({ status: 'approved', sandbox: null, owner: 'alice', of: null, grant: 'code-3', desktop: true })

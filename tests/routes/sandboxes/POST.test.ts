@@ -80,6 +80,26 @@ describe('POST /sandboxes', () => {
     expect(vi.mocked(sandboxService.createSandbox).mock.lastCall?.[1]).not.toHaveProperty('rawName')
   })
 
+  it('a title is checked before anything is made, and written once it is; one that could not be written leaves the sandbox made', async () => {
+    const { executor, setExecutorForTests } = await import('../../../services/executor')
+    const real = executor()
+    const write = vi.fn(async (_args: unknown) => ({ title: 'Shop' }))
+    const call = (p: never, op: never, args: never) => op === 'sandbox.setTitle' ? write(args) : real.call(p, op, args)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    setExecutorForTests({ call } as never)
+    vi.mocked(sandboxService.createSandbox).mockClear()
+    try {
+      for (const title of ['a\nb', 'x'.repeat(61), 5]) expect((await handler(jsonReq({ title }))).status, String(title)).toBe(400)
+      expect(sandboxService.createSandbox).not.toHaveBeenCalled()
+      expect(await (await handler(jsonReq({ title: ' Shop ' }))).json()).toMatchObject({ title: 'Shop' })
+      expect(write.mock.calls).toEqual([[{ name: 'k3x9q2', title: 'Shop' }]])
+      write.mockRejectedValue(new Error('disk full'))
+      const res = await handler(jsonReq({ title: 'Shop' }))
+      expect([res.status, 'title' in await res.json()]).toEqual([201, false])
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/its title could not be written: disk full/))
+    } finally { setExecutorForTests(real); warn.mockRestore() }
+  })
+
   // restore-backups.mjs after a lost server: on the script socket, with the admin's proof, as the web marks it
   const asScript = async (body: unknown) => {
     const { withLogin } = await import('../../../services/login/context')

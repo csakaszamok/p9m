@@ -1,3 +1,5 @@
+import { titleFrom } from '../title'
+import { writeTitleTo } from '../titleWrite'
 import { isCreating } from '../executor/busy'
 import { isAdminOwner } from '../allowlist'
 import { parseComposeText } from '../composeCache'
@@ -100,6 +102,8 @@ export interface Manifest {
   disk: number | null
   idleTimeout: string | null
   deepSleepAfter: string | null
+  /** '' for none */
+  title: string
 }
 
 /** Bytes as POST /sandboxes takes a disk limit */
@@ -121,6 +125,7 @@ export function readManifest(text: string | null): Manifest {
     limits: isAbove0(cpus) && isAbove0(memory) ? { cpus, memory } : null,
     disk: isAbove0(m?.disk) ? parseDiskLimit(diskText(m.disk)) : null,
     idleTimeout: normalizeIdleTimeout(m?.idle_timeout), deepSleepAfter: normalizeDeepSleepAfter(m?.deep_sleep_after),
+    title: titleFrom(m?.title),
   }
   if (m?.format !== 1) throw new Error("This backup's manifest is of a format that this Purgatorium does not know")
   return manifest
@@ -465,6 +470,7 @@ async function asNew(found: FoundBackup, rj: RestoreJob, job: Job, d: RestoreDep
     signal.throwIfAborted()
     refuseIfRemoving(name)
     if (!ours()) throw new Error(`${name} is no longer held for this restore`)
+    if (backup.manifest.title) writeTitleTo(sandboxDir(name)!, backup.manifest.title)
     if (ports.length) writePorts(name, ports, { dir: sandboxDir(name)!, instance: raw, domain: appsDomain() })
     if (rules) {
       writeState(name, rules)

@@ -224,6 +224,7 @@ describe('scoped-token allowlist against the real routes', () => {
       'sandboxes/[name]/ssh-key/POST.ts',
       'sandboxes/[name]/start/POST.ts',
       'sandboxes/[name]/stop/POST.ts',
+      'sandboxes/[name]/title/PUT.ts',
       'sandboxes/[name]/volumes/GET.ts',
       'templates/GET.ts',
     ])

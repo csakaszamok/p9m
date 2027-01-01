@@ -69,6 +69,7 @@ Every route is listed in `services/audit/actions.ts`, either with the action it 
 | `keys.github.set` | The owner gives a sandbox the use of a [GitHub token](keys.md), or changes what it is for (`repositories`, and `write`: those it may push to, each with the count first; `new_token`: `false` when only the list changed). Never the token |
 | `keys.github.remove` | The owner or an admin removes it |
 | `keys.github.push` | A sandbox pushes with that token, recorded as `system` (`repository`, `result`): `sent` (GitHub took it; a protected branch or a workflow file in it can still be refused, which git alone says), `broken off` (no answer came: it may have arrived), `refused` (not given for writing) or `GitHub 403` and the like (refused there). At most 1000 pushes a day per sandbox, and the last one says so; refusals once a day for each repository, at most 50 |
+| `sandbox.title` | The owner or the admin gives it a [title](web-ui.md#titles), or takes it away (`title`) |
 | `sandbox.app_names.update` | The admin grants or changes its app names (`names`) |
 | `sandbox.ports.update` | A VM sandbox's declared ports are replaced (`ports`: how many at each level, then each as `name:port/type` and who may open it, `public`, `certificate`, `domain`, `owner` or `invited(n)` with the number invited, the most open first, e.g. `1 public, 2 owner: web:8080/http public, …`; `none` for an empty list) |
 | `sandbox.app_ticket.create` | A one-time link to one of its non-public apps is made (`app`) |

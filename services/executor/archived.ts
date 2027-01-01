@@ -1,3 +1,4 @@
+import { titleIn } from '../title'
 import fs from 'fs'
 import path from 'path'
 import { identityOf } from '../sandboxIdentity'
@@ -5,7 +6,7 @@ import { archiveDir, archivedAs } from '../sandboxPaths'
 
 /** An archive as its folder says. at: when it was made; leftover: what was left of a half-deleted sandbox, without its settings;
  * unfinished: the delete that made it did not remove the whole sandbox, so what went by then may be nowhere else */
-export interface Archive { id: string; dir: string; name: string; owner: string; at: string; template?: string; runtime?: string; leftover: boolean; unfinished: boolean }
+export interface Archive { id: string; dir: string; name: string; owner: string; at: string; title?: string; template?: string; runtime?: string; leftover: boolean; unfinished: boolean }
 
 /** Beside the manifest from the start, and taken away once all of the sandbox is removed: what fails or is cut short leaves it */
 export const UNFINISHED_FILE = 'not-all-removed'
@@ -24,8 +25,9 @@ function archiveIn(dir: string): Archive | null {
   const id = path.basename(dir), said = archivedAs(id)
   let at = said?.at ?? text(m.archived_at)
   if (!at || isNaN(Date.parse(at))) at = fs.statSync(`${dir}/manifest.json`).mtime.toISOString()
+  const title = titleIn(`${dir}/config`)
   const template = text(m.template), runtime = text(m.runtime)
-  return { id, dir, name: said?.name ?? id, owner, at, ...(template ? { template } : {}), ...(runtime ? { runtime } : {}), leftover, unfinished: fs.existsSync(`${dir}/${UNFINISHED_FILE}`) }
+  return { id, dir, name: said?.name ?? id, owner, at, ...(title ? { title } : {}), ...(template ? { template } : {}), ...(runtime ? { runtime } : {}), leftover, unfinished: fs.existsSync(`${dir}/${UNFINISHED_FILE}`) }
 }
 
 /**

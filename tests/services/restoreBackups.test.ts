@@ -352,6 +352,12 @@ describe('restore', () => {
     expect(fs.readdirSync(dirOf('p9m-shop', 'other@x'))).toEqual(['docker-compose.yml'])
   })
 
+  it('brings its title back', async () => {
+    backedUp(1, { manifest: { title: 'Shop, test' } })
+    expect((await restore(['p9m-shop']))[0].ok).toBe(true)
+    expect(JSON.parse(read('p9m-shop', 'title.json'))).toEqual({ title: 'Shop, test' })
+  })
+
   it('brings back one whose template was removed since, with the passwords and the stack it had, and says so', async () => {
     backedUp(1, { manifest: { template: 'dind-standard' }, files: { 'extras.json': '{"portainer_password":"x"}', 'inner/docker-compose.yml': 'services: {}\n' } })
     const [r] = await restore(['p9m-shop'])

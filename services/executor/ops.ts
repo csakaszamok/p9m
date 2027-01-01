@@ -171,7 +171,9 @@ export interface ExecutorOps {
   'claudeLogin.forget': { in: Named; out: ClaudeLogin | null }
   'claudeLogin.refresh': { in: Named; out: void }
 
-  // App names, declared ports, the lock
+  // The title, app names, declared ports, the lock
+  /** title: '' for none. onlyIfNone: one that is there stays. Gives the title it has then */
+  'sandbox.setTitle': { in: Named & { title: string; onlyIfNone?: boolean }; out: { title: string } }
   'sandbox.setAppNames': { in: Named & { grants: string[] }; out: void }
   /** ports: none to leave them as they are saved; reload: the running machine reads them again, and whether it did */
   'sandbox.setPorts': { in: Named & { ports?: DeclaredPort[]; reload: boolean }; out: { applied: boolean } }
