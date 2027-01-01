@@ -2206,6 +2206,11 @@
 <td>A zip for coding agents: a new token for the sandbox, its Docker client keys, a README (owner/admin; not with a token limited to one sandbox); <code>docker: false</code> without the keys, <code>format: "env"</code> the p9m.env text. <code>409</code> in the <a href="../security/#strict">strict mode</a></td>
 </tr>
 <tr>
+<td><code>PUT</code></td>
+<td><code>/sandboxes/:name/title</code></td>
+<td><code>{"title": "Webshop, test"}</code>: what people call it, one line of at most 60 characters; empty takes it away. <code>title</code> in <code>GET /sandboxes</code> and <code>/sandboxes/:name</code>, when it has one; <code>POST /sandboxes</code> takes <code>title</code> too. The name stays what everything goes by</td>
+</tr>
+<tr>
 <td><code>POST</code></td>
 <td><code>/sandboxes/:name/project-link</code></td>
 <td>A single-use link (5 minutes) to the project's <code>.p9m</code> folder with the Docker client keys, checked first; answers <code>url</code>, <code>command</code> (<code>curl … \| tar -x</code>) and <code>context_commands</code>, never the keys. <code>409</code> in the <a href="../security/#strict">strict mode</a>, as for <code>/device/code</code> and <code>/device/token</code> without <code>desktop</code>: <code>project-command</code> instead</td>
@@ -2223,7 +2228,7 @@
 <tr>
 <td><code>POST</code></td>
 <td><code>/device/code</code></td>
-<td>Start a device approval for <code>/p9m:init</code> (no token): <code>sandbox</code> for one of the user's, or none for a new one, from <code>template</code> (or the default; not with <code>sandbox</code>; an unknown one is <code>400</code>; <code>"desktop": true</code> alone, for the <a href="../claude-desktop/">Claude desktop app</a>: a creator token, see below). Answers <code>device_code</code> (the agent's secret), <code>user_code</code>, <code>verification_uri_complete</code> and <code>expires_in</code> (600)</td>
+<td>Start a device approval for <code>/p9m:init</code> (no token; <code>title</code>: for a sandbox that has none): <code>sandbox</code> for one of the user's, or none for a new one, from <code>template</code> (or the default; not with <code>sandbox</code>; an unknown one is <code>400</code>; <code>"desktop": true</code> alone, for the <a href="../claude-desktop/">Claude desktop app</a>: a creator token, see below). Answers <code>device_code</code> (the agent's secret), <code>user_code</code>, <code>verification_uri_complete</code> and <code>expires_in</code> (600)</td>
 </tr>
 <tr>
 <td><code>POST</code></td>

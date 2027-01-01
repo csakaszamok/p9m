@@ -949,6 +949,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#titles" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Titles
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#simple-and-advanced" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2138,6 +2149,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#titles" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Titles
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#simple-and-advanced" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2272,6 +2294,9 @@
 <p>Click a column's head to <strong>sort</strong> a table (the sandbox lists, the Overview's tables, access tokens, SSH keys, certificates): a second click turns the order round, a third gives the original one back. Sizes, counts and past dates start with the largest or newest, names with A, <em>Sleeps in</em> and <em>Expires</em> with the soonest; rows without a value come last, and <em>CPU · Mem</em> sorts by CPU. The choice is remembered for each table in that browser. The Audit log stays newest first.</p>
 <p><strong>Several sandboxes at once:</strong> tick them in the list (the box in the head ticks all that are shown), and <strong>Wake</strong>, <strong>Sleep</strong>, <strong>Deep sleep</strong> and <strong>Archive…</strong> appear above it. Each does what the same button on a sandbox's own page does. A number on a button means that it is only for some of the ticked ones: a running sandbox is not woken, a locked one that sleeps neither. Archive asks first and names them all. At most three run at a time, so keep the page open until it is done; what failed stays ticked, with the reason above the list. Archived ones are deleted for good <a href="../archive/#deleting-an-archive-for-good">one by one</a>.</p>
 <p>A <strong>long list</strong> shows its first 20 rows, and <strong>More (57)</strong> under it shows 20 more with each click; 25 rows or fewer are all shown. A new sort or filter starts at 20 again. Shown wherever they stand: a sandbox being made, a ticked one, one you had open last and one with a warning, a container in trouble, a flagged image, and a key, token or allowed address added since the page was opened. The Backups page and the owner's Outgoing traffic page have one <strong>More</strong> for all the rest, which reads <strong>Less</strong> once open.</p>
+<h2 id="titles">Titles<a class="headerlink" href="#titles" title="Permanent link">&para;</a></h2>
+<p>A sandbox's name (<code>k3x9q2</code>) comes from Purgatorium and never changes: its addresses, commands and backups go by it. So that you need not remember it, give the sandbox a <strong>title</strong>: <em>Webshop, test</em>. Write it in <strong>New sandbox</strong>, or on the sandbox's page under <strong>Details → Title</strong>, where its owner or the admin changes it or takes it away at any time. Nothing restarts.</p>
+<p>The title stands before the name in the lists, on the sandbox's page and in the questions before archiving or locking it; the search finds it, and the <strong>Name</strong> column sorts by it. It is one line of at most 60 characters, in any language, and two sandboxes may have the same one. It stays while the sandbox sleeps, and goes with its backups, copies and archive; a restore in place keeps the title of now. <a href="../claude-plugin/"><code>/p9m:init</code></a> gives a sandbox that has none the name of the project's folder.</p>
 <h2 id="simple-and-advanced">Simple and Advanced<a class="headerlink" href="#simple-and-advanced" title="Permanent link">&para;</a></h2>
 <p>The account menu has a <strong>Simple | Advanced</strong> switch, remembered for the admin (starting in Advanced). Simple is for when you only want apps online: the left menu shows <em>Sandboxes</em> only (and <em>All sandboxes</em> for the admin); the list shows the name, status, <em>Sleeps in</em> and age; a new sandbox asks for a template only (Purgatorium names it); a sandbox panel has <strong>Wake</strong> or <strong>Sleep</strong>, an <strong>App ports</strong> tab (the web address of each app and <strong>Let your agent deploy…</strong>: the Claude Code plugin or a zip for other agents, the same window as in Advanced, which adds its <strong>Options</strong>), the <strong>Outgoing</strong> (<a href="../egress/">firewall</a>) and <strong>Keys</strong> (<a href="../keys/">tokens the sandbox never has</a>) tabs, and a <strong>Details</strong> tab (when it last ran, the sleep times, warnings, the sandbox's <a href="../backups/">backups</a> while they are set up on the server, archiving). Advanced shows everything: Overview, tokens, SSH keys, certificates, the Terminal and Logs, and the Containers, Access, Files, Resources and Registry tabs. For the admin Simple only hides: what the account may do is the same in both, and the API and MCP do not change. <code>PUT /me/view</code> with <code>{"view": "simple"}</code> or <code>{"view": "advanced"}</code> sets it; <code>GET /me</code> returns it as <code>view</code>, and whether the account may switch as <code>view_switch</code>.</p>
 <h2 id="the-console-for-users">The console for users<a class="headerlink" href="#the-console-for-users" title="Permanent link">&para;</a></h2>
