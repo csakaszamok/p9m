@@ -37,6 +37,7 @@ beforeEach(() => {
   fs.mkdirSync(sbx, { recursive: true })
   fs.writeFileSync(path.join(sbx, 'docker-compose.yml'), COMPOSE)
   forgetSandboxDir()
+  seen.forget(S)
   writeState(S, { mode: 'block', baseList: false, gateway: true, entries: [user('allowed.example.com'), user('*.cdn.example.net')] })
 })
 
@@ -76,6 +77,31 @@ describe('answer', () => {
     await answer(S, query('4.3.2.1.in-addr.arpa', 'PTR'), upstream().resolve)
     expect(blocked.noteBlocked.mock.calls).toEqual([[S, { host: 'x.never.example.org' }, 'never'], [S, { host: 'refused.example.org' }, 'not-allowed']])
     expect(seen.waitingOf(S).map(w => w.host)).not.toContain('x.never.example.org')
+  })
+  it('a name that cannot be anyone\'s outside is refused and noted for the audit log, but waits for nobody', async () => {
+    // The inner Docker passes on what it does not know itself: a container on one of its networks that is not running
+    const inner = ['traefik.sablier-net', 'db.shop_default', 'web.net1', 'does-not-exist.invalid', 'app.localhost']
+    blocked.noteBlocked.mockClear()
+    const up = upstream()
+    for (const n of inner) expect(rcode(await answer(S, query(n), up.resolve)), n).toBe('REFUSED')
+    expect(up.resolve).not.toHaveBeenCalled()
+    expect(seen.waitingOf(S)).toEqual([])
+    expect(blocked.noteBlocked.mock.calls.map(c => c[1])).toEqual(inner.map(host => ({ host })))
+  })
+  it('apt\'s question before the real one (_http._tcp.NAME) waits for nobody; the name itself does', async () => {
+    for (const n of ['_http._tcp.archive.example.org', '_https._tcp.archive.example.org', 'archive.example.org']) await answer(S, query(n), upstream().resolve)
+    expect(seen.waitingOf(S).map(w => w.host)).toEqual(['archive.example.org'])
+  })
+  it('a name that may be a company\'s own, an international one and another service\'s wait as ever', async () => {
+    const real = ['git.company.local', 'nexus.internal', 'wiki.corp', 'my-host.example.org', 'x1.example.org', 'shop.xn--p1ai', '_mongodb._tcp.db.example.org']
+    for (const n of real) await answer(S, query(n), upstream().resolve)
+    expect(seen.waitingOf(S).map(w => w.host).sort()).toEqual([...real].sort())
+  })
+  it('such a name waits when it was asked for, and resolves when it is allowed by hand', async () => {
+    expect(seen.ask(S, { host: 'git.my-company' }, 'our own server', 'inside')).toBe('asked')
+    expect(seen.waitingOf(S).map(w => w.host)).toEqual(['git.my-company'])
+    writeState(S, { mode: 'block', baseList: false, gateway: true, entries: [user('git.my-company')] })
+    expect(rcode(await answer(S, query('git.my-company'), upstream().resolve))).toBe('NOERROR')
   })
   it('an allowed name: the answer passed on, its A records remembered', async () => {
     const up = upstream()
