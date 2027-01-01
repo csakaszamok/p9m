@@ -22,7 +22,7 @@ import { incarnationOf } from '../executor/runs'
 import { sandboxOps } from '../executor/sandboxOps'
 import { failJob, finishJob, ownJob, PREPARED_FOR_MS, refused, type JobPhase, type RestoreJob } from './restoreJobs'
 import { cappedSleepDefault, normalizeDeepSleepAfter, normalizeIdleTimeout } from '../sleepSettings'
-import { listTemplates } from '../templateLoader'
+import { retiredNote, templateForData } from '../retiredTemplates'
 import { gatewayOf } from '../egress/gateways'
 import { EGRESS_FILE, forCopy, parseState, type EgressState } from '../egress/state'
 import { rangesStore } from '../egress/ranges'
@@ -404,7 +404,7 @@ export function restoreJobView(owner: string, jobId: string): { phase: JobPhase;
 /** How long the web has to commit once it made the sandbox */
 const COMMIT_WAIT_MS = 10 * 60_000
 
-/** Returns what it comes without: host folders, an admin's disk limit */
+/** Returns what differs from the one it was: no host folders, an admin's disk limit, a template removed since */
 async function asNew(found: FoundBackup, rj: RestoreJob, job: Job, d: RestoreDeps): Promise<string | null> {
   const signal = job.abort.signal
   const { name, owner, raw } = rj
@@ -425,6 +425,7 @@ async function asNew(found: FoundBackup, rj: RestoreJob, job: Job, d: RestoreDep
   const left = [
     mountsLeft(readMounts(await orAbort(d.restic.readConfig(found.entry.id, 'docker-compose.yml', signal), signal, 0) ?? '')),
     backup.manifest.disk && !byAdmin ? `It has this server's disk limit, not the ${formatBytes(backup.manifest.disk)} the administrator gave the one it was` : null,
+    retiredNote(backup.manifest.template),
   ].filter(Boolean).join('. ') || null
   const settings = { name: raw, create_inner_stack: false, ...settingsFor(backup.manifest, owner, byAdmin, await orAbort(d.host(), signal, 0)) }
   signal.throwIfAborted()
@@ -512,5 +513,5 @@ export function assertMakeable(m: Pick<Manifest, 'runtime' | 'image' | 'template
   if (!runtime) throw new Error(oldRuntime(m.runtime) ?? `This backup is of a sandbox with the runtime ${JSON.stringify(m.runtime)}, which this server does not have`)
   const refusal = imageRefusal(m.image, imageIn(runtime.docker_compose))
   if (refusal) throw new Error(refusal)
-  if (!listTemplates().some(t => t.name === m.template)) throw new Error(`This backup is of a sandbox made from the template ${JSON.stringify(m.template)}, which this server no longer has: the administrator has to put it back`)
+  if (!templateForData(m.template)) throw new Error(`This backup is of a sandbox made from the template ${JSON.stringify(m.template)}, which this server no longer has: the administrator has to put it back`)
 }

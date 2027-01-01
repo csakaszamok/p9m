@@ -54,7 +54,7 @@ Where the server has [hard disk limits](resources.md#the-hard-disk-limit), a bac
 - once it is made and before its data is in, it stays held, as failed (*Purgatorium was stopped meanwhile*), and does not start. Purgatorium never deletes it by itself: delete it, then restore again;
 - once its data is in and it is let go, it is a whole sandbox like any other, even if the page did not say so yet. Its data in but not let go yet: it stays held, as failed, like the case above.
 
-A backup can be restored only onto the same runtime, and only if this server's sandbox image is the backup's or newer. A sandbox made from a template the server no longer has cannot be restored as new until the administrator puts the template back.
+A backup can be restored only onto the same runtime, and only if this server's sandbox image is the backup's or newer. A sandbox made from a template Purgatorium has removed since can be restored like any other: its apps and data come from the backup, and the new sandbox shows the `empty` template. One made from a template of your own that the server no longer has cannot be restored as new until the administrator puts the template back.
 
 To get a single file back, restore as a new sandbox and take the file from there.
 
@@ -148,7 +148,7 @@ The changing ones are the admin's, with `ADMIN_TOKEN` or signed in: a personal a
 
 ## After losing the server
 
-On a new server, set up Purgatorium with the old one's `BACKUP_REPOSITORY`, `BACKUP_PASSWORD`, `backup/storage.env` (and `backup/ssh/`) and `SANDBOX_PREFIX`, and the templates the sandboxes were made from. Then, in the folder of `docker-compose.yml`:
+On a new server, set up Purgatorium with the old one's `BACKUP_REPOSITORY`, `BACKUP_PASSWORD`, `backup/storage.env` (and `backup/ssh/`) and `SANDBOX_PREFIX`, and your own templates the sandboxes were made from. Then, in the folder of `docker-compose.yml`:
 
 ```bash
 docker compose exec p9m-executor node /app/scripts/restore-backups.mjs list

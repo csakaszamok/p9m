@@ -5,6 +5,7 @@ import { ExecutorError } from './errors'
 import type { OpIn, OpName } from './ops'
 import { incarnationOf } from './runs'
 import { jobById, type RestoreJob } from '../backup/restoreJobs'
+import { templateForData } from '../retiredTemplates'
 
 /**
  * What the web may still do for a person whose proof is over: the last steps of something they asked for with one. Only
@@ -52,7 +53,8 @@ function createProblem(job: RestoreJob, a: OpIn<'sandbox.create'>): string | nul
   if (job.incarnation) return "this restore's sandbox was made already"
   if (a.owner !== job.owner) return "owner: not the restore's"
   if (a.rawName !== job.raw) return "rawName: not the restore's"
-  if (a.template !== s.template) return "template: not the restore's"
+  // The web makes one of a template removed since from the empty one (sandboxCreate.ts)
+  if (a.template !== (templateForData(String(s.template)) ?? s.template)) return "template: not the restore's"
   if (a.runtime !== s.runtime) return "runtime: not the restore's"
   if (a.idleTimeout !== (s.idle_timeout === undefined ? undefined : normalizeIdleTimeout(s.idle_timeout))) return "idleTimeout: not the restore's"
   if (a.deepSleepAfter !== (s.deep_sleep_after === undefined ? undefined : normalizeDeepSleepAfter(s.deep_sleep_after))) return "deepSleepAfter: not the restore's"

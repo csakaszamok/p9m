@@ -352,6 +352,16 @@ describe('restore', () => {
     expect(fs.readdirSync(dirOf('p9m-shop', 'other@x'))).toEqual(['docker-compose.yml'])
   })
 
+  it('brings back one whose template was removed since, with the passwords and the stack it had, and says so', async () => {
+    backedUp(1, { manifest: { template: 'dind-standard' }, files: { 'extras.json': '{"portainer_password":"x"}', 'inner/docker-compose.yml': 'services: {}\n' } })
+    const [r] = await restore(['p9m-shop'])
+    expect(r.ok).toBe(true)
+    expect(JSON.parse(read('p9m-shop', 'extras.json'))).toEqual({ portainer_password: 'x' })
+    expect(read('p9m-shop', 'inner/docker-compose.yml')).toBe('services: {}\n')
+    expect(log.filter(l => l.startsWith('load '))).toHaveLength(VOLUMES.length)
+    expect(r.notes.join('\n')).toMatch(/dind-standard.*removed since/)
+  })
+
   it('refuses a sandbox whose template this server does not have, clearly, and goes on', async () => {
     backedUp(1, { manifest: { template: 'gone-template' } })
     backedUp(2, { backupId: ID2, name: 'p9m-blog' })

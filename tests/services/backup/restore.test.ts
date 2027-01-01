@@ -1035,6 +1035,13 @@ describe('as a new sandbox', () => {
       expect(d.create).not.toHaveBeenCalled()
       expect(last()).toMatchObject({ result: 'failed', message: expect.stringMatching(why) })
     })
+    it('a template that was removed since: made all the same, with all its volumes, and that is said', async () => {
+      manifest.template = 'dind-standard'
+      expect(await asNew()).toBe(NEW)
+      expect(body()).toMatchObject({ create_inner_stack: false, template: 'dind-standard' })
+      expect(log.filter(l => l.startsWith('load '))).toEqual(VOLUMES.map(v => `load ${NEW}_${v}`))
+      expect(last()).toMatchObject({ result: 'ok', message: expect.stringMatching(/dind-standard.*removed since.*empty/) })
+    })
     it.each<[unknown, unknown, unknown]>([[null, null, null], ['x', 5, {}], [{ cpus: '2', memory: 1 }, '30x', '1 day; rm'], [{ cpus: NaN, memory: -1 }, '', ''], [{ cpus: 2 }, '1h\nx', []]])('settings %j %j %j: the defaults', async (limits, idle_timeout, deep_sleep_after) => {
       Object.assign(manifest, { limits, idle_timeout, deep_sleep_after })
       await asNew()
