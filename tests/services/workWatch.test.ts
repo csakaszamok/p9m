@@ -57,6 +57,15 @@ describe('a sandbox where something works', () => {
     t.at.now += 2.5 * H
     expect(await round()).toBe(0)
   })
+  it('off: work does not keep it awake, somebody who has it open does', async () => {
+    const t = setup(0)
+    t.inS('p9m-e', 60)
+    await t.w.runOnce()
+    expect(t.keepAwake).not.toHaveBeenCalled()
+    t.open.mockReturnValue(true)
+    await t.w.runOnce()
+    expect(t.keepAwake).toHaveBeenCalledOnce()
+  })
   it('Sablier not answering: nothing', async () => {
     const keepAwake = vi.fn()
     await createWorkWatch(H, { expiries: async () => null, keepAwake }).runOnce()
@@ -66,7 +75,7 @@ describe('a sandbox where something works', () => {
 
 it('SANDBOX_WORK_AWAKE: 12 h unless given, off, or what is no time said and not taken', () => {
   const warn = vi.fn()
-  expect([undefined, '', '3h', '90m', 'off'].map(v => workAwakeMs(v ?? '', warn))).toEqual([DEFAULT_MAX_MS, DEFAULT_MAX_MS, 3 * H, 1.5 * H, null])
+  expect([undefined, '', '3h', '90m', 'off'].map(v => workAwakeMs(v ?? '', warn))).toEqual([DEFAULT_MAX_MS, DEFAULT_MAX_MS, 3 * H, 1.5 * H, 0])
   expect(warn).not.toHaveBeenCalled()
   expect(workAwakeMs('forever', warn)).toBe(DEFAULT_MAX_MS)
   expect(warn).toHaveBeenCalledOnce()

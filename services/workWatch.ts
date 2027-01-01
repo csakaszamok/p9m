@@ -7,17 +7,18 @@ import { primeSablierSession } from './wake'
 /**
  * Only web requests keep a sandbox awake. An agent at work makes none once its terminal's tab is closed, nor does who
  * edits in the browser's VS Code, which has one open connection. Shortly before a sandbox would fall asleep it is asked
- * whether something works in a terminal it keeps, or somebody has it open (inner/session.ts); if so its countdown starts over. Nobody is asked before that, so this costs next to nothing.
+ * whether something works in a terminal it keeps, or somebody has it open (inner/session.ts); if so its countdown starts
+ * over. Nobody is asked before that, so this costs next to nothing.
  */
 export const DEFAULT_MAX_MS = 12 * 3_600_000
 const ROUND_MS = 20_000
 /** Asked this long before the end: a few rounds, should one fail */
 const BEFORE_MS = 90_000
 
-/** SANDBOX_WORK_AWAKE: how long without anybody at its terminal; null: off */
-export function workAwakeMs(value = process.env.SANDBOX_WORK_AWAKE, warn: (m: string) => void = console.warn): number | null {
+/** SANDBOX_WORK_AWAKE: how long without anybody at its terminal; 0: off, only what somebody has open counts */
+export function workAwakeMs(value = process.env.SANDBOX_WORK_AWAKE, warn: (m: string) => void = console.warn): number {
   if (!value) return DEFAULT_MAX_MS
-  if (value === 'off') return null
+  if (value === 'off') return 0
   const ms = parseDuration(value)
   if (ms === null) warn(`[sleep] SANDBOX_WORK_AWAKE=${value} is no time (such as 12h) nor off: 12h is used`)
   return ms ?? DEFAULT_MAX_MS
@@ -75,8 +76,6 @@ export function createWorkWatch(maxMs: number, over: Partial<WorkWatchDeps> = {}
 }
 
 export function startWorkWatch(): void {
-  const maxMs = workAwakeMs()
-  if (maxMs === null) return
-  const w = createWorkWatch(maxMs)
+  const w = createWorkWatch(workAwakeMs())
   setInterval(() => { void w.runOnce().catch(() => {}) }, ROUND_MS).unref()
 }
