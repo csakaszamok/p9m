@@ -123,6 +123,7 @@ export async function startReaderServer(o: ReaderOptions): Promise<{ close(): Pr
       apps: async () => list((await import('./apps')).appsOf(q)),
       containers: async () => list((await import('./lists')).containersOf(q)),
       volumes: async () => list((await import('./lists')).volumesOf(q)),
+      working: async () => list((await import('./session')).workingIn(q)),
       logs: async () => {
         stream()
         const events = await (await import('./logs')).logsOf(q, q.args as never, gone.signal)

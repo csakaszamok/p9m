@@ -195,6 +195,8 @@ export interface ExecutorOps {
   /** For its Containers and Files tabs, a user's only: rows, never Docker's own answer (inner/lists.ts) */
   'inner.containers': { in: Named; out: Shown<ContainerRow> }
   'inner.volumes': { in: Named; out: Shown<VolumeRow> }
+  /** Whether something works in a terminal one of its containers keeps (inner/session.ts) */
+  'inner.working': { in: Named; out: { working: boolean } }
   /** What its Docker lets in: its CA, and the client certificate with its private key (PEM); '' for one that is not there. Only as the answer to a user's own request */
   'inner.keys': { in: Named; out: { ca_cert: string; client_cert: string; client_key: string } }
 

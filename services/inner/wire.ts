@@ -6,7 +6,7 @@ import { InnerError, type InnerWhy } from './carry'
  */
 
 export interface InnerKeys { ca: string; cert: string; key: string }
-export type InnerOp = 'apps' | 'containers' | 'volumes' | 'logs' | 'shell' | 'shellResize' | 'shellExit' | 'shellKill' | 'drop'
+export type InnerOp = 'apps' | 'containers' | 'volumes' | 'working' | 'logs' | 'shell' | 'shellResize' | 'shellExit' | 'shellKill' | 'drop'
 /** A sandbox, and what its Docker lets in. owner: whose, for the limits that are one user's */
 export interface Asked { name: string; owner: string; keys: InnerKeys }
 /** by: this start of the executor */

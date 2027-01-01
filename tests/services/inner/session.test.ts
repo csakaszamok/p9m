@@ -1,0 +1,118 @@
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { execFileSync, spawn } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { createCarry } from '../../../services/inner/carry'
+import { dropPool, setDial } from '../../../services/inner/docker'
+import { AT_WORK, keepsSession, keptScript, workingIn } from '../../../services/inner/session'
+import { CONTAINER_SHELL } from '../../../services/inner/shell'
+import { generateCertBundle, type CertBundle } from '../../../services/tls'
+import { fakeCarrier, fakeDocker } from '../../helpers/fakeInnerDocker'
+import { askedOf } from '../../helpers/reader'
+
+const wait = (ms: number) => new Promise(r => setTimeout(r, ms))
+const hasTmux = (() => { try { execFileSync('tmux', ['-V']); return true } catch { return false } })()
+
+it('only the label with this value asks for it', () => {
+  expect([{ 'p9m.terminal': 'tmux' }, { 'p9m.terminal': 'no' }, {}, null, undefined, 'tmux'].map(keepsSession)).toEqual([true, false, false, false, false, false])
+})
+
+it('an image without tmux: the shell as without the label', () => {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'no-tmux-'))
+  try {
+    for (const t of ['awk', 'id']) fs.symlinkSync(execFileSync('sh', ['-c', `command -v ${t}`]).toString().trim(), path.join(bin, t))
+    expect(execFileSync('/bin/sh', ['-c', CONTAINER_SHELL('/dev/null', `${keptScript()}\necho own`)], { env: { PATH: bin } }).toString().trim()).toBe('own')
+  } finally { fs.rmSync(bin, { recursive: true }) }
+})
+
+describe.skipIf(!hasTmux)('with a real tmux', { timeout: 30_000 }, () => {
+  // Short: a socket's path may have some 100 characters
+  const dir = fs.mkdtempSync('/tmp/p9mt-')
+  const env = { ...process.env, TMUX: '', TMUX_TMPDIR: dir, TERM: 'xterm-256color', LC_ALL: 'C.UTF-8' }
+  const inner = (...a: string[]) => execFileSync('tmux', ['-L', 'p9m', ...a], { env, stdio: ['ignore', 'pipe', 'ignore'] }).toString()
+  /** The browser is a tmux of its own here: a terminal whose screen and scrolled lines can be read */
+  const browser = (...a: string[]) => execFileSync('tmux', ['-u', '-L', 'browser', '-f', '/dev/null', ...a], { env, stdio: ['ignore', 'pipe', 'ignore'] }).toString()
+  const script = path.join(dir, 'shell.sh')
+  const open = (name: string) => browser('new-session', '-d', '-s', name, '-x', '80', '-y', '20', `TERM=xterm-256color exec sh ${script}`)
+  const all = (name: string) => browser('capture-pane', '-p', '-S', '-', '-t', `${name}:`)
+  const atWork = () => { try { execFileSync('sh', ['-c', AT_WORK], { env }); return true } catch { return false } }
+  beforeAll(() => { fs.writeFileSync(script, CONTAINER_SHELL('/dev/null', `${keptScript()}\necho not kept; sleep 9`)) })
+  afterEach(() => { for (const f of [inner, browser]) try { f('kill-server') } catch { /* none */ } })
+  afterAll(() => fs.rmSync(dir, { recursive: true, force: true }))
+
+  it('goes on after its tab is closed, and the next one comes back to it, with the lines from before', async () => {
+    open('one')
+    await vi.waitFor(() => expect(inner('list-clients')).toMatch(/p9m/), 8000)
+    browser('send-keys', '-t', 'one:', 'for i in $(seq 60); do echo line-$i; done; sleep 2; echo went-$((40+2))', 'Enter')
+    await vi.waitFor(() => expect(all('one')).toMatch(/line-60\n/), 8000)
+    // The browser's own scrolling has what went off the screen
+    expect(all('one')).toMatch(/line-5\n/)
+    browser('kill-session', '-t', 'one')
+    await vi.waitFor(() => expect(inner('list-clients').trim()).toBe(''), 8000)
+    await wait(2500)
+    open('two')
+    await vi.waitFor(() => expect(all('two')).toMatch(/went-42/), 8000)
+    await vi.waitFor(() => expect(all('two')).toMatch(/line-5\n/), 8000)
+    expect(all('two')).not.toMatch(/not kept/)
+  })
+
+  it('two at once show the same', async () => {
+    open('one')
+    open('two')
+    await vi.waitFor(() => expect(inner('list-clients').trim().split('\n')).toHaveLength(2), 8000)
+    browser('send-keys', '-t', 'one:', 'echo both-$((1+1))', 'Enter')
+    await vi.waitFor(() => { for (const n of ['one', 'two']) expect(all(n)).toMatch(/both-2/) }, 8000)
+  })
+
+  it('at work: only while something is written', () => {
+    expect(atWork()).toBe(false)
+    inner('-f', '/dev/null', 'new-session', '-d', '-s', 'p9m', 'sleep 60')
+    expect(atWork()).toBe(true)
+    // As it is a minute later
+    const late = AT_WORK.replace('$(date +%s)', '$(($(date +%s)+61))')
+    expect(late).not.toBe(AT_WORK)
+    expect(() => execFileSync('sh', ['-c', late], { env })).toThrow()
+  })
+})
+
+describe('whether something works in a sandbox', () => {
+  let keys: CertBundle
+  beforeAll(async () => { keys = await generateCertBundle('p9m-shop') })
+  const closers: Array<() => unknown> = []
+  afterEach(async () => { while (closers.length) await closers.pop()!() })
+
+  async function asks(list: unknown, code: (container: string) => number): Promise<{ working: boolean; ran: string[]; urls: string[] }> {
+    const ran: string[] = [], urls: string[] = []
+    const docker = await fakeDocker(keys, (req, res) => {
+      urls.push(decodeURIComponent(req.url!))
+      const [, kind, id, what] = req.url!.split(/[/?]/)
+      req.resume()
+      req.on('end', () => {
+        const json = (v: unknown, status = 200) => { res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(v)) }
+        if (kind === 'containers' && id === 'json') return json(list)
+        if (kind === 'containers') { ran.push(id); return json({ Id: `e-${id}` }, 201) }
+        if (what === 'json') return json({ Running: false, ExitCode: code(id.slice(2)) })
+        res.end()
+      })
+    })
+    closers.push(() => docker.close())
+    const carry = createCarry()
+    fakeCarrier(carry, new Map([['p9m-shop', docker.port]]))
+    closers.push(() => dropPool('p9m-shop'))
+    setDial(carry.dial)
+    return { ...await workingIn(askedOf('p9m-shop', keys)), ran, urls }
+  }
+  const box = (c: string, label = 'tmux') => ({ Id: c.repeat(64), Labels: { 'p9m.terminal': label } })
+
+  it('asks the labelled containers, until one works', async () => {
+    const r = await asks([box('a'), box('b'), box('c'), box('d', 'x')], c => c.startsWith('b') ? 0 : 1)
+    expect(r).toMatchObject({ working: true, ran: ['a'.repeat(64), 'b'.repeat(64)] })
+    expect(r.urls[0]).toContain('p9m.terminal=tmux')
+  })
+  it('nothing works; and what is no list of containers is none', async () => {
+    expect(await asks([box('a')], () => 1)).toMatchObject({ working: false, ran: ['a'.repeat(64)] })
+    expect(await asks([null, 3, { Id: '../x', Labels: { 'p9m.terminal': 'tmux' } }], () => 0)).toMatchObject({ working: false, ran: [] })
+    expect(await asks({ a: 1 }, () => 0)).toMatchObject({ working: false })
+  })
+})

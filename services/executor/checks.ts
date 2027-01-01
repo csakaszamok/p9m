@@ -49,7 +49,7 @@ export interface CheckDeps {
 export const SYSTEM_OPS: Record<SystemTask, readonly OpName[]> = {
   'deep-sleep': ['sandboxes.list', 'sandbox.state', 'sandbox.deepSleep'],
   // sandbox.start: a never-sleep sandbox stopped by something else is started again (sessionWatch.ts)
-  'session-watch': ['sandboxes.list', 'sandbox.state', 'sandbox.start', 'timers.keepPrune', 'timers.restartCompanions'],
+  'session-watch': ['sandboxes.list', 'sandbox.state', 'sandbox.start', 'timers.keepPrune', 'timers.restartCompanions', 'inner.working'],
   'lock-watch': ['sandboxes.list', 'timers.enforceLock'],
   wake: ['sandboxes.list', 'sandbox.state', 'sandbox.busy', 'sandbox.start', 'sandbox.wake', 'sandbox.wakeEnded', 'claudeCode.keys', 'claudeCode.up'],
   // dockerKeys.forGateway: only with p9m-login's word on a client certificate, and sealed: the web cannot read them
@@ -170,6 +170,7 @@ export const ACCESS: Record<OpName, Who> = {
   'inner.apps': 'named',
   'inner.containers': 'named',
   'inner.volumes': 'named',
+  'inner.working': 'system',
   'inner.keys': 'named',
 
   'egress.change': 'named',

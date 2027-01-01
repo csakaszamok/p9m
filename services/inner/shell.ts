@@ -4,6 +4,7 @@ import { FRONT, HUP_SHELL, statField, untilWritten } from '../pidFile'
 import type { TerminalResume } from '../terminalResume'
 import { innerDocker, innerStream } from './docker'
 import { Held } from './ledger'
+import { keepsSession, keptScript } from './session'
 import type { Question } from './wire'
 
 /**
@@ -74,8 +75,11 @@ export async function openShell(asked: Question, { id, container, cols, rows, re
   askedBy(asked.by)
   const pidFile = `/tmp/.p9m-term-r${START}-${crypto.randomUUID()}`
   const docker = innerDocker(asked), box = docker.getContainer(container)
+  // Not known: a shell of its own, and what is wrong shows at the exec
+  const kept = keepsSession(await box.inspect().then(i => (i.Config as { Labels?: unknown } | undefined)?.Labels, () => null))
+  const own = resume ? resumeScript(resume) : 'exec "$s" -l'
   const { id: execId } = await box.exec({
-    Cmd: ['sh', '-c', CONTAINER_SHELL(pidFile, resume && resumeScript(resume))],
+    Cmd: ['sh', '-c', CONTAINER_SHELL(pidFile, kept ? `${keptScript(resume)}\n${own}` : own)],
     AttachStdin: true, AttachStdout: true, AttachStderr: true, Tty: true, Env: ['TERM=xterm-256color'],
   })
   if (to.destroyed) return
