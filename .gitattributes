@@ -11,3 +11,4 @@ tests/fake-docker/docker.cmd text eol=crlf
 # Another project's files, byte for byte (tests/ui/swagger.test.ts knows their checksums)
 ui/swagger-ui.css -text
 ui/swagger-ui-bundle.js -text
+link/* text eol=lf

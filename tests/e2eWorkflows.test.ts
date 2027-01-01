@@ -330,6 +330,13 @@ describe('what a pull request runs (e2e-pick.mjs)', () => {
     expect(runs('scripts/enable-disk-quota.sh', 'tests/enable-disk-quota.sh', 'tests/enable-disk-quota-vm.sh', '.github/workflows/disk-quota.yml')).toEqual([])
     expect(runs('tests/disk-quota-service.sh', 'tests/disk-quota.sh', 'tests/disk-quota.c', '.github/workflows/disk-quota-service.yml')).toEqual([])
   })
+  it('nothing for the link between two servers, which link.yml tries; its routes do start a run', () => {
+    expect(runs('link/frps.toml', 'link/start.sh', 'tests/link.sh', '.github/workflows/link.yml')).toEqual([])
+    expect(runs('services/link.ts')).toEqual(['gvisor.yml egress.sh'])
+    const { on, jobs } = yaml.load(text('link.yml')) as { on: { pull_request: { paths: string[] } }; jobs: { link: { steps: { run?: string }[] } } }
+    expect(on.pull_request.paths).toEqual(expect.arrayContaining(['link/**', 'services/link.ts', 'services/consoleTls.ts', 'tests/link.sh']))
+    expect(jobs.link.steps.at(-1)!.run).toBe('P9M_IMAGE=p9m-link-test bash tests/link.sh')
+  })
   it('nothing for the install line of a computer of one\'s own, which local-install.yml and CI try', () => {
     expect(runs('install.sh', 'tests/launcher.sh', 'tests/fake-docker/docker', 'tests/local-install.sh', '.github/workflows/local-install.yml')).toEqual([])
     for (const f of ['install.ps1', 'tests/launcher.ps1', 'tests/fake-docker/docker.cmd']) expect(runs(f), f).toEqual([])

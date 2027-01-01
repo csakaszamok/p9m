@@ -95,6 +95,8 @@ services:
       HOST_DOMAIN: ${HOST_DOMAIN:-lvh.me}
       # The sandboxes' apps, TCP and Docker addresses (empty: under HOST_DOMAIN too), e.g. p9m.app beside p9m.dev
       APPS_DOMAIN: ${APPS_DOMAIN:-}
+      # The apps domain of the server linked to this one (docs/link.md): the sandboxes reach its names through server-link
+      LINK_DOMAIN: ${LINK_DOMAIN:-}
       # true: anyone can pull images that passed the secret scan, without a login
       REGISTRY_PUBLIC_PULL: ${REGISTRY_PUBLIC_PULL:-false}
       TRAEFIK_DYNAMIC_DIR: /app/traefik-dynamic
@@ -576,6 +578,8 @@ services:
       HOST_ADDRESS: ${HOST_ADDRESS:-localhost}
       HOST_DOMAIN: ${HOST_DOMAIN:-lvh.me}
       APPS_DOMAIN: ${APPS_DOMAIN:-}
+      # With a link its name is Purgatorium's own, and no app may be granted it
+      LINK_DOMAIN: ${LINK_DOMAIN:-}
       PUBLIC_URL: ${PUBLIC_URL:-http://${UI_HOST:-p9m.${HOST_DOMAIN:-lvh.me}}${HTTP_PORT:+:${HTTP_PORT:-}}}
       HTTP_PORT: ${HTTP_PORT:-}
       HTTPS_PORT: ${HTTPS_PORT:-}
@@ -676,12 +680,13 @@ services:
   p9m-init:
     image: ghcr.io/csakaszamok/p9m:${P9M_VERSION:-0.29.15-preview}
     entrypoint: ["sh", "/app/assets/install-assets.sh"]
-    # Root: the three volumes are root's, new ones and those of an older install, and dynamic/ is the web's
+    # Root: the four volumes are root's, new ones and those of an older install, and dynamic/ is the web's
     user: "0:0"
     volumes:
       - sablier_themes:/out/sablier-themes
       - sablier_plugin:/out/sablier-plugin
       - registry_conf:/out/registry
+      - link_conf:/out/link
       - ./dynamic:/out/dynamic
     network_mode: none
     cap_drop: [ALL]
@@ -878,6 +883,7 @@ services:
       sablier-net: {}
       invite-net: {}
       gateway-net: {}
+      link-net: {}
     restart: unless-stopped
     logging: *logging
     # Its error-page middleware and its inner entrances are in dynamic/, in errors.yml and inside.yml, which p9m-init writes; restarted when a new release
@@ -888,6 +894,70 @@ services:
         restart: true
       docker-filter:
         condition: service_healthy
+
+  # The link to another Purgatorium (docs/link.md), one service for each end; without its setting in .env there is none
+  # (no replica). server-link: on the main server, whose sandboxes reach the other one's. The other server connects to it at
+  # link.<HOST_DOMAIN>, through Traefik, which has the certificate for that name; nothing but Traefik is on its network.
+  # Not p9m-link: that is the full name of a sandbox "link"
+  server-link:
+    image: ghcr.io/fatedier/frps:v0.62.1
+    entrypoint: ["sh", "/etc/server-link/start.sh", "frps", "-c", "/etc/server-link/frps.toml"]
+    # A user of its own, whose files are nowhere
+    user: "10008:10008"
+    deploy:
+      # 0, or 01 with a domain
+      replicas: 0${LINK_DOMAIN:+1}
+    volumes:
+      - link_conf:/etc/server-link:ro
+    environment:
+      LINK_KEY: ${LINK_KEY:-}
+    # The name Traefik asks for (services/link.ts), which no sandbox can have on Traefik's other networks
+    networks:
+      link-net:
+        aliases: [link.p9m.internal]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 100
+    depends_on:
+      p9m-init:
+        condition: service_completed_successfully
+        # An upgrade's settings (link/) are read at the start
+        restart: true
+    restart: unless-stopped
+    logging: *logging
+
+  # On the other server, which may be behind a firewall: it connects out to the main one, listens nowhere, and passes on
+  # what comes to Traefik's entrance for the outside
+  server-link-to:
+    image: ghcr.io/fatedier/frpc:v0.62.1
+    entrypoint: ["sh", "/etc/server-link/start.sh", "frpc", "-c", "/etc/server-link/frpc.toml"]
+    user: "10009:10009"
+    deploy:
+      replicas: 0${LINK_TO:+1}
+    volumes:
+      - link_conf:/etc/server-link:ro
+      # A CA of the main server's own (LINK_CA), and the client certificate it asks for when strict (LINK_CERT)
+      - ./link-certs:/certs:ro
+    environment:
+      LINK_KEY: ${LINK_KEY:-}
+      LINK_TO: ${LINK_TO:-}
+      LINK_TO_PORT: ${LINK_TO_PORT:-443}
+      LINK_CA: ${LINK_CA:-/etc/ssl/certs/ca-certificates.crt}
+      LINK_CERT: ${LINK_CERT:-}
+    networks: [traefik-net]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 100
+    depends_on:
+      p9m-init:
+        condition: service_completed_successfully
+        restart: true
+    restart: unless-stopped
+    logging: *logging
 
   sablier:
     image: ghcr.io/sablierapp/sablier:1.19.1
@@ -959,6 +1029,7 @@ volumes:
   sablier_themes:
   sablier_plugin:
   registry_conf:
+  link_conf:
   docker_filter_traefik:
   docker_filter_sablier:
   docker_filter_executor:
@@ -993,6 +1064,10 @@ networks:
   # Traefik and p9m-gateway, likewise
   gateway-net:
     name: gateway-net
+    internal: true
+  # Traefik and server-link, likewise
+  link-net:
+    name: link-net
     internal: true
   egress-net:
     name: egress-net

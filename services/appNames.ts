@@ -3,6 +3,7 @@ import path from 'node:path'
 import { writeFileAtomic } from './atomicWrite'
 import { allSandboxDirs, listSandboxDirs, sandboxDir } from './sandboxPaths'
 import { appsDomain } from './domains'
+import { linkDomain, linkHost } from './link'
 import { ownHosts } from './uiHost'
 import { rawNameOf } from './naming'
 
@@ -53,7 +54,8 @@ function reachesSandbox(grant: string, raw: string): boolean {
 /** Purgatorium's own labels under the apps domain, and the fixed reserved ones */
 function ownLabels(env: NodeJS.ProcessEnv): string[] {
   const suffix = `.${appsDomain(env)}`
-  return [...RESERVED, ...ownHosts(env).filter(h => h.endsWith(suffix)).map(h => h.slice(0, -suffix.length)).filter(l => LABEL.test(l))]
+  // And where a linked server connects
+  return [...RESERVED, ...[...ownHosts(env), ...(linkDomain(env) ? [linkHost(env)] : [])].filter(h => h.endsWith(suffix)).map(h => h.slice(0, -suffix.length)).filter(l => LABEL.test(l))]
 }
 
 export interface GrantContext { rawNames: string[]; others: string[]; env: NodeJS.ProcessEnv }

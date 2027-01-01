@@ -13,6 +13,7 @@ tests
 **/.env.*
 backup
 certs
+link-certs
 **/.p9m
 .claude
 .codex

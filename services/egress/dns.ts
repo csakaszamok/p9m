@@ -4,6 +4,7 @@ import dns from 'node:dns'
 import net from 'node:net'
 import packet from 'dns-packet'
 import { sandboxDir } from '../sandboxPaths'
+import { linkedHost } from '../link'
 import { ownHosts } from '../uiHost'
 import { findSandboxDirByHost } from '../wake'
 import { PRIVATE_RANGES, inRanges, isAddress, nameMatches, normalName } from './addresses'
@@ -34,7 +35,8 @@ const EMPTY_TYPES = new Set(['AAAA', 'UNKNOWN_64', 'UNKNOWN_65'])
 export function ownAddress(host: string): boolean {
   const h = normalName(host)
   if (h === null) return false
-  if (ownHosts().includes(h)) return true
+  // Those of a linked server too: Traefik passes them on there (services/link.ts)
+  if (ownHosts().includes(h) || linkedHost(h)) return true
   // Reading the sandbox directories for every question would be the sandbox's to set going: a few seconds' cache
   const now = Date.now()
   const hit = ownCache.get(h)

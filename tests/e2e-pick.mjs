@@ -24,6 +24,8 @@ const NONE = [/^docs\//, /\.md$/, /^mkdocs\.yml$/, /^ui\//, /^services\/ui\//, /
   /^(scripts|tests)\/enable-disk-quota(-vm)?\.sh$/,
   // The service that sets the limits, and a sandbox on such a disk: disk-quota-service.yml
   /^tests\/disk-quota(-service\.sh|\.sh|\.c)$/,
+  // The link between two servers, without a sandbox: link.yml
+  /^link\/|^tests\/link\.sh$/,
   // Measurements, by hand: of sysbox alone (sysbox.yml), and of a sandbox inside (each runtime's workflow)
   /^(scripts|tests)\/(sysbox|sandbox)-bench\.sh$/]
 

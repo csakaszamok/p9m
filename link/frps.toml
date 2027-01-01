@@ -1,0 +1,11 @@
+# The main server's end of the link to another Purgatorium (docs/link.md), in server-link. Only Traefik reaches it: with the
+# other server's connection, whose TLS it has ended (link.<HOST_DOMAIN>), and with the sandboxes' own, TLS as they sent it.
+bindPort = 7000
+# The way to the other server: the bytes as they come, unread. frp's https kind looks for a server name in them, and a
+# Postgres client sends a request of its own before it. Which names may go there Traefik has seen to (consoleTls.ts)
+allowPorts = [{ single = 8443 }]
+auth.method = "token"
+auth.token = "{{ .Envs.LINK_KEY }}"
+auth.additionalScopes = ["HeartBeats", "NewWorkConns"]
+# Traefik has the TLS: nothing comes here from anywhere else
+transport.tls.force = false
