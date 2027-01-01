@@ -1,0 +1,46 @@
+import { expect, it } from 'vitest'
+import { inspect } from 'node:util'
+import { Store } from '../../../services/keys/store'
+import { KEYS_SCHEMAS } from '../../../services/keys/wire'
+
+// Made up, and put together here so that no scan takes it for one
+const TOKEN = ['github', 'pat', 'x'.repeat(30)].join('_')
+const A = { name: 'p9m-a', owner: 'alice', created: '2027-01-01T00:00:00Z' }
+
+it('gives the token for the listed repositories of that sandbox alone', () => {
+  const s = new Store()
+  expect(s.setGithub(A, TOKEN, ['alice/shop'])).toBe(true)
+  expect(s.githubToken(A, 'alice/shop')).toBe(TOKEN)
+  expect([s.githubToken(A, 'alice/shop-two'), s.githubToken({ ...A, name: 'p9m-b' }, 'alice/shop')]).toEqual([null, null])
+})
+it.each([['made anew under its name', { created: '2027-01-02T00:00:00Z' }], ['given to another owner', { owner: 'bob' }]])('a sandbox %s finds nothing, and the entry is gone for good', (_, other) => {
+  const s = new Store()
+  s.setGithub(A, TOKEN, ['alice/shop'])
+  expect(s.githubToken({ ...A, ...other }, 'alice/shop')).toBe(null)
+  expect(s.github(A)).toBe(null)
+})
+it('a view never has the token, nor does the store when it is printed', () => {
+  const s = new Store()
+  s.setGithub(A, TOKEN, ['alice/shop'], new Date('2027-01-01T10:00:00Z'))
+  expect(s.github(A)).toEqual({ repos: ['alice/shop'], since: '2027-01-01T10:00:00.000Z', last_used: null })
+  s.githubToken(A, 'alice/shop', new Date('2027-01-01T11:00:00Z'))
+  expect(s.github(A)?.last_used).toBe('2027-01-01T11:00:00.000Z')
+  expect(JSON.stringify(s) + inspect(s, { depth: 9, showHidden: true })).not.toContain('pat_')
+})
+it('other repositories for the token that is there; without one there is nothing to keep', () => {
+  const s = new Store()
+  expect(s.setGithub(A, null, ['alice/shop'])).toBe(false)
+  s.setGithub(A, TOKEN, ['alice/shop'])
+  expect(s.setGithub(A, null, ['alice/other'])).toBe(true)
+  expect([s.githubToken(A, 'alice/shop'), s.githubToken(A, 'alice/other')]).toEqual([null, TOKEN])
+})
+it('removed is removed; there is nothing to remove twice', () => {
+  const s = new Store()
+  s.setGithub(A, TOKEN, ['alice/shop'])
+  expect([s.removeGithub(A), s.removeGithub(A), s.githubToken(A, 'alice/shop')]).toEqual([true, false, null])
+})
+it('the socket takes a fine-grained token and repositories in their one form, nothing else', () => {
+  const set = (token: unknown, repos: unknown) => KEYS_SCHEMAS['github.set']({ ...A, token, repos }, 'args').ok
+  expect([set(TOKEN, ['alice/shop']), set(null, [])]).toEqual([true, true])
+  expect([set(`ghp_${'x'.repeat(36)}`, []), set(`${TOKEN}\n`, []), set(`${TOKEN}\r\nX: y`, []), set('', []), set(TOKEN, ['Alice/Shop']), set(TOKEN, ['alice']), set(TOKEN, Array(51).fill('a/b'))]).toEqual(Array(7).fill(false))
+})
