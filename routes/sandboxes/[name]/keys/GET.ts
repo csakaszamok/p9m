@@ -8,7 +8,7 @@ export const openapi = {
   tags: ['sandboxes'],
   security: [{ bearerAuth: [] }],
   responses: {
-    200: { description: '{ available: yes | gateway | service, github: { repos: [{ repo, write }], since, last_used } | null, may: { set, remove } }' },
+    200: { description: '{ available: yes | gateway | service, github: { repos: [{ repo, write }], since, last_used } | null, p9m: [{ entry, address, sandbox, certificate, since, last_used }], may: { set, remove } }' },
     401: { description: 'Unauthorized' },
     403: { description: 'Not from a browser session' },
     404: { description: 'Sandbox not found' },

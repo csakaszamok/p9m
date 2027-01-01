@@ -1468,10 +1468,12 @@ function initSandboxes() {
     if (b.dataset.egressAct) return void egressAct(b, selected)
     if ('keysDismiss' in b.dataset) return void loadKeys(selected, {})
     if ('keysRemove' in b.dataset) return void removeKey(b)
+    if (b.dataset.keysServerRemove) return void removeKeyServer(b, b.dataset.keysServerRemove)
     if (b.dataset.act) act(b.dataset.act)
   })
   $('[data-panel]').addEventListener('submit', e => { if (e.target.matches('[data-keys-form]')) { e.preventDefault(); void saveKey(e.target) } })
-  $('[data-panel]').addEventListener('input', e => { const form = e.target.closest('[data-keys-form]'); if (form && selected) keysDraft = { name: selected, ...Object.fromEntries(new FormData(form)) } })
+  $('[data-panel]').addEventListener('submit', e => { if (e.target.matches('[data-keys-server-form]')) { e.preventDefault(); void saveKeyServer(e.target) } })
+  $('[data-panel]').addEventListener('input', e => { const form = e.target.closest('[data-keys-form], [data-keys-server-form]'); if (form && selected) keepDraft(selected, form) })
   // The Files tab: a new folder, files picked or dropped
   $('[data-panel]').addEventListener('submit', e => { if (e.target.matches('[data-files-mkdir]')) { e.preventDefault(); void makeFolder(e.target) } })
   // Resources: a host folder to mount; the target's placeholder shows the default (/mnt/<last part of the host path>)
@@ -2005,12 +2007,32 @@ async function loadKeys(name, said, view = null) {
     if (focused) document.getElementById(focused)?.focus({ preventScroll: true })
   } catch (e) { if (selected === name && box.isConnected && load === keysLoads) box.innerHTML = `<p class="error">${esc(e.message)}</p>` }
 }
+/** Two forms on the tab: saving one keeps what is typed in the other */
+function keepDraft(name, form) {
+  const typed = Object.fromEntries(new FormData(form)), old = keysDraft?.name === name ? keysDraft : {}
+  keysDraft = form.matches('[data-keys-server-form]') ? { ...old, name, p9m: typed } : { ...typed, name, p9m: old.p9m }
+}
+async function saveKeyServer(form) {
+  const name = selected, button = form.querySelector('button.primary'), f = Object.fromEntries(new FormData(form))
+  button.disabled = true
+  try {
+    const v = await api(`${keysPath(name)}/p9m/${encodeURIComponent(f.entry)}`, { method: 'PUT', body: JSON.stringify(P9mKeys.serverBody(f)) })
+    if (keysDraft?.name === name) keysDraft = { ...keysDraft, p9m: undefined }
+    await loadKeys(name, { note: `Saved: ${f.entry}.` }, v)
+  } catch (e) { await loadKeys(name, { error: e.message }) }
+}
+async function removeKeyServer(b, entry) {
+  const name = selected
+  if (!await confirmDialog(`Forget ${entry} and its token for ${shortName(name)}? On that server the token still counts: revoke it there too.`, 'Remove')) return
+  b.disabled = true
+  try { await loadKeys(name, { note: `Removed: ${entry}.` }, await api(`${keysPath(name)}/p9m/${encodeURIComponent(entry)}`, { method: 'DELETE' })) } catch (e) { await loadKeys(name, { error: e.message }) }
+}
 async function saveKey(form) {
   const name = selected, button = form.querySelector('button.primary')
   button.disabled = true
   try {
     const v = await api(`${keysPath(name)}/github`, { method: 'PUT', body: JSON.stringify(P9mKeys.githubBody(Object.fromEntries(new FormData(form)))) })
-    if (keysDraft?.name === name) keysDraft = null
+    if (keysDraft?.name === name) keysDraft = { name, p9m: keysDraft.p9m }
     await loadKeys(name, { note: 'Saved.' }, v)
   } catch (e) { await loadKeys(name, { error: e.message }) }
 }

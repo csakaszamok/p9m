@@ -7,6 +7,7 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 ### Added
 
 - **Git in a sandbox works with private GitHub repositories, with a token the sandbox never has:** the sandbox's owner gives a fine-grained token on its new **Keys** tab, for the repositories they name, and Purgatorium puts it on outside the sandbox. Nothing in the sandbox can read it. For each repository the owner chooses reading, or reading and pushing; before you allow pushing, protect the main branch at GitHub, as Purgatorium does not look into a push. The token is kept in memory only, so it is given again after a restart of Purgatorium ([Tokens the sandbox never has](docs/keys.md)). Take this release's `docker-compose.yml`: it has one more service, `p9m-keys`.
+- **A sandbox works with a sandbox on another Purgatorium server, with a token it never has:** on the same **Keys** tab the owner gives the server's address and an access token that is limited to one sandbox there, for as many servers as they need. A program or an agent in the sandbox then uses its API and MCP at `http://keys.p9m/p9m/<name>`. Any other token is refused, and so is a server with a private address. What the token opens, every program in the sandbox can use ([Another Purgatorium server](docs/keys.md#another-purgatorium-server)).
 
 ## [0.29.16-preview] - 2027-01-01
 

@@ -454,7 +454,7 @@ services:
       # Its address there (below) goes by the same variable
       EGRESS_NET: ${EGRESS_NET:-10.214}
     networks:
-      # It listens on this address alone, and goes out to GitHub this way, as the gateways do
+      # It listens on this address alone, and goes out to GitHub and other p9m servers this way, as the gateways do
       egress-net:
         ipv4_address: ${EGRESS_NET:-10.214}.0.3
     read_only: true

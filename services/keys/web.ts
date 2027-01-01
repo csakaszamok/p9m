@@ -22,6 +22,10 @@ export const webAnswers: { [K in keyof WebOps]: (args: WebOps[K]['in']) => WebOp
     return { ...w, allowed: reach !== null && mayReach(name, reach) }
   },
   pushed(p) { notePush(p); return true },
+  may({ name, owner, created, ...reach }) {
+    const w = which(name)
+    return w !== null && w.owner === owner && w.created === created && mayReach(name, reach)
+  },
 }
 
 /** As the sandbox's own connection to that address by that name is judged and noted: one rule, whoever connects */
@@ -35,7 +39,7 @@ function mayReach(name: string, { host, port, address }: NonNullable<WebOps['who
 export const startKeysAnswers = (path = webSocketPath()): Promise<http.Server> => serveOps<WebOps>({ path, schemas: WEB_SCHEMAS, ops: webAnswers })
 
 let client: Api<KeysOps> | null = null
-/** p9m-keys, asked by the web. Rejects when it does not answer */
-export const keys = (): Api<KeysOps> => client ??= askOps<KeysOps>({ path: keysSocketPath() })
+/** p9m-keys, asked by the web. Rejects when it does not answer: in time enough for it to ask another server (CHECK_MS) */
+export const keys = (): Api<KeysOps> => client ??= askOps<KeysOps>({ path: keysSocketPath(), timeoutMs: 15_000 })
 /** For tests */
 export const setKeys = (k: Api<KeysOps> | null): void => { client = k }

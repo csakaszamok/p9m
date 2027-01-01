@@ -9,10 +9,11 @@ import { testSocket } from '../../helpers/testSocket'
 const TOKEN = ['github', 'pat', 'x'.repeat(30)].join('_')
 const list = (read: string[], write: string[] = []) => [...read.map(repo => ({ repo, write: false })), ...write.map(repo => ({ repo, write: true }))]
 const A = { name: 'p9m-a', owner: 'alice', created: '2027-01-01T00:00:00Z' }
+const NO_WEB = { call: async () => { throw new Error('not asked') } } as never
 const closers: Array<() => void> = []
 afterEach(() => { while (closers.length) closers.pop()!() })
 
-async function setUp(ops = keysOps(new Store())) {
+async function setUp(ops = keysOps(new Store(), NO_WEB)) {
   const path = testSocket(), log: string[] = []
   const server = await serveOps<KeysOps>({ path, schemas: KEYS_SCHEMAS, ops, log: l => log.push(l) })
   closers.push(() => { server.closeAllConnections(); server.close() })
@@ -36,7 +37,7 @@ it('takes its calls and nothing else', async () => {
   expect([await raw('GET', '/v1/github.get'), await raw('POST', '/v1/github.token'), await raw('POST', '/v1/constructor')]).toEqual([404, 404, 404])
 })
 it('an error says its kind in the log, never what was sent', async () => {
-  const { keys, log } = await setUp({ ...keysOps(new Store()), 'github.set': ({ token }) => { throw new Error(`bad ${token}`) } })
+  const { keys, log } = await setUp({ ...keysOps(new Store(), NO_WEB), 'github.set': ({ token }) => { throw new Error(`bad ${token}`) } })
   await expect(keys.call('github.set', { ...A, token: TOKEN, repos: [] })).rejects.toThrow('500')
   expect(log).toEqual(['github.set failed: Error'])
 })

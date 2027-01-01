@@ -1,7 +1,11 @@
+import { addressText, ENTRIES_MAX, type Server } from './p9m'
 import type { Repo, Which } from './wire'
 
 /** An entry without its token: what the page shows */
 export interface GithubView { repos: Repo[]; since: string; last_used: string | null }
+/** Another p9m server, without its token and certificate. sandbox: the one there that the token is limited to */
+export interface P9mView { entry: string; address: string; sandbox: string; certificate: boolean; since: string; last_used: string | null }
+export interface P9mKept { server: Server; sandbox: string; token: string; certificate: string | null }
 interface Entry { which: Which; token: string; repos: Map<string, boolean>; since: string; lastUsed: string | null }
 
 /**
@@ -10,6 +14,7 @@ interface Entry { which: Which; token: string; repos: Map<string, boolean>; sinc
  */
 export class Store {
   #github = new Map<string, Entry>()
+  #servers = new Map<string, { which: Which; entries: Map<string, P9mKept & { since: string; lastUsed: string | null }> }>()
 
   #of(w: Which): Entry | null {
     const e = this.#github.get(w.name)
@@ -51,5 +56,36 @@ export class Store {
     if (!e?.repos.has(repo)) return null
     e.lastUsed = now.toISOString()
     return e.token
+  }
+
+  #serversOf(w: Which) {
+    const s = this.#servers.get(w.name)
+    if (s && (s.which.owner !== w.owner || s.which.created !== w.created)) { this.#servers.delete(w.name); return null }
+    return s?.entries ?? null
+  }
+
+  /** false: there are too many already */
+  setServer(w: Which, entry: string, kept: P9mKept, now = new Date()): boolean {
+    const entries = this.#serversOf(w) ?? new Map()
+    if (!entries.has(entry) && entries.size >= ENTRIES_MAX) return false
+    entries.set(entry, { ...kept, since: now.toISOString(), lastUsed: null })
+    this.#servers.set(w.name, { which: { name: w.name, owner: w.owner, created: w.created }, entries })
+    return true
+  }
+
+  servers(w: Which): P9mView[] {
+    return [...this.#serversOf(w) ?? []].map(([entry, e]) => ({ entry, address: addressText(e.server), sandbox: e.sandbox, certificate: e.certificate !== null, since: e.since, last_used: e.lastUsed }))
+  }
+
+  removeServer(w: Which, entry: string): boolean {
+    return this.#serversOf(w)?.delete(entry) ?? false
+  }
+
+  /** With its token, for a request of this sandbox's; used: it goes there now */
+  server(w: Which, entry: string, used = false, now = new Date()): P9mKept | null {
+    const e = this.#serversOf(w)?.get(entry)
+    if (!e) return null
+    if (used) e.lastUsed = now.toISOString()
+    return e
   }
 }

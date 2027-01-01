@@ -2,6 +2,7 @@ import dns from 'node:dns'
 import http from 'node:http'
 import { KEYS_NAME } from '../egress/envoyConfig'
 import { forward, GITHUB, say, type Connect } from './forward'
+import { addressText, callOf, forwardP9m, judged, p9mPath } from './p9m'
 import { askOf } from './request'
 import type { Store } from './store'
 import { WHO_ANSWER, type Api, type Pushed, type WebOps, type Which } from './wire'
@@ -39,16 +40,39 @@ export function keysServer(o: {
     o.web.call('pushed', p).catch(() => log(`${w.name} github ${repo} push (${result}): not in the audit log, the web did not take it`))
   }
 
+  const UNSAID = 'Purgatorium does not say just now whose request this is: try again'
+
+  /** /p9m/<entry>/…: a call to another p9m server, with the token the owner gave for it */
+  async function toServer(req: http.IncomingMessage, res: http.ServerResponse, ip: string, { entry, rest }: { entry: string; rest: string }): Promise<void> {
+    let w: Which | null
+    try { w = await who(ip, null) } catch { return void say(res, 503, UNSAID) }
+    if (!w) return void say(res, 403, 'Only for a sandbox')
+    const e = o.store.server(w, entry)
+    if (!e) return void say(res, 404, "No p9m server of that name is here for this sandbox. Its owner gives it on the sandbox's Keys tab in Purgatorium, again after each restart of Purgatorium")
+    const call = callOf(req.method ?? '', rest, e.sandbox)
+    if ('error' in call) return void say(res, call.status, call.error)
+    let where: Awaited<ReturnType<typeof judged>>
+    try { where = await judged(e.server, { lookup }, async (s, address) => (await who(ip, { ...s, address }))?.allowed === true) } catch { return void say(res, 503, UNSAID) }
+    if ('error' in where) return void say(res, where.status, where.error)
+    // Asked again: it may have been removed meanwhile
+    const now = o.store.server(w, entry, true)
+    if (now !== e) return void say(res, 409, 'This entry was changed just now: try again')
+    const status = await forwardP9m(call, { server: e.server, address: where.address, token: e.token, certificate: e.certificate }, req, res, o.connect)
+    log(`${w.name} p9m ${entry} (${addressText(e.server)}) ${call.mcp ? 'mcp' : req.method}: ${status}`)
+  }
+
   async function handle(req: http.IncomingMessage, res: http.ServerResponse, ip: string): Promise<void> {
+    const other = p9mPath(req.url ?? '')
+    if (other) return toServer(req, res, ip, other)
     const index = req.url === '/' && req.method === 'GET'
     const ask = index ? null : askOf(req.method ?? '', req.url ?? '')
     if (ask && 'error' in ask) return void say(res, ask.status, ask.error)
     let address = ''
     if (ask) { try { address = await lookup(GITHUB.host) } catch { return void say(res, 502, `${GITHUB.host} could not be looked up`) } }
     let w: (Which & { allowed: boolean }) | null
-    try { w = await who(ip, ask && { ...GITHUB, address }) } catch { return void say(res, 503, 'Purgatorium does not say just now whose request this is: try again') }
+    try { w = await who(ip, ask && { ...GITHUB, address }) } catch { return void say(res, 503, UNSAID) }
     if (!w) return void say(res, 403, 'Only for a sandbox')
-    if (!ask) return void say(res, 200, `${HOW}\n\nWith a token: ${o.store.github(w)?.repos.map(r => `${r.repo} (${r.write ? 'read and write' : 'read'})`).join(', ') || 'no repository'}`)
+    if (!ask) return void say(res, 200, `${HOW}\n\nWith a token: ${o.store.github(w)?.repos.map(r => `${r.repo} (${r.write ? 'read and write' : 'read'})`).join(', ') || 'no repository'}\n\nOther p9m servers: ${o.store.servers(w).map(s => `\n  http://${KEYS_NAME}/p9m/${s.entry} (MCP: /mcp after it): the sandbox ${s.sandbox} at ${s.address}`).join('') || 'none'}`)
     if (!w.allowed) return void say(res, 403, `The firewall of this sandbox does not let it reach ${GITHUB.host}: its owner allows it on the Outgoing tab in Purgatorium`)
     const access = o.store.githubAccess(w, ask.repo)
     if (ask.write && access !== 'write') {
