@@ -11,6 +11,7 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ### Fixed
 
+- **Copying out of the browser terminal:** with something selected, Ctrl+C copies it instead of stopping the program; with nothing selected it stops the program, as before. Over a program that uses the mouse, such as Claude Code, hold Shift while you select; the terminal's top bar says so. It works without HTTPS too. On a Mac Cmd+C copies, as before.
 - **The Outgoing tab lists no more names there is nothing to allow for:** a container's name on a network inside the sandbox, such as `db.shop_default`, waited there with an **Allow** button when that container was not running. It is still refused, as before, and no longer waits; so are the extra lookups `apt` makes. Lines already there go with **Refuse**.
 
 ## [0.29.15-preview] - 2026-12-31
