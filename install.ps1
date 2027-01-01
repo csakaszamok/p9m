@@ -809,11 +809,19 @@ function Write-File([string] $Path, [string] $Lines) {
   if ([IO.File]::Exists($Path)) { [IO.File]::Replace($new, $Path, [NullString]::Value) } else { [IO.File]::Move($new, $Path) }
 }
 
+# cmd looks for a program in the folder one is in first, and only then in the PATH: a file p9m.cmd of a project, which its
+# sandbox can write, would run for the word p9m there. Nothing of here is asked then, so it is said while p9m does run, by
+# Show-OtherP9m: when the folder is opened, and when its terminal ends
+$OtherP9m = "is in this folder, and it is not Purgatorium's. In cmd, the word p9m here runs that file, on this computer and not in the sandbox. Delete it if it is not yours. In PowerShell, p9m runs Purgatorium all the same."
+
 # What the word p9m runs. Windows' own PowerShell by its whole path: cmd looks for a program in the folder one is in first,
 # which may be a project of anybody's. PSModulePath: PowerShell 7 leaves its own modules there, which 5.1 cannot load.
 # One line, read whole: an uninstall deletes this file while it runs. (goto) ends the batch file there, so cmd does not look
 # for the deleted file; and the last command hands on the exit status, which exit /b loses for PowerShell and cmd /c
-$CommandLine = '@setlocal & set "PSModulePath=" & "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0launcher.ps1" %* & (goto) 2>nul & call "%SystemRoot%\System32\cmd.exe" /d /c exit %%ERRORLEVEL%%'
+# First of all: is this file where it says it is? Called by its name alone and in quotes ("p9m" sbx .), cmd says that it is in the
+# folder one is in, and a launcher.ps1 of that folder would run. Every such way of typing it ends up in that folder, so nothing is
+# done there. That is so in the folder bin itself too, where it is right: that cannot be told apart
+$CommandLine = '@setlocal & set "P9M_HERE=" & (for %%F in ("%~dp0.") do @for %%C in (.) do @if /i "%%~fF"=="%%~fC" set "P9M_HERE=1") & if defined P9M_HERE (>&2 echo p9m: nothing was done. Type p9m without quotes, and in another folder than its own.& (goto) 2>nul & call "%SystemRoot%\System32\cmd.exe" /d /c exit 1) else set "PSModulePath=" & "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0launcher.ps1" %* & (goto) 2>nul & call "%SystemRoot%\System32\cmd.exe" /d /c exit %%ERRORLEVEL%%'
 
 # p9m.cmd, and with -Whole the launcher it runs too. This very text is saved: nothing is downloaded once more
 function Save-CommandFile([switch] $Whole) {
@@ -1265,6 +1273,15 @@ function Add-Box {
   Ok "sandbox $($It.Box), $(Get-Value URL $said.Out)"
 }
 
+# What cmd would run for the word p9m in this folder
+function Show-OtherP9m {
+  $ends = "$env:PATHEXT".Split(';') -ne ''
+  if (-not $ends) { $ends = '.COM', '.EXE', '.BAT', '.CMD' }
+  try {
+    foreach ($file in [IO.Directory]::GetFiles($It.Folder, 'p9m.*')) { $name = [IO.Path]::GetFileName($file); if ($ends -contains $name.Substring(3)) { Note "$name $OtherP9m" } }
+  } catch { Write-Debug "what is called p9m here: $_" }
+}
+
 function Invoke-Sandbox {
   if (-not (Test-Terminal)) { Die 'p9m sbx . opens a terminal in the sandbox, and there is no terminal here.' }
   if (-not (Get-HomeFolder)) { Die 'USERPROFILE is not set, so nobody can tell whether this folder is your home, which no sandbox gets.' }
@@ -1281,6 +1298,7 @@ function Invoke-Sandbox {
   $It.GoOn = 'Run p9m sbx . again in this folder: it goes on from there.'
   $It.Left = 'Nothing was made.'; $It.Again = " $($It.GoOn)"
   Find-Box
+  Show-OtherP9m
   if (-not $It.Box) { Add-Box }
   if (-not $It.Made) {
     $It.Left = "The sandbox $($It.Box) was not opened. $($It.GoOn)"
@@ -1315,6 +1333,7 @@ function Open-Shell {
     $esc = [char] 27
     Say "$esc[?1047l$esc[?25h$esc[?1000l$esc[?1002l$esc[?1003l$esc[?1006l$esc[0m"
   }
+  Show-OtherP9m
   Leave $code
 }
 
