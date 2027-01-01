@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.28.1] - 2027-01-01
+
+Copying out of the browser terminal with Ctrl+C, a shorter Outgoing list, and current packages against known vulnerabilities.
+
 ### Security
 
 - **Known vulnerabilities in what Purgatorium is made with:** `node-forge` is 1.5.0, and the `p9m-gvisor` image (0.1.2, for Docker Desktop) has Alpine's current OpenSSL and BusyBox.
