@@ -2064,6 +2064,11 @@
 <p class="admonition-title">What runs in the sandbox can delete the files in this folder</p>
 <p>It can change and delete all of them, and it can leave something there that you run later on your computer: a script in <code>package.json</code>, a git hook, a <code>Makefile</code>, a setting of your editor. The sandbox does not protect you from that. Keep the project in git and push it elsewhere, and look at what changed before you run it outside. If it only has to read the files, choose read-only.</p>
 </div>
+<div class="admonition warning">
+<p class="admonition-title">On Windows, type it in PowerShell, not in the Command Prompt (cmd)</p>
+<p>cmd looks for a program in the folder you are in before anywhere else. So a file <code>p9m.cmd</code> or <code>git.exe</code> that something in the sandbox left in the project runs there when you type <code>p9m</code> or <code>git</code>: on your computer, not in the sandbox. PowerShell does not do that.</p>
+<p><code>p9m sbx .</code> tells you if the folder has a file that cmd would run for the word <code>p9m</code>: when it opens the folder, and when you leave the terminal. It does not look for the names of other programs, and once cmd runs that file, it runs instead of Purgatorium, so nothing warns you. If you need cmd, type <code>set NoDefaultCurrentDirectoryInExePath=1</code> in its window first: until you close it, it looks for programs only in your <code>PATH</code>, and one of the folder itself needs <code>.\</code> in front.</p>
+</div>
 <h2 id="how-it-goes">How it goes<a class="headerlink" href="#how-it-goes" title="Permanent link">&para;</a></h2>
 <ol>
 <li>It asks: <code>[y]</code> the sandbox may read and change the files, <code>[r]</code> read-only, <code>[N]</code> no. Enter is a no.</li>

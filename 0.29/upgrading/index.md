@@ -8,12 +8,12 @@
 
 **Installed with [the line for your own computer](https://csakaszamok.github.io/p9m/0.29/install/#on-your-own-computer)?** Then `p9m update` does all of it. The commands below are for a server.
 
-From 0.27 to this version, in the install directory (for another, change `v0.28.0`; the newest is on the [releases page](https://github.com/csakaszamok/p9m/releases)):
+From 0.27 to this version, in the install directory (for another, change `v0.28.1`; the newest is on the [releases page](https://github.com/csakaszamok/p9m/releases)):
 
 ```
 cp -n docker-compose.yml docker-compose.yml.before   # if the new version refuses to start here; delete an earlier upgrade's .before first
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.28.0/docker-compose.yml
-[ ! -f docker-compose.desktop.yml ] || curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.28.0/docker-compose.desktop.yml   # Docker Desktop with gVisor
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.28.1/docker-compose.yml
+[ ! -f docker-compose.desktop.yml ] || curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.28.1/docker-compose.desktop.yml   # Docker Desktop with gVisor
 docker compose pull && docker compose up -d
 ```
 
@@ -90,7 +90,7 @@ First look at your `.env`. If it already has a `COMPOSE_FILE` line, add `docker-
 Then, in Git Bash or WSL, in the install directory. It leaves a `COMPOSE_FILE` line that is there as it is. Otherwise it writes one, with your override file in it: the first there is of `compose.override.yml`, `compose.override.yaml`, `docker-compose.override.yml` and `docker-compose.override.yaml`:
 
 ```
-curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.28.0/docker-compose.desktop.yml &&
+curl -fsSLO https://github.com/csakaszamok/p9m/releases/download/v0.28.1/docker-compose.desktop.yml &&
 { grep -q '^COMPOSE_FILE=' .env || {
   files=docker-compose.yml:docker-compose.desktop.yml
   for f in compose.override.yml compose.override.yaml docker-compose.override.yml docker-compose.override.yaml; do
