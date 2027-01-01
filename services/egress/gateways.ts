@@ -10,16 +10,16 @@ import { p9mVersion, REPO } from '../version'
 
 export { ENVOY_FILE }
 
-export interface EgressNetSetting { subnet: string; via: string; purgatorium: string; warnings: string[] }
+export interface EgressNetSetting { subnet: string; via: string; purgatorium: string; keys: string; warnings: string[] }
 
 /** egress-net from EGRESS_NET (net.ts); a bad one is a warning and empty values, never a throw. */
 export function egressNet(env: NodeJS.ProcessEnv = process.env): EgressNetSetting {
   try {
     const n = readNet(env)
-    return { subnet: n.cidr, via: n.bridge, purgatorium: n.purgatorium, warnings: [] }
+    return { subnet: n.cidr, via: n.bridge, purgatorium: n.purgatorium, keys: n.keys, warnings: [] }
   } catch (err) {
     const why = err instanceof Error ? err.message : String(err)
-    return { subnet: '', via: '', purgatorium: '', warnings: [`WARNING: ${why}: no sandbox gets an egress gateway, nothing the sandboxes send out is filtered. Set EGRESS_NET (or remove it) and restart.`] }
+    return { subnet: '', via: '', purgatorium: '', keys: '', warnings: [`WARNING: ${why}: no sandbox gets an egress gateway, nothing the sandboxes send out is filtered. Set EGRESS_NET (or remove it) and restart.`] }
   }
 }
 

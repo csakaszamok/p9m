@@ -691,7 +691,7 @@ describe('the panel', () => {
   const ctx = { isAdmin: true, me: 'admin', shortName: (n: string) => n, tab: 'egress', protocol: 'https:' }
   it('has an Outgoing tab, in Simple too, filled when shown', () => {
     expect(P.TABS).toContainEqual(['egress', 'Outgoing'])
-    expect(P.tabsOf({ simple: true }).map(([id]: string[]) => id)).toEqual(['apps', 'egress', 'settings'])
+    expect(P.tabsOf({ simple: true }).map(([id]: string[]) => id)).toEqual(['apps', 'egress', 'keys', 'settings'])
     expect(P.renderPanel(s, ctx)).toMatch(/data-tabpanel="egress"[^>]*><div data-egress><p class="muted">Loading…<\/p><\/div>/)
   })
 })

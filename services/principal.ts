@@ -126,6 +126,10 @@ const USER_SESSION_ALLOWED: Array<[string, RegExp]> = [
   ['PATCH', /^\/sandboxes\/[^/]+\/egress$/],
   ['POST', /^\/sandboxes\/[^/]+\/egress\/(entries|refuse|requests)$/],
   ['DELETE', /^\/sandboxes\/[^/]+\/egress\/(entries|refuse)$/],
+  // The Keys tab
+  ['GET', /^\/sandboxes\/[^/]+\/keys$/],
+  ['PUT', /^\/sandboxes\/[^/]+\/keys\/github$/],
+  ['DELETE', /^\/sandboxes\/[^/]+\/keys\/github$/],
 ]
 
 export function userSessionAllows(method: string, urlPath: string, staticRoutes = staticSandboxRoutes()): boolean {

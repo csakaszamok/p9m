@@ -89,6 +89,7 @@ nav:
       - Export an app: export-app.md
       - Isolation and TCP addresses: networking.md
       - Outgoing traffic: egress.md
+      - Tokens the sandbox never has: keys.md
       - SSH, terminal and logs: shell-and-logs.md
       - Files: files.md
       - Hub: hub.md
@@ -147,6 +148,7 @@ plugins:
           - backups.md
           - networking.md
           - egress.md
+          - keys.md
           - shell-and-logs.md
           - files.md
           - hub.md

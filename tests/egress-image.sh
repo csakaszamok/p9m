@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The gateway image (images/egress) on plain Docker, run with exactly the flags the Docker filter allows it, a small
 # node server standing in for Purgatorium. Block mode: Envoy runs as a plain user without capabilities; a connection
-# passes only when the stand-in says so, and none while it is down or silent; DNS and egress.p9m reach the stand-in;
+# passes only when the stand-in says so, and none while it is down or silent; DNS, egress.p9m and keys.p9m reach the stand-in;
 # other UDP is refused at once, and it and ping are noted in the set Purgatorium reads (at most 100 destinations); ping
 # passes only to an address in the set ping_ok, never to a private one, out as the gateway, until its timeout, at most
 # 1500 bytes, forwarded only by the two devices the gateway turned forwarding on for (the sysctl stays 0); a
@@ -68,7 +68,7 @@ COPY authz.proto standin.js probe.js key.pem cert.pem ./
 EOF
 cat > "$work/standin.js" <<'EOF'
 // standin.js purg: Purgatorium. It refuses what /tmp/deny lists (lines "address:port" or ":port"), never answers while
-// /tmp/hang is there, and logs every check; DNS and egress.p9m answer with a word.
+// /tmp/hang is there, and logs every check; DNS, egress.p9m and keys.p9m (here at the same address) answer with a word.
 // standin.js web: a server outside. 7000 and 7001 answer the client's first line, 7022 speaks first, 7443 is https;
 // every connection is logged.
 const fs = require('fs'), net = require('net'), dgram = require('dgram')
@@ -95,12 +95,13 @@ if (process.argv[2] === 'web') {
     },
   })
   srv.bindAsync('0.0.0.0:9001', grpc.ServerCredentials.createInsecure(), e => { if (e) throw e; console.log('up') })
-  answer(53, 'dns tcp'); answer(9003, 'inside')
+  answer(53, 'dns tcp')
+  require('http').createServer((q, r) => r.end((q.headers.host === 'keys.p9m' ? 'keys' : 'inside') + '\n')).listen(9003)
   const u = dgram.createSocket('udp4'); u.on('message', (m, r) => u.send('dns udp\n', r.port, r.address)); u.bind(53)
 }
 EOF
 cat > "$work/probe.js" <<'EOF'
-// probe.js tcp|listen|connect|udp|https HOST PORT [SECONDS] [FROM]: the first line that came back, or connected, closed,
+// probe.js tcp|listen|connect|udp|https|http HOST PORT [SECONDS] [FROM]: http asks for the name FROM. The first line that came back, or connected, closed,
 // refused, timeout. tcp writes a line first; listen only waits for the server; udp and tcp send from FROM when given.
 const [kind, host, port, secs = '5', from] = process.argv.slice(2)
 const done = s => { console.log(s); process.exit(0) }
@@ -113,6 +114,10 @@ if (kind === 'udp') {
   from ? s.bind({ address: from }, send) : send()
 } else if (kind === 'https') {
   require('https').get({ host, port: +port, servername: 'allowed.test', rejectUnauthorized: false }, r => {
+    let got = ''; r.on('data', d => { got += d }).on('end', () => done(got.split('\n')[0]))
+  }).on('error', fails)
+} else if (kind === 'http') {
+  require('http').get({ host, port: +port, headers: { host: from } }, r => {
     let got = ''; r.on('data', d => { got += d }).on('end', () => done(got.split('\n')[0]))
   }).on('error', fails)
 } else {
@@ -144,7 +149,7 @@ docker start "$n-router" >/dev/null
 # Envoy's file as Purgatorium writes it, into a volume: no host path, so it works on Docker Desktop too
 config() {
   (cd "$root" && node --no-warnings --experimental-strip-types -e \
-    "import('./services/egress/envoyConfig.ts').then(m => process.stdout.write(m.envoyConfig($1, '$PURG')))") \
+    "import('./services/egress/envoyConfig.ts').then(m => process.stdout.write(m.envoyConfig($1, '$PURG', '$PURG')))") \
     | docker run --rm -i -v "$n-conf:/c" "$n-standin" sh -c 'cat > /c/envoy.yaml && chmod 644 /c/envoy.yaml'
 }
 config "{ mode: 'block', privateOpen: false, careful: [] }"
@@ -189,11 +194,12 @@ ok "block: https passes, its TLS name goes with the question"
 [ "$(probe udp 192.0.2.53 53)" = "dns udp" ] || fail "DNS over UDP did not reach the stand-in"
 [ "$(probe tcp 192.0.2.53 53)" = "dns tcp" ] || fail "DNS over TCP did not reach the stand-in"
 ok "DNS to any address reaches the stand-in"
-[ "$(probe tcp "$VIP" 80)" = inside ] || fail "egress.p9m (port 80 of the sandbox's gateway) did not reach the stand-in"
-[ "$(probe tcp "$SB_IP" 80)" = inside ] || fail "port 80 of the gateway's own address did not reach the stand-in"
+[ "$(probe http "$VIP" 80 5 egress.p9m)" = inside ] || fail "egress.p9m (port 80 of the sandbox's gateway) did not reach the stand-in"
+[ "$(probe http "$SB_IP" 80 5 egress.p9m)" = inside ] || fail "port 80 of the gateway's own address did not reach the stand-in"
+[ "$(probe http "$VIP" 80 5 keys.p9m)" = keys ] || fail "keys.p9m (port 80 of the sandbox's gateway) did not reach the stand-in"
 [ "$(probe connect "$SB_IP" 15001 3)" = timeout ] || fail "the sandbox reached the gateway's port 15001 directly"
 [ "$(probe connect "$VIP" 22 3)" = timeout ] || fail "the sandbox reached port 22 of its gateway"
-ok "egress.p9m reaches the stand-in; the gateway's other ports do not answer the sandbox"
+ok "egress.p9m and keys.p9m reach the stand-in; the gateway's other ports do not answer the sandbox"
 
 # At once: the 2 seconds are the probe's own, in the container (docker exec alone can take over a second)
 [ "$(probe udp 192.0.2.1 443 2)" = refused ] || fail "UDP 443 was not refused within 2 s"

@@ -27,6 +27,7 @@ import { certificatesAsked, strictNow, watchConsoleTls } from "./services/consol
 import { insideRefusal, isPage, takeInside } from "./services/insideDoor";
 import { raiseConnectTimeout } from "./services/outboundNet";
 import { startGatewayServer } from "./services/gateway/server";
+import { startKeysAnswers } from "./services/keys/web";
 import { gatewayAnswers } from "./services/gateway/web";
 import { gatewaySocketPath } from "./services/gateway/wire";
 import { stat, readdir } from "node:fs/promises";
@@ -345,6 +346,8 @@ attachTerminals(server);
 startGatewayServer({ path: gatewaySocketPath(), api: gatewayAnswers() })
   .then(() => console.log("[tcp] answering p9m-gateway"))
   .catch(err => console.error("[tcp] p9m-gateway gets no answers, nobody reaches the sandboxes' TCP, SSH and Docker addresses:", err));
+// p9m-keys asks here which sandbox an address is, and what its firewall lets through
+startKeysAnswers().catch(err => console.error("[keys] p9m-keys gets no answers, no sandbox reaches GitHub through it:", err));
 startDeepSleepScheduler();
 // p9m.access of the running sandboxes' apps, read every 10 s (Traefik reads the middlewares every 2 s)
 startAccessRefresher();

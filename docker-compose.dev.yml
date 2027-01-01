@@ -41,6 +41,10 @@ services:
     build: .
     volumes:
       - ./services:/app/services:ro
+  p9m-keys:
+    build: .
+    volumes:
+      - ./services:/app/services:ro
   p9m-executor-data:
     build: .
     volumes:

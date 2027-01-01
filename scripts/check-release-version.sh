@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Release guard: the files of tag vX.Y.Z (or vX.Y.Z-preview) name that version, so the attached docker-compose.yml runs the image
-# just built (all thirteen image defaults: p9m, p9m-engine, p9m-login, p9m-login-data, p9m-invite, p9m-gateway, p9m-web-data, p9m-executor, p9m-executor-data, p9m-inner, p9m-quota, p9m-init and docker-filter) and the topbar shows it.
+# just built (all fourteen image defaults: p9m, p9m-engine, p9m-login, p9m-login-data, p9m-invite, p9m-gateway, p9m-keys, p9m-web-data, p9m-executor, p9m-executor-data, p9m-inner, p9m-quota, p9m-init and docker-filter) and the topbar shows it.
 #   scripts/check-release-version.sh v0.5.0
 set -euo pipefail
 cd "$(dirname "$0")/.."
 v=${1#v}
 kind=$(bash scripts/release-kind.sh "v$v")
 n=$(grep -cF "ghcr.io/csakaszamok/p9m:\${P9M_VERSION:-$v}" docker-compose.yml || true)
-[ "$n" = 13 ] || { echo "docker-compose.yml: $n of its 13 image defaults (p9m, p9m-engine, p9m-login, p9m-login-data, p9m-invite, p9m-gateway, p9m-web-data, p9m-executor, p9m-executor-data, p9m-inner, p9m-quota, p9m-init, docker-filter) name $v" >&2; exit 1; }
+[ "$n" = 14 ] || { echo "docker-compose.yml: $n of its 14 image defaults (p9m, p9m-engine, p9m-login, p9m-login-data, p9m-invite, p9m-gateway, p9m-keys, p9m-web-data, p9m-executor, p9m-executor-data, p9m-inner, p9m-quota, p9m-init, docker-filter) name $v" >&2; exit 1; }
 grep -q "^  \"version\": \"$v\"," package.json || { echo "package.json is not version $v" >&2; exit 1; }
 # Its own version is in the lockfile twice: at the top, and in the entry of the package itself
 lock=$(sed -n -e 's/^  "version": "\([^"]*\)".*/\1/p' -e '/^    "": {/,/^    }/s/^      "version": "\([^"]*\)".*/\1/p' package-lock.json)

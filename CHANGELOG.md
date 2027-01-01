@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- **Git in a sandbox works with private GitHub repositories, with a token the sandbox never has:** the sandbox's owner gives a fine-grained token on its new **Keys** tab, for the repositories they name, and Purgatorium puts it on outside the sandbox. Nothing in the sandbox can read it. For each repository the owner chooses reading, or reading and pushing; before you allow pushing, protect the main branch at GitHub, as Purgatorium does not look into a push. The token is kept in memory only, so it is given again after a restart of Purgatorium ([Tokens the sandbox never has](docs/keys.md)). Take this release's `docker-compose.yml`: it has one more service, `p9m-keys`.
+
 ### Changed
 
 - **A sandbox outlives its template:** one made from a template Purgatorium has removed since can still be restored as a new sandbox, brought back on a new server and copied, with all its apps and data. The new sandbox shows the `empty` template. Until now this was refused ([Backups](docs/backups.md)). No template is removed in this version.

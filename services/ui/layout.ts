@@ -206,6 +206,7 @@ ${railNav(view, session.role)}
 <script src="/assets/panel.js" defer></script>
 <script src="/assets/audit.js" defer></script>
 <script src="/assets/egress.js" defer></script>
+<script src="/assets/keys.js" defer></script>
 <script src="/assets/details.js" defer></script>
 <script src="/assets/shell.js" defer></script>
 <script src="/assets/app.js" defer></script>
