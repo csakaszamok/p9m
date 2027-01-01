@@ -50,7 +50,7 @@ Purgatorium does not look into a push. GitHub knows the branches and their rules
 - Where you cannot, give the sandbox a repository of its own (a fork or a copy), and take over from there what you have read.
 - If workflows with secrets run on every push, limit them to protected branches, or keep those secrets in an environment that needs an approval.
 
-Each push is in the [audit log](audit-log.md) (`keys.github.push`), with the repository and whether GitHub took it. Which branches it changed is at GitHub.
+Each push is in the [audit log](audit-log.md) (`keys.github.push`), with the repository and whether it reached GitHub (`sent`). GitHub can still refuse a branch in it, for a protected branch or a workflow file: only git says so, and the log has `sent` for it too. Which branches it changed is at GitHub.
 
 ## When it does not work
 
