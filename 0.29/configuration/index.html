@@ -2279,6 +2279,11 @@
 <td>How long a user's sandbox may stay awake without traffic, and asleep before deep sleep, at most (e.g. <code>2h</code>, <code>1d</code>); with a limit, <em>never</em> (<code>off</code>) is not allowed either. A template's longer default is cut to it; a sandbox that already has a longer value keeps it until it is changed. The admin is not limited</td>
 </tr>
 <tr>
+<td><code>SANDBOX_WORK_AWAKE</code></td>
+<td><code>12h</code></td>
+<td>How long a sandbox stays awake because something works in <a href="../shell-and-logs/#work-that-goes-on-with-the-tab-closed">a terminal it keeps</a>, counted from when the last browser terminal on it was closed (or from a restart of Purgatorium). Also past <code>SANDBOX_MAX_IDLE_TIMEOUT</code>, as an open terminal is. <code>off</code>: such a sandbox falls asleep as any other</td>
+</tr>
+<tr>
 <td><code>SANDBOX_DISK</code></td>
 <td><code>20g</code></td>
 <td>A sandbox's disk limit: a <a href="../resources/#the-hard-disk-limit">hard one</a> where the server's disk has project quotas, else a warning only (<a href="../resources/#disk">Disk</a>). It also sizes a new <code>qemu</code> sandbox's inner Docker disk (an image file, sparse), as it is when the sandbox is created: there it is a hard limit for its Docker. A later change of <code>SANDBOX_DISK</code> does not resize existing sandboxes; raising the disk limit of one sandbox does, when its container is next created anew, e.g. at a wake from deep sleep (<a href="../runtimes-templates/#the-qemu-runtime">Runtimes</a>)</td>

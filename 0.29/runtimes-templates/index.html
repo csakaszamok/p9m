@@ -2283,7 +2283,7 @@
 </tr>
 <tr>
 <td><code>claude-code</code></td>
-<td>Claude Code in Docker Sandboxes' (<code>sbx</code>) image, <code>docker/sandbox-templates</code> (its <code>claude-code</code> one), next to the sandbox's own Docker, and a hello app: open the sandbox's terminal in the <code>claude</code> container and run <code>claude</code>; it builds and runs with <code>docker compose</code>, and what it publishes gets an address. Its home directory is a volume (the sign-in and <code>~/workspace</code> survive sleep). The image is large: about 5 GB of disk per sandbox</td>
+<td>Claude Code in Docker Sandboxes' (<code>sbx</code>) image, <code>docker/sandbox-templates</code> (its <code>claude-code</code> one), next to the sandbox's own Docker, and a hello app: open the sandbox's terminal in the <code>claude</code> container and run <code>claude</code>; it builds and runs with <code>docker compose</code>, and what it publishes gets an address. Its home directory is a volume (the sign-in and <code>~/workspace</code> survive sleep). Claude <a href="../shell-and-logs/#work-that-goes-on-with-the-tab-closed">works on with the browser closed</a>, as in the two below; this image has no <code>tmux</code> and gets it in the first minute or so after the container starts, where the sandbox may reach Ubuntu's package servers. The image is large: about 5 GB of disk per sandbox</td>
 </tr>
 <tr>
 <td><code>claude-code-minimal</code></td>
