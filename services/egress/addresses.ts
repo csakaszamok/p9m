@@ -75,6 +75,19 @@ export function normalName(name: string): string | null {
   return s
 }
 
+/**
+ * A looked-up name there is nothing to allow for: nobody outside can have it, as its last label is never a public
+ * top-level one (those are letters only, or xn--...; .invalid and .localhost are kept free for good). The Docker inside
+ * a sandbox passes on what it does not know itself, so a container's name on one of its networks (db.shop_default)
+ * comes here while that container is not running. Or it is apt's question before the real one (_http._tcp.NAME), which
+ * asks for NAME right after. Not .local, .internal and the like: a company's own servers may have those.
+ */
+export function nobodysOutside(name: string): boolean {
+  const last = name.slice(name.lastIndexOf('.') + 1)
+  if (last === 'invalid' || last === 'localhost') return true
+  return (!last.startsWith('xn--') && !/^[a-z]+$/.test(last)) || /^_https?\._tcp\./.test(name)
+}
+
 /** A host as an entry holds it: an address or CIDR, 'name' or '*.name' (at least two labels behind the star). */
 function normalHost(host: string): string | null {
   if (isAddress(host)) return host
