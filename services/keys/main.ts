@@ -11,6 +11,7 @@ export const keysOps = (store: Store): { [K in keyof KeysOps]: (args: KeysOps[K]
   'github.get': w => store.github(w),
   'github.set': ({ token, repos, ...w }) => store.setGithub(w, token, repos),
   'github.remove': w => store.removeGithub(w),
+  'github.forget': ({ name }) => store.forget(name),
 })
 
 /**

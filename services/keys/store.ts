@@ -2,6 +2,8 @@ import type { Repo, Which } from './wire'
 
 /** An entry without its token: what the page shows */
 export interface GithubView { repos: Repo[]; since: string; last_used: string | null }
+/** A request under way with a token; end: called once, when the owner takes away what it goes by */
+interface Use { name: string; repo: string; write: boolean; token: string; end: () => void }
 interface Entry { which: Which; token: string; repos: Map<string, boolean>; since: string; lastUsed: string | null }
 
 /**
@@ -10,12 +12,23 @@ interface Entry { which: Which; token: string; repos: Map<string, boolean>; sinc
  */
 export class Store {
   #github = new Map<string, Entry>()
+  #uses = new Set<Use>()
+
+  /** Ends what goes on for that sandbox with a token, repository or right it has no more */
+  #endTaken(name: string): void {
+    const e = this.#github.get(name)
+    for (const u of [...this.#uses]) {
+      if (u.name !== name || (e?.token === u.token && e.repos.has(u.repo) && (!u.write || e.repos.get(u.repo)))) continue
+      this.#uses.delete(u)
+      u.end()
+    }
+  }
 
   #of(w: Which): Entry | null {
     const e = this.#github.get(w.name)
     if (!e) return null
     if (e.which.owner === w.owner && e.which.created === w.created) return e
-    this.#github.delete(w.name)
+    this.forget(w.name)
     return null
   }
 
@@ -27,6 +40,7 @@ export class Store {
     this.#github.set(w.name, token === null
       ? { ...old!, repos: list }
       : { which: { ...w }, token, repos: list, since: now.toISOString(), lastUsed: null })
+    this.#endTaken(w.name)
     return true
   }
 
@@ -36,7 +50,14 @@ export class Store {
   }
 
   removeGithub(w: Which): boolean {
-    return this.#of(w) !== null && this.#github.delete(w.name)
+    return this.#of(w) !== null && this.forget(w.name)
+  }
+
+  /** Whoever's sandbox of that name it was: for one that is removed */
+  forget(name: string): boolean {
+    const was = this.#github.delete(name)
+    this.#endTaken(name)
+    return was
   }
 
   /** What the owner gave it for; null: this repository is not on the list */
@@ -51,5 +72,14 @@ export class Store {
     if (!e?.repos.has(repo)) return null
     e.lastUsed = now.toISOString()
     return e.token
+  }
+
+  /** As githubToken, for a request: `end` is called when that token may no longer be used for it. done: it is over */
+  useGithub(w: Which, repo: string, write: boolean, end: () => void): { token: string | null; done: () => void } {
+    const token = this.githubToken(w, repo)
+    if (token === null) return { token, done: () => {} }
+    const use: Use = { name: w.name, repo, write, token, end }
+    this.#uses.add(use)
+    return { token, done: () => { this.#uses.delete(use) } }
   }
 }

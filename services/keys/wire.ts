@@ -29,6 +29,8 @@ export interface KeysOps {
   /** token null: the one that is there stays. false: there is none to keep */
   'github.set': { in: Which & { token: string | null; repos: Repo[] }; out: boolean }
   'github.remove': { in: Which; out: boolean }
+  /** The sandbox of this name was removed */
+  'github.forget': { in: { name: string }; out: boolean }
 }
 
 export interface Api<Ops> { call<K extends keyof Ops & string>(op: K, args: Ops[K] extends { in: infer I } ? I : never): Promise<Ops[K] extends { out: infer O } ? O : never> }
@@ -40,7 +42,8 @@ export const REPOS_MAX = 50
 const IP = str(/^[0-9.]+$/, 15)
 const PORT: Check<number> = (v, at) => typeof v === 'number' && Number.isInteger(v) && v > 0 && v < 65536 ? { ok: true, value: v } : { ok: false, rule: `${at}: not a port` }
 const repo: Check<string> = (v, at) => typeof v === 'string' && repoOf(v) === v ? { ok: true, value: v } : { ok: false, rule: `${at}: not a repository` }
-const WHICH = { name: str(/^[a-z0-9][a-z0-9_-]*$/, 128), owner: str(undefined, 320), created: str(/^.+$/, 64) }
+const NAME = str(/^[a-z0-9][a-z0-9_-]*$/, 128)
+const WHICH = { name: NAME, owner: str(undefined, 320), created: str(/^.+$/, 64) }
 
 export const WEB_SCHEMAS: { [K in keyof WebOps]: Check<WebOps[K]['in']> } = {
   who: object<WebOps['who']['in']>({ ip: IP, reach: nullable(object<{ host: string; port: number; address: string }>({ host: str(/^[a-z0-9.-]+$/, 253), port: PORT, address: IP })) }),
@@ -50,6 +53,7 @@ export const KEYS_SCHEMAS: { [K in keyof KeysOps]: Check<KeysOps[K]['in']> } = {
   'github.get': object<Which>(WHICH),
   'github.set': object<KeysOps['github.set']['in']>({ ...WHICH, token: nullable(str(GITHUB_TOKEN, 400)), repos: arrayOf(object<Repo>({ repo, write: bool }), REPOS_MAX) }),
   'github.remove': object<Which>(WHICH),
+  'github.forget': object<{ name: string }>({ name: NAME }),
 }
 /** What an answer has to be before p9m-keys goes by it */
 export const WHO_ANSWER: Check<WebOps['who']['out']> = nullable(object<Which & { allowed: boolean }>({ ...WHICH, allowed: bool }))

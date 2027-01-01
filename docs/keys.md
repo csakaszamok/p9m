@@ -21,7 +21,7 @@ A token has one permission for all its repositories. Purgatorium itself keeps th
 
 Only the sandbox's owner gives it a token, signed in in the browser: no access token can, `ADMIN_TOKEN` included, no MCP tool, and no admin for somebody else. An admin sees which repositories a token is for, and can remove it. Nobody sees the token again, its owner neither. For other repositories change the list and leave the token's field empty.
 
-**Remove** forgets it at once. At GitHub the token still counts: delete it there too.
+**Remove** forgets it at once, and ends a clone or push that is under way with it. So does a change that takes the repository, the right to push or the token away. Removing the sandbox forgets its token too. At GitHub the token still counts: delete it there too.
 
 ## It is kept in memory
 
@@ -56,11 +56,13 @@ Each push is in the [audit log](audit-log.md) (`keys.github.push`), with the rep
 
 | Git says | Why |
 |---|---|
-| `Could not resolve host: keys.p9m` | The sandbox's gateway is from before this version: put the sandbox to sleep and wake it. Or the sandbox has no gateway: the **Keys** tab says so |
+| `Could not resolve host: keys.p9m` | The sandbox has no gateway: the **Keys** tab says so |
 | `403`, and `curl http://keys.p9m/` does not list the repository | No token is kept for it: give one on the **Keys** tab, again after a restart of Purgatorium |
 | `403` with a word about the firewall | Allow `github.com` on the **Outgoing** tab |
 | `502` | GitHub refuses the token: it ended, or was deleted. Or the repository has another name now |
+| `404`, and `curl http://keys.p9m/` shows no `git config` line | The sandbox's gateway is from before this version, as after an upgrade while the sandbox was locked: unlock it, put it to sleep and wake it |
 | `404` | The token is not for that repository at GitHub, or there is none |
+| `403`, *removed or changed meanwhile*, or a clone that breaks off | The owner changed the token or the list while it ran: start it again |
 | `403` at a `git push`, *for reading only* or *not on the list* | Put the repository under **Read and write** on the **Keys** tab |
 | `403` at a `git push`, *GitHub does not let this sandbox's token push* | At GitHub the token needs **Contents: Read and write**, for this repository |
 | `remote rejected` at a `git push` | GitHub's own rules: a protected branch, or a workflow file |

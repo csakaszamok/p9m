@@ -9,7 +9,8 @@ export interface Ask {
 }
 export type Refusal = { status: number; error: string }
 
-const OWNER = '[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})'
+/** With _ : the users a company manages at GitHub (name_company) */
+const OWNER = '[A-Za-z0-9](?:[A-Za-z0-9_-]{0,38})'
 const NAME = '[A-Za-z0-9._-]{1,100}'
 /** A repository as it is typed on the page */
 export const REPO = new RegExp(`^${OWNER}/${NAME}$`)
