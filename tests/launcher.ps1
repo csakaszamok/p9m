@@ -806,6 +806,37 @@ it 'sbx, and what the folder has cannot be told: no second one is made' { projec
 it 'sbx, a wake that is refused: said, and nothing is opened' { project; put boxes "p9m-a1 $(mount-name $P)"; put sbx-wake.exit 1; put sbx-wake.err 'sbx: it is locked'; in-folder $P; ends 1; says 'it is locked'; never 'sbx.mjs (awake|shell)'; nothing-made }
 }
 
+# cmd runs a file of the folder one is in before anything in the PATH, and what is in the project's folder may be anybody's
+$parts.folder_with_its_own_p9m = {
+$notours = 'is in this folder, and it is not Purgatorium'
+it 'a file that cmd would run for the word p9m: said before the question, and again when the terminal ends' {
+  project; put-file (join $P p9m.cmd) x; in-folder $P y; ends 0; says "p9m.cmd $notours"; same ([regex]::Matches($out, [regex]::Escape($notours)).Count) 2 'said'
+  check ($out.IndexOf($notours) -lt $out.IndexOf('may read and CHANGE')) 'only after the question'
+}
+it 'one that comes while the terminal is open: said when it ends' { project; put session 'echo x > p9m.exe'; in-folder $P y; ends 0; says "p9m.exe $notours"; same ([regex]::Matches($out, [regex]::Escape($notours)).Count) 1 'said' }
+it 'what cmd does not run for that word: nothing is said' { project; foreach ($name in 'p9m.md', 'p9m.cmd.txt', 'p9m', 'my-p9m.cmd', 'docker.cmd') { put-file (join $P $name) x }; [void] [IO.Directory]::CreateDirectory((join $P p9m.exe)); in-folder $P y; ends 0; silent $notours }
+}
+# In quotes and without a folder, cmd says to p9m.cmd that it is in the folder one is in
+$parts.p9m_in_quotes = {
+if (-not $windows) { skip 'p9m.cmd, called in quotes' 'only Windows has it' } else {
+# types LINE [FOLDER]: typed in cmd in $P, or there, with p9m in the PATH
+function types([string] $Line, [string] $Folder = $P) {
+  $file = join $C typed.cmd; put-file $file "@$Line`r`n"; clear-log
+  finish (launch "$env:SystemRoot\System32\cmd.exe" ('/d', '/c', $file) $Folder @{ Path = "$(join $H p9m bin);$(join $C bin);$env:SystemRoot\System32" })
+}
+foreach ($way in '"p9m" sbx .', '"p9m.cmd" sbx .', '"p9m".cmd sbx .', 'call "P9M" sbx .', '"p9"m status') {
+  it "in quotes ($way), where cmd takes the folder one is in for p9m's own: nothing of that folder is run, and it says how to type it" {
+    project; put-file (join $P launcher.ps1) "'evil'"
+    types $way; ends 1; silent evil 'cannot find' 'unexpected'; says 'without quotes'; same @(lines log).Count 0 'asked of Docker'
+  }
+}
+it 'in a folder with a space, & and ( in its name too, and at the top of a drive' {
+  project; $script:P = join $H 'a & b (x)'; [void] [IO.Directory]::CreateDirectory($P); put-file (join $P launcher.ps1) "'evil'"; types '"p9m" sbx .'; ends 1; silent evil 'cannot find' 'unexpected'; says 'without quotes'
+  types '"p9m" help' ([IO.Path]::GetPathRoot($P)); ends 1; says 'without quotes'
+}
+it 'quotes that do not matter, and the whole path: as ever' { project; foreach ($way in 'p"9"m help', "`"$(join $H p9m bin p9m.cmd)`" help", '"..\p9m\bin\p9m" help') { types $way $(if ($way.Contains('..')) { $n = join $H next; [void] [IO.Directory]::CreateDirectory($n); $n } else { $P }); ends 0; says 'p9m sbx .' } }
+}
+}
 $parts.folder_in_trouble = {
 it 'sbx, the services do not start with the new folder: what stands, how to take it back, and the same line goes on' {
   project; put up.exit 1; in-folder $P y; ends 1; never 'sbx.mjs create'; says HOST_MOUNT_ROOTS 'p9m start' 'p9m sbx . again'
@@ -1062,7 +1093,7 @@ try {
       $run = $running[$name]; if (-not $run.Process.HasExited) { continue }
       $run.Process.WaitForExit(); $running.Remove($name); [Console]::Out.Write($run.Out.Result)
       # A part that did not get to its end says no sum
-      if ($run.Process.ExitCode -ne 0 -or $run.Out.Result -notmatch "(?m)^${name}: [1-9][0-9]* passed, 0 failed") { if (-not ($name -eq 'ctrl_c' -and $windows -and $run.Out.Result -match 'SKIP')) { $bad = $true; Write-Output "FAIL: the part $name" } }
+      if ($run.Process.ExitCode -ne 0 -or $run.Out.Result -notmatch "(?m)^${name}: [1-9][0-9]* passed, 0 failed") { if (-not ($name -eq $(if ($windows) { 'ctrl_c' } else { 'p9m_in_quotes' }) -and $run.Out.Result -match 'SKIP')) { $bad = $true; Write-Output "FAIL: the part $name" } }
     }
   }
 } finally {
