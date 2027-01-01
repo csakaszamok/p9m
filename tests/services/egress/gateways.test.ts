@@ -36,7 +36,7 @@ afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
 describe('egressNet', () => {
   it('the subnet, the bridge and our address', () => {
-    expect(g.egressNet({})).toEqual({ subnet: '10.214.0.0/16', via: '10.214.0.1', purgatorium: '10.214.0.2', warnings: [] })
+    expect(g.egressNet({})).toEqual({ subnet: '10.214.0.0/16', via: '10.214.0.1', purgatorium: '10.214.0.2', keys: '10.214.0.3', warnings: [] })
   })
   it('a bad EGRESS_NET is a warning, not a throw', () => {
     const n = g.egressNet({ EGRESS_NET: '192.168' })

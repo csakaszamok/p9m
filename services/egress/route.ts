@@ -9,7 +9,7 @@ export const SETTINGS_BODY_MAX = 1024 * 1024
 
 export const SESSION_ONLY = 'Change outgoing traffic in Purgatorium, signed in: no token can, ADMIN_TOKEN included'
 
-function errorResponse(err: unknown): Response {
+export function errorResponse(err: unknown): Response {
   throwSignIn(err)
   if (err instanceof EgressError) return Response.json({ error: err.message, ...err.extra }, { status: err.status })
   const msg = err instanceof Error ? err.message : 'error'

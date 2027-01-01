@@ -128,6 +128,8 @@ const SESSION_ONLY = [
   // Outgoing traffic and the lock: only someone signed in, never an agent's token
   'DELETE sandboxes/[name]/egress/entries', 'PATCH sandboxes/[name]/egress', 'POST sandboxes/[name]/egress/entries', 'POST sandboxes/[name]/egress/refuse',
   'DELETE sandboxes/[name]/egress/refuse',
+  // The Keys tab: an agent's token neither sees nor gives what the sandbox may use
+  'GET sandboxes/[name]/keys', 'PUT sandboxes/[name]/keys/github', 'DELETE sandboxes/[name]/keys/github',
   'DELETE sandboxes/[name]/lock', 'POST sandboxes/[name]/lock',
   // The browser's idle timer
   'GET me/active', 'POST me/active',

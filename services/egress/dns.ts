@@ -8,6 +8,7 @@ import { ownHosts } from '../uiHost'
 import { findSandboxDirByHost } from '../wake'
 import { PRIVATE_RANGES, inRanges, isAddress, nameMatches, normalName } from './addresses'
 import { decideName, pingName } from './decide'
+import { KEYS_NAME } from './envoyConfig'
 import { addressesOf } from './gateways'
 import { pingLookup } from './ping'
 import { noteRefused, rememberNames } from './seen'
@@ -20,6 +21,8 @@ import { policyOf } from './settings'
 
 /** The page a sandbox sees at http://egress.p9m: answered with its gateway's address */
 export const INSIDE_NAME = 'egress.p9m'
+/** Both at the gateway's port 80, which tells them apart (envoyConfig.ts) */
+const AT_GATEWAY = new Set([INSIDE_NAME, KEYS_NAME])
 /** A question is one name: far less than this. Larger packets get no answer. */
 export const MAX_QUERY = 512
 const UPSTREAM_MS = 2000
@@ -146,10 +149,10 @@ export async function answer(name: string, query: Buffer, resolve: (q: Buffer) =
     const host = normalName(question.name)
     if (question.class !== 'IN' || host === null) return reply(q, REFUSED)
 
-    if (host === INSIDE_NAME || ownAddress(host)) {
+    if (AT_GATEWAY.has(host) || ownAddress(host)) {
       const at = addressesOf(name)
       if (!at) return reply(q, REFUSED)
-      const ip = host === INSIDE_NAME ? at.gateway : at.socat
+      const ip = AT_GATEWAY.has(host) ? at.gateway : at.socat
       return reply(q, NOERROR, question.type === 'A' ? [{ name: question.name, type: 'A', ttl: 60, data: ip }] : [])
     }
 

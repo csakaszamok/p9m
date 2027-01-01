@@ -266,12 +266,28 @@ describe('POST /sandboxes', () => {
     } finally { delete process.env.DEFAULT_RUNTIME; delete process.env.DEFAULT_TEMPLATE; _resetDefaultRuntime() }
   })
 
-  it('rejects an unknown template, also an old single-file name, with 400', async () => {
-    for (const template of ['unknown-template', 'dind-standard', 'sysbox-sandbox']) {
-      const res = await handler(jsonReq({ template }))
-      expect(res.status, template).toBe(400)
+  it('rejects an unknown template with 400, with a starter stack or without', async () => {
+    for (const more of [{}, { create_inner_stack: false }]) {
+      const res = await handler(jsonReq({ template: 'unknown-template', ...more }))
+      expect(res.status).toBe(400)
       expect((await res.json()).error).toBe('Unknown template')
     }
+  })
+
+  it('a removed template is refused with what to take instead: nobody gets an empty sandbox for its stack', async () => {
+    vi.mocked(sandboxService.createSandbox).mockClear()
+    for (const template of ['dind-standard', 'sysbox-sandbox']) {
+      const res = await handler(jsonReq({ template }))
+      expect(res.status, template).toBe(400)
+      expect((await res.json()).error).toMatch(new RegExp(`the template ${template} was removed: take portainer instead`))
+    }
+    expect(sandboxService.createSandbox).not.toHaveBeenCalled()
+  })
+
+  it('without its starter stack (a copy, a restore: the stack comes with the data) a removed one counts as empty', async () => {
+    const res = await handler(jsonReq({ template: 'dind-standard', create_inner_stack: false }))
+    expect(res.status).toBe(201)
+    expect(vi.mocked(sandboxService.createSandbox)).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ template: 'empty', innerStack: false }))
   })
 
   it('says why a runtime written for an older release cannot be used', async () => {
@@ -333,12 +349,16 @@ describe('POST /sandboxes', () => {
     expect((await handler(jsonReq({ template: ['starter'] }))).status).toBe(400)
   })
 
-  it('says Unknown template (400) when a stale DEFAULT_TEMPLATE names a removed template', async () => {
+  it('a stale DEFAULT_TEMPLATE that names a removed template: 400, with what to set', async () => {
     vi.stubEnv('DEFAULT_TEMPLATE', 'dind-standard')
     try {
-      const res = await handler(jsonReq({}))
-      expect(res.status).toBe(400)
-      expect((await res.json()).error).toBe('Unknown template')
+      for (const body of [{}, { create_inner_stack: false }]) {
+        const res = await handler(jsonReq(body))
+        expect(res.status).toBe(400)
+        expect((await res.json()).error).toMatch(/DEFAULT_TEMPLATE in .env names dind-standard.*administrator.*portainer/)
+      }
+      vi.stubEnv('DEFAULT_TEMPLATE', 'never-was')
+      expect((await (await handler(jsonReq({}))).json()).error).toBe('Unknown template')
     } finally { delete process.env.DEFAULT_TEMPLATE }
   })
 

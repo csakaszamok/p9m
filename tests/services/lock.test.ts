@@ -50,6 +50,8 @@ vi.mock('node:http', async () => {
   }
   return { default: { request }, request }
 })
+// p9m-keys is told of a removal over a socket, which those requests are not
+vi.mock('../../services/keys/web', async orig => ({ ...(await orig<typeof import('../../services/keys/web')>()), keys: () => ({ call: async () => true }) }))
 
 const { lockOf, assertNotSealed, lockedNames, LockedError } = await import('../../services/lock')
 const { setLock, markAsleep, removeLock } = await import('../../services/lockWrite')

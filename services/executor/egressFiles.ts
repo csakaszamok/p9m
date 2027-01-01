@@ -26,7 +26,7 @@ export function envoyText(p: Policy): string {
   const n = egressNet()
   if (n.warnings.length) throw new Error(n.warnings[0])
   // In monitor mode what decide may still refuse by its address waits for the decision (carefulRanges, beside decide)
-  return envoyConfig({ mode: p.mode, privateOpen: p.privateOpen, careful: carefulRanges(p) }, n.purgatorium)
+  return envoyConfig({ mode: p.mode, privateOpen: p.privateOpen, careful: carefulRanges(p) }, n.purgatorium, n.keys)
 }
 
 /** Beside envoy.yaml while its gateway may not have it yet: written before the file, gone once the gateway is told */

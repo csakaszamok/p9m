@@ -3,6 +3,7 @@ import { startDevice, DEVICE_TTL_MS } from '../../../services/deviceAuth'
 import { noKeysResponse } from '../../../services/dockerByCertificate'
 import { userUrl } from '../../../services/userHost'
 import { listTemplates } from '../../../services/templateLoader'
+import { retiredRefusal } from '../../../services/retiredTemplates'
 import { clientIp } from '../../../services/clientIp'
 import { audited } from '../../../services/audit/audited'
 import { addAuditDetail } from '../../../services/audit/context'
@@ -54,7 +55,7 @@ export default audited('POST device/code', async (req: Request): Promise<Respons
   if (sandbox !== undefined && (typeof sandbox !== 'string' || !NAME.test(sandbox))) return Response.json({ error: 'sandbox must be a name: lower case letters, digits, - and _, up to 63' }, { status: 400, headers })
   if (template !== undefined && sandbox !== undefined) return Response.json({ error: 'template is for a new sandbox: leave out sandbox, or template' }, { status: 400, headers })
   // Told now, before the user signs in for nothing
-  if (template !== undefined && (typeof template !== 'string' || !listTemplates().some(t => t.name === template && !t.needs_mount))) return Response.json({ error: 'unknown template: GET /templates lists them' }, { status: 400, headers })
+  if (template !== undefined && (typeof template !== 'string' || !listTemplates().some(t => t.name === template && !t.needs_mount))) return Response.json({ error: (typeof template === 'string' && retiredRefusal(template)) || 'unknown template: GET /templates lists them' }, { status: 400, headers })
   let started
   try { started = startDevice({ title: desktop ? '' : titleFrom(title), sandbox: sandbox ?? null, template: (template as string | undefined) ?? null, desktop: desktop === true, ip: clientIp(req) }) } catch { return Response.json({ error: 'too many pending codes, try again in a few minutes' }, { status: 503, headers }) }
   const verification_uri = `${userUrl()}/activate`

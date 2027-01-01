@@ -1367,6 +1367,8 @@ if [ -f .env ]; then
   [ -z "$invite_name" ] || warn "user 10006 on this host is $invite_name: the page of the invitation links (p9m-invite), which strangers reach, runs with the same id" "give $invite_name another id (usermod -u), then docker compose up -d"
   gateway_name=$(getent passwd 10007 2>/dev/null | cut -d: -f1 || true)
   [ -z "$gateway_name" ] || warn "user 10007 on this host is $gateway_name: the gateway of the sandboxes' TCP and SSH addresses (p9m-gateway), which strangers reach, runs with the same id" "give $gateway_name another id (usermod -u), then docker compose up -d"
+  keys_name=$(getent passwd 10008 2>/dev/null | cut -d: -f1 || true)
+  [ -z "$keys_name" ] || warn "user 10008 on this host is $keys_name: the service that holds the tokens given for the sandboxes (p9m-keys) runs with the same id" "give $keys_name another id (usermod -u), then docker compose up -d"
   # The sandboxes' folders are open to this group, for the web service: nobody on the host should be in it
   members=$( { getent group 10001 | cut -d: -f1,4 | grep -v ':$'; getent passwd | awk -F: '$4 == 10001 { print $1 }'; } 2>/dev/null | tr '\n' ' ' || true)
   [ -z "$members" ] || warn "group 10001 has users on this host ($members): they can read what the web service reads in the sandboxes' folders (settings, owners, who may open what)" "give that group another id (groupmod -g), or take its users out"

@@ -5,10 +5,11 @@ import os from 'node:os'
 import path from 'node:path'
 import yaml from 'js-yaml'
 import { BESIDE_USERS } from '../services/besideUsers'
+import { egressNet } from '../services/egress/net'
 import { GATEWAY_NAME } from '../services/gateway/port'
 import { FOR_GATEWAY_SOCKET } from '../services/login/invitesSocket'
 import { INVITE_NAME } from '../services/invite/port'
-import { GATEWAY_UID } from '../services/webData'
+import { GATEWAY_UID, KEYS_UID } from '../services/webData'
 
 const compose = yaml.load(fs.readFileSync(path.join(__dirname, '..', 'docker-compose.yml'), 'utf8')) as {
   services: Record<string, { environment?: Record<string, string>; command?: string[] }>
@@ -354,7 +355,7 @@ describe('docker-compose.yml', () => {
       const once = services['p9m-web-data']
       expect(once.image).toBe(web.image)
       expect(once.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/webDataRun.ts'])
-      expect(once.volumes).toEqual(['./data:/app/data', './data/executor:/app/data/executor:ro', './dynamic:/app/traefik-dynamic', 'p9m_web:/run/p9m-web', './certs:/app/certs:ro', 'p9m_certs:/run/p9m-certs', 'p9m_inner_ops:/run/p9m-inner-ops', 'p9m_inner_carry:/run/p9m-inner-carry', 'p9m_gateway:/run/p9m-gateway'])
+      expect(once.volumes).toEqual(['./data:/app/data', './data/executor:/app/data/executor:ro', './dynamic:/app/traefik-dynamic', 'p9m_web:/run/p9m-web', './certs:/app/certs:ro', 'p9m_certs:/run/p9m-certs', 'p9m_inner_ops:/run/p9m-inner-ops', 'p9m_inner_carry:/run/p9m-inner-carry', 'p9m_gateway:/run/p9m-gateway', 'p9m_keys:/run/p9m-keys'])
       expect(once.environment).toEqual({ P9M_COMPOSE: '0.27', WEB_USER: '${WEB_USER:-}' })
       // The lists are out of data/ before it gives the web what is there
       expect(once.depends_on).toEqual({ 'p9m-login-data': { condition: 'service_completed_successfully' } })
@@ -531,6 +532,30 @@ describe('docker-compose.yml', () => {
       expect([door.image, door.logging]).toEqual([services.p9m.image, services.p9m.logging])
       expect(door.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/invite/run.ts'])
       expect(door.depends_on).toEqual({ 'p9m-login-data': { condition: 'service_completed_successfully' } })
+    })
+  })
+  describe('p9m-keys holds the tokens given for the sandboxes', () => {
+    type Service = Record<string, unknown> & { volumes?: string[]; environment?: Record<string, string>; depends_on?: Record<string, unknown> }
+    const services = compose.services as unknown as Record<string, Service>, keys = services['p9m-keys']
+
+    it('where the gateways look for it; no port, no capability, a user of its own, nothing written to a disk', () => {
+      const net = '${EGRESS_NET:-10.214}'
+      expect(keys.networks).toEqual({ 'egress-net': { ipv4_address: `${net}.0.3` } })
+      expect(egressNet({}).keys).toBe('10.214.0.3')
+      expect([keys.cap_drop, keys.cap_add, keys.security_opt, keys.ports, keys.labels]).toEqual([['ALL'], undefined, ['no-new-privileges:true'], undefined, undefined])
+      expect([keys.user, keys.read_only, keys.tmpfs, keys.restart]).toEqual([`${KEYS_UID}:${KEYS_UID}`, true, ['/tmp'], 'unless-stopped'])
+      expect([keys.mem_limit, keys.memswap_limit, keys.ulimits, keys.pids_limit]).toEqual(['512m', '512m', { core: 0 }, 100])
+      expect([...Object.entries(services).filter(([n]) => n !== 'p9m-keys').map(([, s]) => String(s.user)), ...Object.values(BESIDE_USERS)].filter(u => u.split(':').includes(String(KEYS_UID)))).toEqual([])
+      expect(fs.readFileSync('Dockerfile', 'utf8')).toMatch(/adduser .*-u 10008 -G p9m-keys p9m-keys/)
+    })
+    it('it sees no file of the server: one folder, with the web alone', () => {
+      expect(keys.volumes).toEqual(['p9m_keys:/run/p9m-keys'])
+      expect(Object.keys(services).filter(n => (services[n].volumes ?? []).some(v => v.startsWith('p9m_keys:'))).sort()).toEqual(['p9m', 'p9m-keys', 'p9m-web-data'])
+      expect(keys.environment).toEqual({ HOME: '/tmp', P9M_KEYS_DIR: '/run/p9m-keys', EGRESS_NET: services.p9m.environment?.EGRESS_NET })
+      expect(keys.entrypoint).toEqual(['node_modules/.bin/tsx', 'services/keys/run.ts'])
+      expect([keys.image, keys.logging]).toEqual([services.p9m.image, services.p9m.logging])
+      expect(keys.depends_on).toEqual({ 'p9m-web-data': { condition: 'service_completed_successfully' } })
+      expect(services.p9m.depends_on?.['p9m-keys']).toEqual({ condition: 'service_started' })
     })
   })
   describe("p9m-gateway takes the connections to the sandboxes' TCP, SSH and Docker addresses (0.29.8)", () => {

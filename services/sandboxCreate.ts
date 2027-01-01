@@ -23,6 +23,7 @@ import { createFailed } from './metrics/counters'
 import { recordSandboxCreated } from './userStats'
 import { isAdminOwner, signInAllowed } from './allowlist'
 import { defaultTemplateName } from './defaultTemplate'
+import { archOfData, retiredDefault, retiredRefusal, templateForData } from './retiredTemplates'
 import { throwSignIn } from './login/asCaller'
 import { CREATOR_MAX } from './login/seal'
 
@@ -96,7 +97,9 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
   }
   // The defaults are checked too: a stale DEFAULT_TEMPLATE (e.g. the removed dind-standard) is a 400, not a 500
   const runtimeName = runtime ?? (await hostInfo(asks, ['defaultRuntime'])).defaultRuntime
-  const templateName = template ?? defaultTemplateName()
+  const asked = template ?? defaultTemplateName()
+  // A copy's or a restore's stack comes with its data, so a template removed since does for it. Anyone else is told what to take
+  const templateName = template !== undefined && create_inner_stack === false ? templateForData(asked) ?? asked : asked
   if (!listRuntimes().some(r => r.name === runtimeName)) {
     return Response.json({ error: oldRuntime(runtimeName) ?? 'Unknown runtime' }, { status: 400 })
   }
@@ -107,7 +110,7 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
   const missing = (await hostInfo(asks, ['runtimeMissing'], runtimeName)).runtimeMissing
   if (missing) return Response.json({ error: missing }, { status: 400 })
   if (!listTemplates().some(t => t.name === templateName)) {
-    return Response.json({ error: 'Unknown template' }, { status: 400 })
+    return Response.json({ error: (template === undefined ? retiredDefault() : retiredRefusal(templateName)) ?? 'Unknown template' }, { status: 400 })
   }
   let mounts: HostMount[] | undefined
   if ('mounts' in body) {
@@ -118,7 +121,7 @@ export async function createSandboxRequest(p: Principal, body: Record<string, un
     mounts = checked
   }
   const chosen = loadTemplate(templateName)
-  const noImage = await templateMissing(chosen, asks)
+  const noImage = await templateMissing(archOfData(asked, chosen), asks)
   if (noImage) return Response.json({ error: noImage }, { status: 400 })
   // Its stack needs it: a copy or a restore, made without the stack, comes without the folder, and the admin mounts it again
   if (chosen.needs_mount && create_inner_stack !== false && !mounts?.some(m => m.target === chosen.needs_mount)) {

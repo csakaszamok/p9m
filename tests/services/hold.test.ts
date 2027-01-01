@@ -57,6 +57,8 @@ vi.mock('node:http', async () => {
   }
   return { default: { request }, request }
 })
+// p9m-keys is told of a removal over a socket, which those requests are not
+vi.mock('../../services/keys/web', async orig => ({ ...(await orig<typeof import('../../services/keys/web')>()), keys: () => ({ call: async () => true }) }))
 
 const { holdOf, resumingOf, assertNotHeld, HeldError } = await import('../../services/hold')
 const { holdSandbox, changeHold, wakeAfterHold, failHold, releaseHold, resumeDone } = await import('../../services/holdWrite')

@@ -24,6 +24,7 @@ const { lastSeen, rememberLastSeen, _resetLastSeen } = await import('../../servi
 const { setExecutorForTests } = await import('../../services/executor')
 const { readOps } = await import('../../services/executor/inProcess/reads')
 const { createInProcessExecutor } = await import('../../services/executor/inProcess')
+const { setKeys } = await import('../../services/keys/web')
 const { quietForHold, holdQuietEnded, quietHolds } = await import('../../services/wake')
 import type { DrainAnswer, Envelope } from '../../services/executor/events'
 
@@ -92,6 +93,22 @@ describe('a removed sandbox', () => {
     await applyEvent(e, exec)
     expect(forgetSeen).toHaveBeenCalledTimes(1)
     expect(done).toHaveBeenCalledTimes(2)
+  })
+  it('its token goes from p9m-keys; one that does not answer holds up nothing', async () => {
+    const call = vi.fn(async () => true)
+    setKeys({ call } as never)
+    try {
+      await applyEvent(ev('sandbox.removed', 'p9m-x7', 'i7', { deletionId: 'd7' }), acks().exec)
+      expect(call).toHaveBeenCalledWith('github.forget', { name: 'p9m-x7' })
+      call.mockRejectedValueOnce(new Error('down'))
+      const { done, exec } = acks()
+      await applyEvent(ev('sandbox.removed', 'p9m-x8', 'i8', { deletionId: 'd8' }), exec)
+      expect(done).toHaveBeenCalledTimes(1)
+      // Nor one that never does
+      call.mockReturnValueOnce(new Promise(() => {}))
+      await applyEvent(ev('sandbox.removed', 'p9m-x9', 'i9', { deletionId: 'd9' }), exec)
+      expect(done).toHaveBeenCalledTimes(2)
+    } finally { setKeys(null) }
   })
   it('a forget that fails: the executor is not told, and the event is applied again', async () => {
     const { done, exec } = acks()
