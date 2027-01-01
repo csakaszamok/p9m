@@ -4,6 +4,11 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Changed
+
+- **A sandbox outlives its template:** one made from a template Purgatorium has removed since can still be restored as a new sandbox, brought back on a new server and copied, with all its apps and data. The new sandbox shows the `empty` template. Until now this was refused ([Backups](docs/backups.md)). No template is removed in this version.
+- **A removed template says what to take instead:** a create that asks for one, and `DEFAULT_TEMPLATE` in `.env` with its name, now get that in the message instead of *Unknown template*. For `DEFAULT_TEMPLATE` the log says it at start too.
+
 ### Security
 
 - **On Windows, `p9m` in the Command Prompt (cmd)** no longer runs a file of the folder you are in when it is typed in quotes, and `p9m sbx .` warns you of a `p9m.cmd` there: the fix of 0.28.1, whose entry says more.

@@ -50,6 +50,22 @@ describe("a template's arch: the processors its images are made for", () => {
     expect(made).not.toHaveBeenCalled()
   })
 
+  it('a removed one: its data has the same images, so a copy or a restore of it is refused there too', async () => {
+    const { RETIRED_TEMPLATES } = await import('../../services/retiredTemplates')
+    RETIRED_TEMPLATES.gone = { instead: 'both', arch: ['amd64'] }
+    fs.mkdirSync(path.join(dir, 'empty'))
+    fs.writeFileSync(path.join(dir, 'empty', 'compose.yaml'), '')
+    try {
+      processor = 'aarch64'
+      expect(await post({ template: 'gone', create_inner_stack: false })).toEqual([400, 'the template gone has no image for this computer (arm64)'])
+      processor = 'x86_64'
+      expect((await post({ template: 'gone', create_inner_stack: false }))[0]).toBe(201)
+    } finally {
+      delete RETIRED_TEMPLATES.gone
+      fs.rmSync(path.join(dir, 'empty'), { recursive: true })
+    }
+  })
+
   it('amd64: the same one is made; one that names none is made on both', async () => {
     expect((await post({ template: 'one' }))[0]).toBe(201)
     expect((await post({ template: 'both' }))[0]).toBe(201)

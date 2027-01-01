@@ -19,6 +19,7 @@ import { WEB_READS } from '../webUser'
 import { NoProof, web } from '../../scripts/web-call.mjs'
 import { backupConfig, hideRepository, type BackupConfig } from './config'
 import { orAbort } from './limit'
+import { retiredNote } from '../retiredTemplates'
 import { assertMakeable, diskText, load, matchSystemFolders, mountsLeft, readManifest, volumesToLoad, type Manifest } from './restore'
 import { restic, type Restic, type Snapshot } from './restic'
 import { asJob, SAFETY_MS, textOf, type Job } from './run'
@@ -245,6 +246,8 @@ async function look(found: Found, { oldServerIsGone, owner: named }: LookOpts, d
   // The rest of its directory that it keeps; its certificates, keys and tokens are made new
   const madeBy = backupNote(more.p9m_version)
   const notes: string[] = madeBy ? [madeBy] : []
+  const removed = retiredNote(manifest.template)
+  if (removed) notes.push(removed)
   const mounts = readMounts(await read('docker-compose.yml') ?? '')
   const left = mountsLeft(mounts)
   if (left) notes.push(left)

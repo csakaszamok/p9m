@@ -47,6 +47,8 @@ docker compose exec p9m-executor node /app/scripts/clone-sandbox.mjs pack p9m-sh
 
 `unpack` leaves the sandbox stopped. **Check its apps' settings first**: they are the source's. An app may point at the source's database, send mail or call webhooks as soon as it runs, and every app with a restart policy starts with the sandbox. Opening one of its addresses starts it too.
 
+A sandbox made from a template Purgatorium has removed since is copied like any other; the new one shows the `empty` template.
+
 ## What does not come with it
 
 - Tokens and the `.p9m` folder: run `/p9m:init` for the new sandbox.
