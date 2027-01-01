@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+### Security
+
+- **On Windows, `p9m` in the Command Prompt (cmd)** no longer runs a file of the folder you are in when it is typed in quotes, and `p9m sbx .` warns you of a `p9m.cmd` there: the fix of 0.28.1, whose entry says more.
+
 ## [0.29.16-preview] - 2027-01-01
 
 Metrics for Prometheus with a dashboard for Grafana, and copying out of the browser terminal with Ctrl+C. Take this release's `docker-compose.yml`.
@@ -226,6 +230,26 @@ The first preview: Purgatorium can ask for a client certificate, so that a passw
 
 - **The HTTPS routes of the console and the Hub are in `dynamic/console.yml`**, which Purgatorium writes. An upgrade needs this version's `docker-compose.yml` ([Upgrading](docs/upgrading.md#to-0300-the-server-can-ask-for-a-client-certificate)).
 - **Even versions are final, odd ones are previews.** New features come out first as previews (`0.29.0-preview`, `0.29.1-preview`), tested on a Linux server with gVisor only; the next even version (0.30) has them as final, tested with every runtime. A server on a final version is not told of previews, and an upgrade may pass over them: from 0.28 straight to 0.30 ([Upgrading](docs/upgrading.md#previews)).
+
+## [0.28.1] - 2027-01-01
+
+A security fix for the `p9m` command on Windows, copying out of the browser terminal with Ctrl+C, a shorter Outgoing list, and current packages against known vulnerabilities.
+
+### Security
+
+- **On Windows, `p9m` in the Command Prompt (cmd) could run a file of the folder you were in,** on your computer and not in the sandbox. What runs in a sandbox that may change that folder could have left such a file there. In PowerShell, `p9m` was not affected. It is so in 0.28.0. Two cases:
+    - `"p9m" sbx .`, typed in quotes, ran a `launcher.ps1` of that folder. Now nothing is run, and it says how to type it.
+    - cmd itself looks for every program in the folder you are in first, so a `p9m.cmd` there runs instead of Purgatorium. That is how cmd works, and `p9m` cannot change it: `p9m sbx .` now warns you about such a file, when it opens the folder and when you leave the terminal. In a project's folder, type `p9m` in PowerShell ([A folder of your computer](docs/local-folder.md)).
+- **Known vulnerabilities in what Purgatorium is made with:** `node-forge` is 1.5.0, and the `p9m-gvisor` image (0.1.2, for Docker Desktop) has Alpine's current OpenSSL and BusyBox.
+
+### Changed
+
+- **Even versions are final, odd ones are previews.** New features come out first as previews (`0.29.0-preview`, `0.29.1-preview`), tested on a Linux server with gVisor only; the next even version (0.30) has them as final, tested with every runtime. A server on a final version is not told of previews, and an upgrade may pass over them: from 0.28 straight to 0.30 ([Upgrading](docs/upgrading.md#previews)).
+
+### Fixed
+
+- **Copying out of the browser terminal:** with something selected, Ctrl+C copies it instead of stopping the program; with nothing selected it stops the program, as before. Over a program that uses the mouse, such as Claude Code, hold Shift while you select; the terminal's top bar says so. It works without HTTPS too. On a Mac Cmd+C copies, as before.
+- **The Outgoing tab lists no more names there is nothing to allow for:** a container's name on a network inside the sandbox, such as `db.shop_default`, waited there with an **Allow** button when that container was not running. It is still refused, as before, and no longer waits; so are the extra lookups `apt` makes. Lines already there go with **Refuse**.
 
 ## [0.28.0] - 2026-12-27
 
