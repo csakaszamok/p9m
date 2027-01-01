@@ -35,6 +35,7 @@ Purgatorium (p9m) gives each user of a team their own Docker daemon on demand: a
 - [Backups](https://csakaszamok.github.io/p9m/0.29/backups/index.md)
 - [Isolation and TCP addresses](https://csakaszamok.github.io/p9m/0.29/networking/index.md)
 - [Outgoing traffic](https://csakaszamok.github.io/p9m/0.29/egress/index.md)
+- [Tokens the sandbox never has](https://csakaszamok.github.io/p9m/0.29/keys/index.md)
 - [SSH, terminal and logs](https://csakaszamok.github.io/p9m/0.29/shell-and-logs/index.md)
 - [Files](https://csakaszamok.github.io/p9m/0.29/files/index.md)
 - [Hub](https://csakaszamok.github.io/p9m/0.29/hub/index.md)

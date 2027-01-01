@@ -1293,6 +1293,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../keys/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tokens the sandbox never has
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../shell-and-logs/" class="md-nav__link">
         
   
@@ -2497,6 +2525,18 @@
 <tr>
 <td><code>egress.blocked</code></td>
 <td>A sandbox's gateway refused a destination (<code>host</code>, <code>port</code>, <code>reason</code>), recorded as <code>system</code>: the first refusal of a destination a day, at most 50 a day per sandbox</td>
+</tr>
+<tr>
+<td><code>keys.github.set</code></td>
+<td>The owner gives a sandbox the use of a <a href="../keys/">GitHub token</a>, or changes what it is for (<code>repositories</code>, and <code>write</code>: those it may push to, each with the count first; <code>new_token</code>: <code>false</code> when only the list changed). Never the token</td>
+</tr>
+<tr>
+<td><code>keys.github.remove</code></td>
+<td>The owner or an admin removes it</td>
+</tr>
+<tr>
+<td><code>keys.github.push</code></td>
+<td>A sandbox pushes with that token, recorded as <code>system</code> (<code>repository</code>, <code>result</code>): <code>sent</code> (GitHub took it; a protected branch or a workflow file in it can still be refused, which git alone says), <code>broken off</code> (no answer came: it may have arrived), <code>refused</code> (not given for writing) or <code>GitHub 403</code> and the like (refused there). At most 1000 pushes a day per sandbox, and the last one says so; refusals once a day for each repository, at most 50</td>
 </tr>
 <tr>
 <td><code>sandbox.app_names.update</code></td>

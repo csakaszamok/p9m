@@ -29,7 +29,9 @@ If `.env` sets `P9M_VERSION`, change or remove it. Each release's notes are in t
 
 **If an override file of yours publishes Traefik's ports** (`"192.0.2.10:443:443"`): write `8080` in place of the last `80`, and `8443` in place of the last `443` (`"192.0.2.10:443:8443"`). In Traefik's container `80` and `443` are now the entrances for the sandboxes alone. The ports people use do not change, and neither do `HTTP_PORT` and `HTTPS_PORT`. An older `P9M_VERSION` in `.env` does not go with this file: the sandboxes would reach nothing at those entrances.
 
-**If you have a sandbox named `gateway` or `invite`** (with the prefix: `p9m-gateway`), from before 0.27: these are names of Purgatorium's own services now. `p9m-executor` names it in its log; copy it to another name, [as described for `internal`](#sandboxes-named-internal-registry-cache-or-registry-cache-ghcr).
+**The gateway of each running sandbox restarts once**, at the first start of the new version: its configuration has the way to the [Keys tab](https://csakaszamok.github.io/p9m/0.29/keys/index.md)'s service now. The sandbox runs on, but its open connections to the outside are cut, so choose a quiet hour. A locked sandbox keeps the old one until it is unlocked and started again. With `EGRESS_FIREWALL=off` this does not apply.
+
+**If you have a sandbox named `gateway`, `invite` or `keys`** (with the prefix: `p9m-gateway`), from before 0.27: these are names of Purgatorium's own services now. `p9m-executor` names it in its log; copy it to another name, [as described for `internal`](#sandboxes-named-internal-registry-cache-or-registry-cache-ghcr).
 
 **Users have the web UI now,** for their own sandboxes, in its Advanced view ([The console for users](https://csakaszamok.github.io/p9m/0.29/web-ui/#the-console-for-users)). An `.env` that has a `USER_CONSOLE` line keeps what it says, and one made from the example of an earlier version has `USER_CONSOLE=false`: write `advanced` there to give it to them. For the admin only, write `USER_CONSOLE=false`. Where it was `advanced` already, users who never chose a view start in Advanced instead of Simple.
 

@@ -1293,6 +1293,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../keys/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tokens the sandbox never has
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../shell-and-logs/" class="md-nav__link">
         
   
@@ -2146,6 +2174,16 @@
 <td><code>PATCH</code></td>
 <td><code>/sandboxes/:name/egress</code></td>
 <td><code>{"mode": "block" \| "monitor", "base_list": true \| false, "private_open": true \| false}</code>, each optional (<code>private_open</code> an admin's only), or <code>{"gateway": false \| true}</code> alone, an admin's only: <strong>No gateway</strong>, or back behind one (its containers are made anew). Browser session only</td>
+</tr>
+<tr>
+<td><code>GET</code></td>
+<td><code>/sandboxes/:name/keys</code></td>
+<td>Which <a href="../keys/">tokens the sandbox may use</a> without having them: <code>available</code> (<code>yes</code>, or why not: <code>gateway</code>, <code>service</code>), <code>github</code> (<code>repos</code>, <code>since</code>, <code>last_used</code>; <code>null</code>: none), <code>may</code>. Never a token. Browser session only</td>
+</tr>
+<tr>
+<td><code>PUT</code>, <code>DELETE</code></td>
+<td><code>/sandboxes/:name/keys/github</code></td>
+<td>Give it a fine-grained GitHub token for these repositories (<code>{"token": "…", "repos": [{"repo": "owner/repository", "write": true}]}</code>; without <code>write</code> only for reading; without <code>token</code> the one that is there stays), its owner only; or remove it, an admin too. Browser session only</td>
 </tr>
 <tr>
 <td><code>GET</code>, <code>PUT</code></td>

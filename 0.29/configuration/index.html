@@ -1367,6 +1367,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../keys/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tokens the sandbox never has
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../shell-and-logs/" class="md-nav__link">
         
   
@@ -2448,6 +2476,7 @@ the server, on <code>80</code> and <code>443</code> as ever.</p>
 <li><strong><code>p9m-inner</code></strong> (the <a href="../security/#the-reader-of-the-sandboxes-docker">reader of the sandboxes' Docker</a>) gets none. Its limit of 512 MB is fixed in <code>docker-compose.yml</code>, and the reader goes by it: leave it as it is. A line in <code>docker compose logs p9m-inner</code> such as <code>the reader of the sandboxes' Docker stood still for 5 s in the turn of p9m-x, which is not asked for a while</code> means that the answers of that sandbox's Docker kept it from everything else. The reader ended and was started again, and <code>p9m-x</code> shows no containers, logs or container terminals for a minute, longer if it happens again. Look at what runs in that sandbox. With <code>a hint and no verdict</code> the line names only who sent most just before.</li>
 <li><strong><code>p9m-invite</code></strong> (what an <a href="../security/#invitations">invitation link</a> leads to in the strict mode) gets none.</li>
 <li><strong><code>p9m-gateway</code></strong> (the <a href="../networking/">TCP, SSH and Docker addresses</a> of the sandboxes) gets none.</li>
+<li><strong><code>p9m-keys</code></strong> (the <a href="../keys/">tokens the sandboxes never have</a>) gets <code>EGRESS_NET</code>.</li>
 <li><strong><code>p9m-quota</code></strong> (the sandboxes' <a href="../resources/#disk">disk limits</a>) gets <code>SANDBOX_DISK</code>, and the folders <code>DOCKER_ROOT</code> and <code>CONTAINERD_ROOT</code> name.</li>
 <li><strong><code>docker-filter</code></strong> gets <code>DOCKER_RULES</code>, <code>SANDBOX_PREFIX</code>, <code>HOST_MOUNT_ROOTS</code>, <code>BACKUP_REPOSITORY</code>, <code>SANDBOX_SUBNET_POOL</code>, <code>HOST_SANDBOXES_DIR</code>, and Purgatorium's own addresses (<code>HOST_DOMAIN</code>, <code>UI_HOST</code>, <code>USER_HOST</code>, <code>HUB_HOST</code>).</li>
 <li><strong><code>WEB_USER</code></strong> is not a setting any more: the web service always runs as <code>10001:10001</code>. The services look at it only to refuse another value.</li>
