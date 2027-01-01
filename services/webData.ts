@@ -105,6 +105,15 @@ export function giveGatewayItsFolder(dir: string): void {
   fs.chmodSync(dir, 0o750)
 }
 
+/** The user of p9m-keys (docker-compose.yml) */
+export const KEYS_UID = 10008
+
+/** The folder of the two sockets between the web and p9m-keys: each makes its own there, nobody else comes in. Throws */
+export function giveKeysItsFolder(dir: string): void {
+  fs.chownSync(dir, WEB_UID, KEYS_UID)
+  fs.chmodSync(dir, 0o770)
+}
+
 /**
  * The key pair the web signed the registry's tokens with before 0.26: the executor has its own (executor/registryKey.ts),
  * and the registry trusts no other. The names only, so a link goes and what it points to stays.

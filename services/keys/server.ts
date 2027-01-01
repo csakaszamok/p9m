@@ -1,12 +1,10 @@
 import dns from 'node:dns'
 import http from 'node:http'
+import { KEYS_NAME } from '../egress/envoyConfig'
 import { forward, GITHUB, say, type Connect } from './forward'
 import { askOf } from './request'
 import type { Store } from './store'
 import { WHO_ANSWER, type Api, type WebOps, type Which } from './wire'
-
-export const KEYS_NAME = 'keys.p9m'
-export const KEYS_PORT = 9003
 
 const HOW = `Git reads GitHub through here, with the token this sandbox's owner gave in Purgatorium, if they gave one. Set it up once:
 git config --global url."http://${KEYS_NAME}/github/".insteadOf https://github.com/`

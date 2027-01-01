@@ -5,6 +5,11 @@ export interface GatewayMode { mode: 'block' | 'monitor'; privateOpen: boolean; 
 
 /** Purgatorium's ports on egress-net */
 export const PORTS = { authz: 9001, log: 9002, inside: 9003, dns: 53 }
+/** p9m-keys', at its own address there: the same as inside, as entry.sh lets a gateway open no others on egress-net */
+export const KEYS_PORT = PORTS.inside
+
+/** The name a sandbox reaches p9m-keys by (services/keys), through the same port of its gateway as egress.p9m */
+export const KEYS_NAME = 'keys.p9m'
 
 /** How often the gateway logs an open connection, in seconds; it logs one also when it connects and when it closes */
 export const LOG_EVERY_S = 60
@@ -16,16 +21,19 @@ const type = (name: string) => `type.googleapis.com/${name}`
 const at = (address: string, port: number, protocol?: 'UDP') =>
   ({ socket_address: { ...(protocol ? { protocol } : {}), address, port_value: port } })
 
-function cluster(name: string, address: string, port: number, grpc = false) {
+const HTTP_OPTIONS = 'envoy.extensions.upstreams.http.v3.HttpProtocolOptions'
+/** oneEach: a connection for each request. An idle one would hold one of the few places a gateway has there (inside.ts) */
+function cluster(name: string, address: string, port: number, { grpc = false, oneEach = false } = {}) {
   return {
     name,
     type: 'STATIC',
     connect_timeout: '1s',
-    ...(grpc ? {
+    ...(grpc || oneEach ? {
       typed_extension_protocol_options: {
-        'envoy.extensions.upstreams.http.v3.HttpProtocolOptions': {
-          '@type': type('envoy.extensions.upstreams.http.v3.HttpProtocolOptions'),
-          explicit_http_config: { http2_protocol_options: {} },
+        [HTTP_OPTIONS]: {
+          '@type': type(HTTP_OPTIONS),
+          ...(oneEach ? { common_http_protocol_options: { max_requests_per_connection: 1 } } : {}),
+          explicit_http_config: grpc ? { http2_protocol_options: {} } : { http_protocol_options: {} },
         },
       },
     } : {}),
@@ -37,6 +45,31 @@ const tcpProxy = (stat_prefix: string, cluster: string, extra: object = {}) => (
   name: 'envoy.filters.network.tcp_proxy',
   typed_config: { '@type': type('envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy'), stat_prefix, cluster, ...extra },
 })
+
+/** Port 80 of the gateway itself: by the name asked for, to p9m-keys or to Purgatorium's page. Nothing here looks into it */
+function insideChain() {
+  const to = (name: string, domains: string[]) => ({ name, domains, routes: [{ match: { prefix: '/' }, route: { cluster: name, timeout: '0s' } }] })
+  return {
+    filters: [{
+      name: 'envoy.filters.network.http_connection_manager',
+      typed_config: {
+        '@type': type('envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager'),
+        stat_prefix: 'inside',
+        codec_type: 'HTTP1',
+        generate_request_id: false,
+        common_http_protocol_options: { idle_timeout: '60s' },
+        request_headers_timeout: '10s',
+        // A large repository takes its time, and GitHub packs it before the first byte: only a silence ends it
+        stream_idle_timeout: '600s',
+        route_config: { virtual_hosts: [to('keys', [KEYS_NAME, `${KEYS_NAME}:80`]), to('inside', ['*'])] },
+        http_filters: [{
+          name: 'envoy.filters.http.router',
+          typed_config: { '@type': type('envoy.extensions.filters.http.router.v3.Router'), suppress_envoy_headers: true },
+        }],
+      },
+    }],
+  }
+}
 
 /** A chain of the out listener: Purgatorium decides first; waiting, it connects only once the client has spoken */
 function outChain(waiting: boolean) {
@@ -81,8 +114,8 @@ function prefixRange(cidr: string) {
   return { address_prefix: m[1], prefix_len: m[6] === undefined ? 32 : Number(m[6]) }
 }
 
-/** Envoy's configuration (YAML) for a gateway; purgatorium: its address on egress-net */
-export function envoyConfig(g: GatewayMode, purgatorium: string): string {
+/** Envoy's configuration (YAML) for a gateway; purgatorium, keys: their addresses on egress-net */
+export function envoyConfig(g: GatewayMode, purgatorium: string, keys: string): string {
   const out: Record<string, unknown> = {
     name: 'out',
     address: at('0.0.0.0', OUT),
@@ -121,14 +154,15 @@ export function envoyConfig(g: GatewayMode, purgatorium: string): string {
           }],
         },
         { name: 'dns_tcp', address: at('0.0.0.0', DNS), filter_chains: [{ filters: [tcpProxy('dns_tcp', 'dns')] }] },
-        { name: 'inside', address: at('0.0.0.0', INSIDE), filter_chains: [{ filters: [tcpProxy('inside', 'inside')] }] },
+        { name: 'inside', address: at('0.0.0.0', INSIDE), filter_chains: [insideChain()] },
       ],
       clusters: [
         { name: 'original', type: 'ORIGINAL_DST', lb_policy: 'CLUSTER_PROVIDED', connect_timeout: '10s' },
-        cluster('authz', purgatorium, PORTS.authz, true),
-        cluster('log', purgatorium, PORTS.log, true),
+        cluster('authz', purgatorium, PORTS.authz, { grpc: true }),
+        cluster('log', purgatorium, PORTS.log, { grpc: true }),
         cluster('dns', purgatorium, PORTS.dns),
-        cluster('inside', purgatorium, PORTS.inside),
+        cluster('inside', purgatorium, PORTS.inside, { oneEach: true }),
+        cluster('keys', keys, KEYS_PORT, { oneEach: true }),
       ],
     },
     // Each connection costs Envoy memory and Purgatorium a question: a program that opens them without end stops here

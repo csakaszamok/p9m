@@ -4,10 +4,10 @@ import yaml from 'js-yaml'
 import { envoyConfig, PORTS, type GatewayMode } from '../../../services/egress/envoyConfig'
 import { EGRESS_IMAGE } from '../../../services/egress/image'
 
-const P = '10.214.0.2'
+const P = '10.214.0.2', K = '10.214.0.3'
 const block: GatewayMode = { mode: 'block', privateOpen: false, careful: [] }
 const monitor: GatewayMode = { mode: 'monitor', privateOpen: false, careful: ['10.0.0.0/8', '192.0.2.0/24'] }
-const load = (g: GatewayMode) => yaml.load(envoyConfig(g, P)) as any
+const load = (g: GatewayMode) => yaml.load(envoyConfig(g, P, K)) as any
 const listener = (c: any, name: string) => c.static_resources.listeners.find((l: any) => l.name === name)
 const cluster = (c: any, name: string) => c.static_resources.clusters.find((x: any) => x.name === name)
 /** The address and port a cluster sends to */
@@ -93,7 +93,7 @@ describe('envoyConfig', () => {
 
   it('refuses a careful entry that is not an IPv4 address or range', () => {
     for (const bad of ['::1/128', '2001:db8::/32', 'example.com', '10.0.0.0/33', '10.0.0/8', '256.0.0.1', '10.0.0.0/', ''])
-      expect(() => envoyConfig({ mode: 'monitor', privateOpen: false, careful: [bad] }, P), bad).toThrow()
+      expect(() => envoyConfig({ mode: 'monitor', privateOpen: false, careful: [bad] }, P, K), bad).toThrow()
   })
 
   it('logs every connection to Purgatorium\'s log port as "out"', () => {
@@ -133,7 +133,14 @@ describe('envoyConfig', () => {
     const [tcp] = at(15053, 'TCP')
     expect(target(c, proxy(tcp.filter_chains[0]).cluster)).toBe(`${P}:53`)
     const [inside] = at(15080, 'TCP')
-    expect(target(c, proxy(inside.filter_chains[0]).cluster)).toBe(`${P}:9003`)
+    const http = filter(inside.filter_chains[0], 'envoy.filters.network.http_connection_manager')
+    const hosts = http.route_config.virtual_hosts
+    const to = (h: any) => target(c, h.routes[0].route.cluster)
+    expect(hosts.map((h: any) => [h.domains, to(h)])).toEqual([[['keys.p9m', 'keys.p9m:80'], `${K}:9003`], [['*'], `${P}:9003`]])
+    // A clone of a large repository takes longer than any limit; a silence ends it
+    expect([hosts.map((h: any) => h.routes[0].route.timeout), http.stream_idle_timeout]).toEqual([['0s', '0s'], '600s'])
+    // The web takes few connections from one gateway (inside.ts): none stays open for nothing
+    for (const name of ['inside', 'keys']) expect(Object.values<any>(cluster(c, name).typed_extension_protocol_options)[0].common_http_protocol_options, name).toEqual({ max_requests_per_connection: 1 })
     expect(ls.map((l: any) => l.address.socket_address.port_value).sort()).toEqual([15001, 15053, 15053, 15080])
     expect(c.admin).toBeUndefined()
   })

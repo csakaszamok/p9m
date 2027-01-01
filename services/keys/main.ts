@@ -1,6 +1,7 @@
 import net from 'node:net'
+import { KEYS_PORT } from '../egress/envoyConfig'
 import { egressNet } from '../egress/net'
-import { KEYS_PORT, keysServer } from './server'
+import { keysServer } from './server'
 import { askOps, serveOps } from './socket'
 import { Store } from './store'
 import { KEYS_SCHEMAS, keysSocketPath, webSocketPath, type KeysOps, type WebOps } from './wire'

@@ -245,8 +245,8 @@ describe('answer', () => {
     expect(read(await answer(S, query('registry.example.test', 'AAAA'), up.resolve)).answers).toEqual([])
     expect(up.resolve).not.toHaveBeenCalled()
   })
-  it('egress.p9m: the gateway', async () => {
-    const p = read(await answer(S, query('egress.p9m'), upstream().resolve))
+  it.each(['egress.p9m', 'keys.p9m'])('%s: the gateway', async name => {
+    const p = read(await answer(S, query(name), upstream().resolve))
     expect(p.answers).toEqual([expect.objectContaining({ type: 'A', data: GATEWAY })])
   })
   it('a reverse lookup of a private address: REFUSED, also in monitor mode', async () => {
