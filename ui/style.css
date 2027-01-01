@@ -396,6 +396,8 @@ body.terminal-page { margin: 0; height: 100vh; display: flex; flex-direction: co
 /* The terminal and log pages keep their own bar (no rail), in the app bar's look */
 .topbar { display: flex; align-items: center; gap: 16px; height: 48px; padding: 0 16px; background: var(--bar); border-bottom: 1px solid var(--line-2); flex: none }
 body.terminal-page [data-term] { flex: 1; min-height: 0; padding: 4px 8px; background: #000 }
+body.terminal-page [data-term-copy] { margin-left: auto }
+@media (max-width: 720px) { body.terminal-page [data-term-copy] { display: none } }
 body.logs-page { margin: 0; height: 100vh; display: flex; flex-direction: column }
 body.logs-page .log-tools { margin-left: auto; display: flex; gap: 8px; align-items: center }
 body.logs-page [data-log] { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 10px; background: #000; color: #e5e5e5; font: 13px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace }

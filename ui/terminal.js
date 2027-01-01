@@ -40,6 +40,17 @@ term.onData(data => {
     at = to
   }
 })
+// Ctrl+C copies what is selected, as Windows' own terminal does; with nothing selected it interrupts, as ever. By the copy
+// command, which xterm answers with its selection: navigator.clipboard is there over HTTPS only, and a p9m on one's own
+// computer has none. Not on a Mac: there Cmd+C copies, and Ctrl+C is only for the shell.
+const mac = /^Mac/.test(navigator.platform)
+document.querySelector('[data-term-copy]').hidden = mac
+term.attachCustomKeyEventHandler(e => {
+  if (mac || e.type !== 'keydown' || e.keyCode !== 67 || !e.ctrlKey || e.altKey || e.metaKey || !term.hasSelection()) return true
+  e.preventDefault()
+  if (document.execCommand('copy')) term.clearSelection()
+  return false
+})
 addEventListener('resize', () => { fit.fit(); sendResize() })
 again.addEventListener('click', connect)
 connect()

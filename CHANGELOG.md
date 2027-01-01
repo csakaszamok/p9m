@@ -9,6 +9,10 @@ All notable changes are listed here. Versions follow [semantic versioning](https
 - **Metrics for Prometheus:** `GET /metrics` gives how many sandboxes run and sleep, the CPU, memory and disk they use, how long creates and wakes take, and how many connections the egress firewall refused. It is off until you set `METRICS_TOKEN` in `.env`, and only that token opens it. A scrape wakes no sandbox and keeps none awake. The sandboxes' names are in it only with `METRICS_SANDBOXES=true` ([Metrics](docs/metrics.md)). Take this release's `docker-compose.yml`.
 - **A Grafana dashboard for these metrics:** one look says whether something needs attention, and below it are the sandboxes by state, how full the server is, how long wakes and creates took and what failed. Import it into your Grafana, or run one beside Purgatorium with the example in the docs; Purgatorium starts none by itself ([A dashboard in Grafana](docs/metrics.md#a-dashboard-in-grafana)).
 
+### Fixed
+
+- **Copying out of the browser terminal:** with something selected, Ctrl+C copies it instead of stopping the program; with nothing selected it stops the program, as before. Over a program that uses the mouse, such as Claude Code, hold Shift while you select; the terminal's top bar says so. It works without HTTPS too. On a Mac Cmd+C copies, as before.
+
 ## [0.29.15-preview] - 2026-12-31
 
 A script to measure how fast a sandbox is on your server. Purgatorium itself works as before.
