@@ -149,7 +149,7 @@ describe('another p9m server', () => {
     expect((await onServer('PUT', ALICE, office)).body.p9m).toMatchObject([{ entry: 'office', address: 'https://p9m.example.org', sandbox: 'p9m-far', certificate: false, last_used: null }])
     expect(tokensSeen).toEqual([`Bearer ${P9M}`])
     expect((await onServer('DELETE', BOSS)).body.p9m).toEqual([])
-    expect(events.map(e => [e.action, e.outcome])).toEqual([['keys.p9m.set', 'ok'], ['keys.p9m.remove', 'ok']])
+    expect(events.map(e => [e.action, e.outcome])).toEqual([['keys.server.set', 'ok'], ['keys.server.remove', 'ok']])
     expect(events[0].detail).toMatchObject({ entry: 'office', address: 'https://p9m.example.org:443', sandbox: 'p9m-far', certificate: false })
     expect(JSON.stringify(events)).not.toContain('xxxx')
   })

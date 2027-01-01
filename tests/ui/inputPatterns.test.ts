@@ -17,7 +17,7 @@ describe("every input's pattern", () => {
   })
   it('takes a good value and refuses a bad one', () => {
     for (const { f, p } of patterns) {
-      const [good, bad] = p.startsWith('[a-z0-9]') ? [['shop', 'my-shop_2', '7'], ['Shop', '-shop', 'my shop', 'a'.repeat(64)]] : [['30m', '7d', '0', 'off'], ['30', 'm', '-1h', 'soon']]
+      const [good, bad] = p.startsWith('[a-z0-9](') ? [['office', 'a-b', '7'], ['Office', '-a', 'a-', 'a_b', 'a'.repeat(33)]] : p.startsWith('[a-z0-9]') ? [['shop', 'my-shop_2', '7'], ['Shop', '-shop', 'my shop', 'a'.repeat(64)]] : [['30m', '7d', '0', 'off'], ['30', 'm', '-1h', 'soon']]
       for (const v of good) expect(whole(p).test(v), `${f}: ${v}`).toBe(true)
       for (const v of bad) expect(whole(p).test(v), `${f}: ${v}`).toBe(false)
     }

@@ -79,7 +79,7 @@ claude mcp add --transport http office http://keys.p9m/p9m/office/mcp
 
 **A server that asks for client certificates:** make the `.pem` of [a program](web-ui.md#programs) for that sandbox there, and paste its text under **That server asks for a client certificate**. It is kept and used as the token is.
 
-To change an entry, save it again under its name, with everything in it. **Remove** forgets it at once, by an admin too; revoke the token on the other server as well. Giving and removing are in the [audit log](audit-log.md) here (`keys.p9m.set`, `keys.p9m.remove`); what is done with the token is in the other server's, under its own name.
+To change an entry, save it again under its name, with everything in it. **Remove** forgets it at once, by an admin too; revoke the token on the other server as well. Giving and removing are in the [audit log](audit-log.md) here (`keys.server.set`, `keys.server.remove`); what is done with the token is in the other server's, under its own name.
 
 Not this way: SSH, the other sandbox's Docker, `docker login` to its registry, and its apps themselves (a public one is reached at its own address).
 

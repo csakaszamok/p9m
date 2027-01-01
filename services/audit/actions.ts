@@ -197,8 +197,8 @@ export const ACTIONS: Record<string, ActionEntry> = {
   'GET sandboxes/[name]/keys': off('which repositories a token is kept for and since when; the token is never in it'),
   'PUT sandboxes/[name]/keys/github': { action: 'keys.github.set', target: sandbox, detail: ['repositories', 'write', 'new_token'] },
   'DELETE sandboxes/[name]/keys/github': { action: 'keys.github.remove', target: sandbox },
-  'PUT sandboxes/[name]/keys/p9m/[entry]': { action: 'keys.p9m.set', target: sandbox, detail: ['entry', 'address', 'sandbox', 'certificate'] },
-  'DELETE sandboxes/[name]/keys/p9m/[entry]': { action: 'keys.p9m.remove', target: sandbox, detail: ['entry'] },
+  'PUT sandboxes/[name]/keys/p9m/[entry]': { action: 'keys.server.set', target: sandbox, detail: ['entry', 'address', 'sandbox', 'certificate'] },
+  'DELETE sandboxes/[name]/keys/p9m/[entry]': { action: 'keys.server.remove', target: sandbox, detail: ['entry'] },
   'GET egress/settings': off("the admin's limits for outgoing traffic: lists of names and ranges, no secret"),
   // never: the admin's own list as it is now, its count first (a detail is cut at 512 characters); base: how many
   'PUT egress/settings': { action: 'egress.settings', detail: ['base', 'never', 'new_mode', 'owners_may_monitor'] },
